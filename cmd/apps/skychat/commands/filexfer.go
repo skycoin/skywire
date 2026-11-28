@@ -291,6 +291,16 @@ func sentCopyURL(id, srcPath string) string {
 // onXferDone surfaces a completed transfer (either direction) as a chatEvent and
 // logs the result. It runs on the xfer manager's goroutine.
 func onXferDone(dir xfer.Direction, peer cipher.PubKey, offer xfer.Offer, err error) {
+	// A re-send on a peer's request carries a file this visor already shows in
+	// its own message (DM or group). Recording it again made a second bubble.
+	if dir == xfer.Outgoing && fileResendActive(offer.ID, peer) {
+		if err != nil {
+			appLog("skychat: re-send of %s to %s failed: %v", offer.Name, peer, err)
+		} else {
+			appLog("skychat: re-sent %s to %s (%s)", offer.Name, peer, humanSize(offer.Size))
+		}
+		return
+	}
 	ev := chatEvent{
 		ID:       offer.ID,
 		Channel:  channelDM,

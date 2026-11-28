@@ -742,6 +742,41 @@ func TestOnXferDone_RequestedFileEmitsFileReady(t *testing.T) {
 	}
 }
 
+// A file re-sent on a peer's request is one the holder already shows. Recording
+// it put a second bubble in the DM with whoever asked (bug channel #157).
+func TestOnXferDone_ResendOnRequestIsNotASecondMessage(t *testing.T) {
+	withXferEnv(t)
+	restoreHistoryStore(t)
+	historyStore = newTempStore(t, history.Limits{})
+	withCleanDownloads(t)
+	drain := collectEvents(t)
+
+	peer, _ := cipher.GenerateKeyPair()
+	offer := xfer.Offer{ID: "oxd-resend-1", Name: "voice-20261128-192600.m4a", Size: 9400}
+	if !fileResendBegin(offer.ID, peer) {
+		t.Fatal("first re-send should begin")
+	}
+	onXferDone(xfer.Outgoing, peer, offer, nil)
+	fileResendEnd(offer.ID, peer)
+
+	if evs := drain(); len(evs) != 0 {
+		t.Errorf("re-send emitted %d events, want 0: %+v", len(evs), evs)
+	}
+	msgs, err := historyStore.ListByPeer(peer.Hex(), 10)
+	if err != nil {
+		t.Fatalf("history list: %v", err)
+	}
+	if len(msgs) != 0 {
+		t.Errorf("re-send persisted %d DM rows, want 0", len(msgs))
+	}
+
+	// Once it ended, a send of the same id is an ordinary one again.
+	onXferDone(xfer.Outgoing, peer, offer, nil)
+	if evs := drain(); len(evs) != 1 {
+		t.Errorf("ordinary send emitted %d events, want 1", len(evs))
+	}
+}
+
 // --- sendFileID -------------------------------------------------------------
 
 func TestSendFileID_Errors(t *testing.T) {
