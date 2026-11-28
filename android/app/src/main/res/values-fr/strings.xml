@@ -788,10 +788,10 @@
     <string name="wallet_outputs_none_wallet">Ce portefeuille ne détient aucune sortie non dépensée.</string>
     <string name="wallet_usd_value">≈ %1$s</string>
     <string name="wallet_usd_as_of">Prix du %1$s</string>
-    <string name="wallet_usd_unavailable">Prix en USD indisponible pour le moment : coinpaprika.com n\'a pas répondu.</string>
+    <string name="wallet_usd_unavailable">Prix en USD indisponible pour le moment : coinpaprika.com et coingecko.com n\'ont pas répondu.</string>
     <string name="wallet_tx_usd_now">Valeur actuelle</string>
     <string name="settings_wallet_prices">Prix en dollars US</string>
-    <string name="settings_wallet_prices_hint">Affiche aussi les soldes et montants du portefeuille en USD. Les prix viennent de coinpaprika.com, qui voit alors l’adresse internet de ce téléphone et les pièces que vous consultez. Désactivé par défaut.</string>
+    <string name="settings_wallet_prices_hint">Affiche aussi les soldes et montants du portefeuille en USD. Les prix viennent de coinpaprika.com, ou de coingecko.com quand il ne répond pas. Le service interrogé voit l’adresse internet de ce téléphone et les pièces que vous consultez. Désactivé par défaut.</string>
     <string name="settings_phone_contacts">Afficher dans les contacts du téléphone</string>
     <string name="settings_phone_contacts_hint">Copie le carnet de contacts du visor dans l’app Contacts du téléphone, sous un compte Skywire non modifiable. Toute app autorisée à lire vos contacts pourra alors lire ces noms et ces clés. Désactivé par défaut.</string>
     <string name="settings_phone_contacts_denied">L’accès aux contacts a été refusé. Autorisez-le pour Skywire dans les paramètres du téléphone pour activer ceci.</string>

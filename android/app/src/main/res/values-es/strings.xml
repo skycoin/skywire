@@ -790,10 +790,10 @@
     <string name="wallet_outputs_none_wallet">Esta billetera no tiene salidas sin gastar.</string>
     <string name="wallet_usd_value">≈ %1$s</string>
     <string name="wallet_usd_as_of">Precio del %1$s</string>
-    <string name="wallet_usd_unavailable">Precio en USD no disponible ahora: coinpaprika.com no respondió.</string>
+    <string name="wallet_usd_unavailable">Precio en USD no disponible ahora: coinpaprika.com y coingecko.com no respondieron.</string>
     <string name="wallet_tx_usd_now">Valor actual</string>
     <string name="settings_wallet_prices">Precios en dólares</string>
-    <string name="settings_wallet_prices_hint">Muestra también los saldos y cantidades de la billetera en USD. Los precios vienen de coinpaprika.com, que así ve la dirección de internet de este teléfono y qué monedas miras. Desactivado por defecto.</string>
+    <string name="settings_wallet_prices_hint">Muestra también los saldos y cantidades de la billetera en USD. Los precios vienen de coinpaprika.com, o de coingecko.com cuando no responde. El servicio consultado ve la dirección de internet de este teléfono y qué monedas miras. Desactivado por defecto.</string>
     <string name="settings_phone_contacts">Mostrar en los contactos del teléfono</string>
     <string name="settings_phone_contacts_hint">Copia la libreta de contactos del nodo en la app Contactos del teléfono, en una cuenta Skywire que no se puede editar. Cualquier app con permiso para leer tus contactos podrá leer estos nombres y claves. Desactivado por defecto.</string>
     <string name="settings_phone_contacts_denied">Se denegó el acceso a los contactos. Permítelo para Skywire en los ajustes del teléfono para activarlo.</string>

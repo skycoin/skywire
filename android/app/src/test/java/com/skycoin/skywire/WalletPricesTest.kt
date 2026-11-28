@@ -8,13 +8,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** USD prices: coinpaprika's answer read, and amounts turned between coins and dollars. */
+/** USD prices: coinpaprika's and coingecko's answers read, and amounts turned between coins and dollars. */
 class WalletPricesTest {
 
     @Test
     fun readsCoinpaprikasTicker() {
         val body = """{"id":"sky-skycoin","symbol":"SKY","quotes":{"USD":{"price":0.07485954376531992,"volume_24h":1}}}"""
         assertEquals(0.07485954376531992, WalletPrices.parse(body), 0.0)
+    }
+
+    @Test
+    fun readsCoingeckoWhenCoinpaprikaDoesNotAnswer() {
+        assertEquals("skycoin", WalletPrices.coingeckoIdOf(CoinSpec.SKY.priceId!!))
+        assertEquals("bitcoin", WalletPrices.coingeckoIdOf("btc-bitcoin"))
+        assertNull(WalletPrices.coingeckoIdOf("some-token"))
+        assertEquals(0.0412, WalletPrices.parseCoingecko("""{"skycoin":{"usd":0.0412}}""", "skycoin"), 0.0)
+    }
+
+    @Test(expected = Exception::class)
+    fun aCoingeckoAnswerWithoutThePriceIsAnError() {
+        WalletPrices.parseCoingecko("""{"skycoin":{}}""", "skycoin")
     }
 
     @Test
