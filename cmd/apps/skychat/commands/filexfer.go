@@ -35,6 +35,7 @@ import (
 	"github.com/disintegration/imaging"
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
+	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skychat/group"
@@ -105,10 +106,41 @@ func fileDialFunc(ctx context.Context, peer cipher.PubKey, port uint16) (net.Con
 	if appCl == nil {
 		return nil, fmt.Errorf("skychat: app client not initialized")
 	}
+	// A peer on this LAN gets the direct link first, as SkyMail does (#6179):
+	// a file between two phones on one Wi-Fi went through the internet (#141).
+	if conn, err := fileDialLocal(ctx, peer, port); err == nil {
+		return conn, nil
+	}
 	conn, _, err := appnet.DialWithFallback(ctx,
 		func(_ context.Context, addr appnet.Addr) (net.Conn, error) { return appCl.Dial(addr) },
 		peer, routing.Port(port), appnet.TypeSkynet, appnet.TypeDmsg)
 	return conn, err
+}
+
+// fileDialLocal takes only a direct link to peer on the local network. The
+// visor answers at once for a peer it knows is not local.
+func fileDialLocal(ctx context.Context, peer cipher.PubKey, port uint16) (net.Conn, error) {
+	type result struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		addr := appnet.Addr{Net: appnet.TypeSkynet, PubKey: peer, Port: routing.Port(port)}
+		c, err := appCl.DialWithOptions(addr, appserver.DialOptionsReq{Local: true})
+		ch <- result{c, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.c, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-ch; r.c != nil {
+				_ = r.c.Close() //nolint:errcheck
+			}
+		}()
+		return nil, ctx.Err()
+	}
 }
 
 // acceptInbound implements the auto-accept policy and picks the save path. It
