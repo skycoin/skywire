@@ -86,6 +86,70 @@ func RemoveUnreachable(c *skyobject.Container) (removed, volume int, err error) 
 	}
 }
 
+// RefcountsRaise raises each reachable object's stored count to its references, which
+// a killed run left too low (counts are written late). RemoveUnreachable frees any surplus.
+func RefcountsRaise(c *skyobject.Container) (raised int, err error) {
+	refs := map[cipher.SHA256]uint32{}
+	for _, pk := range c.Feeds() {
+		heads, herr := c.Heads(pk)
+		if herr != nil {
+			continue
+		}
+		for _, nonce := range heads {
+			for _, h := range storedRoots(c, pk, nonce) {
+				r, rerr := c.RootByHash(h)
+				if rerr != nil {
+					if !errors.Is(rerr, data.ErrNotFound) && err == nil {
+						err = fmt.Errorf("root %s of %s: %w", h.Hex()[:16], pk.Hex(), rerr)
+					}
+					continue
+				}
+				werr := c.Walk(r, func(h cipher.SHA256, _ int) (bool, error) {
+					if h == (cipher.SHA256{}) {
+						return false, nil
+					}
+					_, seen := refs[h]
+					refs[h]++
+					return !seen, nil
+				})
+				if werr != nil && err == nil {
+					err = fmt.Errorf("walk root %s of %s: %w", h.Hex()[:16], pk.Hex(), werr)
+				}
+			}
+		}
+	}
+
+	type raise struct {
+		key cipher.SHA256
+		by  int
+	}
+	var low []raise
+	db := c.DB().CXDS()
+	if ierr := db.Iterate(func(k cipher.SHA256, rc uint32, _ []byte) error {
+		if want := refs[k]; rc < want {
+			low = append(low, raise{k, int(want - rc)})
+		}
+		return nil
+	}); ierr != nil {
+		return 0, ierr
+	}
+	for start := 0; start < len(low); start += unreachableBatch {
+		batch := low[start:min(start+unreachableBatch, len(low))]
+		if berr := db.RunBatch(func(s data.CXDS) error {
+			for _, l := range batch {
+				if _, ierr := s.Inc(l.key, l.by); ierr != nil {
+					return ierr
+				}
+			}
+			return nil
+		}); berr != nil {
+			return raised, berr
+		}
+		raised += len(batch)
+	}
+	return raised, err
+}
+
 func storedRoots(c *skyobject.Container, pk cipher.PubKey, nonce uint64) (out []cipher.SHA256) {
 	_ = c.DB().IdxDB().Tx(func(fs data.Feeds) error { //nolint:errcheck
 		hs, err := fs.Heads(pk)
