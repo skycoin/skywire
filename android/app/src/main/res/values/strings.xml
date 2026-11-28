@@ -243,6 +243,7 @@
     <string name="vpn_state_blocked">Blocked by killswitch</string>
     <string name="vpn_core_offline">The Skywire core is not running. Start it from the Home tab.</string>
     <string name="vpn_core_starting">Waiting for the Skywire core to come up…</string>
+    <string name="vpn_core_not_answering">The core has been running for over a minute and its API still does not answer. Open its log, and send it with your report.</string>
     <string name="vpn_server">Exit</string>
     <string name="vpn_reconnect">Reconnect</string>
     <string name="vpn_pick_server">Pick an exit below to route this phone through it.</string>

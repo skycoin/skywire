@@ -288,6 +288,7 @@
     <string name="vpn_state_blocked">Bloqueado por el kill switch</string>
     <string name="vpn_core_offline">El núcleo de Skywire no está en marcha. Inícialo desde la pestaña Inicio.</string>
     <string name="vpn_core_starting">Esperando a que arranque el núcleo de Skywire…</string>
+    <string name="vpn_core_not_answering">El núcleo lleva más de un minuto en marcha y su API sigue sin responder. Abre su registro y envíalo con tu informe.</string>
     <string name="vpn_server">Salida</string>
     <string name="vpn_reconnect">Reconectar</string>
     <string name="vpn_pick_server">Elige una salida abajo para enrutar este teléfono a través de ella.</string>

@@ -246,6 +246,7 @@
     <string name="vpn_state_blocked">已被断网保护阻断</string>
     <string name="vpn_core_offline">Skywire 核心未运行。请从“首页”启动。</string>
     <string name="vpn_core_starting">正在等待 Skywire 核心启动…</string>
+    <string name="vpn_core_not_answering">核心已运行超过一分钟，但其 API 仍无响应。请打开它的日志，并随问题反馈一起发送。</string>
     <string name="vpn_server">出口</string>
     <string name="vpn_reconnect">重新连接</string>
     <string name="vpn_pick_server">在下方选择一个出口，让本机流量经由它转发。</string>

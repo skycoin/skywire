@@ -286,6 +286,7 @@
     <string name="vpn_state_blocked">Bloqué par le kill switch</string>
     <string name="vpn_core_offline">Le cœur Skywire ne tourne pas. Démarrez-le depuis l’onglet Accueil.</string>
     <string name="vpn_core_starting">En attente du démarrage du cœur Skywire…</string>
+    <string name="vpn_core_not_answering">Le cœur tourne depuis plus d’une minute et son API ne répond toujours pas. Ouvrez son journal et joignez-le à votre signalement.</string>
     <string name="vpn_server">Sortie</string>
     <string name="vpn_reconnect">Reconnecter</string>
     <string name="vpn_pick_server">Choisissez une sortie ci-dessous pour router ce téléphone à travers elle.</string>
