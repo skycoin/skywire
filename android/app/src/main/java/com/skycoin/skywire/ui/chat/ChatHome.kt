@@ -529,14 +529,26 @@ private fun InviteRow(pk: String, onAccept: () -> Unit, onDecline: () -> Unit) {
     }
 }
 
+/**
+ * My role in [g]: the record says only owner or member, and an admin is a member
+ * listed in [GroupInfo.admins], so it read "member" before.
+ */
+fun groupRole(g: GroupInfo, me: String): String = when {
+    g.role == "owner" -> "owner"
+    g.role.isNotEmpty() && g.role != "member" -> g.role
+    me.isNotEmpty() && g.admins.any { it.equals(me, ignoreCase = true) } -> "admin"
+    else -> "member"
+}
+
 /** `role · N members · kind · state`, the line under a group's name (index.html _groupSubtitle). */
 @Composable
 fun groupSubtitle(g: GroupInfo, me: String): String {
     val parts = mutableListOf<String>()
-    parts += when {
-        g.role.isEmpty() || g.role == "member" -> stringResource(R.string.chat_role_member)
-        g.role == "owner" -> stringResource(R.string.chat_role_owner)
-        else -> g.role
+    parts += when (val role = groupRole(g, me)) {
+        "member" -> stringResource(R.string.chat_role_member)
+        "owner" -> stringResource(R.string.chat_role_owner)
+        "admin" -> stringResource(R.string.chat_tag_admin)
+        else -> role
     }
     val n = g.members.size
     parts += stringResource(if (n == 1) R.string.chat_members_one else R.string.chat_members_many, n)
