@@ -476,7 +476,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun shareNames() {
         PhoneContacts.refresh(getApplication())
-        ChatRepository.get(getApplication()).syncNames()
+        ChatRepository.get(getApplication()).run { syncNames(); syncContacts() }
     }
 
     private fun changeContacts(done: String?, change: suspend () -> Unit) {

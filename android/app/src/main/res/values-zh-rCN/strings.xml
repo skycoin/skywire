@@ -1263,6 +1263,7 @@
     <string name="chat_note_invite_accepted">已接受邀请。</string>
     <string name="chat_note_invite_declined">已拒绝邀请。</string>
     <string name="chat_note_decline_failed">拒绝失败：%1$s</string>
+    <string name="chat_note_contact_book_failed">无法将联系人保存到节点通讯录：%1$s</string>
     <string name="chat_note_contact_removed">联系人已移除。</string>
     <string name="chat_note_profile_published">资料已发布。</string>
     <string name="chat_note_profile_cleared">资料已清除。</string>

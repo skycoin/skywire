@@ -185,6 +185,7 @@ class ChatRepository private constructor(internal val app: Context) {
         connMutable.update { it.copy(ready = true, starting = false, error = null) }
         coroutineScope {
             launch { syncNames() }
+            launch { syncContacts() }
             launch { syncPairs() }
             launch { syncPrivacy() }
             launch { syncGroups() }
@@ -564,6 +565,27 @@ class ChatRepository private constructor(internal val app: Context) {
 
     internal suspend fun syncNames() {
         runCatching { api.contacts() }.onSuccess { map -> names.value = map.mapKeys { it.key.lowercase() } }
+    }
+
+    /**
+     * Lists the visor contact book as the saved contacts, as the skychat page does (#6334).
+     * The older phone-only list moves into the book once, filling gaps only.
+     */
+    internal suspend fun syncContacts() {
+        var book = runCatching { api.contactsBook() }.getOrNull()?.takeIf { it.available } ?: return
+        if (!store.state.value.contactsInBook) {
+            val local = store.state.value.contacts
+            if (local.isNotEmpty()) {
+                if (runCatching { api.contactsBookImport(local) }.isFailure) return
+                book = runCatching { api.contactsBook() }.getOrNull()?.takeIf { it.available } ?: return
+            }
+            store.update { it.copy(contactsInBook = true) }
+        }
+        store.update { s -> s.copy(contacts = contactsFromBook(s.contacts, book.contacts.keys)) }
+        // The book's name shows where there is no nickname.
+        names.update { shown ->
+            shown + book.contacts.mapKeys { it.key.lowercase() }.filter { (k, v) -> v.isNotBlank() && shown[k].isNullOrEmpty() }
+        }
     }
 
     internal suspend fun syncPrivacy() {

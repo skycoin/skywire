@@ -1357,6 +1357,7 @@
     <string name="chat_note_invite_accepted">Invitation acceptée.</string>
     <string name="chat_note_invite_declined">Invitation déclinée.</string>
     <string name="chat_note_decline_failed">Impossible de décliner : %1$s</string>
+    <string name="chat_note_contact_book_failed">Impossible d’enregistrer le contact dans le carnet de contacts du visor : %1$s</string>
     <string name="chat_note_contact_removed">Contact retiré.</string>
     <string name="chat_note_profile_published">Profil publié.</string>
     <string name="chat_note_profile_cleared">Profil effacé.</string>

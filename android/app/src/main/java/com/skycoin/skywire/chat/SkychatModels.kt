@@ -141,6 +141,10 @@ data class Profile(
     val address: String = "",
 )
 
+/** GET /contacts/book: the visor contact book's keys and names. [available] is false for a skychat with no visor. */
+@Serializable
+data class ContactsBook(val available: Boolean = false, val contacts: Map<String, String> = emptyMap())
+
 @Serializable
 data class PrivacyState(
     val approval: Boolean = false,

@@ -156,6 +156,8 @@ internal object LegacyImport {
             if (map.isNotEmpty()) runCatching { repo.api.importContacts(map) }
             repo.syncNames()
         }
+        if (contacts.isNotEmpty()) runCatching { repo.api.contactsBookImport(contacts) }
+        repo.syncContacts()
         repo.recomputeAll()
         ChatPageLog.add("chat: imported the old page's storage (${recipients.size} chats, ${contacts.size} contacts)")
     }

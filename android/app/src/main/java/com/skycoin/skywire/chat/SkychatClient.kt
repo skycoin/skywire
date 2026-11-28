@@ -218,6 +218,18 @@ class SkychatClient(val http: SkychatHttp) {
         http.post("/contacts/import", obj { putJsonObject("names") { names.forEach { (k, v) -> put(k, v) } } })
     }
 
+    suspend fun contactsBook(): ContactsBook = decode(ContactsBook.serializer(), http.get("/contacts/book"))
+
+    /** Adds [pk] to the visor's book; skychat names it by [name], the nickname, or the short key. */
+    suspend fun contactsBookSave(pk: String, name: String) {
+        http.post("/contacts/book", obj { put("pk", pk); put("name", name) })
+    }
+
+    /** Moves keys into the visor's book, filling gaps only. */
+    suspend fun contactsBookImport(pks: List<String>) {
+        http.post("/contacts/book/import", obj { put("pks", buildJsonArray { pks.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }) })
+    }
+
     suspend fun profile(): Profile = decode(Profile.serializer(), http.get("/profile"))
 
     suspend fun setProfile(name: String, avatarDataUrl: String?): Profile = decode(
