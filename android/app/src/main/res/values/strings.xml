@@ -1367,7 +1367,7 @@
     <string name="chat_allow_notifications">Allow notifications</string>
     <string name="chat_already_in_book">This key is already in your address book.</string>
     <string name="chat_approval">Approve new contacts first</string>
-    <string name="chat_approval_sub">Messages from people you have not saved or written to wait under Requests until you accept them.</string>
+    <string name="chat_approval_sub">Messages from people you have not saved or written to wait under Requests until you accept them. Their calls do not ring, and show there as missed.</string>
     <string name="chat_approval_needed">approval needed</string>
     <string name="chat_approval_join_hint">An admin approves each request. You get in — and get the key — once they do.</string>
     <string name="chat_open_join_hint">Open admission: you are let in as soon as you ask.</string>

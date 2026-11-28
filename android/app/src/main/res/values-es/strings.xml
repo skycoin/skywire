@@ -1409,7 +1409,7 @@
     <string name="chat_allow_notifications">Permitir notificaciones</string>
     <string name="chat_already_in_book">Esta clave ya está en tu agenda.</string>
     <string name="chat_approval">Aprobar nuevos contactos primero</string>
-    <string name="chat_approval_sub">Los mensajes de personas que no has guardado ni a las que has escrito esperan en Solicitudes hasta que los aceptes.</string>
+    <string name="chat_approval_sub">Los mensajes de personas que no has guardado ni a las que has escrito esperan en Solicitudes hasta que los aceptes. Sus llamadas no suenan y aparecen allí como perdidas.</string>
     <string name="chat_approval_needed">requiere aprobación</string>
     <string name="chat_approval_join_hint">Un administrador aprueba cada solicitud. Entras, y recibes la clave, cuando la aprueba.</string>
     <string name="chat_open_join_hint">Admisión abierta: entras en cuanto lo pides.</string>

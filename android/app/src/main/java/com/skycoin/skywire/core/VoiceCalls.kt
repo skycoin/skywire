@@ -250,7 +250,8 @@ internal class VoiceCallWatcher(context: Context) {
                 // arrives — a call screen that shows hex and corrects itself a
                 // moment later is barely better than one that never knew.
                 refreshNames()
-                val ringing = runCatching { api.voiceIncoming() }.getOrNull()
+                // A caller that waits for approval never rings: skychat declines the call.
+                val ringing = runCatching { api.voiceIncoming() }.getOrNull()?.filterNot { heldCaller(it.fromPk) }
                 val active = runCatching { api.voiceActive() }.getOrNull()
                 val dialing = runCatching { api.voiceDialing() }.getOrNull().orEmpty()
                 // A failed poll is left alone rather than reported as "no
@@ -294,6 +295,17 @@ internal class VoiceCallWatcher(context: Context) {
      * so polling it at the call rate would be a request every two seconds for
      * a file that changes twice a month.
      */
+    /** Callers asked about, with whether they wait for approval and when that was asked. */
+    private val held = mutableMapOf<String, Pair<Boolean, Long>>()
+
+    private suspend fun heldCaller(pk: String): Boolean {
+        val now = System.currentTimeMillis()
+        held[pk]?.takeIf { now - it.second < HELD_TTL_MS }?.let { return it.first }
+        val answer = skychat.callerHeld(SkychatProfile.baseUrl(SkychatProfile.DEFAULT_PORT), pk) ?: return false
+        held[pk] = answer to now
+        return answer
+    }
+
     private suspend fun refreshNames() {
         val now = System.currentTimeMillis()
         if (now - namesAt < NAMES_REFRESH_MS) return
@@ -429,6 +441,7 @@ internal class VoiceCallWatcher(context: Context) {
 
         private const val POLL_MS = 2_000L
         private const val NAMES_REFRESH_MS = 30_000L
+        private const val HELD_TTL_MS = 30_000L
         const val RINGING_NOTIFICATION_ID = 2
 
         const val CHANNEL_RINGING = "call_incoming"

@@ -1407,7 +1407,7 @@
     <string name="chat_allow_notifications">Autoriser les notifications</string>
     <string name="chat_already_in_book">Cette clé est déjà dans votre carnet d’adresses.</string>
     <string name="chat_approval">Approuver d’abord les nouveaux contacts</string>
-    <string name="chat_approval_sub">Les messages des personnes que vous n’avez ni enregistrées ni contactées attendent dans Demandes jusqu’à ce que vous les acceptiez.</string>
+    <string name="chat_approval_sub">Les messages des personnes que vous n’avez ni enregistrées ni contactées attendent dans Demandes jusqu’à ce que vous les acceptiez. Leurs appels ne sonnent pas et y apparaissent comme manqués.</string>
     <string name="chat_approval_needed">approbation requise</string>
     <string name="chat_approval_join_hint">Un administrateur approuve chaque demande. Vous entrez — et recevez la clé — dès que c’est fait.</string>
     <string name="chat_open_join_hint">Adhésion libre : vous êtes admis dès que vous le demandez.</string>

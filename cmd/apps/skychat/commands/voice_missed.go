@@ -199,7 +199,7 @@ func watchMissedCalls(ctx context.Context) {
 			dialing = stillDialing(seen)
 		}
 		pushBlockedCallers(time.Now())
-		resolveCalls(seen, declineBlockedCalls(incoming), active, dialing, time.Now(), recordCall)
+		resolveCalls(seen, declineHeldCalls(declineBlockedCalls(incoming)), active, dialing, time.Now(), recordCall)
 	}
 }
 
@@ -231,6 +231,21 @@ func pushBlockedCallers(now time.Time) {
 	if err := pairRPCCall("VoiceSetBlocked", func(c visorapi.API) error { return c.VoiceSetBlocked(pks) }); err != nil && chatLog != nil {
 		chatLog.Debugf("voice: could not hand the block list to the visor: %v", err)
 	}
+}
+
+// declineHeldCalls declines the calls that wait for approval and returns them all,
+// so a held one is logged as missed and shows among the requests.
+func declineHeldCalls(incoming []string) []string {
+	for _, line := range incoming {
+		id, peer, ok := parseVoiceInvite(line)
+		if !ok || !callerHeld(peer) {
+			continue
+		}
+		if err := pairRPCCall("VoiceDecline", func(c visorapi.API) error { return c.VoiceDecline(id) }); err != nil {
+			appLog("Voice: declining a call from %s, who waits for approval: %v", shortHexPK(peer), err)
+		}
+	}
+	return incoming
 }
 
 // declineBlockedCalls declines the ringing calls from blocked peers and returns
@@ -399,7 +414,11 @@ func recordCall(peer, outcome string, duration time.Duration) {
 	// of something the user was already part of — and a miss the user watched
 	// ring out in the open chat is no interruption either.
 	if outcome == callMissed {
-		notifyOSInboundThread(peer, peer, displayName(peer), text)
+		title := displayName(peer)
+		if callerHeld(peer) {
+			title = "Message request"
+		}
+		notifyOSInboundThread(peer, peer, title, text)
 	}
 	appLog("Voice: %s with %s logged", strings.ToLower(outcome), shortHexPK(peer))
 }

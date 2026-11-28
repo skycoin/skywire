@@ -1313,7 +1313,7 @@
     <string name="chat_allow_notifications">允许通知</string>
     <string name="chat_already_in_book">此公钥已在你的通讯录中。</string>
     <string name="chat_approval">新联系人需先批准</string>
-    <string name="chat_approval_sub">来自你未保存或未联系过的人的消息，会放在“申请”中，直到你接受为止。</string>
+    <string name="chat_approval_sub">来自你未保存或未联系过的人的消息，会放在“申请”中，直到你接受为止。他们的来电不会响铃，会在那里显示为未接来电。</string>
     <string name="chat_approval_needed">需要批准</string>
     <string name="chat_approval_join_hint">每个申请都由管理员批准。批准后，你才能加入并获得密钥。</string>
     <string name="chat_open_join_hint">开放加入：一经申请即可加入。</string>

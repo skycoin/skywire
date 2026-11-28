@@ -235,3 +235,40 @@ func TestPrivacy_BlockListReachesTheVisor(t *testing.T) {
 		t.Fatalf("pushed %v, want [%s]", got, blocked.Hex())
 	}
 }
+
+// With approval on, a call from someone the user has not accepted, named or
+// written to is held like their message would be, and they hear a decline.
+func TestPrivacy_CallerHeldUntilKnown(t *testing.T) {
+	withPrivacyStore(t)
+	withContactStore(t)
+	restoreHistoryStore(t)
+	historyStore = newTempStore(t, history.Limits{})
+	stranger, _ := cipher.GenerateKeyPair()
+	accepted, _ := cipher.GenerateKeyPair()
+	written, _ := cipher.GenerateKeyPair()
+
+	if callerHeld(stranger.Hex()) {
+		t.Fatal("with approval off, nobody is held")
+	}
+	if err := privacyStore.SetApproval(true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := privacyStore.Accept(accepted.Hex()); err != nil {
+		t.Fatal(err)
+	}
+	if err := historyStore.Append(history.Message{
+		Peer: written.Hex(), Outgoing: true, Text: "call me", Timestamp: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !callerHeld(stranger.Hex()) || callerHeld(accepted.Hex()) || callerHeld(written.Hex()) {
+		t.Fatalf("held: stranger=%v accepted=%v written=%v, want true false false",
+			callerHeld(stranger.Hex()), callerHeld(accepted.Hex()), callerHeld(written.Hex()))
+	}
+
+	rr := httptest.NewRecorder()
+	privacyCallerHandler(rr, httptest.NewRequest(http.MethodGet, "/privacy/caller?pk="+stranger.Hex(), nil))
+	if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != `{"held":true}` {
+		t.Fatalf("GET /privacy/caller = %d %s", rr.Code, rr.Body.String())
+	}
+}

@@ -133,6 +133,27 @@ class SkychatApi private constructor(context: Context) {
     @kotlinx.serialization.Serializable
     private data class UnreadCount(val unread: Int = 0)
 
+    /**
+     * Whether a call from [pk] waits for approval, which skychat declines and logs as a request.
+     * Null on any failure, and the call rings: a friend's call that never rings would be worse.
+     */
+    suspend fun callerHeld(baseUrl: String, pk: String): Boolean? = withContext(Dispatchers.IO) {
+        runCatching {
+            client.newCall(
+                Request.Builder()
+                    .url(baseUrl.trimEnd('/') + "/privacy/caller?pk=" + pk)
+                    .header("Authorization", authorization())
+                    .build(),
+            ).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                json.decodeFromString(CallerState.serializer(), resp.body.string()).held
+            }
+        }.getOrNull()
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class CallerState(val held: Boolean = false)
+
     companion object {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
