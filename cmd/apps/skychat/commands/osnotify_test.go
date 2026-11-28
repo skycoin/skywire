@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skychat/group"
 )
 
 // appLogRecorder is the package-wide appLog sink, installed ONCE by TestMain.
@@ -232,5 +233,26 @@ func TestNotifPreview(t *testing.T) {
 	got := notifPreview(long)
 	if r := []rune(got); len(r) != notifPreviewLen+1 || r[notifPreviewLen] != '…' {
 		t.Errorf("truncation: len=%d want %d + ellipsis", len([]rune(got)), notifPreviewLen)
+	}
+}
+
+// An invite link is named by its group before the preview is cut: cut first,
+// the name never made it into the 80 characters (bug channel #158).
+func TestNotifPreviewNamesAnInviteLink(t *testing.T) {
+	owner, _ := cipher.GenerateKeyPair()
+	link, err := group.EncodeInvite(group.Invite{
+		ID: "3080d6f3-d123-4793-af50-3a8ecb9c1b46", Name: "Skywire 中文", OwnerPK: owner, Port: 63954, Mode: group.ModePublic,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := notifPreview(link); got != "🔗 Invite to “Skywire 中文”" {
+		t.Errorf("preview of an invite = %q", got)
+	}
+	if got := notifPreview("join us " + link + " tonight"); got != "join us 🔗 Invite to “Skywire 中文” tonight" {
+		t.Errorf("preview around an invite = %q", got)
+	}
+	if got := notifPreview("skychat:invite:notbase64json"); got != "🔗 Group invite" {
+		t.Errorf("preview of a broken invite = %q", got)
 	}
 }

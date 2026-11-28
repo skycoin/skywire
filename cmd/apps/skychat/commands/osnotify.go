@@ -36,11 +36,14 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/0magnet/osnotify"
+
+	"github.com/skycoin/skywire/pkg/skychat/group"
 )
 
 // osNotify enables host-OS desktop notifications (the --os-notify flag). On by
@@ -293,9 +296,23 @@ func fileKindLabel(name, mimeType string) string {
 	return "File"
 }
 
+// inviteLink matches a group invite link inside message text.
+var inviteLink = regexp.MustCompile(`skychat:invite:[A-Za-z0-9_-]+`)
+
+// inviteNotice names an invite link by its group. Cut to the preview length,
+// the link lost its name and showed as base64 (bug channel #158).
+func inviteNotice(link string) string {
+	inv, err := group.DecodeInvite(link)
+	if err != nil || strings.TrimSpace(inv.Name) == "" {
+		return "🔗 Group invite"
+	}
+	return "🔗 Invite to “" + strings.TrimSpace(inv.Name) + "”"
+}
+
 // notifPreview collapses whitespace and truncates message text for a
-// notification body.
+// notification body. An invite link is named by its group first.
 func notifPreview(s string) string {
+	s = inviteLink.ReplaceAllStringFunc(s, inviteNotice)
 	s = strings.Join(strings.Fields(s), " ")
 	r := []rune(s)
 	if len(r) > notifPreviewLen {

@@ -175,6 +175,8 @@
     <string name="chat_notif_join_request">Solicitud para unirse al grupo</string>
     <string name="chat_notif_message_request">Solicitud de mensaje</string>
     <string name="chat_notif_group_message">Mensaje de grupo</string>
+    <string name="chat_notif_invite_named">Invitación a %1$s</string>
+    <string name="chat_notif_invite">Invitación a un grupo</string>
     <plurals name="chat_notif_join_waiting">
         <item quantity="one">%1$d persona espera unirse a %2$s</item>
         <item quantity="other">%1$d personas esperan unirse a %2$s</item>

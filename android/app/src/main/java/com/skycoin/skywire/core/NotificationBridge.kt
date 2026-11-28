@@ -42,6 +42,18 @@ internal fun localizeFileBody(body: String, voice: String, video: String): Strin
         "$FILE_ICON ",
     )
 
+private val INVITE_NAMED = Regex("\uD83D\uDD17 Invite to \u201C([^\u201D]*)\u201D")
+private const val INVITE_UNNAMED = "\uD83D\uDD17 Group invite"
+
+/**
+ * A notification body with a group invite in the app's language. SkyChat names an invite link by its
+ * group before it cuts the body (osnotify.go inviteNotice): "🔗 Invite to “<name>”", or "🔗 Group invite".
+ */
+internal fun localizeInviteBody(body: String, named: (String) -> String, unnamed: String): String =
+    INVITE_NAMED.replace(body) { m -> "\uD83D\uDD17 " + named(m.groupValues[1]) }
+        .replace(INVITE_UNNAMED, "\uD83D\uDD17 $unnamed")
+
+
 /** One notification, exactly as the visor's hub publishes it. */
 @Serializable
 internal data class NotifyEvent(
@@ -222,7 +234,8 @@ internal class NotificationBridge(context: Context) {
 
     private fun localizedFile(body: String): String {
         val text = AppLocale.localized(app)
-        return localizeFileBody(body, text.getString(R.string.chat_voice_message), text.getString(R.string.chat_video_message))
+        val file = localizeFileBody(body, text.getString(R.string.chat_voice_message), text.getString(R.string.chat_video_message))
+        return localizeInviteBody(file, { text.getString(R.string.chat_notif_invite_named, it) }, text.getString(R.string.chat_notif_invite))
     }
 
     /**
