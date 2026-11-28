@@ -1853,5 +1853,8 @@
     <string name="dex_remove_recent">Remove from list</string>
     <string name="dex_error_not_connected">Not connected to a market.</string>
     <string name="dex_reconnected">Reconnected to the market. Try again.</string>
+    <string name="dex_notif_market_unreachable">Could not reach market %1$s</string>
+    <string name="dex_notif_market_connected">Connected to market %1$s</string>
+    <string name="dex_notif_stopped">The trading client stopped unexpectedly.</string>
     <!-- skydex-native:end -->
 </resources>

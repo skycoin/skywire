@@ -1799,5 +1799,8 @@
     <string name="dex_remove_recent">从列表中移除</string>
     <string name="dex_error_not_connected">未连接到市场。</string>
     <string name="dex_reconnected">已重新连接到市场。请再试一次。</string>
+    <string name="dex_notif_market_unreachable">无法连接到市场 %1$s</string>
+    <string name="dex_notif_market_connected">已连接到市场 %1$s</string>
+    <string name="dex_notif_stopped">交易客户端意外停止。</string>
     <!-- skydex-native:end -->
 </resources>

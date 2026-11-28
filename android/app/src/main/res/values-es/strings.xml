@@ -1895,5 +1895,8 @@
     <string name="dex_remove_recent">Quitar de la lista</string>
     <string name="dex_error_not_connected">No hay conexión con un mercado.</string>
     <string name="dex_reconnected">Se volvió a conectar con el mercado. Inténtalo de nuevo.</string>
+    <string name="dex_notif_market_unreachable">No se pudo conectar con el mercado %1$s</string>
+    <string name="dex_notif_market_connected">Conectado al mercado %1$s</string>
+    <string name="dex_notif_stopped">El cliente de trading se detuvo de forma inesperada.</string>
     <!-- skydex-native:end -->
 </resources>

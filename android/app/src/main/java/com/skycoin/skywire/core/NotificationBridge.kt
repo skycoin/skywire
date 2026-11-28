@@ -53,6 +53,16 @@ internal fun localizeInviteBody(body: String, named: (String) -> String, unnamed
     INVITE_NAMED.replace(body) { m -> "\uD83D\uDD17 " + named(m.groupValues[1]) }
         .replace(INVITE_UNNAMED, "\uD83D\uDD17 $unnamed")
 
+private val DEX_UNREACHABLE = Regex("Could not reach market (.+)")
+private val DEX_CONNECTED = Regex("Connected to market (.+)")
+private const val DEX_STOPPED = "Trading client stopped unexpectedly"
+
+/** A SkyDEX notification in the app's language. skydex-client writes it in English (skydex-client.go Dial). */
+internal fun localizeDexBody(body: String, unreachable: (String) -> String, connected: (String) -> String, stopped: String): String {
+    DEX_UNREACHABLE.matchEntire(body)?.let { return unreachable(it.groupValues[1]) }
+    DEX_CONNECTED.matchEntire(body)?.let { return connected(it.groupValues[1]) }
+    return if (body == DEX_STOPPED) stopped else body
+}
 
 /** One notification, exactly as the visor's hub publishes it. */
 @Serializable
@@ -214,7 +224,19 @@ internal class NotificationBridge(context: Context) {
     // SkyChat stores its call records in English (voice_missed.go callRecordText),
     // and a missed call is the one it notifies.
     private fun shownBody(event: NotifyEvent): String {
-        if (event.app != SKYCHAT) return event.body
+        val text = AppLocale.localized(app)
+        when (event.app) {
+            // skymail notify.go writes an empty subject as "(no subject)".
+            SKYMAIL -> return if (event.body == MAIL_NO_SUBJECT) text.getString(R.string.mail_no_subject) else event.body
+            SKYDEX -> return localizeDexBody(
+                event.body,
+                { text.getString(R.string.dex_notif_market_unreachable, it) },
+                { text.getString(R.string.dex_notif_market_connected, it) },
+                text.getString(R.string.dex_notif_stopped),
+            )
+            SKYCHAT -> Unit
+            else -> return event.body
+        }
         if (event.body == MISSED_CALL) {
             return "$CALL_ICON " + AppLocale.localized(app).getString(R.string.call_missed_title)
         }
@@ -289,6 +311,8 @@ internal class NotificationBridge(context: Context) {
         private const val TAG = "SkywireNotify"
         private const val SKYCHAT = "skychat"
         private const val SKYMAIL = "skymail"
+        private const val SKYDEX = "skydex-client"
+        private const val MAIL_NO_SUBJECT = "(no subject)"
         private const val CALL_ICON = "\uD83D\uDCDE"
         private const val MISSED_CALL = "$CALL_ICON Missed call"
         private val JOIN_WAITING = Regex("(\\d+) waiting to join (.*)", RegexOption.DOT_MATCHES_ALL)
