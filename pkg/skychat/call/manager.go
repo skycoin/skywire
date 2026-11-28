@@ -283,6 +283,14 @@ func (m *Manager) handleInvite(inv Sig, conn net.Conn) {
 		m.ringUnseen(inv, conn)
 		return
 	}
+	// One call at a time, as on a phone line: a second caller hears busy.
+	// Answering it as well put three people in one call (tester, 11-28).
+	if m.busyWith(inv.FromPK, inv.CallID) {
+		m.log.WithField("from", inv.FromPK.Hex()).WithField("call", inv.CallID).Info("voice: incoming call while on another call, answered busy")
+		_ = writeSig(conn, Sig{Type: SigBusy, CallID: inv.CallID, FromPK: m.cfg.LocalPK, Reason: "busy"}) //nolint:errcheck
+		_ = conn.Close()                                                                                  //nolint:errcheck
+		return
+	}
 	if m.cfg.ManualAnswer {
 		// Watched, so that a caller hanging up mid-ring stops the ring here
 		// and now instead of leaving it to run out the timeout. Everything
@@ -338,6 +346,29 @@ func (m *Manager) SetBlocked(pks []cipher.PubKey) {
 	m.mu.Lock()
 	m.blocked = blocked
 	m.mu.Unlock()
+}
+
+// busyWith reports whether a call with someone other than peer is connected, placed or
+// ringing here. The same peer is let through, its last call may still be ending.
+func (m *Manager) busyWith(peer cipher.PubKey, callID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, sess := range m.calls {
+		if id != callID && sess.Peer() != peer {
+			return true
+		}
+	}
+	for id, rc := range m.ringing {
+		if id != callID && rc.inv.FromPK != peer {
+			return true
+		}
+	}
+	for id, d := range m.dialing {
+		if id != callID && d.peer != peer && !d.state.Ended() {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) isBlocked(pk cipher.PubKey) bool {
