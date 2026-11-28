@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -172,8 +173,16 @@ class SkywireCoreService : Service() {
                 var backoffMs = INITIAL_BACKOFF_MS
                 while (!stopRequested) {
                     if (!networkAllowed()) {
-                        notify { it.getString(R.string.core_notification_waiting_wifi) }
-                        while (!stopRequested && !networkAllowed()) delay(BACKOFF_SLICE_MS)
+                        // No network at all is not mobile data being off (bug channel #151).
+                        var shown = 0
+                        while (!stopRequested && !networkAllowed()) {
+                            val text = coreWaitNotice(metered.value)
+                            if (text != shown) {
+                                notify { it.getString(text) }
+                                shown = text
+                            }
+                            delay(BACKOFF_SLICE_MS)
+                        }
                         if (stopRequested) break
                         notify { it.getString(R.string.core_notification_starting) }
                     }
@@ -194,17 +203,20 @@ class SkywireCoreService : Service() {
                         CoreState.Running(System.currentTimeMillis(), attempt)
                     internetWatch?.cancel()
                     internetWatch = launch {
+                        // "Connected" waits for the visor's API, as Home's state does:
+                        // a network alone said it while the visor was still starting (#151).
+                        val apiUp = flow {
+                            emit(false)
+                            while (!VisorApi.get(this@SkywireCoreService).ping()) delay(API_PING_MS)
+                            emit(true)
+                        }
                         combine(
                             Internet.online(this@SkywireCoreService),
                             metered,
                             prefs.boolean(MobileData.PREF_KEY, MobileData.DEFAULT),
-                        ) { online, metered, allowed ->
-                            when {
-                                !online -> R.string.core_notification_offline
-                                metered != true -> R.string.core_notification_running
-                                allowed -> R.string.core_notification_mobile_data
-                                else -> R.string.core_notification_waiting_wifi
-                            }
+                            apiUp,
+                        ) { online, metered, allowed, up ->
+                            coreRunNotice(online, metered, allowed, up)
                         }.distinctUntilChanged().collect { text -> notify { it.getString(text) } }
                     }
                     // The skydns app autostarts with the visor and dials the
@@ -414,6 +426,7 @@ class SkywireCoreService : Service() {
         private const val INITIAL_BACKOFF_MS = 1_000L
         private const val MAX_BACKOFF_MS = 30_000L
         private const val BACKOFF_SLICE_MS = 250L
+        private const val API_PING_MS = 2_000L
         private const val STABLE_RUN_MS = 60_000L
         private const val CONTACTS_PING_MS = 1_000L
         private const val GRACEFUL_STOP_S = 15L
@@ -507,4 +520,17 @@ internal class ProcessLog(private val file: File) {
     private companion object {
         const val MAX_BYTES = 1_500_000L
     }
+}
+
+/** The notification while the visor waits to start: no network at all, or mobile data off on a metered one. */
+internal fun coreWaitNotice(metered: Boolean?): Int =
+    if (metered == null) R.string.core_notification_offline else R.string.core_notification_waiting_wifi
+
+/** The notification while the visor runs; "connected" only once its API answers. */
+internal fun coreRunNotice(online: Boolean, metered: Boolean?, mobileDataAllowed: Boolean, apiUp: Boolean): Int = when {
+    !online -> R.string.core_notification_offline
+    metered == true && !mobileDataAllowed -> R.string.core_notification_waiting_wifi
+    !apiUp -> R.string.core_notification_starting
+    metered != true -> R.string.core_notification_running
+    else -> R.string.core_notification_mobile_data
 }
