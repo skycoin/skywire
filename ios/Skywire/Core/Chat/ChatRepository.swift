@@ -216,6 +216,7 @@ final class ChatRepository: ObservableObject {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.syncNames() }
             group.addTask { await self.syncContacts() }
+            group.addTask { await self.syncNotifySettings() }
             group.addTask { await self.syncPairs() }
             group.addTask { await self.syncPrivacy() }
             group.addTask { await self.syncGroups() }
@@ -661,6 +662,23 @@ final class ChatRepository: ObservableObject {
         for (key, name) in book.contacts where !name.trimmingCharacters(in: .whitespaces).isEmpty {
             let pk = key.lowercased()
             if (names[pk] ?? "").isEmpty { names[pk] = name }
+        }
+    }
+
+    /// The visor's notification settings (#6357), after moving this phone's older ones there once.
+    func syncNotifySettings() async {
+        guard var visor = try? await api.notifySettings() else { return }
+        let local = store.notif
+        if !local.inVisor {
+            for key in Self.mutesToMove(local, visor: visor) {
+                if let after = try? await api.setChatMuted(key, muted: true) { visor = after }
+            }
+            if !local.enabled && visor.enabled, let after = try? await api.setNotifyEnabled(false) { visor = after }
+            store.updateNotif { $0.inVisor = true }
+        }
+        store.updateNotif { n in
+            n.enabled = visor.enabled
+            n.muted = Set(visor.muted)
         }
     }
 

@@ -6,6 +6,8 @@ struct NotifPrefs: Codable, Equatable {
     var enabled = true
     var preview = true
     var muted: Set<String> = []
+    /// Set once these mutes moved to the visor (#6357); from then on its settings are the list.
+    var inVisor = false
 
     init() {}
 
@@ -14,6 +16,7 @@ struct NotifPrefs: Codable, Equatable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         preview = try c.decodeIfPresent(Bool.self, forKey: .preview) ?? true
         muted = try c.decodeIfPresent(Set<String>.self, forKey: .muted) ?? []
+        inVisor = try c.decodeIfPresent(Bool.self, forKey: .inVisor) ?? false
     }
 
     func isMuted(_ key: String) -> Bool { muted.contains(key) || muted.contains(key.lowercased()) }

@@ -309,6 +309,22 @@ public struct ContactsBook: Sendable, Equatable {
     }
 }
 
+/// GET /notify-settings: notifications on or off and the muted chats, kept on the visor (#6357).
+public struct NotifySettings: Sendable, Equatable {
+    public var enabled = true
+    public var muted: [String] = []
+
+    public init(enabled: Bool = true, muted: [String] = []) {
+        self.enabled = enabled
+        self.muted = muted
+    }
+
+    init(_ f: JSONFields) {
+        enabled = f.optionalBool("enabled") ?? true
+        muted = f.strings("muted")
+    }
+}
+
 public struct PrivacyState: Sendable, Equatable {
     public var approval = false
     public var blocked: [String] = []

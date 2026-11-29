@@ -1,3 +1,4 @@
+import CoreClient
 @testable import Skywire
 import XCTest
 
@@ -19,5 +20,13 @@ final class ChatVisorSyncTests: XCTestCase {
 
     func testKeysAreLowerCasedAndAnythingElseIsSkipped() {
         XCTAssertEqual(ChatRepository.contactsFromBook([], book: [c.uppercased(), "not a key", ""]), [c])
+    }
+
+    func testLocalMutesMoveOnceFillingGaps() {
+        var local = NotifPrefs()
+        local.muted = ["g1", "02aa", "g2"]
+        XCTAssertEqual(ChatRepository.mutesToMove(local, visor: NotifySettings(muted: ["g1", "g9"])), ["02aa", "g2"])
+        local.inVisor = true
+        XCTAssertEqual(ChatRepository.mutesToMove(local, visor: NotifySettings()), [])
     }
 }

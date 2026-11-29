@@ -39,6 +39,8 @@ struct ChatSettingsView: View {
             allowed = status == .authorized || status == .provisional || status == .ephemeral
         }
         .task(id: repo.voiceAvailable) { if repo.voiceAvailable { await reloadRing() } }
+        // The desktop chat mutes on the same visor while this screen is closed.
+        .task { await repo.syncNotifySettings() }
         .onDisappear { ringPlayer?.stop() }
         .fileImporter(isPresented: $pickingRing, allowedContentTypes: [.audio]) { result in
             guard case let .success(url) = result else { return }
@@ -72,7 +74,7 @@ struct ChatSettingsView: View {
             }
         }
         ChatSwitchRow(title: L10n.text("chat_notif_enable"), sub: L10n.text("chat_notif_enable_sub"), checked: store.notif.enabled) { on in
-            store.updateNotif { $0.enabled = on }
+            repo.setNotificationsOn(on)
         }
         ChatSwitchRow(title: L10n.text("chat_notif_preview"), sub: L10n.text("chat_notif_preview_sub"), checked: store.notif.preview, enabled: store.notif.enabled) { on in
             store.updateNotif { $0.preview = on }
@@ -86,7 +88,7 @@ struct ChatSettingsView: View {
                 let label = repo.groups.first { $0.id == key }.map { $0.name.isEmpty ? key : $0.name } ?? repo.displayName(key)
                 Text(verbatim: label).skyText(.bodyLarge).foregroundStyle(Color.skyOnSurface).lineLimit(1)
                 Spacer(minLength: 0)
-                Button { store.updateNotif { $0.muted.remove(key) } } label: { Text("chat_unmute") }.buttonStyle(.skyText)
+                Button { repo.setMuted(key, false) } label: { Text("chat_unmute") }.buttonStyle(.skyText)
             }
         }
     }

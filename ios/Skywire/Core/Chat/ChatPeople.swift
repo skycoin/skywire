@@ -84,15 +84,32 @@ extension ChatRepository {
 
     func toggleMute(_ key: String) {
         let muted = isMuted(key)
+        setMuted(key, !muted)
+        note(muted ? L10n.text("chat_note_unmuted") : L10n.text("chat_note_muted"))
+    }
+
+    /// Mutes or unmutes `key` here and on the visor, which holds it for every UI (#6357).
+    func setMuted(_ key: String, _ muted: Bool) {
         store.updateNotif { n in
             if muted {
+                n.muted.insert(key)
+            } else {
                 n.muted.remove(key)
                 n.muted.remove(key.lowercased())
-            } else {
-                n.muted.insert(key)
             }
         }
-        note(muted ? L10n.text("chat_note_unmuted") : L10n.text("chat_note_muted"))
+        Task { _ = try? await api.setChatMuted(key, muted: muted) }
+    }
+
+    /// Turns chat notifications on or off here and on the visor.
+    func setNotificationsOn(_ on: Bool) {
+        store.updateNotif { $0.enabled = on }
+        Task { _ = try? await api.setNotifyEnabled(on) }
+    }
+
+    /// The mutes the phone kept before the visor held them, to move there once, filling gaps only.
+    static func mutesToMove(_ local: NotifPrefs, visor: NotifySettings) -> [String] {
+        local.inVisor ? [] : local.muted.subtracting(visor.muted).sorted()
     }
 
     func setTab(_ tab: String) {

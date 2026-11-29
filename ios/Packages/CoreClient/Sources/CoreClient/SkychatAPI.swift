@@ -354,6 +354,18 @@ extension SkychatClient {
         try await call(.post, "/contacts/book/import", json: ["pks": pks])
     }
 
+    public func notifySettings() async throws -> NotifySettings { NotifySettings(fields(try await call(.get, "/notify-settings"))) }
+
+    @discardableResult
+    public func setNotifyEnabled(_ on: Bool) async throws -> NotifySettings {
+        NotifySettings(fields(try await call(.post, "/notify-settings", json: ["enabled": on])))
+    }
+
+    @discardableResult
+    public func setChatMuted(_ key: String, muted: Bool) async throws -> NotifySettings {
+        NotifySettings(fields(try await call(.post, "/notify-settings", json: ["key": key, "muted": muted])))
+    }
+
     public func profile() async throws -> SkychatProfileInfo { SkychatProfileInfo(fields(try await call(.get, "/profile"))) }
 
     /// Publishes the name; a POST without `avatar` clears the picture, so callers resend the current one.

@@ -70,6 +70,25 @@ final class SkychatAPITests: XCTestCase {
         XCTAssertEqual(server?.requests.last?.jsonObject?["pk"] as? String, "02ef")
     }
 
+    /// mute.go: GET the state; POST `{enabled}` or `{key, muted}`, answered with the new state.
+    func testNotifySettingsReadAndWrite() async throws {
+        let client = try await client { request in
+            request.method == "GET"
+                ? Self.json(#"{"enabled":false,"muted":["g1"]}"#)
+                : Self.json(#"{"enabled":true,"muted":["g1","02ab"]}"#)
+        }
+        let before = try await client.notifySettings()
+        XCTAssertEqual(before, NotifySettings(enabled: false, muted: ["g1"]))
+        let after = try await client.setChatMuted("02ab", muted: true)
+        XCTAssertEqual(after.muted, ["g1", "02ab"])
+        XCTAssertEqual(server?.requests.last?.target, "/notify-settings")
+        XCTAssertEqual(server?.requests.last?.jsonObject?["key"] as? String, "02ab")
+        XCTAssertEqual(server?.requests.last?.jsonObject?["muted"] as? Bool, true)
+        try await client.setNotifyEnabled(false)
+        XCTAssertEqual(server?.requests.last?.jsonObject?["enabled"] as? Bool, false)
+        XCTAssertNil(server?.requests.last?.jsonObject?["key"])
+    }
+
     /// Some group actions answer `{info: …}`, others the bare record.
     func testGroupAnswersEitherShape() async throws {
         let client = try await client { request in
