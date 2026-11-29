@@ -66,6 +66,10 @@ type ui2ChatState struct {
 	mu       sync.Mutex
 	profiles map[string]ui2ChatProfile
 	read     map[string]bool
+	// fetching are the keys whose profile a background fetch is getting,
+	// and fetchSlots bounds how many run at once.
+	fetching   map[string]bool
+	fetchSlots chan struct{}
 }
 
 type ui2ChatProfile struct {
@@ -81,7 +85,41 @@ const (
 	// ui2ChatReadWindow is how old an inbound message may be and still get
 	// a read receipt when its conversation is opened.
 	ui2ChatReadWindow = 7 * 24 * time.Hour
+	// ui2ChatFetchMax is how many profile fetches run in the background at once.
+	ui2ChatFetchMax = 4
 )
+
+// profilesFetch starts a background fetch of each profile in pks the cache
+// lacks or holds stale, and reports whether any of them has none yet.
+func (s *ui2ChatState) profilesFetch(api visorapi.API, pks []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fetching == nil {
+		s.fetching = map[string]bool{}
+		s.fetchSlots = make(chan struct{}, ui2ChatFetchMax)
+	}
+	missing := false
+	for _, hex := range pks {
+		e, cached := s.profiles[hex]
+		if !cached {
+			missing = true
+		}
+		var pk cipher.PubKey
+		if s.fetching[hex] || (cached && time.Since(e.at) < ui2ChatProfileTTL) || pk.Set(hex) != nil {
+			continue
+		}
+		s.fetching[hex] = true
+		go func() {
+			s.fetchSlots <- struct{}{}
+			s.profile(api, pk)
+			<-s.fetchSlots
+			s.mu.Lock()
+			delete(s.fetching, hex)
+			s.mu.Unlock()
+		}()
+	}
+	return missing
+}
 
 // profileName is a cached profile name, without fetching.
 func (s *ui2ChatState) profileName(pk string) string {
@@ -165,9 +203,9 @@ func ui2ChatDataURI(s string) (string, []byte, bool) {
 }
 
 // ui2ChatNames are the names the contact book and the cached profiles give
-// to keys. The contact book wins.
-func (hv *Hypervisor) ui2ChatNames(api visorapi.API, pks []string) map[string]string {
-	names := map[string]string{}
+// to keys, and the keys the contact book names. The contact book wins.
+func (hv *Hypervisor) ui2ChatNames(api visorapi.API, pks []string) (map[string]string, map[string]bool) {
+	names, book := map[string]string{}, map[string]bool{}
 	for _, pk := range pks {
 		if n := hv.chat.profileName(pk); n != "" {
 			names[pk] = n
@@ -178,11 +216,12 @@ func (hv *Hypervisor) ui2ChatNames(api visorapi.API, pks []string) map[string]st
 			for _, k := range c.Keys {
 				if c.Name != "" {
 					names[k.Hex()] = c.Name
+					book[k.Hex()] = true
 				}
 			}
 		}
 	}
-	return names
+	return names, book
 }
 
 // ui2SkychatCall runs one request against the local skychat app.
@@ -225,7 +264,7 @@ func (hv *Hypervisor) ui2ChatDM(api visorapi.API, c ui2.Chat) ui2.Chat {
 		}
 	}
 	c = ui2.ChatOf(c, ms)
-	c.Names = hv.ui2ChatNames(api, c.Peers)
+	c.Names, c.Contacts = hv.ui2ChatNames(api, c.Peers)
 	c.Notify = hv.ui2ChatNotify()
 	c.Privacy = hv.ui2ChatPrivacy()
 	return c
@@ -275,12 +314,26 @@ func (hv *Hypervisor) ui2ChatRooms(api visorapi.API, c ui2.Chat, group string) u
 			c.GMsgs = append(c.GMsgs, m)
 		}
 	}
+	var members []string
 	if c.Group != nil {
 		for _, m := range c.Group.Members {
-			pks = append(pks, m.Hex())
+			members = append(members, m.Hex())
 		}
 	}
-	c.Names = hv.ui2ChatNames(api, pks)
+	pks = append(pks, members...)
+	c.Names, c.Contacts = hv.ui2ChatNames(api, pks)
+	if _, ok := c.Names[c.PK]; !ok {
+		if p, err := api.ProfileGet(); err == nil && p.Name != "" {
+			c.Names[c.PK] = p.Name
+		}
+	}
+	var others []string
+	for _, m := range members {
+		if _, ok := c.Names[m]; !ok && m != c.PK {
+			others = append(others, m)
+		}
+	}
+	c.NamesPending = hv.chat.profilesFetch(api, others)
 	return c
 }
 
@@ -375,7 +428,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatRooms(c, true))
 		case "gsend":
 			c.Mode = "groups"
-			text, err := r.FormValue("text"), error(nil)
+			text, err := ui2.GroupMentionBody(r.FormValue("text"), r.FormValue("mentions")), error(nil)
 			if rt := r.FormValue("reply_to"); rt != "" {
 				text, err = ui2.GroupReplyBody(text, rt, r.FormValue("reply_preview"))
 			}
@@ -596,7 +649,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 			for _, h := range c.Hits {
 				pks = append(pks, h.Peer)
 			}
-			c.Names = hv.ui2ChatNames(ctx.API, pks)
+			c.Names, c.Contacts = hv.ui2ChatNames(ctx.API, pks)
 		}
 		hv.render(w, r, ui2.ChatHits(c))
 	case "privacy":
@@ -649,6 +702,15 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 		}
 		if err == nil {
 			_, err = ctx.API.ContactsPut(contacts.Contact{Name: name, Keys: []cipher.PubKey{pk}})
+		}
+		if group != "" {
+			c.Mode = "groups"
+			c = hv.ui2ChatInfo(ctx.API, c, group)
+			if err != nil {
+				c.Err = err.Error()
+			}
+			hv.render(w, r, ui2.ChatRoomInfo(c))
+			return
 		}
 		if err != nil {
 			hv.render(w, r, ui2.Toast(err.Error(), true))
@@ -715,7 +777,7 @@ func (hv *Hypervisor) ui2ChatSettingsRender(w http.ResponseWriter, r *http.Reque
 		c.Profile = &p
 	}
 	if c.Privacy != nil {
-		c.Names = hv.ui2ChatNames(ctx.API, c.Privacy.Blocked)
+		c.Names, c.Contacts = hv.ui2ChatNames(ctx.API, c.Privacy.Blocked)
 	}
 	hv.render(w, r, ui2.ChatSettings(c))
 }

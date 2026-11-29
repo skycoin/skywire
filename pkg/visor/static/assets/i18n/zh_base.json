@@ -2303,7 +2303,9 @@
       "rotate-confirm": "Make a new room key? Members get it automatically.",
       "pick-picture": "Choose a picture",
       "picture-too-big": "That picture does not fit in 32 KiB even at low quality. Try a simpler one.",
-      "not-an-image": "That file is not an image this browser can read."
+      "not-an-image": "That file is not an image this browser can read.",
+      "mention-members": "Mention a member",
+      "mentioned": "You were mentioned"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",

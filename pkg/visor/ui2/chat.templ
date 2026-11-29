@@ -148,7 +148,7 @@ templ ChatPeers(c Chat, oob bool) {
 }
 
 templ chatRow(c Chat, r ChatRow) {
-	<a class={ "tg-row", templ.KV("active", r.Active) } href={ templ.URL(r.Href) } data-conv={ r.ID } data-in={ r.inboundAttr() } data-search={ r.searchAttr() }>
+	<a class={ "tg-row", templ.KV("active", r.Active) } href={ templ.URL(r.Href) } data-conv={ r.ID } data-in={ r.inboundAttr() } data-at={ r.mentionedAttr() } data-search={ r.searchAttr() }>
 		@chatAvatar(r.ID, r.Name, r.Avatar, "")
 		<div class="tg-row-main">
 			<div class="tg-row-top">
@@ -184,6 +184,7 @@ templ chatRow(c Chat, r ChatRow) {
 				if c.Privacy.Requesting(r.ID) {
 					<span class="badge">{ T(ctx, "ui2.chat.request") }</span>
 				}
+				<span class="tg-badge tg-at" data-at-badge hidden title={ T(ctx, "ui2.chat.mentioned") } aria-label={ T(ctx, "ui2.chat.mentioned") }>{ "@" }</span>
 				<span class="tg-badge" data-badge hidden></span>
 			</div>
 		</div>
@@ -214,7 +215,7 @@ templ chatBubble(c Chat, l ChatLine) {
 	if l.Day != "" {
 		<div class="tg-day"><span>{ l.Day }</span></div>
 	}
-	<div class={ "tg-msg", templ.KV("out", l.Out), templ.KV("first", l.First), templ.KV("last", l.Last) } data-msg={ l.ID }>
+	<div class={ "tg-msg", templ.KV("out", l.Out), templ.KV("first", l.First), templ.KV("last", l.Last), templ.KV("mention", l.Mention) } data-msg={ l.ID }>
 		if c.Mode == "groups" && !l.Out {
 			if l.Last {
 				@chatAvatar(l.From, c.NameOf(l.From), c.avatarURL(l.From), "xs")
@@ -238,12 +239,21 @@ templ chatBubble(c Chat, l ChatLine) {
 				if l.File.Name != "" {
 					@chatFile(l.File)
 				}
-				<div class="tg-text">{ l.Text }@chatMeta(c, l)</div>
+				<div class="tg-text">
+					for _, p := range c.TextParts(l.Text) {
+						if p.PK != "" {
+							<span class={ "tg-mention", templ.KV("me", p.PK == c.PK) } title={ p.PK }>{ p.Text }</span>
+						} else {
+							{ p.Text }
+						}
+					}
+					@chatMeta(c, l)
+				</div>
 			}
 		</div>
 		if l.ID != "" && !l.Deleted {
 			<div class="tg-acts">
-				<button class="icon-btn" type="button" data-reply={ l.ID } data-reply-quote={ l.Text } title={ T(ctx, "ui2.chat.reply") } aria-label={ T(ctx, "ui2.chat.reply") }><span class="mi">reply</span></button>
+				<button class="icon-btn" type="button" data-reply={ l.ID } data-reply-quote={ c.MentionNamed(l.Text) } title={ T(ctx, "ui2.chat.reply") } aria-label={ T(ctx, "ui2.chat.reply") }><span class="mi">reply</span></button>
 				if l.Out && c.Mode != "groups" {
 					<button class="icon-btn" type="button" hx-post={ c.url("/delete") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
 				}
@@ -386,7 +396,9 @@ templ chatRoomMain(c Chat) {
 							<input type="hidden" name="group" value={ c.Group.ID }/>
 							<input type="hidden" name="reply_to" value="" data-reply-input/>
 							<input type="hidden" name="reply_preview" value="" data-reply-preview/>
+							<input type="hidden" name="mentions" value="" data-mention-input/>
 							@chatReplyBar()
+							@chatMentionPop(c)
 							<div class="tg-compose-row">
 								<textarea name="text" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
 								<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
@@ -464,15 +476,38 @@ templ ChatRoomInfo(c Chat) {
 			}
 			<div class="tg-info-sec">
 				<div class="small dim">{ T(ctx, "ui2.chat.members-title") }</div>
+				if c.NamesPending {
+					<span hidden hx-get={ c.url("/groups/info?group=" + c.Group.ID) } hx-trigger="load delay:4s" hx-target="#chat-info" hx-swap="outerHTML"></span>
+				}
 				for _, m := range c.MemberRows() {
 					<div class="tg-member" data-labels>
-						@chatAvatar(m.PK, m.Name, c.avatarURL(m.PK), "xs")
-						@chatName(m.Name, m.PK, "tg-name")
+						@chatAvatar(m.PK, m.Name, c.avatarURL(m.PK), "sm")
+						<div class="tg-member-text">
+							if m.Name != "" {
+								<div class="tg-name">
+									{ m.Name }
+									if m.Self {
+										<span class="dim">({ T(ctx, "skychat.you") })</span>
+									}
+								</div>
+								<div class="tg-member-key mono" data-copy={ m.PK } title={ m.PK }>{ chatShortKey(m.PK) }</div>
+							} else {
+								<div class="tg-name mono" data-copy={ m.PK } title={ m.PK }>
+									<span data-label-for={ m.PK }>{ chatShortKey(m.PK) }</span>
+									if m.Self {
+										<span class="dim">({ T(ctx, "skychat.you") })</span>
+									}
+								</div>
+							}
+						</div>
 						if m.Role != "" {
 							<span class="badge">{ chatGroupTerm(ctx, m.Role) }</span>
 						}
 						if m.Muted {
 							<span class="mi dim" title={ T(ctx, "ui2.chat.muted") }>volume_off</span>
+						}
+						if !m.Self && !m.Contact {
+							<button class="icon-btn" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": m.PK, "group": c.Group.ID}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.add-contact") } aria-label={ T(ctx, "ui2.chat.add-contact") }><span class="mi">person_add</span></button>
 						}
 						if c.Moderator() && !m.Self && m.Role != "owner" {
 							@chatMemberAction(c, m.PK, "mute", m.Muted)
@@ -536,6 +571,24 @@ templ ChatPassword(c Chat) {
 			</form>
 		</div>
 	</details>
+}
+
+// chatMentionPop is the member list the composer offers after @. The page
+// script filters it as the name is typed and records each pick.
+templ chatMentionPop(c Chat) {
+	if rows := c.MentionRows(); len(rows) > 0 {
+		<div class="tg-mention-pop" data-mention-pop hidden role="listbox" aria-label={ T(ctx, "ui2.chat.mention-members") }>
+			for _, m := range rows {
+				<button class="tg-mention-opt" type="button" role="option" tabindex="-1" data-mention-pick={ c.mentionPickJSON(m) } data-mention-search={ chatMentionSearch(c.LabelOf(m.PK), m.PK) }>
+					@chatAvatar(m.PK, m.Name, c.avatarURL(m.PK), "xs")
+					<span class="tg-mention-name">{ c.LabelOf(m.PK) }</span>
+					if m.Name != "" {
+						<span class="tg-mention-key mono">{ chatShortKey(m.PK) }</span>
+					}
+				</button>
+			}
+		</div>
+	}
 }
 
 templ chatReplyBar() {
@@ -619,7 +672,7 @@ templ chatPeerMenu(c Chat) {
 	<details class="tg-pop right">
 		<summary class="icon-btn" title={ T(ctx, "ui2.chat.more") } aria-label={ T(ctx, "ui2.chat.more") }><span class="mi">more_vert</span></summary>
 		<div class="tg-pop-body tg-menu">
-			if c.NameOf(c.Peer) == "" {
+			if !c.Contacts[c.Peer] {
 				<button class="tg-menu-item" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-swap="none"><span class="mi">person_add</span>{ T(ctx, "ui2.chat.add-contact") }</button>
 			}
 			if c.Privacy != nil {

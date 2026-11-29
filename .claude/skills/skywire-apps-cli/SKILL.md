@@ -73,7 +73,13 @@ set, `-t` is optional (PK comes from `--via`). NOTE this shadows the global
 
 Read-only: `list`, `info <id>`, `address <id>`, `resolve <addr|invite>`,
 `catalog [host-pk]` (omit host = own listing), `history <id> [-n/--limit] [--list-groups] [--raw]`,
-`listen [--since RFC3339] [--interval 1s] [--raw]`.
+`listen [--since RFC3339] [--interval 1s] [--raw]`, `members <id> [--no-fetch]` (each member's
+contact or published profile name; fetches profiles over the network unless `--no-fetch`).
+
+Mentions: a mention in a body is `@` and a member's whole PK (old visors show it as text).
+`send <id> <text> --mention <pk|alias|contact>` (repeatable) turns `@NAME` in the text into
+the mention, else puts it first. `listen`/`history` text prints `@NAME` where the contact book
+or profile names it; `--json` keeps the body and adds `mentions` and `mentions_you`.
 Mutating: `create -n/--name (req) [-k/--kind public|private|channel] [-m/--mode (deprecated alias for --kind)] [--member <pk>…] [--listed] [--no-peer-backfill]`,
 `invite <id>`, `publish <id> on|off`, `join <invite|addr>`, `ask-again <id>`,
 `add <id> <pk>`, `promote <id> <pk>`, `demote <id> <pk>`,

@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/skycoin/skywire/pkg/cipher"
+	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -61,6 +64,11 @@ type Chat struct {
 
 	// Names maps a public key to its contact book or profile name.
 	Names map[string]string
+	// Contacts are the keys the contact book names.
+	Contacts map[string]bool
+	// NamesPending is whether profiles of the open room's members are still
+	// being fetched, so its member list reloads once they arrive.
+	NamesPending bool
 
 	// Direct messages.
 	History bool
@@ -253,26 +261,33 @@ func chatHue(id string) string {
 
 // ChatRow is one conversation in the list.
 type ChatRow struct {
-	ID       string
-	Href     string
-	Name     string // empty shows ID, which the page's labels may replace
-	Mono     bool
-	Avatar   string
-	Preview  string
-	Mine     bool // the preview is a message this visor sent
-	Time     time.Time
-	Inbound  []int64 // unix ms of the latest inbound messages, for the unread badge
-	Active   bool
-	Group    *visorapi.GroupInfo
-	Disabled string // a room's pending or declined state
+	ID      string
+	Href    string
+	Name    string // empty shows ID, which the page's labels may replace
+	Mono    bool
+	Avatar  string
+	Preview string
+	Mine    bool // the preview is a message this visor sent
+	Time    time.Time
+	Inbound []int64 // unix ms of the latest inbound messages, for the unread badge
+	// Mentioned are the unix ms of the inbound messages that mention this
+	// visor, for the mention badge.
+	Mentioned []int64
+	Active    bool
+	Group     *visorapi.GroupInfo
+	Disabled  string // a room's pending or declined state
 }
 
 // chatInboundMax caps how many inbound times a row carries for its badge.
 const chatInboundMax = 99
 
-func (r ChatRow) inboundAttr() string {
-	s := make([]string, len(r.Inbound))
-	for i, t := range r.Inbound {
+func (r ChatRow) inboundAttr() string { return chatTimesAttr(r.Inbound) }
+
+func (r ChatRow) mentionedAttr() string { return chatTimesAttr(r.Mentioned) }
+
+func chatTimesAttr(ts []int64) string {
+	s := make([]string, len(ts))
+	for i, t := range ts {
 		s[i] = strconv.FormatInt(t, 10)
 	}
 	return strings.Join(s, " ")
@@ -357,7 +372,7 @@ func (c Chat) RoomRows() []ChatRow {
 		mine := m.SenderPK.Hex() == c.PK
 		if !m.TS.Before(r.Time) || r.Preview == "" {
 			r.Time, r.Mine = m.TS, mine
-			r.Preview = chatClip(groupText(m.Text), 60)
+			r.Preview = chatClip(c.MentionNamed(groupText(m.Text)), 60)
 			if n := c.NameOf(m.SenderPK.Hex()); n != "" && !mine {
 				r.Preview = n + ": " + r.Preview
 			}
@@ -366,6 +381,12 @@ func (c Chat) RoomRows() []ChatRow {
 			r.Inbound = append(r.Inbound, m.TS.UnixMilli())
 			if len(r.Inbound) > chatInboundMax {
 				r.Inbound = r.Inbound[1:]
+			}
+			if c.mentionsMe(groupText(m.Text)) {
+				r.Mentioned = append(r.Mentioned, m.TS.UnixMilli())
+				if len(r.Mentioned) > chatInboundMax {
+					r.Mentioned = r.Mentioned[1:]
+				}
 			}
 		}
 	}
@@ -392,6 +413,8 @@ type ChatLine struct {
 	File      ChatFile
 	// TSNano names a group message for delete for everyone.
 	TSNano int64
+	// Mention is whether an inbound room message mentions this visor.
+	Mention bool
 
 	Day   string // set on the first line of a day
 	First bool   // first of a run from one sender
@@ -428,7 +451,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 			switch {
 			case isGroupReply(m.Text):
 				r, _ := ParseGroupReply(m.Text)
-				l.Text, l.Quote = r.Text, chatClip(r.ToPreview, 80)
+				l.Text, l.Quote = r.Text, chatClip(c.MentionNamed(r.ToPreview), 80)
 				l.ReplyTo = GroupMsgID(r.ToSender, r.ToTS)
 			case isGroupFile(m.Text):
 				f, _ := parseGroupFile(m.Text)
@@ -437,6 +460,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 				f, _ := parseGroupForward(m.Text)
 				l.Text, l.Forwarded = f.Text, true
 			}
+			l.Mention = !l.Out && c.mentionsMe(l.Text)
 			ls = append(ls, l)
 		}
 	} else {
@@ -517,7 +541,7 @@ func (c Chat) MemberRows() []ChatMember {
 	out := make([]ChatMember, 0, len(g.Members))
 	for _, m := range g.Members {
 		pk := m.Hex()
-		r := ChatMember{PK: pk, Name: c.NameOf(pk), Muted: in(muted, pk), Self: pk == c.PK}
+		r := ChatMember{PK: pk, Name: c.NameOf(pk), Muted: in(muted, pk), Self: pk == c.PK, Contact: c.Contacts[pk]}
 		switch {
 		case m == g.OwnerPK:
 			r.Role = "owner"
@@ -538,6 +562,18 @@ type ChatMember struct {
 	Role  string // owner, admin or ""
 	Muted bool
 	Self  bool
+	// Contact is whether the contact book has the member.
+	Contact bool
+}
+
+// chatMentionSearch is what the composer matches a typed name against: any
+// part of the label, or the start of the key after the last space.
+func chatMentionSearch(label, pk string) string { return strings.ToLower(label + " " + pk) }
+
+// mentionPickJSON is the composer's pick of member m, for the page script.
+func (c Chat) mentionPickJSON(m ChatMember) string {
+	b, _ := json.Marshal(ChatMentionPick{PK: m.PK, Name: c.LabelOf(m.PK)}) //nolint:errcheck
+	return string(b)
 }
 
 // Moderator is whether this visor may manage the open room's members.
@@ -879,4 +915,116 @@ func (c Chat) MyRole() string {
 		}
 	}
 	return string(c.Group.Role)
+}
+
+// LabelOf is how the page names a key: its contact or profile name, else
+// the start and end of the key.
+func (c Chat) LabelOf(pk string) string {
+	if n := c.NameOf(pk); n != "" {
+		return n
+	}
+	return chatShortKey(pk)
+}
+
+// ChatTextPart is a piece of a bubble's text: plain text, or a mention of
+// PK written as @ and its label.
+type ChatTextPart struct {
+	Text string
+	PK   string
+}
+
+// TextParts splits a room message into text and mentions
+// (skychatgroup.MentionParts). A direct message is all text.
+func (c Chat) TextParts(text string) []ChatTextPart {
+	if c.Mode != "groups" {
+		return []ChatTextPart{{Text: text}}
+	}
+	ps := skychatgroup.MentionParts(text)
+	out := make([]ChatTextPart, 0, len(ps))
+	for _, p := range ps {
+		if p.PK.Null() {
+			out = append(out, ChatTextPart{Text: p.Text})
+			continue
+		}
+		pk := p.PK.Hex()
+		out = append(out, ChatTextPart{Text: skychatgroup.MentionPrefix + c.LabelOf(pk), PK: pk})
+	}
+	return out
+}
+
+// MentionNamed is text with each mention written as @ and its label, for a
+// preview or a quote.
+func (c Chat) MentionNamed(text string) string {
+	if !strings.Contains(text, skychatgroup.MentionPrefix) {
+		return text
+	}
+	var b strings.Builder
+	for _, p := range c.TextParts(text) {
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
+
+// mentionsMe is whether a room message mentions this visor.
+func (c Chat) mentionsMe(text string) bool {
+	var pk cipher.PubKey
+	return pk.Set(c.PK) == nil && skychatgroup.MentionIncludes(text, pk)
+}
+
+// MentionRows are the members the composer offers after @, this visor left
+// out.
+func (c Chat) MentionRows() []ChatMember {
+	var out []ChatMember
+	for _, m := range c.MemberRows() {
+		if !m.Self {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// ChatMentionPick is a member the composer offered and the label it wrote
+// after @ in the draft.
+type ChatMentionPick struct {
+	PK   string `json:"pk"`
+	Name string `json:"name"`
+}
+
+// GroupMentionBody writes each picked member's @label in text as its
+// mention. picks is the composer's JSON list. The longest labels go first,
+// and a label followed by a letter or digit is part of a longer word.
+func GroupMentionBody(text, picks string) string {
+	var ps []ChatMentionPick
+	if picks == "" || json.Unmarshal([]byte(picks), &ps) != nil {
+		return text
+	}
+	sort.SliceStable(ps, func(i, j int) bool { return len(ps[i].Name) > len(ps[j].Name) })
+	for _, p := range ps {
+		var pk cipher.PubKey
+		if strings.TrimSpace(p.Name) == "" || pk.Set(p.PK) != nil {
+			continue
+		}
+		text = chatMentionReplace(text, skychatgroup.MentionPrefix+p.Name, skychatgroup.MentionText(pk))
+	}
+	return text
+}
+
+func chatMentionReplace(text, label, mention string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(text, label)
+		if i < 0 {
+			b.WriteString(text)
+			return b.String()
+		}
+		end := i + len(label)
+		next, _ := utf8.DecodeRuneInString(text[end:])
+		b.WriteString(text[:i])
+		if end < len(text) && (unicode.IsLetter(next) || unicode.IsDigit(next)) {
+			b.WriteString(label)
+		} else {
+			b.WriteString(mention)
+		}
+		text = text[end:]
+	}
 }

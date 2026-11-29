@@ -651,7 +651,77 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (ta) { ta.value = ''; grow(ta); ta.focus(); }
 		var ri = el.querySelector('[data-reply-input]');
 		if (ri) { ri.value = ''; el.querySelector('[data-reply-show]').hidden = true; }
+		var mi = el.querySelector('[data-mention-input]');
+		if (mi) mi.value = '';
 		fromEnd = 0;
+	});
+
+	// Mentions: @ in a room's composer offers its members. A pick writes @
+	// and the member's name, and the form carries the picks so the server
+	// writes each as the member's whole key (pkg/skychat/group/mention.go).
+	function mentionPop(ta) { return ta && ta.form && ta.form.querySelector('[data-mention-pop]'); }
+	function mentionQuery(ta) {
+		var m = /(^|\s)@([^\s@]*)$/.exec(ta.value.slice(0, ta.selectionStart));
+		return m ? { q: m[2].toLowerCase(), at: ta.selectionStart - m[2].length - 1 } : null;
+	}
+	function mentionShown(pop) { return Array.prototype.filter.call(pop.querySelectorAll('[data-mention-pick]'), function (o) { return !o.hidden; }); }
+	function mentionMark(pop, i) {
+		var opts = mentionShown(pop);
+		opts.forEach(function (o, j) { o.classList.toggle('on', j === i); o.setAttribute('aria-selected', j === i ? 'true' : 'false'); });
+		if (opts[i]) opts[i].scrollIntoView({ block: 'nearest' });
+	}
+	function mentionFilter(ta) {
+		var pop = mentionPop(ta);
+		if (!pop) return;
+		var mq = mentionQuery(ta), n = 0;
+		pop.querySelectorAll('[data-mention-pick]').forEach(function (o) {
+			var s = o.getAttribute('data-mention-search'), k = s.lastIndexOf(' ');
+			o.hidden = !mq || n >= 8 || (s.slice(0, k).indexOf(mq.q) < 0 && s.slice(k + 1).indexOf(mq.q) !== 0);
+			if (!o.hidden) n++;
+		});
+		pop.hidden = n === 0;
+		if (n) mentionMark(pop, 0);
+	}
+	function mentionPick(ta, o) {
+		var mq = mentionQuery(ta), pop = mentionPop(ta);
+		if (!mq || !o) return;
+		var p = JSON.parse(o.getAttribute('data-mention-pick')), end = ta.selectionStart, ins = '@' + p.name + ' ';
+		ta.value = ta.value.slice(0, mq.at) + ins + ta.value.slice(end);
+		ta.selectionStart = ta.selectionEnd = mq.at + ins.length;
+		var inp = ta.form.querySelector('[data-mention-input]'), picks = [];
+		try { picks = JSON.parse(inp.value || '[]'); } catch (_) { picks = []; }
+		if (!picks.some(function (x) { return x.pk === p.pk; })) picks.push(p);
+		inp.value = JSON.stringify(picks);
+		pop.hidden = true;
+		grow(ta);
+		ta.focus();
+	}
+	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-enter-send]')) mentionFilter(e.target); });
+	document.addEventListener('keydown', function (e) {
+		var ta = e.target, pop = ta.matches && ta.matches('[data-enter-send]') && mentionPop(ta);
+		if (!pop || pop.hidden) return;
+		var opts = mentionShown(pop), i = opts.findIndex(function (o) { return o.classList.contains('on'); });
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			mentionMark(pop, (i + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length);
+		} else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.isComposing) {
+			mentionPick(ta, opts[Math.max(i, 0)]);
+		} else if (e.key === 'Escape') {
+			pop.hidden = true;
+		} else {
+			return;
+		}
+		e.preventDefault();
+		e.stopPropagation();
+	}, true);
+	document.addEventListener('mousedown', function (e) {
+		var o = e.target.closest && e.target.closest('[data-mention-pick]');
+		if (!o) return;
+		e.preventDefault();
+		mentionPick(o.closest('form').querySelector('[data-enter-send]'), o);
+	});
+	document.addEventListener('focusout', function (e) {
+		var pop = e.target.matches && e.target.matches('[data-enter-send]') && mentionPop(e.target);
+		if (pop) pop.hidden = true;
 	});
 
 	// A profile picture that does not load leaves the initials.
@@ -682,6 +752,8 @@ document.addEventListener('DOMContentLoaded', function () {
 			if (fresh || (id === open && visible)) seen[id] = Math.max(seen[id] || 0, newest);
 			var n = ins.filter(function (t) { return t > (seen[id] || 0); }).length, b = row.querySelector('[data-badge]');
 			if (b) { b.textContent = n > 99 ? '99+' : String(n); b.hidden = n === 0; }
+			var at = row.querySelector('[data-at-badge]');
+			if (at) at.hidden = !(row.getAttribute('data-at') || '').split(' ').filter(Boolean).some(function (t) { return Number(t) > (seen[id] || 0); });
 		});
 		store(key, JSON.stringify(seen));
 	}
