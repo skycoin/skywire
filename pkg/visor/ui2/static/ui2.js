@@ -717,14 +717,31 @@ document.addEventListener('DOMContentLoaded', function () {
 		var p = JSON.parse(o.getAttribute('data-mention-pick')), end = ta.selectionStart, ins = '@' + p.name + ' ';
 		ta.value = ta.value.slice(0, mq.at) + ins + ta.value.slice(end);
 		ta.selectionStart = ta.selectionEnd = mq.at + ins.length;
-		var inp = ta.form.querySelector('[data-mention-input]'), picks = [];
-		try { picks = JSON.parse(inp.value || '[]'); } catch (_) { picks = []; }
-		if (!picks.some(function (x) { return x.pk === p.pk; })) picks.push(p);
-		inp.value = JSON.stringify(picks);
+		mentionRecord(ta.form, p);
 		pop.hidden = true;
 		grow(ta);
 		ta.focus();
 	}
+	function mentionRecord(f, p) {
+		var inp = f.querySelector('[data-mention-input]'), picks = [];
+		try { picks = JSON.parse(inp.value || '[]'); } catch (_) { picks = []; }
+		if (!picks.some(function (x) { return x.pk === p.pk; })) picks.push(p);
+		inp.value = JSON.stringify(picks);
+	}
+	// The profile panel's Mention writes @name at the composer's caret.
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-mention-from]');
+		var f = b && document.getElementById('chat-form'), ta = f && f.querySelector('[data-enter-send]');
+		if (!ta || !f.querySelector('[data-mention-input]')) return;
+		var p = JSON.parse(b.getAttribute('data-mention-from')), pre = ta.value.slice(0, ta.selectionStart);
+		var ins = (pre && !/\s$/.test(pre) ? ' @' : '@') + p.name + ' ';
+		ta.value = pre + ins + ta.value.slice(ta.selectionEnd);
+		ta.selectionStart = ta.selectionEnd = pre.length + ins.length;
+		mentionRecord(f, p);
+		panelClose();
+		grow(ta);
+		ta.focus();
+	});
 	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-enter-send]')) mentionFilter(e.target); });
 	document.addEventListener('keydown', function (e) {
 		var ta = e.target, pop = ta.matches && ta.matches('[data-enter-send]') && mentionPop(ta);
@@ -1019,6 +1036,14 @@ document.addEventListener('DOMContentLoaded', function () {
 		e.stopPropagation();
 		panelClose();
 	}, true);
+	// A click outside the panel closes it, unless it opens another panel or
+	// lands in a menu or dialog.
+	document.addEventListener('click', function (e) {
+		var t = e.target;
+		if (!panelOpen() || !t.closest || !t.isConnected) return;
+		if (t.closest('#chat-info, [hx-target="#chat-info"], .tg-ctx, dialog, details, .toast')) return;
+		panelClose();
+	});
 
 	function replyCancel(f) {
 		f.querySelector('[data-reply-input]').value = '';
