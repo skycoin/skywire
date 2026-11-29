@@ -212,15 +212,23 @@ enum ChatText {
         }
     }
 
+    /// My role in `g`: the record says only owner or member, and an admin is a member
+    /// listed in `admins`, so it read "member" before.
+    static func groupRole(_ g: GroupInfo, me: String) -> String {
+        if g.role == "owner" { return "owner" }
+        if !g.role.isEmpty && g.role != "member" { return g.role }
+        if !me.isEmpty && g.admins.contains(where: { $0.lowercased() == me.lowercased() }) { return "admin" }
+        return "member"
+    }
+
     /// `role · N members · kind · state`, the line under a group's name (index.html _groupSubtitle).
-    static func groupSubtitle(_ g: GroupInfo) -> String {
+    static func groupSubtitle(_ g: GroupInfo, me: String) -> String {
         var parts: [String] = []
-        if g.role.isEmpty || g.role == "member" {
-            parts.append(L10n.text("chat_role_member"))
-        } else if g.role == "owner" {
-            parts.append(L10n.text("chat_role_owner"))
-        } else {
-            parts.append(g.role)
+        switch groupRole(g, me: me) {
+        case "member": parts.append(L10n.text("chat_role_member"))
+        case "owner": parts.append(L10n.text("chat_role_owner"))
+        case "admin": parts.append(L10n.text("chat_tag_admin"))
+        case let role: parts.append(role)
         }
         let n = String(g.members.count)
         parts.append(g.members.count == 1 ? L10n.format("chat_members_one", n) : L10n.format("chat_members_many", n))

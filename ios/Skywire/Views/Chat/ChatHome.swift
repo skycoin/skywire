@@ -329,7 +329,7 @@ private struct GroupRow: View {
         let summary = repo.summaries[g.id]
         ConversationRow(
             title: g.name.isEmpty ? g.id : g.name,
-            preview: summary?.last.map { ChatText.preview($0, own: true, group: true, sender: repo.displayName($0.from)) } ?? ChatText.groupSubtitle(g),
+            preview: summary?.last.map { ChatText.preview($0, own: true, group: true, sender: repo.displayName($0.from)) } ?? ChatText.groupSubtitle(g, me: repo.myPk),
             time: summary?.last?.ts,
             avatar: AnyView(ChatAvatar(
                 key: g.id, label: g.name, size: 48, kind: g.isChannel ? .channel : .group, version: g.avatar.hashValue,

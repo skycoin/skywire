@@ -366,7 +366,7 @@ struct ChatSearchView: View {
             if !list.isEmpty {
                 ChatSectionTitle(text: channel ? L10n.text("chat_channels") : L10n.text("chat_groups"))
                 ForEach(list) { g in
-                    ChatSimpleRow(key: g.id, title: g.name.isEmpty ? g.id : g.name, sub: ChatText.groupSubtitle(g), kind: channel ? .channel : .group) { nav.openThread(g.id) }
+                    ChatSimpleRow(key: g.id, title: g.name.isEmpty ? g.id : g.name, sub: ChatText.groupSubtitle(g, me: repo.myPk), kind: channel ? .channel : .group) { nav.openThread(g.id) }
                 }
             }
         }

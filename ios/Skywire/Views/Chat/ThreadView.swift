@@ -290,7 +290,7 @@ struct ThreadView: View {
 
     private var subtitle: String {
         if saved { return L10n.text("chat_saved_sub") }
-        if let group { return ChatText.groupSubtitle(group) }
+        if let group { return ChatText.groupSubtitle(group, me: repo.myPk) }
         if isGroup { return "" }
         var parts: [String] = []
         if let p = repo.presence[key] {

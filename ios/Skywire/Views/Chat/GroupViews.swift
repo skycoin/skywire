@@ -131,7 +131,7 @@ struct GroupSettingsView: View {
                            load: g.avatar.isEmpty ? nil : { @MainActor [avatar = g.avatar] in DataURL.decode(avatar) })
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: g.name.isEmpty ? g.id : g.name).skyText(.titleMedium).foregroundStyle(Color.skyOnSurface)
-                    Text(verbatim: ChatText.groupSubtitle(g)).skyText(.bodySmall).foregroundStyle(Color.skyOnSurfaceVariant)
+                    Text(verbatim: ChatText.groupSubtitle(g, me: repo.myPk)).skyText(.bodySmall).foregroundStyle(Color.skyOnSurfaceVariant)
                 }
             }
             if founder {
