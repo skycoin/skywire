@@ -53,7 +53,7 @@ data class PairUi(
 )
 
 /** One list row's live facts. */
-data class ThreadSummary(val last: ChatMessage? = null, val unread: Int = 0)
+data class ThreadSummary(val last: ChatMessage? = null, val unread: Int = 0, val mentioned: Boolean = false)
 
 /** Group backlog paging. */
 data class HistPage(val cursor: String? = null, val done: Boolean = false, val loading: Boolean = false, val loaded: Boolean = false)
@@ -90,6 +90,9 @@ class ChatRepository private constructor(internal val app: Context) {
     val links = MutableStateFlow<Map<String, LinkState>>(emptyMap())
     val uploads = MutableStateFlow<Map<String, Pair<Long, Long>>>(emptyMap())
     val groupUnread = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** Groups with an unread message that mentions this visor. */
+    val groupMentioned = MutableStateFlow<Set<String>>(emptySet())
     val hist = MutableStateFlow<Map<String, HistPage>>(emptyMap())
     val summaries = MutableStateFlow<Map<String, ThreadSummary>>(emptyMap())
 
@@ -312,7 +315,7 @@ class ChatRepository private constructor(internal val app: Context) {
             val seen = store.state.value.readUpTo[key] ?: 0L
             list.count { !it.mine && it.ts > seen }
         }
-        summaries.update { it + (key to ThreadSummary(last, unread)) }
+        summaries.update { it + (key to ThreadSummary(last, unread, key in groupMentioned.value)) }
     }
 
     internal fun recomputeAll() {
@@ -323,6 +326,7 @@ class ChatRepository private constructor(internal val app: Context) {
     fun markRead(key: String) {
         if (isGroupKey(key)) {
             if ((groupUnread.value[key] ?: 0) != 0) groupUnread.update { it - key }
+            if (key in groupMentioned.value) groupMentioned.update { it - key }
             recompute(key)
             return
         }

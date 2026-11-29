@@ -210,6 +210,7 @@ internal object SseDispatch {
         val open = repo.openKey.value == gid && com.skycoin.skywire.core.AppVisibility.isForeground.value
         if (sender != me && !open) {
             repo.groupUnread.update { it + (gid to ((it[gid] ?: 0) + 1)) }
+            if (mentionsKey(msg.text, me)) repo.groupMentioned.update { it + gid }
             repo.recompute(gid)
         }
     }
