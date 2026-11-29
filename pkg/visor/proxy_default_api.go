@@ -1001,6 +1001,10 @@ func (proxyDefaultAPI) GroupUnsend(_ visorapi.GroupUnsendArgs) error {
 	return ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) GroupRemoveMessage(_ visorapi.GroupRemoveMessageArgs) error {
+	return ErrProxyNotSupported
+}
+
 func (proxyDefaultAPI) GroupPoll(_ time.Time) ([]visorapi.GroupMessage, error) {
 	return nil, ErrProxyNotSupported
 }

@@ -418,6 +418,9 @@ type Session struct {
 	// state after applyModLeaf mutates it, so the manager can persist it.
 	// Parallel to onRosterChange. See SetModChangeHandler.
 	onModChange func(ModState)
+	// onMessageRemoved runs after a message remove record is applied. See
+	// SetMessageRemovedHandler.
+	onMessageRemoved func(RemovedMessage)
 	// onKeyChange is invoked with the converged key state after a
 	// rotation is applied or issued. Parallel to onModChange, but not
 	// best-effort decoration: losing a rotation across a restart leaves
@@ -2736,6 +2739,7 @@ func (s *Session) ReplayHistoryThrough(handler MessageHandler, cap int) {
 	}
 	newest := &replayHeap{keys: make(map[string]struct{}, cap)}
 	keys := s.decryptionKeys()
+	removed := s.RemovedMessages()
 	walk := func(path string, value []byte) bool { //nolint:unparam // Walk requires bool return; replay never stops early
 		if strings.HasSuffix(path, "/heartbeat") {
 			return true
@@ -2773,6 +2777,9 @@ func (s *Session) ReplayHistoryThrough(handler MessageHandler, cap int) {
 			msg.Text = string(plain)
 			msg.Ciphertext = nil
 			msg.Nonce = nil
+		}
+		if removedMessagesMatch(removed, msg.SenderPK, msg.TS.UnixNano(), func() (string, bool) { return msg.Text, true }) {
+			return true
 		}
 		if newest.Len() == cap {
 			delete(newest.keys, heap.Pop(newest).(replayItem).key)
@@ -2898,6 +2905,15 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool) {
 			s.applyRosterLeaf(ev.Value)
 		case strings.HasPrefix(ev.Path, AdminPathPrefix+"/"):
 			s.applyAdminLeaf(ev.Value)
+		case strings.HasPrefix(ev.Path, removalPathPrefix+"/"):
+			// Mirrored verbatim like a message, so the record spreads
+			// as far as the message did. The issuer's signature is
+			// what readers check, not ours.
+			if s.modLeafApply(ev.Value) && s.pub != nil && s.shouldMirrorLeaves() {
+				if err := s.pub.Put(ev.Path, ev.Value); err != nil {
+					s.log.WithError(err).WithField("path", ev.Path).Debug("group: mirroring a message remove record failed")
+				}
+			}
 		case strings.HasPrefix(ev.Path, ModerationPathPrefix+"/"):
 			s.applyModLeaf(ev.Value)
 		}
@@ -2976,6 +2992,13 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool) {
 				s.log.WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
 					WithField("reason", why).
 					Debug("group: dropping leaf from restricted sender")
+				continue
+			}
+			// Before the mirror below, so a removed message is never
+			// served again from this feed. See message_remove.go.
+			if s.leafRemoved(msg) {
+				s.log.WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
+					Debug("group: dropping leaf an admin removed")
 				continue
 			}
 		}

@@ -54,6 +54,8 @@ type ModState struct {
 	// PeerBackfillDisabled mirrors Record.PeerBackfillDisabled — a
 	// group-wide admin toggle that converges through this same envelope.
 	PeerBackfillDisabled bool
+	// RemovedMessages mirrors Record.RemovedMessages.
+	RemovedMessages []RemovedMessage
 }
 
 // modStateOf builds a snapshot from a Record.
@@ -65,6 +67,7 @@ func modStateOf(r Record) ModState {
 		ReadOnly:             r.ReadOnly,
 		ReadOnlySince:        r.ReadOnlySince,
 		PeerBackfillDisabled: r.PeerBackfillDisabled,
+		RemovedMessages:      append([]RemovedMessage(nil), r.RemovedMessages...),
 	}
 }
 
@@ -76,6 +79,7 @@ func (m ModState) applyTo(r *Record) {
 	r.ReadOnly = m.ReadOnly
 	r.ReadOnlySince = m.ReadOnlySince
 	r.PeerBackfillDisabled = m.PeerBackfillDisabled
+	r.RemovedMessages = append([]RemovedMessage(nil), m.RemovedMessages...)
 }
 
 func copyMuteTimes(in map[string]time.Time) map[string]time.Time {
@@ -110,6 +114,7 @@ func (s *Session) moderationLocked() ModState {
 		// zeroed: the toggle would appear to apply and then immediately
 		// revert.
 		PeerBackfillDisabled: s.cfg.Record.PeerBackfillDisabled,
+		RemovedMessages:      append([]RemovedMessage(nil), s.cfg.Record.RemovedMessages...),
 	}
 }
 
@@ -137,6 +142,9 @@ func (s *Session) SetModeration(st ModState) []cipher.PubKey {
 	s.mutedSince = copyMuteTimes(st.MutedSince)
 	s.readOnly = st.ReadOnly
 	s.readOnlySince = st.ReadOnlySince
+	// A removal cannot be undone, so a snapshot read before one landed
+	// must not drop it.
+	st.RemovedMessages = removedMessagesUnion(st.RemovedMessages, s.cfg.Record.RemovedMessages)
 	st.applyTo(&s.cfg.Record)
 	s.membersMu.Unlock()
 	return newlyBanned
@@ -286,20 +294,25 @@ func (s *Session) publishModMutationAt(op ModOp, peerPK cipher.PubKey, parentSeq
 // letting a promoted admin silence them would be a takeover primitive
 // (promote self, ban founder, own the group).
 func (s *Session) applyModLeaf(body []byte) {
+	s.modLeafApply(body)
+}
+
+// modLeafApply is applyModLeaf reporting whether the leaf changed state.
+func (s *Session) modLeafApply(body []byte) bool {
 	body, ok := s.openOrPark(familyMod, body)
 	if !ok {
-		return
+		return false
 	}
 	var m ModerationMutation
 	if err := json.Unmarshal(body, &m); err != nil {
-		return
+		return false
 	}
 	if m.GroupID.String() != s.cfg.Record.ID {
-		return
+		return false
 	}
 	if err := VerifyMod(m); err != nil {
 		s.log.WithError(err).Debug("group: reconcile: rejecting moderation mutation with bad signature")
-		return
+		return false
 	}
 
 	s.membersMu.Lock()
@@ -307,13 +320,31 @@ func (s *Session) applyModLeaf(body []byte) {
 		s.membersMu.Unlock()
 		s.log.WithField("issuer", m.IssuerPK.String()).
 			Debug("group: reconcile: rejecting moderation mutation from non-admin issuer")
-		return
+		return false
 	}
-	if (m.Op == ModOpBan || m.Op == ModOpMute) && m.PeerPK == s.cfg.Record.OwnerPK {
+	founderTarget := m.PeerPK == s.cfg.Record.OwnerPK
+	if founderTarget && (m.Op == ModOpBan || m.Op == ModOpMute ||
+		(m.Op == ModOpMessageRemove && m.IssuerPK != s.cfg.Record.OwnerPK)) {
 		s.membersMu.Unlock()
 		s.log.WithField("issuer", m.IssuerPK.String()).
 			Warn("group: reconcile: refusing moderation mutation against founder")
-		return
+		return false
+	}
+	// A removal cannot be undone, so replaying one changes nothing and it
+	// needs no freshness gate. It also stays off the per-target watermark,
+	// which would otherwise let a removal outrank a later ban or unmute.
+	if m.Op == ModOpMessageRemove {
+		if time.Until(m.IssuedAt) > maxMutationSkew {
+			s.membersMu.Unlock()
+			return false
+		}
+		rm, changed := s.messageRemoveRecordLocked(m)
+		st := s.moderationLocked()
+		s.membersMu.Unlock()
+		if changed {
+			s.messageRemoveEnforce(rm, st)
+		}
+		return changed
 	}
 	// Freshness gate — without it, a replayed ModOpUnban lifts a standing
 	// ban and a replayed ModOpUnmute lifts a restriction, using nothing
@@ -330,7 +361,7 @@ func (s *Session) applyModLeaf(body []byte) {
 			WithField("issued_at", m.IssuedAt.UnixNano()).
 			WithField("watermark", s.mutationSeen[wmKey].UnixNano()).
 			Debug("XXDEBUG group: reconcile: rejecting stale moderation mutation")
-		return
+		return false
 	}
 	s.mutationSeen = recordMutation(s.mutationSeen, wmKey, m.IssuedAt)
 	s.cfg.Record.MutationSeen = copyWatermarks(s.mutationSeen)
@@ -424,7 +455,7 @@ func (s *Session) applyModLeaf(body []byte) {
 	s.persistWatermarks(seenSnapshot)
 
 	if !changed {
-		return
+		return false
 	}
 	s.log.WithField("op", int(m.Op)).WithField("peer", m.PeerPK.String()).
 		Debug("group: reconcile: applied moderation mutation")
@@ -462,6 +493,7 @@ func (s *Session) applyModLeaf(body []byte) {
 	if s.onModChange != nil {
 		s.onModChange(modSnapshot)
 	}
+	return true
 }
 
 // BroadcastModeration re-publishes the current moderation state as
@@ -522,4 +554,5 @@ func (s *Session) BroadcastModeration() {
 			s.log.WithError(err).Debug("group: BroadcastModeration: peer-backfill publish failed")
 		}
 	}
+	s.removalsBroadcast(st.RemovedMessages)
 }

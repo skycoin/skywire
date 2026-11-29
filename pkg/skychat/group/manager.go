@@ -58,6 +58,9 @@ type Manager struct {
 
 	onMessageMu sync.RWMutex
 	onMessage   MessageHandler
+	// onMessageRemoved is guarded by onMessageMu. See
+	// SetMessageRemovedHandler.
+	onMessageRemoved func(groupID string, rm RemovedMessage)
 
 	// onJoinRequestNotify is fired when a new join request lands on
 	// this visor's approval queue, so the app layer can raise an SSE
@@ -1725,6 +1728,7 @@ func (m *Manager) openLocked(r Record) (*Session, error) {
 	// Off this session's receive pump: ending the membership closes the session.
 	sess.SetRemovedHandler(func() { go func() { _ = m.terminate(r.ID, StatusRemoved) }() }) //nolint:errcheck
 	sess.SetModChangeHandler(m.persistModeration(r.ID))
+	sess.SetMessageRemovedHandler(func(rm RemovedMessage) { m.messageRemovedNotify(r.ID, rm) })
 	// Key rotations converge through the same gossip channel, and the
 	// converged key MUST survive a restart — see persistKeys.
 	sess.SetKeyChangeHandler(m.persistKeys(r.ID))

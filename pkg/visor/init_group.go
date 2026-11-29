@@ -181,7 +181,7 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 		if err != nil {
 			log.WithError(err).Warn("Grouping: history store open failed; persistence disabled this run")
 		} else {
-			adapter := &groupHistoryAdapter{store: hStore, log: log}
+			adapter := &groupHistoryAdapter{store: hStore, log: log, removed: mgr.MessageRemoved}
 			histFetcher = adapter
 			inbox.hist = adapter
 			log.WithField("db", histPath).Info("Grouping: history persistence enabled")
@@ -195,6 +195,7 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 	}
 
 	mgr.SetMessageHandler(inbox.deliver)
+	mgr.SetMessageRemovedHandler(inbox.removedDrop)
 	v.parkGroupJoins(mgr)
 
 	v.initLock.Lock()
@@ -256,6 +257,9 @@ func profileProvider(s *skychatprofile.Store) skychatgroup.ProfileProvider {
 type groupHistoryAdapter struct {
 	store *history.BoltStore
 	log   *logging.Logger
+	// removed reports a message a group admin removed; see
+	// skychatgroup.Manager.MessageRemoved. nil hides nothing.
+	removed func(groupID string, sender cipher.PubKey, ts time.Time, text string) bool
 }
 
 // AppendGroup implements groupHistorySink (write path).
@@ -290,25 +294,14 @@ func (a *groupHistoryAdapter) ListByGroup(groupID string, limit int) ([]visorapi
 	if err != nil {
 		return nil, err
 	}
-	out := make([]visorapi.GroupMessage, 0, len(hMsgs))
-	for _, m := range hMsgs {
-		var senderPK cipher.PubKey
-		if err := senderPK.Set(m.SenderPK); err != nil {
-			// Skip any record with an invalid PK on disk rather than
-			// failing the whole query. Should never happen if the
-			// write path always validates, but defends against schema
-			// drift.
-			a.log.WithError(err).WithField("group", groupID).Debug("grouping: history skip bad pk")
-			continue
-		}
-		out = append(out, visorapi.GroupMessage{
-			GroupID:  m.GroupID,
-			SenderPK: senderPK,
-			Text:     m.Text,
-			TS:       m.Timestamp,
-		})
-	}
-	return out, nil
+	return a.toVisorMessages(groupID, hMsgs, "history"), nil
+}
+
+// DeleteGroupMessage erases the stored copies of a message an admin removed.
+func (a *groupHistoryAdapter) DeleteGroupMessage(groupID string, rm skychatgroup.RemovedMessage) (int, error) {
+	return a.store.DeleteGroupMessage(groupID, rm.SenderPK.Hex(), time.Unix(0, rm.TSNano).UTC(), func(text string) bool {
+		return skychatgroup.MessageSHA256(text) == rm.SHA256
+	})
 }
 
 // Groups implements GroupHistoryFetcher.
@@ -347,6 +340,11 @@ func (a *groupHistoryAdapter) toVisorMessages(groupID string, hMsgs []history.Gr
 				Debugf("grouping: %s skip bad pk", what)
 			continue
 		}
+		// Hidden on read too, for a row stored before the remove record
+		// arrived or one the delete missed.
+		if a.removed != nil && a.removed(groupID, senderPK, m.Timestamp, m.Text) {
+			continue
+		}
 		out = append(out, visorapi.GroupMessage{
 			GroupID:  m.GroupID,
 			SenderPK: senderPK,
@@ -373,21 +371,7 @@ func (a *groupHistoryAdapter) ListGroupSince(groupID string, since time.Time) ([
 	if err != nil {
 		return nil, err
 	}
-	out := make([]visorapi.GroupMessage, 0, len(hMsgs))
-	for _, m := range hMsgs {
-		var senderPK cipher.PubKey
-		if err := senderPK.Set(m.SenderPK); err != nil {
-			a.log.WithError(err).WithField("group", groupID).Debug("grouping: history-since skip bad pk")
-			continue
-		}
-		out = append(out, visorapi.GroupMessage{
-			GroupID:  m.GroupID,
-			SenderPK: senderPK,
-			Text:     m.Text,
-			TS:       m.Timestamp,
-		})
-	}
-	return out, nil
+	return a.toVisorMessages(groupID, hMsgs, "history-since"), nil
 }
 
 // groupHistoryPurgeEnded drops the stored history of every group already

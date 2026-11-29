@@ -53,9 +53,12 @@ testing, useless for durable whitelists.
 
 ## Features built on skychat
 
-- **`group` — owner-centric group chat** over CXO feeds: `create`, `invite`
+- **`group` — federated group chat** over CXO feeds: `create`, `invite`
   /`join`, `send`/`listen`, `history`, `promote`/`demote`/`leave`,
   `list`/`info`. `public` or `private` (AES key shipped in the invite link).
+  Admins moderate with `ban`/`mute`/`read-only` and can delete any message
+  for everyone with `remove <group> <pk> <ts>`; see
+  [skychat-visor.md](skychat-visor.md#moderation).
 - **`pair` — per-partner pairing**: `--pair-enable` brings up per-partner
   CXO pair feeds (HTTP `/pair` + handshake). `pair add` (request),
   `accept`/`decline`, `send`, `list`, `remove`. **Note:** `pair poll` has

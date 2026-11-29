@@ -1995,6 +1995,11 @@ func (rc *rpcClient) GroupUnsend(args GroupUnsendArgs) error {
 	return rc.Call("GroupUnsend", &args, &struct{}{})
 }
 
+// GroupRemoveMessage implements API.
+func (rc *rpcClient) GroupRemoveMessage(args GroupRemoveMessageArgs) error {
+	return rc.Call("GroupRemoveMessage", &args, &struct{}{})
+}
+
 // GroupPoll implements API.
 func (rc *rpcClient) GroupPoll(since time.Time) ([]GroupMessage, error) {
 	var resp []GroupMessage

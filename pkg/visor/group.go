@@ -21,6 +21,7 @@ package visor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -748,6 +749,48 @@ func (v *Visor) GroupUnsend(args visorapi.GroupUnsendArgs) error {
 	return mgr.Unsend(args.ID, args.TS)
 }
 
+// GroupRemoveMessage deletes another member's message for everyone. Admin
+// only. The body the signed record pins is read from the group's feeds, or
+// from the history store when no feed holds the message any more.
+func (v *Visor) GroupRemoveMessage(args visorapi.GroupRemoveMessageArgs) error {
+	mgr := v.groupManager()
+	if mgr == nil {
+		return ErrGroupingDisabled
+	}
+	text, ok := mgr.MessageText(args.ID, args.SenderPK, args.TS)
+	if !ok {
+		text, ok = v.groupHistoryText(args.ID, args.SenderPK, args.TS)
+	}
+	if !ok {
+		return fmt.Errorf("group: no message from %s at %d in %s", args.SenderPK, args.TS, args.ID)
+	}
+	return mgr.RemoveMessage(args.ID, args.SenderPK, args.TS, text)
+}
+
+// groupHistoryText finds the stored text of one group message.
+func (v *Visor) groupHistoryText(id string, sender cipher.PubKey, tsNano int64) (string, bool) {
+	v.initLock.RLock()
+	hist := v.grouping.history
+	v.initLock.RUnlock()
+	if hist == nil {
+		return "", false
+	}
+	ts := time.Unix(0, tsNano)
+	msgs, err := hist.ListGroupSince(id, ts.Add(-time.Nanosecond))
+	if err != nil {
+		return "", false
+	}
+	for _, m := range msgs {
+		if m.TS.After(ts) {
+			break
+		}
+		if m.SenderPK == sender && m.TS.UnixNano() == tsNano {
+			return m.Text, true
+		}
+	}
+	return "", false
+}
+
 // GroupPoll returns the messages that arrived after since. Callers move
 // since to the newest Arrived they got, not the newest TS, or they miss
 // history that a joiner is sent after newer messages.
@@ -1064,6 +1107,9 @@ type groupHistorySink interface {
 	// AppendGroup stores one message. Returns nil on success, or an
 	// error that the caller should log but not propagate.
 	AppendGroup(groupID, senderPK, text string, ts time.Time, outgoing bool) error
+	// DeleteGroupMessage erases the stored copies of a message a group
+	// admin removed.
+	DeleteGroupMessage(groupID string, rm skychatgroup.RemovedMessage) (int, error)
 }
 
 // groupSub is a single live-subscription registered against the inbox.
@@ -1167,6 +1213,26 @@ func (g *groupInbox) deliver(groupID string, senderPK cipher.PubKey, msg skychat
 	// upstream code path put it there.
 	if mgr != nil {
 		mgr.MarkMessageDelivered(groupID, msg.TS)
+	}
+}
+
+// removedDrop forgets a message a group admin removed after it was
+// delivered: out of the ring that polls and listen read, and out of the
+// history store.
+func (g *groupInbox) removedDrop(groupID string, rm skychatgroup.RemovedMessage) {
+	g.mu.Lock()
+	kept := g.buf[:0]
+	for _, m := range g.buf {
+		if m.GroupID == groupID && m.SenderPK == rm.SenderPK && m.TS.UnixNano() == rm.TSNano &&
+			skychatgroup.MessageSHA256(m.Text) == rm.SHA256 {
+			continue
+		}
+		kept = append(kept, m)
+	}
+	g.buf = kept
+	g.mu.Unlock()
+	if g.hist != nil {
+		_, _ = g.hist.DeleteGroupMessage(groupID, rm) //nolint:errcheck // the read path still hides it
 	}
 }
 

@@ -1503,6 +1503,9 @@ func (mc *mockRPCClient) GroupFileKey(_ GroupFileKeyArgs) (GroupFileKeyResult, e
 // GroupUnsend implements API.
 func (mc *mockRPCClient) GroupUnsend(_ GroupUnsendArgs) error { return nil }
 
+// GroupRemoveMessage implements API.
+func (mc *mockRPCClient) GroupRemoveMessage(_ GroupRemoveMessageArgs) error { return nil }
+
 // GroupPoll implements API.
 func (mc *mockRPCClient) GroupPoll(_ time.Time) ([]GroupMessage, error) { return nil, nil }
 

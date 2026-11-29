@@ -457,6 +457,14 @@ type GroupUnsendArgs struct {
 	TS int64  `json:"ts"`
 }
 
+// GroupRemoveMessageArgs is the RPC input for GroupRemoveMessage: the
+// message an admin deletes for everyone, by sender and UnixNano TS.
+type GroupRemoveMessageArgs struct {
+	ID       string        `json:"id"`
+	SenderPK cipher.PubKey `json:"sender_pk"`
+	TS       int64         `json:"ts"`
+}
+
 // GroupHistoryPageArgs is the RPC input for GroupHistoryPage.
 type GroupHistoryPageArgs struct {
 	GroupID string `json:"group_id"`

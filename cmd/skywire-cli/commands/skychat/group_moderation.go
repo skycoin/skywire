@@ -58,9 +58,8 @@ func memberCmd(use, short, done string, call func(visorapi.API, string, cipher.P
 var (
 	groupApproveCmd = memberCmd("approve", "Admin: admit a PK whose join request is pending", "approved",
 		visorapi.API.GroupApproveJoin)
-	groupRemoveCmd = memberCmd("remove", "Admin: remove a member (they can ask to join again)", "removed",
-		visorapi.API.GroupRemoveMember)
-	groupBanCmd = memberCmd("ban", "Admin: remove a member and refuse their future join requests", "banned",
+	groupRemoveCmd = groupRemoveCmdBuild()
+	groupBanCmd    = memberCmd("ban", "Admin: remove a member and refuse their future join requests", "banned",
 		visorapi.API.GroupBanMember)
 	groupUnbanCmd = memberCmd("unban", "Admin: lift a ban (the PK is not re-added)", "unbanned",
 		visorapi.API.GroupUnbanMember)
@@ -69,6 +68,49 @@ var (
 	groupUnmuteCmd = memberCmd("unmute", "Admin: let a muted member post again", "unmuted",
 		visorapi.API.GroupUnmuteMember)
 )
+
+// groupRemoveCmdBuild is "remove <group-id> <pk>" for a member, extended
+// with an optional timestamp that removes one message of that member.
+func groupRemoveCmdBuild() *cobra.Command {
+	cmd := memberCmd("remove", "Admin: remove a member, or with a timestamp delete one of their messages for everyone", "removed",
+		visorapi.API.GroupRemoveMember)
+	memberRun := cmd.Run
+	cmd.Use = "remove <group-id> <pk> [ts-unixnano]"
+	cmd.Long = `Admin only.
+
+With two arguments, remove a member from the group. They can ask to join
+again.
+
+With a third argument, delete the message that member sent at that
+UnixNano timestamp (the ts field in ` + "`group history --json`" + `) for
+everyone. Admins drop it from their feeds and every member hides it. A
+member who already saved a copy, or runs an older client, can keep it.
+Use ` + "`group unsend`" + ` for your own messages.`
+	cmd.Args = cobra.RangeArgs(2, 3)
+	cmd.Run = func(cmd *cobra.Command, args []string) {
+		if len(args) == 2 {
+			memberRun(cmd, args)
+			return
+		}
+		var pk cipher.PubKey
+		if err := pk.Set(args[1]); err != nil {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid pk %q: %w", args[1], err))
+		}
+		ts, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid ts (want UnixNano int): %w", err))
+		}
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		if err := rpcClient.GroupRemoveMessage(visorapi.GroupRemoveMessageArgs{ID: args[0], SenderPK: pk, TS: ts}); err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		internal.PrintOutput(cmd.Flags(), nil, fmt.Sprintf("removed message %d from %s in group %s\n", ts, pk, args[0]))
+	}
+	return cmd
+}
 
 var groupDenyCmd = &cobra.Command{
 	Use:   "deny <group-id> <pk>",
