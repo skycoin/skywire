@@ -394,6 +394,15 @@ func (r *RPC) GroupUnsend(req *visorapi.GroupUnsendArgs, _ *struct{}) (err error
 	return r.visor.GroupUnsend(*req)
 }
 
+// GroupRemoveMessage deletes another member's message for everyone. Admin only.
+func (r *RPC) GroupRemoveMessage(req *visorapi.GroupRemoveMessageArgs, _ *struct{}) (err error) {
+	defer rpcutil.LogCall(r.log, "GroupRemoveMessage", req)(nil, &err)
+	if req == nil {
+		return fmt.Errorf("nil request")
+	}
+	return r.visor.GroupRemoveMessage(*req)
+}
+
 // GroupPoll drains inbound group messages with TS strictly after Since.
 func (r *RPC) GroupPoll(req *visorapi.GroupPollRequest, out *[]visorapi.GroupMessage) (err error) {
 	defer rpcutil.LogCall(r.log, "GroupPoll", req)(out, &err)

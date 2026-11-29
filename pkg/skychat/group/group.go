@@ -1,18 +1,22 @@
 // Package group pkg/skychat/group/group.go c3-app-chat
 // built on top of skywire's existing CXO TreeStore feeds.
 //
-// Architecture (D1, "owner-centric single feed"):
+// Architecture (federated, admins aggregate):
 //
-//   - One member ("owner") publishes the group's single CXO feed.
-//     The feed's SubscriberAllowlist enumerates every group member so
-//     only they can subscribe.
-//   - Other members subscribe to that feed. They receive messages but
-//     don't publish; outgoing messages are POSTed to the owner over
-//     the existing 1:1 skychat /message endpoint with a group_id tag,
-//     and the owner relays them into the feed.
-//   - Owner offline → group is read-only until owner comes back.
-//     Acceptable v1 limit. Phase 2 (project memo) shifts to
-//     distributed publishers so this isn't a SPOF.
+//   - Every member publishes its own signed messages to its own CXO
+//     feed (Manager.SendToGroup). Each feed's SubscriberAllowlist is the
+//     member set, so only members can subscribe.
+//   - Admins are aggregators. They follow every member and republish
+//     each verified leaf verbatim onto their own feed. Readers check the
+//     author's signature, so an admin can omit a message but not alter it.
+//   - Non-admins follow every admin plus a bounded ring of peers. With
+//     peer backfill on, any member mirrors what it receives, so the group
+//     stays readable while no admin is online.
+//   - Roster, admin, moderation and key changes are signed envelopes that
+//     ride the same feeds and converge through the reconcilers. An
+//     envelope counts only when a current admin signed it.
+//   - The old owner relay (SubmitToOwner) is kept only as a fallback for
+//     a member whose own publisher is not up yet.
 //
 // Group type: the Kind field is the single user-facing switch. It
 // selects BOTH admission (who may join) and payload encryption,
@@ -41,9 +45,10 @@
 // unchanged; Kind is derived from it for legacy records by EnsureKind.
 // Read encryption through Record.Encrypted(), not by comparing Mode.
 //
-// Moderation state (Banned / Muted / ReadOnly) rides alongside the
-// roster and converges through the same signed-gossip reconciler. See
-// moderation.go for the envelope and the enforcement-point table.
+// Moderation state (Banned / Muted / ReadOnly / RemovedMessages) rides
+// alongside the roster and converges through the same signed-gossip
+// reconciler. See moderation.go for the envelope and the enforcement-point
+// table, and message_remove.go for an admin deleting a message.
 //
 // The key is not fixed for the life of the group. Evicting a member
 // rotates it, sealed per remaining member over secp256k1 ECDH, so losing
@@ -432,6 +437,11 @@ type Record struct {
 	// converged — the reader gate cannot otherwise tell "sent while
 	// quieted" from "sent last week".
 	ReadOnlySince time.Time `json:"read_only_since,omitempty"`
+
+	// RemovedMessages lists the messages an admin deleted for everyone,
+	// newest last and capped at RemovedMessagesCap. Gossiped through
+	// ModOpMessageRemove; see message_remove.go.
+	RemovedMessages []RemovedMessage `json:"removed_messages,omitempty"`
 
 	// AESKey is the 32-byte AES-256-GCM key currently used to encrypt
 	// outgoing messages. Set iff Mode == ModePrivate. Reaches a joiner in

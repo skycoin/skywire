@@ -28,6 +28,8 @@
 //	            | local composer lock                           |
 //	read-only   | reader-side drop of non-admin msgs/ leaves +  | cooperative
 //	            | local composer lock                           |
+//	remove msg  | every honest visor deletes the leaf from its  | cooperative
+//	            | own feed + reader-side drop; message_remove.go|
 //
 // "Cooperative" means a patched client can still emit bytes onto its
 // own feed. It cannot make anyone render them: the mute/read-only
@@ -46,6 +48,7 @@ package group
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,6 +106,11 @@ const (
 	// ModOpPeerBackfillOff restricts serving to admins only — the
 	// original topology. Group-scope, PeerPK zero.
 	ModOpPeerBackfillOff ModOp = 8
+
+	// ModOpMessageRemove deletes one message for everyone. PeerPK is its
+	// sender, and MessageTSNano and MessageSHA256 pin the exact message so
+	// the record cannot be pointed at another one. See message_remove.go.
+	ModOpMessageRemove ModOp = 9
 )
 
 // isGroupScoped reports whether op targets the group as a whole rather
@@ -114,7 +122,7 @@ func (o ModOp) isGroupScoped() bool {
 
 // isValid reports whether op is a defined moderation op.
 func (o ModOp) isValid() bool {
-	return o >= ModOpBan && o <= ModOpPeerBackfillOff
+	return o >= ModOpBan && o <= ModOpMessageRemove
 }
 
 // ModerationMutation is one signed moderation instruction, issued by
@@ -131,6 +139,11 @@ type ModerationMutation struct {
 	IssuedAt  time.Time     `json:"issued_at"`
 	IssuerPK  cipher.PubKey `json:"issuer_pk"`
 	Signature cipher.Sig    `json:"signature"`
+
+	// MessageTSNano and MessageSHA256 name the target of ModOpMessageRemove
+	// and must be zero for every other op.
+	MessageTSNano int64  `json:"message_ts_nano,omitempty"`
+	MessageSHA256 string `json:"message_sha256,omitempty"`
 }
 
 // ErrGossipBanFounder is returned when a moderation mutation would ban
@@ -156,6 +169,15 @@ func canonicalBytesMod(m ModerationMutation) []byte {
 	binary.BigEndian.PutUint64(ts[:], uint64(m.IssuedAt.UTC().UnixNano())) //nolint:gosec
 	buf = append(buf, ts[:]...)
 	buf = append(buf, m.IssuerPK[:]...)
+	// Appended only for the remove op, so the signed bytes of every older
+	// op stay what they were.
+	if m.Op == ModOpMessageRemove {
+		var msgTS [8]byte
+		binary.BigEndian.PutUint64(msgTS[:], uint64(m.MessageTSNano)) //nolint:gosec
+		buf = append(buf, msgTS[:]...)
+		sha, _ := hex.DecodeString(m.MessageSHA256) //nolint:errcheck // checked by modRequiredFieldsOK
+		buf = append(buf, sha...)
+	}
 	sum := sha256.Sum256(buf)
 	return sum[:]
 }
@@ -171,6 +193,14 @@ func canonicalBytesMod(m ModerationMutation) []byte {
 // the kind of ambiguity a canonical encoding exists to prevent.
 func modRequiredFieldsOK(m ModerationMutation) bool {
 	if m.GroupID == (uuid.UUID{}) || m.IssuedAt.IsZero() {
+		return false
+	}
+	if m.Op == ModOpMessageRemove {
+		sha, err := hex.DecodeString(m.MessageSHA256)
+		if err != nil || len(sha) != sha256.Size || hex.EncodeToString(sha) != m.MessageSHA256 || m.MessageTSNano == 0 {
+			return false
+		}
+	} else if m.MessageTSNano != 0 || m.MessageSHA256 != "" {
 		return false
 	}
 	if m.Op.isGroupScoped() {

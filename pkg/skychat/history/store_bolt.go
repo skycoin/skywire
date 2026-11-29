@@ -595,6 +595,37 @@ func (s *BoltStore) DeleteGroup(groupID string) (int, error) {
 	return n, nil
 }
 
+// DeleteGroupMessage erases the stored copies of the group message from
+// senderPK at ts whose text satisfies match, and reports how many there were.
+// Used when a group admin removes a message for everyone.
+func (s *BoltStore) DeleteGroupMessage(groupID, senderPK string, ts time.Time, match func(text string) bool) (int, error) {
+	if groupID == "" {
+		return 0, ErrEmptyPeer
+	}
+	n := 0
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		gBkt := tx.Bucket([]byte(groupsBucket)).Bucket([]byte(groupID))
+		if gBkt == nil {
+			return nil
+		}
+		var doomed [][]byte
+		for key, v := tsKey(ts), gBkt.Get(tsKey(ts)); v != nil; key, v = nextKey(key), gBkt.Get(nextKey(key)) {
+			var m GroupMessage
+			if json.Unmarshal(v, &m) == nil && m.SenderPK == senderPK && m.Timestamp.Equal(ts) && match(m.Text) {
+				doomed = append(doomed, key)
+			}
+		}
+		for _, key := range doomed {
+			if err := gBkt.Delete(key); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	return n, err
+}
+
 // iterateGroupForward mirrors iterateForward's tail-walk-then-reverse
 // pattern but decodes GroupMessage records. The two functions could be
 // merged with generics; kept parallel here for symmetry with the

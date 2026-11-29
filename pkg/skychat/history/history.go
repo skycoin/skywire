@@ -202,6 +202,10 @@ type Store interface {
 	// many there were. An unknown group is not an error; an empty one is ErrEmptyPeer.
 	DeleteGroup(groupID string) (int, error)
 
+	// DeleteGroupMessage erases the copies of one group message, by sender
+	// and timestamp, whose text satisfies match.
+	DeleteGroupMessage(groupID, senderPK string, ts time.Time, match func(text string) bool) (int, error)
+
 	// Import merges an archive exported from another device — the only way
 	// chat data moves between a desktop and a phone, since nothing here
 	// syncs. It is deliberately NOT Append in a loop:

@@ -55,7 +55,9 @@ a peer's chat-app directly (survives visor/dmsg outages — see
 
 ## Groups (`cli skychat group`)
 
-Owner-centric group chat over CXO feeds:
+Group chat over CXO feeds. Every member publishes its own signed messages
+on its own feed. Admins follow every member and republish what they
+receive, and other members follow the admins plus a few peers:
 
 ```bash
 skywire cli skychat group create --name "ops" --member <pk> --member <pk>   # --mode public|private
@@ -70,6 +72,34 @@ skywire cli skychat group promote|demote|leave|add|delete …
 
 `--mode private` encrypts feed messages with an AES key shipped inside the
 invite link. The owner holds the roster; `promote`/`demote` manage admins.
+
+### Moderation
+
+Admins sign moderation records that every member applies. Only a record
+from a current admin counts.
+
+```bash
+skywire cli skychat group ban|unban|mute|unmute <group> <pk>
+skywire cli skychat group read-only <group> on|off
+skywire cli skychat group remove <group> <pk>                 # remove a member
+skywire cli skychat group remove <group> <pk> <ts-unixnano>   # delete one message for everyone
+skywire cli skychat group unsend <group> <ts-unixnano>        # delete your own message
+```
+
+`remove` with a timestamp deletes another member's message, the way a
+Telegram admin can. The timestamp is the `ts` field of
+`group history --json`. The record names the sender, the timestamp and a
+hash of the text, so it cannot be pointed at a different message. Only the
+founder can delete the founder's messages.
+
+Once the record arrives, every visor deletes the message from its own feed
+and never republishes it, and drops it from the inbox, `group listen`,
+`group history` and the stored history. The record is kept with the group
+and survives a restart. Each group keeps the newest 1024 records.
+
+The limits are those of any federated chat. A member who already saved the
+message, or runs a client that predates this record, keeps a copy. A
+message the Telegram bridge already relayed stays in the Telegram chat.
 
 ## Telegram bridge (`cli skychat bridge telegram`)
 
