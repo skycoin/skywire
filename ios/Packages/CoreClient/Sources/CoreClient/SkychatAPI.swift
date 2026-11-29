@@ -342,6 +342,18 @@ extension SkychatClient {
         try await call(.post, "/contacts/import", json: ["names": names])
     }
 
+    public func contactsBook() async throws -> ContactsBook { ContactsBook(fields(try await call(.get, "/contacts/book"))) }
+
+    /// Adds `pk` to the visor's book; skychat names it by `name`, the nickname, or the short key.
+    public func contactsBookSave(pk: String, name: String) async throws {
+        try await call(.post, "/contacts/book", json: ["pk": pk, "name": name])
+    }
+
+    /// Moves keys into the visor's book, filling gaps only.
+    public func contactsBookImport(_ pks: [String]) async throws {
+        try await call(.post, "/contacts/book/import", json: ["pks": pks])
+    }
+
     public func profile() async throws -> SkychatProfileInfo { SkychatProfileInfo(fields(try await call(.get, "/profile"))) }
 
     /// Publishes the name; a POST without `avatar` clears the picture, so callers resend the current one.

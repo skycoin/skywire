@@ -40,6 +40,8 @@ struct ContactsView: View {
             }
         }
         .background(Color.skyBackground)
+        // The dashboard's Contacts page edits the same book while this screen is closed.
+        .task { await repo.syncContacts() }
     }
 
     private func row(_ pk: String) -> some View {

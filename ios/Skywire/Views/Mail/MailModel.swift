@@ -432,6 +432,7 @@ final class MailModel: ObservableObject {
     private func shareNames(_ app: AppModel) async {
         await PhoneContacts.sync(app.client)
         await ChatRepository.shared.syncNames()
+        await ChatRepository.shared.syncContacts()
     }
 
     private func changeContacts(done: String?, _ change: @escaping @MainActor (CoreClient) async throws -> Void) {

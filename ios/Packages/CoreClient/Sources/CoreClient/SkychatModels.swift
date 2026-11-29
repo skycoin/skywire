@@ -293,6 +293,22 @@ public struct SkychatProfileInfo: Sendable, Equatable {
     }
 }
 
+/// GET /contacts/book: the visor contact book's keys and names. `available` is false for a skychat with no visor.
+public struct ContactsBook: Sendable, Equatable {
+    public var available = false
+    public var contacts: [String: String] = [:]
+
+    public init(available: Bool = false, contacts: [String: String] = [:]) {
+        self.available = available
+        self.contacts = contacts
+    }
+
+    init(_ f: JSONFields) {
+        available = f.bool("available")
+        contacts = (f.object("contacts")?.raw ?? [:]).compactMapValues { $0 as? String }
+    }
+}
+
 public struct PrivacyState: Sendable, Equatable {
     public var approval = false
     public var blocked: [String] = []

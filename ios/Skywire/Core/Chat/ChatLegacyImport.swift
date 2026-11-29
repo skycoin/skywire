@@ -100,6 +100,12 @@ enum ChatLegacyImport {
                 await repo.syncNames()
             }
         }
+        if !contacts.isEmpty {
+            Task {
+                try? await repo.api.contactsBookImport(contacts)
+                await repo.syncContacts()
+            }
+        }
         repo.recomputeAll()
         ChatPageLog.add("chat: imported the old page's storage (\(recipients.count) chats, \(contacts.count) contacts)")
     }

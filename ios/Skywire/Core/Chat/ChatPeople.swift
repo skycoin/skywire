@@ -218,9 +218,19 @@ extension ChatRepository {
         note(L10n.text("chat_note_contact_removed"))
     }
 
-    /// Puts a named SkyChat contact in the visor's book, so SkyMail and the dashboard list it too.
+    /// Puts a SkyChat contact in the visor's book, so SkyMail and the dashboard list it too. A named
+    /// one also gets its SkyMail address; an unnamed one is named by skychat, since the book is the list.
     func shareContact(_ pk: String) {
-        guard let name = names[pk], !name.isEmpty, let address = SkymailAddress.of(pk), let client = visorClient else { return }
+        guard let address = SkymailAddress.of(pk) else { return }
+        guard let name = names[pk], !name.isEmpty else {
+            Task {
+                do { try await api.contactsBookSave(pk: pk, name: "") } catch {
+                    note(L10n.format("chat_note_contact_book_failed", errorText(error)), error: true)
+                }
+            }
+            return
+        }
+        guard let client = visorClient else { return }
         Task {
             guard let book = try? await client.contacts() else { return }
             if book.contains(where: { c in c.name == name && c.keys.contains { $0.lowercased() == pk } }) { return }
@@ -369,6 +379,7 @@ extension ChatRepository {
             return text.isEmpty ? L10n.format("chat_import_failed", "") : text
         }
         await syncNames()
+        await syncContacts()
         await catchUp()
         return Self.importSummary(report)
     }

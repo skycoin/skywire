@@ -211,6 +211,7 @@ final class ChatRepository: ObservableObject {
         conn = Conn(ready: true)
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.syncNames() }
+            group.addTask { await self.syncContacts() }
             group.addTask { await self.syncPairs() }
             group.addTask { await self.syncPrivacy() }
             group.addTask { await self.syncGroups() }
@@ -635,6 +636,35 @@ final class ChatRepository: ObservableObject {
     func syncNames() async {
         guard let map = try? await api.contactNames() else { return }
         names = Dictionary(map.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Lists the visor contact book as the saved contacts, as the skychat page does (#6334).
+    /// The older phone-only list moves into the book once, filling gaps only.
+    func syncContacts() async {
+        guard var book = try? await api.contactsBook(), book.available else { return }
+        if !store.state.contactsInBook {
+            let local = store.state.contacts
+            if !local.isEmpty {
+                guard (try? await api.contactsBookImport(local)) != nil,
+                      let again = try? await api.contactsBook(), again.available else { return }
+                book = again
+            }
+            store.update { $0.contactsInBook = true }
+        }
+        store.update { $0.contacts = Self.contactsFromBook($0.contacts, book: book.contacts.keys) }
+        // The book's name shows where there is no nickname.
+        for (key, name) in book.contacts where !name.trimmingCharacters(in: .whitespaces).isEmpty {
+            let pk = key.lowercased()
+            if (names[pk] ?? "").isEmpty { names[pk] = name }
+        }
+    }
+
+    /// The saved contacts once the visor's book is the list: `local`'s order for keys still in `book`, then the book's new keys.
+    static func contactsFromBook(_ local: [String], book: some Collection<String>) -> [String] {
+        var keys: [String] = []
+        var seen = Set<String>()
+        for k in book.map({ $0.lowercased() }).sorted() where Skychat.isPk(k) && seen.insert(k).inserted { keys.append(k) }
+        return local.filter { seen.contains($0) } + keys.filter { !local.contains($0) }
     }
 
     func syncPrivacy() async {

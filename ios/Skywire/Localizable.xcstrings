@@ -8614,6 +8614,35 @@
         }
       }
     },
+    "chat_note_contact_book_failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save the contact to the visor contact book: %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar el contacto en la agenda del nodo: %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’enregistrer le contact dans le carnet de contacts du visor : %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将联系人保存到节点通讯录：%1$@"
+          }
+        }
+      }
+    },
     "chat_note_contact_removed" : {
       "extractionState" : "manual",
       "localizations" : {

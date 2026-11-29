@@ -26,8 +26,10 @@ struct LocalChatState: Codable, Equatable {
     var owner = ""
     /// DM peers shown in the list even without stored history.
     var recipients: [String] = []
-    /// Saved contacts (lower-case keys); names live on the server.
+    /// Saved contacts (lower-case keys); names live on the server. A copy of the visor's book once `contactsInBook`.
     var contacts: [String] = []
+    /// Set once this list moved into the visor contact book; from then on the book is the list.
+    var contactsInBook = false
     /// Thread key to the newest message time (ms) the user has seen.
     var readUpTo: [String: Int64] = [:]
     var tab = "all"
@@ -52,6 +54,7 @@ struct LocalChatState: Codable, Equatable {
         owner = try c.decodeIfPresent(String.self, forKey: .owner) ?? ""
         recipients = try c.decodeIfPresent([String].self, forKey: .recipients) ?? []
         contacts = try c.decodeIfPresent([String].self, forKey: .contacts) ?? []
+        contactsInBook = try c.decodeIfPresent(Bool.self, forKey: .contactsInBook) ?? false
         readUpTo = try c.decodeIfPresent([String: Int64].self, forKey: .readUpTo) ?? [:]
         tab = try c.decodeIfPresent(String.self, forKey: .tab) ?? "all"
         pinned = try c.decodeIfPresent(String.self, forKey: .pinned)

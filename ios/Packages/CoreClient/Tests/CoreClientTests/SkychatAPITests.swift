@@ -53,6 +53,23 @@ final class SkychatAPITests: XCTestCase {
         }
     }
 
+    /// contacts.go: the visor book as `{available, contacts}`, and the one-time import as `{pks}`.
+    func testTheContactBookReadsAndImports() async throws {
+        let client = try await client { request in
+            request.method == "GET"
+                ? Self.json(#"{"available":true,"contacts":{"02ab":"Ana","03cd":""}}"#)
+                : Self.json(#"{"ok":true}"#)
+        }
+        let book = try await client.contactsBook()
+        XCTAssertTrue(book.available)
+        XCTAssertEqual(book.contacts, ["02ab": "Ana", "03cd": ""])
+        try await client.contactsBookImport(["02ab", "03cd"])
+        XCTAssertEqual(server?.requests.last?.target, "/contacts/book/import")
+        XCTAssertEqual(server?.requests.last?.jsonObject?["pks"] as? [String], ["02ab", "03cd"])
+        try await client.contactsBookSave(pk: "02ef", name: "")
+        XCTAssertEqual(server?.requests.last?.jsonObject?["pk"] as? String, "02ef")
+    }
+
     /// Some group actions answer `{info: …}`, others the bare record.
     func testGroupAnswersEitherShape() async throws {
         let client = try await client { request in
