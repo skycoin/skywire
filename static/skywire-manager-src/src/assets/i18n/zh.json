@@ -2303,7 +2303,9 @@
       "rotate-confirm": "生成新的群组密钥？成员会自动获得。",
       "pick-picture": "选择图片",
       "picture-too-big": "即使降低质量，该图片也无法压缩到 32 KiB 以内。请换一张更简单的图片。",
-      "not-an-image": "该文件不是此浏览器可读取的图片。"
+      "not-an-image": "该文件不是此浏览器可读取的图片。",
+      "mention-members": "提及成员",
+      "mentioned": "有人提到了你"
     },
     "errors": {
       "visor-unavailable": "节点不可用。",
