@@ -945,7 +945,8 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (n) n.focus();
 	}, true);
 	window.addEventListener('resize', menuClose);
-	document.addEventListener('scroll', function (e) { if (menuRow && !(e.target.closest && e.target.closest('#chat-row-menu'))) menuClose(); }, true);
+	function listScroll(e) { return e.target && (e.target.id === 'chat-log' || e.target.id === 'chat-list'); }
+	document.addEventListener('scroll', function (e) { if (menuRow && listScroll(e)) menuClose(); }, true);
 
 	// Ctrl+K or Ctrl+F searches the chats, and a click outside an open
 	// header menu closes it.
@@ -1048,6 +1049,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		var d = document.querySelector('.tg details[open]');
 		if (d) { d.removeAttribute('open'); return true; }
 		if (panelOpen()) { panelClose(); return true; }
+		if (selecting()) { selectEnd(); return true; }
 		var f = document.getElementById('chat-form'), a = document.activeElement;
 		if (f && f.querySelector('[data-reply-input]').value) { replyCancel(f); return true; }
 		var s = document.querySelector('[data-chat-search]');
@@ -1065,7 +1067,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		return false;
 	}
 	document.addEventListener('keydown', function (e) {
-		if (!root() || e.defaultPrevented || e.isComposing) return;
+		if (!root() || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
 		var t = e.target;
 		if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
 			if (escape()) e.preventDefault();
@@ -1115,6 +1117,198 @@ document.addEventListener('DOMContentLoaded', function () {
 			var back = document.querySelector('.tg.thread-open .tg-back');
 			if (back) window.location.href = back.href;
 		}, 180);
+	});
+
+	// Messages: a right click or long press opens a message's menu, and
+	// Select picks several to copy, forward or delete together.
+	function msgText(m) {
+		var t = m.querySelector('.tg-text:not(.tg-deleted)');
+		if (!t) return '';
+		var c = t.cloneNode(true);
+		c.querySelectorAll('.tg-meta').forEach(function (x) { x.remove(); });
+		return c.textContent.trim();
+	}
+	function flash() {
+		var t = document.getElementById('toast');
+		if (!t) return;
+		t.textContent = '✓';
+		t.className = 'show';
+		setTimeout(function () { t.className = ''; }, 1500);
+	}
+	function copyText(s) { if (s && navigator.clipboard) navigator.clipboard.writeText(s).then(flash); }
+	var menuMsg = null, msgTimer = 0, msgPressed = false;
+	function msgMenu() { return document.getElementById('chat-msg-menu'); }
+	function msgMenuClose() {
+		var m = msgMenu();
+		if (m) m.hidden = true;
+		menuMsg = null;
+	}
+	function msgMenuOpen(msg, x, y) {
+		var m = msgMenu();
+		if (!m) return;
+		var flags = { any: true };
+		if (msgText(msg)) flags.text = true;
+		msg.querySelectorAll('[data-act]').forEach(function (b) { flags[b.getAttribute('data-act')] = true; });
+		m.querySelectorAll('[data-show]').forEach(function (b) { b.hidden = !flags[b.getAttribute('data-show')]; });
+		menuMsg = msg;
+		m.hidden = false;
+		m.style.left = Math.max(4, Math.min(x, window.innerWidth - m.offsetWidth - 4)) + 'px';
+		m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight - 4)) + 'px';
+		var first = m.querySelector('[data-show]:not([hidden])');
+		if (first) first.focus();
+	}
+	function msgAt(t) { return t.closest && t.closest('#chat-log .tg-msg[data-msg]:not([data-msg=""])'); }
+	document.addEventListener('contextmenu', function (e) {
+		var msg = msgAt(e.target);
+		if (!msg || selecting() || String(window.getSelection())) return;
+		e.preventDefault();
+		var x = e.clientX, y = e.clientY;
+		if (!x && !y) { var b = msg.getBoundingClientRect(); x = b.left + 24; y = b.top + 24; }
+		msgMenuOpen(msg, x, y);
+	});
+	document.addEventListener('touchstart', function (e) {
+		var msg = e.touches.length === 1 && msgAt(e.target);
+		msgPressed = false;
+		clearTimeout(msgTimer);
+		if (!msg || selecting()) return;
+		var t = e.touches[0];
+		msgTimer = setTimeout(function () {
+			msgPressed = true;
+			if (navigator.vibrate) navigator.vibrate(10);
+			msgMenuOpen(msg, t.clientX, t.clientY);
+		}, 500);
+	}, { passive: true });
+	['touchend', 'touchmove', 'touchcancel'].forEach(function (n) {
+		document.addEventListener(n, function () { clearTimeout(msgTimer); }, { passive: true });
+	});
+	document.addEventListener('keydown', function (e) {
+		var m = msgMenu();
+		if (!m || m.hidden) return;
+		var items = Array.prototype.filter.call(m.querySelectorAll('[data-show]'), function (b) { return !b.hidden; });
+		var i = items.indexOf(document.activeElement);
+		if (e.key === 'Escape') { msgMenuClose(); e.preventDefault(); e.stopPropagation(); return; }
+		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		e.preventDefault();
+		var n = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+		if (n) n.focus();
+	}, true);
+	window.addEventListener('resize', msgMenuClose);
+	document.addEventListener('scroll', function (e) { if (menuMsg && listScroll(e)) msgMenuClose(); }, true);
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		if (msgPressed && msgAt(e.target)) { e.preventDefault(); e.stopPropagation(); msgPressed = false; return; }
+		var b = e.target.closest('#chat-msg-menu [data-msg-act]');
+		if (!b) {
+			if (menuMsg && !e.target.closest('#chat-msg-menu')) msgMenuClose();
+			return;
+		}
+		var msg = menuMsg, act = b.getAttribute('data-msg-act');
+		msgMenuClose();
+		if (!msg) return;
+		switch (act) {
+		case 'copy': copyText(msgText(msg)); return;
+		case 'forward': fwdOpen([msgText(msg)]); return;
+		case 'select': selectStart(msg); return;
+		}
+		var own = msg.querySelector('[data-act="' + act + '"]');
+		if (own) own.click();
+	}, true);
+
+	var picked = {};
+	function selecting() { var r = root(); return !!(r && r.classList.contains('selecting')); }
+	function bar() { return document.querySelector('[data-selbar]'); }
+	function selected() {
+		return Array.prototype.filter.call(document.querySelectorAll('#chat-log .tg-msg[data-msg]'), function (m) { return picked[m.getAttribute('data-msg')]; });
+	}
+	function selectSync() {
+		var s = selected(), b = bar();
+		if (!b || !s.length) { selectEnd(); return; }
+		var n = b.querySelector('[data-sel-count]'), text = s.some(msgText);
+		n.textContent = n.getAttribute('data-fmt').replace('#', s.length);
+		document.querySelectorAll('#chat-log .tg-msg[data-msg]').forEach(function (m) { m.classList.toggle('selected', !!picked[m.getAttribute('data-msg')]); });
+		b.querySelector('[data-sel="delete"]').hidden = !s.every(function (m) { return m.querySelector('[data-act="delete"], [data-act="unsend"]'); });
+		var fg = b.querySelector('[data-sel="forget"]');
+		if (fg) fg.hidden = !s.every(function (m) { return m.querySelector('[data-act="forget"]'); });
+		b.querySelector('[data-sel="copy"]').hidden = !text;
+		b.querySelector('[data-sel="forward"]').hidden = !text;
+	}
+	function selectStart(msg) {
+		var b = bar();
+		if (!b) return;
+		picked = {};
+		picked[msg.getAttribute('data-msg')] = true;
+		root().classList.add('selecting');
+		b.hidden = false;
+		selectSync();
+	}
+	function selectEnd() {
+		var r = root(), b = bar();
+		picked = {};
+		if (r) r.classList.remove('selecting');
+		if (b) b.hidden = true;
+		document.querySelectorAll('#chat-log .tg-msg.selected').forEach(function (m) { m.classList.remove('selected'); });
+	}
+	document.addEventListener('htmx:afterSettle', function () { if (selecting()) selectSync(); });
+	document.addEventListener('click', function (e) {
+		if (!selecting() || !e.target.closest) return;
+		var msg = msgAt(e.target);
+		if (!msg) return;
+		e.preventDefault();
+		e.stopPropagation();
+		var id = msg.getAttribute('data-msg');
+		if (picked[id]) delete picked[id];
+		else picked[id] = true;
+		selectSync();
+	}, true);
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-selbar] [data-sel]');
+		if (!b) return;
+		var s = selected(), act = b.getAttribute('data-sel'), base = root().getAttribute('data-chat-base'), v = openVals();
+		var texts = s.map(msgText).filter(Boolean);
+		switch (act) {
+		case 'cancel': selectEnd(); return;
+		case 'copy': copyText(texts.join('\n\n')); return;
+		case 'forward': fwdOpen(texts); return;
+		}
+		var q = b.getAttribute('data-confirm');
+		if (q && !window.confirm(q)) return;
+		if (v.mode === 'groups') {
+			v.ts = s.map(function (m) { return m.getAttribute('data-ts'); });
+			post(base + '/groups/unsend', v, '#chat-log');
+		} else {
+			v.id = s.map(function (m) { return m.getAttribute('data-msg'); });
+			post(base + (act === 'forget' ? '/forget-message' : '/delete'), v, '#chat-log');
+		}
+		selectEnd();
+	});
+
+	// Forward: pick a chat in the dialog, and the texts go there as forwards.
+	var fwdTexts = [];
+	function fwd() { return document.getElementById('chat-forward'); }
+	function fwdFilter() {
+		var d = fwd(), q = d.querySelector('[data-fwd-search]').value.trim().toLowerCase();
+		d.querySelectorAll('[data-fwd-to]').forEach(function (r) { r.hidden = q !== '' && r.getAttribute('data-search').indexOf(q) < 0; });
+	}
+	function fwdOpen(texts) {
+		var d = fwd();
+		fwdTexts = texts.filter(Boolean);
+		if (!d || !d.showModal || !fwdTexts.length) return;
+		d.querySelector('[data-fwd-search]').value = '';
+		fwdFilter();
+		d.showModal();
+		d.querySelector('[data-fwd-search]').focus();
+	}
+	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-fwd-search]')) fwdFilter(); });
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		var d = fwd();
+		if (!d) return;
+		if (e.target.closest('[data-fwd-close]') || e.target === d) { d.close(); return; }
+		var r = e.target.closest('[data-fwd-to]');
+		if (!r || !fwdTexts.length) return;
+		d.close();
+		post(root().getAttribute('data-chat-base') + '/forward', { kind: r.getAttribute('data-fwd-kind'), to: r.getAttribute('data-fwd-to'), text: fwdTexts }, null);
+		if (selecting()) selectEnd();
 	});
 
 	function settle() {

@@ -477,7 +477,7 @@ fieldset.choice legend { padding: 0; margin-bottom: 4px; }
 .tg-folders { display: flex; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--tg-line); overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
 .tg-folder { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 10px 10px 12px; border: 0; background: transparent; color: rgba(var(--fg), 0.65); font: inherit; font-size: 0.92em; font-weight: 600; white-space: nowrap; cursor: pointer; border-radius: 8px 8px 0 0; }
 .tg-folder:hover { background: rgba(var(--fg), 0.06); }
-.tg-folder.on { color: var(--accent); }
+.tg-folder.on { color: var(--tg-mention); }
 .tg-folder.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .tg-folder-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 0.75em; display: inline-flex; align-items: center; justify-content: center; background: rgba(var(--fg), 0.65); color: rgb(var(--shade)); }
 .tg-folder.on .tg-folder-n { background: var(--accent); color: var(--accent-fg); }
@@ -674,6 +674,30 @@ form.tg-compose { position: relative; }
 }
 .tg-side-tools .tg-pop-body { left: auto; right: 0; }
 .tg-pop.right .tg-pop-body { left: auto; right: 0; }
+
+.tg.selecting .tg-msg[data-msg]:not([data-msg=""]) { cursor: pointer; border-radius: 10px; }
+.tg.selecting .tg-msg[data-msg]:not([data-msg=""])::before {
+  content: ""; flex-shrink: 0; align-self: center; width: 22px; height: 22px; margin: 0 6px; border-radius: 50%;
+  border: 2px solid rgba(var(--fg), 0.55); box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 14px; font-weight: 700; color: var(--accent-fg);
+}
+.tg.selecting .tg-msg.out[data-msg]:not([data-msg=""])::before { order: 99; margin-right: auto; }
+.tg.selecting .tg-msg.selected[data-msg]::before { content: "✓"; background: var(--accent); border-color: var(--accent); }
+.tg.selecting .tg-msg.selected { background: rgba(var(--fg), 0.07); }
+.tg.selecting .tg-acts { display: none; }
+.tg.selecting .tg-compose { display: none; }
+.tg-selbar { display: flex; align-items: center; gap: 6px; max-width: 760px; width: calc(100% - 32px); margin: 4px auto 14px; padding: 4px 8px; min-height: 52px; border-radius: 14px; background: var(--input-bg); border: 1px solid var(--tg-line); box-shadow: 0 1px 4px rgba(var(--shade), 0.25); }
+.tg-selbar[hidden] { display: none; }
+.tg-selbar-n { font-weight: 600; }
+.tg-selbar [hidden] { display: none; }
+.icon-btn.tg-warn { color: rgb(var(--rose)); }
+.tg-dialog { width: min(420px, calc(100vw - 32px)); max-height: min(640px, calc(100dvh - 48px)); padding: 0 0 8px; border: 1px solid var(--card-border); border-radius: 14px; background: var(--bg-2); color: inherit; box-shadow: 0 10px 40px rgba(var(--shade), 0.5); }
+.tg-dialog[open] { display: flex; flex-direction: column; }
+.tg-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.tg-fwd-search { margin: 0 12px 8px; flex: none; }
+.tg-fwd-list { overflow-y: auto; padding: 0 8px; min-height: 0; }
+.tg-fwd-row { width: 100%; height: 56px; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.tg-fwd-row[hidden] { display: none; }
 
 @media (max-width: 760px) {
   .card:has(> .tg) { border-radius: 0; border-left: 0; border-right: 0; margin-left: -16px; margin-right: -16px; }

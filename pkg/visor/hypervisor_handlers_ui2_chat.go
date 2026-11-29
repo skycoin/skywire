@@ -58,6 +58,7 @@ func (hv *Hypervisor) ui2ChatRoutes(r *httputil.Router) {
 	r.Post("/visors/{pk}/chat/notify", hv.ui2Chat("notify"))
 	r.Post("/visors/{pk}/chat/pin", hv.ui2Chat("pin"))
 	r.Get("/visors/{pk}/chat/info", hv.ui2Chat("info"))
+	r.Post("/visors/{pk}/chat/forward", hv.ui2Chat("forward"))
 	hv.ui2VoiceRoutes(r)
 }
 
@@ -460,7 +461,10 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 					_, _, err = hv.ui2SkychatCall(http.MethodPost, "message", "", body)
 				}
 			} else {
-				_, _, err = hv.ui2SkychatCall(http.MethodPost, "delete", "", map[string]string{"pk": c.Peer, "id": r.FormValue("id")})
+				err = ui2ChatEachForm(r, "id", func(id string) error {
+					_, _, err := hv.ui2SkychatCall(http.MethodPost, "delete", "", map[string]string{"pk": c.Peer, "id": id})
+					return err
+				})
 			}
 			if err == nil && op == "send" && r.FormValue("new") != "" {
 				w.Header().Set("HX-Redirect", ui2.VisorURL(c.PK, "chat")+"?mode=dm&peer="+c.Peer)
@@ -492,6 +496,17 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true))
 		case "notify":
 			hv.ui2ChatNotifySet(w, r, ctx, c)
+		case "forward":
+			kind, to := r.FormValue("kind"), r.FormValue("to")
+			if err := hv.ui2ChatForward(ctx.API, kind, to, r.Form["text"]); err != nil {
+				hv.render(w, r, ui2.Toast(err.Error(), true))
+				return
+			}
+			loc := ui2.VisorURL(c.PK, "chat") + "?mode=dm&peer=" + url.QueryEscape(to)
+			if kind == "group" {
+				loc = ui2.VisorURL(c.PK, "chat") + "?mode=groups&group=" + url.QueryEscape(to)
+			}
+			w.Header().Set("HX-Redirect", loc)
 		case "info":
 			if pk.Set(c.Peer) != nil {
 				http.Error(w, "bad peer", http.StatusBadRequest)
@@ -585,6 +600,51 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			hv.render(w, r, ui2.ChatRoomInfo(c))
 		}
 	})
+}
+
+// ui2ChatEachForm runs act on each value of the form field key, as a
+// selection of messages sends one per message, and stops at the first error.
+func ui2ChatEachForm(r *http.Request, key string, act func(string) error) error {
+	_ = r.ParseForm() //nolint:errcheck,gosec // FormValue would have parsed it the same way
+	vs := r.Form[key]
+	if len(vs) == 0 {
+		return errors.New("no " + key + " given")
+	}
+	for _, v := range vs {
+		if err := act(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ui2ChatForward sends each text to the chat to as a forward, through the
+// same paths as a typed message.
+func (hv *Hypervisor) ui2ChatForward(api visorapi.API, kind, to string, texts []string) error {
+	if len(texts) == 0 {
+		return errors.New("nothing to forward")
+	}
+	var pk cipher.PubKey
+	if kind != "group" {
+		if err := pk.Set(to); err != nil {
+			return err
+		}
+	}
+	for _, t := range texts {
+		body, err := ui2.ForwardBody(t)
+		if err != nil {
+			return err
+		}
+		if kind == "group" {
+			err = api.GroupSend(visorapi.GroupSendArgs{ID: to, Text: body})
+		} else {
+			_, _, err = hv.ui2SkychatCall(http.MethodPost, "message", "", map[string]any{"recipient": to, "message": body, "network": "auto", "receipts": true})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ui2ChatModerate runs one member action of the room panel.
@@ -701,7 +761,10 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 	}
 	switch op {
 	case "forgetmsg":
-		_, _, err := hv.ui2SkychatCall(http.MethodPost, "history/forget", "", map[string]string{"pk": c.Peer, "id": r.FormValue("id")})
+		err := ui2ChatEachForm(r, "id", func(id string) error {
+			_, _, err := hv.ui2SkychatCall(http.MethodPost, "history/forget", "", map[string]string{"pk": c.Peer, "id": id})
+			return err
+		})
 		c = hv.ui2ChatLoad(ctx.API, c, group)
 		if err != nil {
 			c.Err = err.Error()
@@ -791,10 +854,13 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 		reload()
 	case "gunsend":
 		c.Mode = "groups"
-		ts, err := strconv.ParseInt(r.FormValue("ts"), 10, 64)
-		if err == nil {
-			var tomb string
-			if tomb, err = ui2.GroupDeleteBody(ts); err == nil {
+		err := ui2ChatEachForm(r, "ts", func(v string) error {
+			ts, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return err
+			}
+			tomb, err := ui2.GroupDeleteBody(ts)
+			if err == nil {
 				err = ctx.API.GroupSend(visorapi.GroupSendArgs{ID: group, Text: tomb})
 			}
 			if err == nil {
@@ -802,7 +868,8 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 					hv.logger.WithError(uerr).Debug("chat unsend: the tombstone still hides it")
 				}
 			}
-		}
+			return err
+		})
 		c = hv.ui2ChatRooms(ctx.API, c, group)
 		if err != nil {
 			hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(err.Error(), true))

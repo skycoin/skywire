@@ -268,6 +268,33 @@ func TestChatListRows(t *testing.T) {
 	require.NotContains(t, renderEN(t, ChatPage(c)), `data-ctx="pin"`, "no pin items on a skychat without pins")
 }
 
+func TestChatForwardAndSelect(t *testing.T) {
+	b, err := ForwardBody("hi")
+	require.NoError(t, err)
+	f, ok := parseGroupForward(b)
+	require.True(t, ok)
+	require.Equal(t, "hi", f.Text)
+
+	pk, _ := cipher.GenerateKeyPair()
+	peer, _ := cipher.GenerateKeyPair()
+	c := Chat{PK: pk.Hex(), Peer: peer.Hex(), Voice: Voice{Off: true}, Groups: []visorapi.GroupInfo{
+		{ID: "live", Name: "live", Status: "active", Role: "member"},
+		{ID: "wait", Name: "wait", Status: "awaiting_approval", Role: "member"},
+	}}
+	c = ChatOf(c, []ChatMsg{{Peer: peer.Hex(), Outgoing: true, Text: "mine", ID: "m1", TS: time.Now()}})
+	var ids []string
+	for _, r := range c.ForwardRows() {
+		ids = append(ids, r.ID)
+	}
+	require.Equal(t, []string{peer.Hex(), "live"}, ids, "no forward to a room still waiting")
+	out := renderEN(t, ChatPage(c))
+	require.Contains(t, out, `id="chat-msg-menu"`)
+	require.Contains(t, out, `data-selbar`)
+	require.Contains(t, out, `data-sel="forget"`)
+	require.Contains(t, out, `data-act="delete"`)
+	require.Contains(t, out, `data-fmt="# selected"`)
+}
+
 func TestChatPeerInfo(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	peer, _ := cipher.GenerateKeyPair()

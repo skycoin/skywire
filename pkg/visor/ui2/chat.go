@@ -881,6 +881,34 @@ func isGroupReply(s string) bool   { _, ok := ParseGroupReply(s); return ok }
 func isGroupFile(s string) bool    { _, ok := parseGroupFile(s); return ok }
 func isGroupForward(s string) bool { _, ok := parseGroupForward(s); return ok }
 
+// chatTSAttr names a room message for delete for everyone, "" for a direct one.
+func chatTSAttr(l ChatLine) string {
+	if l.TSNano == 0 {
+		return ""
+	}
+	return strconv.FormatInt(l.TSNano, 10)
+}
+
+// ForwardBody is text wrapped as a forward, the {"skychat_forward":...}
+// envelope of cmd/apps/skychat/commands/forward.go, which skychat reads in
+// direct chats and rooms alike.
+func ForwardBody(text string) (string, error) {
+	b, err := json.Marshal(groupEnvelope{Forward: &groupForward{Text: text}})
+	return string(b), err
+}
+
+// ForwardRows are the chats a message can be forwarded to: every listed
+// chat but the rooms this visor is pending, declined or out of.
+func (c Chat) ForwardRows() []ChatRow {
+	var out []ChatRow
+	for _, r := range c.ListRows() {
+		if r.Disabled == "" && r.roleAttr() != "ended" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // GroupDeleteBody is the tombstone that hides this visor's message tsNano
 // for everyone in the group.
 func GroupDeleteBody(tsNano int64) (string, error) {

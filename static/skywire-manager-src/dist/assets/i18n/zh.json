@@ -2320,7 +2320,12 @@
       "mark-unread": "标为未读",
       "profile": "资料",
       "public-key": "公钥",
-      "in-contacts": "已在联系人中"
+      "in-contacts": "已在联系人中",
+      "copy-text": "复制文本",
+      "forward": "转发",
+      "forward-to": "转发给",
+      "select": "选择",
+      "selected": "已选择 {{ count }} 条"
     },
     "errors": {
       "visor-unavailable": "节点不可用。",
