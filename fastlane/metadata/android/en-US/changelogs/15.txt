@@ -1,0 +1,1 @@
+The core no longer restarts while SkyVPN reconnects. When the network dropped, the old and the new SkyVPN could write its log at the same time, and the core crashed. A message such as "Diagnostics exported." no longer comes back in full when you switch tabs while it shows and then return.
