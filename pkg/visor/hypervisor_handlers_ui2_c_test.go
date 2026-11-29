@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/app/launcher"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymail"
@@ -40,6 +41,20 @@ type ui2FakeAPI struct {
 func (a *ui2FakeAPI) Apps() ([]*appserver.AppState, error) { return nil, nil }
 
 func (a *ui2FakeAPI) SkychatPasswordIsSet() (bool, error) { return false, nil }
+
+func (a *ui2FakeAPI) ContactsList() ([]contacts.Contact, error) { return nil, nil }
+
+func (a *ui2FakeAPI) ProfileFetch(cipher.PubKey) (visorapi.Profile, error) {
+	return visorapi.Profile{}, errors.New("offline")
+}
+
+func (a *ui2FakeAPI) GroupList() ([]visorapi.GroupInfo, error) {
+	return nil, errors.New("grouping off")
+}
+
+func (a *ui2FakeAPI) ProfileGet() (visorapi.Profile, error) {
+	return visorapi.Profile{}, ErrGroupingDisabled
+}
 
 func (a *ui2FakeAPI) VoiceActive() ([]string, error) { return nil, ErrVoiceDisabled }
 
@@ -269,12 +284,59 @@ func TestUI2WalletHostsSkycoinWeb(t *testing.T) {
 	require.Contains(t, body, `src="wallet/web/"`)
 }
 
+type ui2ChatSendAPI struct {
+	ui2FakeAPI
+	sent   []visorapi.GroupSendArgs
+	unsent []int64
+}
+
+func (a *ui2ChatSendAPI) GroupSend(args visorapi.GroupSendArgs) error {
+	a.sent = append(a.sent, args)
+	return nil
+}
+
+func (a *ui2ChatSendAPI) GroupUnsend(args visorapi.GroupUnsendArgs) error {
+	a.unsent = append(a.unsent, args.TS)
+	return nil
+}
+
+// TestUI2ChatForwardAndSelection forwards two picked texts to a room and
+// deletes two picked room messages for everyone in one request each.
+func TestUI2ChatForwardAndSelection(t *testing.T) {
+	api := &ui2ChatSendAPI{}
+	base := newUI2FakeServer(t, api)
+	form := "application/x-www-form-urlencoded"
+	resp, err := ui2Client.Do(ui2Req(t, http.MethodPost, base+"/chat/forward", form, "kind=group&to=g1&text=one&text=two"))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Contains(t, resp.Header.Get("HX-Redirect"), "?mode=groups&group=g1")
+	require.Len(t, api.sent, 2)
+	require.Equal(t, `{"skychat_forward":{"text":"two"}}`, api.sent[1].Text)
+	require.Equal(t, "g1", api.sent[1].ID)
+
+	api.sent = nil
+	ui2Do(t, ui2Req(t, http.MethodPost, base+"/chat/groups/unsend", form, "group=g1&ts=10&ts=20"))
+	require.Equal(t, []int64{10, 20}, api.unsent)
+	require.Len(t, api.sent, 2, "a tombstone per message")
+
+	_, body := ui2Do(t, ui2Req(t, http.MethodPost, base+"/chat/forward", form, "kind=group&to=g1"))
+	require.Contains(t, body, "nothing to forward")
+}
+
 // TestUI2ChatIsNative renders the chat tab without the Angular UI.
 func TestUI2ChatIsNative(t *testing.T) {
 	base := newUI2FakeServer(t, &ui2FakeAPI{})
 	_, body := ui2Do(t, ui2Req(t, http.MethodGet, base+"/chat", "", ""))
-	require.Contains(t, body, `id="chat-form"`)
+	require.Contains(t, body, `id="chat-list"`)
+	require.Contains(t, body, `data-folders`)
 	require.NotContains(t, body, "<iframe")
+	require.NotContains(t, body, "grouping off", "a visor without rooms still reads its direct chats cleanly")
+	_, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/chat?new=1", "", ""))
+	require.Contains(t, body, `id="chat-form"`)
+	peer, _ := cipher.GenerateKeyPair()
+	_, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/chat/info?peer="+peer.Hex(), "", ""))
+	require.Contains(t, body, `id="chat-info"`)
+	require.Contains(t, body, `data-copy="`+peer.Hex()+`"`)
 }
 
 type ui2ProxyAPI struct {

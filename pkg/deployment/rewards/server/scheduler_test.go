@@ -68,7 +68,7 @@ func TestSchedulerStartAndFallback(t *testing.T) {
 // A burst of triggers gives one Calc, one debounce after the first.
 func TestSchedulerDebounceCoalesces(t *testing.T) {
 	c := &calcFunc{}
-	s := &Scheduler{Interval: time.Hour, Debounce: 100 * time.Millisecond, Cycle: Cycle{Calc: c.calc}}
+	s := &Scheduler{Interval: time.Hour, Debounce: 500 * time.Millisecond, Cycle: Cycle{Calc: c.calc}}
 	startScheduler(t, s)
 	waitFor(t, func() bool { return len(c.runs()) == 1 }, time.Second)
 
@@ -200,22 +200,30 @@ func TestSchedulerUntilDayClose(t *testing.T) {
 
 func TestSchedulerFailureContinues(t *testing.T) {
 	var n atomic.Int32
+	// The second run waits until the first failure was read: at a 20ms
+	// interval it otherwise finishes first on a slow runner.
+	release := make(chan struct{})
 	calc := func(context.Context, string) (CalcResult, error) {
 		switch n.Add(1) {
 		case 1:
 			return CalcResult{}, errors.New("uptime fetch failed")
 		case 2:
+			<-release
 			panic("calc blew up")
 		}
 		return CalcResult{}, nil
 	}
 	s := &Scheduler{Interval: 20 * time.Millisecond, Cycle: Cycle{Calc: calc}}
 	startScheduler(t, s)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock) // before the scheduler's own cleanup, which waits for the run
 
 	waitFor(t, func() bool { return s.Status().Cycles >= 1 }, time.Second)
 	if st := s.Status(); st.LastResult != "failed" || st.LastError != "uptime fetch failed" {
 		t.Fatalf("after error %+v", st)
 	}
+	unblock()
 	waitFor(t, func() bool { return s.Status().Cycles >= 3 }, time.Second)
 	st := s.Status()
 	if st.Failures != 2 || st.LastResult != "ok" || st.LastError != "" {
@@ -298,4 +306,54 @@ func waitFor(t *testing.T, cond func() bool, d time.Duration) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
+}
+
+// TestSchedulerMemoryPeakExclusive checks that the metrics digest waits for a
+// collection in progress, and that a payout waits neither for the digest nor
+// for a calculation queued behind it.
+func TestSchedulerMemoryPeakExclusive(t *testing.T) {
+	collecting, release := make(chan struct{}), make(chan struct{})
+	s := &Scheduler{Cycle: Cycle{
+		Calc: func(context.Context, string) (CalcResult, error) { return CalcResult{}, nil },
+		Collect: func(context.Context) error {
+			close(collecting)
+			<-release
+			return nil
+		},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.collect(ctx)
+	<-collecting
+
+	var digested atomic.Bool
+	digestDone := make(chan struct{})
+	go func() {
+		_ = s.MemoryPeakExclusive(func() error { digested.Store(true); return nil }) //nolint:errcheck
+		close(digestDone)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if digested.Load() {
+		t.Fatal("the digest ran during a collection")
+	}
+	close(release)
+	<-digestDone
+
+	// A digest in progress holds no payout back.
+	digesting, digestRelease := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = s.MemoryPeakExclusive(func() error { close(digesting); <-digestRelease; return nil }) //nolint:errcheck
+	}()
+	<-digesting
+	// A calculation waiting for the digest holds no payout back either.
+	go func() { _ = s.RunOnce(ctx, "queued") }() //nolint:errcheck
+	time.Sleep(20 * time.Millisecond)
+	paid := make(chan struct{})
+	go func() { _ = s.Exclusive(func() error { close(paid); return nil }) }() //nolint:errcheck
+	select {
+	case <-paid:
+	case <-time.After(time.Second):
+		t.Fatal("a payout waited for the digest")
+	}
+	close(digestRelease)
 }

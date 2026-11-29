@@ -238,6 +238,7 @@ type Chat interface {
 	GroupWait(since time.Time, wait time.Duration) ([]GroupMessage, error)
 	GroupDelete(id string) error
 	GroupLeave(id string) error
+	GroupForget(id string) error
 	GroupHistory(groupID string, limit int) ([]GroupMessage, error)
 	GroupHistoryPage(args GroupHistoryPageArgs) ([]GroupMessage, error)
 	GroupHistoryGroups() ([]string, error)
@@ -265,6 +266,12 @@ type Chat interface {
 	// VoiceSetBlocked replaces the callers whose calls never ring here. Skychat
 	// owns the block list and hands it over.
 	VoiceSetBlocked(peers []cipher.PubKey) error
+	// VoiceSetApproval hands over skychat's message approval, so a caller
+	// it has not let in is declined without ringing.
+	VoiceSetApproval(approval VoiceApproval) error
+	// VoiceRefused lists the calls turned away without ringing in the last
+	// minute, busy or not accepted, so skychat can log who tried.
+	VoiceRefused() ([]VoiceRefusedInfo, error)
 	// VoiceDialRingback returns the ringback tone the peer of an outbound
 	// call plays, once it has arrived (VoiceDialingInfo.Ringback).
 	VoiceDialRingback(callID string) (VoiceRingback, error)
@@ -696,7 +703,10 @@ type Summary struct {
 	DmsgStats            *dmsgtracker.DmsgClientSummary `json:"dmsg_stats"`
 	ConnectedDmsgServers []string                       `json:"connected_dmsg_servers"` // Deprecated: use DMSGServers instead
 	DMSGServers          []DMSGServerInfo               `json:"dmsg_servers"`           // Connected DMSG servers with latencies
-	Online               bool                           `json:"online"`
+	// DmsgRelays is the visors this visor reaches dmsg through as a relay
+	// (skynet carrier sessions). They are not dmsg servers.
+	DmsgRelays []string `json:"dmsg_relays,omitempty"`
+	Online     bool     `json:"online"`
 	// State is one of the alerts.State values for a managed visor, as
 	// HVVisorEntry.State.
 	State string `json:"state,omitempty"`
@@ -968,7 +978,8 @@ type DmsgClientSessionInfo struct {
 // local client used to reach it.
 type DmsgServerSession struct {
 	PK cipher.PubKey `json:"pk"`
-	// Carrier is the raw dmsg carrier: tcp | ws | wt | quic.
+	// Carrier is the raw dmsg carrier: tcp | ws | wt | quic, or skynet for a
+	// relay session to a visor.
 	Carrier string `json:"carrier"`
 	// Protocol is a human-readable label distinguishing ws from wss:
 	// tcp | ws | wss | webtransport | quic.

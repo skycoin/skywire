@@ -48,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.skycoin.skywire.R
+import com.skycoin.skywire.chat.setNotificationsOn
+import com.skycoin.skywire.chat.setMuted
 import com.skycoin.skywire.chat.RingbackInfo
 import com.skycoin.skywire.chat.clearRingback
 import com.skycoin.skywire.chat.exportArchive
@@ -67,6 +69,8 @@ fun ChatSettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val notif by repo.store.notif.collectAsState()
+    // The desktop chat mutes on the same visor while this screen is closed.
+    LaunchedEffect(Unit) { repo.syncNotifySettings() }
     val privacy by repo.privacy.collectAsState()
     val groups by repo.groups.collectAsState()
     val voice by repo.voiceAvailable.collectAsState()
@@ -120,7 +124,7 @@ fun ChatSettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 }
             }
             SwitchRow(R.string.chat_notif_enable, R.string.chat_notif_enable_sub, notif.enabled) { on ->
-                repo.store.updateNotif { it.copy(enabled = on) }
+                repo.setNotificationsOn(on)
             }
             SwitchRow(R.string.chat_notif_preview, R.string.chat_notif_preview_sub, notif.preview, enabled = notif.enabled) { on ->
                 repo.store.updateNotif { it.copy(preview = on) }
@@ -133,7 +137,7 @@ fun ChatSettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 val label = groups.firstOrNull { it.id == key }?.name?.ifEmpty { key } ?: repo.displayName(key)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { repo.store.updateNotif { n -> n.copy(muted = n.muted - key) } }) { Text(stringResource(R.string.chat_unmute)) }
+                    TextButton(onClick = { repo.setMuted(key, false) }) { Text(stringResource(R.string.chat_unmute)) }
                 }
             }
 

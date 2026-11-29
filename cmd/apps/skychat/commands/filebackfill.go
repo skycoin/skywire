@@ -75,6 +75,42 @@ func clearRequestedFile(fileID string) {
 	requestedFilesMu.Unlock()
 }
 
+// fileResends holds the re-sends in flight, by file id and requester. Their end is
+// not shown or stored, since the holder already shows the message they belong to.
+var (
+	fileResendsMu sync.Mutex
+	fileResends   = map[string]struct{}{}
+)
+
+func fileResendKey(fileID string, to cipher.PubKey) string { return fileID + "|" + to.Hex() }
+
+// fileResendBegin records a re-send of fileID to to. False when one is already
+// in flight, which the caller skips: the requester gets the file once.
+func fileResendBegin(fileID string, to cipher.PubKey) bool {
+	fileResendsMu.Lock()
+	defer fileResendsMu.Unlock()
+	key := fileResendKey(fileID, to)
+	if _, ok := fileResends[key]; ok {
+		return false
+	}
+	fileResends[key] = struct{}{}
+	return true
+}
+
+func fileResendEnd(fileID string, to cipher.PubKey) {
+	fileResendsMu.Lock()
+	delete(fileResends, fileResendKey(fileID, to))
+	fileResendsMu.Unlock()
+}
+
+// fileResendActive reports whether a transfer of fileID to to is a re-send.
+func fileResendActive(fileID string, to cipher.PubKey) bool {
+	fileResendsMu.Lock()
+	defer fileResendsMu.Unlock()
+	_, ok := fileResends[fileResendKey(fileID, to)]
+	return ok
+}
+
 // findFileByID locates a locally-held copy of a transfer by its id, checking
 // both the sender-copy naming (<id><ext>) and the received-file naming
 // (safeFileName(name, id)). Returns the path when a regular file is found.
@@ -113,8 +149,13 @@ func handleFileRequestFrame(ctx context.Context, requester cipher.PubKey, raw []
 		appLog("skychat: file-request %s from %s — not held locally", env.FileID, requester)
 		return true // consumed; we simply don't have it
 	}
+	if !fileResendBegin(env.FileID, requester) {
+		appLog("skychat: file-request %s from %s — already re-sending it", env.FileID, requester)
+		return true
+	}
 	appLog("skychat: re-sending file %s (%q) to %s on request", env.FileID, env.Name, requester)
 	go func() {
+		defer fileResendEnd(env.FileID, requester)
 		sctx, cancel := context.WithTimeout(ctx, sendTimeout)
 		defer cancel()
 		if _, err := sendFileID(sctx, requester, "", path, env.FileID, env.Name, false); err != nil {

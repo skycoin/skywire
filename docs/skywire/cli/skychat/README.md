@@ -13,6 +13,7 @@ skywire cli skychat
 ## Subcommands
 
 - [alias](alias/README.md) — Manage local PK aliases
+- [channel](channel/README.md) — Serve skychat to Claude Code as a channel (MCP on stdio)
 - [chat](chat/README.md) — Interactive chat TUI (split pane)
 - [events](events/README.md) — Stream structured chat events (NDJSON) from the chat app
 - [group](group/README.md) — D1 owner-centric group chat over CXO feeds
@@ -39,7 +40,7 @@ skywire cli skychat
       --shape             print the output schema skeleton (zero values, all fields) instead of data
       --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
       --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk> or `skynet://<pk>`
+      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

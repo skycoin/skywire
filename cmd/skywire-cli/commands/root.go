@@ -26,6 +26,7 @@ import (
 	cliskysocksc "github.com/skycoin/skywire/cmd/skywire-cli/commands/proxy"
 	clipty "github.com/skycoin/skywire/cmd/skywire-cli/commands/pty"
 	clipv "github.com/skycoin/skywire/cmd/skywire-cli/commands/pv"
+	clirelease "github.com/skycoin/skywire/cmd/skywire-cli/commands/release"
 	cliresolver "github.com/skycoin/skywire/cmd/skywire-cli/commands/resolver"
 	clireward "github.com/skycoin/skywire/cmd/skywire-cli/commands/reward"
 	clirg "github.com/skycoin/skywire/cmd/skywire-cli/commands/rg"
@@ -114,6 +115,7 @@ func init() {
 	cliutil.RootCmd.GroupID = groupUtil
 	cligot.RootCmd.GroupID = groupUtil
 	cliversion.RootCmd.GroupID = groupUtil
+	clirelease.RootCmd.GroupID = groupUtil
 
 	// Install flag-aware `help` command (supports -r/-t/-d). Covers
 	// the case where `skywire cli` is invoked as a subcommand of the
@@ -155,6 +157,7 @@ func init() {
 		cliutil.RootCmd,
 		cligot.RootCmd,
 		cliversion.RootCmd,
+		clirelease.RootCmd,
 
 		// Top-level shortcuts: high-traffic verbs reachable without
 		// the `visor` middle word. Long forms keep working at
@@ -177,9 +180,11 @@ func init() {
 	//                         the bridged conn.
 	//   --via skynet://<pk> — local visor proxies via
 	//                         TransportRPCCall (route ID 0).
+	//   --via hv://<pk>     — local visor, as hypervisor, tunnels over
+	//                         the RPC conn it holds to managed visor <pk>.
 	// Blank by default — every command behaves exactly as before
 	// when --via isn't set.
-	RootCmd.PersistentFlags().StringVar(&clirpc.Via, "via", "", "remote visor target — `dmsg://<pk>` or `skynet://<pk>`")
+	RootCmd.PersistentFlags().StringVar(&clirpc.Via, "via", "", "remote visor target — `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)")
 
 	// --all reveals hidden flags and subcommands
 	RootCmd.Flags().BoolVar(&cliShowAll, "all", false, "show all flags and subcommands (including hidden)")

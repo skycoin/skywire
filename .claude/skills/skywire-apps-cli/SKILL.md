@@ -39,6 +39,8 @@ is equivalent).
 | `history` | Print persisted 1:1 history (`/history`) | `--peer`, `--limit` (1-1000, def 100), `--since <dur>` | no |
 | `status` | skychat app health snapshot (`/status`) | (global `--json`) | no |
 | `alias` | Local PK addressbook (`$XDG_CONFIG_HOME/skywire/skychat-aliases.json`) | `add NAME PK`, `ls`, `rm NAME` | local file only |
+| `profile` | This visor's skychat display name and picture (visor RPC), or a peer's | `show`, `set [--name N] [--avatar FILE \| --clear-avatar] [--clear]` (picture at most 256x256 px and 32 KiB), `fetch <pk>` | `set` writes |
+| `pin [chat]` / `unpin <chat>` | Pin a chat to the top of the hypervisor UI chat list (skychat `/pins`, kept per visor); no arg lists the pins, top first. A chat is a pk, alias, contact name or group ID | (global `--json`) | `pin <chat>`/`unpin` write |
 | `chat` | Interactive bubbletea TUI (picker or `-t` 1:1) | `-t/--to`, `-n/--net` | TTY |
 | `send-file <path>` | Send a file P2P over transport | `-t/--to`, `-g/--group` | yes |
 | `pair …` | CXO-backed 1:1 (needs app `--pair-enable`) | see pair table | yes (add/send/…) |
@@ -49,6 +51,12 @@ is equivalent).
 alias name. A full hex PK always resolves directly (never shadowed by a
 same-named alias). Alias names must not start with a digit. `alias ls --json`
 prints the raw `{name:pk}` map.
+
+Aliases are a CLI-only file, separate from the visor contact book. The book
+is the address book the Skychat web UI and the hypervisor Contacts page share
+(`skywire cli contacts`). A name that is not an alias is looked up in that
+book, so a contact saved in Skychat can be used with `-t` too, and an alias
+still wins over a contact of the same name.
 
 **send `--via tcp://<pk>@host:port`**: bypasses the local app entirely, the
 CLI dials the remote chat-app's noise-TCP listener directly (survives visor /
@@ -66,13 +74,20 @@ set, `-t` is optional (PK comes from `--via`). NOTE this shadows the global
 
 Read-only: `list`, `info <id>`, `address <id>`, `resolve <addr|invite>`,
 `catalog [host-pk]` (omit host = own listing), `history <id> [-n/--limit] [--list-groups] [--raw]`,
-`listen [--since RFC3339] [--interval 1s] [--raw]`.
+`listen [--since RFC3339] [--interval 1s] [--raw]`, `members <id> [--no-fetch]` (each member's
+contact or published profile name; fetches profiles over the network unless `--no-fetch`).
+
+Mentions: a mention in a body is `@` and a member's whole PK (old visors show it as text).
+`send <id> <text> --mention <pk|alias|contact>` (repeatable) turns `@NAME` in the text into
+the mention, else puts it first. `listen`/`history` text prints `@NAME` where the contact book
+or profile names it; `--json` keeps the body and adds `mentions` and `mentions_you`.
 Mutating: `create -n/--name (req) [-k/--kind public|private|channel] [-m/--mode (deprecated alias for --kind)] [--member <pk>…] [--listed] [--no-peer-backfill]`,
 `invite <id>`, `publish <id> on|off`, `join <invite|addr>`, `ask-again <id>`,
 `add <id> <pk>`, `promote <id> <pk>`, `demote <id> <pk>`,
 `peer-backfill <id> on|off`, `rotate-key <id>`, `send <id> <text…>`,
-`unsend <id> <ts-unixnano>`, `leave <id>`, `delete <id>` (leaves a `revoked`
-tombstone in `group list`).
+`unsend <id> <ts-unixnano>`, `leave <id>`, `delete <id>` (both drop the group's stored history; delete leaves a `revoked`
+tombstone in `group list`), `forget <id>` (drops a left or deleted group's record, CXO data and
+history so it stops listing; refused for an active group).
 
 ### skychat voice (all via visor RPC)
 

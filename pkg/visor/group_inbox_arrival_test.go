@@ -67,6 +67,10 @@ func TestGroupInbox_WaitArrivedAfter(t *testing.T) {
 	if len(got) != 1 || got[0].Text != "b" {
 		t.Fatalf("wait got %+v, want the late message b", got)
 	}
+	// deliver wakes the waiter before it fans out to subscribers.
+	for end := time.Now().Add(time.Second); len(sub.ch) == 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
 	if n := len(sub.ch); n != 1 {
 		t.Fatalf("subscriber got %d messages, want 1, the replay not fanned out", n)
 	}

@@ -528,17 +528,33 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('DOMContentLoaded', apply);
 })();
 
-// Chat: reply to a message, Ctrl+Enter sends, and a sent form is cleared.
+// Chat: the Telegram style tab. Replies, Enter to send, a log that keeps its
+// place across polls, unread badges, search, delivery ticks and a live
+// stream from skychat's /sse.
 (function () {
 	'use strict';
+	function root() { return document.querySelector('[data-chat]'); }
+	function log() { return document.getElementById('chat-log'); }
+	function load(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+	function store(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* private mode */ } }
+
+	// The page sits under the top bar and tabs, so size it to what is left.
+	function fit() {
+		var r = root();
+		if (r) r.style.setProperty('--tg-top', Math.max(0, r.getBoundingClientRect().top + window.scrollY) + 'px');
+	}
+	window.addEventListener('resize', fit);
+
 	document.addEventListener('click', function (e) {
 		if (!e.target.closest) return;
 		var f = document.getElementById('chat-form');
 		var r = e.target.closest('[data-reply]');
 		if (r && f) {
 			f.querySelector('[data-reply-input]').value = r.getAttribute('data-reply');
-			f.querySelector('[data-reply-text]').textContent = '↩ ' + (r.getAttribute('data-reply-quote') || '').slice(0, 80);
+			f.querySelector('[data-reply-text]').textContent = (r.getAttribute('data-reply-quote') || '').slice(0, 120);
 			f.querySelector('[data-reply-show]').hidden = false;
+			var rp = f.querySelector('[data-reply-preview]');
+			if (rp) rp.value = r.getAttribute('data-reply-quote') || '';
 			var ta = f.querySelector('textarea');
 			if (ta) ta.focus();
 			return;
@@ -546,31 +562,769 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (e.target.closest('[data-reply-cancel]') && f) {
 			f.querySelector('[data-reply-input]').value = '';
 			f.querySelector('[data-reply-show]').hidden = true;
+			return;
+		}
+		var q = e.target.closest('[data-quote-of]');
+		if (q) {
+			e.preventDefault();
+			var m = document.querySelector('[data-msg="' + q.getAttribute('data-quote-of') + '"]');
+			if (m) {
+				m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+				m.classList.add('flash');
+				setTimeout(function () { m.classList.remove('flash'); }, 1200);
+			}
+			return;
+		}
+		if (e.target.closest('[data-chat-down]')) {
+			var l = log();
+			if (l) l.scrollTo({ top: l.scrollHeight, behavior: 'smooth' });
 		}
 	});
-	// The log stays at its newest message across polls unless the reader scrolled up.
-	var atEnd = true;
-	function toEnd() { var l = document.getElementById('chat-log'); if (l && atEnd) l.scrollTop = l.scrollHeight; }
+
+	// A poll that brings nothing new is not swapped in, and a swap keeps the
+	// reader's place before the browser paints: at the bottom it follows new
+	// messages, scrolled up it stays put and the down button shows a dot.
+	var fromEnd = 0, prevTop = 0, height = 0, first = true, swapped = false, last = {}, lastSeen = '';
+	// down shows the jump button while the reader is scrolled up, with the
+	// count of inbound messages that arrived below the last one they saw.
+	function down() {
+		var l = log(), b = document.querySelector('[data-chat-down]');
+		if (!l || !b) return;
+		var away = l.scrollHeight - l.scrollTop - l.clientHeight >= 200, ms = l.querySelectorAll('.tg-msg[data-msg]'), n = 0, past = false;
+		if (!away || !lastSeen) lastSeen = ms.length ? ms[ms.length - 1].getAttribute('data-msg') : '';
+		ms.forEach(function (m) {
+			if (past && !m.classList.contains('out')) n++;
+			if (m.getAttribute('data-msg') === lastSeen) past = true;
+		});
+		if (!away || !past) n = 0;
+		var c = b.querySelector('[data-down-count]');
+		if (c) { c.textContent = n > 99 ? '99+' : String(n); c.hidden = n === 0; }
+		b.hidden = !away;
+	}
+	// Each chat keeps its scroll position for this tab, as its distance from
+	// the newest message.
+	function posKey() {
+		var r = root(), id = r && r.getAttribute('data-chat-open');
+		return id ? 'ui2-chat-pos-' + id : '';
+	}
+	var posTimer = 0;
+	function posSave() {
+		var l = log(), k = posKey();
+		if (!l || !k || first) return;
+		try { sessionStorage.setItem(k, String(Math.round(l.scrollHeight - l.scrollTop - l.clientHeight))); } catch (_) { /* private mode */ }
+	}
+	function posLoad() {
+		try { return Number(sessionStorage.getItem(posKey())) || 0; } catch (_) { return 0; }
+	}
+	window.addEventListener('pagehide', posSave);
 	document.addEventListener('htmx:beforeSwap', function (e) {
-		var l = document.getElementById('chat-log');
-		if (l && e.detail.target === l) atEnd = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
+		var l = log();
+		if (!l || e.detail.target !== l) return;
+		var rc = e.detail.requestConfig || {}, key = rc.path || 'log';
+		if (rc.verb === 'get') {
+			if (last[key] === e.detail.serverResponse) { e.detail.shouldSwap = false; return; }
+			last[key] = e.detail.serverResponse;
+			fromEnd = l.scrollHeight - l.scrollTop - l.clientHeight;
+		} else {
+			last = {};
+			fromEnd = 0;
+		}
+		prevTop = l.scrollTop;
+		height = l.scrollHeight;
+		swapped = true;
 	});
-	document.addEventListener('htmx:afterSettle', toEnd);
-	document.addEventListener('DOMContentLoaded', toEnd);
-	window.addEventListener('load', toEnd);
+	document.addEventListener('htmx:afterSwap', function () {
+		if (!swapped) return;
+		swapped = false;
+		var l = log();
+		if (!l) return;
+		var grew = l.scrollHeight > height;
+		if (fromEnd < 40) {
+			l.scrollTop = Math.max(prevTop, height - l.clientHeight);
+			if (l.scrollHeight - l.clientHeight - l.scrollTop > 2) l.scrollTo({ top: l.scrollHeight, behavior: 'smooth' });
+		} else {
+			l.scrollTop = prevTop;
+		}
+		down(grew);
+	});
+	function place() {
+		var l = log();
+		if (!l || !first) return;
+		l.scrollTop = l.scrollHeight - l.clientHeight - (posKey() ? posLoad() : 0);
+		first = false;
+		down();
+	}
+	document.addEventListener('scroll', function (e) {
+		if (!e.target || e.target.id !== 'chat-log') return;
+		down();
+		clearTimeout(posTimer);
+		posTimer = setTimeout(posSave, 150);
+	}, true);
+
+	// Enter sends and Shift+Enter breaks the line, on a keyboard; on a touch
+	// screen Enter breaks the line and the button sends. The box grows with
+	// its text.
+	var keyboard = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
 	document.addEventListener('keydown', function (e) {
-		if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || !e.target.matches || !e.target.matches('[data-ctrl-enter]')) return;
+		if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.target.matches || !e.target.matches('[data-enter-send]')) return;
+		if (!keyboard && !(e.ctrlKey || e.metaKey)) return;
 		e.preventDefault();
-		if (e.target.form) e.target.form.requestSubmit();
+		if (e.target.form && e.target.value.trim()) e.target.form.requestSubmit();
 	});
+	function grow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, window.innerHeight * 0.4) + 'px'; }
+	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-enter-send]')) grow(e.target); });
 	document.addEventListener('htmx:afterRequest', function (e) {
 		var el = e.detail.elt;
 		if (!e.detail.successful || !el || !el.matches || !el.matches('form[data-reset-on-ok]')) return;
 		var ta = el.querySelector('textarea');
-		if (ta) ta.value = '';
+		if (ta) { ta.value = ''; grow(ta); ta.focus(); }
 		var ri = el.querySelector('[data-reply-input]');
 		if (ri) { ri.value = ''; el.querySelector('[data-reply-show]').hidden = true; }
+		var mi = el.querySelector('[data-mention-input]');
+		if (mi) mi.value = '';
+		fromEnd = 0;
 	});
+
+	// Mentions: @ in a room's composer offers its members. A pick writes @
+	// and the member's name, and the form carries the picks so the server
+	// writes each as the member's whole key (pkg/skychat/group/mention.go).
+	function mentionPop(ta) { return ta && ta.form && ta.form.querySelector('[data-mention-pop]'); }
+	function mentionQuery(ta) {
+		var m = /(^|\s)@([^\s@]*)$/.exec(ta.value.slice(0, ta.selectionStart));
+		return m ? { q: m[2].toLowerCase(), at: ta.selectionStart - m[2].length - 1 } : null;
+	}
+	function mentionShown(pop) { return Array.prototype.filter.call(pop.querySelectorAll('[data-mention-pick]'), function (o) { return !o.hidden; }); }
+	function mentionMark(pop, i) {
+		var opts = mentionShown(pop);
+		opts.forEach(function (o, j) { o.classList.toggle('on', j === i); o.setAttribute('aria-selected', j === i ? 'true' : 'false'); });
+		if (opts[i]) opts[i].scrollIntoView({ block: 'nearest' });
+	}
+	function mentionFilter(ta) {
+		var pop = mentionPop(ta);
+		if (!pop) return;
+		var mq = mentionQuery(ta), n = 0;
+		pop.querySelectorAll('[data-mention-pick]').forEach(function (o) {
+			var s = o.getAttribute('data-mention-search'), k = s.lastIndexOf(' ');
+			o.hidden = !mq || n >= 8 || (s.slice(0, k).indexOf(mq.q) < 0 && s.slice(k + 1).indexOf(mq.q) !== 0);
+			if (!o.hidden) n++;
+		});
+		pop.hidden = n === 0;
+		if (n) mentionMark(pop, 0);
+	}
+	function mentionPick(ta, o) {
+		var mq = mentionQuery(ta), pop = mentionPop(ta);
+		if (!mq || !o) return;
+		var p = JSON.parse(o.getAttribute('data-mention-pick')), end = ta.selectionStart, ins = '@' + p.name + ' ';
+		ta.value = ta.value.slice(0, mq.at) + ins + ta.value.slice(end);
+		ta.selectionStart = ta.selectionEnd = mq.at + ins.length;
+		var inp = ta.form.querySelector('[data-mention-input]'), picks = [];
+		try { picks = JSON.parse(inp.value || '[]'); } catch (_) { picks = []; }
+		if (!picks.some(function (x) { return x.pk === p.pk; })) picks.push(p);
+		inp.value = JSON.stringify(picks);
+		pop.hidden = true;
+		grow(ta);
+		ta.focus();
+	}
+	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-enter-send]')) mentionFilter(e.target); });
+	document.addEventListener('keydown', function (e) {
+		var ta = e.target, pop = ta.matches && ta.matches('[data-enter-send]') && mentionPop(ta);
+		if (!pop || pop.hidden) return;
+		var opts = mentionShown(pop), i = opts.findIndex(function (o) { return o.classList.contains('on'); });
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			mentionMark(pop, (i + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length);
+		} else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.isComposing) {
+			mentionPick(ta, opts[Math.max(i, 0)]);
+		} else if (e.key === 'Escape') {
+			pop.hidden = true;
+		} else {
+			return;
+		}
+		e.preventDefault();
+		e.stopPropagation();
+	}, true);
+	document.addEventListener('mousedown', function (e) {
+		var o = e.target.closest && e.target.closest('[data-mention-pick]');
+		if (!o) return;
+		e.preventDefault();
+		mentionPick(o.closest('form').querySelector('[data-enter-send]'), o);
+	});
+	document.addEventListener('focusout', function (e) {
+		var pop = e.target.matches && e.target.matches('[data-enter-send]') && mentionPop(e.target);
+		if (pop) pop.hidden = true;
+	});
+
+	// A profile picture that does not load leaves the initials.
+	document.addEventListener('error', function (e) {
+		if (e.target.matches && e.target.matches('.tg-av img')) e.target.remove();
+	}, true);
+
+	// Search filters the list by name, key and last message.
+	function filter() {
+		var i = document.querySelector('[data-chat-search]'), q = i ? i.value.trim().toLowerCase() : '';
+		document.querySelectorAll('#chat-list [data-search]').forEach(function (r) {
+			r.hidden = q !== '' && r.getAttribute('data-search').indexOf(q) < 0;
+		});
+	}
+	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-chat-search]')) { filter(); folders(); } });
+
+	// Unread badges: this browser keeps when it last saw each conversation.
+	// The first visit counts everything as read.
+	function seenKey() { return 'ui2-chat-seen-' + root().getAttribute('data-chat-pk'); }
+	function seenLoad() {
+		var seen = {};
+		try { seen = JSON.parse(load(seenKey()) || '{}') || {}; } catch (_) { seen = {}; }
+		return seen;
+	}
+	function inbound(row) { return (row.getAttribute('data-in') || '').split(' ').filter(Boolean).map(Number); }
+	// markSeen marks a row read, or unread from its newest message on.
+	function markSeen(row, read) {
+		var seen = seenLoad(), ins = inbound(row), id = row.getAttribute('data-conv');
+		seen[id] = read ? (ins[ins.length - 1] || 0) : (ins.length > 1 ? ins[ins.length - 2] : 0);
+		store(seenKey(), JSON.stringify(seen));
+	}
+	function badges() {
+		var r = root();
+		if (!r) return;
+		var key = seenKey(), raw = load(key), seen = seenLoad(), fresh = raw === null;
+		var open = r.getAttribute('data-chat-open'), visible = document.visibilityState === 'visible';
+		document.querySelectorAll('#chat-list [data-conv]').forEach(function (row) {
+			var id = row.getAttribute('data-conv'), ins = inbound(row);
+			var newest = ins.length ? ins[ins.length - 1] : 0;
+			if (fresh || (id === open && visible)) seen[id] = Math.max(seen[id] || 0, newest);
+			var n = ins.filter(function (t) { return t > (seen[id] || 0); }).length, b = row.querySelector('[data-badge]');
+			if (b) { b.textContent = n > 99 ? '99+' : String(n); b.hidden = n === 0; }
+			var at = row.querySelector('[data-at-badge]');
+			if (at) at.hidden = !(row.getAttribute('data-at') || '').split(' ').filter(Boolean).some(function (t) { return Number(t) > (seen[id] || 0); });
+		});
+		store(key, JSON.stringify(seen));
+	}
+	document.addEventListener('visibilitychange', function () { badges(); folders(); });
+
+	// Folders: All, Direct, Groups and Unread filter the list in this
+	// browser, and each tab counts its unread chats. A search looks in all.
+	function folderKey() { return 'ui2-chat-folder-' + root().getAttribute('data-chat-pk'); }
+	function unreadRow(row) {
+		var b = row.querySelector('[data-badge]'), at = row.querySelector('[data-at-badge]');
+		return !!((b && !b.hidden) || (at && !at.hidden));
+	}
+	function inFolder(row, f) {
+		if (f === 'unread') return unreadRow(row) || row.classList.contains('active');
+		return f === 'all' || row.getAttribute('data-kind') === f;
+	}
+	function folders() {
+		var r = root();
+		if (!r) return;
+		var f = load(folderKey()) || 'all', rows = document.querySelectorAll('#chat-list [data-conv]'), shown = 0;
+		var s = document.querySelector('[data-chat-search]'), searching = !!(s && s.value.trim());
+		r.querySelectorAll('[data-folder]').forEach(function (t) {
+			var id = t.getAttribute('data-folder'), n = 0, c = t.querySelector('[data-folder-count]');
+			t.classList.toggle('on', id === f);
+			t.setAttribute('aria-selected', id === f ? 'true' : 'false');
+			rows.forEach(function (row) { if (id !== 'unread' && inFolder(row, id) && unreadRow(row)) n++; });
+			if (id === 'unread') rows.forEach(function (row) { if (unreadRow(row)) n++; });
+			if (c) { c.textContent = n > 99 ? '99+' : String(n); c.hidden = n === 0; }
+		});
+		rows.forEach(function (row) {
+			var out = !searching && !inFolder(row, f);
+			row.classList.toggle('folded', out);
+			if (!out && !row.hidden) shown++;
+		});
+		var e = document.querySelector('#chat-list [data-folder-empty]');
+		if (e) e.hidden = shown > 0;
+	}
+	document.addEventListener('click', function (e) {
+		var t = e.target.closest && e.target.closest('[data-folder]');
+		if (!t || !root()) return;
+		store(folderKey(), t.getAttribute('data-folder'));
+		folders();
+	});
+
+	// The row menu: a right click, the menu key or a long press on a row.
+	var menuRow = null, pressTimer = 0, pressed = false;
+	function menu() { return document.getElementById('chat-row-menu'); }
+	function menuClose() {
+		var m = menu();
+		if (m) m.hidden = true;
+		menuRow = null;
+	}
+	function menuOpen(row, x, y) {
+		var m = menu();
+		if (!m) return;
+		var flags = { any: true }, role = row.getAttribute('data-role');
+		flags[row.getAttribute('data-kind')] = true;
+		flags[row.hasAttribute('data-pinned') ? 'pinned' : 'unpinned'] = true;
+		flags[row.hasAttribute('data-muted') ? 'muted' : 'unmuted'] = true;
+		flags[unreadRow(row) ? 'unread' : 'read'] = true;
+		if (role) flags[role] = true;
+		m.querySelectorAll('[data-show]').forEach(function (b) { b.hidden = !flags[b.getAttribute('data-show')]; });
+		menuRow = row;
+		m.hidden = false;
+		m.style.left = Math.max(4, Math.min(x, window.innerWidth - m.offsetWidth - 4)) + 'px';
+		m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight - 4)) + 'px';
+		var first = m.querySelector('[data-show]:not([hidden])');
+		if (first) first.focus();
+	}
+	document.addEventListener('contextmenu', function (e) {
+		var row = e.target.closest && e.target.closest('#chat-list [data-conv]');
+		if (!row) return;
+		e.preventDefault();
+		var x = e.clientX, y = e.clientY;
+		if (!x && !y) { var b = row.getBoundingClientRect(); x = b.left + 24; y = b.bottom - 8; }
+		menuOpen(row, x, y);
+	});
+	document.addEventListener('touchstart', function (e) {
+		var row = e.target.closest && e.target.closest('#chat-list [data-conv]');
+		if (!row || e.touches.length !== 1) return;
+		var t = e.touches[0];
+		pressed = false;
+		clearTimeout(pressTimer);
+		pressTimer = setTimeout(function () {
+			pressed = true;
+			if (navigator.vibrate) navigator.vibrate(10);
+			menuOpen(row, t.clientX, t.clientY);
+		}, 500);
+	}, { passive: true });
+	['touchend', 'touchmove', 'touchcancel'].forEach(function (n) {
+		document.addEventListener(n, function () { clearTimeout(pressTimer); }, { passive: true });
+	});
+	document.addEventListener('click', function (e) {
+		if (pressed && e.target.closest && e.target.closest('#chat-list [data-conv]')) { e.preventDefault(); e.stopPropagation(); pressed = false; }
+	}, true);
+	function openVals() {
+		var r = root(), id = r.getAttribute('data-chat-open');
+		return r.getAttribute('data-chat-mode') === 'groups' ? { mode: 'groups', group: id } : { mode: 'dm', peer: id };
+	}
+	function post(url, values, target) {
+		if (window.htmx) window.htmx.ajax('POST', url, { values: values, target: target || document.body, swap: target ? 'outerHTML' : 'none' });
+	}
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		var b = e.target.closest('#chat-row-menu [data-ctx]');
+		if (!b) {
+			if (menuRow && !e.target.closest('#chat-row-menu')) menuClose();
+			return;
+		}
+		var row = menuRow, act = b.getAttribute('data-ctx'), base = root().getAttribute('data-chat-base'), v = openVals();
+		menuClose();
+		if (!row) return;
+		var id = row.getAttribute('data-conv');
+		switch (act) {
+		case 'tab':
+			window.open(row.href, '_blank', 'noopener');
+			return;
+		case 'read': case 'unread':
+			markSeen(row, act === 'read');
+			badges();
+			folders();
+			return;
+		case 'pin': case 'unpin':
+			v.key = id;
+			v.pinned = act === 'pin' ? '1' : '0';
+			post(base + '/pin', v, '#chat-list');
+			return;
+		case 'mute': case 'unmute':
+			v.key = id;
+			v.muted = act === 'mute' ? '1' : '0';
+			v.list = '1';
+			post(base + '/notify', v, '#chat-list');
+			return;
+		}
+		var q = b.getAttribute('data-confirm');
+		if (q && !window.confirm(q)) return;
+		post(base + '/' + act, row.getAttribute('data-kind') === 'group' ? { group: id } : { peer: id }, null);
+	});
+	document.addEventListener('keydown', function (e) {
+		var m = menu();
+		if (!m || m.hidden) return;
+		var items = Array.prototype.filter.call(m.querySelectorAll('[data-show]'), function (b) { return !b.hidden; });
+		var i = items.indexOf(document.activeElement);
+		if (e.key === 'Escape') { menuClose(); e.preventDefault(); e.stopPropagation(); return; }
+		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		e.preventDefault();
+		var n = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+		if (n) n.focus();
+	}, true);
+	window.addEventListener('resize', menuClose);
+	function listScroll(e) { return e.target && (e.target.id === 'chat-log' || e.target.id === 'chat-list'); }
+	document.addEventListener('scroll', function (e) { if (menuRow && listScroll(e)) menuClose(); }, true);
+
+	// Ctrl+K or Ctrl+F searches the chats, and a click outside an open
+	// header menu closes it.
+	document.addEventListener('keydown', function (e) {
+		if (!root() || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || (e.key !== 'k' && e.key !== 'f')) return;
+		var s = document.querySelector('[data-chat-search]');
+		if (!s || !s.offsetParent) return;
+		e.preventDefault();
+		s.focus();
+		s.select();
+	});
+	document.addEventListener('click', function (e) {
+		if (!root() || !e.target.closest) return;
+		document.querySelectorAll('.tg details.tg-pop[open]').forEach(function (d) { if (!d.contains(e.target)) d.removeAttribute('open'); });
+	});
+
+	// Delivery ticks and new messages arrive on skychat's event stream,
+	// through the hypervisor's proxy, as the Angular tab reads them.
+	var ticks = {}, es = null, poke = 0;
+	function applyTicks() {
+		document.querySelectorAll('[data-tick]').forEach(function (t) {
+			var m = t.closest('[data-msg]'), s = m && ticks[m.getAttribute('data-msg')];
+			t.textContent = s ? 'done_all' : 'done';
+			t.classList.toggle('read', s === 'read');
+			t.title = t.getAttribute('data-' + (s || 'sent')) || '';
+		});
+	}
+	function stream() {
+		var r = root();
+		if (!r || es || !window.EventSource || r.getAttribute('data-chat-mode') !== 'dm') return;
+		var conn = r.querySelector('[data-chat-conn]');
+		function state(on) {
+			if (!conn) return;
+			conn.hidden = false;
+			conn.classList.toggle('on', on);
+			conn.title = conn.getAttribute(on ? 'data-on' : 'data-off');
+		}
+		es = new EventSource('api/visors/' + r.getAttribute('data-chat-pk') + '/skychat/proxy/sse');
+		es.onopen = function () { state(true); };
+		es.onerror = function () { state(false); };
+		es.onmessage = function (ev) {
+			var d;
+			try { d = JSON.parse(ev.data); } catch (_) { return; }
+			if (!d || typeof d !== 'object') return;
+			if (d.channel === 'dm-status') {
+				if ((d.status === 'received' || d.status === 'read') && d.id && ticks[d.id] !== 'read') { ticks[d.id] = d.status; applyTicks(); return; }
+				if (d.status !== 'deleted') return;
+			}
+			clearTimeout(poke);
+			poke = setTimeout(function () { if (window.htmx) window.htmx.trigger(document.body, 'chat:new'); }, 250);
+		};
+	}
+
+	// The side panel takes a history entry, so Back closes it before it
+	// leaves the chat, and so do Escape and its close button.
+	function panel() { return document.getElementById('chat-info'); }
+	function panelOpen() { var p = panel(); return !!(p && p.children.length); }
+	function panelClear() { var p = panel(); if (p) { p.innerHTML = ''; p.classList.remove('open'); } }
+	function panelClose() {
+		if (history.state && history.state.tgPanel) history.back();
+		else panelClear();
+	}
+	document.addEventListener('htmx:afterSettle', function () {
+		if (panelOpen() && !(history.state && history.state.tgPanel)) history.pushState({ tgPanel: true }, '');
+	});
+	window.addEventListener('popstate', function () { if (panelOpen()) panelClear(); });
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest || !e.target.closest('[data-clear="#chat-info"]')) return;
+		e.preventDefault();
+		e.stopPropagation();
+		panelClose();
+	}, true);
+
+	function replyCancel(f) {
+		f.querySelector('[data-reply-input]').value = '';
+		f.querySelector('[data-reply-show]').hidden = true;
+	}
+	// replyStep moves the reply target to the message before or after it,
+	// from the newest, as Up and Down do in an empty composer.
+	function replyStep(ta, up) {
+		var f = ta.form, bs = Array.prototype.slice.call(document.querySelectorAll('#chat-log [data-reply]'));
+		var cur = f.querySelector('[data-reply-input]').value;
+		var i = bs.findIndex(function (b) { return b.getAttribute('data-reply') === cur; });
+		if (!up && i < 0) return false;
+		i = up ? (i < 0 ? bs.length - 1 : Math.max(0, i - 1)) : i + 1;
+		if (i >= bs.length) { replyCancel(f); return true; }
+		if (!bs[i]) return false;
+		bs[i].click();
+		var m = bs[i].closest('.tg-msg');
+		if (m) {
+			m.scrollIntoView({ block: 'nearest' });
+			m.classList.add('flash');
+			setTimeout(function () { m.classList.remove('flash'); }, 600);
+		}
+		return true;
+	}
+	// escape closes the innermost thing open: a header menu, the side panel,
+	// a reply, the search, then the chat itself. A draft is never dropped.
+	function escape() {
+		var d = document.querySelector('.tg details[open]');
+		if (d) { d.removeAttribute('open'); return true; }
+		if (panelOpen()) { panelClose(); return true; }
+		if (selecting()) { selectEnd(); return true; }
+		var f = document.getElementById('chat-form'), a = document.activeElement;
+		if (f && f.querySelector('[data-reply-input]').value) { replyCancel(f); return true; }
+		var s = document.querySelector('[data-chat-search]');
+		if (s && (a === s || s.value)) {
+			s.value = '';
+			s.dispatchEvent(new Event('input', { bubbles: true }));
+			s.dispatchEvent(new Event('search', { bubbles: true }));
+			s.blur();
+			return true;
+		}
+		if (a && a.matches && a.matches('[data-enter-send]') && a.value) { a.blur(); return true; }
+		if (a && a !== document.body && !(a.matches && a.matches('[data-enter-send], .tg-log, .tg-row'))) return false;
+		var back = document.querySelector('.tg.thread-open .tg-back');
+		if (back) { window.location.href = back.href; return true; }
+		return false;
+	}
+	document.addEventListener('keydown', function (e) {
+		if (!root() || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
+		var t = e.target;
+		if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+			if (escape()) e.preventDefault();
+			return;
+		}
+		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+		if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+			var rows = Array.prototype.filter.call(document.querySelectorAll('#chat-list [data-conv]'), function (r) { return r.offsetParent; });
+			var i = rows.findIndex(function (r) { return r.classList.contains('active'); });
+			var n = i < 0 ? rows[0] : rows[i + (e.key === 'ArrowDown' ? 1 : -1)];
+			if (n) { e.preventDefault(); window.location.href = n.href; }
+			return;
+		}
+		if (!e.ctrlKey && !e.metaKey && !e.shiftKey && t.matches && t.matches('[data-enter-send]') && t.value === '' && replyStep(t, e.key === 'ArrowUp')) e.preventDefault();
+	});
+
+	// Swipe right on a phone closes the side panel, else goes back to the list.
+	var narrow = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false }, swipe = null;
+	document.addEventListener('touchstart', function (e) {
+		swipe = null;
+		if (!narrow.matches || e.touches.length !== 1 || !e.target.closest || e.target.closest('textarea, input, select, .tg-pop-body, .tg-ctx')) return;
+		var el = panelOpen() && e.target.closest('#chat-info') ? panel() : e.target.closest('.tg.thread-open .tg-main');
+		if (!el) return;
+		swipe = { el: el, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false };
+	}, { passive: true });
+	document.addEventListener('touchmove', function (e) {
+		if (!swipe) return;
+		var dx = e.touches[0].clientX - swipe.x, dy = e.touches[0].clientY - swipe.y;
+		if (!swipe.on) {
+			if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; }
+			if (dx < 12) return;
+			swipe.on = true;
+			swipe.el.style.transition = 'none';
+		}
+		swipe.dx = Math.max(0, dx);
+		swipe.el.style.transform = 'translateX(' + swipe.dx + 'px)';
+	}, { passive: true });
+	document.addEventListener('touchend', function () {
+		if (!swipe || !swipe.on) { swipe = null; return; }
+		var s = swipe, done = s.dx > Math.min(100, s.el.offsetWidth * 0.3);
+		swipe = null;
+		s.el.style.transition = 'transform 0.18s ease-out';
+		s.el.style.transform = done ? 'translateX(100%)' : '';
+		if (!done) return;
+		setTimeout(function () {
+			if (s.el.id === 'chat-info') { s.el.style.transform = ''; s.el.style.transition = ''; panelClose(); return; }
+			var back = document.querySelector('.tg.thread-open .tg-back');
+			if (back) window.location.href = back.href;
+		}, 180);
+	});
+
+	// Messages: a right click or long press opens a message's menu, and
+	// Select picks several to copy, forward or delete together.
+	function msgText(m) {
+		var t = m.querySelector('.tg-text:not(.tg-deleted)');
+		if (!t) return '';
+		var c = t.cloneNode(true);
+		c.querySelectorAll('.tg-meta').forEach(function (x) { x.remove(); });
+		return c.textContent.trim();
+	}
+	function flash() {
+		var t = document.getElementById('toast');
+		if (!t) return;
+		t.textContent = '✓';
+		t.className = 'show';
+		setTimeout(function () { t.className = ''; }, 1500);
+	}
+	function copyText(s) { if (s && navigator.clipboard) navigator.clipboard.writeText(s).then(flash); }
+	var menuMsg = null, msgTimer = 0, msgPressed = false;
+	function msgMenu() { return document.getElementById('chat-msg-menu'); }
+	function msgMenuClose() {
+		var m = msgMenu();
+		if (m) m.hidden = true;
+		menuMsg = null;
+	}
+	function msgMenuOpen(msg, x, y) {
+		var m = msgMenu();
+		if (!m) return;
+		var flags = { any: true };
+		if (msgText(msg)) flags.text = true;
+		msg.querySelectorAll('[data-act]').forEach(function (b) { flags[b.getAttribute('data-act')] = true; });
+		m.querySelectorAll('[data-show]').forEach(function (b) { b.hidden = !flags[b.getAttribute('data-show')]; });
+		menuMsg = msg;
+		m.hidden = false;
+		m.style.left = Math.max(4, Math.min(x, window.innerWidth - m.offsetWidth - 4)) + 'px';
+		m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight - 4)) + 'px';
+		var first = m.querySelector('[data-show]:not([hidden])');
+		if (first) first.focus();
+	}
+	function msgAt(t) { return t.closest && t.closest('#chat-log .tg-msg[data-msg]:not([data-msg=""])'); }
+	document.addEventListener('contextmenu', function (e) {
+		var msg = msgAt(e.target);
+		if (!msg || selecting() || String(window.getSelection())) return;
+		e.preventDefault();
+		var x = e.clientX, y = e.clientY;
+		if (!x && !y) { var b = msg.getBoundingClientRect(); x = b.left + 24; y = b.top + 24; }
+		msgMenuOpen(msg, x, y);
+	});
+	document.addEventListener('touchstart', function (e) {
+		var msg = e.touches.length === 1 && msgAt(e.target);
+		msgPressed = false;
+		clearTimeout(msgTimer);
+		if (!msg || selecting()) return;
+		var t = e.touches[0];
+		msgTimer = setTimeout(function () {
+			msgPressed = true;
+			if (navigator.vibrate) navigator.vibrate(10);
+			msgMenuOpen(msg, t.clientX, t.clientY);
+		}, 500);
+	}, { passive: true });
+	['touchend', 'touchmove', 'touchcancel'].forEach(function (n) {
+		document.addEventListener(n, function () { clearTimeout(msgTimer); }, { passive: true });
+	});
+	document.addEventListener('keydown', function (e) {
+		var m = msgMenu();
+		if (!m || m.hidden) return;
+		var items = Array.prototype.filter.call(m.querySelectorAll('[data-show]'), function (b) { return !b.hidden; });
+		var i = items.indexOf(document.activeElement);
+		if (e.key === 'Escape') { msgMenuClose(); e.preventDefault(); e.stopPropagation(); return; }
+		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		e.preventDefault();
+		var n = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+		if (n) n.focus();
+	}, true);
+	window.addEventListener('resize', msgMenuClose);
+	document.addEventListener('scroll', function (e) { if (menuMsg && listScroll(e)) msgMenuClose(); }, true);
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		if (msgPressed && msgAt(e.target)) { e.preventDefault(); e.stopPropagation(); msgPressed = false; return; }
+		var b = e.target.closest('#chat-msg-menu [data-msg-act]');
+		if (!b) {
+			if (menuMsg && !e.target.closest('#chat-msg-menu')) msgMenuClose();
+			return;
+		}
+		var msg = menuMsg, act = b.getAttribute('data-msg-act');
+		msgMenuClose();
+		if (!msg) return;
+		switch (act) {
+		case 'copy': copyText(msgText(msg)); return;
+		case 'forward': fwdOpen([msgText(msg)]); return;
+		case 'select': selectStart(msg); return;
+		}
+		var own = msg.querySelector('[data-act="' + act + '"]');
+		if (own) own.click();
+	}, true);
+
+	var picked = {};
+	function selecting() { var r = root(); return !!(r && r.classList.contains('selecting')); }
+	function bar() { return document.querySelector('[data-selbar]'); }
+	function selected() {
+		return Array.prototype.filter.call(document.querySelectorAll('#chat-log .tg-msg[data-msg]'), function (m) { return picked[m.getAttribute('data-msg')]; });
+	}
+	function selectSync() {
+		var s = selected(), b = bar();
+		if (!b || !s.length) { selectEnd(); return; }
+		var n = b.querySelector('[data-sel-count]'), text = s.some(msgText);
+		n.textContent = n.getAttribute('data-fmt').replace('#', s.length);
+		document.querySelectorAll('#chat-log .tg-msg[data-msg]').forEach(function (m) { m.classList.toggle('selected', !!picked[m.getAttribute('data-msg')]); });
+		b.querySelector('[data-sel="delete"]').hidden = !s.every(function (m) { return m.querySelector('[data-act="delete"], [data-act="unsend"]'); });
+		var fg = b.querySelector('[data-sel="forget"]');
+		if (fg) fg.hidden = !s.every(function (m) { return m.querySelector('[data-act="forget"]'); });
+		b.querySelector('[data-sel="copy"]').hidden = !text;
+		b.querySelector('[data-sel="forward"]').hidden = !text;
+	}
+	function selectStart(msg) {
+		var b = bar();
+		if (!b) return;
+		picked = {};
+		picked[msg.getAttribute('data-msg')] = true;
+		root().classList.add('selecting');
+		b.hidden = false;
+		selectSync();
+	}
+	function selectEnd() {
+		var r = root(), b = bar();
+		picked = {};
+		if (r) r.classList.remove('selecting');
+		if (b) b.hidden = true;
+		document.querySelectorAll('#chat-log .tg-msg.selected').forEach(function (m) { m.classList.remove('selected'); });
+	}
+	document.addEventListener('htmx:afterSettle', function () { if (selecting()) selectSync(); });
+	document.addEventListener('click', function (e) {
+		if (!selecting() || !e.target.closest) return;
+		var msg = msgAt(e.target);
+		if (!msg) return;
+		e.preventDefault();
+		e.stopPropagation();
+		var id = msg.getAttribute('data-msg');
+		if (picked[id]) delete picked[id];
+		else picked[id] = true;
+		selectSync();
+	}, true);
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-selbar] [data-sel]');
+		if (!b) return;
+		var s = selected(), act = b.getAttribute('data-sel'), base = root().getAttribute('data-chat-base'), v = openVals();
+		var texts = s.map(msgText).filter(Boolean);
+		switch (act) {
+		case 'cancel': selectEnd(); return;
+		case 'copy': copyText(texts.join('\n\n')); return;
+		case 'forward': fwdOpen(texts); return;
+		}
+		var q = b.getAttribute('data-confirm');
+		if (q && !window.confirm(q)) return;
+		if (v.mode === 'groups') {
+			v.ts = s.map(function (m) { return m.getAttribute('data-ts'); });
+			post(base + '/groups/unsend', v, '#chat-log');
+		} else {
+			v.id = s.map(function (m) { return m.getAttribute('data-msg'); });
+			post(base + (act === 'forget' ? '/forget-message' : '/delete'), v, '#chat-log');
+		}
+		selectEnd();
+	});
+
+	// Forward: pick a chat in the dialog, and the texts go there as forwards.
+	var fwdTexts = [];
+	function fwd() { return document.getElementById('chat-forward'); }
+	function fwdFilter() {
+		var d = fwd(), q = d.querySelector('[data-fwd-search]').value.trim().toLowerCase();
+		d.querySelectorAll('[data-fwd-to]').forEach(function (r) { r.hidden = q !== '' && r.getAttribute('data-search').indexOf(q) < 0; });
+	}
+	function fwdOpen(texts) {
+		var d = fwd();
+		fwdTexts = texts.filter(Boolean);
+		if (!d || !d.showModal || !fwdTexts.length) return;
+		d.querySelector('[data-fwd-search]').value = '';
+		fwdFilter();
+		d.showModal();
+		d.querySelector('[data-fwd-search]').focus();
+	}
+	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-fwd-search]')) fwdFilter(); });
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		var d = fwd();
+		if (!d) return;
+		if (e.target.closest('[data-fwd-close]') || e.target === d) { d.close(); return; }
+		var r = e.target.closest('[data-fwd-to]');
+		if (!r || !fwdTexts.length) return;
+		d.close();
+		post(root().getAttribute('data-chat-base') + '/forward', { kind: r.getAttribute('data-fwd-kind'), to: r.getAttribute('data-fwd-to'), text: fwdTexts }, null);
+		if (selecting()) selectEnd();
+	});
+
+	function settle() {
+		if (!root()) return;
+		document.querySelectorAll('.tg-av img').forEach(function (i) { if (i.complete && !i.naturalWidth) i.remove(); });
+		fit();
+		place();
+		filter();
+		badges();
+		folders();
+		applyTicks();
+		stream();
+	}
+	document.addEventListener('htmx:afterSettle', settle);
+	document.addEventListener('DOMContentLoaded', settle);
+	window.addEventListener('load', function () { first = true; settle(); });
 })();
 
 // A polled region keeps its open [data-open-key] details open across swaps.
@@ -833,4 +1587,45 @@ document.addEventListener('DOMContentLoaded', function () {
 	});
 	document.addEventListener('htmx:afterSettle', mark);
 	document.addEventListener('DOMContentLoaded', mark);
+})();
+
+// A picked picture is cropped to the middle square, scaled to at most 256
+// pixels and saved as JPEG at the best quality that fits 32 KiB, the limits
+// of pkg/skychat/profile, then its form is sent.
+(function () {
+	'use strict';
+	var dim = 256, maxBytes = 32 * 1024;
+	function fail(input, key) {
+		var t = document.getElementById('toast');
+		if (t) { t.textContent = input.getAttribute(key) || ''; t.className = 'show err'; }
+		input.value = '';
+	}
+	document.addEventListener('change', function (e) {
+		var input = e.target;
+		if (!input.matches || !input.matches('[data-avatar-pick]') || !input.files || !input.files[0]) return;
+		var file = input.files[0];
+		if (!/^image\//.test(file.type)) { fail(input, 'data-not-image'); return; }
+		var url = URL.createObjectURL(file), img = new Image();
+		img.onerror = function () { URL.revokeObjectURL(url); fail(input, 'data-not-image'); };
+		img.onload = function () {
+			URL.revokeObjectURL(url);
+			var side = Math.min(img.naturalWidth, img.naturalHeight), out = Math.min(dim, side);
+			var c = document.createElement('canvas');
+			c.width = c.height = out;
+			c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, out, out);
+			var data = '';
+			for (var q = 0.92; q >= 0.3; q -= 0.08) {
+				data = c.toDataURL('image/jpeg', q);
+				if ((data.length - data.indexOf(',') - 1) * 3 / 4 <= maxBytes) break;
+				data = '';
+			}
+			if (!data) { fail(input, 'data-too-big'); return; }
+			var label = input.closest('.tg-pick'), hidden = label.querySelector('input[name="avatar"]');
+			hidden.value = data;
+			var av = label.querySelector('.tg-av'), pic = av.querySelector('img') || av.appendChild(document.createElement('img'));
+			pic.src = data;
+			if (input.form) input.form.requestSubmit();
+		};
+		img.src = url;
+	});
 })();

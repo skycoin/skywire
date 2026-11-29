@@ -3,6 +3,7 @@ package clirewards
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/bitfield/script"
 	"github.com/fatih/color"
+	"github.com/hashicorp/go-version"
 	"github.com/oschwald/geoip2-golang/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -33,6 +35,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	deprewards "github.com/skycoin/skywire/pkg/deployment/rewards"
 	tpdstore "github.com/skycoin/skywire/pkg/deployment/tpd/store"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/geoip"
 	"github.com/skycoin/skywire/pkg/logging"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
@@ -132,6 +135,9 @@ type nodeinfo struct {
 	Reason          string  `json:"ineligible_reason"` //Reason why the visor will not be rewarded
 	Bandwidth       uint64  `json:"bandwidth"`         //daily bandwidth in bytes from TPD
 	Country         string  `json:"country"`           //country code from GeoIP lookup
+	// Machine is the PK that stands for every visor found on the same machine.
+	Machine     string   `json:"machine"`
+	MachineKeys []string `json:"-"`
 }
 
 type rewardData struct {
@@ -152,6 +158,15 @@ type surveyData struct {
 			Hypervisor string `json:"hypervisor"`
 			MachineID  string `json:"machineid"`
 		} `json:"node"`
+		Product struct {
+			Name string `json:"name"`
+		} `json:"product"`
+		Memory struct {
+			Size uint `json:"size"`
+		} `json:"memory"`
+		Storage []struct {
+			Size uint `json:"size"`
+		} `json:"storage"`
 		Network []struct {
 			Name       string `json:"name"`
 			MacAddress string `json:"macaddress"`
@@ -161,7 +176,11 @@ type surveyData struct {
 		IfName  string `json:"ifname"`
 		Address string `json:"address"`
 	} `json:"ip_addr"`
-	Services json.RawMessage `json:"services"`
+	Services       json.RawMessage `json:"services"`
+	IPProof        *dmsg.IPProof   `json:"ip_proof"`
+	SkywireVersion string          `json:"skywire_version"`
+	Container      string          `json:"container"`
+	BootID         string          `json:"boot_id"`
 }
 
 // parseSurvey reads and parses a node-info.json file into structured data.
@@ -380,14 +399,128 @@ func addressReason(err error) string {
 	return "Invalid Skycoin address"
 }
 
-// calcPresenceShare computes a visor's share after IP cap and MAC dedup.
-func calcPresenceShare(ni nodeinfo, ipCounts, macCounts map[string]int) float64 {
+// ipProofMaxAge is how long before the reward day an IP proof may be dated.
+// The visor refreshes its survey every 24 h.
+const ipProofMaxAge = 48 * time.Hour
+
+// ipProofServerKnown says whether a dmsg server is one of the deployment's.
+var ipProofServerKnown = deployment.Prod.KnownDmsgServer
+
+var (
+	errIPProofMissing       = errors.New("IP not signed by a dmsg server")
+	errIPProofOtherKey      = errors.New("IP proof is for another visor")
+	errIPProofUnknownServer = errors.New("IP proof from a non deployment dmsg server")
+	errIPProofStale         = errors.New("IP proof too old")
+)
+
+// attestedIP returns the IP that a deployment dmsg server signed for visor pk
+// no earlier than ipProofMaxAge before reward day t.
+func attestedIP(proof *dmsg.IPProof, pk string, t time.Time) (string, error) {
+	if proof == nil {
+		return "", errIPProofMissing
+	}
+	claim, err := proof.Verify()
+	if err != nil {
+		return "", fmt.Errorf("IP proof does not verify: %w", err)
+	}
+	if claim.Client.Hex() != pk {
+		return "", errIPProofOtherKey
+	}
+	if !ipProofServerKnown(claim.Server) {
+		return "", errIPProofUnknownServer
+	}
+	if claim.Time.Before(t.Add(-ipProofMaxAge)) {
+		return "", errIPProofStale
+	}
+	return claim.IP.String(), nil
+}
+
+// surveyIP is the IP a visor is counted at for reward day t: the signed one
+// when the proof holds, else the reported one only from versions that do not send a proof.
+func surveyIP(s *surveyData, pk string, t time.Time) (string, error) {
+	ip, err := attestedIP(s.IPProof, pk, t)
+	if err == nil {
+		return ip, nil
+	}
+	if !ipProofRequired(s.SkywireVersion) {
+		return s.IPAddr, nil
+	}
+	return "", err
+}
+
+// ipProofAfter is deprewards.IPProofAfterVersion parsed.
+var ipProofAfter = version.Must(version.NewVersion(deprewards.IPProofAfterVersion))
+
+// ipProofRequired is whether a survey from visor version v must carry a
+// signed IP: a version after IPProofAfterVersion, or one that does not parse.
+func ipProofRequired(v string) bool {
+	if i := strings.IndexAny(v, "-+ "); i > 0 {
+		v = v[:i]
+	}
+	parsed, err := version.NewVersion(v)
+	return err != nil || parsed.GreaterThan(ipProofAfter)
+}
+
+// machineKeys are the values a visor shares with every other visor on its
+// machine: the MAC it is keyed on, the host kernel's boot id (shared by
+// containers on one host), and for Android the device's hardware at its IP,
+// since a cloned or re-signed app gets a new ANDROID_ID.
+func machineKeys(s *surveyData, ip, mac string) []string {
+	keys := []string{"mac:" + mac}
+	if s.BootID != "" {
+		keys = append(keys, "boot:"+s.BootID)
+	}
+	if s.GOOS == "android" {
+		var storage uint
+		for _, d := range s.SysInfo.Storage {
+			storage += d.Size
+		}
+		keys = append(keys, fmt.Sprintf("android-hw:%s|%s|%d|%d", ip, s.SysInfo.Product.Name, s.SysInfo.Memory.Size, storage))
+	}
+	return keys
+}
+
+// machineGroups returns, for each node, the PK of the first node on its
+// machine. Nodes sharing any machine key are on one machine.
+func machineGroups(nodes []nodeinfo) []string {
+	parent := make([]int, len(nodes))
+	for i := range parent {
+		parent[i] = i
+	}
+	find := func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	owner := map[string]int{}
+	for i, n := range nodes {
+		for _, k := range n.MachineKeys {
+			if j, ok := owner[k]; ok {
+				a, b := find(i), find(j)
+				parent[max(a, b)] = min(a, b)
+				continue
+			}
+			owner[k] = i
+		}
+	}
+	ids := make([]string, len(nodes))
+	for i := range nodes {
+		ids[i] = nodes[find(i)].PK
+	}
+	return ids
+}
+
+// calcPresenceShare computes a visor's share after the IP cap and the split
+// between visors on one machine.
+func calcPresenceShare(ni nodeinfo, ipCounts, machineCounts map[string]int) float64 {
 	share := 1.0
 	limit := perIPShareLimit(wDate)
 	if count := ipCounts[ni.IPAddr]; count >= limit {
 		share = float64(limit) / float64(count)
 	}
-	if count := macCounts[ni.MacAddr]; count > 1 {
+	if count := machineCounts[ni.Machine]; count > 1 {
 		share /= float64(count)
 	}
 	return share
@@ -493,9 +626,9 @@ func applyRegionalSaturation(nodes []nodeinfo, exponent float64) {
 }
 
 // computePoolShares computes shares and rewards for a pool of nodes.
-func computePoolShares(nodes []nodeinfo, ipCounts, macCounts map[string]int) {
+func computePoolShares(nodes []nodeinfo, ipCounts, machineCounts map[string]int) {
 	for i, ni := range nodes {
-		nodes[i].Share = calcPresenceShare(ni, ipCounts, macCounts)
+		nodes[i].Share = calcPresenceShare(ni, ipCounts, machineCounts)
 	}
 	applyRegionalSaturation(nodes, saturationExponent)
 }
@@ -803,7 +936,7 @@ type rewardResult struct {
 	eligible            []nodeinfo
 	ineligible          []nodeinfo
 	ipCounts            map[string]int
-	macCounts           map[string]int
+	machineCounts       map[string]int
 	uuidCounts          map[string]int
 	totalPresenceShares float64
 	totalBWShares       float64
@@ -838,6 +971,12 @@ func calcRewards(o rewardOpts) *rewardResult {
 	if err != nil {
 		log.Fatal("Error parsing date:", err)
 	}
+	minVersion := rewardMinVersion(o.histDir, wDate)
+	if minVersion == "" {
+		log.Warnf("No skywire release list: the minimum version is not checked for %s", wdate)
+	} else {
+		log.Infof("Minimum version for %s: %s", wdate, minVersion)
+	}
 	_, err = os.Stat(o.surveyPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		log.Fatal("the path to the surveys does not exist\n", err, "\nfetch the surveys with:\n$ skywire-cli log")
@@ -846,12 +985,12 @@ func calcRewards(o rewardOpts) *rewardResult {
 	// Initialize GeoIP database for regional saturation scaling
 	var geoDB *geoip2.Reader
 	if saturationExponent < 1.0 {
-		geoDB, err = geoip2.OpenBytes(geoip.EmbeddedDB())
+		// The shared reader is memory mapped, so the 60 MB database stays out
+		// of the heap of a long running serve.
+		geoDB, err = geoip.Shared()
 		if err != nil {
 			log.Warn("Failed to load embedded GeoIP database, disabling regional saturation: ", err)
 			saturationExponent = 1.0
-		} else {
-			defer func() { _ = geoDB.Close() }() //nolint:errcheck
 		}
 	}
 
@@ -922,6 +1061,16 @@ func calcRewards(o rewardOpts) *rewardResult {
 			log.Warnf("Transport file not found: %s (transport requirement will be skipped)", transportFile)
 			requireTransports = false
 		}
+	}
+	// Only transports the visor at the other end also reported count, so a
+	// visor cannot meet the requirement by registering transports alone.
+	confirmedFile := transportsConfirmedPath(o.histDir, wdate)
+	confirmedMap := transportsConfirmedRead(confirmedFile)
+	if len(confirmedMap) == 0 {
+		log.Warnf("Confirmed transport file %s missing or empty: skipping the confirmed transport requirement", confirmedFile)
+		confirmedMap = nil
+	} else {
+		log.Infof("Loaded %d visors with confirmed transports from %s", len(confirmedMap), confirmedFile)
 	}
 
 	// Load bandwidth data. Prefer v2 (per-transport sender-side
@@ -1029,7 +1178,7 @@ func calcRewards(o rewardOpts) *rewardResult {
 		svcconf := checkServiceConfig(surveyPath, sConf, dConf)
 		ifc, macs := extractInterfaces(survey)
 
-		ip := survey.IPAddr
+		ip, ipErr := surveyIP(survey, pk, wDate)
 		sky := survey.SkyAddr
 		arch := survey.Arch
 		hv := survey.SysInfo.Node.Hypervisor
@@ -1041,31 +1190,39 @@ func calcRewards(o rewardOpts) *rewardResult {
 		addrErr := rewardAddressError(sky, wDate)
 
 		_, inTransports := transportMap[pk]
-		meetsTransportReq := !requireTransports || inTransports
+		_, transportsConfirmed := confirmedMap[pk]
+		transportsConfirmed = transportsConfirmed || confirmedMap == nil
+		meetsTransportReq := (!requireTransports || inTransports) && transportsConfirmed
 		visorBW := bandwidthMap[pk]
 
 		_, archAllowed := allowArchMapAll[arch]
 
 		ni := nodeinfo{
-			IPAddr:     ip,
-			SkyAddr:    sky,
-			PK:         pk,
-			Arch:       arch,
-			Interfaces: ifc,
-			MacAddr:    macs[0],
-			UUID:       uu,
-			SvcConf:    svcconf,
-			HV:         hv,
-			Bandwidth:  visorBW,
+			IPAddr:      ip,
+			SkyAddr:     sky,
+			PK:          pk,
+			Arch:        arch,
+			Interfaces:  ifc,
+			MacAddr:     macs[0],
+			MachineKeys: machineKeys(survey, ip, macs[0]),
+			UUID:        uu,
+			SvcConf:     svcconf,
+			HV:          hv,
+			Bandwidth:   visorBW,
 		}
 
-		baseEligible := archAllowed && strings.Count(ip, ".") == 3 && uu != "" && ifc != "" && len(macs) > 0 && macs[0] != "" && hv == "null" && addrErr == nil && meetsTransportReq
+		versionLow := minVersion != "" && deprewards.VersionBelow(survey.SkywireVersion, minVersion)
+		baseEligible := archAllowed && !versionLow && ipErr == nil && strings.Count(ip, ".") == 3 && uu != "" && ifc != "" && len(macs) > 0 && macs[0] != "" && hv == "null" && addrErr == nil && meetsTransportReq
 
 		if !baseEligible {
 			ni.Reason = func() string {
 				switch {
+				case versionLow:
+					return "Version below " + minVersion
 				case !archAllowed:
 					return arch
+				case ipErr != nil:
+					return ipErr.Error()
 				case strings.Count(ip, ".") != 3:
 					return ip
 				case uu == "":
@@ -1078,8 +1235,10 @@ func calcRewards(o rewardOpts) *rewardResult {
 					return hv
 				case addrErr != nil:
 					return addressReason(addrErr)
-				case !meetsTransportReq:
+				case requireTransports && !inTransports:
 					return "No transports"
+				case !meetsTransportReq:
+					return "Transports not confirmed by peers"
 				default:
 					return "Unknown reason"
 				}
@@ -1144,25 +1303,28 @@ func calcRewards(o rewardOpts) *rewardResult {
 	// Build dedup counts from all eligible visors
 	allEligible := nodesInfos1
 	allIPs := make([]string, 0, len(allEligible))
-	allMACs := make([]string, 0, len(allEligible))
+	for i, id := range machineGroups(allEligible) {
+		allEligible[i].Machine = id
+	}
+	allMachines := make([]string, 0, len(allEligible))
 	allUUIDs := make([]string, 0, len(allEligible))
 	for _, ni := range allEligible {
 		allIPs = append(allIPs, ni.IPAddr)
-		allMACs = append(allMACs, ni.MacAddr)
+		allMachines = append(allMachines, ni.Machine)
 		allUUIDs = append(allUUIDs, ni.UUID)
 	}
 	ipCounts := countFrequency(allIPs)
-	macCounts := countFrequency(allMACs)
+	machineCounts := countFrequency(allMachines)
 	uuidCounts := countFrequency(allUUIDs)
 
 	// ==================== TWO-POOL MODEL ====================
-	// Pool 1: Presence — equal shares with IP/MAC dedup + regional saturation
+	// Pool 1: Presence — equal shares with IP/machine dedup + regional saturation
 	// Pool 2: Bandwidth — proportional to bandwidth bytes
 	//
 	// With --no-bw-pool, pool 2 is skipped and its budget folds
 	// into pool 1: presence is computed once against 2×dayReward.
 	// This is the recovery lever for days where bw-collect data
-	// is missing or corrupt — IP/MAC dedup and regional
+	// is missing or corrupt — IP/machine dedup and regional
 	// saturation still apply to the full 2-pool budget.
 
 	presenceBudget := dayReward
@@ -1170,7 +1332,7 @@ func calcRewards(o rewardOpts) *rewardResult {
 		presenceBudget = 2 * dayReward
 	}
 
-	computePoolShares(nodesInfos1, ipCounts, macCounts)
+	computePoolShares(nodesInfos1, ipCounts, machineCounts)
 	totalPresenceShares := computePoolRewards(nodesInfos1, presenceBudget)
 	// Snapshot pool 1 reward per visor BEFORE pool 2 is added, so the
 	// per-pool CSVs and stats lines can recover the split.
@@ -1241,7 +1403,7 @@ func calcRewards(o rewardOpts) *rewardResult {
 		eligible:            nodesInfos1,
 		ineligible:          grrInfos,
 		ipCounts:            ipCounts,
-		macCounts:           macCounts,
+		machineCounts:       machineCounts,
 		uuidCounts:          uuidCounts,
 		totalPresenceShares: totalPresenceShares,
 		totalBWShares:       totalBWShares,
@@ -1282,7 +1444,7 @@ func writeStats(w io.Writer, r *rewardResult) error {
 	} else {
 		p("reward mode: presence + bandwidth\n")
 	}
-	p("\n--- Presence Pool (equal shares, IP/MAC dedup) ---\n")
+	p("\n--- Presence Pool (equal shares, IP/machine dedup) ---\n")
 	p("presence pool budget: %.6f\n", r.presenceBudget)
 	p("Pool 1 Total: %.6f\n", r.pool1Sum)
 	p("qualifying visors: %d\n", len(r.eligible))
@@ -1316,7 +1478,7 @@ func writeStats(w io.Writer, r *rewardResult) error {
 			}
 		}
 	}
-	p("\nUnique mac addresses: %d\n", len(r.macCounts))
+	p("\nUnique machines: %d\n", len(r.machineCounts))
 	p("Unique IP Addresses: %d\n", len(r.ipCounts))
 	p("Unique UUIDs: %d\n", len(r.uuidCounts))
 	printSaturationStats(w, r.satExp, r.eligible, r.presenceBudget, r.totalPresenceShares)
@@ -1584,3 +1746,38 @@ func defaultSkycoinNode() string {
 // Those seen so far were all Indonesian IPs newer than the database, and a bucket of
 // their own gave them a much larger regional share than the rest of Indonesia.
 const unknownCountry = "ID"
+
+// releasesFile keeps the last skywire release list read from GitHub, so the
+// version minimum holds when GitHub cannot be reached.
+const releasesFile = "releases.json"
+
+// releasesFetch reads the skywire releases; tests replace it.
+var releasesFetch = deprewards.ReleasesFetch
+
+// rewardMinVersion is the minimum skywire version for reward day day: the
+// release that had been out MinVersionDelay when the day ended. "" when the
+// release list is neither on GitHub nor kept in dir.
+func rewardMinVersion(dir string, day time.Time) string {
+	path := filepath.Join(dir, releasesFile)
+	var releases []deprewards.Release
+	if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) > time.Hour {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		fetched, err := releasesFetch(ctx)
+		cancel()
+		if err == nil && len(fetched) > 0 {
+			releases = fetched
+			if err := writeAtomic(path, 0600, func(w io.Writer) error { return json.NewEncoder(w).Encode(fetched) }); err != nil {
+				log.WithError(err).Warn("Could not keep the release list")
+			}
+		} else {
+			log.WithError(err).Warn("Could not read the skywire releases from GitHub; using the kept list")
+		}
+	}
+	if releases == nil {
+		data, err := os.ReadFile(path) //nolint:gosec // a path of the reward work dir
+		if err != nil || json.Unmarshal(data, &releases) != nil {
+			return ""
+		}
+	}
+	return deprewards.MinVersion(releases, day.Add(24*time.Hour))
+}

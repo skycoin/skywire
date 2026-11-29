@@ -41,6 +41,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import com.skycoin.skywire.chat.abbrevPk
+import com.skycoin.skywire.chat.isPk
+import com.skycoin.skywire.chat.mentionText
+import com.skycoin.skywire.chat.mentionQueryAt
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -98,7 +106,10 @@ fun Composer(vm: ChatViewModel, key: String) {
     val density = LocalDensity.current
     val local by repo.store.state.collectAsState()
     val replies by vm.replies.collectAsState()
-    var text by remember(key) { mutableStateOf(vm.drafts[key].orEmpty()) }
+    var field by remember(key) { mutableStateOf(TextFieldValue(vm.drafts[key].orEmpty())) }
+    val text = field.text
+    val group = repo.isGroupKey(key)
+    val mentionShown = remember(key) { MentionTransformation(repo::displayName) }
     val video = local.mediaMode == "video"
 
     val voice = remember { VoiceRecorder(context) }
@@ -274,6 +285,9 @@ fun Composer(vm: ChatViewModel, key: String) {
                 }
             }
         }
+        if (group && phase == RecPhase.IDLE) {
+            MentionPicker(vm, key, field) { field = it; vm.drafts[key] = it.text }
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom,
@@ -283,11 +297,12 @@ fun Composer(vm: ChatViewModel, key: String) {
                     Icon(Icons.Rounded.AttachFile, stringResource(R.string.chat_attach))
                 }
                 TextField(
-                    value = text,
+                    value = field,
                     onValueChange = {
-                        text = it
-                        vm.drafts[key] = it
+                        field = it
+                        vm.drafts[key] = it.text
                     },
+                    visualTransformation = if (group) mentionShown else VisualTransformation.None,
                     placeholder = { Text(stringResource(R.string.chat_type_message)) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     maxLines = 5,
@@ -313,7 +328,7 @@ fun Composer(vm: ChatViewModel, key: String) {
             val hasText = text.isNotBlank()
             val sendNow = rememberUpdatedState {
                 repo.sendText(key, text, replies[key])
-                text = ""
+                field = TextFieldValue("")
                 vm.drafts.remove(key)
                 vm.setReply(key, null)
             }
@@ -453,3 +468,39 @@ private fun RecordingBar(
 private const val HOLD_MS = 220L
 private const val CANCEL_DX = 90
 private const val LOCK_DY = 56
+
+/**
+ * The members to mention while "@name" is typed in a room (#6368): a pick writes "@" and the
+ * member's whole key, which the composer shows as "@name" and older visors as text.
+ */
+@Composable
+private fun MentionPicker(vm: ChatViewModel, key: String, field: TextFieldValue, onPick: (TextFieldValue) -> Unit) {
+    val repo = vm.repo
+    val (query, at) = mentionQueryAt(field.text, field.selection.start) ?: return
+    val me = repo.myPk.value
+    val members = repo.groupInfo(key)?.members.orEmpty().map { it.lowercase() }.filter { it != me && isPk(it) }
+    val matches = members.filter { pk ->
+        query.isEmpty() || repo.displayName(pk).contains(query, ignoreCase = true) || pk.startsWith(query.lowercase())
+    }.take(MENTION_PICKER_MAX)
+    if (matches.isEmpty()) return
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        matches.forEach { pk ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        val inserted = mentionText(pk) + " "
+                        val text = field.text.substring(0, at) + inserted + field.text.substring(field.selection.start)
+                        onPick(TextFieldValue(text, TextRange(at + inserted.length)))
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("@" + repo.displayName(pk), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(abbrevPk(pk), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+private const val MENTION_PICKER_MAX = 6

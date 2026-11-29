@@ -138,10 +138,11 @@ func generateSurveyCtx(ctx context.Context, v *Visor, log *logging.Logger, routi
 		)
 		for attempt := 1; ; attempt++ {
 			lookupCtx, cancel := context.WithTimeout(ctx, ipLookupAttemptTimeout)
-			ipAddr, err := v.dmsgC.LookupIP(lookupCtx, nil)
+			ipAddr, proof, err := v.dmsgC.LookupIPProof(lookupCtx, nil)
 			cancel()
 			if err == nil && ipAddr != nil {
 				survey.IPAddr = ipAddr.String()
+				survey.IPProof = &proof
 				break
 			}
 			log.WithError(err).Warnf("Public IP lookup via dmsg failed (attempt %d) — retrying", attempt)

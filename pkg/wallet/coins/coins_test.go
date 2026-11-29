@@ -50,3 +50,11 @@ func TestByIndex(t *testing.T) {
 		t.Errorf("ByIndex(-1) should be not-ok")
 	}
 }
+
+// coinpaprika lists SKY as inactive and answers 404 for its ticker, so the
+// wallet showed no SKY price (bug channel #157).
+func TestSkyPriceFromCoingecko(t *testing.T) {
+	if sky := Registry[0]; sky.PriceTickerSource != "coingecko" || sky.PriceTickerID != "skycoin" {
+		t.Errorf("SKY price ticker = %s %q, want coingecko \"skycoin\"", sky.PriceTickerSource, sky.PriceTickerID)
+	}
+}

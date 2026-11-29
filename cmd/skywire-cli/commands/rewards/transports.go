@@ -2,8 +2,13 @@
 package clirewards
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -68,11 +73,14 @@ func init() {
 	clirpc.RegisterFetchFlags(bwCollectCmd)
 }
 
-const (
-	defaultMinBandwidth = 64 // minimum bytes to qualify; real TPD data shows P5=796B for 2-transport visors
+const defaultMinBandwidth = 64 // minimum bytes to qualify; real TPD data shows P5=796B for 2-transport visors
+
+// bwCacheFile and fetchServiceURL are variables so tests can replace them.
+var (
 	// Bump the cache filename whenever the on-disk shape changes so a
 	// v2 binary doesn't deserialize a leftover v1 cache as garbage.
-	bwCacheFile = "/tmp/tpd_bandwidth_v2.json"
+	bwCacheFile     = "/tmp/tpd_bandwidth_v2.json"
+	fetchServiceURL = clirpc.FetchServiceURL
 )
 
 var (
@@ -279,8 +287,8 @@ still earns the eligible side credit for what it sent.
 
 This command:
 1. Fetches all transport metrics from TPD /metrics?days=1&bandwidth=true&edges=true
-2. Builds a PK→IP map from hardware surveys to detect same-LAN transports
-3. Excludes transports where both edges share the same external IP (same-LAN sybil)
+2. Reads each visor's dmsg-attested IP and machine keys from the hardware surveys
+3. Excludes transports whose edges share an IP or a machine (same-host sybil)
 4. For each remaining transport, records (a, b, sent_a, sent_b) where
    sent_a = min(A.Sent, B.Recv) and sent_b = min(B.Sent, A.Recv)
    — sender-pays, capped by the receiver's confirmation so a one-sided
@@ -299,7 +307,7 @@ sender-side aggregation. Designed to be run hourly by the reward service.`,
 				logging.SetLevel(lvl)
 			}
 		}
-		if err := collectBandwidth(cmd.Flags(), bwLog); err != nil {
+		if err := collectBandwidth(cmd.Flags(), bwLog, nil); err != nil {
 			bwLog.Fatal(err)
 		}
 	},
@@ -307,7 +315,7 @@ sender-side aggregation. Designed to be run hourly by the reward service.`,
 
 // collectBandwidth writes hist/<date>_bandwidth.json. `rewards run` keeps
 // going when it fails, and the calculation then has pool 2 repeat pool 1.
-func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger) error {
+func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger, local tpdMetricsLookup) error {
 	if err := os.MkdirAll(histPath, 0750); err != nil {
 		return fmt.Errorf("create hist directory: %w", err)
 	}
@@ -317,20 +325,23 @@ func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger) error {
 		targetDate = time.Now().UTC().Format("2006-01-02")
 	}
 
-	// Build PK→IP map from hardware surveys for same-LAN detection.
-	// Same-LAN filtering belongs at this stage rather than calc time
-	// because it depends on visor IP from the survey, not on reward
-	// eligibility — a transport between two PKs on one host is
-	// excluded regardless of whether either side ends up eligible.
-	pkIPMap := buildPKtoIPMap(bwLog, bwSurveyPath)
-	bwLog.Infof("Built PK→IP map with %d entries from %s", len(pkIPMap), bwSurveyPath)
+	// A transport between two visors on one host is excluded whether or
+	// not either side ends up eligible, so this runs before the calculation.
+	day, err := time.Parse("2006-01-02", targetDate)
+	if err != nil {
+		return fmt.Errorf("parse date %q: %w", targetDate, err)
+	}
+	hostKeys := hostKeysByPK(bwLog, bwSurveyPath, day)
+	bwLog.Infof("Read host keys for %d visors from %s", len(hostKeys), bwSurveyPath)
 
-	// Fetch per-transport sender-side bandwidth from TPD (same-LAN
-	// already filtered out; only Daily entries matching targetDate
-	// counted when targetDate is non-empty).
-	transports, err := fetchTransportBandwidthFromTPD(flags, bwLog, pkIPMap, !noCache, bwDays, targetDate)
+	transports, confirmed, err := fetchTransportBandwidthFromTPD(flags, bwLog, hostKeys, !noCache, bwDays, targetDate, local.reader())
 	if err != nil {
 		return fmt.Errorf("fetch bandwidth data: %w", err)
+	}
+	if len(confirmed) > 0 {
+		if err := transportsConfirmedWrite(targetDate, confirmed); err != nil {
+			return err
+		}
 	}
 
 	// An empty answer is never a real day: TPD always has transports
@@ -350,11 +361,7 @@ func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger) error {
 		Version:    BandwidthDataVersion,
 		Transports: transports,
 	}
-	jsonData, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal bandwidth data: %w", err)
-	}
-	if err := os.WriteFile(dailyFile, jsonData, 0600); err != nil {
+	if err := writeAtomic(dailyFile, 0600, func(w io.Writer) error { return writeBandwidthData(w, out) }); err != nil {
 		return fmt.Errorf("write bandwidth file: %w", err)
 	}
 
@@ -374,14 +381,15 @@ func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger) error {
 	return nil
 }
 
-// buildPKtoIPMap reads hardware surveys and returns a map of PK hex → external IP
-func buildPKtoIPMap(bwLog *logging.Logger, surveyPath string) map[string]string {
-	pkIPMap := make(map[string]string)
+// hostKeysByPK reads the hardware surveys and returns, per PK hex, the keys
+// of the host the visor runs on: its dmsg-attested IP and its machine keys.
+func hostKeysByPK(bwLog *logging.Logger, surveyPath string, day time.Time) map[string][]string {
+	hostKeys := make(map[string][]string)
 
 	entries, err := os.ReadDir(surveyPath)
 	if err != nil {
 		bwLog.Warnf("Cannot read survey directory %s: %v", surveyPath, err)
-		return pkIPMap
+		return hostKeys
 	}
 
 	for _, entry := range entries {
@@ -392,28 +400,90 @@ func buildPKtoIPMap(bwLog *logging.Logger, surveyPath string) map[string]string 
 		if len(pk) != 66 { // standard PK hex length
 			continue
 		}
-		nodeInfoPath := fmt.Sprintf("%s/%s/node-info.json", surveyPath, pk)
-		data, err := os.ReadFile(nodeInfoPath) //nolint:gosec
+		survey, err := parseSurvey(fmt.Sprintf("%s/%s/node-info.json", surveyPath, pk))
 		if err != nil {
 			continue
 		}
-		var nodeInfo struct {
-			IPAddress string `json:"ip_address"`
+		var keys []string
+		ip, ipErr := surveyIP(survey, pk, day)
+		ip = strings.TrimSpace(ip)
+		if ipErr == nil && ip != "" {
+			keys = append(keys, "ip:"+ip)
 		}
-		if err := json.Unmarshal(data, &nodeInfo); err != nil {
-			continue
+		_, macs := extractInterfaces(survey)
+		mac := ""
+		if len(macs) > 0 {
+			mac = macs[0]
 		}
-		ip := strings.TrimSpace(nodeInfo.IPAddress)
-		if ip != "" && strings.Count(ip, ".") == 3 {
-			pkIPMap[pk] = ip
+		for _, k := range machineKeys(survey, ip, mac) {
+			if k != "mac:" {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) > 0 {
+			hostKeys[pk] = keys
 		}
 	}
 
-	return pkIPMap
+	return hostKeys
+}
+
+// transportsConfirmedMin is rule 9 of rewards/mainnet_rules.md: at least 2 transports.
+const transportsConfirmedMin = 2
+
+// transportsConfirmedPath is the file listing the visors whose day had
+// transportsConfirmedMin transports that the other edge reported too.
+func transportsConfirmedPath(dir, date string) string {
+	return fmt.Sprintf("%s/%s_transports_confirmed.txt", dir, date)
+}
+
+// transportsConfirmedWrite writes the PKs with enough confirmed transports, sorted.
+func transportsConfirmedWrite(date string, confirmed map[string]int) error {
+	pks := make([]string, 0, len(confirmed))
+	for pk, n := range confirmed {
+		if n >= transportsConfirmedMin {
+			pks = append(pks, pk)
+		}
+	}
+	slices.Sort(pks)
+	path := transportsConfirmedPath(histPath, date)
+	if err := writeAtomic(path, 0600, func(w io.Writer) error {
+		_, err := io.WriteString(w, strings.Join(pks, "\n")+"\n")
+		return err
+	}); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// transportsConfirmedRead reads the PKs transportsConfirmedWrite wrote, nil
+// when the file is missing.
+func transportsConfirmedRead(path string) map[string]struct{} {
+	data, err := os.ReadFile(path) //nolint:gosec // a path of the reward work dir
+	if err != nil {
+		return nil
+	}
+	pks := make(map[string]struct{})
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			pks[line] = struct{}{}
+		}
+	}
+	return pks
+}
+
+// hostShared returns a key both visors' hosts have, or "" when none.
+func hostShared(a, b []string) string {
+	for _, k := range a {
+		if slices.Contains(b, k) {
+			return k
+		}
+	}
+	return ""
 }
 
 // fetchTransportBandwidthFromTPD fetches per-transport metrics from TPD,
-// filters out same-LAN transports (both edges share an external IP), and
+// filters out same-host transports (both edges share an IP or machine), and
 // returns the per-edge sender-side daily totals. Each entry's SentA is
 // what edge A claims sent capped by what B confirmed receiving (and
 // mirror for SentB) so a one-sided .sent inflation in TPD cannot pump
@@ -423,7 +493,7 @@ func buildPKtoIPMap(bwLog *logging.Logger, surveyPath string) map[string]string 
 // pool 1 eligibility set at run time (it's recomputed during calc using
 // the day's surveys + uptime). The calculator does that filter after
 // reading this list.
-func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logger, pkIPMap map[string]string, useCache bool, days int, dateFilter string) ([]TransportBW, error) {
+func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logger, hostKeys map[string][]string, useCache bool, days int, dateFilter string, local tpdMetricsReader) ([]TransportBW, map[string]int, error) {
 	// Check cache
 	if useCache {
 		if info, err := os.Stat(bwCacheFile); err == nil {
@@ -433,7 +503,7 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 				if err == nil {
 					var cached []TransportBW
 					if err := json.Unmarshal(data, &cached); err == nil {
-						return cached, nil
+						return cached, nil, nil
 					}
 					bwLog.WithError(err).Debug("Failed to parse cached bandwidth data, fetching fresh")
 				}
@@ -441,33 +511,16 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 		}
 	}
 
-	// Fetch all transport metrics with edge info via visor RPC → DMSG → HTTP chain.
-	tpdURL := strings.TrimSuffix(deployment.Prod.TransportDiscovery, "/")
 	if days <= 0 {
 		days = 1
 	}
-	url := fmt.Sprintf("%s/metrics?days=%d&bandwidth=true&latency=false&edges=true", tpdURL, days)
 
-	bwLog.Info("Fetching all transport metrics from TPD: ", url)
-
-	body, err := clirpc.FetchServiceURL(cmdFlags, url)
-	if err != nil {
-		return nil, fmt.Errorf("TPD fetch failed: %w", err)
-	}
-
-	var rawTransports []tpdTransport
-	if err := json.Unmarshal(body, &rawTransports); err != nil {
-		return nil, fmt.Errorf("failed to parse JSON: %w", err)
-	}
-
-	bwLog.Infof("Fetched %d transports from TPD", len(rawTransports))
-
-	out := make([]TransportBW, 0, len(rawTransports))
+	out := []TransportBW{}
+	confirmed := make(map[string]int)
 	sameLANCount := 0
-
-	for _, tp := range rawTransports {
+	reduce := func(tp *tpdTransport) {
 		if len(tp.Edges) != 2 {
-			continue
+			return
 		}
 
 		// Verified sender-side per-edge totals, by the rule TPD's settled
@@ -476,6 +529,7 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 		// transport only one edge reported. Both edges report on 90 to 97%
 		// of transports now, so the B2 condition that removed the cap holds.
 		var sentA, sentB uint64
+		reportedA, reportedB := false, false
 		for _, d := range tp.Daily {
 			if dateFilter != "" && d.Date != dateFilter {
 				continue
@@ -483,23 +537,34 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 			a, b := tpdstore.SenderBytes(d)
 			sentA += a
 			sentB += b
-		}
-		if sentA == 0 && sentB == 0 {
-			continue
+			reportedA = reportedA || tpdstore.Reported(d.A)
+			reportedB = reportedB || tpdstore.Reported(d.B)
 		}
 
 		edgeA := tp.Edges[0]
 		edgeB := tp.Edges[1]
+		sameHost := hostShared(hostKeys[edgeA], hostKeys[edgeB])
 
-		// Same-LAN: both edges report the same external IP from their
-		// surveys. Drop the whole transport — neither side gets credit.
-		ipA, okA := pkIPMap[edgeA]
-		ipB, okB := pkIPMap[edgeB]
-		if okA && okB && ipA == ipB {
+		// A transport counts for a visor when the visor at the other end, on
+		// another host, reported traffic on it. The visor's own report adds nothing.
+		if tp.Type != "dmsg" && sameHost == "" {
+			if reportedB {
+				confirmed[edgeA]++
+			}
+			if reportedA {
+				confirmed[edgeB]++
+			}
+		}
+		if sentA == 0 && sentB == 0 {
+			return
+		}
+
+		// Both edges on one IP or one machine earn nothing for the transport.
+		if k := sameHost; k != "" {
 			sameLANCount++
-			bwLog.Debugf("Excluding same-LAN transport %s: %s and %s both on %s (sent_a=%d sent_b=%d)",
-				tp.ID[:8], edgeA[:12], edgeB[:12], ipA, sentA, sentB)
-			continue
+			bwLog.Debugf("Excluding same-host transport %s: %s and %s share %s (sent_a=%d sent_b=%d)",
+				tp.ID, edgeA, edgeB, k, sentA, sentB)
+			return
 		}
 
 		out = append(out, TransportBW{
@@ -510,18 +575,45 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 		})
 	}
 
+	fetched := -1
+	if local != nil {
+		n, err := eachLocalTPDTransport(context.Background(), local, days, reduce)
+		if err == nil {
+			fetched = n
+			bwLog.Infof("Read %d transports from transport discovery in this process", fetched)
+		} else {
+			bwLog.WithError(err).Warn("Could not read transport discovery in this process; fetching over dmsg")
+		}
+	}
+	if fetched < 0 {
+		// Fetch all transport metrics with edge info via visor RPC → DMSG → HTTP chain.
+		tpdURL := strings.TrimSuffix(deployment.Prod.TransportDiscovery, "/")
+		url := fmt.Sprintf("%s/metrics?days=%d&bandwidth=true&latency=false&edges=true", tpdURL, days)
+		bwLog.Info("Fetching all transport metrics from TPD: ", url)
+		body, err := fetchServiceURL(cmdFlags, url)
+		if err != nil {
+			return nil, nil, fmt.Errorf("TPD fetch failed: %w", err)
+		}
+		// The body holds every transport of the day, so each is decoded and
+		// reduced on its own rather than held as one slice.
+		if fetched, err = eachTPDTransport(body, reduce); err != nil {
+			return nil, nil, fmt.Errorf("failed to parse JSON: %w", err)
+		}
+		bwLog.Infof("Fetched %d transports from TPD", fetched)
+	}
+	// TPD lists transports in no fixed order. Sorted, the same day's figures
+	// give the same file, and the reward cycle's input hash does not change.
+	slices.SortFunc(out, compareTransportBW)
+
 	bwLog.Infof("Excluded %d same-LAN transports, %d remaining in per-edge sender-side dataset",
 		sameLANCount, len(out))
 
 	// Update cache
-	cacheData, err := json.Marshal(out)
-	if err == nil {
-		if err := os.WriteFile(bwCacheFile, cacheData, 0600); err != nil {
-			bwLog.WithError(err).Warn("Failed to update bandwidth cache file")
-		}
+	if err := writeAtomic(bwCacheFile, 0600, func(w io.Writer) error { return writeTransportBWList(w, out) }); err != nil {
+		bwLog.WithError(err).Warn("Failed to update bandwidth cache file")
 	}
 
-	return out, nil
+	return out, confirmed, nil
 }
 
 // minUint64 is the receiver-side anti-inflation cap previously used in
@@ -589,4 +681,82 @@ func fetchTPDData(cmdFlags *pflag.FlagSet, tpLog *logging.Logger, bypassCache bo
 	}
 
 	return stats, nil
+}
+
+// eachTPDTransport decodes a /metrics body one transport at a time, passing
+// each to fn, and returns how many it decoded. It refuses what unmarshalling
+// the body into a []tpdTransport would.
+func eachTPDTransport(body []byte, fn func(*tpdTransport)) (int, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	if tok != nil { // null is an empty list
+		if tok != json.Delim('[') {
+			return 0, fmt.Errorf("want a list of transports, got %v", tok)
+		}
+		for dec.More() {
+			var tp tpdTransport
+			if err := dec.Decode(&tp); err != nil {
+				return n, err
+			}
+			fn(&tp)
+			n++
+		}
+		if _, err := dec.Token(); err != nil {
+			return n, err
+		}
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return n, fmt.Errorf("data after the list of transports")
+	}
+	return n, nil
+}
+
+// writeBandwidthData writes d as json.MarshalIndent(d, "", "  ") does, one
+// transport at a time, so the whole document is never held in memory.
+func writeBandwidthData(w io.Writer, d BandwidthData) error {
+	if len(d.Transports) == 0 {
+		b, err := json.MarshalIndent(d, "", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(b)
+		return err
+	}
+	bw := bufio.NewWriter(w)
+	fmt.Fprintf(bw, "{\n  \"version\": %d,\n  \"transports\": [", d.Version) //nolint:errcheck // Flush reports it
+	for i := range d.Transports {
+		if i > 0 {
+			bw.WriteByte(',') //nolint:errcheck,gosec // Flush reports it
+		}
+		bw.WriteString("\n    ") //nolint:errcheck,gosec // Flush reports it
+		b, err := json.MarshalIndent(&d.Transports[i], "    ", "  ")
+		if err != nil {
+			return err
+		}
+		bw.Write(b) //nolint:errcheck,gosec // Flush reports it
+	}
+	bw.WriteString("\n  ]\n}") //nolint:errcheck,gosec // Flush reports it
+	return bw.Flush()
+}
+
+// writeTransportBWList writes ts as a JSON array one transport at a time.
+func writeTransportBWList(w io.Writer, ts []TransportBW) error {
+	bw := bufio.NewWriter(w)
+	bw.WriteByte('[') //nolint:errcheck,gosec // Flush reports it
+	for i := range ts {
+		if i > 0 {
+			bw.WriteByte(',') //nolint:errcheck,gosec // Flush reports it
+		}
+		b, err := json.Marshal(&ts[i])
+		if err != nil {
+			return err
+		}
+		bw.Write(b) //nolint:errcheck,gosec // Flush reports it
+	}
+	bw.WriteByte(']') //nolint:errcheck,gosec // Flush reports it
+	return bw.Flush()
 }

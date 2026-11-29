@@ -233,7 +233,7 @@ func (c *Coin) Run() error {
 	var sweeper *sweep.Service
 	if wconf.EnableWalletAPI {
 		c.logger.Info("sweep.NewService")
-		sweeper, err = sweep.NewService(sweep.Config{Dir: wconf.WalletDir}, w, v, d)
+		sweeper, err = sweep.NewService(sweep.Config{Dir: wconf.WalletDir, Finder: v.TransactionsFinder()}, w, v, d)
 		if err != nil {
 			c.logger.WithError(err).Error("sweep.NewService failed")
 			return err
@@ -565,7 +565,9 @@ func (c *Coin) createGUI(gw *api.Gateway, sweeper *sweep.Service, host string, q
 			}
 			config.WebWallet = wallet
 		}
-		config.UI2 = func(client *api.Client) http.Handler { return ui2.Handler(client, ui2.Options{}) }
+		config.UI2 = func(client *api.Client) http.Handler {
+			return ui2.Handler(client, ui2.Options{Build: gui.CipherWasmVersion})
+		}
 	}
 
 	var s *api.Server

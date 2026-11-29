@@ -42,6 +42,29 @@ func TestRequestedFilesRegistry(t *testing.T) {
 	}
 }
 
+func TestFileResendsRegistry(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	other, _ := cipher.GenerateKeyPair()
+
+	if fileResendActive("fid-r", pk) {
+		t.Fatal("fresh registry should not report a re-send")
+	}
+	if !fileResendBegin("fid-r", pk) {
+		t.Fatal("first re-send should begin")
+	}
+	if fileResendBegin("fid-r", pk) {
+		t.Error("a second request while one is in flight must be skipped")
+	}
+	if !fileResendActive("fid-r", pk) || fileResendActive("fid-r", other) || fileResendActive("fid-x", pk) {
+		t.Error("only the same file to the same peer is a re-send")
+	}
+	fileResendEnd("fid-r", pk)
+	if fileResendActive("fid-r", pk) || !fileResendBegin("fid-r", pk) {
+		t.Error("after the end, the file can be re-sent again")
+	}
+	fileResendEnd("fid-r", pk)
+}
+
 func TestFindFileByID(t *testing.T) {
 	dir, err := downloadsDir()
 	if err != nil {

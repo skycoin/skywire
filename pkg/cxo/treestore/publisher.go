@@ -107,6 +107,11 @@ type Publisher struct {
 	// Config.DropPublishedLeaves).
 	dropLeaves bool
 
+	// memoryEntries bounds the expanded tree, see Config.MemoryEntries.
+	memoryEntries int
+	// hydratedRoot is the root TreeNode a folded publisher was opened on.
+	hydratedRoot skycipher.SHA256
+
 	// onRecovered receives what a newer Root of this feed brought back. Under mu.
 	onRecovered UpdateCallback
 
@@ -162,6 +167,13 @@ type memNode struct {
 	// evictedFrom, when set, is the published TreeNode that holds the
 	// leaf values this node keeps as nil (see evict.go).
 	evictedFrom skycipher.SHA256
+
+	// folded, when set, means the sub-tree lives only in the store as the
+	// TreeNode pubHash: leaves and subs are nil until expand reads it back.
+	folded bool
+
+	// touched is the treeTouchSeq stamp of the last access, for foldToBudget.
+	touched uint64
 }
 
 // treeMutSeq is the process-wide monotonic source for memNode.mutSeq.
@@ -211,6 +223,12 @@ type Config struct {
 	// and settled, such as one per day.
 	DropPublishedLeaves bool
 
+	// MemoryEntries, when positive, bounds how many entries (leaves and
+	// sub-trees) of published sub-trees stay in memory. Past it the least
+	// recently used published sub-trees fold into their stored hash and are
+	// read back from the store when touched. It implies DropPublishedLeaves.
+	MemoryEntries int
+
 	// KeepRoots is how many of the newest Roots the cleanup sweep keeps,
 	// so a subscriber still filling an older Root can fetch its objects.
 	// Zero or less keeps one.
@@ -255,6 +273,9 @@ type PubConfig struct {
 
 	// DropPublishedLeaves, see Config.DropPublishedLeaves.
 	DropPublishedLeaves bool
+
+	// MemoryEntries, see Config.MemoryEntries.
+	MemoryEntries int
 
 	// KeepRoots, see Config.KeepRoots.
 	KeepRoots int
@@ -325,6 +346,7 @@ func NewWithDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, conf PubConfig) (*Publish
 		sharedAllow:         allow,
 		DropPublishedLeaves: conf.DropPublishedLeaves,
 		KeepRoots:           conf.KeepRoots,
+		MemoryEntries:       conf.MemoryEntries,
 	})
 	if err != nil {
 		_ = cxoNode.Close() //nolint:errcheck
@@ -382,6 +404,7 @@ func NewWithTCP(listenAddr string, sk cipher.SecKey, conf PubConfig) (*Publisher
 		sharedAllow:         allow,
 		DropPublishedLeaves: conf.DropPublishedLeaves,
 		KeepRoots:           conf.KeepRoots,
+		MemoryEntries:       conf.MemoryEntries,
 	})
 	if err != nil {
 		_ = cxoNode.Close() //nolint:errcheck
@@ -439,7 +462,8 @@ func New(cxoNode *node.Node, sk cipher.SecKey, conf Config) (*Publisher, error) 
 		cleanupNudge: make(chan struct{}, 1),
 		cleanupDone:  make(chan struct{}),
 	}
-	p.dropLeaves = conf.DropPublishedLeaves
+	p.memoryEntries = conf.MemoryEntries
+	p.dropLeaves = conf.DropPublishedLeaves || p.memoryEntries > 0
 	p.keepRoots = max(conf.KeepRoots, 1)
 	// Hydrate the in-memory tree from the previously-published Root on
 	// the underlying CXO node, if one exists. Without this, every
@@ -459,7 +483,7 @@ func New(cxoNode *node.Node, sk cipher.SecKey, conf Config) (*Publisher, error) 
 		conf.Logger.WithError(err).
 			Warn("treestore-pub: hydrate from container failed; starting with empty tree (any previously-published leaves will not be in the next published Root)")
 	}
-	if !p.dropLeaves {
+	if !p.dropLeaves || p.memoryEntries > 0 {
 		p.watchOwnFeed()
 	}
 	go p.runLoop()
@@ -493,12 +517,43 @@ func (p *Publisher) hydrateFromContainer() error {
 	if r == nil || len(r.Refs) == 0 {
 		return nil
 	}
+	// Folded, a Root with a hole keeps it and stops every publish (#157). Read
+	// in full instead, it drops what is gone and is published again whole.
+	whole := rootWhole(c, r)
+	if p.memoryEntries > 0 && whole {
+		p.hydrateFolded(r)
+		return nil
+	}
 	hydrated, err := p.treeOf(r)
 	if err != nil {
+		if p.memoryEntries > 0 {
+			// Folded, the readable part is still published. An empty tree
+			// would tell every member the whole history was deleted.
+			p.log.WithError(err).Warn("treestore-pub: cannot read the last Root in full; opening it folded")
+			p.hydrateFolded(r)
+			return nil
+		}
 		return err
 	}
 	p.root = hydrated
+	if !whole {
+		p.log.Warn("treestore-pub: the last Root of this feed has objects missing; publishing it again without them")
+		p.markDirty()
+	}
 	return nil
+}
+
+// rootWhole reports whether every object Root r reaches is in the store.
+func rootWhole(c *skyobject.Container, r *registry.Root) bool {
+	seen := map[skycipher.SHA256]struct{}{}
+	err := c.Walk(r, func(h skycipher.SHA256, _ int) (bool, error) {
+		if _, ok := seen[h]; ok || h == (skycipher.SHA256{}) {
+			return false, nil
+		}
+		seen[h] = struct{}{}
+		return true, nil
+	})
+	return err == nil
 }
 
 // hydrateMemNode is the publisher-side counterpart to subscriber.go's
@@ -517,15 +572,17 @@ func (p *Publisher) hydrateFromContainer() error {
 // leaves stay in the store the way a published sub-tree does (see evict.go), and
 // it counts as already published so the next publish reuses its hash.
 func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]string, path string, drop bool) error {
-	n, err := node.Children.Len(up)
+	entries, missing, err := readTreeEntries(up, node)
 	if err != nil {
 		return err
 	}
-	for i := range n {
-		var entry TreeEntry
-		if _, err := node.Children.ValueByIndex(up, i, &entry); err != nil {
-			return err
-		}
+	if missing {
+		// What is left of this level stays in memory. Read back from a store
+		// that lost part of it, it would fail every publish.
+		*dropped = append(*dropped, path+"(entries)")
+		drop = false
+	}
+	for _, entry := range entries {
 		if len(entry.Leaf) > 0 {
 			if drop && path != "" {
 				dest.leaves[entry.Name] = nil
@@ -558,7 +615,7 @@ func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]
 			return err
 		}
 		if drop {
-			if len(child.leaves) > 0 {
+			if slices.ContainsFunc(slices.Collect(maps.Values(child.leaves)), func(v []byte) bool { return v == nil }) {
 				child.evictedFrom = entry.Sub.Hash
 			}
 			if len(*dropped) == before {
@@ -568,6 +625,30 @@ func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]
 		dest.subs[entry.Name] = child
 	}
 	return nil
+}
+
+// readTreeEntries reads the entries of node. missing reports that part of
+// its list is gone from the store; the rest is returned.
+func readTreeEntries(up registry.Pack, node *TreeNode) (entries []TreeEntry, missing bool, err error) {
+	n, err := node.Children.Len(up)
+	if err != nil {
+		if isMissingObject(err) {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	for i := range n {
+		var entry TreeEntry
+		if _, err := node.Children.ValueByIndex(up, i, &entry); err != nil {
+			if isMissingObject(err) {
+				missing = true
+				continue
+			}
+			return nil, false, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, missing, nil
 }
 
 // Feed returns the public key of the feed. Subscribers connect using
@@ -796,9 +877,11 @@ func (p *Publisher) Put(path string, value []byte) error {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.expandPath(segs[:len(segs)-1])
 	if err := putAt(p.root, segs, append([]byte(nil), value...)); err != nil {
 		return err
 	}
+	p.expandPath(segs[:len(segs)-1]) // stamps the nodes putAt created
 	p.markDirty()
 	return nil
 }
@@ -812,6 +895,7 @@ func (p *Publisher) Get(path string) ([]byte, bool) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.expandPath(segs[:len(segs)-1])
 	v, ok := getAt(p.root, segs)
 	if !ok {
 		return nil, false
@@ -884,6 +968,7 @@ func (p *Publisher) PutBatch(ops []PutOp) error {
 	defer p.mu.Unlock()
 	applied := false
 	for i, pr := range prepared {
+		p.expandPath(pr.segs[:len(pr.segs)-1])
 		if pr.val == nil {
 			if deleteAt(p.root, pr.segs) {
 				applied = true
@@ -896,6 +981,7 @@ func (p *Publisher) PutBatch(ops []PutOp) error {
 			}
 			return fmt.Errorf("treestore: PutBatch[%d] %q: %w", i, ops[i].Path, err)
 		}
+		p.expandPath(pr.segs[:len(pr.segs)-1]) // stamps the nodes putAt created
 		applied = true
 	}
 	if applied {
@@ -918,6 +1004,7 @@ func (p *Publisher) Delete(path string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.expandPath(segs[:len(segs)-1])
 	removed := deleteAt(p.root, segs)
 	if removed {
 		p.markDirty()
@@ -940,6 +1027,7 @@ func (p *Publisher) PrunePrefix(prefix string) error {
 		p.markDirty()
 		return nil
 	}
+	p.expandPath(segs[:len(segs)-1])
 	if pruneAt(p.root, segs) {
 		p.markDirty()
 	}
@@ -959,6 +1047,7 @@ func (p *Publisher) Walk(prefix string, fn func(path string, value []byte) bool)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	p.expandPath(segs)
 	startNode := p.root
 	for _, seg := range segs {
 		next, ok := startNode.subs[seg]
@@ -967,7 +1056,7 @@ func (p *Publisher) Walk(prefix string, fn func(path string, value []byte) bool)
 		}
 		startNode = next
 	}
-	walkLeaves(startNode, canonical, fn, p.readEvicted)
+	walkLeaves(startNode, canonical, fn, p.readEvicted, p.walkFolded)
 }
 
 // flushTimeout bounds how long Flush waits for the publish loop to
@@ -1302,6 +1391,7 @@ func (p *Publisher) doPublish(force bool) error {
 			evict(n, fs.hash)
 		}
 	}
+	p.foldToBudget()
 	if p.dirtyGen == gen {
 		// No mutation landed during the publish — the live tree now
 		// matches what we just published, so it's clean.
@@ -1364,6 +1454,10 @@ func cloneMemNode(n *memNode) *memNode {
 	if n == nil {
 		return nil
 	}
+	if n.folded {
+		c := *n
+		return &c
+	}
 	out := &memNode{
 		leaves:      make(map[string][]byte, len(n.leaves)),
 		subs:        make(map[string]*memNode, len(n.subs)),
@@ -1371,6 +1465,7 @@ func cloneMemNode(n *memNode) *memNode {
 		cached:      n.cached,
 		mutSeq:      n.mutSeq,
 		evictedFrom: n.evictedFrom,
+		touched:     n.touched,
 	}
 	// share immutable leaf byte slice
 	maps.Copy(out.leaves, n.leaves)
@@ -1554,7 +1649,7 @@ func isMissingObject(err error) bool {
 // disturb the live tree or its cache; the on-success freshSubs
 // promotion in doPublish is unaffected.
 func clearEncodeCache(n *memNode) {
-	if n == nil {
+	if n == nil || n.folded {
 		return
 	}
 	n.cached = false
@@ -1620,7 +1715,7 @@ func encodeNode(up registry.Pack, n *memNode, path []string, freshSubs *[]freshS
 		if leaf, ok := n.leaves[name]; ok {
 			entry.Leaf = append([]byte(nil), leaf...)
 		} else if sub, ok := n.subs[name]; ok {
-			if sub.cached {
+			if sub.cached || sub.folded {
 				// Fast path: subtree unchanged since last publish.
 				entry.Sub = registry.Ref{Hash: sub.pubHash}
 			} else {
@@ -1804,8 +1899,9 @@ func invalidatePath(chain []*memNode) {
 
 // walkLeaves visits every leaf at-or-under the given node, prefixing
 // reported paths with the supplied path string.
-// load, when set, supplies the leaves of an evicted node.
-func walkLeaves(n *memNode, path string, fn func(string, []byte) bool, load func(*memNode) map[string][]byte) bool {
+// load, when set, supplies the leaves of an evicted node, and walkFolded
+// walks a folded sub-tree from the store.
+func walkLeaves(n *memNode, path string, fn func(string, []byte) bool, load func(*memNode) map[string][]byte, walkFolded func(*memNode, string, func(string, []byte) bool) bool) bool {
 	var evicted map[string][]byte
 	if n.evictedFrom != (skycipher.SHA256{}) && load != nil {
 		evicted = load(n)
@@ -1833,7 +1929,13 @@ func walkLeaves(n *memNode, path string, fn func(string, []byte) bool, load func
 			if path != "" {
 				full = path + "/" + name
 			}
-			if !walkLeaves(sub, full, fn, load) {
+			if sub.folded {
+				if walkFolded != nil && !walkFolded(sub, full, fn) {
+					return false
+				}
+				continue
+			}
+			if !walkLeaves(sub, full, fn, load, walkFolded) {
 				return false
 			}
 		}
@@ -1881,11 +1983,12 @@ func (p *Publisher) SetPublishHook(fn func(*registry.Root)) {
 	}
 }
 
-// sweepUnreachable opens a disk-backed store before its node starts and
-// deletes the objects no stored Root reaches. Reference counts leak on long
-// runs, and the startup compaction trusts them: one visor's stats store held
-// six million unreachable objects in a 2.4 GB file. Freed pages are given
-// back by the compaction when the store is opened next.
+// sweepUnreachable opens a disk-backed store before its node starts, raises
+// the reference counts a killed run left too low, and deletes the objects no
+// stored Root reaches. Reference counts leak on long runs, and the startup
+// compaction trusts them: one visor's stats store held six million
+// unreachable objects in a 2.4 GB file. Freed pages are given back by the
+// compaction when the store is opened next.
 func sweepUnreachable(conf *skyobject.Config, log *logging.Logger) {
 	if conf.InMemoryDB || conf.DataDir == "" {
 		return
@@ -1900,6 +2003,14 @@ func sweepUnreachable(conf *skyobject.Config, log *logging.Logger) {
 	}
 	defer c.Close() //nolint:errcheck
 	start := time.Now()
+	// Before anything is pruned: a killed run left counts too low (#157).
+	raised, err := cxoutils.RefcountsRaise(c)
+	if raised > 0 {
+		log.WithField("objects", raised).Warn("treestore-pub: raised reference counts a killed run left too low")
+	}
+	if err != nil {
+		log.WithError(err).Warn("treestore-pub: store has Roots it cannot walk in full")
+	}
 	removed, volume, err := cxoutils.RemoveUnreachable(c)
 	if err != nil {
 		log.WithError(err).Warn("treestore-pub: store sweep skipped")

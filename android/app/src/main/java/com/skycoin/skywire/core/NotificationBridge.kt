@@ -42,6 +42,39 @@ internal fun localizeFileBody(body: String, voice: String, video: String): Strin
         "$FILE_ICON ",
     )
 
+private val INVITE_NAMED = Regex("\uD83D\uDD17 Invite to \u201C([^\u201D]*)\u201D")
+private const val INVITE_UNNAMED = "\uD83D\uDD17 Group invite"
+
+/**
+ * A notification body with a group invite in the app's language. SkyChat names an invite link by its
+ * group before it cuts the body (osnotify.go inviteNotice): "🔗 Invite to “<name>”", or "🔗 Group invite".
+ */
+internal fun localizeInviteBody(body: String, named: (String) -> String, unnamed: String): String =
+    INVITE_NAMED.replace(body) { m -> "\uD83D\uDD17 " + named(m.groupValues[1]) }
+        .replace(INVITE_UNNAMED, "\uD83D\uDD17 $unnamed")
+
+/**
+ * A missed call in the app's language. skychat writes "📞 Missed call", and "<name>: 📞 Missed call"
+ * for a caller approval holds back (voice_missed.go recordCall). Null for anything else.
+ */
+internal fun localizeMissedCall(body: String, missed: String): String? {
+    if (!body.endsWith(MISSED_CALL_TEXT)) return null
+    return body.removeSuffix(MISSED_CALL_TEXT) + "\uD83D\uDCDE " + missed
+}
+
+private const val MISSED_CALL_TEXT = "\uD83D\uDCDE Missed call"
+
+private val DEX_UNREACHABLE = Regex("Could not reach market (.+)")
+private val DEX_CONNECTED = Regex("Connected to market (.+)")
+private const val DEX_STOPPED = "Trading client stopped unexpectedly"
+
+/** A SkyDEX notification in the app's language. skydex-client writes it in English (skydex-client.go Dial). */
+internal fun localizeDexBody(body: String, unreachable: (String) -> String, connected: (String) -> String, stopped: String): String {
+    DEX_UNREACHABLE.matchEntire(body)?.let { return unreachable(it.groupValues[1]) }
+    DEX_CONNECTED.matchEntire(body)?.let { return connected(it.groupValues[1]) }
+    return if (body == DEX_STOPPED) stopped else body
+}
+
 /** One notification, exactly as the visor's hub publishes it. */
 @Serializable
 internal data class NotifyEvent(
@@ -202,10 +235,20 @@ internal class NotificationBridge(context: Context) {
     // SkyChat stores its call records in English (voice_missed.go callRecordText),
     // and a missed call is the one it notifies.
     private fun shownBody(event: NotifyEvent): String {
-        if (event.app != SKYCHAT) return event.body
-        if (event.body == MISSED_CALL) {
-            return "$CALL_ICON " + AppLocale.localized(app).getString(R.string.call_missed_title)
+        val text = AppLocale.localized(app)
+        when (event.app) {
+            // skymail notify.go writes an empty subject as "(no subject)".
+            SKYMAIL -> return if (event.body == MAIL_NO_SUBJECT) text.getString(R.string.mail_no_subject) else event.body
+            SKYDEX -> return localizeDexBody(
+                event.body,
+                { text.getString(R.string.dex_notif_market_unreachable, it) },
+                { text.getString(R.string.dex_notif_market_connected, it) },
+                text.getString(R.string.dex_notif_stopped),
+            )
+            SKYCHAT -> Unit
+            else -> return event.body
         }
+        localizeMissedCall(event.body, AppLocale.localized(app).getString(R.string.call_missed_title))?.let { return it }
         // group.go scanPendingJoins: "<n> waiting to join <group name>".
         if (event.tag.startsWith("join:")) {
             JOIN_WAITING.matchEntire(event.body)?.let { m ->
@@ -222,7 +265,8 @@ internal class NotificationBridge(context: Context) {
 
     private fun localizedFile(body: String): String {
         val text = AppLocale.localized(app)
-        return localizeFileBody(body, text.getString(R.string.chat_voice_message), text.getString(R.string.chat_video_message))
+        val file = localizeFileBody(body, text.getString(R.string.chat_voice_message), text.getString(R.string.chat_video_message))
+        return localizeInviteBody(file, { text.getString(R.string.chat_notif_invite_named, it) }, text.getString(R.string.chat_notif_invite))
     }
 
     /**
@@ -276,8 +320,9 @@ internal class NotificationBridge(context: Context) {
         private const val TAG = "SkywireNotify"
         private const val SKYCHAT = "skychat"
         private const val SKYMAIL = "skymail"
+        private const val SKYDEX = "skydex-client"
+        private const val MAIL_NO_SUBJECT = "(no subject)"
         private const val CALL_ICON = "\uD83D\uDCDE"
-        private const val MISSED_CALL = "$CALL_ICON Missed call"
         private val JOIN_WAITING = Regex("(\\d+) waiting to join (.*)", RegexOption.DOT_MATCHES_ALL)
         private const val JOIN_TITLE = "Group join request"
         private const val REQUEST_TITLE = "Message request"

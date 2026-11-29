@@ -66,7 +66,7 @@ func newCycleFixtureAt(t *testing.T, date string) *cycleFixture {
 		f.fetches++
 		return os.WriteFile(filepath.Join(histDir, date+"_ut.txt"), []byte(f.utBody), 0o600)
 	}
-	closeBW = func(o rewardOpts, _ time.Time) error {
+	closeBW = func(o rewardOpts, _ time.Time, _ tpdMetricsLookup) error {
 		f.closes++
 		if f.closeErr != nil {
 			return f.closeErr
@@ -340,5 +340,133 @@ func TestSurveyChanged(t *testing.T) {
 		if got := surveyChanged(c.old, c.new); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// A survey below the day's minimum version is not paid, even when it was
+// pushed after the collector last pruned old surveys, and the kept release
+// list holds the minimum when GitHub cannot be reached.
+func TestCalcDayRefusesAVersionBelowTheMinimum(t *testing.T) {
+	f := newCycleFixture(t)
+	d := newDayCycle(nil, cycleConfig{})
+	dayEnd := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	released := func(tag string, age time.Duration) deprewards.Release {
+		return deprewards.Release{Tag: tag, Published: dayEnd.Add(-age)}
+	}
+	releases := []deprewards.Release{
+		released("v1.3.112", 20*24*time.Hour),
+		released("v1.3.113", 15*24*time.Hour),
+		released("v1.3.114", 2*24*time.Hour),
+		released("mobile-v0.0.13", 30*24*time.Hour),
+	}
+	fetch := releasesFetch
+	t.Cleanup(func() { releasesFetch = fetch })
+	releasesFetch = func(context.Context) ([]deprewards.Release, error) { return releases, nil }
+
+	f.calc(t, d)
+	if strings.Contains(f.txn(t), cycleTestAddr) {
+		t.Fatalf("a v1.3.112 survey was paid under a v1.3.113 minimum:\n%s", f.txn(t))
+	}
+	ineligible, err := os.ReadFile(filepath.Join(f.o.histDir, cycleTestDate+"_ineligible.csv"))
+	if err != nil || !strings.Contains(string(ineligible), "Version below v1.3.113") {
+		t.Fatalf("ineligible.csv %v:\n%s", err, ineligible)
+	}
+
+	// GitHub down, kept list stale: the kept list still sets the minimum.
+	releasesFetch = func(context.Context) ([]deprewards.Release, error) { return nil, errors.New("down") }
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(f.o.histDir, releasesFile), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := rewardMinVersion(f.o.histDir, dayEnd.AddDate(0, 0, -1)); got != "v1.3.113" {
+		t.Fatalf("minimum from the kept list %q", got)
+	}
+
+	// A lower minimum pays it, and the changed minimum makes the cycle recalculate.
+	releases = releases[:1]
+	releasesFetch = func(context.Context) ([]deprewards.Release, error) { return releases, nil }
+	if res := f.calc(t, d); res.skipped || !strings.Contains(f.txn(t), cycleTestAddr) {
+		t.Fatalf("v1.3.112 minimum: %+v\n%s", res, f.txn(t))
+	}
+}
+
+// The confirmed transport file applies without --require-tp, and a visor
+// missing from it is not paid.
+func TestCalcDayRefusesAVisorWithoutConfirmedTransports(t *testing.T) {
+	f := newCycleFixture(t)
+	f.o.requireTP = false
+	d := newDayCycle(nil, cycleConfig{})
+	confirmed := transportsConfirmedPath(f.o.histDir, cycleTestDate)
+	other := "03" + strings.Repeat("b", 64)
+
+	if err := os.WriteFile(confirmed, []byte(other+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.calc(t, d)
+	if strings.Contains(f.txn(t), cycleTestAddr) {
+		t.Fatalf("a visor without confirmed transports was paid:\n%s", f.txn(t))
+	}
+	ineligible, err := os.ReadFile(filepath.Join(f.o.histDir, cycleTestDate+"_ineligible.csv"))
+	if err != nil || !strings.Contains(string(ineligible), "Transports not confirmed by peers") {
+		t.Fatalf("ineligible.csv %v:\n%s", err, ineligible)
+	}
+
+	// Listed in the file, the visor is paid, and the changed file makes the cycle recalculate.
+	if err := os.WriteFile(confirmed, []byte(other+"\n"+cycleTestPK+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.calc(t, d); res.skipped || !strings.Contains(f.txn(t), cycleTestAddr) {
+		t.Fatalf("confirmed visor: %+v\n%s", res, f.txn(t))
+	}
+}
+
+// A day is calculated again by hand from the surveys on disk, as `rewards
+// run --date <day> --skip-collect` does: nothing is fetched, no survey is
+// removed, and the day's own minimum version decides who is paid.
+func TestRunRecalculatesAPastDayFromTheSurveysOnDisk(t *testing.T) {
+	f := newCycleFixture(t)
+	const oldPK = "02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	oldSurvey := filepath.Join(f.o.surveyPath, oldPK, "node-info.json")
+	if err := os.MkdirAll(filepath.Dir(oldSurvey), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"public_key":%q,"skycoin_address":%q,"go_os":"linux","go_arch":"arm64","uuid":"u-2",`+
+		`"ip_address":"5.6.7.8","ip_addr":[{"ifname":"eth0","address":"aa:bb:cc:dd:ee:00"}],"skywire_version":"v1.3.106"}`, oldPK, cycleTestAlt)
+	if err := os.WriteFile(oldSurvey, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The day's final uptimes and bandwidth, written after the day closed.
+	ut := f.utBody + fmt.Sprintf("%s %s 100\n", oldPK, cycleTestDate)
+	if err := os.WriteFile(f.utTxt, []byte(ut), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.o.histDir, cycleTestDate+"_bandwidth.json"), []byte(f.bwBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dayEnd := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	fetch := releasesFetch
+	t.Cleanup(func() { releasesFetch = fetch })
+	releasesFetch = func(context.Context) ([]deprewards.Release, error) {
+		return []deprewards.Release{{Tag: "v1.3.110", Published: dayEnd.Add(-20 * 24 * time.Hour)}}, nil
+	}
+
+	res, err := runCycle(newDayCycle(nil, cycleConfig{skipCollect: true}), f.o)
+	if err != nil || res.skipped {
+		t.Fatalf("manual run: %+v %v", res, err)
+	}
+	if f.fetches != 0 || f.closes != 0 {
+		t.Fatalf("a manual run from disk fetched: %d uptime, %d bandwidth", f.fetches, f.closes)
+	}
+	for _, p := range []string{f.surveyPath, oldSurvey} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("survey removed: %v", err)
+		}
+	}
+	if txn := f.txn(t); !strings.Contains(txn, cycleTestAddr) || strings.Contains(txn, cycleTestAlt) {
+		t.Fatalf("rewardtxn0.csv:\n%s", txn)
+	}
+	ineligible, err := os.ReadFile(filepath.Join(f.o.histDir, cycleTestDate+"_ineligible.csv"))
+	if err != nil || !strings.Contains(string(ineligible), oldPK) || !strings.Contains(string(ineligible), "Version below v1.3.110") {
+		t.Fatalf("ineligible.csv %v:\n%s", err, ineligible)
 	}
 }

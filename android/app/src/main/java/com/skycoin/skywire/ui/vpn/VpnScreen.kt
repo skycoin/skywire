@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -66,6 +67,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.skycoin.skywire.R
 import com.skycoin.skywire.core.CoreState
 import com.skycoin.skywire.core.VpnAppMode
+import com.skycoin.skywire.ui.logs.LogSources
 import com.skycoin.skywire.ui.components.CONNECTED_GREEN
 import com.skycoin.skywire.ui.components.FavoriteStar
 import com.skycoin.skywire.ui.components.FavoritesHeader
@@ -86,6 +88,7 @@ import com.skycoin.skywire.ui.components.AppStatus
 import com.skycoin.skywire.ui.components.appStatusText
 import com.skycoin.skywire.ui.components.formatDuration
 import com.skycoin.skywire.ui.components.shortPk
+import kotlinx.coroutines.delay
 
 /**
  * SkyVPN: pick an exit, route the whole phone through it.
@@ -99,6 +102,7 @@ import com.skycoin.skywire.ui.components.shortPk
 @Composable
 fun VpnScreen(
     onBack: () -> Unit,
+    onOpenLogs: (String) -> Unit = {},
     viewModel: VpnViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -146,7 +150,7 @@ fun VpnScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item { StatusCard(state, viewModel, connect) }
+            item { StatusCard(state, viewModel, connect, onOpenLogs) }
             if (state.tunnel.established || state.running) {
                 item { StatsCard(state) }
             }
@@ -288,6 +292,7 @@ private fun StatusCard(
     state: VpnUiState,
     viewModel: VpnViewModel,
     onConnect: (SavedServer) -> Unit,
+    onOpenLogs: (String) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -379,7 +384,7 @@ private fun StatusCard(
         }
 
         Spacer(Modifier.height(16.dp))
-        ConnectControl(state, viewModel, onConnect)
+        ConnectControl(state, viewModel, onConnect, onOpenLogs)
 
         AttemptLog(state)
     }
@@ -484,19 +489,33 @@ private fun ConnectControl(
     state: VpnUiState,
     viewModel: VpnViewModel,
     onConnect: (SavedServer) -> Unit,
+    onOpenLogs: (String) -> Unit,
 ) {
     if (!state.coreReady) {
+        // A running core that never answers left testers on "waiting" with nothing to send us.
+        val now by produceState(System.currentTimeMillis(), state.apiWaitSinceMs) {
+            while (state.apiWaitSinceMs > 0) {
+                value = System.currentTimeMillis()
+                delay(API_WAIT_TICK_MS)
+            }
+        }
+        val stuck = state.apiWaitSinceMs > 0 && now - state.apiWaitSinceMs > API_WAIT_STUCK_MS
         Text(
             stringResource(
-                if (state.coreState is CoreState.Stopped) {
-                    R.string.vpn_core_offline
-                } else {
-                    R.string.vpn_core_starting
+                when {
+                    state.coreState is CoreState.Stopped -> R.string.vpn_core_offline
+                    stuck -> R.string.vpn_core_not_answering
+                    else -> R.string.vpn_core_starting
                 },
             ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (stuck) {
+            FilledTonalButton(onClick = { onOpenLogs(LogSources.PROCESS) }) {
+                Text(stringResource(R.string.view_logs))
+            }
+        }
         return
     }
 
@@ -741,3 +760,6 @@ private fun statusLabel(state: VpnUiState): Pair<String, Color> = when {
     else -> stringResource(R.string.state_disconnected) to
         MaterialTheme.colorScheme.onSurfaceVariant
 }
+
+private const val API_WAIT_TICK_MS = 5_000L
+private const val API_WAIT_STUCK_MS = 60_000L

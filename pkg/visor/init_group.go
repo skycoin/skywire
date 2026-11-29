@@ -61,6 +61,40 @@ func groupStorePath(localPath string) string {
 	return filepath.Join(localPath, "skychat", "groups.db")
 }
 
+// groupMemoryMessages is Skychat.GroupMemoryMessages, zero when unset.
+func groupMemoryMessages(sc *visorconfig.Skychat) int {
+	if sc == nil {
+		return 0
+	}
+	return sc.GroupMemoryMessages
+}
+
+// defaultGroupHistoryMessages is how many messages per group the history
+// store keeps when Skychat.GroupHistoryMessages is unset.
+const defaultGroupHistoryMessages = 5000
+
+// groupHistoryMessages is the history store's per-group cap from
+// Skychat.GroupHistoryMessages, zero meaning no cap.
+func groupHistoryMessages(sc *visorconfig.Skychat) int {
+	switch {
+	case sc == nil || sc.GroupHistoryMessages == 0:
+		return defaultGroupHistoryMessages
+	case sc.GroupHistoryMessages < 0:
+		return 0
+	}
+	return sc.GroupHistoryMessages
+}
+
+// groupHistoryLimits bound each group by its own cap. The 1:1 store's 10 MB
+// file cap refused every group's writes once the file passed it.
+func groupHistoryLimits(sc *visorconfig.Skychat) history.Limits {
+	limits := history.DefaultLimits()
+	limits.PerPeerRatePerMin = 0
+	limits.PerPeerCap = groupHistoryMessages(sc)
+	limits.TotalCapBytes = 0
+	return limits
+}
+
 // initGrouping brings up the per-visor chat-group feed manager. Best
 // effort: a failure here logs and disables group chat for this run
 // rather than failing visor startup. Group RPC handlers return
@@ -118,6 +152,7 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 		// 30s cadence pairs with the member-side 90s stale threshold
 		// for a 2-misses-then-reconnect policy.
 		HeartbeatInterval: skychatgroup.DefaultHeartbeatInterval,
+		MemoryMessages:    groupMemoryMessages(v.conf.Skychat),
 	})
 	if err != nil {
 		_ = store.Close() //nolint:errcheck
@@ -136,18 +171,7 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 		dbPath = v.conf.Skychat.GroupHistoryDB
 	}
 	if dbPath != visorconfig.GroupHistoryOff {
-		// Use the same limits the chat-app's 1:1 store uses by
-		// default. Operators can tune via a future config knob —
-		// for now defaults are a sensible starting point that
-		// guards against disk-fill from a noisy group.
-		limits := history.DefaultLimits()
-		// Group senders are already gated by group membership; the
-		// per-key rate limit defeats burst-fanout (many members
-		// sending to one group at once). Loosen it materially.
-		limits.PerPeerRatePerMin = 0
-		// Group caps want to be larger than 1:1 because of fan-in.
-		// Keep TotalCapBytes from DefaultLimits as the global guard.
-		limits.PerPeerCap = 5000
+		limits := groupHistoryLimits(v.conf.Skychat)
 
 		histPath := dbPath
 		if !filepath.IsAbs(histPath) {
@@ -161,6 +185,9 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 			histFetcher = adapter
 			inbox.hist = adapter
 			log.WithField("db", histPath).Info("Grouping: history persistence enabled")
+			if records, err := store.List(); err == nil {
+				groupHistoryPurgeEnded(records, adapter, log)
+			}
 			v.pushCloseStack("grouping.history", func() error {
 				return hStore.Close()
 			})
@@ -289,6 +316,11 @@ func (a *groupHistoryAdapter) Groups() ([]string, error) {
 	return a.store.Groups()
 }
 
+// DeleteGroup implements GroupHistoryFetcher.
+func (a *groupHistoryAdapter) DeleteGroup(groupID string) (int, error) {
+	return a.store.DeleteGroup(groupID)
+}
+
 // ListGroupBefore implements GroupHistoryFetcher (backward page cursor).
 // Same invalid-PK-skip defense as ListByGroup.
 func (a *groupHistoryAdapter) ListGroupBefore(groupID string, before time.Time, limit int) ([]visorapi.GroupMessage, error) {
@@ -356,4 +388,29 @@ func (a *groupHistoryAdapter) ListGroupSince(groupID string, since time.Time) ([
 		})
 	}
 	return out, nil
+}
+
+// groupHistoryPurgeEnded drops the stored history of every group already
+// deleted or left, which builds before this one kept forever.
+func groupHistoryPurgeEnded(records []skychatgroup.Record, hist GroupHistoryFetcher, log *logging.Logger) {
+	stored, err := hist.Groups()
+	if err != nil {
+		log.WithError(err).Warn("grouping: listing stored group history failed")
+		return
+	}
+	ended := make(map[string]bool, len(records))
+	for _, r := range records {
+		ended[r.ID] = groupHistoryEnded(r.Status)
+	}
+	for _, id := range stored {
+		if !ended[id] {
+			continue
+		}
+		n, err := hist.DeleteGroup(id)
+		if err != nil {
+			log.WithError(err).WithField("group", id).Warn("grouping: dropping history of an ended group failed")
+			continue
+		}
+		log.WithField("group", id).WithField("messages", n).Info("grouping: dropped history of an ended group")
+	}
 }

@@ -18,6 +18,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import com.skycoin.skywire.chat.mentionsKey
+import com.skycoin.skywire.chat.mentionsIn
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Done
@@ -64,6 +75,25 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
+
+/** [text] with each mention as a bold "@name". */
+private fun mentionStyled(text: String, name: (String) -> String): AnnotatedString = buildAnnotatedString {
+    var at = 0
+    for (m in mentionsIn(text)) {
+        append(text.substring(at, m.range.first))
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("@" + name(m.pk)) }
+        at = m.range.last + 1
+    }
+    append(text.substring(at))
+}
+
+/** A highlight that keeps [fg] readable: darker under light text, lighter under dark text. */
+internal fun bubbleSelectionHighlight(fg: Color): Color =
+    if (fg.luminance() > 0.5f) Color.Black.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.5f)
+
+/** Selection on a bubble filled with primary, with handles in the text's colour so they show on it. */
+internal fun bubbleSelectionColors(fg: Color): TextSelectionColors =
+    TextSelectionColors(handleColor = fg, backgroundColor = bubbleSelectionHighlight(fg))
 
 /** Bubble colours for one side. */
 data class BubbleColors(val bg: Color, val fg: Color, val meta: Color, val accent: Color)
@@ -124,10 +154,13 @@ fun MessageRow(
                 bottomStart = if (mine) 18.dp else 4.dp, bottomEnd = if (mine) 4.dp else 18.dp,
             )
             val media = m.file?.let { it.isVideoMessage() || (it.isImage() && (it.url.isNotEmpty() || it.localPath.isNotEmpty())) } == true
+            // A room message that mentions this visor stands out, as on the desktop chat (#6368).
+            val mentionsMe = group && !mine && mentionsKey(m.text, repo.myPk.value)
             Column(
                 Modifier
                     .clip(shape)
                     .background(if (media) Color.Transparent else colors.bg)
+                    .then(if (mentionsMe) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
                     .padding(if (media) 0.dp else 10.dp),
             ) {
                 if (m.reply != null) {
@@ -146,8 +179,12 @@ fun MessageRow(
                     FileContent(vm, key, m, f, colors)
                     UploadProgress(vm, m, colors)
                 } else {
-                    SelectionContainer {
-                        Text(shownText(m.text), color = colors.fg, style = MaterialTheme.typography.bodyLarge)
+                    // The theme's selection is a tint of primary, which vanished on the own (primary) bubble.
+                    val selection = if (mine) bubbleSelectionColors(colors.fg) else LocalTextSelectionColors.current
+                    CompositionLocalProvider(LocalTextSelectionColors provides selection) {
+                        SelectionContainer {
+                            Text(mentionStyled(shownText(m.text), repo::displayName), color = colors.fg, style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
                 }
                 if (!media) Meta(vm, key, m, group, colors)
@@ -176,7 +213,7 @@ private fun Quote(vm: ChatViewModel, r: ReplyRef, colors: BubbleColors, onClick:
         Box(Modifier.width(3.dp).height(36.dp).background(colors.accent))
         Column(Modifier.padding(start = 8.dp, top = 3.dp, bottom = 3.dp)) {
             Text(who, style = MaterialTheme.typography.labelMedium, color = colors.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(shownText(r.preview), style = MaterialTheme.typography.bodySmall, color = colors.fg.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(shownText(r.preview, vm.repo::displayName), style = MaterialTheme.typography.bodySmall, color = colors.fg.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

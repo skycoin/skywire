@@ -6,6 +6,134 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+-   cli: `skychat group listen` and `skychat events` follow the remote visor under `--via` instead of silently using the local one  [#6362](https://github.com/skycoin/skywire/pull/6362)
+-   skychat, cli: `skywire cli skychat channel` serves skychat groups and DMs to Claude Code as a channel, with reply, history and groups tools, over the local visor or `--via`; skychat answers `/events?wait=` as one JSON batch for clients that reach it through the visor  [#6358](https://github.com/skycoin/skywire/pull/6358)
+-   visor, cli: add `--via hv://<pk>` to run any CLI command on a visor attached to the local hypervisor, over the hypervisor's own connection to it  [#6359](https://github.com/skycoin/skywire/pull/6359)
+-   skychat, cli: add `skywire cli skychat bridge telegram` to relay a skychat group to and from a Telegram chat
+
+## 1.3.114
+
+Visors now put the IP address a dmsg server signed for them in the reward
+survey. A survey that reports a version newer than v1.3.113 is rewarded only
+with that signed IP. The reward system also finds visors that share one
+machine, checks the minimum version for each reward day, drops bandwidth
+between visors on one host, and transport discovery keeps a transport report
+only from one of its two edges.
+
+Skychat groups keep settled history on disk instead of in memory, a deleted
+group stays deleted, and the Skychat address book is the visor contact book.
+More of the hypervisor and the wallet is translated into Chinese. A late
+failed hypervisor call back no longer crashes the visor.
+
+-   ci: bump ossf/scorecard-action to 2.6.0 and cachix/install-nix-action to 32  [#6346](https://github.com/skycoin/skywire/pull/6346)
+-   rewards: test recalculating a past day from the surveys on disk  [#6343](https://github.com/skycoin/skywire/pull/6343)
+-   rewards: check the minimum version in the reward calculation  [#6342](https://github.com/skycoin/skywire/pull/6342)
+-   rewards: require the signed IP from the release after v1.3.113  [#6341](https://github.com/skycoin/skywire/pull/6341)
+-   tpd, rewards: count only transports the other edge confirms  [#6340](https://github.com/skycoin/skywire/pull/6340)
+-   rewards: drop bandwidth between visors on one host by signed IP and machine  [#6339](https://github.com/skycoin/skywire/pull/6339)
+-   dmsg, visor: count only dmsg servers as dmsg servers  [#6338](https://github.com/skycoin/skywire/pull/6338)
+-   rewards: say machine dedup in the presence pool header  [#6337](https://github.com/skycoin/skywire/pull/6337)
+-   deps, hvui: bump skycoin to v0.28.9-0.20261126073145-a45e69c951d6 so the hypervisor wallet and its ui2 pages have Chinese and follow the dashboard language; translate the classic Skynet page and the Skychat tooltips and notices; add `make check-template-literals` and `make check-lang-zh` to the ui job  [#6336](https://github.com/skycoin/skywire/pull/6336)
+-   visor/ui2, hvui: translate the Skynet, alerts, chat and wallet config pages and the wallet Node button into Chinese, send the remaining ui2 literals through the translation files, and add tests that fail on untranslated ui2 text or keys missing from en or zh  [#6335](https://github.com/skycoin/skywire/pull/6335)
+-   skychat, visor: the Skychat address book is the visor contact book, so a contact added on the hypervisor Contacts page shows in Skychat and one added or removed in Skychat is added or removed there; the list a browser kept moves into the book on first load  [#6334](https://github.com/skycoin/skywire/pull/6334)
+-   deps: bump skycoin to v0.28.9-0.20261126061000-58b4f81a66a8 so `skywire skycoin daemon` reports 0.28.8 in `/api/v1/health` instead of 0.28.7  [#6333](https://github.com/skycoin/skywire/pull/6333)
+-   skychat/group, visor: a deleted group stays deleted when a roster save or reconnect races the delete, and deleting or leaving a group drops its stored history (also at startup for groups already deleted or left)  [#6332](https://github.com/skycoin/skywire/pull/6332)
+-   visor: bound group history per group (`skychat.group_history_messages`, default 5000) instead of the 10 MB file cap that stopped all group history once reached  [#6331](https://github.com/skycoin/skywire/pull/6331)
+-   skychat/group: keep settled group history in the on-disk CXO store with a bounded window in memory (`skychat.group_memory_messages`, default 1000), file messages under day buckets, and overwrite one heartbeat leaf  [#6330](https://github.com/skycoin/skywire/pull/6330)
+-   cxo/treestore: hand a store-backed subscriber's changes to its callback 512 at a time  [#6329](https://github.com/skycoin/skywire/pull/6329)
+-   cxo/skyobject: decrement a deleted Root's objects in one transaction, and let concurrent batches take turns  [#6328](https://github.com/skycoin/skywire/pull/6328)
+-   skychat/group: hold the first dial to a newly added member back 5 s, so it does not collide with the member's own dial after a join  [#6327](https://github.com/skycoin/skywire/pull/6327)
+-   visorconfig, rewards: find VMs on arm and visors sharing one machine  [#6326](https://github.com/skycoin/skywire/pull/6326)
+-   cxo/cxoutils: mark each object once in the startup sweep, so a disk-backed feed opens in a fraction of the time  [#6325](https://github.com/skycoin/skywire/pull/6325)
+-   dmsg, visor, rewards: count a visor at the IP a dmsg server signed  [#6324](https://github.com/skycoin/skywire/pull/6324)
+-   cxo/data/cxds: run a refcount change on a NoSync store at once instead of waiting 10 ms for a batch  [#6323](https://github.com/skycoin/skywire/pull/6323)
+-   cxo/treestore: fold published sub-trees past a memory budget into the store, and add store-backed subscribers that keep no copy of the feed  [#6322](https://github.com/skycoin/skywire/pull/6322)
+-   cxo/skyobject: write the refcounts of evicted cache items in one transaction, so a cache miss no longer waits about 10 ms per item  [#6321](https://github.com/skycoin/skywire/pull/6321)
+-   skychat/group: dial a newly added member after the session lock is released, so an unreachable one blocks no other call  [#6320](https://github.com/skycoin/skywire/pull/6320)
+-   visor, transport, logging: stop a late failed hypervisor call back from crashing the visor, keep goroutine traces in skywire-crash.log  [#6319](https://github.com/skycoin/skywire/pull/6319)
+-   tpd/store: name bw:daily reporter fields by key label so the hashes stay listpack  [#6318](https://github.com/skycoin/skywire/pull/6318)
+-   tpd/store: drop decoded archived bandwidth days after 5 idle minutes  [#6317](https://github.com/skycoin/skywire/pull/6317)
+-   cxo/cxoutils: return gzip bodies without spare capacity  [#6316](https://github.com/skycoin/skywire/pull/6316)
+-   tpd/store: write only today's transport online set  [#6315](https://github.com/skycoin/skywire/pull/6315)
+-   tpd/store: keep settled metrics leaves in redis 2 days, the archive holds the rest  [#6314](https://github.com/skycoin/skywire/pull/6314)
+-   tpd/store: keep a reporter's last bandwidth counters 48 h, not 7 days  [#6313](https://github.com/skycoin/skywire/pull/6313)
+-   skycloud, flags, cli/util: make the help screen cloud a library  [#6312](https://github.com/skycoin/skywire/pull/6312)
+-   cmdutil, dmsg/dmsgboot, cipher: keep cmdutil free of dmsg  [#6311](https://github.com/skycoin/skywire/pull/6311)
+
+## 1.3.113
+
+Wallets now scan ahead for new addresses, so daily reward payouts to fresh
+xpub addresses show up without a manual scan. This comes with skycoin
+v0.28.8, which also drops the false CSRF warning from the wallet and reloads
+the browser wallet when a new build is out.
+
+Mux routes keep spare routes for leg fail-over and tell the peer when a leg
+dies. Transport packets are dispatched off the read goroutine, and the
+router keeps filling its pool after a lost first-hop claim.
+
+The reward system recalculates when its inputs change instead of hourly,
+reads transport discovery in the same process when both are embedded, and
+uses far less memory. `skywire cli rewards send` replaces the payout script.
+The transport graph on the reward site now loads its default Go WebGL view.
+
+Skychat file transfer recovers after a restart and accepts files from peers
+we have written to. vpn says when iptables or the tun driver is missing, a
+config reset keeps the visor's internal apps, and a truncated bbolt file is
+detected before it is opened.
+
+-   rewards/server: serve the tp-viz Go WebGL assets  [#6309](https://github.com/skycoin/skywire/pull/6309)
+-   deps: bump skycoin to v0.28.8  [#6308](https://github.com/skycoin/skywire/pull/6308)
+-   deps: bump skycoin to develop for the ui2 csrf notice fix  [#6307](https://github.com/skycoin/skywire/pull/6307)
+-   rewards, services, visor: read transport discovery in the same process  [#6305](https://github.com/skycoin/skywire/pull/6305)
+-   rewards/server: exec the RPC_ADDR test child directly  [#6304](https://github.com/skycoin/skywire/pull/6304)
+-   rewards/server: keep RPC_ADDR off the process and use the work dir for survey pages  [#6303](https://github.com/skycoin/skywire/pull/6303)
+-   rewards/server: hold the second run in TestSchedulerFailureContinues  [#6302](https://github.com/skycoin/skywire/pull/6302)
+-   cli/rewards: decode the bw-collect body one transport at a time  [#6301](https://github.com/skycoin/skywire/pull/6301)
+-   rewards/server: count version history with a bitset per day  [#6300](https://github.com/skycoin/skywire/pull/6300)
+-   rewards/server: keep a digest of the TPD metrics feed instead of holding it  [#6299](https://github.com/skycoin/skywire/pull/6299)
+-   cli/rewards: read the geoip database through the shared mapped reader  [#6298](https://github.com/skycoin/skywire/pull/6298)
+-   docs: say how to back a speed claim in AGENTS.md  [#6297](https://github.com/skycoin/skywire/pull/6297)
+-   rewards/server: serve pprof to the survey whitelist  [#6296](https://github.com/skycoin/skywire/pull/6296)
+-   ci: add naming, interface and init guards  [#6295](https://github.com/skycoin/skywire/pull/6295)
+-   rewards/server: widen the debounce in the coalescing test  [#6294](https://github.com/skycoin/skywire/pull/6294)
+-   docs: add a naming section to AGENTS.md  [#6293](https://github.com/skycoin/skywire/pull/6293)
+-   cmdutil: let an unrelated goroutine's exit end the process  [#6292](https://github.com/skycoin/skywire/pull/6292)
+-   all: update skycoin so wallets scan for new reward addresses  [#6291](https://github.com/skycoin/skywire/pull/6291)
+-   android/fdroid, scripts: build the F-Droid presets with the TinyGo built from source  [#6290](https://github.com/skycoin/skywire/pull/6290)
+-   skychat, android: fixes from the Skywire Mobile 0.0.12 tester  [#6289](https://github.com/skycoin/skywire/pull/6289)
+-   pkg/deployment/tpd/api: pin the clock in the metrics startup test  [#6288](https://github.com/skycoin/skywire/pull/6288)
+-   pkg/dmsg/dmsg: dial a fresh session in the pause drop test  [#6287](https://github.com/skycoin/skywire/pull/6287)
+-   proxystatus, skysocks, httputil: reuse render and JSON buffers  [#6286](https://github.com/skycoin/skywire/pull/6286)
+-   transport: dispatch packets off the read goroutine  [#6285](https://github.com/skycoin/skywire/pull/6285)
+-   hypervisor ui, all: drop the node CSRF warning from the wallet  [#6284](https://github.com/skycoin/skywire/pull/6284)
+-   router: keep filling the pool after a lost first-hop claim  [#6283](https://github.com/skycoin/skywire/pull/6283)
+-   bbolthealth: detect a truncated file before opening it  [#6282](https://github.com/skycoin/skywire/pull/6282)
+-   bbolthealth: catch memory faults while probing a truncated file  [#6281](https://github.com/skycoin/skywire/pull/6281)
+-   launcher: keep the visor's internal apps when the config resets  [#6280](https://github.com/skycoin/skywire/pull/6280)
+-   cli/rewards: give native wallet paths to rewards send on windows  [#6279](https://github.com/skycoin/skywire/pull/6279)
+-   Makefile, scripts: build TinyGo targets with the current fork toolchain  [#6278](https://github.com/skycoin/skywire/pull/6278)
+-   all: import upstream logrus again  [#6277](https://github.com/skycoin/skywire/pull/6277)
+-   cli/config: let skywire.conf set app autostart on regen  [#6276](https://github.com/skycoin/skywire/pull/6276)
+-   rewardsserver, cli/rewards: never let a SKYENV file run skywire again  [#6275](https://github.com/skycoin/skywire/pull/6275)
+-   cli/rewards: refuse unknown arguments to the bare command  [#6274](https://github.com/skycoin/skywire/pull/6274)
+-   cli/rewards: add send for the reward distribution  [#6273](https://github.com/skycoin/skywire/pull/6273)
+-   visor: wait for an echo, not a dial, after a host bridge reconnect  [#6272](https://github.com/skycoin/skywire/pull/6272)
+-   rewardsserver: check payouts against the csv hash, allow any change address  [#6271](https://github.com/skycoin/skywire/pull/6271)
+-   rewardsserver: hold payouts against the reward recalculation  [#6270](https://github.com/skycoin/skywire/pull/6270)
+-   all: update skycoin for the node build commit  [#6269](https://github.com/skycoin/skywire/pull/6269)
+-   vpn: declare errIPTablesMissing in the linux file  [#6268](https://github.com/skycoin/skywire/pull/6268)
+-   visor: drop Accept-Encoding on in-process ui2 calls  [#6267](https://github.com/skycoin/skywire/pull/6267)
+-   vpn: say when iptables or the tun driver is missing  [#6266](https://github.com/skycoin/skywire/pull/6266)
+-   config, docs: describe maxtransports and ar-transport-limit as they work  [#6265](https://github.com/skycoin/skywire/pull/6265)
+-   android, fastlane: fix the stretched app icon, center it and use #1677FF  [#6264](https://github.com/skycoin/skywire/pull/6264)
+-   skynet-client, router: hold spare routes for leg fail-over  [#6263](https://github.com/skycoin/skywire/pull/6263)
+-   router, routing: tell the peer when a leg dies  [#6262](https://github.com/skycoin/skywire/pull/6262)
+-   visor: push the survey at once when the reward address changes  [#6261](https://github.com/skycoin/skywire/pull/6261)
+-   cli/rewards, rewardsserver: recalculate on input changes, not hourly  [#6260](https://github.com/skycoin/skywire/pull/6260)
+-   cli/rewards: fetch a finished day once and skip unchanged inputs  [#6259](https://github.com/skycoin/skywire/pull/6259)
+
 ## 1.3.112
 
 Skychat group fixes reported by a mobile tester. A member that reconnects to

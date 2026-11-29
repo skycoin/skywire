@@ -295,9 +295,9 @@ The data from the dmsg discovery should be considered authoritative or current.
 
 Virtual machines are not eligible for rewards, as there is no way to limit the number of instances of skywire running on the same machine if they are running in virtual machines.
 
-The visor is determined to be running on a virtual machine if a `hypervisor` is listed in it's survey such as `kvm`, `xenhvm`, or `hyperv` - (not to be confused with a skywire hypervisor)
+The visor is determined to be running on a virtual machine if a `hypervisor` is listed in it's survey such as `kvm`, `xenhvm`, or `hyperv` - (not to be confused with a skywire hypervisor). Besides the CPU, the survey checks the DMI strings and the device tree, which also find virtual machines on arm.
 
-Multiple instances of skywire which are otherwise determined to be running on the same machine (via their mac address) will have one reward share divided between all the skycoin reward addresses which are set for those visors.
+Multiple instances of skywire which are otherwise determined to be running on the same machine will have one reward share divided between all the skycoin reward addresses which are set for those visors. Visors are on the same machine when they share a mac address, or the kernel boot id in their survey. Containers on one machine share its kernel, so they share one reward share. Android visors at the same ip address that report the same model, memory and storage are counted as one phone.
 
 ### Per IP Limit
 
@@ -306,6 +306,8 @@ A maximum of 8 reward shares per ip address is divided between all visors which 
 For example, if 9 visors at a given ip address meet the minimum uptime requirement, the reward share for each visor will be 8/9ths of a share (~0.8888) which sum to a total of ~7.99999 shares.
 
 For calc dates in June 2026 only, the cap was temporarily 12 shares.
+
+The ip address is the one a deployment dmsg server saw the visor connect from. The server signs it, and the visor puts the signed answer in its survey as `ip_proof`. A visor running a release after v1.3.113 is not eligible unless its survey has a valid `ip_proof`. The proof must be for the visor's own key, from a dmsg server in the deployment, and no more than 48 hours older than the reward day. For v1.3.113 and earlier, which do not send a proof, the ip address in the survey is used, until the minimum version passes v1.3.113.
 
 ### Regional Saturation Scaling
 
@@ -338,7 +340,7 @@ The exponent can be adjusted via the `--sat-exp` flag (default 0.5):
 
 ### Skycoin Address
 
-Rewards are paid to an account xpub. This is the default and the recommended choice. The reward system derives a fresh address from the xpub for each payment, so the rewards a visor earns are not all visible on one address and are not linked when they are spent.
+Rewards are paid to an account xpub. This is the default and the recommended choice. The reward system derives a fresh address from the xpub for each payment, so the rewards a visor earns are not all visible on one address and are not linked when they are spent. Each payment goes to the next address of the xpub that has never received coins, after the last one paid. A wallet shows a payment only once it has scanned past its last address. `skywire skycoin daemon` and `skywire skycoin web --wallet-dir` scan on their own. In any other wallet, or when a payment shows on the explorer but not in the wallet, use **Scan addresses** in the wallet's options or `skywire skycoin cli walletScanAddresses <wallet-file> -n 20`.
 
 A single skycoin address can be set only with an explicit opt-in, `skywire cli reward <address> --accept-risk` or the risk checkbox in the hypervisor UI. The visor refuses an address that has already sent coins, and refuses to set one when it cannot ask a skycoin node. From the reward day of November 15, 2026, a single address earns rewards only while it has never sent coins. From then on, a visor whose single address has sent coins is ineligible ("Reward address has sent coins") and its share is divided among the other eligible visors, so send from it only after switching to an xpub. Rewards are never sent to a single address that has sent coins. This is checked again when a day's rewards are sent, which can be days after they were calculated, and a payout to an address that has sent coins in between is skipped.
 
@@ -410,7 +412,7 @@ In the officially supported linux packages, systemd will restart the visor if it
 
 ### Transports
 
-To be useful for routing traffic, a visor must have a minimum of 2 transports, observed at some point during which the uptime is being considered.
+To be useful for routing traffic, a visor must have a minimum of 2 transports, observed at some point during which the uptime is being considered. Two of the visor's transports must also be confirmed that day: not dmsg transports, with the visor at the other end on a different IP or machine, and with that visor reporting traffic on the transport to the transport discovery. A transport only the visor itself reports does not count.
 
 Note that this requirement depends on at least 2 public visors being online on the network at all times, and that your visor is running with public autoconnect logic enabled (which is the default).
 

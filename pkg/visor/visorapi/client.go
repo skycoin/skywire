@@ -2014,6 +2014,11 @@ func (rc *rpcClient) GroupDelete(id string) error {
 	return rc.Call("GroupDelete", &id, &struct{}{})
 }
 
+// GroupForget implements API.
+func (rc *rpcClient) GroupForget(id string) error {
+	return rc.Call("GroupForget", &id, &struct{}{})
+}
+
 // GroupLeave implements API.
 func (rc *rpcClient) GroupLeave(id string) error {
 	return rc.Call("GroupLeave", &id, &struct{}{})
@@ -2065,6 +2070,18 @@ func (rc *rpcClient) VoiceDialing() ([]VoiceDialingInfo, error) {
 // VoiceSetBlocked implements API.
 func (rc *rpcClient) VoiceSetBlocked(peers []cipher.PubKey) error {
 	return rc.Call("VoiceSetBlocked", &peers, &struct{}{})
+}
+
+// VoiceSetApproval implements API.
+func (rc *rpcClient) VoiceSetApproval(approval VoiceApproval) error {
+	return rc.Call("VoiceSetApproval", &approval, &struct{}{})
+}
+
+// VoiceRefused implements API.
+func (rc *rpcClient) VoiceRefused() ([]VoiceRefusedInfo, error) {
+	var out []VoiceRefusedInfo
+	err := rc.Call("VoiceRefused", &struct{}{}, &out)
+	return out, err
 }
 
 // VoiceSetRingback implements API.

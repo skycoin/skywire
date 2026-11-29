@@ -4,6 +4,15 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -51,6 +60,26 @@ internal fun HotspotCard(
     val clipboard = LocalClipboardManager.current
     val copied = stringResource(R.string.copied_to_clipboard)
     val noSettings = stringResource(R.string.vpn_hotspot_no_settings)
+    // The settings screen last opened and when. Honor opens TetherSettings and closes it at once,
+    // so the app is back within a second; then the next screen in the list is opened (#153).
+    var opened by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+    fun openFrom(first: Int) {
+        val index = openHotspotSettings(context, first)
+        opened = index?.let { it to SystemClock.elapsedRealtime() }
+        if (index == null) Toast.makeText(context, noSettings, Toast.LENGTH_SHORT).show()
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            val last = opened
+            if (event == Lifecycle.Event.ON_RESUME && last != null) {
+                opened = null
+                if (hotspotSettingsBounced(last.second, SystemClock.elapsedRealtime())) openFrom(last.first + 1)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
 
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -136,13 +165,7 @@ internal fun HotspotCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FilledTonalButton(
-                onClick = {
-                    if (!openHotspotSettings(context)) {
-                        Toast.makeText(context, noSettings, Toast.LENGTH_SHORT).show()
-                    }
-                },
-            ) {
+            FilledTonalButton(onClick = { openFrom(0) }) {
                 Text(stringResource(R.string.vpn_hotspot_settings))
             }
         }
@@ -169,25 +192,30 @@ private fun InfoLine(label: String, value: String, onCopy: () -> Unit) {
     }
 }
 
-/**
- * The system's hotspot & tethering screen has no public action. Try the Settings
- * app's exported entry first: Honor opens TetherSettings and closes it at once,
- * with no error to fall back on. Then the wireless settings one tap away.
- */
-private fun openHotspotSettings(context: Context): Boolean {
-    val tries = listOf(
-        Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity"),
-        Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.TetherSettings"),
-        Intent(Settings.ACTION_WIRELESS_SETTINGS),
-    )
-    return tries.any { intent ->
+/** The system's hotspot & tethering screen has no public action: the Settings app's entries, then wireless settings. */
+private fun hotspotSettings(): List<Intent> = listOf(
+    Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity"),
+    Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.TetherSettings"),
+    Intent(Settings.ACTION_WIRELESS_SETTINGS),
+)
+
+/** A settings screen the app is back from this soon closed itself; nobody reads a screen that fast. */
+internal const val HOTSPOT_BOUNCE_MS = 1_200L
+
+internal fun hotspotSettingsBounced(openedAt: Long, resumedAt: Long): Boolean = resumedAt - openedAt < HOTSPOT_BOUNCE_MS
+
+/** Opens the first of [hotspotSettings] from [first] on that this phone has; its index, or null for none. */
+private fun openHotspotSettings(context: Context, first: Int): Int? {
+    val screens = hotspotSettings()
+    for (index in first until screens.size) {
         try {
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
+            context.startActivity(screens[index].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return index
         } catch (e: ActivityNotFoundException) {
-            false
+            continue
         } catch (e: SecurityException) {
-            false
+            continue
         }
     }
+    return null
 }
