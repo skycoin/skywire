@@ -76,6 +76,7 @@ import com.skycoin.skywire.ui.components.CONNECTED_GREEN
 import com.skycoin.skywire.ui.components.HelpTopic
 import com.skycoin.skywire.ui.components.PENDING_AMBER
 import com.skycoin.skywire.ui.components.SkyTopBar
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.wallet.CoinKind
 import com.skycoin.skywire.wallet.CoinSpec
 import com.skycoin.skywire.wallet.addressScanPending
@@ -85,6 +86,7 @@ import com.skycoin.wallet.Amounts
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.map
 
 /**
  * Wallet tab root. With no wallet for the selected coin it opens straight
@@ -109,11 +111,8 @@ fun WalletScreen(
     val snackbar = remember { SnackbarHostState() }
     var coinSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.message) {
-        state.message?.let {
-            snackbar.showSnackbar(it)
-            viewModel.messageShown()
-        }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     Scaffold(

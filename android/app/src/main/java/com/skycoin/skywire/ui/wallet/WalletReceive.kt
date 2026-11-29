@@ -64,8 +64,10 @@ import androidx.compose.ui.unit.dp
 import com.skycoin.skywire.R
 import com.skycoin.skywire.ui.components.PENDING_AMBER
 import com.skycoin.skywire.ui.components.SkyTopBar
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.wallet.CoinKind
 import com.skycoin.skywire.wallet.exposedAddresses
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Receive: the QR, tap-to-copy, share, and the other-addresses sheet. */
@@ -92,8 +94,8 @@ fun WalletReceiveScreen(
     val address = wallet?.receiveAddresses?.getOrNull(state.receiveIndex)
         ?: wallet?.receiveAddresses?.firstOrNull()
 
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); viewModel.messageShown() }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
     LaunchedEffect(wallet) { if (wallet == null) onBack() }
     if (wallet == null || address == null) return

@@ -56,9 +56,11 @@ import androidx.compose.ui.unit.dp
 import com.skycoin.skywire.R
 import com.skycoin.skywire.ui.components.SecureWindow
 import com.skycoin.skywire.ui.components.SkyTopBar
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.wallet.CoinKind
 import com.skycoin.wallet.Bip39
 import com.skycoin.wallet.Derivation
+import kotlinx.coroutines.flow.map
 
 /** Seed backup: the numbered grid, screenshots off, no copy anywhere. */
 @Composable
@@ -281,8 +283,8 @@ fun WalletVerifyScreen(
     val errors = remember { mutableStateMapOf<Int, String>() }
     val snackbar = remember { SnackbarHostState() }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); viewModel.messageShown() }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     Scaffold(
@@ -395,8 +397,8 @@ fun WalletRestoreScreen(
     val snackbar = remember { SnackbarHostState() }
     val screenLock = rememberScreenLock()
 
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); viewModel.messageShown() }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     val target = if (words.size > 12) 24 else 12

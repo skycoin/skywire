@@ -70,8 +70,10 @@ import com.skycoin.skywire.ui.components.formatDuration
 import com.skycoin.skywire.ui.components.formatUptime
 import com.skycoin.skywire.ui.components.healthText
 import com.skycoin.skywire.ui.components.shortPk
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.ui.logs.LogSources
 import java.time.Instant
+import kotlinx.coroutines.flow.map
 
 /**
  * Fleet: the visors this user runs elsewhere, seen from the phone.
@@ -95,11 +97,8 @@ fun FleetScreen(
     var renaming by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbar.showSnackbar(message)
-            viewModel.messageShown()
-        }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     Scaffold(

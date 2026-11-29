@@ -48,8 +48,10 @@ import com.skycoin.skywire.core.CoreState
 import com.skycoin.skywire.ui.components.SectionCard
 import com.skycoin.skywire.ui.components.SkyTopBar
 import com.skycoin.skywire.ui.components.appLabel
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.ui.logs.LogSources
 import java.util.Locale
+import kotlinx.coroutines.flow.map
 
 /**
  * Logs & diagnostics — where the logs are *collected*, not where they are
@@ -71,11 +73,8 @@ fun DiagnosticsScreen(
     val snackbar = remember { SnackbarHostState() }
     var confirmLevel by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbar.showSnackbar(message)
-            viewModel.messageShown()
-        }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     val exportPicker = rememberLauncherForActivityResult(
