@@ -341,7 +341,7 @@ Returns an error if the chat-app has persistence disabled.`,
 		}
 		defer resp.Body.Close() //nolint:errcheck
 		if resp.StatusCode == http.StatusServiceUnavailable {
-			internal.PrintFatalError(cmd.Flags(), errors.New("chat-app persistence not enabled (start visor with --persist-skychat-history)"))
+			internal.PrintFatalError(cmd.Flags(), errors.New("skychat history is off: add --persist to the skychat app args with skywire cli visor app args skychat, then restart the app"))
 		}
 		if resp.StatusCode != http.StatusOK {
 			body, _ := io.ReadAll(resp.Body) //nolint:errcheck
