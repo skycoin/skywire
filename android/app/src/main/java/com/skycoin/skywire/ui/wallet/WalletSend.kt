@@ -79,6 +79,7 @@ import com.skycoin.skywire.R
 import com.skycoin.skywire.ui.components.CONNECTED_GREEN
 import com.skycoin.skywire.ui.components.SkyTopBar
 import com.skycoin.skywire.ui.components.decodeQrImage
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.wallet.CoinKind
 import com.skycoin.skywire.wallet.coinTextFromUsd
 import com.skycoin.skywire.wallet.usdPlain
@@ -86,6 +87,7 @@ import com.skycoin.skywire.wallet.usdText
 import com.skycoin.wallet.Amounts
 import com.skycoin.wallet.FeeLevel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -147,8 +149,8 @@ fun WalletSendScreen(
     }
 
     LaunchedEffect(Unit) { viewModel.loadFeePresets() }
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); viewModel.messageShown() }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
     LaunchedEffect(state.active) { if (state.active == null) onBack() }
 

@@ -69,11 +69,13 @@ import androidx.compose.ui.unit.dp
 import com.skycoin.skywire.R
 import com.skycoin.skywire.ui.components.SecureWindow
 import com.skycoin.skywire.ui.components.SkyTopBar
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.wallet.WalletMeta
 import com.skycoin.wallet.Derivation
 import com.skycoin.wallet.ExtendedPublicKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -115,8 +117,8 @@ fun WalletManageScreen(
         }
     }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); viewModel.messageShown() }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     Scaffold(
@@ -649,8 +651,8 @@ fun WalletAddCoinScreen(
     var decimals by remember { mutableStateOf("18") }
     val snackbar = remember { SnackbarHostState() }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); viewModel.messageShown() }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     Scaffold(
