@@ -257,6 +257,7 @@ func TestTelegramRelaysBothWays(t *testing.T) {
 		}
 	}
 
+	g.post(testPeerPK, "[TG] claude bot: mirrored from telegram")
 	g.post(testPeerPK, "hi from skychat")
 	g.post(testSelfPK, "[claude bot] the host posting itself")
 	waitFor(t, "group lines in telegram", func() bool { return len(tg.sentLines()) >= 2 })
