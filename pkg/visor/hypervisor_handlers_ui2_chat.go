@@ -53,6 +53,7 @@ func (hv *Hypervisor) ui2ChatRoutes(r *httputil.Router) {
 	r.Post("/visors/{pk}/chat/profile", hv.ui2Chat("profile"))
 	r.Post("/visors/{pk}/chat/contact", hv.ui2Chat("contact"))
 	r.Post("/visors/{pk}/chat/groups/unsend", hv.ui2Chat("gunsend"))
+	r.Post("/visors/{pk}/chat/groups/remove", hv.ui2Chat("gremove"))
 	r.Post("/visors/{pk}/chat/groups/settings", hv.ui2Chat("gsettings"))
 	r.Post("/visors/{pk}/chat/password", hv.ui2Chat("password"))
 	r.Post("/visors/{pk}/chat/notify", hv.ui2Chat("notify"))
@@ -540,7 +541,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			hv.render(w, r, ui2.ChatList(c, false))
 		case "password":
 			hv.render(w, r, ui2.ChatPassword(hv.ui2ChatPassword(r, ctx, c)))
-		case "forgetmsg", "search", "privacy", "profile", "contact", "gunsend", "gsettings":
+		case "forgetmsg", "search", "privacy", "profile", "contact", "gunsend", "gremove", "gsettings":
 			hv.ui2ChatMore(w, r, ctx, c, op)
 		case "forget":
 			_, _, err := hv.ui2SkychatCall(http.MethodPost, "history/forget", "", map[string]any{"pk": c.Peer, "all": true})
@@ -882,6 +883,22 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 			}
 			return err
 		})
+		c = hv.ui2ChatRooms(ctx.API, c, group)
+		if err != nil {
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(err.Error(), true))
+			return
+		}
+		hv.render(w, r, ui2.ChatRoomLog(c))
+	case "gremove":
+		c.Mode = "groups"
+		var from cipher.PubKey
+		err := from.Set(r.FormValue("from"))
+		if err == nil {
+			var ts int64
+			if ts, err = strconv.ParseInt(r.FormValue("ts"), 10, 64); err == nil {
+				err = ctx.API.GroupRemoveMessage(visorapi.GroupRemoveMessageArgs{ID: group, SenderPK: from, TS: ts})
+			}
+		}
 		c = hv.ui2ChatRooms(ctx.API, c, group)
 		if err != nil {
 			hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(err.Error(), true))

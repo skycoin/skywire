@@ -286,12 +286,18 @@ func TestUI2WalletHostsSkycoinWeb(t *testing.T) {
 
 type ui2ChatSendAPI struct {
 	ui2FakeAPI
-	sent   []visorapi.GroupSendArgs
-	unsent []int64
+	sent    []visorapi.GroupSendArgs
+	unsent  []int64
+	removed []visorapi.GroupRemoveMessageArgs
 }
 
 func (a *ui2ChatSendAPI) GroupSend(args visorapi.GroupSendArgs) error {
 	a.sent = append(a.sent, args)
+	return nil
+}
+
+func (a *ui2ChatSendAPI) GroupRemoveMessage(args visorapi.GroupRemoveMessageArgs) error {
+	a.removed = append(a.removed, args)
 	return nil
 }
 
@@ -321,6 +327,12 @@ func TestUI2ChatForwardAndSelection(t *testing.T) {
 
 	_, body := ui2Do(t, ui2Req(t, http.MethodPost, base+"/chat/forward", form, "kind=group&to=g1"))
 	require.Contains(t, body, "nothing to forward")
+
+	sender, _ := cipher.GenerateKeyPair()
+	api.sent = nil
+	ui2Do(t, ui2Req(t, http.MethodPost, base+"/chat/groups/remove", form, "group=g1&ts=30&from="+sender.Hex()))
+	require.Equal(t, []visorapi.GroupRemoveMessageArgs{{ID: "g1", SenderPK: sender, TS: 30}}, api.removed)
+	require.Empty(t, api.sent, "an admin remove publishes no tombstone")
 }
 
 // TestUI2ChatIsNative renders the chat tab without the Angular UI.

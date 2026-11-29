@@ -932,6 +932,23 @@ func groupItemHandler() http.HandlerFunc {
 				http.Error(w, "ts (unixnano) required", http.StatusBadRequest)
 				return
 			}
+			// ?sender= names another member's message, which an admin
+			// deletes for everyone with a signed remove record.
+			if s := r.URL.Query().Get("sender"); s != "" {
+				var sender cipher.PubKey
+				if err := sender.Set(s); err != nil {
+					http.Error(w, "invalid sender: "+err.Error(), http.StatusBadRequest)
+					return
+				}
+				if err := pairRPCCall("GroupRemoveMessage", func(c visorapi.API) error {
+					return c.GroupRemoveMessage(visorapi.GroupRemoveMessageArgs{ID: id, SenderPK: sender, TS: tsNano})
+				}); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			tomb, terr := encodeGroupDeleteText(groupDeleteMeta{ToTSNano: tsNano})
 			if terr != nil {
 				http.Error(w, terr.Error(), http.StatusInternalServerError)
