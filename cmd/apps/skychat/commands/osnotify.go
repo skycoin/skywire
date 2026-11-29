@@ -315,10 +315,25 @@ func inviteNotice(link string) string {
 	return "🔗 Invite to “" + strings.TrimSpace(inv.Name) + "”"
 }
 
+// mentionNames writes each mention in s as "@name" (group/mention.go): as a
+// whole key it filled the notification and was cut off.
+func mentionNames(s string) string {
+	parts := group.MentionParts(s)
+	var b strings.Builder
+	for _, p := range parts {
+		if p.PK.Null() {
+			b.WriteString(p.Text)
+			continue
+		}
+		b.WriteString(group.MentionPrefix + displayName(p.PK.Hex()))
+	}
+	return b.String()
+}
+
 // notifPreview collapses whitespace and truncates message text for a
-// notification body. An invite link is named by its group first.
+// notification body. Invite links and mentions are named first.
 func notifPreview(s string) string {
-	s = inviteLink.ReplaceAllStringFunc(s, inviteNotice)
+	s = mentionNames(inviteLink.ReplaceAllStringFunc(s, inviteNotice))
 	s = strings.Join(strings.Fields(s), " ")
 	r := []rune(s)
 	if len(r) > notifPreviewLen {

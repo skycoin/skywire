@@ -256,3 +256,15 @@ func TestNotifPreviewNamesAnInviteLink(t *testing.T) {
 		t.Errorf("preview of a broken invite = %q", got)
 	}
 }
+
+// A mention reads as the member's name, not as a key cut off at 80 characters.
+func TestNotifPreviewNamesAMention(t *testing.T) {
+	withContactStore(t)
+	pk, _ := cipher.GenerateKeyPair()
+	if _, err := contactStore.Set(pk.Hex(), "Bob"); err != nil {
+		t.Fatal(err)
+	}
+	if got := notifPreview("hi " + group.MentionText(pk) + ", look"); got != "hi @Bob, look" {
+		t.Errorf("preview of a mention = %q", got)
+	}
+}
