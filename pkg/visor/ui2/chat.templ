@@ -257,14 +257,18 @@ templ chatBubble(c Chat, l ChatLine) {
 	<div class={ "tg-msg", templ.KV("out", l.Out), templ.KV("first", l.First), templ.KV("last", l.Last), templ.KV("mention", l.Mention) } data-msg={ l.ID } data-ts={ chatTSAttr(l) }>
 		if c.Mode == "groups" && !l.Out {
 			if l.Last {
-				@chatAvatar(l.From, c.NameOf(l.From), c.avatarURL(l.From), "xs")
+				<button class="tg-who tg-who-av" type="button" hx-get={ c.infoURL(l.From, ChatBridgeName(l.Text)) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.open-profile") } aria-label={ T(ctx, "ui2.chat.open-profile") }>
+					@chatAvatar(l.From, c.NameOf(l.From), c.avatarURL(l.From), "xs")
+				</button>
 			} else {
 				<span class="tg-av-gap"></span>
 			}
 		}
 		<div class="tg-bubble">
 			if c.Mode == "groups" && !l.Out && l.First {
-				@chatSender(c.NameOf(l.From), l.From, chatHue(l.From))
+				<button class="tg-who" type="button" hx-get={ c.infoURL(l.From, ChatBridgeName(l.Text)) } hx-target="#chat-info" hx-swap="outerHTML" aria-label={ T(ctx, "ui2.chat.open-profile") }>
+					@chatSender(c.NameOf(l.From), l.From, chatHue(l.From))
+				</button>
 			}
 			if l.Forwarded {
 				<div class="tg-fwd"><span class="mi">forward</span>{ T(ctx, "ui2.chat.forwarded") }</div>
@@ -725,29 +729,85 @@ templ chatPeerMenu(c Chat) {
 	</details>
 }
 
-// ChatPeerInfo is a direct chat's side panel, opened from its header: the
-// peer's picture, name and key, and what can be done about the chat.
+// ChatPeerInfo is a profile side panel, opened from a direct chat's header
+// or from a room message's avatar or sender: the picture, name, role, key and
+// address, and what can be done about the peer. A message the Telegram bridge
+// relayed names its Telegram sender and says the key is the bridge's.
 templ ChatPeerInfo(c Chat) {
 	<aside id="chat-info" class="tg-info open" data-labels>
 		<div class="tg-info-head">
 			<button class="icon-btn" type="button" data-clear="#chat-info" aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
 			<strong>{ T(ctx, "ui2.chat.profile") }</strong>
 		</div>
+		if c.NamesPending {
+			<span hidden hx-get={ c.infoURL(c.Peer, c.BridgeName) } hx-trigger="load delay:3s" hx-target="#chat-info" hx-swap="outerHTML"></span>
+		}
 		<div class="tg-info-hero">
-			@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "lg")
-			@chatName(c.NameOf(c.Peer), c.Peer, "tg-title")
-			if c.Contacts[c.Peer] {
-				<div class="tg-sub">{ T(ctx, "ui2.chat.in-contacts") }</div>
+			if c.BridgeName != "" {
+				@chatAvatar("tg:"+c.BridgeName, c.BridgeName, "", "lg")
+				<div class="tg-title">{ c.BridgeName }</div>
+				<div class="tg-sub tg-bridge"><span class="mi">swap_horiz</span>{ T(ctx, "ui2.chat.via-bridge") }</div>
+			} else {
+				@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "lg")
+				@chatName(c.NameOf(c.Peer), c.Peer, "tg-title")
+				if role := c.RoleOf(c.Peer); role != "" {
+					<span class="badge">{ chatGroupTerm(ctx, role) }</span>
+				}
+				if c.Contacts[c.Peer] {
+					<div class="tg-sub">{ T(ctx, "ui2.chat.in-contacts") }</div>
+				}
 			}
 		</div>
+		if c.BridgeName != "" {
+			<div class="tg-info-sec">
+				<p class="small dim tg-bridge-note">{ T(ctx, "ui2.chat.bridge-note") }</p>
+				<div class="tg-member">
+					@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "sm")
+					<div class="tg-member-text">
+						@chatName(c.NameOf(c.Peer), c.Peer, "tg-name")
+						<div class="small dim">{ T(ctx, "ui2.chat.bridge-visor") }</div>
+					</div>
+					if role := c.RoleOf(c.Peer); role != "" {
+						<span class="badge">{ chatGroupTerm(ctx, role) }</span>
+					}
+				</div>
+			</div>
+		}
 		<div class="tg-info-sec">
-			<div class="small dim">{ T(ctx, "ui2.chat.public-key") }</div>
-			<div class="mono small key tg-invite" data-copy={ c.Peer } title={ T(ctx, "nodes.copy-key") }>{ c.Peer }</div>
+			if c.BridgeName != "" {
+				<div class="small dim">{ T(ctx, "ui2.chat.bridge-key") }</div>
+			} else {
+				<div class="small dim">{ T(ctx, "ui2.chat.public-key") }</div>
+			}
+			@chatCopyLine(c.Peer, T(ctx, "nodes.copy-key"))
 		</div>
+		if a := chatAddress(c.Peer); a != "" {
+			<div class="tg-info-sec">
+				<div class="small dim">{ T(ctx, "ui2.chat.chat-address") }</div>
+				@chatCopyLine(a, T(ctx, "ui2.chat.copy-address"))
+			</div>
+		}
 		<div class="tg-info-sec tg-menu">
-			@chatPeerActions(c)
+			if c.Mode == "groups" && c.BridgeName == "" && c.Peer != c.PK {
+				<a class="tg-menu-item" href={ templ.URL(c.url("?mode=dm&peer=" + c.Peer)) }><span class="mi">chat</span>{ T(ctx, "ui2.chat.send-message") }</a>
+			}
+			if c.MentionAllowed(c.Peer) {
+				<button class="tg-menu-item" type="button" data-mention-from={ c.mentionPickOf(c.Peer) }><span class="tg-menu-at" aria-hidden="true">{ "@" }</span>{ T(ctx, "ui2.chat.mention") }</button>
+			}
+			<button class="tg-menu-item" type="button" data-copy={ c.Peer }><span class="mi">content_copy</span>{ T(ctx, "nodes.copy-key") }</button>
+			if c.Mode != "groups" {
+				@chatPeerActions(c)
+			}
 		</div>
 	</aside>
+}
+
+// chatCopyLine is a long value shown whole and wrapped, with a copy button.
+templ chatCopyLine(v, label string) {
+	<div class="tg-copy-line">
+		<span class="mono small tg-copy-text">{ v }</span>
+		<button class="icon-btn" type="button" data-copy={ v } title={ label } aria-label={ label }><span class="mi">content_copy</span></button>
+	</div>
 }
 
 // chatPeerActions are what the header menu and the side panel offer for a
@@ -840,9 +900,9 @@ templ chatRoomSettings(c Chat) {
 // of the key, with the whole key on hover.
 templ chatSender(name, pk, hue string) {
 	if name != "" {
-		<div class={ "tg-from", hue } title={ pk }>{ name }</div>
+		<span class={ "tg-from", hue } title={ pk }>{ name }</span>
 	} else {
-		<div class={ "tg-from", "mono", hue } title={ pk } data-label-for={ pk }>{ chatShortKey(pk) }</div>
+		<span class={ "tg-from", "mono", hue } title={ pk } data-label-for={ pk }>{ chatShortKey(pk) }</span>
 	}
 }
 

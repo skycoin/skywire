@@ -309,3 +309,46 @@ func TestChatPeerInfo(t *testing.T) {
 	require.Contains(t, page, `data-down-count`)
 	require.Contains(t, page, `id="chat-info"`)
 }
+
+func TestChatBridgeName(t *testing.T) {
+	for in, want := range map[string]string{
+		"[TG] Ann Lee: hello":                     "Ann Lee",
+		"[TG] @zed: a: b":                         "@zed",
+		"[TG] Ann (reply to Bob: a question): ok": "Ann",
+		"hello [TG] Ann: hi":                      "",
+		"[TG] no colon":                           "",
+		"plain text":                              "",
+	} {
+		require.Equal(t, want, ChatBridgeName(in), in)
+	}
+}
+
+func TestChatPeerInfoInRoom(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	peer, _ := cipher.GenerateKeyPair()
+	owner, _ := cipher.GenerateKeyPair()
+	g := &visorapi.GroupInfo{ID: "g1", Name: "Room", OwnerPK: owner, Members: []cipher.PubKey{owner, pk, peer}, Admins: []cipher.PubKey{peer}, CanPost: true}
+	c := Chat{PK: pk.Hex(), Mode: "groups", Peer: peer.Hex(), Group: g, Names: map[string]string{peer.Hex(): "Alice"}}
+	out := renderEN(t, ChatPeerInfo(c))
+	require.Contains(t, out, ">Alice<")
+	require.Contains(t, out, ">admin<")
+	require.Contains(t, out, ">"+peer.Hex()+"<", "the whole key is shown")
+	require.Contains(t, out, "skychat://"+peer.Hex())
+	require.Contains(t, out, "Send message")
+	require.Contains(t, out, `data-mention-from=`)
+	require.NotContains(t, out, "Block", "a room panel has no direct chat actions")
+	require.Equal(t, "owner", c.RoleOf(owner.Hex()))
+	require.Equal(t, "member", c.RoleOf(pk.Hex()))
+
+	c.Peer, c.BridgeName = owner.Hex(), "Ann Lee"
+	out = renderEN(t, ChatPeerInfo(c))
+	require.Contains(t, out, ">Ann Lee<")
+	require.Contains(t, out, "via Telegram bridge")
+	require.Contains(t, out, "Bridge visor key")
+	require.NotContains(t, out, "Send message", "a direct message would reach the bridge, not the Telegram user")
+	require.NotContains(t, out, "data-mention-from")
+
+	c.GMsgs = []visorapi.GroupMessage{{GroupID: "g1", SenderPK: owner, Text: "[TG] Ann Lee: hi", TS: time.Now()}}
+	log := renderEN(t, ChatRoomLog(c))
+	require.Contains(t, log, `chat/info?bridge=Ann+Lee&amp;group=g1&amp;peer=`+owner.Hex())
+}

@@ -513,7 +513,19 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 				return
 			}
 			c.Mode = "dm"
-			hv.chat.profilesFetch(ctx.API, []string{c.Peer})
+			if group != "" {
+				c.Mode = "groups"
+				b := []rune(strings.TrimSpace(r.FormValue("bridge")))
+				c.BridgeName = string(b[:min(len(b), 64)])
+				if gs, err := ctx.API.GroupList(); err == nil {
+					for i := range gs {
+						if gs[i].ID == group {
+							c.Group = &gs[i]
+						}
+					}
+				}
+			}
+			c.NamesPending = hv.chat.profilesFetch(ctx.API, []string{c.Peer})
 			c.Names, c.Contacts = hv.ui2ChatNames(ctx.API, []string{c.Peer})
 			c.Privacy = hv.ui2ChatPrivacy()
 			hv.render(w, r, ui2.ChatPeerInfo(c))

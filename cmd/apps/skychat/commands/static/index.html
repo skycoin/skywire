@@ -36,6 +36,16 @@
   <script type="application/json" id="i18nData">
   {
     "zh": {
+      "Public key": "公钥",
+      "Chat address": "聊天地址",
+      "Copy key": "复制公钥",
+      "Key copied.": "公钥已复制。",
+      "Mention": "提及",
+      "Open profile": "查看资料",
+      "via Telegram bridge": "经由 Telegram 桥接",
+      "Bridge visor": "桥接节点",
+      "Bridge visor key": "桥接节点公钥",
+      "A Telegram bridge relayed this message. The key below is the bridge visor's key, not the Telegram user's.": "此消息由 Telegram 桥接转发。下面的公钥属于桥接节点，而不是该 Telegram 用户。",
       "New conversation": "新会话",
       "Paired via CXO": "已通过 CXO 配对",
       "Reply": "回复",
@@ -653,6 +663,16 @@
       "Close video": "关闭视频"
     },
     "es": {
+      "Public key": "Clave pública",
+      "Chat address": "Dirección de chat",
+      "Copy key": "Copiar clave",
+      "Key copied.": "Clave copiada.",
+      "Mention": "Mencionar",
+      "Open profile": "Ver perfil",
+      "via Telegram bridge": "vía el puente de Telegram",
+      "Bridge visor": "Visor puente",
+      "Bridge visor key": "Clave del visor puente",
+      "A Telegram bridge relayed this message. The key below is the bridge visor's key, not the Telegram user's.": "Un puente de Telegram reenvió este mensaje. La clave de abajo es la del visor puente, no la del usuario de Telegram.",
       "New conversation": "Nueva conversación",
       "Paired via CXO": "Emparejado por CXO",
       "Reply": "Responder",
@@ -1270,6 +1290,16 @@
       "Close video": "Cerrar el vídeo"
     },
     "fr": {
+      "Public key": "Clé publique",
+      "Chat address": "Adresse de chat",
+      "Copy key": "Copier la clé",
+      "Key copied.": "Clé copiée.",
+      "Mention": "Mentionner",
+      "Open profile": "Voir le profil",
+      "via Telegram bridge": "via le pont Telegram",
+      "Bridge visor": "Visor pont",
+      "Bridge visor key": "Clé du visor pont",
+      "A Telegram bridge relayed this message. The key below is the bridge visor's key, not the Telegram user's.": "Un pont Telegram a relayé ce message. La clé ci-dessous est celle du visor pont, pas celle de l’utilisateur Telegram.",
       "New conversation": "Nouvelle conversation",
       "Paired via CXO": "Apparié via CXO",
       "Reply": "Répondre",
@@ -4774,6 +4804,54 @@
 
     .message-row.sent .msg-sender { display: none; }
 
+    /* The sender line opens the peer card, so it is a button that keeps
+       the label's look. */
+    button.msg-sender {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 100%;
+      padding: 0;
+      border: 0;
+      background: none;
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    button.msg-sender:hover .msg-sender-name { text-decoration: underline; }
+    button.msg-sender:focus-visible { outline: 2px solid var(--priTx); outline-offset: 2px; border-radius: 4px; }
+    .msg-sender-av { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+    .msg-sender-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .peer-card { position: relative; text-align: center; }
+    .peer-card .pc-close { position: absolute; top: 12px; right: 12px; }
+    .peer-card .modal-avatar { margin-bottom: 10px; }
+    .pc-name { margin-bottom: 4px !important; overflow-wrap: anywhere; }
+    .pc-sub { font-size: 13px; color: var(--text-muted); margin-bottom: 14px; min-height: 1em; }
+    .pc-bridge-note { text-align: left; margin-bottom: 12px; }
+    .pc-bridge { display: flex; align-items: center; gap: 10px; text-align: left; margin-bottom: 14px; }
+    .pc-bridge.hidden { display: none; }
+    .pc-label { font-size: 12px; color: var(--text-muted); text-align: left; margin: 4px 0; }
+    .pc-copy {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      text-align: left;
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      background: var(--bg-tertiary);
+      border-radius: 12px;
+    }
+    .pc-value {
+      flex: 1;
+      min-width: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      word-break: break-all;
+      user-select: all;
+    }
+
     .cg-input {
       width: 100%;
       padding: 13px 15px;
@@ -6022,6 +6100,37 @@
     </div>
   </div>
 
+  <!-- Peer card: who sent a group message, opened from its sender line as
+       Telegram opens a profile from the avatar beside a message. -->
+  <div id="peerCardModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pcName">
+    <div class="modal peer-card">
+      <button class="icon-btn pc-close" onclick="app.closeModal('peerCardModal')" title="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <img id="pcAvatar" class="modal-avatar" src="p.png" alt="" />
+      <h3 id="pcName" class="pc-name" data-no-i18n>-</h3>
+      <div id="pcSub" class="pc-sub"></div>
+      <p id="pcBridgeNote" class="cg-help pc-bridge-note hidden">A Telegram bridge relayed this message. The key below is the bridge visor's key, not the Telegram user's.</p>
+      <div id="pcBridge" class="pc-bridge hidden">
+        <img id="pcBridgeAvatar" class="recipient-avatar" src="p.png" alt="" />
+        <div><div id="pcBridgeName" data-no-i18n></div><div class="pc-label">Bridge visor</div></div>
+      </div>
+      <div id="pcKeyLabel" class="pc-label">Public key</div>
+      <div class="pc-copy">
+        <span id="pcKey" class="pc-value" data-no-i18n></span>
+        <button class="icon-btn" onclick="app.peerCardCopy('key')" title="Copy key" aria-label="Copy key"><svg class="ic" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2.6"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7a2.5 2.5 0 0 0 2.5 2.5h2.5"/></svg></button>
+      </div>
+      <div class="pc-label">Chat address</div>
+      <div class="pc-copy">
+        <span id="pcAddr" class="pc-value" data-no-i18n></span>
+        <button class="icon-btn" onclick="app.peerCardCopy('address')" title="Copy address" aria-label="Copy address"><svg class="ic" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2.6"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7a2.5 2.5 0 0 0 2.5 2.5h2.5"/></svg></button>
+      </div>
+      <div class="modal-actions">
+        <button id="pcMessage" class="btn" onclick="app.peerCardMessage()">Send message</button>
+        <button id="pcMention" class="btn btn-secondary" onclick="app.peerCardMention()">Mention</button>
+        <button class="btn btn-secondary" onclick="app.peerCardCopy('key')">Copy key</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Address book. A centred dialog on a desktop; below the one-pane
        breakpoint the same markup becomes a full-screen list, because a
        320px-wide dialog floating over a 360px-wide phone is a list with
@@ -7116,8 +7225,9 @@
 
           const wasAtBottom = (msgArea.scrollHeight - msgArea.scrollTop) <= msgArea.clientHeight + 50;
 
+          const senderPk = msg.sender || msg.from;
           const senderLabel = (msg.group && msg.from !== 'me')
-            ? `<div class="msg-sender" data-no-i18n>${this.escapeHtml(this.shortPk(msg.sender || msg.from))}</div>` : '';
+            ? `<button type="button" class="msg-sender" onclick="app.openPeerCard(this)" title="${t('Open profile')}" data-no-i18n><img class="msg-sender-av" src="${this.escapeAttr(localStorage.getItem(`i_${senderPk}`) || 'p.png')}" alt="" /><span class="msg-sender-name">${this.escapeHtml(this.shortPk(senderPk))}</span></button>` : '';
           const bubbleClass = 'message-bubble' + (msg.file ? ' media' : '');
           const bubbleInner = msg.file ? this.renderFile(msg.file) : this.escapeHtml(this._shownText(msg.text));
           const quoteHtml = msg.reply ? this._renderQuote(msg.reply) : '';
@@ -14984,6 +15094,121 @@
       // _groupInfo returns the cached GroupInfo for the open group.
       _groupInfo() { return this.groups.find(g => g.id === this.group) || null; }
 
+      // ---- Peer card ---------------------------------------------------
+
+      // openPeerCard shows who sent a group message: picture, name, role,
+      // the whole key and the chat address. A line the Telegram bridge
+      // relayed names its Telegram sender and says the key is the bridge's.
+      openPeerCard(btn) {
+        const row = btn && btn.closest('.message-row');
+        const pk = String((row && row.dataset.sender) || '').toLowerCase();
+        if (!/^0[23][0-9a-f]{64}$/.test(pk)) return;
+        const msg = (this.messages[this.activeKey()] || []).find(m => String(m.mid) === row.dataset.mid);
+        const text = msg ? msg.text : (row.querySelector('.message-bubble') || {}).textContent;
+        this._peerCard = { pk, bridge: this._bridgeName(text), group: this.group };
+        this._paintPeerCard(null);
+        document.getElementById('peerCardModal').classList.add('visible');
+        this._peerProfile(pk).then(p => {
+          if (this._peerCard && this._peerCard.pk === pk) this._paintPeerCard(p);
+        });
+      }
+
+      // _bridgeName is the Telegram sender of a "[TG] Name: text" line
+      // (pkg/skychat/bridge TelegramPrefix), or ''.
+      _bridgeName(text) {
+        const m = /^\[TG\] (.+?)(?: \(reply to |: )/.exec(String(text || ''));
+        return m ? m[1].slice(0, 64) : '';
+      }
+
+      // _peerProfile is pk's published profile, fetched once per half hour.
+      // A peer that could not be asked is asked again after a minute.
+      _peerProfile(pk) {
+        const cache = this._profileCache = this._profileCache || {};
+        const hit = cache[pk];
+        if (hit && Date.now() < hit.until) return hit.p;
+        const p = this.fetchPeerProfile(pk).then(r => {
+          if (!r || r.unreachable) cache[pk].until = Date.now() + 60 * 1000;
+          return r;
+        });
+        cache[pk] = { p, until: Date.now() + 30 * 60 * 1000 };
+        return p;
+      }
+
+      // _peerRole is pk's role in the open group, or ''.
+      _peerRole(pk) {
+        const info = this._groupInfo();
+        if (!info) return '';
+        const low = s => String(s).toLowerCase();
+        if (low(info.owner_pk || '') === pk) return t('owner');
+        if ((info.admins || []).map(low).includes(pk)) return t('admin');
+        return (info.members || []).map(low).includes(pk) ? t('member') : '';
+      }
+
+      _paintPeerCard(p) {
+        const pc = this._peerCard;
+        if (!pc) return;
+        const el = id => document.getElementById(id);
+        const prof = (p && !p.unreachable) ? p : null;
+        const name = this.peerName(pc.pk) || (prof && prof.name) || this.abbrevPk(pc.pk);
+        const pic = localStorage.getItem(`i_${pc.pk}`) || (prof && prof.avatar) || 'p.png';
+        const role = pc.group === this.group ? this._peerRole(pc.pk) : '';
+        el('pcBridgeNote').classList.toggle('hidden', !pc.bridge);
+        el('pcBridge').classList.toggle('hidden', !pc.bridge);
+        if (pc.bridge) {
+          el('pcAvatar').src = 'p.png';
+          el('pcName').textContent = pc.bridge;
+          el('pcSub').textContent = t('via Telegram bridge');
+          el('pcBridgeAvatar').src = pic;
+          el('pcBridgeName').textContent = role ? `${name} · ${role}` : name;
+          el('pcKeyLabel').textContent = t('Bridge visor key');
+        } else {
+          el('pcAvatar').src = pic;
+          el('pcName').textContent = name;
+          el('pcSub').textContent = role;
+          el('pcKeyLabel').textContent = t('Public key');
+        }
+        el('pcKey').textContent = pc.pk;
+        el('pcAddr').textContent = (prof && prof.address) || `skychat://${pc.pk}`;
+        // A direct message or a mention would reach the bridge visor, not
+        // the Telegram user, so a bridged line offers neither.
+        const self = pc.pk === this.myPK;
+        el('pcMessage').classList.toggle('hidden', !!pc.bridge || self);
+        el('pcMention').classList.toggle('hidden', !!pc.bridge || self || !pc.group || pc.group !== this.group || !role);
+      }
+
+      peerCardMessage() {
+        const pc = this._peerCard;
+        if (!pc) return;
+        this.closeModal('peerCardModal');
+        this.openContact(pc.pk);
+      }
+
+      // peerCardMention writes the mention, the at sign and the whole key
+      // (pkg/skychat/group/mention.go), at the composer's caret.
+      peerCardMention() {
+        const pc = this._peerCard, f = document.getElementById('msgField');
+        if (!pc || !f) return;
+        this.closeModal('peerCardModal');
+        const at = f.selectionStart == null ? f.value.length : f.selectionStart;
+        const pre = f.value.slice(0, at);
+        const ins = (pre && !/\s$/.test(pre) ? ' @' : '@') + pc.pk + ' ';
+        f.value = pre + ins + f.value.slice(f.selectionEnd == null ? at : f.selectionEnd);
+        f.selectionStart = f.selectionEnd = pre.length + ins.length;
+        f.dispatchEvent(new Event('input', { bubbles: true }));
+        f.focus();
+      }
+
+      peerCardCopy(what) {
+        const pc = this._peerCard;
+        if (!pc) return;
+        const address = what === 'address';
+        const text = address ? document.getElementById('pcAddr').textContent : pc.pk;
+        const done = address ? t('Address copied.') : t('Key copied.');
+        (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')))
+          .then(() => this.showToast(done))
+          .catch(() => this.showToast(t('Could not copy — select the text and copy it manually.'), 'error'));
+      }
+
       // _isGroupAdmin reports whether this visor can moderate the open
       // group. The founder is always an admin, which the server also
       // enforces — this only decides whether to render the controls.
@@ -17540,7 +17765,7 @@
     // its own helper so a running camera scan is always stopped.
     ['createGroupModal', 'createChannelModal', 'groupAdminModal', 'qrModal',
      'myProfileModal', 'avatarModal', 'newContactModal', 'forwardModal',
-     'appSettingsModal'].forEach(function(id) {
+     'appSettingsModal', 'peerCardModal'].forEach(function(id) {
       document.getElementById(id).addEventListener('click', function(e) {
         if (e.target === this) app.closeModal(id);
       });
@@ -17648,6 +17873,7 @@
         app.closeModal('avatarModal');
         app.closeModal('newContactModal');
         app.closeModal('forwardModal');
+        app.closeModal('peerCardModal');
         app.closeContacts();
         app._dismissSheet();
         app.closeAddressModal();

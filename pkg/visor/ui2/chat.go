@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"net/url"
 	"path"
 	"slices"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	skychataddr "github.com/skycoin/skywire/pkg/skychat/address"
 	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -114,6 +116,10 @@ type Chat struct {
 	// Pins are the keys pinned to the top of the list, top first, nil on a
 	// skychat without pinning.
 	Pins []string
+
+	// BridgeName is the Telegram sender named by the bridged message whose
+	// profile panel is open, or "" when the bridge did not relay it.
+	BridgeName string
 }
 
 // ParseChatHistory reads skychat's /history and sorts it oldest first.
@@ -1106,4 +1112,72 @@ func chatMentionReplace(text, label, mention string) string {
 		}
 		text = text[end:]
 	}
+}
+
+// chatBridgePrefix mirrors bridge.TelegramPrefix (pkg/skychat/bridge), which
+// starts each line the Telegram bridge relays into a room.
+const chatBridgePrefix = "[TG] "
+
+// ChatBridgeName is the Telegram sender of a line the bridge relayed as
+// "[TG] Name: text" or "[TG] Name (reply to …): text", or "".
+func ChatBridgeName(text string) string {
+	rest, ok := strings.CutPrefix(text, chatBridgePrefix)
+	if !ok {
+		return ""
+	}
+	end := strings.Index(rest, ": ")
+	if r := strings.Index(rest, " (reply to "); r >= 0 && (end < 0 || r < end) {
+		end = r
+	}
+	if end <= 0 {
+		return ""
+	}
+	return chatClip(rest[:end], 64)
+}
+
+// RoleOf is pk's role in the open room: owner, admin or member, or "" when
+// no room is open or pk is not in it.
+func (c Chat) RoleOf(pk string) string {
+	for _, m := range c.MemberRows() {
+		if m.PK == pk {
+			if m.Role == "" {
+				return "member"
+			}
+			return m.Role
+		}
+	}
+	return ""
+}
+
+// chatAddress is the skychat:// address of pk's direct chat, or "".
+func chatAddress(pk string) string {
+	var k cipher.PubKey
+	if k.Set(pk) != nil {
+		return ""
+	}
+	return skychataddr.DM(k).String()
+}
+
+// infoURL is the profile panel of pk, opened from a message in the open
+// room, where bridgeName is the Telegram sender the message names.
+func (c Chat) infoURL(pk, bridgeName string) string {
+	q := url.Values{"peer": {pk}}
+	if c.Group != nil {
+		q.Set("group", c.Group.ID)
+	}
+	if bridgeName != "" {
+		q.Set("bridge", bridgeName)
+	}
+	return c.url("/info?" + q.Encode())
+}
+
+// mentionPickOf is the composer's pick of pk, for the profile panel.
+func (c Chat) mentionPickOf(pk string) string {
+	return c.mentionPickJSON(ChatMember{PK: pk})
+}
+
+// MentionAllowed is whether the profile panel may offer to mention pk in
+// the open room's composer.
+func (c Chat) MentionAllowed(pk string) bool {
+	return c.Group != nil && c.BridgeName == "" && pk != c.PK && c.Group.CanPost && c.RoleOf(pk) != ""
 }

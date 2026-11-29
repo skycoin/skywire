@@ -576,7 +576,11 @@ a.tg-menu-item { text-decoration: none; }
 .tg-msg.last.out .tg-bubble { border-bottom-right-radius: 4px; }
 .tg-msg.out .tg-bubble { background: var(--accent); color: var(--accent-fg); }
 .tg-msg.flash .tg-bubble { outline: 2px solid var(--accent); outline-offset: 2px; }
-.tg-from { font-size: 0.85em; font-weight: 600; color: var(--av2); margin-bottom: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-from { display: block; font-size: 0.85em; font-weight: 600; color: var(--av2); margin-bottom: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-who { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tg-who-av { flex-shrink: 0; border-radius: 50%; }
+.tg-who:hover .tg-from { text-decoration: underline; }
+.tg-who:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tg-from.mono { font-weight: 400; font-size: 0.78em; }
 .tg-text { white-space: pre-wrap; line-height: 1.35; }
 .tg-deleted { font-style: italic; opacity: 0.75; display: flex; align-items: center; gap: 4px; }
@@ -637,6 +641,11 @@ a.tg-menu-item { text-decoration: none; }
 .tg-info-hero .tg-title { white-space: normal; font-size: 1.1em; }
 .tg-info-sec { padding: 10px 16px; border-top: 1px solid var(--tg-line); display: flex; flex-direction: column; gap: 6px; }
 .tg-info-sec.tg-add { flex-direction: row; }
+.tg-copy-line { display: flex; align-items: flex-start; gap: 6px; }
+.tg-copy-text { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-all; user-select: all; line-height: 1.4; }
+.tg-bridge { display: inline-flex; align-items: center; gap: 4px; }
+.tg-bridge-note { margin: 0; }
+.tg-menu-at { width: 20px; flex-shrink: 0; text-align: center; font-size: 18px; font-weight: 700; line-height: 1; }
 .tg-invite { cursor: pointer; padding: 6px 8px; border-radius: 6px; background: rgba(var(--fg), 0.06); }
 .tg-member { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .tg-member .tg-name { font-weight: 400; }
