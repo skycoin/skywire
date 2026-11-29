@@ -323,13 +323,15 @@ func (b *Telegram) skychatAccept(m GroupMessage) {
 	wake(b.telegramWake)
 }
 
-// echoLocked reports whether m is a post the bridge made itself.
+// echoLocked reports whether m already came from Telegram: a post the
+// bridge made itself, or any line marked with TelegramPrefix, such as a Telegram
+// bot mirroring its own posts, which the Bot API never shows to this bridge.
 func (b *Telegram) echoLocked(m GroupMessage) bool {
-	if m.SenderPK != b.selfPK || b.selfPK == "" {
-		return false
-	}
 	if strings.HasPrefix(m.Body, TelegramPrefix) {
 		return true
+	}
+	if m.SenderPK != b.selfPK || b.selfPK == "" {
+		return false
 	}
 	for _, s := range b.sentEcho {
 		if s == m.Body {
