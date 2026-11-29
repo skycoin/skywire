@@ -899,6 +899,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	openContactStore(contactStorePath())
 	openPrivacyStore(privacyStorePath())
 	openMuteStore(muteStorePath())
+	openPinStore(pinStorePath())
 	openDeleteOutbox(deleteOutboxPath())
 
 	if persistEnabled {
@@ -1096,6 +1097,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	registerContactHandlers(mux)
 	registerPrivacyHandlers(mux)
 	mux.HandleFunc("/notify-settings", requireAuthFunc(notifySettingsHandler))
+	mux.HandleFunc("/pins", requireAuthFunc(pinsHandler))
 	registerTransferHandlers(mux)
 	registerPresenceHTTPHandlers(mux)
 	startPresenceLoop(ctx)

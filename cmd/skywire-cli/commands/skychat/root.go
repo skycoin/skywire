@@ -61,6 +61,8 @@ func init() {
 		aliasCmd,
 		channelCmd,
 		profileCmd,
+		pinCmd,
+		unpinCmd,
 	)
 	channelFlagsSetup()
 	profileFlagsSetup()
