@@ -11,6 +11,15 @@ final class WalletPricesTests: XCTestCase {
         XCTAssertThrowsError(try WalletPrices.parse(Data(#"{"quotes":{}}"#.utf8)))
     }
 
+    /// coinpaprika answers 404 for SKY, so the price comes from coingecko (bug channel #157).
+    func testReadsCoingeckoWhenCoinpaprikaDoesNotAnswer() throws {
+        XCTAssertEqual(WalletPrices.coingeckoId(of: try XCTUnwrap(CoinSpec.sky.priceId)), "skycoin")
+        XCTAssertEqual(WalletPrices.coingeckoId(of: "btc-bitcoin"), "bitcoin")
+        XCTAssertNil(WalletPrices.coingeckoId(of: "some-token"))
+        XCTAssertEqual(try WalletPrices.parseCoingecko(Data(#"{"skycoin":{"usd":0.0412}}"#.utf8), id: "skycoin"), 0.0412)
+        XCTAssertThrowsError(try WalletPrices.parseCoingecko(Data(#"{"skycoin":{}}"#.utf8), id: "skycoin"))
+    }
+
     func testDollarsToCoinsRoundDown() {
         // 10 USD at 0.075 is 133.333… SKY; SKY shows three decimals, so 133.333.
         XCTAssertEqual(CoinSpec.sky.coinTextFromUsd("10", price: 0.075), "133.333")

@@ -30719,25 +30719,25 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show wallet balances and amounts in USD too. Prices come from coinpaprika.com, which then sees this phone's internet address and which coins you look at. Off by default."
+            "value" : "Show wallet balances and amounts in USD too. Prices come from coinpaprika.com, or from coingecko.com when it does not answer. The service asked sees this phone's internet address and which coins you look at. Off by default."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Muestra también los saldos y cantidades de la billetera en USD. Los precios vienen de coinpaprika.com, que así ve la dirección de internet de este teléfono y qué monedas miras. Desactivado por defecto."
+            "value" : "Muestra también los saldos y cantidades de la billetera en USD. Los precios vienen de coinpaprika.com, o de coingecko.com cuando no responde. El servicio consultado ve la dirección de internet de este teléfono y qué monedas miras. Desactivado por defecto."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Affiche aussi les soldes et montants du portefeuille en USD. Les prix viennent de coinpaprika.com, qui voit alors l’adresse internet de ce téléphone et les pièces que vous consultez. Désactivé par défaut."
+            "value" : "Affiche aussi les soldes et montants du portefeuille en USD. Les prix viennent de coinpaprika.com, ou de coingecko.com quand il ne répond pas. Le service interrogé voit l’adresse internet de ce téléphone et les pièces que vous consultez. Désactivé par défaut."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同时以美元显示钱包余额和金额。价格来自 coinpaprika.com，它会因此看到这部手机的网络地址以及你查看的币种。默认关闭。"
+            "value" : "同时以美元显示钱包余额和金额。价格来自 coinpaprika.com，它没有响应时改用 coingecko.com。被查询的服务会看到这部手机的网络地址以及你查看的币种。默认关闭。"
           }
         }
       }
@@ -44022,25 +44022,25 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "USD price not available now: coinpaprika.com did not answer."
+            "value" : "USD price not available now: coinpaprika.com and coingecko.com did not answer."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Precio en USD no disponible ahora: coinpaprika.com no respondió."
+            "value" : "Precio en USD no disponible ahora: coinpaprika.com y coingecko.com no respondieron."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prix en USD indisponible pour le moment : coinpaprika.com n'a pas répondu."
+            "value" : "Prix en USD indisponible pour le moment : coinpaprika.com et coingecko.com n'ont pas répondu."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "暂时无法获取美元价格：coinpaprika.com 没有响应。"
+            "value" : "暂时无法获取美元价格：coinpaprika.com 和 coingecko.com 都没有响应。"
           }
         }
       }

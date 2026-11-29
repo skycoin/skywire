@@ -1,8 +1,8 @@
 import Foundation
 
-/// USD prices from coinpaprika, as skycoin-web shows them (Android: wallet/WalletPrices.kt). Off
-/// unless the user turns them on: asking tells coinpaprika this phone's address and which coins it
-/// looks at. A price is asked for every ten minutes, and the last is stored.
+/// USD prices from coinpaprika, or coingecko when it does not answer (Android: wallet/WalletPrices.kt).
+/// Off by default: asking tells the service this phone's address and which coins it looks at. A price
+/// is asked for every ten minutes, and the last is stored.
 @MainActor
 enum WalletPrices {
     /// The UserDefaults key of the on switch, Android's preference key; off by default.
@@ -49,12 +49,37 @@ enum WalletPrices {
 
     static func usd(_ priceId: String) async throws -> Double {
         if let hit = last(priceId), Date().timeIntervalSince(hit.at) < ttl { return hit.usd }
-        let url = URL(string: "https://api.coinpaprika.com/v1/tickers/\(priceId)?quotes=USD")!
-        let (data, response) = try await session.data(from: url)
+        let price: Double
+        // coinpaprika lists SKY as inactive and answers 404 for it (bug channel #157).
+        do {
+            price = try parse(try await fetch("https://api.coinpaprika.com/v1/tickers/\(priceId)?quotes=USD"))
+        } catch {
+            guard let gecko = coingeckoId(of: priceId),
+                  let fallback = try? parseCoingecko(try await fetch("https://api.coingecko.com/api/v3/simple/price?ids=\(gecko)&vs_currencies=usd"), id: gecko)
+            else { throw error }
+            price = fallback
+        }
+        keep(Quote(usd: price, at: Date()), for: priceId)
+        return price
+    }
+
+    private static func fetch(_ address: String) async throws -> Data {
+        let (data, response) = try await session.data(from: URL(string: address)!)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw WalletStoreError("price service answered HTTP \(status)") }
-        let price = try parse(data)
-        keep(Quote(usd: price, at: Date()), for: priceId)
+        return data
+    }
+
+    /// The coin's id at coingecko for its coinpaprika `priceId`; nil for a coin it is not mapped for.
+    nonisolated static func coingeckoId(of priceId: String) -> String? {
+        ["sky-skycoin": "skycoin", "btc-bitcoin": "bitcoin", "eth-ethereum": "ethereum", "usdt-tether": "tether"][priceId]
+    }
+
+    nonisolated static func parseCoingecko(_ body: Data, id: String) throws -> Double {
+        let answer = try JSONDecoder().decode([String: [String: Double]].self, from: body)
+        guard let price = answer[id]?["usd"], price > 0, price.isFinite else {
+            throw WalletStoreError("coingecko gave no USD price for \(id)")
+        }
         return price
     }
 
