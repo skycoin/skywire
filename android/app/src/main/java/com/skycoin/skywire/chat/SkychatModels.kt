@@ -141,6 +141,10 @@ data class Profile(
     val address: String = "",
 )
 
+/** GET /notify-settings: notifications on or off and the muted chats, kept on the visor (#6357). */
+@Serializable
+data class NotifySettings(val enabled: Boolean = true, val muted: List<String> = emptyList())
+
 /** GET /contacts/book: the visor contact book's keys and names. [available] is false for a skychat with no visor. */
 @Serializable
 data class ContactsBook(val available: Boolean = false, val contacts: Map<String, String> = emptyMap())

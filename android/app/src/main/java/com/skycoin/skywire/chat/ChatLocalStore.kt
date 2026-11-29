@@ -17,6 +17,8 @@ data class NotifPrefs(
     val enabled: Boolean = true,
     val preview: Boolean = true,
     val muted: Set<String> = emptySet(),
+    /** Set once these mutes moved to the visor (#6357); from then on its settings are the list. */
+    val inVisor: Boolean = false,
 )
 
 /**

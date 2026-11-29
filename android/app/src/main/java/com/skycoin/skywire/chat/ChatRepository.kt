@@ -189,6 +189,7 @@ class ChatRepository private constructor(internal val app: Context) {
         coroutineScope {
             launch { syncNames() }
             launch { syncContacts() }
+            launch { syncNotifySettings() }
             launch { syncPairs() }
             launch { syncPrivacy() }
             launch { syncGroups() }
@@ -590,6 +591,18 @@ class ChatRepository private constructor(internal val app: Context) {
         names.update { shown ->
             shown + book.contacts.mapKeys { it.key.lowercase() }.filter { (k, v) -> v.isNotBlank() && shown[k].isNullOrEmpty() }
         }
+    }
+
+    /** The visor's notification settings (#6357), after moving this phone's older ones there once. */
+    internal suspend fun syncNotifySettings() {
+        var visor = runCatching { api.notifySettings() }.getOrNull() ?: return
+        val local = store.notif.value
+        if (!local.inVisor) {
+            mutesToMove(local, visor).forEach { key -> runCatching { api.setChatMuted(key, true) }.onSuccess { visor = it } }
+            if (!local.enabled && visor.enabled) runCatching { api.setNotifyEnabled(false) }.onSuccess { visor = it }
+            store.updateNotif { it.copy(inVisor = true) }
+        }
+        store.updateNotif { it.copy(enabled = visor.enabled, muted = visor.muted.toSet()) }
     }
 
     internal suspend fun syncPrivacy() {

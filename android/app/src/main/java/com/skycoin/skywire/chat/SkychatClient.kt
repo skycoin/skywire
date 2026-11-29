@@ -218,6 +218,14 @@ class SkychatClient(val http: SkychatHttp) {
         http.post("/contacts/import", obj { putJsonObject("names") { names.forEach { (k, v) -> put(k, v) } } })
     }
 
+    suspend fun notifySettings(): NotifySettings = decode(NotifySettings.serializer(), http.get("/notify-settings"))
+
+    suspend fun setNotifyEnabled(on: Boolean): NotifySettings =
+        decode(NotifySettings.serializer(), http.post("/notify-settings", obj { put("enabled", on) }))
+
+    suspend fun setChatMuted(key: String, muted: Boolean): NotifySettings =
+        decode(NotifySettings.serializer(), http.post("/notify-settings", obj { put("key", key); put("muted", muted) }))
+
     suspend fun contactsBook(): ContactsBook = decode(ContactsBook.serializer(), http.get("/contacts/book"))
 
     /** Adds [pk] to the visor's book; skychat names it by [name], the nickname, or the short key. */
