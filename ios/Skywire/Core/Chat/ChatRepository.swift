@@ -30,6 +30,8 @@ final class ChatRepository: ObservableObject {
     struct ThreadSummary: Equatable {
         var last: ChatMessage?
         var unread = 0
+        /// An unread room message mentions this visor.
+        var mentioned = false
     }
 
     /// Group backlog paging.
@@ -82,6 +84,8 @@ final class ChatRepository: ObservableObject {
     @Published var links: [String: LinkState] = [:]
     @Published var uploads: [String: Upload] = [:]
     @Published var groupUnread: [String: Int] = [:]
+    /// Groups with an unread message that mentions this visor.
+    @Published var groupMentioned: Set<String> = []
     @Published var hist: [String: HistPage] = [:]
     @Published var summaries: [String: ThreadSummary] = [:] {
         didSet { summariesTick &+= 1 }
@@ -383,7 +387,7 @@ final class ChatRepository: ObservableObject {
             let seen = store.state.readUpTo[key] ?? 0
             unread = list.filter { !$0.mine && $0.ts > seen }.count
         }
-        let summary = ThreadSummary(last: list.last, unread: unread)
+        let summary = ThreadSummary(last: list.last, unread: unread, mentioned: groupMentioned.contains(key))
         if summaries[key] != summary { summaries[key] = summary }
     }
 
@@ -395,6 +399,7 @@ final class ChatRepository: ObservableObject {
     func markRead(_ key: String) {
         if isGroupKey(key) {
             if (groupUnread[key] ?? 0) != 0 { groupUnread[key] = nil }
+            if groupMentioned.contains(key) { groupMentioned.remove(key) }
             recompute(key)
             return
         }

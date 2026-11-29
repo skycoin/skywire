@@ -410,7 +410,7 @@ struct ChatSearchView: View {
                     Spacer(minLength: 4)
                     Text(verbatim: ChatText.listTime(hit.ts)).skyText(.labelSmall).foregroundStyle(Color.skyOnSurfaceVariant)
                 }
-                Self.snippet(prefix, ChatText.shown(hit.text), q).skyText(.bodySmall).foregroundStyle(Color.skyOnSurface).lineLimit(2)
+                Self.snippet(prefix, ChatText.shown(hit.text, name: { repo.displayName($0) }), q).skyText(.bodySmall).foregroundStyle(Color.skyOnSurface).lineLimit(2)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 8)

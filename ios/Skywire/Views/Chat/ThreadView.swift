@@ -338,7 +338,7 @@ struct ThreadView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     let who = reply.sender == Skychat.me || reply.sender == repo.myPk ? L10n.text("chat_you") : repo.displayName(reply.sender)
                     Text(verbatim: L10n.format("chat_replying_to", who)).skyText(.labelMedium).foregroundStyle(Color.skyPrimary)
-                    Text(verbatim: ChatText.shown(reply.preview)).skyText(.bodySmall).foregroundStyle(Color.skyOnSurface).lineLimit(1)
+                    Text(verbatim: ChatText.shown(reply.preview, name: { repo.displayName($0) })).skyText(.bodySmall).foregroundStyle(Color.skyOnSurface).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Button { nav.setReply(key, nil) } label: {
@@ -564,7 +564,7 @@ private struct MessageSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let shown = ChatText.shown(m.text.isEmpty ? (m.file?.name ?? "") : m.text)
+            let shown = ChatText.shown(m.text.isEmpty ? (m.file?.name ?? "") : m.text, name: { repo.displayName($0) })
             Text(verbatim: shown.isEmpty ? L10n.text("chat_message") : shown)
                 .skyText(.bodyMedium).foregroundStyle(Color.skyOnSurfaceVariant).lineLimit(2)
                 .padding(.horizontal, 24).padding(.bottom, 8)

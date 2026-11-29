@@ -29,6 +29,8 @@ final class ChatNav: ObservableObject {
     @Published var scrollTarget: (key: String, ts: Int64)?
     /// Unsent text per thread, so leaving a chat does not lose it.
     var drafts: [String: String] = [:]
+    /// Per thread, the members picked in its draft: the "@Name" shown there to the member's key.
+    var mentionPicks: [String: [String: String]] = [:]
 
     var top: ChatRoute { pages.last ?? .home }
 

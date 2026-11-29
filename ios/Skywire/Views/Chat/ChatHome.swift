@@ -245,6 +245,8 @@ struct ConversationRow: View {
     var pinned = false
     var badge: String?
     var pending = 0
+    /// An unread message mentions this visor.
+    var mentioned = false
     let action: () -> Void
 
     var body: some View {
@@ -269,6 +271,7 @@ struct ConversationRow: View {
                         Text(verbatim: preview).skyText(.bodyMedium).foregroundStyle(Color.skyOnSurfaceVariant).lineLimit(1)
                         Spacer(minLength: 0)
                         if pending > 0 { CountBadge(n: pending, color: Color.skyWarning) }
+                        if mentioned { MentionBadge() }
                         if unread > 0 { CountBadge(n: unread, color: muted ? Color.skyOutline : Color.skyPrimary) }
                     }
                 }
@@ -278,6 +281,19 @@ struct ConversationRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// "@": an unread room message mentions this visor (#6368).
+private struct MentionBadge: View {
+    var body: some View {
+        Text(verbatim: "@")
+            .skyText(.labelSmall)
+            .bold()
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(Color.skyPrimary, in: Circle())
+            .accessibilityIdentifier("chat-row-mentioned")
     }
 }
 
@@ -306,7 +322,7 @@ private struct DmRow: View {
         let summary = repo.summaries[pk]
         ConversationRow(
             title: label,
-            preview: summary?.last.map { ChatText.preview($0, own: true) } ?? (pinned ? L10n.text("chat_pinned") : L10n.text("chat_new_conversation")),
+            preview: summary?.last.map { ChatText.preview($0, own: true, name: { repo.displayName($0) }) } ?? (pinned ? L10n.text("chat_pinned") : L10n.text("chat_new_conversation")),
             time: summary?.last?.ts,
             avatar: AnyView(ChatAvatar(key: pk, label: label, size: 48, version: store.avatarVersion, online: repo.presence[pk]?.online, load: { @MainActor [store] in store.avatar(pk) })),
             unread: summary?.unread ?? 0,
@@ -329,7 +345,8 @@ private struct GroupRow: View {
         let summary = repo.summaries[g.id]
         ConversationRow(
             title: g.name.isEmpty ? g.id : g.name,
-            preview: summary?.last.map { ChatText.preview($0, own: true, group: true, sender: repo.displayName($0.from)) } ?? ChatText.groupSubtitle(g, me: repo.myPk),
+            preview: summary?.last.map { ChatText.preview($0, own: true, group: true, sender: repo.displayName($0.from), name: { repo.displayName($0) }) }
+                ?? ChatText.groupSubtitle(g, me: repo.myPk),
             time: summary?.last?.ts,
             avatar: AnyView(ChatAvatar(
                 key: g.id, label: g.name, size: 48, kind: g.isChannel ? .channel : .group, version: g.avatar.hashValue,
@@ -338,7 +355,8 @@ private struct GroupRow: View {
             unread: summary?.unread ?? 0,
             muted: store.notif.isMuted(g.id),
             pinned: pinned,
-            pending: g.pendingJoins
+            pending: g.pendingJoins,
+            mentioned: summary?.mentioned == true
         ) { nav.openThread(g.id) }
             .accessibilityIdentifier("chat-row-\(g.id)")
     }

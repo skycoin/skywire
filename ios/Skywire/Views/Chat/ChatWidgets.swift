@@ -116,8 +116,9 @@ struct Waveform: View {
 // MARK: Text helpers
 
 enum ChatText {
-    /// Localises the stock captions that travel in English (index.html _shownText).
-    static func shown(_ text: String) -> String {
+    /// Localises the stock captions that travel in English (index.html _shownText); `name` writes
+    /// mentions as "@name" (#6367).
+    static func shown(_ text: String, name: ((String) -> String)? = nil) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if t == "🎤 Voice message" { return "🎤 " + L10n.text("chat_voice_message") }
         if t == "📹 Video message" { return "📹 " + L10n.text("chat_video_message") }
@@ -127,7 +128,45 @@ enum ChatText {
                 return "📞 " + outcomeLabel(outcome) + body.dropFirst(outcome.count)
             }
         }
-        return text
+        guard let name else { return text }
+        return Skychat.mentionsNamed(text, name: name)
+    }
+
+    /// `text` with each mention as a bold "@name", for a bubble.
+    static func mentionStyled(_ text: String, name: (String) -> String) -> AttributedString {
+        var out = AttributedString()
+        var at = text.startIndex
+        for m in Skychat.mentions(in: text) {
+            out += AttributedString(String(text[at..<m.range.lowerBound]))
+            var label = AttributedString("@" + name(m.pk))
+            label.inlinePresentationIntent = .stronglyEmphasized
+            out += label
+            at = m.range.upperBound
+        }
+        out += AttributedString(String(text[at...]))
+        return out
+    }
+
+    /// The body to send for `text` from the composer: each picked "@Name" (a key of `picks`) becomes
+    /// "@" and the member's whole key, the form every visor reads (#6367). Longer names go first, so
+    /// "@Bob" never eats the start of "@Bobby".
+    static func mentionWire(_ text: String, picks: [String: String]) -> String {
+        var out = text
+        for (label, pk) in picks.sorted(by: { $0.key.count > $1.key.count }) {
+            var from = out.startIndex
+            while let hit = out.range(of: label, range: from..<out.endIndex) {
+                let before = hit.lowerBound == out.startIndex || out[out.index(before: hit.lowerBound)].isWhitespace
+                let after = hit.upperBound == out.endIndex || !(out[hit.upperBound].isLetter || out[hit.upperBound].isNumber)
+                if before && after {
+                    let wire = Skychat.mentionText(pk)
+                    out.replaceSubrange(hit, with: wire)
+                    from = out.index(hit.lowerBound, offsetBy: wire.count)
+                } else {
+                    from = hit.upperBound
+                }
+            }
+        }
+        return out
     }
 
     static func outcomeLabel(_ outcome: String) -> String {
@@ -141,7 +180,7 @@ enum ChatText {
     }
 
     /// `↑ `/`↓ ` and the shown text, the way list rows preview (index.html updatePreview).
-    static func preview(_ m: ChatMessage, own: Bool, group: Bool = false, sender: String = "") -> String {
+    static func preview(_ m: ChatMessage, own: Bool, group: Bool = false, sender: String = "", name: ((String) -> String)? = nil) -> String {
         if !m.notice.isEmpty { return notice(m.notice, name: sender) }
         let text: String
         if let f = m.file {
@@ -152,10 +191,10 @@ enum ChatText {
             } else if !f.name.isEmpty && f.name != "file" {
                 text = "📎 " + f.name
             } else {
-                text = shown(m.text)
+                text = shown(m.text, name: name)
             }
         } else {
-            text = shown(m.text)
+            text = shown(m.text, name: name)
         }
         if !own { return text }
         if m.mine { return "↑ " + text }

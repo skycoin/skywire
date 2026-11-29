@@ -49,12 +49,18 @@ struct MessageRow: View {
                         UploadProgress(msgKey: m.key, colors: colors)
                     } else {
                         // Not selectable: a long press picks the message, and its sheet has Copy.
-                        Text(verbatim: ChatText.shown(m.text)).skyText(.bodyLarge).foregroundStyle(colors.fg)
+                        Text(ChatText.mentionStyled(ChatText.shown(m.text), name: { repo.displayName($0) })).skyText(.bodyLarge).foregroundStyle(colors.fg)
                     }
                     if !media { MetaLine(key: key, m: m, group: group, colors: colors) }
                 }
                 .padding(media ? 0 : 10)
                 .background(media ? Color.clear : colors.bg, in: BubbleShape(mine: mine))
+                // A room message that mentions this visor stands out, as on the desktop chat (#6368).
+                .overlay {
+                    if group && !mine && Skychat.mentionsKey(m.text, pk: repo.myPk) {
+                        BubbleShape(mine: mine).stroke(Color.skyPrimary, lineWidth: 2)
+                    }
+                }
                 if media { MetaLine(key: key, m: m, group: group, colors: BubbleColors.of(mine: false)) }
             }
             .frame(maxWidth: 310, alignment: mine ? .trailing : .leading)
@@ -103,7 +109,7 @@ private struct QuoteView: View {
                 Rectangle().fill(colors.accent).frame(width: 3)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: who).skyText(.labelMedium).foregroundStyle(colors.accent).lineLimit(1)
-                    Text(verbatim: ChatText.shown(reply.preview)).skyText(.bodySmall).foregroundStyle(colors.fg.opacity(0.85)).lineLimit(1)
+                    Text(verbatim: ChatText.shown(reply.preview, name: { repo.displayName($0) })).skyText(.bodySmall).foregroundStyle(colors.fg.opacity(0.85)).lineLimit(1)
                 }
                 .padding(.vertical, 3)
                 Spacer(minLength: 0)

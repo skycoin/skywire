@@ -39,6 +39,7 @@ struct Composer: View {
     var body: some View {
         VStack(spacing: 0) {
             if phase != .idle && recVideo { cameraPreview }
+            if phase == .idle && repo.isGroupKey(key) { mentionPicker }
             HStack(alignment: .bottom, spacing: 6) {
                 if phase == .idle {
                     Menu {
@@ -198,10 +199,55 @@ struct Composer: View {
     }
 
     private func send() {
-        repo.sendText(key, text, reply: nav.replies[key])
+        repo.sendText(key, ChatText.mentionWire(text, picks: nav.mentionPicks[key] ?? [:]), reply: nav.replies[key])
         text = ""
         nav.drafts[key] = nil
+        nav.mentionPicks[key] = nil
         nav.setReply(key, nil)
+    }
+
+    // MARK: Mentions
+
+    /// The members to mention while "@name" is typed at the end of a room's draft (#6368). A pick
+    /// shows "@Name" here and sends "@" and the member's whole key, which older visors show as text.
+    @ViewBuilder private var mentionPicker: some View {
+        if let typed = Skychat.mentionQuery(in: text, cursor: text.count) {
+            let matches = mentionMatches(typed.query)
+            if !matches.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(matches, id: \.self) { pk in
+                        Button { pickMention(pk, at: typed.at) } label: {
+                            HStack {
+                                Text(verbatim: "@" + repo.displayName(pk)).skyText(.bodyLarge).foregroundStyle(Color.skyOnSurface)
+                                Spacer()
+                                Text(verbatim: Skychat.abbrevPk(pk)).skyText(.labelSmall).foregroundStyle(Color.skyOnSurfaceVariant)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("mention-\(pk)")
+                    }
+                }
+                .background(Color.skyContainerHigh)
+            }
+        }
+    }
+
+    private func mentionMatches(_ query: String) -> [String] {
+        let me = repo.myPk.lowercased()
+        let q = query.lowercased()
+        let members = (repo.groupInfo(key)?.members ?? []).map { $0.lowercased() }.filter { $0 != me && Skychat.isPk($0) }
+        return Array(members.filter { q.isEmpty || repo.displayName($0).lowercased().contains(q) || $0.hasPrefix(q) }.prefix(6))
+    }
+
+    private func pickMention(_ pk: String, at: Int) {
+        var label = "@" + repo.displayName(pk)
+        // Two members with one name: the second one is sent as its key, which every visor names.
+        if let taken = nav.mentionPicks[key]?[label], taken != pk { label = Skychat.mentionText(pk) }
+        nav.mentionPicks[key, default: [:]][label] = pk
+        text = String(text.prefix(at)) + label + " "
     }
 
     // MARK: Recording

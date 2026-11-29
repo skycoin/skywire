@@ -184,6 +184,7 @@ extension ChatRepository {
         let open = openKey == gid && foreground
         if sender != me && !open {
             groupUnread[gid, default: 0] += 1
+            if Skychat.mentionsKey(m.message, pk: me) { groupMentioned.insert(gid) }
             recompute(gid)
         }
     }
