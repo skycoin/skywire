@@ -361,6 +361,22 @@ func (s *BoltStore) AppendGroup(msg GroupMessage) error {
 		}
 	}
 
+	// A replayed feed or a second backfill peer delivers a message again.
+	// Checked before the rate limit so replays do not spend its budget.
+	var stored bool
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		gBkt := tx.Bucket([]byte(groupsBucket)).Bucket([]byte(msg.GroupID))
+		if gBkt != nil {
+			_, stored = groupBucketFreeKey(gBkt, msg)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if stored {
+		return nil
+	}
+
 	if !s.acceptRate(msg.GroupID) {
 		return ErrRateLimited
 	}
@@ -385,9 +401,9 @@ func (s *BoltStore) AppendGroup(msg GroupMessage) error {
 			return err
 		}
 
-		key := tsKey(msg.Timestamp)
-		for gBkt.Get(key) != nil {
-			key = nextKey(key)
+		key, stored := groupBucketFreeKey(gBkt, msg)
+		if stored {
+			return nil
 		}
 		if err := gBkt.Put(key, raw); err != nil {
 			return err
@@ -463,9 +479,10 @@ func (s *BoltStore) ListGroupBefore(groupID string, before time.Time, limit int)
 				k, v = cur.Prev()
 			}
 		}
+		seen := make(map[string]bool)
 		for ; k != nil; k, v = cur.Prev() {
 			var m GroupMessage
-			if err := json.Unmarshal(v, &m); err != nil {
+			if err := json.Unmarshal(v, &m); err != nil || groupMessageRepeated(seen, m) {
 				continue
 			}
 			msgs = append(msgs, m)
@@ -522,9 +539,14 @@ func (s *BoltStore) ListGroupSince(groupID string, since time.Time) ([]GroupMess
 			boundary := nextKey(tsKey(since))
 			k, v = cur.Seek(boundary)
 		}
+		seen := make(map[string]bool)
 		for ; k != nil; k, v = cur.Next() {
 			var m GroupMessage
-			if err := json.Unmarshal(v, &m); err != nil {
+			if err := json.Unmarshal(v, &m); err != nil || groupMessageRepeated(seen, m) {
+				continue
+			}
+			// An old stored replay of the cursor message sits one key past it.
+			if !since.IsZero() && !m.Timestamp.After(since) {
 				continue
 			}
 			msgs = append(msgs, m)
@@ -578,12 +600,13 @@ func (s *BoltStore) DeleteGroup(groupID string) (int, error) {
 // merged with generics; kept parallel here for symmetry with the
 // existing 1:1 path and so callers can pass a typed callback.
 func iterateGroupForward(bkt *bolt.Bucket, limit int, fn func(GroupMessage) error) error {
+	seen := make(map[string]bool)
 	if limit > 0 {
 		cur := bkt.Cursor()
 		var collected []GroupMessage
 		for k, v := cur.Last(); k != nil; k, v = cur.Prev() {
 			var m GroupMessage
-			if err := json.Unmarshal(v, &m); err != nil {
+			if err := json.Unmarshal(v, &m); err != nil || groupMessageRepeated(seen, m) {
 				continue
 			}
 			collected = append(collected, m)
@@ -604,11 +627,37 @@ func iterateGroupForward(bkt *bolt.Bucket, limit int, fn func(GroupMessage) erro
 	}
 	return bkt.ForEach(func(_, v []byte) error {
 		var m GroupMessage
-		if err := json.Unmarshal(v, &m); err != nil {
-			return nil // skip unparseable
+		if err := json.Unmarshal(v, &m); err != nil || groupMessageRepeated(seen, m) {
+			return nil
 		}
 		return fn(m)
 	})
+}
+
+// groupMessageRepeated reports whether m was already seen in this walk and
+// records it. Builds before the AppendGroup check stored replays as rows.
+func groupMessageRepeated(seen map[string]bool, m GroupMessage) bool {
+	key := groupMessageKey(m)
+	if seen[key] {
+		return true
+	}
+	seen[key] = true
+	return false
+}
+
+// groupBucketFreeKey returns the key AppendGroup would write m under, and
+// whether m is already stored in the run of keys from its timestamp.
+func groupBucketFreeKey(bkt *bolt.Bucket, m GroupMessage) ([]byte, bool) {
+	want := groupMessageKey(m)
+	key := tsKey(m.Timestamp)
+	for v := bkt.Get(key); v != nil; v = bkt.Get(key) {
+		var existing GroupMessage
+		if json.Unmarshal(v, &existing) == nil && groupMessageKey(existing) == want {
+			return key, true
+		}
+		key = nextKey(key)
+	}
+	return key, false
 }
 
 // Import implements Store. One transaction for the whole archive: a
