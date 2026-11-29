@@ -2320,7 +2320,12 @@
       "mark-unread": "Mark as unread",
       "profile": "Profile",
       "public-key": "Public key",
-      "in-contacts": "In your contacts"
+      "in-contacts": "In your contacts",
+      "copy-text": "Copy text",
+      "forward": "Forward",
+      "forward-to": "Forward to",
+      "select": "Select",
+      "selected": "{{ count }} selected"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",

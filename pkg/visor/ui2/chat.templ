@@ -43,6 +43,8 @@ templ ChatPage(c Chat) {
 					default:
 						@chatEmptyMain()
 				}
+				@chatMsgMenu(c)
+				@chatForward(c)
 			</div>
 		}
 	}
@@ -83,6 +85,7 @@ templ chatDirectMain(c Chat) {
 			@chatDown()
 		</div>
 		<aside id="chat-info" class="tg-info"></aside>
+		@chatSelectBar(c)
 		if c.Privacy.Requesting(c.Peer) {
 			<div class="tg-compose tg-blocked">
 				<span>{ T(ctx, "ui2.chat.request-help") }</span>
@@ -251,7 +254,7 @@ templ chatBubble(c Chat, l ChatLine) {
 	if l.Day != "" {
 		<div class="tg-day"><span>{ l.Day }</span></div>
 	}
-	<div class={ "tg-msg", templ.KV("out", l.Out), templ.KV("first", l.First), templ.KV("last", l.Last), templ.KV("mention", l.Mention) } data-msg={ l.ID }>
+	<div class={ "tg-msg", templ.KV("out", l.Out), templ.KV("first", l.First), templ.KV("last", l.Last), templ.KV("mention", l.Mention) } data-msg={ l.ID } data-ts={ chatTSAttr(l) }>
 		if c.Mode == "groups" && !l.Out {
 			if l.Last {
 				@chatAvatar(l.From, c.NameOf(l.From), c.avatarURL(l.From), "xs")
@@ -289,15 +292,15 @@ templ chatBubble(c Chat, l ChatLine) {
 		</div>
 		if l.ID != "" && !l.Deleted {
 			<div class="tg-acts">
-				<button class="icon-btn" type="button" data-reply={ l.ID } data-reply-quote={ c.MentionNamed(l.Text) } title={ T(ctx, "ui2.chat.reply") } aria-label={ T(ctx, "ui2.chat.reply") }><span class="mi">reply</span></button>
+				<button class="icon-btn" type="button" data-act="reply" data-reply={ l.ID } data-reply-quote={ c.MentionNamed(l.Text) } title={ T(ctx, "ui2.chat.reply") } aria-label={ T(ctx, "ui2.chat.reply") }><span class="mi">reply</span></button>
 				if l.Out && c.Mode != "groups" {
-					<button class="icon-btn" type="button" hx-post={ c.url("/delete") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
+					<button class="icon-btn" type="button" data-act="delete" hx-post={ c.url("/delete") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
 				}
 				if c.Mode != "groups" {
-					<button class="icon-btn" type="button" hx-post={ c.url("/forget-message") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-mine-confirm") } title={ T(ctx, "ui2.chat.delete-mine") } aria-label={ T(ctx, "ui2.chat.delete-mine") }><span class="mi">remove_circle_outline</span></button>
+					<button class="icon-btn" type="button" data-act="forget" hx-post={ c.url("/forget-message") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-mine-confirm") } title={ T(ctx, "ui2.chat.delete-mine") } aria-label={ T(ctx, "ui2.chat.delete-mine") }><span class="mi">remove_circle_outline</span></button>
 				}
 				if l.Out && c.Mode == "groups" && l.TSNano != 0 {
-					<button class="icon-btn" type="button" hx-post={ c.url("/groups/unsend") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "ts": strconv.FormatInt(l.TSNano, 10)}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
+					<button class="icon-btn" type="button" data-act="unsend" hx-post={ c.url("/groups/unsend") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "ts": strconv.FormatInt(l.TSNano, 10)}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
 				}
 			</div>
 		}
@@ -417,6 +420,7 @@ templ chatRoomMain(c Chat) {
 				@chatDown()
 			</div>
 			<aside id="chat-info" class="tg-info"></aside>
+			@chatSelectBar(c)
 			switch string(c.Group.Status) {
 				case "awaiting_approval":
 					<div class="tg-compose tg-blocked" title={ T(ctx, "ui2.chat.pending-help") }>{ T(ctx, "ui2.chat.pending-help") }</div>
@@ -852,4 +856,57 @@ templ chatAvatarPick(id, name, img string) {
 		<input type="file" accept="image/*" data-avatar-pick data-too-big={ T(ctx, "ui2.chat.picture-too-big") } data-not-image={ T(ctx, "ui2.chat.not-an-image") } aria-label={ T(ctx, "ui2.chat.pick-picture") }/>
 		<input type="hidden" name="avatar" value=""/>
 	</label>
+}
+
+// chatMsgMenu is the menu a right click or long press opens on a message.
+// The page script shows the items the message allows; reply and the deletes
+// press the message's own buttons.
+templ chatMsgMenu(c Chat) {
+	<div id="chat-msg-menu" class="tg-ctx tg-menu" role="menu" hidden>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="reply" data-show="reply"><span class="mi">reply</span>{ T(ctx, "ui2.chat.reply") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="copy" data-show="text"><span class="mi">content_copy</span>{ T(ctx, "ui2.chat.copy-text") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="forward" data-show="text"><span class="mi">forward</span>{ T(ctx, "ui2.chat.forward") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="select" data-show="any"><span class="mi">check_circle</span>{ T(ctx, "ui2.chat.select") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="delete" data-show="delete"><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="unsend" data-show="unsend"><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="forget" data-show="forget"><span class="mi">remove_circle_outline</span>{ T(ctx, "ui2.chat.delete-mine") }</button>
+	</div>
+}
+
+// chatSelectBar replaces the composer while messages are selected: how many,
+// and what can be done to all of them at once.
+templ chatSelectBar(c Chat) {
+	<div class="tg-selbar" data-selbar hidden>
+		<button class="icon-btn" type="button" data-sel="cancel" title={ T(ctx, "common.close") } aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+		<span class="tg-selbar-n" data-sel-count data-fmt={ T(ctx, "ui2.chat.selected", "count", "#") }></span>
+		<span class="spacer"></span>
+		<button class="icon-btn" type="button" data-sel="copy" title={ T(ctx, "ui2.chat.copy-text") } aria-label={ T(ctx, "ui2.chat.copy-text") }><span class="mi">content_copy</span></button>
+		<button class="icon-btn" type="button" data-sel="forward" title={ T(ctx, "ui2.chat.forward") } aria-label={ T(ctx, "ui2.chat.forward") }><span class="mi">forward</span></button>
+		if c.Mode != "groups" {
+			<button class="icon-btn" type="button" data-sel="forget" data-confirm={ T(ctx, "ui2.chat.delete-mine-confirm") } title={ T(ctx, "ui2.chat.delete-mine") } aria-label={ T(ctx, "ui2.chat.delete-mine") }><span class="mi">remove_circle_outline</span></button>
+		}
+		<button class="icon-btn tg-warn" type="button" data-sel="delete" data-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
+	</div>
+}
+
+// chatForward picks the chat to forward the chosen messages to.
+templ chatForward(c Chat) {
+	<dialog id="chat-forward" class="tg-dialog" aria-label={ T(ctx, "ui2.chat.forward-to") }>
+		<div class="tg-info-head">
+			<button class="icon-btn" type="button" data-fwd-close aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+			<strong>{ T(ctx, "ui2.chat.forward-to") }</strong>
+		</div>
+		<label class="tg-search tg-fwd-search">
+			<span class="mi">search</span>
+			<input type="search" data-fwd-search placeholder={ T(ctx, "ui2.chat.search") } aria-label={ T(ctx, "ui2.chat.search") } autocomplete="off"/>
+		</label>
+		<div class="tg-fwd-list">
+			for _, r := range c.ForwardRows() {
+				<button class="tg-row tg-fwd-row" type="button" data-fwd-kind={ r.Kind } data-fwd-to={ r.ID } data-search={ r.searchAttr() }>
+					@chatAvatar(r.ID, r.Name, r.Avatar, "sm")
+					@chatName(r.Name, r.ID, "tg-name")
+				</button>
+			}
+		</div>
+	</dialog>
 }
