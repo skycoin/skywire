@@ -54,11 +54,17 @@ templ chatDirectMain(c Chat) {
 		<header class="tg-head">
 			<a class="icon-btn tg-back" href={ templ.URL(c.url("?mode=dm")) } aria-label={ T(ctx, "ui2.chat.back") }><span class="mi">arrow_back</span></a>
 			if c.Peer != "" {
-				@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "sm")
-				<div class="tg-head-text">
-					@chatName(c.NameOf(c.Peer), c.Peer, "tg-title")
-					<div class="tg-sub mono" data-copy={ c.Peer } title={ T(ctx, "nodes.copy-key") }>{ c.Peer }</div>
-				</div>
+				<button class="tg-head-btn tg-head-who" type="button" hx-get={ c.url("/info?peer=" + c.Peer) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.profile") }>
+					@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "sm")
+					<span class="tg-head-text">
+						if n := c.NameOf(c.Peer); n != "" {
+							<span class="tg-title">{ n }</span>
+						} else {
+							<span class="tg-title mono" data-label-for={ c.Peer }>{ c.Peer }</span>
+						}
+						<span class="tg-sub mono">{ c.Peer }</span>
+					</span>
+				</button>
 				@ChatMute(c, c.Peer)
 				@chatPeerMenu(c)
 				if !c.Voice.Off {
@@ -76,6 +82,7 @@ templ chatDirectMain(c Chat) {
 			@ChatLog(c)
 			@chatDown()
 		</div>
+		<aside id="chat-info" class="tg-info"></aside>
 		if c.Privacy.Requesting(c.Peer) {
 			<div class="tg-compose tg-blocked">
 				<span>{ T(ctx, "ui2.chat.request-help") }</span>
@@ -105,7 +112,7 @@ templ chatDirectMain(c Chat) {
 }
 
 templ chatDown() {
-	<button class="tg-down" type="button" data-chat-down hidden title={ T(ctx, "ui2.chat.scroll-bottom") } aria-label={ T(ctx, "ui2.chat.scroll-bottom") }><span class="mi">keyboard_arrow_down</span></button>
+	<button class="tg-down" type="button" data-chat-down hidden title={ T(ctx, "ui2.chat.scroll-bottom") } aria-label={ T(ctx, "ui2.chat.scroll-bottom") }><span class="mi">keyboard_arrow_down</span><span class="tg-down-n" data-down-count hidden></span></button>
 }
 
 // chatAvatar is the round picture of a chat: its image when there is one,
@@ -709,19 +716,50 @@ templ chatPeerMenu(c Chat) {
 	<details class="tg-pop right">
 		<summary class="icon-btn" title={ T(ctx, "ui2.chat.more") } aria-label={ T(ctx, "ui2.chat.more") }><span class="mi">more_vert</span></summary>
 		<div class="tg-pop-body tg-menu">
-			if !c.Contacts[c.Peer] {
-				<button class="tg-menu-item" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-swap="none"><span class="mi">person_add</span>{ T(ctx, "ui2.chat.add-contact") }</button>
-			}
-			if c.Privacy != nil {
-				if c.Privacy.BlockedKey(c.Peer) {
-					<button class="tg-menu-item" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": c.Peer, "action": "unblock", "peer": c.Peer}) } hx-swap="none"><span class="mi">lock_open</span>{ T(ctx, "ui2.chat.unblock") }</button>
-				} else {
-					<button class="tg-menu-item warn" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": c.Peer, "action": "block", "peer": c.Peer}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.block-confirm") }><span class="mi">block</span>{ T(ctx, "ui2.chat.block") }</button>
-				}
-			}
-			<button class="tg-menu-item warn" type="button" hx-post={ c.url("/forget") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-chat-confirm") }><span class="mi">delete_sweep</span>{ T(ctx, "ui2.chat.delete-chat") }</button>
+			@chatPeerActions(c)
 		</div>
 	</details>
+}
+
+// ChatPeerInfo is a direct chat's side panel, opened from its header: the
+// peer's picture, name and key, and what can be done about the chat.
+templ ChatPeerInfo(c Chat) {
+	<aside id="chat-info" class="tg-info open" data-labels>
+		<div class="tg-info-head">
+			<button class="icon-btn" type="button" data-clear="#chat-info" aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+			<strong>{ T(ctx, "ui2.chat.profile") }</strong>
+		</div>
+		<div class="tg-info-hero">
+			@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "lg")
+			@chatName(c.NameOf(c.Peer), c.Peer, "tg-title")
+			if c.Contacts[c.Peer] {
+				<div class="tg-sub">{ T(ctx, "ui2.chat.in-contacts") }</div>
+			}
+		</div>
+		<div class="tg-info-sec">
+			<div class="small dim">{ T(ctx, "ui2.chat.public-key") }</div>
+			<div class="mono small key tg-invite" data-copy={ c.Peer } title={ T(ctx, "nodes.copy-key") }>{ c.Peer }</div>
+		</div>
+		<div class="tg-info-sec tg-menu">
+			@chatPeerActions(c)
+		</div>
+	</aside>
+}
+
+// chatPeerActions are what the header menu and the side panel offer for a
+// direct chat: add the peer to contacts, block or unblock, delete the chat.
+templ chatPeerActions(c Chat) {
+	if !c.Contacts[c.Peer] {
+		<button class="tg-menu-item" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-swap="none"><span class="mi">person_add</span>{ T(ctx, "ui2.chat.add-contact") }</button>
+	}
+	if c.Privacy != nil {
+		if c.Privacy.BlockedKey(c.Peer) {
+			<button class="tg-menu-item" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": c.Peer, "action": "unblock", "peer": c.Peer}) } hx-swap="none"><span class="mi">lock_open</span>{ T(ctx, "ui2.chat.unblock") }</button>
+		} else {
+			<button class="tg-menu-item warn" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": c.Peer, "action": "block", "peer": c.Peer}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.block-confirm") }><span class="mi">block</span>{ T(ctx, "ui2.chat.block") }</button>
+		}
+	}
+	<button class="tg-menu-item warn" type="button" hx-post={ c.url("/forget") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-chat-confirm") }><span class="mi">delete_sweep</span>{ T(ctx, "ui2.chat.delete-chat") }</button>
 }
 
 // ChatSettings is the sidebar's settings: this visor's skychat name, who may

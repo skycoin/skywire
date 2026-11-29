@@ -57,6 +57,7 @@ func (hv *Hypervisor) ui2ChatRoutes(r *httputil.Router) {
 	r.Post("/visors/{pk}/chat/password", hv.ui2Chat("password"))
 	r.Post("/visors/{pk}/chat/notify", hv.ui2Chat("notify"))
 	r.Post("/visors/{pk}/chat/pin", hv.ui2Chat("pin"))
+	r.Get("/visors/{pk}/chat/info", hv.ui2Chat("info"))
 	hv.ui2VoiceRoutes(r)
 }
 
@@ -491,6 +492,16 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true))
 		case "notify":
 			hv.ui2ChatNotifySet(w, r, ctx, c)
+		case "info":
+			if pk.Set(c.Peer) != nil {
+				http.Error(w, "bad peer", http.StatusBadRequest)
+				return
+			}
+			c.Mode = "dm"
+			hv.chat.profilesFetch(ctx.API, []string{c.Peer})
+			c.Names, c.Contacts = hv.ui2ChatNames(ctx.API, []string{c.Peer})
+			c.Privacy = hv.ui2ChatPrivacy()
+			hv.render(w, r, ui2.ChatPeerInfo(c))
 		case "pin":
 			key := r.FormValue("key")
 			_, _, err := hv.ui2SkychatCall(http.MethodPost, "pins", "", map[string]any{"key": key, "pinned": r.FormValue("pinned") == "1"})

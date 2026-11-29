@@ -2317,7 +2317,10 @@
       "unpin": "Unpin",
       "pinned": "Pinned",
       "mark-read": "Mark as read",
-      "mark-unread": "Mark as unread"
+      "mark-unread": "Mark as unread",
+      "profile": "Profile",
+      "public-key": "Public key",
+      "in-contacts": "In your contacts"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",
