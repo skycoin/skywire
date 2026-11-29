@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Done
@@ -64,6 +68,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
+
+/** A highlight that keeps [fg] readable: darker under light text, lighter under dark text. */
+internal fun bubbleSelectionHighlight(fg: Color): Color =
+    if (fg.luminance() > 0.5f) Color.Black.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.5f)
+
+/** Selection on a bubble filled with primary, with handles in the text's colour so they show on it. */
+internal fun bubbleSelectionColors(fg: Color): TextSelectionColors =
+    TextSelectionColors(handleColor = fg, backgroundColor = bubbleSelectionHighlight(fg))
 
 /** Bubble colours for one side. */
 data class BubbleColors(val bg: Color, val fg: Color, val meta: Color, val accent: Color)
@@ -146,8 +158,12 @@ fun MessageRow(
                     FileContent(vm, key, m, f, colors)
                     UploadProgress(vm, m, colors)
                 } else {
-                    SelectionContainer {
-                        Text(shownText(m.text), color = colors.fg, style = MaterialTheme.typography.bodyLarge)
+                    // The theme's selection is a tint of primary, which vanished on the own (primary) bubble.
+                    val selection = if (mine) bubbleSelectionColors(colors.fg) else LocalTextSelectionColors.current
+                    CompositionLocalProvider(LocalTextSelectionColors provides selection) {
+                        SelectionContainer {
+                            Text(shownText(m.text), color = colors.fg, style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
                 }
                 if (!media) Meta(vm, key, m, group, colors)
