@@ -1660,25 +1660,25 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Messages from people you have not saved or written to wait under Requests until you accept them."
+            "value" : "Messages from people you have not saved or written to wait under Requests until you accept them. Their calls do not ring, and show there as missed."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los mensajes de personas que no has guardado ni a las que has escrito esperan en Solicitudes hasta que los aceptes."
+            "value" : "Los mensajes de personas que no has guardado ni a las que has escrito esperan en Solicitudes hasta que los aceptes. Sus llamadas no suenan y aparecen allí como perdidas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les messages des personnes que vous n’avez ni enregistrées ni contactées attendent dans Demandes jusqu’à ce que vous les acceptiez."
+            "value" : "Les messages des personnes que vous n’avez ni enregistrées ni contactées attendent dans Demandes jusqu’à ce que vous les acceptiez. Leurs appels ne sonnent pas et y apparaissent comme manqués."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "来自你未保存或未联系过的人的消息，会放在“申请”中，直到你接受为止。"
+            "value" : "来自你未保存或未联系过的人的消息，会放在“申请”中，直到你接受为止。他们的来电不会响铃，会在那里显示为未接来电。"
           }
         }
       }
@@ -10992,6 +10992,64 @@
         }
       }
     },
+    "chat_notif_invite" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group invite"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitación a un grupo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitation à un groupe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群组邀请"
+          }
+        }
+      }
+    },
+    "chat_notif_invite_named" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invite to %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitación a %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitation à %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "邀请加入 %1$@"
+          }
+        }
+      }
+    },
     "chat_notif_join_request" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18396,6 +18454,93 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前没有可购买的商品。"
+          }
+        }
+      }
+    },
+    "dex_notif_market_connected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected to market %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado al mercado %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecté au marché %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接到市场 %1$@"
+          }
+        }
+      }
+    },
+    "dex_notif_market_unreachable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not reach market %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo conectar con el mercado %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de joindre le marché %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法连接到市场 %1$@"
+          }
+        }
+      }
+    },
+    "dex_notif_stopped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The trading client stopped unexpectedly."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El cliente de trading se detuvo de forma inesperada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le client de trading s’est arrêté de façon inattendue."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交易客户端意外停止。"
           }
         }
       }

@@ -91,6 +91,45 @@ final class NotificationTextTests: XCTestCase {
                        "2 personas esperan unirse a G")
     }
 
+    /// osnotify.go inviteNotice names an invite by its group (Android: ChatNotificationTextTest).
+    func testAnInviteIsNamedByItsGroupInTheAppsLanguage() {
+        func shown(_ body: String) -> String { NotificationBridge.localizeInviteBody(body, named: { "邀请加入 " + $0 }, unnamed: "群组邀请") }
+        XCTAssertEqual(shown("Acer: 🔗 Invite to “Skywire 中文”"), "Acer: 🔗 邀请加入 Skywire 中文")
+        XCTAssertEqual(shown("🔗 Invite to “T157” see you"), "🔗 邀请加入 T157 see you")
+        XCTAssertEqual(shown("Acer: 🔗 Group invite"), "Acer: 🔗 群组邀请")
+        XCTAssertEqual(shown("Invite to the party"), "Invite to the party")
+        let post = chat("Group message", "Acer: 🔗 Group invite", tag: "g1")
+        XCTAssertEqual(NotificationBridge.shownBody(post, NotifPrefs()), "Acer: 🔗 " + L10n.text("chat_notif_invite"))
+    }
+
+    /// A caller approval holds back is named, as a message request is (voice_missed.go).
+    func testAMissedCallIsTranslatedWithOrWithoutItsCaller() {
+        XCTAssertEqual(NotificationBridge.localizeMissedCall("📞 Missed call", missed: "未接来电"), "📞 未接来电")
+        XCTAssertEqual(NotificationBridge.localizeMissedCall("Acer: 📞 Missed call", missed: "未接来电"), "Acer: 📞 未接来电")
+        XCTAssertNil(NotificationBridge.localizeMissedCall("Missed call at noon?", missed: "未接来电"))
+        var prefs = NotifPrefs()
+        prefs.preview = false
+        let held = chat("Message request", "Acer: 📞 Missed call", tag: "02ab")
+        XCTAssertEqual(NotificationBridge.shownBody(held, prefs), "Acer: 📞 " + L10n.text("call_missed_title"))
+    }
+
+    /// SkyMail and SkyDEX write these in English (notify.go, skydex-client.go Dial).
+    func testMailAndDexNotificationsAreTranslated() {
+        func dex(_ body: String) -> String {
+            NotificationBridge.localizeDexBody(body, unreachable: { "无法连接到市场 " + $0 }, connected: { "已连接到市场 " + $0 }, stopped: "交易客户端意外停止。")
+        }
+        XCTAssertEqual(dex("Could not reach market 03c92f77…4003"), "无法连接到市场 03c92f77…4003")
+        XCTAssertEqual(dex("Connected to market 03c92f77…4003"), "已连接到市场 03c92f77…4003")
+        XCTAssertEqual(dex("Trading client stopped unexpectedly"), "交易客户端意外停止。")
+        XCTAssertEqual(dex("Order filled"), "Order filled")
+        let market = NotifyEvent(app: SkydexProfile.app, title: "SkyDEX", body: "Connected to market 03c9", tag: "")
+        XCTAssertEqual(NotificationBridge.shownBody(market, NotifPrefs()), L10n.format("dex_notif_market_connected", "03c9"))
+        XCTAssertNotEqual(NotificationBridge.shownBody(market, NotifPrefs()), "Connected to market 03c9")
+        let mail = NotifyEvent(app: MailProfile.app, title: "a@b", body: "(no subject)", tag: "m1")
+        XCTAssertEqual(NotificationBridge.shownBody(mail, NotifPrefs()), L10n.text("mail_no_subject"))
+        XCTAssertNotEqual(NotificationBridge.shownBody(mail, NotifPrefs()), "(no subject)")
+    }
+
     func testAnUnansweredCallIsTranslatedInTheThread() {
         XCTAssertEqual(ChatText.shown("📞 Unanswered call"), "📞 " + L10n.text("chat_call_unanswered"))
         XCTAssertNotEqual(ChatText.shown("📞 Unanswered call"), "📞 Unanswered call")

@@ -215,17 +215,60 @@ final class NotificationBridge: NSObject, ObservableObject {
     }
 
     /// A message's text, or a plain "new message" with previews off. A missed call and a join
-    /// request arrive in English (voice_missed.go callRecordText, group.go scanPendingJoins).
+    /// request arrive in English (voice_missed.go callRecordText, group.go scanPendingJoins), as do
+    /// SkyMail's empty subject (notify.go) and SkyDEX's market state (skydex-client.go Dial).
     static func shownBody(_ event: NotifyEvent, _ prefs: NotifPrefs) -> String {
-        guard event.app == SkychatProfile.app else { return event.body }
-        if event.body == "📞 Missed call" { return "📞 " + L10n.text("call_missed_title") }
+        switch event.app {
+        case MailProfile.app: return event.body == "(no subject)" ? L10n.text("mail_no_subject") : event.body
+        case SkydexProfile.app:
+            return localizeDexBody(
+                event.body,
+                unreachable: { L10n.format("dex_notif_market_unreachable", $0) },
+                connected: { L10n.format("dex_notif_market_connected", $0) },
+                stopped: L10n.text("dex_notif_stopped")
+            )
+        case SkychatProfile.app: break
+        default: return event.body
+        }
+        if let missed = localizeMissedCall(event.body, missed: L10n.text("call_missed_title")) { return missed }
         if event.tag.hasPrefix("join:"), let waiting = joinWaiting(event.body) {
             return L10n.format("chat_notif_join_waiting", waiting.count, waiting.group)
         }
         let message = !event.tag.isEmpty && !event.tag.hasPrefix("join:") && !event.body.hasPrefix("📞")
         guard message else { return event.body }
         if !prefs.preview { return L10n.text("chat_notif_new_message") }
-        return localizeFileBody(event.body, voice: L10n.text("chat_voice_message"), video: L10n.text("chat_video_message"))
+        let file = localizeFileBody(event.body, voice: L10n.text("chat_voice_message"), video: L10n.text("chat_video_message"))
+        return localizeInviteBody(file, named: { L10n.format("chat_notif_invite_named", $0) }, unnamed: L10n.text("chat_notif_invite"))
+    }
+
+    /// A group invite in the app's language. SkyChat names an invite link by its group before it cuts
+    /// the body (osnotify.go inviteNotice): "🔗 Invite to “<name>”", or "🔗 Group invite".
+    static func localizeInviteBody(_ body: String, named: (String) -> String, unnamed: String) -> String {
+        var out = ""
+        var rest = Substring(body)
+        while let start = rest.range(of: "🔗 Invite to “"), let end = rest[start.upperBound...].firstIndex(of: "”") {
+            out += rest[..<start.lowerBound] + "🔗 " + named(String(rest[start.upperBound..<end]))
+            rest = rest[rest.index(after: end)...]
+        }
+        return (out + rest).replacingOccurrences(of: "🔗 Group invite", with: "🔗 " + unnamed)
+    }
+
+    /// A missed call in the app's language. skychat writes "📞 Missed call", and "<name>: 📞 Missed call"
+    /// for a caller approval holds back (voice_missed.go recordCall). Nil for anything else.
+    static func localizeMissedCall(_ body: String, missed: String) -> String? {
+        let text = "📞 Missed call"
+        guard body.hasSuffix(text) else { return nil }
+        return String(body.dropLast(text.count)) + "📞 " + missed
+    }
+
+    /// A SkyDEX notification in the app's language; anything it does not know stays as written.
+    static func localizeDexBody(_ body: String, unreachable: (String) -> String, connected: (String) -> String, stopped: String) -> String {
+        func market(_ prefix: String) -> String? {
+            body.hasPrefix(prefix) && body.count > prefix.count ? String(body.dropFirst(prefix.count)) : nil
+        }
+        if let pk = market("Could not reach market ") { return unreachable(pk) }
+        if let pk = market("Connected to market ") { return connected(pk) }
+        return body == "Trading client stopped unexpectedly" ? stopped : body
     }
 
     /// A body with its file named the way the chat names it. SkyChat writes "📎 <name>" in a group and
