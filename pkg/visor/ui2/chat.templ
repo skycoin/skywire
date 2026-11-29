@@ -13,13 +13,10 @@ templ ChatPage(c Chat) {
 			<h1>{ T(ctx, "skychat.title") }</h1>
 			<p class="dim">{ T(ctx, "skychat.remote-unavailable") }</p>
 		} else {
-			<div class={ "tg", templ.KV("thread-open", c.ThreadOpen()) } data-labels data-chat data-chat-pk={ c.PK } data-chat-mode={ chatMode(c) } data-chat-open={ chatOpenID(c) }>
+			<div class={ "tg", templ.KV("thread-open", c.ThreadOpen()) } data-labels data-chat data-chat-pk={ c.PK } data-chat-mode={ chatMode(c) } data-chat-open={ chatOpenID(c) } data-chat-base={ c.url("") }>
 				<aside class="tg-side">
 					<div class="tg-side-head">
-						<nav class="tg-seg">
-							<a class={ templ.KV("on", c.Mode != "groups") } href={ templ.URL(c.url("?mode=dm")) }><span class="mi">person</span>{ T(ctx, "skychat.mode-direct") }</a>
-							<a class={ templ.KV("on", c.Mode == "groups") } href={ templ.URL(c.url("?mode=groups")) }><span class="mi">groups</span>{ T(ctx, "skychat.mode-groups") }</a>
-						</nav>
+						<strong class="tg-side-title">{ T(ctx, "skychat.title") }</strong>
 						<span class="spacer"></span>
 						<span class="tg-conn" data-chat-conn hidden data-on={ T(ctx, "skychat.connected") } data-off={ T(ctx, "skychat.disconnected") }></span>
 						@ChatNotifyAll(c)
@@ -29,25 +26,22 @@ templ ChatPage(c Chat) {
 					<div class="tg-side-tools">
 						<label class="tg-search">
 							<span class="mi">search</span>
-							<input type="search" name="q" data-chat-search placeholder={ T(ctx, "ui2.chat.search") } aria-label={ T(ctx, "ui2.chat.search") } autocomplete="off" hx-get={ c.url("/search") } hx-trigger="input changed delay:400ms, search" hx-target="#chat-hits" hx-swap="outerHTML"/>
+							<input type="search" name="q" data-chat-search placeholder={ T(ctx, "ui2.chat.search") } aria-label={ T(ctx, "ui2.chat.search") } title={ T(ctx, "ui2.chat.search-keys") } autocomplete="off" hx-get={ c.url("/search") } hx-trigger="input changed delay:400ms, search" hx-target="#chat-hits" hx-swap="outerHTML"/>
 						</label>
-						if c.Mode == "groups" {
-							@chatRoomForms(c)
-						} else {
-							<a class="icon-btn" href={ templ.URL(c.url("?mode=dm&new=1")) } title={ T(ctx, "ui2.chat.new-message") } aria-label={ T(ctx, "ui2.chat.new-message") }><span class="mi">edit</span></a>
-						}
 					</div>
+					@chatFolders()
 					@ChatHits(c)
-					if c.Mode == "groups" {
-						@ChatRooms(c, false)
-					} else {
-						@ChatPeers(c, false)
-					}
+					@ChatList(c, false)
+					@chatNewMenu(c)
+					@chatRowMenu(c)
 				</aside>
-				if c.Mode == "groups" {
-					@chatRoomMain(c)
-				} else {
-					@chatDirectMain(c)
+				switch {
+					case c.Mode == "groups" && c.Group != nil:
+						@chatRoomMain(c)
+					case c.Mode != "groups" && (c.Peer != "" || c.Compose):
+						@chatDirectMain(c)
+					default:
+						@chatEmptyMain()
 				}
 			</div>
 		}
@@ -134,26 +128,58 @@ templ chatName(name, pk, class string) {
 	}
 }
 
-// ChatPeers is the conversation list.
-templ ChatPeers(c Chat, oob bool) {
+// chatEmptyMain is the right side while no chat is open.
+templ chatEmptyMain() {
+	<section class="tg-main tg-empty">
+		<span class="tg-empty-chip">{ T(ctx, "ui2.chat.pick") }</span>
+	</section>
+}
+
+// chatFolders are the list's tabs. The page script filters the rows by
+// kind and unread state and keeps the pick in this browser.
+templ chatFolders() {
+	<nav class="tg-folders" role="tablist" aria-label={ T(ctx, "ui2.chat.folders") } data-folders>
+		@chatFolder("all", "ui2.chat.folder-all")
+		@chatFolder("dm", "skychat.mode-direct")
+		@chatFolder("group", "skychat.mode-groups")
+		@chatFolder("unread", "ui2.chat.folder-unread")
+	</nav>
+}
+
+templ chatFolder(id, label string) {
+	<button class="tg-folder" type="button" role="tab" aria-selected="false" data-folder={ id }>{ T(ctx, label) }<span class="tg-folder-n" data-folder-count hidden></span></button>
+}
+
+// ChatList is the direct chats and rooms in one list, pinned first.
+templ ChatList(c Chat, oob bool) {
 	<nav id="chat-list" class="tg-list" { oobAttrs(oob)... }>
-		if rows := c.PeerRows(); len(rows) == 0 {
+		if rows := c.ListRows(); len(rows) == 0 {
 			<p class="tg-note">{ T(ctx, "skychat.peers-empty") }</p>
 		} else {
 			for _, r := range rows {
 				@chatRow(c, r)
+			}
+			<p class="tg-note" data-folder-empty hidden>{ T(ctx, "ui2.chat.folder-empty") }</p>
+		}
+		if n := c.EndedCount(); n > 0 {
+			if c.ShowEnded {
+				<a class="tg-ended" href={ templ.URL(c.url("?mode=groups")) }><span class="mi">visibility_off</span>{ T(ctx, "ui2.chat.hide-ended") }</a>
+			} else {
+				<a class="tg-ended" href={ templ.URL(c.url("?mode=groups&ended=1")) }><span class="mi">history</span>{ T(ctx, "ui2.chat.show-ended", "count", itoa(n)) }</a>
 			}
 		}
 	</nav>
 }
 
 templ chatRow(c Chat, r ChatRow) {
-	<a class={ "tg-row", templ.KV("active", r.Active) } href={ templ.URL(r.Href) } data-conv={ r.ID } data-in={ r.inboundAttr() } data-at={ r.mentionedAttr() } data-search={ r.searchAttr() }>
+	<a class={ "tg-row", templ.KV("active", r.Active) } href={ templ.URL(r.Href) } data-conv={ r.ID } data-kind={ r.Kind } data-pinned?={ r.Pinned } data-muted?={ c.Notify.MutedKey(r.ID) } data-role={ r.roleAttr() } data-in={ r.inboundAttr() } data-at={ r.mentionedAttr() } data-search={ r.searchAttr() }>
 		@chatAvatar(r.ID, r.Name, r.Avatar, "")
 		<div class="tg-row-main">
 			<div class="tg-row-top">
 				if r.Group != nil && r.Group.Mode == "private" {
 					<span class="mi tg-lock">lock</span>
+				} else if r.Group != nil {
+					<span class="mi tg-lock">group</span>
 				}
 				@chatName(r.Name, r.ID, "tg-name")
 				if c.Notify.MutedKey(r.ID) {
@@ -186,6 +212,9 @@ templ chatRow(c Chat, r ChatRow) {
 				}
 				<span class="tg-badge tg-at" data-at-badge hidden title={ T(ctx, "ui2.chat.mentioned") } aria-label={ T(ctx, "ui2.chat.mentioned") }>{ "@" }</span>
 				<span class="tg-badge" data-badge hidden></span>
+				if r.Pinned {
+					<span class="mi tg-pin" title={ T(ctx, "ui2.chat.pinned") }>bookmark</span>
+				}
 			</div>
 		</div>
 	</a>
@@ -303,49 +332,56 @@ templ chatFile(f ChatFile) {
 	</div>
 }
 
-// ChatRooms is the room list.
-templ ChatRooms(c Chat, oob bool) {
-	<nav id="chat-list" class="tg-list" { oobAttrs(oob)... }>
-		@ErrorBox(c.Err)
-		if rows := c.RoomRows(); len(rows) == 0 {
-			<p class="tg-note">{ T(ctx, "skychat.rooms-empty") }</p>
-		} else {
-			for _, r := range rows {
-				@chatRow(c, r)
-			}
-		}
-		if n := c.EndedCount(); n > 0 {
-			if c.ShowEnded {
-				<a class="tg-ended" href={ templ.URL(c.url("?mode=groups")) }><span class="mi">visibility_off</span>{ T(ctx, "ui2.chat.hide-ended") }</a>
-			} else {
-				<a class="tg-ended" href={ templ.URL(c.url("?mode=groups&ended=1")) }><span class="mi">history</span>{ T(ctx, "ui2.chat.show-ended", "count", itoa(n)) }</a>
-			}
-		}
-	</nav>
+// chatNewMenu is the pencil button at the foot of the list: a new direct
+// message, or create or join a room.
+templ chatNewMenu(c Chat) {
+	<details class="tg-pop tg-fab">
+		<summary class="tg-fab-btn" title={ T(ctx, "ui2.chat.new-chat") } aria-label={ T(ctx, "ui2.chat.new-chat") }><span class="mi">edit</span></summary>
+		<div class="tg-pop-body tg-menu">
+			<a class="tg-menu-item" href={ templ.URL(c.url("?mode=dm&new=1")) }><span class="mi">person</span>{ T(ctx, "ui2.chat.new-message") }</a>
+			<details class="tg-fold">
+				<summary class="tg-menu-item"><span class="mi">group_add</span>{ T(ctx, "skychat.create-room") }</summary>
+				<form class="tg-fold-body" hx-post={ c.url("/groups/create") } hx-target="#chat-list" hx-swap="outerHTML">
+					<input name="name" required placeholder={ T(ctx, "skychat.room-name") } aria-label={ T(ctx, "skychat.room-name") }/>
+					<select name="mode" aria-label={ T(ctx, "skychat.mode-groups") }>
+						<option value="public">{ T(ctx, "ui2.chat.public") }</option>
+						<option value="private">{ T(ctx, "ui2.chat.private") }</option>
+					</select>
+					<button class="btn primary" type="submit">{ T(ctx, "skychat.create") }</button>
+				</form>
+			</details>
+			<details class="tg-fold">
+				<summary class="tg-menu-item"><span class="mi">input</span>{ T(ctx, "skychat.join-room") }</summary>
+				<form class="tg-fold-body" hx-post={ c.url("/groups/join") } hx-target="#chat-list" hx-swap="outerHTML">
+					<input class="mono" name="invite" required placeholder={ T(ctx, "skychat.invite-link") } aria-label={ T(ctx, "skychat.invite-link") }/>
+					<button class="btn primary" type="submit">{ T(ctx, "skychat.join") }</button>
+				</form>
+			</details>
+		</div>
+	</details>
 }
 
-// chatRoomForms are the create and join menus above the room list.
-templ chatRoomForms(c Chat) {
-	<details class="tg-pop">
-		<summary class="icon-btn" title={ T(ctx, "skychat.create-room") } aria-label={ T(ctx, "skychat.create-room") }><span class="mi">add</span></summary>
-		<form class="tg-pop-body" hx-post={ c.url("/groups/create") } hx-target="#chat-list" hx-swap="outerHTML">
-			<strong>{ T(ctx, "skychat.create-room") }</strong>
-			<input name="name" required placeholder={ T(ctx, "skychat.room-name") } aria-label={ T(ctx, "skychat.room-name") }/>
-			<select name="mode" aria-label={ T(ctx, "skychat.mode-groups") }>
-				<option value="public">{ T(ctx, "ui2.chat.public") }</option>
-				<option value="private">{ T(ctx, "ui2.chat.private") }</option>
-			</select>
-			<button class="btn primary" type="submit">{ T(ctx, "skychat.create") }</button>
-		</form>
-	</details>
-	<details class="tg-pop">
-		<summary class="icon-btn" title={ T(ctx, "skychat.join-room") } aria-label={ T(ctx, "skychat.join-room") }><span class="mi">login</span></summary>
-		<form class="tg-pop-body" hx-post={ c.url("/groups/join") } hx-target="#chat-list" hx-swap="outerHTML">
-			<strong>{ T(ctx, "skychat.join-room") }</strong>
-			<input class="mono" name="invite" required placeholder={ T(ctx, "skychat.invite-link") } aria-label={ T(ctx, "skychat.invite-link") }/>
-			<button class="btn primary" type="submit">{ T(ctx, "skychat.join") }</button>
-		</form>
-	</details>
+// chatRowMenu is the menu a right click or long press opens on a list row.
+// The page script shows the items whose data-show matches the row and runs
+// the picked one.
+templ chatRowMenu(c Chat) {
+	<div id="chat-row-menu" class="tg-ctx tg-menu" role="menu" hidden>
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="tab" data-show="any"><span class="mi">open_in_new</span>{ T(ctx, "ui2.chat.open-tab") }</button>
+		if c.Pins != nil {
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="pin" data-show="unpinned"><span class="mi">bookmark_border</span>{ T(ctx, "ui2.chat.pin") }</button>
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="unpin" data-show="pinned"><span class="mi">bookmark</span>{ T(ctx, "ui2.chat.unpin") }</button>
+		}
+		if c.Notify != nil {
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="mute" data-show="unmuted"><span class="mi">volume_off</span>{ T(ctx, "ui2.chat.mute-chat") }</button>
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="unmute" data-show="muted"><span class="mi">volume_up</span>{ T(ctx, "ui2.chat.unmute-chat") }</button>
+		}
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="read" data-show="unread"><span class="mi">done_all</span>{ T(ctx, "ui2.chat.mark-read") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="unread" data-show="read"><span class="mi">markunread</span>{ T(ctx, "ui2.chat.mark-unread") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-ctx="forget" data-show="dm" data-confirm={ T(ctx, "ui2.chat.delete-chat-confirm") }><span class="mi">delete_sweep</span>{ T(ctx, "ui2.chat.delete-chat") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-ctx="groups/leave" data-show="member" data-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">exit_to_app</span>{ T(ctx, "ui2.chat.leave") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-ctx="groups/delete" data-show="owner" data-confirm={ T(ctx, "ui2.chat.delete-group-confirm") }><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete-group") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="groups/forget" data-show="ended" data-confirm={ T(ctx, "ui2.chat.forget-confirm") }><span class="mi">delete_forever</span>{ T(ctx, "ui2.chat.forget") }</button>
+	</div>
 }
 
 // chatRoomMain is the open room: its header, messages and composer.
@@ -415,8 +451,9 @@ templ ChatRoomLog(c Chat) {
 	if c.Group == nil {
 		<div id="chat-log" class="tg-log"><div class="tg-log-inner"><p class="tg-note">{ T(ctx, "skychat.rooms-pick") }</p></div></div>
 	} else {
-		<div id="chat-log" class="tg-log" hx-get={ c.url("/groups/log?group=" + c.Group.ID + c.endedQuery()) } hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="outerHTML" data-chat-log>
+		<div id="chat-log" class="tg-log" hx-get={ c.url("/groups/log?group=" + c.Group.ID + c.endedQuery()) } hx-trigger="every 3s [document.visibilityState === 'visible'], chat:new from:body" hx-swap="outerHTML" data-chat-log>
 			<div class="tg-log-inner">
+				@ErrorBox(c.Err)
 				if len(c.GMsgs) == 0 {
 					<p class="tg-note">{ T(ctx, "skychat.empty") }</p>
 				}
@@ -523,7 +560,7 @@ templ ChatRoomInfo(c Chat) {
 				if c.Owner() {
 					<button class="btn sm warn" type="button" hx-post={ c.url("/groups/delete") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-group-confirm") }><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete-group") }</button>
 				} else {
-					<button class="btn sm warn" type="button" hx-post={ c.url("/groups/leave") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">logout</span>{ T(ctx, "ui2.chat.leave") }</button>
+					<button class="btn sm warn" type="button" hx-post={ c.url("/groups/leave") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">exit_to_app</span>{ T(ctx, "ui2.chat.leave") }</button>
 				}
 			</div>
 		}
@@ -637,7 +674,7 @@ templ chatRoomMenu(c Chat) {
 			} else if c.Owner() {
 				<button class="tg-menu-item warn" type="button" hx-post={ c.url("/groups/delete") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-group-confirm") }><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete-group") }</button>
 			} else {
-				<button class="tg-menu-item warn" type="button" hx-post={ c.url("/groups/leave") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">logout</span>{ T(ctx, "ui2.chat.leave") }</button>
+				<button class="tg-menu-item warn" type="button" hx-post={ c.url("/groups/leave") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">exit_to_app</span>{ T(ctx, "ui2.chat.leave") }</button>
 			}
 		</div>
 	</details>
@@ -752,7 +789,7 @@ templ chatRoomSettings(c Chat) {
 			{ T(ctx, "ui2.chat.listed") }
 		</label>
 		if c.Owner() {
-			<button class="btn sm" type="button" hx-post={ c.url("/groups/settings") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "action": "rotate"}) } hx-target="#chat-info" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.rotate-confirm") }><span class="mi">key</span>{ T(ctx, "ui2.chat.rotate") }</button>
+			<button class="btn sm" type="button" hx-post={ c.url("/groups/settings") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "action": "rotate"}) } hx-target="#chat-info" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.rotate-confirm") }><span class="mi">vpn_key</span>{ T(ctx, "ui2.chat.rotate") }</button>
 		}
 	</div>
 }

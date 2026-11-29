@@ -736,18 +736,30 @@ document.addEventListener('DOMContentLoaded', function () {
 			r.hidden = q !== '' && r.getAttribute('data-search').indexOf(q) < 0;
 		});
 	}
-	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-chat-search]')) filter(); });
+	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-chat-search]')) { filter(); folders(); } });
 
 	// Unread badges: this browser keeps when it last saw each conversation.
 	// The first visit counts everything as read.
+	function seenKey() { return 'ui2-chat-seen-' + root().getAttribute('data-chat-pk'); }
+	function seenLoad() {
+		var seen = {};
+		try { seen = JSON.parse(load(seenKey()) || '{}') || {}; } catch (_) { seen = {}; }
+		return seen;
+	}
+	function inbound(row) { return (row.getAttribute('data-in') || '').split(' ').filter(Boolean).map(Number); }
+	// markSeen marks a row read, or unread from its newest message on.
+	function markSeen(row, read) {
+		var seen = seenLoad(), ins = inbound(row), id = row.getAttribute('data-conv');
+		seen[id] = read ? (ins[ins.length - 1] || 0) : (ins.length > 1 ? ins[ins.length - 2] : 0);
+		store(seenKey(), JSON.stringify(seen));
+	}
 	function badges() {
 		var r = root();
 		if (!r) return;
-		var key = 'ui2-chat-seen-' + r.getAttribute('data-chat-pk'), raw = load(key), seen = {}, fresh = raw === null;
-		try { seen = JSON.parse(raw || '{}') || {}; } catch (_) { seen = {}; }
+		var key = seenKey(), raw = load(key), seen = seenLoad(), fresh = raw === null;
 		var open = r.getAttribute('data-chat-open'), visible = document.visibilityState === 'visible';
 		document.querySelectorAll('#chat-list [data-conv]').forEach(function (row) {
-			var id = row.getAttribute('data-conv'), ins = (row.getAttribute('data-in') || '').split(' ').filter(Boolean).map(Number);
+			var id = row.getAttribute('data-conv'), ins = inbound(row);
 			var newest = ins.length ? ins[ins.length - 1] : 0;
 			if (fresh || (id === open && visible)) seen[id] = Math.max(seen[id] || 0, newest);
 			var n = ins.filter(function (t) { return t > (seen[id] || 0); }).length, b = row.querySelector('[data-badge]');
@@ -757,7 +769,169 @@ document.addEventListener('DOMContentLoaded', function () {
 		});
 		store(key, JSON.stringify(seen));
 	}
-	document.addEventListener('visibilitychange', badges);
+	document.addEventListener('visibilitychange', function () { badges(); folders(); });
+
+	// Folders: All, Direct, Groups and Unread filter the list in this
+	// browser, and each tab counts its unread chats. A search looks in all.
+	function folderKey() { return 'ui2-chat-folder-' + root().getAttribute('data-chat-pk'); }
+	function unreadRow(row) {
+		var b = row.querySelector('[data-badge]'), at = row.querySelector('[data-at-badge]');
+		return !!((b && !b.hidden) || (at && !at.hidden));
+	}
+	function inFolder(row, f) {
+		if (f === 'unread') return unreadRow(row) || row.classList.contains('active');
+		return f === 'all' || row.getAttribute('data-kind') === f;
+	}
+	function folders() {
+		var r = root();
+		if (!r) return;
+		var f = load(folderKey()) || 'all', rows = document.querySelectorAll('#chat-list [data-conv]'), shown = 0;
+		var s = document.querySelector('[data-chat-search]'), searching = !!(s && s.value.trim());
+		r.querySelectorAll('[data-folder]').forEach(function (t) {
+			var id = t.getAttribute('data-folder'), n = 0, c = t.querySelector('[data-folder-count]');
+			t.classList.toggle('on', id === f);
+			t.setAttribute('aria-selected', id === f ? 'true' : 'false');
+			rows.forEach(function (row) { if (id !== 'unread' && inFolder(row, id) && unreadRow(row)) n++; });
+			if (id === 'unread') rows.forEach(function (row) { if (unreadRow(row)) n++; });
+			if (c) { c.textContent = n > 99 ? '99+' : String(n); c.hidden = n === 0; }
+		});
+		rows.forEach(function (row) {
+			var out = !searching && !inFolder(row, f);
+			row.classList.toggle('folded', out);
+			if (!out && !row.hidden) shown++;
+		});
+		var e = document.querySelector('#chat-list [data-folder-empty]');
+		if (e) e.hidden = shown > 0;
+	}
+	document.addEventListener('click', function (e) {
+		var t = e.target.closest && e.target.closest('[data-folder]');
+		if (!t || !root()) return;
+		store(folderKey(), t.getAttribute('data-folder'));
+		folders();
+	});
+
+	// The row menu: a right click, the menu key or a long press on a row.
+	var menuRow = null, pressTimer = 0, pressed = false;
+	function menu() { return document.getElementById('chat-row-menu'); }
+	function menuClose() {
+		var m = menu();
+		if (m) m.hidden = true;
+		menuRow = null;
+	}
+	function menuOpen(row, x, y) {
+		var m = menu();
+		if (!m) return;
+		var flags = { any: true }, role = row.getAttribute('data-role');
+		flags[row.getAttribute('data-kind')] = true;
+		flags[row.hasAttribute('data-pinned') ? 'pinned' : 'unpinned'] = true;
+		flags[row.hasAttribute('data-muted') ? 'muted' : 'unmuted'] = true;
+		flags[unreadRow(row) ? 'unread' : 'read'] = true;
+		if (role) flags[role] = true;
+		m.querySelectorAll('[data-show]').forEach(function (b) { b.hidden = !flags[b.getAttribute('data-show')]; });
+		menuRow = row;
+		m.hidden = false;
+		m.style.left = Math.max(4, Math.min(x, window.innerWidth - m.offsetWidth - 4)) + 'px';
+		m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight - 4)) + 'px';
+		var first = m.querySelector('[data-show]:not([hidden])');
+		if (first) first.focus();
+	}
+	document.addEventListener('contextmenu', function (e) {
+		var row = e.target.closest && e.target.closest('#chat-list [data-conv]');
+		if (!row) return;
+		e.preventDefault();
+		var x = e.clientX, y = e.clientY;
+		if (!x && !y) { var b = row.getBoundingClientRect(); x = b.left + 24; y = b.bottom - 8; }
+		menuOpen(row, x, y);
+	});
+	document.addEventListener('touchstart', function (e) {
+		var row = e.target.closest && e.target.closest('#chat-list [data-conv]');
+		if (!row || e.touches.length !== 1) return;
+		var t = e.touches[0];
+		pressed = false;
+		clearTimeout(pressTimer);
+		pressTimer = setTimeout(function () {
+			pressed = true;
+			if (navigator.vibrate) navigator.vibrate(10);
+			menuOpen(row, t.clientX, t.clientY);
+		}, 500);
+	}, { passive: true });
+	['touchend', 'touchmove', 'touchcancel'].forEach(function (n) {
+		document.addEventListener(n, function () { clearTimeout(pressTimer); }, { passive: true });
+	});
+	document.addEventListener('click', function (e) {
+		if (pressed && e.target.closest && e.target.closest('#chat-list [data-conv]')) { e.preventDefault(); e.stopPropagation(); pressed = false; }
+	}, true);
+	function openVals() {
+		var r = root(), id = r.getAttribute('data-chat-open');
+		return r.getAttribute('data-chat-mode') === 'groups' ? { mode: 'groups', group: id } : { mode: 'dm', peer: id };
+	}
+	function post(url, values, target) {
+		if (window.htmx) window.htmx.ajax('POST', url, { values: values, target: target || document.body, swap: target ? 'outerHTML' : 'none' });
+	}
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		var b = e.target.closest('#chat-row-menu [data-ctx]');
+		if (!b) {
+			if (menuRow && !e.target.closest('#chat-row-menu')) menuClose();
+			return;
+		}
+		var row = menuRow, act = b.getAttribute('data-ctx'), base = root().getAttribute('data-chat-base'), v = openVals();
+		menuClose();
+		if (!row) return;
+		var id = row.getAttribute('data-conv');
+		switch (act) {
+		case 'tab':
+			window.open(row.href, '_blank', 'noopener');
+			return;
+		case 'read': case 'unread':
+			markSeen(row, act === 'read');
+			badges();
+			folders();
+			return;
+		case 'pin': case 'unpin':
+			v.key = id;
+			v.pinned = act === 'pin' ? '1' : '0';
+			post(base + '/pin', v, '#chat-list');
+			return;
+		case 'mute': case 'unmute':
+			v.key = id;
+			v.muted = act === 'mute' ? '1' : '0';
+			v.list = '1';
+			post(base + '/notify', v, '#chat-list');
+			return;
+		}
+		var q = b.getAttribute('data-confirm');
+		if (q && !window.confirm(q)) return;
+		post(base + '/' + act, row.getAttribute('data-kind') === 'group' ? { group: id } : { peer: id }, null);
+	});
+	document.addEventListener('keydown', function (e) {
+		var m = menu();
+		if (!m || m.hidden) return;
+		var items = Array.prototype.filter.call(m.querySelectorAll('[data-show]'), function (b) { return !b.hidden; });
+		var i = items.indexOf(document.activeElement);
+		if (e.key === 'Escape') { menuClose(); e.preventDefault(); e.stopPropagation(); return; }
+		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		e.preventDefault();
+		var n = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+		if (n) n.focus();
+	}, true);
+	window.addEventListener('resize', menuClose);
+	document.addEventListener('scroll', function (e) { if (menuRow && !(e.target.closest && e.target.closest('#chat-row-menu'))) menuClose(); }, true);
+
+	// Ctrl+K or Ctrl+F searches the chats, and a click outside an open
+	// header menu closes it.
+	document.addEventListener('keydown', function (e) {
+		if (!root() || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || (e.key !== 'k' && e.key !== 'f')) return;
+		var s = document.querySelector('[data-chat-search]');
+		if (!s || !s.offsetParent) return;
+		e.preventDefault();
+		s.focus();
+		s.select();
+	});
+	document.addEventListener('click', function (e) {
+		if (!root() || !e.target.closest) return;
+		document.querySelectorAll('.tg details.tg-pop[open]').forEach(function (d) { if (!d.contains(e.target)) d.removeAttribute('open'); });
+	});
 
 	// Delivery ticks and new messages arrive on skychat's event stream,
 	// through the hypervisor's proxy, as the Angular tab reads them.
@@ -803,6 +977,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		place();
 		filter();
 		badges();
+		folders();
 		applyTicks();
 		stream();
 	}

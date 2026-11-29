@@ -56,6 +56,7 @@ func (hv *Hypervisor) ui2ChatRoutes(r *httputil.Router) {
 	r.Post("/visors/{pk}/chat/groups/settings", hv.ui2Chat("gsettings"))
 	r.Post("/visors/{pk}/chat/password", hv.ui2Chat("password"))
 	r.Post("/visors/{pk}/chat/notify", hv.ui2Chat("notify"))
+	r.Post("/visors/{pk}/chat/pin", hv.ui2Chat("pin"))
 	hv.ui2VoiceRoutes(r)
 }
 
@@ -337,6 +338,51 @@ func (hv *Hypervisor) ui2ChatRooms(api visorapi.API, c ui2.Chat, group string) u
 	return c
 }
 
+// ui2ChatLoad fills the list with both the direct chats and the rooms, and
+// the open thread. Only the open mode's errors show, so a visor with rooms
+// off still reads its direct chats cleanly.
+func (hv *Hypervisor) ui2ChatLoad(api visorapi.API, c ui2.Chat, group string) ui2.Chat {
+	c = hv.ui2ChatDM(api, c)
+	dmNames, dmErr := c.Names, c.Err
+	c.Err = ""
+	c = hv.ui2ChatRooms(api, c, group)
+	if c.Names == nil {
+		c.Names = map[string]string{}
+	}
+	for k, v := range dmNames {
+		if _, ok := c.Names[k]; !ok {
+			c.Names[k] = v
+		}
+	}
+	if c.Contacts == nil {
+		c.Contacts = map[string]bool{}
+	}
+	if c.Mode != "groups" {
+		c.Err = dmErr
+	}
+	c.Pins = hv.ui2ChatPins()
+	return c
+}
+
+// ui2ChatPins reads the pinned chats from skychat's /pins, nil on a skychat
+// without them.
+func (hv *Hypervisor) ui2ChatPins() []string {
+	b, _, err := hv.ui2SkychatCall(http.MethodGet, "pins", "", nil)
+	if err != nil {
+		return nil
+	}
+	var st struct {
+		Pinned []string `json:"pinned"`
+	}
+	if json.Unmarshal(b, &st) != nil {
+		return nil
+	}
+	if st.Pinned == nil {
+		st.Pinned = []string{}
+	}
+	return st.Pinned
+}
+
 // ui2ChatInfo fills the room panel: the rooms and, for its admins, the
 // open join requests.
 func (hv *Hypervisor) ui2ChatInfo(api visorapi.API, c ui2.Chat, group string) ui2.Chat {
@@ -378,23 +424,25 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			if c.Peer != "" && pk.Set(c.Peer) != nil {
 				c.Peer = ""
 			}
+			switch {
+			case group != "":
+				c.Mode = "groups"
+			case c.Peer != "" || c.Compose:
+				c.Mode = "dm"
+			}
 			c.Voice = ui2VoiceState(ctx.API, ui2.Voice{PK: c.PK, Peer: c.Peer, CanCall: c.Mode != "groups"})
 			c.PwSet, _ = ctx.API.SkychatPasswordIsSet() //nolint:errcheck
 			c.Privacy = hv.ui2ChatPrivacy()
 			if p, err := ctx.API.ProfileGet(); err == nil {
 				c.Profile = &p
 			}
-			if c.Mode == "groups" {
-				hv.render(w, r, ui2.ChatPage(hv.ui2ChatRooms(ctx.API, c, group)))
-				return
-			}
-			c = hv.ui2ChatDM(ctx.API, c)
+			c = hv.ui2ChatLoad(ctx.API, c, group)
 			hv.ui2ChatRead(c)
 			hv.render(w, r, ui2.ChatPage(c))
 		case "log":
-			c = hv.ui2ChatDM(ctx.API, c)
+			c = hv.ui2ChatLoad(ctx.API, c, group)
 			hv.ui2ChatRead(c)
-			hv.render(w, r, ui2.ChatLog(c), ui2.ChatPeers(c, true))
+			hv.render(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
 		case "send", "delete":
 			var err error
 			if op == "send" {
@@ -417,15 +465,15 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 				w.Header().Set("HX-Redirect", ui2.VisorURL(c.PK, "chat")+"?mode=dm&peer="+c.Peer)
 				return
 			}
-			c = hv.ui2ChatDM(ctx.API, c)
+			c = hv.ui2ChatLoad(ctx.API, c, group)
 			if err != nil {
 				c.Err = err.Error()
 			}
-			hv.render(w, r, ui2.ChatLog(c), ui2.ChatPeers(c, true))
+			hv.render(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
 		case "glog":
 			c.Mode = "groups"
-			c = hv.ui2ChatRooms(ctx.API, c, group)
-			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatRooms(c, true))
+			c = hv.ui2ChatLoad(ctx.API, c, group)
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true))
 		case "gsend":
 			c.Mode = "groups"
 			text, err := ui2.GroupMentionBody(r.FormValue("text"), r.FormValue("mentions")), error(nil)
@@ -435,14 +483,23 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			if err == nil {
 				err = ctx.API.GroupSend(visorapi.GroupSendArgs{ID: group, Text: text})
 			}
-			c = hv.ui2ChatRooms(ctx.API, c, group)
+			c = hv.ui2ChatLoad(ctx.API, c, group)
 			if err != nil {
 				hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(err.Error(), true))
 				return
 			}
-			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatRooms(c, true))
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true))
 		case "notify":
-			hv.ui2ChatNotifySet(w, r, c)
+			hv.ui2ChatNotifySet(w, r, ctx, c)
+		case "pin":
+			key := r.FormValue("key")
+			_, _, err := hv.ui2SkychatCall(http.MethodPost, "pins", "", map[string]any{"key": key, "pinned": r.FormValue("pinned") == "1"})
+			c = hv.ui2ChatLoad(ctx.API, c, group)
+			if err != nil {
+				hv.render(w, r, ui2.ChatList(c, false), ui2.Toast(err.Error(), true))
+				return
+			}
+			hv.render(w, r, ui2.ChatList(c, false))
 		case "password":
 			hv.render(w, r, ui2.ChatPassword(hv.ui2ChatPassword(r, ctx, c)))
 		case "forgetmsg", "search", "privacy", "profile", "contact", "gunsend", "gsettings":
@@ -477,8 +534,8 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 				err = ctx.API.GroupForget(group)
 			}
 			if err != nil {
-				c = hv.ui2ChatRooms(ctx.API, c, group)
-				hv.render(w, r, ui2.ChatRooms(c, false), ui2.Toast(err.Error(), true))
+				c = hv.ui2ChatLoad(ctx.API, c, group)
+				hv.render(w, r, ui2.ChatList(c, false), ui2.Toast(err.Error(), true))
 				return
 			}
 			loc := ui2.VisorURL(c.PK, "chat") + "?mode=groups"
@@ -585,8 +642,9 @@ func (hv *Hypervisor) ui2ChatNotify() *ui2.ChatNotify {
 }
 
 // ui2ChatNotifySet turns notifications on or off, or mutes one chat, and
-// answers with the button that changed.
-func (hv *Hypervisor) ui2ChatNotifySet(w http.ResponseWriter, r *http.Request, c ui2.Chat) {
+// answers with the button that changed, or the chat list when the list's
+// row menu asked.
+func (hv *Hypervisor) ui2ChatNotifySet(w http.ResponseWriter, r *http.Request, ctx *httpCtx, c ui2.Chat) {
 	key := r.FormValue("key")
 	body := map[string]any{"key": key, "muted": r.FormValue("muted") == "1"}
 	if key == "" {
@@ -595,7 +653,10 @@ func (hv *Hypervisor) ui2ChatNotifySet(w http.ResponseWriter, r *http.Request, c
 	_, _, err := hv.ui2SkychatCall(http.MethodPost, "notify-settings", "", body)
 	c.Notify = hv.ui2ChatNotify()
 	out := ui2.ChatNotifyAll(c)
-	if key != "" {
+	switch {
+	case key != "" && r.FormValue("list") != "":
+		out = ui2.ChatList(hv.ui2ChatLoad(ctx.API, c, r.FormValue("group")), false)
+	case key != "":
 		out = ui2.ChatMute(c, key)
 	}
 	if err != nil {
@@ -630,11 +691,11 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 	switch op {
 	case "forgetmsg":
 		_, _, err := hv.ui2SkychatCall(http.MethodPost, "history/forget", "", map[string]string{"pk": c.Peer, "id": r.FormValue("id")})
-		c = hv.ui2ChatDM(ctx.API, c)
+		c = hv.ui2ChatLoad(ctx.API, c, group)
 		if err != nil {
 			c.Err = err.Error()
 		}
-		hv.render(w, r, ui2.ChatLog(c), ui2.ChatPeers(c, true))
+		hv.render(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
 	case "search":
 		c.Query = strings.TrimSpace(r.FormValue("q"))
 		if c.Query != "" {

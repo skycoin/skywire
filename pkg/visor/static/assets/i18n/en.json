@@ -2305,7 +2305,19 @@
       "picture-too-big": "That picture does not fit in 32 KiB even at low quality. Try a simpler one.",
       "not-an-image": "That file is not an image this browser can read.",
       "mention-members": "Mention a member",
-      "mentioned": "You were mentioned"
+      "mentioned": "You were mentioned",
+      "search-keys": "Search chats and messages (Ctrl+K)",
+      "folders": "Chat folders",
+      "folder-all": "All",
+      "folder-unread": "Unread",
+      "folder-empty": "No chats in this folder.",
+      "new-chat": "New chat",
+      "open-tab": "Open in new tab",
+      "pin": "Pin",
+      "unpin": "Unpin",
+      "pinned": "Pinned",
+      "mark-read": "Mark as read",
+      "mark-unread": "Mark as unread"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",
