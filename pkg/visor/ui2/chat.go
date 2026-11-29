@@ -110,6 +110,10 @@ type Chat struct {
 
 	// Requests are the open join requests of Group, for its admins.
 	Requests []visorapi.GroupJoinRequest
+
+	// Pins are the keys pinned to the top of the list, top first, nil on a
+	// skychat without pinning.
+	Pins []string
 }
 
 // ParseChatHistory reads skychat's /history and sorts it oldest first.
@@ -276,6 +280,53 @@ type ChatRow struct {
 	Active    bool
 	Group     *visorapi.GroupInfo
 	Disabled  string // a room's pending or declined state
+	// Kind is "dm" or "group", for the folder tabs.
+	Kind   string
+	Pinned bool
+}
+
+// roleAttr is what the row menu may do to a room: "owner" deletes it,
+// "ended" forgets it, "member" leaves it. A direct chat has none.
+func (r ChatRow) roleAttr() string {
+	switch {
+	case r.Group == nil:
+		return ""
+	case ChatGroupEnded(string(r.Group.Status)) || r.Disabled == "denied":
+		return "ended"
+	case r.Group.Role == "owner":
+		return "owner"
+	}
+	return "member"
+}
+
+// chatRowFresh is whether a row is the chat just opened with no message yet.
+func chatRowFresh(r ChatRow) bool { return r.Active && r.Time.IsZero() }
+
+// ListRows are the direct chats and rooms in one list: the pinned ones
+// first in their pinned order, then the newest first. A chat just opened
+// with no message yet goes above the dated ones.
+func (c Chat) ListRows() []ChatRow {
+	rows := append(c.PeerRows(), c.RoomRows()...)
+	pinAt := make(map[string]int, len(c.Pins))
+	for i, k := range c.Pins {
+		pinAt[k] = i
+	}
+	for i := range rows {
+		_, rows[i].Pinned = pinAt[rows[i].ID]
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		switch {
+		case a.Pinned && b.Pinned:
+			return pinAt[a.ID] < pinAt[b.ID]
+		case a.Pinned != b.Pinned:
+			return a.Pinned
+		case chatRowFresh(a) != chatRowFresh(b):
+			return chatRowFresh(a)
+		}
+		return a.Time.After(b.Time)
+	})
+	return rows
 }
 
 // chatInboundMax caps how many inbound times a row carries for its badge.
@@ -306,7 +357,7 @@ func (c Chat) PeerRows() []ChatRow {
 	rows := make([]ChatRow, 0, len(c.Peers))
 	for _, p := range c.Peers {
 		rows = append(rows, ChatRow{
-			ID: p, Href: c.url("?mode=dm&peer=" + p), Name: c.NameOf(p), Mono: c.NameOf(p) == "",
+			ID: p, Kind: "dm", Href: c.url("?mode=dm&peer=" + p), Name: c.NameOf(p), Mono: c.NameOf(p) == "",
 			Avatar: c.avatarURL(p), Active: p == c.Peer,
 		})
 	}
@@ -348,7 +399,7 @@ func (c Chat) RoomRows() []ChatRow {
 		if ChatGroupEnded(string(g.Status)) && !c.ShowEnded && (c.Group == nil || c.Group.ID != g.ID) {
 			continue
 		}
-		r := ChatRow{ID: g.ID, Href: c.url("?mode=groups&group=" + g.ID + c.endedQuery()), Name: g.Name, Group: g,
+		r := ChatRow{ID: g.ID, Kind: "group", Href: c.url("?mode=groups&group=" + g.ID + c.endedQuery()), Name: g.Name, Group: g,
 			Active: c.Group != nil && c.Group.ID == g.ID, Time: g.LastMessageAt}
 		if strings.HasPrefix(g.Avatar, "data:image/") {
 			r.Avatar = g.Avatar

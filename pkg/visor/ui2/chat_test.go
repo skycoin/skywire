@@ -142,7 +142,7 @@ func TestChatEndedRooms(t *testing.T) {
 	}}
 	require.Len(t, c.RoomRows(), 1, "a left room is hidden")
 	require.Equal(t, 1, c.EndedCount())
-	require.Contains(t, renderEN(t, ChatRooms(c, false)), "Show 1 left or deleted rooms")
+	require.Contains(t, renderEN(t, ChatList(c, false)), "Show 1 left or deleted rooms")
 	c.ShowEnded = true
 	require.Len(t, c.RoomRows(), 2)
 
@@ -228,4 +228,42 @@ func TestChatAvatarPick(t *testing.T) {
 	c = Chat{PK: pk.Hex(), Mode: "groups", Groups: []visorapi.GroupInfo{g}}
 	c.Group = &c.Groups[0]
 	require.Contains(t, renderEN(t, ChatRoomInfo(c)), `name="action" value="avatar"`)
+}
+
+func TestChatListRows(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	now := time.Now()
+	c := Chat{PK: pk.Hex(), Peer: "02new", Groups: []visorapi.GroupInfo{
+		{ID: "g1", Name: "room", Status: "active", Role: "owner", LastMessageAt: now.Add(-time.Hour)},
+		{ID: "g2", Name: "quiet", Status: "active", Role: "member", LastMessageAt: now.Add(-48 * time.Hour)},
+	}}
+	c = ChatOf(c, []ChatMsg{
+		{Peer: "02aa", Text: "old", ID: "1", TS: now.Add(-3 * time.Hour)},
+		{Peer: "02bb", Text: "new", ID: "2", TS: now},
+	})
+	ids := func() []string {
+		var out []string
+		for _, r := range c.ListRows() {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	require.Equal(t, []string{"02new", "02bb", "g1", "02aa", "g2"}, ids(), "a chat with no message yet, then newest first")
+	c.Pins = []string{"g2", "02aa"}
+	require.Equal(t, []string{"g2", "02aa", "02new", "02bb", "g1"}, ids(), "pins on top in their order")
+	rows := c.ListRows()
+	require.True(t, rows[0].Pinned)
+	require.Equal(t, "group", rows[0].Kind)
+	require.Equal(t, "member", rows[0].roleAttr())
+	require.Equal(t, "dm", rows[1].Kind)
+	require.Empty(t, rows[1].roleAttr())
+	require.Equal(t, "owner", rows[4].roleAttr())
+
+	out := renderEN(t, ChatPage(c))
+	require.Contains(t, out, `data-folder="unread"`)
+	require.Contains(t, out, `data-ctx="unpin"`)
+	require.Contains(t, out, `data-kind="group" data-pinned`)
+	c.Pins = nil
+	require.NotContains(t, renderEN(t, ChatList(c, false)), "data-pinned")
+	require.NotContains(t, renderEN(t, ChatPage(c)), `data-ctx="pin"`, "no pin items on a skychat without pins")
 }
