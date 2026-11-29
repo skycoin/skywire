@@ -2,6 +2,8 @@ package com.skycoin.skywire
 
 import com.skycoin.skywire.core.localizeFileBody
 import com.skycoin.skywire.core.localizeInviteBody
+import com.skycoin.skywire.core.localizeMissedCall
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -38,5 +40,13 @@ class ChatNotificationTextTest {
         assertEquals("\uD83D\uDD17 邀请加入 T157 see you", inviteShown("\uD83D\uDD17 Invite to \u201CT157\u201D see you"))
         assertEquals("Acer: \uD83D\uDD17 群组邀请", inviteShown("Acer: \uD83D\uDD17 Group invite"))
         assertEquals("Invite to the party", inviteShown("Invite to the party"))
+    }
+
+    @Test
+    fun aMissedCallIsTranslatedWithOrWithoutItsCaller() {
+        assertEquals("\uD83D\uDCDE 未接来电", localizeMissedCall("\uD83D\uDCDE Missed call", "未接来电"))
+        // A caller approval holds back is named, as a message request is (voice_missed.go).
+        assertEquals("Acer: \uD83D\uDCDE 未接来电", localizeMissedCall("Acer: \uD83D\uDCDE Missed call", "未接来电"))
+        assertNull(localizeMissedCall("Missed call at noon?", "未接来电"))
     }
 }

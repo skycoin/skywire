@@ -53,6 +53,17 @@ internal fun localizeInviteBody(body: String, named: (String) -> String, unnamed
     INVITE_NAMED.replace(body) { m -> "\uD83D\uDD17 " + named(m.groupValues[1]) }
         .replace(INVITE_UNNAMED, "\uD83D\uDD17 $unnamed")
 
+/**
+ * A missed call in the app's language. skychat writes "📞 Missed call", and "<name>: 📞 Missed call"
+ * for a caller approval holds back (voice_missed.go recordCall). Null for anything else.
+ */
+internal fun localizeMissedCall(body: String, missed: String): String? {
+    if (!body.endsWith(MISSED_CALL_TEXT)) return null
+    return body.removeSuffix(MISSED_CALL_TEXT) + "\uD83D\uDCDE " + missed
+}
+
+private const val MISSED_CALL_TEXT = "\uD83D\uDCDE Missed call"
+
 private val DEX_UNREACHABLE = Regex("Could not reach market (.+)")
 private val DEX_CONNECTED = Regex("Connected to market (.+)")
 private const val DEX_STOPPED = "Trading client stopped unexpectedly"
@@ -237,9 +248,7 @@ internal class NotificationBridge(context: Context) {
             SKYCHAT -> Unit
             else -> return event.body
         }
-        if (event.body == MISSED_CALL) {
-            return "$CALL_ICON " + AppLocale.localized(app).getString(R.string.call_missed_title)
-        }
+        localizeMissedCall(event.body, AppLocale.localized(app).getString(R.string.call_missed_title))?.let { return it }
         // group.go scanPendingJoins: "<n> waiting to join <group name>".
         if (event.tag.startsWith("join:")) {
             JOIN_WAITING.matchEntire(event.body)?.let { m ->
@@ -314,7 +323,6 @@ internal class NotificationBridge(context: Context) {
         private const val SKYDEX = "skydex-client"
         private const val MAIL_NO_SUBJECT = "(no subject)"
         private const val CALL_ICON = "\uD83D\uDCDE"
-        private const val MISSED_CALL = "$CALL_ICON Missed call"
         private val JOIN_WAITING = Regex("(\\d+) waiting to join (.*)", RegexOption.DOT_MATCHES_ALL)
         private const val JOIN_TITLE = "Group join request"
         private const val REQUEST_TITLE = "Message request"
