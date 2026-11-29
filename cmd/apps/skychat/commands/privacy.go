@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/skychat/privacy"
 )
 
@@ -15,30 +14,6 @@ func registerPrivacyHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/privacy", requireAuthFunc(privacyHandler))
 	mux.HandleFunc("/privacy/block", requireAuthFunc(privacyBlockHandler))
 	mux.HandleFunc("/privacy/accept", requireAuthFunc(privacyAcceptHandler))
-	mux.HandleFunc("/privacy/caller", requireAuthFunc(privacyCallerHandler))
-}
-
-// callerHeld reports whether a call from pk waits for approval as a message would:
-// approval is on and pk is not accepted, named or written to.
-func callerHeld(pk string) bool {
-	if inboundVerdict(pk) != privacy.Request {
-		return false
-	}
-	var key cipher.PubKey
-	if key.Set(pk) != nil {
-		return true
-	}
-	return !haveWrittenTo(key)
-}
-
-// privacyCallerHandler serves GET /privacy/caller?pk=, so a UI can keep a held
-// call off its ringing screen: {"held": true}.
-func privacyCallerHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "GET only", http.StatusMethodNotAllowed)
-		return
-	}
-	writeJSON(w, map[string]bool{"held": callerHeld(r.URL.Query().Get("pk"))})
 }
 
 func privacyStorePath() string {
