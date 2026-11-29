@@ -49,15 +49,24 @@ var (
 func init() {
 	RootCmd.PersistentFlags().StringVar(&httpAddr, "addr", "127.0.0.1:8001", "skychat HTTP address")
 
+	bridgeTelegramFlags()
 	RootCmd.AddCommand(
 		sendCmd,
+		bridgeCmd,
 		listenCmd,
 		eventsCmd,
 		chatCmd,
 		historyCmd,
 		statusCmd,
 		aliasCmd,
+		channelCmd,
+		profileCmd,
+		pinCmd,
+		unpinCmd,
 	)
+	channelFlagsSetup()
+	profileFlagsSetup()
+	groupMentionSetup()
 
 	sendCmd.Flags().StringVarP(&recipient, "to", "t", "", "recipient public key (optional when --via tcp://<pk>@host:port is set — the PK in --via is used)")
 	sendCmd.Flags().StringVarP(&message, "msg", "m", "", "message to send (required)")

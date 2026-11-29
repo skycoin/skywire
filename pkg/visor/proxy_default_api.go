@@ -1017,6 +1017,10 @@ func (proxyDefaultAPI) GroupLeave(_ string) error {
 	return ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) GroupForget(_ string) error {
+	return ErrProxyNotSupported
+}
+
 // VoiceCall implements API (not proxied).
 func (proxyDefaultAPI) VoiceCall(_ cipher.PubKey) (string, error) {
 	return "", ErrProxyNotSupported
@@ -1060,6 +1064,14 @@ func (proxyDefaultAPI) VoiceSetRingback(_ visorapi.VoiceRingback) error {
 
 // VoiceSetBlocked implements API (not proxied).
 func (proxyDefaultAPI) VoiceSetBlocked(_ []cipher.PubKey) error { return ErrProxyNotSupported }
+
+// VoiceSetApproval implements API (not proxied).
+func (proxyDefaultAPI) VoiceSetApproval(_ visorapi.VoiceApproval) error { return ErrProxyNotSupported }
+
+// VoiceRefused implements API (not proxied).
+func (proxyDefaultAPI) VoiceRefused() ([]visorapi.VoiceRefusedInfo, error) {
+	return nil, ErrProxyNotSupported
+}
 
 // VoiceRingback implements API (not proxied).
 func (proxyDefaultAPI) VoiceRingback() (visorapi.VoiceRingback, error) {

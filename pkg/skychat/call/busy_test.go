@@ -1,72 +1,67 @@
-// Package call pkg/skychat/call/busy_test.go c3-app-chat
 package call
 
 import (
 	"context"
+	"io"
+	"net"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestSecondCallerHearsBusy: while one call rings, a call from someone else is
-// answered busy and never rings. The first caller calling again still rings.
-func TestSecondCallerHearsBusy(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// TestInviteDuringCallGetsBusy pins that a third party calling someone who is
+// already on a call is told busy, and the call in progress stays up.
+func TestInviteDuringCallGetsBusy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
 	pkA, _ := cipher.GenerateKeyPair()
-	pkC, _ := cipher.GenerateKeyPair()
 	pkB, _ := cipher.GenerateKeyPair()
+	pkC, _ := cipher.GenerateKeyPair()
+
 	lis := newMemListener()
 	defer lis.Close() //nolint:errcheck
-	rang := make(chan Sig, 4)
-	mgrB := NewManager(Config{LocalPK: pkB, Dial: neverDial, ManualAnswer: true, Ring: func(inv Sig) { rang <- inv }})
+	dialB := func(context.Context, cipher.PubKey, uint16) (net.Conn, error) { return lis.dial() }
+
+	mgrB := NewManager(Config{
+		LocalPK:    pkB,
+		Dial:       func(context.Context, cipher.PubKey, uint16) (net.Conn, error) { return nil, io.EOF },
+		OnIncoming: func(Sig) bool { return true },
+	})
 	go mgrB.Serve(ctx, lis)
 
-	first, err := lis.dial()
+	mgrA := NewManager(Config{LocalPK: pkA, Dial: dialB})
+	sessA, err := mgrA.Call(ctx, pkB)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("A calls B: %v", err)
 	}
-	defer first.Close() //nolint:errcheck
-	if err := writeSig(first, Sig{Type: SigInvite, CallID: "first", FromPK: pkA, Codec: "pcm"}); err != nil {
-		t.Fatal(err)
-	}
-	awaitRing(t, rang)
+	defer mgrA.Hangup(sessA.CallID) //nolint:errcheck
 
-	second, err := lis.dial()
-	if err != nil {
-		t.Fatal(err)
+	mgrC := NewManager(Config{LocalPK: pkC, Dial: dialB})
+	callID := mgrC.Dial(pkB, 3*time.Second)
+	if got := awaitDialEnd(t, mgrC, callID); got != DialBusy {
+		t.Fatalf("C's call ended %q, want %q", got, DialBusy)
 	}
-	defer second.Close() //nolint:errcheck
-	if err := writeSig(second, Sig{Type: SigInvite, CallID: "second", FromPK: pkC, Codec: "pcm"}); err != nil {
-		t.Fatal(err)
+	if _, err := mgrC.Call(ctx, pkB); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("C calls B again: err = %v, want busy", err)
 	}
-	_ = second.SetReadDeadline(time.Now().Add(2 * time.Second)) //nolint:errcheck
-	reply, err := readSig(second)
-	if err != nil {
-		t.Fatalf("read the answer to the second call: %v", err)
-	}
-	if reply.Type != SigBusy {
-		t.Fatalf("the second caller got %s, want busy", sigTypeName(reply.Type))
-	}
-	if state, _ := replyOutcome(reply); state != DialBusy {
-		t.Fatalf("the second caller's dial ends %q, want %q", state, DialBusy)
-	}
-	select {
-	case inv := <-rang:
-		t.Fatalf("rang for the second caller: %+v", inv)
-	case <-time.After(200 * time.Millisecond):
+	if refused := mgrB.Refused(); len(refused) != 2 || refused[0].CallID != callID || refused[0].Peer != pkC || refused[0].Reason != RefusedBusy {
+		t.Fatalf("refused = %+v, want both of C's calls as %s", refused, RefusedBusy)
 	}
 
-	again, err := lis.dial()
+	if got := mgrB.Active(); len(got) != 1 || got[0] != sessA.CallID {
+		t.Fatalf("B active calls = %v, want only %s", got, sessA.CallID)
+	}
+	if got := mgrA.Active(); len(got) != 1 {
+		t.Fatalf("A active calls = %v, want 1", got)
+	}
+
+	// A redial from the peer already on the call is not refused as busy.
+	sessA2, err := mgrA.Call(ctx, pkB)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("A redials B: %v", err)
 	}
-	defer again.Close() //nolint:errcheck
-	if err := writeSig(again, Sig{Type: SigInvite, CallID: "again", FromPK: pkA, Codec: "pcm"}); err != nil {
-		t.Fatal(err)
-	}
-	if inv := awaitRing(t, rang); inv.CallID != "again" {
-		t.Fatalf("rang for %q, want the first caller's new call", inv.CallID)
-	}
+	defer mgrA.Hangup(sessA2.CallID) //nolint:errcheck
 }

@@ -10,6 +10,9 @@ resends --since=<last seq> so no events are missed, and dedupes by id.
 Channels: dm | group | pair | system | all (default/all = dm+group+pair;
 "system" is opt-in). This replaces fragile log-file tailing.
 
+With --via, or a skychat without a port, events come through the visor
+RPC as /events?wait= batches.
+
 ## Usage
 
 ```
@@ -33,7 +36,7 @@ skywire cli skychat events
       --shape             print the output schema skeleton (zero values, all fields) instead of data
       --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
       --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk> or `skynet://<pk>`
+      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

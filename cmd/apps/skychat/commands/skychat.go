@@ -898,6 +898,8 @@ func RunSkychat(ctx context.Context, args []string) error {
 	// expects to see names rather than keys.
 	openContactStore(contactStorePath())
 	openPrivacyStore(privacyStorePath())
+	openMuteStore(muteStorePath())
+	openPinStore(pinStorePath())
 	openDeleteOutbox(deleteOutboxPath())
 
 	if persistEnabled {
@@ -1094,6 +1096,8 @@ func RunSkychat(ctx context.Context, args []string) error {
 	registerCallLogHandler(mux)
 	registerContactHandlers(mux)
 	registerPrivacyHandlers(mux)
+	mux.HandleFunc("/notify-settings", requireAuthFunc(notifySettingsHandler))
+	mux.HandleFunc("/pins", requireAuthFunc(pinsHandler))
 	registerTransferHandlers(mux)
 	registerPresenceHTTPHandlers(mux)
 	startPresenceLoop(ctx)
@@ -1514,6 +1518,10 @@ func sseHandler(w http.ResponseWriter, req *http.Request) {
 //	dm+group+pair; "system" is opt-in). since: resume after this seq (replay
 //	buffered events with seq>since within the 24h window, then live-follow).
 func eventsHandler(w http.ResponseWriter, req *http.Request) {
+	if v := req.URL.Query().Get("wait"); v != "" {
+		eventsWaitServe(w, req, v)
+		return
+	}
 	f, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "Streaming unsupported!", http.StatusBadRequest)

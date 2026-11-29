@@ -96,7 +96,7 @@ func init() {
 		groupJoinCmd, groupAskAgainCmd, groupAddCmd, groupPromoteCmd, groupDemoteCmd, groupRotateKeyCmd,
 		groupPeerBackfillCmd,
 		groupSendCmd, groupUnsendCmd, groupListenCmd, groupHistoryCmd,
-		groupLeaveCmd, groupDeleteCmd,
+		groupLeaveCmd, groupDeleteCmd, groupForgetCmd,
 	)
 	RootCmd.AddCommand(groupCmd)
 }
@@ -769,7 +769,10 @@ var groupSendCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		id := args[0]
-		text := strings.Join(args[1:], " ")
+		text, err := groupMentionBody(strings.Join(args[1:], " "), groupSendMentions)
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
 		rpcClient, err := clirpc.Client(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
@@ -816,6 +819,10 @@ var groupListenCmd = &cobra.Command{
 arrive. Mirrors ` + "`skywire cli skychat listen`" + ` for 1:1 chat but for
 group feeds. Ctrl+C exits.
 
+With the global --via it follows the remote visor's inbox through
+the visor RPC (GroupWait long-polls), since the gRPC stream only
+reaches the local visor.
+
 Auto-reconnects on visor restart: the underlying RPC connection
 dies when the visor halts (rebuild-restart loop). The poller
 catches "connection is shut down" / EOF / similar errors,
@@ -853,7 +860,12 @@ errors out):
   --json: NDJSON, one object per line:
     {"ts":..., "group_id":..., "sender_pk":..., "body":...}
     JSON's native string encoding handles multi-line bodies; this
-    mode is also one-line-per-event.`,
+    mode is also one-line-per-event.
+
+A mention in a body is @ and a member's whole key. The text modes print
+it as @NAME when the contact book or the member's skychat profile names
+it. --json keeps the body as sent and adds "mentions" (pk and name) and
+"mentions_you" when the message mentions this visor.`,
 	Run: func(cmd *cobra.Command, _ []string) {
 		jsonMode, _ := cmd.Flags().GetBool(internal.JSONString) //nolint:errcheck
 		if jsonMode && groupListenRaw {
@@ -889,30 +901,23 @@ errors out):
 		// onMsg renders one message — extracted because the same
 		// rendering path runs against both the gRPC event type and
 		// (when we eventually replay backlog) any seed messages.
+		book, self := groupNamesLoad(cmd)
 		onMsg := func(tsNs int64, groupID, senderPK, body string) {
 			ts := time.Unix(0, tsNs).UTC()
 			if ts.After(since) {
 				since = ts
 			}
-			if jsonMode {
-				ev := struct {
-					TS       time.Time `json:"ts"`
-					GroupID  string    `json:"group_id"`
-					SenderPK string    `json:"sender_pk"`
-					Body     string    `json:"body"`
-				}{TS: ts, GroupID: groupID, SenderPK: senderPK, Body: body}
-				b, mErr := json.Marshal(ev)
-				if mErr != nil {
-					return
-				}
-				cmdutil.Println(string(b))
-				return
+			book.FetchLater(skychatgroup.MentionKeys(body))
+			if out := book.groupMessageOut(self, groupMessageJSON{TS: ts, GroupID: groupID, SenderPK: senderPK, Body: body}, jsonMode, groupListenRaw); out != "" {
+				cmdutil.Println(out)
 			}
-			out := body
-			if !groupListenRaw {
-				out = escapeForOneLine(body)
-			}
-			cmdutil.Printf("[%s] [%s] %s: %s\n", ts.Format(time.RFC3339), groupID, senderPK, out)
+		}
+
+		// The gRPC stream only reaches the local visor, so --via follows the
+		// inbox with GroupWait over the visor RPC client instead.
+		if clirpc.Via != "" || clirpc.VisorPK != "" {
+			groupListenRPC(ctx, cmd, since, onMsg)
+			return
 		}
 
 		for {
@@ -1033,27 +1038,16 @@ Examples:
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
+		book, self := groupNameBookSelf(rpcClient)
+		var mentioned []cipher.PubKey
 		for _, m := range msgs {
-			if jsonMode {
-				ev := struct {
-					TS       time.Time `json:"ts"`
-					GroupID  string    `json:"group_id"`
-					SenderPK string    `json:"sender_pk"`
-					Body     string    `json:"body"`
-				}{TS: m.TS.UTC(), GroupID: m.GroupID, SenderPK: m.SenderPK.Hex(), Body: m.Text}
-				b, mErr := json.Marshal(ev)
-				if mErr != nil {
-					continue
-				}
-				cmdutil.Println(string(b))
-				continue
+			mentioned = append(mentioned, skychatgroup.MentionKeys(m.Text)...)
+		}
+		book.Fetch(mentioned)
+		for _, m := range msgs {
+			if out := book.groupMessageOut(self, groupMessageJSON{TS: m.TS.UTC(), GroupID: m.GroupID, SenderPK: m.SenderPK.Hex(), Body: m.Text}, jsonMode, groupHistoryRaw); out != "" {
+				cmdutil.Println(out)
 			}
-			body := m.Text
-			if !groupHistoryRaw {
-				body = escapeForOneLine(body)
-			}
-			cmdutil.Printf("[%s] [%s] %s: %s\n",
-				m.TS.UTC().Format(time.RFC3339), m.GroupID, m.SenderPK, body)
 		}
 	},
 }
@@ -1087,6 +1081,26 @@ var groupDeleteCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 		internal.PrintOutput(cmd.Flags(), nil, fmt.Sprintf("deleted %s\n", args[0]))
+	},
+}
+
+var groupForgetCmd = &cobra.Command{
+	Use:   "forget <group-id>",
+	Short: "Drop a left or deleted group: its record, data and history",
+	Long: `Drop a group this visor left or deleted, or was refused or removed from:
+its record, its CXO data and its stored history. It no longer lists and does
+not come back after a restart. An active group is refused; leave or delete it
+first.`,
+	Args: cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		if err := rpcClient.GroupForget(args[0]); err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		internal.PrintOutput(cmd.Flags(), nil, fmt.Sprintf("forgot %s\n", args[0]))
 	},
 }
 

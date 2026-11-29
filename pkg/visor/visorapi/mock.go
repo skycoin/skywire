@@ -1514,6 +1514,9 @@ func (mc *mockRPCClient) GroupWait(_ time.Time, _ time.Duration) ([]GroupMessage
 // GroupDelete implements API.
 func (mc *mockRPCClient) GroupDelete(_ string) error { return nil }
 
+// GroupForget implements API.
+func (mc *mockRPCClient) GroupForget(_ string) error { return nil }
+
 // GroupLeave implements API.
 func (mc *mockRPCClient) GroupLeave(_ string) error { return nil }
 
@@ -1546,6 +1549,12 @@ func (mc *mockRPCClient) VoiceSetRingback(_ VoiceRingback) error { return nil }
 
 // VoiceSetBlocked implements API.
 func (mc *mockRPCClient) VoiceSetBlocked(_ []cipher.PubKey) error { return nil }
+
+// VoiceSetApproval implements API.
+func (mc *mockRPCClient) VoiceSetApproval(_ VoiceApproval) error { return nil }
+
+// VoiceRefused implements API.
+func (mc *mockRPCClient) VoiceRefused() ([]VoiceRefusedInfo, error) { return nil, nil }
 
 // VoiceRingback implements API.
 func (mc *mockRPCClient) VoiceRingback() (VoiceRingback, error) { return VoiceRingback{}, nil }

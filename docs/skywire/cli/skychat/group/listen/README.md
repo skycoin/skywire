@@ -6,6 +6,10 @@ Poll the visor's group inbox and print messages as they
 arrive. Mirrors `skywire cli skychat listen` for 1:1 chat but for
 group feeds. Ctrl+C exits.
 
+With the global --via it follows the remote visor's inbox through
+the visor RPC (GroupWait long-polls), since the gRPC stream only
+reaches the local visor.
+
 Auto-reconnects on visor restart: the underlying RPC connection
 dies when the visor halts (rebuild-restart loop). The poller
 catches "connection is shut down" / EOF / similar errors,
@@ -69,7 +73,7 @@ skywire cli skychat group listen
       --shape             print the output schema skeleton (zero values, all fields) instead of data
       --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
       --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk> or `skynet://<pk>`
+      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

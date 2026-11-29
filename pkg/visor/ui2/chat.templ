@@ -1,231 +1,912 @@
 package ui2
 
-import "github.com/skycoin/skywire/pkg/visor/visorapi"
+import (
+	"strconv"
+	"time"
+)
 
-// ChatPage is the chat tab: direct messages or the group rooms.
+// ChatPage is the chat tab, laid out after Telegram Web: the chat list on
+// the left and the open thread on the right, one at a time on a phone.
 templ ChatPage(c Chat) {
 	@VisorLayout(c.PK, "chat") {
-		<div class="head">
-			<h1>{ T(ctx, "skychat.title") }</h1>
-			<span class="spacer"></span>
-			if !c.Remote {
-				<a class={ "btn sm", templ.KV("primary", c.Mode != "groups") } href={ templ.URL(c.url("?mode=dm")) }>{ T(ctx, "skychat.mode-direct") }</a>
-				<a class={ "btn sm", templ.KV("primary", c.Mode == "groups") } href={ templ.URL(c.url("?mode=groups")) }>{ T(ctx, "skychat.mode-groups") }</a>
-			}
-		</div>
 		if c.Remote {
+			<h1>{ T(ctx, "skychat.title") }</h1>
 			<p class="dim">{ T(ctx, "skychat.remote-unavailable") }</p>
-		} else if c.Mode == "groups" {
-			<div class="chat" data-labels>
-				@ChatRooms(c, false)
-				<section class="chat-main">
-					@ChatVoice(c.Voice)
-					@ChatRoomLog(c)
-					if c.Group != nil {
-						<form id="chat-form" class="chat-compose" hx-post={ c.url("/groups/send") } hx-target="#chat-log" hx-swap="outerHTML" data-reset-on-ok>
-							<input type="hidden" name="group" value={ c.Group.ID }/>
-							<textarea name="text" rows="2" required placeholder={ T(ctx, "skychat.group-placeholder") } aria-label={ T(ctx, "skychat.message") } data-ctrl-enter></textarea>
-							<button class="btn primary" type="submit">{ T(ctx, "skychat.send") }</button>
-						</form>
-						@chatRoomTools(c)
-					}
-				</section>
-			</div>
 		} else {
-			@ChatPassword(c)
-			<div class="chat" data-labels>
-				@ChatPeers(c, false)
-				<section class="chat-main">
-					@ChatVoice(c.Voice)
-					@ChatLog(c)
-					<form id="chat-form" class="chat-compose" hx-post={ c.url("/send") } hx-target="#chat-log" hx-swap="outerHTML" data-reset-on-ok>
-						if c.Peer != "" {
-							<input type="hidden" name="to" value={ c.Peer }/>
-						} else {
-							<input class="mono" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off"/>
-						}
-						<input type="hidden" name="reply_to" value="" data-reply-input/>
-						<div class="small dim chat-quote" data-reply-show hidden>
-							<span data-reply-text></span>
-							<button class="icon-btn sm" type="button" data-reply-cancel aria-label={ T(ctx, "common.cancel") }><span class="mi">close</span></button>
-						</div>
-						<textarea name="message" rows="2" required placeholder={ T(ctx, "skychat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-ctrl-enter></textarea>
-						<button class="btn primary" type="submit">{ T(ctx, "skychat.send") }</button>
-					</form>
-				</section>
+			<div class={ "tg", templ.KV("thread-open", c.ThreadOpen()) } data-labels data-chat data-chat-pk={ c.PK } data-chat-mode={ chatMode(c) } data-chat-open={ chatOpenID(c) } data-chat-base={ c.url("") }>
+				<aside class="tg-side">
+					<div class="tg-side-head">
+						<strong class="tg-side-title">{ T(ctx, "skychat.title") }</strong>
+						<span class="spacer"></span>
+						<span class="tg-conn" data-chat-conn hidden data-on={ T(ctx, "skychat.connected") } data-off={ T(ctx, "skychat.disconnected") }></span>
+						@ChatNotifyAll(c)
+						@ChatSettings(c)
+						@ChatPassword(c)
+					</div>
+					<div class="tg-side-tools">
+						<label class="tg-search">
+							<span class="mi">search</span>
+							<input type="search" name="q" data-chat-search placeholder={ T(ctx, "ui2.chat.search") } aria-label={ T(ctx, "ui2.chat.search") } title={ T(ctx, "ui2.chat.search-keys") } autocomplete="off" hx-get={ c.url("/search") } hx-trigger="input changed delay:400ms, search" hx-target="#chat-hits" hx-swap="outerHTML"/>
+						</label>
+					</div>
+					@chatFolders()
+					@ChatHits(c)
+					@ChatList(c, false)
+					@chatNewMenu(c)
+					@chatRowMenu(c)
+				</aside>
+				switch {
+					case c.Mode == "groups" && c.Group != nil:
+						@chatRoomMain(c)
+					case c.Mode != "groups" && (c.Peer != "" || c.Compose):
+						@chatDirectMain(c)
+					default:
+						@chatEmptyMain()
+				}
+				@chatMsgMenu(c)
+				@chatForward(c)
 			</div>
 		}
 	}
 }
 
-// ChatPeers is the conversation list.
-templ ChatPeers(c Chat, oob bool) {
-	<aside id="chat-peers" class="chat-side" { oobAttrs(oob)... }>
-		<h2 class="small">{ T(ctx, "skychat.peers") }</h2>
-		<a class={ "chat-peer", templ.KV("active", c.Peer == "") } href={ templ.URL(c.url("?mode=dm")) }><span class="mi">edit</span> { T(ctx, "skychat.to") }</a>
-		if len(c.Peers) == 0 {
-			<p class="small dim">{ T(ctx, "skychat.peers-empty") }</p>
+// chatDirectMain is the open direct conversation, or the new message view.
+templ chatDirectMain(c Chat) {
+	<section class={ "tg-main", templ.KV("peer", c.Peer != "") }>
+		<header class="tg-head">
+			<a class="icon-btn tg-back" href={ templ.URL(c.url("?mode=dm")) } aria-label={ T(ctx, "ui2.chat.back") }><span class="mi">arrow_back</span></a>
+			if c.Peer != "" {
+				<button class="tg-head-btn tg-head-who" type="button" hx-get={ c.url("/info?peer=" + c.Peer) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.profile") }>
+					@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "sm")
+					<span class="tg-head-text">
+						if n := c.NameOf(c.Peer); n != "" {
+							<span class="tg-title">{ n }</span>
+						} else {
+							<span class="tg-title mono" data-label-for={ c.Peer }>{ c.Peer }</span>
+						}
+						<span class="tg-sub mono">{ c.Peer }</span>
+					</span>
+				</button>
+				@ChatMute(c, c.Peer)
+				@chatPeerMenu(c)
+				if !c.Voice.Off {
+					<button class="icon-btn" type="button" hx-post={ c.Voice.url("/call") } hx-vals={ jsonVals(c.Voice.vals(nil)) } hx-target="#chat-voice" hx-swap="outerHTML" title={ T(ctx, "skychat.voice.call-tip") } aria-label={ T(ctx, "skychat.voice.call") }><span class="mi">call</span></button>
+				}
+			} else {
+				<div class="tg-head-text">
+					<div class="tg-title">{ T(ctx, "ui2.chat.new-message") }</div>
+					<input class="mono tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off"/>
+				</div>
+			}
+		</header>
+		@ChatVoice(c.Voice)
+		<div class="tg-thread">
+			@ChatLog(c)
+			@chatDown()
+		</div>
+		<aside id="chat-info" class="tg-info"></aside>
+		@chatSelectBar(c)
+		if c.Privacy.Requesting(c.Peer) {
+			<div class="tg-compose tg-blocked">
+				<span>{ T(ctx, "ui2.chat.request-help") }</span>
+				@chatPrivacyButton(c, c.Peer, "accept", "check", "ui2.chat.accept")
+				@chatPrivacyButton(c, c.Peer, "block", "block", "ui2.chat.block")
+			</div>
 		}
-		for _, p := range c.Peers {
-			<a class={ "chat-peer mono small", templ.KV("active", p == c.Peer) } href={ templ.URL(c.url("?mode=dm&peer=" + p)) } title={ p } data-label-for={ p }>{ p }</a>
+		<form id="chat-form" class="tg-compose" hx-post={ c.url("/send") } hx-target="#chat-log" hx-swap="outerHTML" data-reset-on-ok>
+			if c.Peer != "" {
+				<input type="hidden" name="to" value={ c.Peer }/>
+			} else {
+				<input type="hidden" name="new" value="1"/>
+			}
+			<input type="hidden" name="reply_to" value="" data-reply-input/>
+			@chatReplyBar()
+			<div class="tg-compose-row">
+				<select name="network" class="tg-net" title={ T(ctx, "skychat.network") } aria-label={ T(ctx, "skychat.network") }>
+					<option value="auto">{ T(ctx, "ui2.chat.network-auto") }</option>
+					<option value="skynet">skynet</option>
+					<option value="dmsg">dmsg</option>
+				</select>
+				<textarea name="message" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
+				<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
+			</div>
+		</form>
+	</section>
+}
+
+templ chatDown() {
+	<button class="tg-down" type="button" data-chat-down hidden title={ T(ctx, "ui2.chat.scroll-bottom") } aria-label={ T(ctx, "ui2.chat.scroll-bottom") }><span class="mi">keyboard_arrow_down</span><span class="tg-down-n" data-down-count hidden></span></button>
+}
+
+// chatAvatar is the round picture of a chat: its image when there is one,
+// over its initials on a color picked from its id.
+templ chatAvatar(id, name, img, size string) {
+	<span class={ "tg-av", chatHue(id), size } aria-hidden="true">
+		{ chatInitials(name, id) }
+		if img != "" {
+			<img src={ img } alt="" loading="lazy"/>
 		}
-	</aside>
+	</span>
+}
+
+// chatName is a name, or a key the page's labels may replace.
+templ chatName(name, pk, class string) {
+	if name != "" {
+		<div class={ class }>{ name }</div>
+	} else {
+		<div class={ class, "mono" } data-label-for={ pk }>{ pk }</div>
+	}
+}
+
+// chatEmptyMain is the right side while no chat is open.
+templ chatEmptyMain() {
+	<section class="tg-main tg-empty">
+		<span class="tg-empty-chip">{ T(ctx, "ui2.chat.pick") }</span>
+	</section>
+}
+
+// chatFolders are the list's tabs. The page script filters the rows by
+// kind and unread state and keeps the pick in this browser.
+templ chatFolders() {
+	<nav class="tg-folders" role="tablist" aria-label={ T(ctx, "ui2.chat.folders") } data-folders>
+		@chatFolder("all", "ui2.chat.folder-all")
+		@chatFolder("dm", "skychat.mode-direct")
+		@chatFolder("group", "skychat.mode-groups")
+		@chatFolder("unread", "ui2.chat.folder-unread")
+	</nav>
+}
+
+templ chatFolder(id, label string) {
+	<button class="tg-folder" type="button" role="tab" aria-selected="false" data-folder={ id }>{ T(ctx, label) }<span class="tg-folder-n" data-folder-count hidden></span></button>
+}
+
+// ChatList is the direct chats and rooms in one list, pinned first.
+templ ChatList(c Chat, oob bool) {
+	<nav id="chat-list" class="tg-list" { oobAttrs(oob)... }>
+		if rows := c.ListRows(); len(rows) == 0 {
+			<p class="tg-note">{ T(ctx, "skychat.peers-empty") }</p>
+		} else {
+			for _, r := range rows {
+				@chatRow(c, r)
+			}
+			<p class="tg-note" data-folder-empty hidden>{ T(ctx, "ui2.chat.folder-empty") }</p>
+		}
+		if n := c.EndedCount(); n > 0 {
+			if c.ShowEnded {
+				<a class="tg-ended" href={ templ.URL(c.url("?mode=groups")) }><span class="mi">visibility_off</span>{ T(ctx, "ui2.chat.hide-ended") }</a>
+			} else {
+				<a class="tg-ended" href={ templ.URL(c.url("?mode=groups&ended=1")) }><span class="mi">history</span>{ T(ctx, "ui2.chat.show-ended", "count", itoa(n)) }</a>
+			}
+		}
+	</nav>
+}
+
+templ chatRow(c Chat, r ChatRow) {
+	<a class={ "tg-row", templ.KV("active", r.Active) } href={ templ.URL(r.Href) } data-conv={ r.ID } data-kind={ r.Kind } data-pinned?={ r.Pinned } data-muted?={ c.Notify.MutedKey(r.ID) } data-role={ r.roleAttr() } data-in={ r.inboundAttr() } data-at={ r.mentionedAttr() } data-search={ r.searchAttr() }>
+		@chatAvatar(r.ID, r.Name, r.Avatar, "")
+		<div class="tg-row-main">
+			<div class="tg-row-top">
+				if r.Group != nil && r.Group.Mode == "private" {
+					<span class="mi tg-lock">lock</span>
+				} else if r.Group != nil {
+					<span class="mi tg-lock">group</span>
+				}
+				@chatName(r.Name, r.ID, "tg-name")
+				if c.Notify.MutedKey(r.ID) {
+					<span class="mi tg-lock" title={ T(ctx, "ui2.chat.notify-muted") }>volume_off</span>
+				}
+				<span class="tg-time">{ chatListTime(r.Time, time.Now()) }</span>
+			</div>
+			<div class="tg-row-bottom">
+				switch r.Disabled {
+					case "awaiting_approval":
+						<span class="tg-preview" title={ T(ctx, "ui2.chat.pending-help") }>{ T(ctx, "ui2.chat.pending") }</span>
+					case "denied":
+						<span class="tg-preview error" title={ T(ctx, "ui2.chat.declined-help") }>{ T(ctx, "ui2.chat.declined") }</span>
+					default:
+						if r.Preview != "" {
+							<span class="tg-preview">
+								if r.Mine {
+									<span class="tg-you">{ T(ctx, "skychat.you") }: </span>
+								}
+								{ r.Preview }
+							</span>
+						} else if r.Group != nil {
+							<span class="tg-preview">{ chatGroupTerm(ctx, string(r.Group.Mode)) } · { itoa(len(r.Group.Members)) } { T(ctx, "skychat.members") }</span>
+						} else {
+							<span class="tg-preview"></span>
+						}
+				}
+				if c.Privacy.Requesting(r.ID) {
+					<span class="badge">{ T(ctx, "ui2.chat.request") }</span>
+				}
+				<span class="tg-badge tg-at" data-at-badge hidden title={ T(ctx, "ui2.chat.mentioned") } aria-label={ T(ctx, "ui2.chat.mentioned") }>{ "@" }</span>
+				<span class="tg-badge" data-badge hidden></span>
+				if r.Pinned {
+					<span class="mi tg-pin" title={ T(ctx, "ui2.chat.pinned") }>bookmark</span>
+				}
+			</div>
+		</div>
+	</a>
 }
 
 // ChatLog is the conversation with c.Peer. It polls itself and the peer list.
 templ ChatLog(c Chat) {
-	<div id="chat-log" class="chat-log" hx-get={ c.url("/log?peer=" + c.Peer) } hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="outerHTML" data-follow>
-		@ErrorBox(c.Err)
-		if !c.History && c.Err == "" {
-			<p class="small dim">{ T(ctx, "skychat.no-history") }</p>
+	<div id="chat-log" class="tg-log" hx-get={ c.url("/log?peer=" + c.Peer) } hx-trigger="every 3s [document.visibilityState === 'visible'], chat:new from:body" hx-swap="outerHTML" data-chat-log>
+		<div class="tg-log-inner">
+			@ErrorBox(c.Err)
+			if !c.History && c.Err == "" {
+				<p class="tg-note">{ T(ctx, "skychat.no-history") }</p>
+			}
+			if c.Peer == "" {
+				<p class="tg-note">{ T(ctx, "ui2.chat.pick") }</p>
+			} else if len(c.Msgs) == 0 {
+				<p class="tg-note">{ T(ctx, "skychat.empty") }</p>
+			}
+			for _, l := range c.Lines(ctx, time.Now()) {
+				@chatBubble(c, l)
+			}
+		</div>
+	</div>
+}
+
+templ chatBubble(c Chat, l ChatLine) {
+	if l.Day != "" {
+		<div class="tg-day"><span>{ l.Day }</span></div>
+	}
+	<div class={ "tg-msg", templ.KV("out", l.Out), templ.KV("first", l.First), templ.KV("last", l.Last), templ.KV("mention", l.Mention) } data-msg={ l.ID } data-ts={ chatTSAttr(l) }>
+		if c.Mode == "groups" && !l.Out {
+			if l.Last {
+				@chatAvatar(l.From, c.NameOf(l.From), c.avatarURL(l.From), "xs")
+			} else {
+				<span class="tg-av-gap"></span>
+			}
 		}
-		if c.Peer != "" && len(c.Msgs) == 0 {
-			<p class="dim">{ T(ctx, "skychat.empty") }</p>
-		}
-		for _, m := range c.Msgs {
-			<div class={ "chat-msg", templ.KV("out", m.Outgoing) } data-msg={ m.ID }>
-				if m.ReplyTo != "" {
-					<div class="small dim chat-quote">↩ { c.QuoteOf(m.ReplyTo) }</div>
+		<div class="tg-bubble">
+			if c.Mode == "groups" && !l.Out && l.First {
+				@chatSender(c.NameOf(l.From), l.From, chatHue(l.From))
+			}
+			if l.Forwarded {
+				<div class="tg-fwd"><span class="mi">forward</span>{ T(ctx, "ui2.chat.forwarded") }</div>
+			}
+			if l.Quote != "" {
+				<a class="tg-quote" href={ templ.SafeURL("#m-" + l.ReplyTo) } data-quote-of={ l.ReplyTo }>{ l.Quote }</a>
+			}
+			if l.Deleted {
+				<div class="tg-text tg-deleted"><span class="mi">block</span>{ T(ctx, "skychat.message-deleted") }@chatMeta(c, l)</div>
+			} else {
+				if l.File.Name != "" {
+					@chatFile(l.File)
 				}
-				if m.Deleted {
-					<div class="dim small">—</div>
-				} else {
-					<div class="chat-text">{ m.Body() }</div>
-				}
-				<div class="small dim chat-meta">
-					{ chatTime(m.TS) }
-					if m.ID != "" && !m.Deleted {
-						<button class="icon-btn sm" type="button" data-reply={ m.ID } data-reply-quote={ m.Body() } title={ T(ctx, "ui2.chat.reply") } aria-label={ T(ctx, "ui2.chat.reply") }><span class="mi">reply</span></button>
-						if m.Outgoing {
-							<button class="icon-btn sm" type="button" hx-post={ c.url("/delete") } hx-vals={ jsonVals(map[string]string{"peer": m.Peer, "id": m.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
+				<div class="tg-text">
+					for _, p := range c.TextParts(l.Text) {
+						if p.PK != "" {
+							<span class={ "tg-mention", templ.KV("me", p.PK == c.PK) } title={ p.PK }>{ p.Text }</span>
+						} else {
+							{ p.Text }
 						}
 					}
+					@chatMeta(c, l)
 				</div>
+			}
+		</div>
+		if l.ID != "" && !l.Deleted {
+			<div class="tg-acts">
+				<button class="icon-btn" type="button" data-act="reply" data-reply={ l.ID } data-reply-quote={ c.MentionNamed(l.Text) } title={ T(ctx, "ui2.chat.reply") } aria-label={ T(ctx, "ui2.chat.reply") }><span class="mi">reply</span></button>
+				if l.Out && c.Mode != "groups" {
+					<button class="icon-btn" type="button" data-act="delete" hx-post={ c.url("/delete") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
+				}
+				if c.Mode != "groups" {
+					<button class="icon-btn" type="button" data-act="forget" hx-post={ c.url("/forget-message") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-mine-confirm") } title={ T(ctx, "ui2.chat.delete-mine") } aria-label={ T(ctx, "ui2.chat.delete-mine") }><span class="mi">remove_circle_outline</span></button>
+				}
+				if l.Out && c.Mode == "groups" && l.TSNano != 0 {
+					<button class="icon-btn" type="button" data-act="unsend" hx-post={ c.url("/groups/unsend") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "ts": strconv.FormatInt(l.TSNano, 10)}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
+				}
 			</div>
 		}
 	</div>
 }
 
-// ChatRooms is the room list with the create and join forms.
-templ ChatRooms(c Chat, oob bool) {
-	<aside id="chat-rooms" class="chat-side" { oobAttrs(oob)... }>
-		<h2 class="small">{ T(ctx, "skychat.rooms") }</h2>
-		if len(c.Groups) == 0 {
-			<p class="small dim">{ T(ctx, "skychat.rooms-empty") }</p>
+templ chatMeta(c Chat, l ChatLine) {
+	<span class="tg-meta">
+		{ chatTime(l.TS) }
+		if l.Out && c.Mode != "groups" && l.ID != "" && !l.Deleted {
+			<span class="mi tg-tick" data-tick title={ T(ctx, "ui2.chat.sent") } data-sent={ T(ctx, "ui2.chat.sent") } data-received={ T(ctx, "ui2.chat.received") } data-read={ T(ctx, "ui2.chat.read") }>done</span>
 		}
-		for _, g := range c.Groups {
-			<a class={ "chat-peer", templ.KV("active", c.Group != nil && c.Group.ID == g.ID) } href={ templ.URL(c.url("?mode=groups&group=" + g.ID)) }>
-				{ g.Name }
-				switch string(g.Status) {
-					case "awaiting_approval":
-						<span class="small badge" title={ T(ctx, "ui2.chat.pending-help") }>{ T(ctx, "ui2.chat.pending") }</span>
-					case "denied":
-						<span class="small badge off" title={ T(ctx, "ui2.chat.declined-help") }>{ T(ctx, "ui2.chat.declined") }</span>
-					default:
-						<span class="small dim">{ chatGroupTerm(ctx, string(g.Mode)) } · { itoa(len(g.Members)) } { T(ctx, "skychat.members") } · { chatGroupTerm(ctx, string(g.Role)) }</span>
-				}
-			</a>
-			if string(g.Status) == "denied" {
-				<button class="btn sm" type="button" hx-post={ c.url("/groups/ask-again") } hx-vals={ jsonVals(map[string]string{"group": g.ID}) } hx-target="#chat-rooms" hx-swap="outerHTML">{ T(ctx, "skychat.ask-again") }</button>
-			}
-		}
-		<details class="add">
-			<summary class="btn sm"><span class="mi">add</span>{ T(ctx, "skychat.create-room") }</summary>
-			<form class="form" hx-post={ c.url("/groups/create") } hx-target="#chat-rooms" hx-swap="outerHTML">
-				<input name="name" required placeholder={ T(ctx, "skychat.room-name") } aria-label={ T(ctx, "skychat.room-name") }/>
-				<select name="mode" aria-label={ T(ctx, "skychat.mode-groups") }>
-					<option value="public">{ T(ctx, "ui2.chat.public") }</option>
-					<option value="private">{ T(ctx, "ui2.chat.private") }</option>
-				</select>
-				<button class="btn primary" type="submit">{ T(ctx, "skychat.create") }</button>
-			</form>
-		</details>
-		<details class="add">
-			<summary class="btn sm"><span class="mi">login</span>{ T(ctx, "skychat.join-room") }</summary>
-			<form class="form" hx-post={ c.url("/groups/join") } hx-target="#chat-rooms" hx-swap="outerHTML">
-				<input class="mono" name="invite" required placeholder={ T(ctx, "skychat.invite-link") } aria-label={ T(ctx, "skychat.invite-link") }/>
-				<button class="btn primary" type="submit">{ T(ctx, "skychat.join") }</button>
-			</form>
-		</details>
-		if c.Invite != "" {
-			<p class="small"><span class="dim">{ T(ctx, "skychat.invite-link") }:</span> <span class="mono key" data-copy={ c.Invite }>{ c.Invite }</span></p>
-		}
-		@ErrorBox(c.Err)
-	</aside>
+	</span>
 }
 
-// ChatRoomLog is a room's messages. It polls itself.
+templ chatFile(f ChatFile) {
+	<div class="tg-file">
+		if f.Thumb != "" {
+			<a href={ templ.SafeURL(f.URL) } target="_blank" rel="noopener"><img class="tg-thumb" src={ f.Thumb } alt={ f.Name } loading="lazy"/></a>
+		}
+		<div class="tg-file-row">
+			<span class="mi tg-file-icon">description</span>
+			<div class="tg-file-text">
+				if f.URL != "" {
+					<a href={ templ.SafeURL(f.URL) } download={ f.Name } title={ T(ctx, "ui2.chat.download") }>{ f.Name }</a>
+				} else {
+					<span>{ f.Name }</span>
+				}
+				<span class="small dim">
+					if f.Size > 0 {
+						{ Bytes(uint64(f.Size)) }
+					}
+					if f.URL == "" && f.Status != "" {
+						· { chatGroupTerm(ctx, f.Status) }
+					}
+				</span>
+			</div>
+		</div>
+	</div>
+}
+
+// chatNewMenu is the pencil button at the foot of the list: a new direct
+// message, or create or join a room.
+templ chatNewMenu(c Chat) {
+	<details class="tg-pop tg-fab">
+		<summary class="tg-fab-btn" title={ T(ctx, "ui2.chat.new-chat") } aria-label={ T(ctx, "ui2.chat.new-chat") }><span class="mi">edit</span></summary>
+		<div class="tg-pop-body tg-menu">
+			<a class="tg-menu-item" href={ templ.URL(c.url("?mode=dm&new=1")) }><span class="mi">person</span>{ T(ctx, "ui2.chat.new-message") }</a>
+			<details class="tg-fold">
+				<summary class="tg-menu-item"><span class="mi">group_add</span>{ T(ctx, "skychat.create-room") }</summary>
+				<form class="tg-fold-body" hx-post={ c.url("/groups/create") } hx-target="#chat-list" hx-swap="outerHTML">
+					<input name="name" required placeholder={ T(ctx, "skychat.room-name") } aria-label={ T(ctx, "skychat.room-name") }/>
+					<select name="mode" aria-label={ T(ctx, "skychat.mode-groups") }>
+						<option value="public">{ T(ctx, "ui2.chat.public") }</option>
+						<option value="private">{ T(ctx, "ui2.chat.private") }</option>
+					</select>
+					<button class="btn primary" type="submit">{ T(ctx, "skychat.create") }</button>
+				</form>
+			</details>
+			<details class="tg-fold">
+				<summary class="tg-menu-item"><span class="mi">input</span>{ T(ctx, "skychat.join-room") }</summary>
+				<form class="tg-fold-body" hx-post={ c.url("/groups/join") } hx-target="#chat-list" hx-swap="outerHTML">
+					<input class="mono" name="invite" required placeholder={ T(ctx, "skychat.invite-link") } aria-label={ T(ctx, "skychat.invite-link") }/>
+					<button class="btn primary" type="submit">{ T(ctx, "skychat.join") }</button>
+				</form>
+			</details>
+		</div>
+	</details>
+}
+
+// chatRowMenu is the menu a right click or long press opens on a list row.
+// The page script shows the items whose data-show matches the row and runs
+// the picked one.
+templ chatRowMenu(c Chat) {
+	<div id="chat-row-menu" class="tg-ctx tg-menu" role="menu" hidden>
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="tab" data-show="any"><span class="mi">open_in_new</span>{ T(ctx, "ui2.chat.open-tab") }</button>
+		if c.Pins != nil {
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="pin" data-show="unpinned"><span class="mi">bookmark_border</span>{ T(ctx, "ui2.chat.pin") }</button>
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="unpin" data-show="pinned"><span class="mi">bookmark</span>{ T(ctx, "ui2.chat.unpin") }</button>
+		}
+		if c.Notify != nil {
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="mute" data-show="unmuted"><span class="mi">volume_off</span>{ T(ctx, "ui2.chat.mute-chat") }</button>
+			<button class="tg-menu-item" type="button" role="menuitem" data-ctx="unmute" data-show="muted"><span class="mi">volume_up</span>{ T(ctx, "ui2.chat.unmute-chat") }</button>
+		}
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="read" data-show="unread"><span class="mi">done_all</span>{ T(ctx, "ui2.chat.mark-read") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="unread" data-show="read"><span class="mi">markunread</span>{ T(ctx, "ui2.chat.mark-unread") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-ctx="forget" data-show="dm" data-confirm={ T(ctx, "ui2.chat.delete-chat-confirm") }><span class="mi">delete_sweep</span>{ T(ctx, "ui2.chat.delete-chat") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-ctx="groups/leave" data-show="member" data-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">exit_to_app</span>{ T(ctx, "ui2.chat.leave") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-ctx="groups/delete" data-show="owner" data-confirm={ T(ctx, "ui2.chat.delete-group-confirm") }><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete-group") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-ctx="groups/forget" data-show="ended" data-confirm={ T(ctx, "ui2.chat.forget-confirm") }><span class="mi">delete_forever</span>{ T(ctx, "ui2.chat.forget") }</button>
+	</div>
+}
+
+// chatRoomMain is the open room: its header, messages and composer.
+templ chatRoomMain(c Chat) {
+	<section class="tg-main">
+		if c.Group == nil {
+			<div class="tg-thread">
+				@ChatRoomLog(c)
+			</div>
+		} else {
+			<header class="tg-head">
+				<a class="icon-btn tg-back" href={ templ.URL(c.url("?mode=groups")) } aria-label={ T(ctx, "ui2.chat.back") }><span class="mi">arrow_back</span></a>
+				@chatAvatar(c.Group.ID, c.Group.Name, chatGroupAvatar(c), "sm")
+				<button class="tg-head-text tg-head-btn" type="button" hx-get={ c.url("/groups/info?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML">
+					<span class="tg-title">{ c.Group.Name }</span>
+					<span class="tg-sub">{ chatGroupTerm(ctx, string(c.Group.Mode)) } · { itoa(len(c.Group.Members)) } { T(ctx, "skychat.members") } · { chatGroupTerm(ctx, c.MyRole()) }</span>
+				</button>
+				@ChatMute(c, c.Group.ID)
+				<button class="icon-btn" type="button" hx-get={ c.url("/groups/invite?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "skychat.invite") } aria-label={ T(ctx, "skychat.invite") }><span class="mi">link</span></button>
+				<button class="icon-btn" type="button" hx-get={ c.url("/groups/info?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.info") } aria-label={ T(ctx, "ui2.chat.info") }><span class="mi">info</span></button>
+				@chatRoomMenu(c)
+			</header>
+			@ChatVoice(c.Voice)
+			<div class="tg-thread">
+				@ChatRoomLog(c)
+				@chatDown()
+			</div>
+			<aside id="chat-info" class="tg-info"></aside>
+			@chatSelectBar(c)
+			switch string(c.Group.Status) {
+				case "awaiting_approval":
+					<div class="tg-compose tg-blocked" title={ T(ctx, "ui2.chat.pending-help") }>{ T(ctx, "ui2.chat.pending-help") }</div>
+				case "denied":
+					<div class="tg-compose tg-blocked">
+						<span>{ T(ctx, "ui2.chat.declined-help") }</span>
+						<button class="btn sm" type="button" hx-post={ c.url("/groups/ask-again") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" title={ T(ctx, "skychat.ask-again-tip") }>{ T(ctx, "skychat.ask-again") }</button>
+						@chatForgetButton(c)
+					</div>
+				case "left", "revoked", "banned", "removed":
+					<div class="tg-compose tg-blocked">
+						<span>{ T(ctx, "ui2.chat.ended") }</span>
+						@chatForgetButton(c)
+					</div>
+				default:
+					if !c.Group.CanPost && c.Group.CannotPostReason != "" {
+						<div class="tg-compose tg-blocked">{ c.Group.CannotPostReason }</div>
+					} else {
+						<form id="chat-form" class="tg-compose" hx-post={ c.url("/groups/send") } hx-target="#chat-log" hx-swap="outerHTML" data-reset-on-ok>
+							<input type="hidden" name="group" value={ c.Group.ID }/>
+							<input type="hidden" name="reply_to" value="" data-reply-input/>
+							<input type="hidden" name="reply_preview" value="" data-reply-preview/>
+							<input type="hidden" name="mentions" value="" data-mention-input/>
+							@chatReplyBar()
+							@chatMentionPop(c)
+							<div class="tg-compose-row">
+								<textarea name="text" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
+								<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
+							</div>
+						</form>
+					}
+			}
+		}
+	</section>
+}
+
+// ChatRoomLog is a room's messages. It polls itself and the room list.
 templ ChatRoomLog(c Chat) {
 	if c.Group == nil {
-		<div id="chat-log" class="chat-log"><p class="dim">{ T(ctx, "skychat.rooms-pick") }</p></div>
+		<div id="chat-log" class="tg-log"><div class="tg-log-inner"><p class="tg-note">{ T(ctx, "skychat.rooms-pick") }</p></div></div>
 	} else {
-		<div id="chat-log" class="chat-log" hx-get={ c.url("/groups/log?group=" + c.Group.ID) } hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="outerHTML" data-follow>
-			if len(c.GMsgs) == 0 {
-				<p class="dim">{ T(ctx, "skychat.empty") }</p>
-			}
-			for _, m := range c.GMsgs {
-				@roomMsg(c, m)
-			}
+		<div id="chat-log" class="tg-log" hx-get={ c.url("/groups/log?group=" + c.Group.ID + c.endedQuery()) } hx-trigger="every 3s [document.visibilityState === 'visible'], chat:new from:body" hx-swap="outerHTML" data-chat-log>
+			<div class="tg-log-inner">
+				@ErrorBox(c.Err)
+				if len(c.GMsgs) == 0 {
+					<p class="tg-note">{ T(ctx, "skychat.empty") }</p>
+				}
+				for _, l := range c.Lines(ctx, time.Now()) {
+					@chatBubble(c, l)
+				}
+			</div>
 		</div>
 	}
 }
 
-templ roomMsg(c Chat, m visorapi.GroupMessage) {
-	<div class={ "chat-msg", templ.KV("out", m.SenderPK.Hex() == c.PK) }>
-		if m.SenderPK.Hex() != c.PK {
-			<div class="small mono dim" data-label-for={ m.SenderPK.Hex() }>{ m.SenderPK.Hex() }</div>
+// ChatRoomInfo is the open room's side panel: invite link, members and
+// the moderation actions this visor may take.
+templ ChatRoomInfo(c Chat) {
+	<aside id="chat-info" class="tg-info open">
+		<div class="tg-info-head">
+			<button class="icon-btn" type="button" data-clear="#chat-info" aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+			<strong>{ T(ctx, "ui2.chat.info") }</strong>
+		</div>
+		if c.Group != nil {
+			<div class="tg-info-hero">
+				@chatAvatar(c.Group.ID, c.Group.Name, chatGroupAvatar(c), "lg")
+				<div class="tg-title">{ c.Group.Name }</div>
+				<div class="tg-sub">{ chatGroupTerm(ctx, string(c.Group.Mode)) } · { itoa(len(c.Group.Members)) } { T(ctx, "skychat.members") }</div>
+			</div>
+			@ErrorBox(c.Err)
+			<div class="tg-info-sec">
+				if c.Invite != "" {
+					<div class="small dim">{ T(ctx, "skychat.invite-link") }</div>
+					<div class="mono small key tg-invite" data-copy={ c.Invite } title={ T(ctx, "skychat.copy") }>{ c.Invite }</div>
+				} else {
+					<button class="btn sm" type="button" hx-get={ c.url("/groups/invite?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML"><span class="mi">link</span>{ T(ctx, "skychat.invite") }</button>
+				}
+			</div>
+			if c.Moderator() {
+				@chatRoomSettings(c)
+			}
+			if c.Moderator() {
+				<form class="tg-info-sec tg-add" hx-post={ c.url("/groups/add-member") } hx-target="#chat-info" hx-swap="outerHTML">
+					<input type="hidden" name="group" value={ c.Group.ID }/>
+					<input class="mono" name="pk" required placeholder={ T(ctx, "skychat.add-member-pk") } aria-label={ T(ctx, "skychat.add-member-pk") }/>
+					<button class="btn sm" type="submit"><span class="mi">person_add</span>{ T(ctx, "skychat.add") }</button>
+				</form>
+				if len(c.Requests) > 0 {
+					<div class="tg-info-sec">
+						<div class="small dim">{ T(ctx, "ui2.chat.requests") }</div>
+						for _, q := range c.Requests {
+							<div class="tg-member">
+								@chatAvatar(q.PK.Hex(), c.NameOf(q.PK.Hex()), c.avatarURL(q.PK.Hex()), "xs")
+								@chatName(c.NameOf(q.PK.Hex()), q.PK.Hex(), "tg-name")
+								<button class="icon-btn" type="button" hx-post={ c.url("/groups/request") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "pk": q.PK.Hex(), "action": "approve"}) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.approve") } aria-label={ T(ctx, "ui2.chat.approve") }><span class="mi">check</span></button>
+								<button class="icon-btn" type="button" hx-post={ c.url("/groups/request") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "pk": q.PK.Hex(), "action": "deny"}) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.deny") } aria-label={ T(ctx, "ui2.chat.deny") }><span class="mi">close</span></button>
+							</div>
+						}
+					</div>
+				}
+			}
+			<div class="tg-info-sec">
+				<div class="small dim">{ T(ctx, "ui2.chat.members-title") }</div>
+				if c.NamesPending {
+					<span hidden hx-get={ c.url("/groups/info?group=" + c.Group.ID) } hx-trigger="load delay:4s" hx-target="#chat-info" hx-swap="outerHTML"></span>
+				}
+				for _, m := range c.MemberRows() {
+					<div class="tg-member" data-labels>
+						@chatAvatar(m.PK, m.Name, c.avatarURL(m.PK), "sm")
+						<div class="tg-member-text">
+							if m.Name != "" {
+								<div class="tg-name">
+									{ m.Name }
+									if m.Self {
+										<span class="dim">({ T(ctx, "skychat.you") })</span>
+									}
+								</div>
+								<div class="tg-member-key mono" data-copy={ m.PK } title={ m.PK }>{ chatShortKey(m.PK) }</div>
+							} else {
+								<div class="tg-name mono" data-copy={ m.PK } title={ m.PK }>
+									<span data-label-for={ m.PK }>{ chatShortKey(m.PK) }</span>
+									if m.Self {
+										<span class="dim">({ T(ctx, "skychat.you") })</span>
+									}
+								</div>
+							}
+						</div>
+						if m.Role != "" {
+							<span class="badge">{ chatGroupTerm(ctx, m.Role) }</span>
+						}
+						if m.Muted {
+							<span class="mi dim" title={ T(ctx, "ui2.chat.muted") }>volume_off</span>
+						}
+						if !m.Self && !m.Contact {
+							<button class="icon-btn" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": m.PK, "group": c.Group.ID}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.add-contact") } aria-label={ T(ctx, "ui2.chat.add-contact") }><span class="mi">person_add</span></button>
+						}
+						if c.Moderator() && !m.Self && m.Role != "owner" {
+							@chatMemberAction(c, m.PK, "mute", m.Muted)
+							if c.Owner() {
+								@chatMemberAction(c, m.PK, "admin", m.Role == "admin")
+							}
+							@chatMemberAction(c, m.PK, "remove", false)
+						}
+					</div>
+				}
+			</div>
+			<div class="tg-info-sec">
+				if c.Owner() {
+					<button class="btn sm warn" type="button" hx-post={ c.url("/groups/delete") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-group-confirm") }><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete-group") }</button>
+				} else {
+					<button class="btn sm warn" type="button" hx-post={ c.url("/groups/leave") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">exit_to_app</span>{ T(ctx, "ui2.chat.leave") }</button>
+				}
+			</div>
 		}
-		<div class="chat-text">{ m.Text }</div>
-		<div class="small dim chat-meta">{ chatTime(m.TS) }</div>
-	</div>
+	</aside>
 }
 
-// chatRoomTools are the invite and add member controls of a room.
-templ chatRoomTools(c Chat) {
-	<div class="bar">
-		<button class="btn sm" type="button" hx-get={ c.url("/groups/invite?group=" + c.Group.ID) } hx-target="#chat-rooms" hx-swap="outerHTML"><span class="mi">link</span>{ T(ctx, "skychat.invite") }</button>
-		if c.Group.Role == "owner" || c.Group.Role == "admin" {
-			<form class="bar" hx-post={ c.url("/groups/add-member") } hx-target="#chat-rooms" hx-swap="outerHTML">
-				<input type="hidden" name="group" value={ c.Group.ID }/>
-				<input class="mono filter" name="pk" required placeholder={ T(ctx, "skychat.add-member-pk") } aria-label={ T(ctx, "skychat.add-member-pk") }/>
-				<button class="btn sm" type="submit">{ T(ctx, "skychat.add") }</button>
-			</form>
-		}
-	</div>
+// chatMemberAction is one moderation button: mute, admin or remove, which
+// toggles off when on is set.
+templ chatMemberAction(c Chat, pk, action string, on bool) {
+	<button class="icon-btn" type="button" hx-post={ c.url("/groups/member") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "pk": pk, "action": chatMemberVerb(action, on)}) } hx-target="#chat-info" hx-swap="outerHTML" hx-confirm={ chatMemberConfirm(ctx, action) } title={ T(ctx, "ui2.chat."+chatMemberVerb(action, on)) } aria-label={ T(ctx, "ui2.chat."+chatMemberVerb(action, on)) }><span class="mi">{ chatMemberIcon(action, on) }</span></button>
 }
 
 // ChatPassword sets, changes or removes the password of skychat's
 // standalone page, as the Angular chat tab's password panel.
 templ ChatPassword(c Chat) {
-	<details id="chat-pw" class="add" open?={ c.PwErr != "" }>
-		<summary class="btn sm">
-			<span class="mi">lock</span>
+	<details id="chat-pw" class="tg-pop right" open?={ c.PwErr != "" }>
+		<summary class="icon-btn" title={ chatPwTitle(ctx, c.PwSet) } aria-label={ chatPwTitle(ctx, c.PwSet) }>
 			if c.PwSet {
-				{ T(ctx, "skychat.password.change") }
+				<span class="mi">lock</span>
 			} else {
-				{ T(ctx, "skychat.password.set") }
+				<span class="mi">lock_open</span>
 			}
 		</summary>
-		<p class="small dim">
-			if c.PwSet {
-				{ T(ctx, "skychat.password.help-set") }
-			} else {
-				{ T(ctx, "skychat.password.help-unset") }
-			}
-		</p>
-		@ErrorBox(c.PwErr)
-		<form class="form narrow-form" hx-post={ c.url("/password") } hx-target="#chat-pw" hx-swap="outerHTML">
-			if c.PwSet {
-				<label>{ T(ctx, "skychat.password.old") }<input type="password" name="old" autocomplete="new-password"/></label>
-			}
-			<label>{ T(ctx, "skychat.password.new") }<input type="password" name="new" autocomplete="new-password"/></label>
-			<label>{ T(ctx, "skychat.password.confirm") }<input type="password" name="confirm" autocomplete="new-password"/></label>
-			<div class="bar">
-				<button class="btn primary" type="submit">{ T(ctx, "common.save") }</button>
+		<div class="tg-pop-body">
+			<p class="small dim">
 				if c.PwSet {
-					<button class="btn" type="submit" name="clear" value="1">{ T(ctx, "skychat.password.clear") }</button>
+					{ T(ctx, "skychat.password.help-set") }
+				} else {
+					{ T(ctx, "skychat.password.help-unset") }
 				}
-			</div>
-		</form>
+			</p>
+			@ErrorBox(c.PwErr)
+			<form class="form" hx-post={ c.url("/password") } hx-target="#chat-pw" hx-swap="outerHTML">
+				if c.PwSet {
+					<label>{ T(ctx, "skychat.password.old") }<input type="password" name="old" autocomplete="new-password"/></label>
+				}
+				<label>{ T(ctx, "skychat.password.new") }<input type="password" name="new" autocomplete="new-password"/></label>
+				<label>{ T(ctx, "skychat.password.confirm") }<input type="password" name="confirm" autocomplete="new-password"/></label>
+				<div class="bar">
+					<button class="btn primary" type="submit">{ T(ctx, "common.save") }</button>
+					if c.PwSet {
+						<button class="btn" type="submit" name="clear" value="1">{ T(ctx, "skychat.password.clear") }</button>
+					}
+				</div>
+			</form>
+		</div>
 	</details>
+}
+
+// chatMentionPop is the member list the composer offers after @. The page
+// script filters it as the name is typed and records each pick.
+templ chatMentionPop(c Chat) {
+	if rows := c.MentionRows(); len(rows) > 0 {
+		<div class="tg-mention-pop" data-mention-pop hidden role="listbox" aria-label={ T(ctx, "ui2.chat.mention-members") }>
+			for _, m := range rows {
+				<button class="tg-mention-opt" type="button" role="option" tabindex="-1" data-mention-pick={ c.mentionPickJSON(m) } data-mention-search={ chatMentionSearch(c.LabelOf(m.PK), m.PK) }>
+					@chatAvatar(m.PK, m.Name, c.avatarURL(m.PK), "xs")
+					<span class="tg-mention-name">{ c.LabelOf(m.PK) }</span>
+					if m.Name != "" {
+						<span class="tg-mention-key mono">{ chatShortKey(m.PK) }</span>
+					}
+				</button>
+			}
+		</div>
+	}
+}
+
+templ chatReplyBar() {
+	<div class="tg-reply" data-reply-show hidden>
+		<span class="mi">reply</span>
+		<span class="tg-reply-text" data-reply-text></span>
+		<button class="icon-btn" type="button" data-reply-cancel aria-label={ T(ctx, "skychat.cancel-reply") }><span class="mi">close</span></button>
+	</div>
+}
+
+// ChatNotifyAll turns skychat's notifications on or off for every chat.
+templ ChatNotifyAll(c Chat) {
+	if c.Notify != nil {
+		if c.Notify.Enabled {
+			<button id="chat-notify" class="icon-btn" type="button" hx-post={ c.url("/notify") } hx-vals={ jsonVals(map[string]string{"enabled": "0", "mode": chatMode(c)}) } hx-target="#chat-notify" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.notify-off") } aria-label={ T(ctx, "ui2.chat.notify-off") }><span class="mi">notifications</span></button>
+		} else {
+			<button id="chat-notify" class="icon-btn tg-off" type="button" hx-post={ c.url("/notify") } hx-vals={ jsonVals(map[string]string{"enabled": "1", "mode": chatMode(c)}) } hx-target="#chat-notify" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.notify-on") } aria-label={ T(ctx, "ui2.chat.notify-on") }><span class="mi">notifications_off</span></button>
+		}
+	}
+}
+
+// ChatMute mutes or unmutes the notifications of one conversation.
+templ ChatMute(c Chat, key string) {
+	if c.Notify != nil {
+		if c.Notify.MutedKey(key) {
+			<button id="chat-mute" class="icon-btn tg-off" type="button" hx-post={ c.url("/notify") } hx-vals={ jsonVals(map[string]string{"key": key, "muted": "0", "mode": chatMode(c)}) } hx-target="#chat-mute" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.unmute-chat") } aria-label={ T(ctx, "ui2.chat.unmute-chat") }><span class="mi">volume_off</span></button>
+		} else {
+			<button id="chat-mute" class="icon-btn" type="button" hx-post={ c.url("/notify") } hx-vals={ jsonVals(map[string]string{"key": key, "muted": "1", "mode": chatMode(c)}) } hx-target="#chat-mute" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.mute-chat") } aria-label={ T(ctx, "ui2.chat.mute-chat") }><span class="mi">volume_up</span></button>
+		}
+	}
+}
+
+// chatForgetButton drops a room this visor is out of from the list for good.
+templ chatForgetButton(c Chat) {
+	<button class="btn sm" type="button" hx-post={ c.url("/groups/forget") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.forget-confirm") } title={ T(ctx, "ui2.chat.forget-help") }><span class="mi">delete_forever</span>{ T(ctx, "ui2.chat.forget") }</button>
+}
+
+// chatRoomMenu is the room header's menu: leave or delete the room, or
+// forget it once this visor is out.
+templ chatRoomMenu(c Chat) {
+	<details class="tg-pop right">
+		<summary class="icon-btn" title={ T(ctx, "ui2.chat.more") } aria-label={ T(ctx, "ui2.chat.more") }><span class="mi">more_vert</span></summary>
+		<div class="tg-pop-body tg-menu">
+			if ChatGroupEnded(string(c.Group.Status)) || string(c.Group.Status) == "denied" {
+				<button class="tg-menu-item" type="button" hx-post={ c.url("/groups/forget") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.forget-confirm") }><span class="mi">delete_forever</span>{ T(ctx, "ui2.chat.forget") }</button>
+			} else if c.Owner() {
+				<button class="tg-menu-item warn" type="button" hx-post={ c.url("/groups/delete") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-group-confirm") }><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete-group") }</button>
+			} else {
+				<button class="tg-menu-item warn" type="button" hx-post={ c.url("/groups/leave") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.leave-confirm") }><span class="mi">exit_to_app</span>{ T(ctx, "ui2.chat.leave") }</button>
+			}
+		</div>
+	</details>
+}
+
+// ChatHits are the messages a search found, above the chat list.
+templ ChatHits(c Chat) {
+	<div id="chat-hits" class="tg-hits">
+		if c.Query != "" {
+			<div class="small dim tg-hits-head">{ T(ctx, "ui2.chat.search-hits", "count", itoa(len(c.Hits))) }</div>
+			for _, h := range c.Hits {
+				<a class="tg-hit" href={ templ.URL(c.HitHref(h)) }>
+					<div class="tg-row-top">
+						<span class="tg-name">{ c.HitTitle(h) }</span>
+						<span class="tg-time">{ chatListTime(h.TS, time.Now()) }</span>
+					</div>
+					<div class="tg-preview">{ chatClip(groupText(h.Text), 90) }</div>
+				</a>
+			}
+		}
+	</div>
+}
+
+// chatPrivacyButton accepts, blocks or unblocks a peer.
+templ chatPrivacyButton(c Chat, pk, action, icon, label string) {
+	<button class="btn sm" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": pk, "action": action, "peer": c.Peer}) } hx-swap="none"><span class="mi">{ icon }</span>{ T(ctx, label) }</button>
+}
+
+// chatPeerMenu is a direct chat's header menu: block or unblock, add to
+// contacts, delete the chat.
+templ chatPeerMenu(c Chat) {
+	<details class="tg-pop right">
+		<summary class="icon-btn" title={ T(ctx, "ui2.chat.more") } aria-label={ T(ctx, "ui2.chat.more") }><span class="mi">more_vert</span></summary>
+		<div class="tg-pop-body tg-menu">
+			@chatPeerActions(c)
+		</div>
+	</details>
+}
+
+// ChatPeerInfo is a direct chat's side panel, opened from its header: the
+// peer's picture, name and key, and what can be done about the chat.
+templ ChatPeerInfo(c Chat) {
+	<aside id="chat-info" class="tg-info open" data-labels>
+		<div class="tg-info-head">
+			<button class="icon-btn" type="button" data-clear="#chat-info" aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+			<strong>{ T(ctx, "ui2.chat.profile") }</strong>
+		</div>
+		<div class="tg-info-hero">
+			@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "lg")
+			@chatName(c.NameOf(c.Peer), c.Peer, "tg-title")
+			if c.Contacts[c.Peer] {
+				<div class="tg-sub">{ T(ctx, "ui2.chat.in-contacts") }</div>
+			}
+		</div>
+		<div class="tg-info-sec">
+			<div class="small dim">{ T(ctx, "ui2.chat.public-key") }</div>
+			<div class="mono small key tg-invite" data-copy={ c.Peer } title={ T(ctx, "nodes.copy-key") }>{ c.Peer }</div>
+		</div>
+		<div class="tg-info-sec tg-menu">
+			@chatPeerActions(c)
+		</div>
+	</aside>
+}
+
+// chatPeerActions are what the header menu and the side panel offer for a
+// direct chat: add the peer to contacts, block or unblock, delete the chat.
+templ chatPeerActions(c Chat) {
+	if !c.Contacts[c.Peer] {
+		<button class="tg-menu-item" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-swap="none"><span class="mi">person_add</span>{ T(ctx, "ui2.chat.add-contact") }</button>
+	}
+	if c.Privacy != nil {
+		if c.Privacy.BlockedKey(c.Peer) {
+			<button class="tg-menu-item" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": c.Peer, "action": "unblock", "peer": c.Peer}) } hx-swap="none"><span class="mi">lock_open</span>{ T(ctx, "ui2.chat.unblock") }</button>
+		} else {
+			<button class="tg-menu-item warn" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": c.Peer, "action": "block", "peer": c.Peer}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.block-confirm") }><span class="mi">block</span>{ T(ctx, "ui2.chat.block") }</button>
+		}
+	}
+	<button class="tg-menu-item warn" type="button" hx-post={ c.url("/forget") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-chat-confirm") }><span class="mi">delete_sweep</span>{ T(ctx, "ui2.chat.delete-chat") }</button>
+}
+
+// ChatSettings is the sidebar's settings: this visor's skychat name, who may
+// message it, and the blocked peers.
+templ ChatSettings(c Chat) {
+	<details id="chat-settings" class="tg-pop right">
+		<summary class="icon-btn" title={ T(ctx, "ui2.chat.settings") } aria-label={ T(ctx, "ui2.chat.settings") }><span class="mi">tune</span></summary>
+		<div class="tg-pop-body">
+			if c.Profile != nil {
+				<form class="form" hx-post={ c.url("/profile") } hx-target="#chat-settings" hx-swap="outerHTML">
+					<input type="hidden" name="mode" value={ chatMode(c) }/>
+					@chatAvatarPick(c.PK, c.Profile.Name, c.Profile.Avatar)
+					<label>{ T(ctx, "ui2.chat.my-name") }<input name="name" value={ c.Profile.Name } maxlength="40"/></label>
+					<div class="bar">
+						<button class="btn sm primary" type="submit">{ T(ctx, "common.save") }</button>
+						if c.Profile.Avatar != "" {
+							<button class="btn sm" type="submit" name="clear_avatar" value="1">{ T(ctx, "ui2.chat.clear-avatar") }</button>
+						}
+					</div>
+				</form>
+			}
+			if c.Privacy != nil {
+				<label class="tg-check">
+					<input type="checkbox" checked?={ c.Privacy.Approval } hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"action": b01Approval(c.Privacy.Approval), "mode": chatMode(c)}) } hx-target="#chat-settings" hx-swap="outerHTML"/>
+					{ T(ctx, "ui2.chat.approval") }
+				</label>
+				if len(c.Privacy.Blocked) > 0 {
+					<div class="small dim">{ T(ctx, "ui2.chat.blocked") }</div>
+					for _, pk := range c.Privacy.Blocked {
+						<div class="tg-member" data-labels>
+							@chatName(c.NameOf(pk), pk, "tg-name")
+							<button class="icon-btn" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": pk, "action": "unblock", "mode": chatMode(c)}) } hx-target="#chat-settings" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.unblock") } aria-label={ T(ctx, "ui2.chat.unblock") }><span class="mi">lock_open</span></button>
+						</div>
+					}
+				}
+			}
+		</div>
+	</details>
+}
+
+// chatRoomSettings are a room's settings for its admins: name, read only,
+// listed in the catalog, and a new key for the owner.
+templ chatRoomSettings(c Chat) {
+	<form class="tg-info-sec tg-add" hx-post={ c.url("/groups/settings") } hx-target="#chat-info" hx-swap="outerHTML">
+		<input type="hidden" name="group" value={ c.Group.ID }/>
+		<input type="hidden" name="action" value="rename"/>
+		<input name="name" required value={ c.Group.Name } aria-label={ T(ctx, "skychat.room-name") } maxlength="64"/>
+		<button class="btn sm" type="submit">{ T(ctx, "common.save") }</button>
+	</form>
+	<form class="tg-info-sec" hx-post={ c.url("/groups/settings") } hx-target="#chat-info" hx-swap="outerHTML">
+		<input type="hidden" name="group" value={ c.Group.ID }/>
+		<input type="hidden" name="action" value="avatar"/>
+		@chatAvatarPick(c.Group.ID, c.Group.Name, chatGroupAvatar(c))
+		if chatGroupAvatar(c) != "" {
+			<button class="btn sm" type="submit" name="clear_avatar" value="1">{ T(ctx, "ui2.chat.clear-avatar") }</button>
+		}
+	</form>
+	<div class="tg-info-sec">
+		<label class="tg-check">
+			<input type="checkbox" checked?={ c.Group.ReadOnly } hx-post={ c.url("/groups/settings") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "action": "readonly", "on": b01(!c.Group.ReadOnly)}) } hx-target="#chat-info" hx-swap="outerHTML"/>
+			{ T(ctx, "ui2.chat.read-only") }
+		</label>
+		<label class="tg-check">
+			<input type="checkbox" checked?={ c.Group.Listed } hx-post={ c.url("/groups/settings") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "action": "listed", "on": b01(!c.Group.Listed)}) } hx-target="#chat-info" hx-swap="outerHTML"/>
+			{ T(ctx, "ui2.chat.listed") }
+		</label>
+		if c.Owner() {
+			<button class="btn sm" type="button" hx-post={ c.url("/groups/settings") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "action": "rotate"}) } hx-target="#chat-info" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.rotate-confirm") }><span class="mi">vpn_key</span>{ T(ctx, "ui2.chat.rotate") }</button>
+		}
+	</div>
+}
+
+// chatSender labels a room bubble: the sender's name, or the start and end
+// of the key, with the whole key on hover.
+templ chatSender(name, pk, hue string) {
+	if name != "" {
+		<div class={ "tg-from", hue } title={ pk }>{ name }</div>
+	} else {
+		<div class={ "tg-from", "mono", hue } title={ pk } data-label-for={ pk }>{ chatShortKey(pk) }</div>
+	}
+}
+
+// chatAvatarPick picks a picture: the page scales and crops it to a square of
+// at most 256 pixels and 32 KiB, as the profile and room pictures must be
+// (pkg/skychat/profile), puts it in the avatar field and sends the form.
+templ chatAvatarPick(id, name, img string) {
+	<label class="tg-pick" title={ T(ctx, "ui2.chat.pick-picture") }>
+		@chatAvatar(id, name, img, "lg")
+		<span class="mi tg-pick-icon">photo_camera</span>
+		<input type="file" accept="image/*" data-avatar-pick data-too-big={ T(ctx, "ui2.chat.picture-too-big") } data-not-image={ T(ctx, "ui2.chat.not-an-image") } aria-label={ T(ctx, "ui2.chat.pick-picture") }/>
+		<input type="hidden" name="avatar" value=""/>
+	</label>
+}
+
+// chatMsgMenu is the menu a right click or long press opens on a message.
+// The page script shows the items the message allows; reply and the deletes
+// press the message's own buttons.
+templ chatMsgMenu(c Chat) {
+	<div id="chat-msg-menu" class="tg-ctx tg-menu" role="menu" hidden>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="reply" data-show="reply"><span class="mi">reply</span>{ T(ctx, "ui2.chat.reply") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="copy" data-show="text"><span class="mi">content_copy</span>{ T(ctx, "ui2.chat.copy-text") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="forward" data-show="text"><span class="mi">forward</span>{ T(ctx, "ui2.chat.forward") }</button>
+		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="select" data-show="any"><span class="mi">check_circle</span>{ T(ctx, "ui2.chat.select") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="delete" data-show="delete"><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="unsend" data-show="unsend"><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="forget" data-show="forget"><span class="mi">remove_circle_outline</span>{ T(ctx, "ui2.chat.delete-mine") }</button>
+	</div>
+}
+
+// chatSelectBar replaces the composer while messages are selected: how many,
+// and what can be done to all of them at once.
+templ chatSelectBar(c Chat) {
+	<div class="tg-selbar" data-selbar hidden>
+		<button class="icon-btn" type="button" data-sel="cancel" title={ T(ctx, "common.close") } aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+		<span class="tg-selbar-n" data-sel-count data-fmt={ T(ctx, "ui2.chat.selected", "count", "#") }></span>
+		<span class="spacer"></span>
+		<button class="icon-btn" type="button" data-sel="copy" title={ T(ctx, "ui2.chat.copy-text") } aria-label={ T(ctx, "ui2.chat.copy-text") }><span class="mi">content_copy</span></button>
+		<button class="icon-btn" type="button" data-sel="forward" title={ T(ctx, "ui2.chat.forward") } aria-label={ T(ctx, "ui2.chat.forward") }><span class="mi">forward</span></button>
+		if c.Mode != "groups" {
+			<button class="icon-btn" type="button" data-sel="forget" data-confirm={ T(ctx, "ui2.chat.delete-mine-confirm") } title={ T(ctx, "ui2.chat.delete-mine") } aria-label={ T(ctx, "ui2.chat.delete-mine") }><span class="mi">remove_circle_outline</span></button>
+		}
+		<button class="icon-btn tg-warn" type="button" data-sel="delete" data-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
+	</div>
+}
+
+// chatForward picks the chat to forward the chosen messages to.
+templ chatForward(c Chat) {
+	<dialog id="chat-forward" class="tg-dialog" aria-label={ T(ctx, "ui2.chat.forward-to") }>
+		<div class="tg-info-head">
+			<button class="icon-btn" type="button" data-fwd-close aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+			<strong>{ T(ctx, "ui2.chat.forward-to") }</strong>
+		</div>
+		<label class="tg-search tg-fwd-search">
+			<span class="mi">search</span>
+			<input type="search" data-fwd-search placeholder={ T(ctx, "ui2.chat.search") } aria-label={ T(ctx, "ui2.chat.search") } autocomplete="off"/>
+		</label>
+		<div class="tg-fwd-list">
+			for _, r := range c.ForwardRows() {
+				<button class="tg-row tg-fwd-row" type="button" data-fwd-kind={ r.Kind } data-fwd-to={ r.ID } data-search={ r.searchAttr() }>
+					@chatAvatar(r.ID, r.Name, r.Avatar, "sm")
+					@chatName(r.Name, r.ID, "tg-name")
+				</button>
+			}
+		</div>
+	</dialog>
 }
