@@ -490,7 +490,7 @@ fun ThreadScreen(vm: ChatViewModel, key: String, onBack: () -> Unit) {
             replies[key]?.let { r ->
                 ReplyChip(
                     who = if (r.sender == ChatMessage.ME || r.sender == repo.myPk.value) stringResource(R.string.chat_you) else repo.displayName(r.sender),
-                    preview = shownText(r.preview),
+                    preview = shownText(r.preview, repo::displayName),
                     onCancel = { vm.setReply(key, null) },
                 )
             }
@@ -676,7 +676,7 @@ private fun MessageSheet(vm: ChatViewModel, key: String, m: ChatMessage, group: 
     var confirmAll by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
         Text(
-            shownText(m.text.ifEmpty { m.file?.name.orEmpty() }).ifEmpty { stringResource(R.string.chat_message) },
+            shownText(m.text.ifEmpty { m.file?.name.orEmpty() }, repo::displayName).ifEmpty { stringResource(R.string.chat_message) },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,

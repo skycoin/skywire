@@ -517,16 +517,43 @@ func (p *Publisher) hydrateFromContainer() error {
 	if r == nil || len(r.Refs) == 0 {
 		return nil
 	}
-	if p.memoryEntries > 0 {
+	// Folded, a Root with a hole keeps it and stops every publish (#157). Read
+	// in full instead, it drops what is gone and is published again whole.
+	whole := rootWhole(c, r)
+	if p.memoryEntries > 0 && whole {
 		p.hydrateFolded(r)
 		return nil
 	}
 	hydrated, err := p.treeOf(r)
 	if err != nil {
+		if p.memoryEntries > 0 {
+			// Folded, the readable part is still published. An empty tree
+			// would tell every member the whole history was deleted.
+			p.log.WithError(err).Warn("treestore-pub: cannot read the last Root in full; opening it folded")
+			p.hydrateFolded(r)
+			return nil
+		}
 		return err
 	}
 	p.root = hydrated
+	if !whole {
+		p.log.Warn("treestore-pub: the last Root of this feed has objects missing; publishing it again without them")
+		p.markDirty()
+	}
 	return nil
+}
+
+// rootWhole reports whether every object Root r reaches is in the store.
+func rootWhole(c *skyobject.Container, r *registry.Root) bool {
+	seen := map[skycipher.SHA256]struct{}{}
+	err := c.Walk(r, func(h skycipher.SHA256, _ int) (bool, error) {
+		if _, ok := seen[h]; ok || h == (skycipher.SHA256{}) {
+			return false, nil
+		}
+		seen[h] = struct{}{}
+		return true, nil
+	})
+	return err == nil
 }
 
 // hydrateMemNode is the publisher-side counterpart to subscriber.go's
@@ -545,15 +572,17 @@ func (p *Publisher) hydrateFromContainer() error {
 // leaves stay in the store the way a published sub-tree does (see evict.go), and
 // it counts as already published so the next publish reuses its hash.
 func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]string, path string, drop bool) error {
-	n, err := node.Children.Len(up)
+	entries, missing, err := readTreeEntries(up, node)
 	if err != nil {
 		return err
 	}
-	for i := range n {
-		var entry TreeEntry
-		if _, err := node.Children.ValueByIndex(up, i, &entry); err != nil {
-			return err
-		}
+	if missing {
+		// What is left of this level stays in memory. Read back from a store
+		// that lost part of it, it would fail every publish.
+		*dropped = append(*dropped, path+"(entries)")
+		drop = false
+	}
+	for _, entry := range entries {
 		if len(entry.Leaf) > 0 {
 			if drop && path != "" {
 				dest.leaves[entry.Name] = nil
@@ -586,7 +615,7 @@ func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]
 			return err
 		}
 		if drop {
-			if len(child.leaves) > 0 {
+			if slices.ContainsFunc(slices.Collect(maps.Values(child.leaves)), func(v []byte) bool { return v == nil }) {
 				child.evictedFrom = entry.Sub.Hash
 			}
 			if len(*dropped) == before {
@@ -596,6 +625,30 @@ func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]
 		dest.subs[entry.Name] = child
 	}
 	return nil
+}
+
+// readTreeEntries reads the entries of node. missing reports that part of
+// its list is gone from the store; the rest is returned.
+func readTreeEntries(up registry.Pack, node *TreeNode) (entries []TreeEntry, missing bool, err error) {
+	n, err := node.Children.Len(up)
+	if err != nil {
+		if isMissingObject(err) {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	for i := range n {
+		var entry TreeEntry
+		if _, err := node.Children.ValueByIndex(up, i, &entry); err != nil {
+			if isMissingObject(err) {
+				missing = true
+				continue
+			}
+			return nil, false, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, missing, nil
 }
 
 // Feed returns the public key of the feed. Subscribers connect using
@@ -1930,11 +1983,12 @@ func (p *Publisher) SetPublishHook(fn func(*registry.Root)) {
 	}
 }
 
-// sweepUnreachable opens a disk-backed store before its node starts and
-// deletes the objects no stored Root reaches. Reference counts leak on long
-// runs, and the startup compaction trusts them: one visor's stats store held
-// six million unreachable objects in a 2.4 GB file. Freed pages are given
-// back by the compaction when the store is opened next.
+// sweepUnreachable opens a disk-backed store before its node starts, raises
+// the reference counts a killed run left too low, and deletes the objects no
+// stored Root reaches. Reference counts leak on long runs, and the startup
+// compaction trusts them: one visor's stats store held six million
+// unreachable objects in a 2.4 GB file. Freed pages are given back by the
+// compaction when the store is opened next.
 func sweepUnreachable(conf *skyobject.Config, log *logging.Logger) {
 	if conf.InMemoryDB || conf.DataDir == "" {
 		return
@@ -1949,6 +2003,14 @@ func sweepUnreachable(conf *skyobject.Config, log *logging.Logger) {
 	}
 	defer c.Close() //nolint:errcheck
 	start := time.Now()
+	// Before anything is pruned: a killed run left counts too low (#157).
+	raised, err := cxoutils.RefcountsRaise(c)
+	if raised > 0 {
+		log.WithField("objects", raised).Warn("treestore-pub: raised reference counts a killed run left too low")
+	}
+	if err != nil {
+		log.WithError(err).Warn("treestore-pub: store has Roots it cannot walk in full")
+	}
 	removed, volume, err := cxoutils.RemoveUnreachable(c)
 	if err != nil {
 		log.WithError(err).Warn("treestore-pub: store sweep skipped")

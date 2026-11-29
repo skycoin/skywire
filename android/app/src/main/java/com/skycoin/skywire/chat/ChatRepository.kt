@@ -53,7 +53,7 @@ data class PairUi(
 )
 
 /** One list row's live facts. */
-data class ThreadSummary(val last: ChatMessage? = null, val unread: Int = 0)
+data class ThreadSummary(val last: ChatMessage? = null, val unread: Int = 0, val mentioned: Boolean = false)
 
 /** Group backlog paging. */
 data class HistPage(val cursor: String? = null, val done: Boolean = false, val loading: Boolean = false, val loaded: Boolean = false)
@@ -90,6 +90,9 @@ class ChatRepository private constructor(internal val app: Context) {
     val links = MutableStateFlow<Map<String, LinkState>>(emptyMap())
     val uploads = MutableStateFlow<Map<String, Pair<Long, Long>>>(emptyMap())
     val groupUnread = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** Groups with an unread message that mentions this visor. */
+    val groupMentioned = MutableStateFlow<Set<String>>(emptySet())
     val hist = MutableStateFlow<Map<String, HistPage>>(emptyMap())
     val summaries = MutableStateFlow<Map<String, ThreadSummary>>(emptyMap())
 
@@ -185,6 +188,8 @@ class ChatRepository private constructor(internal val app: Context) {
         connMutable.update { it.copy(ready = true, starting = false, error = null) }
         coroutineScope {
             launch { syncNames() }
+            launch { syncContacts() }
+            launch { syncNotifySettings() }
             launch { syncPairs() }
             launch { syncPrivacy() }
             launch { syncGroups() }
@@ -311,7 +316,7 @@ class ChatRepository private constructor(internal val app: Context) {
             val seen = store.state.value.readUpTo[key] ?: 0L
             list.count { !it.mine && it.ts > seen }
         }
-        summaries.update { it + (key to ThreadSummary(last, unread)) }
+        summaries.update { it + (key to ThreadSummary(last, unread, key in groupMentioned.value)) }
     }
 
     internal fun recomputeAll() {
@@ -322,6 +327,7 @@ class ChatRepository private constructor(internal val app: Context) {
     fun markRead(key: String) {
         if (isGroupKey(key)) {
             if ((groupUnread.value[key] ?: 0) != 0) groupUnread.update { it - key }
+            if (key in groupMentioned.value) groupMentioned.update { it - key }
             recompute(key)
             return
         }
@@ -564,6 +570,39 @@ class ChatRepository private constructor(internal val app: Context) {
 
     internal suspend fun syncNames() {
         runCatching { api.contacts() }.onSuccess { map -> names.value = map.mapKeys { it.key.lowercase() } }
+    }
+
+    /**
+     * Lists the visor contact book as the saved contacts, as the skychat page does (#6334).
+     * The older phone-only list moves into the book once, filling gaps only.
+     */
+    internal suspend fun syncContacts() {
+        var book = runCatching { api.contactsBook() }.getOrNull()?.takeIf { it.available } ?: return
+        if (!store.state.value.contactsInBook) {
+            val local = store.state.value.contacts
+            if (local.isNotEmpty()) {
+                if (runCatching { api.contactsBookImport(local) }.isFailure) return
+                book = runCatching { api.contactsBook() }.getOrNull()?.takeIf { it.available } ?: return
+            }
+            store.update { it.copy(contactsInBook = true) }
+        }
+        store.update { s -> s.copy(contacts = contactsFromBook(s.contacts, book.contacts.keys)) }
+        // The book's name shows where there is no nickname.
+        names.update { shown ->
+            shown + book.contacts.mapKeys { it.key.lowercase() }.filter { (k, v) -> v.isNotBlank() && shown[k].isNullOrEmpty() }
+        }
+    }
+
+    /** The visor's notification settings (#6357), after moving this phone's older ones there once. */
+    internal suspend fun syncNotifySettings() {
+        var visor = runCatching { api.notifySettings() }.getOrNull() ?: return
+        val local = store.notif.value
+        if (!local.inVisor) {
+            mutesToMove(local, visor).forEach { key -> runCatching { api.setChatMuted(key, true) }.onSuccess { visor = it } }
+            if (!local.enabled && visor.enabled) runCatching { api.setNotifyEnabled(false) }.onSuccess { visor = it }
+            store.updateNotif { it.copy(inVisor = true) }
+        }
+        store.updateNotif { it.copy(enabled = visor.enabled, muted = visor.muted.toSet()) }
     }
 
     internal suspend fun syncPrivacy() {

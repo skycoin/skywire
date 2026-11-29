@@ -61,9 +61,25 @@ fun ChatRepository.isMuted(key: String): Boolean = key.lowercase() in store.noti
 
 fun ChatRepository.toggleMute(key: String) {
     val muted = isMuted(key)
-    store.updateNotif { n -> n.copy(muted = if (muted) n.muted - key - key.lowercase() else n.muted + key) }
+    setMuted(key, !muted)
     note(if (muted) R.string.chat_note_unmuted else R.string.chat_note_muted)
 }
+
+/** Mutes or unmutes [key] here and on the visor, which holds it for every UI (#6357). */
+fun ChatRepository.setMuted(key: String, muted: Boolean) {
+    store.updateNotif { n -> n.copy(muted = if (muted) n.muted + key else n.muted - key - key.lowercase()) }
+    scope.launch { runCatching { api.setChatMuted(key, muted) } }
+}
+
+/** Turns chat notifications on or off here and on the visor. */
+fun ChatRepository.setNotificationsOn(on: Boolean) {
+    store.updateNotif { it.copy(enabled = on) }
+    scope.launch { runCatching { api.setNotifyEnabled(on) } }
+}
+
+/** The mutes the phone kept before the visor held them, to move there once, filling gaps only. */
+internal fun mutesToMove(local: NotifPrefs, visor: NotifySettings): List<String> =
+    if (local.inVisor) emptyList() else (local.muted - visor.muted.toSet()).sorted()
 
 fun ChatRepository.setTab(tab: String) {
     store.update { it.copy(tab = tab) }
@@ -180,11 +196,23 @@ fun ChatRepository.removeContact(pk: String, share: Boolean = true) {
     note(R.string.chat_note_contact_removed)
 }
 
-/** Puts a named SkyChat contact in the visor's book, so SkyMail and the dashboard list it too. */
+/** The saved contacts once the visor's book is the list: [local]'s order for keys still in [book], then the book's new keys. */
+internal fun contactsFromBook(local: List<String>, book: Collection<String>): List<String> {
+    val keys = book.map { it.lowercase() }.filter(::isPk).toSet()
+    return local.filter { it in keys } + (keys - local.toSet())
+}
+
+/**
+ * Puts a SkyChat contact in the visor's book, so SkyMail and the dashboard list it too. A named
+ * one also gets its SkyMail address; an unnamed one is named by skychat, since the book is the list.
+ */
 internal fun ChatRepository.shareContact(pk: String) {
     val name = names.value[pk].orEmpty()
     val address = SkymailAddress.of(pk) ?: return
-    if (name.isEmpty()) return
+    if (name.isEmpty()) {
+        scope.launch { runCatching { api.contactsBookSave(pk, "") }.onFailure { fail(R.string.chat_note_contact_book_failed, it) } }
+        return
+    }
     scope.launch {
         runCatching {
             val visor = VisorApi.get(app)
@@ -339,6 +367,7 @@ suspend fun ChatRepository.importArchive(uri: Uri): String {
     val report = runCatching { SkychatClient.json.decodeFromString(ImportReport.serializer(), body) }.getOrNull()
         ?: return if (ok) app.getString(R.string.chat_import_done) else body.trim().ifEmpty { app.getString(R.string.chat_import_failed, "") }
     syncNames()
+    syncContacts()
     catchUp()
     return importSummary(report)
 }

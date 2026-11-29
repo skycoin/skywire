@@ -44,8 +44,8 @@ var Registry = []Coin{
 		CoinName:          "Skycoin",
 		CoinSymbol:        "SKY",
 		HoursName:         "Coin Hours",
-		PriceTickerID:     "sky-skycoin",
-		PriceTickerSource: "coinpaprika",
+		PriceTickerID:     "skycoin",
+		PriceTickerSource: "coingecko", // coinpaprika lists SKY as inactive, 404 (bug channel #157)
 		CoinExplorer:      "https://explorer.skycoin.com",
 		CoinType:          "skycoin",
 		ServerWallets:     false,

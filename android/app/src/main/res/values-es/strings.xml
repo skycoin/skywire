@@ -175,6 +175,8 @@
     <string name="chat_notif_join_request">Solicitud para unirse al grupo</string>
     <string name="chat_notif_message_request">Solicitud de mensaje</string>
     <string name="chat_notif_group_message">Mensaje de grupo</string>
+    <string name="chat_notif_invite_named">Invitación a %1$s</string>
+    <string name="chat_notif_invite">Invitación a un grupo</string>
     <plurals name="chat_notif_join_waiting">
         <item quantity="one">%1$d persona espera unirse a %2$s</item>
         <item quantity="other">%1$d personas esperan unirse a %2$s</item>
@@ -286,6 +288,7 @@
     <string name="vpn_state_blocked">Bloqueado por el kill switch</string>
     <string name="vpn_core_offline">El núcleo de Skywire no está en marcha. Inícialo desde la pestaña Inicio.</string>
     <string name="vpn_core_starting">Esperando a que arranque el núcleo de Skywire…</string>
+    <string name="vpn_core_not_answering">El núcleo lleva más de un minuto en marcha y su API sigue sin responder. Abre su registro y envíalo con tu informe.</string>
     <string name="vpn_server">Salida</string>
     <string name="vpn_reconnect">Reconectar</string>
     <string name="vpn_pick_server">Elige una salida abajo para enrutar este teléfono a través de ella.</string>
@@ -788,10 +791,10 @@
     <string name="wallet_outputs_none_wallet">Esta billetera no tiene salidas sin gastar.</string>
     <string name="wallet_usd_value">≈ %1$s</string>
     <string name="wallet_usd_as_of">Precio del %1$s</string>
-    <string name="wallet_usd_unavailable">Precio en USD no disponible ahora: coinpaprika.com no respondió.</string>
+    <string name="wallet_usd_unavailable">Precio en USD no disponible ahora: coinpaprika.com y coingecko.com no respondieron.</string>
     <string name="wallet_tx_usd_now">Valor actual</string>
     <string name="settings_wallet_prices">Precios en dólares</string>
-    <string name="settings_wallet_prices_hint">Muestra también los saldos y cantidades de la billetera en USD. Los precios vienen de coinpaprika.com, que así ve la dirección de internet de este teléfono y qué monedas miras. Desactivado por defecto.</string>
+    <string name="settings_wallet_prices_hint">Muestra también los saldos y cantidades de la billetera en USD. Los precios vienen de coinpaprika.com, o de coingecko.com cuando no responde. El servicio consultado ve la dirección de internet de este teléfono y qué monedas miras. Desactivado por defecto.</string>
     <string name="settings_phone_contacts">Mostrar en los contactos del teléfono</string>
     <string name="settings_phone_contacts_hint">Copia la libreta de contactos del nodo en la app Contactos del teléfono, en una cuenta Skywire que no se puede editar. Cualquier app con permiso para leer tus contactos podrá leer estos nombres y claves. Desactivado por defecto.</string>
     <string name="settings_phone_contacts_denied">Se denegó el acceso a los contactos. Permítelo para Skywire en los ajustes del teléfono para activarlo.</string>
@@ -1357,6 +1360,7 @@
     <string name="chat_note_invite_accepted">Invitación aceptada.</string>
     <string name="chat_note_invite_declined">Invitación rechazada.</string>
     <string name="chat_note_decline_failed">No se pudo rechazar: %1$s</string>
+    <string name="chat_note_contact_book_failed">No se pudo guardar el contacto en la agenda del nodo: %1$s</string>
     <string name="chat_note_contact_removed">Contacto eliminado de la agenda.</string>
     <string name="chat_note_profile_published">Perfil publicado.</string>
     <string name="chat_note_profile_cleared">Perfil borrado.</string>
@@ -1409,7 +1413,7 @@
     <string name="chat_allow_notifications">Permitir notificaciones</string>
     <string name="chat_already_in_book">Esta clave ya está en tu agenda.</string>
     <string name="chat_approval">Aprobar nuevos contactos primero</string>
-    <string name="chat_approval_sub">Los mensajes de personas que no has guardado ni a las que has escrito esperan en Solicitudes hasta que los aceptes.</string>
+    <string name="chat_approval_sub">Los mensajes de personas que no has guardado ni a las que has escrito esperan en Solicitudes hasta que los aceptes. Sus llamadas no suenan y aparecen allí como perdidas.</string>
     <string name="chat_approval_needed">requiere aprobación</string>
     <string name="chat_approval_join_hint">Un administrador aprueba cada solicitud. Entras, y recibes la clave, cuando la aprueba.</string>
     <string name="chat_open_join_hint">Admisión abierta: entras en cuanto lo pides.</string>
@@ -1893,5 +1897,8 @@
     <string name="dex_remove_recent">Quitar de la lista</string>
     <string name="dex_error_not_connected">No hay conexión con un mercado.</string>
     <string name="dex_reconnected">Se volvió a conectar con el mercado. Inténtalo de nuevo.</string>
+    <string name="dex_notif_market_unreachable">No se pudo conectar con el mercado %1$s</string>
+    <string name="dex_notif_market_connected">Conectado al mercado %1$s</string>
+    <string name="dex_notif_stopped">El cliente de trading se detuvo de forma inesperada.</string>
     <!-- skydex-native:end -->
 </resources>

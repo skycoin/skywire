@@ -20,9 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * USD prices from coinpaprika, as skycoin-web shows them. Off unless the user
- * turns them on: asking tells coinpaprika this device's address and which
- * coins it holds. A price is asked for every ten minutes, and the last is stored.
+ * USD prices from coinpaprika, or coingecko when it does not answer. Off by default: asking tells the
+ * service this device's address and which coins it holds. A price is asked every ten minutes, the last stored.
  */
 object WalletPrices {
     /** The AppPreferences key of the on switch; off by default. */
@@ -56,10 +55,17 @@ object WalletPrices {
 
     suspend fun usd(priceId: String): Double = withContext(Dispatchers.IO) {
         last(priceId)?.takeIf { System.currentTimeMillis() - it.at < TTL_MS }?.let { return@withContext it.usd }
-        val req = Request.Builder().url("https://api.coinpaprika.com/v1/tickers/$priceId?quotes=USD").build()
-        val price = client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("price service answered HTTP ${resp.code}")
-            parse(resp.body.string())
+        // coinpaprika lists SKY as inactive and answers 404 for it (bug channel #157).
+        val price = try {
+            parse(fetch("https://api.coinpaprika.com/v1/tickers/$priceId?quotes=USD"))
+        } catch (e: Exception) {
+            val gecko = coingeckoIdOf(priceId) ?: throw e
+            try {
+                parseCoingecko(fetch("https://api.coingecko.com/api/v3/simple/price?ids=$gecko&vs_currencies=usd"), gecko)
+            } catch (fallback: Exception) {
+                e.addSuppressed(fallback)
+                throw e
+            }
         }
         val quote = Quote(price, System.currentTimeMillis())
         cache[priceId] = quote
@@ -67,8 +73,27 @@ object WalletPrices {
         price
     }
 
+    private fun fetch(url: String): String = client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+        if (!resp.isSuccessful) throw IOException("price service answered HTTP ${resp.code}")
+        resp.body.string()
+    }
+
     internal fun parse(body: String): Double =
         Json.parseToJsonElement(body).jsonObject["quotes"]!!.jsonObject["USD"]!!.jsonObject["price"]!!.jsonPrimitive.double
+
+    /** The coin's id at coingecko for its coinpaprika [priceId]; null for a coin it is not mapped for. */
+    internal fun coingeckoIdOf(priceId: String): String? = COINGECKO_IDS[priceId]
+
+    internal fun parseCoingecko(body: String, id: String): Double =
+        Json.parseToJsonElement(body).jsonObject[id]!!.jsonObject["usd"]!!.jsonPrimitive.double
+            .takeIf { it > 0.0 && it.isFinite() } ?: throw IOException("coingecko gave no USD price for $id")
+
+    private val COINGECKO_IDS = mapOf(
+        "sky-skycoin" to "skycoin",
+        "btc-bitcoin" to "bitcoin",
+        "eth-ethereum" to "ethereum",
+        "usdt-tether" to "tether",
+    )
 
     internal fun encode(q: Quote): String = "${q.usd}|${q.at}"
 

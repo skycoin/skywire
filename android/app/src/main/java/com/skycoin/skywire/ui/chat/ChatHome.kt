@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import com.skycoin.skywire.ui.components.isShortScreen
 import com.skycoin.skywire.ui.components.rememberCollapsingHeader
 import com.skycoin.skywire.R
+import com.skycoin.skywire.chat.mentionsNamed
 import com.skycoin.skywire.chat.CallRecord
 import com.skycoin.skywire.chat.ChatMessage
 import com.skycoin.skywire.chat.GroupInfo
@@ -402,6 +403,8 @@ fun ConversationRow(
     pinned: Boolean = false,
     badge: String? = null,
     pending: Int = 0,
+    /** An unread message mentions this visor. */
+    mentioned: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -452,9 +455,21 @@ fun ConversationRow(
                     modifier = Modifier.weight(1f),
                 )
                 if (pending > 0) CountBadge(pending, MaterialTheme.colorScheme.tertiary)
+                if (mentioned) MentionBadge()
                 if (unread > 0) CountBadge(unread, if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
             }
         }
+    }
+}
+
+@Composable
+private fun MentionBadge() {
+    Spacer(Modifier.width(6.dp))
+    Box(
+        Modifier.size(20.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("@", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -485,7 +500,7 @@ private fun DmRow(
     val label = names[pk]?.takeIf { it.isNotEmpty() } ?: abbrevPk(pk)
     ConversationRow(
         title = label,
-        preview = summary?.last?.let { previewText(it, own = true) } ?: stringResource(if (pinned) R.string.chat_pinned else R.string.chat_new_conversation),
+        preview = summary?.last?.let { previewText(it, own = true, name = vm.repo::displayName) } ?: stringResource(if (pinned) R.string.chat_pinned else R.string.chat_new_conversation),
         time = summary?.last?.ts,
         avatar = { ChatAvatar(pk, label, 48.dp, version = avatars, online = online, load = { repo.store.avatar(pk) }) },
         onClick = { vm.openThread(pk) },
@@ -501,7 +516,7 @@ private fun GroupRow(vm: ChatViewModel, g: GroupInfo, summary: ThreadSummary?, m
     val sub = groupSubtitle(g, vm.repo.myPk.value)
     ConversationRow(
         title = g.name.ifEmpty { g.id },
-        preview = summary?.last?.let { previewText(it, own = true, group = true, sender = vm.repo.displayName(it.from)) } ?: sub,
+        preview = summary?.last?.let { previewText(it, own = true, group = true, sender = vm.repo.displayName(it.from), name = vm.repo::displayName) } ?: sub,
         time = summary?.last?.ts,
         avatar = {
             ChatAvatar(
@@ -515,6 +530,7 @@ private fun GroupRow(vm: ChatViewModel, g: GroupInfo, summary: ThreadSummary?, m
         muted = muted,
         pinned = pinned,
         pending = g.pendingJoins,
+        mentioned = summary?.mentioned == true,
     )
 }
 
@@ -529,14 +545,26 @@ private fun InviteRow(pk: String, onAccept: () -> Unit, onDecline: () -> Unit) {
     }
 }
 
+/**
+ * My role in [g]: the record says only owner or member, and an admin is a member
+ * listed in [GroupInfo.admins], so it read "member" before.
+ */
+fun groupRole(g: GroupInfo, me: String): String = when {
+    g.role == "owner" -> "owner"
+    g.role.isNotEmpty() && g.role != "member" -> g.role
+    me.isNotEmpty() && g.admins.any { it.equals(me, ignoreCase = true) } -> "admin"
+    else -> "member"
+}
+
 /** `role · N members · kind · state`, the line under a group's name (index.html _groupSubtitle). */
 @Composable
 fun groupSubtitle(g: GroupInfo, me: String): String {
     val parts = mutableListOf<String>()
-    parts += when {
-        g.role.isEmpty() || g.role == "member" -> stringResource(R.string.chat_role_member)
-        g.role == "owner" -> stringResource(R.string.chat_role_owner)
-        else -> g.role
+    parts += when (val role = groupRole(g, me)) {
+        "member" -> stringResource(R.string.chat_role_member)
+        "owner" -> stringResource(R.string.chat_role_owner)
+        "admin" -> stringResource(R.string.chat_tag_admin)
+        else -> role
     }
     val n = g.members.size
     parts += stringResource(if (n == 1) R.string.chat_members_one else R.string.chat_members_many, n)
@@ -558,15 +586,15 @@ fun groupSubtitle(g: GroupInfo, me: String): String {
 
 /** `↑ `/`↓ ` and the shown text, the way list rows preview (index.html updatePreview). */
 @Composable
-fun previewText(m: ChatMessage, own: Boolean, group: Boolean = false, sender: String = ""): String {
+fun previewText(m: ChatMessage, own: Boolean, group: Boolean = false, sender: String = "", name: ((String) -> String)? = null): String {
     if (m.notice.isNotEmpty()) return noticeText(m.notice, sender)
     val f = m.file
     val text = when {
-        f == null -> shownText(m.text)
+        f == null -> shownText(m.text, name)
         f.isVoiceMessage() -> "\uD83C\uDFA4 " + stringResource(R.string.chat_voice_message)
         f.isVideoMessage() -> "\uD83D\uDCF9 " + stringResource(R.string.chat_video_message)
         f.name.isNotEmpty() && f.name != "file" -> "\uD83D\uDCCE " + f.name
-        else -> shownText(m.text)
+        else -> shownText(m.text, name)
     }
     return when {
         !own -> text
@@ -576,9 +604,9 @@ fun previewText(m: ChatMessage, own: Boolean, group: Boolean = false, sender: St
     }
 }
 
-/** Localise the stock captions that travel in English (index.html _shownText). */
+/** Localise the stock captions that travel in English (index.html _shownText); [name] writes mentions as "@name". */
 @Composable
-fun shownText(text: String): String {
+fun shownText(text: String, name: ((String) -> String)? = null): String {
     val t = text.trim()
     Regex("^(🎤|📹) (Voice|Video) message$").find(t)?.let { m ->
         return m.groupValues[1] + " " + stringResource(if (m.groupValues[2] == "Voice") R.string.chat_voice_message else R.string.chat_video_message)
@@ -586,7 +614,7 @@ fun shownText(text: String): String {
     Regex("^📞 (Missed call|Incoming call|Outgoing call|Unanswered call)( · \\d+:\\d\\d)?$").find(t)?.let { m ->
         return "📞 " + outcomeLabel(m.groupValues[1]) + m.groupValues[2]
     }
-    return text
+    return name?.let { mentionsNamed(text, it) } ?: text
 }
 
 @Composable

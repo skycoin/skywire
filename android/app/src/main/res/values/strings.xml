@@ -130,6 +130,8 @@
     <string name="chat_notif_join_request">Group join request</string>
     <string name="chat_notif_message_request">Message request</string>
     <string name="chat_notif_group_message">Group message</string>
+    <string name="chat_notif_invite_named">Invite to %1$s</string>
+    <string name="chat_notif_invite">Group invite</string>
     <plurals name="chat_notif_join_waiting">
         <item quantity="one">%1$d waiting to join %2$s</item>
         <item quantity="other">%1$d waiting to join %2$s</item>
@@ -241,6 +243,7 @@
     <string name="vpn_state_blocked">Blocked by killswitch</string>
     <string name="vpn_core_offline">The Skywire core is not running. Start it from the Home tab.</string>
     <string name="vpn_core_starting">Waiting for the Skywire core to come up…</string>
+    <string name="vpn_core_not_answering">The core has been running for over a minute and its API still does not answer. Open its log, and send it with your report.</string>
     <string name="vpn_server">Exit</string>
     <string name="vpn_reconnect">Reconnect</string>
     <string name="vpn_pick_server">Pick an exit below to route this phone through it.</string>
@@ -745,10 +748,10 @@
     <string name="wallet_outputs_none_wallet">This wallet holds no unspent outputs.</string>
     <string name="wallet_usd_value">≈ %1$s</string>
     <string name="wallet_usd_as_of">Price from %1$s</string>
-    <string name="wallet_usd_unavailable">USD price not available now: coinpaprika.com did not answer.</string>
+    <string name="wallet_usd_unavailable">USD price not available now: coinpaprika.com and coingecko.com did not answer.</string>
     <string name="wallet_tx_usd_now">Value now</string>
     <string name="settings_wallet_prices">Prices in US dollars</string>
-    <string name="settings_wallet_prices_hint">Show wallet balances and amounts in USD too. Prices come from coinpaprika.com, which then sees this phone\'s internet address and which coins you look at. Off by default.</string>
+    <string name="settings_wallet_prices_hint">Show wallet balances and amounts in USD too. Prices come from coinpaprika.com, or from coingecko.com when it does not answer. The service asked sees this phone\'s internet address and which coins you look at. Off by default.</string>
     <string name="settings_phone_contacts">Show in the phone’s contacts</string>
     <string name="settings_phone_contacts_hint">Copies the visor’s contact book into the phone’s Contacts app, under a Skywire account it cannot edit. Any app allowed to read your contacts can then read these names and keys. Off by default.</string>
     <string name="settings_phone_contacts_denied">Contacts access was denied. Allow it for Skywire in the phone’s settings to turn this on.</string>
@@ -1315,6 +1318,7 @@
     <string name="chat_note_invite_accepted">Invite accepted.</string>
     <string name="chat_note_invite_declined">Invite declined.</string>
     <string name="chat_note_decline_failed">Decline failed: %1$s</string>
+    <string name="chat_note_contact_book_failed">Could not save the contact to the visor contact book: %1$s</string>
     <string name="chat_note_contact_removed">Contact removed.</string>
     <string name="chat_note_profile_published">Profile published.</string>
     <string name="chat_note_profile_cleared">Profile cleared.</string>
@@ -1367,7 +1371,7 @@
     <string name="chat_allow_notifications">Allow notifications</string>
     <string name="chat_already_in_book">This key is already in your address book.</string>
     <string name="chat_approval">Approve new contacts first</string>
-    <string name="chat_approval_sub">Messages from people you have not saved or written to wait under Requests until you accept them.</string>
+    <string name="chat_approval_sub">Messages from people you have not saved or written to wait under Requests until you accept them. Their calls do not ring, and show there as missed.</string>
     <string name="chat_approval_needed">approval needed</string>
     <string name="chat_approval_join_hint">An admin approves each request. You get in — and get the key — once they do.</string>
     <string name="chat_open_join_hint">Open admission: you are let in as soon as you ask.</string>
@@ -1851,5 +1855,8 @@
     <string name="dex_remove_recent">Remove from list</string>
     <string name="dex_error_not_connected">Not connected to a market.</string>
     <string name="dex_reconnected">Reconnected to the market. Try again.</string>
+    <string name="dex_notif_market_unreachable">Could not reach market %1$s</string>
+    <string name="dex_notif_market_connected">Connected to market %1$s</string>
+    <string name="dex_notif_stopped">The trading client stopped unexpectedly.</string>
     <!-- skydex-native:end -->
 </resources>

@@ -51,6 +51,8 @@ data class VpnUiState(
     val coreState: CoreState = CoreState.Stopped,
     /** The local API answered — without it nothing on this screen works. */
     val apiUp: Boolean = false,
+    /** When the screen started waiting for a running core's API, epoch ms; 0 when not waiting. */
+    val apiWaitSinceMs: Long = 0,
     val app: AppState? = null,
     val connection: AppConnection? = null,
     /** What [SkyVpnService] has done with the phone's network interface. */
@@ -245,11 +247,12 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             CoreServiceState.state.collectLatest { core ->
                 mutable.update {
-                    it.copy(coreState = core, apiUp = false, app = null, connection = null)
+                    it.copy(coreState = core, apiUp = false, apiWaitSinceMs = 0, app = null, connection = null)
                 }
                 if (core is CoreState.Running) {
+                    mutable.update { it.copy(apiWaitSinceMs = System.currentTimeMillis()) }
                     while (!api.ping()) delay(PING_INTERVAL_MS)
-                    mutable.update { it.copy(apiUp = true) }
+                    mutable.update { it.copy(apiUp = true, apiWaitSinceMs = 0) }
                     coroutineScope {
                         // The exit list first and on its own. It rides dmsg
                         // and takes seconds, and it used to wait behind the

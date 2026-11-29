@@ -3,6 +3,8 @@ package com.skycoin.skywire
 import com.skycoin.skywire.core.NetIface
 import com.skycoin.skywire.core.hotspotAddresses
 import com.skycoin.skywire.core.isPrivateIpv4
+import com.skycoin.skywire.ui.vpn.HOTSPOT_BOUNCE_MS
+import com.skycoin.skywire.ui.vpn.hotspotSettingsBounced
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,5 +76,13 @@ class VpnHotspotTest {
         listOf("172.15.0.1", "172.32.0.1", "192.169.0.1", "8.8.8.8", "100.64.0.1", "not.an.ip.x", "10.0.0").forEach {
             assertFalse(it, isPrivateIpv4(it))
         }
+    }
+
+    @Test
+    fun aSettingsScreenThatClosesAtOnceIsPassedOver() {
+        // Honor opens TetherSettings and closes it at once (bug channel #153).
+        assertTrue(hotspotSettingsBounced(openedAt = 10_000, resumedAt = 10_400))
+        assertFalse(hotspotSettingsBounced(openedAt = 10_000, resumedAt = 10_000 + HOTSPOT_BOUNCE_MS))
+        assertFalse(hotspotSettingsBounced(openedAt = 10_000, resumedAt = 25_000))
     }
 }

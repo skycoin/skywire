@@ -80,6 +80,8 @@ fun ContactsScreen(vm: ChatViewModel, pick: Boolean, onBack: () -> Unit) {
     val avatars by repo.store.avatarsChanged.collectAsState()
     var query by remember { mutableStateOf("") }
     var removing by remember { mutableStateOf<String?>(null) }
+    // The dashboard's Contacts page edits the same book while this screen is closed.
+    LaunchedEffect(Unit) { repo.syncContacts() }
     val q = query.trim().lowercase()
     val list = local.contacts
         .filter { q.isEmpty() || it.contains(q) || names[it]?.lowercase()?.contains(q) == true }

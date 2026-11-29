@@ -139,6 +139,8 @@
     <string name="chat_notif_join_request">入群申请</string>
     <string name="chat_notif_message_request">消息请求</string>
     <string name="chat_notif_group_message">群消息</string>
+    <string name="chat_notif_invite_named">邀请加入 %1$s</string>
+    <string name="chat_notif_invite">群组邀请</string>
     <plurals name="chat_notif_join_waiting">
         <item quantity="other">%1$d 人等待加入 %2$s</item>
     </plurals>
@@ -244,6 +246,7 @@
     <string name="vpn_state_blocked">已被断网保护阻断</string>
     <string name="vpn_core_offline">Skywire 核心未运行。请从“首页”启动。</string>
     <string name="vpn_core_starting">正在等待 Skywire 核心启动…</string>
+    <string name="vpn_core_not_answering">核心已运行超过一分钟，但其 API 仍无响应。请打开它的日志，并随问题反馈一起发送。</string>
     <string name="vpn_server">出口</string>
     <string name="vpn_reconnect">重新连接</string>
     <string name="vpn_pick_server">在下方选择一个出口，让本机流量经由它转发。</string>
@@ -709,10 +712,10 @@
     <string name="wallet_outputs_none_wallet">本钱包没有未花费输出。</string>
     <string name="wallet_usd_value">≈ %1$s</string>
     <string name="wallet_usd_as_of">价格更新于 %1$s</string>
-    <string name="wallet_usd_unavailable">暂时无法获取美元价格：coinpaprika.com 没有响应。</string>
+    <string name="wallet_usd_unavailable">暂时无法获取美元价格：coinpaprika.com 和 coingecko.com 都没有响应。</string>
     <string name="wallet_tx_usd_now">当前价值</string>
     <string name="settings_wallet_prices">以美元显示价格</string>
-    <string name="settings_wallet_prices_hint">同时以美元显示钱包余额和金额。价格来自 coinpaprika.com，它会因此看到这部手机的网络地址以及你查看的币种。默认关闭。</string>
+    <string name="settings_wallet_prices_hint">同时以美元显示钱包余额和金额。价格来自 coinpaprika.com，它没有响应时改用 coingecko.com。被查询的服务会看到这部手机的网络地址以及你查看的币种。默认关闭。</string>
     <string name="settings_phone_contacts">显示在手机通讯录中</string>
     <string name="settings_phone_contacts_hint">把节点的通讯录复制到手机的通讯录应用中，放在一个不可编辑的 Skywire 账户下。任何有权读取通讯录的应用都能读到这些名称和密钥。默认关闭。</string>
     <string name="settings_phone_contacts_denied">通讯录权限被拒绝。请在手机设置中为 Skywire 允许后再开启。</string>
@@ -1261,6 +1264,7 @@
     <string name="chat_note_invite_accepted">已接受邀请。</string>
     <string name="chat_note_invite_declined">已拒绝邀请。</string>
     <string name="chat_note_decline_failed">拒绝失败：%1$s</string>
+    <string name="chat_note_contact_book_failed">无法将联系人保存到节点通讯录：%1$s</string>
     <string name="chat_note_contact_removed">联系人已移除。</string>
     <string name="chat_note_profile_published">资料已发布。</string>
     <string name="chat_note_profile_cleared">资料已清除。</string>
@@ -1313,7 +1317,7 @@
     <string name="chat_allow_notifications">允许通知</string>
     <string name="chat_already_in_book">此公钥已在你的通讯录中。</string>
     <string name="chat_approval">新联系人需先批准</string>
-    <string name="chat_approval_sub">来自你未保存或未联系过的人的消息，会放在“申请”中，直到你接受为止。</string>
+    <string name="chat_approval_sub">来自你未保存或未联系过的人的消息，会放在“申请”中，直到你接受为止。他们的来电不会响铃，会在那里显示为未接来电。</string>
     <string name="chat_approval_needed">需要批准</string>
     <string name="chat_approval_join_hint">每个申请都由管理员批准。批准后，你才能加入并获得密钥。</string>
     <string name="chat_open_join_hint">开放加入：一经申请即可加入。</string>
@@ -1797,5 +1801,8 @@
     <string name="dex_remove_recent">从列表中移除</string>
     <string name="dex_error_not_connected">未连接到市场。</string>
     <string name="dex_reconnected">已重新连接到市场。请再试一次。</string>
+    <string name="dex_notif_market_unreachable">无法连接到市场 %1$s</string>
+    <string name="dex_notif_market_connected">已连接到市场 %1$s</string>
+    <string name="dex_notif_stopped">交易客户端意外停止。</string>
     <!-- skydex-native:end -->
 </resources>

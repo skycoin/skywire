@@ -283,7 +283,8 @@ jobs:
         run: |
           # module@tag from the proxy: there is no work tree in this job, so
           # nothing here can dirty the build and no clean-tree gate applies.
-          go install -trimpath -ldflags "-s -w" \
+          # voiceaudio: without it a desktop call has no mic or speaker (bug channel #150).
+          go install -trimpath -tags voiceaudio -ldflags "-s -w" \
             ${{ env.MODULE }}@${{ env.RELEASE_TAG }}
 
           mkdir -p bin
@@ -358,7 +359,8 @@ jobs:
         run: |
           # module@tag from the proxy: there is no work tree in this job, so
           # nothing here can dirty the build and no clean-tree gate applies.
-          go install -trimpath -ldflags "-s -w" \
+          # voiceaudio: without it a desktop call has no mic or speaker (bug channel #150).
+          go install -trimpath -tags voiceaudio -ldflags "-s -w" \
             ${{ env.MODULE }}@${{ env.RELEASE_TAG }}
 
           mkdir -p bin
