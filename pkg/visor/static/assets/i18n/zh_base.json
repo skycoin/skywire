@@ -2292,6 +2292,8 @@
       "add-contact-prompt": "Contact name",
       "delete-mine": "Delete for me",
       "delete-mine-confirm": "Delete this message from this visor only?",
+      "delete-all": "Delete for everyone",
+      "delete-all-confirm": "Delete this message for everyone? A member who already saved it keeps a copy.",
       "settings": "Chat settings",
       "my-name": "My name",
       "clear-avatar": "Remove picture",

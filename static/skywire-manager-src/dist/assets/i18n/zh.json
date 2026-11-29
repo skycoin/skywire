@@ -2292,6 +2292,8 @@
       "add-contact-prompt": "联系人名称",
       "delete-mine": "仅为我删除",
       "delete-mine-confirm": "仅从此节点删除这条消息？",
+      "delete-all": "对所有人删除",
+      "delete-all-confirm": "要对所有人删除这条消息吗？已保存的成员仍会保留副本。",
       "settings": "聊天设置",
       "my-name": "我的名称",
       "clear-avatar": "移除头像",

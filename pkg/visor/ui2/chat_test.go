@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,6 +216,31 @@ func TestChatSenderAndRole(t *testing.T) {
 	require.Contains(t, out, `title="`+peer.Hex()+`"`)
 	c.Names = map[string]string{peer.Hex(): "Bob"}
 	require.Contains(t, renderEN(t, ChatRoomLog(c)), ">Bob<")
+}
+
+// An admin gets "Delete for everyone" on other members' messages, except a
+// promoted admin on the founder's. A plain member gets none.
+func TestChatRemoveForEveryone(t *testing.T) {
+	me, _ := cipher.GenerateKeyPair()
+	founder, _ := cipher.GenerateKeyPair()
+	peer, _ := cipher.GenerateKeyPair()
+	now := time.Now()
+	g := visorapi.GroupInfo{ID: "g1", Name: "room", Role: "member", Status: "active", OwnerPK: founder,
+		Admins: []cipher.PubKey{founder, me}, Members: []cipher.PubKey{founder, me, peer}, CanPost: true}
+	c := Chat{PK: me.Hex(), Mode: "groups", Groups: []visorapi.GroupInfo{g}, Voice: Voice{Off: true}}
+	c.Group = &c.Groups[0]
+	c.GMsgs = []visorapi.GroupMessage{
+		{GroupID: "g1", SenderPK: peer, Text: "spam", TS: now},
+		{GroupID: "g1", SenderPK: founder, Text: "rules", TS: now.Add(time.Second)},
+	}
+	c.AllGMsgs = c.GMsgs
+	out := renderEN(t, ChatRoomLog(c))
+	require.Equal(t, 1, strings.Count(out, `data-act="remove"`), "the peer's message only")
+	require.Contains(t, out, `&#34;from&#34;:&#34;`+peer.Hex())
+	require.Contains(t, out, "Delete this message for everyone?")
+
+	c.Groups[0].Admins = []cipher.PubKey{founder}
+	require.NotContains(t, renderEN(t, ChatRoomLog(c)), `data-act="remove"`)
 }
 
 func TestChatAvatarPick(t *testing.T) {

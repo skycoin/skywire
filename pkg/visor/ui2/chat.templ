@@ -306,6 +306,9 @@ templ chatBubble(c Chat, l ChatLine) {
 				if l.Out && c.Mode == "groups" && l.TSNano != 0 {
 					<button class="icon-btn" type="button" data-act="unsend" hx-post={ c.url("/groups/unsend") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "ts": strconv.FormatInt(l.TSNano, 10)}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
 				}
+				if c.RemoveAllowed(l) {
+					<button class="icon-btn" type="button" data-act="remove" hx-post={ c.url("/groups/remove") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "from": l.From, "ts": strconv.FormatInt(l.TSNano, 10)}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-all-confirm") } title={ T(ctx, "ui2.chat.delete-all") } aria-label={ T(ctx, "ui2.chat.delete-all") }><span class="mi">delete_forever</span></button>
+				}
 			</div>
 		}
 	</div>
@@ -929,6 +932,7 @@ templ chatMsgMenu(c Chat) {
 		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="select" data-show="any"><span class="mi">check_circle</span>{ T(ctx, "ui2.chat.select") }</button>
 		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="delete" data-show="delete"><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete") }</button>
 		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="unsend" data-show="unsend"><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete") }</button>
+		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="remove" data-show="remove"><span class="mi">delete_forever</span>{ T(ctx, "ui2.chat.delete-all") }</button>
 		<button class="tg-menu-item warn" type="button" role="menuitem" data-msg-act="forget" data-show="forget"><span class="mi">remove_circle_outline</span>{ T(ctx, "ui2.chat.delete-mine") }</button>
 	</div>
 }

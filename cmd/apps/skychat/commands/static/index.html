@@ -87,6 +87,7 @@
       "Save to Saved Messages": "保存到已保存的消息",
       "Delete for me": "对我删除",
       "Delete for everyone": "对所有人删除",
+      "Delete this message for everyone?\n\nA member who already saved it keeps a copy.": "要对所有人删除这条消息吗？\n\n已保存的成员仍会保留副本。",
       "Message not yet confirmed — try again in a moment.": "消息尚未确认——请稍后再试。",
       "Delete failed: {error}": "删除失败：{error}",
       "Voice message": "语音消息",
@@ -714,6 +715,7 @@
       "Save to Saved Messages": "Guardar en Mensajes guardados",
       "Delete for me": "Borrar para mí",
       "Delete for everyone": "Borrar para todos",
+      "Delete this message for everyone?\n\nA member who already saved it keeps a copy.": "¿Borrar este mensaje para todos?\n\nUn miembro que ya lo guardó conserva una copia.",
       "Message not yet confirmed — try again in a moment.": "El mensaje aún no está confirmado. Inténtalo de nuevo en un momento.",
       "Delete failed: {error}": "No se pudo borrar: {error}",
       "Voice message": "Mensaje de voz",
@@ -1341,6 +1343,7 @@
       "Save to Saved Messages": "Enregistrer dans Messages enregistrés",
       "Delete for me": "Supprimer pour moi",
       "Delete for everyone": "Supprimer pour tous",
+      "Delete this message for everyone?\n\nA member who already saved it keeps a copy.": "Supprimer ce message pour tous ?\n\nUn membre qui l’a déjà enregistré en garde une copie.",
       "Message not yet confirmed — try again in a moment.": "Message pas encore confirmé — réessayez dans un instant.",
       "Delete failed: {error}": "Échec de la suppression : {error}",
       "Voice message": "Message vocal",
@@ -7947,12 +7950,15 @@
           } else {
             canDeleteAll = !!this._dmWireId(msg);
           }
+        } else {
+          canDeleteAll = this._groupRemoveAllowed(row);
         }
         const menu = document.createElement('div');
         menu.className = 'msg-menu';
         menu.id = 'msgMenu';
         menu.dataset.mid = row.dataset.mid || '';
         menu.dataset.tsnano = row.dataset.tsnano || '';
+        if (!isOwn) menu.dataset.sender = row.dataset.sender || '';
         let html = '';
         // A file message's verbs lead the menu — the bubble itself no longer
         // carries them. Download is offered for the served copy (same rule
@@ -8089,17 +8095,19 @@
       deleteForAll() {
         const menu = document.getElementById('msgMenu');
         if (!menu) return;
-        const mid = menu.dataset.mid;
+        const mid = menu.dataset.mid, sender = menu.dataset.sender || '';
         this.closeMsgMenu();
         if (this.group) {
           const tsNano = menu.dataset.tsnano, gid = this.group;
           if (!tsNano) { this.showToast(t('Message not yet confirmed — try again in a moment.'), 'error'); return; }
+          if (sender && !confirm(t('Delete this message for everyone?\n\nA member who already saved it keeps a copy.'))) return;
           // Optimistic local removal (+ remember, so a late echo can't re-add it).
           this.messages[gid] = (this.messages[gid] || []).filter(m => String(m.mid) !== String(mid));
           this._afterRemoval(gid);
           this.hiddenGroup.add(this._groupHideKey(gid, tsNano)); this._saveHiddenGroup();
           this._rerenderActive();
-          fetch(`/group/${gid}/message?ts=${encodeURIComponent(tsNano)}`, { method: 'DELETE' })
+          const who = sender ? `&sender=${encodeURIComponent(sender)}` : '';
+          fetch(`/group/${gid}/message?ts=${encodeURIComponent(tsNano)}${who}`, { method: 'DELETE' })
             .then(res => { if (!res.ok) res.text().then(body => this.showToast(t('Delete failed: {error}', { error: body }), 'error')); })
             .catch(e => this.showToast(e.message, 'error'));
           return;
@@ -12645,6 +12653,9 @@
         let canDeleteAll = false;
         if (isOwn) {
           canDeleteAll = this.group ? !!row.dataset.tsnano : !!this._dmWireId(msg);
+        } else {
+          canDeleteAll = this._groupRemoveAllowed(row);
+          stage.dataset.sender = row.dataset.sender || '';
         }
 
         document.getElementById('msgSheetPreview').textContent =
@@ -15093,6 +15104,17 @@
 
       // _groupInfo returns the cached GroupInfo for the open group.
       _groupInfo() { return this.groups.find(g => g.id === this.group) || null; }
+
+      // _groupRemoveAllowed is whether this visor, as a group admin, may
+      // delete another member's message for everyone. Only the founder may
+      // delete the founder's messages.
+      _groupRemoveAllowed(row) {
+        if (!this.group || !row.dataset.tsnano || !/^[0-9a-f]{66}$/i.test(row.dataset.sender || '')) return false;
+        const info = this._groupInfo();
+        if (!this._isGroupAdmin(info)) return false;
+        const owner = String(info.owner_pk || '').toLowerCase();
+        return row.dataset.sender.toLowerCase() !== owner || owner === this.myPK;
+      }
 
       // ---- Peer card ---------------------------------------------------
 

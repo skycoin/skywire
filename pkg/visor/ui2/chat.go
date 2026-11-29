@@ -649,6 +649,15 @@ func (c Chat) Moderator() bool {
 	return false
 }
 
+// RemoveAllowed is whether this visor may delete another member's room
+// message for everyone. Only the founder may delete the founder's messages.
+func (c Chat) RemoveAllowed(l ChatLine) bool {
+	if c.Mode != "groups" || l.Out || l.TSNano == 0 || !c.Moderator() {
+		return false
+	}
+	return l.From != c.Group.OwnerPK.Hex() || c.Owner()
+}
+
 // Owner is whether this visor owns the open room.
 func (c Chat) Owner() bool { return c.Group != nil && c.Group.Role == "owner" }
 

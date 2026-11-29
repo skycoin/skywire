@@ -24,6 +24,7 @@ type groupAPI struct {
 	joined   visorapi.GroupJoinArgs
 	sent     []visorapi.GroupSendArgs
 	unsent   []visorapi.GroupUnsendArgs
+	removed  []visorapi.GroupRemoveMessageArgs
 	deleted  []string
 	left     []string
 	promoted []cipher.PubKey
@@ -67,6 +68,10 @@ func (a *groupAPI) GroupFileKey(args visorapi.GroupFileKeyArgs) (visorapi.GroupF
 		Open:      [][]byte{a.fileKey},
 		Encrypted: true,
 	}, nil
+}
+func (a *groupAPI) GroupRemoveMessage(args visorapi.GroupRemoveMessageArgs) error {
+	a.removed = append(a.removed, args)
+	return nil
 }
 func (a *groupAPI) GroupUnsend(args visorapi.GroupUnsendArgs) error {
 	a.unsent = append(a.unsent, args)

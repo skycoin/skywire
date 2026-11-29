@@ -66,6 +66,33 @@ func TestGroupDeleteEndpoint(t *testing.T) {
 	}
 }
 
+// With ?sender= the request is an admin removing another member's message:
+// one GroupRemoveMessage call, and no tombstone or prune of our own feed.
+func TestGroupDeleteEndpoint_AdminRemove(t *testing.T) {
+	fake := &groupAPI{}
+	withFakePairRPC(t, fake)
+	sender, _ := cipher.GenerateKeyPair()
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodDelete, "/group/gid-1/message?ts=1700000000000000123&sender="+sender.Hex(), nil)
+	groupItemHandler()(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("DELETE message: code=%d body=%q", rr.Code, rr.Body.String())
+	}
+	if len(fake.removed) != 1 || fake.removed[0].SenderPK != sender || fake.removed[0].TS != 1700000000000000123 || fake.removed[0].ID != "gid-1" {
+		t.Fatalf("expected one remove call, got %+v", fake.removed)
+	}
+	if len(fake.sent) != 0 || len(fake.unsent) != 0 {
+		t.Fatalf("an admin remove must not touch our own feed: sent=%+v unsent=%+v", fake.sent, fake.unsent)
+	}
+
+	rr = httptest.NewRecorder()
+	groupItemHandler()(rr, httptest.NewRequest(http.MethodDelete, "/group/gid-1/message?ts=1&sender=nope", nil))
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("bad sender: code=%d, want 400", rr.Code)
+	}
+}
+
 func TestGroupHistory_FiltersDeleted(t *testing.T) {
 	author, _ := cipher.GenerateKeyPair()
 	target := time.Unix(0, 1700000000000000000).UTC()
