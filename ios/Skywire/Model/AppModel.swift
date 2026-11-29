@@ -14,6 +14,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var coreState: CoreState = .stopped
     /// The local API has answered /api/ping since the core last came up.
     @Published private(set) var apiUp = false
+    /// Since when a running core's API has not answered; nil while it answers or the core is not running.
+    @Published private(set) var apiWaitSince: Date?
     /// A Connect, Disconnect or restart is in progress.
     @Published private(set) var busy = false
     /// Why the last of those failed, in the core's words.
@@ -333,9 +335,11 @@ final class AppModel: ObservableObject {
         if state == .failed { scheduleRestart() }
         if state != .running {
             apiUp = false
+            apiWaitSince = nil
             network.stop()
         } else if !wasRunning {
             publicKey = readPublicKey()
+            apiWaitSince = Date()
             Task { await waitForAPI() }
         }
     }
@@ -388,6 +392,7 @@ final class AppModel: ObservableObject {
         while coreState == .running, !apiUp {
             if await client.ping() {
                 apiUp = true
+                apiWaitSince = nil
                 break
             }
             try? await Task.sleep(for: .milliseconds(700))

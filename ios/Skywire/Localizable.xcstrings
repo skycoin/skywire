@@ -32714,6 +32714,35 @@
         }
       }
     },
+    "vpn_core_not_answering" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The core has been running for over a minute and its API still does not answer. Open its log, and send it with your report."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El núcleo lleva más de un minuto en marcha y su API sigue sin responder. Abre su registro y envíalo con tu informe."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le cœur tourne depuis plus d’une minute et son API ne répond toujours pas. Ouvrez son journal et joignez-le à votre signalement."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "核心已运行超过一分钟，但其 API 仍无响应。请打开它的日志，并随问题反馈一起发送。"
+          }
+        }
+      }
+    },
     "vpn_core_offline" : {
       "extractionState" : "manual",
       "localizations" : {

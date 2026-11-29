@@ -60,8 +60,18 @@ struct VpnView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 if !app.connected {
-                    Text(app.coreState == .stopped ? L10n.key("vpn_core_offline") : L10n.key("vpn_core_starting"))
-                        .skyText(.bodyMedium).foregroundStyle(Color.skyOnSurfaceVariant)
+                    // A running core that never answers left testers on "waiting" with nothing to send us.
+                    TimelineView(.periodic(from: .now, by: 5)) { tick in
+                        let stuck = Self.coreStuck(waitingSince: app.apiWaitSince, now: tick.date)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(app.coreState == .stopped ? L10n.key("vpn_core_offline") : stuck ? L10n.key("vpn_core_not_answering") : L10n.key("vpn_core_starting"))
+                                .skyText(.bodyMedium).foregroundStyle(Color.skyOnSurfaceVariant)
+                            if stuck {
+                                Button { navigator.push(.logs(.process)) } label: { Text("view_logs") }
+                                    .buttonStyle(.tonal)
+                            }
+                        }
+                    }
                 } else {
                     Button {} label: { Text("connect").frame(maxWidth: .infinity) }
                         .buttonStyle(.filled)
@@ -71,6 +81,12 @@ struct VpnView: View {
             }
             .padding(.top, 16)
         }
+    }
+
+    /// A running core whose API has not answered for a minute (Android: VpnScreen API_WAIT_STUCK_MS).
+    static func coreStuck(waitingSince: Date?, now: Date) -> Bool {
+        guard let waitingSince else { return false }
+        return now.timeIntervalSince(waitingSince) > 60
     }
 
     /// NetworkAddressCard: this device's public address, and where traffic exits (not through SkyVPN).
