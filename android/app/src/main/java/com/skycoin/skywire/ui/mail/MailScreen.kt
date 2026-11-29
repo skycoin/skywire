@@ -102,11 +102,13 @@ import com.skycoin.skywire.core.VoiceCalls
 import com.skycoin.skywire.ui.components.HelpTopic
 import com.skycoin.skywire.ui.components.SectionCard
 import com.skycoin.skywire.ui.components.SkyTopBar
+import com.skycoin.skywire.ui.components.showMessages
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlinx.coroutines.flow.map
 
 /**
  * Skymail: the visor's own mailbox, e-mail between visors over Skywire. One
@@ -117,11 +119,8 @@ import java.util.Locale
 fun MailScreen(onBack: () -> Unit, viewModel: MailViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(state.notice) {
-        state.notice?.let {
-            snackbar.showSnackbar(it)
-            viewModel.noticeShown()
-        }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.notice }, viewModel::noticeShown)
     }
     val pending by DeepLinks.pendingMail.collectAsState()
     LaunchedEffect(pending) { if (pending != null) viewModel.onPendingLink() }

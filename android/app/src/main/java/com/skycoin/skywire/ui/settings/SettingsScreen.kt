@@ -79,8 +79,10 @@ import com.skycoin.skywire.ui.components.HelpTopic
 import com.skycoin.skywire.ui.components.SkyTopBar
 import com.skycoin.skywire.ui.components.findFragmentActivity
 import com.skycoin.skywire.ui.components.shortPk
+import com.skycoin.skywire.ui.components.showMessages
 import com.skycoin.skywire.wallet.WalletPrices
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -134,11 +136,8 @@ fun SettingsScreen(
         viewModel.updateRevealed()
     }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { message ->
-            snackbar.showSnackbar(message)
-            viewModel.messageShown()
-        }
+    LaunchedEffect(viewModel) {
+        snackbar.showMessages(viewModel.uiState.map { it.message }, viewModel::messageShown)
     }
 
     val exportPicker = rememberLauncherForActivityResult(

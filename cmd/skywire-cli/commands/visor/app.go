@@ -301,9 +301,22 @@ tokenizer the on-disk config file uses (whitespace separates,
 
 Examples:
   skywire cli visor app args skycoin-web "skycoin web --host 127.0.0.1 --port 8002 --node-url http://127.0.0.1:6420"
-  skywire cli visor app args skycoin-daemon "skycoin daemon --enable-all-api-sets=true --log-level=debug"`,
-	Args: cobra.ExactArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
+  skywire cli visor app args skycoin-daemon "skycoin daemon --enable-all-api-sets=true --log-level=debug"
+  skywire cli visor app args skychat "--pair-enable --persist"
+
+CLI flags such as --rpc go before the app name. Everything after the
+name is the app's args, even when it starts with --.`,
+	// The args string often starts with --, which cobra would take as
+	// a flag, so flags are parsed by hand up to the app name.
+	DisableFlagParsing: true,
+	Run: func(cmd *cobra.Command, rawArgs []string) {
+		args, err := appArgsSplitFlags(cmd, rawArgs)
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		if args == nil {
+			return
+		}
 		appName := args[0]
 		shellStr := args[1]
 		rpcClient, err := clirpc.Client(cmd.Flags())
@@ -319,6 +332,47 @@ Examples:
 		internal.Catch(cmd.Flags(), rpcClient.SetAppArgs(appName, toks))
 		internal.PrintOutput(cmd.Flags(), "OK", "OK\n")
 	},
+}
+
+// appArgsSplitFlags parses CLI flags before the app name and returns the
+// name and the args string. It returns nil after printing help.
+func appArgsSplitFlags(cmd *cobra.Command, rawArgs []string) ([]string, error) {
+	cmd.InheritedFlags()
+	nameAt := -1
+	for i := 0; i < len(rawArgs); i++ {
+		a := rawArgs[i]
+		if a == "-h" || a == "--help" {
+			return nil, cmd.Help()
+		}
+		if !strings.HasPrefix(a, "-") {
+			nameAt = i
+			break
+		}
+		if strings.Contains(a, "=") {
+			continue
+		}
+		f := cmd.Flags().Lookup(strings.TrimLeft(a, "-"))
+		if f == nil && len(a) == 2 {
+			f = cmd.Flags().ShorthandLookup(a[1:])
+		}
+		if f != nil && f.NoOptDefVal == "" {
+			i++
+		}
+	}
+	if nameAt < 0 {
+		return nil, errors.New("usage: skywire cli visor app args <name> <shell-string>")
+	}
+	if err := cmd.Flags().Parse(rawArgs[:nameAt]); err != nil {
+		return nil, err
+	}
+	rest := rawArgs[nameAt+1:]
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return nil, errors.New("usage: skywire cli visor app args <name> <shell-string>")
+	}
+	return []string{rawArgs[nameAt], strings.Join(rest, " ")}, nil
 }
 
 var envAppCmd = &cobra.Command{

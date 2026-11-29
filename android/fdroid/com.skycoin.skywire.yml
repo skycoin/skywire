@@ -129,7 +129,9 @@ Builds:
       # never switches to a downloaded toolchain. TinyGo needs this too: it
       # refuses to compile with a newer Go than the one it was built with.
       - git -C $$go$$ checkout -q -f "go$(sed -n 's/^go //p' go.mod)"
-      - (cd $$go$$/src && ./make.bash)
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
       - export PATH="$$go$$/bin:$PATH" GOTOOLCHAIN=local
       - go version
       # TinyGo from the srclib, linked against Debian's LLVM 19 (-tags=llvm19,
@@ -145,8 +147,10 @@ Builds:
       - git -C $$tinygo$$/llvm-project fetch -q --depth=1 --filter=blob:none
         https://github.com/tinygo-org/llvm-project "$(cat $$tinygo$$/llvm-version.txt)"
       - git -C $$tinygo$$/llvm-project checkout -q FETCH_HEAD
-      - (cd $$tinygo$$ && GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
-        go build -tags=llvm19 -o build/tinygo .)
+      - pushd $$tinygo$$
+      - GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org go build -tags=llvm19
+        -o build/tinygo .
+      - popd
       - export PATH="$$tinygo$$/build:$PATH"
       - tinygo version
       # From here on nothing is downloaded: skywire builds from vendor/, and
