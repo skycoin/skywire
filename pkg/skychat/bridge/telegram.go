@@ -27,8 +27,8 @@ const telegramTextLimit = 4096
 const (
 	seenLimit       = 1024
 	sentEchoLimit   = 256
-	profileCacheTTL = time.Hour
-	profileMissTTL  = 10 * time.Minute
+	profileCacheTTL = 10 * time.Minute
+	profileMissTTL  = time.Minute
 	backoffMin      = time.Second
 	backoffMax      = time.Minute
 )
