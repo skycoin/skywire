@@ -199,6 +199,7 @@ func bridgeTelegramUnit() string {
 [Unit]
 Description=Skychat Telegram bridge
 After=network-online.target skywire.service
+PartOf=skywire.service
 Wants=network-online.target
 
 [Service]
