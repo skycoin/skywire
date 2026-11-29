@@ -13,25 +13,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// iosTunFD is the utun descriptor the packet-tunnel extension handed over
-// (skywire_set_tun_fd), or -1. An app on iOS cannot open a utun itself: the
-// system creates it for the extension, which keeps ownership.
+// iosTunFD is one more than the utun descriptor the packet-tunnel extension
+// handed over (skywire_set_tun_fd), so its zero value means none. An app on iOS
+// cannot open a utun itself: the system creates it for the extension, which
+// keeps ownership.
 var iosTunFD atomic.Int64
-
-func init() { iosTunFD.Store(-1) }
 
 var errIOSNoTun = errors.New("no TUN: the packet-tunnel extension has not handed one over")
 
 // SetIOSTunFD records the extension's utun descriptor for the next device.
 func SetIOSTunFD(fd int) {
-	iosTunFD.Store(int64(fd))
+	iosTunFD.Store(int64(fd) + 1)
 }
 
 // newTUNDevice wraps a duplicate of the extension's descriptor, so closing the
 // device (which unblocks its Read) leaves the extension's own open. Non-blocking,
 // so the Go runtime polls it rather than parking a thread in read(2).
 func newTUNDevice() (TUNDevice, error) {
-	fd := int(iosTunFD.Load())
+	fd := int(iosTunFD.Load()) - 1
 	if fd < 0 {
 		return nil, errIOSNoTun
 	}
