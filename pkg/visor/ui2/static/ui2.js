@@ -584,15 +584,39 @@ document.addEventListener('DOMContentLoaded', function () {
 	// A poll that brings nothing new is not swapped in, and a swap keeps the
 	// reader's place before the browser paints: at the bottom it follows new
 	// messages, scrolled up it stays put and the down button shows a dot.
-	var fromEnd = 0, prevTop = 0, height = 0, first = true, swapped = false, last = {};
-	function down(grew) {
+	var fromEnd = 0, prevTop = 0, height = 0, first = true, swapped = false, last = {}, lastSeen = '';
+	// down shows the jump button while the reader is scrolled up, with the
+	// count of inbound messages that arrived below the last one they saw.
+	function down() {
 		var l = log(), b = document.querySelector('[data-chat-down]');
 		if (!l || !b) return;
-		var away = l.scrollHeight - l.scrollTop - l.clientHeight >= 200;
-		if (!away) b.classList.remove('new');
-		else if (grew) b.classList.add('new');
+		var away = l.scrollHeight - l.scrollTop - l.clientHeight >= 200, ms = l.querySelectorAll('.tg-msg[data-msg]'), n = 0, past = false;
+		if (!away || !lastSeen) lastSeen = ms.length ? ms[ms.length - 1].getAttribute('data-msg') : '';
+		ms.forEach(function (m) {
+			if (past && !m.classList.contains('out')) n++;
+			if (m.getAttribute('data-msg') === lastSeen) past = true;
+		});
+		if (!away || !past) n = 0;
+		var c = b.querySelector('[data-down-count]');
+		if (c) { c.textContent = n > 99 ? '99+' : String(n); c.hidden = n === 0; }
 		b.hidden = !away;
 	}
+	// Each chat keeps its scroll position for this tab, as its distance from
+	// the newest message.
+	function posKey() {
+		var r = root(), id = r && r.getAttribute('data-chat-open');
+		return id ? 'ui2-chat-pos-' + id : '';
+	}
+	var posTimer = 0;
+	function posSave() {
+		var l = log(), k = posKey();
+		if (!l || !k || first) return;
+		try { sessionStorage.setItem(k, String(Math.round(l.scrollHeight - l.scrollTop - l.clientHeight))); } catch (_) { /* private mode */ }
+	}
+	function posLoad() {
+		try { return Number(sessionStorage.getItem(posKey())) || 0; } catch (_) { return 0; }
+	}
+	window.addEventListener('pagehide', posSave);
 	document.addEventListener('htmx:beforeSwap', function (e) {
 		var l = log();
 		if (!l || e.detail.target !== l) return;
@@ -626,11 +650,16 @@ document.addEventListener('DOMContentLoaded', function () {
 	function place() {
 		var l = log();
 		if (!l || !first) return;
-		l.scrollTop = l.scrollHeight;
+		l.scrollTop = l.scrollHeight - l.clientHeight - (posKey() ? posLoad() : 0);
 		first = false;
 		down();
 	}
-	document.addEventListener('scroll', function (e) { if (e.target && e.target.id === 'chat-log') down(); }, true);
+	document.addEventListener('scroll', function (e) {
+		if (!e.target || e.target.id !== 'chat-log') return;
+		down();
+		clearTimeout(posTimer);
+		posTimer = setTimeout(posSave, 150);
+	}, true);
 
 	// Enter sends and Shift+Enter breaks the line, on a keyboard; on a touch
 	// screen Enter breaks the line and the button sends. The box grows with
@@ -969,6 +998,124 @@ document.addEventListener('DOMContentLoaded', function () {
 			poke = setTimeout(function () { if (window.htmx) window.htmx.trigger(document.body, 'chat:new'); }, 250);
 		};
 	}
+
+	// The side panel takes a history entry, so Back closes it before it
+	// leaves the chat, and so do Escape and its close button.
+	function panel() { return document.getElementById('chat-info'); }
+	function panelOpen() { var p = panel(); return !!(p && p.children.length); }
+	function panelClear() { var p = panel(); if (p) { p.innerHTML = ''; p.classList.remove('open'); } }
+	function panelClose() {
+		if (history.state && history.state.tgPanel) history.back();
+		else panelClear();
+	}
+	document.addEventListener('htmx:afterSettle', function () {
+		if (panelOpen() && !(history.state && history.state.tgPanel)) history.pushState({ tgPanel: true }, '');
+	});
+	window.addEventListener('popstate', function () { if (panelOpen()) panelClear(); });
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest || !e.target.closest('[data-clear="#chat-info"]')) return;
+		e.preventDefault();
+		e.stopPropagation();
+		panelClose();
+	}, true);
+
+	function replyCancel(f) {
+		f.querySelector('[data-reply-input]').value = '';
+		f.querySelector('[data-reply-show]').hidden = true;
+	}
+	// replyStep moves the reply target to the message before or after it,
+	// from the newest, as Up and Down do in an empty composer.
+	function replyStep(ta, up) {
+		var f = ta.form, bs = Array.prototype.slice.call(document.querySelectorAll('#chat-log [data-reply]'));
+		var cur = f.querySelector('[data-reply-input]').value;
+		var i = bs.findIndex(function (b) { return b.getAttribute('data-reply') === cur; });
+		if (!up && i < 0) return false;
+		i = up ? (i < 0 ? bs.length - 1 : Math.max(0, i - 1)) : i + 1;
+		if (i >= bs.length) { replyCancel(f); return true; }
+		if (!bs[i]) return false;
+		bs[i].click();
+		var m = bs[i].closest('.tg-msg');
+		if (m) {
+			m.scrollIntoView({ block: 'nearest' });
+			m.classList.add('flash');
+			setTimeout(function () { m.classList.remove('flash'); }, 600);
+		}
+		return true;
+	}
+	// escape closes the innermost thing open: a header menu, the side panel,
+	// a reply, the search, then the chat itself. A draft is never dropped.
+	function escape() {
+		var d = document.querySelector('.tg details[open]');
+		if (d) { d.removeAttribute('open'); return true; }
+		if (panelOpen()) { panelClose(); return true; }
+		var f = document.getElementById('chat-form'), a = document.activeElement;
+		if (f && f.querySelector('[data-reply-input]').value) { replyCancel(f); return true; }
+		var s = document.querySelector('[data-chat-search]');
+		if (s && (a === s || s.value)) {
+			s.value = '';
+			s.dispatchEvent(new Event('input', { bubbles: true }));
+			s.dispatchEvent(new Event('search', { bubbles: true }));
+			s.blur();
+			return true;
+		}
+		if (a && a.matches && a.matches('[data-enter-send]') && a.value) { a.blur(); return true; }
+		if (a && a !== document.body && !(a.matches && a.matches('[data-enter-send], .tg-log, .tg-row'))) return false;
+		var back = document.querySelector('.tg.thread-open .tg-back');
+		if (back) { window.location.href = back.href; return true; }
+		return false;
+	}
+	document.addEventListener('keydown', function (e) {
+		if (!root() || e.defaultPrevented || e.isComposing) return;
+		var t = e.target;
+		if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+			if (escape()) e.preventDefault();
+			return;
+		}
+		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+		if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+			var rows = Array.prototype.filter.call(document.querySelectorAll('#chat-list [data-conv]'), function (r) { return r.offsetParent; });
+			var i = rows.findIndex(function (r) { return r.classList.contains('active'); });
+			var n = i < 0 ? rows[0] : rows[i + (e.key === 'ArrowDown' ? 1 : -1)];
+			if (n) { e.preventDefault(); window.location.href = n.href; }
+			return;
+		}
+		if (!e.ctrlKey && !e.metaKey && !e.shiftKey && t.matches && t.matches('[data-enter-send]') && t.value === '' && replyStep(t, e.key === 'ArrowUp')) e.preventDefault();
+	});
+
+	// Swipe right on a phone closes the side panel, else goes back to the list.
+	var narrow = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false }, swipe = null;
+	document.addEventListener('touchstart', function (e) {
+		swipe = null;
+		if (!narrow.matches || e.touches.length !== 1 || !e.target.closest || e.target.closest('textarea, input, select, .tg-pop-body, .tg-ctx')) return;
+		var el = panelOpen() && e.target.closest('#chat-info') ? panel() : e.target.closest('.tg.thread-open .tg-main');
+		if (!el) return;
+		swipe = { el: el, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false };
+	}, { passive: true });
+	document.addEventListener('touchmove', function (e) {
+		if (!swipe) return;
+		var dx = e.touches[0].clientX - swipe.x, dy = e.touches[0].clientY - swipe.y;
+		if (!swipe.on) {
+			if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; }
+			if (dx < 12) return;
+			swipe.on = true;
+			swipe.el.style.transition = 'none';
+		}
+		swipe.dx = Math.max(0, dx);
+		swipe.el.style.transform = 'translateX(' + swipe.dx + 'px)';
+	}, { passive: true });
+	document.addEventListener('touchend', function () {
+		if (!swipe || !swipe.on) { swipe = null; return; }
+		var s = swipe, done = s.dx > Math.min(100, s.el.offsetWidth * 0.3);
+		swipe = null;
+		s.el.style.transition = 'transform 0.18s ease-out';
+		s.el.style.transform = done ? 'translateX(100%)' : '';
+		if (!done) return;
+		setTimeout(function () {
+			if (s.el.id === 'chat-info') { s.el.style.transform = ''; s.el.style.transition = ''; panelClose(); return; }
+			var back = document.querySelector('.tg.thread-open .tg-back');
+			if (back) window.location.href = back.href;
+		}, 180);
+	});
 
 	function settle() {
 		if (!root()) return;

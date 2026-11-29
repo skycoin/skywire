@@ -267,3 +267,18 @@ func TestChatListRows(t *testing.T) {
 	require.NotContains(t, renderEN(t, ChatList(c, false)), "data-pinned")
 	require.NotContains(t, renderEN(t, ChatPage(c)), `data-ctx="pin"`, "no pin items on a skychat without pins")
 }
+
+func TestChatPeerInfo(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	peer, _ := cipher.GenerateKeyPair()
+	c := Chat{PK: pk.Hex(), Peer: peer.Hex(), Names: map[string]string{peer.Hex(): "Alice"}, Privacy: &ChatPrivacy{}, Voice: Voice{Off: true}}
+	out := renderEN(t, ChatPeerInfo(c))
+	require.Contains(t, out, ">Alice<")
+	require.Contains(t, out, `data-copy="`+peer.Hex()+`"`)
+	require.Contains(t, out, "Add to contacts")
+	require.Contains(t, out, "Block")
+	page := renderEN(t, ChatPage(ChatOf(c, nil)))
+	require.Contains(t, page, `hx-get="visors/`+pk.Hex()+`/chat/info?peer=`+peer.Hex()+`"`)
+	require.Contains(t, page, `data-down-count`)
+	require.Contains(t, page, `id="chat-info"`)
+}

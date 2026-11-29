@@ -2317,7 +2317,10 @@
       "unpin": "取消置顶",
       "pinned": "已置顶",
       "mark-read": "标为已读",
-      "mark-unread": "标为未读"
+      "mark-unread": "标为未读",
+      "profile": "资料",
+      "public-key": "公钥",
+      "in-contacts": "已在联系人中"
     },
     "errors": {
       "visor-unavailable": "节点不可用。",

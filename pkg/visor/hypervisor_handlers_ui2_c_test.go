@@ -44,6 +44,10 @@ func (a *ui2FakeAPI) SkychatPasswordIsSet() (bool, error) { return false, nil }
 
 func (a *ui2FakeAPI) ContactsList() ([]contacts.Contact, error) { return nil, nil }
 
+func (a *ui2FakeAPI) ProfileFetch(cipher.PubKey) (visorapi.Profile, error) {
+	return visorapi.Profile{}, errors.New("offline")
+}
+
 func (a *ui2FakeAPI) GroupList() ([]visorapi.GroupInfo, error) {
 	return nil, errors.New("grouping off")
 }
@@ -290,6 +294,10 @@ func TestUI2ChatIsNative(t *testing.T) {
 	require.NotContains(t, body, "grouping off", "a visor without rooms still reads its direct chats cleanly")
 	_, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/chat?new=1", "", ""))
 	require.Contains(t, body, `id="chat-form"`)
+	peer, _ := cipher.GenerateKeyPair()
+	_, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/chat/info?peer="+peer.Hex(), "", ""))
+	require.Contains(t, body, `id="chat-info"`)
+	require.Contains(t, body, `data-copy="`+peer.Hex()+`"`)
 }
 
 type ui2ProxyAPI struct {
