@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -34,11 +35,25 @@ func newProcLogStore(conf ProcConfig) (LogStore, error) {
 type bBoltLogStore struct {
 	dbpath string
 	bucket []byte
-	mx     sync.RWMutex
+	mx     *sync.Mutex
+}
+
+// logFileLocks holds one mutex per log file for every store in this process. Android's
+// bbolt locks with fcntl, which never blocks its own process (fcntl(2), record locking).
+var logFileLocks sync.Map
+
+// logFileLock is the mutex held around every bbolt open of path in this process.
+func logFileLock(path string) *sync.Mutex {
+	mx, _ := logFileLocks.LoadOrStore(filepath.Clean(path), new(sync.Mutex))
+	return mx.(*sync.Mutex)
 }
 
 // NewBBoltLogStore returns a bbolt implementation of an app log store.
 func NewBBoltLogStore(path, appName string) (_ LogStore, err error) {
+	mx := logFileLock(path)
+	mx.Lock()
+	defer mx.Unlock()
+
 	// Repair-on-corrupt: bbolt panics from inside its batch goroutine
 	// on a corrupt freelist page, which propagates up and crash-loops
 	// the visor during InitConcurrent. Per-app log history is local
@@ -72,6 +87,7 @@ func NewBBoltLogStore(path, appName string) (_ LogStore, err error) {
 	return &bBoltLogStore{
 		dbpath: path,
 		bucket: b,
+		mx:     mx,
 	}, nil
 }
 
@@ -136,8 +152,8 @@ func (l *bBoltLogStore) Store(t time.Time, s string) (err error) {
 
 // LogSince implements LogStore
 func (l *bBoltLogStore) LogsSince(t time.Time) (logs []string, err error) {
-	l.mx.RLock()
-	defer l.mx.RUnlock()
+	l.mx.Lock()
+	defer l.mx.Unlock()
 
 	db, err := bbolt.Open(l.dbpath, 0600, nil)
 	if err != nil {
