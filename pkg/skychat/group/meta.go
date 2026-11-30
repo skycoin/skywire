@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/skychat/profile"
 )
@@ -39,9 +40,11 @@ const metaMaxNameLen = maxCatalogNameLen
 
 // Rename changes a group's display name.
 //
-// Founder-only: members hold mirrors of the founder's record, and a mirror
-// that renames itself is overwritten by its next RefreshMeta. Refusing the
-// write is kinder than letting it silently un-happen.
+// The founder renames its own record, which members re-learn through
+// RefreshMeta. Admins, and members when the group grants PermChangeInfo,
+// rename through a signed ModOpGroupInfo record instead, which every visor
+// applies, the founder included. The founder publishes one too, so members
+// see the change without asking.
 func (m *Manager) Rename(id, name string) (Record, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -50,19 +53,98 @@ func (m *Manager) Rename(id, name string) (Record, error) {
 	if len(name) > metaMaxNameLen {
 		return Record{}, fmt.Errorf("group: rename: name too long (max %d bytes)", metaMaxNameLen)
 	}
-	r, err := m.metaRecord(id, "rename")
+	r, ok, err := m.store.Get(id)
 	if err != nil {
-		return Record{}, err
+		return Record{}, fmt.Errorf("group: rename: get: %w", err)
+	}
+	if !ok {
+		return Record{}, fmt.Errorf("group: rename: no record for %s", id)
+	}
+	if r.Status.Terminal() {
+		return Record{}, errors.New("group: rename: this group is over")
+	}
+	founder := r.FoundedBy(m.myPK)
+	if !founder && !r.MemberMay(m.myPK, PermChangeInfo) {
+		return Record{}, errors.New("group: rename: members of this group can't change its info")
 	}
 	if r.Name == name {
 		return r, nil
 	}
-	r.Name = name
-	if err := m.store.Put(r); err != nil {
+	m.mu.RLock()
+	sess, live := m.sessions[id]
+	m.mu.RUnlock()
+	if !live && !founder {
+		return Record{}, fmt.Errorf("group: rename: no live session for %s", id)
+	}
+	at := time.Now().UTC()
+	if live {
+		if err := sess.PublishGroupInfo(name, at); err != nil {
+			if !founder {
+				return Record{}, fmt.Errorf("group: rename: %w", err)
+			}
+			m.log.WithError(err).WithField("id", id).Debug("group: rename: info record publish failed; members re-learn it from the founder")
+		}
+	}
+	if err := m.store.update(id, func(rec *Record) { rec.Name, rec.NameSetAt = name, at }); err != nil {
 		return Record{}, fmt.Errorf("group: rename: store: %w", err)
 	}
 	m.log.WithField("id", id).WithField("name", name).Info("group: renamed")
-	return r, nil
+	r, _, err = m.store.Get(id)
+	return r, err
+}
+
+// PublishGroupInfo signs a rename to name issued at at, writes it to this
+// session's feed and applies it here.
+func (s *Session) PublishGroupInfo(name string, at time.Time) error {
+	if s == nil || s.pub == nil {
+		return errors.New("group: PublishGroupInfo: no live publisher")
+	}
+	m := ModerationMutation{Op: ModOpGroupInfo, IssuedAt: at.UTC(), GroupName: name}
+	if err := s.modRecordPut(&m, groupInfoPath); err != nil {
+		return fmt.Errorf("group: PublishGroupInfo: %w", err)
+	}
+	s.membersMu.Lock()
+	s.groupInfoApplyLocked(m)
+	s.membersMu.Unlock()
+	return nil
+}
+
+// groupInfoPath is the stable feed path of the rename record.
+const groupInfoPath = ModerationPathPrefix + "/info"
+
+// groupInfoApplyLocked applies a verified rename from an issuer allowed to
+// change the group info, when it is newer than the name held. Caller holds
+// membersMu.
+func (s *Session) groupInfoApplyLocked(m ModerationMutation) bool {
+	r := &s.cfg.Record
+	if !s.memberMayLocked(m.IssuerPK, PermChangeInfo) && !r.FoundedBy(m.IssuerPK) {
+		return false
+	}
+	if !m.IssuedAt.After(r.NameSetAt) {
+		return false
+	}
+	r.Name, r.NameSetAt = m.GroupName, m.IssuedAt.UTC()
+	return true
+}
+
+// SetInfoChangeHandler installs a callback run after a rename record is
+// applied, so the manager can persist the name.
+func (s *Session) SetInfoChangeHandler(f func(name string, at time.Time)) {
+	s.onInfoChange = f
+}
+
+// persistName returns the info change callback installed on every session.
+func (m *Manager) persistName(id string) func(string, time.Time) {
+	return func(name string, at time.Time) {
+		err := m.store.update(id, func(r *Record) {
+			if at.After(r.NameSetAt) {
+				r.Name, r.NameSetAt = name, at
+			}
+		})
+		if err != nil {
+			m.log.WithError(err).WithField("id", id).Debug("group: persistName: store update failed")
+		}
+	}
 }
 
 // SetAvatar sets or clears (empty bytes) a group's picture. Founder-only,

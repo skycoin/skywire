@@ -443,6 +443,25 @@ type Record struct {
 	// ModOpMessageRemove; see message_remove.go.
 	RemovedMessages []RemovedMessage `json:"removed_messages,omitempty"`
 
+	// PinnedMessages holds the latest pin or unpin of each message, capped
+	// at pinRecordsCap. Read the pins through Pins(). Gossiped through
+	// ModOpMessagePin and ModOpMessageUnpin; see message_pin.go.
+	PinnedMessages []PinnedMessage `json:"pinned_messages,omitempty"`
+
+	// MemberPermissions are the rights the group grants non-admin members,
+	// valid only once MemberPermissionsSet. Read them through
+	// Permissions(), which applies the default. SlowModeSec is the slow
+	// mode interval, zero when off, and PermissionsSince is when an admin
+	// set all three. Gossiped through ModOpPermissions; see permissions.go.
+	MemberPermissions    MemberPermissions `json:"member_permissions,omitempty"`
+	MemberPermissionsSet bool              `json:"member_permissions_set,omitempty"`
+	SlowModeSec          uint32            `json:"slow_mode_sec,omitempty"`
+	PermissionsSince     time.Time         `json:"permissions_since,omitempty"`
+
+	// NameSetAt is when the name last changed through ModOpGroupInfo, so
+	// an older rename arriving late does not undo a newer one.
+	NameSetAt time.Time `json:"name_set_at,omitempty"`
+
 	// AESKey is the 32-byte AES-256-GCM key currently used to encrypt
 	// outgoing messages. Set iff Mode == ModePrivate. Reaches a joiner in
 	// the admission response (it no longer travels in the invite link)

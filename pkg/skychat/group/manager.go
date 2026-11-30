@@ -499,7 +499,9 @@ func (m *Manager) SendToGroup(ctx context.Context, id, text string) error {
 		// healthy enough to publish (e.g. CXO node mid-bootstrap).
 		// Only meaningful for member-role sessions — owner role has
 		// nowhere to fall back to.
-		if sess.cfg.Record.Role == RoleMember {
+		// A moderation refusal is final: the relay would only be refused
+		// again, or worse, report success for a message nobody shows.
+		if sess.cfg.Record.Role == RoleMember && !errors.Is(err, ErrPostNotPermitted) {
 			if relayErr := sess.SubmitToOwner(ctx, text); relayErr == nil {
 				m.kickReconnect(ctx, id)
 				_ = m.store.MarkMessage(id, time.Now().UTC()) //nolint:errcheck
@@ -1643,8 +1645,8 @@ func (m *Manager) List() ([]Record, error) { return m.store.List() }
 // BuildInvite encodes an invite link for an admin-side group. Any
 // visor that AdministeredBy on the record can issue invites — the founder
 // implicitly, and explicit Admins entries (set via PromoteAdmin).
-// Non-admin members get an error so the legacy owner-only invariant
-// is preserved on records whose Admins slice is still founder-only.
+// Members may too when the group grants PermAddMembers. Their link names
+// only admins, so admission still follows the group's join policy.
 func (m *Manager) BuildInvite(id string) (string, error) {
 	r, ok, err := m.store.Get(id)
 	if err != nil {
@@ -1653,8 +1655,12 @@ func (m *Manager) BuildInvite(id string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("group: BuildInvite: no record for %s", id)
 	}
-	if !r.AdministeredBy(m.myPK) {
+	if !r.MemberMay(m.myPK, PermAddMembers) || r.Bans(m.myPK) {
 		return "", errors.New("group: BuildInvite: only admins can issue invites")
+	}
+	issuer := m.myPK
+	if !r.AdministeredBy(m.myPK) {
+		issuer = cipher.PubKey{}
 	}
 	inv := Invite{
 		ID:      r.ID,
@@ -1670,7 +1676,7 @@ func (m *Manager) BuildInvite(id string) (string, error) {
 		// demonstrably alive and is the admin most likely to be watching
 		// for the request, and being first also means we're never the
 		// name that falls off the end of the cap.
-		Admins: inviteAdmins(r, m.myPK),
+		Admins: inviteAdmins(r, issuer),
 		// Tell the joiner the price up front so paying it costs no extra
 		// round trip. A stale link just gets challenged.
 		PoWBits: r.JoinPoWRequired(),
@@ -1729,6 +1735,7 @@ func (m *Manager) openLocked(r Record) (*Session, error) {
 	sess.SetRemovedHandler(func() { go func() { _ = m.terminate(r.ID, StatusRemoved) }() }) //nolint:errcheck
 	sess.SetModChangeHandler(m.persistModeration(r.ID))
 	sess.SetMessageRemovedHandler(func(rm RemovedMessage) { m.messageRemovedNotify(r.ID, rm) })
+	sess.SetInfoChangeHandler(m.persistName(r.ID))
 	// Key rotations converge through the same gossip channel, and the
 	// converged key MUST survive a restart — see persistKeys.
 	sess.SetKeyChangeHandler(m.persistKeys(r.ID))

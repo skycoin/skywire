@@ -56,6 +56,13 @@ type ModState struct {
 	PeerBackfillDisabled bool
 	// RemovedMessages mirrors Record.RemovedMessages.
 	RemovedMessages []RemovedMessage
+	// PinnedMessages mirrors Record.PinnedMessages.
+	PinnedMessages []PinnedMessage
+	// The permission fields mirror the Record fields of the same name.
+	MemberPermissions    MemberPermissions
+	MemberPermissionsSet bool
+	SlowModeSec          uint32
+	PermissionsSince     time.Time
 }
 
 // modStateOf builds a snapshot from a Record.
@@ -68,6 +75,11 @@ func modStateOf(r Record) ModState {
 		ReadOnlySince:        r.ReadOnlySince,
 		PeerBackfillDisabled: r.PeerBackfillDisabled,
 		RemovedMessages:      append([]RemovedMessage(nil), r.RemovedMessages...),
+		PinnedMessages:       append([]PinnedMessage(nil), r.PinnedMessages...),
+		MemberPermissions:    r.MemberPermissions,
+		MemberPermissionsSet: r.MemberPermissionsSet,
+		SlowModeSec:          r.SlowModeSec,
+		PermissionsSince:     r.PermissionsSince,
 	}
 }
 
@@ -80,6 +92,24 @@ func (m ModState) applyTo(r *Record) {
 	r.ReadOnlySince = m.ReadOnlySince
 	r.PeerBackfillDisabled = m.PeerBackfillDisabled
 	r.RemovedMessages = append([]RemovedMessage(nil), m.RemovedMessages...)
+	r.PinnedMessages = append([]PinnedMessage(nil), m.PinnedMessages...)
+	r.MemberPermissions = m.MemberPermissions
+	r.MemberPermissionsSet = m.MemberPermissionsSet
+	r.SlowModeSec = m.SlowModeSec
+	r.PermissionsSince = m.PermissionsSince
+}
+
+// mergeNewer folds into m the pins and permissions of r that are newer
+// than its own, so a snapshot read before a record landed cannot undo it.
+func (m *ModState) mergeNewer(r Record) {
+	m.RemovedMessages = removedMessagesUnion(m.RemovedMessages, r.RemovedMessages)
+	m.PinnedMessages = pinsUnion(m.PinnedMessages, r.PinnedMessages, r.OwnerPK)
+	if r.MemberPermissionsSet && (!m.MemberPermissionsSet || r.PermissionsSince.After(m.PermissionsSince)) {
+		m.MemberPermissions = r.MemberPermissions
+		m.MemberPermissionsSet = true
+		m.SlowModeSec = r.SlowModeSec
+		m.PermissionsSince = r.PermissionsSince
+	}
 }
 
 func copyMuteTimes(in map[string]time.Time) map[string]time.Time {
@@ -115,6 +145,11 @@ func (s *Session) moderationLocked() ModState {
 		// revert.
 		PeerBackfillDisabled: s.cfg.Record.PeerBackfillDisabled,
 		RemovedMessages:      append([]RemovedMessage(nil), s.cfg.Record.RemovedMessages...),
+		PinnedMessages:       append([]PinnedMessage(nil), s.cfg.Record.PinnedMessages...),
+		MemberPermissions:    s.cfg.Record.MemberPermissions,
+		MemberPermissionsSet: s.cfg.Record.MemberPermissionsSet,
+		SlowModeSec:          s.cfg.Record.SlowModeSec,
+		PermissionsSince:     s.cfg.Record.PermissionsSince,
 	}
 }
 
@@ -142,9 +177,9 @@ func (s *Session) SetModeration(st ModState) []cipher.PubKey {
 	s.mutedSince = copyMuteTimes(st.MutedSince)
 	s.readOnly = st.ReadOnly
 	s.readOnlySince = st.ReadOnlySince
-	// A removal cannot be undone, so a snapshot read before one landed
+	// A snapshot read before a removal, pin or permissions record landed
 	// must not drop it.
-	st.RemovedMessages = removedMessagesUnion(st.RemovedMessages, s.cfg.Record.RemovedMessages)
+	st.mergeNewer(s.cfg.Record)
 	st.applyTo(&s.cfg.Record)
 	s.membersMu.Unlock()
 	return newlyBanned
@@ -316,6 +351,29 @@ func (s *Session) modLeafApply(body []byte) bool {
 	}
 
 	s.membersMu.Lock()
+	// Pins and renames may come from members the group lets do so, and
+	// carry their own ordering, so they skip the admin gate and watermark.
+	switch m.Op {
+	case ModOpMessagePin, ModOpMessageUnpin, ModOpGroupInfo:
+		changed := false
+		if time.Until(m.IssuedAt) <= maxMutationSkew {
+			if m.Op == ModOpGroupInfo {
+				changed = s.groupInfoApplyLocked(m)
+			} else {
+				changed = s.pinApplyLocked(m)
+			}
+		}
+		st := s.moderationLocked()
+		name, nameAt := s.cfg.Record.Name, s.cfg.Record.NameSetAt
+		s.membersMu.Unlock()
+		if changed && m.Op == ModOpGroupInfo && s.onInfoChange != nil {
+			s.onInfoChange(name, nameAt)
+		}
+		if changed && m.Op != ModOpGroupInfo && s.onModChange != nil {
+			s.onModChange(st)
+		}
+		return changed
+	}
 	if !s.cfg.Record.AdministeredBy(m.IssuerPK) {
 		s.membersMu.Unlock()
 		s.log.WithField("issuer", m.IssuerPK.String()).
@@ -343,6 +401,17 @@ func (s *Session) modLeafApply(body []byte) bool {
 		s.membersMu.Unlock()
 		if changed {
 			s.messageRemoveEnforce(rm, st)
+		}
+		return changed
+	}
+	// The permissions record carries the whole state and its own IssuedAt
+	// ordering, so it stays off the group-scope watermark too.
+	if m.Op == ModOpPermissions {
+		changed := time.Until(m.IssuedAt) <= maxMutationSkew && s.permissionsApplyLocked(m)
+		st := s.moderationLocked()
+		s.membersMu.Unlock()
+		if changed && s.onModChange != nil {
+			s.onModChange(st)
 		}
 		return changed
 	}
@@ -555,4 +624,10 @@ func (s *Session) BroadcastModeration() {
 		}
 	}
 	s.removalsBroadcast(st.RemovedMessages)
+	s.pinsBroadcast(st.PinnedMessages)
+	if _, ok := s.pub.Get(permissionsPath); !ok && st.MemberPermissionsSet {
+		if err := s.publishPermissionsAt(st.MemberPermissions, st.SlowModeSec, st.PermissionsSince, false); err != nil {
+			s.log.WithError(err).Debug("group: BroadcastModeration: permissions publish failed")
+		}
+	}
 }
