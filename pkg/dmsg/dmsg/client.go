@@ -957,7 +957,15 @@ func (ce *Client) discoverServers(ctx context.Context, all bool) (entries []*dis
 		}
 		return err
 	})
-	return entries, err
+	// A discovery can list a key whose entry has no server half; dialing it
+	// would dereference a nil Server.
+	usable := entries[:0]
+	for _, e := range entries {
+		if e != nil && e.Server != nil {
+			usable = append(usable, e)
+		}
+	}
+	return usable, err
 }
 
 // Close closes the dmsg client entity and waits for background goroutines to finish.

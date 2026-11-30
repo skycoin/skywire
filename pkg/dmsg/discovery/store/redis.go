@@ -194,6 +194,10 @@ func (r *redisStore) SetEntry(ctx context.Context, entry *disc.Entry, timeout ti
 			log.WithError(err).Errorf("Failed to add to servers (SAdd) from redis")
 			return disc.ErrUnexpected
 		}
+	} else {
+		// A visor that dropped its folded server keeps its key, so withdraw it
+		// or the servers set hands out an entry with no server half.
+		r.client.SRem(ctx, "servers", entry.Static.Hex())
 	}
 	if entry.Client != nil {
 		err = r.client.SAdd(ctx, "clients", entry.Static.Hex()).Err()
@@ -262,6 +266,9 @@ func (r *redisStore) AvailableServers(ctx context.Context, maxCount int) ([]*dis
 			continue
 		}
 
+		if entry == nil || entry.Server == nil {
+			continue
+		}
 		// A server that stopped re-registering is no longer offered, even
 		// though its key is still present — see serverEntryStaleAfter.
 		if serverEntryIsStale(entry, now) {
@@ -318,6 +325,9 @@ func (r *redisStore) AllServers(ctx context.Context) ([]*disc.Entry, error) {
 			log.WithError(err).Warnf("Failed to unmarshal payload %s", payload.(string))
 			continue
 		}
+		if entry == nil || entry.Server == nil {
+			continue
+		}
 
 		entries = append(entries, entry)
 	}
@@ -367,7 +377,7 @@ func (r *redisStore) RemoveOldServerEntries(ctx context.Context) error {
 		if err := json.Unmarshal(payload, &entry); err != nil {
 			continue
 		}
-		if serverEntryIsStale(entry, now) {
+		if entry == nil || entry.Server == nil || serverEntryIsStale(entry, now) {
 			log.WithField("server_pk", server).
 				WithField("registered_at", entry.Timestamp).
 				Info("Withdrawing stale dmsg-server entry from the servers set")
