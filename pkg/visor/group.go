@@ -351,6 +351,7 @@ func (v *Visor) GroupGet(id string) (visorapi.GroupInfo, error) {
 	info.DeliverCount = v.groupDeliverCount()
 	info.StreamSendCount = v.groupStreamSendCount()
 	info.PeerUpdateCount = peerUpdateCountHex(mgr.PeerUpdateCount(r.ID))
+	info.Pins = v.groupPins(mgr, r.ID)
 	return info, nil
 }
 
@@ -767,6 +768,87 @@ func (v *Visor) GroupRemoveMessage(args visorapi.GroupRemoveMessageArgs) error {
 	return mgr.RemoveMessage(args.ID, args.SenderPK, args.TS, text)
 }
 
+// GroupPin pins or unpins one message. Admins may, and members when the
+// group grants pin_messages.
+func (v *Visor) GroupPin(args visorapi.GroupPinArgs) (visorapi.GroupInfo, error) {
+	mgr := v.groupManager()
+	if mgr == nil {
+		return visorapi.GroupInfo{}, ErrGroupingDisabled
+	}
+	if args.Pin {
+		text, ok := mgr.MessageText(args.ID, args.SenderPK, args.TS)
+		if !ok {
+			text, ok = v.groupHistoryText(args.ID, args.SenderPK, args.TS)
+		}
+		if !ok {
+			return visorapi.GroupInfo{}, fmt.Errorf("group: no message from %s at %d in %s", args.SenderPK, args.TS, args.ID)
+		}
+		if err := mgr.PinMessage(args.ID, args.SenderPK, args.TS, text); err != nil {
+			return visorapi.GroupInfo{}, err
+		}
+	} else if err := mgr.UnpinMessage(args.ID, args.SenderPK, args.TS); err != nil {
+		return visorapi.GroupInfo{}, err
+	}
+	return v.GroupGet(args.ID)
+}
+
+// GroupSetPermissions changes the member rights named in args.Set and,
+// when given, the slow mode. Admin only.
+func (v *Visor) GroupSetPermissions(args visorapi.GroupPermissionsArgs) (visorapi.GroupInfo, error) {
+	mgr := v.groupManager()
+	if mgr == nil {
+		return visorapi.GroupInfo{}, ErrGroupingDisabled
+	}
+	r, ok, err := mgr.Get(args.ID)
+	if err != nil {
+		return visorapi.GroupInfo{}, err
+	}
+	if !ok {
+		return visorapi.GroupInfo{}, ErrGroupNotFound
+	}
+	perms := r.Permissions()
+	for name, on := range args.Set {
+		p, known := skychatgroup.PermissionByName(name)
+		if !known {
+			return visorapi.GroupInfo{}, fmt.Errorf("unknown permission %q", name)
+		}
+		if on {
+			perms |= p
+		} else {
+			perms &^= p
+		}
+	}
+	slow := r.SlowModeSec
+	if args.SlowMode != "" {
+		if slow, err = skychatgroup.ParseSlowMode(args.SlowMode); err != nil {
+			return visorapi.GroupInfo{}, err
+		}
+	}
+	if _, err := mgr.SetPermissions(args.ID, perms, slow); err != nil {
+		return visorapi.GroupInfo{}, err
+	}
+	return v.GroupGet(args.ID)
+}
+
+// groupPins is the pins of group id with the text this visor holds.
+func (v *Visor) groupPins(mgr *skychatgroup.Manager, id string) []visorapi.GroupPin {
+	pins, err := mgr.Pins(id)
+	if err != nil {
+		return nil
+	}
+	out := make([]visorapi.GroupPin, 0, len(pins))
+	for _, p := range pins {
+		text := p.Text
+		if text == "" {
+			if t, ok := v.groupHistoryText(id, p.SenderPK, p.TSNano); ok && skychatgroup.MessageSHA256(t) == p.SHA256 {
+				text = t
+			}
+		}
+		out = append(out, visorapi.GroupPin{SenderPK: p.SenderPK, TS: p.TSNano, Text: text, At: p.At, By: p.By})
+	}
+	return out
+}
+
 // groupHistoryText finds the stored text of one group message.
 func (v *Visor) groupHistoryText(id string, sender cipher.PubKey, tsNano int64) (string, bool) {
 	v.initLock.RLock()
@@ -1033,6 +1115,17 @@ func (v *Visor) toInfoFor(r skychatgroup.Record, mgr *skychatgroup.Manager) viso
 	canPost, reason := r.CanPost(v.conf.PK)
 	info.CanPost, info.CannotPostReason = canPost, reason
 	info.CannotPostCode = r.PostBlock(v.conf.PK)
+	info.Permissions = r.Permissions().Map()
+	info.SlowModeSec = r.SlowModeSec
+	member := !r.Bans(v.conf.PK) && !r.Status.Terminal()
+	info.CanPin = member && r.MemberMay(v.conf.PK, skychatgroup.PermPinMessages) && !r.Mutes(v.conf.PK)
+	info.CanInvite = member && r.MemberMay(v.conf.PK, skychatgroup.PermAddMembers)
+	info.CanChangeInfo = member && (r.FoundedBy(v.conf.PK) || r.MemberMay(v.conf.PK, skychatgroup.PermChangeInfo))
+	if mgr != nil {
+		if limits, err := mgr.PostingLimits(r.ID); err == nil {
+			info.SlowModeWaitMs = limits.SlowModeWaitMs
+		}
+	}
 	if mgr != nil && r.AdministeredBy(v.conf.PK) {
 		if reqs, err := mgr.PendingJoins(r.ID); err == nil {
 			for _, q := range reqs {

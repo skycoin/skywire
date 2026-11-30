@@ -279,7 +279,14 @@ func renderGroupInfo(info visorapi.GroupInfo) string {
 	// StreamSendCount localizes drops to the inbox→stream seam.
 	// Visor-wide; rendered as a labeled line on every group's info.
 	fmt.Fprintf(&buf, "stream_send_count: %d (visor-wide stream.Send)\n", info.StreamSendCount) //nolint:errcheck
-	fmt.Fprintf(&buf, "members (%d):\n", len(info.Members))                                     //nolint:errcheck
+	fmt.Fprintf(&buf, "slow_mode:         %s\n", slowModeLabel(info.SlowModeSec))               //nolint:errcheck
+	if len(info.Pins) > 0 {
+		fmt.Fprintf(&buf, "pins (%d):\n", len(info.Pins)) //nolint:errcheck
+		for _, p := range info.Pins {
+			fmt.Fprintf(&buf, "  %s %d %s\n", p.SenderPK, p.TS, escapeForOneLine(p.Text)) //nolint:errcheck
+		}
+	}
+	fmt.Fprintf(&buf, "members (%d):\n", len(info.Members)) //nolint:errcheck
 	for _, pk := range info.Members {
 		fmt.Fprintf(&buf, "  %s\n", pk) //nolint:errcheck
 	}
