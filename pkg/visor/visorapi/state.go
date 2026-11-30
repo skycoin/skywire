@@ -424,6 +424,9 @@ type DiagSnapshot struct {
 	Dmsg *DiagDmsg `json:"dmsg,omitempty"`
 	// Reach counts the reach cards this visor serves and fetches (reach_card.go).
 	Reach *DiagReachCards `json:"reach,omitempty"`
+	// SUDPH is this visor's sudph control sessions with the address resolver:
+	// how many it opened and why each ended.
+	SUDPH *DiagSUDPHControl `json:"sudph,omitempty"`
 	// Transports is per-transport liveness: missed pongs, last packet age,
 	// and which route-ID-0 handlers are wired (a missing one means that
 	// packet type is dropped by the router — #4725).
@@ -603,6 +606,21 @@ type DiagReachCards struct {
 	Fetches uint64 `json:"fetches"`
 	Hits    uint64 `json:"hits"`
 	Misses  uint64 `json:"misses"`
+}
+
+// DiagSUDPHControl counts this visor's sudph control sessions with the address
+// resolver. A session that stays up needs no reconnect, and each new one can
+// bind a new NAT-mapped address.
+type DiagSUDPHControl struct {
+	Sessions        uint64            `json:"sessions"`
+	ConnectFailures uint64            `json:"connect_failures"`
+	Ends            map[string]uint64 `json:"ends,omitempty"`
+	LastEnd         string            `json:"last_end,omitempty"`
+	LastEndAt       time.Time         `json:"last_end_at,omitzero"`
+	// LastSessionSecs is how long the last ended session lived, and
+	// CurrentSessionSecs how long the open one has.
+	LastSessionSecs    float64 `json:"last_session_secs,omitempty"`
+	CurrentSessionSecs float64 `json:"current_session_secs,omitempty"`
 }
 
 // DiagAutoconnect is autoconnect's site limit as this visor sees the network:

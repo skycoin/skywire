@@ -45,8 +45,10 @@ func (c *httpClient) BindSUDPH(filter *pfilter.PacketFilter, hs Handshake) (<-ch
 	// surface dial / handshake / register failure synchronously.
 	arConn, localAddresses, err := c.connectSUDPH(filter, hs)
 	if err != nil {
+		c.sudphStats.connectFailed()
 		return nil, err
 	}
+	c.sudphStats.opened()
 
 	c.sudphArConnMu.Lock()
 	c.sudphArConn = arConn
@@ -174,8 +176,10 @@ func (c *httpClient) serveSUDPHReconnect(filter *pfilter.PacketFilter, hs Handsh
 			var err error
 			newConn, newLocalAddrs, err = c.connectSUDPH(filter, hs)
 			if err == nil {
+				c.sudphStats.opened()
 				break
 			}
+			c.sudphStats.connectFailed()
 			c.log.WithError(err).Warn("SUDPH reconnect failed, will retry")
 			backoff *= 2
 			if backoff > sudphReconnectMaxBackoff {

@@ -18,6 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/router"
 	"github.com/skycoin/skywire/pkg/transport"
+	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -145,8 +146,31 @@ func (v *Visor) DiagSnapshot() *visorapi.DiagSnapshot {
 		d.Dmsg = dd
 	}
 	d.Reach = v.reachCardStats()
+	d.SUDPH = v.sudphControlDiag()
 	d.Autoconnect = v.autoconnectDiag()
 	return d
+}
+
+// sudphControlDiag reports the sudph control sessions, or nil when the address
+// resolver client keeps no such counts or none was ever opened.
+func (v *Visor) sudphControlDiag() *visorapi.DiagSUDPHControl {
+	r, ok := v.arClient.(addrresolver.SUDPHControlReporter)
+	if !ok {
+		return nil
+	}
+	s := r.SUDPHControlStats()
+	if s.Sessions == 0 && s.ConnectFailures == 0 {
+		return nil
+	}
+	return &visorapi.DiagSUDPHControl{
+		Sessions:           s.Sessions,
+		ConnectFailures:    s.ConnectFailures,
+		Ends:               s.Ends,
+		LastEnd:            s.LastEnd,
+		LastEndAt:          s.LastEndAt,
+		LastSessionSecs:    s.LastSessionAge.Seconds(),
+		CurrentSessionSecs: s.CurrentSessionAge.Seconds(),
+	}
 }
 
 func relayTimers(m map[cipher.PubKey]time.Time) []visorapi.DiagRelayTimer {
