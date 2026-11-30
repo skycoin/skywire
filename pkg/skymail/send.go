@@ -76,6 +76,13 @@ type peerGroup struct {
 // that cannot take it yet is queued in the Outbox, and Send succeeds
 // when every recipient was either delivered or queued.
 func (mb *Mailbox) Send(ctx context.Context, out Outgoing) (*SendResult, error) {
+	// Bare keys become addresses here, so the headers carry them too.
+	for i := range out.To {
+		out.To[i] = rcptAddress(out.To[i])
+	}
+	for i := range out.Cc {
+		out.Cc[i] = rcptAddress(out.Cc[i])
+	}
 	all := append(append([]string{}, out.To...), out.Cc...)
 	if len(all) == 0 {
 		return nil, errors.New("skymail: no recipients")
@@ -282,6 +289,7 @@ func parseRcpt(addr string) (*peerGroup, skymailbridge.Recipient, error) {
 	if a, err := mail.ParseAddress(addr); err == nil {
 		addr = a.Address
 	}
+	addr = rcptAddress(addr)
 	for _, sfx := range Suffixes {
 		pk, fwd, ok, err := skymailbridge.ParseRecipient(addr, sfx, "b")
 		if err != nil {
@@ -293,6 +301,16 @@ func parseRcpt(addr string) (*peerGroup, skymailbridge.Recipient, error) {
 		}
 	}
 	return nil, skymailbridge.Recipient{}, fmt.Errorf("not a skywire address (want user@<pk>%s)", Suffixes[0])
+}
+
+// rcptAddress turns a bare public key, which the phone app accepts, into
+// its default mailbox over skynet. Anything else is returned unchanged.
+func rcptAddress(addr string) string {
+	var pk cipher.PubKey
+	if a := strings.TrimSpace(addr); a != "" && !strings.Contains(a, "@") && pk.Set(a) == nil {
+		return "mail@" + pk.DNSLabel() + Suffixes[0]
+	}
+	return addr
 }
 
 func (mb *Mailbox) fromAddress(from, suffix string) (string, error) {
