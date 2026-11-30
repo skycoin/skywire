@@ -70,6 +70,43 @@ testing, useless for durable whitelists.
 - **`alias`** — local PK→name aliases. **`chat`** — a bubbletea split-pane
   TUI.
 
+## File size limits
+
+Files move peer to peer, so without a limit a peer could fill a node's disk
+or tie up its bandwidth. Two app flags bound what a node takes in.
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--max-file-size` | `100` (MB) | Largest file accepted from a peer. A larger offer is refused before any of it is read. The same limit stops this node sending a larger file. |
+| `--max-files-total` | `2048` (MB) | Total size of `<work-dir>/skychat-downloads`. A new file that would go past it is refused. |
+
+`0` turns either limit off. Nothing already in the downloads dir is deleted
+to make room; free space by removing files there yourself.
+
+100 MB covers photos, recorded voice and video messages, documents and most
+short videos. 2 GB keeps a full downloads dir well inside the 8 to 32 GB SD
+card of a single board computer.
+
+The limits apply to every way a file arrives: a 1:1 file, a file held from
+a first contact, a parked offer asked for later, a group file pull, and a
+backfill request. A sender that understates the size is cut off at the
+size it declared, and a transfer that breaks off removes its partial file.
+
+A refused file shows in the chat as "refused: larger than 100 MB" or
+"refused: storage for received files is full". The sender sees "too large
+for the recipient (limit 100 MB)", and `send-file` fails with HTTP 413
+(507 when the recipient is full).
+
+`app args` replaces the app's whole argument list, so first list what it
+has with `skywire cli visor app flags skychat` and keep the flags you set:
+
+```
+skywire cli visor app args skychat "--pair-enable --persist --max-file-size 500 --max-files-total 8192"
+```
+
+The same flags appear in the app settings form of both hypervisor UIs. See
+the values a running app uses with `skywire cli skychat status`.
+
 ## Ports (defaults / conventions)
 
 | Port | What |

@@ -126,6 +126,9 @@ func sendFileToVisorGroup(_ context.Context, groupID, path, name string) (string
 	if err != nil {
 		return "", "", err
 	}
+	if err := fileSendCheck(fi.Size()); err != nil {
+		return "", "", err
+	}
 	// The served copy IS the copy every member will eventually hold: the
 	// backfill path re-sends these bytes verbatim. So it is sealed here,
 	// once, under a key derived for this file — and the plaintext never

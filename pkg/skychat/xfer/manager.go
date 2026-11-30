@@ -38,6 +38,9 @@ type Config struct {
 	// with the final error (nil on success) — the app uses it to drop a message
 	// into chat/group history and update progress.
 	OnDone func(dir Direction, peer cipher.PubKey, offer Offer, err error)
+	// MaxSize, if set, returns the largest inbound file in bytes, zero for no
+	// limit. ReceiveLimited enforces it on every inbound transfer.
+	MaxSize func() int64
 	// Logger is optional.
 	Logger *logging.Logger
 }
@@ -122,7 +125,11 @@ func (m *Manager) handleInbound(ctx context.Context, conn net.Conn) {
 		// sender gets a clean Receipt rather than a reset.
 		accept = func(cipher.PubKey, Offer) (io.WriteCloser, bool) { return nil, false }
 	}
-	offer, err := Receive(ctx, from, conn, accept)
+	var limit int64
+	if m.cfg.MaxSize != nil {
+		limit = m.cfg.MaxSize()
+	}
+	offer, err := ReceiveLimited(ctx, from, conn, accept, limit)
 	if err != nil && !IsDeclined(err) {
 		m.log.WithError(err).WithField("from", from).Warn("xfer: inbound transfer failed")
 	}
@@ -147,7 +154,7 @@ func (m *Manager) SendFile(ctx context.Context, peer cipher.PubKey, offer Offer,
 		// A decline delivered nothing, unless the receiver held a reference.
 		done := err
 		if done == nil && !rc.OK && rc.Err != HeldReason {
-			done = fmt.Errorf("%w: %s", errDeclined, rc.Err)
+			done = &RefusedError{Reason: declineReason(rc.Err)}
 		}
 		m.cfg.OnDone(Outgoing, peer, offer, done)
 	}

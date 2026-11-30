@@ -239,6 +239,8 @@ type chatEvent struct {
 	FileSize   int64  `json:"file_size,omitempty"`
 	FilePath   string `json:"file_path,omitempty"`
 	FileStatus string `json:"file_status,omitempty"`
+	// FileLimit is the size limit in bytes a "refused-size" file was over.
+	FileLimit int64 `json:"file_limit,omitempty"`
 
 	// Request marks an inbound message from a peer not yet let in, while
 	// approval is on (see privacy.go). The UI lists it under Requests.
@@ -764,6 +766,7 @@ func init() {
 	RootCmd.Flags().IntVar(&persistTTLDays, "persist-ttl", 30, "days to keep persisted messages before sweep (0 disables)")
 	RootCmd.Flags().StringVar(&persistWhitelistFile, "persist-whitelist", "", "path to file with one peer PK per line; if set, only these peers are persisted")
 	RootCmd.Flags().IntVar(&persistSeedCount, "persist-seed", 50, "number of recent messages to seed new SSE clients with (0 disables)")
+	fileLimitFlagsAdd(RootCmd.Flags())
 
 	// Pairing flags. Off by default so the legacy plain-text DM path
 	// (used by the e2e CI tests) is unaffected. When --pair-enable is
@@ -835,6 +838,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 		fs.IntVar(&persistTTLDays, "persist-ttl", 30, "days to keep persisted messages")
 		fs.StringVar(&persistWhitelistFile, "persist-whitelist", "", "whitelist file path")
 		fs.IntVar(&persistSeedCount, "persist-seed", 50, "messages to seed SSE clients with")
+		fileLimitFlagsAdd(fs)
 		fs.BoolVar(&pairEnable, "pair-enable", false, "enable per-partner CXO pair feeds")
 		fs.StringVar(&pairRPCAddr, "pair-rpc", "localhost:3435", "visor RPC address for pair manager")
 		fs.DurationVar(&pairPollInterval, "pair-poll-interval", time.Second, "pair inbox poll interval")
@@ -1745,6 +1749,9 @@ func historyPeersHandler(w http.ResponseWriter, _ *http.Request) {
 //	                     listener missed.
 //	last_rx_ts           last successful inbound (RFC3339 / "" if none)
 //	last_send_ts         last successful outbound (RFC3339 / "" if none)
+//	max_file_size_bytes  --max-file-size in bytes (0 = no limit)
+//	max_files_total_bytes --max-files-total in bytes (0 = no limit)
+//	files_total_used_bytes what the downloads dir holds now
 func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	var connCount int
 	var peers []string
@@ -1807,6 +1814,9 @@ func statusHandler(w http.ResponseWriter, _ *http.Request) {
 		"sse_drop_count":          sseDrops,
 		"last_rx_ts":              rxStr,
 		"last_send_ts":            sendStr,
+		"max_file_size_bytes":     fileSizeLimit(),
+		"max_files_total_bytes":   filesTotalLimit(),
+		"files_total_used_bytes":  filesUsed(),
 	}
 	if visorPKErr != "" {
 		status["error"] = visorPKErr

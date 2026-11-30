@@ -2270,6 +2270,8 @@
       "offered": "已提供",
       "parked": "已暂存",
       "held": "已保留",
+      "refused-size": "已拒收：大于 {{ size }}",
+      "refused-full": "已拒收：接收文件的存储空间已满",
       "notify-muted": "通知已静音",
       "notify-on": "开启通知",
       "notify-off": "关闭通知",

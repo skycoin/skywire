@@ -2270,6 +2270,8 @@
       "offered": "offered",
       "parked": "parked",
       "held": "held",
+      "refused-size": "refused: larger than {{ size }}",
+      "refused-full": "refused: storage for received files is full",
       "notify-muted": "Notifications muted",
       "notify-on": "Turn notifications on",
       "notify-off": "Turn notifications off",

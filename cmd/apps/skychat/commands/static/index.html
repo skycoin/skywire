@@ -93,6 +93,8 @@
       "Voice message": "语音消息",
       "Video message": "视频消息",
       "transfer failed": "传输失败",
+      "refused: larger than {size}": "已拒收：大于 {size}",
+      "refused: storage for received files is full": "已拒收：接收文件的存储空间已满",
       "Playback speed": "播放速度",
       "Playback speed {rate}": "播放速度 {rate}",
       "Full screen": "全屏",
@@ -721,6 +723,8 @@
       "Voice message": "Mensaje de voz",
       "Video message": "Mensaje de vídeo",
       "transfer failed": "transferencia fallida",
+      "refused: larger than {size}": "rechazado: mayor que {size}",
+      "refused: storage for received files is full": "rechazado: el almacenamiento de archivos recibidos está lleno",
       "Playback speed": "Velocidad de reproducción",
       "Playback speed {rate}": "Velocidad de reproducción {rate}",
       "Full screen": "Pantalla completa",
@@ -1349,6 +1353,8 @@
       "Voice message": "Message vocal",
       "Video message": "Message vidéo",
       "transfer failed": "échec du transfert",
+      "refused: larger than {size}": "refusé : plus de {size}",
+      "refused: storage for received files is full": "refusé : le stockage des fichiers reçus est plein",
       "Playback speed": "Vitesse de lecture",
       "Playback speed {rate}": "Vitesse de lecture {rate}",
       "Full screen": "Plein écran",
@@ -7324,7 +7330,33 @@
       // in-session (gone after reload → 'plain', no action).
       _tickMode(msg) {
         if (!msg.file) return 'text';
+        // A file refused for its size or a full peer fails the same way again.
+        if (this._fileRefused(msg.file)) return 'plain';
         return msg._file ? 'file' : 'plain';
+      }
+
+      // _fileRefused reports a file refused by a size limit or a full disk.
+      _fileRefused(file) {
+        return !!file && (file.status === 'refused-size' || file.status === 'refused-full');
+      }
+
+      // _uploadFailStatus is the file status for a failed /send-file: a
+      // refusal for size (413) or a full peer (507), else 'failed'.
+      _uploadFailStatus(file, xhr) {
+        if (xhr.status === 413) {
+          file.limit = Number(xhr.getResponseHeader('X-Skychat-File-Limit')) || 0;
+          return 'refused-size';
+        }
+        if (xhr.status === 507) return 'refused-full';
+        return 'failed';
+      }
+
+      // _fileRefusalText says why a file was refused, for its card.
+      _fileRefusalText(file) {
+        if (file.status === 'refused-full') return t('refused: storage for received files is full');
+        const limit = file.limit || 0;
+        const size = limit > 0 && limit % 1048576 === 0 ? (limit / 1048576) + ' MB' : this.humanSize(limit);
+        return t('refused: larger than {size}', { size });
       }
 
       // _msgTickStatus is the tick status for a bubble. Text bubbles use the
@@ -7338,7 +7370,7 @@
         if (msg.status === 'read') return 'read'; // read receipt for a viewed file
         const fs = msg.file.status;
         if (fs === 'sending') return 'pending';
-        if (fs === 'failed') return 'failed';
+        if (fs === 'failed' || this._fileRefused(msg.file)) return 'failed';
         if (fs === 'received') return 'received';
         // A note was never sent anywhere, so there is no delivery to report —
         // one tick, the same as the text notes it sits among.
@@ -7785,10 +7817,11 @@
         xhr.onload = () => {
           if (xhr.status < 200 || xhr.status >= 300) {
             this._uploadProgress(message, null);
-            message.file.status = 'failed';
+            message.file.status = this._uploadFailStatus(message.file, xhr);
             this._patchStatusTick(message);
             const failed = t(note ? 'Could not save that file: {error}' : 'File send failed: {error}', { error: xhr.responseText });
             this.showToast(failed, 'error');
+            if (message.file.status !== 'failed') this._rerenderActive();
             return;
           }
           this._uploadProgress(message, message._file.size, message._file.size, { fade: true });
@@ -8160,6 +8193,7 @@
           name: data.file_name || 'file',
           size: data.file_size || 0,
           status: data.file_status || '',
+          limit: data.file_limit || 0,
           url: data.file_url || null,
           from: data.sender ? String(data.sender).toLowerCase() : null,
         };
@@ -8289,7 +8323,8 @@
         // the menu would have no affordance at all.
         const cardName = this.isVoiceMessage(file) ? t('Voice message')
           : this.isVideoMessage(file) ? t('Video message') : name;
-        const sub = file.status === 'failed' ? t('transfer failed') : sizeStr;
+        const sub = this._fileRefused(file) ? this._fileRefusalText(file)
+          : file.status === 'failed' ? t('transfer failed') : sizeStr;
         const dl = urlAttr
           ? `<a class="file-dl" href="${urlAttr}" download="${nameAttr}" title="${t('Download')}">${icon('download', 18)}</a>`
           : '';
@@ -9264,6 +9299,11 @@
             this.handleFileReady(data);
             return;
           }
+          // A file we asked for was refused for its size or a full disk.
+          if (data.channel === 'file-refused') {
+            this.handleFileRefused(data);
+            return;
+          }
           // A delivery-status receipt for one of OUR sent DM bubbles — patch
           // the tick, don't render a message.
           if (data.channel === 'dm-status') {
@@ -9388,6 +9428,7 @@
                   name: m.file_name,
                   size: m.file_size || 0,
                   status: m.file_status || '',
+                  limit: m.file_limit || 0,
                   url: m.file_url || null,
                   from: m.outgoing ? null : (m.from || m.peer),
                 };
@@ -11231,11 +11272,12 @@
         xhr.onload = () => {
           if (xhr.status < 200 || xhr.status >= 300) {
             this._uploadProgress(message, null);
-            message.file.status = 'failed';
+            message.file.status = this._uploadFailStatus(message.file, xhr);
             this._patchStatusTick(message);
             const failed = t(note ? 'Could not save that file: {error}' : 'File send failed: {error}', { error: xhr.responseText });
             this.showToast(failed, 'error');
             if (!isGroup) this.saveChat(destination);
+            if (message.file.status !== 'failed' && destination === this.activeKey()) this._rerenderActive();
             return;
           }
           // The full total, then the fade — "sent" deserves one whole frame.
@@ -13619,6 +13661,26 @@
         });
         if (touched == null) return;
         // A 66-hex key is a DM (localStorage-cached); a group id is not.
+        if (touched.length === 66) this.saveChat(touched);
+        if (touched === this.activeKey()) this._rerenderActive();
+      }
+
+      // handleFileRefused marks a file bubble whose requested bytes this visor
+      // refused, so it reads "refused: larger than 100 MB" instead of waiting.
+      handleFileRefused(data) {
+        const fid = data.file_id;
+        if (!fid) return;
+        let touched = null;
+        Object.keys(this.messages).forEach(key => {
+          (this.messages[key] || []).forEach(m => {
+            if (m.file && m.file.id === fid) {
+              m.file.status = data.file_status || 'refused-size';
+              m.file.limit = data.file_limit || 0;
+              touched = key;
+            }
+          });
+        });
+        if (touched == null) return;
         if (touched.length === 66) this.saveChat(touched);
         if (touched === this.activeKey()) this._rerenderActive();
       }

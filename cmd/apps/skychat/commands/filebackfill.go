@@ -262,7 +262,7 @@ func recordedClip(name string) bool {
 // pullGroupClip fetches the bytes of a recorded clip posted to a group by
 // someone else, when they are not held here and the post is recent.
 func pullGroupClip(sender cipher.PubKey, ts time.Time, meta groupFileMeta) {
-	if !recordedClip(meta.Name) || meta.Size > clipPullMaxSize || time.Since(ts) > clipPullMaxAge {
+	if !recordedClip(meta.Name) || meta.Size > clipPullMaxSize || fileTooLarge(meta.Size) || time.Since(ts) > clipPullMaxAge {
 		return
 	}
 	if appCl != nil && sender == appCl.Config().VisorPK {
