@@ -235,6 +235,8 @@ type Chat interface {
 	GroupFileKey(args GroupFileKeyArgs) (GroupFileKeyResult, error)
 	GroupUnsend(args GroupUnsendArgs) error
 	GroupRemoveMessage(args GroupRemoveMessageArgs) error
+	GroupPin(args GroupPinArgs) (GroupInfo, error)
+	GroupSetPermissions(args GroupPermissionsArgs) (GroupInfo, error)
 	GroupPoll(since time.Time) ([]GroupMessage, error)
 	GroupWait(since time.Time, wait time.Duration) ([]GroupMessage, error)
 	GroupDelete(id string) error

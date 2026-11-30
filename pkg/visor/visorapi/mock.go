@@ -1506,6 +1506,14 @@ func (mc *mockRPCClient) GroupUnsend(_ GroupUnsendArgs) error { return nil }
 // GroupRemoveMessage implements API.
 func (mc *mockRPCClient) GroupRemoveMessage(_ GroupRemoveMessageArgs) error { return nil }
 
+// GroupPin implements API.
+func (mc *mockRPCClient) GroupPin(_ GroupPinArgs) (GroupInfo, error) { return GroupInfo{}, nil }
+
+// GroupSetPermissions implements API.
+func (mc *mockRPCClient) GroupSetPermissions(_ GroupPermissionsArgs) (GroupInfo, error) {
+	return GroupInfo{}, nil
+}
+
 // GroupPoll implements API.
 func (mc *mockRPCClient) GroupPoll(_ time.Time) ([]GroupMessage, error) { return nil, nil }
 

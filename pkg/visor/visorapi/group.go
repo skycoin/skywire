@@ -97,6 +97,20 @@ type GroupInfo struct {
 	// channel, read_only), for a client that shows it in the user's language.
 	CannotPostCode string `json:"cannot_post_code,omitempty"`
 
+	// Permissions are the rights the group grants non-admin members, by
+	// name, and SlowModeSec its slow mode interval, zero when off.
+	Permissions map[string]bool `json:"permissions,omitempty"`
+	SlowModeSec uint32          `json:"slow_mode_sec,omitempty"`
+	// SlowModeWaitMs is how long until THIS visor may post again.
+	SlowModeWaitMs int64 `json:"slow_mode_wait_ms,omitempty"`
+	// CanPin, CanInvite and CanChangeInfo say whether THIS visor may pin
+	// messages, make an invite link and rename the group.
+	CanPin        bool `json:"can_pin,omitempty"`
+	CanInvite     bool `json:"can_invite,omitempty"`
+	CanChangeInfo bool `json:"can_change_info,omitempty"`
+	// Pins are the pinned messages, newest first. Populated by GroupGet.
+	Pins []GroupPin `json:"pins,omitempty"`
+
 	// PendingJoins is the number of join requests awaiting an admin
 	// decision. Zero for non-admins and for open groups, which admit
 	// without queuing. Populated by GroupList and GroupGet.
@@ -455,6 +469,34 @@ type GroupCatalogEntry struct {
 type GroupUnsendArgs struct {
 	ID string `json:"id"`
 	TS int64  `json:"ts"`
+}
+
+// GroupPinArgs is the RPC input for GroupPin: the message to pin, or with
+// Pin false to unpin, by sender and UnixNano TS.
+type GroupPinArgs struct {
+	ID       string        `json:"id"`
+	SenderPK cipher.PubKey `json:"sender_pk"`
+	TS       int64         `json:"ts"`
+	Pin      bool          `json:"pin"`
+}
+
+// GroupPermissionsArgs is the RPC input for GroupSetPermissions. Set names
+// the rights to change (see skychatgroup.PermissionNames) and leaves the
+// rest as they are. SlowMode is off, an interval such as 30s or 1h, or
+// empty to leave it.
+type GroupPermissionsArgs struct {
+	ID       string          `json:"id"`
+	Set      map[string]bool `json:"set,omitempty"`
+	SlowMode string          `json:"slow_mode,omitempty"`
+}
+
+// GroupPin is one pinned message as a client shows it.
+type GroupPin struct {
+	SenderPK cipher.PubKey `json:"sender_pk"`
+	TS       int64         `json:"ts"`
+	Text     string        `json:"text,omitempty"`
+	At       time.Time     `json:"at"`
+	By       cipher.PubKey `json:"by"`
 }
 
 // GroupRemoveMessageArgs is the RPC input for GroupRemoveMessage: the

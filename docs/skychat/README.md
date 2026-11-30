@@ -57,7 +57,9 @@ testing, useless for durable whitelists.
   /`join`, `send`/`listen`, `history`, `promote`/`demote`/`leave`,
   `list`/`info`. `public` or `private` (AES key shipped in the invite link).
   Admins moderate with `ban`/`mute`/`read-only` and can delete any message
-  for everyone with `remove <group> <pk> <ts>`; see
+  for everyone with `remove <group> <pk> <ts>`. They pin messages with
+  `pin`/`unpin`, and set what members may post with `permissions` and
+  `slowmode`; see
   [skychat-visor.md](skychat-visor.md#moderation).
 - **`pair` — per-partner pairing**: `--pair-enable` brings up per-partner
   CXO pair feeds (HTTP `/pair` + handshake). `pair add` (request),

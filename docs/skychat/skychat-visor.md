@@ -110,6 +110,12 @@ overwrites the pin. The group shows at most 20 pins, newest first. Only
 the founder can unpin a pin the founder made. Pins are kept with the
 group and survive a restart.
 
+```bash
+skywire cli skychat group pin <group> <sender-pk> <ts-unixnano>
+skywire cli skychat group unpin <group> <sender-pk> <ts-unixnano>
+skywire cli skychat group info <group>    # lists the pins
+```
+
 The chat list pin, which orders one operator's own chats, is a separate
 thing.
 
@@ -129,6 +135,12 @@ Slow mode lets a member post one message per interval: off, 10s, 30s, 1m,
 epoch, and a member's first message in a window is the one that counts.
 Every reader sees the same windows and the same signed timestamps, so
 every reader reaches the same verdict.
+
+```bash
+skywire cli skychat group permissions <group>                         # show
+skywire cli skychat group permissions <group> photos=off links=off    # admin
+skywire cli skychat group slowmode <group> 30s                        # or off
+```
 
 Admins are exempt from both. Readers drop a member's message that the
 rules forbid, admins do not republish it, and the sender's composer

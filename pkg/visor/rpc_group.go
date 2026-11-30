@@ -403,6 +403,34 @@ func (r *RPC) GroupRemoveMessage(req *visorapi.GroupRemoveMessageArgs, _ *struct
 	return r.visor.GroupRemoveMessage(*req)
 }
 
+// GroupPin pins or unpins one message of a group.
+func (r *RPC) GroupPin(req *visorapi.GroupPinArgs, out *visorapi.GroupInfo) (err error) {
+	defer rpcutil.LogCall(r.log, "GroupPin", req)(out, &err)
+	if req == nil {
+		return fmt.Errorf("nil request")
+	}
+	info, err := r.visor.GroupPin(*req)
+	if err != nil {
+		return err
+	}
+	*out = info
+	return nil
+}
+
+// GroupSetPermissions sets what members may post and the slow mode. Admin only.
+func (r *RPC) GroupSetPermissions(req *visorapi.GroupPermissionsArgs, out *visorapi.GroupInfo) (err error) {
+	defer rpcutil.LogCall(r.log, "GroupSetPermissions", req)(out, &err)
+	if req == nil {
+		return fmt.Errorf("nil request")
+	}
+	info, err := r.visor.GroupSetPermissions(*req)
+	if err != nil {
+		return err
+	}
+	*out = info
+	return nil
+}
+
 // GroupPoll drains inbound group messages with TS strictly after Since.
 func (r *RPC) GroupPoll(req *visorapi.GroupPollRequest, out *[]visorapi.GroupMessage) (err error) {
 	defer rpcutil.LogCall(r.log, "GroupPoll", req)(out, &err)

@@ -27,6 +27,7 @@ func init() {
 		groupRequestsCmd, groupApproveCmd, groupDenyCmd,
 		groupRemoveCmd, groupBanCmd, groupUnbanCmd, groupMuteCmd, groupUnmuteCmd,
 		groupReadOnlyCmd, groupRenameCmd, groupAvatarCmd, groupJoinPoWCmd,
+		groupPinCmd, groupUnpinCmd, groupPermissionsCmd, groupSlowModeCmd,
 	)
 }
 

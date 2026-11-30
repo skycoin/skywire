@@ -2000,6 +2000,20 @@ func (rc *rpcClient) GroupRemoveMessage(args GroupRemoveMessageArgs) error {
 	return rc.Call("GroupRemoveMessage", &args, &struct{}{})
 }
 
+// GroupPin implements API.
+func (rc *rpcClient) GroupPin(args GroupPinArgs) (GroupInfo, error) {
+	var resp GroupInfo
+	err := rc.Call("GroupPin", &args, &resp)
+	return resp, err
+}
+
+// GroupSetPermissions implements API.
+func (rc *rpcClient) GroupSetPermissions(args GroupPermissionsArgs) (GroupInfo, error) {
+	var resp GroupInfo
+	err := rc.Call("GroupSetPermissions", &args, &resp)
+	return resp, err
+}
+
 // GroupPoll implements API.
 func (rc *rpcClient) GroupPoll(since time.Time) ([]GroupMessage, error) {
 	var resp []GroupMessage
