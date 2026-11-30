@@ -91,6 +91,14 @@ func fileSendCheck(size int64) error {
 		errFileTooLargeToSend, humanSize(size), megabytesText(fileSizeLimit()))
 }
 
+// uploadSize is the size of the multipart "file" upload in r, or 0.
+func uploadSize(r *http.Request) int64 {
+	if r.MultipartForm == nil || len(r.MultipartForm.File["file"]) == 0 {
+		return 0
+	}
+	return r.MultipartForm.File["file"][0].Size
+}
+
 // fileRefusalText says why a peer refused a file we sent.
 func fileRefusalText(err error) string {
 	var re *xfer.RefusedError

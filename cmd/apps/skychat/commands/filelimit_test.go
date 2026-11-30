@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -292,6 +293,34 @@ func TestSendFileOverOwnLimit(t *testing.T) {
 	}
 	if code, limit := fileSendErrorStatus(err); code != http.StatusRequestEntityTooLarge || limit != 1<<20 {
 		t.Fatalf("HTTP status %d limit %d", code, limit)
+	}
+}
+
+// An upload over this node's limit is answered 413 before any send, while a
+// note of the same size is still kept.
+func TestSendFileHandlerRefusesOverLimitUpload(t *testing.T) {
+	withXferEnv(t)
+	withFileLimits(t, 1, 0)
+	withCleanDownloads(t)
+	peer, _ := cipher.GenerateKeyPair()
+	post := func(field, value string) *httptest.ResponseRecorder {
+		var body strings.Builder
+		mw := multipart.NewWriter(&body)
+		_ = mw.WriteField(field, value)               //nolint:errcheck
+		fw, _ := mw.CreateFormFile("file", "big.bin") //nolint:errcheck
+		_, _ = fw.Write(make([]byte, 2<<20))          //nolint:errcheck
+		_ = mw.Close()                                //nolint:errcheck
+		req := httptest.NewRequest(http.MethodPost, "/send-file", strings.NewReader(body.String()))
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		sendFileHandler(context.Background())(rec, req)
+		return rec
+	}
+	if rec := post("pk", peer.Hex()); rec.Code != http.StatusRequestEntityTooLarge || rec.Header().Get("X-Skychat-File-Limit") != "1048576" {
+		t.Fatalf("send answered %d %q, want 413 naming 1 MB", rec.Code, rec.Body.String())
+	}
+	if rec := post("local", "1"); rec.Code != http.StatusOK {
+		t.Fatalf("keeping a note answered %d %q", rec.Code, rec.Body.String())
 	}
 }
 

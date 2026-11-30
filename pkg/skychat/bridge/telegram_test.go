@@ -740,4 +740,9 @@ func TestTelegramMediaFile(t *testing.T) {
 	if f, _ := telegramMediaFile(voice, 100); f.Name != "tg-voice-8.ogg" {
 		t.Errorf("voice named %q", f.Name)
 	}
+	for in, want := range map[string]string{"": "", "a.pdf": "a.pdf", "../x/b.pdf": "b.pdf", `C:\dir\c.pdf`: "c.pdf", "/": "", ".hidden": "hidden", "a..b": ""} {
+		if got := MediaFileName(in); got != want {
+			t.Errorf("MediaFileName(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
