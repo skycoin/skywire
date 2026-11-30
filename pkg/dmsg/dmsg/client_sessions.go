@@ -572,6 +572,9 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 	if ce.dialPaused.Load() {
 		return ClientSession{}, ErrDialPaused
 	}
+	if entry == nil || entry.Server == nil {
+		return ClientSession{}, errors.New("dmsg: entry has no server section")
+	}
 	ce.log.WithField("remote_pk", entry.Static).Debug("Dialing session...")
 
 	if srv := inProcessServer(entry.Static); srv != nil && ce.conf.Callbacks.OnSessionDial(CarrierInProcess, "pipe") == nil {
