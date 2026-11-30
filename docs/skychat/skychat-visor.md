@@ -101,6 +101,49 @@ The limits are those of any federated chat. A member who already saved the
 message, or runs a client that predates this record, keeps a copy. A
 message the Telegram bridge already relayed stays in the Telegram chat.
 
+### Pinned messages
+
+Admins pin messages for the whole group, and members can too when the
+group grants `pin_messages`. A pin names the message the same way a
+remove record does, the newest record for a message wins, and an unpin
+overwrites the pin. The group shows at most 20 pins, newest first. Only
+the founder can unpin a pin the founder made. Pins are kept with the
+group and survive a restart.
+
+The chat list pin, which orders one operator's own chats, is a separate
+thing.
+
+### Member permissions and slow mode
+
+Admins choose what non-admin members may post, modelled on Telegram's
+permissions screen. The rights are `send_messages`, `photos`, `videos`,
+`video_messages`, `music`, `voice_messages`, `files`, `links`,
+`add_members`, `pin_messages` and `change_info`. A file's kind comes from
+its name, as the chat UI decides how to show it, and GIFs count as
+photos. Telegram's polls, stickers, reactions and tags have no skychat
+counterpart. By default members may post everything and only admins add
+members, pin and rename.
+
+Slow mode lets a member post one message per interval: off, 10s, 30s, 1m,
+5m, 15m or 1h. The intervals are fixed windows counted from the Unix
+epoch, and a member's first message in a window is the one that counts.
+Every reader sees the same windows and the same signed timestamps, so
+every reader reaches the same verdict.
+
+Admins are exempt from both. Readers drop a member's message that the
+rules forbid, admins do not republish it, and the sender's composer
+refuses it with the reason or a countdown. The rules apply to messages
+sent after they were set, so changing them never hides history.
+
+`add_members` lets a member make an invite link. The link names only
+admins, so joining still follows the group's admission policy.
+`change_info` lets a member rename the group through a signed record that
+every visor applies. The group picture stays with the founder.
+
+Like mute, this is cooperative. A visor from before these records ignores
+them, so a member running one sees what the rules would drop and its own
+composer does not stop it, while everyone else still drops those messages.
+
 ## Telegram bridge (`cli skychat bridge telegram`)
 
 Relays one group to one Telegram chat and back. Run it next to a visor

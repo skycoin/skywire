@@ -421,6 +421,9 @@ type Session struct {
 	// onMessageRemoved runs after a message remove record is applied. See
 	// SetMessageRemovedHandler.
 	onMessageRemoved func(RemovedMessage)
+	// onInfoChange runs after a rename record is applied. See
+	// SetInfoChangeHandler.
+	onInfoChange func(name string, at time.Time)
 	// onKeyChange is invoked with the converged key state after a
 	// rotation is applied or issued. Parallel to onModChange, but not
 	// best-effort decoration: losing a rotation across a restart leaves
@@ -1606,7 +1609,7 @@ func (s *Session) Send(text string) error {
 	//
 	// Heartbeats go through publishAs directly and are not subject to
 	// this: a quieted group must still report liveness.
-	if ok, why := s.CanPostLocally(); !ok {
+	if ok, why := s.CanPostText(text); !ok {
 		return fmt.Errorf("%w: %s", ErrPostNotPermitted, why)
 	}
 	// D1: every role publishes via its own publisher. Pre-D1 this was
@@ -2399,6 +2402,11 @@ func (s *Session) handleRelay(c net.Conn) {
 	if rm.TS.IsZero() {
 		rm.TS = time.Now().UTC()
 	}
+	if why := s.leafPostBlock(Message{SenderPK: rm.SenderPK, TS: rm.TS, Text: rm.Text}); why != "" {
+		s.log.WithField("sender", rm.SenderPK.Hex()).WithField("reason", why).
+			Warn("group: relay rejected: not permitted")
+		return
+	}
 	if err := s.publishAs(rm.SenderPK, rm.Text, rm.TS); err != nil {
 		s.log.WithError(err).Debug("group: relay publish")
 		return
@@ -2814,6 +2822,11 @@ func (s *Session) ReplayHistoryThrough(handler MessageHandler, cap int) {
 		return a.msg.TS.Compare(b.msg.TS)
 	})
 	for _, d := range out {
+		// After the walks, which hold the tree locks the slow mode check
+		// takes again. The body is already plaintext here.
+		if why := s.leafPostBlock(d.msg); why != "" {
+			continue
+		}
 		handler(s.cfg.Record.ID, d.msg.SenderPK, d.msg)
 	}
 }
@@ -2905,7 +2918,7 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool) {
 			s.applyRosterLeaf(ev.Value)
 		case strings.HasPrefix(ev.Path, AdminPathPrefix+"/"):
 			s.applyAdminLeaf(ev.Value)
-		case strings.HasPrefix(ev.Path, removalPathPrefix+"/"):
+		case strings.HasPrefix(ev.Path, removalPathPrefix+"/"), strings.HasPrefix(ev.Path, pinPathPrefix+"/"):
 			// Mirrored verbatim like a message, so the record spreads
 			// as far as the message did. The issuer's signature is
 			// what readers check, not ours.
@@ -2999,6 +3012,14 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool) {
 			if s.leafRemoved(msg) {
 				s.log.WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
 					Debug("group: dropping leaf an admin removed")
+				continue
+			}
+			// Member permissions and slow mode, also before the mirror so
+			// an admin never republishes what readers would drop.
+			if why := s.leafPostBlock(msg); why != "" {
+				s.log.WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
+					WithField("reason", why).
+					Debug("group: dropping leaf the group's permissions do not allow")
 				continue
 			}
 		}

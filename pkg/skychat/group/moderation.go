@@ -30,6 +30,22 @@
 //	            | local composer lock                           |
 //	remove msg  | every honest visor deletes the leaf from its  | cooperative
 //	            | own feed + reader-side drop; message_remove.go|
+//	pin msg     | admin-signed (or member, if granted) record;  | display
+//	            | readers list it; message_pin.go               |
+//	permissions | reader-side drop of member leaves needing a   | cooperative
+//	            | withheld right + admins don't mirror them +   |
+//	            | local composer lock; permissions.go           |
+//	slow mode   | reader-side drop of a member's later leaves   | cooperative
+//	            | in the same fixed window + composer countdown |
+//	add members | BuildInvite refused to members without the    | local
+//	            | right; admission still goes through admins    |
+//	change info | rename record applied only from an admin or a | cooperative
+//	            | member holding the right                      |
+//
+// Visors from before pins and permissions reject ops above
+// ModOpMessageRemove as unknown, so they neither show pins nor enforce
+// the rules. A member running one sees what the rules would drop, the
+// same limit as mute.
 //
 // "Cooperative" means a patched client can still emit bytes onto its
 // own feed. It cannot make anyone render them: the mute/read-only
@@ -52,6 +68,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -111,18 +128,37 @@ const (
 	// sender, and MessageTSNano and MessageSHA256 pin the exact message so
 	// the record cannot be pointed at another one. See message_remove.go.
 	ModOpMessageRemove ModOp = 9
+
+	// ModOpMessagePin and ModOpMessageUnpin pin or unpin one message for the
+	// group. They name the message like ModOpMessageRemove. See message_pin.go.
+	ModOpMessagePin   ModOp = 10
+	ModOpMessageUnpin ModOp = 11
+
+	// ModOpPermissions sets what members may post and the slow mode
+	// interval. Group-scope, PeerPK zero. See permissions.go.
+	ModOpPermissions ModOp = 12
+
+	// ModOpGroupInfo renames the group. Group-scope, PeerPK zero.
+	ModOpGroupInfo ModOp = 13
 )
 
 // isGroupScoped reports whether op targets the group as a whole rather
 // than a specific peer — the ops for which a zero PeerPK is legal.
 func (o ModOp) isGroupScoped() bool {
 	return o == ModOpReadOnly || o == ModOpReadWrite ||
-		o == ModOpPeerBackfillOn || o == ModOpPeerBackfillOff
+		o == ModOpPeerBackfillOn || o == ModOpPeerBackfillOff ||
+		o == ModOpPermissions || o == ModOpGroupInfo
 }
 
 // isValid reports whether op is a defined moderation op.
 func (o ModOp) isValid() bool {
-	return o >= ModOpBan && o <= ModOpMessageRemove
+	return o >= ModOpBan && o <= ModOpGroupInfo
+}
+
+// targetsMessage reports whether op names one message by MessageTSNano and
+// MessageSHA256.
+func (o ModOp) targetsMessage() bool {
+	return o == ModOpMessageRemove || o == ModOpMessagePin || o == ModOpMessageUnpin
 }
 
 // ModerationMutation is one signed moderation instruction, issued by
@@ -144,6 +180,15 @@ type ModerationMutation struct {
 	// and must be zero for every other op.
 	MessageTSNano int64  `json:"message_ts_nano,omitempty"`
 	MessageSHA256 string `json:"message_sha256,omitempty"`
+
+	// Permissions and SlowModeSec carry the state ModOpPermissions sets, and
+	// must be zero for every other op.
+	Permissions MemberPermissions `json:"permissions,omitempty"`
+	SlowModeSec uint32            `json:"slow_mode_sec,omitempty"`
+
+	// GroupName is the new name ModOpGroupInfo sets, and must be empty for
+	// every other op.
+	GroupName string `json:"group_name,omitempty"`
 }
 
 // ErrGossipBanFounder is returned when a moderation mutation would ban
@@ -169,14 +214,21 @@ func canonicalBytesMod(m ModerationMutation) []byte {
 	binary.BigEndian.PutUint64(ts[:], uint64(m.IssuedAt.UTC().UnixNano())) //nolint:gosec
 	buf = append(buf, ts[:]...)
 	buf = append(buf, m.IssuerPK[:]...)
-	// Appended only for the remove op, so the signed bytes of every older
-	// op stay what they were.
-	if m.Op == ModOpMessageRemove {
+	// Appended only for the ops that carry them, so the signed bytes of
+	// every older op stay what they were.
+	switch {
+	case m.Op.targetsMessage():
 		var msgTS [8]byte
 		binary.BigEndian.PutUint64(msgTS[:], uint64(m.MessageTSNano)) //nolint:gosec
 		buf = append(buf, msgTS[:]...)
 		sha, _ := hex.DecodeString(m.MessageSHA256) //nolint:errcheck // checked by modRequiredFieldsOK
 		buf = append(buf, sha...)
+	case m.Op == ModOpPermissions:
+		buf = binary.BigEndian.AppendUint32(buf, uint32(m.Permissions))
+		buf = binary.BigEndian.AppendUint32(buf, m.SlowModeSec)
+	case m.Op == ModOpGroupInfo:
+		buf = binary.BigEndian.AppendUint16(buf, uint16(len(m.GroupName))) //nolint:gosec // bounded by modRequiredFieldsOK
+		buf = append(buf, m.GroupName...)
 	}
 	sum := sha256.Sum256(buf)
 	return sum[:]
@@ -195,12 +247,26 @@ func modRequiredFieldsOK(m ModerationMutation) bool {
 	if m.GroupID == (uuid.UUID{}) || m.IssuedAt.IsZero() {
 		return false
 	}
-	if m.Op == ModOpMessageRemove {
+	if m.Op.targetsMessage() {
 		sha, err := hex.DecodeString(m.MessageSHA256)
 		if err != nil || len(sha) != sha256.Size || hex.EncodeToString(sha) != m.MessageSHA256 || m.MessageTSNano == 0 {
 			return false
 		}
 	} else if m.MessageTSNano != 0 || m.MessageSHA256 != "" {
+		return false
+	}
+	if m.Op == ModOpPermissions {
+		if m.Permissions&^PermissionsAll != 0 || !SlowModeValid(m.SlowModeSec) {
+			return false
+		}
+	} else if m.Permissions != 0 || m.SlowModeSec != 0 {
+		return false
+	}
+	if m.Op == ModOpGroupInfo {
+		if strings.TrimSpace(m.GroupName) == "" || len(m.GroupName) > metaMaxNameLen {
+			return false
+		}
+	} else if m.GroupName != "" {
 		return false
 	}
 	if m.Op.isGroupScoped() {
