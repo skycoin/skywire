@@ -124,7 +124,7 @@ func telegramMediaFile(m *TelegramMessage, limit int64) (*QueuedMedia, bool) {
 	if ref.FileID == "" {
 		return nil, false
 	}
-	name := mediaFileName(ref.FileName)
+	name := MediaFileName(ref.FileName)
 	if name == "" {
 		id := ref.UniqueID
 		if id == "" {
@@ -133,17 +133,18 @@ func telegramMediaFile(m *TelegramMessage, limit int64) (*QueuedMedia, bool) {
 		if e := mimeExtension(ref.MimeType); e != "" {
 			ext = e
 		}
-		name = "tg-" + kind + "-" + mediaFileName(id) + ext
+		name = "tg-" + kind + "-" + MediaFileName(id) + ext
 	}
 	return &QueuedMedia{ID: ref.FileID, Name: name, Size: ref.FileSize}, true
 }
 
-// mediaFileName is name without any directory part, or "" when nothing
-// safe is left of it.
-func mediaFileName(name string) string {
+// MediaFileName is name without any directory part, or "" when nothing
+// safe is left of it, as safeFileName in cmd/apps/skychat/commands/filexfer.go
+// keeps it. It splits on both separators on every OS.
+func MediaFileName(name string) string {
 	name = strings.ReplaceAll(name, `\`, "/")
-	name = strings.TrimLeft(filepath.Base("/"+name), ".")
-	if name == "" || name == "/" || strings.Contains(name, "..") {
+	name = strings.TrimLeft(name[strings.LastIndexByte(name, '/')+1:], ".")
+	if name == "" || strings.Contains(name, "..") {
 		return ""
 	}
 	return name
