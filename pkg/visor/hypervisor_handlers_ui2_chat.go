@@ -55,6 +55,9 @@ func (hv *Hypervisor) ui2ChatRoutes(r *httputil.Router) {
 	r.Post("/visors/{pk}/chat/groups/unsend", hv.ui2Chat("gunsend"))
 	r.Post("/visors/{pk}/chat/groups/remove", hv.ui2Chat("gremove"))
 	r.Post("/visors/{pk}/chat/groups/settings", hv.ui2Chat("gsettings"))
+	r.Post("/visors/{pk}/chat/groups/pin", hv.ui2Chat("gpin"))
+	r.Get("/visors/{pk}/chat/groups/permissions", hv.ui2Chat("gperms"))
+	r.Post("/visors/{pk}/chat/groups/permissions", hv.ui2Chat("gperms"))
 	r.Post("/visors/{pk}/chat/password", hv.ui2Chat("password"))
 	r.Post("/visors/{pk}/chat/notify", hv.ui2Chat("notify"))
 	r.Post("/visors/{pk}/chat/pin", hv.ui2Chat("pin"))
@@ -305,6 +308,12 @@ func (hv *Hypervisor) ui2ChatRooms(api visorapi.API, c ui2.Chat, group string) u
 			c.Group = &gs[i]
 		}
 	}
+	// The full record of the open room: the list leaves out its pins.
+	if c.Group != nil {
+		if g, gerr := api.GroupGet(group); gerr == nil {
+			c.Group = &g
+		}
+	}
 	ms, err := api.GroupPoll(time.Time{})
 	if err != nil {
 		c.Err = err.Error()
@@ -479,7 +488,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 		case "glog":
 			c.Mode = "groups"
 			c = hv.ui2ChatLoad(ctx.API, c, group)
-			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true))
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true), ui2.ChatPins(c, true))
 		case "gsend":
 			c.Mode = "groups"
 			text, err := ui2.GroupMentionBody(r.FormValue("text"), r.FormValue("mentions")), error(nil)
@@ -541,7 +550,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			hv.render(w, r, ui2.ChatList(c, false))
 		case "password":
 			hv.render(w, r, ui2.ChatPassword(hv.ui2ChatPassword(r, ctx, c)))
-		case "forgetmsg", "search", "privacy", "profile", "contact", "gunsend", "gremove", "gsettings":
+		case "forgetmsg", "search", "privacy", "profile", "contact", "gunsend", "gremove", "gsettings", "gpin", "gperms":
 			hv.ui2ChatMore(w, r, ctx, c, op)
 		case "forget":
 			_, _, err := hv.ui2SkychatCall(http.MethodPost, "history/forget", "", map[string]any{"pk": c.Peer, "all": true})
@@ -905,6 +914,43 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 			return
 		}
 		hv.render(w, r, ui2.ChatRoomLog(c))
+	case "gpin":
+		c.Mode = "groups"
+		var from cipher.PubKey
+		err := from.Set(r.FormValue("from"))
+		if err == nil {
+			var ts int64
+			if ts, err = strconv.ParseInt(r.FormValue("ts"), 10, 64); err == nil {
+				_, err = ctx.API.GroupPin(visorapi.GroupPinArgs{ID: group, SenderPK: from, TS: ts, Pin: r.FormValue("pin") == "1"})
+			}
+		}
+		c = hv.ui2ChatRooms(ctx.API, c, group)
+		if err != nil {
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatPins(c, true), ui2.Toast(err.Error(), true))
+			return
+		}
+		hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatPins(c, true))
+	case "gperms":
+		c.Mode = "groups"
+		var err error
+		if r.Method == http.MethodPost {
+			args := visorapi.GroupPermissionsArgs{ID: group}
+			if k := r.FormValue("key"); k != "" {
+				args.Set = map[string]bool{k: r.FormValue("on") == "1"}
+			}
+			if s := r.FormValue("slow"); s != "" {
+				args.SlowMode = s
+				if s == "0" {
+					args.SlowMode = "off"
+				}
+			}
+			_, err = ctx.API.GroupSetPermissions(args)
+		}
+		c = hv.ui2ChatRooms(ctx.API, c, group)
+		if err != nil {
+			c.Err = err.Error()
+		}
+		hv.render(w, r, ui2.ChatPermissions(c))
 	case "gsettings":
 		c.Mode = "groups"
 		on := r.FormValue("on") == "1"

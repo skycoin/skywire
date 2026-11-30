@@ -1654,3 +1654,79 @@ document.addEventListener('DOMContentLoaded', function () {
 		img.src = url;
 	});
 })();
+
+// A room's pinned bar and slow mode (pkg/skychat/group message_pin.go and
+// permissions.go). A tap on the bar jumps to the pin it shows and steps to
+// the next one, as in Telegram. Slow mode holds the send button until the
+// member's next window opens; the windows start at the Unix epoch, so the
+// page can count down from its own clock.
+(function () {
+	var pinIdx = {};
+	function pinsShow() {
+		var bar = document.querySelector('[data-pins]');
+		if (!bar) return;
+		var pins = bar.querySelectorAll('[data-pin]');
+		if (!pins.length) return;
+		var i = (pinIdx[location.search] || 0) % pins.length;
+		pins.forEach(function (p, j) { p.hidden = j !== i; });
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-pin-jump]');
+		if (!b) return;
+		var m = document.querySelector('#chat-log .tg-msg[data-ts="' + b.getAttribute('data-pin-jump') + '"]');
+		if (m) {
+			m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			m.classList.add('flash');
+			setTimeout(function () { m.classList.remove('flash'); }, 1200);
+		}
+		pinIdx[location.search] = (pinIdx[location.search] || 0) + 1;
+		pinsShow();
+	});
+	document.addEventListener('htmx:afterSettle', pinsShow);
+	document.addEventListener('DOMContentLoaded', pinsShow);
+
+	var slowEnd = 0, slowTimer = 0;
+	function slowForm() { return document.getElementById('chat-form'); }
+	function slowTick() {
+		var form = slowForm(), r = slowEnd - Date.now();
+		if (!form) return;
+		var btn = form.querySelector('.tg-send'), note = form.querySelector('[data-slow-note]');
+		if (r <= 0) {
+			clearInterval(slowTimer);
+			if (btn) btn.disabled = false;
+			if (note) note.hidden = true;
+			return;
+		}
+		var s = Math.ceil(r / 1000), t = s >= 60 ? Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2) : s + 's';
+		if (btn) btn.disabled = true;
+		if (note) {
+			note.hidden = false;
+			note.querySelector('[data-slow-left]').textContent = form.getAttribute('data-slow-fmt').replace('#', t);
+		}
+	}
+	function slowStart(ms) {
+		slowEnd = Date.now() + ms;
+		clearInterval(slowTimer);
+		slowTimer = setInterval(slowTick, 500);
+		slowTick();
+	}
+	function slowInit() {
+		var form = slowForm();
+		if (!form || form.hasAttribute('data-slow-init')) return;
+		form.setAttribute('data-slow-init', '');
+		var w = Number(form.getAttribute('data-slow-wait')) || 0;
+		if (w > 0) slowStart(w);
+	}
+	document.addEventListener('htmx:afterSettle', slowInit);
+	document.addEventListener('DOMContentLoaded', slowInit);
+	document.addEventListener('htmx:beforeRequest', function (e) {
+		if (e.detail.elt === slowForm() && slowEnd > Date.now()) e.preventDefault();
+	});
+	document.addEventListener('htmx:afterRequest', function (e) {
+		var form = slowForm();
+		if (e.detail.elt !== form || !e.detail.successful) return;
+		if (/id="toast"[^>]*class="show err"/.test(e.detail.xhr.responseText || '')) return;
+		var sec = Number(form.getAttribute('data-slow-sec')) || 0;
+		if (sec > 0) slowStart(sec * 1000 - Date.now() % (sec * 1000));
+	});
+})();
