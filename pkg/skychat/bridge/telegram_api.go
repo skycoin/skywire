@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,22 +63,31 @@ type TelegramMessage struct {
 	Caption    string           `json:"caption"`
 	ReplyTo    *TelegramMessage `json:"reply_to_message"`
 
-	Photo     json.RawMessage `json:"photo"`
-	Video     json.RawMessage `json:"video"`
-	VideoNote json.RawMessage `json:"video_note"`
-	Animation json.RawMessage `json:"animation"`
-	Voice     json.RawMessage `json:"voice"`
-	Audio     json.RawMessage `json:"audio"`
-	Document  json.RawMessage `json:"document"`
-	Location  json.RawMessage `json:"location"`
-	Contact   json.RawMessage `json:"contact"`
-	Poll      json.RawMessage `json:"poll"`
+	Photo     json.RawMessage `json:"photo,omitempty"`
+	Video     json.RawMessage `json:"video,omitempty"`
+	VideoNote json.RawMessage `json:"video_note,omitempty"`
+	Animation json.RawMessage `json:"animation,omitempty"`
+	Voice     json.RawMessage `json:"voice,omitempty"`
+	Audio     json.RawMessage `json:"audio,omitempty"`
+	Document  json.RawMessage `json:"document,omitempty"`
+	Location  json.RawMessage `json:"location,omitempty"`
+	Contact   json.RawMessage `json:"contact,omitempty"`
+	Poll      json.RawMessage `json:"poll,omitempty"`
 	// TopicCreated marks the root of a forum topic, which every message in
 	// the topic replies to.
-	TopicCreated json.RawMessage `json:"forum_topic_created"`
-	Sticker      *struct {
-		Emoji string `json:"emoji"`
-	} `json:"sticker"`
+	TopicCreated json.RawMessage  `json:"forum_topic_created,omitempty"`
+	Sticker      *TelegramSticker `json:"sticker"`
+}
+
+// TelegramSticker is a sticker. An animated one is a Lottie file no skychat
+// client draws, so it is relayed as text.
+type TelegramSticker struct {
+	Emoji    string `json:"emoji"`
+	FileID   string `json:"file_id"`
+	UniqueID string `json:"file_unique_id"`
+	FileSize int64  `json:"file_size"`
+	Animated bool   `json:"is_animated"`
+	Video    bool   `json:"is_video"`
 }
 
 // TelegramUpdate is one entry of a getUpdates answer.
@@ -123,25 +134,111 @@ func (a *TelegramAPI) MessageSend(ctx context.Context, chatID int64, text string
 	return a.call(ctx, "sendMessage", params, nil)
 }
 
+// TelegramFile is a getFile answer. FilePath is empty for a file over the
+// 20 MB download limit.
+// https://core.telegram.org/bots/api#file
+type TelegramFile struct {
+	FileID   string `json:"file_id"`
+	FileSize int64  `json:"file_size"`
+	FilePath string `json:"file_path"`
+}
+
+// FileGet asks where a file can be downloaded from.
+// https://core.telegram.org/bots/api#getfile
+func (a *TelegramAPI) FileGet(ctx context.Context, fileID string) (TelegramFile, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var f TelegramFile
+	err := a.call(ctx, "getFile", map[string]any{"file_id": fileID}, &f)
+	return f, err
+}
+
+// FileDownload writes the file at filePath, from FileGet, to dst. It fails
+// with ErrMediaTooLarge past limit bytes.
+func (a *TelegramAPI) FileDownload(ctx context.Context, filePath string, limit int64, dst io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base()+"/file/bot"+a.Token+"/"+filePath, nil)
+	if err != nil {
+		return a.redact(err)
+	}
+	resp, err := a.client().Do(req)
+	if err != nil {
+		return a.redact(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		return &TelegramError{Code: resp.StatusCode, Description: "file download: " + resp.Status}
+	}
+	n, err := io.Copy(dst, io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return a.redact(err)
+	}
+	if n > limit {
+		return ErrMediaTooLarge
+	}
+	return nil
+}
+
+// MediaSend uploads a file with a caption through a send method such as
+// sendPhoto, whose file field is named field.
+// https://core.telegram.org/bots/api#sending-files
+func (a *TelegramAPI) MediaSend(ctx context.Context, chatID int64, method, field, name string, file io.Reader, caption string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	go func() {
+		err := mw.WriteField("chat_id", strconv.FormatInt(chatID, 10))
+		if err == nil && caption != "" {
+			err = mw.WriteField("caption", caption)
+		}
+		var part io.Writer
+		if err == nil {
+			part, err = mw.CreateFormFile(field, name)
+		}
+		if err == nil {
+			_, err = io.Copy(part, file)
+		}
+		if err == nil {
+			err = mw.Close()
+		}
+		pw.CloseWithError(err) //nolint:errcheck,gosec
+	}()
+	err := a.post(ctx, method, mw.FormDataContentType(), pr, nil)
+	pr.CloseWithError(io.ErrClosedPipe) //nolint:errcheck,gosec
+	return err
+}
+
+func (a *TelegramAPI) base() string {
+	if a.BaseURL == "" {
+		return TelegramBaseURL
+	}
+	return a.BaseURL
+}
+
+func (a *TelegramAPI) client() *http.Client {
+	if a.HTTP == nil {
+		return http.DefaultClient
+	}
+	return a.HTTP
+}
+
 func (a *TelegramAPI) call(ctx context.Context, method string, params, result any) error {
 	body, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	base := a.BaseURL
-	if base == "" {
-		base = TelegramBaseURL
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/bot"+a.Token+"/"+method, bytes.NewReader(body))
+	return a.post(ctx, method, "application/json", bytes.NewReader(body), result)
+}
+
+func (a *TelegramAPI) post(ctx context.Context, method, contentType string, body io.Reader, result any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base()+"/bot"+a.Token+"/"+method, body)
 	if err != nil {
 		return a.redact(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	client := a.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	req.Header.Set("Content-Type", contentType)
+	resp, err := a.client().Do(req)
 	if err != nil {
 		return a.redact(err)
 	}

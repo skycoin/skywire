@@ -3,9 +3,15 @@ package cliskychat
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,7 +52,18 @@ var (
 	bridgeTelegramInterval   time.Duration
 	bridgeSkychatInterval    time.Duration
 	bridgeTelegramQueueLimit int
+	bridgeMediaMaxToSkychat  int64
+	bridgeMediaMaxToTelegram int64
 )
+
+// bridgeMediaMax turns a megabyte flag into TelegramConfig's byte limit,
+// where 0 turns attachments off.
+func bridgeMediaMax(mb int64) int64 {
+	if mb <= 0 {
+		return -1
+	}
+	return mb << 20
+}
 
 var bridgeCmd = &cobra.Command{
 	Use:   "bridge",
@@ -62,6 +79,13 @@ Run it next to a visor that is a member of the group, normally the
 group's host. Telegram lines are posted to the group as
 "[TG] name: text" and group lines to Telegram as "[skychat] name: text".
 Bot commands are not relayed.
+
+Photos, files, video, audio, voice, GIFs and stickers are relayed as
+attachments both ways, through the skychat app's /send-file and /files/,
+so the skychat app must run on the visor. A file over
+--media-max-to-skychat or --media-max-to-telegram, or one that fails,
+goes as its text line with a note instead. Telegram caps what a bot may
+download at 20 MB and upload at 50 MB.
 
 The bot token is read from ` + bridgeTelegramTokenEnv + `, or from the file
 given by --env-file, and never from a flag. --chat, --group and --state
@@ -111,6 +135,9 @@ a root only EnvironmentFile.`,
 			TelegramInterval: bridgeTelegramInterval,
 			SkychatInterval:  bridgeSkychatInterval,
 			QueueLimit:       bridgeTelegramQueueLimit,
+
+			MediaMaxToSkychat:  bridgeMediaMax(bridgeMediaMaxToSkychat),
+			MediaMaxToTelegram: bridgeMediaMax(bridgeMediaMaxToTelegram),
 		})
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
@@ -133,6 +160,8 @@ func bridgeTelegramFlags() {
 	f.DurationVar(&bridgeTelegramInterval, "telegram-interval", 3*time.Second, "least time between messages to Telegram; lines waiting are joined")
 	f.DurationVar(&bridgeSkychatInterval, "skychat-interval", time.Second, "least time between messages to the group; lines waiting are joined")
 	f.IntVar(&bridgeTelegramQueueLimit, "queue-limit", 1000, "lines waiting per direction before the oldest are dropped and logged")
+	f.Int64Var(&bridgeMediaMaxToSkychat, "media-max-to-skychat", bridge.TelegramDownloadMax>>20, "largest Telegram attachment posted to the group, in MB, at most 20; 0 relays attachments as text")
+	f.Int64Var(&bridgeMediaMaxToTelegram, "media-max-to-telegram", bridge.TelegramUploadMax>>20, "largest group attachment uploaded to Telegram, in MB, at most 50; 0 relays attachments as text")
 	bridgeCmd.AddCommand(bridgeTelegramCmd)
 }
 
@@ -196,6 +225,10 @@ func bridgeTelegramUnit() string {
 # Put the token in /etc/skywire/telegram-bridge.env as
 #   %s=<bot token>
 # owned by root with mode 600. systemd reads it before starting the bridge.
+# Attachments relay both ways up to 20 MB to the group and 50 MB to
+# Telegram. Add --media-max-to-skychat or --media-max-to-telegram to
+# ExecStart to lower either, or set it to 0 to relay attachments as text.
+# Attachments in transit stay in the unit's private /tmp.
 [Unit]
 Description=Skychat Telegram bridge
 After=network-online.target skywire.service
@@ -303,4 +336,117 @@ func (g *bridgeGroupRPC) ProfileName(_ context.Context, pk string) (string, erro
 		return "", err
 	}
 	return p.Name, nil
+}
+
+// skychatHTTP calls the skychat app through the visor, which adds the
+// app's internal token, so a skychat password does not lock the bridge out.
+func (g *bridgeGroupRPC) skychatHTTP(method, path string, hdr http.Header, body []byte) (visorapi.SkychatHTTPOut, error) {
+	api, err := g.client()
+	if err != nil {
+		return visorapi.SkychatHTTPOut{}, err
+	}
+	out, err := api.SkychatHTTP(visorapi.SkychatHTTPIn{Method: method, Path: path, Headers: hdr, Body: body})
+	if err != nil {
+		g.reset(api)
+	}
+	return out, err
+}
+
+// FilePost uploads to POST /send-file with the group set, as the skychat
+// UIs and `send-file -g` do.
+func (g *bridgeGroupRPC) FilePost(_ context.Context, path, name string) (string, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // the bridge's own temporary file
+	if err != nil {
+		return "", err
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("group", g.groupID); err != nil {
+		return "", err
+	}
+	part, err := mw.CreateFormFile("file", name)
+	if err != nil {
+		return "", err
+	}
+	if _, err := part.Write(raw); err != nil {
+		return "", err
+	}
+	if err := mw.Close(); err != nil {
+		return "", err
+	}
+	out, err := g.skychatHTTP(http.MethodPost, "send-file", http.Header{"Content-Type": {mw.FormDataContentType()}}, body.Bytes())
+	if err != nil {
+		return "", err
+	}
+	if out.Status != http.StatusOK {
+		return "", fmt.Errorf("skychat send-file: %d %s", out.Status, strings.TrimSpace(string(out.Body)))
+	}
+	var answer struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(out.Body, &answer); err != nil || answer.ID == "" {
+		return "", fmt.Errorf("skychat send-file posted no group file, is skychat linked to the visor's groups? %s", strings.TrimSpace(string(out.Body)))
+	}
+	return answer.ID, nil
+}
+
+// bridgeFilePollInterval spaces the checks for an attachment requested
+// from its sender.
+var bridgeFilePollInterval = 2 * time.Second
+
+// FileFetch reads the attachment from skychat's /files/, under the names
+// findFileByID in cmd/apps/skychat/commands/filebackfill.go looks for. A
+// file not held yet is requested from its sender with /request-file.
+func (g *bridgeGroupRPC) FileFetch(ctx context.Context, f bridge.GroupFile, limit int64, dst io.Writer) error {
+	names := []string{f.ID + strings.ToLower(filepath.Ext(f.Name))}
+	if n := strings.TrimLeft(filepath.Base(strings.ReplaceAll("/"+f.Name, `\`, "/")), "."); n != "" && n != "/" && !strings.Contains(n, "..") {
+		names = append(names, n)
+	}
+	requested := false
+	for {
+		for _, n := range names {
+			out, err := g.skychatHTTP(http.MethodGet, "files/"+url.PathEscape(n), nil, nil)
+			if err != nil {
+				return err
+			}
+			switch out.Status {
+			case http.StatusOK:
+				if int64(len(out.Body)) > limit {
+					return bridge.ErrMediaTooLarge
+				}
+				_, err := dst.Write(out.Body)
+				return err
+			case http.StatusNotFound:
+			case http.StatusForbidden:
+				return fmt.Errorf("%w: %s", bridge.ErrFileUnavailable, strings.TrimSpace(string(out.Body)))
+			default:
+				return fmt.Errorf("skychat files: %d %s", out.Status, strings.TrimSpace(string(out.Body)))
+			}
+		}
+		if !requested {
+			if self, err := g.SelfPK(ctx); err == nil && self == f.SenderPK {
+				return fmt.Errorf("%w: this visor posted %s and holds no copy", bridge.ErrFileUnavailable, f.ID)
+			}
+			body, err := json.Marshal(map[string]string{"pk": f.SenderPK, "file_id": f.ID, "file_name": f.Name})
+			if err != nil {
+				return err
+			}
+			out, err := g.skychatHTTP(http.MethodPost, "request-file", http.Header{"Content-Type": {"application/json"}}, body)
+			if err != nil {
+				return err
+			}
+			switch {
+			case out.Status == http.StatusBadRequest:
+				return fmt.Errorf("%w: %s", bridge.ErrFileUnavailable, strings.TrimSpace(string(out.Body)))
+			case out.Status >= 300:
+				return fmt.Errorf("skychat request-file: %d %s", out.Status, strings.TrimSpace(string(out.Body)))
+			}
+			requested = true
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("attachment %s not received from %s yet: %w", f.ID, f.SenderPK, ctx.Err())
+		case <-time.After(bridgeFilePollInterval):
+		}
+	}
 }

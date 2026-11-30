@@ -2,10 +2,21 @@
 package cliskychat
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/skycoin/skywire/pkg/skychat/bridge"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 func TestBridgeEnvFileToken(t *testing.T) {
@@ -32,5 +43,90 @@ func TestBridgeTelegramUnit(t *testing.T) {
 	}
 	if strings.Contains(unit, "must-not-appear") {
 		t.Error("unit contains the token")
+	}
+}
+
+// bridgeFilesVisor is a visor whose skychat app holds attachments and gets
+// a requested one on the next look.
+type bridgeFilesVisor struct {
+	visorapi.API
+	mu        sync.Mutex
+	held      map[string]string
+	requested map[string]string
+	posted    []string
+}
+
+func (v *bridgeFilesVisor) ProfileGet() (visorapi.Profile, error) {
+	return visorapi.Profile{}, nil
+}
+
+func (v *bridgeFilesVisor) SkychatHTTP(in visorapi.SkychatHTTPIn) (visorapi.SkychatHTTPOut, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	switch {
+	case in.Path == "send-file":
+		r, _ := http.NewRequest(http.MethodPost, "/send-file", bytes.NewReader(in.Body)) //nolint:errcheck,noctx
+		r.Header = in.Headers
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			return visorapi.SkychatHTTPOut{Status: 400}, nil
+		}
+		file, hdr, err := r.FormFile("file")
+		if err != nil {
+			return visorapi.SkychatHTTPOut{Status: 400}, nil
+		}
+		body, _ := io.ReadAll(file) //nolint:errcheck
+		v.posted = append(v.posted, r.FormValue("group")+"/"+hdr.Filename+"="+string(body))
+		return visorapi.SkychatHTTPOut{Status: 200, Body: []byte(`{"id":"abc","group":"g1"}`)}, nil
+	case in.Path == "request-file":
+		var req struct {
+			PK     string `json:"pk"`
+			FileID string `json:"file_id"`
+		}
+		_ = json.Unmarshal(in.Body, &req) //nolint:errcheck
+		if body, ok := v.requested[req.FileID]; ok {
+			v.held[req.FileID+".jpg"] = body
+		}
+		return visorapi.SkychatHTTPOut{Status: 204}, nil
+	case strings.HasPrefix(in.Path, "files/"):
+		if body, ok := v.held[strings.TrimPrefix(in.Path, "files/")]; ok {
+			return visorapi.SkychatHTTPOut{Status: 200, Body: []byte(body)}, nil
+		}
+		return visorapi.SkychatHTTPOut{Status: 404}, nil
+	}
+	return visorapi.SkychatHTTPOut{Status: 404}, nil
+}
+
+func TestBridgeGroupFiles(t *testing.T) {
+	prev := bridgeFilePollInterval
+	bridgeFilePollInterval = time.Millisecond
+	defer func() { bridgeFilePollInterval = prev }()
+	v := &bridgeFilesVisor{held: map[string]string{"own.png": "mine"}, requested: map[string]string{"f2": "theirs"}}
+	g := &bridgeGroupRPC{groupID: "g1", api: v}
+
+	path := filepath.Join(t.TempDir(), "media-1")
+	if err := os.WriteFile(path, []byte("photo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := g.FilePost(context.Background(), path, "tg-photo-x.jpg")
+	if err != nil || id != "abc" || strings.Join(v.posted, "") != "g1/tg-photo-x.jpg=photo" {
+		t.Fatalf("FilePost id %q err %v posted %v", id, err, v.posted)
+	}
+
+	var out bytes.Buffer
+	if err := g.FileFetch(context.Background(), bridge.GroupFile{ID: "own", Name: "x.png"}, 100, &out); err != nil || out.String() != "mine" {
+		t.Fatalf("held file %q, %v", out.String(), err)
+	}
+	out.Reset()
+	pk := "03aaaaaaaa00000000000000000000000000000000000000000000000000bbbb"
+	if err := g.FileFetch(context.Background(), bridge.GroupFile{ID: "f2", Name: "cat.jpg", SenderPK: pk}, 100, &out); err != nil || out.String() != "theirs" {
+		t.Fatalf("requested file %q, %v", out.String(), err)
+	}
+	if err := g.FileFetch(context.Background(), bridge.GroupFile{ID: "own", Name: "x.png"}, 2, io.Discard); !errors.Is(err, bridge.ErrMediaTooLarge) {
+		t.Fatalf("oversize fetch: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := g.FileFetch(ctx, bridge.GroupFile{ID: "gone", Name: "a.bin", SenderPK: pk}, 100, io.Discard); err == nil {
+		t.Fatal("a file never received should time out")
 	}
 }

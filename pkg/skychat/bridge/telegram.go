@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +54,13 @@ type SkychatGroup interface {
 	SelfPK(ctx context.Context) (string, error)
 	// ProfileName is the profile name a member publishes, or "".
 	ProfileName(ctx context.Context, pk string) (string, error)
+	// FilePost posts the file at path to the group as an attachment named
+	// name, the way `skywire cli skychat send-file -g` does, and returns its id.
+	FilePost(ctx context.Context, path, name string) (string, error)
+	// FileFetch writes the bytes of an attachment to dst, asking its sender
+	// for them when this visor does not hold them. Past limit bytes it fails
+	// with ErrMediaTooLarge.
+	FileFetch(ctx context.Context, f GroupFile, limit int64, dst io.Writer) error
 }
 
 // TelegramConfig configures a Telegram bridge.
@@ -71,6 +81,19 @@ type TelegramConfig struct {
 	// QueueLimit caps the lines waiting in each direction. Past it the
 	// oldest lines are dropped and logged.
 	QueueLimit int
+
+	// MediaMaxToSkychat and MediaMaxToTelegram cap the attachments relayed
+	// each way, in bytes. A larger one is relayed as a text line. Zero means
+	// TelegramDownloadMax and TelegramUploadMax, and a negative value relays
+	// no attachments that way.
+	MediaMaxToSkychat  int64
+	MediaMaxToTelegram int64
+	// MediaFetchTimeout bounds the wait for a group attachment this visor
+	// has to ask its sender for.
+	MediaFetchTimeout time.Duration
+	// TempDir is where attachments in transit are kept, in a directory of
+	// their own that Run removes. Empty means os.TempDir.
+	TempDir string
 }
 
 // Telegram relays between one Telegram chat and one skychat group.
@@ -84,6 +107,10 @@ type Telegram struct {
 	sentEcho []string
 	selfPK   string
 	profiles map[string]profileEntry
+	// postingNames are the names of attachments being posted, whose echo
+	// may come back before the id is known.
+	postingNames []string
+	tempDir      string
 
 	// Drop counters let a delivery loop tell how many of the lines it sent
 	// are still at the head of the queue after an overflow.
@@ -116,6 +143,15 @@ func TelegramNew(conf TelegramConfig) (*Telegram, error) {
 	if conf.QueueLimit <= 0 {
 		conf.QueueLimit = 1000
 	}
+	if conf.MediaMaxToSkychat == 0 || conf.MediaMaxToSkychat > TelegramDownloadMax {
+		conf.MediaMaxToSkychat = TelegramDownloadMax
+	}
+	if conf.MediaMaxToTelegram == 0 || conf.MediaMaxToTelegram > TelegramUploadMax {
+		conf.MediaMaxToTelegram = TelegramUploadMax
+	}
+	if conf.MediaFetchTimeout <= 0 {
+		conf.MediaFetchTimeout = time.Minute
+	}
 	if conf.Log == nil {
 		conf.Log = logging.MustGetLogger("telegram_bridge")
 	}
@@ -142,6 +178,14 @@ func TelegramNew(conf TelegramConfig) (*Telegram, error) {
 func (b *Telegram) Run(ctx context.Context) {
 	b.log.Infof("bridging telegram chat %d, resuming at offset %d and group timestamp %d with %d+%d lines queued",
 		b.conf.ChatID, b.state.TelegramOffset, b.state.SkychatSinceNs, len(b.state.ToTelegram), len(b.state.ToSkychat))
+	dir, err := os.MkdirTemp(b.conf.TempDir, "skychat-telegram-bridge-")
+	if err != nil {
+		b.log.Errorf("attachment directory: %v, relaying attachments as text", err)
+		b.conf.MediaMaxToSkychat, b.conf.MediaMaxToTelegram = -1, -1
+	} else {
+		b.tempDir = dir
+		defer os.RemoveAll(dir) //nolint:errcheck
+	}
 	var wg sync.WaitGroup
 	for _, loop := range []func(context.Context){b.telegramPoll, b.telegramDeliver, b.skychatStream, b.skychatDeliver} {
 		wg.Add(1)
@@ -158,10 +202,22 @@ func (b *Telegram) State() State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.state
-	s.ToTelegram = append([]QueuedLine(nil), s.ToTelegram...)
-	s.ToSkychat = append([]QueuedLine(nil), s.ToSkychat...)
+	s.ToTelegram = queueCopy(s.ToTelegram)
+	s.ToSkychat = queueCopy(s.ToSkychat)
 	s.SkychatSeen = append([]string(nil), s.SkychatSeen...)
+	s.SkychatFilesSent = append([]string(nil), s.SkychatFilesSent...)
 	return s
+}
+
+func queueCopy(q []QueuedLine) []QueuedLine {
+	out := append([]QueuedLine(nil), q...)
+	for i := range out {
+		if out[i].Media != nil {
+			m := *out[i].Media
+			out[i].Media = &m
+		}
+	}
+	return out
 }
 
 // saveLocked writes the state file. The caller holds mu.
@@ -206,11 +262,11 @@ func (b *Telegram) telegramPoll(ctx context.Context) {
 			if u.Message == nil || u.Message.Chat.ID != b.conf.ChatID {
 				continue
 			}
-			text, ok := TelegramFormat(u.Message)
+			line, ok := b.telegramLine(u.Message)
 			if !ok {
 				continue
 			}
-			b.state.ToSkychat = b.enqueueLocked(b.state.ToSkychat, QueuedLine{Text: text}, "skychat", &b.skychatDropped)
+			b.state.ToSkychat = b.enqueueLocked(b.state.ToSkychat, line, "skychat", &b.skychatDropped)
 		}
 		b.saveLocked()
 		b.mu.Unlock()
@@ -225,10 +281,37 @@ func (b *Telegram) skychatDeliver(ctx context.Context) {
 		lines := b.state.ToSkychat
 		droppedBefore := b.skychatDropped
 		var parts []string
+		var head *QueuedMedia
 		for _, l := range lines {
+			if l.Media != nil {
+				if len(parts) == 0 {
+					head = l.Media
+				}
+				break
+			}
 			parts = append(parts, l.Text)
 		}
+		var media QueuedMedia
+		if head != nil {
+			media = *head
+		}
 		b.mu.Unlock()
+		if head != nil {
+			// The attachment goes first, and its line then waits as plain text.
+			err := b.skychatMediaPost(ctx, media)
+			if ctx.Err() != nil {
+				return
+			}
+			if !b.mediaSettle(&b.state.ToSkychat, head, err, "the skychat group", false) {
+				if !sleep(ctx, backoff) {
+					return
+				}
+				backoff = backoffNext(backoff)
+				continue
+			}
+			backoff = backoffMin
+			continue
+		}
 		if len(parts) == 0 {
 			select {
 			case <-ctx.Done():
@@ -318,7 +401,18 @@ func (b *Telegram) skychatAccept(m GroupMessage) {
 		return
 	}
 	b.log.Infof("queued skychat message ts=%d from %s for telegram", m.TimestampNs, m.SenderPK)
-	b.state.ToTelegram = b.enqueueLocked(b.state.ToTelegram, QueuedLine{SenderPK: m.SenderPK, Text: m.Body}, "telegram", &b.telegramDropped)
+	line := QueuedLine{SenderPK: m.SenderPK, Text: m.Body}
+	if f, ok := GroupFileParse(m.Body); ok {
+		line.Text = "📎 " + f.Name
+		switch {
+		case b.conf.MediaMaxToTelegram < 0:
+		case f.Size > b.conf.MediaMaxToTelegram:
+			line.Text += mediaNoteTooLarge
+		default:
+			line.Media = &QueuedMedia{ID: f.ID, Name: f.Name, Size: f.Size}
+		}
+	}
+	b.state.ToTelegram = b.enqueueLocked(b.state.ToTelegram, line, "telegram", &b.telegramDropped)
 	b.saveLocked()
 	wake(b.telegramWake)
 }
@@ -332,6 +426,9 @@ func (b *Telegram) echoLocked(m GroupMessage) bool {
 	}
 	if m.SenderPK != b.selfPK || b.selfPK == "" {
 		return false
+	}
+	if f, ok := GroupFileParse(m.Body); ok {
+		return slices.Contains(b.state.SkychatFilesSent, f.ID) || slices.Contains(b.postingNames, f.Name)
 	}
 	for _, s := range b.sentEcho {
 		if s == m.Body {
@@ -356,8 +453,38 @@ func (b *Telegram) telegramDeliver(ctx context.Context) {
 				continue
 			}
 		}
+		if head := lines[0]; head.Media != nil {
+			caption := SkychatPrefix + b.displayName(ctx, head.SenderPK) + ": " + head.Text
+			err := b.telegramMediaSend(ctx, head.SenderPK, *head.Media, caption)
+			if ctx.Err() != nil {
+				return
+			}
+			var te *TelegramError
+			if errors.As(err, &te) && te.RetryAfter > 0 {
+				b.log.Warnf("telegram upload rate limited, waiting %s", te.RetryAfter)
+				if !sleep(ctx, te.RetryAfter) {
+					return
+				}
+				continue
+			}
+			if !b.mediaSettle(&b.state.ToTelegram, head.Media, err, "telegram", true) {
+				if !sleep(ctx, backoff) {
+					return
+				}
+				backoff = backoffNext(backoff)
+				continue
+			}
+			backoff = backoffMin
+			if err == nil && !sleep(ctx, b.conf.TelegramInterval) {
+				return
+			}
+			continue
+		}
 		parts := make([]string, 0, len(lines))
 		for _, l := range lines {
+			if l.Media != nil {
+				break
+			}
 			parts = append(parts, SkychatPrefix+b.displayName(ctx, l.SenderPK)+": "+l.Text)
 			if len(strings.Join(parts, "\n")) >= telegramTextLimit {
 				break
@@ -593,4 +720,56 @@ func telegramReplyQuote(r *TelegramMessage) string {
 	}
 	quoted = strings.Join(strings.Fields(quoted), " ")
 	return " (reply to " + name + ": " + truncateRunes(quoted, 40) + ")"
+}
+
+// mediaSettle records how relaying head, the attachment at the front of
+// *queue, went. It returns false when the attempt failed in a way that may
+// pass, and the caller retries after a pause. Otherwise the line is removed
+// when remove is set and the attachment was relayed, or stays queued as a
+// text line, with a note when the attachment was not relayed.
+func (b *Telegram) mediaSettle(queue *[]QueuedLine, head *QueuedMedia, err error, to string, remove bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q := *queue
+	if len(q) == 0 || q[0].Media != head {
+		return true
+	}
+	note := ""
+	if err != nil {
+		head.Attempts++
+		note = mediaFallbackNote(err, head.Attempts)
+		if note == "" {
+			b.log.Warnf("attachment %s to %s: %v (attempt %d of %d)", head.Name, to, err, head.Attempts, mediaAttemptsMax)
+			b.saveLocked()
+			return false
+		}
+		b.log.Errorf("attachment %s to %s not relayed, sending its line as text: %v", head.Name, to, err)
+	} else {
+		b.log.Infof("relayed attachment %s to %s", head.Name, to)
+	}
+	if err == nil && remove {
+		*queue = q[1:]
+	} else {
+		q[0].Media = nil
+		q[0].Text += note
+	}
+	b.saveLocked()
+	return true
+}
+
+// telegramLine is the line a Telegram message is queued for the group as,
+// with the file it carries when that is relayed as an attachment.
+func (b *Telegram) telegramLine(m *TelegramMessage) (QueuedLine, bool) {
+	text, ok := TelegramFormat(m)
+	if !ok || m.Text != "" || b.conf.MediaMaxToSkychat < 0 {
+		return QueuedLine{Text: text}, ok
+	}
+	media, ok := telegramMediaFile(m, b.conf.MediaMaxToSkychat)
+	if !ok {
+		return QueuedLine{Text: text}, true
+	}
+	if media.Size > b.conf.MediaMaxToSkychat {
+		return QueuedLine{Text: text + mediaNoteTooLarge}, true
+	}
+	return QueuedLine{Text: text, Media: media}, true
 }
