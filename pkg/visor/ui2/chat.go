@@ -44,6 +44,7 @@ type ChatMsg struct {
 	FileSize       int64  `json:"file_size"`
 	FileStatus     string `json:"file_status"`
 	FileURL        string `json:"file_url"`
+	FileLimit      int64  `json:"file_limit"`
 	ReplyToPreview string `json:"reply_to_preview"`
 	Forwarded      bool   `json:"forwarded"`
 	ForwardFrom    string `json:"forward_from"`
@@ -483,8 +484,24 @@ type ChatFile struct {
 	Name   string
 	Size   int64
 	Status string
+	Limit  int64  // the size limit a "refused-size" file was over
 	URL    string // the download through the hypervisor's skychat proxy
 	Thumb  string // a thumbnail, for an image
+}
+
+// chatFileStatus is a file's status for its card. A refusal names the limit.
+func chatFileStatus(ctx context.Context, f ChatFile) string {
+	switch f.Status {
+	case "refused-size":
+		size := Bytes(uint64(max(f.Limit, 0)))
+		if f.Limit > 0 && f.Limit%(1<<20) == 0 {
+			size = strconv.FormatInt(f.Limit>>20, 10) + " MB"
+		}
+		return T(ctx, "ui2.chat.refused-size", "size", size)
+	case "refused-full":
+		return T(ctx, "ui2.chat.refused-full")
+	}
+	return chatGroupTerm(ctx, f.Status)
 }
 
 // chatRunGap ends a run of bubbles from one sender, as Telegram groups them.
@@ -555,7 +572,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 var chatImageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true}
 
 func (c Chat) fileOf(m ChatMsg) ChatFile {
-	f := ChatFile{Name: m.FileName, Size: m.FileSize, Status: m.FileStatus}
+	f := ChatFile{Name: m.FileName, Size: m.FileSize, Status: m.FileStatus, Limit: m.FileLimit}
 	if name := strings.TrimPrefix(m.FileURL, "/files/"); name != m.FileURL && name != "" && !strings.Contains(name, "/") {
 		proxy := "api/visors/" + c.PK + "/skychat/proxy/"
 		f.URL = proxy + "files/" + name

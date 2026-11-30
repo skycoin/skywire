@@ -96,9 +96,9 @@ type held struct{}
 func (held) Write([]byte) (int, error) { return 0, errors.New("xfer: a held transfer has no body") }
 func (held) Close() error              { return nil }
 
-// MaxOfferSize caps an Offer/Trailer/Receipt control frame. The DATA is not
-// bounded by this — only offer.Size bounds it, and the AcceptFunc is free to
-// reject an over-large Size before a single byte is read.
+// MaxOfferSize caps an Offer/Trailer/Receipt control frame. The DATA is
+// bounded by offer.Size, which the AcceptFunc checks before a byte is read,
+// and by the receiver's limit in ReceiveLimited.
 const MaxOfferSize = message.MaxFrameSize
 
 const (
@@ -274,6 +274,13 @@ func Send(ctx context.Context, conn net.Conn, offer Offer, r io.Reader) (Receipt
 // (the receiver still tries to send a negative Receipt so the sender learns).
 // conn is NOT closed here.
 func Receive(ctx context.Context, from cipher.PubKey, conn net.Conn, accept AcceptFunc) (Offer, error) {
+	return ReceiveLimited(ctx, from, conn, accept, 0)
+}
+
+// ReceiveLimited is Receive with a size limit, enforced after the AcceptFunc
+// for an offer it let through and again on every write of the body, so a
+// sender that understates its size is still cut off. Zero means no limit.
+func ReceiveLimited(ctx context.Context, from cipher.PubKey, conn net.Conn, accept AcceptFunc, limit int64) (Offer, error) {
 	raw := conn
 	conn = progressConn(conn)
 
@@ -291,26 +298,40 @@ func Receive(ctx context.Context, from cipher.PubKey, conn net.Conn, accept Acce
 	}
 
 	dst, ok := accept(from, offer)
+	if ok && limit > 0 && offer.Size > limit {
+		closeFailed(dst)
+		dst, ok = Refuse(TooLargeReason(limit)), false
+	}
 	if !ok {
 		reason := "declined"
-		if dst == Held {
+		switch d := dst.(type) {
+		case held:
 			reason = HeldReason
+		case refusal:
+			reason = d.reason
 		}
 		if err := sendAccept(conn, false, reason); err == nil {
 			// The sender hangs up once it has read the decline. Closing first
 			// can cost it the reason, a held file then reads as a failed send.
 			waitPeerClose(raw, drainWindow)
 		}
-		return offer, errDeclined
+		if reason == "declined" || reason == HeldReason {
+			return offer, errDeclined
+		}
+		return offer, &RefusedError{Reason: reason}
 	}
 	if err := sendAccept(conn, true, ""); err != nil {
-		_ = dst.Close() //nolint:errcheck
+		closeFailed(dst)
 		return offer, fmt.Errorf("xfer: send accept: %w", err)
 	}
 
+	var body io.Writer = dst
+	if limit > 0 {
+		body = &cappedWriter{w: dst, max: limit}
+	}
 	h := sha256.New()
-	if cerr := streamBody(ctx, conn, dst, h, offer.Size); cerr != nil {
-		_ = dst.Close()                                      //nolint:errcheck
+	if cerr := streamBody(ctx, conn, body, h, offer.Size); cerr != nil {
+		closeFailed(dst)
 		_ = sendReceipt(conn, offer.ID, false, cerr.Error()) //nolint:errcheck
 		return offer, cerr
 	}

@@ -341,7 +341,7 @@ templ chatFile(f ChatFile) {
 						{ Bytes(uint64(f.Size)) }
 					}
 					if f.URL == "" && f.Status != "" {
-						· { chatGroupTerm(ctx, f.Status) }
+						· { chatFileStatus(ctx, f) }
 					}
 				</span>
 			</div>

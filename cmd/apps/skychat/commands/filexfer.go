@@ -182,6 +182,11 @@ func acceptInbound(from cipher.PubKey, offer xfer.Offer) (io.WriteCloser, bool) 
 		accept = true
 	}
 	if !accept && offer.Group == "" {
+		// A file over the limit is refused rather than held, since asking
+		// for it later would only be refused.
+		if fileTooLarge(offer.Size) {
+			return fileRefuse(from, offer, fileStatusRefusedSize, verdict == privacy.Request), false
+		}
 		// Not taken, but not lost either: a first contact's voice note, or a
 		// sender still waiting as a request, is shown and can be asked for.
 		appLog("skychat: holding file %q from %s until it is asked for", offer.Name, from)
@@ -192,14 +197,21 @@ func acceptInbound(from cipher.PubKey, offer xfer.Offer) (io.WriteCloser, bool) 
 		appLog("skychat: declining unrequested file %q from %s", offer.Name, from)
 		return nil, false
 	}
+	if fileTooLarge(offer.Size) {
+		return fileRefuse(from, offer, fileStatusRefusedSize, false), false
+	}
 	dir, err := downloadsDir()
 	if err != nil {
 		appLog("skychat: downloads dir: %v", err)
 		return nil, false
 	}
 	dst := filepath.Join(dir, safeFileName(offer.Name, offer.ID))
+	if !fileQuotaReserve(dir, dst, offer.Size) {
+		return fileRefuse(from, offer, fileStatusRefusedFull, false), false
+	}
 	f, err := os.Create(dst) //nolint:gosec // dst is sanitized by safeFileName + rooted in downloadsDir
 	if err != nil {
+		fileQuotaRelease(dst)
 		appLog("skychat: create download %q: %v", dst, err)
 		return nil, false
 	}
@@ -232,12 +244,6 @@ func holdInbound(from cipher.PubKey, offer xfer.Offer, request bool) {
 	} else {
 		notifyOSInboundThread(peer, peer, displayName(peer), desc)
 	}
-}
-
-// namedFile carries the save path alongside the handle so onDone can report it.
-type namedFile struct {
-	*os.File
-	path string
 }
 
 // safeFileName reduces an offered name to a base name with no path separators or
@@ -364,7 +370,10 @@ func onXferDone(dir xfer.Direction, peer cipher.PubKey, offer xfer.Offer, err er
 	case xfer.Outgoing:
 		ev.Dir = "out"
 		ev.To = peer.Hex()
-		if err != nil {
+		if status, limit := fileRefusalStatus(err); status != "" {
+			ev.FileStatus, ev.FileLimit = status, limit
+			ev.Text = fmt.Sprintf("📎 %s — %s", offer.Name, fileRefusalText(err))
+		} else if err != nil {
 			ev.FileStatus = "failed"
 			ev.Text = fmt.Sprintf("📎 %s — send failed: %v", offer.Name, err)
 		} else {
@@ -422,6 +431,7 @@ func onXferDone(dir xfer.Direction, peer cipher.PubKey, offer xfer.Offer, err er
 			FileName:   offer.Name,
 			FileSize:   offer.Size,
 			FileStatus: ev.FileStatus,
+			FileLimit:  ev.FileLimit,
 		}
 		if dir == xfer.Incoming {
 			msg.From = peer.Hex()
@@ -480,6 +490,7 @@ func startFileXfer(ctx context.Context) {
 		Port:    skyenv.SkychatFilePort,
 		Accept:  acceptInbound,
 		OnDone:  onXferDone,
+		MaxSize: fileSizeLimit,
 	})
 	fileMgr, fileMgrCtx = mgr, ctx
 
@@ -551,6 +562,9 @@ func sendFileID(ctx context.Context, peer cipher.PubKey, group, path, id, name s
 	if fi.IsDir() {
 		return "", fmt.Errorf("%s is a directory", path)
 	}
+	if err := fileSendCheck(fi.Size()); err != nil {
+		return "", err
+	}
 	if name == "" {
 		name = filepath.Base(path)
 	}
@@ -586,6 +600,10 @@ func sendFileID(ctx context.Context, peer cipher.PubKey, group, path, id, name s
 		return offer.ID, err
 	}
 	if !rc.OK && rc.Err != xfer.HeldReason {
+		refused := &xfer.RefusedError{Reason: rc.Err}
+		if text := fileRefusalText(refused); text != "" {
+			return offer.ID, &peerRefusalError{refused: refused, text: text}
+		}
 		return offer.ID, fmt.Errorf("peer rejected transfer: %s", rc.Err)
 	}
 	return offer.ID, nil
@@ -647,6 +665,11 @@ func sendFileToGroup(ctx context.Context, path string) (int, error) {
 	// so a later re-request ships identical bytes.
 	fileID := newEventID()
 	name := filepath.Base(path)
+	if fi, err := os.Stat(path); err == nil { //nolint:gosec // operator-supplied local path to send
+		if err := fileSendCheck(fi.Size()); err != nil {
+			return 0, err
+		}
+	}
 	if err := storeGroupAttachment(path, cxoGroup, fileID, name); err != nil {
 		return 0, err
 	}
@@ -762,6 +785,9 @@ func sendFileHandler(ctx context.Context) http.HandlerFunc {
 			if pairEnable && pairRPCAlive() {
 				id, url, serr := sendFileToVisorGroup(ctx, groupVal, path, name)
 				cancel()
+				if fileSendErrorWrite(w, serr) {
+					return
+				}
 				if serr != nil {
 					http.Error(w, serr.Error(), http.StatusBadGateway)
 					return
@@ -774,6 +800,10 @@ func sendFileHandler(ctx context.Context) http.HandlerFunc {
 				return
 			}
 			n, gerr := sendFileToGroup(ctx, path)
+			if fileSendErrorWrite(w, gerr) {
+				cancel()
+				return
+			}
 			if gerr != nil {
 				cancel()
 				http.Error(w, gerr.Error(), http.StatusServiceUnavailable)
@@ -796,6 +826,9 @@ func sendFileHandler(ctx context.Context) http.HandlerFunc {
 					resp["file_url"] = url
 				}
 				_ = json.NewEncoder(w).Encode(resp) //nolint:errcheck
+				return
+			}
+			if fileSendErrorWrite(w, serr) {
 				return
 			}
 			if serr != nil {

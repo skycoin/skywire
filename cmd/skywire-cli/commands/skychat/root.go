@@ -454,6 +454,9 @@ object suitable for scripts.`,
 			InboundDropCount   uint64   `json:"inbound_drop_count"`
 			LastRxTS           string   `json:"last_rx_ts"`
 			LastSendTS         string   `json:"last_send_ts"`
+			MaxFileSize        *int64   `json:"max_file_size_bytes"`
+			MaxFilesTotal      int64    `json:"max_files_total_bytes"`
+			FilesTotalUsed     int64    `json:"files_total_used_bytes"`
 			Error              string   `json:"error,omitempty"`
 		}
 		if err := json.Unmarshal(raw, &status); err != nil {
@@ -481,10 +484,23 @@ object suitable for scripts.`,
 		}
 		fmt.Fprintf(out, "  persistence:        %v\n", status.PersistenceEnabled) //nolint:errcheck
 		fmt.Fprintf(out, "  pairing:            %v\n", status.PairingEnabled)     //nolint:errcheck
+		// An older app does not report the limits; say nothing rather than "no limit".
+		if status.MaxFileSize != nil {
+			fmt.Fprintf(out, "  max file size:      %s\n", fileLimitText(*status.MaxFileSize))                                                          //nolint:errcheck
+			fmt.Fprintf(out, "  received files:     %.1f MB used of %s\n", float64(status.FilesTotalUsed)/(1<<20), fileLimitText(status.MaxFilesTotal)) //nolint:errcheck
+		}
 		if status.Error != "" {
 			fmt.Fprintf(out, "  error:              %s\n", status.Error) //nolint:errcheck
 		}
 	},
+}
+
+// fileLimitText renders a byte count from /status in MB, 0 as no limit.
+func fileLimitText(n int64) string {
+	if n <= 0 {
+		return "no limit"
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
 // validateNetwork rejects anything but "skynet" / "dmsg" — same

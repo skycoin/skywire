@@ -61,6 +61,8 @@ type Message struct {
 	FileSize   int64  `json:"file_size,omitempty"`
 	FileStatus string `json:"file_status,omitempty"`
 	FileURL    string `json:"file_url,omitempty"`
+	// FileLimit is the size limit in bytes a "refused-size" file was over.
+	FileLimit int64 `json:"file_limit,omitempty"`
 
 	// Reply reference — set only when this message quotes another (a
 	// {"skychat_reply":...} body). Populated at serve time from the stored
