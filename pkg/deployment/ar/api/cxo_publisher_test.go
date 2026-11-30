@@ -115,7 +115,7 @@ func TestBindingsCXOPublisherTreeShape(t *testing.T) {
 			return false
 		}
 		vd := recs[late.Hex()].Get(types.SUDPH)
-		return vd != nil && vd.RemoteAddr == "9.9.9.9:1234"
+		return vd != nil && vd.RemoteAddr == "9.9.9.9"
 	}, "an incremental bind must reach the feed without waiting for a resync")
 
 	// And a DelBind must remove it again.
@@ -225,4 +225,23 @@ func TestTransientStoreErrorDoesNotPublishAbsence(t *testing.T) {
 	require.NoError(t, base.DelBind(ctx, types.STCPR, pk))
 	p.MarkDirty(types.STCPR, pk)
 	waitFor(t, func() bool { return !hasBinding() }, "a real DelBind must still drop the peer")
+}
+
+func TestFeedRecordDropsOnlyTheSUDPHPort(t *testing.T) {
+	in := addrresolver.VisorData{
+		RemoteAddr:     "9.9.9.9:41234",
+		LocalAddresses: addrresolver.LocalAddresses{Port: "41234", Addresses: []string{"192.168.1.5"}, PublicIP: "9.9.9.9"},
+	}
+
+	sudph := feedRecord(types.SUDPH, in)
+	require.Equal(t, "9.9.9.9", sudph.RemoteAddr)
+	require.Empty(t, sudph.Port)
+	require.Equal(t, []string{"192.168.1.5"}, sudph.Addresses)
+	require.Equal(t, "9.9.9.9", sudph.PublicIP)
+
+	stcpr := feedRecord(types.STCPR, in)
+	require.Equal(t, in, *stcpr)
+
+	v6 := feedRecord(types.SUDPH, addrresolver.VisorData{RemoteAddr: "[2001:db8::1]:41234"})
+	require.Equal(t, "2001:db8::1", v6.RemoteAddr)
 }

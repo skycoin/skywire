@@ -36,6 +36,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
@@ -300,8 +302,7 @@ func (p *BindingsCXOPublisher) flush() {
 		if err != nil {
 			rec.Set(m.t, nil)
 		} else {
-			v := data
-			rec.Set(m.t, &v)
+			rec.Set(m.t, feedRecord(m.t, data))
 		}
 		if rec.Empty() {
 			delete(p.state, m.pk)
@@ -360,8 +361,7 @@ func (p *BindingsCXOPublisher) resync() {
 				rec = &arfeed.PeerBindings{}
 				next[pk] = rec
 			}
-			v := data
-			rec.Set(t, &v)
+			rec.Set(t, feedRecord(t, data))
 		}
 	}
 
@@ -383,6 +383,18 @@ func (p *BindingsCXOPublisher) resync() {
 	p.state = next
 	p.encodeBuckets(dirty)
 	p.clearError()
+}
+
+// feedRecord is the copy of a binding the feed carries. A sudph record loses its
+// port: no feed reader dials sudph, and the NAT port moving was most bucket churn.
+func feedRecord(t types.Type, data addrresolver.VisorData) *addrresolver.VisorData {
+	if types.NormalizeType(t) == types.SUDPH {
+		if host, _, err := net.SplitHostPort(data.RemoteAddr); err == nil {
+			data.RemoteAddr = host
+		}
+		data.Port = ""
+	}
+	return &data
 }
 
 // encodeBuckets re-encodes and Puts each named bucket from the current state.
