@@ -58,6 +58,7 @@ type API struct {
 	udpConnsMu    sync.RWMutex
 	udpConns      map[cipher.PubKey]net.Conn
 	sudphSessions sudphSessions
+	sudphLives    sync.Map // net.Conn -> *sudphSessionLife
 	startedAt     time.Time
 
 	closeOnce sync.Once
@@ -958,6 +959,10 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	}
 
 	oldConn, ok := a.udpConn(pk)
+	if !ok {
+		oldConn = nil
+	}
+	a.sudphSessionStart(conn, oldConn, remoteAddr)
 	if ok {
 		a.log.Infof("New connection from %v, closing old one", pk)
 		// Remove the old connection from the map BEFORE closing it.
@@ -975,6 +980,7 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 
 	if err := conn.SetReadDeadline(time.Now().Add(sudphInitialReadTimeout)); err != nil {
 		a.log.WithError(err).Warnf("Failed to set read deadline")
+		a.sudphSessionEnd(conn, sudphEndReadError)
 		a.cleanupUDPConn(pk, conn)
 		return
 	}
@@ -982,6 +988,7 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	n, err := conn.Read(buf)
 	if err != nil {
 		a.log.WithError(err).Warnf("Failed to read from connection")
+		a.sudphSessionEnd(conn, sudphReadEndReason(err))
 		a.cleanupUDPConn(pk, conn)
 		return
 	}
@@ -989,6 +996,7 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	var localAddresses addrresolver.LocalAddresses
 	if err := json.Unmarshal(buf[:n], &localAddresses); err != nil {
 		a.log.WithError(err).Warnf("Failed to unmarshal data: %v", string(buf[:n]))
+		a.sudphSessionEnd(conn, sudphEndBadRegister)
 		a.cleanupUDPConn(pk, conn)
 		return
 	}
@@ -1004,6 +1012,7 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	defer bindCancel()
 	if err := a.store.Bind(bindCtx, types.SUDPH, pk, visorData); err != nil {
 		a.log.WithError(err).Errorf("Failed to bind (SUDPH) pk %q to addr %q", strPK, remoteAddr)
+		a.sudphSessionEnd(conn, sudphEndBindFailed)
 		a.cleanupUDPConn(pk, conn)
 		return
 	}
@@ -1013,7 +1022,11 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	a.log.Infof("Bound %v to %v (SUDPH)", pk, remoteAddr)
 
 	go func(pk cipher.PubKey, fromAddr string, conn net.Conn) {
-		defer a.cleanupUDPConn(pk, conn)
+		end := sudphEndReadError
+		defer func() {
+			a.sudphSessionEnd(conn, end)
+			a.cleanupUDPConn(pk, conn)
+		}()
 
 		// Last address this peer was bound to, so a routine re-register
 		// (once a minute per visor, address unchanged) stays at trace and
@@ -1031,8 +1044,10 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 			n, err := conn.Read(buf)
 			if err != nil {
 				a.log.Warnf("Failed to read packet from %v: %v", pk, err)
+				end = sudphReadEndReason(err)
 				return
 			}
+			handled := time.Now()
 
 			data := buf[:n]
 			logSUDPHPacket(a.log, pk, fromAddr, data)
@@ -1044,13 +1059,17 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 				// notices, never reconnects, and its SUDPH entry goes
 				// stale. The echo gives the visor read loop a liveness
 				// deadline to trip. Best-effort.
-				if err := writeSUDPH(conn, data); err != nil {
+				err := writeSUDPH(conn, data)
+				a.sudphCountStall("heartbeat echo", time.Since(handled))
+				if err != nil {
 					a.log.Debugf("Failed to echo SUDPH heartbeat to %v: %v", pk, err)
+					end = sudphEndEchoFailed
 					return
 				}
 				continue
 			}
 			if string(data) == addrresolver.UDPDelBindMessage {
+				end = sudphEndDelBind
 				err = a.store.DelBind(context.Background(), types.SUDPH, pk)
 				if err != nil {
 					a.log.Warnf("Failed to delete bind (SUDPH) in redis %v: %v", pk, err)
@@ -1063,8 +1082,11 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 				return
 			}
 			if req, ok := addrresolver.ParseUDPResolveRequest(data); ok {
-				if err := a.resolveOverUDP(conn, pk, req); err != nil {
+				err := a.resolveOverUDP(conn, pk, req)
+				a.sudphCountStall("lookup", time.Since(handled))
+				if err != nil {
 					a.log.Debugf("Failed to answer a UDP lookup from %v: %v", pk, err)
+					end = sudphEndLookupFailed
 					return
 				}
 				continue
@@ -1081,7 +1103,9 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 					RemoteAddrV6:   v6Re,
 					LocalAddresses: localAddresses,
 				}
-				if err := a.store.Bind(context.Background(), types.SUDPH, pk, newVisorData); err != nil {
+				err := a.store.Bind(context.Background(), types.SUDPH, pk, newVisorData)
+				a.sudphCountStall("re-register", time.Since(handled))
+				if err != nil {
 					a.log.Warnf("Failed to re-bind (SUDPH) for %v: %v", pk, err)
 				} else {
 					a.mirrorSUDPH(pk, &newVisorData)

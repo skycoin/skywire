@@ -157,6 +157,7 @@ type httpClient struct {
 	sudphArConn    net.Conn
 	sudphArConnMu  sync.Mutex
 	sudphLocalAddr LocalAddresses
+	sudphStats     sudphControlCounters
 	// clientPublicIP / clientPublicIPv6 are the visor's externally-reachable
 	// IPs declared to the AR on bind. They may be determined asynchronously
 	// (see SetPublicIP) so the visor's control plane (RPC) need not wait on
@@ -955,12 +956,14 @@ func (c *httpClient) serveSUDPHConn(arConn net.Conn, addrCh chan<- RemoteVisor) 
 		wg        sync.WaitGroup
 		closeOnce sync.Once
 		// dead stops the two timer loops at once, not at their next write.
-		dead         = make(chan struct{})
-		closeOnError = func() {
+		dead = make(chan struct{})
+		// closeOnError ends the session; the first loop to fail names why.
+		closeOnError = func(reason string) {
 			if c.isClosed() {
 				return
 			}
 			closeOnce.Do(func() {
+				c.sudphStats.ended(reason)
 				close(dead)
 				_ = arConn.Close() //nolint:errcheck
 			})
@@ -970,18 +973,18 @@ func (c *httpClient) serveSUDPHConn(arConn net.Conn, addrCh chan<- RemoteVisor) 
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		c.readSUDPHIntoChan(arConn, addrCh)
-		closeOnError()
+		err := c.readSUDPHIntoChan(arConn, addrCh)
+		closeOnError(sudphReadEndReason(err))
 	}()
 	go func() {
 		defer wg.Done()
 		_ = c.keepSudphHeartbeatLoop(arConn, dead) //nolint:errcheck
-		closeOnError()
+		closeOnError(sudphEndHeartbeatFailed)
 	}()
 	go func() {
 		defer wg.Done()
 		_ = c.sudphReRegisterLoop(arConn, dead) //nolint:errcheck
-		closeOnError()
+		closeOnError(sudphEndReRegFailed)
 	}()
 
 	wg.Wait()
@@ -1223,7 +1226,7 @@ type RemoteVisor struct {
 // On c.closed, a watcher goroutine forces the blocked Read to return via
 // SetReadDeadline (a closed deadline is the only reliable way to interrupt
 // a blocked KCP/yamux Read mid-call without closing the underlying conn).
-func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) {
+func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) error {
 	done := make(chan struct{})
 	defer close(done)
 
@@ -1239,7 +1242,7 @@ func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) 
 	for {
 		select {
 		case <-c.closed:
-			return
+			return nil
 		default:
 		}
 
@@ -1253,7 +1256,7 @@ func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) 
 			if !c.isClosed() {
 				c.log.Debugf("SUDPH set read deadline failed (will reconnect): %v", err)
 			}
-			return
+			return err
 		}
 
 		n, err := arConn.Read(buf)
@@ -1263,7 +1266,7 @@ func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) 
 			} else {
 				c.log.Debugf("SUDPH read error (will reconnect): %v", err)
 			}
-			return
+			return err
 		}
 
 		// Echoed heartbeat from the AR: a liveness signal only (the
@@ -1288,7 +1291,7 @@ func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) 
 
 		select {
 		case <-c.closed:
-			return
+			return nil
 		case out <- remote:
 		}
 	}
