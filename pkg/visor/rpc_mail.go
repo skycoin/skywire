@@ -64,6 +64,12 @@ func (r *RPC) MailDelete(in *visorapi.MailMessageRequest, _ *struct{}) (err erro
 	return r.visor.MailDelete(in.Folder, in.ID)
 }
 
+// MailMarkUnread takes the read flag off a message. See Visor.MailMarkUnread.
+func (r *RPC) MailMarkUnread(in *visorapi.MailMessageRequest, _ *struct{}) (err error) {
+	defer rpcutil.LogCall(r.log, "MailMarkUnread", in)(nil, &err)
+	return r.visor.MailMarkUnread(in.Folder, in.ID)
+}
+
 // MailRetry makes queued mail due now. See Visor.MailRetry.
 func (r *RPC) MailRetry(id *string, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "MailRetry", id)(nil, &err)

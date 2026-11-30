@@ -101,6 +101,12 @@ func (s *Service) Handler(token string) http.Handler {
 			reply(w, nil, s.mb.Delete(m.Folder, m.ID))
 		}
 	})
+	mux.HandleFunc("POST /unread", func(w http.ResponseWriter, r *http.Request) {
+		var m messageRef
+		if readJSON(w, r, &m) {
+			reply(w, nil, s.mb.MarkUnread(m.Folder, m.ID))
+		}
+	})
 	mux.HandleFunc("POST /retry", func(w http.ResponseWriter, r *http.Request) {
 		var m messageRef
 		if readJSON(w, r, &m) {
@@ -296,6 +302,13 @@ func (c Control) Delete(folder, id string) error {
 	ctx, cancel := c.ctx()
 	defer cancel()
 	return c.call(ctx, http.MethodPost, "/delete", nil, messageRef{Folder: folder, ID: id}, nil)
+}
+
+// MarkUnread takes the read flag off a message.
+func (c Control) MarkUnread(folder, id string) error {
+	ctx, cancel := c.ctx()
+	defer cancel()
+	return c.call(ctx, http.MethodPost, "/unread", nil, messageRef{Folder: folder, ID: id}, nil)
 }
 
 // Retry makes an Outbox message due now, or every one when id is empty.

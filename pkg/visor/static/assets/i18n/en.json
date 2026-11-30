@@ -2163,7 +2163,10 @@
       "turned-off": "Mail turned off.",
       "saved": "Saved.",
       "delete-confirm": "Delete this message?",
-      "cancel-confirm": "Stop trying to deliver this message and delete it?"
+      "cancel-confirm": "Stop trying to deliver this message and delete it?",
+      "mark-unread": "Mark as unread",
+      "marked-unread": "Marked as unread.",
+      "unread": "Unread"
     },
     "dmsg": {
       "role-main": "Main visor",

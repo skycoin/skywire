@@ -273,7 +273,12 @@ dl.tp-info { margin-bottom: 8px; }
 @media (max-width: 600px) { .logs-row, .logs-row input { width: 100%; } }
 
 /* mail */
-.mail-list tr.unread td { font-weight: 700; }
+.mail-list tr.unread td { font-weight: 700; color: rgba(var(--fg), 1); }
+.mail-list tr.unread { background: rgba(var(--fg), 0.06); box-shadow: inset 3px 0 0 var(--accent); }
+.mail-list tr.read td { font-weight: 400; color: rgba(var(--fg), 0.62); }
+.mail-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: middle; }
+.mail-count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 10px; background: var(--accent); color: var(--accent-fg); font-size: 0.8em; font-weight: 700; line-height: 18px; text-align: center; }
+.btn.primary .mail-count { background: var(--accent-fg); color: var(--accent); }
 .mail-body { padding: 12px; border: 1px solid var(--card-border); border-radius: 6px; margin: 12px 0; }
 .mail-queue { margin: 8px 0; }
 .when-busy { display: none; }

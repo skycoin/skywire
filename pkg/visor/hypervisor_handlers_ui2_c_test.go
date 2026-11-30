@@ -180,7 +180,7 @@ func TestUI2Mail(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, "Hi there")
 	require.Contains(t, body, "anyone@x.skynet")
-	require.Regexp(t, `Inbox\s*\(1\)`, body)
+	require.Regexp(t, `Inbox\s*<span class="mail-count">1</span>`, body)
 
 	_, body = ui2HX(t, http.MethodGet, base+"/mail/message?folder=INBOX&id=m1", "", "")
 	require.Contains(t, body, "line two")

@@ -88,7 +88,7 @@ templ mailTab(m Mail, view, folder, label string, n int) {
 	>
 		{ label }
 		if n > 0 {
-			({ strconv.Itoa(n) })
+			<span class="mail-count">{ strconv.Itoa(n) }</span>
 		}
 	</button>
 }
@@ -143,8 +143,11 @@ templ mailList(m Mail) {
 }
 
 templ mailRow(m Mail, s skymail.Summary) {
-	<tr class={ "row", templ.KV("unread", !s.Seen && m.Folder == FolderInbox) } hx-get={ MailURL(m.PK, "/message", "folder", m.Folder, "id", s.ID) } hx-target="#mail" hx-swap="outerHTML" tabindex="0">
+	<tr class={ "row", templ.KV("unread", MailUnread(m.Folder, s)), templ.KV("read", m.Folder == FolderInbox && s.Seen) } hx-get={ MailURL(m.PK, "/message", "folder", m.Folder, "id", s.ID) } hx-target="#mail" hx-swap="outerHTML" tabindex="0">
 		<td class="mono small name">
+			if MailUnread(m.Folder, s) {
+				<span class="mail-dot" role="img" title={ T(ctx, "ui2.mail.unread") } aria-label={ T(ctx, "ui2.mail.unread") }></span>
+			}
 			if m.Folder == FolderInbox {
 				{ s.From }
 				if s.FromVerified {
@@ -266,6 +269,9 @@ templ mailMessage(m Mail) {
 				<button class="btn" type="button" hx-post={ MailURL(m.PK, "/retry", "folder", m.Folder, "id", m.MsgID) } hx-target="#mail" hx-swap="outerHTML">{ T(ctx, "mail.retry") }</button>
 			} else if m.Msg != nil {
 				<button class="btn" type="button" hx-get={ MailURL(m.PK, "/compose", "folder", m.Folder, "reply", m.MsgID) } hx-target="#mail" hx-swap="outerHTML">{ T(ctx, "mail.reply") }</button>
+				if m.Folder == FolderInbox {
+					<button class="btn" type="button" hx-post={ MailURL(m.PK, "/unread", "folder", m.Folder, "id", m.MsgID) } hx-target="#mail" hx-swap="outerHTML">{ T(ctx, "ui2.mail.mark-unread") }</button>
+				}
 			}
 			<a class="btn" href={ templ.URL(MailAPI(m.PK, m.Folder, m.MsgID, "/raw")) } download>{ T(ctx, "mail.raw") }</a>
 			<span class="spacer"></span>

@@ -31,6 +31,7 @@ func (hv *Hypervisor) ui2MailRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/mail/settings", hv.ui2MailView("settings"))
 	r.Delete("/visors/{pk}/mail/message", hv.ui2MailDelete())
 	r.Post("/visors/{pk}/mail/retry", hv.ui2MailRetry())
+	r.Post("/visors/{pk}/mail/unread", hv.ui2MailMarkUnread())
 	r.Post("/visors/{pk}/mail/send", hv.ui2MailSend())
 	r.Post("/visors/{pk}/mail/enable", hv.ui2MailEnable())
 	r.Post("/visors/{pk}/mail/whitelist", hv.ui2MailWhitelist())
@@ -126,6 +127,21 @@ func (hv *Hypervisor) ui2MailDelete() http.HandlerFunc {
 		}
 		ui2MailLoad(ctx, &m)
 		hv.ui2MailRender(w, r, m, hv.ui2T(r, "ui2.mail.deleted"))
+	})
+}
+
+// ui2MailMarkUnread takes the read flag off a message and goes back to its
+// folder, where it shows as unread again.
+func (hv *Hypervisor) ui2MailMarkUnread() http.HandlerFunc {
+	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		m := ui2MailOf(r, "list")
+		if err := ctx.API.MailMarkUnread(m.Folder, m.MsgID); err != nil {
+			ui2MailLoad(ctx, &m)
+			hv.ui2MailRender(w, r, m, err.Error(), "err")
+			return
+		}
+		ui2MailLoad(ctx, &m)
+		hv.ui2MailRender(w, r, m, hv.ui2T(r, "ui2.mail.marked-unread"))
 	})
 }
 

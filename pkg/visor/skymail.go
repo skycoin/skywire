@@ -380,6 +380,11 @@ func (v *Visor) MailDelete(folder, id string) error {
 	return v.mailCall(func(c skymail.Control) error { return c.Delete(folder, id) })
 }
 
+// MailMarkUnread implements visorapi.API.
+func (v *Visor) MailMarkUnread(folder, id string) error {
+	return v.mailCall(func(c skymail.Control) error { return c.MarkUnread(folder, id) })
+}
+
 // MailRetry implements visorapi.API.
 func (v *Visor) MailRetry(id string) error {
 	return v.mailCall(func(c skymail.Control) error { return c.Retry(id) })

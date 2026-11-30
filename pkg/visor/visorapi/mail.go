@@ -29,6 +29,9 @@ type Mail interface {
 	MailSend(msg skymail.Outgoing) (*skymail.SendResult, error)
 	// MailDelete removes one message. In the Outbox that cancels it.
 	MailDelete(folder, id string) error
+	// MailMarkUnread takes the read flag off a message, as if it had
+	// never been opened.
+	MailMarkUnread(folder, id string) error
 	// MailRetry makes an Outbox message due now, or every one when id
 	// is empty.
 	MailRetry(id string) error
