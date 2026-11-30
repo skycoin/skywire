@@ -145,6 +145,12 @@ func Size(n int64) string {
 	return fmt.Sprintf("%d B", n)
 }
 
+// MailUnread is whether a listed message shows as unread. Only the inbox
+// has unread mail. Sent and queued copies are filed as read.
+func MailUnread(folder string, s skymail.Summary) bool {
+	return folder == FolderInbox && !s.Seen
+}
+
 // When prints a time in local time, or "" for the zero time.
 func When(t time.Time) string {
 	if t.IsZero() {

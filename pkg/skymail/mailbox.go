@@ -542,6 +542,15 @@ func (mb *Mailbox) MarkSeen(folder, id string) error {
 	return md.markSeen(id)
 }
 
+// MarkUnread takes the read flag off a message.
+func (mb *Mailbox) MarkUnread(folder, id string) error {
+	md, err := mb.folder(folder)
+	if err != nil {
+		return err
+	}
+	return md.markUnseen(id)
+}
+
 // Delete removes a message. In the Outbox that cancels its delivery.
 func (mb *Mailbox) Delete(folder, id string) error {
 	md, err := mb.folder(folder)

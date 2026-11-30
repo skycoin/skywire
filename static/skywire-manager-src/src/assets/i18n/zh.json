@@ -2163,7 +2163,10 @@
       "turned-off": "邮件已关闭。",
       "saved": "已保存。",
       "delete-confirm": "删除这封邮件？",
-      "cancel-confirm": "停止投递这封邮件并将其删除？"
+      "cancel-confirm": "停止投递这封邮件并将其删除？",
+      "mark-unread": "标为未读",
+      "marked-unread": "已标为未读。",
+      "unread": "未读"
     },
     "dmsg": {
       "role-main": "主 Visor",

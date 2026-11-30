@@ -42,7 +42,7 @@ var (
 )
 
 func init() {
-	RootCmd.AddCommand(inboxCmd, sentCmd, outboxCmd, readCmd, sendCmd, retryCmd, rmCmd, whitelistCmd, attachmentCmd)
+	RootCmd.AddCommand(inboxCmd, sentCmd, outboxCmd, readCmd, unreadCmd, sendCmd, retryCmd, rmCmd, whitelistCmd, attachmentCmd)
 	readCmd.Flags().BoolVar(&readSent, "sent", false, "read from Sent instead of the inbox")
 	readCmd.Flags().BoolVar(&readOut, "outbox", false, "read from the Outbox instead of the inbox")
 	readCmd.Flags().BoolVar(&readRaw, "raw", false, "print the message exactly as stored")
@@ -374,6 +374,22 @@ var rmCmd = &cobra.Command{
 			}
 		}
 		internal.PrintOutput(cmd.Flags(), map[string]any{"deleted": args}, fmt.Sprintf("deleted %d\n", len(args)))
+	},
+}
+
+var unreadCmd = &cobra.Command{
+	Use:   "unread <id>...",
+	Short: "Mark inbox messages unread",
+	Long:  "Mark inbox messages unread again, as if they had never been opened.",
+	Args:  cobra.MinimumNArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		c := mailClient(cmd)
+		for _, id := range args {
+			if err := c.MailMarkUnread(skymail.FolderInbox, id); err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("%s: %w", id, err))
+			}
+		}
+		internal.PrintOutput(cmd.Flags(), map[string]any{"unread": args}, fmt.Sprintf("marked %d unread\n", len(args)))
 	},
 }
 

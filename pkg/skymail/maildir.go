@@ -194,6 +194,21 @@ func (m *maildir) markSeen(id string) error {
 	return os.Rename(e.path, filepath.Join(m.dir, "cur", id+infoSep+"2,"+string(flags)))
 }
 
+// markUnseen takes the S flag off again. The message stays in cur, which
+// only says a reader has listed it (Maildir spec, cr.yp.to/proto/maildir.html).
+func (m *maildir) markUnseen(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, err := m.find(id)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(e.flags, "S") {
+		return nil
+	}
+	return os.Rename(e.path, filepath.Join(m.dir, "cur", id+infoSep+"2,"+strings.ReplaceAll(e.flags, "S", "")))
+}
+
 func (m *maildir) remove(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/smtp"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -320,6 +322,40 @@ func TestSendRejectsHeaderInjection(t *testing.T) {
 	require.Error(t, err)
 	_, err = a.mb.Send(context.Background(), Outgoing{From: "me\r\nX-Evil: 1", To: []string{addr("b", b.pk)}, Body: "x"})
 	require.Error(t, err)
+}
+
+// TestMarkUnreadUndoesMarkSeen checks the S flag on disk, which other
+// Maildir readers of the same folder go by too.
+func TestMarkUnreadUndoesMarkSeen(t *testing.T) {
+	n := newTestNet()
+	a, b := n.addVisor(t), n.addVisor(t)
+	_, err := a.mb.Send(context.Background(), Outgoing{From: "alice", To: []string{addr("bob", b.pk)}, Subject: "s", Body: "hi"})
+	require.NoError(t, err)
+	inbox, err := b.mb.List(FolderInbox)
+	require.NoError(t, err)
+	require.Len(t, inbox, 1)
+	id := inbox[0].ID
+	require.False(t, inbox[0].Seen, "new mail is unread")
+
+	seen := func() bool {
+		t.Helper()
+		l, err := b.mb.List(FolderInbox)
+		require.NoError(t, err)
+		return l[0].Seen
+	}
+	require.NoError(t, b.mb.MarkSeen(FolderInbox, id))
+	require.True(t, seen())
+	require.NoError(t, b.mb.MarkUnread(FolderInbox, id))
+	require.False(t, seen())
+	require.NoError(t, b.mb.MarkUnread(FolderInbox, id), "marking unread mail unread is a no-op")
+	require.False(t, seen())
+	cur, err := os.ReadDir(filepath.Join(b.mb.inbox.dir, "cur"))
+	require.NoError(t, err)
+	require.Len(t, cur, 1)
+	require.Equal(t, id+infoSep+"2,", cur[0].Name())
+	require.NoError(t, b.mb.MarkSeen(FolderInbox, id))
+	require.True(t, seen())
+	require.ErrorIs(t, b.mb.MarkUnread(FolderInbox, "nope"), ErrNotFound)
 }
 
 func TestMessageIDsCannotLeaveTheFolder(t *testing.T) {

@@ -1422,6 +1422,10 @@ func (proxyDefaultAPI) MailDelete(_ string, _ string) error {
 	return ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) MailMarkUnread(_ string, _ string) error {
+	return ErrProxyNotSupported
+}
+
 func (proxyDefaultAPI) MailRetry(_ string) error {
 	return ErrProxyNotSupported
 }

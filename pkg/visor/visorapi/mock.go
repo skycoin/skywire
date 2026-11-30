@@ -1940,6 +1940,9 @@ func (mc *mockRPCClient) MailSend(skymail.Outgoing) (*skymail.SendResult, error)
 // MailDelete implements API.
 func (mc *mockRPCClient) MailDelete(string, string) error { return nil }
 
+// MailMarkUnread implements API.
+func (mc *mockRPCClient) MailMarkUnread(string, string) error { return nil }
+
 // MailRetry implements API.
 func (mc *mockRPCClient) MailRetry(string) error { return nil }
 

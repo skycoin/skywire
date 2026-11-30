@@ -2670,6 +2670,11 @@ func (rc *rpcClient) MailDelete(folder, id string) error {
 	return rc.Call("MailDelete", &MailMessageRequest{Folder: folder, ID: id}, &struct{}{})
 }
 
+// MailMarkUnread calls MailMarkUnread.
+func (rc *rpcClient) MailMarkUnread(folder, id string) error {
+	return rc.Call("MailMarkUnread", &MailMessageRequest{Folder: folder, ID: id}, &struct{}{})
+}
+
 // MailRetry calls MailRetry.
 func (rc *rpcClient) MailRetry(id string) error {
 	return rc.Call("MailRetry", &id, &struct{}{})

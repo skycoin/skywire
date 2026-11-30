@@ -30,6 +30,7 @@ func (hv *Hypervisor) mailRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/mail/{folder}", hv.getMailList())
 	r.Get("/visors/{pk}/mail/{folder}/{id}", hv.getMailMessage())
 	r.Delete("/visors/{pk}/mail/{folder}/{id}", hv.deleteMailMessage())
+	r.Post("/visors/{pk}/mail/{folder}/{id}/unread", hv.postMailUnread())
 	r.Get("/visors/{pk}/mail/{folder}/{id}/raw", hv.getMailRaw())
 	r.Get("/visors/{pk}/mail/{folder}/{id}/attachments/{n}", hv.getMailAttachment())
 }
@@ -109,6 +110,17 @@ func (hv *Hypervisor) deleteMailMessage() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		if err := ctx.API.MailDelete(r.PathValue("folder"), r.PathValue("id")); err != nil {
 			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
+			return
+		}
+		httputil.WriteJSON(w, r, http.StatusOK, true)
+	})
+}
+
+// postMailUnread takes the read flag off a message.
+func (hv *Hypervisor) postMailUnread() http.HandlerFunc {
+	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		if err := ctx.API.MailMarkUnread(r.PathValue("folder"), r.PathValue("id")); err != nil {
+			httputil.WriteJSON(w, r, http.StatusNotFound, err)
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, true)
