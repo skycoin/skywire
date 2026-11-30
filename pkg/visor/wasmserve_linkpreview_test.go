@@ -19,7 +19,7 @@ func TestLinkPreviewOrigin(t *testing.T) {
 			t.Fatalf("missing %s", want)
 		}
 	}
-	if strings.Contains(out, linkPreviewOriginToken) {
+	if strings.Contains(out, linkPreviewOriginPlaceholder) {
 		t.Fatal("token left in page")
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const linkPreviewOriginToken = "__OG_ORIGIN__"
+const linkPreviewOriginPlaceholder = "__OG_ORIGIN__"
 
 // linkPreviewTags are what chat apps read to build a link card. Image URLs
 // must be absolute, so the origin is filled in per request.
@@ -16,13 +16,13 @@ const linkPreviewTags = `<meta name="description" content="Skywire, the decentra
 <meta property="og:type" content="website">
 <meta property="og:title" content="Skywire">
 <meta property="og:description" content="Skywire, the decentralized internet. A visor that runs in your browser.">
-<meta property="og:image" content="` + linkPreviewOriginToken + `/og-skywire-card.jpg">
+<meta property="og:image" content="` + linkPreviewOriginPlaceholder + `/og-skywire-card.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Skywire">
 <meta name="twitter:description" content="Skywire, the decentralized internet. A visor that runs in your browser.">
-<meta name="twitter:image" content="` + linkPreviewOriginToken + `/og-skywire-card.jpg">
+<meta name="twitter:image" content="` + linkPreviewOriginPlaceholder + `/og-skywire-card.jpg">
 `
 
 // withLinkPreview adds the link preview tags after the page title.
@@ -37,5 +37,5 @@ func linkPreviewOrigin(page []byte, r *http.Request) []byte {
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
-	return bytes.ReplaceAll(page, []byte(linkPreviewOriginToken), []byte(scheme+"://"+r.Host))
+	return bytes.ReplaceAll(page, []byte(linkPreviewOriginPlaceholder), []byte(scheme+"://"+r.Host))
 }

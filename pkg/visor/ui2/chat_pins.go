@@ -1,3 +1,4 @@
+// Package ui2 pkg/visor/ui2/chat_pins.go c3-vis-core
 package ui2
 
 import (
