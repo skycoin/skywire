@@ -665,11 +665,6 @@ func sendFileToGroup(ctx context.Context, path string) (int, error) {
 	// so a later re-request ships identical bytes.
 	fileID := newEventID()
 	name := filepath.Base(path)
-	if fi, err := os.Stat(path); err == nil { //nolint:gosec // operator-supplied local path to send
-		if err := fileSendCheck(fi.Size()); err != nil {
-			return 0, err
-		}
-	}
 	if err := storeGroupAttachment(path, cxoGroup, fileID, name); err != nil {
 		return 0, err
 	}
@@ -678,6 +673,14 @@ func sendFileToGroup(ctx context.Context, path string) (int, error) {
 		return 0, err
 	}
 	path = filepath.Join(dir, sentCopyName(xfer.Offer{ID: fileID, Name: name}))
+	// The sealed copy is what every member is offered, so its size is the
+	// one the limit applies to.
+	if fi, serr := os.Stat(path); serr == nil {
+		if err := fileSendCheck(fi.Size()); err != nil {
+			_ = os.Remove(path) //nolint:errcheck
+			return 0, err
+		}
+	}
 	for _, pk := range peers {
 		go func() {
 			sctx, cancel := context.WithTimeout(ctx, sendTimeout)
