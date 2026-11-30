@@ -15,6 +15,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/ogcard"
 )
 
 // Range is one of the windows a page can show.
@@ -204,7 +205,7 @@ func (p *Page) write(b *bytes.Buffer, rg Range, now time.Time, c Content, starts
 
 func writeHead(b *bytes.Buffer, title string) {
 	t := html.EscapeString(title)
-	fmt.Fprintf(b, "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>%s</title><style>%s</style></head><body><header><div><h1>%s</h1>", t, pageCSS, t)
+	fmt.Fprintf(b, "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>%s</title>%s<style>%s</style></head><body><header><div><h1>%s</h1>", t, linkPreview(t), pageCSS, t)
 }
 
 // writeIntro writes the lines under a title: what it is, since when it has
@@ -419,4 +420,13 @@ func rootOnly(page http.Handler, extra ...Extra) http.Handler {
 		mux.Handle(e.Path, e.Handler)
 	}
 	return mux
+}
+
+// linkPreview is the tags chat apps read to build a link card. The image is
+// served by skywire.dev.
+func linkPreview(escapedTitle string) string {
+	img := "https://skywire.dev" + ogcard.SkywirePath
+	return "<meta property='og:site_name' content='Skywire'><meta property='og:type' content='website'><meta property='og:title' content='" + escapedTitle + "'>" +
+		"<meta property='og:description' content='Skywire network status and charts.'><meta property='og:image' content='" + img + "'>" +
+		"<meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='" + escapedTitle + "'><meta name='twitter:image' content='" + img + "'>"
 }

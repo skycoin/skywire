@@ -32,6 +32,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/ogcard"
 	"github.com/skycoin/skywire/pkg/tpviz"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 )
@@ -1787,6 +1788,11 @@ func buildRouter() http.Handler {
 		})
 
 		serveFile(r1, "/log-collection/json", filepath.Join(os.TempDir(), "log-collection.json"))
+
+		r1.HandleFunc("GET "+ogcard.SkywirePath, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write(ogcard.SkywireJPEG) //nolint:errcheck,gosec
+		})
 
 		r1.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 			w.Write(faviconBuffer) //nolint:errcheck,gosec

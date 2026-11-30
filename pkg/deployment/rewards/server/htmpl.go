@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/ogcard"
 
 	"github.com/bitfield/script"
 )
@@ -106,7 +107,7 @@ func (d htmlTemplateData) withCanonical(path string) htmlTemplateData {
 	if canonicalDomain != "" {
 		base := strings.TrimRight(canonicalDomain, "/")
 		d.Canonical = base + path
-		d.OGImage = base + "/favicon.ico"
+		d.OGImage = base + ogcard.SkywirePath
 	}
 	return d
 }
@@ -131,7 +132,7 @@ func chunkedPageHead(title, description, path string) string {
 		`<meta name='twitter:description' content='` + description + `'>`
 	if canonicalDomain != "" {
 		canonical := strings.TrimRight(canonicalDomain, "/") + path
-		ogImage := strings.TrimRight(canonicalDomain, "/") + "/favicon.ico"
+		ogImage := strings.TrimRight(canonicalDomain, "/") + ogcard.SkywirePath
 		h += `<link rel='canonical' href='` + canonical + `'>` +
 			`<meta property='og:url' content='` + canonical + `'>` +
 			`<meta property='og:image' content='` + ogImage + `'>` +
