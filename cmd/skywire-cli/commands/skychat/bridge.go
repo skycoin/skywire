@@ -399,7 +399,7 @@ var bridgeFilePollInterval = 2 * time.Second
 // file not held yet is requested from its sender with /request-file.
 func (g *bridgeGroupRPC) FileFetch(ctx context.Context, f bridge.GroupFile, limit int64, dst io.Writer) error {
 	names := []string{f.ID + strings.ToLower(filepath.Ext(f.Name))}
-	if n := strings.TrimLeft(filepath.Base(strings.ReplaceAll("/"+f.Name, `\`, "/")), "."); n != "" && n != "/" && !strings.Contains(n, "..") {
+	if n := bridge.MediaFileName(f.Name); n != "" {
 		names = append(names, n)
 	}
 	requested := false
