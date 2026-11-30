@@ -40,6 +40,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/ogcard"
 	"github.com/skycoin/skywire/pkg/wasmhv"
 	"github.com/skycoin/skywire/pkg/wasmhv/ctlbridge"
 )
@@ -256,6 +257,7 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 	// operator stopped stays stopped across reloads (desk-boot's session).
 	serveBytes("/desk-boot.js", "text/javascript", wasmhv.DeskBootJS())
 	deskPage := withLinks(deskShellHTML(wasmDeskScripts(wasmBrowseOriginScripts(cfg, browseScheme, bport, suffix)), deskWasmBootOpts(cfg.DeskHelpTerminal, cfg.DeskDocsPort, cfg.ExecWasmTinyGoPath != "")), cfg.Links)
+	deskPage = withLinkPreview(deskPage)
 	if cfg.Harness {
 		// --harness injects ctl-bridge.js (its presence IS the harness
 		// signal). On the desk it registers the tab and mirrors the foreground visor
@@ -294,6 +296,7 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 	serveBytes("/manifest.webmanifest", "application/manifest+json", wasmhv.PWAManifest)
 	serveBytes("/icon-192.png", "image/png", wasmhv.PWAIcon192)
 	serveBytes("/icon-512.png", "image/png", wasmhv.PWAIcon512)
+	serveBytes(ogcard.SkywirePath, "image/jpeg", ogcard.SkywireJPEG)
 	// NOTE on cross-origin isolation: this server CAN set COOP/COEP, and doing
 	// so would give the desk SharedArrayBuffer and let proc.spawnWorker run
 	// commands off the page main thread. It is deliberately not switched on
@@ -397,7 +400,7 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 			cfg.refresher().refresh(r.Context())
 			// The page boots with the fingerprint /wasm-version answers RIGHT
 			// NOW, so a poll compares like with like.
-			_, _ = w.Write(renderServedVersion(deskPage, servedVersion(wasmVer, cfg.ExecWasmPath))) //nolint:errcheck
+			_, _ = w.Write(renderServedVersion(linkPreviewOrigin(deskPage, r), servedVersion(wasmVer, cfg.ExecWasmPath))) //nolint:errcheck
 			return
 		}
 		fileServer.ServeHTTP(w, r)
