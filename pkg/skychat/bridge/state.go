@@ -19,16 +19,31 @@ type State struct {
 	// SkychatSeen holds recent "ts:pk" keys so a replayed message is not
 	// relayed twice.
 	SkychatSeen []string `json:"skychat_seen,omitempty"`
+	// SkychatFilesSent holds the ids of recent attachments the bridge posted,
+	// so their echo on the group stream is not relayed back.
+	SkychatFilesSent []string `json:"skychat_files_sent,omitempty"`
 
 	ToTelegram []QueuedLine `json:"to_telegram,omitempty"`
 	ToSkychat  []QueuedLine `json:"to_skychat,omitempty"`
 }
 
 // QueuedLine is one message waiting to be delivered. SenderPK is set for
-// skychat messages, whose display name is looked up at delivery.
+// skychat messages, whose display name is looked up at delivery. A line
+// with Media is an attachment, and Text is what is relayed with it.
 type QueuedLine struct {
-	SenderPK string `json:"sender_pk,omitempty"`
-	Text     string `json:"text"`
+	SenderPK string       `json:"sender_pk,omitempty"`
+	Text     string       `json:"text"`
+	Media    *QueuedMedia `json:"media,omitempty"`
+}
+
+// QueuedMedia names an attachment waiting to be relayed. The state file
+// holds only this reference, never the bytes.
+type QueuedMedia struct {
+	// ID is the Telegram file_id, or the skychat file id.
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size,omitempty"`
+	Attempts int    `json:"attempts,omitempty"`
 }
 
 // StateLoad reads the state file. A missing file is an empty state.

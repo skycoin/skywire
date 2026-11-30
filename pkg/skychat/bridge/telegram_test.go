@@ -4,9 +4,14 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,20 +31,58 @@ type fakeTelegram struct {
 	updates  []TelegramUpdate
 	sent     []string
 	offsets  []int64
-	limitHit int // answer 429 to this many sendMessage calls
+	limitHit int               // answer 429 to this many sendMessage calls
+	files    map[string]string // file_id to bytes, for getFile and /file/
+	bigFiles map[string]bool   // file_ids getFile calls too big
+	uploads  []fakeUpload
 	srv      *httptest.Server
 }
 
+// fakeUpload is one file sent with sendPhoto, sendDocument and the like.
+type fakeUpload struct {
+	method, name, caption, body string
+}
+
 func newFakeTelegram(t *testing.T) *fakeTelegram {
-	f := &fakeTelegram{}
+	f := &fakeTelegram{files: map[string]string{}, bigFiles: map[string]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/file/bot"+testToken+"/files/"); ok {
+			f.mu.Lock()
+			body, held := f.files[id]
+			f.mu.Unlock()
+			if !held {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = io.WriteString(w, body) //nolint:errcheck
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/bot"+testToken+"/") {
 			http.Error(w, `{"ok":false,"error_code":401,"description":"Unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
+		method := strings.TrimPrefix(r.URL.Path, "/bot"+testToken+"/")
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			f.upload(w, r, method)
+			return
+		}
 		var params map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&params) //nolint:errcheck
-		switch strings.TrimPrefix(r.URL.Path, "/bot"+testToken+"/") {
+		switch method {
+		case "getFile":
+			id := params["file_id"].(string)
+			f.mu.Lock()
+			body, held := f.files[id]
+			big := f.bigFiles[id]
+			f.mu.Unlock()
+			switch {
+			case big:
+				writeJSON(w, map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: file is too big"})
+			case !held:
+				writeJSON(w, map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: invalid file_id"})
+			default:
+				writeJSON(w, map[string]any{"ok": true, "result": TelegramFile{FileID: id, FileSize: int64(len(body)), FilePath: "files/" + id}})
+			}
 		case "getUpdates":
 			offset := int64(params["offset"].(float64))
 			f.mu.Lock()
@@ -77,6 +120,40 @@ func newFakeTelegram(t *testing.T) *fakeTelegram {
 	return f
 }
 
+func (f *fakeTelegram) upload(w http.ResponseWriter, r *http.Request, method string) {
+	field := strings.ToLower(strings.TrimPrefix(method, "send"))
+	if err := r.ParseMultipartForm(1 << 20); err != nil { //nolint:gosec // test server
+		writeJSON(w, map[string]any{"ok": false, "error_code": 400, "description": err.Error()})
+		return
+	}
+	if r.FormValue("chat_id") != strconv.FormatInt(testChatID, 10) {
+		writeJSON(w, map[string]any{"ok": false, "error_code": 400, "description": "chat not found"})
+		return
+	}
+	file, hdr, err := r.FormFile(field)
+	if err != nil {
+		writeJSON(w, map[string]any{"ok": false, "error_code": 400, "description": "no " + field})
+		return
+	}
+	body, _ := io.ReadAll(file) //nolint:errcheck
+	f.mu.Lock()
+	f.uploads = append(f.uploads, fakeUpload{method: method, name: hdr.Filename, caption: r.FormValue("caption"), body: string(body)})
+	f.mu.Unlock()
+	writeJSON(w, map[string]any{"ok": true, "result": map[string]any{}})
+}
+
+func (f *fakeTelegram) uploaded() []fakeUpload {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakeUpload(nil), f.uploads...)
+}
+
+func (f *fakeTelegram) fileAdd(id, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files[id] = body
+}
+
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck
@@ -112,6 +189,72 @@ type fakeGroup struct {
 	sent    []string
 	subs    []chan GroupMessage
 	clock   int64
+
+	files    map[string]GroupFile // attachments by id
+	bytes    map[string]string
+	posted   []GroupFile // attachments the bridge posted
+	postFail bool
+}
+
+// filePost is a member posting an attachment.
+func (g *fakeGroup) filePost(pk, name, body string) {
+	g.mu.Lock()
+	if g.files == nil {
+		g.files, g.bytes = map[string]GroupFile{}, map[string]string{}
+	}
+	f := GroupFile{ID: fmt.Sprintf("f%d", len(g.files)+1), Name: name, Size: int64(len(body))}
+	g.files[f.ID], g.bytes[f.ID] = f, body
+	g.mu.Unlock()
+	env, _ := json.Marshal(map[string]GroupFile{"skychat_file": f}) //nolint:errcheck
+	g.post(pk, string(env))
+}
+
+func (g *fakeGroup) FilePost(_ context.Context, path, name string) (string, error) {
+	body, err := os.ReadFile(path) //nolint:gosec
+	if err != nil {
+		return "", err
+	}
+	g.mu.Lock()
+	fail := g.postFail
+	g.mu.Unlock()
+	if fail {
+		return "", errors.New("skychat app unreachable")
+	}
+	g.filePost(testSelfPK, name, string(body))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f := g.files[fmt.Sprintf("f%d", len(g.files))]
+	g.posted = append(g.posted, f)
+	return f.ID, nil
+}
+
+func (g *fakeGroup) FileFetch(ctx context.Context, f GroupFile, limit int64, dst io.Writer) error {
+	if strings.HasPrefix(f.ID, "offline") {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	g.mu.Lock()
+	body, ok := g.bytes[f.ID]
+	g.mu.Unlock()
+	if !ok {
+		return ErrFileUnavailable
+	}
+	if int64(len(body)) > limit {
+		return ErrMediaTooLarge
+	}
+	_, err := io.WriteString(dst, body)
+	return err
+}
+
+// postedFiles is each attachment the bridge posted, as "name=bytes".
+func (g *fakeGroup) postedFiles() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for _, f := range g.posted {
+		out = append(out, f.Name+"="+g.bytes[f.ID])
+	}
+	return out
 }
 
 func (g *fakeGroup) post(pk, body string) {
@@ -181,9 +324,9 @@ func (g *fakeGroup) subscribed() int {
 	return len(g.subs)
 }
 
-func testBridge(t *testing.T, tg *fakeTelegram, g *fakeGroup, statePath string, interval time.Duration) (*Telegram, context.CancelFunc, *sync.WaitGroup) {
+func testBridge(t *testing.T, tg *fakeTelegram, g *fakeGroup, statePath string, interval time.Duration, opts ...func(*TelegramConfig)) (*Telegram, context.CancelFunc, *sync.WaitGroup) {
 	t.Helper()
-	b, err := TelegramNew(TelegramConfig{
+	conf := TelegramConfig{
 		API:              &TelegramAPI{BaseURL: tg.srv.URL, Token: testToken},
 		ChatID:           testChatID,
 		Group:            g,
@@ -191,7 +334,11 @@ func testBridge(t *testing.T, tg *fakeTelegram, g *fakeGroup, statePath string, 
 		TelegramInterval: interval,
 		SkychatInterval:  10 * time.Millisecond,
 		PollTimeout:      time.Millisecond,
-	})
+	}
+	for _, o := range opts {
+		o(&conf)
+	}
+	b, err := TelegramNew(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,9 +514,7 @@ func TestTelegramFormat(t *testing.T) {
 		{"command", TelegramMessage{From: ann, Text: "/help"}, "", false},
 		{"text", TelegramMessage{From: ann, Text: "hi"}, "[TG] Ann: hi", true},
 		{"username", TelegramMessage{From: &TelegramUser{Username: "zed"}, Text: "hi"}, "[TG] @zed: hi", true},
-		{"sticker", TelegramMessage{From: ann, Sticker: &struct {
-			Emoji string `json:"emoji"`
-		}{"😀"}}, "[TG] Ann: [sticker 😀]", true},
+		{"sticker", TelegramMessage{From: ann, Sticker: &TelegramSticker{Emoji: "😀"}}, "[TG] Ann: [sticker 😀]", true},
 		{"voice", TelegramMessage{From: ann, Voice: json.RawMessage(`{}`)}, "[TG] Ann: [voice]", true},
 		{"service", TelegramMessage{From: ann}, "", false},
 		{"reply", TelegramMessage{From: ann, Text: "yes", ReplyTo: &TelegramMessage{
@@ -398,5 +543,201 @@ func TestTelegramAPIErrorsHideToken(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), testToken) {
 		t.Fatalf("error leaks the token: %v", err)
+	}
+	err = api.FileDownload(context.Background(), "files/x", 10, io.Discard)
+	if err == nil || strings.Contains(err.Error(), testToken) {
+		t.Fatalf("download error %v, want one without the token", err)
+	}
+	err = api.MediaSend(context.Background(), testChatID, "sendPhoto", "photo", "a.jpg", strings.NewReader("x"), "")
+	if err == nil || strings.Contains(err.Error(), testToken) {
+		t.Fatalf("upload error %v, want one without the token", err)
+	}
+}
+
+func tgMedia(id int64, from TelegramUser, caption string, set func(*TelegramMessage)) TelegramUpdate {
+	m := &TelegramMessage{MessageID: id, From: &from, Chat: TelegramChat{ID: testChatID}, Caption: caption}
+	set(m)
+	return TelegramUpdate{UpdateID: id, Message: m}
+}
+
+func tgPhoto(m *TelegramMessage) {
+	m.Photo = json.RawMessage(`[{"file_id":"p-small","file_unique_id":"us","file_size":5},{"file_id":"p-big","file_unique_id":"ub","file_size":9}]`)
+}
+
+func TestTelegramMediaToSkychat(t *testing.T) {
+	tg := newFakeTelegram(t)
+	tg.fileAdd("p-small", "small")
+	tg.fileAdd("p-big", "big photo")
+	tg.fileAdd("d1", "%PDF notes")
+	g := &fakeGroup{}
+	tmp := t.TempDir()
+	_, cancel, wg := testBridge(t, tg, g, filepath.Join(t.TempDir(), "state.json"), 10*time.Millisecond,
+		func(c *TelegramConfig) { c.TempDir = tmp })
+	ann := TelegramUser{ID: 1, FirstName: "Ann"}
+	tg.push(tgMedia(1, ann, "look", tgPhoto))
+	tg.push(tgMedia(2, ann, "minutes", func(m *TelegramMessage) {
+		m.Document = json.RawMessage(`{"file_id":"d1","file_unique_id":"ud","file_size":10,"file_name":"../notes.pdf"}`)
+	}))
+
+	waitFor(t, "both attachments and lines in the group", func() bool {
+		return len(g.postedFiles()) == 2 && strings.Count(strings.Join(g.sentTexts(), "\n"), "[TG] ") == 2
+	})
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	wg.Wait()
+
+	if got, want := strings.Join(g.postedFiles(), "|"), "tg-photo-ub.jpg=big photo|notes.pdf=%PDF notes"; got != want {
+		t.Errorf("group attachments %q, want %q", got, want)
+	}
+	if got, want := strings.Join(g.sentTexts(), "\n"), "[TG] Ann: [photo] look\n[TG] Ann: [file] minutes"; got != want {
+		t.Errorf("group lines %q, want %q", got, want)
+	}
+	// The bridge's own attachment posts come back on the stream and must not loop.
+	if n, ups := tg.sendCount(), tg.uploaded(); n != 0 || len(ups) != 0 {
+		t.Errorf("telegram got %d messages and uploads %+v, want none echoed", n, ups)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 { //nolint:errcheck
+		t.Errorf("temporary directory holds %d entries after Run", len(left))
+	}
+}
+
+func TestTelegramMediaToTelegram(t *testing.T) {
+	tg := newFakeTelegram(t)
+	g := &fakeGroup{}
+	_, cancel, wg := testBridge(t, tg, g, filepath.Join(t.TempDir(), "state.json"), 10*time.Millisecond)
+	defer func() { cancel(); wg.Wait() }()
+
+	g.filePost(testPeerPK, "cat.png", "PNG bytes")
+	g.filePost(testPeerPK, "report.pdf", "%PDF report")
+	g.filePost(testSelfPK, "host.txt", "the host itself")
+	waitFor(t, "three uploads", func() bool { return len(tg.uploaded()) == 3 })
+	want := []fakeUpload{
+		{"sendPhoto", "cat.png", "[skychat] Alice: 📎 cat.png", "PNG bytes"},
+		{"sendDocument", "report.pdf", "[skychat] Alice: 📎 report.pdf", "%PDF report"},
+		{"sendDocument", "host.txt", "[skychat] " + PKShort(testSelfPK) + ": 📎 host.txt", "the host itself"},
+	}
+	for i, u := range tg.uploaded() {
+		if u != want[i] {
+			t.Errorf("upload %d = %+v, want %+v", i, u, want[i])
+		}
+	}
+	if n := tg.sendCount(); n != 0 {
+		t.Errorf("telegram got %d text messages, want the attachments alone", n)
+	}
+}
+
+func TestTelegramMediaOversize(t *testing.T) {
+	tg := newFakeTelegram(t)
+	tg.fileAdd("d-big", strings.Repeat("x", 200))
+	tg.bigFiles["v-huge"] = true
+	g := &fakeGroup{}
+	_, cancel, wg := testBridge(t, tg, g, filepath.Join(t.TempDir(), "state.json"), 10*time.Millisecond,
+		func(c *TelegramConfig) { c.MediaMaxToSkychat, c.MediaMaxToTelegram = 100, 100 })
+	defer func() { cancel(); wg.Wait() }()
+
+	ann := TelegramUser{ID: 1, FirstName: "Ann"}
+	tg.push(tgMedia(1, ann, "listed big", func(m *TelegramMessage) {
+		m.Document = json.RawMessage(`{"file_id":"d-big","file_size":200,"file_name":"a.bin"}`)
+	}))
+	tg.push(tgMedia(2, ann, "unlisted big", func(m *TelegramMessage) {
+		m.Document = json.RawMessage(`{"file_id":"d-big","file_name":"b.bin"}`)
+	}))
+	tg.push(tgMedia(3, ann, "", func(m *TelegramMessage) { m.Video = json.RawMessage(`{"file_id":"v-huge"}`) }))
+	g.filePost(testPeerPK, "big.iso", strings.Repeat("y", 200))
+
+	waitFor(t, "fallback lines both ways", func() bool {
+		return strings.Count(strings.Join(g.sentTexts(), "\n"), "[TG] ") >= 3 && len(tg.sentLines()) == 1
+	})
+	time.Sleep(100 * time.Millisecond)
+	if got, want := strings.Join(g.sentTexts(), "\n"), strings.Join([]string{
+		"[TG] Ann: [file] listed big (file too large to bridge)",
+		"[TG] Ann: [file] unlisted big (file too large to bridge)",
+		"[TG] Ann: [video] (file too large to bridge)",
+	}, "\n"); got != want {
+		t.Errorf("group got %q, want %q", got, want)
+	}
+	if got, want := tg.sentLines()[0], "[skychat] Alice: 📎 big.iso (file too large to bridge)"; got != want {
+		t.Errorf("telegram got %q, want %q", got, want)
+	}
+	if p, u := g.postedFiles(), tg.uploaded(); len(p) != 0 || len(u) != 0 {
+		t.Errorf("oversize files were relayed: %v %v", p, u)
+	}
+}
+
+func TestTelegramMediaRestartResume(t *testing.T) {
+	tg := newFakeTelegram(t)
+	tg.fileAdd("p-small", "small")
+	tg.fileAdd("p-big", "big photo")
+	g := &fakeGroup{postFail: true}
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	tmp := t.TempDir()
+	b, cancel, wg := testBridge(t, tg, g, statePath, 10*time.Millisecond, func(c *TelegramConfig) { c.TempDir = tmp })
+	tg.push(tgMedia(1, TelegramUser{ID: 1, FirstName: "Ann"}, "queued", tgPhoto))
+	waitFor(t, "a failed post attempt", func() bool {
+		q := b.State().ToSkychat
+		return len(q) == 1 && q[0].Media != nil && q[0].Media.Attempts > 0
+	})
+	cancel()
+	wg.Wait()
+
+	raw, err := os.ReadFile(statePath) //nolint:gosec
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "big photo") || !strings.Contains(string(raw), `"p-big"`) {
+		t.Errorf("state file should name the queued photo and hold none of its bytes: %s", raw)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 { //nolint:errcheck
+		t.Errorf("temporary directory holds %d entries after Run", len(left))
+	}
+
+	g.mu.Lock()
+	g.postFail, g.subs = false, nil
+	g.mu.Unlock()
+	_, cancel, wg = testBridge(t, tg, g, statePath, 10*time.Millisecond, func(c *TelegramConfig) { c.TempDir = tmp })
+	defer func() { cancel(); wg.Wait() }()
+	waitFor(t, "the queued photo posted", func() bool { return len(g.sentTexts()) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if got := strings.Join(g.postedFiles(), "|"); got != "tg-photo-ub.jpg=big photo" {
+		t.Errorf("group attachments %q, want the photo once", got)
+	}
+	if got := strings.Join(g.sentTexts(), "\n"); got != "[TG] Ann: [photo] queued" {
+		t.Errorf("group lines %q", got)
+	}
+	if n := len(tg.uploaded()); n != 0 {
+		t.Errorf("the photo echoed back to telegram %d times", n)
+	}
+}
+
+func TestTelegramMediaSenderOffline(t *testing.T) {
+	tg := newFakeTelegram(t)
+	g := &fakeGroup{}
+	_, cancel, wg := testBridge(t, tg, g, filepath.Join(t.TempDir(), "state.json"), 10*time.Millisecond,
+		func(c *TelegramConfig) { c.MediaFetchTimeout = 50 * time.Millisecond })
+	defer func() { cancel(); wg.Wait() }()
+
+	g.post(testPeerPK, `{"skychat_file":{"id":"offline1","name":"x.bin","size":3}}`)
+	g.post(testPeerPK, "after it")
+	waitFor(t, "both lines", func() bool { return len(tg.sentLines()) == 2 })
+	if got, want := strings.Join(tg.sentLines(), "\n"), "[skychat] Alice: 📎 x.bin (file could not be bridged)\n[skychat] Alice: after it"; got != want {
+		t.Errorf("telegram got %q, want %q", got, want)
+	}
+}
+
+func TestTelegramMediaFile(t *testing.T) {
+	m := &TelegramMessage{MessageID: 7}
+	tgPhoto(m)
+	if f, _ := telegramMediaFile(m, 6); f.ID != "p-small" {
+		t.Errorf("photo under a 6 byte limit picked %s, want p-small", f.ID)
+	}
+	if f, _ := telegramMediaFile(m, 100); f.ID != "p-big" || f.Name != "tg-photo-ub.jpg" {
+		t.Errorf("photo picked %+v, want p-big", f)
+	}
+	if _, ok := telegramMediaFile(&TelegramMessage{Sticker: &TelegramSticker{FileID: "s", Animated: true}}, 100); ok {
+		t.Error("an animated sticker should stay text")
+	}
+	voice := &TelegramMessage{MessageID: 8, Voice: json.RawMessage(`{"file_id":"v","mime_type":"audio/ogg"}`)}
+	if f, _ := telegramMediaFile(voice, 100); f.Name != "tg-voice-8.ogg" {
+		t.Errorf("voice named %q", f.Name)
 	}
 }

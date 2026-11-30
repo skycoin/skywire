@@ -110,11 +110,25 @@ API by long polling.
 
 - Telegram to the group: `[TG] name: text`. A reply carries a short quote,
   `[TG] Ann (reply to Bob: first 40 characters…): text`. Photos, files,
-  stickers and voice notes become a note such as `[TG] Ann: [photo] caption`.
-  Bot commands (text starting with `/`) are not relayed.
+  video, audio, voice notes, GIFs and stickers are downloaded and posted to
+  the group as attachments, the way `send-file -g` posts them, followed by
+  the line `[TG] Ann: [photo] caption`. A photo is posted at its largest
+  size within the limit. Bot commands (text starting with `/`) are not
+  relayed.
 - The group to Telegram: `[skychat] name: text`, where name is the
-  sender's profile name or a short key. The logs carry the full key. The
-  bridge's own `[TG]` posts are not sent back.
+  sender's profile name or a short key. The logs carry the full key. A
+  group attachment is fetched from the skychat app, asking its sender for
+  it when the host does not hold it, and uploaded with `sendPhoto`,
+  `sendVoice`, `sendAudio`, `sendVideo` or `sendDocument` and the caption
+  `[skychat] name: 📎 file name`. The bridge's own `[TG]` posts and
+  attachments are not sent back.
+- Attachments go through the skychat app, which must run on the visor.
+  `--media-max-to-skychat` (20 MB, the Bot API download limit) and
+  `--media-max-to-telegram` (50 MB, the upload limit) cap them, and 0
+  turns attachments off that way. A file past the cap, or one that keeps
+  failing, is relayed as its text line with a note such as
+  `(file too large to bridge)`. Files in transit stay in a temporary
+  directory that is removed when the bridge stops, never in the state file.
 - Telegram allows about 20 messages a minute in a group, so lines are
   spaced by `--telegram-interval` (3s) and lines waiting meanwhile are
   joined into one message. Past `--queue-limit` lines the oldest are
