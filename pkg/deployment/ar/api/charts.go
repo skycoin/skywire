@@ -176,6 +176,13 @@ func buildCharts(ctx context.Context, st charts.Store, r charts.Range, now time.
 				{Name: "CXO feed", Vals: sumSeries(f.Group(chartBindCXO, 0), len(f.Times))},
 				{Name: "sudph UDP", Vals: f.Values(chartBindUDP, true)},
 			}),
+		chart("sudph sessions ended, by reason",
+			"Control sessions that ended per 5 minutes and why. A visor that keeps its session has no reason to bind again, and each new session can carry a new NAT-mapped address.",
+			charts.Stacked, f.Group(chartSUDPHEnd, 0)),
+		chart("Age of sudph sessions when they ended", "Sessions that ended per 5 minutes, by how long they had lived.",
+			charts.Stacked, f.Group(chartSUDPHAge, 0)),
+		chart("sudph session stalls", "Packets per 5 minutes whose handling held a session's loop for 5 s or more. The visor reconnects after 40 s without a heartbeat echo.",
+			charts.Lines, f.Group(chartSUDPHStall, 0)),
 	}}, nil
 }
 
