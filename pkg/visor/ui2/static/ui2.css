@@ -781,3 +781,39 @@ form.tg-compose { position: relative; }
 .tg-pick input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .tg-pick-icon { position: absolute; right: 0; bottom: 0; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--accent-fg); font-size: 18px; }
 .tg-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* A room's pinned bar, Telegram style: a mark per pin on the left, the
+   shown one lit, then the title and one line of the message. */
+.tg-pinbar { border-bottom: 1px solid var(--tg-line); background: var(--bar-bg); }
+.tg-pinbar[hidden], .tg-pinbar-item[hidden] { display: none; }
+.tg-pinbar-item { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 12px; }
+.tg-pinbar-jump { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 10px; padding: 4px 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.tg-pinbar-marks { display: flex; flex-direction: column; gap: 2px; width: 3px; flex-shrink: 0; }
+.tg-pinbar-mark { flex: 1; min-height: 4px; border-radius: 2px; background: rgba(var(--fg), 0.2); }
+.tg-pinbar-mark.on { background: var(--accent); }
+.tg-pinbar-text { display: flex; flex-direction: column; min-width: 0; }
+.tg-pinbar-title { color: var(--accent); font-weight: 600; font-size: 0.85em; }
+.tg-pinbar-body { font-size: 0.9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The composer's note of what members may not send, and the slow mode
+   countdown. */
+.tg-compose-hint { display: flex; align-items: center; gap: 6px; padding: 0 8px 6px; }
+.tg-compose-hint[hidden] { display: none; }
+.tg-compose-hint .mi { font-size: 16px; }
+.tg-send:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
+
+/* The permissions screen. */
+.tg-perm-open { width: 100%; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 6px 0; text-align: left; }
+.tg-perm-open .tg-name { flex: 1; }
+.tg-perm { display: flex; align-items: center; gap: 10px; padding: 8px 0; cursor: pointer; list-style: none; }
+.tg-perm::-webkit-details-marker { display: none; }
+.tg-perm .tg-name { flex: 1; }
+.tg-perm-media > .tg-perm-media-list, .tg-perm-media > .tg-perm:not(summary) { padding-left: 16px; }
+.tg-perm-media[open] > summary .mi { transform: rotate(180deg); }
+input.tg-switch { appearance: none; -webkit-appearance: none; position: relative; box-sizing: border-box; padding: 0; border: 0; width: 40px; height: 22px; border-radius: 11px; margin: 0; flex-shrink: 0; cursor: pointer; background: rgba(var(--fg), 0.25); transition: background 0.15s; }
+input.tg-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left 0.15s; }
+input.tg-switch:checked { background: var(--accent); }
+input.tg-switch:checked::after { left: 21px; }
+.tg-slow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tg-slow-opt { min-width: 0; padding: 6px 8px; border-radius: 16px; border: 1px solid var(--tg-line); background: transparent; color: inherit; font: inherit; font-size: 0.85em; cursor: pointer; }
+.tg-slow-opt.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
