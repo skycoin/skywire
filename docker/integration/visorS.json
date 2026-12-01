@@ -279,7 +279,7 @@
       "addr": ":9093",
       "mode": "dual",
       "udp_addr": ":9093",
-      "public_udp_addr": "174.0.0.17:9093",
+      "public_udp_addr": "173.0.0.17:9093",
       "redis": "redis://redis:6379/3",
       "entry_timeout": "2m"
     },
