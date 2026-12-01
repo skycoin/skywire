@@ -36,6 +36,31 @@
   <script type="application/json" id="i18nData">
   {
     "zh": {
+      "Members can't send messages in this group": "成员不能在此群发送消息",
+      "Members can't send {kind} in this group": "成员不能在此群发送{kind}",
+      "Members can't send {kinds} here": "成员不能在此发送{kinds}",
+      "Slow mode: you can send again in {time}": "慢速模式：{time} 后可再次发送",
+      "Pinned message #{n}": "置顶消息 #{n}",
+      "Pinned message": "置顶消息",
+      "This visor does not hold the message": "此节点没有这条消息",
+      "Message pinned.": "消息已置顶。",
+      "Message unpinned.": "已取消置顶。",
+      "Permissions saved.": "权限已保存。",
+      "Send messages": "发送消息",
+      "Photos": "图片",
+      "Video files": "视频文件",
+      "Video messages": "视频消息",
+      "Music": "音乐",
+      "Voice messages": "语音消息",
+      "Files": "文件",
+      "Links": "链接",
+      "Add members": "添加成员",
+      "Pin messages": "置顶消息",
+      "Change group info": "修改群信息",
+      "What can members of this group do?": "群成员可以做什么？",
+      "Slow mode": "慢速模式",
+      "Off": "关闭",
+      "Members can send one message per interval.": "成员在每个间隔内只能发送一条消息。",
       "Public key": "公钥",
       "Chat address": "聊天地址",
       "Copy key": "复制公钥",
@@ -666,6 +691,31 @@
       "Close video": "关闭视频"
     },
     "es": {
+      "Members can't send messages in this group": "Los miembros no pueden enviar mensajes en este grupo",
+      "Members can't send {kind} in this group": "Los miembros no pueden enviar {kind} en este grupo",
+      "Members can't send {kinds} here": "Los miembros no pueden enviar {kinds} aquí",
+      "Slow mode: you can send again in {time}": "Modo lento: podrás volver a enviar en {time}",
+      "Pinned message #{n}": "Mensaje fijado n.º {n}",
+      "Pinned message": "Mensaje fijado",
+      "This visor does not hold the message": "Este visor no tiene el mensaje",
+      "Message pinned.": "Mensaje fijado.",
+      "Message unpinned.": "Mensaje desfijado.",
+      "Permissions saved.": "Permisos guardados.",
+      "Send messages": "Enviar mensajes",
+      "Photos": "Fotos",
+      "Video files": "Archivos de vídeo",
+      "Video messages": "Mensajes de vídeo",
+      "Music": "Música",
+      "Voice messages": "Mensajes de voz",
+      "Files": "Archivos",
+      "Links": "Enlaces",
+      "Add members": "Añadir miembros",
+      "Pin messages": "Fijar mensajes",
+      "Change group info": "Cambiar la info del grupo",
+      "What can members of this group do?": "¿Qué pueden hacer los miembros de este grupo?",
+      "Slow mode": "Modo lento",
+      "Off": "Desactivado",
+      "Members can send one message per interval.": "Los miembros pueden enviar un mensaje por intervalo.",
       "Public key": "Clave pública",
       "Chat address": "Dirección de chat",
       "Copy key": "Copiar clave",
@@ -1296,6 +1346,31 @@
       "Close video": "Cerrar el vídeo"
     },
     "fr": {
+      "Members can't send messages in this group": "Les membres ne peuvent pas envoyer de messages dans ce groupe",
+      "Members can't send {kind} in this group": "Les membres ne peuvent pas envoyer de {kind} dans ce groupe",
+      "Members can't send {kinds} here": "Les membres ne peuvent pas envoyer de {kinds} ici",
+      "Slow mode: you can send again in {time}": "Mode lent : vous pourrez renvoyer dans {time}",
+      "Pinned message #{n}": "Message épinglé n° {n}",
+      "Pinned message": "Message épinglé",
+      "This visor does not hold the message": "Ce visor n’a pas le message",
+      "Message pinned.": "Message épinglé.",
+      "Message unpinned.": "Message désépinglé.",
+      "Permissions saved.": "Autorisations enregistrées.",
+      "Send messages": "Envoyer des messages",
+      "Photos": "Photos",
+      "Video files": "Fichiers vidéo",
+      "Video messages": "Messages vidéo",
+      "Music": "Musique",
+      "Voice messages": "Messages vocaux",
+      "Files": "Fichiers",
+      "Links": "Liens",
+      "Add members": "Ajouter des membres",
+      "Pin messages": "Épingler des messages",
+      "Change group info": "Modifier les infos du groupe",
+      "What can members of this group do?": "Que peuvent faire les membres de ce groupe ?",
+      "Slow mode": "Mode lent",
+      "Off": "Désactivé",
+      "Members can send one message per interval.": "Les membres peuvent envoyer un message par intervalle.",
       "Public key": "Clé publique",
       "Chat address": "Adresse de chat",
       "Copy key": "Copier la clé",
@@ -5027,6 +5102,19 @@
     /* Composer lock: shown in place of the input when this visor may not
        post (muted, read-only group, or still awaiting approval). The
        reason comes from the server so the UI never re-derives the rules. */
+    /* A group's pinned bar: a mark per pin, the shown one lit. */
+    .pin-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--surf); cursor: pointer; }
+    .pin-bar.hidden { display: none; }
+    .pin-marks { display: flex; flex-direction: column; gap: 2px; width: 3px; align-self: stretch; }
+    .pin-mark { flex: 1; min-height: 4px; border-radius: 2px; background: var(--line); }
+    .pin-mark.on { background: var(--pri); }
+    .pin-text { flex: 1; min-width: 0; }
+    .pin-title { color: var(--pri); font-size: 12px; font-weight: 600; }
+    .pin-body { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pin-unpin { border: 0; background: none; color: var(--text-secondary); font-size: 20px; cursor: pointer; padding: 0 4px; }
+    .composer-rules { padding: 2px 16px 4px; font-size: 12px; color: var(--text-secondary); }
+    .ga-perms .ga-toggle { display: flex; }
+    .ga-perms .ga-perm-media { padding-left: 18px; }
     .composer-locked {
       flex: 1;
       padding: 12px 14px;
@@ -5948,6 +6036,10 @@
          reader's position. -->
     <div id="histLoading" class="hist-loading hidden">Loading earlier messages…</div>
 
+    <!-- A group's pinned messages, one at a time. A tap jumps to the one
+         shown and steps to the next. Filled by _renderPinBar. -->
+    <div id="pinBar" class="pin-bar hidden" data-no-i18n></div>
+
     <ul id="messages" class="messages-container hidden" data-no-i18n onscroll="app._onMessagesScroll()"></ul>
 
     <!-- What the app is doing about reaching this peer, when that is not
@@ -6644,6 +6736,25 @@
             <span>Read-only — only admins can send messages</span>
           </label>
         </div>
+        <!-- Member permissions and slow mode, modelled on Telegram's
+             Permissions screen. Admins are exempt. -->
+        <div id="gaPermsRow" class="ga-row hidden">
+          <div class="ga-key-note">What can members of this group do?</div>
+          <div id="gaPerms" class="ga-perms"></div>
+          <div class="ga-key-line">
+            <span>Slow mode</span>
+            <select id="gaSlowMode" class="ga-select" onchange="app.setGroupPermissions(null, this.value)">
+              <option value="off">Off</option>
+              <option value="10s">10s</option>
+              <option value="30s">30s</option>
+              <option value="1m">1m</option>
+              <option value="5m">5m</option>
+              <option value="15m">15m</option>
+              <option value="1h">1h</option>
+            </select>
+          </div>
+          <div class="ga-key-note">Members can send one message per interval.</div>
+        </div>
         <!-- Discovery. Local to this visor rather than a property of the group:
              it says what WE answer questions about, so another admin's copy is
              unaffected either way. -->
@@ -6918,6 +7029,7 @@
         this.pairEpochs = {};
         this.pendingInvites = new Set();
         this.groups = [];
+        this.groupPins = {}; // group id -> its pinned messages, newest first
         this.group = null;   // active group id (null when a DM is selected)
         this.myPK = null;    // this visor's PK, for group self-echo dedup
         this.replyTo = null; // {sender, ts, preview} when composing a reply, else null
@@ -7752,6 +7864,7 @@
           .then(res => {
             if (res.ok) {
               this._setMsgStatus(gid, message, 'sent');
+              this._slowModeSent(gid);
             } else {
               res.text().then(body => {
                 this._setMsgStatus(gid, message, 'failed');
@@ -8010,6 +8123,12 @@
             menu.dataset.fileId = file.id;
             html += `<button onclick="app.requestFileFromMenu()">${t('Re-request file')}</button>`;
           }
+        }
+        if (this._groupPinAllowed(row)) {
+          menu.dataset.pinSender = this._rowSender(row);
+          html += this._groupPinned(row)
+            ? `<button onclick="app.groupPinFromMenu(false)">${t('Unpin')}</button>`
+            : `<button onclick="app.groupPinFromMenu(true)">${t('Pin')}</button>`;
         }
         html += `<button onclick="app.forwardMessage()">${t('Forward')}</button>`;
         // Not offered inside the notes thread itself, where it would copy a
@@ -9484,6 +9603,7 @@
         this.cancelReply(); // a reply armed in another thread must not follow
         this.group = null;
         document.getElementById('groupHeader').classList.add('hidden');
+        this._renderPinBar();
         document.getElementById('networkSelect').classList.remove('hidden');
         const attachBtn = document.querySelector('.attach-btn');
         if (attachBtn) attachBtn.classList.remove('hidden');
@@ -11225,6 +11345,11 @@
           this.showToast(t('Select a conversation first.'), 'error');
           return;
         }
+        const refused = isGroup && destination === this.group ? this._groupFileRefused(file && file.name) : '';
+        if (refused) {
+          this.showToast(refused, 'error');
+          return;
+        }
         const note = this._isNoteThread(destination, isGroup);
 
         const form = new FormData();
@@ -12556,6 +12681,7 @@
 
         document.getElementById('emptyState').classList.add('hidden');
         document.getElementById('groupHeader').classList.add('hidden');
+        this._renderPinBar();
         document.getElementById('chatHeader').classList.remove('hidden');
         document.getElementById('messages').classList.remove('hidden');
         document.getElementById('msgForm').classList.remove('hidden');
@@ -12704,6 +12830,11 @@
           this._shownText(msg.text) || (msg.file ? (msg.file.name || t('Attachment')) : t('Message'));
 
         let html = `<button onclick="app.sheetAction('reply')"><span class="ms-icon">${icon('reply', 19)}</span>${t('Reply')}</button>`;
+        if (this._groupPinAllowed(row)) {
+          stage.dataset.pinSender = this._rowSender(row);
+          const pinned = this._groupPinned(row);
+          html += `<button onclick="app.groupPinFromMenu(${pinned ? 'false' : 'true'})"><span class="ms-icon">${icon('bookmark', 19)}</span>${pinned ? t('Unpin') : t('Pin')}</button>`;
+        }
         html += `<button onclick="app.sheetAction('forward')"><span class="ms-icon">${icon('forward', 19)}</span>${t('Forward')}</button>`;
         if (!this.isSaved()) {
           html += `<button onclick="app.sheetAction('save')"><span class="ms-icon">${icon('bookmark', 19)}</span>${t('Save to Saved Messages')}</button>`;
@@ -13345,6 +13476,8 @@
         // Ask the founder whether the name or picture changed since we
         // mirrored them — throttled, and a no-op on groups we founded.
         this._maybeRefreshGroupMeta(id);
+        this._pinIdx = 0;
+        this._groupPinsLoad(id);
         this._updateComposerLock();
         this._updatePendingBadge();
 
@@ -15320,6 +15453,8 @@
         if (membersHeading) membersHeading.textContent = t(isChannel ? 'In this channel' : 'In this group');
         roRow.classList.toggle('hidden', !isAdmin || isChannel);
         document.getElementById('gaReadOnly').checked = !!(info && info.read_only);
+        document.getElementById('gaPermsRow').classList.toggle('hidden', !isAdmin || isChannel);
+        if (isAdmin && !isChannel) this._renderGroupPerms(info);
 
         const listedRow = document.getElementById('gaListedRow');
         listedRow.classList.toggle('hidden', !isAdmin);
@@ -15405,7 +15540,7 @@
         // so the header appears only when something sits under it, and the
         // Members header takes over the top slot when it does not.
         const anySetting = [
-          'gaMetaRow', 'gaReadOnlyRow', 'gaListedRow', 'gaJoinCostRow',
+          'gaMetaRow', 'gaReadOnlyRow', 'gaPermsRow', 'gaListedRow', 'gaJoinCostRow',
           'gaBackfillRow', 'gaPrivacyRow', 'gaKeyRow',
         ].some(rowID => {
           const row = document.getElementById(rowID);
@@ -15773,7 +15908,11 @@
         const field = document.getElementById('msgField');
         const btn = document.getElementById('composerBtn');
         const info = this.group ? this._groupInfo() : null;
-        const blocked = !!(info && info.can_post === false);
+        this._renderPinBar();
+        const rules = this._memberRules(info);
+        const sendOff = !!(rules && rules.send_messages === false);
+        this._syncComposerRules(info, rules, sendOff);
+        const blocked = !!(info && (info.can_post === false || sendOff));
         if (!blocked) {
           if (lock) lock.remove();
           if (field) field.classList.remove('hidden');
@@ -15786,9 +15925,262 @@
           lock.className = 'composer-locked';
           form.appendChild(lock);
         }
-        lock.textContent = info.cannot_post_reason || t('You cannot send messages in this group.');
+        lock.textContent = info.can_post === false
+          ? (info.cannot_post_reason || t('You cannot send messages in this group.'))
+          : t("Members can't send messages in this group");
         if (field) field.classList.add('hidden');
         if (btn) btn.classList.add('hidden');
+      }
+
+      // ---- Group pins, member permissions and slow mode -----------------
+      //
+      // The rules live in pkg/skychat/group (message_pin.go, permissions.go);
+      // readers drop what they forbid, so this side only keeps a member from
+      // sending what nobody would show.
+
+      // _memberRules is the open group's member rights by name, or null when
+      // they do not apply here: no group, an admin, or a visor too old to send
+      // them.
+      _memberRules(info) {
+        if (!info || this._isGroupAdmin(info) || !info.permissions) return null;
+        return info.permissions;
+      }
+
+      // _fileKind maps a file name to its right, as the group package does.
+      _fileKind(name) {
+        const n = String(name || '').split(/[\\/]/).pop();
+        const file = { name: n };
+        if (this.isImageFile(file)) return 'photos';
+        if (this.isVideoFile(file)) return /^video-(sq-)?\d/i.test(n) ? 'video_messages' : 'videos';
+        if (this.isAudioFile(file)) return /^voice-\d/i.test(n) ? 'voice_messages' : 'music';
+        return 'files';
+      }
+
+      // _groupFileRefused is why a member may not send the named file in the
+      // open group, or ''.
+      _groupFileRefused(name) {
+        const rules = this._memberRules(this._groupInfo());
+        if (!rules) return '';
+        const kind = this._fileKind(name);
+        return rules[kind] === false ? t("Members can't send {kind} in this group", { kind: t(this._permLabel(kind)).toLowerCase() }) : '';
+      }
+
+      _permLabel(key) {
+        return {
+          send_messages: 'Send messages', photos: 'Photos', videos: 'Video files',
+          video_messages: 'Video messages', music: 'Music', voice_messages: 'Voice messages',
+          files: 'Files', links: 'Links', add_members: 'Add members',
+          pin_messages: 'Pin messages', change_info: 'Change group info',
+        }[key] || key;
+      }
+
+      // _syncComposerRules hides the attach button when every file kind is
+      // off, notes which kinds are, and runs the slow mode countdown.
+      _syncComposerRules(info, rules, sendOff) {
+        const attach = document.querySelector('.attach-btn');
+        let note = document.getElementById('composerRules');
+        const off = rules && !sendOff
+          ? ['photos', 'videos', 'video_messages', 'music', 'voice_messages', 'files', 'links'].filter(k => rules[k] === false)
+          : [];
+        if (attach && this.group) {
+          const fileKinds = ['photos', 'videos', 'music', 'files'];
+          attach.classList.toggle('hidden', !!rules && fileKinds.every(k => rules[k] === false));
+        }
+        if (!off.length) {
+          if (note) note.remove();
+        } else {
+          if (!note) {
+            note = document.createElement('div');
+            note.id = 'composerRules';
+            note.className = 'composer-rules';
+            const form = document.getElementById('msgForm');
+            form.parentNode.insertBefore(note, form);
+          }
+          note.textContent = t("Members can't send {kinds} here", { kinds: off.map(k => t(this._permLabel(k)).toLowerCase()).join(', ') });
+        }
+        if (rules && info.slow_mode_wait_ms > 0 && !(this._slowEnd > Date.now())) {
+          this._slowStart(info.slow_mode_wait_ms);
+        }
+      }
+
+      // _slowModeSent starts the countdown after a send. The windows start at
+      // the Unix epoch, so the page can work out the next one itself.
+      _slowModeSent(gid) {
+        const info = this.groups.find(g => g.id === gid);
+        const rules = this._memberRules(info);
+        const sec = (rules && info.slow_mode_sec) || 0;
+        if (sec > 0 && gid === this.group) this._slowStart(sec * 1000 - Date.now() % (sec * 1000));
+      }
+
+      _slowStart(ms) {
+        this._slowEnd = Date.now() + ms;
+        clearInterval(this._slowTimer);
+        const tick = () => {
+          let note = document.getElementById('composerSlow');
+          const btn = document.getElementById('composerBtn');
+          const left = this._slowEnd - Date.now();
+          if (left <= 0 || !this.group) {
+            clearInterval(this._slowTimer);
+            if (note) note.remove();
+            if (btn) btn.disabled = false;
+            return;
+          }
+          if (!note) {
+            note = document.createElement('div');
+            note.id = 'composerSlow';
+            note.className = 'composer-rules';
+            const form = document.getElementById('msgForm');
+            form.parentNode.insertBefore(note, form);
+          }
+          const s = Math.ceil(left / 1000);
+          const time = s >= 60 ? Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2) : s + 's';
+          note.textContent = t('Slow mode: you can send again in {time}', { time });
+          if (btn) btn.disabled = true;
+        };
+        tick();
+        this._slowTimer = setInterval(tick, 500);
+      }
+
+      // _groupPinsLoad fetches the open group's pins, which the group list
+      // leaves out, and keeps them fresh while the group is open.
+      _groupPinsLoad(gid) {
+        if (!this._pinTimer) {
+          this._pinTimer = setInterval(() => {
+            if (this.group && document.visibilityState === 'visible') this._groupPinsLoad(this.group);
+          }, 15000);
+        }
+        fetch(`/group/${gid}`)
+          .then(res => res.ok ? res.json() : null)
+          .then(info => {
+            if (!info) return;
+            this.groupPins[gid] = info.pins || [];
+            const g = this.groups.find(x => x.id === gid);
+            if (g) Object.assign(g, { permissions: info.permissions, slow_mode_sec: info.slow_mode_sec, can_pin: info.can_pin });
+            this._renderPinBar();
+          })
+          .catch(() => {});
+      }
+
+      _renderPinBar() {
+        const bar = document.getElementById('pinBar');
+        if (!bar) return;
+        const pins = (this.group && this.groupPins[this.group]) || [];
+        if (!pins.length) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+        const i = (this._pinIdx || 0) % pins.length;
+        const p = pins[i];
+        const info = this._groupInfo();
+        const title = pins.length > 1 ? t('Pinned message #{n}', { n: i + 1 }) : t('Pinned message');
+        const marks = pins.map((_, j) => `<span class="pin-mark${j === i ? ' on' : ''}"></span>`).join('');
+        const text = this._shownText(p.text || '') || t('This visor does not hold the message');
+        const unpin = info && info.can_pin
+          ? `<button class="pin-unpin" title="${this.escapeAttr(t('Unpin'))}" onclick="event.stopPropagation(); app.groupPinSet('${this.escapeAttr(p.sender_pk)}', '${p.ts}', false)">×</button>`
+          : '';
+        bar.innerHTML = `<div class="pin-marks">${marks}</div><div class="pin-text"><div class="pin-title">${this.escapeHtml(title)}</div><div class="pin-body">${this.escapeHtml(text)}</div></div>${unpin}`;
+        bar.onclick = () => this._groupPinJump(p);
+        bar.classList.remove('hidden');
+      }
+
+      // _groupPinJump scrolls to the pin shown and steps to the next one.
+      _groupPinJump(p) {
+        const want = Number(p.ts);
+        const row = [...document.querySelectorAll('#messages .message-row')].find(r =>
+          r.dataset.tsnano && Math.abs(Number(r.dataset.tsnano) - want) < 1000);
+        if (row) {
+          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          row.classList.add('reply-highlight');
+          setTimeout(() => row.classList.remove('reply-highlight'), 1600);
+        }
+        this._pinIdx = (this._pinIdx || 0) + 1;
+        this._renderPinBar();
+      }
+
+      // _groupPinned is whether the row is pinned in the open group.
+      _groupPinned(row) {
+        const want = Number(row.dataset.tsnano);
+        return ((this.group && this.groupPins[this.group]) || []).some(p => Math.abs(Number(p.ts) - want) < 1000);
+      }
+
+      _groupPinAllowed(row) {
+        const info = this._groupInfo();
+        return !!(this.group && row.dataset.tsnano && info && info.can_pin);
+      }
+
+      // _rowSender is the key of a row's sender, ours included.
+      _rowSender(row) {
+        const s = row.dataset.sender || '';
+        return s === 'me' ? this.myPK : s;
+      }
+
+      // groupPinFromMenu pins or unpins the message the open menu is for.
+      groupPinFromMenu(pin) {
+        const menu = document.getElementById('msgMenu');
+        if (!menu) return;
+        const sender = menu.dataset.pinSender, ts = menu.dataset.tsnano;
+        this.closeMsgMenu();
+        this._dismissSheet();
+        this.groupPinSet(sender, ts, pin);
+      }
+
+      // groupPinSet asks the visor to pin or unpin. ts is sent as written:
+      // the server finds the exact message, since a JS number loses the
+      // last digits of a nanosecond timestamp.
+      groupPinSet(sender, ts, pin) {
+        const gid = this.group;
+        if (!gid || !sender || !ts) return;
+        fetch(`/group/${gid}/pin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"sender":' + JSON.stringify(sender) + ',"ts":' + String(ts).replace(/[^0-9]/g, '') + ',"pin":' + (pin ? 'true' : 'false') + '}',
+        })
+          .then(res => res.ok ? res.json() : res.text().then(body => Promise.reject(body)))
+          .then(info => {
+            this.groupPins[gid] = info.pins || [];
+            this._pinIdx = 0;
+            this._renderPinBar();
+            this.showToast(t(pin ? 'Message pinned.' : 'Message unpinned.'));
+          })
+          .catch(e => this.showToast(t('Failed: {error}', { error: e }), 'error'));
+      }
+
+      // _renderGroupPerms draws the permissions switches in group settings.
+      _renderGroupPerms(info) {
+        const box = document.getElementById('gaPerms');
+        if (!box || !info) return;
+        const perms = info.permissions || {};
+        const keys = ['send_messages', 'photos', 'videos', 'video_messages', 'music', 'voice_messages', 'files', 'links', 'add_members', 'pin_messages', 'change_info'];
+        const media = new Set(['photos', 'videos', 'video_messages', 'music', 'voice_messages', 'files', 'links']);
+        box.innerHTML = keys.map(k => `<label class="ga-toggle${media.has(k) ? ' ga-perm-media' : ''}">` +
+          `<input type="checkbox" ${perms[k] ? 'checked' : ''} onchange="app.setGroupPermissions('${k}', null, this)" />` +
+          `<span>${this.escapeHtml(t(this._permLabel(k)))}</span></label>`).join('');
+        const sel = document.getElementById('gaSlowMode');
+        const sec = info.slow_mode_sec || 0;
+        const val = { 0: 'off', 10: '10s', 30: '30s', 60: '1m', 300: '5m', 900: '15m', 3600: '1h' }[sec] || 'off';
+        if (sel) sel.value = val;
+      }
+
+      // setGroupPermissions changes one right, or the slow mode.
+      setGroupPermissions(key, slow, input) {
+        const gid = this.group;
+        if (!gid) return;
+        const body = {};
+        if (key) body.set = { [key]: !!(input && input.checked) };
+        if (slow) body.slow_mode = slow;
+        fetch(`/group/${gid}/permissions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+          .then(res => res.ok ? res.json() : res.text().then(b => Promise.reject(b)))
+          .then(info => {
+            const g = this.groups.find(x => x.id === gid);
+            if (g) Object.assign(g, { permissions: info.permissions, slow_mode_sec: info.slow_mode_sec });
+            this._renderGroupPerms(info);
+            this.showToast(t('Permissions saved.'));
+          })
+          .catch(e => {
+            if (input) input.checked = !input.checked;
+            this.showToast(t('Failed: {error}', { error: e }), 'error');
+          });
       }
 
       // _updatePendingBadge shows how many join requests await this admin on
@@ -15855,6 +16247,7 @@
         if (this.group === gid) {
           this.group = null;
           document.getElementById('groupHeader').classList.add('hidden');
+          this._renderPinBar();
           document.getElementById('messages').classList.add('hidden');
           document.getElementById('msgForm').classList.add('hidden');
           document.getElementById('emptyState').classList.remove('hidden');

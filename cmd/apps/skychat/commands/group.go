@@ -972,6 +972,54 @@ func groupItemHandler() http.HandlerFunc {
 			}
 			w.WriteHeader(http.StatusNoContent)
 
+		case action == "pin" && r.Method == http.MethodPost:
+			// Pin or unpin one message for the group: admins, or members the
+			// group lets pin.
+			var body struct {
+				Sender string `json:"sender"`
+				TS     int64  `json:"ts"`
+				Pin    bool   `json:"pin"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.TS == 0 {
+				http.Error(w, "invalid body: sender, ts (unixnano) and pin required", http.StatusBadRequest)
+				return
+			}
+			var sender cipher.PubKey
+			if err := sender.Set(body.Sender); err != nil {
+				http.Error(w, "invalid sender: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			ts := groupPinExactTS(id, sender, body.TS)
+			var info visorapi.GroupInfo
+			if err := pairRPCCall("GroupPin", func(c visorapi.API) error {
+				i, e := c.GroupPin(visorapi.GroupPinArgs{ID: id, SenderPK: sender, TS: ts, Pin: body.Pin})
+				info = i
+				return e
+			}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, info)
+
+		case action == "permissions" && r.Method == http.MethodPost:
+			// Admin: what members may post, and slow mode.
+			var body visorapi.GroupPermissionsArgs
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			body.ID = id
+			var info visorapi.GroupInfo
+			if err := pairRPCCall("GroupSetPermissions", func(c visorapi.API) error {
+				i, e := c.GroupSetPermissions(body)
+				info = i
+				return e
+			}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, info)
+
 		case action == "requests" && r.Method == http.MethodGet:
 			var reqs []visorapi.GroupJoinRequest
 			if err := pairRPCCall("GroupJoinRequests", func(c visorapi.API) error {
@@ -1347,4 +1395,24 @@ func parsePKList(raw []string) ([]cipher.PubKey, error) {
 		out = append(out, pk)
 	}
 	return out, nil
+}
+
+// groupPinExactTS finds the exact timestamp of the message from sender
+// near ts. A browser holds ts_nano as a float64, which keeps it only to
+// about 256ns, and a pin must name the message exactly.
+func groupPinExactTS(id string, sender cipher.PubKey, ts int64) int64 {
+	var msgs []visorapi.GroupMessage
+	if err := pairRPCCall("GroupHistoryPage", func(c visorapi.API) error {
+		out, e := c.GroupHistoryPage(visorapi.GroupHistoryPageArgs{GroupID: id, Before: time.Unix(0, ts+int64(time.Microsecond)), Limit: 20})
+		msgs = out
+		return e
+	}); err != nil {
+		return ts
+	}
+	for _, m := range msgs {
+		if d := m.TS.UnixNano() - ts; m.SenderPK == sender && d > -int64(time.Microsecond) && d < int64(time.Microsecond) {
+			return m.TS.UnixNano()
+		}
+	}
+	return ts
 }
