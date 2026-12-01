@@ -714,75 +714,76 @@ var statusCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("error on fmt.Fprintf: %w", err))
 		}
 		for _, state := range states {
-			for _, v := range state.AppConfig.Args {
-				if v == binaryName {
-					status := "stopped"
-					if state.Status == appserver.AppStatusRunning {
-						status = "running"
+			if !proxyStatusListed(state.Name, state.AppConfig.Args) {
+				continue
+			}
+			status := "stopped"
+			if state.Status == appserver.AppStatusRunning {
+				status = "running"
+			}
+			if state.Status == appserver.AppStatusErrored {
+				status = "errored"
+			}
+			var tmpAddr string
+			var tmpSrv string
+			for idx, arg := range state.Args {
+				if arg == "--srv" {
+					tmpSrv = state.Args[idx+1]
+				}
+				if arg == "--addr" {
+					// --addr may be a bare port (":1080") or a full
+					// host:port ("127.0.0.1:1095"). Only prepend the
+					// loopback host for the bare-port short form —
+					// otherwise the display doubled up as
+					// "127.0.0.1127.0.0.1:1095".
+					if strings.HasPrefix(state.Args[idx+1], ":") {
+						tmpAddr = "127.0.0.1" + state.Args[idx+1]
+					} else {
+						tmpAddr = state.Args[idx+1]
 					}
-					if state.Status == appserver.AppStatusErrored {
-						status = "errored"
-					}
-					var tmpAddr string
-					var tmpSrv string
-					for idx, arg := range state.Args {
-						if arg == "--srv" {
-							tmpSrv = state.Args[idx+1]
-						}
-						if arg == "--addr" {
-							// --addr may be a bare port (":1080") or a full
-							// host:port ("127.0.0.1:1095"). Only prepend the
-							// loopback host for the bare-port short form —
-							// otherwise the display doubled up as
-							// "127.0.0.1127.0.0.1:1095".
-							if strings.HasPrefix(state.Args[idx+1], ":") {
-								tmpAddr = "127.0.0.1" + state.Args[idx+1]
-							} else {
-								tmpAddr = state.Args[idx+1]
-							}
-						}
-					}
-					// For a running client, surface the active route group(s) so
-					// the operator can tell which client owns which route (the
-					// server PK + first-hop transport per leg) without a separate
-					// `proxy mux info` call — and can spot a fragile single-leg
-					// route at a glance.
-					var route []muxRouteGroupInfo
-					var direct []directStreamInfo
-					if status == "running" {
-						route = fetchProxyRoute(rpcClient, state.Name)
-						// A shortcut-eligible dial (min_hops <= 1, one tunnel)
-						// builds NO route group — so a perfectly healthy
-						// proxy reported "(no active route group)" and nothing
-						// else. Ask the direct path what it is carrying.
-						if len(route) == 0 {
-							direct = fetchProxyDirect(rpcClient, state.Name)
-						}
-					}
-					// The visor reports the exit the CONFIG pinned at boot.
-					// Showing it only when it differs from the active --srv
-					// answers "why is my proxy on some other exit?" at a
-					// glance, and stays silent in the ordinary case.
-					pinned := ""
-					srvDisplay := tmpSrv
-					if state.PinnedExit != "" && state.PinnedExit != tmpSrv {
-						pinned = state.PinnedExit
-						srvDisplay = fmt.Sprintf("%s (pinned: %s)", tmpSrv, pinned)
-					}
-					jsonAppStatus = append(jsonAppStatus, appState{
-						Name:       state.Name,
-						Status:     status,
-						AutoStart:  state.AutoStart,
-						Args:       state.Args,
-						AppPort:    state.Port,
-						Route:      route,
-						Direct:     direct,
-						PinnedExit: pinned,
-					})
-					_, err = fmt.Fprintf(w, "Name: %s\nStatus: %s\nServer: %s\nAddress: %s\nAppPort: %d\nAutoStart: %t\n%s\n", state.Name, status, srvDisplay, tmpAddr, state.Port, state.AutoStart, renderProxyRoute(route, direct))
-					internal.Catch(cmd.Flags(), err)
 				}
 			}
+			// For a running client, surface the active route group(s) so
+			// the operator can tell which client owns which route (the
+			// server PK + first-hop transport per leg) without a separate
+			// `proxy mux info` call — and can spot a fragile single-leg
+			// route at a glance.
+			var route []muxRouteGroupInfo
+			var direct []directStreamInfo
+			if status == "running" {
+				route = fetchProxyRoute(rpcClient, state.Name)
+				// A shortcut-eligible dial (min_hops <= 1, one tunnel)
+				// builds NO route group — so a perfectly healthy
+				// proxy reported "(no active route group)" and nothing
+				// else. Ask the direct path what it is carrying.
+				if len(route) == 0 {
+					direct = fetchProxyDirect(rpcClient, state.Name)
+				}
+			}
+			// The visor reports the exit the CONFIG pinned at boot.
+			// Showing it only when it differs from the active --srv
+			// answers "why is my proxy on some other exit?" at a
+			// glance, and stays silent in the ordinary case.
+			pinned := ""
+			srvDisplay := tmpSrv
+			if state.PinnedExit != "" && state.PinnedExit != tmpSrv {
+				pinned = state.PinnedExit
+				srvDisplay = fmt.Sprintf("%s (pinned: %s)", tmpSrv, pinned)
+			} else if state.AutoExit != "" && state.AutoExit == tmpSrv {
+				srvDisplay = tmpSrv + " (random live exit chosen by the visor)"
+			}
+			jsonAppStatus = append(jsonAppStatus, appState{
+				Name:       state.Name,
+				Status:     status,
+				AutoStart:  state.AutoStart,
+				Args:       state.Args,
+				AppPort:    state.Port,
+				Route:      route,
+				Direct:     direct,
+				PinnedExit: pinned,
+			})
+			_, err = fmt.Fprintf(w, "Name: %s\nStatus: %s\nServer: %s\nAddress: %s\nAppPort: %d\nAutoStart: %t\n%s\n", state.Name, status, srvDisplay, tmpAddr, state.Port, state.AutoStart, renderProxyRoute(route, direct))
+			internal.Catch(cmd.Flags(), err)
 		}
 		_, err = fmt.Fprintf(w, "-------------------------------------------------------------------------\n")
 		if err != nil {
@@ -2372,4 +2373,12 @@ func renderProxyDirect(direct []directStreamInfo) string {
 			(time.Duration(s.UptimeMS) * time.Millisecond).Round(time.Second)))
 	}
 	return sb.String()
+}
+
+// proxyStatusListed reports whether an app is a proxy client for `proxy
+// status`: the skysocks-client entry itself, or a client added under another
+// name whose args run the skysocks-client binary. A browser visor's entry has
+// no binary token in its args.
+func proxyStatusListed(name string, args []string) bool {
+	return name == binaryName || slices.Contains(args, binaryName)
 }
