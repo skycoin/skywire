@@ -1449,6 +1449,9 @@
     <string name="chat_contact_name">Name for this contact</string>
     <string name="chat_contact_name_help">Kept by your visor, so it shows everywhere you use it — including notifications and call screens — and never reaches the peer. It overrides whatever name they publish for themselves: a name you chose is never replaced by one they changed.</string>
     <string name="chat_contact_settings">Contact Settings</string>
+    <string name="chat_open_profile">Open profile</string>
+    <string name="chat_send_message">Send message</string>
+    <string name="chat_profile_bridge_key">This message came through the Telegram bridge. The key above belongs to the bridge visor, not the Telegram sender.</string>
     <string name="chat_contacts">Contacts</string>
     <string name="chat_copied">Copied.</string>
     <string name="chat_copy">Copy</string>

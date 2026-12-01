@@ -1491,6 +1491,9 @@
     <string name="chat_contact_name">Nombre de este contacto</string>
     <string name="chat_contact_name_help">Lo guarda tu nodo, así que aparece en todos los sitios donde lo uses (también en las notificaciones y en las pantallas de llamada) y nunca llega al par. Tiene prioridad sobre el nombre que publique para sí: un nombre que elegiste nunca se sustituye por uno que haya cambiado.</string>
     <string name="chat_contact_settings">Ajustes del contacto</string>
+    <string name="chat_open_profile">Abrir perfil</string>
+    <string name="chat_send_message">Enviar mensaje</string>
+    <string name="chat_profile_bridge_key">Este mensaje llegó por el puente de Telegram. La clave de arriba es del visor puente, no del remitente de Telegram.</string>
     <string name="chat_contacts">Contactos</string>
     <string name="chat_copied">Copiado.</string>
     <string name="chat_copy">Copiar</string>
