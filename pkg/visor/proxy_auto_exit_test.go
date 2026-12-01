@@ -152,3 +152,22 @@ func TestProxyAutoExitNotPersisted(t *testing.T) {
 		t.Fatalf("browseDefaultExit = %v %v, want the auto exit", pk, ok)
 	}
 }
+
+// TestSkysocksClientApp pins that a browser visor's skysocks-client entry,
+// whose args carry no binary token, still counts, so the auto-exit loop can
+// stop it before rotating.
+func TestSkysocksClientApp(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"skysocks-client", []string{"--addr", ":1080", "--reconnect"}, true},
+		{"proxy-2", []string{"app", "skysocks-client", "--srv", "k"}, true},
+		{"skychat", []string{"--addr", ":8001"}, false},
+	} {
+		if got := skysocksClientApp(c.name, c.args); got != c.want {
+			t.Errorf("skysocksClientApp(%q, %v) = %v, want %v", c.name, c.args, got, c.want)
+		}
+	}
+}
