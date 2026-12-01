@@ -33,6 +33,10 @@ val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")
 // every task name and output path the Makefile and workflows use stays as is.
 val fdroid = project.findProperty("skywireFdroid") == "true"
 
+// The release ABIs, comma separated: arm64-v8a, armeabi-v7a, or both for the App Bundle.
+val appAbis = ((project.findProperty("skywireAbis") as String?) ?: "arm64-v8a")
+    .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
 android {
     namespace = "com.skycoin.skywire"
     compileSdk = 37
@@ -47,8 +51,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "SELF_UPDATE", (!fdroid).toString())
         ndk {
-            // The Go payload (libskywire-mobile.so) is arm64-only.
-            abiFilters += "arm64-v8a"
+            // The Go payload is most of the APK, so each ABI gets its own release APK
+            // (make android-apk APK_ABIS=armeabi-v7a for 32-bit ARM).
+            abiFilters += appAbis
         }
     }
 
