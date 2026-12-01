@@ -203,6 +203,9 @@ func ownFileEchoGate(fileID string) <-chan struct{} {
 // groupPollerCancel stops the SSE-bridge goroutine on shutdown.
 var groupPollerCancel context.CancelFunc
 
+// groupScanStopped is closed when the group scan goroutine has returned.
+var groupScanStopped chan struct{}
+
 // groupWaitTimeout is how long one GroupWait call waits for a message.
 const groupWaitTimeout = 15 * time.Second
 
@@ -218,8 +221,11 @@ func startGroupPoller(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent) //nolint:gosec
 	groupPollerCancel = cancel
 	interval := pairPollInterval
+	stopped := make(chan struct{})
+	groupScanStopped = stopped
 
 	go func() {
+		defer close(stopped)
 		// pendingSeen tracks the last observed pending-request count per
 		// group so a rising edge — someone new asked to join — can be
 		// surfaced once, rather than re-notifying on every poll for a
@@ -601,6 +607,8 @@ func stopGroupPoller() {
 	if groupPollerCancel != nil {
 		groupPollerCancel()
 		groupPollerCancel = nil
+		// A scan in flight reads pairing state, so wait for it to finish.
+		<-groupScanStopped
 	}
 }
 
