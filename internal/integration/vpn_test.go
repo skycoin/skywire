@@ -109,7 +109,7 @@ func TestVPN(t *testing.T) {
 		})
 
 		t.Run("traffic_through_vpn", func(t *testing.T) {
-			testTrafficGoesThroughVPN(t, env, probeIP)
+			testTrafficGoesThroughVPN(t, env)
 		})
 
 		t.Run("resolver_routed_around_tunnel", func(t *testing.T) {
@@ -120,7 +120,7 @@ func TestVPN(t *testing.T) {
 		// reconnects dmsg. The tunnel taking the default route is not a move.
 		t.Run("tunnel_outlasts_network_watch", func(t *testing.T) {
 			time.Sleep(16 * time.Second)
-			testTrafficGoesThroughVPN(t, env, probeIP)
+			testTrafficGoesThroughVPN(t, env)
 		})
 	})
 
@@ -137,7 +137,7 @@ func TestVPN(t *testing.T) {
 		})
 
 		t.Run("traffic_through_vpn", func(t *testing.T) {
-			testTrafficGoesThroughVPN(t, env, probeIP)
+			testTrafficGoesThroughVPN(t, env)
 		})
 	})
 
@@ -154,7 +154,7 @@ func TestVPN(t *testing.T) {
 		})
 
 		t.Run("traffic_through_vpn", func(t *testing.T) {
-			testTrafficGoesThroughVPN(t, env, probeIP)
+			testTrafficGoesThroughVPN(t, env)
 		})
 	})
 
@@ -317,7 +317,7 @@ func testResolverRoutedAroundTunnel(t *testing.T, env *TestEnv) {
 	require.Contains(t, routes, "via", "no direct route to the resolver's UDP address %s; the sudph session would ride the tunnel", host)
 }
 
-func testTrafficGoesThroughVPN(t *testing.T, env *TestEnv, targetHost string) {
+func testTrafficGoesThroughVPN(t *testing.T, env *TestEnv) {
 	serverTUNIP, err := getServerTUNIP(env)
 	if err != nil {
 		t.Fatalf("VPN server TUN IP not available: %v", err)
@@ -328,12 +328,12 @@ func testTrafficGoesThroughVPN(t *testing.T, env *TestEnv, targetHost string) {
 	// hop a few tries before failing.
 	var firstHop net.IP
 	for deadline := time.Now().Add(15 * time.Second); ; {
-		if firstHop, err = getFirstTracerouteHop(targetHost, env); err == nil || !time.Now().Before(deadline) {
+		if firstHop, err = getFirstTracerouteHop(probeIP, env); err == nil || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(time.Second)
 	}
-	require.NoError(t, err, "no first hop tracing %s through the VPN", targetHost)
+	require.NoError(t, err, "no first hop tracing %s through the VPN", probeIP)
 	require.Equal(t, serverTUNIP, firstHop.String())
 }
 
