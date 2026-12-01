@@ -27,6 +27,10 @@ type Filler struct {
 
 	fetched []cipher.SHA256 // got from peers, recorded as the delta of r
 
+	verify bool    // walk held subtrees too, see FillVerifyMark
+	held   *Filler // the Splitter for held subtrees when verify is set
+	heldOf *Filler // set on held: the Filler it reads and fetches for
+
 	limit chan struct{} // max
 
 	errq chan error
@@ -43,6 +47,9 @@ type Filler struct {
 
 // Registry of the Filler
 func (f *Filler) Registry() (reg *registry.Registry) {
+	if f.heldOf != nil {
+		return f.heldOf.reg
+	}
 	return f.reg
 }
 
@@ -116,6 +123,10 @@ func (f *Filler) get(
 // an item this method used. The method doesn't return value, because
 // nobobdy need it. The Pre used to obtain "hard rc" of an item
 func (f *Filler) Pre(key cipher.SHA256) (rc int, err error) {
+	if f.heldOf != nil {
+		_, rc, err = f.heldOf.getHeld(key)
+		return rc, err
+	}
 	if _, rc, err = f.get(key, 1); err != nil {
 		return
 	}
@@ -140,6 +151,10 @@ func (f *Filler) isPrerequested(key cipher.SHA256) (ok bool) {
 // of value
 func (f *Filler) Get(key cipher.SHA256) (val []byte, rc int, err error) {
 
+	if f.heldOf != nil {
+		return f.heldOf.getHeld(key)
+	}
+
 	var inc = 1
 
 	if f.isPrerequested(key) == true { //nolint:staticcheck
@@ -153,6 +168,10 @@ func (f *Filler) Get(key cipher.SHA256) (val []byte, rc int, err error) {
 // Fail used to terminate the Filler with
 // provided error
 func (f *Filler) Fail(err error) {
+	if f.heldOf != nil {
+		f.heldOf.Fail(err)
+		return
+	}
 	select {
 	case f.errq <- err:
 	case <-f.closeq:
@@ -239,6 +258,9 @@ func (c *Container) Fill(
 	f.rq = rq
 	f.incs = make(map[cipher.SHA256]int)
 	f.pre = make(map[cipher.SHA256]struct{})
+	if f.verify = c.fillVerifyMarked(r.Pub); f.verify {
+		f.held = &Filler{heldOf: f}
+	}
 
 	if maxParall > 0 {
 		f.limit = make(chan struct{}, maxParall)
@@ -286,6 +308,10 @@ func (f *Filler) acquire() (parall bool) {
 
 // Go performs some task dependig on parallelism.
 func (f *Filler) Go(fn func()) {
+	if f.heldOf != nil {
+		f.heldOf.Go(fn)
+		return
+	}
 
 	if f.acquire() == true { //nolint:staticcheck
 
@@ -374,6 +400,9 @@ func (f *Filler) Run() (err error) {
 	case <-done:
 		f.r.Full = true // full!
 		if _, err = f.c.AddRoot(f.r); err == nil {
+			if f.verify {
+				f.c.fillVerifyClear(f.r.Pub)
+			}
 			f.mx.Lock()
 			f.c.RecordDelta(f.r.Pub, f.r.Nonce, f.r.Seq, f.fetched)
 			f.mx.Unlock()
@@ -405,4 +434,52 @@ func (f *Filler) getRegistry() (err error) {
 	f.reg = reg
 
 	return
+}
+
+// SplitterHeld returns the Splitter for the subtree of an object the store
+// already holds, or nil unless the feed is marked by FillVerifyMark.
+func (f *Filler) SplitterHeld() registry.Splitter {
+	if f.held == nil {
+		return nil
+	}
+	return f.held
+}
+
+// getHeld reads an object below a held one. The held parent already counts
+// what is stored, so only an object the store lost is fetched with a count.
+func (f *Filler) getHeld(key cipher.SHA256) (val []byte, rc int, err error) {
+	if val, _, err = f.c.Get(key, 0); err == nil {
+		return val, 1, nil
+	}
+	if err != data.ErrNotFound {
+		fatal("DB failure:", err)
+	}
+	if val, rc, err = f.get(key, 1); err == nil && val != nil {
+		rc = 1
+	}
+	return val, rc, err
+}
+
+// FillVerifyMark makes fills of feed pk walk every object of the tree, held
+// ones included, and fetch what the store lost. It lasts until one completes.
+func (c *Container) FillVerifyMark(pk cipher.PubKey) {
+	c.fillVerifyMx.Lock()
+	defer c.fillVerifyMx.Unlock()
+	if c.fillVerify == nil {
+		c.fillVerify = make(map[cipher.PubKey]struct{})
+	}
+	c.fillVerify[pk] = struct{}{}
+}
+
+func (c *Container) fillVerifyMarked(pk cipher.PubKey) bool {
+	c.fillVerifyMx.Lock()
+	defer c.fillVerifyMx.Unlock()
+	_, ok := c.fillVerify[pk]
+	return ok
+}
+
+func (c *Container) fillVerifyClear(pk cipher.PubKey) {
+	c.fillVerifyMx.Lock()
+	defer c.fillVerifyMx.Unlock()
+	delete(c.fillVerify, pk)
 }

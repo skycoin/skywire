@@ -151,6 +151,10 @@ type Cache struct {
 	// path. See WithBatch and recordBatchWrite.
 	batchRec map[cipher.SHA256]struct{}
 
+	// batchCommitted holds what batchAfterCommit deferred to the commit of
+	// the active WithBatch. Guarded by c.mx like batchRec.
+	batchCommitted []func() error
+
 	// batchMu lets one WithBatch run at a time. Two at once would each pin a
 	// tx and wait on the other: the second holds c.mx while it waits for the
 	// writer the first owns, and the first needs c.mx to go on.
@@ -267,6 +271,21 @@ func (c *Cache) db() data.CXDS {
 func (c *Cache) WithBatch(fn func() error) error {
 	c.batchMu.Lock()
 	defer c.batchMu.Unlock()
+	committed, err := c.withBatchTx(fn)
+	if err != nil {
+		return err
+	}
+	for _, hook := range committed {
+		if err := hook(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withBatchTx is WithBatch without its lock, and returns the hooks fn left
+// for batchAfterCommit once the tx committed.
+func (c *Cache) withBatchTx(fn func() error) (committed []func() error, err error) {
 	// (1) Claim the Cache before the writer. RunBatch invokes fn
 	// synchronously on this goroutine, so this plain bool needs no
 	// synchronization of its own.
@@ -287,8 +306,9 @@ func (c *Cache) WithBatch(fn func() error) error {
 	// live; cleared under c.mx in step (3).
 	c.batchRec = make(map[cipher.SHA256]struct{})
 
-	return c.c.db.CXDS().RunBatch(func(scoped data.CXDS) (err error) {
+	err = c.c.db.CXDS().RunBatch(func(scoped data.CXDS) (err error) {
 		c.batchTx.Store(&scoped)
+		c.batchCommitted = nil
 		// (2) The pin is visible to everyone who takes c.mx from here
 		// on; hand the Cache back to them.
 		unlock()
@@ -305,12 +325,32 @@ func (c *Cache) WithBatch(fn func() error) error {
 			// desync. On a clean commit the writes are durable; keep them.
 			if err != nil {
 				c.dropBatchWrites()
+			} else {
+				committed = c.batchCommitted
 			}
+			c.batchCommitted = nil
 			c.batchRec = nil
 		}()
 		err = fn()
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return committed, nil
+}
+
+// batchAfterCommit runs fn once the open batch has committed, or now when no
+// batch is open, so an index write lands only after the objects it names.
+func (c *Cache) batchAfterCommit(fn func() error) error {
+	c.mx.Lock()
+	if c.batchTx.Load() != nil {
+		c.batchCommitted = append(c.batchCommitted, fn)
+		c.mx.Unlock()
+		return nil
+	}
+	c.mx.Unlock()
+	return fn()
 }
 
 // recordBatchWrite notes that key's object value was (re)written to the

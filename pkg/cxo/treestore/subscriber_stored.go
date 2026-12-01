@@ -104,6 +104,9 @@ func (s *Subscriber) handleRootFilledStored(r *registry.Root) {
 		s.log.WithError(err).WithField("feed", s.feedPK.Hex()).WithField("seq", r.Seq).
 			Warn("treestore-sub: walk tree failed")
 		s.setFillErr(fmt.Errorf("%w: Root %d: %w", ErrIncompleteRoot, r.Seq, err))
+		if isMissingObject(err) {
+			s.feedDamagedRefill()
+		}
 		return
 	}
 
@@ -209,5 +212,42 @@ func (s *Subscriber) walkStoredPrefix(prefix string, fn func(path string, value 
 		return fn(path, value)
 	}); err != nil {
 		s.log.WithError(err).Debug("treestore-sub: walk of the stored feed failed")
+	}
+}
+
+// feedDamagedRefill drops the stored Roots of a feed the store lost objects of
+// and has its next Root filled again in full, held subtrees included.
+func (s *Subscriber) feedDamagedRefill() {
+	c := s.cxoNode.Container()
+	pk := skycipher.PubKey(s.feedPK)
+	c.FillVerifyMark(pk)
+	dropped := 0
+	heads, err := c.Heads(pk)
+	if err != nil {
+		s.log.WithError(err).WithField("feed", s.feedPK.Hex()).
+			Warn("treestore-sub: cannot list the damaged feed's heads")
+	}
+	for _, nonce := range heads {
+		seqs, err := c.RootSeqs(pk, nonce)
+		if err != nil {
+			continue
+		}
+		for _, seq := range seqs {
+			if err := c.DelRoot(pk, nonce, seq); err == nil {
+				dropped++
+			}
+		}
+	}
+	s.mu.Lock()
+	s.base = nil
+	s.mu.Unlock()
+	s.log.WithField("feed", s.feedPK.Hex()).WithField("roots", dropped).
+		Warn("treestore-sub: dropped the damaged feed's Roots; fetching the whole tree again")
+	s.reconnectMu.Lock()
+	kick := s.reconnectKick
+	s.reconnectMu.Unlock()
+	select {
+	case kick <- struct{}{}:
+	default:
 	}
 }

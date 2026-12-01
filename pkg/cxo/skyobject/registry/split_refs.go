@@ -34,23 +34,27 @@ func (*fakePack) Flags() (_ Flags)       { return }
 func (*fakePack) AddFlags(Flags)         { panic("fake method called") }
 func (*fakePack) ClearFlags(Flags)       { panic("fake method called") }
 
-// get and cache value, and return true unless something besides this fill
-// holds it. Pre counts this fill, as splitSchemaHash does, so that is rc <= 1.
+// splitHash returns the fake Pack to load hash with, or nil when something
+// besides this fill holds it (rc > 1) and s does not walk held subtrees.
 func (r *Refs) splitHash(
 	fp *fakePack, //       :
 	hash cipher.SHA256, // :
-) (
-	load bool, //          :
-) {
+) *fakePack {
 
 	var rc, err = fp.s.Pre(hash)
 
 	if err != nil {
 		fp.s.Fail(err)
-		return
+		return nil
 	}
 
-	return rc <= 1
+	if rc <= 1 {
+		return fp
+	}
+	if held := splitterHeld(fp.s); held != nil {
+		return &fakePack{held}
+	}
+	return nil
 }
 
 // Split used by the node package to fill the Dynamic.
@@ -60,25 +64,24 @@ func (r *Refs) splitHash(
 // the Refs if they are not actual
 func (r *Refs) Split(s Splitter, el Schema) {
 
-	var fp = fakePack{s} // fake Pack
-
 	if r.Hash == (cipher.SHA256{}) {
 		return // done
 	}
 
 	// first of all, check the Refs.Hash
 
-	if r.splitHash(&fp, r.Hash) == false { //nolint:staticcheck
+	var fp = r.splitHash(&fakePack{s}, r.Hash)
+	if fp == nil {
 		return
 	}
 
 	// load to walk
-	if err := r.initialize(&fp); err != nil {
+	if err := r.initialize(fp); err != nil {
 		s.Fail(err)
 		return
 	}
 
-	r.splitNode(&fp, el, r.refsNode, r.depth)
+	r.splitNode(fp, el, r.refsNode, r.depth)
 
 }
 
@@ -109,25 +112,30 @@ func (r *Refs) splitNode(
 
 	// else if depth > 0 -> { branches }
 
-	var toSplit []*refsNode // data-race protection
+	type branchSplit struct {
+		fp *fakePack
+		br *refsNode
+	}
+	var toSplit []branchSplit // data-race protection
 
 	for _, br := range rn.branches {
-		if r.splitHash(fp, br.hash) == false { //nolint:staticcheck
+		brfp := r.splitHash(fp, br.hash)
+		if brfp == nil {
 			continue
 		}
 
-		if err := r.loadNodeIfNeed(fp, br, depth-1); err != nil {
+		if err := r.loadNodeIfNeed(brfp, br, depth-1); err != nil {
 			fp.s.Fail(err)
 			return
 		}
 
-		toSplit = append(toSplit, br)
+		toSplit = append(toSplit, branchSplit{brfp, br})
 	}
 
 	// data-race protection: load first, then split
 
-	for _, br := range toSplit {
-		r.splitNodeAsync(fp, sch, br, depth-1)
+	for _, b := range toSplit {
+		r.splitNodeAsync(b.fp, sch, b.br, depth-1)
 	}
 
 }
