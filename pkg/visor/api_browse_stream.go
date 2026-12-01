@@ -46,7 +46,7 @@ func (v *Visor) serveBrowseStream(w http.ResponseWriter, r *http.Request) {
 	headers.Stop()
 	if err != nil {
 		cancel()
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		http.Error(w, v.browseErrorText(req, err), http.StatusBadGateway)
 		return
 	}
 	hj, ok := w.(http.Hijacker)

@@ -53,7 +53,7 @@ func (hv *Hypervisor) postBrowseClearnet() http.HandlerFunc {
 		}
 		resp, err := hv.visor.BrowseClearnet(req)
 		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			httputil.WriteJSON(w, r, http.StatusBadGateway, map[string]string{"error": hv.visor.browseErrorText(req, err)})
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, resp)

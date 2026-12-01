@@ -887,7 +887,7 @@
 								});
 								if (!toEOF && status >= 300) {
 									// The hypervisor's own error, before any upstream answered.
-									return new Response(body).text().then(function (t) { resolve(proxyError('skywire browse: ' + t.replace(/</g, '&lt;'))); });
+									return new Response(body).text().then(function (t) { resolve(proxyError('<b>Not fetched. The visor answered this, not the site.</b><br>' + t.replace(/</g, '&lt;'))); });
 								}
 								var empty = status === 204 || status === 205 || status === 304;
 								if (empty) { try { body.cancel(); } catch (e) { /* done */ } }
@@ -1143,7 +1143,7 @@
 								// A stream carries X-Browse-Final-Url; anything else is the
 								// host visor's own error, before any upstream answered.
 								if (res.headers.has('x-browse-final-url')) return res;
-								return res.text().then(function (t) { return proxyError('skywire browse: ' + t.replace(/</g, '&lt;')); });
+								return res.text().then(function (t) { return proxyError('<b>Not fetched. The visor answered this, not the site.</b><br>' + t.replace(/</g, '&lt;')); });
 							});
 					};
 					globalThis.__netscrapeWebSocket = function (o, port) {

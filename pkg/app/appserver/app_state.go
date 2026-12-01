@@ -68,6 +68,8 @@ type AppState struct {
 	// set only for skysocks-client: it lets a reader tell the operator's
 	// configured exit from whatever key the app is running on now.
 	PinnedExit string `json:"pinned_exit,omitempty"`
+	// PinnedExitError says why the pinned exit is not relaying. Runtime-only.
+	PinnedExitError string `json:"pinned_exit_error,omitempty"`
 }
 
 // AppDetailedStatus is a app's detailed status.
