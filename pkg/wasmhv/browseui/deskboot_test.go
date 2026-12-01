@@ -71,3 +71,20 @@ func TestDeskBootAttachBuildsTheWSPeer(t *testing.T) {
 		}
 	}
 }
+
+// TestDeskBootBrowseErrorIsNotTheSites pins the browse error page: when the
+// visor answers instead of the site (no proxy session, a dial failure), the page
+// says so, so a 502 from the visor does not read as the site's own reply.
+func TestDeskBootBrowseErrorIsNotTheSites(t *testing.T) {
+	b, err := os.ReadFile("desk-boot.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if strings.Contains(src, "proxyError('skywire browse: ' + t") {
+		t.Fatal("a visor error is still shown as a bare 'skywire browse:' line")
+	}
+	if n := strings.Count(src, "proxyError('<b>Not fetched. The visor answered this, not the site.</b><br>' + t"); n != 2 {
+		t.Fatalf("want the visor-answered heading on both browse transports, found %d", n)
+	}
+}

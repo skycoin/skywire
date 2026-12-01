@@ -1003,6 +1003,10 @@ type Launcher struct {
 	BinPath           string   `json:"bin_path"`
 	DisplayNodeIP     bool     `json:"display_node_ip"`
 	HeartbeatInterval Duration `json:"heartbeat_interval,omitempty"`
+	// ProxyAutoExit is the skysocks-client exit the visor chose itself. When
+	// it equals the configured --srv the visor may replace it; any other --srv
+	// is the operator's pin.
+	ProxyAutoExit string `json:"proxy_auto_exit,omitempty"`
 }
 
 // Flush flushes the config to file (if specified).
@@ -1020,6 +1024,30 @@ func (v1 *V1) UpdateMinHops(hops uint16) error {
 	v1.mu.Unlock()
 
 	return v1.flush(v1)
+}
+
+// UpdateProxyAutoExit records the skysocks-client exit the visor chose
+// itself, or clears the record when pk is "".
+func (v1 *V1) UpdateProxyAutoExit(pk string) error {
+	v1.mu.Lock()
+	if v1.Launcher == nil || v1.Launcher.ProxyAutoExit == pk {
+		v1.mu.Unlock()
+		return nil
+	}
+	v1.Launcher.ProxyAutoExit = pk
+	v1.mu.Unlock()
+
+	return v1.flush(v1)
+}
+
+// ProxyAutoExit returns the exit UpdateProxyAutoExit last recorded.
+func (v1 *V1) ProxyAutoExit() string {
+	v1.mu.Lock()
+	defer v1.mu.Unlock()
+	if v1.Launcher == nil {
+		return ""
+	}
+	return v1.Launcher.ProxyAutoExit
 }
 
 // UpdatePersistentTransports updates persistent_transports in config

@@ -220,6 +220,10 @@ type Visor struct {
 	// running on a different one.
 	pinnedProxyExit atomic.Pointer[string]
 
+	// pinnedProxyExitError says why the pinned exit is not relaying, "" while it
+	// relays. Kept by holdPinnedProxyExit.
+	pinnedProxyExitError atomic.Pointer[string]
+
 	// localGraph is an extra transport-graph source merged into every
 	// GetAllTransports answer (see local_graph.go).
 	localGraphMu sync.RWMutex

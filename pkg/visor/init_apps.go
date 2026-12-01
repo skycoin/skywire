@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	mathrand "math/rand/v2"
 	"mime"
 	"net"
 	"net/url"
@@ -185,19 +184,21 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 	// native "autostart but no PK" misconfiguration into something useful.
 	autoProxyClient := false
 	pinnedProxy := false
+	autoExit := ""
 	for i, ac := range apps {
 		if ac.Name == skyenv.SkysocksClientName && ac.AutoStart {
 			autoProxyClient = true
-			if pinned := argValue(ac.Args, "--srv"); pinned != "" {
-				// A pinned exit is the operator's CHOICE and is never
-				// rotated away from: it autostarts as configured and is
-				// verified once, advisorily. Rotation exists for the
-				// deferred-autostart case below (autostart with no --srv),
-				// where the visor picked the exit itself and so may pick
-				// again.
+			srv := argValue(ac.Args, "--srv")
+			switch {
+			case proxyExitChosenByVisor(srv, v.conf.ProxyAutoExit()):
+				// The visor chose this exit in an earlier session. It
+				// autostarts for a fast boot and is replaced if it fails.
+				autoExit = srv
+			case srv != "":
+				// The operator's pin: never rotated, its failure reported.
 				pinnedProxy = true
-				v.pinnedProxyExit.Store(&pinned)
-			} else {
+				v.pinnedProxyExit.Store(&srv)
+			default:
 				apps[i].AutoStart = false
 			}
 		}
@@ -237,7 +238,7 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 	v.initLock.Unlock()
 
 	if autoProxyClient {
-		go v.autoStartProxyClient(v.MasterLogger().PackageLogger("proxy_client_auto"), pinnedProxy) //nolint:gosec // G118: uses v.ctx, outlives the init ctx by design
+		go v.autoStartProxyClient(v.MasterLogger().PackageLogger("proxy_client_auto"), pinnedProxy, autoExit) //nolint:gosec // G118: uses v.ctx, outlives the init ctx by design
 	}
 
 	return nil
@@ -269,96 +270,6 @@ func (v *Visor) PinnedProxyExit() string {
 		return *pk
 	}
 	return ""
-}
-
-// autoStartProxyClient picks a proxy exit from service discovery, starts
-// skysocks-client on it, and — critically — VERIFIES the exit end to end
-// before accepting it: route formation and even the SOCKS5 CONNECT succeed
-// against a ZOMBIE exit (skysocks server down behind a live visor), so only a
-// real relayed HTTP response proves the exit works. A candidate that fails
-// verification is stopped and the next one tried; without this the deferred
-// autostart could pin a dead exit forever and the whole chain serves the
-// connecting interstitial indefinitely (observed live on the desk). This is
-// the visor-side port of the old wasm edge's honest pool probe.
-func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
-	ctx := v.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if pinned {
-		// The launcher autostarted the CONFIGURED exit. Verification here is
-		// ADVISORY only: a pinned --srv is the operator's choice, and the
-		// visor does not get to overrule it. A failed probe says the exit
-		// looked dead from here — which is also what a route that has not
-		// formed yet, a throttled origin or a flapping first hop look like —
-		// so it is logged and nothing else. Rotating a pinned exit onto a
-		// random discovery pick (and PERSISTING that pick over the operator's
-		// key in skywire-config.json) is why a configured proxy "ended up on
-		// a seemingly random exit"; the periodic recheck is not run for a pin
-		// either, since there is no action it could take.
-		pin := v.PinnedProxyExit()
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(15 * time.Second):
-		}
-		ok, verr := v.verifyProxyExitErr(ctx, log)
-		if ok {
-			log.WithField("pinned_exit", pin).Info("Configured proxy exit verified end to end")
-			return
-		}
-		if v.proxyClientTakenOver(log, pin, true) {
-			return
-		}
-		log.WithError(verr).WithField("pinned_exit", pin).
-			Warn("configured proxy exit failed end-to-end verification; KEEPING it — a pinned exit is never rotated")
-		return
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(10 * time.Second):
-		}
-		svcs, err := v.ProxyServers("", "")
-		if err != nil || len(svcs) == 0 {
-			continue
-		}
-		// Random order, a handful of candidates per cycle: a dead exit
-		// shouldn't pin the loop, and the whole list shouldn't be dialed.
-		idx := mathrand.Perm(len(svcs)) //nolint:gosec // exit-candidate shuffle, not cryptographic
-		tries := min(len(idx), 4)
-		for _, i := range idx[:tries] {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-			pk := svcs[i].Addr.PubKey().String()
-			// The loop last left the client STOPPED; a client running now was
-			// started by the operator in the meantime, and is theirs.
-			if v.proxyClientTakenOver(log, "", false) {
-				return
-			}
-			if err := v.StartSkysocksClient(pk); err != nil {
-				log.WithError(err).Debug("proxy-client auto-exit candidate failed to start; trying another")
-				continue
-			}
-			if v.verifyProxyExit(ctx, log) {
-				log.WithField("exit", pk).Info("Proxy client auto-started on a VERIFIED exit")
-				if !v.holdVerifiedProxyExit(ctx, log) {
-					return
-				}
-				log.WithField("exit", pk).Warn("verified proxy exit stopped relaying; rotating")
-			} else {
-				log.WithField("exit", pk).Warn("proxy-client exit failed end-to-end verification; rotating")
-			}
-			if v.proxyClientTakenOver(log, pk, true) {
-				return
-			}
-			_ = v.StopSkysocksClients() //nolint:errcheck
-		}
-	}
 }
 
 // proxyClientTakenOver reports whether the operator has taken skysocks-client
@@ -414,26 +325,6 @@ const proxyExitRecheckInterval = 30 * time.Minute
 // the inlined CSS and cloud image) so the pre-header fallback marker is still
 // seen when the page comes from an older skysocks-client build.
 const proxyVerifyReadLimit = 4096
-
-// holdVerifiedProxyExit keeps a verified exit in place, re-verifying it every
-// proxyExitRecheckInterval. It returns true when the exit has stopped relaying
-// and the caller should rotate, and false when the visor is shutting down. A
-// single verification pass only proves the exit worked at that instant; without
-// this the visor would stay pinned to an exit that died later — the same
-// failure end-to-end verification exists to prevent, just deferred.
-func (v *Visor) holdVerifiedProxyExit(ctx context.Context, log *logging.Logger) bool {
-	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(proxyExitRecheckInterval):
-		}
-		if !v.verifyProxyExit(ctx, log) {
-			return ctx.Err() == nil
-		}
-		log.Debug("proxy exit re-verified end to end")
-	}
-}
 
 // verifyProxyExit fetches a tiny plain-HTTP page through the local skysocks-client
 // listener and reports whether a real relayed response arrived. The dial goes
