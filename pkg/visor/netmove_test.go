@@ -165,6 +165,23 @@ func TestWatcherFiresOnFingerprintChange(t *testing.T) {
 	require.Equal(t, "off", v.NetworkState().WatchInterval)
 }
 
+// TestNetFingerprintIgnoresTunnelRoute: the vpn-client moves the default route
+// onto its tunnel. That is not a network move, and when the network is torn
+// down for one the vpn loses its transports.
+func TestNetFingerprintIgnoresTunnelRoute(t *testing.T) {
+	addrs := []string{"173.0.0.13", "174.0.0.13"}
+	var last netFingerprintRoutes
+	direct := netFingerprint(addrs, "174.0.0.13", "", &last)
+	require.Contains(t, direct, "route4=174.0.0.13")
+
+	require.Equal(t, direct, netFingerprint(addrs, "172.16.0.12", "", &last), "tunnel up")
+	require.Equal(t, direct, netFingerprint(addrs, "174.0.0.13", "", &last), "tunnel down")
+
+	require.NotEqual(t, direct, netFingerprint(addrs, "173.0.0.13", "", &last), "route moved to another interface")
+	require.NotEqual(t, direct, netFingerprint(addrs, "", "", &last), "no route at all")
+	require.NotEqual(t, direct, netFingerprint([]string{"174.0.0.13"}, "172.16.0.12", "", &last), "address lost while tunneled")
+}
+
 func TestPublicIPMoved(t *testing.T) {
 	ip := net.ParseIP
 	for _, tc := range []struct {
