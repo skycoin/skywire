@@ -27,6 +27,9 @@ import (
 var (
 	localAPIMu sync.RWMutex
 	localAPIv  API
+	// localAPIGen counts registrations and clears, so a caller holding a
+	// LocalAPI value can tell that the visor it points at has gone.
+	localAPIGen uint64
 )
 
 // RegisterLocalAPI publishes api as the visor running in this process,
@@ -36,6 +39,7 @@ func RegisterLocalAPI(api API) {
 	localAPIMu.Lock()
 	defer localAPIMu.Unlock()
 	localAPIv = api
+	localAPIGen++
 }
 
 // UnregisterLocalAPI clears the registration only if it still holds api.
@@ -49,6 +53,7 @@ func UnregisterLocalAPI(api API) {
 	defer localAPIMu.Unlock()
 	if localAPIv == api {
 		localAPIv = nil
+		localAPIGen++
 	}
 }
 
@@ -73,3 +78,11 @@ type localAPIConn struct{ API }
 
 // Close reports success without touching the visor.
 func (localAPIConn) Close() error { return nil }
+
+// LocalAPIGeneration changes every time a visor in this process registers
+// or clears its registration. Zero means none ever has.
+func LocalAPIGeneration() uint64 {
+	localAPIMu.RLock()
+	defer localAPIMu.RUnlock()
+	return localAPIGen
+}

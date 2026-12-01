@@ -246,9 +246,15 @@ func startGroupPoller(parent context.Context) {
 
 // runGroupMessages hands each inbound group message to the UI as it lands,
 // with GroupWait. A visor from before GroupWait is polled every interval.
+//
+// since is an Arrived cursor, which only means something for one visor run.
+// So on start, after an error and after the client was swapped, the gap is
+// filled from the visor's group history and since starts over.
 func runGroupMessages(ctx context.Context, interval time.Duration) {
 	var since time.Time
 	wait := true
+	backfill := true
+	generation := pairRPCGeneration.Load()
 	pause := func(d time.Duration) bool {
 		t := time.NewTimer(d)
 		defer t.Stop()
@@ -260,6 +266,22 @@ func runGroupMessages(ctx context.Context, interval time.Duration) {
 		}
 	}
 	for ctx.Err() == nil {
+		if g := pairRPCGeneration.Load(); g != generation {
+			generation = g
+			backfill = true
+		}
+		if backfill {
+			if err := groupHistoryBackfill(); errors.Is(err, errPairRPCUnavailable) {
+				if !pause(interval) {
+					return
+				}
+				continue
+			} else if err != nil {
+				appLog("Group: history backfill: %v", err)
+			}
+			backfill = false
+			since = time.Time{}
+		}
 		var msgs []visorapi.GroupMessage
 		tp := time.Now()
 		err := pairRPCCall("GroupWait", func(c visorapi.API) error {
@@ -280,6 +302,7 @@ func runGroupMessages(ctx context.Context, interval time.Duration) {
 			if !errors.Is(err, errPairRPCUnavailable) {
 				appLog("Group: group message poll error: %v", err)
 			}
+			backfill = true
 			if !pause(interval) {
 				return
 			}
@@ -295,11 +318,21 @@ func runGroupMessages(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// deliverGroupMessages broadcasts msgs to the UI and moves since past them.
+// deliverGroupMessages broadcasts msgs to the UI and moves since, when set,
+// past them. A message the UI already got is skipped, and one no newer than
+// what its group already showed is marked backfill and does not notify.
 func deliverGroupMessages(msgs []visorapi.GroupMessage, since *time.Time) {
+	if len(msgs) == 0 {
+		return
+	}
+	defer groupDelivered.save()
 	for _, m := range msgs {
-		if m.Arrived.After(*since) {
+		if since != nil && m.Arrived.After(*since) {
 			*since = m.Arrived
+		}
+		delivered, fresh := groupDelivered.mark(m)
+		if delivered {
+			continue
 		}
 		// A delete tombstone hides a message for everyone. It's authored
 		// (signed) by the deleter, so deleted_by is authentic — a reader
@@ -323,6 +356,10 @@ func deliverGroupMessages(msgs []visorapi.GroupMessage, since *time.Time) {
 			"group_id": m.GroupID,
 			"ts":       m.TS.Format(time.RFC3339Nano),
 			"ts_nano":  m.TS.UnixNano(),
+		}
+		if !fresh {
+			// Older than what this group already showed: history or a replay.
+			envelope["backfill"] = true
 		}
 		var gate <-chan struct{}
 		if meta, ok := parseGroupFileText(m.Text); ok {
@@ -370,7 +407,7 @@ func deliverGroupMessages(msgs []visorapi.GroupMessage, since *time.Time) {
 		// same poll — the owner echoes its sends and a member's CXO
 		// subscription returns theirs — and are not news to their
 		// author, so they never notify.
-		if appCl != nil && m.SenderPK == appCl.Config().VisorPK {
+		if !fresh || (appCl != nil && m.SenderPK == appCl.Config().VisorPK) {
 			continue
 		}
 		msgText, _ := envelope["message"].(string)

@@ -29,6 +29,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	rpc "github.com/0magnet/gobrpc"
@@ -49,11 +50,28 @@ var pairRPCWatchdogCancel context.CancelFunc
 // redial attempt failed.
 var errPairRPCUnavailable = errors.New("pair-rpc unavailable")
 
-// pairRPCGet returns the current client (may be nil).
+// pairRPCLocalGen is the visorapi.LocalAPIGeneration pairRPC was taken at
+// when it is the in-process visor, zero otherwise. Guarded by pairRPCMu.
+var pairRPCLocalGen uint64
+
+// pairRPCGeneration counts the clients swapped in, so a loop holding state
+// tied to one visor run can tell it now talks to another.
+var pairRPCGeneration atomic.Uint64
+
+// pairRPCGet returns the current client (may be nil). An in-process visor
+// that restarted is a new API value, and the old one answers GroupWait
+// with nothing forever, so a changed registration is picked up here.
 func pairRPCGet() visorapi.API {
 	pairRPCMu.RLock()
-	defer pairRPCMu.RUnlock()
-	return pairRPC
+	cli, gen := pairRPC, pairRPCLocalGen
+	pairRPCMu.RUnlock()
+	switch {
+	case gen != 0 && gen != visorapi.LocalAPIGeneration():
+		return connectPairRPCLocked("in-process visor changed")
+	case cli == nil && pairEnable && visorapi.LocalAPI() != nil:
+		return connectPairRPCLocked("in-process visor registered")
+	}
+	return cli
 }
 
 // pairRPCAlive reports whether a non-nil client is currently set.
@@ -82,6 +100,7 @@ func connectPairRPCLocked(reason string) visorapi.API {
 		}
 		pairRPC = nil
 	}
+	pairRPCLocalGen = 0
 
 	// Running inside the visor (the launcher's internal mode, which is the
 	// default) means the API is right here — take it rather than gob-encoding
@@ -90,8 +109,13 @@ func connectPairRPCLocked(reason string) visorapi.API {
 	// cli_addr empty, because on Android any installed app can reach another
 	// app's loopback port and the visor RPC has no authentication of its own.
 	// Without this, pairing, group chat and voice are dead there.
+	// The generation is read first, so a change that lands in between is
+	// seen as stale on the next call rather than missed.
+	localGen := visorapi.LocalAPIGeneration()
 	if api := visorapi.LocalAPI(); api != nil {
 		pairRPC = api
+		pairRPCLocalGen = localGen
+		pairRPCGeneration.Add(1)
 		appLog("Pairing: using the in-process visor API (%s)", reason)
 		return pairRPC
 	}
@@ -104,6 +128,7 @@ func connectPairRPCLocked(reason string) visorapi.API {
 	}
 	log := logging.MustGetLogger(fmt.Sprintf("skychat-pair-rpc://%s", pairRPCAddr))
 	pairRPC = visorapi.NewRPCClient(log, conn, visorapi.RPCPrefix, 30*time.Second)
+	pairRPCGeneration.Add(1)
 	appLog("Pairing: connected to visor RPC at %s (%s)", pairRPCAddr, reason)
 	return pairRPC
 }

@@ -903,6 +903,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	openContactStore(contactStorePath())
 	openPrivacyStore(privacyStorePath())
 	openMuteStore(muteStorePath())
+	groupDelivered = groupDeliveryLogOpen(groupDeliveryLogPath())
 	openPinStore(pinStorePath())
 	openDeleteOutbox(deleteOutboxPath())
 

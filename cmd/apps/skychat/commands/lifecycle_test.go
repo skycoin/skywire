@@ -66,6 +66,9 @@ func withLifecycleEnv(t *testing.T) {
 		rpcAddr      string
 	}{hub, pairEnable, osNotify, cxoEnable, cxoGroup, chatCtrl, persistSeedCount, pairPollInterval, pairRPCAddr}
 
+	origDelivered := groupDelivered
+	groupDelivered = groupDeliveryLogOpen("")
+	t.Cleanup(func() { groupDelivered = origDelivered })
 	hub = newSSEHub()
 	pairEnable = false
 	osNotify = false

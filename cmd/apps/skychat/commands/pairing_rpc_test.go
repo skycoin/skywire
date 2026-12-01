@@ -197,3 +197,39 @@ func TestPairRPCDoRetryOnShutdown(t *testing.T) {
 		}
 	})
 }
+
+// TestPairRPCGet_FollowsInProcessVisorRestart: an in-process visor that
+// restarts registers a new API. The client held from the old run answers
+// GroupWait with nothing forever, so pairRPCGet must swap to the new one.
+func TestPairRPCGet_FollowsInProcessVisorRestart(t *testing.T) {
+	withLifecycleEnv(t)
+	pairEnable = true
+	pairRPCMu.Lock()
+	prev := pairRPC
+	pairRPCMu.Unlock()
+	first, second := &sentinelAPI{id: 1}, &sentinelAPI{id: 2}
+	visorapi.RegisterLocalAPI(first)
+	t.Cleanup(func() {
+		visorapi.UnregisterLocalAPI(second)
+		pairRPCMu.Lock()
+		pairRPC, pairRPCLocalGen = prev, 0
+		pairRPCMu.Unlock()
+	})
+	connectPairRPCLocked("test")
+	gen := pairRPCGeneration.Load()
+
+	visorapi.UnregisterLocalAPI(first)
+	visorapi.RegisterLocalAPI(second)
+	cli := pairRPCGet()
+	if cli == nil {
+		t.Fatal("no client after the in-process visor restarted")
+	}
+	if got := pairRPCGeneration.Load(); got == gen {
+		t.Error("pairRPCGeneration did not move, so the group loop would not backfill")
+	}
+	pairRPCMu.RLock()
+	defer pairRPCMu.RUnlock()
+	if pairRPCLocalGen != visorapi.LocalAPIGeneration() {
+		t.Errorf("held generation %d, registered %d", pairRPCLocalGen, visorapi.LocalAPIGeneration())
+	}
+}
