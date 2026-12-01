@@ -75,3 +75,31 @@ func TestFirstByteWatch_ReplyClearsTheDeadline(t *testing.T) {
 		t.Fatalf("ExitFailures = %d, want 0", got)
 	}
 }
+
+// TestFirstByteWatch_BrowserGivingUpCounts pins that a browser closing an
+// unanswered stream counts against the exit once half the watch has passed,
+// and not before.
+func TestFirstByteWatch_BrowserGivingUpCounts(t *testing.T) {
+	t.Cleanup(func() { skysettings.Reset() })
+	skysettings.Apply(map[string]int64{skysettings.TunnelFirstByteTimeout: int64(400 * time.Millisecond)})
+
+	for _, c := range []struct {
+		wait time.Duration
+		want uint64
+	}{{50 * time.Millisecond, 0}, {250 * time.Millisecond, 1}} {
+		cl := &Client{}
+		local, exit := net.Pipe()
+		go io.Copy(io.Discard, exit) //nolint:errcheck
+		w := cl.firstByteWatch(local)
+		if _, err := w.Write([]byte("client hello")); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		time.Sleep(c.wait)
+		_ = w.Close()    //nolint:errcheck
+		_ = w.Close()    //nolint:errcheck
+		_ = exit.Close() //nolint:errcheck
+		if got := cl.ExitFailures(); got != c.want {
+			t.Fatalf("closed after %v: ExitFailures = %d, want %d", c.wait, got, c.want)
+		}
+	}
+}
