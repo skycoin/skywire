@@ -522,6 +522,7 @@
     <string name="settings_backup_warning">La copia contiene la clave secreta de este visor en texto plano, junto con los canales y grupos que creó o a los que se unió. Al restaurarla en un teléfono nuevo vuelven con ella. Cualquiera que la lea puede funcionar como este visor, así que guárdala donde solo tú tengas acceso.\n\nSkywire se desconecta mientras copia y después vuelve a conectarse.</string>
     <string name="settings_backup_prompt">Copia de seguridad de Skywire</string>
     <string name="settings_backup_done">Copia guardada.</string>
+    <string name="settings_backup_working">Reiniciando el núcleo de Skywire para incluir los datos de los grupos…</string>
     <string name="settings_backup_unreadable">Este archivo no es una copia de Skywire.</string>
     <string name="settings_restore">Restaurar una copia</string>
     <string name="settings_restore_extra">La copia es de %1$s. Sus canales y grupos vuelven con ella.</string>
