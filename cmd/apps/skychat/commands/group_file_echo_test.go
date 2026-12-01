@@ -127,3 +127,48 @@ func TestRecordedClip(t *testing.T) {
 		}
 	}
 }
+
+// TestGroupPhotoIsPulledOnArrival: a picture the Telegram bridge posts to a
+// group is requested from the bridge as it arrives, so it shows without the
+// user tapping re-request. It used to wait, since only recorded clips were
+// pulled.
+func TestGroupPhotoIsPulledOnArrival(t *testing.T) {
+	withLifecycleEnv(t)
+	pulls := make(chan string, 8)
+	old := clipPull
+	clipPull = func(_ cipher.PubKey, id, _ string) { pulls <- id }
+	t.Cleanup(func() { clipPull = old; clearRequestedFile("tg-1") })
+
+	bridge, _ := cipher.GenerateKeyPair()
+	text, err := encodeGroupFileText(groupFileMeta{ID: "tg-1", Name: "tg-photo-20261130-101500.jpg", Size: 95699})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var since time.Time
+	deliverGroupMessages([]visorapi.GroupMessage{{
+		GroupID: "g-1", SenderPK: bridge, Text: text, TS: time.Now().UTC(), Arrived: time.Now().UTC(),
+	}}, &since)
+	select {
+	case id := <-pulls:
+		if id != "tg-1" {
+			t.Fatalf("pulled %s, want tg-1", id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the bridge photo was not pulled")
+	}
+}
+
+func TestMediaInline(t *testing.T) {
+	for name, want := range map[string]bool{
+		"tg-photo-1.jpg": true,
+		"shot.PNG":       true,
+		"clip.mp4":       true,
+		"note.ogg":       true,
+		"report.pdf":     false,
+		"archive.zip":    false,
+	} {
+		if got := mediaInline(name); got != want {
+			t.Errorf("mediaInline(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

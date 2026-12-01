@@ -229,8 +229,8 @@ func requestFileFrom(ctx context.Context, peer cipher.PubKey, fileID, name strin
 	return nil
 }
 
-// Group files are pulled on demand. A recorded voice or video message is
-// pulled as it arrives, since it is useless as a bare reference.
+// Group files are pulled on demand. A recorded clip, a picture or other media
+// shown inline is pulled as it arrives, since it is useless as a bare reference.
 const (
 	clipPullMaxSize = 16 << 20
 	clipPullMaxAge  = time.Hour
@@ -259,10 +259,21 @@ func recordedClip(name string) bool {
 	return false
 }
 
-// pullGroupClip fetches the bytes of a recorded clip posted to a group by
-// someone else, when they are not held here and the post is recent.
+// mediaInline reports whether name is a picture, audio or video the chat
+// shows in the message, such as the tg-photo-*.jpg the Telegram bridge posts.
+func mediaInline(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif", ".heic":
+		return true
+	}
+	return mediaContentType(name) != ""
+}
+
+// pullGroupClip fetches the bytes of a recorded clip or inline media posted
+// to a group by someone else, when they are not held here and the post is
+// recent.
 func pullGroupClip(sender cipher.PubKey, ts time.Time, meta groupFileMeta) {
-	if !recordedClip(meta.Name) || meta.Size > clipPullMaxSize || fileTooLarge(meta.Size) || time.Since(ts) > clipPullMaxAge {
+	if !(recordedClip(meta.Name) || mediaInline(meta.Name)) || meta.Size > clipPullMaxSize || fileTooLarge(meta.Size) || time.Since(ts) > clipPullMaxAge {
 		return
 	}
 	if appCl != nil && sender == appCl.Config().VisorPK {
