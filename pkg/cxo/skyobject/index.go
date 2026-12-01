@@ -36,6 +36,10 @@ func (i *indexHeads) setActive() {
 
 	for nonce, dr := range i.h {
 
+		if dr == nil {
+			continue // a blank head, its last Root deleted
+		}
+
 		if i.activet <= dr.Time {
 			i.activet = dr.Time
 			i.activen = nonce

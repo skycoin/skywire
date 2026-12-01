@@ -988,6 +988,9 @@ func (s *Subscriber) handleRootFilled(r *registry.Root) {
 		s.log.WithError(err).WithField("feed", s.feedPK.Hex()).WithField("seq", r.Seq).
 			Warn("treestore-sub: walk tree failed")
 		s.setFillErr(fmt.Errorf("%w: Root %d: %w", ErrIncompleteRoot, r.Seq, err))
+		if isMissingObject(err) {
+			s.feedDamagedRefill()
+		}
 		return
 	}
 

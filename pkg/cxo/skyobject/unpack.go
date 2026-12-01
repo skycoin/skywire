@@ -212,10 +212,10 @@ func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 		return data.ErrNoSuchFeed
 	}
 
-	// save into Index and IdxDB
+	// number and sign the Root; it is indexed last, below
 	var val []byte
 
-	if val, err = c.Index.saveRoot(up, r); err != nil {
+	if val, err = c.Index.saveRootPrepare(up, r); err != nil {
 		return err
 	}
 
@@ -256,6 +256,12 @@ func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 
 	}
 
+	// Index the Root only once the objects it names are stored. Inside a
+	// batch that is after its commit, so a kill never leaves a Root without them.
+	if err = c.Cache.batchAfterCommit(func() error { return c.Index.saveRootCommit(r) }); err != nil {
+		return err
+	}
+
 	c.RecordDelta(r.Pub, r.Nonce, r.Seq, c.saveDelta(up.Pack, r, created))
 	return err
 }
@@ -294,7 +300,9 @@ func (c *Container) saveDelta(p *Pack, r *registry.Root, created map[cipher.SHA2
 	return keys
 }
 
-func (i *Index) saveRoot(
+// saveRootPrepare numbers, encodes and signs r as the next Root of its head.
+// It writes nothing, so the objects r names can be stored before r is indexed.
+func (i *Index) saveRootPrepare(
 	up *Unpack,
 	r *registry.Root,
 ) (
@@ -305,8 +313,67 @@ func (i *Index) saveRoot(
 	i.mx.Lock()
 	defer i.mx.Unlock()
 
-	// val []byte --> encoded Root
-	var dr = new(data.Root)
+	var (
+		lastSeq  uint64
+		lastHash cipher.SHA256
+	)
+
+	err = i.c.db.IdxDB().Tx(func(fs data.Feeds) (err error) { //nolint:errcheck,gosec
+		var hs data.Heads
+		if hs, err = fs.Heads(r.Pub); err != nil {
+			return err // no such feed
+		}
+		var roots data.Roots
+		if roots, err = hs.Roots(r.Nonce); err != nil {
+			if err == data.ErrNoSuchHead {
+				return nil // the first Root of the head
+			}
+			return err
+		}
+		return roots.Descend(func(dr *data.Root) (err error) {
+			lastSeq = dr.Seq
+			lastHash = dr.Hash
+			return data.ErrStopIteration // enough
+		})
+	})
+
+	if err != nil {
+		return val, err
+	}
+
+	r.Seq, r.Prev = 0, cipher.SHA256{}
+	if lastHash != (cipher.SHA256{}) {
+		r.Seq = lastSeq + 1
+		r.Prev = lastHash
+	}
+
+	r.Time = time.Now().UnixNano()
+
+	val = r.Encode()
+	r.Hash = cipher.SumSHA256(val)
+	r.Full = true
+
+	r.Sig, err = cipher.SignHash(r.Hash, up.sk)
+	return val, err
+}
+
+// errSaveRootRaced is a Root another save numbered the same way first.
+var errSaveRootRaced = errors.New("another Root of the head was saved meanwhile")
+
+// saveRootCommit indexes r, which saveRootPrepare numbered, if the head
+// still ends where it did then.
+func (i *Index) saveRootCommit(r *registry.Root) (err error) {
+
+	i.mx.Lock()
+	defer i.mx.Unlock()
+
+	var dr = &data.Root{
+		Seq:  r.Seq,
+		Prev: r.Prev,
+		Hash: r.Hash,
+		Sig:  r.Sig,
+		Time: r.Time,
+	}
 
 	err = i.c.db.IdxDB().Tx(func(fs data.Feeds) (err error) { //nolint:errcheck,gosec
 		var hs data.Heads
@@ -317,60 +384,26 @@ func (i *Index) saveRoot(
 		if roots, err = hs.Add(r.Nonce); err != nil {
 			return err
 		}
-
-		var (
-			lastSeq  uint64
-			lastHash cipher.SHA256
-		)
-
-		// get last
+		var lastHash cipher.SHA256
 		err = roots.Descend(func(dr *data.Root) (err error) {
-			lastSeq = dr.Seq
 			lastHash = dr.Hash
-			return data.ErrStopIteration // enough
+			return data.ErrStopIteration
 		})
-
 		if err != nil {
 			return err
 		}
-
-		if lastHash != (cipher.SHA256{}) {
-			r.Seq = lastSeq + 1
-			r.Prev = lastHash
+		if lastHash != r.Prev {
+			return errSaveRootRaced
 		}
-
-		// else -> 0 and blank
-
-		r.Time = time.Now().UnixNano()
-
-		// hash of the Root
-
-		val = r.Encode()
-		r.Hash = cipher.SumSHA256(val)
-		r.Full = true
-
-		// sign
-
-		if r.Sig, err = cipher.SignHash(r.Hash, up.sk); err != nil {
-			return err
-		}
-
-		dr.Seq = r.Seq
-		dr.Prev = r.Prev
-		dr.Hash = r.Hash
-		dr.Sig = r.Sig
-		dr.Time = r.Time
-
-		return roots.Set(dr) // save
-
+		return roots.Set(dr)
 	})
 
 	if err != nil {
-		return val, err
+		return err
 	}
 
 	i.addSavedRoot(r, dr)
-	return val, err
+	return nil
 }
 
 /*

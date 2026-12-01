@@ -4,6 +4,7 @@ package skyobject
 import (
 	"log"
 	"path/filepath"
+	"sync"
 
 	"github.com/skycoin/skycoin/src/cipher"
 
@@ -23,6 +24,9 @@ type Container struct {
 	conf *Config // configurations
 
 	deltas deltaStore // objects new per Root, see RecordDelta
+
+	fillVerifyMx sync.Mutex
+	fillVerify   map[cipher.PubKey]struct{} // feeds to fill in full, see FillVerifyMark
 
 	// human readable (used by node for debugging)
 	cxPath, idxPath string

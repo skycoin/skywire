@@ -59,6 +59,21 @@ type Splitter interface {
 	Go(func())
 }
 
+// splitterHolding is a Splitter that can also walk below an object the store
+// already holds, to fetch what a damaged store lost from that subtree.
+type splitterHolding interface {
+	SplitterHeld() Splitter
+}
+
+// splitterHeld returns the Splitter for the subtree of a held object, or nil
+// when s trusts a held subtree to be whole.
+func splitterHeld(s Splitter) Splitter {
+	if h, ok := s.(splitterHolding); ok {
+		return h.SplitterHeld()
+	}
+	return nil
+}
+
 func splitSchemaHashAsync(
 	s Splitter, //         : splitter
 	sch Schema, //         : schema of the object
@@ -89,6 +104,9 @@ func splitSchemaHash(
 	}
 
 	if rc > 1 {
+		if held := splitterHeld(s); held != nil {
+			splitSchemaData(held, sch, val)
+		}
 		return
 	}
 
