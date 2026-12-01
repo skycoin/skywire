@@ -526,6 +526,13 @@ func TestTelegramFormat(t *testing.T) {
 		{"topic root", TelegramMessage{From: ann, Text: "in topic", ReplyTo: &TelegramMessage{
 			From: ann, TopicCreated: json.RawMessage(`{"name":"t"}`),
 		}}, "[TG] Ann: in topic", true},
+		{"text link", TelegramMessage{From: ann, Text: "😀 see block 42 now", Entities: []TelegramEntity{
+			{Type: "bold", Offset: 0, Length: 2},
+			{Type: "text_link", Offset: 7, Length: 8, URL: "https://explorer.example.org/b/42"},
+		}}, "[TG] Ann: 😀 see [block 42](https://explorer.example.org/b/42) now", true},
+		{"caption link", TelegramMessage{From: ann, Photo: json.RawMessage(`[]`), Caption: "a [b] c", CaptionEntities: []TelegramEntity{
+			{Type: "text_link", Offset: 2, Length: 3, URL: "https://example.org/w/A_(b)"},
+		}}, "[TG] Ann: [photo] a [(b)](https://example.org/w/A_%28b%29) c", true},
 	}
 	for _, c := range cases {
 		got, ok := TelegramFormat(&c.msg)

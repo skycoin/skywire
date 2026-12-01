@@ -471,6 +471,10 @@ type ChatLine struct {
 	File      ChatFile
 	// TSNano names a group message for delete for everyone.
 	TSNano int64
+	// Bridged is the Telegram sender of a line the bridge relayed, with the
+	// reply note the bridge wrote for it. Text is then the message alone.
+	Bridged     string
+	BridgeReply string
 	// Mention is whether an inbound room message mentions this visor.
 	Mention bool
 
@@ -535,6 +539,9 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 				l.Text, l.Forwarded = f.Text, true
 			}
 			l.Mention = !l.Out && c.mentionsMe(l.Text)
+			if name, reply, body, ok := chatBridgeSplit(l.Text); ok {
+				l.Bridged, l.BridgeReply, l.Text = name, reply, body
+			}
 			ls = append(ls, l)
 		}
 	} else {
@@ -558,7 +565,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 		if i == 0 || !sameDay(ls[i-1].TS.Local(), l.TS.Local()) {
 			l.Day = chatDay(ctx, l.TS, now)
 		}
-		l.First = i == 0 || l.Day != "" || ls[i-1].Out != l.Out || ls[i-1].From != l.From || l.TS.Sub(ls[i-1].TS) > chatRunGap
+		l.First = i == 0 || l.Day != "" || ls[i-1].Out != l.Out || ls[i-1].From != l.From || ls[i-1].Bridged != l.Bridged || l.TS.Sub(ls[i-1].TS) > chatRunGap
 		if i > 0 && l.First {
 			ls[i-1].Last = true
 		}
@@ -1037,16 +1044,31 @@ func (c Chat) LabelOf(pk string) string {
 	return chatShortKey(pk)
 }
 
-// ChatTextPart is a piece of a bubble's text: plain text, or a mention of
-// PK written as @ and its label.
+// ChatTextPart is a piece of a bubble's text: plain text, a mention of PK
+// written as @ and its label, or a link to URL.
 type ChatTextPart struct {
 	Text string
 	PK   string
+	URL  string
 }
 
-// TextParts splits a room message into text and mentions
-// (skychatgroup.MentionParts). A direct message is all text.
+// TextParts splits a message into text, links and, in a room, mentions
+// (skychatgroup.MentionParts).
 func (c Chat) TextParts(text string) []ChatTextPart {
+	var out []ChatTextPart
+	for _, p := range c.mentionParts(text) {
+		if p.PK != "" {
+			out = append(out, p)
+			continue
+		}
+		out = append(out, chatLinkParts(p.Text)...)
+	}
+	return out
+}
+
+// mentionParts splits a room message into text and mentions. A direct
+// message is all text.
+func (c Chat) mentionParts(text string) []ChatTextPart {
 	if c.Mode != "groups" {
 		return []ChatTextPart{{Text: text}}
 	}
@@ -1070,7 +1092,7 @@ func (c Chat) MentionNamed(text string) string {
 		return text
 	}
 	var b strings.Builder
-	for _, p := range c.TextParts(text) {
+	for _, p := range c.mentionParts(text) {
 		b.WriteString(p.Text)
 	}
 	return b.String()

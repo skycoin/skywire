@@ -67,6 +67,7 @@
       "Key copied.": "公钥已复制。",
       "Mention": "提及",
       "Open profile": "查看资料",
+      "Relayed from Telegram by {name}": "由 {name} 从 Telegram 转发",
       "via Telegram bridge": "经由 Telegram 桥接",
       "Bridge visor": "桥接节点",
       "Bridge visor key": "桥接节点公钥",
@@ -722,6 +723,7 @@
       "Key copied.": "Clave copiada.",
       "Mention": "Mencionar",
       "Open profile": "Ver perfil",
+      "Relayed from Telegram by {name}": "Reenviado desde Telegram por {name}",
       "via Telegram bridge": "vía el puente de Telegram",
       "Bridge visor": "Visor puente",
       "Bridge visor key": "Clave del visor puente",
@@ -1377,6 +1379,7 @@
       "Key copied.": "Clé copiée.",
       "Mention": "Mentionner",
       "Open profile": "Voir le profil",
+      "Relayed from Telegram by {name}": "Relayé depuis Telegram par {name}",
       "via Telegram bridge": "via le pont Telegram",
       "Bridge visor": "Visor pont",
       "Bridge visor key": "Clé du visor pont",
@@ -4906,6 +4909,10 @@
     button.msg-sender:focus-visible { outline: 2px solid var(--priTx); outline-offset: 2px; border-radius: 4px; }
     .msg-sender-av { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
     .msg-sender-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A line relayed from Telegram shows its Telegram sender with a badge. */
+    .msg-tg-badge { flex-shrink: 0; padding: 0 5px; border-radius: 7px; background: #229ed9; color: #fff; font-size: 10px; line-height: 1.6; }
+    .msg-tg-reply { margin-bottom: 4px; padding-left: 8px; border-left: 3px solid var(--priTx); font-size: 0.9em; opacity: 0.8; }
+    .message-bubble a.msg-link { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
 
     .peer-card { position: relative; text-align: center; }
     .peer-card .pc-close { position: absolute; top: 12px; right: 12px; }
@@ -7347,10 +7354,18 @@
           const wasAtBottom = (msgArea.scrollHeight - msgArea.scrollTop) <= msgArea.clientHeight + 50;
 
           const senderPk = msg.sender || msg.from;
+          // A line the Telegram bridge relayed shows its Telegram sender with
+          // a badge. msg.text keeps the raw line for the peer card and copy.
+          const tg = (msg.group && msg.from !== 'me' && !msg.file) ? this._bridgeSplit(msg.text) : null;
           const senderLabel = (msg.group && msg.from !== 'me')
-            ? `<button type="button" class="msg-sender" onclick="app.openPeerCard(this)" title="${t('Open profile')}" data-no-i18n><img class="msg-sender-av" src="${this.escapeAttr(localStorage.getItem(`i_${senderPk}`) || 'p.png')}" alt="" /><span class="msg-sender-name">${this.escapeHtml(this.shortPk(senderPk))}</span></button>` : '';
+            ? (tg
+              ? `<button type="button" class="msg-sender" onclick="app.openPeerCard(this)" title="${this.escapeAttr(t('Relayed from Telegram by {name}', { name: this.shortPk(senderPk) }))}" data-no-i18n><span class="msg-tg-badge">Telegram</span><span class="msg-sender-name">${this.escapeHtml(tg.name)}</span></button>`
+              : `<button type="button" class="msg-sender" onclick="app.openPeerCard(this)" title="${t('Open profile')}" data-no-i18n><img class="msg-sender-av" src="${this.escapeAttr(localStorage.getItem(`i_${senderPk}`) || 'p.png')}" alt="" /><span class="msg-sender-name">${this.escapeHtml(this.shortPk(senderPk))}</span></button>`)
+            : '';
           const bubbleClass = 'message-bubble' + (msg.file ? ' media' : '');
-          const bubbleInner = msg.file ? this.renderFile(msg.file) : this.escapeHtml(this._shownText(msg.text));
+          const bubbleInner = msg.file ? this.renderFile(msg.file)
+            : tg ? (tg.reply ? `<div class="msg-tg-reply">${this.escapeHtml(tg.reply)}</div>` : '') + this._richText(tg.body)
+              : this._richText(this._shownText(msg.text));
           const quoteHtml = msg.reply ? this._renderQuote(msg.reply) : '';
           // A message is a reply or a forward, never both — one envelope per
           // body — so the two chips can share the slot above the text.
@@ -15337,6 +15352,35 @@
       _bridgeName(text) {
         const m = /^\[TG\] (.+?)(?: \(reply to |: )/.exec(String(text || ''));
         return m ? m[1].slice(0, 64) : '';
+      }
+
+      // _bridgeSplit splits a relayed line into its Telegram sender, the
+      // reply note the bridge wrote for a reply, and the text, or null.
+      _bridgeSplit(text) {
+        const m = /^\[TG\] (.+?)(?: \(reply to ([\s\S]*?)\)|): ([\s\S]*)$/.exec(String(text || ''));
+        return m ? { name: m[1].slice(0, 64), reply: m[2] || '', body: m[3] } : null;
+      }
+
+      // _richText escapes a message, then turns http and https links into
+      // anchors: bare URLs, and [text](url) with the real target as title.
+      // Escaping comes first, so a link can never carry markup in.
+      _richText(text) {
+        const s = this.escapeAttr(text);
+        const re = /\[([^\[\]\n]{1,300})\]\((https?:\/\/[^\s()<>]+(?:\([^\s()<>]*\)[^\s()<>]*)*)\)|https?:\/\/[^\s<>]+/gi;
+        const a = (url, label) => `<a class="msg-link" href="${url}" title="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+        return s.replace(re, (m, label, url) => {
+          if (label != null) return /^https?:\/\/[^\/?#&]/i.test(url) ? a(url, label) : m;
+          // An escaped quote or bracket ends a bare URL, and so does the
+          // punctuation that ends a sentence.
+          let u = m.split(/&quot;|&#39;|&lt;|&gt;/)[0];
+          for (;;) {
+            const last = u.slice(-1);
+            if ('.,;:!?'.includes(last) && last) u = u.slice(0, -1);
+            else if (last === ')' && u.split(')').length > u.split('(').length) u = u.slice(0, -1);
+            else break;
+          }
+          return /^https?:\/\/[^\/?#&]/i.test(u) ? a(u, u) + m.slice(u.length) : m;
+        });
       }
 
       // _peerProfile is pk's published profile, fetched once per half hour.

@@ -577,13 +577,13 @@ func TelegramFormat(m *TelegramMessage) (string, bool) {
 	if strings.HasPrefix(m.Text, "/") {
 		return "", false
 	}
-	body := m.Text
+	body := TelegramTextLinks(m.Text, m.Entities)
 	if body == "" {
 		kind := telegramMediaKind(m)
 		if kind == "" {
 			return "", false
 		}
-		body = strings.TrimSpace("[" + kind + "] " + m.Caption)
+		body = strings.TrimSpace("[" + kind + "] " + TelegramTextLinks(m.Caption, m.CaptionEntities))
 	}
 	return TelegramPrefix + TelegramName(m) + telegramReplyQuote(m.ReplyTo) + ": " + body, true
 }
