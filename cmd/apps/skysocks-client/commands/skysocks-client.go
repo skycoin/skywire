@@ -53,6 +53,7 @@ const (
 var (
 	addr           string
 	serverPK       string
+	spareSrv       string
 	httpAddr       string
 	retryDelay     int64
 	tries          int64
@@ -83,6 +84,7 @@ type clientConfig struct {
 	retrier        *netutil.Retrier
 	addr           string
 	serverPK       string
+	spareSrv       string
 	httpAddr       string
 	retryDelay     int64
 	tries          int64
@@ -109,6 +111,7 @@ func configFromFlagVars() *clientConfig {
 	return &clientConfig{
 		addr:           addr,
 		serverPK:       serverPK,
+		spareSrv:       spareSrv,
 		httpAddr:       httpAddr,
 		retryDelay:     retryDelay,
 		tries:          tries,
@@ -135,6 +138,7 @@ func (c *clientConfig) parseArgs(args []string) error {
 	fs := pflag.NewFlagSet("skysocks-client", pflag.ContinueOnError)
 	fs.StringVar(&c.addr, "addr", skyenv.SkysocksClientAddr, "Client address")
 	fs.StringVar(&c.serverPK, "srv", "", "PubKey of server")
+	fs.StringVar(&c.spareSrv, "spare-srv", "", "comma separated exits to keep warm and fail over to")
 	fs.StringVar(&c.httpAddr, "http", "", "http proxy mode")
 	fs.Int64Var(&c.tries, "tries", 3, "number of tries")
 	fs.Int64Var(&c.retryDelay, "retry-time", 5, "delay between tries")
@@ -163,6 +167,7 @@ func init() {
 	launcher.RegisterAppFlags("skysocks-client", RootCmd.Flags())
 	RootCmd.Flags().StringVar(&addr, "addr", skyenv.SkysocksClientAddr, "Client address to listen on")
 	RootCmd.Flags().StringVar(&serverPK, "srv", "", "PubKey of the server to connect to")
+	RootCmd.Flags().StringVar(&spareSrv, "spare-srv", "", "comma separated exits to keep warm: one is dialed and live tested beside --srv, and new connections move to it at once when the active exit fails")
 	RootCmd.Flags().StringVar(&httpAddr, "http", "", "http proxy mode")
 	RootCmd.Flags().Int64Var(&tries, "tries", 3, "number of tries")
 	RootCmd.Flags().Int64Var(&retryDelay, "retry-time", 5, "delay between each try")
@@ -277,6 +282,12 @@ func RunSkysocksClient(ctx context.Context, args []string) error {
 		setAppErr(appCl, log, err)
 		return err
 	}
+	exits, err := exitList(pk, cfg.spareSrv)
+	if err != nil {
+		log.WithError(err).Error("Invalid spare exit PubKey")
+		setAppErr(appCl, log, err)
+		return err
+	}
 
 	defer setAppStatus(appCl, log, appserver.AppDetailedStatusStopped)
 
@@ -338,230 +349,156 @@ func RunSkysocksClient(ctx context.Context, args []string) error {
 		}()
 	}
 
-	// runCycle does one connect + serve attempt. Returns nil
-	// only on a clean ctx-done stop; any other return is a
-	// (re-)connect trigger when --reconnect is set.
-	runCycle := func() error {
-		// The visor's resolving proxies, re-read each cycle so one started (or
-		// stopped) since the last connect is picked up without restarting this app.
-		// With them wired, THIS listener answers <pk>.skynet and <pk>.dmsg by
-		// handing the name to the resolver over the app's own connection to the
-		// visor — one browser proxy setting for the mesh and the clearnet both, and
-		// no chain of localhost proxies in front of this one.
+	// build dials one exit and configures a client on it. The widening to
+	// --tunnels and the standby pool waits for the returned call, so a warm
+	// spare exit holds one tunnel until it is serving.
+	build := func(ctx context.Context, exit cipher.PubKey) (*skysocks.Client, func(), error) {
+		// The visor's resolving proxies, re-read for each exit, so one started
+		// since the last connect is picked up without restarting this app. With
+		// them wired, the listener answers <pk>.skynet and <pk>.dmsg itself.
 		resolvers := localResolvers(appCl, log)
-
-		// Bind :1080 up front and serve status.skysocks (and the branded
-		// interstitial for real traffic) in-process WHILE we dial the exit, so the
-		// reserved diagnostic page is reachable during the "still connecting" window
-		// instead of connection-refused. The live Client can only be built from the
-		// dialed session conn, so this sessionless listener owns :1080 until the dial
-		// succeeds, then releases it to client.ListenAndServe below. Best-effort: if
-		// the bind fails we just skip it and dial as before.
-		dctx, dcancel := context.WithCancel(cycleCtx)
-		ddone := make(chan struct{})
-		if lis, lerr := skysocks.ReuseListen(cfg.addr); lerr == nil {
-			go func() {
-				defer close(ddone)
-				skysocks.ServeDisconnected(dctx, lis, appCl, resolvers)
-			}()
-		} else {
-			log.WithError(lerr).Debug("disconnected status listener not bound")
-			close(ddone)
-		}
-		// Hold the port until the live listener is about to take it, and release it
-		// exactly once however this cycle unwinds. The handover has to stay
-		// sequential — ReuseListen sets SO_REUSEPORT, so two bound listeners would
-		// have the kernel split browser connections between the live client and the
-		// sessionless one — but every statement between the last dial and
-		// ListenAndServe is time :1080 is unbound, so release as late as possible.
-		released := false
-		release := func() {
-			if released {
-				return
-			}
-			released = true
-			dcancel()
-			<-ddone
-		}
-		defer release()
-
-		conn, err := dialServer(cycleCtx, cfg, appCl, pk, false, false, poolFilter{})
+		conn, err := dialServer(ctx, cfg, appCl, exit, false, false, poolFilter{})
 		if err != nil {
-			return fmt.Errorf("dial server: %w", err)
+			return nil, nil, fmt.Errorf("dial server: %w", err)
 		}
-		log.Infof("Connected to %v", pk)
-		// ONE dialed tunnel is already a working session, so it is the one the
-		// client is built from and the one the app reports Running on. Tunnels
-		// 2..N of --tunnels, and the standby pool behind them, are filled in the
-		// background by the tunnelFill started below — see tunnel_fill.go for why
-		// they can no longer run on the startup path.
+		log.Infof("Connected to %v", exit)
 		client, err := skysocks.NewClient(conn, appCl)
 		if err != nil {
 			_ = conn.Close() //nolint:errcheck,gosec
-			return fmt.Errorf("new client: %w", err)
+			return nil, nil, fmt.Errorf("new client: %w", err)
 		}
-		// Keep N healthy tunnels: when one dies, the client re-dials a fresh
-		// disjoint replacement (docs/mux_aggregation_rfc.md steps 3-4). The dial
-		// lives here (it needs the server PK + retrier + appnet fallback), so we
-		// hand the Client the SAME diversify=true dial the extra tunnels used;
-		// the visor steers the replacement off the survivors' first-hop transports
-		// (#4214). Target the requested --tunnels so a re-dial also refills the
-		// width when some initial dials fell short — which, with the fill moved off
-		// the startup path, is also how a session that started short of --tunnels
-		// keeps reaching for the rest. Only wire re-dial for N>1: at N==1 the
-		// client never re-dials (its lone tunnel's death is total collapse,
-		// handled by the --reconnect loop above), keeping the default path
-		// byte-identical. The Client bounds re-dial to one in-flight attempt and
-		// backs off on repeated failure, so this cannot fight the outer runCycle:
-		// it only replaces individual dead tunnels while the client is otherwise
-		// alive; if EVERY tunnel dies, ListenAndServe returns and the runCycle
-		// re-dials the whole client.
-		client.SetTunnelTarget(int(cfg.tunnels))
-		// Mesh names (<pk>.skynet, <pk>.dmsg) go to the visor's resolving proxy over
-		// this app's own connection to the visor, not to the exit, which cannot
-		// reach them. nil = the visor published no resolver.
 		client.SetLocalResolvers(resolvers)
 		// The resolvers and this app are launcher apps in no fixed order, so an
-		// answer above may still be missing one that has not published yet: re-ask on
-		// the keepalive tick.
+		// answer above may still be missing one: re-ask on the keepalive tick.
 		client.SetLocalResolverRefresh(func() *skysocks.LocalResolvers {
 			return localResolvers(appCl, log)
 		})
-		// Transparent HTTP range-splitting (default-on; see rangesplit.go). One
-		// range-capable :80 GET is fetched as concurrent byte ranges over separate
-		// tunnels, so a single download aggregates across the mesh.
+		// Transparent HTTP range-splitting (see rangesplit.go).
 		client.SetRangeSplit(cfg.rangeSplit, int(cfg.rangeConc), cfg.rangeChunkKiB*1024)
 		client.SetRangeSplitPort(int(cfg.rangePort))
-		// HTTPS (:443) range-splitting: inject the MITM root minted ONCE at startup
-		// (mitmMinter, below) so it is the same persistent CA across every reconnect
-		// and exists before any dial. nil minter = feature off or CA init failed.
 		if mitmMinter != nil {
 			client.SetHTTPSRangeSplitMinter(mitmCert, mitmMinter)
 		}
-		// Widen to --tunnels in the background, then hand the tunnel set over to
-		// the Client's own re-dial and standby-pool machinery. Both are wired by
-		// the fill's `wire` callback rather than here, so the keepalive loop's
-		// maybeRedial cannot race the fill for the same slot.
-		tunnelFill{
-			ctx:     cycleCtx,
-			tunnels: cfg.tunnels,
-			dial: func() (net.Conn, error) {
-				return dialServer(cycleCtx, cfg, appCl, pk, true, false, poolFilter{})
-			},
-			add: client.AddTunnel,
-			wire: func() {
-				if cfg.tunnels <= 1 {
-					return
-				}
-				client.SetTunnelRedial(func() (net.Conn, error) {
-					excl, types := client.PoolFilter()
-					return dialServer(cycleCtx, cfg, appCl, pk, true, false, poolFilter{excludePKs: excl, requireTpTypes: types})
-				})
-				// Standby pool. The same sequential diversify dial, but requiring a
-				// disjoint first hop rather than merely preferring one, so the
-				// router's refusal tells the Client the topology is exhausted and
-				// the fill can rest. The Client owns the loop (one dial at a time,
-				// stop at the cap or at exhaustion, re-arm only on a tunnel death);
-				// the dial lives here because the server PK, retrier and appnet
-				// fallback do.
-				client.SetPoolDial(func() (net.Conn, error) {
-					excl, types := client.PoolFilter()
-					return dialServer(cycleCtx, cfg, appCl, pk, true, true, poolFilter{excludePKs: excl, requireTpTypes: types})
-				})
-				client.SetStandbyPool(int(cfg.standbyPool))
-				// Leg reserves: the visor turns one back into a tunnel on this
-				// dial instead of setting up a route (router/leg_adopt.go).
-				client.SetReserveAdopt(func(port uint16) (net.Conn, error) {
-					return appCl.DialWithOptions(appnet.Addr{Net: netType, PubKey: pk, Port: serverPort},
-						appserver.DialOptionsReq{MuxRoutes: 1, TunnelRole: skysocks.TunnelRoleActive, AdoptReservePort: port})
-				})
-			},
-			log: log,
-		}.start()
-		// Close the client when the outer ctx fires so
-		// ListenAndServe returns. With --reconnect the loop
-		// just iterates; without it the loop body returns and
-		// the proc exits (existing behavior).
-		closeOnCtx := make(chan struct{})
-		go func() {
-			select {
-			case <-cycleCtx.Done():
-				if cerr := client.Close(); cerr != nil {
-					log.WithError(cerr).Warn("Error closing client on context done")
-				}
-			case <-closeOnCtx:
-			}
-		}()
-		defer close(closeOnCtx)
-
-		if runtime.GOOS == "windows" {
-			ipcClient, err := ipc.StartClient(skyenv.SkysocksClientName, nil)
-			if err != nil {
-				return fmt.Errorf("start IPC client: %w", err)
-			}
-			go client.ListenIPC(ipcClient)
+		widen := func() {
+			// Keep --tunnels healthy tunnels, re-dialing a dead one on a
+			// disjoint first hop (docs/mux_aggregation_rfc.md steps 3-4).
+			client.SetTunnelTarget(int(cfg.tunnels))
+			// Widen in the background, then hand the set to the Client's own
+			// re-dial and standby-pool loops (tunnel_fill.go).
+			tunnelFill{
+				ctx:     ctx,
+				tunnels: cfg.tunnels,
+				dial: func() (net.Conn, error) {
+					return dialServer(ctx, cfg, appCl, exit, true, false, poolFilter{})
+				},
+				add: client.AddTunnel,
+				wire: func() {
+					if cfg.tunnels <= 1 {
+						return
+					}
+					client.SetTunnelRedial(func() (net.Conn, error) {
+						excl, types := client.PoolFilter()
+						return dialServer(ctx, cfg, appCl, exit, true, false, poolFilter{excludePKs: excl, requireTpTypes: types})
+					})
+					// Standby pool: a disjoint first hop is required, so the
+					// router's refusal tells the Client the topology is used up.
+					client.SetPoolDial(func() (net.Conn, error) {
+						excl, types := client.PoolFilter()
+						return dialServer(ctx, cfg, appCl, exit, true, true, poolFilter{excludePKs: excl, requireTpTypes: types})
+					})
+					client.SetStandbyPool(int(cfg.standbyPool))
+					// Leg reserves: the visor turns one back into a tunnel on
+					// this dial instead of setting up a route (router/leg_adopt.go).
+					client.SetReserveAdopt(func(port uint16) (net.Conn, error) {
+						return appCl.DialWithOptions(appnet.Addr{Net: netType, PubKey: exit, Port: serverPort},
+							appserver.DialOptionsReq{MuxRoutes: 1, TunnelRole: skysocks.TunnelRoleActive, AdoptReservePort: port})
+					})
+				},
+				log: log,
+			}.start()
 		}
-
-		log.Infof("Serving proxy client %v", cfg.addr)
-		setAppStatus(appCl, log, appserver.AppDetailedStatusRunning)
-		// Hand :1080 from the sessionless listener to the live one, as late as
-		// possible (see `release` above).
-		release()
-		//nolint:staticcheck
-		if err := client.ListenAndServe(cfg.addr); err != nil {
-			return fmt.Errorf("serve proxy client: %w", err)
-		}
-		return nil
+		return client, widen, nil
 	}
 
-	if !cfg.reconnect {
-		if err := runCycle(); err != nil {
-			log.WithError(err).Error("skysocks-client failed")
-			setAppErr(appCl, log, err)
-			return err
-		}
-		setAppStatus(appCl, log, appserver.AppDetailedStatusStopped)
-		return nil
-	}
-
-	// Reconnect mode: loop until cycleCtx is canceled (signal /
-	// parent visor stop). Each iteration is one connect+serve
-	// cycle; a failure logs + sleeps + retries indefinitely.
-	// The visor-side restart_policy still wins as a backstop —
-	// if this proc itself panics, the restart loop catches it.
-	baseDelay := time.Duration(cfg.reconnectDelay) * time.Second
-	const maxReconnectDelay = 30 * time.Second
-	delay := baseDelay
-	for {
-		start := time.Now()
-		err := runCycle()
-		if cycleCtx.Err() != nil {
-			// Ctx-induced unwind (signal / visor stop), not a failure.
-			return nil
-		}
+	if runtime.GOOS == "windows" {
+		ipcClient, err := ipc.StartClient(skyenv.SkysocksClientName, nil)
 		if err != nil {
-			log.WithError(err).Warnf("Reconnecting in %v", delay)
-			setAppStatus(appCl, log, appserver.AppDetailedStatusReconnecting)
+			setAppErr(appCl, log, err)
+			return fmt.Errorf("start IPC client: %w", err)
 		}
-		// SERVE the reconnect delay instead of sleeping through it: hold :1080
-		// with the sessionless listener for the whole wait, so status.skysocks
-		// (and the branded interstitial's own auto-retry) are answered between
-		// cycles too. Sleeping here left the port unbound for up to 30 s on every
-		// restart or exit flap, and a browser that hit that window got the proxy's
-		// connection refused — a dead end with no retry of its own.
-		skysocks.ServeDisconnectedWait(cycleCtx, cfg.addr, appCl, delay, localResolvers(appCl, log))
+		go func() {
+			ipcShutdownWait(ipcClient)
+			cycleCancel()
+		}()
+	}
+
+	baseDelay := time.Duration(cfg.reconnectDelay) * time.Second
+	front, err := listenFront(cycleCtx, cfg.addr, cfg.reconnect, baseDelay, log)
+	if err != nil {
 		if cycleCtx.Err() != nil {
 			return nil
 		}
-		// Back off while the remote stays unreachable; reset once a
-		// cycle has actually served for a while (remote came back).
-		if time.Since(start) > maxReconnectDelay {
-			delay = baseDelay
-		} else if delay < maxReconnectDelay {
-			delay *= 2
-			if delay > maxReconnectDelay {
-				delay = maxReconnectDelay
+		log.WithError(err).Error("skysocks-client failed")
+		setAppErr(appCl, log, err)
+		return err
+	}
+	log.Infof("Listening skysocks client on %s", cfg.addr)
+
+	standby := &exitStandby{
+		exits:     exits,
+		reconnect: cfg.reconnect,
+		delay:     baseDelay,
+		build:     build,
+		liveTest: func(ctx context.Context, lis *connQueueListener) error {
+			return exitLiveTest(ctx, lis, exitLiveTestAddr)
+		},
+		disconnected: func(ctx context.Context, lis net.Listener) {
+			skysocks.ServeDisconnected(ctx, lis, appCl, localResolvers(appCl, log))
+		},
+		status:      func(st appserver.AppDetailedStatus) { setAppStatus(appCl, log, st) },
+		log:         log,
+		checkEvery:  500 * time.Millisecond,
+		retestEvery: 3 * time.Minute,
+		cooldown:    10 * time.Minute,
+	}
+	if err := standby.run(cycleCtx, front); err != nil {
+		log.WithError(err).Error("skysocks-client failed")
+		setAppErr(appCl, log, err)
+		return err
+	}
+	return nil
+}
+
+// listenFront binds the SOCKS5 listener, retrying with --reconnect while the
+// address is still held, for example by the instance this one replaces.
+func listenFront(ctx context.Context, addr string, retry bool, delay time.Duration, log logging.FieldLogger) (net.Listener, error) {
+	for {
+		l, err := skysocks.ReuseListen(addr)
+		if err == nil || !retry {
+			if err != nil {
+				return nil, fmt.Errorf("listen: %w", err)
 			}
+			return l, nil
+		}
+		log.WithError(err).Warnf("Cannot listen on %s yet; retrying in %v", addr, delay)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(max(delay, time.Second)):
+		}
+	}
+}
+
+// ipcShutdownWait returns when the Windows IPC channel asks the app to stop or
+// fails.
+func ipcShutdownWait(c *ipc.Client) {
+	for {
+		m, err := c.Read()
+		if err != nil {
+			return
+		}
+		if m != nil && m.MsgType == skyenv.IPCShutdownMessageType {
+			return
 		}
 	}
 }
@@ -596,17 +533,8 @@ func dialServer(ctx context.Context, cfg *clientConfig, appCl *app.Client, pk ci
 	// active fill that arrived role-less would sit at one leg and a pool fill
 	// that arrived role-less would be widened before it was known to be spare.
 	role := skysocks.DialTunnelRole(int(cfg.tunnels), cfg.routed, standby)
-	// "Starting" belongs to the dial the session does not yet exist without —
-	// the FIRST tunnel of a cycle, which is the only one with diversify and
-	// standby both unset. Every other dial here (the background widening toward
-	// --tunnels, a re-dial replacing a dead tunnel, a standby-pool dial) runs
-	// while the proxy is already Running and serving, and stamping Starting on
-	// those said the opposite: `proxy start` treats Starting as not-yet-ready
-	// and keeps waiting, so a widening dial behind an already-serving session
-	// held the CLI at "starting" until its --timeout ran out.
-	if !diversify && !standby {
-		appCl.SetDetailedStatus(appserver.AppDetailedStatusStarting) //nolint:errcheck,gosec
-	}
+	// The status is the caller's: exitStandby stamps Starting when it dials
+	// with no exit up, and a spare exit is dialed while the proxy is Running.
 	// dial one network to the server. On skynet, --direct forces a 1-hop
 	// direct-transport-only dial (create-on-demand, bypass the route-finder +
 	// setup node, self-heals on server restart); dmsg is a plain relay stream.

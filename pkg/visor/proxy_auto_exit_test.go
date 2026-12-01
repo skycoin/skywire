@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -113,7 +114,7 @@ func TestProxyAutoTakenOver(t *testing.T) {
 
 func TestSkysocksClientArgsWithExit(t *testing.T) {
 	conf := []string{"--addr", ":1080", "--reconnect", "--srv", "old"}
-	got := skysocksClientArgsWithExit(conf, "new")
+	got := skysocksClientArgsWithExit(conf, "new", nil)
 	want := []string{"--addr", ":1080", "--reconnect", "--srv", "new"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("args = %v, want %v", got, want)
@@ -121,7 +122,7 @@ func TestSkysocksClientArgsWithExit(t *testing.T) {
 	if !slices.Equal(conf, []string{"--addr", ":1080", "--reconnect", "--srv", "old"}) {
 		t.Fatalf("configured args were modified: %v", conf)
 	}
-	if got := skysocksClientArgsWithExit(nil, "k"); !slices.Equal(got, []string{"app", "skysocks-client", "--addr", skyenv.SkysocksClientAddr, "--srv", "k"}) {
+	if got := skysocksClientArgsWithExit(nil, "k", nil); !slices.Equal(got, []string{"app", "skysocks-client", "--addr", skyenv.SkysocksClientAddr, "--srv", "k"}) {
 		t.Fatalf("empty config args = %v", got)
 	}
 }
@@ -131,7 +132,7 @@ func TestSkysocksClientArgsWithExit(t *testing.T) {
 func TestProxyAutoExitNotPersisted(t *testing.T) {
 	exit, _ := cipher.GenerateKeyPair()
 	v := newProxyArgsVisor(t, []string{"--addr", ":1080", "--reconnect"})
-	if err := v.skysocksClientStartAuto(exit.Hex()); err != ErrProcNotAvailable {
+	if err := v.skysocksClientStartAuto(exit.Hex(), nil); err != ErrProcNotAvailable {
 		t.Fatalf("skysocksClientStartAuto = %v, want %v", err, ErrProcNotAvailable)
 	}
 	if srv := argValue(v.conf.Launcher.Apps[0].Args, "--srv"); srv != "" {
@@ -169,5 +170,29 @@ func TestSkysocksClientApp(t *testing.T) {
 		if got := skysocksClientApp(c.name, c.args); got != c.want {
 			t.Errorf("skysocksClientApp(%q, %v) = %v, want %v", c.name, c.args, got, c.want)
 		}
+	}
+}
+
+func TestSkysocksClientArgsWithExitSpares(t *testing.T) {
+	got := skysocksClientArgsWithExit([]string{"--addr", ":1080"}, "a", []string{"b", "c"})
+	want := []string{"--addr", ":1080", "--spare-srv", "b,c", "--srv", "a"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("args = %v, want %v", got, want)
+	}
+	// The operator's own spares are kept.
+	got = skysocksClientArgsWithExit([]string{"--addr", ":1080", "--spare-srv", "x"}, "a", []string{"b"})
+	want = []string{"--addr", ":1080", "--spare-srv", "x", "--srv", "a"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("args = %v, want %v", got, want)
+	}
+}
+
+func TestProxyAutoSpares(t *testing.T) {
+	keys := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}
+	failed := map[string]time.Time{"c": time.Now(), "d": time.Now().Add(-2 * proxyExitRecheckInterval)}
+	got := proxyAutoSpares(keys, "a", failed)
+	want := []string{"b", "d", "e", "f", "g", "h", "i", "j"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("spares = %v, want %v", got, want)
 	}
 }

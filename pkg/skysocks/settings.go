@@ -120,6 +120,9 @@ func setExitOpenPenalty() time.Duration {
 func setExitOpenTimeout() time.Duration {
 	return skysettings.Dur(skysettings.TunnelExitOpenTimeout)
 }
+func setFirstByteTimeout() time.Duration {
+	return skysettings.Dur(skysettings.TunnelFirstByteTimeout)
+}
 func setExitOpenRTTFactor() int        { return skysettings.Count(skysettings.TunnelExitOpenRTTFactor) }
 func setMeterSampleMin() time.Duration { return skysettings.Dur(skysettings.TunnelMeterSampleMin) }
 func setMeterCapDecay() float64        { return skysettings.Ratio(skysettings.TunnelMeterCapDecay) }
