@@ -17,6 +17,8 @@ func TestSUDPHControlCounters(t *testing.T) {
 	s.opened()
 	s.ended(sudphEndNoEcho)
 	s.opened()
+	// Backdate the open: a coarse clock (Windows) can read zero age right after it.
+	s.openedAt = s.openedAt.Add(-time.Second)
 
 	got := s.snapshot()
 	require.Equal(t, uint64(2), got.Sessions)

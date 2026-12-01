@@ -20,7 +20,9 @@ func udpPair(t *testing.T) (*httpClient, net.Conn) {
 	clientEnd, arEnd := net.Pipe()
 	c := &httpClient{log: logging.MustGetLogger("udp-resolve-test"), closed: make(chan struct{})}
 	c.sudphArConn = clientEnd
-	go c.readSUDPHIntoChan(clientEnd, make(chan RemoteVisor, 4))
+	go func() {
+		_ = c.readSUDPHIntoChan(clientEnd, make(chan RemoteVisor, 4)) //nolint:errcheck
+	}()
 	t.Cleanup(func() { close(c.closed); _ = clientEnd.Close(); _ = arEnd.Close() }) //nolint:errcheck
 	return c, arEnd
 }
