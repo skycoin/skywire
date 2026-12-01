@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net"
 	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,6 +92,16 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 
 	// Skychat parks 1:1 messages for offline contacts, sealed with the visor's key.
 	procM.SetChatHostFn(v.appChatHost)
+
+	// A browser visor's stored --srv was written by its own exit picker (#4415),
+	// not by its user, so it is dropped once and a random live exit used.
+	if runtime.GOOS == "js" {
+		if dropped, err := v.conf.ProxyExitPinDropOnce(skyenv.SkysocksClientName); err != nil {
+			v.log.WithError(err).Warn("could not drop the stored skysocks-client exit")
+		} else if dropped != "" {
+			v.log.WithField("exit", dropped).Info("Dropped the stored skysocks-client exit; a random live exit is chosen instead")
+		}
+	}
 
 	// Synthesize Internal-app entries for visor subsystems that
 	// have moved into the launcher's lifecycle per RFC #2775
@@ -184,21 +195,16 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 	// native "autostart but no PK" misconfiguration into something useful.
 	autoProxyClient := false
 	pinnedProxy := false
-	autoExit := ""
 	for i, ac := range apps {
 		if ac.Name == skyenv.SkysocksClientName && ac.AutoStart {
 			autoProxyClient = true
 			srv := argValue(ac.Args, "--srv")
-			switch {
-			case proxyExitChosenByVisor(srv, v.conf.ProxyAutoExit()):
-				// The visor chose this exit in an earlier session. It
-				// autostarts for a fast boot and is replaced if it fails.
-				autoExit = srv
-			case srv != "":
+			if srv != "" {
 				// The operator's pin: never rotated, its failure reported.
+				// The visor's own choice is never written to the config.
 				pinnedProxy = true
 				v.pinnedProxyExit.Store(&srv)
-			default:
+			} else {
 				apps[i].AutoStart = false
 			}
 		}
@@ -238,7 +244,7 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 	v.initLock.Unlock()
 
 	if autoProxyClient {
-		go v.autoStartProxyClient(v.MasterLogger().PackageLogger("proxy_client_auto"), pinnedProxy, autoExit) //nolint:gosec // G118: uses v.ctx, outlives the init ctx by design
+		go v.autoStartProxyClient(v.MasterLogger().PackageLogger("proxy_client_auto"), pinnedProxy) //nolint:gosec // G118: uses v.ctx, outlives the init ctx by design
 	}
 
 	return nil

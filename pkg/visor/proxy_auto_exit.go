@@ -3,6 +3,7 @@ package visor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	mathrand "math/rand/v2"
 	"net/url"
@@ -27,12 +28,6 @@ const proxyExitListInterval = 10 * time.Minute
 // error clears once the exit comes back.
 const proxyExitPinRetryInterval = 2 * time.Minute
 
-// proxyExitChosenByVisor reports whether the configured --srv is the exit the
-// visor recorded as its own pick, which the visor may replace.
-func proxyExitChosenByVisor(srv, autoExit string) bool {
-	return srv != "" && srv == autoExit
-}
-
 // proxyAutoExitReplace reports whether the visor should drop the exit it chose.
 // listed holds the proxy servers service discovery returned (empty when the
 // query failed) and verifyFailed whether an end to end probe just failed.
@@ -41,6 +36,33 @@ func proxyAutoExitReplace(exit string, listed []string, verifyFailed bool) bool 
 		return true
 	}
 	return len(listed) > 0 && !slices.Contains(listed, exit)
+}
+
+// proxyAutoTakenOver reports whether the operator has taken skysocks-client
+// from the auto-exit loop. The loop never writes --srv, so any configured key
+// is the operator's, as is a client running when the loop left it stopped.
+func proxyAutoTakenOver(configured string, running, expectRunning bool) bool {
+	return configured != "" || (running && !expectRunning)
+}
+
+// skysocksClientArgsWithExit returns the configured args with --srv set to pk,
+// adding --addr when absent. The config itself is not touched.
+func skysocksClientArgsWithExit(args []string, pk string) []string {
+	out := make([]string, 0, len(args)+4)
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--srv" {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	if len(out) == 0 {
+		out = append(out, "app", skyenv.SkysocksClientName)
+	}
+	if !argsContain(out, "--addr") {
+		out = append(out, "--addr", skyenv.SkysocksClientAddr)
+	}
+	return append(out, "--srv", pk)
 }
 
 // proxyExitPinError is the text shown for a pinned exit that does not relay.
@@ -64,6 +86,66 @@ func (v *Visor) PinnedProxyExitError() string {
 
 func (v *Visor) pinnedProxyExitErrorSet(msg string) {
 	v.pinnedProxyExitError.Store(&msg)
+}
+
+// ProxyAutoExit returns the exit the auto-exit loop is running skysocks-client
+// on, or "". It lives only in memory.
+func (v *Visor) ProxyAutoExit() string {
+	if s := v.proxyAutoExit.Load(); s != nil {
+		return *s
+	}
+	return ""
+}
+
+func (v *Visor) proxyAutoExitSet(pk string) {
+	v.proxyAutoExit.Store(&pk)
+}
+
+// skysocksClientStartAuto starts skysocks-client on an exit the visor chose.
+// The key goes into the start args only and is never written to the config.
+func (v *Visor) skysocksClientStartAuto(pk string) error {
+	if v.appL == nil {
+		return ErrAppLauncherNotAvailable
+	}
+	if v.procM == nil {
+		return ErrProcNotAvailable
+	}
+	i := slices.IndexFunc(v.conf.Launcher.Apps, func(ac appserver.AppConfig) bool {
+		return ac.Name == skyenv.SkysocksClientName
+	})
+	if i < 0 {
+		return errors.New("no skysocks-client app configuration found")
+	}
+	args := skysocksClientArgsWithExit(v.conf.Launcher.Apps[i].Args, pk)
+	v.proxyAutoExitSet(pk)
+	if err := v.appL.StartApp(skyenv.SkysocksClientName, args, nil); err != nil {
+		v.proxyAutoExitSet("")
+		return err
+	}
+	return nil
+}
+
+// proxyAutoClientTakenOver is proxyAutoTakenOver on the live client, and logs
+// when the loop stands down.
+func (v *Visor) proxyAutoClientTakenOver(log *logging.Logger, expectRunning bool) bool {
+	configured := v.GetSkysocksClientAddress()
+	running := false
+	if v.procM != nil {
+		proc, ok := v.procM.ProcByName(skyenv.SkysocksClientName)
+		running = ok && proc != nil
+	}
+	if !proxyAutoTakenOver(configured, running, expectRunning) {
+		return false
+	}
+	v.proxyAutoExitSet("")
+	log.WithField("configured_exit", configured).Info("proxy client taken over by the operator; auto-exit rotation stands down")
+	return true
+}
+
+// proxyAutoClientStop stops the client the loop started and forgets its exit.
+func (v *Visor) proxyAutoClientStop() {
+	v.proxyAutoExitSet("")
+	_ = v.StopSkysocksClients() //nolint:errcheck
 }
 
 // proxyClientConnected reports whether skysocks-client says it has a session.
@@ -90,15 +172,15 @@ func (v *Visor) proxyServerKeys() []string {
 }
 
 // autoStartProxyClient keeps skysocks-client on a working exit. A pin is the
-// operator's and is only verified and reported. Otherwise the visor picks an
-// exit from service discovery, verifies it end to end, and replaces it when it
-// stops relaying or leaves discovery. current is an exit the visor chose in an
-// earlier session and the launcher already autostarted.
+// operator's and is only verified and reported. Otherwise the visor picks a
+// random exit from service discovery, verifies it end to end, and picks again
+// when it stops relaying or leaves discovery. The pick is never persisted, so
+// every start chooses afresh.
 //
 // Verification has to be end to end: route formation and even the SOCKS5
 // CONNECT succeed against a zombie exit, so only a relayed HTTP response
 // proves the exit works.
-func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool, current string) {
+func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
 	ctx := v.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -108,28 +190,6 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool, current s
 		return
 	}
 	failed := map[string]time.Time{}
-	if current != "" {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(15 * time.Second):
-		}
-		if v.proxyClientTakenOver(log, current, true) {
-			return
-		}
-		if v.verifyProxyExit(ctx, log) {
-			log.WithField("exit", current).Info("Proxy exit chosen in an earlier session verified end to end")
-			if !v.holdAutoProxyExit(ctx, log, current) {
-				return
-			}
-		}
-		log.WithField("exit", current).Warn("proxy exit chosen by the visor stopped relaying; choosing another")
-		failed[current] = time.Now()
-		if v.proxyClientTakenOver(log, current, true) {
-			return
-		}
-		_ = v.StopSkysocksClients() //nolint:errcheck
-	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -158,12 +218,10 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool, current s
 				continue
 			}
 			tries++
-			// The loop last left the client STOPPED; a client running now was
-			// started by the operator in the meantime, and is theirs.
-			if v.proxyClientTakenOver(log, "", false) {
+			if v.proxyAutoClientTakenOver(log, false) {
 				return
 			}
-			if err := v.startSkysocksClient(pk, true); err != nil {
+			if err := v.skysocksClientStartAuto(pk); err != nil {
 				log.WithError(err).Debug("proxy-client auto-exit candidate failed to start; trying another")
 				continue
 			}
@@ -177,17 +235,17 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool, current s
 				log.WithField("exit", pk).Warn("proxy-client exit failed end-to-end verification; rotating")
 			}
 			failed[pk] = time.Now()
-			if v.proxyClientTakenOver(log, pk, true) {
+			if v.proxyAutoClientTakenOver(log, true) {
 				return
 			}
-			_ = v.StopSkysocksClients() //nolint:errcheck
+			v.proxyAutoClientStop()
 		}
 	}
 }
 
 // holdAutoProxyExit keeps an exit the visor chose until it should be replaced.
 // It returns true to rotate, and false when the visor is shutting down or the
-// operator has re-pointed the client. The exit is probed when the client loses
+// operator has taken the client over. The exit is probed when the client loses
 // its session and every proxyExitRecheckInterval, which catches a zombie exit
 // that keeps the session but relays nothing.
 func (v *Visor) holdAutoProxyExit(ctx context.Context, log *logging.Logger, exit string) bool {
@@ -198,7 +256,7 @@ func (v *Visor) holdAutoProxyExit(ctx context.Context, log *logging.Logger, exit
 			return false
 		case <-time.After(proxyExitCheckInterval):
 		}
-		if v.proxyClientTakenOver(log, exit, true) {
+		if v.proxyAutoClientTakenOver(log, true) {
 			return false
 		}
 		connected := v.proxyClientConnected()
@@ -275,8 +333,10 @@ func (v *Visor) browseErrorText(req BrowseClearnetRequest, err error) string {
 	if !browseUsesOwnExit(req.Proxy, req.URL) || v.proxyClientConnected() {
 		return err.Error()
 	}
-	exit := v.GetSkysocksClientAddress()
-	return browseProxyDownText(exit, proxyExitChosenByVisor(exit, v.conf.ProxyAutoExit()), v.PinnedProxyExitError(), err)
+	if auto := v.ProxyAutoExit(); auto != "" {
+		return browseProxyDownText(auto, true, "", err)
+	}
+	return browseProxyDownText(v.GetSkysocksClientAddress(), false, v.PinnedProxyExitError(), err)
 }
 
 // browseUsesOwnExit reports whether a browse fetch goes out through this

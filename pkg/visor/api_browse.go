@@ -434,8 +434,12 @@ func (v *Visor) browseDefaultExit() (cipher.PubKey, bool) {
 	if v.conf == nil || v.conf.Launcher == nil {
 		return cipher.PubKey{}, false
 	}
+	exit := v.GetSkysocksClientAddress()
+	if exit == "" {
+		exit = v.ProxyAutoExit()
+	}
 	var pk cipher.PubKey
-	if err := pk.Set(v.GetSkysocksClientAddress()); err != nil || pk.Null() {
+	if err := pk.Set(exit); err != nil || pk.Null() {
 		return cipher.PubKey{}, false
 	}
 	return pk, true

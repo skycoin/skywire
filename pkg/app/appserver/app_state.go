@@ -70,6 +70,9 @@ type AppState struct {
 	PinnedExit string `json:"pinned_exit,omitempty"`
 	// PinnedExitError says why the pinned exit is not relaying. Runtime-only.
 	PinnedExitError string `json:"pinned_exit_error,omitempty"`
+	// AutoExit is the exit the visor chose for skysocks-client at random. It is
+	// never persisted. Runtime-only.
+	AutoExit string `json:"auto_exit,omitempty"`
 }
 
 // AppDetailedStatus is a app's detailed status.
