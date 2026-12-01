@@ -18,6 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/httputil"
+	skychataddr "github.com/skycoin/skywire/pkg/skychat/address"
 	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -571,7 +572,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 				}
 				info, _, err = ctx.API.GroupCreate(visorapi.GroupCreateArgs{Name: strings.TrimSpace(r.FormValue("name")), Mode: mode})
 			case "gjoin":
-				info, err = ctx.API.GroupJoin(visorapi.GroupJoinArgs{Invite: strings.TrimSpace(r.FormValue("invite"))})
+				info, err = ctx.API.GroupJoin(ui2ChatJoinArgs(r.FormValue("invite")))
 			case "gask":
 				info, err = ctx.API.GroupAskAgain(group)
 			case "gleave":
@@ -994,4 +995,14 @@ func (hv *Hypervisor) ui2ChatSettingsRender(w http.ResponseWriter, r *http.Reque
 		c.Names, c.Contacts = hv.ui2ChatNames(ctx.API, c.Privacy.Blocked)
 	}
 	hv.render(w, r, ui2.ChatSettings(c))
+}
+
+// ui2ChatJoinArgs sends the join field as an invite link, or as a
+// skychat:// address when it is one.
+func ui2ChatJoinArgs(field string) visorapi.GroupJoinArgs {
+	v := strings.TrimSpace(field)
+	if skychataddr.LooksLikeInvite(v) {
+		return visorapi.GroupJoinArgs{Invite: v}
+	}
+	return visorapi.GroupJoinArgs{Address: v}
 }
