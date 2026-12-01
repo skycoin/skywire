@@ -116,9 +116,11 @@ func TestSettingDefaultsMatchConstants(t *testing.T) {
 	// predecessor is the measured defect and not a baseline.
 	require.True(t, setUploadBurstPlan(), "upload.burst_plan places a one-burst object by capacity")
 
+	require.Equal(t, 10*time.Second, setFirstByteTimeout())
+
 	// Every knob in the catalog is reachable: a name registered with no use site
 	// reading it is a knob the bench can set and nothing obeys.
-	require.Len(t, skysettings.Catalog(), 83)
+	require.Len(t, skysettings.Catalog(), 84)
 
 	// The shape knobs default to the flags they twin (skyenv.SkysocksClientTunnels,
 	// skyenv.SkysocksClientStandbyPool), the per-app mux pair defaults to

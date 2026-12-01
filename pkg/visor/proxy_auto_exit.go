@@ -13,16 +13,13 @@ import (
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
 // proxyExitCheckInterval is how often a held exit's client status is read.
 // Reading it is free; a probe runs only when the client has lost its session.
 const proxyExitCheckInterval = time.Minute
-
-// proxyExitListInterval is how often a held auto exit is looked up in service
-// discovery while its client is connected.
-const proxyExitListInterval = 10 * time.Minute
 
 // proxyExitPinRetryInterval is how often a failing pin is probed again, so its
 // error clears once the exit comes back.
@@ -46,8 +43,9 @@ func proxyAutoTakenOver(configured string, running, expectRunning bool) bool {
 }
 
 // skysocksClientArgsWithExit returns the configured args with --srv set to pk,
-// adding --addr when absent. The config itself is not touched.
-func skysocksClientArgsWithExit(args []string, pk string) []string {
+// adding --addr when absent and --spare-srv when spares are given and the
+// operator set none. The config itself is not touched.
+func skysocksClientArgsWithExit(args []string, pk string, spares []string) []string {
 	out := make([]string, 0, len(args)+4)
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--srv" {
@@ -61,6 +59,9 @@ func skysocksClientArgsWithExit(args []string, pk string) []string {
 	}
 	if !argsContain(out, "--addr") {
 		out = append(out, "--addr", skyenv.SkysocksClientAddr)
+	}
+	if len(spares) > 0 && !argsContain(out, "--spare-srv") {
+		out = append(out, "--spare-srv", strings.Join(spares, ","))
 	}
 	return append(out, "--srv", pk)
 }
@@ -101,9 +102,10 @@ func (v *Visor) proxyAutoExitSet(pk string) {
 	v.proxyAutoExit.Store(&pk)
 }
 
-// skysocksClientStartAuto starts skysocks-client on an exit the visor chose.
-// The key goes into the start args only and is never written to the config.
-func (v *Visor) skysocksClientStartAuto(pk string) error {
+// skysocksClientStartAuto starts skysocks-client on an exit the visor chose,
+// with spares the client keeps warm and fails over to without a restart. The
+// keys go into the start args only and are never written to the config.
+func (v *Visor) skysocksClientStartAuto(pk string, spares []string) error {
 	if v.appL == nil {
 		return ErrAppLauncherNotAvailable
 	}
@@ -116,7 +118,7 @@ func (v *Visor) skysocksClientStartAuto(pk string) error {
 	if i < 0 {
 		return errors.New("no skysocks-client app configuration found")
 	}
-	args := skysocksClientArgsWithExit(v.conf.Launcher.Apps[i].Args, pk)
+	args := skysocksClientArgsWithExit(v.conf.Launcher.Apps[i].Args, pk, spares)
 	v.proxyAutoExitSet(pk)
 	if err := v.appL.StartApp(skyenv.SkysocksClientName, args, nil); err != nil {
 		v.proxyAutoExitSet("")
@@ -212,12 +214,15 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
 		return
 	}
 	failed := map[string]time.Time{}
+	// The first pick runs at once; only a retry waits.
+	wait := time.Duration(0)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(10 * time.Second):
+		case <-time.After(wait):
 		}
+		wait = 10 * time.Second
 		svcs, err := v.ProxyServers("", "")
 		if err != nil || len(svcs) == 0 {
 			continue
@@ -243,7 +248,7 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
 			if v.proxyAutoClientTakenOver(log, false) {
 				return
 			}
-			if err := v.skysocksClientStartAuto(pk); err != nil {
+			if err := v.skysocksClientStartAuto(pk, proxyAutoSpares(svcKeys(svcs, idx), pk, failed)); err != nil {
 				log.WithError(err).Debug("proxy-client auto-exit candidate failed to start; trying another")
 				continue
 			}
@@ -271,7 +276,7 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
 // its session and every proxyExitRecheckInterval, which catches a zombie exit
 // that keeps the session but relays nothing.
 func (v *Visor) holdAutoProxyExit(ctx context.Context, log *logging.Logger, exit string) bool {
-	lastVerify, lastList := time.Now(), time.Time{}
+	lastVerify := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -282,9 +287,11 @@ func (v *Visor) holdAutoProxyExit(ctx context.Context, log *logging.Logger, exit
 			return false
 		}
 		connected := v.proxyClientConnected()
+		// A connected client may already be on a spare exit, so the first
+		// exit leaving discovery says nothing about it.
 		var listed []string
-		if !connected || time.Since(lastList) >= proxyExitListInterval {
-			listed, lastList = v.proxyServerKeys(), time.Now()
+		if !connected {
+			listed = v.proxyServerKeys()
 		}
 		verifyFailed := false
 		if !connected || time.Since(lastVerify) >= proxyExitRecheckInterval {
@@ -408,4 +415,33 @@ func browseProxyDownText(exit string, chosenByVisor bool, pinError string, err e
 		detail = "Its pinned exit " + exit + " has not connected yet."
 	}
 	return head + " " + detail + " (" + err.Error() + ")"
+}
+
+// proxyAutoSpareCount is how many random spare exits the client is handed. It
+// keeps one warm and moves to the next when that one fails.
+const proxyAutoSpareCount = 8
+
+// proxyAutoSpares returns up to proxyAutoSpareCount exits from keys, in their
+// given random order, other than exit and those that failed recently.
+func proxyAutoSpares(keys []string, exit string, failed map[string]time.Time) []string {
+	var out []string
+	for _, k := range keys {
+		if len(out) == proxyAutoSpareCount {
+			break
+		}
+		if at, ok := failed[k]; k == exit || (ok && time.Since(at) < proxyExitRecheckInterval) {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// svcKeys returns the proxy servers' keys in the order idx gives.
+func svcKeys(svcs []servicedisc.Service, idx []int) []string {
+	keys := make([]string, 0, len(idx))
+	for _, i := range idx {
+		keys = append(keys, svcs[i].Addr.PubKey().String())
+	}
+	return keys
 }

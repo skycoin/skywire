@@ -127,6 +127,10 @@ type Client struct {
 	// proxystatus.Snapshot.ExitOpenTimeouts.
 	exitOpenTimeouts atomic.Uint64
 
+	// firstByteStalls counts :443 streams cut because the exit sent nothing after
+	// the browser spoke (first_byte.go).
+	firstByteStalls atomic.Uint64
+
 	// sniffTimeout overrides tunnel.exit_open_timeout for this client's exit opens.
 	// Zero (the only value production sets) means the knob. It is a
 	// per-client field rather than a package var because the package vars the
@@ -2979,6 +2983,9 @@ func (c *Client) handleStream(conn, stream net.Conn, br browserRequest) {
 		// operator enabled it and a minter exists; a plain :443 splices as before.
 		c.serveHTTPSRangeSplit(conn, stream, target)
 	} else {
+		if isPort443(target) {
+			stream = c.firstByteWatch(stream)
+		}
 		c.splicePrefixed(conn, stream, nil)
 	}
 

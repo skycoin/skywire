@@ -92,6 +92,7 @@ const (
 	TunnelSnubAfter         = "tunnel.snub_after"
 	TunnelExitOpenTimeout   = "tunnel.exit_open_timeout"
 	TunnelExitOpenRTTFactor = "tunnel.exit_open_rtt_factor"
+	TunnelFirstByteTimeout  = "tunnel.first_byte_timeout"
 	TunnelSnubHold          = "tunnel.snub_hold"
 	TunnelDepthMargin       = "tunnel.depth_margin"
 	TunnelCount             = "tunnel.count"
@@ -310,6 +311,8 @@ func init() {
 		"how long a new stream waits for the exit to answer its SOCKS5 greeting before the tunnel is benched (floored at tunnel.exit_open_rtt_factor x its smoothed RTT)")
 	register(TunnelExitOpenRTTFactor, KindCount, 4,
 		"multiple of a tunnel's smoothed RTT the exit-open wait is floored at, so a slow path is not cut at tunnel.exit_open_timeout")
+	register(TunnelFirstByteTimeout, KindDuration, int64(10*time.Second),
+		"how long a :443 stream may wait for its first reply byte after the browser spoke before it is cut and counted against the exit (floored at tunnel.exit_open_rtt_factor x its smoothed RTT; 0 = off)")
 	register(TunnelSnubHold, KindDuration, int64(10*time.Second),
 		"how long a snubbed tunnel sits out before it is re-tried with ONE chunk")
 	register(TunnelDepthMargin, KindDuration, int64(50*time.Millisecond),
