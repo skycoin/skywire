@@ -185,6 +185,7 @@ internal fun ChatRepository.sendGroup(gid: String, text: String, reply: ReplyRef
     }
     val msg = ChatMessage(text = text, reply = reply, forwarded = forwarded, forwardFrom = forwardFrom, status = "pending")
     appendMessage(gid, msg)
+    slowModeSent(gid)
     scope.launch { deliverGroup(gid, msg.key, wire) }
 }
 
@@ -256,12 +257,23 @@ suspend fun ChatRepository.pick(uri: Uri): Picked? = withContext(Dispatchers.IO)
  * the bubble's local text — the recorded-clip captions; the wire carries none.
  */
 fun ChatRepository.sendFile(key: String, file: File, name: String, mime: String, caption: String? = null, recorded: Int = 0) {
+    if (isGroupKey(key)) {
+        groupFileRefused(key, name)?.let { kind ->
+            note(R.string.chat_note_members_cannot_send, app.getString(permissionLabel(kind)).lowercase(), error = true)
+            return
+        }
+        if (slowModeLeft(key) > 0) {
+            note(R.string.chat_note_slow_mode_wait, error = true)
+            return
+        }
+    }
     val msg = ChatMessage(
         text = caption ?: name,
         file = ChatFile(name = name, size = file.length(), status = "sending", localPath = file.absolutePath),
     )
     if (isPk(key)) ensureRecipient(key)
     appendMessage(key, msg)
+    if (isGroupKey(key)) slowModeSent(key)
     markRead(key)
     scope.launch { upload(key, msg.key, file, name, mime, recorded) }
 }
@@ -345,12 +357,16 @@ fun ChatRepository.deleteForMe(key: String, m: ChatMessage) {
     }
 }
 
-/** Own messages only: a group needs its feed id, a DM its wire id. */
+/** Own messages, or as a group admin another member's: a group needs its feed id, a DM its wire id. */
 fun ChatRepository.canDeleteForEveryone(key: String, m: ChatMessage): Boolean {
-    return m.mine && key != SAVED_KEY
+    return (m.mine && key != SAVED_KEY) || adminMayRemove(key, m)
 }
 
 fun ChatRepository.deleteForEveryone(key: String, m: ChatMessage) {
+    if (isGroupKey(key) && !m.mine) {
+        if (adminMayRemove(key, m)) removeForEveryone(key, m)
+        return
+    }
     if (isGroupKey(key)) {
         if (m.tsNano.isEmpty()) {
             note(R.string.chat_note_not_confirmed, error = true)
