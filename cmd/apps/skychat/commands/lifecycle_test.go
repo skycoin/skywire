@@ -515,8 +515,8 @@ type pollAPI struct {
 	// noWait answers GroupWait as a visor from before it did.
 	noWait bool
 	waitN  int
-	// polled fires once per poll. stopPairPoller/stopGroupPoller only CANCEL
-	// the loop — they do not join it — so a test that restored the globals the
+	// polled fires once per poll. stopGroupPoller does not join the message
+	// loop, so a test that restored the globals the
 	// goroutine reads (hub, pairPollInterval) right after canceling would race
 	// it. Receiving from this channel is a real happens-before edge with
 	// everything the goroutine did before that poll, which is what awaitQuiet
