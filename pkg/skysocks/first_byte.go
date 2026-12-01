@@ -49,6 +49,9 @@ type firstByteConn struct {
 	window  time.Duration
 	armed   atomic.Bool
 	replied atomic.Bool
+	counted atomic.Bool
+	// armedAt is when the browser first spoke, in Unix nanoseconds.
+	armedAt atomic.Int64
 	// seen and head belong to the reading goroutine: bytes read so far and the
 	// start of the CONNECT reply, which says how long that reply is.
 	seen int
@@ -58,6 +61,7 @@ type firstByteConn struct {
 func (f *firstByteConn) Write(p []byte) (int, error) {
 	n, err := f.Conn.Write(p)
 	if n > 0 && !f.replied.Load() && f.armed.CompareAndSwap(false, true) {
+		f.armedAt.Store(time.Now().UnixNano())
 		_ = f.Conn.SetReadDeadline(time.Now().Add(f.window)) //nolint:errcheck
 		// The reply may have landed between the check and the deadline.
 		if f.replied.Load() {
@@ -84,9 +88,24 @@ func (f *firstByteConn) Read(p []byte) (int, error) {
 		return n, err
 	}
 	if err != nil && f.armed.Load() && isTimeout(err) {
-		f.client.noteFirstByteStall(f.tunnel, f.window)
+		f.stall()
 	}
 	return n, err
+}
+
+// Close also counts a stall when the browser gives up first: its own TLS
+// timeout is often shorter than the watch, so the deadline never fires.
+func (f *firstByteConn) Close() error {
+	if at := f.armedAt.Load(); at != 0 && !f.replied.Load() && time.Since(time.Unix(0, at)) >= f.window/2 {
+		f.stall()
+	}
+	return f.Conn.Close()
+}
+
+func (f *firstByteConn) stall() {
+	if f.counted.CompareAndSwap(false, true) {
+		f.client.noteFirstByteStall(f.tunnel, f.window)
+	}
 }
 
 // socks5ReplyLen is the length of a SOCKS5 reply whose first five bytes are
@@ -110,7 +129,7 @@ func (c *Client) noteFirstByteStall(stream net.Conn, window time.Duration) {
 		m.bench(time.Now())
 	}
 	if c.appCl != nil {
-		c.appCl.Log().Warnf("Exit sent no reply byte within %s of the browser's first write; cut the stream (%d first-byte stall(s) so far)", window, n)
+		c.appCl.Log().Warnf("Exit sent no reply byte after the browser's first write (watch %s); counted against the exit (%d first-byte stall(s) so far)", window, n)
 	}
 }
 
