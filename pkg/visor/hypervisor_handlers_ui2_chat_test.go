@@ -59,3 +59,10 @@ func TestUI2RenderPolledUnchanged(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.NotEqual(t, sum, w.Header().Get(ui2PollHashHeader))
 }
+
+func TestUI2ChatJoinArgs(t *testing.T) {
+	require.Equal(t, "skychat:invite:abc", ui2ChatJoinArgs(" skychat:invite:abc ").Invite)
+	a := ui2ChatJoinArgs("skychat://0123/room")
+	require.Empty(t, a.Invite)
+	require.Equal(t, "skychat://0123/room", a.Address)
+}

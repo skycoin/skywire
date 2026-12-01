@@ -820,3 +820,23 @@ input.tg-switch:checked::after { left: 21px; }
 .tg-slow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .tg-slow-opt { min-width: 0; padding: 6px 8px; border-radius: 16px; border: 1px solid var(--tg-line); background: transparent; color: inherit; font: inherit; font-size: 0.85em; cursor: pointer; }
 .tg-slow-opt.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+
+/* Join a room by address or invite link, and the large compose editor. */
+.tg-join { width: min(560px, calc(100vw - 32px)); }
+.tg-join-form { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 8px; }
+.tg-join-field { display: flex; flex-direction: column; gap: 4px; }
+.tg-join-field input { width: 100%; padding: 10px 12px; }
+.tg-join-wait { display: none; align-items: center; gap: 6px; margin: 0; }
+.tg-join-form.htmx-request .tg-join-wait { display: flex; }
+.tg-join-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.tg-spin { font-size: 18px; animation: tg-spin 1s linear infinite; }
+@keyframes tg-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tg-spin { animation: none; } }
+.tg-empty { flex-direction: column; gap: 12px; }
+.tg-compose-open { width: 40px; height: 48px; flex-shrink: 0; color: rgba(var(--fg), 0.6); }
+.tg-compose-help { display: none; }
+.tg-compose.composing .tg-compose-help { display: flex; }
+.tg-main:has(.tg-compose.composing) .tg-thread { display: none; }
+.tg-compose.composing { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: 12px; }
+.tg-compose.composing .tg-compose-row { flex: 1; min-height: 0; }
+.tg-compose.composing textarea { align-self: stretch; height: auto; max-height: none; border-radius: 14px; resize: none; }

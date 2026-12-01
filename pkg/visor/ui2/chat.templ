@@ -19,6 +19,7 @@ templ ChatPage(c Chat) {
 						<strong class="tg-side-title">{ T(ctx, "skychat.title") }</strong>
 						<span class="spacer"></span>
 						<span class="tg-conn" data-chat-conn hidden data-on={ T(ctx, "skychat.connected") } data-off={ T(ctx, "skychat.disconnected") }></span>
+						<button class="icon-btn" type="button" data-join-open title={ T(ctx, "ui2.chat.join-group") } aria-label={ T(ctx, "ui2.chat.join-group") }><span class="mi">input</span></button>
 						@ChatNotifyAll(c)
 						@ChatSettings(c)
 						@ChatPassword(c)
@@ -45,6 +46,7 @@ templ ChatPage(c Chat) {
 				}
 				@chatMsgMenu(c)
 				@chatForward(c)
+				@chatJoin(c)
 			</div>
 		}
 	}
@@ -100,6 +102,7 @@ templ chatDirectMain(c Chat) {
 				<input type="hidden" name="new" value="1"/>
 			}
 			<input type="hidden" name="reply_to" value="" data-reply-input/>
+			@chatComposeHelp()
 			@chatReplyBar()
 			<div class="tg-compose-row">
 				<select name="network" class="tg-net" title={ T(ctx, "skychat.network") } aria-label={ T(ctx, "skychat.network") }>
@@ -107,6 +110,7 @@ templ chatDirectMain(c Chat) {
 					<option value="skynet">skynet</option>
 					<option value="dmsg">dmsg</option>
 				</select>
+				@chatComposeOpen()
 				<textarea name="message" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
 				<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
 			</div>
@@ -143,6 +147,7 @@ templ chatName(name, pk, class string) {
 templ chatEmptyMain() {
 	<section class="tg-main tg-empty">
 		<span class="tg-empty-chip">{ T(ctx, "ui2.chat.pick") }</span>
+		<button class="btn tg-empty-join" type="button" data-join-open><span class="mi">input</span>{ T(ctx, "ui2.chat.join-group") }</button>
 	</section>
 }
 
@@ -375,13 +380,7 @@ templ chatNewMenu(c Chat) {
 					<button class="btn primary" type="submit">{ T(ctx, "skychat.create") }</button>
 				</form>
 			</details>
-			<details class="tg-fold">
-				<summary class="tg-menu-item"><span class="mi">input</span>{ T(ctx, "skychat.join-room") }</summary>
-				<form class="tg-fold-body" hx-post={ c.url("/groups/join") } hx-target="#chat-list" hx-swap="outerHTML">
-					<input class="mono" name="invite" required placeholder={ T(ctx, "skychat.invite-link") } aria-label={ T(ctx, "skychat.invite-link") }/>
-					<button class="btn primary" type="submit">{ T(ctx, "skychat.join") }</button>
-				</form>
-			</details>
+			<button class="tg-menu-item" type="button" data-join-open><span class="mi">input</span>{ T(ctx, "ui2.chat.join-group") }</button>
 		</div>
 	</details>
 }
@@ -468,9 +467,11 @@ templ chatRoomMain(c Chat) {
 							<input type="hidden" name="reply_to" value="" data-reply-input/>
 							<input type="hidden" name="reply_preview" value="" data-reply-preview/>
 							<input type="hidden" name="mentions" value="" data-mention-input/>
+							@chatComposeHelp()
 							@chatReplyBar()
 							@chatMentionPop(c)
 							<div class="tg-compose-row">
+								@chatComposeOpen()
 								<textarea name="text" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
 								<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
 							</div>
@@ -1095,4 +1096,37 @@ templ chatPermToggle(c Chat, p ChatPermRow) {
 		<span class="tg-name">{ T(ctx, "ui2.chat.perm-" + p.Key) }</span>
 		<input type="checkbox" role="switch" class="tg-switch" checked?={ p.On } hx-post={ c.url("/groups/permissions") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "key": p.Key, "on": b01(!p.On)}) } hx-target="#chat-info" hx-swap="outerHTML"/>
 	</label>
+}
+
+// chatComposeOpen switches the composer to the large editor, where Enter
+// adds a line and only Ctrl+Enter or the send button sends.
+templ chatComposeOpen() {
+	<button class="icon-btn tg-compose-open" type="button" data-compose-toggle data-open={ T(ctx, "ui2.chat.compose-open") } data-close={ T(ctx, "ui2.chat.compose-close") } title={ T(ctx, "ui2.chat.compose-open") } aria-label={ T(ctx, "ui2.chat.compose-open") } aria-pressed="false"><span class="mi">fullscreen</span></button>
+}
+
+templ chatComposeHelp() {
+	<div class="tg-compose-hint tg-compose-help small dim"><span class="mi">keyboard</span>{ T(ctx, "ui2.chat.compose-help") }</div>
+}
+
+// chatJoin joins a room by its skychat:// address or an invite link. An
+// address asks the host first, which can take most of a minute, so the form
+// says so while it waits.
+templ chatJoin(c Chat) {
+	<dialog id="chat-join" class="tg-dialog tg-join" aria-labelledby="chat-join-title">
+		<div class="tg-info-head">
+			<button class="icon-btn" type="button" data-join-close aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+			<strong id="chat-join-title">{ T(ctx, "ui2.chat.join-group") }</strong>
+		</div>
+		<form class="tg-join-form" hx-post={ c.url("/groups/join") } hx-target="#chat-list" hx-swap="outerHTML" hx-disabled-elt="find input, find button">
+			<label class="tg-join-field">
+				<span class="small dim">{ T(ctx, "ui2.chat.join-field") }</span>
+				<input class="mono" name="invite" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.join-placeholder") } aria-label={ T(ctx, "ui2.chat.join-field") } data-join-input/>
+			</label>
+			<p class="tg-join-wait small dim" role="status"><span class="mi tg-spin">autorenew</span>{ T(ctx, "ui2.chat.join-wait") }</p>
+			<div class="tg-join-acts">
+				<button class="btn" type="button" data-join-close>{ T(ctx, "common.cancel") }</button>
+				<button class="btn primary" type="submit">{ T(ctx, "skychat.join") }</button>
+			</div>
+		</form>
+	</dialog>
 }

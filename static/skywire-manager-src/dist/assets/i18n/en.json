@@ -2368,7 +2368,14 @@
       "slow-off": "Off",
       "slow-help": "Members can send one message per interval.",
       "slow-wait": "Slow mode: you can send again in {{ time }}",
-      "new-messages": "new messages"
+      "new-messages": "new messages",
+      "join-group": "Join a group",
+      "join-field": "Address or invite link",
+      "join-placeholder": "skychat://… or skychat:invite:…",
+      "join-wait": "Contacting the host. This can take up to a minute.",
+      "compose-open": "Open the large editor",
+      "compose-close": "Close the large editor",
+      "compose-help": "Enter adds a new line. Ctrl+Enter or Send sends."
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",

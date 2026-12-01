@@ -720,19 +720,38 @@ document.addEventListener('DOMContentLoaded', function () {
 	}, true);
 
 	// Enter sends and Shift+Enter breaks the line, on a keyboard; on a touch
-	// screen Enter breaks the line and the button sends. The box grows with
-	// its text.
+	// screen Enter breaks the line and the button sends. In the large editor
+	// Enter breaks the line everywhere and Ctrl+Enter sends. The box grows
+	// with its text.
 	var keyboard = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+	function composing(f) { return !!(f && f.classList.contains('composing')); }
 	document.addEventListener('keydown', function (e) {
 		if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.target.matches || !e.target.matches('[data-enter-send]')) return;
-		if (!keyboard && !(e.ctrlKey || e.metaKey)) return;
+		if ((!keyboard || composing(e.target.form)) && !(e.ctrlKey || e.metaKey)) return;
 		e.preventDefault();
 		if (e.target.form && e.target.value.trim()) e.target.form.requestSubmit();
 	});
+	function composeSet(f, on) {
+		var b = f.querySelector('[data-compose-toggle]'), ta = f.querySelector('textarea');
+		f.classList.toggle('composing', on);
+		if (b) {
+			b.setAttribute('aria-pressed', on ? 'true' : 'false');
+			b.title = b.getAttribute(on ? 'data-close' : 'data-open');
+			b.setAttribute('aria-label', b.title);
+			b.querySelector('.mi').textContent = on ? 'fullscreen_exit' : 'fullscreen';
+		}
+		if (ta) { grow(ta); ta.focus(); }
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-compose-toggle]');
+		if (b && b.form) composeSet(b.form, !composing(b.form));
+	});
 	// It grows up to half the window and then scrolls. A height dragged with
 	// the resize handle stays as the least it shows until the message is sent.
+	// The large editor takes its height from the page style.
 	function grow(ta) {
 		ta.style.height = 'auto';
+		if (composing(ta.form)) { ta.style.height = ''; return; }
 		ta.style.height = Math.min(Math.max(ta.scrollHeight + 2, ta.dragged || 0), window.innerHeight * 0.5) + 'px';
 	}
 	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-enter-send]')) grow(e.target); });
@@ -749,7 +768,9 @@ document.addEventListener('DOMContentLoaded', function () {
 		var el = e.detail.elt;
 		if (!e.detail.successful || !el || !el.matches || !el.matches('form[data-reset-on-ok]')) return;
 		var ta = el.querySelector('textarea');
-		if (ta) { ta.value = ''; ta.dragged = 0; grow(ta); ta.focus(); }
+		if (ta) { ta.value = ''; ta.dragged = 0; }
+		if (composing(el)) composeSet(el, false);
+		else if (ta) { grow(ta); ta.focus(); }
 		var ri = el.querySelector('[data-reply-input]');
 		if (ri) { ri.value = ''; el.querySelector('[data-reply-show]').hidden = true; }
 		var mi = el.querySelector('[data-mention-input]');
@@ -1391,6 +1412,21 @@ document.addEventListener('DOMContentLoaded', function () {
 			post(base + (act === 'forget' ? '/forget-message' : '/delete'), v, '#chat-log');
 		}
 		selectEnd();
+	});
+
+	// Join: the list header, the pencil menu and the empty view open the join
+	// dialog.
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		var d = document.getElementById('chat-join');
+		if (!d || !d.showModal) return;
+		if (e.target.closest('[data-join-open]')) {
+			document.querySelectorAll('.tg details.tg-pop[open]').forEach(function (p) { p.removeAttribute('open'); });
+			if (!d.open) d.showModal();
+			d.querySelector('[data-join-input]').focus();
+		} else if (e.target.closest('[data-join-close]') || e.target === d) {
+			d.close();
+		}
 	});
 
 	// Forward: pick a chat in the dialog, and the texts go there as forwards.
