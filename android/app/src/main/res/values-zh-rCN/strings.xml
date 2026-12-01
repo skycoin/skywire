@@ -1415,6 +1415,7 @@
     <string name="chat_delete_chat">删除聊天</string>
     <string name="chat_delete_for_me">仅为我删除</string>
     <string name="chat_delete_for_all">为所有人删除</string>
+    <string name="chat_tg_via">经由 %1$s</string>
     <string name="chat_demote">撤销管理员</string>
     <string name="chat_display_name">你的显示名称</string>
     <string name="chat_download">下载</string>

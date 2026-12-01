@@ -1469,6 +1469,8 @@
     <string name="chat_delete_chat">Delete chat</string>
     <string name="chat_delete_for_me">Delete for me</string>
     <string name="chat_delete_for_all">Delete for everyone</string>
+    <string name="chat_tg_badge" translatable="false">Telegram</string>
+    <string name="chat_tg_via">via %1$s</string>
     <string name="chat_demote">Demote</string>
     <string name="chat_display_name">Your display name</string>
     <string name="chat_download">Download</string>
