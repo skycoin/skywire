@@ -350,14 +350,29 @@ func (v *Visor) NetworkMoved(reason string) error {
 	return nil
 }
 
+// netFingerprintRoutes is the route part of the last fingerprint, kept while
+// the route leaves through an address the visor does not advertise.
+type netFingerprintRoutes struct{ v4, v6 string }
+
+// netFingerprinter returns a fingerprint source that remembers the last route.
+func netFingerprinter() func() string {
+	var last netFingerprintRoutes
+	return func() string {
+		addrs, err := netutil.LocalAddresses()
+		if err != nil {
+			return ""
+		}
+		v4, v6 := netutil.RouteSourceIPs()
+		return netFingerprint(addrs, v4, v6, &last)
+	}
+}
+
 // netFingerprint summarizes the addresses the visor would advertise and the
 // route to the internet. IPv6 counts by /64 prefix, so rotating privacy
-// addresses do not read as a move.
-func netFingerprint() string {
-	addrs, err := netutil.LocalAddresses()
-	if err != nil {
-		return ""
-	}
+// addresses do not read as a move. A route through an address that is not
+// advertised, such as the vpn-client's tunnel, keeps the last route, so a
+// tunnel coming up or down is not a move.
+func netFingerprint(addrs []string, v4, v6 string, last *netFingerprintRoutes) string {
 	set := make(map[string]bool, len(addrs))
 	for _, a := range addrs {
 		ip := net.ParseIP(a)
@@ -369,12 +384,24 @@ func netFingerprint() string {
 		}
 		set[a] = true
 	}
-	v4, v6 := netutil.RouteSourceIPs()
+	route4, route6 := "", ""
 	if v4 != "" && set[v4] {
-		set["route4="+v4] = true
+		route4 = "route4=" + v4
 	}
 	if ip := net.ParseIP(v6); ip != nil && set[ip.Mask(net.CIDRMask(64, 128)).String()+"/64"] {
-		set["route6="+ip.Mask(net.CIDRMask(64, 128)).String()] = true
+		route6 = "route6=" + ip.Mask(net.CIDRMask(64, 128)).String()
+	}
+	if route4 == "" && v4 != "" {
+		route4 = last.v4
+	}
+	if route6 == "" && v6 != "" {
+		route6 = last.v6
+	}
+	last.v4, last.v6 = route4, route6
+	for _, r := range []string{route4, route6} {
+		if r != "" {
+			set[r] = true
+		}
 	}
 	keys := make([]string, 0, len(set))
 	for k := range set {
@@ -390,7 +417,7 @@ func (v *Visor) watchNetwork(ctx context.Context) {
 	wake, _ := s.wakeChs()
 	fp := s.fingerprint
 	if fp == nil {
-		fp = netFingerprint
+		fp = netFingerprinter()
 	}
 	last := fp()
 	for {

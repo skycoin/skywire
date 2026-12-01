@@ -115,6 +115,13 @@ func TestVPN(t *testing.T) {
 		t.Run("resolver_routed_around_tunnel", func(t *testing.T) {
 			testResolverRoutedAroundTunnel(t, env)
 		})
+
+		// The visor's address watcher ticks every 12 s and a move refresh
+		// reconnects dmsg. The tunnel taking the default route is not a move.
+		t.Run("tunnel_outlasts_network_watch", func(t *testing.T) {
+			time.Sleep(16 * time.Second)
+			testTrafficGoesThroughVPN(t, env, probeIP)
+		})
 	})
 
 	// ===== Phase 2: Add STCPR transport (no restart) =====
