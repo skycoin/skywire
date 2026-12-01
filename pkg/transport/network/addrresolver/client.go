@@ -1203,6 +1203,21 @@ func (c *httpClient) TransportsType(ctx context.Context, tpType types.Type) (map
 	return results, nil
 }
 
+// UDPAddressReporter is an address resolver client that knows the UDP address
+// its sudph control session dials.
+type UDPAddressReporter interface {
+	UDPAddress() string
+}
+
+// UDPAddress is the resolver's UDP address, or "" until the client is ready
+// or when the resolver advertises none.
+func (c *httpClient) UDPAddress() string {
+	if !c.isReady() {
+		return ""
+	}
+	return c.remoteUDPAddr
+}
+
 func (c *httpClient) isReady() bool {
 	select {
 	case <-c.ready:

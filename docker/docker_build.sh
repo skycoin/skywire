@@ -18,7 +18,7 @@ bldkit="1"
 # the machine they run on (e.g. linux/arm64 on Apple Silicon). Override for
 # cross-arch builds by passing a full platform string as the third argument,
 # e.g. `docker_build.sh e2e "" linux/amd64`.
-host_arch="$(go env GOARCH 2>/dev/null)"
+host_arch="$(go env GOARCH 2>/dev/null || true)"
 if [[ "$host_arch" == "" ]]; then
   case "$(uname -m)" in
     x86_64) host_arch="amd64" ;;

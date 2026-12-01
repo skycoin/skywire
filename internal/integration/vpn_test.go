@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -109,6 +110,10 @@ func TestVPN(t *testing.T) {
 
 		t.Run("traffic_through_vpn", func(t *testing.T) {
 			testTrafficGoesThroughVPN(t, env, probeIP)
+		})
+
+		t.Run("resolver_routed_around_tunnel", func(t *testing.T) {
+			testResolverRoutedAroundTunnel(t, env)
 		})
 	})
 
@@ -285,6 +290,24 @@ func testHostIsReachable(t *testing.T, env *TestEnv, targetURL string, wantRespC
 		t.Skipf("Skipping host-reachable check: %s not reachable from VPN client (no internet egress in this environment): %v", targetURL, err)
 	}
 	require.Equal(t, wantRespCode, code)
+}
+
+// testResolverRoutedAroundTunnel checks the client holds a host route to the
+// address resolver's UDP address, so its sudph session does not ride the
+// tunnel. The visor names the resolver by dmsg:// only, which carries no IP.
+func testResolverRoutedAroundTunnel(t *testing.T, env *TestEnv) {
+	out, err := env.ExecInContainerByID(`curl -s --max-time 10 http://address-resolver:9093/health`, env.containers[visorVPNClient].ID)
+	require.NoError(t, err)
+	var health struct {
+		UDPAddress string `json:"udp_address"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &health), "resolver /health: %q", out)
+	host, _, err := net.SplitHostPort(health.UDPAddress)
+	require.NoError(t, err, "resolver udp_address %q", health.UDPAddress)
+
+	routes, err := env.ExecInContainerByID("ip -4 route show "+host+"/32", env.containers[visorVPNClient].ID)
+	require.NoError(t, err)
+	require.Contains(t, routes, "via", "no direct route to the resolver's UDP address %s; the sudph session would ride the tunnel", host)
 }
 
 func testTrafficGoesThroughVPN(t *testing.T, env *TestEnv, targetHost string) {
