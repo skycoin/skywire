@@ -868,6 +868,9 @@ func renderProxyRoute(rgs []muxRouteGroupInfo, direct []directStreamInfo) string
 			plural = "leg"
 		}
 		fmt.Fprintf(&sb, "Route: %d %s to %s  (rg %d)", len(rg.Legs), plural, rg.farEnd(), rg.Desc.DstPort)
+		if role := rg.roleLabel(); role != "" {
+			fmt.Fprintf(&sb, " [%s]", role)
+		}
 		slices.SortStableFunc(rg.Legs, func(x, y muxLegInfo) int {
 			return cmp.Compare(x.Index, y.Index)
 		})
@@ -878,7 +881,7 @@ func renderProxyRoute(rgs []muxRouteGroupInfo, direct []directStreamInfo) string
 			}
 			fmt.Fprintf(&sb, "  [%d] %s→%s%s", leg.Index, leg.TpType, leg.RemotePK, lat)
 		}
-		if len(rg.Legs) == 1 {
+		if len(rg.Legs) == 1 && rg.carriesTraffic() {
 			sb.WriteString("  (single leg — no failover; grow with `proxy mux set`)")
 		}
 		if i < len(rgs)-1 {
@@ -2381,4 +2384,22 @@ func renderProxyDirect(direct []directStreamInfo) string {
 // no binary token in its args.
 func proxyStatusListed(name string, args []string) bool {
 	return name == binaryName || slices.Contains(args, binaryName)
+}
+
+// roleLabel names a route group that is not carrying traffic: a pooled standby
+// tunnel, a snubbed one, or the router's leg reserve. Active groups get no label.
+func (rg muxRouteGroupInfo) roleLabel() string {
+	if rg.LegReserve {
+		return "leg reserve"
+	}
+	if rg.TunnelRole == "active" {
+		return ""
+	}
+	return rg.TunnelRole
+}
+
+// carriesTraffic reports whether the group serves streams now, which is when a
+// single leg means no failover. Visors older than tunnel_role send no role.
+func (rg muxRouteGroupInfo) carriesTraffic() bool {
+	return rg.roleLabel() == ""
 }
