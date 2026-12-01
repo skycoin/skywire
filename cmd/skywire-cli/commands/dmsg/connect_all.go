@@ -123,10 +123,6 @@ func printConnectAllResult(cmd *cobra.Command, result *visorapi.DmsgConnectAllRe
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		short := k
-		if len(short) > 16 {
-			short = short[:16] + "…"
-		}
-		cmdutil.Printf("  %s  %s\n", short, result.Failed[k])
+		cmdutil.Printf("  %s  %s\n", k, result.Failed[k])
 	}
 }

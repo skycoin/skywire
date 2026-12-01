@@ -207,12 +207,8 @@ func renderLookupTable(results []lookupVisorReward, days int, rewardedOnly bool)
 	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "PK\tDATE\tAMOUNT(SKY)\tSHARE\tSENT\tTXID") //nolint:errcheck
 	for _, r := range results {
-		short := r.PK
-		if len(short) >= 8 {
-			short = short[:8]
-		}
 		if r.Error != "" {
-			fmt.Fprintf(tw, "%s\tERROR: %s\t-\t-\t-\t-\n", short, r.Error) //nolint:errcheck
+			fmt.Fprintf(tw, "%s\tERROR: %s\t-\t-\t-\t-\n", r.PK, r.Error) //nolint:errcheck
 			continue
 		}
 		any := false
@@ -229,10 +225,10 @@ func renderLookupTable(results []lookupVisorReward, days int, rewardedOnly bool)
 			if txid == "" {
 				txid = "-"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%.6f\t%.6f\t%s\t%s\n", short, d.Date, d.Amount, d.Share, sent, txid) //nolint:errcheck
+			fmt.Fprintf(tw, "%s\t%s\t%.6f\t%.6f\t%s\t%s\n", r.PK, d.Date, d.Amount, d.Share, sent, txid) //nolint:errcheck
 		}
 		if !any {
-			fmt.Fprintf(tw, "%s\t(no reward in %dd)\t-\t-\t-\t-\n", short, days) //nolint:errcheck
+			fmt.Fprintf(tw, "%s\t(no reward in %dd)\t-\t-\t-\t-\n", r.PK, days) //nolint:errcheck
 		}
 	}
 	tw.Flush() //nolint:errcheck,gosec

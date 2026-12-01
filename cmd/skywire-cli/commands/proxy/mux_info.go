@@ -31,7 +31,7 @@ var (
 func init() {
 	muxInfoCmd.Flags().StringVarP(&muxInfoApp, "name", "n", "skysocks-client", "app name to query (e.g. skysocks-client, vpn-client)")
 	muxInfoCmd.Flags().DurationVarP(&muxInfoWatch, "watch", "w", 0, "refresh interval; 0 prints once and exits (e.g. 1s, 500ms)")
-	muxInfoCmd.Flags().BoolVarP(&muxInfoVerbose, "verbose", "v", false, "show full PKs / transport IDs (default: short hex prefixes)")
+	muxInfoCmd.Flags().BoolVarP(&muxInfoVerbose, "verbose", "v", false, "show full transport IDs (public keys are always printed in full)")
 	muxInfoCmd.Flags().StringVar(&muxInfoNDJSON, "ndjson", "", "per-leg telemetry harness: stream NDJSON samples + lifecycle events to FILE ('-' for stdout); interval = --watch (default 1s)")
 	muxInfoCmd.Flags().DurationVar(&muxInfoDuration, "duration", 0, "with --ndjson: stop after this long (0 = until ctrl+c)")
 	addMuxSub(muxInfoCmd, "mux-info")
@@ -442,8 +442,8 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 		}
 		cmdutil.Printf("rg[%d] %s:%d → %s:%d  mux=%v sack=%v perframe=%v  legs=%d%s\n",
 			ri,
-			shortPK(rg.Desc.SrcPK), rg.Desc.SrcPort,
-			shortPK(rg.Desc.DstPK), rg.Desc.DstPort,
+			rg.Desc.SrcPK, rg.Desc.SrcPort,
+			rg.Desc.DstPK, rg.Desc.DstPort,
 			rg.MuxEnabled, rg.SACKEnabled, rg.PerFrameNoise, len(rg.Legs), role)
 		if rg.MuxEnabled {
 			// dist + reorder frontier: a rising pending with a growing gap age is
@@ -531,7 +531,7 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 				leg.Index,
 				shortTpID(leg.TransportID),
 				leg.TpType,
-				shortPK(leg.RemotePK),
+				leg.RemotePK,
 				lat, rrate, srate, share, health,
 				humanBytes(leg.RecvBytes), humanBytes(leg.SentBytes),
 			)
@@ -549,13 +549,6 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 
 	t.prev = next
 	t.at = now
-}
-
-func shortPK(pk string) string {
-	if muxInfoVerbose || len(pk) <= 12 {
-		return pk
-	}
-	return pk[:8] + "…" + pk[len(pk)-4:]
 }
 
 func shortTpID(id string) string {

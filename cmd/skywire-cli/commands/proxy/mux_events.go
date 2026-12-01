@@ -24,7 +24,7 @@ var (
 
 func init() {
 	muxEventsCmd.Flags().StringVarP(&muxEventsApp, "name", "n", "skysocks-client", "app name to query (e.g. skysocks-client, vpn-client)")
-	muxEventsCmd.Flags().BoolVarP(&muxEventsVerbose, "verbose", "v", false, "show full PKs / transport IDs (default: short hex prefixes)")
+	muxEventsCmd.Flags().BoolVarP(&muxEventsVerbose, "verbose", "v", false, "show full transport IDs (public keys are always printed in full)")
 	addMuxSub(muxEventsCmd, "mux-events")
 }
 
@@ -130,7 +130,6 @@ func renderMuxEvents(cmd *cobra.Command, infos any) {
 		hop := r.ev.RemotePK
 		tp := r.ev.TpID
 		if !muxEventsVerbose {
-			hop = shortHex(hop)
 			tp = shortHex(tp)
 		}
 		first := "-"
@@ -148,8 +147,7 @@ func renderMuxEvents(cmd *cobra.Command, infos any) {
 	_ = w.Flush() //nolint:errcheck
 }
 
-// shortHex is the 8-char prefix the other mux views print for a PK or
-// transport id. Empty in, empty out; never applied to a value the operator
+// shortHex is the 8-char prefix the other mux views print for a transport id. Empty in, empty out; never applied to a value the operator
 // asked for in full (--verbose).
 func shortHex(s string) string {
 	if len(s) <= 8 {
