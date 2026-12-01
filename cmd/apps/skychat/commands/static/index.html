@@ -13762,6 +13762,8 @@
         }, { group: true });
         if (!this.groups.find(g => g.id === gid)) this.syncGroups();
 
+        // A backfilled message is older than what this group already showed.
+        if (data.backfill) return;
         // Desktop notification for a background group message: "Group" title,
         // "<sender>: <preview>" body (sender omitted when preview is off).
         const gname = (this.groups.find(g => g.id === gid) || {}).name || t('Group');
