@@ -224,6 +224,10 @@ type Visor struct {
 	// relays. Kept by holdPinnedProxyExit.
 	pinnedProxyExitError atomic.Pointer[string]
 
+	// proxyAutoExit is the exit the auto-exit loop runs skysocks-client on.
+	// Memory only: the visor's own choice is never persisted.
+	proxyAutoExit atomic.Pointer[string]
+
 	// localGraph is an extra transport-graph source merged into every
 	// GetAllTransports answer (see local_graph.go).
 	localGraphMu sync.RWMutex

@@ -4,10 +4,13 @@ package visor
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
 func TestProxyAutoExitReplace(t *testing.T) {
@@ -27,59 +30,6 @@ func TestProxyAutoExitReplace(t *testing.T) {
 		if got := proxyAutoExitReplace(exit, c.listed, c.verifyFailed); got != c.want {
 			t.Errorf("%s: proxyAutoExitReplace = %v, want %v", c.name, got, c.want)
 		}
-	}
-}
-
-func TestProxyExitChosenByVisor(t *testing.T) {
-	for _, c := range []struct {
-		srv, auto string
-		want      bool
-	}{
-		{"", "", false},
-		{"", "k", false},
-		{"k", "", false},
-		{"k", "other", false},
-		{"k", "k", true},
-	} {
-		if got := proxyExitChosenByVisor(c.srv, c.auto); got != c.want {
-			t.Errorf("proxyExitChosenByVisor(%q, %q) = %v, want %v", c.srv, c.auto, got, c.want)
-		}
-	}
-}
-
-// TestProxyAutoExitMarker pins the auto and pin distinction across a restart:
-// the visor's own pick is recorded so the next boot may replace it, and a key
-// the operator sets afterwards clears the record, which makes it a pin.
-func TestProxyAutoExitMarker(t *testing.T) {
-	auto, _ := cipher.GenerateKeyPair()
-	pin, _ := cipher.GenerateKeyPair()
-	v := newProxyArgsVisor(t, []string{"app", "skysocks-client", "--addr", ":1080", "--reconnect"})
-
-	if err := v.startSkysocksClient(auto.Hex(), true); err != ErrProcNotAvailable {
-		t.Fatalf("startSkysocksClient = %v, want %v", err, ErrProcNotAvailable)
-	}
-	srv := argValue(v.conf.Launcher.Apps[0].Args, "--srv")
-	if !proxyExitChosenByVisor(srv, v.conf.ProxyAutoExit()) {
-		t.Fatalf("visor pick %s not recorded as its own (proxy_auto_exit %q)", srv, v.conf.ProxyAutoExit())
-	}
-
-	if err := v.StartSkysocksClient(pin.Hex()); err != ErrProcNotAvailable {
-		t.Fatalf("StartSkysocksClient = %v, want %v", err, ErrProcNotAvailable)
-	}
-	srv = argValue(v.conf.Launcher.Apps[0].Args, "--srv")
-	if srv != pin.Hex() || proxyExitChosenByVisor(srv, v.conf.ProxyAutoExit()) {
-		t.Fatalf("operator key %s must be a pin (proxy_auto_exit %q)", srv, v.conf.ProxyAutoExit())
-	}
-
-	// The operator re-selecting the visor's old pick also makes it a pin.
-	if err := v.startSkysocksClient(auto.Hex(), true); err != ErrProcNotAvailable {
-		t.Fatal(err)
-	}
-	if err := v.StartSkysocksClient(auto.Hex()); err != ErrProcNotAvailable {
-		t.Fatal(err)
-	}
-	if v.conf.ProxyAutoExit() != "" {
-		t.Fatalf("operator start left proxy_auto_exit %q", v.conf.ProxyAutoExit())
 	}
 }
 
@@ -141,5 +91,64 @@ func TestBrowseProxyDownText(t *testing.T) {
 		if !strings.Contains(got, c.want) || !strings.Contains(got, err.Error()) {
 			t.Errorf("%s: text %q lacks %q or the cause", c.name, got, c.want)
 		}
+	}
+}
+
+func TestProxyAutoTakenOver(t *testing.T) {
+	for _, c := range []struct {
+		name                         string
+		configured                   string
+		running, expectRunning, want bool
+	}{
+		{"loop's own running client", "", true, true, false},
+		{"loop left it stopped", "", false, false, false},
+		{"operator set a key", "k", true, true, true},
+		{"operator started it while stopped", "", true, false, true},
+	} {
+		if got := proxyAutoTakenOver(c.configured, c.running, c.expectRunning); got != c.want {
+			t.Errorf("%s: proxyAutoTakenOver = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSkysocksClientArgsWithExit(t *testing.T) {
+	conf := []string{"--addr", ":1080", "--reconnect", "--srv", "old"}
+	got := skysocksClientArgsWithExit(conf, "new")
+	want := []string{"--addr", ":1080", "--reconnect", "--srv", "new"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("args = %v, want %v", got, want)
+	}
+	if !slices.Equal(conf, []string{"--addr", ":1080", "--reconnect", "--srv", "old"}) {
+		t.Fatalf("configured args were modified: %v", conf)
+	}
+	if got := skysocksClientArgsWithExit(nil, "k"); !slices.Equal(got, []string{"app", "skysocks-client", "--addr", skyenv.SkysocksClientAddr, "--srv", "k"}) {
+		t.Fatalf("empty config args = %v", got)
+	}
+}
+
+// TestProxyAutoExitNotPersisted pins that the visor's own pick never reaches
+// the config, and that app state still reports it as the live exit.
+func TestProxyAutoExitNotPersisted(t *testing.T) {
+	exit, _ := cipher.GenerateKeyPair()
+	v := newProxyArgsVisor(t, []string{"--addr", ":1080", "--reconnect"})
+	if err := v.skysocksClientStartAuto(exit.Hex()); err != ErrProcNotAvailable {
+		t.Fatalf("skysocksClientStartAuto = %v, want %v", err, ErrProcNotAvailable)
+	}
+	if srv := argValue(v.conf.Launcher.Apps[0].Args, "--srv"); srv != "" {
+		t.Fatalf("auto start wrote --srv %s to the config", srv)
+	}
+
+	v.proxyAutoExitSet(exit.Hex())
+	cfgArgs := v.conf.Launcher.Apps[0].Args
+	st := &appserver.AppState{AppConfig: appserver.AppConfig{Name: skyenv.SkysocksClientName, Args: cfgArgs}}
+	v.annotatePinnedExit(st)
+	if st.AutoExit != exit.Hex() || argValue(st.Args, "--srv") != exit.Hex() {
+		t.Fatalf("app state auto_exit %q args %v, want exit %s", st.AutoExit, st.Args, exit.Hex())
+	}
+	if argValue(v.conf.Launcher.Apps[0].Args, "--srv") != "" {
+		t.Fatal("annotating app state changed the config args")
+	}
+	if pk, ok := v.browseDefaultExit(); !ok || pk.Hex() != exit.Hex() {
+		t.Fatalf("browseDefaultExit = %v %v, want the auto exit", pk, ok)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,6 +62,12 @@ func (v *Visor) annotatePinnedExit(st *appserver.AppState) {
 	}
 	st.PinnedExit = v.PinnedProxyExit()
 	st.PinnedExitError = v.PinnedProxyExitError()
+	// The visor's own pick is not in the config. Report it with the args the
+	// client runs with, so `proxy status` and the UI show the live exit.
+	if auto := v.ProxyAutoExit(); auto != "" && argValue(st.Args, "--srv") == "" {
+		st.AutoExit = auto
+		st.Args = append(slices.Clone(st.Args), "--srv", auto)
+	}
 }
 
 // App implements API.
@@ -548,14 +555,8 @@ func (v *Visor) StopVPNClient(appName string) error {
 	return ErrProcNotAvailable
 }
 
-// StartSkysocksClient implements API. A key given here is the operator's pin.
+// StartSkysocksClient implements API.
 func (v *Visor) StartSkysocksClient(serverKey string) error {
-	return v.startSkysocksClient(serverKey, false)
-}
-
-// startSkysocksClient starts skysocks-client, on serverKey when it is set.
-// chosenByVisor records the key as the visor's own pick, which it may replace.
-func (v *Visor) startSkysocksClient(serverKey string, chosenByVisor bool) error {
 	var envs []string
 	if v.tpM == nil {
 		return ErrTrpMangerNotAvailable
@@ -588,11 +589,6 @@ func (v *Visor) startSkysocksClient(serverKey string, chosenByVisor bool) error 
 				}
 				if err := v.SetAppPK(skyenv.SkysocksClientName, pk); err != nil {
 					return err
-				}
-				if chosenByVisor {
-					if err := v.conf.UpdateProxyAutoExit(pk.String()); err != nil {
-						return err
-					}
 				}
 			}
 			// A config entry with no args at all has nothing to preserve and
@@ -789,13 +785,6 @@ func (v *Visor) SetAppPK(appName string, pk cipher.PubKey) error {
 	)
 	if err := v.conf.UpdateAppArg(v.appL, appName, pkArgName, pk.String()); err != nil {
 		return err
-	}
-	// A key set through the API is the operator's pin. The auto-exit loop marks
-	// its own pick again right after.
-	if appName == skyenv.SkysocksClientName {
-		if err := v.conf.UpdateProxyAutoExit(""); err != nil {
-			return err
-		}
 	}
 
 	v.log.Infof("Updated %v PK", appName)
