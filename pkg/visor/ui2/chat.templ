@@ -263,17 +263,25 @@ templ chatBubble(c Chat, l ChatLine) {
 	<div class={ "tg-msg", templ.KV("out", l.Out), templ.KV("first", l.First), templ.KV("last", l.Last), templ.KV("mention", l.Mention) } data-msg={ l.ID } data-ts={ chatTSAttr(l) }>
 		if c.Mode == "groups" && !l.Out {
 			if l.Last {
-				<button class="tg-who tg-who-av" type="button" hx-get={ c.infoURL(l.From, ChatBridgeName(l.Text)) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.open-profile") } aria-label={ T(ctx, "ui2.chat.open-profile") }>
-					@chatAvatar(l.From, c.NameOf(l.From), c.avatarURL(l.From), "xs")
+				<button class="tg-who tg-who-av" type="button" hx-get={ c.infoURL(l.From, l.Bridged) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.open-profile") } aria-label={ T(ctx, "ui2.chat.open-profile") }>
+					if l.Bridged != "" {
+						@chatAvatar("tg:"+l.Bridged, l.Bridged, "", "xs")
+					} else {
+						@chatAvatar(l.From, c.NameOf(l.From), c.avatarURL(l.From), "xs")
+					}
 				</button>
 			} else {
 				<span class="tg-av-gap"></span>
 			}
 		}
 		<div class="tg-bubble">
-			if c.Mode == "groups" && !l.Out && l.First {
-				<button class="tg-who" type="button" hx-get={ c.infoURL(l.From, ChatBridgeName(l.Text)) } hx-target="#chat-info" hx-swap="outerHTML" aria-label={ T(ctx, "ui2.chat.open-profile") }>
-					@chatSender(c.NameOf(l.From), l.From, chatHue(l.From))
+			if c.Mode == "groups" && l.First && (!l.Out || l.Bridged != "") {
+				<button class="tg-who" type="button" hx-get={ c.infoURL(l.From, l.Bridged) } hx-target="#chat-info" hx-swap="outerHTML" aria-label={ T(ctx, "ui2.chat.open-profile") }>
+					if l.Bridged != "" {
+						@chatBridgeSender(l.Bridged, c.LabelOf(l.From))
+					} else {
+						@chatSender(c.NameOf(l.From), l.From, chatHue(l.From))
+					}
 				</button>
 			}
 			if l.Forwarded {
@@ -281,6 +289,9 @@ templ chatBubble(c Chat, l ChatLine) {
 			}
 			if l.Quote != "" {
 				<a class="tg-quote" href={ templ.SafeURL("#m-" + l.ReplyTo) } data-quote-of={ l.ReplyTo }>{ l.Quote }</a>
+			}
+			if l.BridgeReply != "" {
+				<div class="tg-quote">{ l.BridgeReply }</div>
 			}
 			if l.Deleted {
 				<div class="tg-text tg-deleted"><span class="mi">block</span>{ T(ctx, "skychat.message-deleted") }@chatMeta(c, l)</div>
@@ -292,6 +303,8 @@ templ chatBubble(c Chat, l ChatLine) {
 					for _, p := range c.TextParts(l.Text) {
 						if p.PK != "" {
 							<span class={ "tg-mention", templ.KV("me", p.PK == c.PK) } title={ p.PK }>{ p.Text }</span>
+						} else if p.URL != "" {
+							<a class="tg-link" href={ templ.SafeURL(p.URL) } title={ p.URL } target="_blank" rel="noopener noreferrer">{ p.Text }</a>
 						} else {
 							{ p.Text }
 						}
@@ -941,6 +954,12 @@ templ chatSender(name, pk, hue string) {
 	} else {
 		<span class={ "tg-from", "mono", hue } title={ pk } data-label-for={ pk }>{ chatShortKey(pk) }</span>
 	}
+}
+
+// chatBridgeSender is the Telegram sender of a relayed line, with a badge, a
+// color of its own and the relaying visor in the tooltip.
+templ chatBridgeSender(name, via string) {
+	<span class={ "tg-from", chatHue("tg:" + name) } title={ T(ctx, "ui2.chat.bridged-by", "name", via) }><span class="tg-badge-tg">{ T(ctx, "ui2.chat.telegram") }</span>{ name }</span>
 }
 
 // chatAvatarPick picks a picture: the page scales and crops it to a square of

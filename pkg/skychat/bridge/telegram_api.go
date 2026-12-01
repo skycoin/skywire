@@ -11,9 +11,11 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // TelegramBaseURL is the Bot API endpoint.
@@ -55,13 +57,17 @@ type TelegramChat struct {
 
 // TelegramMessage holds the fields of a message the bridge relays.
 type TelegramMessage struct {
-	MessageID  int64            `json:"message_id"`
-	From       *TelegramUser    `json:"from"`
-	SenderChat *TelegramChat    `json:"sender_chat"`
-	Chat       TelegramChat     `json:"chat"`
-	Text       string           `json:"text"`
-	Caption    string           `json:"caption"`
-	ReplyTo    *TelegramMessage `json:"reply_to_message"`
+	MessageID  int64         `json:"message_id"`
+	From       *TelegramUser `json:"from"`
+	SenderChat *TelegramChat `json:"sender_chat"`
+	Chat       TelegramChat  `json:"chat"`
+	Text       string        `json:"text"`
+	Caption    string        `json:"caption"`
+	// Entities mark spans of Text, such as a text_link whose target is not in
+	// the text. CaptionEntities do the same for Caption.
+	Entities        []TelegramEntity `json:"entities,omitempty"`
+	CaptionEntities []TelegramEntity `json:"caption_entities,omitempty"`
+	ReplyTo         *TelegramMessage `json:"reply_to_message"`
 
 	Photo     json.RawMessage `json:"photo,omitempty"`
 	Video     json.RawMessage `json:"video,omitempty"`
@@ -271,4 +277,44 @@ func (a *TelegramAPI) redact(err error) error {
 		return err
 	}
 	return errors.New(strings.ReplaceAll(err.Error(), a.Token, "<token>"))
+}
+
+// TelegramEntity is a span of a message's text. Offset and Length count
+// UTF-16 code units (https://core.telegram.org/bots/api#messageentity).
+type TelegramEntity struct {
+	Type   string `json:"type"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+	URL    string `json:"url,omitempty"`
+}
+
+// TelegramTextLinks writes each text_link entity of text as [text](url),
+// the form the skychat UIs show as a link with its target visible.
+func TelegramTextLinks(text string, es []TelegramEntity) string {
+	var links []TelegramEntity
+	for _, e := range es {
+		if e.Type == "text_link" && e.URL != "" && e.Length > 0 {
+			links = append(links, e)
+		}
+	}
+	if len(links) == 0 {
+		return text
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i].Offset < links[j].Offset })
+	u := utf16.Encode([]rune(text))
+	var b strings.Builder
+	at := 0
+	for _, e := range links {
+		end := e.Offset + e.Length
+		if e.Offset < at || end > len(u) || strings.ContainsAny(e.URL, "\n\r") {
+			continue
+		}
+		label := strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(string(utf16.Decode(u[e.Offset:end])))
+		b.WriteString(string(utf16.Decode(u[at:e.Offset])))
+		target := strings.NewReplacer(" ", "%20", "(", "%28", ")", "%29").Replace(e.URL)
+		b.WriteString("[" + label + "](" + target + ")")
+		at = end
+	}
+	b.WriteString(string(utf16.Decode(u[at:])))
+	return b.String()
 }

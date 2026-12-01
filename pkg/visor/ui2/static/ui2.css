@@ -840,3 +840,8 @@ input.tg-switch:checked::after { left: 21px; }
 .tg-compose.composing { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: 12px; }
 .tg-compose.composing .tg-compose-row { flex: 1; min-height: 0; }
 .tg-compose.composing textarea { align-self: stretch; height: auto; max-height: none; border-radius: 14px; resize: none; }
+
+/* Links in messages, and the badge on lines relayed from Telegram. */
+.tg-link { color: var(--tg-mention); text-decoration: underline; overflow-wrap: anywhere; }
+.tg-msg.out .tg-link { color: inherit; }
+.tg-badge-tg { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; background: #229ed9; color: #fff; font-size: 0.8em; font-weight: 600; line-height: 1.5; vertical-align: 1px; }

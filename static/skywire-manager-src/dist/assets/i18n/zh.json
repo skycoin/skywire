@@ -2375,7 +2375,9 @@
       "join-wait": "正在联系主机,最多可能需要一分钟。",
       "compose-open": "打开大编辑器",
       "compose-close": "关闭大编辑器",
-      "compose-help": "Enter 换行,Ctrl+Enter 或发送按钮发送。"
+      "compose-help": "Enter 换行,Ctrl+Enter 或发送按钮发送。",
+      "telegram": "Telegram",
+      "bridged-by": "由 {{ name }} 从 Telegram 转发"
     },
     "errors": {
       "visor-unavailable": "节点不可用。",

@@ -2375,7 +2375,9 @@
       "join-wait": "Contacting the host. This can take up to a minute.",
       "compose-open": "Open the large editor",
       "compose-close": "Close the large editor",
-      "compose-help": "Enter adds a new line. Ctrl+Enter or Send sends."
+      "compose-help": "Enter adds a new line. Ctrl+Enter or Send sends.",
+      "telegram": "Telegram",
+      "bridged-by": "Relayed from Telegram by {{ name }}"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",
