@@ -2,9 +2,11 @@ package com.skycoin.skywire
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -108,13 +110,26 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            SkywireTheme(darkTheme = ThemeMode.of(theme).isDark(isSystemInDarkTheme())) {
+            val dark = ThemeMode.of(theme).isDark(isSystemInDarkTheme())
+            // The bar icons follow the app's theme, not the phone's: the bare
+            // enableEdgeToEdge() above reads the system night mode only.
+            LaunchedEffect(dark) { enableEdgeToEdge(statusBarStyle(dark), navigationBarStyle(dark)) }
+
+            SkywireTheme(darkTheme = dark) {
                 BiometricGate {
                     SkywireApp()
                 }
             }
         }
     }
+
+    /** A transparent status bar with light icons on a dark theme and dark icons on a light one. */
+    private fun statusBarStyle(dark: Boolean): SystemBarStyle =
+        if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+
+    /** The navigation bar keeps the scrims androidx's own default uses, so 3-button icons stay readable. */
+    private fun navigationBarStyle(dark: Boolean): SystemBarStyle =
+        if (dark) SystemBarStyle.dark(NAV_SCRIM_DARK) else SystemBarStyle.light(NAV_SCRIM_LIGHT, NAV_SCRIM_DARK)
 
     /**
      * Show this Activity over the lock screen, wake the screen for it, and
@@ -200,5 +215,11 @@ class MainActivity : FragmentActivity() {
         intent.getStringExtra(VoiceCallReceiver.EXTRA_CALL_ID)
             ?.takeIf { it.isNotEmpty() }
             ?.let(VoiceCalls::requestAnswer)
+    }
+
+    private companion object {
+        // androidx.activity's DefaultLightScrim and DefaultDarkScrim, which are internal there.
+        val NAV_SCRIM_LIGHT = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+        val NAV_SCRIM_DARK = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
     }
 }
