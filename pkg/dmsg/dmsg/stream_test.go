@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -255,11 +254,8 @@ func TestLookupIP(t *testing.T) {
 		ip, err := dmsgC.LookupIP(context.Background(), srvs)
 		require.NoError(t, err)
 
-		if runtime.GOOS == "windows" {
-			require.Equal(t, net.ParseIP("127.0.0.1"), ip)
-		} else {
-			require.Equal(t, net.ParseIP("::1"), ip)
-		}
+		// The servers listen on 127.0.0.1, so the client is seen there on every OS.
+		require.Equal(t, net.ParseIP("127.0.0.1").To4(), ip.To4())
 
 		proofIP, proof, err := dmsgC.LookupIPProof(context.Background(), srvs)
 		require.NoError(t, err)
@@ -321,11 +317,7 @@ func TestLookupIP(t *testing.T) {
 			return err == nil
 		}, 10*time.Second, 200*time.Millisecond, "LookupIP failed: %v", err)
 
-		if runtime.GOOS == "windows" {
-			require.Equal(t, net.ParseIP("127.0.0.1"), ip)
-		} else {
-			require.Equal(t, net.ParseIP("::1"), ip)
-		}
+		require.Equal(t, net.ParseIP("127.0.0.1").To4(), ip.To4())
 
 		// Stop server B to trigger session cleanup on the client side.
 		require.NoError(t, srvB.Close())

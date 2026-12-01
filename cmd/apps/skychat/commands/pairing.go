@@ -63,6 +63,9 @@ var pairRPC visorapi.API
 // pairPollerCancel stops the SSE-bridge goroutine on shutdown.
 var pairPollerCancel context.CancelFunc
 
+// pairPollerStopped is closed when the SSE-bridge goroutine has returned.
+var pairPollerStopped chan struct{}
+
 // Structured-message envelope. Plain-text DMs continue to be sent
 // raw (no JSON envelope) so the existing CI tests are unchanged;
 // only pair-control messages use this format.
@@ -220,8 +223,11 @@ func startPairPoller(parent context.Context) {
 	}
 	ctx, cancel := context.WithCancel(parent) //nolint:gosec
 	pairPollerCancel = cancel
+	stopped := make(chan struct{})
+	pairPollerStopped = stopped
 
 	go func() {
+		defer close(stopped)
 		var since time.Time
 		ticker := time.NewTicker(pairPollInterval)
 		defer ticker.Stop()
@@ -343,6 +349,8 @@ func stopPairPoller() {
 	if pairPollerCancel != nil {
 		pairPollerCancel()
 		pairPollerCancel = nil
+		// A tick in flight reads pairing state, so wait for it to finish.
+		<-pairPollerStopped
 	}
 }
 
