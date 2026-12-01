@@ -43,6 +43,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymail"
 	"github.com/skycoin/skywire/pkg/transport"
+	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 	"github.com/skycoin/skywire/pkg/visor/rpcgrpc"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -221,8 +222,8 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 	}
 
 	err = launch.AutoStart(launcher.EnvMap{
-		skyenv.VPNClientName: vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs()),
-		skyenv.VPNServerName: vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, nil),
+		skyenv.VPNClientName: vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs(), v.arUDPAddress),
+		skyenv.VPNServerName: vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, nil, nil),
 	})
 
 	if err != nil {
@@ -601,8 +602,17 @@ func vpnDirectDmsgAddr(ses interface {
 	return net.JoinHostPort(u.Hostname(), port), true
 }
 
-// Make an env maker function for vpn application
-func vpnEnvMaker(conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs []string) launcher.EnvMaker {
+// arUDPAddress is the address resolver's sudph UDP address, or "" when unknown.
+func (v *Visor) arUDPAddress() string {
+	if r, ok := v.arClient.(addrresolver.UDPAddressReporter); ok {
+		return r.UDPAddress()
+	}
+	return ""
+}
+
+// vpnEnvMaker makes the env for the vpn apps: the addresses the tunnel must
+// route around. arUDPAddress, when set, gives the resolver's sudph UDP address.
+func vpnEnvMaker(conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs []string, arUDPAddress func() string) launcher.EnvMaker {
 	return func() ([]string, error) {
 		var envCfg vpn.DirectRoutesEnvConfig
 
@@ -635,6 +645,12 @@ func vpnEnvMaker(conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs
 		if conf.Transport != nil {
 			envCfg.TPDiscovery = conf.Transport.Discovery
 			envCfg.AddressResolver = conf.Transport.AddressResolver
+		}
+		// A dmsg:// resolver names no IP, but sudph dials its UDP address directly.
+		if ip, _, err := vpn.ParseIP(envCfg.AddressResolver); (err != nil || !ip.IsValid()) && arUDPAddress != nil {
+			if udp := arUDPAddress(); udp != "" {
+				envCfg.AddressResolver = udp
+			}
 		}
 
 		if conf.Routing != nil {
