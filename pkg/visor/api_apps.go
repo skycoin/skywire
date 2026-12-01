@@ -624,14 +624,13 @@ func (v *Visor) StopSkysocksClients() error {
 	}
 	if v.procM != nil {
 		for _, app := range v.conf.Launcher.Apps {
-			for _, args := range app.Args {
-				if args == skyenv.SkysocksClientName {
-					if _, err := v.appL.StopApp(app.Name); err != nil { //nolint:errcheck,gosec
-						v.log.WithError(err).Warnf("Failed to stop app %s", app.Name)
-					}
-					v.closeAppRouteGroups(app.Name)
-				}
+			if !skysocksClientApp(app.Name, app.Args) {
+				continue
 			}
+			if _, err := v.appL.StopApp(app.Name); err != nil { //nolint:errcheck,gosec
+				v.log.WithError(err).Warnf("Failed to stop app %s", app.Name)
+			}
+			v.closeAppRouteGroups(app.Name)
 		}
 		return nil
 	}

@@ -142,10 +142,32 @@ func (v *Visor) proxyAutoClientTakenOver(log *logging.Logger, expectRunning bool
 	return true
 }
 
-// proxyAutoClientStop stops the client the loop started and forgets its exit.
-func (v *Visor) proxyAutoClientStop() {
+// skysocksClientApp reports whether a launcher entry is a skysocks client: the
+// skysocks-client entry, or one added under another name that runs its binary.
+// A browser visor's entry carries no binary token in its args.
+func skysocksClientApp(name string, args []string) bool {
+	return name == skyenv.SkysocksClientName || slices.Contains(args, skyenv.SkysocksClientName)
+}
+
+// proxyAutoClientStop stops the client the loop started, forgets its exit, and
+// waits up to 10s for the proc to go, so the next takeover check does not read
+// the client being stopped as one the operator started.
+func (v *Visor) proxyAutoClientStop(ctx context.Context) {
 	v.proxyAutoExitSet("")
 	_ = v.StopSkysocksClients() //nolint:errcheck
+	for range 20 {
+		if v.procM == nil {
+			return
+		}
+		if proc, ok := v.procM.ProcByName(skyenv.SkysocksClientName); !ok || proc == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 // proxyClientConnected reports whether skysocks-client says it has a session.
@@ -238,7 +260,7 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
 			if v.proxyAutoClientTakenOver(log, true) {
 				return
 			}
-			v.proxyAutoClientStop()
+			v.proxyAutoClientStop(ctx)
 		}
 	}
 }
