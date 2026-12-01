@@ -48,6 +48,11 @@ func TestOwnGroupFileEchoWaitsForAnswer(t *testing.T) {
 // TestOtherGroupFileIsNotHeld: a file post nobody here sent goes out at once.
 func TestOtherGroupFileIsNotHeld(t *testing.T) {
 	withLifecycleEnv(t)
+	// A peer's photo is pulled on arrival. Stub the pull so its goroutine
+	// does not read chatCtrl while the cleanup restores it.
+	old := clipPull
+	clipPull = func(cipher.PubKey, string, string) {}
+	t.Cleanup(func() { clipPull = old; clearRequestedFile("f-peer") })
 	sub, unsub := hub.subscribe()
 	defer unsub()
 
