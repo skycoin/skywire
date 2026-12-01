@@ -295,3 +295,30 @@ func TestCopy(t *testing.T) {
 		})
 	}
 }
+
+func TestAddressUnspecified(t *testing.T) {
+	cases := map[string]bool{
+		"[::]:45841":           true,
+		"0.0.0.0:8081":         true,
+		":8081":                true,
+		"1.2.3.4:8081":         false,
+		"[2001:db8::1]:8081":   false,
+		"dmsg.example.com:443": false,
+		"127.0.0.1:8081":       false,
+		"":                     false,
+	}
+	for addr, want := range cases {
+		assert.Equal(t, want, disc.AddressUnspecified(addr), addr)
+	}
+}
+
+func TestValidateUnspecifiedServerAddress(t *testing.T) {
+	pk, sk := cipher.GenerateKeyPair()
+	entry := disc.NewServerEntry(pk, 0, "[::]:45841", 10)
+	require.NoError(t, entry.Sign(sk))
+	assert.ErrorIs(t, entry.Validate(false), disc.ErrValidationUnspecifiedServerAddress)
+
+	entry = disc.NewServerEntry(pk, 0, "1.2.3.4:45841", 10)
+	require.NoError(t, entry.Sign(sk))
+	assert.NoError(t, entry.Validate(false))
+}

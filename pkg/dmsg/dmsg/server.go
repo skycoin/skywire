@@ -432,6 +432,9 @@ func (s *Server) SetAdvertisedAddr(lis net.Listener, addr *string) {
 	if *addr == "" {
 		s.log.Warn("We are using a local addr as the advertised addr. This should only be done in a local test env.")
 		*addr = lis.Addr().String()
+		if disc.AddressUnspecified(*addr) {
+			s.log.WithField("listen_addr", *addr).Warn("No public address is set and the listener is bound to all interfaces, so the server is not registered in discovery.")
+		}
 	}
 	s.addr = *addr
 	close(s.addrDone)
