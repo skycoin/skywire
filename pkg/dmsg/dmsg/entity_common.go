@@ -685,7 +685,9 @@ func (c *EntityCommon) updateServerEntry(ctx context.Context, addr, addrV6 strin
 		if ep.AdvertisedAddr != "" {
 			epAddr = ep.AdvertisedAddr
 		}
-		if epAddr == "" {
+		// A bind address such as [::]:port is not dialable, so register no
+		// server half rather than one discovery refuses and clients cannot use.
+		if epAddr == "" || disc.AddressUnspecified(epAddr) {
 			continue
 		}
 		// V6 follows the same per-endpoint-override semantics as v4:

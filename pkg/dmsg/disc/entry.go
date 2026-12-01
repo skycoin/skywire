@@ -4,6 +4,7 @@ package disc
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -51,27 +52,30 @@ var (
 	ErrValidationServerAddress = NewEntryValidationError("advertising localhost listening address is not allowed in production mode")
 	// ErrValidationEmptyServerAddress occurs when a server entry is submitted with an empty address.
 	ErrValidationEmptyServerAddress = NewEntryValidationError("server address cannot be empty")
+	// ErrValidationUnspecifiedServerAddress occurs when a server entry advertises a bind address such as [::]:port.
+	ErrValidationUnspecifiedServerAddress = NewEntryValidationError("server address host cannot be unspecified")
 	// ErrUnauthorizedNetworkMonitor occurs in case of invalid network monitor key
 	ErrUnauthorizedNetworkMonitor = errors.New("invalid network monitor key")
 
 	errReverseMap = map[string]error{
-		ErrKeyNotFound.Error():                  ErrKeyNotFound,
-		ErrNoAvailableServers.Error():           ErrNoAvailableServers,
-		ErrUnexpected.Error():                   ErrUnexpected,
-		ErrUnauthorized.Error():                 ErrUnauthorized,
-		ErrBadInput.Error():                     ErrBadInput,
-		ErrValidationNonZeroSequence.Error():    ErrValidationNonZeroSequence,
-		ErrValidationNilEphemerals.Error():      ErrValidationNilEphemerals,
-		ErrValidationNilKeys.Error():            ErrValidationNilKeys,
-		ErrValidationNonNilEphemerals.Error():   ErrValidationNonNilEphemerals,
-		ErrValidationNoSignature.Error():        ErrValidationNoSignature,
-		ErrValidationNoVersion.Error():          ErrValidationNoVersion,
-		ErrValidationNoClientOrServer.Error():   ErrValidationNoClientOrServer,
-		ErrValidationWrongSequence.Error():      ErrValidationWrongSequence,
-		ErrValidationWrongTime.Error():          ErrValidationWrongTime,
-		ErrValidationOutdatedTime.Error():       ErrValidationOutdatedTime,
-		ErrValidationServerAddress.Error():      ErrValidationServerAddress,
-		ErrValidationEmptyServerAddress.Error(): ErrValidationEmptyServerAddress,
+		ErrKeyNotFound.Error():                        ErrKeyNotFound,
+		ErrNoAvailableServers.Error():                 ErrNoAvailableServers,
+		ErrUnexpected.Error():                         ErrUnexpected,
+		ErrUnauthorized.Error():                       ErrUnauthorized,
+		ErrBadInput.Error():                           ErrBadInput,
+		ErrValidationNonZeroSequence.Error():          ErrValidationNonZeroSequence,
+		ErrValidationNilEphemerals.Error():            ErrValidationNilEphemerals,
+		ErrValidationNilKeys.Error():                  ErrValidationNilKeys,
+		ErrValidationNonNilEphemerals.Error():         ErrValidationNonNilEphemerals,
+		ErrValidationNoSignature.Error():              ErrValidationNoSignature,
+		ErrValidationNoVersion.Error():                ErrValidationNoVersion,
+		ErrValidationNoClientOrServer.Error():         ErrValidationNoClientOrServer,
+		ErrValidationWrongSequence.Error():            ErrValidationWrongSequence,
+		ErrValidationWrongTime.Error():                ErrValidationWrongTime,
+		ErrValidationOutdatedTime.Error():             ErrValidationOutdatedTime,
+		ErrValidationServerAddress.Error():            ErrValidationServerAddress,
+		ErrValidationEmptyServerAddress.Error():       ErrValidationEmptyServerAddress,
+		ErrValidationUnspecifiedServerAddress.Error(): ErrValidationUnspecifiedServerAddress,
 	}
 )
 
@@ -315,6 +319,10 @@ func (e *Entry) Validate(validateTimestamp bool) error {
 		return ErrValidationEmptyServerAddress
 	}
 
+	if e.Server != nil && AddressUnspecified(e.Server.Address) {
+		return ErrValidationUnspecifiedServerAddress
+	}
+
 	if validateTimestamp {
 		now, ts := time.Now(), time.Unix(0, e.Timestamp)
 		earliestAcceptable := now.Add(-entryLifetime)
@@ -380,4 +388,19 @@ func Copy(dst, src *Entry) {
 	// Protocol is signed like every other field; dropping it here silently
 	// stripped "quic" from entries read back through the mock discovery.
 	dst.Protocol = src.Protocol
+}
+
+// AddressUnspecified reports whether the host of addr is empty or an
+// unspecified IP (0.0.0.0, ::), a bind address no peer can dial.
+func AddressUnspecified(addr string) bool {
+	i := strings.LastIndexByte(addr, ':')
+	if i < 0 {
+		return false
+	}
+	host := strings.TrimSuffix(strings.TrimPrefix(addr[:i], "["), "]")
+	if host == "" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsUnspecified()
 }

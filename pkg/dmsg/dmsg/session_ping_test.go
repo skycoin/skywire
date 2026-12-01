@@ -31,7 +31,7 @@ func TestSessionPing_YamuxStreamRoundTrip(t *testing.T) {
 	pkSrv, skSrv := GenKeyPair(t, "server")
 	srv := NewServer(pkSrv, skSrv, dc, &ServerConfig{MaxSessions: 10, UpdateInterval: 0}, nil)
 	srv.SetLogger(logging.MustGetLogger("server"))
-	lisSrv, err := net.Listen("tcp", "")
+	lisSrv, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	go func() { _ = srv.Serve(lisSrv, "") }() //nolint:errcheck
 

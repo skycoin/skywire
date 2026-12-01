@@ -34,7 +34,7 @@ func TestStream(t *testing.T) {
 	}
 	srv := NewServer(pkSrv, skSrv, dc, srvConf, nil)
 	srv.SetLogger(logging.MustGetLogger("server"))
-	lisSrv, err := net.Listen("tcp", "")
+	lisSrv, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	// Serve dmsg server.
@@ -225,7 +225,7 @@ func TestLookupIP(t *testing.T) {
 	}
 	srv := NewServer(pkSrvA, skSrvB, dc, srvConf, nil)
 	srv.SetLogger(logging.MustGetLogger("server"))
-	lisSrv, err := net.Listen("tcp", "")
+	lisSrv, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	// Serve dmsg server.
@@ -297,7 +297,7 @@ func TestLookupIP(t *testing.T) {
 		pkSrvB, skSrvB := GenKeyPair(t, "server_B")
 		srvB := NewServer(pkSrvB, skSrvB, dc, srvConf, nil)
 		srvB.SetLogger(logging.MustGetLogger("server_B"))
-		lisSrvB, err := net.Listen("tcp", "")
+		lisSrvB, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 
 		// Serve dmsg server B.
@@ -367,7 +367,7 @@ func TestInvalidPublicKeyNoPanic(t *testing.T) {
 	}
 	srv := NewServer(pkSrv, skSrv, dc, srvConf, nil)
 	srv.SetLogger(logging.MustGetLogger("server"))
-	lisSrv, err := net.Listen("tcp", "")
+	lisSrv, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	// Serve dmsg server.
