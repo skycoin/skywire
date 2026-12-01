@@ -127,12 +127,12 @@ Output:
 
 		if !traceQuiet {
 			cmdutil.Eprintf("trace: %s -> %s (rf=%s, max-hops=%d)\n",
-				shortPK(srcPK), shortPK(dstPK), traceRfURL, traceMaxHops)
+				srcPK, dstPK, traceRfURL, traceMaxHops)
 		}
 
 		hops := fetchForwardRoute(cmd, rpcClient, srcPK, dstPK)
 		if len(hops) == 0 {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("no route found %s -> %s", shortPK(srcPK), shortPK(dstPK)))
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("no route found %s -> %s", srcPK, dstPK))
 		}
 
 		// Each Hop.To is the visor at the END of that hop. Walking
@@ -297,15 +297,4 @@ func bestOfDmsgPings(rc visorapi.API, pk cipher.PubKey, samples int) (time.Durat
 		return 0, fmt.Errorf("no successful samples")
 	}
 	return best, nil
-}
-
-// shortPK trims a 66-char hex PK to first/last 6 chars for the
-// stderr preamble. Not used in the table (PKs there are full so
-// scripts can grep on them).
-func shortPK(pk cipher.PubKey) string {
-	s := pk.String()
-	if len(s) < 14 {
-		return s
-	}
-	return s[:6] + "…" + s[len(s)-6:]
 }

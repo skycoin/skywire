@@ -43,11 +43,14 @@ func TestRenderProxyRouteNamesTheExitNotTheLocalVisor(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := renderProxyRoute([]muxRouteGroupInfo{dialedRG(tc.farEnd)}, nil)
-			if !strings.Contains(out, shortPK(exitHexPK)) {
-				t.Fatalf("the exit %s is missing from the route line: %q", shortPK(exitHexPK), out)
+			if !strings.Contains(out, exitHexPK) {
+				t.Fatalf("the exit %s is missing from the route line: %q", exitHexPK, out)
 			}
-			if strings.Contains(out, shortPK(localHexPK)) {
-				t.Fatalf("the LOCAL visor %s was printed as the route's far end: %q", shortPK(localHexPK), out)
+			if strings.Contains(out, "…") {
+				t.Fatalf("a public key was shortened: %q", out)
+			}
+			if strings.Contains(out, localHexPK) {
+				t.Fatalf("the LOCAL visor %s was printed as the route's far end: %q", localHexPK, out)
 			}
 			// The group's own port handle is the one `proxy mux set --rg` takes,
 			// so it must still be printed.

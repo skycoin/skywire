@@ -82,7 +82,7 @@ func printConverge(r *visorapi.DmsgConvergeResult) {
 		if s.Preferred != "" && s.Preferred != s.Carrier {
 			mark = fmt.Sprintf("  (prefers %s)", s.Preferred)
 		}
-		cmdutil.Printf("  %s  %-4s  %s%s\n", s.ServerPK.Hex()[:8], s.Carrier, s.Addr, mark)
+		cmdutil.Printf("  %s  %-4s  %s%s\n", s.ServerPK.Hex(), s.Carrier, s.Addr, mark)
 		if s.Note != "" {
 			cmdutil.Printf("        ↳ %s\n", s.Note)
 		}

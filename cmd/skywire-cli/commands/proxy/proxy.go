@@ -867,7 +867,7 @@ func renderProxyRoute(rgs []muxRouteGroupInfo, direct []directStreamInfo) string
 		if len(rg.Legs) == 1 {
 			plural = "leg"
 		}
-		fmt.Fprintf(&sb, "Route: %d %s to %s  (rg %d)", len(rg.Legs), plural, shortPK(rg.farEnd()), rg.Desc.DstPort)
+		fmt.Fprintf(&sb, "Route: %d %s to %s  (rg %d)", len(rg.Legs), plural, rg.farEnd(), rg.Desc.DstPort)
 		slices.SortStableFunc(rg.Legs, func(x, y muxLegInfo) int {
 			return cmp.Compare(x.Index, y.Index)
 		})
@@ -876,7 +876,7 @@ func renderProxyRoute(rgs []muxRouteGroupInfo, direct []directStreamInfo) string
 			if leg.LatencyMS > 0 {
 				lat = fmt.Sprintf(" %.0fms", leg.LatencyMS)
 			}
-			fmt.Fprintf(&sb, "  [%d] %s→%s%s", leg.Index, leg.TpType, shortPK(leg.RemotePK), lat)
+			fmt.Fprintf(&sb, "  [%d] %s→%s%s", leg.Index, leg.TpType, leg.RemotePK, lat)
 		}
 		if len(rg.Legs) == 1 {
 			sb.WriteString("  (single leg — no failover; grow with `proxy mux set`)")

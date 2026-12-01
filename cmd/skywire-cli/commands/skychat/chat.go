@@ -66,13 +66,3 @@ Requires the skychat app to be running (default --addr 127.0.0.1:8001).`,
 		}
 	},
 }
-
-// shortPK abbreviates a public key for display in fixed-width panes: the
-// first 12 chars uniquely identify any peer in practice and keep the visual
-// alignment clean.
-func shortPK(pk string) string {
-	if len(pk) <= 12 {
-		return pk
-	}
-	return pk[:12] + "…"
-}

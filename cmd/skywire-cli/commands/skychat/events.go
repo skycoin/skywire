@@ -211,9 +211,9 @@ func emitEvent(out io.Writer, jsonMode bool, payload []byte, lastSeq *uint64, se
 // formatEvent renders a human one-liner for non-JSON mode.
 func formatEvent(ev cliChatEvent) string {
 	ts := ev.TS.Local().Format("15:04:05")
-	who := shortPK(ev.From)
+	who := ev.From
 	if ev.Dir == "out" && ev.To != "" {
-		who = shortPK(ev.From) + "→" + shortPK(ev.To)
+		who = ev.From + "→" + ev.To
 	}
 	scope := ev.Channel
 	if ev.GroupID != "" {

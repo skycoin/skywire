@@ -217,7 +217,7 @@ func runForeach(ctx context.Context, targets []string, template string) []foreac
 			results[work.i] = r
 			resultsMu.Unlock()
 			if !foreachQuiet {
-				cmdutil.Printf("=== [%d] %s ===\n", r.Index, shortTarget(r.Target))
+				cmdutil.Printf("=== [%d] %s ===\n", r.Index, r.Target)
 				if r.Stdout != "" {
 					cmdutil.Print(r.Stdout)
 					if !strings.HasSuffix(r.Stdout, "\n") {
@@ -326,14 +326,4 @@ func expandTargets(spec string) ([]string, error) {
 		out = append(out, tok)
 	}
 	return out, nil
-}
-
-// shortTarget shortens a 66-char hex PK for the header line.
-// Anything that's not 66 chars passes through verbatim (operator
-// might be passing an alias or some other token).
-func shortTarget(t string) string {
-	if len(t) == 66 {
-		return t[:6] + "…" + t[len(t)-6:]
-	}
-	return t
 }

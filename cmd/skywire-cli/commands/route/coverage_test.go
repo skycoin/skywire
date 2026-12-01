@@ -316,13 +316,6 @@ func TestFormatRSNStats(t *testing.T) {
 
 // --- trace.go --------------------------------------------------------
 
-func TestShortPK(t *testing.T) {
-	pk := mustPK(t)
-	short := shortPK(pk)
-	require.Contains(t, short, "…")
-	require.Less(t, len(short), len(pk.String()))
-}
-
 func TestBestOfDmsgPings(t *testing.T) {
 	// The mock's DmsgPingOnce returns (0, nil), so no sample beats zero
 	// and the function reports "no successful samples".

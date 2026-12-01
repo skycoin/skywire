@@ -269,7 +269,7 @@ func runMuxPlotStream(cmd *cobra.Command) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	muxPlotSubject = fmt.Sprintf("mux→%s r%d%s", shortPK(muxPlotPK), muxPlotRoutes, leadIf(" ", muxPlotPolicy))
+	muxPlotSubject = fmt.Sprintf("mux→%s r%d%s", muxPlotPK, muxPlotRoutes, leadIf(" ", muxPlotPolicy))
 
 	client, err := rpcgrpc.NewPingClient(clirpc.Addr)
 	if err != nil {
@@ -516,7 +516,7 @@ func hopLabel(pk string) string {
 	if pk == "" {
 		return "direct"
 	}
-	return shortPK(pk)
+	return pk
 }
 
 // leadIf returns prefix+s when s is non-empty, else "".
@@ -549,7 +549,7 @@ func updateTracks(tracks map[int]*legTrack, rg muxRouteGroupInfo) {
 		seen[leg.Index] = true
 		t, ok := tracks[leg.Index]
 		if !ok {
-			t = newLegTrack(fmt.Sprintf("R%d·%s·%s", leg.Index, leg.TpType, shortPK(leg.RemotePK)),
+			t = newLegTrack(fmt.Sprintf("R%d·%s·%s", leg.Index, leg.TpType, leg.RemotePK),
 				plotPalette[len(tracks)%len(plotPalette)])
 			tracks[leg.Index] = t
 		}
