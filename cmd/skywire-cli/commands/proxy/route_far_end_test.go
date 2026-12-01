@@ -75,3 +75,37 @@ func TestSnapshotFromGroupsExitIsTheFarEnd(t *testing.T) {
 		t.Fatalf("exit_pk = %s, want the far end %s", got, exitHexPK)
 	}
 }
+
+// A pooled standby tunnel is single-leg by design, so `proxy status` must
+// label it and keep the no-failover warning for groups carrying traffic.
+func TestRenderProxyRouteWarnsOnlyOnActiveSingleLeg(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		role      string
+		reserve   bool
+		wantLabel string
+		wantWarn  bool
+	}{
+		{"active", "active", false, "", true},
+		{"visor sent no role", "", false, "", true},
+		{"standby", "standby", false, "[standby]", false},
+		{"snubbed", "snubbed", false, "[snubbed]", false},
+		{"leg reserve", "", true, "[leg reserve]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rg := dialedRG(exitHexPK)
+			rg.TunnelRole = tc.role
+			rg.LegReserve = tc.reserve
+			out := renderProxyRoute([]muxRouteGroupInfo{rg}, nil)
+			if got := strings.Contains(out, "no failover"); got != tc.wantWarn {
+				t.Fatalf("no-failover warning = %v, want %v: %q", got, tc.wantWarn, out)
+			}
+			if tc.wantLabel != "" && !strings.Contains(out, tc.wantLabel) {
+				t.Fatalf("label %s missing: %q", tc.wantLabel, out)
+			}
+			if tc.wantLabel == "" && strings.Contains(out, "[standby]") {
+				t.Fatalf("an active group was labeled: %q", out)
+			}
+		})
+	}
+}
