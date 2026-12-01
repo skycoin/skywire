@@ -116,6 +116,7 @@ templ chatDirectMain(c Chat) {
 
 templ chatDown() {
 	<button class="tg-down" type="button" data-chat-down hidden title={ T(ctx, "ui2.chat.scroll-bottom") } aria-label={ T(ctx, "ui2.chat.scroll-bottom") }><span class="mi">keyboard_arrow_down</span><span class="tg-down-n" data-down-count hidden></span></button>
+	<button class="tg-fresh" type="button" data-chat-fresh hidden title={ T(ctx, "ui2.chat.scroll-bottom") }><span class="mi">arrow_downward</span><span data-fresh-count></span> { T(ctx, "ui2.chat.new-messages") }</button>
 }
 
 // chatAvatar is the round picture of a chat: its image when there is one,

@@ -575,16 +575,61 @@ document.addEventListener('DOMContentLoaded', function () {
 			}
 			return;
 		}
-		if (e.target.closest('[data-chat-down]')) {
+		if (e.target.closest('[data-chat-down], [data-chat-fresh]')) {
 			var l = log();
+			if (e.target.closest('[data-chat-fresh]') && window.getSelection) window.getSelection().removeAllRanges();
 			if (l) l.scrollTo({ top: l.scrollHeight, behavior: 'smooth' });
 		}
 	});
 
-	// A poll that brings nothing new is not swapped in, and a swap keeps the
-	// reader's place before the browser paints: at the bottom it follows new
-	// messages, scrolled up it stays put and the down button shows a dot.
-	var fromEnd = 0, prevTop = 0, height = 0, first = true, swapped = false, last = {}, lastSeen = '';
+	// A poll that brings nothing new is answered 204 and not swapped in. A
+	// swap keeps the reader's place: at the bottom it follows new messages.
+	// While the reader is scrolled up or has text selected nothing is
+	// swapped, and a pill counts the new messages waiting below.
+	var fromEnd = 0, prevTop = 0, height = 0, first = true, swapped = false, last = {}, hash = {}, lastSeen = '', held = false, heldPoke = 0;
+	function logAway(l) { return l.scrollHeight - l.scrollTop - l.clientHeight >= 40; }
+	function logPicked(l) {
+		var s = window.getSelection && window.getSelection();
+		return !!(s && !s.isCollapsed && s.rangeCount && (l.contains(s.anchorNode) || l.contains(s.focusNode)));
+	}
+	function logKeys(el) {
+		var k = {};
+		el.querySelectorAll('.tg-msg[data-msg]').forEach(function (m) { k[m.getAttribute('data-msg') + '@' + m.getAttribute('data-ts')] = !m.classList.contains('out'); });
+		return k;
+	}
+	function freshShow(n) {
+		var p = document.querySelector('[data-chat-fresh]');
+		if (!p) return;
+		var c = p.querySelector('[data-fresh-count]');
+		if (c) c.textContent = n > 99 ? '99+' : String(n);
+		p.hidden = n === 0;
+	}
+	// freshCount is the number of inbound messages in a held response that
+	// the shown log does not have yet.
+	function freshCount(l, resp) {
+		var t = document.createElement('template');
+		t.innerHTML = resp;
+		var nl = t.content.querySelector('#chat-log');
+		if (!nl) return 0;
+		var have = logKeys(l), got = logKeys(nl), n = 0;
+		Object.keys(got).forEach(function (k) { if (got[k] && !(k in have)) n++; });
+		return n;
+	}
+	// heldRelease fetches the log again once the reader is back at the bottom
+	// with nothing selected.
+	function heldRelease() {
+		var l = log();
+		if (!held || !l || logAway(l) || logPicked(l)) return;
+		clearTimeout(heldPoke);
+		heldPoke = setTimeout(function () { if (window.htmx) window.htmx.trigger(document.body, 'chat:new'); }, 100);
+	}
+	document.addEventListener('selectionchange', heldRelease);
+	document.addEventListener('htmx:configRequest', function (e) {
+		var l = log();
+		if (!l || e.detail.elt !== l || e.detail.verb !== 'get') return;
+		var h = hash[e.detail.path];
+		if (h) e.detail.headers['X-UI2-Hash'] = h;
+	});
 	// down shows the jump button while the reader is scrolled up, with the
 	// count of inbound messages that arrived below the last one they saw.
 	function down() {
@@ -619,16 +664,28 @@ document.addEventListener('DOMContentLoaded', function () {
 	window.addEventListener('pagehide', posSave);
 	document.addEventListener('htmx:beforeSwap', function (e) {
 		var l = log();
-		if (!l || e.detail.target !== l) return;
-		var rc = e.detail.requestConfig || {}, key = rc.path || 'log';
+		if (!l || e.detail.target !== l || !e.detail.shouldSwap) return;
+		var rc = e.detail.requestConfig || {}, key = rc.path || 'log', resp = e.detail.serverResponse;
 		if (rc.verb === 'get') {
-			if (last[key] === e.detail.serverResponse) { e.detail.shouldSwap = false; return; }
-			last[key] = e.detail.serverResponse;
+			var h = (e.detail.xhr && e.detail.xhr.getResponseHeader('X-UI2-Hash')) || '';
+			if (last[key] === resp) { e.detail.shouldSwap = false; hash[key] = h; return; }
+			if (logAway(l) || logPicked(l)) {
+				// The room list and pins still update out of band.
+				e.detail.swapOverride = 'none';
+				held = true;
+				freshShow(freshCount(l, resp));
+				return;
+			}
+			last[key] = resp;
+			hash[key] = h;
 			fromEnd = l.scrollHeight - l.scrollTop - l.clientHeight;
 		} else {
 			last = {};
+			hash = {};
 			fromEnd = 0;
 		}
+		held = false;
+		freshShow(0);
 		prevTop = l.scrollTop;
 		height = l.scrollHeight;
 		swapped = true;
@@ -657,6 +714,7 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('scroll', function (e) {
 		if (!e.target || e.target.id !== 'chat-log') return;
 		down();
+		heldRelease();
 		clearTimeout(posTimer);
 		posTimer = setTimeout(posSave, 150);
 	}, true);
@@ -671,13 +729,27 @@ document.addEventListener('DOMContentLoaded', function () {
 		e.preventDefault();
 		if (e.target.form && e.target.value.trim()) e.target.form.requestSubmit();
 	});
-	function grow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, window.innerHeight * 0.4) + 'px'; }
+	// It grows up to half the window and then scrolls. A height dragged with
+	// the resize handle stays as the least it shows until the message is sent.
+	function grow(ta) {
+		ta.style.height = 'auto';
+		ta.style.height = Math.min(Math.max(ta.scrollHeight + 2, ta.dragged || 0), window.innerHeight * 0.5) + 'px';
+	}
 	document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-enter-send]')) grow(e.target); });
+	document.addEventListener('pointerdown', function (e) {
+		var ta = e.target;
+		if (!ta.matches || !ta.matches('[data-enter-send]')) return;
+		var h = ta.offsetHeight;
+		document.addEventListener('pointerup', function up() {
+			document.removeEventListener('pointerup', up);
+			if (Math.abs(ta.offsetHeight - h) > 2) ta.dragged = ta.offsetHeight;
+		});
+	});
 	document.addEventListener('htmx:afterRequest', function (e) {
 		var el = e.detail.elt;
 		if (!e.detail.successful || !el || !el.matches || !el.matches('form[data-reset-on-ok]')) return;
 		var ta = el.querySelector('textarea');
-		if (ta) { ta.value = ''; grow(ta); ta.focus(); }
+		if (ta) { ta.value = ''; ta.dragged = 0; grow(ta); ta.focus(); }
 		var ri = el.querySelector('[data-reply-input]');
 		if (ri) { ri.value = ''; el.querySelector('[data-reply-show]').hidden = true; }
 		var mi = el.querySelector('[data-mention-input]');
@@ -991,9 +1063,22 @@ document.addEventListener('DOMContentLoaded', function () {
 			t.title = t.getAttribute('data-' + (s || 'sent')) || '';
 		});
 	}
+	// streamAbout says whether event d is about the open chat. Events for
+	// other chats reach the list through the log's poll.
+	function streamAbout(d) {
+		var r = root(), open = r && r.getAttribute('data-chat-open');
+		if (!open) return false;
+		if (r.getAttribute('data-chat-mode') === 'groups') return d.group_id === open;
+		if (d.group_id) return false;
+		if (d.channel === 'file-ready' || d.channel === 'file-refused') {
+			var l = log();
+			return !!(l && d.file_id && l.innerHTML.indexOf(d.file_id) >= 0);
+		}
+		return d.sender === open || d.to === open || d.peer === open;
+	}
 	function stream() {
 		var r = root();
-		if (!r || es || !window.EventSource || r.getAttribute('data-chat-mode') !== 'dm') return;
+		if (!r || es || !window.EventSource) return;
 		var conn = r.querySelector('[data-chat-conn]');
 		function state(on) {
 			if (!conn) return;
@@ -1012,6 +1097,7 @@ document.addEventListener('DOMContentLoaded', function () {
 				if ((d.status === 'received' || d.status === 'read') && d.id && ticks[d.id] !== 'read') { ticks[d.id] = d.status; applyTicks(); return; }
 				if (d.status !== 'deleted') return;
 			}
+			if (!streamAbout(d)) return;
 			clearTimeout(poke);
 			poke = setTimeout(function () { if (window.htmx) window.htmx.trigger(document.body, 'chat:new'); }, 250);
 		};

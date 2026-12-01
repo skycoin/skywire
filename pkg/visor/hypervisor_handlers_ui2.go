@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -177,19 +179,51 @@ func (hv *Hypervisor) render(w http.ResponseWriter, r *http.Request, cs ...templ
 }
 
 func (hv *Hypervisor) renderStatus(w http.ResponseWriter, r *http.Request, code int, cs ...templ.Component) {
+	b, ok := hv.renderBytes(w, r, cs...)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_, _ = w.Write(b) //nolint:errcheck,gosec
+}
+
+func (hv *Hypervisor) renderBytes(w http.ResponseWriter, r *http.Request, cs ...templ.Component) ([]byte, bool) {
 	ctx := hv.ui2Ctx(r)
 	var buf bytes.Buffer
 	for _, c := range cs {
 		if err := c.Render(ctx, &buf); err != nil {
 			httputil.GetLogger(r).WithError(err).Warn("ui2: render")
 			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return nil, false
 		}
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	return buf.Bytes(), true
+}
+
+// ui2PollHashHeader carries the hash of a polled region's response. The page
+// sends back the last one it showed and an unchanged poll gets 204, no swap.
+const ui2PollHashHeader = "X-UI2-Hash"
+
+// renderPolled renders like render, but answers 204 when the response is the
+// one the page already shows.
+func (hv *Hypervisor) renderPolled(w http.ResponseWriter, r *http.Request, cs ...templ.Component) {
+	b, ok := hv.renderBytes(w, r, cs...)
+	if !ok {
+		return
+	}
+	h := fnv.New64a()
+	_, _ = h.Write(b) //nolint:errcheck,gosec // a hash never fails to write
+	sum := strconv.FormatUint(h.Sum64(), 36)
+	w.Header().Set(ui2PollHashHeader, sum)
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_, _ = w.Write(buf.Bytes()) //nolint:errcheck,gosec
+	if r.Header.Get(ui2PollHashHeader) == sum {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(b) //nolint:errcheck,gosec
 }
 
 // ui2T translates key for the request's language.

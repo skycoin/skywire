@@ -2367,7 +2367,8 @@
       "slow-mode": "慢速模式",
       "slow-off": "关闭",
       "slow-help": "成员在每个间隔内只能发送一条消息。",
-      "slow-wait": "慢速模式：{{ time }} 后可再次发送"
+      "slow-wait": "慢速模式：{{ time }} 后可再次发送",
+      "new-messages": "条新消息"
     },
     "errors": {
       "visor-unavailable": "节点不可用。",
