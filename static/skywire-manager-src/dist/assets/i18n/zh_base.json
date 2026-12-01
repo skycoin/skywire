@@ -2367,7 +2367,8 @@
       "slow-mode": "Slow mode",
       "slow-off": "Off",
       "slow-help": "Members can send one message per interval.",
-      "slow-wait": "Slow mode: you can send again in {{ time }}"
+      "slow-wait": "Slow mode: you can send again in {{ time }}",
+      "new-messages": "new messages"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",

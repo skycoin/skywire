@@ -454,7 +454,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 		case "log":
 			c = hv.ui2ChatLoad(ctx.API, c, group)
 			hv.ui2ChatRead(c)
-			hv.render(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
+			hv.renderPolled(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
 		case "send", "delete":
 			var err error
 			if op == "send" {
@@ -488,7 +488,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 		case "glog":
 			c.Mode = "groups"
 			c = hv.ui2ChatLoad(ctx.API, c, group)
-			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true), ui2.ChatPins(c, true))
+			hv.renderPolled(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true), ui2.ChatPins(c, true))
 		case "gsend":
 			c.Mode = "groups"
 			text, err := ui2.GroupMentionBody(r.FormValue("text"), r.FormValue("mentions")), error(nil)
