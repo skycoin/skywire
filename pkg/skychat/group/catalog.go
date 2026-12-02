@@ -140,7 +140,7 @@ type CatalogEntry struct {
 }
 
 // Channel reports whether this entry is a broadcast channel.
-func (e CatalogEntry) Channel() bool { return e.Kind == KindChannel }
+func (e CatalogEntry) Channel() bool { return e.Kind.Channel() }
 
 // Invite rebuilds the invite this entry is equivalent to, so a discovered
 // row joins through exactly the same path as a pasted link. Carries no

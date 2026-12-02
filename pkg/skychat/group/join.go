@@ -208,6 +208,13 @@ type JoinRequestMsg struct {
 	// probe port, which no older build listens on at all.
 	Probe bool `json:"probe,omitempty"`
 
+	// KindsSupported lists the group kinds the requester's build
+	// understands. Absent from builds that predate it, which the
+	// responder reads as kindsBeforeChannelPrivate. An admin refuses a
+	// requester that does not list its group's kind (see
+	// JoinRequest.KindUnderstood).
+	KindsSupported []Kind `json:"kinds_supported,omitempty"`
+
 	TS time.Time `json:"ts"`
 }
 
@@ -439,7 +446,9 @@ func NewJoinRequest(groupID string, requester cipher.PubKey, note string, bits u
 		GroupID:     groupID,
 		RequesterPK: requester,
 		Note:        note,
-		TS:          time.Now().UTC(),
+		// A copy, so a caller mutating the frame cannot touch the package list.
+		KindsSupported: slices.Clone(KindsSupported),
+		TS:             time.Now().UTC(),
 	}
 	if bits = clampJoinPoWBits(bits); bits > 0 {
 		now := time.Now().UTC()
@@ -540,6 +549,9 @@ type JoinRequest struct {
 	// arrival, not of the queue entry, so it is not persisted.
 	AskAgain bool `json:"-"`
 
+	// KindsSupported mirrors the wire field of this arrival. Not persisted.
+	KindsSupported []Kind `json:"-"`
+
 	// Status is pending until an admin rules. Approved requests are
 	// recorded as admitted AND added to Members; the queue entry stays
 	// as an audit trail.
@@ -551,6 +563,19 @@ type JoinRequest struct {
 
 // Pending reports whether this request still awaits a decision.
 func (r JoinRequest) Pending() bool { return r.Status == JoinStatusPending }
+
+// kindsBeforeChannelPrivate is what a requester that sent no
+// KindsSupported understands: every kind that existed before the field.
+var kindsBeforeChannelPrivate = []Kind{KindPublic, KindPrivate, KindChannel}
+
+// KindUnderstood reports whether the requester's build knows kind k. A
+// build that does not would misread the group, so the admin refuses it.
+func (r JoinRequest) KindUnderstood(k Kind) bool {
+	if len(r.KindsSupported) == 0 {
+		return slices.Contains(kindsBeforeChannelPrivate, k)
+	}
+	return slices.Contains(r.KindsSupported, k)
+}
 
 // sortJoinRequests orders a queue newest-first, tie-broken by PK so the
 // order is total and stable. Shared by both Store backends (bbolt

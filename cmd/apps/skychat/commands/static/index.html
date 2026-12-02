@@ -321,6 +321,10 @@
       "{n} member": "{n} 位成员",
       "{n} members": "{n} 位成员",
       "channel · admins post": "频道 · 管理员发言",
+      "private channel · admins post": "私密频道 · 管理员发言",
+      "Open — anyone with the link joins": "公开——任何持有链接的人都能加入",
+      "Private — you approve each subscriber": "私密——每个订阅者都需要你批准",
+      "Every subscriber is a request you approve. Only admins can post. Messages are encrypted, and the key is sent to a subscriber only after you let them in, so a forwarded invite link on its own grants nothing. Removing a subscriber rotates the key. Subscribers on skywire builds older than this one cannot join.": "每个订阅者都是一个需要你批准的申请。只有管理员可以发言。消息是加密的，密钥只会在你让订阅者加入后才发送给他们，因此单独转发的邀请链接不授予任何权限。移除订阅者会轮换密钥。使用比此版本更旧的 skywire 的订阅者无法加入。",
       "private": "私密",
       "public": "公开",
       "waiting for approval": "等待批准",
@@ -977,6 +981,10 @@
       "{n} member": "{n} miembro",
       "{n} members": "{n} miembros",
       "channel · admins post": "canal · publican los administradores",
+      "private channel · admins post": "canal privado · publican los administradores",
+      "Open — anyone with the link joins": "Abierto: cualquiera con el enlace se une",
+      "Private — you approve each subscriber": "Privado: apruebas a cada suscriptor",
+      "Every subscriber is a request you approve. Only admins can post. Messages are encrypted, and the key is sent to a subscriber only after you let them in, so a forwarded invite link on its own grants nothing. Removing a subscriber rotates the key. Subscribers on skywire builds older than this one cannot join.": "Cada suscriptor es una solicitud que apruebas. Solo los administradores pueden publicar. Los mensajes están cifrados y la clave se envía a un suscriptor solo después de que lo admitas, así que un enlace de invitación reenviado por sí solo no concede nada. Quitar a un suscriptor rota la clave. Los suscriptores con versiones de skywire anteriores a esta no pueden unirse.",
       "private": "privado",
       "public": "público",
       "waiting for approval": "esperando aprobación",
@@ -1633,6 +1641,10 @@
       "{n} member": "{n} membre",
       "{n} members": "{n} membres",
       "channel · admins post": "chaîne · les administrateurs publient",
+      "private channel · admins post": "chaîne privée · les administrateurs publient",
+      "Open — anyone with the link joins": "Ouverte — toute personne ayant le lien rejoint",
+      "Private — you approve each subscriber": "Privée — vous approuvez chaque abonné",
+      "Every subscriber is a request you approve. Only admins can post. Messages are encrypted, and the key is sent to a subscriber only after you let them in, so a forwarded invite link on its own grants nothing. Removing a subscriber rotates the key. Subscribers on skywire builds older than this one cannot join.": "Chaque abonné est une demande que vous approuvez. Seuls les administrateurs peuvent publier. Les messages sont chiffrés, et la clé n’est envoyée à un abonné qu’après que vous l’avez admis : un lien d’invitation transféré ne donne donc rien à lui seul. Retirer un abonné renouvelle la clé. Les abonnés sur une version de skywire antérieure à celle-ci ne peuvent pas rejoindre.",
       "private": "privé",
       "public": "public",
       "waiting for approval": "en attente d’approbation",
@@ -2020,6 +2032,12 @@
           dict = {};
         }
       }
+
+      // Both channel kinds are admins-only to post. "private-channel" adds
+      // approved joins and encryption, so the rest of the UI treats it as a channel.
+      window.kindChannel = function (kind) {
+        return kind === 'channel' || kind === 'private-channel';
+      };
 
       window.t = function (english, vars) {
         var s = has.call(dict, english) ? dict[english] : english;
@@ -6585,21 +6603,18 @@
     </div>
   </div>
 
-  <!-- New Channel Modal. Separate from Create Group rather than a third
-       option in its mode select: a channel has no admission choice to
-       make (it is open by definition) and the thing an operator needs
-       told is who may post, which is a different sentence entirely. -->
+  <!-- New Channel Modal. Separate from Create Group because the thing an
+       operator needs told is who may post. The select picks admission:
+       open, or approved joins with encrypted messages. -->
   <div id="createChannelModal" class="modal-overlay">
     <div class="modal">
       <h3>New Channel</h3>
       <input id="ccName" class="cg-input" type="text" placeholder="Channel name" />
-      <p class="cg-help">
-        Anyone with the address or invite link can join and read. Only
-        admins can post — members cannot reply on the channel itself.
-        Messages are not encrypted on the feed: admission is open, so the
-        key would go to anyone who asked and would protect nothing.
-        Traffic is still encrypted in transit.
-      </p>
+      <select id="ccKind" class="cg-input" onchange="app.describeChannelKind()">
+        <option value="channel">Open — anyone with the link joins</option>
+        <option value="private-channel">Private — you approve each subscriber</option>
+      </select>
+      <p id="ccKindHelp" class="cg-help"></p>
       <p class="cg-help">
         History and files are served by the channel's admins, not by other
         subscribers — a subscriber has nothing of its own to share, so a
@@ -12660,7 +12675,7 @@
         if (this.tab === 'all') return true;
         if (type === 'dm') return this.tab === 'dm';
         const g = this.groups.find(x => x.id === id);
-        const isChannel = !!g && g.kind === 'channel';
+        const isChannel = !!g && kindChannel(g.kind);
         return this.tab === (isChannel ? 'channels' : 'groups');
       }
 
@@ -12926,7 +12941,7 @@
       _forwardOrigin() {
         if (!this.group) return '';               // a DM, or the notes thread
         const g = this.groups.find(x => x.id === this.group);
-        if (!g || g.kind !== 'channel') return ''; // a group: not disclosed
+        if (!g || !kindChannel(g.kind)) return ''; // a group: not disclosed
         return g.name || '';
       }
 
@@ -13007,8 +13022,8 @@
           out.push({
             kind: 'group', id: g.id, section: t('Groups and channels'),
             label: g.name || g.id,
-            sub: t(g.kind === 'channel' ? 'Channel' : 'Group'),
-            icon: g.kind === 'channel' ? '\u{1F4E3}' : '#',
+            sub: t(kindChannel(g.kind) ? 'Channel' : 'Group'),
+            icon: kindChannel(g.kind) ? '\u{1F4E3}' : '#',
           });
         });
         return out;
@@ -13293,7 +13308,8 @@
         const parts = [this._roleLabel(g.role), this._membersLabel((g.members || []).length)];
         // A channel's defining property is who may post, not who may join
         // — saying "public" about it would describe the uninteresting half.
-        if (g.kind === 'channel') parts.push(t('channel · admins post'));
+        if (g.kind === 'private-channel') parts.push(t('private channel · admins post'));
+        else if (kindChannel(g.kind)) parts.push(t('channel · admins post'));
         else parts.push(t(g.join_policy === 'approval' ? 'private' : 'public'));
         if (g.status === 'awaiting_approval') parts.push(t('waiting for approval'));
         else if (g.status === 'denied') parts.push(t('request declined'));
@@ -13321,7 +13337,7 @@
         Object.values(lists).forEach(l => { if (l) l.innerHTML = ''; });
 
         this.groups.forEach(g => {
-          const bucket = g.kind === 'channel' ? 'channels' : 'groups';
+          const bucket = kindChannel(g.kind) ? 'channels' : 'groups';
           const list = lists[bucket];
           if (!list) return;
           counts[bucket]++;
@@ -13526,7 +13542,7 @@
       // attribute, so it is safe to inline.
       _groupAvatarHTML(info, glyphSize) {
         if (info && info.avatar) return `<img src="${info.avatar}" alt="" />`;
-        return icon((info && info.kind === 'channel') ? 'megaphone' : 'hash', glyphSize);
+        return icon((info && kindChannel(info.kind)) ? 'megaphone' : 'hash', glyphSize);
       }
 
       // groupHistoryChunk is how many messages one page of backlog carries.
@@ -13885,14 +13901,29 @@
         document.getElementById('ccName').value = '';
         const listed = document.getElementById('ccListed');
         if (listed) listed.checked = false;
+        const kind = document.getElementById('ccKind');
+        if (kind) kind.value = 'channel';
+        this.describeChannelKind();
         document.getElementById('createChannelModal').classList.add('visible');
       }
 
-      // createChannel creates a KindChannel group: open to join, admins
-      // only to post. Shares the /group endpoint with createGroup — the
+      // describeChannelKind spells out what the selected channel type means.
+      // Both are admins-only to post; they differ in who gets in and whether
+      // the feed is encrypted.
+      describeChannelKind() {
+        const kind = document.getElementById('ccKind').value;
+        document.getElementById('ccKindHelp').textContent = t(kind === 'private-channel'
+          ? 'Every subscriber is a request you approve. Only admins can post. Messages are encrypted, and the key is sent to a subscriber only after you let them in, so a forwarded invite link on its own grants nothing. Removing a subscriber rotates the key. Subscribers on skywire builds older than this one cannot join.'
+          : 'Anyone with the address or invite link can join and read. Only admins can post — members cannot reply on the channel itself. Messages are not encrypted on the feed: admission is open, so the key would go to anyone who asked and would protect nothing. Traffic is still encrypted in transit.');
+      }
+
+      // createChannel creates a channel: admins only to post, open or
+      // approved to join. Shares the /group endpoint with createGroup — the
       // only difference on the wire is kind.
       createChannel() {
         const name = document.getElementById('ccName').value.trim();
+        const kindEl = document.getElementById('ccKind');
+        const kind = kindEl && kindEl.value === 'private-channel' ? 'private-channel' : 'channel';
         const listedEl = document.getElementById('ccListed');
         // Off unless ticked: being findable is a decision, not a default.
         const listed = listedEl ? !!listedEl.checked : false;
@@ -13900,7 +13931,7 @@
         fetch('/group', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, kind: 'channel', members: [], listed })
+          body: JSON.stringify({ name, kind, members: [], listed })
         })
           .then(res => res.ok ? res.json() : res.text().then(t => Promise.reject(t)))
           .then(j => {
@@ -14184,7 +14215,7 @@
 
       _groupMenuItems() {
         const info = this._groupInfo();
-        const isChannel = !!(info && info.kind === 'channel');
+        const isChannel = !!(info && kindChannel(info.kind));
         const noun = isChannel ? 'channel' : 'group';
         const key = this._currentPinKey();
         const pinned = !!key && key === this.pinned;
@@ -14562,8 +14593,8 @@
           ? `<div class="groups-header"><span>${title}</span></div><ul class="recipient-list">${rows}</ul>`
           : '');
         let html = section(t('Contacts'), people.map(pk => this._searchPersonRow(pk)).join(''))
-          + section(t('Groups'), groups.filter(g => g.kind !== 'channel').map(g => this._searchGroupRow(g)).join(''))
-          + section(t('Channels'), groups.filter(g => g.kind === 'channel').map(g => this._searchGroupRow(g)).join(''))
+          + section(t('Groups'), groups.filter(g => !kindChannel(g.kind)).map(g => this._searchGroupRow(g)).join(''))
+          + section(t('Channels'), groups.filter(g => kindChannel(g.kind)).map(g => this._searchGroupRow(g)).join(''))
           + section(t('Messages'), messages.map((h, i) => this._searchMessageRow(h, i, needle)).join(''));
         if (pending) html += '<p class="search-hint">' + t('Searching messages…') + '</p>';
         else if (!html) html = '<p class="search-hint">' + t('Nothing found.') + '</p>';
@@ -14751,7 +14782,7 @@
         // than filed in an address book — the save row was already hidden at
         // the top of this render and stays that way.
         const g = res.group || {};
-        const isChannel = g.kind === 'channel';
+        const isChannel = kindChannel(g.kind);
         const noun = t(isChannel ? 'Channel' : 'Group');
         const bits = [noun];
         bits.push(t(g.policy === 'approval' ? 'approval needed' : 'open to join'));
@@ -14859,7 +14890,7 @@
         const box = document.getElementById('addrCatalog');
         if (!box) return;
         const rows = entries.map(e => {
-          const isChannel = e.kind === 'channel';
+          const isChannel = kindChannel(e.kind);
           const bits = [t(isChannel ? 'Channel' : 'Group')];
           bits.push(t(e.policy === 'approval' ? 'approval needed' : 'open to join'));
           if (e.price_hint) bits.push(t('{price} (claimed)', { price: e.price_hint }));
@@ -14939,7 +14970,7 @@
               this.showToast(t('Request sent — waiting for an admin to approve.'));
               return;
             }
-            this.showToast(t(g.kind === 'channel' ? 'Joined channel.' : 'Joined group.'));
+            this.showToast(t(kindChannel(g.kind) ? 'Joined channel.' : 'Joined group.'));
             if (info && info.id) setTimeout(() => this.selectGroup(info.id), 300);
           })
           .catch(e => this.showToast(t('Join failed: {error}', { error: e }), 'error'))
@@ -14999,7 +15030,7 @@
           const info = this.groups.find(g => g.id === this.group);
           if (!info) return null;
           const host = String(info.owner_pk || '').toLowerCase();
-          const isChannel = info.kind === 'channel';
+          const isChannel = kindChannel(info.kind);
           return {
             address: `skychat://${host}/${info.id}`,
             label: info.name || info.id,
@@ -15489,7 +15520,7 @@
         const roRow = document.getElementById('gaReadOnlyRow');
         // A channel is admins-only permanently, so a reversible "quiet the
         // room" toggle has nothing left to say there.
-        const isChannel = !!(info && info.kind === 'channel');
+        const isChannel = !!(info && kindChannel(info.kind));
         // The dialog names what it is editing: a channel is not a group, and
         // this is the one place both words are load-bearing.
         const noun = this._groupNounCap();
@@ -16255,7 +16286,7 @@
       // asks about "this group" reads as being about something else.
       _groupNoun() {
         const info = this._groupInfo();
-        return (info && info.kind === 'channel') ? 'channel' : 'group';
+        return (info && kindChannel(info.kind)) ? 'channel' : 'group';
       }
 
       // The same word where a sentence or a title starts with it.

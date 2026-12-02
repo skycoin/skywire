@@ -67,7 +67,7 @@ var (
 
 func init() {
 	groupCreateCmd.Flags().StringVarP(&groupCreateName, "name", "n", "", "human-readable group name (required)")
-	groupCreateCmd.Flags().StringVarP(&groupCreateKind, "kind", "k", "", "public | private | channel — private is admin-approved and encrypted; a channel is open to join but only admins may post (default public)")
+	groupCreateCmd.Flags().StringVarP(&groupCreateKind, "kind", "k", "", "public | private | channel | private-channel — private is admin-approved and encrypted; a channel is open to join but only admins may post; a private-channel is both (default public)")
 	// --mode predates --kind and cannot name a channel (public and
 	// channel share the same encryption mode). Kept working for existing
 	// scripts; --kind wins when both are given.
@@ -116,6 +116,18 @@ the AES-GCM key.`,
 var groupCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new group (this visor becomes the owner)",
+	Long: `Create a new group. This visor becomes the owner.
+
+Kinds:
+  public           anyone with the invite joins, plaintext, everyone posts
+  private          an admin approves each join, encrypted, everyone posts
+  channel          anyone with the invite joins, plaintext, only admins post
+  private-channel  an admin approves each join, encrypted, only admins post
+
+A --member PK is admitted without an approval click when it joins, in
+either private kind. Visors on builds older than private-channel cannot
+join one.`,
+	Example: `  skywire cli skychat group create -n news -k private-channel --member <pk>`,
 	Run: func(cmd *cobra.Command, _ []string) {
 		// --kind first, then the legacy --mode, then the public default.
 		raw := groupCreateKind
@@ -127,7 +139,7 @@ var groupCreateCmd = &cobra.Command{
 		}
 		kind := skychatgroup.Kind(raw)
 		if !kind.IsValid() {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid group kind %q (use public, private or channel)", raw))
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid group kind %q (use public, private, channel or private-channel)", raw))
 		}
 		members, err := parsePKs(groupCreateMembers)
 		if err != nil {
@@ -156,8 +168,8 @@ func printGroupCreated(cmd *cobra.Command, info visorapi.GroupInfo, link string)
 		Info   visorapi.GroupInfo `json:"info"`
 		Invite string             `json:"invite"`
 	}{Info: info, Invite: link}
-	human := fmt.Sprintf("group created\n  id:     %s\n  name:   %s\n  mode:   %s\n  port:   %d\n  members: %d\n\ninvite link (share with members):\n  %s\n",
-		info.ID, info.Name, info.Mode, info.Port, len(info.Members), link)
+	human := fmt.Sprintf("group created\n  id:     %s\n  name:   %s\n  kind:   %s\n  mode:   %s\n  port:   %d\n  members: %d\n\ninvite link (share with members):\n  %s\n",
+		info.ID, info.Name, info.Kind, info.Mode, info.Port, len(info.Members), link)
 	internal.PrintOutput(cmd.Flags(), out, human)
 }
 
@@ -175,14 +187,14 @@ var groupListCmd = &cobra.Command{
 		}
 		var buf strings.Builder
 		w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tNAME\tMODE\tROLE\tSTATUS\tMEMBERS\tLAST_MESSAGE") //nolint:errcheck
+		fmt.Fprintln(w, "ID\tNAME\tKIND\tMODE\tROLE\tSTATUS\tMEMBERS\tLAST_MESSAGE") //nolint:errcheck
 		for _, g := range all {
 			last := "-"
 			if !g.LastMessageAt.IsZero() {
 				last = g.LastMessageAt.UTC().Format(time.RFC3339)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", //nolint:errcheck
-				g.ID, g.Name, g.Mode, g.Role, g.Status, len(g.Members), last)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", //nolint:errcheck
+				g.ID, g.Name, g.Kind, g.Mode, g.Role, g.Status, len(g.Members), last)
 		}
 		_ = w.Flush() //nolint:errcheck
 		internal.PrintOutput(cmd.Flags(), all, buf.String())
@@ -230,6 +242,7 @@ func renderGroupInfo(info visorapi.GroupInfo) string {
 	fmt.Fprintf(&buf, "name:              %s\n", info.Name)    //nolint:errcheck
 	fmt.Fprintf(&buf, "owner:             %s\n", info.OwnerPK) //nolint:errcheck
 	fmt.Fprintf(&buf, "port:              %d\n", info.Port)    //nolint:errcheck
+	fmt.Fprintf(&buf, "kind:              %s\n", info.Kind)    //nolint:errcheck
 	fmt.Fprintf(&buf, "mode:              %s\n", info.Mode)    //nolint:errcheck
 	// Key generation, encrypted groups only. Advances on every rotation
 	// (each eviction, plus any manual `group rotate-key`), so comparing it
@@ -504,7 +517,7 @@ func humanResolve(res visorapi.GroupResolveResult) string {
 	}
 	g := res.Group
 	noun := "group"
-	if g.Kind == skychatgroup.KindChannel {
+	if g.Kind.Channel() {
 		noun = "channel"
 	}
 	fmt.Fprintf(&b, "%s %q\n", noun, g.Name)

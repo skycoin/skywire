@@ -55,7 +55,9 @@ testing, useless for durable whitelists.
 
 - **`group` — federated group chat** over CXO feeds: `create`, `invite`
   /`join`, `send`/`listen`, `history`, `promote`/`demote`/`leave`,
-  `list`/`info`. `public` or `private` (AES key shipped in the invite link).
+  `list`/`info`. Four kinds: `public`, `private` (approved joins, encrypted), `channel`
+  (admins post) and `private-channel` (both); see
+  [skychat-visor.md](skychat-visor.md#group-kinds).
   Admins moderate with `ban`/`mute`/`read-only` and can delete any message
   for everyone with `remove <group> <pk> <ts>`. They pin messages with
   `pin`/`unpin`, and set what members may post with `permissions` and

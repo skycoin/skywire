@@ -21,8 +21,8 @@ type GroupInfo struct {
 	OwnerPK cipher.PubKey     `json:"owner_pk"`
 	Port    uint16            `json:"port"`
 	Mode    skychatgroup.Mode `json:"mode"`
-	// Kind is the user-facing group type — "public" (open admission,
-	// plaintext) or "private" (admin-approved admission, encrypted).
+	// Kind is the user-facing group type: "public", "private",
+	// "channel" or "private-channel" (see GroupCreateArgs.Kind).
 	// Mode is retained above for older clients; new code should read
 	// Kind, JoinPolicy and PostPolicy.
 	Kind skychatgroup.Kind `json:"kind,omitempty"`
@@ -256,9 +256,10 @@ type GroupCreateArgs struct {
 	Name string `json:"name"`
 
 	// Kind is the group type: "public" (open admission, plaintext),
-	// "private" (admin-approved admission, encrypted) or "channel"
-	// (open admission, plaintext, only admins may post). Preferred
-	// over Mode.
+	// "private" (admin-approved admission, encrypted), "channel"
+	// (open admission, plaintext, only admins may post) or
+	// "private-channel" (admin-approved admission, encrypted, only
+	// admins may post). Preferred over Mode.
 	Kind skychatgroup.Kind `json:"kind,omitempty"`
 
 	// Mode is the legacy field, kept so an older RPC client keeps

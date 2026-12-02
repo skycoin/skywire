@@ -136,7 +136,7 @@ type GroupDescriptor struct {
 }
 
 // Channel reports whether the described group is a broadcast channel.
-func (d GroupDescriptor) Channel() bool { return d.Kind == KindChannel }
+func (d GroupDescriptor) Channel() bool { return d.Kind.Channel() }
 
 // Invite rebuilds the invite this descriptor is equivalent to, so the
 // existing join path — which speaks Invite and nothing else — can be

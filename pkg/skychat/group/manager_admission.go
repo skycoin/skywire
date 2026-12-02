@@ -249,6 +249,14 @@ func (m *Manager) admissionHandler(id string) JoinRequestHandler {
 		if !r.AdministeredBy(m.myPK) {
 			return JoinResponseMsg{Status: JoinStatusUnavailable, Reason: "this visor holds no roster authority on the group"}
 		}
+		// A build that does not know this kind would record it as some other
+		// kind. For a private channel that means an unlocked composer and an
+		// open admission rule if it were ever promoted, so it is refused, even
+		// when pre-seeded as a member. Nothing is stored, so it can ask again
+		// after upgrading.
+		if !req.KindUnderstood(r.Kind) {
+			return JoinResponseMsg{Status: JoinStatusDenied, Reason: "this " + string(r.Kind) + " group needs a newer skywire build to join"}
+		}
 		// Already in. A re-ask from a member is how a joiner recovers
 		// after being admitted but losing the response frame, so it must
 		// be idempotent and must re-deliver the key.

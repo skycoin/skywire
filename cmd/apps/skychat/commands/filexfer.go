@@ -634,15 +634,15 @@ func isChannelGroup(groupID string) bool {
 	if groupID == "" || !pairEnable || !pairRPCAlive() {
 		return false
 	}
-	var kind string
+	var kind group.Kind
 	if err := pairRPCCall("GroupGet", func(c visorapi.API) error {
 		info, err := c.GroupGet(groupID)
-		kind = string(info.Kind)
+		kind = info.Kind
 		return err
 	}); err != nil {
 		return false
 	}
-	return kind == string(group.KindChannel)
+	return kind.Channel()
 }
 
 // sendFileToGroup fans the file at path out to every current member of the

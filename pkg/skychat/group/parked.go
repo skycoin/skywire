@@ -97,6 +97,8 @@ func (m *Manager) HandleParked(from cipher.PubKey, payload []byte, at time.Time)
 			AskAgain: msg.AskAgain,
 			AskedAt:  at.UTC(),
 			Status:   JoinStatusPending,
+
+			KindsSupported: msg.KindsSupported,
 		})
 		resp.GroupID = msg.GroupID
 		m.parkDecision(from, resp)

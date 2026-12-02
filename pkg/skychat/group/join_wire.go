@@ -84,6 +84,8 @@ func (s *Session) handleJoinRequest(c net.Conn, payload []byte) {
 			AskAgain: req.AskAgain,
 			AskedAt:  time.Now().UTC(),
 			Status:   JoinStatusPending,
+
+			KindsSupported: req.KindsSupported,
 		})
 		resp.GroupID = s.cfg.Record.ID
 		if resp.Name == "" {
