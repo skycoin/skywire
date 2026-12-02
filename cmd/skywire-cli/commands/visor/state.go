@@ -118,8 +118,26 @@ Examples:
 		if err != nil {
 			internal.PrintFatalRPCError(cmd.Flags(), err)
 		}
-		internal.PrintOutput(cmd.Flags(), snap, stateHumanMessage)
+		internal.PrintOutput(cmd.Flags(), snap, stateHumanText(snap))
 	},
+}
+
+// stateHumanText is what the snapshot prints without --json: a short overview
+// of it, since the whole snapshot runs to hundreds of KB, then the hint.
+func stateHumanText(snap *visorapi.StateSnapshot) string {
+	overview := struct {
+		At          time.Time            `json:"at"`
+		Suspended   bool                 `json:"suspended"`
+		Health      *visorapi.HealthInfo `json:"health,omitempty"`
+		RouteGroups int                  `json:"route_groups"`
+		Transports  int                  `json:"transports"`
+		Apps        int                  `json:"apps"`
+	}{snap.At, snap.Suspended, snap.Health, snap.RouteGroups, len(snap.Transports), len(snap.Apps)}
+	b, err := json.MarshalIndent(overview, "", "  ")
+	if err != nil {
+		return stateHumanMessage
+	}
+	return string(b) + "\n\n" + stateHumanMessage
 }
 
 // parseSelect splits a comma-separated --select value into trimmed, non-empty
