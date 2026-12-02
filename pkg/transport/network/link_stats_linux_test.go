@@ -8,9 +8,9 @@ import (
 	"net"
 	"testing"
 
+	kcp "github.com/0magnet/kcp-go/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	kcp "github.com/xtaci/kcp-go/v5"
 
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
