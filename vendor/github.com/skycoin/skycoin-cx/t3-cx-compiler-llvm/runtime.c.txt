@@ -1,0 +1,2780 @@
+// Runtime of the LLVM target of cx build. It prints the way the cx vm prints,
+// see t3-cx-runtime-vm/vm_loop.go, and holds the runtime function of every
+// scalar opcode, which an opcode without a template calls. A native build
+// compiles it with the emitted module. It allocates nothing but the replay
+// record of the net library, which it reads once: the output
+// buffer is static, as the vm output buffer is sized before the run.
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+// CX_RT_TINYGO builds the runtime into a TinyGo program, which cx build
+// --linker=tinygo writes, see docs/Microcontrollers.md. It leaves out the
+// net library, and the Go side ends the process with os.Exit.
+#ifdef CX_RT_TINYGO
+#define CX_RT_NET_NONE
+void cx_rt_tinygo_exit(int32_t code);
+#define CX_RT_EXIT cx_rt_tinygo_exit
+#ifndef CX_RT_OUT_SIZE
+#define CX_RT_OUT_SIZE 1024
+#endif
+#else
+#define CX_RT_EXIT exit
+#endif
+// CX_RT_OUT_SIZE is the size of the output buffer.
+#ifndef CX_RT_OUT_SIZE
+#define CX_RT_OUT_SIZE (1 << 16)
+#endif
+#ifndef CX_RT_NET_NONE
+#ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#pragma comment(lib, "ws2_32.lib")
+typedef SOCKET cx_socket;
+#define CX_SOCKET_INVALID INVALID_SOCKET
+#define CX_ECONNREFUSED WSAECONNREFUSED
+#define CX_ECONNRESET WSAECONNRESET
+#define CX_EPIPE WSAESHUTDOWN
+#define CX_EADDRINUSE WSAEADDRINUSE
+#define CX_ETIMEDOUT WSAETIMEDOUT
+#define CX_SEND_FLAGS 0
+#define cx_poll WSAPoll
+static void cx_socket_close(cx_socket s) { closesocket(s); }
+static void cx_socket_nonblock(cx_socket s) {
+	u_long one = 1;
+	ioctlsocket(s, FIONBIO, &one);
+}
+static void cx_socket_startup(void) {
+	WSADATA data;
+	WSAStartup(MAKEWORD(2, 2), &data);
+}
+static int cx_socket_error(void) { return WSAGetLastError(); }
+static int cx_socket_would_block(void) { return WSAGetLastError() == WSAEWOULDBLOCK; }
+static int cx_socket_in_progress(void) { return WSAGetLastError() == WSAEWOULDBLOCK; }
+#else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+typedef int cx_socket;
+#define CX_SOCKET_INVALID (-1)
+#define CX_ECONNREFUSED ECONNREFUSED
+#define CX_ECONNRESET ECONNRESET
+#define CX_EPIPE EPIPE
+#define CX_EADDRINUSE EADDRINUSE
+#define CX_ETIMEDOUT ETIMEDOUT
+#ifdef MSG_NOSIGNAL
+#define CX_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define CX_SEND_FLAGS 0
+#endif
+#define cx_poll poll
+static void cx_socket_close(cx_socket s) { close(s); }
+static void cx_socket_nonblock(cx_socket s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK); }
+// A peer that closed must not end the program with SIGPIPE, as Go ignores it.
+static void cx_socket_startup(void) { signal(SIGPIPE, SIG_IGN); }
+static int cx_socket_error(void) { return errno; }
+static int cx_socket_would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK; }
+static int cx_socket_in_progress(void) { return errno == EINPROGRESS; }
+#endif
+#endif
+// CX_EXIT_INTERNAL_ERROR is types.CX_INTERNAL_ERROR.
+#define CX_EXIT_INTERNAL_ERROR 3
+
+static char out[CX_RT_OUT_SIZE];
+
+// An ARM core without unaligned access, such as the Cortex-M0+, reaches cx_mem
+// through these helpers of the ARM run time ABI (IHI 0043, section 4.4.3),
+// which the compiler-rt of TinyGo leaves out.
+#if defined(CX_RT_TINYGO) && defined(__ARM_EABI__) && !defined(__ARM_FEATURE_UNALIGNED)
+int __aeabi_uread4(void *address) {
+	const volatile uint8_t *p = address;
+	return (int)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24);
+}
+int __aeabi_uwrite4(int value, void *address) {
+	volatile uint8_t *p = address;
+	for (int i = 0; i < 4; i++)
+		p[i] = (uint8_t)((uint32_t)value >> (8 * i));
+	return value;
+}
+long long __aeabi_uread8(void *address) {
+	const uint8_t *p = address;
+	return (long long)((uint64_t)(uint32_t)__aeabi_uread4((void *)p) | (uint64_t)(uint32_t)__aeabi_uread4((void *)(p + 4)) << 32);
+}
+long long __aeabi_uwrite8(long long value, void *address) {
+	uint8_t *p = address;
+	__aeabi_uwrite4((int)(uint32_t)value, p);
+	__aeabi_uwrite4((int)(uint32_t)((uint64_t)value >> 32), p + 4);
+	return value;
+}
+#endif
+static size_t outLen;
+static uint32_t testFailures;
+static int32_t divideCode;
+
+// The output modes of decision D142. flush passes the output buffer on and
+// outputWait returns once it is written. CX_RT_OUTPUT_THREAD, which cx build
+// --output=thread defines for a native POSIX program, passes it to a ring
+// that a second thread writes. Without it, and on Windows, wasm and TinyGo,
+// flush writes it to stdout at once.
+#if defined(CX_RT_OUTPUT_THREAD) && !defined(_WIN32) && !defined(CX_RT_TINYGO) && !defined(__wasm__)
+#include <pthread.h>
+#include <stdatomic.h>
+#define CX_RT_RING_SIZE (1u << 16)
+// The program thread copies into ring and advances ringWritten with an
+// atomic store. The writing thread writes up to it and advances ringDrained.
+static uint8_t ring[CX_RT_RING_SIZE];
+static _Atomic uint64_t ringWritten, ringDrained;
+static _Atomic int ringSleeping;
+static pthread_mutex_t ringLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ringWake = PTHREAD_COND_INITIALIZER, ringSpace = PTHREAD_COND_INITIALIZER;
+static int ringStarted;
+
+static void *ringRun(void *unused) {
+	(void)unused;
+	for (;;) {
+		pthread_mutex_lock(&ringLock);
+		atomic_store(&ringSleeping, 1);
+		while (atomic_load(&ringDrained) == atomic_load(&ringWritten))
+			pthread_cond_wait(&ringWake, &ringLock);
+		atomic_store(&ringSleeping, 0);
+		pthread_mutex_unlock(&ringLock);
+		uint64_t drained = atomic_load(&ringDrained), written = atomic_load(&ringWritten);
+		uint64_t start = drained % CX_RT_RING_SIZE, count = written - drained;
+		if (count > CX_RT_RING_SIZE - start)
+			count = CX_RT_RING_SIZE - start;
+		fwrite(ring + start, 1, (size_t)count, stdout);
+		fflush(stdout);
+		pthread_mutex_lock(&ringLock);
+		atomic_store(&ringDrained, drained + count);
+		pthread_cond_broadcast(&ringSpace);
+		pthread_mutex_unlock(&ringLock);
+	}
+	return NULL;
+}
+
+// ringPush waits only while the ring is full, and takes the lock only to
+// wake a writing thread that sleeps.
+static void ringPush(const uint8_t *s, size_t n) {
+	if (!ringStarted) {
+		pthread_t thread;
+		pthread_create(&thread, NULL, ringRun, NULL);
+		pthread_detach(thread);
+		ringStarted = 1;
+	}
+	uint64_t written = atomic_load(&ringWritten);
+	while (n > 0) {
+		uint64_t room = CX_RT_RING_SIZE - (written - atomic_load(&ringDrained));
+		if (room == 0) {
+			pthread_mutex_lock(&ringLock);
+			pthread_cond_signal(&ringWake);
+			while (CX_RT_RING_SIZE - (written - atomic_load(&ringDrained)) == 0)
+				pthread_cond_wait(&ringSpace, &ringLock);
+			pthread_mutex_unlock(&ringLock);
+			continue;
+		}
+		size_t count = n < room ? n : (size_t)room;
+		size_t start = (size_t)(written % CX_RT_RING_SIZE);
+		size_t first = CX_RT_RING_SIZE - start < count ? CX_RT_RING_SIZE - start : count;
+		memcpy(ring + start, s, first);
+		memcpy(ring, s + first, count - first);
+		written += count;
+		atomic_store(&ringWritten, written);
+		s += count;
+		n -= count;
+	}
+	if (atomic_load(&ringSleeping)) {
+		pthread_mutex_lock(&ringLock);
+		pthread_cond_signal(&ringWake);
+		pthread_mutex_unlock(&ringLock);
+	}
+}
+
+static void flush(void) {
+	ringPush((const uint8_t *)out, outLen);
+	outLen = 0;
+}
+
+static void outputWait(void) {
+	uint64_t target = atomic_load(&ringWritten);
+	pthread_mutex_lock(&ringLock);
+	if (atomic_load(&ringDrained) < target)
+		pthread_cond_signal(&ringWake);
+	while (atomic_load(&ringDrained) < target)
+		pthread_cond_wait(&ringSpace, &ringLock);
+	pthread_mutex_unlock(&ringLock);
+}
+
+// cx_rt_output_hand_off ends a print in thread mode: the ring takes it.
+void cx_rt_output_hand_off(void) { flush(); }
+#else
+static void flush(void) {
+	fwrite(out, 1, outLen, stdout);
+	outLen = 0;
+}
+
+static void outputWait(void) { fflush(stdout); }
+
+// cx_rt_output_hand_off ends a print in instant mode, and in thread mode
+// where the program has one thread: it is written at once.
+void cx_rt_output_hand_off(void) {
+	flush();
+	outputWait();
+}
+#endif
+
+// cx_rt_output_flush is os.OutputFlush, in every mode.
+void cx_rt_output_flush(void) {
+	flush();
+	outputWait();
+}
+
+static void put(const char *s, size_t n) {
+	while (n > 0) {
+		if (outLen == sizeof out)
+			flush();
+		size_t room = sizeof out - outLen;
+		size_t k = n < room ? n : room;
+		memcpy(out + outLen, s, k);
+		outLen += k;
+		s += k;
+		n -= k;
+	}
+}
+
+static void putc1(char c) { put(&c, 1); }
+
+// putU64 and putI64 write v in decimal without printf, whose %llu the
+// integer only printf of a small C library, such as picolibc in TinyGo, lacks.
+static void putU64(uint64_t v) {
+	char b[24];
+	size_t n = sizeof b;
+	do {
+		b[--n] = (char)('0' + v % 10);
+		v /= 10;
+	} while (v != 0);
+	put(b + n, sizeof b - n);
+}
+
+static void putI64(int64_t v) {
+	if (v < 0) {
+		putc1('-');
+		putU64(-(uint64_t)v);
+		return;
+	}
+	putU64((uint64_t)v);
+}
+
+#ifdef CX_RT_TINYGO
+// cx_rt_tinygo_float_append writes strconv.AppendFloat(v, format, precision,
+// bits) to out and returns its length. The Go side of a TinyGo program has it,
+// as the printf of picolibc in TinyGo formats no float.
+int32_t cx_rt_tinygo_float_append(double v, int32_t format, int32_t precision, int32_t bits, char *out, int32_t room);
+#endif
+
+// putFloat writes v as strconv.AppendFloat(v, 'g', -1, bits) does: the
+// shortest digits that read back as the same value, the %e form when the
+// decimal exponent is below -4 or at least 6.
+static void putFloat(double v, int bits) {
+#ifdef CX_RT_TINYGO
+	char g[64];
+	put(g, (size_t)cx_rt_tinygo_float_append(v, 'g', -1, bits, g, (int32_t)sizeof g));
+	return;
+#endif
+	if (isnan(v)) {
+		put("NaN", 3);
+		return;
+	}
+	if (isinf(v)) {
+		put(v > 0 ? "+Inf" : "-Inf", 4);
+		return;
+	}
+	char e[64];
+	int prec;
+	for (prec = 1; prec <= 17; prec++) {
+		snprintf(e, sizeof e, "%.*e", prec - 1, v);
+		if (bits == 32 ? strtof(e, NULL) == (float)v : strtod(e, NULL) == v)
+			break;
+	}
+	// e is [-]d[.ddd]e[+-]xx
+	char digits[32];
+	int nd = 0, neg = 0;
+	const char *p = e;
+	if (*p == '-') {
+		neg = 1;
+		p++;
+	}
+	for (; *p && *p != 'e'; p++)
+		if (*p >= '0' && *p <= '9')
+			digits[nd++] = *p;
+	int exp = atoi(p + 1);
+	while (nd > 1 && digits[nd - 1] == '0')
+		nd--;
+	if (v == 0)
+		nd = 1, exp = 0;
+	if (neg)
+		putc1('-');
+	if (exp < -4 || exp >= 6) {
+		putc1(digits[0]);
+		if (nd > 1) {
+			putc1('.');
+			put(digits + 1, (size_t)nd - 1);
+		}
+		char x[8];
+		put(x, (size_t)snprintf(x, sizeof x, "e%c%02d", exp < 0 ? '-' : '+', exp < 0 ? -exp : exp));
+		return;
+	}
+	int dp = exp + 1;
+	if (dp <= 0) {
+		put("0.", 2);
+		for (int i = 0; i < -dp; i++)
+			putc1('0');
+		put(digits, (size_t)nd);
+		return;
+	}
+	for (int i = 0; i < dp; i++)
+		putc1(i < nd ? digits[i] : '0');
+	if (nd > dp) {
+		putc1('.');
+		put(digits + dp, (size_t)(nd - dp));
+	}
+}
+
+// terminalArgCount and terminalArgs are the program arguments of a native
+// program, its argv without the program name.
+static int32_t terminalArgCount;
+static char **terminalArgs;
+
+// cx_rt_start takes the exit code of a division by zero and the arguments
+// of main.
+void cx_rt_start(int32_t divide, int32_t argc, char **argv) {
+	divideCode = divide;
+	if (argc > 1 && argv) {
+		terminalArgCount = argc - 1;
+		terminalArgs = argv + 1;
+	}
+#ifdef _WIN32
+	// The vm writes bytes, so a new line stays one byte.
+	_setmode(_fileno(stdout), _O_BINARY);
+#endif
+}
+
+void cx_rt_print_text(const char *s, int32_t n) { put(s, (size_t)n); }
+
+void cx_rt_print_value_bool(int8_t v, int32_t verb) {
+	(void)verb;
+	if (v)
+		put("true", 4);
+	else
+		put("false", 5);
+}
+void cx_rt_print_value_i8(int8_t v, int32_t verb) { (void)verb, putI64(v); }
+void cx_rt_print_value_i16(int16_t v, int32_t verb) { (void)verb, putI64(v); }
+void cx_rt_print_value_i32(int32_t v, int32_t verb) { (void)verb, putI64(v); }
+void cx_rt_print_value_i64(int64_t v, int32_t verb) { (void)verb, putI64(v); }
+void cx_rt_print_value_ui8(uint8_t v, int32_t verb) { (void)verb, putU64(v); }
+void cx_rt_print_value_ui16(uint16_t v, int32_t verb) { (void)verb, putU64(v); }
+void cx_rt_print_value_ui32(uint32_t v, int32_t verb) { (void)verb, putU64(v); }
+void cx_rt_print_value_ui64(uint64_t v, int32_t verb) { (void)verb, putU64(v); }
+void cx_rt_print_value_f32(float v, int32_t verb) {
+	if (verb == 'f') {
+		char b[400];
+#ifdef CX_RT_TINYGO
+		put(b, (size_t)cx_rt_tinygo_float_append(v, 'f', 7, 64, b, (int32_t)sizeof b));
+#else
+		put(b, (size_t)snprintf(b, sizeof b, "%.7f", (double)v));
+#endif
+		return;
+	}
+	putFloat(v, 32);
+}
+void cx_rt_print_value_f64(double v, int32_t verb) {
+	if (verb == 'f') {
+		char b[400];
+#ifdef CX_RT_TINYGO
+		put(b, (size_t)cx_rt_tinygo_float_append(v, 'f', 16, 64, b, (int32_t)sizeof b));
+#else
+		put(b, (size_t)snprintf(b, sizeof b, "%.16f", v));
+#endif
+		return;
+	}
+	putFloat(v, 64);
+}
+
+static uint64_t readPtr(const uint8_t *mem, uint64_t at, uint32_t ptrSize) {
+	uint64_t v = 0;
+	memcpy(&v, mem + at, ptrSize);
+	return v;
+}
+
+// strBytes finds the bytes of the str object at address object as
+// memoryStrRead does, the object header being a mark byte, a forwarding
+// pointer and the object size. It returns 0 for an object past end.
+static int strBytes(const uint8_t *mem, uint32_t end, uint32_t ptrSize, uint64_t object, const uint8_t **s, uint64_t *n) {
+	uint64_t header = 1 + 2 * (uint64_t)ptrSize;
+	uint64_t invalid = ptrSize == 4 ? 0xffffffffu : ~0ull;
+	*s = NULL, *n = 0;
+	if (object == 0 || object == invalid)
+		return 1;
+	if (object + header > end)
+		return 0;
+	uint64_t size = readPtr(mem, object + header - ptrSize, ptrSize);
+	if (size < header || object + size > end)
+		return 0;
+	*s = mem + object + header, *n = size - header;
+	return 1;
+}
+
+// cx_rt_print_str prints the str at object, with a new line for mode 1,
+// ir.PrintStrModeLine. It returns 0 for a str outside memory.
+int32_t cx_rt_print_str(const uint8_t *mem, uint32_t end, uint32_t ptrSize, uint32_t object, int32_t mode) {
+	const uint8_t *s;
+	uint64_t n;
+	if (!strBytes(mem, end, ptrSize, object, &s, &n))
+		return 0;
+	put((const char *)s, n);
+	if (mode == 1)
+		putc1('\n');
+	return 1;
+}
+
+void cx_rt_test_equal(const uint8_t *a, int32_t n, const uint8_t *b, int32_t m, const uint8_t *mem, uint32_t end, uint32_t ptrSize, uint32_t message, const char *where) {
+	if (n == m && memcmp(a, b, (size_t)n) == 0)
+		return;
+	testFailures++;
+	const uint8_t *s;
+	uint64_t len;
+	put(where, strlen(where));
+	put(": result was not equal to the expected value", 44);
+	if (strBytes(mem, end, ptrSize, message, &s, &len) && len > 0) {
+		put("; ", 2);
+		put((const char *)s, len);
+	}
+	putc1('\n');
+}
+
+void cx_rt_stop(int32_t code, const char *text) {
+	put(text, strlen(text));
+	putc1('\n');
+	flush();
+	outputWait();
+	CX_RT_EXIT(code);
+}
+
+// The native stack guard of decision D143. A function in or reaching a cycle
+// of calls stops the run when its stack pointer is below cx_rt_stack_limit,
+// which cx_rt_stack_start sets to the stack base of the entry less the byte
+// budget. A budget of 0 is 7/8 of the stack of the main thread: the soft
+// RLIMIT_STACK on POSIX (8 MiB when unlimited), the 1 MiB that the Windows
+// linkers reserve by default, or CX_RT_STACK_SIZE for wasm and TinyGo off
+// Linux. TinyGo on Linux runs main on the main thread.
+#if !defined(_WIN32) && !defined(__wasm__) && (!defined(CX_RT_TINYGO) || defined(__linux__))
+#define CX_RT_STACK_RLIMIT
+#include <sys/resource.h>
+#endif
+#ifndef CX_RT_STACK_SIZE
+#define CX_RT_STACK_SIZE 65536
+#endif
+uint64_t cx_rt_stack_limit;
+static uint64_t stackBudget;
+
+static uint64_t stackBudgetDefault(void) {
+	uint64_t size = (uint64_t)8 << 20;
+#if defined(CX_RT_STACK_RLIMIT)
+	struct rlimit limit;
+	if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY)
+		size = (uint64_t)limit.rlim_cur;
+#elif defined(_WIN32)
+	size = (uint64_t)1 << 20;
+#else
+	size = CX_RT_STACK_SIZE;
+#endif
+	return size / 8 * 7;
+}
+
+void cx_rt_stack_start(char *base, uint64_t budget) {
+	stackBudget = budget ? budget : stackBudgetDefault();
+	uint64_t at = (uint64_t)(uintptr_t)base;
+	cx_rt_stack_limit = at > stackBudget ? at - stackBudget : 0;
+}
+
+// cx_rt_stack_stop prints the stack overflow line of vm with the byte limit
+// and ends the run as cx_rt_stop does.
+void cx_rt_stack_stop(int32_t code, const char *text) {
+	put(text, strlen(text));
+	put(", native stack limit ", 21);
+	putU64(stackBudget);
+	put(" bytes\n", 7);
+	flush();
+	outputWait();
+	CX_RT_EXIT(code);
+}
+
+int32_t cx_rt_finish(int32_t assertCode) {
+	flush();
+	outputWait();
+	return testFailures > 0 ? assertCode : 0;
+}
+
+// The native forms of the system library opcodes that run on vm, decision
+// D119. Each takes the block at sp, its inputs then its outputs at the
+// offsets the vm form reads, and fails as the vm form does. A form that can
+// fail returns 1, and the emitted code stops with the stop of the vm form.
+
+// cipherHashStateTaken marks the taken states of the cipher library, as
+// t0-cx-library-cipherstate does. The digest itself is only read by functions that do
+// not run on vm.
+#define CX_CIPHER_HASH_STATE_COUNT_MAX 64
+static uint8_t cipherHashStateTaken[CX_CIPHER_HASH_STATE_COUNT_MAX];
+
+int32_t cx_rt_cipher_hash_state_new(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	(void)mem, (void)size, (void)ptrSize;
+	for (int32_t handle = 0; handle < CX_CIPHER_HASH_STATE_COUNT_MAX; handle++) {
+		if (!cipherHashStateTaken[handle]) {
+			cipherHashStateTaken[handle] = 1;
+			memcpy(block, &handle, 4);
+			return 0;
+		}
+	}
+	return 1;
+}
+
+int32_t cx_rt_cipher_hash_state_release(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	(void)mem, (void)size, (void)ptrSize;
+	int32_t handle;
+	memcpy(&handle, block, 4);
+	if ((uint32_t)handle >= CX_CIPHER_HASH_STATE_COUNT_MAX || !cipherHashStateTaken[handle])
+		return 1;
+	cipherHashStateTaken[handle] = 0;
+	return 0;
+}
+
+// The runtime function of every scalar opcode, as t3-cx-runtime-vm computes
+// it. Integer arithmetic wraps as in Go, so it runs on the unsigned type.
+
+#define CX_INTEGER(N, T, U, BITS, PRINT)                                                    \
+	T cx_rt_##N##_add(T a, T b) { return (T)((U)a + (U)b); }                                \
+	T cx_rt_##N##_sub(T a, T b) { return (T)((U)a - (U)b); }                                \
+	T cx_rt_##N##_mul(T a, T b) { return (T)((U)a * (U)b); }                                \
+	T cx_rt_##N##_max(T a, T b) { return b > a ? b : a; }                                   \
+	T cx_rt_##N##_min(T a, T b) { return b < a ? b : a; }                                   \
+	int8_t cx_rt_##N##_eq(T a, T b) { return a == b; }                                      \
+	int8_t cx_rt_##N##_uneq(T a, T b) { return a != b; }                                    \
+	int8_t cx_rt_##N##_lt(T a, T b) { return a < b; }                                       \
+	int8_t cx_rt_##N##_lteq(T a, T b) { return a <= b; }                                    \
+	int8_t cx_rt_##N##_gt(T a, T b) { return a > b; }                                       \
+	int8_t cx_rt_##N##_gteq(T a, T b) { return a >= b; }                                    \
+	T cx_rt_##N##_bitand(T a, T b) { return (T)((U)a & (U)b); }                             \
+	T cx_rt_##N##_bitor(T a, T b) { return (T)((U)a | (U)b); }                              \
+	T cx_rt_##N##_bitxor(T a, T b) { return (T)((U)a ^ (U)b); }                             \
+	T cx_rt_##N##_bitclear(T a, T b) { return (T)((U)a & ~(U)b); }                          \
+	T cx_rt_##N##_bitnot(T a) { return (T)~(U)a; }                                         \
+	T cx_rt_##N##_bitshl(T a, T b) { return (U)b >= BITS ? 0 : (T)((U)a << (U)b); }         \
+	void cx_rt_##N##_print(T a) { PRINT(a), putc1('\n'); }
+
+#define CX_SIGNED(N, T, U, BITS)                                                            \
+	CX_INTEGER(N, T, U, BITS, putI64)                                                       \
+	T cx_rt_##N##_div(T a, T b, const char *stop) {                                         \
+		if (b == 0)                                                                         \
+			cx_rt_stop(divideCode, stop);                                                            \
+		return b == -1 ? (T)(0 - (U)a) : a / b;                                             \
+	}                                                                                       \
+	T cx_rt_##N##_mod(T a, T b, const char *stop) {                                         \
+		if (b == 0)                                                                         \
+			cx_rt_stop(divideCode, stop);                                                            \
+		return b == -1 ? 0 : a % b;                                                         \
+	}                                                                                       \
+	T cx_rt_##N##_neg(T a) { return (T)(0 - (U)a); }                                        \
+	T cx_rt_##N##_abs(T a) { return a < 0 ? (T)(0 - (U)a) : a; }                            \
+	T cx_rt_##N##_bitshr(T a, T b) { return (U)b >= BITS ? (a < 0 ? -1 : 0) : (T)(a >> (U)b); }
+
+#define CX_UNSIGNED(N, T, BITS)                                                             \
+	CX_INTEGER(N, T, T, BITS, putU64)                                                       \
+	T cx_rt_##N##_div(T a, T b, const char *stop) {                                         \
+		if (b == 0)                                                                         \
+			cx_rt_stop(divideCode, stop);                                                            \
+		return a / b;                                                                       \
+	}                                                                                       \
+	T cx_rt_##N##_mod(T a, T b, const char *stop) {                                         \
+		if (b == 0)                                                                         \
+			cx_rt_stop(divideCode, stop);                                                            \
+		return a % b;                                                                       \
+	}                                                                                       \
+	T cx_rt_##N##_bitshr(T a, T b) { return b >= BITS ? 0 : (T)(a >> b); }
+
+CX_SIGNED(i8, int8_t, uint8_t, 8)
+CX_SIGNED(i16, int16_t, uint16_t, 16)
+CX_SIGNED(i32, int32_t, uint32_t, 32)
+CX_SIGNED(i64, int64_t, uint64_t, 64)
+CX_UNSIGNED(ui8, uint8_t, 8)
+CX_UNSIGNED(ui16, uint16_t, 16)
+CX_UNSIGNED(ui32, uint32_t, 32)
+CX_UNSIGNED(ui64, uint64_t, 64)
+
+int8_t cx_rt_bool_not(int8_t a) { return !a; }
+int8_t cx_rt_bool_and(int8_t a, int8_t b) { return a && b; }
+int8_t cx_rt_bool_or(int8_t a, int8_t b) { return a || b; }
+int8_t cx_rt_bool_eq(int8_t a, int8_t b) { return !a == !b; }
+int8_t cx_rt_bool_uneq(int8_t a, int8_t b) { return !a != !b; }
+void cx_rt_bool_print(int8_t a) {
+	if (a)
+		put("true\n", 5);
+	else
+		put("false\n", 6);
+}
+
+// goMax and goMin are math.Max and math.Min, whose infinity, NaN and signed
+// zero cases differ from fmax and fmin.
+static double goMax(double x, double y) {
+	if (isinf(x) && x > 0)
+		return x;
+	if (isinf(y) && y > 0)
+		return y;
+	if (isnan(x) || isnan(y))
+		return NAN;
+	if (x == 0 && x == y)
+		return signbit(x) ? y : x;
+	return x > y ? x : y;
+}
+
+static double goMin(double x, double y) {
+	if (isinf(x) && x < 0)
+		return x;
+	if (isinf(y) && y < 0)
+		return y;
+	if (isnan(x) || isnan(y))
+		return NAN;
+	if (x == 0 && x == y)
+		return signbit(x) ? x : y;
+	return x < y ? x : y;
+}
+
+// The vm computes the f32 mod, max and min in float64, as math.Mod, Max and
+// Min take it, and fmod is math.Mod.
+#define CX_FLOAT(N, T, BITS)                                                                \
+	T cx_rt_##N##_add(T a, T b) { return a + b; }                                           \
+	T cx_rt_##N##_sub(T a, T b) { return a - b; }                                           \
+	T cx_rt_##N##_mul(T a, T b) { return a * b; }                                           \
+	T cx_rt_##N##_div(T a, T b) { return a / b; }                                           \
+	T cx_rt_##N##_mod(T a, T b) { return (T)fmod(a, b); }                                   \
+	T cx_rt_##N##_neg(T a) { return -a; }                                                   \
+	T cx_rt_##N##_abs(T a) { return (T)fabs(a); }                                           \
+	T cx_rt_##N##_max(T a, T b) { return (T)goMax(a, b); }                                  \
+	T cx_rt_##N##_min(T a, T b) { return (T)goMin(a, b); }                                  \
+	int8_t cx_rt_##N##_eq(T a, T b) { return a == b; }                                      \
+	int8_t cx_rt_##N##_uneq(T a, T b) { return a != b; }                                    \
+	int8_t cx_rt_##N##_lt(T a, T b) { return a < b; }                                       \
+	int8_t cx_rt_##N##_lteq(T a, T b) { return a <= b; }                                    \
+	int8_t cx_rt_##N##_gt(T a, T b) { return a > b; }                                       \
+	int8_t cx_rt_##N##_gteq(T a, T b) { return a >= b; }                                    \
+	void cx_rt_##N##_print(T a) { putFloat(a, BITS), putc1('\n'); }
+
+CX_FLOAT(f32, float, 32)
+CX_FLOAT(f64, double, 64)
+
+// The IEEE 754 bit casts, math.Float64bits and the like of Go.
+#define CX_FLOAT_BITS(N, T, U)                                                              \
+	U cx_rt_##N##_Bits(T a) { U bits; memcpy(&bits, &a, sizeof bits); return bits; }        \
+	T cx_rt_##N##_OfBits(U a) { T value; memcpy(&value, &a, sizeof value); return value; }
+
+CX_FLOAT_BITS(f32, float, uint32_t)
+CX_FLOAT_BITS(f64, double, uint64_t)
+
+// The conversions. A float out of the range of an integer type is
+// implementation defined in Go and undefined in C, and both give some value.
+#define CX_CONVERT(FROM, F, TO, T) \
+	T cx_rt_##FROM##_##TO(F a) { return (T)a; }
+
+#define CX_CONVERT_FROM(FROM, F)                                                            \
+	CX_CONVERT(FROM, F, i8, int8_t)                                                         \
+	CX_CONVERT(FROM, F, i16, int16_t)                                                       \
+	CX_CONVERT(FROM, F, i32, int32_t)                                                       \
+	CX_CONVERT(FROM, F, i64, int64_t)                                                       \
+	CX_CONVERT(FROM, F, ui8, uint8_t)                                                       \
+	CX_CONVERT(FROM, F, ui16, uint16_t)                                                     \
+	CX_CONVERT(FROM, F, ui32, uint32_t)                                                     \
+	CX_CONVERT(FROM, F, ui64, uint64_t)                                                     \
+	CX_CONVERT(FROM, F, f32, float)                                                         \
+	CX_CONVERT(FROM, F, f64, double)
+
+CX_CONVERT_FROM(i8, int8_t)
+CX_CONVERT_FROM(i16, int16_t)
+CX_CONVERT_FROM(i32, int32_t)
+CX_CONVERT_FROM(i64, int64_t)
+CX_CONVERT_FROM(ui8, uint8_t)
+CX_CONVERT_FROM(ui16, uint16_t)
+CX_CONVERT_FROM(ui32, uint32_t)
+CX_CONVERT_FROM(ui64, uint64_t)
+CX_CONVERT_FROM(f32, float)
+CX_CONVERT_FROM(f64, double)
+
+#ifndef CX_RT_NET_NONE
+// The net library, decision D119, as t1-cx-library-networkbatch runs it: sockets are read
+// when the program calls net.Update, everything that arrived becomes one
+// batch sorted by socket handle, and the writes of a batch are sent at the
+// next update. With CX_NET_REPLAY set the batches come from a replay record
+// and no socket is opened, so a native run prints what the recorded run
+// printed. Sockets are polled with poll, WSAPoll on Windows.
+
+#define NET_SOCKET_COUNT_MAX 1024
+#define NET_ARRIVAL_COUNT_MAX 4096
+#define NET_BATCH_COUNT_MAX (NET_ARRIVAL_COUNT_MAX + 3 * NET_SOCKET_COUNT_MAX)
+#define NET_RING_SIZE (16 << 10)
+#define NET_SEND_SIZE (16 << 10)
+#define NET_DATAGRAM_SIZE_MAX (64 << 10)
+#define NET_PEER_COUNT_MAX 1024
+#define NET_DIAL_TIMEOUT_MS 30000
+#define NET_DATAGRAM_HEADER 20
+
+enum { netTriggerNone, netTriggerData, netTriggerAccepted, netTriggerConnected, netTriggerListening, netTriggerClosed, netTriggerError, netTriggerTimeout, netTriggerDropped, netTriggerCount };
+enum { netErrorNone, netErrorOther, netErrorRefused, netErrorReset, netErrorTimeout, netErrorAddress, netErrorAddressInUse, netErrorSocketTableFull };
+enum { netKindNone, netKindListener, netKindStream, netKindUDP };
+
+// netAddress is an IP address as 16 bytes, an IPv4 address mapped, and a
+// port, as netip.AddrPort holds it after Unmap.
+typedef struct {
+	uint8_t addressBytes[16];
+	uint16_t addressPort;
+	uint8_t addressValid;
+} netAddress;
+
+typedef struct {
+	uint8_t socketKind;
+	uint8_t socketConnectedVisible;
+	uint8_t socketConnecting;
+	uint8_t socketTouched;
+	uint32_t socketGeneration;
+	cx_socket socketDescriptor;
+	int64_t socketDialStart;
+	int32_t socketRingWrite;
+	int32_t socketRingUsed;
+	int32_t socketVisibleBytes;
+	int32_t socketDropped;
+	int32_t socketSendLength;
+	uint8_t socketSendPending;
+	uint8_t *socketRing;
+	uint8_t *socketSend;
+	int64_t socketDeadline;
+} netSocket;
+
+typedef struct {
+	int32_t entryHandle;
+	int32_t entryTrigger;
+	int32_t entryDetail;
+	int32_t entryPeer;
+	int32_t entryOffset;
+	int32_t entryLength;
+	uint32_t entryGeneration;
+	const uint8_t *entryPayload;
+	netAddress entryAddress;
+	int32_t entryAccepted;
+} netEntry;
+
+static netSocket netSockets[NET_SOCKET_COUNT_MAX];
+static netSocket netAcceptedPool[NET_ARRIVAL_COUNT_MAX];
+static int32_t netAcceptedCount;
+static uint8_t netRings[NET_SOCKET_COUNT_MAX + NET_ARRIVAL_COUNT_MAX][NET_RING_SIZE];
+static uint8_t netSends[NET_SOCKET_COUNT_MAX + NET_ARRIVAL_COUNT_MAX][NET_SEND_SIZE];
+static int32_t netBufferNext;
+static int32_t netBufferFree[NET_SOCKET_COUNT_MAX + NET_ARRIVAL_COUNT_MAX];
+static int32_t netBufferFreeCount;
+static uint8_t netDatagram[NET_DATAGRAM_SIZE_MAX];
+static netEntry netBatch[NET_BATCH_COUNT_MAX];
+static netEntry netSorted[NET_BATCH_COUNT_MAX];
+static int32_t netBatchCount, netBatchNext;
+static netEntry netLocal[NET_SOCKET_COUNT_MAX];
+static int32_t netLocalCount;
+static int32_t netSendList[NET_SOCKET_COUNT_MAX];
+static int32_t netSendCount;
+static netAddress netPeers[NET_PEER_COUNT_MAX];
+static int32_t netPeerCount;
+static int32_t netPeerIndex[2 * NET_PEER_COUNT_MAX];
+static int64_t netClockMilliseconds, netUpdateNumber;
+static uint32_t netGeneration;
+static int netStarted, netReplayMode;
+static char *netReplayText;
+static netEntry *netReplayEntries;
+static int64_t *netReplayClocks;
+static int32_t *netReplayFirst, *netReplayCount;
+static int32_t netReplayUpdates, netReplayNext;
+
+static int64_t netNow(void) {
+#ifdef _WIN32
+	return (int64_t)GetTickCount64();
+#else
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+#endif
+}
+static int64_t netClockStart;
+
+// netBlockI32 and the rest read and write the block at sp in order, as the
+// vm form does.
+typedef struct {
+	uint8_t *blockMem;
+	uint64_t blockSize;
+	uint32_t blockPtrSize;
+	uint8_t *blockAt;
+} netBlock;
+
+static int32_t netBlockI32(netBlock *b) {
+	int32_t v;
+	memcpy(&v, b->blockAt, 4);
+	b->blockAt += 4;
+	return v;
+}
+static void netBlockI32Write(netBlock *b, int32_t v) {
+	memcpy(b->blockAt, &v, 4);
+	b->blockAt += 4;
+}
+static void netBlockBoolWrite(netBlock *b, int v) {
+	*b->blockAt = v ? 1 : 0;
+	b->blockAt++;
+}
+static uint8_t *netBlockBuffer(netBlock *b, int32_t *size) {
+	uint64_t address = readPtr(b->blockAt, 0, b->blockPtrSize);
+	uint64_t length = readPtr(b->blockAt, b->blockPtrSize, b->blockPtrSize);
+	b->blockAt += 2 * b->blockPtrSize;
+	if (address + length > b->blockSize) {
+		*size = 0;
+		return b->blockMem;
+	}
+	*size = (int32_t)length;
+	return b->blockMem + address;
+}
+// netBlockAddress reads a str host and an i32 port into text, host:port as
+// net.JoinHostPort writes it.
+static void netBlockAddress(netBlock *b, char *text, size_t room, char *host, size_t hostRoom, int32_t *port) {
+	const uint8_t *s;
+	uint64_t n;
+	uint64_t object = readPtr(b->blockAt, 0, b->blockPtrSize);
+	b->blockAt += b->blockPtrSize;
+	if (!strBytes(b->blockMem, (uint32_t)b->blockSize, b->blockPtrSize, object, &s, &n))
+		s = NULL, n = 0;
+	if (n >= hostRoom)
+		n = hostRoom - 1;
+	memcpy(host, s ? (const char *)s : "", (size_t)n);
+	host[n] = 0;
+	*port = netBlockI32(b);
+	if (strchr(host, ':'))
+		snprintf(text, room, "[%s]:%d", host, (int)*port);
+	else
+		snprintf(text, room, "%s:%d", host, (int)*port);
+}
+
+static int32_t netBufferTake(void) {
+	if (netBufferFreeCount > 0)
+		return netBufferFree[--netBufferFreeCount];
+	return netBufferNext++;
+}
+
+static void netSocketInit(netSocket *socket, int kind) {
+	memset(socket, 0, sizeof *socket);
+	socket->socketKind = (uint8_t)kind;
+	socket->socketDescriptor = CX_SOCKET_INVALID;
+	socket->socketGeneration = ++netGeneration;
+	if (!netReplayMode && kind != netKindListener) {
+		int32_t buffer = netBufferTake();
+		socket->socketRing = netRings[buffer];
+		socket->socketSend = netSends[buffer];
+	}
+}
+
+static void netSocketRelease(netSocket *socket) {
+	if (socket->socketRing)
+		netBufferFree[netBufferFreeCount++] = (int32_t)(socket->socketRing - netRings[0]) / NET_RING_SIZE;
+	if (socket->socketDescriptor != CX_SOCKET_INVALID)
+		cx_socket_close(socket->socketDescriptor);
+	memset(socket, 0, sizeof *socket);
+}
+
+static int netHandleValid(int32_t handle) { return handle > 0 && handle < NET_SOCKET_COUNT_MAX && netSockets[handle].socketKind != netKindNone; }
+
+static int32_t netHandleTake(void) {
+	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++)
+		if (netSockets[handle].socketKind == netKindNone)
+			return handle;
+	return 0;
+}
+
+static void netLocalPost(int32_t handle, int32_t trigger, int32_t detail) {
+	netEntry *e = &netLocal[netLocalCount++];
+	memset(e, 0, sizeof *e);
+	e->entryHandle = handle, e->entryTrigger = trigger, e->entryDetail = detail;
+	e->entryGeneration = netSockets[handle].socketGeneration;
+}
+
+static void netEntryAdd(const netEntry *entry) {
+	if (netBatchCount < NET_BATCH_COUNT_MAX)
+		netBatch[netBatchCount++] = *entry;
+}
+
+// netBatchSort sorts the batch by handle, stable as slices.SortStableFunc.
+static void netBatchSort(void) {
+	int32_t counts[NET_SOCKET_COUNT_MAX + 1];
+	memset(counts, 0, sizeof counts);
+	for (int32_t i = 0; i < netBatchCount; i++)
+		counts[netBatch[i].entryHandle + 1]++;
+	for (int32_t h = 1; h <= NET_SOCKET_COUNT_MAX; h++)
+		counts[h] += counts[h - 1];
+	for (int32_t i = 0; i < netBatchCount; i++)
+		netSorted[counts[netBatch[i].entryHandle]++] = netBatch[i];
+	memcpy(netBatch, netSorted, sizeof(netEntry) * (size_t)netBatchCount);
+}
+
+static uint32_t netPeerHash(const netAddress *a) {
+	uint32_t hash = 2166136261u;
+	for (int i = 0; i < 16; i++)
+		hash = (hash ^ a->addressBytes[i]) * 16777619u;
+	hash = (hash ^ (uint32_t)(a->addressPort >> 8)) * 16777619u;
+	return (hash ^ (uint32_t)(a->addressPort & 0xff)) * 16777619u;
+}
+
+static int32_t netPeerFind(const netAddress *a) {
+	uint32_t mask = 2 * NET_PEER_COUNT_MAX - 1;
+	for (uint32_t slot = netPeerHash(a) & mask;; slot = (slot + 1) & mask) {
+		int32_t peer = netPeerIndex[slot];
+		if (peer == 0) {
+			if (netPeerCount + 1 >= NET_PEER_COUNT_MAX)
+				return 0;
+			netPeerCount++;
+			netPeers[netPeerCount] = *a;
+			netPeerIndex[slot] = netPeerCount;
+			return netPeerCount;
+		}
+		if (memcmp(netPeers[peer].addressBytes, a->addressBytes, 16) == 0 && netPeers[peer].addressPort == a->addressPort)
+			return peer;
+	}
+}
+
+// netAddressParse parses text as netip.ParseAddrPort does for the forms a
+// record holds, a.b.c.d:port and [v6]:port.
+static int netAddressParse(const char *text, netAddress *a) {
+	memset(a, 0, sizeof *a);
+	char host[64];
+	const char *colon = strrchr(text, ':');
+	if (!colon)
+		return 0;
+	size_t n = (size_t)(colon - text);
+	if (n == 0 || n >= sizeof host)
+		return 0;
+	memcpy(host, text, n);
+	host[n] = 0;
+	char *end;
+	long port = strtol(colon + 1, &end, 10);
+	if (*end || port < 0 || port > 65535 || colon[1] == 0)
+		return 0;
+	if (host[0] == '[') {
+		if (host[n - 1] != ']')
+			return 0;
+		host[n - 1] = 0;
+		if (inet_pton(AF_INET6, host + 1, a->addressBytes) != 1)
+			return 0;
+	} else {
+		uint8_t v4[4];
+		if (inet_pton(AF_INET, host, v4) != 1)
+			return 0;
+		a->addressBytes[10] = a->addressBytes[11] = 0xff;
+		memcpy(a->addressBytes + 12, v4, 4);
+	}
+	// Unmap keeps an IPv4 address in its mapped form here, as both sides
+	// compare the 16 bytes.
+	a->addressPort = (uint16_t)port, a->addressValid = 1;
+	return 1;
+}
+
+static void netAddressFromSockaddr(const struct sockaddr_storage *storage, netAddress *a) {
+	memset(a, 0, sizeof *a);
+	if (storage->ss_family == AF_INET) {
+		const struct sockaddr_in *in = (const struct sockaddr_in *)storage;
+		a->addressBytes[10] = a->addressBytes[11] = 0xff;
+		memcpy(a->addressBytes + 12, &in->sin_addr, 4);
+		a->addressPort = ntohs(in->sin_port);
+	} else {
+		const struct sockaddr_in6 *in6 = (const struct sockaddr_in6 *)storage;
+		memcpy(a->addressBytes, &in6->sin6_addr, 16);
+		a->addressPort = ntohs(in6->sin6_port);
+	}
+	a->addressValid = 1;
+}
+
+static socklen_t netAddressToSockaddr(const netAddress *a, struct sockaddr_storage *storage) {
+	memset(storage, 0, sizeof *storage);
+	static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+	if (memcmp(a->addressBytes, mapped, 12) == 0) {
+		struct sockaddr_in *in = (struct sockaddr_in *)storage;
+		in->sin_family = AF_INET;
+		memcpy(&in->sin_addr, a->addressBytes + 12, 4);
+		in->sin_port = htons(a->addressPort);
+		return sizeof *in;
+	}
+	struct sockaddr_in6 *in6 = (struct sockaddr_in6 *)storage;
+	in6->sin6_family = AF_INET6;
+	memcpy(&in6->sin6_addr, a->addressBytes, 16);
+	in6->sin6_port = htons(a->addressPort);
+	return sizeof *in6;
+}
+
+static int32_t netErrorOf(int code) {
+	switch (code) {
+	case CX_ECONNREFUSED:
+		return netErrorRefused;
+	case CX_ECONNRESET:
+	case CX_EPIPE:
+		return netErrorReset;
+	case CX_EADDRINUSE:
+		return netErrorAddressInUse;
+	case CX_ETIMEDOUT:
+		return netErrorTimeout;
+	}
+	return netErrorOther;
+}
+
+// The replay record, see t1-cx-library-networkbatch/replay.go.
+
+static char *netReplayField(char **cursor) {
+	char *s = *cursor;
+	while (*s == ' ')
+		s++;
+	char *start = s;
+	if (*s == '"') {
+		s++;
+		while (*s && *s != '"') {
+			if (*s == '\\' && s[1])
+				s++;
+			s++;
+		}
+		if (*s == '"')
+			s++;
+	} else {
+		while (*s && *s != ' ')
+			s++;
+	}
+	if (*s)
+		*s++ = 0;
+	*cursor = s;
+	return start;
+}
+
+static int netHexDigit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+// netReplayUnquote decodes the quoted payload in place, the escapes
+// netPayloadQuote writes, and returns its length or -1.
+static int32_t netReplayUnquote(char *quoted) {
+	size_t n = strlen(quoted);
+	if (n < 2 || quoted[0] != '"' || quoted[n - 1] != '"')
+		return -1;
+	uint8_t *out = (uint8_t *)quoted;
+	int32_t length = 0;
+	for (size_t i = 1; i < n - 1; i++) {
+		char c = quoted[i];
+		if (c != '\\') {
+			out[length++] = (uint8_t)c;
+			continue;
+		}
+		i++;
+		switch (quoted[i]) {
+		case 'x': {
+			int high = netHexDigit(quoted[i + 1]), low = netHexDigit(quoted[i + 2]);
+			if (high < 0 || low < 0)
+				return -1;
+			out[length++] = (uint8_t)(high << 4 | low);
+			i += 2;
+			break;
+		}
+		case 'n': out[length++] = '\n'; break;
+		case 't': out[length++] = '\t'; break;
+		case 'r': out[length++] = '\r'; break;
+		case '\\': out[length++] = '\\'; break;
+		case '"': out[length++] = '"'; break;
+		default:
+			return -1;
+		}
+	}
+	return length;
+}
+
+static void netReplayFail(const char *path, const char *problem) {
+	fprintf(stderr, "library net: %s: %s\n", path, problem);
+	fflush(stderr);
+	CX_RT_EXIT(CX_EXIT_INTERNAL_ERROR);
+}
+
+static void netReplayLoad(const char *path) {
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		netReplayFail(path, "cannot open the replay record");
+	fseek(f, 0, SEEK_END);
+	long size = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	netReplayText = malloc((size_t)size + 1);
+	if (!netReplayText || fread(netReplayText, 1, (size_t)size, f) != (size_t)size)
+		netReplayFail(path, "cannot read the replay record");
+	fclose(f);
+	netReplayText[size] = 0;
+	int32_t lines = 1;
+	for (long i = 0; i < size; i++)
+		lines += netReplayText[i] == '\n';
+	netReplayEntries = calloc((size_t)lines, sizeof(netEntry));
+	netReplayClocks = calloc((size_t)lines, sizeof(int64_t));
+	netReplayFirst = calloc((size_t)lines, sizeof(int32_t));
+	netReplayCount = calloc((size_t)lines, sizeof(int32_t));
+	int section = 0, formatOk = 0;
+	int32_t entries = 0;
+	char *line = netReplayText;
+	while (line && *line) {
+		char *next = strchr(line, '\n');
+		if (next)
+			*next++ = 0;
+		size_t n = strlen(line);
+		if (n && line[n - 1] == '\r')
+			line[--n] = 0;
+		if (n == 0 || line[0] == '#') {
+		} else if (line[0] == '[') {
+			section = strncmp(line, "[format]", 8) == 0 ? 1 : strncmp(line, "[updates]", 9) == 0 ? 2 : 3;
+		} else if (section == 1) {
+			formatOk = strcmp(line, "1") == 0;
+		} else if (section == 2) {
+			char *cursor = line;
+			char *kind = netReplayField(&cursor);
+			if (strcmp(kind, "u") == 0) {
+				long number = strtol(netReplayField(&cursor), NULL, 10);
+				if (number != netReplayUpdates + 1)
+					netReplayFail(path, "bad update line");
+				netReplayClocks[netReplayUpdates] = strtoll(netReplayField(&cursor), NULL, 10);
+				netReplayFirst[netReplayUpdates] = entries;
+				netReplayUpdates++;
+			} else if (strcmp(kind, "e") == 0 && netReplayUpdates > 0) {
+				netEntry *e = &netReplayEntries[entries];
+				e->entryHandle = (int32_t)strtol(netReplayField(&cursor), NULL, 10);
+				e->entryTrigger = (int32_t)strtol(netReplayField(&cursor), NULL, 10);
+				e->entryDetail = (int32_t)strtol(netReplayField(&cursor), NULL, 10);
+				if (e->entryHandle <= 0 || e->entryHandle >= NET_SOCKET_COUNT_MAX || e->entryTrigger <= netTriggerNone || e->entryTrigger >= netTriggerCount)
+					netReplayFail(path, "bad handle or trigger");
+				char *peer = netReplayField(&cursor);
+				if (strcmp(peer, "-") != 0 && !netAddressParse(peer, &e->entryAddress))
+					netReplayFail(path, "bad peer address");
+				char *payload = netReplayField(&cursor);
+				if (strcmp(payload, "-") != 0) {
+					int32_t length = netReplayUnquote(payload);
+					if (length < 0 || e->entryTrigger != netTriggerData || length != e->entryDetail)
+						netReplayFail(path, "bad payload");
+					e->entryPayload = (const uint8_t *)payload;
+					e->entryLength = length;
+				}
+				entries++;
+				netReplayCount[netReplayUpdates - 1]++;
+			} else {
+				netReplayFail(path, "not an update or entry line");
+			}
+		}
+		line = next;
+	}
+	if (!formatOk)
+		netReplayFail(path, "not a net replay record of format 1");
+}
+
+static void netStart(void) {
+	if (netStarted)
+		return;
+	netStarted = 1;
+	netClockStart = netNow();
+	const char *path = getenv("CX_NET_REPLAY");
+	if (path && *path) {
+		netReplayMode = 1;
+		netReplayLoad(path);
+		return;
+	}
+	cx_socket_startup();
+}
+
+static void netSendMark(int32_t handle) {
+	netSocket *socket = &netSockets[handle];
+	if (socket->socketSendPending)
+		return;
+	socket->socketSendPending = 1;
+	netSendList[netSendCount++] = handle;
+}
+
+// netSendOne sends what socket handle queued since the last update, as the
+// writer of t1-cx-library-networkbatch does, and posts the error of a failed send.
+static void netSendOne(int32_t handle) {
+	{
+		netSocket *socket = &netSockets[handle];
+		if (socket->socketKind == netKindNone || !socket->socketSendPending)
+			return;
+		socket->socketSendPending = 0;
+		if (!netReplayMode && socket->socketDescriptor != CX_SOCKET_INVALID) {
+			int failed = 0;
+			if (socket->socketKind == netKindStream) {
+				int32_t sent = 0;
+				while (sent < socket->socketSendLength) {
+					long k = send(socket->socketDescriptor, (const char *)socket->socketSend + sent, socket->socketSendLength - sent, CX_SEND_FLAGS);
+					if (k < 0 && cx_socket_would_block()) {
+						struct pollfd p = {socket->socketDescriptor, POLLOUT, 0};
+						cx_poll(&p, 1, 1000);
+						continue;
+					}
+					if (k <= 0) {
+						failed = 1;
+						break;
+					}
+					sent += (int32_t)k;
+				}
+			} else {
+				int32_t at = 0;
+				while (at + NET_DATAGRAM_HEADER <= socket->socketSendLength) {
+					uint8_t *frame = socket->socketSend + at;
+					netAddress address;
+					memcpy(address.addressBytes, frame, 16);
+					address.addressPort = (uint16_t)(frame[16] << 8 | frame[17]);
+					int32_t length = frame[18] << 8 | frame[19];
+					long k;
+					if (address.addressPort == 0) {
+						k = send(socket->socketDescriptor, (const char *)frame + NET_DATAGRAM_HEADER, length, CX_SEND_FLAGS);
+					} else {
+						struct sockaddr_storage storage;
+						socklen_t size = netAddressToSockaddr(&address, &storage);
+						k = sendto(socket->socketDescriptor, (const char *)frame + NET_DATAGRAM_HEADER, length, CX_SEND_FLAGS, (struct sockaddr *)&storage, size);
+					}
+					if (k < 0) {
+						failed = 1;
+						break;
+					}
+					at += NET_DATAGRAM_HEADER + length;
+				}
+			}
+			if (failed)
+				netLocalPost(handle, netTriggerError, netErrorOf(cx_socket_error()));
+		}
+		socket->socketSendLength = 0;
+	}
+}
+
+static void netSendFlush(void) {
+	for (int32_t i = 0; i < netSendCount; i++)
+		netSendOne(netSendList[i]);
+	netSendCount = 0;
+}
+
+static void netTouchedFree(void) {
+	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++) {
+		netSocket *socket = &netSockets[handle];
+		if (socket->socketTouched) {
+			socket->socketRingUsed -= socket->socketVisibleBytes;
+			socket->socketVisibleBytes = 0;
+			socket->socketTouched = 0;
+		}
+	}
+}
+
+static void netDataPost(int32_t handle, int32_t offset, int32_t length, const netAddress *peer) {
+	netSocket *socket = &netSockets[handle];
+	netEntry e;
+	memset(&e, 0, sizeof e);
+	e.entryHandle = handle, e.entryTrigger = netTriggerData, e.entryDetail = length;
+	e.entryOffset = offset, e.entryLength = length, e.entryGeneration = socket->socketGeneration;
+	if (peer)
+		e.entryAddress = *peer;
+	socket->socketVisibleBytes += length;
+	socket->socketTouched = 1;
+	netEntryAdd(&e);
+}
+
+// netPoll reads every socket that is ready, waiting up to wait milliseconds
+// for the first one when wait is positive.
+static void netPoll(int32_t wait) {
+	static struct pollfd fds[NET_SOCKET_COUNT_MAX];
+	static int32_t handles[NET_SOCKET_COUNT_MAX];
+	int count = 0;
+	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++) {
+		netSocket *socket = &netSockets[handle];
+		if (socket->socketKind == netKindNone || socket->socketDescriptor == CX_SOCKET_INVALID)
+			continue;
+		short events = socket->socketConnecting ? POLLOUT : POLLIN;
+		if (socket->socketKind == netKindStream && !socket->socketConnecting && socket->socketRingUsed == NET_RING_SIZE)
+			continue;
+		fds[count].fd = socket->socketDescriptor, fds[count].events = events, fds[count].revents = 0;
+		handles[count++] = handle;
+	}
+	if (count == 0) {
+		if (wait > 0) {
+#ifdef _WIN32
+			Sleep((DWORD)wait);
+#else
+			struct timespec pause = {wait / 1000, (long)(wait % 1000) * 1000000};
+			nanosleep(&pause, NULL);
+#endif
+		}
+		return;
+	}
+	if (cx_poll(fds, count, wait > 0 ? wait : 0) <= 0)
+		return;
+	for (int i = 0; i < count; i++) {
+		int32_t handle = handles[i];
+		netSocket *socket = &netSockets[handle];
+		if (!fds[i].revents)
+			continue;
+		if (socket->socketKind == netKindListener) {
+			for (;;) {
+				cx_socket stream = accept(socket->socketDescriptor, NULL, NULL);
+				if (stream == CX_SOCKET_INVALID)
+					break;
+				cx_socket_nonblock(stream);
+				if (netAcceptedCount >= NET_ARRIVAL_COUNT_MAX) {
+					cx_socket_close(stream);
+					break;
+				}
+				netSocket *accepted = &netAcceptedPool[netAcceptedCount];
+				netSocketInit(accepted, netKindStream);
+				accepted->socketDescriptor = stream;
+				netEntry e;
+				memset(&e, 0, sizeof e);
+				e.entryHandle = handle, e.entryTrigger = netTriggerAccepted, e.entryGeneration = socket->socketGeneration;
+				e.entryAccepted = netAcceptedCount++;
+				netEntryAdd(&e);
+			}
+		} else if (socket->socketConnecting) {
+			int error = 0;
+			socklen_t size = sizeof error;
+			getsockopt(socket->socketDescriptor, SOL_SOCKET, SO_ERROR, (char *)&error, &size);
+			socket->socketConnecting = 0;
+			netEntry e;
+			memset(&e, 0, sizeof e);
+			e.entryHandle = handle, e.entryGeneration = socket->socketGeneration;
+			if (error) {
+				e.entryTrigger = netTriggerError, e.entryDetail = netErrorOf(error);
+				cx_socket_close(socket->socketDescriptor);
+				socket->socketDescriptor = CX_SOCKET_INVALID;
+			} else {
+				e.entryTrigger = netTriggerConnected;
+			}
+			netEntryAdd(&e);
+		} else if (socket->socketKind == netKindStream) {
+			int32_t start = socket->socketRingWrite;
+			int32_t span = NET_RING_SIZE - socket->socketRingUsed;
+			if (span > NET_RING_SIZE - start)
+				span = NET_RING_SIZE - start;
+			long k = recv(socket->socketDescriptor, (char *)socket->socketRing + start, span, 0);
+			if (k > 0) {
+				socket->socketRingUsed += (int32_t)k;
+				socket->socketRingWrite = (int32_t)((start + k) % NET_RING_SIZE);
+				netDataPost(handle, start, (int32_t)k, NULL);
+			} else if (k == 0 || !cx_socket_would_block()) {
+				netEntry e;
+				memset(&e, 0, sizeof e);
+				e.entryHandle = handle, e.entryGeneration = socket->socketGeneration;
+				e.entryTrigger = k == 0 ? netTriggerClosed : netTriggerError;
+				e.entryDetail = k == 0 ? 0 : netErrorOf(cx_socket_error());
+				netEntryAdd(&e);
+				cx_socket_close(socket->socketDescriptor);
+				socket->socketDescriptor = CX_SOCKET_INVALID;
+			}
+		} else {
+			for (;;) {
+				struct sockaddr_storage from;
+				socklen_t size = sizeof from;
+				long k = recvfrom(socket->socketDescriptor, (char *)netDatagram, sizeof netDatagram, 0, (struct sockaddr *)&from, &size);
+				if (k < 0)
+					break;
+				netAddress peer;
+				netAddressFromSockaddr(&from, &peer);
+				if (k > NET_RING_SIZE - socket->socketRingUsed || netBatchCount >= NET_ARRIVAL_COUNT_MAX) {
+					socket->socketDropped++;
+					continue;
+				}
+				int32_t start = socket->socketRingWrite;
+				int32_t first = (int32_t)k < NET_RING_SIZE - start ? (int32_t)k : NET_RING_SIZE - start;
+				memcpy(socket->socketRing + start, netDatagram, (size_t)first);
+				memcpy(socket->socketRing, netDatagram + first, (size_t)(k - first));
+				socket->socketRingUsed += (int32_t)k;
+				socket->socketRingWrite = (int32_t)((start + k) % NET_RING_SIZE);
+				netDataPost(handle, start, (int32_t)k, &peer);
+			}
+		}
+	}
+}
+
+// netAcceptedBind gives each accepted connection of the batch the lowest
+// free handle, in the order of the listener handles and then of acceptance.
+static void netAcceptedBind(void) {
+	netBatchSort();
+	for (int32_t i = 0; i < netBatchCount; i++) {
+		netEntry *e = &netBatch[i];
+		if (e->entryTrigger != netTriggerAccepted)
+			continue;
+		netSocket *accepted = &netAcceptedPool[e->entryAccepted];
+		int32_t handle = netHandleTake();
+		if (handle == 0) {
+			netSocketRelease(accepted);
+			e->entryTrigger = netTriggerError, e->entryDetail = netErrorSocketTableFull;
+			continue;
+		}
+		netSockets[handle] = *accepted;
+		e->entryDetail = handle;
+	}
+	netAcceptedCount = 0;
+}
+
+static void netBatchFinish(void) {
+	netBatchSort();
+	for (int32_t i = 0; i < netBatchCount; i++) {
+		netEntry *e = &netBatch[i];
+		netSocket *socket = &netSockets[e->entryHandle];
+		switch (e->entryTrigger) {
+		case netTriggerConnected:
+		case netTriggerListening:
+			socket->socketConnectedVisible = 1;
+			break;
+		case netTriggerAccepted:
+			if (netHandleValid(e->entryDetail))
+				netSockets[e->entryDetail].socketConnectedVisible = 1;
+			break;
+		case netTriggerData:
+			if (socket->socketKind == netKindUDP)
+				e->entryPeer = netPeerFind(&e->entryAddress);
+			break;
+		}
+	}
+}
+
+static int32_t netUpdateReplay(void) {
+	netBatchCount = netBatchNext = 0;
+	netSendFlush();
+	if (netReplayNext >= netReplayUpdates)
+		return -1;
+	int32_t update = netReplayNext++;
+	netClockMilliseconds = netReplayClocks[update];
+	for (int32_t i = 0; i < netReplayCount[update]; i++) {
+		netEntry e = netReplayEntries[netReplayFirst[update] + i];
+		if (e.entryTrigger == netTriggerAccepted && e.entryDetail > 0 && e.entryDetail < NET_SOCKET_COUNT_MAX && netSockets[e.entryDetail].socketKind == netKindNone) {
+			netSocketInit(&netSockets[e.entryDetail], netKindStream);
+		}
+		if (netSockets[e.entryHandle].socketKind == netKindNone)
+			return -1;
+		e.entryGeneration = netSockets[e.entryHandle].socketGeneration;
+		netEntryAdd(&e);
+	}
+	netBatchFinish();
+	return netBatchCount;
+}
+
+static int32_t netUpdate(int32_t wait) {
+	netUpdateNumber++;
+	if (netReplayMode)
+		return netUpdateReplay();
+	netBatchCount = netBatchNext = 0;
+	netTouchedFree();
+	netSendFlush();
+	int dropped = 0;
+	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++)
+		dropped |= netSockets[handle].socketDropped != 0;
+	netPoll(netLocalCount == 0 && !dropped ? wait : 0);
+	netClockMilliseconds = netNow() - netClockStart;
+	// Local events come first, as t1-cx-library-networkbatch drains them before the
+	// channel, and the sort keeps that order within a socket.
+	if (netLocalCount > 0) {
+		memmove(netBatch + netLocalCount, netBatch, sizeof(netEntry) * (size_t)netBatchCount);
+		memcpy(netBatch, netLocal, sizeof(netEntry) * (size_t)netLocalCount);
+		netBatchCount += netLocalCount;
+		netLocalCount = 0;
+	}
+	netAcceptedBind();
+	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++) {
+		netSocket *socket = &netSockets[handle];
+		if (socket->socketKind != netKindNone && socket->socketDropped) {
+			netEntry e;
+			memset(&e, 0, sizeof e);
+			e.entryHandle = handle, e.entryTrigger = netTriggerDropped, e.entryDetail = socket->socketDropped;
+			e.entryGeneration = socket->socketGeneration;
+			netEntryAdd(&e);
+			socket->socketDropped = 0;
+		}
+	}
+	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++) {
+		netSocket *socket = &netSockets[handle];
+		if (socket->socketKind == netKindStream && socket->socketConnecting && netClockMilliseconds - socket->socketDialStart >= NET_DIAL_TIMEOUT_MS) {
+			socket->socketConnecting = 0;
+			cx_socket_close(socket->socketDescriptor);
+			socket->socketDescriptor = CX_SOCKET_INVALID;
+			netEntry e;
+			memset(&e, 0, sizeof e);
+			e.entryHandle = handle, e.entryTrigger = netTriggerError, e.entryDetail = netErrorTimeout;
+			e.entryGeneration = socket->socketGeneration;
+			netEntryAdd(&e);
+		}
+	}
+	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++) {
+		netSocket *socket = &netSockets[handle];
+		if (socket->socketKind != netKindNone && socket->socketDeadline != 0 && socket->socketDeadline <= netClockMilliseconds) {
+			socket->socketDeadline = 0;
+			netEntry e;
+			memset(&e, 0, sizeof e);
+			e.entryHandle = handle, e.entryTrigger = netTriggerTimeout, e.entryGeneration = socket->socketGeneration;
+			netEntryAdd(&e);
+		}
+	}
+	netBatchFinish();
+	return netBatchCount;
+}
+
+static netEntry *netPayloadEntry(int32_t handle, int32_t messageID) {
+	if (messageID < 0 || messageID >= netBatchCount)
+		return NULL;
+	netEntry *e = &netBatch[messageID];
+	if (e->entryTrigger != netTriggerData || e->entryHandle != handle || !netHandleValid(handle) || netSockets[handle].socketGeneration != e->entryGeneration)
+		return NULL;
+	return e;
+}
+
+static int32_t netRead(int32_t handle, int32_t messageID, uint8_t *destination, int32_t size, int32_t offset) {
+	netEntry *e = netPayloadEntry(handle, messageID);
+	if (!e || offset < 0 || offset >= e->entryLength)
+		return 0;
+	int32_t remaining = e->entryLength - offset;
+	int32_t want = remaining < size ? remaining : size;
+	if (e->entryPayload) {
+		memcpy(destination, e->entryPayload + offset, (size_t)want);
+		return want;
+	}
+	const uint8_t *ring = netSockets[handle].socketRing;
+	int32_t start = (e->entryOffset + offset) % NET_RING_SIZE;
+	int32_t first = want < NET_RING_SIZE - start ? want : NET_RING_SIZE - start;
+	memcpy(destination, ring + start, (size_t)first);
+	memcpy(destination + first, ring, (size_t)(want - first));
+	return want;
+}
+
+static int32_t netDatagramQueue(int32_t handle, const netAddress *address, const uint8_t *source, int32_t length) {
+	netSocket *socket = &netSockets[handle];
+	if (length > NET_DATAGRAM_SIZE_MAX - 1 || socket->socketSendLength + NET_DATAGRAM_HEADER + length > NET_SEND_SIZE)
+		return 0;
+	if (socket->socketSend) {
+		uint8_t *frame = socket->socketSend + socket->socketSendLength;
+		memset(frame, 0, NET_DATAGRAM_HEADER);
+		if (address) {
+			memcpy(frame, address->addressBytes, 16);
+			frame[16] = (uint8_t)(address->addressPort >> 8), frame[17] = (uint8_t)address->addressPort;
+		}
+		frame[18] = (uint8_t)(length >> 8), frame[19] = (uint8_t)length;
+		memcpy(frame + NET_DATAGRAM_HEADER, source, (size_t)length);
+	}
+	socket->socketSendLength += NET_DATAGRAM_HEADER + length;
+	netSendMark(handle);
+	return length;
+}
+
+static int netClose(int32_t handle) {
+	if (!netHandleValid(handle))
+		return 0;
+	netSocket *socket = &netSockets[handle];
+	// What the program queued since the last update is still sent.
+	netSendOne(handle);
+	netSocketRelease(socket);
+	for (int32_t i = 0; i < netLocalCount; i++)
+		if (netLocal[i].entryHandle == handle)
+			netLocal[i].entryHandle = 0;
+	int32_t kept = 0;
+	for (int32_t i = 0; i < netLocalCount; i++)
+		if (netLocal[i].entryHandle != 0)
+			netLocal[kept++] = netLocal[i];
+	netLocalCount = kept;
+	return 1;
+}
+
+// netOpen opens a socket of kind on host and port: a TCP listener, a TCP
+// dial, a UDP listener or a UDP dial.
+static int32_t netOpen(int kind, int dial, const char *host, int32_t port) {
+	int32_t handle = netHandleTake();
+	if (handle == 0)
+		return 0;
+	netSocketInit(&netSockets[handle], kind);
+	netSocket *opened = &netSockets[handle];
+	if (netReplayMode)
+		return handle;
+	struct addrinfo hints, *result = NULL;
+	memset(&hints, 0, sizeof hints);
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = kind == netKindUDP ? SOCK_DGRAM : SOCK_STREAM;
+	hints.ai_flags = dial ? 0 : AI_PASSIVE;
+	char service[16];
+	snprintf(service, sizeof service, "%d", (int)port);
+	if (port < 0 || port > 65535 || getaddrinfo(*host ? host : NULL, service, &hints, &result) != 0 || !result) {
+		netLocalPost(handle, netTriggerError, netErrorAddress);
+		return handle;
+	}
+	cx_socket descriptor = socket(result->ai_family, result->ai_socktype, result->ai_protocol);
+	if (descriptor == CX_SOCKET_INVALID) {
+		freeaddrinfo(result);
+		netLocalPost(handle, netTriggerError, netErrorOther);
+		return handle;
+	}
+	cx_socket_nonblock(descriptor);
+	int failed = 0;
+	if (dial) {
+		if (connect(descriptor, result->ai_addr, (socklen_t)result->ai_addrlen) != 0 && !cx_socket_in_progress())
+			failed = 1;
+	} else {
+		int one = 1;
+		if (kind == netKindListener)
+			setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one);
+		if (bind(descriptor, result->ai_addr, (socklen_t)result->ai_addrlen) != 0 || (kind == netKindListener && listen(descriptor, SOMAXCONN) != 0))
+			failed = 1;
+	}
+	freeaddrinfo(result);
+	if (failed) {
+		netLocalPost(handle, netTriggerError, netErrorOf(cx_socket_error()));
+		cx_socket_close(descriptor);
+		return handle;
+	}
+	opened->socketDescriptor = descriptor;
+	if (kind == netKindStream) {
+		opened->socketConnecting = 1;
+		opened->socketDialStart = netNow() - netClockStart;
+		return handle;
+	}
+	if (dial) {
+		netLocalPost(handle, netTriggerConnected, 0);
+		return handle;
+	}
+	struct sockaddr_storage bound;
+	socklen_t size = sizeof bound;
+	getsockname(descriptor, (struct sockaddr *)&bound, &size);
+	netAddress local;
+	netAddressFromSockaddr(&bound, &local);
+	netLocalPost(handle, netTriggerListening, local.addressPort);
+	return handle;
+}
+
+#define CX_NET_FUNCTION(N) void cx_rt_net_##N(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *at)
+#define CX_NET_BLOCK                                \
+	netBlock block = {mem, size, ptrSize, at}; \
+	netStart();                                 \
+	(void)block
+
+// cx_rt_net_update returns 1 for an update the replay record does not
+// hold, as the vm stops for it.
+int32_t cx_rt_net_update(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *at) {
+	CX_NET_BLOCK;
+	int32_t count = netUpdate(netBlockI32(&block));
+	if (count < 0)
+		return 1;
+	netBlockI32Write(&block, count);
+	return 0;
+}
+CX_NET_FUNCTION(ready_count) {
+	CX_NET_BLOCK;
+	netBlockI32Write(&block, netBatchCount - netBatchNext);
+}
+CX_NET_FUNCTION(ready_next) {
+	CX_NET_BLOCK;
+	if (netBatchNext >= netBatchCount) {
+		for (int i = 0; i < 4; i++)
+			netBlockI32Write(&block, 0);
+		return;
+	}
+	int32_t messageID = netBatchNext++;
+	netEntry *e = &netBatch[messageID];
+	netBlockI32Write(&block, e->entryHandle);
+	netBlockI32Write(&block, e->entryTrigger);
+	netBlockI32Write(&block, messageID);
+	netBlockI32Write(&block, e->entryDetail);
+}
+CX_NET_FUNCTION(clock) {
+	CX_NET_BLOCK;
+	memcpy(at, &netClockMilliseconds, 8);
+}
+CX_NET_FUNCTION(read) {
+	CX_NET_BLOCK;
+	int32_t handle = netBlockI32(&block), messageID = netBlockI32(&block), bufferSize;
+	uint8_t *buffer = netBlockBuffer(&block, &bufferSize);
+	int32_t offset = netBlockI32(&block);
+	netBlockI32Write(&block, netRead(handle, messageID, buffer, bufferSize, offset));
+}
+CX_NET_FUNCTION(write) {
+	CX_NET_BLOCK;
+	int32_t handle = netBlockI32(&block), bufferSize;
+	uint8_t *buffer = netBlockBuffer(&block, &bufferSize);
+	int32_t length = netBlockI32(&block);
+	length = length < 0 ? 0 : length > bufferSize ? bufferSize : length;
+	int32_t queued = 0;
+	if (netHandleValid(handle)) {
+		netSocket *socket = &netSockets[handle];
+		if ((socket->socketKind == netKindStream || socket->socketKind == netKindUDP) && socket->socketConnectedVisible) {
+			if (socket->socketKind == netKindUDP) {
+				queued = netDatagramQueue(handle, NULL, buffer, length);
+			} else {
+				queued = length < NET_SEND_SIZE - socket->socketSendLength ? length : NET_SEND_SIZE - socket->socketSendLength;
+				if (socket->socketSend)
+					memcpy(socket->socketSend + socket->socketSendLength, buffer, (size_t)queued);
+				socket->socketSendLength += queued;
+				netSendMark(handle);
+			}
+		}
+	}
+	netBlockI32Write(&block, queued);
+}
+CX_NET_FUNCTION(close) {
+	CX_NET_BLOCK;
+	netBlockBoolWrite(&block, netClose(netBlockI32(&block)));
+}
+CX_NET_FUNCTION(timeout_set) {
+	CX_NET_BLOCK;
+	int32_t handle = netBlockI32(&block), milliseconds = netBlockI32(&block);
+	int valid = netHandleValid(handle) && milliseconds >= 0;
+	if (valid)
+		netSockets[handle].socketDeadline = milliseconds > 0 ? netClockMilliseconds + milliseconds : 0;
+	netBlockBoolWrite(&block, valid);
+}
+
+#define CX_NET_OPEN(N, KIND, DIAL)                                         \
+	CX_NET_FUNCTION(N) {                                                   \
+		CX_NET_BLOCK;                                                      \
+		char text[320], host[256];                                         \
+		int32_t port;                                                      \
+		netBlockAddress(&block, text, sizeof text, host, sizeof host, &port); \
+		netBlockI32Write(&block, netOpen(KIND, DIAL, host, port));         \
+	}
+CX_NET_OPEN(tcp_listen, netKindListener, 0)
+CX_NET_OPEN(tcp_dial, netKindStream, 1)
+CX_NET_OPEN(udp_listen, netKindUDP, 0)
+CX_NET_OPEN(udp_dial, netKindUDP, 1)
+
+CX_NET_FUNCTION(udp_read_from) {
+	CX_NET_BLOCK;
+	int32_t handle = netBlockI32(&block), messageID = netBlockI32(&block), bufferSize;
+	uint8_t *buffer = netBlockBuffer(&block, &bufferSize);
+	int32_t offset = netBlockI32(&block);
+	netEntry *e = netPayloadEntry(handle, messageID);
+	if (!e) {
+		netBlockI32Write(&block, 0);
+		netBlockI32Write(&block, 0);
+		return;
+	}
+	netBlockI32Write(&block, netRead(handle, messageID, buffer, bufferSize, offset));
+	netBlockI32Write(&block, e->entryPeer);
+}
+CX_NET_FUNCTION(udp_write_to) {
+	CX_NET_BLOCK;
+	int32_t handle = netBlockI32(&block), peer = netBlockI32(&block), bufferSize;
+	uint8_t *buffer = netBlockBuffer(&block, &bufferSize);
+	int32_t length = netBlockI32(&block);
+	length = length < 0 ? 0 : length > bufferSize ? bufferSize : length;
+	int32_t queued = 0;
+	if (netHandleValid(handle) && netSockets[handle].socketKind == netKindUDP && netSockets[handle].socketConnectedVisible && peer > 0 && peer <= netPeerCount)
+		queued = netDatagramQueue(handle, &netPeers[peer], buffer, length);
+	netBlockI32Write(&block, queued);
+}
+CX_NET_FUNCTION(udp_peer_resolve) {
+	CX_NET_BLOCK;
+	char text[320], host[256];
+	int32_t port;
+	netBlockAddress(&block, text, sizeof text, host, sizeof host, &port);
+	netAddress address;
+	netBlockI32Write(&block, netAddressParse(text, &address) ? netPeerFind(&address) : 0);
+}
+#endif
+
+// The file opcodes that run on vm, decision D119. Every function that opens
+// a file takes or returns a str and runs on the old loop only, so a program
+// that lowers holds no open file: os.Close and os.Sync of any handle report
+// false and os.Seek -1, as t0-cx-library-filetable does for a handle that is not open.
+void cx_rt_file_close(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	(void)mem, (void)size, (void)ptrSize;
+	block[4] = 0;
+}
+void cx_rt_file_seek(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	(void)mem, (void)size, (void)ptrSize;
+	int64_t position = -1;
+	memcpy(block + 16, &position, 8);
+}
+void cx_rt_file_sync(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	(void)mem, (void)size, (void)ptrSize;
+	block[4] = 0;
+}
+
+// The terminal opcodes, decision D142. They read the block at sp as
+// terminalOpcodeRun of the vm does: a buffer is its address and size, each
+// a pointer, and the i32 result follows the inputs.
+#ifdef CX_RT_TINYGO
+// The Go side of a TinyGo program reads os.Args and os.Stdin.
+int32_t cx_rt_tinygo_arg_count(void);
+int32_t cx_rt_tinygo_arg_read(int32_t index, uint8_t *out, int32_t room);
+int32_t cx_rt_tinygo_input_line_read(uint8_t *out, int32_t room);
+#endif
+
+static uint8_t *terminalBuffer(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *at, int32_t *room) {
+	uint64_t address = readPtr(at, 0, ptrSize);
+	uint64_t length = readPtr(at, ptrSize, ptrSize);
+	if (address + length > size) {
+		*room = 0;
+		return mem;
+	}
+	*room = (int32_t)length;
+	return mem + address;
+}
+
+void cx_rt_terminal_arg_count(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	(void)mem, (void)size, (void)ptrSize;
+#ifdef CX_RT_TINYGO
+	int32_t count = cx_rt_tinygo_arg_count();
+#else
+	int32_t count = terminalArgCount;
+#endif
+	memcpy(block, &count, 4);
+}
+
+void cx_rt_terminal_arg_read(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	int32_t index, room, copied;
+	memcpy(&index, block, 4);
+	uint8_t *buffer = terminalBuffer(mem, size, ptrSize, block + 4, &room);
+#ifdef CX_RT_TINYGO
+	copied = cx_rt_tinygo_arg_read(index, buffer, room);
+#else
+	copied = -1;
+	if (index >= 0 && index < terminalArgCount) {
+		// cx passes ++arg, and every form drops the ++, see t0-cx-library-terminal.
+		const char *arg = terminalArgs[index];
+		if (arg[0] == '+' && arg[1] == '+')
+			arg += 2;
+		size_t length = strlen(arg);
+		copied = (int32_t)(length < (size_t)room ? length : (size_t)room);
+		memcpy(buffer, arg, (size_t)copied);
+	}
+#endif
+	memcpy(block + 4 + 2 * ptrSize, &copied, 4);
+}
+
+// cx_rt_terminal_input_line_read writes the output first, so a prompt shows
+// before the read, as the vm drains its output before it reads.
+void cx_rt_terminal_input_line_read(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
+	int32_t room, copied;
+	uint8_t *buffer = terminalBuffer(mem, size, ptrSize, block, &room);
+	flush();
+	outputWait();
+#ifdef CX_RT_TINYGO
+	copied = cx_rt_tinygo_input_line_read(buffer, room);
+#else
+	int c = getchar();
+	if (c == EOF) {
+		copied = -1;
+	} else {
+		copied = 0;
+		while (c != EOF && c != '\n') {
+			if (c != '\r' && copied < room)
+				buffer[copied++] = (uint8_t)c;
+			c = getchar();
+		}
+	}
+#endif
+	memcpy(block + 2 * ptrSize, &copied, 4);
+}
+
+// The reflect opcodes, decision D150. table is the address of the type
+// table of t2-cx-library-reflecttable in mem and typeIndex the type number
+// of cx_rt_reflect_cx_type_of_value_get. They read the block as
+// reflectOpcodeRun of the vm does and the table as its Go functions do.
+typedef struct {
+	const uint8_t *bytes;
+	uint64_t size;
+} reflectTable;
+
+static reflectTable reflectTableAt(uint8_t *mem, uint64_t size, uint32_t table) {
+	reflectTable t = {mem, 0};
+	if (table < size) {
+		t.bytes = mem + table;
+		t.size = size - table;
+	}
+	return t;
+}
+
+static int32_t reflectWord(reflectTable t, int64_t index) {
+	int32_t v = 0;
+	if (index >= 0 && (uint64_t)index * 4 + 4 <= t.size)
+		memcpy(&v, t.bytes + index * 4, 4);
+	return v;
+}
+
+// The header words, record sizes and fields of reflecttable.
+enum {
+	reflectHeaderTypeCount, reflectHeaderTypes, reflectHeaderFields, reflectHeaderMethods,
+	reflectHeaderFunctionCount, reflectHeaderFunctions, reflectHeaderParameters,
+	reflectHeaderTypeNameCount, reflectHeaderTypeNames, reflectHeaderMemberNameCount,
+	reflectHeaderMemberNames, reflectHeaderNameBytes,
+	reflectHeaderFieldCount, reflectHeaderMethodCount, reflectHeaderParameterCount, reflectHeaderNameByteCount,
+	reflectHeaderTypeCapacity, reflectHeaderFieldCapacity, reflectHeaderMethodCapacity, reflectHeaderFunctionCapacity,
+	reflectHeaderParameterCapacity, reflectHeaderTypeNameCapacity, reflectHeaderMemberNameCapacity, reflectHeaderNameByteCapacity,
+	reflectHeaderPackageCount, reflectHeaderPackages, reflectHeaderPackageCapacity, reflectHeaderStructOpen,
+	reflectHeaderFunctionOpen, reflectHeaderPackageOpen,
+	reflectTypeKind = 0, reflectTypeSize, reflectTypeAlignment, reflectTypeName, reflectTypeElement,
+	reflectTypeLength, reflectTypeFieldFirst, reflectTypeFieldCount, reflectTypeMethodFirst,
+	reflectTypeMethodCount, reflectTypeFunction, reflectTypeWords,
+	reflectFieldName = 0, reflectFieldType, reflectFieldOffset, reflectFieldWords,
+	reflectMethodName = 0, reflectMethodFunction, reflectMethodWords,
+	reflectFunctionName = 0, reflectFunctionInputCount, reflectFunctionOutputCount,
+	reflectFunctionParameterFirst, reflectFunctionWords,
+	reflectKindStruct = 2, reflectKindArray = 3, reflectKindSlice = 4, reflectKindPointer = 5, reflectKindFunction = 6,
+};
+
+#define reflectTagType 0x40
+#define reflectTagFunction 0x41
+#define reflectTagTypeName 0x11
+#define reflectTagMemberName 0x0F
+
+static int32_t reflectRecord(reflectTable t, int section, int32_t number, int size, int field) {
+	return reflectWord(t, (int64_t)reflectWord(t, section) / 4 + (int64_t)number * size + field);
+}
+
+static int64_t reflectInterned(uint64_t tag, int32_t index) {
+	return (int64_t)(tag << 56 | 1ull << 32 | (uint64_t)(uint32_t)index);
+}
+
+static int64_t reflectTypeHandle(reflectTable t, int32_t index) {
+	if (index < 0 || index >= reflectWord(t, reflectHeaderTypeCount))
+		return 0;
+	uint64_t kind = (uint8_t)reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeKind);
+	if (kind == 0)
+		return 0;
+	return (int64_t)((uint64_t)reflectTagType << 56 | 1ull << 40 | kind << 32 | (uint64_t)(uint32_t)index);
+}
+
+// reflectTypeIndex returns the type number of handle, -1 for no type of t
+// or one not of kind, any kind for 0.
+static int32_t reflectTypeIndex(reflectTable t, int64_t handle, int32_t kind) {
+	uint64_t h = (uint64_t)handle;
+	if (h >> 56 != reflectTagType || (h >> 40 & 0xffff) != 1)
+		return -1;
+	uint64_t index = h & 0xffffffffu;
+	if (index >= (uint64_t)(uint32_t)reflectWord(t, reflectHeaderTypeCount) || reflectWord(t, reflectHeaderTypeCount) <= 0)
+		return -1;
+	int32_t recordKind = reflectRecord(t, reflectHeaderTypes, (int32_t)index, reflectTypeWords, reflectTypeKind);
+	if (recordKind != (int32_t)(h >> 32 & 0xff) || (kind != 0 && recordKind != kind))
+		return -1;
+	return (int32_t)index;
+}
+
+static int32_t reflectTypeWordOr(reflectTable t, int64_t handle, int32_t kind, int field, int32_t none) {
+	int32_t index = reflectTypeIndex(t, handle, kind);
+	return index < 0 ? none : reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, field);
+}
+
+// reflectMember returns word field of member ordinal of a struct type,
+// fields or methods, and 0 in *found when there is none.
+static int32_t reflectMember(reflectTable t, int64_t handle, int32_t ordinal, int first, int count, int section, int size, int field, int *found) {
+	int32_t index = reflectTypeIndex(t, handle, reflectKindStruct);
+	*found = 0;
+	if (index < 0 || ordinal < 0 || ordinal >= reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, count))
+		return 0;
+	*found = 1;
+	return reflectRecord(t, section, reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, first) + ordinal, size, field);
+}
+
+static int32_t reflectField(reflectTable t, int64_t handle, int32_t ordinal, int field, int *found) {
+	return reflectMember(t, handle, ordinal, reflectTypeFieldFirst, reflectTypeFieldCount, reflectHeaderFields, reflectFieldWords, field, found);
+}
+
+static int32_t reflectMethod(reflectTable t, int64_t handle, int32_t ordinal, int field, int *found) {
+	return reflectMember(t, handle, ordinal, reflectTypeMethodFirst, reflectTypeMethodCount, reflectHeaderMethods, reflectMethodWords, field, found);
+}
+
+// reflectFunctionIndex returns the function record of a function handle or
+// a function type, -1 for any other handle.
+static int32_t reflectFunctionIndex(reflectTable t, int64_t handle) {
+	uint64_t h = (uint64_t)handle;
+	if (h >> 56 == reflectTagType) {
+		int32_t index = reflectTypeWordOr(t, handle, reflectKindFunction, reflectTypeFunction, -1);
+		return index;
+	}
+	uint64_t index = h & 0xffffffffu;
+	if (h >> 56 != reflectTagFunction || (h >> 32 & 0xffffff) != 1 || index >= (uint64_t)(uint32_t)reflectWord(t, reflectHeaderFunctionCount) || reflectWord(t, reflectHeaderFunctionCount) <= 0)
+		return -1;
+	return (int32_t)index;
+}
+
+static int64_t reflectFunctionParameter(reflectTable t, int64_t handle, int32_t ordinal, int outputs) {
+	int32_t index = reflectFunctionIndex(t, handle);
+	if (index < 0)
+		return 0;
+	int32_t inputCount = reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionInputCount);
+	int32_t count = inputCount, skip = 0;
+	if (outputs)
+		count = reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionOutputCount), skip = inputCount;
+	if (ordinal < 0 || ordinal >= count)
+		return 0;
+	int32_t first = reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionParameterFirst);
+	return reflectTypeHandle(t, reflectRecord(t, reflectHeaderParameters, first + skip + ordinal, 1, 0));
+}
+
+// reflectBlockBytes returns the memory whose address and size are at at, and
+// 0 in *room when it lies outside mem.
+static uint8_t *reflectBlockBytes(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *at, uint64_t *room) {
+	uint64_t address = readPtr(at, 0, ptrSize);
+	uint64_t length = readPtr(at, ptrSize, ptrSize);
+	if (address + length > size) {
+		*room = 0;
+		return mem;
+	}
+	*room = length;
+	return mem + address;
+}
+
+static int32_t reflectFieldValueCopy(reflectTable t, uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block, int write) {
+	uint64_t valueRoom, bufferRoom;
+	uint8_t *value = reflectBlockBytes(mem, size, ptrSize, block, &valueRoom);
+	int64_t handle;
+	int32_t ordinal;
+	memcpy(&handle, block + 2 * ptrSize, 8);
+	memcpy(&ordinal, block + 2 * ptrSize + 8, 4);
+	uint8_t *buffer = reflectBlockBytes(mem, size, ptrSize, block + 2 * ptrSize + 12, &bufferRoom);
+	int found;
+	int32_t offset = reflectField(t, handle, ordinal, reflectFieldOffset, &found);
+	if (!found)
+		return -1;
+	int32_t fieldType = reflectField(t, handle, ordinal, reflectFieldType, &found);
+	int32_t fieldSize = reflectTypeWordOr(t, reflectTypeHandle(t, fieldType), 0, reflectTypeSize, -1);
+	if (offset < 0 || fieldSize < 0 || (uint64_t)offset + (uint64_t)fieldSize > valueRoom || (uint64_t)fieldSize > bufferRoom)
+		return -1;
+	if (write)
+		memmove(value + offset, buffer, (size_t)fieldSize);
+	else
+		memmove(buffer, value + offset, (size_t)fieldSize);
+	return fieldSize;
+}
+
+static int32_t reflectNameTextRead(reflectTable t, int64_t name, uint8_t *buffer, uint64_t room) {
+	uint64_t n = (uint64_t)name;
+	int countWord = reflectHeaderMemberNameCount, entriesWord = reflectHeaderMemberNames;
+	if (n >> 56 == reflectTagTypeName)
+		countWord = reflectHeaderTypeNameCount, entriesWord = reflectHeaderTypeNames;
+	else if (n >> 56 != reflectTagMemberName)
+		return -1;
+	uint64_t index = n & 0xffffffffu;
+	if ((n >> 32 & 0xffffff) != 1 || reflectWord(t, countWord) <= 0 || index >= (uint64_t)(uint32_t)reflectWord(t, countWord))
+		return -1;
+	int64_t offset = (int64_t)reflectWord(t, reflectHeaderNameBytes) + reflectRecord(t, entriesWord, (int32_t)index, 2, 0);
+	int64_t length = reflectRecord(t, entriesWord, (int32_t)index, 2, 1);
+	if (offset < 0 || length < 0 || (uint64_t)(offset + length) > t.size)
+		return -1;
+	if ((uint64_t)length > room)
+		length = (int64_t)room;
+	memcpy(buffer, t.bytes + offset, (size_t)length);
+	return (int32_t)length;
+}
+
+#define CX_RT_REFLECT(name) void cx_rt_reflect_##name(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block, uint32_t table, uint32_t typeIndex)
+#define CX_RT_REFLECT_ARGS \
+	reflectTable t = reflectTableAt(mem, size, table); \
+	int64_t handle; \
+	int32_t ordinal; \
+	memcpy(&handle, block, 8); \
+	memcpy(&ordinal, block + 8, 4); \
+	(void)ptrSize, (void)typeIndex, (void)ordinal
+#define CX_RT_REFLECT_I32(at, v) do { int32_t r = (v); memcpy(block + (at), &r, 4); } while (0)
+#define CX_RT_REFLECT_I64(at, v) do { int64_t r = (v); memcpy(block + (at), &r, 8); } while (0)
+
+CX_RT_REFLECT(cx_type_of_value_get) {
+	reflectTable t = reflectTableAt(mem, size, table);
+	CX_RT_REFLECT_I64(2 * ptrSize, reflectTypeHandle(t, (int32_t)typeIndex));
+}
+CX_RT_REFLECT(cx_type_kind_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I32(8, reflectTypeWordOr(t, handle, 0, reflectTypeKind, 0));
+}
+CX_RT_REFLECT(cx_type_name_get) {
+	CX_RT_REFLECT_ARGS;
+	int32_t name = reflectTypeWordOr(t, handle, 0, reflectTypeName, -1);
+	CX_RT_REFLECT_I64(8, name < 0 ? 0 : reflectInterned(reflectTagTypeName, name));
+}
+CX_RT_REFLECT(cx_type_size_in_bytes_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I32(8, reflectTypeWordOr(t, handle, 0, reflectTypeSize, -1));
+}
+CX_RT_REFLECT(cx_type_alignment_in_bytes_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I32(8, reflectTypeWordOr(t, handle, 0, reflectTypeAlignment, -1));
+}
+CX_RT_REFLECT(cx_struct_field_count_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I32(8, reflectTypeWordOr(t, handle, reflectKindStruct, reflectTypeFieldCount, -1));
+}
+CX_RT_REFLECT(cx_struct_field_name_get) {
+	CX_RT_REFLECT_ARGS;
+	int found;
+	int32_t name = reflectField(t, handle, ordinal, reflectFieldName, &found);
+	CX_RT_REFLECT_I64(12, found ? reflectInterned(reflectTagMemberName, name) : 0);
+}
+CX_RT_REFLECT(cx_struct_field_type_get) {
+	CX_RT_REFLECT_ARGS;
+	int found;
+	int32_t fieldType = reflectField(t, handle, ordinal, reflectFieldType, &found);
+	CX_RT_REFLECT_I64(12, found ? reflectTypeHandle(t, fieldType) : 0);
+}
+CX_RT_REFLECT(cx_struct_field_offset_in_bytes_get) {
+	CX_RT_REFLECT_ARGS;
+	int found;
+	int32_t offset = reflectField(t, handle, ordinal, reflectFieldOffset, &found);
+	CX_RT_REFLECT_I32(12, found ? offset : -1);
+}
+CX_RT_REFLECT(cx_struct_field_ordinal_by_name_get) {
+	CX_RT_REFLECT_ARGS;
+	int64_t name;
+	memcpy(&name, block + 8, 8);
+	int32_t count = reflectTypeWordOr(t, handle, reflectKindStruct, reflectTypeFieldCount, -1), result = -1;
+	for (int32_t i = 0; i < count; i++) {
+		int found;
+		int32_t fieldName = reflectField(t, handle, i, reflectFieldName, &found);
+		if (found && reflectInterned(reflectTagMemberName, fieldName) == name) {
+			result = i;
+			break;
+		}
+	}
+	CX_RT_REFLECT_I32(16, result);
+}
+CX_RT_REFLECT(cx_struct_field_value_read) {
+	reflectTable t = reflectTableAt(mem, size, table);
+	(void)typeIndex;
+	CX_RT_REFLECT_I32(4 * ptrSize + 12, reflectFieldValueCopy(t, mem, size, ptrSize, block, 0));
+}
+CX_RT_REFLECT(cx_struct_field_value_write) {
+	reflectTable t = reflectTableAt(mem, size, table);
+	(void)typeIndex;
+	CX_RT_REFLECT_I32(4 * ptrSize + 12, reflectFieldValueCopy(t, mem, size, ptrSize, block, 1));
+}
+CX_RT_REFLECT(cx_struct_method_count_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I32(8, reflectTypeWordOr(t, handle, reflectKindStruct, reflectTypeMethodCount, -1));
+}
+CX_RT_REFLECT(cx_struct_method_name_get) {
+	CX_RT_REFLECT_ARGS;
+	int found;
+	int32_t name = reflectMethod(t, handle, ordinal, reflectMethodName, &found);
+	CX_RT_REFLECT_I64(12, found ? reflectInterned(reflectTagMemberName, name) : 0);
+}
+CX_RT_REFLECT(cx_struct_method_function_get) {
+	CX_RT_REFLECT_ARGS;
+	int found;
+	int32_t function = reflectMethod(t, handle, ordinal, reflectMethodFunction, &found);
+	CX_RT_REFLECT_I64(12, found ? reflectInterned(reflectTagFunction, function) : 0);
+}
+CX_RT_REFLECT(cx_array_length_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I32(8, reflectTypeWordOr(t, handle, reflectKindArray, reflectTypeLength, -1));
+}
+CX_RT_REFLECT(cx_array_element_type_get) {
+	CX_RT_REFLECT_ARGS;
+	int32_t element = reflectTypeWordOr(t, handle, reflectKindArray, reflectTypeElement, -1);
+	CX_RT_REFLECT_I64(8, reflectTypeHandle(t, element));
+}
+CX_RT_REFLECT(cx_slice_element_type_get) {
+	CX_RT_REFLECT_ARGS;
+	int32_t element = reflectTypeWordOr(t, handle, reflectKindSlice, reflectTypeElement, -1);
+	CX_RT_REFLECT_I64(8, reflectTypeHandle(t, element));
+}
+CX_RT_REFLECT(cx_pointer_element_type_get) {
+	CX_RT_REFLECT_ARGS;
+	int32_t element = reflectTypeWordOr(t, handle, reflectKindPointer, reflectTypeElement, -1);
+	CX_RT_REFLECT_I64(8, reflectTypeHandle(t, element));
+}
+CX_RT_REFLECT(cx_function_name_get) {
+	CX_RT_REFLECT_ARGS;
+	int32_t index = reflectFunctionIndex(t, handle);
+	int32_t name = index < 0 ? -1 : reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionName);
+	CX_RT_REFLECT_I64(8, name < 0 ? 0 : reflectInterned(reflectTagMemberName, name));
+}
+CX_RT_REFLECT(cx_function_input_count_get) {
+	CX_RT_REFLECT_ARGS;
+	int32_t index = reflectFunctionIndex(t, handle);
+	CX_RT_REFLECT_I32(8, index < 0 ? -1 : reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionInputCount));
+}
+CX_RT_REFLECT(cx_function_input_type_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I64(12, reflectFunctionParameter(t, handle, ordinal, 0));
+}
+CX_RT_REFLECT(cx_function_output_count_get) {
+	CX_RT_REFLECT_ARGS;
+	int32_t index = reflectFunctionIndex(t, handle);
+	CX_RT_REFLECT_I32(8, index < 0 ? -1 : reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionOutputCount));
+}
+CX_RT_REFLECT(cx_function_output_type_get) {
+	CX_RT_REFLECT_ARGS;
+	CX_RT_REFLECT_I64(12, reflectFunctionParameter(t, handle, ordinal, 1));
+}
+CX_RT_REFLECT(cx_string_pool_text_read) {
+	CX_RT_REFLECT_ARGS;
+	uint64_t room;
+	uint8_t *buffer = reflectBlockBytes(mem, size, ptrSize, block + 8, &room);
+	CX_RT_REFLECT_I32(8 + 2 * ptrSize, reflectNameTextRead(t, handle, buffer, room));
+}
+
+// The serialize opcodes, decision D150. They read the type table of the
+// reflect library as ValueEncode and ValueDecode of
+// t2-cx-library-reflecttable do. No slice lowers to an image, so a slice
+// type does not encode here.
+static int reflectTypeNamed(reflectTable t, int32_t index, const char *text, int32_t length) {
+	int32_t name = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeName);
+	if (name < 0 || name >= reflectWord(t, reflectHeaderTypeNameCount))
+		return 0;
+	int64_t offset = (int64_t)reflectWord(t, reflectHeaderNameBytes) + reflectRecord(t, reflectHeaderTypeNames, name, 2, 0);
+	return reflectRecord(t, reflectHeaderTypeNames, name, 2, 1) == length && offset >= 0 &&
+		(uint64_t)(offset + length) <= t.size && memcmp(t.bytes + offset, text, (size_t)length) == 0;
+}
+
+static int serializeTypeValid(reflectTable t, int32_t index) {
+	return index >= 0 && index < reflectWord(t, reflectHeaderTypeCount);
+}
+
+#define serializeDepthLimit 32
+#define serializeKindScalar 1
+
+static int64_t serializeSize(reflectTable t, int32_t index, int depth) {
+	if (depth > serializeDepthLimit || !serializeTypeValid(t, index))
+		return -1;
+	int32_t kind = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeKind);
+	if (kind == serializeKindScalar) {
+		if (reflectTypeNamed(t, index, "str", 3))
+			return 8;
+		int32_t size = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeSize);
+		return size > 0 ? size : -1;
+	}
+	if (kind == reflectKindStruct) {
+		int32_t first = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeFieldFirst);
+		int32_t count = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeFieldCount);
+		int64_t total = 0;
+		for (int32_t i = 0; i < count; i++) {
+			int64_t size = serializeSize(t, reflectRecord(t, reflectHeaderFields, first + i, reflectFieldWords, reflectFieldType), depth + 1);
+			if (size < 0)
+				return -1;
+			total += size;
+			if (total > 0x7fffffff)
+				return -1;
+		}
+		return total;
+	}
+	if (kind == reflectKindArray) {
+		int32_t length = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeLength);
+		int64_t size = serializeSize(t, reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeElement), depth + 1);
+		if (size < 0 || length < 0 || (int64_t)length * size > 0x7fffffff)
+			return -1;
+		return (int64_t)length * size;
+	}
+	return -1;
+}
+
+typedef struct {
+	reflectTable table;
+	uint8_t *mem;
+	uint64_t memSize;
+	uint32_t ptrSize;
+	uint8_t *buffer;
+	uint64_t bufferSize;
+	uint64_t at;
+	int decode;
+	int write;
+} serializeWalk;
+
+static uint8_t *serializeBytes(serializeWalk *w, uint64_t size) {
+	if (size > w->bufferSize - w->at)
+		return NULL;
+	uint8_t *bytes = w->buffer + w->at;
+	w->at += size;
+	return bytes;
+}
+
+// serializeObjectValid reports whether a heap object starts at address and
+// ends inside mem, by the size in its header.
+static int serializeObjectValid(serializeWalk *w, uint64_t address) {
+	uint64_t header = 1 + 2 * (uint64_t)w->ptrSize;
+	uint64_t invalid = w->ptrSize == 4 ? 0xffffffffu : ~0ull;
+	if (address >= invalid || address + header > w->memSize)
+		return 0;
+	uint64_t size = readPtr(w->mem, address + header - w->ptrSize, w->ptrSize);
+	return size >= header && address + size <= w->memSize;
+}
+
+static int serializeValue(serializeWalk *w, uint8_t *value, uint64_t room, int32_t index, int depth) {
+	reflectTable t = w->table;
+	if (depth > serializeDepthLimit || !serializeTypeValid(t, index))
+		return 0;
+	int64_t size = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeSize);
+	if (size <= 0 || (uint64_t)size > room)
+		return 0;
+	int32_t kind = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeKind);
+	if (kind == serializeKindScalar && reflectTypeNamed(t, index, "str", 3)) {
+		uint8_t *bytes = serializeBytes(w, 8);
+		if (bytes == NULL)
+			return 0;
+		if (!w->decode) {
+			uint64_t address = readPtr(value, 0, w->ptrSize);
+			memcpy(bytes, &address, 8);
+			return 1;
+		}
+		uint64_t address;
+		memcpy(&address, bytes, 8);
+		if (address != 0 && !serializeObjectValid(w, address))
+			return 0;
+		if (w->write)
+			memcpy(value, &address, w->ptrSize);
+		return 1;
+	}
+	if (kind == serializeKindScalar) {
+		uint8_t *bytes = serializeBytes(w, (uint64_t)size);
+		if (bytes == NULL)
+			return 0;
+		if (!w->decode)
+			memcpy(bytes, value, (size_t)size);
+		else if (size == 1 && bytes[0] > 1 && reflectTypeNamed(t, index, "bool", 4))
+			return 0;
+		else if (w->write)
+			memcpy(value, bytes, (size_t)size);
+		return 1;
+	}
+	if (kind == reflectKindStruct) {
+		int32_t first = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeFieldFirst);
+		int32_t count = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeFieldCount);
+		for (int32_t i = 0; i < count; i++) {
+			int32_t fieldType = reflectRecord(t, reflectHeaderFields, first + i, reflectFieldWords, reflectFieldType);
+			int64_t offset = reflectRecord(t, reflectHeaderFields, first + i, reflectFieldWords, reflectFieldOffset);
+			if (offset < 0 || offset > size || !serializeValue(w, value + offset, (uint64_t)(size - offset), fieldType, depth + 1))
+				return 0;
+		}
+		return 1;
+	}
+	if (kind == reflectKindArray) {
+		int32_t element = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeElement);
+		int64_t length = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeLength);
+		if (!serializeTypeValid(t, element))
+			return 0;
+		int64_t elementSize = reflectRecord(t, reflectHeaderTypes, element, reflectTypeWords, reflectTypeSize);
+		if (elementSize <= 0 || length < 0 || length * elementSize > size)
+			return 0;
+		for (int64_t i = 0; i < length; i++)
+			if (!serializeValue(w, value + i * elementSize, (uint64_t)(size - i * elementSize), element, depth + 1))
+				return 0;
+		return 1;
+	}
+	return 0;
+}
+
+static int32_t serializeRun(serializeWalk *w, uint8_t *value, uint64_t room, int64_t handle) {
+	int32_t index = reflectTypeIndex(w->table, handle, 0);
+	if (index < 0 || !serializeValue(w, value, room, index, 0) || w->at > 0x7fffffff)
+		return -1;
+	return (int32_t)w->at;
+}
+
+void cx_rt_serialize_encoded_size_in_bytes_get(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block, uint32_t table, uint32_t typeIndex) {
+	reflectTable t = reflectTableAt(mem, size, table);
+	int64_t handle;
+	(void)ptrSize, (void)typeIndex;
+	memcpy(&handle, block, 8);
+	int32_t index = reflectTypeIndex(t, handle, 0);
+	int64_t encoded = index < 0 ? -1 : serializeSize(t, index, 0);
+	CX_RT_REFLECT_I32(8, (int32_t)encoded);
+}
+
+void cx_rt_serialize_value_encode(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block, uint32_t table, uint32_t typeIndex) {
+	serializeWalk w = {reflectTableAt(mem, size, table), mem, size, ptrSize, NULL, 0, 0, 0, 0};
+	uint64_t room;
+	int64_t handle;
+	(void)typeIndex;
+	uint8_t *value = reflectBlockBytes(mem, size, ptrSize, block, &room);
+	memcpy(&handle, block + 2 * ptrSize, 8);
+	w.buffer = reflectBlockBytes(mem, size, ptrSize, block + 2 * ptrSize + 8, &w.bufferSize);
+	CX_RT_REFLECT_I32(4 * ptrSize + 8, serializeRun(&w, value, room, handle));
+}
+
+void cx_rt_serialize_value_decode(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block, uint32_t table, uint32_t typeIndex) {
+	serializeWalk w = {reflectTableAt(mem, size, table), mem, size, ptrSize, NULL, 0, 0, 1, 0};
+	uint64_t room;
+	int64_t handle;
+	(void)typeIndex;
+	w.buffer = reflectBlockBytes(mem, size, ptrSize, block, &w.bufferSize);
+	uint8_t *value = reflectBlockBytes(mem, size, ptrSize, block + 2 * ptrSize, &room);
+	memcpy(&handle, block + 4 * ptrSize, 8);
+	int32_t result = serializeRun(&w, value, room, handle);
+	if (result >= 0) {
+		w.at = 0, w.write = 1;
+		result = serializeRun(&w, value, room, handle);
+	}
+	CX_RT_REFLECT_I32(4 * ptrSize + 8, result);
+}
+
+// The meta opcodes, decision D151. They add records to the type table in
+// the room it keeps, as the Go functions of meta.go in
+// t2-cx-library-reflecttable do, and write it in place in mem.
+#define metaTagPackage 0x42
+#define metaKindInvalid 0
+
+static int metaWordWrite(reflectTable t, int64_t index, int32_t value) {
+	if (index < 0 || (uint64_t)index * 4 + 4 > t.size)
+		return 0;
+	memcpy((uint8_t *)t.bytes + index * 4, &value, 4);
+	return 1;
+}
+
+static int metaRecordWrite(reflectTable t, int section, int32_t number, int size, int field, int32_t value) {
+	return metaWordWrite(t, (int64_t)reflectWord(t, section) / 4 + (int64_t)number * size + field, value);
+}
+
+static int metaSectionRoom(reflectTable t, int countWord, int capacityWord) {
+	int32_t count = reflectWord(t, countWord);
+	return count >= 0 && count < reflectWord(t, capacityWord);
+}
+
+// metaNameBytes returns the text of name entry index of the entries at
+// entriesWord and its length in *length, NULL outside the table.
+static const uint8_t *metaNameBytes(reflectTable t, int entriesWord, int32_t index, int64_t *length) {
+	int64_t offset = (int64_t)reflectWord(t, reflectHeaderNameBytes) + reflectRecord(t, entriesWord, index, 2, 0);
+	*length = reflectRecord(t, entriesWord, index, 2, 1);
+	if (offset < 0 || *length < 0 || (uint64_t)(offset + *length) > t.size)
+		return NULL;
+	return t.bytes + offset;
+}
+
+static int metaNameEqual(reflectTable t, int entriesWord, int32_t index, const uint8_t *text, int64_t length) {
+	int64_t entryLength;
+	const uint8_t *entry = metaNameBytes(t, entriesWord, index, &entryLength);
+	return entry != NULL && entryLength == length && memcmp(entry, text, (size_t)length) == 0;
+}
+
+static int32_t metaInternedIndex(reflectTable t, int64_t gid, uint64_t tag, int countWord) {
+	uint64_t g = (uint64_t)gid;
+	uint64_t index = g & 0xffffffffu;
+	if (g >> 56 != tag || (g >> 32 & 0xffffff) != 1 || reflectWord(t, countWord) <= 0 || index >= (uint64_t)(uint32_t)reflectWord(t, countWord))
+		return -1;
+	return (int32_t)index;
+}
+
+static int64_t metaTextAppend(reflectTable t, const uint8_t *text, int64_t length) {
+	if (length <= 0)
+		return 0;
+	int32_t count = reflectWord(t, reflectHeaderMemberNameCount);
+	for (int32_t index = 0; index < count; index++)
+		if (metaNameEqual(t, reflectHeaderMemberNames, index, text, length))
+			return reflectInterned(reflectTagMemberName, index);
+	int32_t used = reflectWord(t, reflectHeaderNameByteCount);
+	int64_t start = (int64_t)reflectWord(t, reflectHeaderNameBytes) + used;
+	if (!metaSectionRoom(t, reflectHeaderMemberNameCount, reflectHeaderMemberNameCapacity) ||
+		(int64_t)used + length > reflectWord(t, reflectHeaderNameByteCapacity) || start < 0 || (uint64_t)(start + length) > t.size)
+		return 0;
+	memcpy((uint8_t *)t.bytes + start, text, (size_t)length);
+	metaRecordWrite(t, reflectHeaderMemberNames, count, 2, 0, used);
+	metaRecordWrite(t, reflectHeaderMemberNames, count, 2, 1, (int32_t)length);
+	metaWordWrite(t, reflectHeaderNameByteCount, used + (int32_t)length);
+	metaWordWrite(t, reflectHeaderMemberNameCount, count + 1);
+	return reflectInterned(reflectTagMemberName, count);
+}
+
+static int32_t metaTypeNameIndex(reflectTable t, int64_t name) {
+	int32_t count = reflectWord(t, reflectHeaderTypeNameCount);
+	int32_t index = metaInternedIndex(t, name, reflectTagTypeName, reflectHeaderTypeNameCount);
+	if (index >= 0 || (uint64_t)name >> 56 == reflectTagTypeName)
+		return index;
+	int32_t member = metaInternedIndex(t, name, reflectTagMemberName, reflectHeaderMemberNameCount);
+	if (member < 0)
+		return -1;
+	int64_t length;
+	const uint8_t *text = metaNameBytes(t, reflectHeaderMemberNames, member, &length);
+	if (text == NULL)
+		return -1;
+	for (index = 0; index < count; index++)
+		if (metaNameEqual(t, reflectHeaderTypeNames, index, text, length))
+			return index;
+	if (!metaSectionRoom(t, reflectHeaderTypeNameCount, reflectHeaderTypeNameCapacity))
+		return -1;
+	metaRecordWrite(t, reflectHeaderTypeNames, count, 2, 0, reflectRecord(t, reflectHeaderMemberNames, member, 2, 0));
+	metaRecordWrite(t, reflectHeaderTypeNames, count, 2, 1, reflectRecord(t, reflectHeaderMemberNames, member, 2, 1));
+	metaWordWrite(t, reflectHeaderTypeNameCount, count + 1);
+	return count;
+}
+
+static int32_t metaTypeAdd(reflectTable t, const int32_t *values) {
+	if (!metaSectionRoom(t, reflectHeaderTypeCount, reflectHeaderTypeCapacity))
+		return -1;
+	int32_t index = reflectWord(t, reflectHeaderTypeCount);
+	for (int field = 0; field < reflectTypeWords; field++)
+		metaRecordWrite(t, reflectHeaderTypes, index, reflectTypeWords, field, values[field]);
+	metaWordWrite(t, reflectHeaderTypeCount, index + 1);
+	return index;
+}
+
+static int32_t metaStructOpen(reflectTable t, int64_t handle) {
+	uint64_t h = (uint64_t)handle;
+	int32_t open = reflectWord(t, reflectHeaderStructOpen);
+	if (open < 0 || h >> 56 != reflectTagType || (h >> 40 & 0xffff) != 1 || (h >> 32 & 0xff) != reflectKindStruct || (h & 0xffffffffu) != (uint64_t)(uint32_t)open)
+		return -1;
+	return open;
+}
+
+static int64_t metaStructBegin(reflectTable t, int64_t structName) {
+	if (reflectWord(t, reflectHeaderStructOpen) >= 0)
+		return 0;
+	int32_t name = metaTypeNameIndex(t, structName);
+	if (name < 0)
+		return 0;
+	int32_t values[reflectTypeWords] = {metaKindInvalid, 0, 1, name, -1, -1, reflectWord(t, reflectHeaderFieldCount), 0,
+		reflectWord(t, reflectHeaderMethodCount), 0, -1};
+	int32_t index = metaTypeAdd(t, values);
+	if (index < 0)
+		return 0;
+	metaWordWrite(t, reflectHeaderStructOpen, index);
+	return (int64_t)((uint64_t)reflectTagType << 56 | 1ull << 40 | (uint64_t)reflectKindStruct << 32 | (uint64_t)(uint32_t)index);
+}
+
+static int metaStructMemberNamed(reflectTable t, int32_t index, int32_t name, int first, int count, int section, int size) {
+	int32_t start = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, first);
+	int32_t total = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, count);
+	for (int32_t ordinal = 0; ordinal < total; ordinal++)
+		if (reflectRecord(t, section, start + ordinal, size, 0) == name)
+			return 1;
+	return 0;
+}
+
+// metaStructMemberAppend appends a field or a method of word value to the
+// open struct, the record words in values.
+static int32_t metaStructMemberAppend(reflectTable t, int64_t handle, int64_t memberName, int32_t value, int field) {
+	int32_t index = metaStructOpen(t, handle);
+	int32_t name = metaInternedIndex(t, memberName, reflectTagMemberName, reflectHeaderMemberNameCount);
+	int first = field ? reflectTypeFieldFirst : reflectTypeMethodFirst;
+	int count = field ? reflectTypeFieldCount : reflectTypeMethodCount;
+	int section = field ? reflectHeaderFields : reflectHeaderMethods;
+	int size = field ? reflectFieldWords : reflectMethodWords;
+	int countWord = field ? reflectHeaderFieldCount : reflectHeaderMethodCount;
+	int capacityWord = field ? reflectHeaderFieldCapacity : reflectHeaderMethodCapacity;
+	if (index < 0 || name < 0 || value < 0 || metaStructMemberNamed(t, index, name, first, count, section, size) || !metaSectionRoom(t, countWord, capacityWord))
+		return -1;
+	int32_t number = reflectWord(t, countWord);
+	metaRecordWrite(t, section, number, size, 0, name);
+	metaRecordWrite(t, section, number, size, 1, value);
+	if (field)
+		metaRecordWrite(t, section, number, size, reflectFieldOffset, -1);
+	metaWordWrite(t, countWord, number + 1);
+	int32_t ordinal = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, count);
+	metaRecordWrite(t, reflectHeaderTypes, index, reflectTypeWords, count, ordinal + 1);
+	return ordinal;
+}
+
+static int32_t metaStructFinish(reflectTable t, int64_t handle) {
+	int32_t index = metaStructOpen(t, handle);
+	if (index < 0)
+		return -1;
+	int32_t first = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeFieldFirst);
+	int32_t count = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeFieldCount);
+	int64_t size = 0;
+	int32_t alignment = 1;
+	for (int32_t ordinal = 0; ordinal < count; ordinal++) {
+		int32_t fieldType = reflectRecord(t, reflectHeaderFields, first + ordinal, reflectFieldWords, reflectFieldType);
+		size += reflectRecord(t, reflectHeaderTypes, fieldType, reflectTypeWords, reflectTypeSize);
+		int32_t fieldAlignment = reflectRecord(t, reflectHeaderTypes, fieldType, reflectTypeWords, reflectTypeAlignment);
+		if (fieldAlignment > alignment)
+			alignment = fieldAlignment;
+	}
+	if (size > 0x7fffffff)
+		return -1;
+	int32_t offset = 0;
+	for (int32_t ordinal = 0; ordinal < count; ordinal++) {
+		metaRecordWrite(t, reflectHeaderFields, first + ordinal, reflectFieldWords, reflectFieldOffset, offset);
+		int32_t fieldType = reflectRecord(t, reflectHeaderFields, first + ordinal, reflectFieldWords, reflectFieldType);
+		offset += reflectRecord(t, reflectHeaderTypes, fieldType, reflectTypeWords, reflectTypeSize);
+	}
+	metaRecordWrite(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeSize, (int32_t)size);
+	metaRecordWrite(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeAlignment, alignment);
+	metaRecordWrite(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeKind, reflectKindStruct);
+	metaWordWrite(t, reflectHeaderStructOpen, -1);
+	return 0;
+}
+
+static int64_t metaCompositeCreate(reflectTable t, uint32_t ptrSize, int32_t kind, int64_t element, int32_t length) {
+	int32_t elementIndex = reflectTypeIndex(t, element, 0);
+	if (elementIndex < 0 && kind == reflectKindPointer)
+		elementIndex = metaStructOpen(t, element);
+	if (elementIndex < 0 || length < -1)
+		return 0;
+	int64_t size = ptrSize;
+	int32_t alignment = (int32_t)ptrSize;
+	if (kind == reflectKindArray) {
+		size = (int64_t)length * reflectRecord(t, reflectHeaderTypes, elementIndex, reflectTypeWords, reflectTypeSize);
+		alignment = reflectRecord(t, reflectHeaderTypes, elementIndex, reflectTypeWords, reflectTypeAlignment);
+		if (size > 0x7fffffff)
+			return 0;
+	}
+	int32_t count = reflectWord(t, reflectHeaderTypeCount);
+	int32_t index = -1;
+	for (int32_t i = 0; i < count && index < 0; i++)
+		if (reflectRecord(t, reflectHeaderTypes, i, reflectTypeWords, reflectTypeKind) == kind &&
+			reflectRecord(t, reflectHeaderTypes, i, reflectTypeWords, reflectTypeElement) == elementIndex &&
+			reflectRecord(t, reflectHeaderTypes, i, reflectTypeWords, reflectTypeLength) == length)
+			index = i;
+	if (index < 0) {
+		int32_t values[reflectTypeWords] = {kind, (int32_t)size, alignment, -1, elementIndex, length, 0, 0, 0, 0, -1};
+		index = metaTypeAdd(t, values);
+	}
+	if (index < 0)
+		return 0;
+	return (int64_t)((uint64_t)reflectTagType << 56 | 1ull << 40 | (uint64_t)(uint32_t)kind << 32 | (uint64_t)(uint32_t)index);
+}
+
+static int32_t metaFunctionOpen(reflectTable t, int64_t function) {
+	uint64_t h = (uint64_t)function;
+	int32_t open = reflectWord(t, reflectHeaderFunctionOpen);
+	if (open < 0 || h >> 56 != reflectTagFunction || (h >> 32 & 0xffffff) != 1 || (h & 0xffffffffu) != (uint64_t)(uint32_t)open)
+		return -1;
+	return open;
+}
+
+static int64_t metaFunctionBegin(reflectTable t, int64_t functionName) {
+	int32_t name = metaInternedIndex(t, functionName, reflectTagMemberName, reflectHeaderMemberNameCount);
+	if (reflectWord(t, reflectHeaderFunctionOpen) >= 0 || name < 0 || !metaSectionRoom(t, reflectHeaderFunctionCount, reflectHeaderFunctionCapacity))
+		return 0;
+	int32_t index = reflectWord(t, reflectHeaderFunctionCount);
+	metaRecordWrite(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionName, name);
+	metaRecordWrite(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionInputCount, 0);
+	metaRecordWrite(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionOutputCount, 0);
+	metaRecordWrite(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionParameterFirst, reflectWord(t, reflectHeaderParameterCount));
+	metaWordWrite(t, reflectHeaderFunctionOpen, index);
+	return reflectInterned(reflectTagFunction, index);
+}
+
+static int32_t metaFunctionParameterAppend(reflectTable t, int64_t function, int64_t parameterName, int64_t parameterType, int output) {
+	int32_t index = metaFunctionOpen(t, function);
+	int32_t name = metaInternedIndex(t, parameterName, reflectTagMemberName, reflectHeaderMemberNameCount);
+	int32_t typeIndex = reflectTypeIndex(t, parameterType, 0);
+	if (index < 0 || (name < 0 && parameterName != 0) || typeIndex < 0 || !metaSectionRoom(t, reflectHeaderParameterCount, reflectHeaderParameterCapacity))
+		return -1;
+	int field = output ? reflectFunctionOutputCount : reflectFunctionInputCount;
+	if (!output && reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, reflectFunctionOutputCount) > 0)
+		return -1;
+	int32_t count = reflectWord(t, reflectHeaderParameterCount);
+	metaRecordWrite(t, reflectHeaderParameters, count, 1, 0, typeIndex);
+	metaWordWrite(t, reflectHeaderParameterCount, count + 1);
+	int32_t ordinal = reflectRecord(t, reflectHeaderFunctions, index, reflectFunctionWords, field);
+	metaRecordWrite(t, reflectHeaderFunctions, index, reflectFunctionWords, field, ordinal + 1);
+	return ordinal;
+}
+
+static int32_t metaFunctionFinish(reflectTable t, int64_t function) {
+	int32_t index = metaFunctionOpen(t, function);
+	if (index < 0)
+		return -1;
+	metaWordWrite(t, reflectHeaderFunctionCount, index + 1);
+	metaWordWrite(t, reflectHeaderFunctionOpen, -1);
+	return 0;
+}
+
+static int64_t metaPackageBegin(reflectTable t, int64_t packageName) {
+	int32_t name = metaInternedIndex(t, packageName, reflectTagMemberName, reflectHeaderMemberNameCount);
+	if (reflectWord(t, reflectHeaderPackageOpen) >= 0 || name < 0 || !metaSectionRoom(t, reflectHeaderPackageCount, reflectHeaderPackageCapacity))
+		return 0;
+	int32_t index = reflectWord(t, reflectHeaderPackageCount);
+	metaRecordWrite(t, reflectHeaderPackages, index, 1, 0, name);
+	metaWordWrite(t, reflectHeaderPackageOpen, index);
+	return reflectInterned(metaTagPackage, index);
+}
+
+static int32_t metaPackageFinish(reflectTable t, int64_t pkg) {
+	uint64_t h = (uint64_t)pkg;
+	int32_t open = reflectWord(t, reflectHeaderPackageOpen);
+	if (open < 0 || h >> 56 != metaTagPackage || (h >> 32 & 0xffffff) != 1 || (h & 0xffffffffu) != (uint64_t)(uint32_t)open)
+		return -1;
+	metaWordWrite(t, reflectHeaderPackageCount, open + 1);
+	metaWordWrite(t, reflectHeaderPackageOpen, -1);
+	return 0;
+}
+
+static int64_t metaPackageNameGet(reflectTable t, int64_t pkg) {
+	int32_t index = metaInternedIndex(t, pkg, metaTagPackage, reflectHeaderPackageCount);
+	return index < 0 ? 0 : reflectInterned(reflectTagMemberName, reflectRecord(t, reflectHeaderPackages, index, 1, 0));
+}
+
+#define CX_RT_META(name) void cx_rt_meta_##name(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block, uint32_t table, uint32_t typeIndex)
+#define CX_RT_META_ARGS \
+	reflectTable t = reflectTableAt(mem, size, table); \
+	int64_t first, second, third; \
+	memcpy(&first, block, 8); \
+	memcpy(&second, block + 8, 8); \
+	memcpy(&third, block + 16, 8); \
+	(void)ptrSize, (void)typeIndex, (void)second, (void)third
+
+CX_RT_META(struct_definition_begin) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I64(8, metaStructBegin(t, first));
+}
+CX_RT_META(struct_definition_field_append) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I32(24, metaStructMemberAppend(t, first, second, reflectTypeIndex(t, third, 0), 1));
+}
+CX_RT_META(struct_definition_method_append) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I32(24, metaStructMemberAppend(t, first, second, reflectFunctionIndex(t, third), 0));
+}
+CX_RT_META(struct_definition_finish) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I32(8, metaStructFinish(t, first));
+}
+CX_RT_META(array_type_create) {
+	CX_RT_META_ARGS;
+	int32_t length;
+	memcpy(&length, block + 8, 4);
+	CX_RT_REFLECT_I64(12, length < 0 ? 0 : metaCompositeCreate(t, ptrSize, reflectKindArray, first, length));
+}
+CX_RT_META(slice_type_create) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I64(8, metaCompositeCreate(t, ptrSize, reflectKindSlice, first, -1));
+}
+CX_RT_META(pointer_type_create) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I64(8, metaCompositeCreate(t, ptrSize, reflectKindPointer, first, -1));
+}
+CX_RT_META(function_definition_begin) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I64(8, metaFunctionBegin(t, first));
+}
+CX_RT_META(function_definition_input_append) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I32(24, metaFunctionParameterAppend(t, first, second, third, 0));
+}
+CX_RT_META(function_definition_output_append) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I32(24, metaFunctionParameterAppend(t, first, second, third, 1));
+}
+CX_RT_META(function_definition_finish) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I32(8, metaFunctionFinish(t, first));
+}
+CX_RT_META(package_definition_begin) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I64(8, metaPackageBegin(t, first));
+}
+CX_RT_META(package_definition_finish) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I32(8, metaPackageFinish(t, first));
+}
+CX_RT_META(package_definition_name_get) {
+	CX_RT_META_ARGS;
+	CX_RT_REFLECT_I64(8, metaPackageNameGet(t, first));
+}
+CX_RT_META(string_pool_text_append) {
+	reflectTable t = reflectTableAt(mem, size, table);
+	uint64_t room;
+	int32_t length;
+	(void)typeIndex;
+	uint8_t *buffer = reflectBlockBytes(mem, size, ptrSize, block, &room);
+	memcpy(&length, block + 2 * ptrSize, 4);
+	CX_RT_REFLECT_I64(2 * ptrSize + 4, length < 0 || (uint64_t)length > room ? 0 : metaTextAppend(t, buffer, length));
+}

@@ -156,7 +156,7 @@ check: ## Run linters and tests (lint, check-cg, check-help, test). Serialized v
 		$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) check-inner; \
 	fi
 
-check-inner: lint check-descriptors check-names check-ifaces check-inits check-cg check-browseui check-help test ## Internal: the actual check targets, run inside flock by 'make check'. Don't call directly unless you've already acquired .make-check.lock.
+check-inner: lint check-mirror check-descriptors check-names check-ifaces check-inits check-cg check-browseui check-help test ## Internal: the actual check targets, run inside flock by 'make check'. Don't call directly unless you've already acquired .make-check.lock.
 
 
 # BROWSEUI_ENTRYPOINTS: embedded browser scripts that define a global when they
@@ -208,6 +208,13 @@ check-cg: ## Cursory check of the main help menu, offline dmsghttp config gen an
 	@echo "config gen succeeded without error"
 	@echo
 
+check-mirror: ## Fail if the root skywire.go differs from cmd/cx-skycoin-skywire/skywire.go below its package comment
+	@# The root binary is the full build, skywire + skycoin + cx. Its main is a
+	@# copy of cmd/cx-skycoin-skywire so both assemble the same command tree.
+	@[ "$$(sed -n '/^package main/,$$p' skywire.go)" = "$$(sed -n '/^package main/,$$p' cmd/cx-skycoin-skywire/skywire.go)" ] \
+		|| { echo "skywire.go no longer mirrors cmd/cx-skycoin-skywire/skywire.go"; exit 1; }
+	@echo "skywire.go mirrors cmd/cx-skycoin-skywire/skywire.go"
+
 check-help: ## Cursory check of the help menus
 	@echo "checking help menu for compilation without errors"
 	go run . --help
@@ -216,7 +223,7 @@ check-help: ## Cursory check of the help menus
 vet: ## Run go vet (the non-golangci-lint half of 'lint')
 	CGO_ENABLED=0 ${OPTS} go vet -mod=vendor -tags 'withoutsystray withoutgotop' ./...
 
-check-ci: vet check-descriptors check-names check-ifaces check-inits check-cg check-help test ## CI check: like 'check' but skips golangci-lint (CI runs it as a separate pinned, cached step). Keeps go vet + config-gen smoke + tests.
+check-ci: vet check-mirror check-descriptors check-names check-ifaces check-inits check-cg check-help test ## CI check: like 'check' but skips golangci-lint (CI runs it as a separate pinned, cached step). Keeps go vet + config-gen smoke + tests.
 
 check-windows: lint-windows test-windows ## Run linters and tests on windows image
 

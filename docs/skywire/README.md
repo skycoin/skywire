@@ -18,6 +18,7 @@ skywire
 
 - [app](app/README.md) — skywire native applications
 - [cli](cli/README.md) — Command Line Interface for skywire
+- [cx](cx/README.md) — Compile and run CX programs
 - [cxo](cxo/README.md) — CXO object distribution system
 - [dmsg](dmsg/README.md) — DMSG services & utilities
 - [hostbridge](hostbridge/README.md) — Lend a browser visor this host's sockets

@@ -475,6 +475,17 @@ data from different Skywire services.
 
 Full reference: [docs/skywire/cli/](docs/skywire/cli/README.md).
 
+### Skywire CX
+
+`skywire cx` is the `cx` command of
+[skycoin-cx](https://github.com/skycoin/skycoin-cx), the CX language
+compiler and runtime. `skywire cx hello.cx` runs a program. Before
+`skywire cx build` can write an executable, run `skywire cx cores` once.
+It builds the cores of the linked skycoin-cx version into the user cache
+and needs Go on `PATH`. The browser build leaves cx out.
+See [cmd/cx-skywire/README.md](cmd/cx-skywire/README.md) and
+[docs/skywire/cx/](docs/skywire/cx/README.md).
+
 ### Skywire Apps
 
 Server-side apps auto-register in the
@@ -657,6 +668,8 @@ Visor native applications and other commands:
 * [cmd/apps/skysocks/README.md](cmd/apps/skysocks/README.md) — Skywire SOCKS5 proxy app
 * [cmd/apps/vpn-client/README.md](cmd/apps/vpn-client/README.md) — Skywire VPN client app
 * [cmd/apps/vpn-server/README.md](cmd/apps/vpn-server/README.md) — Skywire VPN server app
+* [cmd/cx-skycoin-skywire/README.md](cmd/cx-skycoin-skywire/README.md) — cx-skycoin-skywire
+* [cmd/cx-skywire/README.md](cmd/cx-skywire/README.md) — cx-skywire
 * [cmd/dmsg/dmsgcurl/README.md](cmd/dmsg/dmsgcurl/README.md) — dmsgcurl: curl over dmsg
 * [cmd/dmsg/dmsg-discovery/README.md](cmd/dmsg/dmsg-discovery/README.md) — `dmsg.Discovery`
 * [cmd/dmsg/dmsgip/README.md](cmd/dmsg/dmsgip/README.md) — dmsgip: the DMSG IP utility
