@@ -37,14 +37,14 @@ type (
 		batchConn batchConn
 	}
 
-	// netUDPConn is an interface implemented by net.UDPConn.
+	// udpConn is an interface implemented by net.UDPConn.
 	// It can be used for interface assertions to check if a net.Conn is a UDP connection.
-	netUDPConn interface {
+	udpConn interface {
 		SyscallConn() (syscall.RawConn, error)
 		ReadMsgUDP(b, oob []byte) (n, oobn, flags int, addr *net.UDPAddr, err error)
 	}
 
-	// batchConn defines the interface used for batch I/O.
+	// batchConn defines the interface used in batch IO
 	batchConn interface {
 		WriteBatch(ms []ipv4.Message, flags int) (int, error)
 		ReadBatch(ms []ipv4.Message, flags int) (int, error)
@@ -53,7 +53,7 @@ type (
 
 // newBatchConn creates a batchConn based on the IP version of the provided net.PacketConn.
 func newBatchConn(conn net.PacketConn) batchConn {
-	if _, ok := conn.(netUDPConn); !ok {
+	if _, ok := conn.(udpConn); !ok {
 		return nil
 	}
 

@@ -25,19 +25,9 @@
 package kcp
 
 func (s *UDPSession) readLoop() {
-	s.readLoopGeneric()
+	s.defaultReadLoop()
 }
 
-// readLoop receives listener packets without platform-specific batch I/O.
-func (l *Listener) readLoop() {
-	l.readLoopGeneric()
-}
-
-func (l *Listener) readLoopUDP() {
-	l.readLoopUDPGeneric()
-}
-
-// readLoopUnspecified reads destination control messages without batch I/O.
-func (l *Listener) readLoopUnspecified() {
-	l.readLoopUnspecifiedGeneric()
+func (l *Listener) monitor() {
+	l.defaultMonitor()
 }

@@ -1,6 +1,6 @@
 // The MIT License (MIT)
 //
-// Copyright (c) 2015 xtaci
+// # Copyright (c) 2015 xtaci
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -32,50 +32,34 @@ var errBufferSizeMismatch = errors.New("buffer size mismatch")
 
 // A system-wide packet buffer shared among sending, receiving and FEC
 // to mitigate high-frequency memory allocation of packets.
-var defaultBufferPool = newPacketBufferPool()
+var defaultBufferPool = newBufferPool(mtuLimit)
 
-type packetBuffer = [maxPacketSize]byte
-
-type packetBufferPool struct {
+type bufferPool struct {
 	xmitBuf sync.Pool
 }
 
-// newPacketBufferPool creates a new packet buffer pool with fixed maxPacketSize buffers.
-func newPacketBufferPool() *packetBufferPool {
-	return &packetBufferPool{
+// newBufferPool creates a new buffer pool with buffers of the given size.
+func newBufferPool(size int) *bufferPool {
+	return &bufferPool{
 		xmitBuf: sync.Pool{
 			New: func() any {
-				return new(packetBuffer)
+				return make([]byte, size)
 			},
 		},
 	}
 }
 
 // Get retrieves a buffer from the pool.
-func (bp *packetBufferPool) Get() []byte {
-	return (*bp.xmitBuf.Get().(*packetBuffer))[:]
+func (bp *bufferPool) Get() []byte {
+	return bp.xmitBuf.Get().([]byte)
 }
 
 // Put returns a buffer to the pool.
-func (bp *packetBufferPool) Put(buf []byte) error {
-	// Only put back buffers whose capacity matches maxPacketSize.
-	if cap(buf) != maxPacketSize {
+func (bp *bufferPool) Put(buf []byte) error {
+	// Only put back buffers of the correct size.
+	if cap(buf) != mtuLimit {
 		return errBufferSizeMismatch
 	}
-	bp.xmitBuf.Put((*packetBuffer)(buf[:maxPacketSize]))
+	bp.xmitBuf.Put(buf[:cap(buf)]) // reset slice length to full capacity
 	return nil
-}
-
-// Puts returns some buffers to the pool.
-func (bp *packetBufferPool) Puts(buffers [][]byte) {
-	for _, buf := range buffers {
-		bp.Put(buf)
-	}
-}
-
-// PutPkts returns some FEC packet buffers to the pool.
-func (bp *packetBufferPool) PutPkts(buffers []fecPacket) {
-	for _, buf := range buffers {
-		bp.Put(buf)
-	}
 }

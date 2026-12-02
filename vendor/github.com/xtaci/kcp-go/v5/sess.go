@@ -1,6 +1,6 @@
 // The MIT License (MIT)
 //
-// Copyright (c) 2015 xtaci
+// # Copyright (c) 2015 xtaci
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -29,14 +29,13 @@
 // KCP Output      (Reliable Transport Layer)     Reader/Listener (Reception Queue)
 //   |                                               |
 //   v                                               v
-// FEC Encoding    (Forward Error Correction)     Decryption/authentication
+// FEC Encoding    (Forward Error Correction)     Decryption      (Data Security)
 //   |                                               |
 //   v                                               v
-// CFB: CRC32      (Error Detection)              CFB: CRC32 verification
-// AEAD: authentication                           AEAD: authentication
+// CRC32 Checksum  (Error Detection)              CRC32 Checksum  (Error Detection)
 //   |                                               |
 //   v                                               v
-// Encryption      (CFB or AEAD)                  FEC Decoding    (Forward Error Correction)
+// Encryption      (Data Security)                FEC Decoding    (Forward Error Correction)
 //   |                                               |
 //   v                                               v
 // TxQueue         (Transmission Queue)           KCP Input       (Reliable Transport Layer)
@@ -47,68 +46,47 @@
 package kcp
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/binary"
-	"fmt"
 	"hash/crc32"
 	"io"
 	"net"
-	"runtime"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
-	"github.com/juju/ratelimit"
-	"github.com/pion/transport/v5/deadline"
 	"github.com/pkg/errors"
-	"github.com/puzpuzpuz/xsync/v4"
-	"github.com/xtaci/kcp-go/v5/internal/cmsg"
-	libnetip "github.com/xtaci/kcp-go/v5/internal/lib/net/netip"
-	libsync "github.com/xtaci/kcp-go/v5/internal/lib/sync"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
+	"golang.org/x/time/rate"
 )
 
 // Session-layer constants
 const (
-	// 16-byte nonce for each packet using a legacy block cipher
+	// 16-bytes nonce for each packet
 	nonceSize = 16
 
-	// 4-byte CRC32 checksum per packet using a legacy block cipher
+	// 4-bytes CRC32 checksum per packet
 	crcSize = 4
 
-	// legacy block-cipher header size: nonce + CRC32
+	// overall crypto header size: nonce + CRC32
 	cryptHeaderSize = nonceSize + crcSize
 
-	// fecPacketHeaderSize is the size of the packet header with FEC.
-	fecPacketHeaderSize = fecHeaderSize + 2 // FEC header + 2B payload size field
+	// maximum packet size (Ethernet MTU)
+	mtuLimit = 1500
 
 	// conversation ID field size (bytes)
 	convSize = 4
 
-	// oobHeaderSize is the size of the header for out-of-band (OOB) packets.
-	// Layout: FEC Packet Header | conv (4B) | OOB payload |
-	oobHeaderSize = fecPacketHeaderSize + convSize
-
-	// maximum packet size (IPv4)
-	maxPacketSize = 1472
-
-	// minimum plaintext size for a KCP packet
-	minPlaintext = min(IKCP_OVERHEAD, oobHeaderSize)
-
-	// cmsg packet size
-	cmsgPacketSize = 64
-
 	// accept backlog: max pending connections for Listener
 	acceptBacklog = 128
 
-	// devBacklog: maximum queued requests in the post-processing pipeline
+	// devBacklog: channel buffer size for post-processing pipeline
 	devBacklog = 2048
 
-	// Maximum interval between consecutive FEC data packets (ms) for parity
-	// generation. If the interval meets or exceeds this, parity is skipped.
+	// max latency for consecutive FEC encoding (ms).
+	// If the interval between two data packets exceeds this,
+	// parity generation is skipped.
 	maxFECEncodeLatency = 500
 
 	// max number of packets batched in a single sendmmsg/writev call
@@ -128,7 +106,7 @@ func (timeoutError) Error() string   { return "timeout" }
 func (timeoutError) Timeout() bool   { return true }
 func (timeoutError) Temporary() bool { return true }
 
-// sendRequest holds a write request before encoding and transmission.
+// sendRequest defines a write request before encoding and transmission
 type sendRequest struct {
 	buffer []byte
 	oob    bool
@@ -138,7 +116,7 @@ type sendRequest struct {
 type OOBCallBackType func([]byte)
 
 type (
-	// UDPSession is a KCP session over UDP.
+	// UDPSession defines a KCP session implemented by UDP
 	UDPSession struct {
 		conn    net.PacketConn // the underlying packet connection
 		ownConn bool           // true if we created conn internally, false if provided by caller
@@ -151,59 +129,59 @@ type (
 		// kcp receiving is based on packets
 		// recvbuf turns packets into stream
 		recvbuf []byte
-		input   bytes.Reader
-
-		// control message for sending
-		cmsg *[]byte
+		bufptr  []byte
 
 		// FEC codec
 		fecDecoder *fecDecoder
 		fecEncoder *fecEncoder
 
 		// settings
-		laddr                       libnetip.AddrInterface
-		localAddr, remoteAddr       net.Addr
-		readDeadline, writeDeadline *deadline.Deadline
-		readNotify                  atomic.Pointer[func()] // see SetReadNotify
-		headerSize                  int                    // the header size additional to a KCP frame
-		ackNoDelay                  bool                   // send ACKs immediately for each incoming packet (testing only)
-		writeDelay                  bool                   // delay kcp.flush() for Write() for bulk transfer
-		dup                         atomic.Int64           // duplicate UDP packets (testing only)
+		remote     net.Addr               // remote peer address
+		pushedFrom net.Addr               // peer pinned by pushedPacket when remote is nil
+		rd         atomic.Value           // read deadline
+		readNotify atomic.Pointer[func()] // see SetReadNotify
+		wd         atomic.Value           // write deadline
+		headerSize int                    // the header size additional to a KCP frame
+		ackNoDelay bool                   // send ack immediately for each incoming packet(testing purpose)
+		writeDelay bool                   // delay kcp.flush() for Write() for bulk transfer
+		dup        int                    // duplicate udp packets(testing purpose)
 
 		// notifications
-		readEvent  chan struct{} // notify Read() can be called without blocking
-		writeEvent chan struct{} // notify Write() can be called without blocking
+		die          chan struct{} // notify current session has Closed
+		dieOnce      sync.Once
+		chReadEvent  chan struct{} // notify Read() can be called without blocking
+		chWriteEvent chan struct{} // notify Write() can be called without blocking
 
 		// socket error handling
-		readError, writeError     atomic.Pointer[error]
-		readErrorCh, writeErrorCh chan struct{}
+		socketReadError      atomic.Value
+		socketWriteError     atomic.Value
+		chSocketReadError    chan struct{}
+		chSocketWriteError   chan struct{}
+		socketReadErrorOnce  sync.Once
+		socketWriteErrorOnce sync.Once
 
-		// outgoing packet sender
-		sender sender
-
-		// updaterSuspended reports whether the periodic update() loop is suspended because
-		// there are no outstanding KCP segments, the remote window is open, and
-		// no probes or ACKs are pending. resumeUpdate() clears the flag and schedules
-		// the loop when a KCP operation requires another update. The idle check and
-		// Store are performed under mutex; resumeUpdate() uses an atomic compare-and-swap.
-		updaterSuspended atomic.Bool
+		// packets waiting to be sent on wire
+		postQueue sendQueue
+		ppRunning atomic.Bool // queued for or served by a postProcess worker
+		ppHeld    struct {    // a batch waiting for the rate limiter
+			w     *ppWorker
+			bytes int
+			until time.Time
+		}
 
 		// platform-dependent optimizations
 		platform platform
 
-		// ratelimit buckets
-		bucket atomic.Pointer[ratelimit.Bucket]
+		// rate limiter (bytes per second)
+		rateLimiter atomic.Value
 
-		mutex     sync.Mutex    // protects KCP and related session state
-		shutdown  chan struct{} // signals session shutdown
-		writeGate chan struct{} // serializes non-empty writes
-		closeGate chan struct{} // serializes closure and signals its completion
+		mu sync.Mutex
 
 		// callbackForOOB is an optional callback for handling received out-of-band (OOB) data.
 		//
 		// OOB data bypasses the KCP reliable data path and is delivered unreliably.
 		// The callback is invoked synchronously from the KCP input processing path.
-		callbackForOOB atomic.Pointer[OOBCallBackType]
+		callbackForOOB atomic.Value
 	}
 
 	setReadBuffer interface {
@@ -219,63 +197,21 @@ type (
 	}
 )
 
-// output queues a copy of a KCP packet for the asynchronous sender.
-func (s *UDPSession) output(buf []byte, size int) {
-	// A basic check for the minimum packet size
-	if size < IKCP_OVERHEAD {
-		return
-	}
-
-	// make a copy
-	bts := defaultBufferPool.Get()[:size+s.headerSize]
-
-	// copy the data to a new buffer, and reserve header space
-	copy(bts[s.headerSize:], buf)
-
-	if s.sender.queue.push(sendRequest{buffer: bts, oob: false}) {
-		s.kickSender()
-		return
-	}
-
-	// drop and recycle to avoid blocking; KCP will retransmit if needed
-	defaultBufferPool.Put(bts)
-}
-
-// newUDPSession creates a new UDP session for a client or server.
-func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn net.PacketConn, ownConn bool, laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr, block BlockCrypt) *UDPSession {
+// newUDPSession create a new udp session for client or server
+func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn net.PacketConn, ownConn bool, remote net.Addr, block BlockCrypt) *UDPSession {
 	sess := new(UDPSession)
-	sess.writeGate = make(chan struct{}, 1)
-	sess.writeGate <- struct{}{}
-	sess.closeGate = make(chan struct{}, 1)
-	sess.closeGate <- struct{}{}
-	sess.shutdown = make(chan struct{})
-	sess.readEvent = make(chan struct{}, 1)
-	sess.writeEvent = make(chan struct{}, 1)
-	sess.readErrorCh = make(chan struct{})
-	sess.writeErrorCh = make(chan struct{})
-	sess.sender.postProcessCalls = libsync.NewQuit()
-	sess.laddr = laddr
-	sess.localAddr = localAddr
-	sess.remoteAddr = remoteAddr
+	sess.die = make(chan struct{})
+	sess.chReadEvent = make(chan struct{}, 1)
+	sess.chWriteEvent = make(chan struct{}, 1)
+	sess.chSocketReadError = make(chan struct{})
+	sess.chSocketWriteError = make(chan struct{})
+	sess.remote = remote
 	sess.conn = conn
 	sess.ownConn = ownConn
 	sess.l = l
 	sess.block = block
-	sess.recvbuf = make([]byte, maxPacketSize)
+	sess.recvbuf = make([]byte, mtuLimit)
 	sess.initPlatform()
-
-	sess.readDeadline = deadline.New()
-	sess.writeDeadline = deadline.New()
-
-	// If localAddr not nil, create a control message for sending packets with the specified source address.
-	if localAddr != nil {
-		sess.cmsg = cmsg.AcquireControlMessage(laddr)
-	}
-
-	// Stop pending timers so closed sessions do not retain deadline resources
-	// until their deadlines expire.
-	runtime.AddCleanup(sess, freeDeadline, sess.readDeadline)
-	runtime.AddCleanup(sess, freeDeadline, sess.writeDeadline)
 
 	// calculate additional header size introduced by encryption
 	switch block := sess.block.(type) {
@@ -293,10 +229,32 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 
 	// calculate additional header size introduced by FEC
 	if sess.fecEncoder != nil {
-		sess.headerSize += fecPacketHeaderSize
+		sess.headerSize += fecHeaderSizePlus2
 	}
 
-	sess.kcp = NewKCP(conv, sess.output)
+	sess.kcp = NewKCP(conv, func(buf []byte, size int) {
+		// A basic check for the minimum packet size
+		if size >= IKCP_OVERHEAD {
+			// make a copy
+			bts := defaultBufferPool.Get()[:size+sess.headerSize]
+			// copy the data to a new buffer, and reserve header space
+			copy(bts[sess.headerSize:], buf)
+
+			// delivery to post processing (non-blocking to avoid deadlock under lock)
+			select {
+			case <-sess.die:
+				defaultBufferPool.Put(bts)
+				return
+			default:
+			}
+			if sess.postQueue.push(sendRequest{bts, false}) {
+				sess.kickPostProcess()
+			} else {
+				// drop and recycle to avoid blocking; KCP will retransmit if needed
+				defaultBufferPool.Put(bts)
+			}
+		}
+	})
 
 	// Set Default MTU
 	if !sess.SetMtu(IKCP_MTU_DEF) {
@@ -309,234 +267,51 @@ func newUDPSession(conv uint32, dataShards, parityShards int, l *Listener, conn 
 		} else {
 			go sess.readLoop()
 		}
-		DefaultSnmp.increaseActiveOpens()
+		atomic.AddUint64(&DefaultSnmp.ActiveOpens, 1)
 	} else {
-		DefaultSnmp.increasePassiveOpens()
+		atomic.AddUint64(&DefaultSnmp.PassiveOpens, 1)
 	}
 
 	// start per-session updater
 	sess.updateFn = sess.update
 	SystemTimedSched.Put(sess.updateFn, time.Now())
 
-	DefaultSnmp.increaseCurrEstab()
+	currestab := atomic.AddUint64(&DefaultSnmp.CurrEstab, 1)
+	maxconn := atomic.LoadUint64(&DefaultSnmp.MaxConn)
+	if currestab > maxconn {
+		atomic.CompareAndSwapUint64(&DefaultSnmp.MaxConn, maxconn, currestab)
+	}
 
 	return sess
 }
 
-// readLocked copies data that is ready into b and reports whether there was
-// any. It must be called with s.mutex held.
-func (s *UDPSession) readLocked(b []byte) (int, bool) {
-	// input points to the current position in recvbuf. If the previous read's
-	// buffer was too small, the remaining data is saved in input for the next
-	// read.
-	if s.input.Len() > 0 {
-		n, _ := s.input.Read(b)
-		s.notifyReadIfAvailableLocked()
-		return n, true
-	}
-
-	size := s.kcp.PeekSize() // peek data size from kcp
-	if size <= 0 {
-		return 0, false
-	}
-	// Recv can schedule a window update; resume after either KCP read path.
-	defer s.resumeUpdate()
-
-	// If b is large enough, read directly from KCP into b without an
-	// intermediate buffer.
-	if len(b) >= size {
-		s.kcp.Recv(b)
-		s.notifyReadIfAvailableLocked()
-		return size, true
-	}
-
-	// Otherwise, read into recvbuf first, then copy to b. Grow recvbuf to fit
-	// the packet when necessary.
-	if cap(s.recvbuf) < size {
-		// recvbuf is usually sized to the maximum packet size
-		s.recvbuf = make([]byte, size)
-	}
-
-	// resize the length of recvbuf to match the data size
-	s.recvbuf = s.recvbuf[:size]
-	s.kcp.Recv(s.recvbuf)    // read data to recvbuf first
-	s.input.Reset(s.recvbuf) // pointer update
-
-	n, _ := s.input.Read(b) // copy to b
-	s.notifyReadIfAvailableLocked()
-	return n, true
-}
-
-func (s *UDPSession) read(b []byte) (n int, ok bool) {
-	s.mutex.Lock()
-	n, ok = s.readLocked(b)
-	s.mutex.Unlock()
-
-	if !ok {
-		return
-	}
-
-	DefaultSnmp.addBytesReceived(n)
-	return
-}
-
-// checkReadState inspects buffered data, shutdown state, and recorded read errors
-// under s.mutex. It returns nil if data is available or the session is still open
-// without a recorded read error; otherwise it returns io.ErrClosedPipe (when
-// closed and drained) or the stored readError.
-func (s *UDPSession) checkReadState() error {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
-	// Drain buffered input or KCP receive queue first, even after close or read error.
-	if s.input.Len() > 0 || s.kcp.PeekSize() > 0 {
-		return nil
-	}
-
-	// Holding s.mutex guarantees no in-flight kcpInput() can enqueue more data after close.
-	if s.isClosed() {
-		return errors.WithStack(io.ErrClosedPipe)
-	}
-
-	// If readError is set, no further kcpInput() can be in flight, so returning it is safe.
-	if err := s.readError.Load(); err != nil {
-		return *err
-	}
-
-	// Session is still open with no buffered data or recorded read error yet.
-	return nil
-}
-
-// Read implements net.Conn.
-//
-// Buffered data is drained before reporting a closed session or socket read error.
+// Read implements net.Conn
 func (s *UDPSession) Read(b []byte) (n int, err error) {
+	// The deadline timer is armed only when the read has to wait.
+	var timeout *time.Timer
 	for {
-		if err = s.checkReadState(); err != nil {
-			return 0, err
-		}
-
-		// Enforce the read deadline before attempting to read.
-		if s.readDeadline.Err() != nil {
-			return 0, errors.WithStack(errTimeout)
-		}
-
-		if n, ok := s.read(b); ok {
-			return n, nil
-		}
-
-		select {
-		case <-s.shutdown:
-		case <-s.readErrorCh:
-		case <-s.readDeadline.Done():
-		case <-s.readEvent:
-		}
-	}
-}
-
-func (s *UDPSession) writeBuffersLocked(v [][]byte) (int, bool) {
-	if s.isClosed() {
-		return 0, false
-	}
-
-	// make sure write do not overflow the max sliding window on both side
-	waitsnd := s.kcp.WaitSnd()
-	if waitsnd >= int(s.kcp.snd_wnd) {
-		return 0, false
-	}
-
-	var n int
-	// Transmit data sequentially, keeping each packet within mss.
-	for _, b := range v {
-		n += len(b)
-		// handle each slice for packet splitting
-		for {
-			if len(b) <= int(s.kcp.mss) {
-				s.kcp.Send(b)
-				break
-			}
-
-			s.kcp.Send(b[:s.kcp.mss])
-			b = b[s.kcp.mss:]
-		}
-	}
-
-	waitsnd = s.kcp.WaitSnd()
-	if waitsnd >= int(s.kcp.snd_wnd) || !s.writeDelay {
-		// put the packets on wire immediately if the inflight window is full
-		// or if write delay is disabled (no merging of outgoing bytes),
-		// so we do not have to wait for the periodic update to uncork.
-		s.kcp.flush(IKCP_FLUSH_FULL)
-	}
-	return n, true
-}
-
-func (s *UDPSession) writeBuffers(v [][]byte) (n int, ok bool) {
-	s.mutex.Lock()
-	n, ok = s.writeBuffersLocked(v)
-	s.mutex.Unlock()
-
-	if !ok {
-		return
-	}
-
-	// Data is now queued in KCP; restart the suspended update loop so
-	// retransmission timers run until everything is acknowledged.
-	s.resumeUpdate()
-	DefaultSnmp.addBytesSent(n)
-	s.writeWait(n)
-	return
-}
-
-// WriteBuffers writes a vector of byte slices to the underlying connection.
-func (s *UDPSession) WriteBuffers(v [][]byte) (n int, err error) {
-	// An empty write only reports the conn's state. It used to run a full
-	// flush, which callers that probe with Write(nil) paid on every frame.
-	if buffersEmpty(v) {
-		if s.isClosed() {
-			return 0, errors.WithStack(io.ErrClosedPipe)
-		}
-
-		if err := s.writeError.Load(); err != nil {
-			return 0, *err
-		}
-
-		if s.writeDeadline.Err() != nil {
-			return 0, errors.WithStack(errTimeout)
-		}
-
-		return 0, nil
-	}
-	err = s.acquireWriteGate()
-	if err != nil {
-		return 0, err
-	}
-	defer s.releaseWriteGate()
-
-	for {
-		// check for connection close, socket error and deadline
-		if s.isClosed() {
-			return 0, errors.WithStack(io.ErrClosedPipe)
-		}
-
-		if err := s.writeError.Load(); err != nil {
-			return 0, *err
-		}
-
-		if s.writeDeadline.Err() != nil {
-			return 0, errors.WithStack(errTimeout)
-		}
-
-		n, ok := s.writeBuffers(v)
+		s.mu.Lock()
+		n, ok := s.readLocked(b)
+		s.mu.Unlock()
 		if ok {
+			atomic.AddUint64(&DefaultSnmp.BytesReceived, uint64(n))
 			return n, nil
 		}
 
+		// if it runs here, that means we have to block the call, and wait until the
+		// next data packet arrives.
+		c := armDeadline(&timeout, &s.rd)
 		select {
-		case <-s.shutdown:
-		case <-s.writeErrorCh:
-		case <-s.writeDeadline.Done():
-		case <-s.writeEvent:
+		case <-s.chReadEvent:
+			stopTimer(timeout)
+		case <-c:
+			return 0, errors.WithStack(errTimeout)
+		case <-s.chSocketReadError:
+			stopTimer(timeout)
+			return 0, s.socketReadError.Load().(error)
+		case <-s.die:
+			stopTimer(timeout)
+			return 0, errors.WithStack(io.ErrClosedPipe)
 		}
 	}
 }
@@ -544,126 +319,123 @@ func (s *UDPSession) WriteBuffers(v [][]byte) (n int, err error) {
 // Write implements net.Conn
 func (s *UDPSession) Write(b []byte) (n int, err error) { return s.WriteBuffers([][]byte{b}) }
 
-// writeWait paces outgoing bytes against the configured rate bucket.
-// The data is already in KCP and accounted for when this runs; only the
-// wait is left.
-func (s *UDPSession) writeWait(n int) {
-	bucket := s.bucket.Load()
-	if bucket == nil {
-		return
-	}
-
-	bucket.Wait(int64(n))
-}
-
-// acquireWriteGate serializes non-empty writes while allowing a blocked caller
-// to observe its deadline, socket errors, and session closure.
-func (s *UDPSession) acquireWriteGate() error {
-	select {
-	case <-s.writeGate:
-		return nil
-	default:
-	}
-
-	return s.waitWriteGate()
-}
-
-// waitWriteGate handles the contended gate path, including deadline updates
-// signaled through writeEvent.
-func (s *UDPSession) waitWriteGate() error {
-	for {
-		if s.isClosed() {
-			return errors.WithStack(io.ErrClosedPipe)
-		}
-
-		if err := s.writeError.Load(); err != nil {
-			return *err
-		}
-
-		if s.writeDeadline.Err() != nil {
-			return errors.WithStack(errTimeout)
-		}
-
+// WriteBuffers write a vector of byte slices to the underlying connection
+func (s *UDPSession) WriteBuffers(v [][]byte) (n int, err error) {
+	// An empty write only reports the conn's state. It used to run a full
+	// flush, which callers that probe with Write(nil) paid on every frame.
+	if buffersEmpty(v) {
 		select {
-		case <-s.shutdown:
-		case <-s.writeErrorCh:
-		case <-s.writeDeadline.Done():
-		case <-s.writeEvent:
-		case <-s.writeGate:
-			return nil
+		case <-s.chSocketWriteError:
+			return 0, s.socketWriteError.Load().(error)
+		case <-s.die:
+			return 0, errors.WithStack(io.ErrClosedPipe)
+		default:
+			return 0, nil
 		}
 	}
-}
+	// The deadline timer is armed only when the write has to wait.
+	var timeout *time.Timer
+	for {
+		// check for connection close and socket error
+		select {
+		case <-s.chSocketWriteError:
+			return 0, s.socketWriteError.Load().(error)
+		case <-s.die:
+			return 0, errors.WithStack(io.ErrClosedPipe)
+		default:
+		}
 
-// releaseWriteGate makes the session available to the next waiting writer.
-func (s *UDPSession) releaseWriteGate() {
-	s.writeGate <- struct{}{}
+		s.mu.Lock()
+
+		// make sure write do not overflow the max sliding window on both side
+		waitsnd := s.kcp.WaitSnd()
+		if waitsnd < int(s.kcp.snd_wnd) {
+			// transmit all data sequentially, make sure every packet size is within 'mss'
+			for _, b := range v {
+				n += len(b)
+				// handle each slice for packet splitting
+				for {
+					if len(b) <= int(s.kcp.mss) {
+						s.kcp.Send(b)
+						break
+					} else {
+						s.kcp.Send(b[:s.kcp.mss])
+						b = b[s.kcp.mss:]
+					}
+				}
+			}
+
+			waitsnd = s.kcp.WaitSnd()
+			if waitsnd >= int(s.kcp.snd_wnd) || !s.writeDelay {
+				// put the packets on wire immediately if the inflight window is full
+				// or if we've specified write no delay(NO merging of outgoing bytes)
+				// we don't have to wait until the periodical update() procedure uncorks.
+				s.kcp.flush(IKCP_FLUSH_FULL)
+			}
+			s.mu.Unlock()
+			atomic.AddUint64(&DefaultSnmp.BytesSent, uint64(n))
+			return n, nil
+		}
+
+		s.mu.Unlock()
+
+		// if it runs here, that means we have to block the call, and wait until the
+		// transmit buffer to become available again.
+		c := armDeadline(&timeout, &s.wd)
+		select {
+		case <-s.chWriteEvent:
+			stopTimer(timeout)
+		case <-c:
+			return 0, errors.WithStack(errTimeout)
+		case <-s.chSocketWriteError:
+			stopTimer(timeout)
+			return 0, s.socketWriteError.Load().(error)
+		case <-s.die:
+			stopTimer(timeout)
+			return 0, errors.WithStack(io.ErrClosedPipe)
+		}
+	}
 }
 
 func (s *UDPSession) isClosed() bool {
 	select {
-	case <-s.shutdown:
+	case <-s.die:
 		return true
 	default:
 		return false
 	}
 }
 
-// doClose stops producers and senders, then discards queued packets.
-func (s *UDPSession) doClose() {
-	close(s.shutdown)
-
-	// A producer may have checked the close signal while holding this mutex
-	// before shutdown began, and may still enqueue packets. Acquiring the mutex
-	// waits for it to finish. Later producers check the close signal under the
-	// same mutex and cannot enqueue. After active senders finish below, the
-	// queue can be safely discarded.
-	s.mutex.Lock()
-	s.mutex.Unlock()
-
-	s.sender.postProcessCalls.Wait()
-	s.discardSender()
-
-	DefaultSnmp.decreaseCurrEstab()
-	s.callReadNotify()
-}
-
-// release closes the session without unregistering it from its Listener.
-// closeSession handles the unregistration separately. Runs once.
-func (s *UDPSession) release() error {
-	_, ok := <-s.closeGate
-	if !ok {
-		return errors.WithStack(io.ErrClosedPipe)
-	}
-	defer close(s.closeGate)
-
-	s.doClose()
-	return nil
-}
-
-// Close discards unsent data and closes the connection without waiting for
-// acknowledgments. It waits for active send processing to finish.
+// Close closes the connection.
 func (s *UDPSession) Close() error {
-	if s.l != nil {
-		// notify the listener that this session is closed
-		s.l.closeSession(s)
-		return s.release()
-	}
+	var once bool
+	s.dieOnce.Do(func() {
+		close(s.die)
+		once = true
+	})
 
-	_, ok := <-s.closeGate
-	if !ok {
+	if !once {
 		return errors.WithStack(io.ErrClosedPipe)
 	}
-	defer close(s.closeGate)
 
-	s.doClose()
+	atomic.AddUint64(&DefaultSnmp.CurrEstab, ^uint64(0))
+	s.callReadNotify()
+
+	// try best to send all queued messages especially the data in txqueue
+	s.mu.Lock()
+	s.kcp.flush((IKCP_FLUSH_FULL))
+	s.mu.Unlock()
+
+	if s.l != nil { // belongs to listener
+		s.l.closeSession(s.remote)
+		return nil
+	}
 
 	if pp, ok := s.conn.(PacketPusher); ok {
 		pp.SetPacketReceiver(nil)
 	}
 
-	// client socket close
-	if s.ownConn {
+	if s.ownConn { // client socket close
 		return s.conn.Close()
 	}
 
@@ -671,119 +443,107 @@ func (s *UDPSession) Close() error {
 }
 
 // LocalAddr returns the local network address. The Addr returned is shared by all invocations of LocalAddr, so do not modify it.
-func (s *UDPSession) LocalAddr() net.Addr {
-	if s.localAddr != nil {
-		return s.localAddr
-	}
-
-	return s.conn.LocalAddr()
-}
+func (s *UDPSession) LocalAddr() net.Addr { return s.conn.LocalAddr() }
 
 // RemoteAddr returns the remote network address. The Addr returned is shared by all invocations of RemoteAddr, so do not modify it.
-func (s *UDPSession) RemoteAddr() net.Addr {
-	return s.remoteAddr
-}
+func (s *UDPSession) RemoteAddr() net.Addr { return s.remote }
 
-// SetDeadline sets the session's read and write deadlines. A zero time value
-// disables the deadlines.
+// SetDeadline sets the deadline associated with the listener. A zero time value disables the deadline.
 func (s *UDPSession) SetDeadline(t time.Time) error {
-	s.SetReadDeadline(t)
-	s.SetWriteDeadline(t)
+	s.rd.Store(t)
+	s.wd.Store(t)
+	s.notifyReadEvent()
+	s.notifyWriteEvent()
 	return nil
 }
 
 // SetReadDeadline implements the Conn SetReadDeadline method.
 func (s *UDPSession) SetReadDeadline(t time.Time) error {
-	s.readDeadline.Set(t)
+	s.rd.Store(t)
+	s.notifyReadEvent()
 	return nil
 }
 
 // SetWriteDeadline implements the Conn SetWriteDeadline method.
 func (s *UDPSession) SetWriteDeadline(t time.Time) error {
-	s.writeDeadline.Set(t)
+	s.wd.Store(t)
+	s.notifyWriteEvent()
 	return nil
 }
 
-// SetWriteDelay delays writes during bulk transfer until the next update interval.
+// SetWriteDelay delays write for bulk transfer until the next update interval
 func (s *UDPSession) SetWriteDelay(delay bool) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
+	s.mu.Lock()
 	s.writeDelay = delay
+	s.mu.Unlock()
 }
 
-// SetWindowSize sets the maximum window sizes.
+// SetWindowSize set maximum window size
 func (s *UDPSession) SetWindowSize(sndwnd, rcvwnd int) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
+	s.mu.Lock()
 	s.kcp.WndSize(sndwnd, rcvwnd)
+	s.mu.Unlock()
 }
 
-// SetMtu sets the maximum transmission unit, excluding the UDP header.
+// SetMtu sets the maximum transmission unit(not including UDP header)
 func (s *UDPSession) SetMtu(mtu int) bool {
-	mtu = min(maxPacketSize, mtu)
+	mtu = min(mtuLimit, mtu)
 
 	mtu -= s.headerSize
 	if aead, ok := s.block.(*aeadCrypt); ok {
 		mtu -= aead.Overhead()
 	}
 
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	ret := s.kcp.SetMtu(mtu) // kcp mtu is not including udp header
 	return ret == 0
 }
 
 // Deprecated: toggles the stream mode on/off
 func (s *UDPSession) SetStreamMode(enable bool) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
-	switch enable {
-	case true:
+	s.mu.Lock()
+	if enable {
 		s.kcp.stream = 1
-	default:
+	} else {
 		s.kcp.stream = 0
 	}
+	s.mu.Unlock()
 }
 
-// SetACKNoDelay controls ACK flushing. When true, ACKs are flushed immediately.
+// SetACKNoDelay changes ack flush option, set true to flush ack immediately,
 func (s *UDPSession) SetACKNoDelay(nodelay bool) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
+	s.mu.Lock()
 	s.ackNoDelay = nodelay
+	s.mu.Unlock()
 }
 
 // (deprecated)
 //
-// SetDUP duplicates UDP packets sent by KCP.
+// SetDUP duplicates udp packets for kcp output.
 func (s *UDPSession) SetDUP(dup int) {
-	s.dup.Store(int64(dup))
+	s.mu.Lock()
+	s.dup = dup
+	s.mu.Unlock()
 }
 
-// SetNoDelay sets the KCP no-delay options.
+// SetNoDelay calls nodelay() of kcp
 // https://github.com/skywind3000/kcp/blob/master/README.en.md#protocol-configuration
 func (s *UDPSession) SetNoDelay(nodelay, interval, resend, nc int) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
+	s.mu.Lock()
 	s.kcp.NoDelay(nodelay, interval, resend, nc)
+	s.mu.Unlock()
 }
 
-// SetDSCP sets the 6-bit DSCP field in the IPv4 header or the 6-bit Traffic
-// Class field in the IPv6 header.
+// SetDSCP sets the 6bit DSCP field in IPv4 header, or 8bit Traffic Class in IPv6 header.
 //
-// If the underlying connection implements `SetDSCP(int) error`, SetDSCP invokes
-// that method instead.
+// if the underlying connection has implemented `func SetDSCP(int) error`, SetDSCP() will invoke
+// this function instead.
 //
 // It has no effect if it's accepted from Listener.
 func (s *UDPSession) SetDSCP(dscp int) error {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.l != nil {
 		return errInvalidOperation
 	}
@@ -794,13 +554,11 @@ func (s *UDPSession) SetDSCP(dscp int) error {
 	}
 
 	if nc, ok := s.conn.(net.Conn); ok {
-		val := dscp << 2
-
 		var succeed bool
-		if err := ipv4.NewConn(nc).SetTOS(val); err == nil {
+		if err := ipv4.NewConn(nc).SetTOS(dscp << 2); err == nil {
 			succeed = true
 		}
-		if err := ipv6.NewConn(nc).SetTrafficClass(val); err == nil {
+		if err := ipv6.NewConn(nc).SetTrafficClass(dscp); err == nil {
 			succeed = true
 		}
 
@@ -813,72 +571,55 @@ func (s *UDPSession) SetDSCP(dscp int) error {
 
 // SetReadBuffer sets the socket read buffer, no effect if it's accepted from Listener
 func (s *UDPSession) SetReadBuffer(bytes int) error {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
-	if s.l != nil {
-		return errInvalidOperation
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.l == nil {
+		if nc, ok := s.conn.(setReadBuffer); ok {
+			return nc.SetReadBuffer(bytes)
+		}
 	}
-
-	if nc, ok := s.conn.(setReadBuffer); ok {
-		return nc.SetReadBuffer(bytes)
-	}
-
 	return errInvalidOperation
 }
 
 // SetWriteBuffer sets the socket write buffer, no effect if it's accepted from Listener
 func (s *UDPSession) SetWriteBuffer(bytes int) error {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
-	if s.l != nil {
-		return errInvalidOperation
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.l == nil {
+		if nc, ok := s.conn.(setWriteBuffer); ok {
+			return nc.SetWriteBuffer(bytes)
+		}
 	}
-
-	if nc, ok := s.conn.(setWriteBuffer); ok {
-		return nc.SetWriteBuffer(bytes)
-	}
-
 	return errInvalidOperation
 }
 
-// SetRateLimit limits the rate at which Write and WriteBuffers accept
-// application bytes. Protocol overhead, retransmissions, and SendOOB traffic
-// are not counted. A value of 0 disables rate limiting.
-func (s *UDPSession) SetRateLimit(bps uint32) {
-	var bucket *ratelimit.Bucket
-	if bps > 0 {
-		bucket = ratelimit.NewBucketWithRate(float64(bps), int64(bps))
+// SetRateLimit sets the rate limit for this session in bytes per second,
+// by setting to 0 will disable rate limiting.
+func (s *UDPSession) SetRateLimit(bytesPerSecond uint32) {
+	var limiter *rate.Limiter
+	if bytesPerSecond == 0 {
+		limiter = rate.NewLimiter(rate.Inf, maxBatchSize*mtuLimit)
+	} else {
+		limiter = rate.NewLimiter(rate.Limit(bytesPerSecond), maxBatchSize*mtuLimit)
 	}
 
-	s.bucket.Store(bucket)
-}
-
-// SetBucket limits the rate at which Write and WriteBuffers accept
-// application bytes. Protocol overhead, retransmissions, and SendOOB traffic
-// are not counted. A value of nil disables rate limiting.
-func (s *UDPSession) SetBucket(bucket *ratelimit.Bucket) {
-	s.bucket.Store(bucket)
+	s.rateLimiter.Store(limiter)
 }
 
 // SetLogger configures the kcp trace logger
 func (s *UDPSession) SetLogger(mask KCPLogType, logger logoutput_callback) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
 	s.kcp.SetLogger(mask, logger)
 }
 
-// Control applies a function to the underlying packet connection.
+// Control applys a procedure to the underly socket fd.
 // CAUTION: BE VERY CAREFUL TO USE THIS FUNCTION, YOU MAY BREAK THE PROTOCOL.
 func (s *UDPSession) Control(f func(conn net.PacketConn) error) error {
 	if !s.ownConn {
 		return errNotOwner
 	}
 
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return f(s.conn)
 }
 
@@ -888,17 +629,14 @@ func (s *UDPSession) Control(f func(conn net.PacketConn) error) error {
 //  2. Encryption     — AEAD (e.g. AES-GCM) or CFB mode with CRC32
 //  3. TX batching    — accumulate packets and flush via sendmmsg/writev
 //
-// Pipeline: KCP output -> sender.queue -> [FEC] -> [Encrypt] -> TxQueue -> Network
+// Pipeline: KCP output -> postQueue -> [FEC] -> [Encrypt] -> TxQueue -> Network
 //
-// It returns once the queue is empty or after senderBudget packets.
-func (s *UDPSession) postProcess(w *txWorker) (more bool) {
+// It returns once the queue is empty, after ppBudget packets, or when s keeps
+// a batch for the rate limiter, and reports whether s needs serving again.
+func (s *UDPSession) postProcess(w *ppWorker) bool {
 	bytesToSend := 0
-	for range senderBudget {
-		if s.isClosed() {
-			w.recycle()
-			return false
-		}
-		req, ok := s.sender.queue.pop()
+	for n := 0; n < ppBudget; n++ {
+		req, ok := s.postQueue.pop()
 		if !ok {
 			return false
 		}
@@ -956,24 +694,18 @@ func (s *UDPSession) postProcess(w *txWorker) (more bool) {
 
 		// --- Stage 3: TX batching ---
 		var msg ipv4.Message
-		msg.Addr = s.remoteAddr
-		if s.cmsg != nil {
-			// Ask the socket to send the reply from the local destination
-			// address (and interface, where supported) that received this
-			// packet. This is unrelated to UDPSession's SendOOB payload.
-			msg.OOB = *s.cmsg
-		}
+		msg.Addr = s.remote
 
 		// original copy, move buf to txqueue directly
-		msg.Buffers = w.append(buf)
+		msg.Buffers = w.oneBuf(buf)
 		bytesToSend += len(buf)
 		w.txqueue = append(w.txqueue, msg)
 
 		// dup copies for testing if set
-		for range int(s.dup.Load()) {
+		for i := 0; i < s.dup; i++ {
 			bts := defaultBufferPool.Get()[:len(buf)]
 			copy(bts, buf)
-			msg.Buffers = w.append(bts)
+			msg.Buffers = w.oneBuf(bts)
 			bytesToSend += len(bts)
 			w.txqueue = append(w.txqueue, msg)
 		}
@@ -982,46 +714,37 @@ func (s *UDPSession) postProcess(w *txWorker) (more bool) {
 		for k := range ecc {
 			bts := defaultBufferPool.Get()[:len(ecc[k])]
 			copy(bts, ecc[k])
-			msg.Buffers = w.append(bts)
+			msg.Buffers = w.oneBuf(bts)
 			bytesToSend += len(bts)
 			w.txqueue = append(w.txqueue, msg)
 		}
 
-		// transmit when sender.queue is empty or we've reached max batch size
-		if s.sender.queue.len() == 0 || len(w.txqueue) >= maxBatchSize {
-			s.sendTx(w, bytesToSend)
+		// transmit when postQueue is empty or we've reached max batch size
+		if s.postQueue.len() == 0 || len(w.txqueue) >= maxBatchSize {
+			if s.flushTx(w, bytesToSend) {
+				return true
+			}
 			bytesToSend = 0
 		}
 	}
-	if len(w.txqueue) > 0 {
-		s.sendTx(w, bytesToSend)
+	if len(w.txqueue) > 0 && s.flushTx(w, bytesToSend) {
+		return true
 	}
-	return s.sender.queue.len() > 0
+	return s.postQueue.len() > 0
 }
 
-// update advances the KCP protocol state.
+// sess update to trigger protocol
 func (s *UDPSession) update() {
 	select {
-	case <-s.shutdown:
+	case <-s.die:
 	default:
-		s.mutex.Lock()
-		if s.isClosed() {
-			s.mutex.Unlock()
-			return
-		}
+		s.mu.Lock()
 		interval := s.kcp.flush(IKCP_FLUSH_FULL)
 		waitsnd := s.kcp.WaitSnd()
 		if waitsnd < int(s.kcp.snd_wnd) {
 			s.notifyWriteEvent()
 		}
-		// A full flush clears pending ACKs and probes. Keep updating when the
-		// remote window is closed so window probing continues.
-		if waitsnd == 0 && s.kcp.rmt_wnd > 0 {
-			s.updaterSuspended.Store(true)
-			s.mutex.Unlock()
-			return
-		}
-		s.mutex.Unlock()
+		s.mu.Unlock()
 		// self-synchronized timed scheduling
 		fn := s.updateFn
 		if fn == nil {
@@ -1031,40 +754,27 @@ func (s *UDPSession) update() {
 	}
 }
 
-// resumeUpdate re-arms the periodic update loop if it is suspended. The
-// compare-and-swap ensures that only one caller schedules the loop.
-func (s *UDPSession) resumeUpdate() {
-	if s.updaterSuspended.CompareAndSwap(true, false) {
-		fn := s.updateFn
-		if fn == nil {
-			fn = s.update
-		}
-		SystemTimedSched.Put(fn, time.Now())
-	}
-}
-
-// GetConv returns the session's conversation ID.
+// GetConv gets conversation id of a session
 func (s *UDPSession) GetConv() uint32 { return s.kcp.conv }
 
-// GetRTO returns the session's current RTO.
+// GetRTO gets current rto of the session
 func (s *UDPSession) GetRTO() uint32 {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.kcp.rx_rto
 }
 
-// GetSRTT returns the session's current smoothed RTT.
+// GetSRTT gets current srtt of the session
 func (s *UDPSession) GetSRTT() int32 {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.kcp.rx_srtt
 }
 
-// GetSRTTVar returns the session's current RTT variance.
+// GetRTTVar gets current rtt variance of the session
 func (s *UDPSession) GetSRTTVar() int32 {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.kcp.rx_rttvar
 }
 
@@ -1085,10 +795,10 @@ func (s *UDPSession) SetOOBHandler(callback OOBCallBackType) error {
 		return errors.New("OOB requires FEC to be enabled")
 	}
 	if callback == nil {
-		s.callbackForOOB.Store(nil)
+		s.callbackForOOB.Store(OOBCallBackType(func([]byte) {}))
 		return nil
 	}
-	s.callbackForOOB.Store(&callback)
+	s.callbackForOOB.Store(callback)
 	return nil
 }
 
@@ -1103,10 +813,7 @@ func (s *UDPSession) GetOOBMaxSize() int {
 		return 0
 	}
 	// Packet layout: | conv (4B) | OOB payload |
-	s.mutex.Lock()
-	size := int(s.kcp.mtu) - convSize
-	s.mutex.Unlock()
-	return size
+	return int(s.kcp.mtu) - convSize
 }
 
 // SendOOB sends an out-of-band (OOB) data packet.
@@ -1128,8 +835,8 @@ func (s *UDPSession) SendOOB(data []byte) error {
 	}
 
 	// lock the session during OOB packet construction
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	// Packet layout: | conv (4B) | OOB payload |
 	size := convSize + len(data)
@@ -1139,7 +846,7 @@ func (s *UDPSession) SendOOB(data []byte) error {
 
 	// Allocate buffer with reserved header space.
 	// s.headerSize includes the space needed by the FEC encoder.
-	buf := defaultBufferPool.Get()[:s.headerSize+size]
+	buf := defaultBufferPool.Get()[:size+s.headerSize]
 	// Encode conversation ID.
 	binary.LittleEndian.PutUint32(buf[s.headerSize:], s.kcp.conv)
 
@@ -1149,27 +856,25 @@ func (s *UDPSession) SendOOB(data []byte) error {
 	// Enqueue the packet for post-processing.
 	// Performs OOB framing, encryption, and transmission, bypassing FEC and KCP.
 	select {
-	case <-s.shutdown:
+	case <-s.die:
 		// Session is closing.
 		defaultBufferPool.Put(buf)
 		return errors.WithStack(io.ErrClosedPipe)
 	default:
 	}
-
-	if s.sender.queue.push(sendRequest{buffer: buf, oob: true}) {
-		s.kickSender()
-		return nil
+	if s.postQueue.push(sendRequest{buf, true}) {
+		s.kickPostProcess()
+	} else {
+		// Drop silently to avoid blocking the sender.
+		// OOB delivery is best-effort by design.
+		defaultBufferPool.Put(buf)
 	}
-
-	// Drop silently to avoid blocking the sender.
-	// OOB delivery is best-effort by design.
-	defaultBufferPool.Put(buf)
 	return nil
 }
 
 func (s *UDPSession) notifyReadEvent() {
 	select {
-	case s.readEvent <- struct{}{}:
+	case s.chReadEvent <- struct{}{}:
 	default:
 	}
 	s.callReadNotify()
@@ -1177,38 +882,35 @@ func (s *UDPSession) notifyReadEvent() {
 
 func (s *UDPSession) notifyWriteEvent() {
 	select {
-	case s.writeEvent <- struct{}{}:
+	case s.chWriteEvent <- struct{}{}:
 	default:
 	}
 }
 
-// The first socket error is retained; closing the channel wakes waiters once.
 func (s *UDPSession) notifyReadError(err error) {
-	defer s.callReadNotify()
-
-	if !s.readError.CompareAndSwap(nil, &err) {
-		return
-	}
-	close(s.readErrorCh)
+	s.socketReadErrorOnce.Do(func() {
+		s.socketReadError.Store(err)
+		close(s.chSocketReadError)
+	})
+	s.callReadNotify()
 }
 
 func (s *UDPSession) notifyWriteError(err error) {
-	if !s.writeError.CompareAndSwap(nil, &err) {
-		return
-	}
-	close(s.writeErrorCh)
+	s.socketWriteErrorOnce.Do(func() {
+		s.socketWriteError.Store(err)
+		close(s.chSocketWriteError)
+	})
 }
 
 // -----------------------------------------------------------------------
 // Packet input pipeline (decryption -> integrity check -> FEC -> KCP)
 // -----------------------------------------------------------------------
 
-// dispatch is the entry point for incoming packets.
-// It handles decryption and integrity verification before passing data to
-// kcpInput. CFB mode uses CRC32; AEAD mode verifies its authentication tag.
+// packetInput is the entry point for incoming packets.
+// It handles decryption and CRC32 verification before passing data to kcpInput.
 //
-// Pipeline: Network -> [Decrypt and verify] -> kcpInput
-func (s *UDPSession) dispatch(data []byte) {
+// Pipeline: Network -> [Decrypt] -> [CRC32] -> kcpInput
+func (s *UDPSession) packetInput(data []byte) {
 	switch block := s.block.(type) {
 	case nil:
 	case *aeadCrypt:
@@ -1222,7 +924,7 @@ func (s *UDPSession) dispatch(data []byte) {
 
 		plaintext, err := block.Open(ciphertext[:0], nonce, ciphertext, nil)
 		if err != nil {
-			DefaultSnmp.increaseInCsumErrors()
+			atomic.AddUint64(&DefaultSnmp.InCsumErrors, 1)
 			return
 		}
 
@@ -1238,7 +940,7 @@ func (s *UDPSession) dispatch(data []byte) {
 
 		checksum := crc32.ChecksumIEEE(data[crcSize:])
 		if checksum != binary.LittleEndian.Uint32(data) {
-			DefaultSnmp.increaseInCsumErrors()
+			atomic.AddUint64(&DefaultSnmp.InCsumErrors, 1)
 			return
 		}
 
@@ -1246,8 +948,9 @@ func (s *UDPSession) dispatch(data []byte) {
 	}
 
 	// basic check for minimum packet size
-	if len(data) < minPlaintext {
-		DefaultSnmp.addKCPInErrors(1)
+	// NOTE: OOB allows sending small packets and even empty packets.
+	if len(data) < min(IKCP_OVERHEAD, fecHeaderSizePlus2+convSize) {
+		atomic.AddUint64(&DefaultSnmp.KCPInErrors, 1)
 		return
 	}
 
@@ -1265,38 +968,25 @@ func (s *UDPSession) dispatch(data []byte) {
 // Note: KCP cmd values [81-84] with frg [0-255] do not collide with
 // FEC type markers 0x00f1/0x00f2/0x00f3 in little-endian.
 func (s *UDPSession) kcpInput(data []byte) {
-	DefaultSnmp.increaseInPkts()
-	DefaultSnmp.addInBytes(len(data))
+	atomic.AddUint64(&DefaultSnmp.InPkts, 1)
+	atomic.AddUint64(&DefaultSnmp.InBytes, uint64(len(data)))
 
-	// The 16-bit KCP cmd/frg field (cmd 81-84, frg 0-255) cannot match the FEC
-	// type markers 0x00f1-0x00f3.
+	// 16bit kcp cmd [81-84] and frg [0-255] will not overlap with FEC type 0x00f1 0x00f2
 	fecFlag := binary.LittleEndian.Uint16(data[4:])
-
-	if fecFlag == typeOOB {
-		DefaultSnmp.increaseOOBPackets()
-		if callback := s.callbackForOOB.Load(); callback != nil {
-			// Data layout: | FEC header (fecPacketHeaderSize) | conv (4B) | OOB payload |
-			(*callback)(data[oobHeaderSize:])
-		}
-		return
-	}
-	if (fecFlag == typeData || fecFlag == typeParity) && len(data) < fecPacketHeaderSize {
-		DefaultSnmp.increaseInErrs()
-		return
-	}
-
-	// Unlock before waking the updater.
-	defer s.resumeUpdate()
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	if s.isClosed() {
-		return
-	}
 
 	switch fecFlag {
 	case typeData, typeParity: // packet with FEC
+		if len(data) < fecHeaderSizePlus2 {
+			atomic.AddUint64(&DefaultSnmp.InErrs, 1)
+			return
+		}
+
 		var kcpInErrors uint64
 		f := fecPacket(data)
+
+		// lock
+		s.mu.Lock()
+		defer s.mu.Unlock()
 
 		// if fecDecoder is not initialized, create one with default parameter
 		// lazy initialization
@@ -1308,16 +998,16 @@ func (s *UDPSession) kcpInput(data []byte) {
 		// only data packets are fed into kcp directly
 		// parity packets are only used for recovery
 		if f.flag() == typeData {
-			if ret := s.kcp.Input(data[fecPacketHeaderSize:], IKCP_PACKET_REGULAR, s.ackNoDelay); ret != 0 {
+			if ret := s.kcp.Input(data[fecHeaderSizePlus2:], IKCP_PACKET_REGULAR, s.ackNoDelay); ret != 0 {
 				kcpInErrors++
 			}
 		}
 
 		// FEC decoding
-		// If any packets were recovered by FEC, feed them into KCP.
+		// If there're some packets recovered from FEC, feed them into kcp
 		recovers := s.fecDecoder.decode(f)
 		for _, r := range recovers {
-			if len(r) >= 2 { // Must be at least 2 bytes.
+			if len(r) >= 2 { // must be larger than 2bytes
 				sz := binary.LittleEndian.Uint16(r)
 				if int(sz) <= len(r) && sz >= 2 {
 					if ret := s.kcp.Input(r[2:sz], IKCP_PACKET_FEC, s.ackNoDelay); ret != 0 {
@@ -1329,37 +1019,48 @@ func (s *UDPSession) kcpInput(data []byte) {
 			defaultBufferPool.Put(r)
 		}
 
+		// to notify the readers to receive the data if there's any
+		if n := s.kcp.PeekSize(); n > 0 {
+			s.notifyReadEvent()
+		}
+
+		// to notify the writers if the window size allows to send more packets
+		// and the remote window size is not full.
+		waitsnd := s.kcp.WaitSnd()
+		if waitsnd < int(s.kcp.snd_wnd) {
+			s.notifyWriteEvent()
+		}
+
 		if kcpInErrors > 0 {
-			DefaultSnmp.addKCPInErrors(kcpInErrors)
+			atomic.AddUint64(&DefaultSnmp.KCPInErrors, kcpInErrors)
+		}
+	case typeOOB:
+		// Count received OOB packet
+		atomic.AddUint64(&DefaultSnmp.OOBPackets, 1)
+		// If an OOB callback is registered, invoke it synchronously.
+		// The callback is responsible for ensuring non-blocking behavior.
+		if callback := s.callbackForOOB.Load(); callback != nil {
+			// Data layout: | FEC header (fecHeaderSizePlus2) | conv (4B) | OOB payload |
+			callback.(OOBCallBackType)(data[fecHeaderSizePlus2+convSize:])
 		}
 	default: // packet without FEC
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
 		if ret := s.kcp.Input(data, IKCP_PACKET_REGULAR, s.ackNoDelay); ret != 0 {
-			DefaultSnmp.addKCPInErrors(1)
+			atomic.AddUint64(&DefaultSnmp.KCPInErrors, 1)
 		}
 
-	}
+		if n := s.kcp.PeekSize(); n > 0 {
+			s.notifyReadEvent()
+		}
 
-	if s.kcp.PeekSize() > 0 {
-		s.notifyReadEvent()
+		waitsnd := s.kcp.WaitSnd()
+		if waitsnd < int(s.kcp.snd_wnd) {
+			s.notifyWriteEvent()
+		}
+		return
 	}
-	if s.kcp.WaitSnd() < int(s.kcp.snd_wnd) {
-		s.notifyWriteEvent()
-	}
-}
-
-// ResetRTO resets the retransmission timers for all pending segments.
-//
-// This method does not trigger a synchronous flush. Retransmission will
-// naturally occur at the next background update tick, governed by the
-// `interval` configured via SetNoDelay (default 100ms).
-//
-// It is intended for cases where the application knows connectivity
-// has been restored and wants to resume data delivery without waiting
-// for existing retransmission timers to expire.
-func (s *UDPSession) ResetRTO() {
-	s.mutex.Lock()
-	s.kcp.ResetRTO()
-	s.mutex.Unlock()
 }
 
 // -----------------------------------------------------------------------
@@ -1367,89 +1068,34 @@ func (s *UDPSession) ResetRTO() {
 // -----------------------------------------------------------------------
 
 type (
-	// udpConn is an interface implemented by net.UDPConn.
-	// It can be used for interface assertions to check if a net.Conn is a UDP connection.
-	udpConn interface {
-		SyscallConn() (syscall.RawConn, error)
-		ReadMsgUDP(b, oob []byte) (n, oobn, flags int, addr *net.UDPAddr, err error)
-		WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (n, oobn int, err error)
-	}
-
-	// Listener accepts incoming connections.
+	// Listener defines a server which will be waiting to accept incoming connections
 	Listener struct {
 		block        BlockCrypt     // block encryption
-		dataShards   int            // number of FEC data shards
-		parityShards int            // number of FEC parity shards
+		dataShards   int            // FEC data shard
+		parityShards int            // FEC parity shard
 		conn         net.PacketConn // the underlying packet connection
-		localPort    uint16         // the local UDP port, if applicable
 		ownConn      bool           // true if we created conn internally, false if provided by caller
 
-		sessions connManagerImpl // all sessions accepted by this Listener
-		acceptCh chan *UDPSession
-		shutdown *libsync.Quit // signals closure and tracks active dispatch calls
+		sessions    map[string]*UDPSession // all sessions accepted by this Listener
+		sessionLock sync.RWMutex
+		chAccepts   chan *UDPSession // Listen() backlog
+
+		die     chan struct{} // notify the listener has closed
+		dieOnce sync.Once
 
 		// socket error handling
-		readError atomic.Pointer[error]
-		readDone  chan struct{}
+		socketReadError     atomic.Value
+		chSocketReadError   chan struct{}
+		socketReadErrorOnce sync.Once
 
-		acceptDeadline *deadline.Deadline
+		rd atomic.Value // read deadline for Accept()
 	}
 )
 
-// getConn finds or atomically creates the session for an incoming packet.
-func (l *Listener) getConn(laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr, hasConv bool, conv, sn uint32) (*UDPSession, bool) {
-	sess, loaded := l.sessions.Load(laddr, remoteAddr)
-	if loaded && (!hasConv || conv == sess.kcp.conv) {
-		return sess, false
-	}
-
-	var created bool
-	// Compute serializes replacement with other operations on the same session key.
-	sess, _ = l.sessions.Compute(laddr, remoteAddr, func(sess *UDPSession, ok bool) (*UDPSession, xsync.ComputeOp) {
-		if ok {
-			// If we have a valid conversation id or we cannot get conversation id from the packet,
-			// just feed the data into the existing session.
-			if !hasConv || conv == sess.kcp.conv {
-				return sess, xsync.CancelOp
-			}
-
-			// conversation id mismatched, only accept reset packet with sn == 0
-			if sn != 0 {
-				return nil, xsync.CancelOp
-			}
-
-			// release the existing session, so we can create a new session with the same addr and replace it below.
-			sess.release()
-		}
-
-		// The connection does not exist, try to create a new one.
-		// But if we don't have a valid conversation id, nothing we can do here except dropping the packet.
-		if !hasConv {
-			return nil, xsync.DeleteOp
-		}
-
-		// Now we have a valid conversation id here without a session object, create a new session.
-		// do not let the new sessions overwhelm accept queue
-		if len(l.acceptCh) >= cap(l.acceptCh) {
-			return nil, xsync.DeleteOp
-		}
-
-		// new session
-		created = true
-		return newUDPSession(conv, l.dataShards, l.parityShards, l, l.conn, false, laddr, localAddr, remoteAddr, l.block), xsync.UpdateOp
-	})
-	return sess, created
-}
-
-// dispatch is the Listener's packet input handler.
+// packetInput is the Listener's packet input handler.
 // It decrypts the packet, demultiplexes by remote address,
 // and dispatches to existing sessions or creates new ones.
-func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr, remoteAddr net.Addr) {
-	if !l.shutdown.Add(1) {
-		return
-	}
-	defer l.shutdown.Done()
-
+func (l *Listener) packetInput(data []byte, addr net.Addr) {
 	switch block := l.block.(type) {
 	case nil:
 	case *aeadCrypt:
@@ -1463,7 +1109,7 @@ func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr
 
 		plaintext, err := block.Open(ciphertext[:0], nonce, ciphertext, nil)
 		if err != nil {
-			DefaultSnmp.increaseInCsumErrors()
+			atomic.AddUint64(&DefaultSnmp.InCsumErrors, 1)
 			return
 		}
 
@@ -1479,7 +1125,7 @@ func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr
 
 		checksum := crc32.ChecksumIEEE(data[crcSize:])
 		if checksum != binary.LittleEndian.Uint32(data) {
-			DefaultSnmp.increaseInCsumErrors()
+			atomic.AddUint64(&DefaultSnmp.InCsumErrors, 1)
 			return
 		}
 
@@ -1487,33 +1133,40 @@ func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr
 	}
 
 	// basic check for minimum packet size
-	if len(data) < minPlaintext {
+	// NOTE: OOB allows sending small packets and even empty packets.
+	if len(data) < min(IKCP_OVERHEAD, fecHeaderSizePlus2+convSize) {
 		return
 	}
 
+	// look for existing session
+	l.sessionLock.RLock()
+	s, exist := l.sessions[addr.String()]
+	l.sessionLock.RUnlock()
+
 	var conv, sn uint32
 	hasConv := false
+
 	// try to get conversation id from the packet
-	// The 16-bit KCP cmd/frg field (cmd 81-84, frg 0-255) cannot match the FEC
-	// type markers 0x00f1-0x00f3.
+	// 16bit kcp cmd [81-84] and frg [0-255] will not overlap with FEC type 0x00f1 0x00f2
 	fecFlag := binary.LittleEndian.Uint16(data[4:])
+
 	switch fecFlag {
 	case typeData:
 		// data packet of FEC, conversation id inside
-		if len(data) < fecPacketHeaderSize+IKCP_OVERHEAD {
+		if len(data) < fecHeaderSizePlus2+IKCP_OVERHEAD {
 			break
 		}
 
 		hasConv = true
-		conv = binary.LittleEndian.Uint32(data[fecPacketHeaderSize:])
-		sn = binary.LittleEndian.Uint32(data[fecPacketHeaderSize+IKCP_SN_OFFSET:])
+		conv = binary.LittleEndian.Uint32(data[fecHeaderSizePlus2:])
+		sn = binary.LittleEndian.Uint32(data[fecHeaderSizePlus2+IKCP_SN_OFFSET:])
 	case typeParity:
 		// parity packet of FEC, conversation id inside
 	case typeOOB:
 		// OOB packets always carry the conversation ID immediately after the FEC header.
 		hasConv = true
-		// Data layout: | FEC header (fecPacketHeaderSize) | conv (4B) | OOB payload |
-		conv = binary.LittleEndian.Uint32(data[fecPacketHeaderSize:])
+		// Data layout: | FEC header (fecHeaderSizePlus2) | conv (4B) | OOB payload |
+		conv = binary.LittleEndian.Uint32(data[fecHeaderSizePlus2:])
 	default:
 		// packet without FEC
 		if len(data) < IKCP_OVERHEAD { // basic check for minimum kcp packet size
@@ -1524,27 +1177,62 @@ func (l *Listener) dispatch(data []byte, laddr libnetip.AddrInterface, localAddr
 		sn = binary.LittleEndian.Uint32(data[IKCP_SN_OFFSET:])
 	}
 
-	sess, created := l.getConn(laddr, localAddr, remoteAddr, hasConv, conv, sn)
-	if sess == nil {
-		return
+	// on an existing connection
+	if exist {
+		// If we have a valid conversation id or we cannot get conversation id from the packet,
+		// just feed the data into the existing session.
+		if !hasConv || conv == s.kcp.conv {
+			s.kcpInput(data)
+			return
+		}
+		// conversation id mismatched, only accept reset packet with sn == 0
+		if sn != 0 {
+			return
+		}
+		// Close will remove the session from listener's session map,
+		// So we can create a new session with the same addr below.
+		s.Close()
 	}
-	sess.kcpInput(data)
 
-	if !created {
+	// The connection does not exist, try to create a new one.
+	// But if we don't have a valid conversation id, nothing we can do here except dropping the packet.
+	if !hasConv {
 		return
 	}
-	l.acceptCh <- sess
+
+	// Now we have a valid conversation id here without a session object, create a new session.
+	// do not let the new sessions overwhelm accept queue
+	if len(l.chAccepts) >= cap(l.chAccepts) {
+		return
+	}
+
+	// new session
+	s = newUDPSession(conv, l.dataShards, l.parityShards, l, l.conn, false, addr, l.block)
+	s.kcpInput(data)
+	l.sessionLock.Lock()
+	select {
+	case <-l.die:
+		l.sessionLock.Unlock()
+		s.Close()
+		return
+	default:
+	}
+	l.sessions[addr.String()] = s
+	l.sessionLock.Unlock()
+	l.chAccepts <- s
 }
 
 func (l *Listener) notifyReadError(err error) {
-	if !l.readError.CompareAndSwap(nil, &err) {
-		return
-	}
+	l.socketReadErrorOnce.Do(func() {
+		l.socketReadError.Store(err)
+		close(l.chSocketReadError)
 
-	close(l.readDone)
-
-	l.sessions.Range(func(s *UDPSession) {
-		s.notifyReadError(err)
+		// propagate read error to all sessions
+		l.sessionLock.RLock()
+		for _, s := range l.sessions {
+			s.notifyReadError(err)
+		}
+		l.sessionLock.RUnlock()
 	})
 }
 
@@ -1564,11 +1252,10 @@ func (l *Listener) SetWriteBuffer(bytes int) error {
 	return errInvalidOperation
 }
 
-// SetDSCP sets the 6-bit DSCP field in the IPv4 header or the 6-bit Traffic
-// Class field in the IPv6 header.
+// SetDSCP sets the 6bit DSCP field in IPv4 header, or 8bit Traffic Class in IPv6 header.
 //
-// If the underlying connection implements `SetDSCP(int) error`, SetDSCP invokes
-// that method instead.
+// if the underlying connection has implemented `func SetDSCP(int) error`, SetDSCP() will invoke
+// this function instead.
 func (l *Listener) SetDSCP(dscp int) error {
 	// interface enabled
 	if conn, ok := l.conn.(setDSCP); ok {
@@ -1580,13 +1267,12 @@ func (l *Listener) SetDSCP(dscp int) error {
 		return errInvalidOperation
 	}
 
-	val := dscp << 2
 	var succeed bool
-	if err := ipv4.NewConn(conn).SetTOS(val); err == nil {
+	if err := ipv4.NewConn(conn).SetTOS(dscp << 2); err == nil {
 		succeed = true
 	}
 
-	if err := ipv6.NewConn(conn).SetTrafficClass(val); err == nil {
+	if err := ipv6.NewConn(conn).SetTrafficClass(dscp); err == nil {
 		succeed = true
 	}
 
@@ -1597,138 +1283,114 @@ func (l *Listener) SetDSCP(dscp int) error {
 	return errInvalidOperation
 }
 
-// Accept waits for and returns the next connection as a net.Conn.
+// Accept implements the Accept method in the Listener interface; it waits for the next call and returns a generic Conn.
 func (l *Listener) Accept() (net.Conn, error) {
 	return l.AcceptKCP()
 }
 
 // AcceptKCP accepts a KCP connection
 func (l *Listener) AcceptKCP() (*UDPSession, error) {
-	// Check terminal states first because select may choose any ready case.
-	if l.isClosed() {
-		return nil, errors.WithStack(io.ErrClosedPipe)
-	}
+	var timeout <-chan time.Time
+	if tdeadline, ok := l.rd.Load().(time.Time); ok && !tdeadline.IsZero() {
+		timer := time.NewTimer(time.Until(tdeadline))
+		defer timer.Stop()
 
-	if err := l.readError.Load(); err != nil {
-		return nil, *err
-	}
-
-	if l.acceptDeadline.Err() != nil {
-		return nil, errors.WithStack(errTimeout)
+		timeout = timer.C
 	}
 
 	select {
-	case <-l.shutdown.Signal():
-		return nil, errors.WithStack(io.ErrClosedPipe)
-	case <-l.readDone:
-		if l.isClosed() {
-			return nil, errors.WithStack(io.ErrClosedPipe)
-		}
-		return nil, *l.readError.Load()
-	case <-l.acceptDeadline.Done():
-		if l.isClosed() {
-			return nil, errors.WithStack(io.ErrClosedPipe)
-		}
-
-		if err := l.readError.Load(); err != nil {
-			return nil, *err
-		}
-
+	case <-timeout:
 		return nil, errors.WithStack(errTimeout)
-	case c := <-l.acceptCh:
-		// The accept case may win while shutdown or a read error is also ready.
-		// Close the dequeued session before returning that terminal state.
-		if l.isClosed() {
-			c.Close()
-			return nil, errors.WithStack(io.ErrClosedPipe)
-		}
-
-		if err := l.readError.Load(); err != nil {
-			c.Close()
-			return nil, *err
-		}
-
+	case c := <-l.chAccepts:
 		return c, nil
+	case <-l.chSocketReadError:
+		return nil, l.socketReadError.Load().(error)
+	case <-l.die:
+		return nil, errors.WithStack(io.ErrClosedPipe)
 	}
 }
 
 // SetDeadline sets the deadline associated with the listener. A zero time value disables the deadline.
 func (l *Listener) SetDeadline(t time.Time) error {
-	return l.SetReadDeadline(t)
+	l.SetReadDeadline(t)
+	l.SetWriteDeadline(t)
+	return nil
 }
 
 // SetReadDeadline implements the Conn SetReadDeadline method.
 func (l *Listener) SetReadDeadline(t time.Time) error {
-	l.acceptDeadline.Set(t)
+	l.rd.Store(t)
 	return nil
 }
 
 // SetWriteDeadline implements the Conn SetWriteDeadline method.
-// TODO: remove this method in the future, as it is not applicable to a Listener.
 func (l *Listener) SetWriteDeadline(t time.Time) error {
 	return errInvalidOperation
 }
 
-func (l *Listener) isClosed() bool {
-	select {
-	case <-l.shutdown.Signal():
-		return true
-	default:
-		return false
-	}
-}
-
-// Close stops listening on the UDP address and closes the socket if the
-// Listener owns it.
+// Close stops listening on the UDP address, and closes the socket
 func (l *Listener) Close() error {
-	if !l.shutdown.Wait() {
+	var once bool
+	l.sessionLock.Lock()
+	l.dieOnce.Do(func() {
+		close(l.die)
+		once = true
+	})
+
+	if !once {
+		l.sessionLock.Unlock()
 		return errors.WithStack(io.ErrClosedPipe)
 	}
 
-closeUnaccepted:
-	for {
-		select {
-		case s := <-l.acceptCh:
-			s.Close()
-		default:
-			break closeUnaccepted
-		}
-	}
-
-	l.sessions.Close()
+	l.releasePusherLocked()
+	l.sessionLock.Unlock()
 
 	if l.ownConn {
 		return l.conn.Close()
 	}
 
-	if pp, ok := l.conn.(PacketPusher); ok {
-		pp.SetPacketReceiver(nil)
-	}
-
 	return nil
 }
 
-// Control applies a function to the underlying packet connection.
+// Control applys a procedure to the underly socket fd.
 // CAUTION: BE VERY CAREFUL TO USE THIS FUNCTION, YOU MAY BREAK THE PROTOCOL.
 func (l *Listener) Control(f func(conn net.PacketConn) error) error {
+	l.sessionLock.Lock()
+	defer l.sessionLock.Unlock()
+
 	return f(l.conn)
 }
 
-// closeSession notifies the listener that a session has closed.
-func (l *Listener) closeSession(s *UDPSession) {
-	// acquire the bucket lock to ensure that no other goroutine is concurrently closing the same session.
-	l.sessions.Compute(s.laddr, s.remoteAddr, func(v *UDPSession, _ bool) (*UDPSession, xsync.ComputeOp) {
-		// If the session is already removed/replaced by another goroutine, we don't need to do anything.
-		if v != s {
-			return nil, xsync.CancelOp
-		}
+// closeSession notify the listener that a session has closed
+func (l *Listener) closeSession(remote net.Addr) (ret bool) {
+	l.sessionLock.Lock()
+	defer l.sessionLock.Unlock()
 
-		return nil, xsync.DeleteOp
-	})
+	if _, ok := l.sessions[remote.String()]; ok {
+		delete(l.sessions, remote.String())
+		l.releasePusherLocked()
+		return true
+	}
+	return false
 }
 
-// Addr returns the listener's network address. The returned address is shared
-// by all invocations of Addr, so do not modify it.
+// releasePusherLocked removes the PacketPusher receiver once the Listener is
+// closed and its last session has gone. sessionLock must be held.
+func (l *Listener) releasePusherLocked() {
+	select {
+	case <-l.die:
+	default:
+		return
+	}
+	if len(l.sessions) > 0 {
+		return
+	}
+	if pp, ok := l.conn.(PacketPusher); ok {
+		pp.SetPacketReceiver(nil)
+	}
+}
+
+// Addr returns the listener's network address, The Addr returned is shared by all invocations of Addr, so do not modify it.
 func (l *Listener) Addr() net.Addr {
 	return l.conn.LocalAddr()
 }
@@ -1742,15 +1404,13 @@ func Listen(laddr string) (net.Listener, error) {
 	return ListenWithOptions(laddr, nil, 0, 0)
 }
 
-// ListenWithOptions listens for incoming KCP packets addressed to laddr on
-// the "udp" network, with optional packet encryption and FEC.
+// ListenWithOptions listens for incoming KCP packets addressed to the local address laddr on the network "udp" with packet encryption.
 //
 // 'block' is the block encryption algorithm to encrypt packets.
 //
-// dataShards and parityShards specify the numbers of data and parity shards,
-// respectively.
+// 'dataShards', 'parityShards' specify how many parity packets will be generated following the data packets.
 //
-// See https://github.com/klauspost/reedsolomon for details.
+// Check https://github.com/klauspost/reedsolomon for details
 func ListenWithOptions(laddr string, block BlockCrypt, dataShards, parityShards int) (*Listener, error) {
 	udpaddr, err := net.ResolveUDPAddr("udp", laddr)
 	if err != nil {
@@ -1762,18 +1422,10 @@ func ListenWithOptions(laddr string, block BlockCrypt, dataShards, parityShards 
 		return nil, errors.WithStack(err)
 	}
 
-	listener, err := serveConn(block, dataShards, parityShards, conn, true)
-	if err != nil {
-		if closeErr := conn.Close(); closeErr != nil {
-			return nil, fmt.Errorf("%w; close connection: %w", err, closeErr)
-		}
-		return nil, err
-	}
-	return listener, nil
+	return serveConn(block, dataShards, parityShards, conn, true)
 }
 
-// ServeConn serves the KCP protocol over a single packet connection.
-// Packets with a nil source address or a nil *net.UDPAddr are ignored.
+// ServeConn serves KCP protocol for a single packet connection.
 func ServeConn(block BlockCrypt, dataShards, parityShards int, conn net.PacketConn) (*Listener, error) {
 	return serveConn(block, dataShards, parityShards, conn, false)
 }
@@ -1782,75 +1434,19 @@ func serveConn(block BlockCrypt, dataShards, parityShards int, conn net.PacketCo
 	l := new(Listener)
 	l.conn = conn
 	l.ownConn = ownConn
-	l.acceptCh = make(chan *UDPSession, acceptBacklog)
-	l.shutdown = libsync.NewQuit()
+	l.sessions = make(map[string]*UDPSession)
+	l.chAccepts = make(chan *UDPSession, acceptBacklog)
+	l.die = make(chan struct{})
 	l.dataShards = dataShards
 	l.parityShards = parityShards
 	l.block = block
-	l.readDone = make(chan struct{})
-
-	l.acceptDeadline = deadline.New()
-
-	// Stop the Accept deadline timer when the listener is closed.
-	runtime.AddCleanup(l, freeDeadline, l.acceptDeadline)
-
+	l.chSocketReadError = make(chan struct{})
 	if pp, ok := conn.(PacketPusher); ok {
-		l.sessions.connManager = newConnManagerCustom()
 		pp.SetPacketReceiver(l.pushedPacket)
-		return l, nil
+	} else {
+		go l.monitor()
 	}
-
-	udpConn, ok := conn.(udpConn)
-	if !ok {
-		l.sessions.connManager = newConnManagerCustom()
-		go l.readLoop()
-		return l, nil
-	}
-
-	// Use scope for goto jumping to generic case below.
-	{
-		if !cmsg.SupportsControlMessage {
-			goto genericListener
-		}
-
-		laddr, ok := conn.LocalAddr().(*net.UDPAddr)
-		if !ok {
-			goto genericListener
-		}
-
-		if !laddr.IP.IsUnspecified() {
-			goto genericListener
-		}
-
-		rawConn, err := udpConn.SyscallConn()
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		err = cmsg.SetupControlMessage(rawConn)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		l.localPort = uint16(laddr.Port)
-		l.sessions.connManager = newConnManagerUnspecified()
-		go l.readLoopUnspecified()
-		return l, nil
-	}
-
-genericListener:
-	l.sessions.connManager = newConnManager()
-	go l.readLoopUDP()
 	return l, nil
-}
-
-func generateConv() (uint32, error) {
-	var conv [4]byte
-	if _, err := io.ReadFull(rand.Reader, conv[:]); err != nil {
-		return 0, errors.WithStack(err)
-	}
-	convid := binary.LittleEndian.Uint32(conv[:])
-	return convid, nil
 }
 
 // Dial connects to the remote address "raddr" on the network "udp" without encryption and FEC
@@ -1858,86 +1454,84 @@ func Dial(raddr string) (net.Conn, error) {
 	return DialWithOptions(raddr, nil, 0, 0)
 }
 
-// DialWithOptions connects to raddr on the "udp" network, with optional packet
-// encryption and FEC.
+// DialWithOptions connects to the remote address "raddr" on the network "udp" with packet encryption
 //
 // 'block' is the block encryption algorithm to encrypt packets.
 //
-// dataShards and parityShards specify the numbers of data and parity shards,
-// respectively.
+// 'dataShards', 'parityShards' specify how many parity packets will be generated following the data packets.
 //
-// See https://github.com/klauspost/reedsolomon for details.
+// Check https://github.com/klauspost/reedsolomon for details
 func DialWithOptions(raddr string, block BlockCrypt, dataShards, parityShards int) (*UDPSession, error) {
 	// network type detection
-	remoteAddr, err := net.ResolveUDPAddr("udp", raddr)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	convid, err := generateConv()
+	udpaddr, err := net.ResolveUDPAddr("udp", raddr)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
 	network := "udp4"
-	if remoteAddr.IP.To4() == nil {
-		network = "udp6"
+	if udpaddr.IP.To4() == nil {
+		network = "udp"
 	}
 
 	conn, err := net.ListenUDP(network, nil)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	return newUDPSession(convid, dataShards, parityShards, nil, conn, true, libnetip.AddrInterface{}, nil, remoteAddr, block), nil
+
+	var convid uint32
+	binary.Read(rand.Reader, binary.LittleEndian, &convid)
+	return newUDPSession(convid, dataShards, parityShards, nil, conn, true, udpaddr, block), nil
 }
 
-// NewConn4 establishes a session that speaks KCP over a packet connection.
-// raddr must be a non-nil net.Addr. Packets with a nil source address are ignored.
+// NewConn4 establishes a session and talks KCP protocol over a packet connection.
 func NewConn4(convid uint32, raddr net.Addr, block BlockCrypt, dataShards, parityShards int, ownConn bool, conn net.PacketConn) (*UDPSession, error) {
-	if !isValidAddr(raddr) {
-		return nil, errors.New("invalid remote address")
-	}
-
-	return newUDPSession(convid, dataShards, parityShards, nil, conn, ownConn, libnetip.AddrInterface{}, nil, raddr, block), nil
+	return newUDPSession(convid, dataShards, parityShards, nil, conn, ownConn, raddr, block), nil
 }
 
-// NewConn3 establishes a session that speaks KCP over a packet connection.
-// raddr must be a non-nil net.Addr. Packets with a nil source address are ignored.
-//
-// TODO: Remove this function in the future. It is redundant with NewConn4, which provides the same functionality with an additional `ownConn` parameter to indicate whether the connection is owned by the caller or not.
-//
-// Deprecated: Use NewConn4 instead. This function is retained for backward compatibility, but it is redundant with NewConn4 and may be removed in the future.
+// NewConn3 establishes a session and talks KCP protocol over a packet connection.
 func NewConn3(convid uint32, raddr net.Addr, block BlockCrypt, dataShards, parityShards int, conn net.PacketConn) (*UDPSession, error) {
-	if !isValidAddr(raddr) {
-		return nil, errors.New("invalid remote address")
-	}
-
-	return newUDPSession(convid, dataShards, parityShards, nil, conn, false, libnetip.AddrInterface{}, nil, raddr, block), nil
+	return newUDPSession(convid, dataShards, parityShards, nil, conn, false, raddr, block), nil
 }
 
-// NewConn2 establishes a session that speaks KCP over a packet connection.
-// raddr must be a non-nil net.Addr. Packets with a nil source address are ignored.
+// NewConn2 establishes a session and talks KCP protocol over a packet connection.
 func NewConn2(raddr net.Addr, block BlockCrypt, dataShards, parityShards int, conn net.PacketConn) (*UDPSession, error) {
-	if !isValidAddr(raddr) {
-		return nil, errors.New("invalid remote address")
-	}
-
-	convid, err := generateConv()
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
+	var convid uint32
+	binary.Read(rand.Reader, binary.LittleEndian, &convid)
 	return NewConn3(convid, raddr, block, dataShards, parityShards, conn)
 }
 
-// NewConn establishes a session that speaks KCP over a packet connection.
-// Packets with a source address other than a non-nil *net.UDPAddr are ignored.
+// NewConn establishes a session and talks KCP protocol over a packet connection.
 func NewConn(raddr string, block BlockCrypt, dataShards, parityShards int, conn net.PacketConn) (*UDPSession, error) {
-	remoteAddr, err := net.ResolveUDPAddr("udp", raddr)
+	udpaddr, err := net.ResolveUDPAddr("udp", raddr)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	return NewConn2(remoteAddr, block, dataShards, parityShards, conn)
+	return NewConn2(udpaddr, block, dataShards, parityShards, conn)
+}
+
+// armDeadline starts or resets t for the deadline held in v, just before a
+// blocking wait, and returns its channel. It returns nil without a deadline.
+func armDeadline(t **time.Timer, v *atomic.Value) <-chan time.Time {
+	d, ok := v.Load().(time.Time)
+	if !ok || d.IsZero() {
+		return nil
+	}
+	if *t == nil {
+		*t = time.NewTimer(time.Until(d))
+	} else {
+		(*t).Reset(time.Until(d))
+	}
+	return (*t).C
+}
+
+// stopTimer stops t, if armed, and drains a fire it may have left.
+func stopTimer(t *time.Timer) {
+	if t != nil && !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
 }
 
 // buffersEmpty reports whether v holds no bytes.
@@ -1950,32 +1544,63 @@ func buffersEmpty(v [][]byte) bool {
 	return true
 }
 
-func (s *UDPSession) notifyReadIfAvailableLocked() {
-	if s.input.Len() > 0 || s.kcp.PeekSize() > 0 {
-		s.notifyReadEvent()
+// readLocked copies data that is ready into b and reports whether there was
+// any. It must be called with s.mu held.
+func (s *UDPSession) readLocked(b []byte) (int, bool) {
+	// bufptr points to the current position of recvbuf,
+	// if previous 'b' is insufficient to accommodate the data, the
+	// remaining data will be stored in bufptr for next read.
+	if len(s.bufptr) > 0 {
+		n := copy(b, s.bufptr)
+		s.bufptr = s.bufptr[n:]
+		return n, true
 	}
+
+	size := s.kcp.PeekSize() // peek data size from kcp
+	if size <= 0 {
+		return 0, false
+	}
+	// if 'b' is large enough to accommodate the data, read directly
+	// from kcp.recv() to 'b', like 'DMA'.
+	if len(b) >= size {
+		s.kcp.Recv(b)
+		return size, true
+	}
+
+	// otherwise, read to recvbuf first, then copy to 'b'.
+	// dynamically adjust the buffer size to the maximum of 'packet size' when necessary.
+	if cap(s.recvbuf) < size {
+		// usually recvbuf has a size of maximum packet size
+		s.recvbuf = make([]byte, size)
+	}
+
+	// resize the length of recvbuf to match the data size
+	s.recvbuf = s.recvbuf[:size]
+	s.kcp.Recv(s.recvbuf)    // read data to recvbuf first
+	n := copy(b, s.recvbuf)  // then copy bytes to 'b' as many as possible
+	s.bufptr = s.recvbuf[n:] // pointer update
+	return n, true
 }
 
 // TryRead is Read without waiting. It returns 0 and no error when no data is
 // ready, and the session's error once it is closed or its socket failed and
 // no data is left.
-//
-// ReadDeadline is not applied for TryRead.
 func (s *UDPSession) TryRead(b []byte) (int, error) {
-	n, ok := s.read(b)
+	s.mu.Lock()
+	n, ok := s.readLocked(b)
+	s.mu.Unlock()
 	if ok {
+		atomic.AddUint64(&DefaultSnmp.BytesReceived, uint64(n))
 		return n, nil
 	}
-
-	if s.isClosed() {
+	select {
+	case <-s.chSocketReadError:
+		return 0, s.socketReadError.Load().(error)
+	case <-s.die:
 		return 0, errors.WithStack(io.ErrClosedPipe)
+	default:
+		return 0, nil
 	}
-
-	if err := s.readError.Load(); err != nil {
-		return 0, *err
-	}
-
-	return 0, nil
 }
 
 // SetReadNotify sets fn to be called whenever data may have become ready for

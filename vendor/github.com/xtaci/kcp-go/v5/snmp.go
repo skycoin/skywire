@@ -20,8 +20,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//go:build !kcp_no_snmp
-
 package kcp
 
 import (
@@ -29,10 +27,10 @@ import (
 	"sync/atomic"
 )
 
-// Snmp contains network statistics.
+// Snmp defines network statistics indicator
 type Snmp struct {
-	BytesSent           uint64 // application bytes sent
-	BytesReceived       uint64 // application bytes received
+	BytesSent           uint64 // bytes sent from upper level
+	BytesReceived       uint64 // bytes received to upper level
 	MaxConn             uint64 // max number of connections ever reached
 	ActiveOpens         uint64 // accumulated active open connections
 	PassiveOpens        uint64 // accumulated passive open connections
@@ -51,10 +49,10 @@ type Snmp struct {
 	EarlyRetransSegs    uint64 // accumulated early retransmitted segments
 	LostSegs            uint64 // number of segs inferred as lost
 	RepeatSegs          uint64 // number of segs duplicated
-	FECFullShardSet     uint64 // number of shard sets received with all data shards present
-	FECRecovered        uint64 // number of packets recovered by FEC
-	FECErrs             uint64 // number of FEC encoding or recovery errors
-	FECParityShards     uint64 // number of FEC parity shards received
+	FECFullShardSet     uint64 // number of FEC segments that are full
+	FECRecovered        uint64 // correct packets recovered from FEC
+	FECErrs             uint64 // incorrect packets recovered from FEC
+	FECParityShards     uint64 // FEC segments received
 	FECShardSet         uint64 // number of shard sets that are not yet complete
 	FECShardMin         uint64 // minimum shard ID among active FEC shard sets
 	RingBufferSndQueue  uint64 // Len of segments in send queue ring buffer
@@ -67,7 +65,7 @@ func newSnmp() *Snmp {
 	return new(Snmp)
 }
 
-// Header returns the names of all fields.
+// Header returns all field names
 func (s *Snmp) Header() []string {
 	return []string{
 		"BytesSent",
@@ -103,7 +101,7 @@ func (s *Snmp) Header() []string {
 	}
 }
 
-// ToSlice returns the current SNMP information as a slice.
+// ToSlice returns current snmp info as slice
 func (s *Snmp) ToSlice() []string {
 	snmp := s.Copy()
 	return []string{
@@ -140,7 +138,7 @@ func (s *Snmp) ToSlice() []string {
 	}
 }
 
-// Copy returns a copy of the current SNMP snapshot.
+// Copy make a copy of current snmp snapshot
 func (s *Snmp) Copy() *Snmp {
 	d := newSnmp()
 	d.BytesSent = atomic.LoadUint64(&s.BytesSent)
@@ -176,7 +174,7 @@ func (s *Snmp) Copy() *Snmp {
 	return d
 }
 
-// Reset sets all statistics to zero.
+// Reset values to zero
 func (s *Snmp) Reset() {
 	atomic.StoreUint64(&s.BytesSent, 0)
 	atomic.StoreUint64(&s.BytesReceived, 0)
@@ -211,4 +209,8 @@ func (s *Snmp) Reset() {
 }
 
 // DefaultSnmp is the global KCP connection statistics collector
-var DefaultSnmp *Snmp = newSnmp()
+var DefaultSnmp *Snmp
+
+func init() {
+	DefaultSnmp = newSnmp()
+}
