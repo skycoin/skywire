@@ -1,0 +1,469 @@
+CX MICRO AGENTS: femtoclaw, mimiclaw, zclaw
+How to install, set up and run them. Plain text, written 2026-12-02.
+
+Everything here comes from two repos:
+  skycoin/skycoin-cx                       the CX language (cx, cx.wasm)
+  skycoin/skycoin-cx-playground-android    the agents, tools, benchmark, app
+
+Paths below use these placeholders. Change them to your own.
+  CXREPO = $HOME/skycoin-cx
+  A      = $HOME/skycoin-cx-playground-android
+  WORK   = any empty folder you run an agent in
+Keep paths free of spaces. Lines marked "(not verified)" were not run.
+
+======================================================================
+1. WHAT THEY ARE
+======================================================================
+
+Each agent is a small AI assistant written in C for a microcontroller.
+The CX versions are ports of the C agent core, kept byte for byte
+faithful to the C original (the tests run the C and the CX side by side
+and compare every model request and every output).
+
+femtoclaw
+  Port of manjunathshiva/femtoclaw, a light fork of mimiclaw (MIT).
+  Reads its notes (SOUL.md, USER.md, MEMORY.md), calls the model, runs
+  tools, loops until it has an answer. Ported tools: get_current_time,
+  read_file, write_file, edit_file, list_dir, send_message. Not ported
+  (answer "not available in the host build"): web_search, three cron
+  tools, gpio_control.
+
+mimiclaw
+  Port of memovai/mimiclaw, the ESP32 assistant femtoclaw came from.
+  Same loop and files as femtoclaw. Ported tools: get_current_time,
+  read_file, write_file, edit_file, list_dir. No send_message.
+
+zclaw
+  Port of tnm/zclaw, an ESP32 hardware and home assistant. It is a
+  different code base: slash commands, rate limiter, personas, memory
+  kept in settings storage. Its real job is GPIO, I2C, DHT sensors,
+  schedules, device info. Ported tools (12): memory_set, memory_get,
+  memory_delete, set_persona, get_persona, reset_persona, delay,
+  get_version, get_health, create_tool, list_user_tools,
+  delete_user_tool. The 16 hardware tools (gpio_*, i2c_*, dht_read,
+  cron and so on) stay in the tool list but answer "not available in
+  the host build" on a PC. The CX port does not drive a real ESP32.
+  zclaw has no file tools, so the coding benchmark does not run it.
+
+Files the agents use live below a folder called spiffs/ in the folder
+you run them in. The agent path /spiffs/x.cx is WORK/spiffs/x.cx.
+
+Optional code tools for femtoclaw and mimiclaw (++code-tools=...):
+  run_cx   compile and run CX files the agent wrote, returns output
+           or the compile error
+  check    run the task's visible checks (benchmark only)
+
+======================================================================
+2a. DESKTOP (Linux, macOS, Windows)
+======================================================================
+
+Verified on Linux only. macOS and Windows: same commands, not verified.
+On Windows use Git Bash or MSYS2 so make and sh exist.
+
+Step 1. Get cx. BUILD IT FROM SOURCE.
+  The release download (skycoin-cx v0.9.0-alpha1) is too old: the
+  agents need the osproc library and alpha1 stops with
+  'unknown library or operation "osproc" in --enable'. (verified)
+
+  Needs Go 1.27.4 or newer and make.
+
+    git clone https://github.com/skycoin/skycoin-cx $HOME/skycoin-cx
+    cd $HOME/skycoin-cx
+    make build
+
+  This puts cx and the cx-core-* files in $HOME/skycoin-cx/bin.
+  Check it:  $HOME/skycoin-cx/bin/cx tests/examples/hello-world.cx
+  (verified, prints Hello World!)
+
+Step 2. Get the agents and build the helper tool.
+
+    git clone https://github.com/skycoin/skycoin-cx-playground-android $HOME/skycoin-cx-playground-android
+    cd $HOME/skycoin-cx-playground-android/microagents-cx.tools
+    GOWORK=off go build -o ../build/microagents/backendstore .
+    cd ../build/microagents
+    cp backendstore codingbench
+
+  backendstore and codingbench are one Go program. It runs as the tool
+  its file name says. (verified, this is what run-tests.sh does)
+
+  The agents are the folders femtoclaw-cx, mimiclaw-cx, zclaw-cx at the
+  root of that repo. You pass the folder to cx.
+
+Step 3. Self test, no model, no network, no cost.
+
+    cd $A
+    CX=$CXREPO/bin/cx TESTS=femtoclaw/ sh microagents-cx.tools/run-tests.sh
+    CX=$CXREPO/bin/cx TESTS=mimiclaw/ sh microagents-cx.tools/run-tests.sh
+    CX=$CXREPO/bin/cx TESTS=zclaw/    sh microagents-cx.tools/run-tests.sh
+
+  Each ends with "all tests passed". (verified, all three pass)
+  It needs a C compiler and libcjson for the C side of the comparison.
+  Leave TESTS empty to run all 259 tests.
+
+Step 4. The model backend (backendstore).
+  The agents never hold an API key. They send Anthropic-format requests
+  to a small HTTP server, backendstore, which holds the key and talks to
+  the real provider. Default address http://localhost:18080.
+
+  a) Stub: a fake model that costs nothing. For trying things out.
+
+       $A/build/microagents/backendstore stub -listen localhost:18080
+
+     (verified) The stub asks for get_current_time when you mention the
+     time, and for read_file when you name a /spiffs/ path. You can
+     steer it by putting directives in your message:
+       [[tool NAME JSON]]   make it call that tool
+       [[then]]             next step, after the tool result comes back
+       [[status 502]]       make it answer with that HTTP status
+     Otherwise it just echoes what you said.
+
+  b) Live model, Anthropic:
+
+       ANTHROPIC_API_KEY=... backendstore serve -memo=false \
+         -upstream https://api.anthropic.com/v1/messages \
+         -model MODEL -listen localhost:18080
+
+  c) Live model, OpenRouter:
+
+       backendstore serve -memo=false -provider openrouter \
+         -upstream https://openrouter.ai/api/v1/chat/completions \
+         -model qwen/qwen3.7-flash -listen localhost:18080
+       (key in OPENROUTER_API_KEY)
+
+     Also -provider openai (OpenAI, Ollama, llama.cpp) is supported.
+     (b and c: flags checked with -h, not run by hand; see KEYS below.)
+
+  KEYS. Keep the key in a file only you can read (chmod 600), for
+  example $HOME/.config/openrouter.key. Never put the key itself on a
+  command line, in shell history, or in a log.
+  - backendstore serve has no -api-key-file flag. It reads the key from
+    an environment variable (-api-key-env NAME, default
+    ANTHROPIC_API_KEY, or OPENROUTER_API_KEY for openrouter). Set that
+    variable from the file in a way that keeps it out of history, for
+    example from a small launcher script or a systemd EnvironmentFile.
+  - codingbench DOES take -api-key-file FILE. It reads the key itself
+    and hands it only to the one backend it starts. Use that for
+    benchmark runs. (verified live, see section 3c)
+  - -memo=false makes serve forward every request and keep nothing.
+    Without it serve uses a store file (-store F -mode record|replay),
+    which is how recordings are made.
+
+Step 5. Start an agent. Run from WORK, with the backend already running.
+
+    mkdir -p WORK/spiffs && cd WORK
+    BS=$A/build/microagents/backendstore
+    CX=$CXREPO/bin/cx
+
+  Interactive chat (a terminal chat program written in CX):
+
+    cd $A
+    CX=$CXREPO/bin/cx BACKEND=http://localhost:18080 \
+      sh cxtui-cx.tools/run.sh femtoclaw
+    (also: mimiclaw, zclaw)
+
+  You type a message and it shows each model round and tool call, then
+  the answer. Commands: /help  /run FILE  /cx  /programs  /clear  /quit.
+  (verified against the stub: a turn with a tool call, and /help)
+
+  Direct start without the chat program (one message, see 3b):
+
+    $CX --enable=file,net,osproc $A/femtoclaw-cx ++p="your request" \
+        ++backend=http://localhost:18080 ++client=$BS
+
+  Same for $A/mimiclaw-cx and $A/zclaw-cx.
+  Argument rules: cx flags (--enable) come first, then the program
+  folder, then the agent's own arguments, which start with ++.
+
+======================================================================
+2b. WASM / BROWSER
+======================================================================
+
+What works: REPLAY only. What does not: a live model.
+Reason: the agents reach the model through the helper program
+backendstore, started as a process, and a browser or wasm build of cx
+cannot start processes or open real sockets. (verified under node: a
+live run answers "Sorry, I encountered an error.")
+
+Under node (verified):
+
+  Build cx.wasm:
+    cd $CXREPO
+    GOOS=js GOARCH=wasm go build -o cx.wasm ./t11-cx-command-cx
+  (make test-wasm builds it as bin/cx.wasm and also runs checks.)
+  Needs node. Replay an agent from a recorded tape:
+
+    cd WORK     (holds run.tape, see 3d for how to make one)
+    CX_WASM=$CXREPO/cx.wasm sh $A/microagents-cx.tools/cx-wasm.sh \
+      --enable=file,net,osproc $A/mimiclaw-cx \
+      ++p="the exact same request" ++mode=replay ++tape=run.tape
+
+  The script runs cx.wasm under node with the file system on disk. The
+  output matched the native run byte for byte. The whole suite runs this
+  way: CX=microagents-cx.tools/cx-wasm.sh CX_WASM=$CXREPO/cx.wasm and
+  run-tests.sh (README results: 264 pass, 3 skip, the skips are the
+  provider tests that need a process).
+
+In a browser (hosted page, exists):
+  https://skycoin.github.io/skycoin-cx-playground/desk.html
+  This is the CX workstation: windows, a shell, a file manager, an
+  editor, running cx.wasm in a Worker on an in-browser file system.
+  The page returned HTTP 200. The browser tests of the project replay
+  all three agents there from tapes (headless Brave, skycoin-cx-
+  playground browsertest, microagent-*-replay). I did not drive the
+  page by hand.
+  - The agent folders are not preinstalled on the page. Bring them in
+    with the page's project-load or upload commands, then run cx the
+    same way as above with ++mode=replay. (not verified)
+  - There is no backend-URL setting on the page yet. Decision D137
+    planned one; it was built for the phone app only. A live model in
+    the browser is not available.
+  - A page has no sockets, so no live network and no backendstore.
+
+======================================================================
+2c. MOBILE (Android)
+======================================================================
+
+iOS: there is no iOS version. Nothing in either repo builds for iOS.
+
+Android: the CX Playground app. It lists CX programs and runs them with
+the built-in interpreter. The agents are three apps in its list:
+Femtoclaw TUI, Mimiclaw TUI, Zclaw TUI (a chat terminal in the app).
+Only the Android app is the playground; the Skywire Android app is a
+different project.
+
+Download:
+  https://github.com/skycoin/skycoin-cx-playground-android/releases
+  The newest release there is v0.0.4 (2026-11-24, file cx-playground.apk).
+  It is older than the agents, so it does NOT contain them. Build the
+  current app yourself.
+
+Build (verified: arm64 debug-signed APK built in 40 seconds, 7.6 MB;
+not installed or run on a phone or emulator):
+
+  Needs Go, the Android SDK and NDK. The Makefile default is
+  an SDK folder with NDK 30.0.16248370 (variables below). Set
+  ANDROID_HOME and ANDROID_NDK_ROOT if yours differ.
+
+    cd $A
+    GOWORK=off make apk ARCH=arm64 APK=build/cx-playground.apk
+    GOWORK=off make install       # adb install and start (not run)
+
+  No gradle is used. make apk installs gogio (a Go tool) and packages
+  the app. Leave ARCH out for arm64 and amd64 together.
+
+Set the model backend on the phone (decision D137, built):
+  1. Open the app, tap "settings" on the app list. The screen is
+     titled "Model backend".
+  2. Choose a provider button:
+       [backend]    a backendstore serve on another machine. It keeps
+                    the API key. URL: http://HOST:18080 (your
+                    computer's address on the same network).
+       [anthropic] [openai] [openrouter]
+                    direct to the provider. Enter model and key. The
+                    key stays in the app's private storage (mode 0600),
+                    is never logged, and is shown only as its length.
+  3. Tap [ save ]. [ forget key ] removes the key.
+  A phone cannot start backendstore, so use the backend option with the
+  server on a desktop, or a direct provider. Prefer the backend option:
+  the key then never lives on the phone.
+  Run the server so the phone can reach it, for example
+    backendstore serve -memo=false -listen :18080 ...
+  (not verified from a phone). Only do this on a network you trust.
+
+Start an agent: from the app list open "Femtoclaw TUI", "Mimiclaw TUI"
+or "Zclaw TUI", type a message, press enter. Same commands as the
+desktop chat (/help /run /cx /quit). Phone files live in the app's
+private folder, not a shared folder.
+
+======================================================================
+3. HOW TO RUN A TASK
+======================================================================
+
+3a. Interactive
+  Use the chat program (see 2a step 5): sh cxtui-cx.tools/run.sh AGENT.
+  Type a request, read the answer, repeat. /quit ends the session.
+
+3b. One shot, -p mode
+  ++p="TASK" gives the agent one request. It works until it ends its
+  turn, prints ONLY the final answer to stdout, and exits 0. If the
+  agent ends with its error reply it exits 1 (femtoclaw/mimiclaw print
+  "Sorry, I encountered an error.", zclaw a line starting "Error: ").
+  ++transcript=FILE keeps every message the agent sent.
+
+3c. Coding benchmark task (record against a real model)
+  Tasks are in $A/codingbench-cx (53 of them, such as
+  write-program-hello, fix-bug-greeting-typo). Run from $A. Costs real
+  money with a live model. The run below cost $0.0003. (verified)
+
+    cd $A
+    build/microagents/codingbench -mode record \
+      -run my-first-run \
+      -agents femtoclaw,mimiclaw \
+      -tasks write-program-hello \
+      -provider openrouter \
+      -upstream https://openrouter.ai/api/v1/chat/completions \
+      -model qwen/qwen3.7-flash \
+      -api-key-env OPENROUTER_API_KEY \
+      -api-key-file $HOME/.config/openrouter.key \
+      -max-reply-tokens 8192 \
+      -reasoning off \
+      -max-cost-usd 0.05 \
+      -code-tools run_cx \
+      -cx $CXREPO/bin/cx \
+      -backendstore $A/build/microagents/backendstore
+
+  Flags:
+    -agents          femtoclaw, mimiclaw (zclaw has no file tools; pi is
+                     an outside agent for comparison, needs -pi DIR)
+    -tasks           comma list, default all
+    -provider        anthropic (default), openai or openrouter
+    -upstream, -model   endpoint and model (every request goes to MODEL)
+    -api-key-file    file with the key. Only the backend sees it.
+    -api-key-env     name of the variable the backend reads it from
+    -max-reply-tokens  reply limit sent to the model, default 4096
+    -reasoning       off|low|default, openrouter only. Turns the
+                     model's thinking down so it does not eat the limit
+    -max-cost-usd    stop the run when the replies cost more (default 5)
+    -code-tools      run_cx and/or check, the tools to run and test
+    -repeats N -passes M   N runs per task, M must pass
+    -cx, -backendstore     absolute paths
+
+  For Anthropic use -provider anthropic, -upstream
+  https://api.anthropic.com/v1/messages, -api-key-env ANTHROPIC_API_KEY,
+  a Claude model name. (not run, same code path)
+
+  Output goes to $A/codingbench-cx.test as files NAME.AGENT.TASK.*:
+  .tape.txt (the recording), .report.txt (final answer), .output.txt,
+  .summary.txt, plus NAME.results.md with the table (solved yes/no,
+  rounds, tokens, time, cost).
+
+3d. Record and replay
+  Every file read and write, clock read, model request and inbound
+  message goes through a wrapper. ++mode picks the behaviour:
+    live    do it
+    record  do it and append to a tape (++tape=FILE, default tape.txt)
+    replay  take every answer from the tape. No model, no network, no
+            cost. Stops with exit code 3 if the agent asks for anything
+            different (a changed request, another file).
+
+  Record one run (here against the stub, so free):
+
+    cd WORK
+    $CX --enable=file,net,osproc $A/zclaw-cx ++p="REQUEST" \
+        ++backend=http://localhost:18080 ++client=$BS \
+        ++mode=record ++tape=run.tape
+
+  Replay it, same REQUEST, no backend needed:
+
+    $CX --enable=file,net,osproc $A/zclaw-cx ++p="REQUEST" \
+        ++mode=replay ++tape=run.tape ++client=$BS
+  (verified: identical output, exit 0, for femtoclaw, mimiclaw, zclaw)
+  Use the same ++code-tools in both, or the request differs.
+
+  Replay a whole benchmark run:
+    build/microagents/codingbench -mode replay -run my-first-run \
+      -status status.txt -cx $CXREPO/bin/cx \
+      -backendstore $A/build/microagents/backendstore
+  status.txt gets one PASS line per agent and task. (verified; the port
+  and the C reference both replay to the recorded result)
+  The committed run scripted-stub replays 93 of 93 per the README.
+
+3e. Worked examples (verified against the stub, no paid calls)
+
+  Setup once: backend stub running as in 2a step 4a, and
+    CX=$CXREPO/bin/cx ; BS=$A/build/microagents/backendstore
+    mkdir -p WORK/spiffs ; cd WORK
+    TOOLS="$BS tool -cx $CX -spiffs spiffs"
+
+  femtoclaw: write hello.cx and run it.
+    $CX --enable=file,net,osproc $A/femtoclaw-cx \
+      ++p='Write hello.cx and run it. [[tool write_file {"path":"/spiffs/hello.cx","content":"package main\n\nimport \"sys/string\"\n\nfunc main() {\n\tstring.PrintLine(\"Hello from femtoclaw\")\n}\n"}]] [[then]] [[tool run_cx {"files":["/spiffs/hello.cx"]}]]' \
+      ++backend=http://localhost:18080 ++client=$BS \
+      ++code-tools=run_cx "++tool-command=$TOOLS"
+  Result: WORK/spiffs/hello.cx exists; the agent's last answer includes
+  "exit code 0 / stdout: Hello from femtoclaw".
+  The [[tool ...]] parts script the stub. With a live model drop them
+  and just write: ++p="Write /spiffs/hello.cx that prints Hello and run
+  it with run_cx." (live runs verified through codingbench, section 3c)
+  Note the quoting for ++tool-command: the whole value is one argument.
+
+  mimiclaw: same command with $A/mimiclaw-cx. (verified)
+
+  zclaw: a hardware-style request.
+    $CX --enable=file,net,osproc $A/zclaw-cx \
+      ++p='Set GPIO 2 high, note it, report health. [[tool gpio_write {"pin":2,"state":1}]] [[then]] [[tool memory_set {"key":"u_note","value":"led on"}]] [[then]] [[tool get_health {}]]' \
+      ++backend=http://localhost:18080 ++client=$BS
+  Result (verified): the last tool answers
+    Health: OK | Heap: 0 free, 0 min | Requests: 3/hr, 3/day | ...
+  gpio_write answers "not available in the host build" on a PC. On the
+  real zclaw firmware (the upstream C in $A/zclaw-c, flashed with
+  ESP-IDF) it sets the pin. (the flash is not verified)
+  Memory keys for zclaw must start with u_ ("key must start with 'u_'").
+
+======================================================================
+4. TROUBLESHOOTING
+======================================================================
+
+"Sorry, I encountered an error." and exit code 1
+  The agent's generic failure reply. Causes below. Look at the backend
+  terminal first; it logs the status of each request.
+
+Provider 502
+  The backend returned 502. In replay mode serve answers any request
+  that is not in its store with 502 (and exits non-zero when stopped).
+  Against a live provider 502 means the provider or its translation
+  failed. One seen case: a system prompt sent as text blocks broke the
+  OpenAI translation. It is fixed. Retry, check the model name, and
+  check the key variable is set for the backend process.
+  Also: nothing listening at ++backend gives the same error reply
+  (verified). Check the port and that backendstore is running.
+
+Reply cut at max tokens
+  The model hit the agents' 4096 token reply limit, often in the middle
+  of a tool call, so the file was never written or the run just ends
+  with nothing. Reasoning models are the usual victims: they spend the
+  limit thinking. In the Qwen3.8 benchmark 34 of 40 failures were this.
+  Fix: record with -max-reply-tokens 16384 (recovered 38 of 40 cuts), or
+  -reasoning off (openrouter only, removed 36). Prefer more tokens when
+  the task needs reasoning. The agents themselves always send 4096.
+
+run_cx compile errors
+  run_cx returns the compiler's message and exit code. Example seen:
+    error: bad.cx:4:2 function 'println' not found in package 'main'
+  It means the program is not valid CX, not that the tool failed. CX
+  looks like Go but is not Go: use import "sys/string" and
+  string.PrintLine, there is no fmt, strings or strconv, and some Go
+  syntax (const blocks, nested slice literals in calls) is rejected. The
+  usual failure of weak models is writing Go or C into a .cx file. The
+  benchmark prompts end with a short CX reference for this reason, and
+  the agent should read the error and fix the file.
+  "run_cx could not run" means ++tool-command is missing or wrong
+  (see the worked example).
+
+FATAL net-request body ... differs from the N recorded bytes (exit 3)
+  A replay saw a different request from the tape. The request text, the
+  files in spiffs/, the clock or ++code-tools differ from the
+  recording. Replay from a fresh WORK folder with the same arguments.
+
+port ...:18080 is in use (another test run?)
+  Another run or recording owns the port. Only one recording at a time.
+  Use another -listen port and the same port in ++backend.
+
+unknown library or operation "osproc"
+  cx is too old (the v0.9.0-alpha1 release). Build cx from source.
+
+Windows or macOS problems
+  Not verified. Report them in the repo issues.
+
+Warnings "object model ... grew from Cap ..." on stderr
+  Harmless. Hide with 2>/dev/null.
+
+======================================================================
+Sources
+  skycoin-cx-playground-android: README.md, microagents-cx.tools/README.md,
+  femtoclaw-cx.tools/README.md, mimiclaw-cx.tools/README.md,
+  zclaw-cx.tools/README.md, docs/PlatformMatrix.md, codingbench-cx.test/
+  models-*.audit.md
+  skycoin-cx: README.md (Install), Makefile (build, test-wasm)
+  skycoin-cx-playground: README.md (browser tests, workstation)
+Checked on commit 021c195 of the android repo and skycoin-cx main.
