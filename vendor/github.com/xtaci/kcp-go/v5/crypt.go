@@ -30,7 +30,8 @@ import (
 	"crypto/subtle"
 	"sync"
 
-	"github.com/emmansun/gmsm/sm4"
+	"github.com/tjfoc/gmsm/sm4"
+
 	"golang.org/x/crypto/blowfish"
 	"golang.org/x/crypto/cast5"
 	"golang.org/x/crypto/pbkdf2"
@@ -41,19 +42,18 @@ import (
 )
 
 var (
-	// A fixed initialization vector.
+	// a defined initial vector
 	// https://en.wikipedia.org/wiki/Block_cipher_mode_of_operation#Initialization_vector_.28IV.29
 	// https://en.wikipedia.org/wiki/Initialization_vector
-	// The CFB implementations use this fixed IV as their initial state. Each
-	// outgoing packet includes a random nonce, so its first 8 ciphertext bytes
-	// are randomized.
+	// actually initial vector is not used in this package, we prepend a random nonce to each outgoing packets.
+	// though IV is fixed, the first 8 bytes of the encrypted data is always random.
 	initialVector = []byte{167, 115, 79, 156, 18, 172, 27, 1, 164, 21, 242, 193, 252, 120, 230, 107}
 	saltxor       = `sH3CIVoF#rWLtJo6`
 )
 
 // BlockCrypt defines encryption/decryption methods for a given byte slice.
-// Notes on implementing: the data to be encrypted contains a built-in nonce
-// in its first 16 bytes.
+// Notes on implementing: the data to be encrypted contains a builtin
+// nonce at the first 16 bytes
 type BlockCrypt interface {
 	// Encrypt encrypts the whole block in src into dst.
 	// Dst and src may point at the same memory.
@@ -64,11 +64,11 @@ type BlockCrypt interface {
 	Decrypt(dst, src []byte)
 }
 
-var _ BlockCrypt = (*aeadCrypt)(nil)
+var _ BlockCrypt = &aeadCrypt{}
 
 // aeadCrypt implements BlockCrypt interface using cipher.AEAD
 type aeadCrypt struct {
-	cipher.AEAD
+	aead cipher.AEAD
 }
 
 func (aeadCrypt) Encrypt(_, _ []byte) {
@@ -77,6 +77,26 @@ func (aeadCrypt) Encrypt(_, _ []byte) {
 
 func (aeadCrypt) Decrypt(_, _ []byte) {
 	panic("called Decrypt on AEAD crypt")
+}
+
+func (a *aeadCrypt) Seal(dst, nonce, plaintext, additionalData []byte) []byte {
+	if dst == nil || cap(dst)-len(dst) < len(plaintext)+a.aead.Overhead() {
+		panic("AEAD Seal allocated new slice, please increase MTU size")
+	}
+
+	return a.aead.Seal(dst, nonce, plaintext, additionalData)
+}
+
+func (a *aeadCrypt) Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error) {
+	return a.aead.Open(dst, nonce, ciphertext, additionalData)
+}
+
+func (a *aeadCrypt) NonceSize() int {
+	return a.aead.NonceSize()
+}
+
+func (a *aeadCrypt) Overhead() int {
+	return a.aead.Overhead()
 }
 
 // NewAEADCrypt creates an AEAD BlockCrypt instance from an existing cipher.AEAD
@@ -88,7 +108,7 @@ func NewAEADCrypt(aead cipher.AEAD) BlockCrypt {
 }
 
 // NewAESGCMCrypt creates an AEAD BlockCrypt instance using AES-GCM
-// The key must be 16, 24, or 32 bytes to select
+// key must be either 16, 24, or 32 bytes to select
 // AES-128, AES-192, or AES-256.
 func NewAESGCMCrypt(key []byte) (BlockCrypt, error) {
 	block, err := aes.NewCipher(key)
@@ -104,7 +124,7 @@ func NewAESGCMCrypt(key []byte) (BlockCrypt, error) {
 	return &aeadCrypt{aesgcm}, nil
 }
 
-var _ BlockCrypt = (*blockCrypt)(nil)
+var _ BlockCrypt = &blockCrypt{}
 
 // blockCrypt implements BlockCrypt interface using a cipher.Block
 type blockCrypt struct {
@@ -249,10 +269,10 @@ type simpleXORBlockCrypt struct {
 	xortbl []byte
 }
 
-// NewSimpleXORBlockCrypt creates an XOR BlockCrypt using a PBKDF2-expanded key.
+// NewSimpleXORBlockCrypt simple xor with key expanding
 func NewSimpleXORBlockCrypt(key []byte) (BlockCrypt, error) {
 	c := new(simpleXORBlockCrypt)
-	c.xortbl = pbkdf2.Key(key, []byte(saltxor), 32, maxPacketSize, sha1.New)
+	c.xortbl = pbkdf2.Key(key, []byte(saltxor), 32, mtuLimit, sha1.New)
 	return c, nil
 }
 
@@ -271,7 +291,7 @@ func (c *simpleXORBlockCrypt) Decrypt(dst, src []byte) {
 
 type noneBlockCrypt struct{}
 
-// NewNoneBlockCrypt returns a BlockCrypt that copies data unchanged.
+// NewNoneBlockCrypt does nothing but copying
 func NewNoneBlockCrypt(key []byte) (BlockCrypt, error) {
 	return new(noneBlockCrypt), nil
 }

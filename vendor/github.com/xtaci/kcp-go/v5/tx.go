@@ -23,37 +23,14 @@
 package kcp
 
 import (
-	"net"
+	"sync/atomic"
 
 	"github.com/pkg/errors"
 	"golang.org/x/net/ipv4"
 )
 
-// defaultTxUDP sends each datagram, preserving any source-address control message.
-func (s *UDPSession) defaultTxUDP(txqueue []ipv4.Message) {
-	nbytes := 0
-	npkts := 0
-	for k := range txqueue {
-		n, _, err := s.conn.(udpConn).WriteMsgUDP(txqueue[k].Buffers[0], txqueue[k].OOB, txqueue[k].Addr.(*net.UDPAddr))
-		if err != nil {
-			s.notifyWriteError(errors.WithStack(err))
-			break
-		}
-		nbytes += n
-		npkts++
-	}
-
-	DefaultSnmp.addOutPkts(npkts)
-	DefaultSnmp.addOutBytes(nbytes)
-}
-
 // defaultTx is the default transmission function for UDP sessions.
 func (s *UDPSession) defaultTx(txqueue []ipv4.Message) {
-	if s.cmsg != nil {
-		s.defaultTxUDP(txqueue)
-		return
-	}
-
 	nbytes := 0
 	npkts := 0
 	for k := range txqueue {
@@ -66,6 +43,6 @@ func (s *UDPSession) defaultTx(txqueue []ipv4.Message) {
 		nbytes += n
 		npkts++
 	}
-	DefaultSnmp.addOutPkts(npkts)
-	DefaultSnmp.addOutBytes(nbytes)
+	atomic.AddUint64(&DefaultSnmp.OutPkts, uint64(npkts))
+	atomic.AddUint64(&DefaultSnmp.OutBytes, uint64(nbytes))
 }

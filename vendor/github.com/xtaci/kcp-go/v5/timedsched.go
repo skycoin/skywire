@@ -27,8 +27,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	libsync "github.com/xtaci/kcp-go/v5/internal/lib/sync"
 )
 
 // SystemTimedSched is the library-level timed scheduler, shared by all sessions.
@@ -41,7 +39,7 @@ type timedFunc struct {
 }
 
 // timedFuncHeap is a min-heap by deadline. It is typed rather than built on
-// container/heap, whose any-typed Push and Pop can allocate for each task.
+// container/heap, whose any-typed Push and Pop allocate for every task.
 type timedFuncHeap []timedFunc
 
 func (h timedFuncHeap) Len() int { return len(h) }
@@ -96,14 +94,15 @@ var testHookBeforeArm atomic.Pointer[func()]
 // Put pushes onto a shard's heap under its lock and wakes the shard only when
 // the new task is due before everything already queued there. A shard runs
 // all tasks due within schedSlack per wakeup, outside its lock, so a task may
-// Put itself again. Previously, each Put passed through a feeder goroutine
-// and an unbuffered channel and reset a timer, causing several scheduling
-// handoffs per task.
+// Put itself again. Each Put used to pass through a feeder goroutine and an
+// unbuffered channel and reset a timer, several thread switches per task
+// where goroutines are threads.
 type TimedSched struct {
 	shards []tsShard
 	next   atomic.Uint32
 
-	activeCall *libsync.Quit
+	dieOnce sync.Once
+	die     chan struct{}
 }
 
 type tsShard struct {
@@ -117,32 +116,23 @@ type tsShard struct {
 // NewTimedSched starts a scheduler with parallel shards.
 func NewTimedSched(parallel int) *TimedSched {
 	ts := &TimedSched{
-		shards:     make([]tsShard, max(parallel, 1)),
-		activeCall: libsync.NewQuit(),
+		shards: make([]tsShard, max(parallel, 1)),
+		die:    make(chan struct{}),
 	}
-
-	ts.activeCall.Add(len(ts.shards))
 	for i := range ts.shards {
-		sh := &ts.shards[i]
-		sh.wake = make(chan struct{}, 1)
-		go ts.run(sh)
+		ts.shards[i].wake = make(chan struct{}, 1)
+		go ts.run(&ts.shards[i])
 	}
 	return ts
 }
 
 func (ts *TimedSched) run(sh *tsShard) {
-	defer ts.activeCall.Done()
-
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	var due []timedFunc
-	allowSlack := true
 	for {
 		sh.mu.Lock()
-		limit := time.Now()
-		if allowSlack {
-			limit = limit.Add(schedSlack)
-		}
+		limit := time.Now().Add(schedSlack)
 		for len(sh.tasks) > 0 && !sh.tasks[0].ts.After(limit) {
 			due = append(due, sh.tasks.pop())
 		}
@@ -165,7 +155,6 @@ func (ts *TimedSched) run(sh *tsShard) {
 				due[k] = timedFunc{}
 			}
 			due = due[:0]
-			allowSlack = false
 			continue
 		}
 
@@ -178,16 +167,14 @@ func (ts *TimedSched) run(sh *tsShard) {
 		}
 		select {
 		case <-fire:
-			allowSlack = true
 		case <-sh.wake:
-			allowSlack = false
 			if fire != nil && !timer.Stop() {
 				select {
 				case <-timer.C:
 				default:
 				}
 			}
-		case <-ts.activeCall.Signal():
+		case <-ts.die:
 			timer.Stop()
 			return
 		}
@@ -211,7 +198,5 @@ func (ts *TimedSched) Put(f func(), deadline time.Time) {
 	}
 }
 
-// Close stops the scheduler and waits for all shard goroutines to exit. Pending tasks are dropped.
-func (ts *TimedSched) Close() {
-	ts.activeCall.Wait()
-}
+// Close stops the scheduler. Pending tasks are dropped.
+func (ts *TimedSched) Close() { ts.dieOnce.Do(func() { close(ts.die) }) }
