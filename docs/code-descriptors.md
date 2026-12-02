@@ -90,6 +90,7 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 | `app.mail` | `skymail`, `skymailbridge` |
 | `app.rewards` | `rewards` (with the reward system server `deployment/rewards/server`), `tpviz` (with `netview`, `wasmgl`, `cmd/netview`), `visnetwork` |
 | `app.wallet` | `wallet`, `btcgateway`, `skycoin-web`, `cmd/skycoin`, skydex client and market |
+| `app.cx` | `cmd/cx`, the `skywire cx` group of the skycoin-cx language tools (c4) |
 
 ### `vis` — the visor platform
 
