@@ -39,8 +39,8 @@ templ ResourceRows(rows []ResRow, sampled string) {
 				<tbody>
 					for _, r := range rows {
 						<tr
-							class={ "row", templ.KV("offline", !r.Online) }
-							if r.Online {
+							class={ "row", templ.KV("offline", !r.Online), templ.KV("child open", r.Parent != "") }
+							if r.Online && !r.ViaSub {
 								data-href={ VisorURL(r.PK, "resources") }
 								tabindex="0"
 							}
@@ -48,8 +48,7 @@ templ ResourceRows(rows []ResRow, sampled string) {
 						>
 							<td class="state"><span class={ "dot", templ.KV("on", r.Online), templ.KV("off", !r.Online) }></span></td>
 							<td class="name" data-label={ T(ctx, "multi-resources.visor") }>
-								<div class="lbl-line"><a href={ templ.URL(VisorURL(r.PK, "resources")) } data-label-for={ r.PK }>{ r.Name() }</a></div>
-								<div class="small dim" data-host-for={ r.PK } hidden>{ r.Name() }</div>
+								@treeLabel(r.Node, "resources")
 								<div class="mono small dim pk-text" title={ r.PK }>{ r.PK }</div>
 								if r.Err != "" {
 									<div class="small error">{ r.Err }</div>

@@ -9,6 +9,8 @@ import { NodeService } from 'src/app/services/node.service';
 import { ApiService } from 'src/app/services/api.service';
 import { LiveService } from 'src/app/services/live.service';
 import { Node } from 'src/app/app.datatypes';
+import { NodeSection } from 'src/app/services/node.service';
+import { nodeTreeAll, nodeTreeGroups } from 'src/app/utils/node-tree';
 
 /**
  * Network-wide Uptime tab. Source of truth: TPD's integrated uptime
@@ -80,6 +82,8 @@ interface VisorRow {
   // True when this row is also a hypervisor-managed visor.
   managed: boolean;
   label?: string;
+  // The sub-hypervisor a nested row is listed under, as in the visor list.
+  parent?: string;
 }
 
 type WindowDays = 1 | 7 | 30;
@@ -200,8 +204,9 @@ export class MultiVisorUptimeComponent extends PageBaseComponent implements OnIn
         }),
       )),
     );
-    const nodes = this.live.watch('visors-summary', 60000, () => this.nodeService.getNodes(), b => this.nodeService.nodesFromSummaries(b)).pipe(
-      switchMap(res => res.pipe(catchError(() => of([] as Node[])))),
+    // The tree, so the visors of a sub-hypervisor count as managed and sit under it as in the visor list.
+    const nodes = this.live.watch('visors-tree-summary', 60000, () => this.nodeService.getNodesTree(), b => this.nodeService.nodesTreeFromResponse(b)).pipe(
+      switchMap(res => res.pipe(catchError(() => of([] as NodeSection[])))),
     );
     this.sub = combineLatest([summaries, nodes]).subscribe(([s, n]) => {
       this.consume((s as VisorSummary[]) || [], n || []);
@@ -209,9 +214,40 @@ export class MultiVisorUptimeComponent extends PageBaseComponent implements OnIn
     });
   }
 
-  private consume(summaries: VisorSummary[], nodes: Node[]) {
+  /**
+   * Orders the bars best window first, each sub-hypervisor's visors right
+   * after its bar. The visors of a sub-hypervisor without a bar stand alone.
+   */
+  private treeOrder(rows: VisorRow[], sections: NodeSection[]): VisorRow[] {
+    const byPk = new Map<string, VisorRow>();
+    rows.filter(r => r.managed).forEach(r => byPk.set(r.pk, r));
+    const best = (a: VisorRow, b: VisorRow) => b.windowPct - a.windowPct;
+    const groups: { head: VisorRow, kids: VisorRow[] }[] = [];
+    for (const g of nodeTreeGroups(sections)) {
+      const kids: VisorRow[] = [];
+      g.children.forEach(c => {
+        const r = byPk.get(c.localPk);
+        if (r) {
+          kids.push({ ...r, parent: g.node.localPk });
+        }
+      });
+      kids.sort(best);
+      const head = byPk.get(g.node.localPk);
+      if (head) {
+        groups.push({ head: head, kids: kids });
+      } else {
+        kids.forEach(k => groups.push({ head: { ...k, parent: undefined }, kids: [] }));
+      }
+    }
+    rows.filter(r => !r.managed).forEach(r => groups.push({ head: r, kids: [] }));
+    groups.sort((a, b) => best(a.head, b.head));
+
+    return groups.reduce((out, g) => out.concat([g.head], g.kids), [] as VisorRow[]);
+  }
+
+  private consume(summaries: VisorSummary[], sections: NodeSection[]) {
     const managedByPk: { [pk: string]: Node } = {};
-    for (const n of nodes) {
+    for (const n of nodeTreeAll(sections)) {
  managedByPk[n.localPk] = n; 
 }
 
@@ -286,8 +322,7 @@ export class MultiVisorUptimeComponent extends PageBaseComponent implements OnIn
     // earliest hours of the window, those columns are dead width.
     this.applyTrimmed(out);
 
-    out.sort((a, b) => b.windowPct - a.windowPct);
-    this.allRows = out;
+    this.allRows = this.treeOrder(out, sections);
     this.totalBlocks = out.length > 0 ? out[0].blocks.length : 0;
     this.ticks = this.buildTicks(this.totalBlocks);
     this.applyFilter();
@@ -649,7 +684,7 @@ export class MultiVisorUptimeComponent extends PageBaseComponent implements OnIn
   }
 
   trackRow(_: number, r: VisorRow): string {
- return r.pk; 
+ return (r.parent || '') + '/' + r.pk; 
 }
   trackBlock(i: number, _b: BarBlock): number {
  return i; 

@@ -1446,7 +1446,8 @@ export class NodeListComponent extends PageBaseComponent implements OnInit, OnDe
     }
 
     this.rewardDataLoading = true;
-    const pks = this.allNodes.map(n => n.localPk);
+    // The visors nested under a sub-hypervisor have rows on the rewards view too.
+    const pks = [...new Set(this.allNodes.concat(...this.subSections.map(s => s.nodes || [])).map(n => n.localPk))];
 
     this.rewardService.fetchRewardData(pks).subscribe(dataMap => {
       this.rewardDataMap = dataMap;
@@ -1506,7 +1507,8 @@ export class NodeListComponent extends PageBaseComponent implements OnInit, OnDe
    */
   getRewardAddress(pk: string): string {
     // First check the node's own rewardsAddress field
-    const node = this.allNodes?.find(n => n.localPk === pk);
+    const node = this.allNodes?.find(n => n.localPk === pk) ||
+      this.subSections.map(s => (s.nodes || []).find(n => n.localPk === pk)).find(n => !!n);
     if (node?.rewardsAddress) {
       return node.rewardsAddress;
     }

@@ -273,6 +273,10 @@ func (p *proxiedVisorAPI) ServiceHealth() ([]visorapi.ServiceHealthEntry, error)
 	return p.hvAPI.HVServiceHealth(p.targetPK)
 }
 
+func (p *proxiedVisorAPI) HostStats() (*visorapi.HostStatsInfo, error) {
+	return p.hvAPI.HVHostStats(p.targetPK)
+}
+
 func (p *proxiedVisorAPI) LogsSince(timestamp time.Time, appName string) ([]string, error) {
 	return p.hvAPI.HVLogsSince(p.targetPK, timestamp, appName)
 }

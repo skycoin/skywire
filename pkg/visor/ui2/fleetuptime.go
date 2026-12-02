@@ -44,6 +44,10 @@ type FleetRow struct {
 	Runs      []Run
 	WindowPct float64
 	RecentPct float64
+	// Parent is the sub-hypervisor whose bar this one is listed under, and
+	// ViaSub a visor only it manages, whose pages do not open here.
+	Parent string
+	ViaSub bool
 }
 
 // FleetTick marks a day boundary along the bars.
@@ -99,9 +103,14 @@ func blockLevel(b block) string {
 	return "lvl4"
 }
 
-// FleetUptimeOf lays out the bars. managed are the visors this hypervisor
-// manages; unless all is set only they are shown.
-func FleetUptimeOf(sums []FleetSummary, managed map[string]bool, all bool, days int, now time.Time) FleetUptime {
+// FleetUptimeOf lays out the bars. tree is the visor list: its visors are
+// the managed ones, and unless all is set only they are shown, each
+// sub-hypervisor's visors under its row.
+func FleetUptimeOf(sums []FleetSummary, tree []Node, all bool, days int, now time.Time) FleetUptime {
+	managed := map[string]bool{}
+	for _, n := range TreeOrder(tree) {
+		managed[n.PK] = true
+	}
 	f := FleetUptime{Days: days, All: all, Reported: len(sums)}
 	f.Versions = VersionHistoryOf(sums)
 	dateSet := map[string]bool{}
@@ -148,6 +157,8 @@ func FleetUptimeOf(sums []FleetSummary, managed map[string]bool, all bool, days 
 		trail++
 	}
 	f.Blocks = n - lead - trail
+	byPK := map[string]FleetRow{}
+	var others []FleetRow
 	for i, s := range sums {
 		bs := all2[i][lead : n-trail]
 		r := FleetRow{PK: s.PK, Online: s.On, Version: s.Version, Managed: managed[s.PK]}
@@ -174,9 +185,13 @@ func FleetUptimeOf(sums []FleetSummary, managed map[string]bool, all bool, days 
 			r.WindowPct = float64(up) / float64(known) * 100
 		}
 		r.RecentPct = recentPct(s.Daily, today)
-		f.Rows = append(f.Rows, r)
+		if r.Managed {
+			byPK[r.PK] = r
+		} else {
+			others = append(others, r)
+		}
 	}
-	sort.SliceStable(f.Rows, func(i, j int) bool { return f.Rows[i].WindowPct > f.Rows[j].WindowPct })
+	f.Rows = fleetTreeRows(tree, byPK, others)
 	if f.Blocks >= 48 {
 		for i, d := 24, 1; i < f.Blocks; i, d = i+24, d+1 {
 			f.Ticks = append(f.Ticks, FleetTick{Label: "+" + strconv.Itoa(d) + "d", Left: strconv.FormatFloat(float64(i)/float64(f.Blocks)*100, 'f', 2, 64) + "%"})
@@ -312,4 +327,44 @@ func VersionHistoryOf(sums []FleetSummary) VersionHistory {
 	}
 	h.LatestTotal = cum[len(cum)-1]
 	return h
+}
+
+// fleetTreeRows orders the bars best window first, each sub-hypervisor's
+// visors right after its bar. The visors of a sub-hypervisor without a bar
+// of its own stand alone.
+func fleetTreeRows(tree []Node, byPK map[string]FleetRow, others []FleetRow) []FleetRow {
+	type group struct {
+		head FleetRow
+		kids []FleetRow
+	}
+	var groups []group
+	for _, n := range tree {
+		var kids []FleetRow
+		for _, c := range n.Children {
+			if r, ok := byPK[c.PK]; ok {
+				r.Parent, r.ViaSub = n.PK, c.ViaSub
+				kids = append(kids, r)
+			}
+		}
+		sort.SliceStable(kids, func(i, j int) bool { return kids[i].WindowPct > kids[j].WindowPct })
+		head, ok := byPK[n.PK]
+		if !ok {
+			for _, k := range kids {
+				k.Parent = ""
+				groups = append(groups, group{head: k})
+			}
+			continue
+		}
+		groups = append(groups, group{head: head, kids: kids})
+	}
+	for _, r := range others {
+		groups = append(groups, group{head: r})
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].head.WindowPct > groups[j].head.WindowPct })
+	var out []FleetRow
+	for _, g := range groups {
+		out = append(out, g.head)
+		out = append(out, g.kids...)
+	}
+	return out
 }

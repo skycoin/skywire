@@ -10,9 +10,10 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// The visor list's rewards view: each managed visor's last seven days of
-// rewards from the reward system, fetched in parallel as the Angular view
-// does.
+// The visor list's rewards view: each visor's last seven days of rewards
+// from the reward system, fetched in parallel as the Angular view does.
+// The visors of a sub-hypervisor are listed under its row, as in the
+// visor list.
 
 func (hv *Hypervisor) ui2RewardsListRoutes(r *httputil.Router) {
 	r.Get("/rewards", hv.ui2RewardsList())
@@ -22,17 +23,26 @@ func (hv *Hypervisor) ui2RewardsList() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(60 * time.Second)) //nolint:errcheck
 		l := ui2.RewardsList{Dates: ui2.LastDays(time.Now(), 7)}
+		for _, n := range ui2.TreeOrder(ui2NodesOf(hv.visorTree())) {
+			l.Rows = append(l.Rows, ui2.RewardRow{Node: n})
+		}
 		keep := map[string]bool{}
 		for _, d := range l.Dates {
 			keep[d] = true
 		}
-		for _, s := range hv.collectLocalVisorSummaries() {
-			l.Rows = append(l.Rows, ui2.RewardRow{Node: ui2.NodeOf(s), Daily: map[string]ui2.RewardDay{}})
-		}
+		// A visor listed twice, directly and under a sub-hypervisor, is
+		// asked for once.
+		fetched := map[string]*ui2.RewardRow{}
 		var wg sync.WaitGroup
 		for i := range l.Rows {
+			if fetched[l.Rows[i].PK] != nil {
+				continue
+			}
+			row := &l.Rows[i]
+			row.Daily = map[string]ui2.RewardDay{}
+			fetched[row.PK] = row
 			wg.Add(1)
-			go func(row *ui2.RewardRow) {
+			go func() {
 				defer wg.Done()
 				body, _, err := hv.rewardSystemGet("skycoin-rewards/visor/" + row.PK + "?days=7")
 				var days []ui2.RewardDay
@@ -49,17 +59,12 @@ func (hv *Hypervisor) ui2RewardsList() http.HandlerFunc {
 						row.Total += d.Amount
 					}
 				}
-			}(&l.Rows[i])
+			}()
 		}
 		wg.Wait()
-		ns := make([]ui2.Node, len(l.Rows))
-		idx := map[string]ui2.RewardRow{}
-		for i, row := range l.Rows {
-			ns[i], idx[row.PK] = row.Node, row
-		}
-		ui2.SortNodes(ns)
-		for i, n := range ns {
-			l.Rows[i] = idx[n.PK]
+		for i := range l.Rows {
+			src := fetched[l.Rows[i].PK]
+			l.Rows[i].Daily, l.Rows[i].Total, l.Rows[i].Err = src.Daily, src.Total, src.Err
 		}
 		hv.render(w, r, ui2.RewardsListPage(l))
 	}

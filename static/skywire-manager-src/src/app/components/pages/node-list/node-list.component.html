@@ -202,87 +202,113 @@
               </tr>
               <!-- Values. -->
               @for (node of dataSource; track node.localPk) {
-                <a
-                  [ngClass]="{'click-effect': true, 'wasm-visor-row': node.arch === 'wasm'}"
-                  class="selectable link-row"
-                  [routerLink]="['/nodes', node.localPk, 'rewards']"
-                  >
-                  <td>
-                    @if (node.isHypervisor) {
-                      <mat-icon class="hypervisor-icon" [inline]="true" [matTooltip]="'nodes.hypervisor-info' | translate">star</mat-icon>
-                    }
-                  </td>
-                  <td>
-                    <span [class]="nodeStatusClass(node, true)" [matTooltip]="nodeStatusText(node, true) | translate"></span>
-                  </td>
-                  <td>
-                    {{ node.label }}
-                    @if (node.isStale) {
-                      <div class="stale-caption">{{ lastSeenText(node) }}</div>
-                    }
-                  </td>
-                  <td>
-                    {{ node.localPk }}
-                  </td>
-                  <td>
-                    <span style="font-size: 0.85em;">{{ getRewardAddress(node.localPk) }}</span>
-                  </td>
-                  @if (rewardDataLoaded) {
-                    @for (date of rewardDates; track date) {
-                      <td class="reward-day-column">
-                        <span [class]="getRewardClass(node.localPk, date)" style="font-size: 0.85em;">{{ getRewardAmount(node.localPk, date) }}</span>
-                      </td>
-                    }
-                    <td class="reward-total-column">
-                      <span style="font-size: 0.85em; font-weight: bold;">{{ getWeekTotal(node.localPk) }}</span>
-                    </td>
+                @let section = sectionOf(node.localPk);
+                <ng-container *ngTemplateOutlet="rewardRow; context: {$implicit: node, section: section, child: false}"></ng-container>
+                <!-- The visors a sub-hypervisor manages, indented under its row as in the visor list. -->
+                @if (section && !collapsedSections.has(section.hypervisorPk)) {
+                  @for (child of childNodes(section); track child.localPk) {
+                    <ng-container *ngTemplateOutlet="rewardRow; context: {$implicit: child, child: true}"></ng-container>
                   }
-                  @if (rewardDataLoading) {
-                    <td>
-                      <span style="font-size: 0.85em;">...</span>
-                    </td>
-                  }
-                  <td class="actions">
-                    <button
-                      (click)="$event.stopPropagation(); $event.preventDefault(); copyToClipboard(node);"
-                      mat-button
-                      [matTooltip]="'nodes.copy-key' | translate"
-                      class="big-action-button transparent-button"
-                      >
-                      <mat-icon [inline]="true">filter_none</mat-icon>
-                    </button>
-                    <button
-                      (click)="$event.stopPropagation(); $event.preventDefault(); showEditLabelDialog(node);"
-                      mat-button
-                      [matTooltip]="'labeled-element.edit-label' | translate"
-                      class="big-action-button transparent-button"
-                      >
-                      <mat-icon [inline]="true">short_text</mat-icon>
-                    </button>
-                    @if (node.online) {
-                      <button
-                        mat-button
-                        [matTooltip]="'nodes.view-node' | translate"
-                        class="big-action-button transparent-button"
-                        >
-                        <mat-icon [inline]="true">chevron_right</mat-icon>
-                      </button>
-                    }
-                    @if (!node.online) {
-                      <button
-                        (click)="$event.stopPropagation(); $event.preventDefault(); deleteNode(node);"
-                        mat-button
-                        [matTooltip]="'nodes.delete-node' | translate"
-                        class="big-action-button transparent-button"
-                        >
-                        <mat-icon>close</mat-icon>
-                      </button>
-                    }
-                  </td>
-                </a>
+                }
               }
             </table>
           }
+
+          <!-- One row of the rewards table, for a visor of this hypervisor or one nested under a sub-hypervisor. -->
+          <ng-template #rewardRow let-node let-section="section" let-child="child">
+            <a
+              [ngClass]="{'click-effect': true, 'wasm-visor-row': node.arch === 'wasm', 'child-row': child}"
+              class="selectable link-row"
+              [routerLink]="['/nodes', node.localPk, 'rewards']"
+              >
+              <td>
+                @if (isLocalHypervisor(node)) {
+                  <mat-icon class="hypervisor-icon" [inline]="true" [matTooltip]="'nodes.hypervisor-info' | translate">star</mat-icon>
+                } @else if (section || node.isHypervisor) {
+                  <mat-icon class="hypervisor-icon attached" [inline]="true" [matTooltip]="'nodes.attached-hypervisor-info' | translate">star</mat-icon>
+                }
+              </td>
+              <td>
+                <span [class]="nodeStatusClass(node, true)" [matTooltip]="nodeStatusText(node, true) | translate"></span>
+              </td>
+              <td class="label-cell" [class.child-label]="child">
+                @if (section && (section.subError || childNodes(section).length > 0)) {
+                  <button class="section-toggle" (click)="$event.stopPropagation(); $event.preventDefault(); toggleSection(section.hypervisorPk)"
+                    [matTooltip]="(collapsedSections.has(section.hypervisorPk) ? 'nodes.show-managed' : 'nodes.hide-managed') | translate">
+                    <mat-icon [inline]="true">{{ collapsedSections.has(section.hypervisorPk) ? 'chevron_right' : 'expand_more' }}</mat-icon>
+                  </button>
+                }
+                {{ node.label }}
+                @if (section && (section.subError || childNodes(section).length > 0)) {
+                  <span class="managed-count" [matTooltip]="'nodes.managed-count' | translate">{{ childNodes(section).length }}</span>
+                }
+                @if (section?.subError) {
+                  <div class="stale-caption">{{ 'nodes.subhypervisor-error' | translate }}: {{ section.subError }}</div>
+                }
+                @if (node.isStale) {
+                  <div class="stale-caption">{{ lastSeenText(node) }}</div>
+                }
+              </td>
+              <td>
+                {{ node.localPk }}
+              </td>
+              <td>
+                <span style="font-size: 0.85em;">{{ getRewardAddress(node.localPk) }}</span>
+              </td>
+              @if (rewardDataLoaded) {
+                @for (date of rewardDates; track date) {
+                  <td class="reward-day-column">
+                    <span [class]="getRewardClass(node.localPk, date)" style="font-size: 0.85em;">{{ getRewardAmount(node.localPk, date) }}</span>
+                  </td>
+                }
+                <td class="reward-total-column">
+                  <span style="font-size: 0.85em; font-weight: bold;">{{ getWeekTotal(node.localPk) }}</span>
+                </td>
+              }
+              @if (rewardDataLoading) {
+                <td>
+                  <span style="font-size: 0.85em;">...</span>
+                </td>
+              }
+              <td class="actions">
+                <button
+                  (click)="$event.stopPropagation(); $event.preventDefault(); copyToClipboard(node);"
+                  mat-button
+                  [matTooltip]="'nodes.copy-key' | translate"
+                  class="big-action-button transparent-button"
+                  >
+                  <mat-icon [inline]="true">filter_none</mat-icon>
+                </button>
+                <button
+                  (click)="$event.stopPropagation(); $event.preventDefault(); showEditLabelDialog(node);"
+                  mat-button
+                  [matTooltip]="'labeled-element.edit-label' | translate"
+                  class="big-action-button transparent-button"
+                  >
+                  <mat-icon [inline]="true">short_text</mat-icon>
+                </button>
+                @if (node.online) {
+                  <button
+                    mat-button
+                    [matTooltip]="'nodes.view-node' | translate"
+                    class="big-action-button transparent-button"
+                    >
+                    <mat-icon [inline]="true">chevron_right</mat-icon>
+                  </button>
+                }
+                @if (!node.online) {
+                  <button
+                    (click)="$event.stopPropagation(); $event.preventDefault(); deleteNode(node);"
+                    mat-button
+                    [matTooltip]="'nodes.delete-node' | translate"
+                    class="big-action-button transparent-button"
+                    >
+                    <mat-icon>close</mat-icon>
+                  </button>
+                }
+              </td>
+            </a>
+          </ng-template>
 
           <!-- ==================== VISOR LIST TABLE (large screens) ==================== -->
           @if (!showRewardsInfo && dataSource.length > 0) {

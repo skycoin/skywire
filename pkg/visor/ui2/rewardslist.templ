@@ -13,7 +13,8 @@ type RewardsList struct {
 	Rows  []RewardRow
 }
 
-// RewardRow is one visor of the rewards view.
+// RewardRow is one visor of the rewards view. A sub-hypervisor's visors
+// follow its row with Parent set.
 type RewardRow struct {
 	Node
 	Daily map[string]RewardDay
@@ -60,11 +61,10 @@ templ RewardsListPage(l RewardsList) {
 					</thead>
 					<tbody>
 						for _, r := range l.Rows {
-							<tr class={ templ.KV("offline", !r.Online) }>
+							<tr class={ templ.KV("offline", !r.Online), templ.KV("child open", r.Parent != "") } data-pk={ r.PK }>
 								<td class="state"><span class={ "dot", templ.KV("on", r.Online), templ.KV("off", !r.Online) }></span></td>
-								<td data-label={ T(ctx, "nodes.label") }>
-									<div class="lbl-line"><a href={ templ.URL(VisorURL(r.PK, "rewards")) } data-label-for={ r.PK }>{ r.Name() }</a></div>
-									<div class="small dim" data-host-for={ r.PK } hidden>{ r.Name() }</div>
+								<td class="name" data-label={ T(ctx, "nodes.label") }>
+									@treeLabel(r.Node, "rewards")
 								</td>
 								<td data-label={ T(ctx, "nodes.key") }><span class="mono small pk-text" title={ r.PK }>{ r.PK }</span></td>
 								<td data-label={ T(ctx, "nodes.reward-address") }>

@@ -186,3 +186,22 @@ templ nodeSortTh(label, key string, num bool) {
 		<button class="sort" type="button" data-node-sort={ key }>{ label }<span class="mi"></span></button>
 	</th>
 }
+
+// treeLabel is a visor's label in the lists that nest a sub-hypervisor's
+// visors under its row. seg is the visor tab the label opens.
+templ treeLabel(n Node, seg string) {
+	<div class="lbl-line">
+		if !n.ViaSub {
+			<a href={ templ.URL(VisorURL(n.PK, seg)) } data-label-for={ n.PK }>{ n.Name() }</a>
+		} else {
+			<span data-label-for={ n.PK }>{ n.Name() }</span>
+		}
+		if len(n.Children) > 0 {
+			<span class="badge" title={ T(ctx, "nodes.managed-count") }>{ itoa(len(n.Children)) }</span>
+		}
+	</div>
+	<div class="small dim" data-host-for={ n.PK } hidden>{ n.Name() }</div>
+	if n.SubErr != "" {
+		<div class="small error">{ T(ctx, "nodes.subhypervisor-error") }: { n.SubErr }</div>
+	}
+}

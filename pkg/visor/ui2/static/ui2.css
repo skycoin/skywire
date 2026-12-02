@@ -458,6 +458,7 @@ fieldset.choice legend { padding: 0; margin-bottom: 4px; }
 .fb.future { background: transparent; }
 .fleet-legend .fb.future { border: 1px dashed rgba(var(--fg), 0.4); }
 .fleet-row.offline .fleet-pk { opacity: 0.6; }
+.fleet-row.nested .fleet-pk { padding-left: 16px; border-left: 1px solid rgba(var(--fg), 0.3); margin-left: 4px; }
 @media (max-width: 600px) {
   .fleet-row { grid-template-columns: 1fr 44px 44px; }
   .fleet-row .fleet-bar { grid-column: 1 / -1; grid-row: 2; }

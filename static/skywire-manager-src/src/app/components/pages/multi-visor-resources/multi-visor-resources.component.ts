@@ -9,6 +9,8 @@ import { NodeService } from 'src/app/services/node.service';
 import { ApiService } from 'src/app/services/api.service';
 import { LiveService } from 'src/app/services/live.service';
 import { Node } from 'src/app/app.datatypes';
+import { NodeSection } from 'src/app/services/node.service';
+import { nodeTreeAll, nodeTreeGroups } from 'src/app/utils/node-tree';
 
 /**
  * Resources tab on the home page — fans out one host-stats request
@@ -54,6 +56,8 @@ interface StatsEntry {
 
 interface VisorRow {
   node: Node;
+  // The sub-hypervisor a nested row is listed under, as in the visor list.
+  parent?: string;
   stats?: HostStats;
   prevSent?: number;
   prevRecv?: number;
@@ -90,7 +94,8 @@ export class MultiVisorResourcesComponent extends PageBaseComponent implements O
   }
 
   override ngOnInit() {
-    const nodes = this.live.watch('visors-summary', 5000, () => this.nodeService.getNodes(), b => this.nodeService.nodesFromSummaries(b)).pipe(
+    // The tree, so the visors of a sub-hypervisor are listed under it as in the visor list.
+    const nodes = this.live.watch('visors-tree-summary', 5000, () => this.nodeService.getNodesTree(), b => this.nodeService.nodesTreeFromResponse(b)).pipe(
       switchMap(res => res.pipe(catchError((err) => {
         this.loading = false;
         this.error = err?.message || 'Failed to fetch resources';
@@ -103,13 +108,13 @@ export class MultiVisorResourcesComponent extends PageBaseComponent implements O
     // One host-stats stream per online visor, rebuilt only when that set
     // changes. Each stream fails on its own so one timeout spares the rest.
     const stats = nodes.pipe(
-      map((ns: Node[]) => (ns || []).filter((n) => n.online).map((n) => n.localPk).sort()),
+      map((secs: NodeSection[]) => [...new Set(nodeTreeAll(secs).filter((n) => n.online).map((n) => n.localPk))].sort()),
       distinctUntilChanged((a, b) => a.join() === b.join()),
       switchMap((pks) => pks.length === 0 ? of([] as StatsEntry[]) : combineLatest(pks.map((pk) => this.hostStats(pk)))),
     );
 
-    this.sub = combineLatest([nodes, stats]).subscribe(([ns, st]) => {
-      this.mergeStats(ns || [], st);
+    this.sub = combineLatest([nodes, stats]).subscribe(([secs, st]) => {
+      this.mergeStats(secs || [], st);
       this.loading = false;
       this.error = null;
       this.lastUpdated = new Date();
@@ -135,7 +140,7 @@ export class MultiVisorResourcesComponent extends PageBaseComponent implements O
     this.sub?.unsubscribe();
   }
 
-  private mergeStats(nodes: Node[], stats: StatsEntry[]) {
+  private mergeStats(sections: NodeSection[], stats: StatsEntry[]) {
     const byPk = new Map<string, { stats?: HostStats, error?: string }>();
     stats.forEach((s) => byPk.set(s.pk, { stats: s.stats, error: s.error }));
 
@@ -144,7 +149,7 @@ export class MultiVisorResourcesComponent extends PageBaseComponent implements O
     this.rows.forEach((r) => prevByPk.set(r.node.localPk, r));
 
     const now = Date.now();
-    const next = nodes.map((node) => {
+    const toRow = (node: Node): VisorRow => {
       const fresh = byPk.get(node.localPk);
       const prev = prevByPk.get(node.localPk);
       const row: VisorRow = { node: node, ...fresh };
@@ -173,18 +178,24 @@ export class MultiVisorResourcesComponent extends PageBaseComponent implements O
       }
 
       return row;
-    });
+    };
     // Stable-sort by label (case-insensitive), falling back to PK so
-    // rows don't shuffle between polls when getNodes() returns a
+    // rows don't shuffle between polls when the tree returns a
     // different order from one tick to the next.
-    next.sort((a, b) => {
-      const la = (a.node.label || '').toLowerCase();
-      const lb = (b.node.label || '').toLowerCase();
+    const byLabel = (a: Node, b: Node) => {
+      const la = (a.label || '').toLowerCase();
+      const lb = (b.label || '').toLowerCase();
       if (la !== lb) {
- return la < lb ? -1 : 1; 
-}
+        return la < lb ? -1 : 1;
+      }
 
-      return a.node.localPk < b.node.localPk ? -1 : 1;
+      return a.localPk < b.localPk ? -1 : 1;
+    };
+    // Each sub-hypervisor's visors follow its row, as in the visor list.
+    const next: VisorRow[] = [];
+    nodeTreeGroups(sections).sort((a, b) => byLabel(a.node, b.node)).forEach((g) => {
+      next.push(toRow(g.node));
+      g.children.slice().sort(byLabel).forEach((c) => next.push({ ...toRow(c), parent: g.node.localPk }));
     });
     this.rows = next;
   }
@@ -232,6 +243,6 @@ export class MultiVisorResourcesComponent extends PageBaseComponent implements O
   }
 
   trackRow(_: number, r: VisorRow): string {
- return r.node.localPk; 
+ return (r.parent || '') + '/' + r.node.localPk; 
 }
 }

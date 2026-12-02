@@ -784,7 +784,7 @@ func FleetUptimeBody(f FleetUptime) templ.Component {
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var48 = []any{"fleet-row", templ.KV("offline", !r.Online)}
+					var templ_7745c5c3_Var48 = []any{"fleet-row", templ.KV("offline", !r.Online), templ.KV("nested", r.Parent != "")}
 					templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var48...)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -856,7 +856,7 @@ func FleetUptimeBody(f FleetUptime) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if r.Managed {
+				if r.Managed && !r.ViaSub {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "<a href=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
