@@ -33,6 +33,9 @@ type Mask struct {
 	Bright bool
 	// Outside scales the rain outside the cloud, out of 256. Zero leaves it.
 	Outside int
+	// WhiteHeads leaves the rain's white heads white inside the cloud, so the
+	// rain falls through it as it does outside and only its trails turn blue.
+	WhiteHeads bool
 
 	st    backdrop.Stencil
 	on    bool
@@ -97,12 +100,20 @@ func (m *Mask) TintAt(x, y int, r, g, b int32) (int32, int32, int32) {
 		}
 		return r, g, b
 	}
+	if m.WhiteHeads && min(r, g, b) >= whiteHeadLeast {
+		return r, g, b
+	}
 	lvl := (r*30 + g*59 + b*11) / 100
 	if m.Bright {
 		lvl = max(r, g, b)
 	}
 	return m.Color[0] * lvl / 255, m.Color[1] * lvl / 255, m.Color[2] * lvl / 255
 }
+
+// whiteHeadLeast is the least channel of a cell drawn as a white head. Only a
+// highlighted head reaches the white top of the rain's palette; the
+// brightest green below it has a red channel of 120.
+const whiteHeadLeast = 200
 
 // Shapes is the generated silhouettes, smallest first, as copies.
 func Shapes() [][]string {

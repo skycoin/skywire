@@ -82,6 +82,16 @@ func TestTint(t *testing.T) {
 	if _, _, b := m.TintAt(0, 0, 0, 100, 0); b != 100 {
 		t.Errorf("Bright inside got blue %d, want the brightest channel 100", b)
 	}
+	if r, g, b := m.TintAt(0, 0, 255, 255, 255); r == g && g == b {
+		t.Errorf("a white head inside got %d,%d,%d, want it tinted by default", r, g, b)
+	}
+	m.WhiteHeads = true
+	if r, g, b := m.TintAt(0, 0, 255, 255, 255); r != 255 || g != 255 || b != 255 {
+		t.Errorf("WhiteHeads inside got %d,%d,%d, want white kept", r, g, b)
+	}
+	if r, _, _ := m.TintAt(0, 0, 120, 255, 150); r != 0 {
+		t.Errorf("WhiteHeads tinted a green head to red %d, want it blue", r)
+	}
 }
 
 // The generated shapes are what Sample makes of the logo today, so the help

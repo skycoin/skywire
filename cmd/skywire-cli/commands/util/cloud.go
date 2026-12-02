@@ -17,9 +17,10 @@ var cloudCmd = cloudCmdNew()
 
 func cloudCmdNew() *cobra.Command {
 	var (
-		cloudLoop   time.Duration
-		cloudSeed   int64
-		cloudBright bool
+		cloudLoop       time.Duration
+		cloudSeed       int64
+		cloudBright     bool
+		cloudWhiteHeads bool
 	)
 	cmd := &cobra.Command{
 		Use:   "cloud",
@@ -30,6 +31,7 @@ func cloudCmdNew() *cobra.Command {
 	cmd.Flags().DurationVar(&cloudLoop, "loop", 0, "repeat the rain exactly every this long (e.g. 8s) instead of the live rain")
 	cmd.Flags().Int64Var(&cloudSeed, "seed", 0, "rain seed; 0 takes one from the clock")
 	cmd.Flags().BoolVar(&cloudBright, "bright", false, "tint by each cell's brightest channel, which shows the cloud more")
+	cmd.Flags().BoolVar(&cloudWhiteHeads, "white-heads", false, "keep the rain's white heads white inside the cloud")
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
 		seed := cloudSeed
 		if seed == 0 {
@@ -40,6 +42,7 @@ func cloudCmdNew() *cobra.Command {
 			scene = skycloud.NewLoop(seed, int(cloudLoop.Seconds()*skycloud.StepRate))
 		}
 		scene.Mask.Bright = cloudBright
+		scene.Mask.WhiteHeads = cloudWhiteHeads
 
 		screen, err := tcell.NewScreen()
 		if err != nil {
