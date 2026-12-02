@@ -40,6 +40,11 @@
 //     Links that still carry a key are accepted for backward
 //     compatibility.
 //
+//   - KindChannel and KindChannelPrivate are the broadcast versions of
+//     the two above. Admission and encryption follow the public or
+//     private half, and only admins ever post. Kind.Channel and
+//     Kind.Private are the two predicates every call site reads.
+//
 // Mode is retained as the persisted encryption switch (and the
 // invite-link wire field) so existing records and links keep working
 // unchanged; Kind is derived from it for legacy records by EnsureKind.
@@ -115,17 +120,37 @@ const (
 	// ReadOnly, and why the reader-side gate applies it to leaves of
 	// every age rather than forward-only.
 	KindChannel Kind = "channel"
+
+	// KindChannelPrivate is a private channel. It is private for
+	// admission and encryption (admin-approved joins, AES-256-GCM bodies,
+	// key on approval, rotation on eviction) and a channel for posting
+	// and serving (admins only, permanently, and no peer backfill).
+	//
+	// Builds that predate it reject the kind in an invite link, and a
+	// current admin refuses their join requests (see KindsSupported), so
+	// an old visor cannot be admitted as a member that reads it as an
+	// ordinary group.
+	KindChannelPrivate Kind = "private-channel"
 )
 
+// KindsSupported lists every kind this build understands. Sent with a join
+// request so an admin can refuse a requester that would misread its group.
+var KindsSupported = []Kind{KindPublic, KindPrivate, KindChannel, KindChannelPrivate}
+
 // IsValid returns true for the recognized group kinds.
-func (k Kind) IsValid() bool {
-	return k == KindPublic || k == KindPrivate || k == KindChannel
-}
+func (k Kind) IsValid() bool { return slices.Contains(KindsSupported, k) }
+
+// Channel reports whether only admins may post in a group of this kind.
+func (k Kind) Channel() bool { return k == KindChannel || k == KindChannelPrivate }
+
+// Private reports whether a group of this kind approves joins and
+// encrypts its bodies.
+func (k Kind) Private() bool { return k == KindPrivate || k == KindChannelPrivate }
 
 // modeForKind maps a group kind onto the persisted encryption mode.
 // Single place to change when a new Kind is introduced.
 func modeForKind(k Kind) Mode {
-	if k == KindPrivate {
+	if k.Private() {
 		return ModePrivate
 	}
 	return ModePublic
@@ -165,7 +190,7 @@ const (
 
 	// PostAdminsOnly — only admins may post. Set either by the
 	// group-wide ReadOnly flag (a reversible "everyone quiet now") or
-	// permanently by KindChannel.
+	// permanently by KindChannel and KindChannelPrivate.
 	PostAdminsOnly PostPolicy = "admins"
 )
 
@@ -596,11 +621,11 @@ func (r Record) JoinPolicy() JoinPolicy {
 // which know what a group is before they have one.
 func (k Kind) Policy() JoinPolicy { return policyForKind(k) }
 
-// policyForKind maps a kind onto its admission rule. Only KindPrivate
-// queues; public groups and channels both admit on request — a channel
-// restricts publishing, not reading.
+// policyForKind maps a kind onto its admission rule. Only the private
+// kinds queue. Public groups and channels both admit on request, since a
+// channel restricts publishing, not reading.
 func policyForKind(k Kind) JoinPolicy {
-	if k == KindPrivate {
+	if k.Private() {
 		return JoinApproval
 	}
 	return JoinOpen
@@ -668,7 +693,7 @@ func statusAfterWrite(prev, next Status) Status {
 // empty Kind is correctly false. That is also the safe direction — an
 // unnormalized record reads as an ordinary group rather than silently
 // silencing every member of one.
-func (r Record) Channel() bool { return r.Kind == KindChannel }
+func (r Record) Channel() bool { return r.Kind.Channel() }
 
 // JoinPoWRequired returns the difficulty a join request must meet for
 // this group: the admin's setting when one exists, the package default

@@ -698,7 +698,7 @@ func groupRootHandler() http.HandlerFunc {
 				kind = group.KindPublic
 			}
 			if !kind.IsValid() {
-				http.Error(w, "invalid kind (use public, private or channel)", http.StatusBadRequest)
+				http.Error(w, "invalid kind (use public, private, channel or private-channel)", http.StatusBadRequest)
 				return
 			}
 			members, err := parsePKList(body.Members)

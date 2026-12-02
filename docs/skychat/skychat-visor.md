@@ -60,7 +60,7 @@ on its own feed. Admins follow every member and republish what they
 receive, and other members follow the admins plus a few peers:
 
 ```bash
-skywire cli skychat group create --name "ops" --member <pk> --member <pk>   # --mode public|private
+skywire cli skychat group create --name "ops" --member <pk> --member <pk>   # --kind, see below
 skywire cli skychat group invite <group>           # produces an invite link
 skywire cli skychat group join   <invite-link>
 skywire cli skychat group send   <group> -m "hello team"
@@ -70,8 +70,44 @@ skywire cli skychat group list | info <group>
 skywire cli skychat group promote|demote|leave|add|delete …
 ```
 
-`--mode private` encrypts feed messages with an AES key shipped inside the
-invite link. The owner holds the roster; `promote`/`demote` manage admins.
+The owner holds the roster; `promote`/`demote` manage admins.
+
+### Group kinds
+
+`--kind` is fixed when the group is created and cannot change later.
+
+| Kind | Who joins | Messages | Who posts | Who serves history |
+|------|-----------|----------|-----------|--------------------|
+| `public` (default) | anyone with the link | plaintext on the feed | everyone | any member |
+| `private` | an admin approves each request | AES-256-GCM | everyone | any member |
+| `channel` | anyone with the link | plaintext on the feed | admins only | admins |
+| `private-channel` | an admin approves each request | AES-256-GCM | admins only | admins |
+
+In both private kinds the key is not in the invite link. An admin sends it
+in the approval answer, and removing a member rotates it. Traffic is
+encrypted in transit for every kind.
+
+A private channel is not a private group with `read-only on`. Read-only is
+a moderation switch an admin can turn off, while a channel is admins-only
+for its whole life, and every reader drops a subscriber's message whenever
+it was written.
+
+An admin can pre-seed who may join a private group or private channel,
+with `group create --member <pk>` or later with `group add <group> <pk>`.
+A pre-seeded key that joins with the invite link is admitted at once and
+gets the key, with no request in the approval queue.
+
+```bash
+skywire cli skychat group create -n news -k private-channel --member <pk>
+skywire cli skychat group invite <group>
+```
+
+Visors on builds older than `private-channel` cannot join one. They reject
+the invite link as an unknown kind, and an admin refuses their join request
+(also when pre-seeded) with a reason asking them to upgrade. Do not run an
+admin of a private channel on an older build. An older build reads the group
+as an open group where everyone posts, so it would admit anyone who asks and
+hand them the key.
 
 ### Moderation
 

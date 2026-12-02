@@ -2,7 +2,17 @@
 
 [← skywire cli skychat group](../README.md)
 
-Create a new group (this visor becomes the owner)
+Create a new group. This visor becomes the owner.
+
+Kinds:
+  public           anyone with the invite joins, plaintext, everyone posts
+  private          an admin approves each join, encrypted, everyone posts
+  channel          anyone with the invite joins, plaintext, only admins post
+  private-channel  an admin approves each join, encrypted, only admins post
+
+A --member PK is admitted without an approval click when it joins, in
+either private kind. Visors on builds older than private-channel cannot
+join one.
 
 ## Usage
 
@@ -10,10 +20,16 @@ Create a new group (this visor becomes the owner)
 skywire cli skychat group create
 ```
 
+## Examples
+
+```
+skywire cli skychat group create -n news -k private-channel --member <pk>
+```
+
 ## Flags
 
 ```
-  -k, --kind string        public | private | channel — private is admin-approved and encrypted; a channel is open to join but only admins may post (default public)
+  -k, --kind string        public | private | channel | private-channel — private is admin-approved and encrypted; a channel is open to join but only admins may post; a private-channel is both (default public)
       --listed             publish in this visor's discovery catalog, so anyone with this visor's key can find it; off by default
       --member strings     initial member PK; repeat for many (the owner is implicit)
   -m, --mode string        deprecated alias for --kind, accepts public | private only

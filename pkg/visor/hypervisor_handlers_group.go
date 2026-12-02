@@ -39,12 +39,14 @@ func (hv *Hypervisor) getGroups() http.HandlerFunc {
 	})
 }
 
-// postGroupCreate → POST /skychat/groups {name, mode} : owner-create a room.
+// postGroupCreate → POST /skychat/groups {name, kind, mode} : owner-create a room.
+// kind wins over the legacy mode when both are given.
 func (hv *Hypervisor) postGroupCreate() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		var rb struct {
-			Name string `json:"name"`
-			Mode string `json:"mode"`
+			Name string            `json:"name"`
+			Kind skychatgroup.Kind `json:"kind"`
+			Mode string            `json:"mode"`
 		}
 		if err := httputil.ReadJSON(r, &rb); err != nil {
 			httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": "bad json: " + err.Error()})
@@ -58,7 +60,7 @@ func (hv *Hypervisor) postGroupCreate() http.HandlerFunc {
 		if rb.Mode == "private" {
 			mode = skychatgroup.ModePrivate
 		}
-		info, invite, err := ctx.API.GroupCreate(visorapi.GroupCreateArgs{Name: rb.Name, Mode: mode})
+		info, invite, err := ctx.API.GroupCreate(visorapi.GroupCreateArgs{Name: rb.Name, Kind: rb.Kind, Mode: mode})
 		if err != nil {
 			hv.writeGroupErr(w, r, err)
 			return
