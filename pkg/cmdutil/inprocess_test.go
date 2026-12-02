@@ -134,3 +134,64 @@ func TestRunStdio(t *testing.T) {
 	require.Eventually(t, func() bool { return active.Load() == 0 }, 5*time.Second, 10*time.Millisecond)
 	require.Same(t, Stdout(), io.Writer(os.Stdout), "outside a run it is the process's own")
 }
+
+// A command that runs another one in its own run, as autoconfig runs config
+// gen, gets the args, output and exit status it asked for while other runs
+// start on the same root.
+func TestRunNested(t *testing.T) {
+	root := testTree(make(chan struct{}))
+	var codes []int
+	root.AddCommand(&cobra.Command{Use: "outer", Run: func(*cobra.Command, []string) {
+		codes = append(codes,
+			Run(context.Background(), root, []string{"echo", "inner"}, Stdin(), Stdout(), Stderr()),
+			Run(context.Background(), root, []string{"exit"}, Stdin(), Stdout(), Stderr()))
+	}})
+	// Another tab, running a different command meanwhile.
+	root.AddCommand(&cobra.Command{Use: "other", Run: func(c *cobra.Command, _ []string) {
+		fmt.Fprintln(c.OutOrStdout(), "other") //nolint:errcheck
+	}})
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				Run(context.Background(), root, []string{"other"}, strings.NewReader(""), io.Discard, io.Discard)
+			}
+		}
+	}()
+	for range 50 {
+		codes = nil
+		var out bytes.Buffer
+		require.Equal(t, 0, Run(context.Background(), root, []string{"outer"}, strings.NewReader(""), &out, &out))
+		require.Equal(t, "inner\n", out.String())
+		require.Equal(t, []int{0, 3}, codes)
+	}
+	close(stop)
+	wg.Wait()
+}
+
+// A --help on a root whose help flag is persistent, as pkg/flags makes the
+// skywire root's, does not reach the next run while another one is active.
+func TestRunPersistentHelpDoesNotLeak(t *testing.T) {
+	started := make(chan struct{})
+	root := testTree(started)
+	root.PersistentFlags().BoolP("help", "h", false, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- Run(ctx, root, []string{"block"}, strings.NewReader(""), io.Discard, io.Discard) }()
+	<-started
+
+	require.Equal(t, 0, Run(context.Background(), root, []string{"--help"}, strings.NewReader(""), io.Discard, io.Discard))
+	var out bytes.Buffer
+	require.Equal(t, 0, Run(context.Background(), root, []string{"echo", "after"}, strings.NewReader(""), &out, &out))
+	require.Equal(t, "after\n", out.String())
+
+	cancel()
+	<-done
+}

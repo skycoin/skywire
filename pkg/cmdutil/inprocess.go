@@ -93,6 +93,13 @@ func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 			c.PersistentFlags().VisitAll(resetFlag)
 		}
 	}
+	// --help is persistent on the skywire root, so one run's --help would reach
+	// every later run. Another run reads it only while it holds startMu.
+	for c := leaf; c != nil; c = c.Parent() {
+		if f := c.PersistentFlags().Lookup("help"); f != nil {
+			resetFlag(f)
+		}
+	}
 	leaf.SetIn(stdin)
 	leaf.SetOut(stdout)
 	leaf.SetErr(stderr)
