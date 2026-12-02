@@ -14,21 +14,20 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
-	"path"
-	"path/filepath"
+	slashpath "path"
 	"strconv"
 	"strings"
 
 	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/interp"
+	"mvdan.cc/sh/v3/interp"
 )
 
 func init() {
-	applets["find"] = applet{"walk directories (-name pattern, -type f|d)", runFind}
+	applets["find"] = applet{"walk directories (-name pattern, -type f|d)", textApplet("find", commandFind)}
 	applets["cut"] = applet{"select fields (-d delim -f list) or chars (-c list)", runCut}
-	applets["tr"] = applet{"translate characters (tr a-z A-Z; -d set deletes)", runTr}
+	applets["tr"] = applet{"translate characters (tr a-z A-Z; -d set deletes)", textApplet("tr", commandTranslate)}
 	applets["sed"] = applet{"stream editor (-n -e -E -i -s; s p d q n = y a i c { } ...)", runSed}
-	applets["xargs"] = applet{"build command lines from stdin", runXargs}
+	applets["xargs"] = applet{"build command lines from stdin", textApplet("xargs", commandArguments)}
 	applets["tac"] = applet{"reverse lines", runTac}
 	applets["nl"] = applet{"number lines", runNl}
 	applets["du"] = applet{"disk usage (-s summary)", runDu}
@@ -38,69 +37,6 @@ func init() {
 	applets["sha256sum"] = applet{"SHA256 digests", hashApplet("sha256sum")}
 	applets["base64"] = applet{"base64 encode (-d decode)", runBase64}
 	applets["xxd"] = applet{"hex dump", runXxd}
-}
-
-func runFind(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []string) int {
-	root := "."
-	namePat := ""
-	typeFilter := byte(0)
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "-name":
-			if i+1 < len(args) {
-				i++
-				namePat = args[i]
-			}
-		case "-type":
-			if i+1 < len(args) {
-				i++
-				if len(args[i]) > 0 {
-					typeFilter = args[i][0]
-				}
-			}
-		default:
-			if !strings.HasPrefix(args[i], "-") {
-				root = args[i]
-			}
-		}
-	}
-	base := resolveArg(hc, root)
-	code := 0
-	err := afero.Walk(s.FS, base, func(p string, info os.FileInfo, err error) error {
-		if err != nil {
-			return nil
-		}
-		if typeFilter == 'f' && info.IsDir() {
-			return nil
-		}
-		if typeFilter == 'd' && !info.IsDir() {
-			return nil
-		}
-		if namePat != "" {
-			ok, err := path.Match(namePat, info.Name())
-			if err != nil {
-				return err // a malformed pattern is worth reporting, not ignoring
-			}
-			if !ok {
-				return nil
-			}
-		}
-		// print relative to the argument like find does
-		rel := p
-		if r, err := filepath.Rel(base, p); err == nil {
-			if r == "." {
-				rel = root
-			} else {
-				rel = filepath.Join(root, r)
-			}
-		}
-		fprintln(hc.Stdout, rel)
-		return nil
-	})
-	if err != nil {
-		code = fail(hc, "find", err)
-	}
-	return code
 }
 
 // parseFieldList parses "1,3-5" into a selector.
@@ -199,99 +135,6 @@ func runCut(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []str
 	return 0
 }
 
-// expandTrSet expands ranges like a-z into the full rune set.
-func expandTrSet(s string) []rune {
-	var out []rune
-	runes := []rune(s)
-	for i := 0; i < len(runes); i++ {
-		if i+2 < len(runes) && runes[i+1] == '-' && runes[i+2] >= runes[i] {
-			for r := runes[i]; r <= runes[i+2]; r++ {
-				out = append(out, r)
-			}
-			i += 2
-			continue
-		}
-		out = append(out, runes[i])
-	}
-	return out
-}
-
-func runTr(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []string) int {
-	flags, rest := parseFlags(args)
-	if len(rest) == 0 {
-		fprintln(hc.Stderr, "usage: tr [-d] set1 [set2]")
-		return 1
-	}
-	data, err := io.ReadAll(hc.Stdin)
-	if err != nil {
-		return fail(hc, "tr", err)
-	}
-	set1 := expandTrSet(rest[0])
-	if flags['d'] {
-		del := map[rune]bool{}
-		for _, r := range set1 {
-			del[r] = true
-		}
-		var b strings.Builder
-		for _, r := range string(data) {
-			if !del[r] {
-				b.WriteRune(r)
-			}
-		}
-		fprint(hc.Stdout, b.String())
-		return 0
-	}
-	if len(rest) < 2 {
-		fprintln(hc.Stderr, "tr: missing set2")
-		return 1
-	}
-	set2 := expandTrSet(rest[1])
-	m := map[rune]rune{}
-	for i, r := range set1 {
-		j := i
-		if j >= len(set2) {
-			j = len(set2) - 1
-		}
-		if j >= 0 {
-			m[r] = set2[j]
-		}
-	}
-	var b strings.Builder
-	for _, r := range string(data) {
-		if repl, ok := m[r]; ok {
-			b.WriteRune(repl)
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	fprint(hc.Stdout, b.String())
-	return 0
-}
-
-func runXargs(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []string) int {
-	data, err := io.ReadAll(hc.Stdin)
-	if err != nil {
-		return fail(hc, "xargs", err)
-	}
-	extra := strings.Fields(string(data))
-	cmd := []string{"echo"}
-	if len(args) > 0 {
-		cmd = args
-	}
-	full := append(append([]string{}, cmd[1:]...), extra...)
-	name := cmd[0]
-	// echo is an interpreter builtin, not an applet: handle inline
-	if name == "echo" {
-		fprintln(hc.Stdout, strings.Join(full, " "))
-		return 0
-	}
-	if a, ok := applets[name]; ok {
-		return a.run(ctx, s, hc, full)
-	}
-	fprintf(hc.Stderr, "xargs: %s: not an applet (xargs can only run applets and echo)\n", name)
-	return 127
-}
-
 func runTac(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []string) int {
 	_, rest := parseFlags(args)
 	lines, err := readLines(s, hc, rest)
@@ -323,35 +166,42 @@ func runDu(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []stri
 		root = rest[0]
 	}
 	base := resolveArg(hc, root)
+	info, err := s.FS.Stat(base)
+	if err != nil {
+		return fail(hc, "du", err)
+	}
+	var dirs []string
 	dirTotals := map[string]int64{}
 	var grand int64
-	walkErr := afero.Walk(s.FS, base, func(p string, info os.FileInfo, err error) error {
+	var walk func(dir, shown string)
+	walk = func(dir, shown string) {
+		dirs = append(dirs, shown)
+		infos, err := afero.ReadDir(s.FS, dir)
 		if err != nil {
-			return nil
+			return
 		}
-		if !info.IsDir() {
-			dirTotals[filepath.Dir(p)] += info.Size()
-			grand += info.Size()
-		} else if _, ok := dirTotals[p]; !ok {
-			dirTotals[p] = 0
+		for _, fi := range infos {
+			child := slashpath.Join(shown, fi.Name())
+			if fi.IsDir() {
+				walk(slashpath.Join(dir, fi.Name()), child)
+				continue
+			}
+			dirTotals[shown] += fi.Size()
+			grand += fi.Size()
 		}
-		return nil
-	})
-	if walkErr != nil {
-		return fail(hc, "du", walkErr)
+	}
+	if info.IsDir() {
+		walk(base, root)
+	} else {
+		dirs = append(dirs, root)
+		dirTotals[root], grand = info.Size(), info.Size()
 	}
 	if flags['s'] {
 		fprintf(hc.Stdout, "%d\t%s\n", grand, root)
 		return 0
 	}
-	for dir, size := range dirTotals {
-		rel := dir
-		if r, err := filepath.Rel(base, dir); err == nil && r != "." {
-			rel = filepath.Join(root, r)
-		} else if r == "." {
-			rel = root
-		}
-		fprintf(hc.Stdout, "%d\t%s\n", size, rel)
+	for _, dir := range dirs {
+		fprintf(hc.Stdout, "%d\t%s\n", dirTotals[dir], dir)
 	}
 	return 0
 }

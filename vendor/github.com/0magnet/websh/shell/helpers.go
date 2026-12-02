@@ -8,11 +8,11 @@ import (
 	"bufio"
 	"errors"
 	"io"
-	"path/filepath"
+	slashpath "path"
 	"strings"
 
 	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/interp"
+	"mvdan.cc/sh/v3/interp"
 )
 
 // Resolve makes path absolute against the shell's current directory.
@@ -20,8 +20,8 @@ func Resolve(hc *interp.HandlerContext, path string) string {
 	return resolveArg(hc, path)
 }
 
-// Base is filepath.Base, so external applets need not import path/filepath.
-func Base(path string) string { return filepath.Base(path) }
+// Base is path.Base on slash separated virtual paths, so external applets need not import path/filepath.
+func Base(path string) string { return slashpath.Base(path) }
 
 // ReadFile reads a file from the shell's filesystem, resolving relative paths
 // against its working directory.
@@ -34,7 +34,7 @@ func ReadFile(s *Shell, hc *interp.HandlerContext, path string) ([]byte, error) 
 func WriteFile(s *Shell, hc *interp.HandlerContext, path string, data []byte) (string, error) {
 	dest := resolveArg(hc, path)
 	if info, err := s.FS.Stat(dest); err == nil && info.IsDir() {
-		dest = filepath.Join(dest, filepath.Base(path))
+		dest = slashpath.Join(dest, slashpath.Base(path))
 	}
 	if err := afero.WriteFile(s.FS, dest, data, 0o644); err != nil {
 		return "", err

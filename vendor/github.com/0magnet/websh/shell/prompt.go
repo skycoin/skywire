@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0magnet/sh/v3/interp"
-	"github.com/0magnet/sh/v3/syntax"
+	"mvdan.cc/sh/v3/interp"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // RCFile is the startup file an interactive websh sources from $HOME, as bash

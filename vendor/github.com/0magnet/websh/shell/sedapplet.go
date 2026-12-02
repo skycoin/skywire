@@ -6,11 +6,11 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
+	slashpath "path"
 	"strings"
 
 	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/interp"
+	"mvdan.cc/sh/v3/interp"
 
 	"github.com/0magnet/websh/shell/sed"
 )
@@ -292,11 +292,11 @@ func runSed(_ context.Context, s *Shell, hc *interp.HandlerContext, args []strin
 func sedBackup(fs afero.Fs, path, suffix string) error {
 	dest := path + suffix
 	if strings.Contains(suffix, "*") {
-		dest = strings.ReplaceAll(suffix, "*", filepath.Base(path))
+		dest = strings.ReplaceAll(suffix, "*", slashpath.Base(path))
 		if !strings.Contains(dest, "/") {
-			dest = filepath.Join(filepath.Dir(path), dest)
-		} else if !filepath.IsAbs(dest) {
-			dest = filepath.Join(filepath.Dir(path), dest)
+			dest = slashpath.Join(slashpath.Dir(path), dest)
+		} else if !slashpath.IsAbs(dest) {
+			dest = slashpath.Join(slashpath.Dir(path), dest)
 		}
 	}
 	b, err := afero.ReadFile(fs, path)

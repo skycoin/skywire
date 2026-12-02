@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/expand"
-	"github.com/0magnet/sh/v3/interp"
-	"github.com/0magnet/sh/v3/syntax"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/interp"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // execExternal is a no-op off js/wasm: websh is a self-contained shell there,

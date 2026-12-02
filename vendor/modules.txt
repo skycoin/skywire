@@ -27,12 +27,12 @@ github.com/0magnet/bbolt/internal/freelist
 # github.com/0magnet/bitree v0.0.1-0.20261019212016-c15975be5d89
 ## explicit; go 1.25.0
 github.com/0magnet/bitree
-# github.com/0magnet/bottle v0.0.1-0.20261028202309-2b922f28f74e
+# github.com/0magnet/bottle v0.0.1-0.20261128194400-933074d2002b
 ## explicit; go 1.24
 github.com/0magnet/bottle
 github.com/0magnet/bottle/proc
 github.com/0magnet/bottle/vnet
-# github.com/0magnet/calvin v0.0.1-0.20261123113739-17ec6c31723c
+# github.com/0magnet/calvin v0.0.1-0.20261125222219-4228c77b6748
 ## explicit; go 1.26.0
 github.com/0magnet/calvin
 # github.com/0magnet/coloredcobra v1.0.4-0.20261012213101-faa6bd8f94c5
@@ -183,15 +183,6 @@ github.com/0magnet/realorigin
 github.com/0magnet/router7/pkg/dhcp4d
 github.com/0magnet/router7/pkg/dns
 github.com/0magnet/router7/pkg/teelogger
-# github.com/0magnet/sh/v3 v3.13.2-0.20261024150911-145e01c63128
-## explicit; go 1.26.0
-github.com/0magnet/sh/v3/expand
-github.com/0magnet/sh/v3/fileutil
-github.com/0magnet/sh/v3/internal
-github.com/0magnet/sh/v3/internal/arithm
-github.com/0magnet/sh/v3/interp
-github.com/0magnet/sh/v3/pattern
-github.com/0magnet/sh/v3/syntax
 # github.com/0magnet/spheregraph v0.0.1-0.20261013221036-b8e448a97be5
 ## explicit; go 1.25.0
 github.com/0magnet/spheregraph
@@ -213,7 +204,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261114122934-ffd57803ff74
+# github.com/0magnet/websh v0.0.1-0.20261202193304-984105f67b56
 ## explicit; go 1.26.6
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -227,13 +218,13 @@ github.com/0magnet/websh/widget
 # github.com/0magnet/wfdrive v0.3.3-0.20261013224635-8e5aa89d1aa6
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261109140257-4c5c0e948cd6
+# github.com/0magnet/winbox-go v0.0.1-0.20261126152900-d5f76c817f58
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
-# github.com/0magnet/wisp v0.0.0-20261028112650-b15df570c542
+# github.com/0magnet/wisp v0.0.0-20261123111726-3f9b5e8027cd
 ## explicit; go 1.26.4
 github.com/0magnet/wisp
-# github.com/0magnet/xterm-go v0.0.1-0.20261113221359-36e33e634de1
+# github.com/0magnet/xterm-go v0.0.1-0.20261123110635-ef9c274ca8f7
 ## explicit; go 1.24
 github.com/0magnet/xterm-go
 github.com/0magnet/xterm-go/vt
@@ -1388,7 +1379,7 @@ golang.org/x/image/vector
 golang.org/x/image/vp8
 golang.org/x/image/vp8l
 golang.org/x/image/webp
-# golang.org/x/net v0.62.0
+# golang.org/x/net v0.63.0
 ## explicit; go 1.26.0
 golang.org/x/net/bpf
 golang.org/x/net/context
@@ -1655,11 +1646,13 @@ modernc.org/memory
 modernc.org/sqlite
 modernc.org/sqlite/lib
 modernc.org/sqlite/vtab
-# mvdan.cc/sh/v3 v3.14.1
+# mvdan.cc/sh/v3 v3.15.0
 ## explicit; go 1.26.0
 mvdan.cc/sh/v3/expand
 mvdan.cc/sh/v3/fileutil
 mvdan.cc/sh/v3/internal
+mvdan.cc/sh/v3/internal/arithm
+mvdan.cc/sh/v3/interp
 mvdan.cc/sh/v3/pattern
 mvdan.cc/sh/v3/shell
 mvdan.cc/sh/v3/syntax

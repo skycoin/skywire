@@ -11,10 +11,10 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/0magnet/sh/v3/interp"
 	"github.com/0magnet/websh/console"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+	"mvdan.cc/sh/v3/interp"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )

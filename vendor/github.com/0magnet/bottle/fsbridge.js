@@ -429,7 +429,16 @@
 				getCwd: shim.getCwd,
 				setCwd: shim.setCwd,
 			};
-			globalThis.process = Object.assign(globalThis.process || {}, {
+			// jsfs's identity on the main thread, for what is not already there:
+			// installed before a loader, this process is the one Go's wasm_exec.js
+			// keeps instead of making its own, and os.Getpid reads its pid.
+			globalThis.process = Object.assign({
+				getuid() { return 0; }, getgid() { return 0; },
+				geteuid() { return 0; }, getegid() { return 0; },
+				getgroups() { return [0]; },
+				pid: 1, ppid: 0,
+				umask() { return 0o22; },
+			}, globalThis.process || {}, {
 				chdir: shim.chdir,
 				cwd: () => shim.getCwd(),
 			});

@@ -9,14 +9,15 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
+	slashpath "path"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/expand"
-	"github.com/0magnet/sh/v3/interp"
-	"github.com/0magnet/sh/v3/syntax"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/interp"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Shell is an interpreter bound to a virtual filesystem.
@@ -61,6 +62,13 @@ type Shell struct {
 	// echo with something else.
 	Exec func(ctx context.Context, args []string) (code int, handled bool)
 
+	// OffThread, if set, is asked for each program run from the filesystem on
+	// js/wasm, and true runs it in a Worker (bottle's proc.spawnWorker) where
+	// the page is cross-origin isolated. A program there cannot hold the page
+	// with an endless loop and Ctrl+C ends it, but it has no terminal and no
+	// vnet. Nil, or false, runs it on the page thread as before.
+	OffThread func(args []string) bool
+
 	// source is whose output the terminal is showing now: "page" (this
 	// program's own), "local" (a program launched from the filesystem) or
 	// "remote" (a network session). See Source.
@@ -70,6 +78,9 @@ type Shell struct {
 	pending strings.Builder // continuation lines of an incomplete input
 	// reportJobs is reportJobsSrc parsed once; see ReportJobs.
 	reportJobs *syntax.File
+	// historyList and historyClear are the line editor's; see UseHistory.
+	historyList  func() []string
+	historyClear func()
 	// exited records what Run found before it reset the runner. See Exited.
 	exited bool
 	// native is a shell on the OS (NewOS): its files are the machine's, and a
@@ -83,6 +94,16 @@ type Shell struct {
 
 	// ps1Start is PS1 as the shell started with it; see PS1.
 	ps1Start string
+
+	// clock, sleep, hostname and uname are the sources of date, touch, sleep,
+	// hostname and uname, see Options. Nil and empty are the defaults.
+	clock            func() time.Time
+	sleep            func(ctx context.Context, duration time.Duration) error
+	hostname         string
+	uname            string
+	longListingOwner string
+	appletsLeftOut   map[string]bool
+	callFirst        func(ctx context.Context, args []string) ([]string, error)
 }
 
 // New creates a shell over the given filesystem (nil = fresh in-memory
@@ -96,21 +117,87 @@ func New(vfs afero.Fs, stdin io.Reader, stdout, stderr io.Writer, extraEnv ...st
 			return nil, err
 		}
 	}
-	s := &Shell{
-		FS:     vfs,
-		parser: syntax.NewParser(),
-	}
+	return NewWithOptions(Options{
+		FS:          vfs,
+		Stdin:       stdin,
+		Stdout:      stdout,
+		Stderr:      stderr,
+		Environment: append(append([]string(nil), environmentDefault...), extraEnv...),
+	})
+}
 
-	env := append([]string{
-		"HOME=/home/user",
-		"USER=user",
-		"HOSTNAME=websh",
-		"PATH=/bin",
-		"SHELL=/bin/websh",
-		"TERM=xterm-256color",
-		"PS1=$ ",
-	}, extraEnv...)
-	err := s.start(env, stdin, stdout, stderr,
+// environmentDefault is the environment of a shell made by New.
+var environmentDefault = []string{
+	"HOME=/home/user",
+	"USER=user",
+	"HOSTNAME=websh",
+	"PATH=/bin",
+	"SHELL=/bin/websh",
+	"TERM=xterm-256color",
+	"PS1=$ ",
+}
+
+// Options build a shell with NewWithOptions. The zero value of a field keeps
+// what New does, so an embedder sets only what it changes. An embedder that
+// needs the same output on every run, such as a deterministic executor, sets
+// Clock, Sleep, Hostname and Uname, and leaves out the applets that read a
+// terminal or the browser.
+type Options struct {
+	// FS holds the files. Required.
+	FS afero.Fs
+	// Stdin, Stdout and Stderr are the streams of the shell.
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	// Environment is the whole environment, "NAME=value" strings. Empty is
+	// the environment of New.
+	Environment []string
+	// Directory is the starting directory, /home/user when empty.
+	Directory string
+	// Clock is the time date prints and touch sets, time.Now when nil.
+	Clock func() time.Time
+	// Sleep waits for sleep, on the wall clock when nil.
+	Sleep func(ctx context.Context, duration time.Duration) error
+	// Hostname and Uname are what hostname and uname print, websh and
+	// "websh wasm" when empty.
+	Hostname, Uname string
+	// AppletsLeftOut are applet names this shell does not run.
+	AppletsLeftOut []string
+	// BinStubsSkipped leaves /bin alone, where New writes a file for each
+	// applet.
+	BinStubsSkipped bool
+	// LongListingOwner is the owner and group ls -l prints for every file,
+	// with no host user lookup. Empty keeps the lookup of the platform.
+	LongListingOwner string
+	// CallFirst, when set, sees every simple command before the shell does
+	// and may replace its arguments, as interp.CallHandler.
+	CallFirst func(ctx context.Context, args []string) ([]string, error)
+}
+
+// NewWithOptions creates a shell from options.
+func NewWithOptions(options Options) (*Shell, error) {
+	s := &Shell{
+		FS:               options.FS,
+		parser:           syntax.NewParser(),
+		clock:            options.Clock,
+		sleep:            options.Sleep,
+		hostname:         options.Hostname,
+		uname:            options.Uname,
+		longListingOwner: options.LongListingOwner,
+		appletsLeftOut:   map[string]bool{},
+		callFirst:        options.CallFirst,
+	}
+	for _, name := range options.AppletsLeftOut {
+		s.appletsLeftOut[name] = true
+	}
+	env := options.Environment
+	if len(env) == 0 {
+		env = environmentDefault
+	}
+	directory := options.Directory
+	if directory == "" {
+		directory = "/home/user"
+	}
+	err := s.start(env, options.Stdin, options.Stdout, options.Stderr,
 		interp.OpenHandler(s.openHandler),
 		interp.StatHandler(s.statHandler),
 		interp.ReadDirHandler2(s.readDirHandler),
@@ -120,10 +207,13 @@ func New(vfs afero.Fs, stdin io.Reader, stdout, stderr io.Writer, extraEnv ...st
 		// OS for one: in a browser that is process.cwd(), which throws, and
 		// under TinyGo a throw out of a JS call is a panic, not an error —
 		// every TinyGo build with a shell stopped as it started.
-		virtualDir("/home/user"),
+		virtualDir(directory),
 	)
 	if err != nil {
 		return nil, err
+	}
+	if options.BinStubsSkipped {
+		return s, nil
 	}
 	if err := s.PopulateBin(); err != nil {
 		return nil, err
@@ -156,12 +246,12 @@ func (s *Shell) start(env []string, stdin io.Reader, stdout, stderr io.Writer, o
 	return nil
 }
 
-// UseHistory gives the interpreter's history builtin a history list. The
-// interpreter never reads input lines itself, so only the line editor above it
-// has one; call this with [LineEditor.History] and [LineEditor.ClearHistory]
-// once the editor exists.
+// UseHistory gives the history builtin a history list. The interpreter never
+// reads input lines itself, so only the line editor above it has one; call this
+// with [LineEditor.History] and [LineEditor.ClearHistory] once the editor exists.
 func (s *Shell) UseHistory(list func() []string, clear func()) error {
-	return interp.History(list, clear)(s.Runner)
+	s.historyList, s.historyClear = list, clear
+	return nil
 }
 
 // PopulateBin creates a stub file in /bin for every registered applet
@@ -194,8 +284,8 @@ func Seed(vfs afero.Fs) error {
 	files := map[string]string{
 		"/etc/motd": "welcome to websh — a bash-like shell running entirely in your browser\n",
 		"/home/user/readme.md": "# websh\n\n" +
-			"This shell is github.com/0magnet/sh (a fork of mvdan.cc/sh) running\n" +
-			"in WebAssembly behind an xterm-go terminal. The filesystem you are\n" +
+			"This shell is mvdan.cc/sh running in WebAssembly behind an\n" +
+			"xterm-go terminal. The filesystem you are\n" +
 			"looking at lives in memory.\n\n" +
 			"Things to try:\n" +
 			"  ls /bin        # every available command lives here\n" +
@@ -303,10 +393,10 @@ func (s *Shell) Exited() bool { return s.exited }
 
 // resolve makes a path absolute against the interpreter cwd.
 func resolve(ctx context.Context, path string) string {
-	if filepath.IsAbs(path) {
-		return filepath.Clean(path)
+	if slashpath.IsAbs(path) {
+		return slashpath.Clean(path)
 	}
-	return filepath.Join(interp.HandlerCtx(ctx).Dir, path)
+	return slashpath.Join(interp.HandlerCtx(ctx).Dir, path)
 }
 
 // discard is a /dev/null ReadWriteCloser.
@@ -350,8 +440,17 @@ func (s *Shell) readDirHandler(ctx context.Context, path string) ([]fs.DirEntry,
 // builtins that interp recognizes but does not implement (bash's
 // `help`), so our applets can take over.
 func (s *Shell) callHandler(ctx context.Context, args []string) ([]string, error) {
+	if s.callFirst != nil {
+		var err error
+		if args, err = s.callFirst(ctx, args); err != nil {
+			return args, err
+		}
+	}
 	if len(args) > 0 && args[0] == "help" {
 		args = append([]string{"websh-help"}, args[1:]...)
+	}
+	if len(args) > 0 {
+		args = standInRename(args)
 	}
 	return args, nil
 }
@@ -359,6 +458,13 @@ func (s *Shell) callHandler(ctx context.Context, args []string) ([]string, error
 // execHandler dispatches commands to applets instead of the OS.
 func (s *Shell) execHandler(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 	return func(ctx context.Context, args []string) error {
+		if run, ok := standIns[strings.TrimPrefix(args[0], standInPrefix)]; ok && strings.HasPrefix(args[0], standInPrefix) {
+			hc := interp.HandlerCtx(ctx)
+			if code := run(ctx, s, &hc, args[1:]); code != 0 {
+				return interp.ExitStatus(code)
+			}
+			return nil
+		}
 		if applet, ok := s.runsApplet(interp.HandlerCtx(ctx), args[0]); ok {
 			hc := interp.HandlerCtx(ctx)
 			code := applet.run(ctx, s, &hc, args[1:])

@@ -774,8 +774,9 @@
 	//     process's sinks on the page. Routing them through the filesystem would
 	//     land them in the OWNER's active stdio, which belongs to whatever the
 	//     main thread happens to be running.
-	//   - stdin, which reads EOF, matching pipeSource: the toolchain's children
-	//     do not read stdin, and a blocking stdin would need a second channel.
+	//   - stdin, which reads EOF unless opts.stdin is "pipe". Then fd 0 reads a
+	//     jsfs pipe through the bridge, waiting for bytes as a read of a
+	//     terminal does, and the handle's stdin writes the other end.
 	//
 	// The compiled module is posted rather than the program bytes: a
 	// WebAssembly.Module is structured-cloneable, so the page's compile cache is
@@ -799,8 +800,11 @@
 self.onmessage = async (ev) => {
   const m = ev.data;
   try {
-    importScripts(m.assets.fsbridge, m.assets.wasmExec);
+    // The filesystem before the loader: TinyGo's decides when it loads whether
+    // there is a globalThis.fs, and without one answers every file call ENOSYS.
+    importScripts(m.assets.fsbridge);
     fsbridge.install(m.sab, { cwd: m.cwd });
+    importScripts(m.assets.wasmExec);
 
     // stdout/stderr go home as messages, not through the filesystem. The buffer
     // is copied first: it is a view onto the wasm instance's memory, and
@@ -824,7 +828,11 @@ self.onmessage = async (ev) => {
       return rawWrite(fd, buf, offset, length, position, cb);
     };
     bridged.read = (fd, buf, offset, length, position, cb) => {
-      if (fd === 0) { queueMicrotask(() => cb(null, 0)); return; }  // stdin: EOF
+      if (fd === 0) {
+        // The parent's stdin pipe when it asked for one, otherwise EOF.
+        if (m.stdinFd >= 0) return rawRead(m.stdinFd, buf, offset, length, null, cb);
+        queueMicrotask(() => cb(null, 0)); return;
+      }
       return rawRead(fd, buf, offset, length, position, cb);
     };
 
@@ -874,7 +882,7 @@ self.onmessage = async (ev) => {
 
 		const cwd = opts.cwd || jsfs.getCwd();
 		const env = Object.assign({}, opts.env || {});
-		let prog = readProgram(argv[0], cwd, env);
+		let prog = programOf(opts, argv[0], cwd, env);
 		const pid = nextPID++;
 		const id = opts.id || ('p' + pid);
 		for (const k of idEnvNames(opts)) env[k] = id;
@@ -891,8 +899,13 @@ self.onmessage = async (ev) => {
 		if (!prog) {
 			myStdio.stderr(new TextEncoder().encode(argv[0] + ': not found\n'));
 			if (rec) rec.exitInfo = { code: 127, crashed: false };
-			return { pid, id, exited: Promise.resolve(127), kill: () => false };
+			return { pid, id, exited: Promise.resolve(127), kill: () => false, stdin: closedStdin };
 		}
+
+		// A stdin pipe: the worker reads its read end through the bridge, the
+		// caller writes the other end through the handle's stdin.
+		let stdinR = -1, stdinW = -1;
+		if (opts.stdin === "pipe") [stdinR, stdinW] = jsfs.pipe();
 
 		const sab = new SharedArrayBuffer(opts.sabBytes || (1 << 20));
 		const stopServing = globalThis.fsbridge.serve(sab);
@@ -907,6 +920,7 @@ self.onmessage = async (ev) => {
 				settled = true;
 				stopServing();
 				w.terminate();
+				closeStdin(stdinR, stdinW);
 				reap(id);
 				if (rec) rec.exitInfo = { code: code, crashed: !!wasCrash };
 				resolve(code);
@@ -943,14 +957,14 @@ self.onmessage = async (ev) => {
 				const mod = await resolveModule(prog);
 				const kind = kindOf(mod);
 				const loader = kind === 'tinygo' ? assets.wasmExecTinyGo : (assets.wasmExecGo || assets.wasmExec);
-				w.postMessage({ sab, mod, argv: argv.slice(), env, cwd, assets: Object.assign({}, assets, { wasmExec: loader }) });
+				w.postMessage({ sab, mod, argv: argv.slice(), env, cwd, stdinFd: stdinR, assets: Object.assign({}, assets, { wasmExec: loader }) });
 			} catch (e) {
 				myStdio.stderr(new TextEncoder().encode('proc: ' + ((e && e.message) || e) + '\n'));
 				w.dispatchEvent(new ErrorEvent('error', { message: String((e && e.message) || e) }));
 			}
 		})();
 
-		return { pid, id, exited, kill: () => terminate() };
+		return { pid, id, exited, kill: () => terminate(), stdin: stdinW >= 0 ? stdinOf(stdinW) : closedStdin };
 	}
 
 	globalThis.proc = {

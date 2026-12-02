@@ -2,6 +2,7 @@ package shell
 
 import (
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -50,15 +51,15 @@ func (s *Shell) Complete(word string, isFirstWord bool) []string {
 		sort.Strings(names)
 		return names
 	}
-	dir, base := filepath.Split(word)
+	dir, base := slashpath.Split(word)
 	search := dir
 	if strings.HasPrefix(search, "~/") && s.native {
-		search = filepath.Join(s.home(), search[2:])
+		search = slashpath.Join(s.home(), search[2:])
 	}
-	if !filepath.IsAbs(search) {
-		search = filepath.Join(s.Dir(), search)
+	if !slashpath.IsAbs(search) {
+		search = slashpath.Join(s.Dir(), search)
 	}
-	infos, err := afero.ReadDir(s.FS, filepath.Clean(search))
+	infos, err := afero.ReadDir(s.FS, slashpath.Clean(search))
 	if err != nil {
 		return nil
 	}
