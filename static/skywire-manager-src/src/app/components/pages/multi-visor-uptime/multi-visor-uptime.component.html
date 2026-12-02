@@ -131,7 +131,7 @@
         }
 
         @for (r of rows; track trackRow($index, r)) {
-          <div class="up-row" [class.row-offline]="!r.online">
+          <div class="up-row" [class.row-offline]="!r.online" [class.nested-row]="!!r.parent">
             <span class="up-row-pk mono small">
               <span class="dot" [class.online]="r.online" [class.offline]="!r.online"
                     [matTooltip]="(r.online ? 'uptime.online' : 'uptime.offline') | translate"></span>

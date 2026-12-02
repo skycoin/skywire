@@ -84,10 +84,10 @@ templ FleetUptimeBody(f FleetUptime) {
 					</div>
 				}
 				for _, r := range f.Rows {
-					<div class={ "fleet-row", templ.KV("offline", !r.Online) }>
+					<div class={ "fleet-row", templ.KV("offline", !r.Online), templ.KV("nested", r.Parent != "") }>
 						<span class="mono small fleet-pk">
 							<span class={ "dot", templ.KV("on", r.Online), templ.KV("off", !r.Online) }></span>
-							if r.Managed {
+							if r.Managed && !r.ViaSub {
 								<a href={ templ.URL(VisorURL(r.PK, "uptime")) } title={ r.PK } data-label-for={ r.PK }>{ r.PK }</a>
 							} else {
 								<span title={ r.Version }>{ r.PK }</span>

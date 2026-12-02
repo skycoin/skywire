@@ -2523,6 +2523,16 @@ func (rc *rpcClient) HVServiceHealth(pk cipher.PubKey) ([]ServiceHealthEntry, er
 	return out, nil
 }
 
+// HVHostStats returns the host stats of a visor this hypervisor manages,
+// directly or through a sub-hypervisor.
+func (rc *rpcClient) HVHostStats(pk cipher.PubKey) (*HostStatsInfo, error) {
+	var out HostStatsInfo
+	if err := rc.Call("HVHostStats", &pk, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // HVDmsgSessions reads the per-client dmsg sessions snapshot from a remote visor.
 func (rc *rpcClient) HVDmsgSessions(pk cipher.PubKey) (*DmsgClientSessions, error) {
 	var out DmsgClientSessions

@@ -43,6 +43,9 @@ type Node struct {
 	ViaSub   bool
 	Children []Node
 	SubErr   string
+	// Parent is the sub-hypervisor a row is listed under in a flat list
+	// from TreeOrder, or "" for a visor this hypervisor manages.
+	Parent string
 }
 
 // NodeOf turns a visor summary into a row.
@@ -85,6 +88,20 @@ func NodeOf(s visorapi.Summary) Node {
 		n.LastSeen = s.LastSeenAt.Local().Format(time.DateTime)
 	}
 	return n
+}
+
+// TreeOrder lists every visor of the tree, each sub-hypervisor's visors
+// right after its row with Parent set, as the visor list nests them.
+func TreeOrder(ns []Node) []Node {
+	out := make([]Node, 0, len(ns))
+	for _, n := range ns {
+		out = append(out, n)
+		for _, c := range n.Children {
+			c.Parent = n.PK
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Held reports a visor that is not online but not offline either: it is

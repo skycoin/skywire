@@ -79,25 +79,21 @@ var errVisorTimeout = errors.New("the visor did not answer in time")
 func (hv *Hypervisor) ui2Resources(rows bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(remoteVisorTimeout + 10*time.Second)) //nolint:errcheck
-		sums := hv.collectLocalVisorSummaries()
-		out := make([]ui2.ResRow, len(sums))
+		ns := ui2.TreeOrder(ui2NodesOf(hv.visorTree()))
+		out := make([]ui2.ResRow, len(ns))
+		// A visor listed twice, directly and under a sub-hypervisor, is
+		// asked once.
+		first := map[string]int{}
 		var wg sync.WaitGroup
-		for i, s := range sums {
-			out[i] = ui2.ResRow{Node: ui2.NodeOf(s), TxRate: -1, RxRate: -1}
-			if !out[i].Online {
+		for i, n := range ns {
+			out[i] = ui2.ResRow{Node: n, TxRate: -1, RxRate: -1}
+			if _, dup := first[n.PK]; dup || !n.Online {
 				continue
 			}
-			var pk cipher.PubKey
-			if pk.Set(out[i].PK) != nil {
+			first[n.PK] = i
+			api, ok := hv.ui2ResourcesAPI(n)
+			if !ok {
 				continue
-			}
-			api := hv.selfConn.API
-			if pk != hv.c.PK {
-				c, ok := hv.visorConn(pk)
-				if !ok {
-					continue
-				}
-				api = c.API
 			}
 			wg.Add(1)
 			go func(row *ui2.ResRow) {
@@ -112,7 +108,12 @@ func (hv *Hypervisor) ui2Resources(rows bool) http.HandlerFunc {
 			}(&out[i])
 		}
 		wg.Wait()
-		sortResRows(out)
+		for i := range out {
+			if j, ok := first[out[i].PK]; ok && j != i {
+				src := out[j]
+				out[i].Stats, out[i].Err, out[i].TxRate, out[i].RxRate = src.Stats, src.Err, src.TxRate, src.RxRate
+			}
+		}
 		sampled := time.Now().Format(time.TimeOnly)
 		if rows {
 			hv.render(w, r, ui2.ResourceRows(out, sampled))
@@ -122,18 +123,28 @@ func (hv *Hypervisor) ui2Resources(rows bool) http.HandlerFunc {
 	}
 }
 
-// sortResRows orders the rows as the visor list does.
-func sortResRows(rs []ui2.ResRow) {
-	ns := make([]ui2.Node, len(rs))
-	idx := map[string]ui2.ResRow{}
-	for i, r := range rs {
-		ns[i] = r.Node
-		idx[r.PK] = r
+// ui2ResourcesAPI is how to reach a visor of the tree: itself, a direct
+// connection, or through the sub-hypervisor it is listed under.
+func (hv *Hypervisor) ui2ResourcesAPI(n ui2.Node) (visorapi.API, bool) {
+	var pk cipher.PubKey
+	if pk.Set(n.PK) != nil {
+		return nil, false
 	}
-	ui2.SortNodes(ns)
-	for i, n := range ns {
-		rs[i] = idx[n.PK]
+	if pk == hv.c.PK {
+		return hv.selfConn.API, true
 	}
+	if c, ok := hv.visorConn(pk); ok {
+		return c.API, true
+	}
+	var parent cipher.PubKey
+	if n.Parent == "" || parent.Set(n.Parent) != nil {
+		return nil, false
+	}
+	c, ok := hv.visorConn(parent)
+	if !ok || c.API == nil {
+		return nil, false
+	}
+	return newProxiedVisorAPI(pk, c.API), true
 }
 
 func (hv *Hypervisor) ui2VisorResources(live bool) http.HandlerFunc {

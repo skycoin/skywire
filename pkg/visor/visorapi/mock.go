@@ -1781,6 +1781,11 @@ func (mc *mockRPCClient) HVServiceHealth(_ cipher.PubKey) ([]ServiceHealthEntry,
 	return nil, fmt.Errorf("not supported in mock")
 }
 
+// HVHostStats implements API.
+func (mc *mockRPCClient) HVHostStats(_ cipher.PubKey) (*HostStatsInfo, error) {
+	return nil, fmt.Errorf("not supported in mock")
+}
+
 // HVDmsgSessions implements API.
 func (mc *mockRPCClient) HVDmsgSessions(_ cipher.PubKey) (*DmsgClientSessions, error) {
 	return nil, fmt.Errorf("not supported in mock")

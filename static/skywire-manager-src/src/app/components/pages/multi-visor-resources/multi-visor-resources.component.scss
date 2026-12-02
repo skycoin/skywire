@@ -88,3 +88,25 @@
     font-size: 12px;
   }
 }
+
+// Visors a sub-hypervisor manages, nested under its row as in the visor list.
+.child-label {
+  position: relative;
+  padding-left: 28px !important;
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 10px;
+    top: 0;
+    bottom: 50%;
+    width: 12px;
+    border-left: 1px solid rgba(var(--sw-fg-rgb), 0.3);
+    border-bottom: 1px solid rgba(var(--sw-fg-rgb), 0.3);
+  }
+}
+
+.child-card {
+  margin-left: 16px;
+  border-left: 2px solid rgba(var(--sw-fg-rgb), 0.2);
+}

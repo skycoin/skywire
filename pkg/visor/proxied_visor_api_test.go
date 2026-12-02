@@ -7,6 +7,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -50,4 +51,33 @@ func TestProxiedVisorAppCalls(t *testing.T) {
 	require.Equal(t, "skysocks", app.Name)
 	_, err = p.App("missing")
 	require.Error(t, err)
+}
+
+// subHVHostStats answers host stats for the visors of a sub-hypervisor.
+type subHVHostStats struct {
+	visorapi.API
+	asked []cipher.PubKey
+}
+
+func (s *subHVHostStats) HVHostStats(pk cipher.PubKey) (*visorapi.HostStatsInfo, error) {
+	s.asked = append(s.asked, pk)
+	return &visorapi.HostStatsInfo{CPUPercent: 42}, nil
+}
+
+func TestUI2ResourcesReachSubHypervisorVisors(t *testing.T) {
+	hv := newKnownTestHV(t.TempDir())
+	subPK, _ := cipher.GenerateKeyPair()
+	farPK, _ := cipher.GenerateKeyPair()
+	sub := &subHVHostStats{}
+	hv.remoteVisors[subPK] = Conn{API: sub}
+
+	api, ok := hv.ui2ResourcesAPI(ui2.Node{PK: farPK.Hex(), Parent: subPK.Hex(), ViaSub: true})
+	require.True(t, ok, "a second level visor is reached through its sub-hypervisor")
+	st, err := ui2HostStats(api)
+	require.NoError(t, err)
+	require.Equal(t, 42.0, st.CPUPercent)
+	require.Equal(t, []cipher.PubKey{farPK}, sub.asked)
+
+	_, ok = hv.ui2ResourcesAPI(ui2.Node{PK: farPK.Hex()})
+	require.False(t, ok, "a visor with no connection and no sub-hypervisor is not asked")
 }

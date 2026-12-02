@@ -809,6 +809,18 @@ func (v *Visor) HVServiceHealth(pk cipher.PubKey) ([]visorapi.ServiceHealthEntry
 	return sub.HVServiceHealth(pk)
 }
 
+// HVHostStats returns the host stats of the visor identified by pk.
+func (v *Visor) HVHostStats(pk cipher.PubKey) (*visorapi.HostStatsInfo, error) {
+	direct, sub, err := v.hvDispatch(pk)
+	if err != nil {
+		return nil, err
+	}
+	if direct != nil {
+		return direct.HostStats()
+	}
+	return sub.HVHostStats(pk)
+}
+
 // HVDmsgSessions returns the per-client dmsg sessions snapshot for
 // the visor identified by pk. Locally — short-circuits to the
 // in-process visor; remotely — forwards over the hypervisor proxy.

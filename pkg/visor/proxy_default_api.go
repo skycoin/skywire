@@ -1346,6 +1346,10 @@ func (proxyDefaultAPI) HVServiceHealth(_ cipher.PubKey) ([]visorapi.ServiceHealt
 	return nil, ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) HVHostStats(_ cipher.PubKey) (*visorapi.HostStatsInfo, error) {
+	return nil, ErrProxyNotSupported
+}
+
 func (proxyDefaultAPI) HVDmsgSessions(_ cipher.PubKey) (*visorapi.DmsgClientSessions, error) {
 	return nil, ErrProxyNotSupported
 }

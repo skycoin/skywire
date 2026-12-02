@@ -58,7 +58,7 @@
               <td>
                 <span [ngClass]="r.node.online ? 'dot-green' : 'dot-red'" class="dot"></span>
               </td>
-              <td>
+              <td [class.child-label]="!!r.parent">
                 <div>{{ r.node.label || r.node.localPk }}</div>
                 <div class="visor-pk mono small">{{ r.node.localPk }}</div>
                 @if (r.error) {
@@ -114,7 +114,7 @@
         <div class="d-md-none">
           @for (r of rows; track trackRow($index, r)) {
             <a class="mobile-card-link" [routerLink]="r.node.online ? ['/nodes', r.node.localPk, 'resources'] : null">
-              <div class="mobile-card">
+              <div class="mobile-card" [class.child-card]="!!r.parent">
                 <div class="mobile-header">
                   <span [ngClass]="r.node.online ? 'dot-green' : 'dot-red'" class="dot"></span>
                   <strong class="ml-2">{{ r.node.label || r.node.localPk }}</strong>

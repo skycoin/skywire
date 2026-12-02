@@ -306,3 +306,10 @@
 .version-history-latest {
   margin-top: 6px;
 }
+
+// Visors a sub-hypervisor manages, nested under its bar as in the visor list.
+.up-row.nested-row .up-row-pk {
+  padding-left: 16px;
+  margin-left: 4px;
+  border-left: 1px solid rgba(var(--sw-fg-rgb), 0.3);
+}

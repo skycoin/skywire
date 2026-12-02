@@ -17,12 +17,12 @@ func TestFleetUptimeOf(t *testing.T) {
 		{PK: "b", Daily: map[string]string{"2026-11-10": "50.00"},
 			Timeline: map[string]string{"2026-11-10": strings.Repeat(" ", 144) + strings.Repeat(".", 144)}},
 	}
-	f := FleetUptimeOf(sums, map[string]bool{"a": true}, false, 7, now)
+	f := FleetUptimeOf(sums, []Node{{PK: "a"}}, false, 7, now)
 	require.Len(t, f.Rows, 1, "only managed visors unless all is asked for")
 	require.Equal(t, 99.5, f.Rows[0].RecentPct)
 	require.Equal(t, 1, f.Managed)
 
-	f = FleetUptimeOf(sums, map[string]bool{"a": true}, true, 7, now)
+	f = FleetUptimeOf(sums, []Node{{PK: "a"}}, true, 7, now)
 	require.Len(t, f.Rows, 2)
 	require.Equal(t, "a", f.Rows[0].PK, "best window first")
 	require.Equal(t, 48, f.Blocks, "nothing to trim: a has data from the first hour and the future hours stay")
@@ -33,6 +33,37 @@ func TestFleetUptimeOf(t *testing.T) {
 	require.Equal(t, 50.0, f.Rows[1].RecentPct, "the latest day when today has none")
 	require.Equal(t, "<1%", FleetPct(0.5))
 	require.Equal(t, "100%", FleetPct(99.96))
+}
+
+func TestFleetUptimeOfNestsSubHypervisorVisors(t *testing.T) {
+	now := time.Date(2026, 11, 11, 23, 55, 0, 0, time.UTC)
+	bar := func(up int) map[string]string {
+		return map[string]string{"2026-11-11": strings.Repeat(".", up) + strings.Repeat(" ", 288-up)}
+	}
+	sums := []FleetSummary{
+		{PK: "hv", Timeline: bar(288)},
+		{PK: "sub", Timeline: bar(100)},
+		{PK: "far1", Timeline: bar(50)},
+		{PK: "far2", Timeline: bar(200)},
+		{PK: "plain", Timeline: bar(150)},
+		{PK: "stranger", Timeline: bar(250)},
+	}
+	tree := []Node{{PK: "hv"}, {PK: "sub", Children: []Node{{PK: "far1", ViaSub: true}, {PK: "far2", ViaSub: true}}}, {PK: "plain"}}
+	f := FleetUptimeOf(sums, tree, false, 1, now)
+	var got []string
+	for _, r := range f.Rows {
+		got = append(got, r.Parent+">"+r.PK)
+	}
+	require.Equal(t, []string{">hv", ">plain", ">sub", "sub>far2", "sub>far1"}, got,
+		"the second level follows its sub-hypervisor, best window first at each level")
+	require.Equal(t, 5, f.Managed, "a visor of a sub-hypervisor counts as managed")
+
+	f = FleetUptimeOf(sums, tree, true, 1, now)
+	require.Len(t, f.Rows, 6)
+	require.Equal(t, "stranger", f.Rows[1].PK, "an unmanaged visor sorts among the top level")
+	out := renderEN(t, FleetUptimeBody(f))
+	require.Contains(t, out, `class="fleet-row offline nested"`)
+	require.NotContains(t, out, `visors/far1/uptime`, "a visor only a sub-hypervisor manages does not open here")
 }
 
 func TestVersionHistoryOf(t *testing.T) {

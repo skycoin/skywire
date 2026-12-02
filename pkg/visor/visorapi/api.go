@@ -164,6 +164,7 @@ type Hypervisors interface {
 	HVReload(pk cipher.PubKey) error
 	HVShutdown(pk cipher.PubKey) error
 	HVServiceHealth(pk cipher.PubKey) ([]ServiceHealthEntry, error)
+	HVHostStats(pk cipher.PubKey) (*HostStatsInfo, error)
 	HVDmsgSessions(pk cipher.PubKey) (*DmsgClientSessions, error)
 	HVDmsgConnectAll(pk cipher.PubKey) (*DmsgConnectAllResult, error)
 	HVSetDmsgSessionsCount(pk cipher.PubKey, count int) (*DmsgConnectAllResult, error)

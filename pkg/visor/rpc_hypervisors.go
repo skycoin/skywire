@@ -228,6 +228,21 @@ func (r *RPC) HVServiceHealth(pk *cipher.PubKey, out *[]visorapi.ServiceHealthEn
 	return nil
 }
 
+// HVHostStats returns the host stats of a remote visor.
+func (r *RPC) HVHostStats(pk *cipher.PubKey, out *visorapi.HostStatsInfo) (err error) {
+	defer rpcutil.LogCall(r.log, "HVHostStats", pk)(out, &err)
+	v, ok := r.visor.(*Visor)
+	if !ok {
+		return fmt.Errorf("not a visor instance")
+	}
+	st, sErr := v.HVHostStats(*pk)
+	if sErr != nil {
+		return sErr
+	}
+	*out = *st
+	return nil
+}
+
 // HVDmsgSessions returns the per-client dmsg sessions snapshot of a remote visor.
 func (r *RPC) HVDmsgSessions(pk *cipher.PubKey, out *visorapi.DmsgClientSessions) (err error) {
 	defer rpcutil.LogCall(r.log, "HVDmsgSessions", pk)(out, &err)
