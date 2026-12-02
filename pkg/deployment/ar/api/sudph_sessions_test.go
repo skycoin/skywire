@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	kcp "github.com/0magnet/kcp-go/v5"
 	"github.com/stretchr/testify/require"
-	kcp "github.com/xtaci/kcp-go/v5"
 )
 
 func TestSudphSessionsCountsAndFrees(t *testing.T) {

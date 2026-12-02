@@ -146,6 +146,9 @@ github.com/0magnet/gotop/v4/widgets
 # github.com/0magnet/img2txt-go v0.0.1-0.20261125222217-cb06518f5b4d
 ## explicit; go 1.26.0
 github.com/0magnet/img2txt-go/shape
+# github.com/0magnet/kcp-go/v5 v5.6.84
+## explicit; go 1.26.0
+github.com/0magnet/kcp-go/v5
 # github.com/0magnet/lolcat-go v0.0.1-0.20261013220959-57aa27491489
 ## explicit; go 1.25.0
 github.com/0magnet/lolcat-go/lol
@@ -1312,9 +1315,6 @@ github.com/vishvananda/netns
 # github.com/wlynxg/anet v0.0.5
 ## explicit; go 1.20
 github.com/wlynxg/anet
-# github.com/xtaci/kcp-go/v5 v5.7.2-0.20261030040500-3df49a437a24
-## explicit; go 1.26.0
-github.com/xtaci/kcp-go/v5
 # github.com/xtaci/smux v1.5.60
 ## explicit; go 1.24.0
 github.com/xtaci/smux
