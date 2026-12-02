@@ -3,8 +3,6 @@ package shell
 import (
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 )
 
 // Applet output goes to a terminal or to the next stage of a pipeline. When
@@ -43,16 +41,6 @@ func write(w io.Writer, b []byte) {
 // because there a failure means the write never landed.
 func closeRead(c io.Closer) {
 	_ = c.Close() //nolint:errcheck // see the comment above
-}
-
-// numericKey is the sort key used by `sort -n`. Input that is not a number
-// sorts as zero, matching how sort(1) treats non-numeric lines.
-func numericKey(line string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil {
-		return 0
-	}
-	return n
 }
 
 // readByte reads one byte of a terminal escape sequence. A read error yields 0,

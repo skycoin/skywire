@@ -9,8 +9,8 @@ import (
 	"io"
 
 	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/interp"
 	"github.com/itchyny/gojq"
+	"mvdan.cc/sh/v3/interp"
 )
 
 func init() {

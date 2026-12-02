@@ -41,10 +41,10 @@ import (
 	"syscall/js"
 
 	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/interp"
 	"github.com/0magnet/websh/shell"
 	"github.com/0magnet/websh/shell/browser"
 	"github.com/0magnet/websh/web"
+	"mvdan.cc/sh/v3/interp"
 )
 
 // wasmShellFS is the ONE in-tab filesystem shared by every websh terminal and

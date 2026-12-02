@@ -64,7 +64,9 @@ a few page-global primitives:
   cross-origin isolation (COOP/COEP) for `SharedArrayBuffer`; without it
   `spawnWorker` refuses and callers fall back to `proc.spawn`;
   `proc.OffThreadAvailable()` says which to expect, and `Cmd.OffThread` in the
-  Go adapter falls back on its own.
+  Go adapter falls back on its own. `stdin: "pipe"` works for a worker child
+  too: its reads of fd 0 wait on a jsfs pipe through the same bridge, so a
+  program that reads its input need not run on the page thread.
 - **`vnet-sw.js`** — a service worker that turns vnet ports into same-origin
   URLs, `/vnet/<port>/...`, so an iframe can load an in-page server with
   native resolution. The page calls `vnet.enableSW()`; `bottle.VNetSWJS()`

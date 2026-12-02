@@ -9,8 +9,8 @@ require (
 	github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340
 	github.com/0magnet/bbolt v1.5.1-0.20261004204806-45fff0d5382d
 	github.com/0magnet/bitree v0.0.1-0.20261019212016-c15975be5d89
-	github.com/0magnet/bottle v0.0.1-0.20261028202309-2b922f28f74e
-	github.com/0magnet/calvin v0.0.1-0.20261123113739-17ec6c31723c
+	github.com/0magnet/bottle v0.0.1-0.20261128194400-933074d2002b
+	github.com/0magnet/calvin v0.0.1-0.20261125222219-4228c77b6748
 	github.com/0magnet/coloredcobra v1.0.4-0.20261012213101-faa6bd8f94c5
 	github.com/0magnet/cosmos-go v0.0.1-0.20261106130325-ce8fe4be8ffe
 	github.com/0magnet/desk v0.0.3-0.20261020181434-20cf2197122e
@@ -30,14 +30,13 @@ require (
 	github.com/0magnet/progterm v0.0.0-20261115125930-9c2f90286356
 	github.com/0magnet/realorigin v0.2.4-0.20261013224605-2a5caf0f6585
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
-	github.com/0magnet/sh/v3 v3.13.2-0.20261024150911-145e01c63128
 	github.com/0magnet/spheregraph v0.0.1-0.20261013221036-b8e448a97be5
 	github.com/0magnet/termanim v0.0.1-0.20261125035614-47ce7bc89a83
 	github.com/0magnet/webrtc/v4 v4.2.24
-	github.com/0magnet/websh v0.0.1-0.20261114122934-ffd57803ff74
+	github.com/0magnet/websh v0.0.1-0.20261202193304-984105f67b56
 	github.com/0magnet/wfdrive v0.3.3-0.20261013224635-8e5aa89d1aa6
-	github.com/0magnet/winbox-go v0.0.1-0.20261109140257-4c5c0e948cd6
-	github.com/0magnet/wisp v0.0.0-20261028112650-b15df570c542
+	github.com/0magnet/winbox-go v0.0.1-0.20261126152900-d5f76c817f58
+	github.com/0magnet/wisp v0.0.0-20261123111726-3f9b5e8027cd
 	github.com/0magnet/yamux v0.1.3-0.20261104192149-fa611686e2cf
 	github.com/ActiveState/termtest/conpty v0.5.0
 	github.com/AudriusButkevicius/pfilter v0.0.12
@@ -116,7 +115,7 @@ require (
 	github.com/zcalusic/sysinfo v1.2.3
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
 	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
@@ -127,6 +126,7 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	gopkg.in/telebot.v3 v3.3.8
 	gvisor.dev/gvisor v0.0.0-20261116051058-bf94a54a4f12
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
@@ -135,7 +135,7 @@ require (
 	github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb // indirect
 	github.com/0magnet/img2txt-go v0.0.1-0.20261123111343-1b18c2c35849 // indirect
 	github.com/0magnet/u-root v0.16.1-0.20261003214924-44e47b732754 // indirect
-	github.com/0magnet/xterm-go v0.0.1-0.20261113221359-36e33e634de1 // indirect
+	github.com/0magnet/xterm-go v0.0.1-0.20261123110635-ef9c274ca8f7 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/MichaelMure/go-term-text v0.3.1 // indirect
@@ -272,7 +272,6 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.0 // indirect
 	modernc.org/sqlite v1.63.0 // indirect
-	mvdan.cc/sh/v3 v3.14.1 // indirect
 )
 
 // IT IS FORBIDDEN TO USE REPLACE DIRECTIVES

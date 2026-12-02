@@ -25,8 +25,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0magnet/sh/v3/interp"
 	"github.com/0magnet/websh/shell"
+	"mvdan.cc/sh/v3/interp"
 
 	"github.com/skycoin/skywire/pkg/proxyenv"
 )

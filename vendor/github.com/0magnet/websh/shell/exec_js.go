@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/0magnet/bottle/proc"
-	"github.com/0magnet/sh/v3/expand"
-	"github.com/0magnet/sh/v3/interp"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/interp"
 
 	"github.com/0magnet/websh/widget"
 )
@@ -69,7 +69,9 @@ func (s *Shell) execExternal(ctx context.Context, args []string) (int, bool) {
 		}
 	}
 
-	tty := s.Size != nil && s.IsTerminal != nil && s.IsTerminal(hc.Stdout)
+	// A program the embedder runs in a Worker has no terminal of its own.
+	c.OffThread = s.OffThread != nil && s.OffThread(args) && proc.OffThreadAvailable()
+	tty := !c.OffThread && s.Size != nil && s.IsTerminal != nil && s.IsTerminal(hc.Stdout)
 	hc.Env.Each(func(name string, vr expand.Variable) bool {
 		if vr.IsSet() {
 			c.Env = append(c.Env, name+"="+vr.String())

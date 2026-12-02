@@ -44,8 +44,9 @@ type Cmd struct {
 	// OffThread runs the child in a Worker instead of on the page's one JS
 	// thread, so a long build does not freeze the tab. The child still sees
 	// this tab's filesystem -- it reaches jsfs over a blocking channel -- but
-	// not its vnet, and its stdin reads EOF. Suitable for compute like
-	// cmd/compile and cmd/link; not for a child that listens or dials.
+	// not its vnet or a terminal. Its stdin works as on the page thread.
+	// Suitable for compute like cmd/compile and cmd/link, and for a program
+	// that must not hold the page; not for a child that listens or dials.
 	//
 	// It needs cross-origin isolation, which is a property of how the page was
 	// served (COOP/COEP headers). Where that is missing, Run falls back to an
@@ -163,13 +164,13 @@ func (c *Cmd) Start() (*Process, error) {
 		opts.Set("stderr", fn(p.out.sink(c.Stderr)))
 	}
 
+	if c.Stdin != nil || c.stdin != nil {
+		opts.Set("stdin", "pipe")
+	}
 	method := "spawn"
 	if c.OffThread && OffThreadAvailable() {
-		method = "spawnWorker" // a worker child's stdin reads EOF, and it has no terminal
+		method = "spawnWorker" // a worker child has no terminal
 	} else {
-		if c.Stdin != nil || c.stdin != nil {
-			opts.Set("stdin", "pipe")
-		}
 		if c.TTY != nil {
 			t := js.Global().Get("Object").New()
 			t.Set("cols", c.TTY.Cols)
@@ -187,15 +188,11 @@ func (c *Cmd) Start() (*Process, error) {
 	p.v = proc.Call(method, opts)
 	p.ID = p.v.Get("id").String()
 	p.Pid = p.v.Get("pid").Int()
-	if method == "spawn" {
-		switch {
-		case c.stdin != nil:
-			c.stdin.set(p.v.Get("stdin"))
-		case c.Stdin != nil:
-			go feed(c.Stdin, p.v.Get("stdin"))
-		}
-	} else if c.stdin != nil {
-		c.stdin.set(js.Null())
+	switch {
+	case c.stdin != nil:
+		c.stdin.set(p.v.Get("stdin"))
+	case c.Stdin != nil:
+		go feed(c.Stdin, p.v.Get("stdin"))
 	}
 	go p.out.run()
 	go func() {

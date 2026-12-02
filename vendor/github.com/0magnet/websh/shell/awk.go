@@ -9,10 +9,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/0magnet/afero"
-	"github.com/0magnet/sh/v3/interp"
 	goawkinterp "github.com/benhoyt/goawk/interp"
 	"github.com/benhoyt/goawk/parser"
+
+	"github.com/0magnet/afero"
+	"mvdan.cc/sh/v3/interp"
 )
 
 func init() {
@@ -54,6 +55,8 @@ func runAwk(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []str
 		Output: hc.Stdout,
 		Error:  hc.Stderr,
 		Vars:   vars,
+		// A virtual file ends lines with \n on every host, Windows too.
+		NewlineOutput: goawkinterp.RawNewlineMode,
 	}
 	if fieldSep != "" {
 		config.Vars = append(config.Vars, "FS", fieldSep)

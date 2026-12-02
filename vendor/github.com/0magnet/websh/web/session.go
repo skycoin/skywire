@@ -100,6 +100,10 @@ type Options struct {
 	// carries on as though the hook were not set.
 	Exec func(ctx context.Context, args []string) (code int, handled bool)
 
+	// OffThread picks the programs from the filesystem that run in a Worker,
+	// see shell.Shell.OffThread.
+	OffThread func(args []string) bool
+
 	// OnExit runs when the shell exits — the `exit` builtin, or anything
 	// else that makes the interpreter report an exiting shell — on the
 	// shell's goroutine, and no further prompt is written.
@@ -282,6 +286,7 @@ func NewSession(el js.Value, opt Options) (*Session, error) {
 		s.rawInput = on
 	}
 	sh.Exec = opt.Exec
+	sh.OffThread = opt.OffThread
 	sh.Size = func() (int, int) { return s.Term.Core.Cols(), s.Term.Core.Rows() }
 	sh.IsTerminal = func(w io.Writer) bool {
 		tw, ok := w.(*termWriter)
