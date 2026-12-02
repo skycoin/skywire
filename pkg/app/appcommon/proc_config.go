@@ -363,10 +363,19 @@ func SetInternalAppEnv(key ProcKey, envs []string) {
 	internalAppEnvOwnersMu.Lock()
 	defer internalAppEnvOwnersMu.Unlock()
 	for _, env := range envs {
-		if k, v, ok := strings.Cut(env, "="); ok {
-			_ = os.Setenv(k, v) //nolint:errcheck
-			internalAppEnvOwners[k] = key
+		k, v, ok := strings.Cut(env, "=")
+		if !ok {
+			continue
 		}
+		// A var the process had before any app, like the HOME the launcher
+		// passes on, stays the process's: unsetting it at exit would lose it.
+		if _, owned := internalAppEnvOwners[k]; !owned {
+			if _, set := os.LookupEnv(k); set {
+				continue
+			}
+		}
+		_ = os.Setenv(k, v) //nolint:errcheck
+		internalAppEnvOwners[k] = key
 	}
 }
 
