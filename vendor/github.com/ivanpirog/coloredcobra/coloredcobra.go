@@ -104,7 +104,7 @@ func Init(cfg *Config) {
 	//
 	// Add extra line breaks for headings
 	//
-	if cfg.NoExtraNewlines == false {
+	if !cfg.NoExtraNewlines {
 		tpl = strings.NewReplacer(
 			"Usage:", "\nUsage:\n",
 			"Aliases:", "\nAliases:\n",
@@ -155,7 +155,7 @@ func Init(cfg *Config) {
 
 		// Patch usage template
 		re := regexp.MustCompile(`(?i){{\s*rpad\s+.Name\s+.NamePadding\s*}}`)
-		tpl = re.ReplaceAllLiteralString(tpl, "{{rpad (CommandStyle .Name) (sum .NamePadding 12)}}")
+		tpl = re.ReplaceAllLiteralString(tpl, "{{rpad (CommandStyle .Name) (sum .NamePadding 15)}}")
 
 		re = regexp.MustCompile(`(?i){{\s*rpad\s+.CommandPath\s+.CommandPathPadding\s*}}`)
 		tpl = re.ReplaceAllLiteralString(tpl, "{{rpad (CommandStyle .CommandPath) (sum .CommandPathPadding 12)}}")
@@ -219,7 +219,7 @@ func Init(cfg *Config) {
 
 				// Styling short and full flags (-f, --flag)
 				if cf != nil {
-					re := regexp.MustCompile(`(--?\S+)`)
+					re := regexp.MustCompile(`\s(--?\S+)`)
 					for _, flag := range re.FindAllString(lines[k], 2) {
 						lines[k] = strings.Replace(lines[k], flag, cf.Sprint(flag), 1)
 					}
@@ -293,9 +293,15 @@ func Init(cfg *Config) {
 	}
 
 	// Apply patched template
-	cfg.RootCmd.SetUsageTemplate(tpl)
+	if templatedHelp {
+		cfg.RootCmd.SetUsageTemplate(tpl)
+	}
 	// Debug line, uncomment when needed
 	// fmt.Println(tpl)
+
+	// Under TinyGo and in js builds, a template-free colored renderer instead,
+	// with the same colors from cfg (manualhelp_tinygo.go). A no-op elsewhere.
+	installManualHelp(cfg)
 }
 
 // getColor decodes color param and returns color.Color object

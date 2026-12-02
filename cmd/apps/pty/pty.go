@@ -5,7 +5,7 @@
 package main
 
 import (
-	cc "github.com/0magnet/coloredcobra"
+	cc "github.com/ivanpirog/coloredcobra"
 	"github.com/spf13/cobra"
 
 	"github.com/skycoin/skywire/cmd/apps/pty/commands"

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	kcp "github.com/0magnet/kcp-go/v5"
 	"github.com/stretchr/testify/require"
+	kcp "github.com/xtaci/kcp-go/v5"
 )
 
 // A peer that stops acking fills the KCP send window. Writes to it must
