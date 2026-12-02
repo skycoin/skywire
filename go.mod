@@ -10,32 +10,30 @@ require (
 	github.com/0magnet/bbolt v1.5.1-0.20261004204806-45fff0d5382d
 	github.com/0magnet/bitree v0.0.1-0.20261019212016-c15975be5d89
 	github.com/0magnet/bottle v0.0.1-0.20261128194400-933074d2002b
-	github.com/0magnet/calvin v0.0.1-0.20261125222219-4228c77b6748
-	github.com/0magnet/coloredcobra v1.0.4-0.20261012213101-faa6bd8f94c5
-	github.com/0magnet/cosmos-go v0.0.1-0.20261106130325-ce8fe4be8ffe
-	github.com/0magnet/desk v0.0.3-0.20261020181434-20cf2197122e
-	github.com/0magnet/desk/panes v0.0.1-0.20261014102802-0dc854720e7a
+	github.com/0magnet/calvin v0.0.1-0.20261202204712-d5f13fc85265
+	github.com/0magnet/cosmos-go v0.0.1-0.20261202205826-89ef26ac5120
+	github.com/0magnet/desk v0.0.3-0.20261130171522-dcd47363e628
+	github.com/0magnet/desk/panes v0.0.1-0.20261202211005-06b6a62c963f
 	github.com/0magnet/gio v0.10.4-0.20261029010759-891505dea57f
 	github.com/0magnet/gobrpc v0.0.1-0.20261023160255-9d9e8694d21a
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261013224534-da4158f4280a
 	github.com/0magnet/gotop/v4 v4.2.1-0.20261013215112-c72a4dc29a54
-	github.com/0magnet/kcp-go/v5 v5.6.84
 	github.com/0magnet/lolcat-go v0.0.1-0.20261013220959-57aa27491489
 	github.com/0magnet/metrics v1.44.1-0.20261104204112-415e795e7886
-	github.com/0magnet/netscrape v0.0.1-0.20261013224547-9fae42cd783b
+	github.com/0magnet/netscrape v0.0.1-0.20261202205836-c7163fdaf4cd
 	github.com/0magnet/osnotify v0.0.1-0.20261013221008-334ed955239e
 	github.com/0magnet/plot-go v0.0.2-0.20261013224559-d646d2eb8b5d
-	github.com/0magnet/progkit v0.0.0-20261115125834-6c01bc622bde
-	github.com/0magnet/progterm v0.0.0-20261115125930-9c2f90286356
-	github.com/0magnet/realorigin v0.2.4-0.20261013224605-2a5caf0f6585
+	github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87
+	github.com/0magnet/progterm v0.0.0-20261202210959-06ce9fd3f636
+	github.com/0magnet/realorigin v0.2.4-0.20261202210344-038c7fab05b9
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261013221036-b8e448a97be5
-	github.com/0magnet/termanim v0.0.1-0.20261125035614-47ce7bc89a83
+	github.com/0magnet/termanim v0.0.1-0.20261202205825-8dba2fb13e91
 	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261202193304-984105f67b56
-	github.com/0magnet/wfdrive v0.3.3-0.20261013224635-8e5aa89d1aa6
-	github.com/0magnet/winbox-go v0.0.1-0.20261126152900-d5f76c817f58
+	github.com/0magnet/websh v0.0.1-0.20261202210137-407db2a23c45
+	github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e
+	github.com/0magnet/winbox-go v0.0.1-0.20261202205821-e268184cfc65
 	github.com/0magnet/wisp v0.0.0-20261123111726-3f9b5e8027cd
 	github.com/0magnet/yamux v0.1.3-0.20261104192149-fa611686e2cf
 	github.com/ActiveState/termtest/conpty v0.5.0
@@ -74,7 +72,7 @@ require (
 	github.com/hanwen/go-fuse/v2 v2.12.1-0.20261104063644-78661f400093
 	github.com/hashicorp/go-version v1.9.0
 	github.com/itchyny/gojq v0.12.20
-	github.com/ivanpirog/coloredcobra v1.0.1
+	github.com/ivanpirog/coloredcobra v1.0.2-0.20261108023330-9f19e1d2ab67
 	github.com/jaypipes/ghw v0.27.0
 	github.com/jfreymuth/pulse v0.1.3
 	github.com/json-iterator/go v1.1.12
@@ -96,7 +94,7 @@ require (
 	github.com/robert-nix/ansihtml v1.0.1
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
-	github.com/skycoin/skycoin v0.28.9-0.20261126073145-a45e69c951d6
+	github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5
 	github.com/soheilhy/cmux v0.1.5
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/spf13/cobra v1.10.2
@@ -109,6 +107,7 @@ require (
 	github.com/toqueteos/webbrowser v1.2.1
 	github.com/vishvananda/netlink v1.3.1
 	github.com/wlynxg/anet v0.0.5
+	github.com/xtaci/kcp-go/v5 v5.7.11
 	github.com/xtaci/smux v1.5.60
 	github.com/xxxserxxx/lingo/v2 v2.0.1
 	github.com/yuin/goldmark v1.8.7
@@ -133,8 +132,7 @@ require (
 	gioui.org/shader v1.0.9 // indirect
 	github.com/0magnet/dtls/v3 v3.1.17 // indirect
 	github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb // indirect
-	github.com/0magnet/img2txt-go v0.0.1-0.20261123111343-1b18c2c35849 // indirect
-	github.com/0magnet/u-root v0.16.1-0.20261003214924-44e47b732754 // indirect
+	github.com/0magnet/img2txt-go v0.0.1-0.20261125222217-cb06518f5b4d // indirect
 	github.com/0magnet/xterm-go v0.0.1-0.20261123110635-ef9c274ca8f7 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
@@ -162,6 +160,7 @@ require (
 	github.com/dunglas/httpsfv v1.1.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/eliukblau/pixterm/pkg/ansimage v0.0.0-20191210081756-9fb6cf8c2f75 // indirect
+	github.com/emmansun/gmsm v0.45.3 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/gdamore/encoding v1.0.1 // indirect
@@ -182,6 +181,7 @@ require (
 	github.com/itchyny/timefmt-go v0.1.9 // indirect
 	github.com/jaypipes/pcidb v1.1.1 // indirect
 	github.com/jezek/xgb v1.3.1 // indirect
+	github.com/juju/ratelimit v1.0.2 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/klauspost/reedsolomon v1.14.2 // indirect
@@ -230,6 +230,7 @@ require (
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
+	github.com/puzpuzpuz/xsync/v4 v4.5.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
@@ -243,13 +244,12 @@ require (
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/stretchr/objx v0.8.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
-	github.com/tjfoc/gmsm v1.4.1 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
+	github.com/u-root/u-root v0.16.1-0.20261202061034-b65ce18830e6 // indirect
 	github.com/valyala/fastrand v1.1.0 // indirect
 	github.com/valyala/histogram v1.2.0 // indirect
 	github.com/vishvananda/netns v0.0.5 // indirect
-	github.com/xtaci/lossyconn v0.0.0-20200209145036-adba10fffc37 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0 // indirect
@@ -261,12 +261,13 @@ require (
 	go.uber.org/mock v0.6.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
-	golang.org/x/exp/shiny v0.0.0-20261113113407-e3970619a1a4 // indirect
+	golang.org/x/exp/shiny v0.0.0-20261201173642-769317750722 // indirect
 	golang.org/x/image v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261110000943-09e21b237f2c // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+	gotest.tools/v3 v3.5.2 // indirect
 	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9 // indirect
 	modernc.org/libc v1.82.13 // indirect
 	modernc.org/mathutil v1.7.1 // indirect

@@ -4,7 +4,7 @@ package main
 import (
 	"github.com/skycoin/skywire/pkg/cmdutil"
 
-	cc "github.com/0magnet/coloredcobra"
+	cc "github.com/ivanpirog/coloredcobra"
 
 	cliedit "github.com/skycoin/skywire/cmd/skywire-cli/commands/edit"
 )

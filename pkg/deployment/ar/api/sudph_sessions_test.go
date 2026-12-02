@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	kcp "github.com/0magnet/kcp-go/v5"
 	"github.com/stretchr/testify/require"
+	kcp "github.com/xtaci/kcp-go/v5"
 )
 
 func TestSudphSessionsCountsAndFrees(t *testing.T) {
@@ -51,6 +51,10 @@ func TestSudphSessionsListenerMap(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return a.sudphSessionsReport(0).ListenerSessions >= 1
 	}, 5*time.Second, 50*time.Millisecond)
+
+	n, ptrs, ok := listenerSessions(a.sudphSessions.lis.Load())
+	require.True(t, ok)
+	require.Len(t, ptrs, n)
 }
 
 // ?closed=N lists closed sessions that are still reachable, by address.

@@ -8,8 +8,8 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 
-	cc "github.com/0magnet/coloredcobra"
 	"github.com/bitfield/script"
+	cc "github.com/ivanpirog/coloredcobra"
 	"github.com/spf13/cobra"
 )
 

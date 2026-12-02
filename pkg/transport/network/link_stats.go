@@ -5,7 +5,7 @@ import (
 	"net"
 	"time"
 
-	kcp "github.com/0magnet/kcp-go/v5"
+	kcp "github.com/xtaci/kcp-go/v5"
 )
 
 // LinkStats is a snapshot of the carrier's own RTT, congestion and loss
