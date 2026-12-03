@@ -100,7 +100,11 @@ func restartOrPrompt(r resolvedConfig) {
 			colorRed, r.configPath, colorReset))
 		return
 	}
-	msg3("No init system in the browser — the visor starts in the foreground after this summary.")
+	where := "the browser"
+	if runtime.GOOS == "android" {
+		where = "the Android app"
+	}
+	msg3("No init system in " + where + ". The visor starts in the foreground after this summary.")
 }
 
 // finishAutoconfig starts the visor in the foreground. This call does
