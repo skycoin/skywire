@@ -107,6 +107,11 @@ type Hypervisor struct {
 	// chat holds the chat tab's profile cache and sent read receipts
 	// (hypervisor_handlers_ui2_chat.go).
 	chat ui2ChatState
+
+	// skychatRemoteTransport reaches a remote visor's skychat over dmsg
+	// (hypervisor_handlers_skychat.go). Tests set it to a fake remote.
+	skychatRemoteTransport http.RoundTripper
+	skychatRemoteOnce      sync.Once
 }
 
 // cachedSummary is one entry in Hypervisor.summaryCache.

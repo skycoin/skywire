@@ -920,7 +920,6 @@
     "connected": "Connected",
     "disconnected": "Disconnected",
     "no-history": "history is off. Add --persist to the skychat app args (skywire cli visor app args skychat) and restart the app",
-    "remote-unavailable": "Chat is only available for the visor this hypervisor runs on. Open the remote visor's own hypervisor or skychat UI to use its chat.",
     "empty": "No messages yet — incoming chats from connected peers will appear here.",
     "peers": "Peers",
     "peers-empty": "No peers yet. Send a message or wait for an incoming chat.",

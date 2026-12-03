@@ -60,10 +60,12 @@ func (m ChatMsg) Body() string {
 
 // Chat is the chat tab.
 type Chat struct {
-	PK     string
-	Remote bool
-	Mode   string // "dm" or "groups"
-	Err    string
+	PK string
+	// Unavailable says why this visor's chat cannot be reached, such as a
+	// remote visor too old to serve it. The page shows it in place of the chat.
+	Unavailable string
+	Mode        string // "dm" or "groups"
+	Err         string
 
 	// Names maps a public key to its contact book or profile name.
 	Names map[string]string

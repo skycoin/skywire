@@ -181,7 +181,7 @@ func (s *ui2ChatState) unread(ms []ui2.ChatMsg) []string {
 func (hv *Hypervisor) ui2ChatAvatar() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		var pk cipher.PubKey
-		if r.PathValue("pk") != hv.c.PK.Hex() || pk.Set(r.FormValue("pk")) != nil {
+		if pk.Set(r.FormValue("pk")) != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -232,8 +232,9 @@ func (hv *Hypervisor) ui2ChatNames(api visorapi.API, pks []string) (map[string]s
 	return names, book
 }
 
-// ui2SkychatCall runs one request against the local skychat app.
-func (hv *Hypervisor) ui2SkychatCall(method, path, query string, body any) ([]byte, int, error) {
+// ui2SkychatCall runs one request against the skychat app of the visor
+// visorPK, the local one in process and a remote one over dmsg.
+func (hv *Hypervisor) ui2SkychatCall(visorPK, method, path, query string, body any) ([]byte, int, error) {
 	var rd *bytes.Reader
 	hdr := http.Header{}
 	if body != nil {
@@ -246,7 +247,19 @@ func (hv *Hypervisor) ui2SkychatCall(method, path, query string, body any) ([]by
 	} else {
 		rd = bytes.NewReader(nil)
 	}
-	code, _, out, err := hv.visor.SkychatProxy(method, path, query, hdr, rd)
+	var (
+		code int
+		out  []byte
+		err  error
+	)
+	switch {
+	case visorPK != hv.c.PK.Hex():
+		code, out, err = hv.skychatRemoteCall(visorPK, method, path, query, hdr, rd)
+	case hv.visor == nil:
+		return nil, 0, errSkychatProxyNoLocal
+	default:
+		code, _, out, err = hv.visor.SkychatProxy(method, path, query, hdr, rd)
+	}
 	if err == nil && code/100 != 2 {
 		err = errors.New(strings.TrimSpace(string(out)))
 		if len(out) == 0 {
@@ -259,11 +272,13 @@ func (hv *Hypervisor) ui2SkychatCall(method, path, query string, body any) ([]by
 // ui2ChatDM fills the direct message view for peer.
 func (hv *Hypervisor) ui2ChatDM(api visorapi.API, c ui2.Chat) ui2.Chat {
 	c.History = true
-	b, code, err := hv.ui2SkychatCall(http.MethodGet, "history", "limit=500", nil)
+	b, code, err := hv.ui2SkychatCall(c.PK, http.MethodGet, "history", "limit=500", nil)
 	var ms []ui2.ChatMsg
 	switch {
 	case code == http.StatusServiceUnavailable:
 		c.History = false
+	case errors.Is(err, errSkychatProxyRemoteOld):
+		c.Unavailable = err.Error()
 	case err != nil:
 		c.Err = err.Error()
 	default:
@@ -273,8 +288,8 @@ func (hv *Hypervisor) ui2ChatDM(api visorapi.API, c ui2.Chat) ui2.Chat {
 	}
 	c = ui2.ChatOf(c, ms)
 	c.Names, c.Contacts = hv.ui2ChatNames(api, c.Peers)
-	c.Notify = hv.ui2ChatNotify()
-	c.Privacy = hv.ui2ChatPrivacy()
+	c.Notify = hv.ui2ChatNotify(c.PK)
+	c.Privacy = hv.ui2ChatPrivacy(c.PK)
 	return c
 }
 
@@ -289,7 +304,7 @@ func (hv *Hypervisor) ui2ChatRead(c ui2.Chat) {
 		return
 	}
 	go func() {
-		if _, _, err := hv.ui2SkychatCall(http.MethodPost, "read-receipt", "", map[string]any{"pk": c.Peer, "ids": ids}); err != nil {
+		if _, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "read-receipt", "", map[string]any{"pk": c.Peer, "ids": ids}); err != nil {
 			hv.logger.WithError(err).Debug("chat read receipt")
 		}
 	}()
@@ -297,7 +312,7 @@ func (hv *Hypervisor) ui2ChatRead(c ui2.Chat) {
 
 // ui2ChatRooms fills the room view for the selected room.
 func (hv *Hypervisor) ui2ChatRooms(api visorapi.API, c ui2.Chat, group string) ui2.Chat {
-	c.Notify = hv.ui2ChatNotify()
+	c.Notify = hv.ui2ChatNotify(c.PK)
 	gs, err := api.GroupList()
 	if err != nil {
 		c.Err = err.Error()
@@ -373,14 +388,14 @@ func (hv *Hypervisor) ui2ChatLoad(api visorapi.API, c ui2.Chat, group string) ui
 	if c.Mode != "groups" {
 		c.Err = dmErr
 	}
-	c.Pins = hv.ui2ChatPins()
+	c.Pins = hv.ui2ChatPins(c.PK)
 	return c
 }
 
 // ui2ChatPins reads the pinned chats from skychat's /pins, nil on a skychat
 // without them.
-func (hv *Hypervisor) ui2ChatPins() []string {
-	b, _, err := hv.ui2SkychatCall(http.MethodGet, "pins", "", nil)
+func (hv *Hypervisor) ui2ChatPins(visorPK string) []string {
+	b, _, err := hv.ui2SkychatCall(visorPK, http.MethodGet, "pins", "", nil)
 	if err != nil {
 		return nil
 	}
@@ -425,8 +440,9 @@ func (hv *Hypervisor) ui2ChatInfo(api visorapi.API, c ui2.Chat, group string) ui
 func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		c := ui2.Chat{PK: r.PathValue("pk"), Mode: r.FormValue("mode"), Peer: r.FormValue("peer"), Compose: r.FormValue("new") != "", ShowEnded: r.FormValue("ended") != ""}
-		if c.PK != hv.c.PK.Hex() || hv.visor == nil {
-			c.Remote = true
+		local := c.PK == hv.c.PK.Hex()
+		if local && hv.visor == nil {
+			c.Unavailable = errSkychatProxyNoLocal.Error()
 			hv.render(w, r, ui2.ChatPage(c))
 			return
 		}
@@ -443,9 +459,14 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			case c.Peer != "" || c.Compose:
 				c.Mode = "dm"
 			}
-			c.Voice = ui2VoiceState(ctx.API, ui2.Voice{PK: c.PK, Peer: c.Peer, CanCall: c.Mode != "groups"})
+			// Call audio plays through the hypervisor's own visor, so calls
+			// stay off on a remote visor's chat.
+			c.Voice = ui2.Voice{PK: c.PK, Peer: c.Peer, Off: true}
+			if local {
+				c.Voice = ui2VoiceState(ctx.API, ui2.Voice{PK: c.PK, Peer: c.Peer, CanCall: c.Mode != "groups"})
+			}
 			c.PwSet, _ = ctx.API.SkychatPasswordIsSet() //nolint:errcheck
-			c.Privacy = hv.ui2ChatPrivacy()
+			c.Privacy = hv.ui2ChatPrivacy(c.PK)
 			if p, err := ctx.API.ProfileGet(); err == nil {
 				c.Profile = &p
 			}
@@ -469,11 +490,11 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 					if rt := r.FormValue("reply_to"); rt != "" {
 						body["reply_to"] = rt
 					}
-					_, _, err = hv.ui2SkychatCall(http.MethodPost, "message", "", body)
+					_, _, err = hv.ui2SkychatCall(c.PK, http.MethodPost, "message", "", body)
 				}
 			} else {
 				err = ui2ChatEachForm(r, "id", func(id string) error {
-					_, _, err := hv.ui2SkychatCall(http.MethodPost, "delete", "", map[string]string{"pk": c.Peer, "id": id})
+					_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "delete", "", map[string]string{"pk": c.Peer, "id": id})
 					return err
 				})
 			}
@@ -509,7 +530,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			hv.ui2ChatNotifySet(w, r, ctx, c)
 		case "forward":
 			kind, to := r.FormValue("kind"), r.FormValue("to")
-			if err := hv.ui2ChatForward(ctx.API, kind, to, r.Form["text"]); err != nil {
+			if err := hv.ui2ChatForward(ctx.API, c.PK, kind, to, r.Form["text"]); err != nil {
 				hv.render(w, r, ui2.Toast(err.Error(), true))
 				return
 			}
@@ -538,11 +559,11 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			}
 			c.NamesPending = hv.chat.profilesFetch(ctx.API, []string{c.Peer})
 			c.Names, c.Contacts = hv.ui2ChatNames(ctx.API, []string{c.Peer})
-			c.Privacy = hv.ui2ChatPrivacy()
+			c.Privacy = hv.ui2ChatPrivacy(c.PK)
 			hv.render(w, r, ui2.ChatPeerInfo(c))
 		case "pin":
 			key := r.FormValue("key")
-			_, _, err := hv.ui2SkychatCall(http.MethodPost, "pins", "", map[string]any{"key": key, "pinned": r.FormValue("pinned") == "1"})
+			_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "pins", "", map[string]any{"key": key, "pinned": r.FormValue("pinned") == "1"})
 			c = hv.ui2ChatLoad(ctx.API, c, group)
 			if err != nil {
 				hv.render(w, r, ui2.ChatList(c, false), ui2.Toast(err.Error(), true))
@@ -554,7 +575,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 		case "forgetmsg", "search", "privacy", "profile", "contact", "gunsend", "gremove", "gsettings", "gpin", "gperms":
 			hv.ui2ChatMore(w, r, ctx, c, op)
 		case "forget":
-			_, _, err := hv.ui2SkychatCall(http.MethodPost, "history/forget", "", map[string]any{"pk": c.Peer, "all": true})
+			_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "history/forget", "", map[string]any{"pk": c.Peer, "all": true})
 			if err != nil {
 				hv.render(w, r, ui2.Toast(err.Error(), true))
 				return
@@ -643,7 +664,7 @@ func ui2ChatEachForm(r *http.Request, key string, act func(string) error) error 
 
 // ui2ChatForward sends each text to the chat to as a forward, through the
 // same paths as a typed message.
-func (hv *Hypervisor) ui2ChatForward(api visorapi.API, kind, to string, texts []string) error {
+func (hv *Hypervisor) ui2ChatForward(api visorapi.API, visorPK, kind, to string, texts []string) error {
 	if len(texts) == 0 {
 		return errors.New("nothing to forward")
 	}
@@ -661,7 +682,7 @@ func (hv *Hypervisor) ui2ChatForward(api visorapi.API, kind, to string, texts []
 		if kind == "group" {
 			err = api.GroupSend(visorapi.GroupSendArgs{ID: to, Text: body})
 		} else {
-			_, _, err = hv.ui2SkychatCall(http.MethodPost, "message", "", map[string]any{"recipient": to, "message": body, "network": "auto", "receipts": true})
+			_, _, err = hv.ui2SkychatCall(visorPK, http.MethodPost, "message", "", map[string]any{"recipient": to, "message": body, "network": "auto", "receipts": true})
 		}
 		if err != nil {
 			return err
@@ -723,8 +744,8 @@ func (hv *Hypervisor) ui2ChatPassword(r *http.Request, ctx *httpCtx, c ui2.Chat)
 
 // ui2ChatNotify reads skychat's notification settings, nil on a skychat
 // that has none.
-func (hv *Hypervisor) ui2ChatNotify() *ui2.ChatNotify {
-	b, _, err := hv.ui2SkychatCall(http.MethodGet, "notify-settings", "", nil)
+func (hv *Hypervisor) ui2ChatNotify(visorPK string) *ui2.ChatNotify {
+	b, _, err := hv.ui2SkychatCall(visorPK, http.MethodGet, "notify-settings", "", nil)
 	if err != nil {
 		return nil
 	}
@@ -744,8 +765,8 @@ func (hv *Hypervisor) ui2ChatNotifySet(w http.ResponseWriter, r *http.Request, c
 	if key == "" {
 		body = map[string]any{"enabled": r.FormValue("enabled") == "1"}
 	}
-	_, _, err := hv.ui2SkychatCall(http.MethodPost, "notify-settings", "", body)
-	c.Notify = hv.ui2ChatNotify()
+	_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "notify-settings", "", body)
+	c.Notify = hv.ui2ChatNotify(c.PK)
 	out := ui2.ChatNotifyAll(c)
 	switch {
 	case key != "" && r.FormValue("list") != "":
@@ -761,8 +782,8 @@ func (hv *Hypervisor) ui2ChatNotifySet(w http.ResponseWriter, r *http.Request, c
 }
 
 // ui2ChatPrivacy reads skychat's /privacy, nil on a skychat without it.
-func (hv *Hypervisor) ui2ChatPrivacy() *ui2.ChatPrivacy {
-	b, _, err := hv.ui2SkychatCall(http.MethodGet, "privacy", "", nil)
+func (hv *Hypervisor) ui2ChatPrivacy(visorPK string) *ui2.ChatPrivacy {
+	b, _, err := hv.ui2SkychatCall(visorPK, http.MethodGet, "privacy", "", nil)
 	if err != nil {
 		return nil
 	}
@@ -785,7 +806,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 	switch op {
 	case "forgetmsg":
 		err := ui2ChatEachForm(r, "id", func(id string) error {
-			_, _, err := hv.ui2SkychatCall(http.MethodPost, "history/forget", "", map[string]string{"pk": c.Peer, "id": id})
+			_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "history/forget", "", map[string]string{"pk": c.Peer, "id": id})
 			return err
 		})
 		c = hv.ui2ChatLoad(ctx.API, c, group)
@@ -796,7 +817,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 	case "search":
 		c.Query = strings.TrimSpace(r.FormValue("q"))
 		if c.Query != "" {
-			b, _, err := hv.ui2SkychatCall(http.MethodGet, "search", "q="+url.QueryEscape(c.Query), nil)
+			b, _, err := hv.ui2SkychatCall(c.PK, http.MethodGet, "search", "q="+url.QueryEscape(c.Query), nil)
 			if err == nil {
 				_ = json.Unmarshal(b, &c.Hits) //nolint:errcheck
 			}
@@ -824,7 +845,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 			http.Error(w, "unknown action", http.StatusBadRequest)
 			return
 		}
-		_, _, err := hv.ui2SkychatCall(http.MethodPost, path, "", body)
+		_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, path, "", body)
 		if err != nil {
 			hv.render(w, r, ui2.Toast(err.Error(), true))
 			return
@@ -987,7 +1008,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 }
 
 func (hv *Hypervisor) ui2ChatSettingsRender(w http.ResponseWriter, r *http.Request, ctx *httpCtx, c ui2.Chat) {
-	c.Privacy = hv.ui2ChatPrivacy()
+	c.Privacy = hv.ui2ChatPrivacy(c.PK)
 	if p, err := ctx.API.ProfileGet(); err == nil {
 		c.Profile = &p
 	}

@@ -1,29 +1,52 @@
 // Package visor pkg/visor/hypervisor_handlers_skychat.go c3-vis-core
 //
 // Hypervisor HTTP routes for skychat: password get/set/clear and a
-// reverse proxy to the local skychat HTTP server. The proxy is
+// reverse proxy to a visor's skychat HTTP server. The proxy is
 // what backs the hvui's "Chat" tab — the browser talks to the
 // hypervisor (already authenticated), the hypervisor adds the
 // internal-token header and forwards to localhost:<skychat-port>.
+// A managed remote visor's skychat is reached over dmsg, see
+// skychat_hypervisor_serve.go for the visor side.
 package visor
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/skycoin/skywire/pkg/app/launcher"
+	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/httputil"
-	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/usermanager"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 var (
-	errSkychatProxyNoLocal = errors.New("skychat proxy: no local visor")
-	errSkychatProxyRemote  = errors.New("skychat proxy: the chat of a remote visor is not available through this hypervisor, open that visor's own hypervisor or skychat UI")
+	errSkychatProxyNoLocal   = errors.New("skychat proxy: no local visor")
+	errSkychatProxyNoDmsg    = errors.New("skychat proxy: this hypervisor has no dmsg client to reach a remote visor")
+	errSkychatProxyUnmanaged = errors.New("skychat proxy: the chat of a visor is only available through a hypervisor it is connected to")
+	errSkychatProxyRemoteOld = errors.New("skychat proxy: this visor runs a version that does not serve its chat to its hypervisor, update it to use the Chat tab here")
 )
+
+// skychatRemoteDialTimeout and skychatRemoteHeaderTimeout bound a request to
+// a remote visor's skychat until its response headers arrive, so an
+// unreachable or old visor gives an error instead of a hang.
+const (
+	skychatRemoteDialTimeout   = 30 * time.Second
+	skychatRemoteHeaderTimeout = 30 * time.Second
+)
+
+// skychatRemoteBodyMax bounds a buffered answer from a remote visor's skychat.
+const skychatRemoteBodyMax = 32 << 20
+
+// skychatRemoteRequestHeaders are the browser headers passed on to a remote
+// visor's skychat. The hypervisor session cookie and credentials stay here.
+var skychatRemoteRequestHeaders = []string{"Accept", "Content-Type", "Last-Event-ID"}
 
 func (hv *Hypervisor) getSkychatPassword() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
@@ -82,27 +105,15 @@ func (hv *Hypervisor) deleteSkychatPassword() http.HandlerFunc {
 }
 
 // skychatProxyHandler forwards every request under
-// /api/visors/<pk>/skychat/proxy/* to the local skychat HTTP server
-// at the visor's configured skychat addr. The hypervisor is already
-// authenticated; the proxy adds the internal-token header so any
-// password gate skychat has set on the standalone :8001 surface is
-// bypassed for in-process hvui calls.
-//
-// Only the local visor is served. A remote visor's skychat would need
-// streaming over net/rpc, so a remote pk gets 501 instead of local chat.
+// /api/visors/<pk>/skychat/proxy/* to that visor's skychat. The local
+// visor's skychat is served in process, or over its localhost port. A
+// connected remote visor's skychat is reached over dmsg on its HTTP port,
+// where the visor lets only its configured hypervisors through.
 func (hv *Hypervisor) skychatProxyHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if hv.visor == nil {
-			httputil.WriteJSON(w, r, http.StatusNotImplemented, errSkychatProxyNoLocal)
-			return
-		}
 		pk, err := pkFromParam(r)
 		if err != nil {
 			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		if pk != hv.c.PK {
-			httputil.WriteJSON(w, r, http.StatusNotImplemented, errSkychatProxyRemote)
 			return
 		}
 		path := r.URL.Path
@@ -113,6 +124,19 @@ func (hv *Hypervisor) skychatProxyHandler() http.HandlerFunc {
 		}
 		skychatPath := strings.TrimPrefix(path[idx+len("/skychat/proxy"):], "/")
 
+		if pk != hv.c.PK {
+			if _, ok := hv.visorConn(pk); !ok {
+				httputil.WriteJSON(w, r, http.StatusNotFound, errSkychatProxyUnmanaged)
+				return
+			}
+			hv.skychatRemoteForward(w, r, pk, skychatPath)
+			return
+		}
+		if hv.visor == nil {
+			httputil.WriteJSON(w, r, http.StatusNotImplemented, errSkychatProxyNoLocal)
+			return
+		}
+
 		// SSE / event streams are infinite — the buffered SkychatProxy (io.ReadAll
 		// + 30s client timeout) blocks forever on them, which is why the DM live
 		// stream showed "Disconnected". Proxy those with flushing instead.
@@ -121,7 +145,7 @@ func (hv *Hypervisor) skychatProxyHandler() http.HandlerFunc {
 			base = base[:i]
 		}
 		if base == "sse" || base == "events" || strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
-			hv.streamSkychatProxy(w, r, skychatPath)
+			hv.visor.skychatStreamServe(w, r, skychatPath)
 			return
 		}
 
@@ -144,115 +168,102 @@ func (hv *Hypervisor) skychatProxyHandler() http.HandlerFunc {
 	}
 }
 
-// streamSkychatProxy forwards a long-lived (SSE) request to the local skychat
-// server and copies the response to the client with per-chunk flushing, so the
-// live message stream reaches the hvui in real time instead of being buffered
-// until the (never-arriving) end. Canceled when the client disconnects
-// (r.Context()). Local visor only, same internal-token bypass as the buffered
-// path.
-func (hv *Hypervisor) streamSkychatProxy(w http.ResponseWriter, r *http.Request, skychatPath string) {
-	// In-process skychat: serve the registered mux directly, streaming to the
-	// client with no loopback dial — and so with no http.Server write deadline
-	// on the SSE stream, which is why this path is preferred even when skychat
-	// is also listening on a port. Falls through to the TCP proxy only when
-	// skychat runs as a separate process.
-	if h := launcher.GetHTTPHandler(skyenv.SkychatName); h != nil {
-		hv.streamSkychatInProcess(h, w, r, skychatPath)
+// skychatRemoteForward sends r to the skychat of the remote visor pk over
+// dmsg and streams the answer back, so its SSE live feed works as the
+// local one does. A visor without the route gets errSkychatProxyRemoteOld.
+func (hv *Hypervisor) skychatRemoteForward(w http.ResponseWriter, r *http.Request, pk cipher.PubKey, skychatPath string) {
+	resp, err := hv.skychatRemoteDo(r.Context(), pk.Hex(), r.Method, skychatPath, r.URL.RawQuery, r.Header, r.Body)
+	switch {
+	case errors.Is(err, errSkychatProxyRemoteOld):
+		httputil.WriteJSON(w, r, http.StatusNotImplemented, err)
+		return
+	case err != nil:
+		httputil.WriteJSON(w, r, http.StatusBadGateway, err)
 		return
 	}
-	addr := skychatLocalAddr(hv.visor)
-	if addr == "" {
-		http.Error(w, "skychat proxy: addr not configured", http.StatusBadGateway)
-		return
-	}
-	url := "http://" + addr + "/" + strings.TrimPrefix(skychatPath, "/")
-	if r.URL.RawQuery != "" {
-		url += "?" + r.URL.RawQuery
-	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, url, r.Body) //nolint:gosec // visor-controlled localhost addr
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	for k, vv := range r.Header {
-		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Connection") {
-			continue
-		}
-		for _, h := range vv {
-			req.Header.Add(k, h)
-		}
-	}
-	req.Header.Set("X-Skychat-Internal-Token", hv.visor.skychatInternalToken())
+	defer resp.Body.Close() //nolint:errcheck
 
-	// No client Timeout — an SSE stream is long-lived; r.Context() ends it.
-	resp, err := (&http.Client{}).Do(req) //nolint:gosec // visor-controlled localhost addr
-	if err != nil {
-		http.Error(w, "skychat proxy: "+err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close() //nolint:errcheck,gosec
-	for k, vv := range resp.Header {
-		lk := strings.ToLower(k)
-		if lk == "content-length" || lk == "connection" || lk == "transfer-encoding" {
-			continue
-		}
-		for _, h := range vv {
-			w.Header().Add(k, h)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	flusher, _ := w.(http.Flusher)
-	if flusher != nil {
-		flusher.Flush()
-	}
-	buf := make([]byte, 4096)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				return
-			}
-			if flusher != nil {
-				flusher.Flush()
-			}
-		}
-		if rerr != nil {
-			return
-		}
-	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) //nolint:errcheck
+	skychatResponseCopy(w, resp)
 }
 
-// streamSkychatInProcess serves a long-lived (SSE) request against the
-// in-process skychat mux directly. The mux's SSE handler writes and
-// flushes events to the client's ResponseWriter, so passing it straight
-// through streams live with no loopback hop — and, since there is no
-// intermediate http.Server, no WriteTimeout to strangle it (the very bug the
-// TCP path worked around with flushing). The HV server's own write deadline is
-// cleared for the same reason; r.Context() ends the stream on client
-// disconnect.
-func (hv *Hypervisor) streamSkychatInProcess(h http.Handler, w http.ResponseWriter, r *http.Request, skychatPath string) {
-	target := "/" + strings.TrimPrefix(skychatPath, "/")
-	if r.URL.RawQuery != "" {
-		target += "?" + r.URL.RawQuery
-	}
-	// target is a routing path (not a dialed URL): this request is served
-	// in-process by ServeHTTP below and never touches the network.
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, r.Body) //nolint:gosec // in-process ServeHTTP, no network dial
+// skychatRemoteCall is one buffered request to the remote visor's skychat,
+// for callers that render the answer themselves, such as the ui2 chat tab.
+func (hv *Hypervisor) skychatRemoteCall(visorPK, method, skychatPath, query string, hdr http.Header, body io.Reader) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), skychatRemoteDialTimeout+skychatRemoteHeaderTimeout)
+	defer cancel()
+	resp, err := hv.skychatRemoteDo(ctx, visorPK, method, skychatPath, query, hdr, body)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+		return 0, nil, err
 	}
-	for k, vv := range r.Header {
-		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Connection") {
-			continue
-		}
-		for _, hval := range vv {
-			req.Header.Add(k, hval)
+	defer resp.Body.Close() //nolint:errcheck
+	out, err := io.ReadAll(io.LimitReader(resp.Body, skychatRemoteBodyMax))
+	return resp.StatusCode, out, err
+}
+
+// skychatRemoteDo sends one request to the skychat of the visor visorPK on
+// its dmsg HTTP port. Only the headers in skychatRemoteRequestHeaders go
+// along. A visor that predates the route gives errSkychatProxyRemoteOld.
+func (hv *Hypervisor) skychatRemoteDo(ctx context.Context, visorPK, method, skychatPath, query string, hdr http.Header, body io.Reader) (*http.Response, error) {
+	url := fmt.Sprintf("http://%s:%d%s%s", visorPK, visorconfig.DmsgHTTPPort, skychatHypervisorPath, strings.TrimPrefix(skychatPath, "/"))
+	if query != "" {
+		url += "?" + query
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, body) //nolint:gosec // host is a connected visor's key, dialed over dmsg
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range skychatRemoteRequestHeaders {
+		for _, v := range hdr.Values(k) {
+			req.Header.Add(k, v)
 		}
 	}
-	req.Header.Set("X-Skychat-Internal-Token", hv.visor.skychatInternalToken())
-	// Long-lived stream: clear the HV server write deadline (mirrors the SSE
-	// deadline handling added for /api/log) so it isn't torn down at 10s.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) //nolint:errcheck
-	h.ServeHTTP(w, req)
+	resp, err := hv.skychatRemoteRoundTripper().RoundTrip(req)
+	if err != nil {
+		return nil, fmt.Errorf("skychat proxy: cannot reach visor %s: %w", visorPK, err)
+	}
+	if resp.Header.Get(skychatHypervisorHeader) == "" {
+		_ = resp.Body.Close() //nolint:errcheck
+		return nil, errSkychatProxyRemoteOld
+	}
+	resp.Header.Del(skychatHypervisorHeader)
+	return resp, nil
+}
+
+// skychatRemoteRoundTripper returns the transport that carries
+// skychatRemoteForward over dmsg. It is a plain http.Transport, so canceling
+// the browser request also closes a live stream.
+func (hv *Hypervisor) skychatRemoteRoundTripper() http.RoundTripper {
+	hv.skychatRemoteOnce.Do(func() {
+		if hv.skychatRemoteTransport != nil {
+			return
+		}
+		hv.skychatRemoteTransport = &http.Transport{
+			DialContext:           hv.skychatRemoteDial,
+			DisableCompression:    true,
+			ResponseHeaderTimeout: skychatRemoteHeaderTimeout,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConnsPerHost:   2,
+		}
+	})
+	return hv.skychatRemoteTransport
+}
+
+// skychatRemoteDial opens a dmsg stream to the HTTP port of the visor whose
+// key is the host of addr.
+func (hv *Hypervisor) skychatRemoteDial(ctx context.Context, _, addr string) (net.Conn, error) {
+	if hv.dmsgC == nil {
+		return nil, errSkychatProxyNoDmsg
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	var pk cipher.PubKey
+	if err := pk.Set(host); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, skychatRemoteDialTimeout)
+	defer cancel()
+	return hv.dmsgC.Dial(ctx, dmsg.Addr{PK: pk, Port: visorconfig.DmsgHTTPPort})
 }
