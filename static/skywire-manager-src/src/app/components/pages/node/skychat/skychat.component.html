@@ -1,6 +1,6 @@
-@if (node && remoteVisor) {
+@if (node && unavailableText) {
   <div class="rounded-elevated-box mt-3">
-    <div class="box-internal-container">{{ 'skychat.remote-unavailable' | translate }}</div>
+    <div class="box-internal-container">{{ unavailableText }}</div>
   </div>
 } @else if (node) {
   <div class="rounded-elevated-box mt-3 skychat-box">

@@ -691,6 +691,8 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	// embedded deployment service under its prefix (init_embedded_services.go).
 	mux := http.NewServeMux()
 	mux.Handle("/", lsAPI)
+	// The visor's skychat, for its hypervisors' Chat tab.
+	mux.HandleFunc(skychatHypervisorPath, v.skychatHypervisorServe)
 	v.dmsgHTTPMux = mux
 
 	// Register the handler so the sky-forwarding server can dispatch

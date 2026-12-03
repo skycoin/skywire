@@ -9,9 +9,9 @@ import (
 // the left and the open thread on the right, one at a time on a phone.
 templ ChatPage(c Chat) {
 	@VisorLayout(c.PK, "chat") {
-		if c.Remote {
+		if c.Unavailable != "" {
 			<h1>{ T(ctx, "skychat.title") }</h1>
-			<p class="dim">{ T(ctx, "skychat.remote-unavailable") }</p>
+			<p class="dim">{ c.Unavailable }</p>
 		} else {
 			<div class={ "tg", templ.KV("thread-open", c.ThreadOpen()) } data-labels data-chat data-chat-pk={ c.PK } data-chat-mode={ chatMode(c) } data-chat-open={ chatOpenID(c) } data-chat-base={ c.url("") }>
 				<aside class="tg-side">
