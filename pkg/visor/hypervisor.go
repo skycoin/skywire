@@ -265,18 +265,20 @@ func (hv *Hypervisor) startUI() error {
 		hv.httpSrv = nil
 		return fmt.Errorf("hypervisor HTTP listen %s: %w", hv.c.HTTPAddr, err)
 	}
-	go func() {
+	// srv is passed in because stopUI clears hv.httpSrv, possibly before this
+	// goroutine runs.
+	go func(srv *http.Server) {
 		hv.logger.Infof("Hypervisor HTTP serving on %s", hv.c.HTTPAddr)
 		var srvErr error
 		if hv.c.EnableTLS {
-			srvErr = hv.httpSrv.ServeTLS(lis, hv.c.TLSCertFile, hv.c.TLSKeyFile)
+			srvErr = srv.ServeTLS(lis, hv.c.TLSCertFile, hv.c.TLSKeyFile)
 		} else {
-			srvErr = hv.httpSrv.Serve(lis)
+			srvErr = srv.Serve(lis)
 		}
 		if srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
 			hv.logger.WithError(srvErr).Error("Hypervisor HTTP server error")
 		}
-	}()
+	}(hv.httpSrv)
 
 	// The desk on its own listener, SAME handler: only the root differs (see
 	// uiHandler). Not started when the build has no command module — there is
@@ -480,6 +482,13 @@ func (hv *Hypervisor) Disable() error {
 	hv.logger.Info("Hypervisor disabled")
 	return nil
 }
+
+// Close disables the hypervisor and closes its user store, which the next
+// hypervisor on the same users.db could not open while it is held.
+func (hv *Hypervisor) Close() error {
+	return errors.Join(hv.Disable(), hv.users.Close())
+}
+
 func (hv *Hypervisor) Enabled() bool {
 	hv.enableMu.Lock()
 	defer hv.enableMu.Unlock()

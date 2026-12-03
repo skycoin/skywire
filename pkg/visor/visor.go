@@ -684,30 +684,22 @@ func (v *Visor) MasterLogger() *logging.MasterLogger {
 	return v.conf.MasterLogger()
 }
 
+// reload hands a freshly read config to the run that owns v. That run ends v
+// with everything it started, listeners and uptime.db included, before it
+// starts the next visor, so the two never hold the same ports or files.
 func reload(v *Visor) error {
-	opts := v.opts
-	if opts.LoadConfig == nil {
+	if v.opts.LoadConfig == nil || v.opts.reloadConfigs == nil {
 		return errors.New("cannot reload: the visor was started with a config it cannot read again")
 	}
-	conf, err := opts.LoadConfig()
+	conf, err := v.opts.LoadConfig()
 	if err != nil {
 		return fmt.Errorf("cannot reload: %w", err)
 	}
-	opts.LaunchBrowser = false // the browser was opened on the first start
-	if err := v.Close(); err != nil {
-		v.log.WithError(err).Error("Visor closed with error.")
-		return err
+	select {
+	case v.opts.reloadConfigs <- conf:
+	default: // a reload is already under way
 	}
-	// The run that started v still holds its uptime recorder open, and the
-	// new run opens uptime.db again. Two writers corrupt the file ("page
-	// already freed"), so this one closes first. Closing twice is safe.
-	if r := v.UptimeRecorder(); r != nil {
-		if err := r.Close(); err != nil {
-			v.log.WithError(err).Warn("Uptime recorder closed with error.")
-		}
-	}
-	v = nil
-	return run(context.Background(), conf, opts)
+	return nil
 }
 
 // Run is the exported entry point used by pkg/services/visor. parentCtx
@@ -751,7 +743,8 @@ func preflightSingleInstance(conf *visorconfig.V1, log logging.FieldLogger) erro
 
 // run is the implementation for both the standalone cobra entry point
 // and the multi-service supervisor. parentCtx is the parent of the
-// SignalContext built around it.
+// SignalContext built around it. Each Reload ends the running visor and
+// starts the next one here, in the same call.
 func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 	// The runtime-log hook JSON-encodes every entry it accepts under a
 	// process-wide mutex, so it captures info and above by default rather than
@@ -766,6 +759,25 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 	// the visor end up visible.
 	logBroadcaster := logging.NewBroadcaster()
 	mLog.AddHook(logBroadcaster)
+
+	opts.reloadConfigs = make(chan *visorconfig.V1, 1)
+	for {
+		next, err := runUntilReload(parentCtx, conf, opts, store, hook, logBroadcaster)
+		if err != nil || next == nil {
+			return err
+		}
+		mLog.Info("Reloading visor.")
+		conf = next
+		opts.LaunchBrowser = false // the browser was opened on the first start
+	}
+}
+
+// runUntilReload runs one visor until parentCtx ends, a signal arrives or
+// Reload hands it the next config, which it returns once this visor and
+// everything this call started are shut down.
+func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Options, store logstore.Store, hook logging.Hook, logBroadcaster *logging.Broadcaster) (*visorconfig.V1, error) {
+	runCtx, runCancel := context.WithCancel(parentCtx)
+	defer runCancel()
 
 	gcmon.Configure(conf.GCTraceSamples)
 	gcmon.Default()
@@ -805,12 +817,12 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 	// it for the transport UDP socket and hypervisor HTTP port.
 	if err := preflightSingleInstance(conf, mLog); err != nil {
 		mLog.Error(err)
-		return err
+		return nil, err
 	}
 
 	if conf.Hypervisor != nil {
 		if *uiAssets == nil {
-			return errors.New("missing embedded assets for hypervisor ui")
+			return nil, errors.New("missing embedded assets for hypervisor ui")
 		}
 		conf.Hypervisor.UIAssets = *uiAssets
 	}
@@ -825,7 +837,7 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 	if conf.Hypervisor != nil && conf.Hypervisor.WasmServe != nil && conf.Hypervisor.WasmServe.Addr != "" {
 		ws := conf.Hypervisor.WasmServe
 		go func() {
-			if err := ServeWasm(parentCtx, WasmServeConfig{
+			if err := ServeWasm(runCtx, WasmServeConfig{
 				Addr:         ws.Addr,
 				TLS:          ws.TLS,
 				TLSCert:      ws.TLSCert,
@@ -873,7 +885,20 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 		defer func() { _ = uptimeRec.Close() }() //nolint:errcheck
 	}
 
-	ctx, cancel := cmdutil.SignalContext(parentCtx, mLog)
+	ctx, cancel := cmdutil.SignalContext(runCtx, mLog)
+	defer cancel()
+	// A reload can arrive while NewVisor is still starting, so it is watched
+	// from here rather than after startup.
+	var nextConf atomic.Pointer[visorconfig.V1]
+	go func() {
+		select {
+		case c := <-opts.reloadConfigs:
+			nextConf.Store(c)
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
 	vis, ok := NewVisor(ctx, conf, opts, logBroadcaster, store)
 	wasmVisor.Store(vis)
 	if !ok {
@@ -881,9 +906,9 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 		case <-ctx.Done():
 			mLog.Info("Visor closed early.")
 		default:
-			return fmt.Errorf("failed to start visor")
+			return nil, fmt.Errorf("failed to start visor")
 		}
-		return nil
+		return nextConf.Load(), nil
 	}
 
 	if uptimeRec != nil {
@@ -891,12 +916,14 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 		uptimeRec.Start()
 	}
 
+	stopVisorFnMx.Lock()
 	stopVisorFn = func() {
 		if err := vis.Close(); err != nil {
 			mLog.WithError(err).Error("Visor closed with error.")
 		}
 		cancel()
 	}
+	stopVisorFnMx.Unlock()
 	// logBroadcaster + logstore are now installed inside NewVisor (before module
 	// init) so the --verbose stream and `cli visor log` work during startup; no
 	// post-init wiring needed here.
@@ -908,10 +935,11 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 			runBrowser(conf.Hypervisor.HTTPAddr, conf.Hypervisor.EnableTLS)
 		}
 	}
-	// Wait.
 	<-ctx.Done()
-	stopVisorFn()
-	return nil
+	if err := vis.Close(); err != nil {
+		mLog.WithError(err).Error("Visor closed with error.")
+	}
+	return nextConf.Load(), nil
 }
 
 // NewVisor constructs new Visor. logBcast (the master-logger Broadcaster hook)

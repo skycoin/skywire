@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	stopVisorFnMx sync.Mutex //nolint:unused
+	stopVisorFnMx sync.Mutex
 	stopVisorFn   func()
 )
 

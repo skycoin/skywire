@@ -1432,6 +1432,9 @@ func initHypervisor(ctx context.Context, v *Visor, log *logging.Logger) error {
 		log.WithError(err).Warn("Unable to register js mime type")
 	}
 
+	// Pushed before Enable so a Close during startup still stops the UI.
+	v.pushCloseStack("hypervisor", hv.Close)
+
 	// Enable the hypervisor if configured to auto-start
 	if conf.Enable {
 		if err := hv.Enable(ctx); err != nil {
@@ -1440,10 +1443,6 @@ func initHypervisor(ctx context.Context, v *Visor, log *logging.Logger) error {
 	} else {
 		v.log.Info("Hypervisor configured but not enabled (use 'skywire cli visor hv enable' to start)")
 	}
-
-	v.pushCloseStack("hypervisor", func() error {
-		return hv.Disable()
-	})
 
 	return nil
 }
