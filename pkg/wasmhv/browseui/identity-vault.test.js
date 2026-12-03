@@ -56,6 +56,17 @@ const ok = (name, cond) => { console.log((cond ? '  ok  ' : '  FAIL ') + name); 
   ok('legacy key is gone', store['skywire-visor-sk'] === undefined);
   ok('dropping again reports nothing', V.dropLegacyKey() === false);
 
+  // ephemeral desk: the vault neither reads nor writes storage
+  V.store(vault);
+  globalThis.__SKYWIRE_EPHEMERAL__ = true;
+  ok('ephemeral: a stored vault is not read', V.load() === null && V.isEnabled() === false);
+  const before = JSON.stringify(store);
+  try { V.store(vault); ok('ephemeral: store refused', false); }
+  catch (e) { ok('ephemeral: store refused', /ephemeral/.test(e.message)); }
+  ok('ephemeral: storage untouched', JSON.stringify(store) === before);
+  delete globalThis.__SKYWIRE_EPHEMERAL__;
+  V.clear();
+
   console.log(failed ? `\n${failed} FAILED` : '\nall vault properties hold');
   process.exit(failed ? 1 : 0);
 })();

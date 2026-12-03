@@ -194,6 +194,8 @@ check-browseui: ## Fail if an embedded browser script does not load and define i
 	@if [ -f pkg/wasmhv/browseui/identity-vault.test.js ]; then \
 		node pkg/wasmhv/browseui/identity-vault.test.js "$(CURDIR)/pkg/wasmhv/browseui/identity-vault.js" || exit 1; \
 	fi
+	@# The desk never persists the visor key on a shared-origin host.
+	@node pkg/wasmhv/browseui/desk-boot.test.js "$(CURDIR)/pkg/wasmhv/browseui/desk-boot.js"
 	@echo "embedded browser scripts load and define their entry points"
 
 check-cg: ## Cursory check of the main help menu, offline dmsghttp config gen and offline config gen
