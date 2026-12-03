@@ -67,6 +67,7 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 	private final float scrollYScale;
 	private final AccessibilityManager accessManager;
 	private int keyboardHint;
+	private int keyboardOptions;
 
 	private long nhandle;
 
@@ -414,7 +415,7 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 	@Override public InputConnection onCreateInputConnection(EditorInfo editor) {
 		Snippet snip = getSnippet();
 		editor.inputType = this.keyboardHint;
-		editor.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+		editor.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | this.keyboardOptions;
 		editor.initialSelStart = imeToUTF16(nhandle, imeSelectionStart(nhandle));
 		editor.initialSelEnd = imeToUTF16(nhandle, imeSelectionEnd(nhandle));
 		int selStart = editor.initialSelStart - snip.offset;
@@ -426,11 +427,12 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		return new GioInputConnection();
 	}
 
-	void setInputHint(int hint) {
-		if (hint == this.keyboardHint) {
+	void setInputHint(int hint, int options) {
+		if (hint == this.keyboardHint && options == this.keyboardOptions) {
 			return;
 		}
 		this.keyboardHint = hint;
+		this.keyboardOptions = options;
 		restartInput();
 	}
 

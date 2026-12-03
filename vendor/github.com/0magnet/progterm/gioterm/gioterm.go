@@ -228,8 +228,9 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font) error {
 			// pointer above the terminal.
 			whole := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
 			event.Op(gtx.Ops, tag)
-			// No autocorrect or learning: a terminal is typed commands and passwords.
-			key.InputHintOp{Tag: tag, Hint: key.HintPassword}.Add(gtx.Ops)
+			// No autocorrect or learning, and not HintPassword, which brings up a secure
+			// keyboard on some phones that blocks screenshots.
+			key.InputHintOp{Tag: tag, Hint: key.HintTerminal}.Add(gtx.Ops)
 			if !focused {
 				gtx.Execute(key.FocusCmd{Tag: tag})
 				focused = true
