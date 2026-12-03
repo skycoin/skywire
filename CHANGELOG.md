@@ -8,12 +8,119 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
--   all: add the CX language tools as `skywire cx` (run a program with `skywire cx hello.cx`, build cores once with `skywire cx cores` before `skywire cx build`), and the cx-skywire and cx-skycoin-skywire binaries; the browser build leaves cx out
+## 1.3.115
+
+skywire now carries the CX language as `skywire cx`. Release binaries embed
+the CX build cores, so `skywire cx build` works out of the box. A build from
+`go install` needs `skywire cx cores` once.
+
+Skychat gains a Telegram bridge, private channels, pinned messages, member
+permissions, slow mode, mentions and admin delete for everyone, and the ui2
+chat is laid out like Telegram Web. Group history backfills after a visor
+outage and each group message is stored once. A browser visor replaces a dead
+proxy exit it chose and never pins the automatic exit. Release checksums are
+signed, datagram route keys come from a secret instead of the handshake hash,
+and the skysocks client keeps a warm spare exit. Several forks were retired
+in favour of their upstreams.
+
+-   all: add the CX language tools as `skywire cx` (run a program with `skywire cx hello.cx`), and the cx-skywire and cx-skycoin-skywire binaries; release binaries embed the CX build cores, and a `go install` build needs `skywire cx cores` once before `skywire cx build`; the browser build leaves cx out
 -   skychat: add the `private-channel` group kind, with admin-approved joins and encrypted messages like a private group and admins-only posting like a channel; `skywire cli skychat group create -k private-channel`, and the skychat New Channel dialog offers it
 -   cli: `skychat group listen` and `skychat events` follow the remote visor under `--via` instead of silently using the local one  [#6362](https://github.com/skycoin/skywire/pull/6362)
 -   skychat, cli: `skywire cli skychat channel` serves skychat groups and DMs to Claude Code as a channel, with reply, history and groups tools, over the local visor or `--via`; skychat answers `/events?wait=` as one JSON batch for clients that reach it through the visor  [#6358](https://github.com/skycoin/skywire/pull/6358)
 -   visor, cli: add `--via hv://<pk>` to run any CLI command on a visor attached to the local hypervisor, over the hypervisor's own connection to it  [#6359](https://github.com/skycoin/skywire/pull/6359)
 -   skychat, cli: add `skywire cli skychat bridge telegram` to relay a skychat group to and from a Telegram chat
+-   ci, scripts: embed the cx build cores in release binaries  [#6452](https://github.com/skycoin/skywire/pull/6452)
+-   deps: go back to the 0magnet kcp-go fork  [#6451](https://github.com/skycoin/skywire/pull/6451)
+-   deps: pin kcp-go to 3df49a4 so the TinyGo build works  [#6450](https://github.com/skycoin/skywire/pull/6450)
+-   all: add the cx command tree as skywire cx  [#6449](https://github.com/skycoin/skywire/pull/6449)
+-   tpviz/netview: rebuild the committed module  [#6448](https://github.com/skycoin/skywire/pull/6448)
+-   deps: tidy go.sum  [#6447](https://github.com/skycoin/skywire/pull/6447)
+-   visor, ui: list a sub-hypervisor's visors on rewards, resources and uptime  [#6446](https://github.com/skycoin/skywire/pull/6446)
+-   deps, ar/api: use upstream kcp-go and coloredcobra  [#6445](https://github.com/skycoin/skywire/pull/6445)
+-   deps: bump dtls fork to include upstream handshake hardening  [#6444](https://github.com/skycoin/skywire/pull/6444)
+-   all: use upstream mvdan.cc/sh instead of the 0magnet/sh fork  [#6443](https://github.com/skycoin/skywire/pull/6443)
+-   skychat, cli: add the private-channel group kind  [#6442](https://github.com/skycoin/skywire/pull/6442)
+-   all: remove the micro agents guide added here by mistake  [#6440](https://github.com/skycoin/skywire/pull/6440)
+-   docs: add a plain text guide to the CX micro agents  [#6439](https://github.com/skycoin/skywire/pull/6439)
+-   skycloud, cli/util: add --white-heads to util cloud  [#6438](https://github.com/skycoin/skywire/pull/6438)
+-   skysocks: count a stall when the browser gives up first  [#6437](https://github.com/skycoin/skywire/pull/6437)
+-   skysocks-client, skysocks, visor: keep a warm spare exit  [#6436](https://github.com/skycoin/skywire/pull/6436)
+-   build(deps-dev): bump cross-spawn from 7.0.6 to 7.1.2 in /static/skywire-manager-src  [#6435](https://github.com/skycoin/skywire/pull/6435)
+-   build(deps-dev): bump minimatch from 11.0.5 to 11.0.10 in /static/skywire-manager-src  [#6434](https://github.com/skycoin/skywire/pull/6434)
+-   skywire-cli/proxy: label standby tunnels in proxy status  [#6433](https://github.com/skycoin/skywire/pull/6433)
+-   cli: print public keys in full in human readable output  [#6432](https://github.com/skycoin/skywire/pull/6432)
+-   integration: drop the always-constant host from testTrafficGoesThroughVPN  [#6427](https://github.com/skycoin/skywire/pull/6427)
+-   visor: a vpn tunnel taking the default route is not a network move  [#6426](https://github.com/skycoin/skywire/pull/6426)
+-   visor: stop a browser visor's skysocks-client before rotating its exit  [#6425](https://github.com/skycoin/skywire/pull/6425)
+-   cli/proxy: list skysocks-client in proxy status by name, label auto exit  [#6424](https://github.com/skycoin/skywire/pull/6424)
+-   visor: never persist the auto-chosen proxy exit, drop stale browser pins  [#6423](https://github.com/skycoin/skywire/pull/6423)
+-   visor: replace a dead proxy exit the visor chose, report a dead pin  [#6422](https://github.com/skycoin/skywire/pull/6422)
+-   skychat: wait for the group scan goroutine on stop  [#6421](https://github.com/skycoin/skywire/pull/6421)
+-   visor, addrresolver: route the resolver's sudph address around the vpn  [#6420](https://github.com/skycoin/skywire/pull/6420)
+-   skychat, dmsg, Makefile: fix the Test failures on develop  [#6419](https://github.com/skycoin/skywire/pull/6419)
+-   skychat, ui2, bridge: show Telegram senders and render links  [#6418](https://github.com/skycoin/skywire/pull/6418)
+-   visor, ui2: join a group by address and add a compose mode  [#6417](https://github.com/skycoin/skywire/pull/6417)
+-   visor, ui2: stop the chat log redrawing under the reader  [#6416](https://github.com/skycoin/skywire/pull/6416)
+-   dmsg, dmsg/disc: never register a server at an unspecified address  [#6415](https://github.com/skycoin/skywire/pull/6415)
+-   skyobject, treestore: refill a feed whose store lost objects  [#6414](https://github.com/skycoin/skywire/pull/6414)
+-   skychat: pull a picture posted to a group as it arrives  [#6413](https://github.com/skycoin/skywire/pull/6413)
+-   skychat, visorapi: backfill group messages after a visor outage  [#6412](https://github.com/skycoin/skywire/pull/6412)
+-   skychat: pinned bar, pins and member permissions on the app page  [#6411](https://github.com/skycoin/skywire/pull/6411)
+-   addrresolver: fix the errcheck and Windows failures from #6407  [#6410](https://github.com/skycoin/skywire/pull/6410)
+-   visor, visor/ui2: fix the gosec and descriptor failures on develop  [#6409](https://github.com/skycoin/skywire/pull/6409)
+-   dmsg, dmsg/discovery: never hand out or dial an entry with no server half  [#6408](https://github.com/skycoin/skywire/pull/6408)
+-   ar, addrresolver, visor: record why sudph control sessions end  [#6407](https://github.com/skycoin/skywire/pull/6407)
+-   ar: drop the sudph port from the bindings feed  [#6406](https://github.com/skycoin/skywire/pull/6406)
+-   visor, charts, rewards: add a link preview card to the web pages  [#6405](https://github.com/skycoin/skywire/pull/6405)
+-   ci/android-sh: build a 32-bit ARM APK alongside the main one  [#6402](https://github.com/skycoin/skywire/pull/6402)
+-   ui2: pinned bar, permissions screen and slow mode in rooms  [#6399](https://github.com/skycoin/skywire/pull/6399)
+-   visor, cli/skychat: pin, permissions and slow mode commands  [#6397](https://github.com/skycoin/skywire/pull/6397)
+-   skychat/group: pin messages, member permissions and slow mode  [#6396](https://github.com/skycoin/skywire/pull/6396)
+-   skychat: check an upload's size from its multipart header  [#6395](https://github.com/skycoin/skywire/pull/6395)
+-   skychat/bridge: split attachment names on both separators on every OS  [#6394](https://github.com/skycoin/skywire/pull/6394)
+-   skychat: check a group file's size on its sealed copy  [#6393](https://github.com/skycoin/skywire/pull/6393)
+-   skychat, xfer: limit the size of received files  [#6392](https://github.com/skycoin/skywire/pull/6392)
+-   skychat/bridge, cli/skychat: relay attachments between telegram and the group  [#6391](https://github.com/skycoin/skywire/pull/6391)
+-   docker, netview: build with go 1.27.4  [#6390](https://github.com/skycoin/skywire/pull/6390)
+-   skymail, visor/ui2, cli/mail: make unread mail stand out and add mark unread  [#6389](https://github.com/skycoin/skywire/pull/6389)
+-   skymail: accept a bare public key as a recipient  [#6388](https://github.com/skycoin/skywire/pull/6388)
+-   all: require go 1.27.4 for the net/http fix GO-2026-6859  [#6387](https://github.com/skycoin/skywire/pull/6387)
+-   visor/ui2, skychat: offer admins delete for everyone in group chats  [#6386](https://github.com/skycoin/skywire/pull/6386)
+-   skychat/group, visor, cli: let admins delete any message for everyone  [#6385](https://github.com/skycoin/skywire/pull/6385)
+-   skychat: restart the telegram bridge with the visor  [#6384](https://github.com/skycoin/skywire/pull/6384)
+-   ui2, skychat: open a sender's profile from a group message  [#6383](https://github.com/skycoin/skywire/pull/6383)
+-   skychat/history: store each group message once  [#6382](https://github.com/skycoin/skywire/pull/6382)
+-   skychat/bridge: pick up a new skychat name sooner  [#6381](https://github.com/skycoin/skywire/pull/6381)
+-   skychat/bridge: never send a [TG] line back to telegram  [#6380](https://github.com/skycoin/skywire/pull/6380)
+-   app/appcommon, android: fix a core crash under SkyVPN and a returning snackbar  [#6379](https://github.com/skycoin/skywire/pull/6379)
+-   ui: update the Chinese skychat history hint  [#6378](https://github.com/skycoin/skywire/pull/6378)
+-   cli: let visor app args take an args string starting with --  [#6377](https://github.com/skycoin/skywire/pull/6377)
+-   skychat, ui: say how to turn history on  [#6376](https://github.com/skycoin/skywire/pull/6376)
+-   android/fdroid: change directory with pushd instead of a subshell  [#6375](https://github.com/skycoin/skywire/pull/6375)
+-   cxo, skychat, android: fixes for Skywire Mobile 0.0.14  [#6374](https://github.com/skycoin/skywire/pull/6374)
+-   ui2: chat message menu, forward and multi-select  [#6373](https://github.com/skycoin/skywire/pull/6373)
+-   ui2: chat panels, keys, swipe and scroll like telegram web  [#6372](https://github.com/skycoin/skywire/pull/6372)
+-   ui2: one chat list with folders, pins and a row menu  [#6371](https://github.com/skycoin/skywire/pull/6371)
+-   skychat, cli: keep pinned chats on the visor  [#6370](https://github.com/skycoin/skywire/pull/6370)
+-   visor: wait for the subscriber fan-out in the inbox wait test  [#6369](https://github.com/skycoin/skywire/pull/6369)
+-   ui2, cli: mention group members and name them in the member list  [#6368](https://github.com/skycoin/skywire/pull/6368)
+-   skychat/group: add the mention encoding  [#6367](https://github.com/skycoin/skywire/pull/6367)
+-   visor, ui2: fix develop after the chat PRs and keep chat off the phone  [#6366](https://github.com/skycoin/skywire/pull/6366)
+-   ui2, cli: set the skychat name and picture  [#6365](https://github.com/skycoin/skywire/pull/6365)
+-   ui2: name room senders and show this visor's admin role  [#6364](https://github.com/skycoin/skywire/pull/6364)
+-   ui2: bring the skychat page's chat actions to the ui2 chat  [#6363](https://github.com/skycoin/skywire/pull/6363)
+-   skychat/group, visor, cli, ui2: forget left groups and delete chats  [#6361](https://github.com/skycoin/skywire/pull/6361)
+-   ui2: keep the chat thread still across polls  [#6360](https://github.com/skycoin/skywire/pull/6360)
+-   ui2, skychat: reply in rooms and mute chat notifications  [#6357](https://github.com/skycoin/skywire/pull/6357)
+-   skychat, cli: honor --json in bridge telegram --systemd  [#6356](https://github.com/skycoin/skywire/pull/6356)
+-   ui2: lay out the chat tab like telegram web  [#6355](https://github.com/skycoin/skywire/pull/6355)
+-   skychat, cli: add a telegram bridge for skychat groups  [#6354](https://github.com/skycoin/skywire/pull/6354)
+-   skychat/call, visor, skychat: keep calls from callers not accepted from ringing  [#6353](https://github.com/skycoin/skywire/pull/6353)
+-   skychat/call: answer busy to a call while already on one  [#6352](https://github.com/skycoin/skywire/pull/6352)
+-   rewards, tpd/store: confirm a transport by the peer's report  [#6351](https://github.com/skycoin/skywire/pull/6351)
+-   releasesig, cli, ci: sign release checksum files  [#6350](https://github.com/skycoin/skywire/pull/6350)
+-   router, noise: key datagram routes from a secret, not the handshake hash  [#6349](https://github.com/skycoin/skywire/pull/6349)
+-   rewards: require confirmed transports without --require-tp  [#6348](https://github.com/skycoin/skywire/pull/6348)
 
 ## 1.3.114
 
