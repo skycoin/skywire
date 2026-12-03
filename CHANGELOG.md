@@ -15,6 +15,8 @@ which blocked screenshots, and `skywire autoconfig` in the app works on a
 fresh install. The wasm desk can run without keeping its config, and always
 does so on hosts that share one origin between unrelated pages.
 
+-   ci_scripts, docker: pass shellcheck 0.12.0  [#6459](https://github.com/skycoin/skywire/pull/6459)
+-   treestore: stop TestRestoredPublisherRecoversFromSubscriber hanging  [#6458](https://github.com/skycoin/skywire/pull/6458)
 -   deps, commands: normal keyboard in the Android terminal, and fix autoconfig wording  [#6455](https://github.com/skycoin/skywire/pull/6455)
 -   cmdutil, appcommon, commands, clivisor: fix autoconfig in the Android app  [#6441](https://github.com/skycoin/skywire/pull/6441)
 -   browseui: normalize CRLF in the ephemeral desk-boot test  [#6456](https://github.com/skycoin/skywire/pull/6456)
