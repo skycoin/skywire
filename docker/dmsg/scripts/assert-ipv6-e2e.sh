@@ -91,7 +91,7 @@ log "4. a dmsg client completes a Noise handshake to the server over IPv6"
 probe_out="$(docker exec "$CLIENT" \
   dmsgprobe --via "tcp://${SERVER_PK}@${SERVER_V6_ADDR}" -l error 2>&1 || true)"
 printf 'dmsgprobe: %s\n' "$probe_out"
-if printf '%s' "$probe_out" | grep -q -- '— reachable'; then
+if grep -q -- '— reachable' <<<"$probe_out"; then
   pass "dmsg Noise handshake completed over IPv6 to ${SERVER_V6_ADDR}"
 else
   fail "dmsg Noise handshake over IPv6 did NOT complete"
@@ -103,7 +103,7 @@ log "5. (soft) dmsg-server advertises address_v6 through the discovery"
 entry=""
 for _ in $(seq 1 15); do
   entry="$(curl -fsS "${DISC_HOST_URL}/dmsg-discovery/entry/${SERVER_PK}" 2>/dev/null || true)"
-  if printf '%s' "$entry" | tr -d ' ' | grep -q "\"address_v6\":\"${SERVER_V6_ADDR}\""; then
+  if grep -q "\"address_v6\":\"${SERVER_V6_ADDR}\"" <<<"${entry// /}"; then
     break
   fi
   entry=""

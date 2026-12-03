@@ -71,7 +71,7 @@ if [[ "$image_tag" == "integration" ]]; then
     mkdir -p tmp
   fi
   rm -rf ./tmp/dmsg
-  cp -r ../dmsg ./tmp
+  cp -R ../dmsg ./tmp
 
   echo ============ Base images ready ======================
 

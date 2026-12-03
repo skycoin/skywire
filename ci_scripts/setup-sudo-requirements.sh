@@ -16,7 +16,7 @@ if [[ "$OSTYPE" == "linux-gnu" ]]; then
     for ((i=1; i<=255; i++))
     do
         # Skip if alias already exists
-        if ! ip addr show lo | grep -q "12.12.12.$i/32"; then
+        if ! grep -q "12.12.12.$i/32" <<<"$(ip addr show lo)"; then
             ip addr add 12.12.12.$i/32 dev lo 2>/dev/null || true
         fi
     done
@@ -33,7 +33,7 @@ elif [[ "$OSTYPE" == "darwin"* ]]; then
     for ((i=1; i<=255; i++))
     do
         # Skip if alias already exists
-        if ! ifconfig lo0 | grep -q "12.12.12.$i"; then
+        if ! grep -q "12.12.12.$i" <<<"$(ifconfig lo0)"; then
             ifconfig lo0 alias 12.12.12.$i/32 2>/dev/null || true
         fi
     done
