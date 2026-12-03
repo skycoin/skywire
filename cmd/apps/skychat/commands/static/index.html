@@ -7375,7 +7375,7 @@
           const senderLabel = (msg.group && msg.from !== 'me')
             ? (tg
               ? `<button type="button" class="msg-sender" onclick="app.openPeerCard(this)" title="${this.escapeAttr(t('Relayed from Telegram by {name}', { name: this.shortPk(senderPk) }))}" data-no-i18n><span class="msg-tg-badge">Telegram</span><span class="msg-sender-name">${this.escapeHtml(tg.name)}</span></button>`
-              : `<button type="button" class="msg-sender" onclick="app.openPeerCard(this)" title="${t('Open profile')}" data-no-i18n><img class="msg-sender-av" src="${this.escapeAttr(localStorage.getItem(`i_${senderPk}`) || 'p.png')}" alt="" /><span class="msg-sender-name">${this.escapeHtml(this.shortPk(senderPk))}</span></button>`)
+              : `<button type="button" class="msg-sender" onclick="app.openPeerCard(this)" title="${t('Open profile')}" data-no-i18n><img class="msg-sender-av" src="${this.escapeAttr(localStorage.getItem(`i_${senderPk}`) || 'p.png')}" alt="" /><span class="msg-sender-name">${this.escapeHtml(this._groupSenderLabel(senderPk))}</span></button>`)
             : '';
           const bubbleClass = 'message-bubble' + (msg.file ? ' media' : '');
           const bubbleInner = msg.file ? this.renderFile(msg.file)
@@ -15347,6 +15347,17 @@
 
       // _groupInfo returns the cached GroupInfo for the open group.
       _groupInfo() { return this.groups.find(g => g.id === this.group) || null; }
+
+      // _groupSenderLabel names the sender of a bubble in the open group. A
+      // channel speaks as itself, so its owner's posts carry the channel name.
+      _groupSenderLabel(pk) {
+        const info = this._groupInfo();
+        if (info && kindChannel(info.kind) && info.name &&
+            String(info.owner_pk || '').toLowerCase() === String(pk || '').toLowerCase()) {
+          return info.name;
+        }
+        return this.shortPk(pk);
+      }
 
       // _groupRemoveAllowed is whether this visor, as a group admin, may
       // delete another member's message for everyone. Only the founder may

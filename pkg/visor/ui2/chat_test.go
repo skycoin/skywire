@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -377,4 +378,20 @@ func TestChatPeerInfoInRoom(t *testing.T) {
 	c.GMsgs = []visorapi.GroupMessage{{GroupID: "g1", SenderPK: owner, Text: "[TG] Ann Lee: hi", TS: time.Now()}}
 	log := renderEN(t, ChatRoomLog(c))
 	require.Contains(t, log, `chat/info?bridge=Ann+Lee&amp;group=g1&amp;peer=`+owner.Hex())
+}
+
+func TestChatChannelOwnerPostsAsChannel(t *testing.T) {
+	owner, _ := cipher.GenerateKeyPair()
+	me, _ := cipher.GenerateKeyPair()
+	g := visorapi.GroupInfo{ID: "c1", Name: "Skywire News", Role: "member", Status: "active", OwnerPK: owner, Kind: skychatgroup.KindChannel, Members: []cipher.PubKey{owner, me}}
+	c := Chat{PK: me.Hex(), Mode: "groups", Groups: []visorapi.GroupInfo{g}, Voice: Voice{Off: true}}
+	c.Group = &c.Groups[0]
+	c.GMsgs = []visorapi.GroupMessage{{GroupID: "c1", SenderPK: owner, Text: "release out", TS: time.Now()}}
+	c.AllGMsgs = c.GMsgs
+	require.Equal(t, "Skywire News", c.SenderNameOf(owner.Hex()))
+	require.Contains(t, renderEN(t, ChatRoomLog(c)), ">Skywire News<")
+
+	g.Kind = skychatgroup.KindPublic
+	c.Groups[0] = g
+	require.Equal(t, "", c.SenderNameOf(owner.Hex()), "a group's owner is a member like any other")
 }

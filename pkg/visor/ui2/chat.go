@@ -241,6 +241,16 @@ func chatGroupTerm(ctx context.Context, v string) string {
 // NameOf is the name of a key from the contact book or its profile, or "".
 func (c Chat) NameOf(pk string) string { return c.Names[pk] }
 
+// SenderNameOf names the sender of a bubble in the open room. A channel
+// speaks as itself, so its owner's posts carry the channel's name.
+func (c Chat) SenderNameOf(pk string) string {
+	if g := c.Group; g != nil && g.Name != "" && g.OwnerPK.Hex() == pk &&
+		(g.Kind == skychatgroup.KindChannel || g.Kind == skychatgroup.KindChannelPrivate) {
+		return g.Name
+	}
+	return c.NameOf(pk)
+}
+
 // chatInitials are the letters on an avatar: the first letters of the first
 // two words of a name, or two characters of a key after its 02/03 prefix.
 func chatInitials(name, id string) string {
