@@ -1510,6 +1510,7 @@
     <string name="chat_delete_chat">Supprimer la discussion</string>
     <string name="chat_delete_for_me">Supprimer pour moi</string>
     <string name="chat_delete_for_all">Supprimer pour tous</string>
+    <string name="chat_tg_via">via %1$s</string>
     <string name="chat_demote">Rétrograder</string>
     <string name="chat_display_name">Votre nom affiché</string>
     <string name="chat_download">Télécharger</string>

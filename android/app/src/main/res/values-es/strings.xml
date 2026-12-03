@@ -1512,6 +1512,7 @@
     <string name="chat_delete_chat">Borrar el chat</string>
     <string name="chat_delete_for_me">Eliminar para mí</string>
     <string name="chat_delete_for_all">Eliminar para todos</string>
+    <string name="chat_tg_via">vía %1$s</string>
     <string name="chat_demote">Quitar como administrador</string>
     <string name="chat_display_name">Tu nombre visible</string>
     <string name="chat_download">Descargar</string>
