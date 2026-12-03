@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -268,6 +269,12 @@ func (v *Visor) connectRawTCPSkynet(remotePK cipher.PubKey, remotePort, localPor
 		return uuid.UUID{}, err
 	}
 	cleanup = remoteConn // closing the wrapper closes the embedded conn
+
+	// The server sends one ready byte (0x00) before anything else. Unread, it
+	// was parsed as the start of the JSON reply and every connect failed.
+	if _, err := io.ReadFull(remoteConn, make([]byte, 1)); err != nil {
+		return uuid.UUID{}, fmt.Errorf("read ready signal: %w", err)
+	}
 
 	cMsg := clientMsg{Port: remotePort}
 	clientMsgBytes, err := json.Marshal(cMsg)
