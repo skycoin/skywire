@@ -1396,6 +1396,9 @@
     <string name="chat_contact_name">此联系人的名称</string>
     <string name="chat_contact_name_help">由你的节点保存，因此在你使用它的所有地方都会显示——包括通知和通话界面——且绝不会发送给对端。它会覆盖对方为自己公开的任何名称：你设置的名称永远不会被对方修改后的名称替换。</string>
     <string name="chat_contact_settings">联系人设置</string>
+    <string name="chat_open_profile">打开资料</string>
+    <string name="chat_send_message">发送消息</string>
+    <string name="chat_profile_bridge_key">此消息经由 Telegram 桥接转发。上方的公钥属于桥接 visor，而不是 Telegram 发送者。</string>
     <string name="chat_contacts">联系人</string>
     <string name="chat_copied">已复制。</string>
     <string name="chat_copy">复制</string>

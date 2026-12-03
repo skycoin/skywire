@@ -1490,6 +1490,9 @@
     <string name="chat_contact_name">Nom de ce contact</string>
     <string name="chat_contact_name_help">Conservé par votre visor, il apparaît partout où vous l’utilisez — y compris dans les notifications et les écrans d’appel — et n’est jamais transmis au pair. Il remplace le nom que la personne publie elle-même : un nom que vous avez choisi n’est jamais écrasé par un nom qu’elle a modifié.</string>
     <string name="chat_contact_settings">Paramètres du contact</string>
+    <string name="chat_open_profile">Ouvrir le profil</string>
+    <string name="chat_send_message">Envoyer un message</string>
+    <string name="chat_profile_bridge_key">Ce message est passé par le pont Telegram. La clé ci-dessus est celle du visor pont, pas de l’expéditeur Telegram.</string>
     <string name="chat_contacts">Contacts</string>
     <string name="chat_copied">Copié.</string>
     <string name="chat_copy">Copier</string>

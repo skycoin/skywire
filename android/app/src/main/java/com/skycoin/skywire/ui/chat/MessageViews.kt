@@ -164,7 +164,8 @@ fun MessageRow(
                     style = MaterialTheme.typography.labelMedium,
                     color = keyColor(m.from),
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 10.dp, bottom = 2.dp),
+                    modifier = Modifier.padding(start = 10.dp, bottom = 2.dp)
+                        .clickable(onClickLabel = stringResource(R.string.chat_open_profile)) { vm.push(senderProfilePage(m.from, m.text)) },
                 )
             }
             val shape = RoundedCornerShape(
