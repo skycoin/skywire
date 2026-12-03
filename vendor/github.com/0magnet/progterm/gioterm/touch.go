@@ -16,20 +16,25 @@ import (
 // as a phone has no right button.
 const longPress = 500 * time.Millisecond
 
-// touch holds a finger's press back until it is known to be a tap, a drag
-// that selects, or a long press that opens the menu: forwarded at once, a
-// press would clear the selection the menu is wanted for.
+// touch holds a finger's press back until it is known to be a tap, a long
+// press that opens the menu, or a drag. A drag that leaves the slop mostly
+// up or down scrolls, one line for each row the finger moves; any other drag
+// selects. Forwarded at once, a press would clear the selection the menu is
+// wanted for.
 type touch struct {
-	down  bool // pressed, and nothing sent yet
-	menu  bool // the press opened the menu; the rest of the touch is dropped
-	drag  bool // the press was sent, and the finger is selecting
-	at    f32.Point
-	since time.Time
+	down    bool // pressed, and nothing sent yet
+	menu    bool // the press opened the menu; the rest of the touch is dropped
+	drag    bool // the press was sent, and the finger is selecting
+	scroll  bool // the finger is scrolling
+	at      f32.Point
+	since   time.Time
+	scrollY float32 // where the last scroll step was taken
 }
 
 // event takes a touch event at now, with slop the distance a finger may
-// move and still be held, and returns what the terminal is to be sent.
-func (t *touch) event(e pointer.Event, now time.Time, slop float32) []glterm.MouseEvent {
+// move and still be held and rowH the height of a row, and returns what the
+// terminal is to be sent.
+func (t *touch) event(e pointer.Event, now time.Time, slop, rowH float32) []glterm.MouseEvent {
 	at := func(p f32.Point, b glterm.Button, a glterm.Action) glterm.MouseEvent {
 		return glterm.MouseEvent{X: p.X, Y: p.Y, Button: b, Action: a, Mods: mods(e.Modifiers)}
 	}
@@ -42,11 +47,20 @@ func (t *touch) event(e pointer.Event, now time.Time, slop float32) []glterm.Mou
 			return nil
 		}
 		if t.down {
-			if d := e.Position.Sub(t.at); d.X*d.X+d.Y*d.Y < slop*slop {
+			d := e.Position.Sub(t.at)
+			if d.X*d.X+d.Y*d.Y < slop*slop {
 				return nil
 			}
-			t.down, t.drag = false, true
+			t.down = false
+			if abs(d.Y) > abs(d.X) {
+				t.scroll, t.scrollY = true, t.at.Y
+				return t.scrollTo(e.Position, rowH)
+			}
+			t.drag = true
 			return []glterm.MouseEvent{at(t.at, glterm.ButtonLeft, glterm.Press), at(e.Position, glterm.ButtonNone, glterm.Move)}
+		}
+		if t.scroll {
+			return t.scrollTo(e.Position, rowH)
 		}
 		return []glterm.MouseEvent{at(e.Position, glterm.ButtonNone, glterm.Move)}
 	case pointer.Release:
@@ -54,7 +68,7 @@ func (t *touch) event(e pointer.Event, now time.Time, slop float32) []glterm.Mou
 		if t.down {
 			out = append(out, at(t.at, glterm.ButtonLeft, glterm.Press))
 		}
-		if !t.menu {
+		if !t.menu && !t.scroll {
 			// The finger may lift past the last move, and the selection ends there.
 			if !t.down {
 				out = append(out, at(e.Position, glterm.ButtonNone, glterm.Move))
@@ -68,6 +82,27 @@ func (t *touch) event(e pointer.Event, now time.Time, slop float32) []glterm.Mou
 	}
 	return nil
 }
+
+// scrollTo sends a one line wheel step for each whole row the finger has
+// moved since the last step. A finger moving down pulls earlier lines into
+// view, which is the wheel turned up.
+func (t *touch) scrollTo(p f32.Point, rowH float32) []glterm.MouseEvent {
+	if rowH <= 0 {
+		return nil
+	}
+	var out []glterm.MouseEvent
+	for p.Y-t.scrollY >= rowH {
+		t.scrollY += rowH
+		out = append(out, glterm.MouseEvent{X: p.X, Y: p.Y, Button: glterm.WheelUp, Action: glterm.Press, Lines: 1})
+	}
+	for t.scrollY-p.Y >= rowH {
+		t.scrollY -= rowH
+		out = append(out, glterm.MouseEvent{X: p.X, Y: p.Y, Button: glterm.WheelDown, Action: glterm.Press, Lines: 1})
+	}
+	return out
+}
+
+func abs(v float32) float32 { return float32(math.Abs(float64(v))) }
 
 // due reports when a held press becomes a long press, if one is waiting.
 func (t *touch) due() (time.Time, bool) { return t.since.Add(longPress), t.down }

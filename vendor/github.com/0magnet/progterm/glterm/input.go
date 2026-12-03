@@ -86,7 +86,7 @@ func (t *Terminal) Mouse(e MouseEvent) bool {
 	pos, _, _ := t.cell(e.X, e.Y)
 	switch {
 	case e.Button == WheelUp || e.Button == WheelDown:
-		t.wheel(e.Button == WheelUp)
+		t.wheel(e.Button == WheelUp, e.Lines)
 		return true
 
 	case e.Button == ButtonLeft && e.Action == Press:
@@ -173,7 +173,10 @@ func (t *Terminal) report(e MouseEvent) {
 // wheel scrolls the scrollback, or on the alternate screen (a full-screen
 // program, which has none) sends the cursor keys, as xterm does. The session
 // is locked.
-func (t *Terminal) wheel(up bool) {
+func (t *Terminal) wheel(up bool, lines int) {
+	if lines <= 0 {
+		lines = 3
+	}
 	term := t.Sess.Term
 	if term.Buffers().Active() == term.Buffers().Alt() {
 		k := KeyDown
@@ -181,13 +184,13 @@ func (t *Terminal) wheel(up bool) {
 			k = KeyUp
 		}
 		seq := Encode(KeyEvent{Key: k}, term.CoreService().DecPrivateModes.ApplicationCursorKeys)
-		term.Input(strings.Repeat(seq, 3), true)
+		term.Input(strings.Repeat(seq, lines), true)
 		return
 	}
 	if up {
-		term.ScrollLines(-3)
+		term.ScrollLines(-lines)
 	} else {
-		term.ScrollLines(3)
+		term.ScrollLines(lines)
 	}
 }
 

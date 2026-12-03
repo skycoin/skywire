@@ -235,7 +235,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font) error {
 				gtx.Execute(key.FocusCmd{Tag: tag})
 				focused = true
 			}
-			handle(gtx.Source, tag, &ts, s, stripH, newTab, cb, &buttons, &ime, &tch, &pin, &zoom, gtx.Now, float32(grid.CellW))
+			handle(gtx.Source, tag, &ts, s, stripH, newTab, cb, &buttons, &ime, &tch, &pin, &zoom, gtx.Now, float32(grid.CellW), float32(grid.CellH))
 			whole.Pop()
 
 			if cb.write != nil {
@@ -270,7 +270,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font) error {
 // handle reads the frame's input: tab shortcuts and the strip for the window,
 // the rest for the current tab's terminal, which sees the pointer relative to
 // its own top.
-func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, zoom *float64, now time.Time, slop float32) {
+func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, zoom *float64, now time.Time, slop, rowH float32) {
 	filters := []event.Filter{
 		key.FocusFilter{Target: tag},
 		// Keys that are not text: named keys, and anything with Ctrl or Alt.
@@ -359,7 +359,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 					src.Execute(op.InvalidateCmd{})
 					continue
 				}
-				for _, me := range tch.event(ev, now, slop) {
+				for _, me := range tch.event(ev, now, slop, rowH) {
 					t.Term.Mouse(me)
 				}
 				*held = ev.Buttons
