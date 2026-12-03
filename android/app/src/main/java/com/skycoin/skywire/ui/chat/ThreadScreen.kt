@@ -4,6 +4,8 @@ import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -114,6 +116,13 @@ import com.skycoin.skywire.chat.setBlocked
 import com.skycoin.skywire.chat.toggleMute
 import com.skycoin.skywire.chat.togglePair
 import com.skycoin.skywire.chat.togglePin
+import com.skycoin.skywire.chat.GROUP_MEDIA_PERMISSIONS
+import com.skycoin.skywire.chat.canPin
+import com.skycoin.skywire.chat.loadGroupPins
+import com.skycoin.skywire.chat.memberRules
+import com.skycoin.skywire.chat.permissionLabel
+import com.skycoin.skywire.chat.pinned
+import com.skycoin.skywire.chat.setPinned
 import com.skycoin.skywire.chat.inviteLink
 import com.skycoin.skywire.chat.retryLink
 import com.skycoin.skywire.chat.rewatchLink
@@ -163,6 +172,17 @@ fun ThreadScreen(vm: ChatViewModel, key: String, onBack: () -> Unit) {
     val isGroup = !saved && repo.isGroupKey(key)
     // Fresh roles and rules on open, for the header and the message box.
     LaunchedEffect(key) { if (isGroup) repo.syncGroups() }
+    // Pins and member rules, which the group list leaves out, kept fresh while the group is open.
+    LaunchedEffect(key) {
+        if (!isGroup) return@LaunchedEffect
+        while (true) {
+            repo.loadGroupPins(key)
+            delay(PINS_REFRESH_MS)
+        }
+    }
+    val pins by repo.groupPins.collectAsState()
+    val slowUntil by repo.groupSlowUntil.collectAsState()
+    var pinIndex by remember(key) { mutableStateOf(0) }
     val title = when {
         saved -> stringResource(R.string.chat_saved_messages)
         group != null -> group.name.ifEmpty { group.id }
@@ -444,6 +464,22 @@ fun ThreadScreen(vm: ChatViewModel, key: String, onBack: () -> Unit) {
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            val shownPins = pins[key].orEmpty()
+            if (isGroup && shownPins.isNotEmpty()) {
+                val i = pinIndex % shownPins.size
+                val p = shownPins[i]
+                PinBar(
+                    index = i,
+                    count = shownPins.size,
+                    text = shownText(p.text, repo::displayName),
+                    canUnpin = group?.canPin == true,
+                    onTap = {
+                        scrollToTs(p.ts / 1_000_000)
+                        pinIndex = i + 1
+                    },
+                    onUnpin = { repo.setPinned(key, p.senderPk, p.ts.toString(), pin = false) },
+                )
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     state = listState,
@@ -494,10 +530,16 @@ fun ThreadScreen(vm: ChatViewModel, key: String, onBack: () -> Unit) {
                     onCancel = { vm.setReply(key, null) },
                 )
             }
-            if (group != null && !group.postable) {
+            val rules = repo.memberRules(group)
+            val sendOff = rules?.get("send_messages") == false
+            if (group != null && (!group.postable || sendOff)) {
                 Text(
-                    cannotPostRes(group.cannotPostCode)?.let { stringResource(it) }
-                        ?: group.cannotPostReason.ifEmpty { stringResource(R.string.chat_cannot_post) },
+                    if (!group.postable) {
+                        cannotPostRes(group.cannotPostCode)?.let { stringResource(it) }
+                            ?: group.cannotPostReason.ifEmpty { stringResource(R.string.chat_cannot_post) }
+                    } else {
+                        stringResource(R.string.chat_members_cannot_send_messages)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
@@ -519,6 +561,7 @@ fun ThreadScreen(vm: ChatViewModel, key: String, onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
+                ComposerRules(rules, slowUntil[key] ?: 0L)
                 Composer(vm, key)
             }
         }
@@ -526,7 +569,7 @@ fun ThreadScreen(vm: ChatViewModel, key: String, onBack: () -> Unit) {
 
     sheetFor?.let { m ->
         ModalBottomSheet(onDismissRequest = { sheetFor = null }) {
-            MessageSheet(vm, key, m, isGroup) { sheetFor = null }
+            MessageSheet(vm, key, m, isGroup, onConfirm = { text, act -> confirm = text to act }) { sheetFor = null }
         }
     }
     qr?.let { QrDialog(it, vm) { qr = null } }
@@ -670,11 +713,18 @@ private fun ReplyChip(who: String, preview: String, onCancel: () -> Unit) {
 
 /** The touch sheet (index.html openMsgSheet), with the desktop ⋯ menu's file actions folded in. */
 @Composable
-private fun MessageSheet(vm: ChatViewModel, key: String, m: ChatMessage, group: Boolean, close: () -> Unit) {
+private fun MessageSheet(
+    vm: ChatViewModel,
+    key: String,
+    m: ChatMessage,
+    group: Boolean,
+    onConfirm: (String, () -> Unit) -> Unit,
+    close: () -> Unit,
+) {
     val repo = vm.repo
     val context = LocalContext.current
     var confirmAll by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Text(
             shownText(m.text.ifEmpty { m.file?.name.orEmpty() }, repo::displayName).ifEmpty { stringResource(R.string.chat_message) },
             style = MaterialTheme.typography.bodyMedium,
@@ -710,13 +760,25 @@ private fun MessageSheet(vm: ChatViewModel, key: String, m: ChatMessage, group: 
         }
         action(Icons.AutoMirrored.Rounded.Shortcut, R.string.chat_forward) { vm.push(ChatPage.Forward(key, m.key)) }
         if (key != SAVED_KEY) action(Icons.Rounded.Bookmark, R.string.chat_save_to_saved) { repo.saveToSaved(m) }
+        if (group && repo.canPin(key, m)) {
+            val on = repo.pinned(key, m)
+            action(Icons.Rounded.PushPin, if (on) R.string.chat_unpin_message else R.string.chat_pin_message) {
+                repo.setPinned(key, m.from, m.tsNano, pin = !on)
+            }
+        }
         m.file?.let { f ->
             if (f.url.startsWith("/files/")) action(Icons.Rounded.Download, R.string.chat_download) { repo.download(m) }
             if (f.from.isNotEmpty() && f.id.isNotEmpty()) action(Icons.Rounded.Refresh, R.string.chat_rerequest) { repo.requestFile(m) }
         }
         action(Icons.Rounded.Delete, R.string.chat_delete_for_me, danger = true) { repo.deleteForMe(key, m) }
         if (repo.canDeleteForEveryone(key, m)) {
-            action(Icons.Rounded.DeleteForever, R.string.chat_delete_for_all, danger = true) { repo.deleteForEveryone(key, m) }
+            action(Icons.Rounded.DeleteForever, R.string.chat_delete_for_all, danger = true) {
+                if (m.mine) {
+                    repo.deleteForEveryone(key, m)
+                } else {
+                    onConfirm(context.getString(R.string.chat_confirm_admin_delete)) { repo.deleteForEveryone(key, m) }
+                }
+            }
         }
     }
 }
@@ -729,4 +791,79 @@ internal fun cannotPostRes(code: String): Int? = when (code) {
     "channel" -> R.string.chat_cannot_post_channel
     "read_only" -> R.string.chat_cannot_post_read_only
     else -> null
+}
+
+private const val PINS_REFRESH_MS = 15_000L
+
+/** The pinned message bar above a group's messages (index.html _renderPinBar): a tap jumps to it and steps to the next. */
+@Composable
+private fun PinBar(index: Int, count: Int, text: String, canUnpin: Boolean, onTap: () -> Unit, onUnpin: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onTap)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.height(36.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            repeat(count.coerceAtMost(4)) { j ->
+                Box(
+                    Modifier.width(3.dp).weight(1f).clip(RoundedCornerShape(2.dp)).background(
+                        if (j == index % 4) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (count > 1) stringResource(R.string.chat_pinned_message_n, index + 1) else stringResource(R.string.chat_pinned_message),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text.ifEmpty { stringResource(R.string.chat_pinned_not_held) },
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (canUnpin) {
+            IconButton(onClick = onUnpin) { Icon(Icons.Rounded.Close, stringResource(R.string.chat_unpin_message)) }
+        } else {
+            Icon(Icons.Rounded.PushPin, null, Modifier.padding(12.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** What a member may not attach here, and the slow mode countdown (index.html _syncComposerRules, _slowStart). */
+@Composable
+private fun ComposerRules(rules: Map<String, Boolean>?, slowUntil: Long) {
+    val off = rules?.let { r -> GROUP_MEDIA_PERMISSIONS.filter { r[it] == false } }.orEmpty()
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(slowUntil) {
+        while (slowUntil > System.currentTimeMillis()) {
+            now = System.currentTimeMillis()
+            delay(500)
+        }
+        now = System.currentTimeMillis()
+    }
+    val left = slowUntil - now
+    val lines = buildList {
+        if (off.isNotEmpty()) {
+            add(stringResource(R.string.chat_members_cannot_send_kinds, off.map { stringResource(permissionLabel(it)).lowercase() }.joinToString(", ")))
+        }
+        if (left > 0) {
+            val s = (left + 999) / 1000
+            val time = if (s >= 60) "%d:%02d".format(s / 60, s % 60) else "${s}s"
+            add(stringResource(R.string.chat_slow_mode_countdown, time))
+        }
+    }
+    for (line in lines) {
+        Text(
+            line,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+    }
 }

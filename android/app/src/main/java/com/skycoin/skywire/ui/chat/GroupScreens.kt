@@ -45,7 +45,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.skycoin.skywire.R
+import com.skycoin.skywire.chat.GROUP_PERMISSIONS
 import com.skycoin.skywire.chat.GroupInfo
+import com.skycoin.skywire.chat.SLOW_MODES
+import com.skycoin.skywire.chat.permissionLabel
+import com.skycoin.skywire.chat.setGroupPermission
 import com.skycoin.skywire.chat.JoinRequest
 import com.skycoin.skywire.chat.abbrevPk
 import com.skycoin.skywire.chat.createGroup
@@ -219,6 +223,16 @@ fun GroupSettingsScreen(vm: ChatViewModel, gid: String, onBack: () -> Unit) {
                     CheckRow(R.string.chat_backfill, g.peerBackfill != false) { repo.setPeerBackfill(gid, it) }
                     Help(R.string.chat_backfill_admin_help)
                 }
+                // Member rights and slow mode, as Telegram's Permissions screen. Admins are exempt.
+                if (!channel && g.permissions != null) {
+                    GDivider()
+                    Text(stringResource(R.string.chat_permissions_title), style = MaterialTheme.typography.titleSmall)
+                    for (k in GROUP_PERMISSIONS) {
+                        CheckRow(permissionLabel(k), g.permissions[k] == true) { repo.setGroupPermission(gid, key = k, on = it) }
+                    }
+                    SlowModeRow(g.slowModeSec) { repo.setGroupPermission(gid, slowMode = it) }
+                    Help(R.string.chat_slow_mode_help)
+                }
             }
             if (g.governanceSealed) {
                 GDivider()
@@ -328,6 +342,26 @@ private fun JoinCostRow(g: GroupInfo, onPick: (Int) -> Unit) {
                 DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
                     open = false
                     if (b != bits) onPick(b)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlowModeRow(seconds: Long, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val shown = SLOW_MODES.firstOrNull { it.second == seconds }?.first ?: "off"
+    @Composable
+    fun label(v: String) = if (v == "off") stringResource(R.string.chat_slow_mode_off) else v
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.chat_slow_mode), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        TextButton(onClick = { open = true }) { Text(label(shown)) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for ((v, _) in SLOW_MODES) {
+                DropdownMenuItem(text = { Text(label(v)) }, onClick = {
+                    open = false
+                    if (v != shown) onPick(v)
                 })
             }
         }
