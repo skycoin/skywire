@@ -167,7 +167,7 @@ github.com/0magnet/plot-go
 # github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261203013906-9efc02d0312d
+# github.com/0magnet/progterm v0.0.0-20261203153903-8cf1ebbece3d
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm
@@ -198,7 +198,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261202210137-407db2a23c45
+# github.com/0magnet/websh v0.0.1-0.20261203051759-8a41f7cb1952
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -213,7 +213,7 @@ github.com/0magnet/websh/widget
 # github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261202205821-e268184cfc65
+# github.com/0magnet/winbox-go v0.0.1-0.20261202205908-4ad732ca8e93
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
 # github.com/0magnet/wisp v0.0.0-20261123111726-3f9b5e8027cd

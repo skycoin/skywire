@@ -80,10 +80,12 @@ const (
 	Move
 )
 
-// MouseEvent is the pointer at (X, Y), in pixels.
+// MouseEvent is the pointer at (X, Y), in pixels. Lines is how many lines a
+// wheel step scrolls, and 0 means the usual 3.
 type MouseEvent struct {
 	X, Y   float32
 	Button Button
 	Action Action
 	Mods   Mods
+	Lines  int
 }
