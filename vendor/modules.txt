@@ -70,7 +70,7 @@ github.com/0magnet/dtls/v3/pkg/protocol/alert
 github.com/0magnet/dtls/v3/pkg/protocol/extension
 github.com/0magnet/dtls/v3/pkg/protocol/handshake
 github.com/0magnet/dtls/v3/pkg/protocol/recordlayer
-# github.com/0magnet/gio v0.10.4-0.20261029010759-891505dea57f
+# github.com/0magnet/gio v0.10.4-0.20261203013734-24e1be878dbc
 ## explicit; go 1.24.0
 github.com/0magnet/gio/app
 github.com/0magnet/gio/app/internal/ibus
@@ -167,7 +167,7 @@ github.com/0magnet/plot-go
 # github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261202210959-06ce9fd3f636
+# github.com/0magnet/progterm v0.0.0-20261203013906-9efc02d0312d
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm

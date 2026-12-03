@@ -406,6 +406,16 @@ func Java_org_gioui_Gio_runGoMain(env *C.JNIEnv, class C.jclass, jdataDir C.jbyt
 	runMain()
 }
 
+//export Java_org_gioui_Gio_onAllActivitiesStopped
+func Java_org_gioui_Gio_onAllActivitiesStopped(env *C.JNIEnv, class C.jclass) {
+	processGlobalEvent(BackgroundEvent{})
+}
+
+//export Java_org_gioui_Gio_onFirstActivityStarted
+func Java_org_gioui_Gio_onFirstActivityStarted(env *C.JNIEnv, class C.jclass) {
+	processGlobalEvent(ForegroundEvent{})
+}
+
 func initJVM(env *C.JNIEnv, gio C.jclass, ctx C.jobject) {
 	android.mu.Lock()
 	defer android.mu.Unlock()
@@ -433,7 +443,7 @@ func initJVM(env *C.JNIEnv, gio C.jclass, ctx C.jobject) {
 	cls = findClass(env, "android/graphics/Rect")
 	android.rect.cls = C.jclass(C.jni_NewGlobalRef(env, C.jobject(cls)))
 	android.rect.cons = getMethodID(env, cls, "<init>", "(IIII)V")
-	android.mwriteClipboard = getStaticMethodID(env, gio, "writeClipboard", "(Landroid/content/Context;Ljava/lang/String;)V")
+	android.mwriteClipboard = getStaticMethodID(env, gio, "writeClipboard", "(Landroid/content/Context;Ljava/lang/String;Z)V")
 	android.mreadClipboard = getStaticMethodID(env, gio, "readClipboard", "(Landroid/content/Context;)Ljava/lang/String;")
 	android.mwakeupMainThread = getStaticMethodID(env, gio, "wakeupMainThread", "()V")
 	android.mstartForeground = getStaticMethodID(env, gio, "startForeground", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V")
@@ -480,7 +490,7 @@ func Java_org_gioui_GioView_onCreateView(env *C.JNIEnv, class C.jclass, view C.j
 		m.getFontScale = getMethodID(env, class, "getFontScale", "()F")
 		m.showTextInput = getMethodID(env, class, "showTextInput", "()V")
 		m.hideTextInput = getMethodID(env, class, "hideTextInput", "()V")
-		m.setInputHint = getMethodID(env, class, "setInputHint", "(I)V")
+		m.setInputHint = getMethodID(env, class, "setInputHint", "(II)V")
 		m.postFrameCallback = getMethodID(env, class, "postFrameCallback", "()V")
 		m.invalidate = getMethodID(env, class, "invalidate", "()V")
 		m.setCursor = getMethodID(env, class, "setCursor", "(I)V")
@@ -1261,16 +1271,20 @@ func (w *window) SetInputHint(mode key.InputHint) {
 		TYPE_TEXT_VARIATION_PASSWORD      = 128
 		TYPE_TEXT_FLAG_CAP_SENTENCES      = 16384
 		TYPE_TEXT_FLAG_AUTO_CORRECT       = 32768
+		TYPE_TEXT_FLAG_NO_SUGGESTIONS     = 524288
 
 		TYPE_CLASS_NUMBER        = 2
 		TYPE_NUMBER_FLAG_DECIMAL = 8192
 		TYPE_NUMBER_FLAG_SIGNED  = 4096
 
 		TYPE_CLASS_PHONE = 3
+
+		// https://developer.android.com/reference/android/view/inputmethod/EditorInfo#IME_FLAG_NO_PERSONALIZED_LEARNING
+		IME_FLAG_NO_PERSONALIZED_LEARNING = 16777216
 	)
 
 	runInJVM(javaVM(), func(env *C.JNIEnv) {
-		var m jvalue
+		var m, opts jvalue
 		switch mode {
 		case key.HintText:
 			m = TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_AUTO_CORRECT | TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -1284,11 +1298,14 @@ func (w *window) SetInputHint(mode key.InputHint) {
 			m = TYPE_CLASS_PHONE
 		case key.HintPassword:
 			m = TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_PASSWORD
+		case key.HintTerminal:
+			m = TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_NO_SUGGESTIONS
+			opts = IME_FLAG_NO_PERSONALIZED_LEARNING
 		default:
 			m = TYPE_CLASS_TEXT
 		}
 
-		callVoidMethod(env, w.view, gioView.setInputHint, m)
+		callVoidMethod(env, w.view, gioView.setInputHint, m, opts)
 	})
 }
 
@@ -1397,11 +1414,15 @@ func newWindow(window *callbacks, options []Option) {
 	<-mainWindow.windows
 }
 
-func (w *window) WriteClipboard(mime string, s []byte) {
+func (w *window) WriteClipboard(c clipboardContent) {
 	runInJVM(javaVM(), func(env *C.JNIEnv) {
-		jstr := javaString(env, string(s))
+		jstr := javaString(env, string(c.data))
+		jsensitive := jvalue(C.JNI_FALSE)
+		if c.sensitive {
+			jsensitive = jvalue(C.JNI_TRUE)
+		}
 		callStaticVoidMethod(env, android.gioCls, android.mwriteClipboard,
-			jvalue(android.appCtx), jvalue(jstr))
+			jvalue(android.appCtx), jvalue(jstr), jsensitive)
 	})
 }
 

@@ -223,6 +223,8 @@ const (
 	HTBOTTOMLEFT  = 16
 	HTBOTTOMRIGHT = 17
 
+	IACE_DEFAULT = 0x0010
+
 	IDC_APPSTARTING = 32650 // Standard arrow and small hourglass
 	IDC_ARROW       = 32512 // Standard arrow
 	IDC_CROSS       = 32515 // Crosshair
@@ -368,9 +370,13 @@ const (
 	WM_NCACTIVATE            = 0x0086
 	WM_NCHITTEST             = 0x0084
 	WM_NCCALCSIZE            = 0x0083
+	WM_NCPOINTERUPDATE       = 0x0241
+	WM_NCPOINTERDOWN         = 0x0242
+	WM_NCPOINTERUP           = 0x0243
 	WM_PAINT                 = 0x000F
 	WM_POINTERCAPTURECHANGED = 0x024C
 	WM_POINTERDOWN           = 0x0246
+	WM_POINTERLEAVE          = 0x024A
 	WM_POINTERUP             = 0x0247
 	WM_POINTERUPDATE         = 0x0245
 	WM_POINTERWHEEL          = 0x024E
@@ -479,6 +485,7 @@ var (
 	_PostMessage                  = user32.NewProc("PostMessageW")
 	_PostQuitMessage              = user32.NewProc("PostQuitMessage")
 	_RegisterClassExW             = user32.NewProc("RegisterClassExW")
+	_RegisterClipboardFormat      = user32.NewProc("RegisterClipboardFormatW")
 	_RegisterTouchWindow          = user32.NewProc("RegisterTouchWindow")
 	_ReleaseDC                    = user32.NewProc("ReleaseDC")
 	_ScreenToClient               = user32.NewProc("ScreenToClient")
@@ -507,6 +514,7 @@ var (
 	_GetDeviceCaps = gdi32.NewProc("GetDeviceCaps")
 
 	imm32                    = syscall.NewLazySystemDLL("imm32")
+	_ImmAssociateContextEx   = imm32.NewProc("ImmAssociateContextEx")
 	_ImmGetContext           = imm32.NewProc("ImmGetContext")
 	_ImmGetCompositionString = imm32.NewProc("ImmGetCompositionStringW")
 	_ImmNotifyIME            = imm32.NewProc("ImmNotifyIME")
@@ -748,6 +756,11 @@ func GetWindowLong(hwnd syscall.Handle, index uintptr) (val uintptr) {
 	return
 }
 
+func ImmAssociateContextEx(hwnd, imc syscall.Handle, flags uint32) bool {
+	r, _, _ := _ImmAssociateContextEx.Call(uintptr(hwnd), uintptr(imc), uintptr(flags))
+	return r != 0
+}
+
 func ImmGetContext(hwnd syscall.Handle) syscall.Handle {
 	h, _, _ := _ImmGetContext.Call(uintptr(hwnd))
 	return syscall.Handle(h)
@@ -926,6 +939,18 @@ func RegisterClassEx(cls *WndClassEx) (uint16, error) {
 		return 0, fmt.Errorf("RegisterClassExW failed: %v", err)
 	}
 	return uint16(a), nil
+}
+
+func RegisterClipboardFormat(name string) (uint32, error) {
+	n, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return 0, err
+	}
+	r, _, err := _RegisterClipboardFormat.Call(uintptr(unsafe.Pointer(n)))
+	if r == 0 {
+		return 0, fmt.Errorf("RegisterClipboardFormatW: %v", err)
+	}
+	return uint32(r), nil
 }
 
 func ReleaseDC(hdc syscall.Handle) {

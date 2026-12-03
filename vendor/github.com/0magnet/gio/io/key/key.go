@@ -142,6 +142,10 @@ const (
 	HintTelephone
 	// HintPassword hints that password input is expected. It may disable autocorrection and enable password autofill.
 	HintPassword
+	// HintTerminal hints that terminal input is expected: commands and text that must
+	// arrive as typed. It disables autocorrection, suggestions and learning from the
+	// input, without the password keyboard some devices show for HintPassword.
+	HintTerminal
 )
 
 // State is the state of a key during an event.
