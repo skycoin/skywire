@@ -45,4 +45,8 @@ type Options struct {
 	LogJSON bool
 	// ForceColor colors the log even when it is not a terminal.
 	ForceColor bool
+
+	// reloadConfigs carries the config Reload read to the run that owns the
+	// visor, which then ends this visor and starts the next one with it.
+	reloadConfigs chan *visorconfig.V1
 }

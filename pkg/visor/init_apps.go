@@ -28,6 +28,7 @@ import (
 	"github.com/0magnet/bottle/vnet"
 
 	"github.com/skycoin/skywire/pkg/app/appcommon"
+	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/app/launcher"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -227,6 +228,13 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 		err := fmt.Errorf("failed to start launcher: %w", err)
 		return err
 	}
+	// The launcher registered this visor's networkers process wide. Left in
+	// place, the next visor of a reload binds its skynet mirrors on this
+	// closed router before its own launcher replaces them.
+	v.pushCloseStack("launcher.networkers", func() error {
+		appnet.ClearNetworkers()
+		return nil
+	})
 
 	err = launch.AutoStart(launcher.EnvMap{
 		skyenv.VPNClientName: vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs(), v.arUDPAddress),
@@ -1432,6 +1440,9 @@ func initHypervisor(ctx context.Context, v *Visor, log *logging.Logger) error {
 		log.WithError(err).Warn("Unable to register js mime type")
 	}
 
+	// Pushed before Enable so a Close during startup still stops the UI.
+	v.pushCloseStack("hypervisor", hv.Close)
+
 	// Enable the hypervisor if configured to auto-start
 	if conf.Enable {
 		if err := hv.Enable(ctx); err != nil {
@@ -1440,10 +1451,6 @@ func initHypervisor(ctx context.Context, v *Visor, log *logging.Logger) error {
 	} else {
 		v.log.Info("Hypervisor configured but not enabled (use 'skywire cli visor hv enable' to start)")
 	}
-
-	v.pushCloseStack("hypervisor", func() error {
-		return hv.Disable()
-	})
 
 	return nil
 }
