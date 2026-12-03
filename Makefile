@@ -399,7 +399,7 @@ android-sh-apk: ## Build the skywire app (skywire sh in a window, starting the v
 	GOBIN=$(CURDIR)/build/gogio GOFLAGS= go install github.com/0magnet/gio-cmd/gogio@$(GOGIO_VERSION)
 	GOFLAGS=-mod=vendor $(CURDIR)/build/gogio/gogio -target android -arch $(ANDROID_SH_ARCH) -minsdk 26 \
 		-tags withoutsystray -ldflags "-checklinkname=0 $(BUILDINFO)" \
-		-appid $(ANDROID_SH_APPID) -name skywire -o $(ANDROID_SH_APK) -shortcuts "visor-stop:Stop visor" \
+		-appid $(ANDROID_SH_APPID) -name skywire -o $(ANDROID_SH_APK) -shortcuts "visor-stop:Stop visor,visor-restart:Restart visor" \
 		$(if $(ANDROID_SH_CODE),-version $(ANDROID_SH_VERSION).$(ANDROID_SH_CODE)) \
 		$(if $(ANDROID_SH_KEYSTORE),-signkey $(ANDROID_SH_KEYSTORE)) \
 		. sh --window --tab "skywire autoconfig --ishv" --tab "skywire --help"
