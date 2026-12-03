@@ -21,18 +21,20 @@ var deskTourMD string
 // TestDeskTourTextMatchesWiring. The launcher step opens the taskbar menu
 // instead, in desk_tour_js.go.
 var tourApps = map[string][]string{
-	"intro":     nil,
-	"launcher":  nil,
-	"browser":   {"browser", "https://ip.skycoin.com/"},
-	"dashboard": {"browser", dashboardURL},
-	"console":   {"console"},
-	"files":     {"files"},
-	"mail":      {"browser", mailURL},
-	"identity":  {"identity"},
-	"pair":      {"pair"},
-	"settings":  {"settings"},
-	"install":   nil, // its app is the browser's install prompt, which Next must not fire
-	"close":     nil,
+	"intro":      nil,
+	"launcher":   nil,
+	"browser":    {"browser", "https://ip.skycoin.com/"},
+	"dashboard":  {"browser", dashboardURL},
+	"console":    {"console"},
+	"files":      {"files"},
+	"hostbridge": {"hostbridge"},
+	"linux":      nil, // its disk image is a large download, so it is described only
+	"mail":       {"browser", mailURL},
+	"identity":   {"identity"},
+	"pair":       {"pair"},
+	"settings":   {"settings"},
+	"install":    nil, // its app is the browser's install prompt, which Next must not fire
+	"close":      nil,
 }
 
 // The dashboard's addresses on the virtual loopback. embed=1 in the query tells

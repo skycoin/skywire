@@ -40,6 +40,8 @@
 //                   the default is the in-tab visor's UI on vnet:<hvPort>.
 //   terminalURL     the host's pty page (xterm over a websocket). When set,
 //                   the terminal app is that page and it opens at boot.
+//   deskTour        open the desk tour on the first visit (default true).
+//                   ?tour=1 in the page URL opens it again, ?tour=0 never.
 //   onStatus(msg)   boot progress for the page's overlay
 (function () {
 	'use strict';
@@ -423,6 +425,29 @@
 	//
 	// /pair/status is pre-auth by design: a tab that has no session yet still
 	// has to be able to learn its own standing.
+	// The desk tour opens once per browser, after the boot windows so it lands
+	// on top. The first launch marks it seen, so a reload does not reopen it.
+	var DESK_TOUR_SEEN_KEY = 'skywire-desk-tour-seen';
+	var deskTourOffered = false;
+
+	function openDeskTourOnce(panel, opts) {
+		if (deskTourOffered || opts.deskTour === false) { return; }
+		deskTourOffered = true;
+		if (!panel || typeof panel.launch !== 'function') { return; }
+		var asked = null;
+		try { asked = new URLSearchParams(location.search).get('tour'); } catch (e) { /* no URLSearchParams */ }
+		if (asked === '0') { return; }
+		var framed = true;
+		try { framed = window.self !== window.top; } catch (e) { /* cross-origin parent */ }
+		var seen = true;
+		try { seen = !!localStorage.getItem(DESK_TOUR_SEEN_KEY); } catch (e) { /* private mode: do not nag */ }
+		if ((seen || framed) && asked !== '1') { return; }
+		try { localStorage.setItem(DESK_TOUR_SEEN_KEY, '1'); } catch (e) { /* private mode */ }
+		setTimeout(function () {
+			try { panel.launch('tour'); } catch (e) { console.warn('skywire desk: tour:', e); }
+		}, 1500);
+	}
+
 	function openPairingDocsIfUnpaired(panel, win, docsPort) {
 		if (!docsPort || !win || !win.openTab) { return; }
 		if (typeof globalThis.__SKYWIRE_LOCAL_PK__ !== 'string') { return; }
@@ -1502,6 +1527,7 @@
 										// this tab is not approved yet. See openPairingDocsIfUnpaired.
 										openPairingDocsIfUnpaired(panel, win, docsPort);
 									}
+									openDeskTourOnce(panel, opts);
 									// One-shot subresources (the Material icon font above
 									// all) are a load-lottery on first paint: the tab opens
 									// the moment the port listens, dozens of asset fetches
@@ -1543,9 +1569,13 @@
 							});
 							return;
 						}
-						if (startVisor && n > 360) return; // ~3min — the autostarted visor never served a UI
+						if (startVisor && n > 360) { openDeskTourOnce(panel, opts); return; } // ~3min — the autostarted visor never served a UI
 						setTimeout(function () { waitHV(n + 1); }, 500);
 					})(0);
+				}
+				if (!opts.hvWindow) {
+					// No dashboard window to wait for, so the tour follows the boot windows.
+					setTimeout(function () { openDeskTourOnce(panel, opts); }, 3000);
 				}
 				// The docs tab, on its own schedule. `skywire doc serve` needs no
 				// visor and no dmsg — it renders the live cobra tree and the
