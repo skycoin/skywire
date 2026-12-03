@@ -4,6 +4,7 @@
 package commands
 
 import (
+	"net/url"
 	"os"
 	"sync"
 
@@ -17,6 +18,11 @@ import (
 // keepRunning, where set, keeps the process running while the window is not in
 // front: on Android, a foreground service.
 var keepRunning func()
+
+// launcherShortcutOpen, where set, acts on a URL the system asks the app to
+// open: on Android, the launcher shortcuts the Makefile declares. Returning
+// true closes the window.
+var launcherShortcutOpen func(u *url.URL) (windowClose bool)
 
 // runWindow opens a window whose tabs each run websh with opt, and returns
 // when it closes. The first tab, and one more for each after the first, starts
@@ -42,7 +48,7 @@ func runWindow(opt console.Options, font string, tabs []string) error {
 		}
 	}
 	var first sync.Once
-	gopt := glterm.Options{Title: "skywire", Font: font, Run: func(tty *os.File, sig <-chan os.Signal) int {
+	gopt := glterm.Options{Title: "skywire", Font: font, OpenURL: launcherShortcutOpen, Run: func(tty *os.File, sig <-chan os.Signal) int {
 		o := opt
 		first.Do(func() {
 			if len(tabs) > 0 {

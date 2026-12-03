@@ -445,6 +445,15 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		imm.hideSoftInputFromWindow(getWindowToken(), 0);
 	}
 
+	// finishActivity ends the activity holding this view, which is how a
+	// program closes its window (system.ActionClose).
+	void finishActivity() {
+		Context ctx = getContext();
+		if (ctx instanceof Activity) {
+			((Activity) ctx).finishAndRemoveTask();
+		}
+	}
+
 	@Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
 			return super.onApplyWindowInsets(insets);

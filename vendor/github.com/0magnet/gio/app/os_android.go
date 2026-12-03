@@ -182,6 +182,7 @@ type window struct {
 // gioView hold cached JNI methods for GioView.
 var gioView struct {
 	once               sync.Once
+	finishActivity     C.jmethodID
 	getDensity         C.jmethodID
 	getFontScale       C.jmethodID
 	showTextInput      C.jmethodID
@@ -490,6 +491,7 @@ func Java_org_gioui_GioView_onCreateView(env *C.JNIEnv, class C.jclass, view C.j
 		m.getFontScale = getMethodID(env, class, "getFontScale", "()F")
 		m.showTextInput = getMethodID(env, class, "showTextInput", "()V")
 		m.hideTextInput = getMethodID(env, class, "hideTextInput", "()V")
+		m.finishActivity = getMethodID(env, class, "finishActivity", "()V")
 		m.setInputHint = getMethodID(env, class, "setInputHint", "(II)V")
 		m.postFrameCallback = getMethodID(env, class, "postFrameCallback", "()V")
 		m.invalidate = getMethodID(env, class, "invalidate", "()V")
@@ -1484,7 +1486,14 @@ func (w *window) setConfig(env *C.JNIEnv, cnf Config) {
 	w.processEvent(ConfigEvent{Config: w.config})
 }
 
-func (w *window) Perform(system.Action) {}
+func (w *window) Perform(acts system.Action) {
+	if acts&system.ActionClose == 0 {
+		return
+	}
+	runInJVM(javaVM(), func(env *C.JNIEnv) {
+		callVoidMethod(env, w.view, gioView.finishActivity)
+	})
+}
 
 func (w *window) SetCursor(cursor pointer.Cursor) {
 	runInJVM(javaVM(), func(env *C.JNIEnv) {

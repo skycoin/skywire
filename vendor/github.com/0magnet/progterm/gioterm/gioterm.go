@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/0magnet/gio/io/input"
 	"github.com/0magnet/gio/io/key"
 	"github.com/0magnet/gio/io/pointer"
+	"github.com/0magnet/gio/io/system"
 	"github.com/0magnet/gio/io/transfer"
 	"github.com/0magnet/gio/op"
 	"github.com/0magnet/gio/op/clip"
@@ -45,8 +47,12 @@ func Run(opt glterm.Options) error {
 	if opt.Cols <= 0 || opt.Rows <= 0 {
 		opt.Cols, opt.Rows = 100, 30
 	}
+	w := new(app.Window)
+	// windowCloseRequested holds a close that OpenURL asked for until a frame
+	// can act on it: on Android a shortcut that starts the app arrives before
+	// the window exists, and closing it then does nothing.
+	var windowCloseRequested atomic.Bool
 	go func() {
-		w := new(app.Window)
 		title := opt.Title
 		if title == "" {
 			title = "progterm"
@@ -63,13 +69,27 @@ func Run(opt glterm.Options) error {
 			opts = append(opts, app.StatusColor(c), app.NavigationColor(c))
 		}
 		w.Option(append(opts, app.Size(unit.Dp(float32(size.X)/scale), unit.Dp(float32(size.Y)/scale)))...)
-		if err := loop(w, opt, f); err != nil {
+		if err := loop(w, opt, f, &windowCloseRequested); err != nil {
 			fmt.Fprintln(os.Stderr, "progterm:", err)
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}()
-	app.Main()
+	if opt.OpenURL == nil {
+		app.Main()
+		return nil
+	}
+	for e := range app.Events {
+		if u, ok := e.(app.URLEvent); ok && u.URL != nil {
+			go func() {
+				if opt.OpenURL(u.URL) {
+					windowCloseRequested.Store(true)
+					w.Perform(system.ActionClose)
+					w.Invalidate()
+				}
+			}()
+		}
+	}
 	return nil
 }
 
@@ -108,7 +128,7 @@ func (c *clipboardBridge) Get(primary bool, paste func(string)) {
 	c.w.Invalidate()
 }
 
-func loop(w *app.Window, opt glterm.Options, f glterm.Font) error {
+func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested *atomic.Bool) error {
 	var (
 		ops     op.Ops
 		tag     = new(int) // the window's input target
@@ -157,6 +177,10 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font) error {
 			return e.Err
 
 		case app.FrameEvent:
+			// Perform waits on this loop, so it runs beside it, once.
+			if windowCloseRequested.CompareAndSwap(true, false) {
+				go w.Perform(system.ActionClose)
+			}
 			gtx := app.NewContext(&ops, e)
 			// The window less its insets: system bars, and an on-screen keyboard.
 			size := gtx.Constraints.Max

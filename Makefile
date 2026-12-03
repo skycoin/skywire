@@ -387,7 +387,7 @@ android-apk-debug: ## Build + the debug-signed APK (installable via adb) — the
 # is the target SDK), ANDROID_NDK_ROOT and a JDK. ANDROID_SH_VERSION=X.Y.Z
 # stamps it, the version code X*1000000+Y*1000+Z. Signed with the keystore
 # ANDROID_SH_KEYSTORE and its password in GOGIO_SIGNPASS, else a debug key.
-GOGIO_VERSION := 332d2dd
+GOGIO_VERSION := e394405
 ANDROID_SH_APPID := com.skycoin.skywire.term
 ANDROID_SH_ARCH ?= arm64,amd64
 ANDROID_SH_APK ?= skywire-android.apk
@@ -399,7 +399,7 @@ android-sh-apk: ## Build the skywire app (skywire sh in a window, starting the v
 	GOBIN=$(CURDIR)/build/gogio GOFLAGS= go install github.com/0magnet/gio-cmd/gogio@$(GOGIO_VERSION)
 	GOFLAGS=-mod=vendor $(CURDIR)/build/gogio/gogio -target android -arch $(ANDROID_SH_ARCH) -minsdk 26 \
 		-tags withoutsystray -ldflags "-checklinkname=0 $(BUILDINFO)" \
-		-appid $(ANDROID_SH_APPID) -name skywire -o $(ANDROID_SH_APK) \
+		-appid $(ANDROID_SH_APPID) -name skywire -o $(ANDROID_SH_APK) -shortcuts "visor-stop:Stop visor" \
 		$(if $(ANDROID_SH_CODE),-version $(ANDROID_SH_VERSION).$(ANDROID_SH_CODE)) \
 		$(if $(ANDROID_SH_KEYSTORE),-signkey $(ANDROID_SH_KEYSTORE)) \
 		. sh --window --tab "skywire autoconfig --ishv" --tab "skywire --help"

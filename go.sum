@@ -83,8 +83,8 @@ github.com/0magnet/desk/panes v0.0.1-0.20261202211005-06b6a62c963f h1:JHMeJLEp6a
 github.com/0magnet/desk/panes v0.0.1-0.20261202211005-06b6a62c963f/go.mod h1:FswDkoLkw3LFNSk4FIp7JuNNF6o9fVf1SK1K8A/DMPk=
 github.com/0magnet/dtls/v3 v3.1.17 h1:4Nt8TtnO1FCY1/m8Jk1lwTsDUUtlpXGflgpld4jG+KY=
 github.com/0magnet/dtls/v3 v3.1.17/go.mod h1:4+o81WGOMZF/3pUtI9ICKb3Ns1VBtREBJdtzkt8a8F0=
-github.com/0magnet/gio v0.10.4-0.20261203013734-24e1be878dbc h1:wcEoL7SUSXeGCVjDNY1ZYQeK94VzZ3KSEsnHiwsBHG0=
-github.com/0magnet/gio v0.10.4-0.20261203013734-24e1be878dbc/go.mod h1:s6Jv+G7IJtoOBtTnLLxtwyECQne5UPUCgu194IcM9L4=
+github.com/0magnet/gio v0.10.4-0.20261203193657-86870f1a57ae h1:+yMAzsqGfl8N0ulDDnlQnpsYnl/KT9V1n4vTbXCQJXo=
+github.com/0magnet/gio v0.10.4-0.20261203193657-86870f1a57ae/go.mod h1:s6Jv+G7IJtoOBtTnLLxtwyECQne5UPUCgu194IcM9L4=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb h1:JAp38Yr7DXoyTVko9hDhBIJDpNZWRiVkp66vGLbYHCI=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb/go.mod h1:ThqukkPy/kmN6c6cyboZYESC9qdJKfYgHTMVp0iW7T0=
 github.com/0magnet/gobrpc v0.0.1-0.20261023160255-9d9e8694d21a h1:UY1ZJl6cur2sVY6tKGHHFU+rw6G9t1k+awvc0A6HqKI=
@@ -111,8 +111,8 @@ github.com/0magnet/plot-go v0.0.2-0.20261013224559-d646d2eb8b5d h1:zLwPS+LqZKeKQ
 github.com/0magnet/plot-go v0.0.2-0.20261013224559-d646d2eb8b5d/go.mod h1:SPdEIkbuE6PjbbCoCkX3gwYycrA+OZPrOfYFLUg6xss=
 github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87 h1:WmoKBMW5V8FF37A/R4cLLwxaAHDlaNp8iiCxPg5b91s=
 github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87/go.mod h1:bdEHs8L+w7OmngtlUA7V5RDAwJSFd9j+Gcn9x1+/xOs=
-github.com/0magnet/progterm v0.0.0-20261203153903-8cf1ebbece3d h1:h8jv1YlMpWFKyIhh20j9kr1Qb8P6KeqX6xQceDsI3UI=
-github.com/0magnet/progterm v0.0.0-20261203153903-8cf1ebbece3d/go.mod h1:ouGtv32X7J+aOweWcs3mzx+ovGi9LBmiDyLuUlmdXaY=
+github.com/0magnet/progterm v0.0.0-20261203193705-cbbc5accd47b h1:vqAScRrTnet5XHZ+kwu+ShBKsjn9ySC0xoE+o90nB6o=
+github.com/0magnet/progterm v0.0.0-20261203193705-cbbc5accd47b/go.mod h1:ouGtv32X7J+aOweWcs3mzx+ovGi9LBmiDyLuUlmdXaY=
 github.com/0magnet/realorigin v0.2.4-0.20261202210344-038c7fab05b9 h1:sNXapcXVSb0fkgIvG0d6M/LR2zu+vf1H2weXHZMQG0I=
 github.com/0magnet/realorigin v0.2.4-0.20261202210344-038c7fab05b9/go.mod h1:8AoUuZtkYdoWuINPmsvtPqiMKL6CvQISycIKKvXvXns=
 github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076 h1:25bEd9CynC/HmPEo+vqxcm3ne1j4/x2Ee1iIKKXf0Ww=
