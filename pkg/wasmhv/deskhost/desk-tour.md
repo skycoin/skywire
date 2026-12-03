@@ -85,6 +85,32 @@ The file browser and the shell share a single in-memory filesystem.
 `cat`. Nothing touches the host disk, and like the tab itself it is ephemeral
 unless exported.
 
+## hostbridge
+
+Title: host bridge — the computer's ports
+
+Body:
+A tab cannot listen on a port of its computer or open a raw socket, so other
+visors cannot dial it and local programs cannot reach its proxy. The **host
+bridge** is a small program, about 750 KiB, that does that on the tab's
+behalf: it runs the stcpr and sudph transports on the computer's ports and
+forwards local ports into the visor, such as its SOCKS proxy. It keeps no keys.
+This page offers the build for this computer and the command to run it.
+
+On a page a hypervisor serves, the **terminal** app is that host's own shell
+rather than websh.
+
+## linux
+
+Title: linux — a guest system on this visor
+
+Body:
+Where the page serves it, the **linux** app in the launcher runs LinuxOnTab, a
+Linux system in the tab. Its connections and DNS lookups go through this
+visor and leave through a **proxy exit**, so the internet sees the exit's
+address and never this computer's. It needs a Chromium-based browser, and it
+is not opened here because its disk image is a large download.
+
 ## mail
 
 Title: mail — addressed by key
@@ -148,6 +174,8 @@ No install, no account, no server: a visor, a desktop, a shell, a browser and a
 mailbox in one tab, and all of it gone when the tab closes unless the key was
 exported or the desk installed.
 
-This tour reopens from the launcher. **Dashboard tour** below opens the
-dashboard with its own tour running.
+The walk continues in the **dashboard**, which has just opened with its own
+tour running: the visor list, transports, routing, the proxy and VPN apps, and
+the mesh-wide views. This tour reopens from the launcher, and **Dashboard
+tour** below reopens that one.
 

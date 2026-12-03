@@ -9,8 +9,8 @@ stopped being the same thing some time ago.
 | words in | `static/skywire-manager-src/src/assets/tour/hv-tour.md` | `pkg/wasmhv/deskhost/desk-tour.md` |
 | wiring in | `static/skywire-manager-src/src/assets/tour/hv-tour.js` | `pkg/wasmhv/deskhost/desk_tour_text.go` (`tourApps`) |
 | written in | dependency-free JS, no Angular code | Go, as a desk app |
-| opened from | the **?** button, bottom-right | the launcher, app `tour` |
-| shows itself | once, on first run (`localStorage`) | never; you ask for it |
+| opened from | the **?** button, bottom-right, or the desk tour's last step | the launcher, app `tour` |
+| shows itself | once, on first run (`localStorage`), not when framed | once, on the first visit to the desk (`localStorage`); `?tour=1` again, `?tour=0` never |
 | mechanism | dims the page, spotlights one element | opens the app each step describes |
 
 ## Editing the words

@@ -186,7 +186,18 @@ func (p *tourPane) go2(n int) {
 			p.openedAt = markOf(w)
 		}
 	}
+	if n == len(p.steps)-1 {
+		p.handOff()
+	}
 	p.render()
+}
+
+// handOff opens the dashboard with its own tour running. The window is not
+// p.opened, so stepping back or closing this tour leaves it open.
+func (p *tourPane) handOff() {
+	if _, err := desk.Launch("browser", dashboardTourURL); err != nil {
+		js.Global().Get("console").Call("warn", "tour: "+err.Error())
+	}
 }
 
 func (p *tourPane) render() {
@@ -212,13 +223,9 @@ func (p *tourPane) render() {
 	if p.i < len(p.steps)-1 {
 		row.Call("appendChild", p.button("Next", func() { p.go2(p.i + 1) }))
 	} else {
-		// The hand-off. Its window is the reader's, not the step's, so closing
-		// the tour leaves it open.
-		row.Call("appendChild", p.button("Dashboard tour", func() {
-			if _, err := desk.Launch("browser", dashboardTourURL); err != nil {
-				js.Global().Get("console").Call("warn", "tour: "+err.Error())
-			}
-		}))
+		// go2 already opened the dashboard tour. This reopens it if that
+		// window was closed.
+		row.Call("appendChild", p.button("Dashboard tour", p.handOff))
 		// No "Done" button: this is a window, and the way to be done with a
 		// window is its own close control. Saying so beats growing a second one.
 		row.Call("appendChild", paneEl(p.doc,
