@@ -53,7 +53,7 @@ func TestHypervisorCloseFreesAddrAndUsers(t *testing.T) {
 }
 
 // TestReloadSendsConfigToRun checks that Reload only hands the new config to
-// the run that owns the visor, and does not block when a reload is pending.
+// the run that owns the visor, and refuses a second one while it is pending.
 func TestReloadSendsConfigToRun(t *testing.T) {
 	want := &visorconfig.V1{}
 	v := &Visor{opts: Options{
@@ -61,7 +61,7 @@ func TestReloadSendsConfigToRun(t *testing.T) {
 		reloadConfigs: make(chan *visorconfig.V1, 1),
 	}}
 	require.NoError(t, v.Reload())
-	require.NoError(t, v.Reload())
+	require.Error(t, v.Reload())
 	require.Same(t, want, <-v.opts.reloadConfigs)
 	require.Empty(t, v.opts.reloadConfigs)
 

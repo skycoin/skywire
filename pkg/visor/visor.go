@@ -697,9 +697,10 @@ func reload(v *Visor) error {
 	}
 	select {
 	case v.opts.reloadConfigs <- conf:
-	default: // a reload is already under way
+		return nil
+	default:
+		return errors.New("cannot reload: a reload is already pending")
 	}
-	return nil
 }
 
 // Run is the exported entry point used by pkg/services/visor. parentCtx
@@ -893,6 +894,7 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 	go func() {
 		select {
 		case c := <-opts.reloadConfigs:
+			mLog.Info("Reload requested; stopping the visor.")
 			nextConf.Store(c)
 			cancel()
 		case <-ctx.Done():
