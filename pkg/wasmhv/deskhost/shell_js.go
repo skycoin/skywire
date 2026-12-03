@@ -531,10 +531,12 @@ func jsOpenShell(_ js.Value, args []js.Value) any {
 	}
 
 	var (
-		mu      sync.Mutex
-		s       *web.Session
-		closed  bool
-		pending []string // run() lines queued before the session is up
+		mu     sync.Mutex
+		s      *web.Session
+		closed bool
+		// run() lines, in order. A worker feeds them to the session once its
+		// first prompt is on screen (see shell_ready.go).
+		queue = make(chan string, 64)
 	)
 	go func() {
 		sess, err := openShell(el)
@@ -549,10 +551,14 @@ func jsOpenShell(_ js.Value, args []js.Value) any {
 			return
 		}
 		s = sess
-		queued := pending
-		pending = nil
 		mu.Unlock()
-		for _, cmd := range queued {
+		// Submit echoes the line at once, so before the first prompt it would
+		// print above the prompt. Wait for the prompt, then type each line.
+		prompted := func() bool { return sess.Editor != nil && sess.Editor.Prompt() != "" }
+		if !waitPrompt(prompted, promptPoll, promptLimit) {
+			js.Global().Get("console").Call("warn", "desk shell: no prompt yet, running the first command anyway")
+		}
+		for cmd := range queue {
 			sess.Submit(cmd)
 		}
 	}()
@@ -561,9 +567,13 @@ func jsOpenShell(_ js.Value, args []js.Value) any {
 	handle := js.Global().Get("Object").New()
 	closeFn := js.FuncOf(func(js.Value, []js.Value) any {
 		mu.Lock()
+		already := closed
 		closed = true
 		sess := s
 		mu.Unlock()
+		if !already {
+			close(queue)
+		}
 		if sess != nil {
 			sess.Close()
 		}
@@ -590,15 +600,14 @@ func jsOpenShell(_ js.Value, args []js.Value) any {
 		}
 		cmd := a[0].String()
 		mu.Lock()
-		sess := s
-		if sess == nil && !closed {
-			pending = append(pending, cmd)
-			mu.Unlock()
+		defer mu.Unlock()
+		if closed {
 			return nil
 		}
-		mu.Unlock()
-		if sess != nil {
-			sess.Submit(cmd)
+		select {
+		case queue <- cmd:
+		default:
+			js.Global().Get("console").Call("warn", "desk shell: run queue full, dropped: "+cmd)
 		}
 		return nil
 	})
