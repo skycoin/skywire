@@ -192,3 +192,6 @@ docs/playground/wasm_exec.js
 
 # Binaries the e2e job compiles for its image and its test container
 /_e2e/
+
+# The cx build core archive scripts/cx-core-archive.sh writes for release builds
+vendor/github.com/skycoin/skycoin-cx/t11-cx-command-cx/build_cores/build_cores.tar.zst
