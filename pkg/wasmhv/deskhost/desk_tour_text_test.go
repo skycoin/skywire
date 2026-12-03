@@ -36,3 +36,22 @@ func TestDeskTourMarkdown(t *testing.T) {
 	_, err := parseDeskTour("## a\nTitle: only a title\n")
 	require.Error(t, err, "a step with no body")
 }
+
+// TestDeskTourShortPath keeps the short path a subset of desk-tour.md in the
+// file's order, opening on the path choice and ending on the hand-off.
+func TestDeskTourShortPath(t *testing.T) {
+	steps, err := parseDeskTour(deskTourMD)
+	require.NoError(t, err)
+	var ids, short []string
+	for _, s := range steps {
+		ids = append(ids, s.id)
+		if tourStepOnPath(s.id, tourPathShort) {
+			short = append(short, s.id)
+		}
+		require.True(t, tourStepOnPath(s.id, tourPathFull), s.id)
+	}
+	require.Equal(t, tourPathShortIDs, short, "tourPathShortIDs is not in desk-tour.md's order, or names a missing step")
+	require.Equal(t, ids[0], short[0], "the short path starts on the step that offers the choice")
+	require.Equal(t, ids[len(ids)-1], short[len(short)-1], "the short path ends on the hand-off")
+	require.Less(t, len(short), len(ids))
+}

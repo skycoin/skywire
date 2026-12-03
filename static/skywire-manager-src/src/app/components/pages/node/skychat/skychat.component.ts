@@ -166,6 +166,9 @@ export class SkychatComponent extends PageBaseComponent implements OnInit, OnDes
   newGroupMode: 'public' | 'private' = 'public';
   joinInvite = '';
   private openGroupsOnLoad = false; // a ?join= link: show rooms once the node is known
+  // The room a ?join= address names, or the room just joined. It opens as soon
+  // as it is in the room list, so a reader who already joined lands in it.
+  private groupLinkedID = '';
   // Group-detail state.
   addMemberPk = '';
   inviteLink = '';
@@ -264,6 +267,9 @@ export class SkychatComponent extends PageBaseComponent implements OnInit, OnDes
       this.openGroupsOnLoad = true;
       this.joinInvite = joinParam;
       this.showJoin = true;
+      // skychat://<host pk>/<group id>, as `skywire cli skychat group address` prints it.
+      const addr = /^skychat:\/\/[0-9a-fA-F]{66}\/([0-9a-fA-F-]{36})$/.exec(joinParam.trim());
+      this.groupLinkedID = addr ? addr[1].toLowerCase() : '';
     }
 
     if (this.embeddedNodeKey) {
@@ -889,6 +895,17 @@ return {
       status: g.status,
     }
 });
+    const linked = this.groupLinkedID ? this.groups.find(g => g.id.toLowerCase() === this.groupLinkedID) : undefined;
+    if (linked) {
+      this.groupLinkedID = '';
+      this.showJoin = false;
+      this.joinInvite = '';
+      // After this pass: selectGroup re-follows the list this callback came from.
+      setTimeout(() => {
+        this.selectGroup(linked);
+        this.cdr.markForCheck();
+      });
+    }
     // Keep the selection object fresh (member counts change).
     if (this.selectedGroup) {
       const upd = this.groups.find(g => g.id === this.selectedGroup!.id);
@@ -1083,14 +1100,19 @@ return {
 }
     this.groupSending = true;
     const sv = this.groupSv;
-    const after = () => {
+    // The joined room opens once the list carries it.
+    const after = (info: any) => {
       this.joinInvite = '';
       this.showJoin = false;
+      this.groupLinkedID = typeof info?.id === 'string' ? info.id.toLowerCase() : '';
       this.refreshGroups();
       this.snackbar.showDone('skychat.room-joined');
     };
     const p = sv
-      ? Promise.resolve(sv.skychatGroupJoin(invite)).then(after)
+      ? Promise.resolve(sv.skychatGroupJoin(invite)).then((raw: any) => {
+        after(typeof raw === 'string' ? JSON.parse(raw || '{}') : raw);
+        this.cdr.markForCheck();
+      })
       : this.groupApi('/join', 'POST', { invite: invite }).then(after);
     p.catch((e: any) => this.snackbar.showError(this.groupErrMsg(e)))
       .finally(() => {

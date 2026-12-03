@@ -5,7 +5,9 @@ import (
 	_ "embed" // the tour's words, desk-tour.md
 	"fmt"
 	"html"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -21,20 +23,40 @@ var deskTourMD string
 // TestDeskTourTextMatchesWiring. The launcher step opens the taskbar menu
 // instead, in desk_tour_js.go.
 var tourApps = map[string][]string{
-	"intro":      nil,
-	"launcher":   nil,
-	"browser":    {"browser", "https://ip.skycoin.com/"},
-	"dashboard":  {"browser", dashboardURL},
-	"console":    {"console"},
-	"files":      {"files"},
-	"hostbridge": {"hostbridge"},
-	"linux":      nil, // its disk image is a large download, so it is described only
-	"mail":       {"browser", mailURL},
-	"identity":   {"identity"},
-	"pair":       {"pair"},
-	"settings":   {"settings"},
-	"install":    nil, // its app is the browser's install prompt, which Next must not fire
-	"close":      nil,
+	"intro":        nil,
+	"launcher":     nil,
+	"browser":      {"browser", "https://ip.skycoin.com/"},
+	"proxy-status": {"browser", "http://status.skysocks/"},
+	"site-dmsg":    {"browser", "http://" + statusSiteName + ".dmsg/"},
+	"site-skynet":  {"browser", "http://" + statusSiteName + ".skynet/"},
+	"skychat":      {"browser", skychatGroupURL},
+	"dashboard":    {"browser", dashboardURL},
+	"console":      {"console"},
+	"files":        {"files"},
+	"hostbridge":   {"hostbridge"},
+	"linux":        nil, // its disk image is a large download, so it is described only
+	"mail":         {"browser", mailURL},
+	"identity":     {"identity"},
+	"pair":         {"pair"},
+	"settings":     {"settings"},
+	"install":      nil, // its app is the browser's install prompt, which Next must not fire
+	"close":        nil,
+}
+
+// The tour runs one of two paths, chosen on its first step or passed as the
+// app's argument. The full path is every step in desk-tour.md.
+const (
+	tourPathShort = "short"
+	tourPathFull  = "full"
+)
+
+// tourPathShortIDs are the steps of the short path. They run in the order of
+// desk-tour.md, which TestDeskTourTextMatchesWiring checks this list against.
+var tourPathShortIDs = []string{"intro", "browser", "proxy-status", "site-dmsg", "site-skynet", "skychat", "console", "identity", "dashboard", "close"}
+
+// tourStepOnPath reports whether the step id belongs to the path.
+func tourStepOnPath(id, path string) bool {
+	return path != tourPathShort || slices.Contains(tourPathShortIDs, id)
 }
 
 // The dashboard's addresses on the virtual loopback. embed=1 in the query tells
@@ -44,6 +66,16 @@ const (
 	mailURL       = "http://vnet:8001/angular/?embed=1#/nodes/local/mail?embed=1"
 	hostBridgeURL = "http://vnet:8001/hostbridge/"
 )
+
+// statusSiteName is the deployment status page (status.skywire.dev) by name
+// on the visor that hosts it, which also hosts the skychat group below.
+const statusSiteName = "status.skywire.dev.0281a102c82820e811368c8d028cf11b1a985043b726b1bcdb8fce89b27384b2cb"
+
+// skychatGroupAddress is the public Skywire community group. The Chat tab's
+// join= link fills in its join panel and leaves joining to the reader's click.
+const skychatGroupAddress = "skychat://0281a102c82820e811368c8d028cf11b1a985043b726b1bcdb8fce89b27384b2cb/15b5d6db-9ce0-409b-a2a4-78b99f046ca4"
+
+var skychatGroupURL = "http://vnet:8001/angular/?embed=1#/nodes/local/chat?embed=1&join=" + url.QueryEscape(skychatGroupAddress)
 
 // tourText is one step's words, rendered to the small HTML vocabulary the desk
 // panes use.

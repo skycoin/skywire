@@ -41,7 +41,8 @@
 //   terminalURL     the host's pty page (xterm over a websocket). When set,
 //                   the terminal app is that page and it opens at boot.
 //   deskTour        open the desk tour on the first visit (default true).
-//                   ?tour=1 in the page URL opens it again, ?tour=0 never.
+//                   ?tour=1 in the page URL opens it again, ?tour=0 never,
+//                   ?tour=short or ?tour=full on that path.
 //   onStatus(msg)   boot progress for the page's overlay
 (function () {
 	'use strict';
@@ -441,10 +442,13 @@
 		try { framed = window.self !== window.top; } catch (e) { /* cross-origin parent */ }
 		var seen = true;
 		try { seen = !!localStorage.getItem(DESK_TOUR_SEEN_KEY); } catch (e) { /* private mode: do not nag */ }
-		if ((seen || framed) && asked !== '1') { return; }
+		// ?tour=short and ?tour=full open on that path; otherwise the tour's
+		// first step offers the choice.
+		var path = asked === 'short' || asked === 'full' ? asked : '';
+		if ((seen || framed) && asked !== '1' && !path) { return; }
 		try { localStorage.setItem(DESK_TOUR_SEEN_KEY, '1'); } catch (e) { /* private mode */ }
 		setTimeout(function () {
-			try { panel.launch('tour'); } catch (e) { console.warn('skywire desk: tour:', e); }
+			try { panel.launch('tour', path); } catch (e) { console.warn('skywire desk: tour:', e); }
 		}, 1500);
 	}
 
