@@ -698,6 +698,14 @@ func reload(v *Visor) error {
 		v.log.WithError(err).Error("Visor closed with error.")
 		return err
 	}
+	// The run that started v still holds its uptime recorder open, and the
+	// new run opens uptime.db again. Two writers corrupt the file ("page
+	// already freed"), so this one closes first. Closing twice is safe.
+	if r := v.UptimeRecorder(); r != nil {
+		if err := r.Close(); err != nil {
+			v.log.WithError(err).Warn("Uptime recorder closed with error.")
+		}
+	}
 	v = nil
 	return run(context.Background(), conf, opts)
 }
