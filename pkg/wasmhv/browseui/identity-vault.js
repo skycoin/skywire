@@ -124,7 +124,13 @@
 		});
 	}
 
+	// An ephemeral desk (desk-boot.js sets the flag, always on a shared-origin
+	// host) neither reads nor writes the vault: there every other page on the
+	// origin can read localStorage, and a temporary key has nothing to keep.
+	function ephemeral() { return globalThis.__SKYWIRE_EPHEMERAL__ === true; }
+
 	function load() {
+		if (ephemeral()) { return null; }
 		try {
 			var raw = localStorage.getItem(VAULT_KEY);
 			return raw ? JSON.parse(raw) : null;
@@ -132,6 +138,7 @@
 	}
 
 	function store(vault) {
+		if (ephemeral()) { throw new Error('ephemeral desk: the visor key is not stored on this host'); }
 		localStorage.setItem(VAULT_KEY, JSON.stringify(vault));
 	}
 
@@ -161,6 +168,7 @@
 		store: store,
 		clear: clear,
 		isEnabled: function () { return !!load(); },
+		isEphemeral: ephemeral,
 		dropLegacyKey: dropLegacyKey,
 	};
 })();

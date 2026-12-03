@@ -7,7 +7,13 @@
 //   skywireDeskBoot(opts) -> Promise<{panel, startedVisor}>
 //
 // opts (all optional):
-//   persistDB       IndexedDB name for the jsfs snapshot ('skywire-desk')
+//   persistDB       IndexedDB name for the jsfs snapshot ('skywire-desk').
+//                   false is the same as ephemeral: true.
+//   ephemeral       keep nothing: no jsfs snapshot is read or written, so the
+//                   visor makes a fresh key on every load and its config never
+//                   reaches browser storage. Also on with ?ephemeral=1, and
+//                   ALWAYS on for a shared-origin host (SHARED_ORIGIN_HOSTS),
+//                   where ephemeral: false does not turn it off.
 //   wasmURL         the skywire command module for skywireExec — also the
 //                   desk host, run out of it as `skywire desk-host`
 //   wasmExecURL     Go's wasm_exec.js for command instances
@@ -40,6 +46,52 @@
 	if (globalThis.skywireDeskBoot) return;
 
 	var SESSION_KEY = 'skywire-desk-session';
+
+	// Hosts that serve many unrelated pages from ONE origin. IndexedDB, Web
+	// Storage and Cache Storage belong to the origin, not the page, so on these
+	// any other page could open the jsfs snapshot and read the visor's secret
+	// key out of its config. itch.io serves every HTML game from
+	// html-classic.itch.zone/html/<upload-id>/. The desk is always ephemeral
+	// on these hosts and their subdomains.
+	var SHARED_ORIGIN_HOSTS = ['itch.zone'];
+
+	function sharedOriginHost(hostname) {
+		var h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+		return SHARED_ORIGIN_HOSTS.some(function (s) {
+			return h === s || h.slice(-(s.length + 1)) === '.' + s;
+		});
+	}
+
+	// isEphemeral decides whether this desk keeps nothing in browser storage.
+	// A shared-origin host always wins: persisting there is never safe.
+	function isEphemeral(cfg, loc) {
+		loc = loc || {};
+		if (sharedOriginHost(loc.hostname)) return true;
+		if (cfg && (cfg.ephemeral === true || cfg.persistDB === false)) return true;
+		try {
+			var e = new URLSearchParams(loc.search || '').get('ephemeral');
+			if (e === '1' || e === 'true') return true;
+		} catch (err) { /* no URLSearchParams */ }
+		return false;
+	}
+	var ephemeral = false;
+
+	function ephemeralNotice() {
+		var msg = 'This visor\'s identity is temporary on this host: nothing is saved, and a reload starts a new visor with a new key.';
+		console.warn('skywire desk: ephemeral mode. ' + msg);
+		try {
+			var box = document.createElement('div');
+			box.setAttribute('role', 'status');
+			box.title = 'Click to dismiss';
+			box.textContent = msg;
+			box.style.cssText = 'position:fixed;z-index:2147483646;left:50%;top:8px;transform:translateX(-50%);max-width:90vw;' +
+				'background:#2b2540;color:#eee;font:12px/1.4 system-ui,sans-serif;padding:6px 10px;' +
+				'border:1px solid #6c5ce7;border-radius:6px;cursor:pointer';
+			box.onclick = function () { box.remove(); };
+			document.body.appendChild(box);
+			setTimeout(function () { try { box.remove(); } catch (e) { /* gone */ } }, 20000);
+		} catch (e) { /* no document: the console line stands */ }
+	}
 
 	// One live desk per origin. Every tab runs its visor in its own worker from
 	// the same stored key, so a second tab used to start a second visor with the
@@ -96,7 +148,10 @@
 	// oneLiveTab resolves once this tab holds the desk lock. A tab that cannot
 	// take it at once becomes the notice and resolves only after "Use here".
 	// Pages that start no visor share freely.
+	// An ephemeral desk skips this: each tab has its own fresh key, and on a
+	// shared origin the lock and channel are shared with unrelated pages.
 	function oneLiveTab(cfg) {
+		if (ephemeral) return Promise.resolve();
 		if (!cfg.autostartVisor || !globalThis.navigator || !navigator.locks) return Promise.resolve();
 		return new Promise(function (resolve) {
 			function hold() {
@@ -171,6 +226,7 @@
 	}
 
 	function loadSession() {
+		if (ephemeral) return null;
 		try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { return null; }
 	}
 	// visorSawUp: whether THIS page ever observed its visor listening. The
@@ -407,6 +463,7 @@
 	}
 	function saveSession() {
 		if (yielding) return; // handing over: the next tab must start the visor
+		if (ephemeral) return; // writes nothing to storage
 		try {
 			var up = !!(globalThis.vnet && globalThis.vnet.listening(3435));
 			if (up) { visorSawUp = true; }
@@ -449,8 +506,14 @@
 
 	globalThis.skywireDeskBoot = function (opts) {
 		opts = opts || {};
+		ephemeral = isEphemeral(opts, globalThis.location);
+		if (ephemeral) {
+			globalThis.__SKYWIRE_EPHEMERAL__ = true; // identity-vault.js reads it
+			if (deskChannel) { try { deskChannel.close(); } catch (e) { /* closed */ } deskChannel = null; }
+		}
 		return oneLiveTab(opts).then(function () { return deskBoot(opts); });
 	};
+	globalThis.skywireDeskBoot.isEphemeral = isEphemeral;
 
 	function deskBoot(opts) {
 		// Drop the pre-vault plaintext key an older build left behind. It does
@@ -611,7 +674,7 @@
 			if (!globalThis.SkywireExecWorker) return Promise.resolve(null);
 			return globalThis.SkywireExecWorker.install({
 				url: opts.execWorkerURL || 'skywire-worker.js',
-				persistDB: opts.persistDB || 'skywire-desk',
+				persistDB: ephemeral ? '' : (opts.persistDB || 'skywire-desk'), // '' = no snapshot
 				wasmURL: skywireExec.wasmURL,
 				wasmExecURL: skywireExec.wasmExecURL,
 			}).catch(function (e) {
@@ -698,7 +761,8 @@
 				? globalThis.vnet.enableSW(opts.vnetSWURL || 'vnet-sw.js', undefined, vnetSWTimeoutMs).catch(function () { return false; })
 				: Promise.resolve(false);
 
-			status('restoring filesystem…');
+			if (ephemeral) ephemeralNotice();
+			status(ephemeral ? 'temporary identity: nothing is saved on this host…' : 'restoring filesystem…');
 			// Where the skywire commands RUN. A Go/wasm visor never lets its
 			// runtime idle — profiled on this page 2026-09-07, 95% of
 			// one-second samples over 16.5 minutes sat above 90% of a core,
@@ -718,6 +782,7 @@
 			return workerExec().then(function (w) {
 				execWorker = w;
 				if (w) return { restored: w.restored };
+				if (ephemeral) return { restored: false };
 				return jsfs.persist.enable(opts.persistDB || 'skywire-desk', {
 					// Persist identity + config + user files; NEVER the runtime
 					// stores. A bbolt database snapshotted mid-write restores corrupt

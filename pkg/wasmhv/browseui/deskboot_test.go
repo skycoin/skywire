@@ -88,3 +88,27 @@ func TestDeskBootBrowseErrorIsNotTheSites(t *testing.T) {
 		t.Fatalf("want the visor-answered heading on both browse transports, found %d", n)
 	}
 }
+
+// TestDeskBootEphemeralPersistsNothing pins ephemeral mode's wiring: the exec
+// worker is handed no snapshot DB, the in-page path skips jsfs persistence,
+// the session flag is neither read nor written, and itch.zone is on the
+// shared-origin list. desk-boot.test.js covers the detection itself.
+func TestDeskBootEphemeralPersistsNothing(t *testing.T) {
+	b, err := os.ReadFile("desk-boot.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	for _, want := range []string{
+		"var SHARED_ORIGIN_HOSTS = ['itch.zone'];",
+		"persistDB: ephemeral ? '' : (opts.persistDB || 'skywire-desk')",
+		"if (ephemeral) return { restored: false };\n\t\t\t\treturn jsfs.persist.enable(",
+		"if (ephemeral) return null;",
+		"if (ephemeral) return; // writes nothing to storage",
+		"globalThis.__SKYWIRE_EPHEMERAL__ = true;",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("desk-boot.js lacks %q", want)
+		}
+	}
+}
