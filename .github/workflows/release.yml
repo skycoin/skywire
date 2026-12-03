@@ -179,6 +179,11 @@ jobs:
       - name: Build libusb for musl target
         run: '"$RUNNER_TEMP/build-libusb-musl.sh" ${{ matrix.arch }} ${{ matrix.toolchain }} ./musl-data/${{ matrix.toolchain }}-cross'
 
+      - name: Build the cx core archive
+        env:
+          GOARM: ${{ matrix.goarm }}
+        run: sh scripts/cx-core-archive.sh linux ${{ matrix.goarch }}
+
       - name: Build skywire release binary
         env:
           CGO_ENABLED: "1"
@@ -202,7 +207,7 @@ jobs:
           # publish-binary.yml stamps the same symbol; belt and braces, the
           # released binary now reports the tag whatever the toolchain records.
           mkdir -p bin
-          go build -tags="cgo,withoutsystray" -trimpath -mod=vendor \
+          go build -tags="cgo,withoutsystray,cxcoresembedded" -trimpath -mod=vendor \
             -ldflags "-s -w -linkmode external -extldflags '-static' -buildid= -X ${MODULE}/pkg/buildinfo.version=${RELEASE_TAG}" \
             -o bin/skywire .
 
@@ -255,17 +260,17 @@ jobs:
     needs: create-release
     runs-on: macos-15-intel
     steps:
-      # Only go.mod, for the Go version. The build is go install module@tag.
+      # The whole tree, so the cx core archive can go into vendor beside the
+      # package that embeds it. The archive is gitignored, so the build stays clean.
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.RELEASE_TAG }}
-          path: gomod
-          sparse-checkout: go.mod
-          sparse-checkout-cone-mode: false
+          fetch-depth: 0
+          fetch-tags: true
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: gomod/go.mod
+          go-version-file: go.mod
           cache: false
 
       - name: Install Requirements
@@ -276,19 +281,25 @@ jobs:
       - name: Build skywire
         env:
           GOPROXY: "https://proxy.golang.org,direct"
-          GOSUMDB: "off"
           CGO_ENABLED: "1"
           CGO_CFLAGS: -I/usr/local/include -I/opt/homebrew/include -I/opt/homebrew/opt/hidapi/include -I/opt/homebrew/opt/libusb/include
           CGO_LDFLAGS: -L/usr/local/lib -L/opt/homebrew/lib -L/opt/homebrew/opt/hidapi/lib -L/opt/homebrew/opt/libusb/lib
         run: |
-          # module@tag from the proxy: there is no work tree in this job, so
-          # nothing here can dirty the build and no clean-tree gate applies.
+          set -euo pipefail
+          sh scripts/cx-core-archive.sh darwin "$(go env GOARCH)"
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::work tree is dirty before the release build"
+            git status --porcelain
+            exit 1
+          fi
           # voiceaudio: without it a desktop call has no mic or speaker (bug channel #150).
-          go install -trimpath -tags voiceaudio -ldflags "-s -w" \
-            ${{ env.MODULE }}@${{ env.RELEASE_TAG }}
-
           mkdir -p bin
-          cp "$(go env GOPATH)/bin/skywire" bin/skywire
+          go build -trimpath -mod=vendor -tags "voiceaudio cxcoresembedded" \
+            -ldflags "-s -w -X ${MODULE}/pkg/buildinfo.version=${RELEASE_TAG}" -o bin/skywire .
+          if go version -m bin/skywire | grep -qE 'vcs\.modified=true|^[[:space:]]*mod[[:space:]].*\+dirty'; then
+            echo "::error::bin/skywire is stamped dirty"
+            exit 1
+          fi
           ./bin/skywire || true
           ./bin/skywire skycoin || true
 
@@ -331,17 +342,17 @@ jobs:
     needs: create-release
     runs-on: macos-latest
     steps:
-      # Only go.mod, for the Go version. The build is go install module@tag.
+      # The whole tree, so the cx core archive can go into vendor beside the
+      # package that embeds it. The archive is gitignored, so the build stays clean.
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.RELEASE_TAG }}
-          path: gomod
-          sparse-checkout: go.mod
-          sparse-checkout-cone-mode: false
+          fetch-depth: 0
+          fetch-tags: true
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: gomod/go.mod
+          go-version-file: go.mod
           cache: false
 
       - name: Install Requirements
@@ -352,19 +363,25 @@ jobs:
       - name: Build skywire
         env:
           GOPROXY: "https://proxy.golang.org,direct"
-          GOSUMDB: "off"
           CGO_ENABLED: "1"
           CGO_CFLAGS: -I/opt/homebrew/include -I/opt/homebrew/opt/hidapi/include -I/opt/homebrew/opt/libusb/include
           CGO_LDFLAGS: -L/opt/homebrew/lib -L/opt/homebrew/opt/hidapi/lib -L/opt/homebrew/opt/libusb/lib
         run: |
-          # module@tag from the proxy: there is no work tree in this job, so
-          # nothing here can dirty the build and no clean-tree gate applies.
+          set -euo pipefail
+          sh scripts/cx-core-archive.sh darwin "$(go env GOARCH)"
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::work tree is dirty before the release build"
+            git status --porcelain
+            exit 1
+          fi
           # voiceaudio: without it a desktop call has no mic or speaker (bug channel #150).
-          go install -trimpath -tags voiceaudio -ldflags "-s -w" \
-            ${{ env.MODULE }}@${{ env.RELEASE_TAG }}
-
           mkdir -p bin
-          cp "$(go env GOPATH)/bin/skywire" bin/skywire
+          go build -trimpath -mod=vendor -tags "voiceaudio cxcoresembedded" \
+            -ldflags "-s -w -X ${MODULE}/pkg/buildinfo.version=${RELEASE_TAG}" -o bin/skywire .
+          if go version -m bin/skywire | grep -qE 'vcs\.modified=true|^[[:space:]]*mod[[:space:]].*\+dirty'; then
+            echo "::error::bin/skywire is stamped dirty"
+            exit 1
+          fi
           ./bin/skywire || true
           ./bin/skywire skycoin || true
 
@@ -422,17 +439,22 @@ jobs:
             wix_arch: x64
             wintun_arch: arm64
     steps:
-      # Only go.mod, for the Go version. The build is go install module@tag.
+      # The whole tree, so the cx core archive can go into vendor beside the
+      # package that embeds it. Without autocrlf the checkout matches the tag
+      # byte for byte, so the build stays clean.
+      - name: Keep line endings as committed
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.RELEASE_TAG }}
-          path: gomod
-          sparse-checkout: go.mod
-          sparse-checkout-cone-mode: false
+          fetch-depth: 0
+          fetch-tags: true
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: gomod/go.mod
+          go-version-file: go.mod
           cache: false
 
       - name: Install CGO Requirements
@@ -442,30 +464,19 @@ jobs:
           C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --needed --noconfirm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libusb mingw-w64-ucrt-x86_64-hidapi mingw-w64-ucrt-x86_64-pkgconf"
           echo "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Fetch Windows installer files
-        shell: pwsh
+      - name: Build the cx core archive
+        shell: bash
         run: |
-          $base = "https://raw.githubusercontent.com/${{ github.repository }}/${{ env.RELEASE_TAG }}/scripts/win_installer"
-          New-Item -ItemType Directory -Force -Path "scripts\win_installer\images"
-          # Retry each fetch — raw.github rate-limits (429) / lags right after a
-          # tag push, and Invoke-WebRequest throws on that, failing the release.
-          function Fetch($rel) {
-            $url = "$base/$rel"
-            $out = "scripts\win_installer\" + ($rel -replace '/', '\')
-            for ($i = 1; $i -le 6; $i++) {
-              try { Invoke-WebRequest $url -OutFile $out -UseBasicParsing; return }
-              catch { Write-Host "fetch $rel attempt $i failed: $_"; Start-Sleep -Seconds (4 * $i) }
-            }
-            throw "failed to fetch $rel after 6 attempts"
-          }
-          foreach ($f in @("Product.wxs","UI.wxs","skywire.bat","skywire-autoconfig.bat","images/Banner.png","images/Dialog.png","images/ico.ico")) {
-            Fetch $f
-          }
+          set -euo pipefail
+          sh scripts/cx-core-archive.sh windows ${{ matrix.goarch }}
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::work tree is dirty before the release build"
+            git status --porcelain
+            exit 1
+          fi
 
       - name: Build skywire
         env:
-          GOPROXY: "https://proxy.golang.org,direct"
-          GOSUMDB: "off"
           GOOS: windows
           GOARCH: ${{ matrix.goarch }}
         shell: pwsh
@@ -473,22 +484,12 @@ jobs:
           # Compile from repo root (not cmd/release) because cmd/release imports
           # hardware wallet which requires libusb/libhidapi DLLs on Windows.
           # The hw wallet is built separately below with the required DLLs.
-          # module@tag from the proxy: no work tree in this job, so no
-          # clean-tree gate applies (see the linux job).
-          go install -trimpath -ldflags "-s -w" "${{ env.MODULE }}@${{ env.RELEASE_TAG }}"
-
           New-Item -ItemType Directory -Force -Path "bin"
-          $gopath = go env GOPATH
-          $crossPath = "$gopath\bin\windows_${{ matrix.goarch }}\skywire.exe"
-          $nativePath = "$gopath\bin\skywire.exe"
-
-          if (Test-Path $crossPath) {
-            Copy-Item $crossPath "bin\skywire.exe"
-          } elseif (Test-Path $nativePath) {
-            Copy-Item $nativePath "bin\skywire.exe"
-          } else {
-            Write-Error "Binary not found"
-            Get-ChildItem -Recurse "$gopath\bin" -Filter "skywire*"
+          go build -trimpath -mod=vendor -tags cxcoresembedded -ldflags "-s -w -X ${{ env.MODULE }}/pkg/buildinfo.version=${{ env.RELEASE_TAG }}" -o bin\skywire.exe .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $info = go version -m bin\skywire.exe | Out-String
+          if ($info -match 'vcs\.modified=true' -or $info -match '\+dirty') {
+            Write-Error "bin\skywire.exe is stamped dirty"
             exit 1
           }
 
@@ -502,7 +503,6 @@ jobs:
         if: matrix.arch == 'amd64'
         env:
           GOPROXY: "https://proxy.golang.org,direct"
-          GOSUMDB: "off"
           CGO_ENABLED: "1"
           CGO_CFLAGS: -IC:/msys64/ucrt64/include -IC:/msys64/ucrt64/include/libusb-1.0
           CGO_LDFLAGS: -LC:/msys64/ucrt64/lib
