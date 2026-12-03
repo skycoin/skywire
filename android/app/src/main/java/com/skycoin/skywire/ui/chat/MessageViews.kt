@@ -157,7 +157,10 @@ fun MessageRow(
             // A line the Telegram bridge relayed shows its Telegram sender with a badge; m.text keeps the raw line.
             val bridged = if (group && !mine && m.file == null) bridgeSplit(m.text) else null
             if (bridged != null) {
-                BridgedSender(bridged.name, repo.displayName(m.from))
+                BridgedSender(
+                    bridged.name, repo.displayName(m.from),
+                    Modifier.clickable(onClickLabel = stringResource(R.string.chat_open_profile)) { vm.push(senderProfilePage(m.from, m.text)) },
+                )
             } else if (group && !mine) {
                 Text(
                     repo.displayName(m.from),
@@ -365,8 +368,8 @@ private val TELEGRAM_BLUE = Color(0xFF229ED9)
 
 /** The Telegram sender of a bridged line, with a badge and the relaying visor (index.html renderMessage). */
 @Composable
-private fun BridgedSender(name: String, bridge: String) {
-    Row(Modifier.padding(start = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun BridgedSender(name: String, bridge: String, modifier: Modifier = Modifier) {
+    Row(Modifier.padding(start = 10.dp, bottom = 2.dp).then(modifier), verticalAlignment = Alignment.CenterVertically) {
         Text(
             stringResource(R.string.chat_tg_badge),
             style = MaterialTheme.typography.labelSmall,
