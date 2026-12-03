@@ -5,6 +5,8 @@ package commands
 
 import (
 	"net"
+	"net/url"
+	"os"
 	"time"
 
 	"github.com/0magnet/gio/app"
@@ -16,13 +18,17 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
+// foregroundStop ends the foreground service keepRunning started.
+var foregroundStop func()
+
 // Android stops an app soon after it leaves the screen, and a visor or shell
 // in it with it, unless a foreground service holds the process.
 func init() {
 	keepRunning = func() {
-		_, _ = app.StartForeground(app.ForegroundOptions{Title: "Skywire", Text: "skywire sh is running"}) //nolint:errcheck // without it the app still runs while in front
+		foregroundStop, _ = app.StartForeground(app.ForegroundOptions{Title: "Skywire", Text: "skywire sh is running"}) //nolint:errcheck // without it the app still runs while in front
 		go followNetwork()
 	}
+	launcherShortcutOpen = launcherShortcutRun
 }
 
 // networkRetry is how often an undelivered report is offered again, for
@@ -78,4 +84,52 @@ func tellVisor(i app.NetworkInfo) error {
 	}
 	rc := visorapi.NewRPCClient(logging.MustGetLogger("network_watch"), conn, visorapi.RPCPrefix, 10*time.Second)
 	return rc.NetworkEvent(ev)
+}
+
+// launcherShortcutVisorStop is the launcher shortcut the Makefile's -shortcuts
+// names. It opens the app with gio-shortcut://visor-stop.
+const launcherShortcutVisorStop = "visor-stop"
+
+// launcherShortcutRun acts on a long-press shortcut of the app icon. Stop halts
+// the visor and closes the window, which ends the app and its foreground
+// service. Closing the window, not exiting, keeps Android from relaunching the
+// activity with the same shortcut.
+func launcherShortcutRun(u *url.URL) (windowClose bool) {
+	if u.Scheme != "gio-shortcut" {
+		return false
+	}
+	logging.MustGetLogger("launcher_shortcut").WithField("shortcut", u.Host).Info("Launcher shortcut chosen.")
+	switch u.Host {
+	case launcherShortcutVisorStop:
+		_ = visorRPCCall(func(rc visorapi.API) error { return rc.Shutdown() }) //nolint:errcheck // ending the app stops a visor that did not answer
+		go launcherShortcutExitAfterClose()
+		return true
+	}
+	return false
+}
+
+// visorRPCCall runs call against the visor in this process.
+func visorRPCCall(call func(rc visorapi.API) error) error {
+	conn, err := net.DialTimeout("tcp", clirpc.DefaultRPCAddr, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close() //nolint:errcheck
+	return call(visorapi.NewRPCClient(logging.MustGetLogger("launcher_shortcut"), conn, visorapi.RPCPrefix, 30*time.Second))
+}
+
+// launcherShortcutExitWait is how long Stop leaves the window to close before
+// the process ends. Ending it while the activity is still on top makes Android
+// start it again with the same shortcut, which stops it again, in a loop.
+const launcherShortcutExitWait = 3 * time.Second
+
+// launcherShortcutExitAfterClose ends the foreground service and the process
+// once the window has closed. When Stop starts the app, the window closes but
+// the service would hold the process open with nothing in it.
+func launcherShortcutExitAfterClose() {
+	time.Sleep(launcherShortcutExitWait)
+	if foregroundStop != nil {
+		foregroundStop()
+	}
+	os.Exit(0)
 }

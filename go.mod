@@ -14,7 +14,7 @@ require (
 	github.com/0magnet/cosmos-go v0.0.1-0.20261202205826-89ef26ac5120
 	github.com/0magnet/desk v0.0.3-0.20261130171522-dcd47363e628
 	github.com/0magnet/desk/panes v0.0.1-0.20261202211005-06b6a62c963f
-	github.com/0magnet/gio v0.10.4-0.20261203013734-24e1be878dbc
+	github.com/0magnet/gio v0.10.4-0.20261203193657-86870f1a57ae
 	github.com/0magnet/gobrpc v0.0.1-0.20261023160255-9d9e8694d21a
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261013224534-da4158f4280a
@@ -26,7 +26,7 @@ require (
 	github.com/0magnet/osnotify v0.0.1-0.20261013221008-334ed955239e
 	github.com/0magnet/plot-go v0.0.2-0.20261013224559-d646d2eb8b5d
 	github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87
-	github.com/0magnet/progterm v0.0.0-20261203153903-8cf1ebbece3d
+	github.com/0magnet/progterm v0.0.0-20261203193705-cbbc5accd47b
 	github.com/0magnet/realorigin v0.2.4-0.20261202210344-038c7fab05b9
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261013221036-b8e448a97be5
