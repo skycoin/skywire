@@ -8,6 +8,18 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.116
+
+The Android terminal app no longer brings up the phone's secure keyboard,
+which blocked screenshots, and `skywire autoconfig` in the app works on a
+fresh install. The wasm desk can run without keeping its config, and always
+does so on hosts that share one origin between unrelated pages.
+
+-   deps, commands: normal keyboard in the Android terminal, and fix autoconfig wording  [#6455](https://github.com/skycoin/skywire/pull/6455)
+-   cmdutil, appcommon, commands, clivisor: fix autoconfig in the Android app  [#6441](https://github.com/skycoin/skywire/pull/6441)
+-   browseui: normalize CRLF in the ephemeral desk-boot test  [#6456](https://github.com/skycoin/skywire/pull/6456)
+-   wasm desk: ephemeral mode, always on for shared-origin hosts  [#6454](https://github.com/skycoin/skywire/pull/6454)
+
 ## 1.3.115
 
 skywire now carries the CX language as `skywire cx`. Release binaries embed
