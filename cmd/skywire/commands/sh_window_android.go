@@ -86,11 +86,15 @@ func tellVisor(i app.NetworkInfo) error {
 	return rc.NetworkEvent(ev)
 }
 
-// launcherShortcutVisorStop is the launcher shortcut the Makefile's -shortcuts
-// names. It opens the app with gio-shortcut://visor-stop.
-const launcherShortcutVisorStop = "visor-stop"
+// The launcher shortcuts, as the Makefile's -shortcuts names them. Each opens
+// the app with gio-shortcut://<id>.
+const (
+	launcherShortcutVisorRestart = "visor-restart"
+	launcherShortcutVisorStop    = "visor-stop"
+)
 
-// launcherShortcutRun acts on a long-press shortcut of the app icon. Stop halts
+// launcherShortcutRun acts on a long-press shortcut of the app icon. Restart
+// reloads the visor's config and starts it again in this process. Stop halts
 // the visor and closes the window, which ends the app and its foreground
 // service. Closing the window, not exiting, keeps Android from relaunching the
 // activity with the same shortcut.
@@ -100,6 +104,8 @@ func launcherShortcutRun(u *url.URL) (windowClose bool) {
 	}
 	logging.MustGetLogger("launcher_shortcut").WithField("shortcut", u.Host).Info("Launcher shortcut chosen.")
 	switch u.Host {
+	case launcherShortcutVisorRestart:
+		_ = visorRPCCall(func(rc visorapi.API) error { return rc.Reload() }) //nolint:errcheck // a visor that is not up yet starts on its own
 	case launcherShortcutVisorStop:
 		_ = visorRPCCall(func(rc visorapi.API) error { return rc.Shutdown() }) //nolint:errcheck // ending the app stops a visor that did not answer
 		go launcherShortcutExitAfterClose()
