@@ -7,7 +7,8 @@ each step opens and which element it lights up), matched by the `##` id.
 How a step is written:
 
 - `## <id>` starts a step. The id must match the script's wiring table; the
-  order of the steps here is the order of the tour.
+  order of the steps here is the order of the tour. Which steps make the
+  short tour is wiring too, marked `short: true` in the script.
 - `Title:` and `Body:` hold the text. `Title (wasm):` / `Title (native):` and
   `Body (wasm):` / `Body (native):` give different text to a browser visor and a
   native one; a plain `Title:` or `Body:` is used by both.
@@ -30,12 +31,14 @@ A **hypervisor** manages visors: it lists them, opens them and configures them.
 This one is ordinary web software with one oddity — the visor it manages is the
 **wasm core in this tab**, and the tab is also serving the page. Nothing was
 installed and nothing persists: closing the tab ends the visor unless its key
-was exported. The list below reads left to right.
+was exported. The list below reads left to right. The **short tour** keeps to the key
+steps; **all steps** walks every tab.
 
 Body (native):
 A **hypervisor** manages visors: it lists them, opens them and configures them.
 It is itself a visor that serves this page and holds the keys of the visors it
-manages. The list below reads left to right.
+manages. The list below reads left to right. The **short tour** keeps to the key
+steps; **all steps** walks every tab.
 
 Notice: Open-source, no warranty — keys are held locally
 Skywire and the Skycoin wallet are experimental, open-source software, provided

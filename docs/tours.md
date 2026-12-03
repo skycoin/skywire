@@ -10,8 +10,36 @@ stopped being the same thing some time ago.
 | wiring in | `static/skywire-manager-src/src/assets/tour/hv-tour.js` | `pkg/wasmhv/deskhost/desk_tour_text.go` (`tourApps`) |
 | written in | dependency-free JS, no Angular code | Go, as a desk app |
 | opened from | the **?** button, bottom-right, or the desk tour's last step | the launcher, app `tour` |
-| shows itself | once, on first run (`localStorage`), not when framed | once, on the first visit to the desk (`localStorage`); `?tour=1` again, `?tour=0` never |
+| shows itself | once, on first run (`localStorage`), not when framed; `?tour=short` or `?tour=1` again | once, on the first visit to the desk (`localStorage`); `?tour=1` again, `?tour=short` or `?tour=full` on that path, `?tour=0` never |
 | mechanism | dims the page, spotlights one element | opens the app each step describes |
+| short path | `short: true` in the wiring | `tourPathShortIDs` |
+
+## Two paths
+
+Both tours have a short path and a full one. The first step offers the choice
+as two buttons, **Short tour** and **Full tour** (**All steps** on the
+dashboard), and shows no step count until one is picked.
+
+The desk's short path is the intro, the browser, `status.skysocks`, the
+deployment status page over `.dmsg` and then over `.skynet`, the Skywire
+skychat group, the console, identity, the dashboard and the close. The
+dashboard's is the visor list, a visor is a key, transports, routing, apps,
+the mesh-wide visor list and the close.
+
+The desk hands off on the reader's path: its last step opens the dashboard
+with `?tour=short` after the short path and `?tour=1` after the full one, and
+the dashboard tour then starts on that path without asking again. `?tour=full`
+means the same as `?tour=1` there. A path passed as the desk app's argument
+(`tour short`, or `?tour=short` on the desk's own URL) skips the choice too.
+
+The dashboard short path reaches a visor's tabs straight from the list, so a
+step that needs the visor's PK and finds none in the hash goes to
+`#/nodes/local/<tab>`, never to a PK scraped from the page.
+
+The skychat step opens the dashboard's Chat tab at
+`#/nodes/local/chat?embed=1&join=<address>`. That link fills in the join panel
+and leaves joining to the reader's click. When the room is already joined, or
+once the click joins it, the tab opens the room itself.
 
 ## Editing the words
 
@@ -21,7 +49,8 @@ format: a `## <id>` per step, then `Title:` and `Body:` fields, with `(wasm)` /
 file's order is the tour's order. The code keeps only the wiring (the page or
 element a dashboard step shows, the app a desk step opens), matched by id;
 `TestHVTourTextMatchesWiring` and `TestDeskTourTextMatchesWiring` fail when the
-two disagree.
+two disagree, and `TestDeskTourShortPath` when the desk's short path names a
+missing step or runs out of the file's order.
 
 The dashboard tour fetches `hv-tour.md` beside its script, so an edit needs
 `make build-ui` to reach `pkg/visor/static`. The desk tour embeds

@@ -57,12 +57,13 @@
 
   // sel is a comma list in priority order (see pickTarget); has narrows it to
   // an element whose text contains that string. nativeOnly steps are skipped on
-  // a browser visor, which hides those pages.
+  // a browser visor, which hides those pages. short marks the steps of the
+  // short path; the full path is every step.
   function wiring(nodePath, visorList, localVisor) {
     function tab(name) { return function () { return nodePath(name); }; }
     return {
-      "visor-list": { route: visorList },
-      "key": { route: visorList, sel: "td.key-cell" },
+      "visor-list": { short: true, route: visorList },
+      "key": { short: true, route: visorList, sel: "td.key-cell" },
       // The live count cell first, then the always-present header: a browser
       // visor's dmsg sessions can flap to zero, and the cell then renders "-"
       // with no .dmsg-counts, which would skip the step.
@@ -73,10 +74,10 @@
       // managing several visors the tour opens the local one. The redirect
       // leaves that PK in the hash and every step after this reads it there.
       "info": { route: localVisor, sel: "app-node-info-content .info-line", has: "DMSG servers" },
-      "transports": { route: tab("transports"), sel: "app-transport-list" },
-      "routing": { route: tab("routing"), sel: "app-route-list" },
+      "transports": { short: true, route: tab("transports"), sel: "app-transport-list" },
+      "routing": { short: true, route: tab("routing"), sel: "app-route-list" },
       "bandwidth": { route: tab("bandwidth"), sel: "app-bandwidth" },
-      "apps": { route: tab("apps"), sel: "app-node-app-list" },
+      "apps": { short: true, route: tab("apps"), sel: "app-node-app-list" },
       "mail": { route: tab("mail"), sel: "app-mail" },
       "terminal": { route: tab("terminal"), sel: "app-terminal" },
       "uptime": { route: tab("uptime"), sel: "app-uptime" },
@@ -84,14 +85,14 @@
       "visor-settings": { route: tab("settings"), sel: "app-node-settings" },
       "cluster": { route: visorList, sel: "app-node-list" },
       "mesh-transports": { route: "#/nodes/transports" },
-      "mesh-visors": { route: "#/nodes/network", sel: "app-network-view" },
+      "mesh-visors": { short: true, route: "#/nodes/network", sel: "app-network-view" },
       "visualizer": { route: "#/nodes/visualizer", sel: "app-network-visualizer" },
       "services": { route: "#/nodes/services-health", sel: "app-services-health" },
       "mesh-uptime": { route: "#/nodes/uptime", sel: "app-multi-visor-uptime" },
       "rewards": { nativeOnly: true, route: "#/nodes/rewards", sel: "app-node-list" },
       "resources": { nativeOnly: true, route: "#/nodes/resources", sel: "app-multi-visor-resources" },
       "hv-settings": { route: "#/settings", sel: "app-settings" },
-      "close": {}
+      "close": { short: true }
     };
   }
 
@@ -208,17 +209,18 @@
 
   // ------------------------------------------------------------------ engine
 
-  function startTour(doc) {
+  // path is "short" or "full", or "" to offer the choice on the first step.
+  function startTour(doc, path) {
     doc = doc || document;
     if (running || doc.getElementById(HL_ID)) { return; }
     running = true;
-    loadText().then(function (text) { runTour(doc, text); }, function (err) {
+    loadText().then(function (text) { runTour(doc, text, path || ""); }, function (err) {
       running = false;
       console.error("hv-tour: could not load " + TEXT_URL + ": " + err.message);
     });
   }
 
-  function runTour(doc, text) {
+  function runTour(doc, text, path) {
     var win = doc.defaultView || window;
     var mode = detectMode();
 
@@ -238,41 +240,36 @@
     // hypervisor’s own visor and redirects to it, so after that step the hash
     // holds the PK the copy actually means by "your visor".
     //
-    // A /nodes/<pk>/ link in the DOM is only a fallback, and a poor one on a
-    // hypervisor managing more than one visor: it is whichever row happens to
-    // sort first, which is how the first draft of this tour ended up saying
-    // "your visor" over somebody else’s. It is kept for the case where the
-    // local route is unavailable, and never cached over a URL answer.
+    // There is no fallback to a /nodes/<pk>/ link in the DOM. On a hypervisor
+    // managing more than one visor that is whichever row sorts first, which is
+    // how the first draft of this tour said "your visor" over somebody else’s,
+    // and the short path reaches a visor tab straight from the list.
     var visorList = "#/nodes/list/1";
     var localVisor = "#/nodes/local";
     var selfPK = "";
     function resolveSelfPK() {
       try {
         var m = (win.location.hash || "").match(/nodes\/([0-9a-fA-F]{66})/);
-        if (m) { selfPK = m[1]; return selfPK; }
-      } catch (e) { /* ignore */ }
-      if (selfPK) { return selfPK; }
-      try {
-        var links = doc.querySelectorAll('a[href*="/nodes/"]');
-        for (var k = 0; k < links.length; k++) {
-          var mm = (links[k].getAttribute("href") || "").match(/nodes\/([0-9a-fA-F]{66})/);
-          if (mm) { selfPK = mm[1]; return selfPK; }
-        }
+        if (m) { selfPK = m[1]; }
       } catch (e) { /* ignore */ }
       return selfPK;
     }
 
-    // Falls back to the local route rather than the list: a step that cannot
-    // name the PK should still land on the right visor, and #/nodes/local is
+    // Falls back to the local route on the same tab: a step that cannot name
+    // the PK still lands on the right visor, because #/nodes/local/<tab> is
     // the router’s own answer to "which one is mine".
     function nodePath(tab) {
       var pk = resolveSelfPK();
-      return pk ? "#/nodes/" + pk + "/" + tab : localVisor;
+      return pk ? "#/nodes/" + pk + "/" + tab : localVisor + "/" + tab;
     }
 
-    var steps = buildSteps(text, nodePath, visorList, localVisor).filter(function (s) {
+    var all = buildSteps(text, nodePath, visorList, localVisor).filter(function (s) {
       return !(s.nativeOnly && mode !== "native") && !(s.wasmOnly && mode !== "wasm");
     });
+    function stepsOnPath(p) {
+      return all.filter(function (s) { return p !== "short" || s.short; });
+    }
+    var steps = stepsOnPath(path);
 
     injectStyles(doc);
 
@@ -353,7 +350,8 @@
     function render(step) {
       var n = i + 1, total = steps.length;
       var parts = [];
-      parts.push('<div class="skywire-tour-count">' + n + " / " + total + "</div>");
+      // Until a path is chosen the total is not known, so no count is shown.
+      if (path) { parts.push('<div class="skywire-tour-count">' + n + " / " + total + "</div>"); }
       parts.push("<h3>" + pick(step.title) + "</h3>");
       parts.push("<div class=\"skywire-tour-body\">" + pick(step.body) + "</div>");
       if (step.more) {
@@ -364,19 +362,34 @@
         parts.push('<details class="skywire-tour-disc"><summary>' + step.disc.summary +
           "</summary><div>" + pick(step.disc.details) + "</div></details>");
       }
+      var forward = path
+        ? '<button data-act="next" class="skywire-tour-next">' + (i === total - 1 ? "Done" : "Next") + "</button>"
+        : '<button data-act="short" class="skywire-tour-next">Short tour (' + stepsOnPath("short").length + ")</button>" +
+          '<button data-act="full">All steps (' + total + ")</button>";
       parts.push('<div class="skywire-tour-btns">' +
         '<button data-act="skip" class="skywire-tour-skip">Skip</button>' +
         '<span class="skywire-tour-spacer"></span>' +
         '<button data-act="back"' + (i === 0 ? " disabled" : "") + ">Back</button>" +
-        '<button data-act="next" class="skywire-tour-next">' +
-        (i === total - 1 ? "Done" : "Next") + "</button></div>");
+        forward + "</div>");
       call.innerHTML = parts.join("");
 
       call.querySelector('[data-act="skip"]').onclick = cleanup;
       call.querySelector('[data-act="back"]').onclick = function () { go(i - 1); };
-      call.querySelector('[data-act="next"]').onclick = function () {
-        if (i === steps.length - 1) { cleanup(); } else { go(i + 1); }
-      };
+      if (path) {
+        call.querySelector('[data-act="next"]').onclick = function () {
+          if (i === steps.length - 1) { cleanup(); } else { go(i + 1); }
+        };
+        return;
+      }
+      call.querySelector('[data-act="short"]').onclick = function () { pathChoose("short"); };
+      call.querySelector('[data-act="full"]').onclick = function () { pathChoose("full"); };
+    }
+
+    // pathChoose fixes the path from the first step and moves on to the next one.
+    function pathChoose(p) {
+      path = p;
+      steps = stepsOnPath(p);
+      go(1);
     }
 
     // go navigates if the step asks for a route, then waits for the target to
@@ -490,7 +503,7 @@
     doc.body.appendChild(b);
   }
 
-  globalThis.skywireStartHvTour = function () { startTour(document); };
+  globalThis.skywireStartHvTour = function (path) { startTour(document, path); };
 
   // insideApp is false on the login page, and anywhere else AuthGuardService
   // has not let us through. Every step navigates, so a tour started outside the
@@ -533,9 +546,12 @@
     syncLauncher(document);
     watchRoute(function () { syncLauncher(document); });
 
-    // ?tour=1 starts the tour even when it was seen. The desk tour hands off
-    // to this one that way.
-    var asked = /[?&]tour=1(&|$)/.test(location.search);
+    // ?tour=1 (or ?tour=full) starts the tour on every step even when it was
+    // seen, and ?tour=short on the short path. The desk tour hands off to this
+    // one that way, on the path its reader chose. A first run offers the choice.
+    var m = /[?&]tour=(1|full|short)(&|$)/.exec(location.search);
+    var asked = !!m;
+    var path = m ? (m[1] === "short" ? "short" : "full") : "";
     var seen = true;
     try { seen = !!localStorage.getItem(SEEN_KEY); } catch (e) { /* private mode: do not nag */ }
     // A page framed by another one, such as the ui2 Chat tab's ?embed=1 tab,
@@ -550,7 +566,7 @@
     // exactly when a first-time user should be offered the tour.
     var tries = 0;
     (function offer() {
-      if (insideApp()) { setTimeout(function () { startTour(document); }, 1200); return; }
+      if (insideApp()) { setTimeout(function () { startTour(document, path); }, 1200); return; }
       if (++tries > 600) { return; } // ~5 minutes, then stop watching
       setTimeout(offer, 500);
     })();

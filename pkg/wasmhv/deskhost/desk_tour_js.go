@@ -29,9 +29,12 @@ import (
 
 const tourAppName = "tour"
 
-// dashboardTourURL opens the dashboard with its own tour running, which is
-// where this one hands off.
-const dashboardTourURL = "http://vnet:8001/angular/?embed=1&tour=1#/?embed=1"
+// The dashboard with its own tour running, which is where this one hands off,
+// on the same path: tour=short for the short one, tour=1 for every step.
+const (
+	dashboardTourFullURL  = "http://vnet:8001/angular/?embed=1&tour=1#/?embed=1"
+	dashboardTourShortURL = "http://vnet:8001/angular/?embed=1&tour=short#/?embed=1"
+)
 
 // deskPanel is the taskbar, so the launcher step can open its menu.
 var deskPanel *desk.Panel
@@ -39,10 +42,16 @@ var deskPanel *desk.Panel
 func registerTourApp() {
 	desk.Register(desk.App{
 		Name: tourAppName, Title: "tour",
-		Help:   "a guided walk through this desktop",
+		Help:   "a guided walk through this desktop; tour short or tour full picks the path",
 		Width:  460,
 		Height: 430,
-		Open:   func(_ []string) (desk.Pane, error) { return &tourPane{}, nil },
+		Open: func(args []string) (desk.Pane, error) {
+			p := &tourPane{}
+			if len(args) > 0 && (args[0] == tourPathShort || args[0] == tourPathFull) {
+				p.path = args[0]
+			}
+			return p, nil
+		},
 	})
 }
 
@@ -85,6 +94,10 @@ type tourPane struct {
 	steps []tourStep
 	i     int
 
+	// path is tourPathShort or tourPathFull, and empty until the reader picks
+	// one on the first step. Until then steps holds every step.
+	path string
+
 	doc  js.Value
 	root js.Value
 
@@ -121,10 +134,31 @@ func (p *tourPane) Mount(el js.Value) error {
 	p.doc = js.Global().Get("document")
 	p.root = el
 	p.steps = tourSteps()
+	if p.path != "" {
+		p.steps = tourStepsOnPath(p.steps, p.path)
+	}
 	p.root.Get("style").Set("cssText", paneCSS)
 	p.render()
 
 	return nil
+}
+
+// tourStepsOnPath keeps the steps that belong to the path, in their order.
+func tourStepsOnPath(steps []tourStep, path string) []tourStep {
+	out := make([]tourStep, 0, len(steps))
+	for _, s := range steps {
+		if tourStepOnPath(s.id, path) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// pathChoose fixes the path from the first step and moves on to the next one.
+func (p *tourPane) pathChoose(path string) {
+	p.path = path
+	p.steps = tourStepsOnPath(tourSteps(), path)
+	p.go2(1)
 }
 
 // showMenu opens or closes the taskbar's app menu. The tour only ever closes a
@@ -195,7 +229,11 @@ func (p *tourPane) go2(n int) {
 // handOff opens the dashboard with its own tour running. The window is not
 // p.opened, so stepping back or closing this tour leaves it open.
 func (p *tourPane) handOff() {
-	if _, err := desk.Launch("browser", dashboardTourURL); err != nil {
+	u := dashboardTourFullURL
+	if p.path == tourPathShort {
+		u = dashboardTourShortURL
+	}
+	if _, err := desk.Launch("browser", u); err != nil {
 		js.Global().Get("console").Call("warn", "tour: "+err.Error())
 	}
 }
@@ -204,9 +242,12 @@ func (p *tourPane) render() {
 	step := p.steps[p.i]
 	p.root.Set("innerHTML", "")
 
-	count := paneEl(p.doc, "div", "float:right;opacity:.45;font-size:12px;letter-spacing:.04em", "")
-	count.Set("textContent", strconv.Itoa(p.i+1)+" / "+strconv.Itoa(len(p.steps)))
-	p.root.Call("appendChild", count)
+	// Until a path is chosen the total is not known, so no count is shown.
+	if p.path != "" {
+		count := paneEl(p.doc, "div", "float:right;opacity:.45;font-size:12px;letter-spacing:.04em", "")
+		count.Set("textContent", strconv.Itoa(p.i+1)+" / "+strconv.Itoa(len(p.steps)))
+		p.root.Call("appendChild", count)
+	}
 
 	h := paneEl(p.doc, "h3", "margin:.1em 0 .55em;font-size:16px;color:#fff", step.title)
 	p.root.Call("appendChild", h)
@@ -220,7 +261,11 @@ func (p *tourPane) render() {
 		row.Call("appendChild", p.button("Back", func() { p.go2(p.i - 1) }))
 	}
 	row.Call("appendChild", paneEl(p.doc, "span", "flex:1", ""))
-	if p.i < len(p.steps)-1 {
+	if p.path == "" {
+		short := len(tourStepsOnPath(p.steps, tourPathShort))
+		row.Call("appendChild", p.button("Short tour ("+strconv.Itoa(short)+")", func() { p.pathChoose(tourPathShort) }))
+		row.Call("appendChild", p.button("Full tour ("+strconv.Itoa(len(p.steps))+")", func() { p.pathChoose(tourPathFull) }))
+	} else if p.i < len(p.steps)-1 {
 		row.Call("appendChild", p.button("Next", func() { p.go2(p.i + 1) }))
 	} else {
 		// go2 already opened the dashboard tour. This reopens it if that

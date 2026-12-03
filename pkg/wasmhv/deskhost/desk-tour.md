@@ -1,13 +1,14 @@
 # Desk tour
 
 The text of the tour the desk's launcher opens as the app `tour`. Edit the
-wording here; `desk_tour_js.go` embeds this file when the binary is built and
-keeps only the wiring (the app each step opens), matched by the `##` id.
+wording here; the binary embeds this file when it is built, and
+`desk_tour_text.go` keeps only the wiring (the app each step opens, and which
+steps make the short tour), matched by the `##` id.
 
 How a step is written:
 
-- `## <id>` starts a step. The id must match the wiring in `desk_tour_js.go`;
-  the order of the steps here is the order of the tour.
+- `## <id>` starts a step. The id must match the wiring in `desk_tour_text.go`;
+  the order of the steps here is the order of the tour, short or full.
 - `Title:` and `Body:` hold the text. A field's text runs until the next field
   or step.
 - The text may use `**bold**`, `*italic*`, `` `code` ``, lines starting with
@@ -29,6 +30,9 @@ serving this page is a full visor**, routing on the mesh from inside this tab.
 Around it is a **desk** — a real window manager whose windows move, resize,
 dock and stack. Nothing was installed. Nothing is running on a server on the
 reader's behalf. Everything in the following windows executes here.
+
+The **short tour** covers the browser, the proxy, one site over two networks,
+chat, the shell, the key and the dashboard. The **full tour** takes in every app on the desk.
 
 ## launcher
 
@@ -53,17 +57,54 @@ one is pinned — so the site sees the exit's address. The page open now,
 `ip.skycoin.com`, shows which address that is. Names like `skywire.dmsg` are a
 local convenience, not a namespace anyone can squat.
 
-## dashboard
+## proxy-status
 
-Title: The dashboard is a tab in it
+Title: status.skysocks — the proxy, seen from inside
 
 Body:
-The **hypervisor dashboard** — visor list, transports, routing, the mesh-wide
-views — is not a desk window of its own. It is an Angular app this visor serves
-on its virtual loopback, opened here as a browser tab at `vnet:8001`, the same
-page a native visor serves. That is the seam. It is ordinary admin software,
-which is why it gets a separate, plainer tour, behind the **?** button in its
-corner.
+That page came over the mesh, and `status.skysocks` shows how. It is served by
+this tab's own proxy client rather than by any site: the **session to the
+exit** visor and the route to it, each leg's transport and round-trip time, the
+**tunnels** carrying the traffic, and the **streams** open on them right now
+with their bytes and rate. It updates live, so every page the browser fetches
+through the exit appears here as streams while it loads.
+
+## site-dmsg
+
+Title: A site addressed by its key
+
+Body:
+This is the status page of Skywire's deployment services, the same page
+`status.skywire.dev` serves on the web. Here it comes from the visor that hosts
+it, at `status.skywire.dev.<key>.dmsg`. The key in the name is that visor's
+public key, so it is **the address and the authentication at once**: no DNS
+lookup and no certificate authority decide where the request goes or who
+answers it. The connection runs through the **dmsg relays**, which any visor
+can reach.
+
+## site-skynet
+
+Title: The same site over skynet
+
+Body:
+The same page again, from the same visor, at the same name ending in `.skynet`
+instead. This time the request travels on a **skynet route**, set up by the
+visors' routers across transports, the visor-to-visor links the dashboard
+lists, rather than as a plain dmsg stream. It is the network the proxy and the
+other apps use. One site, one key, two networks.
+
+## skychat
+
+Title: skychat — the Skywire community group
+
+Body:
+**Skywire** is a public skychat group: a federated room hosted by one visor and
+addressed by that visor's key and the group's id, as
+`skychat://<host key>/<group id>`. It opens in the dashboard's Chat tab with the
+address filled in beside a **Join** button. Nothing joins on its own. After that
+click the room opens, messages posted to it from then on arrive here, and a
+post goes to every member signed with this tab's key. On a native visor `skywire cli skychat group join` takes the
+same address.
 
 ## console
 
@@ -134,6 +175,18 @@ This tab's visor *is* a keypair, and this is where it lives. **Export** backs
 it up or moves the visor to another device; importing one and reloading
 restarts the visor under that key. The secret half leaves the tab only as
 copied text. There is nobody to recover it from.
+
+## dashboard
+
+Title: The dashboard is a tab in it
+
+Body:
+The **hypervisor dashboard** — visor list, transports, routing, the mesh-wide
+views — is not a desk window of its own. It is an Angular app this visor serves
+on its virtual loopback, opened here as a browser tab at `vnet:8001`, the same
+page a native visor serves. That is the seam. It is ordinary admin software,
+which is why it gets a separate, plainer tour, behind the **?** button in its
+corner.
 
 ## pair
 
