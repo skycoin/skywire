@@ -141,9 +141,16 @@ func TestRestoredPublisherRecoversFromSubscriber(t *testing.T) {
 		_, ok := pub.Get("msgs/between")
 		return ok
 	}, 20*time.Second, 20*time.Millisecond, "the publisher never took the newer Root back")
-	mu.Lock()
-	require.Equal(t, []string{"msgs/between"}, recovered)
-	mu.Unlock()
+	// OnRecovered can run just after Get sees the path. Assert outside mu: a
+	// failed require holding mu blocks the callback and so pub.Close in cleanup.
+	recoveredCopy := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), recovered...)
+	}
+	require.Eventually(t, func() bool { return len(recoveredCopy()) > 0 },
+		10*time.Second, 10*time.Millisecond, "OnRecovered never ran")
+	require.Equal(t, []string{"msgs/between"}, recoveredCopy())
 
 	require.NoError(t, pub.Put("msgs/after", []byte("3")))
 	require.Eventually(t, holds("msgs/after"), 10*time.Second, 10*time.Millisecond)
