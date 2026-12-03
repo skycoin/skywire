@@ -98,7 +98,8 @@ func TestDeskBootEphemeralPersistsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(b)
+	// A Windows checkout has CRLF line endings; one want below spans lines.
+	src := strings.ReplaceAll(string(b), "\r\n", "\n")
 	for _, want := range []string{
 		"var SHARED_ORIGIN_HOSTS = ['itch.zone'];",
 		"persistDB: ephemeral ? '' : (opts.persistDB || 'skywire-desk')",
