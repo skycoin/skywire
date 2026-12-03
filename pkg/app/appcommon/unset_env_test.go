@@ -13,6 +13,7 @@ import (
 // remove the PROC_CONFIG a restarted instance has not read yet.
 func TestUnsetInternalAppEnvWaitsForStart(t *testing.T) {
 	t.Setenv("SKYWIRE_TEST_UNSET", "")
+	require.NoError(t, os.Unsetenv("SKYWIRE_TEST_UNSET"))
 	SetInternalAppEnv(ProcKey{2}, []string{"SKYWIRE_TEST_UNSET=1"})
 	AcquireInternalAppStart(ProcKey{1})
 	done := make(chan struct{})
@@ -35,6 +36,7 @@ func TestUnsetInternalAppEnvWaitsForStart(t *testing.T) {
 // vpn-client, which then refused to start).
 func TestUnsetInternalAppEnvKeepsNewerInstance(t *testing.T) {
 	t.Setenv("SKYWIRE_TEST_RESTART", "")
+	require.NoError(t, os.Unsetenv("SKYWIRE_TEST_RESTART"))
 	SetInternalAppEnv(ProcKey{3}, []string{"SKYWIRE_TEST_RESTART=old"})
 	SetInternalAppEnv(ProcKey{4}, []string{"SKYWIRE_TEST_RESTART=new"})
 
@@ -43,5 +45,22 @@ func TestUnsetInternalAppEnvKeepsNewerInstance(t *testing.T) {
 
 	UnsetInternalAppEnv(ProcKey{4}, []string{"SKYWIRE_TEST_RESTART=new"})
 	_, set := os.LookupEnv("SKYWIRE_TEST_RESTART")
+	require.False(t, set)
+}
+
+// A var the process already had, like the HOME the launcher passes to every
+// app, survives an app exiting. On Android an unset HOME sends the next
+// os.UserHomeDir to /sdcard.
+func TestUnsetInternalAppEnvKeepsProcessVars(t *testing.T) {
+	t.Setenv("SKYWIRE_TEST_HOME", "/home/visor")
+	t.Setenv("SKYWIRE_TEST_APPVAR", "")
+	require.NoError(t, os.Unsetenv("SKYWIRE_TEST_APPVAR"))
+	envs := []string{"SKYWIRE_TEST_HOME=/home/visor", "SKYWIRE_TEST_APPVAR=1"}
+	SetInternalAppEnv(ProcKey{5}, envs)
+	require.Equal(t, "1", os.Getenv("SKYWIRE_TEST_APPVAR"))
+
+	UnsetInternalAppEnv(ProcKey{5}, envs)
+	require.Equal(t, "/home/visor", os.Getenv("SKYWIRE_TEST_HOME"))
+	_, set := os.LookupEnv("SKYWIRE_TEST_APPVAR")
 	require.False(t, set)
 }

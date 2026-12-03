@@ -28,6 +28,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"runtime"
@@ -86,8 +87,16 @@ func execConfigGen(r resolvedConfig, args []string) error {
 			return err
 		}
 	}
-	RootCmd.SetArgs(args)
-	return RootCmd.Execute()
+	if code := runInProcess(args); code != 0 {
+		return fmt.Errorf("skywire %s exited with status %d", strings.Join(args, " "), code)
+	}
+	return nil
+}
+
+// runInProcess runs args on RootCmd through cmdutil.Run, as the shell does.
+// Setting RootCmd's args directly races any command another tab is starting.
+func runInProcess(args []string) int {
+	return cmdutil.Run(context.Background(), RootCmd, args, cmdutil.Stdin(), cmdutil.Stdout(), cmdutil.Stderr())
 }
 
 // restartOrPrompt under js only explains what happens next — the
@@ -111,10 +120,9 @@ func finishAutoconfig(r resolvedConfig) {
 		return
 	}
 	msg2(fmt.Sprintf("Starting visor in the foreground:\n  %sskywire visor -c %s%s", colorCyan, r.configPath, colorReset))
-	RootCmd.SetArgs([]string{"visor", "-c", r.configPath})
-	if err := RootCmd.Execute(); err != nil {
-		cmdutil.Printf("%s>>> FATAL:%s visor exited with error: %v\n", colorRed, colorReset, err)
-		cmdutil.Exit(1)
+	if code := runInProcess([]string{"visor", "-c", r.configPath}); code != 0 {
+		cmdutil.Printf("%s>>> FATAL:%s visor exited with status %d\n", colorRed, colorReset, code)
+		cmdutil.Exit(code)
 	}
 }
 

@@ -90,3 +90,18 @@ func TestStreamTicks(t *testing.T) {
 		t.Fatalf("expected multiple ticks (immediate + interval), got %d", got)
 	}
 }
+
+// Without --json the snapshot still shows: an overview, then the hint.
+func TestStateHumanText(t *testing.T) {
+	snap := &visorapi.StateSnapshot{
+		RouteGroups: 2,
+		Health:      &visorapi.HealthInfo{ServicesHealth: "healthy"},
+		Transports:  []*visorapi.TransportSummary{{}, {}, {}},
+	}
+	got := stateHumanText(snap)
+	for _, want := range []string{`"services_health": "healthy"`, `"route_groups": 2`, `"transports": 3`, `"apps": 0`, stateHumanMessage} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stateHumanText lacks %q:\n%s", want, got)
+		}
+	}
+}
