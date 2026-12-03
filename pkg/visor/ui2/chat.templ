@@ -280,7 +280,7 @@ templ chatBubble(c Chat, l ChatLine) {
 					if l.Bridged != "" {
 						@chatBridgeSender(l.Bridged, c.LabelOf(l.From))
 					} else {
-						@chatSender(c.NameOf(l.From), l.From, chatHue(l.From))
+						@chatSender(c.SenderNameOf(l.From), l.From, chatHue(l.From))
 					}
 				</button>
 			}
