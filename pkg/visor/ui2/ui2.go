@@ -123,3 +123,23 @@ func T(ctx context.Context, key string, args ...string) string {
 	}
 	return s
 }
+
+// Failed is msg after the translated lead-in of an error, so error text from
+// the API, which stays English, still reads as an error in the page language.
+func Failed(ctx context.Context, msg string) string {
+	const key = "ui2.errors.failed"
+	if msg == "" {
+		return ""
+	}
+	if s := T(ctx, key, "error", msg); s != key {
+		return s
+	}
+	return msg
+}
+
+func toastText(ctx context.Context, msg string, failed bool) string {
+	if failed {
+		return Failed(ctx, msg)
+	}
+	return msg
+}

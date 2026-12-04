@@ -305,7 +305,7 @@ templ mailCompose(m Mail) {
 			if r.Queued {
 				<div class="small" title={ r.Err }>{ r.Rcpt }: { T(ctx, "mail.queued") }</div>
 			} else if r.Err != "" {
-				<div class="small error">{ r.Rcpt }: { r.Err }</div>
+				<div class="small error">{ r.Rcpt }: { Failed(ctx, r.Err) }</div>
 			} else {
 				<div class="small">{ r.Rcpt }: { T(ctx, "mail.delivered-via") } { r.Via }</div>
 			}

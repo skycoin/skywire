@@ -37,7 +37,7 @@ templ AppFlagsForm(v AppFlagsView) {
 								<input id={ "flag-" + f.Name } class="mono" type="text" name={ "v:" + f.Name } value={ f.Value } placeholder={ flagPlaceholder(ctx, f) }/>
 						}
 						if f.Err != "" {
-							<p class="error small">{ f.Err }</p>
+							<p class="error small">{ Failed(ctx, f.Err) }</p>
 						}
 						<p class="small dim">
 							{ f.Usage }

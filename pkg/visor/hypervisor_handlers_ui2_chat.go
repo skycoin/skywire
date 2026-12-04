@@ -531,7 +531,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			}
 			c = hv.ui2ChatLoad(ctx.API, c, group)
 			if err != nil {
-				hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(err.Error(), true))
+				hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(hv.ui2ErrorText(r, err), true))
 				return
 			}
 			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true))
@@ -540,7 +540,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 		case "forward":
 			kind, to := r.FormValue("kind"), r.FormValue("to")
 			if err := hv.ui2ChatForward(ctx.API, c.PK, kind, to, r.Form["text"]); err != nil {
-				hv.render(w, r, ui2.Toast(err.Error(), true))
+				hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 				return
 			}
 			loc := ui2.VisorURL(c.PK, "chat") + "?mode=dm&peer=" + url.QueryEscape(to)
@@ -550,7 +550,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			w.Header().Set("HX-Redirect", ui2EmbedLocation(r, loc))
 		case "info":
 			if pk.Set(c.Peer) != nil {
-				http.Error(w, "bad peer", http.StatusBadRequest)
+				http.Error(w, hv.ui2T(r, "ui2.errors.bad-request"), http.StatusBadRequest)
 				return
 			}
 			c.Mode = "dm"
@@ -575,7 +575,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "pins", "", map[string]any{"key": key, "pinned": r.FormValue("pinned") == "1"})
 			c = hv.ui2ChatLoad(ctx.API, c, group)
 			if err != nil {
-				hv.render(w, r, ui2.ChatList(c, false), ui2.Toast(err.Error(), true))
+				hv.render(w, r, ui2.ChatList(c, false), ui2.Toast(hv.ui2ErrorText(r, err), true))
 				return
 			}
 			hv.render(w, r, ui2.ChatList(c, false))
@@ -586,7 +586,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 		case "forget":
 			_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, "history/forget", "", map[string]any{"pk": c.Peer, "all": true})
 			if err != nil {
-				hv.render(w, r, ui2.Toast(err.Error(), true))
+				hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 				return
 			}
 			w.Header().Set("HX-Redirect", ui2EmbedLocation(r, ui2.VisorURL(c.PK, "chat")+"?mode=dm"))
@@ -614,7 +614,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			}
 			if err != nil {
 				c = hv.ui2ChatLoad(ctx.API, c, group)
-				hv.render(w, r, ui2.ChatList(c, false), ui2.Toast(err.Error(), true))
+				hv.render(w, r, ui2.ChatList(c, false), ui2.Toast(hv.ui2ErrorText(r, err), true))
 				return
 			}
 			loc := ui2.VisorURL(c.PK, "chat") + "?mode=groups"
@@ -661,7 +661,7 @@ func ui2ChatEachForm(r *http.Request, key string, act func(string) error) error 
 	_ = r.ParseForm() //nolint:errcheck,gosec // FormValue would have parsed it the same way
 	vs := r.Form[key]
 	if len(vs) == 0 {
-		return errors.New("no " + key + " given")
+		return errUI2NothingChosen
 	}
 	for _, v := range vs {
 		if err := act(v); err != nil {
@@ -675,7 +675,7 @@ func ui2ChatEachForm(r *http.Request, key string, act func(string) error) error 
 // same paths as a typed message.
 func (hv *Hypervisor) ui2ChatForward(api visorapi.API, visorPK, kind, to string, texts []string) error {
 	if len(texts) == 0 {
-		return errors.New("nothing to forward")
+		return errUI2NothingToForward
 	}
 	var pk cipher.PubKey
 	if kind != "group" {
@@ -715,7 +715,7 @@ func ui2ChatModerate(api visorapi.API, group string, pk cipher.PubKey, action st
 	case "demote":
 		_, err = api.GroupDemoteAdmin(group, pk)
 	default:
-		err = errors.New("unknown action " + action)
+		err = errUI2UnknownAction
 	}
 	return err
 }
@@ -784,7 +784,7 @@ func (hv *Hypervisor) ui2ChatNotifySet(w http.ResponseWriter, r *http.Request, c
 		out = ui2.ChatMute(c, key)
 	}
 	if err != nil {
-		hv.render(w, r, out, ui2.Toast(err.Error(), true))
+		hv.render(w, r, out, ui2.Toast(hv.ui2ErrorText(r, err), true))
 		return
 	}
 	hv.render(w, r, out)
@@ -851,12 +851,12 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 		case "approval-on", "approval-off":
 			path, body = "privacy", map[string]any{"approval": a == "approval-on"}
 		default:
-			http.Error(w, "unknown action", http.StatusBadRequest)
+			http.Error(w, hv.ui2ErrorText(r, errUI2UnknownAction), http.StatusBadRequest)
 			return
 		}
 		_, _, err := hv.ui2SkychatCall(c.PK, http.MethodPost, path, "", body)
 		if err != nil {
-			hv.render(w, r, ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		if r.FormValue("peer") != "" {
@@ -877,7 +877,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 			_, err = ctx.API.ProfileSet(args)
 		}
 		if err != nil {
-			hv.render(w, r, ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		hv.ui2ChatSettingsRender(w, r, ctx, c)
@@ -901,7 +901,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 			return
 		}
 		if err != nil {
-			hv.render(w, r, ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		reload()
@@ -925,7 +925,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 		})
 		c = hv.ui2ChatRooms(ctx.API, c, group)
 		if err != nil {
-			hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		hv.render(w, r, ui2.ChatRoomLog(c))
@@ -941,7 +941,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 		}
 		c = hv.ui2ChatRooms(ctx.API, c, group)
 		if err != nil {
-			hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		hv.render(w, r, ui2.ChatRoomLog(c))
@@ -957,7 +957,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 		}
 		c = hv.ui2ChatRooms(ctx.API, c, group)
 		if err != nil {
-			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatPins(c, true), ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatPins(c, true), ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		hv.render(w, r, ui2.ChatRoomLog(c), ui2.ChatPins(c, true))
@@ -1006,7 +1006,7 @@ func (hv *Hypervisor) ui2ChatMore(w http.ResponseWriter, r *http.Request, ctx *h
 			}
 			_, err = ctx.API.GroupSetMeta(meta)
 		default:
-			err = errors.New("unknown action")
+			err = errUI2UnknownAction
 		}
 		c = hv.ui2ChatInfo(ctx.API, c, group)
 		if err != nil {

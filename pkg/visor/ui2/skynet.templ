@@ -109,7 +109,7 @@ templ SkynetBody(s Skynet) {
 						for _, f := range s.Forwards {
 							<tr>
 								<td data-label={ T(ctx, "ui2.skynet.network") }>{ f.Network }</td>
-								<td class="mono small pk-text" title={ f.RemotePK } data-label={ T(ctx, "ui2.skynet.remote-pk") }>{ f.RemotePK }</td>
+								<td class="mono small" data-label={ T(ctx, "ui2.skynet.remote-pk") }>{ f.RemotePK }</td>
 								<td class="num" data-label={ T(ctx, "ui2.skynet.remote-port") }>{ itoa(f.RemotePort) }</td>
 								<td class="num" data-label={ T(ctx, "ui2.skynet.local-port") }>localhost:{ itoa(f.LocalPort) }</td>
 								<td class="actions"><button class="btn sm" type="button" hx-post={ s.url("/disconnect") } hx-vals={ jsonVals(map[string]string{"id": f.ID}) } hx-target="#skynet" hx-swap="outerHTML">{ T(ctx, "ui2.skynet.disconnect") }</button></td>
@@ -124,7 +124,7 @@ templ SkynetBody(s Skynet) {
 				<option value="skynet">skynet</option>
 				<option value="dmsg">dmsg</option>
 			</select>
-			<input class="mono filter" name="remote_pk" required placeholder={ T(ctx, "ui2.skynet.remote-pk") } aria-label={ T(ctx, "ui2.skynet.remote-pk") }/>
+			<input class="pk-input" name="remote_pk" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.skynet.remote-pk") } aria-label={ T(ctx, "ui2.skynet.remote-pk") }/>
 			<input type="number" name="remote_port" min="1" max="65535" required placeholder={ T(ctx, "ui2.skynet.remote-port") } aria-label={ T(ctx, "ui2.skynet.remote-port") }/>
 			<input type="number" name="local_port" min="1" max="65535" required placeholder={ T(ctx, "ui2.skynet.local-port") } aria-label={ T(ctx, "ui2.skynet.local-port") }/>
 			<button class="btn primary" type="submit">{ T(ctx, "ui2.skynet.connect") }</button>

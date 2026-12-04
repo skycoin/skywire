@@ -91,10 +91,16 @@ func muteTip(ctx context.Context, muted bool, which string) string {
 }
 
 // dialState is how far a call being placed has got.
-func dialState(d visorapi.VoiceDialingInfo) string {
-	s := strings.ReplaceAll(d.State, "_", " ")
-	if s == "" {
-		s = "calling"
+// The states are the DialState values of pkg/skychat/call/progress.go.
+func dialState(ctx context.Context, d visorapi.VoiceDialingInfo) string {
+	state := strings.ReplaceAll(d.State, "_", "-")
+	if state == "" {
+		state = "calling"
+	}
+	key := "skychat.voice.dial-state." + state
+	s := T(ctx, key)
+	if s == key {
+		s = strings.ReplaceAll(d.State, "_", " ")
 	}
 	if d.Reason != "" {
 		s += ": " + d.Reason

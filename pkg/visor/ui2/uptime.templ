@@ -101,7 +101,7 @@ templ ServiceUptimes(rows []ServiceUptime) {
 					<td class="name">{ s.Service }</td>
 					<td>
 						if s.Err != "" {
-							<span class="error small">{ s.Err }</span>
+							<span class="error small">{ Failed(ctx, s.Err) }</span>
 						} else if len(s.Days) == 0 {
 							<span class="dim">{ T(ctx, "uptime.services-no-data") }</span>
 						} else {

@@ -25,7 +25,7 @@ templ Layout(title, classic string) {
 			<script src={ Asset("htmx.min.js") } defer></script>
 			<script src={ Asset("ui2.js") } defer></script>
 		</head>
-		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-hvpk={ From(ctx).HVPK }>
+		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-failed={ T(ctx, "ui2.errors.failed") } data-request-failed={ T(ctx, "ui2.errors.request-failed") } data-hvpk={ From(ctx).HVPK }>
 			<header class="top">
 				<a class="brand" href="./">
 					<img src={ Asset("skywire-icon.png") } alt="" width="32" height="32"/>
@@ -145,14 +145,14 @@ templ Count(n int, oob bool) {
 }
 
 templ Toast(msg string, isErr bool) {
-	<div id="toast" role="status" hx-swap-oob="true" class={ "show", templ.KV("err", isErr) }>{ msg }</div>
+	<div id="toast" role="status" hx-swap-oob="true" class={ "show", templ.KV("err", isErr) }>{ toastText(ctx, msg, isErr) }</div>
 }
 
 // ErrorBox shows an error the page could not avoid, such as a visor that did
 // not answer.
 templ ErrorBox(msg string) {
 	if msg != "" {
-		<p class="error">{ msg }</p>
+		<p class="error">{ Failed(ctx, msg) }</p>
 	}
 }
 

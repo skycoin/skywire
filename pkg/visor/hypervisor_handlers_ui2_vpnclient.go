@@ -257,7 +257,11 @@ func (hv *Hypervisor) ui2ServiceServers(r *http.Request, want string, accept []s
 	if cw.code != http.StatusOK {
 		return nil, cw.errText()
 	}
-	return ui2.ServerRowsOf(cw.body.Bytes(), accept)
+	rows, err := ui2.ServerRowsOf(cw.body.Bytes(), accept)
+	if err != nil {
+		return nil, hv.ui2T(r, "ui2.errors.bad-service-list", "error", err.Error())
+	}
+	return rows, ""
 }
 
 // ui2VPNServerListLoad reads the list the request asks for.
@@ -353,7 +357,7 @@ func (hv *Hypervisor) ui2VPNServerChange(f ui2VPNServerEditFunc) http.HandlerFun
 		}
 		var done string
 		if err := hv.vpnSavedChange(func(s *ui2.VPNSaved) { done = f(s, srv.Hex(), r) }); err != nil {
-			hv.render(w, r, ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		if r.FormValue("flag") == ui2.VPNFlagBlocked {
@@ -406,14 +410,14 @@ func (hv *Hypervisor) ui2VPNSettingSet() http.HandlerFunc {
 		switch r.PathValue("setting") {
 		case "killswitch":
 			if err := ui2CallFor(r, pk, ui2.VPNClientApp, hv.putApp(), map[string]any{"killswitch": on}); err != nil {
-				errMsg = err.Error()
+				errMsg = hv.ui2ErrorText(r, err)
 			}
 		case "dns":
 			dns := strings.TrimSpace(r.FormValue("dns"))
 			if dns != "" && net.ParseIP(dns) == nil {
 				errMsg = hv.ui2T(r, "apps.vpn-socks-client-settings.dns-error")
 			} else if err := ui2CallFor(r, pk, ui2.VPNClientApp, hv.putApp(), map[string]any{"dns": dns}); err != nil {
-				errMsg = err.Error()
+				errMsg = hv.ui2ErrorText(r, err)
 			}
 		case "min-hops":
 			hops, err := strconv.ParseUint(r.FormValue("hops"), 10, 16)
@@ -421,7 +425,7 @@ func (hv *Hypervisor) ui2VPNSettingSet() http.HandlerFunc {
 				err = ctx.API.SetMinHops(uint16(hops))
 			}
 			if err != nil {
-				errMsg = err.Error()
+				errMsg = hv.ui2ErrorText(r, err)
 			}
 		case "get-ip":
 			errMsg = ui2ErrString(hv.vpnSavedChange(func(s *ui2.VPNSaved) { s.GetIP = &on }))
@@ -455,7 +459,7 @@ func (hv *Hypervisor) ui2VPNImport() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, _ *httpCtx) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := r.ParseForm(); err != nil {
-			http.Error(w, "bad form", http.StatusBadRequest)
+			http.Error(w, hv.ui2T(r, "ui2.errors.bad-request"), http.StatusBadRequest)
 			return
 		}
 		var changed bool
@@ -467,7 +471,7 @@ func (hv *Hypervisor) ui2VPNImport() http.HandlerFunc {
 			err = importErr
 		}
 		if err != nil {
-			http.Error(w, "bad saved servers data", http.StatusBadRequest)
+			http.Error(w, hv.ui2T(r, "ui2.errors.bad-request"), http.StatusBadRequest)
 			return
 		}
 		if changed {

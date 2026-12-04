@@ -104,7 +104,7 @@ func ParsePKList(s string) ([]cipher.PubKey, error) {
 	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' }) {
 		var pk cipher.PubKey
 		if err := pk.Set(f); err != nil {
-			return nil, fmt.Errorf("key %q: %w", f, err)
+			return nil, fmt.Errorf("%q: %w", f, err)
 		}
 		out = append(out, pk)
 	}

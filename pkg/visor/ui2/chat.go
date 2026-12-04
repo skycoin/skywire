@@ -815,12 +815,15 @@ func ParseGroupReply(text string) (GroupReply, bool) {
 	return *env.Reply, true
 }
 
+// ErrBadReplyReference is a reply to a message id GroupMsgID did not make.
+var ErrBadReplyReference = errors.New("bad reply reference")
+
 // GroupReplyBody is the body that sends text as a reply to the message
 // GroupMsgID names, quoting preview.
 func GroupReplyBody(text, msgID, preview string) (string, error) {
 	sender, ts, ok := strings.Cut(strings.TrimPrefix(msgID, "g|"), "|")
 	if !ok || !strings.HasPrefix(msgID, "g|") {
-		return "", errors.New("bad reply reference")
+		return "", ErrBadReplyReference
 	}
 	b, err := json.Marshal(groupReplyEnvelope{Reply: &GroupReply{ToSender: sender, ToTS: ts, ToPreview: chatClip(preview, 120), Text: text}})
 	return string(b), err

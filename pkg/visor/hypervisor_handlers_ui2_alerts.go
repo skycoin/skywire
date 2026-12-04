@@ -108,7 +108,7 @@ func (hv *Hypervisor) ui2Alerts(op string) http.HandlerFunc {
 		pk := r.PathValue("pk")
 		st, err := ctx.API.AlertsStatus()
 		if err != nil {
-			hv.render(w, r, ui2.AlertsPanel(ui2.Alerts{PK: pk, Err: err.Error()}))
+			hv.render(w, r, ui2.AlertsPanel(ui2.Alerts{PK: pk, Err: hv.ui2ErrorText(r, err)}))
 			return
 		}
 		var results []alerts.Result
@@ -162,7 +162,7 @@ func (hv *Hypervisor) ui2Alerts(op string) http.HandlerFunc {
 		}
 		if op != "" {
 			if st, err = ctx.API.AlertsStatus(); err != nil {
-				hv.render(w, r, ui2.AlertsPanel(ui2.Alerts{PK: pk, Err: err.Error()}))
+				hv.render(w, r, ui2.AlertsPanel(ui2.Alerts{PK: pk, Err: hv.ui2ErrorText(r, err)}))
 				return
 			}
 		}

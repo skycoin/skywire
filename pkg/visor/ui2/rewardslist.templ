@@ -74,7 +74,7 @@ templ RewardsListPage(l RewardsList) {
 										<span class="dim">{ T(ctx, "nodes.reward-not-set") }</span>
 									}
 									if r.Err != "" {
-										<div class="small error">{ r.Err }</div>
+										<div class="small error">{ Failed(ctx, r.Err) }</div>
 									}
 								</td>
 								for _, d := range l.Dates {

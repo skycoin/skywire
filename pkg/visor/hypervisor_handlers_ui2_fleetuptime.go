@@ -42,7 +42,7 @@ func (hv *Hypervisor) ui2FleetUptime(body bool) http.HandlerFunc {
 		if cw.code != http.StatusOK {
 			errMsg = cw.errText()
 		} else if err := json.Unmarshal(cw.body.Bytes(), &sums); err != nil {
-			errMsg = err.Error()
+			errMsg = hv.ui2ErrorText(r, err)
 		}
 		f := ui2.FleetUptimeOf(sums, <-tree, all, days, time.Now())
 		f.Err, f.Fetched = errMsg, time.Now().Format(time.TimeOnly)

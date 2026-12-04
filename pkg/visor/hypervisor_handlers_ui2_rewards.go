@@ -119,7 +119,7 @@ func (hv *Hypervisor) ui2RewardDelete() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		pk := r.PathValue("pk")
 		if err := ctx.API.DeleteRewardAddress(); err != nil {
-			hv.render(w, r, ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		hv.render(w, r, ui2.RewardAddress(hv.ui2RewardView(pk, "")), ui2.Toast(hv.ui2T(r, "rewards-address-config.done"), false))

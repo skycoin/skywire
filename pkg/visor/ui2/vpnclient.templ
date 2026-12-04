@@ -396,7 +396,7 @@ templ VPNServerAdd(pk, errMsg string) {
 		</div>
 		@ErrorBox(errMsg)
 		<form class="form narrow-form" hx-post={ vpnClientURL(pk, "servers/add") } hx-target="#app-panel" hx-swap="innerHTML">
-			<label>{ T(ctx, "vpn.server-list.add-server-dialog.pk-label") }<input class="mono" name="srv" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}" autocomplete="off"/></label>
+			<label>{ T(ctx, "vpn.server-list.add-server-dialog.pk-label") }<input class="pk-input" name="srv" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}" autocomplete="off"/></label>
 			<label>{ T(ctx, "vpn.server-list.add-server-dialog.name-label") }<input name="name" maxlength="100"/></label>
 			<label>{ T(ctx, "vpn.server-list.add-server-dialog.note-label") }<input name="note" maxlength="100"/></label>
 			<div class="bar"><button class="btn primary" type="submit">{ T(ctx, "vpn.server-list.add-server-dialog.use-server-button") }</button></div>

@@ -167,7 +167,7 @@ func (hv *Hypervisor) ui2Restart() http.HandlerFunc {
 func (hv *Hypervisor) ui2Shutdown() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		if err := ctx.API.Shutdown(); err != nil {
-			hv.render(w, r, ui2.Toast(err.Error(), true))
+			hv.render(w, r, ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		hv.render(w, r, ui2.Toast(hv.ui2T(r, "actions.turn-off.done"), false))

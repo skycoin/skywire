@@ -953,5 +953,44 @@
       "save-config-button": "Guardar configuración",
       "done": "Cambios guardados."
     }
+  },
+  "skychat": {
+    "voice": {
+      "dial-state": {
+        "connecting": "Conectando…",
+        "calling": "Llamando…",
+        "ringing": "Sonando…",
+        "offline": "El contacto no está conectado",
+        "declined": "Llamada rechazada",
+        "busy": "El contacto está ocupado",
+        "no-answer": "Sin respuesta",
+        "failed": "La llamada falló"
+      }
+    }
+  },
+  "ui2": {
+    "chat": {
+      "post-blocked": {
+        "banned": "Estás vetado en este grupo.",
+        "removed": "Este grupo fue eliminado.",
+        "muted": "Estás silenciado en este grupo.",
+        "channel": "Solo los administradores pueden publicar en este canal.",
+        "read-only": "Este grupo es de solo lectura."
+      }
+    },
+    "errors": {
+      "failed": "Error: {{ error }}",
+      "request-failed": "La solicitud falló ({{ status }}).",
+      "bad-request": "La solicitud no es válida.",
+      "unknown-action": "Acción desconocida.",
+      "nothing-chosen": "No se seleccionó nada.",
+      "no-app-chosen": "No se seleccionó ninguna aplicación.",
+      "nothing-to-forward": "No hay nada que reenviar.",
+      "bad-reply": "No se encontró el mensaje al que se responde.",
+      "no-summary": "El visor no envió ningún resumen.",
+      "bad-metrics": "No se pudieron leer las métricas de transporte.",
+      "bad-service-list": "No se pudo leer la lista de servicios: {{ error }}",
+      "app-not-removable": "La entrada {{ name }} no se puede eliminar."
+    }
   }
 }

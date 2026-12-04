@@ -16,7 +16,7 @@ templ TransportsPage(t Transports) {
 		<details class="add">
 			<summary class="btn primary">{ T(ctx, "transports.create") }</summary>
 			<form class="form" hx-post={ t.url("") } hx-target="#tp-body" hx-swap="outerHTML" hx-include="#tp-view">
-				<label>{ T(ctx, "transports.dialog.remote-key") }<input class="mono" name="remote" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}"/></label>
+				<label>{ T(ctx, "transports.dialog.remote-key") }<input class="pk-input" name="remote" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}"/></label>
 				<label>
 					{ T(ctx, "transports.dialog.transport-type") }
 					<select name="type" required>

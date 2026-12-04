@@ -170,6 +170,22 @@ func (c Chat) SendBlocked(ctx context.Context) string {
 	return ""
 }
 
+// PostBlockedText is why the open room refuses this visor's posts, in the
+// page language when the visor sent one of the PostBlock codes of
+// pkg/skychat/group/group.go.
+func (c Chat) PostBlockedText(ctx context.Context) string {
+	if c.Group == nil {
+		return ""
+	}
+	if code := c.Group.CannotPostCode; code != "" {
+		key := "ui2.chat.post-blocked." + strings.ReplaceAll(code, "_", "-")
+		if s := T(ctx, key); s != key {
+			return s
+		}
+	}
+	return c.Group.CannotPostReason
+}
+
 // SlowSec is the slow mode interval that applies to this visor, zero when
 // none does.
 func (c Chat) SlowSec() string {
