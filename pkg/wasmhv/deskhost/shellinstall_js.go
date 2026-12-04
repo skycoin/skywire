@@ -7,13 +7,18 @@
 // desk puts that directory on the PATH and sends the download through the
 // proxy the shell's environment names, as curl does. With the tab's
 // ALL_PROXY that is its resolving proxy, so a program installs from an https
-// or http URL, or from a .dmsg or .skynet address, alike.
+// or http URL, or from a .dmsg or .skynet address, alike. The store itself is
+// mounted at /opt/wasm, as files.
 package deskhost
 
 import (
 	"net/http"
+	"sync"
+	"syscall/js"
 
 	"mvdan.cc/sh/v3/expand"
+
+	"github.com/0magnet/bottle/proc"
 
 	"github.com/skycoin/skywire/pkg/proxyenv"
 )
@@ -37,4 +42,23 @@ func deskShellHTTPClient(rawURL string, env expand.Environ) *http.Client {
 	unbounded := *c
 	unbounded.Timeout = 0
 	return &unbounded
+}
+
+// deskStoreMountDir shows the program store as files: the programs whose
+// bytes the browser actually holds, at their real sizes. It is off the PATH,
+// so links stay what a command name finds; a shell that would rather run
+// what is there puts it first (export PATH=/opt/wasm:$PATH).
+const deskStoreMountDir = "/opt/wasm"
+
+var deskStoreMountOnce sync.Once
+
+// deskStoreMount mounts the program store at deskStoreMountDir once per
+// page. It waits on a promise, so it is called from a goroutine, never from
+// a js.FuncOf.
+func deskStoreMount() {
+	deskStoreMountOnce.Do(func() {
+		if err := proc.StoreMount(deskStoreMountDir); err != nil {
+			js.Global().Get("console").Call("warn", "program store mount at "+deskStoreMountDir+": "+err.Error())
+		}
+	})
 }

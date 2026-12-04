@@ -53,8 +53,16 @@ a few page-global primitives:
   needs no download. `proc.storePut(key, body, gz)` keeps it (gzip is inflated
   as it streams into the compiler), `opts.store` runs it by key, compiled once,
   and `storeHas`, `storeRemove` and `storeRename` do the rest. Without Cache Storage (node, an
-  insecure page) the store is the page's memory. In Go these are
-  `proc.StorePut`, `StoreHas`, `StoreRemove`, `StoreRename` and `Cmd.Store`.
+  insecure page) the store is the page's memory. `proc.storePersist()` asks the
+  browser to keep the store through storage pressure, and `storeRaw` reads the
+  bytes as stored, to check their hash. The store also keeps an **index** of
+  programs by name, and `proc.storeMount(prefix)` shows it as a read-only
+  directory: one file per indexed program whose bytes are actually stored, at
+  the module's size and reading as the module, so `ls` there lists what can
+  run. `proc.storeKeyOf(path)` gives a shell the key to run such a file by
+  instead of reading it. In Go these are `proc.StorePut`, `StoreHas`,
+  `StoreRemove`, `StoreRename`, `StoreOpen`, `StorePersist`, `StoreIndexSet`,
+  `StoreMount`, `StoreKeyOf` and `Cmd.Store`.
   The **`proc`** subpackage is its Go adapter: `proc.Command(...).Run()` or
   `Start()`, os/exec-shaped, with `Kill` and `Resize`. `Cmd.Program` and
   `Cmd.Stamp` carry a program kept outside jsfs and compile it once, and

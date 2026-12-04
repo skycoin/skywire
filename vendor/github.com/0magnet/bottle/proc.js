@@ -1062,13 +1062,196 @@ self.onmessage = async (ev) => {
 		if (WebAssembly.compileStreaming) return WebAssembly.compileStreaming(Promise.resolve(r));
 		return WebAssembly.compile(await r.arrayBuffer());
 	}
+	// storeRaw returns key's bytes as they were stored, gzip and all, or null:
+	// what a check of their hash reads.
+	async function storeRaw(key) {
+		const c = await storeCache();
+		if (c) return (await c.match(storeRequest(key))) || null;
+		if (!storeMem.has(key)) return null;
+		return new Response(storeMem.get(key).blob);
+	}
+	// storePersist asks the browser to keep the store through storage
+	// pressure, which it otherwise may clear, and reports whether it will.
+	// A browser decides on its own (Chrome by how the site is used, Firefox by
+	// asking), and one with no StorageManager keeps nothing.
+	async function storePersist() {
+		const sm = globalThis.navigator && globalThis.navigator.storage;
+		if (!sm || !sm.persist) return false;
+		try {
+			if (sm.persisted && await sm.persisted()) return true;
+			return !!(await sm.persist());
+		} catch (e) { return false; }
+	}
+
+	// ---- the store's index and its mount -----------------------------------
+	// The index names the programs in the store: name -> { key, url, size,
+	// wasm, mtimeMs }, size being the stored bytes and wasm the module's. It
+	// lives in the store, so it is cleared with the programs it names.
+	const storeIndexRequest = "https://bottle.invalid/index";
+	let storeIndexMem = {};
+	let storeIndexLoaded = null;
+	let storeIndexWrites = Promise.resolve();
+	function storeIndexLoad() {
+		if (!storeIndexLoaded) {
+			storeIndexLoaded = (async () => {
+				const c = await storeCache();
+				if (!c) return;
+				const r = await c.match(storeIndexRequest);
+				if (r) { try { storeIndexMem = await r.json(); } catch (e) { storeIndexMem = {}; } }
+			})();
+		}
+		return storeIndexLoaded;
+	}
+	// storeIndexList returns a copy of the index.
+	async function storeIndexList() {
+		await storeIndexLoad();
+		return JSON.parse(JSON.stringify(storeIndexMem));
+	}
+	// storeIndexSet names entry as name in the index, or with null forgets name.
+	function storeIndexSet(name, entry) {
+		storeIndexWrites = storeIndexWrites.then(async () => {
+			await storeIndexLoad();
+			if (entry) storeIndexMem[name] = Object.assign({ mtimeMs: Date.now() }, entry);
+			else delete storeIndexMem[name];
+			const c = await storeCache();
+			if (c) await c.put(storeIndexRequest, new Response(JSON.stringify(storeIndexMem), { headers: { "Content-Type": "application/json" } }));
+			return true;
+		});
+		return storeIndexWrites;
+	}
+
+	// storeMount shows the store at prefix as a read-only directory: one file
+	// per indexed program whose bytes are in the store, at the module's size,
+	// reading as the module. It lists only what is there to run, and a shell
+	// that finds a program in it runs it from the store by key (storeKeyOf)
+	// instead of reading it.
+	const storeMounts = [];
+	function storeMount(prefix) {
+		jsfs.mount(prefix, storeProvider());
+		storeMounts.push(prefix.replace(/\/+$/, "") || "/");
+		return storeIndexLoad().then(() => true);
+	}
+	// storeKeyOf returns the store key of the program at path, when path is a
+	// file under a store mount whose program is indexed, or null.
+	function storeKeyOf(path) {
+		for (const m of storeMounts) {
+			if (!path.startsWith(m + "/")) continue;
+			const e = storeIndexMem[path.slice(m.length + 1)];
+			if (e) return e.key;
+		}
+		return null;
+	}
+	function storeProvider() {
+		const rofs = (cb) => cb({ code: "EROFS", message: "read-only file system" });
+		const enoent = (cb, p) => cb({ code: "ENOENT", message: "no such file: " + p });
+		const statOf = (mode, size, mtimeMs) => ({
+			dev: 0, ino: 0, mode, nlink: 1, uid: 0, gid: 0, rdev: 0, size, blksize: 4096,
+			blocks: Math.ceil(size / 512), atimeMs: mtimeMs, mtimeMs, ctimeMs: mtimeMs,
+		});
+		// entryOf answers with name's index entry when its bytes are stored.
+		const entryOf = async (rel) => {
+			await storeIndexLoad();
+			const name = rel.replace(/^\/+/, "");
+			if (!name || name.includes("/")) return null;
+			const e = storeIndexMem[name];
+			if (!e || !(await storeHas(e.key))) return null;
+			return e;
+		};
+		const handles = new Map();
+		let nextHandle = 1;
+		// bytesOf reads length bytes at position of a handle's module. The
+		// first 64 KiB (headers, a magic check) come off the front of the
+		// stream; anything further inflates the whole module once, as a Blob.
+		const headSize = 64 << 10;
+		const bytesOf = async (h, length, position) => {
+			if (position + length <= headSize && !h.blob) {
+				if (!h.head) {
+					const r = await storeGet(h.e.key);
+					if (!r) throw new Error("program left the store");
+					const rd = r.body.getReader();
+					const parts = []; let n = 0;
+					while (n < headSize) {
+						const { value, done } = await rd.read();
+						if (done) break;
+						parts.push(value); n += value.length;
+					}
+					rd.cancel().catch(() => {});
+					h.head = new Uint8Array(n);
+					let o = 0;
+					for (const p of parts) { h.head.set(p, o); o += p.length; }
+				}
+				return h.head.subarray(position, Math.min(h.head.length, position + length));
+			}
+			if (!h.blob) {
+				const r = await storeGet(h.e.key);
+				if (!r) throw new Error("program left the store");
+				h.blob = await r.blob();
+			}
+			return new Uint8Array(await h.blob.slice(position, position + length).arrayBuffer());
+		};
+		return {
+			stat(rel, cb) {
+				if (rel === "/") { cb(null, statOf(0o40555, 0, Date.now())); return; }
+				entryOf(rel).then((e) => e ? cb(null, statOf(0o100555, e.wasm, e.mtimeMs)) : enoent(cb, rel), (err) => cb(err));
+			},
+			lstat(rel, cb) { this.stat(rel, cb); },
+			readdir(rel, cb) {
+				if (rel !== "/") { enoent(cb, rel); return; }
+				storeIndexLoad().then(async () => {
+					const names = [];
+					for (const [name, e] of Object.entries(storeIndexMem)) if (await storeHas(e.key)) names.push(name);
+					cb(null, names.sort());
+				}, (err) => cb(err));
+			},
+			open(rel, flags, mode, cb) {
+				if ((flags & 3) !== 0) { rofs(cb); return; }
+				if (rel === "/") { const id = nextHandle++; handles.set(id, { dir: true }); cb(null, id); return; }
+				entryOf(rel).then((e) => {
+					if (!e) { enoent(cb, rel); return; }
+					const id = nextHandle++;
+					handles.set(id, { e, pos: 0, head: null, blob: null });
+					cb(null, id);
+				}, (err) => cb(err));
+			},
+			read(id, length, position, cb) {
+				const h = handles.get(id);
+				if (!h) { cb({ code: "EBADF", message: "bad handle" }); return; }
+				if (h.dir) { cb({ code: "EISDIR", message: "is a directory" }); return; }
+				const at = position === null ? h.pos : position;
+				if (at >= h.e.wasm) { cb(null, new Uint8Array(0)); return; }
+				bytesOf(h, Math.min(length, h.e.wasm - at), at).then((b) => {
+					if (position === null) h.pos = at + b.length;
+					cb(null, b);
+				}, (err) => cb(err));
+			},
+			fstat(id, cb) {
+				const h = handles.get(id);
+				if (!h) { cb({ code: "EBADF", message: "bad handle" }); return; }
+				if (h.dir) { cb(null, statOf(0o40555, 0, Date.now())); return; }
+				cb(null, statOf(0o100555, h.e.wasm, h.e.mtimeMs));
+			},
+			close(id, cb) { handles.delete(id); cb(null); },
+			write(id, bytes, position, cb) { rofs(cb); },
+			mkdir(rel, mode, cb) { rofs(cb); },
+			rmdir(rel, cb) { rofs(cb); },
+			unlink(rel, cb) { rofs(cb); },
+			rename(from, to, cb) { rofs(cb); },
+			truncate(rel, len, cb) { rofs(cb); },
+			ftruncate(id, len, cb) { rofs(cb); },
+			chmod(rel, mode, cb) { rofs(cb); },
+			fchmod(id, mode, cb) { rofs(cb); },
+			utimes(rel, atime, mtime, cb) { rofs(cb); },
+			fsync(id, cb) { cb(null); },
+		};
+	}
 
 	globalThis.proc = {
 		installed: true,
 		spawn, spawnWorker, pipeSink, pipeSource, assets,
 		resize, tty: ttyOf, self, environ, argv: argvOf, cached,
 		registerModule, registerURL, compileURL,
-		storePut, storeGet, storeHas, storeRemove, storeRename,
+		storePut, storeGet, storeHas, storeRemove, storeRename, storeRaw, storePersist,
+		storeIndexList, storeIndexSet, storeMount, storeKeyOf,
 		// The two page-lifetime registries. Exposed so a page can name them
 		// under its own globals (a child's Go signal handler registers into
 		// proc.signals by whatever alias the page gave it) and so an operator

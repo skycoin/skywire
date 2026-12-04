@@ -9,10 +9,7 @@ import "time"
 // before that prompt: the terminal shows the command, then the prompt, then
 // the command's output. waitPrompt holds the line back until the prompt is on
 // screen, so a first command reads like typing: prompt, command, output.
-const (
-	promptPoll  = 10 * time.Millisecond
-	promptLimit = 15 * time.Second
-)
+// The desk polls every promptPoll for up to promptLimit (shell_js.go).
 
 // waitPrompt polls prompted every poll until it reports true or limit passes,
 // and reports which. A shell that never draws a prompt must not strand its

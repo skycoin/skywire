@@ -44,6 +44,7 @@ func (l *lockedBuffer) String() string {
 // the same applets a console has, and returns everything it wrote to stdout
 // and stderr. A non-zero exit is reported in the error, as "exit status N".
 func runHeadless(ctx context.Context, cmd string) (string, error) {
+	deskStoreMount()
 	registerVisorApplets()
 	browser.Register()
 	registerMeshApplets()

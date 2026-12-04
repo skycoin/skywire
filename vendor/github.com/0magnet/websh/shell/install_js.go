@@ -34,7 +34,7 @@ const programFetchReport = 4 << 20
 
 // appletsRegisterPlatform adds the applets only a page can run.
 func appletsRegisterPlatform() {
-	applets["install"] = applet{"install a wasm program from a URL: install [-n name] URL [sha256=HEX]; -l lists", runInstall}
+	applets["install"] = applet{"install a wasm program from a URL: install [-n name] URL [sha256=HEX]; -l lists, --verify checks", runInstall}
 	applets["uninstall"] = applet{"remove an installed program: uninstall NAME", runUninstall}
 }
 
@@ -76,8 +76,33 @@ func (s *Shell) programFetch(ctx context.Context, rawURL, want string, env expan
 	fetching := "fetching:" + rawURL
 	h := sha256.New()
 	counted := &programFetchCounter{w: progress}
-	n, err := proc.StorePut(fetching, io.TeeReader(io.TeeReader(br, h), counted), gz)
+	// A gzip download is inflated as it arrives, which measures the module
+	// and proves the whole stream sound before anything is linked to it.
+	src := io.TeeReader(io.TeeReader(br, h), counted)
+	var inflated chan programInflated
+	var pw *io.PipeWriter
+	if gz {
+		var pr *io.PipeReader
+		pr, pw = io.Pipe()
+		inflated = make(chan programInflated, 1)
+		go func() {
+			n, err := programInflatedSize(pr)
+			_ = pr.CloseWithError(err) //nolint:errcheck // unblocks the writer
+			inflated <- programInflated{n: n, err: err}
+		}()
+		src = io.TeeReader(src, pw)
+	}
+	n, err := proc.StorePut(fetching, src, gz)
 	counted.done()
+	wasm := n
+	if gz {
+		_ = pw.Close() //nolint:errcheck // the end of the stream
+		r := <-inflated
+		if r.err != nil && (err == nil || errors.Is(err, io.ErrClosedPipe)) {
+			err = fmt.Errorf("not a sound gzip stream: %w", r.err)
+		}
+		wasm = r.n
+	}
 	if err != nil {
 		_ = proc.StoreRemove(fetching) //nolint:errcheck // best effort
 		return programLink{}, err
@@ -87,7 +112,7 @@ func (s *Shell) programFetch(ctx context.Context, rawURL, want string, env expan
 		_ = proc.StoreRemove(fetching) //nolint:errcheck // best effort
 		return programLink{}, fmt.Errorf("sha256 is %s, want %s", sum, want)
 	}
-	l := programLink{URL: rawURL, SHA256: sum, Size: n, Gzip: gz}
+	l := programLink{URL: rawURL, SHA256: sum, Size: n, Wasm: wasm, Gzip: gz}
 	if err := proc.StoreRename(fetching, l.programLinkStoreKey()); err != nil {
 		return programLink{}, err
 	}
@@ -96,7 +121,7 @@ func (s *Shell) programFetch(ctx context.Context, rawURL, want string, env expan
 
 // programStoreEnsure fetches l's program into the store when the store does
 // not hold it, checking it is the one the link was made for.
-func (s *Shell) programStoreEnsure(ctx context.Context, l programLink, hc *interp.HandlerContext) error {
+func (s *Shell) programStoreEnsure(ctx context.Context, name string, l programLink, hc *interp.HandlerContext) error {
 	if ok, err := proc.StoreHas(l.programLinkStoreKey()); err != nil || ok {
 		return err
 	}
@@ -105,8 +130,39 @@ func (s *Shell) programStoreEnsure(ctx context.Context, l programLink, hc *inter
 	if s.IsTerminal != nil && s.IsTerminal(hc.Stderr) {
 		progress = hc.Stderr
 	}
-	_, err := s.programFetch(ctx, l.URL, l.SHA256, hc.Env, progress)
-	return err
+	got, err := s.programFetch(ctx, l.URL, l.SHA256, hc.Env, progress)
+	if err != nil {
+		return err
+	}
+	return programIndexSet(path.Base(name), got)
+}
+
+// programInflated is the size of an inflated gzip stream, or why it could
+// not be inflated.
+type programInflated struct {
+	n   int64
+	err error
+}
+
+// programWasmMax is the largest module install accepts, so a small gzip
+// stream cannot inflate into an endless one.
+const programWasmMax = 1 << 30
+
+// programInflatedSize reads a gzip stream to its end and returns the size of
+// what it inflates to, refusing one larger than programWasmMax.
+func programInflatedSize(r io.Reader) (int64, error) {
+	zr, err := gzip.NewReader(r)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.CopyN(io.Discard, zr, programWasmMax+1)
+	if err == nil {
+		return n, fmt.Errorf("it inflates to more than %d bytes", programWasmMax)
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return n, err
 }
 
 // programHeadCheck refuses a download that is not a wasm module.
@@ -177,27 +233,42 @@ func (s *Shell) programLinkRead(name string) (programLink, bool) {
 	return programLinkParse(head[:n])
 }
 
-// runInstall is `install [-n NAME] URL [sha256=HEX]` and `install -l`.
+// installUsage is install's usage line.
+const installUsage = "usage: install [-n NAME] URL [sha256=HEX] | install -l [--verify] | install --verify [NAME...]"
+
+// runInstall is `install [-n NAME] URL [sha256=HEX]`, `install -l
+// [--verify]` and `install --verify [NAME...]`.
 func runInstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []string) int {
 	var name, rawURL, want string
+	var list, verify bool
+	var names []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "-l":
-			return programInstalledList(s, hc)
+			list = true
+		case a == "--verify":
+			verify = true
 		case a == "-n" && i+1 < len(args):
 			i++
 			name = args[i]
 		case strings.HasPrefix(a, "sha256="):
 			want = strings.TrimPrefix(a, "sha256=")
+		case verify && !list:
+			names = append(names, a)
 		case rawURL == "":
 			rawURL = a
 		default:
-			fprintln(hc.Stderr, "usage: install [-n NAME] URL [sha256=HEX] | install -l")
+			fprintln(hc.Stderr, installUsage)
 			return 2
 		}
 	}
-	if rawURL == "" {
-		fprintln(hc.Stderr, "usage: install [-n NAME] URL [sha256=HEX] | install -l")
+	switch {
+	case list:
+		return programInstalledList(s, hc, verify)
+	case verify:
+		return programVerifyNamed(s, hc, append(names, rawURL))
+	case rawURL == "":
+		fprintln(hc.Stderr, installUsage)
 		return 2
 	}
 	if name == "" {
@@ -225,15 +296,28 @@ func runInstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args [
 	if err := afero.WriteFile(s.FS, target, []byte(l.String()), 0o755); err != nil {
 		return fail(hc, "install", err)
 	}
+	if err := programIndexSet(name, l); err != nil {
+		return fail(hc, "install", err)
+	}
 	fmt.Fprintf(hc.Stdout, "installed %s: %.1f MB, sha256 %s\n", target, float64(l.Size)/(1<<20), l.SHA256) //nolint:errcheck // terminal output
+	if kept, _ := proc.StorePersist(); !kept {                                                              //nolint:errcheck // reads as not kept
+		fmt.Fprintln(hc.Stdout, "the browser has not agreed to keep stored programs: it may clear them, and they are then fetched again") //nolint:errcheck // terminal output
+	}
 	if !strings.Contains(":"+envGet(hc.Env, "PATH")+":", ":"+programInstallDir+":") {
 		fmt.Fprintf(hc.Stdout, "%s is not on PATH: export PATH=$PATH:%s\n", programInstallDir, programInstallDir) //nolint:errcheck // terminal output
 	}
 	return 0
 }
 
-// runUninstall is `uninstall NAME`: the link goes, and the stored program
-// with it unless another link names it.
+// programIndexSet names l's program as name in the store's index, which a
+// store mount shows as a file.
+func programIndexSet(name string, l programLink) error {
+	return proc.StoreIndexSet(name, &proc.StoreEntry{Key: l.programLinkStoreKey(), URL: l.URL, Size: l.Size, Wasm: l.Wasm})
+}
+
+// runUninstall is `uninstall NAME`: the link goes, its name leaves the
+// store's index, and the stored program goes with it unless another link
+// names it.
 func runUninstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []string) int {
 	if len(args) != 1 || strings.Contains(args[0], "/") {
 		fprintln(hc.Stderr, "usage: uninstall NAME")
@@ -245,6 +329,9 @@ func runUninstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args
 		return fail(hc, "uninstall", fmt.Errorf("%s is not installed", args[0]))
 	}
 	if err := s.FS.Remove(target); err != nil {
+		return fail(hc, "uninstall", err)
+	}
+	if err := proc.StoreIndexSet(args[0], nil); err != nil {
 		return fail(hc, "uninstall", err)
 	}
 	if !s.programStoreKeyUsed(l.programLinkStoreKey(), target) {
@@ -287,16 +374,77 @@ func (s *Shell) programInstalled() []programInstalledEntry {
 	return out
 }
 
-// programInstalledList is `install -l`: each installed program, its size,
-// whether its bytes are in the store, and where it came from.
-func programInstalledList(s *Shell, hc *interp.HandlerContext) int {
+// programState is where an installed program's bytes stand: "stored",
+// "fetched on next run" when the store has lost them, and with verify
+// "verified" or "CORRUPT" by their hash.
+func programState(l programLink, verify bool) string {
+	key := l.programLinkStoreKey()
+	if stored, _ := proc.StoreHas(key); !stored { //nolint:errcheck // reads as not stored
+		return "fetched on next run"
+	}
+	if !verify {
+		return "stored"
+	}
+	r, err := proc.StoreOpen(key)
+	if err != nil {
+		return "fetched on next run"
+	}
+	defer r.Close() //nolint:errcheck // read-only
+	h := sha256.New()
+	if _, err := io.Copy(h, r); err != nil || hex.EncodeToString(h.Sum(nil)) != l.SHA256 {
+		return "CORRUPT"
+	}
+	return "verified"
+}
+
+// programInstalledList is `install -l [--verify]`: each installed program,
+// its size, the state of its bytes, and where it came from. It fails when
+// verify finds a program corrupt.
+func programInstalledList(s *Shell, hc *interp.HandlerContext, verify bool) int {
+	code := 0
 	for _, e := range s.programInstalled() {
-		stored, _ := proc.StoreHas(e.link.programLinkStoreKey()) //nolint:errcheck // reads as not stored
-		state := "stored"
-		if !stored {
-			state = "fetched on next run"
+		state := programState(e.link, verify)
+		if state == "CORRUPT" {
+			code = 1
 		}
 		fmt.Fprintf(hc.Stdout, "%-12s %7.1f MB  %-19s %s\n", path.Base(e.path), float64(e.link.Size)/(1<<20), state, e.link.URL) //nolint:errcheck // terminal output
 	}
-	return 0
+	return code
+}
+
+// programVerifyNamed is `install --verify [NAME...]`: each named program's
+// stored bytes checked against its link's sha256, every installed one when
+// none is named. A corrupt program is dropped from the store, so its next
+// run fetches it again.
+func programVerifyNamed(s *Shell, hc *interp.HandlerContext, names []string) int {
+	var want map[string]bool
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		if want == nil {
+			want = map[string]bool{}
+		}
+		want[n] = true
+	}
+	code := 0
+	for _, e := range s.programInstalled() {
+		name := path.Base(e.path)
+		if want != nil && !want[name] {
+			continue
+		}
+		delete(want, name)
+		state := programState(e.link, true)
+		if state == "CORRUPT" {
+			code = 1
+			_ = proc.StoreRemove(e.link.programLinkStoreKey()) //nolint:errcheck // fetched again on its next run
+			state = "CORRUPT, dropped from the store"
+		}
+		fmt.Fprintf(hc.Stdout, "%s: %s\n", name, state) //nolint:errcheck // terminal output
+	}
+	for n := range want {
+		fmt.Fprintf(hc.Stderr, "install: %s is not installed\n", n) //nolint:errcheck // terminal output
+		code = 1
+	}
+	return code
 }
