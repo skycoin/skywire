@@ -145,3 +145,7 @@ func execEnv(env expand.Environ) []string {
 	}
 	return list
 }
+
+// programLookPath finds nothing off a page: there the OS's own PATH lookup
+// (interp.LookPathDir) answers which.
+func (s *Shell) programLookPath(*interp.HandlerContext, string) string { return "" }

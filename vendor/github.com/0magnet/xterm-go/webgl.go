@@ -212,7 +212,6 @@ const (
 	modelBgOffset        = 1
 	modelFgOffset        = 2
 	modelExtOffset       = 3
-	combinedCharBitMask  = 0x80000000
 )
 
 type cursorRenderModel struct {
@@ -363,6 +362,13 @@ func (r *glyphRenderer) updateCell(x, y int, code uint32, bg, fg, ext uint32, ch
 		}
 		return
 	}
+	// A block element is a rectangle, see webgl_blocks.go.
+	if blockPainted(code, fg, bg) {
+		for j := i; j < i+glyphIndicesPerCell-2; j++ {
+			array[j] = 0
+		}
+		return
+	}
 	if r.atlas == nil {
 		return
 	}
@@ -464,7 +470,10 @@ func (r *glyphRenderer) render(model *renderModel) {
 		gl.Call("texParameteri", glTexture2D, glTextureWrapS, glClampToEdge)
 		gl.Call("texParameteri", glTexture2D, glTextureWrapT, glClampToEdge)
 		gl.Call("texParameteri", glTexture2D, glTextureMinFilter, glLinear)
-		gl.Call("texImage2D", glTexture2D, 0, glRGBA, glRGBA, glUnsignedByte, r.atlas.canvas)
+		if r.textureVersion < 0 {
+			r.atlas.dirty.markAll()
+		}
+		r.atlas.uploadTo(gl)
 		r.textureVersion = r.atlas.version
 	}
 
@@ -487,6 +496,9 @@ type rectangleRenderer struct {
 
 	bgAttrs      []float32
 	bgCount      int
+	blockAttrs   []float32
+	blockCount   int
+	uploadBlock  jsF32
 	cursorAttrs  []float32
 	cursorCount  int
 	upload       jsF32
@@ -544,6 +556,11 @@ func rgbToFloats(rgb uint32) (float32, float32, float32) {
 }
 
 func (r *rectangleRenderer) renderBackgrounds() { r.renderVertices(r.bgAttrs, r.bgCount, &r.upload) }
+func (r *rectangleRenderer) renderBlocks() {
+	if r.blockCount > 0 {
+		r.renderVertices(r.blockAttrs, r.blockCount, &r.uploadBlock)
+	}
+}
 func (r *rectangleRenderer) renderCursor() {
 	r.renderVertices(r.cursorAttrs, r.cursorCount, &r.uploadCursor)
 }
@@ -612,6 +629,46 @@ func (r *rectangleRenderer) updateBackgrounds(model *renderModel) {
 		}
 	}
 	r.bgCount = rectangleCount
+	r.updateBlocks(model)
+}
+
+// updateBlocks lays out the block elements as rectangles in the foreground
+// color; see webgl_blocks.go.
+func (r *rectangleRenderer) updateBlocks(model *renderModel) {
+	cols := r.term.Core.Cols()
+	rows := r.term.Core.Rows()
+	cellW, cellH := r.dims.deviceCellWidth, r.dims.deviceCellHeight
+	count := 0
+	var parts [2]blockRect
+	for y := 0; y < rows; y++ {
+		for x := 0; x < cols; x++ {
+			i := (y*cols + x) * modelIndiciesPerCell
+			code, bg, fg := model.cells[i], model.cells[i+modelBgOffset], model.cells[i+modelFgOffset]
+			if !blockPainted(code, fg, bg) {
+				continue
+			}
+			n := blockRects(code, &parts)
+			cr, cg, cb := rgbToFloats(blockColor(fg, bg, r.colors))
+			for _, p := range parts[:n] {
+				offset := count * rectIndices
+				count++
+				r.growBlocks(offset + rectIndices)
+				x0, x1 := blockEdge(cellW, int(p.x0)), blockEdge(cellW, int(p.x1))
+				y0, y1 := blockEdge(cellH, int(p.y0)), blockEdge(cellH, int(p.y1))
+				r.addRectangle(r.blockAttrs, offset, float64(x*cellW+x0), float64(y*cellH+y0), float64(x1-x0), float64(y1-y0), cr, cg, cb)
+			}
+		}
+	}
+	r.blockCount = count
+}
+
+func (r *rectangleRenderer) growBlocks(needed int) {
+	if len(r.blockAttrs) == 0 {
+		r.blockAttrs = make([]float32, 64*rectIndices)
+	}
+	for len(r.blockAttrs) < needed {
+		r.blockAttrs = append(r.blockAttrs, make([]float32, len(r.blockAttrs))...)
+	}
 }
 
 // needsBgRect reports whether a run of cells needs a background rectangle.
@@ -990,6 +1047,7 @@ func (r *webglRenderer) renderRows(start, end int) {
 	}
 
 	r.rects.renderBackgrounds()
+	r.rects.renderBlocks()
 	r.glyphs.render(&r.model)
 	if r.term.blinkVisible {
 		r.rects.renderCursor()

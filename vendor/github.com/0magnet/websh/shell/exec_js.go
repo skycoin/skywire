@@ -249,3 +249,9 @@ func isWasm(s *Shell, name string) bool {
 func (s *Shell) execProgram(ctx context.Context, args []string, next interp.ExecHandlerFunc) error {
 	return next(ctx, args)
 }
+
+// programLookPath is where the shell would find the program arg on the PATH,
+// as execExternal looks for it, or "" when it is not there.
+func (s *Shell) programLookPath(hc *interp.HandlerContext, arg string) string {
+	return s.lookPath(arg, hc.Dir, envGet(hc.Env, "PATH"))
+}
