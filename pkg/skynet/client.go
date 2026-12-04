@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 
 	"github.com/0magnet/bottle/vnet"
@@ -114,6 +115,9 @@ func (c *Client) Serve() error {
 	// browser visor, so a forwarded port is reachable from the tab.
 	lis, err := vnet.Listen("tcp", addr)
 	if err != nil {
+		if errors.Is(err, os.ErrPermission) && c.localPort < 1024 {
+			return fmt.Errorf("failed to listen on %s: %w (ports below 1024 need extra privileges, pick a local port of 1024 or above)", addr, err)
+		}
 		return fmt.Errorf("failed to listen on %s: %w", addr, err)
 	}
 
