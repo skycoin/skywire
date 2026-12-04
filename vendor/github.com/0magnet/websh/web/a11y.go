@@ -5,6 +5,7 @@ package web
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 	"syscall/js"
@@ -135,9 +136,26 @@ func exitCode(err error) int {
 	return 1
 }
 
+// PersistenceOff reports whether the page asked that nothing be kept in this
+// browser: window.WEBSH_PERSIST = false, or ?persist=0 in the address. A page
+// on an origin other sites share (an embedding portal) sets it, so neither
+// the filesystem nor a preference is written where another page can read it.
+func PersistenceOff() bool {
+	defer func() { _ = recover() }() //nolint:errcheck // a page that cannot be asked is not asking
+	if v := js.Global().Get("WEBSH_PERSIST"); v.Type() == js.TypeBoolean && !v.Bool() {
+		return true
+	}
+	search := js.Global().Get("location").Get("search").String()
+	q, err := url.ParseQuery(strings.TrimPrefix(search, "?"))
+	return err == nil && q.Get("persist") == "0"
+}
+
 // storeGet and storeSet keep a viewer's preference in this browser, where
 // it can be kept; private windows and blocked storage forget it.
 func storeGet(key string) (v string) {
+	if PersistenceOff() {
+		return ""
+	}
 	defer func() { _ = recover() }() //nolint:errcheck // storage that throws is storage there is not
 	ls := js.Global().Get("localStorage")
 	if !ls.Truthy() {
@@ -150,6 +168,9 @@ func storeGet(key string) (v string) {
 }
 
 func storeSet(key, v string) {
+	if PersistenceOff() {
+		return
+	}
 	defer func() { _ = recover() }() //nolint:errcheck // as storeGet
 	ls := js.Global().Get("localStorage")
 	if !ls.Truthy() {

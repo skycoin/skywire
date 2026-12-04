@@ -48,6 +48,13 @@ a few page-global primitives:
   (`wasmExecGo`, `wasmExecTinyGo`). A module is compiled once per path when
   spawned with `opts.stamp` (any string that changes when the program does);
   `proc.cached(path, stamp)` says whether a spawn needs no bytes at all.
+  An installed program lives in the **program store**: the browser's Cache
+  Storage beside jsfs, so a filesystem snapshot never carries it and a reload
+  needs no download. `proc.storePut(key, body, gz)` keeps it (gzip is inflated
+  as it streams into the compiler), `opts.store` runs it by key, compiled once,
+  and `storeHas`, `storeRemove` and `storeRename` do the rest. Without Cache Storage (node, an
+  insecure page) the store is the page's memory. In Go these are
+  `proc.StorePut`, `StoreHas`, `StoreRemove`, `StoreRename` and `Cmd.Store`.
   The **`proc`** subpackage is its Go adapter: `proc.Command(...).Run()` or
   `Start()`, os/exec-shaped, with `Kill` and `Resize`. `Cmd.Program` and
   `Cmd.Stamp` carry a program kept outside jsfs and compile it once, and

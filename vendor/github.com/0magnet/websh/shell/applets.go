@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	slashpath "path"
 	"sort"
@@ -164,7 +165,10 @@ func runLs(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []stri
 	}
 	var stringer ls.Stringer = ls.NameStringer{}
 	if flags['l'] {
-		stringer = ls.LongStringer{Human: flags['h'], Name: ls.NameStringer{}}
+		stringer = unknownOwner{
+			LongStringer: ls.LongStringer{Human: flags['h'], Name: ls.NameStringer{}},
+			fixed:        longListingFixed{owner: s.Var("USER"), human: flags['h']},
+		}
 		if s.longListingOwner != "" {
 			stringer = longListingFixed{owner: s.longListingOwner, human: flags['h']}
 		}
@@ -611,6 +615,21 @@ func (s *Shell) now() time.Time {
 		return s.clock()
 	}
 	return time.Now()
+}
+
+// unknownOwner lists a file with no owner as the shell's user. In the browser
+// an in-memory file has none, and u-root marks that with uid MaxUint32.
+type unknownOwner struct {
+	ls.LongStringer
+	fixed longListingFixed
+}
+
+// FileString implements ls.Stringer.
+func (u unknownOwner) FileString(fi ls.FileInfo) string {
+	if fi.UID == math.MaxUint32 && u.fixed.owner != "" {
+		return u.fixed.FileString(fi)
+	}
+	return u.LongStringer.FileString(fi)
 }
 
 // longListingFixed is ls -l with one owner and group for every file and the

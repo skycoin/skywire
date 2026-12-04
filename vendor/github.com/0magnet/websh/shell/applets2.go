@@ -23,6 +23,7 @@ import (
 )
 
 func init() {
+	appletsRegisterPlatform()
 	applets["find"] = applet{"walk directories (-name pattern, -type f|d)", textApplet("find", commandFind)}
 	applets["cut"] = applet{"select fields (-d delim -f list) or chars (-c list)", runCut}
 	applets["tr"] = applet{"translate characters (tr a-z A-Z; -d set deletes)", textApplet("tr", commandTranslate)}

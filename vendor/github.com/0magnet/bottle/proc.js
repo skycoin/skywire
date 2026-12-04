@@ -16,6 +16,10 @@
 //   that keeps programs elsewhere passes opts.bytes or opts.module. Bytes
 //   with opts.stamp are compiled once per path and stamp: proc.cached(path,
 //   stamp) says when a spawn needs no bytes at all.
+// - An installed program lives in the program store, Cache Storage beside
+//   jsfs, under a key: proc.storePut(key, body, gz), storeHas, storeRemove,
+//   storeRename.
+//   opts.store names the key to run; its module is compiled once per key.
 // - The child shares globalThis.fs (jsfs) and globalThis.vnet — that sharing
 //   is the whole point: a parent writes $WORK, the child compiler reads it.
 //   When it exits, the vnet claims it could not unlisten are released for it.
@@ -708,10 +712,15 @@
 		return !!(e && e.stamp === stamp);
 	}
 
-	// programOf is what spawn runs: a compiled module given, a program kept
-	// by stamp, bytes given, or argv[0] resolved in jsfs.
+	// storeCompiles shares one compile of a stored program among the spawns
+	// that ask for it before it is done. key -> Promise<WebAssembly.Module>
+	const storeCompiles = new Map();
+
+	// programOf is what spawn runs: a compiled module given, a program in the
+	// store, a program kept by stamp, bytes given, or argv[0] resolved in jsfs.
 	function programOf(opts, argv0, cwd, env) {
 		if (opts.module) return { path: argv0, module: opts.module };
+		if (opts.store) return { path: argv0, store: String(opts.store) };
 		const stamp = opts.stamp === undefined || opts.stamp === null ? null : String(opts.stamp);
 		if (stamp !== null && cached(argv0, stamp)) return { path: argv0, module: stamped.get(argv0).mod };
 		if (opts.bytes) return { path: argv0, bytes: opts.bytes, stamp };
@@ -720,6 +729,17 @@
 
 	async function resolveModule(prog) {
 		if (prog.module) return prog.module;
+		if (prog.store !== undefined) {
+			const k = "store:" + prog.store;
+			const hit = moduleCache.get(k);
+			if (hit) return hit;
+			if (!storeCompiles.has(prog.store)) {
+				storeCompiles.set(prog.store, compileStored(prog.store)
+					.then((mod) => { moduleCache.set(k, mod); return mod; })
+					.finally(() => storeCompiles.delete(prog.store)));
+			}
+			return storeCompiles.get(prog.store);
+		}
 		if (prog.stamp !== undefined) {
 			const mod = await WebAssembly.compile(prog.bytes);
 			if (prog.stamp !== null) stamped.set(prog.path, { stamp: prog.stamp, mod });
@@ -967,11 +987,88 @@ self.onmessage = async (ev) => {
 		return { pid, id, exited, kill: () => terminate(), stdin: stdinW >= 0 ? stdinOf(stdinW) : closedStdin };
 	}
 
+	// ---- the program store ------------------------------------------------
+	// Installed programs, kept by key (an installer uses the program's
+	// sha256) in the browser's Cache Storage, beside jsfs rather than in it:
+	// a filesystem snapshot then carries only the small file that names the
+	// key, and a reload compiles the program from disk with no download.
+	// Where Cache Storage is missing (node, an insecure page) the store is
+	// this page's memory. Bytes may be gzip, which is inflated as they stream
+	// into the compiler.
+	const storeName = "bottle-programs";
+	const storeMem = new Map(); // key -> { blob, gz }
+	const storeRequest = (key) => "https://bottle.invalid/program/" + encodeURIComponent(key);
+	async function storeCache() {
+		if (!globalThis.caches || !globalThis.caches.open) return null;
+		try { return await globalThis.caches.open(storeName); } catch (e) { return null; }
+	}
+	// storePut keeps body (a Blob, a Uint8Array, or an array of them) under key.
+	async function storePut(key, body, gz) {
+		const blob = body instanceof Blob ? body : new Blob(Array.isArray(body) ? body : [body]);
+		const c = await storeCache();
+		if (c) {
+			await c.put(storeRequest(key), new Response(blob, { headers: { "Content-Type": gz ? "application/gzip" : "application/wasm" } }));
+			return true;
+		}
+		storeMem.set(key, { blob, gz: !!gz });
+		return true;
+	}
+	// storeGet returns key's program as a wasm Response, inflated, or null.
+	async function storeGet(key) {
+		let body = null, gz = false;
+		const c = await storeCache();
+		if (c) {
+			const r = await c.match(storeRequest(key));
+			if (r) { body = r.body; gz = r.headers.get("Content-Type") === "application/gzip"; }
+		} else if (storeMem.has(key)) {
+			const e = storeMem.get(key);
+			body = e.blob.stream(); gz = e.gz;
+		}
+		if (!body) return null;
+		if (gz) body = body.pipeThrough(new DecompressionStream("gzip"));
+		return new Response(body, { headers: { "Content-Type": "application/wasm" } });
+	}
+	async function storeHas(key) {
+		const c = await storeCache();
+		if (c) return !!(await c.match(storeRequest(key)));
+		return storeMem.has(key);
+	}
+	async function storeRemove(key) {
+		moduleCache.delete("store:" + key);
+		const c = await storeCache();
+		if (c) return c.delete(storeRequest(key));
+		return storeMem.delete(key);
+	}
+	// storeRename moves a stored program to another key, as an installer does
+	// once the hash of what it stored is known. It reports whether from held one.
+	async function storeRename(from, to) {
+		const c = await storeCache();
+		if (c) {
+			const r = await c.match(storeRequest(from));
+			if (!r) return false;
+			await c.put(storeRequest(to), r);
+			await c.delete(storeRequest(from));
+		} else {
+			if (!storeMem.has(from)) return false;
+			storeMem.set(to, storeMem.get(from));
+			storeMem.delete(from);
+		}
+		moduleCache.delete("store:" + from);
+		return true;
+	}
+	async function compileStored(key) {
+		const r = await storeGet(key);
+		if (!r) throw new Error("proc: no stored program " + key);
+		if (WebAssembly.compileStreaming) return WebAssembly.compileStreaming(Promise.resolve(r));
+		return WebAssembly.compile(await r.arrayBuffer());
+	}
+
 	globalThis.proc = {
 		installed: true,
 		spawn, spawnWorker, pipeSink, pipeSource, assets,
 		resize, tty: ttyOf, self, environ, argv: argvOf, cached,
 		registerModule, registerURL, compileURL,
+		storePut, storeGet, storeHas, storeRemove, storeRename,
 		// The two page-lifetime registries. Exposed so a page can name them
 		// under its own globals (a child's Go signal handler registers into
 		// proc.signals by whatever alias the page gave it) and so an operator
