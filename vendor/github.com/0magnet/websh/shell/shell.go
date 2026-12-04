@@ -26,6 +26,10 @@ type Shell struct {
 	FS     afero.Fs
 	Runner *interp.Runner
 
+	// stdin is the shell's own input. A command whose stdin is anything else
+	// reads a pipe or a file, not the terminal.
+	stdin io.Reader
+
 	// stopJobs cancels the context background jobs run under, which is not
 	// any line's: a job started with & outlives its line, as in bash.
 	stopJobs context.CancelFunc
@@ -233,6 +237,7 @@ func NewWithOptions(options Options) (*Shell, error) {
 // whatever the caller adds. The file handlers are the caller's: a virtual
 // filesystem needs its own, and the OS needs the interpreter's.
 func (s *Shell) start(env []string, stdin io.Reader, stdout, stderr io.Writer, opts ...interp.RunnerOption) error {
+	s.stdin = stdin
 	bg, stop := context.WithCancel(context.Background())
 	runner, err := interp.New(append([]interp.RunnerOption{
 		interp.StdIO(stdin, stdout, stderr),

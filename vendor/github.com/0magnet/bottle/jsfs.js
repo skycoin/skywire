@@ -39,7 +39,7 @@
 	const mkerr = (code, msg) => { const e = new Error(msg || code); e.code = code; return e; };
 
 	// ---- inode layer -------------------------------------------------------
-	const S_IFDIR = 0o040000, S_IFREG = 0o100000, S_IFLNK = 0o120000, S_IFCHR = 0o020000;
+	const S_IFDIR = 0o040000, S_IFREG = 0o100000, S_IFLNK = 0o120000, S_IFCHR = 0o020000, S_IFIFO = 0o010000;
 	let nextIno = 2;
 	const now = () => Date.now();
 
@@ -117,7 +117,7 @@
 			atimeMs: node.atimeMs, mtimeMs: node.mtimeMs, ctimeMs: node.ctimeMs,
 			isBlockDevice: () => false, isCharacterDevice: () => (node.mode & 0o170000) === S_IFCHR,
 			isDirectory: () => (node.mode & 0o170000) === S_IFDIR,
-			isFIFO: () => false, isFile: () => (node.mode & 0o170000) === S_IFREG,
+			isFIFO: () => (node.mode & 0o170000) === S_IFIFO, isFile: () => (node.mode & 0o170000) === S_IFREG,
 			isSocket: () => false, isSymbolicLink: () => (node.mode & 0o170000) === S_IFLNK,
 		};
 	}
@@ -180,7 +180,12 @@
 		stderr: (buf) => console.error(td.decode(buf)),
 		stdin: () => null, // return Uint8Array or null for EOF
 		stdinPipe: () => -1, // a pipe read fd that fd 0 reads wait on, or -1
+		terminal: (fd) => true, // whether fd 0, 1 or 2 is a terminal, else a pipe
 	};
+	// What fstat says of fds 0-2 and of pipe ends, so a program can tell
+	// typed input from piped input as it would on Unix.
+	const stdTerminalNode = mknode(S_IFCHR, 0o620);
+	const pipeNode = mknode(S_IFIFO, 0o600);
 
 	// ---- fd table ----------------------------------------------------------
 	// 0,1,2 reserved.
@@ -330,7 +335,11 @@
 
 		stat(path) { const r = resolve(path, true); if (!r.node) throw mkerr('ENOENT', path); return statOf(r.node); },
 		lstat(path) { const r = resolve(path, false); if (!r.node) throw mkerr('ENOENT', path); return statOf(r.node); },
-		fstat(fd) { return statOf(fdEntry(fd).node); },
+		fstat(fd) {
+			if (fd >= 0 && fd <= 2) return statOf(stdio.terminal(fd) ? stdTerminalNode : pipeNode);
+			if (isPipe(fd)) return statOf(pipeNode);
+			return statOf(fdEntry(fd).node);
+		},
 
 		mkdir(path, perm) {
 			const r = resolve(path, true);
@@ -623,7 +632,7 @@
 		st.isBlockDevice = () => false;
 		st.isCharacterDevice = () => t === S_IFCHR;
 		st.isDirectory = () => t === S_IFDIR;
-		st.isFIFO = () => false;
+		st.isFIFO = () => t === S_IFIFO;
 		st.isFile = () => t === S_IFREG;
 		st.isSocket = () => false;
 		st.isSymbolicLink = () => t === S_IFLNK;
