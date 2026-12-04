@@ -115,8 +115,8 @@ type Terminal struct {
 	fitQueued            bool
 	allDirty             bool
 	dirtyStart, dirtyEnd int
-	syncingScroll        bool
-	scrollAreaQueued     bool // updateScrollArea due at the next render
+	scrollTopSet         float64 // the scrollTop syncScrollTop last left the viewport at
+	scrollAreaQueued     bool    // updateScrollArea due at the next render
 	blinkVisible         bool
 	opened               bool
 
@@ -289,9 +289,11 @@ func (t *Terminal) updateScrollArea() {
 }
 
 func (t *Terminal) syncScrollTop() {
-	t.syncingScroll = true
 	t.viewport.Set("scrollTop", float64(t.Core.Buffer().YDisp)*t.cellH)
-	t.syncingScroll = false
+	// The browser reports this as a scroll event later, when more output may
+	// have moved YDisp on: remember where it landed so the event is not
+	// mistaken for the user scrolling back.
+	t.scrollTopSet = t.viewport.Get("scrollTop").Float()
 }
 
 func (t *Terminal) wireCoreEvents() {
@@ -717,10 +719,13 @@ func (t *Terminal) wireDomEvents() {
 
 	// scrollbar dragging
 	t.viewport.Call("addEventListener", "scroll", t.fn(func(js.Value, []js.Value) any {
-		if t.syncingScroll {
+		top := t.viewport.Get("scrollTop").Float()
+		// Our own scrollTop, or a hidden viewport (which reads 0), is not
+		// the user scrolling.
+		if top == t.scrollTopSet || t.viewport.Get("clientHeight").Int() == 0 {
 			return nil
 		}
-		newDisp := int(t.viewport.Get("scrollTop").Float()/t.cellH + 0.5)
+		newDisp := int(top/t.cellH + 0.5)
 		diff := newDisp - t.Core.Buffer().YDisp
 		if diff != 0 {
 			t.Core.ScrollLines(diff)

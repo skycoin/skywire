@@ -32,7 +32,7 @@ require (
 	github.com/0magnet/spheregraph v0.0.1-0.20261013221036-b8e448a97be5
 	github.com/0magnet/termanim v0.0.1-0.20261202205825-8dba2fb13e91
 	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261204200450-93a3c1bf5657
+	github.com/0magnet/websh v0.0.1-0.20261204230037-4dfd7182b4ce
 	github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e
 	github.com/0magnet/winbox-go v0.0.1-0.20261202205908-4ad732ca8e93
 	github.com/0magnet/wisp v0.0.0-20261123111726-3f9b5e8027cd
@@ -134,7 +134,7 @@ require (
 	github.com/0magnet/dtls/v3 v3.1.17 // indirect
 	github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb // indirect
 	github.com/0magnet/img2txt-go v0.0.1-0.20261125222217-cb06518f5b4d // indirect
-	github.com/0magnet/xterm-go v0.0.1-0.20261203195939-e75915bb1d28 // indirect
+	github.com/0magnet/xterm-go v0.0.1-0.20261204230000-7d078ff6fd00 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/MichaelMure/go-term-text v0.3.1 // indirect
