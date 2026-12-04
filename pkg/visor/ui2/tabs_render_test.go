@@ -2,7 +2,6 @@ package ui2
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +19,7 @@ import (
 func renderEN(t *testing.T, c templ.Component) string {
 	t.Helper()
 	var b strings.Builder
-	require.NoError(t, c.Render(With(context.Background(), Page{Base: "../../../", Lang: "en"}, NewCatalog(os.DirFS("../static"))), &b))
+	require.NoError(t, c.Render(With(context.Background(), Page{Base: "../../../", Lang: "en"}, NewCatalog(Translations())), &b))
 	return b.String()
 }
 

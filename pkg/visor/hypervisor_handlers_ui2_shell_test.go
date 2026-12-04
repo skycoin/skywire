@@ -103,7 +103,7 @@ func TestUI2Login(t *testing.T) {
 	require.NotContains(t, body, "Create account", "the account exists now")
 }
 
-// TestUI2Lang reads the Angular UI's translation files: the cookie first,
+// TestUI2Lang reads ui2's translation files: the cookie first,
 // then Accept-Language, and English for a key a language lacks.
 func TestUI2Lang(t *testing.T) {
 	srv, _, pk := newUI2Server(t, true)

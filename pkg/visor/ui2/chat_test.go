@@ -2,7 +2,6 @@ package ui2
 
 import (
 	"context"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -75,7 +74,7 @@ func TestChatRows(t *testing.T) {
 }
 
 func renderCtx() context.Context {
-	return With(context.Background(), Page{Base: "./", Lang: "en"}, NewCatalog(os.DirFS("../static")))
+	return With(context.Background(), Page{Base: "./", Lang: "en"}, NewCatalog(Translations()))
 }
 
 func TestChatRender(t *testing.T) {

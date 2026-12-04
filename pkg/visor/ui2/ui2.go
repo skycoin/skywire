@@ -52,7 +52,8 @@ var assetVer = func() map[string]string {
 	return m
 }()
 
-// Static is the CSS, JS and htmx the pages load, rooted at static/.
+// Static is every file the pages load (CSS, JS, htmx, fonts and the icon),
+// rooted at static/.
 func Static() fs.FS { return staticFS }
 
 // AssetVersion is the content hash of a static file, or "" if there is none.

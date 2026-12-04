@@ -1,83 +1,248 @@
-# ui2 parity with the Angular hypervisor UI
+# Removing the Angular hypervisor UI
 
 The server rendered UI (templ and htmx, `pkg/visor/ui2` and
 `pkg/visor/hypervisor_handlers_ui2*.go`) is the default at the root of the
 hypervisor. The Angular UI in `static/skywire-manager-src` is served at
-`/angular/`, and the desk windows still open it there. Old `/ui2/...` URLs
-redirect to the same path at the root. The Angular routes below are hash
+`/angular/` from its committed build in `pkg/visor/static`. Old `/ui2/...`
+URLs redirect to the same path at the root. The Angular routes below are hash
 routes under `/angular/#`.
 
-Status is **yes** (present), **partial** (some of it), **no** (missing) or
-**n/a** (the Angular feature has no backend to call).
-A missing visor tab renders a link to the same tab in the Angular UI.
+This file is the checklist for removing the Angular UI. Tick a line in the
+pull request that does it. The parity tables say what ui2 still lacks, and the
+stages say what has to change outside the Angular source tree.
 
-## Home and fleet pages
+Last audited against `develop` on 2026-12-03.
+
+## Stages
+
+### Stage 1. ui2 owns its assets (done)
+
+- [x] Translations live in `pkg/visor/ui2/i18n/<lang>.json`, embedded with ui2
+  (`ui2.Translations`). They are the files to edit. The Angular copies in
+  `static/skywire-manager-src/src/assets/i18n` must stay byte for byte equal,
+  which `TestTranslationsMatchAngular` checks. Delete that test with Angular.
+- [x] The Skycoin and Material Icons fonts and the Skywire icon are in
+  `pkg/visor/ui2/static` and served at `static/` with the CSS and JS.
+- [x] `TestUI2AssetsWithoutAngular` renders every ui2 page with an empty Angular
+  build and fails when a page or its CSS loads a file that is not embedded with
+  ui2. `TestStaticNoAngularAssets` fails when a template, CSS or JS file names
+  the Angular `assets/` tree.
+
+### Stage 2. Close the parity gaps that block removal
+
+The "missing" and "partial" lines in the tables below. These block removal,
+the rest can follow later.
+
+- [ ] Chrome-less mode `?embed=1` for desk windows.
+- [ ] `/nodes/local` and `/nodes/local/<tab>` alias for the serving visor.
+- [ ] Hide host-only tabs on a wasm visor, and the host-bridge tab.
+- [ ] Chat deep link `?join=<invite>`.
+- [ ] VPN client UI (section VPN client below), or a decision to drop it.
+- [ ] Built-in wallet that needs no process (`#/wallet`), or a decision to
+  drop it on the wasm visor.
+- [ ] Dashboard tour (`hv-tour.js`, `hv-tour.md`) rewritten for ui2 pages.
+
+### Stage 3. Point every caller at ui2
+
+- [ ] `pkg/wasmhv/browseui/desk-boot.js` dashboard URL, dm and group deep
+  links, and the Material Icons font reload workaround.
+- [ ] `pkg/wasmhv/deskhost/desk_tour_text.go` (dashboard, mail and skychat
+  group URLs) and `desk_tour_js.go` (dashboard tour URLs).
+- [ ] `pkg/visor/hypervisor_handlers_browse.go` `dashboardURL` and the
+  `/?embed=1` and `/index.html` redirects to `angular/`.
+- [ ] `pkg/visor/gui.go` systray VPN link `/angular/#/vpn/<pk>/status`.
+- [ ] `cmd/skywire-cli/commands/vpn/vvpnui.go` (`skywire cli vpn ui`).
+- [ ] `cmd/skywire/commands/autoconfig.go` (prints the VPN URL).
+- [ ] `cmd/hvinspect` README and main.go target `#/nodes/list/1`.
+- [ ] `pkg/visor/hypervisor_handlers_wallet.go` redirect of `web/angular` to
+  `angular/#/wallet`.
+
+### Stage 4. Remove the fallbacks to Angular
+
+- [ ] `ui2.NotPorted`, `ClassicURL`, the "Classic UI" button in `layout.templ`,
+  the `ui2.classic*` and `ui2.not-ported` keys, `hv.ui2NotPorted` and the
+  `/visors/{pk}/{tab}` catch-all.
+- [ ] The Angular "Try ui2" link goes with the Angular source.
+- [ ] `pkg/visor/hypervisor_handlers_clientlog.go`, the Angular error
+  reporter's sink.
+- [ ] JSON `/api` routes used only by the Angular UI. ui2 calls `ctx.API`
+  directly. Keep the ones the CLI, mobile or wasm use, and check each before
+  deleting it.
+- [ ] `/assets/scripts/wasm_exec.js` and `skycoin-lite.wasm` routes in
+  `pkg/visor/hypervisor.go`, used by the Angular wallet.
+- [ ] `pkg/wasmhv/browseui/walletconfig.go`, the wallet config keys the Angular
+  wallet interceptor reads.
+
+### Stage 5. Delete the Angular source, build and tooling
+
+- [ ] `static/skywire-manager-src` and the committed build `pkg/visor/static`.
+- [ ] `pkg/visor/static_embed.go` and `static_mobile.go`, `uiAssets`,
+  `initUI` and `HypervisorUIFS` in `pkg/visor/visor.go`,
+  `visorconfig.HypervisorConfig.UIAssets`, and `pkg/visor/wasmserve.go`
+  serving `HypervisorUIFS()` for `skywire cli hv serve`.
+- [ ] `hypervisor_handlers_browse.go` `serveAngular`, the `/angular` branch,
+  `serveInjectedIndex` (`__SKYWIRE_UI_VERSION__`) and `isUIFile`.
+- [ ] Tests that assert Angular behavior: `hypervisor_desk_test.go`,
+  `hypervisor_handlers_wallet_test.go`, the classic vpn link in
+  `hypervisor_handlers_ui2_shell_test.go`, and `TestTranslationsMatchAngular`.
+- [ ] Makefile `MANAGER_UI_DIR`, `MANAGER_UI_BUILT_DIR`, `install-deps-ui`,
+  `lint-ui`, `test-ui`, `build-ui`, `build-ui-windows`, `check-ui`,
+  `check-onpush`, `check-template-literals`, `check-lang-zh` and
+  `check-scss-imports`. Keep a zh check for `pkg/visor/ui2/i18n`.
+- [ ] `.github/workflows/test.yml` job `ui`.
+- [ ] `ci-scripts/check-onpush-marks.js`, `check-template-literals.js`,
+  `template-literals-allowlist.txt` and `ci-scripts/ui-smoke/`.
+- [ ] `scripts/run-manager-ui.sh`, and `scripts/sync-skycoin-wallet.sh`, which
+  `cmd/skycoin/commands/root.go` names as the wallet update path.
+- [ ] `.gitignore` entries for the Angular dist and `.angular/`.
+- [ ] Docs: `docs/tours.md`, `docs/wasm-hv-spa-backend.md`,
+  `docs/design/gui-embedding-standardization.md`,
+  `docs/design/route-visualizer.md`, `docs/mobile-ui-boundary.md`, the
+  README links into `pkg/visor/static/assets`, `AGENTS.md` and the devflow
+  skill (`make build-ui`), and this file.
+- [ ] `pkg/tpviz/ui/src/cosmos-go-graph.ts` comment about the Angular
+  BundleMount. tp-viz itself does not depend on Angular.
+
+Many Go comments say "hvui" and mean the dashboard in general, not Angular.
+They need no change.
+
+## Parity
+
+Status is **yes** (present), **partial** (says what is missing), **no**
+(missing) or **n/a** (the Angular feature calls a backend the hypervisor does
+not serve, or is internal to Angular).
+
+### Shell, auth and global UI
+
+| Angular | Feature | ui2 | Notes |
+|---|---|---|---|
+| `/` start, `/login` | login, first account creation | yes | `login` |
+| top bar | logout | yes | |
+| top bar | language (en es de pt zh) | yes | cookie and the same localStorage key |
+| top bar | theme (system, light, dark) | yes | same `hvui-theme` key |
+| top bar | home tabs | yes | header nav. The visualizer is `tp-viz/`, plus `route-viz` |
+| top bar | VPN connection indicator | no | |
+| top bar | "Try ui2" link | n/a | goes with Angular |
+| layout | command palette (Ctrl+K over visors, pages, tabs and actions) | no | ui2 Ctrl+K only searches chats on the chat tab |
+| layout | visor switcher that keeps the tab | no | |
+| layout | tab chooser on narrow screens | yes | ui2 scrolls the tab bar |
+| layout | snackbars, confirmation dialogs | yes | toast, hx-confirm |
+| layout | refresh button and refresh rate | yes | |
+| services | client error reporter (`/api/client-log`) | no | minor |
+| `/app/:name/:key` | full page app host | no | ui2 tabs are full page already. Only the vpn mount matters |
+
+### Visor list (`/nodes/list`, `/nodes/rewards`)
+
+| Feature | ui2 | Notes |
+|---|---|---|
+| list with nested sub-hypervisor visors | yes | |
+| search, online, offline, outdated and no-reward chips | yes | |
+| "hidden" filter that shows forgotten visors | no | |
+| filter dialog (key, label, online, dmsg server) | partial | search covers key and label, no dmsg server filter |
+| apps filter and apps column | no | |
+| compact view | no | |
+| drag to reorder | no | |
+| collapse a sub-hypervisor | partial | children always shown, with a count badge |
+| dmsg servers and services columns | no | minor |
+| column sort | yes | |
+| state, ping, version, transports, IP and location columns | yes | |
+| copy key, edit label | yes | labels in the same localStorage entry |
+| remove visor, remove all offline | yes | |
+| bulk restart, reward address, add, start and stop app | yes | `nodes/bulk` |
+| update one or all visors | n/a | `visors/{pk}/update/*` is not served |
+| rewards page, address and last 7 days per visor | yes | `rewards` |
+
+### Mesh pages
 
 | Angular route | Feature | ui2 | Notes |
 |---|---|---|---|
-| `/` start, `/login` | login, first account creation | yes | `login` |
-| `/nodes/list` | visor list with nested sub-hypervisor visors | yes | `/` |
-| | search, online, offline, outdated and no-reward chips | yes | |
-| | app filter, apps column, compact view | no | |
-| | column sorting | yes | in the browser, since labels live there |
-| | drag to reorder | no | |
-| | edit label, remove visor, remove all offline | yes | labels in the same localStorage entry as Angular |
-| | bulk select: restart, reward address, add, start and stop app | yes | |
-| | update one or all visors | n/a | Angular calls visors/{pk}/update/..., which the hypervisor does not serve |
-| `/nodes/rewards` | reward address and last seven days of rewards per visor | yes | `rewards` |
-| `/nodes/services-health` | deployment service health, /health payload, RSN stats | yes | `services` |
-| `/nodes/network` | network view (SD, TPD and UT), filters, refresh | yes | `network`, paged 100 to a page |
-| `/nodes/visualizer` | network graph | partial | cosmos-go WebGL page, linked as tp-viz and route-viz, not reimplemented |
-| `/nodes/resources` | CPU, memory, disk and traffic of every visor | yes | `resources` |
-| `/nodes/uptime` | uptime of every visor | yes | `uptime` |
-| | version history chart | yes | |
-| `/nodes/transports` | transports across the network: compact and tree views, window, edges, offline | yes | `transports`, paged; seen live only in the "feed still syncing" state |
-| `/settings` | change password | yes | `settings` |
-| | refresh rate, theme, language | yes | the refresh rate sets the visor list poll |
-| | updater config | n/a | only feeds the update action, which has no backend |
-| | auto update, reload worker | n/a | the Angular in-browser visor's service worker |
-| | visor switcher row | n/a | an Angular navigation option |
-| `/settings/labels` | label list, edit, delete | yes | on `settings` |
-| `/app/:name/:key` | full page app host | no | |
-| `/vpn/...` | VPN client UI | no | |
-| `/wallet` | wallet | yes | the wallet tab frames skycoin-web's own pages, forwarded at `wallet/web/` |
-| | language list en, es, de, pt, zh | yes | |
+| `/nodes/services-health` | service health, /health payload, RSN stats | yes | `services` |
+| `/nodes/network` | SD, TPD and UT view with filters | yes | `network`, paged |
+| `/nodes/visualizer` | cosmos-go WebGL graph in the shell | partial | links to the standalone `tp-viz/` and `route-viz` |
+| `/nodes/resources` | CPU, memory, disk and traffic per visor | yes | `resources` |
+| `/nodes/uptime` | fleet uptime and version history | yes | `uptime` |
+| `/nodes/transports` | network transports, compact and tree views | yes | `transports` |
+| `/nodes/dmsg-settings` | dmsg client sessions | yes | per-visor `dmsg` tab |
 
-## Visor tabs
+### Hypervisor settings (`/settings`)
 
-| Angular tab | Feature | ui2 | Notes |
+| Feature | ui2 | Notes |
+|---|---|---|
+| change password, refresh rate, theme, language | yes | |
+| label list, edit, delete | yes | |
+| label filter by type, multi-select delete | partial | one label at a time |
+| updater config | n/a | only feeds update, which has no backend |
+| auto update, reload worker | n/a | Angular service worker settings |
+| visor switcher row | n/a | Angular navigation option |
+
+### Visor tabs
+
+| Tab | Feature | ui2 | Notes |
 |---|---|---|---|
-| info | overview, network, dmsg and hypervisor sections | yes | |
-| | config view and edit, restart, shut down | yes | |
-| | router settings (min hops, existing transports, local routes) | yes | |
-| | update visor | n/a | no update route on the hypervisor |
-| | label | no | |
-| routing | rules list and delete, route groups, routing policies | yes | |
-| | route find and calc | yes | |
-| | mux route view | partial | links to route-viz |
-| transports | list, search, add, delete, delete all | yes | |
-| | autoconnect, public, persistent | yes | |
-| | transport label, details panel, column sorting | yes | labels share the Angular localStorage entry (type tp) |
-| bandwidth | per transport snapshot and daily history | yes | paged 50 to a page with search; daily history loads when a row opens |
-| uptime | uptime bars and service uptimes | yes | |
-| apps | list, start, stop, autostart, settings, logs, help | yes | |
-| | app catalog, add app, add another instance | yes | `apps/catalog` |
-| | flags form | yes | "Edit flags" in an app's settings |
-| | filter (name, port, state, autostart), multi select start, stop, autostart | yes | |
-| chat | direct messages: peers, history, send, reply, delete | yes | polls every 3 s instead of SSE; read receipts not shown |
-| | rooms: list, messages, send, create, join, invite, add member, pending and declined state, ask again | yes | moderation is CLI only, Angular has none either |
-| | skychat password | yes | |
-| | voice calls: call, ring, answer, decline, hang up, mute, level meter, timer | yes | the visor plays the audio, as for Angular; the spectrogram is not ported |
-| mail | mailbox, compose, settings | yes | |
-| contacts | list, add, edit, delete, import | yes | |
-| rewards | address, history, rules | yes | |
-| dmsg | sessions, clients, connect all, session count | yes | Angular folds it into info |
-| skynet | forwarded ports (add, toggles, whitelist, remove) and reverse proxies | yes | new ui2 keys are English only; the Angular tab has no translations to copy |
-| web-proxy | resolving proxy status, on/off, upstream | yes | |
-| vpn | vpn-client and vpn-server: state, start, stop, settings, flags, server picker | yes | the picker lists the service discovery's VPN servers, 200 at a time with a filter |
-| resources | host stats and resource monitor | yes | history charts kept in the browser for the last 120 samples |
-| terminal | dmsgpty terminal | yes | embeds the hypervisor pty page |
-| wallet | wallet | yes | frames skycoin-web's ui2 when the app runs, else says how to start it |
-| logs | runtime logs with filter and search | yes | |
-| settings | skyenv editor | yes | |
-| | offline alerts: emails, delay, webhook, sender, SMTP relay, test, push devices (add this device, list, remove) | yes | new ui2 keys are English only |
+| info | overview cards, network, dmsg and hypervisor sections | yes | |
+| info | config view and edit, restart, shut down, router settings | yes | |
+| info | edit the visor's label | no | only on the list |
+| info | update visor, simple terminal (`/exec`) | n/a | no backend route |
+| routing | rules list, delete one, route groups, policies, find, calc | yes | |
+| routing | rules filter dialog | partial | text search only |
+| routing | route details dialog (`routes/{rid}`) | no | |
+| routing | multi-select delete of rules | no | |
+| routing | mux view | partial | links to `route-viz` |
+| routing | traffic chart | no | |
+| transports | list, search, add, delete, remove all, details, label, sort | yes | |
+| transports | autoconnect, public, persistent per row | yes | |
+| transports | multi-select persistent, non-persistent, delete | partial | only "remove all" |
+| transports | filter dialog | partial | text search only |
+| bandwidth | per-transport snapshot and daily history | yes | |
+| uptime | bars and service uptimes | yes | |
+| apps | lists, start, stop, autostart, filter, multi-select | yes | |
+| apps | settings, flags form, server picker, help, logs | yes | |
+| apps | catalog, add app, another instance | yes | `apps/catalog` |
+| apps | app log time range | no | minor |
+| apps | "open" link to skychat's own web UI | no | minor |
+| apps | skysocks sub-tab with country and latency | partial | start, stop and picker from apps, no country or latency |
+| chat | DMs, rooms, password, voice, live updates over SSE | yes | |
+| chat | voice spectrogram | no | |
+| chat | deep link `?peer=` | yes | |
+| chat | deep link `?join=<invite>` | no | the desk and tour use it |
+| mail | mailbox, compose, settings, whitelist, retry | yes | |
+| contacts | list, add, edit, delete, import, export, payments | yes | |
+| rewards | address, xpub addresses, exposure warning, history, rules | yes | |
+| dmsg | sessions, clients, connect all, session count | yes | |
+| skynet | ports, whitelist, proxies | yes | |
+| web-proxy | status, on and off, upstream | yes | |
+| vpn | vpn-client and vpn-server state, start, stop, settings, flags, picker | yes | |
+| vpn | full VPN client UI | no | see VPN client |
+| resources | host and process stats, history, GC | yes | |
+| terminal | dmsgpty terminal | yes | not checked on the wasm visor |
+| wallet | skycoin-web framed when the app runs, coin node config | yes | |
+| wallet | built-in wallet that needs no process | no | ui2 needs a running skycoin-web |
+| wallet | skycoin-daemon instances on the wallet tab | partial | from apps and catalog only |
+| logs | runtime logs, level, module, search, pause | yes | |
+| settings | skyenv editor, offline alerts, push devices | yes | |
+
+### VPN client (`/vpn/...`, `/vpnlogin/:key`)
+
+| Feature | ui2 | Notes |
+|---|---|---|
+| status page, connect, disconnect, IP and country | no | |
+| live upload, download and latency graphs | no | |
+| server list with ratings, country, latency, congestion, hops | partial | ui2 picker lists SD servers with a text filter |
+| favorites, history, blocked, name and note, manual server | no | manual PK entry exists in the picker |
+| killswitch, get IP, DNS, minimum hops, data units | no | killswitch, DNS and hops are app flags |
+| vpnlogin password gate | no | |
+
+### Wasm visor, desk and tours
+
+| Feature | ui2 | Notes |
+|---|---|---|
+| ui2 served by the in-tab visor | yes | vnet base rewrite in `layout.templ` |
+| chrome-less `?embed=1` | no | `/?embed=1` redirects to `angular/` |
+| `/nodes/local` alias | no | desk links and tours depend on it |
+| hide host-only tabs on a wasm visor | no | |
+| host-bridge tab | no | |
+| desk dashboard, mail and skychat group windows | no | all open `angular/?embed=1#...` |
+| desk deep links (dm, group invite) | partial | `?peer=` works once the URL changes, `?join=` missing |
+| dashboard tour | no | steps target Angular elements |
+| desk tour hand-off to the dashboard tour | no | |
+| ui build version reload | n/a | ui2 assets are hashed per build |

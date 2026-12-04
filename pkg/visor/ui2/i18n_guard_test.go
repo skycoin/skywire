@@ -2,6 +2,7 @@ package ui2
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -219,7 +220,7 @@ var ui2KeyRE = regexp.MustCompile(`"([a-z0-9-]+(?:\.[a-z0-9-]+)+\.?)"`)
 
 func i18nLeaves(t *testing.T, lang string) map[string]string {
 	t.Helper()
-	b, err := os.ReadFile("../static/assets/i18n/" + lang + ".json") //nolint:gosec
+	b, err := fs.ReadFile(Translations(), lang+".json")
 	require.NoError(t, err)
 	var tree map[string]any
 	require.NoError(t, json.Unmarshal(b, &tree))

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"hash/fnv"
 	"io"
-	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,13 +27,9 @@ import (
 // visor and remote ones. Every URL they write is relative, so the pages also
 // work under the /vnet/<port>/ prefix of the in-tab visor.
 
-// ui2Catalog reads the Angular UI's translation files from its embedded build.
+// ui2Catalog reads the translation files embedded with ui2.
 var ui2Catalog = sync.OnceValue(func() *ui2.Catalog {
-	sub, err := fs.Sub(ui, "static")
-	if err != nil {
-		return ui2.NewCatalog(nil)
-	}
-	return ui2.NewCatalog(sub)
+	return ui2.NewCatalog(ui2.Translations())
 })
 
 // ui2Routes registers the pages. The visor list at "/" is ui2Home, which the
