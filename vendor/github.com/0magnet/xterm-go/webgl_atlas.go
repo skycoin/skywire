@@ -97,6 +97,12 @@ type textureAtlas struct {
 	// renderer knows to re-upload the texture
 	version int
 
+	// The part of the page that changed since the renderer last uploaded it, or
+	// all of it. Uploading the page whole for every glyph added is a megabyte of
+	// texture copied to the graphics card for a few hundred pixels.
+	dirty                   dirtyRect
+	uploadCanvas, uploadCtx js.Value
+
 	tmpCanvas js.Value
 	tmpCtx    js.Value
 
@@ -119,6 +125,7 @@ type textureAtlas struct {
 func newTextureAtlas(cfg atlasConfig) *textureAtlas {
 	a := &textureAtlas{
 		cfg:      cfg,
+		dirty:    dirtyRect{all: true},
 		cache:    map[glyphKey]*rasterizedGlyph{},
 		workAttr: vt.NewAttributeData(),
 		pageSize: cfg.pageSize,
@@ -148,7 +155,11 @@ func newTextureAtlas(cfg atlasConfig) *textureAtlas {
 // beside its successor for as long as that took, 16 MB of it. A canvas
 // sized to nothing has no pixels to keep.
 func (a *textureAtlas) dispose() {
-	for _, c := range []js.Value{a.canvas, a.tmpCanvas} {
+	canvases := []js.Value{a.canvas, a.tmpCanvas}
+	if a.uploadCanvas.Truthy() {
+		canvases = append(canvases, a.uploadCanvas)
+	}
+	for _, c := range canvases {
 		c.Set("width", 0)
 		c.Set("height", 0)
 		c.Call("remove")
@@ -192,8 +203,10 @@ func (a *textureAtlas) growPage() {
 	a.currentRow = atlasRow{}
 	a.fixedRows = nil
 	a.cache = map[glyphKey]*rasterizedGlyph{}
+	a.dirty.markAll()
 	a.version++
 }
+
 func (a *textureAtlas) clearTexture() {
 	if a.currentRow.x == 0 && a.currentRow.y == 0 && len(a.fixedRows) == 0 {
 		return
@@ -202,6 +215,7 @@ func (a *textureAtlas) clearTexture() {
 	a.currentRow = atlasRow{}
 	a.fixedRows = nil
 	a.cache = map[glyphKey]*rasterizedGlyph{}
+	a.dirty.markAll()
 	a.version++
 }
 
@@ -669,6 +683,7 @@ func (a *textureAtlas) drawToCache(chars string, code uint32, bg, fg, ext uint32
 	a.ctx.Call("putImageData", imageData,
 		g.texPosX-a.boundLeft, g.texPosY-a.boundTop,
 		a.boundLeft, a.boundTop, g.sizeX, g.sizeY)
+	a.dirty.add(int(g.texPosX), int(g.texPosY), int(g.sizeX), int(g.sizeY))
 	a.version++
 
 	return g
@@ -894,4 +909,25 @@ func jsCeil(v float64) float64 {
 		return i + 1
 	}
 	return i
+}
+
+// uploadTo puts the changes since the last call into the texture bound to
+// TEXTURE_2D. A whole page is uploaded when it was cleared or resized, and
+// otherwise only the rectangle the new glyphs covered, copied out through a
+// canvas of its own so that no pixel-store state is involved.
+func (a *textureAtlas) uploadTo(gl js.Value) {
+	all, x, y, w, h := a.dirty.take()
+	switch {
+	case all:
+		gl.Call("texImage2D", glTexture2D, 0, glRGBA, glRGBA, glUnsignedByte, a.canvas)
+	case w > 0:
+		if !a.uploadCanvas.Truthy() {
+			a.uploadCanvas = document.Call("createElement", "canvas")
+			a.uploadCtx = a.uploadCanvas.Call("getContext", "2d", map[string]any{"alpha": true})
+		}
+		a.uploadCanvas.Set("width", w)
+		a.uploadCanvas.Set("height", h)
+		a.uploadCtx.Call("drawImage", a.canvas, x, y, w, h, 0, 0, w, h)
+		gl.Call("texSubImage2D", glTexture2D, 0, x, y, glRGBA, glUnsignedByte, a.uploadCanvas)
+	}
 }

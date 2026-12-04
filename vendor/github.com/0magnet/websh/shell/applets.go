@@ -565,6 +565,10 @@ func runWhich(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []s
 					fprintln(hc.Stdout, path)
 					continue
 				}
+			} else if path := s.programLookPath(hc, arg); path != "" {
+				// A program on the PATH: a wasm file, or an installed link.
+				fprintln(hc.Stdout, path)
+				continue
 			}
 			fprintf(hc.Stderr, "which: %s not found\n", arg)
 			code = 1
