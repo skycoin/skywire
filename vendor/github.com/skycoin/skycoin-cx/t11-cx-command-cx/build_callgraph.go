@@ -20,7 +20,7 @@ func buildCallGraphReport(image *ir.Image, quiet bool, refuse bool) (string, boo
 	}
 	seen := map[string]bool{}
 	for _, site := range graph.CallGraphCycleCalls {
-		where := image.ImageFuncNames[site.CallSiteCaller]
+		where := string(image.ImageFuncNames[site.CallSiteCaller])
 		if line, found := ir.LineAt(image, site.CallSiteCaller, site.CallSitePc); found {
 			where = fmt.Sprintf("%s:%d", image.ImageFileNames[line.LineFile], line.LineNumber)
 		}
@@ -37,7 +37,7 @@ func buildCallGraphReport(image *ir.Image, quiet bool, refuse bool) (string, boo
 	}
 	names := make([]string, len(graph.CallGraphChain))
 	for i, id := range graph.CallGraphChain {
-		names[i] = image.ImageFuncNames[id]
+		names[i] = string(image.ImageFuncNames[id])
 	}
 	fmt.Fprintf(&report, "cx build: call depth %d (%s), stack %d of %d bytes\n",
 		graph.CallGraphDepth, strings.Join(names, " -> "), graph.CallGraphStack, image.ImageStackSize)

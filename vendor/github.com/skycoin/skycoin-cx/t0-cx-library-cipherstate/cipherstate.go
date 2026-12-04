@@ -38,24 +38,24 @@ func HashStateTaken(hashStateIndex int32) bool {
 	return uint32(hashStateIndex) < HashStateCountMax && cipherState.CipherHashStateTaken[hashStateIndex]
 }
 
-// HashStateNew takes a free state and returns its handle, or false when
+// HashStateNew takes a free state and returns its index, or false when
 // every state is taken.
 func HashStateNew() (int32, bool) {
-	for handle := range cipherState.CipherHashStateTaken {
-		if !cipherState.CipherHashStateTaken[handle] {
-			cipherState.CipherHashStateTaken[handle] = true
-			return int32(handle), true
+	for hashStateIndex := range cipherState.CipherHashStateTaken {
+		if !cipherState.CipherHashStateTaken[hashStateIndex] {
+			cipherState.CipherHashStateTaken[hashStateIndex] = true
+			return int32(hashStateIndex), true
 		}
 	}
 	return -1, false
 }
 
-// HashStateRelease frees the state handle names, and reports false when
-// it names no taken state.
-func HashStateRelease(handle int32) bool {
-	if !HashStateTaken(handle) {
+// HashStateRelease frees the state hashStateIndex names, and reports false
+// when it names no taken state.
+func HashStateRelease(hashStateIndex int32) bool {
+	if !HashStateTaken(hashStateIndex) {
 		return false
 	}
-	cipherState.CipherHashStateTaken[handle] = false
+	cipherState.CipherHashStateTaken[hashStateIndex] = false
 	return true
 }

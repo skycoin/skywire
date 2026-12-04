@@ -55,9 +55,9 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 	profiling.ProfileStart("1. packages/structs")
 	// 1. Identify all the packages and structs
 	for srcI, srcStr := range srcStrs {
-		astbuild.AST.CxIrState.CxIrStateManagerGrowBoundary()
+		astbuild.AST.CxIrState.CxIrStateMngGrowBoundary()
 		srcName := srcNames[srcI]
-		profiling.ProfileStart(srcName)
+		profiling.ProfileStart(profiling.ProfileStageName(srcName))
 
 		reader := strings.NewReader(preliminarySourceStringsBlank(srcStr))
 		scanner := bufio.NewScanner(reader)
@@ -93,11 +93,11 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 				}
 
 				if match := rePkgName.FindStringSubmatch(string(line)); match != nil {
-					if pkg, err := partialparsing.Program.PackageGet(partialparsing.Program.CXProgramNameIntern(match[len(match)-1])); err != nil {
+					if pkg, err := partialparsing.Program.PackageGet(partialparsing.Program.CXProgramNameIntern(ast.CXNameText(match[len(match)-1]))); err != nil {
 						// then it hasn't been added
 						// OBJMODEL: state.CXPackageMng.CXPackageAlloc(), phase 4 #361.
 						// Now a constructor call, site S1620.
-						newPkg := ast.PackageMake(partialparsing.Program.CXProgramNameIntern(match[len(match)-1]))
+						newPkg := ast.PackageMake(partialparsing.Program.CXProgramNameIntern(ast.CXNameText(match[len(match)-1])))
 						// OBJMODEL: state.CXPackageMng.CXPackageAlloc(), phase 4 #361.
 						// Now an arena insert, site S1621.
 						pkgIdx := partialparsing.Program.PackageAdd(newPkg)
@@ -105,7 +105,7 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 						// Now an arena getter, site S1622.
 						newPkg, err = partialparsing.Program.PackageFromArrayGet(pkgIdx)
 						if err != nil {
-							astbuild.CompileErrorStatementAdd(partialparsing.Program, err.Error())
+							astbuild.CompileErrorStatementFailureAdd(partialparsing.Program, err)
 							return 1, packages
 						}
 						prePkg = newPkg
@@ -129,17 +129,17 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 
 				if match := reStrctName.FindStringSubmatch(string(line)); match != nil && prePkg != nil {
 					// prePkg is nil before a package clause the pattern does not match, which the parser reports.
-					if _, err := partialparsing.Program.StructGet(partialparsing.Program.CXProgramNameIntern(match[len(match)-1]), prePkg.Name); err != nil {
+					if _, err := partialparsing.Program.StructGet(partialparsing.Program.CXProgramNameIntern(ast.CXNameText(match[len(match)-1])), prePkg.NameGid); err != nil {
 						// then it hasn't been added
 						// OBJMODEL: state.CXStructMng.CXStructAlloc(), phase 4 #336.
 						// Now a constructor call, site S1623.
-						strct := ast.StructMake(partialparsing.Program.CXProgramNameIntern(match[len(match)-1]))
+						strct := ast.StructMake(partialparsing.Program.CXProgramNameIntern(ast.CXNameText(match[len(match)-1])))
 						prePkg.StructAdd(partialparsing.Program, strct)
 					}
 				}
 			}
 		}
-		profiling.ProfileStop(srcName)
+		profiling.ProfileStop(profiling.ProfileStageName(srcName))
 	} // for range srcStrs
 	profiling.ProfileStop("1. packages/structs")
 
@@ -148,8 +148,8 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 	//    We also identify packages again, so we know to what
 	//    package we're going to add the variable declaration to.
 	for i, source := range srcStrs {
-		astbuild.AST.CxIrState.CxIrStateManagerGrowBoundary()
-		profiling.ProfileStart(srcNames[i])
+		astbuild.AST.CxIrState.CxIrStateMngGrowBoundary()
+		profiling.ProfileStart(profiling.ProfileStageName(srcNames[i]))
 		// inBlock needs to be 0 to guarantee that we're in the global scope
 		var inBlock int
 		var commentedCode bool
@@ -195,20 +195,20 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 				if match := preliminaryImportName.FindSubmatchIndex(sourceLine); match != nil && bytes.HasPrefix(line[match[3]:], []byte("import")) {
 					pkgName := string(sourceLine[match[len(match)-2]:match[len(match)-1]])
 					// Checking if `pkgName` already exists and if it's not a standard library package.
-					if _, err := partialparsing.Program.PackageGet(preliminaryImportIdent(partialparsing.Program, pkgName)); err != nil && !syspackages.ImportBuiltin(pkgName) && !partialparsing.Program.CXProgramImportFailed(preliminaryImportIdent(partialparsing.Program, pkgName)) {
+					if _, err := partialparsing.Program.PackageGet(preliminaryImportIdent(partialparsing.Program, pkgName)); err != nil && !syspackages.ImportBuiltin(syspackages.PackageImportPathText(pkgName)) && !partialparsing.Program.CXProgramImportFailed(preliminaryImportIdent(partialparsing.Program, pkgName)) {
 						if partialparsing.Program.CxIrState.CxIrStateCompileTarget.CompileTargetChain {
 							// A chain program is the files it names, never CXPATH of the host (docs/Chain.md).
 							preliminaryImportFailed(partialparsing.Program, pkgName, srcNames[i], lineno, match[len(match)-2], "a chain program gives the files of every package it imports")
 							continue
 						}
 						dir := filepath.Join(preliminarySourcePath(partialparsing.Program), pkgName)
-						_, sourceCode, fileNames, err := sourceargs.Parse([]string{dir}, false)
+						_, sourceCode, err := sourceargs.Parse([]string{dir}, false)
 						if err != nil {
 							// The column is the opening quote of the path.
 							preliminaryImportFailed(partialparsing.Program, pkgName, srcNames[i], lineno, match[len(match)-2], preliminaryImportReason(partialparsing.Program, dir, err))
 							continue
 						}
-						preliminaryImport(partialparsing.Program, pkgName, sourceCode, fileNames)
+						preliminaryImport(partialparsing.Program, pkgName, sourceCode)
 					}
 				}
 			}
@@ -223,11 +223,11 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 				}
 
 				if match := rePkgName.FindStringSubmatch(string(line)); match != nil {
-					if pkg, err := partialparsing.Program.PackageGet(partialparsing.Program.CXProgramNameIntern(match[len(match)-1])); err != nil {
+					if pkg, err := partialparsing.Program.PackageGet(partialparsing.Program.CXProgramNameIntern(ast.CXNameText(match[len(match)-1]))); err != nil {
 						// then it hasn't been added
 						// OBJMODEL: state.CXPackageMng.CXPackageAlloc(), phase 4 #361.
 						// Now a constructor call, site S1624.
-						prePkg = ast.PackageMake(partialparsing.Program.CXProgramNameIntern(match[len(match)-1]))
+						prePkg = ast.PackageMake(partialparsing.Program.CXProgramNameIntern(ast.CXNameText(match[len(match)-1])))
 						// OBJMODEL: state.CXPackageMng.CXPackageAlloc(), phase 4 #361.
 						// Now an arena insert, site S1625.
 						pkgIdx := partialparsing.Program.PackageAdd(prePkg)
@@ -235,7 +235,7 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 						// Now an arena getter, site S1626.
 						prePkg, err = partialparsing.Program.PackageFromArrayGet(pkgIdx)
 						if err != nil {
-							astbuild.CompileErrorStatementAdd(partialparsing.Program, err.Error())
+							astbuild.CompileErrorStatementFailureAdd(partialparsing.Program, err)
 							return 1, packages
 						}
 					} else {
@@ -287,7 +287,7 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 
 				if match := rePkgName.FindStringSubmatch(string(line)); match != nil {
 					// The first pass added the package, and nil skips the lines of one it did not.
-					prePkg, _ = partialparsing.Program.PackageGet(partialparsing.Program.CXProgramNameIntern(match[len(match)-1]))
+					prePkg, _ = partialparsing.Program.PackageGet(partialparsing.Program.CXProgramNameIntern(ast.CXNameText(match[len(match)-1])))
 				}
 			}
 
@@ -301,9 +301,9 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 					continue
 				}
 				if match := reGlblName.FindStringSubmatch(string(line)); match != nil && prePkg != nil {
-					if _, err := prePkg.GlobalGet(astbuild.AST, astbuild.AST.CXProgramNameIntern(match[len(match)-1])); err != nil {
+					if _, err := prePkg.GlobalGet(astbuild.AST, astbuild.AST.CXProgramNameIntern(ast.CXNameText(match[len(match)-1]))); err != nil {
 						// then it hasn't been added
-						_, arg := ast.ArgumentMake(astbuild.AST, astbuild.AST.CXProgramNameIntern(match[len(match)-1]), ast.SourceFileGidNil, 0)
+						_, arg := ast.ArgumentMake(astbuild.AST, astbuild.AST.CXProgramNameIntern(ast.CXNameText(match[len(match)-1])), ast.SourceFileGidNil, 0)
 						arg.Offset = valuetypes.InvalidPointer
 						arg.Package = ast.CXPackageIndex(prePkg.Index)
 						argIdx := ast.CXArgumentIndex(arg.Index)
@@ -313,27 +313,27 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 				}
 			}
 		}
-		profiling.ProfileStop(srcNames[i])
+		profiling.ProfileStop(profiling.ProfileStageName(srcNames[i]))
 	}
 	profiling.ProfileStop("2. globals")
 
 	profiling.ProfileStart("3. cxpartialparsing")
 
 	for i, source := range srcStrs {
-		astbuild.AST.CxIrState.CxIrStateManagerGrowBoundary()
-		profiling.ProfileStart(srcNames[i])
+		astbuild.AST.CxIrState.CxIrStateMngGrowBoundary()
+		profiling.ProfileStart(profiling.ProfileStageName(srcNames[i]))
 		source = source + "\n"
 		// Each file selects its package with its package clause.
 		astbuild.AST.CurrentPackage = -1
 		partialparsing.CurrentFile = ast.SourceFileGidNil
 		if len(srcNames) > 0 {
-			partialparsing.CurrentFile = astbuild.AST.CXProgramSourceFileIntern(srcNames[i])
+			partialparsing.CurrentFile = astbuild.AST.CXProgramSourceFileIntern(ast.CXSourceFilePathText(srcNames[i]))
 		}
 		/*
 			passone
 		*/
 		parseErrors += Passone(source)
-		profiling.ProfileStop(srcNames[i])
+		profiling.ProfileStop(profiling.ProfileStageName(srcNames[i]))
 	}
 
 	profiling.ProfileStop("3. cxpartialparsing")
@@ -341,7 +341,7 @@ func Preliminarystage(srcStrs, srcNames []string) (int, []*ast.CXPackage) {
 }
 
 func SysInitFunctionAdd(prgrm *ast.CXProgram) error {
-	prgrm.CxIrState.CxIrStateManagerGrowBoundary()
+	prgrm.CxIrState.CxIrStateMngGrowBoundary()
 	mainPkg, err := prgrm.PackageGet(prgrm.CxIrState.CxIrStateNameMain)
 	if err != nil {
 		return err
@@ -365,7 +365,7 @@ func SysInitFunctionAdd(prgrm *ast.CXProgram) error {
 // of the file name cannot be loaded, and adds an empty package in its place, so
 // the passes import it and its members report no error of their own.
 func preliminaryImportFailed(prgrm *ast.CXProgram, path string, name string, line int, column int, reason string) {
-	prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeImportFailed, prgrm.CXProgramSourceFileIntern(name), line, column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(path), prgrm.CXProgramCompileErrorText(reason)})
+	prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeImportFailed, prgrm.CXProgramSourceFileIntern(ast.CXSourceFilePathText(name)), line, column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, path), ast.CompileErrorOperandIntern(prgrm, reason)})
 	ident := preliminaryImportIdent(prgrm, path)
 	prgrm.CXProgramImportFailedAdd(ident)
 	if _, err := prgrm.PackageGet(ident); err != nil {
@@ -375,26 +375,27 @@ func preliminaryImportFailed(prgrm *ast.CXProgram, path string, name string, lin
 
 // preliminaryImportIdent is the name of the package of the import path.
 func preliminaryImportIdent(prgrm *ast.CXProgram, path string) stringpool.StringGid {
-	return prgrm.CXProgramNameIntern(path[strings.LastIndexByte(path, '/')+1:])
+	return prgrm.CXProgramNameIntern(ast.CXNameText(path[strings.LastIndexByte(path, '/')+1:]))
 }
 
 // preliminaryImport compiles the files of the package of the import path.
 // Their errors print with the errors of the program, and a package with
 // errors is a failed import, whose members report no error of their own.
-func preliminaryImport(prgrm *ast.CXProgram, path string, sourceCode []*os.File, fileNames []string) {
+func preliminaryImport(prgrm *ast.CXProgram, path string, sourceCode []*os.File) {
 	sources := make([]string, len(sourceCode))
+	fileNames := make([]string, len(sourceCode))
 	for index, file := range sourceCode {
 		text, err := io.ReadAll(file)
 		file.Close()
 		if err != nil {
-			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeImportFailed, astbuild.CurrentFile, astbuild.LineNo, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(path), prgrm.CXProgramCompileErrorText(err.Error())})
+			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeImportFailed, astbuild.CurrentFile, astbuild.LineNo, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, path), ast.CompileErrorOperandIntern(prgrm, err.Error())})
 			prgrm.CXProgramImportFailedAdd(preliminaryImportIdent(prgrm, path))
 			return
 		}
 		sources[index] = string(text)
 	}
-	for index := range fileNames {
-		fileNames[index] = preliminaryImportPath(prgrm, fileNames[index])
+	for index, file := range sourceCode {
+		fileNames[index] = preliminaryImportPath(prgrm, file.Name())
 	}
 	records := prgrm.CXProgramCompileErrorCount()
 	// The error return also counts the errors recorded before the import.

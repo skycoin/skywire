@@ -130,26 +130,26 @@ func (s *state) printfEmit(code []ir.Instr, steps []printfStep, values []operand
 func (s *state) printfFormat(signatureIndex ast.CXTypeSignatureIndex) ([]byte, ReasonCode) {
 	prgrm := s.stateProgram
 	signature := prgrm.CXTypeSignatureFromArrayGet(signatureIndex)
-	name := signature.Name
+	formatName := signature.NameGid
 	if signature.Type == ast.TypeCXArgumentDeprecate {
-		name = prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(signature.Meta)).Name
+		formatName = prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(signature.Meta)).NameGid
 	}
 	code, p, reason := s.placeOf(nil, signatureIndex)
-	if reason != ReasonNone || name != stringpool.StringGidNil || len(code) > 0 || p.placeFrame {
+	if reason != ReasonNone || formatName != stringpool.StringGidNil || len(code) > 0 || p.placeFrame {
 		return nil, ReasonPrintfFormat
 	}
 	if _, reason := s.placeStatic(place{placeOffset: p.placeOffset, placeSize: machinePointerSize}); reason != ReasonNone {
 		return nil, ReasonPrintfFormat
 	}
-	object := uint64(valuetypes.PtrRead(prgrm.Memory, valuetypes.Pointer(p.placeOffset)))
-	if object < uint64(s.stateDataStart) || object+uint64(valuetypes.ObjectHeaderSize) > uint64(s.stateDataEnd) {
+	heapObjectAddress := uint64(valuetypes.PtrRead(prgrm.Memory, valuetypes.Pointer(p.placeOffset)))
+	if heapObjectAddress < uint64(s.stateDataStart) || heapObjectAddress+uint64(valuetypes.ObjectHeaderSize) > uint64(s.stateDataEnd) {
 		return nil, ReasonPrintfFormat
 	}
-	objectSize := uint64(valuetypes.ObjectSizeRead(prgrm.Memory, valuetypes.Pointer(object)))
-	if objectSize < uint64(valuetypes.ObjectHeaderSize) || object+objectSize > uint64(s.stateDataEnd) {
+	objectSize := uint64(valuetypes.ObjectSizeRead(prgrm.Memory, valuetypes.Pointer(heapObjectAddress)))
+	if objectSize < uint64(valuetypes.ObjectHeaderSize) || heapObjectAddress+objectSize > uint64(s.stateDataEnd) {
 		return nil, ReasonPrintfFormat
 	}
-	return prgrm.Memory[object+uint64(valuetypes.ObjectHeaderSize) : object+objectSize], ReasonNone
+	return prgrm.Memory[heapObjectAddress+uint64(valuetypes.ObjectHeaderSize) : heapObjectAddress+objectSize], ReasonNone
 }
 
 // printfSteps walks format as buildString does and returns the pieces to
@@ -228,7 +228,7 @@ func (s *state) printfSteps(format []byte, inputs []ast.CXTypeSignatureIndex) ([
 // prints nothing for that verb and type.
 func (s *state) printfVerb(verb byte, signatureIndex ast.CXTypeSignatureIndex) (printfStep, bool, ReasonCode) {
 	typ := s.printfType(signatureIndex)
-	value := func(typ valuetypes.Code, verb byte) (printfStep, bool, ReasonCode) {
+	printValueStepMake := func(typ valuetypes.Code, verb byte) (printfStep, bool, ReasonCode) {
 		return printfStep{
 			printfStepInstr: ir.Instr{InstrOpcode: ir.OpcodePrintValue, InstrM: uint32(typ), InstrN: uint32(verb)},
 			printfStepSize:  pointerToUint32(typ.Size()),
@@ -249,17 +249,17 @@ func (s *state) printfVerb(verb byte, signatureIndex ast.CXTypeSignatureIndex) (
 	case 'd':
 		switch typ {
 		case valuetypes.I8, valuetypes.I16, valuetypes.I32, valuetypes.I64, valuetypes.UI8, valuetypes.UI16, valuetypes.UI32, valuetypes.UI64:
-			return value(typ, 'd')
+			return printValueStepMake(typ, 'd')
 		}
 		return printfStep{}, false, ReasonNone
 	case 'f':
 		switch typ {
 		case valuetypes.F32, valuetypes.F64:
-			return value(typ, 'f')
+			return printValueStepMake(typ, 'f')
 		}
 		return printfStep{}, false, ReasonNone
 	case 'b':
-		return value(valuetypes.BOOL, 'b')
+		return printValueStepMake(valuetypes.BOOL, 'b')
 	case 'v':
 		// The plan says what PrintableValueAppend prints. A single value is
 		// printed directly, anything else by its plan.
@@ -272,7 +272,7 @@ func (s *state) printfVerb(verb byte, signatureIndex ast.CXTypeSignatureIndex) (
 			return str(ir.PrintStrModeRaw)
 		case valuetypes.BOOL, valuetypes.I8, valuetypes.I16, valuetypes.I32, valuetypes.I64,
 			valuetypes.UI8, valuetypes.UI16, valuetypes.UI32, valuetypes.UI64, valuetypes.F32, valuetypes.F64:
-			return value(printable, 'v')
+			return printValueStepMake(printable, 'v')
 		}
 		s.stateHeapUsed = true
 		return printfStep{printfStepInstr: ir.Instr{InstrOpcode: ir.OpcodePrintPlan}, printfStepPlan: plan}, true, ReasonNone

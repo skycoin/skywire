@@ -2,7 +2,6 @@ package opcodes
 
 import (
 	"bytes"
-	"os"
 	"strconv"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
@@ -10,14 +9,6 @@ import (
 	// adds to the GC pressure, see docs/GarbageCollector.md.
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
-
-// VIOLATION: state outside State. Owner: t4-cx-runtime-opcodes; moves to TestMng in phase 2.
-var assertSuccess = true
-
-// AssertFailed ...
-func AssertFailed() bool {
-	return !assertSuccess
-}
 
 // TODO: Rework
 func assert(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) (same bool) {
@@ -50,7 +41,7 @@ func assert(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) (
 		byts2 = inputs[1].BytesGet(prgrm)
 	} else if inputs[0].TypeSignature.Type == ast.TypeStruct || inputs[0].TypeSignature.Type == ast.TypePointerStruct {
 		var strTyped bool = false
-		// OBJMODEL: state.CXTypeSignature_StructMng.CXTypeSignature_StructGet(gid), phase 5 #322.
+		// OBJMODEL: state.CXTypeSignatureStructMng.CXTypeSignatureStructGet(gid), phase 5 #322.
 		// Now an arena getter, site S1342.
 		structDetails := prgrm.CXTypeSignatureStructFromArrayGet(inputs[0].TypeSignature.Meta)
 
@@ -81,26 +72,26 @@ func assert(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) (
 		assertFailurePrint(prgrm, inputs[2].StrBytesGet(prgrm))
 	}
 
-	assertSuccess = assertSuccess && same
+	prgrm.ProgramAssertFailed = prgrm.ProgramAssertFailed || !same
 	return same
 }
 
 // assertFailurePrint writes "file: line: result was not equal to the expected
 // value", then "; message" when message is not empty, in one write as
 // fmt.Printf did. It appends to the format buffer, so it builds no string.
-func assertFailurePrint(prgrm *ast.CXProgram, message []byte) {
+func assertFailurePrint(prgrm *ast.CXProgram, testDescription []byte) {
 	call := prgrm.CurrentCallGet()
 	cxLine, _ := prgrm.PreviousCXLineGet(prgrm.CxIrState.CXFunctionMng.CXFunctionGet(call.Function).Expressions, call.ExpressionIndex)
 	line := append(formatBuffer(prgrm), prgrm.CXProgramSourceFileBytes(cxLine.FileName)...)
 	line = append(line, ": "...)
 	line = strconv.AppendInt(line, int64(cxLine.LineNumber), 10)
 	line = append(line, ": result was not equal to the expected value"...)
-	if len(message) != 0 {
+	if len(testDescription) != 0 {
 		line = append(line, "; "...)
-		line = append(line, message...)
+		line = append(line, testDescription...)
 	}
 	line = append(line, '\n')
-	os.Stdout.Write(line)
+	prgrm.ProgramStdoutWriterOf().Write(line)
 	formatBufferKeep(prgrm, line)
 }
 
@@ -124,7 +115,7 @@ func panicIf(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue, 
 	if inputs[0].BoolGet(prgrm) == condition {
 		// The printer prints the line and the message after the loop.
 		prgrm.RuntimeError.RuntimeErrorRecordAssertLine = true
-		prgrm.RuntimeError.RuntimeErrorRecordAssertMessage = inputs[1].PtrGet(prgrm)
+		prgrm.RuntimeError.RuntimeErrorRecordAssertTextPointer = inputs[1].PtrGet(prgrm)
 		ast.RuntimeFaultRaise(prgrm, valuetypes.CXAssert)
 	}
 }

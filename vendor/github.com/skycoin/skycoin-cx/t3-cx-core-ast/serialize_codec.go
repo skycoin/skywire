@@ -14,24 +14,24 @@ type serializeEncoder struct {
 	serializeEncoderBytes []byte
 }
 
-func (encoder *serializeEncoder) serializeEncoderInt(value int64) {
-	encoder.serializeEncoderBytes = binary.AppendVarint(encoder.serializeEncoderBytes, value)
+func (encoder *serializeEncoder) serializeEncoderInt(encoded int64) {
+	encoder.serializeEncoderBytes = binary.AppendVarint(encoder.serializeEncoderBytes, encoded)
 }
 
-func (encoder *serializeEncoder) serializeEncoderUint(value uint64) {
-	encoder.serializeEncoderBytes = binary.AppendUvarint(encoder.serializeEncoderBytes, value)
+func (encoder *serializeEncoder) serializeEncoderUint(encoded uint64) {
+	encoder.serializeEncoderBytes = binary.AppendUvarint(encoder.serializeEncoderBytes, encoded)
 }
 
-func (encoder *serializeEncoder) serializeEncoderBool(value bool) {
-	if value {
+func (encoder *serializeEncoder) serializeEncoderBool(encoded bool) {
+	if encoded {
 		encoder.serializeEncoderBytes = append(encoder.serializeEncoderBytes, 1)
 	} else {
 		encoder.serializeEncoderBytes = append(encoder.serializeEncoderBytes, 0)
 	}
 }
 
-func (encoder *serializeEncoder) serializeEncoderPointer(value valuetypes.Pointer) {
-	encoder.serializeEncoderUint(uint64(value))
+func (encoder *serializeEncoder) serializeEncoderPointer(encoded valuetypes.Pointer) {
+	encoder.serializeEncoderUint(uint64(encoded))
 }
 
 // serializeEncoderLength writes the length of a slice or map, -1 for nil, so
@@ -44,22 +44,22 @@ func (encoder *serializeEncoder) serializeEncoderLength(length int, nilValue boo
 	encoder.serializeEncoderInt(int64(length))
 }
 
-func (encoder *serializeEncoder) serializeEncoderByteSlice(value []byte) {
-	encoder.serializeEncoderLength(len(value), value == nil)
-	encoder.serializeEncoderBytes = append(encoder.serializeEncoderBytes, value...)
+func (encoder *serializeEncoder) serializeEncoderByteSlice(encoded []byte) {
+	encoder.serializeEncoderLength(len(encoded), encoded == nil)
+	encoder.serializeEncoderBytes = append(encoder.serializeEncoderBytes, encoded...)
 }
 
 func (encoder *serializeEncoder) serializeEncoderInts(values []int) {
 	encoder.serializeEncoderLength(len(values), values == nil)
-	for _, value := range values {
-		encoder.serializeEncoderInt(int64(value))
+	for _, encoded := range values {
+		encoder.serializeEncoderInt(int64(encoded))
 	}
 }
 
 func (encoder *serializeEncoder) serializeEncoderPointers(values []valuetypes.Pointer) {
 	encoder.serializeEncoderLength(len(values), values == nil)
-	for _, value := range values {
-		encoder.serializeEncoderPointer(value)
+	for _, encoded := range values {
+		encoder.serializeEncoderPointer(encoded)
 	}
 }
 
@@ -97,8 +97,8 @@ func (decoder *serializeDecoder) serializeDecoderFailWith(failure serializeFailu
 	decoder.serializeDecoderFail(serializeMalformedError{failure, serializeNameNone, operands})
 }
 
-func (decoder *serializeDecoder) serializeDecoderFailNamed(failure serializeFailure, name serializeName, operands ...interface{}) {
-	decoder.serializeDecoderFail(serializeMalformedError{failure, name, operands})
+func (decoder *serializeDecoder) serializeDecoderFailNamed(failure serializeFailure, subject serializeName, operands ...interface{}) {
+	decoder.serializeDecoderFail(serializeMalformedError{failure, subject, operands})
 }
 
 func (decoder *serializeDecoder) serializeDecoderRemaining() int {
@@ -109,37 +109,37 @@ func (decoder *serializeDecoder) serializeDecoderInt() int64 {
 	if decoder.serializeDecoderError != nil {
 		return 0
 	}
-	value, n := binary.Varint(decoder.serializeDecoderBytes[decoder.serializeDecoderPosition:])
+	decoded, n := binary.Varint(decoder.serializeDecoderBytes[decoder.serializeDecoderPosition:])
 	if n <= 0 {
 		decoder.serializeDecoderFail(errSerializeTruncated)
 		return 0
 	}
 	decoder.serializeDecoderPosition += n
-	return value
+	return decoded
 }
 
 func (decoder *serializeDecoder) serializeDecoderUint() uint64 {
 	if decoder.serializeDecoderError != nil {
 		return 0
 	}
-	value, n := binary.Uvarint(decoder.serializeDecoderBytes[decoder.serializeDecoderPosition:])
+	decoded, n := binary.Uvarint(decoder.serializeDecoderBytes[decoder.serializeDecoderPosition:])
 	if n <= 0 {
 		decoder.serializeDecoderFail(errSerializeTruncated)
 		return 0
 	}
 	decoder.serializeDecoderPosition += n
-	return value
+	return decoded
 }
 
 // serializeDecoderIntRange reads a signed integer and fails unless it is in
 // minimum to maximum.
-func (decoder *serializeDecoder) serializeDecoderIntRange(minimum int64, maximum int64, name serializeName) int64 {
-	value := decoder.serializeDecoderInt()
-	if value < minimum || value > maximum {
-		decoder.serializeDecoderFailNamed(serializeFailureRange, name, value, minimum, maximum)
+func (decoder *serializeDecoder) serializeDecoderIntRange(minimum int64, maximum int64, subject serializeName) int64 {
+	decoded := decoder.serializeDecoderInt()
+	if decoded < minimum || decoded > maximum {
+		decoder.serializeDecoderFailNamed(serializeFailureRange, subject, decoded, minimum, maximum)
 		return 0
 	}
-	return value
+	return decoded
 }
 
 func (decoder *serializeDecoder) serializeDecoderIntValue() int {
@@ -147,12 +147,12 @@ func (decoder *serializeDecoder) serializeDecoderIntValue() int {
 }
 
 func (decoder *serializeDecoder) serializeDecoderUint32() uint32 {
-	value := decoder.serializeDecoderUint()
-	if value > math.MaxUint32 {
-		decoder.serializeDecoderFailWith(serializeFailureUint32, value)
+	decoded := decoder.serializeDecoderUint()
+	if decoded > math.MaxUint32 {
+		decoder.serializeDecoderFailWith(serializeFailureUint32, decoded)
 		return 0
 	}
-	return uint32(value)
+	return uint32(decoded)
 }
 
 func (decoder *serializeDecoder) serializeDecoderBool() bool {
@@ -163,22 +163,22 @@ func (decoder *serializeDecoder) serializeDecoderBool() bool {
 		decoder.serializeDecoderFail(errSerializeTruncated)
 		return false
 	}
-	value := decoder.serializeDecoderBytes[decoder.serializeDecoderPosition]
+	decoded := decoder.serializeDecoderBytes[decoder.serializeDecoderPosition]
 	decoder.serializeDecoderPosition++
-	if value > 1 {
-		decoder.serializeDecoderFailWith(serializeFailureBool, value)
+	if decoded > 1 {
+		decoder.serializeDecoderFailWith(serializeFailureBool, decoded)
 		return false
 	}
-	return value == 1
+	return decoded == 1
 }
 
 func (decoder *serializeDecoder) serializeDecoderPointer() valuetypes.Pointer {
-	value := decoder.serializeDecoderUint()
-	if value > uint64(valuetypes.InvalidPointer) {
-		decoder.serializeDecoderFailWith(serializeFailurePointer, value, valuetypes.PointerSize)
+	decoded := decoder.serializeDecoderUint()
+	if decoded > uint64(valuetypes.InvalidPointer) {
+		decoder.serializeDecoderFailWith(serializeFailurePointer, decoded, valuetypes.PointerSize)
 		return 0
 	}
-	return valuetypes.Pointer(value)
+	return valuetypes.Pointer(decoded)
 }
 
 // serializeDecoderLength reads a length written by serializeEncoderLength and
@@ -201,10 +201,10 @@ func (decoder *serializeDecoder) serializeDecoderByteSlice() []byte {
 	if length < 0 {
 		return nil
 	}
-	value := make([]byte, length)
-	copy(value, decoder.serializeDecoderBytes[decoder.serializeDecoderPosition:])
+	decoded := make([]byte, length)
+	copy(decoded, decoder.serializeDecoderBytes[decoder.serializeDecoderPosition:])
 	decoder.serializeDecoderPosition += length
-	return value
+	return decoded
 }
 
 func (decoder *serializeDecoder) serializeDecoderInts() []int {
@@ -233,7 +233,7 @@ func (decoder *serializeDecoder) serializeDecoderPointers() []valuetypes.Pointer
 
 // serializeDecoderSection reads one section written by serializeEncoderSection
 // with body, which must read all of it.
-func (decoder *serializeDecoder) serializeDecoderSection(name serializeName, body func(section *serializeDecoder)) {
+func (decoder *serializeDecoder) serializeDecoderSection(subject serializeName, body func(section *serializeDecoder)) {
 	length := decoder.serializeDecoderUint()
 	if decoder.serializeDecoderError != nil {
 		return
@@ -248,17 +248,17 @@ func (decoder *serializeDecoder) serializeDecoderSection(name serializeName, bod
 	decoder.serializeDecoderPosition = end
 	switch {
 	case section.serializeDecoderError != nil:
-		decoder.serializeDecoderFail(serializeSectionError{name, section.serializeDecoderError})
+		decoder.serializeDecoderFail(serializeSectionError{subject, section.serializeDecoderError})
 	case section.serializeDecoderRemaining() != 0:
-		decoder.serializeDecoderFailNamed(serializeFailureSectionLeftOver, name, section.serializeDecoderRemaining())
+		decoder.serializeDecoderFailNamed(serializeFailureSectionLeftOver, subject, section.serializeDecoderRemaining())
 	}
 }
 
 func deserializeUint8(decoder *serializeDecoder) uint8 {
-	value := decoder.serializeDecoderUint()
-	if value > math.MaxUint8 {
-		decoder.serializeDecoderFailWith(serializeFailureUint8, value)
+	decoded := decoder.serializeDecoderUint()
+	if decoded > math.MaxUint8 {
+		decoder.serializeDecoderFailWith(serializeFailureUint8, decoded)
 		return 0
 	}
-	return uint8(value)
+	return uint8(decoded)
 }

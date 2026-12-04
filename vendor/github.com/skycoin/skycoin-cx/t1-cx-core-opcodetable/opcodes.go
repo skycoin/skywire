@@ -966,19 +966,24 @@ var OpcodeLifecycleTable = [...]OpcodeLifecycle{
 	{1013, "os.TerminalKeyRead", 2612010001, 0, 0},
 }
 
+// CXBuiltinName is the name a CX program calls a built-in by, an opcode such
+// as add or a library function such as osproc.Run. Programs use it, so it is
+// never renamed.
+type CXBuiltinName string
+
 // OpcodeLifecycle is one row of OpcodeLifecycleTable.
 type OpcodeLifecycle struct {
 	Number              int
-	Name                string
+	BuiltinName         CXBuiltinName
 	VersionAdded        int64
 	VersionDeprecated   int64
 	VersionReassignable int64
 }
 
-// OpcodeLifecycleLiveByName returns the live row named name.
-func OpcodeLifecycleLiveByName(name string) (OpcodeLifecycle, bool) {
+// OpcodeLifecycleLiveByName returns the live row named builtinName.
+func OpcodeLifecycleLiveByName(builtinName CXBuiltinName) (OpcodeLifecycle, bool) {
 	for _, row := range OpcodeLifecycleTable {
-		if row.Name == name && row.VersionDeprecated == 0 {
+		if row.BuiltinName == builtinName && row.VersionDeprecated == 0 {
 			return row, true
 		}
 	}
@@ -1031,19 +1036,19 @@ var OpcodeRenameTable = [...]OpcodeRename{
 
 // OpcodeRename is one row of OpcodeRenameTable.
 type OpcodeRename struct {
-	Number  int
-	OldName string
-	NewName string
-	Version int64
+	Number         int
+	BuiltinNameOld CXBuiltinName
+	BuiltinNameNew CXBuiltinName
+	Version        int64
 }
 
 // OpcodeRenamed follows the renames of the former opcode name old and returns
 // the last one, so its NewName is the current name.
-func OpcodeRenamed(old string) (OpcodeRename, bool) {
+func OpcodeRenamed(old CXBuiltinName) (OpcodeRename, bool) {
 	var last OpcodeRename
 	found := false
 	for _, rename := range OpcodeRenameTable {
-		if rename.OldName == old || (found && rename.OldName == last.NewName && rename.Number == last.Number) {
+		if rename.BuiltinNameOld == old || (found && rename.BuiltinNameOld == last.BuiltinNameNew && rename.Number == last.Number) {
 			last, found = rename, true
 		}
 	}
@@ -1062,13 +1067,13 @@ func opcodeRenamesOf(row OpcodeLifecycle) []OpcodeRename {
 }
 
 // OpcodeNameAt returns the name row had in version.
-func OpcodeNameAt(row OpcodeLifecycle, version int64) string {
+func OpcodeNameAt(row OpcodeLifecycle, version int64) CXBuiltinName {
 	for _, rename := range opcodeRenamesOf(row) {
 		if rename.Version > version {
-			return rename.OldName
+			return rename.BuiltinNameOld
 		}
 	}
-	return row.Name
+	return row.BuiltinName
 }
 
 // Named opcodes. Each value is its number in OpcodeLifecycleTable. The

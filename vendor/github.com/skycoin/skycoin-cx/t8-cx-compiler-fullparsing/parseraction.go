@@ -36,7 +36,7 @@ func ParserActionAssignmentExpression(left []ast.CXExpression, operator string, 
 							// Now an arena getter, site S1493.
 							fromExpression, err := astbuild.AST.CXAtomicOpGet(from.Index)
 							if err != nil {
-								astbuild.CompileErrorStatementAdd(astbuild.AST, err.Error())
+								astbuild.CompileErrorStatementFailureAdd(astbuild.AST, err)
 								return nil
 							}
 
@@ -65,7 +65,7 @@ func ParserActionAssignmentExpression(left []ast.CXExpression, operator string, 
 							// Now an arena getter, site S1495.
 							fromExpression, err := astbuild.AST.CXAtomicOpGet(from.Index)
 							if err != nil {
-								astbuild.CompileErrorStatementAdd(astbuild.AST, err.Error())
+								astbuild.CompileErrorStatementFailureAdd(astbuild.AST, err)
 								return nil
 							}
 
@@ -80,7 +80,7 @@ func ParserActionAssignmentExpression(left []ast.CXExpression, operator string, 
 					}
 					result = astbuild.StructLiteralAssignment(astbuild.AST, left, right)
 				} else {
-					result = astbuild.AssignmentStatement(astbuild.AST, left, operator, right)
+					result = astbuild.AssignmentStatement(astbuild.AST, left, astbuild.CXOperatorSymbolText(operator), right)
 				}
 
 				break
@@ -103,7 +103,7 @@ func ParserActionExpressionStatement(exprs []ast.CXExpression) []ast.CXExpressio
 	if len(exprs) > 0 {
 		lastFirstAtomicOp, err = astbuild.AST.CXAtomicOpFromExpressionsGet(exprs, len(exprs)-1)
 		if err != nil {
-			astbuild.CompileErrorStatementAdd(astbuild.AST, err.Error())
+			astbuild.CompileErrorStatementFailureAdd(astbuild.AST, err)
 			return nil
 		}
 	}
@@ -138,7 +138,7 @@ func ParserActionLoopCondition(exprs []ast.CXExpression) []ast.CXExpression {
 	if len(exprs) > 0 && exprs[len(exprs)-1].Type != ast.CXOperationTypeLine && !exprs[len(exprs)-1].TypeMethodCall() {
 		cxAtomicOp, err := astbuild.AST.CXAtomicOpFromExpressionsGet(exprs, len(exprs)-1)
 		if err != nil {
-			astbuild.CompileErrorStatementAdd(astbuild.AST, err.Error())
+			astbuild.CompileErrorStatementFailureAdd(astbuild.AST, err)
 			return nil
 		}
 		if astbuild.AST.CxIrState.CxIrStateFunctionGetOrNil(cxAtomicOp.Callee) == nil {
@@ -151,7 +151,7 @@ func ParserActionLoopCondition(exprs []ast.CXExpression) []ast.CXExpression {
 // ParserActionLabeledStatement labels every expression of a statement that
 // has no label yet, so a nested goto keeps its target and a nested label stays.
 func ParserActionLabeledStatement(label string, exprs []ast.CXExpression) []ast.CXExpression {
-	labelGid := astbuild.AST.CXProgramNameIntern(label)
+	labelGid := astbuild.AST.CXProgramNameIntern(ast.CXNameText(label))
 	first := -1
 	labeled := false
 	for i, expr := range exprs {
@@ -186,7 +186,7 @@ func ParserActionMultipleAssignment(targets [][]ast.CXExpression, operator strin
 		}
 	}
 	if len(values) == 1 {
-		result := astbuild.MultipleAssignmentCall(astbuild.AST, targets, operator, values[0])
+		result := astbuild.MultipleAssignmentCall(astbuild.AST, targets, astbuild.CXOperatorSymbolText(operator), values[0])
 		if operator == ":=" {
 			astbuild.ShortDeclarationShare(astbuild.AST, targets, result)
 		}
@@ -244,7 +244,7 @@ func ParserActionDeclareLocals(names []*ast.CXArgument, spec *ast.CXArgument, va
 	var result []ast.CXExpression
 	targets := make([][]ast.CXExpression, len(names))
 	for i, name := range names {
-		targets[i] = astbuild.PrimaryIdentifier(astbuild.AST, astbuild.AST.CXProgramNameText(name.Name))
+		targets[i] = astbuild.PrimaryIdentifier(astbuild.AST, astbuild.AST.CXProgramNameText(name.NameGid))
 		if spec == nil {
 			continue
 		}
@@ -282,6 +282,6 @@ func ParserActionDeclareLocals(names []*ast.CXArgument, spec *ast.CXArgument, va
 // fields that ends in a comma, which Go does not allow.
 func ParserActionStructLiteralComma(fields []ast.CXExpression, comma bool) {
 	if comma && len(fields) == 0 {
-		astbuild.AST.CXProgramCompileErrorAddLine(ast.CompileErrorCodeSyntax, astbuild.CurrentFile, astbuild.LineNo, ast.CompileErrorOperands{astbuild.AST.CXProgramCompileErrorText("unexpected comma, expected name")})
+		astbuild.AST.CXProgramCompileErrorAddLine(ast.CompileErrorCodeSyntax, astbuild.CurrentFile, astbuild.LineNo, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(astbuild.AST, "unexpected comma, expected name")})
 	}
 }

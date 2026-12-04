@@ -3,6 +3,7 @@ package ast
 import (
 	"slices"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
@@ -197,13 +198,13 @@ func PointerMake(arg *CXArgument) *CXArgument {
 // `strctName`, from package `pkgName`.
 // OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
 // Now a constructor, site S0072.
-func StructParameterMake(prgrm *CXProgram, pkgName, strctName, argName string) *CXArgument {
-	pkg, err := prgrm.PackageGet(prgrm.CXProgramNameIntern(pkgName))
+func StructParameterMake(prgrm *CXProgram, pkgName syspackages.PackageName, strctName opcodetable.CXStructName, argName opcodetable.CXParameterName) *CXArgument {
+	pkg, err := prgrm.PackageGet(prgrm.CXProgramNameIntern(CXNameText(pkgName)))
 	if err != nil {
 		panic(err)
 	}
 
-	strct, err := pkg.StructGet(prgrm, prgrm.CXProgramNameIntern(strctName))
+	strct, err := pkg.StructGet(prgrm, prgrm.CXProgramNameIntern(CXNameText(strctName)))
 	if err != nil {
 		panic(err)
 	}
@@ -211,7 +212,7 @@ func StructParameterMake(prgrm *CXProgram, pkgName, strctName, argName string) *
 	// Native function arguments are shared by every program, so this argument belongs to none.
 	// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
 	// Now a constructor call, site S0073.
-	arg := nativeArgument(prgrm.CXProgramNameIntern(argName)).TypeSet(valuetypes.STRUCT)
+	arg := nativeArgument(prgrm.CXProgramNameIntern(CXNameText(argName))).TypeSet(valuetypes.STRUCT)
 	// arg.DeclarationSpecifiers = append(arg.DeclarationSpecifiers, constants.DeclarationStruct)
 	arg.Size = strct.StructSizeGet(prgrm)
 	arg.StructType = strct
@@ -263,11 +264,11 @@ func Param(typeCode valuetypes.Code) *CXArgument {
 // record.
 // OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
 // Now a constructor, site S0078.
-func nativeArgument(name stringpool.StringGid) *CXArgument {
+func nativeArgument(argumentName stringpool.StringGid) *CXArgument {
 	// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
 	// Now a heap literal, site S0079.
 	return &CXArgument{
-		Name:    name,
+		NameGid: argumentName,
 		Package: -1,
 	}
 }
@@ -275,26 +276,26 @@ func nativeArgument(name stringpool.StringGid) *CXArgument {
 // ArgumentMake allocates an argument named name in the CXArgumentMng of
 // prgrm, with a debug record for fileName and fileLine, and returns its Gid
 // and the pointer to fill it through.
-func ArgumentMake(prgrm *CXProgram, name stringpool.StringGid, fileName SourceFileGid, fileLine int) (CXArgumentGid, *CXArgument) {
+func ArgumentMake(prgrm *CXProgram, argumentName stringpool.StringGid, fileName SourceFileGid, fileLine int) (CXArgumentGid, *CXArgument) {
 	argDetailsGid := argumentDebugAlloc(prgrm, fileName, fileLine)
 	gid, arg := prgrm.CXArgumentAlloc()
-	arg.Name = name
+	arg.NameGid = argumentName
 	arg.Package = -1
 	arg.ArgDetails = argDetailsGid
 	return gid, arg
 }
 
 // FieldMake allocates an argument of type typeCode like ArgumentMake.
-func FieldMake(prgrm *CXProgram, name stringpool.StringGid, typeCode valuetypes.Code, fileName SourceFileGid, fileLine int) (CXArgumentGid, *CXArgument) {
-	gid, arg := ArgumentMake(prgrm, name, fileName, fileLine)
+func FieldMake(prgrm *CXProgram, fieldName stringpool.StringGid, typeCode valuetypes.Code, fileName SourceFileGid, fileLine int) (CXArgumentGid, *CXArgument) {
+	gid, arg := ArgumentMake(prgrm, fieldName, fileName, fileLine)
 	arg.Type = typeCode
 	return gid, arg
 }
 
 // GlobalMake allocates a global of type typeCode like ArgumentMake and gives
 // it the next offset in the heap segment.
-func GlobalMake(prgrm *CXProgram, name stringpool.StringGid, typeCode valuetypes.Code, fileName SourceFileGid, fileLine int) (CXArgumentGid, *CXArgument) {
-	gid, global := FieldMake(prgrm, name, typeCode, fileName, fileLine)
+func GlobalMake(prgrm *CXProgram, globalName stringpool.StringGid, typeCode valuetypes.Code, fileName SourceFileGid, fileLine int) (CXArgumentGid, *CXArgument) {
+	gid, global := FieldMake(prgrm, globalName, typeCode, fileName, fileLine)
 	global.Size = typeCode.Size()
 	global.Offset = prgrm.Heap.GlobalsOffset
 	prgrm.Heap.GlobalsOffset += global.Size

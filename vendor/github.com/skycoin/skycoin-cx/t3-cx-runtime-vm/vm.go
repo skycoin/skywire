@@ -8,6 +8,7 @@ package vm
 
 import (
 	"strconv"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
@@ -26,7 +27,7 @@ const (
 	// StopOutputFull asks the caller to drain MachineOutput, then Resume.
 	StopOutputFull
 	// StopTestFailed is a failed test. MachineTestFailures counts it and
-	// TestMessage returns its message. The caller prints it, then Resume.
+	// TestDescriptionBytes returns its description. The caller prints it, then Resume.
 	StopTestFailed
 	// StopDivideByZero is an integer division or modulo by zero.
 	StopDivideByZero
@@ -66,6 +67,9 @@ const (
 	// StopProgramExit is os.Exit. MachineExitCode holds its code, which the host
 	// exits with once the output is written.
 	StopProgramExit
+	// StopProgramStopped is a run its host stopped through MachineStopRequested,
+	// seen at a backward jump. It prints nothing.
+	StopProgramStopped
 	// StopCount is one past the last Stop.
 	StopCount
 )
@@ -93,22 +97,26 @@ var StopExitCodes = [StopCount]int32{
 	StopHeapExhausted:            valuetypes.CXRuntimeHeapExhaustedError,
 	StopStrParseInvalid:          valuetypes.CXRuntimeError,
 	StopProgramExit:              valuetypes.CXSuccess,
+	StopProgramStopped:           valuetypes.CXRuntimeStopped,
 }
 
-// StopMessages is what vm prints after the error string for each error
+// StopDescriptionText is what vm prints after the error string for a stop.
+type StopDescriptionText string
+
+// StopDescriptions is what vm prints after the error string for each error
 // stop, the value the panic of the old loop carried. Read only.
-var StopMessages = [StopCount]string{
+var StopDescriptions = [StopCount]StopDescriptionText{
 	StopDivideByZero:             "runtime error: integer divide by zero",
 	StopStackOverflow:            opcodetable.StackOverflowError,
 	StopOpcodeInvalid:            "invalid image opcode",
-	StopIndexNegative:            strconv.Itoa(valuetypes.CXRuntimeInvalidCast),
-	StopIndexOutOfRange:          strconv.Itoa(valuetypes.CXRuntimeSliceIndexOutOfRange),
+	StopIndexNegative:            StopDescriptionText(strconv.Itoa(valuetypes.CXRuntimeInvalidCast)),
+	StopIndexOutOfRange:          StopDescriptionText(strconv.Itoa(valuetypes.CXRuntimeSliceIndexOutOfRange)),
 	StopAddressInvalid:           "address outside the stack and data segment",
-	StopCipherHashStateInvalid:   cipherstate.HashStateInvalid{}.Error(),
-	StopCipherHashStateTableFull: cipherstate.HashStateTableFull{}.Error(),
+	StopCipherHashStateInvalid:   StopDescriptionText(cipherstate.HashStateInvalid{}.Error()),
+	StopCipherHashStateTableFull: StopDescriptionText(cipherstate.HashStateTableFull{}.Error()),
 	StopNetReplayRecordMismatch:  "the net replay record has no such update, or one of its entries names a socket the program did not open",
 	StopHeapExhausted:            "out of memory",
-	StopStrParseInvalid:          strconv.Itoa(valuetypes.CXRuntimeError),
+	StopStrParseInvalid:          StopDescriptionText(strconv.Itoa(valuetypes.CXRuntimeError)),
 }
 
 // Resumable reports whether the caller may Resume after stop.
@@ -181,6 +189,15 @@ type Machine struct {
 	MachineHeapPressureLimit valuetypes.Pointer
 	MachineHeapRequest       uint64
 	MachineHeapCollector     HeapCollector
+	// MachineHeapFreeRatioMinimum and MachineHeapFreeRatioMaximum keep the
+	// free part of the heap between them after a collection, as the old loop
+	// does with the ratios of its program.
+	MachineHeapFreeRatioMinimum float32
+	MachineHeapFreeRatioMaximum float32
+	// MachineStopRequested stops the run with StopProgramStopped at the next
+	// backward jump once another goroutine sets it. It is never nil.
+	MachineStopRequested      *atomic.Bool
+	machineStopRequestedNever atomic.Bool
 	// MachineExitCode is the code of the os.Exit that stopped the run with
 	// StopProgramExit.
 	MachineExitCode int32
@@ -214,6 +231,9 @@ func MachineNew(image *ir.Image, outputSize int) *Machine {
 	machine := &Machine{MachineImage: image}
 	machine.machineDataEnd = ir.ImageDataEnd(image)
 	machine.MachineHostProvider = machineHostProviderDefault()
+	machine.MachineHeapFreeRatioMinimum = opcodetable.MinHeapFreeRatio
+	machine.MachineHeapFreeRatioMaximum = opcodetable.MaxHeapFreeRatio
+	machine.MachineStopRequested = &machine.machineStopRequestedNever
 	machine.machineHeapEnd = machine.machineDataEnd + image.ImageHeapSize
 	machine.MachineMemory = make([]byte, int(ir.ImageScratchStart(image))+int(image.ImageScratchSize)+ir.ImageCheckTailSize)
 	machine.MachineOutput = make([]byte, 0, max(outputSize, MachineOutputMin))
@@ -273,9 +293,9 @@ func (machine *Machine) Resume() (Stop, uint32) {
 	}
 }
 
-// TestMessage returns the message of the test that stopped the run, the
+// TestDescriptionBytes returns the message of the test that stopped the run, the
 // bytes of a str in memory. It is empty for an empty or null str.
-func (machine *Machine) TestMessage() []byte {
+func (machine *Machine) TestDescriptionBytes() []byte {
 	in := &machine.MachineImage.ImageFuncs[machine.MachineFunction].FuncCode[machine.MachinePc]
 	address := in.InstrC
 	if in.InstrMode&ir.InstrModeFrameC != 0 {
@@ -291,15 +311,15 @@ func memoryStr(mem []byte, address uint32) []byte {
 	if uint64(address)+uint64(valuetypes.PointerSize) > size {
 		return nil
 	}
-	object := uint64(valuetypes.PtrRead(mem, valuetypes.Pointer(address)))
-	if object == 0 || object+uint64(valuetypes.ObjectHeaderSize) > size {
+	heapObjectAddress := uint64(valuetypes.PtrRead(mem, valuetypes.Pointer(address)))
+	if heapObjectAddress == 0 || heapObjectAddress+uint64(valuetypes.ObjectHeaderSize) > size {
 		return nil
 	}
-	objectSize := uint64(valuetypes.ObjectSizeRead(mem, valuetypes.Pointer(object)))
-	if objectSize < uint64(valuetypes.ObjectHeaderSize) || object+objectSize > size {
+	objectSize := uint64(valuetypes.ObjectSizeRead(mem, valuetypes.Pointer(heapObjectAddress)))
+	if objectSize < uint64(valuetypes.ObjectHeaderSize) || heapObjectAddress+objectSize > size {
 		return nil
 	}
-	return mem[object+uint64(valuetypes.ObjectHeaderSize) : object+objectSize]
+	return mem[heapObjectAddress+uint64(valuetypes.ObjectHeaderSize) : heapObjectAddress+objectSize]
 }
 
 // stopAt saves where the loop stopped. pc is one past the instruction, and

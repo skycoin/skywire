@@ -54,20 +54,20 @@ func finalOffsetEscapedPointer(prgrm *CXProgram, fp valuetypes.Pointer, argTypeS
 // the GC pressure, see docs/GarbageCollector.md.
 func EscapedAllocate(prgrm *CXProgram, fp valuetypes.Pointer, offset valuetypes.Pointer, size valuetypes.Pointer) {
 	objectSize := valuetypes.ObjectHeaderSize + size
-	object := SequenceAllocate(prgrm, objectSize)
-	if object == 0 {
+	heapObjectAddress := SequenceAllocate(prgrm, objectSize)
+	if heapObjectAddress == 0 {
 		return
 	}
-	header := valuetypes.ObjectHeaderGet(prgrm.Memory, object)
+	header := valuetypes.ObjectHeaderGet(prgrm.Memory, heapObjectAddress)
 	for c := range header {
 		header[c] = 0
 	}
-	valuetypes.ObjectSizeWrite(prgrm.Memory, object, objectSize)
-	payload := valuetypes.ObjectPayloadGet(prgrm.Memory, object, size)
+	valuetypes.ObjectSizeWrite(prgrm.Memory, heapObjectAddress, objectSize)
+	payload := valuetypes.ObjectPayloadGet(prgrm.Memory, heapObjectAddress, size)
 	for c := range payload {
 		payload[c] = 0
 	}
-	valuetypes.PtrWrite(prgrm.Memory, fp+OffsetEscapedSlot(offset), object)
+	valuetypes.PtrWrite(prgrm.Memory, fp+OffsetEscapedSlot(offset), heapObjectAddress)
 }
 
 // PointerOfAddress returns the pointer to the value at address. A pointer to

@@ -65,11 +65,11 @@ func (s *state) sliceLength(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, 
 			return code, reason
 		}
 		p.placeSize = machinePointerSize
-		var value operand
-		if code, value, reason = s.placeRead(code, p); reason != ReasonNone {
+		var placeOperand operand
+		if code, placeOperand, reason = s.placeRead(code, p); reason != ReasonNone {
 			return code, reason
 		}
-		operandSet(&in, 0, value)
+		operandSet(&in, 0, placeOperand)
 	}
 	code, destination, store, reason := s.writeBegin(code, outputs[0], 4)
 	if reason != ReasonNone {
@@ -181,19 +181,19 @@ func (s *state) sliceAppend(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, 
 			return code, reason
 		}
 		p.placeSize = elementSize
-		var value operand
-		if code, value, reason = s.placeRead(code, p); reason != ReasonNone {
+		var placeOperand operand
+		if code, placeOperand, reason = s.placeRead(code, p); reason != ReasonNone {
 			return code, reason
 		}
 		if count == 1 {
-			elements = value
+			elements = placeOperand
 			break
 		}
 		if i == 0 {
 			elements = operand{operandOffset: s.scratch(count * elementSize), operandSize: count * elementSize}
 		}
 		move := ir.Instr{InstrOpcode: ir.OpcodeMove, InstrN: elementSize, InstrC: elements.operandOffset + uint32(i)*elementSize}
-		operandSet(&move, 0, value)
+		operandSet(&move, 0, placeOperand)
 		code = append(code, move)
 	}
 	code, destination, store, reason := s.writeBegin(code, outputs[0], machinePointerSize)

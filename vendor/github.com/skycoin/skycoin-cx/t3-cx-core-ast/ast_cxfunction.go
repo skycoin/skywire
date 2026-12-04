@@ -22,15 +22,15 @@ func (cxf CXFunction) Atomic() bool {
 // FunctionMake allocates an empty function in the program's CXFunctionMng
 // and returns its Gid and the pointer to fill it through. Parameters and
 // contents are added later.
-func FunctionMake(prgrm *CXProgram, name stringpool.StringGid, fileName SourceFileGid, fileLine int) (CXFunctionGid, *CXFunction) {
+func FunctionMake(prgrm *CXProgram, functionName stringpool.StringGid, fileName SourceFileGid, fileLine int) (CXFunctionGid, *CXFunction) {
 	gid, fn := prgrm.CXProgramFunctionAlloc()
-	fn.Name = name
+	fn.NameGid = functionName
 	fn.FileName = fileName
 	fn.FileLine = fileLine
 	// OBJMODEL: state.CXStructMng.CXStructAlloc(), phase 4 #336.
 	// Now a heap literal, site S0135.
 	fn.Inputs = &CXStruct{
-		Name: prgrm.CXProgramNameIntern(prgrm.CXProgramNameText(name) + "_Input"),
+		NameGid: prgrm.CXProgramNameIntern(prgrm.CXProgramNameText(functionName) + "_Input"),
 	}
 	fn.LocalVariables = []stringpool.StringGid{}
 	return gid, fn
@@ -42,35 +42,21 @@ func FunctionMake(prgrm *CXProgram, name stringpool.StringGid, fileName SourceFi
 // ExpressionsGet is not used
 func (fn *CXFunction) ExpressionsGet(prgrm *CXProgram) ([]CXExpression, error) {
 	if fn.Expressions == nil {
-		return nil, fmt.Errorf("function '%s' has no expressions", prgrm.CXProgramNameText(fn.Name))
+		return nil, fmt.Errorf("function '%s' has no expressions", prgrm.CXProgramNameText(fn.NameGid))
 	}
 
 	return fn.Expressions, nil
 
 }
 
-// ExpressionByLabelGet
-func (fn *CXFunction) ExpressionByLabelGet(prgrm *CXProgram, lbl string) (*CXExpression, error) {
-	if fn.Expressions == nil {
-		return nil, fmt.Errorf("function '%s' has no expressions", prgrm.CXProgramNameText(fn.Name))
-	}
-
-	for _, expr := range fn.Expressions {
-		if prgrm.CXProgramNameText(expr.LabelGet(prgrm)) == lbl {
-			return &expr, nil
-		}
-	}
-	return nil, fmt.Errorf("expression '%s' not found in function '%s'", lbl, prgrm.CXProgramNameText(fn.Name))
-}
-
 // ExpressionByLineGet ...
 func (fn *CXFunction) ExpressionByLineGet(prgrm *CXProgram, line int) (*CXExpression, error) {
 	if fn.Expressions == nil {
-		return nil, fmt.Errorf("function '%s' has no expressions", prgrm.CXProgramNameText(fn.Name))
+		return nil, fmt.Errorf("function '%s' has no expressions", prgrm.CXProgramNameText(fn.NameGid))
 	}
 
 	if line > len(fn.Expressions) {
-		return nil, fmt.Errorf("expression line number '%d' exceeds number of expressions in function '%s'", line, prgrm.CXProgramNameText(fn.Name))
+		return nil, fmt.Errorf("expression line number '%d' exceeds number of expressions in function '%s'", line, prgrm.CXProgramNameText(fn.NameGid))
 	}
 
 	return &fn.Expressions[line], nil
@@ -87,7 +73,7 @@ func (fn *CXFunction) InputAdd(prgrm *CXProgram, param *CXArgument) *CXFunction 
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0136.
 		input := prgrm.CXTypeSignatureFromArrayGet(inputIdx)
-		if input.Name == param.Name {
+		if input.NameGid == param.NameGid {
 			prgrm.CXArgBuilderRelease(param)
 			return fn
 		}
@@ -140,7 +126,7 @@ func (fn *CXFunction) OutputAdd(prgrm *CXProgram, param *CXArgument) *CXFunction
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0139.
 		output := prgrm.CXTypeSignatureFromArrayGet(outputIdx)
-		if output.Name == param.Name {
+		if output.NameGid == param.NameGid {
 			prgrm.CXArgBuilderRelease(param)
 			return fn
 		}
@@ -256,13 +242,13 @@ func (fn *CXFunction) ExpressionRemove(line int) {
 	}
 }
 
-func (fn *CXFunction) LocalVariableNameAdd(name stringpool.StringGid) {
-	fn.LocalVariables = append(fn.LocalVariables, name)
+func (fn *CXFunction) LocalVariableNameAdd(localName stringpool.StringGid) {
+	fn.LocalVariables = append(fn.LocalVariables, localName)
 }
 
-func (fn *CXFunction) LocalVariableDeclared(name stringpool.StringGid) bool {
+func (fn *CXFunction) LocalVariableDeclared(localName stringpool.StringGid) bool {
 	for _, localVar := range fn.LocalVariables {
-		if name == localVar {
+		if localName == localVar {
 			return true
 		}
 	}
@@ -270,9 +256,9 @@ func (fn *CXFunction) LocalVariableDeclared(name stringpool.StringGid) bool {
 	return false
 }
 
-func (fn *CXFunction) LocalVariableFromArrayRemove(name stringpool.StringGid) error {
+func (fn *CXFunction) LocalVariableFromArrayRemove(localName stringpool.StringGid) error {
 	for idx, localVar := range fn.LocalVariables {
-		if name == localVar {
+		if localName == localVar {
 			fn.LocalVariables = append(fn.LocalVariables[:idx], fn.LocalVariables[idx+1:]...)
 			return nil
 		}

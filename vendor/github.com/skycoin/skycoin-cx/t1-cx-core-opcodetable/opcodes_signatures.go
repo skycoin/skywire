@@ -1,6 +1,7 @@
 package opcodetable
 
 import (
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes" // thin: only Code; core types, keep
 )
 
@@ -74,12 +75,18 @@ type OpcodeParameter struct {
 	OpcodeParameterStruct uint8
 }
 
+// CXStructName is the CX source name of a struct type, such as Regexp.
+type CXStructName string
+
+// CXParameterName is the CX source name of a function parameter.
+type CXParameterName string
+
 // OpcodeParameterStruct is a struct type an opcode takes or returns, with the
 // name the parameter has.
 type OpcodeParameterStruct struct {
-	OpcodeParameterStructPackage string
-	OpcodeParameterStructType    string
-	OpcodeParameterStructName    string
+	OpcodeParameterStructPackage syspackages.PackageName
+	OpcodeParameterStructType    CXStructName
+	OpcodeParameterStructName    CXParameterName
 }
 
 // OpcodeSignature is the signature of one opcode. Its inputs and then its
@@ -125,11 +132,11 @@ func OpcodeOperatorOf(typeCode valuetypes.Code, operator int) int {
 }
 
 // OpcodeNameOf returns the name of the live opcode code, "" when none is.
-func OpcodeNameOf(code int) string {
+func OpcodeNameOf(code int) CXBuiltinName {
 	if code <= 0 || code >= len(OpcodeNameRowTable) || OpcodeNameRowTable[code] == 0 {
 		return ""
 	}
-	return OpcodeLifecycleTable[OpcodeNameRowTable[code]-1].Name
+	return OpcodeLifecycleTable[OpcodeNameRowTable[code]-1].BuiltinName
 }
 
 // OpcodeNameBytesOf returns the bytes of OpcodeNameOf without building a
@@ -148,7 +155,7 @@ var opcodeLifecycleNames = opcodeLifecycleNamesMake()
 func opcodeLifecycleNamesMake() [][]byte {
 	names := make([][]byte, len(OpcodeLifecycleTable))
 	for i := range OpcodeLifecycleTable {
-		names[i] = []byte(OpcodeLifecycleTable[i].Name)
+		names[i] = []byte(OpcodeLifecycleTable[i].BuiltinName)
 		names[i] = names[i][:len(names[i]):len(names[i])]
 	}
 	return names
@@ -157,7 +164,7 @@ func opcodeLifecycleNamesMake() [][]byte {
 // NativeName is one row of NativeNameTable, the name a program calls a
 // built-in by and its code, an opcode number or a LibraryFunctionKey.
 type NativeName struct {
-	NativeNameText string
+	NativeNameText CXBuiltinName
 	NativeNameCode int
 }
 

@@ -27,27 +27,27 @@ var cipherHashTable HashTable
 
 // cipherHashTablePrepare makes every hash of the table once, before a run.
 func cipherHashTablePrepare() {
-	for handle := range cipherHashTable.HashTableHashes {
-		if cipherHashTable.HashTableHashes[handle] == nil {
-			cipherHashTable.HashTableHashes[handle] = digest.CxHashNew()
+	for hashStateIndex := range cipherHashTable.HashTableHashes {
+		if cipherHashTable.HashTableHashes[hashStateIndex] == nil {
+			cipherHashTable.HashTableHashes[hashStateIndex] = digest.CxHashNew()
 		}
 	}
 }
 
 // cipherHashTaken returns the hash of a taken handle, or nil after it
 // raised the runtime error of a handle that names no taken state.
-func cipherHashTaken(prgrm *ast.CXProgram, handle int32) hash.Hash {
-	if !cipherstate.HashStateTaken(handle) {
+func cipherHashTaken(prgrm *ast.CXProgram, hashStateIndex int32) hash.Hash {
+	if !cipherstate.HashStateTaken(hashStateIndex) {
 		ast.RuntimeFaultRaise(prgrm, cipherstate.HashStateInvalid{})
 		return nil
 	}
-	return cipherHashTable.HashTableHashes[handle]
+	return cipherHashTable.HashTableHashes[hashStateIndex]
 }
 
 // cipherBytesView returns the elements of the []ui8 value, a view of program
 // memory. An allocation may move the slice, so a view is used before one.
-func cipherBytesView(prgrm *ast.CXProgram, value *ast.CXValue) []byte {
-	return ast.SliceElementsGet(prgrm, value.PtrGet(prgrm), 1)
+func cipherBytesView(prgrm *ast.CXProgram, cxValue *ast.CXValue) []byte {
+	return ast.SliceElementsGet(prgrm, cxValue.PtrGet(prgrm), 1)
 }
 
 // cipherBytesOutput writes a new []ui8 holding data to output. data is never
@@ -94,13 +94,13 @@ func OpCipherHashOfBytes(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // OpCipherHashStateNew is cipher.HashStateNew, a new incremental hash.
 func OpCipherHashStateNew(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	handle, free := cipherstate.HashStateNew()
+	hashStateIndex, free := cipherstate.HashStateNew()
 	if !free {
 		ast.RuntimeFaultRaise(prgrm, cipherstate.HashStateTableFull{})
 		return
 	}
-	cipherHashTable.HashTableHashes[handle].Reset()
-	outputs[0].I32Set(prgrm, handle)
+	cipherHashTable.HashTableHashes[hashStateIndex].Reset()
+	outputs[0].I32Set(prgrm, hashStateIndex)
 }
 
 // OpCipherHashStateWrite is cipher.HashStateWrite, which adds a []ui8 to a

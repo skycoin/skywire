@@ -154,7 +154,7 @@ func DerefSizeSliceGet(prgrm *CXProgram, typeSignature *CXTypeSignature) valuety
 			return derefSizeSliceOfArg(prgrm, fld.AssignmentElementGet(prgrm))
 		}
 	} else if typeSignature.Type == TypeSliceAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0369.
 		sliceDetails := prgrm.CXTypeSignatureArrayFromArrayGet(typeSignature.Meta)
 		if len(sliceDetails.Lengths) > 1 && (len(sliceDetails.Lengths)-len(sliceDetails.Indexes)) > 1 {
@@ -162,7 +162,7 @@ func DerefSizeSliceGet(prgrm *CXProgram, typeSignature *CXTypeSignature) valuety
 		}
 		return valuetypes.Code(sliceDetails.Meta).Size()
 	} else if typeSignature.Type == TypePointerSliceAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0370.
 		sliceDetails := prgrm.CXTypeSignatureArrayFromArrayGet(typeSignature.Meta)
 		if len(sliceDetails.Lengths) > 1 && (len(sliceDetails.Lengths)-len(sliceDetails.Indexes)) > 1 {
@@ -196,12 +196,12 @@ func FinalOffsetChecked(prgrm *CXProgram, fp valuetypes.Pointer, argTypeSig *CXT
 
 // offsetIndexFromI32 is types.I32ToPtrCast for an index. A negative index
 // records CXRuntimeInvalidCast in *fault and counts as 0.
-func offsetIndexFromI32(value int32, fault *int) valuetypes.Pointer {
-	if value < 0 {
+func offsetIndexFromI32(requestedIndex int32, fault *int) valuetypes.Pointer {
+	if requestedIndex < 0 {
 		offsetFaultSet(fault, valuetypes.CXRuntimeInvalidCast)
 		return 0
 	}
-	return valuetypes.Pointer(value)
+	return valuetypes.Pointer(requestedIndex)
 }
 
 // offsetFaultSet records code in *fault unless an earlier fault is there.
@@ -214,12 +214,12 @@ func offsetFaultSet(fault *int, code int) {
 // offsetArrayIndex is value as an index of an array dimension of length
 // elements. Outside it, it records its CX error in *fault. Length 0
 // is a slice field, which the slice check after it checks.
-func offsetArrayIndex(value int32, length valuetypes.Pointer, fault *int) valuetypes.Pointer {
-	if valuetypes.Pointer(uint32(value)) < length || (length == 0 && value >= 0) {
-		return valuetypes.Pointer(value)
+func offsetArrayIndex(requestedIndex int32, length valuetypes.Pointer, fault *int) valuetypes.Pointer {
+	if valuetypes.Pointer(uint32(requestedIndex)) < length || (length == 0 && requestedIndex >= 0) {
+		return valuetypes.Pointer(requestedIndex)
 	}
-	if value < 0 {
-		return offsetIndexFromI32(value, fault)
+	if requestedIndex < 0 {
+		return offsetIndexFromI32(requestedIndex, fault)
 	}
 	offsetSliceIndexCheck(false, fault)
 	return 0
@@ -274,7 +274,7 @@ func finalOffsetCompute(prgrm *CXProgram, fp valuetypes.Pointer, oldArg *CXArgum
 	} else if argTypeSig.Type == TypeArrayAtomic {
 		argTypeSigOffset := frameAddress(prgrm, fp, argTypeSig.Offset)
 
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0373.
 		arrDetails := prgrm.CXTypeSignatureArrayFromArrayGet(argTypeSig.Meta)
 		indexesLen := len(arrDetails.Indexes)
@@ -299,7 +299,7 @@ func finalOffsetCompute(prgrm *CXProgram, fp valuetypes.Pointer, oldArg *CXArgum
 		if argTypeSig.Deref {
 			finalOffset = valuetypes.PtrRead(prgrm.Memory, finalOffset)
 
-			// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+			// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 			// Now an arena getter, site S0375.
 			arrDetails := prgrm.CXTypeSignatureArrayFromArrayGet(argTypeSig.Meta)
 			indexesLen := len(arrDetails.Indexes)
@@ -327,7 +327,7 @@ func finalOffsetCompute(prgrm *CXProgram, fp valuetypes.Pointer, oldArg *CXArgum
 	} else if argTypeSig.Type == TypeSliceAtomic {
 		argTypeSigOffset := frameAddress(prgrm, fp, argTypeSig.Offset)
 
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0377.
 		return finalOffsetSliceIndexes(prgrm, fp, argTypeSigOffset, prgrm.CXTypeSignatureArrayFromArrayGet(argTypeSig.Meta), fault)
 	} else if argTypeSig.Type == TypePointerSliceAtomic {
@@ -351,7 +351,7 @@ func finalOffsetCompute(prgrm *CXProgram, fp valuetypes.Pointer, oldArg *CXArgum
 	} else if argTypeSig.Type == TypeStruct {
 		argTypeSigOffset := frameAddress(prgrm, fp, argTypeSig.Offset)
 
-		// OBJMODEL: state.CXTypeSignature_StructMng.CXTypeSignature_StructGet(gid), phase 5 #322.
+		// OBJMODEL: state.CXTypeSignatureStructMng.CXTypeSignatureStructGet(gid), phase 5 #322.
 		// Now an arena getter, site S0379.
 		structDetails := prgrm.CXTypeSignatureStructFromArrayGet(argTypeSig.Meta)
 		for _, fldIdx := range structDetails.Fields {
@@ -374,7 +374,7 @@ func finalOffsetCompute(prgrm *CXProgram, fp valuetypes.Pointer, oldArg *CXArgum
 			}
 		}
 
-		// OBJMODEL: state.CXTypeSignature_StructMng.CXTypeSignature_StructGet(gid), phase 5 #322.
+		// OBJMODEL: state.CXTypeSignatureStructMng.CXTypeSignatureStructGet(gid), phase 5 #322.
 		// Now an arena getter, site S0381.
 		structDetails := prgrm.CXTypeSignatureStructFromArrayGet(argTypeSig.Meta)
 		for _, fldIdx := range structDetails.Fields {
@@ -419,7 +419,7 @@ func finalOffsetCompute(prgrm *CXProgram, fp valuetypes.Pointer, oldArg *CXArgum
 
 // finalOffsetSliceIndexes applies the indexes of sliceDetails to the slice
 // variable at offset and returns the address of the element.
-func finalOffsetSliceIndexes(prgrm *CXProgram, fp valuetypes.Pointer, offset valuetypes.Pointer, sliceDetails *CXTypeSignature_Array, fault *int) valuetypes.Pointer {
+func finalOffsetSliceIndexes(prgrm *CXProgram, fp valuetypes.Pointer, offset valuetypes.Pointer, sliceDetails *CXTypeSignatureArray, fault *int) valuetypes.Pointer {
 	eltSize := valuetypes.Code(sliceDetails.Meta).Size()
 	for i := 0; i < len(sliceDetails.Indexes); i++ {
 		// The elements of an outer slice are pointers to the inner slices.

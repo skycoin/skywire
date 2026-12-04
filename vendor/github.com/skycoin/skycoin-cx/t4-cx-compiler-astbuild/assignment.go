@@ -21,7 +21,7 @@ import (
 func assignStructLiteralFields(prgrm *ast.CXProgram, toExprs []ast.CXExpression, fromExprs []ast.CXExpression, structLiteralName stringpool.StringGid) []ast.CXExpression {
 	toExpression, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, 0)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -33,7 +33,7 @@ func assignStructLiteralFields(prgrm *ast.CXProgram, toExprs []ast.CXExpression,
 		// Now an arena getter, site S0512.
 		expression, err := prgrm.CXAtomicOpGet(fromExpr.Index)
 		if err != nil {
-			CompileErrorStatementAdd(prgrm, err.Error())
+			CompileErrorStatementFailureAdd(prgrm, err)
 			return nil
 		}
 
@@ -47,8 +47,8 @@ func assignStructLiteralFields(prgrm *ast.CXProgram, toExprs []ast.CXExpression,
 
 			// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
 			// Now an arena getter, site S1634.
-			prgrm.CXArgGet(ast.CXArgumentIndex(expressionOutputIdx)).Name = structLiteralName
-			expressionOutput.Name = structLiteralName
+			prgrm.CXArgGet(ast.CXArgumentIndex(expressionOutputIdx)).NameGid = structLiteralName
+			expressionOutput.NameGid = structLiteralName
 
 			// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 			// Now an arena getter, site S0514.
@@ -113,13 +113,13 @@ func StructLiteralAssignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, f
 	// Now an arena getter, site S0517.
 	lastFromExpression, err := prgrm.CXAtomicOpGet(lastFromExpr.Index)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
 	toExpression, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, 0)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -145,7 +145,7 @@ func StructLiteralAssignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, f
 	// If the last expression in `fromExprs` is declared as pointer
 	// then it means the whole struct literal needs to be passed by reference.
 	if !declarationSpecifierFound(lastFromExpressionOutputArg.AssignmentElementGet(prgrm), opcodetable.DeclarationPointer) {
-		return assignStructLiteralFields(prgrm, toExprs, fromExprs, toExpressionOutputTypeSig.Name)
+		return assignStructLiteralFields(prgrm, toExprs, fromExprs, toExpressionOutputTypeSig.NameGid)
 	} else {
 		// And we also need an auxiliary variable to point to,
 		// otherwise we'd be trying to assign the fields to a nil value.
@@ -172,7 +172,7 @@ func StructLiteralAssignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, f
 		prgrm.CXAtomicOps[declExpressionIdx].Package = lastFromExpression.Package
 		prgrm.CXAtomicOps[declExpressionIdx].OutputAdd(prgrm, auxTypeSigIdx)
 
-		_, out := ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.Name, lastFromCXLine.FileName, lastFromCXLine.LineNumber)
+		_, out := ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.NameGid, lastFromCXLine.FileName, lastFromCXLine.LineNumber)
 		out.Package = lastFromExpression.Package
 		outTypeSigIdx := ast.CXTypeSignatureOfCXArgBuilderAlloc(prgrm, out)
 
@@ -209,7 +209,7 @@ func StructLiteralAssignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, f
 func ArrayLiteralAssignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, fromExprs []ast.CXExpression) []ast.CXExpression {
 	toExpression, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, 0)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -222,7 +222,7 @@ func ArrayLiteralAssignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, fr
 		// Now an arena getter, site S0532.
 		expression, err := prgrm.CXAtomicOpGet(expr.Index)
 		if err != nil {
-			CompileErrorStatementAdd(prgrm, err.Error())
+			CompileErrorStatementFailureAdd(prgrm, err)
 			return nil
 		}
 
@@ -239,8 +239,8 @@ func ArrayLiteralAssignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, fr
 
 		// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
 		// Now an arena getter, site S1639.
-		prgrm.CXArgGet(ast.CXArgumentIndex(expressionOutputIdx)).Name = toExpressionOutput.Name
-		expressionOutput.Name = toExpressionOutput.Name
+		prgrm.CXArgGet(ast.CXArgumentIndex(expressionOutputIdx)).NameGid = toExpressionOutput.NameGid
+		expressionOutput.NameGid = toExpressionOutput.NameGid
 		// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
 		// Now an arena getter, site S1640.
 		prgrm.CXArgGet(ast.CXArgumentIndex(expressionOutputIdx)).DereferenceOperations = append(prgrm.CXArgGet(ast.CXArgumentIndex(expressionOutputIdx)).DereferenceOperations, opcodetable.DerefArray)
@@ -269,7 +269,7 @@ func ShortAssignment(prgrm *ast.CXProgram, expr *ast.CXExpression, exprCXLine *a
 
 	toExpression, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, len(toExprs)-1)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -321,7 +321,7 @@ func ShortAssignment(prgrm *ast.CXProgram, expr *ast.CXExpression, exprCXLine *a
 			typeSigIdx = ast.CXTypeSignatureOfCXArgBuilderAlloc(prgrm, sym)
 		} else if fromResultTypeSig.Type == ast.TypeAtomic || fromResultTypeSig.Type == ast.TypePointerAtomic {
 			_, newTypeSig := prgrm.CXTypeSignatureCopyAlloc(fromResultTypeSig)
-			newTypeSig.Name = temporaryVariableNameGenerate(prgrm, opcodetable.LocalPrefix)
+			newTypeSig.NameGid = temporaryVariableNameGenerate(prgrm, opcodetable.LocalPrefix)
 			newTypeSig.Package = ast.CXPackageIndex(pkg.Index)
 			typeSigIdx = newTypeSig.Index
 		} else {
@@ -360,7 +360,7 @@ func getOutputTypeAt(prgrm *ast.CXProgram, expr *ast.CXExpression, index int) *a
 	// Now an arena getter, site S0544.
 	expression, err := prgrm.CXAtomicOpGet(expr.Index)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 	expressionOperator := prgrm.CxIrState.CxIrStateFunctionGetOrNil(expression.Callee)
@@ -398,7 +398,7 @@ func getOutputTypeAt(prgrm *ast.CXProgram, expr *ast.CXExpression, index int) *a
 func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExprs []ast.CXExpression, fromExprs []ast.CXExpression, outputIndex int) []ast.CXExpression {
 	toExpression, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, 0)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -420,12 +420,12 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 
 	fn, err := prgrm.CurrentFunctionGet()
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
 	// Add name in fn.LocalVariables since its a new local declaration
-	fn.LocalVariableNameAdd(toExpressionOutputTypeSig.Name)
+	fn.LocalVariableNameAdd(toExpressionOutputTypeSig.NameGid)
 
 	var typeSigIdx ast.CXTypeSignatureIndex
 	if fromExpressionOperator == nil {
@@ -439,7 +439,7 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 			fromExpressionOutputArg = prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(fromExpressionOutputTypeSig.Meta))
 
 			// then it's a literal
-			_, sym = ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.Name, CurrentFile, LineNo)
+			_, sym = ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.NameGid, CurrentFile, LineNo)
 			sym.TypeSet(fromExpressionOutputArg.Type)
 			if len(fromExpressionOutputArg.Fields) > 0 {
 				// x := f().y, which ShortDeclarationComplete types from the field.
@@ -459,7 +459,7 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 			typeSigIdx = ast.CXTypeSignatureOfCXArgAlloc(prgrm, sym)
 		} else if t, ok := shortDeclarationPointerType(prgrm, fromExpressionOutputTypeSig); ok && fromExpressionOutputTypeSig.PassBy == opcodetable.PassByReference {
 			// x := &p of a pointer p is a pointer to a pointer.
-			_, sym = ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.Name, CurrentFile, LineNo)
+			_, sym = ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.NameGid, CurrentFile, LineNo)
 			sym.Type, sym.PointerTargetType, sym.Size, sym.StructType = t.typeCode, t.pointerTargetType, t.size, t.structType
 			sym.DeclarationSpecifiers, sym.Lengths = t.specs, t.lengths
 			sym.Package = ast.CXPackageIndex(pkg.Index)
@@ -467,11 +467,11 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 			typeSigIdx = ast.CXTypeSignatureOfCXArgAlloc(prgrm, sym)
 		} else if fromExpressionOutputTypeSig.Type == ast.TypeAtomic {
 			_, newTypeSig := prgrm.CXTypeSignatureCopyAlloc(fromExpressionOutputTypeSig)
-			newTypeSig.Name = toExpressionOutputTypeSig.Name
+			newTypeSig.NameGid = toExpressionOutputTypeSig.NameGid
 			typeSigIdx = newTypeSig.Index
 		} else if fromExpressionOutputTypeSig.Type == ast.TypePointerAtomic {
 			_, newTypeSig := prgrm.CXTypeSignatureCopyAlloc(fromExpressionOutputTypeSig)
-			newTypeSig.Name = toExpressionOutputTypeSig.Name
+			newTypeSig.NameGid = toExpressionOutputTypeSig.NameGid
 			typeSigIdx = newTypeSig.Index
 		} else {
 			CompileErrorStatementAdd(prgrm, "type is not known")
@@ -492,7 +492,7 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 			outType := outTypeArg.Type
 			outTypeIsSlice := outTypeArg.SliceTyped()
 
-			_, sym = ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.Name, CurrentFile, LineNo)
+			_, sym = ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.NameGid, CurrentFile, LineNo)
 			sym.TypeSet(outType)
 			if outType == valuetypes.UNDEFINED && shortDeclarationOperatorChained(prgrm, fromExprs) {
 				// x := a + b + c, which ShortDeclarationComplete types from the
@@ -550,13 +550,13 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 			typeSigIdx = ast.CXTypeSignatureOfCXArgAlloc(prgrm, sym)
 		} else if outTypeSig.Type == ast.TypeAtomic || outTypeSig.Type == ast.TypeArrayAtomic || outTypeSig.Type == ast.TypeSliceAtomic || outTypeSig.Type == ast.TypeStruct || outTypeSig.Type == ast.TypePointerStruct || outTypeSig.Type == ast.TypePointerArrayAtomic || outTypeSig.Type == ast.TypePointerSliceAtomic {
 			_, newTypeSig := prgrm.CXTypeSignatureCopyAlloc(outTypeSig)
-			newTypeSig.Name = toExpressionOutputTypeSig.Name
+			newTypeSig.NameGid = toExpressionOutputTypeSig.NameGid
 			typeSigIdx = newTypeSig.Index
 		} else if outTypeSig.Type == ast.TypePointerAtomic {
 			// TODO: recheck if this should be pointer
 			// or the atomic type its pointing to.
 			_, newTypeSig := prgrm.CXTypeSignatureCopyAlloc(outTypeSig)
-			newTypeSig.Name = toExpressionOutputTypeSig.Name
+			newTypeSig.NameGid = toExpressionOutputTypeSig.NameGid
 			typeSigIdx = newTypeSig.Index
 		} else {
 			CompileErrorStatementAdd(prgrm, "type is not known")
@@ -594,7 +594,7 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 		// Now an arena getter, site S0576.
 		toExprAtomicOp, err := prgrm.CXAtomicOpGet(toExpr.Index)
 		if err != nil {
-			CompileErrorStatementAdd(prgrm, err.Error())
+			CompileErrorStatementFailureAdd(prgrm, err)
 			return nil
 		}
 
@@ -636,7 +636,7 @@ func assignmentResolve(prgrm *ast.CXProgram, toExprs []ast.CXExpression, fromExp
 
 	toLastExpr, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, len(toExprs)-1)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -803,7 +803,7 @@ func assignmentResolve(prgrm *ast.CXProgram, toExprs []ast.CXExpression, fromExp
 					prgrm.CXArgGet(ast.CXArgumentIndex(toExpressionOutputIdx)).PointerTargetType = valuetypes.Code(fromExpressionOperatorOutputTypeSig.Meta)
 				}
 			} else if fromExpressionOperatorOutputTypeSig.Type == ast.TypeSliceAtomic {
-				// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+				// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 				// Now an arena getter, site S0587.
 				sliceDetails := prgrm.CXTypeSignatureArrayFromArrayGet(fromExpressionOperatorOutputTypeSig.Meta)
 
@@ -919,14 +919,14 @@ func checkIfFunctionCallNeedsAnOutput(prgrm *ast.CXProgram, fromExpressionOperat
 //			  		  	 expression will be added.
 //	assignOp - the assignment operator, "=", ":=", ">>=","<<=",
 //			   "+=","-=","*=","/=","%=","&=","^=", and "|=".
-func Assignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, assignOp string, fromExprs []ast.CXExpression) []ast.CXExpression {
+func Assignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, assignOp CXOperatorSymbolText, fromExprs []ast.CXExpression) []ast.CXExpression {
 	if len(toExprs) == 0 || len(fromExprs) == 0 {
 		CompileErrorStatementAdd(prgrm, "assignment without a target or a value")
 		return nil
 	}
 	toExpression, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, 0)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -960,7 +960,7 @@ func Assignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, assignOp strin
 		// y := noout() still declares y, as a placeholder, so its uses are no errors.
 		target := prgrm.CXTypeSignatureFromArrayGet(toExpression.OutputsGet(prgrm)[0])
 		file, line := ast.CXArgumentDebugFileGidLine(prgrm, target.ArgDetails)
-		_, declarator := ast.ArgumentMake(prgrm, target.Name, file, line)
+		_, declarator := ast.ArgumentMake(prgrm, target.NameGid, file, line)
 		placeholder := declarationSpecifiersPlaceholder(prgrm, file, line)
 		placeholder.Type = valuetypes.INVALID
 		return append(LocalDeclare(prgrm, declarator, placeholder, nil, false), fromExprs...)
@@ -968,7 +968,7 @@ func Assignment(prgrm *ast.CXProgram, toExprs []ast.CXExpression, assignOp strin
 
 	pkg, err := prgrm.CurrentPackageGet()
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -1056,7 +1056,7 @@ func ShortDeclarationShare(prgrm *ast.CXProgram, targets [][]ast.CXExpression, e
 		if err != nil || prgrm.CxIrState.CxIrStateFunctionGetOrNil(op.Callee) != nil || len(op.OutputsGet(prgrm)) != 1 {
 			continue
 		}
-		names = append(names, prgrm.CXTypeSignatureFromArrayGet(op.OutputsGet(prgrm)[0]).Name)
+		names = append(names, prgrm.CXTypeSignatureFromArrayGet(op.OutputsGet(prgrm)[0]).NameGid)
 	}
 	last := -1
 	for i := range exprs {
@@ -1070,7 +1070,7 @@ func ShortDeclarationShare(prgrm *ast.CXProgram, targets [][]ast.CXExpression, e
 		if prgrm.CxIrState.CxIrStateFunctionGetOrNil(op.Callee) != nil || len(op.InputsGet(prgrm)) != 0 || len(op.OutputsGet(prgrm)) != 1 {
 			continue
 		}
-		if prgrm.CXTypeSignatureFromArrayGet(op.OutputsGet(prgrm)[0]).Name != names[0] {
+		if prgrm.CXTypeSignatureFromArrayGet(op.OutputsGet(prgrm)[0]).NameGid != names[0] {
 			continue
 		}
 		exprs[i].ExpressionType = ast.CXExpressionTypeShortDeclarationShared
@@ -1107,7 +1107,7 @@ func shortDeclarationAfterMethodCalls(exprs []ast.CXExpression, declarationCount
 
 // AssignmentStatement is Assignment for an assignment statement. A method
 // call assigned with = writes its result to the target, with no copy.
-func AssignmentStatement(prgrm *ast.CXProgram, toExprs []ast.CXExpression, assignOp string, fromExprs []ast.CXExpression) []ast.CXExpression {
+func AssignmentStatement(prgrm *ast.CXProgram, toExprs []ast.CXExpression, assignOp CXOperatorSymbolText, fromExprs []ast.CXExpression) []ast.CXExpression {
 	if len(toExprs) == 0 || len(fromExprs) == 0 {
 		CompileErrorStatementAdd(prgrm, "assignment without a target or a value")
 		return nil
@@ -1116,7 +1116,7 @@ func AssignmentStatement(prgrm *ast.CXProgram, toExprs []ast.CXExpression, assig
 		if callExprs := MethodCallStatement(prgrm, fromExprs); len(callExprs) < len(fromExprs) {
 			toLastExpr, err := prgrm.CXAtomicOpFromExpressionsGet(toExprs, len(toExprs)-1)
 			if err != nil {
-				CompileErrorStatementAdd(prgrm, err.Error())
+				CompileErrorStatementFailureAdd(prgrm, err)
 				return nil
 			}
 			prgrm.CXAtomicOps[callExprs[len(callExprs)-1].Index].Outputs = toLastExpr.Outputs
@@ -1133,21 +1133,21 @@ func MultipleValueName(prgrm *ast.CXProgram) stringpool.StringGid {
 }
 
 // MultipleValueRead returns the expressions that read the variable name.
-func MultipleValueRead(prgrm *ast.CXProgram, name stringpool.StringGid) []ast.CXExpression {
-	return primaryIdentifierExpressions(prgrm, name)
+func MultipleValueRead(prgrm *ast.CXProgram, multipleValueName stringpool.StringGid) []ast.CXExpression {
+	return primaryIdentifierExpressions(prgrm, multipleValueName)
 }
 
 // MultipleAssignmentCall assigns the outputs of the call that ends value to
 // targets, as in a, b = f() and a, b := f().
-func MultipleAssignmentCall(prgrm *ast.CXProgram, targets [][]ast.CXExpression, assignOp string, value []ast.CXExpression) []ast.CXExpression {
-	if len(value) == 0 || len(targets) == 0 {
+func MultipleAssignmentCall(prgrm *ast.CXProgram, targets [][]ast.CXExpression, assignOp CXOperatorSymbolText, sourceExpressions []ast.CXExpression) []ast.CXExpression {
+	if len(sourceExpressions) == 0 || len(targets) == 0 {
 		CompileErrorStatementAdd(prgrm, "assignment without a target or a value")
 		return nil
 	}
-	if value[len(value)-1].Type != ast.CXOperationTypeLine && len(value) >= 2 && value[len(value)-2].TypeMethodCall() {
-		return multipleAssignmentMethodCall(prgrm, targets, assignOp, value)
+	if sourceExpressions[len(sourceExpressions)-1].Type != ast.CXOperationTypeLine && len(sourceExpressions) >= 2 && sourceExpressions[len(sourceExpressions)-2].TypeMethodCall() {
+		return multipleAssignmentMethodCall(prgrm, targets, assignOp, sourceExpressions)
 	}
-	callIdx := value[len(value)-1].Index
+	callIdx := sourceExpressions[len(sourceExpressions)-1].Index
 	operator := prgrm.CxIrState.CxIrStateFunctionGetOrNil(prgrm.CXAtomicOps[callIdx].Callee)
 	valueCount := 1
 	if operator != nil && len(prgrm.CXAtomicOps[callIdx].OutputsGet(prgrm)) == 0 {
@@ -1163,26 +1163,26 @@ func MultipleAssignmentCall(prgrm *ast.CXProgram, targets [][]ast.CXExpression, 
 
 	pkg, err := prgrm.CurrentPackageGet()
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
-	var result []ast.CXExpression
+	var assignmentExpressions []ast.CXExpression
 	if assignOp == ":=" {
-		result = append(result, *CXLineExpressionCurrentMake(prgrm))
+		assignmentExpressions = append(assignmentExpressions, *CXLineExpressionCurrentMake(prgrm))
 	}
 	for i, target := range targets {
 		if assignOp == ":=" {
-			declExprs := shortDeclarationAssignment(prgrm, pkg, target, value, i)
+			declExprs := shortDeclarationAssignment(prgrm, pkg, target, sourceExpressions, i)
 			if len(declExprs) == 0 {
 				return nil
 			}
-			result = append(result, declExprs[0])
+			assignmentExpressions = append(assignmentExpressions, declExprs[0])
 		} else {
-			result = append(result, target[:len(target)-1]...)
+			assignmentExpressions = append(assignmentExpressions, target[:len(target)-1]...)
 		}
 		targetOp, err := prgrm.CXAtomicOpFromExpressionsGet(target, len(target)-1)
 		if err != nil {
-			CompileErrorStatementAdd(prgrm, err.Error())
+			CompileErrorStatementFailureAdd(prgrm, err)
 			return nil
 		}
 		if len(targetOp.OutputsGet(prgrm)) == 0 {
@@ -1191,27 +1191,27 @@ func MultipleAssignmentCall(prgrm *ast.CXProgram, targets [][]ast.CXExpression, 
 		}
 		prgrm.CXAtomicOps[callIdx].OutputAdd(prgrm, targetOp.OutputsGet(prgrm)[0])
 	}
-	return append(result, value...)
+	return append(assignmentExpressions, sourceExpressions...)
 }
 
 // multipleAssignmentMethodCall gives a method call one result variable per
 // target, which MethodCallResolve types, and assigns each to its target.
-func multipleAssignmentMethodCall(prgrm *ast.CXProgram, targets [][]ast.CXExpression, assignOp string, value []ast.CXExpression) []ast.CXExpression {
-	callOp := &prgrm.CXAtomicOps[value[len(value)-2].Index]
-	readOp := &prgrm.CXAtomicOps[value[len(value)-1].Index]
+func multipleAssignmentMethodCall(prgrm *ast.CXProgram, targets [][]ast.CXExpression, assignOp CXOperatorSymbolText, sourceExpressions []ast.CXExpression) []ast.CXExpression {
+	callOp := &prgrm.CXAtomicOps[sourceExpressions[len(sourceExpressions)-2].Index]
+	readOp := &prgrm.CXAtomicOps[sourceExpressions[len(sourceExpressions)-1].Index]
 	if len(readOp.OutputsGet(prgrm)) == 0 {
 		CompileErrorStatementAdd(prgrm, "a method call without a result")
 		return nil
 	}
-	names := []stringpool.StringGid{prgrm.CXTypeSignatureFromArrayGet(readOp.OutputsGet(prgrm)[0]).Name}
+	names := []stringpool.StringGid{prgrm.CXTypeSignatureFromArrayGet(readOp.OutputsGet(prgrm)[0]).NameGid}
 	for len(names) < len(targets) {
 		names = append(names, methodCallResultAdd(prgrm, callOp))
 	}
-	result := append([]ast.CXExpression(nil), value[:len(value)-1]...)
+	assignmentExpressions := append([]ast.CXExpression(nil), sourceExpressions[:len(sourceExpressions)-1]...)
 	for i, target := range targets {
-		result = append(result, AssignmentStatement(prgrm, target, assignOp, primaryIdentifierExpressions(prgrm, names[i]))...)
+		assignmentExpressions = append(assignmentExpressions, AssignmentStatement(prgrm, target, assignOp, primaryIdentifierExpressions(prgrm, names[i]))...)
 	}
-	return result
+	return assignmentExpressions
 }
 
 // assignmentPointerStructTarget types the target of x = f() where f returns
@@ -1311,7 +1311,7 @@ func ShortDeclarationTargetsInvalid(prgrm *ast.CXProgram, targets [][]ast.CXExpr
 	if err != nil {
 		return nil
 	}
-	var result []ast.CXExpression
+	var targetExpressions []ast.CXExpression
 	for _, target := range targets {
 		last := len(target) - 1
 		if last < 0 || target[last].Type == ast.CXOperationTypeLine {
@@ -1323,21 +1323,21 @@ func ShortDeclarationTargetsInvalid(prgrm *ast.CXProgram, targets [][]ast.CXExpr
 			continue
 		}
 		sig := prgrm.CXTypeSignatureFromArrayGet(outputs[0])
-		if fn.LocalVariableDeclared(sig.Name) || functionParameterNamed(prgrm, fn, sig.Name) {
+		if fn.LocalVariableDeclared(sig.NameGid) || functionParameterNamed(prgrm, fn, sig.NameGid) {
 			continue
 		}
 		file, line := ast.CXArgumentDebugFileGidLine(prgrm, sig.ArgDetails)
-		_, declarator := ast.ArgumentMake(prgrm, sig.Name, file, line)
-		result = append(result, LocalDeclare(prgrm, declarator, declarationSpecifiersMissing(prgrm, file, line), nil, false)...)
+		_, declarator := ast.ArgumentMake(prgrm, sig.NameGid, file, line)
+		targetExpressions = append(targetExpressions, LocalDeclare(prgrm, declarator, declarationSpecifiersMissing(prgrm, file, line), nil, false)...)
 	}
-	return result
+	return targetExpressions
 }
 
 // functionParameterNamed reports whether fn has a parameter or result named
 // name.
-func functionParameterNamed(prgrm *ast.CXProgram, fn *ast.CXFunction, name stringpool.StringGid) bool {
+func functionParameterNamed(prgrm *ast.CXProgram, fn *ast.CXFunction, parameterName stringpool.StringGid) bool {
 	for _, sigIdx := range append(append([]ast.CXTypeSignatureIndex(nil), fn.InputsGet(prgrm)...), fn.OutputsGet(prgrm)...) {
-		if prgrm.CXTypeSignatureFromArrayGet(sigIdx).Name == name {
+		if prgrm.CXTypeSignatureFromArrayGet(sigIdx).NameGid == parameterName {
 			return true
 		}
 	}

@@ -15,8 +15,19 @@ import (
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 )
 
+// RecordPrefixText is a fixed text that bytes of a record start with.
+type RecordPrefixText string
+
+// RecordProfileName is the sandbox profile of a recorded run, such as
+// desktop, docs/Sandbox.md section 4.
+type RecordProfileName string
+
+// RecordProviderName names a provider of a recorded run, such as host or
+// memory.
+type RecordProviderName string
+
 // RecordMagic starts every record file.
-const RecordMagic = "CXRECORD"
+const RecordMagic RecordPrefixText = "CXRECORD"
 
 // RecordFormatVersion is the version byte that follows RecordMagic. A
 // change to the encoding of a command, a result or the record takes the
@@ -31,7 +42,7 @@ const (
 
 // recordHeadDomain starts the bytes the head signature signs, so it is
 // never valid for anything else.
-const recordHeadDomain = "cx host command record head 1\n"
+const recordHeadDomain RecordPrefixText = "cx host command record head 1\n"
 
 // RecordHash is a BLAKE3-256 digest, cxhash.CxHashOfBytes.
 type RecordHash = [digest.CxHashSize]byte
@@ -40,8 +51,8 @@ type RecordHash = [digest.CxHashSize]byte
 type RecordHeader struct {
 	RecordHeaderProgramHash   RecordHash
 	RecordHeaderPolicyHash    RecordHash
-	RecordHeaderProfile       string
-	RecordHeaderProviderNames []string
+	RecordHeaderProfile       RecordProfileName
+	RecordHeaderProviderNames []RecordProviderName
 	RecordHeaderRandomSeed    [32]byte
 }
 
@@ -79,9 +90,9 @@ func RecordHead(record *Record) RecordHash {
 
 // RecordHeadSignedHash returns the hash a head signature signs.
 func RecordHeadSignedHash(head RecordHash) cipher.SHA256 {
-	message := make([]byte, 0, len(recordHeadDomain)+len(head))
-	message = append(append(message, recordHeadDomain...), head[:]...)
-	return cipher.SumSHA256(message)
+	signedBytes := make([]byte, 0, len(recordHeadDomain)+len(head))
+	signedBytes = append(append(signedBytes, recordHeadDomain...), head[:]...)
+	return cipher.SumSHA256(signedBytes)
 }
 
 // recordHeaderAppend appends the magic, the version byte and header.
@@ -92,8 +103,8 @@ func recordHeaderAppend(buffer []byte, header *RecordHeader) []byte {
 	buffer = append(buffer, header.RecordHeaderPolicyHash[:]...)
 	buffer = hostcommand.CommandBytesAppend(buffer, []byte(header.RecordHeaderProfile))
 	buffer = binary.AppendUvarint(buffer, uint64(len(header.RecordHeaderProviderNames)))
-	for _, name := range header.RecordHeaderProviderNames {
-		buffer = hostcommand.CommandBytesAppend(buffer, []byte(name))
+	for _, providerName := range header.RecordHeaderProviderNames {
+		buffer = hostcommand.CommandBytesAppend(buffer, []byte(providerName))
 	}
 	return append(buffer, header.RecordHeaderRandomSeed[:]...)
 }
@@ -150,7 +161,7 @@ func RecordWriterNew(output io.Writer, header RecordHeader) (*RecordWriter, *Rec
 
 // EntryWrite appends the entry of command, issued at stepCount, with class
 // and result, and returns its chain hash.
-func (writer *RecordWriter) EntryWrite(stepCount uint64, class hostcommand.CommandClass, command *hostcommand.Command, result *hostcommand.CommandResult) (RecordHash, *RecordError) {
+func (writer *RecordWriter) EntryWrite(stepCount uint64, class hostcommand.CommandClass, command *hostcommand.Command, commandResult *hostcommand.CommandResult) (RecordHash, *RecordError) {
 	if writer.recordWriterEnded {
 		return RecordHash{}, recordErrorNew(hostcommand.RecordErrorCodeWriterEnded, 0, "")
 	}
@@ -161,7 +172,7 @@ func (writer *RecordWriter) EntryWrite(stepCount uint64, class hostcommand.Comma
 		return RecordHash{}, recordErrorNew(hostcommand.RecordErrorCodeKindUnknown, 0, "kind %d", command.CommandKind)
 	}
 	entry := RecordEntry{RecordEntrySequence: writer.recordWriterSequence, RecordEntryStepCount: stepCount, RecordEntryClass: class, RecordEntryCommand: *command}
-	writer.recordWriterResult = hostcommand.CommandResultAppend(writer.recordWriterResult[:0], result)
+	writer.recordWriterResult = hostcommand.CommandResultAppend(writer.recordWriterResult[:0], commandResult)
 	entry.RecordEntryResultHash = digest.CxHashOfBytes(writer.recordWriterResult)
 	buffer := append(writer.recordWriterBuffer[:0], writer.recordWriterChainHash[:]...)
 	buffer = recordEntryAppend(buffer, &entry, writer.recordWriterResult)
@@ -266,7 +277,7 @@ func recordHashCheck(content []byte, position int, want RecordHash) *RecordError
 
 // recordHeaderDecode reads what recordHeaderAppend wrote.
 func recordHeaderDecode(content []byte, header *RecordHeader) (int, *RecordError) {
-	if len(content) < len(RecordMagic)+1 || string(content[:len(RecordMagic)]) != RecordMagic {
+	if len(content) < len(RecordMagic)+1 || RecordPrefixText(content[:len(RecordMagic)]) != RecordMagic {
 		return 0, recordErrorNew(hostcommand.RecordErrorCodeMagic, 0, "")
 	}
 	position := len(RecordMagic)
@@ -284,7 +295,7 @@ func recordHeaderDecode(content []byte, header *RecordHeader) (int, *RecordError
 	if code != hostcommand.RecordErrorCodeNone {
 		return 0, recordErrorNew(code, position, "the profile")
 	}
-	header.RecordHeaderProfile = string(profile)
+	header.RecordHeaderProfile = RecordProfileName(profile)
 	position += used
 	count, used, code := hostcommand.CommandUvarintDecode(content[position:])
 	if code != hostcommand.RecordErrorCodeNone {
@@ -295,11 +306,11 @@ func recordHeaderDecode(content []byte, header *RecordHeader) (int, *RecordError
 		return 0, recordErrorNew(hostcommand.RecordErrorCodeTruncated, position, "%d provider names", count)
 	}
 	for index := uint64(0); index < count; index++ {
-		name, used, code := hostcommand.CommandBytesDecode(content[position:])
+		providerName, used, code := hostcommand.CommandBytesDecode(content[position:])
 		if code != hostcommand.RecordErrorCodeNone {
 			return 0, recordErrorNew(code, position, "provider name %d", index)
 		}
-		header.RecordHeaderProviderNames = append(header.RecordHeaderProviderNames, string(name))
+		header.RecordHeaderProviderNames = append(header.RecordHeaderProviderNames, RecordProviderName(providerName))
 		position += used
 	}
 	if len(content)-position < len(header.RecordHeaderRandomSeed) {
@@ -396,12 +407,12 @@ func RecordBytes(record *Record) ([]byte, RecordHash) {
 	buffer := recordHeaderAppend(nil, &record.RecordHeader)
 	chainHash := digest.CxHashOfBytes(buffer)
 	buffer = append(buffer, chainHash[:]...)
-	var result []byte
+	var resultEncoding []byte
 	for index := range record.RecordEntries {
 		entry := &record.RecordEntries[index]
-		result = hostcommand.CommandResultAppend(result[:0], &entry.RecordEntryResult)
+		resultEncoding = hostcommand.CommandResultAppend(resultEncoding[:0], &entry.RecordEntryResult)
 		start := len(buffer) - digest.CxHashSize
-		buffer = recordEntryAppend(buffer, entry, result)
+		buffer = recordEntryAppend(buffer, entry, resultEncoding)
 		chainHash = digest.CxHashOfBytes(buffer[start:])
 		buffer = append(buffer, chainHash[:]...)
 	}
@@ -415,7 +426,7 @@ func RecordBytes(record *Record) ([]byte, RecordHash) {
 // RecordSigner says who it is. An unsigned record passes only with a zero
 // publicKey.
 func RecordVerify(record *Record, publicKey cipher.PubKey) *RecordError {
-	var result []byte
+	var resultEncoding []byte
 	buffer := recordHeaderAppend(nil, &record.RecordHeader)
 	if chainHash := digest.CxHashOfBytes(buffer); chainHash != record.RecordHeaderHash {
 		return recordErrorNew(hostcommand.RecordErrorCodeChainHash, 0, "the header hash is %x, the header gives %x", record.RecordHeaderHash, chainHash)
@@ -430,12 +441,12 @@ func RecordVerify(record *Record, publicKey cipher.PubKey) *RecordError {
 			return recordErrorNew(hostcommand.RecordErrorCodeClass, 0, "entry %d has class %d", index, entry.RecordEntryClass)
 		}
 		if hostcommand.CommandClassRecorded(entry.RecordEntryClass) {
-			result = hostcommand.CommandResultAppend(result[:0], &entry.RecordEntryResult)
-			if digest.CxHashOfBytes(result) != entry.RecordEntryResultHash {
+			resultEncoding = hostcommand.CommandResultAppend(resultEncoding[:0], &entry.RecordEntryResult)
+			if digest.CxHashOfBytes(resultEncoding) != entry.RecordEntryResultHash {
 				return recordErrorNew(hostcommand.RecordErrorCodeChainHash, 0, "entry %d: the result hash is not the hash of its result", index)
 			}
 		}
-		buffer = recordEntryAppend(append(buffer[:0], chainHash[:]...), entry, result)
+		buffer = recordEntryAppend(append(buffer[:0], chainHash[:]...), entry, resultEncoding)
 		chainHash = digest.CxHashOfBytes(buffer)
 		if chainHash != entry.RecordEntryChainHash {
 			return recordErrorNew(hostcommand.RecordErrorCodeChainHash, 0, "entry %d says %x, its content gives %x", index, entry.RecordEntryChainHash, chainHash)

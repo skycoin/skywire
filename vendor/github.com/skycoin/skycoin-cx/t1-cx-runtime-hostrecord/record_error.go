@@ -10,17 +10,21 @@ import (
 // come from files and peers, so failures are returned, see
 // docs/ErrorHandling.md.
 type RecordError struct {
-	RecordErrorCode    hostcommand.RecordErrorCode
-	RecordErrorOffset  int
-	RecordErrorMessage string
+	RecordErrorCode   hostcommand.RecordErrorCode
+	RecordErrorOffset int
+	RecordErrorText   RecordErrorReportText
 }
+
+// RecordErrorReportText is the text of a RecordError, the byte offset, what
+// its code means and the detail.
+type RecordErrorReportText string
 
 // recordErrorNew returns a RecordError at offset with the text of code and
 // a formatted detail.
 func recordErrorNew(code hostcommand.RecordErrorCode, offset int, format string, arguments ...interface{}) *RecordError {
-	message := hostcommand.RecordErrorCodeText(code)
+	report := RecordErrorReportText(hostcommand.RecordErrorCodeText(code))
 	if format != "" {
-		message += ": " + fmt.Sprintf(format, arguments...)
+		report += RecordErrorReportText(": " + fmt.Sprintf(format, arguments...))
 	}
-	return &RecordError{RecordErrorCode: code, RecordErrorOffset: offset, RecordErrorMessage: fmt.Sprintf("byte %d: %s", offset, message)}
+	return &RecordError{RecordErrorCode: code, RecordErrorOffset: offset, RecordErrorText: RecordErrorReportText(fmt.Sprintf("byte %d: %s", offset, report))}
 }

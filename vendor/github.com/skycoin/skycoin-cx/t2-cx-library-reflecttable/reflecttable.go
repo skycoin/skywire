@@ -204,11 +204,11 @@ func TypeKindGet(table []byte, typeGid int64) int32 {
 
 // TypeNameGet returns the type name Gid of type, 0 when it has no name.
 func TypeNameGet(table []byte, typeGid int64) int64 {
-	name, found := typeWord(table, typeGid, KindInvalid, TypeName)
-	if !found || name < 0 {
+	nameIndex, found := typeWord(table, typeGid, KindInvalid, TypeName)
+	if !found || nameIndex < 0 {
 		return 0
 	}
-	return interned(TypeNameTag, name)
+	return interned(TypeNameTag, nameIndex)
 }
 
 // TypeSizeInBytesGet returns the size of a value of type, -1 for no type.
@@ -223,11 +223,11 @@ func TypeAlignmentInBytesGet(table []byte, typeGid int64) int32 {
 }
 
 func typeWordOrMinus(table []byte, typeGid int64, kind int32, field int) int32 {
-	value, found := typeWord(table, typeGid, kind, field)
+	fieldWord, found := typeWord(table, typeGid, kind, field)
 	if !found {
 		return -1
 	}
-	return value
+	return fieldWord
 }
 
 // StructFieldCountGet returns the field count of a struct type, -1 for any
@@ -252,11 +252,11 @@ func structField(table []byte, structType int64, ordinal int32, field int) (int3
 // StructFieldNameGet returns the name Gid of field ordinal, 0 when there is
 // no such field.
 func StructFieldNameGet(table []byte, structType int64, ordinal int32) int64 {
-	name, found := structField(table, structType, ordinal, FieldName)
+	nameIndex, found := structField(table, structType, ordinal, FieldName)
 	if !found {
 		return 0
 	}
-	return interned(MemberNameTag, name)
+	return interned(MemberNameTag, nameIndex)
 }
 
 // StructFieldTypeGet returns the type of field ordinal, 0 when there is no
@@ -280,11 +280,11 @@ func StructFieldOffsetInBytesGet(table []byte, structType int64, ordinal int32) 
 }
 
 // StructFieldOrdinalByNameGet returns the ordinal of the field whose name
-// Gid is name, -1 when the struct has none.
-func StructFieldOrdinalByNameGet(table []byte, structType int64, name int64) int32 {
+// Gid is nameGid, -1 when the struct has none.
+func StructFieldOrdinalByNameGet(table []byte, structType int64, nameGid int64) int32 {
 	count := StructFieldCountGet(table, structType)
 	for ordinal := int32(0); ordinal < count; ordinal++ {
-		if StructFieldNameGet(table, structType, ordinal) == name {
+		if StructFieldNameGet(table, structType, ordinal) == nameGid {
 			return ordinal
 		}
 	}
@@ -305,25 +305,25 @@ func structFieldSpan(table []byte, structType int64, ordinal int32, valueSize in
 	return int(offset), int(size), true
 }
 
-// StructFieldValueRead copies field ordinal of the struct value into buffer
+// StructFieldValueRead copies field ordinal of the struct in valueMemory into buffer
 // and returns its size, -1 when there is no such field or buffer is short.
-func StructFieldValueRead(table []byte, value []byte, structType int64, ordinal int32, buffer []byte) int32 {
-	offset, size, found := structFieldSpan(table, structType, ordinal, len(value))
+func StructFieldValueRead(table []byte, valueMemory []byte, structType int64, ordinal int32, buffer []byte) int32 {
+	offset, size, found := structFieldSpan(table, structType, ordinal, len(valueMemory))
 	if !found || size > len(buffer) {
 		return -1
 	}
-	return int32(copy(buffer, value[offset:offset+size]))
+	return int32(copy(buffer, valueMemory[offset:offset+size]))
 }
 
 // StructFieldValueWrite copies the first bytes of buffer into field ordinal
-// of the struct value and returns the field size, -1 when there is no such
+// of the struct in valueMemory and returns the field size, -1 when there is no such
 // field or buffer is short.
-func StructFieldValueWrite(table []byte, value []byte, structType int64, ordinal int32, buffer []byte) int32 {
-	offset, size, found := structFieldSpan(table, structType, ordinal, len(value))
+func StructFieldValueWrite(table []byte, valueMemory []byte, structType int64, ordinal int32, buffer []byte) int32 {
+	offset, size, found := structFieldSpan(table, structType, ordinal, len(valueMemory))
 	if !found || size > len(buffer) {
 		return -1
 	}
-	return int32(copy(value[offset:offset+size], buffer))
+	return int32(copy(valueMemory[offset:offset+size], buffer))
 }
 
 // StructMethodCountGet returns the method count of a struct type, -1 for
@@ -348,11 +348,11 @@ func structMethod(table []byte, structType int64, ordinal int32, field int) (int
 // StructMethodNameGet returns the name Gid of method ordinal, 0 when there
 // is no such method. The methods are in name order.
 func StructMethodNameGet(table []byte, structType int64, ordinal int32) int64 {
-	name, found := structMethod(table, structType, ordinal, MethodName)
+	nameIndex, found := structMethod(table, structType, ordinal, MethodName)
 	if !found {
 		return 0
 	}
-	return interned(MemberNameTag, name)
+	return interned(MemberNameTag, nameIndex)
 }
 
 // StructMethodFunctionGet returns the function handle of method ordinal, 0
@@ -420,11 +420,11 @@ func FunctionNameGet(table []byte, function int64) int64 {
 	if !found {
 		return 0
 	}
-	name := record(table, HeaderFunctionsOffset, index, FunctionWordCount, FunctionName)
-	if name < 0 {
+	nameIndex := record(table, HeaderFunctionsOffset, index, FunctionWordCount, FunctionName)
+	if nameIndex < 0 {
 		return 0
 	}
-	return interned(MemberNameTag, name)
+	return interned(MemberNameTag, nameIndex)
 }
 
 func functionWordOrMinus(table []byte, function int64, field int) int32 {
@@ -481,17 +481,17 @@ func FunctionOutputTypeGet(table []byte, function int64, ordinal int32) int64 {
 // NameTextRead copies the text of a type name or member name Gid into
 // buffer and returns the bytes copied, -1 for no name of table. A longer
 // name is cut at the size of buffer.
-func NameTextRead(table []byte, name int64, buffer []byte) int32 {
+func NameTextRead(table []byte, nameGid int64, buffer []byte) int32 {
 	countWord, entriesWord := HeaderMemberNameCount, HeaderMemberNamesOffset
-	switch objmodel.GidTypeTag(name) {
+	switch objmodel.GidTypeTag(nameGid) {
 	case TypeNameTag:
 		countWord, entriesWord = HeaderTypeNameCount, HeaderTypeNamesOffset
 	case MemberNameTag:
 	default:
 		return -1
 	}
-	index := int64(objmodel.GidIndex(name))
-	if objmodel.GidGeneration(name) != generation || index >= int64(word(table, int64(countWord))) {
+	index := int64(objmodel.GidIndex(nameGid))
+	if objmodel.GidGeneration(nameGid) != generation || index >= int64(word(table, int64(countWord))) {
 		return -1
 	}
 	offset := int64(word(table, HeaderNameBytesOffset)) + int64(record(table, entriesWord, int32(index), NameWordCount, 0))

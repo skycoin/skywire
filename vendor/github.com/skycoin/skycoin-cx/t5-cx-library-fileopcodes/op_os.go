@@ -22,45 +22,45 @@ const (
 
 // ValidFile returns the open file of handle, nil for one that is not open.
 func ValidFile(resource int32) filetable.File {
-	return filetable.FileHandleOf(resource)
+	return filetable.FileGet(resource)
 }
 
 // osFileCommandRun runs OsLibraryCommand on the provider of prgrm, docs/Sandbox.md section 2.
 func osFileCommandRun(prgrm *ast.CXProgram) *hostcommand.CommandResult {
-	result := &OsLibrary.OsLibraryCommandResult
-	prgrm.ProgramHostProviderOf().ProviderCommandRun(&OsLibrary.OsLibraryCommand, result)
-	return result
+	commandResult := &OsLibrary.OsLibraryCommandResult
+	prgrm.ProgramHostProviderOf().ProviderCommandRun(&OsLibrary.OsLibraryCommand, commandResult)
+	return commandResult
 }
 
-// osFilePathRead checks the program path in value and cleans it into the
+// osFilePathRead checks the program path in pathArgument and cleans it into the
 // call pool, false for a refused path, which issues no command.
-func osFilePathRead(prgrm *ast.CXProgram, value *ast.CXValue) ([]byte, bool) {
-	programPath, _, fileError := ast.ProgramFileSystemPathRead(prgrm, value, OsLibrary.OsLibraryCallPoolReset())
+func osFilePathRead(prgrm *ast.CXProgram, pathArgument *ast.CXValue) ([]byte, bool) {
+	programPath, _, fileError := ast.ProgramFileSystemPathRead(prgrm, pathArgument, OsLibrary.OsLibraryCallPoolReset())
 	return programPath.Text(), fileError == nil
 }
 
 // osFilePathCommandRun runs the command commandMake builds from the cleaned
-// program path in value and reports whether it worked.
-func osFilePathCommandRun(prgrm *ast.CXProgram, value *ast.CXValue, commandMake func(path []byte) hostcommand.Command) (*hostcommand.CommandResult, bool) {
-	path, valid := osFilePathRead(prgrm, value)
+// program path in pathArgument and reports whether it worked.
+func osFilePathCommandRun(prgrm *ast.CXProgram, pathArgument *ast.CXValue, commandMake func(path []byte) hostcommand.Command) (*hostcommand.CommandResult, bool) {
+	path, valid := osFilePathRead(prgrm, pathArgument)
 	if !valid {
 		return nil, false
 	}
 	OsLibrary.OsLibraryCommand = commandMake(path)
-	result := osFileCommandRun(prgrm)
-	return result, result.CommandResultCode == 0
+	commandResult := osFileCommandRun(prgrm)
+	return commandResult, commandResult.CommandResultCode == 0
 }
 
-// osFileOpen opens the program path in value for mode and returns the
+// osFileOpen opens the program path in pathArgument for mode and returns the
 // file handle, or -1.
-func osFileOpen(prgrm *ast.CXProgram, value *ast.CXValue, mode int64) int32 {
-	path, valid := osFilePathRead(prgrm, value)
+func osFileOpen(prgrm *ast.CXProgram, pathArgument *ast.CXValue, mode int64) int32 {
+	path, valid := osFilePathRead(prgrm, pathArgument)
 	if !valid {
 		return -1
 	}
 	OsLibrary.OsLibraryCommand = hostcommand.CommandFileOpenMake(path, mode)
-	if result := osFileCommandRun(prgrm); result.CommandResultCode == 0 {
-		return int32(result.CommandResultResource)
+	if commandResult := osFileCommandRun(prgrm); commandResult.CommandResultCode == 0 {
+		return int32(commandResult.CommandResultResource)
 	}
 	return -1
 }
@@ -69,8 +69,8 @@ func osFileOpen(prgrm *ast.CXProgram, value *ast.CXValue, mode int64) int32 {
 // stay valid until the next command.
 func osFileRead(prgrm *ast.CXProgram, resource int32, count int64) ([]byte, bool) {
 	OsLibrary.OsLibraryCommand = hostcommand.CommandFileReadMake(int64(resource), count)
-	result := osFileCommandRun(prgrm)
-	return result.CommandResultBytes, result.CommandResultCode == 0
+	commandResult := osFileCommandRun(prgrm)
+	return commandResult.CommandResultBytes, commandResult.CommandResultCode == 0
 }
 
 // osFileWrite writes content to the file handle resource.
@@ -95,9 +95,9 @@ func OpOsLogFile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVal
 }
 
 func OpOsReadAllText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	result, read := osFilePathCommandRun(prgrm, &inputs[0], hostcommand.CommandFileReadWholeMake)
+	commandResult, read := osFilePathCommandRun(prgrm, &inputs[0], hostcommand.CommandFileReadWholeMake)
 	if read {
-		outputs[0].StrBytesSet(prgrm, result.CommandResultBytes)
+		outputs[0].StrBytesSet(prgrm, commandResult.CommandResultBytes)
 	}
 	outputs[1].BoolSet(prgrm, read)
 }
@@ -150,9 +150,9 @@ func OpOsDirectoryRemove(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsDirectoryList(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	var text []byte
-	result, listed := osFilePathCommandRun(prgrm, &inputs[0], hostcommand.CommandDirectoryEntriesReadMake)
+	commandResult, listed := osFilePathCommandRun(prgrm, &inputs[0], hostcommand.CommandDirectoryEntriesReadMake)
 	if listed {
-		text = result.CommandResultBytes
+		text = commandResult.CommandResultBytes
 	}
 	outputs[0].StrBytesSet(prgrm, text)
 	outputs[1].BoolSet(prgrm, listed)
@@ -173,8 +173,8 @@ func OpOsSync(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue)
 func OpOsSeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	OsLibrary.OsLibraryCommand = hostcommand.CommandFileSeekMake(int64(inputs[0].I32Get(prgrm)), inputs[1].I64Get(prgrm), int64(inputs[2].I32Get(prgrm)))
 	position := int64(-1)
-	if result := osFileCommandRun(prgrm); result.CommandResultCode == 0 {
-		position = result.CommandResultIntegers[0]
+	if commandResult := osFileCommandRun(prgrm); commandResult.CommandResultCode == 0 {
+		position = commandResult.CommandResultIntegers[0]
 	}
 	outputs[0].I64Set(prgrm, position)
 }
@@ -182,137 +182,137 @@ func OpOsSeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue)
 // OpOsReadStr reads a ui64 length and then that many bytes.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadStr(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value []byte
+	var strBytes []byte
 	resource := inputs[0].I32Get(prgrm)
 	length, read := osFileRead(prgrm, resource, 8)
 	if read {
-		value, read = osFileRead(prgrm, resource, int64(binary.LittleEndian.Uint64(length)))
+		strBytes, read = osFileRead(prgrm, resource, int64(binary.LittleEndian.Uint64(length)))
 		if !read {
-			value = nil
+			strBytes = nil
 		}
 	}
-	outputs[0].StrBytesSet(prgrm, value)
+	outputs[0].StrBytesSet(prgrm, strBytes)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadF64(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value float64
+	var fileNumber float64
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 8)
 	if read {
-		value = math.Float64frombits(binary.LittleEndian.Uint64(content))
+		fileNumber = math.Float64frombits(binary.LittleEndian.Uint64(content))
 	}
-	outputs[0].F64Set(prgrm, value)
+	outputs[0].F64Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadF32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value float32
+	var fileNumber float32
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 4)
 	if read {
-		value = math.Float32frombits(binary.LittleEndian.Uint32(content))
+		fileNumber = math.Float32frombits(binary.LittleEndian.Uint32(content))
 	}
-	outputs[0].F32Set(prgrm, value)
+	outputs[0].F32Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadUI64(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value uint64
+	var fileNumber uint64
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 8)
 	if read {
-		value = binary.LittleEndian.Uint64(content)
+		fileNumber = binary.LittleEndian.Uint64(content)
 	}
-	outputs[0].UI64Set(prgrm, value)
+	outputs[0].UI64Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadUI32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value uint32
+	var fileNumber uint32
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 4)
 	if read {
-		value = binary.LittleEndian.Uint32(content)
+		fileNumber = binary.LittleEndian.Uint32(content)
 	}
-	outputs[0].UI32Set(prgrm, value)
+	outputs[0].UI32Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadUI16(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value uint16
+	var fileNumber uint16
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 2)
 	if read {
-		value = binary.LittleEndian.Uint16(content)
+		fileNumber = binary.LittleEndian.Uint16(content)
 	}
-	outputs[0].UI16Set(prgrm, value)
+	outputs[0].UI16Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadUI8(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value uint8
+	var fileNumber uint8
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 1)
 	if read {
-		value = content[0]
+		fileNumber = content[0]
 	}
-	outputs[0].UI8Set(prgrm, value)
+	outputs[0].UI8Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadI64(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value int64
+	var fileNumber int64
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 8)
 	if read {
-		value = int64(binary.LittleEndian.Uint64(content))
+		fileNumber = int64(binary.LittleEndian.Uint64(content))
 	}
-	outputs[0].I64Set(prgrm, value)
+	outputs[0].I64Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadI32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value int32
+	var fileNumber int32
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 4)
 	if read {
-		value = int32(binary.LittleEndian.Uint32(content))
+		fileNumber = int32(binary.LittleEndian.Uint32(content))
 	}
-	outputs[0].I32Set(prgrm, value)
+	outputs[0].I32Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadI16(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value int16
+	var fileNumber int16
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 2)
 	if read {
-		value = int16(binary.LittleEndian.Uint16(content))
+		fileNumber = int16(binary.LittleEndian.Uint16(content))
 	}
-	outputs[0].I16Set(prgrm, value)
+	outputs[0].I16Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadI8(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value int8
+	var fileNumber int8
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 1)
 	if read {
-		value = int8(content[0])
+		fileNumber = int8(content[0])
 	}
-	outputs[0].I8Set(prgrm, value)
+	outputs[0].I8Set(prgrm, fileNumber)
 	outputs[1].BoolSet(prgrm, read)
 }
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsReadBOOL(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value bool
+	var fileBool bool
 	content, read := osFileRead(prgrm, inputs[0].I32Get(prgrm), 1)
 	if read {
-		value = content[0] != 0
+		fileBool = content[0] != 0
 	}
-	outputs[0].BoolSet(prgrm, value)
+	outputs[0].BoolSet(prgrm, fileBool)
 	outputs[1].BoolSet(prgrm, read)
 }
 
@@ -321,8 +321,8 @@ func OpOsReadBOOL(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVa
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsWriteStr(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	resource := inputs[0].I32Get(prgrm)
-	value := inputs[1].StrBytesGet(prgrm)
-	written := osWriteEncoded(prgrm, resource, binary.LittleEndian.AppendUint64(osWriteBuffer(), uint64(len(value)))) && osFileWrite(prgrm, resource, value)
+	strBytes := inputs[1].StrBytesGet(prgrm)
+	written := osWriteEncoded(prgrm, resource, binary.LittleEndian.AppendUint64(osWriteBuffer(), uint64(len(strBytes)))) && osFileWrite(prgrm, resource, strBytes)
 	outputs[0].BoolSet(prgrm, written)
 }
 
@@ -378,11 +378,11 @@ func OpOsWriteI8(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVal
 
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsWriteBOOL(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	var value byte
+	var boolByte byte
 	if inputs[1].BoolGet(prgrm) {
-		value = 1
+		boolByte = 1
 	}
-	outputs[0].BoolSet(prgrm, osWriteEncoded(prgrm, inputs[0].I32Get(prgrm), append(osWriteBuffer(), value)))
+	outputs[0].BoolSet(prgrm, osWriteEncoded(prgrm, inputs[0].I32Get(prgrm), append(osWriteBuffer(), boolByte)))
 }
 
 func getSlice(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) (outputSlicePointer valuetypes.Pointer, outputSliceOffset valuetypes.Pointer, sizeofElement valuetypes.Pointer, count valuetypes.Pointer) {
@@ -400,7 +400,7 @@ func getSlice(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue)
 		inpIsSlice = (inp1.AssignmentElementGet(prgrm)).SliceTyped()
 		inpSize = (inp1.AssignmentElementGet(prgrm)).Size
 	} else if inputs[1].TypeSignature.Type == ast.TypeSliceAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S1389.
 		sliceDetails := prgrm.CXTypeSignatureArrayFromArrayGet(inputs[1].TypeSignature.Meta)
 		inpType = valuetypes.Code(sliceDetails.Meta)
@@ -419,7 +419,7 @@ func getSlice(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue)
 		outType = out0.Type
 		outIsSlice = (out0.AssignmentElementGet(prgrm)).SliceTyped()
 	} else if outputs[0].TypeSignature.Type == ast.TypeSliceAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S1391.
 		sliceDetails := prgrm.CXTypeSignatureArrayFromArrayGet(outputs[0].TypeSignature.Meta)
 

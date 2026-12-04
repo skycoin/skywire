@@ -21,7 +21,7 @@ type Root struct {
 
 // rootEscape is the error os.Root gives for a path that
 // leaves the root, so fileErrorFromFileSystemError maps it the same way.
-var rootEscape = errors.New(fileSystemPathEscapeMessage)
+var rootEscape = errors.New(fileSystemPathEscapeText)
 
 func rootDirectoryOpen(dir string) (*Root, error) {
 	stat, err := os.Stat(dir)
@@ -44,15 +44,15 @@ func (root *Root) Close() error {
 	return nil
 }
 
-// pathResolve returns name joined to the root, refusing a name that is not
-// local or that passes through a symlink. Remove passes lastSymlinkAllowed,
+// pathResolve returns programPath joined to the root, refusing a path that is
+// not local or that passes through a symlink. Remove passes lastSymlinkAllowed,
 // as it removes a symlink itself and never what it points to.
-func (root *Root) pathResolve(operation string, name string, lastSymlinkAllowed bool) (string, error) {
-	if !filepath.IsLocal(name) {
-		return "", &fs.PathError{Op: operation, Path: name, Err: rootEscape}
+func (root *Root) pathResolve(operation fileSystemCallName, programPath FileSystemPathText, lastSymlinkAllowed bool) (string, error) {
+	if !filepath.IsLocal(string(programPath)) {
+		return "", &fs.PathError{Op: string(operation), Path: string(programPath), Err: rootEscape}
 	}
 	resolved := root.rootDirectory
-	parts := strings.Split(filepath.Clean(name), string(filepath.Separator))
+	parts := strings.Split(filepath.Clean(string(programPath)), string(filepath.Separator))
 	for i, part := range parts {
 		resolved = filepath.Join(resolved, part)
 		stat, err := os.Lstat(resolved)
@@ -60,63 +60,65 @@ func (root *Root) pathResolve(operation string, name string, lastSymlinkAllowed 
 			break
 		}
 		if stat.Mode()&fs.ModeSymlink != 0 && !(lastSymlinkAllowed && i == len(parts)-1) {
-			return "", &fs.PathError{Op: operation, Path: name, Err: rootEscape}
+			return "", &fs.PathError{Op: string(operation), Path: string(programPath), Err: rootEscape}
 		}
 	}
-	return filepath.Join(root.rootDirectory, name), nil
+	return filepath.Join(root.rootDirectory, string(programPath)), nil
 }
 
-// Open opens name in the root for reading.
-func (root *Root) Open(name string) (*os.File, error) {
-	return rootFileOpen(root, name, os.O_RDONLY, 0)
+// Open opens programPath in the root for reading.
+func (root *Root) Open(programPath string) (*os.File, error) {
+	return rootFileOpen(root, FileSystemPathText(programPath), os.O_RDONLY, 0)
 }
 
-// Create creates or truncates name in the root.
-func (root *Root) Create(name string) (*os.File, error) {
-	return rootFileOpen(root, name, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
+// Create creates or truncates programPath in the root.
+func (root *Root) Create(programPath string) (*os.File, error) {
+	return rootFileOpen(root, FileSystemPathText(programPath), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
 }
 
-// rootFileOpen opens name in root with flag and perm, as os.OpenFile does.
-func rootFileOpen(root *Root, name string, flag int, perm os.FileMode) (*os.File, error) {
-	path, err := root.pathResolve("openat", name, false)
+// rootFileOpen opens programPath in root with flag and perm, as os.OpenFile
+// does.
+func rootFileOpen(root *Root, programPath FileSystemPathText, flag int, perm os.FileMode) (*os.File, error) {
+	path, err := root.pathResolve(fileSystemCallOpen, programPath, false)
 	if err != nil {
 		return nil, err
 	}
 	return os.OpenFile(path, flag, perm)
 }
 
-// Remove removes name in the root, a file or an empty directory.
-func (root *Root) Remove(name string) error {
-	path, err := root.pathResolve("removeat", name, true)
+// Remove removes programPath in the root, a file or an empty directory.
+func (root *Root) Remove(programPath string) error {
+	path, err := root.pathResolve(fileSystemCallRemove, FileSystemPathText(programPath), true)
 	if err != nil {
 		return err
 	}
 	return os.Remove(path)
 }
 
-// rootDirectoryTreeCreate creates the directory name in root and every
+// rootDirectoryTreeCreate creates the directory programPath in root and every
 // missing directory above it, as os.MkdirAll does.
-func rootDirectoryTreeCreate(root *Root, name string) error {
-	path, err := root.pathResolve("mkdirat", name, false)
+func rootDirectoryTreeCreate(root *Root, programPath FileSystemPathText) error {
+	path, err := root.pathResolve(fileSystemCallDirectoryCreate, programPath, false)
 	if err != nil {
 		return err
 	}
 	return os.MkdirAll(path, 0o777)
 }
 
-// rootDirectoryTreeRemove removes name in root and everything below it, as
+// rootDirectoryTreeRemove removes programPath in root and everything below it, as
 // os.RemoveAll does. A symlink is removed itself, never what it points to.
-func rootDirectoryTreeRemove(root *Root, name string) error {
-	path, err := root.pathResolve("removeat", name, true)
+func rootDirectoryTreeRemove(root *Root, programPath FileSystemPathText) error {
+	path, err := root.pathResolve(fileSystemCallRemove, programPath, true)
 	if err != nil {
 		return err
 	}
 	return os.RemoveAll(path)
 }
 
-// rootDirectoryEntriesRead returns the entries of the directory name in root.
-func rootDirectoryEntriesRead(root *Root, name string) ([]os.DirEntry, error) {
-	path, err := root.pathResolve("openat", name, false)
+// rootDirectoryEntriesRead returns the entries of the directory programPath
+// in root.
+func rootDirectoryEntriesRead(root *Root, programPath FileSystemPathText) ([]os.DirEntry, error) {
+	path, err := root.pathResolve(fileSystemCallOpen, programPath, false)
 	if err != nil {
 		return nil, err
 	}

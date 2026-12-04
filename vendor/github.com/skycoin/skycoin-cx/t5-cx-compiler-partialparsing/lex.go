@@ -1,13 +1,15 @@
 package partialparsing
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
+	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	"github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
 )
 
@@ -18,7 +20,7 @@ type Lexer struct {
 	scan                               io.Reader
 	ch                                 rune //most recently read character
 	chw                                int  //width of character, in bytes
-	errh                               func(l, c int, msg string)
+	errh                               func(l, c int, problem lexerProblemText)
 	ioerr                              error
 	bsize                              uint //buffer size
 	nlsemi                             bool //whether or not newline is SCOLON
@@ -46,7 +48,7 @@ const LexerBufferMax = 20
 const readCountMax = 10
 
 /* the following code is provided */
-func (s *Lexer) init(r io.Reader, errh func(l, c int, msg string)) {
+func (s *Lexer) init(r io.Reader, errh func(l, c int, problem lexerProblemText)) {
 	s.scan = r
 	s.line, s.column, s.bufferBegin, s.bufferRead, s.bufferEnd = 0, 1, -1, 0, 0
 	s.buf = make([]byte, 1<<LexerBufferMin)
@@ -63,8 +65,11 @@ func (s *Lexer) segment() []byte {
 	return s.buf[s.bufferBegin : s.bufferRead-s.chw]
 }
 
-func (s *Lexer) errorf(msg string) {
-	s.errh(s.line+1, s.column+1, msg)
+// lexerProblemText says what is wrong with the source the lexer reads.
+type lexerProblemText string
+
+func (s *Lexer) errorf(problem lexerProblemText) {
+	s.errh(s.line+1, s.column+1, problem)
 	//panic("")
 }
 
@@ -105,7 +110,7 @@ redo:
 	//EOF
 	if s.bufferRead == s.bufferEnd || s.ioerr == io.EOF {
 		if s.ioerr != io.EOF {
-			s.errorf("IO ProgramError: " + s.ioerr.Error())
+			s.errorf(lexerProblemText("IO ProgramError: " + s.ioerr.Error()))
 			s.ioerr = nil
 		}
 		s.ch = -1
@@ -198,7 +203,7 @@ redonext:
 		s.nextch()
 		if nlsemi {
 			s.tok.yys = SEMICOLON
-			s.tok.tok = "\n"
+			s.tok.semicolonNewline = true
 		}
 		s.nlsemi = false
 	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
@@ -234,13 +239,11 @@ redonext:
 	case ';':
 		s.nextch()
 		s.tok.yys = SEMICOLON
-		s.tok.tok = ";"
 	case ':':
 		s.nextch()
 		if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = CASSIGN
-			s.tok.tok = ":="
 			break
 		} else if runeLetter(s.ch) {
 			s.colbefore = true
@@ -269,7 +272,6 @@ redonext:
 			break
 		}
 		s.tok.yys = ASSIGN
-		s.tok.tok = "="
 	case '!':
 		s.nextch()
 		if s.ch == '=' {
@@ -278,44 +280,36 @@ redonext:
 			break
 		}
 		s.tok.yys = NEG_OP
-		s.tok.tok = "!"
 	case '#':
 		s.nextch()
 		s.tok.yys = INFER
 	case '+':
 		s.nextch()
 		s.tok.yys = ADD_OP
-		s.tok.tok = "+"
 		if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = ADD_ASSIGN
-			s.tok.tok = "+="
 		} else if s.ch == '+' {
 			s.nextch()
 			s.nlsemi = true
 			s.tok.yys = INC_OP
-			s.tok.tok = ""
 		}
 	case '-':
 		s.nextch()
 		s.tok.yys = SUB_OP
-		s.tok.tok = "-"
 		if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = SUB_ASSIGN
-			s.tok.tok = "-="
 		} else if s.ch == '-' {
 			s.nextch()
 			s.nlsemi = true
 			s.tok.yys = DEC_OP
-			s.tok.tok = ""
 		}
 	case '^':
 		s.nextch()
 		s.tok.yys = BITXOR_OP
 		if s.ch == '=' {
 			s.nextch()
-			s.tok.tok = "^="
 			s.tok.yys = XOR_ASSIGN
 		}
 	case '&':
@@ -326,13 +320,11 @@ redonext:
 			if s.ch == '=' {
 				s.nextch()
 				s.tok.yys = ANDNOT_ASSIGN
-				s.tok.tok = "&^="
 			}
 			break
 		} else if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = AND_ASSIGN
-			s.tok.tok = "&="
 			break
 		} else if s.ch == '&' {
 			s.nextch()
@@ -340,23 +332,19 @@ redonext:
 			break
 		}
 		s.tok.yys = REF_OP
-		s.tok.tok = "&"
 	case '*':
 		s.nextch()
 		if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = MUL_ASSIGN
-			s.tok.tok = "*="
 			break
 		}
 		s.tok.yys = MUL_OP
-		s.tok.tok = "*"
 	case '/':
 		s.nextch()
 		if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = DIV_ASSIGN
-			s.tok.tok = "/="
 			break
 		} else if s.ch == '/' {
 			s.nextch()
@@ -368,23 +356,20 @@ redonext:
 			// (https://go.dev/ref/spec#Comments).
 			if s.fullComment() && nlsemi {
 				s.tok.yys = SEMICOLON
-				s.tok.tok = "\n"
+				s.tok.semicolonNewline = true
 				break
 			}
 			goto redonext
 		}
 		s.tok.yys = DIV_OP
-		s.tok.tok = "/"
 	case '%':
 		s.nextch()
 		if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = MOD_ASSIGN
-			s.tok.tok = "%="
 			break
 		}
 		s.tok.yys = MOD_OP
-		s.tok.tok = "%"
 	case '|':
 		s.nextch()
 		if s.ch == '|' {
@@ -394,7 +379,6 @@ redonext:
 		} else if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = OR_ASSIGN
-			s.tok.tok = "|="
 			break
 		}
 		s.tok.yys = BITOR_OP
@@ -405,7 +389,6 @@ redonext:
 			if s.ch == '=' {
 				s.nextch()
 				s.tok.yys = RIGHT_ASSIGN
-				s.tok.tok = ">>="
 				break
 			}
 			s.tok.yys = RIGHT_OP
@@ -413,11 +396,9 @@ redonext:
 		} else if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = GTEQ_OP
-			s.tok.tok = ">="
 			break
 		}
 		s.tok.yys = GT_OP
-		s.tok.tok = ">"
 	case '<':
 		s.nextch()
 		if s.ch == '<' {
@@ -425,7 +406,6 @@ redonext:
 			if s.ch == '=' {
 				s.nextch()
 				s.tok.yys = LEFT_ASSIGN
-				s.tok.tok = "<<="
 				break
 			}
 			s.tok.yys = LEFT_OP
@@ -433,13 +413,11 @@ redonext:
 		} else if s.ch == '=' {
 			s.nextch()
 			s.tok.yys = LTEQ_OP
-			s.tok.tok = "<="
 			break
 		}
 		s.tok.yys = LT_OP
-		s.tok.tok = "<"
 	default:
-		s.errorf(fmt.Sprintf("invalid character %#U", s.ch))
+		s.errorf(lexerProblemText(fmt.Sprintf("invalid character %#U", s.ch)))
 		s.nextch()
 		goto redonext
 	}
@@ -467,7 +445,7 @@ func (s *Lexer) ident() {
 	lit := s.segment()
 	s.tok = &yySymType{line: s.tok.line, column: s.tok.column}
 	if len(lit) >= 2 {
-		if tok := KeywordMap[string(lit)]; tok != 0 {
+		if tok := KeywordMap[CXKeywordText(lit)]; tok != 0 {
 			switch tok {
 			case IDENTIFIER,
 				BOOL, STR,
@@ -476,15 +454,10 @@ func (s *Lexer) ident() {
 				F32, F64, AFF,
 				RETURN, BREAK, CONTINUE, BOOLEAN_LITERAL:
 				s.nlsemi = true
-				s.tok.tok = getTypeName(tok)
 			}
 			s.tok.yys = tok
 			if tok == BOOLEAN_LITERAL {
-				if string(lit) == "true" {
-					s.tok.bool = true
-				} else {
-					s.tok.bool = false
-				}
+				s.tok.bool = bytes.Equal(lit, []byte("true"))
 			}
 			return
 		} else {
@@ -498,38 +471,7 @@ func (s *Lexer) ident() {
 
 	s.nlsemi = true
 	s.tok.yys = IDENTIFIER
-	s.tok.tok = string(lit)
-}
-
-func getTypeName(tok int) string {
-	switch tok {
-	case BOOL:
-		return "bool"
-	case AFF:
-		return "aff"
-	case F32:
-		return "f32"
-	case F64:
-		return "f64"
-	case I8:
-		return "i8"
-	case I16:
-		return "i16"
-	case I32:
-		return "i32"
-	case I64:
-		return "i64"
-	case UI8:
-		return "ui8"
-	case UI16:
-		return "ui16"
-	case UI32:
-		return "ui32"
-	case UI64:
-		return "ui64"
-	default:
-		return ""
-	}
+	s.tok.identifier = ast.CXNameText(lit)
 }
 
 func (s *Lexer) atIdentChar(first bool) bool {
@@ -538,10 +480,10 @@ func (s *Lexer) atIdentChar(first bool) bool {
 		return false
 	case unicode.IsLetter(s.ch) || s.ch == '_':
 	case unicode.IsDigit(s.ch) && !first:
-		s.errorf(fmt.Sprintf("identifier cannot begin with digit %#U", s.ch))
+		s.errorf(lexerProblemText(fmt.Sprintf("identifier cannot begin with digit %#U", s.ch)))
 		return false
 	case s.ch >= utf8.RuneSelf:
-		s.errorf(fmt.Sprintf("invalid character %#U in identifier", s.ch))
+		s.errorf(lexerProblemText(fmt.Sprintf("invalid character %#U in identifier", s.ch)))
 		return false
 	default:
 		return false
@@ -584,7 +526,7 @@ func (s *Lexer) number(seenPoint bool) {
 		if s.ch == '.' {
 			kind = FLOAT_LITERAL
 			if prefix == 'o' || prefix == 'b' {
-				s.errorf(fmt.Sprintf("invalid radix point in %s literal", baseName(base)))
+				s.errorf(lexerProblemText(fmt.Sprintf("invalid radix point in %s literal", baseName(base))))
 				ok = false
 			}
 			s.nextch()
@@ -611,10 +553,10 @@ func (s *Lexer) number(seenPoint bool) {
 		if ok {
 			switch {
 			case e == 'e' && prefix != 0 && prefix != '0':
-				s.errorf(fmt.Sprintf("%q exponent requires decimal mantissa", s.ch))
+				s.errorf(lexerProblemText(fmt.Sprintf("%q exponent requires decimal mantissa", s.ch)))
 				ok = false
 			case e == 'p' && prefix != 'x':
-				s.errorf(fmt.Sprintf("%q exponent requires hexadecimal mantissa", s.ch))
+				s.errorf(lexerProblemText(fmt.Sprintf("%q exponent requires hexadecimal mantissa", s.ch)))
 				ok = false
 			}
 		}
@@ -637,7 +579,8 @@ func (s *Lexer) number(seenPoint bool) {
 		ok = false
 	}
 
-	yylex := string(s.segment())
+	// strconv reads the digits as Go text.
+	literalText := string(s.segment())
 
 	// suffixes
 	switch s.ch {
@@ -674,72 +617,72 @@ func (s *Lexer) number(seenPoint bool) {
 	}
 
 	if kind != FLOAT_LITERAL && kind != DOUBLE_LITERAL && invalid >= 0 && ok {
-		s.errorf(fmt.Sprintf("invalid digit in %s literal", baseName(base)))
+		s.errorf(lexerProblemText(fmt.Sprintf("invalid digit in %s literal", baseName(base))))
 		ok = false
 	}
 
 	s.tok = &yySymType{line: s.tok.line, column: s.tok.column}
 	switch kind {
 	case INT_LITERAL:
-		result, err := s.numberSignedParse(yylex, base, 32)
+		literalNumber, err := s.numberSignedParse(literalText, base, 32)
 		if err != nil {
-			s.errorf("invalid int literal: " + yylex)
+			s.errorf("invalid int literal: " + lexerProblemText(literalText))
 		}
-		s.tok.i32 = int32(result)
+		s.tok.i32 = int32(literalNumber)
 	case FLOAT_LITERAL:
-		result, err := strconv.ParseFloat(yylex, 32)
+		literalNumber, err := strconv.ParseFloat(literalText, 32)
 		if err != nil {
-			s.errorf("invalid float literal: " + yylex)
+			s.errorf("invalid float literal: " + lexerProblemText(literalText))
 		}
-		s.tok.f32 = float32(result)
+		s.tok.f32 = float32(literalNumber)
 	case DOUBLE_LITERAL:
-		result, err := strconv.ParseFloat(yylex, 64)
+		literalNumber, err := strconv.ParseFloat(literalText, 64)
 		if err != nil {
-			s.errorf("invalid double literal: " + yylex)
+			s.errorf("invalid double literal: " + lexerProblemText(literalText))
 		}
-		s.tok.f64 = result
+		s.tok.f64 = literalNumber
 	case SHORT_LITERAL:
-		result, err := s.numberSignedParse(yylex, base, 16)
+		literalNumber, err := s.numberSignedParse(literalText, base, 16)
 		if err != nil {
-			s.errorf("invalid short literal: " + yylex)
+			s.errorf("invalid short literal: " + lexerProblemText(literalText))
 		}
-		s.tok.i16 = int16(result)
+		s.tok.i16 = int16(literalNumber)
 	case LONG_LITERAL:
-		result, err := s.numberSignedParse(yylex, base, 64)
+		literalNumber, err := s.numberSignedParse(literalText, base, 64)
 		if err != nil {
-			s.errorf("invalid long literal: " + yylex)
+			s.errorf("invalid long literal: " + lexerProblemText(literalText))
 		}
-		s.tok.i64 = result
+		s.tok.i64 = literalNumber
 	case BYTE_LITERAL:
-		result, err := strconv.ParseUint(yylex, base, 8)
+		literalNumber, err := strconv.ParseUint(literalText, base, 8)
 		if err != nil {
-			s.errorf("invalid byte literal: " + yylex)
+			s.errorf("invalid byte literal: " + lexerProblemText(literalText))
 		}
-		s.tok.i8 = int8(result)
+		s.tok.i8 = int8(literalNumber)
 	case UNSIGNED_INT_LITERAL:
-		result, err := strconv.ParseUint(yylex, base, 32)
+		literalNumber, err := strconv.ParseUint(literalText, base, 32)
 		if err != nil {
-			s.errorf("invalid unsigned int literal: " + yylex)
+			s.errorf("invalid unsigned int literal: " + lexerProblemText(literalText))
 		}
-		s.tok.ui32 = uint32(result)
+		s.tok.ui32 = uint32(literalNumber)
 	case UNSIGNED_BYTE_LITERAL:
-		result, err := strconv.ParseUint(yylex, base, 8)
+		literalNumber, err := strconv.ParseUint(literalText, base, 8)
 		if err != nil {
-			s.errorf("invalid unsigned byte literal: " + yylex)
+			s.errorf("invalid unsigned byte literal: " + lexerProblemText(literalText))
 		}
-		s.tok.ui8 = uint8(result)
+		s.tok.ui8 = uint8(literalNumber)
 	case UNSIGNED_LONG_LITERAL:
-		result, err := strconv.ParseUint(yylex, base, 64)
+		literalNumber, err := strconv.ParseUint(literalText, base, 64)
 		if err != nil {
-			s.errorf("invalid unsigned long literal: " + yylex)
+			s.errorf("invalid unsigned long literal: " + lexerProblemText(literalText))
 		}
-		s.tok.ui64 = result
+		s.tok.ui64 = literalNumber
 	case UNSIGNED_SHORT_LITERAL:
-		result, err := strconv.ParseUint(yylex, base, 16)
+		literalNumber, err := strconv.ParseUint(literalText, base, 16)
 		if err != nil {
-			s.errorf("invalid unsigned short literal: " + yylex)
+			s.errorf("invalid unsigned short literal: " + lexerProblemText(literalText))
 		}
-		s.tok.ui16 = uint16(result)
+		s.tok.ui16 = uint16(literalNumber)
 	}
 	s.tok.yys = kind
 	s.nlsemi = true
@@ -747,7 +690,10 @@ func (s *Lexer) number(seenPoint bool) {
 	//s.bad = !ok // correct s.bad
 }
 
-func baseName(base int) string {
+// numberBaseName names a number base in a problem of the lexer.
+type numberBaseName string
+
+func baseName(base int) numberBaseName {
 	switch base {
 	case 2:
 		return "binary"
@@ -758,7 +704,7 @@ func baseName(base int) string {
 	case 16:
 		return "hexadecimal"
 	}
-	return "base " + strconv.Itoa(base)
+	return "base " + numberBaseName(strconv.Itoa(base))
 }
 
 // fullComment reads a /* */ comment and reports whether it holds a newline.
@@ -796,7 +742,7 @@ func (s *Lexer) rawString() {
 	s.start()
 	for {
 		if s.ch == '`' {
-			s.tok.tok = strings.ReplaceAll(string(s.segment()), "\r", "")
+			s.tok.importPath = syspackages.PackageImportPathText(bytes.ReplaceAll(s.segment(), []byte("\r"), nil))
 			s.nextch()
 			break
 		}
@@ -850,14 +796,13 @@ func (s *Lexer) stdString() {
 	s.nlsemi = true
 	if !valid {
 		// The escape is reported, and Unquote would only report it again.
-		s.tok.tok = ""
 		return
 	}
-	var err error
-	s.tok.tok, err = strconv.Unquote(string(s.segment()))
+	unquoted, err := strconv.Unquote(string(s.segment()))
 	if err != nil {
-		s.errorf("invalid string literal: " + err.Error())
+		s.errorf(lexerProblemText("invalid string literal: " + err.Error()))
 	}
+	s.tok.importPath = syspackages.PackageImportPathText(unquoted)
 }
 
 // escape reads the escape after a backslash as the Go scanner does, quote
@@ -901,7 +846,7 @@ func (s *Lexer) escape(quote rune) bool {
 			d = uint32(lower(s.ch)) - 'a' + 10
 		}
 		if d >= base {
-			s.errorf(fmt.Sprintf("invalid character %q in %s escape", s.ch, baseName(int(base))))
+			s.errorf(lexerProblemText(fmt.Sprintf("invalid character %q in %s escape", s.ch, baseName(int(base)))))
 			return false
 		}
 		x = x*base + d
@@ -909,12 +854,12 @@ func (s *Lexer) escape(quote rune) bool {
 	}
 
 	if x > max && base == 8 {
-		s.errorf(fmt.Sprintf("octal escape value %d > 255", x))
+		s.errorf(lexerProblemText(fmt.Sprintf("octal escape value %d > 255", x)))
 		return false
 	}
 
 	if x > max || 0xD800 <= x && x < 0xE000 /* surrogate range */ {
-		s.errorf(fmt.Sprintf("escape is invalid Unicode code point %#U", x))
+		s.errorf(lexerProblemText(fmt.Sprintf("escape is invalid Unicode code point %#U", x)))
 		return false
 	}
 
@@ -926,13 +871,13 @@ func (s *Lexer) escape(quote rune) bool {
 // 2147483648 for i32, is accepted only after a unary minus, where it becomes
 // that lowest value and the negation keeps it.
 func (s *Lexer) numberSignedParse(text string, base int, bitSize int) (int64, error) {
-	result, err := strconv.ParseInt(text, base, bitSize)
+	signedNumber, err := strconv.ParseInt(text, base, bitSize)
 	if err == nil || !s.numberNegated() {
-		return result, err
+		return signedNumber, err
 	}
 	magnitude, magnitudeErr := strconv.ParseUint(text, base, 64)
 	if magnitudeErr != nil || magnitude != uint64(1)<<(bitSize-1) {
-		return result, err
+		return signedNumber, err
 	}
 	return -int64(magnitude-1) - 1, nil
 }

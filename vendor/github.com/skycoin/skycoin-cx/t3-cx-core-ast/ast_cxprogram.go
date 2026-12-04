@@ -54,7 +54,7 @@ type HeapSegmentStruct struct {
 
 // PackageAdd ...
 func (cxprogram *CXProgram) PackageAdd(mod *CXPackage) CXPackageIndex {
-	if idx, ok := cxprogram.Packages[mod.Name]; ok {
+	if idx, ok := cxprogram.Packages[mod.NameGid]; ok {
 		cxprogram.CurrentPackage = idx
 		return idx
 	}
@@ -63,7 +63,7 @@ func (cxprogram *CXProgram) PackageAdd(mod *CXPackage) CXPackageIndex {
 	// Now an arena insert, site S0188.
 	index := cxprogram.PackageInArrayAdd(mod)
 
-	cxprogram.Packages[mod.Name] = CXPackageIndex(index)
+	cxprogram.Packages[mod.NameGid] = CXPackageIndex(index)
 	cxprogram.CurrentPackage = CXPackageIndex(index)
 
 	return index
@@ -212,7 +212,7 @@ func (cxprogram *CXProgram) NativeFunctionInArrayAdd(fn *CXNativeFunction) CXFun
 
 	// Add inputs to cx arg array
 	for _, argIn := range fn.Inputs {
-		fnNative.LocalVariableNameAdd(argIn.Name)
+		fnNative.LocalVariableNameAdd(argIn.NameGid)
 
 		// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
 		// Now a constructor call, site S0197.
@@ -226,7 +226,7 @@ func (cxprogram *CXProgram) NativeFunctionInArrayAdd(fn *CXNativeFunction) CXFun
 
 	// Add outputs to cx arg array
 	for _, argOut := range fn.Outputs {
-		fnNative.LocalVariableNameAdd(argOut.Name)
+		fnNative.LocalVariableNameAdd(argOut.NameGid)
 
 		// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
 		// Now a constructor call, site S0199.
@@ -380,21 +380,21 @@ func (cxprogram *CXProgram) CXTypeSignatureFromArrayGet(index CXTypeSignatureInd
 //	`CXProgram` TypeSignature_Array handling
 
 // CXTypeSignatureArrayFromArrayGet returns the array signature in slot index
-// of the program's CXTypeSignature_ArrayMng, or nil for -1. A type signature's
+// of the program's CXTypeSignatureArrayMng, or nil for -1. A type signature's
 // Meta keeps the slot index, not the Gid, until phase 5 of
-// CXTypeSignature_Array.
-func (cxprogram *CXProgram) CXTypeSignatureArrayFromArrayGet(index int) *CXTypeSignature_Array {
+// CXTypeSignatureArray.
+func (cxprogram *CXProgram) CXTypeSignatureArrayFromArrayGet(index int) *CXTypeSignatureArray {
 	if index == -1 {
 		return nil
 	}
 
-	typeSignatureArrayMng := &cxprogram.CxIrState.CXTypeSignature_ArrayMng
-	if index < 0 || index >= int(typeSignatureArrayMng.CXTypeSignature_ArrayMngNext) {
+	typeSignatureArrayMng := &cxprogram.CxIrState.CXTypeSignatureArrayMng
+	if index < 0 || index >= int(typeSignatureArrayMng.CXTypeSignatureArrayMngNext) {
 		panic(CXProgramLookupError{CXProgramLookupErrorCodeTypeSignatureArrayIndex, index})
 	}
 
-	gid := objmodel.GidCompose(CXTypeSignature_ArrayGidTypeTag, typeSignatureArrayMng.CXTypeSignature_ArrayMngGenerations[index], uint32(index))
-	return typeSignatureArrayMng.CXTypeSignature_ArrayGet(CXTypeSignature_ArrayGid(gid))
+	gid := objmodel.GidCompose(CXTypeSignatureArrayGidTypeTag, typeSignatureArrayMng.CXTypeSignatureArrayMngGenerations[index], uint32(index))
+	return typeSignatureArrayMng.CXTypeSignatureArrayGet(CXTypeSignatureArrayGid(gid))
 }
 
 // ----------------------------------------------------------------
@@ -402,21 +402,21 @@ func (cxprogram *CXProgram) CXTypeSignatureArrayFromArrayGet(index int) *CXTypeS
 //	`CXProgram` TypeSignature_Struct handling
 
 // CXTypeSignatureStructFromArrayGet returns the struct signature in slot index
-// of the program's CXTypeSignature_StructMng, or nil for -1. A type
+// of the program's CXTypeSignatureStructMng, or nil for -1. A type
 // signature's Meta keeps the slot index, not the Gid, until phase 5 of
-// CXTypeSignature_Struct.
-func (cxprogram *CXProgram) CXTypeSignatureStructFromArrayGet(index int) *CXTypeSignature_Struct {
+// CXTypeSignatureStruct.
+func (cxprogram *CXProgram) CXTypeSignatureStructFromArrayGet(index int) *CXTypeSignatureStruct {
 	if index == -1 {
 		return nil
 	}
 
-	typeSignatureStructMng := &cxprogram.CxIrState.CXTypeSignature_StructMng
-	if index < 0 || index >= int(typeSignatureStructMng.CXTypeSignature_StructMngNext) {
+	typeSignatureStructMng := &cxprogram.CxIrState.CXTypeSignatureStructMng
+	if index < 0 || index >= int(typeSignatureStructMng.CXTypeSignatureStructMngNext) {
 		panic(CXProgramLookupError{CXProgramLookupErrorCodeTypeSignatureStructIndex, index})
 	}
 
-	gid := objmodel.GidCompose(CXTypeSignature_StructGidTypeTag, typeSignatureStructMng.CXTypeSignature_StructMngGenerations[index], uint32(index))
-	return typeSignatureStructMng.CXTypeSignature_StructGet(CXTypeSignature_StructGid(gid))
+	gid := objmodel.GidCompose(CXTypeSignatureStructGidTypeTag, typeSignatureStructMng.CXTypeSignatureStructMngGenerations[index], uint32(index))
+	return typeSignatureStructMng.CXTypeSignatureStructGet(CXTypeSignatureStructGid(gid))
 }
 
 // ----------------------------------------------------------------
@@ -587,7 +587,7 @@ func (cxprogram *CXProgram) PointerArgsToTypeSignaturesArrayAdd(cxArgs []*CXArgu
 		cxArgIdx := cxprogram.CXArgInArrayAdd(cxArg)
 
 		_, newCXTypeSignature := cxprogram.CXTypeSignatureAlloc()
-		newCXTypeSignature.Name = cxArg.Name
+		newCXTypeSignature.NameGid = cxArg.NameGid
 		newCXTypeSignature.Package = cxArg.Package
 		newCXTypeSignature.Offset = cxArg.Offset
 		newCXTypeSignature.Type = TypeCXArgumentDeprecate
@@ -699,16 +699,16 @@ func (cxprogram *CXProgram) PreviousCXAtomicOpFromExpressionsGet(exprs []CXExpre
 }
 
 // Only two users, both in cx/execute.go
-func (cxprogram *CXProgram) SelectPackage(name stringpool.StringGid) (*CXPackage, error) {
-	if _, ok := cxprogram.Packages[name]; !ok {
-		return nil, fmt.Errorf("Package '%s' does not exist", cxprogram.CXProgramNameText(name))
+func (cxprogram *CXProgram) SelectPackage(packageName stringpool.StringGid) (*CXPackage, error) {
+	if _, ok := cxprogram.Packages[packageName]; !ok {
+		return nil, fmt.Errorf("Package '%s' does not exist", cxprogram.CXProgramNameText(packageName))
 	}
 
-	cxprogram.CurrentPackage = cxprogram.Packages[name]
+	cxprogram.CurrentPackage = cxprogram.Packages[packageName]
 
 	// OBJMODEL: state.CXPackageMng.CXPackageGet(gid), phase 5 #362.
 	// Now an arena getter, site S0248.
-	return cxprogram.PackageFromArrayGet(cxprogram.Packages[name])
+	return cxprogram.PackageFromArrayGet(cxprogram.Packages[packageName])
 }
 
 // CurrentPackageGet ...
@@ -791,38 +791,6 @@ func (cxprogram *CXProgram) CurrentCallGet() *CXCall {
 	return &cxprogram.CallStack[cxprogram.CallStackTop]
 }
 
-// GlobalGet ...
-/*
-func (cxprogram *CXProgram) GetGlobal(name string) (*CXArgument, error) {
-	mod, err := cxprogram.GetCurrentPackage()
-	if err != nil {
-		return nil, err
-	}
-
-	var foundArgument *CXArgument
-	for _, def := range mod.Globals {
-		if def.Name == name {
-			foundArgument = def
-			break
-		}
-	}
-
-	for _, imp := range mod.Imports {
-		for _, def := range imp.Globals {
-			if def.Name == name {
-				foundArgument = def
-				break
-			}
-		}
-	}
-
-	if foundArgument == nil {
-		return nil, fmt.Errorf("global '%s' not found", name)
-	}
-	return foundArgument, nil
-}
-*/
-
 /*
 // GetCurrentOpCode returns the current OpCode
 func (cxprogram *CXProgram) GetCurrentOpCode() int {
@@ -841,9 +809,11 @@ func (cxprogram *CXProgram) GetFramePointer() int {
 //                             `CXProgram` Debugging
 
 // ProgramPrint prints the abstract syntax tree of a CX program in a
-// human-readable format.
+// human-readable format, to its standard output.
 func (cxprogram *CXProgram) ProgramPrint() {
-	fmt.Println(ToString(cxprogram))
+	if _, err := fmt.Fprintln(cxprogram.ProgramStdoutWriterOf(), ToString(cxprogram)); err != nil {
+		return
+	}
 }
 
 // ProgramStdinInit makes reader the input of read() and of the terminal

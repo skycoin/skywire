@@ -9,15 +9,15 @@ import (
 
 // ProgramStringBytesRead returns the bytes of the str in value. They alias
 // program memory, so the caller copies them before the program runs on.
-func ProgramStringBytesRead(prgrm *CXProgram, value *CXValue) []byte {
-	return value.StrBytesGet(prgrm)
+func ProgramStringBytesRead(prgrm *CXProgram, cxValue *CXValue) []byte {
+	return cxValue.StrBytesGet(prgrm)
 }
 
 // ProgramFileSystemPathRead validates the str in value as a program path and
 // interns it cleaned in pool, the pool of the library that calls, see #433
 // and D139 on #412. The Path views the pool bytes of the Gid.
-func ProgramFileSystemPathRead(prgrm *CXProgram, value *CXValue, pool *stringpool.StringPool) (sandbox.Path, stringpool.StringGid, *sandbox.FileError) {
-	cleaned, fileError := sandbox.PathClean(pool.StringPoolArenaFree(), ProgramStringBytesRead(prgrm, value))
+func ProgramFileSystemPathRead(prgrm *CXProgram, cxValue *CXValue, pool *stringpool.StringPool) (sandbox.Path, stringpool.StringGid, *sandbox.FileError) {
+	cleaned, fileError := sandbox.PathClean(pool.StringPoolArenaFree(), ProgramStringBytesRead(prgrm, cxValue))
 	if fileError != nil {
 		return sandbox.Path{}, stringpool.StringGidNil, fileError
 	}
@@ -40,8 +40,8 @@ func (prgrm *CXProgram) ProgramHostProviderOf() hostcommand.Provider {
 // the program's sandbox root, cleaning the path into pool. Only the texture
 // and sound loads of the graphics library use it, outside the host command
 // layer until T55k (docs/Sandbox.md).
-func ProgramSandboxFileOpen(prgrm *CXProgram, value *CXValue, pool *stringpool.StringPool) (filetable.File, *sandbox.FileError) {
-	programPath, _, fileError := ProgramFileSystemPathRead(prgrm, value, pool)
+func ProgramSandboxFileOpen(prgrm *CXProgram, cxValue *CXValue, pool *stringpool.StringPool) (filetable.File, *sandbox.FileError) {
+	programPath, _, fileError := ProgramFileSystemPathRead(prgrm, cxValue, pool)
 	if fileError != nil {
 		return nil, fileError
 	}

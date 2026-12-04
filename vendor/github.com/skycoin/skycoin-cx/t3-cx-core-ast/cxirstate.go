@@ -22,24 +22,24 @@ type CxIrState struct {
 	CompileErrorList CompileErrorList
 	// Names the compiler and the run start look up, interned by CxIrStateInit
 	// so that they work on a frozen pool. Main names the main package and main.
-	CxIrStateNameMain         stringpool.StringGid
-	CxIrStateNameSysInit      stringpool.StringGid
-	CxIrStateNameOsArgs       stringpool.StringGid
-	CxIrStateNameOs           stringpool.StringGid
-	CXProgramMng              CXProgramMng
-	CXPackageMng              CXPackageMng
-	CXFunctionMng             CXFunctionMng
-	CXNativeFunctionMng       CXNativeFunctionMng
-	CXStructMng               CXStructMng
-	CXExpressionMng           CXExpressionMng
-	CXAtomicOperatorMng       CXAtomicOperatorMng
-	CXLineMng                 CXLineMng
-	CXArgumentMng             CXArgumentMng
-	CXArgumentDebugMng        CXArgumentDebugMng
-	CXTypeSignatureMng        CXTypeSignatureMng
-	CXTypeSignature_ArrayMng  CXTypeSignature_ArrayMng
-	CXTypeSignature_StructMng CXTypeSignature_StructMng
-	CXCallMng                 CXCallMng
+	CxIrStateNameMain        stringpool.StringGid
+	CxIrStateNameSysInit     stringpool.StringGid
+	CxIrStateNameOsArgs      stringpool.StringGid
+	CxIrStateNameOs          stringpool.StringGid
+	CXProgramMng             CXProgramMng
+	CXPackageMng             CXPackageMng
+	CXFunctionMng            CXFunctionMng
+	CXNativeFunctionMng      CXNativeFunctionMng
+	CXStructMng              CXStructMng
+	CXExpressionMng          CXExpressionMng
+	CXAtomicOperatorMng      CXAtomicOperatorMng
+	CXLineMng                CXLineMng
+	CXArgumentMng            CXArgumentMng
+	CXArgumentDebugMng       CXArgumentDebugMng
+	CXTypeSignatureMng       CXTypeSignatureMng
+	CXTypeSignatureArrayMng  CXTypeSignatureArrayMng
+	CXTypeSignatureStructMng CXTypeSignatureStructMng
+	CXCallMng                CXCallMng
 	// CxIrStateGlobalsDeferred holds the globals whose type pass one cannot
 	// read, until the inference pass types them.
 	CxIrStateGlobalsDeferred []GlobalDeferred
@@ -59,9 +59,9 @@ type CxIrState struct {
 	CxIrStateCompileTarget CompileTarget
 }
 
-// CxIrStateManagerLen is the type tag of one manager's objects and its Len,
+// CxIrStateMngLen is the type tag of one manager's objects and its Len,
 // for the teardown test. objmodel.GidTypeTagNameTable names the tag.
-type CxIrStateManagerLen struct {
+type CxIrStateMngLen struct {
 	TypeTag objmodel.TypeTag
 	Len     int
 }
@@ -90,8 +90,8 @@ func (state *CxIrState) CxIrStateInit() {
 	state.CXArgumentMng.CXArgumentMngInit(8192, true)
 	state.CXArgumentDebugMng.CXArgumentDebugMngInit(4096, true)
 	state.CXTypeSignatureMng.CXTypeSignatureMngInit(8192, true)
-	state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayMngInit(1024, true)
-	state.CXTypeSignature_StructMng.CXTypeSignature_StructMngInit(256, true)
+	state.CXTypeSignatureArrayMng.CXTypeSignatureArrayMngInit(1024, true)
+	state.CXTypeSignatureStructMng.CXTypeSignatureStructMngInit(256, true)
 	state.CXCallMng.CXCallMngInit(int(opcodetable.CallStackSize), false)
 }
 
@@ -120,17 +120,17 @@ func (state *CxIrState) CxIrStateTeardown2() {
 	state.CXArgumentMng.CXArgumentMngTeardown()
 	state.CXArgumentDebugMng.CXArgumentDebugMngTeardown()
 	state.CXTypeSignatureMng.CXTypeSignatureMngTeardown()
-	state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayMngTeardown()
-	state.CXTypeSignature_StructMng.CXTypeSignature_StructMngTeardown()
+	state.CXTypeSignatureArrayMng.CXTypeSignatureArrayMngTeardown()
+	state.CXTypeSignatureStructMng.CXTypeSignatureStructMngTeardown()
 	state.CXCallMng.CXCallMngTeardown()
 }
 
-// CxIrStateManagerGrowBoundary grows every growable manager whose free slots
+// CxIrStateMngGrowBoundary grows every growable manager whose free slots
 // are under half of its Cap to the next power of two, and prints a warning
 // for each. It moves the arrays, so it runs only where no Get pointer is
 // held, between compile stages and main loop iterations, see
 // docs/ObjectModel.md.
-func (state *CxIrState) CxIrStateManagerGrowBoundary() {
+func (state *CxIrState) CxIrStateMngGrowBoundary() {
 	cxIrStateGrowWarn("CXProgramMng", state.CXProgramMng.CXProgramMngGrowBoundary)
 	cxIrStateGrowWarn("CXPackageMng", state.CXPackageMng.CXPackageMngGrowBoundary)
 	cxIrStateGrowWarn("CXFunctionMng", state.CXFunctionMng.CXFunctionMngGrowBoundary)
@@ -142,20 +142,24 @@ func (state *CxIrState) CxIrStateManagerGrowBoundary() {
 	cxIrStateGrowWarn("CXArgumentMng", state.CXArgumentMng.CXArgumentMngGrowBoundary)
 	cxIrStateGrowWarn("CXArgumentDebugMng", state.CXArgumentDebugMng.CXArgumentDebugMngGrowBoundary)
 	cxIrStateGrowWarn("CXTypeSignatureMng", state.CXTypeSignatureMng.CXTypeSignatureMngGrowBoundary)
-	cxIrStateGrowWarn("CXTypeSignature_ArrayMng", state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayMngGrowBoundary)
-	cxIrStateGrowWarn("CXTypeSignature_StructMng", state.CXTypeSignature_StructMng.CXTypeSignature_StructMngGrowBoundary)
+	cxIrStateGrowWarn("CXTypeSignatureArrayMng", state.CXTypeSignatureArrayMng.CXTypeSignatureArrayMngGrowBoundary)
+	cxIrStateGrowWarn("CXTypeSignatureStructMng", state.CXTypeSignatureStructMng.CXTypeSignatureStructMngGrowBoundary)
 	cxIrStateGrowWarn("CXCallMng", state.CXCallMng.CXCallMngGrowBoundary)
 }
 
-func cxIrStateGrowWarn(name string, grow func() (int, int)) {
+// cxIrStateMngName is the name of a manager field of CxIrState, as a
+// warning names it.
+type cxIrStateMngName string
+
+func cxIrStateGrowWarn(mngName cxIrStateMngName, grow func() (int, int)) {
 	if oldCap, newCap := grow(); newCap != oldCap {
-		fmt.Fprintf(os.Stderr, "warning: object model %s grew from Cap %d to %d\n", name, oldCap, newCap)
+		fmt.Fprintf(os.Stderr, "warning: object model %s grew from Cap %d to %d\n", mngName, oldCap, newCap)
 	}
 }
 
-// CxIrStateManagerLens returns the type tag and Len of each manager.
-func (state *CxIrState) CxIrStateManagerLens() []CxIrStateManagerLen {
-	return []CxIrStateManagerLen{
+// CxIrStateMngLens returns the type tag and Len of each manager.
+func (state *CxIrState) CxIrStateMngLens() []CxIrStateMngLen {
+	return []CxIrStateMngLen{
 		{CXProgramGidTypeTag, state.CXProgramMng.CXProgramLen()},
 		{CXPackageGidTypeTag, state.CXPackageMng.CXPackageLen()},
 		{CXFunctionGidTypeTag, state.CXFunctionMng.CXFunctionLen()},
@@ -167,8 +171,8 @@ func (state *CxIrState) CxIrStateManagerLens() []CxIrStateManagerLen {
 		{CXArgumentGidTypeTag, state.CXArgumentMng.CXArgumentLen()},
 		{CXArgumentDebugGidTypeTag, state.CXArgumentDebugMng.CXArgumentDebugLen()},
 		{CXTypeSignatureGidTypeTag, state.CXTypeSignatureMng.CXTypeSignatureLen()},
-		{CXTypeSignature_ArrayGidTypeTag, state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayLen()},
-		{CXTypeSignature_StructGidTypeTag, state.CXTypeSignature_StructMng.CXTypeSignature_StructLen()},
+		{CXTypeSignatureArrayGidTypeTag, state.CXTypeSignatureArrayMng.CXTypeSignatureArrayLen()},
+		{CXTypeSignatureStructGidTypeTag, state.CXTypeSignatureStructMng.CXTypeSignatureStructLen()},
 		{CXCallGidTypeTag, state.CXCallMng.CXCallLen()},
 	}
 }

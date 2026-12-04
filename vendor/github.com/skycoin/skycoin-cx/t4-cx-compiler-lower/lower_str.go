@@ -15,12 +15,12 @@ func (s *state) strConcatenation(code []ir.Instr, inputs []ast.CXTypeSignatureIn
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeStrConcatenation}
 	for i, signatureIndex := range inputs {
-		var value operand
+		var inputOperand operand
 		var reason ReasonCode
-		if code, value, reason = s.read(code, signatureIndex); reason != ReasonNone {
+		if code, inputOperand, reason = s.read(code, signatureIndex); reason != ReasonNone {
 			return code, reason
 		}
-		operandSet(&in, i, value)
+		operandSet(&in, i, inputOperand)
 	}
 	return s.strWrite(code, in, outputs[0], nil)
 }
@@ -65,12 +65,12 @@ func (s *state) strSubstring(code []ir.Instr, inputs []ast.CXTypeSignatureIndex,
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeFormatSubstr}
 	for i, signatureIndex := range inputs {
-		var value operand
+		var inputOperand operand
 		var reason ReasonCode
-		if code, value, reason = s.read(code, signatureIndex); reason != ReasonNone {
+		if code, inputOperand, reason = s.read(code, signatureIndex); reason != ReasonNone {
 			return code, reason
 		}
-		operandSet(&in, i, value)
+		operandSet(&in, i, inputOperand)
 	}
 	return s.strWrite(code, ir.Instr{InstrOpcode: ir.OpcodeStrOfFormat}, outputs[0], func(code []ir.Instr) []ir.Instr {
 		return append(code, in)
@@ -83,12 +83,12 @@ func (s *state) strOfInteger(code []ir.Instr, inputs []ast.CXTypeSignatureIndex,
 	if len(inputs) != 1 || len(outputs) != 1 {
 		return code, ReasonOperandCount
 	}
-	code, value, reason := s.read(code, inputs[0])
+	code, inputOperand, reason := s.read(code, inputs[0])
 	if reason != ReasonNone {
 		return code, reason
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeFormatValue, InstrM: uint32(typ), InstrN: 'd'}
-	operandSet(&in, 0, value)
+	operandSet(&in, 0, inputOperand)
 	return s.strWrite(code, ir.Instr{InstrOpcode: ir.OpcodeStrOfFormat}, outputs[0], func(code []ir.Instr) []ir.Instr {
 		return append(code, in)
 	})
@@ -99,11 +99,11 @@ func (s *state) sliceOfStr(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, o
 	if len(inputs) != 1 || len(outputs) != 1 {
 		return code, ReasonOperandCount
 	}
-	code, value, reason := s.read(code, inputs[0])
+	code, inputOperand, reason := s.read(code, inputs[0])
 	if reason != ReasonNone {
 		return code, reason
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeSliceOfStr}
-	operandSet(&in, 0, value)
+	operandSet(&in, 0, inputOperand)
 	return s.strWrite(code, in, outputs[0], nil)
 }

@@ -8,15 +8,30 @@ import (
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 
+// debugMetadataNodeText is a metadata node of the module, such as
+// !DILocation(line: 3, scope: !4).
+type debugMetadataNodeText string
+
+// debugMetadataStringText is a name quoted as an LLVM metadata string.
+type debugMetadataStringText string
+
+// debugTypeKey is a variable type of the metadata, its type code, the type
+// name of a type that is not scalar and its size.
+type debugTypeKey struct {
+	debugTypeKeyCode valuetypes.Code
+	debugTypeKeyName ir.ImageNameText
+	debugTypeKeySize uint32
+}
+
 // debugMetadata builds the DWARF metadata of a module, decision D8: a
 // subprogram per function, a location per source line from ImageLines, and a
 // variable per frame variable of ImageLocals kept in an alloca, with its name
 // and type. Metadata !0 is the branch weights, so ids start at 1.
 type debugMetadata struct {
-	debugMeta       []string
+	debugMeta       []debugMetadataNodeText
 	debugFiles      map[uint32]int
 	debugLocations  map[[2]uint32]int
-	debugTypes      map[string]int
+	debugTypes      map[debugTypeKey]int
 	debugUnit       int
 	debugRoutine    int
 	debugSubprogram int
@@ -24,14 +39,15 @@ type debugMetadata struct {
 }
 
 func debugMetadataNew() *debugMetadata {
-	d := &debugMetadata{debugFiles: map[uint32]int{}, debugLocations: map[[2]uint32]int{}, debugTypes: map[string]int{}}
-	d.debugRoutine = d.add("!DISubroutineType(types: !{null})")
+	d := &debugMetadata{debugFiles: map[uint32]int{}, debugLocations: map[[2]uint32]int{}, debugTypes: map[debugTypeKey]int{}}
+	d.debugRoutine = d.nodeAdd("!DISubroutineType(types: !{null})")
 	return d
 }
 
-// add appends a metadata node and returns its id.
-func (d *debugMetadata) add(text string) int {
-	d.debugMeta = append(d.debugMeta, text)
+// nodeAdd appends the metadata node that format and args print and returns
+// its id.
+func (d *debugMetadata) nodeAdd(format string, args ...any) int {
+	d.debugMeta = append(d.debugMeta, debugMetadataNodeText(fmt.Sprintf(format, args...)))
 	return len(d.debugMeta)
 }
 
@@ -39,14 +55,14 @@ func (d *debugMetadata) file(image *ir.Image, index uint32) int {
 	if id, found := d.debugFiles[index]; found {
 		return id
 	}
-	name := ""
+	var fileName ir.ImageNameText
 	if index < uint32(len(image.ImageFileNames)) {
-		name = image.ImageFileNames[index]
+		fileName = image.ImageFileNames[index]
 	}
-	id := d.add(fmt.Sprintf("!DIFile(filename: %s, directory: \"\")", debugString(name)))
+	id := d.nodeAdd("!DIFile(filename: %s, directory: \"\")", debugString(fileName))
 	d.debugFiles[index] = id
 	if d.debugUnit == 0 {
-		d.debugUnit = d.add(fmt.Sprintf("distinct !DICompileUnit(language: DW_LANG_C, file: !%d, producer: \"cx build\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug)", id))
+		d.debugUnit = d.nodeAdd("distinct !DICompileUnit(language: DW_LANG_C, file: !%d, producer: \"cx build\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug)", id)
 	}
 	return id
 }
@@ -57,45 +73,45 @@ func (d *debugMetadata) location(line uint32) int {
 	if id, found := d.debugLocations[key]; found {
 		return id
 	}
-	id := d.add(fmt.Sprintf("!DILocation(line: %d, scope: !%d)", line, d.debugSubprogram))
+	id := d.nodeAdd("!DILocation(line: %d, scope: !%d)", line, d.debugSubprogram)
 	d.debugLocations[key] = id
 	return id
 }
 
 // typeOf returns the type of a variable, a basic type for a scalar and a
 // byte array named by its type name for any other.
-func (d *debugMetadata) typeOf(code valuetypes.Code, name string, size uint32) int {
-	key := fmt.Sprintf("%d %s %d", code, name, size)
+func (d *debugMetadata) typeOf(code valuetypes.Code, typeName ir.ImageNameText, size uint32) int {
+	key := debugTypeKey{debugTypeKeyCode: code, debugTypeKeyName: typeName, debugTypeKeySize: size}
 	if id, found := d.debugTypes[key]; found {
 		return id
 	}
 	var id int
 	switch {
 	case code == valuetypes.BOOL:
-		id = d.add(fmt.Sprintf("!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)"))
+		id = d.nodeAdd("!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)")
 	case code == valuetypes.F32 || code == valuetypes.F64:
-		id = d.add(fmt.Sprintf("!DIBasicType(name: %q, size: %d, encoding: DW_ATE_float)", code.Name(), 8*typeSize(code)))
+		id = d.nodeAdd("!DIBasicType(name: %q, size: %d, encoding: DW_ATE_float)", code.TypeName(), 8*typeSize(code))
 	case typeSigned(code):
-		id = d.add(fmt.Sprintf("!DIBasicType(name: %q, size: %d, encoding: DW_ATE_signed)", code.Name(), 8*typeSize(code)))
+		id = d.nodeAdd("!DIBasicType(name: %q, size: %d, encoding: DW_ATE_signed)", code.TypeName(), 8*typeSize(code))
 	case typeSize(code) > 0:
-		id = d.add(fmt.Sprintf("!DIBasicType(name: %q, size: %d, encoding: DW_ATE_unsigned)", code.Name(), 8*typeSize(code)))
+		id = d.nodeAdd("!DIBasicType(name: %q, size: %d, encoding: DW_ATE_unsigned)", code.TypeName(), 8*typeSize(code))
 	default:
 		element := d.typeOf(valuetypes.UI8, "", 1)
-		subrange := d.add(fmt.Sprintf("!DISubrange(count: %d)", size))
-		id = d.add(fmt.Sprintf("!DICompositeType(tag: DW_TAG_array_type, name: %s, baseType: !%d, size: %d, elements: !{!%d})", debugString(name), element, 8*size, subrange))
+		subrange := d.nodeAdd("!DISubrange(count: %d)", size)
+		id = d.nodeAdd("!DICompositeType(tag: DW_TAG_array_type, name: %s, baseType: !%d, size: %d, elements: !{!%d})", debugString(typeName), element, 8*size, subrange)
 	}
 	d.debugTypes[key] = id
 	return id
 }
 
 // debugString quotes text as an LLVM metadata string.
-func debugString(text string) string {
-	return llvmBytes([]byte(text))[1:]
+func debugString(text ir.ImageNameText) debugMetadataStringText {
+	return debugMetadataStringText(llvmBytes([]byte(text))[1:])
 }
 
 // debugFunction starts the subprogram of function id and returns the
 // attachment of its define.
-func (e *emitter) debugFunction(id uint32, fn *ir.Func) string {
+func (e *emitter) debugFunction(id uint32, fn *ir.Func) llvmAttachmentText {
 	d := e.debug
 	if d == nil {
 		return ""
@@ -106,10 +122,10 @@ func (e *emitter) debugFunction(id uint32, fn *ir.Func) string {
 		file, line = first.LineFile, first.LineNumber
 	}
 	fileId := d.file(e.image, file)
-	d.debugSubprogram = d.add(fmt.Sprintf("distinct !DISubprogram(name: %s, scope: !%d, file: !%d, line: %d, type: !%d, scopeLine: %d, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !%d)",
-		debugString(e.image.ImageFuncNames[id]), fileId, fileId, line, d.debugRoutine, line, d.debugUnit))
+	d.debugSubprogram = d.nodeAdd("distinct !DISubprogram(name: %s, scope: !%d, file: !%d, line: %d, type: !%d, scopeLine: %d, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !%d)",
+		debugString(e.image.ImageFuncNames[id]), fileId, fileId, line, d.debugRoutine, line, d.debugUnit)
 	d.debugCurrent = d.location(line)
-	return fmt.Sprintf(" !dbg !%d", d.debugSubprogram)
+	return llvmAttachmentText(fmt.Sprintf(" !dbg !%d", d.debugSubprogram))
 }
 
 // debugPc moves the current location to the line of pc.
@@ -134,18 +150,18 @@ func (e *emitter) debugLocals(fn *ir.Func) {
 		file = e.image.ImageLines[fn.FuncLineFirst].LineFile
 	}
 	for _, local := range locals {
-		name := e.image.ImageLocalNames[local.LocalName]
+		localName := e.image.ImageLocalNames[local.LocalName]
 		i := find(e.frame, local.LocalOffset)
-		if name == "" || i < 0 || e.frame[i].regionShadow {
+		if localName == "" || i < 0 || e.frame[i].regionShadow {
 			continue
 		}
 		typeId := d.typeOf(local.LocalType, e.image.ImageLocalNames[local.LocalTypeName], local.LocalSize)
-		variable := d.add(fmt.Sprintf("!DILocalVariable(name: %s, scope: !%d, file: !%d, type: !%d)", debugString(name), d.debugSubprogram, d.file(e.image, file), typeId))
-		expression := "!DIExpression()"
+		variable := d.nodeAdd("!DILocalVariable(name: %s, scope: !%d, file: !%d, type: !%d)", debugString(localName), d.debugSubprogram, d.file(e.image, file), typeId)
+		expression := debugMetadataNodeText("!DIExpression()")
 		if offset := local.LocalOffset - e.frame[i].regionStart; offset > 0 {
-			expression = fmt.Sprintf("!DIExpression(DW_OP_plus_uconst, %d)", offset)
+			expression = debugMetadataNodeText(fmt.Sprintf("!DIExpression(DW_OP_plus_uconst, %d)", offset))
 		}
-		e.declare("llvm.dbg.declare", "declare void @llvm.dbg.declare(metadata, metadata, metadata)")
+		e.declarationAdd("llvm.dbg.declare", "declare void @llvm.dbg.declare(metadata, metadata, metadata)")
 		e.line("call void @llvm.dbg.declare(metadata ptr %s, metadata !%d, metadata %s)", e.frame[i].regionName, variable, expression)
 	}
 }
@@ -168,7 +184,7 @@ func (e *emitter) debugModule() {
 
 // debugEntry starts the subprogram of the entry function main, which calls
 // *init and main, so inlined functions keep their debug information.
-func (e *emitter) debugEntry() string {
+func (e *emitter) debugEntry() llvmAttachmentText {
 	if e.debug == nil {
 		return ""
 	}

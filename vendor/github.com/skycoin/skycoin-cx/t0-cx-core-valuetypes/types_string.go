@@ -1,17 +1,13 @@
 package valuetypes
 
-//"fmt"
-
-func StrPayloadWrite(memory []byte, offset Pointer, value string) {
-	bytes := []byte(value)
-	size := ObjectSizeCompute(bytes)
-	ObjectPayloadWrite(memory, offset, size, bytes)
-}
+// StrText is a Go copy of the bytes of a CX str value, for the opcodes at
+// the Go boundary only.
+type StrText string
 
 // VIOLATION STRHOT-011: B, only the boundary opcodes use Go strings, #412.
 // VIOLATION VMALLOC-003: a Go string copy of a str, for the boundary opcodes only, #407.
-func StrRead(memory []byte, offset Pointer) string {
-	str := string(ObjectRead(memory, offset))
+func StrRead(memory []byte, offset Pointer) StrText {
+	str := StrText(ObjectRead(memory, offset))
 	return str
 }
 

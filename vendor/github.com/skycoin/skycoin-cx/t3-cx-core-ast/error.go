@@ -27,19 +27,24 @@ type RuntimeErrorRecord struct {
 	// entry point, which prints no call stack.
 	RuntimeErrorRecordStackPrint bool
 	// RuntimeErrorRecordAssertLine is set by panicIf, which prints the line
-	// and the message in RuntimeErrorRecordAssertMessage before the error.
+	// and the message in RuntimeErrorRecordAssertTextPointer before the error.
 	RuntimeErrorRecordAssertLine bool
-	// RuntimeErrorRecordAssertMessage is the heap offset of the CX string.
-	RuntimeErrorRecordAssertMessage valuetypes.Pointer
+	// RuntimeErrorRecordAssertTextPointer is the heap offset of the CX string.
+	RuntimeErrorRecordAssertTextPointer valuetypes.Pointer
 	// RuntimeErrorRecordBackstop is set when a Go panic reached the recover
 	// of the run boundary. A runtime error is raised, never a panic, so it is a bug.
 	RuntimeErrorRecordBackstop bool
 }
 
-// ErrorString ...
-func ErrorString(code int) string {
-	if str, found := opcodetable.ErrorStrings[code]; found {
-		return str
+// RuntimeErrorDescriptionText describes a runtime error after the name of
+// its error code.
+type RuntimeErrorDescriptionText string
+
+// ErrorString returns the name of the CX error code, CX_RUNTIME_ERROR for a
+// code it does not know.
+func ErrorString(code int) opcodetable.CXErrorCodeName {
+	if codeName, found := opcodetable.ErrorStrings[code]; found {
+		return codeName
 	}
 	return opcodetable.ErrorStrings[valuetypes.CXRuntimeError]
 }
@@ -138,11 +143,11 @@ func RuntimeError(prgrm *CXProgram) {
 // RuntimeFaultRaise records the runtime error value on prgrm, as a panic with
 // value did, and the old loop stops after the current step. A second fault
 // of the same step is dropped, so the first one is reported.
-func RuntimeFaultRaise(prgrm *CXProgram, value interface{}) {
+func RuntimeFaultRaise(prgrm *CXProgram, fault interface{}) {
 	if prgrm.RuntimeError.RuntimeErrorRecordRaised {
 		return
 	}
-	runtimeErrorRecordSet(prgrm, value, true, valuetypes.CXRuntimeError)
+	runtimeErrorRecordSet(prgrm, fault, true, valuetypes.CXRuntimeError)
 }
 
 // RuntimeFaultStackOverflowRaise records a stack overflow. callPush never
@@ -152,7 +157,7 @@ func RuntimeFaultStackOverflowRaise(prgrm *CXProgram) {
 	if prgrm.RuntimeError.RuntimeErrorRecordRaised {
 		return
 	}
-	runtimeErrorRecordSet(prgrm, RuntimeStackOverflow{}, prgrm.Stack.Pointer <= opcodetable.StackSize, valuetypes.CXRuntimeStackOverflowError)
+	runtimeErrorRecordSet(prgrm, RuntimeStackOverflow{}, prgrm.Stack.Pointer <= prgrm.ProgramStackSizeOf(), valuetypes.CXRuntimeStackOverflowError)
 }
 
 // RuntimeFaultRaised is true once a runtime error ended the run of prgrm.

@@ -126,18 +126,18 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0104.
 		inputTypeSignature := prgrm.CXTypeSignatureFromArrayGet(inputs[inputIndex])
-		value := &inputValues[inputIndex]
-		value.TypeSignature = inputTypeSignature
+		inputValue := &inputValues[inputIndex]
+		inputValue.TypeSignature = inputTypeSignature
 		if inputTypeSignature.Type == TypeAtomic {
 			// What SizeGet, FinalOffsetGet and TypeGet give an atomic operand (#417).
 			code := valuetypes.Code(inputTypeSignature.Meta)
-			value.Size = code.Size()
-			value.Offset = frameAddress(prgrm, fp, inputTypeSignature.Offset)
-			value.Type = code
+			inputValue.Size = code.Size()
+			inputValue.Offset = frameAddress(prgrm, fp, inputTypeSignature.Offset)
+			inputValue.Type = code
 		} else {
-			value.Size = inputTypeSignature.SizeGet(prgrm, false)
+			inputValue.Size = inputTypeSignature.SizeGet(prgrm, false)
 			offset := FinalOffsetGet(prgrm, fp, nil, inputTypeSignature)
-			value.Offset = offset
+			inputValue.Offset = offset
 
 			var input *CXArgument
 			if inputTypeSignature.Type == TypeCXArgumentDeprecate {
@@ -145,17 +145,17 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 				// Now an arena getter, site S0106.
 				input = prgrm.CXArgFromArrayGet(CXArgumentIndex(inputTypeSignature.Meta))
 
-				value.Type = input.Type
+				inputValue.Type = input.Type
 				if input.Type == valuetypes.POINTER {
-					value.Type = input.PointerTargetType
+					inputValue.Type = input.PointerTargetType
 				}
 			} else {
-				value.Type = inputTypeSignature.TypeGet(prgrm)
+				inputValue.Type = inputTypeSignature.TypeGet(prgrm)
 			}
 		}
 
-		value.FramePointer = fp
-		value.Expression = expr
+		inputValue.FramePointer = fp
+		inputValue.Expression = expr
 		argIndex++
 	}
 
@@ -164,18 +164,18 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 		// Now an arena getter, site S0107.
 		outputTypeSignature := prgrm.CXTypeSignatureFromArrayGet(outputs[outputIndex])
 
-		value := &outputValues[outputIndex]
-		value.TypeSignature = outputTypeSignature
+		inputValue := &outputValues[outputIndex]
+		inputValue.TypeSignature = outputTypeSignature
 		if outputTypeSignature.Type == TypeAtomic {
 			// What SizeGet, FinalOffsetGet and TypeGet give an atomic operand (#417).
 			code := valuetypes.Code(outputTypeSignature.Meta)
-			value.Size = code.Size()
-			value.Offset = frameAddress(prgrm, fp, outputTypeSignature.Offset)
-			value.Type = code
+			inputValue.Size = code.Size()
+			inputValue.Offset = frameAddress(prgrm, fp, outputTypeSignature.Offset)
+			inputValue.Type = code
 		} else {
-			value.Size = outputTypeSignature.SizeGet(prgrm, false)
+			inputValue.Size = outputTypeSignature.SizeGet(prgrm, false)
 			offset := FinalOffsetGet(prgrm, fp, nil, outputTypeSignature)
-			value.Offset = offset
+			inputValue.Offset = offset
 
 			var output *CXArgument
 			if outputTypeSignature.Type == TypeCXArgumentDeprecate {
@@ -183,17 +183,17 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 				// Now an arena getter, site S0109.
 				output = prgrm.CXArgFromArrayGet(CXArgumentIndex(outputTypeSignature.Meta))
 
-				value.Type = output.Type
+				inputValue.Type = output.Type
 				if output.Type == valuetypes.POINTER {
-					value.Type = output.PointerTargetType
+					inputValue.Type = output.PointerTargetType
 				}
 			} else {
-				value.Type = outputTypeSignature.TypeGet(prgrm)
+				inputValue.Type = outputTypeSignature.TypeGet(prgrm)
 			}
 		}
 
-		value.FramePointer = fp
-		value.Expression = expr
+		inputValue.FramePointer = fp
+		inputValue.Expression = expr
 		argIndex++
 	}
 
@@ -285,7 +285,7 @@ func stepCallRun(prgrm *CXProgram, cxAtomicOp *CXAtomicOperator, callee *CXFunct
 // callPushCheck is false, with a stack overflow raised, when a call of
 // operator does not fit in the call stack or the stack. The caller stays the current call.
 func callPushCheck(prgrm *CXProgram, operator *CXFunction) bool {
-	if prgrm.CallStackTop+1 >= opcodetable.CallStackSize || prgrm.Stack.Pointer+operator.Size > opcodetable.StackSize {
+	if prgrm.CallStackTop+1 >= opcodetable.CallStackSize || prgrm.Stack.Pointer+operator.Size > prgrm.ProgramStackSizeOf() {
 		RuntimeFaultStackOverflowRaise(prgrm)
 		return false
 	}

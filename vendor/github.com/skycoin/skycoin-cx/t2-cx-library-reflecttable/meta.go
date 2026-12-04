@@ -49,17 +49,17 @@ const (
 	PackageWordCount
 )
 
-// wordWrite sets the int32 at word index of table, nothing outside it.
-func wordWrite(table []byte, index int64, value int32) {
+// wordWrite sets tableWord at word index of table, nothing outside it.
+func wordWrite(table []byte, index int64, tableWord int32) {
 	offset := index * 4
 	if index >= 0 && offset+4 <= int64(len(table)) {
-		binary.LittleEndian.PutUint32(table[offset:], uint32(value))
+		binary.LittleEndian.PutUint32(table[offset:], uint32(tableWord))
 	}
 }
 
-// recordWrite sets word field of record number of section.
-func recordWrite(table []byte, section int, number int32, size int, field int, value int32) {
-	wordWrite(table, int64(word(table, int64(section)))/4+int64(number)*int64(size)+int64(field), value)
+// recordWrite sets word field of record number of section to tableWord.
+func recordWrite(table []byte, section int, number int32, size int, field int, tableWord int32) {
+	wordWrite(table, int64(word(table, int64(section)))/4+int64(number)*int64(size)+int64(field), tableWord)
 }
 
 // sectionRoom reports whether the section whose count is at countWord has a
@@ -80,13 +80,13 @@ func nameBytesOf(table []byte, entriesWord int, index int32) []byte {
 	return table[offset : offset+length]
 }
 
-// memberNameIndex returns the member name number of name, false when it is
+// memberNameIndex returns the member name number of nameGid, false when it is
 // no member name of table.
-func memberNameIndex(table []byte, name int64) (int32, bool) {
-	if objmodel.GidTypeTag(name) != MemberNameTag || objmodel.GidGeneration(name) != generation {
+func memberNameIndex(table []byte, nameGid int64) (int32, bool) {
+	if objmodel.GidTypeTag(nameGid) != MemberNameTag || objmodel.GidGeneration(nameGid) != generation {
 		return 0, false
 	}
-	index := int64(objmodel.GidIndex(name))
+	index := int64(objmodel.GidIndex(nameGid))
 	if index >= int64(word(table, HeaderMemberNameCount)) {
 		return 0, false
 	}
@@ -122,13 +122,13 @@ func StringPoolTextAppend(table []byte, text []byte) int64 {
 
 // typeNameIndex returns the type name number of a type name or member name
 // Gid, adding a type name entry over the same bytes for a member name.
-func typeNameIndex(table []byte, name int64) (int32, bool) {
+func typeNameIndex(table []byte, nameGid int64) (int32, bool) {
 	count := word(table, HeaderTypeNameCount)
-	if objmodel.GidTypeTag(name) == TypeNameTag && objmodel.GidGeneration(name) == generation {
-		index := int64(objmodel.GidIndex(name))
+	if objmodel.GidTypeTag(nameGid) == TypeNameTag && objmodel.GidGeneration(nameGid) == generation {
+		index := int64(objmodel.GidIndex(nameGid))
 		return int32(index), index < int64(count)
 	}
-	member, found := memberNameIndex(table, name)
+	member, found := memberNameIndex(table, nameGid)
 	if !found {
 		return 0, false
 	}
@@ -154,8 +154,8 @@ func typeAdd(table []byte, values [TypeWordCount]int32) int32 {
 		return -1
 	}
 	index := word(table, HeaderTypeCount)
-	for field, value := range values {
-		recordWrite(table, HeaderTypesOffset, index, TypeWordCount, field, value)
+	for field, fieldWord := range values {
+		recordWrite(table, HeaderTypesOffset, index, TypeWordCount, field, fieldWord)
 	}
 	wordWrite(table, HeaderTypeCount, index+1)
 	return index
@@ -180,12 +180,12 @@ func StructDefinitionBegin(table []byte, structName int64) int64 {
 	if word(table, HeaderStructOpen) >= 0 {
 		return 0
 	}
-	name, found := typeNameIndex(table, structName)
+	nameIndex, found := typeNameIndex(table, structName)
 	if !found {
 		return 0
 	}
 	index := typeAdd(table, [TypeWordCount]int32{
-		TypeKind: KindInvalid, TypeAlignment: 1, TypeName: name, TypeElement: -1, TypeLength: -1,
+		TypeKind: KindInvalid, TypeAlignment: 1, TypeName: nameIndex, TypeElement: -1, TypeLength: -1,
 		TypeFieldFirst: word(table, HeaderFieldCount), TypeMethodFirst: word(table, HeaderMethodCount), TypeFunction: -1,
 	})
 	if index < 0 {
@@ -196,12 +196,12 @@ func StructDefinitionBegin(table []byte, structName int64) int64 {
 }
 
 // structMemberNamed reports whether the open struct has a member named by
-// member name number name in the section of its first and count words.
-func structMemberNamed(table []byte, index int32, name int32, first int, count int, section int, size int) bool {
+// member name number nameIndex in the section of its first and count words.
+func structMemberNamed(table []byte, index int32, nameIndex int32, first int, count int, section int, size int) bool {
 	start := record(table, HeaderTypesOffset, index, TypeWordCount, first)
 	total := record(table, HeaderTypesOffset, index, TypeWordCount, count)
 	for ordinal := int32(0); ordinal < total; ordinal++ {
-		if record(table, section, start+ordinal, size, 0) == name {
+		if record(table, section, start+ordinal, size, 0) == nameIndex {
 			return true
 		}
 	}
@@ -214,14 +214,14 @@ func structMemberNamed(table []byte, index int32, name int32, first int, count i
 // is full.
 func StructDefinitionFieldAppend(table []byte, structType int64, fieldName int64, fieldType int64) int32 {
 	index, open := structOpenIndex(table, structType)
-	name, named := memberNameIndex(table, fieldName)
+	nameIndex, named := memberNameIndex(table, fieldName)
 	typeIndex, typed := TypeIndex(table, fieldType)
-	if !open || !named || !typed || structMemberNamed(table, index, name, TypeFieldFirst, TypeFieldCount, HeaderFieldsOffset, FieldWordCount) ||
+	if !open || !named || !typed || structMemberNamed(table, index, nameIndex, TypeFieldFirst, TypeFieldCount, HeaderFieldsOffset, FieldWordCount) ||
 		!sectionRoom(table, HeaderFieldCount, HeaderFieldCapacity) {
 		return -1
 	}
 	count := word(table, HeaderFieldCount)
-	recordWrite(table, HeaderFieldsOffset, count, FieldWordCount, FieldName, name)
+	recordWrite(table, HeaderFieldsOffset, count, FieldWordCount, FieldName, nameIndex)
 	recordWrite(table, HeaderFieldsOffset, count, FieldWordCount, FieldType, typeIndex)
 	recordWrite(table, HeaderFieldsOffset, count, FieldWordCount, FieldOffset, -1)
 	wordWrite(table, HeaderFieldCount, count+1)
@@ -236,14 +236,14 @@ func StructDefinitionFieldAppend(table []byte, structType int64, fieldName int64
 // full. Methods keep the order they are appended in.
 func StructDefinitionMethodAppend(table []byte, structType int64, methodName int64, function int64) int32 {
 	index, open := structOpenIndex(table, structType)
-	name, named := memberNameIndex(table, methodName)
+	nameIndex, named := memberNameIndex(table, methodName)
 	functionNumber, found := functionIndex(table, function)
-	if !open || !named || !found || structMemberNamed(table, index, name, TypeMethodFirst, TypeMethodCount, HeaderMethodsOffset, MethodWordCount) ||
+	if !open || !named || !found || structMemberNamed(table, index, nameIndex, TypeMethodFirst, TypeMethodCount, HeaderMethodsOffset, MethodWordCount) ||
 		!sectionRoom(table, HeaderMethodCount, HeaderMethodCapacity) {
 		return -1
 	}
 	count := word(table, HeaderMethodCount)
-	recordWrite(table, HeaderMethodsOffset, count, MethodWordCount, MethodName, name)
+	recordWrite(table, HeaderMethodsOffset, count, MethodWordCount, MethodName, nameIndex)
 	recordWrite(table, HeaderMethodsOffset, count, MethodWordCount, MethodFunction, functionNumber)
 	wordWrite(table, HeaderMethodCount, count+1)
 	ordinal := record(table, HeaderTypesOffset, index, TypeWordCount, TypeMethodCount)
@@ -359,12 +359,12 @@ func functionOpenIndex(table []byte, function int64) (int32, bool) {
 // no member name or the table is full. It records a signature and creates
 // no code. Reflect sees it once FunctionDefinitionFinish counts it.
 func FunctionDefinitionBegin(table []byte, functionName int64) int64 {
-	name, named := memberNameIndex(table, functionName)
+	nameIndex, named := memberNameIndex(table, functionName)
 	if word(table, HeaderFunctionOpen) >= 0 || !named || !sectionRoom(table, HeaderFunctionCount, HeaderFunctionCapacity) {
 		return 0
 	}
 	index := word(table, HeaderFunctionCount)
-	recordWrite(table, HeaderFunctionsOffset, index, FunctionWordCount, FunctionName, name)
+	recordWrite(table, HeaderFunctionsOffset, index, FunctionWordCount, FunctionName, nameIndex)
 	recordWrite(table, HeaderFunctionsOffset, index, FunctionWordCount, FunctionInputCount, 0)
 	recordWrite(table, HeaderFunctionsOffset, index, FunctionWordCount, FunctionOutputCount, 0)
 	recordWrite(table, HeaderFunctionsOffset, index, FunctionWordCount, FunctionParameterFirst, word(table, HeaderParameterCount))
@@ -436,12 +436,12 @@ func packageIndex(pkg int64, limit int32) (int32, bool) {
 // returns its handle, 0 when another package is open, the name is no member
 // name or the table is full. A package records its name only.
 func PackageDefinitionBegin(table []byte, packageName int64) int64 {
-	name, named := memberNameIndex(table, packageName)
+	nameIndex, named := memberNameIndex(table, packageName)
 	if word(table, HeaderPackageOpen) >= 0 || !named || !sectionRoom(table, HeaderPackageCount, HeaderPackageCapacity) {
 		return 0
 	}
 	index := word(table, HeaderPackageCount)
-	recordWrite(table, HeaderPackagesOffset, index, PackageWordCount, PackageName, name)
+	recordWrite(table, HeaderPackagesOffset, index, PackageWordCount, PackageName, nameIndex)
 	wordWrite(table, HeaderPackageOpen, index)
 	return interned(PackageTag, index)
 }

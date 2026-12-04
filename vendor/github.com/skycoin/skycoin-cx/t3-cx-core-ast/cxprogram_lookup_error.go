@@ -54,6 +54,6 @@ func (lookupError CXProgramLookupError) Error() string {
 	case CXProgramLookupErrorCodeLineMissing:
 		return "CXLine not found."
 	}
-	assert.Unreachable("CXProgramLookupError with code " + strconv.FormatUint(uint64(lookupError.CXProgramLookupErrorCode), 10))
+	assert.Unreachable(assert.ViolationText("CXProgramLookupError with code " + strconv.FormatUint(uint64(lookupError.CXProgramLookupErrorCode), 10)))
 	return ""
 }

@@ -9,8 +9,8 @@ import (
 // AffordanceClauseParsed is one clause of an aff literal as the parser
 // reads it, name(argument).
 type AffordanceClauseParsed struct {
-	AffordanceClauseParsedName     string
-	AffordanceClauseParsedArgument string
+	AffordanceClauseParsedName     ast.AffordanceClauseName
+	AffordanceClauseParsedArgument ast.CXNameText
 	AffordanceClauseParsedLine     int
 	AffordanceClauseParsedColumn   int
 }
@@ -26,21 +26,21 @@ func AffordanceLiteral(prgrm *ast.CXProgram, clauses []AffordanceClauseParsed, l
 	}
 	for _, clause := range clauses {
 		kind := ast.AffordanceClauseCount
-		for candidate, name := range ast.AffordanceClauseNames {
-			if name == clause.AffordanceClauseParsedName {
+		for candidate, clauseName := range ast.AffordanceClauseNames {
+			if clauseName == clause.AffordanceClauseParsedName {
 				kind = ast.AffordanceClause(candidate)
 			}
 		}
 		if kind == ast.AffordanceClauseCount {
-			affordanceErrorAt(prgrm, clause.AffordanceClauseParsedLine, clause.AffordanceClauseParsedColumn, "unknown clause '"+clause.AffordanceClauseParsedName+"', expected mem, pkg, fn, var or strct")
+			affordanceErrorAt(prgrm, clause.AffordanceClauseParsedLine, clause.AffordanceClauseParsedColumn, "unknown clause '"+ast.CompileErrorDescriptionText(clause.AffordanceClauseParsedName)+"', expected mem, pkg, fn, var or strct")
 			continue
 		}
 		argument := &literal.AffordanceLiteralClauses[kind]
 		if argument.AffordanceClauseArgumentName != stringpool.StringGidNil {
-			affordanceErrorAt(prgrm, clause.AffordanceClauseParsedLine, clause.AffordanceClauseParsedColumn, "clause '"+clause.AffordanceClauseParsedName+"' given twice")
+			affordanceErrorAt(prgrm, clause.AffordanceClauseParsedLine, clause.AffordanceClauseParsedColumn, "clause '"+ast.CompileErrorDescriptionText(clause.AffordanceClauseParsedName)+"' given twice")
 			continue
 		}
-		argument.AffordanceClauseArgumentName = prgrm.CxIrState.StringPool.StringPoolIntern([]byte(clause.AffordanceClauseParsedArgument))
+		argument.AffordanceClauseArgumentName = prgrm.CXProgramNameIntern(clause.AffordanceClauseParsedArgument)
 		argument.AffordanceClauseArgumentLine = clause.AffordanceClauseParsedLine
 		argument.AffordanceClauseArgumentColumn = clause.AffordanceClauseParsedColumn
 	}
@@ -53,8 +53,8 @@ func AffordanceLiteral(prgrm *ast.CXProgram, clauses []AffordanceClauseParsed, l
 // since the last call, or records why it has none.
 func AffordanceLiteralsResolve(prgrm *ast.CXProgram) {
 	for _, literal := range prgrm.CXProgramAffordanceLiteralsTake() {
-		if value, ok := affordanceLiteralValue(prgrm, &literal); ok {
-			ast.AffordanceValueWrite(prgrm.Memory, literal.AffordanceLiteralOffset, value)
+		if affordance, ok := affordanceLiteralValue(prgrm, &literal); ok {
+			ast.AffordanceValueWrite(prgrm.Memory, literal.AffordanceLiteralOffset, affordance)
 		}
 	}
 }
@@ -63,37 +63,37 @@ func AffordanceLiteralsResolve(prgrm *ast.CXProgram) {
 // package defaults to the one of the literal, and var names a global, or a
 // variable of the function of fn.
 func affordanceLiteralValue(prgrm *ast.CXProgram, literal *ast.AffordanceLiteral) (ast.AffordanceValue, bool) {
-	value := ast.AffordanceValue{AffordanceValuePackage: -1, AffordanceValueTarget: -1, AffordanceValueVariable: -1}
+	affordance := ast.AffordanceValue{AffordanceValuePackage: -1, AffordanceValueTarget: -1, AffordanceValueVariable: -1}
 	clauses := &literal.AffordanceLiteralClauses
 	present := func(clause ast.AffordanceClause) bool {
 		return clauses[clause].AffordanceClauseArgumentName != stringpool.StringGidNil
 	}
-	name := func(clause ast.AffordanceClause) string {
-		return prgrm.CXProgramNameText(clauses[clause].AffordanceClauseArgumentName)
+	argumentName := func(clause ast.AffordanceClause) ast.CompileErrorDescriptionText {
+		return ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(clauses[clause].AffordanceClauseArgumentName))
 	}
-	fail := func(clause ast.AffordanceClause, text string) (ast.AffordanceValue, bool) {
+	fail := func(clause ast.AffordanceClause, text ast.CompileErrorDescriptionText) (ast.AffordanceValue, bool) {
 		affordanceErrorFile(prgrm, literal.AffordanceLiteralFile, clauses[clause].AffordanceClauseArgumentLine, clauses[clause].AffordanceClauseArgumentColumn, text)
-		return value, false
+		return affordance, false
 	}
 
 	if present(ast.AffordanceClauseMemory) {
 		for clause := ast.AffordanceClausePackage; clause < ast.AffordanceClauseCount; clause++ {
 			if present(clause) {
-				return fail(clause, "mem cannot be combined with "+ast.AffordanceClauseNames[clause])
+				return fail(clause, "mem cannot be combined with "+ast.CompileErrorDescriptionText(ast.AffordanceClauseNames[clause]))
 			}
 		}
 		for segment, segmentName := range ast.AffordanceMemoryNames {
-			if segmentName == name(ast.AffordanceClauseMemory) {
-				value.AffordanceValueKind = ast.AffordanceKindMemory
-				value.AffordanceValueTarget = int32(segment)
-				return value, true
+			if segmentName == ast.AffordanceMemoryName(prgrm.CXProgramNameText(clauses[ast.AffordanceClauseMemory].AffordanceClauseArgumentName)) {
+				affordance.AffordanceValueKind = ast.AffordanceKindMemory
+				affordance.AffordanceValueTarget = int32(segment)
+				return affordance, true
 			}
 		}
-		return fail(ast.AffordanceClauseMemory, "unknown memory '"+name(ast.AffordanceClauseMemory)+"', expected data, stack or heap")
+		return fail(ast.AffordanceClauseMemory, "unknown memory '"+argumentName(ast.AffordanceClauseMemory)+"', expected data, stack or heap")
 	}
 	if !present(ast.AffordanceClausePackage) && !present(ast.AffordanceClauseFunction) && !present(ast.AffordanceClauseVariable) && !present(ast.AffordanceClauseStruct) {
-		value.AffordanceValueKind = ast.AffordanceKindProgram
-		return value, true
+		affordance.AffordanceValueKind = ast.AffordanceKindProgram
+		return affordance, true
 	}
 	if present(ast.AffordanceClauseStruct) && present(ast.AffordanceClauseFunction) {
 		return fail(ast.AffordanceClauseStruct, "strct cannot be combined with fn")
@@ -104,39 +104,39 @@ func affordanceLiteralValue(prgrm *ast.CXProgram, literal *ast.AffordanceLiteral
 
 	pkg, err := prgrm.PackageFromArrayGet(literal.AffordanceLiteralPackage)
 	if err != nil {
-		return value, false
+		return affordance, false
 	}
-	if present(ast.AffordanceClausePackage) && clauses[ast.AffordanceClausePackage].AffordanceClauseArgumentName != pkg.Name {
+	if present(ast.AffordanceClausePackage) && clauses[ast.AffordanceClausePackage].AffordanceClauseArgumentName != pkg.NameGid {
 		imported, ok := pkg.Imports[clauses[ast.AffordanceClausePackage].AffordanceClauseArgumentName]
 		if !ok {
-			return fail(ast.AffordanceClausePackage, "package '"+name(ast.AffordanceClausePackage)+"' is not imported")
+			return fail(ast.AffordanceClausePackage, "package '"+argumentName(ast.AffordanceClausePackage)+"' is not imported")
 		}
 		if pkg, err = prgrm.PackageFromArrayGet(imported); err != nil {
-			return value, false
+			return affordance, false
 		}
 	}
-	value.AffordanceValuePackage = ast.CXPackageIndex(pkg.Index)
-	value.AffordanceValueKind = ast.AffordanceKindPackage
+	affordance.AffordanceValuePackage = ast.CXPackageIndex(pkg.Index)
+	affordance.AffordanceValueKind = ast.AffordanceKindPackage
 
 	if present(ast.AffordanceClauseStruct) {
 		index, ok := pkg.Structs[clauses[ast.AffordanceClauseStruct].AffordanceClauseArgumentName]
 		if !ok {
-			return fail(ast.AffordanceClauseStruct, "struct '"+name(ast.AffordanceClauseStruct)+"' is not in package '"+prgrm.CXProgramNameText(pkg.Name)+"'")
+			return fail(ast.AffordanceClauseStruct, "struct '"+argumentName(ast.AffordanceClauseStruct)+"' is not in package '"+ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(pkg.NameGid))+"'")
 		}
-		value.AffordanceValueKind = ast.AffordanceKindStruct
-		value.AffordanceValueTarget = int32(index)
-		return value, true
+		affordance.AffordanceValueKind = ast.AffordanceKindStruct
+		affordance.AffordanceValueTarget = int32(index)
+		return affordance, true
 	}
 
 	var fn *ast.CXFunction
 	if present(ast.AffordanceClauseFunction) {
 		index, ok := pkg.Functions[clauses[ast.AffordanceClauseFunction].AffordanceClauseArgumentName]
 		if !ok {
-			return fail(ast.AffordanceClauseFunction, "function '"+name(ast.AffordanceClauseFunction)+"' is not in package '"+prgrm.CXProgramNameText(pkg.Name)+"'")
+			return fail(ast.AffordanceClauseFunction, "function '"+argumentName(ast.AffordanceClauseFunction)+"' is not in package '"+ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(pkg.NameGid))+"'")
 		}
 		fn = prgrm.CxIrState.CXFunctionMng.CXFunctionGet(index)
-		value.AffordanceValueKind = ast.AffordanceKindFunction
-		value.AffordanceValueTarget = int32(ast.CXFunctionGidSlot(index))
+		affordance.AffordanceValueKind = ast.AffordanceKindFunction
+		affordance.AffordanceValueTarget = int32(ast.CXFunctionGidSlot(index))
 	}
 
 	if present(ast.AffordanceClauseVariable) {
@@ -144,36 +144,36 @@ func affordanceLiteralValue(prgrm *ast.CXProgram, literal *ast.AffordanceLiteral
 		if fn == nil {
 			if pkg.Globals != nil {
 				for _, field := range pkg.Globals.Fields {
-					if prgrm.CXTypeSignatureFromArrayGet(field).Name == variableName {
-						value.AffordanceValueKind = ast.AffordanceKindGlobal
-						value.AffordanceValueVariable = field
-						return value, true
+					if prgrm.CXTypeSignatureFromArrayGet(field).NameGid == variableName {
+						affordance.AffordanceValueKind = ast.AffordanceKindGlobal
+						affordance.AffordanceValueVariable = field
+						return affordance, true
 					}
 				}
 			}
-			return fail(ast.AffordanceClauseVariable, "global '"+name(ast.AffordanceClauseVariable)+"' is not in package '"+prgrm.CXProgramNameText(pkg.Name)+"'")
+			return fail(ast.AffordanceClauseVariable, "global '"+argumentName(ast.AffordanceClauseVariable)+"' is not in package '"+ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(pkg.NameGid))+"'")
 		}
 		variable, found, ambiguous := affordanceFunctionVariable(prgrm, fn, variableName)
 		if !found {
-			return fail(ast.AffordanceClauseVariable, "variable '"+name(ast.AffordanceClauseVariable)+"' is not in function '"+name(ast.AffordanceClauseFunction)+"'")
+			return fail(ast.AffordanceClauseVariable, "variable '"+argumentName(ast.AffordanceClauseVariable)+"' is not in function '"+argumentName(ast.AffordanceClauseFunction)+"'")
 		}
 		if ambiguous {
-			return fail(ast.AffordanceClauseVariable, "variable '"+name(ast.AffordanceClauseVariable)+"' is declared in more than one block of function '"+name(ast.AffordanceClauseFunction)+"'")
+			return fail(ast.AffordanceClauseVariable, "variable '"+argumentName(ast.AffordanceClauseVariable)+"' is declared in more than one block of function '"+argumentName(ast.AffordanceClauseFunction)+"'")
 		}
-		value.AffordanceValueKind = ast.AffordanceKindLocal
-		value.AffordanceValueVariable = variable
+		affordance.AffordanceValueKind = ast.AffordanceKindLocal
+		affordance.AffordanceValueVariable = variable
 	}
-	return value, true
+	return affordance, true
 }
 
 // affordanceFunctionVariable finds the parameter, result or local variable
 // name of fn, as the first statement that writes it as a whole. ambiguous
 // is set when sibling blocks of fn each declare a variable name at its own
 // offset.
-func affordanceFunctionVariable(prgrm *ast.CXProgram, fn *ast.CXFunction, name stringpool.StringGid) (variable ast.CXTypeSignatureIndex, found bool, ambiguous bool) {
+func affordanceFunctionVariable(prgrm *ast.CXProgram, fn *ast.CXFunction, variableName stringpool.StringGid) (variable ast.CXTypeSignatureIndex, found bool, ambiguous bool) {
 	for _, parameters := range [2][]ast.CXTypeSignatureIndex{fn.InputsGet(prgrm), fn.OutputsGet(prgrm)} {
 		for _, index := range parameters {
-			if StripNameNumber(prgrm, prgrm.CXTypeSignatureFromArrayGet(index).Name) == name {
+			if StripNameNumber(prgrm, prgrm.CXTypeSignatureFromArrayGet(index).NameGid) == variableName {
 				return index, true, false
 			}
 		}
@@ -190,7 +190,7 @@ func affordanceFunctionVariable(prgrm *ast.CXProgram, fn *ast.CXFunction, name s
 		}
 		for _, index := range cxAtomicOp.OutputsGet(prgrm) {
 			signature := prgrm.CXTypeSignatureFromArrayGet(index)
-			if StripNameNumber(prgrm, signature.Name) != name || !ast.CXTypeSignatureWhole(prgrm, signature) {
+			if StripNameNumber(prgrm, signature.NameGid) != variableName || !ast.CXTypeSignatureWhole(prgrm, signature) {
 				continue
 			}
 			if !found {
@@ -203,10 +203,10 @@ func affordanceFunctionVariable(prgrm *ast.CXProgram, fn *ast.CXFunction, name s
 	return variable, found, false
 }
 
-func affordanceErrorAt(prgrm *ast.CXProgram, line int, column int, text string) {
+func affordanceErrorAt(prgrm *ast.CXProgram, line int, column int, text ast.CompileErrorDescriptionText) {
 	affordanceErrorFile(prgrm, CurrentFile, line, column, text)
 }
 
-func affordanceErrorFile(prgrm *ast.CXProgram, file ast.SourceFileGid, line int, column int, text string) {
-	prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeAffordanceInvalid, file, line, column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(text)})
+func affordanceErrorFile(prgrm *ast.CXProgram, file ast.SourceFileGid, line int, column int, text ast.CompileErrorDescriptionText) {
+	prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeAffordanceInvalid, file, line, column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, text)})
 }

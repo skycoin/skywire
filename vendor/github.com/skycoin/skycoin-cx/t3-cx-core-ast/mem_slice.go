@@ -104,11 +104,11 @@ func SliceResizeEx(prgrm *CXProgram, outputSliceOffset valuetypes.Pointer, count
 			return outputSliceOffset
 		}
 		var outputObjectSize = valuetypes.ObjectHeaderSize + opcodetable.SliceHeaderSize + newCap*sizeofElement
-		object := SequenceAllocate(prgrm, outputObjectSize)
-		if object == 0 {
+		heapObjectAddress := SequenceAllocate(prgrm, outputObjectSize)
+		if heapObjectAddress == 0 {
 			return outputSliceOffset
 		}
-		outputSliceOffset = object
+		outputSliceOffset = heapObjectAddress
 		valuetypes.PtrWrite(valuetypes.ObjectHeaderGet(prgrm.Memory, outputSliceOffset), valuetypes.ObjectGCHeaderSize, outputObjectSize)
 
 		outputSliceHeader = SliceHeaderGet(prgrm, outputSliceOffset)
@@ -217,20 +217,20 @@ func SliceAppendResize(prgrm *CXProgram, fp valuetypes.Pointer, out *CXTypeSigna
 }
 
 // SliceAppendWrite writes `object` to a slice that is guaranteed to be able to hold `object`, i.e. it had to be checked by `SliceAppendResize` first in case it needed to be resized.
-func SliceAppendWrite(prgrm *CXProgram, outputSliceOffset valuetypes.Pointer, object []byte, index valuetypes.Pointer) {
-	sizeofElement := valuetypes.IntToPtrCast(len(object))
+func SliceAppendWrite(prgrm *CXProgram, outputSliceOffset valuetypes.Pointer, elementBytes []byte, index valuetypes.Pointer) {
+	sizeofElement := valuetypes.IntToPtrCast(len(elementBytes))
 	outputSliceElements := SliceElementsGet(prgrm, outputSliceOffset, sizeofElement)
-	copy(outputSliceElements[index*sizeofElement:], object)
+	copy(outputSliceElements[index*sizeofElement:], elementBytes)
 }
 
 // SliceAppendWriteByte writes `object` to a slice that is guaranteed to be able to hold `object`, i.e. it had to be checked by `SliceAppendResize` first in case it needed to be resized.
-func SliceAppendWriteByte(prgrm *CXProgram, outputSliceOffset valuetypes.Pointer, object []byte, index valuetypes.Pointer) {
+func SliceAppendWriteByte(prgrm *CXProgram, outputSliceOffset valuetypes.Pointer, elementBytes []byte, index valuetypes.Pointer) {
 	outputSliceElements := SliceElementsGet(prgrm, outputSliceOffset, 1)
-	copy(outputSliceElements[index:], object)
+	copy(outputSliceElements[index:], elementBytes)
 }
 
 // SliceInsert ...
-func SliceInsert(prgrm *CXProgram, fp valuetypes.Pointer, out *CXTypeSignature, inp *CXTypeSignature, index valuetypes.Pointer, object []byte) valuetypes.Pointer {
+func SliceInsert(prgrm *CXProgram, fp valuetypes.Pointer, out *CXTypeSignature, inp *CXTypeSignature, index valuetypes.Pointer, elementBytes []byte) valuetypes.Pointer {
 	inputSliceOffset := SliceOffsetGet(prgrm, fp, inp)
 	if prgrm.RuntimeFaultRaised() {
 		return inputSliceOffset
@@ -247,14 +247,14 @@ func SliceInsert(prgrm *CXProgram, fp valuetypes.Pointer, out *CXTypeSignature, 
 	}
 
 	var newLen = inputSliceLen + 1
-	sizeofElement := valuetypes.IntToPtrCast(len(object))
+	sizeofElement := valuetypes.IntToPtrCast(len(elementBytes))
 	outputSliceOffset := SliceResize(prgrm, fp, out, inp, newLen, sizeofElement)
 	if prgrm.RuntimeFaultRaised() {
 		return inputSliceOffset
 	}
 	outputSliceElements := SliceElementsGet(prgrm, outputSliceOffset, sizeofElement)
 	copy(outputSliceElements[(index+1)*sizeofElement:], outputSliceElements[index*sizeofElement:])
-	copy(outputSliceElements[index*sizeofElement:], object)
+	copy(outputSliceElements[index*sizeofElement:], elementBytes)
 	return outputSliceOffset
 }
 

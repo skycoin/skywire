@@ -79,19 +79,13 @@ func TraceProviderMake(inner hostcommand.Provider, sink TraceSink) *TraceProvide
 	return &TraceProvider{traceProviderInner: inner, traceProviderSink: sink, traceProviderFiles: map[int64]*traceFile{}}
 }
 
-// ProviderName is the name of the wrapped provider, since a trace does not
-// change what a command does.
-func (provider *TraceProvider) ProviderName() string {
-	return provider.traceProviderInner.ProviderName()
-}
-
 // ProviderCommandClass is the class of the wrapped provider.
 func (provider *TraceProvider) ProviderCommandClass(kind hostcommand.CommandKind) hostcommand.CommandClass {
 	return provider.traceProviderInner.ProviderCommandClass(kind)
 }
 
 // ProviderCommandRun runs command on the wrapped provider and traces it.
-func (provider *TraceProvider) ProviderCommandRun(command *hostcommand.Command, result *hostcommand.CommandResult) {
+func (provider *TraceProvider) ProviderCommandRun(command *hostcommand.Command, commandResult *hostcommand.CommandResult) {
 	creating := command.CommandKind == hostcommand.CommandKindFileOpen && command.CommandIntegers[0] != hostcommand.CommandFileOpenModeRead
 	var before []byte
 	beforeFound := false
@@ -99,16 +93,16 @@ func (provider *TraceProvider) ProviderCommandRun(command *hostcommand.Command, 
 		before, beforeFound = provider.contentRead(command.CommandBytes)
 	}
 	start := time.Now()
-	provider.traceProviderInner.ProviderCommandRun(command, result)
+	provider.traceProviderInner.ProviderCommandRun(command, commandResult)
 	duration := time.Since(start)
 
 	entry := &provider.traceProviderEntry
-	*entry = TraceEntry{TraceEntryStartNano: start.UnixNano(), TraceEntryDurationNano: int64(duration), TraceEntryCommand: command, TraceEntryResult: result}
+	*entry = TraceEntry{TraceEntryStartNano: start.UnixNano(), TraceEntryDurationNano: int64(duration), TraceEntryCommand: command, TraceEntryResult: commandResult}
 	switch command.CommandKind {
 	case hostcommand.CommandKindFileOpen:
 		entry.TraceEntryPath = command.CommandBytes
-		if result.CommandResultCode == 0 {
-			provider.traceProviderFiles[result.CommandResultResource] = &traceFile{
+		if commandResult.CommandResultCode == 0 {
+			provider.traceProviderFiles[commandResult.CommandResultResource] = &traceFile{
 				traceFilePath:        append([]byte(nil), command.CommandBytes...),
 				traceFileMode:        command.CommandIntegers[0],
 				traceFileWritten:     command.CommandIntegers[0] == hostcommand.CommandFileOpenModeCreate,
@@ -153,10 +147,10 @@ func (provider *TraceProvider) ProviderCommandRun(command *hostcommand.Command, 
 // returns a copy, and false when it cannot be read.
 func (provider *TraceProvider) contentRead(path []byte) ([]byte, bool) {
 	command := hostcommand.CommandFileReadWholeMake(path)
-	var result hostcommand.CommandResult
-	provider.traceProviderInner.ProviderCommandRun(&command, &result)
-	if result.CommandResultCode != 0 {
+	var commandResult hostcommand.CommandResult
+	provider.traceProviderInner.ProviderCommandRun(&command, &commandResult)
+	if commandResult.CommandResultCode != 0 {
 		return nil, false
 	}
-	return append([]byte{}, result.CommandResultBytes...), true
+	return append([]byte{}, commandResult.CommandResultBytes...), true
 }

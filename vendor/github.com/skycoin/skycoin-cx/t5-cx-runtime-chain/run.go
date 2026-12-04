@@ -13,7 +13,6 @@ import (
 	// loop, see docs/GarbageCollector.md.
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	"github.com/skycoin/skycoin-cx/t4-cx-runtime-interpreter"
-	"github.com/skycoin/skycoin-cx/t4-cx-runtime-opcodes"
 	"github.com/skycoin/skycoin-cx/t4-cx-runtime-printer"
 )
 
@@ -51,7 +50,7 @@ func StepGenesis(prgrm *ast.CXProgram, spec Spec) (Step, *Refusal) {
 	if problem := chainMemoryCheck(prgrm, spec); problem != nil {
 		return step, problem
 	}
-	prgrm.CxIrState.CxIrStateManagerGrowBoundary()
+	prgrm.CxIrState.CxIrStateMngGrowBoundary()
 	prgrm.CxIrState.StringPool.StringPoolFreeze()
 	compiled, err := ast.CXProgramSerialize(prgrm, true, nil)
 	if err != nil {
@@ -98,7 +97,7 @@ func StepApply(state []byte, spec Spec, call Call) (Step, *Refusal) {
 	}
 	modeLibrariesClear(prgrm)
 	modeRandomSeed(prgrm, step.StepPreviousHash)
-	prgrm.CxIrState.CxIrStateManagerGrowBoundary()
+	prgrm.CxIrState.CxIrStateMngGrowBoundary()
 	prgrm.CxIrState.StringPool.StringPoolFreeze()
 	fn, problem := chainCallFunction(prgrm, spec, call)
 	if problem != nil {
@@ -115,7 +114,7 @@ func StepApply(state []byte, spec Spec, call Call) (Step, *Refusal) {
 	if err != nil {
 		return step, refusalNew(RefusalCodeRun, "call %s: %v", call.CallFunction, err)
 	}
-	if problem := chainRunCheck(prgrm, "call "+call.CallFunction); problem != nil {
+	if problem := chainRunCheck(prgrm, "call "+stepDescriptionText(call.CallFunction)); problem != nil {
 		return step, problem
 	}
 	return chainStepFinish(prgrm, step)
@@ -130,9 +129,12 @@ func chainMemoryCheck(prgrm *ast.CXProgram, spec Spec) *Refusal {
 	return nil
 }
 
+// stepDescriptionText names a step in a refusal, genesis or the call.
+type stepDescriptionText string
+
 // chainRunCheck prints the runtime error or failed assert that ended the
 // run of step and returns it, or nil when the run ended well.
-func chainRunCheck(prgrm *ast.CXProgram, step string) *Refusal {
+func chainRunCheck(prgrm *ast.CXProgram, step stepDescriptionText) *Refusal {
 	if prgrm.RuntimeError.RuntimeErrorRecordRaised {
 		code := printer.RuntimeErrorPrint(prgrm)
 		if code == valuetypes.CXRuntimeStepLimit {
@@ -140,7 +142,7 @@ func chainRunCheck(prgrm *ast.CXProgram, step string) *Refusal {
 		}
 		return refusalNew(RefusalCodeRun, "%s ended with a runtime error, exit code %d", step, code)
 	}
-	if opcodes.AssertFailed() {
+	if prgrm.ProgramAssertFailed {
 		return refusalNew(RefusalCodeRun, "%s failed an assert", step)
 	}
 	return nil

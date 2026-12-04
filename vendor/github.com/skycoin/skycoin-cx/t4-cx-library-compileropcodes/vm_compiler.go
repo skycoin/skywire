@@ -13,15 +13,15 @@ type vmBlock struct {
 }
 
 func (block *vmBlock) i64() int64 {
-	value := valuetypes.I64Read(block.memory, valuetypes.Pointer(block.at))
+	operand := valuetypes.I64Read(block.memory, valuetypes.Pointer(block.at))
 	block.at += 8
-	return value
+	return operand
 }
 
 func (block *vmBlock) i32() int32 {
-	value := valuetypes.I32Read(block.memory, valuetypes.Pointer(block.at))
+	operand := valuetypes.I32Read(block.memory, valuetypes.Pointer(block.at))
 	block.at += 4
-	return value
+	return operand
 }
 
 // bytes returns the buffer whose address and size the lowering wrote, nil
@@ -36,12 +36,12 @@ func (block *vmBlock) bytes() []byte {
 	return block.memory[address : address+size]
 }
 
-func (block *vmBlock) i64Write(value int64) {
-	valuetypes.I64Write(block.memory, valuetypes.Pointer(block.at), value)
+func (block *vmBlock) i64Write(operand int64) {
+	valuetypes.I64Write(block.memory, valuetypes.Pointer(block.at), operand)
 }
 
-func (block *vmBlock) i32Write(value int32) {
-	valuetypes.I32Write(block.memory, valuetypes.Pointer(block.at), value)
+func (block *vmBlock) i32Write(operand int32) {
+	valuetypes.I32Write(block.memory, valuetypes.Pointer(block.at), operand)
 }
 
 // VmOpcodeRun runs the compiler opcode op on the block at offset, the
@@ -56,8 +56,8 @@ func VmOpcodeRun(op ir.Opcode, memory []byte, offset uint32, table uint32, store
 	state := &Library
 	switch op {
 	case ir.OpcodeCompilerCxCompilerSourceFileAppend:
-		name, text, length := block.i64(), block.bytes(), block.i32()
-		block.i32Write(state.SourceFileAppend(store, name, text, length))
+		fileNameGid, text, length := block.i64(), block.bytes(), block.i32()
+		block.i32Write(state.SourceFileAppend(store, fileNameGid, text, length))
 	case ir.OpcodeCompilerCxCompilerSourceParse:
 		block.i64Write(state.SourceParse(store))
 	case ir.OpcodeCompilerCxCompilerProgramTypeCheck:
@@ -70,7 +70,7 @@ func VmOpcodeRun(op ir.Opcode, memory []byte, offset uint32, table uint32, store
 		block.i32Write(state.ErrorCountGet())
 	case ir.OpcodeCompilerCxCompilerErrorMessageRead:
 		ordinal, buffer := block.i32(), block.bytes()
-		block.i32Write(state.ErrorMessageRead(ordinal, buffer))
+		block.i32Write(state.ErrorDescriptionRead(ordinal, buffer))
 	case ir.OpcodeCompilerCxCompilerErrorSourceLineGet:
 		block.i32Write(state.ErrorSourceLineGet(block.i32()))
 	case ir.OpcodeCompilerCxAstPackageCountGet:

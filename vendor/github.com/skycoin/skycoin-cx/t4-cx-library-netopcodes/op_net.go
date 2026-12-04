@@ -18,13 +18,13 @@ func (netBufferTypeInvalid) Error() string {
 // netBufferView returns the bytes of the ui8 array value, in place in
 // program memory, or nil after it raised the runtime error of a buffer that
 // is not a ui8 array.
-func netBufferView(prgrm *ast.CXProgram, value *ast.CXValue) ([]byte, bool) {
-	signature := value.TypeSignature
+func netBufferView(prgrm *ast.CXProgram, cxValue *ast.CXValue) ([]byte, bool) {
+	signature := cxValue.TypeSignature
 	if signature.Type != ast.TypeArrayAtomic || signature.TypeGet(prgrm) != valuetypes.UI8 {
 		ast.RuntimeFaultRaise(prgrm, netBufferTypeInvalid{})
 		return nil, false
 	}
-	return prgrm.Memory[value.Offset : value.Offset+signature.ArraySizeGet(prgrm)], true
+	return prgrm.Memory[cxValue.Offset : cxValue.Offset+signature.ArraySizeGet(prgrm)], true
 }
 
 // netBufferLength clamps a length the program passes to the buffer.
@@ -49,10 +49,10 @@ func OpNetReadyCount(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 }
 
 func OpNetReadyNext(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	handle, trigger, messageID, detail := networkbatch.NetReadyNext()
-	outputs[0].I32Set(prgrm, handle)
+	socketIndex, trigger, entryIndex, detail := networkbatch.NetReadyNext()
+	outputs[0].I32Set(prgrm, socketIndex)
 	outputs[1].I32Set(prgrm, int32(trigger))
-	outputs[2].I32Set(prgrm, messageID)
+	outputs[2].I32Set(prgrm, entryIndex)
 	outputs[3].I32Set(prgrm, detail)
 }
 

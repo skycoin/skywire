@@ -1,7 +1,6 @@
 package printer
 
 import (
-	"os"
 	"sort"
 	"strconv"
 
@@ -9,6 +8,10 @@ import (
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
+
+// printerCompileErrorTemplateText is the text of a compile error with the
+// verbs that printerCompileErrorFormat lists.
+type printerCompileErrorTemplateText string
 
 // printerCompileErrorFormat is the text of one compile error code. In
 // Format, %H is the "error: file:line:column" header, without a column of 0,
@@ -19,13 +22,13 @@ import (
 // Stdout sends the text to stdout instead of stderr. Warning makes %H
 // "warning: " for a record that does not fail the build.
 type printerCompileErrorFormat struct {
-	Format  string
+	Format  printerCompileErrorTemplateText
 	Stdout  bool
 	Warning bool
 }
 
 var printerCompileErrorFormats = [ast.CompileErrorCodeEnd - ast.CompileErrorCodeNil]printerCompileErrorFormat{
-	ast.CompileErrorCodeMessage - ast.CompileErrorCodeNil:                         {Format: "%H %s\n"},
+	ast.CompileErrorCodeText - ast.CompileErrorCodeNil:                            {Format: "%H %s\n"},
 	ast.CompileErrorCodeAssignOutputlessOperator - ast.CompileErrorCodeNil:        {Format: "%H trying to use an outputless operator in an assignment\n"},
 	ast.CompileErrorCodeAssignSymbolType - ast.CompileErrorCodeNil:                {Format: "%H trying to assign argument of type '%s' to symbol '%s' of type '%s'\n"},
 	ast.CompileErrorCodeAssignValueType - ast.CompileErrorCodeNil:                 {Format: "%H cannot assign value of type '%s' to identifier '%s' of type '%s'\n"},
@@ -129,9 +132,9 @@ func CompileErrorsPrint(prgrm *ast.CXProgram) {
 		format := printerCompileErrorFormats[record.CompileErrorRecordCode-ast.CompileErrorCodeNil]
 		text := CompileErrorAppend(nil, prgrm, record)
 		if format.Stdout {
-			os.Stdout.Write(text)
+			prgrm.ProgramStdoutWriterOf().Write(text)
 		} else {
-			os.Stderr.Write(text)
+			prgrm.ProgramStderrWriterOf().Write(text)
 		}
 	}
 }

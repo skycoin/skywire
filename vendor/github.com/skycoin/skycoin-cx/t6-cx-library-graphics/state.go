@@ -115,14 +115,14 @@ var cxfxState State
 // STRHOT REPORTER: builds the assert text of a bad handle from the integers, #412.
 func cxfxHandleAssertFailure(kind CxfxHandleKind, handle int32) {
 	var names = [...]string{"window", "font", "texture pixels", "gif", "callback"}
-	assert.PreconditionTrue(false, fmt.Sprintf("cxfx %s handle %d is out of range, freed or never created", names[kind], handle))
+	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("cxfx %s handle %d is out of range, freed or never created", names[kind], handle)))
 }
 
 // cxfxTableFullAssertFailure ends the program when a table has no free slot.
 // STRHOT REPORTER: builds the assert text of a full table from the integers, #412.
 func cxfxTableFullAssertFailure(kind CxfxHandleKind, count int) {
 	var names = [...]string{"window", "font", "texture pixels", "gif", "callback"}
-	assert.PreconditionTrue(false, fmt.Sprintf("cxfx %s table is full, it holds %d", names[kind], count))
+	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("cxfx %s table is full, it holds %d", names[kind], count)))
 }
 
 func cxfxWindowGet(handle int32) *glfw.Window {
@@ -281,7 +281,7 @@ const (
 func cxfxFileFailureReport(failure cxfxFileFailure, pathBytes []byte, fileError *sandbox.FileError, cause error) {
 	var reason string
 	if fileError != nil {
-		reason = fileError.FileErrorTextOf(pathBytes)
+		reason = string(fileError.FileErrorTextOf(pathBytes))
 	}
 	switch failure {
 	case cxfxFileFailureWavOpen:

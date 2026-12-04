@@ -25,8 +25,12 @@ type Spec struct {
 	SpecHeapMax         valuetypes.Pointer
 	SpecStackSize       valuetypes.Pointer
 	SpecStepLimit       uint64
-	SpecCalls           []string
+	SpecCalls           []SpecCallPatternText
 }
+
+// SpecCallPatternText is one function a chain spec lets a call name, as
+// package.function, or package.* for every function of a package.
+type SpecCallPatternText string
 
 // SpecStepLimitDefault is the step_limit cx chain spec prints, about 245
 // times the longest step of the examples, a genetic.cx call of 40799 steps,
@@ -45,18 +49,22 @@ const (
 // keys, and chainSpecCallsSection the section that lists the functions a
 // call may name.
 const (
-	chainSpecSection      = "chain"
-	chainSpecCallsSection = "calls"
+	chainSpecSection      textsections.TextSectionHeaderName = "chain"
+	chainSpecCallsSection textsections.TextSectionHeaderName = "calls"
 )
+
+// sectionKeyName is a key of a key and value section, of a chain spec or
+// of the format section of a chain log.
+type sectionKeyName string
 
 // Keys of the chain spec section.
 const (
-	chainSpecKeyLanguageVersion = "language_version"
-	chainSpecKeyHeapInitial     = "heap_initial"
-	chainSpecKeyHeapMax         = "heap_max"
-	chainSpecKeyStackSize       = "stack_size"
-	chainSpecKeyStepLimit       = "step_limit"
-	chainSpecKeyVersion         = "spec_version"
+	chainSpecKeyLanguageVersion sectionKeyName = "language_version"
+	chainSpecKeyHeapInitial     sectionKeyName = "heap_initial"
+	chainSpecKeyHeapMax         sectionKeyName = "heap_max"
+	chainSpecKeyStackSize       sectionKeyName = "stack_size"
+	chainSpecKeyStepLimit       sectionKeyName = "step_limit"
+	chainSpecKeyVersion         sectionKeyName = "spec_version"
 )
 
 // SpecRead reads a chain spec in the CX text form, a [chain] section
@@ -69,18 +77,19 @@ func SpecRead(content []byte) (Spec, *Refusal) {
 	if err != nil {
 		return spec, refusalNew(RefusalCodeSpec, "chain spec: %v", err)
 	}
-	seen := map[string]bool{}
+	seen := map[sectionKeyName]bool{}
 	for _, section := range sections {
 		if section.TextSectionName == chainSpecCallsSection {
 			if spec.SpecCalls != nil {
 				return spec, refusalNew(RefusalCodeSpec, "chain spec: [%s] is given twice", chainSpecCallsSection)
 			}
-			spec.SpecCalls = []string{}
+			spec.SpecCalls = []SpecCallPatternText{}
 			for _, entry := range section.TextSectionEntries {
-				callable := strings.TrimSpace(entry.TextSectionEntryText)
-				if _, _, problem := callFunctionSplit(callable); problem != nil || !strings.Contains(callable, ".") || strings.Contains(callable, " ") {
+				callableLine := strings.TrimSpace(string(entry.TextSectionEntryText))
+				if _, _, problem := callFunctionSplit(CallFunctionReferenceText(callableLine)); problem != nil || !strings.Contains(callableLine, ".") || strings.Contains(callableLine, " ") {
 					return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: want package.function or package.*", entry.TextSectionEntryLine)
 				}
+				callable := SpecCallPatternText(callableLine)
 				if slices.Contains(spec.SpecCalls, callable) {
 					return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: %s is given twice", entry.TextSectionEntryLine, callable)
 				}
@@ -92,40 +101,41 @@ func SpecRead(content []byte) (Spec, *Refusal) {
 			return spec, refusalNew(RefusalCodeSpec, "chain spec: unknown section [%s]", section.TextSectionName)
 		}
 		for _, entry := range section.TextSectionEntries {
-			fields := strings.Fields(entry.TextSectionEntryText)
+			fields := strings.Fields(string(entry.TextSectionEntryText))
 			if len(fields) != 2 {
 				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: want a key and a value", entry.TextSectionEntryLine)
 			}
-			value, err := strconv.ParseInt(fields[1], 10, 64)
-			if err != nil || value <= 0 {
+			key := sectionKeyName(fields[0])
+			number, err := strconv.ParseInt(fields[1], 10, 64)
+			if err != nil || number <= 0 {
 				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: %q is not a positive number", entry.TextSectionEntryLine, fields[1])
 			}
-			if seen[fields[0]] {
-				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: %s is given twice", entry.TextSectionEntryLine, fields[0])
+			if seen[key] {
+				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: %s is given twice", entry.TextSectionEntryLine, key)
 			}
-			seen[fields[0]] = true
-			if fields[0] != chainSpecKeyLanguageVersion && fields[0] != chainSpecKeyStepLimit && value > math.MaxInt32 {
-				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: %s is above %d", entry.TextSectionEntryLine, fields[0], math.MaxInt32)
+			seen[key] = true
+			if key != chainSpecKeyLanguageVersion && key != chainSpecKeyStepLimit && number > math.MaxInt32 {
+				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: %s is above %d", entry.TextSectionEntryLine, key, math.MaxInt32)
 			}
-			switch fields[0] {
+			switch key {
 			case chainSpecKeyLanguageVersion:
-				spec.SpecLanguageVersion = value
+				spec.SpecLanguageVersion = number
 			case chainSpecKeyHeapInitial:
-				spec.SpecHeapInitial = specMemorySize(value)
+				spec.SpecHeapInitial = specMemorySize(number)
 			case chainSpecKeyHeapMax:
-				spec.SpecHeapMax = specMemorySize(value)
+				spec.SpecHeapMax = specMemorySize(number)
 			case chainSpecKeyStackSize:
-				spec.SpecStackSize = specMemorySize(value)
+				spec.SpecStackSize = specMemorySize(number)
 			case chainSpecKeyStepLimit:
-				spec.SpecStepLimit = uint64(value)
+				spec.SpecStepLimit = uint64(number)
 			case chainSpecKeyVersion:
-				spec.SpecVersion = value
+				spec.SpecVersion = number
 			default:
-				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: unknown key %s", entry.TextSectionEntryLine, fields[0])
+				return spec, refusalNew(RefusalCodeSpec, "chain spec line %d: unknown key %s", entry.TextSectionEntryLine, key)
 			}
 		}
 	}
-	for _, key := range []string{chainSpecKeyLanguageVersion, chainSpecKeyHeapInitial, chainSpecKeyHeapMax, chainSpecKeyStackSize, chainSpecKeyStepLimit} {
+	for _, key := range []sectionKeyName{chainSpecKeyLanguageVersion, chainSpecKeyHeapInitial, chainSpecKeyHeapMax, chainSpecKeyStackSize, chainSpecKeyStepLimit} {
 		if !seen[key] {
 			return spec, refusalNew(RefusalCodeSpec, "chain spec: %s is missing", key)
 		}
@@ -135,40 +145,40 @@ func SpecRead(content []byte) (Spec, *Refusal) {
 
 // specMemorySize returns a memory size of a spec, which SpecRead has
 // checked to be at most math.MaxInt32, as a Pointer.
-func specMemorySize(value int64) valuetypes.Pointer {
-	if value < 0 || value > math.MaxInt32 {
+func specMemorySize(size int64) valuetypes.Pointer {
+	if size < 0 || size > math.MaxInt32 {
 		return 0
 	}
-	return valuetypes.Pointer(value)
+	return valuetypes.Pointer(size)
 }
 
 // SpecWrite returns spec in the form SpecRead reads. A spec of version 1
 // has no spec_version line and a spec without SpecCalls no [calls]
 // section, so the text of an older spec is the one it was made with.
 func SpecWrite(spec Spec) []byte {
-	section := textsections.TextSection{TextSectionName: chainSpecSection, TextSectionColumns: []string{"key", "value"}}
-	lines := []string{
-		fmt.Sprintf("%s %d", chainSpecKeyLanguageVersion, spec.SpecLanguageVersion),
-		fmt.Sprintf("%s %d", chainSpecKeyHeapInitial, spec.SpecHeapInitial),
-		fmt.Sprintf("%s %d", chainSpecKeyHeapMax, spec.SpecHeapMax),
-		fmt.Sprintf("%s %d", chainSpecKeyStackSize, spec.SpecStackSize),
-		fmt.Sprintf("%s %d", chainSpecKeyStepLimit, spec.SpecStepLimit),
+	section := textsections.TextSection{TextSectionName: chainSpecSection, TextSectionColumns: []textsections.TextSectionColumnName{"key", "value"}}
+	lines := []textsections.TextSectionEntryLineText{
+		textsections.TextSectionEntryLineText(fmt.Sprintf("%s %d", chainSpecKeyLanguageVersion, spec.SpecLanguageVersion)),
+		textsections.TextSectionEntryLineText(fmt.Sprintf("%s %d", chainSpecKeyHeapInitial, spec.SpecHeapInitial)),
+		textsections.TextSectionEntryLineText(fmt.Sprintf("%s %d", chainSpecKeyHeapMax, spec.SpecHeapMax)),
+		textsections.TextSectionEntryLineText(fmt.Sprintf("%s %d", chainSpecKeyStackSize, spec.SpecStackSize)),
+		textsections.TextSectionEntryLineText(fmt.Sprintf("%s %d", chainSpecKeyStepLimit, spec.SpecStepLimit)),
 	}
 	if spec.SpecVersion != SpecVersionFloatHostDependentRefused {
-		lines = append(lines, fmt.Sprintf("%s %d", chainSpecKeyVersion, spec.SpecVersion))
+		lines = append(lines, textsections.TextSectionEntryLineText(fmt.Sprintf("%s %d", chainSpecKeyVersion, spec.SpecVersion)))
 	}
 	for _, line := range lines {
 		section.TextSectionEntries = append(section.TextSectionEntries, textsections.TextSectionEntry{TextSectionEntryText: line})
 	}
 	sections := []textsections.TextSection{section}
 	if spec.SpecCalls != nil {
-		calls := textsections.TextSection{TextSectionName: chainSpecCallsSection, TextSectionColumns: []string{"function"}}
+		calls := textsections.TextSection{TextSectionName: chainSpecCallsSection, TextSectionColumns: []textsections.TextSectionColumnName{"function"}}
 		for _, callable := range spec.SpecCalls {
-			calls.TextSectionEntries = append(calls.TextSectionEntries, textsections.TextSectionEntry{TextSectionEntryText: callable})
+			calls.TextSectionEntries = append(calls.TextSectionEntries, textsections.TextSectionEntry{TextSectionEntryText: textsections.TextSectionEntryLineText(callable)})
 		}
 		sections = append(sections, calls)
 	}
-	return textsections.TextSectionsWrite([]string{"CX chain spec, see docs/Chain.md"}, sections)
+	return textsections.TextSectionsWrite([]textsections.TextSectionCommentText{"CX chain spec, see docs/Chain.md"}, sections)
 }
 
 // SpecCheck returns nil when this cx can run a chain with spec: the

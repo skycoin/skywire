@@ -47,19 +47,23 @@ type Builder struct {
 	BuilderMetaRoom bool
 }
 
+// CXReflectionName is the name of a CX type, field, method or function as
+// the reflection table holds it.
+type CXReflectionName string
+
 // NamePool interns names in the order they are first seen.
 type NamePool struct {
-	NamePoolTexts   []string
-	NamePoolNumbers map[string]int32
+	NamePoolTexts   []CXReflectionName
+	NamePoolNumbers map[CXReflectionName]int32
 }
 
 // NamePoolIntern returns the number of text, adding it when new.
-func (pool *NamePool) NamePoolIntern(text string) int32 {
+func (pool *NamePool) NamePoolIntern(text CXReflectionName) int32 {
 	if number, found := pool.NamePoolNumbers[text]; found {
 		return number
 	}
 	if pool.NamePoolNumbers == nil {
-		pool.NamePoolNumbers = map[string]int32{}
+		pool.NamePoolNumbers = map[CXReflectionName]int32{}
 	}
 	number := int32(len(pool.NamePoolTexts))
 	pool.NamePoolTexts = append(pool.NamePoolTexts, text)
@@ -135,12 +139,12 @@ func (builder *Builder) BuilderEncode() []byte {
 	header[HeaderParameterCapacity] = int32(len(parameters) + room.MetaRoomParameters)
 	section(HeaderParametersOffset, parameters, room.MetaRoomParameters)
 
-	var nameBytes []byte
+	var nameSectionBytes []byte
 	entries := func(pool *NamePool) []int32 {
 		values := make([]int32, 0, len(pool.NamePoolTexts)*NameWordCount)
 		for _, text := range pool.NamePoolTexts {
-			values = append(values, int32(len(nameBytes)), int32(len(text)))
-			nameBytes = append(nameBytes, text...)
+			values = append(values, int32(len(nameSectionBytes)), int32(len(text)))
+			nameSectionBytes = append(nameSectionBytes, text...)
 		}
 		return values
 	}
@@ -153,17 +157,17 @@ func (builder *Builder) BuilderEncode() []byte {
 	header[HeaderPackageCapacity] = int32(room.MetaRoomPackages)
 	section(HeaderPackagesOffset, nil, room.MetaRoomPackages*PackageWordCount)
 	header[HeaderNameBytesOffset] = int32(4 * (HeaderWordCount + len(words)))
-	header[HeaderNameByteCount] = int32(len(nameBytes))
-	header[HeaderNameByteCapacity] = int32(len(nameBytes) + room.MetaRoomNameBytes)
+	header[HeaderNameByteCount] = int32(len(nameSectionBytes))
+	header[HeaderNameByteCapacity] = int32(len(nameSectionBytes) + room.MetaRoomNameBytes)
 	header[HeaderStructOpen], header[HeaderFunctionOpen], header[HeaderPackageOpen] = -1, -1, -1
 
-	table := make([]byte, 0, 4*(HeaderWordCount+len(words))+len(nameBytes)+room.MetaRoomNameBytes)
-	for _, value := range header {
-		table = binary.LittleEndian.AppendUint32(table, uint32(value))
+	table := make([]byte, 0, 4*(HeaderWordCount+len(words))+len(nameSectionBytes)+room.MetaRoomNameBytes)
+	for _, headerWord := range header {
+		table = binary.LittleEndian.AppendUint32(table, uint32(headerWord))
 	}
-	for _, value := range words {
-		table = binary.LittleEndian.AppendUint32(table, uint32(value))
+	for _, tableWord := range words {
+		table = binary.LittleEndian.AppendUint32(table, uint32(tableWord))
 	}
-	table = append(table, nameBytes...)
+	table = append(table, nameSectionBytes...)
 	return append(table, make([]byte, room.MetaRoomNameBytes)...)
 }

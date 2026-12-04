@@ -19,43 +19,57 @@ import (
 // CXInternalError in t0-cx-core-valuetypes, which this tier 0 package cannot import.
 const ExitCode = 3
 
+// ViolationText says what a failed check found, for the stderr report.
+type ViolationText string
+
+// ConditionKindName names the kind of a failed check in the stderr report.
+type ConditionKindName string
+
+// The kinds of check, one for each exported function.
+const (
+	ConditionKindPrecondition  ConditionKindName = "precondition"
+	ConditionKindInvariant     ConditionKindName = "invariant"
+	ConditionKindPostcondition ConditionKindName = "postcondition"
+	ConditionKindUnreachable   ConditionKindName = "unreachable"
+)
+
 // PreconditionTrue crashes when a function's input breaks its contract.
 // VIOLATION STRHOT-223: E, error or assert text, built on a failure branch only, #412.
-func PreconditionTrue(condition bool, message string) {
+func PreconditionTrue(condition bool, violationText ViolationText) {
 	if !condition {
-		assertCrash("precondition", message)
+		assertCrash(ConditionKindPrecondition, violationText)
 	}
 }
 
 // InvariantTrue crashes when a state that must always hold does not.
 // VIOLATION STRHOT-224: E, error or assert text, built on a failure branch only, #412.
-func InvariantTrue(condition bool, message string) {
+func InvariantTrue(condition bool, violationText ViolationText) {
 	if !condition {
-		assertCrash("invariant", message)
+		assertCrash(ConditionKindInvariant, violationText)
 	}
 }
 
 // PostconditionTrue crashes when a function's result breaks its contract.
-func PostconditionTrue(condition bool, message string) {
+func PostconditionTrue(condition bool, violationText ViolationText) {
 	if !condition {
-		assertCrash("postcondition", message)
+		assertCrash(ConditionKindPostcondition, violationText)
 	}
 }
 
 // Unreachable crashes unconditionally. Use it for impossible states,
 // such as the default case of a switch over every known value.
-func Unreachable(message string) {
-	assertCrash("unreachable", message)
+func Unreachable(violationText ViolationText) {
+	assertCrash(ConditionKindUnreachable, violationText)
 }
 
 // assertCrash must be called directly by an exported Assert function, so that
 // runtime.Caller(2) is the caller of that function.
 // VIOLATION STRHOT-225: E, error or assert text, built on a failure branch only, #412.
-func assertCrash(kind string, message string) {
+func assertCrash(kind ConditionKindName, violationText ViolationText) {
 	location := "unknown location"
 	if _, file, line, ok := runtime.Caller(2); ok {
 		location = fmt.Sprintf("%s:%d", file, line)
 	}
-	fmt.Fprintf(os.Stderr, "assert failed: %s violated at %s: %s\n\n%s", kind, location, message, debug.Stack())
+	fmt.Fprintf(os.Stderr, "assert failed: %s violated at %s: %s\n\n%s", kind, location, violationText, debug.Stack())
 	os.Exit(ExitCode)
 }

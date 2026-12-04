@@ -29,11 +29,11 @@ func (machine *Machine) ArgumentsWrite() Stop {
 	var slice uint32
 	var element [8]byte
 	for _, argument := range machine.MachineArguments {
-		object, stop := machine.strAllocate(argument)
+		heapObjectAddress, stop := machine.strAllocate(argument)
 		if stop != stopSlow {
 			return stop
 		}
-		wPointer(element[:], 0, object)
+		wPointer(element[:], 0, heapObjectAddress)
 		if slice, stop = machine.sliceAppendBytes(uint64(slice), machinePointerSize, 1, element[:machinePointerSize]); stop != stopSlow {
 			return stop
 		}
@@ -63,10 +63,10 @@ func (machine *Machine) osprocRun(offset uint32) Stop {
 	outputs := offset + 2*pointer + 8
 	wI32(mem, outputs, runError)
 	wI32(mem, outputs+4, exitCode)
-	object, stop := machine.strAllocate(output)
+	heapObjectAddress, stop := machine.strAllocate(output)
 	if stop != stopSlow {
 		return stop
 	}
-	wPointer(mem, outputs+8, object)
+	wPointer(mem, outputs+8, heapObjectAddress)
 	return stopSlow
 }

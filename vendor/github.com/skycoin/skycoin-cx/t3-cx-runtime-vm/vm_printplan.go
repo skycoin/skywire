@@ -140,17 +140,17 @@ func (machine *Machine) printPlanNode(sink *printPlanSink, plan []byte, at uint3
 			sink.write(printPlanTextInvalid)
 			return
 		}
-		object := rPointer(mem, uint32(address))
+		heapObjectAddress := rPointer(mem, uint32(address))
 		const headers = uint64(valuetypes.ObjectHeaderSize + opcodetable.SliceHeaderSize)
 		count := uint64(0)
-		if object != 0 {
-			if !machine.printPlanFits(object, headers) {
+		if heapObjectAddress != 0 {
+			if !machine.printPlanFits(heapObjectAddress, headers) {
 				sink.write(printPlanTextInvalid)
 				return
 			}
-			count = rPointer(mem, uint32(object)+uint32(valuetypes.ObjectHeaderSize+valuetypes.PointerSize))
+			count = rPointer(mem, uint32(heapObjectAddress)+uint32(valuetypes.ObjectHeaderSize+valuetypes.PointerSize))
 		}
-		machine.printPlanElements(sink, plan, at+5+5, object+headers, count, uint64(word(0)), len(node) > 4 && node[4] == 1, depth)
+		machine.printPlanElements(sink, plan, at+5+5, heapObjectAddress+headers, count, uint64(word(0)), len(node) > 4 && node[4] == 1, depth)
 	case ir.PrintPlanKindStruct:
 		machine.printPlanStruct(sink, plan, at, address, depth)
 	case ir.PrintPlanKindStructPointer:
@@ -267,18 +267,18 @@ func (machine *Machine) printPlanAtomic(sink *printPlanSink, typ valuetypes.Code
 		sink.write(printValue(sink.printPlanSinkMachine.machinePrintPlanScratch[:0], mem, uint32(address), typ, 'v'))
 		return
 	}
-	object := rPointer(mem, uint32(address))
-	if object == 0 {
+	heapObjectAddress := rPointer(mem, uint32(address))
+	if heapObjectAddress == 0 {
 		return
 	}
-	if !machine.printPlanFits(object, uint64(valuetypes.ObjectHeaderSize)) {
+	if !machine.printPlanFits(heapObjectAddress, uint64(valuetypes.ObjectHeaderSize)) {
 		sink.write(printPlanTextInvalid)
 		return
 	}
-	size := uint64(valuetypes.ObjectSizeRead(mem, valuetypes.Pointer(object)))
-	if size < uint64(valuetypes.ObjectHeaderSize) || !machine.printPlanFits(object, size) {
+	size := uint64(valuetypes.ObjectSizeRead(mem, valuetypes.Pointer(heapObjectAddress)))
+	if size < uint64(valuetypes.ObjectHeaderSize) || !machine.printPlanFits(heapObjectAddress, size) {
 		sink.write(printPlanTextInvalid)
 		return
 	}
-	sink.write(mem[object+uint64(valuetypes.ObjectHeaderSize) : object+size])
+	sink.write(mem[heapObjectAddress+uint64(valuetypes.ObjectHeaderSize) : heapObjectAddress+size])
 }

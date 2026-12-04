@@ -1,10 +1,8 @@
 package astbuild
 
 import (
-	"strings"
-
-	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages" // thin: only CheckImport, GuiPackage, IsDefaultPackage; no depth gain
-	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
+	syspackages "github.com/skycoin/skycoin-cx/t0-cx-core-syspackages" // thin: only CheckImport, GuiPackage, IsDefaultPackage; no depth gain
+	ast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
 // PackageDeclare() switches the current package in the program.
@@ -13,7 +11,7 @@ import (
 //
 //	prgrm - a CXProgram that contains all the data and arrays of the program.
 //	pkgName - name of the package to declare.
-func PackageDeclare(prgrm *ast.CXProgram, pkgName string) {
+func PackageDeclare(prgrm *ast.CXProgram, pkgName ast.CXNameText) {
 	pkgNameGid := prgrm.CXProgramNameIntern(pkgName)
 	// Add a new package to the program if it's not previously defined.
 	if _, err := prgrm.PackageGet(pkgNameGid); err != nil {
@@ -27,7 +25,7 @@ func PackageDeclare(prgrm *ast.CXProgram, pkgName string) {
 
 	_, err := prgrm.SelectPackage(pkgNameGid)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return
 	}
 }
@@ -40,52 +38,34 @@ func PackageDeclare(prgrm *ast.CXProgram, pkgName string) {
 //	impName - name of the import to declare.
 //	currentFile - the current cx source code file.
 //	lineNo - the current line number from the source code.
-func ImportDeclare(prgrm *ast.CXProgram, impName string, currentFile ast.SourceFileGid, lineNo int) {
+func ImportDeclare(prgrm *ast.CXProgram, impName syspackages.PackageImportPathText, currentFile ast.SourceFileGid, lineNo int) {
 	ImportDeclareAt(prgrm, impName, currentFile, lineNo, prgrm.CXProgramCompileErrorColumn(currentFile, lineNo))
 }
 
 // ImportDeclareAt is ImportDeclare of the path at column, which a local
 // named like the package reports as the import it shadows (#486).
-func ImportDeclareAt(prgrm *ast.CXProgram, impName string, currentFile ast.SourceFileGid, lineNo int, column int) {
+func ImportDeclareAt(prgrm *ast.CXProgram, impName syspackages.PackageImportPathText, currentFile ast.SourceFileGid, lineNo int, column int) {
 	// Make sure we are inside a package
 	pkg, err := prgrm.CurrentPackageGet()
 	if err != nil {
 		// FIXME: Should give a relevant error message
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return
 	}
 
 	if err := syspackages.ImportCheck(impName); err != nil {
-		prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeMessage, currentFile, lineNo, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(err.Error())})
+		prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeText, currentFile, lineNo, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, err.Error())})
 		return
 	}
-	if name, found := strings.CutPrefix(impName, syspackages.SysPrefix); found && syspackages.GuiPackage(name) && !syspackages.GuiBuild {
-		prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeImportGuiBuildMissing, currentFile, lineNo, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(impName)})
+	if len(impName) > len(syspackages.SysPrefix) && impName[:len(syspackages.SysPrefix)] == syspackages.SysPrefix && syspackages.GuiPackage(syspackages.PackageName(impName[len(syspackages.SysPrefix):])) && !syspackages.GuiBuild {
+		prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeImportGuiBuildMissing, currentFile, lineNo, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, impName)})
 		return
 	}
 
-	// Checking if it's a package in the CX workspace by trying to find a
-	// slash (/) in the impName.
-	// We start backwards and we stop if we find a slash.
-	slashFound := false
-	c := len(impName) - 1
-	for ; c >= 0; c-- {
-		if impName[c] == '/' {
-			slashFound = true
-			break
-		}
-	}
-	ident := ""
-	// If the `impName` has a slash, then we need to strip
-	// everything behind the slash and the slash itself.
-	if slashFound {
-		ident = impName[c+1:]
-	} else {
-		ident = impName
-	}
+	ident := importPathLastElement(impName)
 
 	identGid := prgrm.CXProgramNameIntern(ident)
-	prgrm.CXProgramImportPositionAdd(pkg.Name, identGid, ast.CXProgramImportPosition{ImportFile: currentFile, ImportLine: lineNo, ImportColumn: column})
+	prgrm.CXProgramImportPositionAdd(pkg.NameGid, identGid, ast.CXProgramImportPosition{ImportFile: currentFile, ImportLine: lineNo, ImportColumn: column})
 
 	// If the package is already imported, then there is nothing more to be done.
 	if _, err := pkg.ImportGet(prgrm, identGid); err == nil {
@@ -102,7 +82,7 @@ func ImportDeclareAt(prgrm *ast.CXProgram, impName string, currentFile ast.Sourc
 	// All packages are read during the first pass of the compilation.  So
 	// if we get here during the 2nd pass, it's either a core package or
 	// something is panic-level wrong.
-	if syspackages.PackageDefault(ident) {
+	if syspackages.PackageDefault(syspackages.PackageName(ident)) {
 		// OBJMODEL: state.CXPackageMng.CXPackageAlloc(), phase 4 #361.
 		// Now a constructor call, site S1090.
 		imp := ast.PackageMake(identGid)
@@ -113,7 +93,7 @@ func ImportDeclareAt(prgrm *ast.CXProgram, impName string, currentFile ast.Sourc
 		// Now an arena getter, site S1092.
 		newImp, err := prgrm.PackageFromArrayGet(impIdx)
 		if err != nil {
-			CompileErrorStatementAdd(prgrm, err.Error())
+			CompileErrorStatementFailureAdd(prgrm, err)
 			return
 		}
 		pkg.ImportAdd(prgrm, newImp)
@@ -123,7 +103,18 @@ func ImportDeclareAt(prgrm *ast.CXProgram, impName string, currentFile ast.Sourc
 		// A damaged import path, such as one a lexer error cut short.
 		if !prgrm.CXProgramImportFailed(identGid) {
 			prgrm.CXProgramImportFailedAdd(identGid)
-			prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeImportFailed, currentFile, lineNo, column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(impName), prgrm.CXProgramCompileErrorText("package not loaded")})
+			prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeImportFailed, currentFile, lineNo, column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, impName), ast.CompileErrorOperandIntern(prgrm, "package not loaded")})
 		}
 	}
+}
+
+// importPathLastElement returns the package name an import path declares,
+// the part after its last slash.
+func importPathLastElement(path syspackages.PackageImportPathText) ast.CXNameText {
+	for index := len(path) - 1; index >= 0; index-- {
+		if path[index] == '/' {
+			return ast.CXNameText(path[index+1:])
+		}
+	}
+	return ast.CXNameText(path)
 }

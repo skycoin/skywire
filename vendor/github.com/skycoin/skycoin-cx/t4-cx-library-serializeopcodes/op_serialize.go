@@ -25,14 +25,14 @@ func LibraryPrepare(table ast.ReflectTable) {
 	Library.LibraryTypeTable = table
 }
 
-// valueBytes returns the bytes of value in place in program memory, so a
+// cxValueBytes returns the bytes of value in place in program memory, so a
 // decode reaches the variable.
-func valueBytes(prgrm *ast.CXProgram, value *ast.CXValue) []byte {
-	end := uint64(value.Offset) + uint64(value.Size)
+func cxValueBytes(prgrm *ast.CXProgram, cxValue *ast.CXValue) []byte {
+	end := uint64(cxValue.Offset) + uint64(cxValue.Size)
 	if end > uint64(len(prgrm.Memory)) {
 		return nil
 	}
-	return prgrm.Memory[value.Offset:end]
+	return prgrm.Memory[cxValue.Offset:end]
 }
 
 func OpCxSerializeEncodedSizeInBytesGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
@@ -40,9 +40,9 @@ func OpCxSerializeEncodedSizeInBytesGet(prgrm *ast.CXProgram, inputs []ast.CXVal
 }
 
 func OpCxSerializeValueEncode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.ValueEncode(Library.LibraryTypeTable.ReflectTableBytes, prgrm.Memory, valueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), valueBytes(prgrm, &inputs[2])))
+	outputs[0].I32Set(prgrm, reflecttable.ValueEncode(Library.LibraryTypeTable.ReflectTableBytes, prgrm.Memory, cxValueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), cxValueBytes(prgrm, &inputs[2])))
 }
 
 func OpCxSerializeValueDecode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.ValueDecode(Library.LibraryTypeTable.ReflectTableBytes, prgrm.Memory, valueBytes(prgrm, &inputs[0]), valueBytes(prgrm, &inputs[1]), inputs[2].I64Get(prgrm)))
+	outputs[0].I32Set(prgrm, reflecttable.ValueDecode(Library.LibraryTypeTable.ReflectTableBytes, prgrm.Memory, cxValueBytes(prgrm, &inputs[0]), cxValueBytes(prgrm, &inputs[1]), inputs[2].I64Get(prgrm)))
 }

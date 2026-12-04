@@ -33,7 +33,18 @@ const OutputLimitDefault = 16 << 20
 // Identity is what hostname and uname print in cxshell.
 const Identity = "cxshell"
 
-// Options are the inputs of a run other than the script.
+// ScriptText is the shell script a run parses and runs.
+type ScriptText string
+
+// RunOutputText is the standard output or the standard error of a run.
+type RunOutputText string
+
+// CommandName is the name of a command cxshell runs besides the
+// interpreter builtins.
+type CommandName string
+
+// Options are the inputs of a run other than the script. The environment
+// and the arguments stay []string, the type websh and interp take them as.
 type Options struct {
 	// OptionsFileSystem holds every file of the run. Required.
 	OptionsFileSystem sandbox.FileSystem
@@ -58,9 +69,9 @@ type Options struct {
 // RunText runs script with options and returns its exit code, standard
 // output and standard error, for a host that wants them as text.
 // VIOLATION STRHOT-372: B, the shell script, paths and output are Go strings inside websh, #412.
-func RunText(ctx context.Context, script string, options Options) (int, string, string) {
+func RunText(ctx context.Context, script ScriptText, options Options) (int, RunOutputText, RunOutputText) {
 	var stdout, stderr bytes.Buffer
 	options.OptionsStdout, options.OptionsStderr = &stdout, &stderr
 	code := Run(ctx, script, options)
-	return code, stdout.String(), stderr.String()
+	return code, RunOutputText(stdout.String()), RunOutputText(stderr.String())
 }

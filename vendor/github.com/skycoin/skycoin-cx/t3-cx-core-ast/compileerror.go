@@ -14,9 +14,9 @@ type CompileErrorCode int32
 
 const (
 	CompileErrorCodeNil CompileErrorCode = 7000 + iota
-	// CompileErrorCodeMessage prints its operand, the text of a Go error
+	// CompileErrorCodeText prints its operand, the text of a Go error
 	// or a lexer message, which has no code of its own.
-	CompileErrorCodeMessage
+	CompileErrorCodeText
 	CompileErrorCodeAssignOutputlessOperator
 	CompileErrorCodeAssignSymbolType
 	CompileErrorCodeAssignValueType
@@ -256,9 +256,14 @@ func (prgrm *CXProgram) CXProgramCompileErrorAddPosition(code CompileErrorCode, 
 	})
 }
 
-// CXProgramCompileErrorText interns text for a StringGid operand. Only the
-// error path calls it, for names that are not in the pool already.
-func (prgrm *CXProgram) CXProgramCompileErrorText(text string) int64 {
+// CompileErrorDescriptionText says what is wrong with the source, the text
+// operand of CompileErrorCodeText and of the codes that print one.
+type CompileErrorDescriptionText string
+
+// CompileErrorOperandIntern interns text for a StringGid operand. Only the
+// error path calls it, for names that are not in the pool already. It takes
+// each text type as it is, a type name, a built-in name or a CX name.
+func CompileErrorOperandIntern[OperandText ~string](prgrm *CXProgram, text OperandText) int64 {
 	return int64(prgrm.CxIrState.StringPool.StringPoolIntern([]byte(text)))
 }
 
@@ -296,15 +301,15 @@ func (prgrm *CXProgram) CXProgramCompileErrorAddDebug(code CompileErrorCode, det
 }
 
 // CXProgramImportFailedAdd records that the import of the package name failed.
-func (prgrm *CXProgram) CXProgramImportFailedAdd(name stringpool.StringGid) {
+func (prgrm *CXProgram) CXProgramImportFailedAdd(packageName stringpool.StringGid) {
 	list := &prgrm.CxIrState.CompileErrorList
-	list.CompileErrorListImportsFailed = append(list.CompileErrorListImportsFailed, name)
+	list.CompileErrorListImportsFailed = append(list.CompileErrorListImportsFailed, packageName)
 }
 
 // CXProgramImportFailed reports whether the import of the package name failed.
-func (prgrm *CXProgram) CXProgramImportFailed(name stringpool.StringGid) bool {
+func (prgrm *CXProgram) CXProgramImportFailed(packageName stringpool.StringGid) bool {
 	for _, failed := range prgrm.CxIrState.CompileErrorList.CompileErrorListImportsFailed {
-		if failed == name {
+		if failed == packageName {
 			return true
 		}
 	}

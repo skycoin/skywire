@@ -42,16 +42,16 @@ func deserializeReferencesCheck(prgrm *CXProgram, decoder *serializeDecoder) {
 			check.argumentCheck(argumentMng.CXArgumentMngSlot(slot))
 		}
 	}
-	arrayMng := &prgrm.CxIrState.CXTypeSignature_ArrayMng
-	for slot := uint32(0); slot < arrayMng.CXTypeSignature_ArrayMngNext; slot++ {
-		if arrayMng.CXTypeSignature_ArrayMngLive[slot] {
-			check.typeSignatureIndexes(arrayMng.CXTypeSignature_ArrayMngSlot(slot).Indexes)
+	arrayMng := &prgrm.CxIrState.CXTypeSignatureArrayMng
+	for slot := uint32(0); slot < arrayMng.CXTypeSignatureArrayMngNext; slot++ {
+		if arrayMng.CXTypeSignatureArrayMngLive[slot] {
+			check.typeSignatureIndexes(arrayMng.CXTypeSignatureArrayMngSlot(slot).Indexes)
 		}
 	}
-	structMng := &prgrm.CxIrState.CXTypeSignature_StructMng
-	for slot := uint32(0); slot < structMng.CXTypeSignature_StructMngNext; slot++ {
-		if structMng.CXTypeSignature_StructMngLive[slot] {
-			check.argumentIndexes(structMng.CXTypeSignature_StructMngSlot(slot).Fields)
+	structMng := &prgrm.CxIrState.CXTypeSignatureStructMng
+	for slot := uint32(0); slot < structMng.CXTypeSignatureStructMngNext; slot++ {
+		if structMng.CXTypeSignatureStructMngLive[slot] {
+			check.argumentIndexes(structMng.CXTypeSignatureStructMngSlot(slot).Fields)
 		}
 	}
 }
@@ -63,9 +63,9 @@ type serializeReferenceCheck struct {
 	decoder *serializeDecoder
 }
 
-func (check *serializeReferenceCheck) fail(name serializeName, index int64, count int) {
+func (check *serializeReferenceCheck) fail(subject serializeName, index int64, count int) {
 	if check.decoder.serializeDecoderError == nil {
-		check.decoder.serializeDecoderFailNamed(serializeFailureReference, name, index, count)
+		check.decoder.serializeDecoderFailNamed(serializeFailureReference, subject, index, count)
 	}
 }
 
@@ -180,14 +180,14 @@ func (check *serializeReferenceCheck) typeSignatureCheck(typeSignature *CXTypeSi
 	case TypeCXArgumentDeprecate:
 		check.argumentIndex(CXArgumentIndex(typeSignature.Meta))
 	case TypeArrayAtomic, TypePointerArrayAtomic, TypeSliceAtomic, TypePointerSliceAtomic:
-		arrayMng := &check.program.CxIrState.CXTypeSignature_ArrayMng
-		if !serializeSlotLive(typeSignature.Meta, arrayMng.CXTypeSignature_ArrayMngNext, arrayMng.CXTypeSignature_ArrayMngLive) {
-			check.fail(serializeNameReferenceTypeSignatureArray, int64(typeSignature.Meta), int(arrayMng.CXTypeSignature_ArrayMngNext))
+		arrayMng := &check.program.CxIrState.CXTypeSignatureArrayMng
+		if !serializeSlotLive(typeSignature.Meta, arrayMng.CXTypeSignatureArrayMngNext, arrayMng.CXTypeSignatureArrayMngLive) {
+			check.fail(serializeNameReferenceTypeSignatureArray, int64(typeSignature.Meta), int(arrayMng.CXTypeSignatureArrayMngNext))
 		}
 	case TypeStruct, TypePointerStruct:
-		structMng := &check.program.CxIrState.CXTypeSignature_StructMng
-		if !serializeSlotLive(typeSignature.Meta, structMng.CXTypeSignature_StructMngNext, structMng.CXTypeSignature_StructMngLive) {
-			check.fail(serializeNameReferenceTypeSignatureStruct, int64(typeSignature.Meta), int(structMng.CXTypeSignature_StructMngNext))
+		structMng := &check.program.CxIrState.CXTypeSignatureStructMng
+		if !serializeSlotLive(typeSignature.Meta, structMng.CXTypeSignatureStructMngNext, structMng.CXTypeSignatureStructMngLive) {
+			check.fail(serializeNameReferenceTypeSignatureStruct, int64(typeSignature.Meta), int(structMng.CXTypeSignatureStructMngNext))
 		}
 	case TypeAtomic, TypePointerAtomic:
 	default:

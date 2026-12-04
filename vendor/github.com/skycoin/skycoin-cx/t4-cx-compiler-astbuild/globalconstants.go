@@ -1,8 +1,6 @@
 package astbuild
 
 import (
-	"strings"
-
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
@@ -28,15 +26,15 @@ func ConstantsDeclare(prgrm *ast.CXProgram, names []*ast.CXArgument, spec *ast.C
 	constantsMark(prgrm, names)
 	if values == nil {
 		file, line, column := ast.CXArgumentDebugPosition(prgrm, names[0].ArgDetails)
-		prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeMessage, file, line, column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText("missing init expr for const declaration")})
+		prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeText, file, line, column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, "missing init expr for const declaration")})
 		constantsDeclareInvalid(prgrm, names, spec)
 		return
 	}
-	for i, value := range values {
-		if reason := constantValueRefusal(prgrm, value); reason != "" {
-			name := names[min(i, len(names)-1)]
-			file, line, column := ast.CXArgumentDebugPosition(prgrm, name.ArgDetails)
-			prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeMessage, file, line, column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText("the value of const " + prgrm.CXProgramNameText(name.Name) + " is not constant: " + reason)})
+	for i, constantExpressions := range values {
+		if reason := constantValueRefusal(prgrm, constantExpressions); reason != "" {
+			constantArgument := names[min(i, len(names)-1)]
+			file, line, column := ast.CXArgumentDebugPosition(prgrm, constantArgument.ArgDetails)
+			prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeText, file, line, column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, "the value of const "+ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(constantArgument.NameGid))+" is not constant: "+reason)})
 		}
 	}
 	GlobalsDeclare(prgrm, names, spec, values, nil, true)
@@ -48,8 +46,8 @@ func constantsMark(prgrm *ast.CXProgram, names []*ast.CXArgument) {
 	if err != nil {
 		return
 	}
-	for _, name := range names {
-		prgrm.CXProgramGlobalConstantAdd(ast.CXPackageIndex(pkg.Index), name.Name)
+	for _, constantArgument := range names {
+		prgrm.CXProgramGlobalConstantAdd(ast.CXPackageIndex(pkg.Index), constantArgument.NameGid)
 	}
 }
 
@@ -65,7 +63,7 @@ func constantsDeclareInvalid(prgrm *ast.CXProgram, names []*ast.CXArgument, spec
 // constantOperators are the operators a constant expression may use, alone
 // as the untyped operators or after a type as i32.add, with the conversions
 // between the basic types.
-var constantOperators = map[string]bool{
+var constantOperators = map[opcodetable.CXBuiltinName]bool{
 	"identity": true, "eq": true, "uneq": true, "lt": true, "gt": true, "lteq": true, "gteq": true,
 	"bitand": true, "bitor": true, "bitxor": true, "bitclear": true, "bitshl": true, "bitshr": true,
 	"mul": true, "div": true, "mod": true, "add": true, "sub": true, "neg": true, "bitnot": true,
@@ -76,8 +74,8 @@ var constantOperators = map[string]bool{
 
 // constantValueRefusal returns why the expressions of a const value are not
 // a constant expression, or "" when they are.
-func constantValueRefusal(prgrm *ast.CXProgram, value []ast.CXExpression) string {
-	for _, expr := range value {
+func constantValueRefusal(prgrm *ast.CXProgram, constantExpressions []ast.CXExpression) ast.CompileErrorDescriptionText {
+	for _, expr := range constantExpressions {
 		if expr.Type == ast.CXOperationTypeLine {
 			continue
 		}
@@ -86,17 +84,24 @@ func constantValueRefusal(prgrm *ast.CXProgram, value []ast.CXExpression) string
 			continue
 		}
 		if operator := prgrm.CxIrState.CxIrStateFunctionGetOrNil(atomicOperator.Callee); operator != nil {
-			name := prgrm.CXProgramNameText(operator.Name)
 			if !operator.BuiltIn() {
-				return "it calls " + name
+				return "it calls " + ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(operator.NameGid))
 			}
+			builtinName := opcodetable.CXBuiltinName(prgrm.CXProgramNameText(operator.NameGid))
 			if code := operator.Opcode; code > 0 {
 				if row, found := opcodetable.OpcodeLifecycleLiveByNumber(code); found {
-					name = row.Name
+					builtinName = row.BuiltinName
 				}
 			}
-			if !constantOperators[name[strings.LastIndexByte(name, '.')+1:]] {
-				return "it calls " + name
+			builtinMember := builtinName
+			for index := len(builtinName) - 1; index >= 0; index-- {
+				if builtinName[index] == '.' {
+					builtinMember = builtinName[index+1:]
+					break
+				}
+			}
+			if !constantOperators[builtinMember] {
+				return "it calls " + ast.CompileErrorDescriptionText(builtinName)
 			}
 		}
 		for _, input := range atomicOperator.InputsGet(prgrm) {
@@ -110,14 +115,14 @@ func constantValueRefusal(prgrm *ast.CXProgram, value []ast.CXExpression) string
 
 // constantInputRefusal returns why an input of a constant expression is not
 // constant: a name that is no const, or a name whose address is taken.
-func constantInputRefusal(prgrm *ast.CXProgram, atomicOperator *ast.CXAtomicOperator, input ast.CXTypeSignatureIndex) string {
+func constantInputRefusal(prgrm *ast.CXProgram, atomicOperator *ast.CXAtomicOperator, input ast.CXTypeSignatureIndex) ast.CompileErrorDescriptionText {
 	signature := prgrm.CXTypeSignatureFromArrayGet(input)
-	name := StripNameNumber(prgrm, signature.Name)
-	if name == 0 || TemporaryVariable(prgrm, name) {
+	inputName := StripNameNumber(prgrm, signature.NameGid)
+	if inputName == 0 || TemporaryVariable(prgrm, inputName) {
 		return ""
 	}
-	if !prgrm.CXProgramGlobalConstant(signature.Package, name) && !prgrm.CXProgramGlobalConstant(atomicOperator.Package, name) {
-		return "it reads " + prgrm.CXProgramNameText(name)
+	if !prgrm.CXProgramGlobalConstant(signature.Package, inputName) && !prgrm.CXProgramGlobalConstant(atomicOperator.Package, inputName) {
+		return "it reads " + ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(inputName))
 	}
 	return ""
 }
@@ -126,19 +131,19 @@ func constantInputRefusal(prgrm *ast.CXProgram, atomicOperator *ast.CXAtomicOper
 // expression of the function fn assigns a const, or an input takes its
 // address. Only the initializers in the init function set a const.
 func ConstantAssignmentRefusal(prgrm *ast.CXProgram, fn *ast.CXFunction, typeSignatureIdx ast.CXTypeSignatureIndex, output bool) {
-	if fn.Name == prgrm.CxIrState.CxIrStateNameSysInit || len(prgrm.CxIrState.CxIrStateGlobalConstants) == 0 {
+	if fn.NameGid == prgrm.CxIrState.CxIrStateNameSysInit || len(prgrm.CxIrState.CxIrStateGlobalConstants) == 0 {
 		return
 	}
 	signature := prgrm.CXTypeSignatureFromArrayGet(typeSignatureIdx)
-	name := StripNameNumber(prgrm, signature.Name)
-	if name == 0 || TemporaryVariable(prgrm, name) || fn.LocalVariableDeclared(name) || !prgrm.CXProgramGlobalConstant(signature.Package, name) {
+	constantName := StripNameNumber(prgrm, signature.NameGid)
+	if constantName == 0 || TemporaryVariable(prgrm, constantName) || fn.LocalVariableDeclared(constantName) || !prgrm.CXProgramGlobalConstant(signature.Package, constantName) {
 		return
 	}
 	reference := signature.PassBy == opcodetable.PassByReference
 	if signature.Type == ast.TypeCXArgumentDeprecate {
 		reference = reference || prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(signature.Meta)).PassBy == opcodetable.PassByReference
 	}
-	reason := ""
+	var reason ast.CompileErrorDescriptionText
 	switch {
 	case output:
 		reason = "cannot assign to const "
@@ -148,5 +153,5 @@ func ConstantAssignmentRefusal(prgrm *ast.CXProgram, fn *ast.CXFunction, typeSig
 		return
 	}
 	file, line, column := ast.CXArgumentDebugPosition(prgrm, signature.ArgDetails)
-	prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeMessage, file, line, column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(reason + prgrm.CXProgramNameText(name))})
+	prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeText, file, line, column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, reason+ast.CompileErrorDescriptionText(prgrm.CXProgramNameText(constantName)))})
 }

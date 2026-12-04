@@ -11,7 +11,7 @@ import (
 // native form of each system library opcode, decision D119. It takes the
 // memory, its size, the pointer size and the block at sp, the inputs and
 // then the outputs as the vm form reads them.
-var libraryRuntimeFunctions = map[ir.Opcode]string{
+var libraryRuntimeFunctions = map[ir.Opcode]SymbolName{
 	ir.OpcodeCipherHashStateNew:                        "cx_rt_cipher_hash_state_new",
 	ir.OpcodeCipherHashStateRelease:                    "cx_rt_cipher_hash_state_release",
 	ir.OpcodeNetUpdate:                                 "cx_rt_net_update",
@@ -117,19 +117,19 @@ func (e *emitter) instrLibrary(pc uint32, in *ir.Instr) error {
 	if ir.OpcodeTypeTableUses(in.InstrOpcode) {
 		// A reflect, serialize or meta function also takes the address of the type
 		// table and the type number of CxTypeOfValueGet (decision D150).
-		e.declare(function, fmt.Sprintf("declare void @%s(ptr, i64, i32, ptr, i32, i32) nounwind", function))
+		e.declarationAdd(function, "declare void @%s(ptr, i64, i32, ptr, i32, i32) nounwind", function)
 		e.line("call void @%s(ptr @cx_mem, i64 %d, i32 %d, ptr %s, i32 %d, i32 %d)", function, memorySize, pointerSize, block, in.InstrAux, in.InstrN)
 	} else if stop, fallible := libraryRuntimeStops[in.InstrOpcode]; fallible {
-		e.declare(function, fmt.Sprintf("declare i32 @%s(ptr, i64, i32, ptr) nounwind", function))
+		e.declarationAdd(function, "declare i32 @%s(ptr, i64, i32, ptr) nounwind", function)
 		failed, bad := e.localNew(), e.localNew()
 		e.line("%s = call i32 @%s(ptr @cx_mem, i64 %d, i32 %d, ptr %s)", failed, function, memorySize, pointerSize, block)
 		e.line("%s = icmp ne i32 %s, 0", bad, failed)
 		e.check(bad, stop, pc)
 	} else {
-		e.declare(function, fmt.Sprintf("declare void @%s(ptr, i64, i32, ptr) nounwind", function))
+		e.declarationAdd(function, "declare void @%s(ptr, i64, i32, ptr) nounwind", function)
 		e.line("call void @%s(ptr @cx_mem, i64 %d, i32 %d, ptr %s)", function, memorySize, pointerSize, block)
 	}
-	e.result = ""
+	e.callResult = ""
 	e.resultBlock = true
 	e.call = pendingCall{}
 	return nil
@@ -147,7 +147,7 @@ func (e *emitter) instrLibraryResult(in *ir.Instr) error {
 }
 
 // libraryBlock returns a pointer to the block at sp in cx_mem.
-func (e *emitter) libraryBlock() string {
+func (e *emitter) libraryBlock() llvmValueText {
 	sp := e.localNew()
 	e.line("%s = zext i32 %%sp to i64", sp)
 	block := e.localNew()

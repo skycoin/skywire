@@ -9,26 +9,26 @@ import (
 // `config.Limit`, at its position. Package is StringGidNil for the own
 // package.
 type ScopeGlobalName struct {
-	Package stringpool.StringGid
-	Name    stringpool.StringGid
-	Line    int
-	Column  int
+	Package    stringpool.StringGid
+	GlobalName stringpool.StringGid
+	Line       int
+	Column     int
 }
 
 // scopeGlobalDeclaration is a global a function declared, the name as
 // written with its position, and whether the body used it.
 type scopeGlobalDeclaration struct {
-	key  SymbolTableKey
-	name ScopeGlobalName
-	used bool
+	key        SymbolTableKey
+	globalName ScopeGlobalName
+	used       bool
 }
 
 // scopeGlobalNameText returns the name as written, for an error.
-func scopeGlobalNameText(prgrm *ast.CXProgram, name ScopeGlobalName) string {
-	if name.Package == stringpool.StringGidNil {
-		return prgrm.CXProgramNameText(name.Name)
+func scopeGlobalNameText(prgrm *ast.CXProgram, globalName ScopeGlobalName) ast.CXNameText {
+	if globalName.Package == stringpool.StringGidNil {
+		return prgrm.CXProgramNameText(globalName.GlobalName)
 	}
-	return prgrm.CXProgramNameText(name.Package) + "." + prgrm.CXProgramNameText(name.Name)
+	return prgrm.CXProgramNameText(globalName.Package) + "." + prgrm.CXProgramNameText(globalName.GlobalName)
 }
 
 // scopeGlobalsState holds the global statements of the function being
@@ -74,37 +74,37 @@ func ScopeGlobalsDeclare(prgrm *ast.CXProgram, names []ScopeGlobalName, braceDep
 	}
 	pkg, err := prgrm.CurrentPackageGet()
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return
 	}
-	for _, name := range names {
+	for _, globalName := range names {
 		target := pkg
-		if name.Package != stringpool.StringGidNil {
-			imported, err := pkg.ImportGet(prgrm, name.Package)
+		if globalName.Package != stringpool.StringGidNil {
+			imported, err := pkg.ImportGet(prgrm, globalName.Package)
 			if err != nil {
-				prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclarationPackageMissing, CurrentFile, name.Line, name.Column, ast.CompileErrorOperands{int64(name.Package), prgrm.CXProgramCompileErrorText(scopeGlobalNameText(prgrm, name))})
+				prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclarationPackageMissing, CurrentFile, globalName.Line, globalName.Column, ast.CompileErrorOperands{int64(globalName.Package), ast.CompileErrorOperandIntern(prgrm, scopeGlobalNameText(prgrm, globalName))})
 				continue
 			}
 			target = imported
 		}
 		// A global an import into scope brings in is declared by its name alone.
-		if name.Package == stringpool.StringGidNil {
-			if source := importScopedGlobalPackage(prgrm, pkg, name.Name); source != nil {
+		if globalName.Package == stringpool.StringGidNil {
+			if source := importScopedGlobalPackage(prgrm, pkg, globalName.GlobalName); source != nil {
 				target = source
 			}
 		}
-		if _, err := target.GlobalGet(prgrm, name.Name); err != nil {
-			if !prgrm.CXProgramImportFailed(target.Name) {
-				prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclarationMissing, CurrentFile, name.Line, name.Column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(scopeGlobalNameText(prgrm, name)), int64(target.Name)})
+		if _, err := target.GlobalGet(prgrm, globalName.GlobalName); err != nil {
+			if !prgrm.CXProgramImportFailed(target.NameGid) {
+				prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclarationMissing, CurrentFile, globalName.Line, globalName.Column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, scopeGlobalNameText(prgrm, globalName)), int64(target.NameGid)})
 			}
 			continue
 		}
-		key := SymbolTableKey{SymbolTableKeyPackage: target.Name, SymbolTableKeyName: name.Name}
+		key := SymbolTableKey{SymbolTableKeyPackage: target.NameGid, SymbolTableKeyName: globalName.GlobalName}
 		if scopeGlobalsDeclared(key) != nil {
-			prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclarationRepeated, CurrentFile, name.Line, name.Column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(scopeGlobalNameText(prgrm, name))})
+			prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclarationRepeated, CurrentFile, globalName.Line, globalName.Column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, scopeGlobalNameText(prgrm, globalName))})
 			continue
 		}
-		scopeGlobals.declarations = append(scopeGlobals.declarations, scopeGlobalDeclaration{key: key, name: name})
+		scopeGlobals.declarations = append(scopeGlobals.declarations, scopeGlobalDeclaration{key: key, globalName: globalName})
 	}
 }
 
@@ -132,7 +132,7 @@ func scopeGlobalsUse(prgrm *ast.CXProgram, symPkg *ast.CXPackage, ident stringpo
 	if !scopeGlobals.checking {
 		return
 	}
-	key := SymbolTableKey{SymbolTableKeyPackage: symPkg.Name, SymbolTableKeyName: ident}
+	key := SymbolTableKey{SymbolTableKeyPackage: symPkg.NameGid, SymbolTableKeyName: ident}
 	if declaration := scopeGlobalsDeclared(key); declaration != nil {
 		declaration.used = true
 		return
@@ -148,12 +148,12 @@ func scopeGlobalsUse(prgrm *ast.CXProgram, symPkg *ast.CXPackage, ident stringpo
 	}
 	scopeGlobals.reported[key] = true
 	text := prgrm.CXProgramNameText(ident)
-	if pkg, err := prgrm.CurrentPackageGet(); err == nil && pkg.Name != symPkg.Name {
-		text = prgrm.CXProgramNameText(symPkg.Name) + "." + text
+	if pkg, err := prgrm.CurrentPackageGet(); err == nil && pkg.NameGid != symPkg.NameGid {
+		text = prgrm.CXProgramNameText(symPkg.NameGid) + "." + text
 	}
 	fn := prgrm.CxIrState.CXFunctionMng.CXFunctionGet(scopeGlobals.function)
-	textGid := prgrm.CXProgramCompileErrorText(text)
-	prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeGlobalUndeclared, details, ast.CompileErrorOperands{int64(fn.Name), textGid, textGid})
+	textGid := ast.CompileErrorOperandIntern(prgrm, text)
+	prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeGlobalUndeclared, details, ast.CompileErrorOperands{int64(fn.NameGid), textGid, textGid})
 }
 
 // scopeGlobalsEnd reports the declared globals the function did not use and
@@ -163,7 +163,7 @@ func scopeGlobalsEnd(prgrm *ast.CXProgram) {
 		fn := prgrm.CxIrState.CXFunctionMng.CXFunctionGet(scopeGlobals.function)
 		for _, declaration := range scopeGlobals.declarations {
 			if !declaration.used {
-				prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclaredUnused, fn.FileName, declaration.name.Line, declaration.name.Column, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(scopeGlobalNameText(prgrm, declaration.name)), int64(fn.Name)})
+				prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclaredUnused, fn.FileName, declaration.globalName.Line, declaration.globalName.Column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, scopeGlobalNameText(prgrm, declaration.globalName)), int64(fn.NameGid)})
 			}
 		}
 		scopeGlobals = scopeGlobalsState{}
@@ -177,31 +177,31 @@ func scopeShadowCheck(prgrm *ast.CXProgram, symbolTable *SymbolTable, pkg *ast.C
 	if !scopeGlobals.checking {
 		return
 	}
-	name := StripNameNumber(prgrm, typeSig.Name)
+	variableName := StripNameNumber(prgrm, typeSig.NameGid)
 	operands := func(file ast.SourceFileGid, line int, column int) ast.CompileErrorOperands {
-		return ast.CompileErrorOperands{int64(name), int64(file), int64(line), int64(column)}
+		return ast.CompileErrorOperands{int64(variableName), int64(file), int64(line), int64(column)}
 	}
-	if glbl, err := pkg.GlobalGet(prgrm, name); err == nil {
+	if glbl, err := pkg.GlobalGet(prgrm, variableName); err == nil {
 		file, line, column := ast.CXArgumentDebugPosition(prgrm, glbl.ArgDetails)
 		prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeShadowGlobal, typeSig.ArgDetails, operands(file, line, column))
 		return
 	}
-	if _, found := pkg.Imports[name]; found {
-		position := prgrm.ImportPositions[ast.CXProgramImportKey{ImportPackage: pkg.Name, ImportName: name}]
+	if _, found := pkg.Imports[variableName]; found {
+		position := prgrm.ImportPositions[ast.CXProgramImportKey{ImportPackage: pkg.NameGid, ImportName: variableName}]
 		prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeShadowImport, typeSig.ArgDetails, operands(position.ImportFile, position.ImportLine, position.ImportColumn))
 		return
 	}
-	if fnIdx, found := pkg.Functions[name]; found {
+	if fnIdx, found := pkg.Functions[variableName]; found {
 		fn := prgrm.CxIrState.CXFunctionMng.CXFunctionGet(fnIdx)
 		prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeShadowFunction, typeSig.ArgDetails, operands(fn.FileName, fn.FileLine, fn.FileColumn))
 		return
 	}
-	if strctIdx, found := pkg.Structs[name]; found {
+	if strctIdx, found := pkg.Structs[variableName]; found {
 		strct := prgrm.StructFromArrayGet(strctIdx)
 		prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeShadowType, typeSig.ArgDetails, operands(strct.FileName, strct.FileLine, strct.FileColumn))
 		return
 	}
-	key := SymbolTableKey{SymbolTableKeyPackage: pkg.Name, SymbolTableKeyName: name}
+	key := SymbolTableKey{SymbolTableKeyPackage: pkg.NameGid, SymbolTableKeyName: variableName}
 	for scope := len(symbolTable.symbolsIndex) - 2; scope >= 0; scope-- {
 		if symIdx, found := symbolTable.symbolsIndex[scope][key]; found {
 			outer := prgrm.CXTypeSignatureFromArrayGet(symbolTable.symbols[symIdx])
@@ -210,5 +210,5 @@ func scopeShadowCheck(prgrm *ast.CXProgram, symbolTable *SymbolTable, pkg *ast.C
 			return
 		}
 	}
-	importScopedMaskCheck(prgrm, pkg, typeSig, name)
+	importScopedMaskCheck(prgrm, pkg, typeSig, variableName)
 }

@@ -40,27 +40,32 @@ func (set *OpcodeSet) OpcodeSetLibraryAny(library int) bool {
 	return false
 }
 
+// LibraryOperationEnableName is the name --enable takes for one library
+// opcode, the library name, a dot and the CX function name after its
+// package, such as cipher.HashStateNew or file.Open.
+type LibraryOperationEnableName string
+
 // LibraryOperationName returns the name --enable takes for the library
 // opcode code, the library name and the CX function name after its
 // package, cipher.HashStateNew for cipher.HashStateNew and file.Open for
 // os.Open. It returns "" for an opcode of no library.
-func LibraryOperationName(code int) string {
+func LibraryOperationName(code int) LibraryOperationEnableName {
 	library := OpcodeLibraryOf(code)
 	if library == 0 {
 		return ""
 	}
-	name := OpcodeNameOf(code)
-	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
-		name = name[dot+1:]
+	builtinName := string(OpcodeNameOf(code))
+	if dot := strings.LastIndexByte(builtinName, '.'); dot >= 0 {
+		builtinName = builtinName[dot+1:]
 	}
-	return LibraryNameOf(library) + "." + name
+	return LibraryOperationEnableName(string(LibraryNameOf(library)) + "." + builtinName)
 }
 
 // LibraryOperationByName returns the library opcode whose
-// LibraryOperationName is name.
-func LibraryOperationByName(name string) (int, bool) {
+// LibraryOperationName is enableName.
+func LibraryOperationByName(enableName LibraryOperationEnableName) (int, bool) {
 	for _, row := range OpcodeDefinitionTable {
-		if OpcodeLibraryOf(row.Number) != 0 && LibraryOperationName(row.Number) == name {
+		if OpcodeLibraryOf(row.Number) != 0 && LibraryOperationName(row.Number) == enableName {
 			return row.Number, true
 		}
 	}

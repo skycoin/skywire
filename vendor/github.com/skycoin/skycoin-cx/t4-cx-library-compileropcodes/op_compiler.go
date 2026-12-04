@@ -13,18 +13,18 @@ func PackageRegister(prgrm *ast.CXProgram) {
 	prgrm.PackageAdd(compilerPkg)
 }
 
-// valueBytes returns the memory of a buffer input, nil when it lies outside
+// cxValueBytes returns the memory of a buffer input, nil when it lies outside
 // memory.
-func valueBytes(prgrm *ast.CXProgram, value *ast.CXValue) []byte {
-	end := uint64(value.Offset) + uint64(value.Size)
+func cxValueBytes(prgrm *ast.CXProgram, cxValue *ast.CXValue) []byte {
+	end := uint64(cxValue.Offset) + uint64(cxValue.Size)
 	if end > uint64(len(prgrm.Memory)) {
 		return nil
 	}
-	return prgrm.Memory[value.Offset:end]
+	return prgrm.Memory[cxValue.Offset:end]
 }
 
 func OpCxCompilerSourceFileAppend(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, Library.SourceFileAppend(Library.LibraryImageStore, inputs[0].I64Get(prgrm), valueBytes(prgrm, &inputs[1]), inputs[2].I32Get(prgrm)))
+	outputs[0].I32Set(prgrm, Library.SourceFileAppend(Library.LibraryImageStore, inputs[0].I64Get(prgrm), cxValueBytes(prgrm, &inputs[1]), inputs[2].I32Get(prgrm)))
 }
 
 func OpCxCompilerSourceParse(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
@@ -48,7 +48,7 @@ func OpCxCompilerErrorCountGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 }
 
 func OpCxCompilerErrorMessageRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, Library.ErrorMessageRead(inputs[0].I32Get(prgrm), valueBytes(prgrm, &inputs[1])))
+	outputs[0].I32Set(prgrm, Library.ErrorDescriptionRead(inputs[0].I32Get(prgrm), cxValueBytes(prgrm, &inputs[1])))
 }
 
 func OpCxCompilerErrorSourceLineGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {

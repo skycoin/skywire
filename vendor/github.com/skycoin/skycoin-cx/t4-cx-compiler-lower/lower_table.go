@@ -9,7 +9,7 @@ import (
 // opcodeEntry maps a language opcode to the image opcode with the same
 // operands, inputs then outputs as A, B and C.
 type opcodeEntry struct {
-	opcodeEntryName    string
+	opcodeEntryName    opcodetable.CXBuiltinName
 	opcodeEntryOpcode  ir.Opcode
 	opcodeEntryInputs  int
 	opcodeEntryOutputs int
@@ -351,8 +351,8 @@ const opcodeTableSize = 1024
 func opcodeTableBuild(table *opcodeTable) {
 	for _, entry := range opcodeEntries {
 		row, found := opcodetable.OpcodeLifecycleLiveByName(entry.opcodeEntryName)
-		assert.InvariantTrue(found, "lower: opcode "+entry.opcodeEntryName+" is not live")
-		assert.InvariantTrue(row.Number > 0 && row.Number < opcodeTableSize, "lower: opcode "+entry.opcodeEntryName+" outside the table")
+		assert.InvariantTrue(found, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" is not live"))
+		assert.InvariantTrue(row.Number > 0 && row.Number < opcodeTableSize, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" outside the table"))
 		table[row.Number] = entry
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
@@ -77,7 +78,7 @@ func compileTimeIfExpand(prgrm *ast.CXProgram, sources []string, fileNames []str
 		}
 		pass := compileTimeIfPass{program: prgrm, source: source, tokens: constTokensRead(source), output: []byte(source), constants: constants}
 		if i < len(fileNames) {
-			pass.file = prgrm.CXProgramSourceFileIntern(fileNames[i])
+			pass.file = prgrm.CXProgramSourceFileIntern(ast.CXSourceFilePathText(fileNames[i]))
 		} else {
 			pass.file = ast.SourceFileGidNil
 		}
@@ -181,7 +182,7 @@ func (pass *compileTimeIfPass) errorAt(offset int, message string) {
 	pass.failed = true
 	line := 1 + strings.Count(pass.source[:offset], "\n")
 	column := offset - strings.LastIndexByte(pass.source[:offset], '\n')
-	pass.program.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeMessage, pass.file, line, column, ast.CompileErrorOperands{pass.program.CXProgramCompileErrorText(message)})
+	pass.program.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeText, pass.file, line, column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(pass.program, message)})
 }
 
 // blank turns the source from byte start to end into spaces, keeping newlines.
@@ -532,11 +533,11 @@ func (reader *compileTimeIfReader) builtinRead(name string) (compileTimeIfValue,
 	}
 	switch name {
 	case "OS":
-		return text(target.CompileTargetOS, runtime.GOOS)
+		return text(string(target.CompileTargetOS), runtime.GOOS)
 	case "ARCH":
-		return text(target.CompileTargetArch, runtime.GOARCH)
+		return text(string(target.CompileTargetArch), runtime.GOARCH)
 	case "Executor":
-		return text(target.CompileTargetExecutor, "auto")
+		return text(string(target.CompileTargetExecutor), "auto")
 	case "ChainMode":
 		return compileTimeIfValue{valueKind: compileTimeIfKindBool, valueTruth: target.CompileTargetChain}, ""
 	case "Version":
@@ -554,7 +555,7 @@ func (reader *compileTimeIfReader) builtinRead(name string) (compileTimeIfValue,
 		if problem != "" {
 			return argument, problem
 		}
-		library, found := opcodetable.LibraryByName(argument.valueText)
+		library, found := opcodetable.LibraryByName(syspackages.PackageLibraryName(argument.valueText))
 		if !found {
 			return argument, fmt.Sprintf("cx.LibraryEnabled(%q) names no library", argument.valueText)
 		}

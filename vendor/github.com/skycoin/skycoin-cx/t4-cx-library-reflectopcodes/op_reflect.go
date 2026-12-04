@@ -27,14 +27,14 @@ func LibraryPrepare(prgrm *ast.CXProgram) {
 	}
 }
 
-// valueBytes returns the bytes of value in place in program memory, so a
+// cxValueBytes returns the bytes of value in place in program memory, so a
 // write reaches the variable.
-func valueBytes(prgrm *ast.CXProgram, value *ast.CXValue) []byte {
-	end := uint64(value.Offset) + uint64(value.Size)
+func cxValueBytes(prgrm *ast.CXProgram, cxValue *ast.CXValue) []byte {
+	end := uint64(cxValue.Offset) + uint64(cxValue.Size)
 	if end > uint64(len(prgrm.Memory)) {
 		return nil
 	}
-	return prgrm.Memory[value.Offset:end]
+	return prgrm.Memory[cxValue.Offset:end]
 }
 
 func table() []byte {
@@ -52,15 +52,15 @@ func OpCxTypeOfValueGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 }
 
 func OpCxStructFieldValueRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.StructFieldValueRead(table(), valueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), inputs[2].I32Get(prgrm), valueBytes(prgrm, &inputs[3])))
+	outputs[0].I32Set(prgrm, reflecttable.StructFieldValueRead(table(), cxValueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), inputs[2].I32Get(prgrm), cxValueBytes(prgrm, &inputs[3])))
 }
 
 func OpCxStructFieldValueWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.StructFieldValueWrite(table(), valueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), inputs[2].I32Get(prgrm), valueBytes(prgrm, &inputs[3])))
+	outputs[0].I32Set(prgrm, reflecttable.StructFieldValueWrite(table(), cxValueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), inputs[2].I32Get(prgrm), cxValueBytes(prgrm, &inputs[3])))
 }
 
 func OpCxStringPoolTextRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.NameTextRead(table(), inputs[0].I64Get(prgrm), valueBytes(prgrm, &inputs[1])))
+	outputs[0].I32Set(prgrm, reflecttable.NameTextRead(table(), inputs[0].I64Get(prgrm), cxValueBytes(prgrm, &inputs[1])))
 }
 
 func OpCxTypeKindGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {

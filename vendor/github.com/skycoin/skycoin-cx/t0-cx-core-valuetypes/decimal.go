@@ -7,18 +7,18 @@ func DecimalParseUint(text []byte, bitSize uint) (uint64, bool) {
 		return 0, false
 	}
 	maxValue := uint64(1)<<bitSize - 1
-	var value uint64
+	var parsedInteger uint64
 	for _, c := range text {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
 		digit := uint64(c - '0')
-		if value > (maxValue-digit)/10 {
+		if parsedInteger > (maxValue-digit)/10 {
 			return 0, false
 		}
-		value = value*10 + digit
+		parsedInteger = parsedInteger*10 + digit
 	}
-	return value, true
+	return parsedInteger, true
 }
 
 // DecimalParseInt parses text as strconv.ParseInt(text, 10, bitSize) does,

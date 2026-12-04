@@ -18,10 +18,10 @@ func reflectOpcodeRun(op ir.Opcode, memory []byte, offset uint32, table uint32, 
 	at := func(delta uint32) valuetypes.Pointer { return valuetypes.Pointer(offset + delta) }
 	inputGid := valuetypes.I64Read(memory, at(0))
 	ordinal := valuetypes.I32Read(memory, at(8))
-	const value = 2 * machinePointerSize
+	const valueOffset = 2 * machinePointerSize
 	switch op {
 	case ir.OpcodeReflectCxTypeOfValueGet:
-		valuetypes.I64Write(memory, at(value), reflecttable.TypeOfIndex(types, int32(typeIndex)))
+		valuetypes.I64Write(memory, at(valueOffset), reflecttable.TypeOfIndex(types, int32(typeIndex)))
 	case ir.OpcodeReflectCxTypeKindGet:
 		valuetypes.I32Write(memory, at(8), reflecttable.TypeKindGet(types, inputGid))
 	case ir.OpcodeReflectCxTypeNameGet:
@@ -42,13 +42,13 @@ func reflectOpcodeRun(op ir.Opcode, memory []byte, offset uint32, table uint32, 
 		valuetypes.I32Write(memory, at(16), reflecttable.StructFieldOrdinalByNameGet(types, inputGid, valuetypes.I64Read(memory, at(8))))
 	case ir.OpcodeReflectCxStructFieldValueRead, ir.OpcodeReflectCxStructFieldValueWrite:
 		structValue := reflectBlockBytes(memory, offset)
-		structType := valuetypes.I64Read(memory, at(value))
-		fieldOrdinal := valuetypes.I32Read(memory, at(value+8))
-		buffer := reflectBlockBytes(memory, offset+value+12)
+		structType := valuetypes.I64Read(memory, at(valueOffset))
+		fieldOrdinal := valuetypes.I32Read(memory, at(valueOffset+8))
+		buffer := reflectBlockBytes(memory, offset+valueOffset+12)
 		if op == ir.OpcodeReflectCxStructFieldValueRead {
-			valuetypes.I32Write(memory, at(2*value+12), reflecttable.StructFieldValueRead(types, structValue, structType, fieldOrdinal, buffer))
+			valuetypes.I32Write(memory, at(2*valueOffset+12), reflecttable.StructFieldValueRead(types, structValue, structType, fieldOrdinal, buffer))
 		} else {
-			valuetypes.I32Write(memory, at(2*value+12), reflecttable.StructFieldValueWrite(types, structValue, structType, fieldOrdinal, buffer))
+			valuetypes.I32Write(memory, at(2*valueOffset+12), reflecttable.StructFieldValueWrite(types, structValue, structType, fieldOrdinal, buffer))
 		}
 	case ir.OpcodeReflectCxStructMethodCountGet:
 		valuetypes.I32Write(memory, at(8), reflecttable.StructMethodCountGet(types, inputGid))
@@ -75,7 +75,7 @@ func reflectOpcodeRun(op ir.Opcode, memory []byte, offset uint32, table uint32, 
 	case ir.OpcodeReflectCxFunctionOutputTypeGet:
 		valuetypes.I64Write(memory, at(12), reflecttable.FunctionOutputTypeGet(types, inputGid, ordinal))
 	case ir.OpcodeReflectCxStringPoolTextRead:
-		valuetypes.I32Write(memory, at(8+value), reflecttable.NameTextRead(types, inputGid, reflectBlockBytes(memory, offset+8)))
+		valuetypes.I32Write(memory, at(8+valueOffset), reflecttable.NameTextRead(types, inputGid, reflectBlockBytes(memory, offset+8)))
 	}
 }
 

@@ -35,12 +35,12 @@ func LibraryFunctionLinked(library int, function int) bool {
 
 // BuiltInName returns the name of the built-in fn calls, the library function
 // for constants.OpLibraryCall and the opcode otherwise.
-func (fn *CXFunction) BuiltInName() string {
+func (fn *CXFunction) BuiltInName() opcodetable.CXBuiltinName {
 	if fn.Opcode == opcodetable.OpLibraryCall {
 		// A binary that does not link the library, such as a cx build core,
 		// has no NativeNames entry for it.
 		row, _ := opcodetable.LibraryFunctionLiveByNumber(fn.LibraryNumber, fn.LibraryFunctionNumber)
-		return row.Name
+		return row.BuiltinName
 	}
 	return opcodetable.OpcodeNameOf(fn.Opcode)
 }
@@ -62,14 +62,14 @@ type RuntimeLibraryDisabled struct {
 }
 
 func (disabled RuntimeLibraryDisabled) Error() string {
-	return RuntimeLibraryDisabledMessage(disabled.RuntimeLibraryDisabledLibrary)
+	return string(RuntimeLibraryDisabledText(disabled.RuntimeLibraryDisabledLibrary))
 }
 
-// RuntimeLibraryDisabledMessage is the message of a call into the disabled
-// library number.
-func RuntimeLibraryDisabledMessage(library int) string {
-	name := opcodetable.LibraryNameOf(library)
-	return "library " + name + " is not enabled, enable it with --enable=" + name
+// RuntimeLibraryDisabledText describes a call into the disabled library
+// number.
+func RuntimeLibraryDisabledText(library int) RuntimeErrorDescriptionText {
+	libraryName := opcodetable.LibraryNameOf(library)
+	return RuntimeErrorDescriptionText("library " + libraryName + " is not enabled, enable it with --enable=" + libraryName)
 }
 
 // libraryCall runs library function fn through the switch of its library

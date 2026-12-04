@@ -1,7 +1,6 @@
 package opcodes
 
 import (
-	"os"
 	"strconv"
 	"unicode/utf8"
 
@@ -111,6 +110,6 @@ func OpSprintf(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue
 
 func OpPrintf(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	formatted := buildString(prgrm, inputs, formatBuffer(prgrm))
-	os.Stdout.Write(formatted)
+	prgrm.ProgramStdoutWriterOf().Write(formatted)
 	formatBufferKeep(prgrm, formatted)
 }

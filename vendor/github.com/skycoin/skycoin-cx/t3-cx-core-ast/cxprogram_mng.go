@@ -58,7 +58,7 @@ func (manager *CXProgramMng) CXProgramAlloc() CXProgramGid {
 	manager.CXProgramMngLive[index] = true
 	manager.CXProgramMngLen++
 	if manager.CXProgramMngLen != int(manager.CXProgramMngNext)-len(manager.CXProgramMngFree)-int(manager.CXProgramMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXProgramAlloc: Len %d is not the live slot count", manager.CXProgramMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXProgramAlloc: Len %d is not the live slot count", manager.CXProgramMngLen)))
 	}
 	return CXProgramGid(objmodel.GidCompose(CXProgramGidTypeTag, manager.CXProgramMngGenerations[index], index))
 }
@@ -68,7 +68,7 @@ func (manager *CXProgramMng) CXProgramAlloc() CXProgramGid {
 func (manager *CXProgramMng) CXProgramMngOverflowAdd() {
 	capacity := len(manager.CXProgramMngGenerations)
 	if !manager.CXProgramMngGrowable || uint64(capacity) >= objmodel.GidCapMax {
-		assert.PreconditionTrue(false, fmt.Sprintf("CXProgramAlloc on a full manager, Cap %d", capacity))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXProgramAlloc on a full manager, Cap %d", capacity)))
 	}
 	if len(manager.CXProgramMngOverflow) == 0 {
 		manager.CXProgramMngOverflowPageSize = max(len(manager.CXProgramMngObjects), 16)
@@ -105,9 +105,9 @@ func (manager *CXProgramMng) CXProgramRelease(gid CXProgramGid) {
 		!manager.CXProgramMngLive[index] || manager.CXProgramMngGenerations[index] != objmodel.GidGeneration(int64(gid)) {
 		objmodel.GidAssertFailure(int64(gid), CXProgramGidTypeTag, len(manager.CXProgramMngLive))
 		if !manager.CXProgramMngLive[index] {
-			assert.PreconditionTrue(false, fmt.Sprintf("CXProgramRelease of slot %d, which is not live, a double release", index))
+			assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXProgramRelease of slot %d, which is not live, a double release", index)))
 		}
-		assert.PreconditionTrue(false, fmt.Sprintf("CXProgramRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXProgramMngGenerations[index]))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXProgramRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXProgramMngGenerations[index])))
 	}
 	*manager.CXProgramMngSlot(index) = CXProgram{}
 	manager.CXProgramMngLive[index] = false
@@ -119,7 +119,7 @@ func (manager *CXProgramMng) CXProgramRelease(gid CXProgramGid) {
 	}
 	manager.CXProgramMngLen--
 	if manager.CXProgramMngLen < 0 || manager.CXProgramMngLen != int(manager.CXProgramMngNext)-len(manager.CXProgramMngFree)-int(manager.CXProgramMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXProgramRelease: Len %d is not the live slot count", manager.CXProgramMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXProgramRelease: Len %d is not the live slot count", manager.CXProgramMngLen)))
 	}
 }
 
@@ -187,7 +187,7 @@ func (manager *CXProgramMng) CXProgramMngGrowBoundary() (int, int) {
 // Cap at 0.
 func (manager *CXProgramMng) CXProgramMngTeardown() {
 	if manager.CXProgramMngLen != 0 {
-		assert.InvariantTrue(false, fmt.Sprintf("CXProgramMngTeardown with %d live objects, a leak", manager.CXProgramMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXProgramMngTeardown with %d live objects, a leak", manager.CXProgramMngLen)))
 	}
 	*manager = CXProgramMng{}
 }

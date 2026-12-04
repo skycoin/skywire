@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	cc "github.com/ivanpirog/coloredcobra"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	valuetypes "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-buildversion"
 	"github.com/skycoin/skycoin-cx/t10-cx-compiler-embedding"
 	"github.com/skycoin/skycoin-cx/t4-cx-library-compileropcodes"
@@ -133,9 +135,14 @@ func commandRootOf(command *cobra.Command) *cobra.Command {
 // commandRootRun compiles and runs the source files of args.
 func commandRootRun(command *cobra.Command, args []string) {
 	commandRootRunning = commandRootOf(command)
-	defer operationCountPrint()
+	// The graphics library runs GL and GLFW on the main thread.
+	runtime.LockOSThread()
+	runtime.GOMAXPROCS(2)
 	compileropcodes.LibraryCompilerSet(embedding.Compiler{})
-	runMain(args)
+	if code := runMain(args, nil); code != valuetypes.CXSuccess {
+		os.Exit(code)
+	}
+	operationCountPrint()
 }
 
 // commandRootAlias returns a command that runs the root with its own name
@@ -241,11 +248,11 @@ func commandFlagsFromGo(goFlags *flag.FlagSet, aliases map[string]string) *pflag
 // commandVersionLine returns the version of cx, the Go version and the commit
 // time, from runtime/debug.BuildInfo, as the skywire and skycoin help shows.
 func commandVersionLine() string {
-	line := buildversion.Version()
+	line := string(buildversion.Version())
 	if goVersion := buildversion.GoVersion(); goVersion != "" {
-		line += " built with " + goVersion
+		line += " built with " + string(goVersion)
 		if commitTime := buildversion.CommitTime(); commitTime != "" {
-			line += " on " + commitTime
+			line += " on " + string(commitTime)
 		}
 	}
 	return line

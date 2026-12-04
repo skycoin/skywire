@@ -13,8 +13,8 @@ import (
 
 func rBool(mem []byte, offset uint32) bool { return mem[offset] != 0 }
 
-func wBool(mem []byte, offset uint32, value bool) {
-	if value {
+func wBool(mem []byte, offset uint32, written bool) {
+	if written {
 		mem[offset] = 1
 	} else {
 		mem[offset] = 0
@@ -99,16 +99,16 @@ func wPointer(mem []byte, offset uint32, address uint32) {
 // inside the first end bytes, where the old loop would read the heap or
 // panic.
 func memoryStrRead(mem []byte, address uint32, end uint32) ([]byte, bool) {
-	object := rPointer(mem, address)
-	if object == 0 || object == uint64(valuetypes.InvalidPointer) {
+	heapObjectAddress := rPointer(mem, address)
+	if heapObjectAddress == 0 || heapObjectAddress == uint64(valuetypes.InvalidPointer) {
 		return nil, true
 	}
-	if object+uint64(valuetypes.ObjectHeaderSize) > uint64(end) {
+	if heapObjectAddress+uint64(valuetypes.ObjectHeaderSize) > uint64(end) {
 		return nil, false
 	}
-	objectSize := uint64(valuetypes.ObjectSizeRead(mem, valuetypes.Pointer(object)))
-	if objectSize < uint64(valuetypes.ObjectHeaderSize) || object+objectSize > uint64(end) {
+	objectSize := uint64(valuetypes.ObjectSizeRead(mem, valuetypes.Pointer(heapObjectAddress)))
+	if objectSize < uint64(valuetypes.ObjectHeaderSize) || heapObjectAddress+objectSize > uint64(end) {
 		return nil, false
 	}
-	return mem[object+uint64(valuetypes.ObjectHeaderSize) : object+objectSize], true
+	return mem[heapObjectAddress+uint64(valuetypes.ObjectHeaderSize) : heapObjectAddress+objectSize], true
 }

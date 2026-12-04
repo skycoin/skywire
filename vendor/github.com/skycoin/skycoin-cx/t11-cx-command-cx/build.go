@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	filelog "github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
@@ -26,7 +27,7 @@ const buildCommand = "build"
 
 // buildCoreName starts the file name of every core binary, see
 // buildCoreFileName.
-const buildCoreName = corearchive.CoreName
+const buildCoreName = string(corearchive.CoreName)
 
 // buildOptions holds the flags of cx build. buildOptionsCompile are the
 // arguments left for the compiler, the source files and the cx flags.
@@ -97,14 +98,8 @@ func buildRun(command *cobra.Command, args []string) int {
 		return buildFail(buildCoreCompilerRefusal)
 	}
 
-	var missing []string
-	for _, code := range core.OpcodesUsed(astbuild.AST) {
-		if !core.OpcodeLinked(code) {
-			missing = append(missing, core.OpcodeName(code))
-		}
-	}
-	if len(missing) > 0 {
-		return buildFail(fmt.Sprintf("the core has no module outside the Go standard library, and the program uses opcodes it does not include: %s", strings.Join(missing, ", ")))
+	if missing := core.OpcodesMissingListJoin(astbuild.AST); missing != "" {
+		return buildFail(fmt.Sprintf("the core has no module outside the Go standard library, and the program uses opcodes it does not include: %s", missing))
 	}
 	program, err := buildProgramImage()
 	if err != nil {
@@ -291,8 +286,8 @@ func buildOutputDefault(sources []string) (string, string) {
 // buildCoreFileName returns the file name of the core that links exactly
 // libraries, in number order: cx-core, then -<library> for each, so
 // cx-core-file-net links file and net. make build builds every one.
-func buildCoreFileName(libraries []string) string {
-	return corearchive.FileName(libraries, runtime.GOOS)
+func buildCoreFileName(libraries []syspackages.PackageLibraryName) corearchive.EntryFileName {
+	return corearchive.FileName(libraries, corearchive.PlatformOperatingSystemName(runtime.GOOS))
 }
 
 func buildFail(message string) int {
@@ -301,7 +296,7 @@ func buildFail(message string) int {
 }
 
 func buildFileFail(fileError *sandbox.FileError) int {
-	return buildFail(fmt.Sprintf("%s: %s", fileError.FileErrorPath, fileError.FileErrorMessage))
+	return buildFail(fmt.Sprintf("%s: %s", fileError.FileErrorPath, fileError.FileErrorText))
 }
 
 // commandBuild returns cx build, which parses its own arguments in

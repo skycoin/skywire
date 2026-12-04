@@ -1,18 +1,18 @@
 package embedding
 
 import (
-	"sort"
-	"strings"
+	"bytes"
+	"slices"
 
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
-	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
-	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
-	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
-	"github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
-	"github.com/skycoin/skycoin-cx/t4-cx-library-compileropcodes"
+	output "github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
+	opcodetable "github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	ir "github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
+	ast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
+	astbuild "github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
+	compileropcodes "github.com/skycoin/skycoin-cx/t4-cx-library-compileropcodes"
 	printer "github.com/skycoin/skycoin-cx/t4-cx-runtime-printer"
 	core "github.com/skycoin/skycoin-cx/t5-cx-runtime-core"
-	"github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing"
+	parsing "github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing"
 )
 
 // Compiler is the Go compiler of sys/compiler (decision D152), which
@@ -26,7 +26,7 @@ type compilerState struct {
 	compilerStateProgram     *ast.CXProgram
 	compilerStateFile        ast.SourceFileGid
 	compilerStateLine        int
-	compilerStateLineText    string
+	compilerStateLineText    ast.CXSourceLineText
 	compilerStateTemporaries int
 }
 
@@ -102,38 +102,38 @@ func compilerPackagesRead(prgrm *ast.CXProgram, builtinPackages int, parse *comp
 	var functions []*ast.CXFunction
 	for index := builtinPackages; index < len(prgrm.CXPackages); index++ {
 		pkg := &prgrm.CXPackages[index]
-		read := compileropcodes.CompilerPackage{CompilerPackageName: []byte(prgrm.CXProgramNameText(pkg.Name))}
-		functionNames := make([]string, 0, len(pkg.Functions))
-		functionsByName := map[string]*ast.CXFunction{}
+		read := compileropcodes.CompilerPackage{CompilerPackageName: []byte(prgrm.CXProgramNameText(pkg.NameGid))}
+		functionNames := make([]ast.CXNameText, 0, len(pkg.Functions))
+		functionsByName := map[ast.CXNameText]*ast.CXFunction{}
 		for name, gid := range pkg.Functions {
 			text := prgrm.CXProgramNameText(name)
 			fn := prgrm.CxIrState.CxIrStateFunctionGetOrNil(gid)
-			if fn == nil || strings.Contains(text, ".") || strings.HasPrefix(text, "*") {
+			if fn == nil || bytes.IndexByte(prgrm.CXProgramNameBytes(name), '.') >= 0 || text != "" && text[0] == '*' {
 				continue
 			}
 			functionNames = append(functionNames, text)
 			functionsByName[text] = fn
 		}
-		sort.Strings(functionNames)
+		slices.Sort(functionNames)
 		for _, name := range functionNames {
 			read.CompilerPackageFunctions = append(read.CompilerPackageFunctions, int32(len(functions)))
 			functions = append(functions, functionsByName[name])
 		}
-		structNames := make([]string, 0, len(pkg.Structs))
-		structsByName := map[string]*ast.CXStruct{}
+		structNames := make([]ast.CXNameText, 0, len(pkg.Structs))
+		structsByName := map[ast.CXNameText]*ast.CXStruct{}
 		for name, structIndex := range pkg.Structs {
 			text := prgrm.CXProgramNameText(name)
 			structNames = append(structNames, text)
 			structsByName[text] = &prgrm.CXStructs[structIndex]
 		}
-		sort.Strings(structNames)
+		slices.Sort(structNames)
 		for _, name := range structNames {
 			read.CompilerPackageStructs = append(read.CompilerPackageStructs, int32(len(structs)))
 			structs = append(structs, structsByName[name])
 		}
 		if pkg.Globals != nil {
 			for _, field := range pkg.Globals.Fields {
-				read.CompilerPackageGlobals = append(read.CompilerPackageGlobals, []byte(prgrm.CXProgramNameText(prgrm.CXTypeSignatureFromArrayGet(field).Name)))
+				read.CompilerPackageGlobals = append(read.CompilerPackageGlobals, []byte(prgrm.CXProgramNameText(prgrm.CXTypeSignatureFromArrayGet(field).NameGid)))
 			}
 		}
 		parse.CompilerParsePackages = append(parse.CompilerParsePackages, read)

@@ -66,23 +66,30 @@ type FileError struct {
 	FileErrorCode      FileErrorCode
 	FileErrorOperation FileOperationCode
 	FileErrorReason    FilePathReason
-	FileErrorMessage   string
-	FileErrorPath      string
+	FileErrorText      FileErrorReportText
+	FileErrorPath      FileErrorPathText
 }
+
+// FileErrorReportText is the text of a FileError, what failed and why.
+type FileErrorReportText string
+
+// FileErrorPathText is the path a FileError names, a program path or the
+// host path of a call of another package.
+type FileErrorPathText string
 
 // FileErrorTextOf returns the text of the failure of the path in pathText.
 // VIOLATION STRHOT-358: B, the failure text for the file log and for callers that print it, #412.
-func (fileError *FileError) FileErrorTextOf(pathText []byte) string {
+func (fileError *FileError) FileErrorTextOf(pathText []byte) FileErrorReportText {
 	switch fileError.FileErrorReason {
 	case FilePathReasonNone:
-		return fileError.FileErrorMessage
+		return fileError.FileErrorText
 	case FilePathReasonRootMissing:
 		return "no sandbox root is open for this program"
 	}
-	return fmt.Sprintf("program path %q: %s", pathText, filePathReasonText[fileError.FileErrorReason])
+	return FileErrorReportText(fmt.Sprintf("program path %q: %s", pathText, filePathReasonText[fileError.FileErrorReason]))
 }
 
-var filePathReasonText = [...]string{
+var filePathReasonText = [...]FileErrorReportText{
 	FilePathReasonEmpty:         "empty",
 	FilePathReasonTooLong:       "longer than 4096 bytes",
 	FilePathReasonNul:           "contains a NUL byte",
@@ -93,9 +100,9 @@ var filePathReasonText = [...]string{
 	FilePathReasonSandboxRoot:   "is the sandbox root",
 }
 
-// fileSystemPathEscapeMessage is the text of os.errPathEscapes, which os.Root
+// fileSystemPathEscapeText is the text of os.errPathEscapes, which os.Root
 // returns for a path or symlink that leaves the root (go/src/os/file.go).
-const fileSystemPathEscapeMessage = "path escapes from parent"
+const fileSystemPathEscapeText = "path escapes from parent"
 
 // fileErrorFromFileSystemError wraps a Go error from the os package.
 // VIOLATION STRHOT-268: B, a failed os call, its class told by the text of an unexported os error, #412.
@@ -104,7 +111,7 @@ func fileErrorFromFileSystemError(operation FileOperationCode, pathText []byte, 
 	code := FileErrorCodeFileSystemCallFailure
 	var pathError *fs.PathError
 	switch {
-	case errors.As(fileSystemError, &pathError) && pathError.Err.Error() == fileSystemPathEscapeMessage:
+	case errors.As(fileSystemError, &pathError) && pathError.Err.Error() == fileSystemPathEscapeText:
 		code = FileErrorCodePathOutsideSandbox
 	case errors.Is(fileSystemError, fs.ErrNotExist):
 		code = FileErrorCodeNotFound
@@ -114,8 +121,8 @@ func fileErrorFromFileSystemError(operation FileOperationCode, pathText []byte, 
 	return &FileError{
 		FileErrorCode:      code,
 		FileErrorOperation: operation,
-		FileErrorMessage:   fileSystemError.Error(),
-		FileErrorPath:      string(pathText),
+		FileErrorText:      FileErrorReportText(fileSystemError.Error()),
+		FileErrorPath:      FileErrorPathText(pathText),
 	}
 }
 

@@ -78,11 +78,17 @@ func shellRun(command *cobra.Command, args []string) int {
 		return valuetypes.CXCompilationError
 	}
 	if *builtins {
-		fmt.Println(strings.Join(cxshell.CommandNames(), " "))
+		for i, commandName := range cxshell.CommandNames() {
+			if i > 0 {
+				fmt.Print(" ")
+			}
+			fmt.Print(commandName)
+		}
+		fmt.Println()
 		return valuetypes.CXSuccess
 	}
 	arguments := commandLine.Args()
-	text := *script
+	text := cxshell.ScriptText(*script)
 	var stdin io.Reader = os.Stdin
 	scriptGiven := false
 	commandLine.Visit(func(given *flag.Flag) { scriptGiven = scriptGiven || given.Name == "c" })
@@ -94,18 +100,18 @@ func shellRun(command *cobra.Command, args []string) int {
 			fmt.Fprintf(os.Stderr, "cx shell: %v\n", err)
 			return valuetypes.CXCompilationError
 		}
-		text, arguments = string(content), arguments[1:]
+		text, arguments = cxshell.ScriptText(content), arguments[1:]
 	default:
 		content, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "cx shell: %v\n", err)
 			return valuetypes.CXCompilationError
 		}
-		text, stdin = string(content), strings.NewReader("")
+		text, stdin = cxshell.ScriptText(content), strings.NewReader("")
 	}
-	fileSystem, fileError := sandbox.FileSystemOpen(*fileSystemName, *directory)
+	fileSystem, fileError := sandbox.FileSystemOpen(sandbox.FileSystemBackingName(*fileSystemName), *directory)
 	if fileError != nil {
-		fmt.Fprintf(os.Stderr, "cx shell: cannot open the sandbox: %s\n", fileError.FileErrorMessage)
+		fmt.Fprintf(os.Stderr, "cx shell: cannot open the sandbox: %s\n", fileError.FileErrorText)
 		return valuetypes.CXCompilationError
 	}
 	defer func() {

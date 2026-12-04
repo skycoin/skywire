@@ -88,7 +88,7 @@ func unsafeEval(code string) (out string) {
 	astbuild.AST.ProgramDebugGoStack = debugGoStack
 	partialparsing.Program = astbuild.AST
 
-	parseErrors := partialparsing.Parse(code)
+	parseErrors := partialparsing.Parse(partialparsing.CXSourceText(code))
 
 	astbuild.AST = partialparsing.Program
 
@@ -119,7 +119,7 @@ func unsafeEval(code string) (out string) {
 		return parsing.ErrCompilation.Error()
 	}
 
-	astbuild.AST.CxIrState.CxIrStateManagerGrowBoundary()
+	astbuild.AST.CxIrState.CxIrStateMngGrowBoundary()
 	astbuild.AST.CxIrState.StringPool.StringPoolFreeze()
 	//err = actions.AST.RunCompiled(0, nil);
 	err = interpreter.RunCompiled(astbuild.AST, 0, nil)
@@ -194,7 +194,7 @@ func Repl() {
 	// scanner := bufio.NewScanner(os.Stdin)
 
 	for {
-		astbuild.AST.CxIrState.CxIrStateManagerGrowBoundary()
+		astbuild.AST.CxIrState.CxIrStateMngGrowBoundary()
 		var inp string
 		var ok bool
 

@@ -28,25 +28,25 @@ type FileSystemLocalStorage struct {
 func fileSystemLocalStorageOpen() (FileSystem, *FileError) {
 	store := js.Global().Get("localStorage")
 	if store.IsUndefined() || store.IsNull() {
-		return nil, &FileError{FileErrorCode: FileErrorCodeSandboxRootMissing, FileErrorOperation: FileOperationSandboxRootOpen, FileErrorMessage: "the js host has no localStorage"}
+		return nil, &FileError{FileErrorCode: FileErrorCodeSandboxRootMissing, FileErrorOperation: FileOperationSandboxRootOpen, FileErrorText: FileErrorReportText("the js host has no localStorage")}
 	}
 	fileSystem := &FileSystemLocalStorage{FileSystemMemory: FileSystemMemoryMake(), fileSystemLocalStorageStore: store}
 	for i := 0; i < store.Get("length").Int(); i++ {
 		key := store.Call("key", i).String()
-		name, found := strings.CutPrefix(key, fileSystemLocalStorageKeyPrefix)
-		if !found || name == "." {
+		keyPath, found := strings.CutPrefix(key, fileSystemLocalStorageKeyPrefix)
+		if !found || keyPath == "." {
 			continue
 		}
-		value := store.Call("getItem", key).String()
-		node := &fileSystemMemoryNode{fileSystemMemoryNodeDirectory: value == "d"}
-		if encoded, file := strings.CutPrefix(value, "f"); file {
+		storedValue := store.Call("getItem", key).String()
+		node := &fileSystemMemoryNode{fileSystemMemoryNodeDirectory: storedValue == "d"}
+		if encoded, file := strings.CutPrefix(storedValue, "f"); file {
 			content, err := base64.StdEncoding.DecodeString(encoded)
 			if err != nil {
 				return nil, fileErrorFromFileSystemError(FileOperationSandboxRootOpen, []byte(key), err)
 			}
 			node.fileSystemMemoryNodeContent = content
 		}
-		fileSystem.fileSystemMemoryNodes[name] = node
+		fileSystem.fileSystemMemoryNodes[FileSystemPathText(keyPath)] = node
 	}
 	return fileSystem, nil
 }
@@ -58,8 +58,8 @@ func (fileSystem *FileSystemLocalStorage) fileSystemLocalStorageSave() {
 	var stale []string
 	for i := 0; i < store.Get("length").Int(); i++ {
 		key := store.Call("key", i).String()
-		if name, found := strings.CutPrefix(key, fileSystemLocalStorageKeyPrefix); found {
-			if _, kept := fileSystem.fileSystemMemoryNodes[name]; !kept {
+		if keyPath, found := strings.CutPrefix(key, fileSystemLocalStorageKeyPrefix); found {
+			if _, kept := fileSystem.fileSystemMemoryNodes[FileSystemPathText(keyPath)]; !kept {
 				stale = append(stale, key)
 			}
 		}
@@ -67,27 +67,27 @@ func (fileSystem *FileSystemLocalStorage) fileSystemLocalStorageSave() {
 	for _, key := range stale {
 		store.Call("removeItem", key)
 	}
-	for name, node := range fileSystem.fileSystemMemoryNodes {
-		if name == "." {
+	for programPath, node := range fileSystem.fileSystemMemoryNodes {
+		if programPath == "." {
 			continue
 		}
-		value := "d"
+		storedValue := "d"
 		if !node.fileSystemMemoryNodeDirectory {
-			value = "f" + base64.StdEncoding.EncodeToString(node.fileSystemMemoryNodeContent)
+			storedValue = "f" + base64.StdEncoding.EncodeToString(node.fileSystemMemoryNodeContent)
 		}
-		store.Call("setItem", fileSystemLocalStorageKeyPrefix+name, value)
+		store.Call("setItem", fileSystemLocalStorageKeyPrefix+string(programPath), storedValue)
 	}
 }
 
 // FileSystemName names the local storage backing.
-func (fileSystem *FileSystemLocalStorage) FileSystemName() string {
+func (fileSystem *FileSystemLocalStorage) FileSystemName() FileSystemLogName {
 	return "localstorage"
 }
 
-// FileSystemFileOpen opens name on the ram disk and saves a created or
+// FileSystemFileOpen opens programPath on the ram disk and saves a created or
 // truncated file.
-func (fileSystem *FileSystemLocalStorage) FileSystemFileOpen(name string, flag int) (filetable.File, error) {
-	file, err := fileSystem.FileSystemMemory.FileSystemFileOpen(name, flag)
+func (fileSystem *FileSystemLocalStorage) FileSystemFileOpen(programPath FileSystemPathText, flag int) (filetable.File, error) {
+	file, err := fileSystem.FileSystemMemory.FileSystemFileOpen(programPath, flag)
 	if err != nil {
 		return nil, err
 	}
@@ -95,19 +95,19 @@ func (fileSystem *FileSystemLocalStorage) FileSystemFileOpen(name string, flag i
 	return &fileSystemLocalStorageFile{fileSystemLocalStorageFileMemory: file.(*fileSystemMemoryFile), fileSystemLocalStorageFileOwner: fileSystem}, nil
 }
 
-// FileSystemFileRemove removes name and saves.
-func (fileSystem *FileSystemLocalStorage) FileSystemFileRemove(name string) error {
-	return fileSystem.fileSystemLocalStorageSaveAfter(fileSystem.FileSystemMemory.FileSystemFileRemove(name))
+// FileSystemFileRemove removes programPath and saves.
+func (fileSystem *FileSystemLocalStorage) FileSystemFileRemove(programPath FileSystemPathText) error {
+	return fileSystem.fileSystemLocalStorageSaveAfter(fileSystem.FileSystemMemory.FileSystemFileRemove(programPath))
 }
 
-// FileSystemDirectoryTreeCreate creates name and saves.
-func (fileSystem *FileSystemLocalStorage) FileSystemDirectoryTreeCreate(name string) error {
-	return fileSystem.fileSystemLocalStorageSaveAfter(fileSystem.FileSystemMemory.FileSystemDirectoryTreeCreate(name))
+// FileSystemDirectoryTreeCreate creates programPath and saves.
+func (fileSystem *FileSystemLocalStorage) FileSystemDirectoryTreeCreate(programPath FileSystemPathText) error {
+	return fileSystem.fileSystemLocalStorageSaveAfter(fileSystem.FileSystemMemory.FileSystemDirectoryTreeCreate(programPath))
 }
 
-// FileSystemDirectoryTreeRemove removes name and saves.
-func (fileSystem *FileSystemLocalStorage) FileSystemDirectoryTreeRemove(name string) error {
-	return fileSystem.fileSystemLocalStorageSaveAfter(fileSystem.FileSystemMemory.FileSystemDirectoryTreeRemove(name))
+// FileSystemDirectoryTreeRemove removes programPath and saves.
+func (fileSystem *FileSystemLocalStorage) FileSystemDirectoryTreeRemove(programPath FileSystemPathText) error {
+	return fileSystem.fileSystemLocalStorageSaveAfter(fileSystem.FileSystemMemory.FileSystemDirectoryTreeRemove(programPath))
 }
 
 // fileSystemLocalStorageSaveAfter saves when the change err reports worked.

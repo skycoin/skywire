@@ -7,7 +7,7 @@ import (
 
 // structField is one field of a struct sys/cxir declares.
 type structField struct {
-	structFieldName string
+	structFieldName ast.CXNameText
 	structFieldType valuetypes.Code
 }
 
@@ -15,7 +15,7 @@ type structField struct {
 // sizes of ir.Instr, ir.Slot, ir.Local and ir.Line, packed as CX packs a
 // struct, so a program fills them directly (decision D153).
 var structDeclarations = [...]struct {
-	structDeclarationName   string
+	structDeclarationName   ast.CXNameText
 	structDeclarationFields []structField
 }{
 	{"CxInstruction", []structField{

@@ -26,9 +26,9 @@ type LiteralType struct {
 	Lengths    []valuetypes.Pointer
 	Slice      bool
 	TypeCode   valuetypes.Code
-	StructName string
+	StructName ast.CXNameText
 	// StructPackage is the import a struct of another package is named by, or "".
-	StructPackage string
+	StructPackage ast.CXNameText
 	// Line and Column are where the literal starts, where a missing struct
 	// is reported, or 0 for the token the parser is at.
 	Line   int
@@ -38,7 +38,7 @@ type LiteralType struct {
 // LiteralElementsFlatten flattens elems of a literal of type typ into the
 // expressions the literal actions take, building every elided element.
 func LiteralElementsFlatten(prgrm *ast.CXProgram, typ LiteralType, elems []LiteralElement) []ast.CXExpression {
-	var result []ast.CXExpression
+	var literalExpressions []ast.CXExpression
 	for _, elem := range elems {
 		exprs := elem.Expressions
 		if elem.Elided {
@@ -54,9 +54,9 @@ func LiteralElementsFlatten(prgrm *ast.CXProgram, typ LiteralType, elems []Liter
 		if typ.Slice || typ.StructName != "" {
 			sliceColumn = elem.Column
 		}
-		result = append(result, SliceLiteralElement(prgrm, exprs, elem.Line, sliceColumn)...)
+		literalExpressions = append(literalExpressions, SliceLiteralElement(prgrm, exprs, elem.Line, sliceColumn)...)
 	}
-	return result
+	return literalExpressions
 }
 
 // literalElementElidedBuild builds the elided element elem as a literal of type typ,
@@ -64,11 +64,11 @@ func LiteralElementsFlatten(prgrm *ast.CXProgram, typ LiteralType, elems []Liter
 func literalElementElidedBuild(prgrm *ast.CXProgram, typ LiteralType, elem LiteralElement) []ast.CXExpression {
 	if len(typ.Lengths) == 0 {
 		if typ.StructName == "" {
-			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeLiteralElementType, CurrentFile, elem.Line, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(typ.TypeCode.Name())})
+			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeLiteralElementType, CurrentFile, elem.Line, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, typ.TypeCode.TypeName())})
 			return nil
 		}
 		if !elem.Keyed {
-			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeStructLiteralFieldNames, CurrentFile, elem.Line, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(typ.StructName)})
+			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeStructLiteralFieldNames, CurrentFile, elem.Line, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, typ.StructName)})
 			return nil
 		}
 		if typ.StructPackage != "" {
@@ -77,7 +77,7 @@ func literalElementElidedBuild(prgrm *ast.CXProgram, typ LiteralType, elem Liter
 		return PrimaryStructLiteral(prgrm, typ.StructName, elem.Line, 0, elem.Fields)
 	}
 	if elem.Keyed && len(elem.Fields) > 0 {
-		prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeLiteralElementType, CurrentFile, elem.Line, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(literalTypeName(typ))})
+		prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeLiteralElementType, CurrentFile, elem.Line, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, literalTypeName(typ))})
 		return nil
 	}
 	inner := LiteralElementsFlatten(prgrm, typ, elem.Elements)
@@ -93,43 +93,43 @@ func literalElementElidedBuild(prgrm *ast.CXProgram, typ LiteralType, elem Liter
 // LiteralSlice builds a slice literal of type typ from flattened elements,
 // adding one slice dimension for each length past the first.
 func LiteralSlice(prgrm *ast.CXProgram, typ LiteralType, exprs []ast.CXExpression) []ast.CXExpression {
-	var result []ast.CXExpression
+	var sliceExpressions []ast.CXExpression
 	if typ.StructName != "" {
-		result = SliceLiteralStructExpression(prgrm, typ.StructPackage, typ.StructName, typ.Line, typ.Column, exprs)
-		if literalValueInvalid(prgrm, result) {
+		sliceExpressions = SliceLiteralStructExpression(prgrm, typ.StructPackage, typ.StructName, typ.Line, typ.Column, exprs)
+		if literalValueInvalid(prgrm, sliceExpressions) {
 			// The struct does not exist, and its error is recorded.
-			return result
+			return sliceExpressions
 		}
 	} else {
-		result = SliceLiteralExpression(prgrm, typ.TypeCode, exprs)
+		sliceExpressions = SliceLiteralExpression(prgrm, typ.TypeCode, exprs)
 	}
-	if len(result) == 0 {
+	if len(sliceExpressions) == 0 {
 		return nil
 	}
 	for range typ.Lengths[1:] {
-		result = LiteralSliceNest(prgrm, result)
+		sliceExpressions = LiteralSliceNest(prgrm, sliceExpressions)
 	}
-	return result
+	return sliceExpressions
 }
 
 // literalTypeName is the name of typ as written in CX, such as [2][]i32.
-func literalTypeName(typ LiteralType) string {
-	name := typ.StructName
+func literalTypeName(typ LiteralType) valuetypes.CXTypeName {
+	typeName := valuetypes.CXTypeName(typ.StructName)
 	if typ.StructPackage != "" {
-		name = typ.StructPackage + "." + name
+		typeName = valuetypes.CXTypeName(typ.StructPackage) + "." + typeName
 	}
-	if name == "" {
-		name = typ.TypeCode.Name()
+	if typeName == "" {
+		typeName = typ.TypeCode.TypeName()
 	}
-	prefix := ""
+	var prefix valuetypes.CXTypeName
 	for _, length := range typ.Lengths {
 		if typ.Slice {
 			prefix += "[]"
 		} else {
-			prefix += "[" + strconv.FormatUint(uint64(length), 10) + "]"
+			prefix += "[" + valuetypes.CXTypeName(strconv.FormatUint(uint64(length), 10)) + "]"
 		}
 	}
-	return prefix + name
+	return prefix + typeName
 }
 
 // LiteralSliceNest makes the slice literal exprs one dimension deeper, so
@@ -137,7 +137,7 @@ func literalTypeName(typ LiteralType) string {
 func LiteralSliceNest(prgrm *ast.CXProgram, exprs []ast.CXExpression) []ast.CXExpression {
 	lastExpression, err := prgrm.CXAtomicOpFromExpressionsGet(exprs, len(exprs)-1)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 	for _, expr := range exprs {
@@ -148,7 +148,7 @@ func LiteralSliceNest(prgrm *ast.CXProgram, exprs []ast.CXExpression) []ast.CXEx
 		// Now an arena getter, site S1486.
 		expression, err := prgrm.CXAtomicOpGet(expr.Index)
 		if err != nil {
-			CompileErrorStatementAdd(prgrm, err.Error())
+			CompileErrorStatementFailureAdd(prgrm, err)
 			return nil
 		}
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
@@ -160,13 +160,13 @@ func LiteralSliceNest(prgrm *ast.CXProgram, exprs []ast.CXExpression) []ast.CXEx
 			// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
 			// Now an arena getter, site S1489.
 			expressionOutputArg := prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(expressionOutputTypeSig.Meta))
-			if expressionOutputArg.Name == lastExpressionInputTypeSig.Name {
+			if expressionOutputArg.NameGid == lastExpressionInputTypeSig.NameGid {
 				expressionOutputArg.Lengths = append(expressionOutputArg.Lengths, 0)
 				expressionOutputArg.DeclarationSpecifiers = append(expressionOutputArg.DeclarationSpecifiers, opcodetable.DeclarationSlice)
 			}
 		case ast.TypeSliceAtomic, ast.TypePointerSliceAtomic:
-			if expressionOutputTypeSig.Name == lastExpressionInputTypeSig.Name {
-				// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+			if expressionOutputTypeSig.NameGid == lastExpressionInputTypeSig.NameGid {
+				// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 				// Now an arena getter, sites S1490 S1491.
 				sliceDetails := prgrm.CXTypeSignatureArrayFromArrayGet(expressionOutputTypeSig.Meta)
 				sliceDetails.Lengths = append(sliceDetails.Lengths, 0)
@@ -217,9 +217,9 @@ func LiteralCompound(prgrm *ast.CXProgram, typ *ast.CXArgument, line int, column
 	var exprs []ast.CXExpression
 	for _, element := range elems {
 		element := element
-		value := element.Expressions
+		elementExpressions := element.Expressions
 		if element.Elided {
-			if value = literalCompoundElided(prgrm, elem, element); value == nil {
+			if elementExpressions = literalCompoundElided(prgrm, elem, element); elementExpressions == nil {
 				// The element is a compile error, already recorded.
 				continue
 			}
@@ -228,7 +228,7 @@ func LiteralCompound(prgrm *ast.CXProgram, typ *ast.CXArgument, line int, column
 		if slice {
 			elementColumn = element.Column
 		}
-		exprs = append(exprs, SliceLiteralElement(prgrm, value, element.Line, elementColumn)...)
+		exprs = append(exprs, SliceLiteralElement(prgrm, elementExpressions, element.Line, elementColumn)...)
 	}
 	if slice {
 		return sliceLiteralExpressionOf(prgrm, elem.Type, elem.StructType, elem, exprs)
@@ -269,12 +269,12 @@ func literalCompoundElided(prgrm *ast.CXProgram, typ *ast.CXArgument, elem Liter
 		}
 	case last == opcodetable.DeclarationPointer && len(specs) == 2 && specs[0] == opcodetable.DeclarationStruct && literalStructLocal(prgrm, typ.StructType):
 		if !elem.Keyed {
-			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeStructLiteralFieldNames, CurrentFile, elem.Line, ast.CompileErrorOperands{int64(typ.StructType.Name)})
+			prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeStructLiteralFieldNames, CurrentFile, elem.Line, ast.CompileErrorOperands{int64(typ.StructType.NameGid)})
 			return nil
 		}
-		return UnaryExpression(prgrm, "&", PrimaryStructLiteral(prgrm, prgrm.CXProgramNameText(typ.StructType.Name), elem.Line, 0, elem.Fields))
+		return UnaryExpression(prgrm, "&", PrimaryStructLiteral(prgrm, prgrm.CXProgramNameText(typ.StructType.NameGid), elem.Line, 0, elem.Fields))
 	}
-	prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeLiteralElementType, CurrentFile, elem.Line, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(ast.FormattedTypeGet(prgrm, prgrm.CXTypeSignatureFromArrayGet(ast.CXTypeSignatureOfCXArgAlloc(prgrm, typ))))})
+	prgrm.CXProgramCompileErrorAdd(ast.CompileErrorCodeLiteralElementType, CurrentFile, elem.Line, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, ast.FormattedTypeGet(prgrm, prgrm.CXTypeSignatureFromArrayGet(ast.CXTypeSignatureOfCXArgAlloc(prgrm, typ))))})
 	return nil
 }
 
@@ -286,15 +286,15 @@ func literalTypeSimple(prgrm *ast.CXProgram, typ *ast.CXArgument) (LiteralType, 
 	if len(specs) == 0 || typ.Type == valuetypes.POINTER {
 		return LiteralType{}, false
 	}
-	result := LiteralType{Lengths: append([]valuetypes.Pointer(nil), typ.Lengths...), TypeCode: typ.Type}
+	simpleType := LiteralType{Lengths: append([]valuetypes.Pointer(nil), typ.Lengths...), TypeCode: typ.Type}
 	switch specs[0] {
 	case opcodetable.DeclarationBasic:
 	case opcodetable.DeclarationStruct:
 		if !literalStructLocal(prgrm, typ.StructType) {
 			return LiteralType{}, false
 		}
-		result.TypeCode = 0
-		result.StructName = prgrm.CXProgramNameText(typ.StructType.Name)
+		simpleType.TypeCode = 0
+		simpleType.StructName = prgrm.CXProgramNameText(typ.StructType.NameGid)
 	default:
 		return LiteralType{}, false
 	}
@@ -302,9 +302,9 @@ func literalTypeSimple(prgrm *ast.CXProgram, typ *ast.CXArgument) (LiteralType, 
 		if spec != opcodetable.DeclarationArray && spec != opcodetable.DeclarationSlice || i > 0 && spec != specs[1] {
 			return LiteralType{}, false
 		}
-		result.Slice = spec == opcodetable.DeclarationSlice
+		simpleType.Slice = spec == opcodetable.DeclarationSlice
 	}
-	return result, true
+	return simpleType, true
 }
 
 // literalStructLocal reports whether strct is a struct of the current package.

@@ -5,10 +5,10 @@ import "math"
 // LiteralBytes returns the little endian bytes of a bool, sized integer or
 // float literal, the bytes skycoin/src/cipher/encoder.Serialize wrote for
 // it before the compiler stopped importing it.
-func LiteralBytes[T bool | int8 | uint8 | int16 | uint16 | int32 | uint32 | int64 | uint64 | float32 | float64](value T) []byte {
+func LiteralBytes[T bool | int8 | uint8 | int16 | uint16 | int32 | uint32 | int64 | uint64 | float32 | float64](literal T) []byte {
 	var bits uint64
 	var size int
-	switch v := any(value).(type) {
+	switch v := any(literal).(type) {
 	case bool:
 		if v {
 			bits = 1

@@ -20,11 +20,15 @@ const (
 // Refusal is a failure of a chain spec, state or call. A peer can send
 // any of them, so they are returned, see docs/ErrorHandling.md.
 type Refusal struct {
-	RefusalCode    RefusalCode
-	RefusalMessage string
+	RefusalCode            RefusalCode
+	RefusalDescriptionText RefusalDescriptionText
 }
 
-// refusalNew returns a Refusal with code and a formatted message.
+// RefusalDescriptionText says what a chain refused and why, the text cx
+// chain prints for a Refusal.
+type RefusalDescriptionText string
+
+// refusalNew returns a Refusal with code and a formatted description.
 func refusalNew(code RefusalCode, format string, arguments ...interface{}) *Refusal {
-	return &Refusal{RefusalCode: code, RefusalMessage: fmt.Sprintf(format, arguments...)}
+	return &Refusal{RefusalCode: code, RefusalDescriptionText: RefusalDescriptionText(fmt.Sprintf(format, arguments...))}
 }

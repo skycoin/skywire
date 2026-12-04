@@ -58,7 +58,7 @@ func (manager *CXArgumentMng) CXArgumentAlloc() CXArgumentGid {
 	manager.CXArgumentMngLive[index] = true
 	manager.CXArgumentMngLen++
 	if manager.CXArgumentMngLen != int(manager.CXArgumentMngNext)-len(manager.CXArgumentMngFree)-int(manager.CXArgumentMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXArgumentAlloc: Len %d is not the live slot count", manager.CXArgumentMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXArgumentAlloc: Len %d is not the live slot count", manager.CXArgumentMngLen)))
 	}
 	return CXArgumentGid(objmodel.GidCompose(CXArgumentGidTypeTag, manager.CXArgumentMngGenerations[index], index))
 }
@@ -68,7 +68,7 @@ func (manager *CXArgumentMng) CXArgumentAlloc() CXArgumentGid {
 func (manager *CXArgumentMng) CXArgumentMngOverflowAdd() {
 	capacity := len(manager.CXArgumentMngGenerations)
 	if !manager.CXArgumentMngGrowable || uint64(capacity) >= objmodel.GidCapMax {
-		assert.PreconditionTrue(false, fmt.Sprintf("CXArgumentAlloc on a full manager, Cap %d", capacity))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXArgumentAlloc on a full manager, Cap %d", capacity)))
 	}
 	if len(manager.CXArgumentMngOverflow) == 0 {
 		manager.CXArgumentMngOverflowPageSize = max(len(manager.CXArgumentMngObjects), 16)
@@ -105,9 +105,9 @@ func (manager *CXArgumentMng) CXArgumentRelease(gid CXArgumentGid) {
 		!manager.CXArgumentMngLive[index] || manager.CXArgumentMngGenerations[index] != objmodel.GidGeneration(int64(gid)) {
 		objmodel.GidAssertFailure(int64(gid), CXArgumentGidTypeTag, len(manager.CXArgumentMngLive))
 		if !manager.CXArgumentMngLive[index] {
-			assert.PreconditionTrue(false, fmt.Sprintf("CXArgumentRelease of slot %d, which is not live, a double release", index))
+			assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXArgumentRelease of slot %d, which is not live, a double release", index)))
 		}
-		assert.PreconditionTrue(false, fmt.Sprintf("CXArgumentRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXArgumentMngGenerations[index]))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXArgumentRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXArgumentMngGenerations[index])))
 	}
 	*manager.CXArgumentMngSlot(index) = CXArgument{}
 	manager.CXArgumentMngLive[index] = false
@@ -119,7 +119,7 @@ func (manager *CXArgumentMng) CXArgumentRelease(gid CXArgumentGid) {
 	}
 	manager.CXArgumentMngLen--
 	if manager.CXArgumentMngLen < 0 || manager.CXArgumentMngLen != int(manager.CXArgumentMngNext)-len(manager.CXArgumentMngFree)-int(manager.CXArgumentMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXArgumentRelease: Len %d is not the live slot count", manager.CXArgumentMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXArgumentRelease: Len %d is not the live slot count", manager.CXArgumentMngLen)))
 	}
 }
 
@@ -187,7 +187,7 @@ func (manager *CXArgumentMng) CXArgumentMngGrowBoundary() (int, int) {
 // Cap at 0.
 func (manager *CXArgumentMng) CXArgumentMngTeardown() {
 	if manager.CXArgumentMngLen != 0 {
-		assert.InvariantTrue(false, fmt.Sprintf("CXArgumentMngTeardown with %d live objects, a leak", manager.CXArgumentMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXArgumentMngTeardown with %d live objects, a leak", manager.CXArgumentMngLen)))
 	}
 	*manager = CXArgumentMng{}
 }

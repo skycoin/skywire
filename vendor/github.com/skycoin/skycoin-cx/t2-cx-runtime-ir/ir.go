@@ -95,6 +95,11 @@ type Func struct {
 	FuncLocalCount uint32
 }
 
+// ImageNameText is an entry of a name table of an image: a source file
+// path, a function name, or a local or type name. The store interns them
+// under ImageNameTag.
+type ImageNameText string
+
 // Image is a program ready to run. ImageFuncs is indexed like the compiler's
 // function list, so a function id is the same in both. Memory is the stack,
 // ImageStackSize bytes from 0, then ImageData at ImageDataStart, then
@@ -115,10 +120,10 @@ type Image struct {
 	ImageEntryInit   uint32
 	ImageEntryMain   uint32
 	ImageLines       []Line
-	ImageFileNames   []string
-	ImageFuncNames   []string
+	ImageFileNames   []ImageNameText
+	ImageFuncNames   []ImageNameText
 	ImageLocals      []Local
-	ImageLocalNames  []string
+	ImageLocalNames  []ImageNameText
 	ImageReadOnly    []Span
 
 	// ImageHeapSize is the heap cap, the bytes after the data segment the heap

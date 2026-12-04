@@ -1,15 +1,13 @@
 package ir
 
 import (
+	"bytes"
 	"encoding/binary"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 )
-
-// ImageFileMagic starts every image file, see docs/Microcontrollers.md.
-const ImageFileMagic = "CXIMAGE\x00"
 
 // ImageFileVersion is the layout version of an image file. Opcode numbers
 // change from one cx version to the next, so a file also stores OpcodeCount
@@ -51,23 +49,23 @@ type imageFileWriter struct {
 	imageFileWriterAt    int
 }
 
-func (writer *imageFileWriter) uint16Write(value uint16) {
+func (writer *imageFileWriter) uint16Write(number uint16) {
 	if writer.imageFileWriterBytes != nil {
-		binary.LittleEndian.PutUint16(writer.imageFileWriterBytes[writer.imageFileWriterAt:], value)
+		binary.LittleEndian.PutUint16(writer.imageFileWriterBytes[writer.imageFileWriterAt:], number)
 	}
 	writer.imageFileWriterAt += 2
 }
 
-func (writer *imageFileWriter) uint32Write(value uint32) {
+func (writer *imageFileWriter) uint32Write(number uint32) {
 	if writer.imageFileWriterBytes != nil {
-		binary.LittleEndian.PutUint32(writer.imageFileWriterBytes[writer.imageFileWriterAt:], value)
+		binary.LittleEndian.PutUint32(writer.imageFileWriterBytes[writer.imageFileWriterAt:], number)
 	}
 	writer.imageFileWriterAt += 4
 }
 
-func (writer *imageFileWriter) uint64Write(value uint64) {
+func (writer *imageFileWriter) uint64Write(number uint64) {
 	if writer.imageFileWriterBytes != nil {
-		binary.LittleEndian.PutUint64(writer.imageFileWriterBytes[writer.imageFileWriterAt:], value)
+		binary.LittleEndian.PutUint64(writer.imageFileWriterBytes[writer.imageFileWriterAt:], number)
 	}
 	writer.imageFileWriterAt += 8
 }
@@ -80,7 +78,7 @@ func (writer *imageFileWriter) bytesWrite(bytes []byte) {
 	writer.imageFileWriterAt += len(bytes)
 }
 
-func (writer *imageFileWriter) stringsWrite(strs []string) {
+func (writer *imageFileWriter) stringsWrite(strs []ImageNameText) {
 	writer.uint32Write(uint32(len(strs)))
 	for _, str := range strs {
 		writer.uint32Write(uint32(len(str)))
@@ -99,8 +97,8 @@ func (writer *imageFileWriter) slotsWrite(slots []Slot) {
 	}
 }
 
-// imageFileMagicBytes is ImageFileMagic as bytes, which the run path
-// compares and writes without a string.
+// imageFileMagicBytes starts every image file, see docs/Microcontrollers.md.
+// The run path compares and writes it without a string.
 var imageFileMagicBytes = [...]byte{'C', 'X', 'I', 'M', 'A', 'G', 'E', 0}
 
 // imageWrite writes every field of image.
@@ -139,13 +137,13 @@ func (writer *imageFileWriter) imageWriteHead(image *Image) {
 		writer.uint32Write(fn.FuncFrameSize)
 		writer.slotsWrite(fn.FuncInputs)
 		writer.slotsWrite(fn.FuncOutputs)
-		for _, value := range [...]uint32{fn.FuncLineFirst, fn.FuncLineCount, fn.FuncLocalFirst, fn.FuncLocalCount} {
-			writer.uint32Write(value)
+		for _, fieldNumber := range [...]uint32{fn.FuncLineFirst, fn.FuncLineCount, fn.FuncLocalFirst, fn.FuncLocalCount} {
+			writer.uint32Write(fieldNumber)
 		}
 	}
 	writer.bytesWrite(image.ImageData)
-	for _, value := range [...]uint32{image.ImageDataStart, image.ImageStackSize, image.ImageScratchSize} {
-		writer.uint32Write(value)
+	for _, fieldNumber := range [...]uint32{image.ImageDataStart, image.ImageStackSize, image.ImageScratchSize} {
+		writer.uint32Write(fieldNumber)
 	}
 	writer.bytesWrite(image.ImageText)
 	writer.uint32Write(image.ImageEntryInit)
@@ -190,7 +188,7 @@ type ImageFileProblem uint32
 const (
 	// ImageFileProblemNone is a file that decoded.
 	ImageFileProblemNone ImageFileProblem = iota
-	// ImageFileProblemMagic is a file that does not start with ImageFileMagic.
+	// ImageFileProblemMagic is a file that does not start with imageFileMagicBytes.
 	ImageFileProblemMagic
 	// ImageFileProblemVersion is a file another cx version wrote.
 	ImageFileProblemVersion
@@ -200,7 +198,7 @@ const (
 )
 
 // ImageFileProblemMessages describes each problem. Read only.
-var ImageFileProblemMessages = [...]string{
+var ImageFileProblemMessages = [...]ImageProblemDescriptionText{
 	ImageFileProblemNone:      "",
 	ImageFileProblemMagic:     "not a cx image file",
 	ImageFileProblemVersion:   "the image file was written by another cx version, build it again",
@@ -269,10 +267,10 @@ func (reader *imageFileReader) slotsRead() []Slot {
 	return slots
 }
 
-func (reader *imageFileReader) stringsRead() []string {
-	strs := make([]string, reader.countRead(4))
+func (reader *imageFileReader) stringsRead() []ImageNameText {
+	strs := make([]ImageNameText, reader.countRead(4))
 	for i := range strs {
-		strs[i] = string(reader.bytesRead())
+		strs[i] = ImageNameText(reader.bytesRead())
 	}
 	return strs
 }
@@ -281,10 +279,10 @@ func (reader *imageFileReader) stringsRead() []string {
 // slices of file for its data and text, so file must not change after.
 func ImageFileDecode(file []byte) (Image, ImageFileProblem) {
 	var image Image
-	if len(file) < len(ImageFileMagic) || string(file[:len(ImageFileMagic)]) != ImageFileMagic {
+	if len(file) < len(imageFileMagicBytes) || !bytes.Equal(file[:len(imageFileMagicBytes)], imageFileMagicBytes[:]) {
 		return image, ImageFileProblemMagic
 	}
-	reader := &imageFileReader{imageFileReaderBytes: file[len(ImageFileMagic):]}
+	reader := &imageFileReader{imageFileReaderBytes: file[len(imageFileMagicBytes):]}
 	version, opcodeCount, instrSize := reader.uint32Read(), reader.uint32Read(), reader.uint32Read()
 	if reader.imageFileReaderShort {
 		return image, ImageFileProblemTruncated

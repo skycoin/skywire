@@ -35,7 +35,7 @@ func derefOpFound(arg *ast.CXArgument, spec int) bool {
 func PrimaryWrite(prgrm *ast.CXProgram, typeCode valuetypes.Code, byts []byte, storage bool) *ast.CXArgument {
 	pkg, err := prgrm.CurrentPackageGet()
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -86,7 +86,7 @@ func PrimaryWrite(prgrm *ast.CXProgram, typeCode valuetypes.Code, byts []byte, s
 func PrimaryExpressionsWrite(prgrm *ast.CXProgram, typeCode valuetypes.Code, byts []byte, sliceTyped bool) []ast.CXExpression {
 	pkg, err := prgrm.CurrentPackageGet()
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -106,7 +106,7 @@ func PrimaryExpressionsWrite(prgrm *ast.CXProgram, typeCode valuetypes.Code, byt
 }
 
 // PrimaryIdentifier creates an identifier expression with an output name of 'ident'.
-func PrimaryIdentifier(prgrm *ast.CXProgram, ident string) []ast.CXExpression {
+func PrimaryIdentifier(prgrm *ast.CXProgram, ident ast.CXNameText) []ast.CXExpression {
 	identGid := prgrm.CXProgramNameIntern(ident)
 	if exprs := importScopedIdentifier(prgrm, identGid); exprs != nil {
 		return exprs
@@ -118,7 +118,7 @@ func PrimaryIdentifier(prgrm *ast.CXProgram, ident string) []ast.CXExpression {
 func primaryIdentifierExpressions(prgrm *ast.CXProgram, identGid stringpool.StringGid) []ast.CXExpression {
 	pkg, err := prgrm.CurrentPackageGet()
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -133,7 +133,7 @@ func primaryIdentifierExpressions(prgrm *ast.CXProgram, identGid stringpool.Stri
 	// Now an arena getter, site S1081.
 	expression, err := prgrm.CXAtomicOpGet(expr.Index)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
 
@@ -151,7 +151,7 @@ func ArgsAllBasicTypes(prgrm *ast.CXProgram, expr *ast.CXExpression) bool {
 	// Now an arena getter, site S1084.
 	expression, err := prgrm.CXAtomicOpGet(expr.Index)
 	if err != nil {
-		CompileErrorStatementAdd(prgrm, err.Error())
+		CompileErrorStatementFailureAdd(prgrm, err)
 		return false
 	}
 

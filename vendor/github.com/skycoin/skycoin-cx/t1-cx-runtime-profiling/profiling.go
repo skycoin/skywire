@@ -18,31 +18,37 @@ var DebugProfile bool
 var DebugProfileRate int
 
 // VIOLATION: state outside State. Owner: t1-cx-runtime-profiling; moves to ProfileMng in phase 1.
-var profiles = make(map[string]int64)
+var profiles = make(map[ProfileStageName]int64)
 
 // VIOLATION: state outside State. Owner: t1-cx-runtime-profiling; moves to ProfileMng in phase 1.
 // pprof runs one CPU profile at a time, this stops it.
 var stopCPU func() error
 
-func ProfileStart(name string) {
+// ProfileStageName names a stage of cx that a profile times, such as parse
+// or one source file.
+type ProfileStageName string
+
+// ProfileStart starts timing stage.
+func ProfileStart(stage ProfileStageName) {
 	if DebugProfile {
-		profiles[name] = time.Now().UnixNano()
+		profiles[stage] = time.Now().UnixNano()
 	}
 }
 
-func ProfileStop(name string) {
+// ProfileStop prints the time since ProfileStart of stage.
+func ProfileStop(stage ProfileStageName) {
 	if DebugProfile {
 		t := time.Now().UnixNano()
-		deltaTime := t - profiles[name]
-		fmt.Printf("%s : %dms\n", name, deltaTime/(int64(time.Millisecond)))
+		deltaTime := t - profiles[stage]
+		fmt.Printf("%s : %dms\n", stage, deltaTime/(int64(time.Millisecond)))
 	}
 }
 
-// CPUProfileStart writes a CPU profile to <argv0>_<name>_cpu.pprof at
+// CPUProfileStart writes a CPU profile to <argv0>_<stage>_cpu.pprof at
 // profRate samples per second. A rate of 0 does nothing. The returned
 // function stops the profile and closes the file.
-func CPUProfileStart(name string, profRate int) (stop func() error, err error) {
-	return CPUProfileStartFile(fmt.Sprintf("%s_%s_cpu.pprof", os.Args[0], name), profRate)
+func CPUProfileStart(stage ProfileStageName, profRate int) (stop func() error, err error) {
+	return CPUProfileStartFile(fmt.Sprintf("%s_%s_cpu.pprof", os.Args[0], stage), profRate)
 }
 
 // CPUProfileStartFile is CPUProfileStart writing to path.
@@ -85,9 +91,9 @@ func CPUProfileStartOnFile(f io.WriteCloser, profRate int) (stop func() error, e
 	return stop, nil
 }
 
-// DumpMemProfile writes a heap profile to <argv0>_<name>_mem.pprof.
-func DumpMemProfile(name string) (err error) {
-	f, err := filelog.Create(fmt.Sprintf("%s_%s_mem.pprof", os.Args[0], name))
+// DumpMemProfile writes a heap profile to <argv0>_<stage>_mem.pprof.
+func DumpMemProfile(stage ProfileStageName) (err error) {
+	f, err := filelog.Create(fmt.Sprintf("%s_%s_mem.pprof", os.Args[0], stage))
 	if err != nil {
 		return fmt.Errorf("create MEM profile: %w", err)
 	}

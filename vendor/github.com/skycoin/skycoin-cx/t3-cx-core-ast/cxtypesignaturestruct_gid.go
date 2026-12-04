@@ -7,10 +7,10 @@ import (
 	objmodel "github.com/skycoin/skycoin-cx/t1-cx-core-objmodel"
 )
 
-// CXTypeSignature_StructGid names one CXTypeSignature_Struct in its manager, see docs/ObjectModel.md.
-type CXTypeSignature_StructGid int64
+// CXTypeSignatureStructGid names one CXTypeSignatureStruct in its manager, see docs/ObjectModel.md.
+type CXTypeSignatureStructGid int64
 
 const (
-	CXTypeSignature_StructGidTypeTag objmodel.TypeTag          = gidtag.CXTypeSignature_Struct
-	CXTypeSignature_StructGidNil     CXTypeSignature_StructGid = 0
+	CXTypeSignatureStructGidTypeTag objmodel.TypeTag         = gidtag.CXTypeSignatureStruct
+	CXTypeSignatureStructGidNil     CXTypeSignatureStructGid = 0
 )

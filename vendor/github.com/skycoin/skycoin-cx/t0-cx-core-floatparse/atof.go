@@ -43,15 +43,15 @@ var (
 // optimize false forces the slow path, for tests.
 var optimize = true
 
-type floatInfo struct {
+type floatFormat struct {
 	mantbits uint
 	expbits  uint
 	bias     int
 }
 
 var (
-	float32info = floatInfo{float32MantBits, float32ExpBits, float32Bias}
-	float64info = floatInfo{float64MantBits, float64ExpBits, float64Bias}
+	float32info = floatFormat{float32MantBits, float32ExpBits, float32Bias}
+	float64info = floatFormat{float64MantBits, float64ExpBits, float64Bias}
 )
 
 // commonPrefixLenIgnoreCase returns the length of the common
@@ -147,8 +147,8 @@ func (b *decimal) set(s []byte) (ok bool) {
 				b.dp--
 				continue
 			}
-			if b.nd < len(b.d) {
-				b.d[b.nd] = s[i]
+			if b.nd < len(b.digits) {
+				b.digits[b.nd] = s[i]
 				b.nd++
 			} else if s[i] != '0' {
 				b.trunc = true
@@ -350,7 +350,7 @@ loop:
 // decimal power of ten to binary power of two.
 var powtab = []int{1, 3, 6, 9, 13, 16, 19, 23, 26}
 
-func (d *decimal) floatBits(flt *floatInfo) (b uint64, overflow bool) {
+func (d *decimal) floatBits(flt *floatFormat) (b uint64, overflow bool) {
 	var exp int
 	var mant uint64
 
@@ -386,7 +386,7 @@ func (d *decimal) floatBits(flt *floatInfo) (b uint64, overflow bool) {
 		d.Shift(-n)
 		exp += n
 	}
-	for d.dp < 0 || d.dp == 0 && d.d[0] < '5' {
+	for d.dp < 0 || d.dp == 0 && d.digits[0] < '5' {
 		var n int
 		if -d.dp >= len(powtab) {
 			n = 27
@@ -535,7 +535,7 @@ func atof32exact(mantissa uint64, exp int, neg bool) (f float32, ok bool) {
 // and returns it as a float64.
 // The string s has already been parsed into a mantissa, exponent, and sign (neg==true for negative).
 // If trunc is true, trailing non-zero bits have been omitted from the mantissa.
-func atofHex(s []byte, flt *floatInfo, mantissa uint64, exp int, neg, trunc bool) (float64, FloatParseResult) {
+func atofHex(s []byte, flt *floatFormat, mantissa uint64, exp int, neg, trunc bool) (float64, FloatParseResult) {
 	maxExp := 1<<flt.expbits + flt.bias - 2
 	minExp := flt.bias + 1
 	exp += int(flt.mantbits) // mantissa now implicitly divided by 2^mantbits.
@@ -736,11 +736,11 @@ const (
 // string. It returns the same bits, and the result names the strconv error.
 // Like strconv, a bitSize other than 32 parses a float64.
 func FloatParseBytes(text []byte, bitSize int) (float64, FloatParseResult) {
-	f, n, result := parseFloatPrefix(text, bitSize)
+	f, n, parseResult := parseFloatPrefix(text, bitSize)
 	if n != len(text) {
 		return 0, FloatParseResultSyntax
 	}
-	return f, result
+	return f, parseResult
 }
 
 func parseFloatPrefix(s []byte, bitSize int) (float64, int, FloatParseResult) {

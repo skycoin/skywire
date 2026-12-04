@@ -19,16 +19,22 @@ func (yylex Lexer) Error(e string) {
 		yylex.stop()
 		return
 	}
-	name := ""
-	if yylex.tok.yys == IDENTIFIER || yylex.tok.yys == SEMICOLON {
-		name = yylex.tok.tok
+	// CompileErrorSyntaxText takes the token as Go text.
+	tokenText := ""
+	switch {
+	case yylex.tok.yys == IDENTIFIER:
+		tokenText = string(yylex.tok.identifier)
+	case yylex.tok.yys == SEMICOLON && yylex.tok.semicolonNewline:
+		tokenText = "\n"
+	case yylex.tok.yys == SEMICOLON:
+		tokenText = ";"
 	}
-	text := ast.CompileErrorSyntaxText(e, name)
+	text := ast.CompileErrorSyntaxText(e, tokenText)
 	if yylex.headerLiteral.lexerHeaderLiteralAfter() {
 		unexpected, _, _ := strings.Cut(text, ", expected ")
 		text = unexpected + ", composite literal in condition must be parenthesized"
 	}
-	Program.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeSyntax, CurrentFile, yylex.tok.line, yylex.tok.column, ast.CompileErrorOperands{Program.CXProgramCompileErrorText(text)})
+	Program.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeSyntax, CurrentFile, yylex.tok.line, yylex.tok.column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(Program, text)})
 	yylex.stop()
 }
 
@@ -51,12 +57,12 @@ func (yylex *Lexer) Lex(lval *yySymType) int {
 
 func LexerNew(rdr io.Reader) *Lexer {
 	lx := &Lexer{}
-	lx.init(rdr, func(l, c int, msg string) {
+	lx.init(rdr, func(l, c int, problem lexerProblemText) {
 		// The REPL recovers this panic and keeps going.
 		if ast.InREPL {
-			panic(fmt.Sprintf("[%d:%d] %s\n", l, c, msg))
+			panic(fmt.Sprintf("[%d:%d] %s\n", l, c, problem))
 		}
-		Program.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeMessage, CurrentFile, l, c, ast.CompileErrorOperands{Program.CXProgramCompileErrorText(msg)})
+		Program.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeText, CurrentFile, l, c, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(Program, problem)})
 	})
 	return lx
 }
@@ -77,170 +83,15 @@ func (lval *yySymType) scancopy(tok *yySymType) {
 	lval.ints = tok.ints
 	lval.line = tok.line
 	lval.column = tok.column
-	lval.string = tok.string
-	lval.stringA = tok.stringA
-	lval.tok = tok.tok
+	lval.identifier = tok.identifier
+	lval.importPath = tok.importPath
+	lval.semicolonNewline = tok.semicolonNewline
 	lval.ui16 = tok.ui16
 	lval.ui32 = tok.ui32
 	lval.ui64 = tok.ui64
 	lval.ui8 = tok.ui8
 	lval.yys = tok.yys
 }
-
-//Unused
-//looks like a copy of cxparser/cxgo/lexer.go?
-//should definatel be in constants or something
-/*
-var tokenNames = map[int]string{
-	BYTE_LITERAL:    "BYTE_LITERAL",
-	BOOLEAN_LITERAL: "BOOLEAN_LITERAL",
-	INT_LITERAL:     "INT_LITERAL",
-	LONG_LITERAL:    "LONG_LITERAL",
-	FLOAT_LITERAL:   "FLOAT_LITERAL",
-	DOUBLE_LITERAL:  "DOUBLE_LITERAL",
-	FUNC:            "FUNC",
-	OP:              "OP",
-	LPAREN:          "LPAREN",
-	RPAREN:          "RPAREN",
-	LBRACE:          "LBRACE",
-	RBRACE:          "RBRACE",
-	LBRACK:          "LBRACK",
-	RBRACK:          "RBRACK",
-	IDENTIFIER:      "IDENTIFIER",
-	VAR:             "VAR",
-	COMMA:           "COMMA",
-	PERIOD:          "PERIOD",
-	COMMENT:         "COMMENT",
-	STRING_LITERAL:  "STRING_LITERAL",
-	PACKAGE:         "PACKAGE",
-	IF:              "IF",
-	ELSE:            "ELSE",
-	FOR:             "FOR",
-	TYPSTRUCT:       "TYPSTRUCT",
-	STRUCT:          "STRUCT",
-	SEMICOLON:       "SEMICOLON",
-	NEWLINE:         "NEWLINE",
-	ASSIGN:          "ASSIGN",
-	CASSIGN:         "CASSIGN",
-	IMPORT:          "IMPORT",
-	RETURN:          "RETURN",
-	GOTO:            "GOTO",
-	GT_OP:           "GT_OP",
-	LT_OP:           "LT_OP",
-	GTEQ_OP:         "GTEQ_OP",
-	LTEQ_OP:         "LTEQ_OP",
-	EQUAL:           "EQUAL",
-	COLON:           "COLON",
-	NEW:             "NEW",
-	EQUALWORD:       "EQUALWORD",
-	GTHANWORD:       "GTHANWORD",
-	LTHANWORD:       "LTHANWORD",
-	GTHANEQ:         "GTHANEQ",
-	LTHANEQ:         "LTHANEQ",
-	UNEQUAL:         "UNEQUAL",
-	AND:             "AND",
-	OR:              "OR",
-	ADD_OP:          "ADD_OP",
-	SUB_OP:          "SUB_OP",
-	MUL_OP:          "MUL_OP",
-	DIV_OP:          "DIV_OP",
-	MOD_OP:          "MOD_OP",
-	REF_OP:          "REF_OP",
-	NEG_OP:          "NEG_OP",
-	PLUSPLUS:        "PLUSPLUS",
-	MINUSMINUS:      "MINUSMINUS",
-	REMAINDER:       "REMAINDER",
-	LEFTSHIFT:       "LEFTSHIFT",
-	RIGHTSHIFT:      "RIGHTSHIFT",
-	EXP:             "EXP",
-	NOT:             "NOT",
-	BITXOR_OP:       "BITXOR_OP",
-	BITOR_OP:        "BITOR_OP",
-	BITCLEAR_OP:     "BITCLEAR_OP",
-	PLUSEQ:          "PLUSEQ",
-	MINUSEQ:         "MINUSEQ",
-	MULTEQ:          "MULTEQ",
-	DIVEQ:           "DIVEQ",
-	REMAINDEREQ:     "REMAINDEREQ",
-	EXPEQ:           "EXPEQ",
-	LEFTSHIFTEQ:     "LEFTSHIFTEQ",
-	RIGHTSHIFTEQ:    "RIGHTSHIFTEQ",
-	BITANDEQ:        "BITANDEQ",
-	BITXOREQ:        "BITXOREQ",
-	BITOREQ:         "BITOREQ",
-
-	DEC_OP:       "DEC_OP",
-	INC_OP:       "INC_OP",
-	PTR_OP:       "PTR_OP",
-	LEFT_OP:      "LEFT_OP",
-	RIGHT_OP:     "RIGHT_OP",
-	GE_OP:        "GE_OP",
-	LE_OP:        "LE_OP",
-	EQ_OP:        "EQ_OP",
-	NE_OP:        "NE_OP",
-	AND_OP:       "AND_OP",
-	OR_OP:        "OR_OP",
-	ADD_ASSIGN:   "ADD_ASSIGN",
-	AND_ASSIGN:   "AND_ASSIGN",
-	LEFT_ASSIGN:  "LEFT_ASSIGN",
-	MOD_ASSIGN:   "MOD_ASSIGN",
-	MUL_ASSIGN:   "MUL_ASSIGN",
-	DIV_ASSIGN:   "DIV_ASSIGN",
-	OR_ASSIGN:    "OR_ASSIGN",
-	RIGHT_ASSIGN: "RIGHT_ASSIGN",
-	SUB_ASSIGN:   "SUB_ASSIGN",
-	XOR_ASSIGN:   "XOR_ASSIGN",
-	ANDNOT_ASSIGN: "ANDNOT_ASSIGN",
-	BOOL:         "BOOL",
-	F32:          "F32",
-	F64:          "F64",
-	I8:           "I8",
-	I16:          "I16",
-	I32:          "I32",
-	I64:          "I64",
-	STR:          "STR",
-	UI8:          "UI8",
-	UI16:         "UI16",
-	UI32:         "UI32",
-	UI64:         "UI64",
-	UNION:        "UNION",
-	ENUM:         "ENUM",
-	CONST:        "CONST",
-	CASE:         "CASE",
-	DEFAULT:      "DEFAULT",
-	SWITCH:       "SWITCH",
-	BREAK:        "BREAK",
-	CONTINUE:     "CONTINUE",
-	TYPE:         "TYPE",
-
-	// Types
-	BASICTYPE: "BASICTYPE",
-	// Selectors
-	SPACKAGE: "SPACKAGE",
-	SSTRUCT:  "SSTRUCT",
-	SFUNC:    "SFUNC",
-	// Removers
-	REM:     "REM",
-	EXPR:    "EXPR",
-	OBJECT:  "OBJECT",
-	OBJECTS: "OBJECTS",
-	// Stepping
-	STEP:  "STEP",
-	PSTEP: "PSTEP",
-	TSTEP: "TSTEP",
-	// Debugging
-	DSTACK:   "DSTACK",
-	DPROGRAM: "DPROGRAM",
-	DSTATE:   "DSTATE",
-	// Affordances
-	AFF:   "AFF",
-	TAG:   "TAG",
-	INFER: "INFER",
-	VALUE: "VALUE",
-	// Pointers
-	ADDR: "ADDR",
-}
-*/
 
 // lexerToken is the kind and position of a token the lexer read.
 type lexerToken struct {
@@ -314,18 +165,18 @@ func varLiteralTokenType(kind int) valuetypes.Code {
 // varValues returns the values var_values holds the indexes of.
 func varValues(yylex yyLexer, indexes []int) []astbuild.GlobalValue {
 	lexer := yylex.(*Lexer)
-	result := make([]astbuild.GlobalValue, len(indexes))
+	globalValues := make([]astbuild.GlobalValue, len(indexes))
 	for i, index := range indexes {
-		result[i] = lexer.varValues[index]
+		globalValues[i] = lexer.varValues[index]
 	}
-	return result
+	return globalValues
 }
 
 // varNamesRelease releases the names of a local var spec, which pass one
 // does not declare.
 func varNamesRelease(names []*ast.CXArgument) {
-	for _, name := range names {
-		Program.CXArgBuilderRelease(name)
+	for _, argument := range names {
+		Program.CXArgBuilderRelease(argument)
 	}
 }
 

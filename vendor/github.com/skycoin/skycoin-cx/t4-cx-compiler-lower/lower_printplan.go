@@ -42,8 +42,8 @@ func (plan *printPlan) end(at int) {
 	binary.LittleEndian.PutUint32(plan.printPlanBytes[at:], uint32(len(plan.printPlanBytes)))
 }
 
-func (plan *printPlan) word(value uint32) {
-	plan.printPlanBytes = binary.LittleEndian.AppendUint32(plan.printPlanBytes, value)
+func (plan *printPlan) word(encoded uint32) {
+	plan.printPlanBytes = binary.LittleEndian.AppendUint32(plan.printPlanBytes, encoded)
 }
 
 // leaf appends a node of kind with no child.
@@ -101,7 +101,7 @@ func (plan *printPlan) signature(signature *ast.CXTypeSignature) bool {
 			plan.leaf(ir.PrintPlanKindPointer)
 			return true
 		}
-		return plan.value(elementType, elementType.Size(), nil, dimensions, len(dimensions) > 1)
+		return plan.typeNodeAdd(elementType, elementType.Size(), nil, dimensions, len(dimensions) > 1)
 	case ast.TypeStruct, ast.TypePointerStruct:
 		details := prgrm.CXTypeSignatureStructFromArrayGet(signature.Meta)
 		if signature.Type == ast.TypePointerStruct && !signature.Deref && len(details.Fields) == 0 {
@@ -121,8 +121,8 @@ func (plan *printPlan) signature(signature *ast.CXTypeSignature) bool {
 	return false
 }
 
-// value is appendValueAt. A zero dimension is a slice.
-func (plan *printPlan) value(typ valuetypes.Code, size valuetypes.Pointer, structType *ast.CXStruct, dimensions []valuetypes.Pointer, spaced bool) bool {
+// typeNodeAdd is appendValueAt. A zero dimension is a slice.
+func (plan *printPlan) typeNodeAdd(typ valuetypes.Code, size valuetypes.Pointer, structType *ast.CXStruct, dimensions []valuetypes.Pointer, spaced bool) bool {
 	if len(dimensions) == 0 {
 		switch {
 		case typ == valuetypes.POINTER:
@@ -158,7 +158,7 @@ func (plan *printPlan) value(typ valuetypes.Code, size valuetypes.Pointer, struc
 		separator = 1
 	}
 	plan.printPlanBytes = append(plan.printPlanBytes, separator)
-	ok := plan.value(typ, size, structType, dimensions[1:], spaced)
+	ok := plan.typeNodeAdd(typ, size, structType, dimensions[1:], spaced)
 	plan.end(at)
 	return ok
 }
@@ -178,9 +178,9 @@ func (plan *printPlan) structNode(strct *ast.CXStruct) bool {
 	offset := valuetypes.Pointer(0)
 	for _, fieldIndex := range strct.Fields {
 		field := prgrm.CXTypeSignatureFromArrayGet(fieldIndex)
-		name := prgrm.CXProgramNameBytes(field.Name)
-		plan.word(uint32(len(name)))
-		plan.printPlanBytes = append(plan.printPlanBytes, name...)
+		fieldName := prgrm.CXProgramNameBytes(field.NameGid)
+		plan.word(uint32(len(fieldName)))
+		plan.printPlanBytes = append(plan.printPlanBytes, fieldName...)
 		plan.word(uint32(offset))
 		if !plan.field(field) {
 			return false
@@ -201,7 +201,7 @@ func (plan *printPlan) field(signature *ast.CXTypeSignature) bool {
 	case ast.TypeArrayAtomic, ast.TypeSliceAtomic:
 		details := prgrm.CXTypeSignatureArrayFromArrayGet(signature.Meta)
 		elementType := valuetypes.Code(details.Meta)
-		return plan.value(elementType, elementType.Size(), nil, details.Lengths, len(details.Lengths) > 1)
+		return plan.typeNodeAdd(elementType, elementType.Size(), nil, details.Lengths, len(details.Lengths) > 1)
 	case ast.TypeStruct:
 		return plan.structNode(prgrm.CXTypeSignatureStructFromArrayGet(signature.Meta).StructType)
 	case ast.TypeCXArgumentDeprecate:
@@ -243,19 +243,19 @@ func (plan *printPlan) argument(element *ast.CXArgument) bool {
 	specifiers := printPlanSpecifiers(element)
 	if direct, behind := element.DirectDimensions(); behind && len(element.Indexes) <= direct {
 		dimensions = element.Lengths[len(element.Indexes):direct]
-		return plan.value(valuetypes.POINTER, valuetypes.PointerSize, nil, dimensions, len(dimensions) > 1)
+		return plan.typeNodeAdd(valuetypes.POINTER, valuetypes.PointerSize, nil, dimensions, len(dimensions) > 1)
 	}
 	if len(specifiers) > 1 && specifiers[1] == opcodetable.DeclarationPointer && (len(dimensions) > 0 || len(specifiers) == 2) {
 		if len(dimensions) == 0 && element.StructType != nil {
 			return plan.structPointer(element.StructType)
 		}
-		return plan.value(valuetypes.POINTER, valuetypes.PointerSize, nil, dimensions, len(dimensions) > 1)
+		return plan.typeNodeAdd(valuetypes.POINTER, valuetypes.PointerSize, nil, dimensions, len(dimensions) > 1)
 	}
 	if len(dimensions) == 0 && len(specifiers) > 2 && specifiers[len(specifiers)-1] == opcodetable.DeclarationPointer {
 		plan.leaf(ir.PrintPlanKindPointer)
 		return true
 	}
-	return plan.value(typ, element.Size, element.StructType, dimensions, len(dimensions) > 1)
+	return plan.typeNodeAdd(typ, element.Size, element.StructType, dimensions, len(dimensions) > 1)
 }
 
 // printPlanSpecifiers is printSpecifiers of t3-cx-core-ast: the specifiers

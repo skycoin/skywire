@@ -1,10 +1,14 @@
 package ir
 
+// OpcodeName is the name of an image opcode, its constant without the
+// Opcode prefix, as sys/cxir reads and looks it up.
+type OpcodeName string
+
 // OpcodeNameTable names every image opcode by its constant without the
 // Opcode prefix, the names sys/cxir reads and looks up (decision D153).
 // TestOpcodeNameTable keeps it in the order of the Opcode constants. Read
 // only.
-var OpcodeNameTable = [OpcodeCount]string{
+var OpcodeNameTable = [OpcodeCount]OpcodeName{
 	"Invalid",
 	"Return",
 	"Jump",

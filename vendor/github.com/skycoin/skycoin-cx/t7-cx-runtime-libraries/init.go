@@ -1,6 +1,8 @@
 package libraries
 
 import (
+	"sync"
+
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable" // thin: only CallStackSize, NullHeapAddressOffset, StackSize; no depth gain
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
@@ -22,10 +24,15 @@ import (
 	"github.com/skycoin/skycoin-cx/t4-cx-library-regexp" // thin: only PackageRegister; registration list, keep
 )
 
+// opcodeDispatchLinkOnce sets ast.OpcodeDispatch the first time a program
+// registers. The switch is process wide and never changes after.
+var opcodeDispatchLinkOnce sync.Once
+
 // PackagesRegister adds the native packages to prgrm, registers the system
-// libraries and sets the opcode switch of cx.
+// libraries and sets the opcode switch of cx, once per process, so a run on
+// another goroutine reads a switch nothing writes again.
 func PackagesRegister(prgrm *ast.CXProgram) {
-	ast.OpcodeDispatch = OpcodeDispatch
+	opcodeDispatchLinkOnce.Do(func() { ast.OpcodeDispatch = OpcodeDispatch })
 	cipher.PackageRegister(prgrm)
 	fileopcodes.PackageRegister(prgrm)
 	cxshellopcodes.PackageRegister(prgrm)
@@ -74,6 +81,7 @@ func ProgramMake() *ast.CXProgram {
 		Version:   opcodetable.LanguageVersionCurrent,
 		CxIrState: state,
 	}
+	newPrgrm.ProgramMemoryLimitsCopy()
 
 	return newPrgrm
 }

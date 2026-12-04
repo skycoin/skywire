@@ -20,14 +20,14 @@ func (yylex Lexer) Error(msg string) {
 	if yylex.tok.yys == IDENTIFIER || yylex.tok.yys == SEMICOLON {
 		name = yylex.tok.tok
 	}
-	astbuild.AST.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeSyntax, astbuild.CurrentFile, yylex.tok.line, yylex.tok.column, ast.CompileErrorOperands{astbuild.AST.CXProgramCompileErrorText(ast.CompileErrorSyntaxText(msg, name))})
+	astbuild.AST.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeSyntax, astbuild.CurrentFile, yylex.tok.line, yylex.tok.column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(astbuild.AST, ast.CompileErrorSyntaxText(msg, name))})
 }
 
 func (yylex *Lexer) Lex(lval *yySymType) int {
 	yylex.next()
 	lval.scancopy(yylex.tok)
 	astbuild.LineNo = lval.line
-	astbuild.LineStr = lval.lineStr
+	astbuild.LineStr = ast.CXSourceLineText(lval.lineStr)
 	astbuild.AST.CXProgramCompileErrorTokenSet(astbuild.CurrentFile, lval.line, lval.column)
 	return lval.yys
 }
@@ -36,7 +36,7 @@ func (yylex *Lexer) LexPrint(lval *yySymType) (int, int) {
 	yylex.next()
 	lval.scancopy(yylex.tok)
 	astbuild.LineNo = lval.line
-	astbuild.LineStr = lval.lineStr
+	astbuild.LineStr = ast.CXSourceLineText(lval.lineStr)
 	astbuild.AST.CXProgramCompileErrorTokenSet(astbuild.CurrentFile, lval.line, lval.column)
 
 	return lval.yys, lval.line
@@ -61,7 +61,7 @@ func LexerNew(rdr io.Reader) *Lexer {
 		if ast.InREPL {
 			panic(fmt.Sprintf("[%d:%d] %s\n", l, c, msg))
 		}
-		astbuild.AST.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeMessage, astbuild.CurrentFile, l, c, ast.CompileErrorOperands{astbuild.AST.CXProgramCompileErrorText(msg)})
+		astbuild.AST.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeText, astbuild.CurrentFile, l, c, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(astbuild.AST, msg)})
 	})
 	return lx
 }

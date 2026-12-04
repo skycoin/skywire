@@ -12,5 +12,8 @@ import (
 func OpOsExit(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	exitCode := inputs[0].I32Get(prgrm)
 	terminal.ScreenRawSet(false)
+	if prgrm.ProgramExitHalt(exitCode) {
+		return
+	}
 	os.Exit(int(exitCode))
 }

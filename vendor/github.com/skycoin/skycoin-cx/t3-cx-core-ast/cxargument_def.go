@@ -10,13 +10,13 @@ import (
 // calls. All of the fields in this structure are determined at
 // compile time.
 type CXArgument struct {
-	// Name defines the name of the `CXArgument`. Most of the
+	// NameGid defines the name of the `CXArgument`. Most of the
 	// time, this field will be non-nil as this defines the name
 	// of a variable or parameter in source code, but some
 	// exceptions exist, such as in the case of literals
 	// (e.g. `4`, `"Hello world!"`, `[3]i32{1, 2, 3}`.)
-	Name  stringpool.StringGid
-	Index int
+	NameGid stringpool.StringGid
+	Index   int
 
 	Package CXPackageIndex
 

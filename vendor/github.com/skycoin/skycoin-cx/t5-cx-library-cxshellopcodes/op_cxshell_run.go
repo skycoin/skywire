@@ -29,7 +29,7 @@ func OpCxshellRun(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVa
 		outputs[2].StrBytesSet(prgrm, []byte("cxshell: the run has no file system\n"))
 		return
 	}
-	script := string(inputs[0].StrBytesGet(prgrm))
+	script := cxshell.ScriptText(inputs[0].StrBytesGet(prgrm))
 	code, stdout, stderr := cxshell.RunText(context.Background(), script, cxshell.Options{OptionsFileSystem: prgrm.ProgramFileSystem})
 	outputs[0].I32Set(prgrm, int32(code))
 	outputs[1].StrBytesSet(prgrm, []byte(stdout))

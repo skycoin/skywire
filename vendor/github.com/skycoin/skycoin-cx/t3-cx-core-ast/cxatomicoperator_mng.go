@@ -58,7 +58,7 @@ func (manager *CXAtomicOperatorMng) CXAtomicOperatorAlloc() CXAtomicOperatorGid 
 	manager.CXAtomicOperatorMngLive[index] = true
 	manager.CXAtomicOperatorMngLen++
 	if manager.CXAtomicOperatorMngLen != int(manager.CXAtomicOperatorMngNext)-len(manager.CXAtomicOperatorMngFree)-int(manager.CXAtomicOperatorMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXAtomicOperatorAlloc: Len %d is not the live slot count", manager.CXAtomicOperatorMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXAtomicOperatorAlloc: Len %d is not the live slot count", manager.CXAtomicOperatorMngLen)))
 	}
 	return CXAtomicOperatorGid(objmodel.GidCompose(CXAtomicOperatorGidTypeTag, manager.CXAtomicOperatorMngGenerations[index], index))
 }
@@ -68,7 +68,7 @@ func (manager *CXAtomicOperatorMng) CXAtomicOperatorAlloc() CXAtomicOperatorGid 
 func (manager *CXAtomicOperatorMng) CXAtomicOperatorMngOverflowAdd() {
 	capacity := len(manager.CXAtomicOperatorMngGenerations)
 	if !manager.CXAtomicOperatorMngGrowable || uint64(capacity) >= objmodel.GidCapMax {
-		assert.PreconditionTrue(false, fmt.Sprintf("CXAtomicOperatorAlloc on a full manager, Cap %d", capacity))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXAtomicOperatorAlloc on a full manager, Cap %d", capacity)))
 	}
 	if len(manager.CXAtomicOperatorMngOverflow) == 0 {
 		manager.CXAtomicOperatorMngOverflowPageSize = max(len(manager.CXAtomicOperatorMngObjects), 16)
@@ -105,9 +105,9 @@ func (manager *CXAtomicOperatorMng) CXAtomicOperatorRelease(gid CXAtomicOperator
 		!manager.CXAtomicOperatorMngLive[index] || manager.CXAtomicOperatorMngGenerations[index] != objmodel.GidGeneration(int64(gid)) {
 		objmodel.GidAssertFailure(int64(gid), CXAtomicOperatorGidTypeTag, len(manager.CXAtomicOperatorMngLive))
 		if !manager.CXAtomicOperatorMngLive[index] {
-			assert.PreconditionTrue(false, fmt.Sprintf("CXAtomicOperatorRelease of slot %d, which is not live, a double release", index))
+			assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXAtomicOperatorRelease of slot %d, which is not live, a double release", index)))
 		}
-		assert.PreconditionTrue(false, fmt.Sprintf("CXAtomicOperatorRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXAtomicOperatorMngGenerations[index]))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXAtomicOperatorRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXAtomicOperatorMngGenerations[index])))
 	}
 	*manager.CXAtomicOperatorMngSlot(index) = CXAtomicOperator{}
 	manager.CXAtomicOperatorMngLive[index] = false
@@ -119,7 +119,7 @@ func (manager *CXAtomicOperatorMng) CXAtomicOperatorRelease(gid CXAtomicOperator
 	}
 	manager.CXAtomicOperatorMngLen--
 	if manager.CXAtomicOperatorMngLen < 0 || manager.CXAtomicOperatorMngLen != int(manager.CXAtomicOperatorMngNext)-len(manager.CXAtomicOperatorMngFree)-int(manager.CXAtomicOperatorMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXAtomicOperatorRelease: Len %d is not the live slot count", manager.CXAtomicOperatorMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXAtomicOperatorRelease: Len %d is not the live slot count", manager.CXAtomicOperatorMngLen)))
 	}
 }
 
@@ -187,7 +187,7 @@ func (manager *CXAtomicOperatorMng) CXAtomicOperatorMngGrowBoundary() (int, int)
 // Cap at 0.
 func (manager *CXAtomicOperatorMng) CXAtomicOperatorMngTeardown() {
 	if manager.CXAtomicOperatorMngLen != 0 {
-		assert.InvariantTrue(false, fmt.Sprintf("CXAtomicOperatorMngTeardown with %d live objects, a leak", manager.CXAtomicOperatorMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXAtomicOperatorMngTeardown with %d live objects, a leak", manager.CXAtomicOperatorMngLen)))
 	}
 	*manager = CXAtomicOperatorMng{}
 }
