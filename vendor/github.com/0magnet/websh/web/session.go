@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/0magnet/afero"
 	xterm "github.com/0magnet/xterm-go"
 	"github.com/0magnet/xterm-go/vt"
+	"mvdan.cc/sh/v3/expand"
 
 	"github.com/0magnet/websh/shell"
 )
@@ -103,6 +105,10 @@ type Options struct {
 	// OffThread picks the programs from the filesystem that run in a Worker,
 	// see shell.Shell.OffThread.
 	OffThread func(args []string) bool
+
+	// HTTPClient gives the client a download (install) uses, see
+	// shell.Shell.HTTPClient.
+	HTTPClient func(rawURL string, env expand.Environ) *http.Client
 
 	// OnExit runs when the shell exits — the `exit` builtin, or anything
 	// else that makes the interpreter report an exiting shell — on the
@@ -287,6 +293,7 @@ func NewSession(el js.Value, opt Options) (*Session, error) {
 	}
 	sh.Exec = opt.Exec
 	sh.OffThread = opt.OffThread
+	sh.HTTPClient = opt.HTTPClient
 	sh.Size = func() (int, int) { return s.Term.Core.Cols(), s.Term.Core.Rows() }
 	sh.IsTerminal = func(w io.Writer) bool {
 		tw, ok := w.(*termWriter)

@@ -49,10 +49,11 @@ func runHeadless(ctx context.Context, cmd string) (string, error) {
 	registerMeshApplets()
 	registerCurl()
 	out := &lockedBuffer{}
-	sh, err := shell.New(sharedShellFS(), strings.NewReader(""), out, out, deskShellEnv()...)
+	sh, err := shell.New(sharedShellFS(), strings.NewReader(""), out, out, append(deskShellEnv(), deskShellPath)...)
 	if err != nil {
 		return "", err
 	}
+	sh.HTTPClient = deskShellHTTPClient
 	_, runErr := sh.Run(ctx, cmd)
 	return out.String(), runErr
 }

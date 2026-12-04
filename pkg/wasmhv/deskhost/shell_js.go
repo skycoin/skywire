@@ -500,9 +500,10 @@ func openShell(el js.Value) (*web.Session, error) {
 	registerMeshApplets()
 	registerCurl()
 	return web.NewSession(el, web.Options{
-		FS:   sharedShellFS(),
-		Host: "visor",
-		Env:  deskShellEnv(),
+		FS:         sharedShellFS(),
+		Host:       "visor",
+		Env:        append(deskShellEnv(), deskShellPath),
+		HTTPClient: deskShellHTTPClient,
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	slashpath "path"
 	"strings"
@@ -68,6 +69,12 @@ type Shell struct {
 	// with an endless loop and Ctrl+C ends it, but it has no terminal and no
 	// vnet. Nil, or false, runs it on the page thread as before.
 	OffThread func(args []string) bool
+
+	// HTTPClient, if set, gives the client a download of rawURL uses, with
+	// the shell's environment, so an embedder can honor a proxy the page
+	// itself cannot reach (ALL_PROXY to a SOCKS server on bottle's vnet, say).
+	// Nil uses http.DefaultClient: the browser's fetch on js/wasm.
+	HTTPClient func(rawURL string, env expand.Environ) *http.Client
 
 	// source is whose output the terminal is showing now: "page" (this
 	// program's own), "local" (a program launched from the filesystem) or

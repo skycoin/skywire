@@ -52,20 +52,30 @@ func (s *Shell) execExternal(ctx context.Context, args []string) (int, bool) {
 		Printf(hc.Stderr, "%s: %v\n", args[0], err)
 		return 126, true
 	}
-	// argv[0] keys the compiled program, and the stamp tells this file from
-	// the next one written there.
-	// Only a wasm module is a program here; a text file on the PATH, or a
-	// path typed at the prompt, is not run (as bash will not run a file
-	// without its execute bit) but said to be what it is.
-	if !isWasm(s, bin) {
-		Printf(hc.Stderr, "%s: cannot execute: not a wasm program\n", args[0])
-		return 126, true
-	}
-	c.Stamp = fmt.Sprintf("%s:%d:%d", bin, fi.Size(), fi.ModTime().UnixNano())
-	if !proc.Cached(args[0], c.Stamp) {
-		if c.Program, err = readAll(s, bin); err != nil {
+	// A program link (install) names a program in bottle's program store,
+	// fetched again first if the store has lost it.
+	// Otherwise argv[0] keys the compiled program, and the stamp tells this
+	// file from the next one written there.
+	// Only a wasm module or a link is a program here; a text file on the
+	// PATH, or a path typed at the prompt, is not run (as bash will not run a
+	// file without its execute bit) but said to be what it is.
+	if l, ok := s.programLinkRead(bin); ok {
+		if err := s.programStoreEnsure(ctx, l, &hc); err != nil {
 			Printf(hc.Stderr, "%s: %v\n", args[0], err)
 			return 126, true
+		}
+		c.Store = l.programLinkStoreKey()
+	} else {
+		if !isWasm(s, bin) {
+			Printf(hc.Stderr, "%s: cannot execute: not a wasm program\n", args[0])
+			return 126, true
+		}
+		c.Stamp = fmt.Sprintf("%s:%d:%d", bin, fi.Size(), fi.ModTime().UnixNano())
+		if !proc.Cached(args[0], c.Stamp) {
+			if c.Program, err = readAll(s, bin); err != nil {
+				Printf(hc.Stderr, "%s: %v\n", args[0], err)
+				return 126, true
+			}
 		}
 	}
 

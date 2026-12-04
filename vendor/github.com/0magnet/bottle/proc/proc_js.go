@@ -39,6 +39,10 @@ type Cmd struct {
 	Program []byte
 	Stamp   string
 
+	// Store, if set, is the key of an installed program in the program
+	// store (see StorePut), which is run instead of anything at Path.
+	Store string
+
 	stdin *stdinPipe
 
 	// OffThread runs the child in a Worker instead of on the page's one JS
@@ -150,6 +154,9 @@ func (c *Cmd) Start() (*Process, error) {
 	opts.Set("env", env)
 	if c.Stamp != "" {
 		opts.Set("stamp", c.Stamp)
+	}
+	if c.Store != "" {
+		opts.Set("store", c.Store)
 	}
 	if c.Program != nil {
 		u := js.Global().Get("Uint8Array").New(len(c.Program))
