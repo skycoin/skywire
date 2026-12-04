@@ -343,6 +343,12 @@ type Apps interface {
 	// whitelist (a connected hypervisor pushing its own hypervisors
 	// for transitive pty + RPC trust).
 	AddPtyWhitelist(pks []cipher.PubKey) error
+	// PtyWhitelist lists the keys allowed to use the pty, marking the
+	// ones the hypervisor config or the visor itself allows implicitly.
+	PtyWhitelist() (*PtyWhitelist, error)
+	// PtyWhitelistEdit applies op ("add", "rm" or "clear") to
+	// pty.whitelist, live and persisted. Implicit keys are never removed.
+	PtyWhitelistEdit(op string, pks []cipher.PubKey) (*PtyWhitelist, error)
 	SetAppPK(appName string, pk cipher.PubKey) error
 	SetAppSecure(appName string, secure bool) error
 	SetAppAddress(appName string, address string) error

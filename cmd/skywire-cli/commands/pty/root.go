@@ -39,6 +39,7 @@ parallel ssh/sshd/sshfs only by analogy).
   pty list   list the visors currently connected over dmsg
   pty ui     open the dmsgpty web UI in a browser
   pty url    print the dmsgpty web UI URL
+  pty whitelist  list or change the keys allowed to use this visor's pty
 
 Transport vocabulary (shared with 'cli dmsg scp'): --transport
 auto|dmsg|skynet|tcp, with per-command support (see each subcommand's
@@ -62,6 +63,7 @@ func init() {
 		clisshd.RootCmd,
 		clissh.RootCmd,
 		cliptyfs.RootCmd,
+		whitelistCmd,
 	)
 
 	// Fold the dmsg-overlay pty commands (exec/start/list/ui/url) in too:
