@@ -247,8 +247,11 @@ func (hv *Hypervisor) ui2ServiceServers(r *http.Request, want string, accept []s
 	if hv.tpvizServer == nil {
 		return nil, hv.ui2T(r, "ui2.errors.no-service-discovery")
 	}
-	r2 := innerReq(r)
-	r2.URL.Path, r2.URL.RawQuery = "/api/services", "type="+want
+	// A fresh request: the service list depends on nothing the caller sent.
+	r2, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "/api/services?type="+want, nil)
+	if err != nil {
+		return nil, err.Error()
+	}
 	cw := &captureWriter{h: http.Header{}, code: http.StatusOK}
 	hv.tpvizServer.Handler().ServeHTTP(cw, r2)
 	if cw.code != http.StatusOK {
