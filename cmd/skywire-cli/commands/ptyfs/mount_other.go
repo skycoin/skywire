@@ -8,10 +8,19 @@
 package cliptyfs
 
 import (
+	"context"
 	"errors"
+	"net"
 
 	"github.com/spf13/cobra"
+
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
+
+// MountRun reports that this build cannot mount (visor.Options.PtyFsMountRun).
+func MountRun(context.Context, visorconfig.PtyFsMount, func() (net.Conn, error)) error {
+	return errPtyfsNotSupported
+}
 
 func init() {
 	RootCmd.AddCommand(mountStubCmd, umountStubCmd)

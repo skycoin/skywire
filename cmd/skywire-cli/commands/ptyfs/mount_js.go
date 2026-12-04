@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 var (
@@ -40,6 +42,7 @@ var (
 func init() {
 	mountCmd.Flags().BoolVar(&mountReadOnly, "ro", false, "mount read-only (writes return EROFS)")
 	mountCmd.Flags().StringVar(&mountRemoteRoot, "remote-root", "/", "absolute path on the remote to expose as the mount root")
+	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)
 	RootCmd.AddCommand(mountCmd, umountCmd)
 }
 
@@ -49,10 +52,21 @@ var mountCmd = &cobra.Command{
 	Long: `mount serves <dir> in this browser visor's filesystem from the peer's
 sftp subsystem, reached through the local visor. Every program on the page
 sees it: ls, cat and skywire commands alike. It runs until 'pty fs umount
-<dir>' or Ctrl-C.`,
+<dir>' or Ctrl-C.
+
+With --persist the mount is saved in the visor config instead, and the visor
+mounts it now and after every page reload. List or remove saved mounts with
+'pty fs mounts'.`,
 	Args:         cobra.ExactArgs(2),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if mountPersist {
+			m, err := mountsEntry(args[0], args[1], mountRemoteRoot, mountReadOnly)
+			if err != nil {
+				return err
+			}
+			return mountsSave(cmd, m)
+		}
 		var rPK cipher.PubKey
 		if err := rPK.Set(args[0]); err != nil {
 			return fmt.Errorf("ptyfs: %q is not a public key: %w", args[0], err)
@@ -61,43 +75,68 @@ sees it: ls, cat and skywire commands alike. It runs until 'pty fs umount
 		if err != nil {
 			return err
 		}
-		jsfs := js.Global().Get("jsfs")
-		if !jsfs.Truthy() || jsfs.Get("mount").Type() != js.TypeFunction {
-			return errors.New("ptyfs: this page's filesystem cannot mount (jsfs.mount missing)")
-		}
-		m := &browserMount{pk: rPK, root: mountRemoteRoot, ro: mountReadOnly, files: map[int]*mountedFile{}}
-		if _, err := m.client(); err != nil {
-			return err
-		}
-		defer m.close()
-
-		unmounted := make(chan struct{})
-		provider, release := m.provider(func() { close(unmounted) })
-		defer release()
-		if err := callJS(jsfs, "mount", dir, provider); err != nil {
-			return fmt.Errorf("ptyfs: mount %s: %w", dir, err)
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: mounted %s -> %s (remote-root=%s)\n", dir, rPK, mountRemoteRoot) //nolint:errcheck
-
 		ctx := cmd.Context()
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		// A pending timer, not a bare select: jsfs answers on a microtask
-		// and the Go scheduler must not decide every goroutine is asleep.
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-unmounted:
-				return nil
-			case <-ctx.Done():
-				_ = callJS(jsfs, "unmount", dir) //nolint:errcheck
-				return nil
-			case <-tick.C:
-			}
-		}
+		m := &browserMount{pk: rPK, root: mountRemoteRoot, ro: mountReadOnly, dial: bridgeDial(rPK), files: map[int]*mountedFile{}}
+		return m.run(ctx, dir, func() {
+			fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: mounted %s -> %s (remote-root=%s)\n", dir, rPK, mountRemoteRoot) //nolint:errcheck
+		})
 	},
+}
+
+// MountRun mounts m for the visor (visor.Options.PtyFsMountRun). dial opens
+// the visor's own stream to the peer's pty port.
+func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Conn, error)) error {
+	bm := &browserMount{pk: m.PK, root: mountRemoteRootOf(m), ro: m.ReadOnly, dial: dial, files: map[int]*mountedFile{}}
+	return bm.run(ctx, m.Dir, func() {})
+}
+
+// bridgeDial reaches the peer's pty port through the local visor.
+func bridgeDial(pk cipher.PubKey) func() (net.Conn, error) {
+	return func() (net.Conn, error) {
+		conn, err := clirpc.BridgeConn(0 /* dmsg */, pk, skyenv.DmsgPtyPort)
+		if err != nil {
+			return nil, fmt.Errorf("ptyfs: bridge through the local visor: %w", err)
+		}
+		return conn, nil
+	}
+}
+
+// run mounts at dir and blocks until it is unmounted or ctx ends.
+func (m *browserMount) run(ctx context.Context, dir string, mounted func()) error {
+	jsfs := js.Global().Get("jsfs")
+	if !jsfs.Truthy() || jsfs.Get("mount").Type() != js.TypeFunction {
+		return errors.New("ptyfs: this page's filesystem cannot mount (jsfs.mount missing)")
+	}
+	if _, err := m.client(); err != nil {
+		return err
+	}
+	defer m.close()
+
+	unmounted := make(chan struct{})
+	provider, release := m.provider(func() { close(unmounted) })
+	defer release()
+	if err := callJS(jsfs, "mount", dir, provider); err != nil {
+		return fmt.Errorf("ptyfs: mount %s: %w", dir, err)
+	}
+	mounted()
+
+	// A pending timer, not a bare select: jsfs answers on a microtask
+	// and the Go scheduler must not decide every goroutine is asleep.
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-unmounted:
+			return nil
+		case <-ctx.Done():
+			_ = callJS(jsfs, "unmount", dir) //nolint:errcheck
+			return nil
+		case <-tick.C:
+		}
+	}
 }
 
 var umountCmd = &cobra.Command{
@@ -135,6 +174,7 @@ type browserMount struct {
 	pk   cipher.PubKey
 	root string
 	ro   bool
+	dial func() (net.Conn, error) // a stream to the peer's pty port
 
 	mu    sync.Mutex
 	c     *sftp.Client
@@ -156,9 +196,9 @@ func (m *browserMount) client() (*sftp.Client, error) {
 	if m.c != nil {
 		return m.c, nil
 	}
-	conn, err := clirpc.BridgeConn(0 /* dmsg */, m.pk, skyenv.DmsgPtyPort)
+	conn, err := m.dial()
 	if err != nil {
-		return nil, fmt.Errorf("ptyfs: bridge through the local visor: %w", err)
+		return nil, err
 	}
 	rwc, err := pty.OpenSftpConn(conn)
 	if err != nil {

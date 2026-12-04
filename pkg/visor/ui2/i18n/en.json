@@ -18,6 +18,20 @@
       "transitive": "via a connected hypervisor"
     }
   },
+  "pty-fs-mounts": {
+    "title": "Pty fs mounts",
+    "help": "Peer filesystems this visor mounts at start and keeps mounted, over the peer's pty sftp. The peer must allow this visor's key.",
+    "pk-label": "Peer public key",
+    "dir-label": "Local directory",
+    "remote-root-label": "Remote root (default /)",
+    "read-only": "read-only",
+    "add": "Add",
+    "added": "Mount saved.",
+    "remove": "Remove",
+    "remove-confirm": "Remove this mount? The visor unmounts it.",
+    "removed": "Mount removed.",
+    "empty": "No saved mounts."
+  },
   "common": {
     "open-full-page": "Open full page",
     "change-parked": "The visor is offline. The change will apply when it is back.",

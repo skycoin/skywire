@@ -1,0 +1,67 @@
+package cliptyfs
+
+import (
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+)
+
+func TestMountsArgsParse(t *testing.T) {
+	op, dir, err := mountsArgsParse(nil)
+	require.NoError(t, err)
+	require.Equal(t, "ls", op)
+	require.Empty(t, dir)
+
+	op, dir, err = mountsArgsParse([]string{"rm", "mnt/peer"})
+	require.NoError(t, err)
+	require.Equal(t, "rm", op)
+	require.True(t, filepath.IsAbs(dir))
+	require.True(t, strings.HasSuffix(dir, "/mnt/peer"))
+
+	for _, bad := range [][]string{{"rm"}, {"ls", "x"}, {"add", "/x"}} {
+		_, _, err = mountsArgsParse(bad)
+		require.Error(t, err, bad)
+	}
+}
+
+func TestMountsEntry(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	m, err := mountsEntry(pk.Hex(), "/mnt/peer/", "/", true)
+	require.NoError(t, err)
+	require.Equal(t, visorconfig.PtyFsMount{PK: pk, Dir: "/mnt/peer", ReadOnly: true}, m)
+
+	m, err = mountsEntry(pk.Hex(), "/mnt/peer", "/srv", false)
+	require.NoError(t, err)
+	require.Equal(t, "/srv", m.RemoteRoot)
+
+	_, err = mountsEntry(pk.Hex()+"@1.2.3.4:2022", "/mnt/peer", "/", false)
+	require.Error(t, err, "a tcp target cannot be saved")
+}
+
+// Every key is printed whole.
+func TestMountsRender(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	out := mountsRender([]visorconfig.PtyFsMount{{PK: pk, Dir: "/mnt/a", ReadOnly: true}})
+	require.Contains(t, out, pk.Hex())
+	require.Contains(t, out, "/mnt/a")
+	require.Regexp(t, `/mnt/a\s+`+pk.Hex()+`\s+/\s+ro`, out)
+	require.Contains(t, mountsRender(nil), "no saved mounts")
+}
+
+func TestMountsCmdRegistered(t *testing.T) {
+	c, _, err := RootCmd.Find([]string{"mounts"})
+	require.NoError(t, err)
+	require.Same(t, mountsCmd, c)
+	if runtime.GOOS != "linux" && runtime.GOOS != "js" {
+		return
+	}
+	m, _, err := RootCmd.Find([]string{"mount"})
+	require.NoError(t, err)
+	require.NotNil(t, m.Flags().Lookup("persist"))
+}

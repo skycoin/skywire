@@ -21,6 +21,7 @@ import (
 	"github.com/bitfield/script"
 	"github.com/spf13/cobra"
 
+	cliptyfs "github.com/skycoin/skywire/cmd/skywire-cli/commands/ptyfs"
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -364,6 +365,7 @@ func options() visor.Options {
 		StoreLog:              storeLog,
 		LogJSON:               logJSON,
 		ForceColor:            forceColor,
+		PtyFsMountRun:         cliptyfs.MountRun,
 	}
 }
 

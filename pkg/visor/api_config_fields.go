@@ -142,6 +142,16 @@ var liveConfigFieldTable = []liveConfigField{
 			return v.SetPersistentTransports(pts)
 		},
 	}, {
+		Path: "pty_fs_mounts",
+		Desc: "peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only}] (`cli pty fs mounts`)",
+		apply: func(v *Visor, _ string, nv reflect.Value) error {
+			ms, ok := nv.Interface().([]visorconfig.PtyFsMount)
+			if !ok {
+				return errors.New("pty_fs_mounts must be a list of {pk, dir, remote_root, read_only}")
+			}
+			return v.ptyFsMountsSet(ms)
+		},
+	}, {
 		Path: "transport.public_autoconnect",
 		Desc: "auto-dial transports to public visors",
 		apply: func(v *Visor, _ string, nv reflect.Value) error {

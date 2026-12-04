@@ -4,12 +4,46 @@ import "github.com/skycoin/skywire/pkg/visor/visorapi"
 
 // TerminalPage hosts the hypervisor's dmsgpty terminal page and the pty
 // whitelist below it.
-templ TerminalPage(pk string, wl PtyWhitelist) {
+templ TerminalPage(pk string, wl PtyWhitelist, mounts PtyFsMounts) {
 	@VisorLayout(pk, "terminal") {
 		@islandHead(T(ctx, "node.tabs.terminal"), T(ctx, "terminal.help"), "pty/"+pk, T(ctx, "terminal.open-fullscreen"))
 		<iframe class="island" src={ "pty/" + pk } title={ T(ctx, "node.tabs.terminal") } allowfullscreen></iframe>
 		@PtyWhitelistSection(wl)
+		@PtyFsMountsSection(mounts)
 	}
+}
+
+// PtyFsMountsSection lists the peer filesystems the visor keeps mounted, with
+// add and remove (skywire cli pty fs mounts).
+templ PtyFsMountsSection(s PtyFsMounts) {
+	<section id="pty-fs-mounts" class="card">
+		<h2>{ T(ctx, "pty-fs-mounts.title") }</h2>
+		<p class="small dim">{ T(ctx, "pty-fs-mounts.help") }</p>
+		@ErrorBox(s.Err)
+		<ul class="plain">
+			for _, m := range s.Mounts {
+				<li class="bar">
+					<span class="mono small">{ m.Dir }</span>
+					<span class="key mono small" data-copy={ m.PK.Hex() }>{ m.PK.Hex() }</span>
+					<span class="mono small dim">{ ptyFsMountRemoteRoot(m) }</span>
+					if m.ReadOnly {
+						<span class="badge off">{ T(ctx, "pty-fs-mounts.read-only") }</span>
+					}
+					<button class="btn warn sm" type="button" hx-post={ s.url("/rm") } hx-vals={ jsonVals(map[string]string{"dir": m.Dir}) } hx-confirm={ T(ctx, "pty-fs-mounts.remove-confirm") } hx-target="#pty-fs-mounts" hx-swap="outerHTML">{ T(ctx, "pty-fs-mounts.remove") }</button>
+				</li>
+			}
+		</ul>
+		if len(s.Mounts) == 0 && s.Err == "" {
+			<p class="small dim">{ T(ctx, "pty-fs-mounts.empty") }</p>
+		}
+		<form class="bar" hx-post={ s.url("/add") } hx-target="#pty-fs-mounts" hx-swap="outerHTML">
+			<input class="pk-input" name="pk" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.pk-label") } aria-label={ T(ctx, "pty-fs-mounts.pk-label") }/>
+			<input name="dir" required pattern="/.*" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.dir-label") } aria-label={ T(ctx, "pty-fs-mounts.dir-label") }/>
+			<input name="remote_root" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.remote-root-label") } aria-label={ T(ctx, "pty-fs-mounts.remote-root-label") }/>
+			<label class="check small"><input type="checkbox" name="read_only" value="1"/> { T(ctx, "pty-fs-mounts.read-only") }</label>
+			<button class="btn primary" type="submit">{ T(ctx, "pty-fs-mounts.add") }</button>
+		</form>
+	</section>
 }
 
 // PtyWhitelistSection lists the keys allowed to use the pty, with add and

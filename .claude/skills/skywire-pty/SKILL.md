@@ -12,7 +12,7 @@ Key addressed remote access over the dmsgpty subsystem. It is noise authenticate
 - `pty start <pk>` is an interactive shell over dmsg and needs a TTY.
 - `pty shell <pk>@<host>:<port> [-- <cmd>]` is a shell or exec over direct TCP to a `pty host` listener.
 - `pty host` runs a direct TCP pty server. `pty list` shows connected visors. `pty ui` and `pty url` give the web UI.
-- `pty fs mount <pk>[@host:port] <mountpoint>` mounts a peer filesystem with sftp and FUSE. `pty fs umount <mountpoint>` removes it.
+- `pty fs mount <pk>[@host:port] <mountpoint>` mounts a peer filesystem with sftp and FUSE. `pty fs umount <mountpoint>` removes it. `--persist` saves it to `pty_fs_mounts` instead, and the visor keeps it mounted across restarts and desk reloads. `pty fs mounts [ls|rm <dir>]` lists or removes saved ones.
 
 ## Whitelist
 - `pty whitelist [ls|add|rm|clear] [pk]...` lists or edits `pty.whitelist` on the running visor. Add `--via <pk>` for a remote visor and `--json` for scripts. A change applies at once with no restart. An added key can connect, and a removed key is refused on its next connection. It is written to the config and to DMSGPTYPKS in skywire.conf.

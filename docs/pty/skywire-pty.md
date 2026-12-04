@@ -164,6 +164,17 @@ skywire cli pty fs mount <remote-pk>@<host-ip>:2022 ~/mnt/peer
 skywire cli pty fs umount ~/mnt/peer
 ```
 
+To keep a mount across restarts, save it with `--persist`. The visor mounts
+it in its own process at every start, and retries while the peer is
+unreachable. In the browser desk it comes back after a page reload. The
+terminal tab of the hypervisor UI lists and edits the same entries.
+
+```bash
+skywire cli pty fs mount --persist <remote-pk> ~/mnt/peer --remote-root /srv
+skywire cli pty fs mounts              # list
+skywire cli pty fs mounts rm ~/mnt/peer
+```
+
 ### Web terminal
 
 ```bash

@@ -33,9 +33,9 @@ Unified transport (--transport, default auto):
 A target scheme that disagrees with an explicit --transport errors.
 
 Runs in the foreground. Send SIGINT (Ctrl-C) or SIGTERM to unmount
-and exit. For a background mount use 'nohup ... &' or a systemd
-unit — there is no daemonize flag by design (operators can compose
-their own supervision).
+and exit. With --persist the mount is saved in the visor config instead,
+and the visor process mounts it now and at every start (bare <pk> only).
+List or remove saved mounts with 'pty fs mounts'.
 
 ## Usage
 
@@ -52,6 +52,7 @@ skywire cli pty fs mount <pk>[@<host>:<port>] <mountpoint>
       --attr-ttl duration    how long the kernel may cache stat results (longer = faster ls/stat, staler attrs) (default 1s)
       --entry-ttl duration   how long the kernel may cache directory-entry lookups (default 1s)
       --remote-root string   absolute path on the remote to expose as the mount root (default "/")
+      --persist              save the mount in the visor config; the visor mounts it now and at every start
 ```
 
 ## Global Flags

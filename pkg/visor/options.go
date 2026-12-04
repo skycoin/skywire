@@ -46,6 +46,10 @@ type Options struct {
 	// ForceColor colors the log even when it is not a terminal.
 	ForceColor bool
 
+	// PtyFsMountRun mounts each entry of pty_fs_mounts. When nil the list is
+	// kept in the config but nothing is mounted.
+	PtyFsMountRun PtyFsMountRun
+
 	// reloadConfigs carries the config Reload read to the run that owns the
 	// visor, which then ends this visor and starts the next one with it.
 	reloadConfigs chan *visorconfig.V1
