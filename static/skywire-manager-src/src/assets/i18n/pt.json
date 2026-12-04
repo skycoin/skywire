@@ -1,4 +1,23 @@
 {
+  "pty-whitelist": {
+    "title": "Lista de permissões do pty",
+    "help": "Chaves que podem usar o terminal, sftp e RPC deste visor. Uma alteração vale na hora e é salva na configuração.",
+    "implicit-help": "Chaves implícitas vêm da configuração de hypervisors ou são a chave do próprio visor. Para remover um hypervisor, altere a configuração de hypervisors (skywire cli visor hv rm).",
+    "pk-label": "Chave pública a permitir",
+    "add": "Adicionar",
+    "added": "Chave adicionada.",
+    "remove": "Remover",
+    "remove-confirm": "Remover esta chave da lista de permissões do pty? Ela será recusada na próxima conexão.",
+    "removed": "Chave removida.",
+    "implicit": "implícita",
+    "empty": "pty.whitelist está vazia.",
+    "source": {
+      "whitelist": "lista de permissões",
+      "hypervisor": "configuração de hypervisors",
+      "visor": "este visor",
+      "transitive": "por um hypervisor conectado"
+    }
+  },
   "common": {
     "save": "Salvar",
     "cancel": "Cancelar",

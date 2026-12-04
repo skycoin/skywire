@@ -1,4 +1,23 @@
 {
+  "pty-whitelist": {
+    "title": "Pty 白名单",
+    "help": "允许使用此节点终端、sftp 和 RPC 的公钥。更改立即生效并保存到配置中。",
+    "implicit-help": "隐式公钥来自 hypervisor 配置，或是此节点自己的公钥。要移除 hypervisor，请修改 hypervisor 配置（skywire cli visor hv rm）。",
+    "pk-label": "要允许的公钥",
+    "add": "添加",
+    "added": "公钥已添加。",
+    "remove": "移除",
+    "remove-confirm": "从 pty 白名单中移除此公钥？它在下次连接时将被拒绝。",
+    "removed": "公钥已移除。",
+    "implicit": "隐式",
+    "empty": "pty.whitelist 为空。",
+    "source": {
+      "whitelist": "白名单",
+      "hypervisor": "hypervisor 配置",
+      "visor": "此节点",
+      "transitive": "经由已连接的 hypervisor"
+    }
+  },
   "common": {
     "open-full-page": "打开完整页面",
     "change-parked": "该 visor 当前离线。更改将在其重新上线后生效。",

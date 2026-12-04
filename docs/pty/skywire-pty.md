@@ -92,8 +92,16 @@ path, and the `/pty` web terminal.
 
 #### Changing the whitelist at runtime
 
-There is no `cli pty` whitelist verb; runtime changes go through the
-host's **control socket** (so run these *on the visor's host*, pointed at
+`skywire cli pty whitelist [ls|add|rm|clear] [pk]...` edits
+`pty.whitelist` on the running visor over its RPC, so it works with
+`--via` too. The change applies at once and is written to the config
+and skywire.conf. The visor's own key and its hypervisors are listed as
+implicit and are never removed by `rm` or `clear`; remove a hypervisor
+with `skywire cli visor hv rm <pk>`. The ui2 terminal tab has the same
+list.
+
+The host's **control socket** still edits the live whitelist without
+persisting it (run these *on the visor's host*, pointed at
 `pty.cli_address`):
 
 ```bash
@@ -103,8 +111,7 @@ skywire app pty exec whitelist                      --cliaddr /tmp/pty.sock   # 
 # (hidden-alias equivalents: `dmsg pty cli whitelist-add`, etc.)
 ```
 
-To persist across restarts, also add the PK to `pty.whitelist` in the
-config.
+To persist across restarts, use `skywire cli pty whitelist` instead.
 
 ## Reaching the host
 
