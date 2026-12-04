@@ -82,6 +82,7 @@ var appInfo = map[string]AppInfo{
 	"vpn-server":      {KindServer, "VPN exit for other visors.", false},
 	"vpn-client":      {KindClient, "VPN client that tunnels this host through a remote vpn-server.", false},
 	"vpn-router":      {KindService, "Shares the vpn-client tunnel with LAN or WiFi clients.", false},
+	"cx":              {KindService, "Runs a CX program in the visor. Its args are [cx flags] <file.cx>.", true},
 	"skydns":          {KindService, "Resolves .dmsg and .skynet names for every app on this device.", false},
 	"skycoin-web":     {KindService, "Skycoin thin client web wallet.", false},
 	"skydex-market":   {KindServer, "Decentralized exchange market backend.", false},

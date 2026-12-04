@@ -13,6 +13,7 @@ import (
 
 func init() {
 	flags.InitFlags(commands.RootCmd, true)
+	cx.AppRegister()
 	commands.RootCmd.AddCommand(
 		skycoin.RootCmd,
 		cx.RootCmd,

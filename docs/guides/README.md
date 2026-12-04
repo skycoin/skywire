@@ -37,6 +37,7 @@ cobra subcommand tree.
 - [skynet.md](skynet.md) — SkyNet P2P port forwarding with `skywire cli skynet`
 - [linuxontab.md](linuxontab.md) — run LinuxOnTab inside the desk with the tab visor as its network
 - [mesh-addresses.md](mesh-addresses.md) — every form of a mesh address: hex and base32 keys, ports, site names, short names and route prefixes
+- [cx-host.md](cx-host.md) — run CX programs as visor apps, start, stop and autostart them, and expose them to chosen visor keys
 - [publish-a-site.md](publish-a-site.md) — serve a site or a port to the network by your visor key, with no domain or open port
 - [resolving-proxy.md](resolving-proxy.md) — the `.dmsg` / `.skynet` resolving SOCKS5 proxies (`skywire cli resolver`): reach visors and deployment services by public key over dmsg/skynet from a browser or `curl` — the supported way to view deployment-service data now that the CLI has no plain-HTTP fallback
 - [dmsg-lan-gateway.md](dmsg-lan-gateway.md) — turn one board with a visor into a `.dmsg` / `.skynet` gateway for your whole LAN (OpenWRT / DD-WRT), so any device reaches dmsg-only deployment services with no per-device skywire install (via `skywire autoconfig --dmsgweb-addr`)

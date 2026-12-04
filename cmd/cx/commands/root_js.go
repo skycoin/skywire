@@ -22,3 +22,6 @@ var RootCmd = &cobra.Command{
 		return errors.New("cx is not in the browser build of skywire, run it in a native skywire")
 	},
 }
+
+// AppRegister registers no cx app, since cx is not in the browser build.
+func AppRegister() {}
