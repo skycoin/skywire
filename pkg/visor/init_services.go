@@ -603,7 +603,9 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 	// TCP bounce. Falls back to the legacy localhost-dial path for
 	// ports registered via RegisterTCPPort (backward compat for
 	// user-managed forwarded ports).
-	if cMsg.Port > 0 && cMsg.Port <= 65535 {
+	// A serve entry the operator added wins over a hidden built-in on the same
+	// port, such as the pty host on 22, which would otherwise take an ssh forward.
+	if cMsg.Port > 0 && cMsg.Port <= 65535 && !servedOverHidden(v, cMsg.Port) {
 		if handler, ok := v.services.Get(uint16(cMsg.Port)); ok { //nolint:gosec
 			log.Debugf("Dispatching port %v via service registry", cMsg.Port)
 			sendError(log, remoteConn, nil)
@@ -681,6 +683,16 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		}()
 		forwardRawTCP(log, remoteConn, lHost)
 	}()
+}
+
+// servedOverHidden reports whether port has a skynet serve entry that should
+// take the stream instead of the hidden built-in handler on the same port.
+func servedOverHidden(v *Visor, port int) bool {
+	if !v.services.Hidden(uint16(port)) { //nolint:gosec
+		return false
+	}
+	fp := v.forwardedPorts.Get(port)
+	return fp != nil && fp.Skynet
 }
 
 // forwardRawTCP does bidirectional raw TCP proxying using io.Copy.

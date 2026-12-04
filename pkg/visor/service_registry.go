@@ -80,6 +80,13 @@ func (r *ServiceRegistry) Unregister(port uint16) {
 	r.mu.Unlock()
 }
 
+// Hidden reports whether port holds a handler added with RegisterHidden.
+func (r *ServiceRegistry) Hidden(port uint16) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.handlers[port].hidden
+}
+
 // Get returns the handler for port, or (nil, false) if unregistered.
 func (r *ServiceRegistry) Get(port uint16) (ConnHandler, bool) {
 	r.mu.RLock()
