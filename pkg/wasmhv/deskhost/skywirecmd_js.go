@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"syscall/js"
 	"time"
@@ -55,17 +56,22 @@ func runSkywireWasm(ctx context.Context, s *shell.Shell, hc *interp.HandlerConte
 		jsArgs[i] = a
 	}
 
-	sink := func(w func(p []byte) (int, error)) js.Func {
+	// A callback must not block: a write to a file is a jsfs call that needs
+	// the event loop this callback holds, so the bytes go to a writer goroutine.
+	sink := func(w io.Writer) (js.Func, *outputQueue) {
+		q := outputQueueStart(w)
 		return js.FuncOf(func(_ js.Value, cbArgs []js.Value) any {
 			buf := cbArgs[0]
 			b := make([]byte, buf.Get("length").Int())
 			js.CopyBytesToGo(b, buf)
-			_, _ = w(b) //nolint:errcheck
+			q.push(b)
 			return nil
-		})
+		}), q
 	}
-	outF := sink(hc.Stdout.Write)
-	errF := sink(hc.Stderr.Write)
+	outF, outQ := sink(hc.Stdout)
+	errF, errQ := sink(hc.Stderr)
+	defer outQ.drain()
+	defer errQ.drain()
 	defer outF.Release()
 	defer errF.Release()
 
@@ -267,4 +273,59 @@ func feedStdin(r io.Reader, stdin js.Value, exited <-chan struct{}) {
 			return
 		}
 	}
+}
+
+// outputQueue writes what a command prints, in order, from its own goroutine,
+// so the JS callback that receives the bytes never waits on the writer.
+type outputQueue struct {
+	mu      sync.Mutex
+	pending [][]byte
+	wake    chan struct{}
+	closed  bool
+	drained chan struct{}
+}
+
+func outputQueueStart(w io.Writer) *outputQueue {
+	q := &outputQueue{wake: make(chan struct{}, 1), drained: make(chan struct{})}
+	go func() {
+		defer close(q.drained)
+		for {
+			q.mu.Lock()
+			batch, closed := q.pending, q.closed
+			q.pending = nil
+			q.mu.Unlock()
+			for _, b := range batch {
+				_, _ = w.Write(b) //nolint:errcheck // as the command's own write would
+			}
+			if closed && len(batch) == 0 {
+				return
+			}
+			if len(batch) == 0 {
+				<-q.wake
+			}
+		}
+	}()
+	return q
+}
+
+func (q *outputQueue) push(b []byte) {
+	q.mu.Lock()
+	q.pending = append(q.pending, b)
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+// drain waits until everything pushed is written.
+func (q *outputQueue) drain() {
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+	<-q.drained
 }
