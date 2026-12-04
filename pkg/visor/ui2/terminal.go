@@ -1,3 +1,4 @@
+// Package ui2 pkg/visor/ui2/terminal.go c3-vis-core
 package ui2
 
 import (

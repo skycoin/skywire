@@ -1,3 +1,4 @@
+// Package clipty cmd/skywire-cli/commands/pty/whitelist.go c4-vis-cli
 package clipty
 
 import (
