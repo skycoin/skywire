@@ -1807,7 +1807,9 @@
     "title": "Select language"
   },
   "tabs-window": {
-    "title": "Change tab"
+    "title": "Change tab",
+    "more": "More",
+    "more-label": "More pages"
   },
   "vpn": {
     "title": "VPN Control Panel",

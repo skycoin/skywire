@@ -59,6 +59,8 @@ export function homeTabsData(): TabButtonData[] {
   // native hypervisor. `hidden` (not removal) keeps the tab array indices
   // stable so each page's fixed selectedTabIndex still lines up.
   const wasm = isWasmHvCore();
+  // Every tab after "Local Visor" is collapsible: when the strip does not fit
+  // on one row the top bar moves them into its "More" menu.
 
   return [
     // --- local: this hypervisor ---
@@ -68,15 +70,15 @@ export function homeTabsData(): TabButtonData[] {
     // serving visor's controls without hunting for it in the list; for a
     // serverless wasm tab this is the in-browser visor itself.
     { icon: 'router', label: 'nodes.local-visor-title', linkParts: ['/nodes', 'local'], group: 'local' },
-    { icon: 'monetization_on', label: 'nodes.rewards-title', linkParts: ['/nodes', 'rewards'], group: 'local', hidden: wasm },
-    { icon: 'memory', label: 'nodes.resources-title', linkParts: ['/nodes', 'resources'], group: 'local', hidden: wasm },
+    { icon: 'monetization_on', label: 'nodes.rewards-title', linkParts: ['/nodes', 'rewards'], group: 'local', hidden: wasm, collapsible: true },
+    { icon: 'memory', label: 'nodes.resources-title', linkParts: ['/nodes', 'resources'], group: 'local', hidden: wasm, collapsible: true },
     // --- network-wide ---
-    { icon: 'swap_horiz', label: 'nodes.transports-title', linkParts: ['/nodes', 'transports'], group: 'network' },
-    { icon: 'public', label: 'nodes.network-title', linkParts: ['/nodes', 'network'], group: 'network' },
-    { icon: 'bubble_chart', label: 'node.details.tpviz.title', linkParts: ['/nodes', 'visualizer'], group: 'network' },
-    { icon: 'check_circle', label: 'nodes.services-health-title', linkParts: ['/nodes', 'services-health'], group: 'network' },
-    { icon: 'schedule', label: 'nodes.uptime-title', linkParts: ['/nodes', 'uptime'], group: 'network' },
+    { icon: 'swap_horiz', label: 'nodes.transports-title', linkParts: ['/nodes', 'transports'], group: 'network', collapsible: true },
+    { icon: 'public', label: 'nodes.network-title', linkParts: ['/nodes', 'network'], group: 'network', collapsible: true },
+    { icon: 'bubble_chart', label: 'node.details.tpviz.title', linkParts: ['/nodes', 'visualizer'], group: 'network', collapsible: true },
+    { icon: 'check_circle', label: 'nodes.services-health-title', linkParts: ['/nodes', 'services-health'], group: 'network', collapsible: true },
+    { icon: 'schedule', label: 'nodes.uptime-title', linkParts: ['/nodes', 'uptime'], group: 'network', collapsible: true },
     // --- meta ---
-    { icon: 'settings', label: 'settings.title', linkParts: ['/settings'] },
+    { icon: 'settings', label: 'settings.title', linkParts: ['/settings'], collapsible: true },
   ];
 }
