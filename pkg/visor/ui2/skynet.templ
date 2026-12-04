@@ -81,6 +81,7 @@ templ SkynetBody(s Skynet) {
 				<label>{ T(ctx, "ui2.skynet.port") }<input type="number" name="port" min="1" max="65535" required/></label>
 				<label>{ T(ctx, "ui2.skynet.local-port") }<input type="number" name="local_port" min="1" max="65535"/></label>
 				<label>{ T(ctx, "ui2.skynet.target") }<input class="mono" name="proxy_addr" placeholder="127.0.0.1:3000"/></label>
+				<label>{ T(ctx, "ui2.skynet.model-key-file") }<input class="mono" name="model_key_file"/></label>
 				<label>{ T(ctx, "ui2.skynet.label") }<input name="label"/></label>
 				<label>{ T(ctx, "ui2.skynet.description") }<input name="description"/></label>
 				<label class="check"><input type="checkbox" name="skynet" value="1" checked/> { T(ctx, "ui2.skynet.skynet") }</label>
@@ -136,7 +137,9 @@ templ skynetPortRow(s Skynet, p visorapi.ForwardedPort) {
 	<tr>
 		<td class="num" data-label={ T(ctx, "ui2.skynet.port") }>{ itoa(p.Port) }</td>
 		<td class="mono small" data-label={ T(ctx, "ui2.skynet.target") }>
-			if p.ProxyAddr != "" {
+			if p.ModelKeyFile != "" {
+				{ T(ctx, "ui2.skynet.model-key-service") }
+			} else if p.ProxyAddr != "" {
 				{ p.ProxyAddr }
 			} else if p.LocalPort != 0 {
 				localhost:{ itoa(p.LocalPort) }

@@ -100,7 +100,7 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 				Port: port, LocalPort: local, ProxyAddr: strings.TrimSpace(r.FormValue("proxy_addr")),
 				Label: strings.TrimSpace(r.FormValue("label")), Description: strings.TrimSpace(r.FormValue("description")),
 				Skynet: r.FormValue("skynet") != "", DMSG: r.FormValue("dmsg") != "", ShowOnLanding: r.FormValue("show_on_landing") != "",
-				Whitelist: wl,
+				Whitelist: wl, ModelKeyFile: strings.TrimSpace(r.FormValue("model_key_file")),
 			}
 			ok = ui2CallAPI(w, r, hv.postRegisterForwardedPort(), fp)
 		case "toggle", "whitelist":

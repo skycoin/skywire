@@ -726,6 +726,10 @@ func (v *Visor) serveForwardConn(conn net.Conn, port, localPort int, transport s
 		v.serveOwnPages(conn)
 		return
 	}
+	if fp != nil && fp.ModelKeyFile != "" {
+		v.serveModelKey(conn, fp.ModelKeyFile, pk, pkOK)
+		return
+	}
 	// ProxyAddr wins when set so users can forward to an arbitrary
 	// IP:port instead of localhost:localPort.
 	target := fmt.Sprintf("localhost:%d", localPort)

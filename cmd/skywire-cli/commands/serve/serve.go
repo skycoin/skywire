@@ -23,6 +23,7 @@ package cliserve
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -46,6 +47,7 @@ var (
 	servePreserveHost bool
 	serveInjectPK     bool
 	serveVisorPages   bool
+	serveModelKeyFile string
 )
 
 func init() {
@@ -65,6 +67,9 @@ func init() {
 		"HTTP mode: inject the authenticated caller's PK as the X-Skywire-Remote-PK header "+
 			"(any client-supplied copy is stripped) so the backend can do per-PK auth. "+
 			"Bind the backend to loopback only — see docs/guides/skynet-website-auth.md")
+	servePortCmd.Flags().StringVar(&serveModelKeyFile, "model-key-file", "",
+		"serve the model key service instead of --to: POST /v1/messages goes to the Anthropic API with the key "+
+			"read from this file (mode 600), for the --whitelist peers only. The key is never logged")
 
 	serveWhitelistCmd.Flags().BoolVar(&whitelistForce, "force", false,
 		"confirm clearing a populated whitelist, which reopens the port to all authenticated peers")
@@ -129,7 +134,9 @@ Examples:
   serve add 3000 --to 9000 --label "blog"
   serve add 5432 --to 192.168.1.20:5432           # forward to a LAN service
   serve add 8443 --to nas.local:443 --landing=false
-  serve add 8000 --visor-pages                    # this visor's own page at <pk>.skynet:8000`,
+  serve add 8000 --visor-pages                    # this visor's own page at <pk>.skynet:8000
+  serve add 18560 --model-key-file ~/.config/anthropic.key --whitelist <pk>
+                                                  # a model for <pk> at http://<this pk>.dmsg:18560`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		port, err := strconv.Atoi(args[0])
@@ -158,6 +165,19 @@ Examples:
 		// when only a port is given.
 		if serveVisorPages && (serveTo != "" || port == 80) {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--visor-pages takes no --to, and port 80 has them already"))
+		}
+		if serveModelKeyFile != "" {
+			if err := modelKeyFlagsCheck(port); err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+			abs, err := filepath.Abs(serveModelKeyFile)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+			fp.ModelKeyFile = abs
+			if !cmd.Flags().Changed("landing") {
+				fp.ShowOnLanding = false
+			}
 		}
 		if serveTo != "" {
 			host, p, err := splitTo(serveTo)
@@ -381,6 +401,19 @@ func splitHostPort(s string) (string, string, error) {
 	return s[:idx], s[idx+1:], nil
 }
 
+// modelKeyFlagsCheck refuses flags that do not go with --model-key-file.
+func modelKeyFlagsCheck(port int) error {
+	switch {
+	case port == 80:
+		return fmt.Errorf("--model-key-file cannot take port 80, which the visor's landing page owns")
+	case serveTo != "" || serveVisorPages || serveInjectPK:
+		return fmt.Errorf("--model-key-file takes no --to, --visor-pages or --inject-pk")
+	case strings.TrimSpace(serveWhitelist) == "":
+		return fmt.Errorf("--model-key-file needs --whitelist, so that only those visors can use the key")
+	}
+	return nil
+}
+
 func listForwardedPorts(cmd *cobra.Command) {
 	rpcClient, err := clirpc.Client(cmd.Flags())
 	if err != nil {
@@ -402,6 +435,8 @@ func listForwardedPorts(cmd *cobra.Command) {
 		switch {
 		case p.VisorPages:
 			to = "visor pages"
+		case p.ModelKeyFile != "":
+			to = "model key service"
 		case to == "" && p.Port == 80 && p.LocalPort == 0:
 			to = "landing page"
 		case to == "":

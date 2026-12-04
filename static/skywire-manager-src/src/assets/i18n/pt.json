@@ -641,6 +641,10 @@
       "bad-metrics": "Não foi possível ler as métricas de transporte.",
       "bad-service-list": "Não foi possível ler a lista de serviços: {{ error }}",
       "app-not-removable": "A entrada {{ name }} não pode ser removida."
+    },
+    "skynet": {
+      "model-key-file": "Arquivo da chave do modelo, em vez de um destino (precisa de lista branca)",
+      "model-key-service": "serviço de chave do modelo"
     }
   }
 }

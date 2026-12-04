@@ -642,8 +642,8 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 	// Enforce per-port PK whitelist if one is set on the forwarded port.
 	// Fail-closed when a whitelist is set but the peer PK can't be
 	// determined — the alternative would silently bypass the gate.
+	remotePK, pkOK := remotePKFromForwardingConn(remoteConn)
 	if fp != nil && len(fp.Whitelist) > 0 {
-		remotePK, pkOK := remotePKFromForwardingConn(remoteConn)
 		if !pkOK {
 			log.WithField("port", cMsg.Port).
 				Warn("Rejected: cannot identify peer on whitelisted port")
@@ -656,6 +656,13 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 			sendError(log, remoteConn, fmt.Errorf("port :%v: not whitelisted", cMsg.Port))
 			return
 		}
+	}
+
+	// The model key service has no local service to check or dial.
+	if fp != nil && fp.ModelKeyFile != "" {
+		sendError(log, remoteConn, nil)
+		go v.serveModelKey(remoteConn, fp.ModelKeyFile, remotePK, pkOK)
+		return
 	}
 
 	// Skip the local-listener check when ProxyAddr points elsewhere —
@@ -674,6 +681,13 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 
 	// send nil error to indicate to the remote connection that everything is ok
 	sendError(log, remoteConn, nil)
+
+	// A .dmsg dial that a peer carried over skynet arrives here too, so the
+	// caller key header must be stamped on this path as well.
+	if fp != nil && fp.InjectPK {
+		go v.servePKInjectedForward(remoteConn, lHost, "skynet", remotePK, pkOK, fp.PreserveHost)
+		return
+	}
 
 	go func() {
 		defer func() {
