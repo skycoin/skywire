@@ -74,10 +74,14 @@ func TestConnectRawTCPSkynetReadsReadyByte(t *testing.T) {
 	if err := appnet.AddNetworker(appnet.TypeSkynet, networker); err != nil {
 		t.Fatal(err)
 	}
+	// The fake must not outlive the test. A later visor's skynet mirrors
+	// would bind on it and call its nil Listen methods.
 	t.Cleanup(func() {
-		if previousErr == nil {
-			_ = appnet.AddNetworker(appnet.TypeSkynet, previous) //nolint:errcheck
+		if previousErr != nil {
+			appnet.RemoveNetworker(appnet.TypeSkynet)
+			return
 		}
+		_ = appnet.AddNetworker(appnet.TypeSkynet, previous) //nolint:errcheck
 	})
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
