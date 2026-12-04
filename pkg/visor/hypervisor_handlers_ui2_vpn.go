@@ -2,9 +2,7 @@
 package visor
 
 import (
-	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -38,10 +36,15 @@ func (hv *Hypervisor) ui2VPNPickRoutes(r *httputil.Router) {
 }
 
 // ui2VPNServers lists the public servers the service discovery knows, read
-// through the same /api/services route the Angular picker calls.
+// through the same /api/services route the Angular picker calls. Without an
+// app it is the VPN client's servers page.
 func (hv *Hypervisor) ui2VPNServers() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		app := r.URL.Query().Get("app")
+		if app == "" {
+			ui2Redirect(w, r, "servers/public")
+			return
+		}
 		p := ui2.ServerPick{PK: r.PathValue("pk"), App: app, VPN: !strings.HasPrefix(app, "skysocks"), Q: r.URL.Query().Get("q")}
 		if f, err := ctx.API.AppFlags(app); err == nil {
 			for _, fl := range f.Flags {
@@ -54,33 +57,8 @@ func (hv *Hypervisor) ui2VPNServers() http.HandlerFunc {
 		if !p.VPN {
 			want, accept = "proxy", []string{"proxy", "skysocks"}
 		}
-		var all []ui2.ServerRow
-		if hv.tpvizServer == nil {
-			p.Err = hv.ui2T(r, "ui2.errors.no-service-discovery")
-		} else {
-			r2 := innerReq(r)
-			r2.URL.Path, r2.URL.RawQuery = "/api/services", "type="+want
-			cw := &captureWriter{h: http.Header{}, code: http.StatusOK}
-			hv.tpvizServer.Handler().ServeHTTP(cw, r2)
-			var m map[string]struct {
-				PK       string   `json:"pk"`
-				Services []string `json:"services"`
-				Country  string   `json:"country"`
-			}
-			if cw.code != http.StatusOK {
-				p.Err = cw.errText()
-			} else if err := json.Unmarshal(cw.body.Bytes(), &m); err != nil {
-				p.Err = "bad service list: " + err.Error()
-			}
-			for _, e := range m {
-				for _, s := range e.Services {
-					if slices.Contains(accept, s) {
-						all = append(all, ui2.ServerRow{PK: e.PK, Country: e.Country})
-						break
-					}
-				}
-			}
-		}
+		all, errText := hv.ui2ServiceServers(r, want, accept)
+		p.Err = errText
 		hv.render(w, r, ui2.ServerPicker(ui2.FilterServers(p, all)))
 	})
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/tpviz"
+	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/usermanager"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -103,6 +104,11 @@ type Hypervisor struct {
 	// write (hypervisor_known_visors.go).
 	knownMu      sync.Mutex
 	knownWritten []byte
+
+	// vpnSavedMu guards vpnSaved, the VPN client pages' saved servers and
+	// settings, nil until first read (hypervisor_vpn_saved.go).
+	vpnSavedMu sync.Mutex
+	vpnSaved   *ui2.VPNSaved
 
 	// chat holds the chat tab's profile cache and sent read receipts
 	// (hypervisor_handlers_ui2_chat.go).

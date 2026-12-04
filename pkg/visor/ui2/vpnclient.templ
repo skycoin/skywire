@@ -1,0 +1,486 @@
+package ui2
+
+import (
+	"context"
+	"strconv"
+)
+
+// vpnClientURL is a VPN client page or action of the visor pk.
+func vpnClientURL(pk, rest string) string { return VisorURL(pk, "vpn/"+rest) }
+
+// vpnClientPath is the path of a sub page. The servers page opens on the
+// public list, as the Angular servers route.
+func vpnClientPath(seg string) string {
+	if seg == "servers" {
+		return "servers/public"
+	}
+	return seg
+}
+
+// vpnClientHead is the title, the remote access warning and the sub page
+// tabs, as the Angular VPN top bar. It also carries the address ui2.js posts
+// the Angular UI's saved servers to.
+templ vpnClientHead(pk, page string, remote bool) {
+	<div class="head">
+		<h1>{ T(ctx, "vpn.title") }</h1>
+		<span class="spacer"></span>
+		<a class="btn sm" href={ templ.URL(VisorURL(pk, "vpn")) }><span class="mi">arrow_back</span>{ T(ctx, "node.tabs.vpn") }</a>
+	</div>
+	if remote {
+		<p class="alert"><span class="mi">error_outline</span> <strong>{ T(ctx, "vpn.remote-access-title") }</strong><br/><span class="small">{ T(ctx, "vpn.remote-access-text") }</span></p>
+	}
+	<nav class="subnav" aria-label={ T(ctx, "vpn.title") } data-vpn-import={ vpnClientURL(pk, "import") }>
+		@vpnClientTab(pk, page, "status", "vpn.start", "power_settings_new")
+		@vpnClientTab(pk, page, "servers", "vpn.servers", "dns")
+		@vpnClientTab(pk, page, "settings", "vpn.settings", "settings")
+	</nav>
+}
+
+templ vpnClientTab(pk, page, seg, label, icon string) {
+	<a class={ "btn sm", templ.KV("primary", page == seg) } href={ templ.URL(vpnClientURL(pk, vpnClientPath(seg))) } aria-current={ ariaCurrent(page == seg) }><span class="mi">{ icon }</span>{ T(ctx, label) }</a>
+}
+
+func ariaCurrent(on bool) string {
+	if on {
+		return "page"
+	}
+	return "false"
+}
+
+templ vpnNotInstalled(pk string) {
+	<p class="dim">{ T(ctx, "vpn-tab.client.not-configured") }</p>
+	<p><a class="btn sm" href={ templ.URL(VisorURL(pk, "apps/catalog")) }><span class="mi">apps</span>{ T(ctx, "apps.tabs.catalog") }</a></p>
+}
+
+// VPNStatusPage is the status page: the connection, its graphs and the
+// current IP.
+templ VPNStatusPage(v VPNClient) {
+	@VisorLayout(v.PK, "vpn") {
+		@vpnClientHead(v.PK, "status", v.Remote)
+		@ErrorBox(v.Err)
+		if !v.Installed && v.Err == "" {
+			@vpnNotInstalled(v.PK)
+		} else {
+			@VPNStatusLive(v)
+			<div class="ov">
+				if v.IPLookup {
+					<div class="ov-card" id="vpn-ip" hx-get={ vpnClientURL(v.PK, "ip") } hx-trigger="load">
+						@VPNIP(v.PK, "…", "…", false)
+					</div>
+				} else {
+					<div class="ov-card">
+						<div class="ov-title">{ T(ctx, "vpn.status-page.data.ip") }</div>
+						<div class="dim">{ T(ctx, "vpn.status-page.data.unavailable") }</div>
+					</div>
+				}
+				<div class="ov-card">
+					<div class="ov-title">{ T(ctx, "vpn.status-page.data.local-pk") }</div>
+					<div class="mono small key" data-copy={ v.PK } title={ T(ctx, "nodes.copy-key") }>{ v.PK }</div>
+					if v.PublicIP != "" {
+						<div class="small"><span class="dim">{ T(ctx, "node.details.node-info.public-ip") }</span> <span class="mono">{ v.PublicIP }</span> { v.Country }</div>
+					}
+				</div>
+			</div>
+			<div id="app-panel"></div>
+		}
+	}
+}
+
+// VPNIP is the current IP and its country as ip.skycoin.com sees the
+// hypervisor's host, as getIpData. failed marks a lookup that did not answer.
+templ VPNIP(pk, ip, country string, failed bool) {
+	<div class="ov-row">
+		<span class="ov-title">{ T(ctx, "vpn.status-page.data.ip") }</span>
+		<span class="spacer"></span>
+		<button class="icon-btn" type="button" hx-get={ vpnClientURL(pk, "ip") } hx-target="#vpn-ip" title={ T(ctx, "vpn.status-page.data.ip-refresh-info") } aria-label={ T(ctx, "vpn.status-page.data.ip-refresh-info") }><span class="mi">refresh</span></button>
+	</div>
+	<div class="ov-big mono">
+		{ ip }
+		if failed {
+			<span class="mi warn-text" title={ T(ctx, "vpn.status-page.data.ip-problem-info") }>warning</span>
+		}
+	</div>
+	<div class="small"><span class="dim">{ T(ctx, "vpn.status-page.data.country") }</span> { country }</div>
+}
+
+// VPNStatusLive is the part of the status page that polls every 3 seconds,
+// as the Angular client service does. Each poll carries the graph samples.
+templ VPNStatusLive(v VPNClient) {
+	<div id="vpn-live" hx-get={ vpnClientURL(v.PK, "status/live") } hx-trigger="every 3s [document.visibilityState === 'visible']" hx-swap="outerHTML" { vpnSample(v)... }>
+		<div class="card sub">
+			<div class="bar">
+				<span class={ "dot", vpnStateTone(v) }></span>
+				<div>
+					<div class="small dim">{ T(ctx, "vpn.connection-info.state-title") }</div>
+					<strong>{ T(ctx, v.State) }</strong>
+					<div class="small dim">{ T(ctx, v.State+"-info") }</div>
+				</div>
+				<span class="spacer"></span>
+				if v.Running {
+					if v.Conn.Live && v.Conn.DurationS > 0 {
+						<span class="small mono">{ DurationText(v.Conn.DurationS) }</span>
+					}
+					<button class="btn" type="button" hx-post={ vpnClientURL(v.PK, "stop") } hx-confirm={ T(ctx, "vpn.status-page.disconnect-confirmation") } hx-target="#vpn-live" hx-swap="outerHTML" disabled?={ v.State == "vpn.connection-info.state-disconnecting" }><span class="mi">power_settings_new</span>{ T(ctx, "vpn.status-page.disconnect") }</button>
+				}
+			</div>
+			if !v.Running {
+				if v.ServerPK == "" {
+					<p class="warn-text">{ T(ctx, "vpn.status-page.no-server") }</p>
+					<p><a class="btn primary" href={ templ.URL(vpnClientURL(v.PK, "servers/public")) }><span class="mi">dns</span>{ T(ctx, "vpn.servers") }</a></p>
+				} else {
+					<form class="bar" hx-post={ vpnClientURL(v.PK, "start") } hx-target="#vpn-live" hx-swap="outerHTML">
+						<span class="small dim">{ T(ctx, "vpn.status-page.route-options.title") }</span>
+						<label class="small" title={ T(ctx, "vpn.status-page.route-options.hops-info") }>{ T(ctx, "vpn.status-page.route-options.hops") } <input id="vpn-hops" hx-preserve class="narrow-num" type="number" name="hops" min="1" max={ itoa(VPNRouteOptionMax) } value="1"/></label>
+						<label class="small" title={ T(ctx, "vpn.status-page.route-options.mux-info") }>{ T(ctx, "vpn.status-page.route-options.mux") } <span class="dim">({ T(ctx, "vpn.status-page.route-options.experimental") })</span> <input id="vpn-mux" hx-preserve class="narrow-num" type="number" name="mux" min="1" max={ itoa(VPNRouteOptionMax) } value="1"/></label>
+						<span class="spacer"></span>
+						<button class="btn primary" type="submit" disabled?={ v.Server.Flag == VPNFlagBlocked }><span class="mi">play_arrow</span>{ T(ctx, "vpn.status-page.start-title") }</button>
+					</form>
+					if v.Server.Flag == VPNFlagBlocked {
+						<p class="error">{ T(ctx, "vpn.starting-blocked-server-error") }</p>
+					}
+				}
+			}
+			if v.LastError != "" {
+				<p class="error"><strong>{ T(ctx, "vpn.status-page.last-error") }</strong> { v.LastError }</p>
+			} else if v.Conn.Error != "" {
+				<p class="error"><strong>{ T(ctx, "vpn.status-page.last-error") }</strong> { v.Conn.Error }</p>
+			}
+		</div>
+		if v.ServerPK != "" {
+			<div class="card sub">
+				<div class="bar">
+					<span class="mi">dns</span>
+					<span class="small dim">{ T(ctx, "vpn.status-page.data.server") }</span>
+					<strong>{ v.ServerLabel() }</strong>
+					@vpnServerMarks(v.Server, true)
+					<span class="spacer"></span>
+					<a class="btn sm" href={ templ.URL(vpnClientURL(v.PK, "servers/public")) }><span class="mi">swap_horiz</span>{ T(ctx, "vpn.servers") }</a>
+					<button class="btn sm" type="button" hx-get={ vpnClientURL(v.PK, "servers/options?view=status&srv="+v.ServerPK) } hx-target="#app-panel" hx-swap="innerHTML" title={ T(ctx, "vpn.server-options.tooltip") }><span class="mi">more_vert</span>{ T(ctx, "vpn.server-options.tooltip") }</button>
+				</div>
+				if v.Server.PersonalNote != "" {
+					<p class="small"><span class="dim">{ T(ctx, "vpn.status-page.data.server-note") }</span> { v.Server.PersonalNote }</p>
+				}
+				if v.Server.Note != "" {
+					<p class="small"><span class="dim">{ T(ctx, "vpn.status-page.data.original-server-note") }</span> { v.Server.Note }</p>
+				}
+				<div class="small"><span class="dim">{ T(ctx, "vpn.status-page.data.remote-pk") }</span> <span class="mono key" data-copy={ v.ServerPK } title={ T(ctx, "nodes.copy-key") }>{ v.ServerPK }</span></div>
+			</div>
+		}
+		if v.Running && v.Conn.Live {
+			<div class="ov" data-charts="vpn-live">
+				@vpnChart("up", T(ctx, "vpn.status-page.upload-info"), v.ChartUnit(), v.SpeedText(v.Conn.UpBps), T(ctx, "vpn.status-page.total-data-label")+": "+v.VolumeText(v.Conn.Sent))
+				@vpnChart("down", T(ctx, "vpn.status-page.download-info"), v.ChartUnit(), v.SpeedText(v.Conn.DownBps), T(ctx, "vpn.status-page.total-data-label")+": "+v.VolumeText(v.Conn.Received))
+				@vpnChart("lat", T(ctx, "vpn.status-page.latency-info"), "ms", LatencyText(v.Conn.LatencyMS), "")
+			</div>
+		}
+	</div>
+}
+
+// vpnChart is a graph ui2.js draws from the samples of each poll.
+templ vpnChart(key, label, unit, now, sub string) {
+	<div class="ov-card chart" data-chart={ key } data-unit={ unit }>
+		<div class="small dim">{ label } <span class="chart-now">{ now }</span></div>
+		<svg viewBox="0 0 120 40" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1"></polyline></svg>
+		if sub != "" {
+			<div class="small dim">{ sub }</div>
+		}
+	</div>
+}
+
+// vpnSample puts the poll's figures where ui2.js reads them.
+func vpnSample(v VPNClient) templ.Attributes {
+	if !v.Running || !v.Conn.Live {
+		return templ.Attributes{}
+	}
+	return templ.Attributes{
+		"data-s-up":   v.chartSpeed(v.Conn.UpBps),
+		"data-s-down": v.chartSpeed(v.Conn.DownBps),
+		"data-s-lat":  strconv.FormatFloat(v.Conn.LatencyMS, 'f', 0, 64),
+	}
+}
+
+func vpnStateTone(v VPNClient) string {
+	switch {
+	case v.Connected():
+		return "on"
+	case v.Running:
+		return "warn"
+	case v.LastError != "":
+		return "err"
+	}
+	return "off"
+}
+
+// vpnServerMarks are the icons for a server's lists, as the Angular
+// server-conditions.
+templ vpnServerMarks(s VPNSavedServer, current bool) {
+	if current {
+		<span class="mi ok" title={ T(ctx, "vpn.server-conditions.selected-info") }>done</span>
+	}
+	if s.Flag == VPNFlagFavorite {
+		<span class="mi star" title={ T(ctx, "vpn.server-conditions.favorite-info") }>star</span>
+	}
+	if s.Flag == VPNFlagBlocked {
+		<span class="mi error" title={ T(ctx, "vpn.server-conditions.blocked-info") }>block</span>
+	}
+	if s.InHistory {
+		<span class="mi dim" title={ T(ctx, "vpn.server-conditions.history-info") }>history</span>
+	}
+}
+
+// VPNServersPage is the server lists page.
+templ VPNServersPage(l VPNServerList, remote bool) {
+	@VisorLayout(l.PK, "vpn") {
+		@vpnClientHead(l.PK, "servers", remote)
+		<nav class="subnav" aria-label={ T(ctx, "vpn.servers") }>
+			for _, s := range VPNServerLists {
+				<a class={ "btn sm", templ.KV("primary", s == l.List) } href={ templ.URL(vpnClientURL(l.PK, "servers/"+s)) }>{ T(ctx, "vpn.server-list.tabs."+s) }</a>
+			}
+			<span class="spacer"></span>
+			<button class="btn sm" type="button" hx-get={ vpnClientURL(l.PK, "servers/add") } hx-target="#app-panel" hx-swap="innerHTML"><span class="mi">add</span>{ T(ctx, "vpn.server-list.add-manually-info") }</button>
+		</nav>
+		<div id="app-panel"></div>
+		<div id="vpn-servers-scope" class="bar">
+			@ListSearch(vpnClientURL(l.PK, "servers/"+l.List+"/rows"), "#vpn-servers", "#vpn-servers-scope", T(ctx, "skysocks-tab.select-server.filter"), l.Pager.ListQuery)
+		</div>
+		@VPNServerRows(l)
+	}
+}
+
+// VPNServerRows is one list, refreshed after every change to it.
+templ VPNServerRows(l VPNServerList) {
+	<div id="vpn-servers" { oobAttrs(l.OOB)... }>
+		@ErrorBox(l.Err)
+		if len(l.Rows) == 0 {
+			<p class="dim">{ T(ctx, l.emptyKey()) }</p>
+		} else {
+			<div class="table-wrap">
+				<table class="list">
+					<thead>
+						<tr>
+							<th title={ T(ctx, "vpn.server-list.country-info") }>{ T(ctx, "vpn.server-list.country-small-table-label") }</th>
+							<th>{ T(ctx, "vpn.server-list.name-small-table-label") }</th>
+							<th title={ T(ctx, "vpn.server-list.public-key-info") }>{ T(ctx, "vpn.server-list.public-key-small-table-label") }</th>
+							if l.List == "history" {
+								<th title={ T(ctx, "vpn.server-list.date-info") }>{ T(ctx, "vpn.server-list.date-small-table-label") }</th>
+							}
+							<th title={ T(ctx, "vpn.server-list.note-info") }>{ T(ctx, "vpn.server-list.note-small-table-label") }</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, r := range l.Rows {
+							<tr class={ templ.KV("active", r.Current) }>
+								<td data-label={ T(ctx, "vpn.server-list.country-small-table-label") }>{ orDash(r.CountryCode) }</td>
+								<td data-label={ T(ctx, "vpn.server-list.name-small-table-label") }>
+									if r.Label() != r.PK {
+										{ r.Label() }
+									}
+									@vpnServerMarks(r.VPNSavedServer, r.Current)
+								</td>
+								<td data-label={ T(ctx, "vpn.server-list.public-key-small-table-label") }><span class="mono small key pk-full" data-copy={ r.PK } title={ T(ctx, "nodes.copy-key") }>{ r.PK }</span></td>
+								if l.List == "history" {
+									<td data-label={ T(ctx, "vpn.server-list.date-small-table-label") } class="small nowrap">{ vpnLastUsed(r.LastUsed) }</td>
+								}
+								<td data-label={ T(ctx, "vpn.server-list.note-small-table-label") } class="small">
+									if r.PersonalNote != "" && r.Note != "" {
+										{ T(ctx, "vpn.server-list.notes-info", "custom", r.PersonalNote, "original", r.Note) }
+									} else if r.PersonalNote != "" {
+										{ r.PersonalNote }
+									} else {
+										{ orDash(r.Note) }
+									}
+								</td>
+								<td class="actions">
+									<button class="btn sm primary" type="button" hx-post={ vpnClientURL(l.PK, "connect") } hx-vals={ jsonVals(map[string]string{"srv": r.PK}) } hx-confirm={ vpnConnectConfirm(ctx, l, r) } disabled?={ r.Flag == VPNFlagBlocked }>{ T(ctx, "skysocks-tab.select-server.use") }</button>
+									<button class="icon-btn" type="button" hx-get={ vpnClientURL(l.PK, "servers/options?view="+l.List+"&srv="+r.PK) } hx-target="#app-panel" hx-swap="innerHTML" title={ T(ctx, "vpn.server-options.tooltip") } aria-label={ T(ctx, "vpn.server-options.tooltip") }><span class="mi">more_vert</span></button>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		@PagerNav(l.Pager, vpnClientURL(l.PK, "servers/"+l.List+"/rows"), "#vpn-servers")
+	</div>
+}
+
+// vpnConnectConfirm is the question asked before switching servers, as
+// checkNewPk.
+func vpnConnectConfirm(ctx context.Context, l VPNServerList, r VPNServerRow) string {
+	switch {
+	case l.Running && !r.Current:
+		return T(ctx, "vpn.server-change.change-server-while-connected-confirmation")
+	case !l.Running && r.Current:
+		return T(ctx, "vpn.server-change.start-same-server-confirmation")
+	}
+	return ""
+}
+
+// VPNServerOptions is the options panel of one server: its lists, custom
+// name and personal note, as VpnHelpers.openServerOptions. view is the page
+// or list it was opened from, redrawn after a change.
+templ VPNServerOptions(pk, view string, s VPNSavedServer, current, running bool) {
+	<section class="card sub" id="vpn-server-options">
+		<div class="head">
+			<h2>{ VPNServerLabel(s, s.PK) }</h2>
+			<span class="spacer"></span>
+			<button class="icon-btn" type="button" data-clear="#app-panel" aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+		</div>
+		<p class="mono small key">{ s.PK }</p>
+		<div class="bar">
+			if s.Flag != VPNFlagFavorite {
+				@vpnFlagBtn(pk, view, s.PK, VPNFlagFavorite, "star", "vpn.server-options.make-favorite", vpnIf(s.Flag == VPNFlagBlocked, "vpn.server-options.make-favorite-confirmation"))
+			} else {
+				@vpnFlagBtn(pk, view, s.PK, VPNFlagNone, "star_outline", "vpn.server-options.remove-from-favorites", "")
+			}
+			if s.Flag != VPNFlagBlocked {
+				@vpnFlagBtn(pk, view, s.PK, VPNFlagBlocked, "pan_tool", "vpn.server-options.block", vpnBlockConfirm(s, current, running))
+			} else {
+				@vpnFlagBtn(pk, view, s.PK, VPNFlagNone, "thumb_up", "vpn.server-options.unblock", "")
+			}
+			if s.InHistory {
+				<button class="btn sm" type="button" hx-post={ vpnClientURL(pk, "servers/history-remove") } hx-vals={ jsonVals(map[string]string{"srv": s.PK, "view": view}) } hx-confirm={ T(ctx, "vpn.server-options.remove-from-history-confirmation") } hx-target="#app-panel" hx-swap="innerHTML"><span class="mi">delete</span>{ T(ctx, "vpn.server-options.remove-from-history") }</button>
+			}
+		</div>
+		<form class="form narrow-form" hx-post={ vpnClientURL(pk, "servers/edit") } hx-target="#app-panel" hx-swap="innerHTML">
+			<input type="hidden" name="srv" value={ s.PK }/>
+			<input type="hidden" name="view" value={ view }/>
+			<label>{ T(ctx, "vpn.server-options.edit-value.name-label") }<input name="name" maxlength="100" value={ s.CustomName }/></label>
+			<label>{ T(ctx, "vpn.server-options.edit-value.note-label") }<input name="note" maxlength="100" value={ s.PersonalNote }/></label>
+			<div class="bar"><button class="btn primary" type="submit">{ T(ctx, "vpn.server-options.edit-value.apply-button") }</button></div>
+		</form>
+	</section>
+}
+
+func vpnIf(on bool, key string) string {
+	if on {
+		return key
+	}
+	return ""
+}
+
+// vpnBlockConfirm is the question asked before blocking, as
+// VpnHelpers.makeBlocked.
+func vpnBlockConfirm(s VPNSavedServer, current, running bool) string {
+	switch {
+	case current && running && s.Flag == VPNFlagFavorite:
+		return "vpn.server-options.block-selected-favorite-confirmation"
+	case current && running:
+		return "vpn.server-options.block-selected-confirmation"
+	case s.Flag == VPNFlagFavorite:
+		return "vpn.server-options.block-confirmation"
+	}
+	return ""
+}
+
+templ vpnFlagBtn(pk, view, srv, flag, icon, label, confirm string) {
+	<button class="btn sm" type="button" hx-post={ vpnClientURL(pk, "servers/flag") } hx-vals={ jsonVals(map[string]string{"srv": srv, "flag": flag, "view": view}) } hx-confirm={ vpnConfirmText(ctx, confirm) } hx-target="#app-panel" hx-swap="innerHTML"><span class="mi">{ icon }</span>{ T(ctx, label) }</button>
+}
+
+func vpnConfirmText(ctx context.Context, key string) string {
+	if key == "" {
+		return ""
+	}
+	return T(ctx, key)
+}
+
+// VPNServerAdd is the form for a server entered by hand, as
+// add-vpn-server.component.ts.
+templ VPNServerAdd(pk, errMsg string) {
+	<section class="card sub" id="vpn-server-add">
+		<div class="head">
+			<h2>{ T(ctx, "vpn.server-list.add-server-dialog.title") }</h2>
+			<span class="spacer"></span>
+			<button class="icon-btn" type="button" data-clear="#app-panel" aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+		</div>
+		@ErrorBox(errMsg)
+		<form class="form narrow-form" hx-post={ vpnClientURL(pk, "servers/add") } hx-target="#app-panel" hx-swap="innerHTML">
+			<label>{ T(ctx, "vpn.server-list.add-server-dialog.pk-label") }<input class="mono" name="srv" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}" autocomplete="off"/></label>
+			<label>{ T(ctx, "vpn.server-list.add-server-dialog.name-label") }<input name="name" maxlength="100"/></label>
+			<label>{ T(ctx, "vpn.server-list.add-server-dialog.note-label") }<input name="note" maxlength="100"/></label>
+			<div class="bar"><button class="btn primary" type="submit">{ T(ctx, "vpn.server-list.add-server-dialog.use-server-button") }</button></div>
+		</form>
+	</section>
+}
+
+// VPNSettingsPage is the settings page.
+templ VPNSettingsPage(v VPNClient) {
+	@VisorLayout(v.PK, "vpn") {
+		@vpnClientHead(v.PK, "settings", v.Remote)
+		if !v.Installed && v.Err == "" {
+			@vpnNotInstalled(v.PK)
+		} else {
+			@VPNSettings(v, "")
+		}
+	}
+}
+
+// VPNSettings is the settings table, as vpn-settings.component.html.
+templ VPNSettings(v VPNClient, errMsg string) {
+	<div id="vpn-settings">
+		@ErrorBox(v.Err)
+		@ErrorBox(errMsg)
+		<table class="list">
+			<thead>
+				<tr>
+					<th>{ T(ctx, "vpn.settings-page.setting-small-table-label") }</th>
+					<th>{ T(ctx, "vpn.settings-page.value-small-table-label") }</th>
+				</tr>
+			</thead>
+			<tbody>
+				<tr>
+					<td>{ T(ctx, "vpn.settings-page.killswitch") }<div class="small dim">{ T(ctx, "vpn.settings-page.killswitch-info") }</div></td>
+					<td>
+						@vpnSwitch(v.PK, "settings/killswitch", "vpn.settings-page.killswitch", v.Killswitch, vpnConfirmText(ctx, vpnIf(v.Running, "vpn.settings-page.change-while-connected-confirmation")))
+					</td>
+				</tr>
+				<tr>
+					<td>{ T(ctx, "vpn.settings-page.get-ip") }<div class="small dim">{ T(ctx, "vpn.settings-page.get-ip-info") }</div></td>
+					<td>
+						@vpnSwitch(v.PK, "settings/get-ip", "vpn.settings-page.get-ip", v.IPLookup, "")
+					</td>
+				</tr>
+				<tr>
+					<td>{ T(ctx, "vpn.settings-page.data-units") }<div class="small dim">{ T(ctx, "vpn.settings-page.data-units-info") }</div></td>
+					<td>
+						<select name="units" aria-label={ T(ctx, "vpn.settings-page.data-units-modal.title") } hx-post={ vpnClientURL(v.PK, "settings/units") } hx-trigger="change" hx-target="#vpn-settings" hx-swap="outerHTML">
+							for _, u := range VPNUnitsAll {
+								<option value={ u } selected?={ u == v.Units }>{ T(ctx, VPNUnitsKey(u)) }</option>
+							}
+						</select>
+					</td>
+				</tr>
+				<tr>
+					<td>{ T(ctx, "vpn.settings-page.minimum-hops") }<div class="small dim">{ T(ctx, "vpn.settings-page.minimum-hops-info") }</div></td>
+					<td>
+						<form class="bar" hx-post={ vpnClientURL(v.PK, "settings/min-hops") } hx-target="#vpn-settings" hx-swap="outerHTML">
+							<input class="narrow-num" type="number" name="hops" min="0" max="999" value={ itoa(v.MinHops) } required aria-label={ T(ctx, "vpn.settings-page.minimum-hops") }/>
+							<button class="btn sm" type="submit">{ T(ctx, "common.save") }</button>
+						</form>
+					</td>
+				</tr>
+				<tr>
+					<td>{ T(ctx, "vpn.settings-page.dns") }<div class="small dim">{ T(ctx, "vpn.settings-page.dns-info") }</div></td>
+					<td>
+						<form class="bar" hx-post={ vpnClientURL(v.PK, "settings/dns") } hx-target="#vpn-settings" hx-swap="outerHTML" hx-confirm={ vpnConfirmText(ctx, vpnIf(v.Running, "vpn.settings-page.change-while-connected-confirmation")) }>
+							<input class="mono" name="dns" value={ v.DNS } placeholder={ T(ctx, "vpn.settings-page.setting-none") } aria-label={ T(ctx, "vpn.dns-config.ip") }/>
+							<button class="btn sm" type="submit">{ T(ctx, "vpn.dns-config.save-config-button") }</button>
+						</form>
+					</td>
+				</tr>
+			</tbody>
+		</table>
+	</div>
+}
+
+templ vpnSwitch(pk, action, label string, on bool, confirm string) {
+	<button class={ "switch", templ.KV("on", on) } type="button" role="switch" aria-label={ T(ctx, label) } aria-checked={ strconv.FormatBool(on) } hx-post={ vpnClientURL(pk, action) } hx-vals={ jsonVals(map[string]string{"on": strconv.FormatBool(!on)}) } hx-confirm={ confirm } hx-target="#vpn-settings" hx-swap="outerHTML"><span></span></button>
+	<span class="small">
+		if on {
+			{ T(ctx, "vpn.settings-page.setting-on") }
+		} else {
+			{ T(ctx, "vpn.settings-page.setting-off") }
+		}
+	</span>
+}

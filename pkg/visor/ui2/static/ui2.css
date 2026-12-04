@@ -391,6 +391,7 @@ input.invalid { border-color: rgb(var(--rose)); }
 .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .list th.state, .list td.state { width: 28px; padding-right: 0; }
 .lbl-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pk-full { display: inline-block; min-width: 18ch; word-break: break-all; }
 .pk-line { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
 .pk-text {
   display: inline-block; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

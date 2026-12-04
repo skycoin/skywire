@@ -81,6 +81,7 @@ func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 		hv.ui2SkynetRoutes(r)
 		hv.ui2VPNRoutes(r)
 		hv.ui2VPNPickRoutes(r)
+		hv.ui2VPNClientRoutes(r)
 		hv.ui2RewardsRoutes(r)
 		hv.ui2DmsgRoutes(r)
 		hv.ui2SettingsRoutes(r)
@@ -196,7 +197,11 @@ func (hv *Hypervisor) ui2Auth(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		ui2Redirect(w, r, ui2.BaseFor(r.URL.Path)+"login")
+		loc := ui2.BaseFor(r.URL.Path) + "login"
+		if next := ui2LoginNext(r.URL.Path); next != "" {
+			loc += "?next=" + url.QueryEscape(next)
+		}
+		ui2Redirect(w, r, loc)
 	})
 }
 
@@ -336,7 +341,7 @@ func (hv *Hypervisor) ui2LoginPage() http.HandlerFunc {
 			ui2Redirect(w, r, "./")
 			return
 		}
-		hv.render(w, r, ui2.LoginPage(!hv.users.AdminExists(), ""))
+		hv.render(w, r, ui2.LoginPage(!hv.users.AdminExists(), ui2LoginNext(r.URL.Query().Get("next")), ""))
 	}
 }
 
@@ -358,8 +363,9 @@ func (hv *Hypervisor) ui2LoginPost() http.HandlerFunc {
 			Password string `json:"password"`
 		}{r.PostForm.Get("username"), r.PostForm.Get("password")}
 		create := r.PostForm.Get("create") != "" && !hv.users.AdminExists()
+		next := ui2LoginNext(r.PostForm.Get("next"))
 		fail := func(msg string) {
-			hv.renderStatus(w, r, http.StatusUnauthorized, ui2.LoginPage(create, msg))
+			hv.renderStatus(w, r, http.StatusUnauthorized, ui2.LoginPage(create, next, msg))
 		}
 		if create {
 			if creds.Password != r.PostForm.Get("confirm") {
@@ -377,6 +383,8 @@ func (hv *Hypervisor) ui2LoginPost() http.HandlerFunc {
 			fail(hv.ui2T(r, "login.incorrect-password"))
 		case cw.code != http.StatusOK:
 			fail(cw.errText())
+		case next != "":
+			ui2Redirect(w, r, next)
 		default:
 			ui2Redirect(w, r, "./")
 		}
