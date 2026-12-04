@@ -270,7 +270,7 @@ and the CSRF check.
 | balances, addresses, history, outputs, pending | yes | rendered by the hypervisor |
 | send, sign, broadcast, unsigned and raw transactions | yes | signed in the page |
 | Skywallet hardware wallet | partial | the pages and `hw/list` are served, not checked with a device |
-| coin node choice | yes | the `skywire-coin-node` cookie, which the coin node page sets |
+| coin node choice | partial | the deployment default or a skycoin-daemon app of this visor, named by the `skywire-coin-node` cookie. Any other node reads the default |
 | BTC and other coins | no | Skycoin only. The Angular wallet's coin picker needs skycoin-web |
 
 ### Wasm visor, desk and tours
