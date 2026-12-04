@@ -2193,7 +2193,9 @@
       "connect": "连接",
       "disconnect": "断开连接",
       "bad-port": "请输入有效的端口（1-65535）。",
-      "bad-pk": "无效的公钥：{{ pk }}"
+      "bad-pk": "无效的公钥：{{ pk }}",
+      "model-key-file": "模型密钥文件，代替目标（需要白名单）",
+      "model-key-service": "模型密钥服务"
     },
     "refresh-rate": "刷新频率",
     "refresh-help": "节点列表的刷新频率。",

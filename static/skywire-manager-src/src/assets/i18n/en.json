@@ -2193,7 +2193,9 @@
       "connect": "Connect",
       "disconnect": "Disconnect",
       "bad-port": "Enter a valid port (1-65535).",
-      "bad-pk": "Invalid public key: {{ pk }}"
+      "bad-pk": "Invalid public key: {{ pk }}",
+      "model-key-file": "Model key file, instead of a target (needs a whitelist)",
+      "model-key-service": "model key service"
     },
     "refresh-rate": "Refresh rate",
     "refresh-help": "How often the visor list updates.",

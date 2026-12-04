@@ -44,7 +44,7 @@ func PtyFsMountsWrite(c API, mounts []visorconfig.PtyFsMount) error {
 
 // PtyFsMountsUpsert returns mounts with m added, or replacing the one at m.Dir.
 func PtyFsMountsUpsert(mounts []visorconfig.PtyFsMount, m visorconfig.PtyFsMount) []visorconfig.PtyFsMount {
-	out := make([]visorconfig.PtyFsMount, 0, len(mounts)+1)
+	out := make([]visorconfig.PtyFsMount, 0, len(mounts))
 	for _, e := range mounts {
 		if e.Dir != m.Dir {
 			out = append(out, e)

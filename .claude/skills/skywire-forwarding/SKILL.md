@@ -34,7 +34,8 @@ Flags change often. Run `<cmd> --help` for the current list and `skywire doc` fo
 ## serve
 - `skywire cli serve add <port> --to <host:port|port>` exposes a local port on the visor's .skynet and .dmsg face. Options are `--label`, `--desc`, `--skynet`, `--dmsg`, `--landing`, `--preserve-host`, `--inject-pk`, `--whitelist <pk-csv>`.
 - `serve` or `serve ls` lists, `serve rm <port>` removes, `serve whitelist <port> <pk-csv|clear|none>` edits the whitelist in place, `serve vhost` serves local sites on port 80 by Host header.
-- Port 80 is the dmsghttp landing server. `--preserve-host` is for vhost backends. `--inject-pk` adds `X-Skywire-Remote-PK` for per key backend auth.
+- Port 80 is the dmsghttp landing server. `--preserve-host` is for vhost backends. `--inject-pk` adds `X-Skywire-Remote-PK` for per key backend auth, on both the dmsg and the skynet path.
+- `serve add <port> --model-key-file <path> --whitelist <pks>` is the model key service. It answers only `POST /v1/messages` for the listed visors and forwards it to the Anthropic API with the key from the file, which must be mode 600. The key never leaves the visor and is never logged; a browser desk points `cx-agent ++model-backend-url=http://<pk>.dmsg:<port>` at it.
 
 ## Resolving SOCKS proxy
 - `skywire cli resolver up` starts the dmsgweb SOCKS on `127.0.0.1:4445` and the skynetweb SOCKS on `127.0.0.1:4446`, chained dmsg to skynet to `--upstream`. Options are `--dmsg-only`, `--skynet-only`, `--no-chain`, `--bind`. `resolver down` stops it and bare `resolver` shows status.

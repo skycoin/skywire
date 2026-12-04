@@ -640,6 +640,10 @@
       "bad-metrics": "Die Transportmetriken konnten nicht gelesen werden.",
       "bad-service-list": "Die Dienstliste konnte nicht gelesen werden: {{ error }}",
       "app-not-removable": "Der Eintrag {{ name }} kann nicht entfernt werden."
+    },
+    "skynet": {
+      "model-key-file": "Modellschlüssel-Datei statt eines Ziels (braucht eine Whitelist)",
+      "model-key-service": "Modellschlüssel-Dienst"
     }
   }
 }

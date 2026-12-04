@@ -1401,6 +1401,10 @@ type ForwardedPort struct {
 	// VisorPages serves the visor's own pages on this port instead of a local
 	// service.
 	VisorPages bool `json:"visor_pages,omitempty"`
+	// ModelKeyFile makes this port the model key service: it answers POST
+	// /v1/messages for the whitelisted peers, adding the key read from this
+	// file, so they can use a model without holding its key.
+	ModelKeyFile string `json:"model_key_file,omitempty"`
 	// Vhosts are sites on port 80 chosen by the request's Host, each a local
 	// service reverse-proxied without Caddy. Set on the port 80 entry.
 	Vhosts []Vhost `json:"vhosts,omitempty"`

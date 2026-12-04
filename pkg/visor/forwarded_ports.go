@@ -44,6 +44,9 @@ func (fp *ForwardedPorts) Register(p visorapi.ForwardedPort) error {
 	if p.Port < 1 || p.Port > 65535 {
 		return fmt.Errorf("invalid port %d", p.Port)
 	}
+	if p.ModelKeyFile != "" && len(p.Whitelist) == 0 {
+		return errModelKeyNoWhitelist
+	}
 	fp.mu.Lock()
 	fp.ports[p.Port] = &p
 	fp.mu.Unlock()
