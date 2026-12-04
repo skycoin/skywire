@@ -121,6 +121,14 @@ func ResolveNetworker(t Type) (Networker, error) {
 	return n, nil
 }
 
+// RemoveNetworker removes the Networker registered for `t`, if any.
+func RemoveNetworker(t Type) {
+	networkersMx.Lock()
+	defer networkersMx.Unlock()
+
+	delete(networkers, t)
+}
+
 // ClearNetworkers removes all the stored networkers.
 func ClearNetworkers() {
 	networkersMx.Lock()
