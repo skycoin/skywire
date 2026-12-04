@@ -592,10 +592,10 @@ templ ChatRoomInfo(c Chat) {
 										<span class="dim">({ T(ctx, "skychat.you") })</span>
 									}
 								</div>
-								<div class="tg-member-key mono" data-copy={ m.PK } title={ m.PK }>{ chatShortKey(m.PK) }</div>
+								<div class="tg-member-key mono" data-copy={ m.PK } title={ m.PK }>{ m.PK }</div>
 							} else {
 								<div class="tg-name mono" data-copy={ m.PK } title={ m.PK }>
-									<span data-label-for={ m.PK }>{ chatShortKey(m.PK) }</span>
+									<span data-label-for={ m.PK }>{ m.PK }</span>
 									if m.Self {
 										<span class="dim">({ T(ctx, "skychat.you") })</span>
 									}
@@ -685,7 +685,7 @@ templ chatMentionPop(c Chat) {
 					@chatAvatar(m.PK, m.Name, c.avatarURL(m.PK), "xs")
 					<span class="tg-mention-name">{ c.LabelOf(m.PK) }</span>
 					if m.Name != "" {
-						<span class="tg-mention-key mono">{ chatShortKey(m.PK) }</span>
+						<span class="tg-mention-key mono">{ m.PK }</span>
 					}
 				</button>
 			}
@@ -946,13 +946,12 @@ templ chatRoomSettings(c Chat) {
 	</div>
 }
 
-// chatSender labels a room bubble: the sender's name, or the start and end
-// of the key, with the whole key on hover.
+// chatSender labels a room bubble: the sender's name, or the whole key.
 templ chatSender(name, pk, hue string) {
 	if name != "" {
 		<span class={ "tg-from", hue } title={ pk }>{ name }</span>
 	} else {
-		<span class={ "tg-from", "mono", hue } title={ pk } data-label-for={ pk }>{ chatShortKey(pk) }</span>
+		<span class={ "tg-from", "mono", hue } title={ pk } data-label-for={ pk }>{ pk }</span>
 	}
 }
 

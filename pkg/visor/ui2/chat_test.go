@@ -212,7 +212,7 @@ func TestChatSenderAndRole(t *testing.T) {
 	require.Equal(t, "admin", c.MyRole())
 	out := renderEN(t, ChatPage(c))
 	require.Contains(t, out, "· admin<")
-	require.Contains(t, out, ">"+peer.Hex()[:8]+"…"+peer.Hex()[62:]+"<")
+	require.Contains(t, out, ">"+peer.Hex()+"<")
 	require.Contains(t, out, `title="`+peer.Hex()+`"`)
 	c.Names = map[string]string{peer.Hex(): "Bob"}
 	require.Contains(t, renderEN(t, ChatRoomLog(c)), ">Bob<")

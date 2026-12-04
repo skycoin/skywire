@@ -400,8 +400,8 @@ input.invalid { border-color: rgb(var(--rose)); }
 .pk-full { display: inline-block; min-width: 18ch; word-break: break-all; }
 .pk-line { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
 .pk-text {
-  display: inline-block; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  word-break: normal; vertical-align: middle; cursor: text;
+  display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace; vertical-align: middle; cursor: text;
 }
 .list tr.child:not(.open) { display: none; }
 .list tr.child td.name { padding-left: 32px; position: relative; }
@@ -411,9 +411,7 @@ input.invalid { border-color: rgb(var(--rose)); }
 }
 [data-node-toggle] .mi { transition: transform 0.15s; }
 [data-node-toggle][aria-expanded="true"] .mi { transform: rotate(90deg); }
-@media (min-width: 1200px) { .pk-text { max-width: 30ch; } }
 @media (max-width: 600px) {
-  .pk-text { max-width: none; white-space: normal; word-break: break-all; }
   .pk-line { display: flex; align-items: flex-start; }
   .list td.state { width: auto; }
   .list tr.child td.name { padding-left: 8px; }
@@ -470,10 +468,10 @@ fieldset.choice legend { padding: 0; margin-bottom: 4px; }
 /* every visor's uptime */
 .fleet-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 .fleet-legend .fb { display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
-.fleet-row { display: grid; grid-template-columns: minmax(0, 22ch) 52px 1fr 52px; align-items: center; gap: 8px; margin: 2px 0; }
+.fleet-row { display: grid; grid-template-columns: minmax(0, 68ch) 52px 1fr 52px; align-items: center; gap: 8px; margin: 2px 0; }
 .fleet-pk { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .fleet-pk .dot { flex: none; }
-.fleet-pk a, .fleet-pk span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-pk a, .fleet-pk span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .fleet-bar { display: flex; height: 12px; border-radius: 3px; overflow: hidden; background: rgba(var(--fg), 0.06); position: relative; }
 .fleet-bar.ticks { background: none; height: 14px; overflow: visible; }
 .fleet-bar .tick { position: absolute; transform: translateX(-50%); }
@@ -690,7 +688,7 @@ a.tg-menu-item { text-decoration: none; }
 .tg-member .icon-btn .mi { font-size: 18px; }
 .tg-member-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .tg-member-text .tg-name { flex: none; }
-.tg-member-key { font-size: 0.75em; color: rgba(var(--fg), 0.6); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-member-key { font-size: 0.75em; color: rgba(var(--fg), 0.6); cursor: pointer; overflow-wrap: anywhere; }
 
 .tg-mention { color: var(--tg-mention); font-weight: 600; }
 .tg-mention.me { padding: 0 3px; border-radius: 4px; background: var(--tg-mention-bg); }
@@ -760,7 +758,6 @@ form.tg-compose { position: relative; }
 }
 .chat-voice { display: flex; flex-direction: column; gap: 6px; }
 .voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.voice-row .pk-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 40ch; }
 .voice-row.ring, .voice-row.incall { padding: 6px 10px; border-radius: 8px; border: 1px solid rgb(var(--green)); }
 .voice-row.incall .mi:first-child { color: rgb(var(--green)); }
 .voice-meter { width: 180px; max-width: 100%; height: 22px; }
@@ -768,7 +765,6 @@ form.tg-compose { position: relative; }
 .bw-row { border-bottom: 1px solid rgba(var(--fg), 0.1); padding: 6px 0; }
 .bw-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; cursor: pointer; list-style: none; }
 .bw-head::-webkit-details-marker { display: none; }
-.bw-head .pk-text { max-width: 22ch; }
 .bw-row h3 { margin: 10px 0 4px; }
 
 /* network view */
@@ -880,3 +876,8 @@ input.tg-switch:checked::after { left: 21px; }
 html[data-embed] header.top { display: none; }
 html[data-embed] main { padding: 8px 12px; max-width: none; }
 html[data-embed] main > .card { border: 0; box-shadow: none; padding: 4px 0; border-radius: 0; }
+
+/* a public key is always shown whole and wraps instead of being cut */
+.tg-name.mono, .tg-title.mono, .tg-sub.mono, .tg-from.mono, .tg-member-key, .tg-mention-key {
+  overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere;
+}

@@ -174,9 +174,19 @@ func chatClip(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	b := []rune(s)
 	if len(b) > n {
-		return string(b[:n]) + "…"
+		for n < len(b) && chatHexRune(b[n]) && chatHexRune(b[n-1]) {
+			n++
+		}
+		if n < len(b) {
+			return string(b[:n]) + "…"
+		}
 	}
 	return s
+}
+
+// chatHexRune is whether r is a hex digit, so a clip never cuts a key.
+func chatHexRune(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F'
 }
 
 func chatTime(t time.Time) string {
@@ -1028,14 +1038,6 @@ func b01Approval(on bool) string {
 	return "approval-on"
 }
 
-// chatShortKey is the first 8 and last 4 characters of a key.
-func chatShortKey(pk string) string {
-	if len(pk) <= 12 {
-		return pk
-	}
-	return pk[:8] + "…" + pk[len(pk)-4:]
-}
-
 // MyRole is this visor's role in the open room: owner, admin from the
 // room's admin list, or member.
 func (c Chat) MyRole() string {
@@ -1054,12 +1056,12 @@ func (c Chat) MyRole() string {
 }
 
 // LabelOf is how the page names a key: its contact or profile name, else
-// the start and end of the key.
+// the whole key.
 func (c Chat) LabelOf(pk string) string {
 	if n := c.NameOf(pk); n != "" {
 		return n
 	}
-	return chatShortKey(pk)
+	return pk
 }
 
 // ChatTextPart is a piece of a bubble's text: plain text, a mention of PK

@@ -51,7 +51,7 @@ func TestChatMentions(t *testing.T) {
 	out := renderEN(t, ChatPage(c))
 	require.Contains(t, out, `class="tg-msg first last mention"`)
 	require.Contains(t, out, `class="tg-mention me" title="`+me.Hex()+`">@Me</span>`)
-	require.Contains(t, out, ">@"+chatShortKey(carol.Hex())+"</span>")
+	require.Contains(t, out, ">@"+carol.Hex()+"</span>")
 	require.NotContains(t, out, "@"+me.Hex(), "the raw key is not shown")
 	require.Contains(t, out, "data-at-badge")
 	require.Contains(t, out, `data-at="`)
@@ -61,7 +61,7 @@ func TestChatMentions(t *testing.T) {
 
 	c.Mode = "groups"
 	c.AllGMsgs = c.GMsgs[:1]
-	require.Equal(t, "Bob: hey @Me see @"+chatShortKey(carol.Hex()), c.RoomRows()[0].Preview)
+	require.Equal(t, "Bob: hey @Me see @"+carol.Hex(), c.RoomRows()[0].Preview)
 }
 
 func TestChatMemberContacts(t *testing.T) {
@@ -84,5 +84,5 @@ func TestChatMemberContacts(t *testing.T) {
 	require.Contains(t, out, `&#34;peer&#34;:&#34;`+carol.Hex())
 	require.Contains(t, out, `&#34;peer&#34;:&#34;`+dave.Hex())
 	require.NotContains(t, out, `&#34;peer&#34;:&#34;`+bob.Hex())
-	require.Contains(t, out, `data-label-for="`+dave.Hex()+`">`+chatShortKey(dave.Hex())+`<`)
+	require.Contains(t, out, `data-label-for="`+dave.Hex()+`">`+dave.Hex()+`<`)
 }
