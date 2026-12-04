@@ -24,6 +24,7 @@ func TestUI2VPN(t *testing.T) {
 	require.Contains(t, body, `"run":"","view":"vpn"`, "the running client offers stop")
 	require.Contains(t, body, "The vpn-server app is not configured on this visor.")
 	require.NotContains(t, body, "<iframe")
+	require.Contains(t, body, `/vpn/status"`, "the client card links the full VPN client pages")
 }
 
 type ui2VPNPickAPI struct {

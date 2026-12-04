@@ -40,7 +40,7 @@ the rest can follow later.
 - [x] `/nodes/local` and `/nodes/local/<tab>` alias for the serving visor.
 - [x] Hide host-only tabs on a wasm visor, and the host-bridge tab.
 - [x] Chat deep link `?join=<invite>`.
-- [ ] VPN client UI (section VPN client below), or a decision to drop it.
+- [x] VPN client UI (section VPN client below).
 - [ ] Built-in wallet that needs no process (`#/wallet`), or a decision to
   drop it on the wasm visor.
 - [ ] Dashboard tour (`hv-tour.js`, `hv-tour.md`) rewritten for ui2 pages.
@@ -53,7 +53,8 @@ the rest can follow later.
   group URLs) and `desk_tour_js.go` (dashboard tour URLs).
 - [ ] `pkg/visor/hypervisor_handlers_browse.go` `dashboardURL` and the
   `/?embed=1` and `/index.html` redirects to `angular/`.
-- [ ] `pkg/visor/gui.go` systray VPN link `/angular/#/vpn/<pk>/status`.
+- [ ] `pkg/visor/gui.go` systray VPN link `/angular/#/vpn/<pk>/status`, to
+  `/vpn/<pk>/status`.
 - [ ] `cmd/skywire-cli/commands/vpn/vvpnui.go` (`skywire cli vpn ui`).
 - [ ] `cmd/skywire/commands/autoconfig.go` (prints the VPN URL).
 - [ ] `cmd/hvinspect` README and main.go target `#/nodes/list/1`.
@@ -215,7 +216,7 @@ not serve, or is internal to Angular).
 | skynet | ports, whitelist, proxies | yes | |
 | web-proxy | status, on and off, upstream | yes | |
 | vpn | vpn-client and vpn-server state, start, stop, settings, flags, picker | yes | |
-| vpn | full VPN client UI | no | see VPN client |
+| vpn | full VPN client UI | yes | see VPN client |
 | resources | host and process stats, history, GC | yes | |
 | terminal | dmsgpty terminal | yes | not checked on the wasm visor |
 | wallet | skycoin-web framed when the app runs, coin node config | yes | |
@@ -226,14 +227,24 @@ not serve, or is internal to Angular).
 
 ### VPN client (`/vpn/...`, `/vpnlogin/:key`)
 
+The pages are `visors/<pk>/vpn/status`, `visors/<pk>/vpn/servers/<list>`
+(public, history, favorites, blocked) and `visors/<pk>/vpn/settings`.
+`vpn/<pk>`, `vpn/<pk>/status`, `vpn/<pk>/servers` and `vpn/<pk>/settings`
+redirect there, so a caller only drops `angular/#/` from the Angular URL.
+Saved servers and the IP and units settings move from the browser to
+`vpn-servers.json` beside `users.db`. A VPN page posts the Angular
+localStorage copy once, and the hypervisor merges it.
+
 | Feature | ui2 | Notes |
 |---|---|---|
-| status page, connect, disconnect, IP and country | no | |
-| live upload, download and latency graphs | no | |
-| server list with ratings, country, latency, congestion, hops | partial | ui2 picker lists SD servers with a text filter |
-| favorites, history, blocked, name and note, manual server | no | manual PK entry exists in the picker |
-| killswitch, get IP, DNS, minimum hops, data units | no | killswitch, DNS and hops are app flags |
-| vpnlogin password gate | no | |
+| status page, connect, disconnect, IP and country | yes | the IP lookup runs on the hypervisor, ip.skycoin.com sends no CORS header |
+| live upload, download and latency graphs | yes | samples on each 3 second poll, drawn by ui2.js |
+| server list with country, name, key, note, date | yes | |
+| ratings, latency, congestion and hops columns | n/a | turned off in Angular too, the discovery has no such data |
+| favorites, history, blocked, name and note, manual server | yes | |
+| killswitch, get IP, DNS, minimum hops, data units | yes | |
+| remote access warning | yes | |
+| vpnlogin password gate | yes | login returns to the VPN page through `?next=` |
 
 ### Wasm visor, desk and tours
 

@@ -79,6 +79,7 @@ templ vpnCard(pk, icon, key string, x *App) {
 					<button class="btn primary" type="button" hx-put={ VisorURL(pk, "apps") + "/" + x.Name + "/state" } hx-vals='{"run":"1","view":"vpn"}' hx-target="#vpn" hx-swap="outerHTML"><span class="mi">play_arrow</span>{ T(ctx, "vpn-tab.start") }</button>
 				}
 				if x.Name == "vpn-client" {
+					<a class="btn" href={ templ.URL(VisorURL(pk, "vpn/status")) }><span class="mi">vpn_lock</span>{ T(ctx, "vpn-tab.full-ui") }</a>
 					<button class="btn" type="button" hx-get={ VisorURL(pk, "vpn/servers?app="+x.Name) } hx-target="#app-panel" hx-swap="innerHTML"><span class="mi">dns</span>{ T(ctx, "skysocks-tab.select-server.button") }</button>
 				}
 				<button class="btn" type="button" hx-get={ VisorURL(pk, "apps") + "/" + x.Name + "/settings" } hx-target="#app-panel" hx-swap="innerHTML"><span class="mi">settings</span>{ T(ctx, "vpn-tab.settings") }</button>

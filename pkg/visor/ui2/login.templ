@@ -1,8 +1,9 @@
 package ui2
 
 // LoginPage logs in, or with create set makes the first account. It posts
-// as a plain form, so it works before any script has loaded.
-templ LoginPage(create bool, errMsg string) {
+// as a plain form, so it works before any script has loaded. next is the
+// page to return to, as the Angular vpnlogin route.
+templ LoginPage(create bool, next, errMsg string) {
 	@Layout(T(ctx, "ui2.login"), "#/login") {
 		<section class="card narrow">
 			if create {
@@ -14,6 +15,9 @@ templ LoginPage(create bool, errMsg string) {
 			@ErrorBox(errMsg)
 			<form class="form" method="post" action="login">
 				<input type="hidden" name="create" value={ boolStr(create) }/>
+				if next != "" {
+					<input type="hidden" name="next" value={ next }/>
+				}
 				<label>
 					{ T(ctx, "ui2.username") }
 					<input name="username" value="admin" autocomplete="username" required/>

@@ -1634,13 +1634,20 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('htmx:afterSettle', sync);
 })();
 
-// History charts: each poll of #res-live carries its figures as data-s-*
-// attributes, kept here for the last 120 samples and drawn as lines.
+// History charts: each poll of the element [data-charts] names (#res-live
+// when it names none) carries its figures as data-s-* attributes, kept here
+// for the last 120 samples and drawn as lines.
 (function () {
 	'use strict';
 	var hist = {}, max = 120, seen = null;
 	function fmt(v, unit) {
 		if (unit === '%') return v.toFixed(1) + '%';
+		if (unit === 'ms') return Math.round(v) + ' ms';
+		if (unit === 'bit/s') {
+			var b = ['bit', 'kbit', 'Mbit', 'Gbit'], j = 0;
+			while (v >= 1000 && j < b.length - 1) { v /= 1000; j++; }
+			return v.toFixed(j ? 1 : 0) + ' ' + b[j] + '/s';
+		}
 		if (unit === 'B' || unit === 'B/s') {
 			var u = ['B', 'KiB', 'MiB', 'GiB'], i = 0;
 			while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
@@ -1649,8 +1656,9 @@ document.addEventListener('DOMContentLoaded', function () {
 		return String(Math.round(v));
 	}
 	function draw() {
-		var live = document.getElementById('res-live');
-		if (!live || live === seen || !document.querySelector('[data-charts]')) return;
+		var box = document.querySelector('[data-charts]');
+		var live = box && document.getElementById(box.getAttribute('data-charts') || 'res-live');
+		if (!live || live === seen) return;
 		seen = live;
 		document.querySelectorAll('[data-chart]').forEach(function (c) {
 			var k = c.getAttribute('data-chart'), raw = live.getAttribute('data-s-' + k);
@@ -1666,6 +1674,32 @@ document.addEventListener('DOMContentLoaded', function () {
 	}
 	document.addEventListener('htmx:afterSettle', draw);
 	document.addEventListener('DOMContentLoaded', draw);
+})();
+
+// VPN saved servers: the Angular UI kept them in this browser's localStorage
+// under <hypervisor pk>VpnServers, VpnGetIp and VpnDataUnits. The VPN pages
+// post them to the hypervisor once per change (vpnsaved.go Import).
+(function () {
+	'use strict';
+	function run() {
+		var el = document.querySelector('[data-vpn-import]');
+		if (!el || !window.htmx) return;
+		var hv = document.body.getAttribute('data-hvpk') || '', raw, ip, units, done;
+		try {
+			raw = localStorage.getItem(hv + 'VpnServers');
+			ip = localStorage.getItem(hv + 'VpnGetIp');
+			units = localStorage.getItem(hv + 'VpnDataUnits');
+			done = localStorage.getItem(hv + 'VpnServersUi2');
+		} catch (e) { return; }
+		if (!raw && !ip && !units) return;
+		var ver = '0';
+		try { ver = String(JSON.parse(raw || '{}').version || 0); } catch (e) { /* posted as is, the server reports it */ }
+		var mark = ver + '|' + (ip || '') + '|' + (units || '');
+		if (done === mark) return;
+		htmx.ajax('POST', el.getAttribute('data-vpn-import'), { swap: 'none', values: { servers: raw || '', get_ip: ip || '', units: units || '' } })
+			.then(function () { try { localStorage.setItem(hv + 'VpnServersUi2', mark); } catch (e) { /* tried again next load */ } });
+	}
+	document.addEventListener('DOMContentLoaded', run);
 })();
 
 // Voice call: the timer ticks between polls, and the level meter draws the
