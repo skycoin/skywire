@@ -37,22 +37,18 @@ type walletNodeFetch func(method, path string, header map[string]string, body []
 
 // walletPages serves wallet/pages/<rest>. rest starts with "/".
 func (hv *Hypervisor) walletPages(w http.ResponseWriter, r *http.Request, rest string) {
-	backend := strings.TrimSpace(r.Header.Get("X-Skywire-Coin-Node"))
-	if backend == "" {
-		if c, err := r.Cookie(WalletPagesCoinNodeCookie); err == nil {
-			if v, err := url.QueryUnescape(c.Value); err == nil {
-				backend = strings.TrimSpace(v)
-			}
+	// The node is the operator's choice, as the X-Skywire-Coin-Node header is
+	// for walletNodeProxy, behind the same session.
+	backend := walletNodeDefault()
+	if c, err := r.Cookie(WalletPagesCoinNodeCookie); err == nil {
+		if v, err := url.QueryUnescape(c.Value); err == nil && strings.TrimSpace(v) != "" {
+			backend = strings.TrimSpace(v)
 		}
-	}
-	if backend == "" {
-		backend = walletNodeDefault()
 	}
 	fetch := func(method, path string, header map[string]string, body []byte) (*coinNodeResp, error) {
 		if hv.visor == nil {
 			return nil, errWalletVisorNotReady
 		}
-		hv.logger.WithField("backend", backend).Debugf("[wallet] pages node %s %s", method, path)
 		return hv.visor.coinNodeFetch(backend, method, path, header, body)
 	}
 	r2 := r.Clone(r.Context())
