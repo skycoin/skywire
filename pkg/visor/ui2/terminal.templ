@@ -1,11 +1,48 @@
 package ui2
 
-// TerminalPage hosts the hypervisor's dmsgpty terminal page.
-templ TerminalPage(pk string) {
+import "github.com/skycoin/skywire/pkg/visor/visorapi"
+
+// TerminalPage hosts the hypervisor's dmsgpty terminal page and the pty
+// whitelist below it.
+templ TerminalPage(pk string, wl PtyWhitelist) {
 	@VisorLayout(pk, "terminal") {
 		@islandHead(T(ctx, "node.tabs.terminal"), T(ctx, "terminal.help"), "pty/"+pk, T(ctx, "terminal.open-fullscreen"))
 		<iframe class="island" src={ "pty/" + pk } title={ T(ctx, "node.tabs.terminal") } allowfullscreen></iframe>
+		@PtyWhitelistSection(wl)
 	}
+}
+
+// PtyWhitelistSection lists the keys allowed to use the pty, with add and
+// remove. Implicit keys have no remove button.
+templ PtyWhitelistSection(wl PtyWhitelist) {
+	<section id="pty-whitelist" class="card">
+		<h2>{ T(ctx, "pty-whitelist.title") }</h2>
+		<p class="small dim">{ T(ctx, "pty-whitelist.help") }</p>
+		@ErrorBox(wl.Err)
+		<ul class="plain">
+			for _, e := range wl.Entries {
+				<li class="bar">
+					<span class="key mono small" data-copy={ e.PK.Hex() }>{ e.PK.Hex() }</span>
+					for _, s := range e.Sources {
+						<span class={ "badge", templ.KV("off", s != visorapi.PtyWhitelistSourceConfig) }>{ T(ctx, "pty-whitelist.source."+string(s)) }</span>
+					}
+					if e.Implicit {
+						<span class="small dim">{ T(ctx, "pty-whitelist.implicit") }</span>
+					} else {
+						<button class="btn warn sm" type="button" hx-post={ wl.url("/rm") } hx-vals={ jsonVals(map[string]string{"pk": e.PK.Hex()}) } hx-confirm={ T(ctx, "pty-whitelist.remove-confirm") } hx-target="#pty-whitelist" hx-swap="outerHTML">{ T(ctx, "pty-whitelist.remove") }</button>
+					}
+				</li>
+			}
+		</ul>
+		if wl.Empty {
+			<p class="small dim">{ T(ctx, "pty-whitelist.empty") }</p>
+		}
+		<p class="small dim">{ T(ctx, "pty-whitelist.implicit-help") }</p>
+		<form class="bar" hx-post={ wl.url("/add") } hx-target="#pty-whitelist" hx-swap="outerHTML">
+			<input class="pk-input" name="pk" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-whitelist.pk-label") } aria-label={ T(ctx, "pty-whitelist.pk-label") }/>
+			<button class="btn primary" type="submit">{ T(ctx, "pty-whitelist.add") }</button>
+		</form>
+	</section>
 }
 
 // islandHead is the title row of a tab that hosts a page of its own.

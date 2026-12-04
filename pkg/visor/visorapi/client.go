@@ -589,6 +589,20 @@ func (rc *rpcClient) AddPtyWhitelist(pks []cipher.PubKey) error {
 	return rc.Call("AddPtyWhitelist", &AddPtyWhitelistIn{PKs: pks}, &struct{}{})
 }
 
+// PtyWhitelist calls PtyWhitelist.
+func (rc *rpcClient) PtyWhitelist() (*PtyWhitelist, error) {
+	out := new(PtyWhitelist)
+	err := rc.Call("PtyWhitelist", &struct{}{}, out)
+	return out, err
+}
+
+// PtyWhitelistEdit calls PtyWhitelistEdit.
+func (rc *rpcClient) PtyWhitelistEdit(op string, pks []cipher.PubKey) (*PtyWhitelist, error) {
+	out := new(PtyWhitelist)
+	err := rc.Call("PtyWhitelistEdit", &PtyWhitelistEditIn{Op: op, PKs: pks}, out)
+	return out, err
+}
+
 // SetAppPK calls SetAppPK.
 func (rc *rpcClient) SetAppPK(appName string, pk cipher.PubKey) error {
 	return rc.Call("SetAppPK", &SetAppPKIn{

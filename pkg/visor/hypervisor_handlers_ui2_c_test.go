@@ -42,6 +42,10 @@ func (a *ui2FakeAPI) Apps() ([]*appserver.AppState, error) { return nil, nil }
 
 func (a *ui2FakeAPI) SkychatPasswordIsSet() (bool, error) { return false, nil }
 
+func (a *ui2FakeAPI) PtyWhitelist() (*visorapi.PtyWhitelist, error) {
+	return &visorapi.PtyWhitelist{}, nil
+}
+
 func (a *ui2FakeAPI) ContactsList() ([]contacts.Contact, error) { return nil, nil }
 
 func (a *ui2FakeAPI) ProfileFetch(cipher.PubKey) (visorapi.Profile, error) {

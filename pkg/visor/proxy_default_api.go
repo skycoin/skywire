@@ -300,6 +300,14 @@ func (proxyDefaultAPI) AddPtyWhitelist(_ []cipher.PubKey) error {
 	return ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) PtyWhitelist() (*visorapi.PtyWhitelist, error) {
+	return nil, ErrProxyNotSupported
+}
+
+func (proxyDefaultAPI) PtyWhitelistEdit(_ string, _ []cipher.PubKey) (*visorapi.PtyWhitelist, error) {
+	return nil, ErrProxyNotSupported
+}
+
 func (proxyDefaultAPI) SetAppPK(_ string, _ cipher.PubKey) error {
 	return ErrProxyNotSupported
 }

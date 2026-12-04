@@ -1,4 +1,23 @@
 {
+  "pty-whitelist": {
+    "title": "Pty whitelist",
+    "help": "Keys allowed to use this visor's terminal, sftp and RPC. A change applies at once and is saved to the config.",
+    "implicit-help": "Implicit keys come from the hypervisor config or are this visor's own key. To remove a hypervisor, change the hypervisor config (skywire cli visor hv rm).",
+    "pk-label": "Public key to allow",
+    "add": "Add",
+    "added": "Key added.",
+    "remove": "Remove",
+    "remove-confirm": "Remove this key from the pty whitelist? It is refused on its next connection.",
+    "removed": "Key removed.",
+    "implicit": "implicit",
+    "empty": "pty.whitelist is empty.",
+    "source": {
+      "whitelist": "whitelist",
+      "hypervisor": "hypervisor config",
+      "visor": "this visor",
+      "transitive": "via a connected hypervisor"
+    }
+  },
   "common": {
     "open-full-page": "Open full page",
     "change-parked": "The visor is offline. The change will apply when it is back.",

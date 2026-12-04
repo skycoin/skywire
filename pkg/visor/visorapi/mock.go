@@ -456,6 +456,16 @@ func (mc *mockRPCClient) AddPtyWhitelist([]cipher.PubKey) error {
 	return nil
 }
 
+// PtyWhitelist implements API.
+func (mc *mockRPCClient) PtyWhitelist() (*PtyWhitelist, error) {
+	return &PtyWhitelist{}, nil
+}
+
+// PtyWhitelistEdit implements API.
+func (mc *mockRPCClient) PtyWhitelistEdit(string, []cipher.PubKey) (*PtyWhitelist, error) {
+	return &PtyWhitelist{}, nil
+}
+
 // SetAppNetworkInterface implements API.
 func (mc *mockRPCClient) SetAppNetworkInterface(string, string) error {
 	return mc.do(true, func() error {

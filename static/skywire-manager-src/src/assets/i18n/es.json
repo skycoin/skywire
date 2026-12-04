@@ -1,4 +1,23 @@
 {
+  "pty-whitelist": {
+    "title": "Lista blanca de pty",
+    "help": "Claves que pueden usar la terminal, sftp y RPC de este visor. Un cambio se aplica de inmediato y se guarda en la configuración.",
+    "implicit-help": "Las claves implícitas vienen de la configuración de hypervisors o son la clave propia de este visor. Para quitar un hypervisor, cambie la configuración de hypervisors (skywire cli visor hv rm).",
+    "pk-label": "Clave pública a permitir",
+    "add": "Agregar",
+    "added": "Clave agregada.",
+    "remove": "Quitar",
+    "remove-confirm": "¿Quitar esta clave de la lista blanca de pty? Será rechazada en su próxima conexión.",
+    "removed": "Clave quitada.",
+    "implicit": "implícita",
+    "empty": "pty.whitelist está vacía.",
+    "source": {
+      "whitelist": "lista blanca",
+      "hypervisor": "configuración de hypervisors",
+      "visor": "este visor",
+      "transitive": "a través de un hypervisor conectado"
+    }
+  },
   "common": {
     "save": "Guardar",
     "cancel": "Cancelar",

@@ -1,4 +1,23 @@
 {
+  "pty-whitelist": {
+    "title": "Pty-Whitelist",
+    "help": "Schlüssel, die das Terminal, sftp und RPC dieses Visors nutzen dürfen. Eine Änderung gilt sofort und wird in der Konfiguration gespeichert.",
+    "implicit-help": "Implizite Schlüssel stammen aus der Hypervisor-Konfiguration oder sind der eigene Schlüssel dieses Visors. Um einen Hypervisor zu entfernen, ändere die Hypervisor-Konfiguration (skywire cli visor hv rm).",
+    "pk-label": "Zuzulassender öffentlicher Schlüssel",
+    "add": "Hinzufügen",
+    "added": "Schlüssel hinzugefügt.",
+    "remove": "Entfernen",
+    "remove-confirm": "Diesen Schlüssel aus der Pty-Whitelist entfernen? Er wird bei seiner nächsten Verbindung abgewiesen.",
+    "removed": "Schlüssel entfernt.",
+    "implicit": "implizit",
+    "empty": "pty.whitelist ist leer.",
+    "source": {
+      "whitelist": "Whitelist",
+      "hypervisor": "Hypervisor-Konfiguration",
+      "visor": "dieser Visor",
+      "transitive": "über einen verbundenen Hypervisor"
+    }
+  },
   "common": {
     "save": "Speichern",
     "cancel": "Abbrechen",
