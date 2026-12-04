@@ -2,10 +2,10 @@ package ast
 
 import "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 
-type CXTypeSignature_Array struct {
+type CXTypeSignatureArray struct {
 	// if atomic type, Meta is the atomic type
 	// if struct array or slice type, Meta
-	//  is CXTypeSignature_Struct id
+	//  is CXTypeSignatureStruct id
 	Meta int
 
 	// length of the array

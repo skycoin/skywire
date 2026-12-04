@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
+	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. core builds the program and
@@ -86,8 +88,8 @@ func OpcodesUsed(prgrm *ast.CXProgram) []int {
 
 // OpcodesMissing returns the names of the opcodes prgrm uses that the
 // core does not link, sorted by number.
-func OpcodesMissing(prgrm *ast.CXProgram) []string {
-	var missing []string
+func OpcodesMissing(prgrm *ast.CXProgram) []opcodetable.CXBuiltinName {
+	var missing []opcodetable.CXBuiltinName
 	for _, code := range OpcodesUsed(prgrm) {
 		if !OpcodeLinked(code) {
 			missing = append(missing, OpcodeName(code))
@@ -96,15 +98,31 @@ func OpcodesMissing(prgrm *ast.CXProgram) []string {
 	return missing
 }
 
+// OpcodesMissingListText is the names of OpcodesMissing separated by ", ",
+// empty when the core links every opcode of the program.
+type OpcodesMissingListText string
+
+// OpcodesMissingListJoin returns the names of OpcodesMissing as one list.
+func OpcodesMissingListJoin(prgrm *ast.CXProgram) OpcodesMissingListText {
+	var list OpcodesMissingListText
+	for index, opcodeName := range OpcodesMissing(prgrm) {
+		if index > 0 {
+			list += ", "
+		}
+		list += OpcodesMissingListText(opcodeName)
+	}
+	return list
+}
+
 // OpcodeName returns the name of opcode number code in
 // constants.OpcodeLifecycleTable, or "opcode" and the number for a number
 // without a live row, which only a damaged program holds.
-func OpcodeName(code int) string {
+func OpcodeName(code int) opcodetable.CXBuiltinName {
 	row, found := opcodetable.OpcodeLifecycleLiveByNumber(code)
 	if !found {
-		return "opcode " + strconv.Itoa(code)
+		return "opcode " + opcodetable.CXBuiltinName(strconv.Itoa(code))
 	}
-	return row.Name
+	return row.BuiltinName
 }
 
 // LibrariesEnabledResolve applies constants.LibraryPolicyEnabledWhenImported
@@ -136,7 +154,7 @@ func LibrariesActive(prgrm *ast.CXProgram) [opcodetable.LibraryCount]bool {
 // that this binary does not link, in number order. opcodesLinked marks the
 // libraries whose functions are opcodes that the binary links, by its build
 // tags (decision D119), and the other libraries are linked when registered.
-func LibrariesMissing(prgrm *ast.CXProgram, opcodesLinked [opcodetable.LibraryCount]bool) []string {
+func LibrariesMissing(prgrm *ast.CXProgram, opcodesLinked [opcodetable.LibraryCount]bool) []syspackages.PackageLibraryName {
 	var missing [opcodetable.LibraryCount]bool
 	for library, active := range LibrariesActive(prgrm) {
 		missing[library] = active && !ast.LibraryLinked(library) && !opcodesLinked[library]
@@ -156,14 +174,14 @@ func OperationRefused(prgrm *ast.CXProgram) int {
 // prints, the runtime error CXRuntimeLibraryDisabled without a source
 // position. It names the library when the run enables nothing of it, and
 // the operation otherwise.
-func OperationRefusalLine(prgrm *ast.CXProgram, code int) string {
+func OperationRefusalLine(prgrm *ast.CXProgram, code int) valuetypes.RuntimeErrorLineText {
 	return prgrm.CXProgramOperationRefusalLine(code)
 }
 
 // LibraryNames returns the names of the libraries libraries marks, in
 // number order.
-func LibraryNames(libraries [opcodetable.LibraryCount]bool) []string {
-	var names []string
+func LibraryNames(libraries [opcodetable.LibraryCount]bool) []syspackages.PackageLibraryName {
+	var names []syspackages.PackageLibraryName
 	for library, marked := range libraries {
 		if marked {
 			names = append(names, opcodetable.LibraryNameOf(library))

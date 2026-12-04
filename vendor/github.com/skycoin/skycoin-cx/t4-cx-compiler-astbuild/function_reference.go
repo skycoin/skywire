@@ -24,7 +24,7 @@ func functionReferenceInputsResolve(prgrm *ast.CXProgram, expression *ast.CXAtom
 		receivedTypeSig := prgrm.CXTypeSignatureFromArrayGet(received[i])
 		function, found := functionReferenceTarget(prgrm, receivedTypeSig)
 		if !found && !functionReferenceUnresolved(prgrm, receivedTypeSig) {
-			prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeFunctionReferenceInput, receivedTypeSig.ArgDetails, ast.CompileErrorOperands{prgrm.CXProgramCompileErrorText(expressionOperatorName(prgrm, operator)), int64(i + 1), prgrm.CXProgramCompileErrorText(valueFormattedType(prgrm, receivedTypeSig))})
+			prgrm.CXProgramCompileErrorAddDebug(ast.CompileErrorCodeFunctionReferenceInput, receivedTypeSig.ArgDetails, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, expressionOperatorName(prgrm, operator)), int64(i + 1), ast.CompileErrorOperandIntern(prgrm, valueFormattedType(prgrm, receivedTypeSig))})
 			continue
 		}
 		if !found {
@@ -69,7 +69,7 @@ func functionReferenceTarget(prgrm *ast.CXProgram, typeSig *ast.CXTypeSignature)
 	if err != nil {
 		return ast.CXFunctionGidNil, false
 	}
-	fn, err := pkg.FunctionGet(prgrm, StripNameNumber(prgrm, arg.Name))
+	fn, err := pkg.FunctionGet(prgrm, StripNameNumber(prgrm, arg.NameGid))
 	if err != nil {
 		return ast.CXFunctionGidNil, false
 	}

@@ -5,6 +5,7 @@
 	    "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	    "github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	    "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	    "github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	    stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 		"github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
 	)
@@ -21,16 +22,16 @@
 
 	// VIOLATION: state outside State. Owner: t5-cx-compiler-partialparsing; moves to ParseMng in phase 2.
 	var lineNo int = -1
-	var replMode bool = false
 	var inREPL bool = false
-	var inFn bool = false
-	var fileName string
+
+	// CXSourceText is the source text of a CX file.
+	type CXSourceText string
 
 	// Parse() is the function that is called from main().
 	// It is needed because yyParse is not exported.
-	func Parse(code string) int {
+	func Parse(code CXSourceText) int {
 		yyErrorVerbose = true
-		codeBuf := bytes.NewBufferString(code)
+		codeBuf := bytes.NewBuffer([]byte(code))
 		return yyParse(LexerNew(codeBuf))
 	}
 
@@ -63,10 +64,15 @@
 	ui64 uint64
 	f32 float32
 	f64 float64
-	tok string
 	bool bool
-	string string
-	stringA []string
+
+	// identifier is the text of an IDENTIFIER token.
+	identifier ast.CXNameText
+	// importPath is the text of a STRING_LITERAL token, which the declaration
+	// pass reads only as the path of an import.
+	importPath syspackages.PackageImportPathText
+	// semicolonNewline says that a SEMICOLON token is a newline.
+	semicolonNewline bool
 	ints    []int
 
 	line int
@@ -100,8 +106,11 @@
 %token  <ui64>          UNSIGNED_LONG_LITERAL
 %token  <f32>           FLOAT_LITERAL
 %token  <f64>           DOUBLE_LITERAL
-%token  <tok>           FUNC OP LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK IDENTIFIER
-                        VAR GLOBAL COMMA PERIOD COMMENT STRING_LITERAL PACKAGE IF ELSE FOR TYPSTRUCT STRUCT
+%token                  FUNC OP LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK
+%token  <identifier>    IDENTIFIER
+%token                  VAR GLOBAL COMMA PERIOD COMMENT
+%token  <importPath>    STRING_LITERAL
+%token                  PACKAGE IF ELSE FOR TYPSTRUCT STRUCT
                         SEMICOLON NEWLINE
                         ASSIGN CASSIGN IMPORT RETURN GOTO GT_OP LT_OP GTEQ_OP LTEQ_OP EQUAL COLON NEW
                         EQUALWORD GTHANWORD LTHANWORD
@@ -140,7 +149,6 @@
 
                         yyDefault
 
-%type   <tok>           unary_operator
 %type   <i>             type_specifier
 %type   <argument>      declaration_specifiers
 %type   <argument>      element_specifiers
@@ -311,7 +319,7 @@ import_declaration:
                 }
         |       IMPORT IDENTIFIER PERIOD STRING_LITERAL SEMICOLON
                 {
-			astbuild.ImportScopedDeclare(Program, $4, $2, $<line>2, $<column>2, nil, CurrentFile, $<line>4, $<column>4)
+			astbuild.ImportScopedDeclare(Program, $4, astbuild.ImportScopeName($2), $<line>2, $<column>2, nil, CurrentFile, $<line>4, $<column>4)
                 }
         |       IMPORT LPAREN import_names RPAREN STRING_LITERAL SEMICOLON
                 {
@@ -319,7 +327,7 @@ import_declaration:
                 }
         |       IMPORT IDENTIFIER LPAREN import_names RPAREN STRING_LITERAL SEMICOLON
                 {
-			astbuild.ImportScopedDeclare(Program, $6, $2, $<line>2, $<column>2, astbuild.ImportScopedNamesTake(), CurrentFile, $<line>6, $<column>6)
+			astbuild.ImportScopedDeclare(Program, $6, astbuild.ImportScopeName($2), $<line>2, $<column>2, astbuild.ImportScopedNamesTake(), CurrentFile, $<line>6, $<column>6)
                 }
                 ;
 
@@ -346,7 +354,7 @@ function_header:
 
                                 $$ = fnIdx
 			} else {
-				astbuild.CompileErrorStatementAdd(Program, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
 				$$ = ast.CXFunctionGidNil
 			}
                 }
@@ -368,7 +376,7 @@ function_header:
 
                                 $$ = fnIdx
 			} else {
-				astbuild.CompileErrorStatementAdd(Program, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
 				$$ = ast.CXFunctionGidNil
 			}
                 }
@@ -446,7 +454,7 @@ parameter_declaration:
 			details := Program.CxIrState.CXArgumentDebugMng.CXArgumentDebugGet($2.ArgDetails)
 			// The parameter is at its name.
 			details.FileName, details.FileLine, details.FileColumn = CurrentFile, $<line>1, $<column>1
-			$2.Name = $1.Name
+			$2.NameGid = $1.NameGid
 			$2.Package = $1.Package
 			Program.CXArgBuilderRelease($1)
                         
@@ -461,11 +469,11 @@ direct_declarator:
                 IDENTIFIER
                 {
 			if _, err := Program.CurrentPackageGet(); err != nil {
-				astbuild.CompileErrorStatementAdd(Program, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
 			}
 			_, arg := ast.ArgumentMake(Program, stringpool.StringGidNil, CurrentFile, lineNo)
 			arg.TypeSet(valuetypes.UNDEFINED)
-			arg.Name = Program.CXProgramNameIntern($1)
+			arg.NameGid = Program.CXProgramNameIntern($1)
 			arg.Package = Program.CurrentPackage
 			$$ = arg
                 }
@@ -553,7 +561,7 @@ element_specifiers:
                 }
 	|       type_specifier PERIOD IDENTIFIER
 		{
-			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, valuetypes.Code($1).Name(), true, CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, ast.CXNameText(valuetypes.Code($1).TypeName()), true, CurrentFile, $<line>1, $<column>1)
 		}
                 ;
 
@@ -574,7 +582,7 @@ array_element:
                 }
         |       type_specifier PERIOD IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, valuetypes.Code($1).Name(), true, CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(Program,$3, ast.CXNameText(valuetypes.Code($1).TypeName()), true, CurrentFile, $<line>1, $<column>1)
                 }
         |       MUL_OP declaration_specifiers
                 {

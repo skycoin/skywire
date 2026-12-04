@@ -826,8 +826,8 @@ github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14 h1:A3h5e2AIp7vQTrJG
 github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14/go.mod h1:Zy/QpZ0lNGam8oqDXU0wMeNe6yZbTnMueJrz8CeAzt8=
 github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5 h1:Jov4ZojsFjbthgQqwEE2T1Pk+m9uQOw1x+RvMUbRvnE=
 github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5/go.mod h1:+4Ft+vipxtNaC8XgJ2XBAcpt3cOhaJbY7k8GTshdMkM=
-github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261202225547-5db326366f2b h1:MnjJFyoL3sJambCHr7xOQuLFF9+bMRwZnS2VsHvmKEw=
-github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261202225547-5db326366f2b/go.mod h1:e7yA+upQC/9Bt1M4by3o5Y9F2PcGL8Lj6mLqeDLfwpA=
+github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413 h1:kZE8hWfpquUgQ2Tj8dvoMYVPtIM5ZnfohCSmt8GRNF8=
+github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413/go.mod h1:R7NyMYhks9G7GX+tFqjWrpjo4X2gqq/AzU721NGZSHA=
 github.com/soheilhy/cmux v0.1.5 h1:jjzc5WVemNEDTLwv9tlmemhC73tI08BNOIGwBOo10Js=
 github.com/soheilhy/cmux v0.1.5/go.mod h1:T7TcVDs9LWfQgPlPsdngu6I6QIoyIFZDDC6sNE1GqG0=
 github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8 h1:TG/diQgUe0pntT/2D9tmUCz4VNwm9MfrtPr0SU2qSX8=

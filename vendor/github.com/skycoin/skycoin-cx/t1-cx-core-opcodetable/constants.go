@@ -10,7 +10,6 @@ const StackOverflowError = "stack overflow"
 const MainFunction = "main"
 const SysInitFunction = "*init"
 const MainPackage = "main"
-const StdlibPackage = "stdlib"
 const OsPackage = "os"
 const OsArgs = "Args"
 
@@ -19,7 +18,6 @@ const OsArgs = "Args"
 // See the Language versions section of LanguageGuide.md.
 const LanguageVersionCurrent int64 = 2612020001
 
-const NonAssignPrefix = "nonAssign"
 const LocalPrefix = "*tmp"
 
 // SliceLiteralPrefix names the slice a slice literal appends its elements
@@ -48,8 +46,6 @@ const MultipleValuePrefix = "*mva"
 
 // Used in `ProgramPrint` to represent literals (`CXArgument`s with no name).
 const LiteralPlaceholder = "*lit"
-const IDFunction = "identity"
-const InitFunction = "initDef"
 
 const CallStackSize valuetypes.Pointer = 1000
 
@@ -111,7 +107,11 @@ const (
 )
 */
 
-var ErrorStrings map[int]string = map[int]string{
+// CXErrorCodeName is the name a CX error code prints as, such as CX_PANIC.
+type CXErrorCodeName string
+
+// ErrorStrings is the name of each CX error code. Read only.
+var ErrorStrings = map[int]CXErrorCodeName{
 	valuetypes.CXSuccess:                     "CX_SUCCESS",
 	valuetypes.CXCompilationError:            "CX_COMPILATION_ERROR",
 	valuetypes.CXPanic:                       "CX_PANIC",
@@ -126,6 +126,7 @@ var ErrorStrings map[int]string = map[int]string{
 	valuetypes.CXRuntimeInvalidCast:          "CX_RUNTIME_INVALID_CAST",
 	valuetypes.CXRuntimeLibraryDisabled:      "CX_RUNTIME_LIBRARY_DISABLED",
 	valuetypes.CXRuntimeStepLimit:            "CX_RUNTIME_STEP_LIMIT",
+	valuetypes.CXRuntimeStopped:              "CX_RUNTIME_STOPPED",
 }
 
 const (

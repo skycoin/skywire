@@ -5,9 +5,6 @@ package hostcommand
 // the program and reads the result. A recorder wraps a provider and a replay
 // provider answers from a record, and the opcode cannot tell them apart.
 type Provider interface {
-	// ProviderName names the provider for the record header, never a host
-	// path.
-	ProviderName() string
 	// ProviderCommandClass returns the class a command of kind has on this
 	// provider, which tells a recorder whether to keep its result or its
 	// hash. A file kind is host state on the OS backing and pure on the

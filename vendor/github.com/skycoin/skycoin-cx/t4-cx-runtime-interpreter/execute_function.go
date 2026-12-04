@@ -15,7 +15,7 @@ import (
 // heap with RunPrepare before it allocates the inputs, such as a str.
 func RunFunctionCall(cxprogram *ast.CXProgram, gid ast.CXFunctionGid, inputs [][]byte) error {
 	if code := cxprogram.CXProgramOperationRefused(); code != 0 {
-		return errors.New(cxprogram.CXProgramOperationRefusalLine(code))
+		return errors.New(string(cxprogram.CXProgramOperationRefusalLine(code)))
 	}
 	RunPrepare(cxprogram)
 	fn := cxprogram.CxIrState.CXFunctionMng.CXFunctionGet(gid)

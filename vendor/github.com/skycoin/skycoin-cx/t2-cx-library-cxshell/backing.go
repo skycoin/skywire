@@ -18,57 +18,57 @@ type fileSystemBacking struct {
 	fileSystem sandbox.FileSystem
 }
 
-// fileSystemBackingPath validates name, a path backingfs made relative.
-func fileSystemBackingPath(name string) (string, error) {
-	if name == "." {
-		return name, nil
+// fileSystemBackingPath validates relativePath, a path backingfs made relative.
+func fileSystemBackingPath(relativePath string) (sandbox.FileSystemPathText, error) {
+	if relativePath == "." {
+		return sandbox.FileSystemPathText(relativePath), nil
 	}
-	cleaned, fileError := sandbox.PathClean(nil, []byte(name))
+	cleaned, fileError := sandbox.PathClean(nil, []byte(relativePath))
 	if fileError != nil {
-		return "", &fs.PathError{Op: "open", Path: "/" + name, Err: fs.ErrPermission}
+		return "", &fs.PathError{Op: "open", Path: "/" + relativePath, Err: fs.ErrPermission}
 	}
-	return string(cleaned.Text()), nil
+	return sandbox.FileSystemPathText(cleaned.Text()), nil
 }
 
-// FileOpen opens name in the sandbox backing.
-func (backing fileSystemBacking) FileOpen(name string, flag int) (backingfs.BackingFile, error) {
-	cleaned, err := fileSystemBackingPath(name)
+// FileOpen opens relativePath in the sandbox backing.
+func (backing fileSystemBacking) FileOpen(relativePath string, flag int) (backingfs.BackingFile, error) {
+	cleaned, err := fileSystemBackingPath(relativePath)
 	if err != nil {
 		return nil, err
 	}
 	return backing.fileSystem.FileSystemFileOpen(cleaned, flag)
 }
 
-// FileRemove removes the file or empty directory name.
-func (backing fileSystemBacking) FileRemove(name string) error {
-	cleaned, err := fileSystemBackingPath(name)
+// FileRemove removes the file or empty directory relativePath.
+func (backing fileSystemBacking) FileRemove(relativePath string) error {
+	cleaned, err := fileSystemBackingPath(relativePath)
 	if err != nil {
 		return err
 	}
 	return backing.fileSystem.FileSystemFileRemove(cleaned)
 }
 
-// DirectoryTreeCreate creates the directory name and its parents.
-func (backing fileSystemBacking) DirectoryTreeCreate(name string) error {
-	cleaned, err := fileSystemBackingPath(name)
+// DirectoryTreeCreate creates the directory relativePath and its parents.
+func (backing fileSystemBacking) DirectoryTreeCreate(relativePath string) error {
+	cleaned, err := fileSystemBackingPath(relativePath)
 	if err != nil {
 		return err
 	}
 	return backing.fileSystem.FileSystemDirectoryTreeCreate(cleaned)
 }
 
-// DirectoryTreeRemove removes name and everything below it.
-func (backing fileSystemBacking) DirectoryTreeRemove(name string) error {
-	cleaned, err := fileSystemBackingPath(name)
+// DirectoryTreeRemove removes relativePath and everything below it.
+func (backing fileSystemBacking) DirectoryTreeRemove(relativePath string) error {
+	cleaned, err := fileSystemBackingPath(relativePath)
 	if err != nil {
 		return err
 	}
 	return backing.fileSystem.FileSystemDirectoryTreeRemove(cleaned)
 }
 
-// DirectoryEntriesRead lists the directory name.
-func (backing fileSystemBacking) DirectoryEntriesRead(name string) ([]backingfs.Entry, error) {
-	cleaned, err := fileSystemBackingPath(name)
+// DirectoryEntriesRead lists the directory relativePath.
+func (backing fileSystemBacking) DirectoryEntriesRead(relativePath string) ([]backingfs.Entry, error) {
+	cleaned, err := fileSystemBackingPath(relativePath)
 	if err != nil {
 		return nil, err
 	}
@@ -76,9 +76,9 @@ func (backing fileSystemBacking) DirectoryEntriesRead(name string) ([]backingfs.
 	if err != nil {
 		return nil, err
 	}
-	result := make([]backingfs.Entry, len(entries))
+	backingEntries := make([]backingfs.Entry, len(entries))
 	for i, entry := range entries {
-		result[i] = backingfs.Entry{Name: entry.FileSystemEntryName, Directory: entry.FileSystemEntryDirectory}
+		backingEntries[i] = backingfs.Entry{Name: string(entry.FileSystemEntryName), Directory: entry.FileSystemEntryDirectory}
 	}
-	return result, nil
+	return backingEntries, nil
 }

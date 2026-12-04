@@ -9,7 +9,7 @@ import (
 type CXFunction struct {
 	// Metadata
 	Index   int
-	Name    stringpool.StringGid // Name of the function
+	NameGid stringpool.StringGid // Name of the function
 	Package CXPackageIndex       // The package it's a member of
 	Opcode  int
 

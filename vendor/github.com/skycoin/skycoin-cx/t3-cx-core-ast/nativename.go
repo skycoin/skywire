@@ -1,9 +1,11 @@
 package ast
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
@@ -25,7 +27,7 @@ type NativeNameIndex struct {
 
 // NativeNameEntry is one registered built-in name and its code.
 type NativeNameEntry struct {
-	NativeNameEntryText string
+	NativeNameEntryText opcodetable.CXBuiltinName
 	NativeNameEntryCode int
 	// NativeNameEntryBytes is the text as bytes, for printing without a string.
 	NativeNameEntryBytes []byte
@@ -56,9 +58,9 @@ var NativeNames = nativeNamesMake()
 
 func nativeNamesMake() NativeNameIndex {
 	entries := make([]NativeNameEntry, len(opcodetable.NativeNameTable))
-	for i, name := range opcodetable.NativeNameTable {
-		text := name.NativeNameText
-		entries[i] = NativeNameEntry{NativeNameEntryText: text, NativeNameEntryCode: name.NativeNameCode, NativeNameEntryBytes: []byte(text)[:len(text):len(text)]}
+	for i, row := range opcodetable.NativeNameTable {
+		text := row.NativeNameText
+		entries[i] = NativeNameEntry{NativeNameEntryText: text, NativeNameEntryCode: row.NativeNameCode, NativeNameEntryBytes: []byte(text)[:len(text):len(text)]}
 	}
 	return NativeNameIndex{NativeNameIndexEntries: entries, NativeNameIndexSorted: true, NativeNameIndexLinkedOnly: true}
 }
@@ -75,7 +77,7 @@ func NativeLinked(code int) bool {
 
 // NativeNameIndexAdd registers text as the name of code. Registering a name
 // again replaces its code.
-func (index *NativeNameIndex) NativeNameIndexAdd(code int, text string) {
+func (index *NativeNameIndex) NativeNameIndexAdd(code int, text opcodetable.CXBuiltinName) {
 	if index.NativeNameIndexSorted {
 		position, found := slices.BinarySearchFunc(index.NativeNameIndexEntries, text, nativeNameEntryCompareText)
 		if found {
@@ -125,7 +127,7 @@ func (index *NativeNameIndex) nativeNameIndexSort() {
 	}
 	entries := index.NativeNameIndexEntries
 	slices.SortStableFunc(entries, func(left NativeNameEntry, right NativeNameEntry) int {
-		return strings.Compare(left.NativeNameEntryText, right.NativeNameEntryText)
+		return cmp.Compare(left.NativeNameEntryText, right.NativeNameEntryText)
 	})
 	kept := entries[:0]
 	for position, entry := range entries {
@@ -140,7 +142,7 @@ func (index *NativeNameIndex) nativeNameIndexSort() {
 
 // NativeNameIndexText returns the entry named text, for tools and tests that
 // name a built-in in Go source.
-func (index *NativeNameIndex) NativeNameIndexText(text string) (NativeNameEntry, bool) {
+func (index *NativeNameIndex) NativeNameIndexText(text opcodetable.CXBuiltinName) (NativeNameEntry, bool) {
 	index.nativeNameIndexSort()
 	position, found := slices.BinarySearchFunc(index.NativeNameIndexEntries, text, nativeNameEntryCompareText)
 	if !found || (index.NativeNameIndexLinkedOnly && !NativeLinked(index.NativeNameIndexEntries[position].NativeNameEntryCode)) {
@@ -151,7 +153,7 @@ func (index *NativeNameIndex) NativeNameIndexText(text string) (NativeNameEntry,
 
 // NativeNameIndexCodeText returns the name registered for code, or "" when
 // none is. It scans every entry, so only diagnostics and printing call it.
-func (index *NativeNameIndex) NativeNameIndexCodeText(code int) string {
+func (index *NativeNameIndex) NativeNameIndexCodeText(code int) opcodetable.CXBuiltinName {
 	for _, entry := range index.NativeNameIndexEntries {
 		if entry.NativeNameEntryCode == code {
 			return entry.NativeNameEntryText
@@ -175,12 +177,12 @@ func (index *NativeNameIndex) NativeNameIndexCodeBytes(code int) []byte {
 
 // NativeNameIndexPackage returns the entries whose name is "pkg." followed by
 // a member name, in name order.
-func (index *NativeNameIndex) NativeNameIndexPackage(pkg string) []NativeNameEntry {
+func (index *NativeNameIndex) NativeNameIndexPackage(pkg syspackages.PackageName) []NativeNameEntry {
 	index.nativeNameIndexSort()
 	entries := index.NativeNameIndexEntries
-	first, _ := slices.BinarySearchFunc(entries, pkg, nativeNameEntryCompareText)
+	first, _ := slices.BinarySearchFunc(entries, opcodetable.CXBuiltinName(pkg), nativeNameEntryCompareText)
 	end := first
-	for end < len(entries) && strings.HasPrefix(entries[end].NativeNameEntryText, pkg) {
+	for end < len(entries) && strings.HasPrefix(string(entries[end].NativeNameEntryText), string(pkg)) {
 		end++
 	}
 	// Within the range, a name such as "pkg" or "pkgx.y" is no member.
@@ -189,13 +191,13 @@ func (index *NativeNameIndex) NativeNameIndexPackage(pkg string) []NativeNameEnt
 	})
 }
 
-func nativeNameEntryCompareText(entry NativeNameEntry, text string) int {
-	return strings.Compare(entry.NativeNameEntryText, text)
+func nativeNameEntryCompareText(entry NativeNameEntry, text opcodetable.CXBuiltinName) int {
+	return cmp.Compare(entry.NativeNameEntryText, text)
 }
 
 // nativeNameCompare compares text with the parts joined by dots, leaving out
 // the empty parts, without building the joined name.
-func nativeNameCompare(text string, parts *[3][]byte) int {
+func nativeNameCompare(text opcodetable.CXBuiltinName, parts *[3][]byte) int {
 	position := 0
 	first := true
 	for _, part := range parts {
@@ -260,13 +262,13 @@ func (index *NativeNameIndex) nativeNameIndexFind(parts *[3][]byte) (NativeNameE
 // CXProgramNativeFind returns the built-in of index named by the Gids pkg,
 // receiver and name, any of which may be StringGidNil. A name is compared by
 // its bytes once, then the program finds it again by its Gids.
-func (prgrm *CXProgram) CXProgramNativeFind(index *NativeNameIndex, pkg stringpool.StringGid, receiver stringpool.StringGid, name stringpool.StringGid) (NativeNameEntry, bool) {
+func (prgrm *CXProgram) CXProgramNativeFind(index *NativeNameIndex, pkg stringpool.StringGid, receiver stringpool.StringGid, memberName stringpool.StringGid) (NativeNameEntry, bool) {
 	state := prgrm.CxIrState
-	key := NativeNameKey{NativeNameKeyIndex: index, NativeNameKeyPackage: pkg, NativeNameKeyReceiver: receiver, NativeNameKeyName: name}
+	key := NativeNameKey{NativeNameKeyIndex: index, NativeNameKeyPackage: pkg, NativeNameKeyReceiver: receiver, NativeNameKeyName: memberName}
 	if cached, found := state.CxIrStateNativeNames[key]; found && cached.NativeNameFoundGeneration == index.NativeNameIndexGeneration {
 		return cached.NativeNameFoundEntry, cached.NativeNameFoundOk
 	}
-	parts := [3][]byte{prgrm.CXProgramNameBytes(pkg), prgrm.CXProgramNameBytes(receiver), prgrm.CXProgramNameBytes(name)}
+	parts := [3][]byte{prgrm.CXProgramNameBytes(pkg), prgrm.CXProgramNameBytes(receiver), prgrm.CXProgramNameBytes(memberName)}
 	entry, found := index.nativeNameIndexFind(&parts)
 	if found && index.NativeNameIndexLinkedOnly && !NativeLinked(entry.NativeNameEntryCode) {
 		entry, found = NativeNameEntry{}, false

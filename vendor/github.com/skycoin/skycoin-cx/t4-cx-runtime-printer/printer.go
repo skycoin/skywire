@@ -10,9 +10,12 @@ import (
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
+// ErrorHeaderText is "error: file:line", the start of a runtime error.
+type ErrorHeaderText string
+
 // ErrorHeader returns "error: file:line", the start of an error.
-func ErrorHeader(fileName string, lineNumber int) string {
-	return "error: " + fileName + ":" + strconv.FormatInt(int64(lineNumber), 10)
+func ErrorHeader(fileName ast.CXSourceFilePathText, lineNumber int) ErrorHeaderText {
+	return "error: " + ErrorHeaderText(fileName) + ":" + ErrorHeaderText(strconv.FormatInt(int64(lineNumber), 10))
 }
 
 // RuntimeErrorPrint prints the runtime error recorded in
@@ -24,10 +27,10 @@ func RuntimeErrorPrint(prgrm *ast.CXProgram) int {
 	fileName := prgrm.CXProgramSourceFileText(cxLine.FileName)
 
 	if record.RuntimeErrorRecordAssertLine {
-		fmt.Printf("%s : %d, %s\n", fileName, cxLine.LineNumber, printerHeapBytes(prgrm, record.RuntimeErrorRecordAssertMessage))
+		fmt.Fprintf(prgrm.ProgramStdoutWriterOf(), "%s : %d, %s\n", fileName, cxLine.LineNumber, printerHeapBytes(prgrm, record.RuntimeErrorRecordAssertTextPointer))
 	}
 
-	fmt.Printf("%s, %s, %v", ErrorHeader(fileName, cxLine.LineNumber), ast.ErrorString(record.RuntimeErrorRecordCode), record.RuntimeErrorRecordPanicValue)
+	fmt.Fprintf(prgrm.ProgramStdoutWriterOf(), "%s, %s, %v", ErrorHeader(fileName, cxLine.LineNumber), ast.ErrorString(record.RuntimeErrorRecordCode), record.RuntimeErrorRecordPanicValue)
 
 	if record.RuntimeErrorRecordStackPrint {
 		StackPrint(prgrm)

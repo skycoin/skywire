@@ -213,7 +213,7 @@ func (pool *StringPool) StringPoolText(gid StringGid) string {
 //
 //go:noinline
 func stringPoolInternFrozenReport(text []byte) {
-	assert.PreconditionTrue(false, fmt.Sprintf("StringPoolIntern of %q on a frozen pool", string(text)))
+	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("StringPoolIntern of %q on a frozen pool", string(text))))
 }
 
 // stringPoolFullReport asserts a pool that holds slots strings in an arena
@@ -222,7 +222,7 @@ func stringPoolInternFrozenReport(text []byte) {
 //
 //go:noinline
 func stringPoolFullReport(slots int, arenaLength int) {
-	assert.InvariantTrue(false, fmt.Sprintf("StringPool full at %d strings and %d bytes", slots, arenaLength))
+	assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("StringPool full at %d strings and %d bytes", slots, arenaLength)))
 }
 
 // StringPoolReset empties the pool and keeps its arrays, for a pool that

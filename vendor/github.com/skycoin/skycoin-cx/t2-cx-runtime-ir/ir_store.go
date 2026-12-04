@@ -164,8 +164,8 @@ func ImageStoreNew(room ImageStoreRoom) *ImageStore {
 	}
 	store.imageStoreNameEntries = make([]imageStoreNameEntry, 0, room.ImageStoreRoomNames)
 	store.imageStoreNameBytes = make([]byte, room.ImageStoreRoomNameBytes)
-	for op, name := range OpcodeNameTable {
-		store.imageStoreOpcodeNames[op] = store.nameIntern([]byte(name))
+	for op, opcodeName := range OpcodeNameTable {
+		store.imageStoreOpcodeNames[op] = store.nameIntern([]byte(opcodeName))
 	}
 	return store
 }
@@ -174,7 +174,7 @@ func ImageStoreNew(room ImageStoreRoom) *ImageStore {
 // and takes its names into the store.
 func (store *ImageStore) ImageStoreCurrentSet(image *Image) {
 	store.imageStoreCurrent = image
-	intern := func(strs []string) []int64 {
+	intern := func(strs []ImageNameText) []int64 {
 		names := make([]int64, len(strs))
 		for i, str := range strs {
 			names[i] = store.nameIntern([]byte(str))
@@ -293,16 +293,16 @@ func nameGidCompose(index int) int64 {
 	return int64(uint64(ImageNameTag)<<gidTagShift | uint64(imageStoreGeneration)<<gidGenerationShift | uint64(uint32(index)))
 }
 
-// nameBytes returns the text of a name Gid, empty for 0, false when it is
+// nameGidBytesGet returns the text of a name Gid, empty for 0, false when it is
 // no name of store.
-func (store *ImageStore) nameBytes(name int64) ([]byte, bool) {
-	if name == 0 {
+func (store *ImageStore) nameGidBytesGet(nameGid int64) ([]byte, bool) {
+	if nameGid == 0 {
 		return nil, true
 	}
-	if name < 0 || gidTag(name) != ImageNameTag || gidGeneration(name) != imageStoreGeneration {
+	if nameGid < 0 || gidTag(nameGid) != ImageNameTag || gidGeneration(nameGid) != imageStoreGeneration {
 		return nil, false
 	}
-	index := int64(gidIndex(name))
+	index := int64(gidIndex(nameGid))
 	if index >= int64(len(store.imageStoreNameEntries)) {
 		return nil, false
 	}
@@ -316,12 +316,12 @@ func (store *ImageStore) ImageStoreStringPoolTextAppend(text []byte) int64 {
 	return store.nameIntern(text)
 }
 
-// ImageStoreStringPoolTextRead copies the text of name into buffer and
+// ImageStoreStringPoolTextRead copies the text of nameGid into buffer and
 // returns the bytes copied, -1 for no name. A longer name is cut at the
 // size of buffer.
-func (store *ImageStore) ImageStoreStringPoolTextRead(name int64, buffer []byte) int32 {
-	text, found := store.nameBytes(name)
-	if !found || name == 0 {
+func (store *ImageStore) ImageStoreStringPoolTextRead(nameGid int64, buffer []byte) int32 {
+	text, found := store.nameGidBytesGet(nameGid)
+	if !found || nameGid == 0 {
 		return -1
 	}
 	return int32(copy(buffer, text))
@@ -523,8 +523,8 @@ func (store *ImageStore) imageEncode(writer *imageFileWriter, image *Image, name
 // namesWrite writes a name table as stringsWrite writes the strings.
 func (store *ImageStore) namesWrite(writer *imageFileWriter, names []int64) {
 	writer.uint32Write(uint32(len(names)))
-	for _, name := range names {
-		text, _ := store.nameBytes(name)
+	for _, nameGid := range names {
+		text, _ := store.nameGidBytesGet(nameGid)
 		writer.uint32Write(uint32(len(text)))
 		if writer.imageFileWriterBytes != nil {
 			copy(writer.imageFileWriterBytes[writer.imageFileWriterAt:], text)
@@ -793,12 +793,12 @@ func (store *ImageStore) ImageStoreLocalNameGet(current *Image, imageGid int64, 
 	return names.namesLocal[localName]
 }
 
-// ImageStoreFunctionAppend adds a function named name with a frame of
+// ImageStoreFunctionAppend adds a function named nameGid with a frame of
 // frameSize bytes and no code to a writable image and returns its id, -1
-// when the image is full or name is no name.
-func (store *ImageStore) ImageStoreFunctionAppend(imageGid int64, name int64, frameSize int32) int32 {
+// when the image is full or nameGid is no name.
+func (store *ImageStore) ImageStoreFunctionAppend(imageGid int64, nameGid int64, frameSize int32) int32 {
 	slot := store.slotWritable(imageGid)
-	_, named := store.nameBytes(name)
+	_, named := store.nameGidBytesGet(nameGid)
 	if slot == nil || !named || frameSize < 0 {
 		return -1
 	}
@@ -810,7 +810,7 @@ func (store *ImageStore) ImageStoreFunctionAppend(imageGid int64, name int64, fr
 	at := slot.slotInstructionCount
 	slot.slotFunctions[count] = Func{FuncCode: slot.slotInstructions[at:at:at], FuncFrameSize: uint32(frameSize)}
 	image.ImageFuncs = slot.slotFunctions[:count+1]
-	slot.slotNameRoom.namesFunction[count] = name
+	slot.slotNameRoom.namesFunction[count] = nameGid
 	slot.slotNames.namesFunction = slot.slotNameRoom.namesFunction[:count+1]
 	return int32(count)
 }
@@ -923,14 +923,14 @@ func (store *ImageStore) ImageStoreOpcodeNameGet(opcode int32) int64 {
 	return store.imageStoreOpcodeNames[opcode]
 }
 
-// ImageStoreOpcodeByNameGet returns the image opcode named name, -1 for
+// ImageStoreOpcodeByNameGet returns the image opcode named nameGid, -1 for
 // none.
-func (store *ImageStore) ImageStoreOpcodeByNameGet(name int64) int32 {
-	if name == 0 {
+func (store *ImageStore) ImageStoreOpcodeByNameGet(nameGid int64) int32 {
+	if nameGid == 0 {
 		return -1
 	}
 	for op, opcodeName := range store.imageStoreOpcodeNames {
-		if opcodeName == name {
+		if opcodeName == nameGid {
 			return int32(op)
 		}
 	}

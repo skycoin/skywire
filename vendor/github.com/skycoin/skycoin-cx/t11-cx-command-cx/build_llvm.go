@@ -50,7 +50,7 @@ func buildLlvmOptions() llvm.Options {
 	for stop, vmStop := range buildLlvmStops {
 		code := vm.StopExitCodes[vmStop]
 		options.StopCodes[stop] = code
-		options.StopLines[stop] = ast.ErrorString(int(code)) + ", " + printer.VmStopMessage(vmStop)
+		options.StopLines[stop] = llvm.StopLineText(ast.ErrorString(int(code))) + ", " + llvm.StopLineText(printer.VmStopDescription(vmStop))
 	}
 	return options
 }
@@ -63,7 +63,7 @@ func buildLlvmOptions() llvm.Options {
 func buildLlvm(options buildOptions) int {
 	prgrm := astbuild.AST
 	core.LibrariesEnabledResolve(prgrm)
-	prgrm.CxIrState.CxIrStateManagerGrowBoundary()
+	prgrm.CxIrState.CxIrStateMngGrowBoundary()
 	prgrm.CxIrState.StringPool.StringPoolFreeze()
 	llvmOptions := buildLlvmOptions()
 	llvmOptions.Debug = options.buildOptionsDebug

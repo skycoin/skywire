@@ -24,7 +24,10 @@ const (
 	RecordErrorCodeTrailingBytes RecordErrorCode = 9016
 )
 
-var recordErrorCodeText = map[RecordErrorCode]string{
+// RecordErrorDescriptionText says what a RecordErrorCode means.
+type RecordErrorDescriptionText string
+
+var recordErrorCodeText = map[RecordErrorCode]RecordErrorDescriptionText{
 	RecordErrorCodeTruncated:     "ends before the value does",
 	RecordErrorCodeNotCanonical:  "a varint is longer than its value needs",
 	RecordErrorCodeIntegerCount:  "the integer count is above 4 or ends in a zero integer",
@@ -44,7 +47,7 @@ var recordErrorCodeText = map[RecordErrorCode]string{
 }
 
 // RecordErrorCodeText returns what code means.
-func RecordErrorCodeText(code RecordErrorCode) string {
+func RecordErrorCodeText(code RecordErrorCode) RecordErrorDescriptionText {
 	if text, found := recordErrorCodeText[code]; found {
 		return text
 	}

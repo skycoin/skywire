@@ -14,12 +14,12 @@ var (
 
 // temporaryVariableNameGenerate interns the name prefix_N of the next temporary
 // variable in the string pool of prgrm.
-func temporaryVariableNameGenerate(prgrm *ast.CXProgram, prefix string) stringpool.StringGid {
+func temporaryVariableNameGenerate(prgrm *ast.CXProgram, prefix ast.CXNameText) stringpool.StringGid {
 	var buf [64]byte
-	name := append(buf[:0], prefix...)
-	name = append(name, '_')
-	name = strconv.AppendInt(name, int64(TemporaryVariableCounter), 10)
+	temporaryName := append(buf[:0], prefix...)
+	temporaryName = append(temporaryName, '_')
+	temporaryName = strconv.AppendInt(temporaryName, int64(TemporaryVariableCounter), 10)
 	TemporaryVariableCounter++
 
-	return prgrm.CxIrState.StringPool.StringPoolIntern(name)
+	return prgrm.CxIrState.StringPool.StringPoolIntern(temporaryName)
 }

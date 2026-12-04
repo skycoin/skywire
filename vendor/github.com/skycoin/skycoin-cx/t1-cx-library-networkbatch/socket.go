@@ -12,59 +12,59 @@ import (
 	"unsafe"
 )
 
-// NetTCPListen opens a TCP listener on address and returns its handle, or
-// 0 when the handle table is full. The bind result is the listening entry,
+// NetTCPListen opens a TCP listener on address and returns its socket index, or
+// 0 when the socket index table is full. The bind result is the listening entry,
 // with the port, or an error entry of the next update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 // VIOLATION STRHOT-339: B, net.Listen takes the address as a string, a view of the program bytes, #508.
 func NetTCPListen(address []byte) int32 {
-	handle := netHandleTake()
-	if handle == 0 {
+	socketIndex := netSocketIndexTake()
+	if socketIndex == 0 {
 		return 0
 	}
 	socket := netSocketNew(netSocketKindTCPListener)
-	socket.socketHandle = handle
-	netState.netSockets[handle] = socket
+	socket.socketIndex = socketIndex
+	netState.netSockets[socketIndex] = socket
 	if netState.netMode == NetModeReplay {
-		return handle
+		return socketIndex
 	}
 	listener, err := netTCPListenerOpen(unsafe.String(unsafe.SliceData(address), len(address)))
 	if err != nil {
 		netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
-		return handle
+		return socketIndex
 	}
 	socket.socketListener = listener
 	netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerListening, arrivalDetail: int32(netPortOf(listener.Addr()))})
 	go netTCPAcceptLoop(socket)
-	return handle
+	return socketIndex
 }
 
-// NetTCPDial starts a TCP connection to address and returns its handle, or 0
-// when the handle table is full. The result is the connected entry or an
+// NetTCPDial starts a TCP connection to address and returns its socket index, or 0
+// when the socket index table is full. The result is the connected entry or an
 // error entry of a later update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func NetTCPDial(address []byte) int32 {
-	handle := netHandleTake()
-	if handle == 0 {
+	socketIndex := netSocketIndexTake()
+	if socketIndex == 0 {
 		return 0
 	}
 	socket := netSocketNew(netSocketKindTCPStream)
-	socket.socketHandle = handle
-	netState.netSockets[handle] = socket
+	socket.socketIndex = socketIndex
+	netState.netSockets[socketIndex] = socket
 	if netState.netMode == NetModeReplay {
-		return handle
+		return socketIndex
 	}
 	if len(address) > len(socket.socketAddress) {
 		netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(NetErrorAddress)})
-		return handle
+		return socketIndex
 	}
 	socket.socketAddressLength = copy(socket.socketAddress[:], address)
 	go netTCPDialRun(socket)
-	return handle
+	return socketIndex
 }
 
-// NetUDPListen opens a UDP socket bound to address and returns its handle, or
-// 0 when the handle table is full. The bind result is the listening entry or
+// NetUDPListen opens a UDP socket bound to address and returns its socket index, or
+// 0 when the socket index table is full. The bind result is the listening entry or
 // an error entry of the next update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func NetUDPListen(address []byte) int32 {
@@ -72,7 +72,7 @@ func NetUDPListen(address []byte) int32 {
 }
 
 // NetUDPDial opens a UDP socket whose writes go to address, through NetWrite,
-// and returns its handle, or 0 when the handle table is full. The result is
+// and returns its socket index, or 0 when the socket index table is full. The result is
 // the connected entry or an error entry of the next update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func NetUDPDial(address []byte) int32 {
@@ -82,15 +82,15 @@ func NetUDPDial(address []byte) int32 {
 // netUDPOpen is NetUDPListen and NetUDPDial.
 // VIOLATION STRHOT-343: B, net.ResolveUDPAddr takes the address as a string, a view of the program bytes, #508.
 func netUDPOpen(address []byte, dial bool) int32 {
-	handle := netHandleTake()
-	if handle == 0 {
+	socketIndex := netSocketIndexTake()
+	if socketIndex == 0 {
 		return 0
 	}
 	socket := netSocketNew(netSocketKindUDP)
-	socket.socketHandle = handle
-	netState.netSockets[handle] = socket
+	socket.socketIndex = socketIndex
+	netState.netSockets[socketIndex] = socket
 	if netState.netMode == NetModeReplay {
-		return handle
+		return socketIndex
 	}
 	var packet *net.UDPConn
 	var err error
@@ -108,7 +108,7 @@ func netUDPOpen(address []byte, dial bool) int32 {
 	}
 	if err != nil {
 		netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
-		return handle
+		return socketIndex
 	}
 	socket.socketPacket = packet
 	netWriterStart(socket)
@@ -118,7 +118,7 @@ func netUDPOpen(address []byte, dial bool) int32 {
 	}
 	netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: trigger, arrivalDetail: detail})
 	go netUDPReadLoop(socket)
-	return handle
+	return socketIndex
 }
 
 // NetUDPPeerResolve returns the peer of the numeric address, such as
@@ -336,7 +336,7 @@ func netWriterHandoff(socket *netSocket, closing bool) {
 
 // netWriteLoop writes each handed off buffer. After a failed write it posts
 // the error once and discards the rest. It closes the socket after the last
-// buffer when the program closed the handle.
+// buffer when the program closed the socket index.
 func netWriteLoop(socket *netSocket) {
 	failed := false
 	for range socket.socketWriterWake {

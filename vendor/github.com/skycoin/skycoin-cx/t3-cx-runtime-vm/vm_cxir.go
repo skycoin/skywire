@@ -35,6 +35,9 @@ func ImageRunnerNew(store *ir.ImageStore, operations *opcodetable.OpcodeSet) *Im
 	runner.imageRunnerMemory = make([]byte, ImageRunMemoryMax+ir.ImageCheckTailSize)
 	runner.imageRunnerLabels = make([]uint64, store.ImageStoreRoom.ImageStoreRoomInstructions/64+1)
 	runner.imageRunnerMachine.MachineOutput = make([]byte, 0, MachineOutputMin)
+	runner.imageRunnerMachine.MachineHeapFreeRatioMinimum = opcodetable.MinHeapFreeRatio
+	runner.imageRunnerMachine.MachineHeapFreeRatioMaximum = opcodetable.MaxHeapFreeRatio
+	runner.imageRunnerMachine.MachineStopRequested = &runner.imageRunnerMachine.machineStopRequestedNever
 	return runner
 }
 
@@ -156,6 +159,7 @@ func (machine *Machine) cxirRun() Stop {
 		return stopSlow
 	}
 	child := &runner.imageRunnerMachine
+	child.MachineStopRequested = machine.MachineStopRequested
 	child.MachineOutput = machine.MachineOutput
 	stop, done, code := runner.imageRunnerResume()
 	machine.MachineOutput = child.MachineOutput
@@ -175,31 +179,31 @@ type cxirBlock struct {
 }
 
 func (block *cxirBlock) i64() int64 {
-	value := valuetypes.I64Read(block.memory, valuetypes.Pointer(block.at))
+	operand := valuetypes.I64Read(block.memory, valuetypes.Pointer(block.at))
 	block.at += 8
-	return value
+	return operand
 }
 
 func (block *cxirBlock) i32() int32 {
-	value := valuetypes.I32Read(block.memory, valuetypes.Pointer(block.at))
+	operand := valuetypes.I32Read(block.memory, valuetypes.Pointer(block.at))
 	block.at += 4
-	return value
+	return operand
 }
 
 // bytes returns the value or buffer whose address and size the lowering
 // wrote, empty when it lies outside memory.
 func (block *cxirBlock) bytes() []byte {
-	value := reflectBlockBytes(block.memory, block.at)
+	operand := reflectBlockBytes(block.memory, block.at)
 	block.at += 2 * machinePointerSize
-	return value
+	return operand
 }
 
-func (block *cxirBlock) i64Write(value int64) {
-	valuetypes.I64Write(block.memory, valuetypes.Pointer(block.at), value)
+func (block *cxirBlock) i64Write(operand int64) {
+	valuetypes.I64Write(block.memory, valuetypes.Pointer(block.at), operand)
 }
 
-func (block *cxirBlock) i32Write(value int32) {
-	valuetypes.I32Write(block.memory, valuetypes.Pointer(block.at), value)
+func (block *cxirBlock) i32Write(operand int32) {
+	valuetypes.I32Write(block.memory, valuetypes.Pointer(block.at), operand)
 }
 
 // cxirOpcodeRun runs the cxir opcode op on the block at offset, decision
@@ -269,8 +273,8 @@ func cxirOpcodeRun(op ir.Opcode, memory []byte, offset uint32, store *ir.ImageSt
 		image, function, ordinal, local := block.i64(), block.i32(), block.i32(), block.bytes()
 		block.i32Write(store.ImageStoreFunctionLocalRead(current, image, function, ordinal, local))
 	case ir.OpcodeCxirCxProgramFunctionAppend:
-		image, name, frameSize := block.i64(), block.i64(), block.i32()
-		block.i32Write(store.ImageStoreFunctionAppend(image, name, frameSize))
+		image, functionNameGid, frameSize := block.i64(), block.i64(), block.i32()
+		block.i32Write(store.ImageStoreFunctionAppend(image, functionNameGid, frameSize))
 	case ir.OpcodeCxirCxProgramFunctionInstructionCountGet:
 		image, function := block.i64(), block.i32()
 		block.i32Write(store.ImageStoreFunctionInstructionCountGet(current, image, function))
@@ -304,14 +308,14 @@ func cxirOpcodeRun(op ir.Opcode, memory []byte, offset uint32, store *ir.ImageSt
 		block.i64Write(store.ImageStoreLocalNameGet(current, image, localName))
 	case ir.OpcodeCxirCxStringPoolTextAppend:
 		buffer, length := block.bytes(), block.i32()
-		name := int64(0)
+		textGid := int64(0)
 		if length >= 0 && int(length) <= len(buffer) {
-			name = store.ImageStoreStringPoolTextAppend(buffer[:length])
+			textGid = store.ImageStoreStringPoolTextAppend(buffer[:length])
 		}
-		block.i64Write(name)
+		block.i64Write(textGid)
 	case ir.OpcodeCxirCxStringPoolTextRead:
-		name, buffer := block.i64(), block.bytes()
-		block.i32Write(store.ImageStoreStringPoolTextRead(name, buffer))
+		textGid, buffer := block.i64(), block.bytes()
+		block.i32Write(store.ImageStoreStringPoolTextRead(textGid, buffer))
 	case ir.OpcodeCxirCxProgramImageRelease:
 		block.i32Write(store.ImageStoreImageRelease(block.i64()))
 	}

@@ -45,10 +45,10 @@ func (prgrm *CXProgram) CXProgramGlobalDeferredAdd(deferred GlobalDeferred) {
 
 // CXProgramGlobalInitializerAdd records that SysInitExpressions from start on
 // initializes the global name of the package pkg.
-func (prgrm *CXProgram) CXProgramGlobalInitializerAdd(pkg CXPackageIndex, name stringpool.StringGid, start int, others ...stringpool.StringGid) {
+func (prgrm *CXProgram) CXProgramGlobalInitializerAdd(pkg CXPackageIndex, globalName stringpool.StringGid, start int, others ...stringpool.StringGid) {
 	prgrm.CxIrState.CxIrStateGlobalInitializers = append(prgrm.CxIrState.CxIrStateGlobalInitializers, GlobalInitializer{
 		GlobalInitializerPackage: pkg,
-		GlobalInitializerName:    name,
+		GlobalInitializerName:    globalName,
 		GlobalInitializerStart:   start,
 		GlobalInitializerEnd:     len(prgrm.SysInitExpressions),
 		GlobalInitializerOthers:  others,
@@ -64,15 +64,15 @@ type GlobalConstantKey struct {
 
 // CXProgramGlobalConstantAdd records that the global name of the package pkg
 // is a const.
-func (prgrm *CXProgram) CXProgramGlobalConstantAdd(pkg CXPackageIndex, name stringpool.StringGid) {
+func (prgrm *CXProgram) CXProgramGlobalConstantAdd(pkg CXPackageIndex, globalName stringpool.StringGid) {
 	if prgrm.CxIrState.CxIrStateGlobalConstants == nil {
 		prgrm.CxIrState.CxIrStateGlobalConstants = map[GlobalConstantKey]bool{}
 	}
-	prgrm.CxIrState.CxIrStateGlobalConstants[GlobalConstantKey{GlobalConstantKeyPackage: pkg, GlobalConstantKeyName: name}] = true
+	prgrm.CxIrState.CxIrStateGlobalConstants[GlobalConstantKey{GlobalConstantKeyPackage: pkg, GlobalConstantKeyName: globalName}] = true
 }
 
 // CXProgramGlobalConstant says whether the global name of the package pkg is
 // a const.
-func (prgrm *CXProgram) CXProgramGlobalConstant(pkg CXPackageIndex, name stringpool.StringGid) bool {
-	return prgrm.CxIrState.CxIrStateGlobalConstants[GlobalConstantKey{GlobalConstantKeyPackage: pkg, GlobalConstantKeyName: name}]
+func (prgrm *CXProgram) CXProgramGlobalConstant(pkg CXPackageIndex, globalName stringpool.StringGid) bool {
+	return prgrm.CxIrState.CxIrStateGlobalConstants[GlobalConstantKey{GlobalConstantKeyPackage: pkg, GlobalConstantKeyName: globalName}]
 }

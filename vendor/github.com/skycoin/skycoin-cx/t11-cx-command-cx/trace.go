@@ -54,14 +54,17 @@ func traceStart(prgrm *ast.CXProgram, path string) (stop func(), problem string)
 		writer.lineWrite()
 	}
 	prgrm.ProgramHostProvider = hosttrace.TraceProviderMake(prgrm.ProgramHostProviderOf(), writer)
-	traceProgramRunSinkSet(writer)
+	prgrm.ProgramOsprocTraceSink = writer
 	return func() {
-		traceProgramRunSinkSet(nil)
+		prgrm.ProgramOsprocTraceSink = nil
 		if err := file.Close(); err != nil && writer.traceFileWriterError == nil {
 			writer.traceFileWriterError = err
 		}
-		if writer.traceFileWriterError != nil {
-			fmt.Fprintf(os.Stderr, "cannot write the --trace file: %v\n", writer.traceFileWriterError)
+		if writer.traceFileWriterError == nil {
+			return
+		}
+		if _, err := fmt.Fprintf(prgrm.ProgramStderrWriterOf(), "cannot write the --trace file: %v\n", writer.traceFileWriterError); err != nil {
+			return
 		}
 	}, ""
 }

@@ -1,8 +1,9 @@
 package netopcodes
 
 import (
-	"github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
-	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
+	opcodetable "github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	networkbatch "github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
+	ast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
 // PackageRegister adds the net package to prgrm. The functions of sys/net
@@ -28,13 +29,13 @@ const (
 // ConstantsInit registers the net.Trigger* and net.Error* constants through
 // constantAdd, actions.ConstI32Add in cx, which keeps the compiler out of
 // the cx build core.
-func ConstantsInit(constantAdd func(code int, name string, value int32)) {
-	triggers := [networkbatch.NetTriggerCount]string{"None", "Data", "Accepted", "Connected", "Listening", "Closed", "Error", "Timeout", "Dropped"}
-	for value, name := range triggers {
-		constantAdd(constNetTriggerFirst+value, "net.Trigger"+name, int32(value))
+func ConstantsInit(constantAdd func(code int, constantName opcodetable.CXBuiltinName, constantI32 int32)) {
+	triggers := [networkbatch.NetTriggerCount]opcodetable.CXBuiltinName{"None", "Data", "Accepted", "Connected", "Listening", "Closed", "Error", "Timeout", "Dropped"}
+	for triggerIndex, triggerName := range triggers {
+		constantAdd(constNetTriggerFirst+triggerIndex, "net.Trigger"+triggerName, int32(triggerIndex))
 	}
-	errors := [networkbatch.NetErrorCount]string{"None", "Other", "Refused", "Reset", "Timeout", "Address", "AddressInUse", "SocketTableFull"}
-	for value, name := range errors {
-		constantAdd(constNetErrorFirst+value, "net.Error"+name, int32(value))
+	errors := [networkbatch.NetErrorCount]opcodetable.CXBuiltinName{"None", "Other", "Refused", "Reset", "Timeout", "Address", "AddressInUse", "SocketTableFull"}
+	for errorIndex, errorName := range errors {
+		constantAdd(constNetErrorFirst+errorIndex, "net.Error"+errorName, int32(errorIndex))
 	}
 }

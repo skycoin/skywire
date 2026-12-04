@@ -62,17 +62,17 @@ func PathClean(dst []byte, pathBytes []byte) (Path, *FileError) {
 }
 
 // pathCleanAppend appends the shortest path equal to the relative path in
-// name, the result of path.Clean in go/src/path/path.go, without a Go string.
-func pathCleanAppend(dst []byte, name []byte) []byte {
+// pathText, the result of path.Clean in go/src/path/path.go, without a Go string.
+func pathCleanAppend(dst []byte, pathText []byte) []byte {
 	start := len(dst)
 	dotdot := start
-	for r := 0; r < len(name); {
+	for r := 0; r < len(pathText); {
 		switch {
-		case name[r] == '/':
+		case pathText[r] == '/':
 			r++
-		case name[r] == '.' && (r+1 == len(name) || name[r+1] == '/'):
+		case pathText[r] == '.' && (r+1 == len(pathText) || pathText[r+1] == '/'):
 			r++
-		case name[r] == '.' && name[r+1] == '.' && (r+2 == len(name) || name[r+2] == '/'):
+		case pathText[r] == '.' && pathText[r+1] == '.' && (r+2 == len(pathText) || pathText[r+2] == '/'):
 			r += 2
 			switch {
 			case len(dst) > dotdot:
@@ -92,8 +92,8 @@ func pathCleanAppend(dst []byte, name []byte) []byte {
 			if len(dst) > start {
 				dst = append(dst, '/')
 			}
-			for ; r < len(name) && name[r] != '/'; r++ {
-				dst = append(dst, name[r])
+			for ; r < len(pathText) && pathText[r] != '/'; r++ {
+				dst = append(dst, pathText[r])
 			}
 		}
 	}
@@ -141,7 +141,7 @@ func FileOpen(fileSystem FileSystem, programPath Path) (filetable.File, *FileErr
 	if filelog.Enabled() {
 		fileLogPrint(FileOperationOpen, fileSystem, programPath.pathText, nil)
 	}
-	file, err := fileSystem.FileSystemFileOpen(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText)), os.O_RDONLY)
+	file, err := fileSystem.FileSystemFileOpen(FileSystemPathText(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText))), os.O_RDONLY)
 	if err != nil {
 		return nil, pathFileError(FileOperationOpen, programPath, err)
 	}
@@ -158,7 +158,7 @@ func FileCreate(fileSystem FileSystem, programPath Path) (filetable.File, *FileE
 	if filelog.Enabled() {
 		fileLogPrint(FileOperationCreate, fileSystem, programPath.pathText, nil)
 	}
-	file, err := fileSystem.FileSystemFileOpen(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText)), os.O_RDWR|os.O_CREATE|os.O_TRUNC)
+	file, err := fileSystem.FileSystemFileOpen(FileSystemPathText(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText))), os.O_RDWR|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return nil, pathFileError(FileOperationCreate, programPath, err)
 	}
@@ -177,7 +177,7 @@ func FileOpenReadWrite(fileSystem FileSystem, programPath Path) (filetable.File,
 	if filelog.Enabled() {
 		fileLogPrint(FileOperationOpenReadWrite, fileSystem, programPath.pathText, nil)
 	}
-	file, err := fileSystem.FileSystemFileOpen(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText)), os.O_RDWR|os.O_CREATE)
+	file, err := fileSystem.FileSystemFileOpen(FileSystemPathText(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText))), os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, pathFileError(FileOperationOpenReadWrite, programPath, err)
 	}
@@ -195,7 +195,7 @@ func FileRemove(fileSystem FileSystem, programPath Path) *FileError {
 	if filelog.Enabled() {
 		fileLogPrint(FileOperationRemove, fileSystem, programPath.pathText, nil)
 	}
-	if err := fileSystem.FileSystemFileRemove(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText))); err != nil {
+	if err := fileSystem.FileSystemFileRemove(FileSystemPathText(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText)))); err != nil {
 		return pathFileError(FileOperationRemove, programPath, err)
 	}
 	return nil
@@ -212,7 +212,7 @@ func DirectoryCreate(fileSystem FileSystem, programPath Path) *FileError {
 	if filelog.Enabled() {
 		fileLogPrint(FileOperationDirectoryCreate, fileSystem, programPath.pathText, nil)
 	}
-	if err := fileSystem.FileSystemDirectoryTreeCreate(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText))); err != nil {
+	if err := fileSystem.FileSystemDirectoryTreeCreate(FileSystemPathText(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText)))); err != nil {
 		return pathFileError(FileOperationDirectoryCreate, programPath, err)
 	}
 	return nil
@@ -240,7 +240,7 @@ func DirectoryRemove(fileSystem FileSystem, programPath Path) *FileError {
 	if filelog.Enabled() {
 		fileLogPrint(FileOperationDirectoryRemove, fileSystem, programPath.pathText, nil)
 	}
-	if err := fileSystem.FileSystemDirectoryTreeRemove(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText))); err != nil {
+	if err := fileSystem.FileSystemDirectoryTreeRemove(FileSystemPathText(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText)))); err != nil {
 		return pathFileError(FileOperationDirectoryRemove, programPath, err)
 	}
 	return nil
@@ -258,7 +258,7 @@ func DirectoryList(dst []byte, fileSystem FileSystem, programPath Path) ([]byte,
 	if filelog.Enabled() {
 		fileLogPrint(FileOperationDirectoryList, fileSystem, programPath.pathText, nil)
 	}
-	entries, err := fileSystem.FileSystemDirectoryEntriesRead(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText)))
+	entries, err := fileSystem.FileSystemDirectoryEntriesRead(FileSystemPathText(unsafe.String(unsafe.SliceData(programPath.pathText), len(programPath.pathText))))
 	if err != nil {
 		return dst, pathFileError(FileOperationDirectoryList, programPath, err)
 	}
@@ -313,7 +313,10 @@ func fileLogPrint(operation FileOperationCode, fileSystem FileSystem, pathText [
 	}
 }
 
-func fileOperationName(operation FileOperationCode) string {
+// FileOperationLogText is what the file log prints for an operation.
+type FileOperationLogText string
+
+func fileOperationName(operation FileOperationCode) FileOperationLogText {
 	switch operation {
 	case FileOperationOpen:
 		return "FileOpen: Opening"

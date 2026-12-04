@@ -16,13 +16,13 @@ func serializeOpcodeRun(op ir.Opcode, memory []byte, offset uint32, table uint32
 		types = memory[table:]
 	}
 	at := func(delta uint32) valuetypes.Pointer { return valuetypes.Pointer(offset + delta) }
-	const value = 2 * machinePointerSize
+	const valueOffset = 2 * machinePointerSize
 	switch op {
 	case ir.OpcodeSerializeCxSerializeEncodedSizeInBytesGet:
 		valuetypes.I32Write(memory, at(8), reflecttable.TypeEncodedSizeInBytesGet(types, valuetypes.I64Read(memory, at(0))))
 	case ir.OpcodeSerializeCxSerializeValueEncode:
-		valuetypes.I32Write(memory, at(2*value+8), reflecttable.ValueEncode(types, memory, reflectBlockBytes(memory, offset), valuetypes.I64Read(memory, at(value)), reflectBlockBytes(memory, offset+value+8)))
+		valuetypes.I32Write(memory, at(2*valueOffset+8), reflecttable.ValueEncode(types, memory, reflectBlockBytes(memory, offset), valuetypes.I64Read(memory, at(valueOffset)), reflectBlockBytes(memory, offset+valueOffset+8)))
 	case ir.OpcodeSerializeCxSerializeValueDecode:
-		valuetypes.I32Write(memory, at(2*value+8), reflecttable.ValueDecode(types, memory, reflectBlockBytes(memory, offset), reflectBlockBytes(memory, offset+value), valuetypes.I64Read(memory, at(2*value))))
+		valuetypes.I32Write(memory, at(2*valueOffset+8), reflecttable.ValueDecode(types, memory, reflectBlockBytes(memory, offset), reflectBlockBytes(memory, offset+valueOffset), valuetypes.I64Read(memory, at(2*valueOffset))))
 	}
 }

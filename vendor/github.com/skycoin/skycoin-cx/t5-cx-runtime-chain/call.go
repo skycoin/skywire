@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,34 +17,46 @@ import (
 // package.function or function alone for one of main, and its arguments
 // as text.
 type Call struct {
-	CallFunction  string
-	CallArguments []string
+	CallFunction  CallFunctionReferenceText
+	CallArguments []CallArgumentText
 }
+
+// CallFunctionReferenceText names the function of a call, as
+// package.function or as function alone for a function of main.
+type CallFunctionReferenceText string
+
+// CallArgumentText is one argument of a call as text, which chainCallInputs
+// reads as the type of its parameter.
+type CallArgumentText string
+
+// CallLineText is a call as one line, the form CallText writes, CallParse
+// reads and a LogEntry holds.
+type CallLineText string
 
 // CallText returns call as one line, the function and then each
 // argument quoted as a Go string. CallParse reads it back.
-func CallText(call Call) string {
-	text := call.CallFunction
+func CallText(call Call) CallLineText {
+	text := CallLineText(call.CallFunction)
 	for _, argument := range call.CallArguments {
-		text += " " + strconv.Quote(argument)
+		text += CallLineText(fmt.Sprintf(" %q", argument))
 	}
 	return text
 }
 
 // CallParse reads the line CallText writes. An argument may also
 // be written without quotes when it holds no space or quote.
-func CallParse(text string) (Call, *Refusal) {
+func CallParse(text CallLineText) (Call, *Refusal) {
 	var call Call
-	rest := strings.TrimSpace(text)
+	rest := strings.TrimSpace(string(text))
 	function, rest, _ := strings.Cut(rest, " ")
 	if function == "" {
 		return call, refusalNew(RefusalCodeCall, "call %q names no function", text)
 	}
-	call.CallFunction = function
+	call.CallFunction = CallFunctionReferenceText(function)
 	for rest = strings.TrimLeft(rest, " "); rest != ""; rest = strings.TrimLeft(rest, " ") {
 		if rest[0] != '"' {
 			argument, after, _ := strings.Cut(rest, " ")
-			call.CallArguments = append(call.CallArguments, argument)
+			call.CallArguments = append(call.CallArguments, CallArgumentText(argument))
 			rest = after
 			continue
 		}
@@ -55,7 +68,7 @@ func CallParse(text string) (Call, *Refusal) {
 		if err != nil {
 			return call, refusalNew(RefusalCodeCall, "call %q: an argument with a bad quote", text)
 		}
-		call.CallArguments = append(call.CallArguments, argument)
+		call.CallArguments = append(call.CallArguments, CallArgumentText(argument))
 		rest = rest[len(quoted):]
 	}
 	return call, nil
@@ -63,29 +76,39 @@ func CallParse(text string) (Call, *Refusal) {
 
 // callPackageDefault is the package of a call that names a function
 // without one.
-const callPackageDefault = "main"
+const callPackageDefault ast.CXNameText = "main"
 
 // callFunctionSplit returns the package and the function text names, as
 // package.function or as function alone for a function of main.
-func callFunctionSplit(text string) (string, string, *Refusal) {
-	dot := strings.LastIndexByte(text, '.')
+func callFunctionSplit(text CallFunctionReferenceText) (ast.CXNameText, ast.CXNameText, *Refusal) {
+	dot := callFunctionDotLast(text)
 	if dot < 0 {
-		text = callPackageDefault + "." + text
+		text = CallFunctionReferenceText(callPackageDefault) + "." + text
 		dot = len(callPackageDefault)
 	}
 	if dot == 0 || dot == len(text)-1 {
 		return "", "", refusalNew(RefusalCodeCall, "call %s: want package.function", text)
 	}
-	return text[:dot], text[dot+1:], nil
+	return ast.CXNameText(text[:dot]), ast.CXNameText(text[dot+1:]), nil
+}
+
+// callFunctionDotLast returns the index of the last . of text, or -1.
+func callFunctionDotLast(text CallFunctionReferenceText) int {
+	for index := len(text) - 1; index >= 0; index-- {
+		if text[index] == '.' {
+			return index
+		}
+	}
+	return -1
 }
 
 // callListed says whether a call under spec may name function of the
 // package packageName.
-func callListed(spec Spec, packageName string, function string) bool {
+func callListed(spec Spec, packageName ast.CXNameText, function ast.CXNameText) bool {
 	if spec.SpecCalls == nil {
 		return true
 	}
-	return slices.Contains(spec.SpecCalls, packageName+"."+function) || slices.Contains(spec.SpecCalls, packageName+".*")
+	return slices.Contains(spec.SpecCalls, SpecCallPatternText(packageName+"."+function)) || slices.Contains(spec.SpecCalls, SpecCallPatternText(packageName+".*"))
 }
 
 // chainCallFunction returns the function of prgrm that call names, when
@@ -98,9 +121,8 @@ func chainCallFunction(prgrm *ast.CXProgram, spec Spec, call Call) (*ast.CXFunct
 	if !callListed(spec, packageText, functionText) {
 		return nil, refusalNew(RefusalCodeCallNotListed, "call %s: the chain spec does not list %s.%s", call.CallFunction, packageText, functionText)
 	}
-	pool := &prgrm.CxIrState.StringPool
-	packageName, packageFound := pool.StringPoolFind([]byte(packageText))
-	functionName, functionFound := pool.StringPoolFind([]byte(functionText))
+	packageName, packageFound := prgrm.CXProgramNameFind(packageText)
+	functionName, functionFound := prgrm.CXProgramNameFind(functionText)
 	if !packageFound || !functionFound {
 		return nil, refusalNew(RefusalCodeCall, "call %s: no such function in the state", call.CallFunction)
 	}
@@ -140,34 +162,36 @@ func chainCallInputs(prgrm *ast.CXProgram, fn *ast.CXFunction, call Call) ([][]b
 		}
 		input := make([]byte, code.Size())
 		var err error
+		// strconv reads Go text, so the argument leaves its type here.
+		argumentGo := string(argument)
 		switch code {
 		case valuetypes.BOOL:
-			var value bool
-			value, err = strconv.ParseBool(argument)
-			valuetypes.BoolWrite(input, 0, value)
+			var argumentBool bool
+			argumentBool, err = strconv.ParseBool(argumentGo)
+			valuetypes.BoolWrite(input, 0, argumentBool)
 		case valuetypes.I8, valuetypes.I16, valuetypes.I32, valuetypes.I64:
-			var value int64
-			value, err = strconv.ParseInt(argument, 10, int(code.Size())*8)
-			chainCallIntegerWrite(input, uint64(value))
+			var argumentInteger int64
+			argumentInteger, err = strconv.ParseInt(argumentGo, 10, int(code.Size())*8)
+			chainCallIntegerWrite(input, uint64(argumentInteger))
 		case valuetypes.UI8, valuetypes.UI16, valuetypes.UI32, valuetypes.UI64:
-			var value uint64
-			value, err = strconv.ParseUint(argument, 10, int(code.Size())*8)
-			chainCallIntegerWrite(input, value)
+			var argumentUnsigned uint64
+			argumentUnsigned, err = strconv.ParseUint(argumentGo, 10, int(code.Size())*8)
+			chainCallIntegerWrite(input, argumentUnsigned)
 		case valuetypes.F32:
-			var value float64
-			value, err = strconv.ParseFloat(argument, 32)
-			valuetypes.F32Write(input, 0, float32(value))
+			var argumentFloat float64
+			argumentFloat, err = strconv.ParseFloat(argumentGo, 32)
+			valuetypes.F32Write(input, 0, float32(argumentFloat))
 		case valuetypes.F64:
-			var value float64
-			value, err = strconv.ParseFloat(argument, 64)
-			valuetypes.F64Write(input, 0, value)
+			var argumentFloat float64
+			argumentFloat, err = strconv.ParseFloat(argumentGo, 64)
+			valuetypes.F64Write(input, 0, argumentFloat)
 		case valuetypes.STR:
-			valuetypes.PtrWrite(input, 0, ast.StrAllocate(prgrm, argument))
+			valuetypes.PtrWrite(input, 0, ast.StrAllocate(prgrm, valuetypes.StrText(argument)))
 		default:
-			return nil, refusalNew(RefusalCodeCall, "call %s: argument %d has type %s, which a call cannot give", call.CallFunction, index+1, code.Name())
+			return nil, refusalNew(RefusalCodeCall, "call %s: argument %d has type %s, which a call cannot give", call.CallFunction, index+1, code.TypeName())
 		}
 		if err != nil {
-			return nil, refusalNew(RefusalCodeCall, "call %s: argument %d %q is not a %s", call.CallFunction, index+1, argument, code.Name())
+			return nil, refusalNew(RefusalCodeCall, "call %s: argument %d %q is not a %s", call.CallFunction, index+1, argument, code.TypeName())
 		}
 		inputs[index] = input
 	}
@@ -191,10 +215,10 @@ func chainCallInputType(prgrm *ast.CXProgram, typeSignature *ast.CXTypeSignature
 	return valuetypes.UNUSED, false
 }
 
-// chainCallIntegerWrite writes the low len(input) bytes of value to input,
-// little endian, as the integer types sit in memory.
-func chainCallIntegerWrite(input []byte, value uint64) {
+// chainCallIntegerWrite writes the low len(input) bytes of integerBits to
+// input, little endian, as the integer types sit in memory.
+func chainCallIntegerWrite(input []byte, integerBits uint64) {
 	for index := range input {
-		input[index] = byte(value >> (8 * index))
+		input[index] = byte(integerBits >> (8 * index))
 	}
 }

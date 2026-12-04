@@ -1,7 +1,6 @@
 package opcodes
 
 import (
-	"os"
 
 	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. This file formats into a Go
 	// buffer and allocates nothing, see docs/GarbageCollector.md.
@@ -25,6 +24,6 @@ func formatBufferKeep(prgrm *ast.CXProgram, formatted []byte) {
 // VIOLATION VMALLOC-022: appending grows the format buffer past its size, once, #407.
 func printFormattedLine(prgrm *ast.CXProgram, formatted []byte) {
 	line := append(formatted, '\n')
-	os.Stdout.Write(line)
+	prgrm.ProgramStdoutWriterOf().Write(line)
 	formatBufferKeep(prgrm, line)
 }

@@ -7,12 +7,12 @@ import stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 
 // OperatorNameGet returns the name of the operator of op, for compile
 // diagnostics. The stack dump reads OperatorNameBytesGet.
-func (op *CXAtomicOperator) OperatorNameGet(prgrm *CXProgram) string {
+func (op *CXAtomicOperator) OperatorNameGet(prgrm *CXProgram) CXOperatorName {
 	opOperator := prgrm.CxIrState.CxIrStateFunctionGetOrNil(op.Callee)
 	if opOperator.BuiltIn() {
-		return opOperator.BuiltInName()
+		return CXOperatorName(opOperator.BuiltInName())
 	}
-	return prgrm.CXProgramNameText(opOperator.Name)
+	return CXOperatorName(prgrm.CXProgramNameText(opOperator.NameGid))
 
 }
 
@@ -24,7 +24,7 @@ func (op *CXAtomicOperator) OperatorNameBytesGet(prgrm *CXProgram) []byte {
 	if opOperator.BuiltIn() {
 		return opOperator.BuiltInNameBytes()
 	}
-	return prgrm.CXProgramNameBytes(opOperator.Name)
+	return prgrm.CXProgramNameBytes(opOperator.NameGid)
 }
 
 // ----------------------------------------------------------------

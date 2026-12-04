@@ -14,17 +14,17 @@ type CXStructIndex int
 
 // FieldGet returns the signature of the field name of strct. Its
 // StructTypeGet and OffsetGet give what a caller needs of the field.
-func (strct *CXStruct) FieldGet(prgrm *CXProgram, name stringpool.StringGid) (*CXTypeSignature, error) {
+func (strct *CXStruct) FieldGet(prgrm *CXProgram, fieldName stringpool.StringGid) (*CXTypeSignature, error) {
 	for _, typeSignatureIdx := range strct.Fields {
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0254.
 		typeSignature := prgrm.CXTypeSignatureFromArrayGet(typeSignatureIdx)
-		if typeSignature.Name == name {
+		if typeSignature.NameGid == fieldName {
 			return typeSignature, nil
 		}
 	}
 
-	return nil, fmt.Errorf("field '%s' not found in struct '%s'", prgrm.CXProgramNameText(name), prgrm.CXProgramNameText(strct.Name))
+	return nil, fmt.Errorf("field '%s' not found in struct '%s'", prgrm.CXProgramNameText(fieldName), prgrm.CXProgramNameText(strct.NameGid))
 }
 
 // ----------------------------------------------------------------
@@ -33,11 +33,11 @@ func (strct *CXStruct) FieldGet(prgrm *CXProgram, name stringpool.StringGid) (*C
 // StructMake ...
 // OBJMODEL: state.CXStructMng.CXStructAlloc(), phase 4 #336.
 // Now a constructor, site S0261.
-func StructMake(name stringpool.StringGid) *CXStruct {
+func StructMake(structName stringpool.StringGid) *CXStruct {
 	// OBJMODEL: state.CXStructMng.CXStructAlloc(), phase 4 #336.
 	// Now a heap literal, site S0262.
 	return &CXStruct{
-		Name: name,
+		NameGid: structName,
 	}
 }
 
@@ -49,8 +49,8 @@ func (strct *CXStruct) FieldAdd(prgrm *CXProgram, cxArgument *CXArgument) *CXStr
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0263.
 		typeSignature := prgrm.CXTypeSignatureFromArrayGet(typeSignatureIdx)
-		if typeSignature.Name == cxArgument.Name {
-			prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeStructFieldDuplicate, cxArgument.ArgDetails, CompileErrorOperands{int64(cxArgument.Name)})
+		if typeSignature.NameGid == cxArgument.NameGid {
+			prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeStructFieldDuplicate, cxArgument.ArgDetails, CompileErrorOperands{int64(cxArgument.NameGid)})
 			prgrm.CXArgBuilderRelease(cxArgument)
 			return strct
 		}
@@ -96,8 +96,8 @@ func (strct *CXStruct) FieldTypeSignatureAdd(prgrm *CXProgram, fieldIdx CXTypeSi
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0266.
 		field := prgrm.CXTypeSignatureFromArrayGet(fieldIdx)
-		if typeSignature.Name == field.Name {
-			prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeStructFieldDuplicate, field.ArgDetails, CompileErrorOperands{int64(field.Name)})
+		if typeSignature.NameGid == field.NameGid {
+			prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeStructFieldDuplicate, field.ArgDetails, CompileErrorOperands{int64(field.NameGid)})
 			return strct
 		}
 	}
@@ -123,8 +123,8 @@ func (strct *CXStruct) FieldGlobalsCXAtomicOpsAdd(prgrm *CXProgram, cxArgIdx CXA
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0268.
 		typeSignature := prgrm.CXTypeSignatureFromArrayGet(typeSignatureIdx)
-		if typeSignature.Name == cxArgument.Name {
-			prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeStructFieldDuplicate, cxArgument.ArgDetails, CompileErrorOperands{int64(cxArgument.Name)})
+		if typeSignature.NameGid == cxArgument.NameGid {
+			prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeStructFieldDuplicate, cxArgument.ArgDetails, CompileErrorOperands{int64(cxArgument.NameGid)})
 			return strct
 		}
 	}

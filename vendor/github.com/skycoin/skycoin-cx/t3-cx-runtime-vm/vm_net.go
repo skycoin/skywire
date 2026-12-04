@@ -20,18 +20,18 @@ type netBlock struct {
 }
 
 func (block *netBlock) blockI32() int32 {
-	value := valuetypes.I32Read(block.blockMemory, valuetypes.Pointer(block.blockOffset))
+	operand := valuetypes.I32Read(block.blockMemory, valuetypes.Pointer(block.blockOffset))
 	block.blockOffset += 4
-	return value
+	return operand
 }
 
-func (block *netBlock) blockI32Write(value int32) {
-	valuetypes.I32Write(block.blockMemory, valuetypes.Pointer(block.blockOffset), value)
+func (block *netBlock) blockI32Write(operand int32) {
+	valuetypes.I32Write(block.blockMemory, valuetypes.Pointer(block.blockOffset), operand)
 	block.blockOffset += 4
 }
 
-func (block *netBlock) blockBoolWrite(value bool) {
-	valuetypes.BoolWrite(block.blockMemory, valuetypes.Pointer(block.blockOffset), value)
+func (block *netBlock) blockBoolWrite(operand bool) {
+	valuetypes.BoolWrite(block.blockMemory, valuetypes.Pointer(block.blockOffset), operand)
 	block.blockOffset++
 }
 
@@ -75,25 +75,25 @@ func netOpcodeRun(op ir.Opcode, memory []byte, offset uint32) bool {
 	case ir.OpcodeNetReadyCount:
 		block.blockI32Write(networkbatch.NetReadyCount())
 	case ir.OpcodeNetReadyNext:
-		handle, trigger, messageID, detail := networkbatch.NetReadyNext()
-		block.blockI32Write(handle)
+		socketIndex, trigger, entryIndex, detail := networkbatch.NetReadyNext()
+		block.blockI32Write(socketIndex)
 		block.blockI32Write(int32(trigger))
-		block.blockI32Write(messageID)
+		block.blockI32Write(entryIndex)
 		block.blockI32Write(detail)
 	case ir.OpcodeNetClock:
 		valuetypes.I64Write(memory, valuetypes.Pointer(offset), networkbatch.NetClock())
 	case ir.OpcodeNetRead:
-		handle, messageID, buffer, payloadOffset := block.blockI32(), block.blockI32(), block.blockBuffer(), block.blockI32()
-		block.blockI32Write(networkbatch.NetRead(handle, messageID, buffer, payloadOffset))
+		socketIndex, entryIndex, buffer, payloadOffset := block.blockI32(), block.blockI32(), block.blockBuffer(), block.blockI32()
+		block.blockI32Write(networkbatch.NetRead(socketIndex, entryIndex, buffer, payloadOffset))
 	case ir.OpcodeNetWrite:
-		handle, buffer := block.blockI32(), block.blockBuffer()
+		socketIndex, buffer := block.blockI32(), block.blockBuffer()
 		buffer = netBufferLength(buffer, block.blockI32())
-		block.blockI32Write(networkbatch.NetWrite(handle, buffer))
+		block.blockI32Write(networkbatch.NetWrite(socketIndex, buffer))
 	case ir.OpcodeNetClose:
 		block.blockBoolWrite(networkbatch.NetClose(block.blockI32()))
 	case ir.OpcodeNetTimeoutSet:
-		handle, milliseconds := block.blockI32(), block.blockI32()
-		block.blockBoolWrite(networkbatch.NetTimeoutSet(handle, milliseconds))
+		socketIndex, milliseconds := block.blockI32(), block.blockI32()
+		block.blockBoolWrite(networkbatch.NetTimeoutSet(socketIndex, milliseconds))
 	case ir.OpcodeNetTCPListen:
 		block.blockI32Write(networkbatch.NetTCPListen(block.blockAddress()))
 	case ir.OpcodeNetTCPDial:
@@ -103,14 +103,14 @@ func netOpcodeRun(op ir.Opcode, memory []byte, offset uint32) bool {
 	case ir.OpcodeNetUDPDial:
 		block.blockI32Write(networkbatch.NetUDPDial(block.blockAddress()))
 	case ir.OpcodeNetUDPReadFrom:
-		handle, messageID, buffer, payloadOffset := block.blockI32(), block.blockI32(), block.blockBuffer(), block.blockI32()
-		length, peer := networkbatch.NetUDPReadFrom(handle, messageID, buffer, payloadOffset)
+		socketIndex, entryIndex, buffer, payloadOffset := block.blockI32(), block.blockI32(), block.blockBuffer(), block.blockI32()
+		length, peer := networkbatch.NetUDPReadFrom(socketIndex, entryIndex, buffer, payloadOffset)
 		block.blockI32Write(length)
 		block.blockI32Write(peer)
 	case ir.OpcodeNetUDPWriteTo:
-		handle, peer, buffer := block.blockI32(), block.blockI32(), block.blockBuffer()
+		socketIndex, peer, buffer := block.blockI32(), block.blockI32(), block.blockBuffer()
 		buffer = netBufferLength(buffer, block.blockI32())
-		block.blockI32Write(networkbatch.NetUDPWriteTo(handle, peer, buffer))
+		block.blockI32Write(networkbatch.NetUDPWriteTo(socketIndex, peer, buffer))
 	case ir.OpcodeNetUDPPeerResolve:
 		block.blockI32Write(networkbatch.NetUDPPeerResolve(block.blockAddress()))
 	}

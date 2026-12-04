@@ -2,7 +2,6 @@ package ast
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	gc "github.com/skycoin/skycoin-cx/t2-cx-runtime-gc"
 )
 
@@ -60,14 +59,14 @@ func GarbageCollectorTrigger(prgrm *CXProgram) {
 func heapFreeRatioKeep(prgrm *CXProgram) {
 	used := prgrm.Heap.Pointer
 	free := 1.0 - float32(used)/float32(prgrm.Heap.Size)
-	if free < opcodetable.MinHeapFreeRatio {
+	if free < prgrm.ProgramHeapFreeRatioMinimumOf() {
 		// GCREACH: grows the heap after a collection,
 		// see docs/GarbageCollector.md.
-		MemoryResize(prgrm, valuetypes.F32ToPtrCast(float32(used)/(1.0-opcodetable.MinHeapFreeRatio)), true)
+		MemoryResize(prgrm, valuetypes.F32ToPtrCast(float32(used)/(1.0-prgrm.ProgramHeapFreeRatioMinimumOf())), true)
 	}
-	if free > opcodetable.MaxHeapFreeRatio {
-		size := valuetypes.F32ToPtrCast(float32(used) / (1.0 - opcodetable.MaxHeapFreeRatio))
-		if size > opcodetable.HeapSizeInit {
+	if free > prgrm.ProgramHeapFreeRatioMaximumOf() {
+		size := valuetypes.F32ToPtrCast(float32(used) / (1.0 - prgrm.ProgramHeapFreeRatioMaximumOf()))
+		if size > prgrm.ProgramHeapInitialSizeOf() {
 			// GCREACH: shrinks the heap after a collection,
 			// see docs/GarbageCollector.md.
 			MemoryResize(prgrm, size, false)

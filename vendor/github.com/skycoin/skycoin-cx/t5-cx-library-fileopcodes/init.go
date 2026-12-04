@@ -18,6 +18,8 @@ func PackageRegister(prgrm *ast.CXProgram) {
 // library. Its other functions are the opcodes of
 // opcodetable.OpcodeGroupOsproc, which OsprocOpcodeDispatch runs.
 func LibraryOsprocRegister(prgrm *ast.CXProgram) {
-	prgrm.ProgramOsprocRun = OsprocRunBytes
+	prgrm.ProgramOsprocRun = func(command []byte, maxSize int32, timeoutMs int32, directory []byte) (int32, int32, []byte) {
+		return OsprocProgramCommandRun(prgrm, command, maxSize, timeoutMs, directory)
+	}
 	opcodes.LibraryLink(opcodetable.LibraryNumberOsproc, LibraryOsprocDispatch)
 }

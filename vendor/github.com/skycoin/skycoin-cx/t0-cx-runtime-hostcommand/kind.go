@@ -98,19 +98,53 @@ func CommandClassValid(class CommandClass) bool {
 	return class >= CommandClassPure && class <= CommandClassOutput
 }
 
+// CommandClassRecordName is the name of a command class in the record text.
+type CommandClassRecordName string
+
+// The class names of the record text, one for each class and one for a
+// number that is not a class.
+const (
+	CommandClassRecordNamePure      CommandClassRecordName = "pure"
+	CommandClassRecordNameHostState CommandClassRecordName = "host-state"
+	CommandClassRecordNameExternal  CommandClassRecordName = "external"
+	CommandClassRecordNameOutput    CommandClassRecordName = "output"
+	CommandClassRecordNameInvalid   CommandClassRecordName = "invalid"
+)
+
+// CommandKindRecordName is the name of a command kind in the record and
+// trace text, such as FileOpen.
+type CommandKindRecordName string
+
+// CommandGroupName is a host command group of docs/Sandbox.md section 2.
+type CommandGroupName string
+
+// The host command groups of docs/Sandbox.md section 2.
+const (
+	CommandGroupFile        CommandGroupName = "file"
+	CommandGroupNet         CommandGroupName = "net"
+	CommandGroupProgram     CommandGroupName = "program"
+	CommandGroupShell       CommandGroupName = "shell"
+	CommandGroupTerminal    CommandGroupName = "terminal"
+	CommandGroupGraphics    CommandGroupName = "graphics"
+	CommandGroupInput       CommandGroupName = "input"
+	CommandGroupClock       CommandGroupName = "clock"
+	CommandGroupRandom      CommandGroupName = "random"
+	CommandGroupEnvironment CommandGroupName = "environment"
+)
+
 // CommandClassName returns the name of class that the record text uses.
-func CommandClassName(class CommandClass) string {
+func CommandClassName(class CommandClass) CommandClassRecordName {
 	switch class {
 	case CommandClassPure:
-		return "pure"
+		return CommandClassRecordNamePure
 	case CommandClassHostState:
-		return "host-state"
+		return CommandClassRecordNameHostState
 	case CommandClassExternal:
-		return "external"
+		return CommandClassRecordNameExternal
 	case CommandClassOutput:
-		return "output"
+		return CommandClassRecordNameOutput
 	}
-	return "invalid"
+	return CommandClassRecordNameInvalid
 }
 
 // CommandKindRow describes one kind. CommandKindRowClass is its class under
@@ -118,66 +152,66 @@ func CommandClassName(class CommandClass) string {
 // the memory ram disk, records the command as pure instead.
 type CommandKindRow struct {
 	CommandKindRowKind  CommandKind
-	CommandKindRowName  string
-	CommandKindRowGroup string
+	CommandKindRowName  CommandKindRecordName
+	CommandKindRowGroup CommandGroupName
 	CommandKindRowClass CommandClass
 }
 
 // CommandKindTable lists every kind in number order.
 var CommandKindTable = [...]CommandKindRow{
-	{CommandKindFileOpen, "FileOpen", "file", CommandClassHostState},
-	{CommandKindFileClose, "FileClose", "file", CommandClassHostState},
-	{CommandKindFileRead, "FileRead", "file", CommandClassHostState},
-	{CommandKindFileWrite, "FileWrite", "file", CommandClassHostState},
-	{CommandKindFileSeek, "FileSeek", "file", CommandClassHostState},
-	{CommandKindFileSync, "FileSync", "file", CommandClassHostState},
-	{CommandKindFileRemove, "FileRemove", "file", CommandClassHostState},
-	{CommandKindDirectoryTreeCreate, "DirectoryTreeCreate", "file", CommandClassHostState},
-	{CommandKindDirectoryTreeRemove, "DirectoryTreeRemove", "file", CommandClassHostState},
-	{CommandKindDirectoryEntriesRead, "DirectoryEntriesRead", "file", CommandClassHostState},
-	{CommandKindWorkingDirectoryRead, "WorkingDirectoryRead", "file", CommandClassHostState},
+	{CommandKindFileOpen, "FileOpen", CommandGroupFile, CommandClassHostState},
+	{CommandKindFileClose, "FileClose", CommandGroupFile, CommandClassHostState},
+	{CommandKindFileRead, "FileRead", CommandGroupFile, CommandClassHostState},
+	{CommandKindFileWrite, "FileWrite", CommandGroupFile, CommandClassHostState},
+	{CommandKindFileSeek, "FileSeek", CommandGroupFile, CommandClassHostState},
+	{CommandKindFileSync, "FileSync", CommandGroupFile, CommandClassHostState},
+	{CommandKindFileRemove, "FileRemove", CommandGroupFile, CommandClassHostState},
+	{CommandKindDirectoryTreeCreate, "DirectoryTreeCreate", CommandGroupFile, CommandClassHostState},
+	{CommandKindDirectoryTreeRemove, "DirectoryTreeRemove", CommandGroupFile, CommandClassHostState},
+	{CommandKindDirectoryEntriesRead, "DirectoryEntriesRead", CommandGroupFile, CommandClassHostState},
+	{CommandKindWorkingDirectoryRead, "WorkingDirectoryRead", CommandGroupFile, CommandClassHostState},
 
-	{CommandKindNetUpdate, "NetUpdate", "net", CommandClassExternal},
-	{CommandKindNetTCPListen, "NetTCPListen", "net", CommandClassExternal},
-	{CommandKindNetTCPDial, "NetTCPDial", "net", CommandClassExternal},
-	{CommandKindNetUDPListen, "NetUDPListen", "net", CommandClassExternal},
-	{CommandKindNetUDPDial, "NetUDPDial", "net", CommandClassExternal},
-	{CommandKindNetWrite, "NetWrite", "net", CommandClassOutput},
-	{CommandKindNetUDPWriteTo, "NetUDPWriteTo", "net", CommandClassOutput},
-	{CommandKindNetClose, "NetClose", "net", CommandClassExternal},
-	{CommandKindNetTimeoutSet, "NetTimeoutSet", "net", CommandClassExternal},
-	{CommandKindNetUDPPeerResolve, "NetUDPPeerResolve", "net", CommandClassExternal},
+	{CommandKindNetUpdate, "NetUpdate", CommandGroupNet, CommandClassExternal},
+	{CommandKindNetTCPListen, "NetTCPListen", CommandGroupNet, CommandClassExternal},
+	{CommandKindNetTCPDial, "NetTCPDial", CommandGroupNet, CommandClassExternal},
+	{CommandKindNetUDPListen, "NetUDPListen", CommandGroupNet, CommandClassExternal},
+	{CommandKindNetUDPDial, "NetUDPDial", CommandGroupNet, CommandClassExternal},
+	{CommandKindNetWrite, "NetWrite", CommandGroupNet, CommandClassOutput},
+	{CommandKindNetUDPWriteTo, "NetUDPWriteTo", CommandGroupNet, CommandClassOutput},
+	{CommandKindNetClose, "NetClose", CommandGroupNet, CommandClassExternal},
+	{CommandKindNetTimeoutSet, "NetTimeoutSet", CommandGroupNet, CommandClassExternal},
+	{CommandKindNetUDPPeerResolve, "NetUDPPeerResolve", CommandGroupNet, CommandClassExternal},
 
-	{CommandKindProgramStart, "ProgramStart", "program", CommandClassExternal},
-	{CommandKindProgramStatus, "ProgramStatus", "program", CommandClassExternal},
-	{CommandKindProgramKill, "ProgramKill", "program", CommandClassExternal},
-	{CommandKindProgramWait, "ProgramWait", "program", CommandClassExternal},
-	{CommandKindProgramOutputRead, "ProgramOutputRead", "program", CommandClassExternal},
+	{CommandKindProgramStart, "ProgramStart", CommandGroupProgram, CommandClassExternal},
+	{CommandKindProgramStatus, "ProgramStatus", CommandGroupProgram, CommandClassExternal},
+	{CommandKindProgramKill, "ProgramKill", CommandGroupProgram, CommandClassExternal},
+	{CommandKindProgramWait, "ProgramWait", CommandGroupProgram, CommandClassExternal},
+	{CommandKindProgramOutputRead, "ProgramOutputRead", CommandGroupProgram, CommandClassExternal},
 
-	{CommandKindShellRun, "ShellRun", "shell", CommandClassHostState},
+	{CommandKindShellRun, "ShellRun", CommandGroupShell, CommandClassHostState},
 
-	{CommandKindTerminalArgumentRead, "TerminalArgumentRead", "terminal", CommandClassExternal},
-	{CommandKindTerminalInputLineRead, "TerminalInputLineRead", "terminal", CommandClassExternal},
-	{CommandKindTerminalOutputWrite, "TerminalOutputWrite", "terminal", CommandClassOutput},
-	{CommandKindTerminalSizeGet, "TerminalSizeGet", "terminal", CommandClassExternal},
-	{CommandKindTerminalRawSet, "TerminalRawSet", "terminal", CommandClassExternal},
-	{CommandKindTerminalKeyRead, "TerminalKeyRead", "terminal", CommandClassExternal},
-	{CommandKindTerminalControlWrite, "TerminalControlWrite", "terminal", CommandClassOutput},
+	{CommandKindTerminalArgumentRead, "TerminalArgumentRead", CommandGroupTerminal, CommandClassExternal},
+	{CommandKindTerminalInputLineRead, "TerminalInputLineRead", CommandGroupTerminal, CommandClassExternal},
+	{CommandKindTerminalOutputWrite, "TerminalOutputWrite", CommandGroupTerminal, CommandClassOutput},
+	{CommandKindTerminalSizeGet, "TerminalSizeGet", CommandGroupTerminal, CommandClassExternal},
+	{CommandKindTerminalRawSet, "TerminalRawSet", CommandGroupTerminal, CommandClassExternal},
+	{CommandKindTerminalKeyRead, "TerminalKeyRead", CommandGroupTerminal, CommandClassExternal},
+	{CommandKindTerminalControlWrite, "TerminalControlWrite", CommandGroupTerminal, CommandClassOutput},
 
-	{CommandKindGraphicsWindowOpen, "GraphicsWindowOpen", "graphics", CommandClassExternal},
-	{CommandKindGraphicsWindowClose, "GraphicsWindowClose", "graphics", CommandClassExternal},
-	{CommandKindGraphicsFrameBegin, "GraphicsFrameBegin", "graphics", CommandClassExternal},
-	{CommandKindGraphicsDraw, "GraphicsDraw", "graphics", CommandClassOutput},
-	{CommandKindGraphicsFramePresent, "GraphicsFramePresent", "graphics", CommandClassOutput},
+	{CommandKindGraphicsWindowOpen, "GraphicsWindowOpen", CommandGroupGraphics, CommandClassExternal},
+	{CommandKindGraphicsWindowClose, "GraphicsWindowClose", CommandGroupGraphics, CommandClassExternal},
+	{CommandKindGraphicsFrameBegin, "GraphicsFrameBegin", CommandGroupGraphics, CommandClassExternal},
+	{CommandKindGraphicsDraw, "GraphicsDraw", CommandGroupGraphics, CommandClassOutput},
+	{CommandKindGraphicsFramePresent, "GraphicsFramePresent", CommandGroupGraphics, CommandClassOutput},
 
-	{CommandKindInputPoll, "InputPoll", "input", CommandClassExternal},
+	{CommandKindInputPoll, "InputPoll", CommandGroupInput, CommandClassExternal},
 
-	{CommandKindClockNow, "ClockNow", "clock", CommandClassExternal},
-	{CommandKindClockSleep, "ClockSleep", "clock", CommandClassExternal},
+	{CommandKindClockNow, "ClockNow", CommandGroupClock, CommandClassExternal},
+	{CommandKindClockSleep, "ClockSleep", CommandGroupClock, CommandClassExternal},
 
-	{CommandKindRandomSeedRead, "RandomSeedRead", "random", CommandClassExternal},
+	{CommandKindRandomSeedRead, "RandomSeedRead", CommandGroupRandom, CommandClassExternal},
 
-	{CommandKindEnvironmentVariableRead, "EnvironmentVariableRead", "environment", CommandClassExternal},
+	{CommandKindEnvironmentVariableRead, "EnvironmentVariableRead", CommandGroupEnvironment, CommandClassExternal},
 }
 
 // CommandKindRowOf returns the row of kind, and false for a number that is
@@ -200,9 +234,9 @@ func CommandKindRowOf(kind CommandKind) (CommandKindRow, bool) {
 
 // CommandKindName returns the name of kind, or its number for a number that
 // is not a kind.
-func CommandKindName(kind CommandKind) string {
+func CommandKindName(kind CommandKind) CommandKindRecordName {
 	if row, found := CommandKindRowOf(kind); found {
 		return row.CommandKindRowName
 	}
-	return "kind-" + strconv.FormatUint(uint64(kind), 10)
+	return CommandKindRecordName("kind-" + strconv.FormatUint(uint64(kind), 10))
 }

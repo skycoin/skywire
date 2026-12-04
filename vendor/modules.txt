@@ -1113,7 +1113,7 @@ github.com/skycoin/skycoin/src/wallet/sweep
 github.com/skycoin/skycoin/src/wallet/sweep/plan
 github.com/skycoin/skycoin/src/wallet/xpubwallet
 github.com/skycoin/skycoin/templates
-# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261202225547-5db326366f2b
+# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413
 ## explicit; go 1.27.4
 github.com/skycoin/skycoin-cx/t0-cx-compiler-sourceargs
 github.com/skycoin/skycoin-cx/t0-cx-core-assert

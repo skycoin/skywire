@@ -5,7 +5,15 @@ import "strings"
 // compileErrorSyntaxTokens names the parser tokens in syntax errors as the
 // source spells them. A token that is not listed is named in lower case,
 // which is how the keywords are spelled.
-var compileErrorSyntaxTokens = map[string]string{
+// compileErrorSyntaxTokenName is a token as goyacc names it, such as
+// IDENTIFIER.
+type compileErrorSyntaxTokenName string
+
+// compileErrorSyntaxTokenText is a token as a syntax error names it, such as
+// name or end of file.
+type compileErrorSyntaxTokenText string
+
+var compileErrorSyntaxTokens = map[compileErrorSyntaxTokenName]compileErrorSyntaxTokenText{
 	"$end":                   "end of file",
 	"$unk":                   "unknown token",
 	"IDENTIFIER":             "name",
@@ -70,43 +78,43 @@ var compileErrorSyntaxTokens = map[string]string{
 }
 
 // compileErrorSyntaxToken returns how a syntax error names the token name.
-func compileErrorSyntaxToken(name string) string {
-	if text, found := compileErrorSyntaxTokens[name]; found {
+func compileErrorSyntaxToken(tokenName compileErrorSyntaxTokenName) compileErrorSyntaxTokenText {
+	if text, found := compileErrorSyntaxTokens[tokenName]; found {
 		return text
 	}
-	return strings.ToLower(name)
+	return compileErrorSyntaxTokenText(strings.ToLower(string(tokenName)))
 }
 
 // CompileErrorSyntaxText rewrites a goyacc message, "syntax error:
 // unexpected X, expecting A or B", into "unexpected X, expected A or B" with
 // the tokens named as the source spells them. text, when not empty, is the
 // source text of an unexpected IDENTIFIER or SEMICOLON.
-func CompileErrorSyntaxText(message string, text string) string {
-	message = strings.TrimPrefix(message, "syntax error")
-	message = strings.TrimPrefix(message, ": ")
-	unexpected, expecting, _ := strings.Cut(message, ", expecting ")
+func CompileErrorSyntaxText(parserText string, text string) string {
+	parserText = strings.TrimPrefix(parserText, "syntax error")
+	parserText = strings.TrimPrefix(parserText, ": ")
+	unexpected, expecting, _ := strings.Cut(parserText, ", expecting ")
 	token, found := strings.CutPrefix(unexpected, "unexpected ")
 	if !found {
 		return "unexpected token"
 	}
-	result := "unexpected " + compileErrorSyntaxToken(token)
+	rewritten := "unexpected " + string(compileErrorSyntaxToken(compileErrorSyntaxTokenName(token)))
 	switch {
 	case token == "SEMICOLON" && text == "\n":
-		result = "unexpected newline"
+		rewritten = "unexpected newline"
 	case token == "SEMICOLON" && text != "":
-		result = "unexpected semicolon"
+		rewritten = "unexpected semicolon"
 	case token == "IDENTIFIER" && text != "":
-		result += " " + text
+		rewritten += " " + text
 	}
 	if expecting == "" {
-		return result
+		return rewritten
 	}
-	result += ", expected "
+	rewritten += ", expected "
 	for index, token := range strings.Split(expecting, " or ") {
 		if index > 0 {
-			result += " or "
+			rewritten += " or "
 		}
-		result += compileErrorSyntaxToken(token)
+		rewritten += string(compileErrorSyntaxToken(compileErrorSyntaxTokenName(token)))
 	}
-	return result
+	return rewritten
 }

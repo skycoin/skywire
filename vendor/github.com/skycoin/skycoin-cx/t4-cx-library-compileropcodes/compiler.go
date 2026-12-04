@@ -199,19 +199,19 @@ func (state *LibraryState) errorAdd(line int32, text []byte) {
 // SourceFileAppend keeps a copy of the first length bytes of text as a
 // source file named by the cxir name name, for the next parse or compile.
 // It returns the file ordinal, -1 for no name, a bad length or no room.
-func (state *LibraryState) SourceFileAppend(store *ir.ImageStore, name int64, text []byte, length int32) int32 {
+func (state *LibraryState) SourceFileAppend(store *ir.ImageStore, fileNameGid int64, text []byte, length int32) int32 {
 	if store == nil || length < 0 || int(length) > len(text) || len(state.librarySourceNames) == cap(state.librarySourceNames) {
 		return -1
 	}
 	room := state.librarySourceBytes[state.librarySourceUsed:]
-	nameSize := store.ImageStoreStringPoolTextRead(name, room)
+	nameSize := store.ImageStoreStringPoolTextRead(fileNameGid, room)
 	if nameSize <= 0 || int(nameSize) >= len(room) || int(nameSize)+int(length) > len(room) {
 		return -1
 	}
-	nameBytes := room[:nameSize]
+	fileNameBytes := room[:nameSize]
 	textBytes := room[nameSize : int(nameSize)+copy(room[nameSize:], text[:length])]
 	state.librarySourceUsed += int(nameSize) + int(length)
-	state.librarySourceNames = append(state.librarySourceNames, nameBytes)
+	state.librarySourceNames = append(state.librarySourceNames, fileNameBytes)
 	state.librarySourceTexts = append(state.librarySourceTexts, textBytes)
 	return int32(len(state.librarySourceNames) - 1)
 }
@@ -384,9 +384,9 @@ func (state *LibraryState) ErrorCountGet() int32 {
 	return int32(state.libraryErrorCount)
 }
 
-// ErrorMessageRead copies the text of error ordinal into buffer and returns
+// ErrorDescriptionRead copies the text of error ordinal into buffer and returns
 // the bytes copied, -1 for no error. A longer text is cut at the buffer.
-func (state *LibraryState) ErrorMessageRead(ordinal int32, buffer []byte) int32 {
+func (state *LibraryState) ErrorDescriptionRead(ordinal int32, buffer []byte) int32 {
 	if ordinal < 0 || int(ordinal) >= state.libraryErrorCount {
 		return -1
 	}

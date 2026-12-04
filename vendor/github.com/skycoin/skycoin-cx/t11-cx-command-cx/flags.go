@@ -4,11 +4,13 @@ import (
 	"flag"
 	"fmt"
 	"go/build"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-buildversion"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
@@ -54,7 +56,7 @@ func defaultCmdFlags() cxCmdFlags {
 		printVersion:    false,
 		debugFileAccess: false,
 		debugProfile:    0,
-		executor:        core.ExecutorAuto,
+		executor:        string(core.ExecutorAuto),
 	}
 }
 
@@ -92,23 +94,30 @@ func appendDash(args []string) {
 	}
 }
 
-func parseFlags(options *cxCmdFlags, args []string) {
+// parseFlags reads the flags of args into options on a new commandLine, so
+// a process may run it more than once. It reports false when the flags ask
+// for the help or are wrong, with the exit code, and writes the flag errors
+// to stderr.
+func parseFlags(options *cxCmdFlags, args []string, stderr io.Writer) (code int, parsed bool) {
 	if len(args) <= 0 {
 		options.replMode = true
 	}
 
 	appendDash(args)
+	commandLine = flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	commandLine.SetOutput(stderr)
 	flagsDefine(commandLine, options)
 	// The cobra help and usage of RootCommand replace those of package flag.
 	commandLine.Usage = func() {}
 	switch err := commandLine.Parse(args); {
 	case err == flag.ErrHelp:
 		commandHelpPrint()
-		os.Exit(0)
+		return 0, false
 	case err != nil:
 		commandUsagePrint()
-		os.Exit(2)
+		return 2, false
 	}
+	return 0, true
 }
 
 // flagsDefine registers the flags of cx and their aliases on commandLine,
@@ -147,8 +156,8 @@ func flagsDefine(commandLine *flag.FlagSet, options *cxCmdFlags) {
 	}
 }
 
-func printVersion() {
-	fmt.Printf("CX version %v %v/%v\n", buildversion.Version(), runtime.GOOS, runtime.GOARCH)
+func printVersion(stdout io.Writer) {
+	fmt.Fprintf(stdout, "CX version %v %v/%v\n", buildversion.Version(), runtime.GOOS, runtime.GOARCH)
 }
 
 func checkHelp(args []string) bool {
@@ -186,16 +195,16 @@ func checktokenizeMode(args []string) bool {
 	return false
 }
 
-func printEnv() {
+func printEnv(stdout io.Writer) {
 	ex, _ := os.Executable()
 
-	fmt.Println("GOROOT: ", runtime.GOROOT())
-	fmt.Println("GOPATH: ", build.Default.GOPATH)
-	fmt.Println("GOBIN: ", os.Getenv("GOBIN"))
-	fmt.Println("GO version: ", runtime.Version())
-	fmt.Println("Operating system: ", runtime.GOOS)
-	fmt.Println("CX version: ", buildversion.Version())
-	fmt.Println("CX binary location: ", filepath.Dir(ex))
+	fmt.Fprintln(stdout, "GOROOT: ", runtime.GOROOT())
+	fmt.Fprintln(stdout, "GOPATH: ", build.Default.GOPATH)
+	fmt.Fprintln(stdout, "GOBIN: ", os.Getenv("GOBIN"))
+	fmt.Fprintln(stdout, "GO version: ", runtime.Version())
+	fmt.Fprintln(stdout, "Operating system: ", runtime.GOOS)
+	fmt.Fprintln(stdout, "CX version: ", buildversion.Version())
+	fmt.Fprintln(stdout, "CX binary location: ", filepath.Dir(ex))
 }
 
 // command reports whether arg names the subcommand, with or without leading
@@ -218,11 +227,11 @@ func librariesEnabledParse(list string) (enabled [opcodetable.LibraryCount]bool,
 		if name == "" {
 			continue
 		}
-		if library, found := opcodetable.LibraryByName(name); found {
+		if library, found := opcodetable.LibraryByName(syspackages.PackageLibraryName(name)); found {
 			enabled[library.LibraryNumber] = true
 			continue
 		}
-		if code, found := opcodetable.LibraryOperationByName(name); found {
+		if code, found := opcodetable.LibraryOperationByName(opcodetable.LibraryOperationEnableName(name)); found {
 			operations.OpcodeSetAdd(code)
 			continue
 		}
@@ -256,12 +265,12 @@ func librariesDisabledApply(list string, enabled *[opcodetable.LibraryCount]bool
 		if name == "" {
 			continue
 		}
-		if library, found := opcodetable.LibraryByName(name); found {
+		if library, found := opcodetable.LibraryByName(syspackages.PackageLibraryName(name)); found {
 			enabled[library.LibraryNumber] = false
 			operations.OpcodeSetLibraryRemove(library.LibraryNumber)
 			continue
 		}
-		if code, found := opcodetable.LibraryOperationByName(name); found {
+		if code, found := opcodetable.LibraryOperationByName(opcodetable.LibraryOperationEnableName(name)); found {
 			library := opcodetable.OpcodeLibraryOf(code)
 			if enabled[library] && opcodetable.LibraryFunctionCallDefined(library) {
 				// osproc.Run is a library call, which runs only while the whole library is enabled.
@@ -283,7 +292,7 @@ func librariesDisabledApply(list string, enabled *[opcodetable.LibraryCount]bool
 func libraryNames() []string {
 	var names []string
 	for _, known := range opcodetable.LibraryTable {
-		names = append(names, known.LibraryName)
+		names = append(names, string(known.LibraryName))
 	}
 	return names
 }

@@ -23,10 +23,10 @@ func OpCipherSha256OfBytes(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 }
 
 // HmacSha256OfBytes returns the HMAC-SHA256 of message under key (RFC 2104).
-func HmacSha256OfBytes(key []byte, message []byte) [sha256.Size]byte {
+func HmacSha256OfBytes(key []byte, authenticatedBytes []byte) [sha256.Size]byte {
 	var mac [sha256.Size]byte
 	h := hmac.New(sha256.New, key)
-	h.Write(message)
+	h.Write(authenticatedBytes)
 	h.Sum(mac[:0])
 	return mac
 }

@@ -45,8 +45,12 @@ const (
 	ImageCheckProblemCount
 )
 
+// ImageProblemDescriptionText says in words why an image or an image file
+// was refused.
+type ImageProblemDescriptionText string
+
 // ImageCheckProblemMessages describes each problem. Read only.
-var ImageCheckProblemMessages = [ImageCheckProblemCount]string{
+var ImageCheckProblemMessages = [ImageCheckProblemCount]ImageProblemDescriptionText{
 	ImageCheckProblemNone:      "",
 	ImageCheckProblemLayout:    "the stack, data and scratch of the image do not fit its memory",
 	ImageCheckProblemEntry:     "an entry of the image is no function with code",

@@ -20,6 +20,13 @@ const (
 	TrailerFormatVersion = 1
 )
 
+// TrailerProblemText says why a trailer does not fit the file it ends.
+type TrailerProblemText string
+
+// TrailerFilePathText is the host path of a file that may end in a trailer,
+// a core binary or a program cx build made.
+type TrailerFilePathText string
+
 // Trailer describes the program a trailer marks.
 type Trailer struct {
 	TrailerOffset   uint64 // offset of the program from the start of the file
@@ -42,7 +49,7 @@ func TrailerAppend(core []byte, program []byte) []byte {
 // TrailerDecode reads the trailer from tail, the last TrailerSize
 // bytes of a file of fileSize bytes. found is false when tail is no trailer.
 // problem is not empty when it is one that does not fit the file.
-func TrailerDecode(tail []byte, fileSize uint64) (trailer Trailer, found bool, problem string) {
+func TrailerDecode(tail []byte, fileSize uint64) (trailer Trailer, found bool, problem TrailerProblemText) {
 	if len(tail) != TrailerSize || !bytes.Equal(tail[24:], []byte(TrailerMagic)) {
 		return trailer, false, ""
 	}
@@ -50,26 +57,28 @@ func TrailerDecode(tail []byte, fileSize uint64) (trailer Trailer, found bool, p
 	trailer.TrailerLength = binary.LittleEndian.Uint64(tail[8:])
 	trailer.TrailerChecksum = binary.LittleEndian.Uint32(tail[16:])
 	if version := binary.LittleEndian.Uint32(tail[20:]); version != TrailerFormatVersion {
-		return trailer, true, fmt.Sprintf("trailer format %d, this core reads format %d", version, TrailerFormatVersion)
+		return trailer, true, TrailerProblemText(fmt.Sprintf("trailer format %d, this core reads format %d", version, TrailerFormatVersion))
 	}
 	end := trailer.TrailerOffset + trailer.TrailerLength
 	if end < trailer.TrailerOffset || end+TrailerSize != fileSize {
-		return trailer, true, fmt.Sprintf("trailer gives a program of %d bytes at %d, which does not end at the trailer of a %d byte file", trailer.TrailerLength, trailer.TrailerOffset, fileSize)
+		return trailer, true, TrailerProblemText(fmt.Sprintf("trailer gives a program of %d bytes at %d, which does not end at the trailer of a %d byte file", trailer.TrailerLength, trailer.TrailerOffset, fileSize))
 	}
 	return trailer, true, ""
 }
 
 // TrailerRead returns the program appended to the file at path, nil
 // when the file ends in no trailer.
-func TrailerRead(path string) ([]byte, *sandbox.FileError) {
-	file, err := os.Open(path)
+func TrailerRead(path TrailerFilePathText) ([]byte, *sandbox.FileError) {
+	// os and the file errors take the path as Go text.
+	hostPath := string(path)
+	file, err := os.Open(hostPath)
 	if err != nil {
-		return nil, sandbox.FileErrorWrap(sandbox.FileOperationOpen, path, err)
+		return nil, sandbox.FileErrorWrap(sandbox.FileOperationOpen, hostPath, err)
 	}
 	defer file.Close()
 	fileStat, err := file.Stat()
 	if err != nil {
-		return nil, sandbox.FileErrorWrap(sandbox.FileOperationRead, path, err)
+		return nil, sandbox.FileErrorWrap(sandbox.FileOperationRead, hostPath, err)
 	}
 	size := fileStat.Size()
 	if size < TrailerSize {
@@ -77,7 +86,7 @@ func TrailerRead(path string) ([]byte, *sandbox.FileError) {
 	}
 	tail := make([]byte, TrailerSize)
 	if _, err := file.ReadAt(tail, size-TrailerSize); err != nil {
-		return nil, sandbox.FileErrorWrap(sandbox.FileOperationRead, path, err)
+		return nil, sandbox.FileErrorWrap(sandbox.FileOperationRead, hostPath, err)
 	}
 	trailer, found, problem := TrailerDecode(tail, uint64(size))
 	if !found {
@@ -88,7 +97,7 @@ func TrailerRead(path string) ([]byte, *sandbox.FileError) {
 	}
 	program := make([]byte, trailer.TrailerLength)
 	if _, err := file.ReadAt(program, int64(trailer.TrailerOffset)); err != nil && err != io.EOF {
-		return nil, sandbox.FileErrorWrap(sandbox.FileOperationRead, path, err)
+		return nil, sandbox.FileErrorWrap(sandbox.FileOperationRead, hostPath, err)
 	}
 	if crc32.ChecksumIEEE(program) != trailer.TrailerChecksum {
 		return nil, coreTrailerContentInvalid(path, "the appended program does not match its checksum")
@@ -96,11 +105,11 @@ func TrailerRead(path string) ([]byte, *sandbox.FileError) {
 	return program, nil
 }
 
-func coreTrailerContentInvalid(path string, problem string) *sandbox.FileError {
+func coreTrailerContentInvalid(path TrailerFilePathText, problem TrailerProblemText) *sandbox.FileError {
 	return &sandbox.FileError{
 		FileErrorCode:      sandbox.FileErrorCodeContentInvalid,
 		FileErrorOperation: sandbox.FileOperationRead,
-		FileErrorMessage:   problem,
-		FileErrorPath:      path,
+		FileErrorText:      sandbox.FileErrorReportText(problem),
+		FileErrorPath:      sandbox.FileErrorPathText(path),
 	}
 }

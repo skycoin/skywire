@@ -19,62 +19,62 @@ type CXValue struct {
 	FramePointer valuetypes.Pointer // TODO:PTR remove FramePointer
 }
 
-func (value *CXValue) BoolGet(prgrm *CXProgram) bool {
-	return valuetypes.BoolRead(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) BoolGet(prgrm *CXProgram) bool {
+	return valuetypes.BoolRead(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) I8Get(prgrm *CXProgram) int8 {
-	return valuetypes.I8Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) I8Get(prgrm *CXProgram) int8 {
+	return valuetypes.I8Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) I16Get(prgrm *CXProgram) int16 {
-	return valuetypes.I16Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) I16Get(prgrm *CXProgram) int16 {
+	return valuetypes.I16Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) I32Get(prgrm *CXProgram) int32 {
-	return valuetypes.I32Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) I32Get(prgrm *CXProgram) int32 {
+	return valuetypes.I32Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) I64Get(prgrm *CXProgram) int64 {
-	return valuetypes.I64Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) I64Get(prgrm *CXProgram) int64 {
+	return valuetypes.I64Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) UI8Get(prgrm *CXProgram) uint8 {
-	return valuetypes.UI8Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) UI8Get(prgrm *CXProgram) uint8 {
+	return valuetypes.UI8Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) UI16Get(prgrm *CXProgram) uint16 {
-	return valuetypes.UI16Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) UI16Get(prgrm *CXProgram) uint16 {
+	return valuetypes.UI16Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) UI32Get(prgrm *CXProgram) uint32 {
-	return valuetypes.UI32Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) UI32Get(prgrm *CXProgram) uint32 {
+	return valuetypes.UI32Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) UI64Get(prgrm *CXProgram) uint64 {
-	return valuetypes.UI64Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) UI64Get(prgrm *CXProgram) uint64 {
+	return valuetypes.UI64Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) F32Get(prgrm *CXProgram) float32 {
-	return valuetypes.F32Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) F32Get(prgrm *CXProgram) float32 {
+	return valuetypes.F32Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) F64Get(prgrm *CXProgram) float64 {
-	return valuetypes.F64Read(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) F64Get(prgrm *CXProgram) float64 {
+	return valuetypes.F64Read(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) PtrGet(prgrm *CXProgram) valuetypes.Pointer {
-	return valuetypes.PtrRead(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) PtrGet(prgrm *CXProgram) valuetypes.Pointer {
+	return valuetypes.PtrRead(prgrm.Memory, cxValue.Offset)
 }
 
-func (value *CXValue) BytesGet(prgrm *CXProgram) []byte {
-	return valuetypes.SliceByteGet(prgrm.Memory, value.Offset, value.Size)
+func (cxValue *CXValue) BytesGet(prgrm *CXProgram) []byte {
+	return valuetypes.SliceByteGet(prgrm.Memory, cxValue.Offset, cxValue.Size)
 }
 
 // VIOLATION STRHOT-029: B, only the boundary opcodes use Go strings, #412.
 // VIOLATION VMALLOC-003: a Go string copy of a str, for the boundary opcodes only, #407.
-func (value *CXValue) StrGet(prgrm *CXProgram) string {
-	return valuetypes.StrRead(prgrm.Memory, value.Offset)
+func (cxValue *CXValue) StrGet(prgrm *CXProgram) valuetypes.StrText {
+	return valuetypes.StrRead(prgrm.Memory, cxValue.Offset)
 }
 
 // StrBytesGet returns the bytes of the str value, a view into prgrm.Memory
@@ -82,179 +82,179 @@ func (value *CXValue) StrGet(prgrm *CXProgram) string {
 // still holds the bytes it had.
 // StrBytesGet returns the bytes of the str value names, nil for a null str. A
 // str outside program memory raises RuntimeAddressInvalid and returns nil.
-func (value *CXValue) StrBytesGet(prgrm *CXProgram) []byte {
+func (cxValue *CXValue) StrBytesGet(prgrm *CXProgram) []byte {
 	memory := prgrm.Memory
 	length := uint64(len(memory))
-	if uint64(value.Offset)+uint64(valuetypes.PointerSize) > length {
+	if uint64(cxValue.Offset)+uint64(valuetypes.PointerSize) > length {
 		RuntimeFaultRaise(prgrm, RuntimeAddressInvalid{})
 		return nil
 	}
-	object := valuetypes.PtrRead(memory, value.Offset)
-	if object == 0 || !object.Valid() {
+	heapObjectAddress := valuetypes.PtrRead(memory, cxValue.Offset)
+	if heapObjectAddress == 0 || !heapObjectAddress.Valid() {
 		return nil
 	}
-	if uint64(object)+uint64(valuetypes.ObjectHeaderSize) > length {
+	if uint64(heapObjectAddress)+uint64(valuetypes.ObjectHeaderSize) > length {
 		RuntimeFaultRaise(prgrm, RuntimeAddressInvalid{})
 		return nil
 	}
-	size := valuetypes.ObjectSizeRead(memory, object)
-	if size < valuetypes.ObjectHeaderSize || uint64(object)+uint64(size) > length {
+	size := valuetypes.ObjectSizeRead(memory, heapObjectAddress)
+	if size < valuetypes.ObjectHeaderSize || uint64(heapObjectAddress)+uint64(size) > length {
 		RuntimeFaultRaise(prgrm, RuntimeAddressInvalid{})
 		return nil
 	}
-	return memory[object+valuetypes.ObjectHeaderSize : object+size]
+	return memory[heapObjectAddress+valuetypes.ObjectHeaderSize : heapObjectAddress+size]
 }
 
-func (value *CXValue) SliceI8Get(prgrm *CXProgram) []int8 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 1); mem != nil {
+func (cxValue *CXValue) SliceI8Get(prgrm *CXProgram) []int8 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 1); mem != nil {
 		return valuetypes.SliceI8Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceI16Get(prgrm *CXProgram) []int16 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 2); mem != nil {
+func (cxValue *CXValue) SliceI16Get(prgrm *CXProgram) []int16 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 2); mem != nil {
 		return valuetypes.SliceI16Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceI32Get(prgrm *CXProgram) []int32 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 4); mem != nil {
+func (cxValue *CXValue) SliceI32Get(prgrm *CXProgram) []int32 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 4); mem != nil {
 		return valuetypes.SliceI32Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceI64Get(prgrm *CXProgram) []int64 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 8); mem != nil {
+func (cxValue *CXValue) SliceI64Get(prgrm *CXProgram) []int64 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 8); mem != nil {
 		return valuetypes.SliceI64Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceUI8Get(prgrm *CXProgram) []uint8 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 1); mem != nil {
+func (cxValue *CXValue) SliceUI8Get(prgrm *CXProgram) []uint8 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 1); mem != nil {
 		return valuetypes.SliceUI8Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceUI16Get(prgrm *CXProgram) []uint16 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 2); mem != nil {
+func (cxValue *CXValue) SliceUI16Get(prgrm *CXProgram) []uint16 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 2); mem != nil {
 		return valuetypes.SliceUI16Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceUI32Get(prgrm *CXProgram) []uint32 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 4); mem != nil {
+func (cxValue *CXValue) SliceUI32Get(prgrm *CXProgram) []uint32 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 4); mem != nil {
 		return valuetypes.SliceUI32Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceUI64Get(prgrm *CXProgram) []uint64 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 8); mem != nil {
+func (cxValue *CXValue) SliceUI64Get(prgrm *CXProgram) []uint64 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 8); mem != nil {
 		return valuetypes.SliceUI64Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceF32Get(prgrm *CXProgram) []float32 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 4); mem != nil {
+func (cxValue *CXValue) SliceF32Get(prgrm *CXProgram) []float32 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 4); mem != nil {
 		return valuetypes.SliceF32Read(mem, 0)
 	}
 	return nil
 }
 
-func (value *CXValue) SliceF64Get(prgrm *CXProgram) []float64 {
-	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), 8); mem != nil {
+func (cxValue *CXValue) SliceF64Get(prgrm *CXProgram) []float64 {
+	if mem := SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), 8); mem != nil {
 		return valuetypes.SliceF64Read(mem, 0)
 	}
 	return nil
 }
 
 // SliceBytesGet returns the bytes of the elements of the slice value.
-func (value *CXValue) SliceBytesGet(prgrm *CXProgram) []byte {
-	eltSize := value.Size
-	if value.TypeSignature != nil {
-		eltSize = DerefSizeSliceGet(prgrm, value.TypeSignature)
+func (cxValue *CXValue) SliceBytesGet(prgrm *CXProgram) []byte {
+	eltSize := cxValue.Size
+	if cxValue.TypeSignature != nil {
+		eltSize = DerefSizeSliceGet(prgrm, cxValue.TypeSignature)
 	}
-	return SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, value.Offset), eltSize)
+	return SliceElementsGet(prgrm, valuetypes.PtrRead(prgrm.Memory, cxValue.Offset), eltSize)
 }
 
-func (value *CXValue) BoolSet(prgrm *CXProgram, newValue bool) {
-	valuetypes.BoolWrite(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) BoolSet(prgrm *CXProgram, newValue bool) {
+	valuetypes.BoolWrite(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) I8Set(prgrm *CXProgram, newValue int8) {
-	valuetypes.I8Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) I8Set(prgrm *CXProgram, newValue int8) {
+	valuetypes.I8Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) I16Set(prgrm *CXProgram, newValue int16) {
-	valuetypes.I16Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) I16Set(prgrm *CXProgram, newValue int16) {
+	valuetypes.I16Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) I32Set(prgrm *CXProgram, newValue int32) {
-	valuetypes.I32Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) I32Set(prgrm *CXProgram, newValue int32) {
+	valuetypes.I32Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) I64Set(prgrm *CXProgram, newValue int64) {
-	valuetypes.I64Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) I64Set(prgrm *CXProgram, newValue int64) {
+	valuetypes.I64Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) UI8Set(prgrm *CXProgram, newValue uint8) {
-	valuetypes.UI8Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) UI8Set(prgrm *CXProgram, newValue uint8) {
+	valuetypes.UI8Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) UI16Set(prgrm *CXProgram, newValue uint16) {
-	valuetypes.UI16Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) UI16Set(prgrm *CXProgram, newValue uint16) {
+	valuetypes.UI16Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) UI32Set(prgrm *CXProgram, newValue uint32) {
-	valuetypes.UI32Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) UI32Set(prgrm *CXProgram, newValue uint32) {
+	valuetypes.UI32Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) UI64Set(prgrm *CXProgram, newValue uint64) {
-	valuetypes.UI64Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) UI64Set(prgrm *CXProgram, newValue uint64) {
+	valuetypes.UI64Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) F32Set(prgrm *CXProgram, newValue float32) {
-	valuetypes.F32Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) F32Set(prgrm *CXProgram, newValue float32) {
+	valuetypes.F32Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) F64Set(prgrm *CXProgram, newValue float64) {
-	valuetypes.F64Write(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) F64Set(prgrm *CXProgram, newValue float64) {
+	valuetypes.F64Write(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) PtrSet(prgrm *CXProgram, newValue valuetypes.Pointer) {
-	valuetypes.PtrWrite(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) PtrSet(prgrm *CXProgram, newValue valuetypes.Pointer) {
+	valuetypes.PtrWrite(prgrm.Memory, cxValue.Offset, newValue)
 }
 
-func (value *CXValue) BytesSet(prgrm *CXProgram, newValue []byte) {
-	valuetypes.SliceByteWrite(prgrm.Memory, value.Offset, newValue)
+func (cxValue *CXValue) BytesSet(prgrm *CXProgram, newValue []byte) {
+	valuetypes.SliceByteWrite(prgrm.Memory, cxValue.Offset, newValue)
 }
 
 // GCREACH: allocates a str object, which adds to the GC pressure,
 // see docs/GarbageCollector.md.
 // VIOLATION STRHOT-030: B, only the boundary opcodes use Go strings, #412.
-func (value *CXValue) StrSet(prgrm *CXProgram, newValue string) {
-	StrAllocateAt(prgrm, value.Offset, newValue)
+func (cxValue *CXValue) StrSet(prgrm *CXProgram, newValue valuetypes.StrText) {
+	StrAllocateAt(prgrm, cxValue.Offset, newValue)
 }
 
 // StrBytesSet writes a new str holding data, which may be a view into
 // prgrm.Memory.
 // GCREACH: allocates a str object, which adds to the GC pressure,
 // see docs/GarbageCollector.md.
-func (value *CXValue) StrBytesSet(prgrm *CXProgram, newValue []byte) {
-	StrBytesAllocateAt(prgrm, value.Offset, newValue, nil)
+func (cxValue *CXValue) StrBytesSet(prgrm *CXProgram, newValue []byte) {
+	StrBytesAllocateAt(prgrm, cxValue.Offset, newValue, nil)
 }
 
 // StrConcatSet writes a new str holding first followed by second, either of
 // which may be a view into prgrm.Memory.
 // GCREACH: allocates a str object, which adds to the GC pressure,
 // see docs/GarbageCollector.md.
-func (value *CXValue) StrConcatSet(prgrm *CXProgram, first []byte, second []byte) {
-	StrBytesAllocateAt(prgrm, value.Offset, first, second)
+func (cxValue *CXValue) StrConcatSet(prgrm *CXProgram, first []byte, second []byte) {
+	StrBytesAllocateAt(prgrm, cxValue.Offset, first, second)
 }

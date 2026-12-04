@@ -4,7 +4,7 @@
 // Sockets are read by one goroutine each into a fixed receive ring, and every
 // arrival is an event on one channel of fixed capacity. A program sees none
 // of it until it calls NetUpdate, which drains the channel into the visible
-// batch, sorts it by socket handle and hands the sends of the last batch to
+// batch, sorts it by socket index and hands the sends of the last batch to
 // the writers. Between two updates the batch does not change. A live run can
 // write every batch to a replay record, and a replay run reads the batches
 // from the record and opens no socket, so it prints what the live run printed.
@@ -21,7 +21,7 @@ import (
 // Fixed capacities. Each is allocated once, by NetPrepare or when a socket
 // opens, so an update and a read allocate nothing.
 const (
-	// NetSocketCountMax sizes the handle table. Handles are 1 to
+	// NetSocketCountMax sizes the socket index table. Socket indexes are 1 to
 	// NetSocketCountMax-1, and 0 is no socket.
 	NetSocketCountMax = 1024
 	// NetArrivalCountMax is the capacity of the arrival channel. A TCP reader
@@ -56,7 +56,7 @@ const (
 	// NetTriggerData is a received payload. The detail is its length.
 	NetTriggerData
 	// NetTriggerAccepted is a connection a TCP listener accepted. The detail
-	// is the handle of the new connection.
+	// is the socket index of the new connection.
 	NetTriggerAccepted
 	// NetTriggerConnected is a TCP dial that connected, or a UDP dial.
 	NetTriggerConnected
@@ -97,7 +97,7 @@ const (
 	// NetErrorAddressInUse is a listen on an address in use.
 	NetErrorAddressInUse
 	// NetErrorSocketTableFull is an accepted connection that found no free
-	// handle. It is closed.
+	// socket index. It is closed.
 	NetErrorSocketTableFull
 	// NetErrorCount is one past the last error.
 	NetErrorCount
@@ -117,7 +117,7 @@ const (
 	NetModeReplay
 )
 
-// netSocketKind is what a handle holds.
+// netSocketKind is what a socket index holds.
 type netSocketKind uint8
 
 const (
@@ -128,11 +128,11 @@ const (
 )
 
 // netSocket is one open socket. It is made when the socket opens, so the
-// goroutines that read and write it may outlive its handle, and a handle
+// goroutines that read and write it may outlive its socket index, and a socket index
 // reused after a close never meets an event of the old socket.
 type netSocket struct {
-	socketKind   netSocketKind
-	socketHandle int32
+	socketKind  netSocketKind
+	socketIndex int32
 	// socketAddress holds the address a TCP socket dials, socketAddressLength
 	// bytes of it, for the dial goroutine.
 	socketAddress       [NetAddressLengthMaximum]byte
@@ -141,7 +141,7 @@ type netSocket struct {
 	socketStream   net.Conn
 	socketListener net.Listener
 	socketPacket   *net.UDPConn
-	// socketQuit is closed when the program closes the handle. A goroutine
+	// socketQuit is closed when the program closes the socket index. A goroutine
 	// of the socket then posts nothing more.
 	socketQuit chan struct{}
 
@@ -196,9 +196,9 @@ type netArrival struct {
 
 // NetEntry is one entry of the visible batch.
 type NetEntry struct {
-	EntryHandle  int32
-	EntryTrigger NetTrigger
-	EntryDetail  int32
+	EntrySocketIndex int32
+	EntryTrigger     NetTrigger
+	EntryDetail      int32
 	// EntryPeer is the UDP peer of a data entry, 0 otherwise.
 	EntryPeer int32
 
@@ -289,9 +289,9 @@ func NetRunStop() {
 	if s.netArrivals == nil {
 		return
 	}
-	for handle := range s.netSockets {
-		if s.netSockets[handle] != nil {
-			netSocketClose(int32(handle), false)
+	for socketIndex := range s.netSockets {
+		if s.netSockets[socketIndex] != nil {
+			netSocketClose(int32(socketIndex), false)
 		}
 	}
 	for len(s.netArrivals) > 0 {
@@ -312,18 +312,18 @@ func NetRunStop() {
 	s.netMode = NetModeLive
 }
 
-// NetHandleValid reports whether handle names an open socket.
-func NetHandleValid(handle int32) bool {
-	return handle > 0 && handle < NetSocketCountMax && netState.netSockets[handle] != nil
+// NetSocketIndexValid reports whether socketIndex names an open socket.
+func NetSocketIndexValid(socketIndex int32) bool {
+	return socketIndex > 0 && socketIndex < NetSocketCountMax && netState.netSockets[socketIndex] != nil
 }
 
-// netHandleTake returns the lowest free handle, or 0 when the table is full.
-// Only the program takes and frees handles, so the numbers are a function of
+// netSocketIndexTake returns the lowest free socket index, or 0 when the table is full.
+// Only the program takes and frees socket indexes, so the numbers are a function of
 // the program and its batches.
-func netHandleTake() int32 {
-	for handle := int32(1); handle < NetSocketCountMax; handle++ {
-		if netState.netSockets[handle] == nil {
-			return handle
+func netSocketIndexTake() int32 {
+	for socketIndex := int32(1); socketIndex < NetSocketCountMax; socketIndex++ {
+		if netState.netSockets[socketIndex] == nil {
+			return socketIndex
 		}
 	}
 	return 0
@@ -394,37 +394,37 @@ func NetReadyCount() int32 {
 
 // NetReadyNext returns the next entry of the batch and its message id, the
 // index of the entry in the batch, or NetTriggerNone after the last one.
-func NetReadyNext() (handle int32, trigger NetTrigger, messageID int32, detail int32) {
+func NetReadyNext() (socketIndex int32, trigger NetTrigger, entryIndex int32, detail int32) {
 	s := &netState
 	if s.netBatchNext >= s.netBatchCount {
 		return 0, NetTriggerNone, 0, 0
 	}
-	messageID = int32(s.netBatchNext)
-	entry := &s.netBatch[messageID]
+	entryIndex = int32(s.netBatchNext)
+	entry := &s.netBatch[entryIndex]
 	s.netBatchNext++
-	return entry.EntryHandle, entry.EntryTrigger, messageID, entry.EntryDetail
+	return entry.EntrySocketIndex, entry.EntryTrigger, entryIndex, entry.EntryDetail
 }
 
-// netPayloadEntry returns the data entry messageID of the batch when it belongs
-// to the open socket handle.
-func netPayloadEntry(handle int32, messageID int32) *NetEntry {
+// netPayloadEntry returns the data entry entryIndex of the batch when it belongs
+// to the open socket index.
+func netPayloadEntry(socketIndex int32, entryIndex int32) *NetEntry {
 	s := &netState
-	if messageID < 0 || int(messageID) >= s.netBatchCount {
+	if entryIndex < 0 || int(entryIndex) >= s.netBatchCount {
 		return nil
 	}
-	entry := &s.netBatch[messageID]
-	if entry.EntryTrigger != NetTriggerData || entry.EntryHandle != handle || !NetHandleValid(handle) || s.netSockets[handle] != entry.entrySocket {
+	entry := &s.netBatch[entryIndex]
+	if entry.EntryTrigger != NetTriggerData || entry.EntrySocketIndex != socketIndex || !NetSocketIndexValid(socketIndex) || s.netSockets[socketIndex] != entry.entrySocket {
 		return nil
 	}
 	return entry
 }
 
-// NetRead copies the payload of data entry messageID of handle, from byte
+// NetRead copies the payload of data entry entryIndex of socket index, from byte
 // offset on, into destination and returns the bytes copied. It returns 0 for
-// an entry that is not a data entry of the open socket handle, and for an
+// an entry that is not a data entry of the open socket index, and for an
 // offset at or past the end of the payload.
-func NetRead(handle int32, messageID int32, destination []byte, offset int32) int32 {
-	entry := netPayloadEntry(handle, messageID)
+func NetRead(socketIndex int32, entryIndex int32, destination []byte, offset int32) int32 {
+	entry := netPayloadEntry(socketIndex, entryIndex)
 	if entry == nil || offset < 0 || offset >= entry.entryLength {
 		return 0
 	}
@@ -443,23 +443,23 @@ func NetRead(handle int32, messageID int32, destination []byte, offset int32) in
 
 // NetUDPReadFrom is NetRead for a UDP socket, and also returns the peer the
 // datagram came from.
-func NetUDPReadFrom(handle int32, messageID int32, destination []byte, offset int32) (int32, int32) {
-	entry := netPayloadEntry(handle, messageID)
+func NetUDPReadFrom(socketIndex int32, entryIndex int32, destination []byte, offset int32) (int32, int32) {
+	entry := netPayloadEntry(socketIndex, entryIndex)
 	if entry == nil {
 		return 0, 0
 	}
-	return NetRead(handle, messageID, destination, offset), entry.EntryPeer
+	return NetRead(socketIndex, entryIndex, destination, offset), entry.EntryPeer
 }
 
-// NetWrite queues source on handle for the next update and returns the
+// NetWrite queues source on socket index for the next update and returns the
 // bytes queued, fewer than len(source) when the send buffer of the update is
 // full. It queues nothing before the program has seen the socket connected
 // or accepted.
-func NetWrite(handle int32, source []byte) int32 {
-	if !NetHandleValid(handle) {
+func NetWrite(socketIndex int32, source []byte) int32 {
+	if !NetSocketIndexValid(socketIndex) {
 		return 0
 	}
-	socket := netState.netSockets[handle]
+	socket := netState.netSockets[socketIndex]
 	if socket.socketKind != netSocketKindTCPStream && socket.socketKind != netSocketKindUDP || !socket.socketConnectedVisible {
 		return 0
 	}
@@ -471,18 +471,18 @@ func NetWrite(handle int32, source []byte) int32 {
 		socket.socketSend = append(socket.socketSend, source[:queued]...)
 	}
 	socket.socketSendLength += queued
-	netSendMark(handle, socket)
+	netSendMark(socketIndex, socket)
 	return int32(queued)
 }
 
 // NetUDPWriteTo queues source as one datagram to peer and returns its length,
 // or 0 when it does not fit in the send buffer of the update or peer is not
 // in the peer table.
-func NetUDPWriteTo(handle int32, peer int32, source []byte) int32 {
-	if !NetHandleValid(handle) {
+func NetUDPWriteTo(socketIndex int32, peer int32, source []byte) int32 {
+	if !NetSocketIndexValid(socketIndex) {
 		return 0
 	}
-	socket := netState.netSockets[handle]
+	socket := netState.netSockets[socketIndex]
 	address, found := netState.netPeers.PeerAddress(peer)
 	if socket.socketKind != netSocketKindUDP || !socket.socketConnectedVisible || !found {
 		return 0
@@ -509,37 +509,37 @@ func netDatagramQueue(socket *netSocket, address netip.AddrPort, source []byte) 
 		socket.socketSend = append(append(socket.socketSend, header[:]...), source...)
 	}
 	socket.socketSendLength += netDatagramHeaderSize + len(source)
-	netSendMark(socket.socketHandle, socket)
+	netSendMark(socket.socketIndex, socket)
 	return int32(len(source))
 }
 
-// netSendMark lists handle for the next update to flush.
-func netSendMark(handle int32, socket *netSocket) {
+// netSendMark lists socket index for the next update to flush.
+func netSendMark(socketIndex int32, socket *netSocket) {
 	if socket.socketSendPending {
 		return
 	}
 	socket.socketSendPending = true
-	netState.netSendList[netState.netSendCount] = handle
+	netState.netSendList[netState.netSendCount] = socketIndex
 	netState.netSendCount++
 }
 
-// NetClose closes handle and frees it. What the program wrote since the last
+// NetClose closes socket index and frees it. What the program wrote since the last
 // update is still sent before the socket closes. It reports false for a
-// handle that is not open.
-func NetClose(handle int32) bool {
-	return netSocketClose(handle, true)
+// socket index that is not open.
+func NetClose(socketIndex int32) bool {
+	return netSocketClose(socketIndex, true)
 }
 
 // netSocketClose is NetClose. A close that is not graceful drops what the
 // program queued and does not wait for the writer, as a run stops.
-func netSocketClose(handle int32, graceful bool) bool {
-	if !NetHandleValid(handle) {
+func netSocketClose(socketIndex int32, graceful bool) bool {
+	if !NetSocketIndexValid(socketIndex) {
 		return false
 	}
 	s := &netState
-	socket := s.netSockets[handle]
-	s.netSockets[handle] = nil
-	s.netTimers.TimerStop(handle)
+	socket := s.netSockets[socketIndex]
+	s.netSockets[socketIndex] = nil
+	s.netTimers.TimerStop(socketIndex)
 	s.netMutex.Lock()
 	socket.socketClosedByProgram = true
 	writerStarted := socket.socketWriterStart
@@ -570,25 +570,25 @@ func netSocketClose(handle int32, graceful bool) bool {
 	return true
 }
 
-// NetTimeoutSet starts a timeout on handle that expires milliseconds after
+// NetTimeoutSet starts a timeout on socket index that expires milliseconds after
 // the clock reading of the last update, as a timeout entry of the first
-// update at or after it. A running timeout of the handle is replaced, and 0
-// stops it. It reports false for a handle that is not open.
-func NetTimeoutSet(handle int32, milliseconds int32) bool {
-	if !NetHandleValid(handle) || milliseconds < 0 {
+// update at or after it. A running timeout of the socket index is replaced, and 0
+// stops it. It reports false for a socket index that is not open.
+func NetTimeoutSet(socketIndex int32, milliseconds int32) bool {
+	if !NetSocketIndexValid(socketIndex) || milliseconds < 0 {
 		return false
 	}
 	s := &netState
-	s.netTimers.TimerStop(handle)
+	s.netTimers.TimerStop(socketIndex)
 	if milliseconds > 0 {
-		s.netTimers.TimerStart(handle, s.netClockMilliseconds+int64(milliseconds))
+		s.netTimers.TimerStart(socketIndex, s.netClockMilliseconds+int64(milliseconds))
 	}
 	return true
 }
 
 // NetUpdate frees the ring bytes of the batch before, hands the writes since
 // then to the writers, waits up to waitMilliseconds when nothing has arrived,
-// and makes everything that arrived the new batch, sorted by socket handle
+// and makes everything that arrived the new batch, sorted by socket index
 // and in arrival order within a socket. It returns the entry count.
 func NetUpdate(waitMilliseconds int32) int32 {
 	s := &netState
@@ -627,7 +627,7 @@ func NetUpdate(waitMilliseconds int32) int32 {
 	for i := 0; i < s.netDroppedCount; i++ {
 		socket := s.netDroppedList[i]
 		if !socket.socketClosedByProgram {
-			netEntryAdd(NetEntry{EntryHandle: socket.socketHandle, EntryTrigger: NetTriggerDropped, EntryDetail: socket.socketDropped, entrySocket: socket})
+			netEntryAdd(NetEntry{EntrySocketIndex: socket.socketIndex, EntryTrigger: NetTriggerDropped, EntryDetail: socket.socketDropped, entrySocket: socket})
 		}
 		socket.socketDropped = 0
 		s.netDroppedList[i] = nil
@@ -643,7 +643,7 @@ func NetUpdate(waitMilliseconds int32) int32 {
 	return int32(s.netBatchCount)
 }
 
-// netBatchFinish sorts the batch by handle, stable so a socket keeps its
+// netBatchFinish sorts the batch by socket index, stable so a socket keeps its
 // arrival order, and lets the program see the sockets the batch connects.
 func netBatchFinish() {
 	s := &netState
@@ -655,7 +655,7 @@ func netBatchFinish() {
 		case NetTriggerConnected, NetTriggerListening:
 			entry.entrySocket.socketConnectedVisible = true
 		case NetTriggerAccepted:
-			if NetHandleValid(entry.EntryDetail) {
+			if NetSocketIndexValid(entry.EntryDetail) {
 				s.netSockets[entry.EntryDetail].socketConnectedVisible = true
 			}
 		case NetTriggerData:
@@ -667,9 +667,9 @@ func netBatchFinish() {
 	s.NetUpdateWork += int64(len(batch))
 }
 
-// netEntryCompare orders entries by handle.
+// netEntryCompare orders entries by socket index.
 func netEntryCompare(a, b NetEntry) int {
-	return int(a.EntryHandle) - int(b.EntryHandle)
+	return int(a.EntrySocketIndex) - int(b.EntrySocketIndex)
 }
 
 // netEntryAdd appends entry to the batch.
@@ -687,13 +687,13 @@ func netArrivalAdd(arrival netArrival) {
 		return
 	}
 	entry := NetEntry{
-		EntryHandle:  socket.socketHandle,
-		EntryTrigger: arrival.arrivalTrigger,
-		EntryDetail:  arrival.arrivalDetail,
-		entrySocket:  socket,
-		entryOffset:  arrival.arrivalOffset,
-		entryLength:  arrival.arrivalLength,
-		entryAddress: arrival.arrivalPeer,
+		EntrySocketIndex: socket.socketIndex,
+		EntryTrigger:     arrival.arrivalTrigger,
+		EntryDetail:      arrival.arrivalDetail,
+		entrySocket:      socket,
+		entryOffset:      arrival.arrivalOffset,
+		entryLength:      arrival.arrivalLength,
+		entryAddress:     arrival.arrivalPeer,
 	}
 	switch arrival.arrivalTrigger {
 	case NetTriggerData:
@@ -711,9 +711,9 @@ func netArrivalAdd(arrival netArrival) {
 }
 
 // netAcceptedBind gives each accepted connection of the batch the lowest
-// free handle, in the order of the listener handles and then of acceptance,
-// so the handles depend only on what each listener accepted. A connection
-// that finds no handle is closed and its entry is an error of the listener.
+// free socket index, in the order of the listener socket indexes and then of acceptance,
+// so the socket indexes depend only on what each listener accepted. A connection
+// that finds no socket index is closed and its entry is an error of the listener.
 func netAcceptedBind() {
 	s := &netState
 	batch := s.netBatch[:s.netBatchCount]
@@ -724,9 +724,9 @@ func netAcceptedBind() {
 			continue
 		}
 		accepted := entry.entrySocket
-		entry.entrySocket = s.netSockets[entry.EntryHandle]
-		handle := netHandleTake()
-		if handle == 0 {
+		entry.entrySocket = s.netSockets[entry.EntrySocketIndex]
+		socketIndex := netSocketIndexTake()
+		if socketIndex == 0 {
 			s.netMutex.Lock()
 			accepted.socketClosedByProgram = true
 			s.netMutex.Unlock()
@@ -736,20 +736,20 @@ func netAcceptedBind() {
 			entry.EntryTrigger, entry.EntryDetail = NetTriggerError, int32(NetErrorSocketTableFull)
 			continue
 		}
-		accepted.socketHandle = handle
-		s.netSockets[handle] = accepted
-		entry.EntryDetail = handle
+		accepted.socketIndex = socketIndex
+		s.netSockets[socketIndex] = accepted
+		entry.EntryDetail = socketIndex
 	}
 	// The data and close entries of a connection accepted in this batch
-	// were added before it had a handle. Those of a connection that found
+	// were added before it had a socket index. Those of a connection that found
 	// none are dropped.
 	kept := 0
 	for i := range batch {
 		entry := batch[i]
-		if entry.EntryHandle == 0 {
-			entry.EntryHandle = entry.entrySocket.socketHandle
+		if entry.EntrySocketIndex == 0 {
+			entry.EntrySocketIndex = entry.entrySocket.socketIndex
 		}
-		if entry.EntryHandle != 0 {
+		if entry.EntrySocketIndex != 0 {
 			batch[kept] = entry
 			kept++
 		}
@@ -788,8 +788,8 @@ func netTouchedFree() {
 func netSendFlush() {
 	s := &netState
 	for i := 0; i < s.netSendCount; i++ {
-		handle := s.netSendList[i]
-		socket := s.netSockets[handle]
+		socketIndex := s.netSendList[i]
+		socket := s.netSockets[socketIndex]
 		if socket == nil {
 			continue
 		}
@@ -803,11 +803,11 @@ func netSendFlush() {
 	s.netSendCount = 0
 }
 
-// netTimeoutFire adds the timeout entry of handle.
-func netTimeoutFire(handle int32) {
-	socket := netState.netSockets[handle]
+// netTimeoutFire adds the timeout entry of socket index.
+func netTimeoutFire(socketIndex int32) {
+	socket := netState.netSockets[socketIndex]
 	if socket != nil {
-		netEntryAdd(NetEntry{EntryHandle: handle, EntryTrigger: NetTriggerTimeout, entrySocket: socket})
+		netEntryAdd(NetEntry{EntrySocketIndex: socketIndex, EntryTrigger: NetTriggerTimeout, entrySocket: socket})
 	}
 }
 

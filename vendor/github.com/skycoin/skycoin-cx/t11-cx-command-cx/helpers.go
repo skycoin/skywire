@@ -10,7 +10,6 @@ import (
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	filelog "github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog"
-	"github.com/skycoin/skycoin-cx/t4-cx-runtime-opcodes" // thin: only AssertFailed; no depth gain
 
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t1-cx-runtime-profiling"
@@ -23,23 +22,36 @@ import (
 	"github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing"     // thin: only AddInitFunction, ErrCompilation, ParseSourceStrings; no depth gain
 )
 
+// parseProgram compiles the source files as parseProgramCode does and ends
+// the process when they do not compile.
 func parseProgram(options cxCmdFlags, fileNames []string, sourceCode []*os.File) bool {
+	run, code := parseProgramCode(options, fileNames, sourceCode, nil)
+	if !run {
+		profiling.CleanupAndExit(code)
+	}
+	return run
+}
 
+// parseProgramCode compiles the source files into astbuild.AST. It reports
+// false with the exit code when they do not compile. host is nil for the cx
+// command.
+func parseProgramCode(options cxCmdFlags, fileNames []string, sourceCode []*os.File, host *ProgramRunOptions) (run bool, code int) {
+	stderr := programRunStderrWriterOf(host)
 	stopCPUProfile, err := profiling.CPUProfileStart("parse", profiling.DebugProfileRate)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(stderr, err)
 		stopCPUProfile = func() error { return nil }
 	}
 	defer func() {
 		if err := stopCPUProfile(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(stderr, err)
 		}
 	}()
 
 	if profiling.DebugProfile {
 		defer func() {
 			if err := profiling.DumpMemProfile("parse"); err != nil {
-				fmt.Fprintln(os.Stderr, err)
+				fmt.Fprintln(stderr, err)
 			}
 		}()
 	}
@@ -59,8 +71,8 @@ func parseProgram(options cxCmdFlags, fileNames []string, sourceCode []*os.File)
 	for i, file := range sourceCode {
 		source, err := io.ReadAll(file)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			profiling.CleanupAndExit(valuetypes.CXCompilationError)
+			fmt.Fprintln(stderr, err)
+			return false, valuetypes.CXCompilationError
 		}
 		sources[i] = string(source)
 	}
@@ -70,12 +82,12 @@ func parseProgram(options cxCmdFlags, fileNames []string, sourceCode []*os.File)
 
 	if err := compileSourceStrings(fileNames, sources); err != nil {
 		if err != parsing.ErrCompilation {
-			fmt.Fprintln(os.Stdout, "error:", err)
+			fmt.Fprintln(programRunStdoutWriterOf(host), "error:", err)
 		}
-		profiling.CleanupAndExit(valuetypes.CXCompilationError)
+		return false, valuetypes.CXCompilationError
 	}
 
-	return true
+	return true, valuetypes.CXSuccess
 }
 
 // compileSourceStrings compiles sources, named by fileNames, into actions.AST
@@ -106,9 +118,9 @@ func compileSourceStrings(fileNames []string, sources []string) error {
 }
 
 // optionTokenize checks if the user wants to use CX to generate the lexer tokens
-func printTokenize(options cxCmdFlags, fileNames []string) {
+func printTokenize(options cxCmdFlags, fileNames []string, stdout io.Writer) {
 	var r *os.File
-	var w *os.File
+	w := stdout
 	var err error
 	var lines []string
 	var sourceFilename string
@@ -137,36 +149,38 @@ func printTokenize(options cxCmdFlags, fileNames []string) {
 		lines = strings.Split(file_content, "\n")
 	}
 
-	if options.lexerOutput == "" {
-		w = os.Stdout
-	} else {
+	if options.lexerOutput != "" {
 		tokenFilename := options.lexerOutput
-		w, err = filelog.Create(tokenFilename)
+		tokenFile, err := filelog.Create(tokenFilename)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "ProgramError writing:", tokenFilename, err)
 			return
 		}
-		defer w.Close()
+		defer tokenFile.Close()
+		w = tokenFile
 	}
 
 	fullparsing.Tokenize(r, w, lines, sourceFilename)
 }
 
-func printProgramAST(options cxCmdFlags, cxArgs []string, sourceCode []*os.File) {
+// printProgramAST prints the program, or starts the REPL without source
+// files, and returns the exit code.
+func printProgramAST(options cxCmdFlags, cxArgs []string, sourceCode []*os.File) int {
 	profiling.ProfileStart("run")
 	defer profiling.ProfileStop("run")
 
 	if options.replMode || len(sourceCode) == 0 {
 		repl.Repl()
-		return
+		return valuetypes.CXSuccess
 	}
 
 	// Print CX program.
 	astbuild.AST.ProgramPrint()
 
-	if opcodes.AssertFailed() {
-		os.Exit(valuetypes.CXAssert)
+	if astbuild.AST.ProgramAssertFailed {
+		return valuetypes.CXAssert
 	}
+	return valuetypes.CXSuccess
 }
 
 // Used for the -heap-initial, -heap-max and -stack-size flags.

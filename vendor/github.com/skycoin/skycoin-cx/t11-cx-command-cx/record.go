@@ -83,7 +83,7 @@ func recordRun(command *cobra.Command, args []string) int {
 		problem = hostrecord.RecordVerify(record, publicKey)
 	}
 	if problem != nil {
-		fmt.Fprintf(os.Stderr, "cx record print: %s: %s\n", commandLine.Arg(0), problem.RecordErrorMessage)
+		fmt.Fprintf(os.Stderr, "cx record print: %s: %s\n", commandLine.Arg(0), problem.RecordErrorText)
 		return valuetypes.CXCompilationError
 	}
 	if _, err := os.Stdout.Write(hostrecord.RecordText(record)); err != nil {

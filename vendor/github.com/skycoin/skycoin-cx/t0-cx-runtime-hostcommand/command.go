@@ -43,14 +43,14 @@ func CommandAppend(buffer []byte, command *Command) []byte {
 	return CommandBytesAppend(buffer, command.CommandBytes)
 }
 
-// CommandResultAppend appends the encoding of result to buffer: the code as
-// a zigzag varint, then the resource, the integers and the bytes as
+// CommandResultAppend appends the encoding of commandResult to buffer: the
+// code as a zigzag varint, then the resource, the integers and the bytes as
 // CommandAppend writes them.
-func CommandResultAppend(buffer []byte, result *CommandResult) []byte {
-	buffer = binary.AppendVarint(buffer, int64(result.CommandResultCode))
-	buffer = binary.LittleEndian.AppendUint64(buffer, uint64(result.CommandResultResource))
-	buffer = commandIntegersAppend(buffer, &result.CommandResultIntegers)
-	return CommandBytesAppend(buffer, result.CommandResultBytes)
+func CommandResultAppend(buffer []byte, commandResult *CommandResult) []byte {
+	buffer = binary.AppendVarint(buffer, int64(commandResult.CommandResultCode))
+	buffer = binary.LittleEndian.AppendUint64(buffer, uint64(commandResult.CommandResultResource))
+	buffer = commandIntegersAppend(buffer, &commandResult.CommandResultIntegers)
+	return CommandBytesAppend(buffer, commandResult.CommandResultBytes)
 }
 
 // CommandDecode reads the command CommandAppend wrote at the start of
@@ -80,9 +80,9 @@ func CommandDecode(input []byte, command *Command) (int, RecordErrorCode) {
 }
 
 // CommandResultDecode reads the result CommandResultAppend wrote at the
-// start of input into result and returns the bytes it used.
+// start of input into commandResult and returns the bytes it used.
 // CommandResultBytes points into input.
-func CommandResultDecode(input []byte, result *CommandResult) (int, RecordErrorCode) {
+func CommandResultDecode(input []byte, commandResult *CommandResult) (int, RecordErrorCode) {
 	resultCode, position, code := commandVarintDecode(input)
 	if code != RecordErrorCodeNone {
 		return 0, code
@@ -93,15 +93,15 @@ func CommandResultDecode(input []byte, result *CommandResult) (int, RecordErrorC
 	if len(input) < position+8 {
 		return 0, RecordErrorCodeTruncated
 	}
-	result.CommandResultCode = int32(resultCode)
-	result.CommandResultResource = int64(binary.LittleEndian.Uint64(input[position:]))
+	commandResult.CommandResultCode = int32(resultCode)
+	commandResult.CommandResultResource = int64(binary.LittleEndian.Uint64(input[position:]))
 	position += 8
-	used, code := commandIntegersDecode(input[position:], &result.CommandResultIntegers)
+	used, code := commandIntegersDecode(input[position:], &commandResult.CommandResultIntegers)
 	if code != RecordErrorCodeNone {
 		return 0, code
 	}
 	position += used
-	result.CommandResultBytes, used, code = CommandBytesDecode(input[position:])
+	commandResult.CommandResultBytes, used, code = CommandBytesDecode(input[position:])
 	if code != RecordErrorCodeNone {
 		return 0, code
 	}
@@ -173,16 +173,16 @@ func CommandBytesDecode(input []byte) ([]byte, int, RecordErrorCode) {
 }
 
 // CommandUvarintDecode reads a uvarint and refuses one longer than its
-// value needs, so every value has one encoding.
+// integer needs, so every integer has one encoding.
 func CommandUvarintDecode(input []byte) (uint64, int, RecordErrorCode) {
-	value, used := binary.Uvarint(input)
+	unsignedInteger, used := binary.Uvarint(input)
 	if used == 0 {
 		return 0, 0, RecordErrorCodeTruncated
 	}
-	if used < 0 || used != commandUvarintSize(value) {
+	if used < 0 || used != commandUvarintSize(unsignedInteger) {
 		return 0, 0, RecordErrorCodeNotCanonical
 	}
-	return value, used, RecordErrorCodeNone
+	return unsignedInteger, used, RecordErrorCodeNone
 }
 
 // commandVarintDecode reads a zigzag varint with the checks of
@@ -196,11 +196,11 @@ func commandVarintDecode(input []byte) (int64, int, RecordErrorCode) {
 }
 
 // commandUvarintSize returns the bytes binary.AppendUvarint writes for
-// value.
-func commandUvarintSize(value uint64) int {
+// unsignedInteger.
+func commandUvarintSize(unsignedInteger uint64) int {
 	size := 1
-	for value >= 0x80 {
-		value >>= 7
+	for unsignedInteger >= 0x80 {
+		unsignedInteger >>= 7
 		size++
 	}
 	return size

@@ -48,21 +48,21 @@ func cxHashPortableCompress(cv [8]uint32, block [16]uint32, counter uint64, bloc
 		cxHashPortableIv[0], cxHashPortableIv[1], cxHashPortableIv[2], cxHashPortableIv[3],
 		uint32(counter), uint32(counter >> 32), blockLen, flags,
 	}
-	message := block
+	blockWords := block
 	for round := 0; round < 7; round++ {
-		cxHashPortableMix(&state, 0, 4, 8, 12, message[0], message[1])
-		cxHashPortableMix(&state, 1, 5, 9, 13, message[2], message[3])
-		cxHashPortableMix(&state, 2, 6, 10, 14, message[4], message[5])
-		cxHashPortableMix(&state, 3, 7, 11, 15, message[6], message[7])
-		cxHashPortableMix(&state, 0, 5, 10, 15, message[8], message[9])
-		cxHashPortableMix(&state, 1, 6, 11, 12, message[10], message[11])
-		cxHashPortableMix(&state, 2, 7, 8, 13, message[12], message[13])
-		cxHashPortableMix(&state, 3, 4, 9, 14, message[14], message[15])
+		cxHashPortableMix(&state, 0, 4, 8, 12, blockWords[0], blockWords[1])
+		cxHashPortableMix(&state, 1, 5, 9, 13, blockWords[2], blockWords[3])
+		cxHashPortableMix(&state, 2, 6, 10, 14, blockWords[4], blockWords[5])
+		cxHashPortableMix(&state, 3, 7, 11, 15, blockWords[6], blockWords[7])
+		cxHashPortableMix(&state, 0, 5, 10, 15, blockWords[8], blockWords[9])
+		cxHashPortableMix(&state, 1, 6, 11, 12, blockWords[10], blockWords[11])
+		cxHashPortableMix(&state, 2, 7, 8, 13, blockWords[12], blockWords[13])
+		cxHashPortableMix(&state, 3, 4, 9, 14, blockWords[14], blockWords[15])
 		var permuted [16]uint32
 		for i, from := range cxHashPortablePermutation {
-			permuted[i] = message[from]
+			permuted[i] = blockWords[from]
 		}
-		message = permuted
+		blockWords = permuted
 	}
 	for i := 0; i < 8; i++ {
 		state[i] ^= state[i+8]

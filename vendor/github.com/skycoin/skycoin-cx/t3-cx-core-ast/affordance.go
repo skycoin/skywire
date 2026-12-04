@@ -42,7 +42,11 @@ const (
 
 // AffordanceMemoryNames spells each AffordanceMemory as mem(...) takes it.
 // Read only.
-var AffordanceMemoryNames = [AffordanceMemoryCount]string{"data", "stack", "heap"}
+// AffordanceMemoryName is the name of a memory segment in a mem clause, as CX
+// source spells it.
+type AffordanceMemoryName string
+
+var AffordanceMemoryNames = [AffordanceMemoryCount]AffordanceMemoryName{"data", "stack", "heap"}
 
 // AffordanceValue is an aff value, types.AffSize bytes of program memory,
 // four little endian i32 in field order. Indexes are -1 when unused.
@@ -54,11 +58,11 @@ type AffordanceValue struct {
 }
 
 // AffordanceValueWrite writes value at offset of memory.
-func AffordanceValueWrite(memory []byte, offset valuetypes.Pointer, value AffordanceValue) {
-	valuetypes.I32Write(memory, offset, int32(value.AffordanceValueKind))
-	valuetypes.I32Write(memory, offset+4, int32(value.AffordanceValuePackage))
-	valuetypes.I32Write(memory, offset+8, value.AffordanceValueTarget)
-	valuetypes.I32Write(memory, offset+12, int32(value.AffordanceValueVariable))
+func AffordanceValueWrite(memory []byte, offset valuetypes.Pointer, affordance AffordanceValue) {
+	valuetypes.I32Write(memory, offset, int32(affordance.AffordanceValueKind))
+	valuetypes.I32Write(memory, offset+4, int32(affordance.AffordanceValuePackage))
+	valuetypes.I32Write(memory, offset+8, affordance.AffordanceValueTarget)
+	valuetypes.I32Write(memory, offset+12, int32(affordance.AffordanceValueVariable))
 }
 
 // AffordanceValueRead reads the aff value at offset of memory.
@@ -84,7 +88,11 @@ const (
 )
 
 // AffordanceClauseNames spells each AffordanceClause. Read only.
-var AffordanceClauseNames = [AffordanceClauseCount]string{"mem", "pkg", "fn", "var", "strct"}
+// AffordanceClauseName is the keyword of an affordance clause, as CX source
+// spells it.
+type AffordanceClauseName string
+
+var AffordanceClauseNames = [AffordanceClauseCount]AffordanceClauseName{"mem", "pkg", "fn", "var", "strct"}
 
 // AffordanceClauseArgument is the name in the parentheses of one clause and
 // where the clause starts. A clause the literal leaves out has StringGidNil.
@@ -129,14 +137,14 @@ const serializeAffordanceMagic = "CXSELECT"
 // variable of a function that has no call on the call stack, and an index
 // outside the program, are an error.
 // VIOLATION VMALLOC-019: the selection runs the encoder of the serializer, compiler code, #407.
-func AffordanceSerialize(prgrm *CXProgram, value AffordanceValue) ([]byte, bool) {
-	switch value.AffordanceValueKind {
+func AffordanceSerialize(prgrm *CXProgram, affordance AffordanceValue) ([]byte, bool) {
+	switch affordance.AffordanceValueKind {
 	case AffordanceKindProgram:
 		b, err := CXProgramSerialize(prgrm, true, nil)
 		return b, err == nil
 	case AffordanceKindMemory:
 		var first, last valuetypes.Pointer
-		switch AffordanceMemory(value.AffordanceValueTarget) {
+		switch AffordanceMemory(affordance.AffordanceValueTarget) {
 		case AffordanceMemoryData:
 			first, last = prgrm.Data.StartsAt, prgrm.Data.StartsAt+prgrm.Data.Size
 		case AffordanceMemoryStack:
@@ -148,9 +156,9 @@ func AffordanceSerialize(prgrm *CXProgram, value AffordanceValue) ([]byte, bool)
 		}
 		return affordanceBytes(prgrm, first, last)
 	case AffordanceKindGlobal, AffordanceKindLocal:
-		return affordanceVariableBytes(prgrm, value)
+		return affordanceVariableBytes(prgrm, affordance)
 	}
-	if int(value.AffordanceValuePackage) < 0 || int(value.AffordanceValuePackage) >= len(prgrm.CXPackages) {
+	if int(affordance.AffordanceValuePackage) < 0 || int(affordance.AffordanceValuePackage) >= len(prgrm.CXPackages) {
 		return nil, false
 	}
 	encoder := serializeEncoder{serializeEncoderBytes: make([]byte, 0, 256)}
@@ -158,9 +166,9 @@ func AffordanceSerialize(prgrm *CXProgram, value AffordanceValue) ([]byte, bool)
 	encoder.serializeEncoderBytes = binary.LittleEndian.AppendUint32(encoder.serializeEncoderBytes, serializeFormatVersion)
 	encoder.serializeEncoderBytes = binary.LittleEndian.AppendUint32(encoder.serializeEncoderBytes, uint32(valuetypes.PointerSize))
 	encoder.serializeEncoderBytes = binary.LittleEndian.AppendUint64(encoder.serializeEncoderBytes, uint64(prgrm.Version))
-	encoder.serializeEncoderUint(uint64(value.AffordanceValueKind))
-	pkg := &prgrm.CXPackages[value.AffordanceValuePackage]
-	switch value.AffordanceValueKind {
+	encoder.serializeEncoderUint(uint64(affordance.AffordanceValueKind))
+	pkg := &prgrm.CXPackages[affordance.AffordanceValuePackage]
+	switch affordance.AffordanceValueKind {
 	case AffordanceKindPackage:
 		serializePackage(&encoder, pkg)
 		structs := affordanceIndexesSorted(pkg.Structs)
@@ -176,18 +184,18 @@ func AffordanceSerialize(prgrm *CXProgram, value AffordanceValue) ([]byte, bool)
 			}
 		}
 	case AffordanceKindFunction:
-		if int(value.AffordanceValueTarget) < 0 || int(value.AffordanceValueTarget) >= prgrm.CXProgramFunctionSlotCount() {
+		if int(affordance.AffordanceValueTarget) < 0 || int(affordance.AffordanceValueTarget) >= prgrm.CXProgramFunctionSlotCount() {
 			return nil, false
 		}
-		fn := prgrm.CXProgramFunctionSlotLive(int(value.AffordanceValueTarget))
+		fn := prgrm.CXProgramFunctionSlotLive(int(affordance.AffordanceValueTarget))
 		if fn == nil || serializeFunction(prgrm, &encoder, fn) != nil {
 			return nil, false
 		}
 	case AffordanceKindStruct:
-		if int(value.AffordanceValueTarget) < 0 || int(value.AffordanceValueTarget) >= len(prgrm.CXStructs) {
+		if int(affordance.AffordanceValueTarget) < 0 || int(affordance.AffordanceValueTarget) >= len(prgrm.CXStructs) {
 			return nil, false
 		}
-		serializeStruct(&encoder, &prgrm.CXStructs[value.AffordanceValueTarget])
+		serializeStruct(&encoder, &prgrm.CXStructs[affordance.AffordanceValueTarget])
 	default:
 		return nil, false
 	}
@@ -204,17 +212,17 @@ func affordanceBytes(prgrm *CXProgram, first valuetypes.Pointer, last valuetypes
 
 // affordanceVariableBytes copies the bytes of a global, or of a variable in
 // the innermost call of its function.
-func affordanceVariableBytes(prgrm *CXProgram, value AffordanceValue) ([]byte, bool) {
-	if value.AffordanceValueVariable < 0 || uint32(value.AffordanceValueVariable) >= prgrm.CxIrState.CXTypeSignatureMng.CXTypeSignatureMngNext {
+func affordanceVariableBytes(prgrm *CXProgram, affordance AffordanceValue) ([]byte, bool) {
+	if affordance.AffordanceValueVariable < 0 || uint32(affordance.AffordanceValueVariable) >= prgrm.CxIrState.CXTypeSignatureMng.CXTypeSignatureMngNext {
 		return nil, false
 	}
-	variable := prgrm.CXTypeSignatureFromArrayGet(value.AffordanceValueVariable)
+	variable := prgrm.CXTypeSignatureFromArrayGet(affordance.AffordanceValueVariable)
 	var framePointer valuetypes.Pointer
-	if value.AffordanceValueKind == AffordanceKindLocal {
+	if affordance.AffordanceValueKind == AffordanceKindLocal {
 		found := false
 		for call := int(prgrm.CallStackTop); call >= 0 && call < len(prgrm.CallStack); call-- {
 			operator := prgrm.CallStack[call].Function
-			if operator != CXFunctionGidNil && CXFunctionGidSlot(operator) == uint32(value.AffordanceValueTarget) {
+			if operator != CXFunctionGidNil && CXFunctionGidSlot(operator) == uint32(affordance.AffordanceValueTarget) {
 				framePointer = prgrm.CallStack[call].FramePointer
 				found = true
 				break

@@ -12,7 +12,7 @@ passone perform cxpartial parsing using partialparsing.y and partialparsing.go
 */
 func Passone(source string) int {
 
-	parseErrors := partialparsing.Parse(source)
+	parseErrors := partialparsing.Parse(partialparsing.CXSourceText(source))
 
 	return parseErrors
 }

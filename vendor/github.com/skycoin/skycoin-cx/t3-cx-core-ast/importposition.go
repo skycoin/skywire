@@ -19,8 +19,8 @@ type CXProgramImportPosition struct {
 
 // CXProgramImportPositionAdd records the first position at which package pkg
 // imports package name.
-func (prgrm *CXProgram) CXProgramImportPositionAdd(pkg stringpool.StringGid, name stringpool.StringGid, position CXProgramImportPosition) {
-	key := CXProgramImportKey{ImportPackage: pkg, ImportName: name}
+func (prgrm *CXProgram) CXProgramImportPositionAdd(pkg stringpool.StringGid, importedPackage stringpool.StringGid, position CXProgramImportPosition) {
+	key := CXProgramImportKey{ImportPackage: pkg, ImportName: importedPackage}
 	if _, found := prgrm.ImportPositions[key]; found {
 		return
 	}

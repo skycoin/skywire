@@ -23,10 +23,10 @@ var LibraryFunctionDefinitionTable = [...]LibraryFunctionDefinition{
 type LibraryFunctionDefinition struct {
 	LibraryNumber int
 	Number        int
-	Name          string
-	GoFunction    string
-	Inputs        string
-	Outputs       string
+	BuiltinName   CXBuiltinName
+	GoFunction    DefinitionGoFunctionText
+	Inputs        DefinitionParameterTypesText
+	Outputs       DefinitionParameterTypesText
 }
 
 // LibraryFunctionCallDefined reports whether library has a function called

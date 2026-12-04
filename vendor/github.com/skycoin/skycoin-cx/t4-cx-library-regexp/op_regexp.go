@@ -4,7 +4,7 @@ package regexp
 
 import (
 	"fmt"
-	"os"
+	"io"
 	"regexp"
 	"unsafe"
 
@@ -68,8 +68,8 @@ func (regexps *CompiledMng) CompiledSet(expression stringpool.StringGid, compile
 // held by value. The field holds the expression, which finds its compiled
 // form. exp is the only field PackageRegister gives Regexp, so it starts the
 // struct.
-func expOffset(value ast.CXValue) valuetypes.Pointer {
-	return value.Offset
+func expOffset(cxValue ast.CXValue) valuetypes.Pointer {
+	return cxValue.Offset
 }
 
 // regexpCompile is a helper function for `OpRegexpMustCompile` and
@@ -116,8 +116,16 @@ func OpRegexpMustCompile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 // standard error and raises CXRuntimeError.
 // STRHOT REPORTER: builds the text of the Go regexp error, #412.
 func regexpMustCompileFailureReport(prgrm *ast.CXProgram, err error) {
-	fmt.Fprintln(os.Stderr, err.Error())
+	regexpStderrWrite(prgrm, err.Error()+"\n")
 	ast.RuntimeFaultRaise(prgrm, valuetypes.CXRuntimeError)
+}
+
+// regexpStderrWrite writes text to the standard error of prgrm. A failed
+// write is dropped, as a failed print is.
+func regexpStderrWrite(prgrm *ast.CXProgram, text string) {
+	if _, err := io.WriteString(prgrm.ProgramStderrWriterOf(), text); err != nil {
+		return
+	}
 }
 
 // OpRegexpCompile is a wrapper for golang's `regexp`'s `Compile`. Its second
@@ -131,8 +139,8 @@ func OpRegexpCompile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 	var errText []byte
 	if err != nil {
-		message := err.Error()
-		errText = unsafe.Slice(unsafe.StringData(message), len(message))
+		failureText := err.Error()
+		errText = unsafe.Slice(unsafe.StringData(failureText), len(failureText))
 	}
 	outputs[1].StrBytesSet(prgrm, errText)
 }
@@ -154,6 +162,6 @@ func OpRegexpFind(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVa
 // exp did not compile and raises CXRuntimeError.
 // STRHOT REPORTER: builds the text from the expression bytes, #412.
 func regexpFindFailureReport(prgrm *ast.CXProgram, exp []byte) {
-	fmt.Fprintln(os.Stderr, "regexp: Find on a Regexp that did not compile: "+string(exp))
+	regexpStderrWrite(prgrm, fmt.Sprintf("regexp: Find on a Regexp that did not compile: %s\n", exp))
 	ast.RuntimeFaultRaise(prgrm, valuetypes.CXRuntimeError)
 }

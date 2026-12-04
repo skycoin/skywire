@@ -18,18 +18,21 @@ import (
 // a path instead. MODE is the open mode of a FileOpen, 0 otherwise. COUNT
 // is the bytes read or written. The last three fields of a file line are
 // only on the FileClose of a written file.
-const TraceTextHeader = "# cx host trace 1\n"
+const TraceTextHeader TraceHeaderText = "# cx host trace 1\n"
+
+// TraceHeaderText is the first line of the text form of a trace.
+type TraceHeaderText string
 
 // TraceEntryTextAppend appends the text line of entry, numbered sequence,
 // to buffer.
 func TraceEntryTextAppend(buffer []byte, sequence uint64, entry *TraceEntry) []byte {
-	command, result := entry.TraceEntryCommand, entry.TraceEntryResult
+	command, entryResult := entry.TraceEntryCommand, entry.TraceEntryResult
 	count, mode, resource, resourceNamed := int64(0), int64(0), command.CommandResource, true
 	switch command.CommandKind {
 	case hostcommand.CommandKindFileOpen:
-		mode, resource = command.CommandIntegers[0], result.CommandResultResource
+		mode, resource = command.CommandIntegers[0], entryResult.CommandResultResource
 	case hostcommand.CommandKindFileRead:
-		count, resourceNamed = int64(len(result.CommandResultBytes)), len(command.CommandBytes) == 0
+		count, resourceNamed = int64(len(entryResult.CommandResultBytes)), len(command.CommandBytes) == 0
 	case hostcommand.CommandKindFileWrite:
 		count = int64(len(command.CommandBytes))
 	case hostcommand.CommandKindFileClose, hostcommand.CommandKindFileSeek, hostcommand.CommandKindFileSync:
@@ -45,7 +48,7 @@ func TraceEntryTextAppend(buffer []byte, sequence uint64, entry *TraceEntry) []b
 	buffer = append(buffer, '\t')
 	buffer = append(buffer, hostcommand.CommandKindName(command.CommandKind)...)
 	buffer = append(buffer, '\t')
-	buffer = strconv.AppendInt(buffer, int64(result.CommandResultCode), 10)
+	buffer = strconv.AppendInt(buffer, int64(entryResult.CommandResultCode), 10)
 	buffer = append(buffer, '\t')
 	if resourceNamed {
 		buffer = strconv.AppendInt(buffer, resource, 10)

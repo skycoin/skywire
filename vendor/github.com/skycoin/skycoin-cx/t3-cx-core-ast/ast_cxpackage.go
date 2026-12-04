@@ -25,7 +25,7 @@ func (pkg *CXPackage) FunctionGet(prgrm *CXProgram, fnName stringpool.StringGid)
 		return fn, nil
 	}
 
-	return nil, fmt.Errorf("function '%s' not found in package '%s'", prgrm.CXProgramNameText(fnName), prgrm.CXProgramNameText(pkg.Name))
+	return nil, fmt.Errorf("function '%s' not found in package '%s'", prgrm.CXProgramNameText(fnName), prgrm.CXProgramNameText(pkg.NameGid))
 }
 
 // ImportGet ...
@@ -51,12 +51,12 @@ func (pkg *CXPackage) MethodGet(prgrm *CXProgram, receiverName stringpool.String
 
 	// Trying to find it among the built-ins.
 	// Most likely a method from a core package.
-	if native, found := prgrm.CXProgramNativeFind(&NativeNames, pkg.Name, receiverName, methodName); found {
+	if native, found := prgrm.CXProgramNativeFind(&NativeNames, pkg.NameGid, receiverName, methodName); found {
 		opFnIdx := prgrm.NativeFunctionInArrayAdd(NativeFunctionOf(prgrm, native.NativeNameEntryCode))
 		return opFnIdx, nil
 	}
 
-	return CXFunctionGidNil, fmt.Errorf("method '%s.%s' not found in package '%s'", prgrm.CXProgramNameText(receiverName), prgrm.CXProgramNameText(methodName), prgrm.CXProgramNameText(pkg.Name))
+	return CXFunctionGidNil, fmt.Errorf("method '%s.%s' not found in package '%s'", prgrm.CXProgramNameText(receiverName), prgrm.CXProgramNameText(methodName), prgrm.CXProgramNameText(pkg.NameGid))
 }
 
 // StructGet returns the struct strctName of pkg, not one of its imports.
@@ -67,7 +67,7 @@ func (pkg *CXPackage) StructGet(prgrm *CXProgram, strctName stringpool.StringGid
 		return &prgrm.CXStructs[strctIdx], nil
 	}
 
-	return nil, fmt.Errorf("struct '%s' not found in package '%s'", prgrm.CXProgramNameText(strctName), prgrm.CXProgramNameText(pkg.Name))
+	return nil, fmt.Errorf("struct '%s' not found in package '%s'", prgrm.CXProgramNameText(strctName), prgrm.CXProgramNameText(pkg.NameGid))
 
 }
 
@@ -77,12 +77,12 @@ func (pkg *CXPackage) GlobalGet(prgrm *CXProgram, defName stringpool.StringGid) 
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0171.
 		field := prgrm.CXTypeSignatureFromArrayGet(fieldIdx)
-		if field.Name == defName {
+		if field.NameGid == defName {
 			return field, nil
 		}
 	}
 
-	return nil, fmt.Errorf("global '%s' not found in package '%s'", prgrm.CXProgramNameText(defName), prgrm.CXProgramNameText(pkg.Name))
+	return nil, fmt.Errorf("global '%s' not found in package '%s'", prgrm.CXProgramNameText(defName), prgrm.CXProgramNameText(pkg.NameGid))
 }
 
 // CurrentFunctionGet ...
@@ -98,12 +98,12 @@ func (pkg *CXPackage) CurrentFunctionGet(prgrm *CXProgram) (*CXFunction, error) 
 //                             `CXPackage` Selectors
 
 // SelectFunction ...
-func (pkg *CXPackage) SelectFunction(prgrm *CXProgram, name stringpool.StringGid) (*CXFunction, error) {
-	if _, ok := pkg.Functions[name]; !ok {
-		return nil, fmt.Errorf("function '%s' does not exist", prgrm.CXProgramNameText(name))
+func (pkg *CXPackage) SelectFunction(prgrm *CXProgram, functionName stringpool.StringGid) (*CXFunction, error) {
+	if _, ok := pkg.Functions[functionName]; !ok {
+		return nil, fmt.Errorf("function '%s' does not exist", prgrm.CXProgramNameText(functionName))
 	}
 
-	idx := pkg.Functions[name]
+	idx := pkg.Functions[functionName]
 	pkg.CurrentFunction = idx
 
 	return prgrm.CxIrState.CXFunctionMng.CXFunctionGet(idx), nil
@@ -114,11 +114,11 @@ func (pkg *CXPackage) SelectFunction(prgrm *CXProgram, name stringpool.StringGid
 // It can be filled in later with imports, structs, globals and functions.
 // OBJMODEL: state.CXPackageMng.CXPackageAlloc(), phase 4 #361.
 // Now a constructor, site S0174.
-func PackageMake(name stringpool.StringGid) *CXPackage {
+func PackageMake(packageName stringpool.StringGid) *CXPackage {
 	// OBJMODEL: state.CXPackageMng.CXPackageAlloc(), phase 4 #361.
 	// Now a heap literal, site S0175.
 	return &CXPackage{
-		Name: name,
+		NameGid: packageName,
 		// OBJMODEL: state.CXStructMng.CXStructAlloc(), phase 4 #336.
 		// Now a heap literal, site S0176.
 		Globals:         &CXStruct{},
@@ -138,9 +138,9 @@ func PackageMake(name stringpool.StringGid) *CXPackage {
 
 // ImportAdd ...
 func (pkg *CXPackage) ImportAdd(prgrm *CXProgram, imp *CXPackage) *CXPackage {
-	if _, ok := pkg.Imports[imp.Name]; !ok {
+	if _, ok := pkg.Imports[imp.NameGid]; !ok {
 		// impIdx := prgrm.PackageInArrayAdd(imp)
-		pkg.Imports[imp.Name] = CXPackageIndex(imp.Index)
+		pkg.Imports[imp.NameGid] = CXPackageIndex(imp.Index)
 	}
 
 	return pkg
@@ -165,15 +165,15 @@ func (pkg *CXPackage) addFunction(prgrm *CXProgram, fn *CXFunction, code Compile
 	fn.Package = CXPackageIndex(pkg.Index)
 
 	fnIdx := prgrm.CXProgramFunctionGid(fn)
-	if firstIdx, ok := pkg.Functions[fn.Name]; ok {
+	if firstIdx, ok := pkg.Functions[fn.NameGid]; ok {
 		first := prgrm.CxIrState.CXFunctionMng.CXFunctionGet(firstIdx)
 		column := fn.FileColumn
 		if column == 0 {
 			column = prgrm.CXProgramCompileErrorColumn(fn.FileName, fn.FileLine)
 		}
-		prgrm.CXProgramCompileErrorAddPosition(code, fn.FileName, fn.FileLine, column, CompileErrorOperands{int64(fn.Name), int64(first.FileName), int64(first.FileLine), int64(first.FileColumn)})
+		prgrm.CXProgramCompileErrorAddPosition(code, fn.FileName, fn.FileLine, column, CompileErrorOperands{int64(fn.NameGid), int64(first.FileName), int64(first.FileLine), int64(first.FileColumn)})
 	} else {
-		pkg.Functions[fn.Name] = fnIdx
+		pkg.Functions[fn.NameGid] = fnIdx
 	}
 	pkg.CurrentFunction = fnIdx
 
@@ -202,7 +202,7 @@ func (prgrm *CXProgram) FunctionDeclarationAt(fnIdx CXFunctionGid, file SourceFi
 	}
 	for index := 0; index < prgrm.CXProgramFunctionSlotCount(); index++ {
 		other := prgrm.CXProgramFunctionSlotLive(index)
-		if other != nil && other.Name == fn.Name && other.Package == fn.Package && other.FileName == file && other.FileLine == line && other.FileColumn == column {
+		if other != nil && other.NameGid == fn.NameGid && other.Package == fn.Package && other.FileName == file && other.FileLine == line && other.FileColumn == column {
 			return prgrm.CXProgramFunctionSlotGid(uint32(index))
 		}
 	}
@@ -230,14 +230,14 @@ func (pkg *CXPackage) FunctionRemove(prgrm *CXProgram, fnName stringpool.StringG
 
 // StructAdd ...
 func (pkg *CXPackage) StructAdd(prgrm *CXProgram, strct *CXStruct) *CXPackage {
-	if _, ok := pkg.Structs[strct.Name]; ok {
+	if _, ok := pkg.Structs[strct.NameGid]; ok {
 		return pkg
 	}
 	strct.Package = CXPackageIndex(pkg.Index)
 	// OBJMODEL: state.CXStructMng.CXStructAlloc(), phase 4 #336.
 	// Now an arena insert, site S0180.
 	strctIdx := prgrm.StructInArrayAdd(strct)
-	pkg.Structs[strct.Name] = strctIdx
+	pkg.Structs[strct.NameGid] = strctIdx
 
 	return pkg
 }
@@ -265,7 +265,7 @@ func (pkg *CXPackage) GlobalAdd(prgrm *CXProgram, defIdx CXArgumentIndex) *CXPac
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0183.
 		field := prgrm.CXTypeSignatureFromArrayGet(fieldIdx)
-		if field.Name == defArg.Name && field.Type == TypeCXArgumentDeprecate {
+		if field.NameGid == defArg.NameGid && field.Type == TypeCXArgumentDeprecate {
 			return pkg
 		}
 	}
@@ -284,7 +284,7 @@ func (pkg *CXPackage) GlobalTypeSignatureAdd(prgrm *CXProgram, typeSignatureIdx 
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0185.
 		field := prgrm.CXTypeSignatureFromArrayGet(fieldIdx)
-		if field.Name == typeSignature.Name {
+		if field.NameGid == typeSignature.NameGid {
 			return pkg
 		}
 	}

@@ -194,31 +194,31 @@ func GarbageCollectorCollect(memory []byte, heapStartsAt valuetypes.Pointer, hea
 
 	forward := opcodetable.NullHeapAddressOffset
 	end := heapStartsAt + heapPointer
-	for object := heapStartsAt + opcodetable.NullHeapAddressOffset; object < end; {
-		size := valuetypes.ObjectSizeRead(memory, object)
+	for heapObjectAddress := heapStartsAt + opcodetable.NullHeapAddressOffset; heapObjectAddress < end; {
+		size := valuetypes.ObjectSizeRead(memory, heapObjectAddress)
 		if size == 0 {
 			break
 		}
-		if memory[object] == gcMarkLive {
-			valuetypes.ObjectForwardingAddressWrite(memory, object, heapStartsAt+forward)
+		if memory[heapObjectAddress] == gcMarkLive {
+			valuetypes.ObjectForwardingAddressWrite(memory, heapObjectAddress, heapStartsAt+forward)
 			forward += size
 		}
-		object += size
+		heapObjectAddress += size
 	}
 
 	collection.gcSlotsUpdate()
 
-	for object := heapStartsAt + opcodetable.NullHeapAddressOffset; object < end; {
-		size := valuetypes.ObjectSizeRead(memory, object)
+	for heapObjectAddress := heapStartsAt + opcodetable.NullHeapAddressOffset; heapObjectAddress < end; {
+		size := valuetypes.ObjectSizeRead(memory, heapObjectAddress)
 		if size == 0 {
 			break
 		}
-		if memory[object] == gcMarkLive {
-			memory[object] = 0
-			to := valuetypes.ObjectForwardingAddressRead(memory, object)
-			copy(memory[to:to+size], memory[object:object+size])
+		if memory[heapObjectAddress] == gcMarkLive {
+			memory[heapObjectAddress] = 0
+			to := valuetypes.ObjectForwardingAddressRead(memory, heapObjectAddress)
+			copy(memory[to:to+size], memory[heapObjectAddress:heapObjectAddress+size])
 		}
-		object += size
+		heapObjectAddress += size
 	}
 	clear(state.StateStarts[:heapPointer/64+1])
 	state.StateCollecting = false
@@ -242,8 +242,8 @@ func (collection *gcCollection) gcSlotsUpdate() {
 				slot := valuetypes.IntToPtrCast(word*64 + bits.TrailingZeros64(slotBits))
 				slotBits &= slotBits - 1
 				pointer := valuetypes.PtrRead(memory, slot)
-				if object, found := collection.gcObjectContaining(pointer); found {
-					valuetypes.PtrWrite(memory, slot, pointer-object+valuetypes.ObjectForwardingAddressRead(memory, object))
+				if heapObjectAddress, found := collection.gcObjectContaining(pointer); found {
+					valuetypes.PtrWrite(memory, slot, pointer-heapObjectAddress+valuetypes.ObjectForwardingAddressRead(memory, heapObjectAddress))
 				}
 			}
 		}
@@ -275,7 +275,7 @@ func (collection *gcCollection) gcMarkReference(slot valuetypes.Pointer, t *Type
 		return
 	}
 	pointer := valuetypes.PtrRead(collection.memory, slot)
-	object, found := collection.gcObjectContaining(pointer)
+	heapObjectAddress, found := collection.gcObjectContaining(pointer)
 	if !found {
 		return
 	}
@@ -287,24 +287,24 @@ func (collection *gcCollection) gcMarkReference(slot valuetypes.Pointer, t *Type
 	state.StateSlots[word] |= 1 << bit
 	state.StateSlotWords[word/64] |= 1 << (word % 64)
 	state.StateSlotHigh = max(state.StateSlotHigh, word)
-	if collection.memory[object] == 0 {
-		collection.memory[object] = gcMarkLive
+	if collection.memory[heapObjectAddress] == 0 {
+		collection.memory[heapObjectAddress] = gcMarkLive
 	}
 	if t.TypeElement == nil {
 		return
 	}
-	if pointer == object && t.TypeIndex != 0 {
+	if pointer == heapObjectAddress && t.TypeIndex != 0 {
 		// The forwarding address field holds the type the object is queued
 		// with until the mark ends.
-		switch valuetypes.ObjectForwardingAddressRead(collection.memory, object) {
+		switch valuetypes.ObjectForwardingAddressRead(collection.memory, heapObjectAddress) {
 		case 0:
-			valuetypes.ObjectForwardingAddressWrite(collection.memory, object, t.TypeIndex)
+			valuetypes.ObjectForwardingAddressWrite(collection.memory, heapObjectAddress, t.TypeIndex)
 			if len(state.StateWork) == cap(state.StateWork) {
-				collection.memory[object] = gcMarkPending
+				collection.memory[heapObjectAddress] = gcMarkPending
 				state.StateWorkOverflow = true
 				return
 			}
-			state.StateWork = append(state.StateWork, object)
+			state.StateWork = append(state.StateWork, heapObjectAddress)
 			return
 		case t.TypeIndex:
 			return
@@ -326,17 +326,17 @@ func (collection *gcCollection) gcMarkDrain() {
 		}
 		state.StateWorkOverflow = false
 		end := collection.heapStartsAt + collection.heapPointer
-		for object := collection.heapStartsAt + opcodetable.NullHeapAddressOffset; object < end; {
-			size := valuetypes.ObjectSizeRead(memory, object)
+		for heapObjectAddress := collection.heapStartsAt + opcodetable.NullHeapAddressOffset; heapObjectAddress < end; {
+			size := valuetypes.ObjectSizeRead(memory, heapObjectAddress)
 			if size == 0 {
 				break
 			}
-			if memory[object] == gcMarkPending {
-				memory[object] = gcMarkLive
-				collection.gcVisit(object, state.StateTypes[valuetypes.ObjectForwardingAddressRead(memory, object)-1])
+			if memory[heapObjectAddress] == gcMarkPending {
+				memory[heapObjectAddress] = gcMarkLive
+				collection.gcVisit(heapObjectAddress, state.StateTypes[valuetypes.ObjectForwardingAddressRead(memory, heapObjectAddress)-1])
 				collection.gcMarkQueuesDrain()
 			}
-			object += size
+			heapObjectAddress += size
 		}
 	}
 }
@@ -355,9 +355,9 @@ func (collection *gcCollection) gcMarkQueuesDrain() {
 		if n == 0 {
 			return
 		}
-		object := state.StateWork[n-1]
+		heapObjectAddress := state.StateWork[n-1]
 		state.StateWork = state.StateWork[:n-1]
-		collection.gcVisit(object, state.StateTypes[valuetypes.ObjectForwardingAddressRead(collection.memory, object)-1])
+		collection.gcVisit(heapObjectAddress, state.StateTypes[valuetypes.ObjectForwardingAddressRead(collection.memory, heapObjectAddress)-1])
 	}
 }
 
@@ -368,9 +368,9 @@ func (collection *gcCollection) gcVisit(pointer valuetypes.Pointer, t *Type) {
 		collection.gcMarkValue(pointer+valuetypes.ObjectHeaderSize, t.TypeElement)
 		return
 	}
-	object, _ := collection.gcObjectContaining(pointer)
+	heapObjectAddress, _ := collection.gcObjectContaining(pointer)
 	elements := pointer + valuetypes.ObjectHeaderSize + opcodetable.SliceHeaderSize
-	end := object + valuetypes.ObjectSizeRead(collection.memory, object)
+	end := heapObjectAddress + valuetypes.ObjectSizeRead(collection.memory, heapObjectAddress)
 	if elements > end || t.TypeElementSize == 0 {
 		return
 	}
@@ -391,11 +391,11 @@ func (collection *gcCollection) gcFrameAddress(roots *RootTable, framePointer va
 		}
 		return offset + framePointer, true
 	}
-	object := valuetypes.PtrRead(collection.memory, framePointer+offset&^opcodetable.EscapeOffsetFlag)
-	if object < collection.heapStartsAt+opcodetable.NullHeapAddressOffset || object >= collection.heapStartsAt+collection.heapPointer {
+	heapObjectAddress := valuetypes.PtrRead(collection.memory, framePointer+offset&^opcodetable.EscapeOffsetFlag)
+	if heapObjectAddress < collection.heapStartsAt+opcodetable.NullHeapAddressOffset || heapObjectAddress >= collection.heapStartsAt+collection.heapPointer {
 		return 0, false
 	}
-	return object + valuetypes.ObjectHeaderSize, true
+	return heapObjectAddress + valuetypes.ObjectHeaderSize, true
 }
 
 // gcObjectStartsBuild sets the bit of each heap object in StateStarts and

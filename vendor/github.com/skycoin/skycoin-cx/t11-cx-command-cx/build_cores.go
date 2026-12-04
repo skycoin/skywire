@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-digest"
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-buildversion"
 	"github.com/skycoin/skycoin-cx/t1-cx-tools-corearchive"
@@ -79,11 +80,11 @@ func coresCacheDirectory() (string, error) {
 // libraries. A path that names a file is the core, and a directory holds the
 // cores by buildCoreFileName. Without a path, cx build looks next to the
 // running cx, then in the cores cx carries, then in the cache of cx cores.
-func buildCorePath(path string, libraries []string) (string, string) {
+func buildCorePath(path string, libraries []syspackages.PackageLibraryName) (string, string) {
 	if path != "" {
 		return buildCoreGiven(path, libraries)
 	}
-	sources := coresSources{coresSourcesArchive: buildCoresArchive(), coresSourcesVersion: buildversion.ModuleVersion()}
+	sources := coresSources{coresSourcesArchive: buildCoresArchive(), coresSourcesVersion: string(buildversion.ModuleVersion())}
 	if executable, err := os.Executable(); err == nil {
 		sources.coresSourcesExecutableDirectory = filepath.Dir(executable)
 	}
@@ -95,11 +96,11 @@ func buildCorePath(path string, libraries []string) (string, string) {
 
 // buildCoreGiven returns the core of --core path, a core or a directory of
 // cores.
-func buildCoreGiven(path string, libraries []string) (string, string) {
+func buildCoreGiven(path string, libraries []syspackages.PackageLibraryName) (string, string) {
 	if pathStat, err := os.Stat(path); err != nil || !pathStat.IsDir() {
 		return path, ""
 	}
-	corePath := filepath.Join(path, buildCoreFileName(libraries))
+	corePath := filepath.Join(path, string(buildCoreFileName(libraries)))
 	if _, err := os.Stat(corePath); err != nil {
 		return "", fmt.Sprintf("no core %s, which links the enabled libraries the program calls, build the cores with make build or give one with --core", corePath)
 	}
@@ -108,10 +109,10 @@ func buildCoreGiven(path string, libraries []string) (string, string) {
 
 // buildCoreFind returns the core that links libraries from sources, or the
 // problem.
-func buildCoreFind(sources coresSources, libraries []string) (string, string) {
+func buildCoreFind(sources coresSources, libraries []syspackages.PackageLibraryName) (string, string) {
 	name := buildCoreFileName(libraries)
 	if sources.coresSourcesExecutableDirectory != "" {
-		corePath := filepath.Join(sources.coresSourcesExecutableDirectory, name)
+		corePath := filepath.Join(sources.coresSourcesExecutableDirectory, string(name))
 		if _, err := os.Stat(corePath); err == nil {
 			return corePath, ""
 		}
@@ -137,9 +138,9 @@ func buildCoreFind(sources coresSources, libraries []string) (string, string) {
 
 // coresCachedVerified returns the core name of directory when its hash is
 // the one of hashes, or of the sums file of directory when hashes is nil.
-func coresCachedVerified(directory string, name string, hashes map[string]string) (string, bool) {
+func coresCachedVerified(directory string, name corearchive.EntryFileName, hashes map[corearchive.EntryFileName]corearchive.EntryHashHexText) (string, bool) {
 	if hashes == nil {
-		sums, err := os.ReadFile(filepath.Join(directory, corearchive.SumsFileName))
+		sums, err := os.ReadFile(filepath.Join(directory, string(corearchive.SumsFileName)))
 		if err != nil {
 			return "", false
 		}
@@ -147,7 +148,7 @@ func coresCachedVerified(directory string, name string, hashes map[string]string
 			return "", false
 		}
 	}
-	corePath := filepath.Join(directory, name)
+	corePath := filepath.Join(directory, string(name))
 	core, err := os.ReadFile(corePath)
 	if err != nil || !corearchive.SumMatches(hashes, name, core) {
 		return "", false
@@ -158,7 +159,7 @@ func coresCachedVerified(directory string, name string, hashes map[string]string
 // coresArchiveExtract returns the core name of the archive cx carries,
 // unpacked into the cache under the version and the hash of the archive. A
 // cached core that does not match the archive is unpacked again.
-func coresArchiveExtract(sources coresSources, name string) (string, error) {
+func coresArchiveExtract(sources coresSources, name corearchive.EntryFileName) (string, error) {
 	archiveHash := digest.CxHashOfBytes(sources.coresSourcesArchive)
 	version := sources.coresSourcesVersion
 	if moduleVersionDevel(version) {
@@ -169,7 +170,7 @@ func coresArchiveExtract(sources coresSources, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if platform != runtime.GOOS+"/"+runtime.GOARCH {
+	if platform != corearchive.PlatformTextOf(corearchive.PlatformOperatingSystemName(runtime.GOOS), corearchive.PlatformArchitectureName(runtime.GOARCH)) {
 		return "", fmt.Errorf("cx carries the cores of %s, not of %s, rebuild cx with make build", platform, runtime.GOOS+"/"+runtime.GOARCH)
 	}
 	hashes, err := corearchive.Sums(sources.coresSourcesArchive)
@@ -188,7 +189,7 @@ func coresArchiveExtract(sources coresSources, name string) (string, error) {
 	}
 	// Each cx writes its own file and renames it into place, so parallel
 	// builds never run a half written core.
-	partial, err := os.CreateTemp(directory, name+".*.partial")
+	partial, err := os.CreateTemp(directory, string(name)+".*.partial")
 	if err != nil {
 		return "", err
 	}
@@ -200,7 +201,7 @@ func coresArchiveExtract(sources coresSources, name string) (string, error) {
 	if writeErr == nil {
 		writeErr = coresExecutableMark(partial.Name())
 	}
-	corePath := filepath.Join(directory, name)
+	corePath := filepath.Join(directory, string(name))
 	if writeErr == nil {
 		writeErr = os.Rename(partial.Name(), corePath)
 	}
@@ -224,7 +225,7 @@ func coresRun(cores *cobra.Command, args []string) int {
 		fmt.Println("cx cores: this cx carries its cores, cx build unpacks them, nothing to do")
 		return valuetypes.CXSuccess
 	}
-	version := buildversion.ModuleVersion()
+	version := string(buildversion.ModuleVersion())
 	if moduleVersionDevel(version) {
 		return coresFail(fmt.Sprintf("this cx was built from a checkout (version %q), which go cannot download, run make build in the checkout, which puts the cores next to cx", version))
 	}
@@ -274,27 +275,27 @@ func coresBuild(goTool string, version string, cache string) (directory string, 
 		return "", fmt.Errorf("go list -m %s@%s gave no module directory: %v", buildversion.ModulePath, version, err)
 	}
 
-	cores := map[string][]byte{}
+	cores := map[corearchive.EntryFileName][]byte{}
 	for _, libraries := range corearchive.LibrarySets {
 		name := buildCoreFileName(libraries)
 		tags := append([]string{"netgo", "osusergo", "cxcore"}, corearchive.LibraryTags(libraries)...)
 		if valuetypes.PointerSize == 8 {
 			tags = append(tags, "ptr64")
 		}
-		arguments := append(append([]string{"build"}, coresBuildFlags...), "-tags="+strings.Join(tags, " "), "-o", filepath.Join(scratch, name), "./t6-cx-command-core")
+		arguments := append(append([]string{"build"}, coresBuildFlags...), "-tags="+strings.Join(tags, " "), "-o", filepath.Join(scratch, string(name)), "./t6-cx-command-core")
 		fmt.Fprintf(os.Stderr, "cx cores: go %s\n", strings.Join(arguments, " "))
 		build := exec.Command(goTool, arguments...)
 		build.Dir, build.Env, build.Stdout, build.Stderr = moduleDirectory, environment, os.Stderr, os.Stderr
 		if err := build.Run(); err != nil {
 			return "", fmt.Errorf("building the core %s: %v", name, err)
 		}
-		core, err := os.ReadFile(filepath.Join(scratch, name))
+		core, err := os.ReadFile(filepath.Join(scratch, string(name)))
 		if err != nil {
 			return "", err
 		}
 		cores[name] = core
 	}
-	if err := os.WriteFile(filepath.Join(scratch, corearchive.SumsFileName), corearchive.SumsFormat(cores), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(scratch, string(corearchive.SumsFileName)), corearchive.SumsFormat(cores), 0o644); err != nil {
 		return "", err
 	}
 	directory = filepath.Join(cache, coresCacheKey(version, ""))

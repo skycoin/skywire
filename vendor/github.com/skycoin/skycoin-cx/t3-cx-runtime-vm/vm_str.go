@@ -23,14 +23,14 @@ func (machine *Machine) strConcatenate(a uint32, b uint32, c uint32) Stop {
 		return machine.slowStop(StopAddressInvalid)
 	}
 	size := valuetypes.ObjectHeaderSize + valuetypes.IntToPtrCast(len(first)+len(second))
-	object, allocated := machine.heapAllocate(size, 0)
+	heapObjectAddress, allocated := machine.heapAllocate(size, 0)
 	if !allocated {
 		return machine.slowStop(StopHeapExhausted)
 	}
-	valuetypes.ObjectSizeWrite(mem, valuetypes.Pointer(object), size)
-	payload := mem[object+uint32(valuetypes.ObjectHeaderSize) : object+uint32(size)]
+	valuetypes.ObjectSizeWrite(mem, valuetypes.Pointer(heapObjectAddress), size)
+	payload := mem[heapObjectAddress+uint32(valuetypes.ObjectHeaderSize) : heapObjectAddress+uint32(size)]
 	copy(payload[copy(payload, first):], second)
-	wPointer(mem, c, object)
+	wPointer(mem, c, heapObjectAddress)
 	return stopSlow
 }
 
@@ -52,12 +52,12 @@ func (machine *Machine) strOfFormat(c uint32) Stop {
 	length := machine.machineFormatLength
 	machine.machineFormatLength = 0
 	size := valuetypes.ObjectHeaderSize + valuetypes.Pointer(length)
-	object, allocated := machine.heapAllocate(size, valuetypes.Pointer(length))
+	heapObjectAddress, allocated := machine.heapAllocate(size, valuetypes.Pointer(length))
 	if !allocated {
 		return machine.slowStop(StopHeapExhausted)
 	}
-	valuetypes.ObjectSizeWrite(machine.MachineMemory, valuetypes.Pointer(object), size)
-	wPointer(machine.MachineMemory, c, object)
+	valuetypes.ObjectSizeWrite(machine.MachineMemory, valuetypes.Pointer(heapObjectAddress), size)
+	wPointer(machine.MachineMemory, c, heapObjectAddress)
 	return stopSlow
 }
 
@@ -80,15 +80,15 @@ func (machine *Machine) sliceOfStr(a uint32, c uint32) Stop {
 	}
 	const header = uint32(valuetypes.ObjectHeaderSize)
 	size := valuetypes.ObjectHeaderSize + opcodetable.SliceHeaderSize + count
-	object, allocated := machine.heapAllocate(size, 0)
+	heapObjectAddress, allocated := machine.heapAllocate(size, 0)
 	if !allocated {
 		return machine.slowStop(StopHeapExhausted)
 	}
-	valuetypes.ObjectSizeWrite(mem, valuetypes.Pointer(object), size)
-	wPointer(mem, object+header, uint32(count))
-	wPointer(mem, object+header+machinePointerSize, uint32(count))
-	copy(mem[object+header+uint32(opcodetable.SliceHeaderSize):], str)
-	wPointer(mem, c, object)
+	valuetypes.ObjectSizeWrite(mem, valuetypes.Pointer(heapObjectAddress), size)
+	wPointer(mem, heapObjectAddress+header, uint32(count))
+	wPointer(mem, heapObjectAddress+header+machinePointerSize, uint32(count))
+	copy(mem[heapObjectAddress+header+uint32(opcodetable.SliceHeaderSize):], str)
+	wPointer(mem, c, heapObjectAddress)
 	return stopSlow
 }
 
@@ -120,19 +120,19 @@ func (machine *Machine) strParse(op ir.Opcode, a uint32, c uint32) Stop {
 	parsed := false
 	switch op {
 	case ir.OpcodeStrParseI32:
-		var value int64
-		if value, parsed = valuetypes.DecimalParseInt(str, 32); parsed {
-			wI32(mem, c, int32(value))
+		var number int64
+		if number, parsed = valuetypes.DecimalParseInt(str, 32); parsed {
+			wI32(mem, c, int32(number))
 		}
 	case ir.OpcodeStrParseI64:
-		var value int64
-		if value, parsed = valuetypes.DecimalParseInt(str, 64); parsed {
-			wI64(mem, c, value)
+		var number int64
+		if number, parsed = valuetypes.DecimalParseInt(str, 64); parsed {
+			wI64(mem, c, number)
 		}
 	default:
-		value, result := floatparse.FloatParseBytes(str, 64)
-		if parsed = result == floatparse.FloatParseResultOK; parsed {
-			wF64(mem, c, value)
+		number, parseOutcome := floatparse.FloatParseBytes(str, 64)
+		if parsed = parseOutcome == floatparse.FloatParseResultOK; parsed {
+			wF64(mem, c, number)
 		}
 	}
 	if !parsed {

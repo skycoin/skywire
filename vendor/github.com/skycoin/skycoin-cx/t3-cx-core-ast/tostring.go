@@ -14,22 +14,31 @@ import (
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
 
+// SyntaxTreeText is the abstract syntax tree of a CX program as text, as
+// cx -ast prints it.
+type SyntaxTreeText string
+
+// CXArgumentAccessText is how CX source accesses an argument, its name with
+// the package, indexes, fields and address operator, such as pkg.foo[0].bar.
+type CXArgumentAccessText string
+
+// CXOperatorName is the name of the operator of an expression, a built-in
+// or a function.
+type CXOperatorName string
+
 // ToString returns the abstract syntax tree of a CX program in a
 // string format.
-func ToString(cxprogram *CXProgram) string {
-	var ast3 string
-	// ast3 += "Program\n" //why is top line "Program" ???
-
-	StrPackagesBuild(cxprogram, &ast3) //what does this do?
-
-	return ast3
+func ToString(cxprogram *CXProgram) SyntaxTreeText {
+	var tree strings.Builder
+	StrPackagesBuild(cxprogram, &tree)
+	return SyntaxTreeText(tree.String())
 }
 
 // buildStrImports is an auxiliary function for `toString`. It builds
 // string representation all the imported packages of `pkg`.
-func buildStrImports(prgrm *CXProgram, pkg *CXPackage, ast *string) {
+func buildStrImports(prgrm *CXProgram, pkg *CXPackage, tree *strings.Builder) {
 	if len(pkg.Imports) > 0 {
-		*ast += "\tImports\n"
+		tree.WriteString("\tImports\n")
 	}
 
 	count := 0
@@ -40,16 +49,16 @@ func buildStrImports(prgrm *CXProgram, pkg *CXPackage, ast *string) {
 		if err != nil {
 			continue
 		}
-		*ast += fmt.Sprintf("\t\t%d.- Import: %s\n", count, prgrm.CXProgramNameText(impPkg.Name))
+		fmt.Fprintf(tree, "\t\t%d.- Import: %s\n", count, prgrm.CXProgramNameText(impPkg.NameGid))
 		count++
 	}
 }
 
 // buildStrGlobals is an auxiliary function for `toString`. It builds
 // string representation of all the global variables of `pkg`.
-func buildStrGlobals(prgrm *CXProgram, pkg *CXPackage, ast *string) {
+func buildStrGlobals(prgrm *CXProgram, pkg *CXPackage, tree *strings.Builder) {
 	if len(pkg.Globals.Fields) > 0 {
-		*ast += "\tGlobals\n"
+		tree.WriteString("\tGlobals\n")
 	}
 
 	for idx, glblIdx := range pkg.Globals.Fields {
@@ -57,29 +66,29 @@ func buildStrGlobals(prgrm *CXProgram, pkg *CXPackage, ast *string) {
 		// Now an arena getter, site S0477.
 		glbl := prgrm.CXTypeSignatureFromArrayGet(glblIdx)
 
-		*ast += fmt.Sprintf("\t\t%d.- Global: %s %s\n", idx, prgrm.CXProgramNameText(glbl.Name), FormattedTypeGet(prgrm, glbl))
+		fmt.Fprintf(tree, "\t\t%d.- Global: %s %s\n", idx, prgrm.CXProgramNameText(glbl.NameGid), FormattedTypeGet(prgrm, glbl))
 	}
 }
 
 // buildStrStructs is an auxiliary function for `toString`. It builds
 // string representation of all the structures defined in `pkg`.
-func buildStrStructs(prgrm *CXProgram, pkg *CXPackage, ast *string) {
+func buildStrStructs(prgrm *CXProgram, pkg *CXPackage, tree *strings.Builder) {
 	if len(pkg.Structs) > 0 {
-		*ast += "\tStructs\n"
+		tree.WriteString("\tStructs\n")
 	}
 
 	count := 0
 	for _, strctIdx := range slices.Sorted(maps.Values(pkg.Structs)) {
 		strct := prgrm.CXStructs[strctIdx]
-		*ast += fmt.Sprintf("\t\t%d.- Struct: %s\n", count, prgrm.CXProgramNameText(strct.Name))
+		fmt.Fprintf(tree, "\t\t%d.- Struct: %s\n", count, prgrm.CXProgramNameText(strct.NameGid))
 
 		for k, typeSignatureIdx := range strct.Fields {
 			// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 			// Now an arena getter, site S0478.
 			typeSignature := prgrm.CXTypeSignatureFromArrayGet(typeSignatureIdx)
 
-			*ast += fmt.Sprintf("\t\t\t%d.- Field: %s %s\n",
-				k, prgrm.CXProgramNameText(typeSignature.Name), FormattedTypeGet(prgrm, typeSignature))
+			fmt.Fprintf(tree, "\t\t\t%d.- Field: %s %s\n",
+				k, prgrm.CXProgramNameText(typeSignature.NameGid), FormattedTypeGet(prgrm, typeSignature))
 
 		}
 
@@ -89,9 +98,9 @@ func buildStrStructs(prgrm *CXProgram, pkg *CXPackage, ast *string) {
 
 // buildStrFunctions is an auxiliary function for `toString`. It builds
 // string representation of all the functions defined in `pkg`.
-func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, ast1 *string) {
+func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, tree *strings.Builder) {
 	if len(pkg.Functions) > 0 {
-		*ast1 += "\tFunctions\n"
+		tree.WriteString("\tFunctions\n")
 	}
 
 	// We need to declare the counter outside so we can
@@ -101,10 +110,10 @@ func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, ast1 *string) {
 	for _, fnIdx := range slices.Sorted(maps.Values(pkg.Functions)) {
 		fn := prgrm.CxIrState.CXFunctionMng.CXFunctionGet(fnIdx)
 
-		if fn.Name == prgrm.CxIrState.CxIrStateNameSysInit {
+		if fn.NameGid == prgrm.CxIrState.CxIrStateNameSysInit {
 			continue
 		}
-		_, err := pkg.SelectFunction(prgrm, fn.Name)
+		_, err := pkg.SelectFunction(prgrm, fn.NameGid)
 		if err != nil {
 			continue
 		}
@@ -115,14 +124,14 @@ func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, ast1 *string) {
 		getFormattedParam(prgrm, fn.InputsGet(prgrm), pkg, &inps)
 		getFormattedParam(prgrm, fn.OutputsGet(prgrm), pkg, &outs)
 
-		*ast1 += fmt.Sprintf("\t\t%d.- Function: %s (%s) (%s)\n",
-			j, prgrm.CXProgramNameText(fn.Name), inps.String(), outs.String())
+		fmt.Fprintf(tree, "\t\t%d.- Function: %s (%s) (%s)\n",
+			j, prgrm.CXProgramNameText(fn.NameGid), inps.String(), outs.String())
 
 		for k, expr := range fn.Expressions {
 			var inps bytes.Buffer
 			var outs bytes.Buffer
-			var opName1 string
-			var lbl string
+			var operatorName CXOperatorName
+			var labelText SyntaxTreeText
 
 			// OBJMODEL: state.CXAtomicOperatorMng.CXAtomicOperatorGet(gid), phase 5 #342.
 			// Now an arena getter, site S0480.
@@ -134,18 +143,18 @@ func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, ast1 *string) {
 			callee := prgrm.CxIrState.CxIrStateFunctionGetOrNil(cxAtomicOp.Callee)
 			// Adding label in case a `goto` statement was used for the expression.
 			if cxAtomicOp.Label != stringpool.StringGidNil {
-				lbl = " <<" + prgrm.CXProgramNameText(cxAtomicOp.Label) + ">>"
+				labelText = SyntaxTreeText(" <<" + prgrm.CXProgramNameText(cxAtomicOp.Label) + ">>")
 			} else {
-				lbl = ""
+				labelText = ""
 			}
 
 			// Determining operator's name.
 			if callee != nil {
 				if callee.BuiltIn() {
 
-					opName1 = callee.BuiltInName()
+					operatorName = CXOperatorName(callee.BuiltInName())
 				} else {
-					opName1 = prgrm.CXProgramNameText(callee.Name)
+					operatorName = CXOperatorName(prgrm.CXProgramNameText(callee.NameGid))
 				}
 			}
 
@@ -156,21 +165,21 @@ func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, ast1 *string) {
 				// OBJMODEL: state.CXLineMng.CXLineGet(gid), phase 5 #312.
 				// Now an arena getter, site S0482.
 				cxLine, _ := prgrm.CXLineGet(expr.Index)
-				*ast1 += fmt.Sprintf("\t\t\t%d.- Line: %v: %s\n",
+				fmt.Fprintf(tree, "\t\t\t%d.- Line: %v: %s\n",
 					k,
 					cxLine.LineNumber,
-					strings.TrimSpace(prgrm.CXProgramNameText(cxLine.LineStr)))
+					bytes.TrimSpace(prgrm.CXProgramNameBytes(cxLine.LineStr)))
 			} else if callee != nil {
-				assignOp := ""
+				var assignOp SyntaxTreeText
 				if outs.Len() > 0 {
 					assignOp = " = "
 				}
-				*ast1 += fmt.Sprintf("\t\t\t%d.- Expression%s: %s%s%s(%s)\n",
+				fmt.Fprintf(tree, "\t\t\t%d.- Expression%s: %s%s%s(%s)\n",
 					k,
-					lbl,
+					labelText,
 					outs.String(),
 					assignOp,
-					opName1,
+					operatorName,
 					inps.String(),
 				)
 			} else {
@@ -181,10 +190,10 @@ func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, ast1 *string) {
 				// Now an arena getter, site S0483.
 				cxAtomicOpOutputTypeSignature := prgrm.CXTypeSignatureFromArrayGet(cxAtomicOpOutputs[len(cxAtomicOpOutputs)-1])
 				if len(cxAtomicOpOutputs) > 0 {
-					*ast1 += fmt.Sprintf("\t\t\t%d.- Declaration%s: %s %s\n",
+					fmt.Fprintf(tree, "\t\t\t%d.- Declaration%s: %s %s\n",
 						k,
-						lbl,
-						prgrm.CXProgramNameText(cxAtomicOpOutputTypeSignature.Name),
+						labelText,
+						prgrm.CXProgramNameText(cxAtomicOpOutputTypeSignature.NameGid),
 						FormattedTypeGet(prgrm, cxAtomicOpOutputTypeSignature))
 				}
 			}
@@ -196,7 +205,7 @@ func buildStrFunctions(prgrm *CXProgram, pkg *CXPackage, ast1 *string) {
 
 // StrPackagesBuild is an auxiliary function for `ToString`. It starts the
 // process of building string format of the abstract syntax tree of a CX program.
-func StrPackagesBuild(prgrm *CXProgram, ast *string) {
+func StrPackagesBuild(prgrm *CXProgram, tree *strings.Builder) {
 	// We need to declare the counter outside so we can
 	// ignore the increments from core or stdlib packages.
 	var i int
@@ -208,16 +217,16 @@ func StrPackagesBuild(prgrm *CXProgram, ast *string) {
 			continue
 		}
 
-		if syspackages.PackageDefault(prgrm.CXProgramNameText(pkg.Name)) {
+		if syspackages.PackageDefault(syspackages.PackageName(prgrm.CXProgramNameText(pkg.NameGid))) {
 			continue
 		}
 
-		*ast += fmt.Sprintf("%d.- Package: %s\n", i, prgrm.CXProgramNameText(pkg.Name))
+		fmt.Fprintf(tree, "%d.- Package: %s\n", i, prgrm.CXProgramNameText(pkg.NameGid))
 
-		buildStrImports(prgrm, pkg, ast)
-		buildStrGlobals(prgrm, pkg, ast)
-		buildStrStructs(prgrm, pkg, ast)
-		buildStrFunctions(prgrm, pkg, ast)
+		buildStrImports(prgrm, pkg, tree)
+		buildStrGlobals(prgrm, pkg, tree)
+		buildStrStructs(prgrm, pkg, tree)
+		buildStrFunctions(prgrm, pkg, tree)
 
 		i++
 	}
@@ -271,19 +280,19 @@ func getFormattedParam(prgrm *CXProgram, paramTypeSigIdxs []CXTypeSignatureIndex
 
 			buf.WriteString(fmt.Sprintf("%s %s", FormattedNameGet(prgrm, param, externalPkg, pkg), FormattedTypeGet(prgrm, paramTypeSig)))
 		} else {
-			name := prgrm.CXProgramNameText(paramTypeSig.Name)
+			parameterAccess := CXArgumentAccessText(prgrm.CXProgramNameText(paramTypeSig.NameGid))
 
 			// If it's a literal, just override the name with LiteralPlaceholder.
-			if paramTypeSig.Name == stringpool.StringGidNil {
-				name = opcodetable.LiteralPlaceholder
+			if paramTypeSig.NameGid == stringpool.StringGidNil {
+				parameterAccess = opcodetable.LiteralPlaceholder
 			}
 
 			// TODO: Check if external pkg and pkg name shown are correct
 			if externalPkg {
-				name = fmt.Sprintf("%s.%s", prgrm.CXProgramNameText(pkg.Name), name)
+				parameterAccess = CXArgumentAccessText(fmt.Sprintf("%s.%s", prgrm.CXProgramNameText(pkg.NameGid), parameterAccess))
 			}
 
-			buf.WriteString(fmt.Sprintf("%s %s", name, FormattedTypeGet(prgrm, paramTypeSig)))
+			buf.WriteString(fmt.Sprintf("%s %s", parameterAccess, FormattedTypeGet(prgrm, paramTypeSig)))
 		}
 
 		if i != len(paramTypeSigIdxs)-1 {
@@ -293,34 +302,22 @@ func getFormattedParam(prgrm *CXProgram, paramTypeSigIdxs []CXTypeSignatureIndex
 	}
 }
 
-// SignatureStringOfFunction returns the signature string of a function.
-func SignatureStringOfFunction(prgrm *CXProgram, pkg *CXPackage, f *CXFunction) string {
-	var ins bytes.Buffer
-	var outs bytes.Buffer
-
-	getFormattedParam(prgrm, f.InputsGet(prgrm), pkg, &ins)
-	getFormattedParam(prgrm, f.OutputsGet(prgrm), pkg, &outs)
-
-	return fmt.Sprintf("func %s(%s) (%s)",
-		prgrm.CXProgramNameText(f.Name), ins.String(), outs.String())
-}
-
 // getFormattedDerefs is an auxiliary function for `FormattedNameGet`. This
 // function formats indexing and pointer dereferences associated to `arg`.
-func getFormattedDerefs(prgrm *CXProgram, arg *CXArgument, includePkg bool, pkg *CXPackage) string {
-	name := ""
+func getFormattedDerefs(prgrm *CXProgram, arg *CXArgument, includePkg bool, pkg *CXPackage) CXArgumentAccessText {
+	var access CXArgumentAccessText
 
 	argPkg := pkg
 	// Checking if we should include `arg`'s package name.
 	if includePkg {
-		name = fmt.Sprintf("%s.%s", prgrm.CXProgramNameText(argPkg.Name), prgrm.CXProgramNameText(arg.Name))
+		access = CXArgumentAccessText(fmt.Sprintf("%s.%s", prgrm.CXProgramNameText(argPkg.NameGid), prgrm.CXProgramNameText(arg.NameGid)))
 	} else {
-		name = prgrm.CXProgramNameText(arg.Name)
+		access = CXArgumentAccessText(prgrm.CXProgramNameText(arg.NameGid))
 	}
 
 	// If it's a literal, just override the name with LiteralPlaceholder.
-	if arg.Name == stringpool.StringGidNil {
-		name = opcodetable.LiteralPlaceholder
+	if arg.NameGid == stringpool.StringGidNil {
+		access = opcodetable.LiteralPlaceholder
 	}
 
 	// Checking if we have indexing operations, e.g. foo[2][1]
@@ -330,68 +327,68 @@ func getFormattedDerefs(prgrm *CXProgram, arg *CXArgument, includePkg bool, pkg 
 		idx := prgrm.CXTypeSignatureFromArrayGet(idxIdx)
 		// Checking if the value is in data segment.
 		// If this is the case, we can safely display it.
-		idxValue := ""
+		var indexAccess CXArgumentAccessText
 		if idx.Offset > prgrm.Stack.Size {
 			// Then it's a literal.
 			idxI32 := valuetypes.PtrRead(prgrm.Memory, idx.Offset)
-			idxValue = fmt.Sprintf("%d", idxI32)
+			indexAccess = CXArgumentAccessText(fmt.Sprintf("%d", idxI32))
 		} else {
 			// Then let's just print the variable name.
-			idxValue = prgrm.CXProgramNameText(idx.Name)
+			indexAccess = CXArgumentAccessText(prgrm.CXProgramNameText(idx.NameGid))
 		}
 
-		name = fmt.Sprintf("%s[%s]", name, idxValue)
+		access = CXArgumentAccessText(fmt.Sprintf("%s[%s]", access, indexAccess))
 	}
 
-	return name
+	return access
 }
 
 // FormattedNameGet reads `arg.DereferenceOperations` and builds a string that
 // depicts how an argument is being accessed. Example outputs: "foo[3]",
 // "**bar", "foo.bar[0]". If `includePkg` is `true`, the argument name will
 // include the package name that contains it, such as in "pkg.foo".
-func FormattedNameGet(prgrm *CXProgram, arg *CXArgument, includePkg bool, pkg *CXPackage) string {
+func FormattedNameGet(prgrm *CXProgram, arg *CXArgument, includePkg bool, pkg *CXPackage) CXArgumentAccessText {
 	// Getting formatted name which does not include fields.
-	name := getFormattedDerefs(prgrm, arg, includePkg, pkg)
+	access := getFormattedDerefs(prgrm, arg, includePkg, pkg)
 
 	// Adding as suffixes all the fields.
 	for _, fldIdx := range arg.Fields {
 		// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
 		// Now an arena getter, site S0499.
 		fld := prgrm.CXArgFromArrayGet(fldIdx)
-		name = fmt.Sprintf("%s.%s", name, getFormattedDerefs(prgrm, fld, includePkg, pkg))
+		access = CXArgumentAccessText(fmt.Sprintf("%s.%s", access, getFormattedDerefs(prgrm, fld, includePkg, pkg)))
 	}
 
 	// Checking if we're referencing `arg`.
 	if arg.PassBy == opcodetable.PassByReference {
-		name = "&" + name
+		access = "&" + access
 	}
 
-	return name
+	return access
 }
 
 // formatParameters returns a string containing a list of the formatted types of
 // each of `params`, enclosed in parethesis. This function is used only when
 // formatting functions as first-class objects.
-func formatParameters(prgrm *CXProgram, params []CXTypeSignatureIndex) string {
-	types := "("
+func formatParameters(prgrm *CXProgram, params []CXTypeSignatureIndex) valuetypes.CXTypeName {
+	parameterTypes := valuetypes.CXTypeName("(")
 	for i, paramIdx := range params {
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0500.
 		param := prgrm.CXTypeSignatureFromArrayGet(paramIdx)
-		types += FormattedTypeGet(prgrm, param)
+		parameterTypes += FormattedTypeGet(prgrm, param)
 		if i != len(params)-1 {
-			types += ", "
+			parameterTypes += ", "
 		}
 	}
-	types += ")"
+	parameterTypes += ")"
 
-	return types
+	return parameterTypes
 }
 
 // FormattedTypeGet builds a string with the CXGO type representation of `arg`.
-func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
-	typ := ""
+func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) valuetypes.CXTypeName {
+	var typ valuetypes.CXTypeName
 
 	if typeSig.Type == TypeCXArgumentDeprecate {
 		// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
@@ -399,18 +396,18 @@ func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
 		expressionOutputArg := prgrm.CXArgFromArrayGet(CXArgumentIndex(typeSig.Meta))
 		typ = formattedTypeCXArgGet(prgrm, expressionOutputArg)
 	} else if typeSig.Type == TypeAtomic {
-		typ = valuetypes.Code(typeSig.Meta).Name()
+		typ = valuetypes.Code(typeSig.Meta).TypeName()
 
 		if typeSig.PassBy == opcodetable.PassByReference {
 			typ = "*" + typ
 		}
 	} else if typeSig.Type == TypePointerAtomic {
-		typ = valuetypes.Code(typeSig.Meta).Name()
+		typ = valuetypes.Code(typeSig.Meta).TypeName()
 		if !typeSig.Deref {
 			typ = "*" + typ
 		}
 	} else if typeSig.Type == TypeArrayAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0502.
 		arraySignature := prgrm.CXTypeSignatureArrayFromArrayGet(typeSig.Meta)
 
@@ -418,16 +415,16 @@ func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
 		if arrLen != 0 {
 			dims := arraySignature.Lengths[len(arraySignature.Indexes):]
 			for i := len(dims) - 1; i >= 0; i-- {
-				typ = fmt.Sprintf("[%d]%s", dims[i], typ)
+				typ = valuetypes.CXTypeName(fmt.Sprintf("[%d]%s", dims[i], typ))
 			}
 		}
 
-		typ += valuetypes.Code(arraySignature.Meta).Name()
+		typ += valuetypes.Code(arraySignature.Meta).TypeName()
 		if typeSig.PassBy == opcodetable.PassByReference {
 			typ = "*" + typ
 		}
 	} else if typeSig.Type == TypePointerArrayAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0503.
 		arraySignature := prgrm.CXTypeSignatureArrayFromArrayGet(typeSig.Meta)
 
@@ -435,49 +432,49 @@ func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
 		if arrLen != 0 {
 			dims := arraySignature.Lengths[len(arraySignature.Indexes):]
 			for i := len(dims) - 1; i >= 0; i-- {
-				typ = fmt.Sprintf("[%d]%s", dims[i], typ)
+				typ = valuetypes.CXTypeName(fmt.Sprintf("[%d]%s", dims[i], typ))
 			}
 		}
 
-		typ += valuetypes.Code(arraySignature.Meta).Name()
+		typ += valuetypes.Code(arraySignature.Meta).TypeName()
 		if !typeSig.Deref {
 			typ = "*" + typ
 		}
 
 	} else if typeSig.Type == TypeSliceAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0504.
 		arraySignature := prgrm.CXTypeSignatureArrayFromArrayGet(typeSig.Meta)
 
 		arrLen := len(arraySignature.Lengths) - len(arraySignature.Indexes)
 		if arrLen != 0 {
 			for i := 0; i < len(arraySignature.Lengths[len(arraySignature.Indexes):]); i++ {
-				typ = fmt.Sprintf("[]%s", typ)
+				typ = "[]" + typ
 			}
 		}
 
-		typ += valuetypes.Code(arraySignature.Meta).Name()
+		typ += valuetypes.Code(arraySignature.Meta).TypeName()
 		if typeSig.PassBy == opcodetable.PassByReference {
 			typ = "*" + typ
 		}
 	} else if typeSig.Type == TypePointerSliceAtomic {
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0505.
 		arraySignature := prgrm.CXTypeSignatureArrayFromArrayGet(typeSig.Meta)
 
 		arrLen := len(arraySignature.Lengths) - len(arraySignature.Indexes)
 		if arrLen != 0 {
 			for i := 0; i < len(arraySignature.Lengths[len(arraySignature.Indexes):]); i++ {
-				typ = fmt.Sprintf("[]%s", typ)
+				typ = "[]" + typ
 			}
 		}
 
-		typ += valuetypes.Code(arraySignature.Meta).Name()
+		typ += valuetypes.Code(arraySignature.Meta).TypeName()
 		if !typeSig.Deref {
 			typ = "*" + typ
 		}
 	} else if typeSig.Type == TypeStruct {
-		// OBJMODEL: state.CXTypeSignature_StructMng.CXTypeSignature_StructGet(gid), phase 5 #322.
+		// OBJMODEL: state.CXTypeSignatureStructMng.CXTypeSignatureStructGet(gid), phase 5 #322.
 		// Now an arena getter, site S0506.
 		structDetails := prgrm.CXTypeSignatureStructFromArrayGet(typeSig.Meta)
 		lenFlds := len(structDetails.Fields)
@@ -492,7 +489,7 @@ func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
 			// dependent on CXArg.
 			typ = formattedTypeCXArgGet(prgrm, fld)
 		} else {
-			typ = prgrm.CXProgramNameText(structDetails.StructType.Name)
+			typ = valuetypes.CXTypeName(prgrm.CXProgramNameText(structDetails.StructType.NameGid))
 
 			if typeSig.PassBy == opcodetable.PassByReference {
 				typ = "*" + typ
@@ -500,7 +497,7 @@ func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
 		}
 
 	} else if typeSig.Type == TypePointerStruct {
-		// OBJMODEL: state.CXTypeSignature_StructMng.CXTypeSignature_StructGet(gid), phase 5 #322.
+		// OBJMODEL: state.CXTypeSignatureStructMng.CXTypeSignatureStructGet(gid), phase 5 #322.
 		// Now an arena getter, site S0508.
 		structDetails := prgrm.CXTypeSignatureStructFromArrayGet(typeSig.Meta)
 		lenFlds := len(structDetails.Fields)
@@ -515,7 +512,7 @@ func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
 			// dependent on CXArg.
 			typ = formattedTypeCXArgGet(prgrm, fld)
 		} else {
-			typ = prgrm.CXProgramNameText(structDetails.StructType.Name)
+			typ = valuetypes.CXTypeName(prgrm.CXProgramNameText(structDetails.StructType.NameGid))
 
 			if !typeSig.Deref {
 				typ = "*" + typ
@@ -528,8 +525,8 @@ func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) string {
 	return typ
 }
 
-func formattedTypeCXArgGet(prgrm *CXProgram, arg *CXArgument) string {
-	typ := ""
+func formattedTypeCXArgGet(prgrm *CXProgram, arg *CXArgument) valuetypes.CXTypeName {
+	var typ valuetypes.CXTypeName
 	elt := arg.AssignmentElementGet(prgrm)
 
 	// Lengths are outermost first and specifiers innermost first, and a slice
@@ -544,7 +541,7 @@ func formattedTypeCXArgGet(prgrm *CXProgram, arg *CXArgument) string {
 			typ = typ[1:]
 		case opcodetable.DeclarationArray:
 			if arrDeclCount >= 0 {
-				typ = fmt.Sprintf("[%d]%s", elt.Lengths[arrDeclCount], typ)
+				typ = valuetypes.CXTypeName(fmt.Sprintf("[%d]%s", elt.Lengths[arrDeclCount], typ))
 			} else {
 				typ = "[?]" + typ
 			}
@@ -557,13 +554,13 @@ func formattedTypeCXArgGet(prgrm *CXProgram, arg *CXArgument) string {
 			// base type
 			if elt.StructType != nil {
 				// then it's struct type
-				typ += prgrm.CXProgramNameText(elt.StructType.Name)
+				typ += valuetypes.CXTypeName(prgrm.CXProgramNameText(elt.StructType.NameGid))
 			} else {
 				if elt.Type == valuetypes.POINTER {
-					typ += elt.PointerTargetType.Name()
+					typ += elt.PointerTargetType.TypeName()
 				} else {
 					// then it's basic type
-					typ += elt.Type.Name()
+					typ += elt.Type.TypeName()
 				}
 
 				// If it's a function, let's add the inputs and outputs.
@@ -579,11 +576,11 @@ func formattedTypeCXArgGet(prgrm *CXProgram, arg *CXArgument) string {
 					// Now an arena getter, site S0510.
 					pkg, err := prgrm.PackageFromArrayGet(arg.Package)
 					if err != nil {
-						prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeMessage, elt.ArgDetails, CompileErrorOperands{prgrm.CXProgramCompileErrorText(err.Error())})
+						prgrm.CXProgramCompileErrorAddDebug(CompileErrorCodeText, elt.ArgDetails, CompileErrorOperands{CompileErrorOperandIntern(prgrm, err.Error())})
 						return typ
 					}
 
-					fn, err := pkg.FunctionGet(prgrm, elt.Name)
+					fn, err := pkg.FunctionGet(prgrm, elt.NameGid)
 					if err == nil {
 						// Adding list of inputs and outputs types.
 						typ += formatParameters(prgrm, fn.InputsGet(prgrm))
@@ -598,20 +595,7 @@ func formattedTypeCXArgGet(prgrm *CXProgram, arg *CXArgument) string {
 
 }
 
-// SignatureStringOfStruct returns the signature string of a struct.
-func SignatureStringOfStruct(prgrm *CXProgram, s *CXStruct) string {
-	fields := ""
-	for _, typeSignatureIdx := range s.Fields {
-		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
-		// Now an arena getter, site S0511.
-		typeSignature := prgrm.CXTypeSignatureFromArrayGet(typeSignatureIdx)
-		fields += fmt.Sprintf(" %s %s;", prgrm.CXProgramNameText(typeSignature.Name), FormattedTypeGet(prgrm, typeSignature))
-	}
-
-	return fmt.Sprintf("%s struct {%s }", prgrm.CXProgramNameText(s.Name), fields)
-}
-
 // ArgumentFormattedType is the CX spelling of the type of arg.
-func ArgumentFormattedType(prgrm *CXProgram, arg *CXArgument) string {
+func ArgumentFormattedType(prgrm *CXProgram, arg *CXArgument) valuetypes.CXTypeName {
 	return formattedTypeCXArgGet(prgrm, arg)
 }

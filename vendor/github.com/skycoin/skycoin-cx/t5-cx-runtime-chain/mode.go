@@ -14,7 +14,7 @@ import (
 // modeOperationsHostDependent names the opcodes outside the libraries whose
 // result can differ between hosts. Go computes these float functions with
 // assembly on some hosts and in Go on others.
-var modeOperationsHostDependent = map[string]bool{
+var modeOperationsHostDependent = map[opcodetable.CXBuiltinName]bool{
 	"f32.pow": true, "f32.acos": true, "f32.cos": true, "f32.asin": true, "f32.sin": true, "f32.log": true, "f32.log2": true, "f32.log10": true,
 	"f64.pow": true, "f64.acos": true, "f64.cos": true, "f64.asin": true, "f64.sin": true, "f64.log": true, "f64.log2": true, "f64.log10": true,
 }
@@ -37,17 +37,17 @@ func modeRefusal(prgrm *ast.CXProgram, spec Spec) *Refusal {
 		}
 		code := fn.Opcode
 		row, found := opcodetable.OpcodeLifecycleLiveByNumber(code)
-		name := row.Name
+		operationName := row.BuiltinName
 		if !found {
-			name = "a deprecated opcode"
+			operationName = "a deprecated opcode"
 		}
 		switch group := opcodetable.OpcodeSignatureOf(code).OpcodeSignatureGroup; {
 		case opcodetable.OpcodeLibraryOf(code) != 0:
-			return refusalNew(RefusalCodeOperation, "a chain program cannot call %s of the library %s", name, opcodetable.LibraryNameOf(opcodetable.OpcodeLibraryOf(code)))
+			return refusalNew(RefusalCodeOperation, "a chain program cannot call %s of the library %s", operationName, opcodetable.LibraryNameOf(opcodetable.OpcodeLibraryOf(code)))
 		case group != opcodetable.OpcodeGroupCore && group != opcodetable.OpcodeGroupRegexp:
-			return refusalNew(RefusalCodeOperation, "a chain program cannot call %s, which reads the host", name)
-		case modeOperationsHostDependent[name]:
-			return refusalNew(RefusalCodeOperation, "a chain program cannot call %s, whose result depends on the host", name)
+			return refusalNew(RefusalCodeOperation, "a chain program cannot call %s, which reads the host", operationName)
+		case modeOperationsHostDependent[operationName]:
+			return refusalNew(RefusalCodeOperation, "a chain program cannot call %s, whose result depends on the host", operationName)
 		}
 	}
 	if spec.SpecVersion >= SpecVersionFloatRefused {
@@ -75,7 +75,6 @@ func modeRandomSeed(prgrm *ast.CXProgram, previousHash [sha256.Size]byte) {
 // package, and the parameters, operands and operators of every function, so
 // a literal, a declaration, a conversion and a float function are all found.
 func modeFloatRefusal(prgrm *ast.CXProgram) *Refusal {
-	pool := &prgrm.CxIrState.StringPool
 	for _, packageIndex := range slices.Sorted(maps.Values(prgrm.Packages)) {
 		pkg, err := prgrm.PackageFromArrayGet(packageIndex)
 		if err != nil {
@@ -84,11 +83,11 @@ func modeFloatRefusal(prgrm *ast.CXProgram) *Refusal {
 		if pkg.Globals != nil {
 			for _, field := range pkg.Globals.Fields {
 				if modeSignatureFloat(prgrm, field) {
-					name := prgrm.CXTypeSignatureFromArrayGet(field).Name
-					if prgrm.CXProgramGlobalConstant(packageIndex, name) {
-						return modeFloatRefusalNew("the const", pool.StringPoolText(pkg.Name)+"."+pool.StringPoolText(name))
+					fieldName := prgrm.CXTypeSignatureFromArrayGet(field).NameGid
+					if prgrm.CXProgramGlobalConstant(packageIndex, fieldName) {
+						return modeFloatRefusalNew(modeDeclarationKindConst, prgrm.CXProgramNameText(pkg.NameGid)+"."+prgrm.CXProgramNameText(fieldName))
 					}
-					return modeFloatRefusalNew("the global", pool.StringPoolText(pkg.Name)+"."+pool.StringPoolText(prgrm.CXTypeSignatureFromArrayGet(field).Name))
+					return modeFloatRefusalNew(modeDeclarationKindGlobal, prgrm.CXProgramNameText(pkg.NameGid)+"."+prgrm.CXProgramNameText(fieldName))
 				}
 			}
 		}
@@ -96,7 +95,7 @@ func modeFloatRefusal(prgrm *ast.CXProgram) *Refusal {
 			strct := prgrm.StructFromArrayGet(structIndex)
 			for _, field := range strct.Fields {
 				if modeSignatureFloat(prgrm, field) {
-					return modeFloatRefusalNew("the struct", pool.StringPoolText(pkg.Name)+"."+pool.StringPoolText(strct.Name))
+					return modeFloatRefusalNew(modeDeclarationKindStruct, prgrm.CXProgramNameText(pkg.NameGid)+"."+prgrm.CXProgramNameText(strct.NameGid))
 				}
 			}
 		}
@@ -106,7 +105,7 @@ func modeFloatRefusal(prgrm *ast.CXProgram) *Refusal {
 		if fn == nil || fn.BuiltIn() {
 			continue
 		}
-		name := recursionFunctionName(prgrm, uint32(index))
+		functionName := recursionFunctionName(prgrm, uint32(index))
 		signatures := append(append([]ast.CXTypeSignatureIndex(nil), fn.InputsGet(prgrm)...), fn.OutputsGet(prgrm)...)
 		for line := range fn.Expressions {
 			expr := &fn.Expressions[line]
@@ -125,7 +124,7 @@ func modeFloatRefusal(prgrm *ast.CXProgram) *Refusal {
 		}
 		for _, signature := range signatures {
 			if modeSignatureFloat(prgrm, signature) {
-				return modeFloatRefusalNew("the function", name)
+				return modeFloatRefusalNew(modeDeclarationKindFunction, functionName)
 			}
 		}
 	}
@@ -163,8 +162,20 @@ func modeArgumentFloat(argument *ast.CXArgument) bool {
 	return code == valuetypes.F32 || code == valuetypes.F64
 }
 
-// modeFloatRefusalNew returns the refusal of a float found in what, named
-// name.
-func modeFloatRefusalNew(what string, name string) *Refusal {
-	return refusalNew(RefusalCodeOperation, "a chain program of spec version %d cannot use f32 or f64, %s %s does", SpecVersionFloatRefused, what, name)
+// modeDeclarationKindText is the kind of declaration a refusal of a float
+// names.
+type modeDeclarationKindText string
+
+// The kinds of declaration modeFloatRefusal finds a float in.
+const (
+	modeDeclarationKindConst    modeDeclarationKindText = "the const"
+	modeDeclarationKindGlobal   modeDeclarationKindText = "the global"
+	modeDeclarationKindStruct   modeDeclarationKindText = "the struct"
+	modeDeclarationKindFunction modeDeclarationKindText = "the function"
+)
+
+// modeFloatRefusalNew returns the refusal of a float found in the
+// declaration of kind declarationKind named declarationName.
+func modeFloatRefusalNew(declarationKind modeDeclarationKindText, declarationName ast.CXNameText) *Refusal {
+	return refusalNew(RefusalCodeOperation, "a chain program of spec version %d cannot use f32 or f64, %s %s does", SpecVersionFloatRefused, declarationKind, declarationName)
 }

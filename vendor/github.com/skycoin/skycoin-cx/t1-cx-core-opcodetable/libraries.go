@@ -1,5 +1,9 @@
 package opcodetable
 
+import (
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
+)
+
 // System libraries, see docs/Conventions.md and "System libraries" in
 // LanguageGuide.md.
 //
@@ -45,7 +49,7 @@ const LibraryPolicyEnabledWhenImported = false
 // every cx build core with no cxcorelibrary tag.
 type Library struct {
 	LibraryNumber          int
-	LibraryName            string
+	LibraryName            syspackages.PackageLibraryName
 	LibraryVersionAdded    int64
 	LibraryEnabledDefault  bool
 	LibraryLinkedEveryCore bool
@@ -68,10 +72,10 @@ var LibraryTable = [...]Library{
 	{LibraryNumberCxshell, "cxshell", 2612010002, false, false},
 }
 
-// LibraryByName returns the library named name.
-func LibraryByName(name string) (Library, bool) {
+// LibraryByName returns the library named libraryName.
+func LibraryByName(libraryName syspackages.PackageLibraryName) (Library, bool) {
 	for _, library := range LibraryTable {
-		if library.LibraryName == name {
+		if library.LibraryName == libraryName {
 			return library, true
 		}
 	}
@@ -79,7 +83,7 @@ func LibraryByName(name string) (Library, bool) {
 }
 
 // LibraryNameOf returns the name of library number, "" when there is none.
-func LibraryNameOf(number int) string {
+func LibraryNameOf(number int) syspackages.PackageLibraryName {
 	for _, library := range LibraryTable {
 		if library.LibraryNumber == number {
 			return library.LibraryName
@@ -92,7 +96,7 @@ func LibraryNameOf(number int) string {
 type LibraryFunctionLifecycle struct {
 	LibraryNumber       int
 	Number              int
-	Name                string
+	BuiltinName         CXBuiltinName
 	VersionAdded        int64
 	VersionDeprecated   int64
 	VersionReassignable int64
@@ -205,10 +209,11 @@ var LibraryFunctionLifecycleTable = [...]LibraryFunctionLifecycle{
 	{LibraryNumberCxshell, 1, "cxshell.Run", 2612010002, 0, 0},
 }
 
-// LibraryFunctionLiveByName returns the live function named name of library.
-func LibraryFunctionLiveByName(library int, name string) (LibraryFunctionLifecycle, bool) {
+// LibraryFunctionLiveByName returns the live function named builtinName of
+// library.
+func LibraryFunctionLiveByName(library int, builtinName CXBuiltinName) (LibraryFunctionLifecycle, bool) {
 	for _, row := range LibraryFunctionLifecycleTable {
-		if row.LibraryNumber == library && row.Name == name && row.VersionDeprecated == 0 {
+		if row.LibraryNumber == library && row.BuiltinName == builtinName && row.VersionDeprecated == 0 {
 			return row, true
 		}
 	}
@@ -246,7 +251,7 @@ var libraryFunctionLifecycleNames = libraryFunctionLifecycleNamesMake()
 func libraryFunctionLifecycleNamesMake() [][]byte {
 	names := make([][]byte, len(LibraryFunctionLifecycleTable))
 	for i := range LibraryFunctionLifecycleTable {
-		names[i] = []byte(LibraryFunctionLifecycleTable[i].Name)
+		names[i] = []byte(LibraryFunctionLifecycleTable[i].BuiltinName)
 		names[i] = names[i][:len(names[i]):len(names[i])]
 	}
 	return names

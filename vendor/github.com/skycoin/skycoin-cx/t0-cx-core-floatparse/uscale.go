@@ -70,7 +70,7 @@ func parseFloat64(d uint64, p int, sign uint64) (float64, FloatParseResult) {
 	e := min(1074, 53-b-lp)
 	var pre scaler
 	prescale(&pre, e-(64-b), p, lp)
-	if pre.s >= 64 {
+	if pre.shift >= 64 {
 		return math.Float64frombits(sign | 0), FloatParseResultOK
 	}
 	u := uscale(d<<(64-b), &pre)
@@ -96,7 +96,7 @@ func parseFloat32(d uint64, p int, sign uint32) (float32, FloatParseResult) {
 	e := min(149, 24-b-lp)
 	var pre scaler
 	prescale(&pre, e-(64-b), p, lp)
-	if pre.s >= 64 {
+	if pre.shift >= 64 {
 		return math.Float32frombits(sign | 0), FloatParseResultOK
 	}
 	u := uscale(d<<(64-b), &pre)
@@ -127,9 +127,9 @@ type pmHiLo struct {
 // A scaler holds derived scaling constants for a given e, p pair.
 type scaler struct {
 	// Note: using pm pmHiLo here nudges uscale just over the inlining boundary. Don't.
-	pmHi uint64
-	pmLo uint64
-	s    int
+	pmHi  uint64
+	pmLo  uint64
+	shift int
 }
 
 // prescale returns the scaling constants for e, p.
@@ -143,7 +143,7 @@ type scaler struct {
 func prescale(pre *scaler, e, p, lp int) {
 	pre.pmHi = pow10Tab[p-pow10Min].hi
 	pre.pmLo = pow10Tab[p-pow10Min].lo
-	pre.s = -(e + lp + 3)
+	pre.shift = -(e + lp + 3)
 }
 
 // uscale returns unround(x * 2**e * 10**p).
@@ -154,7 +154,7 @@ func prescale(pre *scaler, e, p, lp int) {
 // For parsing, the caller needs to pick it off early and return a signed 0.
 func uscale(x uint64, c *scaler) unrounded {
 	hi, mid := bits.Mul64(x, c.pmHi)
-	s := c.s & 63 // make shifts cheaper
+	s := c.shift & 63 // make shifts cheaper
 	if hi>>s<<s != hi {
 		return unrounded(hi>>s | 1)
 	}

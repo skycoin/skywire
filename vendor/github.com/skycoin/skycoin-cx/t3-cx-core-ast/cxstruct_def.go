@@ -6,7 +6,7 @@ import stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 type CXStruct struct {
 	// Metadata
 	Index   int
-	Name    stringpool.StringGid // Name of the struct
+	NameGid stringpool.StringGid // Name of the struct
 	Package CXPackageIndex       // The package this struct belongs to
 
 	// Contents

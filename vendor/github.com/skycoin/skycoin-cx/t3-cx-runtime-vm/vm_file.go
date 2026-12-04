@@ -25,26 +25,26 @@ func machineHostProviderDefault() hostcommand.Provider {
 // vm_file_off.go.
 func (machine *Machine) fileOpcodeRun(op ir.Opcode, memory []byte, offset uint32) Stop {
 	command := &machine.machineCommand
-	result := &machine.machineCommandResult
+	commandResult := &machine.machineCommandResult
 	pointer := machinePointerSize
 	resource := int64(valuetypes.I32Read(memory, valuetypes.Pointer(offset)))
 	switch op {
 	case ir.OpcodeFileClose:
 		*command = hostcommand.CommandFileCloseMake(resource)
-		machine.MachineHostProvider.ProviderCommandRun(command, result)
-		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+4), result.CommandResultCode == 0)
+		machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
+		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+4), commandResult.CommandResultCode == 0)
 	case ir.OpcodeFileSeek:
 		*command = hostcommand.CommandFileSeekMake(resource, valuetypes.I64Read(memory, valuetypes.Pointer(offset+4)), int64(valuetypes.I32Read(memory, valuetypes.Pointer(offset+12))))
-		machine.MachineHostProvider.ProviderCommandRun(command, result)
+		machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
 		position := int64(-1)
-		if result.CommandResultCode == 0 {
-			position = result.CommandResultIntegers[0]
+		if commandResult.CommandResultCode == 0 {
+			position = commandResult.CommandResultIntegers[0]
 		}
 		valuetypes.I64Write(memory, valuetypes.Pointer(offset+16), position)
 	case ir.OpcodeFileSync:
 		*command = hostcommand.CommandFileSyncMake(resource)
-		machine.MachineHostProvider.ProviderCommandRun(command, result)
-		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+4), result.CommandResultCode == 0)
+		machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
+		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+4), commandResult.CommandResultCode == 0)
 	case ir.OpcodeFileCreate:
 		path, cleaned, stop := machine.filePath(memory, offset)
 		if stop != stopSlow {
@@ -53,8 +53,8 @@ func (machine *Machine) fileOpcodeRun(op ir.Opcode, memory []byte, offset uint32
 		opened := int32(-1)
 		if cleaned {
 			*command = hostcommand.CommandFileOpenMake(path, hostcommand.CommandFileOpenModeCreate)
-			if machine.MachineHostProvider.ProviderCommandRun(command, result); result.CommandResultCode == 0 {
-				opened = int32(result.CommandResultResource)
+			if machine.MachineHostProvider.ProviderCommandRun(command, commandResult); commandResult.CommandResultCode == 0 {
+				opened = int32(commandResult.CommandResultResource)
 			}
 		}
 		valuetypes.I32Write(memory, valuetypes.Pointer(offset+pointer), opened)
@@ -68,13 +68,13 @@ func (machine *Machine) fileOpcodeRun(op ir.Opcode, memory []byte, offset uint32
 		read := false
 		if cleaned {
 			*command = hostcommand.CommandFileReadWholeMake(path)
-			machine.MachineHostProvider.ProviderCommandRun(command, result)
-			if read = result.CommandResultCode == 0; read {
-				object, stop := machine.strAllocate(result.CommandResultBytes)
+			machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
+			if read = commandResult.CommandResultCode == 0; read {
+				heapObjectAddress, stop := machine.strAllocate(commandResult.CommandResultBytes)
 				if stop != stopSlow {
 					return stop
 				}
-				wPointer(memory, offset+pointer, object)
+				wPointer(memory, offset+pointer, heapObjectAddress)
 			}
 		}
 		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+2*pointer), read)
@@ -85,26 +85,26 @@ func (machine *Machine) fileOpcodeRun(op ir.Opcode, memory []byte, offset uint32
 		}
 		binary.LittleEndian.PutUint64(machine.machineWriteLength[:], uint64(len(str)))
 		*command = hostcommand.CommandFileWriteMake(resource, machine.machineWriteLength[:])
-		machine.MachineHostProvider.ProviderCommandRun(command, result)
-		written := result.CommandResultCode == 0
+		machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
+		written := commandResult.CommandResultCode == 0
 		if written {
 			*command = hostcommand.CommandFileWriteMake(resource, str)
-			machine.MachineHostProvider.ProviderCommandRun(command, result)
-			written = result.CommandResultCode == 0
+			machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
+			written = commandResult.CommandResultCode == 0
 		}
 		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+4+pointer), written)
 	case ir.OpcodeFileWriteUI8Slice:
-		object := rPointer(memory, offset+4)
-		length, valid := machine.sliceLength(object)
+		heapObjectAddress := rPointer(memory, offset+4)
+		length, valid := machine.sliceLength(heapObjectAddress)
 		if !valid {
 			return machine.slowStop(StopAddressInvalid)
 		}
 		written := false
 		if length > 0 {
-			elements := uint32(object) + uint32(valuetypes.ObjectHeaderSize) + uint32(opcodetable.SliceHeaderSize)
+			elements := uint32(heapObjectAddress) + uint32(valuetypes.ObjectHeaderSize) + uint32(opcodetable.SliceHeaderSize)
 			*command = hostcommand.CommandFileWriteMake(resource, memory[elements:elements+uint32(length)])
-			machine.MachineHostProvider.ProviderCommandRun(command, result)
-			written = result.CommandResultCode == 0
+			machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
+			written = commandResult.CommandResultCode == 0
 		}
 		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+4+pointer), written)
 	case ir.OpcodeFileRemove:
@@ -115,8 +115,8 @@ func (machine *Machine) fileOpcodeRun(op ir.Opcode, memory []byte, offset uint32
 		removed := false
 		if cleaned {
 			*command = hostcommand.CommandFileRemoveMake(path)
-			machine.MachineHostProvider.ProviderCommandRun(command, result)
-			removed = result.CommandResultCode == 0
+			machine.MachineHostProvider.ProviderCommandRun(command, commandResult)
+			removed = commandResult.CommandResultCode == 0
 		}
 		valuetypes.BoolWrite(memory, valuetypes.Pointer(offset+pointer), removed)
 	}

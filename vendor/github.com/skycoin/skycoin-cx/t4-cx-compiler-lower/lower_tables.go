@@ -1,16 +1,17 @@
 package lower
 
 import (
+	"bytes"
 	"sort"
 	"strconv"
-	"strings"
 
-	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	valuetypes "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
-	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
+	ir "github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
+
 	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. The side tables read only
 	// type signatures and names, see docs/GarbageCollector.md.
-	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
+	ast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
 // The side tables of the image, decision D8: the extent, name and type of
@@ -21,16 +22,16 @@ import (
 func (s *state) localAdd(signatureIndex ast.CXTypeSignatureIndex, offset uint32, size uint32) {
 	prgrm := s.stateProgram
 	signature := prgrm.CXTypeSignatureFromArrayGet(signatureIndex)
-	name := signature.Name
+	signatureName := signature.NameGid
 	code := valuetypes.UNDEFINED
-	typeName := ""
+	var typeName valuetypes.CXTypeName
 	switch signature.Type {
 	case ast.TypeAtomic:
 		code = valuetypes.Code(signature.Meta)
-		typeName = code.Name()
+		typeName = code.TypeName()
 	case ast.TypeCXArgumentDeprecate:
 		arg := prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(signature.Meta))
-		name = arg.Name
+		signatureName = arg.NameGid
 		typeName = localArgumentTypeName(prgrm, arg)
 		if arg.StructType == nil && len(arg.Lengths) == 0 {
 			code = arg.Type
@@ -48,18 +49,18 @@ func (s *state) localAdd(signatureIndex ast.CXTypeSignatureIndex, offset uint32,
 	s.stateLocals = append(s.stateLocals, ir.Local{
 		LocalOffset:   offset,
 		LocalSize:     size,
-		LocalName:     s.localName(prgrm, name),
-		LocalTypeName: s.localNameText(typeName),
+		LocalName:     s.localName(prgrm, signatureName),
+		LocalTypeName: s.localNameText(ir.ImageNameText(typeName)),
 		LocalType:     code,
 	})
 }
 
 // localArgumentTypeName spells the type of arg, its lengths, a * for a
 // pointer, then the struct or element type.
-func localArgumentTypeName(prgrm *ast.CXProgram, arg *ast.CXArgument) string {
-	text := ""
+func localArgumentTypeName(prgrm *ast.CXProgram, arg *ast.CXArgument) valuetypes.CXTypeName {
+	var text valuetypes.CXTypeName
 	for _, length := range arg.Lengths {
-		text += "[" + strconv.FormatUint(uint64(length), 10) + "]"
+		text += "[" + valuetypes.CXTypeName(strconv.FormatUint(uint64(length), 10)) + "]"
 	}
 	element := arg.Type
 	if arg.Type == valuetypes.POINTER {
@@ -67,9 +68,9 @@ func localArgumentTypeName(prgrm *ast.CXProgram, arg *ast.CXArgument) string {
 		element = arg.PointerTargetType
 	}
 	if arg.StructType != nil {
-		return text + prgrm.CXProgramNameText(arg.StructType.Name)
+		return text + valuetypes.CXTypeName(prgrm.CXProgramNameText(arg.StructType.NameGid))
 	}
-	return text + element.Name()
+	return text + element.TypeName()
 }
 
 // localScalar reports whether code is a bool, integer or float type.
@@ -82,13 +83,13 @@ func localScalar(code valuetypes.Code) bool {
 	return false
 }
 
-func (s *state) localName(prgrm *ast.CXProgram, name stringpool.StringGid) uint32 {
-	if name == stringpool.StringGidNil {
+func (s *state) localName(prgrm *ast.CXProgram, nameGid stringpool.StringGid) uint32 {
+	if nameGid == stringpool.StringGidNil {
 		return s.localNameText("")
 	}
 	// A local variable is n:name, see actions.StripNameNumber.
-	text := prgrm.CXProgramNameText(name)
-	if index := strings.IndexByte(text, ':'); index >= 0 {
+	text := ir.ImageNameText(prgrm.CXProgramNameText(nameGid))
+	if index := bytes.IndexByte(prgrm.CXProgramNameBytes(nameGid), ':'); index >= 0 {
 		text = text[index+1:]
 	}
 	return s.localNameText(text)
@@ -96,7 +97,7 @@ func (s *state) localName(prgrm *ast.CXProgram, name stringpool.StringGid) uint3
 
 // localNameText returns the index of text in ImageLocalNames, adding it when
 // new.
-func (s *state) localNameText(text string) uint32 {
+func (s *state) localNameText(text ir.ImageNameText) uint32 {
 	if index, found := s.stateLocalNames[text]; found {
 		return index
 	}
@@ -135,17 +136,17 @@ func (s *state) readOnlyAdd(signatureIndex ast.CXTypeSignatureIndex, p place) {
 	}
 	prgrm := s.stateProgram
 	signature := prgrm.CXTypeSignatureFromArrayGet(signatureIndex)
-	name := signature.Name
+	signatureName := signature.NameGid
 	if signature.Type == ast.TypeCXArgumentDeprecate {
 		arg := prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(signature.Meta))
 		if len(arg.Indexes) > 0 || len(arg.Fields) > 0 || len(arg.DereferenceOperations) > 0 {
 			return
 		}
-		name = arg.Name
+		signatureName = arg.NameGid
 	} else if signature.Type != ast.TypeAtomic {
 		return
 	}
-	if name != stringpool.StringGidNil {
+	if signatureName != stringpool.StringGidNil {
 		return
 	}
 	s.stateReadOnly = append(s.stateReadOnly, ir.Span{SpanStart: p.placeOffset, SpanEnd: p.placeOffset + p.placeSize})

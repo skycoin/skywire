@@ -15,18 +15,18 @@
 package floatparse
 
 type decimal struct {
-	d     [800]byte // digits, big-endian representation
-	nd    int       // number of digits used
-	dp    int       // decimal point
-	neg   bool      // negative flag
-	trunc bool      // discarded nonzero digits beyond d[:nd]
+	digits [800]byte // digits, big-endian representation
+	nd     int       // number of digits used
+	dp     int       // decimal point
+	neg    bool      // negative flag
+	trunc  bool      // discarded nonzero digits beyond d[:nd]
 }
 
 // trim trailing zeros from number.
 // (They are meaningless; the decimal point is tracked
 // independent of the number of digits.)
 func trim(a *decimal) {
-	for a.nd > 0 && a.d[a.nd-1] == '0' {
+	for a.nd > 0 && a.digits[a.nd-1] == '0' {
 		a.nd--
 	}
 	if a.nd == 0 {
@@ -59,7 +59,7 @@ func rightShift(a *decimal, k uint) {
 			}
 			break
 		}
-		c := uint(a.d[r])
+		c := uint(a.digits[r])
 		n = n*10 + c - '0'
 	}
 	a.dp -= r - 1
@@ -68,10 +68,10 @@ func rightShift(a *decimal, k uint) {
 
 	// Pick up a digit, put down a digit.
 	for ; r < a.nd; r++ {
-		c := uint(a.d[r])
+		c := uint(a.digits[r])
 		dig := n >> k
 		n &= mask
-		a.d[w] = byte(dig + '0')
+		a.digits[w] = byte(dig + '0')
 		w++
 		n = n*10 + c - '0'
 	}
@@ -80,8 +80,8 @@ func rightShift(a *decimal, k uint) {
 	for n > 0 {
 		dig := n >> k
 		n &= mask
-		if w < len(a.d) {
-			a.d[w] = byte(dig + '0')
+		if w < len(a.digits) {
+			a.digits[w] = byte(dig + '0')
 			w++
 		} else if dig > 0 {
 			a.trunc = true
@@ -201,7 +201,7 @@ func prefixIsLessThan(b []byte, s []byte) bool {
 // Binary shift left (* 2) by k bits.  k <= maxShift to avoid overflow.
 func leftShift(a *decimal, k uint) {
 	delta := leftcheats[k].delta
-	if prefixIsLessThan(a.d[0:a.nd], leftcheats[k].cutoff) {
+	if prefixIsLessThan(a.digits[0:a.nd], leftcheats[k].cutoff) {
 		delta--
 	}
 
@@ -211,12 +211,12 @@ func leftShift(a *decimal, k uint) {
 	// Pick up a digit, put down a digit.
 	var n uint
 	for r--; r >= 0; r-- {
-		n += (uint(a.d[r]) - '0') << k
+		n += (uint(a.digits[r]) - '0') << k
 		quo := n / 10
 		rem := n - 10*quo
 		w--
-		if w < len(a.d) {
-			a.d[w] = byte(rem + '0')
+		if w < len(a.digits) {
+			a.digits[w] = byte(rem + '0')
 		} else if rem != 0 {
 			a.trunc = true
 		}
@@ -228,8 +228,8 @@ func leftShift(a *decimal, k uint) {
 		quo := n / 10
 		rem := n - 10*quo
 		w--
-		if w < len(a.d) {
-			a.d[w] = byte(rem + '0')
+		if w < len(a.digits) {
+			a.digits[w] = byte(rem + '0')
 		} else if rem != 0 {
 			a.trunc = true
 		}
@@ -237,8 +237,8 @@ func leftShift(a *decimal, k uint) {
 	}
 
 	a.nd += delta
-	if a.nd >= len(a.d) {
-		a.nd = len(a.d)
+	if a.nd >= len(a.digits) {
+		a.nd = len(a.digits)
 	}
 	a.dp += delta
 	trim(a)
@@ -269,15 +269,15 @@ func shouldRoundUp(a *decimal, nd int) bool {
 	if nd < 0 || nd >= a.nd {
 		return false
 	}
-	if a.d[nd] == '5' && nd+1 == a.nd { // exactly halfway - round to even
+	if a.digits[nd] == '5' && nd+1 == a.nd { // exactly halfway - round to even
 		// if we truncated, a little higher than what's recorded - always round up
 		if a.trunc {
 			return true
 		}
-		return nd > 0 && (a.d[nd-1]-'0')%2 != 0
+		return nd > 0 && (a.digits[nd-1]-'0')%2 != 0
 	}
 	// not halfway - digit tells all
-	return a.d[nd] >= '5'
+	return a.digits[nd] >= '5'
 }
 
 // Extract integer part, rounded appropriately.
@@ -289,7 +289,7 @@ func (a *decimal) RoundedInteger() uint64 {
 	var i int
 	n := uint64(0)
 	for i = 0; i < a.dp && i < a.nd; i++ {
-		n = n*10 + uint64(a.d[i]-'0')
+		n = n*10 + uint64(a.digits[i]-'0')
 	}
 	for ; i < a.dp; i++ {
 		n *= 10

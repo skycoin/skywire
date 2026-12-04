@@ -11,13 +11,14 @@ import (
 // Parse splits args into "++" cx flags and .cx source files. A
 // directory argument adds every .cx file in it, and in its subdirectories
 // when alsoSubdirs is set. On error every file it opened is closed again.
-func Parse(args []string, alsoSubdirs bool) (cxArgs []string, sourceCode []*os.File, fileNames []string, err error) {
+// The name of each source file is its os.File.Name.
+func Parse(args []string, alsoSubdirs bool) (cxArgs []string, sourceCode []*os.File, err error) {
 	defer func() {
 		if err != nil {
 			for _, file := range sourceCode {
 				file.Close()
 			}
-			cxArgs, sourceCode, fileNames = nil, nil, nil
+			cxArgs, sourceCode = nil, nil
 		}
 	}()
 
@@ -51,7 +52,7 @@ func Parse(args []string, alsoSubdirs bool) (cxArgs []string, sourceCode []*os.F
 		arg = filepath.Clean(arg)
 		fi, err := os.Stat(arg)
 		if err != nil {
-			return cxArgs, sourceCode, fileNames, fmt.Errorf("%s: source file or library not found: %w", arg, err)
+			return cxArgs, sourceCode, fmt.Errorf("%s: source file or library not found: %w", arg, err)
 		}
 
 		switch mode := fi.Mode(); {
@@ -65,7 +66,7 @@ func Parse(args []string, alsoSubdirs bool) (cxArgs []string, sourceCode []*os.F
 				fileList, err = listDir(arg)
 			}
 			if err != nil {
-				return cxArgs, sourceCode, fileNames, fmt.Errorf("%s: list source files: %w", arg, err)
+				return cxArgs, sourceCode, fmt.Errorf("%s: list source files: %w", arg, err)
 			}
 
 			for _, path := range fileList {
@@ -75,24 +76,22 @@ func Parse(args []string, alsoSubdirs bool) (cxArgs []string, sourceCode []*os.F
 				}
 				file, err := os.Open(path)
 				if err != nil {
-					return cxArgs, sourceCode, fileNames, fmt.Errorf("%s: open source file: %w", path, err)
+					return cxArgs, sourceCode, fmt.Errorf("%s: open source file: %w", path, err)
 				}
 				sourceCode = append(sourceCode, file)
-				fileNames = append(fileNames, file.Name())
 			}
 		case mode.IsRegular():
 			file, err := os.Open(arg)
 			if err != nil {
-				return cxArgs, sourceCode, fileNames, fmt.Errorf("%s: open source file: %w", arg, err)
+				return cxArgs, sourceCode, fmt.Errorf("%s: open source file: %w", arg, err)
 			}
-			fileNames = append(fileNames, file.Name())
 			sourceCode = append(sourceCode, file)
 		default:
-			return cxArgs, sourceCode, fileNames, fmt.Errorf("%s: not a regular file or directory", arg)
+			return cxArgs, sourceCode, fmt.Errorf("%s: not a regular file or directory", arg)
 		}
 	}
 
-	return cxArgs, sourceCode, fileNames, nil
+	return cxArgs, sourceCode, nil
 }
 
 func listDirRecursive(root string) ([]string, error) {

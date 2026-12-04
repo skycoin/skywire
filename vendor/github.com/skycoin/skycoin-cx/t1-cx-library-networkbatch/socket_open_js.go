@@ -108,7 +108,7 @@ func netTCPStreamOpen(address string) (net.Conn, error) {
 	if connection < 0 {
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 	}
-	return netVnetStreamOpen(connection, "a"), nil
+	return netVnetStreamOpen(connection, netVnetSideDialer), nil
 }
 
 // netVnetListener is a listening vnet port.
@@ -123,7 +123,7 @@ type netVnetListener struct {
 func (listener *netVnetListener) Accept() (net.Conn, error) {
 	select {
 	case connection := <-listener.listenerAccepted:
-		return netVnetStreamOpen(connection, "b"), nil
+		return netVnetStreamOpen(connection, netVnetSideAccepter), nil
 	case <-listener.listenerDone:
 		return nil, net.ErrClosed
 	}
@@ -143,11 +143,21 @@ func (listener *netVnetListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: listener.listenerPort}
 }
 
+// netVnetSideName is one side of a vnet connection as vnet.js names it.
+// js.ValueOf takes only a plain string, so a call passes string(side).
+type netVnetSideName string
+
+// The sides of a vnet connection.
+const (
+	netVnetSideDialer   netVnetSideName = "a"
+	netVnetSideAccepter netVnetSideName = "b"
+)
+
 // netVnetStreamOpen returns one side of a vnet connection as a net.Conn,
 // the dialer side "a" or the accepter side "b". The program end is one end
 // of a net.Pipe, and two goroutines carry the bytes between the other end
 // and vnet.
-func netVnetStreamOpen(connection int, side string) net.Conn {
+func netVnetStreamOpen(connection int, side netVnetSideName) net.Conn {
 	programEnd, vnetEnd := net.Pipe()
 	sendDone := make(chan struct{})
 	go netVnetStreamSend(vnetEnd, connection, side, sendDone)
@@ -157,7 +167,7 @@ func netVnetStreamOpen(connection int, side string) net.Conn {
 
 // netVnetStreamSend sends what the program writes until the program
 // closes its end, then closes this side of the vnet connection.
-func netVnetStreamSend(vnetEnd net.Conn, connection int, side string, sendDone chan struct{}) {
+func netVnetStreamSend(vnetEnd net.Conn, connection int, side netVnetSideName, sendDone chan struct{}) {
 	defer close(sendDone)
 	page := netVnetPage()
 	buffer := make([]byte, 16384)
@@ -166,7 +176,7 @@ func netVnetStreamSend(vnetEnd net.Conn, connection int, side string, sendDone c
 		if read > 0 {
 			payload := js.Global().Get("Uint8Array").New(read)
 			js.CopyBytesToJS(payload, buffer[:read])
-			if !page.Call("send", connection, side, payload).Bool() {
+			if !page.Call("send", connection, string(side), payload).Bool() {
 				vnetEnd.Close()
 				break
 			}
@@ -175,12 +185,12 @@ func netVnetStreamSend(vnetEnd net.Conn, connection int, side string, sendDone c
 			break
 		}
 	}
-	page.Call("close", connection, side)
+	page.Call("close", connection, string(side))
 }
 
 // netVnetStreamReceive writes what arrives on vnet to the program until
 // the peer closes, which the program then reads as the end of the stream.
-func netVnetStreamReceive(vnetEnd net.Conn, connection int, side string, sendDone chan struct{}) {
+func netVnetStreamReceive(vnetEnd net.Conn, connection int, side netVnetSideName, sendDone chan struct{}) {
 	defer vnetEnd.Close()
 	page := netVnetPage()
 	readable := make(chan struct{}, 1)
@@ -194,7 +204,7 @@ func netVnetStreamReceive(vnetEnd net.Conn, connection int, side string, sendDon
 		return nil
 	})
 	for {
-		chunk := page.Call("recv", connection, side)
+		chunk := page.Call("recv", connection, string(side))
 		if chunk.Truthy() {
 			received := make([]byte, chunk.Get("length").Int())
 			js.CopyBytesToGo(received, chunk)
@@ -203,10 +213,10 @@ func netVnetStreamReceive(vnetEnd net.Conn, connection int, side string, sendDon
 			}
 			continue
 		}
-		if page.Call("eof", connection, side).Bool() {
+		if page.Call("eof", connection, string(side)).Bool() {
 			return
 		}
-		page.Call("onReadable", connection, side, onReadable)
+		page.Call("onReadable", connection, string(side), onReadable)
 		select {
 		case <-readable:
 		case <-sendDone:

@@ -87,8 +87,8 @@ func OpStrToUI64(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVal
 }
 
 func OpStrToF32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outV0, result := floatparse.FloatParseBytes(inputs[0].StrBytesGet(prgrm), 32)
-	if result != floatparse.FloatParseResultOK {
+	outV0, parseOutcome := floatparse.FloatParseBytes(inputs[0].StrBytesGet(prgrm), 32)
+	if parseOutcome != floatparse.FloatParseResultOK {
 		ast.RuntimeFaultRaise(prgrm, valuetypes.CXRuntimeError)
 		return
 	}
@@ -96,8 +96,8 @@ func OpStrToF32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValu
 }
 
 func OpStrToF64(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outV0, result := floatparse.FloatParseBytes(inputs[0].StrBytesGet(prgrm), 64)
-	if result != floatparse.FloatParseResultOK {
+	outV0, parseOutcome := floatparse.FloatParseBytes(inputs[0].StrBytesGet(prgrm), 64)
+	if parseOutcome != floatparse.FloatParseResultOK {
 		ast.RuntimeFaultRaise(prgrm, valuetypes.CXRuntimeError)
 		return
 	}

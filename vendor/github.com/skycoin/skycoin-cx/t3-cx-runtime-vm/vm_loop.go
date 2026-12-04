@@ -41,14 +41,16 @@ func (machine *Machine) loop() Stop {
 			pc, fp = frame.FramePc, frame.FramePointer
 			machine.MachineFunction = frame.FrameFunction
 			code = machine.MachineImage.ImageFuncs[frame.FrameFunction].FuncCode
-		case ir.OpcodeJump:
-			pc = in.InstrM
-		case ir.OpcodeJumpIf:
-			if mem[a] != 0 {
-				pc = in.InstrM
-			} else {
-				pc = in.InstrN
+		case ir.OpcodeJump, ir.OpcodeJumpIf:
+			target := in.InstrM
+			if in.InstrOpcode == ir.OpcodeJumpIf && mem[a] == 0 {
+				target = in.InstrN
 			}
+			// Every loop jumps back, so a stop is seen within one pass of it.
+			if target < pc && machine.MachineStopRequested.Load() {
+				return machine.stopAt(StopProgramStopped, pc, fp, sp)
+			}
+			pc = target
 		case ir.OpcodeZero:
 			memoryZero(mem, a, in.InstrN)
 		case ir.OpcodeMove:

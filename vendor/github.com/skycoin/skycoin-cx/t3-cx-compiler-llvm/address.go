@@ -81,7 +81,7 @@ func (e *emitter) globalsPartition() {
 		}
 	}
 	for i := range e.globals {
-		e.globals[i].regionName = fmt.Sprintf("@cx_global.%d", e.globals[i].regionStart)
+		e.globals[i].regionName = llvmValueText(fmt.Sprintf("@cx_global.%d", e.globals[i].regionStart))
 	}
 }
 
@@ -247,7 +247,7 @@ func (e *emitter) addressProducerLocal(pc uint32) (addressProducer, bool) {
 // check never fails, but without it LLVM moved the constant stores of
 // structserialize out of its loop and could not forward them, see
 // optimizations/0005.
-func (e *emitter) addressAt(addr string, offset uint32, size uint32, pc uint32) string {
+func (e *emitter) addressAt(addr llvmValueText, offset uint32, size uint32, pc uint32) llvmValueText {
 	layout := &e.layouts[e.function]
 	producer, found := layout.funcLayoutUses[pc]
 	if !found {
@@ -277,13 +277,13 @@ func (e *emitter) globalsDefine() {
 			continue
 		}
 		initial := e.image.ImageData[r.regionStart-e.image.ImageDataStart : r.regionEnd-e.image.ImageDataStart]
-		value := "zeroinitializer"
+		initializer := llvmValueText("zeroinitializer")
 		for _, b := range initial {
 			if b != 0 {
-				value = llvmBytes(initial)
+				initializer = llvmBytes(initial)
 				break
 			}
 		}
-		fmt.Fprintf(&e.out, "%s = internal global [%d x i8] %s, align 16\n", r.regionName, len(initial), value)
+		fmt.Fprintf(&e.out, "%s = internal global [%d x i8] %s, align 16\n", r.regionName, len(initial), initializer)
 	}
 }

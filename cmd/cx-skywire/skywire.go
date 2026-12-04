@@ -12,6 +12,7 @@ import (
 
 func init() {
 	flags.InitFlags(commands.RootCmd, false)
+	cx.AppRegister()
 	commands.RootCmd.AddCommand(
 		cx.RootCmd,
 	)

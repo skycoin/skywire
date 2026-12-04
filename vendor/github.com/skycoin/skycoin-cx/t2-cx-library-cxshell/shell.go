@@ -42,15 +42,21 @@ type run struct {
 
 // CommandNames returns the commands cxshell runs besides the interpreter
 // builtins, sorted.
-func CommandNames() []string {
-	return slices.DeleteFunc(shell.AppletNames(), func(name string) bool { return slices.Contains(appletsLeftOut, name) })
+func CommandNames() []CommandName {
+	var commandNames []CommandName
+	for _, appletName := range shell.AppletNames() {
+		if !slices.Contains(appletsLeftOut, appletName) {
+			commandNames = append(commandNames, CommandName(appletName))
+		}
+	}
+	return commandNames
 }
 
 // Run runs script and returns its exit code. A script that does not parse,
 // or that uses something cxshell refuses, writes why to the standard error
 // and returns ExitCodeRefused without running.
 // VIOLATION STRHOT-371: B, the shell script, paths and output are Go strings inside websh, #412.
-func Run(ctx context.Context, script string, options Options) int {
+func Run(ctx context.Context, script ScriptText, options Options) int {
 	if options.OptionsCommandBudget == 0 {
 		options.OptionsCommandBudget = CommandBudgetDefault
 	}
@@ -75,7 +81,7 @@ func Run(ctx context.Context, script string, options Options) int {
 	limitedStderr := &outputLimited{outputLimitedWriter: stderr, outputLimitedLeft: options.OptionsOutputLimit}
 	cxRun.runOutputs = [2]*outputLimited{limitedStdout, limitedStderr}
 
-	file, err := syntax.NewParser().Parse(strings.NewReader(script), Identity)
+	file, err := syntax.NewParser().Parse(strings.NewReader(string(script)), Identity)
 	if err != nil {
 		diagnosticWrite(stderr, "cxshell: %v\n", err)
 		return ExitCodeRefused
@@ -181,27 +187,27 @@ func (cxRun *run) runCall(ctx context.Context, args []string) ([]string, error) 
 	}
 	switch args[0] {
 	case "jobs", "kill", "disown", "fg", "bg", "wait", "times", "type", "command", "hash", "builtin", "enable", "ulimit", "suspend", "exec", "coproc", "compgen", "history":
-		return refusedCall(args[0] + ": not available in cxshell, it has no processes or jobs and reads nothing of the host"), nil
+		return refusedCall(refusalReasonText(args[0] + ": not available in cxshell, it has no processes or jobs and reads nothing of the host")), nil
 	case "pwd":
 		return []string{"pwd"}, nil
 	case "test", "[":
 		for _, arg := range args[1:] {
 			if arg == "-O" || arg == "-G" || arg == "-t" {
-				return refusedCall(args[0] + " " + arg + ": not available in cxshell, files have no owner and there is no terminal"), nil
+				return refusedCall(refusalReasonText(args[0] + " " + arg + ": not available in cxshell, files have no owner and there is no terminal")), nil
 			}
 		}
 	case "eval", "trap":
-		if refusal := refusalOfText(strings.Join(args[1:], " ")); refusal != "" {
-			return refusedCall(args[0] + ": " + refusal), nil
+		if refusal := refusalOfText(ScriptText(strings.Join(args[1:], " "))); refusal != "" {
+			return refusedCall(refusalReasonText(args[0]+": ") + refusal), nil
 		}
 	case "source", ".", "sh", "bash":
 		if refusal := cxRun.runScriptRefusal(ctx, args); refusal != "" {
-			return refusedCall(args[0] + ": " + refusal), nil
+			return refusedCall(refusalReasonText(args[0]+": ") + refusal), nil
 		}
 	case "declare", "typeset", "local":
 		for _, arg := range args[1:] {
 			if strings.HasPrefix(arg, "-") && strings.Contains(arg, "n") {
-				return refusedCall(args[0] + " -n: not available in cxshell, a name reference could read $$ or $PPID"), nil
+				return refusedCall(refusalReasonText(args[0] + " -n: not available in cxshell, a name reference could read $$ or $PPID")), nil
 			}
 		}
 	}
@@ -210,17 +216,17 @@ func (cxRun *run) runCall(ctx context.Context, args []string) ([]string, error) 
 
 // runScriptRefusal checks the script source, sh and bash are about to run:
 // the text after -c, or the file named.
-func (cxRun *run) runScriptRefusal(ctx context.Context, args []string) string {
+func (cxRun *run) runScriptRefusal(ctx context.Context, args []string) refusalReasonText {
 	switch {
 	case len(args) > 2 && args[1] == "-c":
-		return refusalOfText(args[2])
+		return refusalOfText(ScriptText(args[2]))
 	case len(args) > 1 && !strings.HasPrefix(args[1], "-"):
 		filesystem := backingfs.New(fileSystemBacking{fileSystem: cxRun.runOptions.OptionsFileSystem})
-		name := args[1]
-		if !strings.HasPrefix(name, "/") {
-			name = interp.HandlerCtx(ctx).Dir + "/" + name
+		scriptPath := args[1]
+		if !strings.HasPrefix(scriptPath, "/") {
+			scriptPath = interp.HandlerCtx(ctx).Dir + "/" + scriptPath
 		}
-		file, err := filesystem.Open(name)
+		file, err := filesystem.Open(scriptPath)
 		if err != nil {
 			return ""
 		}
@@ -228,7 +234,7 @@ func (cxRun *run) runScriptRefusal(ctx context.Context, args []string) string {
 		if closeError := file.Close(); err != nil || closeError != nil {
 			return ""
 		}
-		return refusalOfText(string(content))
+		return refusalOfText(ScriptText(content))
 	case len(args) > 1:
 		return ""
 	}
@@ -240,30 +246,38 @@ func (cxRun *run) runScriptRefusal(ctx context.Context, args []string) string {
 // as an unknown command would.
 const commandRefused = "cxshell:refused"
 
-func refusedCall(message string) []string {
-	return []string{commandRefused, message}
+// refusalReasonText says why cxshell refuses a script or a command.
+type refusalReasonText string
+
+// refusedCall returns the call websh runs in place of a refused one, as
+// the argument words websh takes.
+func refusedCall(reason refusalReasonText) []string {
+	return []string{commandRefused, string(reason)}
 }
 
-// refusalOfText parses text as a script and returns why cxshell refuses it,
-// or "".
-func refusalOfText(text string) string {
-	file, err := syntax.NewParser().Parse(strings.NewReader(text), Identity)
+// refusalOfText parses script and returns why cxshell refuses it, or "".
+func refusalOfText(script ScriptText) refusalReasonText {
+	file, err := syntax.NewParser().Parse(strings.NewReader(string(script)), Identity)
 	if err != nil {
 		return ""
 	}
 	return refusalOf(file)
 }
 
+// shellVariableName is the name of a shell variable as the parsed script
+// spells it.
+type shellVariableName string
+
 // variablesHost are the variables the interpreter computes from the host or
 // a random source, whatever the environment holds.
-var variablesHost = map[string]bool{"$": true, "PPID": true, "RANDOM": true, "SRANDOM": true, "BASHPID": true}
+var variablesHost = map[shellVariableName]bool{"$": true, "PPID": true, "RANDOM": true, "SRANDOM": true, "BASHPID": true}
 
 // refusalOf returns why cxshell refuses to run file, or "". Background jobs,
 // coprocesses, time, process substitution and the variables of
 // variablesHost depend on the host, its clock or a random source.
 // VIOLATION STRHOT-373: B, the shell script, paths and output are Go strings inside websh, #412.
-func refusalOf(file *syntax.File) string {
-	refusal := ""
+func refusalOf(file *syntax.File) refusalReasonText {
+	var refusal refusalReasonText
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if refusal != "" {
 			return false
@@ -279,7 +293,7 @@ func refusalOf(file *syntax.File) string {
 		case *syntax.DeclClause:
 			for _, assign := range typed.Args {
 				if assign.Naked && assign.Value != nil && strings.HasPrefix(assign.Value.Lit(), "-") && strings.Contains(assign.Value.Lit(), "n") {
-					refusal = typed.Variant.Value + " -n is not available in cxshell, a name reference could read $$ or $PPID"
+					refusal = refusalReasonText(typed.Variant.Value + " -n is not available in cxshell, a name reference could read $$ or $PPID")
 				}
 			}
 		case *syntax.CoprocClause:
@@ -289,15 +303,15 @@ func refusalOf(file *syntax.File) string {
 		case *syntax.ProcSubst:
 			refusal = "process substitution is not available in cxshell"
 		case *syntax.ParamExp:
-			if typed.Param != nil && variablesHost[typed.Param.Value] {
-				refusal = "$" + typed.Param.Value + " is not available in cxshell, it would differ between runs"
+			if typed.Param != nil && variablesHost[shellVariableName(typed.Param.Value)] {
+				refusal = refusalReasonText("$" + typed.Param.Value + " is not available in cxshell, it would differ between runs")
 			}
 			if typed.Excl && typed.Names == 0 && typed.Index == nil {
 				refusal = "${!name} indirection is not available in cxshell"
 			}
 		case *syntax.UnaryTest:
 			if typed.Op == syntax.TsUsrOwn || typed.Op == syntax.TsGrpOwn || typed.Op == syntax.TsFdTerm {
-				refusal = typed.Op.String() + " is not available in cxshell, files have no owner and there is no terminal"
+				refusal = refusalReasonText(typed.Op.String() + " is not available in cxshell, files have no owner and there is no terminal")
 			}
 		case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause, *syntax.CStyleLoop:
 			refusal = refusalArithmetic(node)
@@ -310,11 +324,11 @@ func refusalOf(file *syntax.File) string {
 // refusalArithmetic finds a bare name of variablesHost in arithmetic, where
 // it is read without a $.
 // VIOLATION STRHOT-374: B, the shell script, paths and output are Go strings inside websh, #412.
-func refusalArithmetic(node syntax.Node) string {
-	refusal := ""
+func refusalArithmetic(node syntax.Node) refusalReasonText {
+	var refusal refusalReasonText
 	syntax.Walk(node, func(inner syntax.Node) bool {
-		if word, found := inner.(*syntax.Word); found && variablesHost[word.Lit()] {
-			refusal = word.Lit() + " is not available in cxshell, it would differ between runs"
+		if word, found := inner.(*syntax.Word); found && variablesHost[shellVariableName(word.Lit())] {
+			refusal = refusalReasonText(word.Lit() + " is not available in cxshell, it would differ between runs")
 		}
 		return refusal == ""
 	})

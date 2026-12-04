@@ -58,7 +58,7 @@ func (manager *CXLineMng) CXLineAlloc() CXLineGid {
 	manager.CXLineMngLive[index] = true
 	manager.CXLineMngLen++
 	if manager.CXLineMngLen != int(manager.CXLineMngNext)-len(manager.CXLineMngFree)-int(manager.CXLineMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXLineAlloc: Len %d is not the live slot count", manager.CXLineMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXLineAlloc: Len %d is not the live slot count", manager.CXLineMngLen)))
 	}
 	return CXLineGid(objmodel.GidCompose(CXLineGidTypeTag, manager.CXLineMngGenerations[index], index))
 }
@@ -68,7 +68,7 @@ func (manager *CXLineMng) CXLineAlloc() CXLineGid {
 func (manager *CXLineMng) CXLineMngOverflowAdd() {
 	capacity := len(manager.CXLineMngGenerations)
 	if !manager.CXLineMngGrowable || uint64(capacity) >= objmodel.GidCapMax {
-		assert.PreconditionTrue(false, fmt.Sprintf("CXLineAlloc on a full manager, Cap %d", capacity))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXLineAlloc on a full manager, Cap %d", capacity)))
 	}
 	if len(manager.CXLineMngOverflow) == 0 {
 		manager.CXLineMngOverflowPageSize = max(len(manager.CXLineMngObjects), 16)
@@ -105,9 +105,9 @@ func (manager *CXLineMng) CXLineRelease(gid CXLineGid) {
 		!manager.CXLineMngLive[index] || manager.CXLineMngGenerations[index] != objmodel.GidGeneration(int64(gid)) {
 		objmodel.GidAssertFailure(int64(gid), CXLineGidTypeTag, len(manager.CXLineMngLive))
 		if !manager.CXLineMngLive[index] {
-			assert.PreconditionTrue(false, fmt.Sprintf("CXLineRelease of slot %d, which is not live, a double release", index))
+			assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXLineRelease of slot %d, which is not live, a double release", index)))
 		}
-		assert.PreconditionTrue(false, fmt.Sprintf("CXLineRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXLineMngGenerations[index]))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXLineRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXLineMngGenerations[index])))
 	}
 	*manager.CXLineMngSlot(index) = CXLine{}
 	manager.CXLineMngLive[index] = false
@@ -119,7 +119,7 @@ func (manager *CXLineMng) CXLineRelease(gid CXLineGid) {
 	}
 	manager.CXLineMngLen--
 	if manager.CXLineMngLen < 0 || manager.CXLineMngLen != int(manager.CXLineMngNext)-len(manager.CXLineMngFree)-int(manager.CXLineMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXLineRelease: Len %d is not the live slot count", manager.CXLineMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXLineRelease: Len %d is not the live slot count", manager.CXLineMngLen)))
 	}
 }
 
@@ -187,7 +187,7 @@ func (manager *CXLineMng) CXLineMngGrowBoundary() (int, int) {
 // Cap at 0.
 func (manager *CXLineMng) CXLineMngTeardown() {
 	if manager.CXLineMngLen != 0 {
-		assert.InvariantTrue(false, fmt.Sprintf("CXLineMngTeardown with %d live objects, a leak", manager.CXLineMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXLineMngTeardown with %d live objects, a leak", manager.CXLineMngLen)))
 	}
 	*manager = CXLineMng{}
 }

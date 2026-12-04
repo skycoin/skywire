@@ -20,7 +20,13 @@ const (
 	CXRuntimeInvalidCast
 	CXRuntimeLibraryDisabled
 	CXRuntimeStepLimit
+	// CXRuntimeStopped is a run its host stopped, see CXProgram.ProgramStopRequest.
+	CXRuntimeStopped
 )
+
+// RuntimeErrorLineText is a line a run prints for a runtime error, the
+// error header, the name of its error code and its description.
+type RuntimeErrorLineText string
 
 const (
 	MaxInt   = int(MaxUint >> 1)
@@ -98,13 +104,17 @@ const (
 	COUNT
 )
 
-func (t Code) Name() string {
-	return definitions[t].name
+// CXTypeName is the CX source name of a value type, such as i32 or str.
+type CXTypeName string
+
+// TypeName returns the CX source name of t.
+func (t Code) TypeName() CXTypeName {
+	return definitions[t].typeName
 }
 
-// NameBytes returns the bytes of Name without building a string, for
+// TypeNameBytes returns the bytes of TypeName without building a string, for
 // printing on the run path (#412). The caller must not write to them.
-func (t Code) NameBytes() []byte {
+func (t Code) TypeNameBytes() []byte {
 	return definitionNames[t]
 }
 
@@ -118,7 +128,7 @@ func (t Code) Primitive() bool {
 }
 
 type Type struct {
-	name      string
+	typeName  CXTypeName
 	size      Pointer
 	primitive bool
 }
@@ -163,9 +173,9 @@ func (pointer Pointer) Valid() bool {
 	return pointer != InvalidPointer
 }
 
-func (pointer *Pointer) Add(value Pointer) bool {
-	if pointer.Valid() && value.Valid() {
-		*pointer += value
+func (pointer *Pointer) Add(addend Pointer) bool {
+	if pointer.Valid() && addend.Valid() {
+		*pointer += addend
 		return true
 	}
 
@@ -173,14 +183,14 @@ func (pointer *Pointer) Add(value Pointer) bool {
 	return false
 }
 
-func SintToSptrCast(value []int) []Pointer {
-	l := len(value)
+func SintToSptrCast(integers []int) []Pointer {
+	l := len(integers)
 	if l == 0 {
 		return nil
 	}
 
 	sptr := make([]Pointer, l)
-	for i, k := range value {
+	for i, k := range integers {
 		sptr[i] = IntToPtrCast(k)
 	}
 	return sptr
@@ -364,8 +374,8 @@ func SliceByteGet(memory []byte, offset Pointer, size Pointer) []byte {
 	return memory[offset : offset+size]
 }
 
-func BoolWrite(memory []byte, offset Pointer, value bool) {
-	if value {
+func BoolWrite(memory []byte, offset Pointer, boolean bool) {
+	if boolean {
 		memory[offset] = 1
 	} else {
 		memory[offset] = 0
@@ -408,22 +418,22 @@ func UI16Write(mem []byte, offset Pointer, v uint16) {
 	mem[offset+1] = byte(v >> 8)
 }
 
-func UI32Write(memory []byte, offset Pointer, value uint32) {
-	memory[offset] = byte(value)
-	memory[offset+1] = byte(value >> 8)
-	memory[offset+2] = byte(value >> 16)
-	memory[offset+3] = byte(value >> 24)
+func UI32Write(memory []byte, offset Pointer, integer uint32) {
+	memory[offset] = byte(integer)
+	memory[offset+1] = byte(integer >> 8)
+	memory[offset+2] = byte(integer >> 16)
+	memory[offset+3] = byte(integer >> 24)
 }
 
-func UI64Write(memory []byte, offset Pointer, value uint64) {
-	memory[offset] = byte(value)
-	memory[offset+1] = byte(value >> 8)
-	memory[offset+2] = byte(value >> 16)
-	memory[offset+3] = byte(value >> 24)
-	memory[offset+4] = byte(value >> 32)
-	memory[offset+5] = byte(value >> 40)
-	memory[offset+6] = byte(value >> 48)
-	memory[offset+7] = byte(value >> 56)
+func UI64Write(memory []byte, offset Pointer, integer uint64) {
+	memory[offset] = byte(integer)
+	memory[offset+1] = byte(integer >> 8)
+	memory[offset+2] = byte(integer >> 16)
+	memory[offset+3] = byte(integer >> 24)
+	memory[offset+4] = byte(integer >> 32)
+	memory[offset+5] = byte(integer >> 40)
+	memory[offset+6] = byte(integer >> 48)
+	memory[offset+7] = byte(integer >> 56)
 }
 
 func F32Write(mem []byte, offset Pointer, f float32) {
@@ -471,7 +481,7 @@ var definitionNames = definitionNamesMake()
 func definitionNamesMake() [][]byte {
 	names := make([][]byte, len(definitions))
 	for i, definition := range definitions {
-		names[i] = []byte(definition.name)
+		names[i] = []byte(definition.typeName)
 		names[i] = names[i][:len(names[i]):len(names[i])]
 	}
 	return names

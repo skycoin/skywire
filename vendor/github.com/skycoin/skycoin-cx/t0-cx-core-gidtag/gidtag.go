@@ -23,9 +23,20 @@ const (
 	VariantLibraryResource Variant = 4
 )
 
+// RangeDescriptionText says which part of CX a Range is kept for.
+type RangeDescriptionText string
+
+// TagConstantName is the name of the generated constant of a Tag, the Go
+// name of the object type that holds the tag, such as CXProgram.
+type TagConstantName string
+
+// TagOwnerDirectoryName is the module directory of the package that makes
+// Gids of a tag, such as t3-cx-core-ast.
+type TagOwnerDirectoryName string
+
 // Range is a block of tags kept for one part of CX.
 type Range struct {
-	RangeName  string
+	RangeName  RangeDescriptionText
 	RangeFirst uint8
 	RangeLast  uint8
 }
@@ -46,11 +57,11 @@ var RangeTable = []Range{RangeCompiler, RangeSystemLibrary, RangeReflect, RangeR
 // constant and its entry in NameTable. TagOwner is the package that makes
 // Gids of the tag.
 type Tag struct {
-	TagName    string
+	TagName    TagConstantName
 	TagValue   uint8
 	TagVariant Variant
 	TagRange   Range
-	TagOwner   string
+	TagOwner   TagOwnerDirectoryName
 }
 
 // Table is every tag in use. Run go generate in this directory, or make
@@ -67,8 +78,8 @@ var Table = []Tag{
 	{"CXArgument", 0x09, VariantObject, RangeCompiler, "t3-cx-core-ast"},
 	{"CXArgumentDebug", 0x0A, VariantObject, RangeCompiler, "t3-cx-core-ast"},
 	{"CXTypeSignature", 0x0B, VariantObject, RangeCompiler, "t3-cx-core-ast"},
-	{"CXTypeSignature_Array", 0x0C, VariantObject, RangeCompiler, "t3-cx-core-ast"},
-	{"CXTypeSignature_Struct", 0x0D, VariantObject, RangeCompiler, "t3-cx-core-ast"},
+	{"CXTypeSignatureArray", 0x0C, VariantObject, RangeCompiler, "t3-cx-core-ast"},
+	{"CXTypeSignatureStruct", 0x0D, VariantObject, RangeCompiler, "t3-cx-core-ast"},
 	{"CXCall", 0x0E, VariantObject, RangeCompiler, "t3-cx-core-ast"},
 	{"String", 0x0F, VariantInterned, RangeCompiler, "t2-cx-core-stringpool"},
 	{"SourceFile", 0x10, VariantInterned, RangeCompiler, "t3-cx-core-ast"},

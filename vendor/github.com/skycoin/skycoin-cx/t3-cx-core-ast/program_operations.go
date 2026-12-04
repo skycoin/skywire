@@ -31,12 +31,12 @@ func (prgrm *CXProgram) CXProgramOperationRefused() int {
 // code prints, the runtime error CX_RUNTIME_LIBRARY_DISABLED without a
 // source position. It names the library when the run enables nothing of it,
 // and the operation otherwise.
-func (prgrm *CXProgram) CXProgramOperationRefusalLine(code int) string {
+func (prgrm *CXProgram) CXProgramOperationRefusalLine(code int) valuetypes.RuntimeErrorLineText {
 	library := opcodetable.OpcodeLibraryOf(code)
-	message := RuntimeLibraryDisabledMessage(library)
+	description := RuntimeLibraryDisabledText(library)
 	if prgrm.ProgramOperationsEnabled.OpcodeSetLibraryAny(library) {
-		name := opcodetable.LibraryOperationName(code)
-		message = "operation " + name + " is not enabled, enable it with --enable=" + name
+		operationName := opcodetable.LibraryOperationName(code)
+		description = RuntimeErrorDescriptionText("operation " + operationName + " is not enabled, enable it with --enable=" + operationName)
 	}
-	return "error: " + ErrorString(valuetypes.CXRuntimeLibraryDisabled) + ", " + message
+	return valuetypes.RuntimeErrorLineText("error: " + string(ErrorString(valuetypes.CXRuntimeLibraryDisabled)) + ", " + string(description))
 }

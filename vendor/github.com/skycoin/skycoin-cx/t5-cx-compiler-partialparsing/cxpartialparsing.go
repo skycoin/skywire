@@ -8,6 +8,7 @@ import __yyfmt__ "fmt"
 //line t5-cx-compiler-partialparsing/cxpartialparsing.y:2
 import (
 	"bytes"
+	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
@@ -27,16 +28,16 @@ var Program *ast.CXProgram
 
 // VIOLATION: state outside State. Owner: t5-cx-compiler-partialparsing; moves to ParseMng in phase 2.
 var lineNo int = -1
-var replMode bool = false
 var inREPL bool = false
-var inFn bool = false
-var fileName string
+
+// CXSourceText is the source text of a CX file.
+type CXSourceText string
 
 // Parse() is the function that is called from main().
 // It is needed because yyParse is not exported.
-func Parse(code string) int {
+func Parse(code CXSourceText) int {
 	yyErrorVerbose = true
-	codeBuf := bytes.NewBufferString(code)
+	codeBuf := bytes.NewBuffer([]byte(code))
 	return yyParse(LexerNew(codeBuf))
 }
 
@@ -55,25 +56,30 @@ func PreFunctionDeclaration(fnIdx ast.CXFunctionGid, inputs []*ast.CXArgument, o
 	}
 }
 
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:54
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:55
 type yySymType struct {
-	yys     int
-	i       int
-	i8      int8
-	i16     int16
-	i32     int32
-	i64     int64
-	ui8     uint8
-	ui16    uint16
-	ui32    uint32
-	ui64    uint64
-	f32     float32
-	f64     float64
-	tok     string
-	bool    bool
-	string  string
-	stringA []string
-	ints    []int
+	yys  int
+	i    int
+	i8   int8
+	i16  int16
+	i32  int32
+	i64  int64
+	ui8  uint8
+	ui16 uint16
+	ui32 uint32
+	ui64 uint64
+	f32  float32
+	f64  float64
+	bool bool
+
+	// identifier is the text of an IDENTIFIER token.
+	identifier ast.CXNameText
+	// importPath is the text of a STRING_LITERAL token, which the declaration
+	// pass reads only as the path of an import.
+	importPath syspackages.PackageImportPathText
+	// semicolonNewline says that a SEMICOLON token is a newline.
+	semicolonNewline bool
+	ints             []int
 
 	line   int
 	column int
@@ -387,7 +393,7 @@ const yyEofCode = 1
 const yyErrCode = 2
 const yyInitialStackSize = 16
 
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:1066
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:1074
 
 //line yacctab:1
 var yyExca = [...]int16{
@@ -410,11 +416,11 @@ var yyAct = [...]int16{
 	50, 281, 100, 163, 396, 161, 50, 50, 145, 71,
 	23, 99, 206, 233, 269, 278, 86, 17, 102, 271,
 	80, 19, 556, 357, 175, 103, 451, 142, 96, 50,
-	391, 233, 25, 277, 101, 68, 40, 443, 108, 478,
+	391, 233, 25, 277, 101, 68, 40, 443, 107, 478,
 	155, 95, 451, 205, 512, 47, 25, 41, 77, 476,
 	554, 49, 103, 188, 513, 158, 159, 50, 519, 14,
 	274, 518, 50, 400, 399, 402, 401, 477, 9, 210,
-	209, 212, 211, 20, 8, 454, 107, 103, 455, 456,
+	209, 212, 211, 20, 8, 454, 108, 103, 455, 456,
 	88, 441, 440, 439, 12, 152, 431, 229, 230, 231,
 	48, 453, 39, 407, 408, 409, 412, 442, 39, 156,
 	415, 81, 194, 153, 414, 320, 265, 413, 81, 201,
@@ -428,48 +434,48 @@ var yyAct = [...]int16{
 	193, 422, 83, 543, 263, 103, 103, 273, 103, 103,
 	103, 103, 103, 103, 103, 103, 103, 103, 103, 342,
 	343, 344, 345, 346, 347, 348, 97, 302, 89, 331,
-	366, 319, 384, 355, 151, 290, 329, 290, 367, 326,
+	366, 319, 384, 355, 151, 289, 329, 289, 367, 326,
 	50, 254, 403, 404, 50, 142, 255, 250, 50, 249,
 	330, 97, 338, 339, 340, 341, 406, 405, 85, 370,
 	232, 285, 332, 333, 334, 335, 336, 337, 84, 217,
-	218, 219, 222, 289, 50, 289, 150, 203, 26, 278,
+	218, 219, 222, 290, 50, 290, 150, 203, 26, 278,
 	74, 225, 394, 223, 81, 224, 183, 512, 291, 291,
 	291, 228, 81, 382, 383, 103, 291, 424, 220, 221,
 	390, 392, 213, 214, 450, 75, 190, 450, 558, 434,
 	467, 97, 387, 448, 273, 31, 216, 215, 547, 50,
 	445, 30, 381, 566, 557, 29, 546, 28, 446, 276,
 	380, 53, 55, 56, 57, 58, 59, 60, 54, 61,
-	62, 63, 64, 358, 360, 321, 290, 290, 290, 317,
-	227, 226, 278, 196, 290, 195, 507, 318, 41, 328,
+	62, 63, 64, 358, 360, 321, 289, 289, 289, 317,
+	227, 226, 278, 196, 289, 195, 507, 318, 41, 328,
 	52, 520, 50, 196, 22, 475, 39, 458, 460, 41,
 	386, 462, 270, 465, 464, 22, 41, 41, 77, 324,
-	469, 473, 22, 22, 289, 289, 289, 468, 41, 67,
-	527, 103, 289, 526, 22, 379, 291, 291, 291, 291,
+	469, 473, 22, 22, 290, 290, 290, 468, 41, 67,
+	527, 103, 290, 526, 22, 379, 291, 291, 291, 291,
 	291, 291, 291, 291, 291, 291, 291, 291, 291, 291,
 	291, 291, 291, 291, 291, 480, 486, 485, 474, 470,
 	378, 41, 38, 355, 41, 353, 291, 22, 510, 506,
 	22, 511, 291, 149, 327, 508, 272, 323, 479, 514,
 	300, 34, 22, 515, 24, 103, 18, 33, 365, 423,
-	22, 301, 22, 103, 290, 290, 290, 290, 290, 290,
-	290, 290, 290, 290, 290, 290, 290, 290, 290, 290,
-	290, 290, 290, 260, 531, 259, 532, 536, 533, 87,
-	103, 535, 32, 521, 290, 537, 538, 544, 542, 541,
-	290, 525, 289, 289, 289, 289, 289, 289, 289, 289,
+	22, 301, 22, 103, 289, 289, 289, 289, 289, 289,
 	289, 289, 289, 289, 289, 289, 289, 289, 289, 289,
-	289, 349, 352, 291, 549, 291, 291, 539, 552, 273,
-	248, 553, 289, 550, 16, 551, 545, 540, 289, 444,
+	289, 289, 289, 260, 531, 259, 532, 536, 533, 87,
+	103, 535, 32, 521, 289, 537, 538, 544, 542, 541,
+	289, 525, 290, 290, 290, 290, 290, 290, 290, 290,
+	290, 290, 290, 290, 290, 290, 290, 290, 290, 290,
+	290, 349, 352, 291, 549, 291, 291, 539, 552, 273,
+	248, 553, 290, 550, 16, 551, 545, 540, 290, 444,
 	377, 248, 374, 548, 258, 361, 81, 74, 534, 559,
 	135, 555, 447, 42, 291, 97, 247, 561, 149, 419,
 	420, 421, 493, 494, 495, 496, 563, 430, 103, 368,
 	46, 363, 362, 246, 568, 393, 46, 46, 149, 69,
-	73, 290, 245, 290, 290, 567, 487, 488, 489, 490,
+	73, 289, 245, 289, 289, 567, 487, 488, 489, 490,
 	491, 492, 234, 148, 233, 198, 565, 509, 93, 46,
 	435, 199, 147, 189, 530, 529, 293, 146, 27, 522,
-	298, 2, 290, 15, 299, 295, 481, 528, 268, 289,
-	160, 289, 289, 171, 170, 169, 168, 46, 166, 385,
+	298, 2, 289, 15, 299, 295, 481, 528, 268, 290,
+	160, 290, 290, 171, 170, 169, 168, 46, 166, 385,
 	187, 275, 46, 280, 286, 191, 98, 109, 104, 359,
 	452, 134, 137, 133, 97, 132, 66, 37, 7, 6,
-	289, 5, 4, 3, 1, 136, 11, 253, 197, 374,
+	290, 5, 4, 3, 1, 136, 11, 253, 197, 374,
 	374, 325, 79, 374, 186, 374, 72, 21, 45, 0,
 	0, 0, 374, 0, 0, 0, 0, 0, 0, 497,
 	498, 499, 500, 501, 502, 503, 0, 244, 0, 0,
@@ -721,12 +727,12 @@ var yyPact = [...]int16{
 }
 
 var yyPgo = [...]int16{
-	0, 96, 0, 543, 658, 14, 93, 657, 40, 193,
-	278, 656, 654, 652, 651, 648, 647, 28, 41, 48,
-	646, 540, 645, 644, 601, 643, 642, 641, 639, 638,
-	37, 637, 30, 636, 155, 36, 2, 43, 4, 9,
-	15, 286, 635, 633, 632, 631, 630, 629, 58, 44,
-	12, 628, 627, 13, 1, 38, 54, 22, 31, 626,
+	0, 0, 543, 658, 14, 93, 657, 40, 193, 278,
+	656, 654, 652, 651, 648, 647, 28, 41, 48, 646,
+	540, 645, 644, 601, 643, 642, 641, 639, 638, 37,
+	637, 30, 636, 155, 36, 2, 43, 4, 9, 15,
+	286, 635, 633, 632, 631, 630, 629, 96, 44, 12,
+	628, 627, 13, 1, 58, 38, 54, 22, 31, 626,
 	624, 261, 148, 178, 19, 21, 623, 3, 8, 621,
 	17, 39, 619, 23, 618, 616, 615, 614, 613, 25,
 	610, 608, 34, 606, 7, 6, 605, 11, 5, 10,
@@ -734,34 +740,34 @@ var yyPgo = [...]int16{
 }
 
 var yyR1 = [...]int8{
-	0, 23, 23, 24, 24, 24, 24, 24, 26, 26,
-	26, 26, 26, 26, 33, 33, 33, 32, 32, 32,
-	31, 31, 31, 30, 30, 30, 18, 18, 19, 19,
-	29, 15, 15, 15, 14, 14, 25, 28, 28, 28,
-	28, 28, 35, 35, 20, 20, 10, 10, 11, 11,
-	11, 12, 12, 27, 27, 27, 9, 9, 13, 13,
-	8, 6, 7, 7, 16, 16, 16, 16, 17, 17,
-	3, 3, 4, 4, 4, 4, 4, 4, 4, 5,
-	5, 5, 5, 5, 5, 2, 2, 2, 2, 2,
-	2, 2, 2, 2, 2, 2, 2, 2, 37, 37,
-	37, 38, 38, 40, 40, 39, 39, 39, 21, 21,
-	22, 22, 42, 42, 42, 42, 43, 43, 43, 43,
-	43, 43, 44, 44, 44, 44, 45, 45, 46, 46,
-	47, 47, 47, 48, 48, 48, 48, 48, 48, 48,
-	48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
-	48, 50, 50, 51, 51, 51, 51, 51, 51, 51,
-	51, 51, 51, 52, 52, 53, 53, 54, 54, 54,
-	54, 1, 1, 1, 1, 1, 1, 55, 55, 55,
+	0, 22, 22, 23, 23, 23, 23, 23, 25, 25,
+	25, 25, 25, 25, 32, 32, 32, 31, 31, 31,
+	30, 30, 30, 29, 29, 29, 17, 17, 18, 18,
+	28, 14, 14, 14, 13, 13, 24, 27, 27, 27,
+	27, 27, 34, 34, 19, 19, 9, 9, 10, 10,
+	10, 11, 11, 26, 26, 26, 8, 8, 12, 12,
+	7, 5, 6, 6, 15, 15, 15, 15, 16, 16,
+	2, 2, 3, 3, 3, 3, 3, 3, 3, 4,
+	4, 4, 4, 4, 4, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 36, 36,
+	36, 37, 37, 39, 39, 38, 38, 38, 20, 20,
+	21, 21, 41, 41, 41, 41, 42, 42, 42, 42,
+	42, 42, 43, 43, 43, 43, 44, 44, 45, 45,
+	46, 46, 46, 47, 47, 47, 47, 47, 47, 47,
+	47, 47, 47, 47, 47, 47, 47, 47, 47, 47,
+	47, 49, 49, 50, 50, 50, 50, 50, 50, 50,
+	50, 50, 50, 51, 51, 52, 52, 53, 53, 53,
+	53, 54, 54, 54, 54, 54, 54, 55, 55, 55,
 	55, 55, 55, 55, 55, 56, 56, 56, 56, 56,
 	57, 57, 57, 57, 57, 57, 57, 58, 58, 59,
-	59, 34, 34, 60, 60, 60, 60, 60, 60, 60,
+	59, 33, 33, 60, 60, 60, 60, 60, 60, 60,
 	60, 60, 61, 61, 61, 61, 62, 62, 62, 62,
 	62, 62, 62, 62, 63, 63, 63, 63, 63, 64,
 	64, 64, 64, 64, 64, 64, 65, 65, 66, 66,
-	67, 41, 41, 68, 68, 68, 68, 68, 68, 68,
-	68, 68, 68, 68, 68, 68, 49, 49, 69, 70,
+	67, 40, 40, 68, 68, 68, 68, 68, 68, 68,
+	68, 68, 68, 68, 68, 68, 48, 48, 69, 70,
 	70, 70, 72, 72, 72, 71, 71, 71, 73, 73,
-	73, 73, 73, 73, 74, 74, 74, 36, 80, 80,
+	73, 73, 73, 73, 74, 74, 74, 35, 80, 80,
 	79, 79, 79, 79, 81, 81, 82, 82, 75, 76,
 	76, 76, 76, 76, 85, 83, 83, 84, 77, 77,
 	77, 77, 77, 89, 89, 88, 88, 90, 90, 91,
@@ -804,63 +810,63 @@ var yyR2 = [...]int8{
 }
 
 var yyChk = [...]int16{
-	-32768, -23, -24, -25, -26, -27, -28, -29, 30, 24,
-	122, -20, 40, 128, 15, -24, 23, -30, 17, -18,
-	-6, -7, 23, -32, 17, -18, -10, 17, 29, 27,
-	23, 17, 23, 23, 17, 36, 36, -31, 18, -6,
-	-30, 17, -3, 38, 26, -4, -21, 15, 60, 21,
-	-2, 23, 137, 108, 115, 109, 110, 111, 112, 113,
-	114, 116, 117, 118, 119, 36, -33, 18, -32, -3,
-	38, -36, -11, -3, 19, -10, 17, 18, -9, -13,
-	-8, -6, 36, 29, 27, 17, -35, 23, 35, -9,
-	18, 36, 36, 18, -6, 38, -19, -34, -59, -58,
-	-57, -56, -55, -54, -51, 87, 86, -1, -48, -52,
-	-2, 63, 60, 58, 59, 64, 72, 23, 139, 29,
+	-32768, -22, -23, -24, -25, -26, -27, -28, 30, 24,
+	122, -19, 40, 128, 15, -23, 23, -29, 17, -17,
+	-5, -6, 23, -31, 17, -17, -9, 17, 29, 27,
+	23, 17, 23, 23, 17, 36, 36, -30, 18, -5,
+	-29, 17, -2, 38, 26, -3, -20, 15, 60, 21,
+	-1, 23, 137, 108, 115, 109, 110, 111, 112, 113,
+	114, 116, 117, 118, 119, 36, -32, 18, -31, -2,
+	38, -35, -10, -2, 19, -9, 17, 18, -8, -12,
+	-7, -5, 36, 29, 27, 17, -34, 23, 35, -8,
+	18, 36, 36, 18, -5, 38, -18, -33, -59, -58,
+	-57, -56, -55, -53, -50, 87, 86, -54, -47, -51,
+	-1, 63, 60, 58, 59, 64, 72, 23, 139, 29,
 	4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
-	14, 17, -42, -43, -45, -21, -22, -44, 21, -6,
-	-5, 21, -2, 23, 60, -17, 17, -3, 22, 7,
-	27, 27, 18, 36, 36, 38, -19, 36, -36, -36,
-	-80, -79, -70, -73, 25, 24, -74, -36, -75, -76,
-	-77, -78, 23, 123, 124, -49, 31, 125, 33, 42,
-	127, 126, 41, -41, -34, -54, -12, -3, 23, 18,
-	26, -3, 36, 29, -35, 18, 26, -15, 19, 18,
-	36, -30, -19, 26, 96, 143, 95, 93, 94, 44,
+	14, 17, -41, -42, -44, -20, -21, -43, 21, -5,
+	-4, 21, -1, 23, 60, -16, 17, -2, 22, 7,
+	27, 27, 18, 36, 36, 38, -18, 36, -35, -35,
+	-80, -79, -70, -73, 25, 24, -74, -35, -75, -76,
+	-77, -78, 23, 123, 124, -48, 31, 125, 33, 42,
+	127, 126, 41, -40, -33, -53, -11, -2, 23, 18,
+	26, -2, 36, 29, -34, 18, 26, -14, 19, 18,
+	36, -29, -18, 26, 96, 143, 95, 93, 94, 44,
 	43, 46, 45, 58, 59, 73, 72, 60, 61, 62,
-	89, 90, 63, 74, 21, 17, 87, 86, 27, -54,
-	-54, -54, 27, 19, 19, -49, 21, 23, -2, 60,
-	21, 23, -2, 60, -21, 19, 22, 22, 7, 27,
-	27, -3, -17, -16, 18, 23, -2, -3, 22, 23,
-	23, 36, -32, -19, 36, 36, 20, 36, -81, -82,
-	23, -71, 17, -18, 48, -69, -34, 48, 26, -67,
-	-66, -65, -64, -63, -62, -61, -60, 87, 86, -1,
-	-48, -2, 23, 17, -67, -86, -70, 36, -91, -90,
-	-61, 23, -49, -68, 38, 39, 101, 102, 100, 97,
-	105, 99, 104, 98, 106, 107, 103, 18, 26, -8,
-	36, 18, 29, 23, 20, -14, -8, 23, -34, -58,
-	-49, -57, -56, -56, -56, -56, -56, -56, -55, -55,
-	-55, -55, -54, -54, -54, -54, -54, -54, -54, -41,
-	18, -53, -41, 23, -50, -2, 23, -37, 23, -47,
-	18, 22, 19, 19, -3, 22, 19, 27, 19, -3,
-	-5, -38, 20, -39, -41, 19, -3, 22, 23, 23,
-	26, 18, -79, 26, 27, -72, 18, -71, -3, 38,
-	-79, 48, -73, -41, -36, 96, 95, 93, 94, 44,
+	89, 90, 63, 74, 21, 17, 87, 86, 27, -53,
+	-53, -53, 27, 19, 19, -48, 21, 23, -1, 60,
+	21, 23, -1, 60, -20, 19, 22, 22, 7, 27,
+	27, -2, -16, -15, 18, 23, -1, -2, 22, 23,
+	23, 36, -31, -18, 36, 36, 20, 36, -81, -82,
+	23, -71, 17, -17, 48, -69, -33, 48, 26, -67,
+	-66, -65, -64, -63, -62, -61, -60, 87, 86, -54,
+	-47, -1, 23, 17, -67, -86, -70, 36, -91, -90,
+	-61, 23, -48, -68, 38, 39, 101, 102, 100, 97,
+	105, 99, 104, 98, 106, 107, 103, 18, 26, -7,
+	36, 18, 29, 23, 20, -13, -7, 23, -33, -58,
+	-48, -57, -56, -56, -56, -56, -56, -56, -55, -55,
+	-55, -55, -53, -53, -53, -53, -53, -53, -53, -40,
+	18, -52, -40, 23, -49, -1, 23, -36, 23, -46,
+	18, 22, 19, 19, -2, 22, 19, 27, 19, -2,
+	-4, -37, 20, -38, -40, 19, -2, 22, 23, 23,
+	26, 18, -79, 26, 27, -72, 18, -71, -2, 38,
+	-79, 48, -73, -40, -35, 96, 95, 93, 94, 44,
 	43, 46, 45, 58, 59, 73, 72, 60, 61, 62,
 	89, 90, 63, 74, 21, 17, 87, 86, 27, -61,
-	-61, -61, 27, -34, -36, -87, 36, -88, -89, -67,
-	-61, 36, 26, 36, -68, -41, 18, -3, 29, 36,
-	36, 20, 36, 48, 22, 18, 26, 19, 26, -40,
-	20, 48, -46, 36, 20, 23, 24, -3, -38, 20,
-	-38, 20, -38, 20, 23, -38, 20, 26, -40, -38,
-	-37, 23, 23, -2, -82, 23, 18, 36, 38, -19,
+	-61, -61, 27, -33, -35, -87, 36, -88, -89, -67,
+	-61, 36, 26, 36, -68, -40, 18, -2, 29, 36,
+	36, 20, 36, 48, 22, 18, 26, 19, 26, -39,
+	20, 48, -45, 36, 20, 23, 24, -2, -37, 20,
+	-37, 20, -37, 20, 23, -37, 20, 26, -39, -37,
+	-36, 23, 23, -1, -82, 23, 18, 36, 38, -18,
 	-73, -83, -84, -85, 32, -65, -64, -63, -63, -63,
 	-63, -63, -63, -62, -62, -62, -62, -61, -61, -61,
-	-61, -61, -61, -61, -41, 18, -53, 23, -50, 18,
-	-36, -88, 26, 36, -68, -87, -41, -41, 36, 36,
-	20, -8, -34, 18, -41, -37, 23, 20, -34, 17,
-	17, -40, -40, -40, 19, -40, -39, -40, -40, -71,
-	-19, -84, -85, 31, -36, 22, 26, 18, -73, -36,
-	-89, -89, -36, -88, 36, -40, 48, 23, 23, -38,
-	20, -67, 18, -36, -34, 18, 18, -40, -36,
+	-61, -61, -61, -61, -40, 18, -52, 23, -49, 18,
+	-35, -88, 26, 36, -68, -87, -40, -40, 36, 36,
+	20, -7, -33, 18, -40, -36, 23, 20, -33, 17,
+	17, -39, -39, -39, 19, -39, -38, -39, -39, -71,
+	-18, -84, -85, 31, -35, 22, 26, 18, -73, -35,
+	-89, -89, -35, -88, 36, -39, 48, 23, 23, -37,
+	20, -67, 18, -35, -33, 18, 18, -39, -35,
 }
 
 var yyDef = [...]int16{
@@ -1294,91 +1300,91 @@ yydefault:
 
 	case 17:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:207
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:215
 		{
 			astbuild.ConstantsDeclarePassOne(Program, yyDollar[1].arguments, yyDollar[2].argument, nil)
 		}
 	case 18:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:211
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:219
 		{
 			astbuild.ConstantsDeclarePassOne(Program, yyDollar[1].arguments, yyDollar[2].argument, varValues(yylex, yyDollar[4].ints))
 		}
 	case 19:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:215
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:223
 		{
 			astbuild.ConstantsDeclarePassOne(Program, yyDollar[1].arguments, nil, varValues(yylex, yyDollar[3].ints))
 		}
 	case 23:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:228
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:236
 		{
 			astbuild.GlobalsDeclare(Program, yyDollar[1].arguments, yyDollar[2].argument, nil, nil, false)
 		}
 	case 24:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:232
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:240
 		{
 			astbuild.GlobalsDeclare(Program, yyDollar[1].arguments, yyDollar[2].argument, nil, varValues(yylex, yyDollar[4].ints), true)
 		}
 	case 25:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:236
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:244
 		{
 			astbuild.GlobalsDeclare(Program, yyDollar[1].arguments, nil, nil, varValues(yylex, yyDollar[3].ints), true)
 		}
 	case 26:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:243
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:251
 		{
 			yyVAL.arguments = []*ast.CXArgument{yyDollar[1].argument}
 		}
 	case 27:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:247
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:255
 		{
 			yyVAL.arguments = append(yyDollar[1].arguments, yyDollar[3].argument)
 		}
 	case 28:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:256
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:264
 		{
 			yyVAL.ints = []int{varValueRead(yylex, yyDollar[1].line, yyDollar[1].column)}
 		}
 	case 29:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:260
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:268
 		{
 			yyVAL.ints = append(yyDollar[1].ints, varValueRead(yylex, yyDollar[3].line, yyDollar[3].column))
 		}
 	case 30:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:267
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:275
 		{
-			astbuild.StructDeclare(Program, yyDollar[2].tok, yyDollar[4].arguments, CurrentFile, yyDollar[2].line, yyDollar[2].column)
+			astbuild.StructDeclare(Program, yyDollar[2].identifier, yyDollar[4].arguments, CurrentFile, yyDollar[2].line, yyDollar[2].column)
 		}
 	case 31:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:275
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:283
 		{
 			yyVAL.arguments = nil
 		}
 	case 32:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:277
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:285
 		{
 			yyVAL.arguments = yyDollar[2].arguments
 		}
 	case 33:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:279
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:287
 		{
 			yyVAL.arguments = yyDollar[2].arguments
 		}
 	case 34:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:283
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:291
 		{
 			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
 			// Now a slice of objects, site S1399.
@@ -1386,83 +1392,83 @@ yydefault:
 		}
 	case 35:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:289
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:297
 		{
 			yyVAL.arguments = append(yyDollar[1].arguments, yyDollar[3].argument)
 		}
 	case 36:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:296
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:304
 		{
-			astbuild.PackageDeclare(Program, yyDollar[2].tok)
+			astbuild.PackageDeclare(Program, yyDollar[2].identifier)
 		}
 	case 37:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:303
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:311
 		{
-			astbuild.ImportDeclareAt(Program, yyDollar[2].tok, CurrentFile, lineNo, yyDollar[2].column)
+			astbuild.ImportDeclareAt(Program, yyDollar[2].importPath, CurrentFile, lineNo, yyDollar[2].column)
 		}
 	case 38:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:309
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:317
 		{
-			astbuild.ImportScopedDeclare(Program, yyDollar[3].tok, "", 0, 0, nil, CurrentFile, yyDollar[3].line, yyDollar[3].column)
+			astbuild.ImportScopedDeclare(Program, yyDollar[3].importPath, "", 0, 0, nil, CurrentFile, yyDollar[3].line, yyDollar[3].column)
 		}
 	case 39:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:313
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:321
 		{
-			astbuild.ImportScopedDeclare(Program, yyDollar[4].tok, yyDollar[2].tok, yyDollar[2].line, yyDollar[2].column, nil, CurrentFile, yyDollar[4].line, yyDollar[4].column)
+			astbuild.ImportScopedDeclare(Program, yyDollar[4].importPath, astbuild.ImportScopeName(yyDollar[2].identifier), yyDollar[2].line, yyDollar[2].column, nil, CurrentFile, yyDollar[4].line, yyDollar[4].column)
 		}
 	case 40:
 		yyDollar = yyS[yypt-6 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:317
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:325
 		{
-			astbuild.ImportScopedDeclare(Program, yyDollar[5].tok, "", 0, 0, astbuild.ImportScopedNamesTake(), CurrentFile, yyDollar[5].line, yyDollar[5].column)
+			astbuild.ImportScopedDeclare(Program, yyDollar[5].importPath, "", 0, 0, astbuild.ImportScopedNamesTake(), CurrentFile, yyDollar[5].line, yyDollar[5].column)
 		}
 	case 41:
 		yyDollar = yyS[yypt-7 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:321
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:329
 		{
-			astbuild.ImportScopedDeclare(Program, yyDollar[6].tok, yyDollar[2].tok, yyDollar[2].line, yyDollar[2].column, astbuild.ImportScopedNamesTake(), CurrentFile, yyDollar[6].line, yyDollar[6].column)
+			astbuild.ImportScopedDeclare(Program, yyDollar[6].importPath, astbuild.ImportScopeName(yyDollar[2].identifier), yyDollar[2].line, yyDollar[2].column, astbuild.ImportScopedNamesTake(), CurrentFile, yyDollar[6].line, yyDollar[6].column)
 		}
 	case 42:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:328
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:336
 		{
 			astbuild.ImportScopedNamesTake()
-			astbuild.ImportScopedNamesAdd(yyDollar[1].tok, yyDollar[1].line, yyDollar[1].column)
+			astbuild.ImportScopedNamesAdd(yyDollar[1].identifier, yyDollar[1].line, yyDollar[1].column)
 		}
 	case 43:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:333
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:341
 		{
-			astbuild.ImportScopedNamesAdd(yyDollar[3].tok, yyDollar[3].line, yyDollar[3].column)
+			astbuild.ImportScopedNamesAdd(yyDollar[3].identifier, yyDollar[3].line, yyDollar[3].column)
 		}
 	case 44:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:340
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:348
 		{
 			if pkg, err := Program.CurrentPackageGet(); err == nil {
-				_, fn := ast.FunctionMake(Program, Program.CXProgramNameIntern(yyDollar[2].tok), CurrentFile, yyDollar[2].line)
+				_, fn := ast.FunctionMake(Program, Program.CXProgramNameIntern(yyDollar[2].identifier), CurrentFile, yyDollar[2].line)
 				fn.FileColumn = yyDollar[2].column
 				_, fnIdx := pkg.FunctionAdd(Program, fn)
 				pkg.CurrentFunction = fnIdx
 
 				yyVAL.functionIndex = fnIdx
 			} else {
-				astbuild.CompileErrorStatementAdd(Program, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
 				yyVAL.functionIndex = ast.CXFunctionGidNil
 			}
 		}
 	case 45:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:354
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:362
 		{
 			receiver := astbuild.MethodReceiver(Program, yyDollar[3].arguments)
 
 			receiverName := astbuild.MethodReceiverName(Program, receiver[0], CurrentFile, yyDollar[5].line, yyDollar[5].column)
-			methodName := Program.CXProgramNameIntern(yyDollar[5].tok)
+			methodName := Program.CXProgramNameIntern(yyDollar[5].identifier)
 
 			if pkg, err := Program.CurrentPackageGet(); err == nil {
 				_, fn := ast.FunctionMake(Program, Program.CXProgramMethodNameIntern(receiverName, methodName), CurrentFile, yyDollar[5].line)
@@ -1475,67 +1481,67 @@ yydefault:
 
 				yyVAL.functionIndex = fnIdx
 			} else {
-				astbuild.CompileErrorStatementAdd(Program, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
 				yyVAL.functionIndex = ast.CXFunctionGidNil
 			}
 		}
 	case 46:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:379
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:387
 		{
 			yyVAL.arguments = nil
 		}
 	case 47:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:381
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:389
 		{
 			yyVAL.arguments = yyDollar[2].arguments
 		}
 	case 49:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:389
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:397
 		{
 			yyVAL.arguments = astbuild.FunctionResultsUnnamed(Program, yyDollar[2].arguments)
 		}
 	case 50:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:393
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:401
 		{
 			yyVAL.arguments = astbuild.FunctionResultsUnnamed(Program, yyDollar[2].arguments)
 		}
 	case 51:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:400
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:408
 		{
 			yyVAL.arguments = []*ast.CXArgument{yyDollar[1].argument}
 		}
 	case 52:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:404
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:412
 		{
 			yyVAL.arguments = append(yyDollar[1].arguments, yyDollar[3].argument)
 		}
 	case 53:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:411
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:419
 		{
 			PreFunctionDeclaration(yyDollar[1].functionIndex, yyDollar[2].arguments, nil)
 		}
 	case 54:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:415
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:423
 		{
 			PreFunctionDeclaration(yyDollar[1].functionIndex, yyDollar[2].arguments, yyDollar[3].arguments)
 		}
 	case 55:
 		yyDollar = yyS[yypt-5 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:419
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:427
 		{
 			PreFunctionDeclaration(yyDollar[1].functionIndex, yyDollar[2].arguments, astbuild.FunctionResultUnnamed(Program, yyDollar[3].argument))
 		}
 	case 58:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:432
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:440
 		{
 			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
 			// Now a slice of objects, site S1403.
@@ -1543,18 +1549,18 @@ yydefault:
 		}
 	case 59:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:438
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:446
 		{
 			yyVAL.arguments = append(yyDollar[1].arguments, yyDollar[3].argument)
 		}
 	case 60:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:445
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:453
 		{
 			details := Program.CxIrState.CXArgumentDebugMng.CXArgumentDebugGet(yyDollar[2].argument.ArgDetails)
 			// The parameter is at its name.
 			details.FileName, details.FileLine, details.FileColumn = CurrentFile, yyDollar[1].line, yyDollar[1].column
-			yyDollar[2].argument.Name = yyDollar[1].argument.Name
+			yyDollar[2].argument.NameGid = yyDollar[1].argument.NameGid
 			yyDollar[2].argument.Package = yyDollar[1].argument.Package
 			Program.CXArgBuilderRelease(yyDollar[1].argument)
 
@@ -1562,35 +1568,35 @@ yydefault:
 		}
 	case 62:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:462
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:470
 		{
 			if _, err := Program.CurrentPackageGet(); err != nil {
-				astbuild.CompileErrorStatementAdd(Program, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(Program, err)
 			}
 			_, arg := ast.ArgumentMake(Program, stringpool.StringGidNil, CurrentFile, lineNo)
 			arg.TypeSet(valuetypes.UNDEFINED)
-			arg.Name = Program.CXProgramNameIntern(yyDollar[1].tok)
+			arg.NameGid = Program.CXProgramNameIntern(yyDollar[1].identifier)
 			arg.Package = Program.CurrentPackage
 			yyVAL.argument = arg
 		}
 	case 63:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:473
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:481
 		{
 			yyVAL.argument = yyDollar[2].argument
 		}
 	case 64:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:477
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:485
 		{
-			arg := astbuild.DeclarationSpecifiersStruct(Program, yyDollar[1].tok, "", false, CurrentFile, yyDollar[1].line, yyDollar[1].column)
+			arg := astbuild.DeclarationSpecifiersStruct(Program, yyDollar[1].identifier, "", false, CurrentFile, yyDollar[1].line, yyDollar[1].column)
 			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
 			// Now a slice of objects, site S1405.
 			yyVAL.arguments = []*ast.CXArgument{arg}
 		}
 	case 65:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:484
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:492
 		{
 			arg := astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code(yyDollar[1].i))
 			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
@@ -1599,39 +1605,39 @@ yydefault:
 		}
 	case 66:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:491
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:499
 		{
-			arg := astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].tok, "", false, CurrentFile, yyDollar[3].line, yyDollar[3].column)
+			arg := astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].identifier, "", false, CurrentFile, yyDollar[3].line, yyDollar[3].column)
 			yyVAL.arguments = append(yyDollar[1].arguments, arg)
 		}
 	case 67:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:496
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:504
 		{
 			arg := astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code(yyDollar[3].i))
 			yyVAL.arguments = append(yyDollar[1].arguments, arg)
 		}
 	case 68:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:504
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:512
 		{
 			yyVAL.arguments = yyDollar[2].arguments
 		}
 	case 69:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:508
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:516
 		{
 			yyVAL.arguments = nil
 		}
 	case 71:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:516
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:524
 		{
 			yyVAL.argument = astbuild.DeclarationSpecifiers(yyDollar[2].argument, valuetypes.SintToSptrCast(yyDollar[1].ints), opcodetable.DeclarationArray)
 		}
 	case 72:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:523
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:531
 		{
 			_, arg := ast.ArgumentMake(Program, stringpool.StringGidNil, astbuild.CurrentFile, astbuild.LineNo)
 			arg.TypeSet(valuetypes.FUNC)
@@ -1645,195 +1651,195 @@ yydefault:
 		}
 	case 73:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:535
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:543
 		{
 			yyVAL.argument = astbuild.DeclarationSpecifiers(yyDollar[2].argument, []valuetypes.Pointer{0}, opcodetable.DeclarationPointer)
 		}
 	case 74:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:539
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:547
 		{
 			yyVAL.argument = astbuild.DeclarationSpecifiers(yyDollar[3].argument, []valuetypes.Pointer{0}, opcodetable.DeclarationSlice)
 		}
 	case 75:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:543
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:551
 		{
 			yyVAL.argument = astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code(yyDollar[1].i))
 		}
 	case 76:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:547
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:555
 		{
-			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[1].tok, "", false, CurrentFile, yyDollar[1].line, yyDollar[1].column)
+			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[1].identifier, "", false, CurrentFile, yyDollar[1].line, yyDollar[1].column)
 		}
 	case 77:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:551
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:559
 		{
-			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].tok, yyDollar[1].tok, true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
+			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].identifier, yyDollar[1].identifier, true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
 		}
 	case 78:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:555
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:563
 		{
-			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].tok, valuetypes.Code(yyDollar[1].i).Name(), true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
+			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].identifier, ast.CXNameText(valuetypes.Code(yyDollar[1].i).TypeName()), true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
 		}
 	case 79:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:564
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:572
 		{
 			yyVAL.argument = astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code(yyDollar[1].i))
 		}
 	case 80:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:568
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:576
 		{
-			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[1].tok, "", false, CurrentFile, yyDollar[1].line, yyDollar[1].column)
+			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[1].identifier, "", false, CurrentFile, yyDollar[1].line, yyDollar[1].column)
 		}
 	case 81:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:572
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:580
 		{
-			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].tok, yyDollar[1].tok, true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
+			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].identifier, yyDollar[1].identifier, true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
 		}
 	case 82:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:576
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:584
 		{
-			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].tok, valuetypes.Code(yyDollar[1].i).Name(), true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
+			yyVAL.argument = astbuild.DeclarationSpecifiersStruct(Program, yyDollar[3].identifier, ast.CXNameText(valuetypes.Code(yyDollar[1].i).TypeName()), true, CurrentFile, yyDollar[1].line, yyDollar[1].column)
 		}
 	case 83:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:580
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:588
 		{
 			yyVAL.argument = astbuild.DeclarationSpecifiers(yyDollar[2].argument, []valuetypes.Pointer{0}, opcodetable.DeclarationPointer)
 		}
 	case 84:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:584
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:592
 		{
 			yyVAL.argument = astbuild.DeclarationSpecifiers(yyDollar[3].argument, []valuetypes.Pointer{0}, opcodetable.DeclarationSlice)
 		}
 	case 85:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:591
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:599
 		{
 			yyVAL.i = int(valuetypes.AFF)
 		}
 	case 86:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:593
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:601
 		{
 			yyVAL.i = int(valuetypes.BOOL)
 		}
 	case 87:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:595
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:603
 		{
 			yyVAL.i = int(valuetypes.STR)
 		}
 	case 88:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:597
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:605
 		{
 			yyVAL.i = int(valuetypes.F32)
 		}
 	case 89:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:599
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:607
 		{
 			yyVAL.i = int(valuetypes.F64)
 		}
 	case 90:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:601
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:609
 		{
 			yyVAL.i = int(valuetypes.I8)
 		}
 	case 91:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:603
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:611
 		{
 			yyVAL.i = int(valuetypes.I16)
 		}
 	case 92:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:605
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:613
 		{
 			yyVAL.i = int(valuetypes.I32)
 		}
 	case 93:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:607
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:615
 		{
 			yyVAL.i = int(valuetypes.I64)
 		}
 	case 94:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:609
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:617
 		{
 			yyVAL.i = int(valuetypes.UI8)
 		}
 	case 95:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:611
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:619
 		{
 			yyVAL.i = int(valuetypes.UI16)
 		}
 	case 96:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:613
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:621
 		{
 			yyVAL.i = int(valuetypes.UI32)
 		}
 	case 97:
 		yyDollar = yyS[yypt-1 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:615
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:623
 		{
 			yyVAL.i = int(valuetypes.UI64)
 		}
 	case 108:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:656
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:664
 		{
 			yyVAL.ints = []int{int(yyDollar[2].i32)}
 		}
 	case 109:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:660
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:668
 		{
 			yyVAL.ints = append(yyDollar[1].ints, int(yyDollar[3].i32))
 		}
 	case 110:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:667
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:675
 		{
 			yyVAL.ints = []int{0}
 		}
 	case 111:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:671
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:679
 		{
 			yyVAL.ints = append(yyDollar[1].ints, 0)
 		}
 	case 265:
 		yyDollar = yyS[yypt-2 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:938
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:946
 		{
 			varNamesRelease(yyDollar[1].arguments)
 			Program.CXArgBuilderRelease(yyDollar[2].argument)
 		}
 	case 266:
 		yyDollar = yyS[yypt-4 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:943
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:951
 		{
 			varNamesRelease(yyDollar[1].arguments)
 			Program.CXArgBuilderRelease(yyDollar[2].argument)
 		}
 	case 267:
 		yyDollar = yyS[yypt-3 : yypt+1]
-//line t5-cx-compiler-partialparsing/cxpartialparsing.y:948
+//line t5-cx-compiler-partialparsing/cxpartialparsing.y:956
 		{
 			varNamesRelease(yyDollar[1].arguments)
 		}

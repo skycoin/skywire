@@ -337,7 +337,7 @@ var_names:
 struct_declaration:
                 TYPE IDENTIFIER STRUCT struct_fields
                 {
-		        astbuild.StructDeclare(astbuild.AST,$2, $4, astbuild.CurrentFile, $<line>2, $<column>2)
+		        astbuild.StructDeclare(astbuild.AST,ast.CXNameText($2), $4, astbuild.CurrentFile, $<line>2, $<column>2)
                 }
                 ;
 
@@ -367,7 +367,7 @@ fields:         parameter_declaration
 package_declaration:
                 PACKAGE IDENTIFIER SEMICOLON
                 {
-			astbuild.PackageDeclare(astbuild.AST,$2)
+			astbuild.PackageDeclare(astbuild.AST,ast.CXNameText($2))
                 }
                 ;
 
@@ -392,12 +392,12 @@ function_header:
                 FUNC IDENTIFIER
                 {
 			// yylval.line = 0
-			$$ = astbuild.FunctionHeader(astbuild.AST,$2, nil, false, $<line>2, $<column>2)
+			$$ = astbuild.FunctionHeader(astbuild.AST,ast.CXNameText($2), nil, false, $<line>2, $<column>2)
 			astbuild.ScopeGlobalsBegin($$)
                 }
         |       FUNC LPAREN parameter_type_list RPAREN IDENTIFIER
                 {
-			$$ = astbuild.FunctionHeader(astbuild.AST,$5, $3, true, $<line>5, $<column>5)
+			$$ = astbuild.FunctionHeader(astbuild.AST,ast.CXNameText($5), $3, true, $<line>5, $<column>5)
 			astbuild.ScopeGlobalsBegin($$)
 			astbuild.ImportScopedLocalsDeclare(astbuild.AST, $3)
                 }
@@ -472,7 +472,7 @@ parameter_list:
 parameter_declaration:
                 declarator declaration_specifiers
                 {
-			$2.Name = $1.Name
+			$2.NameGid = $1.NameGid
 			$2.Package = $1.Package
 			// The errors of a parameter point at its name, see #486.
 			nameDetails := astbuild.AST.CxIrState.CXArgumentDebugMng.CXArgumentDebugGet($1.ArgDetails)
@@ -491,11 +491,11 @@ direct_declarator:
                 IDENTIFIER
                 {
 			if _, err := astbuild.AST.CurrentPackageGet(); err != nil {
-				astbuild.CompileErrorStatementAdd(astbuild.AST, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(astbuild.AST, err)
 			}
 			_, arg := ast.ArgumentMake(astbuild.AST, stringpool.StringGidNil, astbuild.CurrentFile, astbuild.LineNo)
 			arg.TypeSet(valuetypes.UNDEFINED)
-			arg.Name = astbuild.AST.CXProgramNameIntern($1)
+			arg.NameGid = astbuild.AST.CXProgramNameIntern(ast.CXNameText($1))
 			astbuild.AST.CxIrState.CXArgumentDebugMng.CXArgumentDebugGet(arg.ArgDetails).FileColumn = $<column>1
 			arg.Package = astbuild.AST.CurrentPackage
 			$$ = arg
@@ -506,7 +506,7 @@ direct_declarator:
 
 id_list:	IDENTIFIER
 		{
-			arg := astbuild.DeclarationSpecifiersStruct(astbuild.AST,$1, "", false, astbuild.CurrentFile, $<line>1, $<column>1)
+			arg := astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($1), "", false, astbuild.CurrentFile, $<line>1, $<column>1)
 			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
 			// Now a slice of objects, site S1477.
 			$$ = []*ast.CXArgument{arg}
@@ -520,7 +520,7 @@ id_list:	IDENTIFIER
 		}
 	|	id_list COMMA IDENTIFIER
 		{
-			arg := astbuild.DeclarationSpecifiersStruct(astbuild.AST,$3, "", false, astbuild.CurrentFile, $<line>3, $<column>3)
+			arg := astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($3), "", false, astbuild.CurrentFile, $<line>3, $<column>3)
 			$$ = append($1, arg)
 		}
 	|	id_list COMMA type_specifier
@@ -583,15 +583,15 @@ element_specifiers:
                 }
         |       IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,$1, "", false, astbuild.CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($1), "", false, astbuild.CurrentFile, $<line>1, $<column>1)
                 }
         |       IDENTIFIER PERIOD IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,$3, $1, true, astbuild.CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($3), ast.CXNameText($1), true, astbuild.CurrentFile, $<line>1, $<column>1)
                 }
 	|       type_specifier PERIOD IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,$3, valuetypes.Code($1).Name(), true, astbuild.CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($3), ast.CXNameText(valuetypes.Code($1).TypeName()), true, astbuild.CurrentFile, $<line>1, $<column>1)
                 }
                 ;
 
@@ -604,15 +604,15 @@ array_element:
                 }
         |       IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,$1, "", false, astbuild.CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($1), "", false, astbuild.CurrentFile, $<line>1, $<column>1)
                 }
         |       IDENTIFIER PERIOD IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,$3, $1, true, astbuild.CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($3), ast.CXNameText($1), true, astbuild.CurrentFile, $<line>1, $<column>1)
                 }
         |       type_specifier PERIOD IDENTIFIER
                 {
-			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,$3, valuetypes.Code($1).Name(), true, astbuild.CurrentFile, $<line>1, $<column>1)
+			$$ = astbuild.DeclarationSpecifiersStruct(astbuild.AST,ast.CXNameText($3), ast.CXNameText(valuetypes.Code($1).TypeName()), true, astbuild.CurrentFile, $<line>1, $<column>1)
                 }
         |       MUL_OP declaration_specifiers
                 {
@@ -659,11 +659,11 @@ struct_literal_fields:
                 { $$ = nil }
         |       IDENTIFIER COLON conditional_expression
                 {
-                        $$ = astbuild.StructLiteralField(astbuild.AST, $1, $<line>1, $<column>1, $3)
+                        $$ = astbuild.StructLiteralField(astbuild.AST, ast.CXNameText($1), $<line>1, $<column>1, $3)
                 }
         |       struct_literal_fields COMMA IDENTIFIER COLON conditional_expression
                 {
-                        $$ = append($1, astbuild.StructLiteralField(astbuild.AST, $3, $<line>3, $<column>3, $5)...)
+                        $$ = append($1, astbuild.StructLiteralField(astbuild.AST, ast.CXNameText($3), $<line>3, $<column>3, $5)...)
                 }
                 ;
 
@@ -728,12 +728,12 @@ array_literal_expression:
                 indexing_literal IDENTIFIER LBRACE literal_element_list list_end
                 {
 			lengths := valuetypes.SintToSptrCast($1)
-			elements := astbuild.LiteralElementsFlatten(astbuild.AST, astbuild.LiteralType{Lengths: lengths, StructName: $2, Line: $<line>1, Column: $<column>1}, $4)
-			$$ = astbuild.ArrayLiteralStructExpression(astbuild.AST, lengths, $2, $<line>1, $<column>1, elements)
+			elements := astbuild.LiteralElementsFlatten(astbuild.AST, astbuild.LiteralType{Lengths: lengths, StructName: ast.CXNameText($2), Line: $<line>1, Column: $<column>1}, $4)
+			$$ = astbuild.ArrayLiteralStructExpression(astbuild.AST, lengths, ast.CXNameText($2), $<line>1, $<column>1, elements)
                 }
         |       indexing_literal IDENTIFIER LBRACE RBRACE
                 {
-			$$ = astbuild.ArrayLiteralStructExpression(astbuild.AST, valuetypes.SintToSptrCast($1), $2, $<line>1, $<column>1, nil)
+			$$ = astbuild.ArrayLiteralStructExpression(astbuild.AST, valuetypes.SintToSptrCast($1), ast.CXNameText($2), $<line>1, $<column>1, nil)
                 }
         |       indexing_literal type_specifier LBRACE literal_element_list list_end
                 {
@@ -750,21 +750,21 @@ array_literal_expression:
 slice_literal_expression:
                 indexing_slice_literal IDENTIFIER LBRACE literal_element_list list_end
                 {
-			typ := astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: $2, Line: $<line>1, Column: $<column>1}
+			typ := astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: ast.CXNameText($2), Line: $<line>1, Column: $<column>1}
 			$$ = astbuild.LiteralSlice(astbuild.AST, typ, astbuild.LiteralElementsFlatten(astbuild.AST, typ, $4))
                 }
         |       indexing_slice_literal IDENTIFIER LBRACE RBRACE
                 {
-			$$ = astbuild.LiteralSlice(astbuild.AST, astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: $2, Line: $<line>1, Column: $<column>1}, nil)
+			$$ = astbuild.LiteralSlice(astbuild.AST, astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: ast.CXNameText($2), Line: $<line>1, Column: $<column>1}, nil)
                 }
         |       indexing_slice_literal IDENTIFIER PERIOD IDENTIFIER LBRACE literal_element_list list_end
                 {
-			typ := astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: $4, StructPackage: $2, Line: $<line>1, Column: $<column>1}
+			typ := astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: ast.CXNameText($4), StructPackage: ast.CXNameText($2), Line: $<line>1, Column: $<column>1}
 			$$ = astbuild.LiteralSlice(astbuild.AST, typ, astbuild.LiteralElementsFlatten(astbuild.AST, typ, $6))
                 }
         |       indexing_slice_literal IDENTIFIER PERIOD IDENTIFIER LBRACE RBRACE
                 {
-			$$ = astbuild.LiteralSlice(astbuild.AST, astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: $4, StructPackage: $2, Line: $<line>1, Column: $<column>1}, nil)
+			$$ = astbuild.LiteralSlice(astbuild.AST, astbuild.LiteralType{Lengths: valuetypes.SintToSptrCast($1), Slice: true, StructName: ast.CXNameText($4), StructPackage: ast.CXNameText($2), Line: $<line>1, Column: $<column>1}, nil)
                 }
         |       indexing_slice_literal type_specifier LBRACE literal_element_list list_end
                 {
@@ -811,11 +811,11 @@ compound_literal_expression:
 affordance_clause:
                 IDENTIFIER LPAREN IDENTIFIER RPAREN
                 {
-			$$ = astbuild.AffordanceClauseParsed{AffordanceClauseParsedName: $1, AffordanceClauseParsedArgument: $3, AffordanceClauseParsedLine: $<line>1, AffordanceClauseParsedColumn: $<column>1}
+			$$ = astbuild.AffordanceClauseParsed{AffordanceClauseParsedName: ast.AffordanceClauseName($1), AffordanceClauseParsedArgument: ast.CXNameText($3), AffordanceClauseParsedLine: $<line>1, AffordanceClauseParsedColumn: $<column>1}
                 }
         |       VAR LPAREN IDENTIFIER RPAREN
                 {
-			$$ = astbuild.AffordanceClauseParsed{AffordanceClauseParsedName: "var", AffordanceClauseParsedArgument: $3, AffordanceClauseParsedLine: $<line>1, AffordanceClauseParsedColumn: $<column>1}
+			$$ = astbuild.AffordanceClauseParsed{AffordanceClauseParsedName: "var", AffordanceClauseParsedArgument: ast.CXNameText($3), AffordanceClauseParsedLine: $<line>1, AffordanceClauseParsedColumn: $<column>1}
                 }
         ;
 
@@ -837,7 +837,7 @@ primary_expression:
                 IDENTIFIER
                 {
 			position := astbuild.TokenPositionPush($<line>1, $<column>1)
-			$$ = astbuild.PrimaryIdentifier(astbuild.AST,$1)
+			$$ = astbuild.PrimaryIdentifier(astbuild.AST,ast.CXNameText($1))
 			astbuild.TokenPositionPop(position)
                 }
 	|	FUNC LPAREN RPAREN
@@ -936,7 +936,7 @@ primary_expression:
 
 after_period:   type_specifier
                 {
-			$$ = valuetypes.Code($1).Name()
+			$$ = string(valuetypes.Code($1).TypeName())
                 }
         |       IDENTIFIER
         ;
@@ -956,7 +956,7 @@ postfix_expression:
         |       type_specifier PERIOD after_period
                 {
 			position := astbuild.TokenPositionPush($<line>1, $<column>1)
-			$$ = astbuild.PostfixExpressionNative(astbuild.AST,valuetypes.Code($1), $3)
+			$$ = astbuild.PostfixExpressionNative(astbuild.AST,valuetypes.Code($1), ast.CXNameText($3))
 			astbuild.TokenPositionPop(position)
                 }
 	|       postfix_expression LPAREN RPAREN
@@ -980,7 +980,7 @@ postfix_expression:
         |       postfix_expression PERIOD IDENTIFIER
                 {
 			position := astbuild.TokenPositionPush($<line>3, $<column>3)
-			$$ = astbuild.PostfixExpressionField(astbuild.AST,$1, $3)
+			$$ = astbuild.PostfixExpressionField(astbuild.AST,$1, ast.CXNameText($3))
 			astbuild.TokenPositionPop(position)
                 }
                 ;
@@ -989,12 +989,12 @@ struct_literal_value:
 		IDENTIFIER LBRACE struct_literal_fields list_end
                 {
 			ParserActionStructLiteralComma($3, $4)
-			$$ = astbuild.PrimaryStructLiteral(astbuild.AST, $1, $<line>1, $<column>1, $3)
+			$$ = astbuild.PrimaryStructLiteral(astbuild.AST, ast.CXNameText($1), $<line>1, $<column>1, $3)
                 }
         |       postfix_expression PERIOD IDENTIFIER LBRACE struct_literal_fields list_end
                 {
 			ParserActionStructLiteralComma($5, $6)
-			$$ = astbuild.PrimaryStructLiteralExternalOf(astbuild.AST, $1, $3, $<line>3, $<column>3, $5)
+			$$ = astbuild.PrimaryStructLiteralExternalOf(astbuild.AST, $1, ast.CXNameText($3), $<line>3, $<column>3, $5)
                 }
                 ;
 
@@ -1017,7 +1017,7 @@ unary_expression:
 	|       unary_operator unary_expression
                 {
 			position := astbuild.TokenPositionPush($<line>1, $<column>1)
-			$$ = astbuild.UnaryExpression(astbuild.AST,$1, $2)
+			$$ = astbuild.UnaryExpression(astbuild.AST,astbuild.CXOperatorSymbolText($1), $2)
 			astbuild.TokenPositionPop(position)
                 }
                 ;
@@ -1146,7 +1146,7 @@ postfix_nc:
         |       type_specifier PERIOD after_period
                 {
 			position := astbuild.TokenPositionPush($<line>1, $<column>1)
-			$$ = astbuild.PostfixExpressionNative(astbuild.AST,valuetypes.Code($1), $3)
+			$$ = astbuild.PostfixExpressionNative(astbuild.AST,valuetypes.Code($1), ast.CXNameText($3))
 			astbuild.TokenPositionPop(position)
                 }
 	|       postfix_nc LPAREN RPAREN
@@ -1170,7 +1170,7 @@ postfix_nc:
         |       postfix_nc PERIOD IDENTIFIER
                 {
 			position := astbuild.TokenPositionPush($<line>3, $<column>3)
-			$$ = astbuild.PostfixExpressionField(astbuild.AST,$1, $3)
+			$$ = astbuild.PostfixExpressionField(astbuild.AST,$1, ast.CXNameText($3))
 			astbuild.TokenPositionPop(position)
                 }
                 ;
@@ -1183,7 +1183,7 @@ unary_nc:
 	|       unary_operator unary_nc
                 {
 			position := astbuild.TokenPositionPush($<line>1, $<column>1)
-			$$ = astbuild.UnaryExpression(astbuild.AST,$1, $2)
+			$$ = astbuild.UnaryExpression(astbuild.AST,astbuild.CXOperatorSymbolText($1), $2)
 			astbuild.TokenPositionPop(position)
                 }
                 ;
@@ -1494,11 +1494,11 @@ global_names:
 global_name:
                 IDENTIFIER
                 {
-			$$ = []astbuild.ScopeGlobalName{{Name: astbuild.AST.CXProgramNameIntern($1), Line: $<line>1, Column: $<column>1}}
+			$$ = []astbuild.ScopeGlobalName{{GlobalName: astbuild.AST.CXProgramNameIntern(ast.CXNameText($1)), Line: $<line>1, Column: $<column>1}}
                 }
         |       IDENTIFIER PERIOD IDENTIFIER
                 {
-			$$ = []astbuild.ScopeGlobalName{{Package: astbuild.AST.CXProgramNameIntern($1), Name: astbuild.AST.CXProgramNameIntern($3), Line: $<line>1, Column: $<column>1}}
+			$$ = []astbuild.ScopeGlobalName{{Package: astbuild.AST.CXProgramNameIntern(ast.CXNameText($1)), GlobalName: astbuild.AST.CXProgramNameIntern(ast.CXNameText($3)), Line: $<line>1, Column: $<column>1}}
                 }
                 ;
 
@@ -1685,7 +1685,7 @@ return_expression:
 jump_statement: GOTO IDENTIFIER
                 {
 			if _, err := astbuild.AST.CurrentPackageGet(); err != nil {
-				astbuild.CompileErrorStatementAdd(astbuild.AST, err.Error())
+				astbuild.CompileErrorStatementFailureAdd(astbuild.AST, err)
 			}
 
                         // OBJMODEL: state.CXExpressionMng.CXExpressionAlloc(), phase 4 #346.
@@ -1696,7 +1696,7 @@ jump_statement: GOTO IDENTIFIER
                         expr := ast.AtomicOperatorExpressionMake(astbuild.AST,ast.NativeFunctionOf(astbuild.AST, opcodetable.OpGoto))
                         expressionIdx :=expr.Index
                         astbuild.AST.CXAtomicOps[expressionIdx].Package = astbuild.AST.CurrentPackage
-                        astbuild.AST.CXAtomicOps[expressionIdx].Label = astbuild.AST.CXProgramNameIntern($2)
+                        astbuild.AST.CXAtomicOps[expressionIdx].Label = astbuild.AST.CXProgramNameIntern(ast.CXNameText($2))
                         // OBJMODEL: state.CXExpressionMng (manager storage) or []CXExpressionGid, phase 4 #346.
                         // Now a slice of objects, site S1504.
                         $$ = []ast.CXExpression{*exprCXLine,*expr}

@@ -1,6 +1,11 @@
 package partialparsing
 
-var KeywordMap map[string]int = map[string]int{
+// CXKeywordText is the source text of a CX keyword, or of a REPL command
+// such as :dl.
+type CXKeywordText string
+
+// KeywordMap gives the token of each keyword.
+var KeywordMap = map[CXKeywordText]int{
 	"func":      FUNC,
 	"var":       VAR,
 	"global":    GLOBAL,

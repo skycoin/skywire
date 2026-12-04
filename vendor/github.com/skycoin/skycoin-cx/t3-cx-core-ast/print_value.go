@@ -115,7 +115,7 @@ func appendStructAt(dst []byte, prgrm *CXProgram, addr valuetypes.Pointer, strct
 		if c > 0 {
 			dst = append(dst, ',', ' ')
 		}
-		dst = append(dst, prgrm.CXProgramNameBytes(fld.Name)...)
+		dst = append(dst, prgrm.CXProgramNameBytes(fld.NameGid)...)
 		dst = append(dst, ':', ' ')
 		dst = appendTypeSignatureAt(dst, prgrm, addr+off, fld)
 		off += fld.SizeGet(prgrm, false)
@@ -129,13 +129,13 @@ func appendTypeSignatureAt(dst []byte, prgrm *CXProgram, addr valuetypes.Pointer
 	case TypeAtomic:
 		return appendAtomic(dst, prgrm.Memory, valuetypes.Code(typeSig.Meta), addr)
 	case TypeArrayAtomic, TypeSliceAtomic:
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0488.
 		arr := prgrm.CXTypeSignatureArrayFromArrayGet(typeSig.Meta)
 		eltType := valuetypes.Code(arr.Meta)
 		return appendValueAt(dst, prgrm, addr, eltType, eltType.Size(), nil, arr.Lengths, len(arr.Lengths) > 1)
 	case TypeStruct:
-		// OBJMODEL: state.CXTypeSignature_StructMng.CXTypeSignature_StructGet(gid), phase 5 #322.
+		// OBJMODEL: state.CXTypeSignatureStructMng.CXTypeSignatureStructGet(gid), phase 5 #322.
 		// Now an arena getter, site S0490.
 		return appendStructAt(dst, prgrm, addr, prgrm.CXTypeSignatureStructFromArrayGet(typeSig.Meta).StructType)
 	case TypeCXArgumentDeprecate:
@@ -299,7 +299,7 @@ func PrintableValueAppend(dst []byte, prgrm *CXProgram, fp valuetypes.Pointer, a
 		}
 		return appendPointerAt(dst, prgrm.Memory, FinalOffsetGet(prgrm, fp, nil, argTypeSig))
 	case TypeArrayAtomic, TypePointerArrayAtomic, TypeSliceAtomic, TypePointerSliceAtomic:
-		// OBJMODEL: state.CXTypeSignature_ArrayMng.CXTypeSignature_ArrayGet(gid), phase 5 #317.
+		// OBJMODEL: state.CXTypeSignatureArrayMng.CXTypeSignatureArrayGet(gid), phase 5 #317.
 		// Now an arena getter, site S0494.
 		arr := prgrm.CXTypeSignatureArrayFromArrayGet(argTypeSig.Meta)
 		eltType := valuetypes.Code(arr.Meta)
@@ -314,7 +314,7 @@ func PrintableValueAppend(dst []byte, prgrm *CXProgram, fp valuetypes.Pointer, a
 		}
 		return appendValueAt(dst, prgrm, addr, eltType, eltType.Size(), nil, dims, len(dims) > 1)
 	case TypeStruct, TypePointerStruct:
-		// OBJMODEL: state.CXTypeSignature_StructMng.CXTypeSignature_StructGet(gid), phase 5 #322.
+		// OBJMODEL: state.CXTypeSignatureStructMng.CXTypeSignatureStructGet(gid), phase 5 #322.
 		// Now an arena getter, site S0496.
 		structDetails := prgrm.CXTypeSignatureStructFromArrayGet(argTypeSig.Meta)
 		addr := FinalOffsetGet(prgrm, fp, nil, argTypeSig)

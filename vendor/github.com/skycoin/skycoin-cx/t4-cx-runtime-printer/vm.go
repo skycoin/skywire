@@ -2,6 +2,8 @@ package printer
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"runtime/debug"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
@@ -10,31 +12,45 @@ import (
 	vm "github.com/skycoin/skycoin-cx/t3-cx-runtime-vm"
 )
 
-// VmStopMessage is what vm prints after the error string for stop.
-func VmStopMessage(stop vm.Stop) string {
-	return vm.StopMessages[stop]
+// VmStopDescription is what vm prints after the error string for stop.
+func VmStopDescription(stop vm.Stop) vm.StopDescriptionText {
+	return vm.StopDescriptions[stop]
 }
 
 // printerVmStopLine returns the file and line of the instruction machine
 // stopped at, "" and 0 when it has none, as PreviousCXLineGet gives them.
-func printerVmStopLine(machine *vm.Machine) (string, int) {
+func printerVmStopLine(machine *vm.Machine) (ast.CXSourceFilePathText, int) {
 	image := machine.MachineImage
 	line, found := ir.LineAt(image, machine.MachineFunction, machine.MachinePc)
 	if !found {
 		return "", 0
 	}
-	return image.ImageFileNames[line.LineFile], int(line.LineNumber)
+	return ast.CXSourceFilePathText(image.ImageFileNames[line.LineFile]), int(line.LineNumber)
 }
 
 // VmTestFailurePrint prints a failed test as assert in t4-cx-runtime-opcodes
 // does.
 func VmTestFailurePrint(machine *vm.Machine) {
+	VmTestFailureWrite(os.Stdout, machine)
+}
+
+// VmTestFailureWrite writes a failed test to out as VmTestFailurePrint
+// prints it.
+func VmTestFailureWrite(out io.Writer, machine *vm.Machine) {
 	fileName, lineNumber := printerVmStopLine(machine)
-	message := machine.TestMessage()
-	if len(message) > 0 {
-		fmt.Printf("%s: %d: result was not equal to the expected value; %s\n", fileName, lineNumber, message)
+	testDescription := machine.TestDescriptionBytes()
+	if len(testDescription) > 0 {
+		printerTextWrite(out, fmt.Sprintf("%s: %d: result was not equal to the expected value; %s\n", fileName, lineNumber, testDescription))
 	} else {
-		fmt.Printf("%s: %d: result was not equal to the expected value\n", fileName, lineNumber)
+		printerTextWrite(out, fmt.Sprintf("%s: %d: result was not equal to the expected value\n", fileName, lineNumber))
+	}
+}
+
+// printerTextWrite writes text to out. A failed write is dropped, as a
+// failed print is.
+func printerTextWrite(out io.Writer, text string) {
+	if _, err := io.WriteString(out, text); err != nil {
+		return
 	}
 }
 
@@ -45,11 +61,11 @@ func VmErrorPrint(prgrm *ast.CXProgram, machine *vm.Machine, stop vm.Stop) {
 	image := machine.MachineImage
 	fileName, lineNumber := printerVmStopLine(machine)
 	code := int(vm.StopExitCodes[stop])
-	message := vm.StopMessages[stop]
+	stopDescription := vm.StopDescriptions[stop]
 	if stop == vm.StopHeapExhausted {
-		message = ast.RuntimeOutOfMemory{RuntimeOutOfMemoryRequest: machine.MachineHeapRequest, RuntimeOutOfMemoryTaken: machine.MachineHeapPointer, RuntimeOutOfMemoryCap: valuetypes.Pointer(image.ImageHeapSize)}.Error()
+		stopDescription = vm.StopDescriptionText(ast.RuntimeOutOfMemory{RuntimeOutOfMemoryRequest: machine.MachineHeapRequest, RuntimeOutOfMemoryTaken: machine.MachineHeapPointer, RuntimeOutOfMemoryCap: valuetypes.Pointer(image.ImageHeapSize)}.Error())
 	}
-	fmt.Printf("%s, %s, %v", ErrorHeader(fileName, lineNumber), ast.ErrorString(code), message)
+	printerTextWrite(prgrm.ProgramStdoutWriterOf(), fmt.Sprintf("%s, %s, %v", ErrorHeader(fileName, lineNumber), ast.ErrorString(code), stopDescription))
 
 	end := ir.ImageDataEnd(image)
 	if image.ImageHeapSize != 0 {

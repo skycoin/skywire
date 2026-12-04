@@ -2,12 +2,15 @@ package ast
 
 import (
 	"bufio"
+	"io"
 	"math/rand/v2"
+	"sync/atomic"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	hosttrace "github.com/skycoin/skycoin-cx/t1-cx-runtime-hosttrace"
 	sandbox "github.com/skycoin/skycoin-cx/t1-cx-runtime-sandbox"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	fileprovider "github.com/skycoin/skycoin-cx/t2-cx-runtime-fileprovider"
@@ -73,8 +76,53 @@ type CXProgram struct {
 	// file commands on ProgramFileSystem, see ProgramHostProviderOf.
 	ProgramHostProvider hostcommand.Provider
 	// ProgramOsprocRun runs osproc.Run for vm, set by the osproc library when it
-	// links, see fileopcodes.OsprocRunBytes. Nil in a build without it.
-	ProgramOsprocRun func(command []byte, maxSize int32, timeoutMs int32, directory []byte) (runError int32, exitCode int32, output []byte)
+	// links, see fileopcodes.OsprocProgramCommandRun. Nil in a build without it.
+	ProgramOsprocRun OsprocCommandRunFunction
+	// ProgramOsprocCommandRun answers the osproc.Run calls of both loops in
+	// place of a started process, set by a host that embeds the run. Nil
+	// starts a process. The trace of the run records what it returns.
+	ProgramOsprocCommandRun OsprocCommandRunFunction
+
+	// ProgramStdoutWriter and ProgramStderrWriter take the output of the run,
+	// set by a host that embeds it. Nil writes to the os.Stdout and os.Stderr
+	// of the moment, see ProgramStdoutWriterOf and ProgramStderrWriterOf.
+	ProgramStdoutWriter io.Writer
+	ProgramStderrWriter io.Writer
+
+	// ProgramExitHaltEnabled makes os.Exit end the program and not the
+	// process, set by a host that embeds the run. os.Exit on the old loop then
+	// sets ProgramExitCalled and ProgramExitCode and halts the program.
+	ProgramExitHaltEnabled bool
+	ProgramExitCalled      bool
+	ProgramExitCode        int32
+
+	// ProgramStopRequested asks the run to stop, set from any goroutine by
+	// ProgramStopRequest. The old loop reads it at every step and vm at every
+	// backward jump. ProgramStopped records that the old loop stopped for it.
+	ProgramStopRequested atomic.Bool
+	ProgramStopped       bool
+
+	// ProgramHeapInitialSize, ProgramHeapFreeRatioMinimum and
+	// ProgramHeapFreeRatioMaximum size the heap of this run, so two programs in
+	// one process keep their own. ProgramMake copies them from opcodetable.
+	ProgramHeapInitialSize      valuetypes.Pointer
+	ProgramHeapFreeRatioMinimum float32
+	ProgramHeapFreeRatioMaximum float32
+
+	// ProgramAssertFailed records a failed assert or test of the old loop.
+	ProgramAssertFailed bool
+
+	// ProgramVmOutputWriters are the writers a vm run of this program prints
+	// through, one per output mode, made at the first run in the mode.
+	ProgramVmOutputWriters [output.ModeCount]*output.Writer
+
+	// ProgramOsprocTraceSink receives each osproc.Run and
+	// osproc.RunOutputSplit when the host traces the run, nil otherwise.
+	// ProgramOsprocCallPool and ProgramOsprocCommandWords hold the words of
+	// the command of one osproc call and are reset when the call starts.
+	ProgramOsprocTraceSink    hosttrace.TraceSink
+	ProgramOsprocCallPool     stringpool.StringPool
+	ProgramOsprocCommandWords []stringpool.StringGid
 	// programFileProvider is the provider ProgramHostProviderOf gives when
 	// ProgramHostProvider is nil.
 	programFileProvider fileprovider.FileSystemProvider

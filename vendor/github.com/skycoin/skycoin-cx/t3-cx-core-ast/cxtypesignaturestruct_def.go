@@ -1,6 +1,6 @@
 package ast
 
-type CXTypeSignature_Struct struct {
+type CXTypeSignatureStruct struct {
 	// Fields stores what fields are being accessed from the
 	// `CXArgument` and in what order. Whenever a `DerefField` in
 	// `DereferenceOperations` is found, we consume a field from

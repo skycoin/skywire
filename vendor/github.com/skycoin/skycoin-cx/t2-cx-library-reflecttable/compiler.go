@@ -50,13 +50,13 @@ func nameAppend(table []byte, entriesWord int, countWord int, text []byte) int32
 	return count
 }
 
-// nameMapped returns the number in table of name number name of source in
+// nameMapped returns the number in table of name number nameIndex of source in
 // the section at entriesWord and countWord, -1 for -1.
-func nameMapped(table []byte, source []byte, entriesWord int, countWord int, name int32) int32 {
-	if name < 0 {
+func nameMapped(table []byte, source []byte, entriesWord int, countWord int, nameIndex int32) int32 {
+	if nameIndex < 0 {
 		return -1
 	}
-	return nameAppend(table, entriesWord, countWord, nameBytesOf(source, entriesWord, name))
+	return nameAppend(table, entriesWord, countWord, nameBytesOf(source, entriesWord, nameIndex))
 }
 
 // TableAppend adds every type and function record of source, a table the

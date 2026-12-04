@@ -58,7 +58,7 @@ func (manager *CXNativeFunctionMng) CXNativeFunctionAlloc() CXNativeFunctionGid 
 	manager.CXNativeFunctionMngLive[index] = true
 	manager.CXNativeFunctionMngLen++
 	if manager.CXNativeFunctionMngLen != int(manager.CXNativeFunctionMngNext)-len(manager.CXNativeFunctionMngFree)-int(manager.CXNativeFunctionMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXNativeFunctionAlloc: Len %d is not the live slot count", manager.CXNativeFunctionMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXNativeFunctionAlloc: Len %d is not the live slot count", manager.CXNativeFunctionMngLen)))
 	}
 	return CXNativeFunctionGid(objmodel.GidCompose(CXNativeFunctionGidTypeTag, manager.CXNativeFunctionMngGenerations[index], index))
 }
@@ -68,7 +68,7 @@ func (manager *CXNativeFunctionMng) CXNativeFunctionAlloc() CXNativeFunctionGid 
 func (manager *CXNativeFunctionMng) CXNativeFunctionMngOverflowAdd() {
 	capacity := len(manager.CXNativeFunctionMngGenerations)
 	if !manager.CXNativeFunctionMngGrowable || uint64(capacity) >= objmodel.GidCapMax {
-		assert.PreconditionTrue(false, fmt.Sprintf("CXNativeFunctionAlloc on a full manager, Cap %d", capacity))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXNativeFunctionAlloc on a full manager, Cap %d", capacity)))
 	}
 	if len(manager.CXNativeFunctionMngOverflow) == 0 {
 		manager.CXNativeFunctionMngOverflowPageSize = max(len(manager.CXNativeFunctionMngObjects), 16)
@@ -105,9 +105,9 @@ func (manager *CXNativeFunctionMng) CXNativeFunctionRelease(gid CXNativeFunction
 		!manager.CXNativeFunctionMngLive[index] || manager.CXNativeFunctionMngGenerations[index] != objmodel.GidGeneration(int64(gid)) {
 		objmodel.GidAssertFailure(int64(gid), CXNativeFunctionGidTypeTag, len(manager.CXNativeFunctionMngLive))
 		if !manager.CXNativeFunctionMngLive[index] {
-			assert.PreconditionTrue(false, fmt.Sprintf("CXNativeFunctionRelease of slot %d, which is not live, a double release", index))
+			assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXNativeFunctionRelease of slot %d, which is not live, a double release", index)))
 		}
-		assert.PreconditionTrue(false, fmt.Sprintf("CXNativeFunctionRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXNativeFunctionMngGenerations[index]))
+		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("CXNativeFunctionRelease of a stale Gid %#x, slot %d is at generation %d", int64(gid), index, manager.CXNativeFunctionMngGenerations[index])))
 	}
 	*manager.CXNativeFunctionMngSlot(index) = CXNativeFunction{}
 	manager.CXNativeFunctionMngLive[index] = false
@@ -119,7 +119,7 @@ func (manager *CXNativeFunctionMng) CXNativeFunctionRelease(gid CXNativeFunction
 	}
 	manager.CXNativeFunctionMngLen--
 	if manager.CXNativeFunctionMngLen < 0 || manager.CXNativeFunctionMngLen != int(manager.CXNativeFunctionMngNext)-len(manager.CXNativeFunctionMngFree)-int(manager.CXNativeFunctionMngRetired) {
-		assert.InvariantTrue(false, fmt.Sprintf("CXNativeFunctionRelease: Len %d is not the live slot count", manager.CXNativeFunctionMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXNativeFunctionRelease: Len %d is not the live slot count", manager.CXNativeFunctionMngLen)))
 	}
 }
 
@@ -187,7 +187,7 @@ func (manager *CXNativeFunctionMng) CXNativeFunctionMngGrowBoundary() (int, int)
 // Cap at 0.
 func (manager *CXNativeFunctionMng) CXNativeFunctionMngTeardown() {
 	if manager.CXNativeFunctionMngLen != 0 {
-		assert.InvariantTrue(false, fmt.Sprintf("CXNativeFunctionMngTeardown with %d live objects, a leak", manager.CXNativeFunctionMngLen))
+		assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("CXNativeFunctionMngTeardown with %d live objects, a leak", manager.CXNativeFunctionMngLen)))
 	}
 	*manager = CXNativeFunctionMng{}
 }

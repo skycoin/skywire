@@ -108,7 +108,13 @@ const (
 	serializeNameReferenceTypeSignatureKind
 )
 
-var serializeNameTexts = [...]string{
+// serializeNameText is how the text of a failure names a serializeName.
+type serializeNameText string
+
+// serializeFailureDescriptionText is the text of a serialize failure.
+type serializeFailureDescriptionText string
+
+var serializeNameTexts = [...]serializeNameText{
 	serializeNameNone:                         "",
 	serializeNameInteger:                      "integer",
 	serializeNameStructReference:              "struct reference",
@@ -126,8 +132,8 @@ var serializeNameTexts = [...]string{
 	serializeNameCXArgumentMng:                "CXArgumentMng",
 	serializeNameCXArgumentDebugMng:           "CXArgumentDebugMng",
 	serializeNameCXTypeSignatureMng:           "CXTypeSignatureMng",
-	serializeNameCXTypeSignatureArrayMng:      "CXTypeSignature_ArrayMng",
-	serializeNameCXTypeSignatureStructMng:     "CXTypeSignature_StructMng",
+	serializeNameCXTypeSignatureArrayMng:      "CXTypeSignatureArrayMng",
+	serializeNameCXTypeSignatureStructMng:     "CXTypeSignatureStructMng",
 	serializeNameReferencePackage:             "package",
 	serializeNameReferenceStruct:              "struct",
 	serializeNameReferenceFunction:            "function",
@@ -150,7 +156,7 @@ type serializeMalformedError struct {
 }
 
 func (malformed serializeMalformedError) Error() string {
-	return "serialized program is malformed: " + serializeFailureText(malformed.serializeMalformedErrorFailure, malformed.serializeMalformedErrorName, malformed.serializeMalformedErrorOperands)
+	return "serialized program is malformed: " + string(serializeFailureText(malformed.serializeMalformedErrorFailure, malformed.serializeMalformedErrorName, malformed.serializeMalformedErrorOperands))
 }
 
 // serializeHeaderError is a header this cx cannot load.
@@ -160,7 +166,7 @@ type serializeHeaderError struct {
 }
 
 func (header serializeHeaderError) Error() string {
-	return serializeFailureText(header.serializeHeaderErrorFailure, serializeNameNone, header.serializeHeaderErrorOperands)
+	return string(serializeFailureText(header.serializeHeaderErrorFailure, serializeNameNone, header.serializeHeaderErrorOperands))
 }
 
 // serializeSectionError is the failure err inside a section.
@@ -170,18 +176,18 @@ type serializeSectionError struct {
 }
 
 func (section serializeSectionError) Error() string {
-	return serializeNameTexts[section.serializeSectionErrorName] + " section: " + section.serializeSectionErrorCause.Error()
+	return string(serializeNameTexts[section.serializeSectionErrorName]) + " section: " + section.serializeSectionErrorCause.Error()
 }
 
 func (section serializeSectionError) Unwrap() error {
 	return section.serializeSectionErrorCause
 }
 
-func serializeFailureText(failure serializeFailure, name serializeName, operands []interface{}) string {
-	if name != serializeNameNone {
-		operands = append([]interface{}{serializeNameTexts[name]}, operands...)
+func serializeFailureText(failure serializeFailure, subject serializeName, operands []interface{}) serializeFailureDescriptionText {
+	if subject != serializeNameNone {
+		operands = append([]interface{}{serializeNameTexts[subject]}, operands...)
 	}
-	return fmt.Sprintf(serializeFailureFormats[failure], operands...)
+	return serializeFailureDescriptionText(fmt.Sprintf(serializeFailureFormats[failure], operands...))
 }
 
 var serializeMagicBytes = [len(serializeMagic)]byte{'C', 'X', 'P', 'R', 'O', 'G', 'R', 'M'}

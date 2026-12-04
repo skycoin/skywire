@@ -14,48 +14,48 @@ import (
 // form is read back.
 func RecordText(record *Record) []byte {
 	header := &record.RecordHeader
-	run := textsections.TextSection{TextSectionName: "record", TextSectionColumns: []string{"key", "value"}}
+	run := textsections.TextSection{TextSectionName: "record", TextSectionColumns: []textsections.TextSectionColumnName{"key", "value"}}
 	run.TextSectionEntries = recordTextLines(
 		fmt.Sprintf("format %d", RecordFormatVersion),
 		fmt.Sprintf("program-hash %x", header.RecordHeaderProgramHash),
 		fmt.Sprintf("policy-hash %x", header.RecordHeaderPolicyHash),
-		"profile "+strconv.Quote(header.RecordHeaderProfile),
+		fmt.Sprintf("profile %q", header.RecordHeaderProfile),
 		"providers "+recordTextQuoted(header.RecordHeaderProviderNames),
 		fmt.Sprintf("random-seed %x", header.RecordHeaderRandomSeed),
 		fmt.Sprintf("header-hash %x", record.RecordHeaderHash),
 	)
-	entries := textsections.TextSection{TextSectionName: "entries", TextSectionColumns: []string{"sequence", "steps", "class", "command", "result", "chain-hash"}}
+	entries := textsections.TextSection{TextSectionName: "entries", TextSectionColumns: []textsections.TextSectionColumnName{"sequence", "steps", "class", "command", "result", "chain-hash"}}
 	for index := range record.RecordEntries {
 		entry := &record.RecordEntries[index]
 		command := &entry.RecordEntryCommand
-		line := fmt.Sprintf("%d %d %s %s resource=%d integers=%s bytes=%s", entry.RecordEntrySequence, entry.RecordEntryStepCount, hostcommand.CommandClassName(entry.RecordEntryClass), hostcommand.CommandKindName(command.CommandKind), command.CommandResource, recordTextIntegers(&command.CommandIntegers), strconv.Quote(string(command.CommandBytes)))
+		line := fmt.Sprintf("%d %d %s %s resource=%d integers=%s bytes=%s", entry.RecordEntrySequence, entry.RecordEntryStepCount, hostcommand.CommandClassName(entry.RecordEntryClass), hostcommand.CommandKindName(command.CommandKind), command.CommandResource, recordTextIntegers(&command.CommandIntegers), fmt.Sprintf("%q", command.CommandBytes))
 		if hostcommand.CommandClassRecorded(entry.RecordEntryClass) {
-			result := &entry.RecordEntryResult
-			line += fmt.Sprintf(" -> code=%d resource=%d integers=%s bytes=%s", result.CommandResultCode, result.CommandResultResource, recordTextIntegers(&result.CommandResultIntegers), strconv.Quote(string(result.CommandResultBytes)))
+			entryResult := &entry.RecordEntryResult
+			line += fmt.Sprintf(" -> code=%d resource=%d integers=%s bytes=%s", entryResult.CommandResultCode, entryResult.CommandResultResource, recordTextIntegers(&entryResult.CommandResultIntegers), fmt.Sprintf("%q", entryResult.CommandResultBytes))
 		} else {
 			line += fmt.Sprintf(" -> result-hash=%x", entry.RecordEntryResultHash)
 		}
 		line += fmt.Sprintf(" chain-hash=%x", entry.RecordEntryChainHash)
-		entries.TextSectionEntries = append(entries.TextSectionEntries, textsections.TextSectionEntry{TextSectionEntryText: line})
+		entries.TextSectionEntries = append(entries.TextSectionEntries, textsections.TextSectionEntry{TextSectionEntryText: textsections.TextSectionEntryLineText(line)})
 	}
 	signature := "signature none"
 	if record.RecordSigned {
 		signature = "signature " + record.RecordSignature.Hex()
 	}
-	end := textsections.TextSection{TextSectionName: "end", TextSectionColumns: []string{"key", "value"}}
+	end := textsections.TextSection{TextSectionName: "end", TextSectionColumns: []textsections.TextSectionColumnName{"key", "value"}}
 	end.TextSectionEntries = recordTextLines(
 		fmt.Sprintf("entries %d", len(record.RecordEntries)),
 		fmt.Sprintf("head %x", RecordHead(record)),
 		signature,
 	)
-	return textsections.TextSectionsWrite([]string{"CX host command record, see docs/Sandbox.md"}, []textsections.TextSection{run, entries, end})
+	return textsections.TextSectionsWrite([]textsections.TextSectionCommentText{"CX host command record, see docs/Sandbox.md"}, []textsections.TextSection{run, entries, end})
 }
 
 // recordTextLines returns one section entry per line.
 func recordTextLines(lines ...string) []textsections.TextSectionEntry {
 	entries := make([]textsections.TextSectionEntry, len(lines))
 	for index, line := range lines {
-		entries[index].TextSectionEntryText = line
+		entries[index].TextSectionEntryText = textsections.TextSectionEntryLineText(line)
 	}
 	return entries
 }
@@ -69,11 +69,11 @@ func recordTextIntegers(integers *[hostcommand.CommandIntegerCount]int64) string
 	return strings.Join(texts, ",")
 }
 
-// recordTextQuoted returns names quoted and joined by spaces.
-func recordTextQuoted(names []string) string {
-	texts := make([]string, len(names))
-	for index, name := range names {
-		texts[index] = strconv.Quote(name)
+// recordTextQuoted returns providerNames quoted and joined by spaces.
+func recordTextQuoted(providerNames []RecordProviderName) string {
+	texts := make([]string, len(providerNames))
+	for index, providerName := range providerNames {
+		texts[index] = fmt.Sprintf("%q", providerName)
 	}
 	return strings.Join(texts, " ")
 }

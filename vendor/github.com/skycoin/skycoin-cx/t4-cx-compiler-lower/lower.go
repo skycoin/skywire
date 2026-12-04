@@ -74,8 +74,11 @@ const (
 	ReasonCount
 )
 
+// FailureReasonText is how a report names a ReasonCode.
+type FailureReasonText string
+
 // ReasonNames names each ReasonCode for reports. Read only.
-var ReasonNames = [ReasonCount]string{
+var ReasonNames = [ReasonCount]FailureReasonText{
 	ReasonNone:                         "none",
 	ReasonOpcodeOutsideSubset:          "opcode outside subset",
 	ReasonOperandNotScalar:             "operand not scalar",
@@ -154,7 +157,7 @@ type state struct {
 	stateImage            ir.Image
 	stateFiles            map[ast.SourceFileGid]uint32
 	stateLocals           []ir.Local
-	stateLocalNames       map[string]uint32
+	stateLocalNames       map[ir.ImageNameText]uint32
 	stateReadOnly         []ir.Span
 	// stateReflectTable is the address of the type table of the reflect
 	// library in the data segment and stateReflectTypes the type number of
@@ -192,7 +195,7 @@ func Program(prgrm *ast.CXProgram) (ir.Image, []Failure) {
 		heapCap := pointerToUint32(min(ast.HeapCap(prgrm), opcodetable.EscapeOffsetFlag/2))
 		image, failures, _ = programLower(prgrm, heapCap)
 		image.ImageHeapSize = heapCap
-		image.ImageHeapSizeInit = pointerToUint32(min(opcodetable.HeapSizeInit, opcodetable.EscapeOffsetFlag/2))
+		image.ImageHeapSizeInit = pointerToUint32(min(prgrm.ProgramHeapInitialSizeOf(), opcodetable.EscapeOffsetFlag/2))
 	}
 	return image, failures
 }
@@ -206,7 +209,7 @@ func programLower(prgrm *ast.CXProgram, heapSize uint32) (ir.Image, []Failure, i
 		stateStackSize:  pointerToUint32(prgrm.Stack.Size),
 		stateDataStart:  pointerToUint32(prgrm.Data.StartsAt),
 		stateFiles:      map[ast.SourceFileGid]uint32{},
-		stateLocalNames: map[string]uint32{},
+		stateLocalNames: map[ir.ImageNameText]uint32{},
 	}
 	s.stateDataEnd = s.stateDataStart + pointerToUint32(prgrm.Data.Size)
 	opcodeTableBuild(&s.stateTable)
@@ -232,7 +235,7 @@ func programLower(prgrm *ast.CXProgram, heapSize uint32) (ir.Image, []Failure, i
 	}
 	functions := prgrm.CXProgramFunctionSlotCount()
 	image.ImageFuncs = make([]ir.Func, functions)
-	image.ImageFuncNames = make([]string, functions)
+	image.ImageFuncNames = make([]ir.ImageNameText, functions)
 	image.ImageEntryInit = ir.ImageFuncNone
 	image.ImageEntryMain = ir.ImageFuncNone
 
@@ -258,7 +261,7 @@ func programLower(prgrm *ast.CXProgram, heapSize uint32) (ir.Image, []Failure, i
 		if fn == nil {
 			continue
 		}
-		image.ImageFuncNames[functionIndex] = prgrm.CXProgramNameText(fn.Name)
+		image.ImageFuncNames[functionIndex] = ir.ImageNameText(prgrm.CXProgramNameText(fn.NameGid))
 		if fn.BuiltIn() {
 			continue
 		}
@@ -274,9 +277,9 @@ func programLower(prgrm *ast.CXProgram, heapSize uint32) (ir.Image, []Failure, i
 }
 
 // opcodeNumber returns the language number of a live opcode name.
-func opcodeNumber(name string) int {
-	row, found := opcodetable.OpcodeLifecycleLiveByName(name)
-	assert.InvariantTrue(found, "lower: opcode "+name+" is not live")
+func opcodeNumber(builtinName opcodetable.CXBuiltinName) int {
+	row, found := opcodetable.OpcodeLifecycleLiveByName(builtinName)
+	assert.InvariantTrue(found, "lower: opcode "+assert.ViolationText(builtinName)+" is not live")
 	return row.Number
 }
 
@@ -305,7 +308,7 @@ func (s *state) function(functionIndex uint32, fn *ast.CXFunction) (Failure, boo
 
 	lineCount := fn.ExpressionCount
 	if lineCount < 0 || lineCount > len(fn.Expressions) {
-		assert.InvariantTrue(false, "lower: ExpressionCount outside the expressions of "+s.stateProgram.CXProgramNameText(fn.Name))
+		assert.InvariantTrue(false, assert.ViolationText("lower: ExpressionCount outside the expressions of "+s.stateProgram.CXProgramNameText(fn.NameGid)))
 	}
 	expressionPc := make([]uint32, lineCount+1)
 	var code []ir.Instr
@@ -383,7 +386,7 @@ func (s *state) function(functionIndex uint32, fn *ast.CXFunction) (Failure, boo
 // jumpTarget clamps a target expression to lineCount, where the old loop
 // returns. A negative target would index out of range in the old loop.
 func jumpTarget(target int, lineCount int) int {
-	assert.InvariantTrue(target >= 0, fmt.Sprintf("lower: jump to expression %d", target))
+	assert.InvariantTrue(target >= 0, assert.ViolationText(fmt.Sprintf("lower: jump to expression %d", target)))
 	if target > lineCount {
 		return lineCount
 	}
@@ -615,16 +618,16 @@ func (s *state) identity(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, out
 		operandSet(&in, 2, destination)
 		return writeEnd(append(code, in), store), ReasonNone
 	}
-	code, value, reason := s.placeRead(code, source)
+	code, sourceOperand, reason := s.placeRead(code, source)
 	if reason != ReasonNone {
 		return code, reason
 	}
-	code, destination, store, reason := s.writeBegin(code, outputs[0], value.operandSize)
+	code, destination, store, reason := s.writeBegin(code, outputs[0], sourceOperand.operandSize)
 	if reason != ReasonNone {
 		return code, reason
 	}
-	in := ir.Instr{InstrOpcode: ir.OpcodeMove, InstrN: value.operandSize}
-	operandSet(&in, 0, value)
+	in := ir.Instr{InstrOpcode: ir.OpcodeMove, InstrN: sourceOperand.operandSize}
+	operandSet(&in, 0, sourceOperand)
 	operandSet(&in, 2, destination)
 	return writeEnd(append(code, in), store), ReasonNone
 }
@@ -723,7 +726,7 @@ func (s *state) call(code []ir.Instr, cxAtomicOp *ast.CXAtomicOperator, callee *
 		if code, source, reason = s.placeOf(code, signatureIndex); reason != ReasonNone {
 			return code, reason
 		}
-		var value operand
+		var sourceOperand operand
 		if byReference {
 			if signature.InnerReference(prgrm) {
 				return code, ReasonOperandByReference
@@ -732,14 +735,14 @@ func (s *state) call(code []ir.Instr, cxAtomicOp *ast.CXAtomicOperator, callee *
 			if code, in, reason = s.addressOf(code, source, true); reason != ReasonNone {
 				return code, reason
 			}
-			value = operand{operandOffset: s.scratch(machinePointerSize), operandSize: machinePointerSize}
-			operandSet(&in, 2, value)
+			sourceOperand = operand{operandOffset: s.scratch(machinePointerSize), operandSize: machinePointerSize}
+			operandSet(&in, 2, sourceOperand)
 			code = append(code, in)
-		} else if code, value, reason = s.placeRead(code, source); reason != ReasonNone {
+		} else if code, sourceOperand, reason = s.placeRead(code, source); reason != ReasonNone {
 			return code, reason
 		}
-		in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: destination.SlotOffset, InstrN: value.operandSize}
-		operandSet(&in, 0, value)
+		in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: destination.SlotOffset, InstrN: sourceOperand.operandSize}
+		operandSet(&in, 0, sourceOperand)
 		code = append(code, in)
 	}
 
@@ -779,14 +782,14 @@ func (s *state) callResults(code []ir.Instr, outputs []ast.CXTypeSignatureIndex,
 			code = append(code, in)
 			continue
 		}
-		value := operand{operandOffset: s.scratch(source.SlotSize), operandSize: source.SlotSize}
-		operandSet(&in, 2, value)
+		scratchOperand := operand{operandOffset: s.scratch(source.SlotSize), operandSize: source.SlotSize}
+		operandSet(&in, 2, scratchOperand)
 		code = append(code, in)
 		code = append(code, tail...)
 		code = append(code, ir.Instr{
 			InstrOpcode: ir.OpcodeAddressStore,
 			InstrD:      1,
-			InstrA:      value.operandOffset,
+			InstrA:      scratchOperand.operandOffset,
 			InstrC:      destination.placeOffset,
 			InstrM:      destination.placeConstant,
 			InstrN:      source.SlotSize,
@@ -1235,7 +1238,7 @@ func operandSet(in *ir.Instr, i int, lowered operand) {
 		in.InstrD = lowered.operandOffset
 		mode = ir.InstrModeFrameD
 	default:
-		assert.Unreachable(fmt.Sprintf("lower: operand slot %d", i))
+		assert.Unreachable(assert.ViolationText(fmt.Sprintf("lower: operand slot %d", i)))
 	}
 	if lowered.operandFrame {
 		in.InstrMode |= mode
@@ -1249,7 +1252,7 @@ func (s *state) file(file ast.SourceFileGid) uint32 {
 		return index
 	}
 	index := uint32(len(s.stateImage.ImageFileNames))
-	s.stateImage.ImageFileNames = append(s.stateImage.ImageFileNames, s.stateProgram.CXProgramSourceFileText(file))
+	s.stateImage.ImageFileNames = append(s.stateImage.ImageFileNames, ir.ImageNameText(s.stateProgram.CXProgramSourceFileText(file)))
 	s.stateFiles[file] = index
 	return index
 }
@@ -1368,25 +1371,25 @@ func (s *state) libraryCall(code []ir.Instr, cxAtomicOp *ast.CXAtomicOperator, c
 		if ast.CXTypeSignaturePassBy(prgrm, prgrm.CXTypeSignatureFromArrayGet(signatureIndex)) == opcodetable.PassByReference {
 			return code, ReasonOperandByReference
 		}
-		var value operand
-		if code, value, reason = s.read(code, signatureIndex); reason != ReasonNone {
+		var inputOperand operand
+		if code, inputOperand, reason = s.read(code, signatureIndex); reason != ReasonNone {
 			return code, reason
 		}
-		if value.operandSize != inputSlots[i].SlotSize {
+		if inputOperand.operandSize != inputSlots[i].SlotSize {
 			return code, ReasonOperandCount
 		}
-		in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: inputSlots[i].SlotOffset, InstrN: value.operandSize}
-		operandSet(&in, 0, value)
+		in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: inputSlots[i].SlotOffset, InstrN: inputOperand.operandSize}
+		operandSet(&in, 0, inputOperand)
 		code = append(code, in)
 	}
 	if call.InstrOpcode == ir.OpcodeFileReadAllText && len(outputs) > 0 {
 		// A failed read leaves the str output as it was, so it goes in first.
-		var value operand
-		if code, value, reason = s.read(code, outputs[0]); reason != ReasonNone {
+		var outputOperand operand
+		if code, outputOperand, reason = s.read(code, outputs[0]); reason != ReasonNone {
 			return code, reason
 		}
-		in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: outputSlots[0].SlotOffset, InstrN: value.operandSize}
-		operandSet(&in, 0, value)
+		in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: outputSlots[0].SlotOffset, InstrN: outputOperand.operandSize}
+		operandSet(&in, 0, outputOperand)
 		code = append(code, in)
 	}
 	code = append(code, call)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	"github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild"
 	chain "github.com/skycoin/skycoin-cx/t5-cx-runtime-chain"
 )
@@ -164,7 +165,7 @@ func chainSpecLoad(options chainOptions) (chain.Spec, string) {
 	}
 	spec, problem := chain.SpecRead(content)
 	if problem != nil {
-		return spec, problem.RefusalMessage
+		return spec, string(problem.RefusalDescriptionText)
 	}
 	chain.SpecMemoryApply(spec)
 	return spec, ""
@@ -182,7 +183,7 @@ func chainGenesisRun(options chainOptions) int {
 	}
 	step, chainProblem := chain.StepGenesis(astbuild.AST, spec)
 	if chainProblem != nil {
-		return chainFail(chainProblem.RefusalMessage)
+		return chainFail(chainProblem.RefusalDescriptionText)
 	}
 	return chainStepWrite(options, chainStateOutputDefault, step)
 }
@@ -204,10 +205,13 @@ func chainApplyRun(options chainOptions) int {
 	if _, _, _, _, start := runStart(nil); !start {
 		return valuetypes.CXSuccess
 	}
-	call := chain.Call{CallFunction: options.chainOptionsCall, CallArguments: options.chainOptionsRest}
+	call := chain.Call{CallFunction: chain.CallFunctionReferenceText(options.chainOptionsCall)}
+	for _, argument := range options.chainOptionsRest {
+		call.CallArguments = append(call.CallArguments, chain.CallArgumentText(argument))
+	}
 	step, chainProblem := chain.StepApply(state, spec, call)
 	if chainProblem != nil {
-		return chainFail(chainProblem.RefusalMessage)
+		return chainFail(chainProblem.RefusalDescriptionText)
 	}
 	return chainStepWrite(options, options.chainOptionsState, step)
 }
@@ -246,9 +250,9 @@ func chainCallsRead(path string) ([]chain.Call, string) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		call, problem := chain.CallParse(line)
+		call, problem := chain.CallParse(chain.CallLineText(line))
 		if problem != nil {
-			return nil, fmt.Sprintf("%s:%d: %s", path, number+1, problem.RefusalMessage)
+			return nil, fmt.Sprintf("%s:%d: %s", path, number+1, problem.RefusalDescriptionText)
 		}
 		calls = append(calls, call)
 	}
@@ -272,13 +276,17 @@ func chainCompile(sources []string) int {
 		return chainFail("a chain program takes no program arguments")
 	}
 	astbuild.AST.CxIrState.CxIrStateCompileTarget.CompileTargetChain = true
-	canonical, err := chain.SourcesCanonical(fileNames)
+	sourcePaths := make([]ast.CXSourceFilePathText, len(fileNames))
+	for index, fileName := range fileNames {
+		sourcePaths[index] = ast.CXSourceFilePathText(fileName)
+	}
+	canonical, err := chain.SourcesCanonical(sourcePaths)
 	if err != nil {
 		return chainFail(err.Error())
 	}
 	files := slices.Clone(sourceCode)
 	for index, source := range canonical {
-		fileNames[index], sourceCode[index] = source.SourceName, files[source.SourceIndex]
+		fileNames[index], sourceCode[index] = string(source.SourceName), files[source.SourceIndex]
 	}
 	if !parseProgram(compileOptions, fileNames, sourceCode) {
 		return valuetypes.CXCompilationError
@@ -313,7 +321,7 @@ func chainPublishRun(options chainOptions) int {
 	}
 	steps, entries, chainProblem := chain.LogPublish(astbuild.AST, spec, calls, secretKey)
 	if chainProblem != nil {
-		return chainFail(chainProblem.RefusalMessage)
+		return chainFail(chainProblem.RefusalDescriptionText)
 	}
 	output := options.chainOptionsOutput
 	if output == "" {
@@ -346,7 +354,7 @@ func chainReplayRun(options chainOptions) int {
 	}
 	entries, chainProblem := chain.LogRead(content)
 	if chainProblem != nil {
-		return chainFail(chainProblem.RefusalMessage)
+		return chainFail(chainProblem.RefusalDescriptionText)
 	}
 	if code := chainCompile(options.chainOptionsRest); code != valuetypes.CXSuccess {
 		return code
@@ -354,7 +362,7 @@ func chainReplayRun(options chainOptions) int {
 	steps, chainProblem := chain.LogReplay(astbuild.AST, spec, entries, publicKey)
 	chainStepsPrint(steps)
 	if chainProblem != nil {
-		fmt.Fprintf(os.Stderr, "cx chain: refused: %s\n", chainProblem.RefusalMessage)
+		fmt.Fprintf(os.Stderr, "cx chain: refused: %s\n", chainProblem.RefusalDescriptionText)
 		return chainExitRefused
 	}
 	return valuetypes.CXSuccess
@@ -368,7 +376,7 @@ func chainStepsPrint(steps []chain.Step) {
 	}
 }
 
-func chainFail(message string) int {
+func chainFail[ProblemText ~string](message ProblemText) int {
 	fmt.Fprintf(os.Stderr, "cx chain: %s\n", message)
 	return valuetypes.CXCompilationError
 }

@@ -94,10 +94,12 @@ func commandRunSlotOf(gid int64) *commandRunSlot {
 		return nil
 	}
 	index := uint64(uint32(gid))
-	if index >= uint64(len(OsprocLibrary.OsprocLibraryCommandRunSlots)) {
+	if index >= uint64(len(osprocCommandRunSlots)) {
 		return nil
 	}
-	slot := &OsprocLibrary.OsprocLibraryCommandRunSlots[index]
+	osprocCommandRunSlotsLock.Lock()
+	defer osprocCommandRunSlotsLock.Unlock()
+	slot := &osprocCommandRunSlots[index]
 	if !slot.commandRunUsed || uint32(uint64(gid)>>commandRunGidGenerationShift)&commandRunGenerationMax != slot.commandRunGeneration {
 		return nil
 	}
@@ -107,6 +109,8 @@ func commandRunSlotOf(gid int64) *commandRunSlot {
 // commandRunSlotRelease frees slot for the next process with a new
 // generation, so its old handle names nothing.
 func commandRunSlotRelease(slot *commandRunSlot) {
+	osprocCommandRunSlotsLock.Lock()
+	defer osprocCommandRunSlotsLock.Unlock()
 	generation := slot.commandRunGeneration + 1
 	if generation > commandRunGenerationMax {
 		generation = 1
@@ -116,6 +120,28 @@ func commandRunSlotRelease(slot *commandRunSlot) {
 	*slot = commandRunSlot{commandRunGeneration: generation}
 	slot.commandRunStdout.commandRunOutputBytes = stdout
 	slot.commandRunStderr.commandRunOutputBytes = stderr
+}
+
+// commandRunSlotTake marks the first free slot taken and returns its index,
+// -1 when every slot is taken.
+func commandRunSlotTake() int {
+	osprocCommandRunSlotsLock.Lock()
+	defer osprocCommandRunSlotsLock.Unlock()
+	for i := range osprocCommandRunSlots {
+		if !osprocCommandRunSlots[i].commandRunUsed {
+			osprocCommandRunSlots[i].commandRunUsed = true
+			return i
+		}
+	}
+	return -1
+}
+
+// commandRunSlotReturn frees a slot commandRunSlotTake took for a process
+// that did not start. Its generation stays, as no handle named it.
+func commandRunSlotReturn(slot *commandRunSlot) {
+	osprocCommandRunSlotsLock.Lock()
+	defer osprocCommandRunSlotsLock.Unlock()
+	slot.commandRunUsed = false
 }
 
 // commandRunSupported reports whether this build can start a process.
@@ -130,9 +156,10 @@ func commandRunSupported() bool {
 // VIOLATION STRHOT-368: B, the command words and directory to exec.Command as Go strings, #412.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func commandRunMake(prgrm *ast.CXProgram, command *ast.CXValue, dir *ast.CXValue) (*exec.Cmd, int32) {
-	pool := OsprocLibrary.OsprocLibraryCallPoolReset()
-	words, closed := osprocCommandSplit(pool, command.StrBytesGet(prgrm), OsprocLibrary.OsprocLibraryCommandWords[:0])
-	OsprocLibrary.OsprocLibraryCommandWords = words
+	pool := &prgrm.ProgramOsprocCallPool
+	pool.StringPoolReset()
+	words, closed := osprocCommandSplit(pool, command.StrBytesGet(prgrm), prgrm.ProgramOsprocCommandWords[:0])
+	prgrm.ProgramOsprocCommandWords = words
 	if !closed {
 		return nil, OsprocRunStartFailed
 	}
@@ -202,7 +229,7 @@ func commandRunOutputTrimmed(output []byte, maxSize int32) []byte {
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func OpOsprocRunOutputSplit(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	var stdout, stderr bytes.Buffer
-	sink := OsprocLibrary.OsprocLibraryTraceSink
+	sink := prgrm.ProgramOsprocTraceSink
 	var start time.Time
 	if sink != nil {
 		start = time.Now()
@@ -262,30 +289,25 @@ func commandRunStart(prgrm *ast.CXProgram, inputs []ast.CXValue) (int32, int64) 
 	if !commandRunSupported() {
 		return OsprocRunUnsupported, 0
 	}
-	index := -1
-	for i := range OsprocLibrary.OsprocLibraryCommandRunSlots {
-		if !OsprocLibrary.OsprocLibraryCommandRunSlots[i].commandRunUsed {
-			index = i
-			break
-		}
-	}
+	index := commandRunSlotTake()
 	if index < 0 {
 		return OsprocRunTableFull, 0
 	}
+	slot := &osprocCommandRunSlots[index]
 	cmd, runError := commandRunMake(prgrm, &inputs[0], &inputs[2])
 	if cmd == nil {
+		commandRunSlotReturn(slot)
 		return runError, 0
 	}
-	slot := &OsprocLibrary.OsprocLibraryCommandRunSlots[index]
 	limit := max(0, int(inputs[1].I32Get(prgrm)))
 	slot.commandRunStdout.commandRunOutputLimit = limit
 	slot.commandRunStderr.commandRunOutputLimit = limit
 	cmd.Stdout = &slot.commandRunStdout
 	cmd.Stderr = &slot.commandRunStderr
 	if err := cmd.Start(); err != nil {
+		commandRunSlotReturn(slot)
 		return OsprocRunStartFailed, 0
 	}
-	slot.commandRunUsed = true
 	slot.commandRunCommand = cmd
 	slot.commandRunDone = make(chan struct{})
 	go func(slot *commandRunSlot, cmd *exec.Cmd, done chan struct{}) {
@@ -363,11 +385,11 @@ func OpOsprocRunWait(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 // host gave the Go runtime, every variable of Node and none in a browser.
 // VIOLATION STRHOT-369: B, os.LookupEnv takes the name as a Go string and gives the value as one, #412.
 func OpOsprocEnvironmentVariableRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	name := inputs[0].StrBytesGet(prgrm)
-	value, found := "", false
-	if len(name) > 0 && bytes.IndexByte(name, '=') < 0 && bytes.IndexByte(name, 0) < 0 {
-		value, found = os.LookupEnv(unsafe.String(unsafe.SliceData(name), len(name)))
+	variableNameBytes := inputs[0].StrBytesGet(prgrm)
+	variableText, found := "", false
+	if len(variableNameBytes) > 0 && bytes.IndexByte(variableNameBytes, '=') < 0 && bytes.IndexByte(variableNameBytes, 0) < 0 {
+		variableText, found = os.LookupEnv(unsafe.String(unsafe.SliceData(variableNameBytes), len(variableNameBytes)))
 	}
-	outputs[0].StrBytesSet(prgrm, unsafe.Slice(unsafe.StringData(value), len(value)))
+	outputs[0].StrBytesSet(prgrm, unsafe.Slice(unsafe.StringData(variableText), len(variableText)))
 	outputs[1].BoolSet(prgrm, found)
 }

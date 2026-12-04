@@ -1,7 +1,6 @@
 package printer
 
 import (
-	"os"
 	"strconv"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
@@ -10,7 +9,7 @@ import (
 )
 
 // printerStackValueBadIndex is printed for a value whose index is out of range.
-const printerStackValueBadIndex = "<index out of range>"
+var printerStackValueBadIndex = []byte("<index out of range>")
 
 // printerStackHeader starts the dump.
 var printerStackHeader = []byte("\n===Callstack===\n")
@@ -18,14 +17,14 @@ var printerStackHeader = []byte("\n===Callstack===\n")
 // printerStackValueLine appends "\tfile:line : name() : value\n" for the
 // value of argTypeSig in the frame at fp. A value whose index is bad, often
 // the one that failed, prints as a placeholder instead of panicking again.
-func printerStackValueLine(dst []byte, prgrm *ast.CXProgram, fp valuetypes.Pointer, argTypeSig *ast.CXTypeSignature, name []byte) []byte {
+func printerStackValueLine(dst []byte, prgrm *ast.CXProgram, fp valuetypes.Pointer, argTypeSig *ast.CXTypeSignature, variableName []byte) []byte {
 	fileName, fileLine := ast.CXArgumentDebugFileLine(prgrm, argTypeSig.ArgDetails)
 	dst = append(dst, '\t')
 	dst = append(dst, fileName...)
 	dst = append(dst, ':')
 	dst = strconv.AppendInt(dst, int64(fileLine), 10)
 	dst = append(dst, " : "...)
-	dst = append(dst, name...)
+	dst = append(dst, variableName...)
 	dst = append(dst, "() : "...)
 	if offset, valid := ast.FinalOffsetChecked(prgrm, fp, argTypeSig); !valid || int(offset) >= len(prgrm.Memory) {
 		dst = append(dst, printerStackValueBadIndex...)
@@ -38,13 +37,13 @@ func printerStackValueLine(dst []byte, prgrm *ast.CXProgram, fp valuetypes.Point
 // printerStackSameName reports whether a and b name the same variable of the
 // same package.
 func printerStackSameName(a, b *ast.CXTypeSignature) bool {
-	return a.Name == b.Name && a.Package == b.Package
+	return a.NameGid == b.NameGid && a.Package == b.Package
 }
 
 // printerStackShown reports whether the expression argument sig is printed,
 // as an input when output is false.
 func printerStackShown(sig *ast.CXTypeSignature, operator *ast.CXFunction, output bool) bool {
-	if sig.Name == stringpool.StringGidNil || operator == nil {
+	if sig.NameGid == stringpool.StringGidNil || operator == nil {
 		return false
 	}
 	if !output {
@@ -105,7 +104,7 @@ func printerStackShownBefore(cxprogram *ast.CXProgram, op *ast.CXFunction, sig *
 // is appended to the format buffer and written at once, so the debug opcode
 // allocates nothing (#407).
 func StackPrint(cxprogram *ast.CXProgram) {
-	os.Stdout.Write(printerStackHeader)
+	cxprogram.ProgramStdoutWriterOf().Write(printerStackHeader)
 
 	// we're going backwards in the stack
 	fp := cxprogram.Stack.Pointer
@@ -113,7 +112,7 @@ func StackPrint(cxprogram *ast.CXProgram) {
 	for c := cxprogram.CallStackTop; c != valuetypes.InvalidPointer; c-- {
 		op := cxprogram.CxIrState.CXFunctionMng.CXFunctionGet(cxprogram.CallStack[c].Function)
 		fp -= op.Size
-		opName := cxprogram.CXProgramNameBytes(op.Name)
+		opName := cxprogram.CXProgramNameBytes(op.NameGid)
 
 		text := cxprogram.ProgramFormatBuffer[:0]
 		text = append(text, ">>> "...)
@@ -174,7 +173,7 @@ func StackPrint(cxprogram *ast.CXProgram) {
 			text = text[:exprsStart]
 		}
 
-		os.Stdout.Write(text)
+		cxprogram.ProgramStdoutWriterOf().Write(text)
 		cxprogram.ProgramFormatBuffer = text[:0]
 	}
 }
