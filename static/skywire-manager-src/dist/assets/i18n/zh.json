@@ -1807,7 +1807,9 @@
     "title": "选择语言"
   },
   "tabs-window": {
-    "title": "切换标签页"
+    "title": "切换标签页",
+    "more": "更多",
+    "more-label": "更多页面"
   },
   "vpn": {
     "title": "VPN 控制面板",

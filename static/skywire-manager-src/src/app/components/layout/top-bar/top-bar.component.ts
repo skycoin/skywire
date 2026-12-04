@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, ElementRef, ViewChild } from '@angular/core';
 import { Subscription, delay, of } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
 import { Router } from '@angular/router';
@@ -53,6 +53,81 @@ export interface TabButtonData {
    * selectedTabIndex) stay stable.
    */
   hidden?: boolean;
+  /**
+   * When true, the tab moves into the strip's "More" menu while the strip does
+   * not fit on one row.
+   */
+  collapsible?: boolean;
+}
+
+/**
+ * Watches a strip of tabs and reports when it no longer fits on one row. The
+ * width the full strip needs is measured while it is expanded and kept while
+ * collapsed, when those tabs are not rendered.
+ */
+class TabStripFit {
+  collapsed = false;
+  private observer?: ResizeObserver;
+  private strip?: HTMLElement;
+  private widthNeeded = 0;
+
+  constructor(private changed: () => void) { }
+
+  watch(strip: HTMLElement | undefined) {
+    if (strip === this.strip) {
+      return;
+    }
+    this.stop();
+    this.strip = strip;
+    if (!strip || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    this.observer = new ResizeObserver(() => this.check());
+    this.observer.observe(strip);
+  }
+
+  /** Expands the strip so it is measured again, as after a language change. */
+  remeasure() {
+    if (this.collapsed) {
+      this.collapsed = false;
+      this.changed();
+      this.check();
+    }
+  }
+
+  stop() {
+    this.observer?.disconnect();
+    this.observer = undefined;
+    this.strip = undefined;
+  }
+
+  private check() {
+    const strip = this.strip;
+    if (!strip || !this.observer) {
+      return;
+    }
+    const style = getComputedStyle(strip);
+    if (!this.collapsed) {
+      const gap = parseFloat(style.columnGap) || 0;
+      let width = 0;
+      Array.from(strip.children).forEach(child => {
+        const childWidth = child.getBoundingClientRect().width;
+        if (childWidth > 0) {
+          const childStyle = getComputedStyle(child);
+          width += childWidth + gap + (parseFloat(childStyle.marginLeft) || 0) + (parseFloat(childStyle.marginRight) || 0);
+          // Labels change width when the language changes.
+          this.observer!.observe(child);
+        }
+      });
+      this.widthNeeded = width;
+    }
+    const available = strip.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+    const collapsed = this.widthNeeded > available;
+    if (collapsed !== this.collapsed) {
+      this.collapsed = collapsed;
+      this.changed();
+    }
+  }
 }
 
 /**
@@ -247,6 +322,20 @@ export class TopBarComponent implements OnInit, OnDestroy {
   // Shows the Mac shortcut in the command palette hint.
   readonly paletteMac = paletteIsMac();
 
+  // Collapse the collapsible home tabs into the "More" menu when their strip
+  // does not fit on one row: the page tab strip and the node pages' home row.
+  readonly tabStripFit = new TabStripFit(() => this.changeDetectorRef.detectChanges());
+  readonly homeNavFit = new TabStripFit(() => this.changeDetectorRef.detectChanges());
+  get tabsCollapsible(): boolean {
+    return !!this.tabsData && this.tabsData.some(t => t.collapsible && !t.hidden);
+  }
+  @ViewChild('tabStrip') set tabStrip(el: ElementRef<HTMLElement> | undefined) {
+    this.tabStripFit.watch(el?.nativeElement);
+  }
+  @ViewChild('homeNavStrip') set homeNavStrip(el: ElementRef<HTMLElement> | undefined) {
+    this.homeNavFit.watch(el?.nativeElement);
+  }
+
   /** The same page in the server rendered UI at the root (pkg/visor/ui2). */
   get ui2Href(): string {
     const m = /^\/nodes\/([0-9a-f]{66})(?:\/([a-z-]+))?/.exec(this.router.url || '');
@@ -290,6 +379,8 @@ export class TopBarComponent implements OnInit, OnDestroy {
   ngOnInit() {
     this.langSubscriptionsGroup.push(this.languageService.currentLanguage.subscribe(lang => {
       this.language = lang;
+      this.tabStripFit.remeasure();
+      this.homeNavFit.remeasure();
       this.changeDetectorRef.markForCheck();
     }));
 
@@ -314,6 +405,8 @@ export class TopBarComponent implements OnInit, OnDestroy {
     this.refreshRequested.complete();
     this.optionSelected.complete();
     this.stopGettingVpnInfo();
+    this.tabStripFit.stop();
+    this.homeNavFit.stop();
   }
 
   // Start getting and showing the vpn info.
@@ -432,18 +525,24 @@ export class TopBarComponent implements OnInit, OnDestroy {
 
   openTabSelector() {
     // Create an option for every tab.
+    // Hidden tabs are left out, so remember which tab each option opens.
     const options: SelectableOption[] = [];
-    this.tabsData.forEach(tab => {
+    const optionTabIndexes: number[] = [];
+    this.tabsData.forEach((tab, i) => {
+      if (tab.hidden) {
+        return;
+      }
       options.push({
         label: tab.label,
         icon: tab.icon,
       });
+      optionTabIndexes.push(i);
     });
 
     // Open the option selection modal window.
     SelectOptionComponent.openDialog(this.dialog, options, 'tabs-window.title').afterClosed().subscribe((result: number) => {
       if (result) {
-        result -= 1;
+        result = optionTabIndexes[result - 1];
         if (result !== this.selectedTabIndex) {
           const destination = this.tabsData[result].linkParts;
           if (destination) {

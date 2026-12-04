@@ -155,6 +155,12 @@ $top-bar-height: 56px;
       }
     }
 
+    // The "More" button while the current page is one of its tabs.
+    .tab-button.more-tab-current {
+      opacity: 1 !important;
+      background: var(--sw-selected-bg) !important;
+    }
+
     .select-tab-button {
       opacity: 0.75 !important;
 
@@ -241,6 +247,11 @@ $top-bar-height: 56px;
   width: 100%;
   height: 1px;
   background-color: variables.$grey-separator;
+}
+
+// The current page in the "More" menu.
+.more-menu-current span {
+  font-weight: bold;
 }
 
 .flag {
