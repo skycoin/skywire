@@ -33,7 +33,9 @@
 //   stdin.close() ends it. A function there is a synchronous puller instead.
 // - opts.tty {cols, rows, onRaw} makes the child a terminal program: it finds
 //   its size, sets raw mode and hears of resizes through proc.tty(its id), and
-//   the parent resizes it with proc.resize(id, cols, rows).
+//   the parent resizes it with proc.resize(id, cols, rows). Its fds 0-2 stat
+//   as the terminal, a character device, except stdin with tty.stdinPiped,
+//   which stats as a pipe; without a tty all three stat as pipes.
 // - kill() interrupts through the child's own handler when it registered one,
 //   and otherwise, or with kill(true), stops it where it stands: exit 130.
 // - wait is the child's exit promise; the Go runtime's wasmExit resolves it.
@@ -86,7 +88,7 @@
 
 	function installDelegator() {
 		if (stdio.stdout && stdio.stdout.__procDelegator) return;
-		pageDefaults = { stdout: stdio.stdout, stderr: stdio.stderr, stdin: stdio.stdin };
+		pageDefaults = { stdout: stdio.stdout, stderr: stdio.stderr, stdin: stdio.stdin, terminal: stdio.terminal };
 		const out = (b) => deliver(active ? active.stdout : pageDefaults.stdout, b);
 		const err = (b) => deliver(active ? active.stderr : pageDefaults.stderr, b);
 		// stdin stays synchronous: it is a PULL the runtime makes mid-slice and
@@ -98,6 +100,7 @@
 		stdio.stdin = inp;
 		// A child with a stdin pipe has its fd 0 reads wait on it (jsfs).
 		stdio.stdinPipe = () => (active && active.stdinPipe >= 0 ? active.stdinPipe : -1);
+		stdio.terminal = (fd) => (active ? active.terminal(fd) : pageDefaults.terminal(fd));
 	}
 
 	const moduleCache = new Map(); // path -> WebAssembly.Module
@@ -463,6 +466,9 @@
 			stderr: opts.stderr || pageDefaults.stderr,
 			stdin: typeof opts.stdin === "function" ? opts.stdin : pageDefaults.stdin,
 			stdinPipe: stdinR,
+			// A child with a tty has its fds on that terminal, except a stdin
+			// its parent said is piped from elsewhere.
+			terminal: (fd) => !!opts.tty && !(fd === 0 && opts.tty.stdinPiped),
 			id,
 			env: Object.assign({}, env),
 			argv: argv.slice(),

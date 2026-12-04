@@ -91,6 +91,9 @@ type TTY struct {
 	// OnRaw, if set, is told each time the child turns raw mode on or off,
 	// so the parent's terminal can stop (or resume) cooking its input.
 	OnRaw func(raw bool)
+	// StdinPiped says the child's stdin comes from a pipe or file, not the
+	// terminal, so its fstat reports a pipe as Unix does for `a | b`.
+	StdinPiped bool
 }
 
 // Process is a started child.
@@ -182,6 +185,7 @@ func (c *Cmd) Start() (*Process, error) {
 			t := js.Global().Get("Object").New()
 			t.Set("cols", c.TTY.Cols)
 			t.Set("rows", c.TTY.Rows)
+			t.Set("stdinPiped", c.TTY.StdinPiped)
 			if on := c.TTY.OnRaw; on != nil {
 				t.Set("onRaw", fn(func(_ js.Value, args []js.Value) any {
 					on(len(args) > 0 && args[0].Truthy())

@@ -8,6 +8,7 @@ import (
 	"io"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall/js"
 	"time"
@@ -100,7 +101,7 @@ func (s *Shell) execExternal(ctx context.Context, args []string) (int, bool) {
 			if s.RawMode != nil {
 				s.RawMode(on)
 			}
-		}}
+		}, StdinPiped: !s.stdinFromShell(hc.Stdin)}
 	}
 	in, err := c.StdinPipe()
 	if err != nil {
@@ -254,4 +255,21 @@ func (s *Shell) execProgram(ctx context.Context, args []string, next interp.Exec
 // as execExternal looks for it, or "" when it is not there.
 func (s *Shell) programLookPath(hc *interp.HandlerContext, arg string) string {
 	return s.lookPath(arg, hc.Dir, envGet(hc.Env, "PATH"))
+}
+
+// stdinFromShell reports whether r is the shell's own input rather than a
+// pipe or file the command line put there. The interpreter hands commands
+// its input wrapped in a struct whose Reader field is what it was given.
+func (s *Shell) stdinFromShell(r io.Reader) bool {
+	if r == nil || s.stdin == nil {
+		return false
+	}
+	v := reflect.ValueOf(r)
+	if v.Kind() == reflect.Struct {
+		if f := v.FieldByName("Reader"); f.IsValid() && f.CanInterface() {
+			inner, _ := f.Interface().(io.Reader)
+			return inner == s.stdin
+		}
+	}
+	return r == s.stdin
 }
