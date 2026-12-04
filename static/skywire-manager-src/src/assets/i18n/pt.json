@@ -570,5 +570,44 @@
   },
   "tabs-window": {
     "title": "Alterar guia"
+  },
+  "skychat": {
+    "voice": {
+      "dial-state": {
+        "connecting": "Conectando…",
+        "calling": "Chamando…",
+        "ringing": "Tocando…",
+        "offline": "O contato está offline",
+        "declined": "Chamada recusada",
+        "busy": "O contato está ocupado",
+        "no-answer": "Sem resposta",
+        "failed": "A chamada falhou"
+      }
+    }
+  },
+  "ui2": {
+    "chat": {
+      "post-blocked": {
+        "banned": "Você foi banido deste grupo.",
+        "removed": "Este grupo foi removido.",
+        "muted": "Você foi silenciado neste grupo.",
+        "channel": "Somente administradores podem publicar neste canal.",
+        "read-only": "Este grupo é somente leitura."
+      }
+    },
+    "errors": {
+      "failed": "Erro: {{ error }}",
+      "request-failed": "A solicitação falhou ({{ status }}).",
+      "bad-request": "A solicitação não é válida.",
+      "unknown-action": "Ação desconhecida.",
+      "nothing-chosen": "Nada foi selecionado.",
+      "no-app-chosen": "Nenhum aplicativo foi selecionado.",
+      "nothing-to-forward": "Não há nada para encaminhar.",
+      "bad-reply": "A mensagem respondida não foi encontrada.",
+      "no-summary": "O visor não enviou nenhum resumo.",
+      "bad-metrics": "Não foi possível ler as métricas de transporte.",
+      "bad-service-list": "Não foi possível ler a lista de serviços: {{ error }}",
+      "app-not-removable": "A entrada {{ name }} não pode ser removida."
+    }
   }
 }

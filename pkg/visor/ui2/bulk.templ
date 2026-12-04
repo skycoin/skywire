@@ -58,7 +58,7 @@ templ BulkPanel(b Bulk) {
 									case r.Skip != "":
 										<span class="dim">{ T(ctx, r.Skip) }</span>
 									case r.Err != "":
-										<span class="error">{ r.Err }</span>
+										<span class="error">{ Failed(ctx, r.Err) }</span>
 									case r.Done:
 										<span class="ok">{ T(ctx, "nodes.bulk-apps.ok") }</span>
 									default:

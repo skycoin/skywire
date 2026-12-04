@@ -87,7 +87,7 @@ func (f Form) Contact() (contacts.Contact, error) {
 	for _, l := range lines(f.Keys) {
 		var pk cipher.PubKey
 		if err := pk.Set(l); err != nil {
-			return c, fmt.Errorf("key %q: %w", l, err)
+			return c, fmt.Errorf("%q: %w", l, err)
 		}
 		c.Keys = append(c.Keys, pk)
 	}

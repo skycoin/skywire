@@ -78,7 +78,7 @@ func (hv *Hypervisor) ui2RulesView(w http.ResponseWriter, r *http.Request, ctx *
 	rules, err := ctx.API.RoutingRules()
 	msg := ""
 	if err != nil {
-		msg = err.Error()
+		msg = hv.ui2ErrorText(r, err)
 	}
 	rs := ui2.SelectRules(r.PathValue("pk"), ui2.RulesOf(rules), ui2.ParseListQuery(r.FormValue), msg)
 	view := ui2.RulesView(rs)
@@ -112,7 +112,7 @@ func (hv *Hypervisor) ui2RouteGroups() http.HandlerFunc {
 		gs, err := ctx.API.RouteGroups()
 		msg := ""
 		if err != nil {
-			msg = err.Error()
+			msg = hv.ui2ErrorText(r, err)
 		}
 		hv.render(w, r, ui2.GroupsView(ui2.GroupsOf(gs), msg))
 	})
@@ -123,7 +123,7 @@ func (hv *Hypervisor) ui2RoutingPolicies() http.HandlerFunc {
 		s, err := ctx.API.RoutingPolicies()
 		msg := ""
 		if err != nil {
-			msg = err.Error()
+			msg = hv.ui2ErrorText(r, err)
 		}
 		hv.render(w, r, ui2.PoliciesView(ui2.PoliciesOf(s), msg))
 	})

@@ -169,7 +169,7 @@ templ PathView(q PathQuery) {
 			<p class="small dim">{ T(ctx, "routing.find.help") }</p>
 		}
 		<form class="bar path-form" hx-post={ VisorURL(q.PK, "routing") + "/" + pathView(q.Calc) } hx-target="#path-view" hx-swap="outerHTML">
-			<input class="mono filter" name="dst" value={ q.Dst } required placeholder={ pathPlaceholder(ctx, q.Calc) }/>
+			<input class="pk-input" name="dst" value={ q.Dst } required placeholder={ pathPlaceholder(ctx, q.Calc) }/>
 			<label class="small">{ T(ctx, "node.details.router-info.min-hops") } <input class="narrow-num" type="number" name="min" min="0" max="10" value={ q.MinHops }/></label>
 			<label class="small">{ T(ctx, "node.details.router-info.max-hops") } <input class="narrow-num" type="number" name="max" min="1" max="10" value={ q.MaxHops }/></label>
 			if q.Calc {

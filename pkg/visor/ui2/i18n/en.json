@@ -955,7 +955,17 @@
       "viz-incoming": "Incoming — peer",
       "viz-outgoing": "Outgoing — you",
       "connected": "Call connected",
-      "answered": "Call answered"
+      "answered": "Call answered",
+      "dial-state": {
+        "connecting": "Connecting…",
+        "calling": "Calling…",
+        "ringing": "Ringing…",
+        "offline": "The peer is offline",
+        "declined": "Call declined",
+        "busy": "The peer is busy",
+        "no-answer": "No answer",
+        "failed": "Call failed"
+      }
     },
     "rooms": "Rooms",
     "rooms-empty": "No rooms yet. Create one or join with an invite link.",
@@ -2381,12 +2391,31 @@
       "compose-close": "Close the large editor",
       "compose-help": "Enter adds a new line. Ctrl+Enter or Send sends.",
       "telegram": "Telegram",
-      "bridged-by": "Relayed from Telegram by {{ name }}"
+      "bridged-by": "Relayed from Telegram by {{ name }}",
+      "post-blocked": {
+        "banned": "You are banned from this group.",
+        "removed": "This group has been removed.",
+        "muted": "You are muted in this group.",
+        "channel": "Only admins can post in this channel.",
+        "read-only": "This group is read-only."
+      }
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",
       "visor-timeout": "The visor did not answer in time.",
-      "no-service-discovery": "The service discovery view is not available on this hypervisor."
+      "no-service-discovery": "The service discovery view is not available on this hypervisor.",
+      "failed": "Error: {{ error }}",
+      "request-failed": "The request failed ({{ status }}).",
+      "bad-request": "The request was not valid.",
+      "unknown-action": "Unknown action.",
+      "nothing-chosen": "Nothing was selected.",
+      "no-app-chosen": "No app was selected.",
+      "nothing-to-forward": "There is nothing to forward.",
+      "bad-reply": "The message being replied to could not be found.",
+      "no-summary": "The visor sent no summary.",
+      "bad-metrics": "The transport metrics could not be read.",
+      "bad-service-list": "The service list could not be read: {{ error }}",
+      "app-not-removable": "The {{ name }} entry cannot be removed."
     },
     "wallet-config": {
       "title": "Wallet storage",

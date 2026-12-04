@@ -285,10 +285,36 @@ func (hv *Hypervisor) ui2T(r *http.Request, key string, args ...string) string {
 // ui2ErrorText is err as a page shows it, in the page language when the
 // error is one the ui2 handlers make themselves.
 func (hv *Hypervisor) ui2ErrorText(r *http.Request, err error) string {
-	if errors.Is(err, errVisorTimeout) {
-		return hv.ui2T(r, "ui2.errors.visor-timeout")
+	if err == nil {
+		return ""
+	}
+	for _, e := range ui2ErrorKeys {
+		if errors.Is(err, e.err) {
+			return hv.ui2T(r, e.key)
+		}
 	}
 	return err.Error()
+}
+
+const (
+	errUI2UnknownAction    = ui2Err("unknown action")
+	errUI2NothingChosen    = ui2Err("nothing chosen")
+	errUI2NothingToForward = ui2Err("nothing to forward")
+	errUI2NoAppChosen      = ui2Err("no app chosen")
+)
+
+// ui2ErrorKeys are the translation keys of the errors the ui2 handlers make.
+var ui2ErrorKeys = []struct {
+	err error
+	key string
+}{
+	{errVisorTimeout, "ui2.errors.visor-timeout"},
+	{errUI2NoSummary, "ui2.errors.no-summary"},
+	{errUI2UnknownAction, "ui2.errors.unknown-action"},
+	{errUI2NothingChosen, "ui2.errors.nothing-chosen"},
+	{errUI2NothingToForward, "ui2.errors.nothing-to-forward"},
+	{errUI2NoAppChosen, "ui2.errors.no-app-chosen"},
+	{ui2.ErrBadReplyReference, "ui2.errors.bad-reply"},
 }
 
 // captureWriter takes a JSON handler's status and body while its headers,

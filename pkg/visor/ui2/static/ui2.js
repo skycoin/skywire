@@ -43,6 +43,11 @@ function ui2EmbedHref(href) {
 		t.className = 'show' + (isErr ? ' err' : '');
 		arm();
 	}
+	// failed is msg after the page language's error lead-in (ui2.Failed).
+	function failed(msg) {
+		var f = document.body.getAttribute('data-failed');
+		return f ? f.replace('{{ error }}', msg) : msg;
+	}
 	function arm() {
 		clearTimeout(toastTimer);
 		toastTimer = setTimeout(function () {
@@ -66,7 +71,7 @@ function ui2EmbedHref(href) {
 		fetch('api/csrf', { credentials: 'same-origin' })
 			.then(function (r) { return r.json(); })
 			.then(function (j) { token = j.csrf_token || ''; e.detail.issueRequest(true); })
-			.catch(function (err) { toast('csrf: ' + err, true); });
+			.catch(function (err) { toast(failed('csrf: ' + err), true); });
 	});
 	document.addEventListener('htmx:configRequest', function (e) {
 		if (e.detail.verb !== 'get' && token) e.detail.headers['X-CSRF-Token'] = token;
@@ -76,12 +81,14 @@ function ui2EmbedHref(href) {
 		if (e.detail.target && e.detail.target.id === 'toast') arm();
 	});
 
-	// The JSON handlers answer errors as {"error": "..."}.
+	// The JSON handlers answer errors as {"error": "..."}. The text after the
+	// translated lead-in may be the API's own English.
 	document.addEventListener('htmx:responseError', function (e) {
-		var x = e.detail.xhr, msg = x.status + ' ' + x.statusText;
+		var x = e.detail.xhr, msg = '';
 		if (x.status === 401) { window.location.href = ui2EmbedHref('login'); return; }
-		try { msg = JSON.parse(x.responseText).error || msg; } catch (_) { /* not JSON */ }
-		toast(msg, true);
+		try { msg = JSON.parse(x.responseText).error || ''; } catch (_) { /* not JSON */ }
+		if (msg) toast(failed(msg), true);
+		else toast((document.body.getAttribute('data-request-failed') || '{{ status }}').replace('{{ status }}', x.status), true);
 	});
 	document.addEventListener('htmx:sendError', function () { toast(document.body.getAttribute('data-unreachable'), true); });
 

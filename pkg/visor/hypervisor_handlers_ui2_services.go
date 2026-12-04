@@ -47,7 +47,7 @@ func (hv *Hypervisor) ui2ServiceDrill() http.HandlerFunc {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(httpTimeout + 5*time.Second)) //nolint:errcheck
 		svc := r.URL.Query().Get("service")
 		if hv.visor == nil {
-			hv.render(w, r, ui2.ServiceDrill(svc, "", "visor unavailable"))
+			hv.render(w, r, ui2.ServiceDrill(svc, "", hv.ui2T(r, "ui2.errors.visor-unavailable")))
 			return
 		}
 		b, err := hv.visor.fetchServiceDataCtx(r.Context(), svc, "/health")

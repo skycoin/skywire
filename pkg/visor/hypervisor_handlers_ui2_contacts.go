@@ -151,7 +151,7 @@ func (hv *Hypervisor) ui2ContactsImport() http.HandlerFunc {
 		l := ui2List(ctx, r.PathValue("pk"), "")
 		toast := ui2.Toast(hv.ui2T(r, "contacts.imported", "n", strconv.Itoa(n)), false)
 		if err != nil {
-			toast = ui2.Toast(err.Error(), true)
+			toast = ui2.Toast(hv.ui2ErrorText(r, err), true)
 		}
 		hv.render(w, r, ui2.ListView(l), ui2.Count(len(l.All), true), toast)
 	})

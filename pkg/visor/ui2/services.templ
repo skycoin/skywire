@@ -68,7 +68,7 @@ templ serviceRow(e visorapi.ServiceHealthEntry) {
 				<button class="icon-btn sm" type="button" hx-get={ "services/drill?service=" + k } hx-target="#svc-drill" hx-swap="innerHTML" title={ T(ctx, "services-health.drill") } aria-label={ T(ctx, "services-health.drill") }><span class="mi">unfold_more</span></button>
 			}
 			if e.Error != "" {
-				<div class="small error">{ e.Error }</div>
+				<div class="small error">{ Failed(ctx, e.Error) }</div>
 			}
 		</td>
 		<td data-label={ T(ctx, "services-health.status") }>{ e.Status }</td>

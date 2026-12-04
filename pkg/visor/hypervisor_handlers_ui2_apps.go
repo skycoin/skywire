@@ -153,7 +153,7 @@ func (hv *Hypervisor) ui2AppLogs() http.HandlerFunc {
 		lines, err := ctx.API.LogsSince(time.Now().Add(-24*time.Hour), name)
 		msg := ""
 		if err != nil {
-			msg = err.Error()
+			msg = hv.ui2ErrorText(r, err)
 			if st, e := ctx.API.App(name); e == nil && st.Status != appserver.AppStatusRunning {
 				msg = hv.ui2T(r, "apps.apps-list.unavailable-logs-error")
 			}
@@ -170,7 +170,7 @@ func (hv *Hypervisor) ui2AppHelp() http.HandlerFunc {
 		text, err := ctx.API.AppHelp(r.PathValue("app"))
 		msg := ""
 		if err != nil {
-			msg = err.Error()
+			msg = hv.ui2ErrorText(r, err)
 		}
 		hv.render(w, r, ui2.AppHelp(text, msg))
 	})
@@ -308,7 +308,7 @@ func (hv *Hypervisor) ui2AppRemove() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		name := r.PathValue("app")
 		if !ui2.AppRemovable(name) {
-			httputil.WriteJSON(w, r, http.StatusForbidden, errors.New("the "+name+" entry cannot be removed"))
+			httputil.WriteJSON(w, r, http.StatusForbidden, errors.New(hv.ui2T(r, "ui2.errors.app-not-removable", "name", name)))
 			return
 		}
 		if err := ctx.API.DeleteApp(name); err != nil {
@@ -339,7 +339,7 @@ func (hv *Hypervisor) ui2AppsBulk() http.HandlerFunc {
 		case "auto-off":
 			body = map[string]any{"autostart": false}
 		default:
-			httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New("unknown action"))
+			httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New(hv.ui2ErrorText(r, errUI2UnknownAction)))
 			return
 		}
 		var errs []string

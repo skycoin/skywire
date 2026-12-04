@@ -73,7 +73,7 @@ templ ServerPicker(p ServerPick) {
 		</p>
 		<form class="bar" hx-post={ p.url("/use") } hx-target="#vpn" hx-swap="outerHTML">
 			<input type="hidden" name="app" value={ p.App }/>
-			<input class="mono filter" name="srv" required minlength="66" maxlength="66" value={ p.Current } placeholder={ T(ctx, "skysocks-tab.select-server.manual-pk") } aria-label={ T(ctx, "skysocks-tab.select-server.manual-pk") }/>
+			<input class="pk-input" name="srv" required minlength="66" maxlength="66" value={ p.Current } placeholder={ T(ctx, "skysocks-tab.select-server.manual-pk") } aria-label={ T(ctx, "skysocks-tab.select-server.manual-pk") }/>
 			<button class="btn primary" type="submit">{ T(ctx, "skysocks-tab.select-server.use") }</button>
 		</form>
 		<input class="filter" type="search" name="q" value={ p.Q } placeholder={ T(ctx, "skysocks-tab.select-server.filter") } aria-label={ T(ctx, "skysocks-tab.select-server.filter") } hx-get={ p.url("/servers?app=" + p.App) } hx-trigger="input changed delay:300ms, search" hx-target="#app-panel" hx-swap="innerHTML"/>

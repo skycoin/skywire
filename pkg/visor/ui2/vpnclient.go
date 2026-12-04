@@ -95,14 +95,14 @@ func VPNClientOf(pk string, sum *visorapi.Summary, saved VPNSaved) VPNClient {
 
 // ServerRowsOf reads the hypervisor's /api/services answer, a map by key,
 // keeping the servers that offer one of the accept services.
-func ServerRowsOf(body []byte, accept []string) ([]ServerRow, string) {
+func ServerRowsOf(body []byte, accept []string) ([]ServerRow, error) {
 	var m map[string]struct {
 		PK       string   `json:"pk"`
 		Services []string `json:"services"`
 		Country  string   `json:"country"`
 	}
 	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, "bad service list: " + err.Error()
+		return nil, err
 	}
 	var rows []ServerRow
 	for _, e := range m {
@@ -113,7 +113,7 @@ func ServerRowsOf(body []byte, accept []string) ([]ServerRow, string) {
 			}
 		}
 	}
-	return rows, ""
+	return rows, nil
 }
 
 // appSet reads the app state as processAppData does.

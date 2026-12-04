@@ -66,7 +66,7 @@ func TestUI2Voice(t *testing.T) {
 
 	body = post("call", url.Values{"peer": {peer.Hex()}})
 	require.Equal(t, peer, api.dialed)
-	require.Contains(t, body, "ringing")
+	require.Contains(t, body, "Ringing…")
 
 	body = post("answer", url.Values{"call_id": {"c1"}})
 	require.Equal(t, "c1", api.answered)

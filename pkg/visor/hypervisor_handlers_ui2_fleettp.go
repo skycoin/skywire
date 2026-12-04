@@ -43,7 +43,7 @@ func (hv *Hypervisor) ui2FleetTps(body bool) http.HandlerFunc {
 		case cw.code != http.StatusOK:
 			f.Err = cw.errText()
 		case json.Unmarshal(cw.body.Bytes(), &m) != nil:
-			f.Err = "bad transport metrics"
+			f.Err = hv.ui2T(r, "ui2.errors.bad-metrics")
 		default:
 			f.Total, f.Returned, f.LiveTotal, f.Bandwidth, f.Partial = m.Total, m.Returned, m.Live, m.NetworkBandwidth, m.Partial
 			for _, row := range m.Metrics {

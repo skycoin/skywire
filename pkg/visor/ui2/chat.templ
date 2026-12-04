@@ -77,7 +77,7 @@ templ chatDirectMain(c Chat) {
 			} else {
 				<div class="tg-head-text">
 					<div class="tg-title">{ T(ctx, "ui2.chat.new-message") }</div>
-					<input class="mono tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off"/>
+					<input class="pk-input tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off"/>
 				</div>
 			}
 		</header>
@@ -467,7 +467,7 @@ templ chatRoomMain(c Chat) {
 					</div>
 				default:
 					if !c.Group.CanPost && c.Group.CannotPostReason != "" {
-						<div class="tg-compose tg-blocked">{ c.Group.CannotPostReason }</div>
+						<div class="tg-compose tg-blocked">{ c.PostBlockedText(ctx) }</div>
 					} else if c.SendBlocked(ctx) != "" {
 						<div class="tg-compose tg-blocked">{ c.SendBlocked(ctx) }</div>
 					} else {
@@ -559,7 +559,7 @@ templ ChatRoomInfo(c Chat) {
 			if c.Moderator() {
 				<form class="tg-info-sec tg-add" hx-post={ c.url("/groups/add-member") } hx-target="#chat-info" hx-swap="outerHTML">
 					<input type="hidden" name="group" value={ c.Group.ID }/>
-					<input class="mono" name="pk" required placeholder={ T(ctx, "skychat.add-member-pk") } aria-label={ T(ctx, "skychat.add-member-pk") }/>
+					<input class="pk-input" name="pk" required placeholder={ T(ctx, "skychat.add-member-pk") } aria-label={ T(ctx, "skychat.add-member-pk") }/>
 					<button class="btn sm" type="submit"><span class="mi">person_add</span>{ T(ctx, "skychat.add") }</button>
 				</form>
 				if len(c.Requests) > 0 {

@@ -88,7 +88,7 @@ func (hv *Hypervisor) ui2Settings(step ui2SettingsStep) http.HandlerFunc {
 		}
 		if step == ui2SettingsSave && len(changes) > 0 {
 			if _, err := ctx.API.SetSkyenv(edits); err != nil {
-				hv.render(w, r, ui2.SettingsPanel(s), ui2.Toast(err.Error(), true))
+				hv.render(w, r, ui2.SettingsPanel(s), ui2.Toast(hv.ui2ErrorText(r, err), true))
 				return
 			}
 			s.Saved = true

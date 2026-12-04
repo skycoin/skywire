@@ -167,6 +167,12 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .bar .filter { flex: 1 1 200px; max-width: 360px; }
+/* A public key input is wide enough for all 66 characters. It takes a row
+   of its own and scrolls inside itself on a screen narrower than the key. */
+input.pk-input { font-family: ui-monospace, monospace; min-width: min(100%, 68ch); }
+.bar input.pk-input { flex: 1 1 100%; }
+.narrow-form:has(input.pk-input), details.add .form:has(input.pk-input) { max-width: 720px; }
+.tg-info-sec.tg-add:has(input.pk-input) { flex-wrap: wrap; }
 form.inline { display: contents; }
 
 .btn {

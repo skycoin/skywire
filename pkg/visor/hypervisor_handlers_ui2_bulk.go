@@ -55,7 +55,7 @@ func (hv *Hypervisor) ui2Bulk(run bool) http.HandlerFunc {
 		}
 		b, ok := hv.ui2BulkForm(r)
 		if !ok {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New("unknown bulk action"))
+			httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New(hv.ui2ErrorText(r, errUI2UnknownAction)))
 			return
 		}
 		if !run {
@@ -76,7 +76,7 @@ func (hv *Hypervisor) ui2Bulk(run bool) http.HandlerFunc {
 			body = rewardconfig.Reward{RewardAddress: b.Address, AcceptRisk: b.AcceptRisk}
 		case ui2.BulkAdd, ui2.BulkStart, ui2.BulkStop:
 			if b.App == "" {
-				httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New("no app chosen"))
+				httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New(hv.ui2ErrorText(r, errUI2NoAppChosen)))
 				return
 			}
 		}

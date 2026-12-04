@@ -102,7 +102,7 @@ templ AlertsPanel(a Alerts) {
 						<li>
 							{ r.Channel } → <span class="mono">{ r.Target }</span>:
 							if r.Err != "" {
-								<span class="error">{ r.Err }</span>
+								<span class="error">{ Failed(ctx, r.Err) }</span>
 							} else {
 								<span class="ok">{ T(ctx, "ui2.alerts.result-ok") }</span>
 							}

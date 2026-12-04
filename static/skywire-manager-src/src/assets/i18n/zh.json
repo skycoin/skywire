@@ -955,7 +955,17 @@
       "viz-incoming": "接收：对方",
       "viz-outgoing": "发送：您",
       "connected": "通话已接通",
-      "answered": "已接听"
+      "answered": "已接听",
+      "dial-state": {
+        "connecting": "正在连接…",
+        "calling": "正在呼叫…",
+        "ringing": "对方振铃中…",
+        "offline": "对方不在线",
+        "declined": "对方拒绝了通话",
+        "busy": "对方正忙",
+        "no-answer": "无人接听",
+        "failed": "通话失败"
+      }
     },
     "rooms": "聊天室",
     "rooms-empty": "暂无聊天室。创建一个，或通过邀请链接加入。",
@@ -2381,12 +2391,31 @@
       "compose-close": "关闭大编辑器",
       "compose-help": "Enter 换行,Ctrl+Enter 或发送按钮发送。",
       "telegram": "Telegram",
-      "bridged-by": "由 {{ name }} 从 Telegram 转发"
+      "bridged-by": "由 {{ name }} 从 Telegram 转发",
+      "post-blocked": {
+        "banned": "你已被此群组封禁。",
+        "removed": "此群组已被删除。",
+        "muted": "你在此群组中已被禁言。",
+        "channel": "只有管理员可以在此频道发言。",
+        "read-only": "此群组为只读。"
+      }
     },
     "errors": {
       "visor-unavailable": "节点不可用。",
       "visor-timeout": "节点未及时响应。",
-      "no-service-discovery": "此 Hypervisor 上无法查看服务发现。"
+      "no-service-discovery": "此 Hypervisor 上无法查看服务发现。",
+      "failed": "错误：{{ error }}",
+      "request-failed": "请求失败（{{ status }}）。",
+      "bad-request": "请求无效。",
+      "unknown-action": "未知操作。",
+      "nothing-chosen": "未选择任何内容。",
+      "no-app-chosen": "未选择任何应用。",
+      "nothing-to-forward": "没有可转发的内容。",
+      "bad-reply": "找不到要回复的消息。",
+      "no-summary": "节点未发送摘要。",
+      "bad-metrics": "无法读取传输指标。",
+      "bad-service-list": "无法读取服务列表：{{ error }}",
+      "app-not-removable": "无法删除 {{ name }} 条目。"
     },
     "wallet-config": {
       "title": "钱包存储",

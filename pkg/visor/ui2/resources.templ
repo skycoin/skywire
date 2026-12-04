@@ -51,7 +51,7 @@ templ ResourceRows(rows []ResRow, sampled string) {
 								@treeLabel(r.Node, "resources")
 								<div class="mono small dim pk-text" title={ r.PK }>{ r.PK }</div>
 								if r.Err != "" {
-									<div class="small error">{ r.Err }</div>
+									<div class="small error">{ Failed(ctx, r.Err) }</div>
 								}
 							</td>
 							<td class="small" data-label={ T(ctx, "nodes.ip-location") }>

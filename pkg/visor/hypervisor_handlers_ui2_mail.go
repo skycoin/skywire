@@ -122,7 +122,7 @@ func (hv *Hypervisor) ui2MailDelete() http.HandlerFunc {
 		m := ui2MailOf(r, "list")
 		if err := ctx.API.MailDelete(m.Folder, m.MsgID); err != nil {
 			ui2MailLoad(ctx, &m)
-			hv.ui2MailRender(w, r, m, err.Error(), "err")
+			hv.ui2MailRender(w, r, m, hv.ui2ErrorText(r, err), "err")
 			return
 		}
 		ui2MailLoad(ctx, &m)
@@ -137,7 +137,7 @@ func (hv *Hypervisor) ui2MailMarkUnread() http.HandlerFunc {
 		m := ui2MailOf(r, "list")
 		if err := ctx.API.MailMarkUnread(m.Folder, m.MsgID); err != nil {
 			ui2MailLoad(ctx, &m)
-			hv.ui2MailRender(w, r, m, err.Error(), "err")
+			hv.ui2MailRender(w, r, m, hv.ui2ErrorText(r, err), "err")
 			return
 		}
 		ui2MailLoad(ctx, &m)
@@ -151,7 +151,7 @@ func (hv *Hypervisor) ui2MailRetry() http.HandlerFunc {
 		m.Folder = ui2.FolderOutbox
 		if err := ctx.API.MailRetry(m.MsgID); err != nil {
 			ui2MailLoad(ctx, &m)
-			hv.ui2MailRender(w, r, m, err.Error(), "err")
+			hv.ui2MailRender(w, r, m, hv.ui2ErrorText(r, err), "err")
 			return
 		}
 		// The attempt runs in the background. The Outbox shows how it went.
@@ -247,7 +247,7 @@ func (hv *Hypervisor) ui2MailEnable() http.HandlerFunc {
 		err := ctx.API.MailSetSettings(visorapi.MailSettingsUpdate{Enable: &on})
 		ui2MailLoad(ctx, &m)
 		if err != nil {
-			hv.ui2MailRender(w, r, m, err.Error(), "err")
+			hv.ui2MailRender(w, r, m, hv.ui2ErrorText(r, err), "err")
 			return
 		}
 		toast := hv.ui2T(r, "ui2.mail.turned-off")
@@ -271,7 +271,7 @@ func (hv *Hypervisor) ui2MailWhitelist() http.HandlerFunc {
 		}
 		ui2MailLoad(ctx, &m)
 		if err != nil {
-			hv.ui2MailRender(w, r, m, err.Error(), "err")
+			hv.ui2MailRender(w, r, m, hv.ui2ErrorText(r, err), "err")
 			return
 		}
 		hv.ui2MailRender(w, r, m, hv.ui2T(r, "ui2.mail.saved"))
@@ -298,7 +298,7 @@ func (hv *Hypervisor) ui2MailHelpers() http.HandlerFunc {
 		}
 		ui2MailLoad(ctx, &m)
 		if err != nil {
-			hv.ui2MailRender(w, r, m, err.Error(), "err")
+			hv.ui2MailRender(w, r, m, hv.ui2ErrorText(r, err), "err")
 			return
 		}
 		hv.ui2MailRender(w, r, m, hv.ui2T(r, "ui2.mail.saved"))
