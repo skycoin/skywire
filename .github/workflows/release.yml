@@ -27,6 +27,15 @@ jobs:
   create-release:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -34,10 +43,16 @@ jobs:
           # A tag like v1.3.104-alpha1 is a prerelease, never "Latest".
           pre=""
           case "${{ env.RELEASE_TAG }}" in *-*) pre="--prerelease" ;; esac
+          # Notes grouped by target, or GitHub's flat list when the tool fails.
+          if go run ./scripts/releasenotes -repo "${{ github.repository }}" -tag "${{ env.RELEASE_TAG }}" -out "$RUNNER_TEMP/notes.md"; then
+            notes=(--notes-file "$RUNNER_TEMP/notes.md")
+          else
+            notes=(--generate-notes)
+          fi
           gh release create "${{ env.RELEASE_TAG }}" $pre \
             --repo ${{ github.repository }} \
             --title "${{ env.RELEASE_TAG }}" \
-            --generate-notes || true
+            "${notes[@]}" || true
 
   wasm-module:
     # The js/wasm module, built once and published as release assets only:

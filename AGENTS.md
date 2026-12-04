@@ -117,6 +117,11 @@ Load an issue's comments before acting on it, not just its description.
 
 Branch from `develop`. Never push to `develop` directly.
 
+Release notes group merged pull requests by the prefix list in the title (see
+`scripts/releasenotes`). A change that makes operators do something on upgrade
+gets the label `release-note: action` or a line `Operators: <what to do>` in
+the pull request body, and it is listed under Needs action at the top.
+
 ## Working in this repository
 
 `go build .` at the repository root builds the single binary that holds every
