@@ -14,7 +14,46 @@ import (
 
 	skycipher "github.com/skycoin/skycoin/src/cipher"
 	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/deployment"
+	"github.com/skycoin/skywire/pkg/app/appserver/spec"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
+
+// TestWalletPagesNodeOnlyConfigured checks the cookie picks only a node the
+// operator configured, and that anything else reads the default node.
+func TestWalletPagesNodeOnlyConfigured(t *testing.T) {
+	common, err := visorconfig.NewCommon(nil, "", nil)
+	require.NoError(t, err)
+	conf := visorconfig.MakeBaseConfig(common, false, &deployment.Services{}, nil)
+	if conf.Launcher == nil {
+		conf.Launcher = &visorconfig.Launcher{}
+	}
+	conf.Launcher.Apps = append(conf.Launcher.Apps,
+		spec.AppConfig{Name: "skycoin-daemon", Args: []string{"skycoin", "daemon"}},
+		spec.AppConfig{Name: "skycoin-daemon-fiber", Args: []string{"skycoin", "daemon", "--port", "6430"}})
+	hv := &Hypervisor{visor: &Visor{conf: conf}}
+	def := walletNodeDefault()
+
+	node := func(cookie string) string {
+		req := httptest.NewRequest(http.MethodGet, "/wallet/pages/", nil)
+		req.AddCookie(&http.Cookie{Name: WalletPagesCoinNodeCookie, Value: url.QueryEscape(cookie), Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		return hv.walletPagesNode(req)
+	}
+	for cookie, want := range map[string]string{
+		"":                                 def,
+		"http://169.254.169.254/":          def,
+		"http://169.254.169.254/latest":    def,
+		"http://127.0.0.1:22/":             def,
+		"http://127.0.0.1:6420@evil.test/": def,
+		"gopher://127.0.0.1:6420":          def,
+		strings.ToUpper(def):               def,
+		"http://127.0.0.1:6420":            "http://127.0.0.1:6420",
+		"http://localhost:6430/":           "http://127.0.0.1:6430",
+	} {
+		require.Equal(t, want, node(cookie), cookie)
+	}
+}
 
 // walletPagesTestSeed is a throwaway seed. Nothing holds coins under it.
 const walletPagesTestSeed = "throwaway skywire test seed never funded abandon abandon abandon"

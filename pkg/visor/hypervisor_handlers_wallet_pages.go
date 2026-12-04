@@ -17,14 +17,19 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/skycoin/skycoin/src/api"
 	skycoinweb "github.com/skycoin/skycoin/src/skycoin-web/src/gui"
 	skycoinui2 "github.com/skycoin/skycoin/src/ui2"
+
+	"github.com/skycoin/skywire/pkg/app/appserver/spec"
+	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
 // WalletPagesCoinNodeCookie names the coin node the built-in wallet reads,
@@ -37,14 +42,7 @@ type walletNodeFetch func(method, path string, header map[string]string, body []
 
 // walletPages serves wallet/pages/<rest>. rest starts with "/".
 func (hv *Hypervisor) walletPages(w http.ResponseWriter, r *http.Request, rest string) {
-	// The node is the operator's choice, as the X-Skywire-Coin-Node header is
-	// for walletNodeProxy, behind the same session.
-	backend := walletNodeDefault()
-	if c, err := r.Cookie(WalletPagesCoinNodeCookie); err == nil {
-		if v, err := url.QueryUnescape(c.Value); err == nil && strings.TrimSpace(v) != "" {
-			backend = strings.TrimSpace(v)
-		}
-	}
+	backend := hv.walletPagesNode(r)
 	fetch := func(method, path string, header map[string]string, body []byte) (*coinNodeResp, error) {
 		if hv.visor == nil {
 			return nil, errWalletVisorNotReady
@@ -57,6 +55,84 @@ func (hv *Hypervisor) walletPages(w http.ResponseWriter, r *http.Request, rest s
 }
 
 var errWalletVisorNotReady = errors.New("visor not ready")
+
+// walletPagesNode is the node the pages read: the one the cookie names when
+// the operator configured it, the deployment default otherwise.
+func (hv *Hypervisor) walletPagesNode(r *http.Request) string {
+	chosen := ""
+	if c, err := r.Cookie(WalletPagesCoinNodeCookie); err == nil {
+		if v, err := url.QueryUnescape(c.Value); err == nil {
+			chosen = v
+		}
+	}
+	var apps []spec.AppConfig
+	if hv.visor != nil && hv.visor.conf != nil && hv.visor.conf.Launcher != nil {
+		apps = hv.visor.conf.Launcher.Apps
+	}
+	return walletNodeConfigured(chosen, walletNodesConfigured(apps))
+}
+
+// walletNodesConfigured are the nodes the operator configured: the
+// deployment's default node, first, and each skycoin-daemon app of the visor
+// at http://127.0.0.1:<port>, as the Angular wallet tab's "use local" sets it.
+func walletNodesConfigured(apps []spec.AppConfig) []string {
+	nodes := []string{walletNodeDefault()}
+	for _, a := range apps {
+		if a.Name == skyenv.SkycoinDaemonName || strings.HasPrefix(a.Name, skyenv.SkycoinDaemonName+"-") {
+			nodes = append(nodes, "http://127.0.0.1:"+strconv.Itoa(walletDaemonPort(a.Args)))
+		}
+	}
+	return nodes
+}
+
+// walletDaemonPort is a skycoin-daemon app's --port, 6420 when unset, read as
+// parseDaemonPort in the Angular wallet tab does.
+func walletDaemonPort(args []string) int {
+	for i, a := range args {
+		v, ok := strings.CutPrefix(a, "--port=")
+		if !ok && (a == "--port" || a == "-p") && i+1 < len(args) {
+			v, ok = args[i+1], true
+		}
+		if n, err := strconv.Atoi(v); ok && err == nil && n > 0 && n < 65536 {
+			return n
+		}
+	}
+	return 6420
+}
+
+// walletNodeConfigured is the entry of nodes that chosen names by scheme and
+// host, or nodes[0] when none does. The answer is always an entry of nodes, so
+// a request never names the host the hypervisor fetches from.
+func walletNodeConfigured(chosen string, nodes []string) string {
+	want, ok := walletNodeKey(chosen)
+	for _, n := range nodes {
+		if k, okN := walletNodeKey(n); ok && okN && k == want {
+			return n
+		}
+	}
+	return nodes[0]
+}
+
+// walletNodeKey is the lowercased scheme and host of a node address. A bare
+// host is taken as http, and localhost as 127.0.0.1.
+func walletNodeKey(node string) (string, bool) {
+	node = strings.TrimSpace(node)
+	if node == "" {
+		return "", false
+	}
+	if !strings.Contains(node, "://") {
+		node = "http://" + node
+	}
+	u, err := url.Parse(node)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	host := strings.ToLower(u.Host)
+	if h, p, err := net.SplitHostPort(host); err == nil && h == "localhost" {
+		host = net.JoinHostPort("127.0.0.1", p)
+	}
+	return strings.ToLower(u.Scheme) + "://" + host, true
+}
 
 // walletPagesWrites are the only writes the pages take. They carry public
 // data: the addresses and labels of browser wallets, and transactions the
