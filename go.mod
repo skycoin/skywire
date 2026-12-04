@@ -32,7 +32,7 @@ require (
 	github.com/0magnet/spheregraph v0.0.1-0.20261013221036-b8e448a97be5
 	github.com/0magnet/termanim v0.0.1-0.20261202205825-8dba2fb13e91
 	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261204170924-d1ad2c027c92
+	github.com/0magnet/websh v0.0.1-0.20261204200450-93a3c1bf5657
 	github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e
 	github.com/0magnet/winbox-go v0.0.1-0.20261202205908-4ad732ca8e93
 	github.com/0magnet/wisp v0.0.0-20261123111726-3f9b5e8027cd
