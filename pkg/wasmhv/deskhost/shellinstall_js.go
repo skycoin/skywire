@@ -28,9 +28,15 @@ const deskShellPath = "PATH=/usr/local/bin:/bin"
 
 // deskShellHTTPClient is the client a shell download of rawURL uses: SOCKS5
 // through the proxy env names, over the page's vnet, or nil for the
-// browser's fetch when env names none. It has no overall timeout, as a
-// program can take minutes to arrive over a mesh route.
+// browser's fetch when env names none. A URL on the page's own origin is
+// always the browser's fetch, as it needs no CORS and the server is right
+// there, so a desk installs what its own site serves (skywire.dev/dl/...)
+// without a round trip through a proxy exit. It has no overall timeout, as
+// a program can take minutes to arrive over a mesh route.
 func deskShellHTTPClient(rawURL string, env expand.Environ) *http.Client {
+	if _, own := sameOriginSrc(pageOrigin(), rawURL); own {
+		return nil
+	}
 	addr := socksAddrOf(proxyenv.For(rawURL, func(name string) string { return env.Get(name).String() }))
 	if addr == "" {
 		return nil
