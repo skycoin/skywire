@@ -91,15 +91,8 @@ func (c *Client) Connect(remoteConn net.Conn) error {
 
 	c.log.Debugf("Sent connection request for port %d", c.remotePort)
 
-	// Read response
-	buf := make([]byte, 32*1024)
-	n, err := remoteConn.Read(buf)
+	reply, err := ServerReplyRead(remoteConn)
 	if err != nil {
-		return fmt.Errorf("failed to read response: %w", err)
-	}
-
-	var reply serverReply
-	if err := json.Unmarshal(buf[:n], &reply); err != nil {
 		return fmt.Errorf("failed to parse response: %w", err)
 	}
 
