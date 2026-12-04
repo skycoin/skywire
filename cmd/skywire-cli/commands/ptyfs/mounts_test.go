@@ -22,7 +22,7 @@ func TestMountsArgsParse(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "rm", op)
 	require.True(t, filepath.IsAbs(dir))
-	require.True(t, strings.HasSuffix(dir, "/mnt/peer"))
+	require.True(t, strings.HasSuffix(dir, filepath.FromSlash("/mnt/peer")))
 
 	for _, bad := range [][]string{{"rm"}, {"ls", "x"}, {"add", "/x"}} {
 		_, _, err = mountsArgsParse(bad)
@@ -34,7 +34,9 @@ func TestMountsEntry(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	m, err := mountsEntry(pk.Hex(), "/mnt/peer/", "/", true)
 	require.NoError(t, err)
-	require.Equal(t, visorconfig.PtyFsMount{PK: pk, Dir: "/mnt/peer", ReadOnly: true}, m)
+	want, err := filepath.Abs("/mnt/peer")
+	require.NoError(t, err)
+	require.Equal(t, visorconfig.PtyFsMount{PK: pk, Dir: want, ReadOnly: true}, m)
 
 	m, err = mountsEntry(pk.Hex(), "/mnt/peer", "/srv", false)
 	require.NoError(t, err)
