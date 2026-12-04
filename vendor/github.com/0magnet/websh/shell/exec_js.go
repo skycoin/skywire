@@ -53,14 +53,17 @@ func (s *Shell) execExternal(ctx context.Context, args []string) (int, bool) {
 		return 126, true
 	}
 	// A program link (install) names a program in bottle's program store,
-	// fetched again first if the store has lost it.
+	// fetched again first if the store has lost it. A file under a store
+	// mount is a program in the store already, run by its key unread.
 	// Otherwise argv[0] keys the compiled program, and the stamp tells this
 	// file from the next one written there.
 	// Only a wasm module or a link is a program here; a text file on the
 	// PATH, or a path typed at the prompt, is not run (as bash will not run a
 	// file without its execute bit) but said to be what it is.
-	if l, ok := s.programLinkRead(bin); ok {
-		if err := s.programStoreEnsure(ctx, l, &hc); err != nil {
+	if key, ok := proc.StoreKeyOf(bin); ok {
+		c.Store = key
+	} else if l, ok := s.programLinkRead(bin); ok {
+		if err := s.programStoreEnsure(ctx, bin, l, &hc); err != nil {
 			Printf(hc.Stderr, "%s: %v\n", args[0], err)
 			return 126, true
 		}

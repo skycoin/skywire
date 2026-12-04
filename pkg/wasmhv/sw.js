@@ -18,7 +18,8 @@
 // install() re-precaches the fresh shell and activate() purges the prior build's
 // cache. Routine deploys need no manual edit here.
 
-const CACHE_VERSION = 'skywire-wasm-visor-__BUILD__';
+const CACHE_PREFIX = 'skywire-wasm-visor-';
+const CACHE_VERSION = CACHE_PREFIX + '__BUILD__';
 // The shell to precache is per serving context — the standalone wasm-visor
 // page and the hypervisor-served desk load different files — so the server
 // substitutes the list (a JSON array) along with the build fingerprint.
@@ -38,8 +39,11 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
+    // Only this worker's own older caches: the page keeps others beside it
+    // (bottle's program store, "bottle-programs", holds installed programs),
+    // and a deploy must not clear them.
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

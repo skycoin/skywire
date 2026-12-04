@@ -39,6 +39,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall/js"
+	"time"
 
 	"github.com/0magnet/afero"
 	"github.com/0magnet/websh/shell"
@@ -491,10 +492,18 @@ var registerVisorApplets = sync.OnceFunc(func() {
 	registerSkywireCmd()
 })
 
+// promptPoll and promptLimit are how often and how long a first command
+// waits for the prompt (waitPrompt, shell_ready.go).
+const (
+	promptPoll  = 10 * time.Millisecond
+	promptLimit = 15 * time.Second
+)
+
 // openShell mounts a websh session on el: the terminal, the shell, its
 // line editor and the progressive host, over the desk's shared filesystem,
 // with the visor's applets registered.
 func openShell(el js.Value) (*web.Session, error) {
+	deskStoreMount()
 	registerVisorApplets()
 	browser.Register()
 	registerMeshApplets()

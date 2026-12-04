@@ -99,3 +99,41 @@ func TestServiceWorkerShowsPushedAlerts(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// activateHarness activates the worker beside caches of an older build and
+// of other owners, and prints the caches left.
+const activateHarness = `
+const listeners = {};
+const kept = new Set(['skywire-wasm-visor-old', 'skywire-wasm-visor-test', 'bottle-programs', 'someone-else']);
+globalThis.self = { location: { origin: 'https://hv.test' }, addEventListener: (t, f) => { listeners[t] = f; }, clients: { claim: () => Promise.resolve() }, skipWaiting: () => Promise.resolve() };
+globalThis.caches = { keys: () => Promise.resolve([...kept]), delete: (k) => Promise.resolve(kept.delete(k)) };
+` + "%SW%" + `
+(async () => {
+	const waits = [];
+	listeners.activate({ waitUntil: (p) => waits.push(p) });
+	await Promise.all(waits);
+	console.log([...kept].sort().join(' '));
+})();
+`
+
+// TestServiceWorkerActivateKeepsOtherCaches: a new build clears its own
+// older caches and nothing else, so the programs a desk installed into
+// bottle's program store survive a deploy.
+func TestServiceWorkerActivateKeepsOtherCaches(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := filepath.Join(t.TempDir(), "sw.js")
+	sw := string(ServiceWorkerFor("test", nil))
+	if err := os.WriteFile(script, []byte(strings.Replace(activateHarness, "%SW%", sw, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, script).CombinedOutput() //nolint:gosec
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), "bottle-programs skywire-wasm-visor-test someone-else"; got != want {
+		t.Errorf("caches left %q, want %q", got, want)
+	}
+}
