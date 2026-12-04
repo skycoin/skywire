@@ -64,7 +64,7 @@ func (hv *Hypervisor) ui2ChangePassword() http.HandlerFunc {
 			return
 		}
 		// The change ends every session, so log in again.
-		w.Header().Set("HX-Redirect", "login")
+		w.Header().Set("HX-Redirect", ui2EmbedLocation(r, "login"))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

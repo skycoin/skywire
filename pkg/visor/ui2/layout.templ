@@ -4,10 +4,15 @@ package ui2
 // route in the Angular UI.
 templ Layout(title, classic string) {
 	<!DOCTYPE html>
-	<html lang={ From(ctx).Lang }>
+	<html lang={ From(ctx).Lang } data-embed?={ From(ctx).Embed }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			if From(ctx).Embed {
+				// embed=1 only drops the chrome inside a frame, as the Angular
+				// node page does, so a stray link opened in a tab keeps its menus.
+				<script>try{if(window.self===window.top)document.documentElement.removeAttribute('data-embed')}catch(e){}</script>
+			}
 			<meta name="ui2-base" content={ From(ctx).Base }/>
 			<base href={ From(ctx).Base }/>
 			// The in-tab visor's vnet service worker rewrites <base> to the page's
@@ -33,8 +38,12 @@ templ Layout(title, classic string) {
 						if From(ctx).HVPK != "" {
 							<a href={ templ.URL(VisorURL(From(ctx).HVPK, "info")) }>{ T(ctx, "nodes.local-visor-title") }</a>
 						}
-						<a href="rewards">{ T(ctx, "nodes.rewards-title") }</a>
-						<a href="resources">{ T(ctx, "nodes.resources-title") }</a>
+						// A browser tab has no host to measure and cannot reach the
+						// reward system (home-tabs.ts in the Angular UI).
+						if !From(ctx).Wasm {
+							<a href="rewards">{ T(ctx, "nodes.rewards-title") }</a>
+							<a href="resources">{ T(ctx, "nodes.resources-title") }</a>
+						}
 						if From(ctx).TPViz {
 							<a href="tp-viz/">{ T(ctx, "node.details.tpviz.title") }</a>
 						}
@@ -84,18 +93,38 @@ templ VisorLayout(pk, seg string) {
 				<div class="mono small dim key" data-copy={ pk } title={ T(ctx, "nodes.copy-key") }>{ pk }</div>
 			</div>
 		</div>
-		<nav class="tabs" aria-label={ T(ctx, "ui2.menu") }>
-			for _, t := range VisorTabs {
-				<a class={ "tab", templ.KV("active", t.Seg == seg) } href={ templ.URL(VisorURL(pk, t.Seg)) }>
+		<nav class="tabs" aria-label={ T(ctx, "ui2.menu") } data-tabs>
+			for _, t := range VisorTabsShown(ctx) {
+				<a class={ "tab", templ.KV("active", t.Seg == seg) } href={ templ.URL(t.URL(pk)) } data-tab={ t.Seg }>
 					<span class="mi">{ t.Icon }</span>
 					<span>{ T(ctx, t.Label) }</span>
 				</a>
 			}
+			@visorTabsMore(pk, seg)
 		</nav>
 		<section class="card">
 			{ children... }
 		</section>
 	}
+}
+
+// visorTabsMore holds the tabs that do not fit on one row, as the Angular top
+// bar's More menu does. ui2.js moves tabs between the row and the menu.
+templ visorTabsMore(pk, seg string) {
+	<div class="tab-more" data-tab-more hidden>
+		<button class="tab" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tab-more-menu" aria-label={ T(ctx, "tabs-window.more-label") } data-tab-more-toggle>
+			<span class="mi">more_horiz</span>
+			<span>{ T(ctx, "tabs-window.more") }</span>
+		</button>
+		<div class="tab-more-menu" id="tab-more-menu" role="menu" aria-label={ T(ctx, "tabs-window.more-label") } hidden>
+			for _, t := range VisorTabsShown(ctx) {
+				<a class={ "tab-more-item", templ.KV("active", t.Seg == seg) } role="menuitem" tabindex="-1" href={ templ.URL(t.URL(pk)) } data-tab={ t.Seg } hidden>
+					<span class="mi">{ t.Icon }</span>
+					<span>{ T(ctx, t.Label) }</span>
+				</a>
+			}
+		</div>
+	</div>
 }
 
 // NotPorted stands in for a tab the new UI does not have yet.
