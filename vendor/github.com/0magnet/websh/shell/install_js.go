@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"sort"
 	"strings"
@@ -234,12 +235,13 @@ func (s *Shell) programLinkRead(name string) (programLink, bool) {
 }
 
 // installUsage is install's usage line.
-const installUsage = "usage: install [-n NAME] URL [sha256=HEX] | install -l [--verify] | install --verify [NAME...]"
+const installUsage = "usage: install [-n NAME] [-d DIR] URL [sha256=HEX] | install -l [--verify] | install --verify [NAME...]"
 
-// runInstall is `install [-n NAME] URL [sha256=HEX]`, `install -l
-// [--verify]` and `install --verify [NAME...]`.
+// runInstall is `install [-n NAME] [-d DIR] URL [sha256=HEX]`, `install -l
+// [--verify]` and `install --verify [NAME...]`. With -d the module is kept as
+// DIR/NAME, such as on a host disk mounted with pty fs, not in the store.
 func runInstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []string) int {
-	var name, rawURL, want string
+	var name, dir, rawURL, want string
 	var list, verify bool
 	var names []string
 	for i := 0; i < len(args); i++ {
@@ -251,6 +253,9 @@ func runInstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args [
 		case a == "-n" && i+1 < len(args):
 			i++
 			name = args[i]
+		case a == "-d" && i+1 < len(args):
+			i++
+			dir = args[i]
 		case strings.HasPrefix(a, "sha256="):
 			want = strings.TrimPrefix(a, "sha256=")
 		case verify && !list:
@@ -281,6 +286,9 @@ func runInstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args [
 	var progress io.Writer
 	if s.IsTerminal != nil && s.IsTerminal(hc.Stderr) {
 		progress = hc.Stderr
+	}
+	if dir != "" {
+		return s.programInstallToDir(ctx, hc, name, dir, rawURL, want, progress)
 	}
 	l, err := s.programFetch(ctx, rawURL, want, hc.Env, progress)
 	if err != nil {
@@ -330,6 +338,9 @@ func runUninstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args
 	}
 	if err := s.FS.Remove(target); err != nil {
 		return fail(hc, "uninstall", err)
+	}
+	if l.Path != "" {
+		_ = s.FS.Remove(l.Path) //nolint:errcheck // a file on a disk that is gone stays there
 	}
 	if err := proc.StoreIndexSet(args[0], nil); err != nil {
 		return fail(hc, "uninstall", err)
@@ -403,7 +414,7 @@ func programState(l programLink, verify bool) string {
 func programInstalledList(s *Shell, hc *interp.HandlerContext, verify bool) int {
 	code := 0
 	for _, e := range s.programInstalled() {
-		state := programState(e.link, verify)
+		state := s.programLinkState(e.link, verify)
 		if state == "CORRUPT" {
 			code = 1
 		}
@@ -434,8 +445,12 @@ func programVerifyNamed(s *Shell, hc *interp.HandlerContext, names []string) int
 			continue
 		}
 		delete(want, name)
-		state := programState(e.link, true)
-		if state == "CORRUPT" {
+		state := s.programLinkState(e.link, true)
+		if state == "CORRUPT" && e.link.Path != "" {
+			code = 1
+			_ = s.FS.Remove(e.link.Path) //nolint:errcheck // fetched again on its next run
+			state = "CORRUPT, removed " + e.link.Path
+		} else if state == "CORRUPT" {
 			code = 1
 			_ = proc.StoreRemove(e.link.programLinkStoreKey()) //nolint:errcheck // fetched again on its next run
 			state = "CORRUPT, dropped from the store"
@@ -447,4 +462,120 @@ func programVerifyNamed(s *Shell, hc *interp.HandlerContext, names []string) int
 		code = 1
 	}
 	return code
+}
+
+// programFetchToFile downloads rawURL as programFetch does, but writes the
+// module, inflated, to file through the shell's filesystem instead of the
+// program store, so it can live on a mounted disk. It returns the link.
+func (s *Shell) programFetchToFile(ctx context.Context, rawURL, want, file string, env expand.Environ, progress io.Writer) (programLink, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return programLink{}, err
+	}
+	resp, err := s.programHTTPClient(rawURL, env).Do(req)
+	if err != nil {
+		return programLink{}, err
+	}
+	defer resp.Body.Close() //nolint:errcheck // read to the end or abandoned
+	if resp.StatusCode != http.StatusOK {
+		return programLink{}, fmt.Errorf("%s: %s", rawURL, resp.Status)
+	}
+	br := bufio.NewReaderSize(resp.Body, 64<<10)
+	head, _ := br.Peek(64 << 10) //nolint:errcheck // a short body is checked below
+	gz := len(head) >= 2 && head[0] == 0x1f && head[1] == 0x8b
+	if err := programHeadCheck(head, gz); err != nil {
+		return programLink{}, err
+	}
+	fetched := sha256.New()
+	counted := &programFetchCounter{w: progress}
+	src := io.TeeReader(io.TeeReader(br, fetched), counted)
+	if gz {
+		zr, err := gzip.NewReader(src)
+		if err != nil {
+			return programLink{}, err
+		}
+		src = io.LimitReader(zr, programWasmMax+1)
+	}
+	part := path.Join(path.Dir(file), "."+path.Base(file)+".part")
+	f, err := s.FS.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return programLink{}, err
+	}
+	written := sha256.New()
+	wasm, err := io.Copy(io.MultiWriter(f, written), src)
+	counted.done()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && wasm > programWasmMax {
+		err = fmt.Errorf("it inflates to more than %d bytes", programWasmMax)
+	}
+	sum := hex.EncodeToString(fetched.Sum(nil))
+	if err == nil && want != "" && !strings.EqualFold(want, sum) {
+		err = fmt.Errorf("sha256 is %s, want %s", sum, want)
+	}
+	if err != nil {
+		_ = s.FS.Remove(part) //nolint:errcheck // best effort
+		return programLink{}, err
+	}
+	if err := s.FS.Rename(part, file); err != nil {
+		_ = s.FS.Remove(part) //nolint:errcheck // best effort
+		return programLink{}, err
+	}
+	return programLink{URL: rawURL, SHA256: sum, Size: counted.n, Wasm: wasm, Gzip: gz, Path: file, PathSHA256: hex.EncodeToString(written.Sum(nil))}, nil
+}
+
+// programFileState is where a program kept as a file stands: "on disk",
+// "missing, fetched on next run" when the file is gone, and with verify
+// "on disk, verified" or "CORRUPT" by the file's hash.
+func (s *Shell) programFileState(l programLink, verify bool) string {
+	f, err := s.FS.Open(l.Path)
+	if err != nil {
+		return "missing, fetched on next run"
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	if !verify {
+		return "on disk"
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil || hex.EncodeToString(h.Sum(nil)) != l.PathSHA256 {
+		return "CORRUPT"
+	}
+	return "on disk, verified"
+}
+
+// programInstallToDir is install -d: the module goes to dir/name and the link
+// names that file.
+func (s *Shell) programInstallToDir(ctx context.Context, hc *interp.HandlerContext, name, dir, rawURL, want string, progress io.Writer) int {
+	if !path.IsAbs(dir) {
+		dir = path.Join(hc.Dir, dir)
+	}
+	if strings.ContainsAny(dir, " \t\n") {
+		return fail(hc, "install", fmt.Errorf("%q: a directory with spaces cannot be named in a link", dir))
+	}
+	if fi, err := s.FS.Stat(dir); err != nil || !fi.IsDir() {
+		return fail(hc, "install", fmt.Errorf("%s is not a directory", dir))
+	}
+	l, err := s.programFetchToFile(ctx, rawURL, want, path.Join(dir, name), hc.Env, progress)
+	if err != nil {
+		return fail(hc, "install", err)
+	}
+	target := path.Join(programInstallDir, name)
+	if err := s.FS.MkdirAll(programInstallDir, 0o755); err != nil {
+		return fail(hc, "install", err)
+	}
+	if err := afero.WriteFile(s.FS, target, []byte(l.String()), 0o755); err != nil {
+		return fail(hc, "install", err)
+	}
+	fmt.Fprintf(hc.Stdout, "installed %s: %.1f MB in %s, sha256 %s\n", target, float64(l.Wasm)/(1<<20), l.Path, l.SHA256) //nolint:errcheck // terminal output
+	return 0
+}
+
+// programLinkState is programState, or programFileState for a program kept
+// as a file.
+func (s *Shell) programLinkState(l programLink, verify bool) string {
+	if l.Path != "" {
+		return s.programFileState(l, verify)
+	}
+	return programState(l, verify)
 }

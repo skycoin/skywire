@@ -17,13 +17,17 @@ const programLinkMagic = "#!wasm-url "
 
 // programLink is an installed program: where it came from, the sha256 of the
 // bytes as fetched (its key in the program store), their size, the size of
-// the module they hold, and whether they are gzip.
+// the module they hold, and whether they are gzip. Path is set when install
+// -d kept the module as a file instead, such as on a mounted host disk, and
+// PathSHA256 is the sha256 of that file.
 type programLink struct {
-	URL    string
-	SHA256 string
-	Size   int64
-	Wasm   int64
-	Gzip   bool
+	URL        string
+	SHA256     string
+	Size       int64
+	Wasm       int64
+	Gzip       bool
+	Path       string
+	PathSHA256 string
 }
 
 // programLinkStoreKey is the link's key in the program store.
@@ -31,7 +35,11 @@ func (l programLink) programLinkStoreKey() string { return "sha256:" + l.SHA256 
 
 // String is the link as written to its file.
 func (l programLink) String() string {
-	return fmt.Sprintf("%s%s sha256=%s size=%d wasm=%d gzip=%t\n", programLinkMagic, l.URL, l.SHA256, l.Size, l.Wasm, l.Gzip)
+	line := fmt.Sprintf("%s%s sha256=%s size=%d wasm=%d gzip=%t", programLinkMagic, l.URL, l.SHA256, l.Size, l.Wasm, l.Gzip)
+	if l.Path != "" {
+		line += fmt.Sprintf(" path=%s filesha256=%s", l.Path, l.PathSHA256)
+	}
+	return line + "\n"
 }
 
 // programLinkParse reads a link from the start of a file, reporting false
@@ -63,6 +71,10 @@ func programLinkParse(head []byte) (programLink, bool) {
 			l.Wasm, _ = strconv.ParseInt(v, 10, 64) //nolint:errcheck // a bad size reads as unknown
 		case "gzip":
 			l.Gzip = v == "true"
+		case "path":
+			l.Path = v
+		case "filesha256":
+			l.PathSHA256 = v
 		}
 	}
 	if b, err := hex.DecodeString(l.SHA256); err != nil || len(b) != 32 {
