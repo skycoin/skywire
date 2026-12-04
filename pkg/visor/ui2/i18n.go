@@ -2,6 +2,7 @@
 package ui2
 
 import (
+	"embed"
 	"encoding/json"
 	"io/fs"
 	"strings"
@@ -53,15 +54,28 @@ func known(code string) bool {
 	return false
 }
 
-// Catalog is the Angular UI's translation files, flattened to dotted keys.
+//go:embed i18n/*.json
+var translations embed.FS
+
+// Translations is the <lang>.json files the pages are translated from.
+// TestTranslationsMatchAngular keeps them equal to the Angular UI's copies.
+func Translations() fs.FS {
+	sub, err := fs.Sub(translations, "i18n")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}
+
+// Catalog is the translation files, flattened to dotted keys.
 type Catalog struct {
 	fsys  fs.FS
 	mu    sync.Mutex
 	langs map[string]map[string]string
 }
 
-// NewCatalog reads assets/i18n/<lang>.json from fsys as each language is first
-// asked for. A nil fsys gives the keys themselves.
+// NewCatalog reads <lang>.json from fsys as each language is first asked
+// for. A nil fsys gives the keys themselves.
 func NewCatalog(fsys fs.FS) *Catalog {
 	return &Catalog{fsys: fsys, langs: map[string]map[string]string{}}
 }
@@ -90,7 +104,7 @@ func (c *Catalog) load(lang string) map[string]string {
 	if c.fsys == nil || !known(lang) {
 		return m
 	}
-	b, err := fs.ReadFile(c.fsys, "assets/i18n/"+lang+".json")
+	b, err := fs.ReadFile(c.fsys, lang+".json")
 	if err != nil {
 		return m
 	}

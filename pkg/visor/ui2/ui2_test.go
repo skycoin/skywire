@@ -84,8 +84,8 @@ func TestPickLang(t *testing.T) {
 
 func TestCatalogFallback(t *testing.T) {
 	c := NewCatalog(fstest.MapFS{
-		"assets/i18n/en.json": {Data: []byte(`{"ui2": {"classic": "Classic UI", "visors-count": "{{ n }} visors"}}`)},
-		"assets/i18n/zh.json": {Data: []byte(`{"ui2": {"theme": "主题"}}`)},
+		"en.json": {Data: []byte(`{"ui2": {"classic": "Classic UI", "visors-count": "{{ n }} visors"}}`)},
+		"zh.json": {Data: []byte(`{"ui2": {"theme": "主题"}}`)},
 	})
 	require.Equal(t, "Classic UI", c.Get("zh", "ui2.classic"), "a key zh lacks falls back to English")
 	require.Equal(t, "主题", c.Get("zh", "ui2.theme"))

@@ -14,7 +14,7 @@ templ Layout(title, classic string) {
 			// own directory (bottle vnet-sw.js rewriteBase), so it is set back here.
 			<script>(function(){var b=document.querySelector('base'),m=document.querySelector('meta[name=ui2-base]');if(b&&m)b.href=new URL(m.content,location.href).href})()</script>
 			<title>{ title } · Skywire</title>
-			<link rel="icon" type="image/png" href="assets/img/skywire-icon.png"/>
+			<link rel="icon" type="image/png" href={ Asset("skywire-icon.png") }/>
 			<script>try{var t=localStorage.getItem('hvui-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 			<link rel="stylesheet" href={ Asset("ui2.css") }/>
 			<script src={ Asset("htmx.min.js") } defer></script>
@@ -23,7 +23,7 @@ templ Layout(title, classic string) {
 		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-hvpk={ From(ctx).HVPK }>
 			<header class="top">
 				<a class="brand" href="./">
-					<img src="assets/img/skywire-icon.png" alt="" width="32" height="32"/>
+					<img src={ Asset("skywire-icon.png") } alt="" width="32" height="32"/>
 					<span>Skywire</span>
 				</a>
 				<button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="top-menu" aria-label={ T(ctx, "ui2.menu") } data-menu-toggle><span class="mi">menu</span></button>
