@@ -1,6 +1,7 @@
 package visor
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 // ui2PtyWhitelistAPI answers the pty whitelist calls from a real visor.
@@ -19,6 +21,12 @@ type ui2PtyWhitelistAPI struct {
 
 func (a *ui2PtyWhitelistAPI) PtyWhitelist() (*visorapi.PtyWhitelist, error) {
 	return a.v.PtyWhitelist()
+}
+
+func (a *ui2PtyWhitelistAPI) GetRuntimeConfig() ([]byte, error) { return a.v.GetRuntimeConfig() }
+
+func (a *ui2PtyWhitelistAPI) SetConfigFields(f map[string]json.RawMessage) ([]visorapi.ConfigFieldChange, error) {
+	return a.v.SetConfigFields(f)
 }
 
 func (a *ui2PtyWhitelistAPI) PtyWhitelistEdit(op string, pks []cipher.PubKey) (*visorapi.PtyWhitelist, error) {
@@ -65,4 +73,33 @@ func TestUI2PtyWhitelist(t *testing.T) {
 	form.Set("pk", "nope")
 	_, body = ui2HX(t, http.MethodPost, base+"/pty-whitelist/add", "application/x-www-form-urlencoded", form.Encode())
 	require.Contains(t, body, `class="show err"`)
+}
+
+// TestUI2PtyFsMounts adds and removes a saved mount from the terminal tab.
+func TestUI2PtyFsMounts(t *testing.T) {
+	v, path, _ := newPtyWhitelistVisor(t)
+	base := newUI2FakeServer(t, &ui2PtyWhitelistAPI{v: v})
+
+	code, body := ui2Do(t, ui2Req(t, http.MethodGet, base+"/terminal", "", ""))
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `id="pty-fs-mounts"`)
+	require.Contains(t, body, "No saved mounts.")
+
+	pk, _ := cipher.GenerateKeyPair()
+	form := url.Values{"pk": {pk.Hex()}, "dir": {"/mnt/peer/"}, "remote_root": {"/srv"}, "read_only": {"1"}}
+	code, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "Mount saved.")
+	require.Contains(t, body, pk.Hex())
+	require.Contains(t, body, "/mnt/peer")
+	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: "/mnt/peer", RemoteRoot: "/srv", ReadOnly: true}}, ptyFsMountsOnDisk(t, path))
+
+	form = url.Values{"pk": {pk.Hex()}, "dir": {"relative"}}
+	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
+	require.Contains(t, body, `class="show err"`)
+
+	form = url.Values{"dir": {"/mnt/peer"}}
+	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/rm", "application/x-www-form-urlencoded", form.Encode())
+	require.Contains(t, body, "Mount removed.")
+	require.Empty(t, ptyFsMountsOnDisk(t, path))
 }

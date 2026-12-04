@@ -18,6 +18,20 @@
       "transitive": "por um hypervisor conectado"
     }
   },
+  "pty-fs-mounts": {
+    "title": "Montagens pty fs",
+    "help": "Sistemas de arquivos de outros visors que este visor monta ao iniciar e mantém montados, pelo sftp do pty do par. O par deve permitir a chave deste visor.",
+    "pk-label": "Chave pública do par",
+    "dir-label": "Diretório local",
+    "remote-root-label": "Raiz remota (padrão /)",
+    "read-only": "somente leitura",
+    "add": "Adicionar",
+    "added": "Montagem salva.",
+    "remove": "Remover",
+    "remove-confirm": "Remover esta montagem? O visor a desmonta.",
+    "removed": "Montagem removida.",
+    "empty": "Nenhuma montagem salva."
+  },
   "common": {
     "save": "Salvar",
     "cancel": "Cancelar",

@@ -18,6 +18,20 @@
       "transitive": "über einen verbundenen Hypervisor"
     }
   },
+  "pty-fs-mounts": {
+    "title": "Pty-Dateisystem-Mounts",
+    "help": "Dateisysteme anderer Visors, die dieser Visor beim Start einhängt und eingehängt hält, über das Pty-sftp des Peers. Der Peer muss den Schlüssel dieses Visors zulassen.",
+    "pk-label": "Öffentlicher Schlüssel des Peers",
+    "dir-label": "Lokales Verzeichnis",
+    "remote-root-label": "Entferntes Wurzelverzeichnis (Standard /)",
+    "read-only": "schreibgeschützt",
+    "add": "Hinzufügen",
+    "added": "Mount gespeichert.",
+    "remove": "Entfernen",
+    "remove-confirm": "Diesen Mount entfernen? Der Visor hängt ihn aus.",
+    "removed": "Mount entfernt.",
+    "empty": "Keine gespeicherten Mounts."
+  },
   "common": {
     "save": "Speichern",
     "cancel": "Abbrechen",

@@ -18,6 +18,20 @@
       "transitive": "经由已连接的 hypervisor"
     }
   },
+  "pty-fs-mounts": {
+    "title": "Pty 文件系统挂载",
+    "help": "本 visor 启动时挂载并保持挂载的对端文件系统，通过对端的 pty sftp。对端必须允许本 visor 的密钥。",
+    "pk-label": "对端公钥",
+    "dir-label": "本地目录",
+    "remote-root-label": "远程根目录（默认 /）",
+    "read-only": "只读",
+    "add": "添加",
+    "added": "挂载已保存。",
+    "remove": "移除",
+    "remove-confirm": "移除此挂载？visor 会将其卸载。",
+    "removed": "挂载已移除。",
+    "empty": "没有已保存的挂载。"
+  },
   "common": {
     "open-full-page": "打开完整页面",
     "change-parked": "该 visor 当前离线。更改将在其重新上线后生效。",

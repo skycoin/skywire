@@ -1,6 +1,9 @@
 package ui2
 
-import "github.com/skycoin/skywire/pkg/visor/visorapi"
+import (
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+)
 
 // PtyWhitelist is the pty whitelist section of the terminal tab.
 type PtyWhitelist struct {
@@ -12,3 +15,20 @@ type PtyWhitelist struct {
 }
 
 func (wl PtyWhitelist) url(op string) string { return VisorURL(wl.PK, "pty-whitelist") + op }
+
+// PtyFsMounts is the saved pty fs mounts section of the terminal tab.
+type PtyFsMounts struct {
+	PK     string
+	Mounts []visorconfig.PtyFsMount
+	Err    string
+}
+
+func (s PtyFsMounts) url(op string) string { return VisorURL(s.PK, "pty-fs-mounts") + op }
+
+// ptyFsMountRemoteRoot is the remote root shown for m.
+func ptyFsMountRemoteRoot(m visorconfig.PtyFsMount) string {
+	if m.RemoteRoot == "" {
+		return "/"
+	}
+	return m.RemoteRoot
+}
