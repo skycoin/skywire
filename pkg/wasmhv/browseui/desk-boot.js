@@ -431,8 +431,8 @@
 	var DESK_TOUR_SEEN_KEY = 'skywire-desk-tour-seen';
 	var deskTourOffered = false;
 
-	function openDeskTourOnce(panel, opts) {
-		if (deskTourOffered || opts.deskTour === false) { return; }
+	function openDeskTourOnce(panel, deskTourWanted) {
+		if (deskTourOffered || !deskTourWanted) { return; }
 		deskTourOffered = true;
 		if (!panel || typeof panel.launch !== 'function') { return; }
 		var asked = null;
@@ -1531,7 +1531,7 @@
 										// this tab is not approved yet. See openPairingDocsIfUnpaired.
 										openPairingDocsIfUnpaired(panel, win, docsPort);
 									}
-									openDeskTourOnce(panel, opts);
+									openDeskTourOnce(panel, opts.deskTour !== false);
 									// One-shot subresources (the Material icon font above
 									// all) are a load-lottery on first paint: the tab opens
 									// the moment the port listens, dozens of asset fetches
@@ -1573,13 +1573,13 @@
 							});
 							return;
 						}
-						if (startVisor && n > 360) { openDeskTourOnce(panel, opts); return; } // ~3min — the autostarted visor never served a UI
+						if (startVisor && n > 360) { openDeskTourOnce(panel, opts.deskTour !== false); return; } // ~3min — the autostarted visor never served a UI
 						setTimeout(function () { waitHV(n + 1); }, 500);
 					})(0);
 				}
 				if (!opts.hvWindow) {
 					// No dashboard window to wait for, so the tour follows the boot windows.
-					setTimeout(function () { openDeskTourOnce(panel, opts); }, 3000);
+					setTimeout(function () { openDeskTourOnce(panel, opts.deskTour !== false); }, 3000);
 				}
 				// The docs tab, on its own schedule. `skywire doc serve` needs no
 				// visor and no dmsg — it renders the live cobra tree and the
