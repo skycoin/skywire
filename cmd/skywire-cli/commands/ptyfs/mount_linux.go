@@ -45,6 +45,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 // mountCmd flag storage.
@@ -71,6 +72,7 @@ func init() {
 		"how long the kernel may cache directory-entry lookups")
 	mountCmd.Flags().StringVar(&mountRemoteRoot, "remote-root", "/",
 		"absolute path on the remote to expose as the mount root")
+	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)
 	RootCmd.AddCommand(mountCmd, umountCmd)
 }
 
@@ -108,9 +110,9 @@ Unified transport (--transport, default auto):
 A target scheme that disagrees with an explicit --transport errors.
 
 Runs in the foreground. Send SIGINT (Ctrl-C) or SIGTERM to unmount
-and exit. For a background mount use 'nohup ... &' or a systemd
-unit — there is no daemonize flag by design (operators can compose
-their own supervision).`,
+and exit. With --persist the mount is saved in the visor config instead,
+and the visor process mounts it now and at every start (bare <pk> only).
+List or remove saved mounts with 'pty fs mounts'.`,
 	Args:                  cobra.ExactArgs(2),
 	SilenceErrors:         true,
 	SilenceUsage:          true,
@@ -119,6 +121,18 @@ their own supervision).`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		target := args[0]
 		mountpoint := args[1]
+
+		if mountPersist {
+			if mountStandalone || ptyfsTransport == internal.TransportTCP {
+				return fmt.Errorf("ptyfs: --persist mounts through the visor; it takes no --standalone or tcp transport")
+			}
+			_, rest := internal.SplitTargetScheme(target)
+			m, err := mountsEntry(rest, mountpoint, mountRemoteRoot, mountReadOnly)
+			if err != nil {
+				return err
+			}
+			return mountsSave(cmd, m)
+		}
 
 		// Pre-flight the mountpoint so the FUSE error doesn't bury the
 		// real cause ("does not exist" / "not a directory").
@@ -169,7 +183,7 @@ their own supervision).`,
 			}
 			myPK, mySK := resolvePTYFSIdentity(ptyfsSK, useVisorKey)
 			dial := func() (io.ReadWriteCloser, error) { return pty.DialSftpTCP(ctx, addr, myPK, mySK, rPK) }
-			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s@%s (tcp)", rPK, addr))
+			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s@%s (tcp)", rPK, addr), mountFlagOptions())
 
 		default:
 			// via-visor (auto/dmsg) or dmsg-standalone (--standalone).
@@ -188,7 +202,7 @@ their own supervision).`,
 				}
 				defer stop()
 				dial := func() (io.ReadWriteCloser, error) { return pty.DialSftpDmsg(ctx, dmsgC, rPK, skyenv.DmsgPtyPort) }
-				return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (dmsg-standalone)", rPK))
+				return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (dmsg-standalone)", rPK), mountFlagOptions())
 			}
 
 			// via-visor: bridge through the LOCAL visor's authorized dmsg
@@ -211,7 +225,7 @@ their own supervision).`,
 				}
 				return rwc, nil
 			}
-			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (via-visor)", rPK))
+			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (via-visor)", rPK), mountFlagOptions())
 		}
 	},
 }
@@ -243,6 +257,45 @@ var umountCmd = &cobra.Command{
 	},
 }
 
+// mountOptions are the per-mount settings runMount reads.
+type mountOptions struct {
+	remoteRoot        string
+	readOnly, debug   bool
+	attrTTL, entryTTL time.Duration
+}
+
+// mountFlagOptions returns the mount command's flags as mountOptions.
+func mountFlagOptions() mountOptions {
+	return mountOptions{remoteRoot: mountRemoteRoot, readOnly: mountReadOnly, debug: mountDebug,
+		attrTTL: mountAttrTTL, entryTTL: mountEntryTTL}
+}
+
+// MountRun mounts m for the visor (visor.Options.PtyFsMountRun). dial opens
+// the visor's own stream to the peer's pty port.
+func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Conn, error)) error {
+	if _, err := os.Stat(m.Dir); errors.Is(err, syscall.ENOTCONN) {
+		// A mount left by a visor that did not stop cleanly.
+		_, _ = exec.Command("fusermount", "-uz", m.Dir).CombinedOutput() //nolint:errcheck,gosec // fixed system binary, the dir is from the visor config
+	}
+	if err := os.MkdirAll(m.Dir, 0o750); err != nil {
+		return fmt.Errorf("ptyfs: mountpoint %s: %w", m.Dir, err)
+	}
+	sftpDial := func() (io.ReadWriteCloser, error) {
+		conn, err := dial()
+		if err != nil {
+			return nil, err
+		}
+		rwc, err := pty.OpenSftpConn(conn)
+		if err != nil {
+			_ = conn.Close() //nolint:errcheck,gosec
+			return nil, err
+		}
+		return rwc, nil
+	}
+	mo := mountOptions{remoteRoot: m.RemoteRoot, readOnly: m.ReadOnly, attrTTL: time.Second, entryTTL: time.Second}
+	return runMount(ctx, sftpDial, m.PK, m.Dir, fmt.Sprintf("%s (visor)", m.PK), mo)
+}
+
 // runMount wires an already-open sftp-subsystem stream → sftp.Client →
 // FUSE mount and blocks until ctx fires (Ctrl-C). The caller dialed +
 // ran the sftp-subsystem handshake (one of the three transport modes);
@@ -255,8 +308,9 @@ func runMount(
 	rPK cipher.PubKey,
 	mountpoint string,
 	display string,
+	mo mountOptions,
 ) error {
-	sr := &sftpRoot{dial: dial, remoteRoot: path.Clean(mountpoint_remote_default(mountRemoteRoot))}
+	sr := &sftpRoot{dial: dial, remoteRoot: path.Clean(mountpoint_remote_default(mo.remoteRoot))}
 	if _, _, err := sr.session(); err != nil {
 		return fmt.Errorf("ptyfs: sftp handshake: %w", err)
 	}
@@ -265,13 +319,13 @@ func runMount(
 	root := &sftpNode{root: sr}
 
 	opts := &fs.Options{
-		AttrTimeout:  &mountAttrTTL,
-		EntryTimeout: &mountEntryTTL,
+		AttrTimeout:  &mo.attrTTL,
+		EntryTimeout: &mo.entryTTL,
 	}
-	opts.MountOptions.Debug = mountDebug
+	opts.MountOptions.Debug = mo.debug
 	opts.MountOptions.Name = "skywire-ptyfs"
 	opts.MountOptions.FsName = rPK.String()
-	if mountReadOnly {
+	if mo.readOnly {
 		opts.MountOptions.Options = append(opts.MountOptions.Options, "ro")
 	}
 

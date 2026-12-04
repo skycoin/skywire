@@ -1806,7 +1806,8 @@ func configureLauncher(log *logging.Logger) {
 var wsPeers string
 
 // keepPersistentTransports carries over on a regen the transports set from the
-// dashboard or "config set". WebSocket ones come from WSPEERS, so they are not kept.
+// dashboard or "config set", and the pty fs mounts. WebSocket transports come
+// from WSPEERS, so they are not kept.
 func keepPersistentTransports() {
 	if !regenerate || oldConfCache == nil {
 		return
@@ -1816,6 +1817,7 @@ func keepPersistentTransports() {
 			conf.PersistentTransports = append(conf.PersistentTransports, pt)
 		}
 	}
+	conf.PtyFsMounts = oldConfCache.PtyFsMounts
 }
 
 // keepAutoconnect carries the autoconnect limits over a regenerate: they are

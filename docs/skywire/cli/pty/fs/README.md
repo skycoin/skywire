@@ -35,6 +35,7 @@ skywire cli pty fs
 ## Subcommands
 
 - [mount](mount/README.md) — Mount a peer visor's filesystem over the sftp subsystem
+- [mounts](mounts/README.md) — List or remove the mounts the visor keeps mounted
 - [umount](umount/README.md) — Unmount a previously-mounted pty fs (calls fusermount -u)
 
 ## Flags

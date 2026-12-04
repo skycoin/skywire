@@ -113,12 +113,14 @@ type Visor struct {
 	networkCtx    context.Context
 	networkCancel context.CancelFunc
 
-	ctx      context.Context // stored so RPC handlers can derive child contexts
-	conf     *visorconfig.V1
-	opts     Options
-	log      *logging.Logger
-	logstore logstore.Store
-	logBcast *logging.Broadcaster // fans entries out to gRPC StreamAppLogs subscribers
+	ctx  context.Context // stored so RPC handlers can derive child contexts
+	conf *visorconfig.V1
+	opts Options
+	// ptyFsMounts are the running pty_fs_mounts (pty_fs_mounts.go).
+	ptyFsMounts ptyFsMounts
+	log         *logging.Logger
+	logstore    logstore.Store
+	logBcast    *logging.Broadcaster // fans entries out to gRPC StreamAppLogs subscribers
 
 	// skyenvSeen is each mirrored setting as skywire.conf last saw it.
 	skyenvMu   sync.Mutex

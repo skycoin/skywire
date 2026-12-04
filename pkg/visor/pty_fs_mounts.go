@@ -1,0 +1,169 @@
+// Package visor pkg/visor/pty_fs_mounts.go c3-vis-core
+//
+// Keeps every entry of pty_fs_mounts mounted. Each mount runs in the
+// background and is retried with backoff while its peer is unreachable, so
+// boot never waits on one. Editing the list starts and stops mounts live.
+package visor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+)
+
+// PtyFsMountRun mounts a peer's filesystem and blocks until ctx ends or the
+// mount goes away. dial opens a stream to the peer's pty port as this visor.
+type PtyFsMountRun func(ctx context.Context, mount visorconfig.PtyFsMount, dial func() (net.Conn, error)) error
+
+// ptyFsMountRetryMin is the first wait after a failed mount; it doubles up
+// to ptyFsMountRetryMax.
+var ptyFsMountRetryMin = 5 * time.Second
+
+const (
+	ptyFsMountRetryMax = 5 * time.Minute
+	ptyFsMountStopWait = 5 * time.Second
+)
+
+// ptyFsMounts is the set of running mounts, keyed by local directory.
+type ptyFsMounts struct {
+	mu      sync.Mutex
+	ctx     context.Context // the visor's; nil until initPtyFsMounts
+	log     *logging.Logger
+	running map[string]*ptyFsMountRunning
+}
+
+type ptyFsMountRunning struct {
+	mount  visorconfig.PtyFsMount
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func initPtyFsMounts(ctx context.Context, v *Visor, log *logging.Logger) error {
+	if v.opts.PtyFsMountRun == nil {
+		return nil
+	}
+	v.ptyFsMounts.mu.Lock()
+	v.ptyFsMounts.ctx = ctx
+	v.ptyFsMounts.log = log
+	v.ptyFsMounts.mu.Unlock()
+	v.pushCloseStack("pty_fs_mounts", func() error {
+		v.ptyFsMountsReconcile(nil)
+		return nil
+	})
+	v.ptyFsMountsReconcile(v.conf.PtyFsMountsList())
+	return nil
+}
+
+// ptyFsMountsValidate checks the list a caller wants to save.
+func ptyFsMountsValidate(mounts []visorconfig.PtyFsMount) error {
+	seen := make(map[string]bool, len(mounts))
+	for _, m := range mounts {
+		if m.PK.Null() {
+			return errors.New("pty fs mount needs a pk")
+		}
+		if !filepath.IsAbs(m.Dir) {
+			return fmt.Errorf("pty fs mount dir %q is not an absolute path", m.Dir)
+		}
+		d := filepath.Clean(m.Dir)
+		if seen[d] {
+			return fmt.Errorf("two pty fs mounts at %s", d)
+		}
+		seen[d] = true
+	}
+	return nil
+}
+
+// ptyFsMountsSet saves the list and starts or stops mounts to match it.
+func (v *Visor) ptyFsMountsSet(mounts []visorconfig.PtyFsMount) error {
+	if err := ptyFsMountsValidate(mounts); err != nil {
+		return err
+	}
+	for i := range mounts {
+		mounts[i].Dir = filepath.Clean(mounts[i].Dir)
+	}
+	if err := v.conf.PtyFsMountsUpdate(mounts); err != nil {
+		return err
+	}
+	v.ptyFsMountsReconcile(mounts)
+	return nil
+}
+
+// ptyFsMountsReconcile stops mounts not in want, or changed, and starts the
+// rest. Before initPtyFsMounts it does nothing: the list is mounted at start.
+func (v *Visor) ptyFsMountsReconcile(want []visorconfig.PtyFsMount) {
+	s := &v.ptyFsMounts
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return
+	}
+	if s.running == nil {
+		s.running = map[string]*ptyFsMountRunning{}
+	}
+	wanted := make(map[string]visorconfig.PtyFsMount, len(want))
+	for _, m := range want {
+		wanted[m.Dir] = m
+	}
+	for dir, r := range s.running {
+		if m, ok := wanted[dir]; ok && m == r.mount {
+			continue
+		}
+		r.cancel()
+		select {
+		case <-r.done:
+		case <-time.After(ptyFsMountStopWait):
+			s.log.WithField("dir", dir).Warn("pty fs mount did not stop in time")
+		}
+		delete(s.running, dir)
+	}
+	for dir, m := range wanted {
+		if _, ok := s.running[dir]; ok {
+			continue
+		}
+		ctx, cancel := context.WithCancel(s.ctx)
+		r := &ptyFsMountRunning{mount: m, cancel: cancel, done: make(chan struct{})}
+		s.running[dir] = r
+		go v.ptyFsMountKeep(ctx, r)
+	}
+}
+
+// ptyFsMountKeep runs one mount, retrying with backoff until it ends cleanly
+// or ctx ends.
+func (v *Visor) ptyFsMountKeep(ctx context.Context, r *ptyFsMountRunning) {
+	defer close(r.done)
+	log := v.ptyFsMounts.log.WithField("dir", r.mount.Dir).WithField("pk", r.mount.PK.String())
+	addr := net.JoinHostPort(r.mount.PK.Hex(), strconv.Itoa(int(skyenv.DmsgPtyPort)))
+	dial := func() (net.Conn, error) {
+		if v.dmsgC == nil {
+			return nil, errors.New("dmsg client not available")
+		}
+		return v.dialDmsgHTTP(ctx, "tcp", addr)
+	}
+	wait := ptyFsMountRetryMin
+	for {
+		err := v.opts.PtyFsMountRun(ctx, r.mount, dial)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			log.Info("pty fs mount ended; it is mounted again at the next start")
+			return
+		}
+		log.WithError(err).Warnf("pty fs mount failed, retrying in %s", wait)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, ptyFsMountRetryMax)
+	}
+}

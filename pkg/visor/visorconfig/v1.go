@@ -105,6 +105,7 @@ type V1 struct {
 	PublicVisorConfig    *PublicVisorConfig           `json:"public_visor,omitempty"`
 	GeoIP                string                       `json:"geoip"`
 	PersistentTransports []tspec.PersistentTransports `json:"persistent_transports"`
+	PtyFsMounts          []PtyFsMount                 `json:"pty_fs_mounts,omitempty"`     // peer filesystems kept mounted, see `cli pty fs mounts`
 	ConfService          string                       `json:"conf_service,omitempty"`      // HTTP URL for config bootstrap service
 	ConfServiceDmsg      string                       `json:"conf_service_dmsg,omitempty"` // DMSG URL for config bootstrap service
 	// SurveyClientSK is the CLI-side identity used by
@@ -1081,6 +1082,31 @@ func (v1 *V1) GetHypervisors() []cipher.PubKey {
 	v1.mu.RLock()
 	defer v1.mu.RUnlock()
 	return append([]cipher.PubKey(nil), v1.Hypervisors...)
+}
+
+// PtyFsMount is a peer visor's filesystem, served by its sftp-over-pty
+// subsystem, that the visor mounts at Dir and keeps mounted.
+type PtyFsMount struct {
+	PK         cipher.PubKey `json:"pk"`
+	Dir        string        `json:"dir"`
+	RemoteRoot string        `json:"remote_root,omitempty"`
+	ReadOnly   bool          `json:"read_only,omitempty"`
+}
+
+// PtyFsMountsUpdate replaces pty_fs_mounts and writes the config.
+func (v1 *V1) PtyFsMountsUpdate(mounts []PtyFsMount) error {
+	v1.mu.Lock()
+	v1.PtyFsMounts = mounts
+	v1.mu.Unlock()
+
+	return v1.flush(v1)
+}
+
+// PtyFsMountsList returns a copy of pty_fs_mounts.
+func (v1 *V1) PtyFsMountsList() []PtyFsMount {
+	v1.mu.RLock()
+	defer v1.mu.RUnlock()
+	return append([]PtyFsMount(nil), v1.PtyFsMounts...)
 }
 
 // GetPersistentTransports gets persistent_transports from config

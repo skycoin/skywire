@@ -81,6 +81,7 @@ type v1JSON struct {
 	PublicVisorConfig    *PublicVisorConfig           `json:"public_visor,omitempty"`
 	GeoIP                string                       `json:"geoip"`
 	PersistentTransports []tspec.PersistentTransports `json:"persistent_transports"`
+	PtyFsMounts          []PtyFsMount                 `json:"pty_fs_mounts,omitempty"`
 	ConfService          string                       `json:"conf_service,omitempty"`
 	ConfServiceDmsg      string                       `json:"conf_service_dmsg,omitempty"`
 	SurveyClientSK       string                       `json:"survey_client_sk,omitempty"`
@@ -153,6 +154,7 @@ func (v *V1) UnmarshalJSON(data []byte) error {
 	v.PublicVisorConfig = mirror.PublicVisorConfig
 	v.GeoIP = mirror.GeoIP
 	v.PersistentTransports = mirror.PersistentTransports
+	v.PtyFsMounts = mirror.PtyFsMounts
 	v.ConfService = mirror.ConfService
 	v.ConfServiceDmsg = mirror.ConfServiceDmsg
 	v.SurveyClientSK = mirror.SurveyClientSK
