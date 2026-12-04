@@ -413,6 +413,8 @@
     "settings": "Einstellungen",
     "error": "Ein Fehler ist aufgetreten.",
     "stop-confirmation": "Anwendung wirklich anhalten?",
+    "remove-app": "Entfernen",
+    "remove-confirmation": "Diesen Anwendungseintrag aus der Visor-Konfiguration entfernen? Er wird zuvor angehalten.",
     "stop-selected-confirmation": "Ausgewählte Anwendung wirklich anhalten?",
     "disable-autostart-confirmation": "Auto-Start für diese Anwendung wirklich ausschalten?",
     "enable-autostart-confirmation": "Auto-Start für diese Anwendung wirklich einschalten?",

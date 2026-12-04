@@ -539,6 +539,8 @@
     "open": "Abrir",
     "error": "Se produjo un error y no fue posible realizar la operación.",
     "stop-confirmation": "¿Seguro que desea detener la aplicación?",
+    "remove-app": "Eliminar",
+    "remove-confirmation": "¿Eliminar esta entrada de aplicación de la configuración del visor? Se detiene antes.",
     "stop-selected-confirmation": "¿Seguro que desea detener las aplicaciones seleccionadas?",
     "disable-autostart-confirmation": "¿Seguro que desea deshabilitar el autoinicio de la aplicación?",
     "enable-autostart-confirmation": "¿Seguro que desea habilitar el autoinicio de la aplicación?",

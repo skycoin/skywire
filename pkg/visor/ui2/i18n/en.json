@@ -1495,6 +1495,8 @@
     "open": "Open",
     "error": "An error has occured and it was not possible to perform the operation.",
     "stop-confirmation": "Are you sure you want to stop the app?",
+    "remove-app": "Remove",
+    "remove-confirmation": "Remove this app entry from the visor config? It is stopped first.",
     "stop-selected-confirmation": "Are you sure you want to stop the selected apps?",
     "disable-autostart-confirmation": "Are you sure you want to disable autostart for the app?",
     "enable-autostart-confirmation": "Are you sure you want to enable autostart for the app?",
