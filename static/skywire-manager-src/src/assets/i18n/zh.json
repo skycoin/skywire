@@ -1495,6 +1495,8 @@
     "open": "打开",
     "error": "发生错误，无法执行该操作。",
     "stop-confirmation": "确定要停止该应用吗？",
+    "remove-app": "移除",
+    "remove-confirmation": "从 visor 配置中移除此应用条目？会先将其停止。",
     "stop-selected-confirmation": "确定要停止所选应用吗？",
     "disable-autostart-confirmation": "确定要禁用该应用的自动启动吗？",
     "enable-autostart-confirmation": "确定要启用该应用的自动启动吗？",

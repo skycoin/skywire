@@ -393,6 +393,8 @@
     "settings": "Configurações",
     "error": "Ocorreu um erro e não foi possível realizar a operação.",
     "stop-confirmation": "Tem certeza de que deseja parar o aplicativo?",
+    "remove-app": "Remover",
+    "remove-confirmation": "Remover esta entrada de aplicativo da configuração do visor? Ela é parada antes.",
     "stop-selected-confirmation": "Tem certeza de que deseja parar os aplicativos selecionados?",
     "disable-autostart-confirmation": "Tem certeza de que deseja desativar a inicialização automática do aplicativo?",
     "enable-autostart-confirmation": "Tem certeza de que deseja ativar a inicialização automática do aplicativo?",

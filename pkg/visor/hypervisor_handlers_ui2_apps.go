@@ -35,6 +35,7 @@ func (hv *Hypervisor) ui2AppsRoutes(r *httputil.Router) {
 	r.Put("/visors/{pk}/apps/{app}/flags", hv.ui2AppFlagsSave())
 	r.Put("/visors/{pk}/apps/{app}/state", hv.ui2AppPut("run", "status"))
 	r.Put("/visors/{pk}/apps/{app}/autostart", hv.ui2AppPut("autostart", "autostart"))
+	r.Delete("/visors/{pk}/apps/{app}", hv.ui2AppRemove())
 }
 
 // ui2CallAPI runs a JSON handler on body. On failure it passes the JSON error
@@ -298,6 +299,25 @@ func ui2FlagErr(f visorapi.AppFlag, val string) string {
 		}
 	}
 	return ""
+}
+
+// ui2AppRemove removes an app entry from the launcher config through the API
+// call behind `skywire cli visor app rm`. The base entries of the official
+// apps are refused, as the list does not offer the action for them.
+func (hv *Hypervisor) ui2AppRemove() http.HandlerFunc {
+	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		name := r.PathValue("app")
+		if !ui2.AppRemovable(name) {
+			httputil.WriteJSON(w, r, http.StatusForbidden, errors.New("the "+name+" entry cannot be removed"))
+			return
+		}
+		if err := ctx.API.DeleteApp(name); err != nil {
+			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
+			return
+		}
+		a := ui2LoadAppsFor(ctx, r)
+		hv.render(w, r, ui2.AppsRows(a), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
+	})
 }
 
 // ui2AppsBulk starts, stops or sets autostart on every ticked app, as the

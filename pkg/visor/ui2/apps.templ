@@ -131,6 +131,9 @@ templ appRow(a Apps, x App) {
 			} else {
 				<button class="icon-btn" type="button" hx-put={ a.url("/" + x.Name + "/state") } hx-vals='{"run":"1"}' hx-target="#apps-rows" hx-swap="outerHTML" title={ T(ctx, "apps.start-app") }><span class="mi">play_arrow</span></button>
 			}
+			if AppRemovable(x.Name) {
+				<button class="icon-btn" type="button" hx-delete={ a.url("/" + x.Name) } hx-confirm={ T(ctx, "apps.remove-confirmation") } hx-target="#apps-rows" hx-swap="outerHTML" hx-include="#apps-q" title={ T(ctx, "apps.remove-app") }><span class="mi">delete</span></button>
+			}
 		</td>
 	</tr>
 }

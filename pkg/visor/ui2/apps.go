@@ -2,6 +2,7 @@
 package ui2
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +56,14 @@ func isOfficial(name string) bool {
 		}
 	}
 	return false
+}
+
+// AppRemovable reports whether the list offers to remove the entry. The CLI
+// removes any entry, but the base entries of the official apps are the ones
+// a default config ships, so only their numbered instances and other apps
+// get the action.
+func AppRemovable(name string) bool {
+	return !slices.Contains(officialApps, name)
 }
 
 // AppsOf sorts the visor's apps into the two lists, by name.
