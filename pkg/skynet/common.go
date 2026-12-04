@@ -1,6 +1,11 @@
 // Package skynet pkg/skynet/common.go c2-app-skynet
 package skynet
 
+import (
+	"encoding/json"
+	"io"
+)
+
 // MaxRequestSize limits incoming request bodies to prevent memory exhaustion.
 const MaxRequestSize = 10 * 1024 * 1024 // 10 MB
 
@@ -32,3 +37,23 @@ type (
 	clientMsg   = ClientMsg
 	serverReply = ServerReply
 )
+
+// ServerReplyRead reads one ServerReply off r and nothing past it. The
+// forwarded service can speak first (an sshd or SMTP banner), so its bytes
+// may already follow the reply on the stream and must be left for the caller.
+func ServerReplyRead(r io.Reader) (ServerReply, error) {
+	var reply ServerReply
+	err := json.NewDecoder(byteReader{r}).Decode(&reply)
+	return reply, err
+}
+
+// byteReader hands the decoder one byte per Read. A JSON object ends at its
+// closing brace, so the decoder stops there without reading ahead.
+type byteReader struct{ r io.Reader }
+
+func (b byteReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	return b.r.Read(p[:1])
+}

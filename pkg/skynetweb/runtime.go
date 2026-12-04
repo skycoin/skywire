@@ -81,14 +81,9 @@ func PerformHandshake(conn net.Conn, port uint16) error {
 		return fmt.Errorf("skynet handshake: send request: %w", err)
 	}
 
-	respBuf := make([]byte, 32*1024)
-	n, err := conn.Read(respBuf)
+	reply, err := skynet.ServerReplyRead(conn)
 	if err != nil {
 		return fmt.Errorf("skynet handshake: read reply: %w", err)
-	}
-	var reply skynet.ServerReply
-	if err := json.Unmarshal(respBuf[:n], &reply); err != nil {
-		return fmt.Errorf("skynet handshake: parse reply: %w", err)
 	}
 	if reply.Error != nil {
 		return fmt.Errorf("skynet server error: %s", *reply.Error)
@@ -685,14 +680,9 @@ func PerformServiceHandshake(conn net.Conn, port uint16, service, host cipher.Pu
 	if _, err := conn.Write(req); err != nil {
 		return fmt.Errorf("skynet handshake: send request: %w", err)
 	}
-	respBuf := make([]byte, 32*1024)
-	n, err := conn.Read(respBuf)
+	reply, err := skynet.ServerReplyRead(conn)
 	if err != nil {
 		return fmt.Errorf("skynet handshake: read reply: %w", err)
-	}
-	var reply skynet.ServerReply
-	if err := json.Unmarshal(respBuf[:n], &reply); err != nil {
-		return fmt.Errorf("skynet handshake: parse reply: %w", err)
 	}
 	if reply.Error != nil {
 		return fmt.Errorf("skynet server error: %s", *reply.Error)

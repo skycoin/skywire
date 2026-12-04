@@ -26,6 +26,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/skynet"
 	types "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -286,13 +287,8 @@ func (v *Visor) connectRawTCPSkynet(remotePK cipher.PubKey, remotePort, localPor
 	}
 	v.log.Debugf("Raw TCP msg sent %s", clientMsgBytes)
 
-	buf := make([]byte, 32*1024)
-	n, err := remoteConn.Read(buf)
+	sReply, err := skynet.ServerReplyRead(remoteConn)
 	if err != nil {
-		return uuid.UUID{}, err
-	}
-	var sReply serverReply
-	if err := json.Unmarshal(buf[:n], &sReply); err != nil {
 		return uuid.UUID{}, err
 	}
 	v.log.Debugf("Received: %v", sReply)

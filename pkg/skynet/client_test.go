@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -236,4 +237,16 @@ func readN(t *testing.T, r io.Reader, n int) []byte {
 	_, err := io.ReadFull(r, buf)
 	require.NoError(t, err)
 	return buf
+}
+
+// TestServerReplyRead_LeavesServiceBytes covers a service that speaks first:
+// its banner follows the reply on the stream and must stay for the forward.
+func TestServerReplyRead_LeavesServiceBytes(t *testing.T) {
+	r := strings.NewReader("{}SSH-2.0-OpenSSH_9.6\r\n")
+	reply, err := ServerReplyRead(r)
+	require.NoError(t, err)
+	require.Nil(t, reply.Error)
+	rest, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, "SSH-2.0-OpenSSH_9.6\r\n", string(rest))
 }
