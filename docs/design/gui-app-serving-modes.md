@@ -103,6 +103,10 @@ Both apps are reachable through the control surface out of the box, so native
 
 - **wallet** → **no-process serverless**: the dashboard's `#/wallet` page, its
   node proxied by the HV over dmsg, wallets in the browser. Zero config, zero skycoin change.
+  The server rendered UI frames `wallet/pages/` instead: skycoin's own ui2
+  wallet in browser mode, the same localStorage wallets and in-page signing,
+  with balances and history rendered by the HV from public addresses
+  (`hypervisor_handlers_wallet_pages.go`).
 - **skychat** → **in-process, control-surface + own port**: runs in the visor
   and publishes its mux to the HV, *and* binds `--chataddr` (default
   `127.0.0.1:8001`). The HV path is what the chat tab uses; the port is what

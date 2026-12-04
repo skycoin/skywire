@@ -1974,6 +1974,7 @@
       "unknown": "Unknown",
       "tabs": {
         "public": "Public",
+        "history": "History",
         "favorites": "Favorites",
         "blocked": "Blocked"
       },

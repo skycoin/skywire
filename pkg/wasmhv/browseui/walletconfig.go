@@ -25,7 +25,8 @@ import (
 //	skywire-wallet-mode     browser | disk | service   (custody: browser | disk | remote)
 //	skywire-coin-nodes      JSON array of coin-node addresses (first = default)
 //	skywire-coin-node       the effective node the wallet uses (mirrors nodes[0]
-//	                        or the service address)
+//	                        or the service address). Also kept in a cookie of
+//	                        the same name for the built-in wallet at wallet/pages/
 //	skywire-wallet-service  remote skycoin-web server (service mode)
 //	skywire-wallet-dir      disk-custody seed-wallet store path (disk mode).
 //	                        The disk option is only offered when the embedder
@@ -99,7 +100,8 @@ button.rm{background:transparent;color:#9aa0a6;border:0;cursor:pointer;font:inhe
 <script>(function(){
 var K={mode:"skywire-wallet-mode",nodes:"skywire-coin-nodes",prim:"skywire-coin-node",svc:"skywire-wallet-service",proxy:"skywire-btc-proxy",dir:"skywire-wallet-dir"};
 function ls(k,d){try{return localStorage.getItem(k)||d;}catch(e){return d;}}
-function set(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+function set(k,v){try{localStorage.setItem(k,v);}catch(e){}if(k===K.prim){document.cookie=K.prim+"="+encodeURIComponent(v)+";SameSite=Strict"+(v?"":";Max-Age=0");}}
+if(ls(K.prim,""))set(K.prim,ls(K.prim,""));
 function $(id){return document.getElementById(id);}
 // isWasm is passed by the embedder via ?wasm=1 (BTC egress needs an exit there).
 var isWasm=/[?&]wasm=1/.test(location.search);

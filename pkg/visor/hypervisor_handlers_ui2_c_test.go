@@ -270,11 +270,11 @@ func TestUI2CatalogPage(t *testing.T) {
 }
 
 // TestUI2WalletHostsSkycoinWeb frames skycoin-web's own wallet once the app
-// serves it, and says what to do while it does not.
+// serves it, and the built-in wallet while it does not.
 func TestUI2WalletHostsSkycoinWeb(t *testing.T) {
 	base := newUI2FakeServer(t, &ui2FakeAPI{})
 	_, body := ui2Do(t, ui2Req(t, http.MethodGet, base+"/wallet", "", ""))
-	require.Contains(t, body, "Skycoin wallet app not configured")
+	require.Contains(t, body, `src="wallet/pages/"`)
 	require.NotContains(t, body, `src="wallet/web/"`)
 	require.NotContains(t, body, `#/wallet`, "no link to the Angular wallet")
 
@@ -282,6 +282,7 @@ func TestUI2WalletHostsSkycoinWeb(t *testing.T) {
 	t.Cleanup(func() { launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, nil) })
 	_, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/wallet", "", ""))
 	require.Contains(t, body, `src="wallet/web/"`)
+	require.NotContains(t, body, `src="wallet/pages/"`)
 }
 
 type ui2ChatSendAPI struct {

@@ -41,8 +41,8 @@ the rest can follow later.
 - [x] Hide host-only tabs on a wasm visor, and the host-bridge tab.
 - [x] Chat deep link `?join=<invite>`.
 - [x] VPN client UI (section VPN client below).
-- [ ] Built-in wallet that needs no process (`#/wallet`), or a decision to
-  drop it on the wasm visor.
+- [x] Built-in wallet that needs no process (`#/wallet`), at `wallet/pages/`
+  (section Built-in wallet below).
 - [ ] Dashboard tour (`hv-tour.js`, `hv-tour.md`) rewritten for ui2 pages.
 
 ### Stage 3. Point every caller at ui2
@@ -220,7 +220,7 @@ not serve, or is internal to Angular).
 | resources | host and process stats, history, GC | yes | |
 | terminal | dmsgpty terminal | yes | not checked on the wasm visor |
 | wallet | skycoin-web framed when the app runs, coin node config | yes | |
-| wallet | built-in wallet that needs no process | no | ui2 needs a running skycoin-web |
+| wallet | built-in wallet that needs no process | yes | see Built-in wallet |
 | wallet | skycoin-daemon instances on the wallet tab | partial | from apps and catalog only |
 | logs | runtime logs, level, module, search, pause | yes | |
 | settings | skyenv editor, offline alerts, push devices | yes | |
@@ -245,6 +245,33 @@ localStorage copy once, and the hypervisor merges it.
 | killswitch, get IP, DNS, minimum hops, data units | yes | |
 | remote access warning | yes | |
 | vpnlogin password gate | yes | login returns to the VPN page through `?next=` |
+
+### Built-in wallet (`#/wallet`)
+
+The wallet tab frames `wallet/pages/`, or skycoin-web's own pages at
+`wallet/web/` while that app runs in the hypervisor. `wallet/pages/` needs no
+visor key, so the desk and the CLI can open it as is. It serves skycoin's own
+server rendered wallet (`github.com/skycoin/skycoin/src/ui2`) in its browser
+wallet mode, over the dmsg node proxy the Angular wallet uses.
+
+Keys are handled as today. The wallets stay in the browser's localStorage in
+the Angular wallet's format, so a wallet made at `#/wallet` opens here. Seeds,
+passwords and keys stay in the page (`bw.js`) and the TinyGo cipher, which
+derive addresses and sign. The server renders balances, addresses,
+transactions and outputs from the public addresses the page posts, and
+broadcasts transactions the page signed. The node's wallet API is refused, the
+pages always run in browser mode, and the only writes they take are the
+`bw/`, `hw/list`, `tx/review` and `tx/broadcast` routes, behind the session
+and the CSRF check.
+
+| Feature | ui2 | Notes |
+|---|---|---|
+| list, create, load, encrypt, rename, delete, app password | yes | in the page |
+| balances, addresses, history, outputs, pending | yes | rendered by the hypervisor |
+| send, sign, broadcast, unsigned and raw transactions | yes | signed in the page |
+| Skywallet hardware wallet | partial | the pages and `hw/list` are served, not checked with a device |
+| coin node choice | partial | the deployment default or a skycoin-daemon app of this visor, named by the `skywire-coin-node` cookie. Any other node reads the default |
+| BTC and other coins | no | Skycoin only. The Angular wallet's coin picker needs skycoin-web |
 
 ### Wasm visor, desk and tours
 
