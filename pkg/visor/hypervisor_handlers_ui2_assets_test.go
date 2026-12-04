@@ -39,7 +39,8 @@ func TestUI2AssetsWithoutAngular(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	pages := []string{"/", "/uptime", "/services", "/rewards", "/resources", "/transports", "/network", "/settings",
-		"/visors/" + pk.Hex() + "/apps/catalog"}
+		"/visors/" + pk.Hex() + "/apps/catalog", "/visors/" + pk.Hex() + "/info?embed=1",
+		"/visors/" + pk.Hex() + "/chat?embed=1&join=" + url.QueryEscape("skychat://"+pk.Hex()+"/1b4e28ba-2fa1-11d2-883f-0016d3cca427")}
 	for _, tab := range ui2.VisorTabs {
 		pages = append(pages, "/visors/"+pk.Hex()+"/"+tab.Seg)
 	}

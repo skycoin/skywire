@@ -98,6 +98,9 @@ type Chat struct {
 	GMsgs    []visorapi.GroupMessage
 	AllGMsgs []visorapi.GroupMessage
 	Invite   string
+	// Join is the room address or invite of a ?join= link. The join dialog
+	// opens with it filled in and waits for a click.
+	Join string
 
 	// Notify is the skychat notification settings, nil on a skychat without them.
 	Notify *ChatNotify

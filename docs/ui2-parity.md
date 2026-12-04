@@ -33,10 +33,13 @@ Last audited against `develop` on 2026-12-03.
 The "missing" and "partial" lines in the tables below. These block removal,
 the rest can follow later.
 
-- [ ] Chrome-less mode `?embed=1` for desk windows.
-- [ ] `/nodes/local` and `/nodes/local/<tab>` alias for the serving visor.
-- [ ] Hide host-only tabs on a wasm visor, and the host-bridge tab.
-- [ ] Chat deep link `?join=<invite>`.
+- [x] Chrome-less mode `?embed=1` for desk windows. Inside a frame it drops
+  the top bar and the page frame and keeps the visor tabs. Links, forms,
+  htmx history and redirects keep `embed=1`. The root still sends
+  `/?embed=1` to `angular/` until stage 3.
+- [x] `/nodes/local` and `/nodes/local/<tab>` alias for the serving visor.
+- [x] Hide host-only tabs on a wasm visor, and the host-bridge tab.
+- [x] Chat deep link `?join=<invite>`.
 - [ ] VPN client UI (section VPN client below), or a decision to drop it.
 - [ ] Built-in wallet that needs no process (`#/wallet`), or a decision to
   drop it on the wasm visor.
@@ -125,7 +128,7 @@ not serve, or is internal to Angular).
 | top bar | "Try ui2" link | n/a | goes with Angular |
 | layout | command palette (Ctrl+K over visors, pages, tabs and actions) | no | ui2 Ctrl+K only searches chats on the chat tab |
 | layout | visor switcher that keeps the tab | no | |
-| layout | tab chooser on narrow screens | yes | ui2 scrolls the tab bar |
+| layout | tab chooser on narrow screens | yes | a More menu holds the tabs that do not fit, phones scroll the tab bar |
 | layout | snackbars, confirmation dialogs | yes | toast, hx-confirm |
 | layout | refresh button and refresh rate | yes | |
 | services | client error reporter (`/api/client-log`) | no | minor |
@@ -204,7 +207,7 @@ not serve, or is internal to Angular).
 | chat | DMs, rooms, password, voice, live updates over SSE | yes | |
 | chat | voice spectrogram | no | |
 | chat | deep link `?peer=` | yes | |
-| chat | deep link `?join=<invite>` | no | the desk and tour use it |
+| chat | deep link `?join=<invite>` | yes | fills in the join dialog, joining takes a click |
 | mail | mailbox, compose, settings, whitelist, retry | yes | |
 | contacts | list, add, edit, delete, import, export, payments | yes | |
 | rewards | address, xpub addresses, exposure warning, history, rules | yes | |
@@ -237,12 +240,12 @@ not serve, or is internal to Angular).
 | Feature | ui2 | Notes |
 |---|---|---|
 | ui2 served by the in-tab visor | yes | vnet base rewrite in `layout.templ` |
-| chrome-less `?embed=1` | no | `/?embed=1` redirects to `angular/` |
-| `/nodes/local` alias | no | desk links and tours depend on it |
-| hide host-only tabs on a wasm visor | no | |
-| host-bridge tab | no | |
+| chrome-less `?embed=1` | yes | `/?embed=1` still redirects to `angular/` |
+| `/nodes/local` alias | yes | |
+| hide host-only tabs on a wasm visor | yes | the tabs Angular hides, and Rewards and Resources in the top bar |
+| host-bridge tab | yes | links `hostbridge/` |
 | desk dashboard, mail and skychat group windows | no | all open `angular/?embed=1#...` |
-| desk deep links (dm, group invite) | partial | `?peer=` works once the URL changes, `?join=` missing |
+| desk deep links (dm, group invite) | yes | `?peer=` and `?join=` |
 | dashboard tour | no | steps target Angular elements |
 | desk tour hand-off to the dashboard tour | no | |
 | ui build version reload | n/a | ui2 assets are hashed per build |

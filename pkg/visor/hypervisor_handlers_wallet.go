@@ -112,7 +112,7 @@ func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 				serveAt(app, w, r, "/"+rest)
 				return
 			case rest == "web":
-				ui2Redirect(w, "web/")
+				ui2Redirect(w, r, "web/")
 				return
 			case rest == "ui2" || strings.HasPrefix(rest, "ui2/"):
 				// skycoin-web served its pages at /ui2/ before they moved to its root.
@@ -122,7 +122,7 @@ func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 			case rest == "web/angular" || strings.HasPrefix(rest, "web/angular/"):
 				// skycoin-web's own Angular wallet loads from the site root,
 				// which here is the dashboard, so the dashboard's wallet stands in.
-				ui2Redirect(w, ui2.BaseFor(r.URL.Path)+"angular/#/wallet")
+				ui2Redirect(w, r, ui2.BaseFor(r.URL.Path)+"angular/#/wallet")
 				return
 			case strings.HasPrefix(rest, "web/"):
 				// skycoin-web, its pages at its root and everything they load

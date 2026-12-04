@@ -453,6 +453,11 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			if c.Peer != "" && pk.Set(c.Peer) != nil {
 				c.Peer = ""
 			}
+			c.Join = ui2ChatJoinLink(r.FormValue("join"))
+			if c.Join != "" && group == "" {
+				group = ui2ChatJoinGroupID(c.Join)
+				c.Mode = "groups"
+			}
 			switch {
 			case group != "":
 				c.Mode = "groups"
@@ -471,6 +476,10 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 				c.Profile = &p
 			}
 			c = hv.ui2ChatLoad(ctx.API, c, group)
+			if c.Group != nil {
+				// A ?join= link to a room already in the list opens the room.
+				c.Join = ""
+			}
 			hv.ui2ChatRead(c)
 			hv.render(w, r, ui2.ChatPage(c))
 		case "log":
@@ -499,7 +508,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 				})
 			}
 			if err == nil && op == "send" && r.FormValue("new") != "" {
-				w.Header().Set("HX-Redirect", ui2.VisorURL(c.PK, "chat")+"?mode=dm&peer="+c.Peer)
+				w.Header().Set("HX-Redirect", ui2EmbedLocation(r, ui2.VisorURL(c.PK, "chat")+"?mode=dm&peer="+c.Peer))
 				return
 			}
 			c = hv.ui2ChatLoad(ctx.API, c, group)
@@ -538,7 +547,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			if kind == "group" {
 				loc = ui2.VisorURL(c.PK, "chat") + "?mode=groups&group=" + url.QueryEscape(to)
 			}
-			w.Header().Set("HX-Redirect", loc)
+			w.Header().Set("HX-Redirect", ui2EmbedLocation(r, loc))
 		case "info":
 			if pk.Set(c.Peer) != nil {
 				http.Error(w, "bad peer", http.StatusBadRequest)
@@ -580,7 +589,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 				hv.render(w, r, ui2.Toast(err.Error(), true))
 				return
 			}
-			w.Header().Set("HX-Redirect", ui2.VisorURL(c.PK, "chat")+"?mode=dm")
+			w.Header().Set("HX-Redirect", ui2EmbedLocation(r, ui2.VisorURL(c.PK, "chat")+"?mode=dm"))
 		case "gcreate", "gjoin", "gask", "gleave", "gdelete", "gforget":
 			c.Mode = "groups"
 			var err error
@@ -612,7 +621,7 @@ func (hv *Hypervisor) ui2Chat(op string) http.HandlerFunc {
 			if info.ID != "" {
 				loc += "&group=" + info.ID
 			}
-			w.Header().Set("HX-Redirect", loc)
+			w.Header().Set("HX-Redirect", ui2EmbedLocation(r, loc))
 		case "ginfo", "ginvite", "gadd", "gmember", "grequest":
 			c.Mode = "groups"
 			var err error
@@ -1020,6 +1029,35 @@ func (hv *Hypervisor) ui2ChatSettingsRender(w http.ResponseWriter, r *http.Reque
 
 // ui2ChatJoinArgs sends the join field as an invite link, or as a
 // skychat:// address when it is one.
+// ui2ChatJoinLinkMax bounds the ?join= value the page echoes back. An invite
+// link is a few hundred bytes.
+const ui2ChatJoinLinkMax = 4096
+
+// ui2ChatJoinLink is the ?join= value to fill the join dialog with: a room
+// address or an invite link, or "" for anything else.
+func ui2ChatJoinLink(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" || len(v) > ui2ChatJoinLinkMax {
+		return ""
+	}
+	if skychataddr.LooksLikeInvite(v) {
+		return v
+	}
+	if a, err := skychataddr.Parse(v); err == nil && a.TargetsGroup() {
+		return v
+	}
+	return ""
+}
+
+// ui2ChatJoinGroupID is the room a joining address names, so a link to a
+// room the visor is already in opens it. An invite names no room.
+func ui2ChatJoinGroupID(v string) string {
+	if a, err := skychataddr.Parse(v); err == nil {
+		return strings.ToLower(a.GroupID)
+	}
+	return ""
+}
+
 func ui2ChatJoinArgs(field string) visorapi.GroupJoinArgs {
 	v := strings.TrimSpace(field)
 	if skychataddr.LooksLikeInvite(v) {

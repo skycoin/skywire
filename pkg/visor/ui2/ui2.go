@@ -85,6 +85,12 @@ type Page struct {
 	HVPK   string
 	Remote bool
 	TPViz  bool
+	// Embed drops the top bar and the page frame for a page framed by the
+	// desk (?embed=1). The page shows them again when it is not framed.
+	Embed bool
+	// Wasm is whether the hypervisor runs in a browser tab, which has no
+	// host for the host-only tabs.
+	Wasm bool
 	// Refresh is how often, in seconds, the visor list polls.
 	Refresh int
 	cat     *Catalog

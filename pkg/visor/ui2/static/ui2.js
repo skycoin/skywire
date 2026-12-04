@@ -1,6 +1,36 @@
 // pkg/visor/ui2/static/ui2.js c3-vis-core
 // Glue for the htmx pages: a fresh CSRF token per write, confirms, toasts,
 // copy-to-clipboard, readable errors, the theme and the language.
+
+// ui2EmbedHref keeps ?embed=1 on a same-origin URL while the page is framed
+// chrome-less. The hypervisor serves its desk at a framed root that lacks it
+// (framedWithoutEmbed in pkg/wasmhv/browseui/desk-boot.js).
+function ui2EmbedHref(href) {
+	if (!document.documentElement.hasAttribute('data-embed')) return href;
+	try {
+		var u = new URL(href, document.baseURI);
+		if (u.origin !== location.origin || u.searchParams.get('embed') === '1') return href;
+		u.searchParams.set('embed', '1');
+		return u.href;
+	} catch (_) { return href; }
+}
+(function () {
+	'use strict';
+	function embedded() { return document.documentElement.hasAttribute('data-embed'); }
+	document.addEventListener('click', function (e) {
+		var a = embedded() && e.target.closest && e.target.closest('a[href]');
+		if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download') || a.getAttribute('href').charAt(0) === '#') return;
+		a.href = ui2EmbedHref(a.href);
+	}, true);
+	document.addEventListener('submit', function (e) {
+		var f = e.target;
+		if (embedded() && f.getAttribute && f.getAttribute('action')) f.action = ui2EmbedHref(f.action);
+	}, true);
+	document.addEventListener('htmx:beforeHistoryUpdate', function (e) {
+		if (embedded() && e.detail.history && e.detail.history.path) e.detail.history.path = ui2EmbedHref(e.detail.history.path);
+	});
+})();
+
 (function () {
 	'use strict';
 	var token = '';
@@ -49,7 +79,7 @@
 	// The JSON handlers answer errors as {"error": "..."}.
 	document.addEventListener('htmx:responseError', function (e) {
 		var x = e.detail.xhr, msg = x.status + ' ' + x.statusText;
-		if (x.status === 401) { window.location.href = 'login'; return; }
+		if (x.status === 401) { window.location.href = ui2EmbedHref('login'); return; }
 		try { msg = JSON.parse(x.responseText).error || msg; } catch (_) { /* not JSON */ }
 		toast(msg, true);
 	});
@@ -68,7 +98,7 @@
 		}
 		var row = e.target.closest && e.target.closest('[data-href]');
 		if (row && !e.target.closest('a, button, input, select, textarea, label')) {
-			window.location.href = row.getAttribute('data-href');
+			window.location.href = ui2EmbedHref(row.getAttribute('data-href'));
 		}
 	}, true);
 	// data-clear="#id" empties a panel; a sub nav marks the view it opened.
@@ -181,6 +211,88 @@ document.addEventListener('DOMContentLoaded', function () {
 	nav.addEventListener('scroll', fades, { passive: true });
 	window.addEventListener('resize', fades);
 	if (document.fonts) document.fonts.ready.then(fades);
+});
+
+// Wider than a phone the tab row stays on one row. The tabs that do not fit,
+// from the end and never the open one, move into the More menu.
+(function () {
+	'use strict';
+	var phone = window.matchMedia('(max-width: 600px)');
+	function parts() {
+		var nav = document.querySelector('nav.tabs[data-tabs]');
+		var more = nav && nav.querySelector('[data-tab-more]');
+		if (!more) return null;
+		return {
+			more: more,
+			btn: more.querySelector('[data-tab-more-toggle]'),
+			menu: more.querySelector('[role=menu]'),
+			tabs: Array.prototype.slice.call(nav.querySelectorAll(':scope > a.tab')),
+			items: Array.prototype.slice.call(more.querySelectorAll('[role=menuitem]')),
+		};
+	}
+	function shown(p) { return p.items.filter(function (i) { return !i.hidden; }); }
+	function open(p, on, last) {
+		p.menu.hidden = !on;
+		p.btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+		var vis = shown(p);
+		if (on && vis.length) vis[last ? vis.length - 1 : 0].focus();
+	}
+	function oneRow(p) {
+		var first = p.tabs[0], last = p.more.hidden ? p.tabs[p.tabs.length - 1] : p.more;
+		return !first || last.offsetTop <= first.offsetTop + 1;
+	}
+	function fit() {
+		var p = parts();
+		if (!p) return;
+		open(p, false);
+		p.tabs.forEach(function (t) { t.hidden = false; });
+		p.items.forEach(function (i) { i.hidden = true; });
+		p.more.hidden = true;
+		if (phone.matches || oneRow(p)) return;
+		p.more.hidden = false;
+		for (var i = p.tabs.length - 1; i >= 0 && !oneRow(p); i--) {
+			if (p.tabs[i].classList.contains('active')) continue;
+			p.tabs[i].hidden = true;
+			p.items[i].hidden = false;
+		}
+	}
+	document.addEventListener('click', function (e) {
+		var p = parts();
+		if (!p || !e.target.closest) return;
+		if (e.target.closest('[data-tab-more-toggle]')) { open(p, p.menu.hidden); return; }
+		if (!p.menu.hidden && !e.target.closest('[data-tab-more]')) open(p, false);
+	});
+	document.addEventListener('keydown', function (e) {
+		var p = parts();
+		if (!p) return;
+		if (e.target === p.btn && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+			e.preventDefault();
+			open(p, true, e.key === 'ArrowUp');
+			return;
+		}
+		if (p.menu.hidden || !p.menu.contains(e.target)) return;
+		var vis = shown(p), i = vis.indexOf(e.target);
+		switch (e.key) {
+		case 'ArrowDown': e.preventDefault(); vis[(i + 1) % vis.length].focus(); break;
+		case 'ArrowUp': e.preventDefault(); vis[(i - 1 + vis.length) % vis.length].focus(); break;
+		case 'Home': e.preventDefault(); vis[0].focus(); break;
+		case 'End': e.preventDefault(); vis[vis.length - 1].focus(); break;
+		case 'Escape': e.preventDefault(); open(p, false); p.btn.focus(); break;
+		case 'Tab': open(p, false); break;
+		}
+	});
+	var frame = 0;
+	window.addEventListener('resize', function () { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); });
+	document.addEventListener('DOMContentLoaded', fit);
+	if (document.fonts) document.fonts.ready.then(fit);
+})();
+
+// A ?join= link opens the chat's join dialog filled in. Joining stays a click.
+document.addEventListener('DOMContentLoaded', function () {
+	var d = document.getElementById('chat-join');
+	if (!d || !d.hasAttribute('data-join-show') || !d.showModal) return;
+	d.showModal();
+	d.querySelector('[data-join-input]').focus();
 });
 
 // The top bar's menu on narrow screens: the button opens it, and a click
@@ -1195,7 +1307,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (a && a.matches && a.matches('[data-enter-send]') && a.value) { a.blur(); return true; }
 		if (a && a !== document.body && !(a.matches && a.matches('[data-enter-send], .tg-log, .tg-row'))) return false;
 		var back = document.querySelector('.tg.thread-open .tg-back');
-		if (back) { window.location.href = back.href; return true; }
+		if (back) { window.location.href = ui2EmbedHref(back.href); return true; }
 		return false;
 	}
 	document.addEventListener('keydown', function (e) {
@@ -1210,7 +1322,7 @@ document.addEventListener('DOMContentLoaded', function () {
 			var rows = Array.prototype.filter.call(document.querySelectorAll('#chat-list [data-conv]'), function (r) { return r.offsetParent; });
 			var i = rows.findIndex(function (r) { return r.classList.contains('active'); });
 			var n = i < 0 ? rows[0] : rows[i + (e.key === 'ArrowDown' ? 1 : -1)];
-			if (n) { e.preventDefault(); window.location.href = n.href; }
+			if (n) { e.preventDefault(); window.location.href = ui2EmbedHref(n.href); }
 			return;
 		}
 		if (!e.ctrlKey && !e.metaKey && !e.shiftKey && t.matches && t.matches('[data-enter-send]') && t.value === '' && replyStep(t, e.key === 'ArrowUp')) e.preventDefault();
@@ -1247,7 +1359,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		setTimeout(function () {
 			if (s.el.id === 'chat-info') { s.el.style.transform = ''; s.el.style.transition = ''; panelClose(); return; }
 			var back = document.querySelector('.tg.thread-open .tg-back');
-			if (back) window.location.href = back.href;
+			if (back) window.location.href = ui2EmbedHref(back.href);
 		}, 180);
 	});
 

@@ -1131,7 +1131,7 @@ templ chatComposeHelp() {
 // address asks the host first, which can take most of a minute, so the form
 // says so while it waits.
 templ chatJoin(c Chat) {
-	<dialog id="chat-join" class="tg-dialog tg-join" aria-labelledby="chat-join-title">
+	<dialog id="chat-join" class="tg-dialog tg-join" aria-labelledby="chat-join-title" data-join-show?={ c.Join != "" }>
 		<div class="tg-info-head">
 			<button class="icon-btn" type="button" data-join-close aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
 			<strong id="chat-join-title">{ T(ctx, "ui2.chat.join-group") }</strong>
@@ -1139,7 +1139,7 @@ templ chatJoin(c Chat) {
 		<form class="tg-join-form" hx-post={ c.url("/groups/join") } hx-target="#chat-list" hx-swap="outerHTML" hx-disabled-elt="find input, find button">
 			<label class="tg-join-field">
 				<span class="small dim">{ T(ctx, "ui2.chat.join-field") }</span>
-				<input class="mono" name="invite" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.join-placeholder") } aria-label={ T(ctx, "ui2.chat.join-field") } data-join-input/>
+				<input class="mono" name="invite" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.join-placeholder") } aria-label={ T(ctx, "ui2.chat.join-field") } value={ c.Join } data-join-input/>
 			</label>
 			<p class="tg-join-wait small dim" role="status"><span class="mi tg-spin">autorenew</span>{ T(ctx, "ui2.chat.join-wait") }</p>
 			<div class="tg-join-acts">

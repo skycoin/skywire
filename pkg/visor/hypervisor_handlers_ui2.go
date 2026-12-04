@@ -9,6 +9,8 @@ import (
 	"hash/fnv"
 	"io"
 	"net/http"
+	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,8 +50,10 @@ func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 	r.Group(func(r *httputil.Router) {
 		r.Use(hv.ui2Auth, httputil.CompressMin(httputil.CompressMinBytes, 5))
 		r.Get("/nodes", hv.ui2Nodes(true))
+		r.Get("/nodes/local", hv.ui2LocalVisor)
+		r.Get("/nodes/local/{rest...}", hv.ui2LocalVisor)
 		r.Get("/visors/{pk}", func(w http.ResponseWriter, r *http.Request) {
-			ui2Redirect(w, r.PathValue("pk")+"/info")
+			ui2Redirect(w, r, r.PathValue("pk")+"/info")
 		})
 		r.Get("/visors/{pk}/{tab}", hv.ui2NotPorted())
 		hv.ui2NodesRoutes(r)
@@ -103,10 +107,56 @@ func ui2Static() http.Handler {
 }
 
 // ui2Redirect answers 303 with a relative Location. http.Redirect would make
-// it absolute and so drop the /vnet/<port>/ prefix.
-func ui2Redirect(w http.ResponseWriter, loc string) {
-	w.Header().Set("Location", loc)
+// it absolute and so drop the /vnet/<port>/ prefix. A chrome-less page stays
+// chrome-less.
+func ui2Redirect(w http.ResponseWriter, r *http.Request, loc string) {
+	w.Header().Set("Location", ui2EmbedLocation(r, loc))
 	w.WriteHeader(http.StatusSeeOther)
+}
+
+// ui2HypervisorWasm is whether this hypervisor runs in a browser tab. Its
+// pages leave out what needs a host, as the Angular UI's isWasmHvCore does.
+var ui2HypervisorWasm = runtime.GOOS == "js"
+
+// ui2EmbedRequested is whether the page asked for the chrome-less view a desk
+// window frames (?embed=1). For an htmx request it is the page that sent it.
+func ui2EmbedRequested(r *http.Request) bool {
+	if r.URL.Query().Get("embed") == "1" {
+		return true
+	}
+	cur, err := url.Parse(r.Header.Get("HX-Current-URL"))
+	return err == nil && cur.Query().Get("embed") == "1"
+}
+
+// ui2EmbedLocation is loc with embed=1 added when r is chrome-less. Without
+// it a framed root is served the desk (framedWithoutEmbed in desk-boot.js).
+func ui2EmbedLocation(r *http.Request, loc string) string {
+	if !ui2EmbedRequested(r) {
+		return loc
+	}
+	u, err := url.Parse(loc)
+	if err != nil || u.Query().Get("embed") == "1" {
+		return loc
+	}
+	q := u.Query()
+	q.Set("embed", "1")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// ui2LocalVisor sends /nodes/local and /nodes/local/<tab>... to the same
+// page of the visor serving the dashboard, as the Angular /nodes/local route
+// does. The query, such as a chat's ?join=, goes along.
+func (hv *Hypervisor) ui2LocalVisor(w http.ResponseWriter, r *http.Request) {
+	rest := r.PathValue("rest")
+	if rest == "" {
+		rest = "info"
+	}
+	loc := ui2.BaseFor(r.URL.Path) + ui2.VisorURL(hv.c.PK.Hex(), rest)
+	if r.URL.RawQuery != "" {
+		loc += "?" + r.URL.RawQuery
+	}
+	ui2Redirect(w, r, loc)
 }
 
 // ui2Home is the visor list at the root, behind the session.
@@ -142,17 +192,18 @@ func (hv *Hypervisor) ui2Auth(next http.Handler) http.Handler {
 			return
 		}
 		if r.Header.Get("HX-Request") != "" {
-			w.Header().Set("HX-Redirect", "login")
+			w.Header().Set("HX-Redirect", ui2EmbedLocation(r, "login"))
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		ui2Redirect(w, ui2.BaseFor(r.URL.Path)+"login")
+		ui2Redirect(w, r, ui2.BaseFor(r.URL.Path)+"login")
 	})
 }
 
 // ui2Ctx is the request context with the page settings the templates read.
 func (hv *Hypervisor) ui2Ctx(r *http.Request) context.Context {
-	p := ui2.Page{Base: ui2.BaseFor(r.URL.Path), HVPK: hv.c.PK.Hex(), TPViz: hv.tpvizServer != nil}
+	p := ui2.Page{Base: ui2.BaseFor(r.URL.Path), HVPK: hv.c.PK.Hex(), TPViz: hv.tpvizServer != nil,
+		Embed: ui2EmbedRequested(r), Wasm: ui2HypervisorWasm}
 	p.Auth = hv.c.EnableAuth && hv.users != nil && hv.users.SessionLive(r)
 	var lang string
 	if c, err := r.Cookie(ui2.LangCookie); err == nil {
@@ -282,7 +333,7 @@ func callJSON(w http.ResponseWriter, r *http.Request, h http.Handler, v any) *ca
 func (hv *Hypervisor) ui2LoginPage() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !hv.c.EnableAuth || hv.users == nil || hv.users.SessionLive(r) {
-			ui2Redirect(w, "./")
+			ui2Redirect(w, r, "./")
 			return
 		}
 		hv.render(w, r, ui2.LoginPage(!hv.users.AdminExists(), ""))
@@ -294,7 +345,7 @@ func (hv *Hypervisor) ui2LoginPage() http.HandlerFunc {
 func (hv *Hypervisor) ui2LoginPost() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !hv.c.EnableAuth || hv.users == nil || hv.users.SessionLive(r) {
-			ui2Redirect(w, "./")
+			ui2Redirect(w, r, "./")
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -327,7 +378,7 @@ func (hv *Hypervisor) ui2LoginPost() http.HandlerFunc {
 		case cw.code != http.StatusOK:
 			fail(cw.errText())
 		default:
-			ui2Redirect(w, "./")
+			ui2Redirect(w, r, "./")
 		}
 	}
 }
@@ -338,11 +389,11 @@ func (hv *Hypervisor) ui2Logout() http.HandlerFunc {
 			callJSON(w, r, hv.users.Logout(), nil)
 		}
 		if r.Header.Get("HX-Request") != "" {
-			w.Header().Set("HX-Redirect", "login")
+			w.Header().Set("HX-Redirect", ui2EmbedLocation(r, "login"))
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		ui2Redirect(w, "login")
+		ui2Redirect(w, r, "login")
 	}
 }
 
