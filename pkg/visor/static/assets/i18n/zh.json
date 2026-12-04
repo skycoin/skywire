@@ -1974,6 +1974,7 @@
       "unknown": "未知",
       "tabs": {
         "public": "公共",
+        "history": "历史记录",
         "favorites": "收藏",
         "blocked": "已屏蔽"
       },
