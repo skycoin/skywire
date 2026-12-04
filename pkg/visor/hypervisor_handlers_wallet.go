@@ -98,6 +98,15 @@ func walletNodeDefault() string {
 func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rest := r.PathValue("rest")
+		// The built-in wallet, which needs no app, whether or not one runs.
+		if rest == "pages" {
+			ui2Redirect(w, r, "pages/")
+			return
+		}
+		if after, ok := strings.CutPrefix(rest, "pages/"); ok {
+			hv.walletPages(w, r, "/"+after)
+			return
+		}
 		// A running skycoin-web app answers the coin list and every coin's API
 		// itself, including its server-side wallets, so the page uses those.
 		if app := launcher.GetHTTPHandler(skyenv.SkycoinWebName); app != nil {

@@ -55,6 +55,18 @@ func TestUI2AssetsWithoutAngular(t *testing.T) {
 		require.True(t, loaded["/static/"+name], "no page loaded %s", name)
 	}
 
+	// The built-in wallet takes its files from below its own mount: skycoin's
+	// pages, the cipher and skycoin-web's assets, none from the Angular build.
+	walletLoaded := map[string]bool{}
+	for _, page := range []string{"/wallet/pages/", "/wallet/pages/history", "/wallet/pages/settings", "/wallet/pages/outputs",
+		"/wallet/pages/tx", "/wallet/pages/hw", "/wallet/pages/bw/new", "/wallet/pages/bw/load", "/wallet/pages/bw/wallet?id=x",
+		"/wallet/pages/bw/send?id=x", "/wallet/pages/bw/app-password"} {
+		walletPagesAssetsCheck(t, srv.URL, page, walletLoaded)
+	}
+	for _, name := range []string{"static/bw.js", "static/htmx.min.js", "assets/scripts/wasm_exec.js", "favicon.ico", "assets/icons/icon-192.png"} {
+		require.True(t, walletLoaded["/wallet/pages/"+name], "no wallet page loaded %s", name)
+	}
+
 	// The login page shows only while auth is on.
 	authSrv, _ := newUI2AuthServer(t)
 	ui2PageAssetsCheck(t, authSrv.URL, "/login", map[string]bool{})
@@ -92,8 +104,36 @@ func newUI2WithoutAngular(t *testing.T) (http.Handler, cipher.PubKey) {
 	hv.visor.wasmModuleOnce.Do(func() {})
 	r := httputil.NewRouter()
 	hv.ui2Routes(r)
+	r.Handle("/wallet/{rest...}", hv.walletHandler())
 	r.Handle("/{rest...}", hv.uiHandler())
 	return r, pk
+}
+
+// walletPagesAssetsCheck renders a built-in wallet page and fetches every
+// file it loads, which must come from below /wallet/pages/.
+func walletPagesAssetsCheck(t *testing.T, root, page string, loaded map[string]bool) {
+	t.Helper()
+	code, body := ui2Do(t, ui2Req(t, http.MethodGet, root+page, "", ""))
+	require.Equal(t, http.StatusOK, code, page)
+	base := ui2BaseRE.FindStringSubmatch(body)
+	require.NotNil(t, base, "%s has no <base>", page)
+	from, err := url.Parse(root + page)
+	require.NoError(t, err)
+	from = from.ResolveReference(&url.URL{Path: base[1]})
+	refs := ui2AssetRefRE.FindAllStringSubmatch(body, -1)
+	require.NotEmpty(t, refs, page)
+	for _, m := range refs {
+		u, err := from.Parse(m[1] + m[2])
+		require.NoError(t, err)
+		if loaded[u.Path] {
+			continue
+		}
+		loaded[u.Path] = true
+		require.Equal(t, root, u.Scheme+"://"+u.Host, "%s loads %s from elsewhere", page, u)
+		require.True(t, strings.HasPrefix(u.Path, "/wallet/pages/"), "%s loads %s from outside the wallet", page, u.Path)
+		code, _ := ui2Do(t, ui2Req(t, http.MethodGet, u.String(), "", ""))
+		require.Equal(t, http.StatusOK, code, "%s loads %s", page, u.Path)
+	}
 }
 
 // ui2PageAssetsCheck renders page and checks every file it loads.

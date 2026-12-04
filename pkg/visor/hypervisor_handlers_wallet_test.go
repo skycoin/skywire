@@ -150,6 +150,8 @@ func TestWalletRequiresSession(t *testing.T) {
 	for path, want := range map[string]int{
 		"/wallet/coins":                     http.StatusUnauthorized,
 		"/wallet/coin/0/api/v1/health":      http.StatusUnauthorized,
+		"/wallet/pages/":                    http.StatusUnauthorized,
+		"/wallet/pages/api/v1/health":       http.StatusUnauthorized,
 		"/assets/scripts/wasm_exec.js":      http.StatusOK,
 		"/assets/scripts/skycoin-lite.wasm": http.StatusOK,
 	} {

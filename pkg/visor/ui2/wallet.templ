@@ -1,30 +1,20 @@
 package ui2
 
-// The states of the hypervisor's skycoin-web app for the wallet tab.
-const (
-	WalletRunning = "running"
-	WalletStopped = "stopped"
-	WalletMissing = "missing"
-)
+// WalletPagesURL is the built-in wallet, relative to the hypervisor's root.
+// It needs no app, keeps its wallets in the browser and signs in the page.
+const WalletPagesURL = "wallet/pages/"
 
-// WalletPage hosts skycoin-web's server rendered wallet, forwarded by the
-// hypervisor at wallet/web/, and the coin node settings page.
-templ WalletPage(pk, state string) {
+// WalletPage frames skycoin-web's own wallet, forwarded at wallet/web/, while
+// that app runs in the hypervisor, and the built-in wallet otherwise. The
+// coin node settings page follows.
+templ WalletPage(pk string, appRunning bool) {
 	@VisorLayout(pk, "wallet") {
-		switch state {
-			case WalletRunning:
-				@islandHead(T(ctx, "wallet.title"), T(ctx, "wallet.help"), "wallet/web/", T(ctx, "wallet.open-fullscreen"))
-				<iframe class="island wallet" src="wallet/web/" title={ T(ctx, "wallet.title") }></iframe>
-			case WalletStopped:
-				<h1>{ T(ctx, "wallet.title") }</h1>
-				<p><strong>{ T(ctx, "wallet.not-running") }</strong></p>
-				<p class="small dim">{ T(ctx, "wallet.not-running-help") }</p>
-				<p><a class="btn primary" href={ templ.URL(VisorURL(From(ctx).HVPK, "apps/catalog")) }><span class="mi">apps</span>{ T(ctx, "apps.tabs.catalog") }</a></p>
-			default:
-				<h1>{ T(ctx, "wallet.title") }</h1>
-				<p><strong>{ T(ctx, "wallet.not-configured") }</strong></p>
-				<p class="small dim">{ T(ctx, "wallet.not-configured-help") }</p>
-				<p><a class="btn primary" href={ templ.URL(VisorURL(From(ctx).HVPK, "apps/catalog")) }><span class="mi">apps</span>{ T(ctx, "apps.tabs.catalog") }</a></p>
+		if appRunning {
+			@islandHead(T(ctx, "wallet.title"), T(ctx, "wallet.help"), "wallet/web/", T(ctx, "wallet.open-fullscreen"))
+			<iframe class="island wallet" src="wallet/web/" title={ T(ctx, "wallet.title") }></iframe>
+		} else {
+			@islandHead(T(ctx, "wallet.title"), T(ctx, "wallet.help"), WalletPagesURL, T(ctx, "wallet.open-fullscreen"))
+			<iframe class="island wallet" src={ WalletPagesURL } title={ T(ctx, "wallet.title") }></iframe>
 		}
 		<h2>{ T(ctx, "ui2.wallet.node") }</h2>
 		<iframe class="island wallet-config" src="wallet/config" title={ T(ctx, "ui2.wallet.node") }></iframe>
