@@ -64,8 +64,8 @@ func (hv *Hypervisor) ui2VPNIP(w http.ResponseWriter, r *http.Request) {
 				IP      string `json:"ip_address"`
 				Country string `json:"country_name"`
 			}
-			if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body) == nil && body.IP != "" {
-				ip, failed = body.IP, false
+			if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body) == nil && net.ParseIP(body.IP) != nil {
+				ip, failed = net.ParseIP(body.IP).String(), false
 				if body.Country != "" {
 					country = body.Country
 				}
@@ -81,7 +81,7 @@ func (hv *Hypervisor) ui2VPNIP(w http.ResponseWriter, r *http.Request) {
 func (hv *Hypervisor) ui2VPNClientAlias(w http.ResponseWriter, r *http.Request) {
 	var pk cipher.PubKey
 	if err := pk.Set(r.PathValue("pk")); err != nil {
-		httputil.WriteJSON(w, r, http.StatusBadRequest, err)
+		http.NotFound(w, r)
 		return
 	}
 	page := "status"
@@ -452,7 +452,7 @@ func (hv *Hypervisor) ui2VPNImport() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, _ *httpCtx) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := r.ParseForm(); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
+			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
 		var changed bool
@@ -464,7 +464,7 @@ func (hv *Hypervisor) ui2VPNImport() http.HandlerFunc {
 			err = importErr
 		}
 		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
+			http.Error(w, "bad saved servers data", http.StatusBadRequest)
 			return
 		}
 		if changed {
