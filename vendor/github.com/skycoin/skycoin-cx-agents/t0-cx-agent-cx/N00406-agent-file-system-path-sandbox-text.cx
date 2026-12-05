@@ -1,0 +1,6 @@
+package main
+
+// AgentFileSystemPathSandboxText is a path the model sees, below /spiffs/.
+type AgentFileSystemPathSandboxText struct {
+	AgentFileSystemPathSandboxTextStr str
+}

@@ -1,0 +1,11 @@
+package main
+
+// AgentLlmHttpCallTimingDef is the time of one HTTP call to the LLM:
+// building the request, the network, reading the reply, and the idle time
+// before it.
+type AgentLlmHttpCallTimingDef struct {
+	encodeNanoseconds i64
+	networkNanoseconds i64
+	decodeNanoseconds i64
+	idleBeforeNanoseconds i64
+}

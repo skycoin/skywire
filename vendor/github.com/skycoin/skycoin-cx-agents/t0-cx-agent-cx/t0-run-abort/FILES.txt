@@ -1,0 +1,10 @@
+The files of the run module of t0-cx-agent-cx in import order, each with
+what it holds, named N<system><file>-<system>-<object>.cx. Its one system
+is run. Its State is the one noun, and the operations that use it take it
+as their first argument.
+
+The module is tier 0: it imports no other module of t0-cx-agent-cx.
+
+N00101-run-state-abort-exit-code.cx  This file holds the type State, which is the exit code an abort ends the run with.
+N00102-run-state-init.cx  This file holds the function StateInit, which sets the exit code of an abort to 3 once at start.
+N00103-run-abort.cx  This file holds the function Abort, which prints FATAL and the reason and ends the run with the exit code of the State.

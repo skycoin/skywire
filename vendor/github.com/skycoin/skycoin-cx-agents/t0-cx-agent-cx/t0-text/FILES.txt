@@ -1,0 +1,22 @@
+The files of the texts module of t0-cx-agent-cx in import order, each with
+what it holds, named N<system><file>-<system>-<object>.cx. It has two
+systems: text, the operations on plain str, and json, the JSON
+string code of the LLM call. Both share one State, the only noun, and the
+operations that use it take it as their first argument. The other
+operations read only their arguments.
+
+The module is a tier 0 library: it imports no module of the repository,
+only the sys packages of cx, and only the agent imports it.
+
+N00101-text-state-byte-and-escape-tables.cx  This file holds the type State, which is the 256 one byte strs and the control bytes a JSON string escapes with their escapes.
+N00102-text-state-init.cx  This file holds the function StateInit, which builds the one byte strs and the JSON control escapes of the State once at start.
+N00103-text-replace-all.cx  This file holds the function ReplaceAll, which replaces every occurrence of a str.
+N00104-text-starts-with.cx  This file holds the function StartsWith, which tests a str prefix.
+N00105-text-join.cx  This file holds the function Join, which concatenates a []str.
+N00106-text-first-difference-find.cx  This file holds the function FirstDifferenceFind, which returns the first byte at which two strs differ.
+N00107-text-two-digits-format.cx  This file holds the function TwoDigitsFormat, which prints 0 to 99 as two digits.
+N00108-text-comma-list-contains.cx  This file holds the function CommaListContains, which reports whether an item is one whole item of a comma separated list.
+N00201-json-string-quote.cx  This file holds the function JsonStringQuote, which returns a text as a JSON string, the escapes from the State.
+N00202-json-string-end-find.cx  This file holds the function JsonStringEndFind, which returns the index of the quote that closes a JSON string, or -1.
+N00203-json-hex-four-parse.cx  This file holds the function JsonHexFourParse, which reads four hex digits, or -1.
+N00204-json-string-decode.cx  This file holds the function JsonStringDecode, which decodes one JSON string in one flat pass, UTF-8 by lookups in the one byte strs of the State.

@@ -62,6 +62,22 @@ A program reaches other visors through a local port of the visor, such as a
 `skynet-client` forward or the `skysocks-client` proxy. With `vpn-client`
 running, all its traffic leaves through the VPN.
 
+## Run cx-agent
+
+The visor holds the sources of cx-agent, the coding agent written in CX, as
+the app `cx-agent`. Its args are the `++name=value` arguments of cx-agent and
+any cx flags:
+
+```
+skywire cli visor app add agent cx-agent
+skywire cli visor app args agent "++model-backend-url=http://127.0.0.1:18080 ++task=hello"
+skywire cli visor app start agent
+```
+
+It works in the app's folder below the visor's local path, with the file,
+net and osproc libraries on. Its calls to the model go to
+`++model-backend-url`, which holds the API key, so the visor needs none.
+
 ## Limits
 
 Programs compile one at a time. A program that uses the net or file library

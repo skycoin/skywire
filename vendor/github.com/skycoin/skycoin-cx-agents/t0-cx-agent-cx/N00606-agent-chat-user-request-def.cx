@@ -1,0 +1,9 @@
+package main
+
+// AgentChatUserRequestDef is one request a person sent to the agent: a
+// channel, a chat id and the text.
+type AgentChatUserRequestDef struct {
+	channel AgentChatChannelName
+	conversationIdentifier AgentChatConversationIdentifier
+	content AgentChatUserRequestText
+}

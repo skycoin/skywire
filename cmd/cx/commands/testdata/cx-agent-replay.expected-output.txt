@@ -1,0 +1,31 @@
+--- outbound channel=cli chat_id=1 bytes=108
+Stub 70f27d86cb56: the tools returned 2 result(s):
+261202 160000 | epoch=1796227200
+---
+first note
+line two
+
+--- outbound channel=cli chat_id=1 bytes=118
+Stub 798ea0fa5038: the tools returned 1 result(s):
+tab	here "quoted" back\slash é ✓  esc 😀
+for i < 10 && j > 2
+
+--- outbound channel=cli chat_id=1 bytes=144
+Stub 2bb0b491ff91: the tools returned 2 result(s):
+/spiffs/main.cx
+/spiffs/notes/a.txt
+/spiffs/notes/b.txt
+
+---
+261202 170000 | epoch=1796230800
+--- outbound channel=cli chat_id=1 bytes=128
+Stub 6a67155460fb: the tools returned 2 result(s):
+Error: missing 'content' field
+---
+Error: file not found: /spiffs/missing.txt
+--- outbound channel=cli chat_id=2 bytes=30
+Sorry, I encountered an error.
+--- outbound channel=cli chat_id=2 bytes=48
+All done.\nTwo lines, a "quote" and a tab\there.
+--- outbound channel=cli chat_id=2 bytes=101
+Stub 6a0abe93c8f0: you said "Just echo this plain message.". I see 1 message(s) in this conversation.

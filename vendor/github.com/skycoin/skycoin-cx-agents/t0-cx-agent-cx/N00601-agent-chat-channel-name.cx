@@ -1,0 +1,6 @@
+package main
+
+// AgentChatChannelName is the channel a user request came in on and its reply goes out on, such as cli.
+type AgentChatChannelName struct {
+	AgentChatChannelNameStr str
+}

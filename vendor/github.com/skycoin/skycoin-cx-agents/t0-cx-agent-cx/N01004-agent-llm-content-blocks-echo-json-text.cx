@@ -1,0 +1,6 @@
+package main
+
+// AgentLlmContentBlocksEchoJsonText is the content blocks of an LLM reply, the bytes as the LLM sent them, which the next request sends back unchanged. No code builds or parses it.
+type AgentLlmContentBlocksEchoJsonText struct {
+	AgentLlmContentBlocksEchoJsonTextStr str
+}

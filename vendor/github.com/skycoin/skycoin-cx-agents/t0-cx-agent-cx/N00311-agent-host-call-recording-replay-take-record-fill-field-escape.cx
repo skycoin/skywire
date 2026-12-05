@@ -1,0 +1,104 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+
+// Init fills the names of the host call kinds, once at start, and keeps
+// runState to stop the run with.
+func (recording *AgentHostCallRecording) Init(runState run.State) {
+	recording.runState = runState
+	recording.kindNames[AgentHostCallKindInbound].AgentHostCallKindNameStr = "inbound"
+	recording.kindNames[AgentHostCallKindInboundEnd].AgentHostCallKindNameStr = "inbound-end"
+	recording.kindNames[AgentHostCallKindFileRead].AgentHostCallKindNameStr = "file-read"
+	recording.kindNames[AgentHostCallKindFileWrite].AgentHostCallKindNameStr = "file-write"
+	recording.kindNames[AgentHostCallKindFileAppend].AgentHostCallKindNameStr = "file-append"
+	recording.kindNames[AgentHostCallKindDirectoryList].AgentHostCallKindNameStr = "dir-list"
+	recording.kindNames[AgentHostCallKindClock].AgentHostCallKindNameStr = "clock"
+	recording.kindNames[AgentHostCallKindNetRequest].AgentHostCallKindNameStr = "net-request"
+	recording.kindNames[AgentHostCallKindNetReply].AgentHostCallKindNameStr = "net-reply"
+	recording.kindNames[AgentHostCallKindToolRun].AgentHostCallKindNameStr = "tool-run"
+	recording.kindNames[AgentHostCallKindNetImage].AgentHostCallKindNameStr = "net-image"
+	recording.kindNames[AgentHostCallKindUnknown].AgentHostCallKindNameStr = "unknown"
+}
+
+// AgentHostCallRecordingReplayLineRemainingCheck stops a replay that asks
+// for a line of kind past the last of lineCount lines. The caller then gets
+// the line at replayPosition from the line manager and hands it to
+// AgentHostCallRecordingReplayLineTake.
+func (recording *AgentHostCallRecording) AgentHostCallRecordingReplayLineRemainingCheck(lineCount i32, kind i32) {
+	if recording.replayPosition >= lineCount {
+		run.Abort(&recording.runState, string.Concatenation("the tape ended, cx-agent asked for ", recording.kindNames[kind].AgentHostCallKindNameStr))
+	}
+}
+
+// AgentHostCallRecordingReplayLineTake reads recorded, the line at
+// replayPosition of a replay. It must be of kind and start with expected,
+// which is the kind name and the fields the agent knows, each escaped and
+// followed by its tab. It returns the rest of the line, still escaped.
+// Anything else means the replay left the recording.
+func (recording *AgentHostCallRecording) AgentHostCallRecordingReplayLineTake(recorded *AgentHostCallRecordingLineDef, kind i32, expected AgentHostCallRecordingEscapedText) (rest AgentHostCallRecordingEscapedText) {
+	var position i32 = recording.replayPosition
+	var line AgentHostCallRecordingEscapedText = recorded.lineEscapedText
+	var recordedKind i32 = recorded.kindCode
+	if recordedKind != kind {
+		run.Abort(&recording.runState, texts.Join([]str{"tape record ", i32.str(position + 1), " is '", recording.kindNames[recordedKind].AgentHostCallKindNameStr, "', cx-agent asked for '", recording.kindNames[kind].AgentHostCallKindNameStr, "'"}))
+	}
+	if !texts.StartsWith(line.AgentHostCallRecordingEscapedTextStr, expected.AgentHostCallRecordingEscapedTextStr) {
+		run.Abort(&recording.runState, texts.Join([]str{"tape record ", i32.str(position + 1), " (", recording.kindNames[kind].AgentHostCallKindNameStr, ") differs from what cx-agent did at byte ", i32.str(texts.FirstDifferenceFind(line.AgentHostCallRecordingEscapedTextStr, expected.AgentHostCallRecordingEscapedTextStr)), " of the line"}))
+	}
+	rest.AgentHostCallRecordingEscapedTextStr = string.SubstringByByteRange(line.AgentHostCallRecordingEscapedTextStr, string.ByteLength(expected.AgentHostCallRecordingEscapedTextStr), string.ByteLength(line.AgentHostCallRecordingEscapedTextStr))
+	recording.replayPosition = position + 1
+}
+
+// AppendFullCheck stops a record run whose line manager is full. The caller
+// then allocates the line and hands it to LineWrite.
+func (recording *AgentHostCallRecording) AppendFullCheck(full bool) {
+	if full {
+		run.Abort(&recording.runState, string.Concatenation("the recording holds more records than ", i32.str(RecordingLineCapacity)))
+	}
+}
+
+// LineWrite fills appended, a new line of a record run: expected, as
+// AgentHostCallRecordingReplayLineTake takes it, followed by rest.
+func (recording *AgentHostCallRecording) LineWrite(appended *AgentHostCallRecordingLineDef, kind i32, expected AgentHostCallRecordingEscapedText, rest AgentHostCallRecordingEscapedText) {
+	appended.kindCode = kind
+	appended.lineEscapedText.AgentHostCallRecordingEscapedTextStr = string.Concatenation(expected.AgentHostCallRecordingEscapedTextStr, rest.AgentHostCallRecordingEscapedTextStr)
+}
+
+// FieldEscape makes text fit one tab separated field of a recording line:
+// backslash, newline, tab and carriage return become \\ \n \t \r.
+func (recording *AgentHostCallRecording) FieldEscape(text str) (escaped str) {
+	escaped = texts.ReplaceAll(text, "\\", "\\\\")
+	escaped = texts.ReplaceAll(escaped, "\n", "\\n")
+	escaped = texts.ReplaceAll(escaped, "\t", "\\t")
+	escaped = texts.ReplaceAll(escaped, "\r", "\\r")
+}
+
+// FieldUnescape undoes FieldEscape, from left to right.
+func (recording *AgentHostCallRecording) FieldUnescape(text str) (plain str) {
+	var at i32 = string.ByteIndexOfFirstSubstring(text, "\\")
+	plain = text
+	if at < 0 {
+		return
+	}
+	var rest str = text
+	plain = ""
+	for at >= 0 {
+		plain = string.Concatenation(plain, string.SubstringByByteRange(rest, 0, at))
+		// string on hot path: (replay) the escape code is compared as a one byte str, once per escape of a recording line
+		var code str = string.SubstringByByteRange(rest, at + 1, at + 2)
+		if string.EqualityByByteValue(code, "n") {
+			plain = string.Concatenation(plain, "\n")
+		} else if string.EqualityByByteValue(code, "t") {
+			plain = string.Concatenation(plain, "\t")
+		} else if string.EqualityByByteValue(code, "r") {
+			plain = string.Concatenation(plain, "\r")
+		} else {
+			plain = string.Concatenation(plain, code)
+		}
+		rest = string.SubstringByByteRange(rest, at + 2, string.ByteLength(rest))
+		at = string.ByteIndexOfFirstSubstring(rest, "\\")
+	}
+	plain = string.Concatenation(plain, rest)
+}

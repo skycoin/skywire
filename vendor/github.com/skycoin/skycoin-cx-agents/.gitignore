@@ -1,0 +1,3 @@
+/build/
+/agent-server-main-go/webgui/agent-server.wasm
+/agent-server-main-go/webgui/wasm_exec.js

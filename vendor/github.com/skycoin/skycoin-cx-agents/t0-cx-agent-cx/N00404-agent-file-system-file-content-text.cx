@@ -1,0 +1,6 @@
+package main
+
+// AgentFileSystemFileContentText is the content of a file, read or to be written.
+type AgentFileSystemFileContentText struct {
+	AgentFileSystemFileContentTextStr str
+}

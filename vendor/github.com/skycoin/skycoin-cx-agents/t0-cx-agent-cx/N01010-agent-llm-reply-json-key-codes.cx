@@ -1,0 +1,19 @@
+package main
+
+// The object keys the reply parser tells apart, resolved once per key as
+// it is read.
+const (
+	AgentLlmReplyJsonKeyOther = iota
+	AgentLlmReplyJsonKeyContent
+	AgentLlmReplyJsonKeyFileContent
+	AgentLlmReplyJsonKeyStopReason
+	AgentLlmReplyJsonKeyType
+	AgentLlmReplyJsonKeyText
+	AgentLlmReplyJsonKeyId
+	AgentLlmReplyJsonKeyName
+	AgentLlmReplyJsonKeyInput
+	AgentLlmReplyJsonKeyPath
+	AgentLlmReplyJsonKeyOldString
+	AgentLlmReplyJsonKeyNewString
+	AgentLlmReplyJsonKeyPrefix
+)

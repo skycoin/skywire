@@ -1,0 +1,6 @@
+package main
+
+// AgentFileSystemPathHostText is a path relative to the working folder of the host, such as spiffs/a.cx or tape.txt.
+type AgentFileSystemPathHostText struct {
+	AgentFileSystemPathHostTextStr str
+}

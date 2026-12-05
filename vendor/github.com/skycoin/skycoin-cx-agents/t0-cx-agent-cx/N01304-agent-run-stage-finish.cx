@@ -1,0 +1,77 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+import "sys/os"
+import "sys/time"
+
+// agentRunStageFinish is the finish stage main calls after the tick loop.
+// It checks that a replay read all of its recording, and saves what the
+// run leaves, the one point where state in RAM goes to disk: the recording
+// of a record run, a line at a time, the times of the HTTP calls to the LLM
+// for ++round-timings-file in the form codingbench reads, and every reply
+// with its header for ++transcript-file of a one-shot run. In one-shot mode
+// it then prints the last reply and exits 1 when it is the error reply.
+func agentRunStageFinish(state *AgentState) {
+	var lines *AgentHostCallRecordingLineMgn = &state.hostCallRecordingLineMgn
+	if state.settings.hostCallMode == AgentHostCallModeReplay && state.hostCallRecording.replayPosition != lines.AgentHostCallRecordingLineMgnCountRead() {
+		run.Abort(&state.runState, texts.Join([]str{"replay read ", i32.str(state.hostCallRecording.replayPosition), " of ", i32.str(lines.AgentHostCallRecordingLineMgnCountRead()), " tape records"}))
+	}
+	if state.settings.hostCallMode == AgentHostCallModeRecord {
+		// The tape is written a line at a time, as it can be large.
+		var tapeHandle i32 = os.Create(state.settings.recordingFilePath.AgentFileSystemPathHostTextStr)
+		var tapeWritten bool = tapeHandle >= 0
+		if tapeWritten {
+			var lineCount i32 = lines.AgentHostCallRecordingLineMgnCountRead()
+			for lineIndex := 0; lineIndex < lineCount; lineIndex++ {
+				var line *AgentHostCallRecordingLineDef = lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(lineIndex))
+				tapeWritten = tapeWritten && os.WriteUI8Slice(tapeHandle, string.BytesOfString(string.Concatenation(line.lineEscapedText.AgentHostCallRecordingEscapedTextStr, "\n")))
+			}
+			var closed bool = os.Close(tapeHandle)
+			tapeWritten = tapeWritten && closed
+		}
+		if !tapeWritten {
+			run.Abort(&state.runState, string.Concatenation("cannot write tape ", state.settings.recordingFilePath.AgentFileSystemPathHostTextStr))
+		}
+	}
+	if string.ByteLength(state.settings.roundTimingsFilePath.AgentFileSystemPathHostTextStr) > 0 {
+		var now i64 = time.UnixNano()
+		var timingsText AgentFileSystemFileContentText = AgentFileSystemFileContentText{AgentFileSystemFileContentTextStr: ""}
+		var timingCount i32 = state.llmHttpCallTimingMgn.AgentLlmHttpCallTimingMgnCountRead()
+		for roundIndex := 0; roundIndex < timingCount; roundIndex++ {
+			var timing *AgentLlmHttpCallTimingDef = state.llmHttpCallTimingMgn.AgentLlmHttpCallTimingGet(state.llmHttpCallTimingMgn.AgentLlmHttpCallTimingGidCompose(roundIndex))
+			timingsText.AgentFileSystemFileContentTextStr = texts.Join([]str{timingsText.AgentFileSystemFileContentTextStr, "round\t", i32.str(roundIndex + 1), "\t", i64.str(timing.encodeNanoseconds), "\t", i64.str(timing.networkNanoseconds), "\t", i64.str(timing.decodeNanoseconds), "\t", i64.str(timing.idleBeforeNanoseconds), "\n"})
+		}
+		timingsText.AgentFileSystemFileContentTextStr = texts.Join([]str{timingsText.AgentFileSystemFileContentTextStr, "total\t", i64.str(now - state.runStartNanoseconds), "\t", i64.str(now - state.llmHttpCallLastEndNanoseconds), "\n"})
+		if !agentFileSystemFileContentWrite(state.settings.roundTimingsFilePath, timingsText) {
+			run.Abort(&state.runState, string.Concatenation("cannot write metrics ", state.settings.roundTimingsFilePath.AgentFileSystemPathHostTextStr))
+		}
+	}
+	var count i32 = state.chatReplyOrder.replyCount
+	if state.settings.oneShot && string.ByteLength(state.settings.transcriptFilePath.AgentFileSystemPathHostTextStr) > 0 {
+		var transcript AgentFileSystemFileContentText = AgentFileSystemFileContentText{AgentFileSystemFileContentTextStr: ""}
+		for replyIndex := 0; replyIndex < count; replyIndex++ {
+			var transcriptReply *AgentChatReplyDef = state.chatReplyMgn.AgentChatReplyGet(state.chatReplyOrder.replyGids[replyIndex])
+			transcript.AgentFileSystemFileContentTextStr = texts.Join([]str{transcript.AgentFileSystemFileContentTextStr, "--- outbound channel=", transcriptReply.channel.AgentChatChannelNameStr, " chat_id=", transcriptReply.conversationIdentifier.AgentChatConversationIdentifierStr, " bytes=", i32.str(string.ByteLength(transcriptReply.content.AgentChatReplyTextStr)), "\n", transcriptReply.content.AgentChatReplyTextStr, "\n"})
+		}
+		if !agentFileSystemFileContentWrite(state.settings.transcriptFilePath, transcript) {
+			run.Abort(&state.runState, string.Concatenation("cannot write transcript ", state.settings.transcriptFilePath.AgentFileSystemPathHostTextStr))
+		}
+	}
+	if !state.settings.oneShot {
+		return
+	}
+	var last i32 = count - 1
+	var report AgentChatReplyText = AgentChatReplyText{AgentChatReplyTextStr: ""}
+	var failed bool = true
+	if count > 0 {
+		var lastReply *AgentChatReplyDef = state.chatReplyMgn.AgentChatReplyGet(state.chatReplyOrder.replyGids[last])
+		report = lastReply.content
+		failed = lastReply.failed
+	}
+	string.PrintLine(report.AgentChatReplyTextStr)
+	if failed || string.ByteLength(report.AgentChatReplyTextStr) == 0 {
+		os.Exit(1)
+	}
+}

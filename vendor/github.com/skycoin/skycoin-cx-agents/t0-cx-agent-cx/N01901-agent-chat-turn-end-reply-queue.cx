@@ -1,0 +1,56 @@
+package main
+
+import "run"
+
+// agentChatTurnEndSystemUpdate ends a turn in phase TurnEnd: it queues the
+// reply of the turn, or the error reply after releasing the entries of a
+// failed turn and the calls they own, so the conversation stays a valid
+// alternation of user and assistant entries. It then releases the turn
+// with its user request and its last LLM reply. The error reply is the one
+// femtoclaw sends.
+func agentChatTurnEndSystemUpdate(state *AgentState) {
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseTurnEnd {
+		return
+	}
+	var request *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(turn.userRequestGid)
+	var content AgentChatReplyText = AgentChatReplyText{AgentChatReplyTextStr: "Sorry, I encountered an error."}
+	if turn.failed {
+		var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
+		var count i32 = order.entryCount
+		for entryIndex := turn.conversationEntryFirstIndex; entryIndex < count; entryIndex++ {
+			var released *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(order.entryGids[entryIndex])
+			if released.kindCode == AgentLlmConversationEntryKindBuiltinToolCalls {
+				var callCount i32 = released.builtinToolCallCount
+				for callIndex := 0; callIndex < callCount; callIndex++ {
+					state.builtinToolCallMgn.AgentBuiltinToolCallRelease(released.builtinToolCallGids[callIndex])
+				}
+			}
+			state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(order.entryGids[entryIndex])
+		}
+		order.entryCount = turn.conversationEntryFirstIndex
+	} else {
+		var llmReply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
+		content.AgentChatReplyTextStr = llmReply.outputText.AgentLlmOutputTextStr
+	}
+	if state.chatReplyOrder.replyCount >= AgentChatReplyCapacity || state.chatReplyMgn.AgentChatReplyMgnFullRead() {
+		run.Abort(&state.runState, "more replies than the outbound queue holds")
+	}
+	var chatReplyGid AgentChatReplyGid = state.chatReplyMgn.AgentChatReplyAllocate()
+	var chatReply *AgentChatReplyDef = state.chatReplyMgn.AgentChatReplyGet(chatReplyGid)
+	chatReply.channel = request.channel
+	chatReply.conversationIdentifier = request.conversationIdentifier
+	chatReply.content = content
+	chatReply.failed = turn.failed
+	state.chatReplyOrder.replyGids[state.chatReplyOrder.replyCount] = chatReplyGid
+	state.chatReplyOrder.replyCount = state.chatReplyOrder.replyCount + 1
+	if turn.llmReplyGid.AgentLlmReplyGidI64 != 0L {
+		state.llmReplyMgn.AgentLlmReplyRelease(turn.llmReplyGid)
+	}
+	state.chatUserRequestMgn.AgentChatUserRequestRelease(turn.userRequestGid)
+	state.chatTurnMgn.AgentChatTurnRelease(state.chatTurnGid)
+	state.chatTurnGid.AgentChatTurnGidI64 = 0L
+}

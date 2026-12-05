@@ -1,0 +1,12 @@
+package texts
+
+import "sys/string"
+
+// StartsWith reports whether text begins with prefix.
+func StartsWith(text str, prefix str) (starts bool) {
+	var prefixLength i32 = string.ByteLength(prefix)
+	starts = false
+	if string.ByteLength(text) >= prefixLength {
+		starts = string.EqualityByByteValue(string.SubstringByByteRange(text, 0, prefixLength), prefix)
+	}
+}

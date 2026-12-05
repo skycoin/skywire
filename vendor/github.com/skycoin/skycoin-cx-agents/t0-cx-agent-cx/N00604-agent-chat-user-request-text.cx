@@ -1,0 +1,6 @@
+package main
+
+// AgentChatUserRequestText is the text a person sent to the agent.
+type AgentChatUserRequestText struct {
+	AgentChatUserRequestTextStr str
+}

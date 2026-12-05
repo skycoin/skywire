@@ -1,0 +1,7 @@
+package run
+
+// State is the state of the run module, handed to each of its operations:
+// abortExitCode is the exit code Abort ends the run with.
+type State struct {
+	abortExitCode i32
+}

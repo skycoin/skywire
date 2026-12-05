@@ -1,0 +1,6 @@
+package main
+
+// AgentHostCallCommandLineText is the start of a command line the agent runs on the host, such as backendstore.
+type AgentHostCallCommandLineText struct {
+	AgentHostCallCommandLineTextStr str
+}

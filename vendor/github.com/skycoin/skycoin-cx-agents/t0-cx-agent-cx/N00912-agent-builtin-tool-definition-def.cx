@@ -1,0 +1,11 @@
+package main
+
+// AgentBuiltinToolDefinitionDef is one built-in tool as the model sees it.
+// Its slot in AgentBuiltinToolDefinitionMgn is its kind.
+type AgentBuiltinToolDefinitionDef struct {
+	kindCode i32
+	name AgentBuiltinToolIdentifierName
+	description AgentBuiltinToolDescriptionText
+	inputSchemaJson AgentBuiltinToolInputSchemaJsonText
+	enabled bool
+}

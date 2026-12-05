@@ -1,0 +1,7 @@
+package run
+
+// StateInit fills state once at start: an abort ends the run with exit
+// code 3.
+func StateInit(state *State) {
+	state.abortExitCode = 3
+}

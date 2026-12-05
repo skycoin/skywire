@@ -1,0 +1,25 @@
+package main
+
+// AgentBuiltinToolCallDef is one built-in tool call of the LLM with its
+// arguments decoded once, and its output. identifier is the decoded id,
+// which the request encode quotes as tool_use_id. inputEchoJsonText is the
+// input object as the LLM sent it, which the code tools take as a file.
+// fileContent is the content argument of write_file and listPrefix the
+// prefix argument of list_dir.
+type AgentBuiltinToolCallDef struct {
+	kindCode i32
+	name AgentBuiltinToolIdentifierName
+	identifier AgentBuiltinToolCallIdentifier
+	inputEchoJsonText AgentBuiltinToolCallInputEchoJsonText
+	path AgentFileSystemPathSandboxText
+	pathPresent bool
+	fileContent AgentFileSystemFileContentText
+	fileContentPresent bool
+	oldText AgentFileSystemEditSearchText
+	oldTextPresent bool
+	newText AgentFileSystemEditReplacementText
+	newTextPresent bool
+	listPrefix AgentFileSystemPathSandboxText
+	listPrefixPresent bool
+	outputText AgentBuiltinToolCallOutputText
+}

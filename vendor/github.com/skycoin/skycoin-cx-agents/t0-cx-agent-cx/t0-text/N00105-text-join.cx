@@ -1,0 +1,13 @@
+package texts
+
+import "sys/string"
+
+// Join concatenates parts. It builds error and report text, off the
+// hot path.
+func Join(parts []str) (joined str) {
+	joined = ""
+	var count i32 = len(parts)
+	for partIndex := 0; partIndex < count; partIndex++ {
+		joined = string.Concatenation(joined, parts[partIndex])
+	}
+}

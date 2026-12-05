@@ -1,0 +1,7 @@
+package main
+
+// AgentLlmInstructionsText is the instructions of the LLM requests, sent as
+// the "system" field, or a part of them.
+type AgentLlmInstructionsText struct {
+	AgentLlmInstructionsTextStr str
+}

@@ -1,0 +1,6 @@
+package main
+
+// AgentHostCallRecordingEscapedText is text of a recording line, its fields escaped by AgentHostCallRecording.FieldEscape.
+type AgentHostCallRecordingEscapedText struct {
+	AgentHostCallRecordingEscapedTextStr str
+}

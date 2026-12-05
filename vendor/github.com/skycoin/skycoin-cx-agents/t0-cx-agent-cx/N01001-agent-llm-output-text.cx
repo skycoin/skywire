@@ -1,0 +1,6 @@
+package main
+
+// AgentLlmOutputText is the text of the text blocks of an LLM reply.
+type AgentLlmOutputText struct {
+	AgentLlmOutputTextStr str
+}

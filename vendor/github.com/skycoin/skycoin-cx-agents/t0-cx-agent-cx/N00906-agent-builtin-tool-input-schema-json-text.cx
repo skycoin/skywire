@@ -1,0 +1,6 @@
+package main
+
+// AgentBuiltinToolInputSchemaJsonText is the JSON schema of the input of a built-in tool.
+type AgentBuiltinToolInputSchemaJsonText struct {
+	AgentBuiltinToolInputSchemaJsonTextStr str
+}

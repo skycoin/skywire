@@ -1,0 +1,5 @@
+package main
+
+// gAgentState is the one AgentState. main hands its address to every step,
+// so only main names the global.
+var gAgentState AgentState

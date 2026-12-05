@@ -1,0 +1,24 @@
+package texts
+
+import "sys/string"
+
+// ReplaceAll returns text with every old replaced by replacement. It
+// finds each next occurrence with one library call, so the steps grow with
+// the occurrences, not the bytes.
+func ReplaceAll(text str, old str, replacement str) (replaced str) {
+	var at i32 = string.ByteIndexOfFirstSubstring(text, old)
+	replaced = text
+	if at < 0 {
+		return
+	}
+	var oldLength i32 = string.ByteLength(old)
+	var rest str = text
+	replaced = ""
+	for at >= 0 {
+		replaced = string.Concatenation(replaced, string.SubstringByByteRange(rest, 0, at))
+		replaced = string.Concatenation(replaced, replacement)
+		rest = string.SubstringByByteRange(rest, at + oldLength, string.ByteLength(rest))
+		at = string.ByteIndexOfFirstSubstring(rest, old)
+	}
+	replaced = string.Concatenation(replaced, rest)
+}

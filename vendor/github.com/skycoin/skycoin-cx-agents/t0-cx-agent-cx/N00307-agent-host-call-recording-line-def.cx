@@ -1,0 +1,9 @@
+package main
+
+// AgentHostCallRecordingLineDef is one line of the recording, its host call
+// kind parsed once when the recording loads, and the line as the file holds
+// it, escaped.
+type AgentHostCallRecordingLineDef struct {
+	kindCode i32
+	lineEscapedText AgentHostCallRecordingEscapedText
+}

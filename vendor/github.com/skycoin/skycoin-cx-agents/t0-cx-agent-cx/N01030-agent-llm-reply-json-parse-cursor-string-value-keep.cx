@@ -1,0 +1,44 @@
+package main
+
+import "sys/string"
+
+// StringValueKeep takes a string value of body at depth: the stop reason
+// into reply, the type of a content block, or the range of a field of a
+// content block or of an argument of a tool input.
+func (cursor *AgentLlmReplyJsonParseCursor) StringValueKeep(body *AgentLlmHttpResponseBodyJsonText, reply *AgentLlmReplyDef, depth i32, inBlock bool, inInput bool, start i32, end i32) {
+	var key i32 = cursor.containerKeys[depth]
+	var length i32 = end - start
+	if depth == 1 && key == AgentLlmReplyJsonKeyStopReason {
+		// string on hot path: the stop reason and the block type are compared once per reply and block, and are kinds after that
+		var reason str = string.SubstringByByteRange(body.AgentLlmHttpResponseBodyJsonTextStr, start, end)
+		reply.stopReasonCode = AgentLlmReplyStopReasonOther
+		if length == 8 && string.EqualityByByteValue(reason, "end_turn") {
+			reply.stopReasonCode = AgentLlmReplyStopReasonEndTurn
+		} else if length == 8 && string.EqualityByByteValue(reason, "tool_use") {
+			reply.stopReasonCode = AgentLlmReplyStopReasonToolUse
+		} else if length == 10 && string.EqualityByByteValue(reason, "max_tokens") {
+			reply.stopReasonCode = AgentLlmReplyStopReasonMaxTokens
+		}
+		return
+	}
+	if depth == 3 && inBlock {
+		if key == AgentLlmReplyJsonKeyType {
+			var blockType str = string.SubstringByByteRange(body.AgentLlmHttpResponseBodyJsonTextStr, start, end)
+			if length == 4 && string.EqualityByByteValue(blockType, "text") {
+				cursor.contentBlockKindCode = AgentLlmReplyContentBlockKindText
+			} else if length == 8 && string.EqualityByByteValue(blockType, "tool_use") {
+				cursor.contentBlockKindCode = AgentLlmReplyContentBlockKindToolUse
+			}
+		} else if key == AgentLlmReplyJsonKeyText || key == AgentLlmReplyJsonKeyId || key == AgentLlmReplyJsonKeyName {
+			cursor.valueStarts[key] = start
+			cursor.valueEnds[key] = end
+			cursor.valuePresent[key] = true
+		}
+		return
+	}
+	if depth == 4 && inInput && key != AgentLlmReplyJsonKeyOther {
+		cursor.valueStarts[key] = start
+		cursor.valueEnds[key] = end
+		cursor.valuePresent[key] = true
+	}
+}

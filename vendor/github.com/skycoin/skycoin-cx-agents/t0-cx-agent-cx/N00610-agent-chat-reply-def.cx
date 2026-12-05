@@ -1,0 +1,9 @@
+package main
+
+// AgentChatReplyDef is one reply of the agent. failed marks the error reply.
+type AgentChatReplyDef struct {
+	channel AgentChatChannelName
+	conversationIdentifier AgentChatConversationIdentifier
+	content AgentChatReplyText
+	failed bool
+}

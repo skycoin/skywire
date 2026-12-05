@@ -1,0 +1,20 @@
+package main
+
+import "sys/string"
+import "sys/os"
+
+// agentFileSystemFileContentWrite replaces the file at the local path with
+// content, as raw bytes.
+func agentFileSystemFileContentWrite(path AgentFileSystemPathHostText, content AgentFileSystemFileContentText) (written bool) {
+	written = false
+	var handle i32 = os.Create(path.AgentFileSystemPathHostTextStr)
+	if handle < 0 {
+		return
+	}
+	written = true
+	if string.ByteLength(content.AgentFileSystemFileContentTextStr) > 0 {
+		written = os.WriteUI8Slice(handle, string.BytesOfString(content.AgentFileSystemFileContentTextStr))
+	}
+	var closed bool = os.Close(handle)
+	written = written && closed
+}

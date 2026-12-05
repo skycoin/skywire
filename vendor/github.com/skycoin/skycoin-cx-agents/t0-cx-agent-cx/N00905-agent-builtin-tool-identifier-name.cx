@@ -1,0 +1,6 @@
+package main
+
+// AgentBuiltinToolIdentifierName is the name of a built-in tool on the wire, such as read_file.
+type AgentBuiltinToolIdentifierName struct {
+	AgentBuiltinToolIdentifierNameStr str
+}

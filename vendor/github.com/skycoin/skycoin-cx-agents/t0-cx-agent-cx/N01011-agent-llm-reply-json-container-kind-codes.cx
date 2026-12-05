@@ -1,0 +1,7 @@
+package main
+
+// AgentLlmReplyJsonContainerKind is the kind of an open JSON container of a reply.
+const (
+	AgentLlmReplyJsonContainerKindObject = iota
+	AgentLlmReplyJsonContainerKindArray
+)

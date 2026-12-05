@@ -1,0 +1,6 @@
+package main
+
+// AgentModelIdentifierName is the model a request names, such as claude-opus-4-5.
+type AgentModelIdentifierName struct {
+	AgentModelIdentifierNameStr str
+}

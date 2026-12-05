@@ -1,0 +1,6 @@
+package main
+
+// AgentBuiltinToolCallIdentifier is the id of one built-in tool call, decoded from the LLM reply and quoted again as tool_use_id by the request encode.
+type AgentBuiltinToolCallIdentifier struct {
+	AgentBuiltinToolCallIdentifierStr str
+}

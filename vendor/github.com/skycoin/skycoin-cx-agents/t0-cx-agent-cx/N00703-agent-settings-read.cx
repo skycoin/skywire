@@ -1,0 +1,139 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+import "sys/os"
+
+// agentSettingsRead reads the command line once: the ++name=value arguments
+// femtoclaw takes, so codingbench, the test runner and the
+// agent server run cx-agent the same way.
+//
+//	++task=TEXT                 one-shot: TEXT is the only message, live by default
+//	++host-calls=MODE           live, record or replay (replay by default)
+//	++recording-file=FILE       the recording (tape.txt)
+//	++inbound-file=FILE         messages of live and record mode (inbound.txt)
+//	++clock-override-file=FILE  clock values for live and record mode
+//	++host-client-command=CMD   backendstore, which posts and lists files
+//	++model-backend-url=URL     the model backend (http://127.0.0.1:18080)
+//	++model-name=NAME           the model of the requests (claude-opus-4-5)
+//	++code-tools-enabled=LIST   run_cx and check, the code tools offered
+//	++code-tool-command=CMD     the command that runs a code tool
+//	++transcript-file=FILE      every reply of a one-shot run
+//	++round-timings-file=FILE   the time of each model round
+//	++replay-file-writes=1      a replay also writes the recorded files
+//	++image-paths=PATH,...      images below /spiffs/ attached to each user message
+func agentSettingsRead(settings *AgentSettings, runState *run.State) { global os.Args
+	var mode i32 = 0 - 1
+	var modelBackendUrl str = "http://127.0.0.1:18080"
+	var imagePathList str = ""
+	settings.recordingFilePath.AgentFileSystemPathHostTextStr = "tape.txt"
+	settings.inboundFilePath.AgentFileSystemPathHostTextStr = "inbound.txt"
+	settings.hostClientCommand.AgentHostCallCommandLineTextStr = "backendstore"
+	settings.modelName.AgentModelIdentifierNameStr = "claude-opus-4-5"
+	var count i32 = len(os.Args)
+	for argumentIndex := 0; argumentIndex < count; argumentIndex++ {
+		var argument str = os.Args[argumentIndex]
+		var equals i32 = string.ByteIndexOfFirstSubstring(argument, "=")
+		if texts.StartsWith(argument, "++") && equals > 2 {
+			var argumentName str = string.SubstringByByteRange(argument, 2, equals)
+			var name i32 = AgentSettingsArgumentUnknown
+			if string.EqualityByByteValue(argumentName, "task") {
+				name = AgentSettingsArgumentTask
+			} else if string.EqualityByByteValue(argumentName, "host-calls") {
+				name = AgentSettingsArgumentHostCalls
+			} else if string.EqualityByByteValue(argumentName, "recording-file") {
+				name = AgentSettingsArgumentRecordingFile
+			} else if string.EqualityByByteValue(argumentName, "inbound-file") {
+				name = AgentSettingsArgumentInboundFile
+			} else if string.EqualityByByteValue(argumentName, "clock-override-file") {
+				name = AgentSettingsArgumentClockOverrideFile
+			} else if string.EqualityByByteValue(argumentName, "host-client-command") {
+				name = AgentSettingsArgumentHostClientCommand
+			} else if string.EqualityByByteValue(argumentName, "model-backend-url") {
+				name = AgentSettingsArgumentModelBackendUrl
+			} else if string.EqualityByByteValue(argumentName, "model-name") {
+				name = AgentSettingsArgumentModelName
+			} else if string.EqualityByByteValue(argumentName, "code-tools-enabled") {
+				name = AgentSettingsArgumentCodeToolsEnabled
+			} else if string.EqualityByByteValue(argumentName, "code-tool-command") {
+				name = AgentSettingsArgumentCodeToolCommand
+			} else if string.EqualityByByteValue(argumentName, "transcript-file") {
+				name = AgentSettingsArgumentTranscriptFile
+			} else if string.EqualityByByteValue(argumentName, "round-timings-file") {
+				name = AgentSettingsArgumentRoundTimingsFile
+			} else if string.EqualityByByteValue(argumentName, "replay-file-writes") {
+				name = AgentSettingsArgumentReplayFileWrites
+			} else if string.EqualityByByteValue(argumentName, "image-paths") {
+				name = AgentSettingsArgumentImagePaths
+			}
+			var value str = string.SubstringByByteRange(argument, equals + 1, string.ByteLength(argument))
+			if name == AgentSettingsArgumentTask {
+				settings.oneShotTask.AgentChatUserRequestTextStr = value
+				settings.oneShot = string.ByteLength(value) > 0
+			} else if name == AgentSettingsArgumentHostCalls {
+				if string.ByteLength(value) == 0 {
+					mode = 0 - 1
+				} else if string.EqualityByByteValue(value, "live") {
+					mode = AgentHostCallModeLive
+				} else if string.EqualityByByteValue(value, "record") {
+					mode = AgentHostCallModeRecord
+				} else if string.EqualityByByteValue(value, "replay") {
+					mode = AgentHostCallModeReplay
+				} else {
+					run.Abort(runState, string.Concatenation("unknown mode ", value))
+				}
+			} else if name == AgentSettingsArgumentRecordingFile {
+				settings.recordingFilePath.AgentFileSystemPathHostTextStr = value
+			} else if name == AgentSettingsArgumentInboundFile {
+				settings.inboundFilePath.AgentFileSystemPathHostTextStr = value
+			} else if name == AgentSettingsArgumentClockOverrideFile {
+				settings.clockOverrideFilePath.AgentFileSystemPathHostTextStr = value
+			} else if name == AgentSettingsArgumentHostClientCommand {
+				settings.hostClientCommand.AgentHostCallCommandLineTextStr = value
+			} else if name == AgentSettingsArgumentModelBackendUrl {
+				modelBackendUrl = value
+			} else if name == AgentSettingsArgumentModelName {
+				settings.modelName.AgentModelIdentifierNameStr = value
+			} else if name == AgentSettingsArgumentCodeToolsEnabled {
+				settings.codeToolRunCx = texts.CommaListContains(value, "run_cx")
+				settings.codeToolCheck = texts.CommaListContains(value, "check")
+			} else if name == AgentSettingsArgumentCodeToolCommand {
+				settings.codeToolCommand.AgentHostCallCommandLineTextStr = value
+			} else if name == AgentSettingsArgumentTranscriptFile {
+				settings.transcriptFilePath.AgentFileSystemPathHostTextStr = value
+			} else if name == AgentSettingsArgumentRoundTimingsFile {
+				settings.roundTimingsFilePath.AgentFileSystemPathHostTextStr = value
+			} else if name == AgentSettingsArgumentReplayFileWrites {
+				settings.replayFileWrites = string.EqualityByByteValue(value, "1")
+			} else if name == AgentSettingsArgumentImagePaths {
+				imagePathList = value
+			}
+		}
+	}
+	if mode < 0 {
+		mode = AgentHostCallModeReplay
+		if settings.oneShot {
+			mode = AgentHostCallModeLive
+		}
+	}
+	settings.hostCallMode = mode
+	var imagePathListLength i32 = string.ByteLength(imagePathList)
+	var imagePathStart i32 = 0
+	for imagePathStart < imagePathListLength {
+		var comma i32 = string.ByteIndexOfFirstSubstring(string.SubstringByByteRange(imagePathList, imagePathStart, imagePathListLength), ",")
+		var imagePathEnd i32 = imagePathListLength
+		if comma >= 0 {
+			imagePathEnd = imagePathStart + comma
+		}
+		if imagePathEnd > imagePathStart {
+			settings.imagePaths = append(settings.imagePaths, AgentFileSystemPathSandboxText{AgentFileSystemPathSandboxTextStr: string.SubstringByByteRange(imagePathList, imagePathStart, imagePathEnd)})
+		}
+		imagePathStart = imagePathEnd + 1
+	}
+	var modelBackendUrlLength i32 = string.ByteLength(modelBackendUrl)
+	if modelBackendUrlLength > 0 && string.EqualityByByteValue(string.SubstringByByteRange(modelBackendUrl, modelBackendUrlLength - 1, modelBackendUrlLength), "/") {
+		modelBackendUrl = string.SubstringByByteRange(modelBackendUrl, 0, modelBackendUrlLength - 1)
+	}
+	settings.modelUrl.AgentModelEndpointUrlStr = string.Concatenation(modelBackendUrl, "/v1/messages")
+}

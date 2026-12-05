@@ -1,0 +1,6 @@
+package main
+
+// AgentBuiltinToolCallOutputText is the text one built-in tool call returns to the model.
+type AgentBuiltinToolCallOutputText struct {
+	AgentBuiltinToolCallOutputTextStr str
+}

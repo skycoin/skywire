@@ -1,0 +1,60 @@
+package main
+
+import "sys/time"
+
+// agentRunStageSetup is the setup stage main calls after agentRunStageInit:
+// it reads the settings, stamps the run start, fills the host call kind
+// names of the recording and fills the tool table once, in kind order, so
+// the slot of each definition is its kind. run_cx and check are enabled
+// only when ++code-tools-enabled names them. The names, descriptions and
+// input schemas are the ones of femtoclaw, so the codingbench solutions and
+// the code tool command work unchanged.
+func agentRunStageSetup(state *AgentState) {
+	agentSettingsRead(&state.settings, &state.runState)
+	state.runStartNanoseconds = time.UnixNano()
+	state.llmHttpCallLastEndNanoseconds = state.runStartNanoseconds
+	state.hostCallRecording.Init(state.runState)
+	var definitions *AgentBuiltinToolDefinitionMgn = &state.builtinToolDefinitionMgn
+	var definition *AgentBuiltinToolDefinitionDef = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindGetCurrentTime
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "get_current_time"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Get the current date and time. Call this when you need to know what time or date it is."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{},\"required\":[]}"}
+	definition.enabled = true
+	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindReadFile
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "read_file"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Read a file from SPIFFS storage. Path must start with /spiffs/."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"}},\"required\":[\"path\"]}"}
+	definition.enabled = true
+	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindWriteFile
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "write_file"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"},\"content\":{\"type\":\"string\",\"description\":\"File content to write\"}},\"required\":[\"path\",\"content\"]}"}
+	definition.enabled = true
+	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindEditFile
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "edit_file"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"},\"old_string\":{\"type\":\"string\",\"description\":\"Text to find\"},\"new_string\":{\"type\":\"string\",\"description\":\"Replacement text\"}},\"required\":[\"path\",\"old_string\",\"new_string\"]}"}
+	definition.enabled = true
+	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindListDirectory
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "list_dir"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "List files on SPIFFS storage, optionally filtered by path prefix."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"prefix\":{\"type\":\"string\",\"description\":\"Optional path prefix filter, e.g. /spiffs/memory/\"}},\"required\":[]}"}
+	definition.enabled = true
+	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindRunCx
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "run_cx"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Compile and run CX files with cx and return the exit code, standard output and standard error. The program runs in a copy of /spiffs, so files it writes are discarded."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"CX files to run together, each a path starting with /spiffs/\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional arguments for the program\"}},\"required\":[\"files\"]}"}
+	definition.enabled = state.settings.codeToolRunCx
+	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindTaskCheck
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "check"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Run the checks of the task on the files in /spiffs and return PASS or FAIL for each, with the difference when a program prints the wrong text."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{},\"required\":[]}"}
+	definition.enabled = state.settings.codeToolCheck
+}

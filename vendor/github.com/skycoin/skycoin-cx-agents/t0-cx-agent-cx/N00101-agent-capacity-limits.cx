@@ -1,0 +1,15 @@
+package main
+
+// The capacities of the fixed arrays of AgentState that a check reads, and
+// the limits of a turn and a reply. Array lengths are literals, as CX takes
+// no constant there, so these repeat them for the checks.
+const (
+	RecordingLineCapacity = 4096
+	AgentChatUserRequestCapacity = 64
+	AgentLlmConversationEntryCapacity = 64
+	AgentBuiltinToolCallsPerReplyLimit = 16
+	AgentLlmReplyJsonDepthLimit = 32
+	AgentLlmReplyJsonKeyCount = 13
+	AgentChatReplyCapacity = 64
+	AgentChatTurnLlmHttpCallLimit = 20
+)

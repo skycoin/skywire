@@ -1,0 +1,13 @@
+package texts
+
+// State is the state of the texts module, shared by its text and json
+// systems and built once by StateInit: byteTable is the 256 one byte strs
+// in byte order, as vm has no byte to str conversion, and the json control
+// texts are the control bytes a JSON string must escape, other than tab,
+// newline and carriage return, and the \u00XX escape of each, in the same
+// order.
+type State struct {
+	byteTable []str
+	jsonControlByteTexts []str
+	jsonControlEscapeTexts []str
+}

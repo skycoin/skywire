@@ -1,0 +1,6 @@
+package main
+
+// AgentFileSystemDirectoryListingText is the files below a folder, one relative path per line, as backendstore listdir prints them.
+type AgentFileSystemDirectoryListingText struct {
+	AgentFileSystemDirectoryListingTextStr str
+}

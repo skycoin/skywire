@@ -1,0 +1,15 @@
+package main
+
+// AgentLlmRequestDef is the HTTP-out object of one HTTP call to the LLM,
+// typed fields only: where it goes, the LLM it names, the reply token
+// limit, the instructions, how many conversation entries it sends, and
+// when its encoding started. agentLlmHttpCallSystemUpdate turns it into the
+// JSON body at the call.
+type AgentLlmRequestDef struct {
+	endpointUrl AgentModelEndpointUrl
+	llmIdentifierName AgentModelIdentifierName
+	replyTokenLimitCount i32
+	instructionsText AgentLlmInstructionsText
+	conversationEntryCount i32
+	encodeStartNanoseconds i64
+}

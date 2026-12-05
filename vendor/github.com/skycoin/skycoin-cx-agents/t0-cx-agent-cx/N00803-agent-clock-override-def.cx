@@ -1,0 +1,6 @@
+package main
+
+// AgentClockOverrideDef is one stand-in unix time of ++clock-override-file.
+type AgentClockOverrideDef struct {
+	unixSeconds i64
+}

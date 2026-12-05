@@ -1,0 +1,6 @@
+package main
+
+// AgentFileSystemEditReplacementText is the text edit_file puts in place of the search text, its new_string argument.
+type AgentFileSystemEditReplacementText struct {
+	AgentFileSystemEditReplacementTextStr str
+}

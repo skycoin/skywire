@@ -1,0 +1,19 @@
+package main
+
+// AgentHostCallKind is the kind of host call a recording line holds. The kind
+// names that AgentHostCallRecording.Init writes on disk are shared with
+// the other agents and with codingbench, which read the same file.
+const (
+	AgentHostCallKindInbound = iota
+	AgentHostCallKindInboundEnd
+	AgentHostCallKindFileRead
+	AgentHostCallKindFileWrite
+	AgentHostCallKindFileAppend
+	AgentHostCallKindDirectoryList
+	AgentHostCallKindClock
+	AgentHostCallKindNetRequest
+	AgentHostCallKindNetReply
+	AgentHostCallKindToolRun
+	AgentHostCallKindNetImage
+	AgentHostCallKindUnknown
+)

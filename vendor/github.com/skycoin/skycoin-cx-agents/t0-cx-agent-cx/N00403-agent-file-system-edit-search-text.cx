@@ -1,0 +1,6 @@
+package main
+
+// AgentFileSystemEditSearchText is the text edit_file finds in a file, its old_string argument.
+type AgentFileSystemEditSearchText struct {
+	AgentFileSystemEditSearchTextStr str
+}

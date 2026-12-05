@@ -1,0 +1,243 @@
+package main
+
+import "texts"
+import "run"
+import "sys/string"
+import "sys/time"
+
+// agentLlmReplyParseSystemUpdate is the only JSON decode of the LLM call,
+// for a turn in phase LlmReplyParse. It reads the raw body of the HTTP-in
+// object in one pass, a byte at a time with an explicit stack, so there is
+// no recursion. Keys become AgentLlmReplyJsonKey ids as they are read, and
+// the values the agent needs are kept as byte ranges until their content
+// block closes, where each is decoded once into the reply or into a tool
+// call allocated then. It clears the raw body, keeps the timing of the
+// call, and picks the next phase: tool calls to run, or the end of the
+// turn with the text or as failed. A body that is not valid JSON of the
+// expected shape fails the turn.
+func agentLlmReplyParseSystemUpdate(state *AgentState) {
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseLlmReplyParse {
+		return
+	}
+	var reply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
+	var parsed bool = false
+	if reply.httpStatusCode == 200 {
+		var body AgentLlmHttpResponseBodyJsonText = reply.responseBodyJsonText
+		var cursor AgentLlmReplyJsonParseCursor
+		var bytes []ui8 = string.BytesOfString(body.AgentLlmHttpResponseBodyJsonTextStr)
+		var length i32 = len(bytes)
+		var depth i32 = 0
+		var expectKey bool = false
+		var rootSeen bool = false
+		var inContent bool = false
+		var inInput bool = false
+		var valid bool = true
+		var position i32 = 0
+		reply.stopReasonCode = AgentLlmReplyStopReasonOther
+		reply.outputText.AgentLlmOutputTextStr = ""
+		reply.contentBlocksEchoJsonText.AgentLlmContentBlocksEchoJsonTextStr = ""
+		reply.builtinToolCallCount = 0
+		for valid && position < length {
+			var current ui8 = bytes[position]
+			if current == 34UB {
+				var end i32 = texts.JsonStringEndFind(body.AgentLlmHttpResponseBodyJsonTextStr, bytes, position + 1)
+				if end < 0 {
+					valid = false
+				} else {
+					if expectKey {
+						cursor.containerKeys[depth] = agentLlmReplyJsonKeyResolve(&body, position + 1, end, depth, inInput)
+						expectKey = false
+					} else if depth > 0 {
+						cursor.StringValueKeep(&body, reply, depth, inContent && depth >= 3, inInput, position + 1, end)
+					}
+					position = end + 1
+				}
+			} else if current == 123UB || current == 91UB {
+				if depth + 1 >= AgentLlmReplyJsonDepthLimit || expectKey {
+					valid = false
+				} else {
+					depth++
+					cursor.containerKeys[depth] = AgentLlmReplyJsonKeyOther
+					if current == 123UB {
+						cursor.containerKinds[depth] = AgentLlmReplyJsonContainerKindObject
+						expectKey = true
+						if depth == 1 {
+							rootSeen = true
+						}
+						if depth == 3 && inContent {
+							cursor.contentBlockStart = position
+							cursor.contentBlockKindCode = AgentLlmReplyContentBlockKindOther
+							cursor.inputStart = 0 - 1
+							cursor.inputEnd = 0 - 1
+							for keyIndex := 0; keyIndex < AgentLlmReplyJsonKeyCount; keyIndex++ {
+								cursor.valuePresent[keyIndex] = false
+							}
+						}
+						if depth == 4 && inContent && cursor.containerKeys[3] == AgentLlmReplyJsonKeyInput {
+							cursor.inputStart = position
+							inInput = true
+						}
+					} else {
+						cursor.containerKinds[depth] = AgentLlmReplyJsonContainerKindArray
+						if depth == 2 && cursor.containerKeys[1] == AgentLlmReplyJsonKeyContent {
+							inContent = true
+						}
+					}
+					position++
+				}
+			} else if current == 125UB || current == 93UB {
+				if depth < 1 {
+					valid = false
+				} else if (current == 125UB && cursor.containerKinds[depth] != AgentLlmReplyJsonContainerKindObject) || (current == 93UB && cursor.containerKinds[depth] != AgentLlmReplyJsonContainerKindArray) {
+					valid = false
+				} else {
+					if depth == 4 && inInput {
+						cursor.inputEnd = position
+						inInput = false
+					}
+					if depth == 3 && inContent && current == 125UB {
+						if string.ByteLength(reply.contentBlocksEchoJsonText.AgentLlmContentBlocksEchoJsonTextStr) > 0 {
+							reply.contentBlocksEchoJsonText.AgentLlmContentBlocksEchoJsonTextStr = string.Concatenation(reply.contentBlocksEchoJsonText.AgentLlmContentBlocksEchoJsonTextStr, ",")
+						}
+						reply.contentBlocksEchoJsonText.AgentLlmContentBlocksEchoJsonTextStr = string.Concatenation(reply.contentBlocksEchoJsonText.AgentLlmContentBlocksEchoJsonTextStr, string.SubstringByByteRange(body.AgentLlmHttpResponseBodyJsonTextStr, cursor.contentBlockStart, position + 1))
+						if cursor.contentBlockKindCode == AgentLlmReplyContentBlockKindText {
+							if cursor.valuePresent[AgentLlmReplyJsonKeyText] {
+								reply.outputText.AgentLlmOutputTextStr = string.Concatenation(reply.outputText.AgentLlmOutputTextStr, texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyText], cursor.valueEnds[AgentLlmReplyJsonKeyText]))
+							}
+						} else if cursor.contentBlockKindCode == AgentLlmReplyContentBlockKindToolUse {
+							if reply.builtinToolCallCount >= AgentBuiltinToolCallsPerReplyLimit || state.builtinToolCallMgn.AgentBuiltinToolCallMgnFullRead() {
+								valid = false
+							} else {
+								var callGid AgentBuiltinToolCallGid = state.builtinToolCallMgn.AgentBuiltinToolCallAllocate()
+								reply.builtinToolCallGids[reply.builtinToolCallCount] = callGid
+								reply.builtinToolCallCount = reply.builtinToolCallCount + 1
+								var call *AgentBuiltinToolCallDef = state.builtinToolCallMgn.AgentBuiltinToolCallGet(callGid)
+								if cursor.valuePresent[AgentLlmReplyJsonKeyName] {
+									call.name.AgentBuiltinToolIdentifierNameStr = texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyName], cursor.valueEnds[AgentLlmReplyJsonKeyName])
+								}
+								call.kindCode = AgentBuiltinToolKindUnknown
+								var definitionCount i32 = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionMgnCountRead()
+								for kindIndex := 0; kindIndex < definitionCount; kindIndex++ {
+									var definition *AgentBuiltinToolDefinitionDef = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGet(state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGidCompose(kindIndex))
+									// string on hot path: the name the LLM sent is compared once per call, at decode; dispatch after it is by kind
+									if call.kindCode == AgentBuiltinToolKindUnknown && definition.enabled && string.EqualityByByteValue(definition.name.AgentBuiltinToolIdentifierNameStr, call.name.AgentBuiltinToolIdentifierNameStr) {
+										call.kindCode = kindIndex
+									}
+								}
+								if cursor.valuePresent[AgentLlmReplyJsonKeyId] {
+									call.identifier.AgentBuiltinToolCallIdentifierStr = texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyId], cursor.valueEnds[AgentLlmReplyJsonKeyId])
+								}
+								call.inputEchoJsonText.AgentBuiltinToolCallInputEchoJsonTextStr = "{}"
+								if cursor.inputStart >= 0 && cursor.inputEnd >= 0 {
+									call.inputEchoJsonText.AgentBuiltinToolCallInputEchoJsonTextStr = string.SubstringByByteRange(body.AgentLlmHttpResponseBodyJsonTextStr, cursor.inputStart, cursor.inputEnd + 1)
+								}
+								call.pathPresent = cursor.valuePresent[AgentLlmReplyJsonKeyPath]
+								if call.pathPresent {
+									call.path.AgentFileSystemPathSandboxTextStr = texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyPath], cursor.valueEnds[AgentLlmReplyJsonKeyPath])
+								}
+								call.fileContentPresent = cursor.valuePresent[AgentLlmReplyJsonKeyFileContent]
+								if call.fileContentPresent {
+									call.fileContent.AgentFileSystemFileContentTextStr = texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyFileContent], cursor.valueEnds[AgentLlmReplyJsonKeyFileContent])
+								}
+								call.oldTextPresent = cursor.valuePresent[AgentLlmReplyJsonKeyOldString]
+								if call.oldTextPresent {
+									call.oldText.AgentFileSystemEditSearchTextStr = texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyOldString], cursor.valueEnds[AgentLlmReplyJsonKeyOldString])
+								}
+								call.newTextPresent = cursor.valuePresent[AgentLlmReplyJsonKeyNewString]
+								if call.newTextPresent {
+									call.newText.AgentFileSystemEditReplacementTextStr = texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyNewString], cursor.valueEnds[AgentLlmReplyJsonKeyNewString])
+								}
+								call.listPrefixPresent = cursor.valuePresent[AgentLlmReplyJsonKeyPrefix]
+								if call.listPrefixPresent {
+									call.listPrefix.AgentFileSystemPathSandboxTextStr = texts.JsonStringDecode(&state.textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, cursor.valueStarts[AgentLlmReplyJsonKeyPrefix], cursor.valueEnds[AgentLlmReplyJsonKeyPrefix])
+								}
+							}
+						}
+					}
+					if valid {
+						if depth == 2 && inContent {
+							inContent = false
+						}
+						depth--
+						expectKey = false
+						position++
+					}
+				}
+			} else if current == 44UB {
+				expectKey = depth > 0 && cursor.containerKinds[depth] == AgentLlmReplyJsonContainerKindObject
+				position++
+			} else if current == 58UB || current == 32UB || current == 10UB || current == 13UB || current == 9UB {
+				position++
+			} else {
+				if expectKey || depth == 0 {
+					valid = false
+				} else {
+					var scanning bool = true
+					for scanning && position < length {
+						var scanned ui8 = bytes[position]
+						if scanned == 44UB || scanned == 125UB || scanned == 93UB || scanned == 32UB || scanned == 10UB || scanned == 13UB || scanned == 9UB {
+							scanning = false
+						} else {
+							position++
+						}
+					}
+				}
+			}
+		}
+		parsed = valid && rootSeen && depth == 0
+	}
+	reply.responseBodyJsonText.AgentLlmHttpResponseBodyJsonTextStr = ""
+	if state.llmHttpCallTimingMgn.AgentLlmHttpCallTimingMgnFullRead() {
+		run.Abort(&state.runState, "more model rounds than the timings hold")
+	}
+	var decodeEnd i64 = time.UnixNano()
+	var timing *AgentLlmHttpCallTimingDef = state.llmHttpCallTimingMgn.AgentLlmHttpCallTimingGet(state.llmHttpCallTimingMgn.AgentLlmHttpCallTimingAllocate())
+	timing.encodeNanoseconds = reply.networkStartNanoseconds - reply.encodeStartNanoseconds
+	timing.networkNanoseconds = reply.decodeStartNanoseconds - reply.networkStartNanoseconds
+	timing.decodeNanoseconds = decodeEnd - reply.decodeStartNanoseconds
+	timing.idleBeforeNanoseconds = reply.encodeStartNanoseconds - state.llmHttpCallLastEndNanoseconds
+	state.llmHttpCallLastEndNanoseconds = decodeEnd
+	var callCount i32 = reply.builtinToolCallCount
+	var entryIndex i32 = state.llmConversationEntryOrder.entryCount
+	if parsed && reply.stopReasonCode == AgentLlmReplyStopReasonToolUse && callCount > 0 {
+		if entryIndex >= AgentLlmConversationEntryCapacity || state.llmConversationEntryMgn.AgentLlmConversationEntryMgnFullRead() {
+			run.Abort(&state.runState, "the conversation is full")
+		}
+		var entryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+		var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(entryGid)
+		entry.roleCode = AgentLlmConversationEntryRoleAssistant
+		entry.kindCode = AgentLlmConversationEntryKindBuiltinToolCalls
+		state.llmConversationEntryOrder.entryGids[entryIndex] = entryGid
+		state.llmConversationEntryOrder.entryCount = entryIndex + 1
+		for callIndex := 0; callIndex < callCount; callIndex++ {
+			entry.builtinToolCallGids[callIndex] = reply.builtinToolCallGids[callIndex]
+		}
+		entry.builtinToolCallCount = callCount
+		entry.contentBlocksEchoJsonText = reply.contentBlocksEchoJsonText
+		turn.phaseCode = AgentChatTurnPhaseBuiltinToolCallRun
+		return
+	}
+	for callIndex := 0; callIndex < callCount; callIndex++ {
+		state.builtinToolCallMgn.AgentBuiltinToolCallRelease(reply.builtinToolCallGids[callIndex])
+	}
+	reply.builtinToolCallCount = 0
+	if !parsed || string.ByteLength(reply.outputText.AgentLlmOutputTextStr) == 0 {
+		turn.failed = true
+	} else {
+		if entryIndex >= AgentLlmConversationEntryCapacity || state.llmConversationEntryMgn.AgentLlmConversationEntryMgnFullRead() {
+			run.Abort(&state.runState, "the conversation is full")
+		}
+		var textEntryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+		var textEntry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(textEntryGid)
+		textEntry.roleCode = AgentLlmConversationEntryRoleAssistant
+		textEntry.kindCode = AgentLlmConversationEntryKindText
+		textEntry.assistantText = reply.outputText
+		state.llmConversationEntryOrder.entryGids[entryIndex] = textEntryGid
+		state.llmConversationEntryOrder.entryCount = entryIndex + 1
+	}
+	turn.phaseCode = AgentChatTurnPhaseTurnEnd
+}
