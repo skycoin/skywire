@@ -107,7 +107,7 @@ func (s *Pty) Start(name string, args []string, size *WinSize, env []string) err
 		return ErrPtyAlreadyRunning
 	}
 
-	cmd := exec.Command(name, args...) //nolint:gosec
+	cmd := exec.Command(commandNameResolve(name), args...) //nolint:gosec
 	cmd.Env = mergeEnv(os.Environ(), env)
 	var sz *pty.Winsize
 	var err error
@@ -172,4 +172,21 @@ func (s *Pty) SetPtySize(size *WinSize) error {
 	sz := size.PtySize()
 
 	return pty.Setsize(s.pty, sz)
+}
+
+// commandNameResolve is name, or when a client asks for the default
+// /bin/bash on a host without it, as Android is, the host's own shell.
+func commandNameResolve(name string) string {
+	if name != DefaultCmd {
+		return name
+	}
+	for _, shell := range []string{DefaultCmd, os.Getenv("SHELL"), "/bin/sh", "/system/bin/sh"} {
+		if shell == "" {
+			continue
+		}
+		if _, err := os.Stat(shell); err == nil { //nolint:gosec // a fixed list of shell paths
+			return shell
+		}
+	}
+	return name
 }
