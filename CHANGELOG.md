@@ -8,6 +8,68 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.117
+
+`skywire cli pty start` works in the Android terminal app, and a pty now
+starts the host user's own shell as a login shell, so zsh and its plugins
+load. The terminal app gains Stop visor and Restart visor shortcuts on its
+icon and scrolls with a vertical drag.
+
+The visor runs cx-agent and other CX programs as visor apps, can serve a
+model key to whitelisted visors, and shows the logs of an app that has
+stopped. pty fs mounts survive a restart, the pty whitelist can be edited
+live, and the wasm desk can install programs and keep them across deploys.
+ui2 gains the VPN client pages and the built-in wallet.
+
+-   pty: start the host user's own shell as a login shell  [#6511](https://github.com/skycoin/skywire/pull/6511)
+-   visor, make: fix the windows lint and android size lanes on develop  [#6510](https://github.com/skycoin/skywire/pull/6510)
+-   pty: let pty start run in the phone app's shell  [#6509](https://github.com/skycoin/skywire/pull/6509)
+-   appcommon: find app log lines when the query time is in another zone  [#6508](https://github.com/skycoin/skywire/pull/6508)
+-   visor: read the logs of an app that has stopped  [#6507](https://github.com/skycoin/skywire/pull/6507)
+-   cx, visor: tag agentapp.go and run the new visor tests on windows  [#6506](https://github.com/skycoin/skywire/pull/6506)
+-   all: update websh so the windows build compiles  [#6505](https://github.com/skycoin/skywire/pull/6505)
+-   cx: run cx-agent in the visor as the in-process app cx-agent  [#6504](https://github.com/skycoin/skywire/pull/6504)
+-   cli/ptyfs, visor: build the persist helpers only where mount uses them, refresh the bundled i18n  [#6503](https://github.com/skycoin/skywire/pull/6503)
+-   all: fix the descriptor, zh base and windows ptyfs test failures on develop  [#6502](https://github.com/skycoin/skywire/pull/6502)
+-   visor, cli/serve, visor/ui2: serve a model key to whitelisted visors  [#6501](https://github.com/skycoin/skywire/pull/6501)
+-   wasmhv: keep the desk terminal following a burst of output  [#6500](https://github.com/skycoin/skywire/pull/6500)
+-   visor, cli/ptyfs, visor/ui2: keep pty fs mounts across restarts  [#6499](https://github.com/skycoin/skywire/pull/6499)
+-   wasmhv: install -d keeps a desk program on a disk such as a pty fs mount  [#6498](https://github.com/skycoin/skywire/pull/6498)
+-   wasmhv/deskhost: write skywire command output off the JS callback  [#6497](https://github.com/skycoin/skywire/pull/6497)
+-   geoip: correct 17 more visor IPs the GeoLite2 data places wrongly  [#6496](https://github.com/skycoin/skywire/pull/6496)
+-   wasmhv: tell desk programs whether their stdin is piped  [#6495](https://github.com/skycoin/skywire/pull/6495)
+-   cx, launcher: run CX programs as visor apps  [#6494](https://github.com/skycoin/skywire/pull/6494)
+-   visor, cli/pty, visor/ui2: edit the pty whitelist live  [#6493](https://github.com/skycoin/skywire/pull/6493)
+-   ci, scripts: group release notes by target  [#6491](https://github.com/skycoin/skywire/pull/6491)
+-   skynet: say to pick a port of 1024 or above when a low port is refused  [#6490](https://github.com/skycoin/skywire/pull/6490)
+-   visor, appnet: remove the fake skynet networker after its test  [#6489](https://github.com/skycoin/skywire/pull/6489)
+-   ui2: show every public key whole  [#6488](https://github.com/skycoin/skywire/pull/6488)
+-   ui2: show whole public keys in inputs, translate runtime messages  [#6487](https://github.com/skycoin/skywire/pull/6487)
+-   visor: let a serve entry win over the hidden pty service on its port  [#6486](https://github.com/skycoin/skywire/pull/6486)
+-   wasmhv: pass the desk tour flag instead of the boot options  [#6485](https://github.com/skycoin/skywire/pull/6485)
+-   hvui, ui2: remove an app entry from the apps list  [#6484](https://github.com/skycoin/skywire/pull/6484)
+-   skynet, skynetweb, visor: read only the handshake reply  [#6483](https://github.com/skycoin/skywire/pull/6483)
+-   visor, ui2: serve the built-in wallet at wallet/pages/  [#6481](https://github.com/skycoin/skywire/pull/6481)
+-   ui2, visor: port the VPN client pages from Angular  [#6480](https://github.com/skycoin/skywire/pull/6480)
+-   ui2, docs: add what the wasm desk needs from ui2  [#6479](https://github.com/skycoin/skywire/pull/6479)
+-   deps: take websh b9a1022, so which finds installed programs  [#6478](https://github.com/skycoin/skywire/pull/6478)
+-   ui2, docs: embed the fonts, icon and translations with ui2  [#6477](https://github.com/skycoin/skywire/pull/6477)
+-   wasmhv: install from the desk's own site without the proxy  [#6476](https://github.com/skycoin/skywire/pull/6476)
+-   wasmhv: keep installed programs across deploys and mount them  [#6475](https://github.com/skycoin/skywire/pull/6475)
+-   hvui: move the home tabs after Local Visor into a More menu  [#6474](https://github.com/skycoin/skywire/pull/6474)
+-   wasmhv: install wasm programs in the desk shell  [#6473](https://github.com/skycoin/skywire/pull/6473)
+-   android: add a Restart visor shortcut to the terminal app's icon  [#6472](https://github.com/skycoin/skywire/pull/6472)
+-   deskhost: run the desk terminal's first command after its prompt  [#6471](https://github.com/skycoin/skywire/pull/6471)
+-   deskhost, hvui: short and full tour paths, with new desk steps  [#6470](https://github.com/skycoin/skywire/pull/6470)
+-   visor: end the old run before a reload starts the next visor  [#6469](https://github.com/skycoin/skywire/pull/6469)
+-   skychat, visor: label a channel owner's posts with the channel's name  [#6468](https://github.com/skycoin/skywire/pull/6468)
+-   visor, hvui: open a remote visor's chat through its hypervisor  [#6467](https://github.com/skycoin/skywire/pull/6467)
+-   android: add a Stop visor shortcut to the terminal app's icon  [#6466](https://github.com/skycoin/skywire/pull/6466)
+-   visor: close the uptime recorder before a reload starts the visor again  [#6465](https://github.com/skycoin/skywire/pull/6465)
+-   wasmhv: open the desk tour on the first visit and hand off to the dashboard tour  [#6464](https://github.com/skycoin/skywire/pull/6464)
+-   visor: read the ready byte in the hypervisor skynet connect  [#6463](https://github.com/skycoin/skywire/pull/6463)
+-   deps: scroll the Android terminal with a vertical drag  [#6462](https://github.com/skycoin/skywire/pull/6462)
+
 ## 1.3.116
 
 The Android terminal app no longer brings up the phone's secure keyboard,
