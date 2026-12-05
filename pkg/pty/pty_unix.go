@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -107,7 +109,12 @@ func (s *Pty) Start(name string, args []string, size *WinSize, env []string) err
 		return ErrPtyAlreadyRunning
 	}
 
-	cmd := exec.Command(commandNameResolve(name), args...) //nolint:gosec
+	path := commandNameResolve(name)
+	cmd := exec.Command(path, args...) //nolint:gosec
+	if name == DefaultCmd && len(args) == 0 {
+		// A leading dash starts it as a login shell, which reads the user's profile.
+		cmd.Args[0] = "-" + filepath.Base(path)
+	}
 	cmd.Env = mergeEnv(os.Environ(), env)
 	var sz *pty.Winsize
 	var err error
@@ -174,13 +181,14 @@ func (s *Pty) SetPtySize(size *WinSize) error {
 	return pty.Setsize(s.pty, sz)
 }
 
-// commandNameResolve is name, or when a client asks for the default
-// /bin/bash on a host without it, as Android is, the host's own shell.
+// commandNameResolve is name, or when a client asks for the default /bin/bash,
+// the host user's own shell, falling back to a shell the host has (Android
+// has no /bin/bash).
 func commandNameResolve(name string) string {
 	if name != DefaultCmd {
 		return name
 	}
-	for _, shell := range []string{DefaultCmd, os.Getenv("SHELL"), "/bin/sh", "/system/bin/sh"} {
+	for _, shell := range []string{passwdShell(), DefaultCmd, os.Getenv("SHELL"), "/bin/sh", "/system/bin/sh"} {
 		if shell == "" {
 			continue
 		}
@@ -189,4 +197,21 @@ func commandNameResolve(name string) string {
 		}
 	}
 	return name
+}
+
+// passwdShell is the login shell /etc/passwd gives the user running this
+// process, or "" where there is none.
+func passwdShell() string {
+	passwd, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		return ""
+	}
+	uid := strconv.Itoa(os.Getuid())
+	for _, line := range strings.Split(string(passwd), "\n") {
+		fields := strings.Split(line, ":")
+		if len(fields) == 7 && fields[2] == uid {
+			return fields[6]
+		}
+	}
+	return ""
 }
