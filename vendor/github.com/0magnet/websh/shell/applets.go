@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	slashpath "path"
 	"sort"
@@ -630,7 +629,7 @@ type unknownOwner struct {
 
 // FileString implements ls.Stringer.
 func (u unknownOwner) FileString(fi ls.FileInfo) string {
-	if fi.UID == math.MaxUint32 && u.fixed.owner != "" {
+	if fileOwnerUnknown(fi) && u.fixed.owner != "" {
 		return u.fixed.FileString(fi)
 	}
 	return u.LongStringer.FileString(fi)
