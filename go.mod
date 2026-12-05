@@ -97,7 +97,7 @@ require (
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
 	github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5
 	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413
-	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205001437-c538a92900ae
+	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205194226-9b47b8ceaf96
 	github.com/soheilhy/cmux v0.1.5
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/spf13/cobra v1.10.2
@@ -256,6 +256,7 @@ require (
 	github.com/valyala/histogram v1.2.0 // indirect
 	github.com/vishvananda/netns v0.0.5 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
+	go.etcd.io/bbolt v1.5.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0 // indirect
 	go.opentelemetry.io/otel v1.47.0 // indirect

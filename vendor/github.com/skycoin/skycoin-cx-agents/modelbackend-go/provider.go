@@ -125,6 +125,12 @@ func RequestCacheMark(body []byte) ([]byte, error) {
 // Forward sends an Anthropic request body to the provider at
 // upstream and returns the reply as an Anthropic reply.
 func Forward(provider, upstream, apiKey, apiVersion string, body []byte) (int, []byte, error) {
+	return ForwardThrough(http.DefaultClient, provider, upstream, apiKey, apiVersion, body)
+}
+
+// ForwardThrough is Forward with client, such as one whose transport goes
+// through a proxy to an upstream only the proxy can resolve.
+func ForwardThrough(client *http.Client, provider, upstream, apiKey, apiVersion string, body []byte) (int, []byte, error) {
 	if upstream == "" {
 		return 0, nil, errors.New("a live request with no upstream")
 	}
@@ -153,7 +159,7 @@ func Forward(provider, upstream, apiKey, apiVersion string, body []byte) (int, [
 	default:
 		return 0, nil, fmt.Errorf("unknown provider %q", provider)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -172,7 +178,7 @@ type anthropicBlock struct {
 	Type      string                `json:"type"`
 	Text      string                `json:"text,omitempty"`
 	ID        string                `json:"id,omitempty"`
-	Name      string                `json:"name,omitempty"`
+	ToolName  string                `json:"name,omitempty"`
 	Input     json.RawMessage       `json:"input,omitempty"`
 	ToolUseID string                `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage       `json:"content,omitempty"`
@@ -187,13 +193,13 @@ type anthropicImageSource struct {
 	Data      string `json:"data,omitempty"`
 }
 
-type anthropicMessage struct {
+type anthropicTurn struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
 }
 
 type anthropicTool struct {
-	Name        string          `json:"name"`
+	ToolName    string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema"`
 }
@@ -203,7 +209,7 @@ type anthropicRequest struct {
 	MaxTokens int                 `json:"max_tokens,omitempty"`
 	Reasoning json.RawMessage     `json:"reasoning,omitempty"`
 	System    anthropicSystemText `json:"system,omitempty"`
-	Messages  []anthropicMessage  `json:"messages"`
+	Messages  []anthropicTurn     `json:"messages"`
 	Tools     []anthropicTool     `json:"tools,omitempty"`
 }
 
@@ -251,12 +257,12 @@ type openAIToolCall struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
 	Function struct {
-		Name      string `json:"name"`
+		ToolName  string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
 }
 
-type openAIMessage struct {
+type openAITurn struct {
 	Role       string           `json:"role"`
 	Content    *string          `json:"content"`
 	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
@@ -277,27 +283,27 @@ type openAIPart struct {
 }
 
 // openAIMessagePlain is openAIMessage without its JSON methods.
-type openAIMessagePlain openAIMessage
+type openAITurnPlain openAITurn
 
-func (m openAIMessage) MarshalJSON() ([]byte, error) {
+func (m openAITurn) MarshalJSON() ([]byte, error) {
 	if len(m.Parts) == 0 {
-		return json.Marshal(openAIMessagePlain(m))
+		return json.Marshal(openAITurnPlain(m))
 	}
 	return json.Marshal(struct {
-		openAIMessagePlain
+		openAITurnPlain
 		Content []openAIPart `json:"content"`
-	}{openAIMessagePlain(m), m.Parts})
+	}{openAITurnPlain(m), m.Parts})
 }
 
-func (m *openAIMessage) UnmarshalJSON(data []byte) error {
+func (m *openAITurn) UnmarshalJSON(jsonBytes []byte) error {
 	var probe struct {
 		Content json.RawMessage `json:"content"`
 	}
-	if err := json.Unmarshal(data, &probe); err != nil {
+	if err := json.Unmarshal(jsonBytes, &probe); err != nil {
 		return err
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(probe.Content), []byte("[")) {
-		return json.Unmarshal(data, (*openAIMessagePlain)(m))
+		return json.Unmarshal(jsonBytes, (*openAITurnPlain)(m))
 	}
 	var withParts struct {
 		Role       string           `json:"role"`
@@ -305,17 +311,17 @@ func (m *openAIMessage) UnmarshalJSON(data []byte) error {
 		ToolCalls  []openAIToolCall `json:"tool_calls"`
 		ToolCallID string           `json:"tool_call_id"`
 	}
-	if err := json.Unmarshal(data, &withParts); err != nil {
+	if err := json.Unmarshal(jsonBytes, &withParts); err != nil {
 		return err
 	}
-	*m = openAIMessage{Role: withParts.Role, ToolCalls: withParts.ToolCalls, ToolCallID: withParts.ToolCallID, Parts: withParts.Content}
+	*m = openAITurn{Role: withParts.Role, ToolCalls: withParts.ToolCalls, ToolCallID: withParts.ToolCallID, Parts: withParts.Content}
 	return nil
 }
 
 type openAITool struct {
 	Type     string `json:"type"`
 	Function struct {
-		Name        string          `json:"name"`
+		ToolName    string          `json:"name"`
 		Description string          `json:"description,omitempty"`
 		Parameters  json.RawMessage `json:"parameters"`
 	} `json:"function"`
@@ -325,7 +331,7 @@ type openAIRequest struct {
 	Model     string          `json:"model"`
 	MaxTokens int             `json:"max_tokens,omitempty"`
 	Reasoning json.RawMessage `json:"reasoning,omitempty"`
-	Messages  []openAIMessage `json:"messages"`
+	Messages  []openAITurn    `json:"messages"`
 	Tools     []openAITool    `json:"tools,omitempty"`
 }
 
@@ -333,16 +339,16 @@ type openAIReply struct {
 	ID      string `json:"id"`
 	Model   string `json:"model"`
 	Choices []struct {
-		Message      openAIMessage `json:"message"`
-		FinishReason string        `json:"finish_reason"`
+		Turn         openAITurn `json:"message"`
+		FinishReason string     `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
 	} `json:"usage,omitempty"`
 	Error *struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
+		ErrorText string `json:"message"`
+		Type      string `json:"type"`
 	} `json:"error,omitempty"`
 }
 
@@ -370,14 +376,14 @@ func OpenAIRequestFromAnthropic(body []byte) ([]byte, error) {
 	}
 	out := openAIRequest{Model: in.Model, MaxTokens: in.MaxTokens, Reasoning: in.Reasoning}
 	if in.System != "" {
-		out.Messages = append(out.Messages, openAIMessage{Role: "system", Content: stringPointer(string(in.System))})
+		out.Messages = append(out.Messages, openAITurn{Role: "system", Content: stringPointer(string(in.System))})
 	}
 	for _, m := range in.Messages {
 		blocks, err := anthropicBlocks(m.Content)
 		if err != nil {
 			return nil, err
 		}
-		message := openAIMessage{Role: m.Role}
+		turn := openAITurn{Role: m.Role}
 		var text bytes.Buffer
 		var parts []openAIPart
 		images := false
@@ -394,40 +400,40 @@ func OpenAIRequestFromAnthropic(body []byte) ([]byte, error) {
 				parts, images = append(parts, part), true
 			case "tool_use":
 				call := openAIToolCall{ID: b.ID, Type: "function"}
-				call.Function.Name = b.Name
+				call.Function.ToolName = b.ToolName
 				call.Function.Arguments = string(b.Input)
-				message.ToolCalls = append(message.ToolCalls, call)
+				turn.ToolCalls = append(turn.ToolCalls, call)
 			case "tool_result":
-				result := modelstub.ToolResultText(b.Content)
+				toolResultText := modelstub.ToolResultText(b.Content)
 				if b.IsError {
-					result = "error: " + result
+					toolResultText = "error: " + toolResultText
 				}
-				out.Messages = append(out.Messages, openAIMessage{Role: "tool", ToolCallID: b.ToolUseID, Content: stringPointer(result)})
+				out.Messages = append(out.Messages, openAITurn{Role: "tool", ToolCallID: b.ToolUseID, Content: stringPointer(toolResultText)})
 			default:
 				return nil, fmt.Errorf("content block of type %q has no translation", b.Type)
 			}
 		}
 		if images {
-			if m.Role != "user" || len(message.ToolCalls) > 0 {
+			if m.Role != "user" || len(turn.ToolCalls) > 0 {
 				return nil, fmt.Errorf("an image in a %s message has no translation", m.Role)
 			}
-			message.Parts = parts
-			out.Messages = append(out.Messages, message)
+			turn.Parts = parts
+			out.Messages = append(out.Messages, turn)
 			continue
 		}
-		if text.Len() > 0 || len(message.ToolCalls) > 0 {
+		if text.Len() > 0 || len(turn.ToolCalls) > 0 {
 			if text.Len() > 0 || m.Role != "assistant" {
-				message.Content = stringPointer(text.String())
+				turn.Content = stringPointer(text.String())
 			}
-			out.Messages = append(out.Messages, message)
+			out.Messages = append(out.Messages, turn)
 		}
 	}
 	for _, t := range in.Tools {
-		tool := openAITool{Type: "function"}
-		tool.Function.Name = t.Name
-		tool.Function.Description = t.Description
-		tool.Function.Parameters = t.InputSchema
-		out.Tools = append(out.Tools, tool)
+		toolDefinition := openAITool{Type: "function"}
+		toolDefinition.Function.ToolName = t.ToolName
+		toolDefinition.Function.Description = t.Description
+		toolDefinition.Function.Parameters = t.InputSchema
+		out.Tools = append(out.Tools, toolDefinition)
 	}
 	return json.Marshal(out)
 }
@@ -465,15 +471,15 @@ var openAIStopReasons = map[string]string{
 func AnthropicReplyFromOpenAI(status int, body []byte) (int, []byte, error) {
 	var in openAIReply
 	if err := json.Unmarshal(body, &in); err != nil || status != http.StatusOK || in.Error != nil || len(in.Choices) == 0 {
-		message := string(body)
+		errorText := string(body)
 		kind := "api_error"
 		if in.Error != nil {
-			message, kind = in.Error.Message, in.Error.Type
+			errorText, kind = in.Error.ErrorText, in.Error.Type
 		}
 		if status == http.StatusOK {
 			status = http.StatusBadGateway
 		}
-		reply, err := json.Marshal(modelstub.ErrorReply{Type: "error", Error: modelstub.ErrorDetail{Type: kind, Message: message}})
+		reply, err := json.Marshal(modelstub.ErrorReply{Type: "error", Error: modelstub.ErrorDetail{Type: kind, ErrorText: errorText}})
 		return status, reply, err
 	}
 	choice := in.Choices[0]
@@ -481,17 +487,17 @@ func AnthropicReplyFromOpenAI(status int, body []byte) (int, []byte, error) {
 	if out.StopReason == "" {
 		out.StopReason = "end_turn"
 	}
-	if choice.Message.Content != nil && *choice.Message.Content != "" {
-		out.Content = append(out.Content, anthropicBlock{Type: "text", Text: *choice.Message.Content})
+	if choice.Turn.Content != nil && *choice.Turn.Content != "" {
+		out.Content = append(out.Content, anthropicBlock{Type: "text", Text: *choice.Turn.Content})
 	}
-	for _, call := range choice.Message.ToolCalls {
+	for _, call := range choice.Turn.ToolCalls {
 		input := json.RawMessage(call.Function.Arguments)
 		if !json.Valid(input) || len(input) == 0 {
 			input = json.RawMessage(`{}`)
 		}
-		out.Content = append(out.Content, anthropicBlock{Type: "tool_use", ID: call.ID, Name: call.Function.Name, Input: input})
+		out.Content = append(out.Content, anthropicBlock{Type: "tool_use", ID: call.ID, ToolName: call.Function.ToolName, Input: input})
 	}
-	if len(choice.Message.ToolCalls) > 0 {
+	if len(choice.Turn.ToolCalls) > 0 {
 		out.StopReason = "tool_use"
 	}
 	if in.Usage != nil {
@@ -515,7 +521,7 @@ func AnthropicRequestFromOpenAI(body []byte) ([]byte, error) {
 	flush := func() {
 		if len(results) > 0 {
 			content, _ := json.Marshal(results)
-			out.Messages = append(out.Messages, anthropicMessage{Role: "user", Content: content})
+			out.Messages = append(out.Messages, anthropicTurn{Role: "user", Content: content})
 			results = nil
 		}
 	}
@@ -531,7 +537,7 @@ func AnthropicRequestFromOpenAI(body []byte) ([]byte, error) {
 				return nil, err
 			}
 			content, _ := json.Marshal(blocks)
-			out.Messages = append(out.Messages, anthropicMessage{Role: m.Role, Content: content})
+			out.Messages = append(out.Messages, anthropicTurn{Role: m.Role, Content: content})
 			continue
 		}
 		if m.Role == "tool" {
@@ -546,7 +552,7 @@ func AnthropicRequestFromOpenAI(body []byte) ([]byte, error) {
 		}
 		if len(m.ToolCalls) == 0 {
 			content, _ := json.Marshal(text)
-			out.Messages = append(out.Messages, anthropicMessage{Role: m.Role, Content: content})
+			out.Messages = append(out.Messages, anthropicTurn{Role: m.Role, Content: content})
 			continue
 		}
 		var blocks []anthropicBlock
@@ -554,14 +560,14 @@ func AnthropicRequestFromOpenAI(body []byte) ([]byte, error) {
 			blocks = append(blocks, anthropicBlock{Type: "text", Text: text})
 		}
 		for _, call := range m.ToolCalls {
-			blocks = append(blocks, anthropicBlock{Type: "tool_use", ID: call.ID, Name: call.Function.Name, Input: json.RawMessage(call.Function.Arguments)})
+			blocks = append(blocks, anthropicBlock{Type: "tool_use", ID: call.ID, ToolName: call.Function.ToolName, Input: json.RawMessage(call.Function.Arguments)})
 		}
 		content, _ := json.Marshal(blocks)
-		out.Messages = append(out.Messages, anthropicMessage{Role: m.Role, Content: content})
+		out.Messages = append(out.Messages, anthropicTurn{Role: m.Role, Content: content})
 	}
 	flush()
 	for _, t := range in.Tools {
-		out.Tools = append(out.Tools, anthropicTool{Name: t.Function.Name, Description: t.Function.Description, InputSchema: t.Function.Parameters})
+		out.Tools = append(out.Tools, anthropicTool{ToolName: t.Function.ToolName, Description: t.Function.Description, InputSchema: t.Function.Parameters})
 	}
 	return json.Marshal(out)
 }
@@ -593,14 +599,14 @@ func OpenAIReplyFromAnthropic(status int, body []byte) (int, []byte, error) {
 	if status != http.StatusOK {
 		var e modelstub.ErrorReply
 		json.Unmarshal(body, &e)
-		reply, err := json.Marshal(map[string]any{"error": map[string]string{"message": e.Error.Message, "type": e.Error.Type}})
+		reply, err := json.Marshal(map[string]any{"error": map[string]string{"message": e.Error.ErrorText, "type": e.Error.Type}})
 		return status, reply, err
 	}
 	var in anthropicReply
 	if err := json.Unmarshal(body, &in); err != nil {
 		return 0, nil, err
 	}
-	message := openAIMessage{Role: "assistant"}
+	turn := openAITurn{Role: "assistant"}
 	var text bytes.Buffer
 	for _, b := range in.Content {
 		switch b.Type {
@@ -608,19 +614,19 @@ func OpenAIReplyFromAnthropic(status int, body []byte) (int, []byte, error) {
 			text.WriteString(b.Text)
 		case "tool_use":
 			call := openAIToolCall{ID: b.ID, Type: "function"}
-			call.Function.Name = b.Name
+			call.Function.ToolName = b.ToolName
 			call.Function.Arguments = string(b.Input)
-			message.ToolCalls = append(message.ToolCalls, call)
+			turn.ToolCalls = append(turn.ToolCalls, call)
 		}
 	}
-	message.Content = stringPointer(text.String())
+	turn.Content = stringPointer(text.String())
 	finish := "stop"
 	if in.StopReason == "tool_use" {
 		finish = "tool_calls"
 	}
 	out := map[string]any{
 		"id": "chatcmpl-" + in.ID, "object": "chat.completion", "model": in.Model,
-		"choices": []map[string]any{{"index": 0, "message": message, "finish_reason": finish}},
+		"choices": []map[string]any{{"index": 0, "message": turn, "finish_reason": finish}},
 	}
 	if in.Usage != nil {
 		out["usage"] = map[string]int{"prompt_tokens": in.Usage.InputTokens, "completion_tokens": in.Usage.OutputTokens}

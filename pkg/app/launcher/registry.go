@@ -84,6 +84,7 @@ var appInfo = map[string]AppInfo{
 	"vpn-router":      {KindService, "Shares the vpn-client tunnel with LAN or WiFi clients.", false},
 	"cx":              {KindService, "Runs a CX program in the visor. Its args are [cx flags] <file.cx>.", true},
 	"cx-agent":        {KindService, "Runs cx-agent, the coding agent written in CX, in the visor. Its args are [cx flags] ++name=value.", true},
+	"agent-server":    {KindService, "Runs agent-server, the cx-agent server and its web GUI, in the visor. Its args are agent-server flags.", false},
 	"skydns":          {KindService, "Resolves .dmsg and .skynet names for every app on this device.", false},
 	"skycoin-web":     {KindService, "Skycoin thin client web wallet.", false},
 	"skydex-market":   {KindServer, "Decentralized exchange market backend.", false},

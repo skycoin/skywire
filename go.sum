@@ -828,8 +828,8 @@ github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5 h1:Jov4ZojsFjbt
 github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5/go.mod h1:+4Ft+vipxtNaC8XgJ2XBAcpt3cOhaJbY7k8GTshdMkM=
 github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413 h1:kZE8hWfpquUgQ2Tj8dvoMYVPtIM5ZnfohCSmt8GRNF8=
 github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413/go.mod h1:R7NyMYhks9G7GX+tFqjWrpjo4X2gqq/AzU721NGZSHA=
-github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205001437-c538a92900ae h1:EM/TEHDfhJHqu9TVEEQesuJGVAE2kgnwVzwsIPM6i2E=
-github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205001437-c538a92900ae/go.mod h1:cMx3uYnnltSRH6NlXoUQHCUaWShmQEmuU9UgiVBGOcY=
+github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205194226-9b47b8ceaf96 h1:aJYHN7oPuUfkD8RMX6nGUwSqFuvMZc5rmEE/eLGS8SI=
+github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205194226-9b47b8ceaf96/go.mod h1:cMx3uYnnltSRH6NlXoUQHCUaWShmQEmuU9UgiVBGOcY=
 github.com/soheilhy/cmux v0.1.5 h1:jjzc5WVemNEDTLwv9tlmemhC73tI08BNOIGwBOo10Js=
 github.com/soheilhy/cmux v0.1.5/go.mod h1:T7TcVDs9LWfQgPlPsdngu6I6QIoyIFZDDC6sNE1GqG0=
 github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8 h1:TG/diQgUe0pntT/2D9tmUCz4VNwm9MfrtPr0SU2qSX8=
@@ -922,6 +922,8 @@ github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
 github.com/zcalusic/sysinfo v1.2.3 h1:51yw/ZOxkqfRsUG6OvNRz6SFs9kTKedkthTORMTjeAk=
 github.com/zcalusic/sysinfo v1.2.3/go.mod h1:hxRL/4MEDzq4P8bACoQYPvyWf+dE7latAUwVDQ3gIHM=
+go.etcd.io/bbolt v1.5.0 h1:S7GAl7Fxv12yohbwFfIbQCGDWbQbtDGPET4P/bD4lxU=
+go.etcd.io/bbolt v1.5.0/go.mod h1:mkltfYE5aUHQxUct9N9V+Kp7aSjFqjgrhcXIS70Lrdk=
 go.etcd.io/etcd/api/v3 v3.5.4/go.mod h1:5GB2vv4A4AOn3yk7MftYGHkUfGtDHnEraIjym4dYz5A=
 go.etcd.io/etcd/client/pkg/v3 v3.5.4/go.mod h1:IJHfcCEKxYu1Os13ZdwCwIUTUVGYTSAM3YSwc9/Ac1g=
 go.etcd.io/etcd/client/v2 v2.305.4/go.mod h1:Ud+VUwIi9/uQHOMA+4ekToJ12lTxlv0zB/+DHwTGEbU=

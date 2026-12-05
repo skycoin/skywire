@@ -54,8 +54,8 @@ func PriceFind(model string) (Price, bool) {
 	if price, found := prices[model]; found {
 		return price, true
 	}
-	for name, price := range prices {
-		if strings.HasPrefix(model, name+"-") {
+	for modelName, price := range prices {
+		if strings.HasPrefix(model, modelName+"-") {
 			return price, true
 		}
 	}
@@ -81,8 +81,8 @@ func PricesOpenRouterLoad(url string) error {
 	if err != nil {
 		return err
 	}
-	for name, price := range parsed {
-		PriceSet(name, price)
+	for modelName, price := range parsed {
+		PriceSet(modelName, price)
 	}
 	return nil
 }

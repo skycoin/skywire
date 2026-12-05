@@ -78,6 +78,73 @@ It works in the app's folder below the visor's local path, with the file,
 net and osproc libraries on. Its calls to the model go to
 `++model-backend-url`, which holds the API key, so the visor needs none.
 
+## Run agent-server and its web GUI
+
+The app `agent-server` runs the cx-agent server of skycoin-cx-agents inside
+the visor, with its web GUI. Its turns run on the cx built into the visor, so
+no cx binary is needed. It is not in the default config. Add it with:
+
+```
+skywire cli visor app add agent-server agent-server
+skywire cli visor app start agent-server
+```
+
+Its args are the flags of `agent-server`. The app adds
+`-data=<the app's folder>` and `-turn-runner=in-process` unless the args set
+them. It listens on `127.0.0.1:18090`. Another port is
+`skywire cli visor app args agent-server "-listen=127.0.0.1:18100"`.
+
+The GUI needs the server's API token. The app publishes it as its OTP, so it
+shows in the OTP column of the hypervisor apps list and never in the app log.
+Open `http://127.0.0.1:18090/#token=<OTP>` from the visor's own host.
+
+The `run_cx` code tool and replays need a cx binary. Give one with
+`-cx=/path/to/cx`, or leave them off.
+
+### Reach the GUI from another visor
+
+The server answers only loopback host names, so reach it through a forward
+to a local port, and publish it only to chosen keys:
+
+```
+skywire cli serve add 18090 --to 127.0.0.1:18090 --whitelist <pk>
+```
+
+On the visor `<pk>`, forward a local port to it, then open
+`http://127.0.0.1:18090/#token=<OTP>` there:
+
+```
+skywire cli skynet start --pk <server-pk> --remote 18090 --local 18090
+```
+
+Anyone holding the token controls the server, so never publish the port
+without `--whitelist`.
+
+### Use a shared model key
+
+A visor that holds a model key can serve it to chosen visors with
+`skywire cli serve add 18560 --model-key-file <file> --whitelist <pk>`. On
+the visor `<pk>`, give agent-server a backends file whose backend has no key
+and reaches that service through the visor's dmsgweb SOCKS:
+
+```
+backend shared
+provider anthropic
+model claude-haiku-5-5
+upstream http://<key-visor-pk>.dmsg:18560/v1/messages
+proxy socks5h://127.0.0.1:4445
+```
+
+`<key-visor-pk>` is the base32 public key of the visor that serves the key.
+Then set the args, and pick the backend `shared` in the GUI:
+
+```
+skywire cli visor app args agent-server "-backends=/home/me/backends.txt"
+```
+
+The dmsgweb SOCKS listens on `127.0.0.1:4445` while `skywire cli resolver up`
+runs. Without a backends file the GUI offers only the free `stub` model.
+
 ## Limits
 
 Programs compile one at a time. A program that uses the net or file library

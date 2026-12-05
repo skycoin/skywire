@@ -159,7 +159,7 @@ Step 4. Start an agent. Run from WORK, with the backend already running.
 
     cd $A
     CX=$A/build/microagents/cx BACKEND=http://localhost:18080 \
-      sh cxtui-cx.tools/run.sh femtoclaw
+      sh t0-cxtui-cx.tools/run.sh femtoclaw
     (also: mimiclaw, zclaw)
 
   You type a message and it shows each model round and tool call, then
@@ -280,7 +280,7 @@ private folder, not a shared folder.
 ======================================================================
 
 3a. Interactive
-  Use the chat program (see 2a step 4): sh cxtui-cx.tools/run.sh AGENT.
+  Use the chat program (see 2a step 4): sh t0-cxtui-cx.tools/run.sh AGENT.
   Type a request, read the answer, repeat. /quit ends the session.
 
 3b. One shot, -p mode

@@ -42,6 +42,11 @@ make test-tui     # each agent through the TUI
 `make help` lists every target. `CX=/path/to/cx` or
 `SKYCOIN_CX_DIR=/path/to/skycoin-cx` tests another cx.
 
+The web GUI is committed built, as `agentserver-go/webgui/agent-server.wasm.gz`
+with TinyGo's `wasm_exec.js`, so `go build` and `go install` need no TinyGo.
+After a change to the GUI, `make webgui` builds it again with the TinyGo
+release that CI installs, and CI checks that the committed file matches.
+
 ## Layout
 
 Every folder sits at the root and holds only files, named `NAME-LANGUAGE`,
@@ -67,12 +72,15 @@ modelstub-go/            the deterministic stub model of backendstore stub (Go)
 t0-cx-agent-cx/ t0-cx-agent-cx.test/ t0-cx-tools-cxagent/
 cxprogramhost-go/        runs a cx program in the calling process and answers its run client calls, for deskrunner and the skywire visor (Go)
 t1-cx-tools-deskrunner/  runs cx-agent in one js/wasm process, for the skywire wasm visor desk (Go)
-cxtui-cx/ cxtui-cx.*/    the terminal UI that drives an agent
+t0-cxtui-cx/ t0-cxtui-cx.*/    the terminal UI that drives an agent
 modelbackend-go/         provider forwarding, translations, store key and prices (Go)
-agent-server-main-go/    the agent server: HTTP API, runs, keys, sandboxes, history
+agentserver-go/          the agent server: HTTP API, runs, keys, sandboxes, history, for the command and the skywire visor (Go)
+agent-server-main-go/    the agent-server command
 agent-server-cli-main-go/ its CLI, every operation one API call
 agent-server-api-go/     the API types, error codes, routes and Go client
-agent-server-webgui-main-go/ the web GUI, Go js/wasm on the same API
+agent-server-webgui-main-go/ the web GUI on the same API, built with TinyGo
+jsoncodec-go/            reads and writes JSON without reflection, for the GUI under TinyGo (Go)
+jsoncodec-gen-main-go/   writes the JSONRead and JSONWrite methods of a package from its json tags
 ```
 
 [agent-server-main-go/README.md](agent-server-main-go/README.md) says how to run
@@ -103,7 +111,7 @@ with `++code-tools-enabled`.
 ```
 cx --enable=file,net,osproc t0-cx-agent-cx ++task="Write /spiffs/hello.cx" ++model-backend-url=http://127.0.0.1:18080 ++host-client-command=build/microagents/backendstore
 codingbench -mode record -scripted -run NAME -agents cx-agent ...
-sh cxtui-cx.tools/run.sh cx-agent
+sh t0-cxtui-cx.tools/run.sh cx-agent
 ```
 
 One `AgentState` holds all of the agent's state in RAM; no state lives

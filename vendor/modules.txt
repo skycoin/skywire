@@ -1175,12 +1175,14 @@ github.com/skycoin/skycoin-cx/t6-cx-library-graphics
 github.com/skycoin/skycoin-cx/t7-cx-runtime-libraries
 github.com/skycoin/skycoin-cx/t8-cx-compiler-fullparsing
 github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing
-# github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205001437-c538a92900ae
+# github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205194226-9b47b8ceaf96
 ## explicit; go 1.27.4
 github.com/skycoin/skycoin-cx-agents
 github.com/skycoin/skycoin-cx-agents/agent-server-api-go
+github.com/skycoin/skycoin-cx-agents/agentserver-go
 github.com/skycoin/skycoin-cx-agents/agenttrace-go
 github.com/skycoin/skycoin-cx-agents/cxprogramhost-go
+github.com/skycoin/skycoin-cx-agents/jsoncodec-go
 github.com/skycoin/skycoin-cx-agents/modelbackend-go
 github.com/skycoin/skycoin-cx-agents/modelstub-go
 # github.com/soheilhy/cmux v0.1.5
@@ -1347,6 +1349,12 @@ github.com/yusufpapurcu/wmi
 ## explicit; go 1.27
 github.com/zcalusic/sysinfo
 github.com/zcalusic/sysinfo/cpuid
+# go.etcd.io/bbolt v1.5.0
+## explicit; go 1.25.0
+go.etcd.io/bbolt
+go.etcd.io/bbolt/errors
+go.etcd.io/bbolt/internal/common
+go.etcd.io/bbolt/internal/freelist
 # go.opentelemetry.io/auto/sdk v1.2.1
 ## explicit; go 1.24.0
 go.opentelemetry.io/auto/sdk
