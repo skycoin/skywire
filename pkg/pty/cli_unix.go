@@ -12,6 +12,8 @@ import (
 
 	"github.com/creack/pty"
 	"golang.org/x/term"
+
+	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
 // ptyResizeLoop informs the remote of changes to the local CLI terminal window size.
@@ -44,9 +46,15 @@ func getPtySize(t *os.File) (*pty.Winsize, error) {
 }
 
 // prepareStdin sets stdin to raw mode and provides a function to restore the original state.
+// An in-process run, as in the phone app's shell, has no tty to set: its host
+// terminal already hands each key over unchanged.
 func (cli *CLI) prepareStdin() (restore func(), err error) {
+	stdin, ok := cmdutil.Stdin().(*os.File)
+	if !ok || !term.IsTerminal(int(stdin.Fd())) {
+		return func() {}, nil
+	}
 	var oldState *term.State
-	if oldState, err = term.MakeRaw(int(os.Stdin.Fd())); err != nil { //nolint
+	if oldState, err = term.MakeRaw(int(stdin.Fd())); err != nil { //nolint
 		cli.Log.
 			WithError(err).
 			Warn("Failed to set stdin to raw mode.")
@@ -54,7 +62,7 @@ func (cli *CLI) prepareStdin() (restore func(), err error) {
 	}
 	restore = func() {
 		// Attempt to restore state.
-		if err = term.Restore(int(os.Stdin.Fd()), oldState); err != nil { //nolint
+		if err = term.Restore(int(stdin.Fd()), oldState); err != nil { //nolint
 			cli.Log.
 				WithError(err).
 				Error("Failed to restore original stdin state.")

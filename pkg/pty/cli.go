@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -176,6 +177,9 @@ func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args 
 		WithField("cmd", fmt.Sprint(append([]string{cmd}, args...))).
 		Debugf("Executing...")
 
+	// The streams of the calling command: a shell tab when run in-process.
+	stdin, stdout := cmdutil.Stdin(), cmdutil.Stdout()
+
 	// Capture essential environment variables from the client to pass to the remote PTY
 	env := cli.captureEnv()
 
@@ -217,7 +221,7 @@ func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args 
 	// Write loop.
 	go func() {
 		defer cancel()
-		_, _ = io.Copy(ptyC, os.Stdin) //nolint:errcheck
+		_, _ = io.Copy(ptyC, stdin) //nolint:errcheck
 	}()
 
 	EioPtyErr := os.PathError{
@@ -227,7 +231,7 @@ func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args 
 	}
 
 	// Read loop.
-	if _, err := io.Copy(os.Stdout, ptyC); err != nil && strings.Compare(err.Error(), EioPtyErr.Error()) != 0 {
+	if _, err := io.Copy(stdout, ptyC); err != nil && strings.Compare(err.Error(), EioPtyErr.Error()) != 0 {
 		cli.Log.
 			WithError(err).
 			Error("Read loop closed with error.")
