@@ -1,5 +1,6 @@
 //go:build !js
 
+// Package commands cmd/cx/commands/agentapp.go c4-app-cx
 package commands
 
 import (
