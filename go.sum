@@ -123,8 +123,8 @@ github.com/0magnet/termanim v0.0.1-0.20261202205825-8dba2fb13e91 h1:Al3k+t/doMkJ
 github.com/0magnet/termanim v0.0.1-0.20261202205825-8dba2fb13e91/go.mod h1:P+L5+Z9/Q1gViWuXrmJ85IeV0z4bCkXIABvizqpkL9o=
 github.com/0magnet/webrtc/v4 v4.2.30 h1:ROzuk9wGom06e3n0o0ps/ndXt53pKJD0vc1hnkW7GH8=
 github.com/0magnet/webrtc/v4 v4.2.30/go.mod h1:7rxAbdHoW8d/RoEj66+ENHegNHYXxT7Au7ZYAwt0hEQ=
-github.com/0magnet/websh v0.0.1-0.20261204230037-4dfd7182b4ce h1:B7lNCmu1uVWp6t7oxEG4MhndVh/L91wP8jB+z7RK3jg=
-github.com/0magnet/websh v0.0.1-0.20261204230037-4dfd7182b4ce/go.mod h1:Vb1zpm6FpWGqv2DW7WT5UEKGZOjM5FFhDgRo/rqONMc=
+github.com/0magnet/websh v0.0.1-0.20261205004445-683ca9306bc7 h1:ntMjBcD/Hz1QLFxU3x8f3ne5IYXKSJnPZ09tGN67zRI=
+github.com/0magnet/websh v0.0.1-0.20261205004445-683ca9306bc7/go.mod h1:Vb1zpm6FpWGqv2DW7WT5UEKGZOjM5FFhDgRo/rqONMc=
 github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e h1:t306PiXwt46pTZWeyolgO/1KDoSsejMQY1o0Znm6Xis=
 github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e/go.mod h1:OABKxBJantQ7w4Nc0XTrA5U2dAhatybIewI2ibssopQ=
 github.com/0magnet/winbox-go v0.0.1-0.20261202205908-4ad732ca8e93 h1:+73N80y9PtuQqt+8qYwmnKh7osCXGXY2e9ciTvhfxXM=
