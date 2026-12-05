@@ -1,0 +1,19 @@
+package texts
+
+import "sys/string"
+
+// FirstDifferenceFind returns the first byte at which a and b differ, by
+// halving the compared prefix. It names the byte of a failed replay.
+func FirstDifferenceFind(first str, second str) (at i32) {
+	var low i32 = 0
+	var high i32 = i32.min(string.ByteLength(first), string.ByteLength(second))
+	for low < high {
+		var middle i32 = (low + high) / 2
+		if string.EqualityByByteValue(string.SubstringByByteRange(first, 0, middle + 1), string.SubstringByByteRange(second, 0, middle + 1)) {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	at = low
+}

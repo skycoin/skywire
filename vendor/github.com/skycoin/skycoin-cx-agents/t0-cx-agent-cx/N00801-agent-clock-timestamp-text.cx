@@ -1,0 +1,6 @@
+package main
+
+// AgentClockTimestampText is a time printed as yymmdd hhmmss.
+type AgentClockTimestampText struct {
+	AgentClockTimestampTextStr str
+}

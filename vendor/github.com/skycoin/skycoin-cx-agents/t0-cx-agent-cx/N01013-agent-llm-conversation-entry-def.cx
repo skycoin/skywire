@@ -1,0 +1,17 @@
+package main
+
+// AgentLlmConversationEntryDef is one entry of the conversation with the
+// LLM, typed fields only, which the request encode turns into JSON at each
+// HTTP call. A user text entry holds userRequestText, an assistant text
+// entry assistantText, and a tool calls entry the content blocks echo. A
+// tool calls entry owns its calls and releases them with itself; a tool
+// call outputs entry names the same calls.
+type AgentLlmConversationEntryDef struct {
+	roleCode i32
+	kindCode i32
+	userRequestText AgentChatUserRequestText
+	assistantText AgentLlmOutputText
+	contentBlocksEchoJsonText AgentLlmContentBlocksEchoJsonText
+	builtinToolCallGids [16]AgentBuiltinToolCallGid
+	builtinToolCallCount i32
+}

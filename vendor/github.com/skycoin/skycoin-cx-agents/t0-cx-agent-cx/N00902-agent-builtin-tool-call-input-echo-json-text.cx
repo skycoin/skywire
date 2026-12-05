@@ -1,0 +1,6 @@
+package main
+
+// AgentBuiltinToolCallInputEchoJsonText is the JSON input object of one built-in tool call, the bytes as the LLM sent them. Only the code tool host call reads it, and no code builds or parses it.
+type AgentBuiltinToolCallInputEchoJsonText struct {
+	AgentBuiltinToolCallInputEchoJsonTextStr str
+}

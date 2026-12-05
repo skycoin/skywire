@@ -1,0 +1,21 @@
+package main
+
+// AgentSettingsArgumentCode is the ++name of a command line argument, which
+// agentSettingsRead resolves once per argument.
+const (
+	AgentSettingsArgumentTask = iota
+	AgentSettingsArgumentHostCalls
+	AgentSettingsArgumentRecordingFile
+	AgentSettingsArgumentInboundFile
+	AgentSettingsArgumentClockOverrideFile
+	AgentSettingsArgumentHostClientCommand
+	AgentSettingsArgumentModelBackendUrl
+	AgentSettingsArgumentModelName
+	AgentSettingsArgumentCodeToolsEnabled
+	AgentSettingsArgumentCodeToolCommand
+	AgentSettingsArgumentTranscriptFile
+	AgentSettingsArgumentRoundTimingsFile
+	AgentSettingsArgumentReplayFileWrites
+	AgentSettingsArgumentImagePaths
+	AgentSettingsArgumentUnknown
+)

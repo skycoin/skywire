@@ -1,0 +1,9 @@
+package main
+
+// AgentLlmConversationEntryKind is what a conversation entry holds: a user
+// entry text or built-in tool call outputs, an assistant entry text or tool calls.
+const (
+	AgentLlmConversationEntryKindText = iota
+	AgentLlmConversationEntryKindBuiltinToolCalls
+	AgentLlmConversationEntryKindBuiltinToolCallOutputs
+)

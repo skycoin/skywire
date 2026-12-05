@@ -1,0 +1,17 @@
+package main
+
+import "sys/os"
+
+// agentFileSystemFileContentRead returns the content of the file at the
+// local path. With agentFileSystemFileContentWrite it is the only place
+// the agent reads or writes a whole file: the tools reach the workspace
+// through them, and the load and finish stages the recording and the run
+// files.
+func agentFileSystemFileContentRead(path AgentFileSystemPathHostText) (text AgentFileSystemFileContentText, found bool) {
+	content, opened := os.ReadAllText(path.AgentFileSystemPathHostTextStr)
+	found = opened
+	text.AgentFileSystemFileContentTextStr = ""
+	if found {
+		text.AgentFileSystemFileContentTextStr = content
+	}
+}

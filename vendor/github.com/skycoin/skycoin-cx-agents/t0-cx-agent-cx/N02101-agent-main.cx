@@ -1,0 +1,24 @@
+package main
+
+// main runs the five stages of a run on the one AgentState: init, setup,
+// load, execute and finish. The execute stage is the tick loop, which runs
+// until the user requests run out. One tick calls each system once, in
+// this order: take a user request, build the LLM request, make the HTTP
+// call, parse the reply, run the tool calls, end the turn, print the
+// replies. The loop is single threaded, like the loop of a game.
+func main() { global gAgentState
+	var state *AgentState = &gAgentState
+	agentRunStageInit(state)
+	agentRunStageSetup(state)
+	agentRunStageLoad(state)
+	for !state.chatUserRequestsExhausted {
+		agentChatUserRequestTakeSystemUpdate(state)
+		agentLlmRequestBuildSystemUpdate(state)
+		agentLlmHttpCallSystemUpdate(state)
+		agentLlmReplyParseSystemUpdate(state)
+		agentBuiltinToolCallRunSystemUpdate(state)
+		agentChatTurnEndSystemUpdate(state)
+		agentChatReplyPrintSystemUpdate(state)
+	}
+	agentRunStageFinish(state)
+}

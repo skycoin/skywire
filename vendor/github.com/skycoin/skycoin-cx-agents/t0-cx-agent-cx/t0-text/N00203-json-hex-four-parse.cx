@@ -1,0 +1,26 @@
+package texts
+
+// JsonHexFourParse reads the four hex digits of bytes at start, or -1.
+func JsonHexFourParse(bytes []ui8, start i32) (value i32) {
+	value = 0 - 1
+	if start + 4 > len(bytes) {
+		return
+	}
+	var total i32 = 0
+	for digitIndex := 0; digitIndex < 4; digitIndex++ {
+		var digit ui8 = bytes[start + digitIndex]
+		var digitValue i32 = 0 - 1
+		if digit >= 48UB && digit <= 57UB {
+			digitValue = ui8.i32(digit) - 48
+		} else if digit >= 97UB && digit <= 102UB {
+			digitValue = ui8.i32(digit) - 87
+		} else if digit >= 65UB && digit <= 70UB {
+			digitValue = ui8.i32(digit) - 55
+		}
+		if digitValue < 0 {
+			return
+		}
+		total = total * 16 + digitValue
+	}
+	value = total
+}

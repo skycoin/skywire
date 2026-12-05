@@ -1,0 +1,34 @@
+package main
+
+import "texts"
+
+// agentClockTimestampFormat prints seconds in UTC as yymmdd hhmmss, the
+// timestamp format of the agents. Algorithm civil_from_days of
+// https://howardhinnant.github.io/date_algorithms.html#civil_from_days
+func agentClockTimestampFormat(seconds i64) (timestamp AgentClockTimestampText) {
+	var days i64 = seconds / 86400L
+	var rest i64 = seconds % 86400L
+	if rest < 0L {
+		rest = rest + 86400L
+		days = days - 1L
+	}
+	var shiftedDays i64 = days + 719468L
+	var era i64 = shiftedDays / 146097L
+	if shiftedDays < 0L {
+		era = (shiftedDays - 146096L) / 146097L
+	}
+	var dayOfEra i64 = shiftedDays - era * 146097L
+	var yearOfEra i64 = (dayOfEra - dayOfEra / 1460L + dayOfEra / 36524L - dayOfEra / 146096L) / 365L
+	var dayOfYear i64 = dayOfEra - (365L * yearOfEra + yearOfEra / 4L - yearOfEra / 100L)
+	var monthIndex i64 = (5L * dayOfYear + 2L) / 153L
+	var day i64 = dayOfYear - (153L * monthIndex + 2L) / 5L + 1L
+	var month i64 = monthIndex + 3L
+	if monthIndex >= 10L {
+		month = monthIndex - 9L
+	}
+	var year i64 = yearOfEra + era * 400L
+	if month <= 2L {
+		year = year + 1L
+	}
+	timestamp.AgentClockTimestampTextStr = texts.Join([]str{texts.TwoDigitsFormat(year % 100L), texts.TwoDigitsFormat(month), texts.TwoDigitsFormat(day), " ", texts.TwoDigitsFormat(rest / 3600L), texts.TwoDigitsFormat((rest / 60L) % 60L), texts.TwoDigitsFormat(rest % 60L)})
+}

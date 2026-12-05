@@ -1,0 +1,177 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+import "sys/osproc"
+import "sys/time"
+
+// agentLlmHttpCallSystemUpdate is the HTTP boundary of a turn in phase
+// LlmHttpCall. It encodes the HTTP-out object once, the only JSON encode of
+// the LLM call, into an Anthropic Messages body: the LLM name, the token
+// limit, the instructions, each enabled tool definition in kind order with
+// its schema literal as it is, and the first conversationEntryCount entries
+// in conversation order. A user entry carries the images of ++image-paths
+// as references, which the client that posts the request fills in, and a
+// tool calls entry sends the content blocks back as the LLM sent them. The
+// call goes through the recording: a replay checks that the body is byte
+// for byte the recorded one and takes the recorded reply. The status and
+// the raw reply body go into the HTTP-in object for the reply parse.
+func agentLlmHttpCallSystemUpdate(state *AgentState) {
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseLlmHttpCall {
+		return
+	}
+	var request *AgentLlmRequestDef = state.llmRequestMgn.AgentLlmRequestGet(turn.llmRequestGid)
+	var textsState *texts.State = &state.textsState
+	var mode i32 = state.settings.hostCallMode
+	var lines *AgentHostCallRecordingLineMgn = &state.hostCallRecordingLineMgn
+	var body AgentLlmHttpRequestBodyJsonText = AgentLlmHttpRequestBodyJsonText{AgentLlmHttpRequestBodyJsonTextStr: texts.Join([]str{"{\"model\":", texts.JsonStringQuote(textsState, request.llmIdentifierName.AgentModelIdentifierNameStr), ",\"max_tokens\":", i32.str(request.replyTokenLimitCount), ",\"system\":", texts.JsonStringQuote(textsState, request.instructionsText.AgentLlmInstructionsTextStr), ",\"tools\":"})}
+	var tools str = "["
+	var written i32 = 0
+	var definitionCount i32 = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionMgnCountRead()
+	for kindIndex := 0; kindIndex < definitionCount; kindIndex++ {
+		var definition *AgentBuiltinToolDefinitionDef = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGet(state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGidCompose(kindIndex))
+		if definition.enabled {
+			if written > 0 {
+				tools = string.Concatenation(tools, ",")
+			}
+			tools = texts.Join([]str{tools, "{\"name\":\"", definition.name.AgentBuiltinToolIdentifierNameStr, "\",\"description\":", texts.JsonStringQuote(textsState, definition.description.AgentBuiltinToolDescriptionTextStr), ",\"input_schema\":", definition.inputSchemaJson.AgentBuiltinToolInputSchemaJsonTextStr, "}"})
+			written++
+		}
+	}
+	tools = string.Concatenation(tools, "]")
+	body.AgentLlmHttpRequestBodyJsonTextStr = texts.Join([]str{body.AgentLlmHttpRequestBodyJsonTextStr, tools, ",\"messages\":["})
+	var imageCount i32 = len(state.settings.imagePaths)
+	var entryCount i32 = request.conversationEntryCount
+	for entryIndex := 0; entryIndex < entryCount; entryIndex++ {
+		var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(state.llmConversationEntryOrder.entryGids[entryIndex])
+		var message str = ""
+		if entryIndex > 0 {
+			message = ","
+		}
+		if entry.kindCode == AgentLlmConversationEntryKindBuiltinToolCalls {
+			message = texts.Join([]str{message, "{\"role\":\"assistant\",\"content\":[", entry.contentBlocksEchoJsonText.AgentLlmContentBlocksEchoJsonTextStr, "]}"})
+		} else if entry.kindCode == AgentLlmConversationEntryKindBuiltinToolCallOutputs {
+			message = string.Concatenation(message, "{\"role\":\"user\",\"content\":[")
+			var callCount i32 = entry.builtinToolCallCount
+			for callOffset := 0; callOffset < callCount; callOffset++ {
+				var call *AgentBuiltinToolCallDef = state.builtinToolCallMgn.AgentBuiltinToolCallGet(entry.builtinToolCallGids[callOffset])
+				if callOffset > 0 {
+					message = string.Concatenation(message, ",")
+				}
+				message = texts.Join([]str{message, "{\"type\":\"tool_result\",\"tool_use_id\":", texts.JsonStringQuote(textsState, call.identifier.AgentBuiltinToolCallIdentifierStr), ",\"content\":", texts.JsonStringQuote(textsState, call.outputText.AgentBuiltinToolCallOutputTextStr), "}"})
+			}
+			message = string.Concatenation(message, "]}")
+		} else if entry.roleCode == AgentLlmConversationEntryRoleAssistant {
+			message = texts.Join([]str{message, "{\"role\":\"assistant\",\"content\":", texts.JsonStringQuote(textsState, entry.assistantText.AgentLlmOutputTextStr), "}"})
+		} else if imageCount == 0 {
+			message = texts.Join([]str{message, "{\"role\":\"user\",\"content\":", texts.JsonStringQuote(textsState, entry.userRequestText.AgentChatUserRequestTextStr), "}"})
+		} else {
+			message = string.Concatenation(message, "{\"role\":\"user\",\"content\":[")
+			for imageIndex := 0; imageIndex < imageCount; imageIndex++ {
+				message = texts.Join([]str{message, "{\"type\":\"image\",\"source\":{\"type\":\"spiffs\",\"path\":", texts.JsonStringQuote(textsState, state.settings.imagePaths[imageIndex].AgentFileSystemPathSandboxTextStr), "}},"})
+			}
+			message = texts.Join([]str{message, "{\"type\":\"text\",\"text\":", texts.JsonStringQuote(textsState, entry.userRequestText.AgentChatUserRequestTextStr), "}]}"})
+		}
+		body.AgentLlmHttpRequestBodyJsonTextStr = string.Concatenation(body.AgentLlmHttpRequestBodyJsonTextStr, message)
+	}
+	body.AgentLlmHttpRequestBodyJsonTextStr = string.Concatenation(body.AgentLlmHttpRequestBodyJsonTextStr, "]}")
+	var endpointUrl AgentModelEndpointUrl = request.endpointUrl
+	var encodeStart i64 = request.encodeStartNanoseconds
+	state.llmRequestMgn.AgentLlmRequestRelease(turn.llmRequestGid)
+	turn.llmRequestGid.AgentLlmRequestGidI64 = 0L
+	var bodyRecording AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
+	var requestRecordingPrefix AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
+	if mode != AgentHostCallModeLive {
+		bodyRecording.AgentHostCallRecordingEscapedTextStr = state.hostCallRecording.FieldEscape(body.AgentLlmHttpRequestBodyJsonTextStr)
+		requestRecordingPrefix.AgentHostCallRecordingEscapedTextStr = texts.Join([]str{"net-request\t", state.hostCallRecording.FieldEscape(endpointUrl.AgentModelEndpointUrlStr), "\t"})
+	}
+	var networkStart i64 = time.UnixNano()
+	var status i32 = 0
+	var responseBody AgentLlmHttpResponseBodyJsonText = AgentLlmHttpResponseBodyJsonText{AgentLlmHttpResponseBodyJsonTextStr: ""}
+	if mode == AgentHostCallModeReplay {
+		var skipping bool = true
+		for skipping {
+			skipping = false
+			if state.hostCallRecording.replayPosition < lines.AgentHostCallRecordingLineMgnCountRead() {
+				var nextLine *AgentHostCallRecordingLineDef = lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition))
+				if nextLine.kindCode == AgentHostCallKindNetImage {
+					state.hostCallRecording.replayPosition = state.hostCallRecording.replayPosition + 1
+					skipping = true
+				}
+			}
+		}
+		state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindNetRequest)
+		var unmatched AgentHostCallRecordingEscapedText = state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindNetRequest, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(requestRecordingPrefix.AgentHostCallRecordingEscapedTextStr, bodyRecording.AgentHostCallRecordingEscapedTextStr)})
+		if string.ByteLength(unmatched.AgentHostCallRecordingEscapedTextStr) > 0 {
+			run.Abort(&state.runState, texts.Join([]str{"net-request body of ", i32.str(string.ByteLength(bodyRecording.AgentHostCallRecordingEscapedTextStr)), " escaped bytes is shorter than the recorded one"}))
+		}
+		state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindNetReply)
+		var rest AgentHostCallRecordingEscapedText = state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindNetReply, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindNetReply].AgentHostCallKindNameStr, "\t")})
+		var tab i32 = string.ByteIndexOfFirstSubstring(rest.AgentHostCallRecordingEscapedTextStr, "\t")
+		if tab < 0 {
+			run.Abort(&state.runState, "a net-reply record needs a status and a body")
+		}
+		status = string.ParseDecimalI32(string.SubstringByByteRange(rest.AgentHostCallRecordingEscapedTextStr, 0, tab))
+		responseBody.AgentLlmHttpResponseBodyJsonTextStr = state.hostCallRecording.FieldUnescape(string.SubstringByByteRange(rest.AgentHostCallRecordingEscapedTextStr, tab + 1, string.ByteLength(rest.AgentHostCallRecordingEscapedTextStr)))
+	} else {
+		if agentFileSystemFileContentWrite(AgentFileSystemPathHostText{AgentFileSystemPathHostTextStr: "net-request.json"}, AgentFileSystemFileContentText{AgentFileSystemFileContentTextStr: body.AgentLlmHttpRequestBodyJsonTextStr}) {
+			runError, exitCode, output := osproc.Run(texts.Join([]str{state.settings.hostClientCommand.AgentHostCallCommandLineTextStr, " post -url ", endpointUrl.AgentModelEndpointUrlStr, " -body net-request.json"}), 0, 300000, ".")
+			var newline i32 = string.ByteIndexOfFirstSubstring(output, "\n")
+			if runError == 0 && exitCode == 0 && newline >= 0 {
+				var statusLine str = string.SubstringByByteRange(output, 0, newline)
+				var tab i32 = string.ByteIndexOfFirstSubstring(statusLine, "\t")
+				if tab >= 0 {
+					if mode == AgentHostCallModeRecord {
+						// The groups after the status are one net-image line per image the
+						// client attached: path, SHA-256, size and media type.
+						var imagePrefix AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindNetImage].AgentHostCallKindNameStr, "\t")}
+						var groups str = string.Concatenation(string.SubstringByByteRange(statusLine, tab + 1, string.ByteLength(statusLine)), "\t")
+						var fields AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
+						var fieldCount i32 = 0
+						var groupTab i32 = string.ByteIndexOfFirstSubstring(groups, "\t")
+						for groupTab >= 0 {
+							var field str = string.SubstringByByteRange(groups, 0, groupTab)
+							groups = string.SubstringByByteRange(groups, groupTab + 1, string.ByteLength(groups))
+							if fieldCount > 0 {
+								if fieldCount > 1 {
+									fields.AgentHostCallRecordingEscapedTextStr = string.Concatenation(fields.AgentHostCallRecordingEscapedTextStr, "\t")
+								}
+								fields.AgentHostCallRecordingEscapedTextStr = string.Concatenation(fields.AgentHostCallRecordingEscapedTextStr, field)
+							}
+							fieldCount++
+							if fieldCount == 5 {
+								state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+								state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindNetImage, imagePrefix, fields)
+								fields.AgentHostCallRecordingEscapedTextStr = ""
+								fieldCount = 0
+							}
+							groupTab = string.ByteIndexOfFirstSubstring(groups, "\t")
+						}
+					}
+					statusLine = string.SubstringByByteRange(statusLine, 0, tab)
+				}
+				status = string.ParseDecimalI32(statusLine)
+				responseBody.AgentLlmHttpResponseBodyJsonTextStr = string.SubstringByByteRange(output, newline + 1, string.ByteLength(output))
+			}
+		}
+		if mode == AgentHostCallModeRecord {
+			state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+			state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindNetRequest, requestRecordingPrefix, bodyRecording)
+			state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+			state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindNetReply, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindNetReply].AgentHostCallKindNameStr, "\t")}, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: texts.Join([]str{i32.str(status), "\t", state.hostCallRecording.FieldEscape(responseBody.AgentLlmHttpResponseBodyJsonTextStr)})})
+		}
+	}
+	turn.llmReplyGid = state.llmReplyMgn.AgentLlmReplyAllocate()
+	var reply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
+	reply.httpStatusCode = status
+	reply.responseBodyJsonText = responseBody
+	reply.encodeStartNanoseconds = encodeStart
+	reply.networkStartNanoseconds = networkStart
+	reply.decodeStartNanoseconds = time.UnixNano()
+	turn.phaseCode = AgentChatTurnPhaseLlmReplyParse
+}

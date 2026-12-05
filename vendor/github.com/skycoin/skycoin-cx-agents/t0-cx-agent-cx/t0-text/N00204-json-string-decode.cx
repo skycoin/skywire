@@ -1,0 +1,63 @@
+package texts
+
+import "sys/string"
+
+// JsonStringDecode returns the text of the JSON string whose
+// body runs from start to end of body. A body without a backslash is the
+// text as it is. Each escape is decoded in place, and a code point becomes
+// its 1 to 4 UTF-8 bytes by lookups in the byte table of state, as vm has no byte to str
+// conversion.
+func JsonStringDecode(state *State, body str, bytes []ui8, start i32, end i32) (text str) {
+	var rest str = string.SubstringByByteRange(body, start, end)
+	var at i32 = string.ByteIndexOfFirstSubstring(rest, "\\")
+	text = rest
+	if at < 0 {
+		return
+	}
+	text = ""
+	var restStart i32 = start
+	for at >= 0 {
+		text = string.Concatenation(text, string.SubstringByByteRange(rest, 0, at))
+		var code ui8 = bytes[restStart + at + 1]
+		var used i32 = 2
+		if code == 110UB {
+			text = string.Concatenation(text, "\n")
+		} else if code == 116UB {
+			text = string.Concatenation(text, "\t")
+		} else if code == 114UB {
+			text = string.Concatenation(text, "\r")
+		} else if code == 98UB {
+			text = string.Concatenation(text, "\010")
+		} else if code == 102UB {
+			text = string.Concatenation(text, "\014")
+		} else if code == 117UB {
+			var point i32 = JsonHexFourParse(bytes, restStart + at + 2)
+			used = 6
+			if point < 0 {
+				point = 65533
+			}
+			if point >= 55296 && point < 56320 && restStart + at + 12 <= end && bytes[restStart + at + 6] == 92UB && bytes[restStart + at + 7] == 117UB {
+				var low i32 = JsonHexFourParse(bytes, restStart + at + 8)
+				if low >= 56320 && low < 57344 {
+					point = 65536 + (point - 55296) * 1024 + (low - 56320)
+					used = 12
+				}
+			}
+			if point < 128 {
+				text = string.Concatenation(text, state.byteTable[point])
+			} else if point < 2048 {
+				text = string.Concatenation(string.Concatenation(text, state.byteTable[192 + point / 64]), state.byteTable[128 + point % 64])
+			} else if point < 65536 {
+				text = string.Concatenation(string.Concatenation(string.Concatenation(text, state.byteTable[224 + point / 4096]), state.byteTable[128 + (point / 64) % 64]), state.byteTable[128 + point % 64])
+			} else {
+				text = string.Concatenation(string.Concatenation(string.Concatenation(string.Concatenation(text, state.byteTable[240 + point / 262144]), state.byteTable[128 + (point / 4096) % 64]), state.byteTable[128 + (point / 64) % 64]), state.byteTable[128 + point % 64])
+			}
+		} else {
+			text = string.Concatenation(text, state.byteTable[ui8.i32(code)])
+		}
+		rest = string.SubstringByByteRange(rest, at + used, string.ByteLength(rest))
+		restStart = restStart + at + used
+		at = string.ByteIndexOfFirstSubstring(rest, "\\")
+	}
+	text = string.Concatenation(text, rest)
+}

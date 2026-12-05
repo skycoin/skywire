@@ -1,0 +1,12 @@
+package main
+
+// AgentChatTurnPhase is the phase of the live AgentChatTurnDef. Each tick
+// system acts only on a turn in its own phase and hands the turn over by
+// setting the next phase.
+const (
+	AgentChatTurnPhaseLlmRequestBuild = iota
+	AgentChatTurnPhaseLlmHttpCall
+	AgentChatTurnPhaseLlmReplyParse
+	AgentChatTurnPhaseBuiltinToolCallRun
+	AgentChatTurnPhaseTurnEnd
+)

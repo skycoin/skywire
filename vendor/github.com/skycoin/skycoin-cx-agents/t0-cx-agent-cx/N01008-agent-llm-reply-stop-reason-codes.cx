@@ -1,0 +1,9 @@
+package main
+
+// AgentLlmReplyStopReason is the stop_reason of a model reply.
+const (
+	AgentLlmReplyStopReasonEndTurn = iota
+	AgentLlmReplyStopReasonToolUse
+	AgentLlmReplyStopReasonMaxTokens
+	AgentLlmReplyStopReasonOther
+)

@@ -1,0 +1,108 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+
+// agentChatUserRequestTakeSystemUpdate starts a turn when none is live: it
+// takes the next user request through the recording, releases the whole
+// conversation when a turn of a user entry, two per LLM call and the final
+// reply no longer fits, allocates the turn and appends the user request
+// entry. With no request left it sets chatUserRequestsExhausted, which ends
+// the tick loop. A replay allocates the request from its inbound line, and
+// with ++task checks that the recorded request is the same.
+func agentChatUserRequestTakeSystemUpdate(state *AgentState) {
+	if state.chatUserRequestsExhausted || state.chatTurnGid.AgentChatTurnGidI64 != 0L {
+		return
+	}
+	var mode i32 = state.settings.hostCallMode
+	var lines *AgentHostCallRecordingLineMgn = &state.hostCallRecordingLineMgn
+	var found bool = false
+	var userRequestGid AgentChatUserRequestGid
+	if mode == AgentHostCallModeReplay {
+		var nextKind i32 = AgentHostCallKindUnknown
+		if state.hostCallRecording.replayPosition < lines.AgentHostCallRecordingLineMgnCountRead() {
+			var nextLine *AgentHostCallRecordingLineDef = lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition))
+			nextKind = nextLine.kindCode
+		}
+		if nextKind == AgentHostCallKindInboundEnd {
+			state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindInboundEnd)
+			// CX takes no call as a statement whose result is dropped, so end
+			// holds the empty rest of the inbound-end line.
+			var end AgentHostCallRecordingEscapedText = state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindInboundEnd, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: "inbound-end"})
+		} else {
+			state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindInbound)
+			var rest AgentHostCallRecordingEscapedText = state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindInbound, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindInbound].AgentHostCallKindNameStr, "\t")})
+			var firstTab i32 = string.ByteIndexOfFirstSubstring(rest.AgentHostCallRecordingEscapedTextStr, "\t")
+			var tail AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.SubstringByByteRange(rest.AgentHostCallRecordingEscapedTextStr, firstTab + 1, string.ByteLength(rest.AgentHostCallRecordingEscapedTextStr))}
+			var secondTab i32 = string.ByteIndexOfFirstSubstring(tail.AgentHostCallRecordingEscapedTextStr, "\t")
+			if firstTab < 0 || secondTab < 0 {
+				run.Abort(&state.runState, "an inbound record needs channel, chat id and content")
+			}
+			userRequestGid = state.chatUserRequestMgn.AgentChatUserRequestAllocate()
+			var replayed *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(userRequestGid)
+			replayed.channel.AgentChatChannelNameStr = state.hostCallRecording.FieldUnescape(string.SubstringByByteRange(rest.AgentHostCallRecordingEscapedTextStr, 0, firstTab))
+			replayed.conversationIdentifier.AgentChatConversationIdentifierStr = state.hostCallRecording.FieldUnescape(string.SubstringByByteRange(tail.AgentHostCallRecordingEscapedTextStr, 0, secondTab))
+			replayed.content.AgentChatUserRequestTextStr = state.hostCallRecording.FieldUnescape(string.SubstringByByteRange(tail.AgentHostCallRecordingEscapedTextStr, secondTab + 1, string.ByteLength(tail.AgentHostCallRecordingEscapedTextStr)))
+			if state.settings.oneShot && !string.EqualityByByteValue(replayed.content.AgentChatUserRequestTextStr, state.settings.oneShotTask.AgentChatUserRequestTextStr) {
+				run.Abort(&state.runState, "the tape's inbound message differs from ++task")
+			}
+			found = true
+		}
+	} else {
+		var position i32 = state.chatUserRequestOrder.nextIndex
+		if position >= state.chatUserRequestOrder.userRequestCount {
+			if mode == AgentHostCallModeRecord {
+				state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+				state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindInboundEnd, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: "inbound-end"}, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""})
+			}
+		} else {
+			userRequestGid = state.chatUserRequestOrder.userRequestGids[position]
+			state.chatUserRequestOrder.nextIndex = position + 1
+			found = true
+			if mode == AgentHostCallModeRecord {
+				var taken *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(userRequestGid)
+				state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+				state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindInbound, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindInbound].AgentHostCallKindNameStr, "\t")}, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: texts.Join([]str{state.hostCallRecording.FieldEscape(taken.channel.AgentChatChannelNameStr), "\t", state.hostCallRecording.FieldEscape(taken.conversationIdentifier.AgentChatConversationIdentifierStr), "\t", state.hostCallRecording.FieldEscape(taken.content.AgentChatUserRequestTextStr)})})
+			}
+		}
+	}
+	if !found {
+		state.chatUserRequestsExhausted = true
+		return
+	}
+	var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
+	if order.entryCount + 2 + 2 * AgentChatTurnLlmHttpCallLimit > AgentLlmConversationEntryCapacity {
+		var count i32 = order.entryCount
+		for entryIndex := 0; entryIndex < count; entryIndex++ {
+			var released *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(order.entryGids[entryIndex])
+			if released.kindCode == AgentLlmConversationEntryKindBuiltinToolCalls {
+				var callCount i32 = released.builtinToolCallCount
+				for callIndex := 0; callIndex < callCount; callIndex++ {
+					state.builtinToolCallMgn.AgentBuiltinToolCallRelease(released.builtinToolCallGids[callIndex])
+				}
+			}
+			state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(order.entryGids[entryIndex])
+		}
+		order.entryCount = 0
+	}
+	state.chatTurnGid = state.chatTurnMgn.AgentChatTurnAllocate()
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	turn.phaseCode = AgentChatTurnPhaseLlmRequestBuild
+	turn.userRequestGid = userRequestGid
+	turn.llmHttpCallCount = 0
+	turn.failed = false
+	turn.conversationEntryFirstIndex = order.entryCount
+	var entryIndex i32 = order.entryCount
+	if entryIndex >= AgentLlmConversationEntryCapacity || state.llmConversationEntryMgn.AgentLlmConversationEntryMgnFullRead() {
+		run.Abort(&state.runState, "the conversation is full")
+	}
+	var entryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+	var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(entryGid)
+	entry.roleCode = AgentLlmConversationEntryRoleUser
+	entry.kindCode = AgentLlmConversationEntryKindText
+	var request *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(userRequestGid)
+	entry.userRequestText = request.content
+	order.entryGids[entryIndex] = entryGid
+	order.entryCount = entryIndex + 1
+}

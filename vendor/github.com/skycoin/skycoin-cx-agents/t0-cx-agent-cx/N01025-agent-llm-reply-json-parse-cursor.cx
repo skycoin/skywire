@@ -1,0 +1,17 @@
+package main
+
+// AgentLlmReplyJsonParseCursor is the state of the one pass of the reply
+// parse over a reply body, a local of that pass: the kind and the current
+// key of each open container, and the values of the content block being
+// read, as byte ranges of the body indexed by key.
+type AgentLlmReplyJsonParseCursor struct {
+	containerKinds [32]i32
+	containerKeys [32]i32
+	valueStarts [13]i32
+	valueEnds [13]i32
+	valuePresent [13]bool
+	contentBlockStart i32
+	contentBlockKindCode i32
+	inputStart i32
+	inputEnd i32
+}

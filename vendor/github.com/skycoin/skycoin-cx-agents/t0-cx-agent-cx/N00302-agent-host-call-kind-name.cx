@@ -1,0 +1,6 @@
+package main
+
+// AgentHostCallKindName is the name of a host call kind as a recording line holds it, such as net-request.
+type AgentHostCallKindName struct {
+	AgentHostCallKindNameStr str
+}

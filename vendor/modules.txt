@@ -1175,6 +1175,14 @@ github.com/skycoin/skycoin-cx/t6-cx-library-graphics
 github.com/skycoin/skycoin-cx/t7-cx-runtime-libraries
 github.com/skycoin/skycoin-cx/t8-cx-compiler-fullparsing
 github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing
+# github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205001437-c538a92900ae
+## explicit; go 1.27.4
+github.com/skycoin/skycoin-cx-agents
+github.com/skycoin/skycoin-cx-agents/agent-server-api-go
+github.com/skycoin/skycoin-cx-agents/agenttrace-go
+github.com/skycoin/skycoin-cx-agents/cxprogramhost-go
+github.com/skycoin/skycoin-cx-agents/modelbackend-go
+github.com/skycoin/skycoin-cx-agents/modelstub-go
 # github.com/soheilhy/cmux v0.1.5
 ## explicit; go 1.11
 github.com/soheilhy/cmux

@@ -1,0 +1,14 @@
+package main
+
+// The layout of a Gid, the i64 that names one managed object: the type tag
+// in bits 56 to 63, the generation in bits 32 to 55 and the slot in bits 0
+// to 31, as skycoin-cx docs/ObjectModel.md lays it out. Generation 0 never
+// passes, so the zero Gid names nothing.
+const (
+	AgentGidIndexMask = 4294967295L
+	AgentGidGenerationShift = 32L
+	AgentGidGenerationMask = 16777215L
+	AgentGidTypeTagShift = 56L
+	AgentGidGenerationFirst = 1
+	AgentGidGenerationLast = 16777215
+)

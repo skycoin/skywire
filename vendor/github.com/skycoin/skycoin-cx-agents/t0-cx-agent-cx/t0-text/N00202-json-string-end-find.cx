@@ -1,0 +1,32 @@
+package texts
+
+import "sys/string"
+
+// JsonStringEndFind returns the index of the quote that closes the JSON string
+// of body whose content starts at start, or -1. bytes are the bytes of body.
+// A quote after an odd number of backslashes is part of the string.
+func JsonStringEndFind(body str, bytes []ui8, start i32) (end i32) {
+	var length i32 = len(bytes)
+	var position i32 = start
+	end = 0 - 1
+	var searching bool = true
+	for searching {
+		var quote i32 = string.ByteIndexOfFirstSubstring(string.SubstringByByteRange(body, position, length), "\"")
+		if quote < 0 {
+			return
+		}
+		var at i32 = position + quote
+		var slashes i32 = 0
+		var before i32 = at - 1
+		for before >= start && bytes[before] == 92UB {
+			slashes++
+			before--
+		}
+		if slashes % 2 == 0 {
+			end = at
+			searching = false
+		} else {
+			position = at + 1
+		}
+	}
+}

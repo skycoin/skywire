@@ -1,0 +1,21 @@
+package main
+
+// AgentSettings is the command line, read once by agentSettingsRead.
+type AgentSettings struct {
+	hostCallMode i32
+	recordingFilePath AgentFileSystemPathHostText
+	inboundFilePath AgentFileSystemPathHostText
+	clockOverrideFilePath AgentFileSystemPathHostText
+	hostClientCommand AgentHostCallCommandLineText
+	modelUrl AgentModelEndpointUrl
+	modelName AgentModelIdentifierName
+	codeToolCommand AgentHostCallCommandLineText
+	transcriptFilePath AgentFileSystemPathHostText
+	roundTimingsFilePath AgentFileSystemPathHostText
+	oneShotTask AgentChatUserRequestText
+	oneShot bool
+	replayFileWrites bool
+	codeToolRunCx bool
+	codeToolCheck bool
+	imagePaths []AgentFileSystemPathSandboxText
+}

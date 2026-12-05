@@ -1,0 +1,260 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+import "sys/osproc"
+import "sys/time"
+
+// agentBuiltinToolCallRunSystemUpdate runs the built-in tool calls of the
+// reply of a turn in phase BuiltinToolCallRun, in reply order, adds their
+// outputs entry to the conversation and releases the reply. Each host call
+// goes through the recording in place: the /spiffs file read, write and
+// listing, the clock with the ++clock-override-file values in turn and the
+// last one again, and the code tool command, which takes the input echo as
+// a JSON file. A file path is valid below /spiffs/ without "..", as
+// validate_path of femtoclaw checks, and is the folder spiffs/ below the
+// working folder on the host, as the CX file sandbox opens only relative
+// paths. A recording line holds the outcome of a file or listing host call
+// as found, missing, ok or failed. A replay writes a file only with
+// ++replay-file-writes=1. Dispatch is a chain of compares on the integer
+// kind, as CX has no switch.
+func agentBuiltinToolCallRunSystemUpdate(state *AgentState) {
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseBuiltinToolCallRun {
+		return
+	}
+	var reply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
+	var mode i32 = state.settings.hostCallMode
+	var lines *AgentHostCallRecordingLineMgn = &state.hostCallRecordingLineMgn
+	var count i32 = reply.builtinToolCallCount
+	for callOffset := 0; callOffset < count; callOffset++ {
+		var call *AgentBuiltinToolCallDef = state.builtinToolCallMgn.AgentBuiltinToolCallGet(reply.builtinToolCallGids[callOffset])
+		var kind i32 = call.kindCode
+		var output str = ""
+		var pathValid bool = call.pathPresent && texts.StartsWith(call.path.AgentFileSystemPathSandboxTextStr, "/spiffs/") && string.ByteIndexOfFirstSubstring(call.path.AgentFileSystemPathSandboxTextStr, "..") < 0
+		var hostPath AgentFileSystemPathHostText = AgentFileSystemPathHostText{AgentFileSystemPathHostTextStr: ""}
+		var fileReadWanted bool = false
+		var fileWriteWanted bool = false
+		var fileWriteContent AgentFileSystemFileContentText = call.fileContent
+		if kind == AgentBuiltinToolKindReadFile || kind == AgentBuiltinToolKindWriteFile || kind == AgentBuiltinToolKindEditFile {
+			if !pathValid {
+				output = "Error: path must start with /spiffs/ and must not contain '..'"
+			} else if kind == AgentBuiltinToolKindWriteFile && !call.fileContentPresent {
+				output = "Error: missing 'content' field"
+			} else if kind == AgentBuiltinToolKindEditFile && (!call.oldTextPresent || !call.newTextPresent) {
+				output = "Error: missing 'old_string' or 'new_string' field"
+			} else {
+				hostPath.AgentFileSystemPathHostTextStr = string.SubstringByByteRange(call.path.AgentFileSystemPathSandboxTextStr, 1, string.ByteLength(call.path.AgentFileSystemPathSandboxTextStr))
+				fileReadWanted = kind != AgentBuiltinToolKindWriteFile
+				fileWriteWanted = kind == AgentBuiltinToolKindWriteFile
+			}
+		}
+		var content AgentFileSystemFileContentText = AgentFileSystemFileContentText{AgentFileSystemFileContentTextStr: ""}
+		var found bool = false
+		if fileReadWanted {
+			var readExpected AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
+			if mode != AgentHostCallModeLive {
+				readExpected.AgentHostCallRecordingEscapedTextStr = texts.Join([]str{string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindFileRead].AgentHostCallKindNameStr, "\t"), state.hostCallRecording.FieldEscape(call.path.AgentFileSystemPathSandboxTextStr), "\t"})
+			}
+			if mode == AgentHostCallModeReplay {
+				state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindFileRead)
+				var readRest AgentHostCallRecordingEscapedText = state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindFileRead, readExpected)
+				var foundPrefix str = "found\t"
+				found = texts.StartsWith(readRest.AgentHostCallRecordingEscapedTextStr, foundPrefix)
+				if found {
+					content.AgentFileSystemFileContentTextStr = state.hostCallRecording.FieldUnescape(string.SubstringByByteRange(readRest.AgentHostCallRecordingEscapedTextStr, string.ByteLength(foundPrefix), string.ByteLength(readRest.AgentHostCallRecordingEscapedTextStr)))
+				}
+			} else {
+				content, found = agentFileSystemFileContentRead(hostPath)
+				if mode == AgentHostCallModeRecord {
+					var presence str = "missing"
+					if found {
+						presence = "found"
+					}
+					state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+					state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindFileRead, readExpected, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: texts.Join([]str{presence, "\t", state.hostCallRecording.FieldEscape(content.AgentFileSystemFileContentTextStr)})})
+				}
+			}
+			if kind == AgentBuiltinToolKindReadFile {
+				output = content.AgentFileSystemFileContentTextStr
+				if !found {
+					output = string.Concatenation("Error: file not found: ", call.path.AgentFileSystemPathSandboxTextStr)
+				}
+			} else if !found {
+				output = string.Concatenation("Error: file not found: ", call.path.AgentFileSystemPathSandboxTextStr)
+			} else {
+				var size i32 = string.ByteLength(content.AgentFileSystemFileContentTextStr)
+				var position i32 = string.ByteIndexOfFirstSubstring(content.AgentFileSystemFileContentTextStr, call.oldText.AgentFileSystemEditSearchTextStr)
+				var oldLength i32 = string.ByteLength(call.oldText.AgentFileSystemEditSearchTextStr)
+				if oldLength == 0 || position < 0 {
+					output = string.Concatenation("Error: old_string not found in ", call.path.AgentFileSystemPathSandboxTextStr)
+				} else {
+					fileWriteContent.AgentFileSystemFileContentTextStr = texts.Join([]str{string.SubstringByByteRange(content.AgentFileSystemFileContentTextStr, 0, position), call.newText.AgentFileSystemEditReplacementTextStr, string.SubstringByByteRange(content.AgentFileSystemFileContentTextStr, position + oldLength, size)})
+					fileWriteWanted = true
+				}
+			}
+		}
+		if fileWriteWanted {
+			var written bool = false
+			var writeExpected AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
+			if mode != AgentHostCallModeLive {
+				writeExpected.AgentHostCallRecordingEscapedTextStr = texts.Join([]str{string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindFileWrite].AgentHostCallKindNameStr, "\t"), state.hostCallRecording.FieldEscape(call.path.AgentFileSystemPathSandboxTextStr), "\t", state.hostCallRecording.FieldEscape(fileWriteContent.AgentFileSystemFileContentTextStr), "\t"})
+			}
+			if mode == AgentHostCallModeReplay {
+				state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindFileWrite)
+				written = string.EqualityByByteValue(state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindFileWrite, writeExpected).AgentHostCallRecordingEscapedTextStr, "ok")
+				if written && state.settings.replayFileWrites {
+					written = agentFileSystemFileContentWrite(hostPath, fileWriteContent)
+				}
+			} else {
+				written = agentFileSystemFileContentWrite(hostPath, fileWriteContent)
+				if mode == AgentHostCallModeRecord {
+					var writeOutcome AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: "failed"}
+					if written {
+						writeOutcome.AgentHostCallRecordingEscapedTextStr = "ok"
+					}
+					state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+					state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindFileWrite, writeExpected, writeOutcome)
+				}
+			}
+			if !written {
+				output = string.Concatenation("Error: cannot open file for writing: ", call.path.AgentFileSystemPathSandboxTextStr)
+			} else if kind == AgentBuiltinToolKindWriteFile {
+				output = texts.Join([]str{"OK: wrote ", i32.str(string.ByteLength(call.fileContent.AgentFileSystemFileContentTextStr)), " bytes to ", call.path.AgentFileSystemPathSandboxTextStr})
+			} else {
+				output = texts.Join([]str{"OK: edited ", call.path.AgentFileSystemPathSandboxTextStr, " (replaced ", i32.str(string.ByteLength(call.oldText.AgentFileSystemEditSearchTextStr)), " bytes with ", i32.str(string.ByteLength(call.newText.AgentFileSystemEditReplacementTextStr)), " bytes)"})
+			}
+		}
+		if kind == AgentBuiltinToolKindListDirectory {
+			var listExpected AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
+			if mode != AgentHostCallModeLive {
+				listExpected.AgentHostCallRecordingEscapedTextStr = string.Concatenation(string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindDirectoryList].AgentHostCallKindNameStr, "\t"), "/spiffs\t")
+			}
+			var listing AgentFileSystemDirectoryListingText = AgentFileSystemDirectoryListingText{AgentFileSystemDirectoryListingTextStr: ""}
+			var listed bool = false
+			if mode == AgentHostCallModeReplay {
+				state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindDirectoryList)
+				var listRest AgentHostCallRecordingEscapedText = state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindDirectoryList, listExpected)
+				var okPrefix str = "ok\t"
+				listed = texts.StartsWith(listRest.AgentHostCallRecordingEscapedTextStr, okPrefix)
+				if listed {
+					listing.AgentFileSystemDirectoryListingTextStr = state.hostCallRecording.FieldUnescape(string.SubstringByByteRange(listRest.AgentHostCallRecordingEscapedTextStr, string.ByteLength(okPrefix), string.ByteLength(listRest.AgentHostCallRecordingEscapedTextStr)))
+				}
+			} else {
+				// backendstore listdir prints the files below spiffs/, one path
+				// relative to it per line in byte order.
+				listRunError, listExitCode, listPrinted := osproc.Run(texts.Join([]str{state.settings.hostClientCommand.AgentHostCallCommandLineTextStr, " listdir -root spiffs"}), 0, 300000, ".")
+				listed = listRunError == 0 && listExitCode == 0
+				if listed {
+					listing.AgentFileSystemDirectoryListingTextStr = listPrinted
+				}
+				if mode == AgentHostCallModeRecord {
+					var listOutcome str = "failed"
+					if listed {
+						listOutcome = "ok"
+					}
+					state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+					state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindDirectoryList, listExpected, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: texts.Join([]str{listOutcome, "\t", state.hostCallRecording.FieldEscape(listing.AgentFileSystemDirectoryListingTextStr)})})
+				}
+			}
+			if !listed {
+				output = "Error: cannot open /spiffs directory"
+			} else {
+				var listingLength i32 = string.ByteLength(listing.AgentFileSystemDirectoryListingTextStr)
+				var listingStart i32 = 0
+				var listedCount i32 = 0
+				for listingStart < listingLength {
+					var listingLineRest str = string.SubstringByByteRange(listing.AgentFileSystemDirectoryListingTextStr, listingStart, string.ByteLength(listing.AgentFileSystemDirectoryListingTextStr))
+					var listingLineNewline i32 = string.ByteIndexOfFirstSubstring(listingLineRest, "\n")
+					var listingLine str = listingLineRest
+					var listingNext i32 = string.ByteLength(listing.AgentFileSystemDirectoryListingTextStr)
+					if listingLineNewline >= 0 {
+						listingLine = string.SubstringByByteRange(listingLineRest, 0, listingLineNewline)
+						listingNext = listingStart + listingLineNewline + 1
+					}
+					listingStart = listingNext
+					if string.ByteLength(listingLine) > 0 {
+						var listedPath str = string.Concatenation("/spiffs/", listingLine)
+						if !call.listPrefixPresent || texts.StartsWith(listedPath, call.listPrefix.AgentFileSystemPathSandboxTextStr) {
+							output = texts.Join([]str{output, listedPath, "\n"})
+							listedCount++
+						}
+					}
+				}
+				if listedCount == 0 {
+					output = "(no files found)"
+				}
+			}
+		} else if kind == AgentBuiltinToolKindGetCurrentTime {
+			var seconds i64 = 0L
+			if mode == AgentHostCallModeReplay {
+				state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindClock)
+				seconds = string.ParseDecimalI64(state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindClock, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindClock].AgentHostCallKindNameStr, "\t")}).AgentHostCallRecordingEscapedTextStr)
+			} else {
+				seconds = time.UnixMilli() / 1000L
+				var overrideCount i32 = state.clockOverrideMgn.AgentClockOverrideMgnCountRead()
+				if overrideCount > 0 {
+					var at i32 = state.clockOverrideNextIndex
+					if at >= overrideCount {
+						at = overrideCount - 1
+					}
+					var override *AgentClockOverrideDef = state.clockOverrideMgn.AgentClockOverrideGet(state.clockOverrideMgn.AgentClockOverrideGidCompose(at))
+					seconds = override.unixSeconds
+					state.clockOverrideNextIndex = state.clockOverrideNextIndex + 1
+				}
+				if mode == AgentHostCallModeRecord {
+					state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+					state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindClock, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindClock].AgentHostCallKindNameStr, "\t")}, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: i64.str(seconds)})
+				}
+			}
+			output = texts.Join([]str{agentClockTimestampFormat(seconds).AgentClockTimestampTextStr, " | epoch=", i64.str(seconds)})
+		} else if kind == AgentBuiltinToolKindRunCx || kind == AgentBuiltinToolKindTaskCheck {
+			var definition *AgentBuiltinToolDefinitionDef = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGet(state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGidCompose(kind))
+			var toolExpected AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
+			if mode != AgentHostCallModeLive {
+				toolExpected.AgentHostCallRecordingEscapedTextStr = texts.Join([]str{string.Concatenation(state.hostCallRecording.kindNames[AgentHostCallKindToolRun].AgentHostCallKindNameStr, "\t"), definition.name.AgentBuiltinToolIdentifierNameStr, "\t", state.hostCallRecording.FieldEscape(call.inputEchoJsonText.AgentBuiltinToolCallInputEchoJsonTextStr), "\t"})
+			}
+			if mode == AgentHostCallModeReplay {
+				state.hostCallRecording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindToolRun)
+				output = state.hostCallRecording.FieldUnescape(state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindToolRun, toolExpected).AgentHostCallRecordingEscapedTextStr)
+			} else {
+				output = texts.Join([]str{"Error: tool '", definition.name.AgentBuiltinToolIdentifierNameStr, "' could not run"})
+				if agentFileSystemFileContentWrite(AgentFileSystemPathHostText{AgentFileSystemPathHostTextStr: "tool-input.json"}, AgentFileSystemFileContentText{AgentFileSystemFileContentTextStr: call.inputEchoJsonText.AgentBuiltinToolCallInputEchoJsonTextStr}) {
+					runError, exitCode, printed := osproc.Run(texts.Join([]str{state.settings.codeToolCommand.AgentHostCallCommandLineTextStr, " -name ", definition.name.AgentBuiltinToolIdentifierNameStr, " -input tool-input.json"}), 0, 120000, ".")
+					if runError == 0 && exitCode == 0 {
+						output = printed
+					}
+				}
+				if mode == AgentHostCallModeRecord {
+					state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+					state.hostCallRecording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindToolRun, toolExpected, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: state.hostCallRecording.FieldEscape(output)})
+				}
+			}
+		} else if kind != AgentBuiltinToolKindReadFile && kind != AgentBuiltinToolKindWriteFile && kind != AgentBuiltinToolKindEditFile {
+			output = texts.Join([]str{"Error: unknown tool '", call.name.AgentBuiltinToolIdentifierNameStr, "'"})
+		}
+		call.outputText.AgentBuiltinToolCallOutputTextStr = output
+	}
+	var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
+	var entryIndex i32 = order.entryCount
+	if entryIndex >= AgentLlmConversationEntryCapacity || state.llmConversationEntryMgn.AgentLlmConversationEntryMgnFullRead() {
+		run.Abort(&state.runState, "the conversation is full")
+	}
+	var entryGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+	var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(entryGid)
+	entry.roleCode = AgentLlmConversationEntryRoleUser
+	entry.kindCode = AgentLlmConversationEntryKindBuiltinToolCallOutputs
+	for callIndex := 0; callIndex < count; callIndex++ {
+		entry.builtinToolCallGids[callIndex] = reply.builtinToolCallGids[callIndex]
+	}
+	entry.builtinToolCallCount = count
+	order.entryGids[entryIndex] = entryGid
+	order.entryCount = entryIndex + 1
+	state.llmReplyMgn.AgentLlmReplyRelease(turn.llmReplyGid)
+	turn.llmReplyGid.AgentLlmReplyGidI64 = 0L
+	turn.phaseCode = AgentChatTurnPhaseLlmRequestBuild
+}

@@ -1,0 +1,6 @@
+package main
+
+// AgentLlmHttpResponseBodyJsonText is the raw JSON body of one HTTP reply of the LLM. It lives on the AgentLlmReplyDef until the reply parse decodes it.
+type AgentLlmHttpResponseBodyJsonText struct {
+	AgentLlmHttpResponseBodyJsonTextStr str
+}

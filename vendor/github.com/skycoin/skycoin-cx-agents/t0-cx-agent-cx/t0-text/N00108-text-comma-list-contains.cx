@@ -1,0 +1,28 @@
+package texts
+
+import "sys/string"
+
+// CommaListContains reports whether item is one whole item of the comma
+// separated list, so "precheck" does not contain "check".
+func CommaListContains(list str, item str) (contains bool) {
+	contains = false
+	var rest str = list
+	var searching bool = string.ByteLength(rest) > 0
+	for searching {
+		var restLength i32 = string.ByteLength(rest)
+		var comma i32 = string.ByteIndexOfFirstSubstring(rest, ",")
+		var itemEnd i32 = restLength
+		if comma >= 0 {
+			itemEnd = comma
+		}
+		if string.EqualityByByteValue(string.SubstringByByteRange(rest, 0, itemEnd), item) {
+			contains = true
+		}
+		if comma >= 0 {
+			rest = string.SubstringByByteRange(rest, comma + 1, restLength)
+			searching = string.ByteLength(rest) > 0
+		} else {
+			searching = false
+		}
+	}
+}

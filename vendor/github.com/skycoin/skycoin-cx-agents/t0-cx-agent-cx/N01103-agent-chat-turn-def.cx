@@ -1,0 +1,16 @@
+package main
+
+// AgentChatTurnDef is one turn, the agent answering one user request: its
+// phase, which picks the tick system that acts on it next, the request, the
+// HTTP calls to the LLM so far, whether it failed, where its entries start
+// in the conversation order, and the HTTP-out and HTTP-in objects of its
+// current call while they are live.
+type AgentChatTurnDef struct {
+	phaseCode i32
+	userRequestGid AgentChatUserRequestGid
+	llmHttpCallCount i32
+	failed bool
+	conversationEntryFirstIndex i32
+	llmRequestGid AgentLlmRequestGid
+	llmReplyGid AgentLlmReplyGid
+}

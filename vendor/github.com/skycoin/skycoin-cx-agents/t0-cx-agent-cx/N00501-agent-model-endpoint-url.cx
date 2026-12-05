@@ -1,0 +1,6 @@
+package main
+
+// AgentModelEndpointUrl is the URL the model requests are posted to.
+type AgentModelEndpointUrl struct {
+	AgentModelEndpointUrlStr str
+}

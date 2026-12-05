@@ -1,0 +1,51 @@
+package main
+
+import "sys/string"
+
+// agentLlmReplyJsonKeyResolve resolves the key from start to end at depth to a AgentLlmReplyJsonKey id.
+// Only the keys of the reply, of a content block and of a tool input are
+// told apart; any other key is AgentLlmReplyJsonKeyOther without a compare.
+func agentLlmReplyJsonKeyResolve(body *AgentLlmHttpResponseBodyJsonText, start i32, end i32, depth i32, inInput bool) (key i32) {
+	key = AgentLlmReplyJsonKeyOther
+	var length i32 = end - start
+	if depth != 1 && depth != 3 && !inInput {
+		return
+	}
+	// string on hot path: a key is compared once as it is read, and is an id after that
+	var name str = string.SubstringByByteRange(body.AgentLlmHttpResponseBodyJsonTextStr, start, end)
+	if depth == 1 {
+		if length == 7 && string.EqualityByByteValue(name, "content") {
+			key = AgentLlmReplyJsonKeyContent
+		} else if length == 11 && string.EqualityByByteValue(name, "stop_reason") {
+			key = AgentLlmReplyJsonKeyStopReason
+		}
+	} else if depth == 3 {
+		if length == 4 {
+			if string.EqualityByByteValue(name, "type") {
+				key = AgentLlmReplyJsonKeyType
+			} else if string.EqualityByByteValue(name, "text") {
+				key = AgentLlmReplyJsonKeyText
+			} else if string.EqualityByByteValue(name, "name") {
+				key = AgentLlmReplyJsonKeyName
+			}
+		} else if length == 2 && string.EqualityByByteValue(name, "id") {
+			key = AgentLlmReplyJsonKeyId
+		} else if length == 5 && string.EqualityByByteValue(name, "input") {
+			key = AgentLlmReplyJsonKeyInput
+		}
+	} else {
+		if length == 4 && string.EqualityByByteValue(name, "path") {
+			key = AgentLlmReplyJsonKeyPath
+		} else if length == 7 && string.EqualityByByteValue(name, "content") {
+			key = AgentLlmReplyJsonKeyFileContent
+		} else if length == 10 {
+			if string.EqualityByByteValue(name, "old_string") {
+				key = AgentLlmReplyJsonKeyOldString
+			} else if string.EqualityByByteValue(name, "new_string") {
+				key = AgentLlmReplyJsonKeyNewString
+			}
+		} else if length == 6 && string.EqualityByByteValue(name, "prefix") {
+			key = AgentLlmReplyJsonKeyPrefix
+		}
+	}
+}

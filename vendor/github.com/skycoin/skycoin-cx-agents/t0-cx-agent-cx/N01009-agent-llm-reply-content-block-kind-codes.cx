@@ -1,0 +1,8 @@
+package main
+
+// AgentLlmReplyContentBlockKind is the type of a content block of a model reply.
+const (
+	AgentLlmReplyContentBlockKindOther = iota
+	AgentLlmReplyContentBlockKindText
+	AgentLlmReplyContentBlockKindToolUse
+)

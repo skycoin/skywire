@@ -828,6 +828,8 @@ github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5 h1:Jov4ZojsFjbt
 github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5/go.mod h1:+4Ft+vipxtNaC8XgJ2XBAcpt3cOhaJbY7k8GTshdMkM=
 github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413 h1:kZE8hWfpquUgQ2Tj8dvoMYVPtIM5ZnfohCSmt8GRNF8=
 github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413/go.mod h1:R7NyMYhks9G7GX+tFqjWrpjo4X2gqq/AzU721NGZSHA=
+github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205001437-c538a92900ae h1:EM/TEHDfhJHqu9TVEEQesuJGVAE2kgnwVzwsIPM6i2E=
+github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205001437-c538a92900ae/go.mod h1:cMx3uYnnltSRH6NlXoUQHCUaWShmQEmuU9UgiVBGOcY=
 github.com/soheilhy/cmux v0.1.5 h1:jjzc5WVemNEDTLwv9tlmemhC73tI08BNOIGwBOo10Js=
 github.com/soheilhy/cmux v0.1.5/go.mod h1:T7TcVDs9LWfQgPlPsdngu6I6QIoyIFZDDC6sNE1GqG0=
 github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8 h1:TG/diQgUe0pntT/2D9tmUCz4VNwm9MfrtPr0SU2qSX8=

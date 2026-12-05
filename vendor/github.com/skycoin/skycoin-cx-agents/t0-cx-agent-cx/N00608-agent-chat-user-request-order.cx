@@ -1,0 +1,12 @@
+package main
+
+// AgentChatUserRequestOrder is the user requests to the agent, in the order
+// they came, and the index of the next one to take. The requests live in
+// AgentChatUserRequestMgn. ++task is one request; otherwise the
+// ++inbound-file file holds one per line as channel, chat id and text, tab
+// separated and escaped as the recording is.
+type AgentChatUserRequestOrder struct {
+	userRequestGids [64]AgentChatUserRequestGid
+	userRequestCount i32
+	nextIndex i32
+}

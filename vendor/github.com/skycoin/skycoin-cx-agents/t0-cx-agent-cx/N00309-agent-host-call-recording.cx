@@ -1,0 +1,19 @@
+package main
+
+import "run"
+
+// AgentHostCallRecording reads and writes the recording of a run: every host call
+// and its result, one line each, held in AgentHostCallRecordingLineMgn.
+// Record mode appends the lines and replay mode serves them back in order
+// from replayPosition. A line is the kind name of the host call and then
+// tab separated fields escaped by FieldEscape. Its operations
+// never call the line manager: a system gets or allocates the line and
+// hands it over. runState is the State of the run module its operations
+// stop the run with. The format is
+// shared with femtoclaw, mimiclaw and zclaw, and codingbench and
+// backendstore read it.
+type AgentHostCallRecording struct {
+	replayPosition i32
+	kindNames [12]AgentHostCallKindName
+	runState run.State
+}

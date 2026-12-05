@@ -1,0 +1,20 @@
+package texts
+
+import "sys/string"
+
+// JsonStringQuote returns value as a JSON string. Each kind of byte that needs
+// an escape is replaced in one pass of finds.
+func JsonStringQuote(state *State, value str) (quoted str) {
+	var escaped str = ReplaceAll(value, "\\", "\\\\")
+	escaped = ReplaceAll(escaped, "\"", "\\\"")
+	escaped = ReplaceAll(escaped, "\n", "\\n")
+	escaped = ReplaceAll(escaped, "\r", "\\r")
+	escaped = ReplaceAll(escaped, "\t", "\\t")
+	var count i32 = len(state.jsonControlByteTexts)
+	for controlIndex := 0; controlIndex < count; controlIndex++ {
+		if string.ByteIndexOfFirstSubstring(escaped, state.jsonControlByteTexts[controlIndex]) >= 0 {
+			escaped = ReplaceAll(escaped, state.jsonControlByteTexts[controlIndex], state.jsonControlEscapeTexts[controlIndex])
+		}
+	}
+	quoted = string.Concatenation(string.Concatenation("\"", escaped), "\"")
+}

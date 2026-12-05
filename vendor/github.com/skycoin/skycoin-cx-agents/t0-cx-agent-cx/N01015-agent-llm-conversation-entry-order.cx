@@ -1,0 +1,10 @@
+package main
+
+// AgentLlmConversationEntryOrder is the conversation with the LLM, the
+// entries in conversation order. The entries live in
+// AgentLlmConversationEntryMgn, whose free list does not keep this order
+// once entries are released, so the request encode walks this list.
+type AgentLlmConversationEntryOrder struct {
+	entryGids [64]AgentLlmConversationEntryGid
+	entryCount i32
+}

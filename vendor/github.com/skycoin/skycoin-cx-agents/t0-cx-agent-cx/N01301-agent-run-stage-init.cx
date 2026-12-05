@@ -1,0 +1,26 @@
+package main
+
+import "run"
+import "texts"
+
+// agentRunStageInit is the init stage, the first thing main does: it fills
+// the State of each module first, then empties every manager of state,
+// handing each the run State. It reads no argument and no file.
+func agentRunStageInit(state *AgentState) {
+	run.StateInit(&state.runState)
+	texts.StateInit(&state.textsState)
+	state.chatUserRequestMgn.AgentChatUserRequestMgnInitialize(state.runState)
+	state.chatTurnMgn.AgentChatTurnMgnInitialize(state.runState)
+	state.llmConversationEntryMgn.AgentLlmConversationEntryMgnInitialize(state.runState)
+	state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionMgnInitialize(state.runState)
+	state.builtinToolCallMgn.AgentBuiltinToolCallMgnInitialize(state.runState)
+	state.llmRequestMgn.AgentLlmRequestMgnInitialize(state.runState)
+	state.llmReplyMgn.AgentLlmReplyMgnInitialize(state.runState)
+	state.llmHttpCallTimingMgn.AgentLlmHttpCallTimingMgnInitialize(state.runState)
+	state.hostCallRecordingLineMgn.AgentHostCallRecordingLineMgnInitialize(state.runState)
+	state.clockOverrideMgn.AgentClockOverrideMgnInitialize(state.runState)
+	state.chatReplyMgn.AgentChatReplyMgnInitialize(state.runState)
+	state.chatUserRequestsExhausted = false
+	state.chatTurnGid.AgentChatTurnGidI64 = 0L
+	state.clockOverrideNextIndex = 0
+}

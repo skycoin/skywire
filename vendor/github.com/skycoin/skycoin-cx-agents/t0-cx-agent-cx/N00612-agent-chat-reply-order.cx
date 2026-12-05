@@ -1,0 +1,10 @@
+package main
+
+// AgentChatReplyOrder is the replies of the agent, in order. The replies
+// live in AgentChatReplyMgn. Without ++task the reply print system prints
+// each reply with a header line and releases it; with ++task only the last
+// reply is printed at exit and ++transcript-file keeps all of them.
+type AgentChatReplyOrder struct {
+	replyGids [64]AgentChatReplyGid
+	replyCount i32
+}

@@ -1,0 +1,23 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// agentChatReplyPrintSystemUpdate prints the replies not printed yet, each
+// with its header line, and releases them. The header names the channel,
+// the chat id and the bytes of the reply, as the finish stage writes it in
+// the transcript. With ++task it prints nothing, and the replies are kept
+// for the transcript.
+func agentChatReplyPrintSystemUpdate(state *AgentState) {
+	if state.settings.oneShot {
+		return
+	}
+	var count i32 = state.chatReplyOrder.replyCount
+	for replyIndex := 0; replyIndex < count; replyIndex++ {
+		var reply *AgentChatReplyDef = state.chatReplyMgn.AgentChatReplyGet(state.chatReplyOrder.replyGids[replyIndex])
+		string.PrintLine(texts.Join([]str{"--- outbound channel=", reply.channel.AgentChatChannelNameStr, " chat_id=", reply.conversationIdentifier.AgentChatConversationIdentifierStr, " bytes=", i32.str(string.ByteLength(reply.content.AgentChatReplyTextStr))}))
+		string.PrintLine(reply.content.AgentChatReplyTextStr)
+		state.chatReplyMgn.AgentChatReplyRelease(state.chatReplyOrder.replyGids[replyIndex])
+	}
+	state.chatReplyOrder.replyCount = 0
+}

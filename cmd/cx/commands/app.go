@@ -23,9 +23,10 @@ import (
 // binary is AppName runs its args as `cx` flags and source files.
 const AppName = "cx"
 
-// AppRegister makes AppName an in-process launcher app.
+// AppRegister makes AppName and AgentAppName in-process launcher apps.
 func AppRegister() {
 	launcher.RegisterApp(AppName, AppRun)
+	launcher.RegisterApp(AgentAppName, AgentAppRun)
 }
 
 // AppRun runs the CX program of args inside the visor until it ends or ctx

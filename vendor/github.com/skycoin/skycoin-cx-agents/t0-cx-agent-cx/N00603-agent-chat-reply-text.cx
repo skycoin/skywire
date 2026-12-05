@@ -1,0 +1,6 @@
+package main
+
+// AgentChatReplyText is the text the agent sends back to a person.
+type AgentChatReplyText struct {
+	AgentChatReplyTextStr str
+}

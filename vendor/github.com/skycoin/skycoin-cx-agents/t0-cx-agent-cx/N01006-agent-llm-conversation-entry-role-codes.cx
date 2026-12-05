@@ -1,0 +1,7 @@
+package main
+
+// AgentLlmConversationEntryRole is the role of a conversation entry.
+const (
+	AgentLlmConversationEntryRoleUser = iota
+	AgentLlmConversationEntryRoleAssistant
+)

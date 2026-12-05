@@ -1,0 +1,42 @@
+package main
+
+import "run"
+import "texts"
+
+// AgentState is the whole agent, all of its state in RAM and the only
+// place state lives. It owns every manager, so every managed object of the
+// agent is named by a Gid and allocated in one of them. The tick systems
+// hold no data: each reads and writes this state only. The recording of
+// the host calls is AgentHostCallRecording, and every whole file goes
+// through agentFileSystemFileContentRead and
+// agentFileSystemFileContentWrite. Every array is sized here, so the agent
+// allocates no value after start. textsState and runState are the State
+// of each module the agent imports, handed to its operations. chatTurnGid
+// is the zero Gid between turns, chatUserRequestsExhausted ends the tick
+// loop, and clockOverrideNextIndex is the next ++clock-override-file value
+// the clock host call reads.
+type AgentState struct {
+	settings AgentSettings
+	hostCallRecording AgentHostCallRecording
+	textsState texts.State
+	runState run.State
+	runStartNanoseconds i64
+	llmHttpCallLastEndNanoseconds i64
+	chatUserRequestsExhausted bool
+	chatTurnGid AgentChatTurnGid
+	clockOverrideNextIndex i32
+	chatUserRequestOrder AgentChatUserRequestOrder
+	llmConversationEntryOrder AgentLlmConversationEntryOrder
+	chatReplyOrder AgentChatReplyOrder
+	chatUserRequestMgn AgentChatUserRequestMgn
+	chatTurnMgn AgentChatTurnMgn
+	llmConversationEntryMgn AgentLlmConversationEntryMgn
+	builtinToolDefinitionMgn AgentBuiltinToolDefinitionMgn
+	builtinToolCallMgn AgentBuiltinToolCallMgn
+	llmRequestMgn AgentLlmRequestMgn
+	llmReplyMgn AgentLlmReplyMgn
+	llmHttpCallTimingMgn AgentLlmHttpCallTimingMgn
+	hostCallRecordingLineMgn AgentHostCallRecordingLineMgn
+	clockOverrideMgn AgentClockOverrideMgn
+	chatReplyMgn AgentChatReplyMgn
+}

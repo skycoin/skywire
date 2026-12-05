@@ -1,0 +1,21 @@
+package main
+
+// AgentLlmReplyDef is the HTTP-in object of one HTTP call to the LLM: the
+// status and the raw body, which only the reply parse reads and then
+// clears, and what the parse decodes from it: why the LLM stopped, its
+// text, its content blocks as it sent them, which the next request echoes
+// back, and the tool calls it asked for, in order. The reply owns its
+// calls until a tool calls entry takes them. The three start times are
+// the timing of the call.
+type AgentLlmReplyDef struct {
+	httpStatusCode i32
+	responseBodyJsonText AgentLlmHttpResponseBodyJsonText
+	stopReasonCode i32
+	outputText AgentLlmOutputText
+	contentBlocksEchoJsonText AgentLlmContentBlocksEchoJsonText
+	builtinToolCallGids [16]AgentBuiltinToolCallGid
+	builtinToolCallCount i32
+	encodeStartNanoseconds i64
+	networkStartNanoseconds i64
+	decodeStartNanoseconds i64
+}

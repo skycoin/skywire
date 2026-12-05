@@ -1,0 +1,6 @@
+package main
+
+// AgentChatConversationIdentifier is the chat id of a user request and its reply.
+type AgentChatConversationIdentifier struct {
+	AgentChatConversationIdentifierStr str
+}

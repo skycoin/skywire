@@ -1,0 +1,42 @@
+package main
+
+import "texts"
+import "sys/string"
+import "sys/time"
+
+// agentLlmRequestBuildSystemUpdate fills the HTTP-out object of the next
+// HTTP call of a turn in phase LlmRequestBuild, typed fields only, or ends a
+// turn that reached AgentChatTurnLlmHttpCallLimit as failed. The
+// instructions are those of cx-agent, the "system" field of each LLM
+// request, and name a code tool only when it is enabled.
+func agentLlmRequestBuildSystemUpdate(state *AgentState) {
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseLlmRequestBuild {
+		return
+	}
+	if turn.llmHttpCallCount >= AgentChatTurnLlmHttpCallLimit {
+		turn.failed = true
+		turn.phaseCode = AgentChatTurnPhaseTurnEnd
+		return
+	}
+	turn.llmHttpCallCount = turn.llmHttpCallCount + 1
+	turn.llmRequestGid = state.llmRequestMgn.AgentLlmRequestAllocate()
+	var request *AgentLlmRequestDef = state.llmRequestMgn.AgentLlmRequestGet(turn.llmRequestGid)
+	request.encodeStartNanoseconds = time.UnixNano()
+	request.endpointUrl = state.settings.modelUrl
+	request.llmIdentifierName = state.settings.modelName
+	request.replyTokenLimitCount = 4096
+	var codeTools AgentLlmInstructionsText = AgentLlmInstructionsText{AgentLlmInstructionsTextStr: ""}
+	if state.settings.codeToolRunCx {
+		codeTools.AgentLlmInstructionsTextStr = "- run_cx: compile and run CX files and get the exit code and output.\n"
+	}
+	if state.settings.codeToolCheck {
+		codeTools.AgentLlmInstructionsTextStr = string.Concatenation(codeTools.AgentLlmInstructionsTextStr, "- check: run the checks of the task on the files.\n")
+	}
+	request.instructionsText.AgentLlmInstructionsTextStr = texts.Join([]str{"You are cx-agent, a coding assistant written in CX. You work on the files below /spiffs/ with your tools and answer in plain text.\n\nTools:\n- read_file: read a file.\n- write_file: write or replace a file.\n- edit_file: replace the first occurrence of a text in a file.\n- list_dir: list the files, optionally below a prefix.\n- get_current_time: the date and time.\n", codeTools.AgentLlmInstructionsTextStr, "\nRules:\n- Every path starts with /spiffs/.\n- Read a file before you edit it, and keep what the task does not ask you to change.\n- Do the whole task with tools before you answer.\n- When the work is done, answer with a short report of what you did."})
+	request.conversationEntryCount = state.llmConversationEntryOrder.entryCount
+	turn.phaseCode = AgentChatTurnPhaseLlmHttpCall
+}

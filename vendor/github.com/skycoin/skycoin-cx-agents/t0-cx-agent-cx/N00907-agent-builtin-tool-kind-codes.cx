@@ -1,0 +1,14 @@
+package main
+
+// AgentBuiltinToolKind is a built-in tool, in the order the model sees them.
+// AgentBuiltinToolKindUnknown is a name the model asked for that is not in the table.
+const (
+	AgentBuiltinToolKindGetCurrentTime = iota
+	AgentBuiltinToolKindReadFile
+	AgentBuiltinToolKindWriteFile
+	AgentBuiltinToolKindEditFile
+	AgentBuiltinToolKindListDirectory
+	AgentBuiltinToolKindRunCx
+	AgentBuiltinToolKindTaskCheck
+	AgentBuiltinToolKindUnknown
+)

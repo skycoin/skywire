@@ -1,0 +1,12 @@
+package run
+
+import "sys/string"
+import "sys/os"
+
+// Abort ends the run when a replay leaves its recording or the agent cannot
+// go on: it prints FATAL and reasonText, and exits with the exit code of
+// state.
+func Abort(state *State, reasonText str) {
+	string.PrintLine(string.Concatenation("FATAL ", reasonText))
+	os.Exit(state.abortExitCode)
+}
