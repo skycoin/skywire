@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestPtyFsMounts(t *testing.T) {
 
 	conf, path := newTestConfig(t)
 	pk, _ := cipher.GenerateKeyPair()
-	a := visorconfig.PtyFsMount{PK: pk, Dir: "/mnt/a", RemoteRoot: "/srv"}
+	a := visorconfig.PtyFsMount{PK: pk, Dir: ptyFsMountTestDir("a"), RemoteRoot: "/srv"}
 	conf.PtyFsMounts = []visorconfig.PtyFsMount{a}
 	fake := &ptyFsMountsFake{failures: 2, calls: map[string]int{}, live: map[string]bool{}}
 	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex), opts: Options{PtyFsMountRun: fake.run}}
@@ -76,18 +77,18 @@ func TestPtyFsMounts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	require.NoError(t, initPtyFsMounts(ctx, v, logging.MustGetLogger("test")))
-	require.Eventually(t, func() bool { _, live := fake.state("/mnt/a"); return live }, 5*time.Second, 5*time.Millisecond)
-	calls, _ := fake.state("/mnt/a")
+	require.Eventually(t, func() bool { _, live := fake.state(ptyFsMountTestDir("a")); return live }, 5*time.Second, 5*time.Millisecond)
+	calls, _ := fake.state(ptyFsMountTestDir("a"))
 	require.Equal(t, 3, calls, "two failures, then mounted")
 
 	api := ptyWhitelistOverRPC(t, v)
-	b := visorconfig.PtyFsMount{PK: pk, Dir: "/mnt/b", ReadOnly: true}
+	b := visorconfig.PtyFsMount{PK: pk, Dir: ptyFsMountTestDir("b"), ReadOnly: true}
 	raw, err := json.Marshal([]visorconfig.PtyFsMount{a, b})
 	require.NoError(t, err)
 	_, err = api.SetConfigFields(map[string]json.RawMessage{"pty_fs_mounts": raw})
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { _, live := fake.state("/mnt/b"); return live }, 5*time.Second, 5*time.Millisecond)
-	calls, live := fake.state("/mnt/a")
+	require.Eventually(t, func() bool { _, live := fake.state(ptyFsMountTestDir("b")); return live }, 5*time.Second, 5*time.Millisecond)
+	calls, live := fake.state(ptyFsMountTestDir("a"))
 	require.Equal(t, 3, calls, "an unchanged mount is left running")
 	require.True(t, live)
 	require.Equal(t, []visorconfig.PtyFsMount{a, b}, ptyFsMountsOnDisk(t, path))
@@ -98,7 +99,7 @@ func TestPtyFsMounts(t *testing.T) {
 
 	_, err = api.SetConfigFields(map[string]json.RawMessage{"pty_fs_mounts": json.RawMessage(`[]`)})
 	require.NoError(t, err)
-	for _, dir := range []string{"/mnt/a", "/mnt/b"} {
+	for _, dir := range []string{ptyFsMountTestDir("a"), ptyFsMountTestDir("b")} {
 		_, live := fake.state(dir)
 		require.False(t, live, dir)
 	}
@@ -121,7 +122,16 @@ func TestPtyFsMountsNoRunner(t *testing.T) {
 	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex)}
 	require.NoError(t, initPtyFsMounts(context.Background(), v, logging.MustGetLogger("test")))
 	pk, _ := cipher.GenerateKeyPair()
-	m := []visorconfig.PtyFsMount{{PK: pk, Dir: "/mnt/a"}}
+	m := []visorconfig.PtyFsMount{{PK: pk, Dir: ptyFsMountTestDir("a")}}
 	require.NoError(t, v.ptyFsMountsSet(m))
 	require.Equal(t, m, ptyFsMountsOnDisk(t, path))
+}
+
+// ptyFsMountTestDir is an absolute mount dir on this OS: /mnt/name, or
+// C:\mnt\name on windows, where a path needs a drive to be absolute.
+func ptyFsMountTestDir(name string) string {
+	if runtime.GOOS == "windows" {
+		return `C:\mnt\` + name
+	}
+	return "/mnt/" + name
 }

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -58,9 +59,11 @@ func TestModelKeyRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, modelKeyTestKey, key)
 
-	_, err = modelKeyRead(modelKeyFileWrite(t, 0o644, modelKeyTestKey))
-	require.ErrorContains(t, err, "readable by other users")
-	require.NotContains(t, err.Error(), modelKeyTestKey)
+	if runtime.GOOS != "windows" {
+		_, err = modelKeyRead(modelKeyFileWrite(t, 0o644, modelKeyTestKey))
+		require.ErrorContains(t, err, "readable by other users")
+		require.NotContains(t, err.Error(), modelKeyTestKey)
+	}
 
 	_, err = modelKeyRead(modelKeyFileWrite(t, 0o600, " "))
 	require.ErrorContains(t, err, "empty")

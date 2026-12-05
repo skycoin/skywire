@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -86,19 +87,20 @@ func TestUI2PtyFsMounts(t *testing.T) {
 	require.Contains(t, body, "No saved mounts.")
 
 	pk, _ := cipher.GenerateKeyPair()
-	form := url.Values{"pk": {pk.Hex()}, "dir": {"/mnt/peer/"}, "remote_root": {"/srv"}, "read_only": {"1"}}
+	peerDir := ptyFsMountTestDir("peer")
+	form := url.Values{"pk": {pk.Hex()}, "dir": {peerDir + string(filepath.Separator)}, "remote_root": {"/srv"}, "read_only": {"1"}}
 	code, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, "Mount saved.")
 	require.Contains(t, body, pk.Hex())
-	require.Contains(t, body, "/mnt/peer")
-	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: "/mnt/peer", RemoteRoot: "/srv", ReadOnly: true}}, ptyFsMountsOnDisk(t, path))
+	require.Contains(t, body, peerDir)
+	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: peerDir, RemoteRoot: "/srv", ReadOnly: true}}, ptyFsMountsOnDisk(t, path))
 
 	form = url.Values{"pk": {pk.Hex()}, "dir": {"relative"}}
 	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
 	require.Contains(t, body, `class="show err"`)
 
-	form = url.Values{"dir": {"/mnt/peer"}}
+	form = url.Values{"dir": {peerDir}}
 	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/rm", "application/x-www-form-urlencoded", form.Encode())
 	require.Contains(t, body, "Mount removed.")
 	require.Empty(t, ptyFsMountsOnDisk(t, path))
