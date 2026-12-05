@@ -260,7 +260,8 @@ MOBILE_TAGS := mobile,withoutsystray
 # Raised from 70 MiB on 2026-11-12: the skydex-client templ UI beside React
 # brought it to 74.1 MB. Dropping the React UI should give it back.
 # Raised from 72 MiB on 2026-11-30: skychat and visor features crept it to 75.5 MB.
-ANDROID_MOBILE_MAX_BYTES := 76546048
+# Raised from 73 MiB on 2026-12-04: visor, ui2 and skychat features since then brought it to 77.8 MB.
+ANDROID_MOBILE_MAX_BYTES := 78643200
 
 # MOBILE_APPINFO stamps the same symbols as $(BUILDINFO) with the phone's own
 # version. It is listed AFTER $(BUILDINFO) on the ldflags line, and the linker

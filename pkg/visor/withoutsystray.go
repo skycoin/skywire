@@ -11,7 +11,7 @@ import (
 
 var (
 	stopVisorFnMx sync.Mutex
-	stopVisorFn   func()
+	stopVisorFn   func() //nolint:unused // set by visor.go, read only by the systray in gui.go
 )
 
 // RunSystray is a no-op: this build has no systray.
