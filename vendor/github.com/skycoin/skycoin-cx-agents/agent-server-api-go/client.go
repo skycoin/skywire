@@ -3,12 +3,13 @@ package agentserverapi
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/skycoin/skycoin-cx-agents/jsoncodec-go"
 )
 
 // Route is one operation of the API, a method and a path pattern in the
@@ -64,20 +65,20 @@ func RoutePath(route Route, values ...string) string {
 		if !strings.HasPrefix(part, "{") {
 			continue
 		}
-		value := ""
+		partValue := ""
 		if next < len(values) {
-			value = values[next]
+			partValue = values[next]
 		}
 		next++
 		if strings.HasSuffix(part, "...}") {
-			segments := strings.Split(strings.TrimPrefix(value, "/"), "/")
+			segments := strings.Split(strings.TrimPrefix(partValue, "/"), "/")
 			for j := range segments {
 				segments[j] = url.PathEscape(segments[j])
 			}
 			parts[i] = strings.Join(segments, "/")
 			continue
 		}
-		parts[i] = url.PathEscape(value)
+		parts[i] = url.PathEscape(partValue)
 	}
 	return strings.Join(parts, "/")
 }
@@ -124,19 +125,19 @@ func (c *Client) Send(request Request) (*http.Response, error) {
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	apiError := &Error{Status: response.StatusCode}
-	if json.Unmarshal(body, apiError) != nil || apiError.Code == "" {
+	if jsoncodec.Decode(body, apiError) != nil || apiError.Code == "" {
 		apiError.Code = CodeServerFailed
-		apiError.Message = fmt.Sprintf("status %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
+		apiError.ErrorText = fmt.Sprintf("status %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil, apiError
 }
 
 // call sends a JSON request body (when in is not nil) and decodes a JSON
 // answer into out (when out is not nil).
-func (c *Client) call(route Route, values []string, query url.Values, in, out any) error {
+func (c *Client) call(route Route, values []string, query url.Values, in jsoncodec.Writer, out jsoncodec.Reader) error {
 	request := Request{Route: route, Values: values, Query: query}
 	if in != nil {
-		encoded, err := json.Marshal(in)
+		encoded, err := jsoncodec.Encode(in)
 		if err != nil {
 			return err
 		}
@@ -152,41 +153,59 @@ func (c *Client) call(route Route, values []string, query url.Values, in, out an
 		_, err = io.Copy(io.Discard, response.Body)
 		return err
 	}
-	return json.NewDecoder(response.Body).Decode(out)
+	return jsoncodec.StreamDecode(response.Body, out)
 }
 
 func (c *Client) ServerShow() (Server, error) {
 	var out Server
-	return out, c.call(RouteServerShow, nil, nil, nil, &out)
+	if err := c.call(RouteServerShow, nil, nil, nil, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (c *Client) BackendList() ([]Backend, error) {
 	var out []Backend
-	return out, c.call(RouteBackendList, nil, nil, nil, &out)
+	if err := c.call(RouteBackendList, nil, nil, nil, listRead(&out)); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (c *Client) SandboxCreate(in SandboxCreate) (Sandbox, error) {
 	var out Sandbox
-	return out, c.call(RouteSandboxCreate, nil, nil, in, &out)
+	if err := c.call(RouteSandboxCreate, nil, nil, in, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (c *Client) SandboxList() ([]Sandbox, error) {
 	var out []Sandbox
-	return out, c.call(RouteSandboxList, nil, nil, nil, &out)
+	if err := c.call(RouteSandboxList, nil, nil, nil, listRead(&out)); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
-func (c *Client) SandboxShow(name string) (Sandbox, error) {
+func (c *Client) SandboxShow(sandboxName string) (Sandbox, error) {
 	var out Sandbox
-	return out, c.call(RouteSandboxShow, []string{name}, nil, nil, &out)
+	if err := c.call(RouteSandboxShow, []string{sandboxName}, nil, nil, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
-func (c *Client) SandboxDelete(name string, force bool) (SandboxDeleted, error) {
+func (c *Client) SandboxDelete(sandboxName string, force bool) (SandboxDeleted, error) {
 	var out SandboxDeleted
 	query := url.Values{}
 	if force {
 		query.Set("force", "1")
 	}
-	return out, c.call(RouteSandboxDelete, []string{name}, query, nil, &out)
+	if err := c.call(RouteSandboxDelete, []string{sandboxName}, query, nil, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (c *Client) FileList(sandbox, path string) ([]FileEntry, error) {
@@ -195,7 +214,10 @@ func (c *Client) FileList(sandbox, path string) ([]FileEntry, error) {
 	if path != "" {
 		query.Set("path", path)
 	}
-	return out, c.call(RouteFileList, []string{sandbox}, query, nil, &out)
+	if err := c.call(RouteFileList, []string{sandbox}, query, nil, listRead(&out)); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (c *Client) FileRead(sandbox, path string) ([]byte, error) {
@@ -214,20 +236,32 @@ func (c *Client) FileWrite(sandbox, path string, content []byte) (FileWritten, e
 		return out, err
 	}
 	defer response.Body.Close()
-	return out, json.NewDecoder(response.Body).Decode(&out)
+	if err := jsoncodec.StreamDecode(response.Body, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (c *Client) FileDelete(sandbox, path string) (Deleted, error) {
 	var out Deleted
-	return out, c.call(RouteFileDelete, []string{sandbox, path}, nil, nil, &out)
+	if err := c.call(RouteFileDelete, []string{sandbox, path}, nil, nil, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func (c *Client) AgentList() ([]Agent, error) {
 	var out []Agent
-	return out, c.call(RouteAgentList, nil, nil, nil, &out)
+	if err := c.call(RouteAgentList, nil, nil, nil, listRead(&out)); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
-func (c *Client) AgentShow(name string) (Agent, error) {
+func (c *Client) AgentShow(agentName string) (Agent, error) {
 	var out Agent
-	return out, c.call(RouteAgentShow, []string{name}, nil, nil, &out)
+	if err := c.call(RouteAgentShow, []string{agentName}, nil, nil, &out); err != nil {
+		return out, err
+	}
+	return out, nil
 }

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-server</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232491f6'/%3E%3Cpath d='M7 16l5-9 5 9' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00c8ff"/><stop offset="1" stop-color="#2491f6"/></linearGradient></defs>
+    <rect width="24" height="24" rx="6" fill="url(#g)"/>
+    <path d="M7 16l5-9 5 9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <h1>agent<span class="tld">-server</span></h1>
+  <nav id="nav">
+    <a href="#/chat" data-page="chat">Chat</a>
+    <a href="#/runs" data-page="runs">Runs</a>
+    <a href="#/sandboxes" data-page="sandboxes">Sandboxes</a>
+  </nav>
+  <span id="status" class="status"></span>
+</header>
+<main id="main"><p class="empty" id="loading">Loading the agent server GUI...</p></main>
+<script src="wasm_exec.js"></script>
+<script src="loader.js"></script>
+</body>
+</html>

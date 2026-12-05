@@ -96,13 +96,13 @@ var CodeStatus = map[string]int{
 
 // Error is the body of every failed request.
 type Error struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Status  int    `json:"-"`
+	Code      string `json:"code"`
+	ErrorText string `json:"message"`
+	Status    int    `json:"-"`
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+	return fmt.Sprintf("%s: %s", e.Code, e.ErrorText)
 }
 
 // ErrorMake builds an Error with the status of its code.
@@ -111,7 +111,7 @@ func ErrorMake(code, format string, args ...any) *Error {
 	if !known {
 		status = 500
 	}
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...), Status: status}
+	return &Error{Code: code, ErrorText: fmt.Sprintf(format, args...), Status: status}
 }
 
 // Server is the answer of GET /v1/server.
@@ -131,7 +131,7 @@ type Server struct {
 // Backend is one model backend of the backends file. The key is never in
 // it, only whether one was read.
 type Backend struct {
-	Name        string `json:"name"`
+	BackendName string `json:"name"`
 	Provider    string `json:"provider"`
 	Upstream    string `json:"upstream"`
 	Model       string `json:"model"`
@@ -160,7 +160,7 @@ const (
 
 // SandboxCreate is the request of POST /v1/sandboxes.
 type SandboxCreate struct {
-	Name         string `json:"name"`
+	SandboxName  string `json:"name"`
 	Backing      string `json:"backing,omitempty"`
 	Profile      string `json:"profile,omitempty"`
 	Policy       string `json:"policy,omitempty"`
@@ -174,7 +174,7 @@ type SandboxCreate struct {
 
 // Sandbox is a folder an agent runs in, with its settings.
 type Sandbox struct {
-	Name             string    `json:"name"`
+	SandboxName      string    `json:"name"`
 	Folder           string    `json:"folder,omitempty"`
 	Backing          string    `json:"backing"`
 	Profile          string    `json:"profile"`
@@ -221,7 +221,7 @@ type Deleted struct {
 
 // Agent is one agent folder the server can run.
 type Agent struct {
-	Name      string   `json:"name"`
+	AgentName string   `json:"name"`
 	Version   string   `json:"version"`
 	Commit    string   `json:"commit,omitempty"`
 	TreeHash  string   `json:"tree_hash"`

@@ -393,7 +393,7 @@ the other three agents.
 Start the stub model in one terminal, as in section 8. Then, in the
 skycoin-cx-agents folder, start the chat:
 
-    sh cxtui-cx.tools/run.sh cx-agent
+    sh t0-cxtui-cx.tools/run.sh cx-agent
 
 Type a message and press Enter. It shows each model round and tool call,
 then the answer:
@@ -426,11 +426,11 @@ model at all.
 
 Record:
 
-    sh cxtui-cx.tools/run.sh cx-agent ++host-calls=record ++recording-file=my-session.tape
+    sh t0-cxtui-cx.tools/run.sh cx-agent ++host-calls=record ++recording-file=my-session.tape
 
 Play it back. Type the same messages in the same order:
 
-    sh cxtui-cx.tools/run.sh cx-agent ++host-calls=replay ++recording-file=my-session.tape
+    sh t0-cxtui-cx.tools/run.sh cx-agent ++host-calls=replay ++recording-file=my-session.tape
 
 The tape is saved in build/cxtui/cx-agent. Type exactly the same
 messages as when you recorded. The stub does not have to be running.
@@ -480,7 +480,8 @@ Use your own path to the key file. The providers are:
   stub         the free test model, which is always there
 
 A section can also set "upstream URL", "max_reply_tokens N",
-"reasoning off|low|default", and the prices
+"reasoning off|low|default", "proxy URL" (a socks5 or http proxy the
+requests go through, for a .dmsg upstream), and the prices
 "price_input_usd_per_million X" and "price_output_usd_per_million Y".
 
 Start the server with it:

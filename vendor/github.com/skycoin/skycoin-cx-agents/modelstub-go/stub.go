@@ -31,11 +31,11 @@ type Usage struct {
 
 // ContentBlock is a text or tool_use block of a reply.
 type ContentBlock struct {
-	Type  string          `json:"type"`
-	Text  string          `json:"text,omitempty"`
-	ID    string          `json:"id,omitempty"`
-	Name  string          `json:"name,omitempty"`
-	Input json.RawMessage `json:"input,omitempty"`
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	ID       string          `json:"id,omitempty"`
+	ToolName string          `json:"name,omitempty"`
+	Input    json.RawMessage `json:"input,omitempty"`
 }
 
 // Reply is a reply of the stub.
@@ -106,7 +106,7 @@ func ReplyFor(body []byte) (int, []byte, error) {
 	}
 
 	if status, found := statusDirective(text); found {
-		return statusReplyMarshal(status, ErrorReply{Type: "error", Error: ErrorDetail{Type: "overloaded_error", Message: fmt.Sprintf("Stub %s: status %d", tag, status)}})
+		return statusReplyMarshal(status, ErrorReply{Type: "error", Error: ErrorDetail{Type: "overloaded_error", ErrorText: fmt.Sprintf("Stub %s: status %d", tag, status)}})
 	}
 	calls := toolDirectives(text, tag)
 	if len(calls) > 0 {
@@ -117,11 +117,11 @@ func ReplyFor(body []byte) (int, []byte, error) {
 
 	lower := strings.ToLower(text)
 	if strings.Contains(lower, "time") {
-		calls = append(calls, ContentBlock{Type: "tool_use", ID: "toolu_" + tag + "_time", Name: "get_current_time", Input: json.RawMessage(`{}`)})
+		calls = append(calls, ContentBlock{Type: "tool_use", ID: "toolu_" + tag + "_time", ToolName: "get_current_time", Input: json.RawMessage(`{}`)})
 	}
 	if i := strings.Index(text, "/spiffs/"); i >= 0 {
 		path := strings.FieldsFunc(text[i:], func(r rune) bool { return r == ' ' || r == '\n' || r == '?' || r == ',' })[0]
-		calls = append(calls, ContentBlock{Type: "tool_use", ID: "toolu_" + tag + "_read", Name: "read_file", Input: pathInput(path)})
+		calls = append(calls, ContentBlock{Type: "tool_use", ID: "toolu_" + tag + "_read", ToolName: "read_file", Input: pathInput(path)})
 	}
 	if len(calls) > 0 {
 		reply.StopReason = "tool_use"
@@ -240,8 +240,8 @@ func statusReplyMarshal(status int, reply any) (int, []byte, error) {
 
 // ErrorDetail is the error of an ErrorReply.
 type ErrorDetail struct {
-	Type    string `json:"type"`
-	Message string `json:"message"`
+	Type      string `json:"type"`
+	ErrorText string `json:"message"`
 }
 
 // ErrorReply is the Anthropic error body the stub answers a status with.
@@ -286,7 +286,7 @@ func toolDirectives(text, tag string) []ContentBlock {
 		}
 		directive := rest[:end]
 		rest = rest[end+2:]
-		name, input, _ := strings.Cut(directive, " ")
+		toolName, input, _ := strings.Cut(directive, " ")
 		if input == "" {
 			input = "{}"
 		}
@@ -294,7 +294,7 @@ func toolDirectives(text, tag string) []ContentBlock {
 		if json.Compact(&compact, []byte(input)) != nil {
 			continue
 		}
-		calls = append(calls, ContentBlock{Type: "tool_use", ID: fmt.Sprintf("toolu_%s_%d", tag, len(calls)+1), Name: name, Input: json.RawMessage(compact.Bytes())})
+		calls = append(calls, ContentBlock{Type: "tool_use", ID: fmt.Sprintf("toolu_%s_%d", tag, len(calls)+1), ToolName: toolName, Input: json.RawMessage(compact.Bytes())})
 	}
 }
 

@@ -100,7 +100,7 @@ type Event struct {
 	// tool: a tool_use block of a reply and the tool_result block of the
 	// next request that answers it. The time runs from the reply to that
 	// request.
-	Tool       string          `json:"tool,omitempty"`
+	ToolName   string          `json:"tool,omitempty"`
 	ToolID     string          `json:"tool_id,omitempty"`
 	ToolInput  json.RawMessage `json:"input,omitempty"`
 	ToolResult string          `json:"result,omitempty"`
@@ -133,6 +133,8 @@ type Event struct {
 	// state: the new state of the run, with a word on why in Output.
 	State string `json:"state,omitempty"`
 }
+
+//go:generate go run ../jsoncodec-gen-main-go -out jsoncodec_generated.go
 
 // EventsWrite writes events as NDJSON, one line each.
 func EventsWrite(w io.Writer, events []Event) error {
