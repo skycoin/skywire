@@ -2,6 +2,8 @@
 package ui2
 
 import (
+	"net"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,6 +25,8 @@ type App struct {
 	Args         string
 	Env          string
 	LauncherMode string
+	// Link opens the app's own web UI, empty for an app without one.
+	Link string
 }
 
 // Running reports whether the app is up or coming up, as the Angular list
@@ -82,6 +86,7 @@ func AppsOf(pk string, states []*appserver.AppState) Apps {
 			Args:         ArgsString(s.Args),
 			Env:          strings.Join(s.Env, "\n"),
 			LauncherMode: s.LauncherMode,
+			Link:         AppLink(s),
 		}
 		if s.Port != 0 {
 			row.Port = strconv.Itoa(int(s.Port))
@@ -188,4 +193,33 @@ func (a Apps) Filter(f AppFilter) Apps {
 	}
 	a.Official, a.Other = pick(a.Official), pick(a.Other)
 	return a
+}
+
+// AppLink is the address of the web UI of a running agent-server app, the
+// in-process app of cmd/cx/commands, with its GUI token, which the app
+// publishes as its OTP. The UI listens on -listen, 127.0.0.1:18090 unless
+// the args say otherwise, so the link works from the visor's own host.
+func AppLink(s *appserver.AppState) string {
+	if s.Binary != "agent-server" || s.OTP == "" || s.Status != appserver.AppStatusRunning {
+		return ""
+	}
+	listen := "127.0.0.1:18090"
+	for i, a := range s.Args {
+		name, value, found := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if name != "listen" || !strings.HasPrefix(a, "-") {
+			continue
+		}
+		if !found && i+1 < len(s.Args) {
+			value = s.Args[i+1]
+		}
+		listen = value
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return ""
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/#token=" + url.QueryEscape(s.OTP)
 }

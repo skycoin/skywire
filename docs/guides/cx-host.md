@@ -96,7 +96,9 @@ them. It listens on `127.0.0.1:18090`. Another port is
 
 The GUI needs the server's API token. The app publishes it as its OTP, so it
 shows in the OTP column of the hypervisor apps list and never in the app log.
-Open `http://127.0.0.1:18090/#token=<OTP>` from the visor's own host.
+In the hypervisor apps list, the open icon of a running agent-server opens
+`http://127.0.0.1:18090/#token=<OTP>` in a new tab. That address works from
+the visor's own host.
 
 The `run_cx` code tool and replays need a cx binary. Give one with
 `-cx=/path/to/cx`, or leave them off.
