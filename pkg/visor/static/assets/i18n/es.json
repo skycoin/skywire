@@ -1,4 +1,37 @@
 {
+  "pty-whitelist": {
+    "title": "Lista blanca de pty",
+    "help": "Claves que pueden usar la terminal, sftp y RPC de este visor. Un cambio se aplica de inmediato y se guarda en la configuración.",
+    "implicit-help": "Las claves implícitas vienen de la configuración de hypervisors o son la clave propia de este visor. Para quitar un hypervisor, cambie la configuración de hypervisors (skywire cli visor hv rm).",
+    "pk-label": "Clave pública a permitir",
+    "add": "Agregar",
+    "added": "Clave agregada.",
+    "remove": "Quitar",
+    "remove-confirm": "¿Quitar esta clave de la lista blanca de pty? Será rechazada en su próxima conexión.",
+    "removed": "Clave quitada.",
+    "implicit": "implícita",
+    "empty": "pty.whitelist está vacía.",
+    "source": {
+      "whitelist": "lista blanca",
+      "hypervisor": "configuración de hypervisors",
+      "visor": "este visor",
+      "transitive": "a través de un hypervisor conectado"
+    }
+  },
+  "pty-fs-mounts": {
+    "title": "Montajes pty fs",
+    "help": "Sistemas de archivos de otros visores que este visor monta al iniciar y mantiene montados, mediante el sftp de pty del par. El par debe permitir la clave de este visor.",
+    "pk-label": "Clave pública del par",
+    "dir-label": "Directorio local",
+    "remote-root-label": "Raíz remota (por defecto /)",
+    "read-only": "solo lectura",
+    "add": "Añadir",
+    "added": "Montaje guardado.",
+    "remove": "Quitar",
+    "remove-confirm": "¿Quitar este montaje? El visor lo desmonta.",
+    "removed": "Montaje quitado.",
+    "empty": "No hay montajes guardados."
+  },
   "common": {
     "save": "Guardar",
     "cancel": "Cancelar",
@@ -539,6 +572,8 @@
     "open": "Abrir",
     "error": "Se produjo un error y no fue posible realizar la operación.",
     "stop-confirmation": "¿Seguro que desea detener la aplicación?",
+    "remove-app": "Eliminar",
+    "remove-confirmation": "¿Eliminar esta entrada de aplicación de la configuración del visor? Se detiene antes.",
     "stop-selected-confirmation": "¿Seguro que desea detener las aplicaciones seleccionadas?",
     "disable-autostart-confirmation": "¿Seguro que desea deshabilitar el autoinicio de la aplicación?",
     "enable-autostart-confirmation": "¿Seguro que desea habilitar el autoinicio de la aplicación?",
@@ -950,6 +985,49 @@
       "ip": "Dirección IP del servidor DNS personalizado",
       "save-config-button": "Guardar configuración",
       "done": "Cambios guardados."
+    }
+  },
+  "skychat": {
+    "voice": {
+      "dial-state": {
+        "connecting": "Conectando…",
+        "calling": "Llamando…",
+        "ringing": "Sonando…",
+        "offline": "El contacto no está conectado",
+        "declined": "Llamada rechazada",
+        "busy": "El contacto está ocupado",
+        "no-answer": "Sin respuesta",
+        "failed": "La llamada falló"
+      }
+    }
+  },
+  "ui2": {
+    "chat": {
+      "post-blocked": {
+        "banned": "Estás vetado en este grupo.",
+        "removed": "Este grupo fue eliminado.",
+        "muted": "Estás silenciado en este grupo.",
+        "channel": "Solo los administradores pueden publicar en este canal.",
+        "read-only": "Este grupo es de solo lectura."
+      }
+    },
+    "errors": {
+      "failed": "Error: {{ error }}",
+      "request-failed": "La solicitud falló ({{ status }}).",
+      "bad-request": "La solicitud no es válida.",
+      "unknown-action": "Acción desconocida.",
+      "nothing-chosen": "No se seleccionó nada.",
+      "no-app-chosen": "No se seleccionó ninguna aplicación.",
+      "nothing-to-forward": "No hay nada que reenviar.",
+      "bad-reply": "No se encontró el mensaje al que se responde.",
+      "no-summary": "El visor no envió ningún resumen.",
+      "bad-metrics": "No se pudieron leer las métricas de transporte.",
+      "bad-service-list": "No se pudo leer la lista de servicios: {{ error }}",
+      "app-not-removable": "La entrada {{ name }} no se puede eliminar."
+    },
+    "skynet": {
+      "model-key-file": "Archivo de clave del modelo, en lugar de un destino (necesita lista blanca)",
+      "model-key-service": "servicio de clave del modelo"
     }
   }
 }

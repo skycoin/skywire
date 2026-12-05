@@ -1,4 +1,37 @@
 {
+  "pty-whitelist": {
+    "title": "Pty 白名单",
+    "help": "允许使用此节点终端、sftp 和 RPC 的公钥。更改立即生效并保存到配置中。",
+    "implicit-help": "隐式公钥来自 hypervisor 配置，或是此节点自己的公钥。要移除 hypervisor，请修改 hypervisor 配置（skywire cli visor hv rm）。",
+    "pk-label": "要允许的公钥",
+    "add": "添加",
+    "added": "公钥已添加。",
+    "remove": "移除",
+    "remove-confirm": "从 pty 白名单中移除此公钥？它在下次连接时将被拒绝。",
+    "removed": "公钥已移除。",
+    "implicit": "隐式",
+    "empty": "pty.whitelist 为空。",
+    "source": {
+      "whitelist": "白名单",
+      "hypervisor": "hypervisor 配置",
+      "visor": "此节点",
+      "transitive": "经由已连接的 hypervisor"
+    }
+  },
+  "pty-fs-mounts": {
+    "title": "Pty 文件系统挂载",
+    "help": "本 visor 启动时挂载并保持挂载的对端文件系统，通过对端的 pty sftp。对端必须允许本 visor 的密钥。",
+    "pk-label": "对端公钥",
+    "dir-label": "本地目录",
+    "remote-root-label": "远程根目录（默认 /）",
+    "read-only": "只读",
+    "add": "添加",
+    "added": "挂载已保存。",
+    "remove": "移除",
+    "remove-confirm": "移除此挂载？visor 会将其卸载。",
+    "removed": "挂载已移除。",
+    "empty": "没有已保存的挂载。"
+  },
   "common": {
     "open-full-page": "打开完整页面",
     "change-parked": "该 visor 当前离线。更改将在其重新上线后生效。",
@@ -955,7 +988,17 @@
       "viz-incoming": "接收：对方",
       "viz-outgoing": "发送：您",
       "connected": "通话已接通",
-      "answered": "已接听"
+      "answered": "已接听",
+      "dial-state": {
+        "connecting": "正在连接…",
+        "calling": "正在呼叫…",
+        "ringing": "对方振铃中…",
+        "offline": "对方不在线",
+        "declined": "对方拒绝了通话",
+        "busy": "对方正忙",
+        "no-answer": "无人接听",
+        "failed": "通话失败"
+      }
     },
     "rooms": "聊天室",
     "rooms-empty": "暂无聊天室。创建一个，或通过邀请链接加入。",
@@ -1495,6 +1538,8 @@
     "open": "打开",
     "error": "发生错误，无法执行该操作。",
     "stop-confirmation": "确定要停止该应用吗？",
+    "remove-app": "移除",
+    "remove-confirmation": "从 visor 配置中移除此应用条目？会先将其停止。",
     "stop-selected-confirmation": "确定要停止所选应用吗？",
     "disable-autostart-confirmation": "确定要禁用该应用的自动启动吗？",
     "enable-autostart-confirmation": "确定要启用该应用的自动启动吗？",
@@ -2148,7 +2193,9 @@
       "connect": "连接",
       "disconnect": "断开连接",
       "bad-port": "请输入有效的端口（1-65535）。",
-      "bad-pk": "无效的公钥：{{ pk }}"
+      "bad-pk": "无效的公钥：{{ pk }}",
+      "model-key-file": "模型密钥文件，代替目标（需要白名单）",
+      "model-key-service": "模型密钥服务"
     },
     "refresh-rate": "刷新频率",
     "refresh-help": "节点列表的刷新频率。",
@@ -2379,12 +2426,31 @@
       "compose-close": "关闭大编辑器",
       "compose-help": "Enter 换行,Ctrl+Enter 或发送按钮发送。",
       "telegram": "Telegram",
-      "bridged-by": "由 {{ name }} 从 Telegram 转发"
+      "bridged-by": "由 {{ name }} 从 Telegram 转发",
+      "post-blocked": {
+        "banned": "你已被此群组封禁。",
+        "removed": "此群组已被删除。",
+        "muted": "你在此群组中已被禁言。",
+        "channel": "只有管理员可以在此频道发言。",
+        "read-only": "此群组为只读。"
+      }
     },
     "errors": {
       "visor-unavailable": "节点不可用。",
       "visor-timeout": "节点未及时响应。",
-      "no-service-discovery": "此 Hypervisor 上无法查看服务发现。"
+      "no-service-discovery": "此 Hypervisor 上无法查看服务发现。",
+      "failed": "错误：{{ error }}",
+      "request-failed": "请求失败（{{ status }}）。",
+      "bad-request": "请求无效。",
+      "unknown-action": "未知操作。",
+      "nothing-chosen": "未选择任何内容。",
+      "no-app-chosen": "未选择任何应用。",
+      "nothing-to-forward": "没有可转发的内容。",
+      "bad-reply": "找不到要回复的消息。",
+      "no-summary": "节点未发送摘要。",
+      "bad-metrics": "无法读取传输指标。",
+      "bad-service-list": "无法读取服务列表：{{ error }}",
+      "app-not-removable": "无法删除 {{ name }} 条目。"
     },
     "wallet-config": {
       "title": "钱包存储",
