@@ -9,6 +9,7 @@
 package appcommon
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -105,3 +106,9 @@ func (m *memLogStore) Levels() []logging.Level { return logging.AllLevels }
 
 // Flush implements LogStore.
 func (m *memLogStore) Flush() error { return nil }
+
+// LogStoreFileOpen fails here: a browser visor keeps app logs only in memory,
+// and they go with the app.
+func LogStoreFileOpen(_, appName string) (LogStore, error) {
+	return nil, fmt.Errorf("the logs of %s ended with it: a browser visor keeps no log file", appName)
+}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -263,4 +264,13 @@ func iterateFromBeginning(c *bbolt.Cursor, parsedTime []byte) []string {
 	}
 
 	return logs
+}
+
+// LogStoreFileOpen opens the log store an app left at path, so its logs can
+// be read after it stopped. A missing file is an error, not a new store.
+func LogStoreFileOpen(path, appName string) (LogStore, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	return NewBBoltLogStore(path, appName)
 }
