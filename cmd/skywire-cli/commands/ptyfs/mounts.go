@@ -19,11 +19,6 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// mountPersist is --persist on mount: save the entry instead of mounting here.
-var mountPersist bool
-
-const mountPersistUsage = "save the mount in the visor config; the visor mounts it now and at every start"
-
 var mountsCmd = &cobra.Command{
 	Use:   "mounts [ls|rm <dir>]",
 	Short: "List or remove the mounts the visor keeps mounted",
@@ -83,23 +78,6 @@ func mountsArgsParse(args []string) (string, string, error) {
 		return "rm", dir, err
 	}
 	return "", "", fmt.Errorf("unknown action %q: want ls or rm", args[0])
-}
-
-// mountsSave adds m to the visor's pty_fs_mounts, replacing one at the same dir.
-func mountsSave(cmd *cobra.Command, m visorconfig.PtyFsMount) error {
-	c, err := clirpc.Client(cmd.Flags())
-	if err != nil {
-		return err
-	}
-	mounts, err := visorapi.PtyFsMountsRead(c)
-	if err != nil {
-		return fmt.Errorf("ptyfs: %w", err)
-	}
-	if err := visorapi.PtyFsMountsWrite(c, visorapi.PtyFsMountsUpsert(mounts, m)); err != nil {
-		return fmt.Errorf("ptyfs: %w", err)
-	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: saved %s -> %s (remote-root=%s); the visor mounts it now and at every start\n", m.Dir, m.PK, mountRemoteRootOf(m))
-	return err
 }
 
 // mountsEntry builds a saved mount from the mount command's arguments.

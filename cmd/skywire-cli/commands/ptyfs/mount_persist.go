@@ -1,0 +1,36 @@
+//go:build linux || (js && wasm)
+
+// Package cliptyfs cmd/skywire-cli/commands/ptyfs/mount_persist.go c4-vis-cli
+package cliptyfs
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+)
+
+// mountPersist is --persist on mount: save the entry instead of mounting here.
+var mountPersist bool
+
+const mountPersistUsage = "save the mount in the visor config; the visor mounts it now and at every start"
+
+// mountsSave adds m to the visor's pty_fs_mounts, replacing one at the same dir.
+func mountsSave(cmd *cobra.Command, m visorconfig.PtyFsMount) error {
+	c, err := clirpc.Client(cmd.Flags())
+	if err != nil {
+		return err
+	}
+	mounts, err := visorapi.PtyFsMountsRead(c)
+	if err != nil {
+		return fmt.Errorf("ptyfs: %w", err)
+	}
+	if err := visorapi.PtyFsMountsWrite(c, visorapi.PtyFsMountsUpsert(mounts, m)); err != nil {
+		return fmt.Errorf("ptyfs: %w", err)
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: saved %s -> %s (remote-root=%s); the visor mounts it now and at every start\n", m.Dir, m.PK, mountRemoteRootOf(m))
+	return err
+}

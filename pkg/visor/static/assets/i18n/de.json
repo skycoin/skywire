@@ -1,4 +1,37 @@
 {
+  "pty-whitelist": {
+    "title": "Pty-Whitelist",
+    "help": "Schlüssel, die das Terminal, sftp und RPC dieses Visors nutzen dürfen. Eine Änderung gilt sofort und wird in der Konfiguration gespeichert.",
+    "implicit-help": "Implizite Schlüssel stammen aus der Hypervisor-Konfiguration oder sind der eigene Schlüssel dieses Visors. Um einen Hypervisor zu entfernen, ändere die Hypervisor-Konfiguration (skywire cli visor hv rm).",
+    "pk-label": "Zuzulassender öffentlicher Schlüssel",
+    "add": "Hinzufügen",
+    "added": "Schlüssel hinzugefügt.",
+    "remove": "Entfernen",
+    "remove-confirm": "Diesen Schlüssel aus der Pty-Whitelist entfernen? Er wird bei seiner nächsten Verbindung abgewiesen.",
+    "removed": "Schlüssel entfernt.",
+    "implicit": "implizit",
+    "empty": "pty.whitelist ist leer.",
+    "source": {
+      "whitelist": "Whitelist",
+      "hypervisor": "Hypervisor-Konfiguration",
+      "visor": "dieser Visor",
+      "transitive": "über einen verbundenen Hypervisor"
+    }
+  },
+  "pty-fs-mounts": {
+    "title": "Pty-Dateisystem-Mounts",
+    "help": "Dateisysteme anderer Visors, die dieser Visor beim Start einhängt und eingehängt hält, über das Pty-sftp des Peers. Der Peer muss den Schlüssel dieses Visors zulassen.",
+    "pk-label": "Öffentlicher Schlüssel des Peers",
+    "dir-label": "Lokales Verzeichnis",
+    "remote-root-label": "Entferntes Wurzelverzeichnis (Standard /)",
+    "read-only": "schreibgeschützt",
+    "add": "Hinzufügen",
+    "added": "Mount gespeichert.",
+    "remove": "Entfernen",
+    "remove-confirm": "Diesen Mount entfernen? Der Visor hängt ihn aus.",
+    "removed": "Mount entfernt.",
+    "empty": "Keine gespeicherten Mounts."
+  },
   "common": {
     "save": "Speichern",
     "cancel": "Abbrechen",
@@ -19,7 +52,6 @@
     "unknown": "Unbekannt",
     "close": "Schließen"
   },
-
   "labeled-element": {
     "edit-label": "Bezeichnung ändern",
     "remove-label": "Bezeichnung löschen",
@@ -32,7 +64,6 @@
     "tooltip": "Klicken um Eintrag zu kopieren oder Bezeichnung zu ändern",
     "tooltip-with-text": "{{ text }} (Klicken um Eintrag zu kopieren oder Bezeichnung zu ändern)"
   },
-
   "labels": {
     "title": "Bezeichnung",
     "info": "Bezeichnungen, die eingegeben wurden um Visor, Transporte und andere Elemente einfach wiederzuerkennen.",
@@ -50,7 +81,6 @@
       "label": "Die Bezeichnung muss beinhalten",
       "id": "Die ID muss beinhalten",
       "type": "Der Typ muss sein",
-
       "type-options": {
         "any": "Jeder",
         "visor": "Visor",
@@ -59,13 +89,11 @@
       }
     }
   },
-
   "filters": {
     "filter-action": "Filter",
     "press-to-remove": "(Drücken um Filter zu löschen)",
     "remove-confirmation": "Filter wirkliche löschen?"
   },
-
   "tables": {
     "title": "Ordnen nach",
     "sorting-title": "Geordnet nach:",
@@ -74,11 +102,9 @@
     "label": "(Bezeichnung)",
     "inverted-order": "(Umgekehrt)"
   },
-
   "start": {
     "title": "Start"
   },
-
   "node": {
     "title": "Visor Details",
     "not-found": "Visor nicht gefunden.",
@@ -130,7 +156,6 @@
     },
     "error-load": "Beim Aktualisieren der Visordaten ist ein Fehler aufgetreten."
   },
-
   "nodes": {
     "title": "Visor Liste",
     "dmsg-title": "DMSG",
@@ -168,7 +193,6 @@
       "label": "Der Bezeichner muss enthalten",
       "key": "Der öffentliche Schlüssel muss enthalten",
       "dmsg": "Der DMSG Server Schlüssel muss enthalten",
-
       "online-options": {
         "any": "Online oder offline",
         "online": "Online",
@@ -176,16 +200,14 @@
       }
     }
   },
-
   "edit-label": {
     "label": "Bezeichnung",
     "done": "Bezeichnung gespeichert.",
     "label-removed-warning": "Die Bezeichnung wurde gelöscht."
   },
-
   "settings": {
     "title": "Einstellungen",
-    "password" : {
+    "password": {
       "initial-config-help": "Diese Option wird verwendet, um das erste Passwort festzulegen. Nachdem ein Passwort festgelegt wurde, ist es nicht möglich dieses, mit dieser Option zu ändern.",
       "help": "Optionen um das Passwort zu ändern.",
       "old-password": "Altes Passwort",
@@ -209,7 +231,7 @@
         "default-password": "Das Standardpasswort darf nicht verwendet werden (1234)."
       }
     },
-    "updater-config" : {
+    "updater-config": {
       "open-link": "Aktualisierungseinstellungen anzeigen",
       "open-confirmation": "Es wird nur erfahrenen Benutzern empfohlen, die Aktualisierungseinstellungen zu modifizieren. Wirkich fortfahren?",
       "help": "Dieses Formular benutzen um Einstellungen für die Aktualisierung zu überschreiben. Alle leeren Felder werden ignoriert. Die Einstellungen werden für alle Aktualisierungen übernommen. Dies geschieht unabhängig davon, welches Element aktualisiert wird. Bitte Vorsicht wahren.",
@@ -231,13 +253,11 @@
     "refresh-rate-confirmation": "Aktualisierungsintervall geändert.",
     "seconds": "Sekunden"
   },
-
   "login": {
     "password": "Passwort",
     "incorrect-password": "Falsches Passwort.",
     "initial-config": "Erste Konfiguration"
   },
-
   "actions": {
     "menu": {
       "terminal": "Terminal",
@@ -254,7 +274,6 @@
       "error": "Bei der Ausführung des Befehls ist ein Fehler aufgetreten."
     }
   },
-  
   "update": {
     "title": "Aktualisierung",
     "error-title": "Error",
@@ -279,7 +298,6 @@
     "finished": "Status Verbindung beendet",
     "install": "Aktualisierungen installieren"
   },
-
   "apps": {
     "log": {
       "title": "Log",
@@ -311,19 +329,16 @@
       "autostart-disabled": "Autostart aus",
       "autostart-enabled": "Autostart ein",
       "unavailable-logs-error": "Kann Logs nicht zeigen, solange die Anwendung gestoppt ist.",
-    
       "filter-dialog": {
         "state": "Der Status muss sein",
         "name": "Der Name muss enthalten",
         "port": "Der Port muss enthalten",
         "autostart": "Autostart muss sein",
-  
         "state-options": {
           "any": "Läuft oder gestoppt",
           "running": "Läuft",
           "stopped": "Gestoppt"
         },
-
         "autostart-options": {
           "any": "An oder Aus",
           "enabled": "An",
@@ -385,19 +400,16 @@
       "killswitch-info": "Wenn aktiv, werden alle Netzwerkverbindungen deaktiviert falls die Anwendung läuft aber der VPN Schutz unterbrochen wird (für temporäre Fehler oder andere Probleme).",
       "settings-changed-alert": "Die Änderungen wurden noch nicht gespeichert.",
       "save-settings": "Einstellungen speichern",
-    
       "change-note-dialog": {
         "title": "Notiz ändern",
         "note": "Notiz"
       },
-
       "password-dialog": {
         "title": "Passwort eingeben",
         "password": "Passwort",
         "info": "Ein Passwort wird abgefragt, da bei der Erstellung des gewählten Eintrags ein Passwort gesetzt wurde, aus Sicherheitsgründen aber nicht gespeichert wurde. Das Passwort kann frei gelassen werden.",
         "continue-button": "Fortfahren"
       },
-
       "filter-dialog": {
         "title": "Filter",
         "country": "Das Land muss sein",
@@ -413,6 +425,8 @@
     "settings": "Einstellungen",
     "error": "Ein Fehler ist aufgetreten.",
     "stop-confirmation": "Anwendung wirklich anhalten?",
+    "remove-app": "Entfernen",
+    "remove-confirmation": "Diesen Anwendungseintrag aus der Visor-Konfiguration entfernen? Er wird zuvor angehalten.",
     "stop-selected-confirmation": "Ausgewählte Anwendung wirklich anhalten?",
     "disable-autostart-confirmation": "Auto-Start für diese Anwendung wirklich ausschalten?",
     "enable-autostart-confirmation": "Auto-Start für diese Anwendung wirklich einschalten?",
@@ -427,7 +441,6 @@
     "status-stopped-tooltip": "Anwendung gestoppt",
     "status-failed-tooltip": "Ein Fehler ist aufgetreten. Log der Anwendung überprüfen."
   },
-
   "transports": {
     "title": "Transporte",
     "remove-all-offline": "Alle offline Transporte löschen",
@@ -485,7 +498,6 @@
       "online": "Der Transport muss sein",
       "id": "Die ID muss enthalten",
       "remote-node": "Der remote Schlüssel muss enthalten",
-
       "online-options": {
         "any": "Online oder offline",
         "online": "Online",
@@ -493,7 +505,6 @@
       }
     }
   },
-
   "routes": {
     "title": "Routen",
     "info": "Netzwerkpfade zum Erreichen von remote Visor. Routen werden bei Bedarf automatisch generiert.",
@@ -543,13 +554,11 @@
       "any-type-option": "Egal"
     }
   },
-
   "copy": {
     "tooltip": "In Zwischenablage kopieren",
     "tooltip-with-text": "{{ text }} (In Zwischenablage kopieren)",
     "copied": "In Zwischenablage kopiert!"
   },
-
   "selection": {
     "select-all": "Alle auswählen",
     "unselect-all": "Alle abwählen",
@@ -559,7 +568,6 @@
     "enable-autostart-all": "Auto-Start für ausgewählte Anwendungen einschalten",
     "disable-autostart-all": "Auto-Start für ausgewählte Anwendungen ausschalten"
   },
-
   "refresh-button": {
     "seconds": "Kürzlich aktualisiert",
     "minute": "Vor einer Minute aktualisiert",
@@ -572,19 +580,16 @@
     "weeks": "Vor {{ time }} Wochen aktualisert",
     "error-tooltip": "Fehler beim Aktualiseren aufgetreten. Versuche erneut alle {{ time }} Sekunden..."
   },
-
   "view-all-link": {
     "label": "Zeige alle {{ number }} Elemente"
   },
-
   "paginator": {
     "first": "Erste",
     "last": "Letzte",
     "total": "Insgesamt: {{ number }} Seiten",
     "select-page-title": "Seite auswählen"
   },
-
-  "confirmation" : {
+  "confirmation": {
     "header-text": "Bestätigung",
     "confirm-button": "Ja",
     "cancel-button": "Nein",
@@ -592,12 +597,53 @@
     "error-header-text": "Fehler",
     "done-header-text": "Fertig"
   },
-
-  "language" : {
+  "language": {
     "title": "Sprache auswählen"
   },
-
-  "tabs-window" : {
-    "title" : "Tab wechseln"
+  "tabs-window": {
+    "title": "Tab wechseln"
+  },
+  "skychat": {
+    "voice": {
+      "dial-state": {
+        "connecting": "Verbinde…",
+        "calling": "Rufe an…",
+        "ringing": "Es klingelt…",
+        "offline": "Der Gesprächspartner ist offline",
+        "declined": "Anruf abgelehnt",
+        "busy": "Der Gesprächspartner ist besetzt",
+        "no-answer": "Keine Antwort",
+        "failed": "Anruf fehlgeschlagen"
+      }
+    }
+  },
+  "ui2": {
+    "chat": {
+      "post-blocked": {
+        "banned": "Du bist in dieser Gruppe gesperrt.",
+        "removed": "Diese Gruppe wurde entfernt.",
+        "muted": "Du bist in dieser Gruppe stummgeschaltet.",
+        "channel": "Nur Admins können in diesem Kanal schreiben.",
+        "read-only": "Diese Gruppe ist schreibgeschützt."
+      }
+    },
+    "errors": {
+      "failed": "Fehler: {{ error }}",
+      "request-failed": "Die Anfrage ist fehlgeschlagen ({{ status }}).",
+      "bad-request": "Die Anfrage ist ungültig.",
+      "unknown-action": "Unbekannte Aktion.",
+      "nothing-chosen": "Nichts ausgewählt.",
+      "no-app-chosen": "Keine App ausgewählt.",
+      "nothing-to-forward": "Es gibt nichts weiterzuleiten.",
+      "bad-reply": "Die Nachricht, auf die geantwortet wird, wurde nicht gefunden.",
+      "no-summary": "Der Visor hat keine Übersicht gesendet.",
+      "bad-metrics": "Die Transportmetriken konnten nicht gelesen werden.",
+      "bad-service-list": "Die Dienstliste konnte nicht gelesen werden: {{ error }}",
+      "app-not-removable": "Der Eintrag {{ name }} kann nicht entfernt werden."
+    },
+    "skynet": {
+      "model-key-file": "Modellschlüssel-Datei statt eines Ziels (braucht eine Whitelist)",
+      "model-key-service": "Modellschlüssel-Dienst"
+    }
   }
 }
