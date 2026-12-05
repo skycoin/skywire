@@ -484,8 +484,12 @@ private fun IdentityCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
+                val working = when (state.busyWork) {
+                    SettingsBusyWork.Backup -> R.string.settings_backup_working
+                    else -> R.string.settings_identity_working
+                }
                 Text(
-                    stringResource(R.string.settings_identity_working),
+                    stringResource(working),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

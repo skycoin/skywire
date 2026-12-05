@@ -88,6 +88,7 @@ import com.skycoin.skywire.chat.VoiceRecorder
 import com.skycoin.skywire.chat.pick
 import com.skycoin.skywire.chat.sendFile
 import com.skycoin.skywire.chat.sendText
+import com.skycoin.skywire.chat.slowModeLeft
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -326,7 +327,11 @@ fun Composer(vm: ChatViewModel, key: String) {
             }
             Spacer(Modifier.width(6.dp))
             val hasText = text.isNotBlank()
-            val sendNow = rememberUpdatedState {
+            val sendNow = rememberUpdatedState sendNow@{
+                if (group && repo.slowModeLeft(key) > 0) {
+                    repo.note(R.string.chat_note_slow_mode_wait, error = true)
+                    return@sendNow
+                }
                 repo.sendText(key, text, replies[key])
                 field = TextFieldValue("")
                 vm.drafts.remove(key)
