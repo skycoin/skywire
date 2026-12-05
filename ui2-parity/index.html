@@ -1,0 +1,2435 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Skywire — peer-to-peer encrypted networking">
+      
+      
+      
+        <link rel="canonical" href="https://skycoin.github.io/skywire/ui2-parity/">
+      
+      
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.5.50">
+    
+    
+      
+        <title>Removing the Angular hypervisor UI - Skywire</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.a40c8224.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.06af60db.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#removing-the-angular-hypervisor-ui" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Skywire" class="md-header__button md-logo" aria-label="Skywire" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Skywire
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Removing the Angular hypervisor UI
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      <label class="md-header__button md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+      </label>
+      <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+          <a href="javascript:void(0)" class="md-search__icon md-icon" title="Share" aria-label="Share" data-clipboard data-clipboard-text="" data-md-component="search-share" tabindex="-1">
+            
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9a3 3 0 0 0-3 3 3 3 0 0 0 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.15c-.05.21-.08.43-.08.66 0 1.61 1.31 2.91 2.92 2.91s2.92-1.3 2.92-2.91A2.92 2.92 0 0 0 18 16.08"/></svg>
+          </a>
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/skycoin/skywire" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8M97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    skycoin/skywire
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../guides/" class="md-tabs__link">
+        
+  
+    
+  
+  Guides
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../skywire/" class="md-tabs__link">
+        
+  
+    
+  
+  Command Reference
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../apps-overview/" class="md-tabs__link">
+          
+  
+    
+  
+  Apps
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../packaging/" class="md-tabs__link">
+          
+  
+    
+  
+  Packaging & Updates
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../specs/" class="md-tabs__link">
+        
+  
+    
+  
+  Specs
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../graph/" class="md-tabs__link">
+        
+  
+    
+  
+  Code Graph
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../glossary/" class="md-tabs__link">
+        
+  
+    
+  
+  Glossary
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../rewards/" class="md-tabs__link">
+        
+  
+    
+  
+  Rewards
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://blog.skycoin.com" class="md-tabs__link">
+        
+  
+    
+  
+  Blog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Skywire" class="md-nav__button md-logo" aria-label="Skywire" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Skywire
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/skycoin/skywire" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8M97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    skycoin/skywire
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Guides
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skywire/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Command Reference
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  <span class="md-ellipsis">
+    Apps
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            Apps
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../apps-overview/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Overview
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../android/user-guide/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Android App
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_3" >
+        
+          
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../pty/" class="md-nav__link ">
+              
+  
+  <span class="md-ellipsis">
+    PTY
+  </span>
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            PTY
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pty/skywire-pty/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Mode 1 — the visor-hosted pty (skywire cli pty)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pty/standalone-pty/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Modes 2 &amp; 3 — the standalone pty (skywire app pty)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        
+          
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../skychat/" class="md-nav__link ">
+              
+  
+  <span class="md-ellipsis">
+    Skychat
+  </span>
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            Skychat
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skychat/skychat-visor/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Visor-hosted skychat (skywire cli skychat)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skychat/standalone-skychat/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Standalone skychat — TCP-direct &amp; CXO
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_5" >
+        
+          
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../skynet/" class="md-nav__link ">
+              
+  
+  <span class="md-ellipsis">
+    SkyNet
+  </span>
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_5" id="__nav_4_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_5">
+            <span class="md-nav__icon md-icon"></span>
+            SkyNet
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skynet/client/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    SkyNet client
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_6" >
+        
+          
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../skysocks/" class="md-nav__link ">
+              
+  
+  <span class="md-ellipsis">
+    SOCKS5 Proxy
+  </span>
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_6" id="__nav_4_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_6">
+            <span class="md-nav__icon md-icon"></span>
+            SOCKS5 Proxy
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skysocks/client/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    SOCKS5 proxy — client (skysocks-client)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_7" >
+        
+          
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../vpn/" class="md-nav__link ">
+              
+  
+  <span class="md-ellipsis">
+    VPN
+  </span>
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_7" id="__nav_4_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_7">
+            <span class="md-nav__icon md-icon"></span>
+            VPN
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vpn/client/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    VPN client (vpn-client)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vpn/router/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    VPN router (vpn-router)
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../packaging/" class="md-nav__link ">
+              
+  
+  <span class="md-ellipsis">
+    Packaging & Updates
+  </span>
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            Packaging & Updates
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packaging/auto-update/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Auto-Update
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../packaging/aur-packages/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    AUR Packages
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../specs/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Specs
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Code Graph
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Glossary
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rewards/" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Rewards
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://blog.skycoin.com" class="md-nav__link">
+        
+  
+  <span class="md-ellipsis">
+    Blog
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#stages" class="md-nav__link">
+    <span class="md-ellipsis">
+      Stages
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stages">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#stage-1-ui2-owns-its-assets-done" class="md-nav__link">
+    <span class="md-ellipsis">
+      Stage 1. ui2 owns its assets (done)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-2-close-the-parity-gaps-that-block-removal" class="md-nav__link">
+    <span class="md-ellipsis">
+      Stage 2. Close the parity gaps that block removal
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-3-point-every-caller-at-ui2" class="md-nav__link">
+    <span class="md-ellipsis">
+      Stage 3. Point every caller at ui2
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-4-remove-the-fallbacks-to-angular" class="md-nav__link">
+    <span class="md-ellipsis">
+      Stage 4. Remove the fallbacks to Angular
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stage-5-delete-the-angular-source-build-and-tooling" class="md-nav__link">
+    <span class="md-ellipsis">
+      Stage 5. Delete the Angular source, build and tooling
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      Parity
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Parity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#shell-auth-and-global-ui" class="md-nav__link">
+    <span class="md-ellipsis">
+      Shell, auth and global UI
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#visor-list-nodeslist-nodesrewards" class="md-nav__link">
+    <span class="md-ellipsis">
+      Visor list (/nodes/list, /nodes/rewards)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mesh-pages" class="md-nav__link">
+    <span class="md-ellipsis">
+      Mesh pages
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hypervisor-settings-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      Hypervisor settings (/settings)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#visor-tabs" class="md-nav__link">
+    <span class="md-ellipsis">
+      Visor tabs
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vpn-client-vpn-vpnloginkey" class="md-nav__link">
+    <span class="md-ellipsis">
+      VPN client (/vpn/..., /vpnlogin/:key)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#built-in-wallet-wallet" class="md-nav__link">
+    <span class="md-ellipsis">
+      Built-in wallet (#/wallet)
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wasm-visor-desk-and-tours" class="md-nav__link">
+    <span class="md-ellipsis">
+      Wasm visor, desk and tours
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+  
+    <a href="https://github.com/skycoin/skywire/edit/develop/docs/ui2-parity.md" title="Edit this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="removing-the-angular-hypervisor-ui">Removing the Angular hypervisor UI<a class="headerlink" href="#removing-the-angular-hypervisor-ui" title="Permalink">&para;</a></h1>
+<p>The server rendered UI (templ and htmx, <code>pkg/visor/ui2</code> and
+<code>pkg/visor/hypervisor_handlers_ui2*.go</code>) is the default at the root of the
+hypervisor. The Angular UI in <code>static/skywire-manager-src</code> is served at
+<code>/angular/</code> from its committed build in <code>pkg/visor/static</code>. Old <code>/ui2/...</code>
+URLs redirect to the same path at the root. The Angular routes below are hash
+routes under <code>/angular/#</code>.</p>
+<p>This file is the checklist for removing the Angular UI. Tick a line in the
+pull request that does it. The parity tables say what ui2 still lacks, and the
+stages say what has to change outside the Angular source tree.</p>
+<p>Last audited against <code>develop</code> on 2026-12-03.</p>
+<h2 id="stages">Stages<a class="headerlink" href="#stages" title="Permalink">&para;</a></h2>
+<h3 id="stage-1-ui2-owns-its-assets-done">Stage 1. ui2 owns its assets (done)<a class="headerlink" href="#stage-1-ui2-owns-its-assets-done" title="Permalink">&para;</a></h3>
+<ul class="task-list">
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> Translations live in <code>pkg/visor/ui2/i18n/&lt;lang&gt;.json</code>, embedded with ui2
+  (<code>ui2.Translations</code>). They are the files to edit. The Angular copies in
+  <code>static/skywire-manager-src/src/assets/i18n</code> must stay byte for byte equal,
+  which <code>TestTranslationsMatchAngular</code> checks. Delete that test with Angular.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> The Skycoin and Material Icons fonts and the Skywire icon are in
+  <code>pkg/visor/ui2/static</code> and served at <code>static/</code> with the CSS and JS.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>TestUI2AssetsWithoutAngular</code> renders every ui2 page with an empty Angular
+  build and fails when a page or its CSS loads a file that is not embedded with
+  ui2. <code>TestStaticNoAngularAssets</code> fails when a template, CSS or JS file names
+  the Angular <code>assets/</code> tree.</li>
+</ul>
+<h3 id="stage-2-close-the-parity-gaps-that-block-removal">Stage 2. Close the parity gaps that block removal<a class="headerlink" href="#stage-2-close-the-parity-gaps-that-block-removal" title="Permalink">&para;</a></h3>
+<p>The "missing" and "partial" lines in the tables below. These block removal,
+the rest can follow later.</p>
+<ul class="task-list">
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> Chrome-less mode <code>?embed=1</code> for desk windows. Inside a frame it drops
+  the top bar and the page frame and keeps the visor tabs. Links, forms,
+  htmx history and redirects keep <code>embed=1</code>. The root still sends
+  <code>/?embed=1</code> to <code>angular/</code> until stage 3.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>/nodes/local</code> and <code>/nodes/local/&lt;tab&gt;</code> alias for the serving visor.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> Hide host-only tabs on a wasm visor, and the host-bridge tab.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> Chat deep link <code>?join=&lt;invite&gt;</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> VPN client UI (section VPN client below).</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> Built-in wallet that needs no process (<code>#/wallet</code>), at <code>wallet/pages/</code>
+  (section Built-in wallet below).</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> Dashboard tour (<code>hv-tour.js</code>, <code>hv-tour.md</code>) rewritten for ui2 pages.</li>
+</ul>
+<h3 id="stage-3-point-every-caller-at-ui2">Stage 3. Point every caller at ui2<a class="headerlink" href="#stage-3-point-every-caller-at-ui2" title="Permalink">&para;</a></h3>
+<ul class="task-list">
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/wasmhv/browseui/desk-boot.js</code> dashboard URL, dm and group deep
+  links, and the Material Icons font reload workaround.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/wasmhv/deskhost/desk_tour_text.go</code> (dashboard, mail and skychat
+  group URLs) and <code>desk_tour_js.go</code> (dashboard tour URLs).</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/visor/hypervisor_handlers_browse.go</code> <code>dashboardURL</code> and the
+  <code>/?embed=1</code> and <code>/index.html</code> redirects to <code>angular/</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/visor/gui.go</code> systray VPN link <code>/angular/#/vpn/&lt;pk&gt;/status</code>, to
+  <code>/vpn/&lt;pk&gt;/status</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>cmd/skywire-cli/commands/vpn/vvpnui.go</code> (<code>skywire cli vpn ui</code>).</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>cmd/skywire/commands/autoconfig.go</code> (prints the VPN URL).</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>cmd/hvinspect</code> README and main.go target <code>#/nodes/list/1</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/visor/hypervisor_handlers_wallet.go</code> redirect of <code>web/angular</code> to
+  <code>angular/#/wallet</code>.</li>
+</ul>
+<h3 id="stage-4-remove-the-fallbacks-to-angular">Stage 4. Remove the fallbacks to Angular<a class="headerlink" href="#stage-4-remove-the-fallbacks-to-angular" title="Permalink">&para;</a></h3>
+<ul class="task-list">
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>ui2.NotPorted</code>, <code>ClassicURL</code>, the "Classic UI" button in <code>layout.templ</code>,
+  the <code>ui2.classic*</code> and <code>ui2.not-ported</code> keys, <code>hv.ui2NotPorted</code> and the
+  <code>/visors/{pk}/{tab}</code> catch-all.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> The Angular "Try ui2" link goes with the Angular source.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/visor/hypervisor_handlers_clientlog.go</code>, the Angular error
+  reporter's sink.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> JSON <code>/api</code> routes used only by the Angular UI. ui2 calls <code>ctx.API</code>
+  directly. Keep the ones the CLI, mobile or wasm use, and check each before
+  deleting it.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>/assets/scripts/wasm_exec.js</code> and <code>skycoin-lite.wasm</code> routes in
+  <code>pkg/visor/hypervisor.go</code>, used by the Angular wallet.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/wasmhv/browseui/walletconfig.go</code>, the wallet config keys the Angular
+  wallet interceptor reads.</li>
+</ul>
+<h3 id="stage-5-delete-the-angular-source-build-and-tooling">Stage 5. Delete the Angular source, build and tooling<a class="headerlink" href="#stage-5-delete-the-angular-source-build-and-tooling" title="Permalink">&para;</a></h3>
+<ul class="task-list">
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>static/skywire-manager-src</code> and the committed build <code>pkg/visor/static</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/visor/static_embed.go</code> and <code>static_mobile.go</code>, <code>uiAssets</code>,
+  <code>initUI</code> and <code>HypervisorUIFS</code> in <code>pkg/visor/visor.go</code>,
+  <code>visorconfig.HypervisorConfig.UIAssets</code>, and <code>pkg/visor/wasmserve.go</code>
+  serving <code>HypervisorUIFS()</code> for <code>skywire cli hv serve</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>hypervisor_handlers_browse.go</code> <code>serveAngular</code>, the <code>/angular</code> branch,
+  <code>serveInjectedIndex</code> (<code>__SKYWIRE_UI_VERSION__</code>) and <code>isUIFile</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> Tests that assert Angular behavior: <code>hypervisor_desk_test.go</code>,
+  <code>hypervisor_handlers_wallet_test.go</code>, the classic vpn link in
+  <code>hypervisor_handlers_ui2_shell_test.go</code>, and <code>TestTranslationsMatchAngular</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> Makefile <code>MANAGER_UI_DIR</code>, <code>MANAGER_UI_BUILT_DIR</code>, <code>install-deps-ui</code>,
+  <code>lint-ui</code>, <code>test-ui</code>, <code>build-ui</code>, <code>build-ui-windows</code>, <code>check-ui</code>,
+  <code>check-onpush</code>, <code>check-template-literals</code>, <code>check-lang-zh</code> and
+  <code>check-scss-imports</code>. Keep a zh check for <code>pkg/visor/ui2/i18n</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>.github/workflows/test.yml</code> job <code>ui</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>ci-scripts/check-onpush-marks.js</code>, <code>check-template-literals.js</code>,
+  <code>template-literals-allowlist.txt</code> and <code>ci-scripts/ui-smoke/</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>scripts/run-manager-ui.sh</code>, and <code>scripts/sync-skycoin-wallet.sh</code>, which
+  <code>cmd/skycoin/commands/root.go</code> names as the wallet update path.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>.gitignore</code> entries for the Angular dist and <code>.angular/</code>.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> Docs: <code>docs/tours.md</code>, <code>docs/wasm-hv-spa-backend.md</code>,
+  <code>docs/design/gui-embedding-standardization.md</code>,
+  <code>docs/design/route-visualizer.md</code>, <code>docs/mobile-ui-boundary.md</code>, the
+  README links into <code>pkg/visor/static/assets</code>, <code>AGENTS.md</code> and the devflow
+  skill (<code>make build-ui</code>), and this file.</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled/><span class="task-list-indicator"></span></label> <code>pkg/tpviz/ui/src/cosmos-go-graph.ts</code> comment about the Angular
+  BundleMount. tp-viz itself does not depend on Angular.</li>
+</ul>
+<p>Many Go comments say "hvui" and mean the dashboard in general, not Angular.
+They need no change.</p>
+<h2 id="parity">Parity<a class="headerlink" href="#parity" title="Permalink">&para;</a></h2>
+<p>Status is <strong>yes</strong> (present), <strong>partial</strong> (says what is missing), <strong>no</strong>
+(missing) or <strong>n/a</strong> (the Angular feature calls a backend the hypervisor does
+not serve, or is internal to Angular).</p>
+<h3 id="shell-auth-and-global-ui">Shell, auth and global UI<a class="headerlink" href="#shell-auth-and-global-ui" title="Permalink">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Angular</th>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/</code> start, <code>/login</code></td>
+<td>login, first account creation</td>
+<td>yes</td>
+<td><code>login</code></td>
+</tr>
+<tr>
+<td>top bar</td>
+<td>logout</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>top bar</td>
+<td>language (en es de pt zh)</td>
+<td>yes</td>
+<td>cookie and the same localStorage key</td>
+</tr>
+<tr>
+<td>top bar</td>
+<td>theme (system, light, dark)</td>
+<td>yes</td>
+<td>same <code>hvui-theme</code> key</td>
+</tr>
+<tr>
+<td>top bar</td>
+<td>home tabs</td>
+<td>yes</td>
+<td>header nav. The visualizer is <code>tp-viz/</code>, plus <code>route-viz</code></td>
+</tr>
+<tr>
+<td>top bar</td>
+<td>VPN connection indicator</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>top bar</td>
+<td>"Try ui2" link</td>
+<td>n/a</td>
+<td>goes with Angular</td>
+</tr>
+<tr>
+<td>layout</td>
+<td>command palette (Ctrl+K over visors, pages, tabs and actions)</td>
+<td>no</td>
+<td>ui2 Ctrl+K only searches chats on the chat tab</td>
+</tr>
+<tr>
+<td>layout</td>
+<td>visor switcher that keeps the tab</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>layout</td>
+<td>tab chooser on narrow screens</td>
+<td>yes</td>
+<td>a More menu holds the tabs that do not fit, phones scroll the tab bar</td>
+</tr>
+<tr>
+<td>layout</td>
+<td>snackbars, confirmation dialogs</td>
+<td>yes</td>
+<td>toast, hx-confirm</td>
+</tr>
+<tr>
+<td>layout</td>
+<td>refresh button and refresh rate</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>services</td>
+<td>client error reporter (<code>/api/client-log</code>)</td>
+<td>no</td>
+<td>minor</td>
+</tr>
+<tr>
+<td><code>/app/:name/:key</code></td>
+<td>full page app host</td>
+<td>no</td>
+<td>ui2 tabs are full page already. Only the vpn mount matters</td>
+</tr>
+</tbody>
+</table>
+<h3 id="visor-list-nodeslist-nodesrewards">Visor list (<code>/nodes/list</code>, <code>/nodes/rewards</code>)<a class="headerlink" href="#visor-list-nodeslist-nodesrewards" title="Permalink">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>list with nested sub-hypervisor visors</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>search, online, offline, outdated and no-reward chips</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>"hidden" filter that shows forgotten visors</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>filter dialog (key, label, online, dmsg server)</td>
+<td>partial</td>
+<td>search covers key and label, no dmsg server filter</td>
+</tr>
+<tr>
+<td>apps filter and apps column</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>compact view</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>drag to reorder</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>collapse a sub-hypervisor</td>
+<td>partial</td>
+<td>children always shown, with a count badge</td>
+</tr>
+<tr>
+<td>dmsg servers and services columns</td>
+<td>no</td>
+<td>minor</td>
+</tr>
+<tr>
+<td>column sort</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>state, ping, version, transports, IP and location columns</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>copy key, edit label</td>
+<td>yes</td>
+<td>labels in the same localStorage entry</td>
+</tr>
+<tr>
+<td>remove visor, remove all offline</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>bulk restart, reward address, add, start and stop app</td>
+<td>yes</td>
+<td><code>nodes/bulk</code></td>
+</tr>
+<tr>
+<td>update one or all visors</td>
+<td>n/a</td>
+<td><code>visors/{pk}/update/*</code> is not served</td>
+</tr>
+<tr>
+<td>rewards page, address and last 7 days per visor</td>
+<td>yes</td>
+<td><code>rewards</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="mesh-pages">Mesh pages<a class="headerlink" href="#mesh-pages" title="Permalink">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Angular route</th>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/nodes/services-health</code></td>
+<td>service health, /health payload, RSN stats</td>
+<td>yes</td>
+<td><code>services</code></td>
+</tr>
+<tr>
+<td><code>/nodes/network</code></td>
+<td>SD, TPD and UT view with filters</td>
+<td>yes</td>
+<td><code>network</code>, paged</td>
+</tr>
+<tr>
+<td><code>/nodes/visualizer</code></td>
+<td>cosmos-go WebGL graph in the shell</td>
+<td>partial</td>
+<td>links to the standalone <code>tp-viz/</code> and <code>route-viz</code></td>
+</tr>
+<tr>
+<td><code>/nodes/resources</code></td>
+<td>CPU, memory, disk and traffic per visor</td>
+<td>yes</td>
+<td><code>resources</code></td>
+</tr>
+<tr>
+<td><code>/nodes/uptime</code></td>
+<td>fleet uptime and version history</td>
+<td>yes</td>
+<td><code>uptime</code></td>
+</tr>
+<tr>
+<td><code>/nodes/transports</code></td>
+<td>network transports, compact and tree views</td>
+<td>yes</td>
+<td><code>transports</code></td>
+</tr>
+<tr>
+<td><code>/nodes/dmsg-settings</code></td>
+<td>dmsg client sessions</td>
+<td>yes</td>
+<td>per-visor <code>dmsg</code> tab</td>
+</tr>
+</tbody>
+</table>
+<h3 id="hypervisor-settings-settings">Hypervisor settings (<code>/settings</code>)<a class="headerlink" href="#hypervisor-settings-settings" title="Permalink">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>change password, refresh rate, theme, language</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>label list, edit, delete</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>label filter by type, multi-select delete</td>
+<td>partial</td>
+<td>one label at a time</td>
+</tr>
+<tr>
+<td>updater config</td>
+<td>n/a</td>
+<td>only feeds update, which has no backend</td>
+</tr>
+<tr>
+<td>auto update, reload worker</td>
+<td>n/a</td>
+<td>Angular service worker settings</td>
+</tr>
+<tr>
+<td>visor switcher row</td>
+<td>n/a</td>
+<td>Angular navigation option</td>
+</tr>
+</tbody>
+</table>
+<h3 id="visor-tabs">Visor tabs<a class="headerlink" href="#visor-tabs" title="Permalink">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Tab</th>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>info</td>
+<td>overview cards, network, dmsg and hypervisor sections</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>info</td>
+<td>config view and edit, restart, shut down, router settings</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>info</td>
+<td>edit the visor's label</td>
+<td>no</td>
+<td>only on the list</td>
+</tr>
+<tr>
+<td>info</td>
+<td>update visor, simple terminal (<code>/exec</code>)</td>
+<td>n/a</td>
+<td>no backend route</td>
+</tr>
+<tr>
+<td>routing</td>
+<td>rules list, delete one, route groups, policies, find, calc</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>routing</td>
+<td>rules filter dialog</td>
+<td>partial</td>
+<td>text search only</td>
+</tr>
+<tr>
+<td>routing</td>
+<td>route details dialog (<code>routes/{rid}</code>)</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>routing</td>
+<td>multi-select delete of rules</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>routing</td>
+<td>mux view</td>
+<td>partial</td>
+<td>links to <code>route-viz</code></td>
+</tr>
+<tr>
+<td>routing</td>
+<td>traffic chart</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>transports</td>
+<td>list, search, add, delete, remove all, details, label, sort</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>transports</td>
+<td>autoconnect, public, persistent per row</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>transports</td>
+<td>multi-select persistent, non-persistent, delete</td>
+<td>partial</td>
+<td>only "remove all"</td>
+</tr>
+<tr>
+<td>transports</td>
+<td>filter dialog</td>
+<td>partial</td>
+<td>text search only</td>
+</tr>
+<tr>
+<td>bandwidth</td>
+<td>per-transport snapshot and daily history</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>uptime</td>
+<td>bars and service uptimes</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>apps</td>
+<td>lists, start, stop, autostart, filter, multi-select</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>apps</td>
+<td>settings, flags form, server picker, help, logs</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>apps</td>
+<td>catalog, add app, another instance</td>
+<td>yes</td>
+<td><code>apps/catalog</code></td>
+</tr>
+<tr>
+<td>apps</td>
+<td>app log time range</td>
+<td>no</td>
+<td>minor</td>
+</tr>
+<tr>
+<td>apps</td>
+<td>"open" link to skychat's own web UI</td>
+<td>no</td>
+<td>minor</td>
+</tr>
+<tr>
+<td>apps</td>
+<td>skysocks sub-tab with country and latency</td>
+<td>partial</td>
+<td>start, stop and picker from apps, no country or latency</td>
+</tr>
+<tr>
+<td>chat</td>
+<td>DMs, rooms, password, voice, live updates over SSE</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>chat</td>
+<td>voice spectrogram</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>chat</td>
+<td>deep link <code>?peer=</code></td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>chat</td>
+<td>deep link <code>?join=&lt;invite&gt;</code></td>
+<td>yes</td>
+<td>fills in the join dialog, joining takes a click</td>
+</tr>
+<tr>
+<td>mail</td>
+<td>mailbox, compose, settings, whitelist, retry</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>contacts</td>
+<td>list, add, edit, delete, import, export, payments</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>rewards</td>
+<td>address, xpub addresses, exposure warning, history, rules</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>dmsg</td>
+<td>sessions, clients, connect all, session count</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>skynet</td>
+<td>ports, whitelist, proxies</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>web-proxy</td>
+<td>status, on and off, upstream</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>vpn</td>
+<td>vpn-client and vpn-server state, start, stop, settings, flags, picker</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>vpn</td>
+<td>full VPN client UI</td>
+<td>yes</td>
+<td>see VPN client</td>
+</tr>
+<tr>
+<td>resources</td>
+<td>host and process stats, history, GC</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>terminal</td>
+<td>dmsgpty terminal</td>
+<td>yes</td>
+<td>not checked on the wasm visor</td>
+</tr>
+<tr>
+<td>wallet</td>
+<td>skycoin-web framed when the app runs, coin node config</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>wallet</td>
+<td>built-in wallet that needs no process</td>
+<td>yes</td>
+<td>see Built-in wallet</td>
+</tr>
+<tr>
+<td>wallet</td>
+<td>skycoin-daemon instances on the wallet tab</td>
+<td>partial</td>
+<td>from apps and catalog only</td>
+</tr>
+<tr>
+<td>logs</td>
+<td>runtime logs, level, module, search, pause</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>settings</td>
+<td>skyenv editor, offline alerts, push devices</td>
+<td>yes</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="vpn-client-vpn-vpnloginkey">VPN client (<code>/vpn/...</code>, <code>/vpnlogin/:key</code>)<a class="headerlink" href="#vpn-client-vpn-vpnloginkey" title="Permalink">&para;</a></h3>
+<p>The pages are <code>visors/&lt;pk&gt;/vpn/status</code>, <code>visors/&lt;pk&gt;/vpn/servers/&lt;list&gt;</code>
+(public, history, favorites, blocked) and <code>visors/&lt;pk&gt;/vpn/settings</code>.
+<code>vpn/&lt;pk&gt;</code>, <code>vpn/&lt;pk&gt;/status</code>, <code>vpn/&lt;pk&gt;/servers</code> and <code>vpn/&lt;pk&gt;/settings</code>
+redirect there, so a caller only drops <code>angular/#/</code> from the Angular URL.
+Saved servers and the IP and units settings move from the browser to
+<code>vpn-servers.json</code> beside <code>users.db</code>. A VPN page posts the Angular
+localStorage copy once, and the hypervisor merges it.</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>status page, connect, disconnect, IP and country</td>
+<td>yes</td>
+<td>the IP lookup runs on the hypervisor, ip.skycoin.com sends no CORS header</td>
+</tr>
+<tr>
+<td>live upload, download and latency graphs</td>
+<td>yes</td>
+<td>samples on each 3 second poll, drawn by ui2.js</td>
+</tr>
+<tr>
+<td>server list with country, name, key, note, date</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>ratings, latency, congestion and hops columns</td>
+<td>n/a</td>
+<td>turned off in Angular too, the discovery has no such data</td>
+</tr>
+<tr>
+<td>favorites, history, blocked, name and note, manual server</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>killswitch, get IP, DNS, minimum hops, data units</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>remote access warning</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>vpnlogin password gate</td>
+<td>yes</td>
+<td>login returns to the VPN page through <code>?next=</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="built-in-wallet-wallet">Built-in wallet (<code>#/wallet</code>)<a class="headerlink" href="#built-in-wallet-wallet" title="Permalink">&para;</a></h3>
+<p>The wallet tab frames <code>wallet/pages/</code>, or skycoin-web's own pages at
+<code>wallet/web/</code> while that app runs in the hypervisor. <code>wallet/pages/</code> needs no
+visor key, so the desk and the CLI can open it as is. It serves skycoin's own
+server rendered wallet (<code>github.com/skycoin/skycoin/src/ui2</code>) in its browser
+wallet mode, over the dmsg node proxy the Angular wallet uses.</p>
+<p>Keys are handled as today. The wallets stay in the browser's localStorage in
+the Angular wallet's format, so a wallet made at <code>#/wallet</code> opens here. Seeds,
+passwords and keys stay in the page (<code>bw.js</code>) and the TinyGo cipher, which
+derive addresses and sign. The server renders balances, addresses,
+transactions and outputs from the public addresses the page posts, and
+broadcasts transactions the page signed. The node's wallet API is refused, the
+pages always run in browser mode, and the only writes they take are the
+<code>bw/</code>, <code>hw/list</code>, <code>tx/review</code> and <code>tx/broadcast</code> routes, behind the session
+and the CSRF check.</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>list, create, load, encrypt, rename, delete, app password</td>
+<td>yes</td>
+<td>in the page</td>
+</tr>
+<tr>
+<td>balances, addresses, history, outputs, pending</td>
+<td>yes</td>
+<td>rendered by the hypervisor</td>
+</tr>
+<tr>
+<td>send, sign, broadcast, unsigned and raw transactions</td>
+<td>yes</td>
+<td>signed in the page</td>
+</tr>
+<tr>
+<td>Skywallet hardware wallet</td>
+<td>partial</td>
+<td>the pages and <code>hw/list</code> are served, not checked with a device</td>
+</tr>
+<tr>
+<td>coin node choice</td>
+<td>partial</td>
+<td>the deployment default or a skycoin-daemon app of this visor, named by the <code>skywire-coin-node</code> cookie. Any other node reads the default</td>
+</tr>
+<tr>
+<td>BTC and other coins</td>
+<td>no</td>
+<td>Skycoin only. The Angular wallet's coin picker needs skycoin-web</td>
+</tr>
+</tbody>
+</table>
+<h3 id="wasm-visor-desk-and-tours">Wasm visor, desk and tours<a class="headerlink" href="#wasm-visor-desk-and-tours" title="Permalink">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>ui2</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ui2 served by the in-tab visor</td>
+<td>yes</td>
+<td>vnet base rewrite in <code>layout.templ</code></td>
+</tr>
+<tr>
+<td>chrome-less <code>?embed=1</code></td>
+<td>yes</td>
+<td><code>/?embed=1</code> still redirects to <code>angular/</code></td>
+</tr>
+<tr>
+<td><code>/nodes/local</code> alias</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td>hide host-only tabs on a wasm visor</td>
+<td>yes</td>
+<td>the tabs Angular hides, and Rewards and Resources in the top bar</td>
+</tr>
+<tr>
+<td>host-bridge tab</td>
+<td>yes</td>
+<td>links <code>hostbridge/</code></td>
+</tr>
+<tr>
+<td>desk dashboard, mail and skychat group windows</td>
+<td>no</td>
+<td>all open <code>angular/?embed=1#...</code></td>
+</tr>
+<tr>
+<td>desk deep links (dm, group invite)</td>
+<td>yes</td>
+<td><code>?peer=</code> and <code>?join=</code></td>
+</tr>
+<tr>
+<td>dashboard tour</td>
+<td>no</td>
+<td>steps target Angular elements</td>
+</tr>
+<tr>
+<td>desk tour hand-off to the dashboard tour</td>
+<td>no</td>
+<td></td>
+</tr>
+<tr>
+<td>ui build version reload</td>
+<td>n/a</td>
+<td>ui2 assets are hashed per build</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        <div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/skycoin/skywire" target="_blank" rel="noopener" title="skycoin/skywire on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8M97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://t.me/skywire" target="_blank" rel="noopener" title="Skywire on Telegram" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M248 8C111.033 8 0 119.033 0 256s111.033 248 248 248 248-111.033 248-248S384.967 8 248 8m114.952 168.66c-3.732 39.215-19.881 134.378-28.1 178.3-3.476 18.584-10.322 24.816-16.948 25.425-14.4 1.326-25.338-9.517-39.287-18.661-21.827-14.308-34.158-23.215-55.346-37.177-24.485-16.135-8.612-25 5.342-39.5 3.652-3.793 67.107-61.51 68.335-66.746.153-.655.3-3.1-1.154-4.384s-3.59-.849-5.135-.5q-3.283.746-104.608 69.142-14.845 10.194-26.894 9.934c-8.855-.191-25.888-5.006-38.551-9.123-15.531-5.048-27.875-7.717-26.8-16.291q.84-6.7 18.45-13.7 108.446-47.248 144.628-62.3c68.872-28.647 83.183-33.623 92.511-33.789 2.052-.034 6.639.474 9.61 2.885a10.45 10.45 0 0 1 3.53 6.716 43.8 43.8 0 0 1 .417 9.769"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://blog.skycoin.com" target="_blank" rel="noopener" title="Skycoin blog" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2024 Fonticons, Inc.--><path d="M0 64c0-17.7 14.3-32 32-32 229.8 0 416 186.2 416 416 0 17.7-14.3 32-32 32s-32-14.3-32-32C384 253.6 226.4 96 32 96 14.3 96 0 81.7 0 64m0 352a64 64 0 1 1 128 0 64 64 0 1 1-128 0m32-256c159.1 0 288 128.9 288 288 0 17.7-14.3 32-32 32s-32-14.3-32-32c0-123.7-100.3-224-224-224-17.7 0-32-14.3-32-32s14.3-32 32-32"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    <script id="__config" type="application/json">{"base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "navigation.tracking", "navigation.indexes", "search.suggest", "search.highlight", "search.share", "content.code.copy", "content.action.edit", "toc.follow"], "search": "../assets/javascripts/workers/search.f8cc74c7.min.js", "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.60a45f97.min.js"></script>
+      
+    
+  </body>
+</html>
