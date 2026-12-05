@@ -985,7 +985,7 @@ func (v *Visor) SetAppError(appName, appErr string) error {
 func (v *Visor) LogsSince(timestamp time.Time, appName string) ([]string, error) {
 	proc, ok := v.procM.ProcByName(appName)
 	if !ok {
-		return nil, fmt.Errorf("proc of app name '%s' is not found", appName)
+		return v.logsSinceStopped(timestamp, appName)
 	}
 
 	res, err := proc.Logs().LogsSince(timestamp)
@@ -994,6 +994,28 @@ func (v *Visor) LogsSince(timestamp time.Time, appName string) ([]string, error)
 	}
 
 	return res, nil
+}
+
+// logsSinceStopped reads the log file a configured app left when it stopped,
+// so the output of an app that ran and exited can still be read.
+func (v *Visor) logsSinceStopped(timestamp time.Time, appName string) ([]string, error) {
+	configured := false
+	if v.conf != nil {
+		for _, app := range v.conf.Launcher.Apps {
+			if app.Name == appName {
+				configured = true
+				break
+			}
+		}
+	}
+	if !configured {
+		return nil, fmt.Errorf("proc of app name '%s' is not found", appName)
+	}
+	store, err := appcommon.LogStoreFileOpen(filepath.Join(v.conf.LocalPath, appName+"_log.db"), appName)
+	if err != nil {
+		return nil, fmt.Errorf("app %s is not running and has no saved logs: %w", appName, err)
+	}
+	return store.LogsSince(timestamp)
 }
 
 // RecentAppLog implements API. It returns the recent app-scoped route/transport
