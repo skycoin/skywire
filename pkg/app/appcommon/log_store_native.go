@@ -143,7 +143,7 @@ func (l *bBoltLogStore) Store(t time.Time, s string) (err error) {
 		err = cErr
 	}()
 
-	parsedTime := []byte(t.Format(timeLayout))
+	parsedTime := []byte(t.In(time.Local).Format(timeLayout))
 
 	return db.Update(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(l.bucket)
@@ -170,7 +170,9 @@ func (l *bBoltLogStore) LogsSince(t time.Time) (logs []string, err error) {
 
 	err = db.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(l.bucket)
-		parsedTime := []byte(t.Format(timeLayout))
+		// The keys are the local time text the log lines start with, so a
+		// time sent in another zone has to be spelled the same way.
+		parsedTime := []byte(t.In(time.Local).Format(timeLayout))
 		c := b.Cursor()
 
 		v := b.Get(parsedTime)
