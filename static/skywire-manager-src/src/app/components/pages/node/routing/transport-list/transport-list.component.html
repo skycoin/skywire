@@ -70,7 +70,7 @@
     <div class="box-internal-container small-node-list-margins">
       <form [formGroup]="addForm" (ngSubmit)="submitAddForm()" class="inline-add-transport">
         <div class="add-row">
-          <mat-form-field appearance="outline" class="field-pk">
+          <mat-form-field floatLabel="always" appearance="outline" class="field-pk">
             <mat-label>{{ 'transports.dialog.remote-key' | translate }}</mat-label>
             <input matInput formControlName="remoteKey" maxlength="66" placeholder="02abc...">
             <mat-error>

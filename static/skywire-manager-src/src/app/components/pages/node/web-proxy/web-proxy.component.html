@@ -51,7 +51,7 @@
         </mat-checkbox>
 
         <form [formGroup]="form" class="wp-upstream">
-          <mat-form-field appearance="outline" class="wp-upstream-field">
+          <mat-form-field floatLabel="always" appearance="outline" class="wp-upstream-field">
             <mat-label>{{ 'web-proxy.upstream-label' | translate }}</mat-label>
             <input matInput formControlName="upstream" placeholder="127.0.0.1:1080">
           </mat-form-field>
