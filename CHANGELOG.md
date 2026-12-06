@@ -11,6 +11,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 A reverse proxy made in the hypervisor UI Skynet tab now serves every
 connection to its local port, not only the first one.
 
+Changing the server or settings of a running VPN client no longer makes it
+fail with "dmsg servers count is not provided".
+
 ## 1.3.117
 
 `skywire cli pty start` works in the Android terminal app, and a pty now

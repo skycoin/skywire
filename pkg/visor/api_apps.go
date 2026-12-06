@@ -646,6 +646,14 @@ func (v *Visor) RestartApp(appName string) error {
 	}
 	if _, ok := v.procM.ProcByName(appName); ok { //nolint:errcheck,gosec
 		v.log.Infof("Updated %v password, restarting it", appName)
+		// The in-process vpn-client has no exec.Cmd env to carry over, so
+		// start it again the way StartApp does, with a fresh vpnEnvMaker env.
+		if appName == skyenv.VPNClientName {
+			if err := v.StopApp(appName); err != nil {
+				return fmt.Errorf("failed to stop %s: %w", appName, err)
+			}
+			return v.StartApp(appName)
+		}
 		return v.appL.RestartApp(appName, appName)
 	}
 
