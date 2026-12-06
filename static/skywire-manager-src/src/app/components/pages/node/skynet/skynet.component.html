@@ -89,7 +89,7 @@
                     <p class="whitelist-help">
                       {{ 'skynet.whitelist-help' | translate }}
                     </p>
-                    <mat-form-field appearance="outline" class="whitelist-input">
+                    <mat-form-field floatLabel="always" appearance="outline" class="whitelist-input">
                       <mat-label>{{ 'skynet.whitelist-label' | translate:{ port: fp.port } }}</mat-label>
                       <textarea matInput rows="3" [(ngModel)]="whitelistInput"
                       placeholder="02abc..., 03def..."></textarea>
@@ -118,27 +118,27 @@
       }
       <!-- Add forward: one compact router-style bar (fill a row, hit +) -->
       <div class="add-bar">
-        <mat-form-field appearance="outline" class="f-port">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-port">
           <mat-label>{{ 'skynet.port' | translate }}</mat-label>
           <input matInput [(ngModel)]="newPort" placeholder="80" type="number">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-port">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-port">
           <mat-label>{{ 'skynet.local' | translate }}</mat-label>
           <input matInput [(ngModel)]="newLocalPort" placeholder="3000" type="number">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-target">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-target">
           <mat-label>{{ 'skynet.target-host-port' | translate }}</mat-label>
           <input matInput [(ngModel)]="newProxyAddr" placeholder="192.168.1.20:5432">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-text">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-text">
           <mat-label>{{ 'skynet.label' | translate }}</mat-label>
           <input matInput [(ngModel)]="newLabel" [placeholder]="'skynet.label-placeholder' | translate">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-text">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-text">
           <mat-label>{{ 'skynet.description' | translate }}</mat-label>
           <input matInput [(ngModel)]="newDesc" [placeholder]="'skynet.optional' | translate">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-wl">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-wl">
           <mat-label>{{ 'skynet.whitelist-pks' | translate }}</mat-label>
           <input matInput [(ngModel)]="newWhitelist" [placeholder]="'skynet.whitelist-placeholder' | translate">
         </mat-form-field>
@@ -208,15 +208,15 @@
             <mat-option value="dmsg">dmsg</mat-option>
           </mat-select>
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-pk">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-pk">
           <mat-label>{{ 'skynet.remote-public-key' | translate }}</mat-label>
           <input matInput [(ngModel)]="connectPK" placeholder="02abc...">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-port">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-port">
           <mat-label>{{ 'skynet.remote' | translate }}</mat-label>
           <input matInput [(ngModel)]="connectRemotePort" placeholder="80" type="number">
         </mat-form-field>
-        <mat-form-field appearance="outline" class="f-port">
+        <mat-form-field floatLabel="always" appearance="outline" class="f-port">
           <mat-label>{{ 'skynet.local' | translate }}</mat-label>
           <input matInput [(ngModel)]="connectLocalPort" placeholder="9090" type="number">
         </mat-form-field>

@@ -19,6 +19,10 @@ var (
 	rawTCPForwardConnsMu sync.Mutex
 )
 
+// RawTCPForwardDialFunc returns a fresh remote conn, ready to carry bytes, for
+// one accepted local connection.
+type RawTCPForwardDialFunc func() (net.Conn, error)
+
 // RawTCPForwardConn handles raw TCP port forwarding over skywire.
 // Network identifies the underlying transport ("skynet" or "dmsg")
 // so the listing surfaces it back to clients; empty is treated as
@@ -28,8 +32,11 @@ type RawTCPForwardConn struct {
 	Network    string    `json:"network"`
 	LocalPort  int       `json:"local_port"`
 	RemotePort int       `json:"remote_port"`
-	remoteConn net.Conn
+	dial       RawTCPForwardDialFunc
 	listener   net.Listener
+	mu         sync.Mutex
+	firstConn  net.Conn
+	openConns  map[net.Conn]struct{}
 	closeOnce  sync.Once
 	closeChan  chan struct{}
 	log        *logging.Logger
@@ -66,8 +73,10 @@ func RemoveRawTCPForwardConn(id uuid.UUID) {
 // NewRawTCPForwardConn creates a new raw TCP forwarding connection.
 // network labels the underlying transport ("skynet" or "dmsg") so
 // the listing surfaces it; empty defaults to "skynet" for callers
-// that don't pass it.
-func NewRawTCPForwardConn(log *logging.Logger, network string, remoteConn net.Conn, remotePort, localPort int) (*RawTCPForwardConn, error) {
+// that don't pass it. Each accepted local connection gets its own remote
+// conn: firstConn (optional, already dialed) serves the first one and dial
+// serves the rest, since one remote stream carries one TCP session.
+func NewRawTCPForwardConn(log *logging.Logger, network string, firstConn net.Conn, dial RawTCPForwardDialFunc, remotePort, localPort int) (*RawTCPForwardConn, error) {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%v", localPort))
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen on port %v: %w", localPort, err)
@@ -81,8 +90,10 @@ func NewRawTCPForwardConn(log *logging.Logger, network string, remoteConn net.Co
 		Network:    network,
 		LocalPort:  localPort,
 		RemotePort: remotePort,
-		remoteConn: remoteConn,
+		dial:       dial,
 		listener:   listener,
+		firstConn:  firstConn,
+		openConns:  make(map[net.Conn]struct{}),
 		closeChan:  make(chan struct{}),
 		log:        log,
 	}
@@ -96,14 +107,13 @@ func (f *RawTCPForwardConn) Serve() {
 
 	go func() {
 		for {
-			select {
-			case <-f.closeChan:
-				return
-			default:
-			}
-
 			localConn, err := f.listener.Accept()
 			if err != nil {
+				select {
+				case <-f.closeChan:
+					return
+				default:
+				}
 				if errors.Is(err, net.ErrClosed) {
 					return
 				}
@@ -112,57 +122,105 @@ func (f *RawTCPForwardConn) Serve() {
 			}
 
 			f.log.Debugf("Accepted local connection from %s", localConn.RemoteAddr())
-
-			// Start bidirectional copy
 			go f.handleLocalConn(localConn)
 		}
 	}()
 }
 
-func (f *RawTCPForwardConn) handleLocalConn(localConn net.Conn) {
-	done := make(chan struct{}, 2)
+// remoteConnOpen hands out the pre-dialed first conn once, then dials a fresh
+// conn per call. The conn is tracked so Close can tear it down.
+func (f *RawTCPForwardConn) remoteConnOpen() (net.Conn, error) {
+	f.mu.Lock()
+	conn := f.firstConn
+	f.firstConn = nil
+	f.mu.Unlock()
 
-	// local -> remote
-	go func() {
-		_, err := io.Copy(f.remoteConn, localConn)
-		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-			f.log.WithError(err).Debug("local->remote copy ended")
+	if conn == nil {
+		if f.dial == nil {
+			return nil, errors.New("raw TCP forward has no remote dialer")
 		}
-		done <- struct{}{}
-	}()
-
-	// remote -> local
-	go func() {
-		_, err := io.Copy(localConn, f.remoteConn)
-		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-			f.log.WithError(err).Debug("remote->local copy ended")
+		var err error
+		if conn, err = f.dial(); err != nil {
+			return nil, err
 		}
-		done <- struct{}{}
-	}()
-
-	// Wait for one direction to finish
-	<-done
-
-	// Close both connections
-	if err := localConn.Close(); err != nil {
-		f.log.WithError(err).Debug("Error closing local connection")
 	}
 
-	// Signal that we're done - the remote conn will be closed when the forward conn is closed
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	select {
+	case <-f.closeChan:
+		_ = conn.Close() //nolint:errcheck
+		return nil, net.ErrClosed
+	default:
+	}
+	f.openConns[conn] = struct{}{}
+	return conn, nil
+}
+
+func (f *RawTCPForwardConn) remoteConnClose(conn net.Conn) {
+	f.mu.Lock()
+	delete(f.openConns, conn)
+	f.mu.Unlock()
+	_ = conn.Close() //nolint:errcheck
+}
+
+func (f *RawTCPForwardConn) handleLocalConn(localConn net.Conn) {
+	defer localConn.Close() //nolint:errcheck
+
+	remoteConn, err := f.remoteConnOpen()
+	if err != nil {
+		f.log.WithError(err).Warn("Raw TCP forwarding: remote dial failed; dropping local connection")
+		return
+	}
+	defer f.remoteConnClose(remoteConn)
+
+	done := make(chan net.Conn, 2)
+	pipe := func(dst, src net.Conn, name string) {
+		_, err := io.Copy(dst, src)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+			f.log.WithError(err).Debug(name + " copy ended")
+		}
+		done <- dst
+	}
+	go pipe(remoteConn, localConn, "local->remote")
+	go pipe(localConn, remoteConn, "remote->local")
+
+	// Half-close the side that got EOF so its buffered bytes still drain, then
+	// wait for the other direction before both conns close.
+	rawTCPForwardCloseWrite(<-done)
+	<-done
 	f.log.Debug("Local connection forwarding completed")
 }
 
-// Close closes the listener and remote connection
+func rawTCPForwardCloseWrite(c net.Conn) {
+	if cw, ok := c.(interface{ CloseWrite() error }); ok && cw.CloseWrite() == nil {
+		return
+	}
+	_ = c.Close() //nolint:errcheck
+}
+
+// Close closes the listener, the unused first conn and every open remote conn.
 func (f *RawTCPForwardConn) Close() (err error) {
 	f.closeOnce.Do(func() {
+		f.mu.Lock()
 		close(f.closeChan)
+		conns := make([]net.Conn, 0, len(f.openConns)+1)
+		if f.firstConn != nil {
+			conns = append(conns, f.firstConn)
+			f.firstConn = nil
+		}
+		for c := range f.openConns {
+			conns = append(conns, c)
+		}
+		f.mu.Unlock()
+
 		if f.listener != nil {
 			if e := f.listener.Close(); e != nil {
 				err = e
 			}
 		}
-		if e := f.remoteConn.Close(); e != nil {
-			err = e
+		for _, c := range conns {
+			_ = c.Close() //nolint:errcheck
 		}
 		RemoveRawTCPForwardConn(f.ID)
 	})
