@@ -31,7 +31,7 @@ func TestAppsOf(t *testing.T) {
 		{AppConfig: spec.AppConfig{Name: "mine", AutoStart: true, Env: []string{"A=1", "B=2"}}, Status: appserver.AppStatusErrored, DetailedStatus: "boom"},
 		{AppConfig: spec.AppConfig{Name: "skychat"}},
 	}
-	a := AppsOf("pk", states)
+	a := AppsOf("pk", "", states)
 	require.Equal(t, []string{"skychat", "skysocks-client-2"}, []string{a.Official[0].Name, a.Official[1].Name})
 	require.Equal(t, "mine", a.Other[0].Name)
 	require.Equal(t, `-srv "a b"`, a.Official[1].Args)

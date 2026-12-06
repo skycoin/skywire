@@ -20,7 +20,7 @@ func (hv *Hypervisor) ui2VPNRoutes(r *httputil.Router) {
 
 func (hv *Hypervisor) ui2VPN(body bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		v := ui2.VPNOf(ui2LoadApps(ctx, r.PathValue("pk")))
+		v := ui2.VPNOf(hv.ui2LoadApps(ctx, r.PathValue("pk")))
 		if body {
 			hv.render(w, r, ui2.VPNBody(v))
 			return
@@ -93,6 +93,6 @@ func (hv *Hypervisor) ui2VPNUse() http.HandlerFunc {
 			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
 			return
 		}
-		hv.render(w, r, ui2.VPNBody(ui2.VPNOf(ui2LoadApps(ctx, r.PathValue("pk")))), ui2.Toast(hv.ui2T(r, "app-settings.saved"), false))
+		hv.render(w, r, ui2.VPNBody(ui2.VPNOf(hv.ui2LoadApps(ctx, r.PathValue("pk")))), ui2.Toast(hv.ui2T(r, "app-settings.saved"), false))
 	})
 }

@@ -260,69 +260,62 @@ export class NodeAppsListComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Gets the link for openning the UI of an app. Currently only works for the Skychat app.
+   * The address in the --addr (or -addr) arg of an app, or def when there is none.
    */
-  getLink(app: Application): string | null {
-    if (app.name.toLocaleLowerCase() === 'skychat' && this.nodeIp && app.status !== 0 && app.status !== 2) {
-      // Default port and ip.
-      let port = '8001';
-      let url = '127.0.0.1';
-
-      // Try to get the address and port from the config array.
-      if (app.args) {
-        for (let i = 0; i < app.args.length; i++) {
-          if (app.args[i] === '-addr' && i + 1 < app.args.length) {
-            const addr = (app.args[i + 1] as string).trim();
-
-            const parts = addr.split(':');
-            // If the app can be accessed outside localhost, use the remote ip.
-            if (parts[0] === '*') {
-              url = this.nodeIp;
-            }
-
-            port = parts[1];
-          }
+  private appAddr(app: Application, def: string): string {
+    let addr = def;
+    (app.args || []).forEach((a, i) => {
+      const arg = (a as string).trim();
+      const name = arg.split('=')[0].toLocaleLowerCase();
+      if (name === '-addr' || name === '--addr') {
+        if (arg.includes('=')) {
+          addr = arg.substring(arg.indexOf('=') + 1).trim();
+        } else if (i + 1 < app.args.length) {
+          addr = (app.args[i + 1] as string).trim();
         }
       }
+    });
 
-      if (!port.startsWith(':')) {
-        port = ':' + port;
+    return addr;
+  }
+
+  /**
+   * The http link of a listener on addr. One on all interfaces is reached at
+   * the node's IP when it is known, else at 127.0.0.1.
+   */
+  private httpLink(addr: string): string {
+    const cut = addr.lastIndexOf(':');
+    let host = cut === -1 ? '' : addr.substring(0, cut);
+    const port = addr.substring(cut + 1);
+    if (host === '' || host === '*' || host === '0.0.0.0' || host === '[::]') {
+      host = this.nodeIp || '127.0.0.1';
+    }
+
+    return 'http://' + host + ':' + port;
+  }
+
+  /**
+   * Gets the link for openning the UI of an app. pkg/visor/ui2/apps.go AppLink
+   * gives the same links in the new UI.
+   */
+  getLink(app: Application): string | null {
+    const running = app.status !== 0 && app.status !== 2;
+    if (app.name.toLocaleLowerCase() === 'skychat' && running) {
+      // A portless skychat is only served by the hypervisor, in the Chat tab.
+      if ((app.args || []).some(a => (a as string).replace(/^-+/, '') === 'portless')) {
+        return this.nodePK ? '#/nodes/' + this.nodePK + '/chat' : null;
       }
 
-      return 'http://' + url + port;
+      return this.httpLink(this.appAddr(app, '127.0.0.1:8001'));
     } else if (app.name.toLocaleLowerCase() === 'vpn-client' && this.nodePK) {
       return location.origin + '/angular/#/vpn/' + this.nodePK + '/status';
     } else if (
       (app.name.toLocaleLowerCase() === 'skydex-market' ||
-        app.name.toLocaleLowerCase() === 'skydex-client') &&
-      this.nodeIp && app.status !== 0 && app.status !== 2
+        app.name.toLocaleLowerCase() === 'skydex-client') && running
     ) {
-      // The exchange apps each serve an embedded web UI over HTTP: the market's
-      // operator dashboard (default :8050) and the client's trading UI (default
-      // :8051). Both bind all interfaces by default, so they're reachable at the
-      // node's IP. Honour an explicit --addr/-addr host:port arg when present.
-      let port = app.name.toLocaleLowerCase() === 'skydex-market' ? '8050' : '8051';
-      let url = this.nodeIp;
-      if (app.args) {
-        for (let i = 0; i < app.args.length; i++) {
-          const argName = (app.args[i] as string).toLocaleLowerCase();
-          if ((argName === '-addr' || argName === '--addr') && i + 1 < app.args.length) {
-            const addr = (app.args[i + 1] as string).trim();
-            const parts = addr.split(':');
-            const host = parts[0];
-            // A bound loopback host stays loopback; anything all-interfaces
-            // (empty / '*' / 0.0.0.0) is reached at the node's IP.
-            if (host === '127.0.0.1' || host.toLocaleLowerCase() === 'localhost') {
-              url = host;
-            }
-            if (parts.length > 1 && parts[parts.length - 1]) {
-              port = parts[parts.length - 1];
-            }
-          }
-        }
-      }
-
-      return 'http://' + url + ':' + port;
+      // The market's operator dashboard and the client's trading UI, on all
+      // interfaces unless --addr says otherwise.
+      return this.httpLink(this.appAddr(app, app.name.toLocaleLowerCase() === 'skydex-market' ? ':8050' : ':8051'));
     } else if (!this.isOfficialApp(app.name)) {
       // Try to get the URL arg. If found, return the URL.
       if (app.args) {
