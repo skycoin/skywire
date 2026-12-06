@@ -170,7 +170,7 @@
           }
 
           <div class="sc-composer">
-            <mat-form-field appearance="outline" class="field-pk">
+            <mat-form-field floatLabel="always" appearance="outline" class="field-pk">
               <mat-label>{{ 'skychat.to' | translate }}</mat-label>
               <input matInput [(ngModel)]="toPK" placeholder="02abc…">
             </mat-form-field>
@@ -190,7 +190,7 @@
             </div>
           }
           <div class="sc-composer">
-            <mat-form-field appearance="outline" class="field-msg">
+            <mat-form-field floatLabel="always" appearance="outline" class="field-msg">
               <mat-label>{{ 'skychat.message' | translate }}</mat-label>
               <textarea matInput rows="2" [(ngModel)]="message"
                         (keydown.enter)="$any($event).ctrlKey && send()"
@@ -362,7 +362,7 @@
             </div>
 
             <div class="sc-composer">
-              <mat-form-field appearance="outline" class="field-msg">
+              <mat-form-field floatLabel="always" appearance="outline" class="field-msg">
                 <mat-label>{{ 'skychat.message' | translate }}</mat-label>
                 <textarea matInput rows="2" [(ngModel)]="groupMessage"
                           (keydown.enter)="$any($event).ctrlKey && sendGroup()"

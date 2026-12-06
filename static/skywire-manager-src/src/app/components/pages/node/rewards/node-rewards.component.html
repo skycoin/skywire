@@ -66,7 +66,7 @@
     }
     @if (showRewardForm) {
       <form [formGroup]="rewardForm" (ngSubmit)="submitRewardAddress()" class="inline-form">
-        <mat-form-field appearance="outline" class="inline-form-field">
+        <mat-form-field floatLabel="always" appearance="outline" class="inline-form-field">
           <mat-label>{{ 'node.details.rewards-info.rewards-address' | translate }}</mat-label>
           <input matInput formControlName="address" maxlength="112" placeholder="xpub…">
           <mat-error>{{ 'rewards-address-config.address-error' | translate }}</mat-error>

@@ -47,19 +47,19 @@
 
           <!-- Inline filter bar (no dialog) -->
           <div class="nv-filters">
-            <mat-form-field appearance="outline" class="field-md">
+            <mat-form-field floatLabel="always" appearance="outline" class="field-md">
               <mat-label>{{ 'network-view.search' | translate }}</mat-label>
               <input matInput [(ngModel)]="searchTerm" (ngModelChange)="applyFilters()" placeholder="pk / country / version / service">
             </mat-form-field>
-            <mat-form-field appearance="outline" class="field-sm">
+            <mat-form-field floatLabel="always" appearance="outline" class="field-sm">
               <mat-label>{{ 'network-view.country' | translate }}</mat-label>
               <input matInput [(ngModel)]="filterCountry" (ngModelChange)="applyFilters()" maxlength="2" placeholder="US">
             </mat-form-field>
-            <mat-form-field appearance="outline" class="field-sm">
+            <mat-form-field floatLabel="always" appearance="outline" class="field-sm">
               <mat-label>{{ 'network-view.version' | translate }}</mat-label>
               <input matInput [(ngModel)]="filterVersion" (ngModelChange)="applyFilters()" placeholder="v1.3.50">
             </mat-form-field>
-            <mat-form-field appearance="outline" class="field-sm">
+            <mat-form-field floatLabel="always" appearance="outline" class="field-sm">
               <mat-label>{{ 'network-view.min-transports' | translate }}</mat-label>
               <input matInput type="number" [(ngModel)]="filterMinTransports" (ngModelChange)="applyFilters()" min="0" placeholder="0">
             </mat-form-field>
