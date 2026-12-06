@@ -11,7 +11,9 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
+	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -51,24 +53,49 @@ func ui2CallAPI(w http.ResponseWriter, r *http.Request, h http.Handler, body any
 	return false
 }
 
-func ui2LoadApps(ctx *httpCtx, pk string) ui2.Apps {
+func (hv *Hypervisor) ui2LoadApps(ctx *httpCtx, pk string) ui2.Apps {
 	states, err := ctx.API.Apps()
-	a := ui2.AppsOf(pk, states)
+	a := ui2.AppsOf(pk, hv.ui2NodeIP(ctx, pk), states)
 	if err != nil {
 		a.Err = err.Error()
 	}
 	return a
 }
 
+// ui2NodeIP is the visor's address as node.ip in node.service.ts, the local
+// IP else the public one. A remote visor's comes from the summary cache.
+func (hv *Hypervisor) ui2NodeIP(ctx *httpCtx, pk string) string {
+	if !ctx.remote {
+		if ips, err := netutil.DefaultNetworkInterfaceIPs(); err == nil && len(ips) > 0 {
+			return ips[0].String()
+		}
+		return ""
+	}
+	var key cipher.PubKey
+	if key.Set(pk) != nil {
+		return ""
+	}
+	hv.summaryCacheMx.RLock()
+	defer hv.summaryCacheMx.RUnlock()
+	c, ok := hv.summaryCache[key]
+	if !ok || c.sum == nil || c.sum.Overview == nil {
+		return ""
+	}
+	if ov := c.sum.Overview; strings.TrimSpace(ov.LocalIP) != "" {
+		return ov.LocalIP
+	}
+	return strings.TrimSpace(c.sum.Overview.PublicIP)
+}
+
 // ui2LoadAppsFor is ui2LoadApps with the list filter of the request.
-func ui2LoadAppsFor(ctx *httpCtx, r *http.Request) ui2.Apps {
-	return ui2LoadApps(ctx, r.PathValue("pk")).Filter(ui2.AppFilterOf(r.FormValue))
+func (hv *Hypervisor) ui2LoadAppsFor(ctx *httpCtx, r *http.Request) ui2.Apps {
+	return hv.ui2LoadApps(ctx, r.PathValue("pk")).Filter(ui2.AppFilterOf(r.FormValue))
 }
 
 // ui2Apps serves the tab, or with rows set only the polled lists.
 func (hv *Hypervisor) ui2Apps(rows bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		a := ui2LoadAppsFor(ctx, r)
+		a := hv.ui2LoadAppsFor(ctx, r)
 		if rows {
 			hv.render(w, r, ui2.AppsRows(a))
 			return
@@ -93,14 +120,14 @@ func (hv *Hypervisor) ui2AppPut(form, field string) http.HandlerFunc {
 			return
 		}
 		if r.FormValue("view") == "vpn" {
-			hv.render(w, r, ui2.VPNBody(ui2.VPNOf(ui2LoadApps(ctx, r.PathValue("pk")))), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
+			hv.render(w, r, ui2.VPNBody(ui2.VPNOf(hv.ui2LoadApps(ctx, r.PathValue("pk")))), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
 			return
 		}
 		if r.FormValue("view") == "catalog" {
 			hv.render(w, r, ui2.CatalogBody(ui2LoadCatalog(ctx, r.PathValue("pk"))), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
 			return
 		}
-		a := ui2LoadAppsFor(ctx, r)
+		a := hv.ui2LoadAppsFor(ctx, r)
 		hv.render(w, r, ui2.AppsRows(a), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
 	})
 }
@@ -108,7 +135,7 @@ func (hv *Hypervisor) ui2AppPut(form, field string) http.HandlerFunc {
 func (hv *Hypervisor) ui2AppSettings() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		pk := r.PathValue("pk")
-		x, ok := ui2LoadApps(ctx, pk).Find(r.PathValue("app"))
+		x, ok := hv.ui2LoadApps(ctx, pk).Find(r.PathValue("app"))
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -133,7 +160,7 @@ func (hv *Hypervisor) ui2AppSettingsSave() http.HandlerFunc {
 		}
 		cw := callJSON(w, r, hv.putApp(), body)
 		pk := r.PathValue("pk")
-		a := ui2LoadApps(ctx, pk)
+		a := hv.ui2LoadApps(ctx, pk)
 		if cw.code != http.StatusOK {
 			x, _ := a.Find(r.PathValue("app"))
 			x.Args, x.Env, x.LauncherMode = r.PostForm.Get("args"), r.PostForm.Get("env"), r.PostForm.Get("launcher_mode")
@@ -315,7 +342,7 @@ func (hv *Hypervisor) ui2AppRemove() http.HandlerFunc {
 			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
 			return
 		}
-		a := ui2LoadAppsFor(ctx, r)
+		a := hv.ui2LoadAppsFor(ctx, r)
 		hv.render(w, r, ui2.AppsRows(a), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
 	})
 }
@@ -348,7 +375,7 @@ func (hv *Hypervisor) ui2AppsBulk() http.HandlerFunc {
 				errs = append(errs, name+": "+err.Error())
 			}
 		}
-		a := ui2LoadAppsFor(ctx, r)
+		a := hv.ui2LoadAppsFor(ctx, r)
 		msg, bad := hv.ui2T(r, "apps.operation-completed"), false
 		if len(errs) > 0 {
 			msg, bad = strings.Join(errs, "; "), true

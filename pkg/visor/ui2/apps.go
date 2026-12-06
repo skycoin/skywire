@@ -70,8 +70,9 @@ func AppRemovable(name string) bool {
 	return !slices.Contains(officialApps, name)
 }
 
-// AppsOf sorts the visor's apps into the two lists, by name.
-func AppsOf(pk string, states []*appserver.AppState) Apps {
+// AppsOf sorts the visor's apps into the two lists, by name. nodeIP is the
+// visor's address for the app links, empty when unknown.
+func AppsOf(pk, nodeIP string, states []*appserver.AppState) Apps {
 	a := Apps{PK: pk}
 	for _, s := range states {
 		if s == nil {
@@ -86,7 +87,7 @@ func AppsOf(pk string, states []*appserver.AppState) Apps {
 			Args:         ArgsString(s.Args),
 			Env:          strings.Join(s.Env, "\n"),
 			LauncherMode: s.LauncherMode,
-			Link:         AppLink(s),
+			Link:         AppLink(pk, nodeIP, s),
 		}
 		if s.Port != 0 {
 			row.Port = strconv.Itoa(int(s.Port))
@@ -195,31 +196,100 @@ func (a Apps) Filter(f AppFilter) Apps {
 	return a
 }
 
-// AppLink is the address of the web UI of a running agent-server app, the
+// AppLink is the address of an app's own web UI, as getLink in
+// node-apps-list.component.ts, or empty for an app without one. nodeIP is
+// the visor's address, used for an app that binds all interfaces.
+func AppLink(pk, nodeIP string, s *appserver.AppState) string {
+	up := s.Status == appserver.AppStatusRunning || s.Status == appserver.AppStatusStarting
+	switch {
+	case s.Binary == "agent-server":
+		return appLinkAgentServer(s)
+	case s.Name == "vpn-client":
+		return VisorURL(pk, "vpn")
+	case !up:
+		return ""
+	case s.Name == "skychat":
+		if appFlagSet(s.Args, "portless") {
+			return VisorURL(pk, "chat")
+		}
+		return appLinkHTTP(appFlag(s.Args, "127.0.0.1:8001", "addr"), nodeIP)
+	case s.Name == "skydex-market":
+		return appLinkHTTP(appFlag(s.Args, ":8050", "addr"), nodeIP)
+	case s.Name == "skydex-client":
+		return appLinkHTTP(appFlag(s.Args, ":8051", "addr"), nodeIP)
+	case s.Name == "skycoin-web":
+		// Flags and defaults of vendor/github.com/skycoin/skycoin/cmd/skycoin-web/commands/root.go.
+		if appFlagSet(s.Args, "no-listen") {
+			return VisorURL(pk, "wallet")
+		}
+		return appLinkHTTP(net.JoinHostPort(appFlag(s.Args, "127.0.0.1", "host", "H"), appFlag(s.Args, "8001", "port", "p")), nodeIP)
+	case !isOfficial(s.Name):
+		if u, err := url.Parse(appFlag(s.Args, "", "url")); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			return u.String()
+		}
+	}
+	return ""
+}
+
+// appLinkAgentServer is the web UI of a running agent-server app, the
 // in-process app of cmd/cx/commands, with its GUI token, which the app
 // publishes as its OTP. The UI listens on -listen, 127.0.0.1:18090 unless
 // the args say otherwise, so the link works from the visor's own host.
-func AppLink(s *appserver.AppState) string {
-	if s.Binary != "agent-server" || s.OTP == "" || s.Status != appserver.AppStatusRunning {
+func appLinkAgentServer(s *appserver.AppState) string {
+	if s.OTP == "" || s.Status != appserver.AppStatusRunning {
 		return ""
 	}
-	listen := "127.0.0.1:18090"
-	for i, a := range s.Args {
-		name, value, found := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if name != "listen" || !strings.HasPrefix(a, "-") {
+	link := appLinkHTTP(appFlag(s.Args, "127.0.0.1:18090", "listen"), "")
+	if link == "" {
+		return ""
+	}
+	return link + "/#token=" + url.QueryEscape(s.OTP)
+}
+
+// appLinkHTTP is the http address of a listener on addr. A listener on all
+// interfaces is reached at nodeIP when it is known, else at 127.0.0.1.
+func appLinkHTTP(addr, nodeIP string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return ""
+	}
+	if ip := net.ParseIP(host); host == "" || host == "*" || (ip != nil && ip.IsUnspecified()) {
+		host = nodeIP
+		if host == "" {
+			host = "127.0.0.1"
+		}
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+// appFlag is the value of the last flag in args with one of names, given as
+// -name value, --name value or with =, or def when there is none.
+func appFlag(args []string, def string, names ...string) string {
+	for i, a := range args {
+		if !strings.HasPrefix(a, "-") {
 			continue
 		}
-		if !found && i+1 < len(s.Args) {
-			value = s.Args[i+1]
+		name, value, found := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !slices.Contains(names, name) {
+			continue
 		}
-		listen = value
+		if !found {
+			if i+1 >= len(args) {
+				continue
+			}
+			value = args[i+1]
+		}
+		def = strings.TrimSpace(value)
 	}
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return ""
+	return def
+}
+
+// appFlagSet reports whether args set the boolean flag name.
+func appFlagSet(args []string, name string) bool {
+	for _, a := range args {
+		if n, v, found := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && n == name {
+			return !found || v == "true" || v == "1"
+		}
 	}
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(host, port) + "/#token=" + url.QueryEscape(s.OTP)
+	return false
 }
