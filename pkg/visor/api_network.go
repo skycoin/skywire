@@ -244,6 +244,24 @@ func (v *Visor) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort
 }
 
 func (v *Visor) connectRawTCPSkynet(remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error) {
+	dial := func() (net.Conn, error) { return v.rawTCPSkynetDial(remotePK, remotePort) }
+	// The first dial checks the server accepts the port before the listener opens.
+	first, err := dial()
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, "skynet", first, dial, remotePort, localPort)
+	if err != nil {
+		_ = first.Close() //nolint:errcheck
+		return uuid.UUID{}, err
+	}
+	forwardConn.Serve()
+	return forwardConn.ID, nil
+}
+
+// rawTCPSkynetDial dials the remote sky-forwarding server and runs the port
+// handshake, returning a conn that carries one forwarded TCP session.
+func (v *Visor) rawTCPSkynetDial(remotePK cipher.PubKey, remotePort int) (net.Conn, error) {
 	connApp := appnet.Addr{
 		Net:    appnet.TypeSkynet,
 		PubKey: remotePK,
@@ -251,14 +269,10 @@ func (v *Visor) connectRawTCPSkynet(remotePK cipher.PubKey, remotePort, localPor
 	}
 	conn, err := appnet.Dial(connApp)
 	if err != nil {
-		return uuid.UUID{}, err
+		return nil, err
 	}
 	// Close the dialed skynet conn (a full route group) on ANY early-return
-	// below — including the normal server-reject reply, which is a routine
-	// runtime condition (remote port not forwarded / caller not whitelisted).
-	// Ownership transfers to forwardConn on success, where cleanup is cleared.
-	// Without this, every reject/marshal/io error leaked one open route group
-	// per ConnectRawTCP attempt, unbounded until visor restart.
+	// below, including the routine server-reject reply.
 	cleanup := conn
 	defer func() {
 		if cleanup != nil {
@@ -267,45 +281,39 @@ func (v *Visor) connectRawTCPSkynet(remotePK cipher.PubKey, remotePort, localPor
 	}()
 	remoteConn, err := appnet.WrapConn(conn)
 	if err != nil {
-		return uuid.UUID{}, err
+		return nil, err
 	}
 	cleanup = remoteConn // closing the wrapper closes the embedded conn
 
 	// The server sends one ready byte (0x00) before anything else. Unread, it
 	// was parsed as the start of the JSON reply and every connect failed.
 	if _, err := io.ReadFull(remoteConn, make([]byte, 1)); err != nil {
-		return uuid.UUID{}, fmt.Errorf("read ready signal: %w", err)
+		return nil, fmt.Errorf("read ready signal: %w", err)
 	}
 
 	cMsg := clientMsg{Port: remotePort}
 	clientMsgBytes, err := json.Marshal(cMsg)
 	if err != nil {
-		return uuid.UUID{}, err
+		return nil, err
 	}
 	if _, err = remoteConn.Write(clientMsgBytes); err != nil {
-		return uuid.UUID{}, err
+		return nil, err
 	}
 	v.log.Debugf("Raw TCP msg sent %s", clientMsgBytes)
 
 	sReply, err := skynet.ServerReplyRead(remoteConn)
 	if err != nil {
-		return uuid.UUID{}, err
+		return nil, err
 	}
 	v.log.Debugf("Received: %v", sReply)
 
 	if sReply.Error != nil {
 		sErr := *sReply.Error
 		v.log.WithError(fmt.Errorf("%s", sErr)).Error("Server closed with error")
-		return uuid.UUID{}, fmt.Errorf("%s", sErr)
+		return nil, fmt.Errorf("%s", sErr)
 	}
-
-	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, "skynet", remoteConn, remotePort, localPort)
-	if err != nil {
-		return uuid.UUID{}, err // deferred cleanup closes remoteConn
-	}
-	cleanup = nil // ownership transferred to forwardConn; do not close
-	forwardConn.Serve()
-	return forwardConn.ID, nil
+	cleanup = nil
+	return remoteConn, nil
 }
 
 func (v *Visor) connectRawTCPDmsg(remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error) {
@@ -315,15 +323,22 @@ func (v *Visor) connectRawTCPDmsg(remotePK cipher.PubKey, remotePort, localPort 
 	if remotePort < 1 || remotePort > 65535 {
 		return uuid.UUID{}, fmt.Errorf("invalid remote dmsg port %d", remotePort)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	stream, err := v.dmsgC.DialStream(ctx, dmsg.Addr{PK: remotePK, Port: uint16(remotePort)}) //nolint:gosec
-	if err != nil {
-		return uuid.UUID{}, fmt.Errorf("dial dmsg stream: %w", err)
+	dial := func() (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		stream, err := v.dmsgC.DialStream(ctx, dmsg.Addr{PK: remotePK, Port: uint16(remotePort)}) //nolint:gosec
+		if err != nil {
+			return nil, fmt.Errorf("dial dmsg stream: %w", err)
+		}
+		return stream, nil
 	}
-	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, "dmsg", stream, remotePort, localPort)
+	first, err := dial()
 	if err != nil {
-		_ = stream.Close() //nolint:errcheck
+		return uuid.UUID{}, err
+	}
+	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, "dmsg", first, dial, remotePort, localPort)
+	if err != nil {
+		_ = first.Close() //nolint:errcheck
 		return uuid.UUID{}, err
 	}
 	forwardConn.Serve()
