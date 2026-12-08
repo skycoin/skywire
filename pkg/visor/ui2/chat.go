@@ -16,6 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/a-h/templ"
+
 	"github.com/skycoin/skywire/pkg/cipher"
 	skychataddr "github.com/skycoin/skywire/pkg/skychat/address"
 	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
@@ -262,6 +264,21 @@ func (c Chat) SenderNameOf(pk string) string {
 		return g.Name
 	}
 	return c.NameOf(pk)
+}
+
+// chatAvatarImagePrefixes are the data URL starts of the avatars skychat
+// stores: profile.ValidateAvatar accepts PNG and JPEG, groups the same.
+var chatAvatarImagePrefixes = []string{"data:image/png;base64,", "data:image/jpeg;base64,"}
+
+// chatAvatarURL is an avatar as an img src. templ's URL check refuses every
+// data: URL, which rendered each stored avatar as about:invalid.
+func chatAvatarURL(img string) templ.SafeURL {
+	for _, prefix := range chatAvatarImagePrefixes {
+		if strings.HasPrefix(img, prefix) {
+			return templ.SafeURL(img)
+		}
+	}
+	return templ.URL(img)
 }
 
 // chatInitials are the letters on an avatar: the first letters of the first
