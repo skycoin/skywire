@@ -20,6 +20,7 @@ import { FilterProperties, FilterFieldTypes } from 'src/app/utils/filters';
 import { SortingColumn, SortingModes, DataSorter } from 'src/app/utils/lists/data-sorter';
 import { DataFilterer } from 'src/app/utils/lists/data-filterer';
 import { appStatusDot, appStatusTone, portLabel } from 'src/app/utils/app-status';
+import { vpnStatusUrl } from 'src/app/utils/vpn-url';
 
 /**
  * Shows the list of applications of a node. It shows official or user apps, not both at the
@@ -308,7 +309,7 @@ export class NodeAppsListComponent implements OnInit, OnDestroy {
 
       return this.httpLink(this.appAddr(app, '127.0.0.1:8001'));
     } else if (app.name.toLocaleLowerCase() === 'vpn-client' && this.nodePK) {
-      return location.origin + '/angular/#/vpn/' + this.nodePK + '/status';
+      return vpnStatusUrl(this.nodePK);
     } else if (
       (app.name.toLocaleLowerCase() === 'skydex-market' ||
         app.name.toLocaleLowerCase() === 'skydex-client') && running

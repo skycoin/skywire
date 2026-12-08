@@ -6,6 +6,7 @@ import { NodeComponent } from '../node.component';
 import { PageBaseComponent } from 'src/app/utils/page-base';
 import { AppsService } from 'src/app/services/apps.service';
 import { SnackbarService } from 'src/app/services/snackbar.service';
+import { vpnStatusUrl } from 'src/app/utils/vpn-url';
 
 const VPN_CLIENT = 'vpn-client';
 const VPN_SERVER = 'vpn-server';
@@ -119,6 +120,6 @@ export class VpnComponent extends PageBaseComponent implements OnInit, OnDestroy
     if (!this.node) {
  return; 
 }
-    window.open(location.origin + '/angular/#/vpn/' + this.node.localPk + '/status', '_blank', 'noopener noreferrer');
+    window.open(vpnStatusUrl(this.node.localPk), '_blank', 'noopener noreferrer');
   }
 }

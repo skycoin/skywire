@@ -19,6 +19,7 @@ import { SingleNodeBackendData, SingleNodeDataService, TrafficData } from 'src/a
 import { PageBaseComponent } from 'src/app/utils/page-base';
 import { AppComponent } from 'src/app/app.component';
 import { ptyUrl } from 'src/app/utils/pty-url';
+import { vpnStatusUrl } from 'src/app/utils/vpn-url';
 
 /**
  * Main page used for showing the details of a node. It is in charge of loading
@@ -129,7 +130,6 @@ export class NodeComponent extends PageBaseComponent implements OnInit, OnDestro
   // to detect iframe-hosted tabs (terminal, vpn) without a fragile fixed index.
   selectedSeg = '';
   vpnIframeUrl: SafeResourceUrl | null = null;
-  vpnFullWindowUrl = '';
   private boundVpnPk = '';
   private boundTerminalPk = '';
   // Throttle timestamp for the visor-switcher summaries call (see refreshNavRows).
@@ -412,7 +412,8 @@ export class NodeComponent extends PageBaseComponent implements OnInit, OnDestro
   /**
    * Build the VPN iframe URL the first time the user lands on the VPN tab for
    * this visor. Kept mounted (hidden off-tab) like the terminal iframe so the
-   * VPN UI's session survives tab switches. Points at the full VPN UI route.
+   * VPN UI's session survives tab switches. Points at the full VPN UI route,
+   * resolved against the page's base so it holds under a path prefix too.
    */
   private maybeBuildVpnUrl() {
     if (!this.isVpnTab) {
@@ -424,9 +425,8 @@ export class NodeComponent extends PageBaseComponent implements OnInit, OnDestro
     if (this.boundVpnPk === this.node.localPk) {
       return;
     }
-    const url = '/angular/#/vpn/' + this.node.localPk + '/status';
+    const url = vpnStatusUrl(this.node.localPk);
     this.vpnIframeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(url);
-    this.vpnFullWindowUrl = window.location.origin + url;
     this.boundVpnPk = this.node.localPk;
   }
 
