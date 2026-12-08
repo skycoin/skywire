@@ -152,7 +152,7 @@ func (s *Session) OpenLink() {
 		return r
 	}, v.Get("run"))
 	s.page.linkLine, s.page.linkPath = line, v.Get("at")
-	s.Editor.Input(line)
+	s.editorInput(line)
 }
 
 // linkPath is where in the running command the page's link pointed, if the

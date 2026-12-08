@@ -141,6 +141,8 @@ type Session struct {
 	running  bool
 	rawInput bool
 
+	// typed is input for the line editor. See editorQueue.
+	typed *editorQueue
 	// in is the running command's stdin. See inQueue.
 	in *inQueue
 	// cmds counts the commands run, so something a command started that
@@ -204,6 +206,7 @@ func NewSession(el js.Value, opt Options) (*Session, error) {
 	s := &Session{
 		host:         host,
 		lines:        make(chan string, 8),
+		typed:        newEditorQueue(),
 		afterCommand: opt.AfterCommand,
 		onExit:       opt.OnExit,
 	}
@@ -317,6 +320,7 @@ func NewSession(el js.Value, opt Options) (*Session, error) {
 	registerSession(s)
 
 	go s.run()
+	go s.editorLoop()
 
 	if opt.Greeting != "" {
 		s.Term.WriteString(opt.Greeting)
@@ -394,7 +398,7 @@ func (s *Session) onData(data string) {
 		s.cookedInput(data)
 		return
 	}
-	s.Editor.Input(data)
+	s.editorInput(data)
 }
 
 func (s *Session) complete(word string, isFirstWord bool) []string {
@@ -493,6 +497,9 @@ func (s *Session) Close() {
 	s.releaseZoom()
 	if s.in != nil {
 		s.in.close()
+	}
+	if s.typed != nil {
+		s.typed.close()
 	}
 	close(s.lines)
 	// Jobs outlive the line that started them, so they have to be ended with

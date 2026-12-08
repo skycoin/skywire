@@ -113,7 +113,7 @@ func (s *Session) dropped(name, mime string, b []byte) {
 	if s.running {
 		s.writeStdin([]byte(typed))
 	} else {
-		s.Editor.Input(typed)
+		s.editorInput(typed)
 	}
 }
 
