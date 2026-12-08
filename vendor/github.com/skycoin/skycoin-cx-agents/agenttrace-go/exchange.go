@@ -42,7 +42,7 @@ func (tracer *ExchangeTracer) ExchangeEvents(exchange Exchange) []Event {
 	var events []Event
 	results := requestToolResults(exchange.Request)
 	for _, event := range tracer.pending {
-		if toolRunResult, found := results[event.ToolID]; found {
+		if toolRunResult, found := results[event.ToolCallIdentifier]; found {
 			event.ToolResult, event.ToolFailed = toolRunResult.text, toolRunResult.failed
 		}
 		if exchange.StartNano > event.StartNano && event.StartNano > 0 {
@@ -87,7 +87,7 @@ func (tracer *ExchangeTracer) ExchangeEvents(exchange Exchange) []Event {
 			if block.Type != "tool_use" {
 				continue
 			}
-			tracer.pending = append(tracer.pending, Event{Kind: KindTool, Source: tracer.source, StartNano: exchange.EndNano, ToolName: block.Name, ToolID: block.ID, ToolInput: block.Input})
+			tracer.pending = append(tracer.pending, Event{Kind: KindTool, Source: tracer.source, StartNano: exchange.EndNano, ToolName: block.Name, ToolCallIdentifier: block.ID, ToolInput: block.Input})
 		}
 	}
 	return append(events, llm)

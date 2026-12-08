@@ -30,7 +30,7 @@ func (s *server) runStop(w http.ResponseWriter, r *http.Request) error {
 			found.changeSignal()
 			err = s.runSave(found)
 		default:
-			err = api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s", found.record.ID, found.record.State)
+			err = api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s", found.record.Identifier, found.record.State)
 		}
 		answer := runCopy(found)
 		s.mu.Unlock()
@@ -93,7 +93,7 @@ func (s *server) shutdown() {
 // the start of the interrupted turn. It never resumes a run on its own,
 // since that can spend money.
 func (s *server) runsRecover() error {
-	entries, err := os.ReadDir(filepath.Join(s.dataDir, "runs"))
+	entries, err := os.ReadDir(filepath.Join(s.stateFolder, "runs"))
 	if err != nil {
 		return err
 	}
@@ -101,37 +101,37 @@ func (s *server) runsRecover() error {
 		if !e.IsDir() {
 			continue
 		}
-		info, err := s.runRead(e.Name())
-		if err != nil || !api.RunActive(info.State) {
+		runRecord, err := s.runRead(e.Name())
+		if err != nil || !api.RunActive(runRecord.State) {
 			continue
 		}
-		r := &run{record: info, changed: make(chan struct{}), updated: time.Now()}
-		if info.Mode == api.ModeReplay {
+		r := &run{record: runRecord, changed: make(chan struct{}), updated: time.Now()}
+		if runRecord.Mode == api.ModeReplay {
 			r.record.State = api.RunStateFailed
 		} else {
 			r.record.State = api.RunStateCheckpointed
 		}
 		r.record.Reason = api.ReasonServerStop
 		r.record.Boundary = ""
-		if n := len(info.Turns); n > 0 {
+		if n := len(runRecord.Turns); n > 0 {
 			t := &r.record.Turns[n-1]
 			t.Interrupted = true
 			if t.StartSnapshot != "" {
-				if err := s.snapshotRestore(info.Sandbox, t.StartSnapshot); err != nil {
+				if err := s.snapshotRestore(runRecord.Sandbox, t.StartSnapshot); err != nil {
 					return err
 				}
 			}
-			liveDir := filepath.Join(s.sandboxFolder(info.Sandbox), runLiveDir(info.ID))
-			s.turnFilesCollect(info, n, liveDir, ".interrupted")
+			liveDir := filepath.Join(s.sandboxFolder(runRecord.Sandbox), runLiveDir(runRecord.Identifier))
+			s.turnFilesCollect(runRecord, n, liveDir, ".interrupted")
 			os.RemoveAll(liveDir)
-			if err := s.turnSave(info.ID, *t); err != nil {
+			if err := s.turnSave(runRecord.Identifier, *t); err != nil {
 				return err
 			}
 		}
 		if err := s.runSave(r); err != nil {
 			return err
 		}
-		s.runs[info.ID] = r
+		s.runs[runRecord.Identifier] = r
 	}
 	return nil
 }

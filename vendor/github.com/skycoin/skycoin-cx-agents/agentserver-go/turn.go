@@ -16,7 +16,7 @@ import (
 
 // turnLive is the live state of a turn whose cx process runs.
 type turnLive struct {
-	n int
+	turnIndex int
 	// cancel ends the turn's program, nil until it starts.
 	cancel context.CancelFunc
 	// totals sum the model rounds and tool runs of the turn so far.
@@ -35,8 +35,8 @@ type turnLive struct {
 	resume bool
 }
 
-// processOutputMost caps what a turn's process may print on each stream.
-const processOutputMost = 4 << 20
+// commandOutputMostBytes caps what a turn's process may print on each stream.
+const commandOutputMostBytes = 4 << 20
 
 // outputCapped keeps the first limit bytes written to it.
 type outputCapped struct {
@@ -68,15 +68,15 @@ func childEnvironment() []string {
 // runLiveDir is the run's folder inside the sandbox folder, relative to
 // it. The agent's file tools only take /spiffs/ paths, so no tool of the
 // agent can reach it.
-func runLiveDir(id string) string {
-	return ".agent-run/" + id
+func runLiveDir(runIdentifier string) string {
+	return ".agent-run/" + runIdentifier
 }
 
 // turnBeginLocked adds turn n to the run, makes its run token and marks the
 // run running. The caller has taken the sandbox slot.
 func (s *server) turnBeginLocked(r *run, userRequestText string, images []string) (int, error) {
 	n := len(r.record.Turns) + 1
-	t := api.Turn{N: n, UserRequestText: userRequestText, Images: images, Start: time.Now()}
+	t := api.Turn{TurnIndex: n, UserRequestText: userRequestText, Images: images, Start: time.Now()}
 	r.record.Turns = append(r.record.Turns, t)
 	return n, s.turnPrepareLocked(r, n, r.record.Clock)
 }
@@ -87,18 +87,18 @@ func (s *server) turnBeginLocked(r *run, userRequestText string, images []string
 // model requests match the cached ones.
 func (s *server) turnRerunLocked(r *run, n int) error {
 	t := &r.record.Turns[n-1]
-	partial, err := os.ReadFile(filepath.Join(s.runDir(r.record.ID), fmt.Sprintf("turn-%d.interrupted.tape", n)))
+	partial, err := os.ReadFile(filepath.Join(s.runDir(r.record.Identifier), fmt.Sprintf("turn-%d.interrupted.tape", n)))
 	resume := err == nil && r.record.Mode == api.ModeRecord
 	clock := r.record.Clock
 	if len(clock) == 0 && !resume {
 		clock = []int64{t.Start.Unix()}
 	}
-	*t = api.Turn{N: n, UserRequestText: t.UserRequestText, Images: t.Images, Start: time.Now(), StartSnapshot: t.StartSnapshot}
+	*t = api.Turn{TurnIndex: n, UserRequestText: t.UserRequestText, Images: t.Images, Start: time.Now(), StartSnapshot: t.StartSnapshot}
 	if err := s.turnPrepareLocked(r, n, clock); err != nil {
 		return err
 	}
 	if resume {
-		liveDir := filepath.Join(s.sandboxFolder(r.record.Sandbox), runLiveDir(r.record.ID))
+		liveDir := filepath.Join(s.sandboxFolder(r.record.Sandbox), runLiveDir(r.record.Identifier))
 		if err := os.WriteFile(filepath.Join(liveDir, fmt.Sprintf("turn-%d.tape", n)), partial, 0o600); err != nil {
 			return err
 		}
@@ -118,7 +118,7 @@ func (s *server) turnPrepareLocked(r *run, n int, clock []int64) error {
 	if err != nil {
 		return fail(err)
 	}
-	liveDir := filepath.Join(s.sandboxFolder(r.record.Sandbox), runLiveDir(r.record.ID))
+	liveDir := filepath.Join(s.sandboxFolder(r.record.Sandbox), runLiveDir(r.record.Identifier))
 	if err := os.MkdirAll(liveDir, 0o700); err != nil {
 		return fail(err)
 	}
@@ -140,9 +140,9 @@ func (s *server) turnPrepareLocked(r *run, n int, clock []int64) error {
 	r.token = token
 	r.pauseAsked = false
 	r.stopAsked = false
-	r.turn = &turnLive{n: n, done: make(chan struct{}), clockFile: len(clock) > 0}
+	r.turn = &turnLive{turnIndex: n, done: make(chan struct{}), clockFile: len(clock) > 0}
 	r.changeSignal()
-	if err := s.turnSave(r.record.ID, r.record.Turns[n-1]); err != nil {
+	if err := s.turnSave(r.record.Identifier, r.record.Turns[n-1]); err != nil {
 		return err
 	}
 	return s.runSave(r)
@@ -151,39 +151,39 @@ func (s *server) turnPrepareLocked(r *run, n int, clock []int64) error {
 // turnClientCommand is the ++host-client-command of a run: this program in
 // client mode, which calls the server back with the run token.
 func (s *server) turnClientCommand(run api.Run) string {
-	return fmt.Sprintf("'%s' client -server http://%s -run %s -token-file %s/client.token", s.clientBinary, s.listen, run.ID, runLiveDir(run.ID))
+	return fmt.Sprintf("'%s' client -server http://%s -run %s -token-file %s/client.token", s.clientBinary, s.listen, run.Identifier, runLiveDir(run.Identifier))
 }
 
 // turnArguments are the cx arguments of turn n of a record or live run.
-func (s *server) turnArguments(info api.Run, n int, clockFile, resume bool) []string {
-	mode := info.Mode
+func (s *server) turnArguments(runRecord api.Run, n int, clockFile, resume bool) []string {
+	mode := runRecord.Mode
 	if resume {
 		mode = "resume"
 	}
-	liveDir := runLiveDir(info.ID)
-	client := s.turnClientCommand(info)
+	liveDir := runLiveDir(runRecord.Identifier)
+	client := s.turnClientCommand(runRecord)
 	args := []string{
-		"--sandbox=" + s.sandboxFolder(info.Sandbox),
-		"--executor=" + info.Executor,
+		"--sandbox=" + s.sandboxFolder(runRecord.Sandbox),
+		"--executor=" + runRecord.Executor,
 		fmt.Sprintf("--trace=%s/turn-%d.cxtrace", liveDir, n),
-		s.agentFolder(info.Agent),
-		"++task=" + info.Turns[n-1].UserRequestText,
+		s.agentFolder(runRecord.Agent),
+		"++task=" + runRecord.Turns[n-1].UserRequestText,
 		"++host-calls=" + mode,
 		"++model-backend-url=" + api.BackendURLName,
 		"++host-client-command=" + client,
 	}
-	args = append(s.cxProfileArguments(info, liveDir, n), args...)
-	if images := info.Turns[n-1].Images; len(images) > 0 {
+	args = append(s.cxProfileArguments(runRecord, liveDir, n), args...)
+	if images := runRecord.Turns[n-1].Images; len(images) > 0 {
 		args = append(args, "++image-paths="+strings.Join(images, ","))
 	}
-	if info.Mode == api.ModeRecord {
+	if runRecord.Mode == api.ModeRecord {
 		args = append(args, fmt.Sprintf("++recording-file=%s/turn-%d.tape", liveDir, n), "++recording-stream=1")
 	}
 	if clockFile {
 		args = append(args, fmt.Sprintf("++clock-override-file=%s/turn-%d.clock", liveDir, n))
 	}
-	if len(info.CodeTools) > 0 {
-		args = append(args, "++code-tools-enabled="+strings.Join(info.CodeTools, ","), "++code-tool-command="+client+" tool")
+	if len(runRecord.CodeTools) > 0 {
+		args = append(args, "++code-tools-enabled="+strings.Join(runRecord.CodeTools, ","), "++code-tool-command="+client+" tool")
 	}
 	return args
 }
@@ -192,30 +192,30 @@ func (s *server) turnArguments(info api.Run, n int, clockFile, resume bool) []st
 // own goroutine and frees the sandbox when the turn ends.
 func (s *server) turnRun(r *run, n int) {
 	s.mu.Lock()
-	info := runCopy(r)
+	runRecord := runCopy(r)
 	live := r.turn
 	s.mu.Unlock()
-	folder := s.sandboxFolder(info.Sandbox)
-	foldersErr := s.agentFoldersMake(info.Sandbox, info.Agent)
-	startSnapshot, snapshotErr := s.historyTurnStart(info)
+	folder := s.sandboxFolder(runRecord.Sandbox)
+	foldersErr := s.agentFoldersMake(runRecord.Sandbox, runRecord.Agent)
+	startSnapshot, snapshotErr := s.historyTurnStart(runRecord)
 	if snapshotErr == nil {
 		snapshotErr = foldersErr
 	}
-	stdout := &outputCapped{limit: processOutputMost}
-	stderr := &outputCapped{limit: processOutputMost}
+	stdout := &outputCapped{limit: commandOutputMostBytes}
+	stderr := &outputCapped{limit: commandOutputMostBytes}
 	program := turnProgram{
-		arguments:     s.turnArguments(info, n, live.clockFile, live.resume),
+		arguments:     s.turnArguments(runRecord, n, live.clockFile, live.resume),
 		folder:        folder,
 		stdout:        stdout,
 		stderr:        stderr,
-		clientCommand: s.turnClientCommand(info),
+		clientCommand: s.turnClientCommand(runRecord),
 		clientAnswer: func(ctx context.Context, directory string, operationWords []string) ([]byte, int32) {
 			return s.runClientCommandAnswer(ctx, r, directory, operationWords)
 		},
 	}
 	s.stateEvent(r, "turn_start", fmt.Sprintf("turn %d", n))
-	traceKeep := s.historyLevel(info.Sandbox) == api.HistoryOperations
-	follower := &traceFollower{path: filepath.Join(folder, runLiveDir(info.ID), fmt.Sprintf("turn-%d.cxtrace", n))}
+	traceKeep := s.historyLevel(runRecord.Sandbox) == api.HistoryOperations
+	follower := &traceFollower{path: filepath.Join(folder, runLiveDir(runRecord.Identifier), fmt.Sprintf("turn-%d.cxtrace", n))}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	end := turnProgramEnd{exitCode: -1}
@@ -231,7 +231,7 @@ func (s *server) turnRun(r *run, n int) {
 		s.mu.Unlock()
 	}
 	if end.err == nil {
-		wall := time.AfterFunc(time.Duration(info.WallSeconds)*time.Second, func() {
+		wall := time.AfterFunc(time.Duration(runRecord.WallSeconds)*time.Second, func() {
 			s.turnInterrupt(r, api.ReasonWallLimit)
 		})
 		pollDone := make(chan struct{})
@@ -274,22 +274,22 @@ func (s *server) turnInterrupt(r *run, reason string) {
 // and totals, and moves the run to its next state.
 func (s *server) turnEnd(r *run, n int, end turnProgramEnd, stdout, stderr []byte) {
 	s.mu.Lock()
-	info := runCopy(r)
+	runRecord := runCopy(r)
 	live := r.turn
 	interrupt := live.interrupt
 	s.mu.Unlock()
 	if l, err := s.runLogOpen(r); err == nil {
 		s.eventsWrite(r, l.tracer.ExchangeFinish()...)
 	}
-	dir := s.runDir(info.ID)
-	folder := s.sandboxFolder(info.Sandbox)
-	liveDir := filepath.Join(folder, runLiveDir(info.ID))
-	t := info.Turns[n-1]
+	dir := s.runDir(runRecord.Identifier)
+	folder := s.sandboxFolder(runRecord.Sandbox)
+	liveDir := filepath.Join(folder, runLiveDir(runRecord.Identifier))
+	t := runRecord.Turns[n-1]
 	t.End = time.Now()
 	t.ExitCode = end.exitCode
 	t.Answer = strings.TrimSuffix(string(stdout), "\n")
 	os.WriteFile(filepath.Join(dir, fmt.Sprintf("turn-%d.stdout.txt", n)), stdout, 0o600)
-	if end.err != nil && !isExitError(end.err) {
+	if end.err != nil && !commandExitErrorMatch(end.err) {
 		stderr = append(stderr, []byte("agent-server: "+end.err.Error()+"\n")...)
 	}
 	os.WriteFile(filepath.Join(dir, fmt.Sprintf("turn-%d.stderr.txt", n)), stderr, 0o600)
@@ -304,22 +304,22 @@ func (s *server) turnEnd(r *run, n int, end turnProgramEnd, stdout, stderr []byt
 			t.TapeHash = hashHex(tape)
 		}
 	}
-	s.turnFilesCollect(info, n, liveDir, suffix)
+	s.turnFilesCollect(runRecord, n, liveDir, suffix)
 	os.RemoveAll(liveDir)
 	os.Remove(filepath.Join(folder, "net-request.json"))
 	os.Remove(filepath.Join(folder, "tool-input.json"))
 	t.RecordHead = recordHeadRead(filepath.Join(dir, fmt.Sprintf("turn-%d%s.cxrecord", n, suffix)))
 	t.StartSnapshot = live.startSnapshot
 	if interrupt != "" && live.startSnapshot != "" {
-		if err := s.snapshotRestore(info.Sandbox, live.startSnapshot); err != nil {
+		if err := s.snapshotRestore(runRecord.Sandbox, live.startSnapshot); err != nil {
 			stderr = append(stderr, []byte("agent-server: restore of the turn start: "+err.Error()+"\n")...)
 		}
 	}
 	if interrupt == "" {
-		t.EndSnapshot, _ = s.historyTurnEnd(info, n, live.startSnapshot)
+		t.EndSnapshot, _ = s.historyTurnEnd(runRecord, n, live.startSnapshot)
 	}
 	s.stateEvent(r, "turn_end", fmt.Sprintf("turn %d exit %d", n, t.ExitCode))
-	defer s.runLogClose(info.ID)
+	defer s.runLogClose(runRecord.Identifier)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t.Totals = live.totals
@@ -350,14 +350,14 @@ func (s *server) turnEnd(r *run, n int, end turnProgramEnd, stdout, stderr []byt
 	r.record.Ended = t.End
 	r.token = ""
 	r.turn = nil
-	s.runSlotFreeLocked(info.Sandbox)
-	s.turnSave(info.ID, t)
+	s.runSlotFreeLocked(runRecord.Sandbox)
+	s.turnSave(runRecord.Identifier, t)
 	s.runSave(r)
 	r.changeSignal()
 	close(live.done)
 }
 
-func isExitError(err error) bool {
+func commandExitErrorMatch(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit)
 }
@@ -365,13 +365,13 @@ func isExitError(err error) bool {
 // turnFilesCollect keeps the cx trace of a turn beside the run, and the
 // tape of an interrupted turn, which ++recording-stream wrote up to the point it
 // ended, for a resume.
-func (s *server) turnFilesCollect(info api.Run, n int, liveDir, suffix string) {
+func (s *server) turnFilesCollect(runRecord api.Run, n int, liveDir, suffix string) {
 	keep := []string{"cxtrace", "cxrecord"}
 	if suffix != "" {
 		keep = append(keep, "tape")
 	}
 	for _, kind := range keep {
-		target := filepath.Join(s.runDir(info.ID), fmt.Sprintf("turn-%d%s.%s", n, suffix, kind))
+		target := filepath.Join(s.runDir(runRecord.Identifier), fmt.Sprintf("turn-%d%s.%s", n, suffix, kind))
 		if content, err := os.ReadFile(filepath.Join(liveDir, fmt.Sprintf("turn-%d.%s", n, kind))); err == nil {
 			os.WriteFile(target, content, 0o600)
 		}

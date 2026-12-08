@@ -111,7 +111,7 @@ type Totals struct {
 
 // Turn is one message and the agent's work on it.
 type Turn struct {
-	N               int       `json:"n"`
+	TurnIndex       int       `json:"n"`
 	UserRequestText string    `json:"message"`
 	Images          []string  `json:"images,omitempty"`
 	Start           time.Time `json:"start"`
@@ -128,7 +128,7 @@ type Turn struct {
 
 // Run is the answer of run show and run start.
 type Run struct {
-	ID             string    `json:"id"`
+	Identifier     string    `json:"id"`
 	Sandbox        string    `json:"sandbox"`
 	Agent          string    `json:"agent"`
 	AgentTreeHash  string    `json:"agent_tree_hash"`
@@ -163,17 +163,17 @@ type Run struct {
 
 // RunSummary is one row of run list.
 type RunSummary struct {
-	ID        string    `json:"id"`
-	Sandbox   string    `json:"sandbox"`
-	Agent     string    `json:"agent"`
-	Mode      string    `json:"mode"`
-	State     string    `json:"state"`
-	Turns     int       `json:"turns"`
-	TokensIn  int64     `json:"tokens_in"`
-	TokensOut int64     `json:"tokens_out"`
-	CostUSD   float64   `json:"cost_usd"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
+	Identifier string    `json:"id"`
+	Sandbox    string    `json:"sandbox"`
+	Agent      string    `json:"agent"`
+	Mode       string    `json:"mode"`
+	State      string    `json:"state"`
+	Turns      int       `json:"turns"`
+	TokensIn   int64     `json:"tokens_in"`
+	TokensOut  int64     `json:"tokens_out"`
+	CostUSD    float64   `json:"cost_usd"`
+	Created    time.Time `json:"created"`
+	Updated    time.Time `json:"updated"`
 }
 
 // RunListFilter narrows run list.
@@ -216,7 +216,7 @@ type Replay struct {
 
 // ReplayTurn compares one replayed turn with the original.
 type ReplayTurn struct {
-	N           int    `json:"n"`
+	TurnIndex   int    `json:"n"`
 	Same        bool   `json:"same"`
 	ExitCode    int    `json:"exit_code"`
 	FailureText string `json:"message,omitempty"`
@@ -578,17 +578,17 @@ type CheckValues struct {
 // Check is a determinism check of a run: every turn replayed on each
 // executor, repeats times, from its start snapshot in a scratch folder.
 type Check struct {
-	ID        string        `json:"id"`
-	Run       string        `json:"run"`
-	State     string        `json:"state"`
-	Executors []string      `json:"executors"`
-	Repeats   int           `json:"repeats"`
-	Verdict   string        `json:"verdict,omitempty"`
-	Original  []CheckValues `json:"original"`
-	Results   []CheckValues `json:"results"`
-	First     *ReplayDiffer `json:"first_difference,omitempty"`
-	Created   time.Time     `json:"created"`
-	Ended     time.Time     `json:"ended,omitzero"`
+	Identifier string        `json:"id"`
+	Run        string        `json:"run"`
+	State      string        `json:"state"`
+	Executors  []string      `json:"executors"`
+	Repeats    int           `json:"repeats"`
+	Verdict    string        `json:"verdict,omitempty"`
+	Original   []CheckValues `json:"original"`
+	Results    []CheckValues `json:"results"`
+	First      *ReplayDiffer `json:"first_difference,omitempty"`
+	Created    time.Time     `json:"created"`
+	Ended      time.Time     `json:"ended,omitzero"`
 }
 
 // Check states and verdicts.
@@ -622,7 +622,7 @@ func (c *Client) RunCheck(run string, in CheckStart) (Check, error) {
 	return out, nil
 }
 
-func (c *Client) CheckShow(check string) (Check, error) {
+func (c *Client) RunCheckShow(check string) (Check, error) {
 	var out Check
 	if err := c.call(RouteCheckShow, []string{check}, nil, nil, &out); err != nil {
 		return out, err

@@ -31,16 +31,16 @@ type Usage struct {
 
 // ContentBlock is a text or tool_use block of a reply.
 type ContentBlock struct {
-	Type     string          `json:"type"`
-	Text     string          `json:"text,omitempty"`
-	ID       string          `json:"id,omitempty"`
-	ToolName string          `json:"name,omitempty"`
-	Input    json.RawMessage `json:"input,omitempty"`
+	Type       string          `json:"type"`
+	Text       string          `json:"text,omitempty"`
+	Identifier string          `json:"id,omitempty"`
+	ToolName   string          `json:"name,omitempty"`
+	Input      json.RawMessage `json:"input,omitempty"`
 }
 
 // Reply is a reply of the stub.
 type Reply struct {
-	ID         string         `json:"id"`
+	Identifier string         `json:"id"`
 	Type       string         `json:"type"`
 	Role       string         `json:"role"`
 	Model      string         `json:"model"`
@@ -68,7 +68,7 @@ func ReplyFor(body []byte) (int, []byte, error) {
 		return 0, nil, errors.New("no messages")
 	}
 	tag := RequestHash(body)[:12]
-	reply := Reply{ID: "msg_stub_" + tag, Type: "message", Role: "assistant", Model: req.Model, StopReason: "end_turn"}
+	reply := Reply{Identifier: "msg_stub_" + tag, Type: "message", Role: "assistant", Model: req.Model, StopReason: "end_turn"}
 	last := req.Messages[len(req.Messages)-1]
 
 	text, found := userText(last.Content)
@@ -117,11 +117,11 @@ func ReplyFor(body []byte) (int, []byte, error) {
 
 	lower := strings.ToLower(text)
 	if strings.Contains(lower, "time") {
-		calls = append(calls, ContentBlock{Type: "tool_use", ID: "toolu_" + tag + "_time", ToolName: "get_current_time", Input: json.RawMessage(`{}`)})
+		calls = append(calls, ContentBlock{Type: "tool_use", Identifier: "toolu_" + tag + "_time", ToolName: "get_current_time", Input: json.RawMessage(`{}`)})
 	}
 	if i := strings.Index(text, "/spiffs/"); i >= 0 {
 		path := strings.FieldsFunc(text[i:], func(r rune) bool { return r == ' ' || r == '\n' || r == '?' || r == ',' })[0]
-		calls = append(calls, ContentBlock{Type: "tool_use", ID: "toolu_" + tag + "_read", ToolName: "read_file", Input: pathInput(path)})
+		calls = append(calls, ContentBlock{Type: "tool_use", Identifier: "toolu_" + tag + "_read", ToolName: "read_file", Input: pathInput(path)})
 	}
 	if len(calls) > 0 {
 		reply.StopReason = "tool_use"
@@ -294,7 +294,7 @@ func toolDirectives(text, tag string) []ContentBlock {
 		if json.Compact(&compact, []byte(input)) != nil {
 			continue
 		}
-		calls = append(calls, ContentBlock{Type: "tool_use", ID: fmt.Sprintf("toolu_%s_%d", tag, len(calls)+1), ToolName: toolName, Input: json.RawMessage(compact.Bytes())})
+		calls = append(calls, ContentBlock{Type: "tool_use", Identifier: fmt.Sprintf("toolu_%s_%d", tag, len(calls)+1), ToolName: toolName, Input: json.RawMessage(compact.Bytes())})
 	}
 }
 

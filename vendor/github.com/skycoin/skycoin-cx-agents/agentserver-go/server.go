@@ -20,16 +20,16 @@ import (
 	api "github.com/skycoin/skycoin-cx-agents/agent-server-api-go"
 )
 
-// dataFormat is the version of the data folder layout in server.txt.
-const dataFormat = "1"
+// stateFolderLayoutVersionText is the version of the data folder layout in server.txt.
+const stateFolderLayoutVersionText = "1"
 
 type server struct {
-	options   serverOptions
-	dataDir   string
-	agentsDir string
-	cxPath    string
-	cxVersion string
-	cxWasm    string
+	options     serverOptions
+	stateFolder string
+	agentsDir   string
+	cxPath      string
+	cxVersion   string
+	cxWasm      string
 	// cxFeatures are the T55 and trace flags cx has (T58k).
 	cxFeatures   map[string]bool
 	listen       string
@@ -74,13 +74,13 @@ type server struct {
 func serverOpen(options serverOptions) (*server, error) {
 	s := &server{options: options, sandboxRuns: map[string]string{}, runs: map[string]*run{}, caches: map[string]*modelCache{}, stamps: map[string]map[string]fileStamp{}, logs: map[string]*runLog{}, checks: map[string]*api.Check{}, allowOrigins: map[string]bool{}}
 	var err error
-	if s.dataDir, err = filepath.Abs(options.dataDir); err != nil {
+	if s.stateFolder, err = filepath.Abs(options.stateFolder); err != nil {
 		return nil, err
 	}
-	if err := s.dataDirPrepare(); err != nil {
+	if err := s.stateFolderPrepare(); err != nil {
 		return nil, err
 	}
-	if s.token, err = tokenLoad(filepath.Join(s.dataDir, "api.token"), options.tokenRotate); err != nil {
+	if s.token, err = tokenLoad(filepath.Join(s.stateFolder, "api.token"), options.tokenRotate); err != nil {
 		return nil, err
 	}
 	for _, origin := range strings.Split(options.allowOrigin, ",") {
@@ -121,46 +121,46 @@ func serverOpen(options serverOptions) (*server, error) {
 	return s, nil
 }
 
-func (s *server) dataDirPrepare() error {
-	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
+func (s *server) stateFolderPrepare() error {
+	if err := os.MkdirAll(s.stateFolder, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(s.dataDir, 0o700); err != nil {
+	if err := os.Chmod(s.stateFolder, 0o700); err != nil {
 		return err
 	}
 	for _, dir := range []string{"objects", "snapshots", "cache", "sandboxes", "runs", "checks"} {
-		if err := os.MkdirAll(filepath.Join(s.dataDir, dir), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(s.stateFolder, dir), 0o700); err != nil {
 			return err
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(s.dataDir, "scratch")); err != nil {
+	if err := os.RemoveAll(filepath.Join(s.stateFolder, "scratch")); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(s.dataDir, "scratch"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.stateFolder, "scratch"), 0o700); err != nil {
 		return err
 	}
-	serverFile := filepath.Join(s.dataDir, "server.txt")
+	serverFile := filepath.Join(s.stateFolder, "server.txt")
 	existing, err := settingsRead(serverFile)
 	if err == nil {
-		if format := existing.get("format"); format != dataFormat {
-			return fmt.Errorf("data folder %s has format %q, this server reads %q", s.dataDir, format, dataFormat)
+		if format := existing.getText("format"); format != stateFolderLayoutVersionText {
+			return fmt.Errorf("data folder %s has format %q, this server reads %q", s.stateFolder, format, stateFolderLayoutVersionText)
 		}
 		return nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return settingsWrite(serverFile, settingsMake().set("format", dataFormat).setTime("created", time.Now()).set("server_version", serverVersion()))
+	return settingsWrite(serverFile, settingsMake().set("format", stateFolderLayoutVersionText).setTime("created", time.Now()).set("server_version", serverVersion()))
 }
 
 // tokenLoad reads the API token, or writes a new one of 32 random bytes in
 // hex. It refuses a token file that group or others can read.
 func tokenLoad(path string, rotate bool) (string, error) {
 	if !rotate {
-		info, err := os.Stat(path)
+		tokenFileStat, err := os.Stat(path)
 		if err == nil {
-			if info.Mode().Perm()&0o077 != 0 {
-				return "", fmt.Errorf("%s is readable by group or others (mode %v), chmod 600 it", path, info.Mode().Perm())
+			if tokenFileStat.Mode().Perm()&0o077 != 0 {
+				return "", fmt.Errorf("%s is readable by group or others (mode %v), chmod 600 it", path, tokenFileStat.Mode().Perm())
 			}
 			content, err := os.ReadFile(path)
 			if err != nil {
@@ -189,12 +189,12 @@ func randomHex(n int) (string, error) {
 }
 
 func serverVersion() string {
-	info, found := debug.ReadBuildInfo()
+	buildRecord, found := debug.ReadBuildInfo()
 	if !found {
 		return "unknown"
 	}
-	version := info.Main.Version
-	for _, setting := range info.Settings {
+	version := buildRecord.Main.Version
+	for _, setting := range buildRecord.Settings {
 		if setting.Key == "vcs.revision" && len(setting.Value) >= 12 {
 			version += " " + setting.Value[:12]
 		}
@@ -337,8 +337,8 @@ func (s *server) mux() *http.ServeMux {
 		api.RouteRunClientTool:    s.runClientTool,
 		api.RouteRunClientHead:    s.runClientHead,
 	}
-	for route, handler := range routes {
-		mux.Handle(route.Pattern(), handler)
+	for route, routeEndpoint := range routes {
+		mux.Handle(route.Pattern(), routeEndpoint)
 	}
 	mux.Handle("GET /", s.webguiServe())
 	return mux
@@ -349,24 +349,24 @@ func (s *server) serverShow(w http.ResponseWriter, r *http.Request) error {
 	active := len(s.sandboxRuns)
 	s.mu.Unlock()
 	return jsonWrite(w, http.StatusOK, api.Server{
-		Version:    s.version,
-		AgentsDir:  s.agentsDir,
-		CX:         s.cxPath,
-		CXVersion:  s.cxVersion,
-		Executors:  s.executors(),
-		CXFeatures: s.cxFeatureList(),
-		DataDir:    s.dataDir,
-		Listen:     s.listen,
-		RunsActive: active,
-		CacheBytes: s.cacheFileBytes(),
+		Version:     s.version,
+		AgentsDir:   s.agentsDir,
+		CX:          s.cxPath,
+		CXVersion:   s.cxVersion,
+		Executors:   s.executors(),
+		CXFeatures:  s.cxFeatureList(),
+		StateFolder: s.stateFolder,
+		Listen:      s.listen,
+		RunsActive:  active,
+		CacheBytes:  s.cacheFileBytes(),
 	})
 }
 
 // cacheFileBytes is the size of the shared model cache file.
 func (s *server) cacheFileBytes() int64 {
-	info, err := os.Stat(filepath.Join(s.dataDir, "cache", "model.bolt"))
+	cacheFileStat, err := os.Stat(filepath.Join(s.stateFolder, "cache", "model.bolt"))
 	if err != nil {
 		return 0
 	}
-	return info.Size()
+	return cacheFileStat.Size()
 }

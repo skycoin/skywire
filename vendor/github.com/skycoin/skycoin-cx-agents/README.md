@@ -28,7 +28,8 @@ is the full reference.
 
 ## Quick start
 
-Needs Go 1.27.4 or newer, make, a C compiler and libcjson.
+Needs Go 1.27.4 or newer, make, a C compiler and libcjson. `make test-wasm`
+also needs Node, and `make server` and `make webgui` need TinyGo.
 
 ```
 git clone https://github.com/skycoin/skycoin-cx-agents

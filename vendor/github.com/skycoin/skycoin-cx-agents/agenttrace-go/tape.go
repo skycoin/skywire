@@ -34,8 +34,8 @@ func TapeEventsRead(r io.Reader, agent string) ([]Event, error) {
 			events = append(events, Event{Kind: KindRun, Source: SourceTape, Agent: agent, Mode: "replay", Task: fields[len(fields)-1]})
 		case "net-image":
 			if len(fields) == 5 {
-				size, _ := strconv.Atoi(fields[3])
-				images = append(images, Image{Path: fields[1], SHA256: fields[2], Bytes: size, MediaType: fields[4]})
+				imageSizeBytes, _ := strconv.Atoi(fields[3])
+				images = append(images, Image{Path: fields[1], SHA256: fields[2], Bytes: imageSizeBytes, MediaType: fields[4]})
 			}
 		case "net-request":
 			if len(fields) == 3 {

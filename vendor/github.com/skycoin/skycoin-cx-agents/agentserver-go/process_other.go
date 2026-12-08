@@ -4,9 +4,9 @@ package agentserver
 
 import "os/exec"
 
-func processGroupSet(cmd *exec.Cmd) {}
+func commandGroupSet(cmd *exec.Cmd) {}
 
-func processGroupEnd(cmd *exec.Cmd) {
+func commandGroupEnd(cmd *exec.Cmd) {
 	if cmd.Process != nil {
 		cmd.Process.Kill()
 	}

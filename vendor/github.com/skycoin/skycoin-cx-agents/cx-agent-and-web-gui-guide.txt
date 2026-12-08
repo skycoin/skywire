@@ -18,6 +18,7 @@ Contents
   2.  What you need
   3.  Install and build
   4.  Start the web GUI
+  4A. The web GUI inside a skywire visor
   5.  Your first run, step by step
   6.  What each screen shows
   7.  The same steps with the CLI
@@ -39,8 +40,11 @@ Skycoin language. Beside it are femtoclaw, mimiclaw and zclaw, three
 smaller agents ported to CX from C, which are kept as reference agents.
 They all speak to the model the same way.
 
-The agents only see one folder, called /spiffs. They cannot touch other
-files on your computer.
+The agents' file tools only see one folder, called /spiffs. It is the
+spiffs folder inside the agent's folder: inside the sandbox when the
+server runs the agent, or inside the folder you run cx-agent from. The
+tools refuse paths that leave it. The agent itself runs as a cx process
+with your user's rights, so treat its folder as yours.
 
 agent-server runs agents for you. It keeps each agent in its own folder,
 called a sandbox. It records everything the agent does, so you can see
@@ -59,6 +63,7 @@ the terminal UI, shown later in this guide.
   Linux. macOS and Windows may work but were not tested for this guide.
   Go 1.27.4 or newer. Check with: go version
   make and git.
+  TinyGo, for make server, which builds the web GUI with it.
   A web browser.
 
 make test also needs a C compiler and libcjson. This guide does not use
@@ -77,6 +82,13 @@ Get the code:
 Build cx, the tools and the server:
 
     make cx tools server
+
+Without TinyGo, build the server with Go instead of make server. It
+then holds the GUI that is committed in the repository:
+
+    go build -o build/agent-server/agent-server ./agent-server-main-go
+
+    go build -o build/agent-server/agent-server-cli ./agent-server-cli-main-go
 
 This made five programs:
 
@@ -115,6 +127,41 @@ own terminal. Press Ctrl+C in that terminal to stop it.
 If port 18090 is already used, pick another one:
 
     build/agent-server/agent-server -listen 127.0.0.1:18391
+
+======================================================================
+4A. THE WEB GUI INSIDE A SKYWIRE VISOR
+======================================================================
+
+A skywire visor can run agent-server for you as an app, with cx and
+cx-agent built in. You do not need to build anything or install cx.
+This is on skywire develop and comes with the next skywire release
+after v1.3.117.
+
+Add the app once, then start it:
+
+    skywire cli visor app add agent-server agent-server
+
+    skywire cli visor app start agent-server
+
+Check that it runs:
+
+    skywire cli visor app ls
+
+The app listens on 127.0.0.1:18090 of the computer the visor runs on.
+It is off at startup unless you turn on auto start for it.
+
+To open the GUI, open the hypervisor UI, go to the apps list and click
+the open icon beside agent-server. It opens the GUI with the token
+already filled in. The token is the app's one time password, so do not
+share it or post it.
+
+Everything in sections 5 and 6 works the same in this GUI. The data
+(sandboxes, runs, history) is kept in the visor's local folder, under
+agent-server.
+
+A model key can stay on another visor. Put that visor's .dmsg address
+as the upstream in the backends file and give the section a "proxy"
+line, as section 10.2 says.
 
 ======================================================================
 5. YOUR FIRST RUN, STEP BY STEP
@@ -503,8 +550,11 @@ set another one:
 
     $C run start -sandbox first-try -backend haiku -max-cost-usd 0.20 -message 'Write /spiffs/hello.cx that prints Hello'
 
-When a run reaches the limit it pauses with the reason cost_limit. To
-let it spend more, resume it with a new limit:
+It is a soft limit. Before each model request the server compares what
+the run has spent so far with the limit. The request that crosses the
+limit is still made and paid for, so a run can end a little above it.
+The run then pauses with the reason cost_limit before its next request.
+To let it spend more, resume it with a new limit:
 
     $C run resume RUN -max-cost-usd 0.50
 

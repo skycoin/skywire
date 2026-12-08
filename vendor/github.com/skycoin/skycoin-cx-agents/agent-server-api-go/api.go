@@ -18,9 +18,9 @@ const ListenDefault = "127.0.0.1:18090"
 // cx and under the existing tests.
 const BackendURLName = "http://127.0.0.1:18080"
 
-// DataDirDefault is $XDG_DATA_HOME/agent-server, or
+// StateFolderDefault is $XDG_DATA_HOME/agent-server, or
 // ~/.local/share/agent-server.
-func DataDirDefault() string {
+func StateFolderDefault() string {
 	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
 		return filepath.Join(dir, "agent-server")
 	}
@@ -33,7 +33,7 @@ func DataDirDefault() string {
 
 // TokenFileDefault is the API token file of the default data folder.
 func TokenFileDefault() string {
-	return filepath.Join(DataDirDefault(), "api.token")
+	return filepath.Join(StateFolderDefault(), "api.token")
 }
 
 // Error codes. They are fixed for life and never reused.
@@ -116,16 +116,16 @@ func ErrorMake(code, format string, args ...any) *Error {
 
 // Server is the answer of GET /v1/server.
 type Server struct {
-	Version    string   `json:"version"`
-	AgentsDir  string   `json:"agents_dir"`
-	CX         string   `json:"cx"`
-	CXVersion  string   `json:"cx_version"`
-	Executors  []string `json:"executors"`
-	CXFeatures []string `json:"cx_features"`
-	DataDir    string   `json:"data_dir"`
-	Listen     string   `json:"listen"`
-	RunsActive int      `json:"runs_active"`
-	CacheBytes int64    `json:"cache_bytes"`
+	Version     string   `json:"version"`
+	AgentsDir   string   `json:"agents_dir"`
+	CX          string   `json:"cx"`
+	CXVersion   string   `json:"cx_version"`
+	Executors   []string `json:"executors"`
+	CXFeatures  []string `json:"cx_features"`
+	StateFolder string   `json:"data_dir"`
+	Listen      string   `json:"listen"`
+	RunsActive  int      `json:"runs_active"`
+	CacheBytes  int64    `json:"cache_bytes"`
 }
 
 // Backend is one model backend of the backends file. The key is never in

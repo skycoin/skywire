@@ -26,12 +26,12 @@ func ImagesRedact(request []byte) ([]byte, []Image) {
 	var images []Image
 	redacted := imageBase64Pattern.ReplaceAllFunc(request, func(source []byte) []byte {
 		match := imageBase64Pattern.FindSubmatch(source)
-		data, err := base64.StdEncoding.DecodeString(string(match[2]))
+		imageBytes, err := base64.StdEncoding.DecodeString(string(match[2]))
 		if err != nil {
-			data = match[2]
+			imageBytes = match[2]
 		}
-		sum := sha256.Sum256(data)
-		image := Image{SHA256: hex.EncodeToString(sum[:]), Bytes: len(data), MediaType: string(match[1])}
+		sum := sha256.Sum256(imageBytes)
+		image := Image{SHA256: hex.EncodeToString(sum[:]), Bytes: len(imageBytes), MediaType: string(match[1])}
 		images = append(images, image)
 		return fmt.Appendf(nil, `{"type":"base64","media_type":%q,"sha256":%q,"bytes":%d}`, image.MediaType, image.SHA256, image.Bytes)
 	})

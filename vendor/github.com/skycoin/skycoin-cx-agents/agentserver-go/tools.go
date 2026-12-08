@@ -18,33 +18,33 @@ import (
 // The run_cx code tool, run by the server (question 13). Its output has the
 // form and limits of backendstore tool, so an agent sees the same text.
 const (
-	toolOutputMost       = 7000
-	toolProgramTimeout   = 20 * time.Second
-	toolProgramPrintMost = 1 << 20
+	toolOutputMost            = 7000
+	toolProgramTimeoutSeconds = 20
+	toolProgramPrintMost      = 1 << 20
 )
 
 // toolResult is one tool run, for the proc event of the log.
 type toolResult struct {
-	toolName string
-	command  []string
-	exitCode int
-	stdout   string
-	stderr   string
-	runError string
-	start    time.Time
-	duration time.Duration
+	toolName           string
+	command            []string
+	exitCode           int
+	stdout             string
+	stderr             string
+	runError           string
+	start              time.Time
+	elapsedNanoseconds int64
 }
 
 // toolRun runs code tool name of the run on a copy of its spiffs/ and
 // returns what the tool prints.
 func (s *server) toolRun(r *run, toolName string, input []byte) (string, error) {
 	s.mu.Lock()
-	info := runCopy(r)
+	runRecord := runCopy(r)
 	s.mu.Unlock()
-	if !containsString(info.CodeTools, toolName) {
-		return "", api.ErrorMake(api.CodePolicyRefused, "run %s has no code tool %q", info.ID, toolName)
+	if !containsString(runRecord.CodeTools, toolName) {
+		return "", api.ErrorMake(api.CodePolicyRefused, "run %s has no code tool %q", runRecord.Identifier, toolName)
 	}
-	toolRunResult := s.toolRunCx(info, input)
+	toolRunResult := s.toolRunCx(runRecord, input)
 	s.toolEvent(r, toolRunResult)
 	return toolRunResult.output(), nil
 }
@@ -60,9 +60,9 @@ func (t toolResult) output() string {
 	return textCut(fmt.Sprintf("exit code %d\nstdout:\n%s\nstderr:\n%s", t.exitCode, textCut(t.stdout, 4000), textCut(stderr, 2500)), toolOutputMost)
 }
 
-func (s *server) toolRunCx(info api.Run, input []byte) toolResult {
+func (s *server) toolRunCx(runRecord api.Run, input []byte) toolResult {
 	toolRunResult := toolResult{toolName: "run_cx", start: time.Now()}
-	defer func() { toolRunResult.duration = time.Since(toolRunResult.start) }()
+	defer func() { toolRunResult.elapsedNanoseconds = time.Since(toolRunResult.start).Nanoseconds() }()
 	if s.cxPath == "" {
 		// The turn that calls the tool holds the cx built in until it ends.
 		toolRunResult.runError = "run_cx needs a cx binary, and this server has none (give -cx)"
@@ -88,15 +88,19 @@ func (s *server) toolRunCx(info api.Run, input []byte) toolResult {
 			toolRunResult.runError = f + " is not a file below /spiffs/"
 			return toolRunResult
 		}
+		if strings.HasPrefix(clean, "-") {
+			toolRunResult.runError = f + " starts with -, which cx would read as a flag"
+			return toolRunResult
+		}
 		files = append(files, filepath.FromSlash(clean))
 	}
-	copyDir, err := os.MkdirTemp(filepath.Join(s.dataDir, "scratch"), "tool-")
+	copyDir, err := os.MkdirTemp(filepath.Join(s.stateFolder, "scratch"), "tool-")
 	if err != nil {
 		toolRunResult.runError = err.Error()
 		return toolRunResult
 	}
 	defer os.RemoveAll(copyDir)
-	if err := os.CopyFS(copyDir, os.DirFS(s.sandboxSpiffs(info.Sandbox))); err != nil {
+	if err := os.CopyFS(copyDir, os.DirFS(s.sandboxSpiffs(runRecord.Sandbox))); err != nil {
 		toolRunResult.runError = err.Error()
 		return toolRunResult
 	}
@@ -106,9 +110,14 @@ func (s *server) toolRunCx(info api.Run, input []byte) toolResult {
 			return toolRunResult
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolProgramTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), toolProgramTimeoutSeconds*time.Second)
 	defer cancel()
-	command := append([]string{"--enable=file"}, files...)
+	// cx reads no flag after the first ./ operand. Its -- is not usable,
+	// because its source argument parser skips the word after one.
+	command := []string{"--enable=file"}
+	for _, f := range files {
+		command = append(command, "."+string(filepath.Separator)+f)
+	}
 	for _, arg := range args.Args {
 		command = append(command, "++"+arg)
 	}
@@ -128,7 +137,7 @@ func (s *server) toolRunCx(info api.Run, input []byte) toolResult {
 	case stdout.text.Len() >= toolProgramPrintMost || stderr.text.Len() >= toolProgramPrintMost:
 		err = fmt.Errorf("cx printed more than %d bytes and was stopped", toolProgramPrintMost)
 	case ctx.Err() != nil:
-		err = fmt.Errorf("cx ran longer than %s and was stopped", toolProgramTimeout)
+		err = fmt.Errorf("cx ran longer than %s and was stopped", toolProgramTimeoutSeconds*time.Second)
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
