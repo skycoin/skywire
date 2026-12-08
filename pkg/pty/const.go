@@ -8,6 +8,10 @@ const (
 	PtyProxyURI = "dmsgpty/proxy"
 )
 
+// VisorRPCMagic starts a pty proxy connection on the visor RPC port, where
+// the visor's cmux routes it to the dmsgpty host instead of net/rpc.
+const VisorRPCMagic = "SKYPTY"
+
 const (
 	// DefaultCLINet for windows
 	DefaultCLINet = "unix"

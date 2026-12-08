@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -107,9 +108,9 @@ func init() {
 	ptyStartCmd.Flags().BoolVar(&ptyViaVisor, "via-visor", false,
 		"borrow local visor's secret key from "+visorconfig.SkywireConfig()+" for the --via noise handshake (--sk wins if set)")
 	ptyStartCmd.Flags().StringVar(&ptyTransport, "transport", "auto",
-		"transport: auto (local dmsgpty-host proxy) | dmsg (same path) | tcp (direct-TCP, needs a host:port target); skynet is exec-only")
+		"transport: auto (dmsg through the local visor) | dmsg (same path) | tcp (direct-TCP, needs a host:port target); skynet is exec-only")
 	ptyStartCmd.Flags().BoolVar(&ptyStandalone, "standalone", false,
-		"(not supported for pty start yet — accepted for vocabulary parity; errors if set)")
+		"connect to the dmsgpty host's own CLI socket (pty.cliaddr) instead of the visor RPC; needs access to that socket")
 	ptyStartCmd.Flags().BoolVar(&ptyVisorKey, "visor-key", false,
 		"borrow the local visor's SK from "+visorconfig.SkywireConfig()+" for the tcp noise handshake (default false: opt-in; --sk wins)")
 	_ = ptyStartCmd.Flags().MarkHidden("via-visor") //nolint:errcheck
@@ -180,9 +181,6 @@ var ptyStartCmd = &cobra.Command{
 		ctx, cancel := cmdutil.SignalContext(context.Background(), nil)
 		defer cancel()
 
-		if ptyStandalone {
-			return fmt.Errorf("pty start: --standalone not supported yet (no standalone-dmsg start path); use the default (via the local dmsgpty-host) or --transport tcp / --via for direct-TCP")
-		}
 		useVisorKey := resolveVisorKeyBorrow(cmd, ptyVisorKey, ptyViaVisor)
 
 		// Normalize the target. A tcp://<pk>@host:port positional or the
@@ -236,8 +234,32 @@ var ptyStartCmd = &cobra.Command{
 		cli := pty.DefaultCLI()
 		addr := internal.ParsePK(cmd.Flags(), "pk", args[0])
 		port, _ := strconv.ParseUint(ptyPort, 10, 16) //nolint:errcheck
-		return cli.StartRemotePty(ctx, addr, uint16(port), pty.DefaultCmd)
+		// The default rides the visor RPC port, which needs no access to the
+		// root-owned dmsgpty socket. --standalone keeps the socket path, for
+		// a dmsgpty host that runs without a visor.
+		if ptyStandalone {
+			return cli.StartRemotePty(ctx, addr, uint16(port), pty.DefaultCmd)
+		}
+		cli.Dial = ptyVisorRPCDial
+		err = cli.StartRemotePty(ctx, addr, uint16(port), pty.DefaultCmd)
+		if err != nil && strings.Contains(err.Error(), "rejected") {
+			return fmt.Errorf("pty start: %w (either %s's whitelist does not allow this visor, or it is this visor's own key, which needs pty.allow_rpc_exec=true or --standalone)", err, addr)
+		}
+		return err
 	},
+}
+
+// ptyVisorRPCDial opens a pty proxy connection on the visor RPC port.
+func ptyVisorRPCDial() (net.Conn, error) {
+	conn, err := vnet.DialTimeout("tcp", ptyRpcAddr, 5*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("RPC connection failed; is skywire running?: %w", err)
+	}
+	if _, err := conn.Write([]byte(pty.VisorRPCMagic)); err != nil {
+		_ = conn.Close() //nolint:errcheck
+		return nil, err
+	}
+	return conn, nil
 }
 
 var ptyExecCmd = &cobra.Command{

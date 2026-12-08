@@ -90,6 +90,7 @@ func (h *hostMux) ServeConn(ctx context.Context, conn net.Conn) error {
 		}
 		rpcS := rpc.NewServer()
 		if err := entry.fn(ctx, uri, rpcS); err != nil {
+			_ = writeResponse(conn, err) //nolint:errcheck
 			return err
 		}
 		if err := writeResponse(conn, nil); err != nil {
