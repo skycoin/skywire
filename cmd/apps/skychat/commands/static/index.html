@@ -4363,6 +4363,24 @@
       display: none;
     }
 
+    /* The message list is the exception: in a long history the reader
+       needs to see where they are and how far back it goes. A thin bar,
+       over a transparent track, in a grey that reads on both themes. */
+    #messages {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(128, 128, 128, 0.5) transparent;
+    }
+
+    #messages::-webkit-scrollbar {
+      display: block;
+      width: 6px;
+    }
+
+    #messages::-webkit-scrollbar-thumb {
+      background: rgba(128, 128, 128, 0.5);
+      border-radius: 3px;
+    }
+
     /* ---- Compose button + its three-option menu ------------------ */
 
     .start-btn {
@@ -13653,27 +13671,32 @@
         }
       }
 
-      // loadGroupHistory loads the NEWEST page of a group's backlog when the
-      // local buffer is empty. Group messages aren't cached in localStorage
-      // (the visor's history store is the source of truth), so this runs on
-      // each open of an empty thread; silent if group history is disabled.
+      // loadGroupHistory loads the NEWEST page of a group's backlog once per
+      // group. Group messages aren't cached in localStorage (the visor's
+      // history store is the source of truth); silent if group history is
+      // disabled.
+      //
+      // Messages that arrived live before the group was opened are merged
+      // into the page, not a reason to skip it: skipping left such a group
+      // with only those messages and no cursor, so scrolling back loaded
+      // nothing either.
       //
       // Older pages are not fetched here. They arrive as the reader scrolls
       // back — see _onMessagesScroll — which is what makes a channel with a
       // deep backlog open instantly instead of pulling all of it first.
       loadGroupHistory(id) {
-        if (this.messages[id] && this.messages[id].length > 0) return;
         const st = this._histState(id);
+        if (st.loaded || st.loading) return;
         st.loading = true;
         fetch(`/group/${id}/history?limit=${Chat.groupHistoryChunk}`)
           .then(res => res.ok ? res.json() : null)
           .then(msgs => {
             st.loading = false;
+            st.loaded = true;
             if (!msgs || !msgs.length) { st.done = true; return; }
-            if (this.messages[id].length > 0) return;
             const { rows, oldest } = this._groupHistoryRows(id, msgs);
-            this.messages[id] = rows;
-            this.messagesQuantity[id] = msgs.length;
+            this.messages[id] = this._groupRowsMerge(rows, this.messages[id] || []);
+            this.messagesQuantity[id] = this.messages[id].length;
             st.cursor = oldest;
             // A short page means the store had nothing more to give.
             if (msgs.length < Chat.groupHistoryChunk) st.done = true;
@@ -13683,6 +13706,21 @@
             st.loading = false;
             console.debug('group history skipped:', e.message);
           });
+      }
+
+      // _groupRowsMerge joins a history page with the messages already held,
+      // in time order. A held message the page also has is dropped: by its
+      // feed timestamp, or by sender and text for an own bubble still waiting
+      // for its echo. Date dividers are dropped too; _redrawGroup redraws them.
+      _groupRowsMerge(rows, held) {
+        const seen = new Set(rows.filter(r => r.tsNano != null).map(r => String(r.tsNano)));
+        const extra = held.filter(m => {
+          if (m.date) return false;
+          if (m.tsNano != null) return !seen.has(String(m.tsNano));
+          return !rows.some(r => r.from === m.from && r.text === m.text);
+        });
+        const time = m => (m.ts instanceof Date ? m.ts.getTime() : 0);
+        return rows.concat(extra).sort((a, b) => time(a) - time(b));
       }
 
       // loadOlderGroupHistory fetches the page before what we hold and
@@ -16356,18 +16394,17 @@
         }
         if (!this.messages[remotePk]) this.messages[remotePk] = [];
 
-        let needsDate = false;
+        // A divider goes before the first message of each day, by the
+        // message's own time. Comparing with today and labeling with today
+        // put a "today" divider before every older message a backfill added.
+        const msgDay = msg.ts instanceof Date ? msg.ts : new Date();
         const msgs = this.messages[remotePk];
-        if (msgs.length === 0 || msgs[msgs.length - 1].date) {
-          needsDate = true;
-        } else {
-          const lastDate = msgs[msgs.length - 1].ts;
-          const now = new Date();
-          needsDate = lastDate.toDateString() !== now.toDateString();
-        }
+        const last = msgs[msgs.length - 1];
+        const lastDay = last ? (last.date || last.ts) : null;
+        const needsDate = !(lastDay instanceof Date) || lastDay.toDateString() !== msgDay.toDateString();
 
         if (needsDate) {
-          const dateMsg = { date: new Date() };
+          const dateMsg = { date: msgDay };
           this.messages[remotePk].push(dateMsg);
           if (remotePk === this.activeKey()) this._showMessage(dateMsg);
         }

@@ -354,6 +354,9 @@ templ chatFile(f ChatFile) {
 		if f.Thumb != "" {
 			<a href={ templ.SafeURL(f.URL) } target="_blank" rel="noopener"><img class="tg-thumb" src={ f.Thumb } alt={ f.Name } loading="lazy"/></a>
 		}
+		if f.Video != "" {
+			<video class="tg-video" src={ f.Video } controls preload="metadata" playsinline></video>
+		}
 		<div class="tg-file-row">
 			<span class="mi tg-file-icon">description</span>
 			<div class="tg-file-text">
