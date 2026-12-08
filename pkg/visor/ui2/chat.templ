@@ -129,7 +129,7 @@ templ chatAvatar(id, name, img, size string) {
 	<span class={ "tg-av", chatHue(id), size } aria-hidden="true">
 		{ chatInitials(name, id) }
 		if img != "" {
-			<img src={ img } alt="" loading="lazy"/>
+			<img src={ chatAvatarURL(img) } alt="" loading="lazy"/>
 		}
 	</span>
 }
