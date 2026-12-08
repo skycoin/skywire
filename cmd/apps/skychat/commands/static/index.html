@@ -7295,6 +7295,7 @@
         this._lbInit();
 
         this.loadData();
+        this._recipientsSort();
         this.recipients.forEach(r => this._addRecipient(r));
         this._sseSubscribe();
         this.syncPairedFromVisor();
@@ -16418,7 +16419,49 @@
         } else {
           this.saveChat(remotePk);
           this.updatePreview(remotePk, msg);
+          this._recipientToTop(remotePk);
         }
+      }
+
+      // _recipientLastTime is the time of a chat's newest message, 0 if none.
+      _recipientLastTime(pk) {
+        const last = (this.messages[pk] || []).filter(m => m && !m.date && m.ts instanceof Date).pop();
+        return last ? last.ts.getTime() : 0;
+      }
+
+      // _recipientToTop moves a chat that just got its newest message to the
+      // top of its list, so recent chats are first, as in other messengers.
+      _recipientToTop(pk) {
+        if (this.recipients[0] === pk) return;
+        const time = this._recipientLastTime(pk);
+        if (this.recipients.some(r => r !== pk && this._recipientLastTime(r) > time)) {
+          this._recipientsSort();
+          return;
+        }
+        this.recipients = [pk].concat(this.recipients.filter(r => r !== pk));
+        this.saveRecipients();
+        document.querySelectorAll('#recipients .recipient-item, #requests .recipient-item').forEach(item => {
+          const row = item.closest('li');
+          if (item.dataset.pk === pk && row) row.parentNode.prepend(row);
+        });
+      }
+
+      // _recipientsSort orders the chats newest first, in memory and on screen.
+      _recipientsSort() {
+        const time = new Map(this.recipients.map(r => [r, this._recipientLastTime(r)]));
+        this.recipients = this.recipients.slice().sort((a, b) => time.get(b) - time.get(a));
+        this.saveRecipients();
+        ['recipients', 'requests'].forEach(id => {
+          const list = document.getElementById(id);
+          if (!list) return;
+          const rowTime = row => {
+            const item = row.querySelector('.recipient-item');
+            return (item && time.get(item.dataset.pk)) || 0;
+          };
+          const rows = Array.from(list.querySelectorAll(':scope > li'));
+          rows.sort((a, b) => rowTime(b) - rowTime(a));
+          rows.forEach(row => list.appendChild(row));
+        });
       }
 
       // _afterRemoval points a chat row's preview at what is left of the
