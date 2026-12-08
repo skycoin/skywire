@@ -629,6 +629,7 @@ a.tg-menu-item { text-decoration: none; }
 .tg-fwd .mi { font-size: 16px; }
 .tg-file { margin: 2px 0 4px; }
 .tg-thumb { display: block; max-width: 100%; max-height: 260px; border-radius: 10px; margin-bottom: 4px; }
+.tg-video { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; margin-bottom: 4px; background: #000; }
 .tg-file-row { display: flex; align-items: center; gap: 8px; }
 .tg-file-icon { width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--accent-fg); }
 .tg-msg.out .tg-file-icon { background: var(--accent-fg); color: var(--accent); }

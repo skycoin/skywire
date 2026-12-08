@@ -533,6 +533,7 @@ type ChatFile struct {
 	Limit  int64  // the size limit a "refused-size" file was over
 	URL    string // the download through the hypervisor's skychat proxy
 	Thumb  string // a thumbnail, for an image
+	Video  string // the URL a video element plays, for a video
 }
 
 // chatFileStatus is a file's status for its card. A refusal names the limit.
@@ -625,12 +626,19 @@ func (c Chat) fileOf(m ChatMsg) ChatFile {
 	if name := strings.TrimPrefix(m.FileURL, "/files/"); name != m.FileURL && name != "" && !strings.Contains(name, "/") {
 		proxy := "api/visors/" + c.PK + "/skychat/proxy/"
 		f.URL = proxy + "files/" + name
-		if chatImageExt[strings.ToLower(path.Ext(name))] {
+		extension := strings.ToLower(path.Ext(name))
+		if chatImageExt[extension] {
 			f.Thumb = proxy + "thumb/" + name
+		}
+		if chatVideoExt[extension] {
+			f.Video = f.URL
 		}
 	}
 	return f
 }
+
+// chatVideoExt are the video files a browser plays in a video element.
+var chatVideoExt = map[string]bool{".mp4": true, ".m4v": true, ".webm": true, ".mov": true, ".ogv": true}
 
 // Title is the open thread's name.
 func (c Chat) Title() string {
