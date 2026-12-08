@@ -5,6 +5,7 @@ import { Subscription } from 'rxjs';
 
 import { SkychatComponent } from '../node/skychat/skychat.component';
 import { LogsComponent } from '../node/logs/logs.component';
+import { vpnStatusUrl } from 'src/app/utils/vpn-url';
 
 /**
  * How a given app name is mounted full-page:
@@ -23,7 +24,7 @@ interface AppMount {
 const APP_MOUNTS: Record<string, AppMount> = {
   skychat: { title: 'Skychat', component: SkychatComponent },
   logs: { title: 'Logs', component: LogsComponent },
-  vpn: { title: 'VPN', iframe: (pk) => '/angular/#/vpn/' + pk + '/status' },
+  vpn: { title: 'VPN', iframe: vpnStatusUrl },
 };
 
 /**
