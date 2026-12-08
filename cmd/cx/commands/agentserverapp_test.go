@@ -85,7 +85,7 @@ func TestAgentServerAppTurn(t *testing.T) {
 	require.NoError(t, err)
 	var ended api.Run
 	require.Eventually(t, func() bool {
-		ended, err = client.RunShow(started.ID)
+		ended, err = client.RunShow(started.Identifier)
 		return err == nil && !api.RunActive(ended.State)
 	}, 2*time.Minute, 50*time.Millisecond, "the turn did not end")
 	require.Equal(t, api.RunStateIdle, ended.State)

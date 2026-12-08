@@ -122,7 +122,7 @@ type hostClientAnswerer struct {
 // osprocAnswer answers osproc.Run: a run client command with what
 // backendstore prints and its exit code, any other command as a program
 // that did not start.
-func (answerer hostClientAnswerer) osprocAnswer(command []byte, _ int32, timeoutMs int32, directory []byte) (runError int32, exitCode int32, answer []byte) {
+func (answerer hostClientAnswerer) osprocAnswer(command []byte, _ int32, commandTimeoutMilliseconds int32, directory []byte) (runError int32, exitCode int32, answer []byte) {
 	words, closed := api.RunClientCommandWords(string(command))
 	switch {
 	case !closed:
@@ -133,9 +133,9 @@ func (answerer hostClientAnswerer) osprocAnswer(command []byte, _ int32, timeout
 		return fileopcodes.OsprocRunStartFailed, 0, nil
 	}
 	ctx := context.Background()
-	if timeoutMs > 0 {
+	if commandTimeoutMilliseconds > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(commandTimeoutMilliseconds)*time.Millisecond)
 		defer cancel()
 	}
 	folder := string(directory)

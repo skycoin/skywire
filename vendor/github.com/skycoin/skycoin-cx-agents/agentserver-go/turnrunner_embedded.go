@@ -133,9 +133,9 @@ func (state *turnEmbeddedRun) programRun(options turnEmbeddedOptions) (code int)
 
 // osprocAnswer answers osproc.Run: a run client command by the turn's
 // clientAnswer, any other command as a program that did not start. cx cuts
-// the answer to maxSize and traces it. A cancelled turn gets the start failed
+// the answer to outputMostBytes and traces it. A cancelled turn gets the start failed
 // result, and the stop context ends the run.
-func (state *turnEmbeddedRun) osprocAnswer(command []byte, maxSize int32, timeoutMs int32, directory []byte) (runError int32, exitCode int32, answer []byte) {
+func (state *turnEmbeddedRun) osprocAnswer(command []byte, outputMostBytes int32, commandTimeoutMilliseconds int32, directory []byte) (runError int32, exitCode int32, answer []byte) {
 	words, closed := api.RunClientCommandWords(string(command))
 	switch {
 	case state.ctx.Err() != nil:

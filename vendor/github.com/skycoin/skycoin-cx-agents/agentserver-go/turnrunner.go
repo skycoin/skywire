@@ -70,7 +70,7 @@ func (runner turnRunnerCommand) turnProgramRun(ctx context.Context, program turn
 	cmd.Env = childEnvironment()
 	cmd.Stdout = program.stdout
 	cmd.Stderr = program.stderr
-	processGroupSet(cmd)
+	commandGroupSet(cmd)
 	if err := cmd.Start(); err != nil {
 		return turnProgramEnd{exitCode: -1, err: err}
 	}
@@ -78,13 +78,13 @@ func (runner turnRunnerCommand) turnProgramRun(ctx context.Context, program turn
 	go func() {
 		select {
 		case <-ctx.Done():
-			processGroupEnd(cmd)
+			commandGroupEnd(cmd)
 		case <-waited:
 		}
 	}()
 	err := cmd.Wait()
 	close(waited)
-	processGroupEnd(cmd)
+	commandGroupEnd(cmd)
 	end := turnProgramEnd{exitCode: -1, err: err}
 	if cmd.ProcessState != nil {
 		end.exitCode = cmd.ProcessState.ExitCode()

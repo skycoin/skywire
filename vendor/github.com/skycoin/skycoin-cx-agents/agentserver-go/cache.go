@@ -165,8 +165,8 @@ func (s *server) cacheFor(sandbox string) (*modelCache, error) {
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(s.dataDir, "cache", "model.bolt")
-	if found.get("cache_scope") == "private" {
+	path := filepath.Join(s.stateFolder, "cache", "model.bolt")
+	if found.getText("cache_scope") == "private" {
 		path = filepath.Join(s.sandboxDir(sandbox), "model.bolt")
 	}
 	s.cachesMu.Lock()
@@ -187,23 +187,23 @@ func (s *server) cacheFor(sandbox string) (*modelCache, error) {
 // forwards and replaces the stored 200 reply, off forwards and keeps
 // nothing. Only a miss can cost money, so only a miss waits for a cost
 // limit.
-func (s *server) modelAnswer(r *run, backend *backendConfig, info api.Run, body []byte) (int, []byte, string, error) {
-	maxTokens, reasoning, err := forwardLimits(backend, info)
+func (s *server) modelAnswer(r *run, backend *backendConfig, runRecord api.Run, body []byte) (int, []byte, string, error) {
+	maxTokens, reasoning, err := forwardLimits(backend, runRecord)
 	if err != nil {
 		return 0, nil, "", api.ErrorMake(api.CodeRequestInvalid, "%v", err)
 	}
-	model := info.Model
+	model := runRecord.Model
 	if model == "" {
 		model = modelbackend.RequestModel(body)
 	}
 	key := cacheKey(backend, model, maxTokens, reasoning, body)
 	var cache *modelCache
-	if info.Cache != api.CacheOff {
-		if cache, err = s.cacheFor(info.Sandbox); err != nil {
+	if runRecord.Cache != api.CacheOff {
+		if cache, err = s.cacheFor(runRecord.Sandbox); err != nil {
 			return 0, nil, "", err
 		}
 	}
-	if info.Cache == api.CacheUse {
+	if runRecord.Cache == api.CacheUse {
 		entry, found, err := cache.lookup(key)
 		if err != nil {
 			return 0, nil, "", err
@@ -217,7 +217,7 @@ func (s *server) modelAnswer(r *run, backend *backendConfig, info api.Run, body 
 	if err := s.costLimitWait(r); err != nil {
 		return 0, nil, "", err
 	}
-	status, reply, err := s.backendForward(backend, info, body)
+	status, reply, err := s.backendForward(backend, runRecord, body)
 	if err != nil {
 		return 0, nil, "", api.ErrorMake(api.CodeBackendFailed, "backend %s: %v", backend.listing.BackendName, err)
 	}
@@ -268,14 +268,14 @@ func (s *server) cacheStats(c *modelCache) (api.Cache, error) {
 		answer.SavedUSD = read("saved_usd")
 		return err
 	})
-	if info, statErr := os.Stat(c.path); statErr == nil {
-		answer.FileBytes = info.Size()
+	if cacheFileStat, statErr := os.Stat(c.path); statErr == nil {
+		answer.FileBytes = cacheFileStat.Size()
 	}
 	return answer, err
 }
 
 func (s *server) sharedCache() (*modelCache, error) {
-	path := filepath.Join(s.dataDir, "cache", "model.bolt")
+	path := filepath.Join(s.stateFolder, "cache", "model.bolt")
 	s.cachesMu.Lock()
 	defer s.cachesMu.Unlock()
 	if c := s.caches[path]; c != nil {

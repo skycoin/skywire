@@ -22,7 +22,7 @@ func (s *server) runTokenValid(r *http.Request, token string) bool {
 	if !found || r.Method != http.MethodPost {
 		return false
 	}
-	id, operation, found := strings.Cut(rest, "/client/")
+	runIdentifier, operation, found := strings.Cut(rest, "/client/")
 	if !found {
 		return false
 	}
@@ -37,7 +37,7 @@ func (s *server) runTokenValid(r *http.Request, token string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	active := s.runs[id]
+	active := s.runs[runIdentifier]
 	return active != nil && active.token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(active.token)) == 1
 }
 
@@ -56,7 +56,7 @@ func (s *server) runClientTurnCheck(found *run) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if found.turn == nil {
-		return api.ErrorMake(api.CodeRunStateInvalid, "run %s has no turn in its process", found.record.ID)
+		return api.ErrorMake(api.CodeRunStateInvalid, "run %s has no turn in its process", found.record.Identifier)
 	}
 	return nil
 }

@@ -26,7 +26,9 @@ const (
 	cxFeatureTrace   = "trace"
 )
 
-var cxFlagPattern = regexp.MustCompile(`(?m)^\s+-(record|policy|profile|trace)\b`)
+// cxFlagPattern matches a flag line of the Go flag help (-trace) and of the
+// cobra help cx prints today (--trace, or -t, --trace).
+var cxFlagPattern = regexp.MustCompile(`(?m)^\s+(?:-\w, )?--?(record|policy|profile|trace)\b`)
 
 // cxFeaturesRead lists the T55 and trace flags cx --help shows.
 func cxFeaturesRead(cx string) map[string]bool {
@@ -49,17 +51,35 @@ func (s *server) cxFeatureList() []string {
 	return list
 }
 
+// cxPolicyCheck refuses a policy, given or kept by the sandbox, that this cx
+// cannot enforce, as it has no --policy. Without the check the policy would
+// be recorded by its hash and the run would go on without it.
+func (s *server) cxPolicyCheck(sandboxName, policyText string) error {
+	if s.cxFeatures[cxFeaturePolicy] {
+		return nil
+	}
+	if policyText == "" {
+		if _, err := os.Stat(filepath.Join(s.sandboxDir(sandboxName), "policy.cxpolicy")); err != nil {
+			return nil
+		}
+	}
+	return api.ErrorMake(api.CodePolicyRefused, "sandbox %q has a policy, and this cx has no --policy to enforce it", sandboxName)
+}
+
 // cxProfileArguments are the cx flags of a sandbox's profile and policy.
-func (s *server) cxProfileArguments(info api.Run, liveDir string, n int) []string {
-	settings, err := s.sandboxSettingsRead(info.Sandbox)
+// Without --profile in cx every profile gets --enable=file,net,osproc, the
+// libraries the agents need. A sandbox whose settings cannot be read gets
+// no library, so its turn fails rather than run wider than asked.
+func (s *server) cxProfileArguments(runRecord api.Run, liveDir string, n int) []string {
+	settings, err := s.sandboxSettingsRead(runRecord.Sandbox)
 	if err != nil {
-		return []string{"--enable=file,net,osproc"}
+		return nil
 	}
 	var args []string
 	if s.cxFeatures[cxFeatureProfile] {
-		args = append(args, "--profile="+settings.get("profile"))
+		args = append(args, "--profile="+settings.getText("profile"))
 	}
-	policy := filepath.Join(s.sandboxDir(info.Sandbox), "policy.cxpolicy")
+	policy := filepath.Join(s.sandboxDir(runRecord.Sandbox), "policy.cxpolicy")
 	if _, err := os.Stat(policy); err == nil && s.cxFeatures[cxFeaturePolicy] {
 		args = append(args, "--policy="+policy)
 	}

@@ -30,9 +30,9 @@ import (
 const exportFormat = "agent-server export 1"
 
 // exportMembers collects the members of a run's export, by archive path.
-func (s *server) exportMembers(info api.Run) (map[string][]byte, error) {
+func (s *server) exportMembers(runRecord api.Run) (map[string][]byte, error) {
 	members := map[string][]byte{}
-	dir := s.runDir(info.ID)
+	dir := s.runDir(runRecord.Identifier)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func (s *server) exportMembers(info api.Run) (map[string][]byte, error) {
 		members["run/"+e.Name()] = content
 	}
 	objects := map[string]bool{}
-	for _, t := range info.Turns {
+	for _, t := range runRecord.Turns {
 		for _, snapshot := range []string{t.StartSnapshot, t.EndSnapshot} {
 			if snapshot == "" {
 				continue
@@ -67,7 +67,7 @@ func (s *server) exportMembers(info api.Run) (map[string][]byte, error) {
 			}
 		}
 	}
-	ops, err := s.fileOpsRead(info.ID)
+	ops, err := s.fileOpsRead(runRecord.Identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -85,10 +85,10 @@ func (s *server) exportMembers(info api.Run) (map[string][]byte, error) {
 		}
 		members["objects/"+hash] = content
 	}
-	if policy, err := os.ReadFile(filepath.Join(s.sandboxDir(info.Sandbox), "policy.cxpolicy")); err == nil {
+	if policy, err := os.ReadFile(filepath.Join(s.sandboxDir(runRecord.Sandbox), "policy.cxpolicy")); err == nil {
 		members["policy.cxpolicy"] = policy
 	}
-	cache, err := s.exportCache(info)
+	cache, err := s.exportCache(runRecord)
 	if err != nil {
 		return nil, err
 	}
@@ -99,27 +99,27 @@ func (s *server) exportMembers(info api.Run) (map[string][]byte, error) {
 // exportCache writes the cache entries of the run's requests, one per
 // line: key, status, backend, model, cost, request and reply, the last two
 // escaped as tape fields are.
-func (s *server) exportCache(info api.Run) ([]byte, error) {
+func (s *server) exportCache(runRecord api.Run) ([]byte, error) {
 	var out bytes.Buffer
-	backend := s.backends[info.Backend]
+	backend := s.backends[runRecord.Backend]
 	if backend == nil {
 		return nil, nil
 	}
-	cache, err := s.cacheFor(info.Sandbox)
+	cache, err := s.cacheFor(runRecord.Sandbox)
 	if err != nil {
 		return nil, nil
 	}
-	events, err := s.eventsRead(info.ID, eventsFilter{kinds: map[string]bool{agenttrace.KindLLM: true}})
+	events, err := s.eventsRead(runRecord.Identifier, eventsFilter{kinds: map[string]bool{agenttrace.KindLLM: true}})
 	if err != nil {
 		return nil, err
 	}
-	maxTokens, reasoning, err := forwardLimits(backend, info)
+	maxTokens, reasoning, err := forwardLimits(backend, runRecord)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
 	for _, e := range events {
-		model := info.Model
+		model := runRecord.Model
 		if model == "" {
 			model = modelbackend.RequestModel([]byte(e.Request))
 		}
@@ -144,31 +144,31 @@ func (s *server) runExport(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.mu.Lock()
-	info := runCopy(found)
+	runRecord := runCopy(found)
 	s.mu.Unlock()
-	if api.RunActive(info.State) {
-		return api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s, export it when it is done", info.ID, info.State)
+	if api.RunActive(runRecord.State) {
+		return api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s, export it when it is done", runRecord.Identifier, runRecord.State)
 	}
-	members, err := s.exportMembers(info)
+	members, err := s.exportMembers(runRecord)
 	if err != nil {
 		return err
 	}
-	backend := s.backends[info.Backend]
-	provider := info.Backend
+	backend := s.backends[runRecord.Backend]
+	provider := runRecord.Backend
 	if backend != nil {
 		provider = backend.listing.Provider
 	}
 	manifest := settingsMake().
 		set("format", exportFormat).
-		set("run", info.ID).
-		set("agent", info.Agent).
-		set("agent_tree_hash", info.AgentTreeHash).
-		set("cx_version", info.CXVersion).
-		set("executor", info.Executor).
-		set("profile", s.sandboxProfile(info.Sandbox)).
-		set("policy_hash", info.PolicyHash).
+		set("run", runRecord.Identifier).
+		set("agent", runRecord.Agent).
+		set("agent_tree_hash", runRecord.AgentTreeHash).
+		set("cx_version", runRecord.CXVersion).
+		set("executor", runRecord.Executor).
+		set("profile", s.sandboxProfile(runRecord.Sandbox)).
+		set("policy_hash", runRecord.PolicyHash).
 		set("provider", provider).
-		set("model", info.Model).
+		set("model", runRecord.Model).
 		setTime("exported", time.Now())
 	names := make([]string, 0, len(members))
 	for memberName := range members {
@@ -179,7 +179,7 @@ func (s *server) runExport(w http.ResponseWriter, r *http.Request) error {
 		manifest.set("member:"+memberName, hashHex(members[memberName]))
 	}
 	w.Header().Set("Content-Type", "application/x-tar")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", info.ID+".tar"))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", runRecord.Identifier+".tar"))
 	archive := tar.NewWriter(w)
 	write := func(memberName string, content []byte) error {
 		if err := archive.WriteHeader(&tar.Header{Name: memberName, Mode: 0o600, Size: int64(len(content)), ModTime: time.Unix(0, 0), Typeflag: tar.TypeReg}); err != nil {
@@ -204,7 +204,7 @@ func (s *server) sandboxProfile(sandboxName string) string {
 	if err != nil {
 		return ""
 	}
-	return found.get("profile")
+	return found.getText("profile")
 }
 
 // importBytesMost caps an imported archive.
@@ -253,13 +253,13 @@ func (s *server) runImport(w http.ResponseWriter, r *http.Request) error {
 		return invalid("the archive has no manifest.txt")
 	}
 	manifest, err := settingsParse(manifestBytes)
-	if err != nil || manifest.get("format") != exportFormat {
+	if err != nil || manifest.getText("format") != exportFormat {
 		return invalid("manifest.txt is not %q", exportFormat)
 	}
 	listed := 0
 	for _, key := range manifest.keys {
-		memberName, isMember := strings.CutPrefix(key, "member:")
-		if !isMember {
+		memberName, memberPrefixFound := strings.CutPrefix(key, "member:")
+		if !memberPrefixFound {
 			continue
 		}
 		listed++
@@ -267,13 +267,13 @@ func (s *server) runImport(w http.ResponseWriter, r *http.Request) error {
 		if !found {
 			return invalid("member %s of the manifest is missing", memberName)
 		}
-		if hashHex(body) != manifest.get(key) {
+		if hashHex(body) != manifest.getText(key) {
 			return invalid("member %s does not match its hash in the manifest", memberName)
 		}
 	}
 	if listed != len(members) {
 		for memberName := range members {
-			if manifest.get("member:"+memberName) == "" {
+			if manifest.getText("member:"+memberName) == "" {
 				return invalid("member %s is not in the manifest", memberName)
 			}
 		}
@@ -298,15 +298,15 @@ func (s *server) runImport(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	record, err := settingsParse(members["run/run.txt"])
-	if err != nil || record.get("id") == "" {
+	if err != nil || record.getText("id") == "" {
 		return invalid("run/run.txt is missing or not a run")
 	}
 	now := time.Now()
-	id, err := s.runIDMake(now)
+	runIdentifier, err := s.runIDMake(now)
 	if err != nil {
 		return err
 	}
-	dir := s.runDir(id)
+	dir := s.runDir(runIdentifier)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -319,7 +319,7 @@ func (s *server) runImport(w http.ResponseWriter, r *http.Request) error {
 			}
 			continue
 		case strings.HasPrefix(memberName, "snapshots/"):
-			target = filepath.Join(s.dataDir, "snapshots", strings.TrimPrefix(memberName, "snapshots/"))
+			target = filepath.Join(s.stateFolder, "snapshots", strings.TrimPrefix(memberName, "snapshots/"))
 		case strings.HasPrefix(memberName, "run/"):
 			target = filepath.Join(dir, strings.TrimPrefix(memberName, "run/"))
 		default:
@@ -332,18 +332,18 @@ func (s *server) runImport(w http.ResponseWriter, r *http.Request) error {
 	if err := s.importCache(members["cache.txt"]); err != nil {
 		return err
 	}
-	info, err := s.runRead(id)
+	runRecord, err := s.runRead(runIdentifier)
 	if err != nil {
 		return err
 	}
-	info.ReplayOf = info.ID
-	info.ID = id
-	info.State = api.RunStateImported
-	info.Reason = ""
-	info.Checks = []string{}
-	imported := &run{record: info, changed: make(chan struct{}), updated: now}
+	runRecord.ReplayOf = runRecord.Identifier
+	runRecord.Identifier = runIdentifier
+	runRecord.State = api.RunStateImported
+	runRecord.Reason = ""
+	runRecord.Checks = []string{}
+	imported := &run{record: runRecord, changed: make(chan struct{}), updated: now}
 	s.mu.Lock()
-	s.runs[id] = imported
+	s.runs[runIdentifier] = imported
 	err = s.runSave(imported)
 	answer := runCopy(imported)
 	s.mu.Unlock()

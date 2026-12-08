@@ -100,11 +100,11 @@ type Event struct {
 	// tool: a tool_use block of a reply and the tool_result block of the
 	// next request that answers it. The time runs from the reply to that
 	// request.
-	ToolName   string          `json:"tool,omitempty"`
-	ToolID     string          `json:"tool_id,omitempty"`
-	ToolInput  json.RawMessage `json:"input,omitempty"`
-	ToolResult string          `json:"result,omitempty"`
-	ToolFailed bool            `json:"failed,omitempty"`
+	ToolName           string          `json:"tool,omitempty"`
+	ToolCallIdentifier string          `json:"tool_id,omitempty"`
+	ToolInput          json.RawMessage `json:"input,omitempty"`
+	ToolResult         string          `json:"result,omitempty"`
+	ToolFailed         bool            `json:"failed,omitempty"`
 
 	// file: an operation on a path. Delta is the line diff of a write or
 	// append against the content before, BeforeFound whether there was one.

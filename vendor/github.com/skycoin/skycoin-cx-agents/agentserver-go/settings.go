@@ -49,7 +49,7 @@ func (s *settings) setTime(key string, settingValue time.Time) *settings {
 	return s.set(key, settingValue.UTC().Format(time.RFC3339Nano))
 }
 
-func (s *settings) get(key string) string {
+func (s *settings) getText(key string) string {
 	return s.values[key]
 }
 

@@ -16,7 +16,7 @@ func (s *server) holdAt(ctx context.Context, r *run, boundary, reason string) er
 	live := r.turn
 	if live == nil || live.interrupt != "" {
 		s.mu.Unlock()
-		return api.ErrorMake(api.CodeRunStateInvalid, "run %s has no turn in its process", r.record.ID)
+		return api.ErrorMake(api.CodeRunStateInvalid, "run %s has no turn in its process", r.record.Identifier)
 	}
 	release := make(chan struct{})
 	r.release = release
@@ -42,7 +42,7 @@ func (s *server) holdAt(ctx context.Context, r *run, boundary, reason string) er
 		r.release = nil
 	}
 	if live.interrupt != "" {
-		return api.ErrorMake(api.CodeRunStateInvalid, "run %s: the turn ended at the hold (%s)", r.record.ID, live.interrupt)
+		return api.ErrorMake(api.CodeRunStateInvalid, "run %s: the turn ended at the hold (%s)", r.record.Identifier, live.interrupt)
 	}
 	r.record.State = api.RunStateRunning
 	r.record.Boundary = ""
@@ -70,7 +70,7 @@ func (s *server) boundaryWait(ctx context.Context, r *run, boundary string) erro
 	s.mu.Unlock()
 	if stop {
 		s.turnInterrupt(r, api.ReasonUser)
-		return api.ErrorMake(api.CodeRunStateInvalid, "run %s was stopped", r.record.ID)
+		return api.ErrorMake(api.CodeRunStateInvalid, "run %s was stopped", r.record.Identifier)
 	}
 	if !asked {
 		return nil
@@ -146,7 +146,7 @@ func (s *server) runResumeLocked(found *run) (func(), error) {
 	case found.record.State == api.RunStateCheckpointed:
 		return s.checkpointResumeLocked(found)
 	default:
-		return nil, api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s, nothing to resume", found.record.ID, found.record.State)
+		return nil, api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s, nothing to resume", found.record.Identifier, found.record.State)
 	}
 	found.changeSignal()
 	return nil, s.runSave(found)
@@ -163,7 +163,7 @@ func (s *server) checkpointResumeLocked(found *run) (func(), error) {
 		found.changeSignal()
 		return nil, s.runSave(found)
 	}
-	if err := s.runSlotTakeLocked(found.record.Sandbox, found.record.ID); err != nil {
+	if err := s.runSlotTakeLocked(found.record.Sandbox, found.record.Identifier); err != nil {
 		return nil, err
 	}
 	if err := s.turnRerunLocked(found, n); err != nil {
@@ -182,7 +182,7 @@ func (s *server) runPause(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if found.record.Mode == api.ModeReplay {
-		return api.ErrorMake(api.CodeRunStateInvalid, "run %s is a replay, it reads its tape and needs no pause", found.record.ID)
+		return api.ErrorMake(api.CodeRunStateInvalid, "run %s is a replay, it reads its tape and needs no pause", found.record.Identifier)
 	}
 	switch found.record.State {
 	case api.RunStateRunning:
@@ -195,7 +195,7 @@ func (s *server) runPause(w http.ResponseWriter, r *http.Request) error {
 		found.record.Boundary = api.BoundaryTurn
 		found.record.Reason = api.ReasonUser
 	default:
-		return api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s, nothing to pause", found.record.ID, found.record.State)
+		return api.ErrorMake(api.CodeRunStateInvalid, "run %s is %s, nothing to pause", found.record.Identifier, found.record.State)
 	}
 	found.changeSignal()
 	if err := s.runSave(found); err != nil {

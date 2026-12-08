@@ -20,7 +20,7 @@ import (
 var sandboxNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 func (s *server) sandboxDir(sandboxName string) string {
-	return filepath.Join(s.dataDir, "sandboxes", sandboxName)
+	return filepath.Join(s.stateFolder, "sandboxes", sandboxName)
 }
 
 // sandboxFolder is the cwd of cx for the sandbox.
@@ -129,12 +129,12 @@ func (s *server) sandboxAnswer(sandboxName string, detail bool) (api.Sandbox, er
 	}
 	answer := api.Sandbox{
 		SandboxName:  sandboxName,
-		Backing:      found.get("backing"),
-		Profile:      found.get("profile"),
-		PolicyHash:   found.get("policy_hash"),
-		History:      found.get("history"),
+		Backing:      found.getText("backing"),
+		Profile:      found.getText("profile"),
+		PolicyHash:   found.getText("policy_hash"),
+		History:      found.getText("history"),
 		HistoryBytes: found.getInt("history_bytes"),
-		CacheScope:   found.get("cache_scope"),
+		CacheScope:   found.getText("cache_scope"),
 		State:        api.SandboxStateIdle,
 		Runs:         s.sandboxRunIDs(sandboxName),
 		Created:      found.getTime("created"),
@@ -208,6 +208,11 @@ func (s *server) sandboxCreate(w http.ResponseWriter, r *http.Request) error {
 	}
 	if request.From != "" && request.FromRun != "" {
 		return api.ErrorMake(api.CodeRequestInvalid, "give from or from_run, not both")
+	}
+	if request.Policy != "" {
+		if err := s.cxPolicyCheck(request.SandboxName, request.Policy); err != nil {
+			return err
+		}
 	}
 	if request.From != "" {
 		if _, err := s.sandboxSettingsRead(request.From); err != nil {
@@ -294,7 +299,7 @@ func folderCopy(from, to string) error {
 }
 
 func (s *server) sandboxNames() ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(s.dataDir, "sandboxes"))
+	entries, err := os.ReadDir(filepath.Join(s.stateFolder, "sandboxes"))
 	if err != nil {
 		return nil, err
 	}
@@ -506,13 +511,13 @@ func (s *server) fileDelete(w http.ResponseWriter, r *http.Request) error {
 // sandboxRunIDs lists the runs made in a sandbox, oldest first.
 func (s *server) sandboxRunIDs(sandboxName string) []string {
 	runs := []string{}
-	entries, err := os.ReadDir(filepath.Join(s.dataDir, "runs"))
+	entries, err := os.ReadDir(filepath.Join(s.stateFolder, "runs"))
 	if err != nil {
 		return runs
 	}
 	for _, e := range entries {
-		found, err := settingsRead(filepath.Join(s.dataDir, "runs", e.Name(), "run.txt"))
-		if err == nil && found.get("sandbox") == sandboxName {
+		found, err := settingsRead(filepath.Join(s.stateFolder, "runs", e.Name(), "run.txt"))
+		if err == nil && found.getText("sandbox") == sandboxName {
 			runs = append(runs, e.Name())
 		}
 	}
@@ -520,5 +525,5 @@ func (s *server) sandboxRunIDs(sandboxName string) []string {
 }
 
 func (s *server) runDir(run string) string {
-	return filepath.Join(s.dataDir, "runs", run)
+	return filepath.Join(s.stateFolder, "runs", run)
 }

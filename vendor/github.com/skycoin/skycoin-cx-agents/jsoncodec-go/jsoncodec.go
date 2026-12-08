@@ -137,8 +137,8 @@ func IntRead(decoder *jsontext.Decoder, destination *int) error {
 	if !found {
 		return err
 	}
-	number, err := token.Int()
-	*destination = int(number)
+	tokenInteger, err := token.Int()
+	*destination = int(tokenInteger)
 	return err
 }
 

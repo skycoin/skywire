@@ -23,7 +23,7 @@ import (
 
 // serverOptions are the flags of the server.
 type serverOptions struct {
-	dataDir      string
+	stateFolder  string
 	listen       string
 	listenPublic bool
 	addressFile  string
@@ -45,7 +45,7 @@ type serverOptions struct {
 func serverOptionsParse(args []string) (serverOptions, error) {
 	var o serverOptions
 	flags := flag.NewFlagSet("agent-server", flag.ContinueOnError)
-	flags.StringVar(&o.dataDir, "data", api.DataDirDefault(), "data folder, created 0700")
+	flags.StringVar(&o.stateFolder, "data", api.StateFolderDefault(), "data folder, created 0700")
 	flags.StringVar(&o.listen, "listen", api.ListenDefault, "listen address, loopback unless -listen-public")
 	flags.BoolVar(&o.listenPublic, "listen-public", false, "allow a listen address that is not loopback")
 	flags.StringVar(&o.addressFile, "address-file", "", "file that receives the server URL once it listens")
@@ -113,7 +113,7 @@ func ServerRun(ctx context.Context, args []string, messages io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintf(messages, "agent-server: listening on %s, data %s\n", address, s.dataDir)
+	fmt.Fprintf(messages, "agent-server: listening on %s, data %s\n", address, s.stateFolder)
 	fmt.Fprintf(messages, "agent-server: GUI %s/#token=%s\n", address, s.token)
 	httpServer := &http.Server{Handler: &gate{server: s, next: s.mux()}, ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
@@ -144,7 +144,7 @@ func agentsDirFind() (string, error) {
 		candidates = append(candidates, dir, filepath.Dir(dir), filepath.Dir(filepath.Dir(dir)))
 	}
 	for _, dir := range candidates {
-		if info, err := os.Stat(filepath.Join(dir, "t0-femtoclaw-cx")); err == nil && info.IsDir() {
+		if femtoclawFolderStat, err := os.Stat(filepath.Join(dir, "t0-femtoclaw-cx")); err == nil && femtoclawFolderStat.IsDir() {
 			return dir, nil
 		}
 	}
@@ -155,7 +155,7 @@ func agentsDirFind() (string, error) {
 // the data folder, for a server run away from a checkout, such as the
 // skywire visor app. It is written again at each start, to match the build.
 func (s *server) agentsBuiltInWrite() (string, error) {
-	dir := filepath.Join(s.dataDir, "agents")
+	dir := filepath.Join(s.stateFolder, "agents")
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
 	}

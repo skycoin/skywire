@@ -140,12 +140,12 @@ func backendsParse(content []byte) ([]*backendConfig, error) {
 // keyFileRead reads a key file once. It refuses one that group or others
 // can read, and never puts the key in an error.
 func keyFileRead(path string) (string, error) {
-	info, err := os.Stat(path)
+	keyFileStat, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("key file %s: %v", path, err)
 	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("key file %s is readable by group or others (mode %v), chmod 600 it", path, info.Mode().Perm())
+	if keyFileStat.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("key file %s is readable by group or others (mode %v), chmod 600 it", path, keyFileStat.Mode().Perm())
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -197,11 +197,11 @@ func (s *server) backendsLoad() error {
 }
 
 func (b *backendConfig) answer() api.Backend {
-	info := b.listing
-	info.KeyPresent = b.key != ""
-	_, known := b.priceOf(info.Model)
-	info.PricesKnown = known
-	return info
+	backendListing := b.listing
+	backendListing.KeyPresent = b.key != ""
+	_, known := b.priceOf(backendListing.Model)
+	backendListing.PricesKnown = known
+	return backendListing
 }
 
 // priceOf is the backend's own price, else the built in price table.
@@ -233,16 +233,16 @@ func (s *server) backendList(w http.ResponseWriter, r *http.Request) error {
 
 // exchange is one model request of a run and its answer.
 type exchange struct {
-	request  []byte
-	status   int
-	reply    []byte
-	model    string
-	cache    string
-	usage    modelbackend.Usage
-	usageSet bool
-	costUSD  float64
-	start    time.Time
-	duration time.Duration
+	request            []byte
+	status             int
+	reply              []byte
+	model              string
+	cache              string
+	usage              modelbackend.Usage
+	usageSet           bool
+	costUSD            float64
+	start              time.Time
+	elapsedNanoseconds int64
 }
 
 // replyToolCallCount is the number of tool_use blocks of a model reply,
@@ -269,16 +269,16 @@ func replyToolCallCount(reply []byte) int {
 // the run's backend, and adds its tokens, cost and tool calls to the turn.
 func (s *server) modelExchange(r *run, body []byte) (int, []byte, error) {
 	s.mu.Lock()
-	info := r.record
+	runRecord := r.record
 	s.mu.Unlock()
-	backend := s.backends[info.Backend]
+	backend := s.backends[runRecord.Backend]
 	if backend == nil {
-		return 0, nil, api.ErrorMake(api.CodeBackendNotFound, "no backend %q", info.Backend)
+		return 0, nil, api.ErrorMake(api.CodeBackendNotFound, "no backend %q", runRecord.Backend)
 	}
-	e := exchange{request: body, start: time.Now(), model: info.Model}
+	e := exchange{request: body, start: time.Now(), model: runRecord.Model}
 	var err error
-	e.status, e.reply, e.cache, err = s.modelAnswer(r, backend, info, body)
-	e.duration = time.Since(e.start)
+	e.status, e.reply, e.cache, err = s.modelAnswer(r, backend, runRecord, body)
+	e.elapsedNanoseconds = time.Since(e.start).Nanoseconds()
 	if err != nil {
 		return 0, nil, err
 	}
@@ -298,7 +298,7 @@ func (s *server) modelExchange(r *run, body []byte) (int, []byte, error) {
 		if e.status == http.StatusOK {
 			t.ToolRuns += replyToolCallCount(e.reply)
 		}
-		t.ModelSeconds += e.duration.Seconds()
+		t.ModelSeconds += time.Duration(e.elapsedNanoseconds).Seconds()
 		t.TokensIn += e.usage.TokensIn
 		t.TokensOut += e.usage.TokensOut
 		t.CacheRead += e.usage.TokensCacheRead
@@ -325,18 +325,18 @@ func (s *server) modelExchange(r *run, body []byte) (int, []byte, error) {
 // backendForward sends a request to the backend: the stub answers it in
 // the server, any other provider gets a copy with the run's model, reply
 // limit and reasoning. Only that copy changes and only it carries the key.
-func (s *server) backendForward(backend *backendConfig, info api.Run, body []byte) (int, []byte, error) {
+func (s *server) backendForward(backend *backendConfig, runRecord api.Run, body []byte) (int, []byte, error) {
 	if backend.listing.Provider == api.BackendStub {
 		return modelstub.ReplyFor(body)
 	}
 	forwarded := body
 	var err error
-	if info.Model != "" && info.Model != modelbackend.RequestModel(body) {
-		if forwarded, err = modelbackend.RequestModelSet(forwarded, info.Model); err != nil {
+	if runRecord.Model != "" && runRecord.Model != modelbackend.RequestModel(body) {
+		if forwarded, err = modelbackend.RequestModelSet(forwarded, runRecord.Model); err != nil {
 			return 0, nil, err
 		}
 	}
-	maxTokens, reasoning, err := forwardLimits(backend, info)
+	maxTokens, reasoning, err := forwardLimits(backend, runRecord)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -359,12 +359,12 @@ func (s *server) backendForward(backend *backendConfig, info api.Run, body []byt
 
 // forwardLimits are the reply limit and reasoning of the forwarded copy:
 // the run's, else the backend's.
-func forwardLimits(backend *backendConfig, info api.Run) (int, json.RawMessage, error) {
-	maxTokens := info.MaxReplyTokens
+func forwardLimits(backend *backendConfig, runRecord api.Run) (int, json.RawMessage, error) {
+	maxTokens := runRecord.MaxReplyTokens
 	if maxTokens == 0 {
 		maxTokens = backend.listing.ReplyLimit
 	}
-	setting := info.Reasoning
+	setting := runRecord.Reasoning
 	if setting == "" {
 		setting = backend.listing.Reasoning
 	}

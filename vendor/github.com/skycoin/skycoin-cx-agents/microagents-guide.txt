@@ -49,7 +49,9 @@ zclaw
   zclaw has no file tools, so the coding benchmark does not run it.
 
 Files the agents use live below a folder called spiffs/ in the folder
-you run them in. The agent path /spiffs/x.cx is WORK/spiffs/x.cx.
+you run them in. The agent path /spiffs/x.cx is WORK/spiffs/x.cx. Under
+agent-server, WORK is the folder of the sandbox, so /spiffs is the spiffs
+folder inside it.
 
 Optional code tools for femtoclaw and mimiclaw (++code-tools-enabled=...):
   run_cx   compile and run CX files the agent wrote, returns output

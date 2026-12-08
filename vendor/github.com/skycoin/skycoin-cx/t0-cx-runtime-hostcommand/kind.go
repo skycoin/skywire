@@ -1,7 +1,7 @@
 // Package hostcommand is the command layer of the CX execution environment,
 // docs/Sandbox.md section 2. It holds the command kinds, the fixed shape
 // Command and CommandResult with their byte encoding, and the Provider
-// interface that runs commands. The record of a run is in hostrecord.
+// interface that runs commands.
 package hostcommand
 
 import "strconv"

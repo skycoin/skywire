@@ -36,10 +36,10 @@ type runLog struct {
 func (s *server) runLogOpen(r *run) (*runLog, error) {
 	s.logsMu.Lock()
 	defer s.logsMu.Unlock()
-	if l := s.logs[r.record.ID]; l != nil {
+	if l := s.logs[r.record.Identifier]; l != nil {
 		return l, nil
 	}
-	path := filepath.Join(s.runDir(r.record.ID), "events.ndjson")
+	path := filepath.Join(s.runDir(r.record.Identifier), "events.ndjson")
 	count := 0
 	if existing, err := os.ReadFile(path); err == nil {
 		count = bytes.Count(existing, []byte("\n"))
@@ -51,17 +51,17 @@ func (s *server) runLogOpen(r *run) (*runLog, error) {
 	writer := agenttrace.StreamWriterMake(file)
 	writer.StreamSequenceSet(count)
 	l := &runLog{file: file, writer: writer, tracer: agenttrace.ExchangeTracerMake(agenttrace.SourceModel), count: count}
-	s.logs[r.record.ID] = l
+	s.logs[r.record.Identifier] = l
 	return l, nil
 }
 
 // runLogClose closes the log of a run whose turn ended.
-func (s *server) runLogClose(id string) {
+func (s *server) runLogClose(runIdentifier string) {
 	s.logsMu.Lock()
 	defer s.logsMu.Unlock()
-	if l := s.logs[id]; l != nil {
+	if l := s.logs[runIdentifier]; l != nil {
 		l.file.Close()
-		delete(s.logs, id)
+		delete(s.logs, runIdentifier)
 	}
 }
 
@@ -78,7 +78,7 @@ func (s *server) eventsWrite(r *run, events ...agenttrace.Event) {
 	s.mu.Lock()
 	turn := len(r.record.Turns)
 	if r.turn != nil {
-		turn = r.turn.n
+		turn = r.turn.turnIndex
 	}
 	s.mu.Unlock()
 	for i := range events {
@@ -108,7 +108,7 @@ func (s *server) llmEvent(r *run, e exchange) {
 		Status:    e.status,
 		Reply:     e.reply,
 		StartNano: e.start.UnixNano(),
-		EndNano:   e.start.Add(e.duration).UnixNano(),
+		EndNano:   e.start.Add(time.Duration(e.elapsedNanoseconds)).UnixNano(),
 	})
 	for i := range events {
 		if events[i].Kind != agenttrace.KindLLM {
@@ -135,7 +135,7 @@ func (s *server) toolEvent(r *run, toolRunResult toolResult) {
 		Kind:         agenttrace.KindProc,
 		Source:       agenttrace.SourceServer,
 		StartNano:    toolRunResult.start.UnixNano(),
-		DurationNano: toolRunResult.duration.Nanoseconds(),
+		DurationNano: toolRunResult.elapsedNanoseconds,
 		ToolName:     toolRunResult.toolName,
 		Command:      strings.Join(toolRunResult.command, " "),
 		ExitCode:     toolRunResult.exitCode,
@@ -228,8 +228,8 @@ func (s *server) fileEventsWrite(r *run, events []agenttrace.Event, keep bool) {
 }
 
 // eventsRead reads the log of a run, filtered.
-func (s *server) eventsRead(id string, filter eventsFilter) ([]agenttrace.Event, error) {
-	file, err := os.Open(filepath.Join(s.runDir(id), "events.ndjson"))
+func (s *server) eventsRead(runIdentifier string, filter eventsFilter) ([]agenttrace.Event, error) {
+	file, err := os.Open(filepath.Join(s.runDir(runIdentifier), "events.ndjson"))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -316,7 +316,7 @@ func (s *server) runEvents(w http.ResponseWriter, r *http.Request) error {
 		changed := found.changed
 		active := api.RunActive(found.record.State)
 		s.mu.Unlock()
-		events, err := s.eventsRead(found.record.ID, filter)
+		events, err := s.eventsRead(found.record.Identifier, filter)
 		if err != nil {
 			return err
 		}
@@ -385,7 +385,7 @@ func (s *server) runOperations(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	events, err := s.eventsRead(found.record.ID, filter)
+	events, err := s.eventsRead(found.record.Identifier, filter)
 	if err != nil {
 		return err
 	}
@@ -404,17 +404,17 @@ func (s *server) runOperations(w http.ResponseWriter, r *http.Request) error {
 }
 
 // eventFind is the event of a run with sequence number seq.
-func (s *server) eventFind(id, text string) (agenttrace.Event, error) {
+func (s *server) eventFind(runIdentifier, text string) (agenttrace.Event, error) {
 	seq, err := strconv.Atoi(text)
 	if err != nil {
 		return agenttrace.Event{}, api.ErrorMake(api.CodeRequestInvalid, "operation %q is not a number", text)
 	}
-	events, err := s.eventsRead(id, eventsFilter{after: seq - 1})
+	events, err := s.eventsRead(runIdentifier, eventsFilter{after: seq - 1})
 	if err != nil {
 		return agenttrace.Event{}, err
 	}
 	if len(events) == 0 || events[0].Sequence != seq {
-		return agenttrace.Event{}, api.ErrorMake(api.CodeOperationNotFound, "run %s has no operation %d", id, seq)
+		return agenttrace.Event{}, api.ErrorMake(api.CodeOperationNotFound, "run %s has no operation %d", runIdentifier, seq)
 	}
 	return events[0], nil
 }
@@ -424,7 +424,7 @@ func (s *server) runOperationShow(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	event, err := s.eventFind(found.record.ID, r.PathValue("seq"))
+	event, err := s.eventFind(found.record.Identifier, r.PathValue("seq"))
 	if err != nil {
 		return err
 	}

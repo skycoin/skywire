@@ -96,8 +96,8 @@ require (
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
 	github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5
-	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261204050113-74b97920f413
-	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261205194226-9b47b8ceaf96
+	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261205195303-cf665ec60a4b
+	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261208054453-4f1214e28d7c
 	github.com/soheilhy/cmux v0.1.5
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/spf13/cobra v1.10.2

@@ -311,7 +311,7 @@ func (v *Check) JSONRead(decoder *jsontext.Decoder) error {
 	return jsoncodec.ObjectRead(decoder, func(name string) error {
 		switch name {
 		case "id":
-			return jsoncodec.StringRead(decoder, &v.ID)
+			return jsoncodec.StringRead(decoder, &v.Identifier)
 		case "run":
 			return jsoncodec.StringRead(decoder, &v.Run)
 		case "state":
@@ -353,7 +353,7 @@ func (v Check) JSONWrite(encoder *jsontext.Encoder) error {
 	if err := jsoncodec.MemberName(encoder, "id"); err != nil {
 		return err
 	}
-	if err := jsoncodec.StringWrite(encoder, v.ID); err != nil {
+	if err := jsoncodec.StringWrite(encoder, v.Identifier); err != nil {
 		return err
 	}
 	if err := jsoncodec.MemberName(encoder, "run"); err != nil {
@@ -1158,7 +1158,7 @@ func (v *ReplayTurn) JSONRead(decoder *jsontext.Decoder) error {
 	return jsoncodec.ObjectRead(decoder, func(name string) error {
 		switch name {
 		case "n":
-			return jsoncodec.IntRead(decoder, &v.N)
+			return jsoncodec.IntRead(decoder, &v.TurnIndex)
 		case "same":
 			return jsoncodec.BoolRead(decoder, &v.Same)
 		case "exit_code":
@@ -1178,7 +1178,7 @@ func (v ReplayTurn) JSONWrite(encoder *jsontext.Encoder) error {
 	if err := jsoncodec.MemberName(encoder, "n"); err != nil {
 		return err
 	}
-	if err := jsoncodec.IntWrite(encoder, v.N); err != nil {
+	if err := jsoncodec.IntWrite(encoder, v.TurnIndex); err != nil {
 		return err
 	}
 	if err := jsoncodec.MemberName(encoder, "same"); err != nil {
@@ -1370,7 +1370,7 @@ func (v *Run) JSONRead(decoder *jsontext.Decoder) error {
 	return jsoncodec.ObjectRead(decoder, func(name string) error {
 		switch name {
 		case "id":
-			return jsoncodec.StringRead(decoder, &v.ID)
+			return jsoncodec.StringRead(decoder, &v.Identifier)
 		case "sandbox":
 			return jsoncodec.StringRead(decoder, &v.Sandbox)
 		case "agent":
@@ -1448,7 +1448,7 @@ func (v Run) JSONWrite(encoder *jsontext.Encoder) error {
 	if err := jsoncodec.MemberName(encoder, "id"); err != nil {
 		return err
 	}
-	if err := jsoncodec.StringWrite(encoder, v.ID); err != nil {
+	if err := jsoncodec.StringWrite(encoder, v.Identifier); err != nil {
 		return err
 	}
 	if err := jsoncodec.MemberName(encoder, "sandbox"); err != nil {
@@ -1962,7 +1962,7 @@ func (v *RunSummary) JSONRead(decoder *jsontext.Decoder) error {
 	return jsoncodec.ObjectRead(decoder, func(name string) error {
 		switch name {
 		case "id":
-			return jsoncodec.StringRead(decoder, &v.ID)
+			return jsoncodec.StringRead(decoder, &v.Identifier)
 		case "sandbox":
 			return jsoncodec.StringRead(decoder, &v.Sandbox)
 		case "agent":
@@ -1996,7 +1996,7 @@ func (v RunSummary) JSONWrite(encoder *jsontext.Encoder) error {
 	if err := jsoncodec.MemberName(encoder, "id"); err != nil {
 		return err
 	}
-	if err := jsoncodec.StringWrite(encoder, v.ID); err != nil {
+	if err := jsoncodec.StringWrite(encoder, v.Identifier); err != nil {
 		return err
 	}
 	if err := jsoncodec.MemberName(encoder, "sandbox"); err != nil {
@@ -2398,7 +2398,7 @@ func (v *Server) JSONRead(decoder *jsontext.Decoder) error {
 				return jsoncodec.StringRead(elementDecoder, element)
 			})
 		case "data_dir":
-			return jsoncodec.StringRead(decoder, &v.DataDir)
+			return jsoncodec.StringRead(decoder, &v.StateFolder)
 		case "listen":
 			return jsoncodec.StringRead(decoder, &v.Listen)
 		case "runs_active":
@@ -2458,7 +2458,7 @@ func (v Server) JSONWrite(encoder *jsontext.Encoder) error {
 	if err := jsoncodec.MemberName(encoder, "data_dir"); err != nil {
 		return err
 	}
-	if err := jsoncodec.StringWrite(encoder, v.DataDir); err != nil {
+	if err := jsoncodec.StringWrite(encoder, v.StateFolder); err != nil {
 		return err
 	}
 	if err := jsoncodec.MemberName(encoder, "listen"); err != nil {
@@ -2610,7 +2610,7 @@ func (v *Turn) JSONRead(decoder *jsontext.Decoder) error {
 	return jsoncodec.ObjectRead(decoder, func(name string) error {
 		switch name {
 		case "n":
-			return jsoncodec.IntRead(decoder, &v.N)
+			return jsoncodec.IntRead(decoder, &v.TurnIndex)
 		case "message":
 			return jsoncodec.StringRead(decoder, &v.UserRequestText)
 		case "images":
@@ -2650,7 +2650,7 @@ func (v Turn) JSONWrite(encoder *jsontext.Encoder) error {
 	if err := jsoncodec.MemberName(encoder, "n"); err != nil {
 		return err
 	}
-	if err := jsoncodec.IntWrite(encoder, v.N); err != nil {
+	if err := jsoncodec.IntWrite(encoder, v.TurnIndex); err != nil {
 		return err
 	}
 	if err := jsoncodec.MemberName(encoder, "message"); err != nil {
