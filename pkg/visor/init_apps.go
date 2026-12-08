@@ -1193,7 +1193,9 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		mux := cmux.New(cliL)
 		grpcL := mux.MatchWithWriters(cmux.HTTP2MatchHeaderFieldSendSettings("content-type", "application/grpc"))
 		bridgeL := mux.Match(cmux.PrefixMatcher(bridgeMagic))
+		ptyL := mux.Match(cmux.PrefixMatcher(pty.VisorRPCMagic))
 		rpcL := mux.Match(cmux.Any()) // All other connections go to standard RPC
+		go rpcPtyServe(ctx, v.MasterLogger().PackageLogger("rpc_pty"), ptyL, v)
 
 		// Start the RPC bridge accept loop on the bridge-matched
 		// listener. Handles both `--via dmsg://<pk>` and `--via

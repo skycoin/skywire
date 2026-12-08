@@ -22,6 +22,9 @@ type CLI struct {
 	Log  logging.FieldLogger `json:"-"`
 	Net  string              `json:"cli_network"`
 	Addr string              `json:"cli_address"`
+	// Dial, when set, replaces dialing Net and Addr, so the same protocol
+	// can run over another connection such as the visor RPC port.
+	Dial func() (net.Conn, error) `json:"-"`
 }
 
 // DefaultCLI returns a CLI with default values.
@@ -149,6 +152,9 @@ func (cli *CLI) prepareConn() (net.Conn, error) {
 	// Set defaults.
 	if cli.Log == nil {
 		cli.Log = logging.MustGetLogger("pty-cli")
+	}
+	if cli.Dial != nil {
+		return cli.Dial()
 	}
 	if cli.Net == "" {
 		cli.Net = DefaultCLINet

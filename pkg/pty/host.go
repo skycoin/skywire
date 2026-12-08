@@ -497,7 +497,28 @@ func handlePty(h *Host) handleFunc {
 	}
 }
 
+// ServeProxyConn serves one CLI connection that may only proxy a pty to a
+// remote host, never open a local one. The visor uses it for connections on
+// its RPC port, which any local user can reach. A target of ownPK is refused
+// unless ownPKAllowed, because that loops back to a shell on this machine.
+func (h *Host) ServeProxyConn(ctx context.Context, conn net.Conn, ownPK cipher.PubKey, ownPKAllowed bool) {
+	var mux hostMux
+	mux.Handle(PtyProxyURI, handleProxyChecked(h, func(pk cipher.PubKey) error { //nolint:errcheck,gosec
+		if pk == ownPK && !ownPKAllowed {
+			return fmt.Errorf("pty to this visor's own key over the visor RPC is disabled (set pty.allow_rpc_exec=true, or use --standalone)")
+		}
+		return nil
+	}))
+	h.serveConn(ctx, h.log(), &mux, conn)
+}
+
 func handleProxy(h *Host) handleFunc {
+	return handleProxyChecked(h, func(cipher.PubKey) error { return nil })
+}
+
+// handleProxyChecked is handleProxy with targetCheck run on the requested
+// key before anything is dialed.
+func handleProxyChecked(h *Host, targetCheck func(cipher.PubKey) error) handleFunc {
 	return func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error {
 		q := uri.Query()
 
@@ -505,6 +526,9 @@ func handleProxy(h *Host) handleFunc {
 		var pk cipher.PubKey
 		if err := pk.Set(q.Get("pk")); err != nil {
 			return fmt.Errorf("invalid query value 'pk': %w", err)
+		}
+		if err := targetCheck(pk); err != nil {
+			return err
 		}
 		var port uint16
 		if _, err := fmt.Sscan(q.Get("port"), &port); err != nil {

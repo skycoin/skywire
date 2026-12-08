@@ -11,6 +11,10 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 A reverse proxy made in the hypervisor UI Skynet tab now serves every
 connection to its local port, not only the first one.
 
+`skywire cli pty start` now connects through the visor RPC port, so it no
+longer needs sudo when the visor runs as root. `--standalone` keeps the old
+path through the dmsgpty socket.
+
 Changing the server or settings of a running VPN client no longer makes it
 fail with "dmsg servers count is not provided".
 
