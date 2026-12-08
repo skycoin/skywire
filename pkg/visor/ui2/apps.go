@@ -12,6 +12,7 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
+	"github.com/skycoin/skywire/pkg/app/launcher"
 )
 
 // App is one row of the apps tab.
@@ -63,11 +64,15 @@ func isOfficial(name string) bool {
 }
 
 // AppRemovable reports whether the list offers to remove the entry. The CLI
-// removes any entry, but the base entries of the official apps are the ones
-// a default config ships, so only their numbered instances and other apps
-// get the action.
+// removes any entry, but an app the visor ships (pty, skydns, vpn-router and
+// the rest of the launcher catalog) is the visor's own, so only numbered
+// instances such as skynet-client-1022 and apps the operator added get it.
 func AppRemovable(name string) bool {
-	return !slices.Contains(officialApps, name)
+	if slices.Contains(officialApps, name) {
+		return false
+	}
+	_, builtIn := launcher.AppMetadata(name)
+	return !builtIn
 }
 
 // AppsOf sorts the visor's apps into the two lists, by name. nodeIP is the
