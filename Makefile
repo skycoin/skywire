@@ -2,7 +2,7 @@
 .PHONY : check lint install-linters dep test lint-extra
 .PHONY : update-deps update-dmsg update-skycoin push-deps
 .PHONY : build clean install format  bin build-race netview-wasm check-netview-wasm
-.PHONY : build-mobile android-mobile android-mobile-check android-mobile-ndk android-mobile-x86_64 android-apk android-aab android-apk-debug android-sh-apk check-mobile-version
+.PHONY : build-mobile android-mobile android-mobile-check android-mobile-ndk android-mobile-ndk-arm android-mobile-x86_64 android-apk android-aab android-apk-debug android-sh-apk check-mobile-version
 .PHONY : generate services vet check-cg check-descriptors check-help check-inner check-ci hostbridge-dist
 .PHONY : e2e-build e2e-run e2e-test e2e-stop e2e-clean e2e-skychat
 
@@ -333,6 +333,18 @@ android-mobile-ndk: check-mobile-version ## Release lane: NDK/cgo android build 
 	GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$$CC_BIN" go build -tags $(MOBILE_TAGS) "-ldflags=$(BUILDINFO) $(MOBILE_APPINFO) -w -s -checklinkname=0 -extldflags=-Wl,--pack-dyn-relocs=android" -mod=vendor -o $(ANDROID_JNILIBS)/libskywire-mobile.so ./cmd/skywire-mobile; \
 	ls -la $(ANDROID_JNILIBS)/libskywire-mobile.so
 
+ANDROID_JNILIBS_ARM := android/app/src/main/jniLibs/armeabi-v7a
+
+# 32-bit ARM, for Android TV boxes whose userland is 32-bit over a 64-bit kernel.
+android-mobile-ndk-arm: check-mobile-version ## Release lane for armeabi-v7a: NDK/cgo android/arm build into jniLibs/armeabi-v7a; requires ANDROID_NDK_HOME
+	@set -e; \
+	test -n "$(ANDROID_NDK_HOME)" || { echo "ANDROID_NDK_HOME is not set"; exit 1; }; \
+	CC_BIN=$$(ls $(ANDROID_NDK_HOME)/toolchains/llvm/prebuilt/*/bin/armv7a-linux-androideabi26-clang 2>/dev/null | head -n1); \
+	test -n "$$CC_BIN" || { echo "armv7a-linux-androideabi26-clang not found under ANDROID_NDK_HOME"; exit 1; }; \
+	mkdir -p $(ANDROID_JNILIBS_ARM); \
+	GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC="$$CC_BIN" go build -tags $(MOBILE_TAGS) "-ldflags=$(BUILDINFO) $(MOBILE_APPINFO) -w -s -checklinkname=0 -extldflags=-Wl,--pack-dyn-relocs=android" -mod=vendor -o $(ANDROID_JNILIBS_ARM)/libskywire-mobile.so ./cmd/skywire-mobile; \
+	ls -la $(ANDROID_JNILIBS_ARM)/libskywire-mobile.so
+
 # Android Studio's bundled JDK (gradle needs JDK 17+); override if yours differs.
 ANDROID_JAVA_HOME ?= /Applications/Android Studio.app/Contents/jbr/Contents/Home
 
@@ -348,6 +360,11 @@ APK_VERSION_CODE := $(shell printf '%s' '$(APK_VERSION)' | awk -F. \
 APK_GRADLE_ARGS := -PskywireVersionName=$(APK_VERSION) -PskywireVersionCode=$(APK_VERSION_CODE)
 endif
 
+# The ABIs in a release APK or App Bundle. One APK per ABI keeps each download
+# small (APK_ABIS=armeabi-v7a after android-mobile-ndk-arm); a bundle can hold both.
+APK_ABIS ?= arm64-v8a
+AAB_ABIS ?= $(APK_ABIS)
+
 android-apk: ## Build the Android APK (release; APK_VERSION=X.Y.Z to stamp it; signed when ANDROID_KEYSTORE_FILE/_PASSWORD + ANDROID_KEY_ALIAS/_PASSWORD are set, else unsigned) — run android-mobile-ndk first for a fresh Go payload
 	@if [ -n "$(APK_VERSION)" ] && [ -z "$(APK_VERSION_CODE)" ]; then \
 		echo "APK_VERSION='$(APK_VERSION)' is not X.Y.Z with minor/patch <= 99"; exit 1; fi
@@ -360,7 +377,7 @@ android-apk: ## Build the Android APK (release; APK_VERSION=X.Y.Z to stamp it; s
 		echo "signing with $$ANDROID_KEYSTORE_FILE"; \
 	else \
 		echo "ANDROID_KEYSTORE_FILE unset — building UNSIGNED (app-release-unsigned.apk)"; fi
-	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ./gradlew assembleRelease $(APK_GRADLE_ARGS)
+	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ./gradlew assembleRelease $(APK_GRADLE_ARGS) -PskywireAbis=$(APK_ABIS)
 
 android-aab: ## Build the Android App Bundle (release .aab for Play; APK_VERSION=X.Y.Z to stamp it; signed when ANDROID_KEYSTORE_FILE/_PASSWORD + ANDROID_KEY_ALIAS/_PASSWORD are set, else unsigned) — run android-mobile-ndk first for a fresh Go payload
 	@if [ -n "$(APK_VERSION)" ] && [ -z "$(APK_VERSION_CODE)" ]; then \
@@ -374,7 +391,7 @@ android-aab: ## Build the Android App Bundle (release .aab for Play; APK_VERSION
 		echo "signing with $$ANDROID_KEYSTORE_FILE"; \
 	else \
 		echo "ANDROID_KEYSTORE_FILE unset — building UNSIGNED App Bundle"; fi
-	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ./gradlew bundleRelease $(APK_GRADLE_ARGS)
+	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ./gradlew bundleRelease $(APK_GRADLE_ARGS) -PskywireAbis=$(AAB_ABIS)
 
 android-apk-debug: ## Build + the debug-signed APK (installable via adb) — the dev loop's CLI twin of Android Studio Run
 	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ./gradlew assembleDebug

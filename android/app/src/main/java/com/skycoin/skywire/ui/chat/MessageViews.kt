@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,21 +72,33 @@ import com.skycoin.skywire.chat.requestFile
 import com.skycoin.skywire.chat.download
 import com.skycoin.skywire.chat.resend
 import com.skycoin.skywire.chat.tickStatus
+import com.skycoin.skywire.chat.bridgeSplit
+import com.skycoin.skywire.chat.linkParts
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
 
-/** [text] with each mention as a bold "@name". */
-private fun mentionStyled(text: String, name: (String) -> String): AnnotatedString = buildAnnotatedString {
-    var at = 0
-    for (m in mentionsIn(text)) {
-        append(text.substring(at, m.range.first))
-        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("@" + name(m.pk)) }
-        at = m.range.last + 1
+/** [text] with each mention as a bold "@name" and each http(s) link tappable, styled with [link]. */
+private fun richStyled(text: String, name: (String) -> String, link: SpanStyle): AnnotatedString = buildAnnotatedString {
+    for (part in linkParts(text)) {
+        if (part.url.isNotEmpty()) {
+            withLink(LinkAnnotation.Url(part.url, TextLinkStyles(link))) { append(part.text) }
+            continue
+        }
+        var at = 0
+        for (m in mentionsIn(part.text)) {
+            append(part.text.substring(at, m.range.first))
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("@" + name(m.pk)) }
+            at = m.range.last + 1
+        }
+        append(part.text.substring(at))
     }
-    append(text.substring(at))
 }
 
 /** A highlight that keeps [fg] readable: darker under light text, lighter under dark text. */
@@ -140,13 +154,21 @@ fun MessageRow(
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
         Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = 310.dp)) {
-            if (group && !mine) {
+            // A line the Telegram bridge relayed shows its Telegram sender with a badge; m.text keeps the raw line.
+            val bridged = if (group && !mine && m.file == null) bridgeSplit(m.text) else null
+            if (bridged != null) {
+                BridgedSender(
+                    bridged.name, repo.displayName(m.from),
+                    Modifier.clickable(onClickLabel = stringResource(R.string.chat_open_profile)) { vm.push(senderProfilePage(m.from, m.text)) },
+                )
+            } else if (group && !mine) {
                 Text(
                     repo.displayName(m.from),
                     style = MaterialTheme.typography.labelMedium,
                     color = keyColor(m.from),
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 10.dp, bottom = 2.dp),
+                    modifier = Modifier.padding(start = 10.dp, bottom = 2.dp)
+                        .clickable(onClickLabel = stringResource(R.string.chat_open_profile)) { vm.push(senderProfilePage(m.from, m.text)) },
                 )
             }
             val shape = RoundedCornerShape(
@@ -183,7 +205,15 @@ fun MessageRow(
                     val selection = if (mine) bubbleSelectionColors(colors.fg) else LocalTextSelectionColors.current
                     CompositionLocalProvider(LocalTextSelectionColors provides selection) {
                         SelectionContainer {
-                            Text(mentionStyled(shownText(m.text), repo::displayName), color = colors.fg, style = MaterialTheme.typography.bodyLarge)
+                            val link = SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline)
+                            Column {
+                                if (bridged != null && bridged.reply.isNotEmpty()) BridgedReply(bridged.reply, colors)
+                                Text(
+                                    richStyled(bridged?.body ?: shownText(m.text), repo::displayName, link),
+                                    color = colors.fg,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
                         }
                     }
                 }
@@ -331,5 +361,48 @@ private fun FileCard(vm: ChatViewModel, m: ChatMessage, f: ChatFile, colors: Bub
         if (f.url.startsWith("/files/")) {
             IconButton(onClick = { vm.repo.download(m) }) { Icon(Icons.Rounded.Download, stringResource(R.string.chat_download), tint = colors.fg) }
         }
+    }
+}
+
+private val TELEGRAM_BLUE = Color(0xFF229ED9)
+
+/** The Telegram sender of a bridged line, with a badge and the relaying visor (index.html renderMessage). */
+@Composable
+private fun BridgedSender(name: String, bridge: String, modifier: Modifier = Modifier) {
+    Row(Modifier.padding(start = 10.dp, bottom = 2.dp).then(modifier), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.chat_tg_badge),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(TELEGRAM_BLUE).padding(horizontal = 5.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            name,
+            style = MaterialTheme.typography.labelMedium,
+            color = keyColor(name),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            stringResource(R.string.chat_tg_via, bridge),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** The reply note the bridge wrote for a Telegram reply, as a quote. */
+@Composable
+private fun BridgedReply(note: String, colors: BubbleColors) {
+    Row(Modifier.padding(bottom = 6.dp).height(IntrinsicSize.Min)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(colors.accent))
+        Spacer(Modifier.width(8.dp))
+        Text(note, style = MaterialTheme.typography.bodySmall, color = colors.fg.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -154,10 +154,10 @@ fun ContactsScreen(vm: ChatViewModel, pick: Boolean, onBack: () -> Unit) {
     }
 }
 
-/** Per-peer nickname and local picture (index.html Contact Settings). */
+/** Per-peer nickname and local picture (index.html Contact Settings), with a way to start a DM. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ContactSettingsScreen(vm: ChatViewModel, pk: String, onBack: () -> Unit) {
+fun ContactSettingsScreen(vm: ChatViewModel, pk: String, viaTelegram: Boolean = false, onBack: () -> Unit) {
     val repo = vm.repo
     val names by repo.names.collectAsState()
     val local by repo.store.state.collectAsState()
@@ -180,6 +180,23 @@ fun ContactSettingsScreen(vm: ChatViewModel, pk: String, onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             SelectionContainer {
                 Text(pk, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(16.dp))
+            // A DM to a bridge visor would reach the bridge and not the Telegram user (desktop #6383).
+            if (viaTelegram) {
+                Text(
+                    stringResource(R.string.chat_profile_bridge_key),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (pk != repo.myPk.value) {
+                Button(
+                    onClick = {
+                        repo.ensureRecipient(pk)
+                        vm.openThread(pk)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.chat_send_message)) }
             }
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(

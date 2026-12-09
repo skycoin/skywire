@@ -116,7 +116,11 @@ data class DexPurchase(
 )
 
 @Serializable
-data class DexMessage(val message: String = "")
+data class DexMessage(
+    val message: String = "",
+    @SerialName("message_code") val messageCode: String = "",
+    val params: Map<String, String>? = null,
+)
 
 @Serializable
 internal data class DexRegisterRequest(
@@ -132,5 +136,13 @@ internal data class DexListingRequest(
     @SerialName("payment_currency") val paymentCurrency: String,
 )
 
-/** A refusal from the market, or from skydex-client: the text is theirs, shown as is. */
-class SkydexException(message: String, val code: String = "", val httpStatus: Int = 0) : java.io.IOException(message)
+/**
+ * A refusal from the market, or from skydex-client. The message is translated when the
+ * market sent a known `message_code`. [englishMessage] keeps the market's own words for matching.
+ */
+class SkydexException(
+    message: String,
+    val code: String = "",
+    val httpStatus: Int = 0,
+    val englishMessage: String = message,
+) : java.io.IOException(message)

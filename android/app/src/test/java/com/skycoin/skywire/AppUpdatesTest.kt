@@ -39,6 +39,22 @@ class AppUpdatesTest {
     }
 
     @Test
+    fun a32BitDeviceTakesOnlyThe32BitApk() {
+        val both = "[" + release(
+            "mobile-v0.0.3",
+            asset("skywire-0.0.3-arm64-v8a.apk") + "," + asset("skywire-0.0.3-armeabi-v7a.apk"),
+            name = "Skywire Mobile 0.0.3",
+        ) + "]"
+        assertEquals("skywire-0.0.3-arm64-v8a.apk", AppUpdates.selectUpdate(both, Version(0, 0, 1))?.apkName)
+        assertEquals(
+            "skywire-0.0.3-armeabi-v7a.apk",
+            AppUpdates.selectUpdate(both, Version(0, 0, 1), AppUpdates.APK_ABI_ARM32)?.apkName,
+        )
+        // Releases before the 32-bit APK carry arm64 only, which a 32-bit userland cannot run.
+        assertNull(AppUpdates.selectUpdate(FIXTURE, Version(0, 0, 1), AppUpdates.APK_ABI_ARM32))
+    }
+
+    @Test
     fun versionsCompareAsNumbersNotAsText() {
         // The one that a string comparison gets backwards.
         assertEquals(true, Version(0, 0, 10) > Version(0, 0, 9))
