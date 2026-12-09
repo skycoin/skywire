@@ -641,9 +641,11 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	}
 	logger := v.MasterLogger().PackageLogger("dmsghttp_logserver")
 
-	var printLog bool
+	// The request log goes to the visor's log output, which is the tab of an
+	// in-process visor, not the process's stdout.
+	var requestLog io.Writer
 	if v.MasterLogger().GetLevel() == logging.DebugLevel || v.MasterLogger().GetLevel() == logging.TraceLevel {
-		printLog = true
+		requestLog = v.MasterLogger()
 	}
 
 	//whitelist access to the surveys for the hypervisor, dmsggpty whitelist, and for the surveywhitelist of keys which is fetched from the conf service
@@ -662,7 +664,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		}
 	}
 
-	lsAPI := logserver.New(logger, v.conf.LocalPath, "", whitelistedPKs, &v.survey.data, printLog)
+	lsAPI := logserver.New(logger, v.conf.LocalPath, "", whitelistedPKs, &v.survey.data, requestLog)
 
 	// Set visor as health stats provider for /health endpoint
 	lsAPI.SetHealthStatsProvider(v)
@@ -699,7 +701,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	// skynet connections to it directly (no localhost TCP bounce). Uses
 	// the SAME mux as the DMSG HTTP server — a request arriving via
 	// skynet is served identically to one arriving via DMSG.
-	v.services.Register(visorconfig.DmsgHTTPPort, "log_server", HTTPHandler(mux))
+	v.services.Register(visorconfig.DmsgHTTPPort, "log_server", HTTPHandler(mux, logger))
 	logger.WithField("port", visorconfig.DmsgHTTPPort).Info("Registered log server in service registry")
 
 	// Wire the service catalog so /services on the log server shows
@@ -759,6 +761,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	// Increased timeouts for dmsg latency characteristics
 	// DMSG has higher latency than direct TCP due to multi-hop routing
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(logger),
 		ReadTimeout:       skyenv.HTTPReadTimeout,
 		WriteTimeout:      skyenv.HTTPWriteTimeout,
 		IdleTimeout:       skyenv.HTTPIdleTimeout,
@@ -819,7 +822,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		logger.WithField("local_addr", localAddr).Info("Starting localhost log server")
 
 		// Create a separate API without whitelist authentication for localhost
-		localAPI := logserver.New(logger, v.conf.LocalPath, "", nil, &v.survey.data, printLog)
+		localAPI := logserver.New(logger, v.conf.LocalPath, "", nil, &v.survey.data, requestLog)
 
 		// Set visor as health stats provider for /health endpoint
 		localAPI.SetHealthStatsProvider(v)
@@ -844,6 +847,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 			// service registry, behind the whitelist.
 
 			localSrv := &http.Server{
+				ErrorLog:          logging.NewStdLogger(logger),
 				ReadTimeout:       5 * time.Second,
 				WriteTimeout:      30 * time.Second,
 				IdleTimeout:       60 * time.Second,

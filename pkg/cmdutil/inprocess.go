@@ -59,7 +59,14 @@ func init() {
 	logging.StandardLogger().ExitFunc = Exit
 	logging.ExitFunc = Exit
 	logging.Stderr = Stderr
+	log.SetOutput(stderrWriter{})
 }
+
+// stderrWriter writes to the calling run's Stderr, so the standard library
+// logger (net/http's errors among them) reaches the run and not the process.
+type stderrWriter struct{}
+
+func (stderrWriter) Write(p []byte) (int, error) { return Stderr().Write(p) }
 
 // Run executes root with args in this process, on the given stdio, and returns
 // the exit status a separate process of the binary would have had.

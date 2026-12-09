@@ -139,6 +139,7 @@ func (v *Visor) servePKInjectedForward(conn net.Conn, target, transport string, 
 	// loop returns instead of leaking a goroutine.
 	lis := newSingleConnListener(conn)
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(v.log),
 		Handler:           rp,
 		ReadHeaderTimeout: 30 * time.Second,
 		ConnState: func(_ net.Conn, s http.ConnState) {

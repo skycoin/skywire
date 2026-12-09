@@ -2,6 +2,9 @@
 package httputil
 
 import (
+	"bytes"
+	"io"
+	stdlog "log"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -96,6 +99,28 @@ func TestRouter(t *testing.T) {
 func TestTimeout(t *testing.T) {
 	h := Timeout(10 * time.Millisecond)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	require.Equal(t, http.StatusGatewayTimeout, do(h, "GET", "/").Code)
+}
+
+// TestTimeoutAfterStreamStarted is a stream cut by the deadline after its
+// 200 went out. Timeout must not send a second status.
+func TestTimeoutAfterStreamStarted(t *testing.T) {
+	var errLog bytes.Buffer
+	srv := httptest.NewUnstartedServer(Timeout(50 * time.Millisecond)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: x\n\n"))        //nolint:errcheck,gosec
+		http.NewResponseController(w).Flush() //nolint:errcheck,gosec
+		<-r.Context().Done()
+	})))
+	srv.Config.ErrorLog = stdlog.New(&errLog, "", 0)
+	srv.Start()
+	resp, err := http.Get(srv.URL) //nolint:noctx
+	require.NoError(t, err)
+	_, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	srv.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NotContains(t, errLog.String(), "superfluous")
 }
 
 func TestRealIPAndRequestID(t *testing.T) {

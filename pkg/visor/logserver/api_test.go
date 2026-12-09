@@ -21,7 +21,8 @@ func TestRoutes(t *testing.T) {
 	}
 	allowed, _ := cipher.GenerateKeyPair()
 	other, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("logserver-test"), dir, "", []cipher.PubKey{allowed}, &visorconfig.Survey{}, true)
+	var requestLog strings.Builder
+	api := New(logging.MustGetLogger("logserver-test"), dir, "", []cipher.PubKey{allowed}, &visorconfig.Survey{}, &requestLog)
 
 	get := func(method, path string, pk cipher.PubKey) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
@@ -78,5 +79,8 @@ func TestRoutes(t *testing.T) {
 	}
 	if rec := get("GET", "/health", other); !strings.Contains(rec.Body.String(), `"service_name":"visor"`) {
 		t.Errorf("GET /health with a website: got %q", rec.Body.String())
+	}
+	if !strings.Contains(requestLog.String(), "[DMSGHTTP]") || !strings.Contains(requestLog.String(), "/health") {
+		t.Errorf("request log: got %q", requestLog.String())
 	}
 }

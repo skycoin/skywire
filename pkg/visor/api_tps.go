@@ -16,6 +16,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/tpviz"
@@ -291,6 +292,7 @@ func (v *Visor) StartUIServer(addr string) error {
 	}
 
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(v.log),
 		Handler:           tpvizServer.Handler(),
 		ReadTimeout:       skyenv.HTTPReadTimeout,
 		WriteTimeout:      skyenv.HTTPWriteTimeout,

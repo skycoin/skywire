@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/logging"
 )
 
 // HTTPHandler returns once its connection closes. It used to park its
@@ -16,7 +18,7 @@ import (
 func TestHTTPHandlerReturnsWhenConnCloses(t *testing.T) {
 	h := HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	}), logging.MustGetLogger("test"))
 	client, server := net.Pipe()
 	done := make(chan struct{})
 	go func() {

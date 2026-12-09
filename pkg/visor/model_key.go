@@ -135,6 +135,7 @@ func (v *Visor) serveModelKey(conn net.Conn, keyFile string, pk cipher.PubKey, h
 	}
 	lis := newSingleConnListener(conn)
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(v.log),
 		Handler:           modelKeyHandler(v.log.WithField("_module", "model_key"), upstream, keyFile, caller),
 		ReadHeaderTimeout: 30 * time.Second,
 		ConnState: func(_ net.Conn, s http.ConnState) {

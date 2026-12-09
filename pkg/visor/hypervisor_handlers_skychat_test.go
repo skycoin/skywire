@@ -17,6 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/launcher"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
+	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -246,3 +247,38 @@ func TestSkychatHypervisorServe(t *testing.T) {
 		require.NotEqual(t, "chat", rr.Body.String(), addr)
 	}
 }
+
+// The skychat proxy carries a long-lived SSE stream, so the hypervisor must
+// not serve it under the /api deadline, which cut the stream every 30 s.
+func TestSkychatProxyHasNoAPIDeadline(t *testing.T) {
+	local, _ := cipher.GenerateKeyPair()
+	remote, _ := cipher.GenerateKeyPair()
+	inner := skychatTestRemote(t, local, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(skychatHypervisorHeader, "1")
+		_, _ = w.Write([]byte("ok")) //nolint:errcheck
+	})
+	deadlines := make(chan bool, 1)
+	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		_, set := req.Context().Deadline()
+		deadlines <- set
+		return inner.RoundTrip(req)
+	})
+	common := &visorconfig.Common{PK: local}
+	common.SetLogger(logging.NewMasterLogger())
+	hv := &Hypervisor{
+		c:                      visorconfig.HypervisorConfig{PK: local},
+		visor:                  &Visor{conf: &visorconfig.V1{Common: common}, opts: Options{NoCSRF: true}},
+		logger:                 logging.MustGetLogger("test"),
+		mu:                     new(sync.RWMutex),
+		remoteVisors:           map[cipher.PubKey]Conn{remote: {}},
+		skychatRemoteTransport: transport,
+	}
+	rr := httptest.NewRecorder()
+	hv.makeMux().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/visors/"+remote.Hex()+"/skychat/proxy/messages", nil))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.False(t, <-deadlines, "the skychat proxy request carries the /api deadline")
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

@@ -17,7 +17,7 @@ import (
 // visor can check them against each other; one without a module answers 404.
 func TestWasmModuleRoutes(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("logserver-test"), t.TempDir(), "", []cipher.PubKey{pk}, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("logserver-test"), t.TempDir(), "", []cipher.PubKey{pk}, &visorconfig.Survey{}, nil)
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", path, nil)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/visor/logserver"
 )
 
@@ -19,7 +20,7 @@ func TestHTTPHandlerMarksTransportConns(t *testing.T) {
 	h := HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- logserver.OverTransport(r.Context())
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	}), logging.MustGetLogger("test"))
 	get := func(wrap func(net.Conn) net.Conn) bool {
 		client, server := net.Pipe()
 		go h(wrap(server))

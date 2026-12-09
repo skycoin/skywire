@@ -106,6 +106,7 @@ func servePlainHTTP(ctx context.Context, addr string, handler http.Handler, log 
 		return err
 	}
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(log),
 		Handler:           handler,
 		ReadHeaderTimeout: skyenv.HTTPReadHeaderTimeout,
 	}

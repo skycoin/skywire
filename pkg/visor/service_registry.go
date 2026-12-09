@@ -24,6 +24,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/visor/logserver"
 )
 
@@ -211,10 +212,10 @@ func (r *ServiceRegistry) ListPublic() []logserver.ServiceEntry {
 // (which may carry multiple requests via keep-alive). This is the
 // adapter used by HTTP-based DMSG services (port 80 log server,
 // port 81 debug) to register in the handler registry.
-func HTTPHandler(h http.Handler) ConnHandler {
+func HTTPHandler(h http.Handler, log logging.FieldLogger) ConnHandler {
 	return func(conn net.Conn) {
-		defer conn.Close()             //nolint:errcheck,gosec
-		srv := http.Server{Handler: h} //nolint:gosec
+		defer conn.Close()                                                  //nolint:errcheck,gosec
+		srv := http.Server{Handler: h, ErrorLog: logging.NewStdLogger(log)} //nolint:gosec
 		if oc, ok := conn.(overTransportConn); ok && oc.Conn != nil {
 			srv.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
 				return logserver.WithOverTransport(ctx)

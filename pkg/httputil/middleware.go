@@ -77,19 +77,21 @@ func WithReqID(ctx context.Context, id string) context.Context {
 }
 
 // Timeout cancels the request context after d and answers 504 when the
-// handler returns on that deadline. Unlike http.TimeoutHandler it does not
-// buffer the response, so streaming and hijacking still work.
+// handler returns on that deadline without having sent a response. Unlike
+// http.TimeoutHandler it does not buffer the response, so streaming and
+// hijacking still work.
 func Timeout(d time.Duration) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), d)
+			sw := &StatusWriter{ResponseWriter: w}
 			defer func() {
 				cancel()
-				if ctx.Err() == context.DeadlineExceeded {
+				if ctx.Err() == context.DeadlineExceeded && sw.status == 0 {
 					w.WriteHeader(http.StatusGatewayTimeout)
 				}
 			}()
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(sw, r.WithContext(ctx))
 		})
 	}
 }

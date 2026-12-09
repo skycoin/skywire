@@ -26,7 +26,7 @@ func (h healthStats) DmsgServerHealth() *httputil.DmsgServerHealth { return h.sr
 // every visor its own dmsg sessions.
 func TestHealthReportsDmsg(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("logserver-test"), t.TempDir(), "", []cipher.PubKey{pk}, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("logserver-test"), t.TempDir(), "", []cipher.PubKey{pk}, &visorconfig.Survey{}, nil)
 	health := func() httputil.HealthCheckResponse {
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, httptest.NewRequest("GET", "/health", nil))

@@ -260,6 +260,7 @@ func (hv *Hypervisor) startUI() error {
 	}
 	h := hv.HTTPHandler()
 	hv.httpSrv = &http.Server{
+		ErrorLog:          logging.NewStdLogger(hv.logger),
 		Handler:           h,
 		ReadTimeout:       5 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -296,6 +297,7 @@ func (hv *Hypervisor) startUI() error {
 			hv.logger.WithError(derr).Warnf("Hypervisor desk listen %s failed; the desk is not served", deskAddr)
 		} else {
 			hv.deskSrv = &http.Server{
+				ErrorLog:          logging.NewStdLogger(hv.logger),
 				Handler:           deskRootHandler(h),
 				ReadTimeout:       5 * time.Second,
 				WriteTimeout:      10 * time.Second,
@@ -328,6 +330,7 @@ func (hv *Hypervisor) startUI() error {
 			hv.logger.WithError(derr).Warnf("Hypervisor UI: dmsg listen on port %d failed", hv.c.DmsgUIPort)
 		} else {
 			dmsgUISrv := &http.Server{
+				ErrorLog:          logging.NewStdLogger(hv.logger),
 				Handler:           h,
 				ReadHeaderTimeout: 5 * time.Second,
 			}
@@ -970,9 +973,6 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Put("/visors/{pk}/reward", hv.putRewardAddress())
 				r.Delete("/visors/{pk}/reward", hv.deleteRewardAddress())
 
-				// Skychat reverse-proxy: forward all calls under
-				// /skychat/proxy/* to the local skychat HTTP server.
-				r.HandleFunc("/visors/{pk}/skychat/proxy/{rest...}", hv.skychatProxyHandler())
 				// Skychat voice calls for the Android app, and the call levels for ui2.
 				r.Get("/visors/{pk}/skychat/voice/active", hv.getVoiceActive())
 				r.Get("/visors/{pk}/skychat/voice/incoming", hv.getVoiceIncoming())
@@ -1028,6 +1028,16 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			}
 
 			r.Get("/stream", hv.getNotifyStream())
+		})
+
+		// Skychat reverse proxy, out of the /api group because its SSE live
+		// feed is long-lived and the group's timeout cut it every 30 s.
+		r.Group(func(r *httputil.Router) {
+			if hv.c.EnableAuth {
+				r.Use(hv.users.Authorize)
+			}
+			r.Use(hv.csrfGuard)
+			r.HandleFunc("/api/visors/{pk}/skychat/proxy/{rest...}", hv.skychatProxyHandler())
 		})
 
 		// A browse frame's WebSockets, relayed through the browse proxy

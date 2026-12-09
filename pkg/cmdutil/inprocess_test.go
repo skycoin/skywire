@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	stdlog "log"
 	"os"
 	"strings"
 	"sync"
@@ -112,6 +113,7 @@ func TestRunStdio(t *testing.T) {
 		}()
 		<-done
 		logging.MustGetLogger("t").Warn("logged " + args[0])
+		stdlog.Print("stdlog " + args[0])
 	}
 	// Two commands: one command's flags are package state, so it does not overlap itself.
 	root.AddCommand(&cobra.Command{Use: "a", Run: say}, &cobra.Command{Use: "b", Run: say})
@@ -131,6 +133,8 @@ func TestRunStdio(t *testing.T) {
 	require.Equal(t, "own b\nchild b\n", b.String())
 	require.Contains(t, aerr.String(), "logged a")
 	require.NotContains(t, aerr.String(), "logged b")
+	require.Contains(t, berr.String(), "stdlog b")
+	require.NotContains(t, berr.String(), "stdlog a")
 	require.Eventually(t, func() bool { return active.Load() == 0 }, 5*time.Second, 10*time.Millisecond)
 	require.Same(t, Stdout(), io.Writer(os.Stdout), "outside a run it is the process's own")
 }
