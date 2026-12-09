@@ -224,6 +224,10 @@ const (
 	NameF11            Name = "F11"
 	NameF12            Name = "F12"
 	NameBack           Name = "Back"
+	// NameVolumeUp and NameVolumeDown are a phone's volume buttons. Android
+	// delivers them only while the focused input hint is HintTerminal.
+	NameVolumeUp   Name = "VolumeUp"
+	NameVolumeDown Name = "VolumeDown"
 )
 
 type FocusDirection int

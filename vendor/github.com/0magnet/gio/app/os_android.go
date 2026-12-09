@@ -492,7 +492,7 @@ func Java_org_gioui_GioView_onCreateView(env *C.JNIEnv, class C.jclass, view C.j
 		m.showTextInput = getMethodID(env, class, "showTextInput", "()V")
 		m.hideTextInput = getMethodID(env, class, "hideTextInput", "()V")
 		m.finishActivity = getMethodID(env, class, "finishActivity", "()V")
-		m.setInputHint = getMethodID(env, class, "setInputHint", "(II)V")
+		m.setInputHint = getMethodID(env, class, "setInputHint", "(IIZ)V")
 		m.postFrameCallback = getMethodID(env, class, "postFrameCallback", "()V")
 		m.invalidate = getMethodID(env, class, "invalidate", "()V")
 		m.setCursor = getMethodID(env, class, "setCursor", "(I)V")
@@ -997,6 +997,12 @@ func convertKeyCode(code C.jint) (key.Name, bool) {
 		n = key.NamePageDown
 	case C.AKEYCODE_SPACE:
 		n = key.NameSpace
+	case C.AKEYCODE_INSERT:
+		n = key.NameInsert
+	case C.AKEYCODE_VOLUME_UP:
+		n = key.NameVolumeUp
+	case C.AKEYCODE_VOLUME_DOWN:
+		n = key.NameVolumeDown
 	default:
 		// Letters, digits and symbols are named by their character.
 		switch c := int(code); {
@@ -1307,7 +1313,9 @@ func (w *window) SetInputHint(mode key.InputHint) {
 			m = TYPE_CLASS_TEXT
 		}
 
-		callVoidMethod(env, w.view, gioView.setInputHint, m, opts)
+		// A terminal takes the volume buttons as modifiers, as Termux does.
+		volumeKeys := jvalue(javaBool(mode == key.HintTerminal))
+		callVoidMethod(env, w.view, gioView.setInputHint, m, opts, volumeKeys)
 	})
 }
 

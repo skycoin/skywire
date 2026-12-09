@@ -1,6 +1,8 @@
 package gioterm
 
 import (
+	"strings"
+
 	"github.com/0magnet/gio/io/input"
 	"github.com/0magnet/gio/io/key"
 )
@@ -27,9 +29,17 @@ type imeMirror struct {
 func (m *imeMirror) edit(e key.EditEvent) (erase int, typed string) {
 	n := len(m.text)
 	start, end := min(e.Range.Start, e.Range.End), max(e.Range.Start, e.Range.End)
-	start, end = max(m.base, min(start, n)), max(m.base, min(end, n))
+	start, end = max(0, min(start, n)), max(0, min(end, n))
+	text := []rune(e.Text)
+	// An input method composing a word retypes it whole, including what was
+	// already sent before base. That part is kept as it is, and only the rest goes.
+	if sent := m.text[start:max(start, min(m.base, end))]; start < m.base && end >= m.base && strings.HasPrefix(e.Text, string(sent)) {
+		m.text = append(append([]rune(string(m.text[:start])), text...), m.text[end:]...)
+		return n - m.base, string(text[len(sent):]) + string(m.text[start+len(text):])
+	}
+	start, end = max(m.base, start), max(m.base, end)
 	tail := string(m.text[end:])
-	m.text = append(append([]rune(string(m.text[:start])), []rune(e.Text)...), m.text[end:]...)
+	m.text = append(append([]rune(string(m.text[:start])), text...), m.text[end:]...)
 	return n - start, e.Text + tail
 }
 
