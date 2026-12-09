@@ -117,12 +117,6 @@ func TestStunIsTransientFail(t *testing.T) {
 	require.False(t, stunIsTransientFail(stun.NATFull))
 }
 
-func TestSanitizeClientLog(t *testing.T) {
-	require.Equal(t, "a b c", sanitizeClientLog("a\nb\tc", 100)) // control chars → space, trimmed
-	require.Contains(t, sanitizeClientLog("abcdefgh", 4), "truncated")
-	require.Equal(t, "ok", sanitizeClientLog("  ok\x00  ", 100)) // null dropped, trimmed
-}
-
 func TestShufflePubKeys(t *testing.T) {
 	keys := make([]cipher.PubKey, 5)
 	for i := range keys {

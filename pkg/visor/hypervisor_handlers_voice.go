@@ -221,31 +221,6 @@ func WriteRingback(w http.ResponseWriter, tone visorapi.VoiceRingback) {
 	_, _ = w.Write(tone.Data) //nolint:errcheck
 }
 
-// getVoiceAudio → GET /skychat/voice/audio?call=<id> : recent sent/received PCM
-// (int16) of a call, for the spectrogram. Heavier — the UI only polls it while
-// the spectrogram view is open.
-func (hv *Hypervisor) getVoiceAudio() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		callID := r.URL.Query().Get("call")
-		if callID == "" {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": "call required"})
-			return
-		}
-		sent, recv, err := ctx.API.VoiceCallAudio(callID)
-		if err != nil {
-			hv.writeVoiceErr(w, r, err)
-			return
-		}
-		if sent == nil {
-			sent = []int16{}
-		}
-		if recv == nil {
-			recv = []int16{}
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, map[string][]int16{"sent": sent, "recv": recv})
-	})
-}
-
 // rmsLevel returns the RMS amplitude of the tail of pcm, normalized to 0..1.
 func rmsLevel(pcm []int16) float64 {
 	if len(pcm) == 0 {

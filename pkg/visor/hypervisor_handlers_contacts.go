@@ -4,7 +4,6 @@ package visor
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/skycoin/skywire/pkg/contacts"
@@ -23,7 +22,6 @@ func (hv *Hypervisor) contactsRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/contacts", hv.getContacts())
 	r.Post("/visors/{pk}/contacts", hv.postContact())
 	r.Get("/visors/{pk}/contacts/export", hv.getContactsExport())
-	r.Post("/visors/{pk}/contacts/import", hv.postContactsImport())
 	r.Delete("/visors/{pk}/contacts/{uid}", hv.deleteContact())
 }
 
@@ -82,23 +80,5 @@ func (hv *Hypervisor) getContactsExport() http.HandlerFunc {
 		w.Header().Set("Content-Type", "text/vcard; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="contacts.vcf"`)
 		_, _ = w.Write(vcf) //nolint:errcheck
-	})
-}
-
-// postContactsImport takes a .vcf body and answers how many cards it added or
-// replaced. A file with one bad card imports nothing.
-func (hv *Hypervisor) postContactsImport() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		vcf, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxContactsImport))
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusRequestEntityTooLarge, err)
-			return
-		}
-		n, err := ctx.API.ContactsImport(vcf)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, map[string]int{"imported": n})
 	})
 }

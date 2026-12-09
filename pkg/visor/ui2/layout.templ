@@ -1,8 +1,7 @@
 package ui2
 
-// Layout is the whole document around a page. classic is the same page's
-// route in the Angular UI.
-templ Layout(title, classic string) {
+// Layout is the whole document around a page.
+templ Layout(title string) {
 	<!DOCTYPE html>
 	<html lang={ From(ctx).Lang } data-embed?={ From(ctx).Embed }>
 		<head>
@@ -63,7 +62,6 @@ templ Layout(title, classic string) {
 							}
 						</select>
 						<button class="icon-btn" type="button" data-theme-toggle title={ T(ctx, "ui2.theme") } aria-label={ T(ctx, "ui2.theme") }><span class="mi">brightness_6</span></button>
-						<a class="btn sm" href={ templ.URL("angular/" + classic) }>{ T(ctx, "ui2.classic") }</a>
 						if From(ctx).Auth {
 							<button class="btn sm" type="button" hx-post="logout" hx-confirm={ T(ctx, "common.logout-confirmation") }>{ T(ctx, "common.logout") }</button>
 						}
@@ -80,7 +78,7 @@ templ Layout(title, classic string) {
 
 // VisorLayout is a visor page: its key, the tab bar and the tab's card.
 templ VisorLayout(pk, seg string) {
-	@Layout(tabTitle(ctx, seg), ClassicURL(pk, seg)) {
+	@Layout(tabTitle(ctx, seg)) {
 		<div class="visor-head">
 			<a class="icon-btn" href="./" aria-label={ T(ctx, "nodes.title") }><span class="mi">arrow_back</span></a>
 			<div class="vh">
@@ -126,15 +124,6 @@ templ visorTabsMore(pk, seg string) {
 			}
 		</div>
 	</div>
-}
-
-// NotPorted stands in for a tab the new UI does not have yet.
-templ NotPorted(pk, seg string) {
-	@VisorLayout(pk, seg) {
-		<h1>{ tabTitle(ctx, seg) }</h1>
-		<p class="dim">{ T(ctx, "ui2.not-ported") }</p>
-		<p><a class="btn primary" href={ templ.URL("angular/" + ClassicURL(pk, seg)) }>{ T(ctx, "ui2.classic-tab") }</a></p>
-	}
 }
 
 templ Count(n int, oob bool) {

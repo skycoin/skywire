@@ -2,14 +2,12 @@
 package visor
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -17,16 +15,6 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/usermanager"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
-
-func (hv *Hypervisor) shutdown() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		if err := ctx.API.Shutdown(); err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, true)
-	})
-}
 
 // restart restarts a whole visor through its existing Reload RPC: close the
 // module stack, re-read the config from disk, run it again — the process
@@ -153,32 +141,12 @@ func (hv *Hypervisor) deleteRewardAddress() http.HandlerFunc {
 	})
 }
 
-func (hv *Hypervisor) proxyRewardSystem() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		path := r.PathValue("rest")
-		if path == "" {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, "missing reward API path")
-			return
-		}
-
-		body, status, err := hv.rewardSystemGet(path)
-		if err != nil {
-			httputil.WriteJSON(w, r, status, err.Error())
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		w.Write(body) //nolint:errcheck,gosec
-	}
-}
-
 // rewardSystemGet fetches path from the reward system over dmsg, the only
 // way it is reached. The dmsg URL may live in either config field (the
-// dmsg-only default stores it in the "http" field). On error status is the
-// one to answer with.
-func (hv *Hypervisor) rewardSystemGet(path string) ([]byte, int, error) {
+// dmsg-only default stores it in the "http" field).
+func (hv *Hypervisor) rewardSystemGet(path string) ([]byte, error) {
 	if hv.visor == nil {
-		return nil, http.StatusServiceUnavailable, errors.New("no reward system dmsg URL configured")
+		return nil, errors.New("no reward system dmsg URL configured")
 	}
 	rewardDmsg := ""
 	if hv.visor.conf != nil {
@@ -191,7 +159,7 @@ func (hv *Hypervisor) rewardSystemGet(path string) ([]byte, int, error) {
 		rewardDmsg = deployment.Prod.RewardSystemDmsg
 	}
 	if !strings.HasPrefix(rewardDmsg, "dmsg://") {
-		return nil, http.StatusServiceUnavailable, errors.New("no reward system dmsg URL configured")
+		return nil, errors.New("no reward system dmsg URL configured")
 	}
 	log := hv.visor.MasterLogger().PackageLogger("reward_proxy")
 	dmsgURL := rewardDmsg + "/" + path
@@ -202,13 +170,13 @@ func (hv *Hypervisor) rewardSystemGet(path string) ([]byte, int, error) {
 	})
 	if err != nil {
 		log.WithError(err).Warn("reward system DMSG fetch failed")
-		return nil, http.StatusBadGateway, fmt.Errorf("reward system unreachable over dmsg: %w", err)
+		return nil, fmt.Errorf("reward system unreachable over dmsg: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		log.Warnf("reward system DMSG fetch returned status %d", resp.StatusCode)
-		return nil, http.StatusBadGateway, errors.New("reward system returned non-success over dmsg")
+		return nil, errors.New("reward system returned non-success over dmsg")
 	}
-	return resp.Body, resp.StatusCode, nil
+	return resp.Body, nil
 }
 
 func (hv *Hypervisor) putIsPublic() http.HandlerFunc {
@@ -224,176 +192,4 @@ func (hv *Hypervisor) putIsPublic() http.HandlerFunc {
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, req)
 	})
-}
-
-func (hv *Hypervisor) getIsPublic() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		httputil.WriteJSON(w, r, http.StatusOK, isPublicResp{ctx.API.GetIsPublic()})
-	})
-}
-
-// getRuntimeStats — Go-runtime metrics for the visor process.
-// Polled by the hypervisor UI's Resource Monitor "Process" tab.
-func (hv *Hypervisor) getRuntimeStats() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		stats, err := ctx.API.RuntimeStats()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, stats)
-	})
-}
-
-// getHostStats — psutil-style host metrics (CPU%, mem, disk, net,
-// visor process). Polled by the Resource Monitor "Host" tab.
-func (hv *Hypervisor) getHostStats() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		stats, err := ctx.API.HostStats()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, stats)
-	})
-}
-
-func (hv *Hypervisor) getRuntimeConfig() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		configJSON, err := ctx.API.GetRuntimeConfig()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write(configJSON) //nolint:errcheck,gosec
-	})
-}
-
-// getLocalTransportStats returns the visor's locally-tracked
-// per-transport bandwidth + latency rollup. Source of truth is
-// the visor's bbolt stats store; no TPD round-trip.
-func (hv *Hypervisor) getLocalTransportStats() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		resp, err := ctx.API.LocalTransportStats()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, resp)
-	})
-}
-
-// getLocalUptimeStats returns the visor's locally-tracked tier
-// uptime bitmaps (process / dmsg / skynet) over a window. Source
-// of truth is the same bbolt stats store /stats/uptime serves on
-// the logserver; this handler bridges it through the hvui's
-// existing per-visor proxy chain. Window comes from `?since=` and
-// `?until=` (RFC3339); both default — no since means seven days
-// before until, no until means now.
-func (hv *Hypervisor) getLocalUptimeStats() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		var args visorapi.LocalUptimeArgs
-		if s := r.URL.Query().Get("since"); s != "" {
-			t, err := time.Parse(time.RFC3339, s)
-			if err != nil {
-				httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": "since: " + err.Error()})
-				return
-			}
-			args.Since = t
-		}
-		if u := r.URL.Query().Get("until"); u != "" {
-			t, err := time.Parse(time.RFC3339, u)
-			if err != nil {
-				httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": "until: " + err.Error()})
-				return
-			}
-			args.Until = t
-		}
-		resp, err := ctx.API.LocalUptimeStats(args)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, resp)
-	})
-}
-
-// putRuntimeConfig accepts a raw JSON body and forwards it to
-// SetRuntimeConfig on the target visor. The body is validated
-// server-side (strict JSON decode + SK/PK consistency); the visor
-// is NOT hot-reloaded — the caller must restart it for the change
-// to take effect. The response includes a "restart_required" flag
-// so the hvui can surface that to the operator.
-func (hv *Hypervisor) putRuntimeConfig() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		if len(bytes.TrimSpace(body)) == 0 {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": "empty body"})
-			return
-		}
-		if err := ctx.API.SetRuntimeConfig(body); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, map[string]any{
-			"saved":            true,
-			"restart_required": true,
-			"restart_hint":     "Visor must be restarted for the new config to take effect.",
-		})
-	})
-}
-
-// getRewardAddressExposure reports whether a reward address has ever spent.
-// It checks ?address= when given, else the visor's own reward address.
-func (hv *Hypervisor) getRewardAddressExposure() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		addr := r.URL.Query().Get("address")
-		if addr == "" {
-			a, err := ctx.API.GetRewardAddress()
-			if err != nil {
-				httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-				return
-			}
-			addr = a
-		}
-		_, xpub, err := rewardconfig.ValidateRewardAddress(addr)
-		if err == nil && xpub {
-			err = errors.New("an xpub has no single address to check")
-		}
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		// Chain data, so the hypervisor's own visor answers even for visors on older builds.
-		e, err := hv.visor.RewardAddressExposure(addr)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadGateway, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, e)
-	})
-}
-
-// getRewardXpubAddresses lists the first addresses ?xpub= derives, which are
-// where its rewards go, so the UI can show them next to the xpub.
-func (hv *Hypervisor) getRewardXpubAddresses() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		xpub := strings.TrimSpace(r.URL.Query().Get("xpub"))
-		if _, xpubOK, err := rewardconfig.ValidateRewardAddress(xpub); err != nil || !xpubOK {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New("not an xpub"))
-			return
-		}
-		addrs, err := rewardconfig.RewardAddresses(xpub, 5)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, map[string][]string{"addresses": addrs})
-	}
 }

@@ -17,8 +17,7 @@ type Tab struct {
 
 // VisorTabs follows the Angular UI's node tabs
 // (static/skywire-manager-src/src/app/utils/node-tabs.ts), with the DMSG tab
-// that Angular reaches by route. A tab without its own ui2 route renders a
-// link to the classic one.
+// that Angular reaches by route.
 var VisorTabs = []Tab{
 	{"info", "node.tabs.info", "info", ""},
 	{"routing", "node.tabs.routing", "shuffle", ""},
@@ -87,14 +86,6 @@ func TabOf(seg string) (Tab, bool) {
 
 // VisorURL is the ui2 URL of a visor tab, relative to the page's <base>.
 func VisorURL(pk, seg string) string { return "visors/" + pk + "/" + seg }
-
-// ClassicURL is the Angular UI's route for the same visor tab.
-func ClassicURL(pk, seg string) string {
-	if pk == "" {
-		return "#/nodes"
-	}
-	return "#/nodes/" + pk + "/" + seg
-}
 
 func tabTitle(ctx context.Context, seg string) string {
 	if t, ok := TabOf(seg); ok {

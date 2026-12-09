@@ -67,19 +67,22 @@ the rest can follow later.
 
 ### Stage 4. Remove the fallbacks to Angular
 
-- [ ] `ui2.NotPorted`, `ClassicURL`, the "Classic UI" button in `layout.templ`,
+- [x] `ui2.NotPorted`, `ClassicURL`, the "Classic UI" button in `layout.templ`,
   the `ui2.classic*` and `ui2.not-ported` keys, `hv.ui2NotPorted` and the
   `/visors/{pk}/{tab}` catch-all.
 - [ ] The Angular "Try ui2" link goes with the Angular source.
-- [ ] `pkg/visor/hypervisor_handlers_clientlog.go`, the Angular error
+- [x] `pkg/visor/hypervisor_handlers_clientlog.go`, the Angular error
   reporter's sink.
-- [ ] JSON `/api` routes used only by the Angular UI. ui2 calls `ctx.API`
-  directly. Keep the ones the CLI, mobile or wasm use, and check each before
-  deleting it.
-- [ ] `/assets/scripts/wasm_exec.js` and `skycoin-lite.wasm` routes in
-  `pkg/visor/hypervisor.go`, used by the Angular wallet.
-- [ ] `pkg/wasmhv/browseui/walletconfig.go`, the wallet config keys the Angular
-  wallet interceptor reads.
+- [x] JSON `/api` routes used only by the Angular UI. ui2 calls `ctx.API`
+  directly. The routes left are the ones the Android app, ui2 links and
+  scripts, the desk shell, the route visualizer, the host bridge page, the
+  CLI, the e2e tests and the Postman collection call.
+- [x] `/assets/scripts/wasm_exec.js` and `skycoin-lite.wasm` routes in
+  `pkg/visor/hypervisor.go`, used by the Angular wallet. The built-in wallet
+  serves the cipher under `wallet/pages/`.
+- [ ] `pkg/wasmhv/browseui/walletconfig.go` stays. The ui2 wallet tab frames
+  it at `wallet/config`, and it sets the `skywire-coin-node` cookie the
+  built-in wallet reads. It goes once ui2 has its own coin node setting.
 
 ### Stage 5. Delete the Angular source, build and tooling
 
@@ -136,7 +139,7 @@ not serve, or is internal to Angular).
 | layout | tab chooser on narrow screens | yes | a More menu holds the tabs that do not fit, phones scroll the tab bar |
 | layout | snackbars, confirmation dialogs | yes | toast, hx-confirm |
 | layout | refresh button and refresh rate | yes | |
-| services | client error reporter (`/api/client-log`) | no | minor |
+| services | client error reporter (`/api/client-log`) | n/a | removed with its sink |
 | `/app/:name/:key` | full page app host | no | ui2 tabs are full page already. Only the vpn mount matters |
 
 ### Visor list (`/nodes/list`, `/nodes/rewards`)

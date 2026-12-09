@@ -44,7 +44,7 @@ func (hv *Hypervisor) ui2RewardsList() http.HandlerFunc {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				body, _, err := hv.rewardSystemGet("skycoin-rewards/visor/" + row.PK + "?days=7")
+				body, err := hv.rewardSystemGet("skycoin-rewards/visor/" + row.PK + "?days=7")
 				var days []ui2.RewardDay
 				if err == nil {
 					days, _, err = ui2.ParseRewardHistory(body)

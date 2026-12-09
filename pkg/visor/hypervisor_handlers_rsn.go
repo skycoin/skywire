@@ -1,26 +1,24 @@
 // Package visor pkg/visor/hypervisor_handlers_rsn.go c3-vis-core
 //
-// Per-RSN remote stats fetch for the hvui's Services Health page.
+// Per-RSN remote stats fetch for the ui2 Services Health page.
 // Mirrors `skywire-cli route rsn-remote-stats` — for every RSN PK
 // in EffectiveRouteSetupNodes the local visor's DmsgHTTP RPC is
 // used to GET dmsg://<pk>:80/stats, the response is parsed back
-// into a StatsSnapshot and the array is returned to the UI.
+// into a StatsSnapshot.
 package visor
 
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"sync"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// RSNRemoteStat is the per-RSN entry returned by /api/route-setup-nodes/stats.
+// RSNRemoteStat is the per-RSN entry the services page shows.
 // Either Snapshot or Error is set; both being absent means the RSN
 // returned a non-2xx status with no body.
 type RSNRemoteStat struct {
@@ -37,16 +35,6 @@ type RSNRemoteStat struct {
 // fetch. The fan-out is parallel, so the total wall-clock is
 // max(per-rsn) rather than sum.
 const rsnRemoteStatsTimeout = 8 * time.Second
-
-func (hv *Hypervisor) getRSNRemoteStats() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if hv.visor == nil {
-			httputil.WriteJSON(w, r, http.StatusServiceUnavailable, []RSNRemoteStat{})
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, hv.rsnRemoteStats())
-	}
-}
 
 // rsnRemoteStats fetches every configured route setup node's /stats in
 // parallel. A node that has not answered by the deadline keeps an empty entry.

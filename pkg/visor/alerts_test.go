@@ -2,12 +2,8 @@ package visor
 
 import (
 	"context"
-	"encoding/json"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"net/rpc"
-	"strings"
 	"testing"
 	"time"
 
@@ -148,86 +144,4 @@ func TestHypervisorAlertTargetsHealth(t *testing.T) {
 	require.Equal(t, "192.168.0.5", ts[0].LocalIP)
 	require.Equal(t, alerts.Duration(3610*time.Second), ts[0].Uptime, "host uptime, aged to now")
 	require.Equal(t, &alerts.Storage{ReadOnlyRoot: true, IOErrors: 2, LastIOError: "I/O error, dev mmcblk0", DiskUsedPercent: 93}, ts[0].Storage)
-}
-
-func TestAlertsHTTP(t *testing.T) {
-	v := alertsTestVisor(t)
-	hv := newKnownTestHV(t.TempDir())
-	hv.visor = v
-	hv.c.PK = v.conf.PK
-	hv.selfConn = Conn{API: v}
-	v.hvInstance = hv
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /visors/{pk}/alerts", hv.getAlerts())
-	mux.HandleFunc("PUT /visors/{pk}/alerts", hv.putAlerts())
-	mux.HandleFunc("POST /visors/{pk}/alerts/test", hv.postAlertsTest())
-	base := "/visors/" + v.conf.PK.Hex() + "/alerts"
-
-	body := `{"email_to":["ops@example.com"],"offline_after":"1h","smtp":{"host":"smtp.example.com","password":"hunter2"}}`
-	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, base, strings.NewReader(body)))
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.NotContains(t, rr.Body.String(), "hunter2")
-
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, base, nil))
-	require.Equal(t, http.StatusOK, rr.Code)
-	require.NotContains(t, rr.Body.String(), "hunter2")
-	var st alerts.Status
-	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &st))
-	require.Equal(t, "1h0m0s", st.OfflineAfter)
-	require.True(t, st.Settings.SMTP.PasswordSet)
-
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, base, strings.NewReader(`{"email_to":["x@example.com"],"offline_after":"30s"}`)))
-	require.Equal(t, http.StatusBadRequest, rr.Code, "below the 1m minimum")
-}
-
-func TestAlertsPushHTTP(t *testing.T) {
-	v := alertsTestVisor(t)
-	hv := newKnownTestHV(t.TempDir())
-	hv.visor = v
-	hv.c.PK = v.conf.PK
-	hv.selfConn = Conn{API: v}
-	v.hvInstance = hv
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /visors/{pk}/alerts", hv.getAlerts())
-	mux.HandleFunc("POST /visors/{pk}/alerts/push", hv.postAlertsPush())
-	mux.HandleFunc("DELETE /visors/{pk}/alerts/push/{id}", hv.deleteAlertsPush())
-	base := "/visors/" + v.conf.PK.Hex() + "/alerts"
-
-	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, base, nil))
-	var st alerts.Status
-	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &st))
-	require.NotEmpty(t, st.PushPublicKey)
-
-	// What the browser's PushSubscription.toJSON() gives, plus a label.
-	sub := `{"endpoint":"https://fcm.googleapis.com/fcm/send/abc","expirationTime":null,"keys":{"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"},"label":"phone"}`
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, base+"/push", strings.NewReader(sub)))
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.NotContains(t, rr.Body.String(), "BTBZMqHH6r4Tts7J_aSIgg")
-	var got alerts.PushSubscription
-	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
-	require.Equal(t, alerts.PushID("https://fcm.googleapis.com/fcm/send/abc"), got.ID)
-
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, base, nil))
-	require.NotContains(t, rr.Body.String(), "BTBZMqHH6r4Tts7J_aSIgg")
-	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &st))
-	require.True(t, st.Enabled)
-	require.Len(t, st.Settings.Push, 1)
-	require.Equal(t, "phone", st.Settings.Push[0].Label)
-
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, base+"/push", strings.NewReader(`{"endpoint":"http://x/y","keys":{}}`)))
-	require.Equal(t, http.StatusBadRequest, rr.Code)
-
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodDelete, base+"/push/"+got.ID, nil))
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Empty(t, v.alertSvc.Settings().Push)
 }

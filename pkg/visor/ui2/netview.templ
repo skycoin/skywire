@@ -78,7 +78,7 @@ func (v NetView) url() string {
 }
 
 templ NetViewPage(v NetView) {
-	@Layout(T(ctx, "nodes.network-title"), "#/nodes/network") {
+	@Layout(T(ctx, "nodes.network-title")) {
 		<section class="card">
 			<div class="head"><h1>{ T(ctx, "nodes.network-title") }</h1></div>
 			<form id="nv-q" class="bar" hx-get={ v.url() } hx-target="#nv" hx-swap="outerHTML" hx-trigger="input changed delay:300ms, change, submit">

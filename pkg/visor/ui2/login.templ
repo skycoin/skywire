@@ -4,7 +4,7 @@ package ui2
 // as a plain form, so it works before any script has loaded. next is the
 // page to return to, as the Angular vpnlogin route.
 templ LoginPage(create bool, next, errMsg string) {
-	@Layout(T(ctx, "ui2.login"), "#/login") {
+	@Layout(T(ctx, "ui2.login")) {
 		<section class="card narrow">
 			if create {
 				<h1>{ T(ctx, "ui2.create-account") }</h1>

@@ -380,11 +380,11 @@ func isHexStr(s string) bool {
 	return s != ""
 }
 
-// walletCipherHandler answers the cipher the dashboard's wallet route loads:
+// walletCipherHandler answers the cipher the built-in wallet pages load:
 // assets/scripts/wasm_exec.js, which it adds to the page, and
 // assets/scripts/skycoin-lite.wasm, which the wallet's CipherProvider fetches
 // relative to the page. Both are skycoin's TinyGo build of skycoin-lite, from
-// the same module version as the wallet source the dashboard compiles. The
+// the same skycoin module version as the wallet pages. The
 // wasm is embedded gzipped and goes out that way.
 func (hv *Hypervisor) walletCipherHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

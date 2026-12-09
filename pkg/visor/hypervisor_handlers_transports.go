@@ -184,14 +184,3 @@ func (hv *Hypervisor) putPersistentTransports() http.HandlerFunc {
 		httputil.WriteJSON(w, r, http.StatusOK, struct{}{})
 	})
 }
-
-func (hv *Hypervisor) getPersistentTransports() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		pts, err := ctx.API.GetPersistentTransports()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, pts)
-	})
-}

@@ -42,7 +42,7 @@ func shortDate(d string) string {
 func sky(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
 
 templ RewardsListPage(l RewardsList) {
-	@Layout(T(ctx, "nodes.rewards-title"), "#/nodes/rewards") {
+	@Layout(T(ctx, "nodes.rewards-title")) {
 		<section class="card" data-labels>
 			<div class="head"><h1>{ T(ctx, "nodes.rewards-title") }</h1></div>
 			<div class="table-wrap">

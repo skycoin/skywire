@@ -19,7 +19,7 @@ func renderPage(t *testing.T, p Page, render func(context.Context, *strings.Buil
 // TestVisorTabsMoreMenu checks the More menu a tab row overflows into: a
 // menu button with its aria state and one hidden item for every tab.
 func TestVisorTabsMoreMenu(t *testing.T) {
-	out := renderEN(t, NotPorted("pk", "chat"))
+	out := renderEN(t, VisorLayout("pk", "chat"))
 	require.Contains(t, out, `<div class="tab-more" data-tab-more hidden>`)
 	require.Contains(t, out, `aria-haspopup="menu" aria-expanded="false" aria-controls="tab-more-menu"`)
 	require.Contains(t, out, `id="tab-more-menu" role="menu" aria-label="More pages" hidden`)
@@ -31,7 +31,7 @@ func TestVisorTabsMoreMenu(t *testing.T) {
 // TestVisorTabsWasm drops the host-only tabs and the Rewards and Resources
 // pages on a hypervisor in a browser tab, and adds the host bridge.
 func TestVisorTabsWasm(t *testing.T) {
-	render := func(ctx context.Context, b *strings.Builder) error { return NotPorted("pk", "info").Render(ctx, b) }
+	render := func(ctx context.Context, b *strings.Builder) error { return VisorLayout("pk", "info").Render(ctx, b) }
 	native := renderPage(t, Page{}, render)
 	wasm := renderPage(t, Page{Wasm: true}, render)
 	for _, seg := range []string{"bandwidth", "uptime", "rewards", "web-proxy", "resources", "settings"} {
@@ -51,7 +51,7 @@ func TestVisorTabsWasm(t *testing.T) {
 // TestLayoutEmbed marks a chrome-less page for the stylesheet, and keeps the
 // script that shows the chrome again when the page is not framed.
 func TestLayoutEmbed(t *testing.T) {
-	render := func(ctx context.Context, b *strings.Builder) error { return NotPorted("pk", "info").Render(ctx, b) }
+	render := func(ctx context.Context, b *strings.Builder) error { return VisorLayout("pk", "info").Render(ctx, b) }
 	require.Contains(t, renderPage(t, Page{}, render), `<html lang="en">`)
 	out := renderPage(t, Page{Embed: true}, render)
 	require.Contains(t, out, `<html lang="en" data-embed>`)

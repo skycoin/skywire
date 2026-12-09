@@ -2,8 +2,6 @@ package visor
 
 import (
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"net/rpc"
 	"path/filepath"
 	"sync"
@@ -81,7 +79,7 @@ func TestForgetVisor(t *testing.T) {
 	require.True(t, ok)
 }
 
-func TestForgetVisorOverRPCAndHTTP(t *testing.T) {
+func TestForgetVisorOverRPC(t *testing.T) {
 	hv := newKnownTestHV(t.TempDir())
 	a, _ := cipher.GenerateKeyPair()
 	b, _ := cipher.GenerateKeyPair()
@@ -99,13 +97,6 @@ func TestForgetVisorOverRPCAndHTTP(t *testing.T) {
 	require.NoError(t, api.HVForgetVisor(a))
 	require.Error(t, api.HVForgetVisor(a))
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("DELETE /visors/{pk}/known", hv.deleteKnownVisor())
-	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodDelete, "/visors/"+b.Hex()+"/known", nil))
-	require.Equal(t, http.StatusOK, rr.Code)
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodDelete, "/visors/"+b.Hex()+"/known", nil))
-	require.Equal(t, http.StatusConflict, rr.Code)
+	require.NoError(t, api.HVForgetVisor(b))
 	require.Empty(t, hv.offlineKnownEntries(nil))
 }

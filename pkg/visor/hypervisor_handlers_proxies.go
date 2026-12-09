@@ -9,17 +9,6 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/usermanager"
 )
 
-func (hv *Hypervisor) getProxies() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		status, err := ctx.API.EmbeddedProxies()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, status)
-	})
-}
-
 func (hv *Hypervisor) postProxyEnabled() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		var reqBody struct {

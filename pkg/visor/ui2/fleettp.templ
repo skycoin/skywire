@@ -115,7 +115,7 @@ func (f FleetTps) url(days int, tree, hide, live bool) string {
 func (f FleetTps) self() string { return f.url(f.Days, f.Tree, f.HideEdges, f.LiveOnly) }
 
 templ FleetTpsPage(f FleetTps) {
-	@Layout(T(ctx, "nodes.transports-title"), "#/nodes/transports") {
+	@Layout(T(ctx, "nodes.transports-title")) {
 		<section class="card">
 			<div class="head"><h1>{ T(ctx, "nodes.transports-title") }</h1></div>
 			<div class="bar" id="ft-q">
