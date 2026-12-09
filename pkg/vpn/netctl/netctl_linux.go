@@ -77,6 +77,23 @@ func AddrAdd(ifName, cidr string) error {
 	return nil
 }
 
+// AddrReplace assigns cidr to ifName, or leaves it if already assigned
+// (≡ `ip addr replace <cidr> dev`).
+func AddrReplace(ifName, cidr string) error {
+	l, err := linkByName(ifName)
+	if err != nil {
+		return err
+	}
+	a, err := parseAddr(cidr)
+	if err != nil {
+		return err
+	}
+	if err := netlink.AddrReplace(l, a); err != nil {
+		return fmt.Errorf("netctl: replace %s on %q: %w", cidr, ifName, err)
+	}
+	return nil
+}
+
 // AddrDel removes cidr from ifName (≡ `ip addr del <cidr> dev`).
 func AddrDel(ifName, cidr string) error {
 	l, err := linkByName(ifName)

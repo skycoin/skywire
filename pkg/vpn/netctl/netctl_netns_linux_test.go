@@ -64,6 +64,42 @@ func TestNetctlRealTUN(t *testing.T) {
 	}
 }
 
+// TestNetctlTUNAddressRestore takes the address off a real tun, as
+// NetworkManager can while it reloads, and checks AddrReplace restores it.
+func TestNetctlTUNAddressRestore(t *testing.T) {
+	if err := LinkUp("lo"); err != nil {
+		t.Skipf("not in a writable net namespace (run under `unshare -rn`): %v", err)
+	}
+	const tun = "nctltun1"
+	if out, err := exec.Command("ip", "tuntap", "add", "dev", tun, "mode", "tun").CombinedOutput(); err != nil { //nolint:gosec // test-controlled
+		t.Skipf("cannot create tun (need /dev/net/tun + netns): %v\n%s", err, out)
+	}
+	if err := AddrAdd(tun, "172.16.0.28/29"); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkUp(tun); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddrReplace(tun, "172.16.0.28/29"); err != nil {
+		t.Fatalf("replace an address already assigned: %v", err)
+	}
+	if err := AddrDel(tun, "172.16.0.28/29"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RouteAddViaGateway("172.16.0.28", "172.16.0.27"); err == nil {
+		t.Fatal("route via a gateway on a tun without its address succeeded")
+	}
+	if err := AddrReplace(tun, "172.16.0.28/29"); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkUp(tun); err != nil {
+		t.Fatal(err)
+	}
+	if err := RouteAddViaGateway("172.16.0.28", "172.16.0.27"); err != nil {
+		t.Fatalf("route after restoring the address: %v", err)
+	}
+}
+
 func TestNetctlNetns(t *testing.T) {
 	// A private netns starts with lo down and nothing else. If we can't bring lo
 	// up we're not in a writable netns — skip rather than fail.
