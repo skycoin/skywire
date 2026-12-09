@@ -339,3 +339,26 @@ func TestCollectSkyenvEdits_ClearsAttachFlags(t *testing.T) {
 		t.Errorf("WSPEERS = %q; want %q", got["WSPEERS"], "('')")
 	}
 }
+
+func TestHypervisorUIHost(t *testing.T) {
+	cases := []struct {
+		addr          string
+		localHost     string
+		allInterfaces bool
+		loopback      bool
+	}{
+		{"127.0.0.1:8000", "127.0.0.1", false, true},
+		{"localhost:8000", "127.0.0.1", false, true},
+		{"[::1]:8000", "127.0.0.1", false, true},
+		{":8000", "127.0.0.1", true, false},
+		{"0.0.0.0:8000", "127.0.0.1", true, false},
+		{"[::]:8000", "127.0.0.1", true, false},
+		{"192.168.1.5:8000", "192.168.1.5", false, false},
+	}
+	for _, c := range cases {
+		localHost, allInterfaces, loopback := hypervisorUIHost(c.addr)
+		if localHost != c.localHost || allInterfaces != c.allInterfaces || loopback != c.loopback {
+			t.Errorf("hypervisorUIHost(%q) = %q, %v, %v; want %q, %v, %v", c.addr, localHost, allInterfaces, loopback, c.localHost, c.allInterfaces, c.loopback)
+		}
+	}
+}

@@ -550,8 +550,9 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 		if i := strings.LastIndex(hvPort, ":"); i >= 0 {
 			hvPort = hvPort[i+1:]
 		}
-		msg2(fmt.Sprintf("Hypervisor UI Starting now on:\n%shttp://127.0.0.1:%s%s", colorRed, hvPort, colorReset))
-		if host, _, err := net.SplitHostPort(hvAddr); err == nil && isLoopbackHost(host) {
+		hvLocalHost, hvAllInterfaces, hvLoopback := hypervisorUIHost(hvAddr)
+		msg2(fmt.Sprintf("Hypervisor UI Starting now on:\n%shttp://%s%s", colorRed, net.JoinHostPort(hvLocalHost, hvPort), colorReset))
+		if hvLoopback {
 			msg2("The hypervisor UI only serves this machine. To reach it from the LAN,\nset HVHTTPADDR=':8000' in skywire.conf and run autoconfig again.")
 		}
 		if conf.Hypervisor != nil && conf.Hypervisor.EffectiveDeskAddr() != "" {
@@ -561,13 +562,9 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 			}
 			msg2(fmt.Sprintf("Desk (the wasm-visor hypervisor UI) on:\n%shttp://127.0.0.1:%s%s", colorRed, deskPort, colorReset))
 		}
-		if pubkey != "" {
-			vpnURL := fmt.Sprintf("http://127.0.0.1:%s/vpn/%s/status", hvPort, pubkey)
-			msg2(fmt.Sprintf("Use the vpn:\n%s%s%s", colorRed, vpnURL, colorReset))
-		}
-
+		// LAN addresses only reach a UI bound to every interface.
 		lanIPs := getLANIPs()
-		if len(lanIPs) > 0 {
+		if hvAllInterfaces && len(lanIPs) > 0 {
 			hvURLs := "Hypervisor UI LAN access:"
 			for _, ip := range lanIPs {
 				hvURLs += fmt.Sprintf("\n%shttp://%s:%s%s", colorYellow, ip, hvPort, colorReset)
@@ -902,6 +899,23 @@ func msg3(msg string) {
 }
 
 // isLoopbackHost reports whether a listen host serves this machine only.
+// hypervisorUIHost reads the hypervisor's listen address: the host to open it
+// at on this machine, and whether it listens on every interface or loopback only.
+func hypervisorUIHost(addr string) (localHost string, allInterfaces, loopback bool) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = ""
+	}
+	ip := net.ParseIP(host)
+	allInterfaces = host == "" || ip != nil && ip.IsUnspecified()
+	loopback = isLoopbackHost(host)
+	localHost = "127.0.0.1"
+	if !allInterfaces && !loopback {
+		localHost = host
+	}
+	return localHost, allInterfaces, loopback
+}
+
 func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
