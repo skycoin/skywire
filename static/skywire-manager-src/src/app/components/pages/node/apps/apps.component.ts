@@ -33,8 +33,8 @@ export class AppsComponent extends PageBaseComponent implements OnInit, OnDestro
   private requestedSub: AppsSub = 'list';
 
   // True when the current node is an in-browser wasm visor, which can't run the
-  // native VPN (TUN) or skysocks-server apps — so those sub-tabs are hidden for
-  // it (Skychat runs in-process and stays). A REMOTE native visor managed from
+  // skysocks-server app, so that sub-tab is hidden for it. The VPN client runs
+  // in the tab for the tab and keeps its sub-tab. A REMOTE native visor managed from
   // the wasm hypervisor is NOT wasm, so it keeps all sub-tabs. Gated on the
   // node's arch, not the UI mode, for exactly that reason.
   wasmNode = false;
@@ -70,7 +70,7 @@ export class AppsComponent extends PageBaseComponent implements OnInit, OnDestro
   }
 
   private pickSub() {
-    const hidden = this.wasmNode && (this.requestedSub === 'vpn' || this.requestedSub === 'skysocks');
+    const hidden = this.wasmNode && this.requestedSub === 'skysocks';
     this.sub = hidden ? 'list' : this.requestedSub;
   }
 

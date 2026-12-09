@@ -8,14 +8,14 @@
     {{ 'apps.tabs.catalog' | translate }}
   </a>
   <!-- Skychat moved to its own top-level Chat tab (node.tabs.chat). -->
-  <!-- VPN (TUN) and skysocks-server can't run in an in-browser wasm visor; hide
-       their sub-tabs for it (install on the host to use them). A remote native
-       visor managed from the wasm hypervisor is not wasm, so it keeps them. -->
+  <a mat-button class="sub-btn" [class.active]="sub === 'vpn'" [routerLink]="subLink('vpn')" [queryParams]="subQuery('vpn')">
+    <mat-icon [inline]="true">vpn_lock</mat-icon>
+    {{ 'apps.tabs.vpn' | translate }}
+  </a>
+  <!-- skysocks-server can't run in an in-browser wasm visor; hide its sub-tab
+       for it. A remote native visor managed from the wasm hypervisor is not
+       wasm, so it keeps it. -->
   @if (!wasmNode) {
-    <a mat-button class="sub-btn" [class.active]="sub === 'vpn'" [routerLink]="subLink('vpn')" [queryParams]="subQuery('vpn')">
-      <mat-icon [inline]="true">vpn_lock</mat-icon>
-      {{ 'apps.tabs.vpn' | translate }}
-    </a>
     <a mat-button class="sub-btn" [class.active]="sub === 'skysocks'" [routerLink]="subLink('skysocks')" [queryParams]="subQuery('skysocks')">
       <mat-icon [inline]="true">cloud_download</mat-icon>
       {{ 'apps.tabs.skysocks' | translate }}
