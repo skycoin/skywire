@@ -439,7 +439,7 @@ func (s *Session) sendLoop(ctx context.Context) {
 		frame = append(frame, raw...)
 		conn, gen := s.media()
 		if err := s.writeMedia(conn, frame); err != nil {
-			if s.tryResume(ctx, gen) {
+			if s.awaitRecvVerdict(ctx, gen) && s.tryResume(ctx, gen) {
 				continue // this frame is lost; the next one goes on the new conn
 			}
 			s.noteEnd("send failed: " + err.Error())
@@ -447,6 +447,26 @@ func (s *Session) sendLoop(ctx context.Context) {
 		}
 		seq++
 		ts += frameSamples
+	}
+}
+
+// awaitRecvVerdict holds a failed write back from resuming until the receive
+// loop has had the chance to read a farewell queued ahead of the close, and
+// reports whether the call is still on. A peer hanging up makes both loops
+// fail at once, and only the receive loop can tell it was a hangup.
+func (s *Session) awaitRecvVerdict(ctx context.Context, gen uint64) bool {
+	if _, cur := s.media(); cur != gen {
+		return true // the receive loop has already rebuilt the conn
+	}
+	timer := time.NewTimer(hangupWriteGrace)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-s.hungUp:
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

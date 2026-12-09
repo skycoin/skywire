@@ -6,11 +6,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/app"
 	"github.com/skycoin/skywire/pkg/app/appcommon"
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/app/appserver"
@@ -612,4 +615,42 @@ func TestInTreeAppRunsExternalWhenAsked(t *testing.T) {
 	pc = start(ac, "")
 	require.Nil(t, pc.RunFunc, "a saved launcher_mode applies when none is passed")
 	require.Equal(t, exe, pc.BinaryLoc)
+}
+
+// TestStopAppWaitsForRunFunc: StopApp of an in-process app returns once its
+// RunFunc has returned, as it does for an external app's process. It used to
+// return at the cancel, while the app went on writing to its work dir.
+func TestStopAppWaitsForRunFunc(t *testing.T) {
+	var returned atomic.Bool
+	RegisterApp("stop-waits-test", func(ctx context.Context, _ []string) error {
+		appClient := app.NewClient(nil)
+		defer appClient.Close()
+		_ = appClient.SetDetailedStatus(appserver.AppDetailedStatusRunning) //nolint:errcheck // the wait for Running below fails the test
+		<-ctx.Done()
+		time.Sleep(200 * time.Millisecond)
+		returned.Store(true)
+		return nil
+	})
+	dir := t.TempDir()
+	procM, err := appserver.NewProcManager(nil, nil, nil, nil, ":0", "")
+	require.NoError(t, err)
+	defer procM.Close() //nolint:errcheck
+	conf := AppLauncherConfig{
+		Apps:       []appserver.AppConfig{{Name: "stop-waits-test", Port: 81}},
+		ServerAddr: ":0",
+		BinPath:    filepath.Join(dir, "bin"),
+		LocalPath:  filepath.Join(dir, "local"),
+	}
+	l, err := NewLauncher(logging.MustGetLogger("stop_waits_test"), conf, nil, nil, procM)
+	require.NoError(t, err)
+	require.NoError(t, l.StartApp("stop-waits-test", nil, nil))
+	require.Eventually(t, func() bool {
+		state, ok := l.AppState("stop-waits-test")
+		return ok && state.Status == appserver.AppStatusRunning
+	}, 10*time.Second, 20*time.Millisecond)
+
+	stopped, err := l.StopApp("stop-waits-test")
+	require.NoError(t, err)
+	require.NotNil(t, stopped)
+	require.True(t, returned.Load(), "StopApp returned while RunFunc was still running")
 }

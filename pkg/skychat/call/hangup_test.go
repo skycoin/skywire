@@ -239,3 +239,69 @@ func TestNoResumeWithPeerThatPredatesIt(t *testing.T) {
 		waitNoActive(t, mgrB, "the callee")
 	})
 }
+
+// slowFarewellConn holds back the read that delivers the peer's farewell, the
+// way a busy scheduler holds back the receive loop on a loaded machine.
+type slowFarewellConn struct {
+	net.Conn
+	delay time.Duration
+}
+
+func (c slowFarewellConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if len(p) == len(byeFrame) && n == len(byeFrame) && [2]byte(p[:2]) == byeFrame {
+		time.Sleep(c.delay)
+	}
+	return n, err
+}
+
+// TestPeerHangsUpWhileSending: the side hung up on finds out twice, once when
+// its receive loop reads the farewell and once when its next write meets the
+// closed conn. Whichever comes first, it is a hangup. Taking the failed write
+// for a transport failure re-dialed the peer that had just hung up.
+func TestPeerHangsUpWhileSending(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pkA, _ := cipher.GenerateKeyPair()
+	pkB, _ := cipher.GenerateKeyPair()
+
+	lis := newMemListener()
+	defer lis.Close() //nolint:errcheck
+	dialer := &recordingDialer{lis: lis}
+	sink := &captureSink{}
+	mgrB := NewManager(Config{
+		LocalPK:    pkB,
+		Dial:       neverDial,
+		OnIncoming: func(Sig) bool { return true },
+		NewSink:    func() Sink { return sink },
+	})
+	go mgrB.Serve(ctx, lis)
+	mgrA := NewManager(Config{
+		LocalPK: pkA,
+		Dial: func(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
+			c, err := dialer.dial(ctx, pk, port)
+			if err != nil {
+				return nil, err
+			}
+			// Longer than a frame, so a write fails on the closed conn first.
+			return slowFarewellConn{Conn: c, delay: 5 * frameMillis * time.Millisecond}, nil
+		},
+		NewSource: func() Source { return &toneSource{} },
+	})
+
+	sessA, err := mgrA.Call(ctx, pkB)
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	waitFrames(t, sink, 5, 3*time.Second, "before the hangup")
+	if err := mgrB.Hangup(sessA.CallID); err != nil {
+		t.Fatalf("Hangup: %v", err)
+	}
+	waitNoActive(t, mgrA, "the side hung up on")
+	if r := sessA.EndReason(); r != "peer hung up" {
+		t.Fatalf("the side hung up on ended for %q, want \"peer hung up\"", r)
+	}
+	if got := dialer.count(); got != 1 {
+		t.Fatalf("the hangup was taken for a transport failure: %d conns dialed, want 1", got)
+	}
+}
