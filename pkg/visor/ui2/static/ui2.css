@@ -495,7 +495,7 @@ fieldset.choice legend { padding: 0; margin-bottom: 4px; }
 .card:has(> .tg) { padding: 0; overflow: hidden; }
 .tg {
   --tg-in: rgba(var(--fg), 0.09); --tg-in-shadow: none; --tg-wall: rgba(var(--shade), 0.25); --tg-line: rgba(var(--fg), 0.1); --tg-mention: #7ab8ff; --tg-mention-bg: rgba(0, 114, 255, 0.22);
-  display: grid; grid-template-columns: minmax(260px, 340px) 1fr; height: calc(100dvh - var(--tg-top, 250px) - 20px); min-height: 460px;
+  display: grid; grid-template-columns: minmax(260px, 340px) 1fr; height: calc(100vh - var(--tg-top, 250px) - 20px); height: calc(100dvh - var(--tg-top, 250px) - 20px); min-height: 460px;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) .tg { --tg-in: rgb(var(--shade)); --tg-in-shadow: 0 1px 2px rgba(var(--fg), 0.15); --tg-wall: rgba(var(--fg), 0.04); --tg-mention: #0057c2; --tg-mention-bg: #e3eeff; }
@@ -736,7 +736,7 @@ form.tg-compose { position: relative; }
 .tg-selbar-n { font-weight: 600; }
 .tg-selbar [hidden] { display: none; }
 .icon-btn.tg-warn { color: rgb(var(--rose)); }
-.tg-dialog { width: min(420px, calc(100vw - 32px)); max-height: min(640px, calc(100dvh - 48px)); padding: 0 0 8px; border: 1px solid var(--card-border); border-radius: 14px; background: var(--bg-2); color: inherit; box-shadow: 0 10px 40px rgba(var(--shade), 0.5); }
+.tg-dialog { width: min(420px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 48px)); max-height: min(640px, calc(100dvh - 48px)); padding: 0 0 8px; border: 1px solid var(--card-border); border-radius: 14px; background: var(--bg-2); color: inherit; box-shadow: 0 10px 40px rgba(var(--shade), 0.5); }
 .tg-dialog[open] { display: flex; flex-direction: column; }
 .tg-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .tg-fwd-search { margin: 0 12px 8px; flex: none; }
