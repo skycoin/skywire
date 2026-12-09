@@ -19,7 +19,7 @@ func (fixedList) TransportListBody() ([]byte, string, error) { return []byte(`{"
 // The list goes only to callers that came over a transport, and a caller
 // holding the current version gets 304.
 func TestTransportListOnlyOverATransport(t *testing.T) {
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetTransportListProvider(fixedList{})
 
 	w := httptest.NewRecorder()

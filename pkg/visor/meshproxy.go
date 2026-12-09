@@ -658,12 +658,12 @@ func normalizeMeshSuffix(s string) string {
 
 // serveMeshHTTP listens on addr and serves h until ctx is done, over HTTPS when
 // both certFile and keyFile are set, otherwise plain HTTP.
-func serveMeshHTTP(ctx context.Context, addr string, h http.Handler, certFile, keyFile string) error {
+func serveMeshHTTP(ctx context.Context, addr string, h http.Handler, certFile, keyFile string, log logging.FieldLogger) error {
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("mesh proxy listen %s: %w", addr, err)
 	}
-	srv := &http.Server{Handler: h} //nolint:gosec // local loopback reverse proxy
+	srv := &http.Server{Handler: h, ErrorLog: logging.NewStdLogger(log)} //nolint:gosec // local loopback reverse proxy
 	go func() {
 		<-ctx.Done()
 		_ = srv.Close() //nolint:errcheck
@@ -752,7 +752,7 @@ func (v *Visor) serveMeshSubdomain(ctx context.Context, addr string, cfg *visorc
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", handler)
-	return serveMeshHTTP(ctx, addr, mux, cfg.TLSCert, cfg.TLSKey)
+	return serveMeshHTTP(ctx, addr, mux, cfg.TLSCert, cfg.TLSKey, v.log)
 }
 
 // desktopBrowseSuffix is the suffix the native desk's browse frames use: the
@@ -922,7 +922,7 @@ func (m *meshPortManager) originFor(host string) (string, error) {
 		_ = lis.Close() //nolint:errcheck
 		return "", rerr
 	}
-	srv := &http.Server{Handler: rp} //nolint:gosec // local loopback reverse proxy
+	srv := &http.Server{Handler: rp, ErrorLog: logging.NewStdLogger(m.v.log)} //nolint:gosec // local loopback reverse proxy
 	e := &meshPortEntry{key: key, url: fmt.Sprintf("%s://127.0.0.1:%d/", m.scheme, port), srv: srv, port: port}
 	m.byKey[key] = e
 	m.byPort[port] = e
@@ -1030,7 +1030,7 @@ func (v *Visor) serveMeshPortMode(ctx context.Context, addr string, cfg *visorco
 	// root handler only sees other paths; a status host renders, everything else
 	// 404s (the portal has no content of its own).
 	mux.Handle("/", meshStatusHandler(normalizeMeshSuffix(cfg.Suffix), v.proxyStatusProvider(), http.NotFoundHandler()))
-	return serveMeshHTTP(ctx, addr, mux, cfg.TLSCert, cfg.TLSKey)
+	return serveMeshHTTP(ctx, addr, mux, cfg.TLSCert, cfg.TLSKey, v.log)
 }
 
 // browseOriginRouter sends a browse-origin host (one label of exactly

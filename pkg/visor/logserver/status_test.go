@@ -13,7 +13,7 @@ import (
 // /status answers 404 until the visor sets a page, then serves it, and the
 // landing page links it only then.
 func TestStatusPage(t *testing.T) {
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))

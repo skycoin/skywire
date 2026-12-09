@@ -156,6 +156,14 @@ func (logger *MasterLogger) SetOutput(w io.Writer) {
 	logger.mu.Unlock()
 }
 
+// Write sends p to Out as it is, for a line that keeps its own format, such
+// as a request log, but must reach the same output as the entries.
+func (logger *MasterLogger) Write(p []byte) (int, error) {
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	return logger.Out.Write(p)
+}
+
 // SetFormatter sets the formatter for Out.
 func (logger *MasterLogger) SetFormatter(f Formatter) {
 	logger.mu.Lock()

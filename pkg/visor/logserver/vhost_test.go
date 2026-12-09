@@ -26,7 +26,7 @@ func TestVhosts(t *testing.T) {
 	visorPK, _ := cipher.GenerateKeyPair()
 	friend, _ := cipher.GenerateKeyPair()
 	stranger, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetIdentity(visorPK.Hex(), "")
 	api.SetVhosts([]Vhost{
 		{Name: "status", Names: []string{"status", "status.skywire.dev"}, Handler: site("status")},
@@ -102,7 +102,7 @@ func TestVhostName(t *testing.T) {
 // its Host; the bare name stays the visor, whose own website is separate.
 func TestVhostCatchAll(t *testing.T) {
 	visorPK, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetIdentity(visorPK.Hex(), "")
 	echo := func(name string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +139,7 @@ func TestVhostCatchAll(t *testing.T) {
 func TestVisorPagesAndSites(t *testing.T) {
 	visorPK, _ := cipher.GenerateKeyPair()
 	friend, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetIdentity(visorPK.Hex(), "")
 	api.SetVhosts([]Vhost{
 		{Name: "status", Names: []string{"status"}, Handler: site("status")},
@@ -181,7 +181,7 @@ func TestVisorPagesAndSites(t *testing.T) {
 func TestHomePageOwnUser(t *testing.T) {
 	visorPK, _ := cipher.GenerateKeyPair()
 	stranger, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetIdentity(visorPK.Hex(), "")
 	api.SetHomePage(func(suffix string, ownUser bool) []byte {
 		if ownUser {
@@ -210,7 +210,7 @@ func TestWebsiteWhitelist(t *testing.T) {
 	visorPK, _ := cipher.GenerateKeyPair()
 	friend, _ := cipher.GenerateKeyPair()
 	stranger, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetIdentity(visorPK.Hex(), "")
 	api.SetForwardedPortLister(portWhitelist{friend})
 	api.SetWebsiteHandler(site("site"))
@@ -231,7 +231,7 @@ func TestWebsiteWhitelist(t *testing.T) {
 // visor that forwards port 80 to Caddy with no vhosts at all.
 func TestWebsiteSites(t *testing.T) {
 	visorPK, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetIdentity(visorPK.Hex(), "")
 	api.SetWebsiteHandler(site("caddy"))
 	api.SetWebsiteSites(func() []string { return []string{"magnetosphere.net", "cutemagnets.net"} })
@@ -250,7 +250,7 @@ func TestWebsiteSites(t *testing.T) {
 // TestSitesHidden keeps every site off the list, while they are still served.
 func TestSitesHidden(t *testing.T) {
 	visorPK, _ := cipher.GenerateKeyPair()
-	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := New(logging.MustGetLogger("test"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	api.SetIdentity(visorPK.Hex(), "")
 	api.SetVhosts([]Vhost{{Name: "status", Names: []string{"status"}, Handler: site("status")}})
 	api.SetWebsiteHandler(site("caddy"))

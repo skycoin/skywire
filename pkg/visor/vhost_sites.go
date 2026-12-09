@@ -146,6 +146,7 @@ func (v *Visor) serveOwnPages(conn net.Conn) {
 	}
 	lis := newSingleConnListener(conn)
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(v.log),
 		Handler:           lsAPI.OwnPages(),
 		ReadHeaderTimeout: 30 * time.Second,
 		ConnState: func(_ net.Conn, s http.ConnState) {

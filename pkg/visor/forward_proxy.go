@@ -83,6 +83,7 @@ func initDmsgForwardProxy(ctx context.Context, v *Visor, log *logging.Logger) er
 	}()
 
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(log),
 		ReadHeaderTimeout: 10 * time.Second,
 		Handler:           &forwardProxyHandler{client: client, direct: direct, log: log},
 	}

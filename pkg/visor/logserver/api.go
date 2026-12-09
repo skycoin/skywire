@@ -189,7 +189,7 @@ func ptyPKAllowed(wl pty.Whitelist, remoteHost string) bool {
 // now served from the bbolt stats store via /stats/transports/history, and
 // the on-disk CSV transport-log store (with its /transport_logs/:file route)
 // has been removed.
-func New(log *logging.Logger, localPath, _ string, whitelistedPKs []cipher.PubKey, survey *visorconfig.Survey, printLog bool) *API {
+func New(log *logging.Logger, localPath, _ string, whitelistedPKs []cipher.PubKey, survey *visorconfig.Survey, requestLog io.Writer) *API {
 	api := &API{
 		logger:    log,
 		startedAt: time.Now(),
@@ -576,8 +576,8 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs []cipher.PubKe
 	})
 
 	h := api.vhostRouter(r)
-	if printLog {
-		h = loggingMiddleware(h)
+	if requestLog != nil {
+		h = loggingMiddleware(requestLog, h)
 	}
 	api.Handler = recoverPanics(log, h)
 	return api
@@ -824,7 +824,7 @@ func (s *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-func loggingMiddleware(next http.Handler) http.Handler {
+func loggingMiddleware(requestLog io.Writer, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
@@ -845,7 +845,7 @@ func loggingMiddleware(next http.Handler) http.Handler {
 		methodColor := getMethodColor(method)
 		// Print the logging in a custom format which includes the publickeyfrom req.RemoteAddr ex.:
 		// [DMSGHTTP] 2023/05/18 - 19:43:15 | 200 |    10.80885ms |                 | 02b5ee5333aa6b7f5fc623b7d5f35f505cb7f974e98a70751cf41962f84c8c4637:49153 | GET      /node-info.json
-		fmt.Printf("[DMSGHTTP] %s |%s %3d %s| %13v | %15s | %72s |%s %-7s %s %s\n",
+		_, _ = fmt.Fprintf(requestLog, "[DMSGHTTP] %s |%s %3d %s| %13v | %15s | %72s |%s %-7s %s %s\n", //nolint:errcheck
 			time.Now().Format("2006/01/02 - 15:04:05"),
 			statusCodeBackgroundColor,
 			statusCode,

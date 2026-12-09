@@ -422,6 +422,7 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 		log.WithField("source", cfg.LinuxOnTab).Info("Serving LinuxOnTab at /lot/, cross-origin isolated")
 	}
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(log),
 		Addr:              cfg.Addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -529,6 +530,7 @@ func ServeBrowseOrigin(ctx context.Context, cfg BrowseOriginConfig) error {
 	}
 
 	srv := &http.Server{
+		ErrorLog:          logging.NewStdLogger(log),
 		Addr:              cfg.Addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,

@@ -3,7 +3,6 @@ package pty
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -107,7 +106,6 @@ func (w *configWhitelist) Add(pks ...cipher.PubKey) error {
 				// flag it
 				dFlag = true
 				pke = append(pke, p.String())
-				fmt.Printf("skipping append for %v. Already exists", k)
 				break
 			}
 		}

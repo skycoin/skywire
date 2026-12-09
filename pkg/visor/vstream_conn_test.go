@@ -20,7 +20,7 @@ import (
 func TestSkynetPeerAddrPassesPtyGate(t *testing.T) {
 	hv, _ := cipher.GenerateKeyPair()
 	other, _ := cipher.GenerateKeyPair()
-	api := logserver.New(logging.MustGetLogger("t"), t.TempDir(), "", nil, &visorconfig.Survey{}, false)
+	api := logserver.New(logging.MustGetLogger("t"), t.TempDir(), "", nil, &visorconfig.Survey{}, nil)
 	wl := pty.NewMemoryWhitelist()
 	require.NoError(t, wl.Add(hv))
 	api.SetPtyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
