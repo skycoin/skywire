@@ -53,13 +53,17 @@ the rest can follow later.
   group URLs) and `desk_tour_js.go` (dashboard tour URLs).
 - [x] `pkg/visor/hypervisor_handlers_browse.go` `dashboardURL` and the
   `/?embed=1` and `/index.html` redirects to `angular/`.
-- [ ] `pkg/visor/gui.go` systray VPN link `/angular/#/vpn/<pk>/status`, to
+- [x] `pkg/visor/gui.go` systray VPN link `/angular/#/vpn/<pk>/status`, to
   `/vpn/<pk>/status`.
-- [ ] `cmd/skywire-cli/commands/vpn/vvpnui.go` (`skywire cli vpn ui`).
-- [ ] `cmd/skywire/commands/autoconfig.go` (prints the VPN URL).
-- [ ] `cmd/hvinspect` README and main.go target `#/nodes/list/1`.
-- [ ] `pkg/visor/hypervisor_handlers_wallet.go` redirect of `web/angular` to
-  `angular/#/wallet`.
+- [x] `cmd/skywire-cli/commands/vpn/vvpnui.go` (`skywire cli vpn ui`).
+- [x] `cmd/skywire/commands/autoconfig.go` (prints the VPN URL).
+- [x] `cmd/hvinspect` README and main.go target `#/nodes/list/1`.
+- [x] `pkg/visor/hypervisor_handlers_wallet.go` redirect of `web/angular` to
+  `angular/#/wallet`, and of `/wallet/` to `../angular/#/wallet`. Both go to
+  `wallet/pages/`.
+- [ ] `docs/guides/reward-xpub.md` opens `/#/wallet`, which is now the visor
+  list. Its steps name Angular wallet fields and need checking against
+  `wallet/pages/` before the link moves.
 
 ### Stage 4. Remove the fallbacks to Angular
 

@@ -3,7 +3,7 @@
 Headless inspector for the Skywire hypervisor UI — both the wasm-visor harness
 (`skywire cli hv serve --tls --harness`) and the native HV UI (`:8000`). Drives
 the installed Brave/Chromium via [chromedp](https://github.com/chromedp/chromedp)
-(pure Go, no cgo) to capture, for any hash route:
+(pure Go, no cgo) to capture, for any page:
 
 - console output (log/info/warn/error + uncaught exceptions)
 - the rendered DOM (`document.documentElement.outerHTML`)
@@ -17,7 +17,7 @@ is deliberately kept out of the main skywire module so the visor binary, CI,
 
 ```sh
 cd cmd/hvinspect && go build -o hvinspect .
-./hvinspect 'https://localhost:8443/#/nodes/list/1' 12 /tmp/nodelist
+./hvinspect 'https://localhost:8443/' 12 /tmp/nodelist
 ```
 
 Args: `<url> [waitSeconds] [outPrefix]`. Writes `<outPrefix>.html`,
