@@ -11,6 +11,13 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
+// homeSet points os.UserHomeDir at dir: it reads USERPROFILE on Windows
+// and HOME elsewhere.
+func homeSet(t *testing.T, dir string) {
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
 // TestIdentityImportHomeConfig covers a visor with no /opt/skywire, as in
 // the Android app: with no -i, import must edit the user's home config.
 func TestIdentityImportHomeConfig(t *testing.T) {
@@ -18,7 +25,7 @@ func TestIdentityImportHomeConfig(t *testing.T) {
 		t.Skip("root uses the package config")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	homeSet(t, home)
 	conf := filepath.Join(home, skyenv.ConfigName)
 	if err := os.WriteFile(conf, []byte(`{"version":"v1.3.117","pk":"","sk":""}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -43,7 +50,7 @@ func TestIdentityImportHomeConfig(t *testing.T) {
 }
 
 func TestIdentityFilePackageConfigWithoutHomeConfig(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	homeSet(t, t.TempDir())
 	identityPath = ""
 	if got := identityFile(); got != visorconfig.SkywireConfig() {
 		t.Fatalf("identityFile() = %q, want %q", got, visorconfig.SkywireConfig())
