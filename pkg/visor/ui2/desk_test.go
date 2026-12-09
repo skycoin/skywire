@@ -34,11 +34,11 @@ func TestVisorTabsWasm(t *testing.T) {
 	render := func(ctx context.Context, b *strings.Builder) error { return NotPorted("pk", "info").Render(ctx, b) }
 	native := renderPage(t, Page{}, render)
 	wasm := renderPage(t, Page{Wasm: true}, render)
-	for _, seg := range []string{"bandwidth", "uptime", "rewards", "web-proxy", "vpn", "resources", "settings"} {
+	for _, seg := range []string{"bandwidth", "uptime", "rewards", "web-proxy", "resources", "settings"} {
 		require.Contains(t, native, `data-tab="`+seg+`"`, seg)
 		require.NotContains(t, wasm, `data-tab="`+seg+`"`, seg)
 	}
-	for _, seg := range []string{"info", "chat", "mail", "terminal", "wallet", "logs"} {
+	for _, seg := range []string{"info", "chat", "mail", "vpn", "terminal", "wallet", "logs"} {
 		require.Contains(t, wasm, `data-tab="`+seg+`"`, seg)
 	}
 	require.NotContains(t, native, `href="hostbridge/"`)

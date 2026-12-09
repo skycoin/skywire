@@ -45,7 +45,7 @@ var VisorTabs = []Tab{
 // as wasmHiddenTabs in static/skywire-manager-src/src/app/utils/node-tabs.ts.
 var tabsWasmHidden = map[string]bool{
 	"bandwidth": true, "uptime": true, "rewards": true, "web-proxy": true,
-	"vpn": true, "resources": true, "settings": true,
+	"resources": true, "settings": true,
 }
 
 // tabHostBridge opens the host bridge page a browser visor serves beside the

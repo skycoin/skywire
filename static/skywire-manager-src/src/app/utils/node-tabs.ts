@@ -133,12 +133,12 @@ export function nodeTabsData(key: string | undefined, wasm: boolean): TabButtonD
   // The wallet tab IS shown on wasm: the browser-tab visor serves /wallet/
   // (client-side wallets, node/backend proxied over dmsg) just like the
   // native HV-served wallet — the daemon-instance controls simply hide there.
-  // The host-only features (VPN, real skysocks, port forwarding)
+  // The VPN tab stays too: the VPN client runs in the tab, for the tab.
+  // The host-only features (real skysocks, port forwarding)
   // are the invitation to INSTALL the visor on the host. The node page picks
   // its selected tab by route, so a shorter array stays correct.
   if (wasm) {
-    const wasmHiddenTabs = new Set(['bandwidth', 'uptime', 'rewards', 'web-proxy',
-      'vpn', 'resources', 'settings']);
+    const wasmHiddenTabs = new Set(['bandwidth', 'uptime', 'rewards', 'web-proxy', 'resources', 'settings']);
     tabs = tabs.filter(t => {
       const seg = t.label.replace('node.tabs.', '');
 
