@@ -1,6 +1,8 @@
 # GUI embedding standardization — mount vs iframe
 
-Status: draft / accepted-direction. Owner: skywire.
+Status: superseded. The Angular UI this plan was written around was removed in
+v1.3.118. The hypervisor UI is now the server rendered ui2 pages
+(`pkg/visor/ui2`), so the Angular steps below no longer apply. Kept as history.
 
 ## Problem
 

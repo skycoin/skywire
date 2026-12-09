@@ -145,8 +145,7 @@ only shrinks.
 `make format` fixes import order and formatting. `make lint` needs
 `make install-linters` first.
 
-`make build-wasm` compile checks the js/wasm module, and `make build-ui` builds
-the hypervisor UI.
+`make build-wasm` compile checks the js/wasm module.
 
 Do not add a `replace` directive to `go.mod`. Import a fork by its own module
 path instead.

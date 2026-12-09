@@ -17,7 +17,7 @@ demands (connect, then pocket).
 The test for any new screen is a single question: **name the Android API that
 makes this impossible in a WebView.** If there isn't one, it belongs in the
 hypervisor UI, and if the hypervisor UI renders it badly on a phone, the fix
-goes into the Angular sources — shared by desktop, wasm and mobile — not into
+goes into the ui2 pages (`pkg/visor/ui2`), shared by desktop, wasm and mobile, not into
 Kotlin.
 
 ## What is native, and the API that forces it
@@ -41,7 +41,7 @@ manifest entries are in `android/app/src/main/AndroidManifest.xml`.
 ## What is the hypervisor UI
 
 Everything else. Concretely, the entire management surface stays in the shared
-Angular sources and is served to the phone from the visor's own HTTP server on
+ui2 pages and is served to the phone from the visor's own HTTP server on
 `127.0.0.1:8000`:
 
 - transport management
@@ -56,11 +56,11 @@ Angular sources and is served to the phone from the visor's own HTTP server on
 
 This is not aspirational. The mobile build already serves the **complete**
 `/api/*` surface — [`hypervisor_handlers_browse_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/visor/hypervisor_handlers_browse_mobile.go)
-states it in a comment: *"The `/api/*` surface is untouched."* The `mobile`
-build tag strips exactly one thing that matters here, the ~6.7 MB of static
-Angular assets in [`static_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/visor/static_mobile.go). Shipping
-those assets and pointing a WebView at `/` yields the whole UI with no
-re-engineering.
+states it in a comment: *"The `/api/*` surface is untouched."* The ui2 pages
+are rendered by the hypervisor from Go templates, so there is no asset bundle
+to ship, and the `mobile` build compiles them in. Only the visor list at `/`
+is a stub there. Serving it and pointing a WebView at the hypervisor yields the
+whole UI with no re-engineering.
 
 The pattern is already in use for the GUIs that had web sources first:
 `ChatWebView.kt` (skychat) and `DexWebView.kt` (skydex) are WebViews today, not
@@ -82,12 +82,12 @@ The connect/status screen is the only native surface without an API that
 forbids a web implementation. The reason is interaction shape rather than
 capability: the dominant mobile session is *phone out of pocket → tap connect →
 screen off*, and that path has to survive process death and resume instantly.
-A WebView cold start plus Angular bootstrap plus API round-trips on a mid-range
+A WebView cold start plus a page load plus API round-trips on a mid-range
 handset is the difference between a product and a demo.
 
 The overlap this creates with the hypervisor UI is roughly four screens
-— connect/disconnect, server selection, status, settings — against ~47k lines of
-Angular. Divergence is expensive when two codebases implement the *same*
+— connect/disconnect, server selection, status, settings — against the whole
+ui2 surface. Divergence is expensive when two codebases implement the *same*
 feature; these implement disjoint ones. If that overlap ever starts growing,
 this document is the place to argue it back down.
 

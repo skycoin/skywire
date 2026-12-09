@@ -1,6 +1,8 @@
 # Route Visualizer + Route-Selection UI
 
-Status: **design + first-increment scaffold**. This document describes a
+Status: **design + first-increment scaffold**. The Angular hypervisor UI this
+document mentions was removed in v1.3.118. The routing tab is ui2's now and
+links to `route-viz`. This document describes a
 ROUTE-oriented view for skywire — distinct from, but modeled on, the existing
 network (transport-graph) visualizer — and lands a minimal working slice that
 proves the live per-leg data pipeline into a browser.

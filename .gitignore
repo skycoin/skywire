@@ -55,7 +55,6 @@ go.mod-e
 ./packages
 ./deb
 ./sysroot
-/static/skywire-manager-src/dist/
 /visor
 /dist-linux/
 /dist/
@@ -96,7 +95,6 @@ e2e-test.log
 /help_output/
 /go-files-by-lines.txt
 node_modules/
-static/skywire-manager-src/dist/
 
 # Local development files
 local1/
@@ -168,12 +166,6 @@ android/app/src/main/jniLibs/
 # can be re-included, so new source files would silently fail to be added. That
 # was the first version of this rule, and it was wrong.
 /cmd/hvinspect/hvinspect
-
-# Angular build cache (static/skywire-manager-src builds emit .angular/cache).
-# Left untracked it is the sole dirty entry in an otherwise clean tree, so
-# `go build -buildvcs` stamps every local visor build +dirty. Ignore it at any
-# depth so a GUI build can't dirty a release binary's version.
-.angular/
 
 # playground: staged by `make playground` / the docs workflow, never committed
 docs/playground/bundle.js

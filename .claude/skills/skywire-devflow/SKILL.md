@@ -11,7 +11,7 @@ Read AGENTS.md in the repository root first. It sets the commit, PR and writing 
 - `go build .` at the repository root builds the one binary that holds the visor, the CLI and every app (`skywire app <name>`). Never `go build ./...`.
 - If the temp directory is small, point `TMPDIR` and `GOTMPDIR` at a directory with space before a large build.
 - Put scratch binaries outside the source tree, for example `go build -o /path/to/scratch/skywire .`.
-- `make build-ui` builds the hypervisor UI. `make format` fixes import order and formatting. `make build-wasm` compile checks the js/wasm module. `make test-wasm` runs the js/wasm tests under Node.
+- `make format` fixes import order and formatting. `make build-wasm` compile checks the js/wasm module. `make test-wasm` runs the js/wasm tests under Node.
 - `make lint` needs `make install-linters` first. If `golangci-lint` is not found, add `$(go env GOPATH)/bin` to `PATH`.
 
 ## Test

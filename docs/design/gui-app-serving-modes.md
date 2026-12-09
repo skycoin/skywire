@@ -47,8 +47,8 @@ surface* — **not** "no process runs." Two sub-flavors, invisible to the user
 but worth naming because they decide how multi-coin works:
 
 - **No process** (wallet, web-only): skycoin-web doesn't run at all. The
-  dashboard compiles the wallet's source, copied from the skycoin module
-  go.mod requires (`scripts/sync-skycoin-wallet.sh`), so a skycoin bump is
+  hypervisor serves skycoin's own wallet pages (`wallet/pages/`) from the skycoin module
+  go.mod requires, so a skycoin bump is
   the wallet update. Wallet crypto is client-side, in the TinyGo cipher the
   HV serves; the node API (`wallet/coins`, `wallet/coin/N/…`) is proxied by
   the visor over dmsg. Possible only because in
