@@ -2090,9 +2090,6 @@
     }
   },
   "ui2": {
-    "classic": "经典界面",
-    "classic-tab": "在经典界面中打开此标签页",
-    "not-ported": "新界面暂未包含此标签页。",
     "theme": "主题",
     "username": "用户名",
     "login": "登录",
