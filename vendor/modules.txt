@@ -70,7 +70,7 @@ github.com/0magnet/dtls/v3/pkg/protocol/alert
 github.com/0magnet/dtls/v3/pkg/protocol/extension
 github.com/0magnet/dtls/v3/pkg/protocol/handshake
 github.com/0magnet/dtls/v3/pkg/protocol/recordlayer
-# github.com/0magnet/gio v0.10.4-0.20261203193657-86870f1a57ae
+# github.com/0magnet/gio v0.10.4-0.20261209181235-8b8315401e74
 ## explicit; go 1.24.0
 github.com/0magnet/gio/app
 github.com/0magnet/gio/app/internal/ibus
@@ -167,7 +167,7 @@ github.com/0magnet/plot-go
 # github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261203193705-cbbc5accd47b
+# github.com/0magnet/progterm v0.0.0-20261209181551-9f5f8efeeb21
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm
@@ -1439,7 +1439,7 @@ golang.org/x/crypto/xtea
 # golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
-# golang.org/x/exp/shiny v0.0.0-20261201173642-769317750722
+# golang.org/x/exp/shiny v0.0.0-20261206190424-7640f1e0f9bf
 ## explicit; go 1.26.0
 golang.org/x/exp/shiny/iconvg
 golang.org/x/exp/shiny/iconvg/internal/gradient

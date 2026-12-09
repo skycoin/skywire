@@ -68,6 +68,8 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 	private final AccessibilityManager accessManager;
 	private int keyboardHint;
 	private int keyboardOptions;
+	// volumeKeys is whether the volume buttons are input instead of volume.
+	private boolean volumeKeys;
 
 	private long nhandle;
 
@@ -138,14 +140,20 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		if (nhandle != 0) {
 			onKeyEvent(nhandle, keyCode, event.getUnicodeChar(), event.getMetaState(), true, event.getEventTime());
 		}
-		return false;
+		return volumeKey(keyCode);
 	}
 
 	@Override public boolean onKeyUp(int keyCode, KeyEvent event) {
 		if (nhandle != 0) {
 			onKeyEvent(nhandle, keyCode, event.getUnicodeChar(), event.getMetaState(), false, event.getEventTime());
 		}
-		return false;
+		return volumeKey(keyCode);
+	}
+
+	// volumeKey reports whether keyCode is a volume button the app takes, which
+	// then does not change the volume.
+	private boolean volumeKey(int keyCode) {
+		return volumeKeys && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP);
 	}
 
 	@Override public boolean onGenericMotionEvent(MotionEvent event) {
@@ -427,7 +435,8 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		return new GioInputConnection();
 	}
 
-	void setInputHint(int hint, int options) {
+	void setInputHint(int hint, int options, boolean volumeKeys) {
+		this.volumeKeys = volumeKeys;
 		if (hint == this.keyboardHint && options == this.keyboardOptions) {
 			return;
 		}

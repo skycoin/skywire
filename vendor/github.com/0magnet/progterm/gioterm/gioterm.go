@@ -158,6 +158,13 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 		sizedGrid  *glterm.Grid
 		resizeGrid *glterm.Grid
 		pin        pinch
+		// The volume buttons and the extra keys row above an on-screen
+		// keyboard, labeled in a grid of their own size.
+		phone        phoneModifiers
+		keysImg      *image.RGBA
+		keysBands    bands
+		keysGrid     *glterm.Grid
+		keysGridPxSp float32
 	)
 	pending := append([]glterm.Tab{{Shell: opt.Shell, Args: opt.Args, Run: opt.Run}}, opt.Tabs...)
 	defer ts.CloseAll()
@@ -213,7 +220,19 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 				}
 			}
 			stripH := glterm.StripHeight(grid)
-			if a := image.Pt(size.X, max(1, size.Y-stripH)); a != area || grid != sizedGrid {
+			keysH := 0
+			if extraKeysShown(e.Insets.Bottom, &phone) {
+				keysH = len(extraKeyRows) * e.Metric.Dp(extraKeyRowDp)
+				if keysGrid == nil || keysGridPxSp != e.Metric.PxPerSp {
+					g, err := glterm.NewGridFont(f, extraKeyLabelSp*float64(e.Metric.PxPerSp))
+					if err != nil {
+						return err
+					}
+					keysGrid, keysGridPxSp = g, e.Metric.PxPerSp
+				}
+			}
+			keys := extraKeysArea{top: size.Y - keysH, size: image.Pt(size.X, keysH)}
+			if a := image.Pt(size.X, max(1, size.Y-stripH-keysH)); a != area || grid != sizedGrid {
 				if a != resizeTo || grid != resizeGrid {
 					resizeTo, resizeGrid, resizeAt = a, grid, e.Now.Add(resizeSettle)
 				}
@@ -259,7 +278,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 				gtx.Execute(key.FocusCmd{Tag: tag})
 				focused = true
 			}
-			handle(gtx.Source, tag, &ts, s, stripH, newTab, cb, &buttons, &ime, &tch, &pin, &zoom, gtx.Now, float32(grid.CellW), float32(grid.CellH))
+			handle(gtx.Source, tag, &ts, s, stripH, keys, newTab, cb, &buttons, &ime, &tch, &pin, &phone, &zoom, gtx.Now, float32(grid.CellW), float32(grid.CellH))
 			whole.Pop()
 
 			if cb.write != nil {
@@ -286,6 +305,14 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 			}
 			ts.Active().Term.Draw(canvas)
 			termBands.paint(gtx.Ops, canvas, image.Pt(0, stripH), grid.CellH)
+			// Over the terminal, which is drawn its old size until a new one holds.
+			if keysH > 0 {
+				if keysImg == nil || keysImg.Bounds().Size() != keys.size {
+					keysImg = image.NewRGBA(image.Rectangle{Max: keys.size})
+				}
+				drawExtraKeys(keysImg, keysGrid, &phone)
+				keysBands.paint(gtx.Ops, keysImg, image.Pt(0, keys.top), keysH)
+			}
 			e.Frame(gtx.Ops)
 		}
 	}
@@ -294,9 +321,20 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 // handle reads the frame's input: tab shortcuts and the strip for the window,
 // the rest for the current tab's terminal, which sees the pointer relative to
 // its own top.
-func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, zoom *float64, now time.Time, slop, rowH float32) {
+func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, keys extraKeysArea, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, phone *phoneModifiers, zoom *float64, now time.Time, slop, rowH float32) {
+	// press sends a key to the current terminal, unless it is a zoom or tab shortcut.
+	press := func(ke glterm.KeyEvent) {
+		if z, isZoom := glterm.ZoomKey(ke, *zoom); isZoom {
+			*zoom = z
+			src.Execute(op.InvalidateCmd{})
+		} else if !ts.Shortcut(ke, newTab) {
+			ts.Active().Term.Key(ke)
+		}
+	}
 	filters := []event.Filter{
 		key.FocusFilter{Target: tag},
+		key.Filter{Focus: tag, Name: key.NameVolumeDown},
+		key.Filter{Focus: tag, Name: key.NameVolumeUp},
 		// Keys that are not text: named keys, and anything with Ctrl or Alt.
 		// Plain typing comes as EditEvents, which an on-screen keyboard and an
 		// input method also send.
@@ -334,11 +372,27 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 			for range erase {
 				t.Term.Key(glterm.KeyEvent{Key: glterm.KeyBackspace})
 			}
-			t.Term.Text(typed)
+			if pressed := phone.text(typed); pressed != nil {
+				for _, ke := range pressed {
+					press(ke)
+				}
+				// The input method keeps the text it typed; it is not edited again.
+				ime.newLine()
+				src.Execute(op.InvalidateCmd{})
+			} else {
+				t.Term.Text(typed)
+			}
 			ime.report(src.Execute, tag)
 		case key.SnippetEvent, key.SelectionEvent:
 			ime.report(src.Execute, tag)
+		case key.FocusEvent:
+			if !ev.Focus {
+				phone.release()
+			}
 		case key.Event:
+			if phone.volume(ev) {
+				continue
+			}
 			if ev.State != key.Press {
 				continue
 			}
@@ -352,17 +406,28 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 			}
 			ime.report(src.Execute, tag)
 			if ke, ok := termKey(ev); ok {
-				if z, isZoom := glterm.ZoomKey(ke, *zoom); isZoom {
-					*zoom = z
-					src.Execute(op.InvalidateCmd{})
-				} else if !ts.Shortcut(ke, newTab) {
-					t.Term.Key(ke)
-				}
+				press(phone.key(ke))
 			}
 		case pointer.Event:
 			if ev.Kind == pointer.Press {
 				src.Execute(key.FocusCmd{Tag: tag})
 				src.Execute(key.SoftKeyboardCmd{Show: true})
+			}
+			if keys.size.Y > 0 && int(ev.Position.Y) >= keys.top && *held == 0 {
+				if k, ok := extraKeyAt(keys.size, image.Pt(int(ev.Position.X), int(ev.Position.Y)-keys.top)); ok && ev.Kind == pointer.Press {
+					switch {
+					case k.ctrl:
+						phone.ctrl = !phone.ctrl
+					case k.alt:
+						phone.alt = !phone.alt
+					default:
+						ime.newLine()
+						ime.report(src.Execute, tag)
+						press(phone.key(k.key))
+					}
+					src.Execute(op.InvalidateCmd{})
+				}
+				continue
 			}
 			if int(ev.Position.Y) < stripH && *held == 0 {
 				if ev.Kind == pointer.Press {
