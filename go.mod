@@ -10,11 +10,11 @@ require (
 	github.com/0magnet/bbolt v1.5.1-0.20261004204806-45fff0d5382d
 	github.com/0magnet/bitree v0.0.1-0.20261019212016-c15975be5d89
 	github.com/0magnet/bottle v0.0.1-0.20261204170620-754a3da38e36
-	github.com/0magnet/calvin v0.0.1-0.20261202204712-d5f13fc85265
+	github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
 	github.com/0magnet/cosmos-go v0.0.1-0.20261202205826-89ef26ac5120
 	github.com/0magnet/desk v0.0.3-0.20261130171522-dcd47363e628
 	github.com/0magnet/desk/panes v0.0.1-0.20261202211005-06b6a62c963f
-	github.com/0magnet/gio v0.10.4-0.20261209181235-8b8315401e74
+	github.com/0magnet/gio v0.10.4-0.20261209200219-ef9ead51096f
 	github.com/0magnet/gobrpc v0.0.1-0.20261023160255-9d9e8694d21a
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261013224534-da4158f4280a
@@ -26,16 +26,16 @@ require (
 	github.com/0magnet/osnotify v0.0.1-0.20261013221008-334ed955239e
 	github.com/0magnet/plot-go v0.0.2-0.20261013224559-d646d2eb8b5d
 	github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87
-	github.com/0magnet/progterm v0.0.0-20261209181551-9f5f8efeeb21
+	github.com/0magnet/progterm v0.0.0-20261209200430-7c4933e70eb4
 	github.com/0magnet/realorigin v0.2.4-0.20261202210344-038c7fab05b9
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261013221036-b8e448a97be5
 	github.com/0magnet/termanim v0.0.1-0.20261202205825-8dba2fb13e91
 	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261208225413-87456f379353
+	github.com/0magnet/websh v0.0.1-0.20261209191220-9558fdb86a16
 	github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e
-	github.com/0magnet/winbox-go v0.0.1-0.20261202205908-4ad732ca8e93
-	github.com/0magnet/wisp v0.0.0-20261207171400-4675e7fdfd99
+	github.com/0magnet/winbox-go v0.0.1-0.20261209190817-762628519ad4
+	github.com/0magnet/wisp v0.0.0-20261209190820-ac4d618abf8a
 	github.com/0magnet/yamux v0.1.3-0.20261104192149-fa611686e2cf
 	github.com/ActiveState/termtest/conpty v0.5.0
 	github.com/AudriusButkevicius/pfilter v0.0.12
@@ -115,11 +115,11 @@ require (
 	github.com/yuin/goldmark v1.8.7
 	github.com/zcalusic/sysinfo v1.2.3
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
-	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.48.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	golang.org/x/time v0.16.0
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	google.golang.org/grpc v1.85.0
@@ -197,7 +197,7 @@ require (
 	github.com/madelynnblue/go-dsp v1.0.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mattn/go-runewidth v0.0.31 // indirect
+	github.com/mattn/go-runewidth v0.0.32 // indirect
 	github.com/mdlayher/netlink v1.11.2 // indirect
 	github.com/mdlayher/packet v1.2.0 // indirect
 	github.com/mdlayher/socket v0.8.0 // indirect
@@ -268,9 +268,9 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/exp/shiny v0.0.0-20261206190424-7640f1e0f9bf // indirect
-	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/mobile v0.0.0-20261117202452-47699113848a // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261110000943-09e21b237f2c // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect

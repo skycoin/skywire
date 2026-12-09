@@ -242,6 +242,17 @@ func (w *x11Window) Configure(options []Option) {
 	if cnf.Decorated != prev.Decorated {
 		w.config.Decorated = cnf.Decorated
 	}
+	if cnf.icon != prev.icon && cnf.icon != nil {
+		w.config.icon = cnf.icon
+		icon := netWMIcon(cnf.icon)
+		// Xlib takes 32 bit property items as longs.
+		items := make([]C.long, len(icon))
+		for i, v := range icon {
+			items[i] = C.long(v)
+		}
+		C.XChangeProperty(w.x, w.xw, w.atom("_NET_WM_ICON", false), w.atom("CARDINAL", false),
+			32, C.PropModeReplace, (*C.uchar)(unsafe.Pointer(unsafe.SliceData(items))), C.int(len(items)))
+	}
 	w.ProcessEvent(ConfigEvent{Config: w.config})
 }
 
