@@ -70,7 +70,7 @@ func TestNativeDeskServing(t *testing.T) {
 		if w := get("/angular/"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "ANGULAR") || strings.Contains(w.Body.String(), "skywireDeskBoot(") {
 			t.Errorf("the Angular UI must be served at /angular/ and never the desk (status=%d)", w.Code)
 		}
-		for path, want := range map[string]string{"/?embed=1": "angular/?embed=1", "/index.html": "angular/", "/angular": "angular/"} {
+		for path, want := range map[string]string{"/index.html": "./", "/angular": "angular/"} {
 			if w := get(path); w.Header().Get("Location") != want {
 				t.Errorf("%s redirects to %q, want %q", path, w.Header().Get("Location"), want)
 			}

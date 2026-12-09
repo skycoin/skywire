@@ -157,7 +157,7 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			return
 		case "/index.html":
 			// The Angular UI's old entry point.
-			w.Header().Set("Location", "angular/")
+			w.Header().Set("Location", "./")
 			w.WriteHeader(http.StatusMovedPermanently)
 			return
 		case "/":
@@ -173,10 +173,7 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			// place for one starts no desk listener, and its dashboard is the
 			// whole web UI (logUIRoot says so once).
 			if r.URL.Query().Get("embed") == "1" {
-				// A desk link from before the Angular UI moved; the browser
-				// keeps the #/ route across the redirect.
-				w.Header().Set("Location", "angular/?"+r.URL.RawQuery)
-				w.WriteHeader(http.StatusFound)
+				home.ServeHTTP(w, r)
 				return
 			}
 			if _, haveExec := hv.execModule(); haveExec && isDeskRoot(r) && fetchDest(r) != "iframe" {

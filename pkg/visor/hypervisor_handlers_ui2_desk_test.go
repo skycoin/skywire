@@ -30,6 +30,13 @@ func TestUI2Embed(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	require.NotContains(t, body, ` data-embed>`)
 
+	// The desk's dashboard window and the tour hand-off open the root.
+	code, body = ui2Do(t, ui2Req(t, http.MethodGet, srv.URL+"/?embed=1&tour=short", "", ""))
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, body, ` data-embed>`)
+	require.Contains(t, body, `data-nodes`)
+	require.Contains(t, body, `static/hv-tour.js?v=`)
+
 	resp, err := ui2Client.Do(ui2Req(t, http.MethodGet, base+"?embed=1", "", ""))
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())

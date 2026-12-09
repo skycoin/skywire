@@ -24,6 +24,7 @@ templ Layout(title, classic string) {
 			<link rel="stylesheet" href={ Asset("ui2.css") }/>
 			<script src={ Asset("htmx.min.js") } defer></script>
 			<script src={ Asset("ui2.js") } defer></script>
+			<script src={ Asset("hv-tour.js") } data-text={ Asset("hv-tour.md") } data-wasm?={ From(ctx).Wasm } defer></script>
 		</head>
 		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-failed={ T(ctx, "ui2.errors.failed") } data-request-failed={ T(ctx, "ui2.errors.request-failed") } data-hvpk={ From(ctx).HVPK }>
 			<header class="top">

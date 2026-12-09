@@ -35,15 +35,15 @@ the rest can follow later.
 
 - [x] Chrome-less mode `?embed=1` for desk windows. Inside a frame it drops
   the top bar and the page frame and keeps the visor tabs. Links, forms,
-  htmx history and redirects keep `embed=1`. The root still sends
-  `/?embed=1` to `angular/` until stage 3.
+  htmx history and redirects keep `embed=1`.
 - [x] `/nodes/local` and `/nodes/local/<tab>` alias for the serving visor.
 - [x] Hide host-only tabs on a wasm visor, and the host-bridge tab.
 - [x] Chat deep link `?join=<invite>`.
 - [x] VPN client UI (section VPN client below).
 - [x] Built-in wallet that needs no process (`#/wallet`), at `wallet/pages/`
   (section Built-in wallet below).
-- [ ] Dashboard tour (`hv-tour.js`, `hv-tour.md`) rewritten for ui2 pages.
+- [x] Dashboard tour (`hv-tour.js`, `hv-tour.md`) rewritten for ui2 pages, in
+  `pkg/visor/ui2/static`.
 
 ### Stage 3. Point every caller at ui2
 
@@ -278,12 +278,12 @@ and the CSRF check.
 | Feature | ui2 | Notes |
 |---|---|---|
 | ui2 served by the in-tab visor | yes | vnet base rewrite in `layout.templ` |
-| chrome-less `?embed=1` | yes | `/?embed=1` still redirects to `angular/` |
+| chrome-less `?embed=1` | yes | |
 | `/nodes/local` alias | yes | |
 | hide host-only tabs on a wasm visor | yes | the tabs Angular hides, and Rewards and Resources in the top bar |
 | host-bridge tab | yes | links `hostbridge/` |
 | desk dashboard, mail and skychat group windows | no | all open `angular/?embed=1#...` |
 | desk deep links (dm, group invite) | yes | `?peer=` and `?join=` |
-| dashboard tour | no | steps target Angular elements |
-| desk tour hand-off to the dashboard tour | no | |
+| dashboard tour | yes | `pkg/visor/ui2/static/hv-tour.js`, resumes across page loads |
+| desk tour hand-off to the dashboard tour | yes | `/?embed=1&tour=short` or `tour=1` |
 | ui build version reload | n/a | ui2 assets are hashed per build |
