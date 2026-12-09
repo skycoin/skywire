@@ -60,7 +60,12 @@ var shCmd = &cobra.Command{
 			}
 			why := noWindow()
 			if why == "" {
-				return runWindow(opt, shFont, shTabs)
+				err := runWindow(opt, shFont, shTabs)
+				var openErr windowOpenError
+				if !errors.As(err, &openErr) {
+					return err
+				}
+				why = openErr.Error()
 			}
 			fmt.Fprintf(os.Stderr, "skywire sh: no window (%s), websh runs on this terminal\n", why)
 		}
@@ -90,6 +95,14 @@ var shCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// windowOpenError is a window that failed before any tab started, so sh
+// can run on the terminal instead.
+type windowOpenError struct{ err error }
+
+func (e windowOpenError) Error() string { return e.err.Error() }
+
+func (e windowOpenError) Unwrap() error { return e.err }
 
 // execSkywire runs `skywire …` in this process, on the shell's stdio.
 func execSkywire(ctx context.Context, args []string) (int, bool) {
