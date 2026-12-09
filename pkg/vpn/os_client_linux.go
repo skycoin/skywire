@@ -130,6 +130,22 @@ func (c *Client) SetupTUN(ifcName, ipCIDR, gateway string, mtu int) error {
 	// https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/issues/1167#note_1690288
 	time.Sleep(5 * time.Second)
 
+	// NetworkManager can take the address off the TUN or set it down while it
+	// reloads, and the route below then fails with "network is unreachable".
+	if err := c.setSysPrivileges(); err != nil {
+		c.logger().WithError(err).Error("Failed to setup system privileges for SetupTUN")
+		return err
+	}
+	if err := netctl.AddrReplace(ifcName, ipCIDR); err != nil {
+		c.releaseSysPrivileges()
+		return fmt.Errorf("error assigning IP: %w", err)
+	}
+	if err := netctl.LinkUp(ifcName); err != nil {
+		c.releaseSysPrivileges()
+		return fmt.Errorf("error setting interface up: %w", err)
+	}
+	c.releaseSysPrivileges()
+
 	if err := c.AddRoute(ip, gateway); err != nil {
 		return fmt.Errorf("error setting gateway for interface: %w", err)
 	}
