@@ -1,6 +1,7 @@
 package glterm
 
 import (
+	"image"
 	"net/url"
 	"os"
 )
@@ -24,6 +25,9 @@ type Options struct {
 	Cols, Rows int
 	// Title is the window's title. Empty means progterm.
 	Title string
+	// Icon, when set, is the window's icon, given to the window manager at
+	// the sizes it draws icons in.
+	Icon image.Image
 	// Tabs are more programs a window with tabs opens beside the first.
 	Tabs []Tab
 	// OpenURL, when set, is called for each URL the system asks the app to

@@ -4,6 +4,10 @@
 package commands
 
 import (
+	"bytes"
+	_ "embed"
+	"image"
+	"image/png"
 	"net/url"
 	"os"
 	"sync"
@@ -14,6 +18,21 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )
+
+// windowIconPNG is the icon the Linux packages install as skywire.png, so the
+// window's own icon matches the panel's.
+//
+//go:embed sh_window_icon.png
+var windowIconPNG []byte
+
+// windowIcon is the window's icon, or nil if it cannot be decoded.
+func windowIcon() image.Image {
+	img, err := png.Decode(bytes.NewReader(windowIconPNG))
+	if err != nil {
+		return nil
+	}
+	return img
+}
 
 // keepRunning, where set, keeps the process running while the window is not in
 // front: on Android, a foreground service.
@@ -48,7 +67,7 @@ func runWindow(opt console.Options, font string, tabs []string) error {
 		}
 	}
 	var first sync.Once
-	gopt := glterm.Options{Title: "skywire", Font: font, OpenURL: launcherShortcutOpen, Run: func(tty *os.File, sig <-chan os.Signal) int {
+	gopt := glterm.Options{Title: "skywire", Icon: windowIcon(), Font: font, OpenURL: launcherShortcutOpen, Run: func(tty *os.File, sig <-chan os.Signal) int {
 		o := opt
 		first.Do(func() {
 			if len(tabs) > 0 {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"runtime"
 	"sync"
 	"time"
@@ -898,6 +899,16 @@ func (w *Window) Perform(actions system.Action) {
 	w.Run(func() {
 		w.driver.Perform(actions)
 	})
+}
+
+// Icon sets the window's icon, used on X11. The window manager is given it at
+// several sizes, so it can show it whole wherever it draws it.
+func Icon(img image.Image) Option {
+	icon := image.NewNRGBA(img.Bounds().Sub(img.Bounds().Min))
+	draw.Draw(icon, icon.Bounds(), img, img.Bounds().Min, draw.Src)
+	return func(_ unit.Metric, cnf *Config) {
+		cnf.icon = icon
+	}
 }
 
 // Title sets the title of the window.

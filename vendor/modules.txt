@@ -32,7 +32,7 @@ github.com/0magnet/bitree
 github.com/0magnet/bottle
 github.com/0magnet/bottle/proc
 github.com/0magnet/bottle/vnet
-# github.com/0magnet/calvin v0.0.1-0.20261202204712-d5f13fc85265
+# github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
 ## explicit; go 1.26.0
 github.com/0magnet/calvin
 # github.com/0magnet/cosmos-go v0.0.1-0.20261202205826-89ef26ac5120
@@ -70,7 +70,7 @@ github.com/0magnet/dtls/v3/pkg/protocol/alert
 github.com/0magnet/dtls/v3/pkg/protocol/extension
 github.com/0magnet/dtls/v3/pkg/protocol/handshake
 github.com/0magnet/dtls/v3/pkg/protocol/recordlayer
-# github.com/0magnet/gio v0.10.4-0.20261209181235-8b8315401e74
+# github.com/0magnet/gio v0.10.4-0.20261209200219-ef9ead51096f
 ## explicit; go 1.24.0
 github.com/0magnet/gio/app
 github.com/0magnet/gio/app/internal/ibus
@@ -167,7 +167,7 @@ github.com/0magnet/plot-go
 # github.com/0magnet/progkit v0.0.0-20261202210956-cab8d1a45b87
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261209181551-9f5f8efeeb21
+# github.com/0magnet/progterm v0.0.0-20261209200430-7c4933e70eb4
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm
@@ -198,7 +198,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261208225413-87456f379353
+# github.com/0magnet/websh v0.0.1-0.20261209191220-9558fdb86a16
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -213,10 +213,10 @@ github.com/0magnet/websh/widget
 # github.com/0magnet/wfdrive v0.3.3-0.20261202210346-26e0d540493e
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261202205908-4ad732ca8e93
+# github.com/0magnet/winbox-go v0.0.1-0.20261209190817-762628519ad4
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
-# github.com/0magnet/wisp v0.0.0-20261207171400-4675e7fdfd99
+# github.com/0magnet/wisp v0.0.0-20261209190820-ac4d618abf8a
 ## explicit; go 1.26.4
 github.com/0magnet/wisp
 # github.com/0magnet/xterm-go v0.0.1-0.20261204230106-4893855c23a6
@@ -741,7 +741,7 @@ github.com/mattn/go-colorable
 # github.com/mattn/go-isatty v0.0.24
 ## explicit; go 1.20
 github.com/mattn/go-isatty
-# github.com/mattn/go-runewidth v0.0.31
+# github.com/mattn/go-runewidth v0.0.32
 ## explicit; go 1.23
 github.com/mattn/go-runewidth
 # github.com/mdlayher/netlink v1.11.2
@@ -1410,7 +1410,7 @@ go.starlark.net/syntax
 # go.yaml.in/yaml/v3 v3.0.6
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
-# golang.org/x/crypto v0.60.0
+# golang.org/x/crypto v0.61.0
 ## explicit; go 1.26.0
 golang.org/x/crypto/acme
 golang.org/x/crypto/acme/autocert
@@ -1444,7 +1444,7 @@ golang.org/x/exp/constraints
 golang.org/x/exp/shiny/iconvg
 golang.org/x/exp/shiny/iconvg/internal/gradient
 golang.org/x/exp/shiny/materialdesign/icons
-# golang.org/x/image v0.48.0
+# golang.org/x/image v0.49.0
 ## explicit; go 1.26.0
 golang.org/x/image/bmp
 golang.org/x/image/ccitt
@@ -1480,7 +1480,7 @@ golang.org/x/image/webp
 golang.org/x/mobile/exp/audio/al
 golang.org/x/mobile/gl
 golang.org/x/mobile/internal/mobileinit
-# golang.org/x/net v0.63.0
+# golang.org/x/net v0.65.0
 ## explicit; go 1.26.0
 golang.org/x/net/bpf
 golang.org/x/net/context
@@ -1507,17 +1507,17 @@ golang.org/x/net/websocket
 # golang.org/x/sync v0.25.0
 ## explicit; go 1.26.0
 golang.org/x/sync/errgroup
-# golang.org/x/sys v0.50.0
+# golang.org/x/sys v0.51.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu
 golang.org/x/sys/plan9
 golang.org/x/sys/unix
 golang.org/x/sys/windows
 golang.org/x/sys/windows/registry
-# golang.org/x/term v0.48.0
+# golang.org/x/term v0.49.0
 ## explicit; go 1.26.0
 golang.org/x/term
-# golang.org/x/text v0.44.0
+# golang.org/x/text v0.45.0
 ## explicit; go 1.26.0
 golang.org/x/text/encoding
 golang.org/x/text/encoding/charmap

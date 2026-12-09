@@ -61,6 +61,9 @@ func Run(opt glterm.Options) error {
 		size := image.Pt(800, 500)
 		scr, scale := screen()
 		opts := []app.Option{app.Title(title)}
+		if opt.Icon != nil {
+			opts = append(opts, app.Icon(opt.Icon))
+		}
 		if g, err := glterm.NewGridFont(f, f.Pt*glterm.DpPerPt()*float64(scale)); err == nil {
 			size = glterm.WindowSize(g, opt.Cols, opt.Rows, scr)
 			// A phone's status and navigation bars sit on the window's edges.
@@ -165,6 +168,9 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 		keysBands    bands
 		keysGrid     *glterm.Grid
 		keysGridPxSp float32
+		// closeForced lets a close the program asked for skip the
+		// confirmation a running program would need.
+		closeForced bool
 	)
 	pending := append([]glterm.Tab{{Shell: opt.Shell, Args: opt.Args, Run: opt.Run}}, opt.Tabs...)
 	defer ts.CloseAll()
@@ -183,9 +189,18 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 		case app.DestroyEvent:
 			return e.Err
 
+		case *app.ClosingEvent:
+			// A close the program asked for goes ahead; the user's waits on a
+			// running program's confirmation.
+			if !closeForced && !ts.WindowClose() {
+				e.Abort()
+				w.Invalidate()
+			}
+
 		case app.FrameEvent:
 			// Perform waits on this loop, so it runs beside it, once.
 			if windowCloseRequested.CompareAndSwap(true, false) {
+				closeForced = true
 				go w.Perform(system.ActionClose)
 			}
 			gtx := app.NewContext(&ops, e)
@@ -278,8 +293,11 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 				gtx.Execute(key.FocusCmd{Tag: tag})
 				focused = true
 			}
-			handle(gtx.Source, tag, &ts, s, stripH, keys, newTab, cb, &buttons, &ime, &tch, &pin, &phone, &zoom, gtx.Now, float32(grid.CellW), float32(grid.CellH))
+			windowClose := handle(gtx.Source, tag, &ts, s, stripH, keys, newTab, cb, &buttons, &ime, &tch, &pin, &phone, &zoom, gtx.Now, grid, area)
 			whole.Pop()
+			if windowClose {
+				return nil
+			}
 
 			if cb.write != nil {
 				gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(*cb.write))})
@@ -304,6 +322,9 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 				canvas = image.NewRGBA(image.Rectangle{Max: area})
 			}
 			ts.Active().Term.Draw(canvas)
+			if c := ts.Confirm; c != nil {
+				glterm.DrawConfirm(canvas, grid, c, glterm.LayoutConfirm(c, grid, area))
+			}
 			termBands.paint(gtx.Ops, canvas, image.Pt(0, stripH), grid.CellH)
 			// Over the terminal, which is drawn its old size until a new one holds.
 			if keysH > 0 {
@@ -320,11 +341,16 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 
 // handle reads the frame's input: tab shortcuts and the strip for the window,
 // the rest for the current tab's terminal, which sees the pointer relative to
-// its own top.
-func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, keys extraKeysArea, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, phone *phoneModifiers, zoom *float64, now time.Time, slop, rowH float32) {
+// its own top. While a close waits for confirmation, keys and presses on the
+// terminal go to its dialog, and windowClose reports a window close confirmed.
+func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, keys extraKeysArea, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, phone *phoneModifiers, zoom *float64, now time.Time, grid *glterm.Grid, area image.Point) (windowClose bool) {
+	slop, rowH := float32(grid.CellW), float32(grid.CellH)
 	// press sends a key to the current terminal, unless it is a zoom or tab shortcut.
 	press := func(ke glterm.KeyEvent) {
-		if z, isZoom := glterm.ZoomKey(ke, *zoom); isZoom {
+		if ts.Confirm != nil {
+			windowClose = ts.ConfirmKey(ke) || windowClose
+			src.Execute(op.InvalidateCmd{})
+		} else if z, isZoom := glterm.ZoomKey(ke, *zoom); isZoom {
 			*zoom = z
 			src.Execute(op.InvalidateCmd{})
 		} else if !ts.Shortcut(ke, newTab) {
@@ -369,6 +395,14 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		switch ev := ev.(type) {
 		case key.EditEvent:
 			erase, typed := ime.edit(ev)
+			if ts.Confirm != nil {
+				for _, r := range typed {
+					press(glterm.KeyEvent{Rune: r})
+				}
+				ime.newLine()
+				ime.report(src.Execute, tag)
+				continue
+			}
 			for range erase {
 				t.Term.Key(glterm.KeyEvent{Key: glterm.KeyBackspace})
 			}
@@ -437,6 +471,15 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 				continue
 			}
 			ev.Position.Y -= float32(stripH)
+			if ts.Confirm != nil {
+				if ev.Kind == pointer.Press {
+					at := image.Pt(int(ev.Position.X), int(ev.Position.Y))
+					windowClose = ts.ConfirmPress(grid, area, at) || windowClose
+					src.Execute(op.InvalidateCmd{})
+				}
+				*held = ev.Buttons
+				continue
+			}
 			if ev.Source == pointer.Touch {
 				if pinching := pin.on; pin.event(ev, zoom) {
 					if !pinching {
@@ -472,6 +515,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 	if at, ok := tch.due(); ok {
 		src.Execute(op.InvalidateCmd{At: at})
 	}
+	return windowClose
 }
 
 // names maps Gio's key names to glterm's.

@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/0magnet/xterm-go/vt"
 	"github.com/creack/pty"
@@ -28,11 +30,21 @@ type Session struct {
 	cmd  *exec.Cmd
 	done chan struct{}
 	err  error
+	// hangup takes SIGHUP for a program run in this process (StartFunc), and
+	// programEnded is closed when it has returned.
+	hangup       chan<- os.Signal
+	programEnded chan struct{}
+	// commandRunning is set between a command's OSC 133 C and D marks.
+	commandRunning atomic.Bool
 
 	// OnChange is called, from the reading goroutine, whenever the screen
 	// may have changed.
 	OnChange func()
 }
+
+// ProgramEndWait is how long a closed session waits for a program run in
+// this process to return, as websh's does once it has ended what it runs.
+const ProgramEndWait = 3 * time.Second
 
 // Start runs shell, with args, on a pty of cols by rows.
 func Start(shell string, args []string, cols, rows int) (*Session, error) {
@@ -48,12 +60,51 @@ func Start(shell string, args []string, cols, rows int) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if f, err = pollable(f); err != nil {
+		cmd.Process.Kill() //nolint:errcheck,gosec // it has no terminal to run on
+		cmd.Wait()         //nolint:errcheck,gosec // as above
+		return nil, err
+	}
 	s.pty, s.cmd = f, cmd
 	// What the terminal says goes to the program: typed keys, and its
 	// replies to the program's queries.
 	s.Term.OnData = func(d string) { s.pty.WriteString(d) } //nolint:errcheck,gosec // a closed pty ends the session on the read side
+	s.commandMarksWatch()
 	go s.read()
 	return s, nil
+}
+
+// commandMarksWatch follows the shell's OSC 133 marks for Busy. The handler
+// returns false so the terminal's own still keeps the marks.
+func (s *Session) commandMarksWatch() {
+	s.Term.InputHandler().RegisterOscHandler(133, func(data string) bool {
+		switch {
+		case strings.HasPrefix(data, "C"):
+			s.commandRunning.Store(true)
+		case strings.HasPrefix(data, "A"), strings.HasPrefix(data, "B"), strings.HasPrefix(data, "D"):
+			s.commandRunning.Store(false)
+		}
+		return false
+	})
+}
+
+// Busy reports whether a program runs in the session beyond a shell waiting
+// at its prompt: a command between OSC 133 C and D marks, or another process
+// group in front of a shell program on its pty.
+func (s *Session) Busy() bool {
+	select {
+	case <-s.done:
+		return false
+	default:
+	}
+	if s.commandRunning.Load() {
+		return true
+	}
+	if s.cmd == nil || s.cmd.Process == nil {
+		return false
+	}
+	g := foregroundGroup(s.pty)
+	return g > 0 && g != s.cmd.Process.Pid
 }
 
 func (s *Session) read() {
@@ -75,6 +126,14 @@ func (s *Session) read() {
 			}
 			if s.cmd != nil {
 				s.cmd.Wait() //nolint:errcheck,gosec // the shell's exit status is its own business
+			}
+			// The pty ends at once when it is closed here, before the program
+			// has stopped what it runs; a window that exits then leaves orphans.
+			if s.programEnded != nil {
+				select {
+				case <-s.programEnded:
+				case <-time.After(ProgramEndWait):
+				}
 			}
 			return
 		}
@@ -105,16 +164,24 @@ func (s *Session) Resize(cols, rows, wpx, hpx int) {
 		return
 	}
 	s.Term.Resize(cols, rows)
-	pty.Setsize(s.pty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows), X: uint16(wpx), Y: uint16(hpx)}) //nolint:errcheck,gosec // a window's size
+	ptySizeSet(s.pty, cols, rows, wpx, hpx)
 }
 
 // Done is closed when the shell has exited.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
-// Close ends the session: the shell gets a hangup, as when a terminal closes.
+// Close ends the session: the shell gets a hangup, as when a terminal closes,
+// and so does a program run in this process, which websh takes as the end of
+// the command it runs.
 func (s *Session) Close() error {
 	if s.cmd != nil && s.cmd.Process != nil {
 		s.cmd.Process.Signal(syscall.SIGHUP) //nolint:errcheck,gosec // it may have exited
+	}
+	if s.hangup != nil {
+		select {
+		case s.hangup <- syscall.SIGHUP:
+		default: // a signal is already waiting
+		}
 	}
 	return s.pty.Close()
 }

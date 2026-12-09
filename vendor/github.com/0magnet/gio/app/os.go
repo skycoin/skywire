@@ -52,6 +52,9 @@ type Config struct {
 	// decoHeight is the height of the fallback decoration for platforms such
 	// as Wayland that may need fallback client-side decorations.
 	decoHeight unit.Dp
+	// icon is the window's icon, set by the Icon option. A pointer keeps
+	// Config comparable.
+	icon *image.NRGBA
 }
 
 // ConfigEvent is sent whenever the configuration of a Window changes.

@@ -222,6 +222,9 @@ func (w *window) createWindow() error {
 	w.setProp(xproto.AtomWmClass, xproto.AtomString, 8, []byte(class+"\x00"+strings.ToUpper(class[:1])+class[1:]+"\x00"))
 	w.setProp(w.at.wmProtocols, xproto.AtomAtom, 32, u32(uint32(w.at.wmDelete)))
 	w.setProp(w.at.netWMPid, xproto.AtomCardinal, 32, u32(uint32(os.Getpid()))) //nolint:gosec // a pid
+	if w.opt.Icon != nil {
+		w.setProp(w.at.netWMIcon, xproto.AtomCardinal, 32, u32(glterm.NetWMIcon(w.opt.Icon)...))
+	}
 	g := w.grid
 	// WM_SIZE_HINTS: PMinSize, PResizeInc and PBaseSize (ICCCM 4.1.2.3).
 	hints := make([]uint32, 18)
@@ -413,7 +416,8 @@ func (w *window) handle(ev xgb.Event) bool {
 		}
 	case xproto.ClientMessageEvent:
 		if e.Type == w.at.wmProtocols && e.Format == 32 && xproto.Atom(e.Data.Data32[0]) == w.at.wmDelete {
-			w.quit = true
+			w.quit = w.ts.WindowClose()
+			return true
 		}
 	case xproto.SelectionRequestEvent:
 		w.clip.request(e)
@@ -432,6 +436,13 @@ func (w *window) key(code byte, state uint16) bool {
 		return false
 	}
 	e, text, ok := translate(w.keys.lookup(code, state), w.keys.mods(state))
+	if w.ts.Confirm != nil && ok {
+		if text != "" {
+			e = glterm.KeyEvent{Rune: []rune(text)[0]}
+		}
+		w.quit = w.ts.ConfirmKey(e)
+		return true
+	}
 	switch {
 	case !ok:
 		return false
@@ -454,6 +465,12 @@ func (w *window) button(b byte, x, y int, state uint16, press bool) bool {
 	bit := uint8(1) << b
 	if b > 3 {
 		bit = 0 // the wheel holds nothing
+	}
+	if w.ts.Confirm != nil && y >= w.stripH {
+		if press && b == 1 {
+			w.quit = w.ts.ConfirmPress(w.grid, w.area(), image.Pt(x, y-w.stripH))
+		}
+		return true
 	}
 	if press {
 		if y < w.stripH && w.held == 0 {
@@ -500,7 +517,7 @@ func (w *window) button(b byte, x, y int, state uint16, press bool) bool {
 // atoms are the atoms the window uses beyond the predefined ones.
 type atoms struct {
 	clipboard, utf8, targets, text, incr, prop, multiple, timestamp xproto.Atom
-	wmProtocols, wmDelete, netWMName, netWMPid                      xproto.Atom
+	wmProtocols, wmDelete, netWMName, netWMPid, netWMIcon           xproto.Atom
 }
 
 func internAtoms(c *xgb.Conn) (atoms, error) {
@@ -512,7 +529,7 @@ func internAtoms(c *xgb.Conn) (atoms, error) {
 		{"CLIPBOARD", &a.clipboard}, {"UTF8_STRING", &a.utf8}, {"TARGETS", &a.targets}, {"TEXT", &a.text},
 		{"INCR", &a.incr}, {"PROGTERM_SELECTION", &a.prop}, {"MULTIPLE", &a.multiple}, {"TIMESTAMP", &a.timestamp},
 		{"WM_PROTOCOLS", &a.wmProtocols}, {"WM_DELETE_WINDOW", &a.wmDelete},
-		{"_NET_WM_NAME", &a.netWMName}, {"_NET_WM_PID", &a.netWMPid},
+		{"_NET_WM_NAME", &a.netWMName}, {"_NET_WM_PID", &a.netWMPid}, {"_NET_WM_ICON", &a.netWMIcon},
 	}
 	cookies := make([]xproto.InternAtomCookie, len(names))
 	for i, n := range names {

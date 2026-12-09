@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"path/filepath"
+	"time"
 )
 
 // Shown is one program in a window and the terminal it draws in.
@@ -19,6 +20,8 @@ type Shown struct {
 type Tabs struct {
 	List []*Shown
 	Cur  int
+	// Confirm, when set, is a close waiting for the user to confirm it.
+	Confirm *CloseConfirm
 }
 
 // Active is the current tab, or nil when there are none.
@@ -53,6 +56,9 @@ func (ts *Tabs) Prune() bool {
 	for i := len(ts.List) - 1; i >= 0; i-- {
 		select {
 		case <-ts.List[i].Term.Sess.Done():
+			if ts.Confirm != nil && ts.Confirm.Tab == ts.List[i] {
+				ts.Confirm = nil
+			}
 			ts.Remove(i)
 			gone = true
 		default:
@@ -95,10 +101,19 @@ func (ts *Tabs) Resize(g *Grid, w, h int) {
 	}
 }
 
-// CloseAll ends every tab's program.
+// CloseAll ends every tab's program, and waits up to ProgramEndWait for them
+// to end, so that a process exiting next leaves none of their children.
 func (ts *Tabs) CloseAll() {
 	for _, t := range ts.List {
 		t.Term.Sess.Close() //nolint:errcheck,gosec // the window is going
+	}
+	deadline := time.After(ProgramEndWait)
+	for _, t := range ts.List {
+		select {
+		case <-t.Term.Sess.Done():
+		case <-deadline:
+			return
+		}
 	}
 }
 
@@ -112,8 +127,8 @@ func (ts *Tabs) Shortcut(e KeyEvent, newTab func()) bool {
 	case ctrl && shift && e.Key == KeyNone && letter == 't':
 		newTab()
 	case ctrl && shift && e.Key == KeyNone && letter == 'w':
-		if t := ts.Active(); t != nil {
-			t.Term.Sess.Close() //nolint:errcheck,gosec // its tab goes when it exits
+		if len(ts.List) > 0 {
+			ts.TabClose(ts.Cur)
 		}
 	case ctrl && e.Key == KeyTab:
 		ts.Step(map[bool]int{false: 1, true: -1}[shift])
@@ -129,18 +144,60 @@ func (ts *Tabs) Shortcut(e KeyEvent, newTab func()) bool {
 	return true
 }
 
-// StripPress acts on a press at x on the strip: a tab is shown, or closed
-// with the middle button, and the new tab button opens one.
+// StripPress acts on a press at x on the strip: a tab is shown, or closed by
+// its close button or the middle button, and the new tab button opens one.
 func (ts *Tabs) StripPress(s Strip, x int, middle bool, newTab func()) {
+	if ts.Confirm != nil {
+		return
+	}
 	i, plus := s.Hit(x)
 	switch {
 	case plus:
 		newTab()
-	case i >= 0 && middle:
-		ts.List[i].Term.Sess.Close() //nolint:errcheck,gosec // its tab goes when it exits
+	case i >= 0 && (middle || s.HitClose(x) == i):
+		ts.TabClose(i)
 	case i >= 0:
 		ts.Pick(i)
 	}
+}
+
+// TabClose ends tab i's program, which removes the tab once it has exited.
+// While a program runs in it, the tab is shown and the close waits in Confirm.
+func (ts *Tabs) TabClose(i int) {
+	t := ts.List[i]
+	if t.Term.Sess.Busy() {
+		ts.Pick(i)
+		ts.Confirm = &CloseConfirm{Tab: t}
+		return
+	}
+	t.Term.Sess.Close() //nolint:errcheck,gosec // its tab goes when it exits
+}
+
+// WindowClose reports whether the window can close now. While a program runs
+// in a tab, it cannot, and the close waits in Confirm.
+func (ts *Tabs) WindowClose() bool {
+	for _, t := range ts.List {
+		if t.Term.Sess.Busy() {
+			ts.Confirm = &CloseConfirm{}
+			return false
+		}
+	}
+	return true
+}
+
+// ConfirmAnswer ends the waiting close, closing its tab when close is set,
+// and reports whether the window is to close.
+func (ts *Tabs) ConfirmAnswer(close bool) (windowClose bool) {
+	c := ts.Confirm
+	ts.Confirm = nil
+	if c == nil || !close {
+		return false
+	}
+	if c.Tab == nil {
+		return true
+	}
+	c.Tab.Term.Sess.Close() //nolint:errcheck,gosec // its tab goes when it exits
+	return false
 }
 
 // OpenTab starts spec's program in a terminal w by h pixels of g, the
@@ -175,14 +232,19 @@ func OpenTab(opt Options, spec Tab, g *Grid, w, h int, clip Clipboard, onChange 
 	return t, nil
 }
 
-// Strip is where the tab strip puts each tab's label and the new tab button.
+// Strip is where the tab strip puts each tab, its close button, and the new
+// tab button. A tab too narrow for a close button has an empty one.
 type Strip struct {
-	Tabs []image.Rectangle
-	Plus image.Rectangle
+	Tabs  []image.Rectangle
+	Close []image.Rectangle
+	Plus  image.Rectangle
 }
 
 // maxLabel is the widest a label gets, in cells.
 const maxLabel = 24
+
+// closeCells is the width of a tab's close button, in cells.
+const closeCells = 2
 
 // StripHeight is the tab strip's height over cells of g.
 func StripHeight(g *Grid) int { return g.CellH + g.CellH/3 }
@@ -196,7 +258,7 @@ func LayoutStrip(labels []string, cellW, width, height int) Strip {
 	cells := make([]int, len(labels))
 	total := 0
 	for i, l := range labels {
-		cells[i] = min(len([]rune(l)), maxLabel)
+		cells[i] = min(len([]rune(l)), maxLabel) + closeCells
 		total += cells[i]
 	}
 	room := max(0, (width-plusW)/cellW)
@@ -207,6 +269,11 @@ func LayoutStrip(labels []string, cellW, width, height int) Strip {
 			w = max(1, room/len(labels))
 		}
 		s.Tabs = append(s.Tabs, image.Rect(x, 0, x+w*cellW, height))
+		var c image.Rectangle
+		if w >= 2*closeCells {
+			c = image.Rect(x+(w-closeCells)*cellW, 0, x+w*cellW, height)
+		}
+		s.Close = append(s.Close, c)
 		x += w * cellW
 	}
 	s.Plus = image.Rect(x, 0, x+plusW, height)
@@ -223,12 +290,38 @@ func (s Strip) Hit(x int) (int, bool) {
 	return -1, x >= s.Plus.Min.X && x < s.Plus.Max.X
 }
 
+// HitClose is the tab whose close button is at x, or -1.
+func (s Strip) HitClose(x int) int {
+	for i, r := range s.Close {
+		if !r.Empty() && x >= r.Min.X && x < r.Max.X {
+			return i
+		}
+	}
+	return -1
+}
+
 // The strip's colors beside the terminal's own.
 var (
 	stripBG    = color.RGBA{0x1c, 0x1c, 0x1c, 0xff}
 	inactiveBG = color.RGBA{0x2e, 0x2e, 0x2e, 0xff}
 	inactiveFG = color.RGBA{0x90, 0x90, 0x90, 0xff}
+	closeRed   = color.RGBA{0xe0, 0x4a, 0x4a, 0xff}
 )
+
+// drawCross paints an x in c, centered in r and under half its height.
+func drawCross(dst *image.RGBA, r image.Rectangle, c color.RGBA) {
+	n := max(5, r.Dy()*9/20)
+	at := image.Pt(r.Min.X+(r.Dx()-n)/2, r.Min.Y+(r.Dy()-n)/2)
+	thick := max(1, (n+2)/5)
+	on := func(d int) bool { return d >= -(thick-1)/2 && d <= thick/2 }
+	for y := range n {
+		for x := range n {
+			if on(x-y) || on(x+y-(n-1)) {
+				dst.SetRGBA(at.X+x, at.Y+y, c)
+			}
+		}
+	}
+}
 
 // DrawStrip paints the tab strip into dst, the current tab in the terminal's
 // own colors so it reads as joined to the terminal below.
@@ -243,7 +336,12 @@ func DrawStrip(dst *image.RGBA, g *Grid, ts *Tabs, s Strip) {
 			lf, lb = fg, bg
 		}
 		g.Label(dst, r, "", lf, lb)
-		g.Label(dst, image.Rect(r.Min.X, r.Min.Y+pad, r.Max.X-1, r.Max.Y), l, lf, lb)
+		text := r
+		if c := s.Close[i]; !c.Empty() {
+			text.Max.X = c.Min.X
+			drawCross(dst, c, closeRed)
+		}
+		g.Label(dst, image.Rect(text.Min.X, text.Min.Y+pad, text.Max.X-1, text.Max.Y), l, lf, lb)
 	}
 	g.Label(dst, image.Rect(s.Plus.Min.X, s.Plus.Min.Y+pad, s.Plus.Max.X, s.Plus.Max.Y), " + ", inactiveFG, stripBG)
 }

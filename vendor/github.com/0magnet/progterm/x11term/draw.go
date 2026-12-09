@@ -197,6 +197,9 @@ func (w *window) paint() {
 	w.term.fit(w.area(), image.Pt(0, w.stripH))
 	glterm.DrawStrip(w.bar.img, w.grid, &w.ts, glterm.LayoutStrip(w.ts.Labels(), w.grid.CellW, w.size.X, w.stripH))
 	t.Term.Draw(w.term.img)
+	if c := w.ts.Confirm; c != nil {
+		glterm.DrawConfirm(w.term.img, w.grid, c, glterm.LayoutConfirm(c, w.grid, w.area()))
+	}
 	w.send(&w.bar)
 	w.send(&w.term)
 }
