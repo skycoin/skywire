@@ -22,8 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// The server rendered UI (pkg/visor/ui2) at the root, with the Angular one at
-// /angular/. Its handlers read and write through the same ctx.API as the JSON
+// The server rendered UI (pkg/visor/ui2) at the root of the hypervisor. Its
+// handlers read and write through the same ctx.API as the JSON
 // routes, behind the same session and CSRF checks, so they work for the local
 // visor and remote ones. Every URL they write is relative, so the pages also
 // work under the /vnet/<port>/ prefix of the in-tab visor.
@@ -35,7 +35,7 @@ var ui2Catalog = sync.OnceValue(func() *ui2.Catalog {
 
 // ui2Routes registers the pages. The visor list at "/" is ui2Home, which the
 // root handler serves. Static files and the login page are
-// public, like the Angular bundle.
+// public.
 func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 	r.Handle("/static/{file}", ui2Static())
 	r.Get("/ui2", ui2Legacy)

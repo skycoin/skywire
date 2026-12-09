@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/fstest"
 
 	"github.com/stretchr/testify/require"
 
@@ -30,9 +29,9 @@ var (
 	ui2BaseRE     = regexp.MustCompile(`<base href="([^"]*)"`)
 )
 
-// TestUI2AssetsWithoutAngular renders every ui2 page with the Angular build
-// removed from the hypervisor, and fails when a page or its CSS loads a file
-// that is not embedded with ui2, or anything under the Angular assets/ tree.
+// TestUI2AssetsWithoutAngular renders every ui2 page and fails when a page or
+// its CSS loads a file that is not embedded with ui2, or anything under the
+// old Angular assets/ tree.
 func TestUI2AssetsWithoutAngular(t *testing.T) {
 	h, pk := newUI2WithoutAngular(t)
 	srv := httptest.NewServer(h)
@@ -73,7 +72,7 @@ func TestUI2AssetsWithoutAngular(t *testing.T) {
 }
 
 // newUI2WithoutAngular is the ui2 pages and the root handler of a hypervisor
-// whose Angular build is empty, over a mock visor.
+// over a mock visor.
 func newUI2WithoutAngular(t *testing.T) (http.Handler, cipher.PubKey) {
 	t.Helper()
 	// Some pages read the hypervisor's own visor directly, so it needs a
@@ -95,7 +94,7 @@ func newUI2WithoutAngular(t *testing.T) (http.Handler, cipher.PubKey) {
 	pk, api, err := visorapi.NewMockRPCClient(rand.New(rand.NewSource(1)), 3, 3) //nolint:gosec
 	require.NoError(t, err)
 	hv := &Hypervisor{
-		c:        visorconfig.HypervisorConfig{PK: pk, UIAssets: fstest.MapFS{}},
+		c:        visorconfig.HypervisorConfig{PK: pk},
 		visor:    v,
 		mu:       new(sync.RWMutex),
 		selfConn: Conn{API: api},

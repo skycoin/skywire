@@ -790,8 +790,7 @@ Examples:
 * [pkg/cxo/data/idxdb/README.md](pkg/cxo/data/idxdb/README.md) — IdxDB: CXO index database
 * [pkg/cxo/skyobject/CHANGELOG.md](pkg/cxo/skyobject/CHANGELOG.md) — skyobject changelog
 * [pkg/cxo/skyobject/README.md](pkg/cxo/skyobject/README.md) — skyobject: CXO object tree
-* [pkg/visor/static/assets/i18n/README.md](pkg/visor/static/assets/i18n/README.md) — Contents of this folder
-* [pkg/visor/static/assets/tour/hv-tour.md](pkg/visor/static/assets/tour/hv-tour.md) — Hypervisor dashboard tour
+* [pkg/visor/ui2/static/hv-tour.md](pkg/visor/ui2/static/hv-tour.md) — Hypervisor dashboard tour
 * [pkg/wasmhv/browseui/RFC-real-origin-browser.md](pkg/wasmhv/browseui/RFC-real-origin-browser.md) — RFC: Align the skynet iframe browser with a real browser (real-origin transparent proxy)
 * [pkg/wasmhv/deskhost/desk-tour.md](pkg/wasmhv/deskhost/desk-tour.md) — Desk tour
 

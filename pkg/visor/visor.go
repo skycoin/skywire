@@ -80,8 +80,6 @@ const (
 	runtimeLogMaxEntries  = 300
 )
 
-var uiAssets = initUI()
-
 var mLog = initLogger()
 
 // Visor provides messaging runtime for Apps by setting up all
@@ -825,13 +823,6 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 		return nil, err
 	}
 
-	if conf.Hypervisor != nil {
-		if *uiAssets == nil {
-			return nil, errors.New("missing embedded assets for hypervisor ui")
-		}
-		conf.Hypervisor.UIAssets = *uiAssets
-	}
-
 	// hypervisor.wasm_serve: serve the standalone wasm-visor PWA / testing
 	// harness from this same visor process, so the operator's rebuild-restart
 	// loop re-embeds + re-serves the latest wasm on every restart (no separate
@@ -933,7 +924,6 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 	// logBroadcaster + logstore are now installed inside NewVisor (before module
 	// init) so the --verbose stream and `cli visor log` work during startup; no
 	// post-init wiring needed here.
-	//	vis.uiAssets = uiAssets
 	if opts.LaunchBrowser {
 		if conf.Hypervisor == nil {
 			mLog.Errorln("Hypervisor not started - hypervisor UI unavailable")
@@ -1509,28 +1499,6 @@ func (v *Visor) FetchAllTransportEntries(ctx context.Context) ([]*transport.Entr
 		return true
 	})
 	return entries, nil
-}
-
-// The embedded manager UI (`//go:embed static` → var ui) lives in
-// static_embed.go; the `mobile` build variant replaces it with an empty FS
-// (static_mobile.go) so the ~6.8 MB bundle never ships to the phone.
-
-// HypervisorUIFS returns the embedded Angular hypervisor UI filesystem (the
-// built static/ assets). Exposed for consumers like the standalone-html
-// generator (the since-retired cli hv gen) that need to read index.html + the chunk JS/CSS.
-func HypervisorUIFS() (fs.FS, error) {
-	return fs.Sub(ui, "static")
-}
-
-func initUI() *fs.FS {
-	//initialize the ui
-	uiFS, err := fs.Sub(ui, "static")
-	if err != nil {
-		mLog.WithError(err).Error("frontend not found")
-		//		return err
-	}
-	return &uiFS
-
 }
 
 func storeLog(conf *visorconfig.V1, logJSON bool) {

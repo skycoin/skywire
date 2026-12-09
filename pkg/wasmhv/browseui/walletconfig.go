@@ -3,7 +3,7 @@
 //
 // The wallet's TRANSPORT/backend config (storage mode, skysocks exit) is a set
 // of localStorage keys read by the dashboard wallet's backend interceptor
-// (static/skywire-manager-src/src/app/wallet) and the hypervisor's BTC gateway.
+// (the removed Angular wallet) and the hypervisor's BTC gateway.
 // Per-coin NODE selection lives in skycoin-web's own Settings → Nodes
 // (customNodeUrls), which the interceptor honors, so this panel does not
 // duplicate it. It is a self-contained page served at wallet/config, framed by

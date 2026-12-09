@@ -18,6 +18,14 @@ path through the dmsgpty socket.
 Changing the server or settings of a running VPN client no longer makes it
 fail with "dmsg servers count is not provided".
 
+The Angular hypervisor UI is removed: its source in
+`static/skywire-manager-src`, the bundle the visor embedded from
+`pkg/visor/static`, and the `make build-ui` family of targets. The
+hypervisor and `skywire cli hv serve` serve only the ui2 pages. Old
+`/angular/#/...` links still work for one more release: `/angular/` now
+forwards each route to the same ui2 page. `make check-lang-zh` now checks
+`pkg/visor/ui2/i18n/zh.json` with a Go test.
+
 The hypervisor no longer serves the JSON `/api` routes that only the Angular
 UI called, its `/api/client-log` error sink, or its "Classic UI" links. The
 routes the Android app, the CLI, the desk shell and the e2e tests use stay.

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -20,18 +19,12 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// deskTestHypervisor builds the minimal Hypervisor uiHandler needs: embedded
-// UI assets plus a visor identity (serveNativeDesk injects the local PK the
-// way serveInjectedIndex does).
+// deskTestHypervisor builds the minimal Hypervisor uiHandler needs: a visor
+// identity, which serveNativeDesk injects as the local PK.
 func deskTestHypervisor(t *testing.T) (*Hypervisor, cipher.PubKey) {
 	t.Helper()
 	pk, _ := cipher.GenerateKeyPair()
 	hv := &Hypervisor{
-		c: visorconfig.HypervisorConfig{
-			UIAssets: fstest.MapFS{
-				"index.html": &fstest.MapFile{Data: []byte("<html><head></head><body>ANGULAR</body></html>")},
-			},
-		},
 		visor: &Visor{conf: &visorconfig.V1{Common: &visorconfig.Common{PK: pk}}},
 	}
 	// No module is fetched in a test: the desk is served only from one on disk.
@@ -40,14 +33,12 @@ func deskTestHypervisor(t *testing.T) (*Hypervisor, cipher.PubKey) {
 }
 
 // TestNativeDeskServing pins the root serving contract of the native
-// hypervisor in BOTH build states. The dashboard listener's root is the
-// Angular dashboard, always. The desk listener's root is the converged desk,
-// hosted out of the ONE skywire command module (installed beside the binary
-// or none) — and without a module
-// there is no desk host, so even that root is the dashboard. Either way the
-// Angular dashboard stays at its framed root, the retired paths stay gone,
-// and the legacy wasm-visor blob is not served: netscrape, the desk host and
-// the tab's visor all live in the command module now.
+// hypervisor in BOTH build states. The desk listener's root is the converged
+// desk, hosted out of the ONE skywire command module (installed beside the
+// binary or none), and without a module there is no desk host. Either way the
+// old Angular address only forwards to ui2, the retired paths stay gone, and
+// the legacy wasm-visor blob is not served: netscrape, the desk host and the
+// tab's visor all live in the command module now.
 func TestNativeDeskServing(t *testing.T) {
 	hv, pk := deskTestHypervisor(t)
 	_, haveModule := hv.execModule()
@@ -66,9 +57,11 @@ func TestNativeDeskServing(t *testing.T) {
 		return w
 	}
 
-	t.Run("the dashboard listener's root is the dashboard; the desk listener's is the desk with a command module, the dashboard without", func(t *testing.T) {
-		if w := get("/angular/"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "ANGULAR") || strings.Contains(w.Body.String(), "skywireDeskBoot(") {
-			t.Errorf("the Angular UI must be served at /angular/ and never the desk (status=%d)", w.Code)
+	t.Run("the desk listener's root is the desk with a command module; /angular/ is never the desk", func(t *testing.T) {
+		for _, g := range []func(string) *httptest.ResponseRecorder{get, getDesk} {
+			if w := g("/angular/"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "route?to=") || strings.Contains(w.Body.String(), "skywireDeskBoot(") {
+				t.Errorf("/angular/ must serve the forwarding page and never the desk (status=%d)", w.Code)
+			}
 		}
 		for path, want := range map[string]string{"/index.html": "./", "/angular": "angular/"} {
 			if w := get(path); w.Header().Get("Location") != want {
@@ -76,11 +69,6 @@ func TestNativeDeskServing(t *testing.T) {
 			}
 		}
 		if !haveModule {
-			// No module, no desk host. The Angular UI is still served beside it.
-			body := getDesk("/angular/").Body.String()
-			if !strings.Contains(body, "ANGULAR") || strings.Contains(body, "skywireDeskBoot(") {
-				t.Error("without a command module the dashboard must be served and no desk")
-			}
 			return
 		}
 		w := getDesk("/")
@@ -91,17 +79,6 @@ func TestNativeDeskServing(t *testing.T) {
 			t.Errorf("Content-Type=%q, want text/html", ct)
 		}
 		body := w.Body.String()
-		if !haveModule {
-			// No module, no desk host: the root is the injected dashboard,
-			// the same page legacy_ui serves (#4753). Nothing desk-shaped.
-			if !strings.Contains(body, "ANGULAR") {
-				t.Error("without a command module the root must serve the injected dashboard")
-			}
-			if strings.Contains(body, "skywireDeskBoot(") || strings.Contains(body, "/skywire.wasm") {
-				t.Error("a desk was served with no command module to host it")
-			}
-			return
-		}
 		// ONE desk: the page boots the desk host out of the one command
 		// module, the dashboard tab on this origin's own UI, no help terminal
 		// and no docs server. With a local PK the tab's visor attaches to this
@@ -171,39 +148,6 @@ func TestNativeDeskServing(t *testing.T) {
 		// handler.
 		if loc := w.Header().Get("Location"); loc != "./" {
 			t.Errorf("Location=%q, want ./ (relative, so the vnet prefix survives)", loc)
-		}
-	})
-
-	t.Run("Angular serves at the FRAMED root, with the page injection intact", func(t *testing.T) {
-		// The dashboard has no path of its own. Under the vnet service worker a
-		// framed page gets its <base href> rewritten to the /vnet/<port>/ prefix,
-		// so any deeper path is normalised back to the root before the document
-		// finishes loading — which is why desk-boot.js stopped pointing at
-		// /dashboard. The root serves the dashboard whenever the request is framed.
-		for _, framed := range []func() *httptest.ResponseRecorder{
-			func() *httptest.ResponseRecorder { return get("/angular/?embed=1") },
-			func() *httptest.ResponseRecorder {
-				w := httptest.NewRecorder()
-				r := httptest.NewRequest(http.MethodGet, "/angular/", nil)
-				r.Header.Set("Sec-Fetch-Dest", "iframe")
-				h.ServeHTTP(w, r)
-				return w
-			},
-		} {
-			w := framed()
-			if w.Code != http.StatusOK {
-				t.Fatalf("status=%d, want 200", w.Code)
-			}
-			body := w.Body.String()
-			if !strings.Contains(body, "ANGULAR") {
-				t.Error("Angular index not served framed at /angular/")
-			}
-			if !strings.Contains(body, "__SKYWIRE_UI_VERSION__") {
-				t.Error("build stamp missing on the framed root")
-			}
-			if strings.Contains(body, `src="browse.js"`) {
-				t.Error("the dashboard carries the desk bundle; it has no desk")
-			}
 		}
 	})
 
@@ -306,7 +250,7 @@ func TestDeskShellHTMLWasmMode(t *testing.T) {
 // poll compares like with like.
 func TestServedUIVersionTracksExecWasm(t *testing.T) {
 	hv, _ := deskTestHypervisor(t)
-	h := hv.uiHandler()
+	h := deskRootHandler(hv.uiHandler())
 	get := func(path string) string {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -324,10 +268,7 @@ func TestServedUIVersionTracksExecWasm(t *testing.T) {
 	}
 	v0 := version()
 	if v0 == "" {
-		t.Fatal("/api/ui-version is empty with UI assets present")
-	}
-	if !strings.Contains(get("/angular/"), `window.__SKYWIRE_UI_VERSION__="`+v0+`"`) {
-		t.Errorf("desk page does not boot with the polled version %q", v0)
+		t.Fatal("/api/ui-version is empty with the desk assets present")
 	}
 
 	// A command module appears (hypervisor.wasm_serve.exec_wasm).
@@ -344,7 +285,7 @@ func TestServedUIVersionTracksExecWasm(t *testing.T) {
 	if v1 == v0 {
 		t.Fatalf("version %q did not change when a command module appeared", v1)
 	}
-	if !strings.Contains(get("/angular/"), `window.__SKYWIRE_UI_VERSION__="`+v1+`"`) {
+	if !strings.Contains(get("/"), `window.__SKYWIRE_UI_VERSION__="`+v1+`"`) {
 		t.Errorf("desk page does not boot with the polled version %q", v1)
 	}
 
