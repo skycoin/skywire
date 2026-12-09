@@ -30,18 +30,6 @@ func (hv *Hypervisor) getApps() http.HandlerFunc {
 	})
 }
 
-// getAppCatalog lists every app the visor can run, merged with its configured instances.
-func (hv *Hypervisor) getAppCatalog() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		entries, err := ctx.API.AppCatalog()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, entries)
-	})
-}
-
 // returns an app summary of a given visor's pk and app name
 func (hv *Hypervisor) getApp() http.HandlerFunc {
 	return hv.withCtx(hv.appCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
@@ -84,46 +72,6 @@ func (hv *Hypervisor) postApp() http.HandlerFunc {
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusCreated, app)
-	})
-}
-
-// appHelp returns the cached `<binary> --help` output for the named
-// app. Backs the universal app-settings panel's "Show flags"
-// disclosure so operators don't have to memorize flag names.
-func (hv *Hypervisor) appHelp() http.HandlerFunc {
-	return hv.withCtx(hv.appCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		out, err := ctx.API.AppHelp(ctx.App.Name)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, map[string]string{"help": out})
-	})
-}
-
-// appFlags describes the flags the named app accepts, for the settings form.
-func (hv *Hypervisor) appFlags() http.HandlerFunc {
-	return hv.withCtx(hv.appCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		out, err := ctx.API.AppFlags(ctx.App.Name)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, out)
-	})
-}
-
-// deleteApp removes an app entry from the launcher config (and
-// stops it first if running). Pairs with postApp for the
-// add-instance / remove-instance lifecycle that the hypervisor UI
-// surfaces for multi-instance apps.
-func (hv *Hypervisor) deleteApp() http.HandlerFunc {
-	return hv.withCtx(hv.appCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		if err := ctx.API.DeleteApp(ctx.App.Name); err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, map[string]string{"name": ctx.App.Name})
 	})
 }
 

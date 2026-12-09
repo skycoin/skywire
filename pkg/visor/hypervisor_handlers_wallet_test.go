@@ -106,7 +106,7 @@ func TestWalletHandlerRouting(t *testing.T) {
 	})
 }
 
-// TestDashboardWalletCipher checks the cipher the dashboard's wallet route
+// TestDashboardWalletCipher checks the cipher the built-in wallet pages
 // loads: Go's wasm loader, and the TinyGo skycoin-lite sent as embedded
 // (gzipped) to a browser that accepts that, inflated otherwise.
 func TestDashboardWalletCipher(t *testing.T) {
@@ -137,7 +137,7 @@ func TestDashboardWalletCipher(t *testing.T) {
 }
 
 // TestWalletRequiresSession checks that the wallet proxy needs a login when
-// auth is on, while the static cipher stays public.
+// auth is on.
 func TestWalletRequiresSession(t *testing.T) {
 	config := visorconfig.MakeConfig()
 	config.EnableAuth = true
@@ -148,12 +148,10 @@ func TestWalletRequiresSession(t *testing.T) {
 	defer closeFn()
 
 	for path, want := range map[string]int{
-		"/wallet/coins":                     http.StatusUnauthorized,
-		"/wallet/coin/0/api/v1/health":      http.StatusUnauthorized,
-		"/wallet/pages/":                    http.StatusUnauthorized,
-		"/wallet/pages/api/v1/health":       http.StatusUnauthorized,
-		"/assets/scripts/wasm_exec.js":      http.StatusOK,
-		"/assets/scripts/skycoin-lite.wasm": http.StatusOK,
+		"/wallet/coins":                http.StatusUnauthorized,
+		"/wallet/coin/0/api/v1/health": http.StatusUnauthorized,
+		"/wallet/pages/":               http.StatusUnauthorized,
+		"/wallet/pages/api/v1/health":  http.StatusUnauthorized,
 	} {
 		resp, err := client.Get("https://" + addr + path)
 		require.NoError(t, err)

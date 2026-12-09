@@ -22,7 +22,6 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/httputil"
-	"github.com/skycoin/skywire/pkg/visor/usermanager"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -47,62 +46,6 @@ const skychatRemoteBodyMax = 32 << 20
 // skychatRemoteRequestHeaders are the browser headers passed on to a remote
 // visor's skychat. The hypervisor session cookie and credentials stay here.
 var skychatRemoteRequestHeaders = []string{"Accept", "Content-Type", "Last-Event-ID"}
-
-func (hv *Hypervisor) getSkychatPassword() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		set, err := ctx.API.SkychatPasswordIsSet()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		addr, _ := ctx.API.SkychatLocalAddr() //nolint:errcheck // best effort
-		httputil.WriteJSON(w, r, http.StatusOK, struct {
-			Set       bool   `json:"set"`
-			LocalAddr string `json:"local_addr,omitempty"`
-		}{Set: set, LocalAddr: addr})
-	})
-}
-
-func (hv *Hypervisor) putSkychatPassword() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		var rb struct {
-			OldPassword string `json:"old_password"`
-			NewPassword string `json:"new_password"`
-		}
-		if err := httputil.ReadJSON(r, &rb); err != nil {
-			if err != io.EOF {
-				hv.log(r).Warnf("putSkychatPassword: %v", err)
-			}
-			httputil.WriteJSON(w, r, http.StatusBadRequest, usermanager.ErrMalformedRequest)
-			return
-		}
-		if err := ctx.API.SetSkychatPassword(rb.OldPassword, rb.NewPassword); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, true)
-	})
-}
-
-func (hv *Hypervisor) deleteSkychatPassword() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		// Accept the old password from either a JSON body or a
-		// query string — Angular's HttpClient DELETE doesn't
-		// naturally carry a body, so the hvui sends ?old_password=.
-		var rb struct {
-			OldPassword string `json:"old_password"`
-		}
-		_ = httputil.ReadJSON(r, &rb) //nolint:errcheck
-		if rb.OldPassword == "" {
-			rb.OldPassword = r.URL.Query().Get("old_password")
-		}
-		if err := ctx.API.ClearSkychatPassword(rb.OldPassword); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, true)
-	})
-}
 
 // skychatProxyHandler forwards every request under
 // /api/visors/<pk>/skychat/proxy/* to that visor's skychat. The local

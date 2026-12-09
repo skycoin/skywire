@@ -17,7 +17,6 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/visor/dmsgtracker"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
-	"github.com/skycoin/skywire/rewards"
 )
 
 // provides overview of all visors.
@@ -99,36 +98,6 @@ type VisorTreeSection struct {
 // list endpoint.
 type VisorTreeResponse struct {
 	Sections []VisorTreeSection `json:"sections"`
-}
-
-// getVisorsTreeSummary returns the structured tree of hypervisor
-// sections for the UI's main node list. The local hypervisor's
-// section is built using the existing getAllVisorsSummary path (with
-// the summary cache + dead-visor cleanup) so the local table renders
-// identically to today. Sub-hypervisor sections query each direct
-// remote hypervisor for its own direct visors via RPC.
-//
-// Visor entries replicate across sections when a visor is connected
-// to multiple hypervisors (intentional — every table shows every
-// visor directly connected to that hypervisor). Sections themselves
-// dedup by hypervisor PK.
-func (hv *Hypervisor) getVisorsTreeSummary() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		// This handler does a parallel sub-hypervisor RPC walk with a 10s
-		// per-remote timeout, then a 5s fallback Summary pass, then writes a
-		// large (often >1MB) body — all BEFORE the first byte goes out. That
-		// can exceed the http.Server WriteTimeout (10s), which then closes the
-		// connection with no body written: the browser sees ERR_EMPTY_RESPONSE
-		// and the node list fails to load, precisely when a sub-hypervisor is
-		// slow/unreachable (the same condition that produces the error
-		// sections). Give this response a generous write deadline so a slow
-		// remote can't blow the whole tree; other endpoints keep WriteTimeout.
-		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(45 * time.Second)); err != nil {
-			hv.log(r).WithError(err).Debug("tree-summary: could not extend write deadline")
-		}
-		resp := VisorTreeResponse{Sections: hv.visorTree()}
-		hv.writeStreamedJSON(w, r, resp, func(w io.Writer) error { return writeVisorTree(w, resp) })
-	}
 }
 
 // visorTree is the local section and one section per direct remote that
@@ -626,17 +595,6 @@ func (hv *Hypervisor) getNetworkView() http.HandlerFunc {
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, resp)
-	}
-}
-
-// getRewardRules serves the embedded mainnet_rules.md text. Used
-// by the hypervisor UI's reward-address area to surface the binary's
-// own copy of the rules instead of an external link.
-func (hv *Hypervisor) getRewardRules() http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(rewards.MainnetRules)) //nolint:errcheck
 	}
 }
 

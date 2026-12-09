@@ -140,7 +140,7 @@ func (hv *Hypervisor) ui2RewardHistory() http.HandlerFunc {
 		case 30, 90:
 			h.Days = d
 		}
-		body, _, err := hv.rewardSystemGet("skycoin-rewards/visor/" + h.PK + "?days=" + strconv.Itoa(h.Days))
+		body, err := hv.rewardSystemGet("skycoin-rewards/visor/" + h.PK + "?days=" + strconv.Itoa(h.Days))
 		if err == nil {
 			h.List, h.Total, err = ui2.ParseRewardHistory(body)
 		}

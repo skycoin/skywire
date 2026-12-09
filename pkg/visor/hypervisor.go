@@ -891,24 +891,13 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 		r.Route("/api", func(r *httputil.Router) {
 			r.Use(httputil.Timeout(httpTimeout))
 
-			// The /api surface is JSON, most of it list-shaped and
-			// re-sent on every UI poll (the node list refreshes every
-			// 10s by default). /visors-tree-summary alone measured
-			// 8.8 MB on a nine-visor deployment; gzip takes it to
-			// 1.5 MB. SSE (/log and /notify) is never compressed, and
-			// the websocket upgrades under /visors/{pk}/... pass through.
+			// The /api routes are the JSON API of the Android app, the CLI, the
+			// desk shell and the e2e tests. ui2 pages call ctx.API directly.
 			r.Use(httputil.CompressMin(httputil.CompressMinBytes, 5))
 
 			r.Get("/ping", hv.getPong())
 
 			r.Get("/csrf", hv.getCsrf())
-
-			// Browser-side error sink: the hvui forwards window
-			// errors / unhandled rejections / console.error+warn here
-			// so client-side failures land in the visor log. Public
-			// (a broken or pre-login page must still report) but
-			// rate-limited + size-capped — see postClientLog.
-			r.Post("/client-log", hv.postClientLog())
 
 			r.Get("/user-exists", hv.users.UserExists())
 
@@ -945,46 +934,25 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Get("/hostbridge/status", hv.hostBridgeStatusHandler())
 				r.Get("/hostbridge/builds", hv.hostBridgeBuilds())
 				r.Post("/hostbridge/{action}", hv.hostBridgeAction())
-				r.Get("/dmsg", hv.getDmsg())
 				r.Get("/service-health", hv.getServiceHealth())
 				// Generic deployment-service proxy: fetches /<path> on the
 				// chosen service via the visor's existing FetchServiceData.
 				// Powers the service-health drill-down + per-visor UT
 				// sub-rows (?service=tpd&path=/uptimes, etc.).
 				r.Get("/svc-fetch", hv.getSvcFetch())
-				r.Get("/route-setup-nodes/stats", hv.getRSNRemoteStats())
-				r.Get("/network/transports", hv.getNetworkTransports())
-				r.Get("/network/visor-uptime", hv.getNetworkVisorUptime())
-				r.Get("/dmsg/sessions", hv.getDmsgSessions())
-				r.Post("/dmsg/connect-all", hv.postDmsgConnectAll())
-				r.Post("/dmsg/reconnect", hv.postDmsgReconnect())
 				r.Post("/network", hv.postNetwork())
-				r.Put("/dmsg/sessions-count", hv.putDmsgSessionsCount())
 
-				r.Get("/lan-dmsg-server", hv.getLANDmsgServer())
 				r.Get("/visors", hv.getVisors())
 				r.Get("/visors-summary", hv.getAllVisorsSummary())
-				r.Delete("/visors/{pk}/known", hv.deleteKnownVisor())
-				r.Get("/visors-tree-summary", hv.getVisorsTreeSummary())
 				r.Get("/network-view", hv.getNetworkView())
-				r.Get("/log", hv.getLog())
-				r.Get("/reward-rules", hv.getRewardRules())
-				r.Get("/reward-xpub-addresses", hv.getRewardXpubAddresses())
 				r.Get("/visors/{pk}", hv.getVisor())
 				r.Get("/visors/{pk}/summary", hv.getVisorSummary())
 				r.Get("/visors/{pk}/health", hv.getHealth())
-				r.Get("/visors/{pk}/uptime", hv.getUptime())
 				hv.mailRoutes(r)
-				hv.alertsRoutes(r)
 				hv.contactsRoutes(r)
 				r.Get("/visors/{pk}/apps", hv.getApps())
-				r.Post("/visors/{pk}/apps", hv.postApp())
-				r.Get("/visors/{pk}/apps/catalog", hv.getAppCatalog())
 				r.Get("/visors/{pk}/apps/{app}", hv.getApp())
 				r.Put("/visors/{pk}/apps/{app}", hv.putApp())
-				r.Delete("/visors/{pk}/apps/{app}", hv.deleteApp())
-				r.Get("/visors/{pk}/apps/{app}/help", hv.appHelp())
-				r.Get("/visors/{pk}/apps/{app}/flags", hv.appFlags())
 				r.Get("/visors/{pk}/router-settings", hv.getRouterSettings())
 				r.Put("/visors/{pk}/router-settings", hv.putRouterSettings())
 				r.Get("/visors/{pk}/apps/{app}/logs", hv.appLogsSince())
@@ -995,125 +963,18 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Post("/visors/{pk}/transports", hv.postTransport())
 				r.Get("/visors/{pk}/transports/{tid}", hv.getTransport())
 				r.Delete("/visors/{pk}/transports/{tid}", hv.deleteTransport())
-				r.Delete("/visors/{pk}/transports/", hv.deleteTransports())
-				r.Put("/visors/{pk}/public-autoconnect", hv.putPublicAutoconnect())
 				r.Get("/visors/{pk}/routes", hv.getRoutes())
-				r.Post("/visors/{pk}/routes", hv.postRoute())
-				r.Get("/visors/{pk}/routes/{rid}", hv.getRoute())
-				r.Put("/visors/{pk}/routes/{rid}", hv.putRoute())
-				r.Delete("/visors/{pk}/routes/{rid}", hv.deleteRoute())
-				r.Delete("/visors/{pk}/routes/", hv.deleteRoutes())
-				r.Get("/visors/{pk}/routegroups", hv.getRouteGroups())
 				r.Get("/visors/{pk}/route-mux", hv.getRouteMux())
-				r.Get("/visors/{pk}/routing-policies", hv.getRoutingPolicies())
-				r.Post("/visors/{pk}/shutdown", hv.shutdown())
 				r.Post("/visors/{pk}/restart", hv.restart())
 				r.Get("/visors/{pk}/runtime-logs", hv.getRuntimeLogs())
-				r.Get("/visors/{pk}/runtime-stats", hv.getRuntimeStats())
-				r.Get("/visors/{pk}/host-stats", hv.getHostStats())
-				r.Post("/visors/{pk}/min-hops", hv.postMinHops())
-				r.Get("/visors/{pk}/skyenv", hv.getSkyenv())
-				r.Put("/visors/{pk}/skyenv", hv.putSkyenv())
-				r.Get("/visors/{pk}/persistent-transports", hv.getPersistentTransports())
-				r.Put("/visors/{pk}/persistent-transports", hv.putPersistentTransports())
 				r.Get("/visors/{pk}/reward", hv.getRewardAddress())
-				r.Get("/visors/{pk}/reward/exposure", hv.getRewardAddressExposure())
 				r.Put("/visors/{pk}/reward", hv.putRewardAddress())
 				r.Delete("/visors/{pk}/reward", hv.deleteRewardAddress())
-				r.Put("/visors/{pk}/public", hv.putIsPublic())
-				r.Get("/visors/{pk}/public", hv.getIsPublic())
-				r.Get("/visors/{pk}/runtime-config", hv.getRuntimeConfig())
-				r.Put("/visors/{pk}/runtime-config", hv.putRuntimeConfig())
-				r.Get("/visors/{pk}/local-transport-stats", hv.getLocalTransportStats())
-				r.Get("/visors/{pk}/local-uptime-stats", hv.getLocalUptimeStats())
-				r.Get("/visors/{pk}/ports", hv.getPorts())
 
-				// Resolving proxy controls
-				r.Get("/visors/{pk}/proxies", hv.getProxies())
-				r.Post("/visors/{pk}/proxies/set", hv.postProxyEnabled())
-				r.Post("/visors/{pk}/proxies/upstream", hv.postProxyUpstream())
-
-				// In-UI virtual browser (the native analog of the wasm-visor's
-				// skywireVisor.fetchDmsg / fetchClearnet): fetch a dmsg/skynet site,
-				// or a clearnet URL through a skysocks exit, via the local visor.
-				// (This group is already under r.Route("/api"), so these resolve to
-				// /api/browse/* — the launcher calls those full paths.)
-				r.Post("/browse/fetch", hv.postBrowseFetch())
-				r.Post("/browse/clearnet", hv.postBrowseClearnet())
-
-				// Skynet port forwarding (legacy simple)
-				r.Get("/visors/{pk}/skynet-ports", hv.getSkynetPorts())
-				r.Post("/visors/{pk}/skynet-ports/register", hv.postRegisterSkynetPort())
-				r.Post("/visors/{pk}/skynet-ports/deregister", hv.postDeregisterSkynetPort())
-
-				// Rich port forwarding with metadata
-				r.Get("/visors/{pk}/forwarded-ports", hv.getForwardedPorts())
-				r.Post("/visors/{pk}/forwarded-ports/register", hv.postRegisterForwardedPort())
-				r.Post("/visors/{pk}/forwarded-ports/update", hv.postUpdateForwardedPort())
-
-				// Skynet reverse proxy (connect remote port to local)
-				r.Get("/visors/{pk}/skynet-forwards", hv.getSkynetForwards())
-				r.Post("/visors/{pk}/skynet-forwards/connect", hv.postSkynetConnect())
-				r.Post("/visors/{pk}/skynet-forwards/disconnect", hv.postSkynetDisconnect())
-
-				// Per-visor DMSG settings (used by the per-visor DMSG
-				// tab in the hvui — supersedes the home-level
-				// /api/dmsg/* endpoints which were local-visor-only).
-				r.Get("/visors/{pk}/dmsg/sessions", hv.getVisorDmsgSessions())
-				r.Post("/visors/{pk}/dmsg/connect-all", hv.postVisorDmsgConnectAll())
-				r.Put("/visors/{pk}/dmsg/sessions-count", hv.putVisorDmsgSessionsCount())
-
-				// Reachability tab: skywire-route ping + dmsg ping +
-				// remote /health fetch over dmsg. Each handler atomically
-				// orchestrates the underlying RPC sequence (Dial → Ping →
-				// Stop) so the UI gets a single round-trip.
-				r.Post("/visors/{pk}/ping-target", hv.postPingTarget())
-				r.Post("/visors/{pk}/dmsg-ping-target", hv.postDmsgPingTarget())
-				r.Get("/visors/{pk}/health-fetch", hv.getHealthFetch())
-
-				// Routing toolkit: route-finder query + local route
-				// enumeration. Both call existing visor-side machinery
-				// (routefinder client, local route calc) and serialize
-				// to a JSON-array result for the Routing tab forms.
-				r.Post("/visors/{pk}/route-find", hv.postRouteFind())
-				r.Post("/visors/{pk}/route-calc", hv.postRouteCalc())
-
-				// Skychat password management.
-				r.Get("/visors/{pk}/skychat/password", hv.getSkychatPassword())
-				r.Put("/visors/{pk}/skychat/password", hv.putSkychatPassword())
-				r.Delete("/visors/{pk}/skychat/password", hv.deleteSkychatPassword())
 				// Skychat reverse-proxy: forward all calls under
 				// /skychat/proxy/* to the local skychat HTTP server.
 				r.HandleFunc("/visors/{pk}/skychat/proxy/{rest...}", hv.skychatProxyHandler())
-				// Skychat GROUP chat: bridge the hvui group panel to the
-				// local visor's group RPC (native counterpart to the wasm
-				// visor's skychatGroup* JS hooks).
-				r.Get("/visors/{pk}/skychat/groups", hv.getGroups())
-				r.Post("/visors/{pk}/skychat/groups", hv.postGroupCreate())
-				r.Post("/visors/{pk}/skychat/groups/join", hv.postGroupJoin())
-				r.Post("/visors/{pk}/skychat/groups/send", hv.postGroupSend())
-				r.Get("/visors/{pk}/skychat/groups/messages", hv.getGroupMessages())
-				r.Post("/visors/{pk}/skychat/groups/add-member", hv.postGroupAddMember())
-				// Admission control: the approval queue plus the admin
-				// commands that decide who is in and who may speak.
-				r.Get("/visors/{pk}/skychat/groups/requests", hv.getGroupJoinRequests())
-				r.Post("/visors/{pk}/skychat/groups/requests/approve", hv.postGroupApproveJoin())
-				r.Post("/visors/{pk}/skychat/groups/requests/deny", hv.postGroupDenyJoin())
-				r.Post("/visors/{pk}/skychat/groups/remove-member", hv.postGroupRemoveMember())
-				r.Post("/visors/{pk}/skychat/groups/ban", hv.postGroupBanMember())
-				r.Post("/visors/{pk}/skychat/groups/unban", hv.postGroupUnbanMember())
-				r.Post("/visors/{pk}/skychat/groups/mute", hv.postGroupMuteMember())
-				r.Post("/visors/{pk}/skychat/groups/unmute", hv.postGroupUnmuteMember())
-				r.Post("/visors/{pk}/skychat/groups/read-only", hv.postGroupReadOnly())
-				r.Post("/visors/{pk}/skychat/groups/rotate-key", hv.postGroupRotateKey())
-				r.Post("/visors/{pk}/skychat/groups/peer-backfill", hv.postGroupPeerBackfill())
-				r.Post("/visors/{pk}/skychat/groups/join-pow", hv.postGroupJoinPoW())
-				r.Get("/visors/{pk}/skychat/groups/invite", hv.getGroupInvite())
-				r.Post("/visors/{pk}/skychat/groups/leave", hv.postGroupLeave())
-				r.Post("/visors/{pk}/skychat/groups/delete", hv.postGroupDelete())
-				// Skychat VOICE calls: bridge the hvui skychat panel to the
-				// local visor's voice surface (native counterpart to the
-				// wasm visor's skychatVoice* JS hooks).
+				// Skychat voice calls for the Android app, and the call levels for ui2.
 				r.Get("/visors/{pk}/skychat/voice/active", hv.getVoiceActive())
 				r.Get("/visors/{pk}/skychat/voice/incoming", hv.getVoiceIncoming())
 				r.Get("/visors/{pk}/skychat/voice/dialing", hv.getVoiceDialing())
@@ -1124,14 +985,8 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Post("/visors/{pk}/skychat/voice/hangup", hv.postVoiceHangup())
 				r.Post("/visors/{pk}/skychat/voice/mute", hv.postVoiceMute())
 				r.Get("/visors/{pk}/skychat/voice/levels", hv.getVoiceLevels())
-				r.Get("/visors/{pk}/skychat/voice/audio", hv.getVoiceAudio())
 			})
 		})
-
-		// Reward system proxy — fetches from the reward system via the visor's
-		// DMSG client (or HTTP fallback), avoiding CORS issues and ensuring
-		// DMSG-first access pattern.
-		r.Get("/api/rewards/{rest...}", hv.proxyRewardSystem())
 
 		// dmsg-discovery proxy. Visors can be configured to point their
 		// dmsg-discovery URL at this hypervisor; entry GETs for PKs
@@ -1329,10 +1184,6 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			r.Get("/hostbridge/", hv.hostBridgePage())
 			r.Get("/hostbridge/download/{file}", hv.hostBridgeDownload())
 		})
-		// The dashboard wallet's cipher, at the paths its route loads relative to
-		// the page.
-		r.Get("/assets/scripts/wasm_exec.js", hv.walletCipherHandler())
-		r.Get("/assets/scripts/skycoin-lite.wasm", hv.walletCipherHandler())
 
 		// Serve the dashboard UI, with the skynet/clearnet browse engine + native
 		// launcher injected into index.html (and the browse.js / launcher assets).
@@ -1387,9 +1238,6 @@ type About struct {
 	DmsgSessions  int             `json:"dmsg_sessions"`  // Number of active DMSG server sessions.
 }
 
-type dmsgSessionsCountRequest struct {
-	Count int `json:"count"`
-}
 type Health struct {
 	Status int `json:"status"`
 	*visorapi.HealthInfo
@@ -1420,19 +1268,6 @@ func makeRoutingRuleResp(key routing.RouteID, rule routing.Rule, summary bool) v
 	}
 
 	return resp
-}
-
-type routeGroupResp struct {
-	ConsumeRuleID routing.RouteID               `json:"consume_rule_id"`
-	FwdRuleID     routing.RouteID               `json:"fwd_rule_id"`
-	Desc          routing.RouteDescriptorFields `json:"desc"`
-	FwdNextTpID   string                        `json:"fwd_next_tp_id,omitempty"`
-	Initiator     bool                          `json:"initiator"`
-	Hops          []visorapi.RouteHopInfo       `json:"hops,omitempty"`
-}
-
-func makeRouteGroupResp(info visorapi.RouteGroupInfo) routeGroupResp {
-	return routeGroupResp(info)
 }
 
 type isPublicResp struct {

@@ -1,22 +1,14 @@
 package visor
 
 import (
-	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/app/launcher"
-	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
-	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 func catalogState(name, binary string, port uint16, status appserver.AppStatus) *appserver.AppState {
@@ -72,36 +64,4 @@ func TestBuildAppCatalogUnknownRegistered(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, launcher.KindService, got[0].Kind)
 	require.Empty(t, got[0].Instances)
-}
-
-type catalogAPI struct {
-	visorapi.API
-	entries []visorapi.CatalogEntry
-}
-
-func (c catalogAPI) AppCatalog() ([]visorapi.CatalogEntry, error) { return c.entries, nil }
-
-func TestAppCatalogRoute(t *testing.T) {
-	pk, _ := cipher.GenerateKeyPair()
-	want := []visorapi.CatalogEntry{{Name: "skysocks", Kind: launcher.KindServer, Instances: []visorapi.CatalogInstance{}}}
-	hv := &Hypervisor{
-		c:        visorconfig.HypervisorConfig{PK: pk},
-		mu:       new(sync.RWMutex),
-		selfConn: Conn{API: catalogAPI{entries: want}},
-	}
-	r := httputil.NewRouter()
-	r.Get("/visors/{pk}/apps/catalog", hv.getAppCatalog())
-	r.Get("/visors/{pk}/apps/{app}", hv.getApp())
-	srv := httptest.NewServer(r)
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL + "/visors/" + pk.Hex() + "/apps/catalog")
-	require.NoError(t, err)
-	defer resp.Body.Close() //nolint:errcheck,gosec
-	b, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
-	var got []visorapi.CatalogEntry
-	require.NoError(t, json.Unmarshal(b, &got))
-	require.Equal(t, want, got)
 }

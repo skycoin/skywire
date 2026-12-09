@@ -2,7 +2,7 @@ package ui2
 
 // NodesPage is the list of visors this hypervisor manages.
 templ NodesPage(ns []Node, errMsg string) {
-	@Layout(T(ctx, "nodes.title"), "#/nodes/list") {
+	@Layout(T(ctx, "nodes.title")) {
 		<section class="card" data-nodes>
 			<div class="head">
 				<h1>{ T(ctx, "nodes.title") }</h1>

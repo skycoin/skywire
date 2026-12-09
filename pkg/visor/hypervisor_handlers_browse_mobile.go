@@ -12,20 +12,6 @@ const mobileIndexHTML = `<!doctype html><html><head><title>skywire-mobile</title
 	`<body>skywire-mobile core &mdash; API-only build. The manager UI is not included; ` +
 	`the visor&#39;s authenticated local API is served under /api/.</body></html>`
 
-// postBrowseFetch → 404: the in-UI mesh browser is not part of the mobile build.
-func (hv *Hypervisor) postBrowseFetch() http.HandlerFunc {
-	return browseNotAvailable
-}
-
-// postBrowseClearnet → 404: the in-UI mesh browser is not part of the mobile build.
-func (hv *Hypervisor) postBrowseClearnet() http.HandlerFunc {
-	return browseNotAvailable
-}
-
-func browseNotAvailable(w http.ResponseWriter, _ *http.Request) {
-	http.Error(w, "browse is not available in this build", http.StatusNotFound)
-}
-
 // uiHandler replaces the embedded manager UI: "/" identifies the build; every
 // other non-API path 404s (the API routes are matched before this catch-all).
 func (hv *Hypervisor) uiHandler() http.Handler {

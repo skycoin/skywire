@@ -153,8 +153,6 @@ func TestUI2Static(t *testing.T) {
 	require.Equal(t, "no-cache", resp.Header.Get("Cache-Control"))
 }
 
-// TestUI2NotPorted links a tab the new UI lacks to the classic one, and keeps
-// unknown /ui2 paths from reaching the Angular catch-all.
 // TestUI2Legacy moves a /ui2/ URL to the same page at the root.
 func TestUI2Legacy(t *testing.T) {
 	srv, _, _ := newUI2Server(t, true)
@@ -171,11 +169,13 @@ func TestUI2Legacy(t *testing.T) {
 	}
 }
 
-func TestUI2NotPorted(t *testing.T) {
+// TestUI2VisorTabs serves a visor tab with no link to the Angular UI, and
+// answers an unknown tab or path with a 404.
+func TestUI2VisorTabs(t *testing.T) {
 	srv, _, pk := newUI2Server(t, true)
 	code, body := ui2Do(t, ui2Req(t, http.MethodGet, srv.URL+"/visors/"+pk.Hex()+"/vpn", "", ""))
 	require.Equal(t, http.StatusOK, code, body)
-	require.Contains(t, body, `href="angular/#/nodes/`+pk.Hex()+`/vpn"`)
+	require.NotContains(t, body, `angular/`)
 	require.Contains(t, body, `class="tab active"`)
 
 	code, _ = ui2Do(t, ui2Req(t, http.MethodGet, srv.URL+"/visors/"+pk.Hex()+"/nope", "", ""))

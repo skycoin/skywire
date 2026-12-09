@@ -9,7 +9,7 @@ import (
 // ResourcesPage is the host resources of every visor this hypervisor
 // manages.
 templ ResourcesPage(rows []ResRow, sampled string) {
-	@Layout(T(ctx, "nodes.resources-title"), "#/nodes/resources") {
+	@Layout(T(ctx, "nodes.resources-title")) {
 		<section class="card" data-labels>
 			<div class="head"><h1>{ T(ctx, "nodes.resources-title") }</h1></div>
 			@ResourceRows(rows, sampled)

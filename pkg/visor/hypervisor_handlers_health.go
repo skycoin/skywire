@@ -126,16 +126,3 @@ func (hv *Hypervisor) getHealth() http.HandlerFunc {
 		}
 	})
 }
-
-// getUptime gets given visor's uptime
-func (hv *Hypervisor) getUptime() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		u, err := ctx.API.Uptime()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-
-		httputil.WriteJSON(w, r, http.StatusOK, u)
-	})
-}

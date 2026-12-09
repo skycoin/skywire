@@ -19,7 +19,7 @@ import (
 )
 
 // TestContactsRoutes drives the dashboard's contact routes against a real book:
-// add, list, export, delete, then import the export back.
+// add, list, export and delete.
 func TestContactsRoutes(t *testing.T) {
 	v := &Visor{conf: &visorconfig.V1{Common: &visorconfig.Common{}}, opts: Options{NoCSRF: true}}
 	v.conf.LocalPath = filepath.Join(t.TempDir(), "local")
@@ -71,11 +71,4 @@ func TestContactsRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	code, _ = do(http.MethodDelete, base+"/"+alice.UID, "")
 	require.Equal(t, http.StatusNotFound, code)
-
-	code, b = do(http.MethodPost, base+"/import", string(vcf))
-	require.Equal(t, http.StatusOK, code, string(b))
-	require.JSONEq(t, `{"imported":1}`, string(b))
-
-	code, _ = do(http.MethodPost, base+"/import", "BEGIN:VCARD\nnot a card")
-	require.Equal(t, http.StatusBadRequest, code)
 }

@@ -18,7 +18,6 @@ import (
 
 	"github.com/a-h/templ"
 
-	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
@@ -55,7 +54,6 @@ func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 		r.Get("/visors/{pk}", func(w http.ResponseWriter, r *http.Request) {
 			ui2Redirect(w, r, r.PathValue("pk")+"/info")
 		})
-		r.Get("/visors/{pk}/{tab}", hv.ui2NotPorted())
 		hv.ui2NodesRoutes(r)
 		hv.ui2BulkRoutes(r)
 		hv.ui2HVSettingsRoutes(r)
@@ -484,23 +482,6 @@ func ui2NodesOf(secs []VisorTreeSection) []ui2.Node {
 	ui2.SortNodes(ns)
 	ui2.MarkOutdated(ns)
 	return ns
-}
-
-// ui2NotPorted answers a visor tab the new UI does not have yet with a link
-// to the classic one.
-func (hv *Hypervisor) ui2NotPorted() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var pk cipher.PubKey
-		if err := pk.Set(r.PathValue("pk")); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		if _, ok := ui2.TabOf(r.PathValue("tab")); !ok {
-			http.NotFound(w, r)
-			return
-		}
-		hv.render(w, r, ui2.NotPorted(pk.Hex(), r.PathValue("tab")))
-	}
 }
 
 // ui2VisorCtx is visorCtx for the pages: a full page load for a visor that

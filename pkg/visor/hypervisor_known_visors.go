@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,7 +13,6 @@ import (
 	"github.com/skycoin/skywire/pkg/alerts"
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -194,26 +192,4 @@ func (v *Visor) HVForgetVisor(pk cipher.PubKey) error {
 		return fmt.Errorf("hypervisor not running")
 	}
 	return v.hvInstance.ForgetVisor(pk)
-}
-
-// deleteKnownVisor is DELETE /api/visors/{pk}/known: forget an offline visor.
-func (hv *Hypervisor) deleteKnownVisor() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		pk, err := pkFromParam(r)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		if hv.useCsrf() {
-			if err := verifyCSRFToken(r.Header.Get(CSRFHeaderName)); err != nil {
-				httputil.WriteJSON(w, r, http.StatusForbidden, err)
-				return
-			}
-		}
-		if err := hv.ForgetVisor(pk); err != nil {
-			httputil.WriteJSON(w, r, http.StatusConflict, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, true)
-	}
 }

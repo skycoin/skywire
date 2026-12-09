@@ -14,48 +14,6 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-func (hv *Hypervisor) getPorts() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		ports, err := ctx.API.Ports()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, ports)
-	})
-}
-
-func (hv *Hypervisor) getSkynetPorts() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		ports, err := ctx.API.ListTCPPorts()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, ports)
-	})
-}
-
-func (hv *Hypervisor) postRegisterSkynetPort() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		var reqBody struct {
-			Port int `json:"port"`
-		}
-		if err := httputil.ReadJSON(r, &reqBody); err != nil {
-			if err != io.EOF {
-				hv.log(r).Warnf("postRegisterSkynetPort request: %v", err)
-			}
-			httputil.WriteJSON(w, r, http.StatusBadRequest, usermanager.ErrMalformedRequest)
-			return
-		}
-		if err := ctx.API.RegisterTCPPort(reqBody.Port); err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, struct{}{})
-	})
-}
-
 func (hv *Hypervisor) postDeregisterSkynetPort() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		var reqBody struct {
@@ -73,17 +31,6 @@ func (hv *Hypervisor) postDeregisterSkynetPort() http.HandlerFunc {
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, struct{}{})
-	})
-}
-
-func (hv *Hypervisor) getForwardedPorts() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		ports, err := ctx.API.ListForwardedPorts()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, ports)
 	})
 }
 
@@ -120,17 +67,6 @@ func (hv *Hypervisor) postUpdateForwardedPort() http.HandlerFunc {
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, struct{}{})
-	})
-}
-
-func (hv *Hypervisor) getSkynetForwards() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		fwds, err := ctx.API.ListRawTCP()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, fwds)
 	})
 }
 

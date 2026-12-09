@@ -21,44 +21,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/wasmhv"
 	"github.com/skycoin/skywire/pkg/wasmhv/browseui"
 )
-
-// postBrowseFetch fetches a dmsg/skynet site for the in-UI browser (local visor).
-func (hv *Hypervisor) postBrowseFetch() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req BrowseFetchRequest
-		if err := httputil.ReadJSON(r, &req); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": "bad request"})
-			return
-		}
-		resp, err := hv.visor.BrowseFetch(req)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadGateway, map[string]string{"error": err.Error()})
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, resp)
-	}
-}
-
-// postBrowseClearnet fetches a clearnet URL through a skysocks exit over a route.
-func (hv *Hypervisor) postBrowseClearnet() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req BrowseClearnetRequest
-		if err := httputil.ReadJSON(r, &req); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, map[string]string{"error": "bad request"})
-			return
-		}
-		resp, err := hv.visor.BrowseClearnet(req)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadGateway, map[string]string{"error": hv.visor.browseErrorText(req, err)})
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, resp)
-	}
-}
 
 // uiHandler wraps the embedded-UI file server to ALSO serve the browse engine +
 // native launcher and to inject them (plus the local visor PK) into index.html,

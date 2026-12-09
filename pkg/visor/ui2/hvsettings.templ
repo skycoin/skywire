@@ -3,7 +3,7 @@ package ui2
 // HVSettingsPage is the hypervisor's own settings, the Angular /settings
 // page: theme, refresh rate, password and the saved labels.
 templ HVSettingsPage(canChangePassword bool) {
-	@Layout(T(ctx, "settings.title"), "#/settings") {
+	@Layout(T(ctx, "settings.title")) {
 		<section class="card">
 			<div class="head"><h1>{ T(ctx, "settings.title") }</h1></div>
 			<div class="form narrow-form">

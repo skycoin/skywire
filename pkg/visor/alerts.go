@@ -280,33 +280,6 @@ func (r *RPC) AlertsLANProbe(in *string, out *bool) (err error) {
 	return err
 }
 
-// alertsRoutes registers the per-visor alert routes.
-func (hv *Hypervisor) alertsRoutes(r *httputil.Router) {
-	r.Get("/visors/{pk}/alerts", hv.getAlerts())
-	r.Put("/visors/{pk}/alerts", hv.putAlerts())
-	r.Post("/visors/{pk}/alerts/test", hv.postAlertsTest())
-	r.Post("/visors/{pk}/alerts/push", hv.postAlertsPush())
-	r.Delete("/visors/{pk}/alerts/push/{id}", hv.deleteAlertsPush())
-}
-
-// postAlertsPush takes a browser's PushSubscription.toJSON() plus a label.
-func (hv *Hypervisor) postAlertsPush() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		var sub alerts.PushSubscription
-		if err := httputil.ReadJSON(r, &sub); err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		out, err := ctx.API.AlertsPushAdd(sub)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		out.Keys = alerts.PushKeys{}
-		httputil.WriteJSON(w, r, http.StatusOK, out)
-	})
-}
-
 func (hv *Hypervisor) deleteAlertsPush() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		n, err := ctx.API.AlertsPushRemove(r.PathValue("id"))
@@ -315,17 +288,6 @@ func (hv *Hypervisor) deleteAlertsPush() http.HandlerFunc {
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, map[string]int{"removed": n})
-	})
-}
-
-func (hv *Hypervisor) getAlerts() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		st, err := ctx.API.AlertsStatus()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, st)
 	})
 }
 
@@ -346,19 +308,5 @@ func (hv *Hypervisor) putAlerts() http.HandlerFunc {
 			return
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, st)
-	})
-}
-
-func (hv *Hypervisor) postAlertsTest() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		res, err := ctx.API.AlertsTest()
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		if res == nil {
-			res = []alerts.Result{}
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, res)
 	})
 }

@@ -4,7 +4,7 @@ import "strconv"
 
 // FleetUptimePage is the uptime of every visor.
 templ FleetUptimePage(f FleetUptime) {
-	@Layout(T(ctx, "nodes.uptime-title"), "#/nodes/uptime") {
+	@Layout(T(ctx, "nodes.uptime-title")) {
 		<section class="card">
 			<div class="head"><h1>{ T(ctx, "nodes.uptime-title") }</h1></div>
 			@FleetUptimeBody(f)

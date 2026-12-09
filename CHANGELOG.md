@@ -18,6 +18,10 @@ path through the dmsgpty socket.
 Changing the server or settings of a running VPN client no longer makes it
 fail with "dmsg servers count is not provided".
 
+The hypervisor no longer serves the JSON `/api` routes that only the Angular
+UI called, its `/api/client-log` error sink, or its "Classic UI" links. The
+routes the Android app, the CLI, the desk shell and the e2e tests use stay.
+
 ## 1.3.117
 
 `skywire cli pty start` works in the Android terminal app, and a pty now

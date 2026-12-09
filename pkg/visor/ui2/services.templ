@@ -4,7 +4,7 @@ import "github.com/skycoin/skywire/pkg/visor/visorapi"
 
 // ServicesPage is the deployment services health page.
 templ ServicesPage(s Services) {
-	@Layout(T(ctx, "nodes.services-health-title"), "#/nodes/services-health") {
+	@Layout(T(ctx, "nodes.services-health-title")) {
 		<section class="card">
 			<div class="head"><h1>{ T(ctx, "nodes.services-health-title") }</h1></div>
 			@ServicesBody(s)

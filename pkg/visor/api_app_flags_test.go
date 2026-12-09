@@ -1,22 +1,14 @@
 package visor
 
 import (
-	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	_ "github.com/skycoin/skywire/cmd/apps/skysocks-client/commands" // registers skysocks-client and its flags
 	"github.com/skycoin/skywire/pkg/app/appserver"
-	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
-	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 func flagByName(t *testing.T, flags []visorapi.AppFlag, name string) visorapi.AppFlag {
@@ -137,41 +129,4 @@ func TestParseHelpFlagsGo(t *testing.T) {
 		{Name: "addr", Type: "string", Default: ":80", Usage: "listen address", Check: autoconfigcmd.CheckHostPort},
 		{Name: "v", Type: "bool", Default: "false", Usage: "verbose output"},
 	}, flags)
-}
-
-type flagsAPI struct {
-	visorapi.API
-	flags visorapi.AppFlags
-}
-
-func (f flagsAPI) App(name string) (*appserver.AppState, error) {
-	return &appserver.AppState{Name: name}, nil
-}
-
-func (f flagsAPI) AppFlags(string) (visorapi.AppFlags, error) { return f.flags, nil }
-
-func TestAppFlagsRoute(t *testing.T) {
-	pk, _ := cipher.GenerateKeyPair()
-	want := visorapi.AppFlags{App: "skysocks", Source: visorapi.FlagSourceRegistry, Flags: []visorapi.AppFlag{
-		{Name: "whitelist", Type: "string", Usage: "keys", Check: autoconfigcmd.CheckPKs, Value: "02aa", Set: true},
-	}}
-	hv := &Hypervisor{
-		c:        visorconfig.HypervisorConfig{PK: pk},
-		mu:       new(sync.RWMutex),
-		selfConn: Conn{API: flagsAPI{flags: want}},
-	}
-	r := httputil.NewRouter()
-	r.Get("/visors/{pk}/apps/{app}/flags", hv.appFlags())
-	srv := httptest.NewServer(r)
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL + "/visors/" + pk.Hex() + "/apps/skysocks/flags")
-	require.NoError(t, err)
-	defer resp.Body.Close() //nolint:errcheck,gosec
-	b, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
-	var got visorapi.AppFlags
-	require.NoError(t, json.Unmarshal(b, &got))
-	require.Equal(t, want, got)
 }
