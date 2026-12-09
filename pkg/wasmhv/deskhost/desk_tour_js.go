@@ -7,7 +7,7 @@
 // tab's identity, pairing, settings and install.
 //
 // It is deliberately NOT the tour of the hypervisor dashboard. That dashboard
-// is an Angular app which the desk renders as a browser tab (vnet:8001), and it
+// is a web page which the desk renders as a browser tab (vnet:8001), and it
 // carries its own tour, launched from the ? button in its corner. The seam
 // between the two is the subject of one step here, and of docs/tours.md.
 //
@@ -32,8 +32,8 @@ const tourAppName = "tour"
 // The dashboard with its own tour running, which is where this one hands off,
 // on the same path: tour=short for the short one, tour=1 for every step.
 const (
-	dashboardTourFullURL  = "http://vnet:8001/angular/?embed=1&tour=1#/?embed=1"
-	dashboardTourShortURL = "http://vnet:8001/angular/?embed=1&tour=short#/?embed=1"
+	dashboardTourFullURL  = "http://vnet:8001/?embed=1&tour=1"
+	dashboardTourShortURL = "http://vnet:8001/?embed=1&tour=short"
 )
 
 // deskPanel is the taskbar, so the launcher step can open its menu.

@@ -12,11 +12,11 @@ import (
 )
 
 // TestHVTourTextMatchesWiring keeps the dashboard tour's words (hv-tour.md) and
-// its wiring (hv-tour.js) in step, on the built copy this package embeds.
+// its wiring (hv-tour.js) in step, on the copy ui2 embeds.
 func TestHVTourTextMatchesWiring(t *testing.T) {
-	md, err := os.ReadFile("static/assets/tour/hv-tour.md")
+	md, err := os.ReadFile("ui2/static/hv-tour.md")
 	require.NoError(t, err)
-	js, err := os.ReadFile("static/assets/tour/hv-tour.js")
+	js, err := os.ReadFile("ui2/static/hv-tour.js")
 	require.NoError(t, err)
 
 	var ids []string

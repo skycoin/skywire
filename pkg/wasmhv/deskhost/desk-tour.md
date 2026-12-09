@@ -17,7 +17,7 @@ How a step is written:
 The copy narrates rather than instructs — it describes what a thing is, not
 what the reader should do with it. This tour carries the claim the dashboard
 tour deliberately does not make: a visor running in a browser tab, with a
-desktop around it, is an unusual thing. The Angular dashboard next door is an
+desktop around it, is an unusual thing. The dashboard next door is an
 ordinary admin console and says so.
 
 ## intro
@@ -182,7 +182,7 @@ Title: The dashboard is a tab in it
 
 Body:
 The **hypervisor dashboard** — visor list, transports, routing, the mesh-wide
-views — is not a desk window of its own. It is an Angular app this visor serves
+views — is not a desk window of its own. It is a web page this visor serves
 on its virtual loopback, opened here as a browser tab at `vnet:8001`, the same
 page a native visor serves. That is the seam. It is ordinary admin software,
 which is why it gets a separate, plainer tour, behind the **?** button in its
