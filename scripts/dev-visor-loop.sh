@@ -26,6 +26,11 @@
 # ./local/visor-binary. Each start checks the file, so `skywire cli visor halt`
 # switches over, and deleting the file goes back to building from source.
 #
+# To run the visor in-process inside the Gio terminal window, as the Android
+# app does, create ./local/visor-window (touch it). The build then adds
+# -tags withgio, and `skywire cli visor halt` closes the window and restarts the
+# loop as usual. Delete the file to go back to this terminal.
+#
 # The script re-execs itself after every visor exit, so an edit to this file
 # takes effect at the next restart. An edit that fails `bash -n` is skipped
 # and the running copy carries on.
@@ -69,7 +74,12 @@ while true; do
 	else
 		echo ">>> building…"
 	fi
-	if [ -z "$prebuilt" ] && ! time go install .; then
+	build_tags=()
+	if [ -e ./local/visor-window ]; then
+		build_tags=(-tags withgio)
+		echo ">>> ./local/visor-window exists: the visor runs in the Gio window"
+	fi
+	if [ -z "$prebuilt" ] && ! time go install "${build_tags[@]}" .; then
 		echo ">>> build failed — not starting a stale binary; retrying in 5s"
 		sleep 5
 		reload "$@"
@@ -98,8 +108,12 @@ while true; do
 		fi
 	fi
 
-	# shellcheck disable=SC2086 # VISOR_FLAGS is intentionally word-split
-	"$SKYWIRE_BIN" visor $VISOR_FLAGS
+	if [ -e ./local/visor-window ]; then
+		"$SKYWIRE_BIN" sh --window --tab "skywire visor $VISOR_FLAGS"
+	else
+		# shellcheck disable=SC2086 # VISOR_FLAGS is intentionally word-split
+		"$SKYWIRE_BIN" visor $VISOR_FLAGS
+	fi
 	code=$?
 
 	case "$code" in
