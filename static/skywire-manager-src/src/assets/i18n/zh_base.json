@@ -2090,9 +2090,6 @@
     }
   },
   "ui2": {
-    "classic": "Classic UI",
-    "classic-tab": "Open this tab in the classic UI",
-    "not-ported": "This tab is not in the new UI yet.",
     "theme": "Theme",
     "username": "Username",
     "login": "Log in",
