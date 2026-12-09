@@ -47,11 +47,11 @@ the rest can follow later.
 
 ### Stage 3. Point every caller at ui2
 
-- [ ] `pkg/wasmhv/browseui/desk-boot.js` dashboard URL, dm and group deep
+- [x] `pkg/wasmhv/browseui/desk-boot.js` dashboard URL, dm and group deep
   links, and the Material Icons font reload workaround.
-- [ ] `pkg/wasmhv/deskhost/desk_tour_text.go` (dashboard, mail and skychat
+- [x] `pkg/wasmhv/deskhost/desk_tour_text.go` (dashboard, mail and skychat
   group URLs) and `desk_tour_js.go` (dashboard tour URLs).
-- [ ] `pkg/visor/hypervisor_handlers_browse.go` `dashboardURL` and the
+- [x] `pkg/visor/hypervisor_handlers_browse.go` `dashboardURL` and the
   `/?embed=1` and `/index.html` redirects to `angular/`.
 - [ ] `pkg/visor/gui.go` systray VPN link `/angular/#/vpn/<pk>/status`, to
   `/vpn/<pk>/status`.
@@ -280,9 +280,9 @@ and the CSRF check.
 | ui2 served by the in-tab visor | yes | vnet base rewrite in `layout.templ` |
 | chrome-less `?embed=1` | yes | |
 | `/nodes/local` alias | yes | |
-| hide host-only tabs on a wasm visor | yes | the tabs Angular hides, and Rewards and Resources in the top bar |
+| hide host-only tabs on a wasm visor | yes | the tabs Angular hides except VPN, whose client runs in the tab, and Rewards and Resources in the top bar |
 | host-bridge tab | yes | links `hostbridge/` |
-| desk dashboard, mail and skychat group windows | no | all open `angular/?embed=1#...` |
+| desk dashboard, mail and skychat group windows | yes | `/?embed=1`, `nodes/local/mail?embed=1` and `nodes/local/chat?embed=1&join=` |
 | desk deep links (dm, group invite) | yes | `?peer=` and `?join=` |
 | dashboard tour | yes | `pkg/visor/ui2/static/hv-tour.js`, resumes across page loads |
 | desk tour hand-off to the dashboard tour | yes | `/?embed=1&tour=short` or `tour=1` |

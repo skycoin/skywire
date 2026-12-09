@@ -59,11 +59,11 @@ func tourStepOnPath(id, path string) bool {
 	return path != tourPathShort || slices.Contains(tourPathShortIDs, id)
 }
 
-// The dashboard's addresses on the virtual loopback. embed=1 in the query tells
-// the hypervisor the page is framed, and in the hash it drops the tab chrome.
+// The dashboard's addresses on the virtual loopback. embed=1 tells the page it
+// is framed, so it drops the top bar and the page frame.
 const (
-	dashboardURL  = "http://vnet:8001/angular/?embed=1#/?embed=1"
-	mailURL       = "http://vnet:8001/angular/?embed=1#/nodes/local/mail?embed=1"
+	dashboardURL  = "http://vnet:8001/?embed=1"
+	mailURL       = "http://vnet:8001/nodes/local/mail?embed=1"
 	hostBridgeURL = "http://vnet:8001/hostbridge/"
 )
 
@@ -75,7 +75,7 @@ const statusSiteName = "status.skywire.dev.0281a102c82820e811368c8d028cf11b1a985
 // join= link fills in its join panel and leaves joining to the reader's click.
 const skychatGroupAddress = "skychat://0281a102c82820e811368c8d028cf11b1a985043b726b1bcdb8fce89b27384b2cb/15b5d6db-9ce0-409b-a2a4-78b99f046ca4"
 
-var skychatGroupURL = "http://vnet:8001/angular/?embed=1#/nodes/local/chat?embed=1&join=" + url.QueryEscape(skychatGroupAddress)
+var skychatGroupURL = "http://vnet:8001/nodes/local/chat?embed=1&join=" + url.QueryEscape(skychatGroupAddress)
 
 // tourText is one step's words, rendered to the small HTML vocabulary the desk
 // panes use.

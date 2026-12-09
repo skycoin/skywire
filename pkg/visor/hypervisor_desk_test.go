@@ -117,7 +117,7 @@ func TestNativeDeskServing(t *testing.T) {
 		// RELATIVE and rooted: an absolute URL escapes the /vnet/<port>/ prefix
 		// onto the outer server's root (the trap #4499 fixed for /desk), and the
 		// dashboard lives at the framed root now, not a /dashboard path.
-		if !strings.Contains(body, "dashboardURL: './angular/?embed=1#/?embed=1'") {
+		if !strings.Contains(body, "dashboardURL: './?embed=1'") {
 			t.Error("page lacks the relative framed-root dashboard window URL")
 		}
 		if strings.Contains(body, "dashboardURL: '/") {
@@ -418,7 +418,7 @@ func TestNativeDeskAttachedVisor(t *testing.T) {
 			"execWorkerURL: '/skywire-worker.js'",
 			"attach: { pk: '" + pk.Hex() + "', path: '/tp/ws' }",
 			// Still the ONE desk: dashboard and pty are the host's.
-			"dashboardURL: './angular/?embed=1#/?embed=1'",
+			"dashboardURL: './?embed=1'",
 			"terminalURL: './pty/" + pk.Hex() + "'",
 		} {
 			if !strings.Contains(body, want) {
