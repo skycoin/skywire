@@ -6,6 +6,7 @@ package commands
 import (
 	"bytes"
 	_ "embed"
+	"fmt"
 	"image"
 	"image/png"
 	"net/url"
@@ -58,8 +59,30 @@ func runWindow(opt console.Options, font string, tabs []string) error {
 		}
 		return nil
 	}
-	shell := func(o console.Options) func(tty *os.File, sig <-chan os.Signal) int {
+	// Once a tab is open, the process's own stdout and stderr show in the
+	// first tab, and the terminal that started the window sees none of it.
+	var capture *stdioCapture
+	var captureStart sync.Once
+	windowOpened := false
+	tabOpen := func(tty *os.File, firstTab bool) (tabClose func()) {
+		captureStart.Do(func() {
+			windowOpened = true
+			c, err := stdioCaptureStart()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "skywire sh: the window cannot show this process's output:", err) //nolint:errcheck
+				return
+			}
+			capture = c
+		})
+		if capture == nil {
+			return func() {}
+		}
+		capture.tabAdd(tty, firstTab)
+		return func() { capture.tabRemove(tty) }
+	}
+	shell := func(o console.Options, firstTab bool) func(tty *os.File, sig <-chan os.Signal) int {
 		return func(tty *os.File, sig <-chan os.Signal) int {
+			defer tabOpen(tty, firstTab)()
 			o.In, o.Out, o.Signals = tty, tty, sig
 			o.Env = []string{"TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=skywire"}
 			code, _ := console.Run(o) //nolint:errcheck // a tab shows its own errors
@@ -69,17 +92,27 @@ func runWindow(opt console.Options, font string, tabs []string) error {
 	var first sync.Once
 	gopt := glterm.Options{Title: "skywire", Icon: windowIcon(), Font: font, OpenURL: launcherShortcutOpen, Run: func(tty *os.File, sig <-chan os.Signal) int {
 		o := opt
+		firstTab := false
 		first.Do(func() {
+			firstTab = true
 			if len(tabs) > 0 {
 				o.Run = tabs[0]
 			}
 		})
-		return shell(o)(tty, sig)
+		return shell(o, firstTab)(tty, sig)
 	}}
 	for i := 1; i < len(tabs); i++ {
 		o := opt
 		o.Run = tabs[i]
-		gopt.Tabs = append(gopt.Tabs, glterm.Tab{Run: shell(o)})
+		gopt.Tabs = append(gopt.Tabs, glterm.Tab{Run: shell(o, false)})
 	}
-	return openWindow(gopt)
+	err := openWindow(gopt)
+	captureStart.Do(func() {}) // orders the reads below after a tab's start
+	if !windowOpened && err != nil {
+		return windowOpenError{err}
+	}
+	if capture != nil {
+		capture.stop()
+	}
+	return err
 }
