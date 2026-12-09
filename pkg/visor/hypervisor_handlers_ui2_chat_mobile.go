@@ -2,7 +2,7 @@
 
 // Package visor pkg/visor/hypervisor_handlers_ui2_chat_mobile.go c3-vis-core
 //
-// Mobile build: the phone ships no manager UI (static_mobile.go), so the ui2
+// Mobile build: the phone serves no dashboard root, so the ui2
 // chat tab and its handlers stay out of the binary; the chat tab answers as
 // a tab this build does not have.
 package visor

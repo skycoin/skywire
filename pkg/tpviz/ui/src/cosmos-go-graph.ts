@@ -19,8 +19,8 @@ import { handleGraphNodeClick } from './node-click';
 
 // wasmBase resolves the module + its glue against where THIS bundle.js was
 // loaded from, not the document. On the standalone /tp-viz/ page both are the
-// same, but when the Angular HV UI mounts the bundle (base href '/', route
-// #/nodes/visualizer via BundleMountComponent) a bare 'tpviz-gl.wasm' resolves
+// same, but when a page mounts the bundle elsewhere (the removed Angular UI did,
+// base href '/') a bare 'tpviz-gl.wasm' resolves
 // to '/tpviz-gl.wasm' → 404, and tpviz-gl-exec.js never defines window.Go, so
 // the view fails to load. The bundle is always injected as a <script
 // src=".../tp-viz/bundle.js"> (id "tpviz-bundle-script" when embedded), so its

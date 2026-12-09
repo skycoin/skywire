@@ -4,7 +4,9 @@
 > SharedWorker core) and the dmsg-remote viewer are gone: the Angular UI is
 > always served by a real hypervisor — the native one, or the in-tab visor's,
 > reached through the vnet service worker — so only the native path of
-> `SkywireHttpBackend` is exercised. Kept as history.
+> `SkywireHttpBackend` is exercised. The Angular UI itself was removed in
+> v1.3.118 (the ui2 pages replace it), so none of this code exists any more.
+> Kept as history.
 
 ## Goal
 

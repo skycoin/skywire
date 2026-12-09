@@ -781,7 +781,6 @@ Examples:
 <details>
 <summary>Package and internal notes</summary>
 
-* [ci-scripts/ui-smoke/README.md](ci-scripts/ui-smoke/README.md) — Manager UI smoke check
 * [internal/dmsg-e2e/README.md](internal/dmsg-e2e/README.md) — DMSG E2E Tests
 * [internal/integration/README.md](internal/integration/README.md) — E2E Tests
 * [internal/integration/TESTING.md](internal/integration/TESTING.md) — Integration Test Architecture

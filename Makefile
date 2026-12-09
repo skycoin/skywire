@@ -243,7 +243,7 @@ build-merged-cgo: ## Build with CGO optimization for faster DMSG handshakes (req
 # ---- skywire-mobile: the lite multicall core for the Android app ----------
 # One binary: visor + cli `config` subtree + the 4 client apps (in-proc via the
 # launcher registry). The `mobile` tag strips the embedded desktop assets
-# (geoip db 30 MB, manager UI 6.8 MB, vendored browser wallet 11 MB, tpviz
+# (geoip db 30 MB, vendored browser wallet 11 MB, tpviz
 # legacy 2.8 MB).
 # Output lands in the android project's jniLibs so Android
 # Studio picks it up directly. -checklinkname=0 is REQUIRED on GOOS=android:

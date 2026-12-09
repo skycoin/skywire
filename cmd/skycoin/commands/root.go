@@ -22,8 +22,8 @@
 // dependency graphs.
 //
 // The wallet SOURCE is a separate matter and is not affected: the dashboard
-// compiles it from the skycoin module go.mod requires
-// (scripts/sync-skycoin-wallet.sh), so a skycoin bump is still the wallet update.
+// serves skycoin's own wallet pages from the skycoin module go.mod requires,
+// so a skycoin bump is still the wallet update.
 //
 // This changes nothing about skycoin's own binaries. They keep their assembly
 // and their own cipher; this is a second assembly of the same parts.
