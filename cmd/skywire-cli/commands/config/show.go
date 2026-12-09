@@ -11,7 +11,6 @@ import (
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
-	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 var showPath bool
@@ -41,7 +40,7 @@ Use --path to print just the config file path.`,
 			// Ask the running visor for the path it actually loaded.
 			// Falls back to the default install path only when no visor
 			// is reachable (CLI invoked without a running visor).
-			path := visorconfig.SkywireConfig()
+			path := configPathDefault()
 			rpcClient, err := clirpc.Client(cmd.Flags())
 			if err == nil {
 				configPath, err := rpcClient.GetConfigPath()
@@ -57,7 +56,7 @@ Use --path to print just the config file path.`,
 		var configData []byte
 		rpcClient, err := clirpc.Client(cmd.Flags())
 		if err != nil {
-			configPath := visorconfig.SkywireConfig()
+			configPath := configPathDefault()
 			data, readErr := os.ReadFile(configPath) //nolint:gosec
 			if readErr != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("visor not running and config not found at %s: %v", configPath, readErr))

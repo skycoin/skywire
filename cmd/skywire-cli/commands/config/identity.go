@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -50,6 +52,19 @@ type Identity struct {
 func identityFile() string {
 	if identityPath != "" {
 		return identityPath
+	}
+	return configPathDefault()
+}
+
+// configPathDefault is the config autoconfig writes for this user: the
+// home config when not root and it exists (the Android app has no
+// /opt/skywire), else the package install's config.
+func configPathDefault() string {
+	if os.Geteuid() != 0 {
+		home := filepath.Join(visorconfig.HomePath(), skyenv.ConfigName)
+		if _, err := os.Stat(home); err == nil {
+			return home
+		}
 	}
 	return visorconfig.SkywireConfig()
 }
