@@ -324,7 +324,7 @@ func (hv *Hypervisor) serveInjectedIndex(w http.ResponseWriter, r *http.Request,
 // native visor and never a visor of the tab's own: autostartVisor is off, the
 // help terminal and the docs server (both need the skywire command module,
 // which this port does not serve) are off, the dashboard tab is this origin's
-// own Angular UI, and the terminal is the host's pty page. The native visor IS
+// own dashboard, and the terminal is the host's pty page. The native visor IS
 // the visor; the desk is a shell over it.
 func (hv *Hypervisor) serveNativeDesk(w http.ResponseWriter) {
 	localPK, browseJS := "", ""
@@ -357,12 +357,11 @@ func (hv *Hypervisor) serveNativeDesk(w http.ResponseWriter) {
 // hypervisor.wasm_serve.exec_wasm); serveNativeDesk is only reached when
 // there is one or it can be fetched. No help terminal and no docs server — each is a whole extra
 // Go/wasm runtime the tab never gets back. The dashboard tab is
-// this origin's Angular UI — RELATIVE, since through a vnet service worker the
+// this origin's dashboard — RELATIVE, since through a vnet service worker the
 // page can sit under a /vnet/<port>/ prefix the server never sees, and an
 // absolute URL would escape onto the outer server (the trap #4499 fixed).
-// embed=1 rides in the HASH (the Angular UI is hash-routed) so the framed
-// dashboard hides its own taskbar. terminalURL is the host's pty page,
-// /pty/<pk>, xterm over a websocket; absent when no visor is attached.
+// embed=1 tells the framed dashboard to drop its top bar. terminalURL is the
+// host's pty page, /pty/<pk>, xterm over a websocket; absent when no visor is attached.
 func nativeDeskBootOpts(localPK string) string {
 	opts := "{\n" +
 		"  persistDB: 'skywire-desk',\n" +
@@ -389,7 +388,7 @@ func nativeDeskBootOpts(localPK string) string {
 			// pairing procedure had nowhere to open from when a tab is unpaired.
 			"  docsPort: 8002,\n" +
 			"  hvWindow: true,\n" +
-			"  dashboardURL: './angular/?embed=1#/?embed=1',\n"
+			"  dashboardURL: './?embed=1',\n"
 	if localPK != "" {
 		opts += "  terminalURL: './pty/" + localPK + "',\n"
 	}

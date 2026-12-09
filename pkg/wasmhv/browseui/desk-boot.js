@@ -612,14 +612,14 @@
 			if (dl.t === 'linux') { openLinux(dl.disk); return; }
 			if (!deepWin || !deepWin.openTab) { pendingDL = dl; return; }
 			try {
+				// The chat tab of the dashboard's own visor, relative to the dashboard.
+				var dash = new URL(opts.dashboardURL || ('http://vnet:' + hvPort + '/'), location.href);
 				if (dl.t === 'dm') {
-					var u = new URL(opts.dashboardURL || ('http://vnet:' + hvPort + '/angular/?embed=1'), location.href);
-					u.hash = '#/nodes/local/chat?embed=1&peer=' + dl.pk;
-					deepWin.openTab(u.host, u.pathname + u.search + u.hash, u.protocol.replace(':', ''), false);
+					var u = new URL('nodes/local/chat?embed=1&peer=' + encodeURIComponent(dl.pk), dash);
+					deepWin.openTab(u.host, u.pathname + u.search, u.protocol.replace(':', ''), false);
 				} else if (dl.t === 'group') {
-					var g = new URL(opts.dashboardURL || ('http://vnet:' + hvPort + '/angular/?embed=1'), location.href);
-					g.hash = '#/nodes/local/chat?embed=1&join=' + encodeURIComponent(dl.invite);
-					deepWin.openTab(g.host, g.pathname + g.search + g.hash, g.protocol.replace(':', ''), false);
+					var g = new URL('nodes/local/chat?embed=1&join=' + encodeURIComponent(dl.invite), dash);
+					deepWin.openTab(g.host, g.pathname + g.search, g.protocol.replace(':', ''), false);
 				} else if (dl.t === 'site') {
 					var m = /^([^/]+)(\/.*)?$/.exec(dl.target);
 					if (!m) return;
@@ -728,7 +728,7 @@
 			// DirectLoader with no service worker in the path — which matters on a
 			// LAN address over plain http, where no service worker can register.
 			// The default is the in-tab visor's UI on the virtual loopback.
-			var dashURL = 'http://vnet:' + hvPort + '/angular/?embed=1#/?embed=1';
+			var dashURL = 'http://vnet:' + hvPort + '/?embed=1';
 			if (opts.dashboardURL) {
 				try { dashURL = new URL(opts.dashboardURL, location.href).href; } catch (e) { /* keep vnet */ }
 			}
@@ -1494,7 +1494,7 @@
 									// page and the proxy status page behind it. The
 									// dashboard tab renders NATIVELY — desk_js.go gives
 									// netscrape a DirectLoader that claims same-origin
-									// /vnet/ URLs, so the Angular app loads as an
+									// /vnet/ URLs, so the dashboard loads as an
 									// ordinary document instead of being transcoded
 									// into a sandbox that would strip its same-origin.
 									// Share the window if the docs got here first — doc serve
@@ -1551,21 +1551,14 @@
 										var fr = document.querySelector('iframe[src*="/vnet/' + hvPort + '/"]');
 											if (!fr || !fr.contentWindow || !fr.contentWindow.document.fonts) return;
 											if (!fr.contentWindow.document.fonts.check('24px "Material Icons"')) {
-												// NOT reload(): by now the Angular router has
-												// rewritten the frame's URL to its current route
-												// (".../vnet/8001/#/nodes/list/1") and the
-												// ?embed=1 that opened it is GONE. Reloading that
-												// URL asks the hypervisor for its ROOT with no
-												// embed marker, and the marker is the only one it
-												// can see — bottle's vnet service worker cannot
-												// forward Sec-Fetch-Dest (a forbidden header name,
-												// unreadable from a SW), so the server's "am I
-												// framed?" test has nothing else to go on and it
-												// serves its DESK page. That is the "desk inside
-												// the desk" this window exists to avoid, and it is
-												// what the self-heal itself was producing.
+												// The reload keeps ?embed=1: it is the only framed
+												// marker the server sees through bottle's vnet
+												// service worker, and without it the root serves
+												// the desk inside the desk.
 												var w2 = fr.contentWindow;
-												w2.location.replace(w2.location.pathname + '?embed=1' + (w2.location.hash || ''));
+												var u2 = new URL(w2.location.href);
+												u2.searchParams.set('embed', '1');
+												w2.location.replace(u2.href);
 											}
 										} catch (e3) { /* cross-origin or torn-down frame — leave it */ }
 									}, 25000);

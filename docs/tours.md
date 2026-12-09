@@ -33,7 +33,8 @@ parameter once it starts, so a reload does not start over. A path passed as
 the desk app's argument (`tour short`, or `?tour=short` on the desk's own URL)
 skips the choice too.
 
-The skychat step opens the dashboard's Chat tab with `join=<address>`.
+The skychat step opens the dashboard's Chat tab at
+`nodes/local/chat?embed=1&join=<address>`.
 That link fills in the join panel and leaves joining to the reader's click. When the room is already joined, or
 once the click joins it, the tab opens the room itself.
 
