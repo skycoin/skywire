@@ -8,6 +8,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+`skywire skycoin explorer` no longer serves the Angular explorer. Old
+`/angular/...` and `/classic/...` links redirect to the same page, and
+unknown paths get a 404 page. `--files-folder` still parses but does
+nothing. Operators: drop `--files-folder` from explorer unit files.
+
 A reverse proxy made in the hypervisor UI Skynet tab now serves every
 connection to its local port, not only the first one.
 

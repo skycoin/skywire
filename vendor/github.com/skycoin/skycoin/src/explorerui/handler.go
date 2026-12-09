@@ -14,11 +14,10 @@ import (
 // Options configure Handler.
 type Options struct {
 	// Root leads from where Handler is mounted to the explorer's root, which
-	// serves api.html and search.xml. Empty means "./".
+	// serves api.html and search.xml. Handler serves search.xml and
+	// favicon.ico at its mount point, so the root is normally where it is
+	// mounted. Empty means "./".
 	Root string
-	// Classic, when set, is the Angular explorer relative to the mount
-	// point. Every page then links to the same page there.
-	Classic string
 	// Origin is the public scheme://host for canonical links. Empty takes it
 	// from each request.
 	Origin string
@@ -35,6 +34,15 @@ func Handler(n Node, o Options) http.Handler {
 	info := &nodeInfo{}
 	mux := http.NewServeMux()
 	mux.Handle("/static/", assets)
+	// Browsers and crawlers ask for these at the root, not below static/.
+	mux.HandleFunc("/search.xml", func(w http.ResponseWriter, r *http.Request) {
+		// The type by extension differs between systems, and darwin says application/xml.
+		w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+		http.ServeFileFS(w, r, embedded, "search.xml")
+	})
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "favicon.ico")
+	})
 
 	page := func(f func(r *http.Request) (templ.Component, Status)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +65,9 @@ func Handler(n Node, o Options) http.Handler {
 	}
 
 	mux.HandleFunc("/{$}", redirect("app/blocks/1"))
+	mux.HandleFunc("/", page(func(*http.Request) (templ.Component, Status) {
+		return NotFoundPage(), NotFound
+	}))
 	mux.HandleFunc("/app/{$}", redirect("app/blocks/1"))
 	mux.HandleFunc("/app/blocks", redirect("app/blocks/1"))
 	mux.HandleFunc("/app/blocks/{page}", page(func(r *http.Request) (templ.Component, Status) {
@@ -176,9 +187,6 @@ func render(w http.ResponseWriter, r *http.Request, n Node, info *nodeInfo, o Op
 	}
 	if coin.FullName == "Skycoin" {
 		p.Card = ui2.CardURL(p.Origin, r.URL.Path, p.Base, Asset("img/og-skycoin.png"))
-	}
-	if o.Classic != "" {
-		p.Classic = o.Classic + strings.TrimPrefix(r.URL.Path, "/")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Vary", "Cookie, Accept-Language")

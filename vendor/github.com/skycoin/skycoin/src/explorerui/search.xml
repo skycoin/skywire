@@ -1,8 +1,7 @@
-<!-- Configuration file for the integration with browser search bar.
-This file is valid only for the prod builds. More info about the file in
-https://developer.mozilla.org/en-US/docs/Web/OpenSearch#OpenSearch_description_file  -->
+<!-- OpenSearch description, linked from every page so browsers can add the
+explorer as a search engine.
+https://developer.mozilla.org/en-US/docs/Web/OpenSearch -->
 <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/" xmlns:moz="http://www.mozilla.org/2006/browser/search/">
-  <script/>
   <ShortName>Skycoin Explorer</ShortName>
   <Description>Search the Skycoin blockchain</Description>
   <InputEncoding>UTF-8</InputEncoding>
