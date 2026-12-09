@@ -61,7 +61,7 @@ the rest can follow later.
 - [x] `pkg/visor/hypervisor_handlers_wallet.go` redirect of `web/angular` to
   `angular/#/wallet`, and of `/wallet/` to `../angular/#/wallet`. Both go to
   `wallet/pages/`.
-- [ ] `docs/guides/reward-xpub.md` opens `/#/wallet`, which is now the visor
+- [x] `docs/guides/reward-xpub.md` opens `/#/wallet`, which is now the visor
   list. Its steps name Angular wallet fields and need checking against
   `wallet/pages/` before the link moves.
 

@@ -32,7 +32,7 @@ right.
 | xpub | BIP44 path | depth | use it |
 |---|---|---|---|
 | Account xPub | `m/44'/8000'/0'` | 3 | yes |
-| External chain xPub | `m/44'/8000'/0'/0` | 4 | no |
+| Receive chain xPub | `m/44'/8000'/0'/0` | 4 | no |
 | Change chain xPub | `m/44'/8000'/0'/1` | 4 | no |
 
 All three start with `xpub`, so check the depth before you set one.
@@ -49,8 +49,9 @@ addresses your wallet shows, so you would not see those rewards arrive.
 
 ## Make the wallet on the Wallet page
 
-The Wallet page of the hypervisor UI makes the wallet in your browser. This
-needs a visor newer than v1.3.104.
+The hypervisor's built-in wallet at `wallet/pages/` makes the wallet in your
+browser. It is skycoin's own wallet page, the one `skywire skycoin web` serves,
+and needs no other process.
 
 The browser encrypts the wallet only on a secure page: `http://127.0.0.1` or
 `http://localhost` on the machine running the hypervisor, or https. Opened
@@ -65,33 +66,31 @@ ssh -L 8000:localhost:8000 user@<hypervisor-ip>
 The browser keeps the wallet for the address it was opened at. Opened at
 another address, load it again from the seed.
 
-1. Open `http://127.0.0.1:8000/#/wallet`. Choose **New** and give the wallet
-   a name. **Wallet type** is already **BIP44 (HD Wallet)**. Write the seed
-   down on paper and type it into **Confirm seed**. Set a **Password**, which
-   encrypts the seed in this browser. Leave **Seed passphrase** empty unless
-   you will keep it with the seed, because the wallet cannot be restored
-   without it. Press **Create**.
+1. Open `http://127.0.0.1:8000/wallet/pages/` and press **New wallet**. Give
+   the wallet a **Name**. Leave **Type** on **BIP44 (recommended)**. Leave
+   **Seed passphrase** empty unless you will keep it with the seed, because
+   the wallet cannot be restored without it. Press **Generate seed**.
 
-   ![create a BIP44 wallet, seed hidden](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/dashboard-01-create.png)
+   ![name, type BIP44, generate seed](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/gui-02-new-wallet.png)
 
-2. Open the wallet in the list and type the seed once more to confirm you
-   wrote it down. The wallet shows **Account 0** with its external and change
-   chains.
+2. Write the words down on paper, in order, and type them into
+   **Type the seed again to confirm you saved it**. Set a **Password**, which
+   encrypts the seed in this browser, and type it again under
+   **Password again**. Press **Create wallet**.
 
-   ![the new wallet](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/dashboard-02-wallet.png)
+   ![the seed, the confirmation and the password](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/gui-03-seed.png)
 
-3. Press **Show xPub Keys** and copy the key under
-   **Account xPub (m/44'/coin'/0') derives both chains**. The five addresses
-   under it are the first ones rewards go to.
+3. The wallet opens. Its **Account xPub** card shows the key with the path
+   `m/44'/8000'/0'`. Press **Copy Account xPub**. The first addresses under
+   **Addresses** are the first ones rewards go to.
 
-   ![the account xpub](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/dashboard-03-xpub.png)
+   ![the account xpub and its copy button](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/gui-05-account-xpub.png)
 
 The wallet lives in this browser's storage. The xpub and the addresses show
-without the password, and sending asks for it. Each time the page opens it
-looks on the blockchain for addresses of the account that were paid, up to
-20 unused ones past the last used one, so rewards sent to addresses it never
-showed appear with their balance. In another browser choose **Load**, type
-the seed, pick **BIP44 (HD Wallet)** and the same seed passphrase.
+without the password, and sending asks for it. If a payout to an address the
+wallet does not list yet is missing, open **Wallet options** and press
+**Scan addresses**. In another browser press **Load wallet**, type the seed,
+and give the same seed passphrase.
 
 ## Make the wallet in the web wallet
 
@@ -108,26 +107,14 @@ This is the same wallet kept in a wallet directory instead of the browser.
    until you have copied the xpub. It is not the hypervisor UI, which is on
    port 8000.
 
-2. Choose **New**, give the wallet a name, and set **Wallet type** to
-   **BIP44 (HD Wallet)**. Write the seed down on paper and type it into
-   **Confirm seed**, then press **Create**.
+2. Press **New wallet**, give the wallet a **Name**, and leave **Type** on
+   **BIP44 (recommended)**. Set a **Password** so the seed is encrypted in the
+   wallet directory. Press **Generate seed**, write the words down on paper,
+   type them into the confirmation box, and press **Create wallet**.
 
-   ![create a BIP44 wallet, seed hidden](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/01-create-bip44.png)
-
-3. Open the wallet in the list. If it shows a plain address list without
-   **Show xPub Keys**, reload the page. Press **Encrypt Wallet** and set a
-   password. Do this even if you typed a password on the create form, because
-   the first wallet form does not encrypt the wallet in the current release.
-
-   ![Encrypt Wallet and Show xPub Keys](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/02-encrypt-wallet.png)
-
-   ![the password dialog](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/03-encrypt-password.png)
-
-4. Press **Show xPub Keys** on the account. Copy the key under
-   **Account xPub (m/44'/coin'/0') derives both chains** (green below). Do not
-   copy the **xPub** under **External Chain** (red below).
-
-   ![the account xpub and the external chain xpub](https://github.com/skycoin/skywire/raw/develop/docs/img/reward-xpub/04-account-xpub.png)
+3. Open the wallet in the list. Its **Account xPub** card shows the key with
+   the path `m/44'/8000'/0'`. Press **Copy Account xPub**. Do not copy the
+   keys under **Chain xPubs (not for rewards)**.
 
 ## Make the wallet from the command line
 
@@ -234,8 +221,8 @@ xpub, only xpubs will be accepted.
 
 ## Common mistakes
 
-- Copying the External Chain xPub, or exporting with the default `--path=0/0`.
-  Its depth is 4. Use the Account xPub, depth 3.
+- Copying a chain xPub (Receive or External chain), or exporting with the
+  default `--path=0/0`. Its depth is 4. Use the Account xPub, depth 3.
 - Setting a plain Skycoin address without the opt-in. It is refused with
   `a single skycoin address is accepted as a reward address only with an explicit opt-in`.
 - Sending coins from a single reward address. It stops earning rewards from
