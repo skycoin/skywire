@@ -1025,7 +1025,7 @@ github.com/sirupsen/logrus
 # github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14
 ## explicit
 github.com/skycoin/gltext
-# github.com/skycoin/skycoin v0.28.9-0.20261209095302-f27adb94c23c
+# github.com/skycoin/skycoin v0.28.9-0.20261209192425-b5e1a0891e12
 ## explicit; go 1.27.4
 github.com/skycoin/skycoin/cmd/explorer/commands
 github.com/skycoin/skycoin/cmd/newcoin/commands
