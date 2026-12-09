@@ -60,7 +60,7 @@ Another visor joins the deployment with it:
 	Run: func(cmd *cobra.Command, _ []string) {
 		path := deploymentPath
 		if path == "" {
-			path = visorconfig.SkywireConfig()
+			path = configPathDefault()
 		}
 		raw, err := os.ReadFile(path) //nolint:gosec
 		if err != nil {
