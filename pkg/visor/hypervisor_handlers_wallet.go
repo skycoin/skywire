@@ -93,8 +93,8 @@ func walletNodeDefault() string {
 
 // walletHandler serves /wallet/*: the wallet-config page the dashboard's
 // wallet tab frames, the coin registry, and each coin's node API. The wallet
-// page itself is the dashboard's #/wallet, so a browser opening the address it
-// used to have here is sent there.
+// page itself is the built-in wallet at wallet/pages/, so a browser opening the
+// address it used to have here is sent there.
 func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rest := r.PathValue("rest")
@@ -130,8 +130,8 @@ func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 				return
 			case rest == "web/angular" || strings.HasPrefix(rest, "web/angular/"):
 				// skycoin-web's own Angular wallet loads from the site root,
-				// which here is the dashboard, so the dashboard's wallet stands in.
-				ui2Redirect(w, r, ui2.BaseFor(r.URL.Path)+"angular/#/wallet")
+				// which here is the dashboard, so the built-in wallet stands in.
+				ui2Redirect(w, r, ui2.BaseFor(r.URL.Path)+"wallet/pages/")
 				return
 			case strings.HasPrefix(rest, "web/"):
 				// skycoin-web, its pages at its root and everything they load
@@ -410,11 +410,12 @@ func (hv *Hypervisor) walletCipherHandler() http.HandlerFunc {
 	}
 }
 
-// toDashboardWallet sends a browser to the dashboard's #/wallet page. The
-// Location stays relative: http.Redirect would make it absolute from the path
-// this handler sees, which in the desk lacks the page's /vnet/<port>/ prefix.
+// toDashboardWallet sends a browser to the built-in wallet at wallet/pages/.
+// The Location stays relative: http.Redirect would make it absolute from the
+// path this handler sees, which in the desk lacks the page's /vnet/<port>/
+// prefix.
 func toDashboardWallet(w http.ResponseWriter) {
-	w.Header().Set("Location", "../angular/#/wallet")
+	w.Header().Set("Location", "pages/")
 	w.WriteHeader(http.StatusSeeOther)
 }
 

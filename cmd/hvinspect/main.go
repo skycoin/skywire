@@ -1,14 +1,14 @@
 // Package main cmd/hvinspect/main.go c4-vis-cli
 // hvinspect — headless inspector for the Skywire hypervisor UI (wasm-visor
 // harness and the native HV UI). Drives the installed Brave via chromedp (pure
-// Go, no cgo) to capture, for any hash route:
+// Go, no cgo) to capture, for any page:
 //   - console output (log/info/warn/error + uncaught exceptions)
 //   - the rendered DOM (document.documentElement.outerHTML)
 //   - a full-page screenshot
 //
 // Usage: hvinspect <url> [waitSeconds] [outPrefix]
 //
-//	hvinspect 'https://localhost:8443/#/nodes/list/1' 7 /tmp/nodelist
+//	hvinspect 'https://localhost:8443/' 7 /tmp/nodelist
 //
 // Writes <outPrefix>.html, <outPrefix>.console.txt, <outPrefix>.png and echoes
 // the console to stdout. Self-signed certs are accepted (the harness uses one).
@@ -117,7 +117,7 @@ func main() {
 	// Attach mode: HVINSPECT_CDP=http://host:port points at a browser the user
 	// launched with --remote-debugging-port. hvinspect then drives the user's
 	// VISIBLE tab (no headless instance, no navigation/reload — it operates on
-	// the page that's already loaded; an eval can hash-route within the SPA).
+	// the page that's already loaded; an eval can navigate the page).
 	// Unset → the default headless Brave is launched.
 	cdpBase := os.Getenv("HVINSPECT_CDP")
 	attach := cdpBase != ""
