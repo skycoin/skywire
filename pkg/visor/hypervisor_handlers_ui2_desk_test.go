@@ -86,9 +86,10 @@ func TestUI2WasmTabs(t *testing.T) {
 		ui2HypervisorWasm = wasm
 		code, body := ui2Do(t, ui2Req(t, http.MethodGet, srv.URL+"/visors/"+pk.Hex()+"/info", "", ""))
 		require.Equal(t, http.StatusOK, code)
-		for _, seg := range []string{"rewards", "resources", "vpn", "web-proxy", "settings"} {
+		for _, seg := range []string{"rewards", "resources", "web-proxy", "settings"} {
 			require.Equal(t, !wasm, strings.Contains(body, `class="tab" href="visors/`+pk.Hex()+`/`+seg+`"`), seg)
 		}
+		require.Contains(t, body, `class="tab" href="visors/`+pk.Hex()+`/vpn"`)
 		require.Equal(t, wasm, strings.Contains(body, `href="hostbridge/"`))
 		require.Equal(t, !wasm, strings.Contains(body, `<a href="rewards">`))
 	}
