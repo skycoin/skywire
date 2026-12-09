@@ -238,6 +238,7 @@ func (p *Proc) startInProcess() error {
 	envs := p.conf.Envs()
 	appcommon.SetInternalAppEnv(p.conf.ProcKey, envs)
 
+	runReturned := make(chan struct{})
 	go func() {
 		// Internal apps use their isolated logger directly via p.log
 		// Do NOT replace global os.Stdout/os.Stderr as it causes race conditions
@@ -264,6 +265,7 @@ func (p *Proc) startInProcess() error {
 			if p.appCancelCtx != nil {
 				p.appCancelCtx()
 			}
+			close(runReturned)
 		}()
 
 		p.log.Debug("Calling app RunFunc")
@@ -378,11 +380,30 @@ func (p *Proc) startInProcess() error {
 		}
 		p.rpcGW.cm.CloseAll()
 		p.rpcGW.lm.CloseAll()
+		p.runFuncAwaitReturn(runReturned)
 
 		p.waitMx.Unlock()
 	}()
 
 	return nil
+}
+
+// runFuncStopGrace bounds how long Stop waits for an in-process app's RunFunc
+// to return once its context is canceled. An app that ignores the context
+// cannot be killed, so the wait gives up and warns.
+const runFuncStopGrace = 10 * time.Second
+
+// runFuncAwaitReturn holds Stop and Wait until RunFunc has returned, as an
+// external app's process has exited by then. Returning earlier let a stopped
+// app go on writing to its work dir, or a restart run beside the old one.
+func (p *Proc) runFuncAwaitReturn(runReturned <-chan struct{}) {
+	timer := time.NewTimer(runFuncStopGrace)
+	defer timer.Stop()
+	select {
+	case <-runReturned:
+	case <-timer.C:
+		p.log.Warnf("App RunFunc did not return within %s of the stop", runFuncStopGrace)
+	}
 }
 
 // Stop stops the application.
