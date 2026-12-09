@@ -601,7 +601,7 @@ github.com/google/renameio
 # github.com/google/uuid v1.6.0
 ## explicit
 github.com/google/uuid
-# github.com/gopherjs/gopherjs v1.21.0
+# github.com/gopherjs/gopherjs v1.21.1
 ## explicit; go 1.21
 github.com/gopherjs/gopherjs/js
 # github.com/gorilla/securecookie v1.1.2
@@ -1025,7 +1025,7 @@ github.com/sirupsen/logrus
 # github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14
 ## explicit
 github.com/skycoin/gltext
-# github.com/skycoin/skycoin v0.28.9-0.20261202205804-946a7d56e0a5
+# github.com/skycoin/skycoin v0.28.9-0.20261209095302-f27adb94c23c
 ## explicit; go 1.27.4
 github.com/skycoin/skycoin/cmd/explorer/commands
 github.com/skycoin/skycoin/cmd/newcoin/commands
@@ -1036,7 +1036,6 @@ github.com/skycoin/skycoin/cmd/skydex-client/commands
 github.com/skycoin/skycoin/cmd/skydex-client/skydexui
 github.com/skycoin/skycoin/cmd/skydex-market/commands
 github.com/skycoin/skycoin/config
-github.com/skycoin/skycoin/explorer
 github.com/skycoin/skycoin/src/api
 github.com/skycoin/skycoin/src/btc
 github.com/skycoin/skycoin/src/cipher
@@ -1750,7 +1749,7 @@ modernc.org/mathutil
 # modernc.org/memory v1.13.0
 ## explicit; go 1.23.0
 modernc.org/memory
-# modernc.org/sqlite v1.63.0
+# modernc.org/sqlite v1.64.0
 ## explicit; go 1.26.0
 modernc.org/sqlite
 modernc.org/sqlite/lib

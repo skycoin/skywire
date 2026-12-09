@@ -19,7 +19,7 @@ import (
 //go:generate go run github.com/a-h/templ/cmd/templ@v0.3.1100 generate
 //go:generate goimports -w -local github.com/skycoin/skycoin .
 
-//go:embed static i18n
+//go:embed static i18n search.xml
 var embedded embed.FS
 
 func sub(dir string) fs.FS {
@@ -62,9 +62,6 @@ type Page struct {
 	Coin Coin
 	// Syncing is a node still catching up with the network.
 	Syncing bool
-	// Classic is the same page in the Angular explorer, empty when there is
-	// none.
-	Classic string
 }
 
 type pageKey struct{}

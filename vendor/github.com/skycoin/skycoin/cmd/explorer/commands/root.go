@@ -26,9 +26,8 @@ import (
 )
 
 const (
-	defaultUIFilesFolder = "./dist/"
-	defaultExplorerHost  = "127.0.0.1:8001"
-	defaultSkycoinAddr   = "http://127.0.0.1:6420"
+	defaultExplorerHost = "127.0.0.1:8001"
+	defaultSkycoinAddr  = "http://127.0.0.1:6420"
 	// timeout for requests to the backend skycoin node
 	skycoinRequestTimeout = time.Second * 30
 	// https://blog.cloudflare.com/the-complete-guide-to-golang-net-http-timeouts/
@@ -41,7 +40,7 @@ var (
 	explorerHost      string   // URL of the web server. Override with envvar EXPLORER_HOST. Must not have scheme
 	skycoinAddr       *url.URL // URL of the Skycoin node. Override with envvar SKYCOIN_ADDR. Must have scheme, e.g. http://
 	skycoinAddrString string   // String version of skycoin node URL for flag binding
-	uiFilesFolder     string   // Path for the folder with the precompiled front-end files
+	uiFilesFolder     string   // Deprecated no-op, see the --files-folder flag
 	apiOnly           bool
 	verify            bool
 	pprofMode         string // pprof profiling mode
@@ -65,7 +64,10 @@ func init() {
 
 	RootCmd.Flags().StringVarP(&explorerHost, "server-host", "s", explorerHost, "The addr:port to bind the explorer web server to\033[0m\n\r")
 	RootCmd.Flags().StringVarP(&skycoinAddrString, "node-addr", "n", skycoinAddrString, "The skycoin node's address\033[0m\n\r")
-	RootCmd.Flags().StringVarP(&uiFilesFolder, "files-folder", "f", "", "Path for the folder with the precompiled front-end files")
+	// --files-folder served an Angular build, which is gone. It is a no-op so
+	// unit files keep working. Remove it after the first release that has this.
+	RootCmd.Flags().StringVarP(&uiFilesFolder, "files-folder", "f", "", "Deprecated, does nothing")
+	RootCmd.Flags().MarkDeprecated("files-folder", "it does nothing since the Angular explorer was removed") //nolint:errcheck,gosec // the flag is defined above
 	RootCmd.Flags().BoolVarP(&apiOnly, "api-only", "a", false, "Only run the API, don't serve static content")
 	RootCmd.Flags().BoolVarP(&verify, "verify", "v", false, "Run init() checks and quit")
 	RootCmd.Flags().StringVarP(&pprofMode, "pprofmode", "q", "", "[ cpu | mem | mutex | block | trace | http ]")
@@ -143,11 +145,6 @@ var RootCmd = &cobra.Command{
 		// Parse the node address flag
 		skycoinAddr = buildNodeURL(skycoinAddrString)
 
-		// Validate and adjust values
-		if uiFilesFolder != "" && uiFilesFolder[len(uiFilesFolder)-1] != '/' {
-			uiFilesFolder += "/"
-		}
-
 		if verify {
 			log.Println("Verified")
 			return
@@ -169,55 +166,8 @@ var RootCmd = &cobra.Command{
 				log.Fatalln("Unable to register js mime type.")
 			}
 
-			if uiFilesFolder != "" {
-				log.Printf("Serving the Angular explorer from local folder: %s", uiFilesFolder)
-			}
-			angular := angularHandler()
-			ui := explorerui.Handler(explorerui.NewClient(skycoinAddr.String()), explorerui.Options{Classic: "angular/"})
-
-			// The server rendered explorer has / and the Angular paths. Other
-			// paths are Angular files, kept where its absolute links expect them.
-			gzipHandle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/" {
-					ui.ServeHTTP(w, r)
-					return
-				}
-				angular.files.ServeHTTP(w, r)
-			}))
-			gzipHandle("/app/", ui)
-			gzipHandle("/static/", ui)
-			gzipHandle(angularPrefix, angular)
-
-			// /ui2/ held the server rendered explorer while it sat beside the
-			// Angular one, and /classic/ held the Angular one after.
-			movePrefix := func(from, to string) {
-				gzipHandle(from+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					p := to + strings.TrimPrefix(r.URL.Path, from)
-					if r.URL.RawQuery != "" {
-						p += "?" + r.URL.RawQuery
-					}
-					http.Redirect(w, r, p, http.StatusMovedPermanently)
-				}))
-			}
-			movePrefix("/ui2", "")
-			movePrefix("/classic", "/angular")
-
-			// Backwards compatibility redirects
-			gzipHandle("/blocks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				http.Redirect(w, r, "/", http.StatusMovedPermanently)
-			}))
-			redirectToApp := func(basePath string) {
-				gzipHandle(basePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					block := r.URL.Path[len(basePath):]
-					path := fmt.Sprintf("/app%s%s", basePath, block)
-					http.Redirect(w, r, path, http.StatusMovedPermanently)
-				}))
-			}
-			redirectToApp("/block/")
-			redirectToApp("/transaction/")
-			redirectToApp("/address/")
-
-			gzipHandle("/api.html", http.HandlerFunc(htmlDocs))
+			ui := explorerui.Handler(explorerui.NewClient(skycoinAddr.String()), explorerui.Options{})
+			uiRoutesAdd(gzipHandle, ui)
 		} else {
 			log.Println("Running in api-only mode (no GUI served)")
 		}
@@ -243,6 +193,43 @@ var RootCmd = &cobra.Command{
 			log.Println("Fatal:", err)
 		}
 	},
+}
+
+// uiRoutesAdd registers the server rendered explorer ui, api.html and the
+// redirects from older paths. Paths no page has get the ui's 404 page.
+func uiRoutesAdd(handle func(string, http.Handler), ui http.Handler) {
+	handle("/", ui)
+	for _, p := range angularPrefixes {
+		handle(p, angularRedirect(p))
+		handle(p+"/", angularRedirect(p))
+	}
+
+	// /ui2/ held the server rendered explorer while it sat beside the
+	// Angular one.
+	handle("/ui2/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/ui2")
+		if r.URL.RawQuery != "" {
+			p += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, p, http.StatusMovedPermanently) //nolint:gosec // a local path, and Redirect cleans a leading //
+	}))
+
+	// Backwards compatibility redirects
+	handle("/blocks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/", http.StatusMovedPermanently)
+	}))
+	redirectToApp := func(basePath string) {
+		handle(basePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			block := r.URL.Path[len(basePath):]
+			path := fmt.Sprintf("/app%s%s", basePath, block)
+			http.Redirect(w, r, path, http.StatusMovedPermanently) //nolint:gosec // always below /app/
+		}))
+	}
+	redirectToApp("/block/")
+	redirectToApp("/transaction/")
+	redirectToApp("/address/")
+
+	handle("/api.html", http.HandlerFunc(htmlDocs))
 }
 
 // buildNodeURL converts a string to a *url.URL instance.
