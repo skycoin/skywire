@@ -95,7 +95,7 @@ require (
 	github.com/robert-nix/ansihtml v1.0.1
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
-	github.com/skycoin/skycoin v0.28.9-0.20261209095302-f27adb94c23c
+	github.com/skycoin/skycoin v0.28.9-0.20261209192425-b5e1a0891e12
 	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261205195303-cf665ec60a4b
 	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261208054453-4f1214e28d7c
 	github.com/soheilhy/cmux v0.1.5
