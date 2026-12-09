@@ -9,7 +9,6 @@ package visorconfig
 
 import (
 	"encoding/hex"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -70,13 +69,12 @@ type HypervisorConfig struct {
 	// DeskAddr is where the desk — the wasm-visor hypervisor UI, hosted out of
 	// the skywire command module — is served: a second listener carrying the
 	// same handler as HTTPAddr, so the API, the login and every page are the
-	// same on both; only the root differs. The root of HTTPAddr is the Angular
+	// same on both; only the root differs. The root of HTTPAddr is the ui2
 	// dashboard, the root of DeskAddr is the desk. Set from HVDESKADDR in
 	// skywire.conf or `config gen --hvdeskaddr`; empty takes the platform
 	// default (:8010 native, none in a browser). No listener is started when
 	// the build has no command module to host a desk out of.
 	DeskAddr   string        `json:"desk_addr"`
-	UIAssets   fs.FS         `json:"-"`
 	PK         cipher.PubKey `json:"-"`
 	SK         cipher.SecKey `json:"-"`
 	DBPath     string        `json:"db_path"`     // Path to store database file.

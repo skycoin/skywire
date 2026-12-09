@@ -15,9 +15,8 @@ type Tab struct {
 	Link  string
 }
 
-// VisorTabs follows the Angular UI's node tabs
-// (static/skywire-manager-src/src/app/utils/node-tabs.ts), with the DMSG tab
-// that Angular reaches by route.
+// VisorTabs follows the Angular UI's node tabs, with the DMSG tab that
+// Angular reached by route.
 var VisorTabs = []Tab{
 	{"info", "node.tabs.info", "info", ""},
 	{"routing", "node.tabs.routing", "shuffle", ""},
@@ -41,7 +40,7 @@ var VisorTabs = []Tab{
 }
 
 // tabsWasmHidden are the tabs a visor in a browser tab has nothing behind,
-// as wasmHiddenTabs in static/skywire-manager-src/src/app/utils/node-tabs.ts.
+// as the Angular UI's wasmHiddenTabs were.
 var tabsWasmHidden = map[string]bool{
 	"bandwidth": true, "uptime": true, "rewards": true, "web-proxy": true,
 	"resources": true, "settings": true,

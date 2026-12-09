@@ -10,7 +10,6 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
-	"regexp"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -1152,7 +1151,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			})
 		}
 
-		// Route visualizer: a self-contained static page (no Angular build)
+		// Route visualizer: a self-contained static page
 		// that live-renders an app's active route group(s) per-leg from the
 		// /api/visors/{pk}/route-mux endpoint. Mounted before the SPA catch-all
 		// so /route-viz is claimed here; the page fetches the authed /api same
@@ -1201,29 +1200,6 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 	return r
 }
 
-// hashedUIAsset matches Angular's content-hashed build artifacts
-// (e.g. main.3a56986fe6b1bd52.js, styles.<hash>.css, hashed fonts/images).
-// Their content is immutable for a given filename, so they are safe to
-// cache indefinitely.
-var hashedUIAsset = regexp.MustCompile(`\.[0-9a-f]{8,}\.(js|css|woff2?|ttf|eot|otf|svg|png|jpe?g|gif|ico|webp)$`)
-
-// uiCacheControl wraps the embedded-UI file server with sane cache headers.
-// Content-hashed bundles are cached long-term (immutable); everything else
-// — index.html, the i18n JSON, SPA routes — is served no-cache so the
-// browser always revalidates. Without this the visor sent NO Cache-Control
-// at all, so browsers heuristically cached index.html and kept loading a
-// stale bundle hash after a UI redeploy (the "UI changes don't show until a
-// hard refresh" symptom).
-func uiCacheControl(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hashedUIAsset.MatchString(r.URL.Path) {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
-		}
-		next.ServeHTTP(w, r)
-	})
-}
 func (hv *Hypervisor) log(r *http.Request) logging.FieldLogger {
 	return httputil.GetLogger(r)
 }

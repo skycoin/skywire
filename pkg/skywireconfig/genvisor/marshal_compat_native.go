@@ -1307,7 +1307,7 @@ func marshalHypervisorNative(w *strings.Builder, h *visorconfig.HypervisorConfig
 	o := newObjNative(w, indent)
 	o.field("enable")
 	writeBoolNative(w, h.Enable)
-	// UIAssets / PK / SK / DmsgDiscovery are json:"-" — omitted.
+	// PK / SK / DmsgDiscovery are json:"-" — omitted.
 	o.field("db_path")
 	writeQuotedNative(w, h.DBPath)
 	o.field("enable_auth")

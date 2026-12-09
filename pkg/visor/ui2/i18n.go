@@ -15,8 +15,7 @@ type Lang struct {
 	Name string
 }
 
-// Langs follows the languages list of the Angular UI
-// (static/skywire-manager-src/src/app/app.config.ts).
+// Langs are the languages the Angular UI offered.
 var Langs = []Lang{
 	{"en", "English"},
 	{"es", "Español"},
@@ -58,7 +57,7 @@ func known(code string) bool {
 var translations embed.FS
 
 // Translations is the <lang>.json files the pages are translated from.
-// TestTranslationsMatchAngular keeps them equal to the Angular UI's copies.
+// TestTranslationsZhComplete checks that zh.json has every key of en.json.
 func Translations() fs.FS {
 	sub, err := fs.Sub(translations, "i18n")
 	if err != nil {

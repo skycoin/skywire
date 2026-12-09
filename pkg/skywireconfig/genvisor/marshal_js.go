@@ -1292,7 +1292,7 @@ func marshalHypervisor(w *strings.Builder, h *visorconfig.HypervisorConfig, inde
 	o := newObj(w, indent)
 	o.field("enable")
 	writeBool(w, h.Enable)
-	// UIAssets / PK / SK / DmsgDiscovery are json:"-" — omitted.
+	// PK / SK / DmsgDiscovery are json:"-" — omitted.
 	o.field("db_path")
 	writeQuoted(w, h.DBPath)
 	o.field("enable_auth")

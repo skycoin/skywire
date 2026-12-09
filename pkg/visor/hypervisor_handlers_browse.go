@@ -1,23 +1,18 @@
 //go:build !mobile
 
 // Package visor pkg/visor/hypervisor_handlers_browse.go c3-vis-core
-// The native hypervisor's web surfaces: the Angular dashboard (index.html with
-// its version stamp) and the desk on its own listener, whose browser reaches
-// the mesh and the clearnet through /api/browse* on this visor.
+// The native hypervisor's web surfaces: the ui2 dashboard's root, the old
+// /angular/ entry point that forwards to it, and the desk on its own listener,
+// whose browser reaches the mesh and the clearnet through /api/browse* on
+// this visor.
 package visor
 
 import (
 	"github.com/0magnet/realorigin"
 
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"io"
-	"io/fs"
 	"net"
 	"net/http"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -25,12 +20,9 @@ import (
 	"github.com/skycoin/skywire/pkg/wasmhv/browseui"
 )
 
-// uiHandler wraps the embedded-UI file server to ALSO serve the browse engine +
-// native launcher and to inject them (plus the local visor PK) into index.html,
-// so the native hypervisor dashboard gets the same skynet/clearnet browser the
-// wasm-visor has.
+// uiHandler serves the dashboard root, the desk and the browse engine's
+// assets. The ui2 pages have routes of their own; anything else here is 404.
 func (hv *Hypervisor) uiHandler() http.Handler {
-	fileServer := uiCacheControl(http.FileServer(http.FS(hv.c.UIAssets)))
 	bootReport := bootReportHandler(hv.logger, "")
 	home := hv.ui2Home()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +32,7 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			return
 		}
 		if r.URL.Path == "/angular" || strings.HasPrefix(r.URL.Path, "/angular/") {
-			hv.serveAngular(w, r, fileServer)
+			serveAngularRedirect(w, r)
 			return
 		}
 		switch r.URL.Path {
@@ -121,7 +113,7 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			serveJS(w, browseui.DeskBootJS())
 			return
 		case "/index.html":
-			// The Angular UI's old entry point.
+			// The old Angular entry point.
 			w.Header().Set("Location", "./")
 			w.WriteHeader(http.StatusMovedPermanently)
 			return
@@ -164,44 +156,8 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			w.WriteHeader(http.StatusMovedPermanently)
 			return
 		}
-		fileServer.ServeHTTP(w, r)
-	})
-}
-
-// serveAngular serves the Angular UI under /angular/. Its files come from the
-// embedded build. Anything else the bundle asks for relative to its base, such
-// as api/, ws or wallet/, is the same path at the root, so it goes back through
-// the router there and keeps its auth.
-func (hv *Hypervisor) serveAngular(w http.ResponseWriter, r *http.Request, files http.Handler) {
-	rest, _ := strings.CutPrefix(r.URL.Path, "/angular")
-	rest = strings.TrimPrefix(rest, "/")
-	switch {
-	case r.URL.Path == "/angular":
-		w.Header().Set("Location", "angular/")
-		w.WriteHeader(http.StatusMovedPermanently)
-		return
-	case rest == "" || rest == "index.html":
-		hv.serveInjectedIndex(w, r, http.StripPrefix("/angular", files))
-		return
-	case hv.c.UIAssets != nil && isUIFile(hv.c.UIAssets, rest):
-		http.StripPrefix("/angular", files).ServeHTTP(w, r)
-		return
-	}
-	ref, ok := hv.wsMux.Load().(muxRef)
-	if !ok {
 		http.NotFound(w, r)
-		return
-	}
-	r2 := r.Clone(r.Context())
-	r2.URL.Path = "/" + rest
-	r2.URL.RawPath = ""
-	ref.h.ServeHTTP(w, r2)
-}
-
-// isUIFile is whether name is a file, not a directory, in the UI build.
-func isUIFile(fsys fs.FS, name string) bool {
-	st, err := fs.Stat(fsys, name)
-	return err == nil && !st.IsDir()
+	})
 }
 
 func serveJS(w http.ResponseWriter, b []byte) {
@@ -242,44 +198,6 @@ func browseOriginInjectJS(v *Visor) string {
 		`,scheme:` + strconv.Quote(scheme) + `,port:` + strconv.Quote(port) + `};`
 }
 
-// serveInjectedIndex serves the dashboard's index.html with its build stamp and
-// auto-reloader injected before </body>. The desk bundle (browse.js) is not: the
-// dashboard has no desk — that lives on the desk listener (serveNativeDesk) —
-// and nothing in the Angular bundle reads what browse.js installs. Falls back
-// to the plain file server if index.html can't be read.
-func (hv *Hypervisor) serveInjectedIndex(w http.ResponseWriter, r *http.Request, fallback http.Handler) {
-	if hv.c.UIAssets == nil || hv.visor == nil {
-		fallback.ServeHTTP(w, r)
-		return
-	}
-	f, err := hv.c.UIAssets.Open("index.html")
-	if err != nil {
-		fallback.ServeHTTP(w, r)
-		return
-	}
-	defer f.Close() //nolint:errcheck
-	b, err := io.ReadAll(f)
-	if err != nil || !bytes.Contains(b, []byte("</body>")) {
-		fallback.ServeHTTP(w, r)
-		return
-	}
-	// Stamp the served build's fingerprint + a poller that reloads the tab when
-	// a newer build is served (a visor binary with a new embedded UI or desk
-	// client, or a rebuilt skywire.wasm), so an open dashboard never sits on a
-	// stale build. Mirrors the wasm visor's autoupdate.js.
-	ver := hv.servedUIVersion()
-	inject := []byte(`<script>window.__SKYWIRE_UI_VERSION__=` + strconv.Quote(ver) + `;</script>` +
-		`<script>` + uiAutoReloadJS + `</script>`)
-	// A wasm core serving its own dashboard says so, for the copy in hv-tour.js.
-	if runtime.GOOS == "js" {
-		inject = append(inject, []byte(`<script>window.SKYWIRE_HV_MODE="wasm";</script>`)...)
-	}
-	out := bytes.Replace(b, []byte("</body>"), append(inject, []byte("</body>")...), 1)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(out) //nolint:errcheck
-}
-
 // serveNativeDesk serves THE desk at the root of the desk listener
 // (hypervisor.desk_addr) — the same page skeleton and the same desk module `skywire cli hv
 // serve` renders (deskShellTemplate in wasmserve.go). There is one desk; what
@@ -297,11 +215,10 @@ func (hv *Hypervisor) serveNativeDesk(w http.ResponseWriter) {
 		localPK = hv.visor.conf.PK.Hex()
 		browseJS = browseOriginInjectJS(hv.visor)
 	}
-	// Mirror serveInjectedIndex's page environment (local PK, browse-origin
-	// mode, served-bundle fingerprint + auto-reloader) so the desk and the
-	// dashboard beneath it see the same page and update together. The local
-	// PK doubles as the desk module's "this page is served by a visor" signal:
-	// its DirectLoader renders same-origin pages natively only when it is set.
+	// The local PK, the browse-origin mode, and the served-build fingerprint with
+	// its auto-reloader. The local PK doubles as the desk module's "this page is
+	// served by a visor" signal: its DirectLoader renders same-origin pages
+	// natively only when it is set.
 	ver := hv.servedUIVersion()
 	scripts := `<script>window.__SKYWIRE_LOCAL_PK__=` + strconv.Quote(localPK) +
 		`;window.__SKYWIRE_UI_VERSION__=` + strconv.Quote(ver) + `;` + browseJS + `</script>` + "\n" +
@@ -379,32 +296,15 @@ func (hv *Hypervisor) logUIRoot() {
 		"no desk is served; the web UI is the dashboard on " + hv.c.HTTPAddr)
 }
 
-// uiVersionHash fingerprints the served UI bundle (short sha256 of index.html,
-// which embeds the content-hashed chunk names).
-func uiVersionHash(indexHTML []byte) string {
-	sum := sha256.Sum256(indexHTML)
-	return hex.EncodeToString(sum[:])[:16]
-}
-
 // servedUIVersion is the fingerprint the pages on this port boot with and poll
-// at /api/ui-version: the Angular bundle (index.html names its content-hashed
-// chunks), the desk client this binary embeds, and — when one is served — the
-// skywire command module on disk, stat'd per call. That last part is what a
-// rebuilt skywire.wasm changes: the desk's own visor is that module, and it
-// only ever runs a new one after a reload. Before it was folded in, a desk sat
-// on a blob that had been rebuilt several times.
+// at /api/ui-version: the desk client this binary embeds, and — when one is
+// served — the skywire command module on disk, stat'd per call. That last part
+// is what a rebuilt skywire.wasm changes: the desk's own visor is that module,
+// and it only ever runs a new one after a reload. Before it was folded in, a
+// desk sat on a blob that had been rebuilt several times.
 func (hv *Hypervisor) servedUIVersion() string {
-	var ui string
-	if hv.c.UIAssets != nil {
-		if f, err := hv.c.UIAssets.Open("index.html"); err == nil {
-			if b, rerr := io.ReadAll(f); rerr == nil {
-				ui = uiVersionHash(b)
-			}
-			_ = f.Close() //nolint:errcheck
-		}
-	}
 	execPath, _ := hv.execModule()
-	return servedVersion(ui+"."+deskAssetsStamp(), execPath)
+	return servedVersion(deskAssetsStamp(), execPath)
 }
 
 // getUIVersion → GET /api/ui-version : the current served-build fingerprint

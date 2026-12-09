@@ -124,10 +124,6 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 		log.WithField("path", execWasmPath).Info("No skywire command module yet; it is fetched when the desk is first opened")
 	}
 	cfg.ExecWasmPath = execWasmPath
-	uiFS, err := HypervisorUIFS()
-	if err != nil {
-		return fmt.Errorf("hypervisor UI assets: %w", err)
-	}
 	// wasmVer fingerprints the served BUILD (binary version + the client JS
 	// below) so the page self-reloads on any newer deploy. The command module
 	// is not hashed here: servedVersion folds its stamp in per request, since
@@ -353,8 +349,6 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 		log.Warn("wasm-serve harness: /ctl/* control bridge mounted (DEV ONLY — do not expose publicly)")
 	}
 
-	fileServer := http.FileServer(http.FS(uiFS))
-
 	// NOTHING mesh-facing is mounted here, and that is deliberate: this process
 	// serves a page, and the visor that page talks about runs IN THE TAB with
 	// its own dmsg client. This server holds no visor and no dmsg identity —
@@ -393,7 +387,7 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 			_, _ = w.Write(renderServedVersion(linkPreviewOrigin(deskPage, r), servedVersion(wasmVer, cfg.ExecWasmPath))) //nolint:errcheck
 			return
 		}
-		fileServer.ServeHTTP(w, r)
+		http.NotFound(w, r)
 	})
 
 	if cfg.LinuxOnTab != "" {

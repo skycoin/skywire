@@ -58,8 +58,6 @@ ifeq ($(BUILDTAG),)
 endif
 
 STATIC_OPTS?= $(OPTS) CC=musl-gcc
-MANAGER_UI_DIR = static/skywire-manager-src
-MANAGER_UI_BUILT_DIR=pkg/visor/static
 DOCKER_COMPOSE_FILE:=./docker/docker-compose.yml
 DOCKER_REGISTRY:=skycoin
 
@@ -157,7 +155,6 @@ check: ## Run linters and tests (lint, check-cg, check-help, test). Serialized v
 	fi
 
 check-inner: lint check-mirror check-descriptors check-names check-ifaces check-inits check-cg check-browseui check-help test ## Internal: the actual check targets, run inside flock by 'make check'. Don't call directly unless you've already acquired .make-check.lock.
-
 
 # BROWSEUI_ENTRYPOINTS: embedded browser scripts that define a global when they
 # load, as path:symbol. Only scripts that assign unconditionally belong here —
@@ -563,7 +560,6 @@ check-netview-wasm: ## Fail if the committed netview module differs from a fresh
 	if cmp -s "$$tmp.gz" $(NETVIEW_WASM); then rm -f "$$tmp.gz"; echo "$(NETVIEW_WASM) is up to date."; else \
 		rm -f "$$tmp.gz"; echo "$(NETVIEW_WASM) is stale. Run 'make netview-wasm' and commit it."; exit 1; fi
 
-
 # embed-winbox was removed: the window manager now lives in
 # github.com/0magnet/winbox-go, which the Go desk host links directly. To
 # update it: push winbox-go, then
@@ -760,11 +756,7 @@ dep-github-release:
 build-docker: ## Build docker image (alias for docker-build)
 	bash ./docker/docker_build.sh prod "" $(BUILD_ARCH)
 
-.PHONY: check-ui check-onpush check-scss-imports check-template-literals check-lang-zh bundle-wasm check-bundle-wasm
-
-# Manager UI
-install-deps-ui:  ## Install the UI dependencies
-	cd $(MANAGER_UI_DIR) && npm ci
+.PHONY: bundle-wasm check-bundle-wasm check-lang-zh
 
 config: ## Create or regenerate a config with correct default app bin_path for `make build`
 	$(BUILD_PATH)skywire-cli config gen -irx --binpath $(BUILD_PATH)apps
@@ -781,7 +773,6 @@ prepare:
 	chmod +x ./build/*
 	sudo echo "sudo cache"
 
-
 run-source: prepare ## Run skywire from source, without compiling binaries
 	${OPTS} go run ${BUILD_OPTS} . cli config gen -n | sudo ${OPTS} go run ${BUILD_OPTS} . visor -n || true
 
@@ -796,19 +787,6 @@ run-source-dmsghttp: prepare ## Run skywire from source with dmsghttp config
 
 run-vpnsrv-dmsghttp: prepare ## Run skywire from source with dmsghttp config and vpn server
 	${OPTS} go run ${BUILD_OPTS} . cli config gen -dn --servevpn | sudo ${OPTS} go run ${BUILD_OPTS} . visor -n || true
-
-lint-ui:  ## Lint the UI code
-	cd $(MANAGER_UI_DIR) && npm run lint
-
-test-ui:  ## Run the hypervisor UI unit tests headless (needs Chrome; set CHROME_BIN if it isn't on PATH)
-	cd $(MANAGER_UI_DIR) && npm run test-headless
-
-build-ui: install-deps-ui  ## Builds the UI
-	cd $(MANAGER_UI_DIR) && npm run build
-	mkdir -p ${PWD}/bin
-	rm -rf ${MANAGER_UI_BUILT_DIR}
-	mkdir ${MANAGER_UI_BUILT_DIR}
-	cp -r ${MANAGER_UI_DIR}/dist/. ${MANAGER_UI_BUILT_DIR}
 
 check-descriptors: ## Fail if a Go file lacks a c<layer>-<domain>-<system> descriptor, or a package mixes two (docs/code-descriptors.md)
 	bash scripts/check-descriptors.sh
@@ -825,39 +803,8 @@ check-inits: ## Fail on a new func init() outside package main (scripts/guard/in
 check-dead-api-fields: ## Fail if a json-tagged API field is never assigned (always serializes as its zero value)
 	bash scripts/check-dead-api-fields.sh
 
-check-onpush:  ## Fail if an OnPush component has an unmarked asynchronous callback
-	node ci-scripts/check-onpush-marks.js $(MANAGER_UI_DIR)/src
-
-check-template-literals:  ## Fail if a component template gains English text that skips the translate pipe
-	node ci-scripts/check-template-literals.js $(MANAGER_UI_DIR)/src
-
-check-lang-zh:  ## Fail if the Chinese translation of the manager UI is missing an English key
-	cd $(MANAGER_UI_DIR)/src/assets/i18n && node check.js zh
-
-check-scss-imports:  ## Fail if a stylesheet other than styles.scss uses @import (the build silences that deprecation for Bootstrap 5 there)
-	@bad=$$(grep -rnE '^[[:space:]]*@import' $(MANAGER_UI_DIR)/src --include='*.scss' --exclude-dir=skycoin-wallet | grep -vE '\.css["'\'']|url\(' | grep -v '^$(MANAGER_UI_DIR)/src/styles.scss:'); \
-	if [ -n "$$bad" ]; then echo "Sass @import outside styles.scss (use @use):"; echo "$$bad"; exit 1; fi; echo "only styles.scss uses Sass @import."
-
-check-ui: build-ui  ## Fail if the committed manager UI bundle is stale vs a fresh build
-	@# pkg/visor/static is a build artifact committed to the repository and
-	@# embedded in the visor, so a stale one ships an old UI from source that
-	@# looks current. CI builds the UI already; this is what makes the build
-	@# prove the committed copy matches.
-	@git diff --quiet -- $(MANAGER_UI_BUILT_DIR) && git diff --quiet --cached -- $(MANAGER_UI_BUILT_DIR) \
-		&& test -z "$$(git ls-files --others --exclude-standard -- $(MANAGER_UI_BUILT_DIR))" || { \
-		echo "ERROR: the committed manager UI bundle is stale."; \
-		echo "Run 'make build-ui' and commit the result."; \
-		git --no-pager diff --stat -- $(MANAGER_UI_BUILT_DIR); \
-		git ls-files --others --exclude-standard -- $(MANAGER_UI_BUILT_DIR); \
-		exit 1; \
-	}
-	@echo "The committed manager UI bundle is up to date."
-
-build-ui-windows: install-deps-ui ## Builds the UI on windows
-	cd $(MANAGER_UI_DIR) && npm run build
-	powershell 'Remove-Item -Recurse -Force -Path ${MANAGER_UI_BUILT_DIR}'
-	powershell 'New-Item -Path ${MANAGER_UI_BUILT_DIR} -ItemType Directory'
-	powershell 'Copy-Item -Recurse ${MANAGER_UI_DIR}\dist\* ${MANAGER_UI_BUILT_DIR}'
+check-lang-zh: ## Fail if pkg/visor/ui2/i18n/zh.json lacks a key en.json has
+	go test -run TestTranslationsZhComplete ./pkg/visor/ui2/
 
 installer: mac-installer ## Builds MacOS installer for skywire-visor
 
