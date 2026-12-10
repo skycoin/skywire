@@ -96,18 +96,25 @@ func (c *Control) Ping(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 
-	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
 
-	case t, ok := <-c.pongCh:
-		if !ok {
-			c.errMu.Lock()
-			err = c.err
-			c.errMu.Unlock()
-			return 0, err
+		case t, ok := <-c.pongCh:
+			if !ok {
+				c.errMu.Lock()
+				err = c.err
+				c.errMu.Unlock()
+				return 0, err
+			}
+			// A pong for an earlier ping that timed out is still queued.
+			// Using it gave a negative round trip.
+			if t.Before(start) {
+				continue
+			}
+			return t.Sub(start), nil
 		}
-		return t.Sub(start), nil
 	}
 }
 

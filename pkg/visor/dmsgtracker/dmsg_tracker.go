@@ -286,7 +286,9 @@ func (dtm *Manager) establishTracker(ctx context.Context, pk cipher.PubKey) {
 
 	log := dtm.log.WithField("func", "dtm.establishTracker")
 
-	dCtx, cancel := context.WithDeadline(ctx, time.Now().Add(dtm.updateTimeout))
+	// Callers return before this goroutine dials, so their cancel must not
+	// abort the dial. updateTimeout still bounds it.
+	dCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), time.Now().Add(dtm.updateTimeout))
 	defer cancel()
 
 	dt, err := newDmsgTracker(dCtx, dtm.dc, pk)
