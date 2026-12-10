@@ -158,3 +158,206 @@ rules, and changing them needs a hard fork.
   same question.
 - How a node that loses its PQ secret recovers. Under the first-binding rule it
   cannot rebind, so this needs an answer before Phase 1 ships.
+
+## 8. Prior art
+
+Checked December 2026. Sizes are quoted from the cited source.
+
+### Hash-of-key addresses
+
+- **libp2p.** A peer ID is a multihash of the protobuf-encoded key, which
+  includes the key type. Keys of at most 42 bytes are inlined with the identity
+  multihash and longer keys are hashed with SHA-256
+  ([spec](https://github.com/libp2p/specs/blob/master/peer-ids/peer-ids.md)).
+  An ML-DSA key type is proposed but still open, and its reviewers ask the same
+  question we do, hybrid identity or a clean move
+  ([specs#710](https://github.com/libp2p/specs/pull/710)). For us, hash a key
+  type and version byte into the ID, not the bare keys.
+- **cjdns.** The IPv6 address is the first 16 bytes of SHA-512(SHA-512(key)),
+  and keys are generated until the result starts with `0xFC`. A node learns the
+  key for an address from handshakes and from find-node replies that carry
+  full keys ([whitepaper](https://github.com/cjdelisle/cjdns/blob/master/doc/Whitepaper.md)).
+  This is our Phase 4 shape, and it shows that every lookup must return the
+  full keys.
+- **Yggdrasil.** The address is not a hash. It holds 112 bits of the bitwise
+  inverted ed25519 key, and the router searches the DHT by that partial key
+  ([address.go](https://github.com/yggdrasil-network/yggdrasil-go/blob/develop/src/address/address.go)).
+  A truncated key is weaker than the key, which our full 32-byte hash avoids.
+- **Tor onion v3.** The address is the 32-byte ed25519 key, a 2-byte checksum
+  and a version byte, 56 base32 characters
+  ([spec](https://spec.torproject.org/rend-spec/encoding-onion-addresses.html)).
+  Tor has no proposal yet for PQ onion addresses. Proposal 355 says next
+  generation security "will require relays to have PQ identity keys" and leaves
+  that design for later
+  ([prop 355](https://spec.torproject.org/proposals/355-revisiting-pq.html)).
+  The version byte is the part worth copying.
+
+### PQ authentication in the handshake
+
+- **PQ-Noise** (Angel, Dowling, Hülsing, Schwabe, Weber, CCS 2022). It
+  replaces each DH in Noise with a KEM and proves the patterns with an
+  IND-CCA KEM ([paper](https://eprint.iacr.org/2022/539),
+  [PDF](https://www.cryptojedi.org/papers/pqnoise-20220519.pdf)). pqKK keeps
+  the round trips of KK. pqXK sends the initiator's static key in a third
+  message and needs a fourth for the responder's `skem`, so it is one message
+  longer than XK. The benchmark used Kyber-768, and the paper gives no wire
+  sizes. A KEM can only authenticate a party whose public key the peer already
+  holds.
+- **KEMTLS** (Schwabe, Stebila, Wiggers, CCS 2020). The server authenticates by
+  decapsulating to a static KEM key in its certificate instead of signing. The
+  authors report under half the bandwidth of size-optimized PQ TLS 1.3
+  ([paper](https://eprint.iacr.org/2020/534)). Its IETF form is AuthKEM
+  ([draft](https://datatracker.ietf.org/doc/html/draft-celi-wiggers-tls-authkem-07)).
+- **Rosenpass.** It runs beside WireGuard and feeds its output into the
+  WireGuard pre-shared key. Static keys are Classic McEliece 460896 with a
+  524160-byte public key and a 188-byte ciphertext, and they are exchanged out
+  of band, never on the wire. Ephemeral keys are Kyber-512, 800-byte key and
+  768-byte ciphertext
+  ([whitepaper](https://rosenpass.eu/whitepaper.pdf)). Static KEM
+  authentication works in practice, but only where peers already hold each
+  other's keys.
+- **WireGuard.** The protocol offers an optional 32-byte pre-shared key "for,
+  say, post-quantum resistance"
+  ([protocol](https://www.wireguard.com/protocol/)). On 2026-12-02 Donenfeld
+  said a v2 is being investigated, with no algorithm or timeline, and that the
+  advice today is to fill the PSK offline or from PQ exchanges run inside the
+  tunnel ([list](https://lists.zx2c4.com/pipermail/wireguard/2026-December/009817.html)).
+  The identity stays the classical static key. A PSK from an in-tunnel
+  exchange protects secrecy only, which our ML-KEM hybrid already does.
+- **OpenSSH.** `mlkem768x25519-sha256` has been the default key exchange since
+  10.0 in April 2025. Host keys are still classical, and OpenSSH says it "will
+  add support for post-quantum signature algorithms in the future"
+  ([pq.html](https://www.openssh.org/pq.html)). Its `known_hosts` is the same
+  first-binding rule as our Phase 1.
+
+### Hybrid signatures and KEMs
+
+- **LAMPS composite ML-DSA.** Published as RFC 10073 in November 2026. The
+  message is prehashed and prefixed with a fixed string, an algorithm label and
+  the context. The two signatures and the two public keys are concatenated.
+  secp256k1 is not among the pairings
+  ([datatracker](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/)).
+  We can copy the construction with our own label.
+- **X-Wing** pairs ML-KEM-768 with X25519, with a 1216-byte public key and a
+  1120-byte ciphertext. It is still an individual draft, and it is not an
+  authenticated KEM
+  ([draft](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)).
+  The CFRG hybrid KEM draft defines generic combiners and is waiting on a
+  revised draft
+  ([draft](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/)).
+- **KEM binding.** Cremers, Dax and Medinger define binding properties that
+  rule out re-encapsulation attacks
+  ([paper](https://eprint.iacr.org/2023/1933)). ML-KEM meets the LEAK-BIND
+  properties, but Schmieg showed it lacks MAL-BIND-K-CT and MAL-BIND-K-PK when
+  an attacker can craft the private key
+  ([paper](https://eprint.iacr.org/2024/523)). The X-Wing draft repeats this
+  and warns against moving expanded decapsulation keys between
+  implementations. So ML-KEM is fine for static authentication when each node
+  makes its own key from a seed and the handshake hashes the public key and
+  ciphertext into the transcript, as Noise does. Go's `crypto/mlkem` stores
+  the key as a 64-byte seed
+  ([docs](https://pkg.go.dev/crypto/mlkem)).
+
+### Where the first binding lives
+
+- **CONIKS** lets users monitor their own bindings and lets clients and
+  providers detect a provider that shows different views to different users
+  ([paper](https://www.cs.princeton.edu/~mfreed/docs/coniks-sec15.pdf)).
+- **Apple Contact Key Verification** uses a log-backed map. Devices check
+  consistency proofs and gossip log hashes inside a small share of messages to
+  catch split views
+  ([Apple](https://security.apple.com/blog/imessage-contact-key-verification/)).
+  We could not confirm a current Google key transparency log for user keys.
+  Google's 2017 project is the older reference
+  ([Google](https://security.googleblog.com/2017/01/security-through-transparency.html)).
+- **IETF KEYTRANS** is a working group draft with an append-only log and
+  versioned labels. Users detect a fork by comparing roots over a channel the
+  log cannot partition
+  ([draft](https://datatracker.ietf.org/doc/draft-ietf-keytrans-protocol/)).
+- **Certificate Transparency witnesses** cosign a log checkpoint only after
+  checking a consistency proof against what they saw before
+  ([C2SP tlog-witness](https://github.com/C2SP/C2SP/blob/main/tlog-witness.md),
+  [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162)).
+
+A log does not remove the first-binding rule. It makes the rule checkable, so
+dmsg discovery cannot quietly show a different first binding to different
+peers.
+
+### Migration and recovery
+
+- **BIP-360** is now Pay-to-Merkle-Root, still a draft. It removes the key path
+  spend to stop long-exposure attacks and adds no PQ signature scheme
+  ([BIP](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)).
+  Like our Phase 1, it hides the key behind a hash before the attack exists.
+- **Ethereum.** Buterin's emergency fork would let a user prove with a STARK
+  that they know the hash preimage their key was derived from, then move to PQ
+  validation code
+  ([ethresear.ch](https://ethresear.ch/t/how-to-hard-fork-to-save-most-users-funds-in-a-quantum-emergency/18901)).
+  It works only for keys derived from a secret that was never published.
+  Skywire keys are random, so this does not apply as is.
+- **KERI pre-rotation.** Each key event commits to the digest of the next key,
+  which is revealed only when used, so the commitment stays safe after a
+  quantum computer exists ([paper](https://arxiv.org/abs/1907.02143),
+  [spec](https://trustoverip.org/wp-content/uploads/KERI-V1.1-2026-01-21.pdf)).
+  This is the closest answer to recovering a lost PQ key under a first-binding
+  rule.
+
+### Identity keys still classical
+
+- **Signal PQXDH** says plainly that "authentication in PQXDH is not
+  quantum-secure" and that PQ deniable mutual authentication is open research
+  ([spec](https://signal.org/docs/specifications/pqxdh/)). SPQR, announced
+  2025-10-02, adds a PQ ratchet to secrecy and does not discuss identity keys
+  ([blog](https://signal.org/blog/spqr/)).
+- **Apple iMessage PQ3** keeps sender authentication on ECDSA P-256 because it
+  "can't be attacked retroactively", and Apple will "continue to assess the
+  need" for PQ authentication
+  ([blog](https://security.apple.com/blog/imessage-pq3/)).
+
+Both chose to wait on identity. Our case differs because the key is the address
+and cannot be changed later, which is why Phase 1 is time sensitive.
+
+### Urgency
+
+On 2026-12-02 the NSA told national security system owners to "immediately
+accelerate" the move to PQ cryptography, after "Frontier SI companies" disclosed
+"recent discoveries that impact the security of some cryptographic systems
+currently in use"
+([reprint](https://soldiersystems.net/2026/12/04/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-national-security-systems/),
+[NSA](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)).
+A joint statement said the advances "do not present an immediate and
+widespread threat", and no algorithm was named
+([Breaking Defense](https://breakingdefense.com/2026/12/nsa-urges-immediate-shift-to-post-quantum-encryption-for-national-security-systems/)).
+This shortens the window for Phase 1. It also argues for keeping every step
+hybrid, since nothing says which family the findings touch.
+
+## 9. Recommendations from prior art
+
+1. **Ship Phase 1 soon.** The NSA advisory shortens the time in which a
+   binding can still be trusted.
+2. **Phase 2 proof: static ML-KEM-768.** PQ-Noise, KEMTLS and Rosenpass all
+   authenticate with a static KEM. In transports where both keys are known from
+   discovery this is pqKK and adds no round trip. Generate the key from a seed,
+   never import an expanded key, and hash the encapsulation key and ciphertext
+   into the transcript.
+3. **Standalone host first contact.** A client that holds only the ID cannot
+   encapsulate to the host until it receives the host's keys, so the first
+   connection needs one extra message (as in pqXX) or an ML-DSA transcript
+   signature. Later connections use the cached keys.
+4. **Commit to a recovery key in the Phase 1 binding.** Include the digest of a
+   second ML-DSA public key kept offline, as KERI pre-rotation does. A node that
+   loses its PQ secret reveals the recovery key and signs with it. This
+   answers the recovery question in §7 for 32 bytes per binding.
+5. **Witness bindings.** Put first bindings in an append-only log with a
+   checkpoint cosigned by transport discovery and other witnesses, and have
+   visors compare checkpoints. This answers the "only witness" question in §7.
+6. **Version the ID.** Hash a domain label and a key type byte with the keys,
+   as libp2p and Tor do, so a later key type does not need a new address form.
+7. **Phase 3 format.** Copy the RFC 10073 construction with a skywire label,
+   since secp256k1 has no registered pairing. Tor's proposal 355 assumes
+   ML-DSA-65 and notes ML-DSA-44 may be enough when a key's lifetime is short.
+   That suggests ML-DSA-65 for long-lived bindings and ML-DSA-44 for records
+   re-signed every few minutes.
+8. **No PSK layer.** WireGuard's PSK advice covers secrecy, which the ML-KEM
+   hybrid already gives us, and a static PSK per pair does not scale to an
+   open mesh. It does not change Phase 2.
