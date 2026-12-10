@@ -1,6 +1,7 @@
 package dmsg
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -58,5 +59,18 @@ func TestDialFailBackoff(t *testing.T) {
 	ce.dialFailRecord(dst, errBoom)
 	if err, backing := ce.dialFailCheck(other); backing {
 		t.Fatalf("backoff must be per-destination (err=%v)", err)
+	}
+}
+
+func TestDialFailBackoffSkippedByContext(t *testing.T) {
+	ce := &Client{}
+	dst := mkPK(t)
+	ce.dialFailRecord(dst, errors.New("boom"))
+
+	if err, backing := ce.dialFailFastCheck(context.Background(), dst); !backing || err == nil {
+		t.Fatal("a plain context must honor the backoff window")
+	}
+	if err, backing := ce.dialFailFastCheck(WithoutDialFailBackoff(context.Background()), dst); backing {
+		t.Fatalf("WithoutDialFailBackoff must skip the window (err=%v)", err)
 	}
 }

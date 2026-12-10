@@ -264,6 +264,26 @@ func absentDialBackoff(n int) time.Duration {
 	return d
 }
 
+// rpcRestartWindow is how long after its last served conn a hypervisor that
+// cannot be reached counts as restarting rather than gone.
+const rpcRestartWindow = 10 * time.Minute
+
+// servedRecently reports whether a conn to the hypervisor ended within
+// rpcRestartWindow of now.
+func servedRecently(lastServed, now time.Time) bool {
+	return !lastServed.IsZero() && now.Sub(lastServed) < rpcRestartWindow
+}
+
+// hypervisorRedialWait returns the pause before the next dial after err and
+// the new count of consecutive absent failures. A hypervisor that is
+// restarting drops out of discovery for a moment, so it keeps the short pause.
+func hypervisorRedialWait(err error, restarting bool, prev time.Duration, absent int) (time.Duration, int) {
+	if isPeerAbsent(err) && !restarting {
+		return absentDialBackoff(absent + 1), absent + 1
+	}
+	return nextDialBackoff(prev), 0
+}
+
 // waitForRedial sleeps for wait, returning early (true) when a direct
 // transport to pk appears — the next dial then rides skynet instead of
 // waiting out a pause meant for an absent peer. Returns false when ctx ends.
@@ -295,11 +315,24 @@ func ServeRPCClient(ctx context.Context, log logging.FieldLogger, tpM *transport
 	// per hypervisor PK). Records the most recent skynet failure so
 	// dialHypervisorRPC can apply the cooldown.
 	var lastSkyFail atomic.Int64
+	dial := func(ctx context.Context) (net.Conn, rpcTransport, error) {
+		return dialHypervisorRPC(ctx, log, tpM, dmsgC, rAddr, &lastSkyFail)
+	}
+	serveRPCClientLoop(ctx, log, tpM, dial, &lastSkyFail, rpcS, link, rAddr.PK, errCh)
+}
 
+// hypervisorRPCDialer opens one RPC conn to a hypervisor and names the
+// transport carrying it.
+type hypervisorRPCDialer func(ctx context.Context) (net.Conn, rpcTransport, error)
+
+// serveRPCClientLoop is ServeRPCClient with the dial passed in, so tests can
+// serve over a pipe.
+func serveRPCClientLoop(ctx context.Context, log logging.FieldLogger, tpM *transport.Manager, dial hypervisorRPCDialer, lastSkyFail *atomic.Int64, rpcS *rpc.Server, link *hvLink, hvPK cipher.PubKey, errCh chan<- error) {
 	var (
 		wait         time.Duration // next pause after a failed dial
 		absent       int           // consecutive "no discovery entry" failures
 		absentWarned bool          // the one-shot notice below has been logged
+		lastServed   time.Time     // when the last served conn ended
 	)
 	for {
 		// After a goodbye a redial would undo it at the hypervisor.
@@ -310,7 +343,12 @@ func ServeRPCClient(ctx context.Context, log logging.FieldLogger, tpM *transport
 			}
 			return
 		}
-		conn, via, err := dialHypervisorRPC(ctx, log, tpM, dmsgC, rAddr, &lastSkyFail)
+		restarting := servedRecently(lastServed, time.Now())
+		dialCtx := ctx
+		if restarting {
+			dialCtx = dmsg.WithoutDialFailBackoff(ctx)
+		}
+		conn, via, err := dial(dialCtx)
 		if err != nil {
 			if isDone(ctx) {
 				if errCh != nil {
@@ -320,14 +358,13 @@ func ServeRPCClient(ctx context.Context, log logging.FieldLogger, tpM *transport
 				log.WithError(ctx.Err()).Info("Stopped Serving.")
 				return
 			}
-			if isPeerAbsent(err) {
+			wait, absent = hypervisorRedialWait(err, restarting, wait, absent)
+			if absent > 0 {
 				// The hypervisor has no discovery entry: a desk tab that was
 				// closed, or a paired peer that is simply not online. Every
 				// attempt is a discovery lookup, so back off far longer than
 				// for a transient failure — and wake at once if it reappears
 				// over a direct transport (a re-opened tab).
-				absent++
-				wait = absentDialBackoff(absent)
 				log.WithError(err).WithField("wait", wait).Debug("Hypervisor is not published; waiting.")
 				// Say so ONCE, out loud. Past this many consecutive absences the
 				// backoff is already at its ceiling and this is not a tab that
@@ -350,11 +387,9 @@ func ServeRPCClient(ctx context.Context, log logging.FieldLogger, tpM *transport
 							"until then every retry walks all dmsg servers and fails.")
 				}
 			} else {
-				absent = 0
-				wait = nextDialBackoff(wait)
-				log.WithError(err).Debug("Dial to hypervisor failed; retrying.")
+				log.WithError(err).WithField("wait", wait).Debug("Dial to hypervisor failed; retrying.")
 			}
-			if !waitForRedial(ctx, wait, tpM, rAddr.PK) {
+			if !waitForRedial(ctx, wait, tpM, hvPK) {
 				if errCh != nil {
 					errCh <- ctx.Err()
 				}
@@ -375,7 +410,7 @@ func ServeRPCClient(ctx context.Context, log logging.FieldLogger, tpM *transport
 		// dies silently. Defense in depth on top of dmsg's own
 		// session-level close detection.
 		idleConn := newIdleConn(conn, hypervisorRPCIdleTimeout, log)
-		connCtx, cancel := context.WithCancel(ctx) //nolint:gosec // cancel is called when ServeConn returns
+		connCtx, cancel := context.WithCancel(ctx) //nolint:gosec // cancel is called once the conn ends
 		go func() {
 			rpcS.ServeConn(idleConn)
 			cancel()
@@ -389,10 +424,18 @@ func ServeRPCClient(ctx context.Context, log logging.FieldLogger, tpM *transport
 		// after we had already started redialing), drop it so the next
 		// dial rides skynet instead of sitting on the relay until idle.
 		if via == transportDmsg {
-			go watchForSkynetUpgrade(connCtx, log, tpM, rAddr.PK, &lastSkyFail, idleConn)
+			go watchForSkynetUpgrade(connCtx, log, tpM, hvPK, lastSkyFail, idleConn)
 		}
-		<-connCtx.Done()
+		// Redial when the conn ends, not when ServeConn returns: ServeConn
+		// waits for every call in flight, and one that never returns would
+		// keep the visor off its hypervisor for good.
+		select {
+		case <-connCtx.Done():
+		case <-idleConn.ended:
+		}
+		cancel()
 		idleConn.stop()
+		lastServed = time.Now()
 
 		// If a skynet conn ended for any reason other than the
 		// visor shutting down, treat that as a skynet-path failure
@@ -426,7 +469,11 @@ type idleConn struct {
 	idleTimeout  time.Duration
 	stopOnce     sync.Once
 	stopped      chan struct{}
-	log          logging.FieldLogger
+	// ended closes on the first Read error or Close, when the conn can
+	// carry no more calls.
+	endOnce sync.Once
+	ended   chan struct{}
+	log     logging.FieldLogger
 }
 
 func newIdleConn(c net.Conn, idleTimeout time.Duration, log logging.FieldLogger) *idleConn {
@@ -434,6 +481,7 @@ func newIdleConn(c net.Conn, idleTimeout time.Duration, log logging.FieldLogger)
 		Conn:        c,
 		idleTimeout: idleTimeout,
 		stopped:     make(chan struct{}),
+		ended:       make(chan struct{}),
 		log:         log,
 	}
 	ic.lastActivity.Store(time.Now().UnixNano())
@@ -441,12 +489,25 @@ func newIdleConn(c net.Conn, idleTimeout time.Duration, log logging.FieldLogger)
 	return ic
 }
 
+func (c *idleConn) end() {
+	c.endOnce.Do(func() { close(c.ended) })
+}
+
 func (c *idleConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.lastActivity.Store(time.Now().UnixNano())
 	}
+	if err != nil {
+		c.end()
+	}
 	return n, err
+}
+
+// Close closes the conn and marks it ended.
+func (c *idleConn) Close() error {
+	c.end()
+	return c.Conn.Close()
 }
 
 func (c *idleConn) Write(p []byte) (int, error) {
@@ -476,7 +537,7 @@ func (c *idleConn) watch() {
 			if now.Sub(last) >= c.idleTimeout {
 				c.log.WithField("idle_for", now.Sub(last)).
 					Info("Hypervisor RPC conn idle past threshold; closing to force redial.")
-				_ = c.Conn.Close() //nolint:errcheck
+				_ = c.Close() //nolint:errcheck
 				return
 			}
 		}

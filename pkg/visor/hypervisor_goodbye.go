@@ -70,6 +70,30 @@ func (l *hvLink) serving(done <-chan struct{}) {
 	l.mu.Unlock()
 }
 
+// connected reports whether a conn to the hypervisor is being served now.
+func (l *hvLink) connected() bool {
+	l.mu.Lock()
+	served := l.served
+	l.mu.Unlock()
+	if served == nil {
+		return false
+	}
+	select {
+	case <-served:
+		return false
+	default:
+		return true
+	}
+}
+
+// hvLinkConnected reports whether pk's link is serving a conn now.
+func (v *Visor) hvLinkConnected(pk cipher.PubKey) bool {
+	v.hvLinksMu.Lock()
+	l := v.hvLinks[pk]
+	v.hvLinksMu.Unlock()
+	return l != nil && l.connected()
+}
+
 // goodbye hands the hypervisor reason and waits until it closes the link
 // or hvByeWait passes. Only the first reason is sent.
 func (l *hvLink) goodbye(reason string) {

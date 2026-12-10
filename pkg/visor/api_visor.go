@@ -672,6 +672,9 @@ func (v *Visor) connectedHypervisorPKs() []cipher.PubKey {
 		out = append(out, pk)
 	}
 	v.initLock.RUnlock()
+	// connectedHypervisors only says a dial loop runs for pk. List pk only
+	// while a conn to it is up.
+	out = slices.DeleteFunc(out, func(pk cipher.PubKey) bool { return !v.hvLinkConnected(pk) })
 	slices.SortFunc(out, func(a, b cipher.PubKey) int {
 		return cmp.Compare(a.String(), b.String())
 	})
