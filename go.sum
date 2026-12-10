@@ -83,8 +83,8 @@ github.com/0magnet/desk/panes v0.0.1-0.20261209192150-55a63b741eb7 h1:0gnL20jIxP
 github.com/0magnet/desk/panes v0.0.1-0.20261209192150-55a63b741eb7/go.mod h1:aZ/V5X4Ly8hxQUI/pcjw/HDdEffcVJQzSHWI4nxqysw=
 github.com/0magnet/dtls/v3 v3.1.17 h1:4Nt8TtnO1FCY1/m8Jk1lwTsDUUtlpXGflgpld4jG+KY=
 github.com/0magnet/dtls/v3 v3.1.17/go.mod h1:4+o81WGOMZF/3pUtI9ICKb3Ns1VBtREBJdtzkt8a8F0=
-github.com/0magnet/gio v0.10.4-0.20261209200219-ef9ead51096f h1:RstyjnKhlGsN1PGEu2QTX/D+rUE2p5QwGyMw0M1Nobk=
-github.com/0magnet/gio v0.10.4-0.20261209200219-ef9ead51096f/go.mod h1:s6Jv+G7IJtoOBtTnLLxtwyECQne5UPUCgu194IcM9L4=
+github.com/0magnet/gio v0.10.4-0.20261210185951-5abf30dcf561 h1:INe9/yzVlxQnoSn4dB9TkuJxtxaexVk5gelX3QJmPts=
+github.com/0magnet/gio v0.10.4-0.20261210185951-5abf30dcf561/go.mod h1:s6Jv+G7IJtoOBtTnLLxtwyECQne5UPUCgu194IcM9L4=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb h1:JAp38Yr7DXoyTVko9hDhBIJDpNZWRiVkp66vGLbYHCI=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb/go.mod h1:ThqukkPy/kmN6c6cyboZYESC9qdJKfYgHTMVp0iW7T0=
 github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6 h1:as3QzkgUBqnB+OX3Veka0wK3A0Pmp1sOodK0CXUKhRE=

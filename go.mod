@@ -14,7 +14,7 @@ require (
 	github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 	github.com/0magnet/desk v0.0.3-0.20261209192150-55a63b741eb7
 	github.com/0magnet/desk/panes v0.0.1-0.20261209192150-55a63b741eb7
-	github.com/0magnet/gio v0.10.4-0.20261209200219-ef9ead51096f
+	github.com/0magnet/gio v0.10.4-0.20261210185951-5abf30dcf561
 	github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261209190709-0f92b08433b4

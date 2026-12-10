@@ -19,7 +19,7 @@ import java.io.UnsupportedEncodingException;
 
 public final class Gio {
 	private static final Object initLock = new Object();
-	private static boolean jniLoaded;
+	private static volatile boolean jniLoaded;
 	private static final Handler handler = new Handler(Looper.getMainLooper());
 
 	/**
@@ -49,6 +49,11 @@ public final class Gio {
 				((Application)ctx).registerActivityLifecycleCallbacks(new BackgroundCallbacks());
 			}
 		}
+	}
+
+	// loaded reports whether init has run the Go program in this process.
+	static boolean loaded() {
+		return jniLoaded;
 	}
 
 	static private native void runGoMain(byte[] dataDir, Context context);
@@ -102,6 +107,10 @@ public final class Gio {
 
 	static void stopForeground(Context ctx) {
 		ctx.stopService(new Intent(ctx, GioForegroundService.class));
+	}
+
+	static void documentsRootsChanged(Context ctx) {
+		GioDocumentsProvider.rootsChanged(ctx);
 	}
 
 	static void startNetworkWatch(Context ctx) {
