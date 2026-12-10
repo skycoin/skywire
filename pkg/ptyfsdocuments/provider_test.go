@@ -1,0 +1,136 @@
+package ptyfsdocuments
+
+import (
+	"context"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/pkg/sftp"
+	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+)
+
+// sftpServerDial returns a dial func serving the local filesystem over an
+// in-memory pipe, and counts the dials.
+func sftpServerDial(t *testing.T, dials *int) func() (io.ReadWriteCloser, error) {
+	return func() (io.ReadWriteCloser, error) {
+		*dials++
+		client, server := net.Pipe()
+		srv, err := sftp.NewServer(server)
+		require.NoError(t, err)
+		go srv.Serve() //nolint:errcheck
+		return client, nil
+	}
+}
+
+func providerWithRoot(t *testing.T, readOnly bool) (*Provider, string, string, *int) {
+	dir := t.TempDir()
+	pk, _ := cipher.GenerateKeyPair()
+	p := NewProvider()
+	changed := make(chan struct{}, 4)
+	p.RootsChangedNotify(func() { changed <- struct{}{} })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	dials := new(int)
+	m := visorconfig.PtyFsMount{PK: pk, Dir: "/data/peer", RemoteRoot: dir, ReadOnly: readOnly}
+	go func() {
+		defer close(done)
+		require.NoError(t, p.RootRun(ctx, m, sftpServerDial(t, dials)))
+	}()
+	<-changed
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		<-changed
+		require.Empty(t, p.Roots())
+	})
+	roots := p.Roots()
+	require.Len(t, roots, 1)
+	require.Equal(t, pk.String()+":"+dir, roots[0].Summary)
+	return p, roots[0].DocumentID, dir, dials
+}
+
+func TestProviderDocuments(t *testing.T) {
+	p, top, dir, dials := providerWithRoot(t, false)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+
+	d, err := p.Document(top)
+	require.NoError(t, err)
+	require.True(t, d.Dir)
+	require.Equal(t, "peer", d.Name)
+
+	kids, err := p.Children(top)
+	require.NoError(t, err)
+	require.Len(t, kids, 2)
+
+	f, err := p.Open(top+"a.txt", "r")
+	require.NoError(t, err)
+	b := make([]byte, 16)
+	n, err := f.ReadAt(b, 0)
+	require.ErrorIs(t, err, io.EOF)
+	require.Equal(t, "hello", string(b[:n]))
+	require.NoError(t, f.Close())
+
+	id, err := p.Create(top+"sub", "new.txt", false)
+	require.NoError(t, err)
+	require.True(t, p.IsChild(top+"sub", id))
+	require.True(t, p.IsChild(top, id))
+	require.False(t, p.IsChild(top+"su", id))
+	f, err = p.Open(id, "w")
+	require.NoError(t, err)
+	_, err = f.WriteAt([]byte("written"), 0)
+	require.NoError(t, err)
+	require.NoError(t, f.Sync())
+	size, err := f.Size()
+	require.NoError(t, err)
+	require.EqualValues(t, 7, size)
+	require.NoError(t, f.Close())
+	got, err := os.ReadFile(filepath.Join(dir, "sub", "new.txt")) //nolint:gosec // the test's own temp dir
+	require.NoError(t, err)
+	require.Equal(t, "written", string(got))
+
+	id, err = p.Rename(id, "renamed.txt")
+	require.NoError(t, err)
+	require.Equal(t, top+"sub/renamed.txt", id)
+	require.FileExists(t, filepath.Join(dir, "sub", "renamed.txt"))
+
+	_, err = p.Open(top+"../../etc/passwd", "r")
+	require.Error(t, err, "a path cannot climb out of the remote root")
+
+	require.NoError(t, p.Delete(top+"sub"))
+	require.NoDirExists(t, filepath.Join(dir, "sub"))
+	require.Equal(t, 1, *dials)
+}
+
+func TestProviderReadOnly(t *testing.T) {
+	p, top, dir, _ := providerWithRoot(t, true)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o600))
+	_, err := p.Create(top, "b", false)
+	require.Error(t, err)
+	_, err = p.Open(top+"a.txt", "rw")
+	require.Error(t, err)
+	require.Error(t, p.Delete(top+"a.txt"))
+	require.False(t, p.Roots()[0].Writable)
+}
+
+func TestProviderSessionRedial(t *testing.T) {
+	p, top, _, dials := providerWithRoot(t, false)
+	_, err := p.Children(top)
+	require.NoError(t, err)
+	r, _, err := p.resolve(top)
+	require.NoError(t, err)
+	r.mu.Lock()
+	_ = r.client.Close() //nolint:errcheck
+	r.mu.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	_, err = p.Children(top)
+	require.NoError(t, err)
+	require.Equal(t, 2, *dials)
+}

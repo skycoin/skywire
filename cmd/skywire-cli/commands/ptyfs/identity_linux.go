@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && !android
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/identity_linux.go c4-vis-cli
 // destination parsing + identity loading helpers used by the linux

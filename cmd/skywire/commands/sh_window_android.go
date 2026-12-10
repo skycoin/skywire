@@ -29,6 +29,7 @@ func init() {
 		go followNetwork()
 	}
 	launcherShortcutOpen = launcherShortcutRun
+	documentsProviderStart()
 }
 
 // networkRetry is how often an undelivered report is offered again, for
