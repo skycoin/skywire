@@ -59,6 +59,7 @@ Depends: redis
 HTTP Endpoints:
   GET  /health                                Health check
   GET  /dmsg-discovery/entry/{pk}             Get entry by public key
+  GET  /dmsg-discovery/pq-binding/{pk}        First pq binding recorded for a key
   POST /dmsg-discovery/entry/                 Register/update entry
   POST /dmsg-discovery/entry/{pk}             Register/update entry
   DEL  /dmsg-discovery/entry                  Delete entry

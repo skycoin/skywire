@@ -1,6 +1,6 @@
 # Post-Quantum Identity
 
-Status: **proposal.** Nothing here is implemented. Companion to
+Status: **Phase 1 implemented**, the rest is a proposal. Companion to
 [pq-hybrid-noise-handshake.md](pq-hybrid-noise-handshake.md), which protects
 the secrecy of traffic, and [pq-signatures-mldsa.md](pq-signatures-mldsa.md),
 which covers signatures.
@@ -193,16 +193,16 @@ rules, and changing them needs a hard fork.
 
 ## 7. Open questions
 
-- Whether the discovery entry schema can carry the binding without breaking
-  older parsers. [pq-signatures-mldsa.md](pq-signatures-mldsa.md) §8 asks the
-  same question.
 - Which first-contact shape for the standalone host, the extra message or an
   ML-DSA signature (§4).
 - Who the log witnesses are besides transport discovery, and how visors
   compare checkpoints (§5).
 
 The handshake proof, the recovery question and the witness question are now
-answered in §4 and §5.
+answered in §4 and §5. The discovery entry carries the binding as the optional
+field `pq_binding`. The entry signature leaves the field out, so an older
+parser that drops it still verifies the entry, and the binding carries its own
+secp256k1 signature.
 
 ## 8. Prior art
 
