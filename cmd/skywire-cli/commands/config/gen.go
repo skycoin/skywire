@@ -2,6 +2,7 @@
 package cliconfig
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -2849,6 +2850,8 @@ func writeConfigOutput(log *logging.Logger) {
 					jsonData = indented
 				}
 			}
+		} else if regenerate {
+			jsonData = unknownKeysCarry(log, jsonData)
 		}
 		// Write the JSON data back to the file
 		err = os.WriteFile(confPath, jsonData, configFilePerms)
@@ -3205,4 +3208,23 @@ func pqSeedsRetained(old *visorconfig.V1, sk cipher.SecKey) *pqidentity.Seeds {
 		return nil
 	}
 	return old.PQSeeds
+}
+
+// unknownKeysCarry adds the keys of the config being regenerated that this
+// build has no field for, so a newer setting survives `config gen -r`.
+func unknownKeysCarry(log *logging.Logger, jsonData []byte) []byte {
+	prior, err := os.ReadFile(confPath) //nolint:gosec // the config being regenerated
+	if err != nil {
+		return jsonData
+	}
+	merged, err := visorconfig.UnknownKeysCarry(prior, jsonData)
+	if err != nil {
+		log.WithError(err).Warn("Could not keep the unrecognized keys of the old config")
+		return jsonData
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, merged, "", "  "); err != nil {
+		return jsonData
+	}
+	return indented.Bytes()
 }

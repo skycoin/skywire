@@ -2,6 +2,7 @@
 package cliconfig
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/user"
@@ -243,6 +244,13 @@ func saveConfig(conf *visorconfig.V1) {
 	if err := conf.Flush(); err != nil {
 		logger.WithError(err).Fatal("Failed to flush config to file.")
 	}
+	// Flush keeps the unknown keys of the file it overwrites. A separate
+	// input file has its own, which this carries across.
+	if input != "" && input != output {
+		if err := unknownKeysCarryFrom(input, output); err != nil {
+			logger.WithError(err).Warn("Could not keep the unrecognized keys of the input config")
+		}
+	}
 
 	// Print results.
 	j, err := json.MarshalIndent(conf, "", "\t")
@@ -458,4 +466,26 @@ var vpnServerUpdateCmd = &cobra.Command{
 		}
 		saveConfig(conf)
 	},
+}
+
+// unknownKeysCarryFrom adds the keys of the config at from that this build
+// has no field for to the config at to.
+func unknownKeysCarryFrom(from, to string) error {
+	prior, err := os.ReadFile(from) //nolint:gosec // the operator's own config
+	if err != nil {
+		return err
+	}
+	written, err := os.ReadFile(to) //nolint:gosec // the config just written
+	if err != nil {
+		return err
+	}
+	merged, err := visorconfig.UnknownKeysCarry(prior, written)
+	if err != nil {
+		return err
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, merged, "", "\t"); err != nil {
+		return err
+	}
+	return os.WriteFile(to, indented.Bytes(), 0o640) //nolint:gosec // same mode as Common.flush
 }
