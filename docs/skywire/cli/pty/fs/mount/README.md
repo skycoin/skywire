@@ -25,17 +25,19 @@ selected by the target shape and the --standalone flag:
                           skywire cli pty fs mount <pk>@1.2.3.4:2022 ~/mnt/peer
 
 Unified transport (--transport, default auto):
-  auto|dmsg  via-visor bridge (default). dmsg://<pk> selects it too.
+  auto       via-visor, skynet first, then dmsg, as 'pty exec' does.
+  dmsg       via-visor over dmsg. dmsg://<pk> selects it too.
+  skynet     via-visor over a skynet route. skynet://<pk> selects it too.
   tcp        direct-TCP; a <pk>@host:port target (or tcp://<pk>@host:port)
              selects it automatically.
-  skynet     not wired yet (no skynet-via-visor sftp bridge) — errors.
 --standalone still forces the dmsg-standalone client path on a bare <pk>.
 A target scheme that disagrees with an explicit --transport errors.
 
 Runs in the foreground. Send SIGINT (Ctrl-C) or SIGTERM to unmount
 and exit. With --persist the mount is saved in the visor config instead,
-and the visor process mounts it now and at every start (bare <pk> only).
-List or remove saved mounts with 'pty fs mounts'.
+with its transport, and the visor process mounts it now and at every
+start (auto, dmsg or skynet only). List or remove saved mounts with
+'pty fs mounts'.
 
 ## Usage
 
@@ -66,7 +68,7 @@ skywire cli pty fs mount <pk>[@<host>:<port>] <mountpoint>
       --shape              print the output schema skeleton (zero values, all fields) instead of data
   -s, --sk cipher.SecKey   local client SK for the noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
       --timeout int        RPC timeout in seconds (0 = unlimited) (default 30)
-      --transport string   transport: auto|dmsg (via-visor) | tcp (direct, needs a <pk>@host:port target); skynet is not wired, --standalone forces standalone-dmsg (default "auto")
+      --transport string   transport: auto (via-visor, skynet then dmsg) | dmsg | skynet (via-visor) | tcp (direct, needs a <pk>@host:port target); --standalone forces standalone-dmsg (default "auto")
       --tui                browse commands and help interactively
       --via dmsg://<pk>    remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
       --visor-key          borrow the local visor's SK from /opt/skywire/skywire.json for the tcp noise handshake (default true; --sk wins) (default true)

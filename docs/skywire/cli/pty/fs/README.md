@@ -44,7 +44,7 @@ skywire cli pty fs
       --no-visor-key       don't borrow the local visor's SK from /opt/skywire/skywire.json — use --sk or a random one instead
   -p, --port string        default port when the destination omits one (e.g. '<pk>@host' resolves to <pk>@host:<port>) (default "2022")
   -s, --sk cipher.SecKey   local client SK for the noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
-      --transport string   transport: auto|dmsg (via-visor) | tcp (direct, needs a <pk>@host:port target); skynet is not wired, --standalone forces standalone-dmsg (default "auto")
+      --transport string   transport: auto (via-visor, skynet then dmsg) | dmsg | skynet (via-visor) | tcp (direct, needs a <pk>@host:port target); --standalone forces standalone-dmsg (default "auto")
       --visor-key          borrow the local visor's SK from /opt/skywire/skywire.json for the tcp noise handshake (default true; --sk wins) (default true)
 ```
 

@@ -27,10 +27,9 @@ import (
 	"github.com/pkg/sftp"
 	"github.com/spf13/cobra"
 
-	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
+	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/pty"
-	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -60,16 +59,23 @@ mounts it now and after every page reload. List or remove saved mounts with
 	Args:         cobra.ExactArgs(2),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		eff, rest, err := mountTransportResolve(args[0], cmd.Flags().Changed("transport"))
+		if err != nil {
+			return err
+		}
+		if eff == internal.TransportTCP {
+			return fmt.Errorf("ptyfs: a browser visor mounts through the visor; use --transport auto, dmsg or skynet")
+		}
 		if mountPersist {
-			m, err := mountsEntry(args[0], args[1], mountRemoteRoot, mountReadOnly)
+			m, err := mountsEntry(rest, args[1], mountRemoteRoot, mountReadOnly, eff)
 			if err != nil {
 				return err
 			}
 			return mountsSave(cmd, m)
 		}
 		var rPK cipher.PubKey
-		if err := rPK.Set(args[0]); err != nil {
-			return fmt.Errorf("ptyfs: %q is not a public key: %w", args[0], err)
+		if err := rPK.Set(rest); err != nil {
+			return fmt.Errorf("ptyfs: %q is not a public key: %w", rest, err)
 		}
 		dir, err := filepath.Abs(args[1])
 		if err != nil {
@@ -79,9 +85,9 @@ mounts it now and after every page reload. List or remove saved mounts with
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		m := &browserMount{pk: rPK, root: mountRemoteRoot, ro: mountReadOnly, dial: bridgeDial(rPK), files: map[int]*mountedFile{}}
+		m := &browserMount{pk: rPK, root: mountRemoteRoot, ro: mountReadOnly, dial: bridgeSftpDial(eff, rPK), files: map[int]*mountedFile{}}
 		return m.run(ctx, dir, func() {
-			fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: mounted %s -> %s (remote-root=%s)\n", dir, rPK, mountRemoteRoot) //nolint:errcheck
+			fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: mounted %s -> %s (remote-root=%s, transport=%s)\n", dir, rPK, mountRemoteRootOf(visorconfig.PtyFsMount{RemoteRoot: mountRemoteRoot}), eff) //nolint:errcheck
 		})
 	},
 }
@@ -89,19 +95,20 @@ mounts it now and after every page reload. List or remove saved mounts with
 // MountRun mounts m for the visor (visor.Options.PtyFsMountRun). dial opens
 // the visor's own stream to the peer's pty port.
 func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Conn, error)) error {
-	bm := &browserMount{pk: m.PK, root: mountRemoteRootOf(m), ro: m.ReadOnly, dial: dial, files: map[int]*mountedFile{}}
-	return bm.run(ctx, m.Dir, func() {})
-}
-
-// bridgeDial reaches the peer's pty port through the local visor.
-func bridgeDial(pk cipher.PubKey) func() (net.Conn, error) {
-	return func() (net.Conn, error) {
-		conn, err := clirpc.BridgeConn(0 /* dmsg */, pk, skyenv.DmsgPtyPort)
+	sftpDial := func() (io.ReadWriteCloser, error) {
+		conn, err := dial()
 		if err != nil {
-			return nil, fmt.Errorf("ptyfs: bridge through the local visor: %w", err)
+			return nil, err
 		}
-		return conn, nil
+		rwc, err := pty.OpenSftpConn(conn)
+		if err != nil {
+			_ = conn.Close() //nolint:errcheck
+			return nil, err
+		}
+		return rwc, nil
 	}
+	bm := &browserMount{pk: m.PK, root: mountRemoteRootOf(m), ro: m.ReadOnly, dial: sftpDial, files: map[int]*mountedFile{}}
+	return bm.run(ctx, m.Dir, func() {})
 }
 
 // run mounts at dir and blocks until it is unmounted or ctx ends.
@@ -174,7 +181,7 @@ type browserMount struct {
 	pk   cipher.PubKey
 	root string
 	ro   bool
-	dial func() (net.Conn, error) // a stream to the peer's pty port
+	dial func() (io.ReadWriteCloser, error) // the peer's sftp subsystem
 
 	mu    sync.Mutex
 	c     *sftp.Client
@@ -196,13 +203,8 @@ func (m *browserMount) client() (*sftp.Client, error) {
 	if m.c != nil {
 		return m.c, nil
 	}
-	conn, err := m.dial()
+	rwc, err := m.dial()
 	if err != nil {
-		return nil, err
-	}
-	rwc, err := pty.OpenSftpConn(conn)
-	if err != nil {
-		_ = conn.Close() //nolint:errcheck
 		return nil, err
 	}
 	c, err := sftp.NewClientPipe(rwc, rwc)

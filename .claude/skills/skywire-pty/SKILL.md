@@ -22,7 +22,7 @@ Key addressed remote access over the dmsgpty subsystem. It is noise authenticate
 ## Transport
 Exec, start, shell, fs and `dmsg scp` take `--transport auto|dmsg|skynet|tcp`. A target can also select it: `dmsg://<pk>`, `skynet://<pk>` or `tcp://<pk>@host:port`. A scheme that disagrees with `--transport` is an error.
 - exec supports all four. `auto` tries skynet first and falls back to dmsg.
-- shell is direct TCP only. start supports auto, dmsg and tcp. fs mount supports auto, dmsg and tcp, and skynet is not wired.
+- shell is direct TCP only. start supports auto, dmsg and tcp. fs mount supports auto, dmsg, skynet and tcp, and auto tries skynet then dmsg. A saved mount (--persist) keeps its transport.
 - `dmsg` needs no route or transport setup. It is the best choice for one off commands and for fan out to many hosts. Pass it explicitly, because `auto` picks skynet.
 - `skynet` rides a route. It is fast only when the route is one direct transport of a solid type (stcpr, sudph, stcp). Over a multi hop route, a webrtc hop or a dmsg transport it can take tens of seconds.
 - When dmsg times out and a direct transport exists, try `skynet://<pk>` before raising the timeout.

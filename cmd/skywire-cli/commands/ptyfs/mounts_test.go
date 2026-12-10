@@ -32,17 +32,18 @@ func TestMountsArgsParse(t *testing.T) {
 
 func TestMountsEntry(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
-	m, err := mountsEntry(pk.Hex(), "/mnt/peer/", "/", true)
+	m, err := mountsEntry(pk.Hex(), "/mnt/peer/", "/", true, "auto")
 	require.NoError(t, err)
 	want, err := filepath.Abs("/mnt/peer")
 	require.NoError(t, err)
 	require.Equal(t, visorconfig.PtyFsMount{PK: pk, Dir: want, ReadOnly: true}, m)
 
-	m, err = mountsEntry(pk.Hex(), "/mnt/peer", "/srv", false)
+	m, err = mountsEntry(pk.Hex(), "/mnt/peer", "/srv", false, "skynet")
 	require.NoError(t, err)
 	require.Equal(t, "/srv", m.RemoteRoot)
+	require.Equal(t, "skynet", m.Transport)
 
-	_, err = mountsEntry(pk.Hex()+"@1.2.3.4:2022", "/mnt/peer", "/", false)
+	_, err = mountsEntry(pk.Hex()+"@1.2.3.4:2022", "/mnt/peer", "/", false, "auto")
 	require.Error(t, err, "a tcp target cannot be saved")
 }
 
@@ -52,7 +53,7 @@ func TestMountsRender(t *testing.T) {
 	out := mountsRender([]visorconfig.PtyFsMount{{PK: pk, Dir: "/mnt/a", ReadOnly: true}})
 	require.Contains(t, out, pk.Hex())
 	require.Contains(t, out, "/mnt/a")
-	require.Regexp(t, `/mnt/a\s+`+pk.Hex()+`\s+/\s+ro`, out)
+	require.Regexp(t, `/mnt/a\s+`+pk.Hex()+`\s+/\s+ro\s+auto`, out)
 	require.Contains(t, mountsRender(nil), "no saved mounts")
 }
 

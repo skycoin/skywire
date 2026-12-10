@@ -82,7 +82,7 @@ func TestPtyFsMounts(t *testing.T) {
 	require.Equal(t, 3, calls, "two failures, then mounted")
 
 	api := ptyWhitelistOverRPC(t, v)
-	b := visorconfig.PtyFsMount{PK: pk, Dir: ptyFsMountTestDir("b"), ReadOnly: true}
+	b := visorconfig.PtyFsMount{PK: pk, Dir: ptyFsMountTestDir("b"), ReadOnly: true, Transport: visorconfig.PtyFsMountTransportSkynet}
 	raw, err := json.Marshal([]visorconfig.PtyFsMount{a, b})
 	require.NoError(t, err)
 	_, err = api.SetConfigFields(map[string]json.RawMessage{"pty_fs_mounts": raw})
@@ -108,6 +108,7 @@ func TestPtyFsMounts(t *testing.T) {
 	for _, bad := range []string{
 		`[{"pk":"` + pk.Hex() + `","dir":"rel"}]`,
 		`[{"dir":"/mnt/c"}]`,
+		`[{"pk":"` + pk.Hex() + `","dir":"/mnt/c","transport":"tcp"}]`,
 		`[{"pk":"` + pk.Hex() + `","dir":"/mnt/c"},{"pk":"` + pk.Hex() + `","dir":"/mnt/c/"}]`,
 	} {
 		_, err = api.SetConfigFields(map[string]json.RawMessage{"pty_fs_mounts": json.RawMessage(bad)})

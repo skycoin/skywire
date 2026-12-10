@@ -81,7 +81,8 @@ func mountsArgsParse(args []string) (string, string, error) {
 }
 
 // mountsEntry builds a saved mount from the mount command's arguments.
-func mountsEntry(pkArg, dirArg, remoteRoot string, readOnly bool) (visorconfig.PtyFsMount, error) {
+// transport is auto, dmsg or skynet; auto is saved as empty.
+func mountsEntry(pkArg, dirArg, remoteRoot string, readOnly bool, transport string) (visorconfig.PtyFsMount, error) {
 	var pk cipher.PubKey
 	if err := pk.Set(strings.TrimSpace(pkArg)); err != nil {
 		return visorconfig.PtyFsMount{}, fmt.Errorf("ptyfs: --persist needs a bare public key target: %w", err)
@@ -93,7 +94,10 @@ func mountsEntry(pkArg, dirArg, remoteRoot string, readOnly bool) (visorconfig.P
 	if remoteRoot == "/" {
 		remoteRoot = ""
 	}
-	return visorconfig.PtyFsMount{PK: pk, Dir: dir, RemoteRoot: remoteRoot, ReadOnly: readOnly}, nil
+	if transport == visorconfig.PtyFsMountTransportAuto {
+		transport = ""
+	}
+	return visorconfig.PtyFsMount{PK: pk, Dir: dir, RemoteRoot: remoteRoot, ReadOnly: readOnly, Transport: transport}, nil
 }
 
 func mountRemoteRootOf(m visorconfig.PtyFsMount) string {
@@ -109,14 +113,21 @@ func mountsRender(mounts []visorconfig.PtyFsMount) string {
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "DIR\tPK\tREMOTE ROOT\tMODE") //nolint:errcheck
+	fmt.Fprintln(w, "DIR\tPK\tREMOTE ROOT\tMODE\tTRANSPORT") //nolint:errcheck
 	for _, m := range mounts {
 		mode := "rw"
 		if m.ReadOnly {
 			mode = "ro"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", m.Dir, m.PK.Hex(), mountRemoteRootOf(m), mode) //nolint:errcheck
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", m.Dir, m.PK.Hex(), mountRemoteRootOf(m), mode, mountTransportOf(m)) //nolint:errcheck
 	}
 	w.Flush() //nolint:errcheck,gosec
 	return b.String()
+}
+
+func mountTransportOf(m visorconfig.PtyFsMount) string {
+	if m.Transport == "" {
+		return visorconfig.PtyFsMountTransportAuto
+	}
+	return m.Transport
 }

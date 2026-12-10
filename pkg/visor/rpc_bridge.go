@@ -10,7 +10,8 @@
 //
 //	6 bytes — magic ("SKYBRI"). cmux peeks this but doesn't
 //	          consume it, so we read all 42 bytes ourselves.
-//	1 byte  — scheme: 0 = dmsg, 1 = skynet, 2 = hypervisor (rpc_tunnel.go)
+//	1 byte  — scheme: 0 = dmsg, 1 = skynet, 2 = hypervisor (rpc_tunnel.go),
+//	          3 = skynet route to the port (pty fs mount)
 //	33 bytes — target visor PK
 //	2 bytes — little-endian uint16. Dmsg port for scheme=0
 //	          (typically DmsgVisorRPCPort = 57). Ignored for
@@ -55,6 +56,9 @@ const (
 	// bridgeSchemeHypervisor reaches a visor attached to this hypervisor
 	// through the RPC conn the hypervisor already holds to it.
 	bridgeSchemeHypervisor byte = 2
+	// bridgeSchemePortSkynet reaches the target port over a skynet route,
+	// the dialer `pty exec --transport skynet` uses. No dmsg fallback.
+	bridgeSchemePortSkynet byte = 3
 
 	// bridgeHeaderSize = 6 magic + 1 scheme + 33 PK + 2 port = 42.
 	bridgeHeaderSize = 42
@@ -158,6 +162,8 @@ func handleBridgeConn(ctx context.Context, log *logging.Logger, tcpConn net.Conn
 		stream, err = openSkynetStream(v, targetPK)
 	case bridgeSchemeHypervisor:
 		stream, err = v.rpcTunnelDial(targetPK)
+	case bridgeSchemePortSkynet:
+		stream, err = v.dialPortSkynet(ctx, targetPK, targetPort)
 	default:
 		log.WithField("scheme", scheme).Warn("rpc bridge: unsupported scheme")
 		return
@@ -203,6 +209,35 @@ func openDmsgStream(ctx context.Context, dmsgC *dmsg.Client, targetPK cipher.Pub
 		return nil, err
 	}
 	return stream, nil
+}
+
+// dialPortSkynet opens a skynet route to targetPK:targetPort with the pty
+// skynet dialer. ctx bounds the conn's life; the dial alone is capped at
+// bridgeDialTimeout.
+func (v *Visor) dialPortSkynet(ctx context.Context, targetPK cipher.PubKey, targetPort uint16) (net.Conn, error) {
+	dialCtx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(bridgeDialTimeout, cancel)
+	conn, err := skywireDialer{ensureTransport: v.ensureFastTransport}.DialStream(dialCtx, targetPK, targetPort)
+	if err != nil || !timer.Stop() {
+		cancel()
+		if err == nil {
+			_ = conn.Close() //nolint:errcheck,gosec
+			err = context.DeadlineExceeded
+		}
+		return nil, err
+	}
+	return &connCancel{Conn: conn, cancel: cancel}, nil
+}
+
+// connCancel releases its dial context when the conn closes.
+type connCancel struct {
+	net.Conn
+	cancel context.CancelFunc
+}
+
+func (c *connCancel) Close() error {
+	c.cancel()
+	return c.Conn.Close()
 }
 
 // openSkynetStream opens a VStream via the visor's transport-RPC
