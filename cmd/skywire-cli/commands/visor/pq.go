@@ -21,7 +21,8 @@ import (
 
 var pqDiscoveryURL string
 
-func init() {
+// pqCommandsAdd adds the pq commands to RootCmd.
+func pqCommandsAdd() {
 	pqCheckCmd.Flags().StringVar(&pqDiscoveryURL, "url", deployment.Prod.DmsgDiscovery, "dmsg discovery url")
 	pqCmd.AddCommand(pqBindingCmd, pqCheckCmd)
 	RootCmd.AddCommand(pqCmd)
@@ -91,7 +92,8 @@ var pqCheckCmd = &cobra.Command{
 	Long: `Fetch the first post-quantum binding dmsg discovery recorded for a key,
 check its signature and that it binds that key, and print its ID.
 
-Resolves over RPC -> dmsg -> HTTP, so a dmsg:// --url works too.`,
+Fetches over dmsg through the visor RPC. --url takes a dmsg:// address or a
+deployment URL that maps to one.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		pk := internal.ParsePK(cmd.Flags(), "public-key", args[0])

@@ -1,4 +1,4 @@
-// Package api pkg/dmsg/discovery/api/pq_binding.go c1-net-dmsg
+// Package api pkg/dmsg/discovery/api/pq_binding.go c3-net-discovery
 //
 // The first pq binding published for a key is kept and never replaced
 // (docs/design/pq-identity.md §5, Phase 1).
