@@ -9,7 +9,7 @@ require (
 	github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340
 	github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7
 	github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf
-	github.com/0magnet/bottle v0.0.1-0.20261204170620-754a3da38e36
+	github.com/0magnet/bottle v0.0.1-0.20261210171325-9462206cff50
 	github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
 	github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 	github.com/0magnet/desk v0.0.3-0.20261209192150-55a63b741eb7
@@ -32,7 +32,7 @@ require (
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936
 	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261209191923-0fd131e4f716
+	github.com/0magnet/websh v0.0.1-0.20261210171359-fa6d35125c95
 	github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
 	github.com/0magnet/winbox-go v0.0.1-0.20261209190905-4d4320174f0a
 	github.com/0magnet/wisp v0.0.0-20261209190820-ac4d618abf8a

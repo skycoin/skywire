@@ -27,6 +27,10 @@ func DeskBootJS() []byte { return browseui.DeskBootJS() }
 // Re-exported from the browseui leaf like BrowseJS.
 func VNetSWJS() []byte { return browseui.VNetSWJS() }
 
+// FSBridgeJS is bottle's fsbridge.js, served beside the desk pages as
+// /fsbridge.js for the programs the desk shell runs in a Worker.
+func FSBridgeJS() []byte { return browseui.FSBridgeJS() }
+
 // ExecWorkerJS is the worker bundle served beside the desk pages as
 // /skywire-worker.js — the thread every skywire COMMAND runs on, so the visor's
 // Go runtime is not the thing scheduling on the page's main thread. Re-exported

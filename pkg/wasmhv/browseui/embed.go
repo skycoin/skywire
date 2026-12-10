@@ -123,6 +123,9 @@ var BrowseJS = func() []byte {
 		hvwsClientJS,
 		hvwsVNetJS,
 		bottle.ProcJS(),
+		// The page end of a program the shell runs in a Worker: it answers
+		// the child's filesystem calls over a MessagePort.
+		bottle.FSBridgeJS(),
 		fsTreeJS,
 		skywireExecJS,
 		// Directly after it: the shim that can REPLACE it with a worker-hosted
@@ -182,6 +185,10 @@ var ExecWorkerJS = func() []byte {
 // table, and the nested browser loads in-page servers (the hypervisor UI)
 // with native resolution instead of the transcoder.
 func VNetSWJS() []byte { return bottle.VNetSWJS() }
+
+// FSBridgeJS is bottle's fsbridge.js, served beside each desk page. A program
+// the desk shell runs in a Worker loads it there to reach the page's files.
+func FSBridgeJS() []byte { return bottle.FSBridgeJS() }
 
 // COISWJS and COIRegisterJS are bottle's cross-origin-isolation pair, served
 // beside a desk page that a STATIC host publishes — the docs site on GitHub

@@ -791,9 +791,11 @@
 	// its stdio and cwd juggling correct — and what makes a long compile freeze
 	// the tab for the length of the build. spawnWorker runs the same child in a
 	// Worker instead. The child keeps the parent's filesystem: fsbridge hands it
-	// a blocking, synchronous view of the page's jsfs, which is exactly the
-	// contract Go's syscall layer expects, so `go build` in a worker still sees
-	// the files the shell wrote a moment ago on the main thread.
+	// a blocking, synchronous view of the page's jsfs, so `go build` in a worker
+	// still sees the files the shell wrote a moment ago on the main thread. That
+	// view needs a SharedArrayBuffer. On a page without cross-origin isolation a
+	// Go child gets fsbridge's MessagePort view instead, and a TinyGo child,
+	// whose runtime cannot wait on a callback, is refused.
 	//
 	// Two things do NOT cross the bridge:
 	//   - stdout/stderr, which post back as messages and are handed to this
@@ -829,7 +831,8 @@ self.onmessage = async (ev) => {
     // The filesystem before the loader: TinyGo's decides when it loads whether
     // there is a globalThis.fs, and without one answers every file call ENOSYS.
     importScripts(m.assets.fsbridge);
-    fsbridge.install(m.sab, { cwd: m.cwd });
+    if (m.sab) fsbridge.install(m.sab, { cwd: m.cwd });
+    else await fsbridge.installAsync(m.fsPort, { cwd: m.cwd });
     importScripts(m.assets.wasmExec);
 
     // stdout/stderr go home as messages, not through the filesystem. The buffer
@@ -901,10 +904,11 @@ self.onmessage = async (ev) => {
 		opts = opts || {};
 		const argv = opts.argv || [];
 		if (!argv.length) throw new Error('proc.spawnWorker: empty argv');
-		if (typeof SharedArrayBuffer === 'undefined' || !globalThis.crossOriginIsolated) {
-			throw new Error('proc.spawnWorker: needs cross-origin isolation (COOP/COEP) for SharedArrayBuffer');
-		}
 		if (!globalThis.fsbridge) throw new Error('proc.spawnWorker: fsbridge.js not loaded');
+		// Without cross-origin isolation there is no SharedArrayBuffer, so the
+		// child reaches jsfs over a MessagePort instead. Only Go's runtime can
+		// use that, see fsbridge.clientAsync.
+		const shared = typeof SharedArrayBuffer !== 'undefined' && !!globalThis.crossOriginIsolated;
 
 		const cwd = opts.cwd || jsfs.getCwd();
 		const env = Object.assign({}, opts.env || {});
@@ -933,8 +937,15 @@ self.onmessage = async (ev) => {
 		let stdinR = -1, stdinW = -1;
 		if (opts.stdin === "pipe") [stdinR, stdinW] = jsfs.pipe();
 
-		const sab = new SharedArrayBuffer(opts.sabBytes || (1 << 20));
-		const stopServing = globalThis.fsbridge.serve(sab);
+		let sab = null, fsPort = null, stopServing;
+		if (shared) {
+			sab = new SharedArrayBuffer(opts.sabBytes || (1 << 20));
+			stopServing = globalThis.fsbridge.serve(sab);
+		} else {
+			const ch = new MessageChannel();
+			stopServing = globalThis.fsbridge.serveAsync(ch.port1);
+			fsPort = ch.port2;
+		}
 		const w = new Worker(workerBlobURL());
 		let settled = false;
 
@@ -982,8 +993,15 @@ self.onmessage = async (ev) => {
 				}
 				const mod = await resolveModule(prog);
 				const kind = kindOf(mod);
+				if (kind === 'tinygo' && !sab) {
+					throw new Error(argv[0] + ': a TinyGo program needs cross-origin isolation to run in a worker');
+				}
 				const loader = kind === 'tinygo' ? assets.wasmExecTinyGo : (assets.wasmExecGo || assets.wasmExec);
-				w.postMessage({ sab, mod, argv: argv.slice(), env, cwd, stdinFd: stdinR, assets: Object.assign({}, assets, { wasmExec: loader }) });
+				// The worker runs from a blob: URL, which cannot resolve a relative path.
+				const absolute = (u) => (u && globalThis.location ? new URL(u, globalThis.location.href).href : u);
+				const msg = { sab, fsPort, mod, argv: argv.slice(), env, cwd, stdinFd: stdinR,
+					assets: { fsbridge: absolute(assets.fsbridge), wasmExec: absolute(loader) } };
+				w.postMessage(msg, fsPort ? [fsPort] : []);
 			} catch (e) {
 				myStdio.stderr(new TextEncoder().encode('proc: ' + ((e && e.message) || e) + '\n'));
 				w.dispatchEvent(new ErrorEvent('error', { message: String((e && e.message) || e) }));

@@ -81,6 +81,10 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			// served by `hv serve`.
 			serveJS(w, browseui.VNetSWJS())
 			return
+		case "/fsbridge.js":
+			// Loaded by a program the desk shell runs in a Worker (bottle proc.js).
+			serveJS(w, browseui.FSBridgeJS())
+			return
 		case "/wasm_exec.js":
 			// Go's loader for the one command module below (a std-Go build,
 			// so std-Go's wasm_exec.js; the two are a pair).

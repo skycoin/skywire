@@ -225,6 +225,8 @@ func ServeWasm(ctx context.Context, cfg WasmServeConfig) error {
 	// page's virtual loopback, so the nested browser renders in-page servers
 	// (the hypervisor UI SPA) natively. Must live beside the pages (scope cap).
 	serveBytes("/vnet-sw.js", "text/javascript", wasmhv.VNetSWJS())
+	// Loaded by a program the desk shell runs in a Worker (bottle proc.js).
+	serveBytes("/fsbridge.js", "text/javascript", wasmhv.FSBridgeJS())
 	// A /vnet/ request that reached the server bypassed the worker (a hard
 	// reload, or a first visit); send it back through the worker.
 	mux.HandleFunc("/vnet/", wasmhv.ServeVNetFallback)

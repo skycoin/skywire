@@ -71,8 +71,8 @@ github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7 h1:9a7SfXmiqCTJqQm
 github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7/go.mod h1:N+N7Z/3Srw8SiNpvPdN1Y5AFuHClZw0k0+H3F4fq/p0=
 github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf h1:8loCRR5zpFciDp/cTm8K1zAki4jElVtslgxf3xytE54=
 github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf/go.mod h1:fXaS+dltJcAnMAHKz1LR5X4/hE+S3QoxlMgni9wlVhw=
-github.com/0magnet/bottle v0.0.1-0.20261204170620-754a3da38e36 h1:Nxk+w53tQO36SpY+Fh+OPhGxTOG3SjsbkiXvMH4UIoQ=
-github.com/0magnet/bottle v0.0.1-0.20261204170620-754a3da38e36/go.mod h1:02z8sWzqF3QH4SjMxnx5bnysFUqsw9CdUTtIj+CIxkw=
+github.com/0magnet/bottle v0.0.1-0.20261210171325-9462206cff50 h1:Pnd9wvZd8MhMwZRemfahJJE/8LykPLFeC9NMjxRw02c=
+github.com/0magnet/bottle v0.0.1-0.20261210171325-9462206cff50/go.mod h1:02z8sWzqF3QH4SjMxnx5bnysFUqsw9CdUTtIj+CIxkw=
 github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a h1:PQqmLJhqdNtUoPmQIcGsBvRij8mCubbR5Y8CwVsgwG0=
 github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a/go.mod h1:14giSX+Gl0QaGAFGuYXOP4OUufbXkW9CDmZdhKei4rI=
 github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42 h1:8DIC6k853/vys751iTolBbp3AwWXHGoPRF6rxF0Cu1g=
@@ -123,8 +123,8 @@ github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936 h1:g9wpVsl/gZAI
 github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936/go.mod h1:3bDNh9rnhLlVNfUdCogA4rkKly5gq7f07mk9QVPZdhA=
 github.com/0magnet/webrtc/v4 v4.2.30 h1:ROzuk9wGom06e3n0o0ps/ndXt53pKJD0vc1hnkW7GH8=
 github.com/0magnet/webrtc/v4 v4.2.30/go.mod h1:7rxAbdHoW8d/RoEj66+ENHegNHYXxT7Au7ZYAwt0hEQ=
-github.com/0magnet/websh v0.0.1-0.20261209191923-0fd131e4f716 h1:ZYRBk0gXv1yZC5VVM0BbuVuXYoeGjXUmwKIQnWg/WXs=
-github.com/0magnet/websh v0.0.1-0.20261209191923-0fd131e4f716/go.mod h1:mjG0NCDatMFbgs4/RKguUufToi0jvuntfie5PpMOUuc=
+github.com/0magnet/websh v0.0.1-0.20261210171359-fa6d35125c95 h1:TFnhKhpNk2VTp+yrob+mPXiRjnr2O4SjjnxvEW0x+7s=
+github.com/0magnet/websh v0.0.1-0.20261210171359-fa6d35125c95/go.mod h1:ByGfmA2rhvd30s3zfmwOSMZand4Q5C5cCSFFdR+7qgc=
 github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9 h1:U/tgLaBB/YB+c5GBv9NvCOarQgk4qa018musgrXYVMw=
 github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9/go.mod h1:3aUbMX0qzOvfJ7m9F73pHuJ5+7oMAeFhPclsowa0LdY=
 github.com/0magnet/winbox-go v0.0.1-0.20261209190905-4d4320174f0a h1:NqDekYSGbP8svrGOSKjvH24dk9cDYn9MLfDMCpy5Qww=
