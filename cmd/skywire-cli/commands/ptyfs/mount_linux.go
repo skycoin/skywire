@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && !android
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/mount_linux.go c4-vis-cli
 // FUSE mount + unmount for the ptyfs subsystem. Maps each FUSE op
