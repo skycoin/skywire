@@ -137,6 +137,9 @@ fleet only through a release, so "shipped" and "deployed" differ by weeks.
   Verified: two `NewPrivateKey` calls with the same seed produce identical
   public keys.
 
+  A key derived this way gives no identity protection, because recovering the
+  secp256k1 secret key also yields it. See [pq-identity.md](pq-identity.md) §3.
+
   The relevant API is `mldsa.MLDSA44()` / `MLDSA65()` / `MLDSA87()` returning
   `Parameters`, then `GenerateKey(params)` or `NewPrivateKey(params, seed)`.
 
