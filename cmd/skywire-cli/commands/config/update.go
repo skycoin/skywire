@@ -253,11 +253,27 @@ func saveConfig(conf *visorconfig.V1) {
 	}
 
 	// Print results.
-	j, err := json.MarshalIndent(conf, "", "\t")
+	j, err := json.Marshal(conf)
 	if err != nil {
 		logger.WithError(err).Fatal("Could not unmarshal json.")
 	}
-	logger.Infof("Updated file '%s' to: %s", output, j)
+	logger.Infof("Updated file '%s' to: %s", output, configSecretsRedact(j))
+}
+
+// configSecretsRedact returns a config as indented JSON without sk and
+// pq_seeds, the fields config show leaves out too.
+func configSecretsRedact(raw []byte) []byte {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	delete(m, "sk")
+	delete(m, "pq_seeds")
+	out, err := json.MarshalIndent(m, "", "\t")
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 func initUpdate() (conf *visorconfig.V1) {
