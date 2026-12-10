@@ -1,9 +1,8 @@
 package pqidentity
 
 import (
-	"crypto/mldsa"
-	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,89 +14,115 @@ import (
 	"github.com/skycoin/skywire/pkg/pqbinding"
 )
 
-func TestFileLoadOrCreateThenReload(t *testing.T) {
+// Rebuilding from the same seeds gives byte-identical content and the same ID.
+func TestSeedsIdentityDeterministic(t *testing.T) {
+	pk, sk := cipher.GenerateKeyPair()
+	seeds, recoverySeed, err := SeedsGenerate()
+	require.NoError(t, err)
+	require.Len(t, recoverySeed, 32)
+
+	a, err := seeds.Identity(sk)
+	require.NoError(t, err)
+	require.NoError(t, a.Binding.Verify())
+	require.Equal(t, pk, a.Binding.PK)
+
+	// A JSON round trip, as through the config file.
+	raw, err := json.Marshal(seeds)
+	require.NoError(t, err)
+	var reread Seeds
+	require.NoError(t, json.Unmarshal(raw, &reread))
+	b, err := reread.Identity(sk)
+	require.NoError(t, err)
+	require.True(t, a.Binding.SameContent(b.Binding))
+	require.Equal(t, a.Binding.ContentHash(), b.Binding.ContentHash())
+	require.Equal(t, a.Binding.MLDSASignature, b.Binding.MLDSASignature)
+	require.Equal(t, a.Binding.ID(), b.Binding.ID())
+	require.Equal(t, a.Binding.MLKEMKey, b.MLKEMKey().EncapsulationKey().Bytes())
+
+	unsigned, err := reread.Unsigned(pk)
+	require.NoError(t, err)
+	require.True(t, unsigned.SameContent(a.Binding))
+}
+
+func TestSeedsHiddenFromFormatting(t *testing.T) {
+	seeds, _, err := SeedsGenerate()
+	require.NoError(t, err)
+	for _, s := range []string{fmt.Sprint(seeds), fmt.Sprint(*seeds), fmt.Sprintf("%v %+v %#v %s", seeds, *seeds, *seeds, seeds)} {
+		require.NotContains(t, s, seeds.MLKEM)
+		require.NotContains(t, s, seeds.MLDSA)
+	}
+}
+
+func TestSeedsMalformed(t *testing.T) {
+	_, sk := cipher.GenerateKeyPair()
+	seeds, _, err := SeedsGenerate()
+	require.NoError(t, err)
+	bad := *seeds
+	bad.MLDSA = bad.MLDSA[:10]
+	_, err = bad.Identity(sk)
+	require.ErrorIs(t, err, ErrSeeds)
+	bad = *seeds
+	bad.MLKEM = "zz"
+	_, err = bad.Identity(sk)
+	require.ErrorIs(t, err, ErrSeeds)
+}
+
+func TestRecoveryFileRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	pk, _ := cipher.GenerateKeyPair()
+	seeds, recoverySeed, err := SeedsGenerate()
+	require.NoError(t, err)
+
+	path := RecoveryFileFree(dir, seeds.RecoveryDigest)
+	require.Equal(t, filepath.Join(dir, RecoveryFileName), path)
+	require.NoError(t, RecoveryFileWrite(path, pk, recoverySeed))
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+	rk, err := RecoveryFileRead(path)
+	require.NoError(t, err)
+	require.Equal(t, pk, rk.PK)
+	require.Equal(t, seeds.RecoveryDigest, rk.Digest)
+	require.Equal(t, seeds.RecoveryDigest, pqbinding.RecoveryDigestOf(rk.Key.PublicKey().Bytes()))
+
+	// A recovery file is never overwritten.
+	require.Error(t, RecoveryFileWrite(path, pk, recoverySeed))
+	other := RecoveryFileFree(dir, pqbinding.Digest{9})
+	require.NotEqual(t, path, other)
+	require.Contains(t, other, pqbinding.Digest{9}.Hex())
+}
+
+// A pq-identity.json from a develop build gives back its seeds.
+func TestLegacyFileRead(t *testing.T) {
 	dir := t.TempDir()
 	pk, sk := cipher.GenerateKeyPair()
-
-	id, created, err := FileLoadOrCreate(dir, sk)
+	seeds, _, err := SeedsGenerate()
 	require.NoError(t, err)
-	require.True(t, created)
-	require.Equal(t, pk, id.Binding.PK)
-	require.NoError(t, id.Binding.Verify())
-
-	if runtime.GOOS != "windows" {
-		for _, name := range []string{KeyFileName, RecoveryFileName} {
-			info, err := os.Stat(filepath.Join(dir, name))
-			require.NoError(t, err)
-			require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), name)
-		}
+	legacy := map[string]any{
+		"mlkem768_seed":   seeds.MLKEM,
+		"mldsa65_seed":    seeds.MLDSA,
+		"recovery_digest": seeds.RecoveryDigest,
+		"binding":         map[string]any{"label": "skywire-pq-binding-v1", "pk": pk, "timestamp": 1765000000},
 	}
+	raw, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, LegacyFileName), raw, 0o600))
 
-	again, created, err := FileLoadOrCreate(dir, sk)
+	got, err := LegacyFileRead(dir, pk)
 	require.NoError(t, err)
-	require.False(t, created)
-	require.True(t, again.Binding.SameContent(id.Binding))
-	require.Equal(t, id.Binding.Signature, again.Binding.Signature, "the stored binding is reused, not re-signed")
-	require.Equal(t, id.Binding.ID(), again.Binding.ID())
+	require.Equal(t, *seeds, *got)
+	a, err := seeds.Identity(sk)
+	require.NoError(t, err)
+	b, err := got.Identity(sk)
+	require.NoError(t, err)
+	require.True(t, a.Binding.SameContent(b.Binding))
 
-	kem, err := again.MLKEMKey()
-	require.NoError(t, err)
-	require.Equal(t, id.Binding.MLKEMKey, kem.EncapsulationKey().Bytes())
-
-	// The recovery file holds the key whose digest is bound, and the key file does not.
-	raw, err := os.ReadFile(filepath.Join(dir, RecoveryFileName)) //nolint:gosec
-	require.NoError(t, err)
-	var rf recoveryFile
-	require.NoError(t, json.Unmarshal(raw, &rf))
-	seed, err := hex.DecodeString(rf.MLDSASeed)
-	require.NoError(t, err)
-	recovery, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seed)
-	require.NoError(t, err)
-	require.Equal(t, id.Binding.RecoveryDigest, pqbinding.RecoveryDigestOf(recovery.PublicKey().Bytes()))
-	keyRaw, err := os.ReadFile(filepath.Join(dir, KeyFileName)) //nolint:gosec
-	require.NoError(t, err)
-	require.NotContains(t, string(keyRaw), rf.MLDSASeed)
-}
-
-func TestFileLoadOrCreateRefusesAnotherKey(t *testing.T) {
-	dir := t.TempDir()
-	_, sk := cipher.GenerateKeyPair()
-	_, _, err := FileLoadOrCreate(dir, sk)
-	require.NoError(t, err)
-
-	_, other := cipher.GenerateKeyPair()
-	_, _, err = FileLoadOrCreate(dir, other)
+	other, _ := cipher.GenerateKeyPair()
+	_, err = LegacyFileRead(dir, other)
 	require.ErrorIs(t, err, ErrKeyMismatch)
-}
 
-func TestFileLoadOrCreateNeverOverwritesRecovery(t *testing.T) {
-	dir := t.TempDir()
-	_, sk := cipher.GenerateKeyPair()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, RecoveryFileName), []byte("keep"), 0o600))
-	_, _, err := FileLoadOrCreate(dir, sk)
-	require.Error(t, err)
-	raw, err := os.ReadFile(filepath.Join(dir, RecoveryFileName)) //nolint:gosec
-	require.NoError(t, err)
-	require.Equal(t, "keep", string(raw))
-	require.NoFileExists(t, filepath.Join(dir, KeyFileName))
-}
-
-func TestFileLoadOrCreateRefusesEditedSeed(t *testing.T) {
-	dir := t.TempDir()
-	_, sk := cipher.GenerateKeyPair()
-	_, _, err := FileLoadOrCreate(dir, sk)
-	require.NoError(t, err)
-
-	path := filepath.Join(dir, KeyFileName)
-	raw, err := os.ReadFile(path) //nolint:gosec
-	require.NoError(t, err)
-	var kf keyFile
-	require.NoError(t, json.Unmarshal(raw, &kf))
-	kf.MLDSASeed = hex.EncodeToString(make([]byte, mldsa.PrivateKeySize))
-	raw, err = json.Marshal(kf)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, raw, 0o600))
-
-	_, _, err = FileLoadOrCreate(dir, sk)
-	require.ErrorContains(t, err, "do not match")
+	_, err = LegacyFileRead(t.TempDir(), pk)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

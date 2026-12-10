@@ -78,7 +78,7 @@ from the secp256k1 secret key. [pq-signatures-mldsa.md](pq-signatures-mldsa.md) 
 proposes `HKDF(existing SK, "skywire-mldsa-v1")`. That is fine for signatures
 alone, but it gives no identity protection: anyone who recovers the secp256k1
 secret key with a quantum computer can derive the PQ key as well. The cost is a
-second secret to back up, kept next to the existing key file.
+second secret to back up, kept in the config next to `sk` (§5).
 
 Each node keeps the ML-KEM key as its 64-byte seed and never imports an
 expanded key. ML-KEM is not binding against a maliciously built private key
@@ -118,40 +118,143 @@ serve several identities, as TLS SNI does. That is left for later.
 ### Phase 1: bind a PQ key to each existing key
 
 Each node generates its PQ keys from fresh random seeds and signs a binding
-with its secp256k1 key. The binding holds
+with its secp256k1 key. The binding (label `skywire-pq-binding-v2`) holds
 
-- a version label
+- the label
 - the secp256k1 public key
 - the ML-KEM-768 encapsulation key
 - the ML-DSA-65 public key
 - the SHA-256 digest of a recovery ML-DSA-65 public key
-- a timestamp
 
-and the secp256k1 signature over all of them. The binding goes in the node's
-dmsg discovery entry as an optional field, and in the handshake for hosts that
-have no discovery.
+and two signatures over exactly those fields, concatenated in that order:
+one by the secp256k1 key and one by the bound ML-DSA-65 key. The binding goes
+in the node's dmsg discovery entry as an optional field, and in the handshake
+for hosts that have no discovery.
+
+The content has no timestamp and no counter. Everything in it is derived from
+the seeds and the recovery digest, so a node rebuilds the same content from
+the same config on every start. A timestamp made every restart look like a
+different binding, and a counter would be state the node has to keep, which a
+restored config backup would get wrong. The ML-DSA signature is deterministic
+(`SignDeterministic`), so that part is byte-identical too.
 
 Discovery and peers keep the **first binding seen** for a key and refuse to
-replace it. A binding published before a quantum computer exists cannot be
-overwritten later, even by someone who has recovered the secp256k1 secret key.
+replace it, except through a rebind (below). A binding published before a
+quantum computer exists cannot be overwritten later, even by someone who has
+recovered the secp256k1 secret key.
+
+#### Proof of possession
+
+The ML-DSA self-signature proves the node holds the ML-DSA key it binds, so
+nobody can bind a key they do not hold. Discovery and `skywire cli visor pq
+check` verify both signatures. Possession of the ML-KEM key is proven in
+Phase 2, where the peer encapsulates to it during the handshake.
+
+#### Where the seeds live
+
+The seeds sit in the visor config next to `sk`, as `pq_seeds`: the 64-byte
+ML-KEM seed, the 32-byte ML-DSA seed and the recovery digest. The public keys
+are derived and not stored. The field is optional, so older configs still
+parse.
+
+- `config gen -r`, `config update`, `skywire autoconfig` and the package
+  post-install scripts (which run autoconfig) keep `pq_seeds` whenever they
+  keep `sk`. A config regenerated under a different key starts without seeds.
+- `pq_seeds` is hidden wherever `sk` is: the runtime config the hypervisor UI
+  and `config show` read, the file fallback of `config show`, and logs.
+  `config identity export` prints it with the key, since it belongs to it.
+- A config with no seeds gets fresh ones on the visor's next start, written
+  into the config. A `pq-identity.json` left by a develop build is moved into
+  the config once and deleted.
+- A config that cannot be written, or that came from stdin, keeps fresh seeds
+  in memory and the visor logs one warning. Its binding then changes on every
+  start, and discovery refuses every one after the first, which only means
+  the entry is published without it. A stdin config that carries seeds uses
+  them.
+- The browser visor keeps its config in the tab's virtual filesystem, which
+  is saved to IndexedDB, so it publishes a binding too and keeps its seeds
+  across reloads.
+
+The recovery seed is never in the config. It goes in `pq-recovery.json`
+beside the config (or in the visor's local directory for a stdin config),
+mode 0600, and is meant to be moved offline. A recovery file is never
+overwritten: a fresh one goes to `pq-recovery-<digest>.json` when an older
+one is in the way.
+
+#### Rebind
 
 The recovery key answers the case of a lost PQ secret, as KERI pre-rotation
-does. Only its digest is published, and the key itself is kept offline. To
-rebind, the node reveals the recovery public key, which must hash to the
-committed digest, and signs the new binding with it. The new binding commits to
-a new recovery digest. A quantum attacker cannot do this, because the digest
-hides the key until it is used. Rebinding is not part of the first release.
+does. Only its digest is published, and the key itself is kept offline. A
+quantum attacker cannot use it, because the digest hides the key until it is
+used.
+
+A rebind carries
+
+- the new binding, with both of its signatures, committing to a fresh
+  recovery digest
+- the revealed recovery ML-DSA-65 public key
+- an ML-DSA-65 signature by that key, with context `skywire-pq-rebind-v1`,
+  over `"skywire-pq-rebind-v1" || SHA-256(content of the replaced binding) ||
+  content of the new binding`
+
+and goes to `POST /dmsg-discovery/pq-binding/{pk}/rebind`. Discovery accepts it
+only if the replaced hash is that of the binding it holds now, the revealed key
+hashes to the digest that binding commits to, the new binding commits to a
+different digest, and every signature holds. It then swaps the stored binding
+in a redis script that checks the stored value first, so of two rebinds of the
+same binding exactly one wins and the other is refused as stale. Each rebind
+names the binding it replaces, so the bindings form a chain. A replay names a
+binding that is no longer stored, and its recovery key matches no current
+digest, so it changes nothing.
+
+Discovery keeps every rebind, with the binding it replaced, in an append-only
+list. `GET /dmsg-discovery/pq-binding/{pk}/history` serves it and
+`skywire cli visor pq history <pk>` checks each step again.
+
+The operator runs
+
+```
+skywire cli visor pq rebind --recovery /path/to/pq-recovery.json
+```
+
+on a machine that can reach the visor's RPC. The command
+
+1. reads the recovery key and fetches the binding discovery holds
+2. makes new seeds and a new recovery key, and signs the rebind locally
+3. writes the new recovery key to `pq-recovery.json.next`, keeping the old file
+4. sends the new seeds and the signed rebind to the visor, which sends the
+   rebind to discovery and, once discovery accepts it, writes the seeds into
+   its config and publishes the new binding
+5. moves `pq-recovery.json.next` over `pq-recovery.json`
+
+The recovery key never reaches the visor. A crash at any point leaves the key
+discovery expects on disk: the old file until discovery accepts, the `.next`
+file after. Running the command again with the same `--recovery` finds which
+one discovery expects and finishes from there.
+
+#### Lost config
+
+If the config is lost but `sk` survives (from `config identity export` or
+another backup), the new config has no seeds. The visor makes fresh ones and
+discovery refuses the new binding, so the entry is published without it. Run
+`pq rebind` with the offline recovery file to move the binding to the new
+keys. Without the recovery file the key keeps its first binding for good,
+which is the point of the first-binding rule.
+
+#### Not yet done
 
 A binding is only as good as the service that keeps it. So bindings also go in
 an append-only log whose checkpoints are cosigned by transport discovery and
 other witnesses, and visors compare checkpoints. Then dmsg discovery cannot
 show different first bindings to different peers. TODO: the log is a follow-up
-and Phase 1 ships without it.
+and Phase 1 ships without it. Discoveries that share one redis share one chain.
+A discovery with its own store that learns entries over the CXO feed keeps
+its own first binding, and drops the binding of an entry that differs from it.
 
 This is the only time-sensitive step. A binding published after a quantum
 computer exists cannot be trusted. Every binding published before then can be.
-It costs one key file, one offline recovery file, one field in the discovery
-entry and a CLI command.
+It costs two seeds in the config, one offline recovery file, one field in the
+discovery entry and a few CLI commands.
 
 ### Phase 2: a post-quantum proof in every handshake
 
@@ -202,7 +305,7 @@ The handshake proof, the recovery question and the witness question are now
 answered in §4 and §5. The discovery entry carries the binding as the optional
 field `pq_binding`. The entry signature leaves the field out, so an older
 parser that drops it still verifies the entry, and the binding carries its own
-secp256k1 signature.
+secp256k1 and ML-DSA signatures.
 
 ## 8. Prior art
 

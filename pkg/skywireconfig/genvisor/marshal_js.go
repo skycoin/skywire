@@ -39,6 +39,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	dmsgspec "github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	tnspec "github.com/skycoin/skywire/pkg/transport/network/spec"
 	tspec "github.com/skycoin/skywire/pkg/transport/spec"
@@ -243,6 +244,10 @@ func marshalV1(w *strings.Builder, v *visorconfig.V1, indent int) {
 		writeSecKey(w, v.Common.SK)
 		o.field("pk")
 		writePubKey(w, v.Common.PK)
+		if v.Common.PQSeeds != nil {
+			o.field("pq_seeds")
+			marshalPQSeeds(w, v.Common.PQSeeds, o.indent+1)
+		}
 	}
 
 	// dmsg (no omitempty)
@@ -1505,5 +1510,16 @@ func marshalAutoconnect(w *strings.Builder, a *visorconfig.Autoconnect, indent i
 		o.field("max_total")
 		writeInt(w, int64(a.MaxTotal))
 	}
+	o.close()
+}
+
+func marshalPQSeeds(w *strings.Builder, s *pqidentity.Seeds, indent int) {
+	o := newObj(w, indent)
+	o.field("mlkem768_seed")
+	writeQuoted(w, s.MLKEM)
+	o.field("mldsa65_seed")
+	writeQuoted(w, s.MLDSA)
+	o.field("recovery_digest")
+	writeQuoted(w, s.RecoveryDigest.Hex())
 	o.close()
 }

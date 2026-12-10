@@ -2082,3 +2082,8 @@ func (mc *mockRPCClient) HVSetSingleRewardAddress(_ cipher.PubKey, _ string) (st
 func (mc *mockRPCClient) PQBinding() (*pqbinding.Binding, error) {
 	return nil, ErrNoPQBinding
 }
+
+// PQRebind implements API.
+func (mc *mockRPCClient) PQRebind(_ *PQRebindIn) (*pqbinding.Binding, error) {
+	return nil, ErrNoPQBinding
+}

@@ -266,6 +266,7 @@ func initUpdate() (conf *visorconfig.V1) {
 	if err != nil {
 		mLog.WithError(ok).Fatal("Failed to regenerate config.")
 	}
+	cc.PQSeeds = conf.PQSeeds
 	conf.Common = cc
 	return conf
 }

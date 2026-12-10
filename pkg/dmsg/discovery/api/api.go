@@ -188,6 +188,8 @@ func New(log logging.FieldLogger, db store.Storer, m metrics.Metrics, testMode, 
 	r.Post("/dmsg-discovery/inbox/{pk}", api.setInbox())
 	r.Get("/dmsg-discovery/entry/{pk}", api.getEntry())
 	r.Get("/dmsg-discovery/pq-binding/{pk}", api.getPQBinding())
+	r.Get("/dmsg-discovery/pq-binding/{pk}/history", api.getPQBindingHistory())
+	r.Post("/dmsg-discovery/pq-binding/{pk}/rebind", api.postPQRebind())
 	r.Post("/dmsg-discovery/entry/", api.setEntry())
 	r.Post("/dmsg-discovery/entry/{pk}", api.setEntry())
 	r.Delete("/dmsg-discovery/entry", api.delEntry())

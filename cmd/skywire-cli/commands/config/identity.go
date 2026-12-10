@@ -17,6 +17,7 @@ import (
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -47,6 +48,8 @@ it). A running visor picks the change up on its next start.`,
 type Identity struct {
 	PK cipher.PubKey `json:"pk"`
 	SK cipher.SecKey `json:"sk"`
+	// PQSeeds belong to SK, so an export of the identity carries them too.
+	PQSeeds *pqidentity.Seeds `json:"pq_seeds,omitempty"`
 }
 
 func identityFile() string {
@@ -114,6 +117,11 @@ var identityImportCmd = &cobra.Command{
 		}
 		pkJSON, _ := json.Marshal(pk) //nolint:errcheck
 		skJSON, _ := json.Marshal(sk) //nolint:errcheck
+		// The PQ seeds belong to the old key. A new key starts without them.
+		var oldPK cipher.PubKey
+		if json.Unmarshal(conf["pk"], &oldPK) != nil || oldPK != pk {
+			delete(conf, "pq_seeds")
+		}
 		conf["pk"] = pkJSON
 		conf["sk"] = skJSON
 		out, err := json.MarshalIndent(conf, "", "  ")

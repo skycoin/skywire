@@ -1574,3 +1574,7 @@ func (proxyDefaultAPI) AlertsPushRemove(_ string) (int, error) {
 func (proxyDefaultAPI) PQBinding() (*pqbinding.Binding, error) {
 	return nil, ErrProxyNotSupported
 }
+
+func (proxyDefaultAPI) PQRebind(_ *visorapi.PQRebindIn) (*pqbinding.Binding, error) {
+	return nil, ErrProxyNotSupported
+}

@@ -710,3 +710,39 @@ func (r *redisStore) PQBindingSetFirst(ctx context.Context, pk cipher.PubKey, re
 	}
 	return r.PQBinding(ctx, pk)
 }
+
+func pqBindingHistoryKey(pk cipher.PubKey) string { return "pqbinding-history:" + pk.Hex() }
+
+// pqBindingReplaceScript swaps the stored binding only while it still holds
+// the one the rebind was checked against, and logs the rebind in the same step,
+// so of two concurrent rebinds exactly one wins.
+var pqBindingReplaceScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+redis.call('RPUSH', KEYS[2], ARGV[3])
+return 1
+`)
+
+// PQBindingReplace implements Storer.
+func (r *redisStore) PQBindingReplace(ctx context.Context, pk cipher.PubKey, current, next, record []byte) (bool, error) {
+	n, err := pqBindingReplaceScript.Run(ctx, r.client,
+		[]string{pqBindingKey(pk), pqBindingHistoryKey(pk)}, current, next, record).Int()
+	if err != nil {
+		log.WithError(err).Error("Failed to replace pq binding in redis")
+		return false, disc.ErrUnexpected
+	}
+	return n == 1, nil
+}
+
+// PQBindingHistory implements Storer.
+func (r *redisStore) PQBindingHistory(ctx context.Context, pk cipher.PubKey) ([][]byte, error) {
+	items, err := r.client.LRange(ctx, pqBindingHistoryKey(pk), 0, -1).Result()
+	if err != nil {
+		return nil, disc.ErrUnexpected
+	}
+	out := make([][]byte, len(items))
+	for i, s := range items {
+		out[i] = []byte(s)
+	}
+	return out, nil
+}

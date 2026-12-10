@@ -612,3 +612,14 @@ func (r *RPC) PQBinding(_ *struct{}, out *pqbinding.Binding) (err error) {
 	}
 	return err
 }
+
+// PQRebind replaces the visor's PQ binding through its recovery key. The seeds
+// in the argument are secret, so they are not logged.
+func (r *RPC) PQRebind(in *visorapi.PQRebindIn, out *pqbinding.Binding) (err error) {
+	defer rpcutil.LogCall(r.log, "PQRebind", nil)(out, &err)
+	b, err := r.visor.PQRebind(in)
+	if b != nil {
+		*out = *b
+	}
+	return err
+}

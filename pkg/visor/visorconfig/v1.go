@@ -7,6 +7,7 @@ import (
 	"github.com/skycoin/skywire/pkg/alerts"
 	"github.com/skycoin/skywire/pkg/cipher"
 	dmsgspec "github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	"github.com/skycoin/skywire/pkg/services"
 	tnspec "github.com/skycoin/skywire/pkg/transport/network/spec"
@@ -1340,5 +1341,17 @@ func (v1 *V1) UpdateHostBridge(hb *HostBridgeConfig) error {
 	v1.HostBridge = hb
 	v1.mu.Unlock()
 
+	return v1.flush(v1)
+}
+
+// PQSeedsSet stores the post-quantum seeds and flushes the config. A config
+// read from stdin keeps them in memory only and returns ErrNoConfigPath.
+func (v1 *V1) PQSeedsSet(seeds *pqidentity.Seeds) error {
+	v1.mu.Lock()
+	v1.PQSeeds = seeds
+	v1.mu.Unlock()
+	if v1.Path() == Stdin {
+		return ErrNoConfigPath
+	}
 	return v1.flush(v1)
 }

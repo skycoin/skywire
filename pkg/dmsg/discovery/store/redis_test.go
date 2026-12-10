@@ -4,7 +4,13 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,10 +22,10 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-const (
-	redisURL      = "redis://localhost:6379"
-	redisPassword = ""
-)
+const redisPassword = ""
+
+// redisURL is the test redis. SKYWIRE_TEST_REDIS_URL moves it off the default port.
+var redisURL = cmp.Or(os.Getenv("SKYWIRE_TEST_REDIS_URL"), "redis://localhost:6379")
 
 func TestRedisStoreClientEntry(t *testing.T) {
 	ctx := context.TODO()
@@ -188,4 +194,54 @@ func TestMockStorePQBindingFirstWins(t *testing.T) {
 	got, err = ms.PQBindingSetFirst(ctx, pk, []byte("b"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte("a"), got)
+}
+
+// pqBindingReplaceRace runs n concurrent replaces of the same current binding
+// and checks that exactly one wins and is logged.
+func pqBindingReplaceRace(t *testing.T, s Storer) {
+	ctx := t.Context()
+	pk, _ := cipher.GenerateKeyPair()
+	_, err := s.PQBindingSetFirst(ctx, pk, []byte("first"))
+	require.NoError(t, err)
+
+	ok, err := s.PQBindingReplace(ctx, pk, []byte("not stored"), []byte("x"), []byte("rx"))
+	require.NoError(t, err)
+	assert.False(t, ok, "a replace of a binding that is not current changes nothing")
+
+	const n = 16
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			ok, err := s.PQBindingReplace(ctx, pk, []byte("first"), fmt.Appendf(nil, "next-%d", i), fmt.Appendf(nil, "record-%d", i))
+			assert.NoError(t, err)
+			if ok {
+				wins.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	require.Equal(t, int32(1), wins.Load())
+
+	stored, err := s.PQBinding(ctx, pk)
+	require.NoError(t, err)
+	history, err := s.PQBindingHistory(ctx, pk)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	require.Equal(t, "record-"+strings.TrimPrefix(string(stored), "next-"), string(history[0]))
+
+	// A replay of the winning replace names a binding that is gone.
+	ok, err = s.PQBindingReplace(ctx, pk, []byte("first"), []byte("again"), []byte("r"))
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+func TestMockStorePQBindingReplace(t *testing.T) {
+	pqBindingReplaceRace(t, NewMock())
+}
+
+func TestRedisStorePQBindingReplace(t *testing.T) {
+	redis, err := newRedis(t.Context(), redisURL, redisPassword, 0, 0, log)
+	require.NoError(t, err)
+	pqBindingReplaceRace(t, redis)
 }

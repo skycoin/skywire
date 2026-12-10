@@ -10,6 +10,7 @@ package dmsgclient
 
 import (
 	"context"
+	"sync"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
@@ -31,6 +32,12 @@ type fallbackDiscClient struct {
 	// round-trip — the round-trip to the entry-less, root-of-trust dmsg-disc
 	// is what hot-loops when the whole disc is dmsgfirst).
 	register bool
+
+	// published holds the keys this client has written an entry for. Their
+	// reads go to the live discovery: the direct seed of a visor's own key is
+	// a sequence-0 entry, and updating from it was refused as out of sequence.
+	publishedMx sync.Mutex
+	published   map[cipher.PubKey]struct{}
 }
 
 // NewFallbackDiscClient creates a discovery client that tries direct first, then HTTP.
@@ -77,6 +84,9 @@ func NewRegisteringFallbackDiscClient(direct, http disc.APIClient, log *logging.
 // Synthetic seeds for service PKs are CLIENT-only entries, so they
 // short-circuit as before and the discovery's own PK never recurses through here.
 func (f *fallbackDiscClient) Entry(ctx context.Context, pk cipher.PubKey) (*disc.Entry, error) {
+	if f.publishedOwn(pk) {
+		return f.http.Entry(ctx, pk)
+	}
 	// Try direct client first
 	entry, err := f.direct.Entry(ctx, pk)
 	if err == nil && entry.Static == pk {
@@ -119,6 +129,7 @@ func (f *fallbackDiscClient) PostEntry(ctx context.Context, entry *disc.Entry) e
 	// loop — see the comment below). A real dmsg-disc upserts on this POST, so it
 	// creates the entry that the later PutEntry updates keep alive.
 	if f.register && entry.Client != nil && len(entry.Client.DelegatedServers) > 0 {
+		f.publishedMark(entry.Static)
 		return f.http.PostEntry(ctx, entry)
 	}
 	return f.direct.PostEntry(ctx, entry)
@@ -137,6 +148,7 @@ func (f *fallbackDiscClient) PostEntry(ctx context.Context, entry *disc.Entry) e
 // mapping at startup.
 func (f *fallbackDiscClient) PutEntry(ctx context.Context, sk cipher.SecKey, entry *disc.Entry) error {
 	if f.register {
+		f.publishedMark(entry.Static)
 		return f.http.PutEntry(ctx, sk, entry)
 	}
 	return f.direct.PutEntry(ctx, sk, entry)
@@ -188,4 +200,22 @@ func (f *fallbackDiscClient) AllClientsByServer(ctx context.Context) (map[string
 // ClientsByServer delegates to HTTP client
 func (f *fallbackDiscClient) ClientsByServer(ctx context.Context, serverPK cipher.PubKey) ([]*disc.Entry, error) {
 	return f.http.ClientsByServer(ctx, serverPK)
+}
+
+// publishedMark records that this client wrote pk's entry to the discovery.
+func (f *fallbackDiscClient) publishedMark(pk cipher.PubKey) {
+	f.publishedMx.Lock()
+	defer f.publishedMx.Unlock()
+	if f.published == nil {
+		f.published = map[cipher.PubKey]struct{}{}
+	}
+	f.published[pk] = struct{}{}
+}
+
+// publishedOwn reports whether pk's entry is one this client writes.
+func (f *fallbackDiscClient) publishedOwn(pk cipher.PubKey) bool {
+	f.publishedMx.Lock()
+	defer f.publishedMx.Unlock()
+	_, ok := f.published[pk]
+	return ok
 }

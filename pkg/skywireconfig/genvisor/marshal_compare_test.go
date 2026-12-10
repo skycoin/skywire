@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -53,6 +54,13 @@ func TestMustMarshalJSONNative_MatchesStdlib(t *testing.T) {
 		}},
 		{"host-bridge-no-forwards", Options{}, func(v *visorconfig.V1) {
 			v.HostBridge = &visorconfig.HostBridgeConfig{URL: "ws://127.0.0.1:3438/t", Forwards: []visorconfig.HostBridgeForwardConfig{}}
+		}},
+		{"pq-seeds", Options{}, func(v *visorconfig.V1) {
+			seeds, _, err := pqidentity.SeedsGenerate()
+			if err != nil {
+				panic(err)
+			}
+			v.PQSeeds = seeds
 		}},
 		{"autoconnect-limits", Options{}, func(v *visorconfig.V1) {
 			k := 3
