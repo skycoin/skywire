@@ -5,11 +5,19 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
+// entrySignedPayload is the bytes an entry signature covers: the entry with
+// no Signature and no PQBinding. The binding is signed on its own, and leaving
+// it out keeps these bytes the same for parsers that predate it.
+func entrySignedPayload(e *Entry) ([]byte, error) {
+	entry := *e
+	entry.Signature = ""
+	entry.PQBinding = nil
+	return signedPayload(entry)
+}
+
 // VerifySignature checks if the entry's signature matches its
 // PubKey.
 func (e *Entry) VerifySignature() error {
-	entry := *e
-
 	// Get and parse signature.
 	signature := cipher.Sig{}
 	err := signature.UnmarshalText([]byte(e.Signature))
@@ -17,10 +25,7 @@ func (e *Entry) VerifySignature() error {
 		return err
 	}
 
-	// Set signature field to zero-value before computing the hash.
-	entry.Signature = ""
-
-	entryJSON, err := signedPayload(entry)
+	entryJSON, err := entrySignedPayload(e)
 	if err != nil {
 		return err
 	}
@@ -33,7 +38,7 @@ func (e *Entry) Sign(sk cipher.SecKey) error {
 	// Clear previous signature, in case there was any.
 	e.Signature = ""
 
-	entryJSON, err := signedPayload(e)
+	entryJSON, err := entrySignedPayload(e)
 	if err != nil {
 		return err
 	}
