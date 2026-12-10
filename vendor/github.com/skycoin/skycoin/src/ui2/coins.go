@@ -18,16 +18,18 @@ import (
 // Coin is one coin a multi-coin host serves, as skycoin web lists them at
 // /api/v1/coins (cmd/skycoin-web/commands/root.go, discoveredCoin).
 type Coin struct {
-	ID            int    `json:"id"`
-	CoinName      string `json:"coinName"`
-	CoinSymbol    string `json:"coinSymbol"`
-	HoursName     string `json:"hoursName"`
-	CoinType      string `json:"coinType"`
-	ServerWallets bool   `json:"serverWallets"`
-	Decimals      int    `json:"decimals,omitempty"`
-	Contract      string `json:"contract,omitempty"`
-	CustomID      string `json:"customId,omitempty"`
-	IconURL       string `json:"iconUrl,omitempty"`
+	ID                int    `json:"id"`
+	CoinName          string `json:"coinName"`
+	CoinSymbol        string `json:"coinSymbol"`
+	HoursName         string `json:"hoursName"`
+	CoinType          string `json:"coinType"`
+	ServerWallets     bool   `json:"serverWallets"`
+	Decimals          int    `json:"decimals,omitempty"`
+	Contract          string `json:"contract,omitempty"`
+	CustomID          string `json:"customId,omitempty"`
+	IconURL           string `json:"iconUrl,omitempty"`
+	PriceTickerID     string `json:"priceTickerId,omitempty"`
+	PriceTickerSource string `json:"priceTickerSource,omitempty"`
 }
 
 // Gateway is "btc" or "eth" for a coin skycoin web serves from its own
@@ -395,4 +397,37 @@ func (c *CoinHost) Endpoints(coin Coin) (*Endpoints, error) {
 // SetEndpoints replaces them.
 func (c *CoinHost) SetEndpoints(coin Coin, e Endpoints) error {
 	return c.call(http.MethodPut, gwPath(coin, "endpoints"), map[string]interface{}{"rpc_urls": e.RPCURLs, "indexer_url": e.IndexerURL}, nil)
+}
+
+// NodeChoice is the node one coin reads through the host, as skycoin web
+// lists them at /api/v1/coins/nodes. Bitcoin's is its Electrum servers,
+// comma separated.
+type NodeChoice struct {
+	ID             int    `json:"id"`
+	NodeURL        string `json:"node_url"`
+	DefaultNodeURL string `json:"default_node_url"`
+}
+
+// NodeChoices are the nodes of every coin that has one. Saved is false when
+// the host keeps them only until it restarts.
+type NodeChoices struct {
+	Nodes []NodeChoice `json:"nodes"`
+	Saved bool         `json:"saved"`
+}
+
+// Nodes reads the node of every coin.
+func (c *CoinHost) Nodes() (*NodeChoices, error) {
+	var out NodeChoices
+	err := c.call(http.MethodGet, "/api/v1/coins/nodes", nil, &out)
+	return &out, err
+}
+
+// NodeSet points coin id at nodeURL, or back at its default when empty.
+func (c *CoinHost) NodeSet(id int, nodeURL string) error {
+	return c.call(http.MethodPut, "/api/v1/coins/nodes", NodeChoice{ID: id, NodeURL: nodeURL}, nil)
+}
+
+// Ticker is where the coin's USD price is read.
+func (c Coin) Ticker() PriceTicker {
+	return PriceTicker{ID: c.PriceTickerID, Source: c.PriceTickerSource}
 }

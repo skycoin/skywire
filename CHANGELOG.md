@@ -8,6 +8,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+The hypervisor wallet and `skywire skycoin web` no longer ship the Angular
+wallet. Old `/angular/` wallet links redirect to the server rendered
+wallet. The `--gui-dir` flag of `skywire skycoin web` is deprecated and
+does nothing. Operators: remove `--gui-dir` from unit files.
+
 `skywire skycoin explorer` no longer serves the Angular explorer. Old
 `/angular/...` and `/classic/...` links redirect to the same page, and
 unknown paths get a 404 page. `--files-folder <dir>` now rebrands the

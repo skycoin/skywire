@@ -55,14 +55,14 @@ func TestUI2AssetsWithoutAngular(t *testing.T) {
 	}
 
 	// The built-in wallet takes its files from below its own mount: skycoin's
-	// pages, the cipher and skycoin-web's assets, none from the Angular build.
+	// pages, their static files and the cipher.
 	walletLoaded := map[string]bool{}
 	for _, page := range []string{"/wallet/pages/", "/wallet/pages/history", "/wallet/pages/settings", "/wallet/pages/outputs",
 		"/wallet/pages/tx", "/wallet/pages/hw", "/wallet/pages/bw/new", "/wallet/pages/bw/load", "/wallet/pages/bw/wallet?id=x",
 		"/wallet/pages/bw/send?id=x", "/wallet/pages/bw/app-password"} {
 		walletPagesAssetsCheck(t, srv.URL, page, walletLoaded)
 	}
-	for _, name := range []string{"static/bw.js", "static/htmx.min.js", "assets/scripts/wasm_exec.js", "favicon.ico", "assets/icons/icon-192.png"} {
+	for _, name := range []string{"static/bw.js", "static/htmx.min.js", "assets/scripts/wasm_exec.js", "static/favicon.ico", "static/icon-192.png"} {
 		require.True(t, walletLoaded["/wallet/pages/"+name], "no wallet page loaded %s", name)
 	}
 

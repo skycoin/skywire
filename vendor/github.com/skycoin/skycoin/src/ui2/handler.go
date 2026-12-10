@@ -5,18 +5,18 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/a-h/templ"
 )
 
 // Options configure Handler.
 type Options struct {
-	// Classic is the Angular wallet, relative to where Handler is mounted.
-	// Empty means "angular/".
+	// Deprecated: Classic was the Angular wallet, which is gone. It is ignored.
 	Classic string
 	// Root is the site root relative to where Handler is mounted. The pages
-	// take the API, the cipher, the favicon and the Angular wallet's assets
-	// from there. Empty means the mount point itself.
+	// take the API and the cipher wasm from there. Empty means the mount
+	// point itself.
 	Root string
 	// Coins, when set, is a host serving several coins, as skycoin web does.
 	// The pages then offer a coin picker and the coins' own pages.
@@ -24,15 +24,15 @@ type Options struct {
 	// Build, when set, names the build of what the host serves beside the
 	// pages, such as the cipher wasm, so open pages reload when it changes.
 	Build func() string
+	// ticker is where the pages read the price of a single coin's node. A
+	// host serving several coins takes it from the coin list instead.
+	ticker func() PriceTicker
 }
 
 // Handler serves the pages, reading the node through n. It expects any mount
 // prefix to be stripped, so mounted at /x/ it sees /x/status as /status.
 // The host puts it behind the same auth, host and CSRF checks as the API.
 func Handler(n Node, o Options) http.Handler {
-	if o.Classic == "" {
-		o.Classic = "angular/"
-	}
 	if o.Coins != nil {
 		return newMultiCoin(n, o)
 	}
@@ -41,6 +41,7 @@ func Handler(n Node, o Options) http.Handler {
 
 // coinHandler serves the pages of one Skycoin or fiber coin, read through n.
 func coinHandler(n Node, o Options) http.Handler {
+	o.ticker = nodePriceTicker(n)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/build", serveBuild(o))
 	sendForm := func(r *http.Request) SendForm {
@@ -49,6 +50,8 @@ func coinHandler(n Node, o Options) http.Handler {
 		return f
 	}
 	mux.Handle("/static/", assets)
+	mux.HandleFunc("/favicon.ico", faviconServe)
+	cipherRoutesAdd(mux)
 	page := func(f func(r *http.Request) templ.Component) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -102,7 +105,12 @@ func coinHandler(n Node, o Options) http.Handler {
 		}
 		return PendingPage(LoadPending(n, ws, all))
 	}))
-	mux.HandleFunc("/backup", page(func(*http.Request) templ.Component { return BackupPage(LoadBackup(n)) }))
+	mux.HandleFunc("/backup", page(func(*http.Request) templ.Component {
+		if browserMode(n) {
+			return BrowserDataPage("nav.backup", "settings", "bw/backup", "")
+		}
+		return BackupPage(LoadBackup(n))
+	}))
 	mux.HandleFunc("/backup/addresses", func(w http.ResponseWriter, r *http.Request) {
 		label, csv, err := AddressesCSV(n, r.FormValue("id"))
 		if err != nil {
@@ -287,6 +295,13 @@ func coinHandler(n Node, o Options) http.Handler {
 		return BrowserList(LoadBrowserWallets(n, ws))
 	}))
 	mux.HandleFunc("/hw", page(func(*http.Request) templ.Component { return SkywalletPage() }))
+	mux.HandleFunc("/bw/backup", post(func(_ http.ResponseWriter, r *http.Request) templ.Component {
+		ws, err := ParseBrowserWallets(r.PostFormValue("wallets"))
+		if err != nil {
+			return bwError(err)
+		}
+		return BrowserBackupBody(ws)
+	}))
 	mux.HandleFunc("/hw/list", post(func(_ http.ResponseWriter, r *http.Request) templ.Component {
 		ws, err := ParseBrowserWallets(r.PostFormValue("wallets"))
 		if err != nil {
@@ -410,15 +425,19 @@ func render(w http.ResponseWriter, r *http.Request, o Options, c templ.Component
 		lang = ck.Value
 	}
 	p := Page{
-		Base:    BaseFor(r.URL.Path),
-		Lang:    PickLang(lang, r.Header.Get("Accept-Language")),
-		Classic: o.Classic,
-		Root:    o.Root,
-		Build:   BuildID(o),
-		Card:    CardURL(RequestOrigin(r), r.RequestURI, BaseFor(r.URL.Path), Asset("og-skycoin.png")),
+		Base:  BaseFor(r.URL.Path),
+		Lang:  PickLang(lang, r.Header.Get("Accept-Language")),
+		Root:  o.Root,
+		Build: BuildID(o),
+		Card:  CardURL(RequestOrigin(r), r.RequestURI, BaseFor(r.URL.Path), Asset("og-skycoin.png")),
 	}
 	if cs, ok := r.Context().Value(coinsKey{}).(*coinState); ok {
 		p.Coin, p.Coins = cs.cur, cs.all
+		if cs.cur != nil {
+			p.Price = cs.cur.Ticker()
+		}
+	} else if o.ticker != nil {
+		p.Price = o.ticker()
 	}
 	ctx := with(r.Context(), p)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -426,5 +445,25 @@ func render(w http.ResponseWriter, r *http.Request, o Options, c templ.Component
 	w.Header().Set("Cache-Control", "no-store")
 	if err := c.Render(ctx, w); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// nodePriceTicker reads the price ticker from the node's fiber config
+// (node.price_ticker_id) once, retrying while the node cannot be reached.
+func nodePriceTicker(n Node) func() PriceTicker {
+	var mu sync.Mutex
+	var got *PriceTicker
+	return func() PriceTicker {
+		mu.Lock()
+		defer mu.Unlock()
+		if got != nil {
+			return *got
+		}
+		h, err := n.Health()
+		if err != nil {
+			return PriceTicker{}
+		}
+		got = &PriceTicker{ID: h.Fiber.PriceTickerID, Source: h.Fiber.PriceTickerSource}
+		return *got
 	}
 }

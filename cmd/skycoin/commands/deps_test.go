@@ -4,6 +4,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/skycoin/skycoin/src/ui2/cipherwasm"
 )
 
 // TestNoPackageLinksSkycoinsCipherWasm pins the reason this package exists.
@@ -58,7 +60,7 @@ func TestNoPackageLinksSkycoinsCipherWasm(t *testing.T) {
 // no cipher, while everything still compiled and every other test passed.
 func TestCipherWasmIsRegisteredForWeb(t *testing.T) {
 	// init() has already run registerCipherWasm by the time a test executes.
-	if !cipherWasmAvailable() {
+	if !cipherwasm.Registered() {
 		t.Error("no cipher wasm registered with skycoin-web; `skywire skycoin web` " +
 			"would 404 /assets/scripts/skycoin-lite.wasm and the wallet would have no cipher")
 	}

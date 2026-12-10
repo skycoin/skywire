@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -27,7 +26,6 @@ import (
 	"github.com/skycoin/skycoin/src/electrum"
 	"github.com/skycoin/skycoin/src/fiber"
 	"github.com/skycoin/skycoin/src/readable"
-	"github.com/skycoin/skycoin/src/skycoin-web/src/gui"
 	"github.com/skycoin/skycoin/src/wallet"
 )
 
@@ -40,7 +38,7 @@ var (
 	socks5Proxy   string
 	noListen      bool
 
-	guiDir string // custom GUI directory, overrides embedded GUI
+	guiDir string // Deprecated no-op, see the --gui-dir flag
 
 	// Profiling flags
 	pprofMode string
@@ -149,8 +147,12 @@ type discoveredCoin struct {
 	hidden bool
 	// placeholder marks a node whose health check failed; it is retried.
 	placeholder bool
-	// internal: the actual remote node URL (not exposed to frontend)
+	// remoteNodeURL is the node the coin is proxied to, not shown to the
+	// frontend. The wallet can change it, so read it with nodeURL.
 	remoteNodeURL string
+	// defaultNodeURL is the node the coin was configured with, which keys
+	// a node chosen in the wallet.
+	defaultNodeURL string
 }
 
 // RootCmd is the root cil command
@@ -198,7 +200,10 @@ func init() {
 	RootCmd.Flags().StringArrayVarP(&walletDirs, "wallet-dir", "w", nil, "Local wallet directory (e.g. ~/.skycoin/wallets)")
 	RootCmd.Flags().BoolVar(&enableSeedAPI, "enable-seed-api", false, "Enable the wallet seed API (requires --wallet-dir)")
 	RootCmd.Flags().StringVar(&socks5Proxy, "socks5-proxy", "", "SOCKS5 proxy for node connections (e.g. socks5://127.0.0.1:4443)")
-	RootCmd.Flags().StringVarP(&guiDir, "gui-dir", "g", "", "Custom GUI directory (overrides embedded GUI)")
+	// --gui-dir served an Angular build, which is gone. It is a no-op so unit
+	// files keep working. Remove it after the first release that has this.
+	RootCmd.Flags().StringVarP(&guiDir, "gui-dir", "g", "", "Deprecated, does nothing")
+	RootCmd.Flags().MarkDeprecated("gui-dir", "it does nothing since the Angular wallet was removed") //nolint:errcheck,gosec // the flag is defined above
 	RootCmd.Flags().BoolVar(&noListen, "no-listen", false, "Open no port; serve only through an embedding program's Mount")
 
 	// Profiling flags
@@ -262,6 +267,7 @@ func discoverCoin(index int, nodeURL string) (*discoveredCoin, error) {
 		CoinExplorer:      f.ExplorerURL,
 		CoinType:          "skycoin",
 		remoteNodeURL:     nodeURL,
+		defaultNodeURL:    nodeURL,
 	}
 
 	if coin.CoinName == "" {
@@ -296,14 +302,15 @@ func discoverCoins() []*discoveredCoin {
 			log.Printf("[WARN] Could not discover coin from %s: %v (will use as unconfigured node)", nodeURL, err)
 			// Create a placeholder coin for nodes that don't respond to health
 			coin = &discoveredCoin{
-				ID:            i,
-				NodeURL:       fmt.Sprintf("/coin/%d", i),
-				CoinName:      fmt.Sprintf("Node %d", i),
-				CoinSymbol:    fmt.Sprintf("N%d", i),
-				HoursName:     "Coin Hours",
-				CoinType:      "skycoin",
-				placeholder:   true,
-				remoteNodeURL: nodeURL,
+				ID:             i,
+				NodeURL:        fmt.Sprintf("/coin/%d", i),
+				CoinName:       fmt.Sprintf("Node %d", i),
+				CoinSymbol:     fmt.Sprintf("N%d", i),
+				HoursName:      "Coin Hours",
+				CoinType:       "skycoin",
+				placeholder:    true,
+				remoteNodeURL:  nodeURL,
+				defaultNodeURL: nodeURL,
 			}
 		}
 		coins = append(coins, coin)
@@ -334,7 +341,7 @@ func rediscoverCoins(ctx context.Context, coins []*discoveredCoin) {
 			if !placeholder {
 				continue
 			}
-			found, err := discoverCoin(c.ID, c.remoteNodeURL)
+			found, err := discoverCoin(c.ID, c.nodeURL())
 			if err != nil {
 				pending = true
 				continue
@@ -344,7 +351,7 @@ func rediscoverCoins(ctx context.Context, coins []*discoveredCoin) {
 			c.PriceTickerID, c.PriceTickerSource, c.CoinExplorer = found.PriceTickerID, found.PriceTickerSource, found.CoinExplorer
 			c.placeholder = false
 			coinsMu.Unlock()
-			log.Printf("[COIN] Discovered %s (%s) at %s after startup", found.CoinName, found.CoinSymbol, c.remoteNodeURL)
+			log.Printf("[COIN] Discovered %s (%s) at %s after startup", found.CoinName, found.CoinSymbol, c.nodeURL())
 		}
 		if !pending {
 			return
@@ -511,20 +518,6 @@ func mapWalletsToCoin(coins []*discoveredCoin, wltServices []*wallet.Service, bt
 	return coinWltServices, btcHandlers
 }
 
-// initGUIFS returns the GUI filesystem, either from a custom directory or embedded.
-func initGUIFS() fs.FS {
-	if guiDir != "" {
-		log.Printf("Serving GUI from local folder: %s", guiDir)
-		return os.DirFS(guiDir)
-	}
-	log.Println("Serving embedded GUI")
-	guiFS, err := fs.Sub(gui.DistFS, "dist")
-	if err != nil {
-		log.Fatalf("Failed to get dist subdirectory: %v", err)
-	}
-	return guiFS
-}
-
 // parseCoinPath parses a "/coin/{index}/api/{sub}" request path into the coin
 // index string and the API sub-path (with leading slash, e.g. "/v1/health").
 // The web wallet runs on net/http (not gin) so it also builds under TinyGo; this
@@ -581,10 +574,14 @@ func serve(ctx context.Context) error {
 	if err := custom.load(); err != nil {
 		log.Printf("[COIN] Ignoring the saved coins: %v", err)
 	}
-	guiFS := initGUIFS()
+	electrum, _ := btcBackend.(*btc.FailoverElectrum) //nolint:errcheck // nil unless Bitcoin uses Electrum servers
+	nodes := newNodeChoices(table, electrum)
+	if err := nodes.load(); err != nil {
+		log.Printf("[COIN] Ignoring the saved nodes: %v", err)
+	}
 
-	routeCoins(mux, table, custom, coins)
-	mountUIs(mux, guiFS)
+	routeCoins(mux, table, custom, nodes, coins)
+	mountUIs(mux)
 
 	addr := fmt.Sprintf("%s:%d", host, port)
 	fmt.Printf("Skycoin Web Wallet starting...\n")
@@ -596,7 +593,7 @@ func serve(ctx context.Context) error {
 	if len(coins) > 0 {
 		fmt.Printf("Configured coins:\n")
 		for _, coin := range coins {
-			fmt.Printf("  [%d] %s (%s) → %s\n", coin.ID, coin.CoinName, coin.CoinSymbol, coin.remoteNodeURL)
+			fmt.Printf("  [%d] %s (%s) → %s\n", coin.ID, coin.CoinName, coin.CoinSymbol, coin.nodeURL())
 		}
 	}
 	for _, svc := range wltServices {
@@ -998,7 +995,7 @@ func proxyHostPort(proxy string) string {
 
 // routeCoins serves each coin's API at /coin/{index}/api and the first
 // coin's, the coin list and the added coins at /api.
-func routeCoins(mux *http.ServeMux, table *coinTable, custom *customCoins, coins []*discoveredCoin) {
+func routeCoins(mux *http.ServeMux, table *coinTable, custom *customCoins, nodes *nodeChoices, coins []*discoveredCoin) {
 	// Per-coin proxy routes: /coin/{index}/api/*
 	//
 	// This is registered as a "/coin/" subtree rather than with {wildcard}
@@ -1072,20 +1069,20 @@ func routeCoins(mux *http.ServeMux, table *coinTable, custom *customCoins, coins
 		// Intercept read-only POST requests — convert to GET to avoid CSRF issues
 		if c.Request.Method == http.MethodPost {
 			trimmed := strings.TrimSuffix(apiPath, "/")
-			if handled := handleReadOnlyPost(c, trimmed, coin.remoteNodeURL); handled {
+			if handled := handleReadOnlyPost(c, trimmed, coin.nodeURL()); handled {
 				return
 			}
 		}
 
 		// Try local wallet handling first
 		if len(services) > 0 {
-			if handleMultiWalletAPI(c, apiPath, services, coin.remoteNodeURL) {
+			if handleMultiWalletAPI(c, apiPath, services, coin.nodeURL()) {
 				return
 			}
 		}
 
 		// Proxy to the coin's node
-		proxyToNodeWithBase(c, coin.remoteNodeURL, "/api"+apiPath)
+		proxyToNodeWithBase(c, coin.nodeURL(), "/api"+apiPath)
 	})
 
 	// Legacy /api/* route — proxies to the first node for backwards compatibility
@@ -1108,7 +1105,7 @@ func routeCoins(mux *http.ServeMux, table *coinTable, custom *customCoins, coins
 			coinsMu.RUnlock()
 			return
 		}
-		if custom.handle(c, apiPath) {
+		if custom.handle(c, apiPath) || nodes.handle(c, apiPath) {
 			return
 		}
 
@@ -1116,7 +1113,7 @@ func routeCoins(mux *http.ServeMux, table *coinTable, custom *customCoins, coins
 		if c.Request.Method == http.MethodPost {
 			trimmed := strings.TrimSuffix(apiPath, "/")
 			if len(coins) > 0 {
-				if handled := handleReadOnlyPost(c, trimmed, coins[0].remoteNodeURL); handled {
+				if handled := handleReadOnlyPost(c, trimmed, coins[0].nodeURL()); handled {
 					return
 				}
 			}
@@ -1126,7 +1123,7 @@ func routeCoins(mux *http.ServeMux, table *coinTable, custom *customCoins, coins
 		if _, _, _, services := table.get(0); len(services) > 0 {
 			defaultNodeURL := ""
 			if len(coins) > 0 {
-				defaultNodeURL = coins[0].remoteNodeURL
+				defaultNodeURL = coins[0].nodeURL()
 			}
 			if handleMultiWalletAPI(c, apiPath, services, defaultNodeURL) {
 				return
@@ -1135,7 +1132,7 @@ func routeCoins(mux *http.ServeMux, table *coinTable, custom *customCoins, coins
 
 		// Proxy to first node
 		if len(coins) > 0 {
-			proxyToNode(c, coins[0].remoteNodeURL)
+			proxyToNode(c, coins[0].nodeURL())
 		} else {
 			c.String(http.StatusBadGateway, "no nodes configured")
 		}

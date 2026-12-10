@@ -146,8 +146,8 @@ func TestWalletPagesBrowserMode(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &tok))
 	require.NoError(t, verifyCSRFToken(tok.Token), "the token is the hypervisor's, not the node's")
 
-	for _, p := range []string{"/assets/scripts/wasm_exec.js", "/assets/scripts/skycoin-lite.wasm", "/assets/bip39-word-list.json",
-		"/assets/icons/icon-192.png", "/assets/scripts/qrcode.min.js", "/favicon.ico", "/static/bw.js"} {
+	for _, p := range []string{"/assets/scripts/wasm_exec.js", "/assets/scripts/skycoin-lite.wasm", "/static/bip39-word-list.json",
+		"/static/icon-192.png", "/static/qrcode.min.js", "/favicon.ico", "/static/bw.js"} {
 		require.Equal(t, http.StatusOK, walletPagesDo(t, h, http.MethodGet, p, nil).Code, p)
 	}
 
