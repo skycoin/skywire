@@ -232,6 +232,16 @@ WebView read as the chat's.
   accept a `net.Listener` upstream, after which the proxy becomes a handler
   wrapper and the second port disappears.
 
+**Remote folders** (`ui/ptyfs/` + `core/PtyFsDocumentsProvider`) shows a
+folder on another visor in the Files app and every app's file picker. The
+screen saves the mount in the visor config (`pty_fs_mounts`, the list
+`skywire cli pty fs mount --persist` writes), and the visor keeps it mounted
+and serves it as a document root (`pkg/ptyfsdocuments`). The provider answers
+the system from the local API's `/api/pty-fs/…` routes, and an open file is a
+proxy descriptor that reads and writes the visor in 128 KiB blocks. The other
+visor has to run `skywire cli pty whitelist add <phone pk>` first; the screen
+shows the command with the key in it.
+
 ## Testing & debugging
 
 App logs:

@@ -1901,4 +1901,41 @@
     <string name="dex_notif_market_connected">Conectado al mercado %1$s</string>
     <string name="dex_notif_stopped">El cliente de trading se detuvo de forma inesperada.</string>
     <!-- skydex-native:end -->
+    <!-- Remote folders (pty fs mounts) -->
+    <string name="app_remote_folders">Carpetas remotas</string>
+    <string name="hub_remote_folders_sub">Archivos de otro visor, en la app Archivos</string>
+    <string name="ptyfs_core_offline">Conéctate primero. Las carpetas remotas las sirve el visor en marcha.</string>
+    <string name="ptyfs_core_starting">El visor se está iniciando…</string>
+    <string name="ptyfs_unsupported">Este visor no ofrece carpetas a la app Archivos.</string>
+    <string name="ptyfs_this_phone">Clave de este teléfono</string>
+    <string name="ptyfs_whitelist_body">El otro visor tiene que permitir antes este teléfono. Ejecuta esto en él:</string>
+    <string name="ptyfs_add_title">Añadir una carpeta</string>
+    <string name="ptyfs_field_pk">Clave pública del visor remoto</string>
+    <string name="ptyfs_field_remote_root">Carpeta remota</string>
+    <string name="ptyfs_field_name">Nombre en Archivos</string>
+    <string name="ptyfs_bad_pk">No es una clave pública (66 caracteres hexadecimales)</string>
+    <string name="ptyfs_bad_name">Usa un nombre sin barra</string>
+    <string name="ptyfs_read_only">Solo lectura</string>
+    <string name="ptyfs_transport">Transporte</string>
+    <string name="ptyfs_transport_auto">Automático</string>
+    <string name="ptyfs_add_action">Añadir</string>
+    <string name="ptyfs_added">%1$s añadida. Aparece en la app Archivos.</string>
+    <string name="ptyfs_removed">%1$s eliminada</string>
+    <string name="ptyfs_saved_title">Carpetas guardadas</string>
+    <string name="ptyfs_none">Aún no hay carpetas.</string>
+    <string name="ptyfs_mode">Acceso</string>
+    <string name="ptyfs_mode_ro">Solo lectura</string>
+    <string name="ptyfs_mode_rw">Lectura y escritura</string>
+    <string name="ptyfs_state">Estado</string>
+    <string name="ptyfs_state_waiting">Iniciando</string>
+    <string name="ptyfs_state_checking">Comprobando…</string>
+    <string name="ptyfs_state_reachable">Accesible</string>
+    <string name="ptyfs_state_unreachable">Inaccesible: %1$s</string>
+    <string name="ptyfs_open_files">Abrir en Archivos</string>
+    <string name="ptyfs_no_files_app">No hay una app Archivos para abrirla</string>
+    <string name="ptyfs_remove">Quitar</string>
+    <string name="ptyfs_remove_title">¿Quitar %1$s?</string>
+    <string name="ptyfs_remove_body">Desaparece de la app Archivos. No se borra nada en el otro visor.</string>
+    <string name="help_ptyfs_title">Acerca de las carpetas remotas</string>
+    <string name="help_ptyfs_body">Una carpeta remota es una carpeta de otro visor que aparece en la app Archivos y en el selector de archivos de cualquier app. El visor la mantiene conectada por la red Skywire y la recupera cada vez que se inicia.\n\nEl otro visor decide quién puede leerla: debe añadir la clave de este teléfono con skywire cli pty whitelist add. Solo lectura impide que este teléfono cambie nada allí.</string>
 </resources>

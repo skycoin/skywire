@@ -2,8 +2,8 @@ package com.skycoin.skywire.ui.navigation
 
 /**
  * Navigation routes. Five top-level bottom-bar destinations; SkySOCKS /
- * SkyVPN / SkyDEX / Fleet / Skymail are full-screen routes pushed from the hub —
- * back returns to the hub.
+ * SkyVPN / SkyDEX / Fleet / Skymail / Remote folders are full-screen routes
+ * pushed from the hub — back returns to the hub.
  */
 object Routes {
     const val HOME = "home"
@@ -17,6 +17,7 @@ object Routes {
     const val DEX = "dex"
     const val FLEET = "fleet"
     const val MAIL = "mail"
+    const val PTY_FS = "ptyfs"
 
     /** Logs & diagnostics — pushed from Settings. */
     const val DIAGNOSTICS = "diagnostics"
@@ -49,7 +50,7 @@ object Routes {
     fun logs(source: String) = "logs/$source"
 
     /** Routes pushed from the hub; the bar keeps the hub slot highlighted. */
-    val hubPushed = setOf(SOCKS, VPN, DEX, FLEET)
+    val hubPushed = setOf(SOCKS, VPN, DEX, FLEET, PTY_FS)
 
     /** Same, for the Settings tab. */
     val settingsPushed = setOf(DIAGNOSTICS)

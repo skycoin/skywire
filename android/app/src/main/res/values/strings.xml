@@ -1859,4 +1859,41 @@
     <string name="dex_notif_market_connected">Connected to market %1$s</string>
     <string name="dex_notif_stopped">The trading client stopped unexpectedly.</string>
     <!-- skydex-native:end -->
+    <!-- Remote folders (pty fs mounts) -->
+    <string name="app_remote_folders">Remote folders</string>
+    <string name="hub_remote_folders_sub">Another visor\'s files, in the Files app</string>
+    <string name="ptyfs_core_offline">Connect first. Remote folders are served by the running visor.</string>
+    <string name="ptyfs_core_starting">The visor is starting…</string>
+    <string name="ptyfs_unsupported">This visor does not serve folders to the Files app.</string>
+    <string name="ptyfs_this_phone">This phone\'s key</string>
+    <string name="ptyfs_whitelist_body">The other visor has to allow this phone first. Run this on it:</string>
+    <string name="ptyfs_add_title">Add a folder</string>
+    <string name="ptyfs_field_pk">Remote visor public key</string>
+    <string name="ptyfs_field_remote_root">Remote folder</string>
+    <string name="ptyfs_field_name">Name in Files</string>
+    <string name="ptyfs_bad_pk">Not a public key (66 hex characters)</string>
+    <string name="ptyfs_bad_name">Use a name without a slash</string>
+    <string name="ptyfs_read_only">Read only</string>
+    <string name="ptyfs_transport">Transport</string>
+    <string name="ptyfs_transport_auto">Auto</string>
+    <string name="ptyfs_add_action">Add</string>
+    <string name="ptyfs_added">Added %1$s. It shows in the Files app.</string>
+    <string name="ptyfs_removed">Removed %1$s</string>
+    <string name="ptyfs_saved_title">Saved folders</string>
+    <string name="ptyfs_none">No folders yet.</string>
+    <string name="ptyfs_mode">Access</string>
+    <string name="ptyfs_mode_ro">Read only</string>
+    <string name="ptyfs_mode_rw">Read and write</string>
+    <string name="ptyfs_state">State</string>
+    <string name="ptyfs_state_waiting">Starting</string>
+    <string name="ptyfs_state_checking">Checking…</string>
+    <string name="ptyfs_state_reachable">Reachable</string>
+    <string name="ptyfs_state_unreachable">Unreachable: %1$s</string>
+    <string name="ptyfs_open_files">Open in Files</string>
+    <string name="ptyfs_no_files_app">No Files app to open it with</string>
+    <string name="ptyfs_remove">Remove</string>
+    <string name="ptyfs_remove_title">Remove %1$s?</string>
+    <string name="ptyfs_remove_body">It leaves the Files app. Nothing on the other visor is deleted.</string>
+    <string name="help_ptyfs_title">About remote folders</string>
+    <string name="help_ptyfs_body">A remote folder is a folder on another visor, shown in the Files app and in every app\'s file picker. The visor keeps it connected over the Skywire network and brings it back each time it starts.\n\nThe other visor decides who may read it: it has to whitelist this phone\'s key with skywire cli pty whitelist add. Read only keeps this phone from changing anything there.</string>
 </resources>
