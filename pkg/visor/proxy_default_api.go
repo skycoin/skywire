@@ -28,6 +28,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/netutil"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -1568,4 +1569,8 @@ func (proxyDefaultAPI) AlertsPushAdd(sub alerts.PushSubscription) (alerts.PushSu
 
 func (proxyDefaultAPI) AlertsPushRemove(_ string) (int, error) {
 	return 0, ErrProxyNotSupported
+}
+
+func (proxyDefaultAPI) PQBinding() (*pqbinding.Binding, error) {
+	return nil, ErrProxyNotSupported
 }

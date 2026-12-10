@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/util/rpcutil"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
@@ -599,5 +600,15 @@ func (r *RPC) RewardAddressExposure(addr *string, out *rewardconfig.AddressExpos
 func (r *RPC) SetSingleRewardAddress(p string, out *string) (err error) {
 	defer rpcutil.LogCall(r.log, "SetSingleRewardAddress", p)(out, &err)
 	*out, err = r.visor.SetSingleRewardAddress(p)
+	return err
+}
+
+// PQBinding returns the post-quantum binding the visor publishes in dmsg discovery.
+func (r *RPC) PQBinding(_ *struct{}, out *pqbinding.Binding) (err error) {
+	defer rpcutil.LogCall(r.log, "PQBinding", nil)(out, &err)
+	b, err := r.visor.PQBinding()
+	if b != nil {
+		*out = *b
+	}
 	return err
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -2874,4 +2875,13 @@ func (rc *rpcClient) DmsgAsyncSetSettings(kv map[string]string) error {
 // HVForgetVisor drops an offline visor from the hypervisor's remembered list.
 func (rc *rpcClient) HVForgetVisor(pk cipher.PubKey) error {
 	return rc.Call("HVForgetVisor", &pk, &struct{}{})
+}
+
+// PQBinding calls PQBinding.
+func (rc *rpcClient) PQBinding() (*pqbinding.Binding, error) {
+	out := new(pqbinding.Binding)
+	if err := rc.Call("PQBinding", &struct{}{}, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

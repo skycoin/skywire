@@ -24,6 +24,8 @@ const (
 var (
 	// ErrNotImplemented occurs when a method is not implemented.
 	ErrNotImplemented = errors.New("not implemented")
+	// ErrNoPQBinding occurs when the visor publishes no post-quantum binding. The visor log says why.
+	ErrNoPQBinding = errors.New("this visor publishes no pq binding; see the visor log for the reason")
 )
 
 type AppLogsRequest struct {

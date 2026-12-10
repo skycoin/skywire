@@ -19,6 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -784,4 +785,16 @@ func (v *Visor) GetConfigPath() (string, error) {
 // PublicAutoconnectStatus returns whether public autoconnect is currently running
 func (v *Visor) PublicAutoconnectStatus() (bool, error) {
 	return v.PublicAutoconnectRunning(), nil
+}
+
+// PQBinding returns the post-quantum binding the visor publishes in dmsg
+// discovery, or visorapi.ErrNoPQBinding.
+func (v *Visor) PQBinding() (*pqbinding.Binding, error) {
+	v.initLock.Lock()
+	b := v.pqBinding
+	v.initLock.Unlock()
+	if b == nil {
+		return nil, visorapi.ErrNoPQBinding
+	}
+	return b, nil
 }

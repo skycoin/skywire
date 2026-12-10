@@ -36,6 +36,7 @@ import (
 	"github.com/skycoin/skywire/pkg/gcmon"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/rfclient"
@@ -131,6 +132,8 @@ type Visor struct {
 
 	ebc   *appevent.Broadcaster // event broadcaster
 	dmsgC *dmsg.Client
+	// pqBinding is published in the dmsg discovery entry. Nil when the visor has no PQ key file.
+	pqBinding *pqbinding.Binding
 	// dmsgHTTPTr is DmsgHTTP's shared keep-alive transport (dmsg_over_skynet.go).
 	dmsgHTTPOnce sync.Once
 	dmsgHTTPTr   *http.Transport
