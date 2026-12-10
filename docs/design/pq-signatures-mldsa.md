@@ -38,6 +38,10 @@ Measured on the installed Go 1.27 toolchain, not quoted from a spec:
 | signature | **65 B** | 2420 B (**37x**) | 3309 B (**51x**) |
 | public key | **33 B** | 1312 B (**40x**) | 1952 B (**59x**) |
 
+The secp256k1 signature is `cipher.Sig`, 65 bytes. That is the 64-byte
+compact signature (r and s) plus one recovery byte, which lets a verifier
+recover the public key from the signature.
+
 Nine structures in-tree carry a `json:"signature"` field. The two that matter:
 
 - `pkg/dmsg/disc/entry.go` — every client and server discovery entry. ~981

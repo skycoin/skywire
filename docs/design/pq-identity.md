@@ -32,26 +32,35 @@ the key is 33 bytes, which is 53 characters in base32.
 
 | Key | Public key | base32 | Signature |
 |---|---|---|---|
-| secp256k1 (today) | 33 B | 53 | 64 B |
+| secp256k1 (today) | 33 B | 53 | 65 B |
 | ML-DSA-44 | 1312 B | 2100 | 2420 B |
 | ML-DSA-65 | 1952 B | 3124 | 3309 B |
 | Falcon-512 (FN-DSA, not final) | 897 B | 1436 | about 666 B |
 | SLH-DSA-128s | 32 B | 52 | 7856 B |
 | SHA-256 of the keys | 32 B | 52 | none |
 
+The secp256k1 signature is `cipher.Sig`, a 64-byte compact signature plus one
+recovery byte.
+
 SLH-DSA fits, but its signatures are large and slow to make. The lattice
 schemes cannot be an address.
 
 ## 3. Design: the address is a hash of the keys
 
-A node holds two keys, its secp256k1 key and a post-quantum key. Its ID is
+A node holds its secp256k1 key and two post-quantum keys: an ML-KEM-768 key
+for handshakes (§4) and an ML-DSA-65 key for signed records (Phase 3). Its ID is
 
 ```
-ID = SHA-256( secp256k1 public key || PQ public key )
+ID = SHA-256( "skywire-id-v1" || key type || secp256k1 public key
+              || ML-KEM-768 encapsulation key || ML-DSA-65 public key )
 ```
 
 which is 32 bytes: 52 base32 characters or 64 hex characters. A Skycoin address
 is built the same way, as a hash of a public key.
+
+The label and the key type byte come from libp2p and Tor (§8). Key type 1 is
+the set above. A later key set gets a new type byte and keeps the same address
+form. Every field has a fixed length for its type, so the input is unambiguous.
 
 - The full keys travel with the ID: in the handshake, in discovery, or from a
   local cache. A receiver hashes them and refuses them if the hash does not
@@ -64,12 +73,16 @@ is built the same way, as a hash of a public key.
 
 ### The PQ key must be independent
 
-The PQ key must come from its own random seed. It must **not** be derived from
-the secp256k1 secret key. [pq-signatures-mldsa.md](pq-signatures-mldsa.md) §7
+The PQ keys must come from their own random seeds. They must **not** be derived
+from the secp256k1 secret key. [pq-signatures-mldsa.md](pq-signatures-mldsa.md) §7
 proposes `HKDF(existing SK, "skywire-mldsa-v1")`. That is fine for signatures
 alone, but it gives no identity protection: anyone who recovers the secp256k1
 secret key with a quantum computer can derive the PQ key as well. The cost is a
 second secret to back up, kept next to the existing key file.
+
+Each node keeps the ML-KEM key as its 64-byte seed and never imports an
+expanded key. ML-KEM is not binding against a maliciously built private key
+(§8, KEM binding), and a key a node makes from its own seed avoids that case.
 
 ## 4. Example: the standalone pty host
 
@@ -81,14 +94,21 @@ With IDs the user brings `<id>@<ip>:<port>` instead.
 
 1. The host sends its full keys inside the encrypted handshake.
 2. The client hashes them, refuses the session unless the hash equals `<id>`,
-   and caches the keys. Later connections use the cached keys and the shorter
-   handshake.
+   and caches the keys.
 3. The host proves it holds both keys. The secp256k1 proof stays as it is. The
-   post-quantum proof is either a static ML-KEM key that the client
-   encapsulates to (as in KEMTLS and PQ-Noise), or an ML-DSA signature over the
-   handshake transcript.
+   post-quantum proof is the host's static ML-KEM-768 key, which the client
+   encapsulates to, as in KEMTLS and PQ-Noise. The handshake hashes the
+   encapsulation key and the ciphertext into its transcript.
 4. The client sends its own keys the same way. The host hashes them and checks
    the result against its whitelist of IDs.
+
+A client cannot encapsulate to a key it does not have yet. So the first contact
+with a standalone host needs one extra message, as in pqXX, in which the host
+sends its keys before the client encapsulates. The other choice is an ML-DSA
+signature over the transcript for that first connection only. Once the client
+has cached the keys, later connections use the pqXK shape, and the pqKK shape
+when both sides know each other's keys. Visors that learn keys from discovery
+start at pqKK and add no round trip.
 
 If the client sends the ID it wants before the handshake, one `ip:port` can
 serve several identities, as TLS SNI does. That is left for later.
@@ -97,23 +117,48 @@ serve several identities, as TLS SNI does. That is left for later.
 
 ### Phase 1: bind a PQ key to each existing key
 
-Each node generates a PQ key pair and signs a binding of the PQ public key
-with its secp256k1 key. The binding goes in the node's dmsg discovery entry,
-and in the handshake for hosts that have no discovery.
+Each node generates its PQ keys from fresh random seeds and signs a binding
+with its secp256k1 key. The binding holds
+
+- a version label
+- the secp256k1 public key
+- the ML-KEM-768 encapsulation key
+- the ML-DSA-65 public key
+- the SHA-256 digest of a recovery ML-DSA-65 public key
+- a timestamp
+
+and the secp256k1 signature over all of them. The binding goes in the node's
+dmsg discovery entry as an optional field, and in the handshake for hosts that
+have no discovery.
 
 Discovery and peers keep the **first binding seen** for a key and refuse to
 replace it. A binding published before a quantum computer exists cannot be
 overwritten later, even by someone who has recovered the secp256k1 secret key.
 
+The recovery key answers the case of a lost PQ secret, as KERI pre-rotation
+does. Only its digest is published, and the key itself is kept offline. To
+rebind, the node reveals the recovery public key, which must hash to the
+committed digest, and signs the new binding with it. The new binding commits to
+a new recovery digest. A quantum attacker cannot do this, because the digest
+hides the key until it is used. Rebinding is not part of the first release.
+
+A binding is only as good as the service that keeps it. So bindings also go in
+an append-only log whose checkpoints are cosigned by transport discovery and
+other witnesses, and visors compare checkpoints. Then dmsg discovery cannot
+show different first bindings to different peers. TODO: the log is a follow-up
+and Phase 1 ships without it.
+
 This is the only time-sensitive step. A binding published after a quantum
 computer exists cannot be trusted. Every binding published before then can be.
-It costs one key file, one field in the discovery entry and one CLI command.
+It costs one key file, one offline recovery file, one field in the discovery
+entry and a CLI command.
 
 ### Phase 2: a post-quantum proof in every handshake
 
-Add the post-quantum proof of §4 step 3 to the 12 handshake files, next to
-the secp256k1 proof. A peer must prove both the secp256k1 key and the PQ key
-bound to it in Phase 1.
+Add the static ML-KEM-768 proof of §4 to the 12 handshake files, next to the
+secp256k1 proof. A peer must prove both the secp256k1 key and the ML-KEM key
+bound to it in Phase 1. Where both keys are known from discovery this is pqKK
+and adds no round trip.
 
 Roll it out as the ML-KEM hybrid was: offer it first, then require it from a
 cutoff version gated on the fleet census (`skywire cli svc tpd versions`).
@@ -127,7 +172,7 @@ a node that never published one is not covered.
 Records that control the network are signed with both keys. Use the tiers in
 [pq-signatures-mldsa.md](pq-signatures-mldsa.md) §4 and start with `httpauth`,
 dmsg discovery and transport discovery. An ML-DSA-65 signature is 3309 B
-against 64 B today, so these records grow to a few KB each.
+against 65 B today, so these records grow to a few KB each.
 
 ### Phase 4, optional: the hash ID as the address
 
@@ -148,16 +193,16 @@ rules, and changing them needs a hard fork.
 
 ## 7. Open questions
 
-- ML-KEM static keys or ML-DSA transcript signatures for the handshake proof.
-  ML-KEM is smaller and matches the existing hybrid. ML-DSA also serves
-  Phase 3.
-- Where the first-binding record lives: dmsg discovery alone, or also signed
-  into transport discovery so one service is not the only witness.
 - Whether the discovery entry schema can carry the binding without breaking
   older parsers. [pq-signatures-mldsa.md](pq-signatures-mldsa.md) §8 asks the
   same question.
-- How a node that loses its PQ secret recovers. Under the first-binding rule it
-  cannot rebind, so this needs an answer before Phase 1 ships.
+- Which first-contact shape for the standalone host, the extra message or an
+  ML-DSA signature (§4).
+- Who the log witnesses are besides transport discovery, and how visors
+  compare checkpoints (§5).
+
+The handshake proof, the recovery question and the witness question are now
+answered in §4 and §5.
 
 ## 8. Prior art
 
@@ -335,23 +380,23 @@ hybrid, since nothing says which family the findings touch.
 
 1. **Ship Phase 1 soon.** The NSA advisory shortens the time in which a
    binding can still be trusted.
-2. **Phase 2 proof: static ML-KEM-768.** PQ-Noise, KEMTLS and Rosenpass all
+2. **Phase 2 proof: static ML-KEM-768.** In the design, §4 and §5. PQ-Noise, KEMTLS and Rosenpass all
    authenticate with a static KEM. In transports where both keys are known from
    discovery this is pqKK and adds no round trip. Generate the key from a seed,
    never import an expanded key, and hash the encapsulation key and ciphertext
    into the transcript.
-3. **Standalone host first contact.** A client that holds only the ID cannot
+3. **Standalone host first contact.** In the design, §4. A client that holds only the ID cannot
    encapsulate to the host until it receives the host's keys, so the first
    connection needs one extra message (as in pqXX) or an ML-DSA transcript
    signature. Later connections use the cached keys.
-4. **Commit to a recovery key in the Phase 1 binding.** Include the digest of a
+4. **Commit to a recovery key in the Phase 1 binding.** In the design, §5. Include the digest of a
    second ML-DSA public key kept offline, as KERI pre-rotation does. A node that
    loses its PQ secret reveals the recovery key and signs with it. This
    answers the recovery question in §7 for 32 bytes per binding.
-5. **Witness bindings.** Put first bindings in an append-only log with a
+5. **Witness bindings.** In the design, §5, as a follow-up to Phase 1. Put first bindings in an append-only log with a
    checkpoint cosigned by transport discovery and other witnesses, and have
    visors compare checkpoints. This answers the "only witness" question in §7.
-6. **Version the ID.** Hash a domain label and a key type byte with the keys,
+6. **Version the ID.** In the design, §3. Hash a domain label and a key type byte with the keys,
    as libp2p and Tor do, so a later key type does not need a new address form.
 7. **Phase 3 format.** Copy the RFC 10073 construction with a skywire label,
    since secp256k1 has no registered pairing. Tor's proposal 355 assumes

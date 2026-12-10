@@ -39,7 +39,9 @@ Responder → Initiator  (msg 2 payload):  mlkem_ct   (ciphertext = Encaps(mlkem
 Ephemeral ML-KEM keypair per handshake ⇒ forward secrecy for the PQ leg too (matches the existing ephemeral X25519 `e`).
 
 ### Why mix-into-keys rather than substitute the DH
-ML-KEM is a **KEM**, not a DH: the two sides don't run a symmetric `DH(priv,pub)` — one **encapsulates**, one **decapsulates**. So it can't drop into Noise's `DH()` slot. Mixing `ss_pq` into the key schedule *after* the classical handshake (a) keeps Noise_KK's mutual auth untouched, (b) needs no changes to the (ancient, unmaintained) `skycoin/noise` fork's internals, (c) is the construction the PQ-Noise literature endorses for retrofits.
+ML-KEM is a **KEM**, not a DH: the two sides don't run a symmetric `DH(priv,pub)` — one **encapsulates**, one **decapsulates**. So it can't drop into Noise's `DH()` slot. Mixing `ss_pq` into the key schedule *after* the classical handshake (a) keeps Noise_KK's mutual auth untouched, (b) needs no changes to the (ancient, unmaintained) `skycoin/noise` fork's internals, (c) combines the two secrets with HKDF, as the TLS hybrid key exchange drafts do.
+
+PQ-Noise (Angel, Dowling, Hülsing, Schwabe, Weber, [eprint 2022/539](https://eprint.iacr.org/2022/539)) does not cover this construction. It replaces each DH with a KEM, and says only that its proof also covers hybrid patterns, "which we don't specify here". Our mix after `Split()` has no proof of its own. Its security rests on HKDF as a combiner, the same argument the TLS drafts make.
 
 ## 5. Downgrade safety (the hard part)
 
