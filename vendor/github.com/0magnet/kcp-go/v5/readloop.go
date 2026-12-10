@@ -1,6 +1,7 @@
 // The MIT License (MIT)
 //
 // Copyright (c) 2015 xtaci
+// Copyright (c) 2026 Coia Prant
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -24,79 +25,132 @@ package kcp
 
 import (
 	"net"
-	"sync/atomic"
 
 	"github.com/pkg/errors"
+	libnetip "github.com/xtaci/xlib-go/net/netip"
 )
 
-func sameUDPAddr(a, b *net.UDPAddr) bool {
+func isValidAddr(addr net.Addr) bool {
+	switch addr := addr.(type) {
+	case nil:
+		return false
+	case *net.UDPAddr:
+		return addr != nil
+	default:
+		return true
+	}
+}
+
+// isUnicast rejects unspecified, multicast, and limited broadcast destinations.
+func isUnicast(addr libnetip.Addr) bool {
+	if addr.IsUnspecified() {
+		return false
+	}
+
+	if addr.IsMulticast() {
+		return false
+	}
+
+	if addr == libnetip.IPv4Broadcast() {
+		return false
+	}
+
+	return true
+}
+
+// isSameAddr compares net.Addr.
+func isSameAddr(a, b net.Addr) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.Port != b.Port || a.Zone != b.Zone {
+
+	{
+		ua, ok := a.(*net.UDPAddr)
+		if !ok {
+			goto compareCustom
+		}
+
+		ub, ok := b.(*net.UDPAddr)
+		if !ok {
+			goto compareCustom
+		}
+
+		// Fast path for net.UDPAddr, that avoid string allocation.
+		return isSameUDPAddr(ua, ub)
+	}
+
+compareCustom:
+	return a.String() == b.String()
+}
+
+// isSameUDPAddr compares UDP addresses, including their IPv6 zones.
+func isSameUDPAddr(a, b *net.UDPAddr) bool {
+	if a == nil || b == nil {
 		return false
 	}
-	return a.IP.Equal(b.IP)
+
+	// fast path for same pointer.
+	if a == b {
+		return true
+	}
+
+	if a.Port != b.Port {
+		return false
+	}
+
+	if !a.IP.Equal(b.IP) {
+		return false
+	}
+
+	if a.Zone != b.Zone {
+		return false
+	}
+
+	return true
 }
 
-// defaultReadLoop is the standard procedure for reading from a connection
-func (s *UDPSession) defaultReadLoop() {
-	buf := make([]byte, mtuLimit)
-
-	var src *net.UDPAddr
-	var srcStr string
-	if s.remote != nil {
-		if udp, ok := s.remote.(*net.UDPAddr); ok {
-			src = udp
-		} else {
-			srcStr = s.remote.String()
-		}
+// readLoop chooses one receive loop for the lifetime of the client session.
+// Batch and AddrPort paths return false only when unavailable; once a loop
+// starts, read errors are reported rather than falling through to another.
+func (s *UDPSession) readLoop() {
+	if s.readLoopBatch() {
+		return
 	}
-	for {
-		n, addr, err := s.conn.ReadFrom(buf)
-		if err != nil {
-			s.notifyReadError(errors.WithStack(err))
-			return
-		}
 
-		if s.isClosed() {
-			return
-		}
-
-		// make sure the packet is from the same source
-		if src == nil && srcStr == "" { // set source address if nil
-			if udp, ok := addr.(*net.UDPAddr); ok {
-				src = udp
-			} else {
-				srcStr = addr.String()
-			}
-		} else if src != nil {
-			udp, ok := addr.(*net.UDPAddr)
-			if !ok || !sameUDPAddr(src, udp) {
-				atomic.AddUint64(&DefaultSnmp.InErrs, 1)
-				continue
-			}
-		} else if addr.String() != srcStr {
-			atomic.AddUint64(&DefaultSnmp.InErrs, 1)
-			continue
-		}
-
-		s.packetInput(buf[:n])
+	if s.readLoopGenericUDP() {
+		return
 	}
+
+	s.readLoopGeneric()
 }
 
-// defaultReadLoop is the standard procedure for reading and accepting connections on a listener
-func (l *Listener) defaultMonitor() {
-	buf := make([]byte, mtuLimit)
-	for {
-		n, from, err := l.conn.ReadFrom(buf)
-		if err != nil {
-			l.notifyReadError(errors.WithStack(err))
-			return
-		}
-
-		l.packetInput(buf[:n], from)
+// readLoop handles connections without the UDP-specific interface. The batch
+// connection may still be available if the connection implements batch I/O.
+func (l *Listener) readLoop() {
+	if l.readLoopBatch() {
+		return
 	}
+
+	l.readLoopGeneric()
+}
+
+// readLoopUDP handles a UDP listener without destination control messages.
+func (l *Listener) readLoopUDP() {
+	if l.readLoopBatchUDP() {
+		return
+	}
+
+	l.readLoopGenericUDP()
+}
+
+// readLoopUnspecified handles wildcard listeners that need destination
+// control messages to distinguish local addresses and choose reply sources.
+func (l *Listener) readLoopUnspecified() {
+	if l.readLoopBatchUnspecified() {
+		return
+	}
+
+	l.readLoopGenericUnspecified()
 }
 
 // PacketPusher is a net.PacketConn that can hand each received packet to a
@@ -107,14 +161,21 @@ func (l *Listener) defaultMonitor() {
 //
 // The pusher must not call fn concurrently, just as one goroutine reads a
 // conn. fn may modify b but must not keep it after returning. A non-nil err
-// ends reads. Closing a client session, or a Listener once its sessions have
-// closed, sets a nil fn, which must remove the receiver.
+// ends reads. Closing a client session or Listener sets a nil fn, which must
+// remove the receiver. Closing a Listener also closes its accepted sessions.
+// When err is nil, raddr must be a non-nil net.Addr. Packets with a nil
+// source address or a nil *net.UDPAddr are ignored.
+//
+// SetPacketReceiver is called with internal locks held. Implementations must
+// not call back into kcp from inside SetPacketReceiver — no calls into the
+// owning Listener or session, and no acquisition of any lock reachable from
+// them. Doing so will deadlock.
 type PacketPusher interface {
-	SetPacketReceiver(fn func(b []byte, addr net.Addr, err error))
+	SetPacketReceiver(fn func(b []byte, raddr net.Addr, err error))
 }
 
 // pushedPacket is the PacketPusher callback of a client session.
-func (s *UDPSession) pushedPacket(b []byte, addr net.Addr, err error) {
+func (s *UDPSession) pushedPacket(b []byte, remoteAddr net.Addr, err error) {
 	if err != nil {
 		s.notifyReadError(errors.WithStack(err))
 		return
@@ -122,32 +183,30 @@ func (s *UDPSession) pushedPacket(b []byte, addr net.Addr, err error) {
 	if s.isClosed() {
 		return
 	}
-	// Without a remote address, pin the peer to the first packet as
-	// defaultReadLoop does.
-	src := s.remote
-	if src == nil {
-		if s.pushedFrom == nil {
-			s.pushedFrom = addr
-		}
-		src = s.pushedFrom
-	}
-	if udp, ok := src.(*net.UDPAddr); ok {
-		if a, ok := addr.(*net.UDPAddr); !ok || !sameUDPAddr(udp, a) {
-			atomic.AddUint64(&DefaultSnmp.InErrs, 1)
-			return
-		}
-	} else if addr.String() != src.String() {
-		atomic.AddUint64(&DefaultSnmp.InErrs, 1)
+
+	if !isValidAddr(remoteAddr) {
 		return
 	}
-	s.packetInput(b)
+
+	// Ensure the packet comes from the same source.
+	if !isSameAddr(remoteAddr, s.remoteAddr) {
+		DefaultSnmp.increaseInErrs()
+		return
+	}
+
+	s.dispatch(b)
 }
 
 // pushedPacket is the PacketPusher callback of a Listener.
-func (l *Listener) pushedPacket(b []byte, addr net.Addr, err error) {
+func (l *Listener) pushedPacket(b []byte, remoteAddr net.Addr, err error) {
 	if err != nil {
 		l.notifyReadError(errors.WithStack(err))
 		return
 	}
-	l.packetInput(b, addr)
+
+	if !isValidAddr(remoteAddr) {
+		return
+	}
+
+	l.dispatch(b, libnetip.AddrInterface{}, nil, remoteAddr)
 }

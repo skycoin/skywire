@@ -82,7 +82,7 @@ func newPhone(t *testing.T, e *Engine) *phone {
 	}
 	addr := tcpip.ProtocolAddress{
 		Protocol:          ipv4.ProtocolNumber,
-		AddressWithPrefix: tcpip.AddressWithPrefix{Address: tcpip.AddrFrom4([4]byte{10, 0, 0, 2}), PrefixLen: 24},
+		AddressWithPrefix: netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, 0, 2}), 24),
 	}
 	if err := s.AddProtocolAddress(1, addr, stack.AddressProperties{}); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func (p *phone) dialTCP(t *testing.T, addr netip.AddrPort) (net.Conn, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return gonet.DialContextTCP(ctx, p.s, tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4(addr.Addr().As4()), Port: addr.Port()}, ipv4.ProtocolNumber)
+	return gonet.DialContextTCP(ctx, p.s, tcpip.FullAddress{NIC: 1, Addr: addr.Addr(), Port: addr.Port()}, ipv4.ProtocolNumber)
 }
 
 func (p *phone) lookup(t *testing.T, network, name string, qtype uint16) *dns.Msg {
@@ -137,7 +137,7 @@ func (p *phone) lookup(t *testing.T, network, name string, qtype uint16) *dns.Ms
 	if network == "tcp" {
 		conn, err = p.dialTCP(t, resolver)
 	} else {
-		full := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4(resolver.Addr().As4()), Port: 53}
+		full := tcpip.FullAddress{NIC: 1, Addr: resolver.Addr(), Port: 53}
 		conn, err = gonet.DialUDP(p.s, nil, &full, ipv4.ProtocolNumber)
 	}
 	if err != nil {

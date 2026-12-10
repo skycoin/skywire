@@ -10,7 +10,7 @@ import "run"
 // never call the line manager: a system gets or allocates the line and
 // hands it over. runState is the State of the run module its operations
 // stop the run with. The format is
-// shared with femtoclaw, mimiclaw and zclaw, and codingbench and
+// shared with femtoclaw and zclaw, and codingbench and
 // backendstore read it.
 type AgentHostCallRecording struct {
 	replayPosition i32

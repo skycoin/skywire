@@ -16,6 +16,7 @@ package stack
 import (
 	"fmt"
 	"io"
+	"net/netip"
 
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/sync"
@@ -165,6 +166,10 @@ type PacketBuffer struct {
 	// RXChecksumValidated indicates that checksum verification may be
 	// safely skipped.
 	RXChecksumValidated bool
+
+	// GROSegmentSize is the payload size of the TCP segments that GRO
+	// coalesced into an incoming packet, or zero.
+	GROSegmentSize uint16
 
 	// NetworkPacketInfo holds an incoming packet's network-layer information.
 	NetworkPacketInfo NetworkPacketInfo
@@ -403,6 +408,7 @@ func (pk *PacketBuffer) Clone() *PacketBuffer {
 	newPk.NICID = pk.NICID
 	newPk.InputNICID = pk.InputNICID
 	newPk.RXChecksumValidated = pk.RXChecksumValidated
+	newPk.GROSegmentSize = pk.GROSegmentSize
 	newPk.NetworkPacketInfo = pk.NetworkPacketInfo
 	newPk.tuple = pk.tuple
 	newPk.InitRefs()
@@ -539,7 +545,7 @@ func (pk *PacketBuffer) ConfigureNoopNAT(natType NATType) bool {
 // ConfigureNAT configures NAT for the packet.
 // Called if NAT rules are configured for this packet.
 // Returns whether NAT was configured or not.
-func (pk *PacketBuffer) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress tcpip.Address, natType NATType, changePort, changeAddress bool) bool {
+func (pk *PacketBuffer) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Addr, natType NATType, changePort, changeAddress bool) bool {
 	if !pk.IsConnTrackConfigured() {
 		return false
 	}
@@ -649,19 +655,17 @@ func (d PacketData) ReadTo(dst io.Writer, peek bool) (int, error) {
 		done int
 	)
 	offset := d.pk.dataOffset()
-	d.pk.buf.SubApply(offset, int(d.pk.buf.Size())-offset, func(v *buffer.View) {
-		if err != nil {
-			return
-		}
+	d.pk.buf.SubApplyUntil(offset, int(d.pk.buf.Size())-offset, func(v *buffer.View) bool {
 		var n int
 		n, err = dst.Write(v.AsSlice())
 		done += n
 		if err != nil {
-			return
+			return false
 		}
 		if n != v.Size() {
 			panic(fmt.Sprintf("io.Writer.Write succeeded with incomplete write: %d != %d", n, v.Size()))
 		}
+		return true
 	})
 	if !peek && done != 0 {
 		d.TrimFront(done)
@@ -688,6 +692,17 @@ func (d PacketData) ToBuffer() buffer.Buffer {
 // AppendView appends v into d, taking the ownership of v.
 func (d PacketData) AppendView(v *buffer.View) {
 	d.pk.buf.Append(v)
+}
+
+// AppendCopy copies the data of src to the end of d without referencing src's
+// chunks. See buffer.Buffer.AppendCopy for minCap and the returned capacity.
+func (d PacketData) AppendCopy(src PacketData, minCap int) int {
+	offset := src.pk.dataOffset()
+	var allocated int
+	src.pk.buf.SubApply(offset, int(src.pk.buf.Size())-offset, func(v *buffer.View) {
+		allocated = max(allocated, d.pk.buf.AppendCopy(v.AsSlice(), minCap))
+	})
+	return allocated
 }
 
 // MergeBuffer merges b into d and clears b.
@@ -1022,7 +1037,7 @@ func (pk *PacketBuffer) GetHeaders() (netHdr header.Network, transHdr header.Tra
 }
 
 // UpdateHeaders updates the headers of the packet with the new port and address.
-func UpdateHeaders(n header.Network, t header.Transport, updateSRCFields, fullChecksum, updatePseudoHeader bool, newPortOrIdent uint16, newAddr tcpip.Address) {
+func UpdateHeaders(n header.Network, t header.Transport, updateSRCFields, fullChecksum, updatePseudoHeader bool, newPortOrIdent uint16, newAddr netip.Addr) {
 	switch t := t.(type) {
 	case header.ChecksummableTransport:
 		if updateSRCFields {
@@ -1040,7 +1055,7 @@ func UpdateHeaders(n header.Network, t header.Transport, updateSRCFields, fullCh
 		}
 
 		if updatePseudoHeader {
-			var oldAddr tcpip.Address
+			var oldAddr netip.Addr
 			if updateSRCFields {
 				oldAddr = n.SourceAddress()
 			} else {
@@ -1076,7 +1091,7 @@ func UpdateHeaders(n header.Network, t header.Transport, updateSRCFields, fullCh
 			panic(fmt.Sprintf("unexpected ICMPv6 type = %d", icmpType))
 		}
 
-		var oldAddr tcpip.Address
+		var oldAddr netip.Addr
 		if updateSRCFields {
 			oldAddr = n.SourceAddress()
 		} else {

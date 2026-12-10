@@ -7,17 +7,55 @@ import (
 	"errors"
 	"io"
 	"math"
-	"unsafe"
 )
 
-// hostIsLittleEndian reports whether the running host stores multibyte values
-// little-endian. Detected once at init via a uint16 byte view; on LE hosts the
-// streaming Reader can copy decoded PCM straight to its output buffer instead
-// of re-encoding each sample.
-var hostIsLittleEndian = func() bool {
-	probe := [2]byte{1, 0}
-	return binary.NativeEndian.Uint16(probe[:]) == 1
-}()
+// encodeFloat32LE encodes src as little-endian IEEE-754 float32 bytes into dst.
+// dst must have length at least 4*len(src).
+func encodeFloat32LE(dst []byte, src []float32) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	dst = dst[: 4*n : 4*n]
+	src = src[:n:n]
+	i := 0
+	for ; i+4 <= n; i += 4 {
+		o := i * 4
+		d := dst[o : o+16 : o+16]
+		s := src[i : i+4 : i+4]
+		binary.LittleEndian.PutUint32(d[0:4], math.Float32bits(s[0]))
+		binary.LittleEndian.PutUint32(d[4:8], math.Float32bits(s[1]))
+		binary.LittleEndian.PutUint32(d[8:12], math.Float32bits(s[2]))
+		binary.LittleEndian.PutUint32(d[12:16], math.Float32bits(s[3]))
+	}
+	for ; i < n; i++ {
+		binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(src[i]))
+	}
+}
+
+// encodeInt16LE encodes src as little-endian two's-complement int16 bytes into
+// dst. dst must have length at least 2*len(src).
+func encodeInt16LE(dst []byte, src []int16) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	dst = dst[: 2*n : 2*n]
+	src = src[:n:n]
+	i := 0
+	for ; i+4 <= n; i += 4 {
+		o := i * 2
+		d := dst[o : o+8 : o+8]
+		s := src[i : i+4 : i+4]
+		binary.LittleEndian.PutUint16(d[0:2], uint16(s[0]))
+		binary.LittleEndian.PutUint16(d[2:4], uint16(s[1]))
+		binary.LittleEndian.PutUint16(d[4:6], uint16(s[2]))
+		binary.LittleEndian.PutUint16(d[6:8], uint16(s[3]))
+	}
+	for ; i < n; i++ {
+		binary.LittleEndian.PutUint16(dst[i*2:], uint16(src[i]))
+	}
+}
 
 // SampleFormat specifies the PCM sample format for streaming.
 type SampleFormat int
@@ -113,16 +151,22 @@ func NewReader(cfg DecoderConfig, source PacketReader, format SampleFormat) (*Re
 		return nil, err
 	}
 
-	return &Reader{
+	r := &Reader{
 		dec:       dec,
 		source:    source,
 		format:    format,
 		packetBuf: make([]byte, dec.maxPacketBytes),
-		pcmFloat:  make([]float32, dec.maxPacketSamples*int(dec.channels)),
-		pcmInt16:  make([]int16, dec.maxPacketSamples*int(dec.channels)),
 		offset:    0,
 		eof:       false,
-	}, nil
+	}
+	maxSamples := dec.maxPacketSamples * int(dec.channels)
+	switch format {
+	case FormatFloat32LE:
+		r.pcmFloat = make([]float32, maxSamples)
+	case FormatInt16LE:
+		r.pcmInt16 = make([]int16, maxSamples)
+	}
+	return r, nil
 }
 
 // Read implements io.Reader and returns decoded PCM bytes in the format passed
@@ -155,6 +199,9 @@ func (r *Reader) Read(p []byte) (int, error) {
 		} else if err != nil {
 			return 0, err
 		}
+		if nPacket < 0 || nPacket > len(r.packetBuf) {
+			return 0, ErrInvalidPacket
+		}
 		r.lastGranulePos = granulePos
 
 		var packet []byte
@@ -170,21 +217,15 @@ func (r *Reader) Read(p []byte) (int, error) {
 			}
 			nTotal := nSamples * int(r.dec.channels)
 			byteLen := nTotal * 4
+			if len(p) >= byteLen {
+				encodeFloat32LE(p, r.pcmFloat[:nTotal])
+				return byteLen, nil
+			}
 			if cap(r.byteBuf) < byteLen {
 				r.byteBuf = make([]byte, byteLen)
 			}
 			r.byteBuf = r.byteBuf[:byteLen]
-			if hostIsLittleEndian && nTotal > 0 {
-				// On LE hosts the in-memory float32 layout already matches
-				// FormatFloat32LE on the wire; copy the bytes directly.
-				raw := unsafe.Slice((*byte)(unsafe.Pointer(&r.pcmFloat[0])), nTotal*4)
-				copy(r.byteBuf, raw)
-			} else {
-				for i := range nTotal {
-					bits := math.Float32bits(r.pcmFloat[i])
-					binary.LittleEndian.PutUint32(r.byteBuf[i*4:], bits)
-				}
-			}
+			encodeFloat32LE(r.byteBuf, r.pcmFloat[:nTotal])
 		case FormatInt16LE:
 			nSamples, decErr := r.dec.DecodeInt16(packet, r.pcmInt16)
 			if decErr != nil {
@@ -192,18 +233,15 @@ func (r *Reader) Read(p []byte) (int, error) {
 			}
 			nTotal := nSamples * int(r.dec.channels)
 			byteLen := nTotal * 2
+			if len(p) >= byteLen {
+				encodeInt16LE(p, r.pcmInt16[:nTotal])
+				return byteLen, nil
+			}
 			if cap(r.byteBuf) < byteLen {
 				r.byteBuf = make([]byte, byteLen)
 			}
 			r.byteBuf = r.byteBuf[:byteLen]
-			if hostIsLittleEndian && nTotal > 0 {
-				raw := unsafe.Slice((*byte)(unsafe.Pointer(&r.pcmInt16[0])), nTotal*2)
-				copy(r.byteBuf, raw)
-			} else {
-				for i := range nTotal {
-					binary.LittleEndian.PutUint16(r.byteBuf[i*2:], uint16(r.pcmInt16[i]))
-				}
-			}
+			encodeInt16LE(r.byteBuf, r.pcmInt16[:nTotal])
 		default:
 			return 0, ErrInvalidSampleFormat
 		}
@@ -294,7 +332,7 @@ func NewWriter(sampleRate, channels int, sink PacketSink, format SampleFormat, a
 		enc:          enc,
 		sink:         sink,
 		format:       format,
-		sampleBuf:    make([]byte, 0, frameBytes*2), // Pre-allocate for 2 frames
+		sampleBuf:    make([]byte, 0, frameBytes),
 		frameBytes:   frameBytes,
 		frameSamples: frameSamples,
 		packetBuf:    make([]byte, 4000),
@@ -316,32 +354,52 @@ func (w *Writer) Write(p []byte) (int, error) {
 
 	initialBuffered := len(w.sampleBuf)
 	processedBytes := 0
-	// Append input to buffer
-	w.sampleBuf = append(w.sampleBuf, p...)
+	in := p
 
-	// Process complete frames
-	for len(w.sampleBuf)-processedBytes >= w.frameBytes {
-		// Extract one frame of bytes
-		frameData := w.sampleBuf[processedBytes : processedBytes+w.frameBytes]
-
-		n, err := w.encodeFrame(frameData)
-		if err != nil {
-			w.discardConsumedPrefix(processedBytes)
-			return consumedInputBytes(initialBuffered, processedBytes, len(p)), err
+	// Complete a buffered partial frame first without copying all of p.
+	if initialBuffered > 0 {
+		need := w.frameBytes - initialBuffered
+		if len(in) < need {
+			w.sampleBuf = append(w.sampleBuf, in...)
+			return len(p), nil
 		}
-
+		w.sampleBuf = append(w.sampleBuf, in[:need]...)
+		n, err := w.encodeFrame(w.sampleBuf[:w.frameBytes])
+		if err != nil {
+			w.sampleBuf = w.sampleBuf[:initialBuffered]
+			return 0, err
+		}
 		if n > 0 {
 			if err := w.writePacketToSink(w.packetBuf[:n]); err != nil {
 				w.closed = true
-				w.discardConsumedPrefix(processedBytes)
+				w.sampleBuf = w.sampleBuf[:initialBuffered]
+				return 0, err
+			}
+		}
+		w.sampleBuf = w.sampleBuf[:0]
+		processedBytes += w.frameBytes
+		in = in[need:]
+	}
+
+	// Encode complete frames directly from p so sampleBuf never grows beyond one frame.
+	for len(in) >= w.frameBytes {
+		n, err := w.encodeFrame(in[:w.frameBytes])
+		if err != nil {
+			return consumedInputBytes(initialBuffered, processedBytes, len(p)), err
+		}
+		if n > 0 {
+			if err := w.writePacketToSink(w.packetBuf[:n]); err != nil {
+				w.closed = true
 				return consumedInputBytes(initialBuffered, processedBytes, len(p)), err
 			}
 		}
-
 		processedBytes += w.frameBytes
+		in = in[w.frameBytes:]
 	}
 
-	w.discardConsumedPrefix(processedBytes)
+	if len(in) > 0 {
+		w.sampleBuf = append(w.sampleBuf, in...)
+	}
 	return len(p), nil
 }
 
@@ -368,15 +426,6 @@ func (w *Writer) writePacketToSink(packet []byte) error {
 		return io.ErrShortWrite
 	}
 	return nil
-}
-
-func (w *Writer) discardConsumedPrefix(consumed int) {
-	if consumed == 0 {
-		return
-	}
-	remaining := len(w.sampleBuf) - consumed
-	copy(w.sampleBuf, w.sampleBuf[consumed:])
-	w.sampleBuf = w.sampleBuf[:remaining]
 }
 
 func (w *Writer) encodeFrame(data []byte) (int, error) {

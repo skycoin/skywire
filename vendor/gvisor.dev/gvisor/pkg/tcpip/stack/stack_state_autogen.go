@@ -104,7 +104,6 @@ func (a *addressState) StateFields() []string {
 	return []string{
 		"addressableEndpointState",
 		"addr",
-		"subnet",
 		"temporary",
 		"refs",
 		"kind",
@@ -120,12 +119,11 @@ func (a *addressState) StateSave(stateSinkObject state.Sink) {
 	a.beforeSave()
 	stateSinkObject.Save(0, &a.addressableEndpointState)
 	stateSinkObject.Save(1, &a.addr)
-	stateSinkObject.Save(2, &a.subnet)
-	stateSinkObject.SaveBool(3, &a.temporary)
-	stateSinkObject.Save(4, &a.refs)
-	stateSinkObject.SaveInt(5, (*int)(&a.kind))
-	stateSinkObject.SaveInt(6, (*int)(&a.configType))
-	stateSinkObject.Save(7, &a.lifetimes)
+	stateSinkObject.SaveBool(2, &a.temporary)
+	stateSinkObject.Save(3, &a.refs)
+	stateSinkObject.SaveInt(4, (*int)(&a.kind))
+	stateSinkObject.SaveInt(5, (*int)(&a.configType))
+	stateSinkObject.Save(6, &a.lifetimes)
 }
 
 func (a *addressState) afterLoad(context.Context) {}
@@ -134,12 +132,11 @@ func (a *addressState) afterLoad(context.Context) {}
 func (a *addressState) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(0, &a.addressableEndpointState)
 	stateSourceObject.Load(1, &a.addr)
-	stateSourceObject.Load(2, &a.subnet)
-	stateSourceObject.LoadBool(3, &a.temporary)
-	stateSourceObject.Load(4, &a.refs)
-	stateSourceObject.LoadInt(5, (*int)(&a.kind))
-	stateSourceObject.LoadInt(6, (*int)(&a.configType))
-	stateSourceObject.Load(7, &a.lifetimes)
+	stateSourceObject.LoadBool(2, &a.temporary)
+	stateSourceObject.Load(3, &a.refs)
+	stateSourceObject.LoadInt(4, (*int)(&a.kind))
+	stateSourceObject.LoadInt(5, (*int)(&a.configType))
+	stateSourceObject.Load(6, &a.lifetimes)
 }
 
 func (p *bridgePort) StateTypeName() string {
@@ -1311,10 +1308,11 @@ func (n *nic) beforeSave() {}
 // +checklocksignore
 func (n *nic) StateSave(stateSinkObject state.Sink) {
 	n.beforeSave()
+	nameValue := n.saveName()
+	_ = (string)(nameValue)
 	stateSinkObject.Save(0, &n.NetworkLinkEndpoint)
 	stateSinkObject.Save(1, &n.stack)
 	stateSinkObject.Save(2, &n.id)
-	stateSinkObject.SaveString(3, &n.name)
 	stateSinkObject.SaveString(4, &n.kind)
 	stateSinkObject.Save(5, &n.context)
 	stateSinkObject.SaveUint32(6, &n.minMTU)
@@ -1336,6 +1334,7 @@ func (n *nic) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(22, &n.Primary)
 	stateSinkObject.SaveBool(23, &n.experimentIPOptionEnabled)
 	stateSinkObject.SaveBool(24, &n.allowExternalIPv4LoopbackTraffic)
+	stateSinkObject.SaveValue(3, nameValue)
 }
 
 func (n *nic) afterLoad(context.Context) {}
@@ -1345,7 +1344,6 @@ func (n *nic) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(0, &n.NetworkLinkEndpoint)
 	stateSourceObject.Load(1, &n.stack)
 	stateSourceObject.Load(2, &n.id)
-	stateSourceObject.LoadString(3, &n.name)
 	stateSourceObject.LoadString(4, &n.kind)
 	stateSourceObject.Load(5, &n.context)
 	stateSourceObject.LoadUint32(6, &n.minMTU)
@@ -1367,6 +1365,15 @@ func (n *nic) StateLoad(ctx context.Context, stateSourceObject state.Source) {
 	stateSourceObject.Load(22, &n.Primary)
 	stateSourceObject.LoadBool(23, &n.experimentIPOptionEnabled)
 	stateSourceObject.LoadBool(24, &n.allowExternalIPv4LoopbackTraffic)
+	stateSourceObject.LoadValueTo(3, (*string)(nil), n)
+}
+
+// +checklocksignore
+func (n *nic) StateLoadValue(ctx context.Context, stateSlot int, stateValue any) {
+	switch stateSlot {
+	case 3:
+		n.loadName(ctx, stateValue.(string))
+	}
 }
 
 func (p *packetEndpointList) StateTypeName() string {
@@ -1699,6 +1706,7 @@ func (pk *PacketBuffer) StateFields() []string {
 		"NICID",
 		"InputNICID",
 		"RXChecksumValidated",
+		"GROSegmentSize",
 		"NetworkPacketInfo",
 		"Mark",
 		"tuple",
@@ -1728,9 +1736,10 @@ func (pk *PacketBuffer) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(15, &pk.NICID)
 	stateSinkObject.Save(16, &pk.InputNICID)
 	stateSinkObject.SaveBool(17, &pk.RXChecksumValidated)
-	stateSinkObject.Save(18, &pk.NetworkPacketInfo)
-	stateSinkObject.SaveUint32(19, &pk.Mark)
-	stateSinkObject.Save(20, &pk.tuple)
+	stateSinkObject.SaveUint16(18, &pk.GROSegmentSize)
+	stateSinkObject.Save(19, &pk.NetworkPacketInfo)
+	stateSinkObject.SaveUint32(20, &pk.Mark)
+	stateSinkObject.Save(21, &pk.tuple)
 }
 
 func (pk *PacketBuffer) afterLoad(context.Context) {}
@@ -1755,9 +1764,10 @@ func (pk *PacketBuffer) StateLoad(ctx context.Context, stateSourceObject state.S
 	stateSourceObject.Load(15, &pk.NICID)
 	stateSourceObject.Load(16, &pk.InputNICID)
 	stateSourceObject.LoadBool(17, &pk.RXChecksumValidated)
-	stateSourceObject.Load(18, &pk.NetworkPacketInfo)
-	stateSourceObject.LoadUint32(19, &pk.Mark)
-	stateSourceObject.Load(20, &pk.tuple)
+	stateSourceObject.LoadUint16(18, &pk.GROSegmentSize)
+	stateSourceObject.Load(19, &pk.NetworkPacketInfo)
+	stateSourceObject.LoadUint32(20, &pk.Mark)
+	stateSourceObject.Load(21, &pk.tuple)
 }
 
 func (h *headerInfo) StateTypeName() string {
@@ -1930,10 +1940,8 @@ func (t *TransportEndpointID) StateTypeName() string {
 
 func (t *TransportEndpointID) StateFields() []string {
 	return []string{
-		"LocalPort",
-		"LocalAddress",
-		"RemotePort",
-		"RemoteAddress",
+		"Local",
+		"Remote",
 	}
 }
 
@@ -1942,20 +1950,16 @@ func (t *TransportEndpointID) beforeSave() {}
 // +checklocksignore
 func (t *TransportEndpointID) StateSave(stateSinkObject state.Sink) {
 	t.beforeSave()
-	stateSinkObject.SaveUint16(0, &t.LocalPort)
-	stateSinkObject.Save(1, &t.LocalAddress)
-	stateSinkObject.SaveUint16(2, &t.RemotePort)
-	stateSinkObject.Save(3, &t.RemoteAddress)
+	stateSinkObject.Save(0, &t.Local)
+	stateSinkObject.Save(1, &t.Remote)
 }
 
 func (t *TransportEndpointID) afterLoad(context.Context) {}
 
 // +checklocksignore
 func (t *TransportEndpointID) StateLoad(ctx context.Context, stateSourceObject state.Source) {
-	stateSourceObject.LoadUint16(0, &t.LocalPort)
-	stateSourceObject.Load(1, &t.LocalAddress)
-	stateSourceObject.LoadUint16(2, &t.RemotePort)
-	stateSourceObject.Load(3, &t.RemoteAddress)
+	stateSourceObject.Load(0, &t.Local)
+	stateSourceObject.Load(1, &t.Remote)
 }
 
 func (n *NetworkPacketInfo) StateTypeName() string {

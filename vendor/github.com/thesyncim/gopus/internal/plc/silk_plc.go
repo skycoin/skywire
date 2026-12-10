@@ -235,11 +235,11 @@ func (s *SILKPLCState) resetForRateChange(fsKHz, frameLength int) {
 // Each decoder channel keeps its own scratch; none of these slices is codec
 // history and every used element is initialized on each concealment call.
 type SILKPLCScratch struct {
-	lpcQ12  [maxLPCOrder]int16
-	randBuf [randBufSize]int32
 	sLTPQ15 []int32
 	sLTP    []int16
 	sLPCQ14 []int32
+	lpcQ12  [maxLPCOrder]int16
+	randBuf [randBufSize]int32
 }
 
 // NewSILKPLCState returns a SILKPLCState initialized to the zero-initialized
@@ -683,7 +683,7 @@ func ConcealSILKWithLTPInto(dec SILKDecoderStateExtended, plcState *SILKPLCState
 	if !haveOutBufQ0 {
 		// Fallback for decoders that don't expose outBuf history.
 		outHistory := dec.OutputHistory()
-		if len(outHistory) > 0 {
+		if len(outHistory) > 0 && startIdx < ltpMemLength {
 			lpcAnalysisFilter(sLTP[startIdx:], outHistory, lpcQ12, ltpMemLength-startIdx, lpcOrder, startIdx)
 		}
 	}
@@ -1094,7 +1094,12 @@ func inverse32VarQ(b, qRes int32) int32 {
 
 	// Port of libopus silk_INVERSE32_varQ() from silk/Inlines.h.
 	bHeadrm := int32(clz32(abs32Int(b)) - 1)
-	bNrm := b << bHeadrm
+	var bNrm int32
+	if bHeadrm < 0 {
+		bNrm = b >> uint(-bHeadrm)
+	} else {
+		bNrm = b << uint(bHeadrm)
+	}
 
 	den := int16(bNrm >> 16)
 	if den == 0 {

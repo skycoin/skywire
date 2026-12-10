@@ -159,10 +159,10 @@ func (e *Engine) configure(minter skynetca.LeafMinter) error {
 	if err := e.stack.CreateNIC(nicID, e.ep); err != nil {
 		return fmt.Errorf("skydns: CreateNIC: %s", err)
 	}
-	resolver := tcpip.AddrFrom4(netip.MustParseAddr(ResolverAddr).As4())
+	resolver := netip.MustParseAddr(ResolverAddr)
 	addr := tcpip.ProtocolAddress{
 		Protocol:          ipv4.ProtocolNumber,
-		AddressWithPrefix: tcpip.AddressWithPrefix{Address: resolver, PrefixLen: 32},
+		AddressWithPrefix: netip.PrefixFrom(resolver, 32),
 	}
 	if err := e.stack.AddProtocolAddress(nicID, addr, stack.AddressProperties{}); err != nil {
 		return fmt.Errorf("skydns: AddProtocolAddress: %s", err)
@@ -217,7 +217,7 @@ func (e *Engine) configure(minter skynetca.LeafMinter) error {
 // Anything else, the Private DNS probe on 853 included, is refused.
 func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
-	dst := netip.AddrFrom4(id.LocalAddress.As4())
+	dst := netip.AddrFrom4(id.Local.Addr().As4())
 	if !e.pool.Contains(dst) {
 		r.Complete(true)
 		return
@@ -229,7 +229,7 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 		return
 	}
 	r.Complete(false)
-	go e.gw.Bridge(e.ctx, gonet.NewTCPConn(&wq, ep), net.IP(dst.AsSlice()), id.LocalPort)
+	go e.gw.Bridge(e.ctx, gonet.NewTCPConn(&wq, ep), net.IP(dst.AsSlice()), id.Local.Port())
 }
 
 // forward answers a name that is not a mesh name from the upstream.

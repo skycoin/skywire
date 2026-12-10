@@ -4,23 +4,31 @@ New here? [cx-agent-and-web-gui-guide.txt](cx-agent-and-web-gui-guide.txt)
 shows step by step how to build the agents, start the agent-server web
 GUI and do a first run of cx-agent for free.
 
+[Native vision workflows](native-workflow-main-go/README.md) shows how to use
+cx-agent with an OpenAI-compatible vision model, fresh role sandboxes, and a
+host-owned build/screenshot loop, without the web GUI. It includes a runnable
+Go launcher and guidance for calibrating a model that judges its own work.
+
 cx-agent, the primary agent, a coding agent of our own written in CX in
 t0-cx-agent-cx. agent-server and its web GUI run it by default. Beside it are
-CX ports of three micro agents written in C for microcontrollers, kept as
+CX ports of two micro agents written in C for microcontrollers, kept as
 reference agents, and the tests, tools, a coding benchmark and a terminal UI
-of all four.
+of all three.
 
 - femtoclaw, a port of manjunathshiva/femtoclaw
-- mimiclaw, a port of memovai/mimiclaw
 - zclaw, a port of tnm/zclaw
 
 Each port is self-contained: its folder holds every file it runs, and no
 folder is shared between agents, even where two ports hold identical files
-(t0-femtoclaw-cx and t0-mimiclaw-cx have 64 in common). Each port behaves byte for
+(the t0-text and t0-date modules). Each port behaves byte for
 byte like its C original. The tests run the C and the CX side by side and
 compare every model request and every output.
 The agents never hold an API key. They send Anthropic format requests to
 backendstore, which holds the key and talks to the provider.
+
+[agent-execution-modes-guide.txt](agent-execution-modes-guide.txt) says
+where the agents run: host (Go and cx on a computer, or in a skywire visor)
+or browser (wasm in a page), why the web GUI is wasm, and how to pick.
 
 [microagents-guide.txt](microagents-guide.txt) says how to install, set up
 and run them. [microagents-cx.tools/README.md](microagents-cx.tools/README.md)
@@ -59,7 +67,6 @@ holds.
 
 ```
 femtoclaw-c/ t0-femtoclaw-cx/ t0-femtoclaw-cx.app/ t0-femtoclaw-cx.test/ t0-femtoclaw-cx.tools/ t0-cx-tools-femtoclaw/
-mimiclaw-c/  t0-mimiclaw-cx/  t0-mimiclaw-cx.app/  t0-mimiclaw-cx.test/  t0-mimiclaw-cx.tools/  t0-cx-tools-mimiclaw/
 zclaw-c/     t0-zclaw-cx/     t0-zclaw-cx.app/     t0-zclaw-cx.test/     t0-zclaw-cx.tools/     t0-cx-tools-zclaw/
 microagents-cx.test/     provider and memoizing tests
 microagents-cx.tools/    run-tests.sh, the CX test runner, backendstore and codingbench (Go)
@@ -74,6 +81,11 @@ t0-cx-agent-cx/ t0-cx-agent-cx.test/ t0-cx-tools-cxagent/
 cxprogramhost-go/        runs a cx program in the calling process and answers its run client calls, for deskrunner and the skywire visor (Go)
 t1-cx-tools-deskrunner/  runs cx-agent in one js/wasm process, for the skywire wasm visor desk (Go)
 t0-cxtui-cx/ t0-cxtui-cx.*/    the terminal UI that drives an agent
+t0-tetris-cx/ t0-tetris-cx.*/  the layered plugin test (#79): a Tetris in layered modules, checked
+                                byte for byte against termanim tetris
+                                and played on the terminal with tcell, through cx-tetris,
+                                cx with github.com/0magnet/cx-tcell and the sound of
+                                github.com/0magnet/cx-sound (t0-cx-tools-cxtetris)
 modelbackend-go/         provider forwarding, translations, store key and prices (Go)
 agentserver-go/          the agent server: HTTP API, runs, keys, sandboxes, history, for the command and the skywire visor (Go)
 agent-server-main-go/    the agent-server command
@@ -110,7 +122,7 @@ scripts and the TUI run it unchanged. Its tools are `get_current_time`,
 with `++code-tools-enabled`.
 
 ```
-cx --enable=file,net,osproc t0-cx-agent-cx ++task="Write /spiffs/hello.cx" ++model-backend-url=http://127.0.0.1:18080 ++host-client-command=build/microagents/backendstore
+cx --enable=file,net,osproc,clock t0-cx-agent-cx ++task="Write /spiffs/hello.cx" ++model-backend-url=http://127.0.0.1:18080 ++host-client-command=build/microagents/backendstore
 codingbench -mode record -scripted -run NAME -agents cx-agent ...
 sh t0-cxtui-cx.tools/run.sh cx-agent
 ```
@@ -231,8 +243,3 @@ replays twice, on the old loop and on vm, and once changed by a byte.
 `t0-cx-tools-cxagent/steps-compare.sh RUN` prints the operations cx-agent and
 femtoclaw run to replay each task of a scripted stub run, from a cx built with
 `make cx-opcount`.
-
-## License
-
-See [LICENSE](LICENSE). The C originals keep their own MIT licenses, in the
-LICENSE files of each `NAME-c` folder.

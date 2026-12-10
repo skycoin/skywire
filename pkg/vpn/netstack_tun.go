@@ -83,11 +83,8 @@ func (t *netstackTUN) configure(ipCIDR string) error {
 	}
 	a := pfx.Addr().As4()
 	protoAddr := tcpip.ProtocolAddress{
-		Protocol: ipv4.ProtocolNumber,
-		AddressWithPrefix: tcpip.AddressWithPrefix{
-			Address:   tcpip.AddrFrom4(a),
-			PrefixLen: pfx.Bits(),
-		},
+		Protocol:          ipv4.ProtocolNumber,
+		AddressWithPrefix: netip.PrefixFrom(netip.AddrFrom4(a), pfx.Bits()),
 	}
 	if err := t.stack.AddProtocolAddress(netstackNICID, protoAddr, stack.AddressProperties{}); err != nil {
 		return fmt.Errorf("netstack: AddProtocolAddress: %s", err)
@@ -175,7 +172,7 @@ func (t *netstackTUN) dial(ctx context.Context, network, address string) (net.Co
 	}
 	full := tcpip.FullAddress{
 		NIC:  netstackNICID,
-		Addr: tcpip.AddrFrom4(ap.Addr().As4()),
+		Addr: netip.AddrFrom4(ap.Addr().As4()),
 		Port: ap.Port(),
 	}
 	switch network {

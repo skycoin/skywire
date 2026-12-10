@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"github.com/gomarkdown/markdown/ast"
+	"github.com/gomarkdown/markdown/internal/textutil"
 )
 
 // skipCodeSpan returns the closing backtick index, allowing table scanners to
@@ -14,7 +15,7 @@ func skipCodeSpan(data []byte, i int) int {
 	}
 	// If no later run reaches the opener length, the inline parser retries
 	// shorter suffixes of the opener, so the longest later run wins.
-	k := skipChar(data, i, '`') - i
+	k := textutil.SkipChar(data, i, '`') - i
 	best, bestEnd := 0, i+k-1
 	run := 0
 	for j := i + k; j < len(data); j++ {
@@ -48,13 +49,19 @@ func (p *Parser) tableRow(data []byte, columns []ast.CellAlignFlags, header bool
 	p.AddBlock(&ast.TableRow{})
 	col := 0
 
-	i := skipChar(data, 0, '|')
+	commonMark := p.Opts.Flags&CommonMark != 0
+	i := 0
+	if commonMark {
+		i = textutil.SkipCharN(data, skipHSpace(data, 0), '|', 1)
+	} else {
+		i = textutil.SkipChar(data, 0, '|')
+	}
 
 	n := len(data)
 	colspans := 0 // keep track of total colspan in this row.
 	for col = 0; col < len(columns) && i < n; col++ {
 		colspan := 0
-		i = skipChar(data, i, ' ')
+		i = textutil.SkipChar(data, i, ' ')
 
 		cellStart := i
 		// past the end of the row, the remaining columns get empty cells
@@ -67,10 +74,13 @@ func (p *Parser) tableRow(data []byte, columns []ast.CellAlignFlags, header bool
 
 		cellEnd := i
 
-		// skip the end-of-cell marker, possibly taking us past end of buffer
-		// each _extra_ | means a colspan
-		for i < len(data) && data[i] == '|' && !isEscape(data, i) {
+		// In CommonMark mode each pipe separates cells. The legacy syntax
+		// treats extra pipes as a colspan.
+		for textutil.ByteAt(data, i, '|') && !isEscape(data, i) {
 			i++
+			if commonMark {
+				break
+			}
 			colspan++
 		}
 		// only colspan > 1 makes sense.
@@ -114,13 +124,15 @@ func (p *Parser) tableRow(data []byte, columns []ast.CellAlignFlags, header bool
 	// silently ignore rows with too many cells
 }
 
-// tableFooter parses the (optional) table footer.
+// tableFooter parses the (optional) table footer. A line of only pipes is not
+// a footer but a row of empty cells.
 func (p *Parser) tableFooter(data []byte) bool {
 	colCount := 1
+	hasEquals := false
 
 	// ignore up to 3 spaces
 	n := len(data)
-	i := skipCharN(data, 0, ' ', 3)
+	i := textutil.SkipCharN(data, 0, ' ', 3)
 	for ; i < n && data[i] != '\n'; i++ {
 		if data[i] == '|' && !isEscape(data, i) {
 			colCount++
@@ -130,10 +142,11 @@ func (p *Parser) tableFooter(data []byte) bool {
 		if data[i] != '=' {
 			return false
 		}
+		hasEquals = true
 	}
 
 	// doesn't look like a table footer
-	if colCount == 1 {
+	if colCount == 1 || !hasEquals {
 		return false
 	}
 
@@ -142,8 +155,23 @@ func (p *Parser) tableFooter(data []byte) bool {
 	return true
 }
 
-// tableHeaders parses the header. If recognized it will also add a table.
+// tableHeader parses the header. If recognized it will also add a table.
 func (p *Parser) tableHeader(data []byte, doRender bool) (size int, columns []ast.CellAlignFlags, table ast.Node) {
+	header, size, columns := p.tableStart(data)
+	if size > 0 && doRender {
+		table = &ast.Table{}
+		p.AddBlock(table)
+		if header != nil {
+			p.AddBlock(&ast.TableHeader{})
+			p.tableRow(header, columns, true)
+		}
+	}
+	return size, columns, table
+}
+
+// tableStart scans the header and the delimiter row of a table. size is 0 if
+// there is no table. header is nil if the table starts with the delimiter row.
+func (p *Parser) tableStart(data []byte) (header []byte, size int, columns []ast.CellAlignFlags) {
 	i := 0
 	colCount := 1
 	headerIsUnderline := true
@@ -176,8 +204,8 @@ func (p *Parser) tableHeader(data []byte, doRender bool) (size int, columns []as
 	}
 
 	// include the newline in the data sent to tableRow
-	j := skipCharN(data, i, '\n', 1)
-	header := data[:j]
+	j := textutil.SkipCharN(data, i, '\n', 1)
+	header = data[:j]
 
 	// column count ignores pipes at beginning or end of line
 	if data[0] == '|' {
@@ -191,23 +219,40 @@ func (p *Parser) tableHeader(data []byte, doRender bool) (size int, columns []as
 	// if the header looks like an underline, then we omit the header
 	// and parse the first line again as underline
 	if headerIsUnderline && !headerIsWithEmptyFields {
+		// GFM has no tables without a header, so in CommonMark mode it's
+		// the header if a delimiter row follows.
+		if p.Opts.Flags&CommonMark != 0 {
+			if size, columns = p.tableDelimiter(data, i+1, colCount); size > 0 {
+				return header, size, columns
+			}
+		}
 		header = nil
 		i = 0
 	} else {
 		i++ // move past newline
 	}
 
-	columns = make([]ast.CellAlignFlags, colCount)
+	size, columns = p.tableDelimiter(data, i, colCount)
+	return header, size, columns
+}
 
-	// move on to the header underline
+// tableDelimiter parses the delimiter row at data[i:], which must have
+// colCount columns. size is the index after it, or 0 if there is none.
+func (p *Parser) tableDelimiter(data []byte, i, colCount int) (size int, columns []ast.CellAlignFlags) {
 	if i >= len(data) {
 		return
 	}
+	columns = make([]ast.CellAlignFlags, colCount)
 
-	if data[i] == '|' && !isEscape(data, i) {
-		i++
+	// In CommonMark mode the pipe can be indented up to 3 spaces.
+	pipe := i
+	if p.Opts.Flags&CommonMark != 0 {
+		pipe = textutil.SkipCharN(data, i, ' ', 3)
 	}
-	i = skipChar(data, i, ' ')
+	if textutil.ByteAt(data, pipe, '|') && !isEscape(data, pipe) {
+		i = pipe + 1
+	}
+	i = textutil.SkipChar(data, i, ' ')
 
 	// each column header is of form: / *:?-+:? *|/ with # dashes + # colons >= 3
 	// and trailing | optional on last column
@@ -221,16 +266,15 @@ func (p *Parser) tableHeader(data []byte, doRender bool) (size int, columns []as
 			columns[col] |= ast.TableAlignmentLeft
 			dashes++
 		}
-		for i < n && data[i] == '-' {
-			i++
-			dashes++
-		}
+		j := textutil.SkipChar(data, i, '-')
+		dashes += j - i
+		i = j
 		if i < n && data[i] == ':' {
 			i++
 			columns[col] |= ast.TableAlignmentRight
 			dashes++
 		}
-		i = skipChar(data, i, ' ')
+		i = textutil.SkipChar(data, i, ' ')
 		if i == n {
 			return
 		}
@@ -243,7 +287,7 @@ func (p *Parser) tableHeader(data []byte, doRender bool) (size int, columns []as
 		case data[i] == '|' && !isEscape(data, i):
 			// marker found, now skip past trailing whitespace
 			col++
-			i = skipChar(data, i+1, ' ')
+			i = textutil.SkipChar(data, i+1, ' ')
 
 			// trailing junk found after last column
 			if col >= colCount && i < len(data) && data[i] != '\n' {
@@ -267,15 +311,7 @@ func (p *Parser) tableHeader(data []byte, doRender bool) (size int, columns []as
 		return
 	}
 
-	if doRender {
-		table = &ast.Table{}
-		p.AddBlock(table)
-		if header != nil {
-			p.AddBlock(&ast.TableHeader{})
-			p.tableRow(header, columns, true)
-		}
-	}
-	size = skipCharN(data, i, '\n', 1)
+	size = textutil.SkipCharN(data, i, '\n', 1)
 	return
 }
 
@@ -301,7 +337,7 @@ func (p *Parser) table(data []byte) int {
 		}
 
 		// include the newline in data sent to tableRow
-		i = skipCharN(data, i, '\n', 1)
+		i = textutil.SkipCharN(data, i, '\n', 1)
 
 		if p.tableFooter(data[rowStart:i]) {
 			continue

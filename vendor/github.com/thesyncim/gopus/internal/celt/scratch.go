@@ -65,18 +65,6 @@ func ensureUint32Slice(buf *[]uint32, n int) []uint32 {
 	return *buf
 }
 
-func ensureKissCpxSlice(buf *[]kissCpx, n int) []kissCpx {
-	if n < 0 {
-		n = 0
-	}
-	if cap(*buf) < n {
-		*buf = make([]kissCpx, n)
-	} else {
-		*buf = (*buf)[:n]
-	}
-	return *buf
-}
-
 type bandDecodeScratch struct {
 	// floatScratch backs the band-decode-local float-family scratch (left, right,
 	// norm, lowband, pvqNorm/foldResult, hadamardTmpNorm, quantWork) with
@@ -92,17 +80,13 @@ type bandDecodeScratch struct {
 	norm     []celtNorm
 	lowband  []celtNorm
 
-	// Pre-allocated buffers for DecodeBands hot path (eliminates per-frame allocations)
-	coeffs       []celtNorm   // MDCT coefficients output buffer (size: frameSize or 2*frameSize for stereo)
-	bandVectors  [][]celtNorm // Per-band decoded vectors for folding (size: MaxBands)
-	bandVectorsL [][]celtNorm // Left channel band vectors for stereo (size: MaxBands)
-	bandVectorsR [][]celtNorm // Right channel band vectors for stereo (size: MaxBands)
+	// Pre-allocated buffers for band decode
+	coeffs []celtNorm // MDCT coefficients output buffer (size: frameSize or 2*frameSize for stereo)
 
-	// Individual band vector storage - flat storage to avoid slice-of-slice allocations
-	// Each band can have up to maxBandWidth bins (scaled band 20 at 20ms = 176 bins)
-	bandStorage  [MaxBands][]celtNorm // Pre-allocated storage for each band vector
-	bandStorageL [MaxBands][]celtNorm // Left channel band storage
-	bandStorageR [MaxBands][]celtNorm // Right channel band storage
+	// Lazily allocated storage used only by legacy DecodeBands/DecodeBandsStereo.
+	// Keeping these 66 slice headers out-of-line avoids scanning them during GC
+	// on standard CELT decoders.
+	legacyBands *legacyBandDecodeScratch
 
 	// Scratch buffers for PVQ/folding operations
 	pvqPulses  []int32 // Pulse vector from CWRS decode; libopus uses C int.
@@ -133,6 +117,8 @@ type bandEncodeScratch struct {
 	// unchanged; a request wider than the carved slot (custom modes) just makes a
 	// fresh slice in that slot, identical to before. See ensureFloatScratch.
 	floatScratch arena.Bump[celtNorm]
+	i32Scratch   arena.Bump[int32]
+	byteScratch  arena.Bump[byte]
 
 	// Theta RDO buffers (for stereo encoding): five per-band celtNorm slots,
 	// each bounded by maxBandWidth, all live simultaneously within one band's RDO.
@@ -194,14 +180,16 @@ func (s *bandEncodeScratch) ensureFloatScratch(channels int) {
 	const maxPVQN = maxBandWidth * 2
 	normLen := 8 * EBands[MaxBands-1]
 	maxBand := 8 * (EBands[MaxBands] - EBands[MaxBands-1])
-	total := channels*normLen + maxBand + maxBandWidth*16 + 3*maxPVQN + 5*maxBandWidth
+	hadamardCap := max(maxBand, maxBandWidth)
+	total := channels*normLen + maxBand + 2*hadamardCap + 3*maxPVQN + 5*maxBandWidth
 	if s.floatScratch.Cap() >= total {
 		return
 	}
 	s.floatScratch.Ensure(total)
 	s.norm = s.floatScratch.Alloc(channels * normLen)
 	s.lowbandScratch = s.floatScratch.Alloc(maxBand)
-	s.hadamardTmpNorm = s.floatScratch.Alloc(maxBandWidth * 16)
+	s.hadamardTmpNorm = s.floatScratch.Alloc(hadamardCap)
+	s.quantWork = s.floatScratch.Alloc(hadamardCap)
 	s.pvqY = s.floatScratch.Alloc(maxPVQN)
 	s.pvqAbsX = s.floatScratch.Alloc(maxPVQN)
 	s.pvqX = s.floatScratch.Alloc(maxPVQN)
@@ -210,6 +198,15 @@ func (s *bandEncodeScratch) ensureFloatScratch(channels int) {
 	s.xResult0 = s.floatScratch.Alloc(maxBandWidth)
 	s.yResult0 = s.floatScratch.Alloc(maxBandWidth)
 	s.normResult0 = s.floatScratch.Alloc(maxBandWidth)
+
+	s.i32Scratch.Ensure(3 * maxPVQN)
+	s.pvqIy = s.i32Scratch.Alloc(maxPVQN)
+	s.pvqUpIy = s.i32Scratch.Alloc(maxPVQN)
+	s.pvqRefine = s.i32Scratch.Alloc(maxPVQN)
+
+	s.byteScratch.Ensure(MaxBands*2 + maxPVQN)
+	s.collapse = s.byteScratch.Alloc(MaxBands * 2)
+	s.pvqSignx = s.byteScratch.Alloc(maxPVQN)
 }
 
 // ensureXSave returns a pre-allocated buffer for saving X during theta RDO.
@@ -267,9 +264,8 @@ const maxBandWidth = 176
 // within their slot. Re-carves only when a frame needs more than the current
 // backing; otherwise a cheap early return. Layout only — bit-exact.
 func (s *bandDecodeScratch) ensureFloatScratch(channels, frameSize, normLen, maxBand int) {
-	const small = maxBandWidth
-	const big = maxBandWidth * 16
-	total := frameSize*2 + channels*normLen + maxBand + small*3 + big*2
+	bandCap := max(maxBand, maxBandWidth)
+	total := frameSize*2 + channels*normLen + maxBand + bandCap*4
 	if s.floatScratch.Cap() >= total {
 		return
 	}
@@ -278,14 +274,30 @@ func (s *bandDecodeScratch) ensureFloatScratch(channels, frameSize, normLen, max
 	s.right = s.floatScratch.Alloc(frameSize)
 	s.norm = s.floatScratch.Alloc(channels * normLen)
 	s.lowband = s.floatScratch.Alloc(maxBand)
-	s.pvqNorm = s.floatScratch.Alloc(small)
-	s.foldResult = s.floatScratch.Alloc(small)
-	s.hadamardTmpNorm = s.floatScratch.Alloc(big)
-	s.quantWork = s.floatScratch.Alloc(big)
+	s.pvqNorm = s.floatScratch.Alloc(bandCap)
+	s.foldResult = s.floatScratch.Alloc(bandCap)
+	s.hadamardTmpNorm = s.floatScratch.Alloc(bandCap)
+	s.quantWork = s.floatScratch.Alloc(bandCap)
 }
 
 func (s *bandDecodeScratch) ensureCoeffs(n int) []celtNorm {
 	return ensureNormSlice(&s.coeffs, n)
+}
+
+type legacyBandDecodeScratch struct {
+	bandVectors  [][]celtNorm
+	bandVectorsL [][]celtNorm
+	bandVectorsR [][]celtNorm
+	bandStorage  [MaxBands][]celtNorm
+	bandStorageL [MaxBands][]celtNorm
+	bandStorageR [MaxBands][]celtNorm
+}
+
+func (s *bandDecodeScratch) ensureLegacyBands() *legacyBandDecodeScratch {
+	if s.legacyBands == nil {
+		s.legacyBands = &legacyBandDecodeScratch{}
+	}
+	return s.legacyBands
 }
 
 // ensureBandVectors returns a pre-allocated slice of band vector pointers.
@@ -295,17 +307,14 @@ func (s *bandDecodeScratch) ensureBandVectors(nbBands int) [][]celtNorm {
 	if nbBands > MaxBands {
 		nbBands = MaxBands
 	}
-	// Ensure the slice of slices has enough capacity
-	if cap(s.bandVectors) < nbBands {
-		s.bandVectors = make([][]celtNorm, nbBands)
+	lb := s.ensureLegacyBands()
+	if cap(lb.bandVectors) < nbBands {
+		lb.bandVectors = make([][]celtNorm, nbBands)
 	} else {
-		s.bandVectors = s.bandVectors[:nbBands]
+		lb.bandVectors = lb.bandVectors[:nbBands]
 	}
-	// Clear the slice references (they will be set per-band)
-	for i := 0; i < nbBands; i++ {
-		s.bandVectors[i] = nil
-	}
-	return s.bandVectors
+	clear(lb.bandVectors)
+	return lb.bandVectors
 }
 
 // ensureBandVectorsStereo returns pre-allocated slices for left and right channel band vectors.
@@ -313,24 +322,20 @@ func (s *bandDecodeScratch) ensureBandVectorsStereo(nbBands int) (left, right []
 	if nbBands > MaxBands {
 		nbBands = MaxBands
 	}
-	// Ensure left channel slice
-	if cap(s.bandVectorsL) < nbBands {
-		s.bandVectorsL = make([][]celtNorm, nbBands)
+	lb := s.ensureLegacyBands()
+	if cap(lb.bandVectorsL) < nbBands {
+		lb.bandVectorsL = make([][]celtNorm, nbBands)
 	} else {
-		s.bandVectorsL = s.bandVectorsL[:nbBands]
+		lb.bandVectorsL = lb.bandVectorsL[:nbBands]
 	}
-	// Ensure right channel slice
-	if cap(s.bandVectorsR) < nbBands {
-		s.bandVectorsR = make([][]celtNorm, nbBands)
+	if cap(lb.bandVectorsR) < nbBands {
+		lb.bandVectorsR = make([][]celtNorm, nbBands)
 	} else {
-		s.bandVectorsR = s.bandVectorsR[:nbBands]
+		lb.bandVectorsR = lb.bandVectorsR[:nbBands]
 	}
-	// Clear the slice references
-	for i := 0; i < nbBands; i++ {
-		s.bandVectorsL[i] = nil
-		s.bandVectorsR[i] = nil
-	}
-	return s.bandVectorsL, s.bandVectorsR
+	clear(lb.bandVectorsL)
+	clear(lb.bandVectorsR)
+	return lb.bandVectorsL, lb.bandVectorsR
 }
 
 // getBandStorage returns a pre-allocated buffer for storing a band vector.
@@ -339,7 +344,7 @@ func (s *bandDecodeScratch) getBandStorage(band, n int) []celtNorm {
 	if band < 0 || band >= MaxBands || n <= 0 {
 		return nil
 	}
-	return ensureNormSlice(&s.bandStorage[band], n)
+	return ensureNormSlice(&s.ensureLegacyBands().bandStorage[band], n)
 }
 
 // getBandStorageL returns a pre-allocated buffer for left channel band vector.
@@ -347,7 +352,7 @@ func (s *bandDecodeScratch) getBandStorageL(band, n int) []celtNorm {
 	if band < 0 || band >= MaxBands || n <= 0 {
 		return nil
 	}
-	return ensureNormSlice(&s.bandStorageL[band], n)
+	return ensureNormSlice(&s.ensureLegacyBands().bandStorageL[band], n)
 }
 
 // getBandStorageR returns a pre-allocated buffer for right channel band vector.
@@ -355,7 +360,7 @@ func (s *bandDecodeScratch) getBandStorageR(band, n int) []celtNorm {
 	if band < 0 || band >= MaxBands || n <= 0 {
 		return nil
 	}
-	return ensureNormSlice(&s.bandStorageR[band], n)
+	return ensureNormSlice(&s.ensureLegacyBands().bandStorageR[band], n)
 }
 
 // ensurePVQPulses returns a pre-allocated buffer for PVQ pulse vector.
@@ -404,8 +409,8 @@ type imdctScratch = imdctScratchF32
 // imdctScratchF32 holds scratch buffers for float32 IMDCT to avoid per-call allocations.
 type imdctScratchF32 struct {
 	customMDCTState
-	fftIn  []complex64
-	fftTmp []kissCpx
+	fftIn  []float32
+	fftTmp []float32
 	buf    []float32
 	out    []float32
 }

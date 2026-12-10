@@ -79,35 +79,33 @@ func noiseShapeQuantizeDelDec(nsq *NSQState, input []int16, params *NSQParams, e
 		return nil, nil, params.Seed
 	}
 
-	pulses := nsq.scratchPulses
-	if len(pulses) < frameLength {
+	sc := nsq.ensureScratch()
+	var pulses []int8
+	if frameLength <= len(sc.scratchPulses) {
+		pulses = sc.scratchPulses[:frameLength]
+	} else {
 		pulses = make([]int8, frameLength)
-		nsq.scratchPulses = pulses
 	}
-	pulses = pulses[:frameLength]
 
 	var sLTPQ15 []int32
-	if nsq.scratchSLTPQ15 != nil && len(nsq.scratchSLTPQ15) >= ltpMemLength+frameLength {
-		sLTPQ15 = nsq.scratchSLTPQ15[:ltpMemLength+frameLength]
+	if ltpMemLength+frameLength <= len(sc.scratchSLTPQ15) {
+		sLTPQ15 = sc.scratchSLTPQ15[:ltpMemLength+frameLength]
 	} else {
 		sLTPQ15 = make([]int32, ltpMemLength+frameLength)
-		nsq.scratchSLTPQ15 = sLTPQ15
 	}
 
 	var sLTP []int16
-	if nsq.scratchSLTP != nil && len(nsq.scratchSLTP) >= ltpMemLength+frameLength {
-		sLTP = nsq.scratchSLTP[:ltpMemLength+frameLength]
+	if ltpMemLength+frameLength <= len(sc.scratchSLTP) {
+		sLTP = sc.scratchSLTP[:ltpMemLength+frameLength]
 	} else {
 		sLTP = make([]int16, ltpMemLength+frameLength)
-		nsq.scratchSLTP = sLTP
 	}
 
 	var xScQ10 []int32
-	if nsq.scratchXScQ10 != nil && len(nsq.scratchXScQ10) >= subfrLength {
-		xScQ10 = nsq.scratchXScQ10[:subfrLength]
+	if subfrLength <= len(sc.scratchXScQ10) {
+		xScQ10 = sc.scratchXScQ10[:subfrLength]
 	} else {
 		xScQ10 = make([]int32, subfrLength)
-		nsq.scratchXScQ10 = xScQ10
 	}
 
 	// LSF interpolation flag
@@ -185,7 +183,7 @@ func noiseShapeQuantizeDelDecStates(nsq *NSQState, input []int16, params *NSQPar
 	pxq := f.pxq
 
 	// Initialize delayed decision states
-	psDelDec := nsq.delDecStates[:nStates]
+	psDelDec := nsq.ensureScratch().delDecStates[:nStates]
 	for k := 0; k < nStates; k++ {
 		psDelDec[k] = nsqDelDecState{}
 		psDD := &psDelDec[k]

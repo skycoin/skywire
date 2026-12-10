@@ -34,13 +34,12 @@
 // Erasures:        |    | E1 |    |    |    | E2 |
 // Syndromes:       S1, S2, ...
 // Error Locator:   Λ(x) = ...
-// Correct Erasures:Determine values for E1 (M2) and E2 (P2).
+// Correct Erasures: Determine values for E1 (M2) and E2 (P2).
 // Corrected:       | M1 | M2 | M3 | M4 | P1 | P2 |
 
 package kcp
 
 import (
-	"container/heap"
 	"encoding/binary"
 	"sync/atomic"
 	"time"
@@ -50,12 +49,11 @@ import (
 
 // FEC (Forward Error Correction) protocol constants
 const (
-	fecHeaderSize      = 6                 // FEC header: seqid(4B) + type(2B)
-	fecHeaderSizePlus2 = fecHeaderSize + 2 // FEC header + 2B payload size field
-	typeData           = 0xf1              // FEC packet type: data shard
-	typeParity         = 0xf2              // FEC packet type: parity shard
-	typeOOB            = 0xf3              // FEC packet type: out-of-band (unreliable)
-	maxShardSets       = 3                 // max concurrent shard sets before discarding old ones
+	fecHeaderSize = 6    // FEC header: seqid(4B) + type(2B)
+	typeData      = 0xf1 // FEC packet type: data shard
+	typeParity    = 0xf2 // FEC packet type: parity shard
+	typeOOB       = 0xf3 // FEC packet type: out-of-band (unreliable)
+	maxShardSets  = 3    // discard sets more than this many shard-set intervals behind the newest
 )
 
 // fecPacket is a decoded FEC packet
@@ -65,63 +63,69 @@ func (bts fecPacket) seqid() uint32 { return binary.LittleEndian.Uint32(bts) }
 func (bts fecPacket) flag() uint16  { return binary.LittleEndian.Uint16(bts[4:]) }
 func (bts fecPacket) data() []byte  { return bts[6:] }
 
-// shardHeap holds a corelated set of datashards from the peers
-type shardHeap struct {
+// shardGroup holds the deduplicated FEC shards belonging to one shard set.
+// Ordering is unnecessary because shards are placed into decodeCache slots by
+// seqid % shardSize once enough shards arrive.
+type shardGroup struct {
 	elements []fecPacket
-	marks    map[uint32]struct{} // to avoid duplicates
+	// A group spans at most 256 consecutive sequence IDs, so their low
+	// 8 bits uniquely identify its shards.
+	marks [32]byte
 }
 
-func newShardHeap() *shardHeap {
-	h := &shardHeap{
-		marks: make(map[uint32]struct{}),
-	}
-	heap.Init(h)
-	return h
+func newShardGroup() *shardGroup {
+	return &shardGroup{}
 }
 
-func (h *shardHeap) Len() int { return len(h.elements) }
+func (g *shardGroup) Len() int { return len(g.elements) }
 
-func (h *shardHeap) Less(i, j int) bool {
-	return _itimediff(h.elements[j].seqid(), h.elements[i].seqid()) > 0
+func (g *shardGroup) Push(pkt fecPacket) {
+	g.elements = append(g.elements, pkt)
+	sn := pkt.seqid()
+	// Bits 3-7 select the byte; bits 0-2 select the bit to set.
+	g.marks[(sn>>3)&31] |= byte(1) << (sn & 7)
 }
 
-func (h *shardHeap) Swap(i, j int) { h.elements[i], h.elements[j] = h.elements[j], h.elements[i] }
-func (h *shardHeap) Push(x any) {
-	h.elements = append(h.elements, x.(fecPacket))
-	h.marks[x.(fecPacket).seqid()] = struct{}{}
-}
-
-func (h *shardHeap) Pop() any {
-	n := len(h.elements)
-	x := h.elements[n-1]
-	h.elements[n-1] = nil // clear to avoid memory leak
-	h.elements = h.elements[:n-1]
-	delete(h.marks, x.seqid())
+func (g *shardGroup) Pop() fecPacket {
+	n := len(g.elements)
+	x := g.elements[n-1]
+	g.elements[n-1] = nil // clear to avoid memory leak
+	g.elements = g.elements[:n-1]
+	sn := x.seqid()
+	// Clear the bit corresponding to the removed shard.
+	g.marks[(sn>>3)&31] &^= byte(1) << (sn & 7)
 	return x
 }
 
-func (h *shardHeap) Has(sn uint32) bool {
-	_, exists := h.marks[sn]
-	return exists
+func (g *shardGroup) Has(sn uint32) bool {
+	// A set bit indicates that this shard is present.
+	return g.marks[(sn>>3)&31]&(byte(1)<<(sn&7)) != 0
 }
 
-// fecDecoder for decoding incoming packets.
+func (g *shardGroup) clear() {
+	for g.Len() > 0 {
+		defaultBufferPool.Put(g.Pop())
+	}
+}
+
+// fecDecoder decodes incoming packets.
 // It collects shards grouped by shard ID and attempts Reed-Solomon recovery
 // when enough shards have been received.
 type fecDecoder struct {
 	dataShards   int
 	parityShards int
 	shardSize    int
-	shardSet     map[uint32]*shardHeap // shardMap[initial shard id] = shardHeap
-	paws         uint32                // Protect Against Wrapped Sequence numbers
+	shardSet     map[uint32]*shardGroup // shardSet[shard id] = shardGroup
+	paws         uint32                 // Protect Against Wrapped Sequence numbers
 
-	// record the latest recovered shard id
-	// the shards smaller than this one will be discarded
+	// newestShardId tracks the newest shard set observed; sufficiently older
+	// sets are discarded.
 	newestShardId uint32
 
 	// caches
 	decodeCache [][]byte
 	flagCache   []bool
+	freeShards  []*shardGroup // cleared groups available for reuse
 
 	// RS decoder
 	codec reedsolomon.Encoder
@@ -145,7 +149,7 @@ func newFECDecoder(dataShards, parityShards int) *fecDecoder {
 	dec.dataShards = dataShards
 	dec.parityShards = parityShards
 	dec.shardSize = dataShards + parityShards
-	dec.shardSet = make(map[uint32]*shardHeap)
+	dec.shardSet = make(map[uint32]*shardGroup)
 	dec.paws = 0xffffffff / uint32(dec.shardSize) * uint32(dec.shardSize)
 	codec, err := reedsolomon.New(dataShards, parityShards)
 	if err != nil {
@@ -154,11 +158,17 @@ func newFECDecoder(dataShards, parityShards int) *fecDecoder {
 	dec.codec = codec
 	dec.decodeCache = make([][]byte, dec.shardSize)
 	dec.flagCache = make([]bool, dec.shardSize)
+	dec.freeShards = make([]*shardGroup, 0, maxShardSets+1)
 	return dec
 }
 
 // decode a fec packet
-func (dec *fecDecoder) decode(in fecPacket) (recovered [][]byte) {
+func (dec *fecDecoder) decode(in fecPacket) [][]byte {
+	// guard against packets exceeding the buffer pool capacity
+	if len(in) > maxPacketSize {
+		return nil
+	}
+
 	// Sample the packet type for auto-tuning
 	if in.flag() == typeData {
 		dec.autoTune.Sample(true, in.seqid())
@@ -166,7 +176,7 @@ func (dec *fecDecoder) decode(in fecPacket) (recovered [][]byte) {
 		dec.autoTune.Sample(false, in.seqid())
 	}
 
-	// check seqid < paws to avoid invalid packets
+	// Reject sequence IDs at or beyond paws.
 	if in.seqid() >= dec.paws {
 		return nil
 	}
@@ -189,7 +199,7 @@ func (dec *fecDecoder) decode(in fecPacket) (recovered [][]byte) {
 		autoPS := dec.autoTune.FindPeriod(false) // detect parity shard period
 
 		// validate the auto-tuned parameters
-		if autoDS > 0 && autoPS > 0 && autoDS+autoPS < 256 {
+		if autoDS > 0 && autoPS > 0 && autoDS+autoPS <= 256 {
 			if autoDS != dec.dataShards || autoPS != dec.parityShards {
 				// apply the new FEC parameters
 				dec.dataShards = autoDS
@@ -197,11 +207,9 @@ func (dec *fecDecoder) decode(in fecPacket) (recovered [][]byte) {
 				dec.shardSize = autoDS + autoPS
 				// recycle old shards before creating new shardSet
 				for _, shard := range dec.shardSet {
-					for _, pkt := range shard.elements {
-						defaultBufferPool.Put(pkt)
-					}
+					dec.recycleShard(shard)
 				}
-				dec.shardSet = make(map[uint32]*shardHeap) // empty the shard set
+				dec.shardSet = make(map[uint32]*shardGroup) // empty the shard set
 				codec, err := reedsolomon.New(autoDS, autoPS)
 				if err != nil {
 					return nil
@@ -210,6 +218,8 @@ func (dec *fecDecoder) decode(in fecPacket) (recovered [][]byte) {
 				dec.decodeCache = make([][]byte, dec.shardSize)
 				dec.flagCache = make([]bool, dec.shardSize)
 				dec.paws = 0xffffffff / uint32(dec.shardSize) * uint32(dec.shardSize)
+				dec.newestShardId = in.seqid() / uint32(dec.shardSize)
+				DefaultSnmp.storeFECShardMin(dec.newestShardId)
 				//log.Println("autotune to :", dec.dataShards, dec.parityShards)
 			}
 			// reset shouldTune flag regardless of whether parameters changed
@@ -219,13 +229,22 @@ func (dec *fecDecoder) decode(in fecPacket) (recovered [][]byte) {
 		return nil
 	}
 
-	// get the shard heap for this shard id
+	// get the shard group for this shard id
 	shardId := dec.getShardId(in.seqid())
 	shard, ok := dec.shardSet[shardId]
 	if !ok {
-		shard = newShardHeap()
+		// Reuse a cleared group and its backing slice before allocating a new one.
+		if n := len(dec.freeShards); n > 0 {
+			shard = dec.freeShards[n-1]
+			dec.freeShards[n-1] = nil
+			dec.freeShards = dec.freeShards[:n-1]
+		} else {
+			shard = newShardGroup()
+			// A group is processed as soon as it holds dataShards packets.
+			shard.elements = make([]fecPacket, 0, dec.dataShards)
+		}
 		dec.shardSet[shardId] = shard
-		atomic.AddUint64(&DefaultSnmp.FECShardSet, 1)
+		DefaultSnmp.increaseFECShardSet()
 	}
 
 	// ignore duplicate packets
@@ -235,97 +254,109 @@ func (dec *fecDecoder) decode(in fecPacket) (recovered [][]byte) {
 
 	// update statistics for parity shards
 	if in.flag() == typeParity {
-		atomic.AddUint64(&DefaultSnmp.FECParityShards, 1)
+		DefaultSnmp.increaseFECParityShards()
 	}
 
-	// push the packet into the shard heap
+	// push the packet into the shard group
 	pkt := fecPacket(defaultBufferPool.Get()[:len(in)])
 	copy(pkt, in)
 	shard.Push(pkt)
 
-	// try to recover data if we have enough shards
-	if shard.Len() >= dec.dataShards {
-		var numDataShard, maxlen int
-
-		// prepare the decode cache
-		shards := dec.decodeCache
-		shardsflag := dec.flagCache
-		for k := range dec.decodeCache {
-			shards[k] = nil
-			shardsflag[k] = false
-		}
-
-		// pop all shards from the heap and fill into the decode cache
-		var pkts []fecPacket
-		for shard.Len() > 0 {
-			pkt := shard.Pop().(fecPacket)
-			pkts = append(pkts, pkt)
-			seqid := pkt.seqid()
-			shards[seqid%uint32(dec.shardSize)] = pkt.data()
-			shardsflag[seqid%uint32(dec.shardSize)] = true
-			if pkt.flag() == typeData {
-				numDataShard++
-			}
-			if len(pkt.data()) > maxlen {
-				maxlen = len(pkt.data())
-			}
-		}
-
-		// case 1: all data shards are present
-		if numDataShard == dec.dataShards {
-			atomic.AddUint64(&DefaultSnmp.FECFullShardSet, 1)
-		} else { // case 2: some data shards are missing, try to recover
-			// fill '0' into the tail of each shard to make them equal-sized
-			var newBuffers [][]byte
-			for k := range shards {
-				if shards[k] != nil {
-					dlen := len(shards[k])
-					shards[k] = shards[k][:maxlen]
-					clear(shards[k][dlen:])
-				} else if k < dec.dataShards {
-					// prepare memory for the data recovery
-					shards[k] = defaultBufferPool.Get()[:0]
-					newBuffers = append(newBuffers, shards[k])
-				}
-			}
-
-			// Reed-Solomon Erasure Code Decoding
-			if err := dec.codec.ReconstructData(shards); err == nil {
-				for k := range shards[:dec.dataShards] {
-					if !shardsflag[k] {
-						recovered = append(recovered, shards[k])
-					}
-				}
-			} else {
-				// recovery failed, record the error
-				atomic.AddUint64(&DefaultSnmp.FECErrs, 1)
-				// recycle new buffers if failed
-				// NOTE: if success, these buffers are returned in 'recovered' and will be recycled by the caller
-				for _, buf := range newBuffers {
-					defaultBufferPool.Put(buf)
-				}
-			}
-
-			// record the number of recovered packets
-			atomic.AddUint64(&DefaultSnmp.FECRecovered, uint64(len(recovered)))
-		}
-
-		// recycle the packets
-		for _, pkt := range pkts {
-			defaultBufferPool.Put(pkt)
-		}
-	}
-
 	// update the newest shard id
 	if _itimediff(shardId*uint32(dec.shardSize), dec.newestShardId*uint32(dec.shardSize)) > 0 {
 		dec.newestShardId = shardId
-		atomic.StoreUint64(&DefaultSnmp.FECShardMin, uint64(dec.newestShardId))
+		DefaultSnmp.storeFECShardMin(dec.newestShardId)
 	}
 
 	// try to discard shard sets that are too old
-	dec.discardShards()
+	defer dec.discardShards()
 
-	return
+	// try to recover data if we have enough shards
+	if shard.Len() < dec.dataShards {
+		return nil
+	}
+
+	var numDataShard, maxlen int
+
+	// prepare the decode cache
+	shards := dec.decodeCache
+	shardsflag := dec.flagCache
+	for k := range dec.decodeCache {
+		shards[k] = nil
+		shardsflag[k] = false
+	}
+
+	// Keep packets until reconstruction is complete, then empty the group.
+	defer shard.clear()
+	for _, pkt := range shard.elements {
+		seqid := pkt.seqid()
+		shards[seqid%uint32(dec.shardSize)] = pkt.data()
+		shardsflag[seqid%uint32(dec.shardSize)] = true
+		if pkt.flag() == typeData {
+			numDataShard++
+		}
+		if len(pkt.data()) > maxlen {
+			maxlen = len(pkt.data())
+		}
+	}
+	// case 1: all data shards are present
+	if numDataShard == dec.dataShards {
+		DefaultSnmp.increaseFECFullShardSet()
+		clear(shards)
+		return nil
+	}
+
+	// case 2: some data shards are missing, try to recover
+	// fill '0' into the tail of each shard to make them equal-sized
+	recovered := make([][]byte, 0, dec.dataShards-numDataShard)
+	for k := range shards {
+		if shards[k] != nil {
+			dlen := len(shards[k])
+			shards[k] = shards[k][:maxlen]
+			clear(shards[k][dlen:])
+			continue
+		}
+
+		if k < dec.dataShards {
+			// prepare memory for the data recovery
+			shards[k] = defaultBufferPool.Get()[:0]
+			recovered = append(recovered, shards[k])
+			continue
+		}
+	}
+
+	// Reed-Solomon Erasure Code Decoding
+	err := dec.codec.ReconstructData(shards)
+	if err != nil {
+		// recovery failed, record the error
+		DefaultSnmp.increaseFECErrs()
+		// recycle new buffers if failed
+		// NOTE: if success, these buffers are returned in 'recovered' and will be recycled by the caller
+		defaultBufferPool.Puts(recovered)
+		clear(shards)
+		return nil
+	}
+
+	n := 0
+	for k := range shards[:dec.dataShards] {
+		if !shardsflag[k] {
+			recovered[n] = shards[k]
+			n++
+		}
+	}
+
+	// record the number of recovered packets
+	DefaultSnmp.addFECRecovered(len(recovered))
+	clear(shards)
+	return recovered
+}
+
+func (dec *fecDecoder) recycleShard(shard *shardGroup) {
+	shard.clear()
+	// Keep only a bounded number of empty groups for subsequent shard sets.
+	if len(dec.freeShards) < cap(dec.freeShards) {
+		dec.freeShards = append(dec.freeShards, shard)
+	}
 }
 
 // getShardId calculates the shard id based on the sequence id
@@ -339,14 +370,12 @@ func (dec *fecDecoder) discardShards() {
 		// discard shards that are too old
 		if _itimediff(dec.newestShardId*uint32(dec.shardSize), shardId*uint32(dec.shardSize)) > maxShardSets*int32(dec.shardSize) {
 			//println("flushing shard", shardId, "minShardId", dec.minShardId, _itimediff(dec.minShardId, shardId))
-			for _, pkt := range shard.elements {
-				defaultBufferPool.Put(pkt)
-			}
+			dec.recycleShard(shard)
 			delete(dec.shardSet, shardId)
 		}
 	}
 
-	atomic.StoreUint64(&DefaultSnmp.FECShardSet, uint64(len(dec.shardSet)))
+	DefaultSnmp.storeFECShardSet(len(dec.shardSet))
 }
 
 type (
@@ -358,8 +387,8 @@ type (
 		paws         uint32 // Protect Against Wrapped Sequence numbers
 		next         uint32 // next seqid
 
-		shardCount int // count the number of datashards collected
-		maxSize    int // track maximum data length in datashard
+		shardCount int // number of data shards collected
+		maxSize    int // maximum data shard length
 
 		headerOffset  int // FEC header offset
 		payloadOffset int // FEC payload offset
@@ -396,14 +425,14 @@ func newFECEncoder(dataShards, parityShards, offset int) *fecEncoder {
 	enc.encodeCache = make([][]byte, enc.shardSize)
 	enc.shardCache = make([][]byte, enc.shardSize)
 	for k := range enc.shardCache {
-		enc.shardCache[k] = make([]byte, mtuLimit)
+		enc.shardCache[k] = make([]byte, maxPacketSize)
 	}
 	return enc
 }
 
-// encodes the packet, outputs parity shards if we have collected quorum datashards
-// notice: the contents of 'ps' will be re-written in successive calling
-func (enc *fecEncoder) encode(b []byte, rto uint32) (ps [][]byte) {
+// encode encodes a packet and may output parity shards once enough data shards
+// have been collected. The contents of ps are overwritten on subsequent calls.
+func (enc *fecEncoder) encode(b []byte, rto uint32) [][]byte {
 	// The header format:
 	// | FEC SEQID(4B) | FEC TYPE(2B) | SIZE (2B) | PAYLOAD(SIZE-2) |
 	// |<-headerOffset                |<-payloadOffset
@@ -416,69 +445,74 @@ func (enc *fecEncoder) encode(b []byte, rto uint32) (ps [][]byte) {
 	copy(enc.shardCache[enc.shardCount][enc.payloadOffset:], b[enc.payloadOffset:])
 	enc.shardCount++
 
-	// track max datashard length
+	// Track the maximum data shard length.
 	if sz > enc.maxSize {
 		enc.maxSize = sz
 	}
 
-	// Generation of Reed-Solomon Erasure Code when we have enough datashards
+	// Generate Reed-Solomon erasure codes once enough data shards are collected.
 	now := time.Now().UnixMilli()
-	if enc.shardCount == enc.dataShards {
-		// Generate the parity shards if we collect enough datashards,
-		// the continuity is determined by the time interval between
-		// the latest 2 data packets.
-		//
-		// If the interval is larger than rto, we consider the data is non-continuous,
-		// thus we skip this parity generation to avoid useless parity packets.
-		//
-		// Note that, even we skip this parity generation, we still need to
-		// increase the seqid to keep the monotonic increasing property.
-		// This is important for the receiver to detect lost packets.
-		// see fecEncoder.skipParity()
-		// also note that the rto is in milliseconds.
-		// see kcp.UDPSession.rto()
-		//
-		if now-enc.tsLatestPacket < int64(rto) {
-			// clear the tail of each datashard to make them equal-sized
-			for i := 0; i < enc.dataShards; i++ {
-				shard := enc.shardCache[i]
-				slen := len(shard)
-				clear(shard[slen:enc.maxSize])
-			}
+	// record the time of the latest data packet
+	tsLastPacket := atomic.SwapInt64(&enc.tsLatestPacket, now)
 
-			// construct equal-sized slice with stripped header
-			cache := enc.encodeCache
-			for k := range cache {
-				cache[k] = enc.shardCache[k][enc.payloadOffset:enc.maxSize]
-			}
-
-			// Reed-Solomon Erasure Code Encoding
-			if err := enc.codec.Encode(cache); err == nil {
-				ps = enc.shardCache[enc.dataShards:]
-				for k := range ps {
-					enc.sealParity(ps[k][enc.headerOffset:]) // NOTE(x): seal parity will increase the seqid by 1
-					ps[k] = ps[k][:enc.maxSize]
-				}
-			} else {
-				// encoding failed, record the error but keep the seqid monotonic increasing
-				atomic.AddUint64(&DefaultSnmp.FECErrs, 1)
-				enc.skipParity()
-			}
-		} else {
-			// Non-continuous data detected, skip this parity generation.
-			// Through we do not send non-continuous parity shard, we still need to increase seqid.
-			enc.skipParity()
-		}
-
-		// reset shard count and max size
-		enc.shardCount = 0
-		enc.maxSize = 0
+	if enc.shardCount != enc.dataShards {
+		return nil
 	}
 
-	// record the time of the latest data packet
-	enc.tsLatestPacket = now
+	maxSize := enc.maxSize
+	// reset shard count and max size
+	enc.shardCount = 0
+	enc.maxSize = 0
 
-	return
+	// Generate parity shards once enough data shards are collected.
+	// Whether to generate parity depends on the interval between the
+	// latest two data packets.
+	//
+	// If the interval is at least rto, treat the data as non-contiguous and
+	// skip parity generation to avoid unhelpful parity packets.
+	//
+	// Even when parity generation is skipped, advance seqid to preserve
+	// sequence-number progression.
+	// This is important for the receiver to detect lost packets.
+	// See fecEncoder.skipParity(). The RTO is in milliseconds; see
+	// (*UDPSession).rto().
+	//
+	if now-tsLastPacket >= int64(rto) {
+		// Non-continuous data detected, skip this parity generation.
+		// Though no parity shard is sent for non-contiguous data, seqid
+		// must still advance.
+		enc.skipParity()
+		return nil
+	}
+
+	// Clear the tail of each data shard to make them equal in size.
+	for i := 0; i < enc.dataShards; i++ {
+		shard := enc.shardCache[i]
+		slen := len(shard)
+		clear(shard[slen:maxSize])
+	}
+
+	// construct equal-sized slice with stripped header
+	cache := enc.encodeCache
+	for k := range cache {
+		cache[k] = enc.shardCache[k][enc.payloadOffset:maxSize]
+	}
+
+	// Reed-Solomon Erasure Code Encoding
+	err := enc.codec.Encode(cache)
+	if err != nil {
+		// encoding failed, record the error but keep the seqid monotonic increasing
+		DefaultSnmp.increaseFECErrs()
+		enc.skipParity()
+		return nil
+	}
+
+	ps := enc.shardCache[enc.dataShards:]
+	for k := range ps {
+		enc.sealParity(ps[k][enc.headerOffset:]) // NOTE(x): seal parity will increase the seqid by 1
+		ps[k] = ps[k][:maxSize]
+	}
+	return ps
 }
 
 // sealData and sealParity write the sequence number and type into the FEC header

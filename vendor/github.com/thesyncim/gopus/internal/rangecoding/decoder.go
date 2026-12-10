@@ -88,13 +88,19 @@ func (d *Decoder) readByte() byte {
 //
 //go:nosplit
 func (d *Decoder) normalized(rng, val uint32) (uint32, uint32) {
-	for rng <= EC_CODE_BOT {
-		d.nbitsTotal += EC_SYM_BITS
-		rng <<= EC_SYM_BITS
-		sym := uint32(d.rem) << EC_SYM_BITS
-		d.rem = int32(d.readByte())
-		sym = (sym | uint32(d.rem)) >> (EC_SYM_BITS - EC_CODE_EXTRA)
-		val = (val<<EC_SYM_BITS + EC_SYM_MAX&^sym) & (EC_CODE_TOP - 1)
+	if rng <= EC_CODE_BOT {
+		if rng == 0 {
+			d.err = 1
+			return 0, val
+		}
+		for rng <= EC_CODE_BOT {
+			d.nbitsTotal += EC_SYM_BITS
+			rng <<= EC_SYM_BITS
+			sym := uint32(d.rem) << EC_SYM_BITS
+			d.rem = int32(d.readByte())
+			sym = (sym | uint32(d.rem)) >> (EC_SYM_BITS - EC_CODE_EXTRA)
+			val = (val<<EC_SYM_BITS + EC_SYM_MAX&^sym) & (EC_CODE_TOP - 1)
+		}
 	}
 	return rng, val
 }
@@ -881,6 +887,9 @@ func (d *Decoder) Tell() int {
 func (d *Decoder) TellFrac() int {
 	nbits := int(d.nbitsTotal) << 3
 	l := ilog(d.rng)
+	if l < 16 {
+		return nbits - (l << 3)
+	}
 	r := d.rng >> (l - 16)
 	b := (r >> 12) - 8
 	// b += r > correction[b], without a branch: both are below 1<<16.
@@ -938,6 +947,8 @@ func (d *Decoder) ShrinkStorage(bytes int) {
 	if uint32(bytes) >= d.storage {
 		d.storage = 0
 		d.buf = d.buf[:0]
+		d.endWindow = 0
+		d.nendBits = 0
 		if d.offs > d.storage {
 			d.offs = d.storage
 		}
@@ -945,6 +956,10 @@ func (d *Decoder) ShrinkStorage(bytes int) {
 			d.endOffs = d.storage
 		}
 		return
+	}
+	if d.endOffs > 0 && d.nendBits > 0 {
+		d.endWindow = 0
+		d.nendBits = 0
 	}
 	d.storage -= uint32(bytes)
 	d.buf = d.buf[:int(d.storage)]
@@ -1175,6 +1190,11 @@ func (d *Decoder) DecodeUniformSmall(ft uint32) uint32 {
 }
 
 func (d *Decoder) decode(ft uint32) uint32 {
+	if ft == 0 || ft > d.rng {
+		d.err = 1
+		d.ext = 0
+		return 0
+	}
 	d.ext = d.rng / ft
 	s := d.val / d.ext
 	if s+1 > ft {
@@ -1204,8 +1224,14 @@ func (d *Decoder) DecodeBin(bits uint) uint32 {
 		return 0
 	}
 	ft := uint32(1) << bits
-	d.ext = d.rng >> bits
-	s := d.val / d.ext
+	ext := d.rng >> bits
+	if ext == 0 {
+		d.err = 1
+		d.ext = 0
+		return 0
+	}
+	d.ext = ext
+	s := d.val / ext
 	if s+1 > ft {
 		s = ft - 1
 	}

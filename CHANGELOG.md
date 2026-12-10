@@ -8,6 +8,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+Go dependencies are updated to their latest versions, including the
+0magnet forks and kcp-go v5.7.12.
+
 The hypervisor wallet and `skywire skycoin web` no longer ship the Angular
 wallet. Old `/angular/` wallet links redirect to the server rendered
 wallet. The `--gui-dir` flag of `skywire skycoin web` is deprecated and

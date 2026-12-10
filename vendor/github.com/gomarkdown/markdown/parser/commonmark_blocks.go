@@ -33,11 +33,10 @@ func (p *Parser) commonMarkBlocks(data []byte) (loose bool) {
 		}
 		blank = false
 		p.tip = parent
-		if n := p.commonMarkHook(data); n > 0 {
-			data = data[n:]
-			continue
-		}
-		n := p.commonMarkBlock(data)
+		n := firstConsumed(
+			func() int { return p.commonMarkHook(data) },
+			func() int { return p.commonMarkBlock(data) },
+		)
 		if n <= 0 {
 			panic("CommonMark block parser made no progress")
 		}
@@ -113,15 +112,12 @@ func commonMarkHeading(data []byte) (level int, content []byte) {
 		return
 	}
 	line = bytes.TrimLeft(line, " \t")
-	level = skipChar(line, 0, '#')
+	level = textutil.SkipChar(line, 0, '#')
 	if level == 0 || level > 6 || level < len(line) && line[level] != ' ' && line[level] != '\t' {
 		return 0, nil
 	}
 	content = bytes.Trim(line[level:], " \t")
-	end := len(content)
-	for end > 0 && content[end-1] == '#' {
-		end--
-	}
+	end := textutil.BackChar(content, len(content), '#')
 	if end < len(content) && (end == 0 || content[end-1] == ' ' || content[end-1] == '\t') {
 		content = bytes.TrimRight(content[:end], " \t")
 	}
@@ -136,7 +132,7 @@ func commonMarkSetext(line []byte) int {
 	if len(line) == 0 || line[0] != '=' && line[0] != '-' {
 		return 0
 	}
-	if skipChar(line, 0, line[0]) != len(line) {
+	if textutil.SkipChar(line, 0, line[0]) != len(line) {
 		return 0
 	}
 	if line[0] == '=' {
@@ -174,7 +170,7 @@ func commonMarkFence(line []byte) (marker byte, count, indent int, info []byte) 
 		return
 	}
 	marker = line[0]
-	count = skipChar(line, 0, marker)
+	count = textutil.SkipChar(line, 0, marker)
 	if count < 3 {
 		return 0, 0, 0, nil
 	}
@@ -194,7 +190,7 @@ func commonMarkQuotePrefix(line []byte) int {
 		return 0
 	}
 	i := skipHSpace(line, 0)
-	if i < len(line) && line[i] == '>' {
+	if textutil.ByteAt(line, i, '>') {
 		return i + 1
 	}
 	return 0
@@ -326,22 +322,31 @@ func (p *Parser) commonMarkAddHeading(level int, content []byte) {
 	p.AddBlock(heading)
 }
 
-// commonMarkTableStart reports whether data starts with the header and
-// delimiter rows of a table.
-func (p *Parser) commonMarkTableStart(data []byte) bool {
+// commonMarkTableStart reports whether data starts with a table, and whether
+// the table has a header row before the delimiter row.
+func (p *Parser) commonMarkTableStart(data []byte) (ok, hasHeader bool) {
 	if p.commonMarkExtensions&Tables == 0 {
-		return false
+		return false, false
 	}
 	line, _ := commonMarkLine(data)
 	if commonMarkIndent(line) > 3 || bytes.IndexByte(line, '|') < 0 {
-		return false
+		return false, false
 	}
-	size, _, _ := p.tableHeader(data[skipHSpace(data, 0):], false)
-	return size > 0
+	header, size, _ := p.tableStart(data[skipHSpace(data, 0):])
+	return size > 0, size > 0 && header != nil
+}
+
+// commonMarkTableInterrupts reports whether a table that starts at data ends
+// the paragraph before it. A table without a header, which starts with the
+// delimiter row, does not: that row follows a header with a different number
+// of cells or is just text.
+func (p *Parser) commonMarkTableInterrupts(data []byte) bool {
+	_, hasHeader := p.commonMarkTableStart(data)
+	return hasHeader
 }
 
 func (p *Parser) commonMarkTable(data []byte) int {
-	if !p.commonMarkTableStart(data) {
+	if ok, _ := p.commonMarkTableStart(data); !ok {
 		return 0
 	}
 	indent := skipHSpace(data, 0)
@@ -350,7 +355,8 @@ func (p *Parser) commonMarkTable(data []byte) int {
 
 func (p *Parser) commonMarkCode(data []byte) int {
 	var work bytes.Buffer
-	i, last := 0, 0
+	// last is the end of the last code line in work; consumed is its end in data.
+	i, last, consumed := 0, 0, 0
 	for i < len(data) {
 		line, end := commonMarkLine(data[i:])
 		if commonMarkBlank(line) {
@@ -363,11 +369,14 @@ func (p *Parser) commonMarkCode(data []byte) int {
 			work.Write(commonMarkDedent(line, 4))
 			work.WriteByte('\n')
 			last = work.Len()
+			consumed = i + end
 		}
 		i += end
 	}
 	p.AddBlock(&ast.CodeBlock{Leaf: ast.Leaf{Literal: work.Bytes()[:last]}})
-	return i
+	// Trailing blank lines are not part of the code block. Leave them to the
+	// caller so a blank line before the next block makes a list item loose.
+	return consumed
 }
 
 func (p *Parser) commonMarkFencedCode(data []byte, i int, marker byte, count, indent int, info []byte) int {
@@ -375,7 +384,7 @@ func (p *Parser) commonMarkFencedCode(data []byte, i int, marker byte, count, in
 	for i < len(data) {
 		line, end := commonMarkLine(data[i:])
 		trimmed := bytes.TrimLeft(line, " \t")
-		if commonMarkIndent(line) <= 3 && len(trimmed) > 0 && trimmed[0] == marker && skipChar(trimmed, 0, marker) >= count && commonMarkBlank(trimmed[skipChar(trimmed, 0, marker):]) {
+		if commonMarkIndent(line) <= 3 && len(trimmed) > 0 && trimmed[0] == marker && textutil.SkipChar(trimmed, 0, marker) >= count && commonMarkBlank(trimmed[textutil.SkipChar(trimmed, 0, marker):]) {
 			i += end
 			break
 		}
@@ -394,51 +403,40 @@ func (p *Parser) commonMarkFencedCode(data []byte, i int, marker byte, count, in
 	return i
 }
 
-func (p *Parser) commonMarkParagraph(data []byte) int {
-	i := 0
-	// Definitions are accepted only at the beginning of a paragraph. The lines
-	// after them still belong to that paragraph, so only a block that can
-	// interrupt a paragraph may start there.
-	for {
-		n := p.commonMarkReference(data[i:])
-		if n == 0 {
-			break
-		}
-		i += n
-		if i >= len(data) {
-			return i
-		}
-		if line, _ := commonMarkLine(data[i:]); commonMarkBlank(line) || commonMarkInterrupts(line) {
-			return i
-		}
-	}
-	start := i
-	// While no line is indented, the paragraph is data[start:i] as is and
-	// work stays empty. The first indented line copies the lines so far.
-	var work bytes.Buffer
-	copied := false
-	for i < len(data) {
-		line, end := commonMarkLine(data[i:])
+// commonMarkParagraphEnd scans from the start of data to the end of the
+// paragraph: a blank line, an interrupting block, or a non-lazy setext
+// underline. When a setext underline ends the paragraph, setextLevel is 1 or 2
+// and setextEnd is the byte offset after the underline line.
+func (p *Parser) commonMarkParagraphEnd(data []byte) (limit, setextLevel, setextEnd int) {
+	for limit < len(data) {
+		line, end := commonMarkLine(data[limit:])
 		if commonMarkBlank(line) {
 			break
 		}
-		if i > start {
-			if level := commonMarkSetext(line); level > 0 && !p.commonMarkLazy(data[i:]) {
-				content := data[start:i]
-				if copied {
-					content = work.Bytes()
-				}
-				p.commonMarkAddHeading(level, bytes.Trim(content, " \t\n"))
-				return i + end
+		if limit > 0 {
+			if level := commonMarkSetext(line); level > 0 && !p.commonMarkLazy(data[limit:]) {
+				return limit, level, limit + end
 			}
-			if commonMarkInterrupts(line) || p.commonMarkTableStart(data[i:]) {
+			if commonMarkInterrupts(line) || p.commonMarkTableInterrupts(data[limit:]) {
 				break
 			}
 		}
+		limit += end
+	}
+	return limit, 0, 0
+}
+
+func commonMarkTrimParagraph(data []byte) []byte {
+	// While no line is indented, the paragraph is data as is and work stays
+	// empty. The first indented line copies the lines so far.
+	var work bytes.Buffer
+	copied := false
+	for i := 0; i < len(data); {
+		line, end := commonMarkLine(data[i:])
 		if trimmed := bytes.TrimLeft(line, " \t"); copied || len(trimmed) < len(line) {
 			if !copied {
 				copied = true
-				work.Write(data[start:i])
+				work.Write(data[:i])
 			}
 			work.Write(trimmed)
 			work.WriteByte('\n')
@@ -446,21 +444,58 @@ func (p *Parser) commonMarkParagraph(data []byte) int {
 		i += end
 	}
 	if copied {
-		p.renderParagraph(work.Bytes())
-	} else {
-		// The full slice expression keeps appends off the bytes after it.
-		p.renderParagraph(data[start:i:i])
+		return work.Bytes()
 	}
-	return i
+	// The full slice expression keeps appends off the bytes after it.
+	return data[:len(data):len(data)]
+}
+
+func (p *Parser) commonMarkParagraph(data []byte) int {
+	// Collect the paragraph lines up to a blank line, interrupting block, or
+	// non-lazy setext underline first, then strip leading link reference
+	// definitions only from those collected lines.
+	limit, setextLevel, setextEnd := p.commonMarkParagraphEnd(data)
+	i := 0
+	for i < limit {
+		n := p.commonMarkReference(data[i:limit])
+		if n == 0 {
+			break
+		}
+		i += n
+	}
+	if i == limit {
+		if i >= len(data) {
+			return i
+		}
+		line, _ := commonMarkLine(data[i:])
+		if commonMarkBlank(line) || commonMarkInterrupts(line) || p.commonMarkTableInterrupts(data[i:]) {
+			return i
+		}
+		// Definitions consumed every line before a setext underline that cannot
+		// interrupt a paragraph (e.g. "===" or "-"). That underline has no
+		// heading text above it, so it begins the paragraph text itself; no
+		// further definitions may be parsed from it.
+		restLimit, restSetext, restSetextEnd := p.commonMarkParagraphEnd(data[i:])
+		limit = i + restLimit
+		setextLevel = restSetext
+		setextEnd = i + restSetextEnd
+	}
+	content := commonMarkTrimParagraph(data[i:limit])
+	if setextLevel > 0 {
+		p.commonMarkAddHeading(setextLevel, bytes.Trim(content, " \t\n"))
+		return setextEnd
+	}
+	p.renderParagraph(content)
+	return limit
 }
 
 func (p *Parser) commonMarkReference(data []byte) int {
 	start := skipHSpace(data, 0)
-	if start >= len(data) || data[start] != '[' {
+	if !textutil.ByteAt(data, start, '[') {
 		return 0
 	}
 	close := commonMarkLabelEnd(data, start+1)
-	if close < 0 || close+1 >= len(data) || data[close+1] != ':' {
+	if close < 0 || !textutil.ByteAt(data, close+1, ':') {
 		return 0
 	}
 	label := data[start+1 : close]
@@ -492,9 +527,7 @@ func (p *Parser) commonMarkReference(data []byte) int {
 	if lineEnd < 0 {
 		return 0
 	}
-	if end < len(data) && data[end] == '\n' {
-		end++
-	}
+	end = textutil.SkipCharN(data, end, '\n', 1)
 	key := commonMarkLabel(label)
 	if _, exists := p.refs[key]; !exists {
 		p.refs[key] = &reference{link: destination, title: title}
@@ -548,7 +581,7 @@ func (s *commonMarkContinuation) feed(line []byte) {
 	}
 	if s.fence != 0 {
 		trimmed := bytes.Trim(line, " \t")
-		if commonMarkIndent(line) <= 3 && len(trimmed) > 0 && trimmed[0] == s.fence && skipChar(trimmed, 0, s.fence) >= s.count && commonMarkBlank(trimmed[skipChar(trimmed, 0, s.fence):]) {
+		if commonMarkIndent(line) <= 3 && len(trimmed) > 0 && trimmed[0] == s.fence && textutil.SkipChar(trimmed, 0, s.fence) >= s.count && commonMarkBlank(trimmed[textutil.SkipChar(trimmed, 0, s.fence):]) {
 			s.fence = 0
 		}
 		s.paragraph = false
@@ -723,12 +756,9 @@ func (p *Parser) commonMarkMarkLazy(data []byte, offsets []int) {
 	if len(offsets) == 0 {
 		return
 	}
-	if p.commonMarkLazyLines == nil {
-		p.commonMarkLazyLines = make(map[*byte]bool)
-	}
 	for _, offset := range offsets {
 		if offset < len(data) {
-			p.commonMarkLazyLines[&data[offset]] = true
+			textutil.MapSet(&p.commonMarkLazyLines, &data[offset], true)
 		}
 	}
 }
@@ -758,15 +788,12 @@ func commonMarkHTMLStart(line []byte) (kind int, closer string) {
 			return index + 2, pair[1]
 		}
 	}
-	i := 1
-	if i < len(line) && line[i] == '/' {
-		i++
-	}
+	i := textutil.SkipCharN(line, 1, '/', 1)
 	start := i
 	for i < len(line) && (IsAlnum(line[i]) || line[i] == '-') {
 		i++
 	}
-	if i > start && (i == len(line) || IsSpace(line[i]) || line[i] == '>' || line[i] == '/' && i+1 < len(line) && line[i+1] == '>') && inStringSet(commonMarkBlockTags, strings.ToLower(string(line[start:i]))) {
+	if i > start && (i == len(line) || IsSpace(line[i]) || line[i] == '>' || line[i] == '/' && textutil.ByteAt(line, i+1, '>')) && inStringSet(commonMarkBlockTags, strings.ToLower(string(line[start:i]))) {
 		return 6, ""
 	}
 	if tag := commonMarkHTMLTag.Find(line); tag != nil && commonMarkBlank(line[len(tag):]) {

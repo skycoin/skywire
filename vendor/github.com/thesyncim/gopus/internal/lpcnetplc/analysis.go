@@ -24,7 +24,7 @@ type analysisScratch struct {
 	spectrum    [analysisFreqSize]complex64
 	fftIn       [analysisWindowSize]complex64
 	fftOut      [analysisWindowSize]complex64
-	fftScratch  [analysisWindowSize]celt.KissCpx
+	fftScratch  [2 * analysisWindowSize]float32
 	bandEnergy  [NumBands]float32
 	logBands    [NumBands]float32
 	pitchXCorr  [pitchXcorrFeatures]float32
@@ -246,7 +246,11 @@ func (a *Analysis) computeFrameFeatures(in []float32) {
 	a.dnnPitch = a.pitch.Compute(a.ifFeatures[:], a.xcorrFeatures[:])
 	// libopus dnn/lpcnet_enc.c:compute_frame_features uses C floor()/pow().
 	pitchExp := (1.0 / 60.0) * ((opusmath.CReal(a.dnnPitch) + 1.5) * 60.0)
-	pitch := int(opusmath.FloorCRealToInt32(0.5 + 256.0/opusmath.PowCReal(2.0, pitchExp)))
+	pitchVal := 0.5 + 256.0/opusmath.PowCReal(2.0, pitchExp)
+	pitch := PitchMaxPeriod
+	if pitchVal >= 0 && pitchVal <= 1e6 {
+		pitch = clampInt(int(opusmath.FloorCRealToInt32(pitchVal)), PitchMinPeriod, PitchMaxPeriod)
+	}
 	xx := innerProdFloat(a.lpBuf[PitchMaxPeriod:PitchMaxPeriod+FrameSize], a.lpBuf[PitchMaxPeriod:PitchMaxPeriod+FrameSize], FrameSize)
 	yy := innerProdFloat(a.lpBuf[PitchMaxPeriod-pitch:PitchMaxPeriod-pitch+FrameSize], a.lpBuf[PitchMaxPeriod-pitch:PitchMaxPeriod-pitch+FrameSize], FrameSize)
 	xy := innerProdFloat(a.lpBuf[PitchMaxPeriod:PitchMaxPeriod+FrameSize], a.lpBuf[PitchMaxPeriod-pitch:PitchMaxPeriod-pitch+FrameSize], FrameSize)

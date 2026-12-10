@@ -151,6 +151,10 @@ func (e *Encoder) normalize() {
 // reconstructs by reading those bytes and applying the inverse operation
 // (255 &^ sym).
 func (e *Encoder) normalizeSlow() {
+	if e.rng == 0 {
+		e.err = -1
+		return
+	}
 	for {
 		// Extract high bits to output via carry propagation
 		e.carryOut(int(e.val >> EC_CODE_SHIFT))
@@ -184,6 +188,10 @@ func (e *Encoder) writeByte(b byte) {
 // Callers must ensure 0 <= fl < fh <= ft. The range is subdivided by the scale
 // factor r = rng/ft, after which the encoder renormalizes.
 func (e *Encoder) Encode(fl, fh, ft uint32) {
+	if ft == 0 {
+		e.err = -1
+		return
+	}
 	r := e.rng / ft
 	if fl > 0 {
 		e.val += e.rng - r*(ft-fl)
@@ -229,6 +237,10 @@ func (e *Encoder) EncodeICDF8(s int, icdf []uint8, ftb uint) {
 //
 // This is a direct port of libopus ec_enc_icdf.
 func (e *Encoder) EncodeICDF(s int, icdf []uint8, ftb uint) {
+	if uint(s) >= uint(len(icdf)) {
+		e.err = -1
+		return
+	}
 	r := e.rng >> ftb
 	if s > 0 {
 		e.val += e.rng - r*uint32(icdf[s-1])
@@ -496,6 +508,8 @@ func (e *Encoder) Error() int {
 // EncoderState captures the encoder state for save/restore operations.
 // This is used by theta RDO to try different quantization choices.
 type EncoderState struct {
+	// buf sits first so all scalar fields below live in the GC noscan tail.
+	buf        []byte
 	storage    uint32
 	offs       uint32
 	endOffs    uint32
@@ -507,10 +521,8 @@ type EncoderState struct {
 	rem        int32
 	ext        uint32
 	err        int32
+	bufOffs    uint32
 	shrunk     bool
-	// buf holds the packet bytes from bufOffs to storage.
-	bufOffs uint32
-	buf     []byte
 }
 
 // ReserveBufferCapacity reserves reusable storage for a future encoder

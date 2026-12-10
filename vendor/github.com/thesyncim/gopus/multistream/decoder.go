@@ -117,41 +117,11 @@ func parseStreamTOC(toc byte) streamTOC {
 // Each stream owns a full Opus decoder state (SILK/CELT/Hybrid), not just
 // hybrid-only state.
 type streamState struct {
-	sampleRate int32
-	channels   int32
-
-	hybridDec *hybrid.Decoder
-	celtDec   *celt.Decoder
-	silkDec   *silk.Decoder
-
-	lastMode           int32
-	lastBandwidth      int32
-	lastPacketStereo   bool
-	haveDecoded        bool
-	prevRedundancy     bool
-	lastFrameSize      int32
-	lastTOCFrameSize   int32
-	lastPacketDuration int32
-	lastDataLen        int32
-	// src/opus_decoder.c: opus_decode_frame clears rangeFinal for payloads <= 1 byte.
-	lastFinalRangeDataLen int32
-	lastSILKRange         uint32
-	lastHybridRange       uint32
-	decodeGainQ8          int32
-	ignoreExtensions      bool
-	complexity            int32
-
-	// softClipMem is the per-stream soft-clip filter memory (one entry per stream
-	// channel), mirroring the per-decoder softclip_mem[2] in libopus
-	// opus_decode_native. It is used only on the int16 decode path that requests
-	// OPTIONAL_CLIP before channel mapping or projection demixing. Received float
-	// and int24 packets clear it; loss output preserves it.
-	softClipMem [2]float32
-
-	// Elementary decoder output is consumed by the enclosing multistream call.
-	// packetPCM holds completed multi-frame output, plcPCM assembles a long
-	// per-frame concealment, and framePCM is reused for individual chunks.
-	// The buffers remain distinct when a multi-frame packet contains DTX frames.
+	// Pointer-bearing fields sit first; hybridDecVal sits at the boundary so
+	// its embedded plc.State tail and all scalar state below stay unscanned.
+	hybridDec     *hybrid.Decoder
+	celtDec       *celt.Decoder
+	silkDec       *silk.Decoder
 	packetParser  packetScratch
 	rangeDecoder  rangecoding.Decoder
 	framePCM      []float32
@@ -159,9 +129,31 @@ type streamState struct {
 	redundantPCM  []float32
 	packetPCM     []float32
 	plcPCM        []float32
-
 	streamOSCEFields
 	streamFixedFields
+	silkDecVal   silk.Decoder
+	celtDecVal   celt.Decoder
+	hybridDecVal hybrid.Decoder
+
+	// --- Pointer-free (noscan) tail ---
+	sampleRate            int32
+	channels              int32
+	lastMode              int32
+	lastBandwidth         int32
+	lastPacketStereo      bool
+	haveDecoded           bool
+	prevRedundancy        bool
+	lastFrameSize         int32
+	lastTOCFrameSize      int32
+	lastPacketDuration    int32
+	lastDataLen           int32
+	lastFinalRangeDataLen int32
+	lastSILKRange         uint32
+	lastHybridRange       uint32
+	decodeGainQ8          int32
+	ignoreExtensions      bool
+	complexity            int32
+	softClipMem           [2]float32
 }
 
 // softClipStreamOutput applies the libopus opus_pcm_soft_clip to one stream's
@@ -184,29 +176,32 @@ func (d *streamState) clearSoftClipMem() {
 }
 
 func newStreamDecoder(sampleRate, channels int) *streamState {
-	silkDec := silk.NewDecoder()
-	silkDec.SetAPISampleRate(sampleRate)
-	celtDec := celt.NewDecoder(channels)
-	if sampleRate == 96000 {
-		configureStreamNative96kCELT(celtDec)
-	} else {
-		celtDec.SetDownsample(48000 / sampleRate)
-	}
-	hybridDec := hybrid.NewDecoderWithSharedDecoders(channels, silkDec, celtDec)
-	hybridDec.SetAPISampleRate(sampleRate)
-	d := &streamState{
-		sampleRate:       int32(sampleRate),
-		channels:         int32(channels),
-		hybridDec:        hybridDec,
-		celtDec:          celtDec,
-		silkDec:          silkDec,
-		lastMode:         streamModeHybrid,
-		lastBandwidth:    int32(types.BandwidthFullband),
-		lastFrameSize:    int32(sampleRate / 50),
-		lastTOCFrameSize: int32(sampleRate / 400),
-	}
-	d.initOSCELossHook()
+	d := &streamState{}
+	d.init(sampleRate, channels)
 	return d
+}
+
+func (d *streamState) init(sampleRate, channels int) {
+	d.sampleRate = int32(sampleRate)
+	d.channels = int32(channels)
+	d.lastMode = streamModeHybrid
+	d.lastBandwidth = int32(types.BandwidthFullband)
+	d.lastFrameSize = int32(sampleRate / 50)
+	d.lastTOCFrameSize = int32(sampleRate / 400)
+	d.silkDecVal.Init()
+	d.silkDecVal.SetAPISampleRate(sampleRate)
+	d.silkDec = &d.silkDecVal
+	d.celtDecVal.Init(channels)
+	if sampleRate == 96000 {
+		configureStreamNative96kCELT(&d.celtDecVal)
+	} else {
+		d.celtDecVal.SetDownsample(48000 / sampleRate)
+	}
+	d.celtDec = &d.celtDecVal
+	d.hybridDecVal.InitWithSharedDecoders(channels, d.silkDec, d.celtDec, nil)
+	d.hybridDecVal.SetAPISampleRate(sampleRate)
+	d.hybridDec = &d.hybridDecVal
+	d.initOSCELossHook()
 }
 
 // Decode decodes a packet for mono streams.
@@ -433,18 +428,23 @@ func (d *streamState) recordDecodeCall(frameSize, dataLen int) {
 	d.lastDataLen = int32(dataLen)
 }
 
-func (d *streamState) finishDecode(out []float32, err error) ([]float32, error) {
+func (d *streamState) finishDecode32(out []float32, err error) ([]float32, error) {
 	if err == nil {
 		d.applyOutputGain32(out)
 	}
 	return out, err
 }
 
-func (d *streamState) finishDecode32(out []float32, err error) ([]float32, error) {
-	if err == nil {
-		d.applyOutputGain32(out)
+func (d *streamState) prepareStereoTransition(packetStereo bool, bandwidth silk.Bandwidth) {
+	if !packetStereo || d.channels != 2 || d.silkDec.InternalStereo() {
+		return
 	}
-	return out, err
+	d.silkDec.ResetSideChannel()
+	leftResampler := d.silkDec.GetResampler(bandwidth)
+	rightResampler := d.silkDec.GetResamplerRightChannel(bandwidth)
+	if rightResampler != nil && leftResampler != nil {
+		rightResampler.CopyFrom(leftResampler)
+	}
 }
 
 func (d *streamState) decodeSILKToFloat32(data []byte, frameSize int, packetStereo bool, opusBandwidth int) ([]float32, error) {
@@ -456,6 +456,8 @@ func (d *streamState) decodeSILKToFloat32(data []byte, frameSize int, packetSter
 		d.installOSCELACESilkPostfilterHook(bw, packetStereo)
 		defer d.clearOSCELACESilkPostfilterHook()
 	}
+
+	d.prepareStereoTransition(packetStereo, bw)
 
 	var out32 []float32
 	var err error
@@ -469,7 +471,7 @@ func (d *streamState) decodeSILKToFloat32(data []byte, frameSize int, packetSter
 		case packetStereo && d.channels == 2:
 			n, err = d.silkDec.DecodePLCStereoInto(bw, frameSize, out32)
 		case packetStereo && d.channels == 1:
-			n, err = d.silkDec.DecodePLCInto(bw, frameSize, out32)
+			n, err = d.silkDec.DecodePLCStereoToMonoInto(bw, frameSize, out32)
 		case !packetStereo && d.channels == 2:
 			n, err = d.silkDec.DecodeMonoToStereoPLCInto(bw, frameSize, d.silkDec.InternalStereo(), out32)
 		default:
@@ -519,6 +521,8 @@ func (d *streamState) decodeSILKWithDecoder(rd *rangecoding.Decoder, frameSize i
 		d.installOSCELACESilkPostfilterHook(bw, packetStereo)
 		defer d.clearOSCELACESilkPostfilterHook()
 	}
+
+	d.prepareStereoTransition(packetStereo, bw)
 
 	channels := int(d.channels)
 	var out32 []float32
@@ -734,11 +738,10 @@ func (d *streamState) decodePLCChunkToFloat32(frameSize int) ([]float32, error) 
 		if err != nil {
 			return nil, err
 		}
-		out, err = d.finishDecode32(out[:frameSize*int(d.channels)], nil)
+		out = out[:frameSize*int(d.channels)]
 	case streamModeHybrid:
 		out = d.framePCMFor(frameSize * int(d.channels))
 		err = d.decodeHybridPLCChunkToFloat32(frameSize, out)
-		out, err = d.finishDecode32(out, err)
 		if extsupport.OSCERuntime && err == nil {
 			d.markOSCEInactiveIfModeIneligible(streamTOC{mode: int(mode), bandwidth: int(d.lastBandwidth), stereo: d.lastPacketStereo}, nil, frameSize)
 		}
@@ -746,7 +749,6 @@ func (d *streamState) decodePLCChunkToFloat32(frameSize int) ([]float32, error) 
 		d.celtDec.SetBandwidth(celt.BandwidthFromOpusConfig(int(d.lastBandwidth)))
 		out = d.framePCMFor(frameSize * int(d.channels))
 		err = d.celtDec.DecodeFrameWithPacketStereoToFloat32AtAPIRate(nil, frameSize, d.lastPacketStereo, out)
-		out, err = d.finishDecode32(out, err)
 		if extsupport.OSCERuntime && err == nil {
 			d.markOSCEInactiveIfModeIneligible(streamTOC{mode: int(mode), bandwidth: int(d.lastBandwidth), stereo: d.lastPacketStereo}, nil, frameSize)
 		}
@@ -763,13 +765,8 @@ func (d *streamState) decodePLCChunkToFloat32(frameSize int) ([]float32, error) 
 func (d *streamState) decodePacketToFloat32(data []byte, frameSize int) ([]float32, error) {
 	if len(data) == 0 {
 		d.recordDecodeCall(frameSize, 0)
-		return d.decodePLCToFloat32(frameSize)
+		return d.finishDecode32(d.decodePLCToFloat32(frameSize))
 	}
-	if len(data) < 1 {
-		return nil, ErrPacketTooShort
-	}
-
-	d.recordDecodeCall(frameSize, len(data))
 
 	toc := parseStreamTOC(data[0])
 	parsed, err := parseOpusPacketInto(&d.packetParser, data, false)
@@ -784,6 +781,9 @@ func (d *streamState) decodePacketToFloat32(data []byte, frameSize int) ([]float
 	packetFrameSize := opusSamplesPerFrameAtRate(data[0], int(d.sampleRate))
 	if frameCount*packetFrameSize > frameSize {
 		return nil, ErrBufferTooSmall
+	}
+	if frameCount > 1 && frameSize%frameCount != 0 {
+		return nil, fmt.Errorf("multistream: frameSize %d not divisible by packet frame count %d", frameSize, frameCount)
 	}
 	// opus_decode_native updates st->frame_size only after packet validation.
 	// This TOC duration remains the PLC cap across calls and is independent of
@@ -800,10 +800,12 @@ func (d *streamState) decodePacketToFloat32(data []byte, frameSize int) ([]float
 		if extsupport.QEXT && !d.ignoreExtensions {
 			qextPayload = qextPayloads.frame(0)
 		}
-		return d.finishDecode32(d.decodeFramePayloadToFloat32(parsed.frames[0], frameSize, toc, qextPayload))
-	}
-	if frameSize%frameCount != 0 {
-		return nil, fmt.Errorf("multistream: frameSize %d not divisible by packet frame count %d", frameSize, frameCount)
+		out, err := d.decodeFramePayloadToFloat32(parsed.frames[0], frameSize, toc, qextPayload)
+		if err != nil {
+			return nil, err
+		}
+		d.recordDecodeCall(frameSize, len(data))
+		return d.finishDecode32(out, nil)
 	}
 
 	subFrameSize := frameSize / frameCount
@@ -819,6 +821,7 @@ func (d *streamState) decodePacketToFloat32(data []byte, frameSize int) ([]float
 		}
 		out = append(out, frameDecoded...)
 	}
+	d.recordDecodeCall(frameSize, len(data))
 	return d.finishDecode32(out, nil)
 }
 
@@ -826,65 +829,36 @@ func (d *streamState) decodePacketToFloat32(data []byte, frameSize int) ([]float
 // interleaved output channels. It retains decoding state and is not safe for
 // concurrent use.
 type Decoder struct {
-	// sampleRate is the output sample rate (8000, 12000, 16000, 24000, or 48000 Hz;
-	// 96000 Hz is available in gopus_qext builds).
-	sampleRate int32
-
-	// outputChannels is the total number of output channels (1-255).
-	outputChannels int
-
-	// streams is the total number of elementary streams (N).
-	streams int
-
-	// coupledStreams is the number of coupled (stereo) streams (M).
-	// The first M streams produce 2 channels each, the remaining N-M produce 1 channel.
-	coupledStreams int
-
-	// mapping is the channel mapping table.
-	// mapping[i] indicates which decoded channel feeds output channel i.
-	// Values 0 to 2*M-1 are from coupled streams (even=left, odd=right).
-	// Values 2*M to N+M-1 are from uncoupled streams.
-	// Value 255 indicates a silent channel.
-	mapping []byte
-
-	// decoders contains one decoder per stream.
-	// First M decoders are stereo (for coupled streams).
-	// Remaining N-M decoders are mono (for uncoupled streams).
-	decoders []streamDecoder
-
-	// Per-decoder PLC state (do not share across decoder instances).
-	plcState *plc.State
-
-	// Optional projection demixing matrix in column-major S16 layout.
+	// Pointer-bearing fields are grouped first so Go's GC stops scanning at
+	// ptrdata, leaving scalar configuration and flags in the noscan tail.
+	mapping                []byte
+	decoders               []streamDecoder
+	plcState               *plc.State
+	dnnBlob                *dnnblob.Blob
 	projectionDemixing     []int16
-	projectionCols         int
 	projectionScratch      []float32
 	projectionInt24Scratch []int32
-	ignoreExtensions       bool
-	dnnBlob                *dnnblob.Blob
+	packetsScratch         [][]byte
+	decodedStreamsScratch  [][]float32
+	outputScratch          []float32
+	silenceScratch         []float32
+	packetParser           packetScratch
+	reframeArena           arena.Bump[byte]
 	decoderDREDFields
 	decoderOSCEFields
 	decoderFixedFields
+
+	// --- Pointer-free (noscan) tail ---
+	sampleRate        int32
+	outputChannels    int
+	streams           int
+	coupledStreams    int
+	projectionCols    int
+	ignoreExtensions  bool
 	pitchDNNLoaded    bool
 	plcModelLoaded    bool
 	farganModelLoaded bool
-
-	// Per-call decode scratch reused across Decode calls to reduce the
-	// steady-state decode allocation footprint. These slice headers are
-	// intra-call scratch that never escape the decoder; their element buffers
-	// alias packet data / elementary-decoder-owned outputs that are copied into
-	// the channel-mapped result within the same call.
-	packetsScratch        [][]byte
-	decodedStreamsScratch [][]float32
-	outputScratch         []float32
-	silenceScratch        []float32
-
-	// packetParser holds reusable parse/build working buffers, and reframeArena
-	// backs the N-1 self-delimited packets reframed to standard form for the
-	// elementary decoders. The arena slices coexist across the per-stream decode
-	// loop but never escape the decode call.
-	packetParser packetScratch
-	reframeArena arena.Bump[byte]
+	plcStateVal       plc.State
 }
 
 // NewDecoder returns a multistream decoder for channels of interleaved PCM.
@@ -924,32 +898,37 @@ func NewDecoder(sampleRate, channels, streams, coupledStreams int, mapping []byt
 		}
 	}
 
-	// Create stream decoders
-	// First M streams are coupled (stereo), remaining N-M are mono
+	// Create stream decoders in one contiguous backing slice so each stream
+	// avoids separate heap allocations for streamState, silk.Decoder, and celt.Decoder.
+	// First M streams are coupled (stereo), remaining N-M are mono.
+	states := make([]streamState, streams)
 	decoders := make([]streamDecoder, streams)
 	for i := range streams {
-		var channels int
+		var ch int
 		if i < coupledStreams {
-			channels = 2 // Coupled stream = stereo
+			ch = 2 // Coupled stream = stereo
 		} else {
-			channels = 1 // Uncoupled stream = mono
+			ch = 1 // Uncoupled stream = mono
 		}
-		decoders[i] = newStreamDecoder(sampleRate, channels)
+		states[i].init(sampleRate, ch)
+		decoders[i] = &states[i]
 	}
 
 	// Copy mapping to avoid external mutation
 	mappingCopy := make([]byte, len(mapping))
 	copy(mappingCopy, mapping)
 
-	return &Decoder{
+	d := &Decoder{
 		sampleRate:     int32(sampleRate),
 		outputChannels: channels,
 		streams:        streams,
 		coupledStreams: coupledStreams,
 		mapping:        mappingCopy,
 		decoders:       decoders,
-		plcState:       plc.NewState(),
-	}, nil
+	}
+	d.plcStateVal.Init()
+	d.plcState = &d.plcStateVal
+	return d, nil
 }
 
 func validSampleRate(rate int) bool {

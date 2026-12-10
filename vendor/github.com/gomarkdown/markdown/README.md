@@ -75,7 +75,7 @@ Example source: [examples/basic.go](examples/basic.go)
 
 `parser.NewCommonMark()` creates a parser for the [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) grammar. It's a shortcut for setting the `parser.CommonMark` flag. All 652 official examples are tested against exact HTML output. The flag is off by default, preserving existing parsing and rendering behavior.
 
-CommonMark mode uses this library's parser and usual `ast` nodes, so AST traversal, transformation, custom renderers, and HTML rendering hooks remain available. It uses strict CommonMark syntax regardless of the parser's `Extensions` setting; extensions and custom block/inline parsers apply only when the flag is off. Reference destination and title overrides remain available.
+CommonMark mode uses this library's parser and usual `ast` nodes, so AST traversal, transformation, custom renderers, and HTML rendering hooks remain available. `NewCommonMark` follows the spec and ignores the parser's extensions. `NewCommonMarkWithExtensions` is the exception: it applies the extensions in `CommonMarkExtensions` and runs `Opts.ParserHook`. Custom inline parsers apply only when the flag is off. Reference destination and title overrides remain available.
 
 When `markdown.ToHTML` receives no renderer, CommonMark documents use XHTML tags and no smart punctuation, matching the official examples. To customize rendering, supply an `html.Renderer` with your own flags.
 
@@ -86,7 +86,7 @@ output := markdown.ToHTML([]byte("# Hello\n"), p, nil)
 
 `parser.NewCommonMarkWithExtensions(extensions)` adds the extensions most documents need on top of CommonMark, following [GitHub Flavored Markdown](https://github.github.com/gfm/) where it differs from the historical parser. Of `extensions`, those in `parser.CommonMarkExtensions` apply and the rest are ignored:
 
-- `parser.Tables`: pipe tables, which can interrupt a paragraph
+- `parser.Tables`: pipe tables, which can interrupt a paragraph if they have a header. Adjacent pipes (`||`) make an empty cell instead of a cell spanning columns
 - `parser.Strikethrough`: `~~text~~`
 - `parser.Autolink`: bare `http://`, `https://`, `ftp://` and `mailto:` URLs become links, without trailing punctuation or an unbalanced closing parenthesis
 - `parser.AutoHeadingIDs`: heading ids made from the heading text
@@ -255,7 +255,8 @@ implements the following extensions:
   Total   | 50
   ```
 
-  A cell spanning multiple columns (colspan) is supported; just repeat the pipe symbol:
+  A cell spanning multiple columns (colspan) is supported, except in
+  [CommonMark](#commonmark) mode; just repeat the pipe symbol:
 
   ```
   Name    | Age
@@ -314,6 +315,9 @@ implements the following extensions:
 
 - **Hard line breaks**. With this extension enabled, newlines in the input
   translate into line breaks in the output. This extension is off by default.
+  A trailing backslash already becomes a line break under `CommonExtensions`
+  (`BackslashLineBreak`). Two spaces at the end of a line do too, which is
+  standard Markdown and does not need an extension.
 
 - **Non-breaking space**. With this extension enabled, a space preceded by a backslash
   in the input becomes a non-breaking space in the output. This extension is off by default.
@@ -386,6 +390,31 @@ implements the following extensions:
   For both kinds of attributes, see
   [Sanitize untrusted content](#sanitize-untrusted-content) for what's kept
   for untrusted documents.
+
+- **Lax HTML blocks** (`LaxHTMLBlocks`). An HTML block ends at its closing
+  tag. Without this extension the line after that tag must be blank, and an
+  HTML block cannot interrupt a paragraph.
+
+- **Tab size eight** (`TabSizeEight`). A continuation line of a footnote needs
+  eight leading spaces instead of four. A leading tab still counts as an indent.
+
+- **Title block** (`Titleblock`). Consecutive lines that start with `%` become
+  a level-1 heading. The last of those lines must end with a newline. The HTML
+  renderer marks that heading with `class="title"`, and the Markdown renderer
+  writes the lines back with `%`.
+
+- **Includes** (`Includes`). `{{path}}` includes another file, and `<{{path}}`
+  includes it as a fenced code block. An optional `[address]` after the path
+  is passed through unchanged. The bytes come from `Parser.Opts.ReadIncludeFn`;
+  without that function an include is empty. Paths stay slash-separated. A
+  path is absolute when it starts with `/` or a drive letter such as `C:/` or
+  `C:\`. A relative path is resolved against the directory of the file that
+  included it.
+
+- **Markdown in HTML** (`MarkdownInHTML`). Markdown inside an HTML table is
+  parsed. That covers table cells (`td`, `th`) and the structure tags around
+  them (`table`, `thead`, `tbody`, `tfoot`, `tr`). The cell needs a blank line
+  after its opening tag and before its closing tag.
 
 - **Mmark support**, see <https://mmark.miek.nl/post/syntax/> for all new syntax elements this adds.
   Table captions (`Table: ...`) require both `Tables` and `Mmark`.

@@ -1,4 +1,4 @@
-CX MICRO AGENTS: femtoclaw, mimiclaw, zclaw
+CX MICRO AGENTS: femtoclaw, zclaw
 How to install, set up and run them. Plain text, written 2026-12-02.
 
 Everything here comes from these repos:
@@ -24,17 +24,12 @@ shared between agents, and it behaves byte for byte like its C original
 request and every output).
 
 femtoclaw
-  Port of manjunathshiva/femtoclaw, a light fork of mimiclaw (MIT).
+  Port of manjunathshiva/femtoclaw, an ESP32 assistant (MIT).
   Reads its notes (SOUL.md, USER.md, MEMORY.md), calls the model, runs
   tools, loops until it has an answer. Ported tools: get_current_time,
   read_file, write_file, edit_file, list_dir, send_message. Not ported
   (answer "not available in the host build"): web_search, three cron
   tools, gpio_control.
-
-mimiclaw
-  Port of memovai/mimiclaw, the ESP32 assistant femtoclaw came from.
-  Same loop and files as femtoclaw. Ported tools: get_current_time,
-  read_file, write_file, edit_file, list_dir. No send_message.
 
 zclaw
   Port of tnm/zclaw, an ESP32 hardware and home assistant. It is a
@@ -53,7 +48,7 @@ you run them in. The agent path /spiffs/x.cx is WORK/spiffs/x.cx. Under
 agent-server, WORK is the folder of the sandbox, so /spiffs is the spiffs
 folder inside it.
 
-Optional code tools for femtoclaw and mimiclaw (++code-tools-enabled=...):
+Optional code tools for femtoclaw (++code-tools-enabled=...):
   run_cx   compile and run CX files the agent wrote, returns output
            or the compile error
   check    run the task's visible checks (benchmark only)
@@ -82,7 +77,7 @@ Step 1. Get the agents, cx and the helper tool.
   v0.9.0-alpha1 is too old: it has no osproc library and stops with
   'unknown library or operation "osproc" in --enable'. (verified)
 
-  The agents are the folders t0-femtoclaw-cx, t0-mimiclaw-cx, t0-zclaw-cx at the
+  The agents are the folders t0-femtoclaw-cx, t0-zclaw-cx at the
   root of that repo. You pass the folder to cx. Below, CX means
   $A/build/microagents/cx or the cx you downloaded.
 
@@ -162,7 +157,7 @@ Step 4. Start an agent. Run from WORK, with the backend already running.
     cd $A
     CX=$A/build/microagents/cx BACKEND=http://localhost:18080 \
       sh t0-cxtui-cx.tools/run.sh femtoclaw
-    (also: mimiclaw, zclaw)
+    (also: zclaw)
 
   You type a message and it shows each model round and tool call, then
   the answer. Commands: /help  /run FILE  /cx  /programs  /clear  /quit.
@@ -170,10 +165,10 @@ Step 4. Start an agent. Run from WORK, with the backend already running.
 
   Direct start without the chat program (one message, see 3b):
 
-    $CX --enable=file,net,osproc $A/t0-femtoclaw-cx ++task="your request" \
+    $CX --enable=file,net,osproc,clock $A/t0-femtoclaw-cx ++task="your request" \
         ++model-backend-url=http://localhost:18080 ++host-client-command=$BS
 
-  Same for $A/t0-mimiclaw-cx and $A/t0-zclaw-cx.
+  Same for $A/t0-zclaw-cx.
   Argument rules: cx flags (--enable) come first, then the program
   folder, then the agent's own arguments, which start with ++.
 
@@ -197,7 +192,7 @@ Under node (verified):
 
     cd WORK     (holds run.tape, see 3d for how to make one)
     CX_WASM=$A/build/microagents/cx.wasm sh $A/microagents-cx.tools/cx-wasm.sh \
-      --enable=file,net,osproc $A/t0-mimiclaw-cx \
+      --enable=file,net,osproc,clock $A/t0-femtoclaw-cx \
       ++task="the exact same request" ++host-calls=replay ++recording-file=run.tape
 
   The script runs cx.wasm under node with the file system on disk. The
@@ -228,8 +223,8 @@ In a browser (hosted page, exists):
 iOS: there is no iOS version. Nothing in either repo builds for iOS.
 
 Android: the CX Playground app. It lists CX programs and runs them with
-the built-in interpreter. The agents are three apps in its list:
-Femtoclaw TUI, Mimiclaw TUI, Zclaw TUI (a chat terminal in the app).
+the built-in interpreter. The agents are two apps in its list:
+Femtoclaw TUI and Zclaw TUI (a chat terminal in the app).
 Only the Android app is the playground; the Skywire Android app is a
 different project.
 
@@ -272,7 +267,7 @@ Set the model backend on the phone (decision D137, built):
     backendstore serve -memo=false -listen :18080 ...
   (not verified from a phone). Only do this on a network you trust.
 
-Start an agent: from the app list open "Femtoclaw TUI", "Mimiclaw TUI"
+Start an agent: from the app list open "Femtoclaw TUI"
 or "Zclaw TUI", type a message, press enter. Same commands as the
 desktop chat (/help /run /cx /quit). Phone files live in the app's
 private folder, not a shared folder.
@@ -288,7 +283,7 @@ private folder, not a shared folder.
 3b. One shot, -p mode
   ++task="TASK" gives the agent one request. It works until it ends its
   turn, prints ONLY the final answer to stdout, and exits 0. If the
-  agent ends with its error reply it exits 1 (femtoclaw/mimiclaw print
+  agent ends with its error reply it exits 1 (femtoclaw prints
   "Sorry, I encountered an error.", zclaw a line starting "Error: ").
   ++transcript-file=FILE keeps every message the agent sent.
 
@@ -300,7 +295,7 @@ private folder, not a shared folder.
     cd $A
     build/microagents/codingbench -mode record \
       -run my-first-run \
-      -agents femtoclaw,mimiclaw \
+      -agents femtoclaw \
       -tasks write-program-hello \
       -provider openrouter \
       -upstream https://openrouter.ai/api/v1/chat/completions \
@@ -315,7 +310,7 @@ private folder, not a shared folder.
       -backendstore $A/build/microagents/backendstore
 
   Flags:
-    -agents          femtoclaw, mimiclaw (zclaw has no file tools; pi is
+    -agents          femtoclaw (zclaw has no file tools; pi is
                      an outside agent for comparison, needs -pi DIR)
     -tasks           comma list, default all
     -provider        anthropic (default), openai or openrouter
@@ -353,15 +348,15 @@ private folder, not a shared folder.
   Record one run (here against the stub, so free):
 
     cd WORK
-    $CX --enable=file,net,osproc $A/t0-zclaw-cx ++task="REQUEST" \
+    $CX --enable=file,net,osproc,clock $A/t0-zclaw-cx ++task="REQUEST" \
         ++model-backend-url=http://localhost:18080 ++host-client-command=$BS \
         ++host-calls=record ++recording-file=run.tape
 
   Replay it, same REQUEST, no backend needed:
 
-    $CX --enable=file,net,osproc $A/t0-zclaw-cx ++task="REQUEST" \
+    $CX --enable=file,net,osproc,clock $A/t0-zclaw-cx ++task="REQUEST" \
         ++host-calls=replay ++recording-file=run.tape ++host-client-command=$BS
-  (verified: identical output, exit 0, for femtoclaw, mimiclaw, zclaw)
+  (verified: identical output, exit 0, for femtoclaw, zclaw)
   Use the same ++code-tools-enabled in both, or the request differs.
 
   Replay a whole benchmark run:
@@ -380,7 +375,7 @@ private folder, not a shared folder.
     TOOLS="$BS tool -cx $CX -spiffs spiffs"
 
   femtoclaw: write hello.cx and run it.
-    $CX --enable=file,net,osproc $A/t0-femtoclaw-cx \
+    $CX --enable=file,net,osproc,clock $A/t0-femtoclaw-cx \
       ++task='Write hello.cx and run it. [[tool write_file {"path":"/spiffs/hello.cx","content":"package main\n\nimport \"sys/string\"\n\nfunc main() {\n\tstring.PrintLine(\"Hello from femtoclaw\")\n}\n"}]] [[then]] [[tool run_cx {"files":["/spiffs/hello.cx"]}]]' \
       ++model-backend-url=http://localhost:18080 ++host-client-command=$BS \
       ++code-tools-enabled=run_cx "++code-tool-command=$TOOLS"
@@ -391,10 +386,8 @@ private folder, not a shared folder.
   it with run_cx." (live runs verified through codingbench, section 3c)
   Note the quoting for ++code-tool-command: the whole value is one argument.
 
-  mimiclaw: same command with $A/t0-mimiclaw-cx. (verified)
-
   zclaw: a hardware-style request.
-    $CX --enable=file,net,osproc $A/t0-zclaw-cx \
+    $CX --enable=file,net,osproc,clock $A/t0-zclaw-cx \
       ++task='Set GPIO 2 high, note it, report health. [[tool gpio_write {"pin":2,"state":1}]] [[then]] [[tool memory_set {"key":"u_note","value":"led on"}]] [[then]] [[tool get_health {}]]' \
       ++model-backend-url=http://localhost:18080 ++host-client-command=$BS
   Result (verified): the last tool answers
@@ -411,13 +404,13 @@ private folder, not a shared folder.
   the model. The tape keeps the path and the image's SHA-256.
 
     cp photo.png WORK/spiffs/photo.png
-    $CX --enable=file,net,osproc $A/t0-femtoclaw-cx \
+    $CX --enable=file,net,osproc,clock $A/t0-femtoclaw-cx \
       ++task="Write a one sentence caption for this image." \
       ++image-paths=/spiffs/photo.png \
       ++model-backend-url=http://localhost:18080 ++host-client-command=$BS
 
-  Same for mimiclaw, zclaw and cx-agent. (verified against the stub and
-  live with claude-haiku-5-5, for all four agents)
+  Same for zclaw and cx-agent. (verified against the stub and
+  live with claude-haiku-5-5, for each agent)
   The image task set: build/microagents/codingbench -mode record
   -task-set imagebench-cx ... (flags as in 3c, zclaw and cx-agent may be
   in -agents). The Android app does not attach images yet.
@@ -484,7 +477,7 @@ Warnings "object model ... grew from Cap ..." on stderr
 ======================================================================
 Sources
   skycoin-cx-agents: README.md, microagents-cx.tools/README.md,
-  t0-femtoclaw-cx.tools/README.md, t0-mimiclaw-cx.tools/README.md,
+  t0-femtoclaw-cx.tools/README.md,
   t0-zclaw-cx.tools/README.md, codingbench-cx.results/models-*.audit.md
   skycoin-cx: README.md (Install), Makefile (build, test-wasm)
   skycoin-cx-playground-android: docs/PlatformMatrix.md

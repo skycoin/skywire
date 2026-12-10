@@ -156,6 +156,7 @@ func exit(t *TLS, status int32, audit bool) {
 	for i := len(atExit) - 1; i >= 0; i-- {
 		atExit[i]()
 	}
+	flushStreams()
 	if audit {
 		t.Close()
 		if tlsBalance != 0 {
@@ -203,7 +204,7 @@ func Xsetbuf(t *TLS, stream, buf uintptr) {
 	if __ccgo_strace {
 		trc("t=%v buf=%v, (%v:)", t, buf, origin(2))
 	}
-	//TODO panic(todo(""))
+	setbuf(t, stream, buf)
 }
 
 // int puts(const char *s);
@@ -211,7 +212,7 @@ func Xputs(t *TLS, s uintptr) int32 {
 	if __ccgo_strace {
 		trc("t=%v s=%v, (%v:)", t, s, origin(2))
 	}
-	n, err := fmt.Printf("%s\n", GoString(s))
+	n, err := write([]byte(GoString(s) + "\n"))
 	if err != nil {
 		return stdio.EOF
 	}
@@ -233,17 +234,6 @@ func Xrandom(t *TLS) long {
 	r := randomGen.Int63n(math.MaxInt32 + 1)
 	randomMu.Unlock()
 	return long(r)
-}
-
-func write(b []byte) (int, error) {
-	// if dmesgs {
-	// 	dmesg("%v: %s", origin(1), b)
-	// }
-	if _, err := os.Stdout.Write(b); err != nil {
-		return -1, err
-	}
-
-	return len(b), nil
 }
 
 func X__builtin_bzero(t *TLS, s uintptr, n types.Size_t) {

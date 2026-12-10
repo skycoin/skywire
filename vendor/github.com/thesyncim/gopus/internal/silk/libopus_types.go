@@ -38,6 +38,8 @@ type cngState struct {
 	fsKHz         int32
 }
 
+// decoderState holds per-channel SILK decode state. It is pointer-free so Go's
+// GC skips scanning both channels inside silk.Decoder.
 type decoderState struct {
 	prevGainQ16          int32
 	excQ14               [maxFrameLength]int32
@@ -58,9 +60,6 @@ type decoderState struct {
 	lpcOrder             int32
 	prevNLSFQ15          [maxLPCOrder]int16
 	firstFrameAfterReset bool
-	pitchLagLowBitsICDF  []uint8
-	pitchContourICDF     []uint8
-	nlsfCB               *nlsfCB
 	indices              sideInfoIndices
 	lossCnt              int32
 	prevSignalType       int32
@@ -76,21 +75,6 @@ type decoderState struct {
 
 	// Comfort noise generation state (libopus silk_CNG).
 	cng cngState
-
-	// Scratch buffer references (set by parent Decoder for hot-path optimization).
-	// These are nil if the decoderState is used standalone (e.g., in tests).
-	scratchSLPC    []int32 // Pre-allocated sLPC buffer
-	scratchSLTP    []int16 // Pre-allocated sLTP buffer
-	scratchSLTPQ15 []int32 // Pre-allocated sLTP_Q15 buffer
-	scratchPresQ14 []int32 // Pre-allocated presQ14 buffer
-
-	// Additional scratch buffers for silkDecodeIndices
-	scratchEcIx   []int16 // Pre-allocated ecIx buffer
-	scratchPredQ8 []uint8 // Pre-allocated predQ8 buffer
-
-	// Scratch buffers for pulse decoder
-	scratchSumPulses []int32 // Size: 21
-	scratchNLshifts  []int32 // Size: 21
 }
 
 type decoderControl struct {

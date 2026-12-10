@@ -1309,90 +1309,6 @@ func (mt *MonotonicTime) StateLoad(ctx context.Context, stateSourceObject state.
 	stateSourceObject.LoadInt64(0, &mt.nanoseconds)
 }
 
-func (a *Address) StateTypeName() string {
-	return "pkg/tcpip.Address"
-}
-
-func (a *Address) StateFields() []string {
-	return []string{
-		"addr",
-		"length",
-	}
-}
-
-func (a *Address) beforeSave() {}
-
-// +checklocksignore
-func (a *Address) StateSave(stateSinkObject state.Sink) {
-	a.beforeSave()
-	stateSinkObject.Save(0, &a.addr)
-	stateSinkObject.SaveInt(1, &a.length)
-}
-
-func (a *Address) afterLoad(context.Context) {}
-
-// +checklocksignore
-func (a *Address) StateLoad(ctx context.Context, stateSourceObject state.Source) {
-	stateSourceObject.Load(0, &a.addr)
-	stateSourceObject.LoadInt(1, &a.length)
-}
-
-func (m *AddressMask) StateTypeName() string {
-	return "pkg/tcpip.AddressMask"
-}
-
-func (m *AddressMask) StateFields() []string {
-	return []string{
-		"mask",
-		"length",
-	}
-}
-
-func (m *AddressMask) beforeSave() {}
-
-// +checklocksignore
-func (m *AddressMask) StateSave(stateSinkObject state.Sink) {
-	m.beforeSave()
-	stateSinkObject.Save(0, &m.mask)
-	stateSinkObject.SaveInt(1, &m.length)
-}
-
-func (m *AddressMask) afterLoad(context.Context) {}
-
-// +checklocksignore
-func (m *AddressMask) StateLoad(ctx context.Context, stateSourceObject state.Source) {
-	stateSourceObject.Load(0, &m.mask)
-	stateSourceObject.LoadInt(1, &m.length)
-}
-
-func (s *Subnet) StateTypeName() string {
-	return "pkg/tcpip.Subnet"
-}
-
-func (s *Subnet) StateFields() []string {
-	return []string{
-		"address",
-		"mask",
-	}
-}
-
-func (s *Subnet) beforeSave() {}
-
-// +checklocksignore
-func (s *Subnet) StateSave(stateSinkObject state.Sink) {
-	s.beforeSave()
-	stateSinkObject.Save(0, &s.address)
-	stateSinkObject.Save(1, &s.mask)
-}
-
-func (s *Subnet) afterLoad(context.Context) {}
-
-// +checklocksignore
-func (s *Subnet) StateLoad(ctx context.Context, stateSourceObject state.Source) {
-	stateSourceObject.Load(0, &s.address)
-	stateSourceObject.Load(1, &s.mask)
-}
-
 func (f *FullAddress) StateTypeName() string {
 	return "pkg/tcpip.FullAddress"
 }
@@ -2663,6 +2579,7 @@ func (t *TCPStats) StateFields() []string {
 		"SegmentsAckedWithDSACK",
 		"SpuriousRecovery",
 		"SpuriousRTORecovery",
+		"DelayedACKs",
 		"ForwardMaxInFlightDrop",
 	}
 }
@@ -2703,7 +2620,8 @@ func (t *TCPStats) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(28, &t.SegmentsAckedWithDSACK)
 	stateSinkObject.Save(29, &t.SpuriousRecovery)
 	stateSinkObject.Save(30, &t.SpuriousRTORecovery)
-	stateSinkObject.Save(31, &t.ForwardMaxInFlightDrop)
+	stateSinkObject.Save(31, &t.DelayedACKs)
+	stateSinkObject.Save(32, &t.ForwardMaxInFlightDrop)
 }
 
 func (t *TCPStats) afterLoad(context.Context) {}
@@ -2741,7 +2659,8 @@ func (t *TCPStats) StateLoad(ctx context.Context, stateSourceObject state.Source
 	stateSourceObject.Load(28, &t.SegmentsAckedWithDSACK)
 	stateSourceObject.Load(29, &t.SpuriousRecovery)
 	stateSourceObject.Load(30, &t.SpuriousRTORecovery)
-	stateSourceObject.Load(31, &t.ForwardMaxInFlightDrop)
+	stateSourceObject.Load(31, &t.DelayedACKs)
+	stateSourceObject.Load(32, &t.ForwardMaxInFlightDrop)
 }
 
 func (u *UDPStats) StateTypeName() string {
@@ -3155,34 +3074,6 @@ func (src *TransportEndpointStats) StateLoad(ctx context.Context, stateSourceObj
 	stateSourceObject.Load(5, &src.WriteErrors)
 }
 
-func (a *AddressWithPrefix) StateTypeName() string {
-	return "pkg/tcpip.AddressWithPrefix"
-}
-
-func (a *AddressWithPrefix) StateFields() []string {
-	return []string{
-		"Address",
-		"PrefixLen",
-	}
-}
-
-func (a *AddressWithPrefix) beforeSave() {}
-
-// +checklocksignore
-func (a *AddressWithPrefix) StateSave(stateSinkObject state.Sink) {
-	a.beforeSave()
-	stateSinkObject.Save(0, &a.Address)
-	stateSinkObject.SaveInt(1, &a.PrefixLen)
-}
-
-func (a *AddressWithPrefix) afterLoad(context.Context) {}
-
-// +checklocksignore
-func (a *AddressWithPrefix) StateLoad(ctx context.Context, stateSourceObject state.Source) {
-	stateSourceObject.Load(0, &a.Address)
-	stateSourceObject.LoadInt(1, &a.PrefixLen)
-}
-
 func (p *ProtocolAddress) StateTypeName() string {
 	return "pkg/tcpip.ProtocolAddress"
 }
@@ -3322,9 +3213,6 @@ func init() {
 	state.RegisterNoHooks((*SockError)(nil))
 	state.RegisterStruct((*stdClock)(nil))
 	state.RegisterNoHooks((*MonotonicTime)(nil))
-	state.RegisterNoHooks((*Address)(nil))
-	state.RegisterNoHooks((*AddressMask)(nil))
-	state.RegisterNoHooks((*Subnet)(nil))
 	state.RegisterNoHooks((*FullAddress)(nil))
 	state.RegisterNoHooks((*SendableControlMessages)(nil))
 	state.RegisterNoHooks((*ReceivableControlMessages)(nil))
@@ -3371,7 +3259,6 @@ func init() {
 	state.RegisterNoHooks((*ReadErrors)(nil))
 	state.RegisterNoHooks((*WriteErrors)(nil))
 	state.RegisterNoHooks((*TransportEndpointStats)(nil))
-	state.RegisterNoHooks((*AddressWithPrefix)(nil))
 	state.RegisterNoHooks((*ProtocolAddress)(nil))
 	state.RegisterNoHooks((*jobInstance)(nil))
 	state.RegisterNoHooks((*Job)(nil))
