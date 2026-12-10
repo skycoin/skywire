@@ -41,7 +41,9 @@ var mountsRunning struct {
 	cancel map[string]context.CancelFunc
 }
 
-func init() {
+// mountCommandsAdd registers mount and umount on RootCmd. The init in
+// ptyfs.go calls it.
+func mountCommandsAdd() {
 	mountCmd.Flags().BoolVar(&mountReadOnly, "ro", false, "serve read-only")
 	mountCmd.Flags().StringVar(&mountRemoteRoot, "remote-root", "/", "absolute path on the remote to expose as the root")
 	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)

@@ -22,7 +22,9 @@ func MountRun(context.Context, visorconfig.PtyFsMount, func() (net.Conn, error))
 	return errPtyfsNotSupported
 }
 
-func init() {
+// mountCommandsAdd registers mount and umount on RootCmd. The init in
+// ptyfs.go calls it.
+func mountCommandsAdd() {
 	RootCmd.AddCommand(mountStubCmd, umountStubCmd)
 }
 
