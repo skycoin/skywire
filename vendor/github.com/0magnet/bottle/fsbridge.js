@@ -46,7 +46,9 @@
 // One SAB serves one worker: the control slots are a single ping-pong slot, not
 // a queue. Call serve() once per worker with its own buffer.
 //
-// Requires cross-origin isolation (COOP/COEP) for SharedArrayBuffer.
+// serve and client require cross-origin isolation (COOP/COEP) for
+// SharedArrayBuffer. serveAsync and clientAsync do the same over a MessagePort
+// without it, for Go programs only, since their runtime can wait on a callback.
 (function () {
 	'use strict';
 	if (globalThis.fsbridge) return;
@@ -334,24 +336,8 @@
 			// cwd stops mattering.
 			let cwd = opts.cwd || init.cwd || '/';
 
-			const absPath = (p) => {
-				if (typeof p !== 'string') return p;
-				const joined = p.charAt(0) === '/' ? p : cwd + '/' + p;
-				const out = [];
-				for (const part of joined.split('/')) {
-					if (!part || part === '.') continue;
-					if (part === '..') { out.pop(); continue; }
-					out.push(part);
-				}
-				return '/' + out.join('/');
-			};
-			const fix = (m, args) => {
-				const idx = PATH_ARGS[m];
-				if (!idx) return args;
-				const a = args.slice();
-				for (const i of idx) a[i] = absPath(a[i]);
-				return a;
-			};
+			const absPath = (p) => absolute(cwd, p);
+			const fix = (m, args) => absolutePaths(cwd, m, args);
 
 			const shim = { __bridged: true, constants: init.constants };
 
@@ -418,33 +404,167 @@
 		// stdio is deliberately absent: a worker child's streams are routed by
 		// proc.js, not by the filesystem bridge.
 		install(sab, opts) {
-			const shim = globalThis.fsbridge.client(sab, opts);
-			globalThis.fs = shim;
-			globalThis.jsfs = {
-				installed: true,
-				bridged: true,
-				readFile: shim.readFile,
-				writeFile: shim.writeFile,
-				mkdirp: shim.mkdirp,
-				getCwd: shim.getCwd,
-				setCwd: shim.setCwd,
+			return installGlobals(globalThis.fsbridge.client(sab, opts));
+		},
+
+		// serveAsync answers clientAsync over a MessagePort. It needs no
+		// SharedArrayBuffer, so it works on a page that is not cross-origin
+		// isolated. Returns a stop function.
+		serveAsync(port, targets) {
+			const owners = (targets && targets.fs)
+				? [targets.fs, targets.jsfs, targets.process]
+				: [globalThis.fs, globalThis.jsfs, globalThis.process];
+			const lookup = (m) => {
+				for (const o of owners) if (o && typeof o[m] === 'function') return o;
+				return null;
 			};
-			// jsfs's identity on the main thread, for what is not already there:
-			// installed before a loader, this process is the one Go's wasm_exec.js
-			// keeps instead of making its own, and os.Getpid reads its pid.
-			globalThis.process = Object.assign({
-				getuid() { return 0; }, getgid() { return 0; },
-				geteuid() { return 0; }, getegid() { return 0; },
-				getgroups() { return [0]; },
-				pid: 1, ppid: 0,
-				umask() { return 0o22; },
-			}, globalThis.process || {}, {
-				chdir: shim.chdir,
-				cwd: () => shim.getCwd(),
+			const handle = async (m, a) => {
+				if (m === '__init') {
+					const g = lookup('getCwd');
+					return { constants: owners[0].constants, cwd: g ? g.getCwd() : '/' };
+				}
+				if (m === 'read') {
+					const [fd, , , length, position] = a;
+					const scratch = new Uint8Array(length);
+					const n = await cbCall(lookup('read'), 'read', [fd, scratch, 0, length, position]);
+					return { n: n, b: n > 0 ? scratch.subarray(0, n) : null };
+				}
+				if (m === 'write') {
+					const [fd, buf, , , position] = a;
+					return { n: await cbCall(lookup('write'), 'write', [fd, buf, 0, buf.length, position]) };
+				}
+				if (CALLBACK_METHODS.indexOf(m) === -1) throw new Error('fsbridge: no async method ' + m);
+				const v = await cbCall(lookup(m), m, a);
+				return v instanceof Uint8Array ? v : safeValue(v);
+			};
+			port.onmessage = async (ev) => {
+				const { id, m, a } = ev.data;
+				try {
+					port.postMessage({ id: id, v: await handle(m, a) });
+				} catch (e) {
+					port.postMessage({ id: id, err: String((e && e.message) || e), code: e && e.code });
+				}
+			};
+			return () => { port.onmessage = null; port.close(); };
+		},
+
+		// clientAsync is client without blocking. Each call posts a request and
+		// answers its callback when the reply arrives, which suits Go's js
+		// runtime: its file calls wait on a callback and let the event loop run.
+		// TinyGo's runtime calls the filesystem synchronously, so it needs client.
+		async clientAsync(port, opts) {
+			opts = opts || {};
+			let seq = 0;
+			const waiting = new Map();
+			port.onmessage = (ev) => {
+				const r = ev.data;
+				const w = waiting.get(r.id);
+				if (!w) return;
+				waiting.delete(r.id);
+				if (r.err) w.rej(Object.assign(new Error(r.err), { code: r.code }));
+				else w.res(r.v);
+			};
+			const call = (m, a) => new Promise((res, rej) => {
+				const id = ++seq;
+				waiting.set(id, { res: res, rej: rej });
+				port.postMessage({ id: id, m: m, a: a });
 			});
+
+			const init = await call('__init', []);
+			let cwd = opts.cwd || init.cwd || '/';
+			const fix = (m, args) => absolutePaths(cwd, m, args);
+			const notHere = (name) => () => {
+				throw Object.assign(new Error('ENOSYS: ' + name + ' is synchronous, which the async bridge cannot do'), { code: 'ENOSYS' });
+			};
+
+			const shim = { __bridged: true, __async: true, constants: init.constants };
+			shim.getCwd = function () { return cwd; };
+			// chdir cannot ask the owner whether the directory exists without
+			// blocking, so it moves at once and a missing directory shows on the
+			// next call that uses it.
+			shim.chdir = function (dir) { cwd = absolute(cwd, dir); };
+			shim.setCwd = shim.chdir;
+			shim.writeSync = notHere('writeSync');
+			shim.readFile = notHere('readFile');
+			shim.writeFile = notHere('writeFile');
+			shim.mkdirp = notHere('mkdirp');
+
+			for (const m of CALLBACK_METHODS) {
+				shim[m] = function (...args) {
+					const cb = args.pop();
+					call(m, fix(m, args)).then((v) => cb(null, reviveStat(v)), (e) => cb(e));
+				};
+			}
+			shim.read = function (fd, buf, offset, length, position, cb) {
+				call('read', [fd, null, 0, length, position]).then((r) => {
+					if (r.n > 0) buf.set(r.b.subarray(0, r.n), offset);
+					cb(null, r.n);
+				}, (e) => cb(e));
+			};
+			shim.write = function (fd, buf, offset, length, position, cb) {
+				// slice copies: posting a view would clone the whole wasm memory.
+				call('write', [fd, buf.slice(offset, offset + length), 0, length, position])
+					.then((r) => cb(null, r.n), (e) => cb(e));
+			};
 			return shim;
 		},
+
+		// installAsync is install over serveAsync's port.
+		async installAsync(port, opts) {
+			return installGlobals(await globalThis.fsbridge.clientAsync(port, opts));
+		},
 	};
+
+	// installGlobals wires a worker's globals to a bridged filesystem, matching
+	// the three-object layout jsfs publishes on the main thread.
+	function installGlobals(shim) {
+		globalThis.fs = shim;
+		globalThis.jsfs = {
+			installed: true,
+			bridged: true,
+			readFile: shim.readFile,
+			writeFile: shim.writeFile,
+			mkdirp: shim.mkdirp,
+			getCwd: shim.getCwd,
+			setCwd: shim.setCwd,
+		};
+		// jsfs's identity on the main thread, for what is not already there:
+		// installed before a loader, this process is the one Go's wasm_exec.js
+		// keeps instead of making its own, and os.Getpid reads its pid.
+		globalThis.process = Object.assign({
+			getuid() { return 0; }, getgid() { return 0; },
+			geteuid() { return 0; }, getegid() { return 0; },
+			getgroups() { return [0]; },
+			pid: 1, ppid: 0,
+			umask() { return 0o22; },
+		}, globalThis.process || {}, {
+			chdir: shim.chdir,
+			cwd: () => shim.getCwd(),
+		});
+		return shim;
+	}
+
+	// absolute resolves p against cwd. Paths leave a client absolute because
+	// jsfs resolves relative ones against its one module-global cwd.
+	function absolute(cwd, p) {
+		if (typeof p !== 'string') return p;
+		const joined = p.charAt(0) === '/' ? p : cwd + '/' + p;
+		const out = [];
+		for (const part of joined.split('/')) {
+			if (!part || part === '.') continue;
+			if (part === '..') { out.pop(); continue; }
+			out.push(part);
+		}
+		return '/' + out.join('/');
+	}
+
+	function absolutePaths(cwd, m, args) {
+		const idx = PATH_ARGS[m];
+		if (!idx) return args;
+		const a = args.slice();
+		for (const i of idx) a[i] = absolute(cwd, a[i]);
+		return a;
+	}
 
 	function concat(chunks) {
 		let n = 0;

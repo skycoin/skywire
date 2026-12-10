@@ -75,11 +75,13 @@ a few page-global primitives:
   `proc.spawnWorker` runs a child off the main thread, so a long compile no
   longer freezes the tab, and several can run at once. jsfs stays on the thread
   that owns it; the child blocks in `Atomics.wait` while the page answers,
-  which is the synchronous syscall contract Go's runtime requires. Needs
-  cross-origin isolation (COOP/COEP) for `SharedArrayBuffer`; without it
-  `spawnWorker` refuses and callers fall back to `proc.spawn`;
-  `proc.OffThreadAvailable()` says which to expect, and `Cmd.OffThread` in the
-  Go adapter falls back on its own. `stdin: "pipe"` works for a worker child
+  which suits the synchronous syscalls of both Go and TinyGo. That needs
+  cross-origin isolation (COOP/COEP) for `SharedArrayBuffer`. Without it, a
+  child built by Go still runs in a Worker: it reaches jsfs over a MessagePort
+  and its runtime waits on the callbacks. A TinyGo child cannot wait that way
+  and exits 1. `proc.OffThreadAvailable()` says whether a worker is available,
+  and `Cmd.OffThread` in the Go adapter falls back to the page thread when it
+  is not. `stdin: "pipe"` works for a worker child
   too: its reads of fd 0 wait on a jsfs pipe through the same bridge, so a
   program that reads its input need not run on the page thread.
 - **`vnet-sw.js`** — a service worker that turns vnet ports into same-origin

@@ -68,10 +68,11 @@ type Shell struct {
 	Exec func(ctx context.Context, args []string) (code int, handled bool)
 
 	// OffThread, if set, is asked for each program run from the filesystem on
-	// js/wasm, and true runs it in a Worker (bottle's proc.spawnWorker) where
-	// the page is cross-origin isolated. A program there cannot hold the page
-	// with an endless loop and Ctrl+C ends it, but it has no terminal and no
-	// vnet. Nil, or false, runs it on the page thread as before.
+	// js/wasm, and true runs it in a Worker (bottle's proc.spawnWorker). A Go
+	// program works there on any page, a TinyGo one only where the page is
+	// cross-origin isolated. A program there cannot hold the page with an
+	// endless loop and Ctrl+C ends it, but it has no terminal and no vnet.
+	// Nil, or false, runs it on the page thread as before.
 	OffThread func(args []string) bool
 
 	// HTTPClient, if set, gives the client a download of rawURL uses, with

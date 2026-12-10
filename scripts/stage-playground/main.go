@@ -32,6 +32,8 @@ func main() {
 		// starts real visors, and a Go runtime on the page main thread makes
 		// the whole desk stutter.
 		"skywire-worker.js": browseui.ExecWorkerJS,
+		// Loaded by a program the desk shell runs in a Worker.
+		"fsbridge.js": browseui.FSBridgeJS(),
 		// Cross-origin isolation, the pair of them. The docs site is GitHub
 		// Pages: it cannot send COOP/COEP, so without these the page is not
 		// isolated, SharedArrayBuffer is absent and every skywire command the

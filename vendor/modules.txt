@@ -27,7 +27,7 @@ github.com/0magnet/bbolt/internal/freelist
 # github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf
 ## explicit; go 1.25.0
 github.com/0magnet/bitree
-# github.com/0magnet/bottle v0.0.1-0.20261204170620-754a3da38e36
+# github.com/0magnet/bottle v0.0.1-0.20261210171325-9462206cff50
 ## explicit; go 1.24
 github.com/0magnet/bottle
 github.com/0magnet/bottle/proc
@@ -199,7 +199,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261209191923-0fd131e4f716
+# github.com/0magnet/websh v0.0.1-0.20261210171359-fa6d35125c95
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console

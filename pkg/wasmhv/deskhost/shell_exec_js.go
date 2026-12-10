@@ -55,6 +55,7 @@ func runHeadless(ctx context.Context, cmd string) (string, error) {
 		return "", err
 	}
 	sh.HTTPClient = deskShellHTTPClient
+	sh.OffThread = programOffThread
 	_, runErr := sh.Run(ctx, cmd)
 	return out.String(), runErr
 }

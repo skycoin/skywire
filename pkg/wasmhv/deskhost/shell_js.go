@@ -513,7 +513,28 @@ func openShell(el js.Value) (*web.Session, error) {
 		Host:       "visor",
 		Env:        append(deskShellEnv(), deskShellPath),
 		HTTPClient: deskShellHTTPClient,
+		OffThread:  programOffThread,
 	})
+}
+
+// programOffThread runs a cx program from a source file in a Worker, so a
+// long loop in it cannot freeze the desk. The cx REPL needs the terminal and
+// stays on the page thread.
+func programOffThread(args []string) bool {
+	if len(args) < 2 || strings.TrimSuffix(filepath.Base(args[0]), ".wasm") != "cx" {
+		return false
+	}
+	source := false
+	for _, a := range args[1:] {
+		switch strings.TrimLeft(a, "-") {
+		case "r", "repl":
+			return false
+		}
+		if strings.HasSuffix(a, ".cx") {
+			source = true
+		}
+	}
+	return source
 }
 
 // jsOpenShell implements skywireShell.open(el): mount a terminal running websh

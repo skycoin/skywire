@@ -47,29 +47,32 @@ type Cmd struct {
 
 	// OffThread runs the child in a Worker instead of on the page's one JS
 	// thread, so a long build does not freeze the tab. The child still sees
-	// this tab's filesystem -- it reaches jsfs over a blocking channel -- but
-	// not its vnet or a terminal. Its stdin works as on the page thread.
-	// Suitable for compute like cmd/compile and cmd/link, and for a program
-	// that must not hold the page; not for a child that listens or dials.
+	// this tab's filesystem but not its vnet or a terminal. Its stdin works as
+	// on the page thread. Suitable for compute like cmd/compile and cmd/link,
+	// and for a program that must not hold the page; not for a child that
+	// listens or dials.
 	//
-	// It needs cross-origin isolation, which is a property of how the page was
-	// served (COOP/COEP headers). Where that is missing, Run falls back to an
-	// on-thread child: same result, same output, just a busy main thread. Use
-	// OffThreadAvailable to find out which one you will get.
+	// On a cross-origin isolated page (COOP/COEP headers) the child reaches
+	// jsfs over a blocking channel. Without isolation it reaches it over a
+	// MessagePort, which only a program built by Go can use: a TinyGo program
+	// exits 1 there. Where proc.js or fsbridge.js is missing, Run falls back to
+	// an on-thread child. OffThreadAvailable says which one you will get.
 	OffThread bool
 }
 
-// OffThreadAvailable reports whether OffThread children can actually run here:
-// proc.js and fsbridge.js are loaded and the page is cross-origin isolated.
+// OffThreadAvailable reports whether OffThread children can run in a Worker
+// here: proc.js and fsbridge.js are loaded, and either the page is cross-origin
+// isolated or fsbridge has its MessagePort bridge (Go programs only).
 func OffThreadAvailable() bool {
 	proc := js.Global().Get("proc")
 	if !proc.Truthy() || !proc.Get("spawnWorker").Truthy() {
 		return false
 	}
-	if !js.Global().Get("fsbridge").Truthy() {
+	fsbridge := js.Global().Get("fsbridge")
+	if !fsbridge.Truthy() {
 		return false
 	}
-	return js.Global().Get("crossOriginIsolated").Truthy()
+	return js.Global().Get("crossOriginIsolated").Truthy() || fsbridge.Get("serveAsync").Truthy()
 }
 
 // Cached reports whether the program at path, as of stamp, is compiled and
