@@ -116,12 +116,6 @@ func (v *Visor) Overview() (*visorapi.Overview, error) {
 		overview.LocalIP = localIPs[0].String()
 	}
 
-	overview.Hypervisors = v.conf.Hypervisors
-
-	for connectedHV := range v.connectedHypervisors {
-		overview.ConnectedHypervisor = append(overview.ConnectedHypervisor, connectedHV)
-	}
-
 	// Hostname — best-effort. os.Hostname rarely fails, but when it
 	// does (sandbox / containerized envs missing the syscall) we
 	// fall through with Hostname="" rather than failing the whole
