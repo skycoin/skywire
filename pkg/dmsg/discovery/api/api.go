@@ -187,6 +187,7 @@ func New(log logging.FieldLogger, db store.Storer, m metrics.Metrics, testMode, 
 	r.Get("/dmsg-discovery/inbox/{pk}", api.getInbox())
 	r.Post("/dmsg-discovery/inbox/{pk}", api.setInbox())
 	r.Get("/dmsg-discovery/entry/{pk}", api.getEntry())
+	r.Get("/dmsg-discovery/pq-binding/{pk}", api.getPQBinding())
 	r.Post("/dmsg-discovery/entry/", api.setEntry())
 	r.Post("/dmsg-discovery/entry/{pk}", api.setEntry())
 	r.Delete("/dmsg-discovery/entry", api.delEntry())
@@ -514,6 +515,11 @@ func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 				a.handleError(w, r, disc.ErrUnauthorized)
 				return
 			}
+		}
+
+		if err := a.pqBindingFirstEnforce(r.Context(), entry); err != nil {
+			a.handleError(w, r, err)
+			return
 		}
 
 		if entry.Server != nil {
