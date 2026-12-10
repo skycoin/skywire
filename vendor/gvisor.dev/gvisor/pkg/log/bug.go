@@ -63,7 +63,7 @@ var (
 	// BugTracebackfOnce.
 	//
 	// +checklocks:warnedMu
-	warnedSet map[string]struct{}
+	warnedSet = make(map[string]struct{})
 )
 
 // +checklocksexclude:warnedMu

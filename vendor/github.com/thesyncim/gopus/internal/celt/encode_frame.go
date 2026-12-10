@@ -662,13 +662,6 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 	}
 	e.recordEncodeNormalizationTrace(normL, normR, bandE, nbBands, lm, codedChannels)
 	_ = normBandEScratch
-	normLCelt := ensureNormSliceNoClear(&e.scratch.allocTrimNormL, len(normL))
-	copy(normLCelt, normL)
-	var normRCelt []celtNorm
-	if codedChannels == 2 {
-		normRCelt = ensureNormSliceNoClear(&e.scratch.allocTrimNormR, len(normR))
-		copy(normRCelt, normR)
-	}
 
 	// Step 11.1: TF analysis, dynalloc and the stereo decisions read the
 	// rate-derived effectiveBytes and equiv_rate of the frame budget.
@@ -756,9 +749,9 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 
 		// Use the normalized coefficients for TF analysis (zero-alloc version).
 		// In stereo, match libopus by selecting the channel flagged by transient analysis.
-		tfInput := normLCelt
+		tfInput := normL
 		if codedChannels == 2 && tfChannel == 1 {
-			tfInput = normRCelt
+			tfInput = normR
 		}
 		tfRes, tfSelect = TFAnalysisWithScratch(tfInput, len(tfInput), nbBands, transient, lm, opusVal16(tfEstimate), effectiveBytes, importance, &e.tfScratch, e.modeEdges())
 
@@ -792,12 +785,17 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 	// Step 11.2: Compute and encode spread decision
 	// Match libopus gating: only encode if there's budget for the decision.
 	// Reference: libopus celt_encoder.c line 2302-2345
-	normSpread := normLCelt
+	// normL and normR alias the two contiguous halves of e.scratch.normStereo,
+	// so spreading_decision() reads both channels without copying.
+	normSpread := normL
 	if codedChannels == 2 {
-		// spreading_decision() expects both channels in one contiguous buffer.
-		normSpread = ensureNormSliceNoClear(&e.scratch.normStereo, len(normLCelt)+len(normRCelt))
-		copy(normSpread[:len(normLCelt)], normLCelt)
-		copy(normSpread[len(normLCelt):], normRCelt)
+		if len(e.scratch.normStereo) >= len(normL)+len(normR) && len(normL) > 0 && &normL[0] == &e.scratch.normStereo[0] && len(normR) > 0 && &normR[0] == &e.scratch.normStereo[len(normL)] {
+			normSpread = e.scratch.normStereo[:len(normL)+len(normR)]
+		} else {
+			normSpread = ensureNormSliceNoClear(&e.scratch.normStereo, len(normL)+len(normR))
+			copy(normSpread[:len(normL)], normL)
+			copy(normSpread[len(normL):], normR)
+		}
 	}
 	// Every branch stores st->spread_decision: it is the hysteresis input of the
 	// next frame's spreading_decision().
@@ -959,18 +957,14 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 			if e.analysisValid {
 				tonalitySlope = e.analysisTonalitySlope
 			}
-			trimNormL := normLCelt
+			trimNormL := normL
 			var trimNormR []celtNorm
 			if codedChannels == 2 {
-				trimNormR = normRCelt
-			}
-			trimBandLogE := e.scratch.allocTrimBandLogE[:nbBands*codedChannels]
-			for i := range trimBandLogE {
-				trimBandLogE[i] = energies[i]
+				trimNormR = normR
 			}
 			allocTrim, _ = allocTrimAnalysisDetailed(
 				trimNormL,
-				trimBandLogE,
+				energies[:nbBands*codedChannels],
 				nbBands,
 				lm,
 				codedChannels,
@@ -1053,8 +1047,8 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 			qs.encoder.Init(qextBuf)
 			qextEnc = &qs.encoder
 
-			qextExtraBits = qs.extraBits[:MaxBands+nbQEXTBands]
-			qextFineBits = qs.fineBits[:MaxBands+nbQEXTBands]
+			qextExtraBits = qs.extraBits[:max(nbBands, end)+nbQEXTBands]
+			qextFineBits = qs.fineBits[:max(nbBands, end)+nbQEXTBands]
 			clear(qextExtraBits)
 			clear(qextFineBits)
 		}
@@ -1108,7 +1102,7 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 	// by coarse quantization. This mirrors libopus quant_fine_energy() ->
 	// quant_energy_finalise() operating on the same error[] buffer.
 	coarseResidual := e.scratch.coarseError
-	var qextErrorBak [MaxBands * 2]celtGLog
+	var qextErrorBak [qextMaxBaseBands * 2]celtGLog
 	if len(coarseResidual) >= nbBands*codedChannels {
 		coarseResidual = coarseResidual[:nbBands*codedChannels]
 		if start > 0 {
@@ -1178,7 +1172,11 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 		}
 
 		qextBitsQ3 := max((qextEnc.StorageBits()<<bitRes)-re.TellFrac()-1, 0)
-		computeQEXTExtraAllocationEncode(
+		mainLogN := LogN[:]
+		if e.perMode != nil && len(e.perMode.logN) > 0 {
+			mainLogN = e.perMode.logN
+		}
+		computeQEXTExtraAllocationEncodeWithMode(
 			start,
 			end,
 			qextEnd,
@@ -1188,6 +1186,8 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 			// libopus passes bandLogE after its coarse-energy stabilization bias.
 			energies,
 			qextBandLogE,
+			e.modeEdges(),
+			mainLogN,
 			func() *qextModeConfig {
 				if !qextActive {
 					return nil
@@ -1291,7 +1291,7 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 	}
 	e.encodeStageTrace.recordQuantOutput(normL, normR)
 	if qextActive {
-		qextBandBits := qextFineBits[MaxBands : MaxBands+qextEnd]
+		qextBandBits := qextFineBits[end : end+qextEnd]
 
 		qextDualStereoVal := 0
 		if allocResult.DualStereo {
@@ -1304,7 +1304,7 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 			fineQ3 = codedChannels * int(qextBandBits[1]<<bitRes)
 		}
 		for i := 0; i < qextEnd; i++ {
-			qextBalance -= int(qextExtraBits[MaxBands+i])
+			qextBalance -= int(qextExtraBits[end+i])
 			qextBalance -= fineQ3
 		}
 		// libopus samples ext_balance before quant_fine_energy writes its raw bits.
@@ -1327,7 +1327,7 @@ func (e *Encoder) encodeWithEC(pcm []float32, frameSize int, nbCompressedBytes i
 			qextEnd,
 			qextNormL,
 			qextNormR,
-			qextExtraBits[MaxBands:MaxBands+qextEnd],
+			qextExtraBits[end:end+qextEnd],
 			shortBlocks,
 			spread,
 			tapset,
@@ -1576,19 +1576,13 @@ func (e *Encoder) computeFrameMDCT(in []float32, frameSize, overlap, shortBlocks
 	e.recordEncodeMDCTTrace(in, frameSize, overlap, shortBlocks)
 	scratch := &e.scratch
 	stride := frameSize + overlap
-	var coeffs []float32
-	if e.channels == 1 || codedChannels == 2 {
-		channels := int(e.channels)
-		coeffs = ensureFloat32Slice(&scratch.mdctCoeffsF32, channels*frameSize)
-		for ch := range channels {
-			mdctForwardShortOverlapScratchIntoF32Coeffs(in[ch*stride:(ch+1)*stride], overlap, shortBlocks, coeffs[ch*frameSize:(ch+1)*frameSize], scratch)
-		}
-	} else {
-		left := ensureFloat32Slice(&scratch.mdctLeftF32, frameSize)
-		right := ensureFloat32Slice(&scratch.mdctRightF32, frameSize)
-		mdctForwardShortOverlapScratchIntoF32Coeffs(in[:stride], overlap, shortBlocks, left, scratch)
-		mdctForwardShortOverlapScratchIntoF32Coeffs(in[stride:2*stride], overlap, shortBlocks, right, scratch)
-		coeffs = foldStereoMDCTToMonoF32(scratch.mdctCoeffsF32, left, right)
+	channels := int(e.channels)
+	coeffs := ensureFloat32Slice(&scratch.mdctCoeffsF32, channels*frameSize)
+	for ch := range channels {
+		mdctForwardShortOverlapScratchIntoF32Coeffs(in[ch*stride:(ch+1)*stride], overlap, shortBlocks, coeffs[ch*frameSize:(ch+1)*frameSize], scratch)
+	}
+	if channels == 2 && codedChannels == 1 {
+		coeffs = foldStereoMDCTToMonoF32(coeffs[:frameSize], coeffs[:frameSize], coeffs[frameSize:2*frameSize])
 	}
 	for ch := range codedChannels {
 		applyUpsampleMDCTScaling(coeffs[ch*frameSize:(ch+1)*frameSize], upsample)

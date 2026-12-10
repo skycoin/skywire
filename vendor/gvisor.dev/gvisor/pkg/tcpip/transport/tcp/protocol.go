@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -110,6 +111,8 @@ type protocol struct {
 	// +checklocks:mu
 	moderateReceiveBuffer bool
 	// +checklocks:mu
+	delayedACK bool
+	// +checklocks:mu
 	lingerTimeout time.Duration
 	// +checklocks:mu
 	timeWaitTimeout time.Duration
@@ -155,11 +158,6 @@ func (p *protocol) NewRawEndpoint(netProto tcpip.NetworkProtocolNumber, waiterQu
 	return raw.NewEndpoint(p.stack, netProto, header.TCPProtocolNumber, waiterQueue)
 }
 
-// MinimumPacketSize returns the minimum valid tcp packet size.
-func (*protocol) MinimumPacketSize() int {
-	return header.TCPMinimumSize
-}
-
 // ParsePorts returns the source and destination ports stored in the given tcp
 // packet.
 func (*protocol) ParsePorts(v []byte) (src, dst uint16, err tcpip.Error) {
@@ -199,7 +197,7 @@ func (p *protocol) HandleUnknownDestinationPacket(id stack.TransportEndpointID, 
 	return stack.UnknownDestinationPacketHandled
 }
 
-func (p *protocol) tsOffset(src, dst tcpip.Address) tcp.TSOffset {
+func (p *protocol) tsOffset(src, dst netip.Addr) tcp.TSOffset {
 	// Initialize a random tsOffset that will be added to the recentTS
 	// every time the timestamp is sent when the Timestamp option is enabled.
 	//
@@ -333,6 +331,12 @@ func (p *protocol) SetOption(option tcpip.SettableTransportProtocolOption) tcpip
 	case *tcpip.TCPModerateReceiveBufferOption:
 		p.mu.Lock()
 		p.moderateReceiveBuffer = bool(*v)
+		p.mu.Unlock()
+		return nil
+
+	case *tcpip.TCPDelayedACKEnabled:
+		p.mu.Lock()
+		p.delayedACK = bool(*v)
 		p.mu.Unlock()
 		return nil
 
@@ -472,6 +476,12 @@ func (p *protocol) Option(option tcpip.GettableTransportProtocolOption) tcpip.Er
 	case *tcpip.TCPModerateReceiveBufferOption:
 		p.mu.RLock()
 		*v = tcpip.TCPModerateReceiveBufferOption(p.moderateReceiveBuffer)
+		p.mu.RUnlock()
+		return nil
+
+	case *tcpip.TCPDelayedACKEnabled:
+		p.mu.RLock()
+		*v = tcpip.TCPDelayedACKEnabled(p.delayedACK)
 		p.mu.RUnlock()
 		return nil
 
@@ -618,6 +628,7 @@ func newProtocol(s *stack.Stack, cc string, probe TCPProbeFunc) stack.TransportP
 		congestionControl:          cc,
 		availableCongestionControl: []string{ccReno, ccCubic},
 		moderateReceiveBuffer:      true,
+		delayedACK:                 true,
 		lingerTimeout:              DefaultTCPLingerTimeout,
 		timeWaitTimeout:            DefaultTCPTimeWaitTimeout,
 		timeWaitReuse:              tcpip.TCPTimeWaitReuseLoopbackOnly,
@@ -632,6 +643,13 @@ func newProtocol(s *stack.Stack, cc string, probe TCPProbeFunc) stack.TransportP
 	}
 	p.dispatcher.init(s.InsecureRNG(), gomaxprocs.Base())
 	return &p
+}
+
+// delayedACKEnabled returns the value of tcpip.TCPDelayedACKEnabled.
+func (p *protocol) delayedACKEnabled() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.delayedACK
 }
 
 // protocolFromStack retrieves the tcp.protocol instance from stack s.

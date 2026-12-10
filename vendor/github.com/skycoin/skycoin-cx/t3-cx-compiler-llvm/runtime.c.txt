@@ -1,5 +1,5 @@
 // Runtime of the LLVM target of cx build. It prints the way the cx vm prints,
-// see t3-cx-runtime-vm/vm_loop.go, and holds the runtime function of every
+// see t3-cx-runtime-vm/machine-loop.go, and holds the runtime function of every
 // scalar opcode, which an opcode without a template calls. A native build
 // compiles it with the emitted module. It allocates nothing but the replay
 // record of the net library, which it reads once: the output
@@ -1046,7 +1046,7 @@ static int32_t netErrorOf(int code) {
 	return netErrorOther;
 }
 
-// The replay record, see t1-cx-library-networkbatch/replay.go.
+// The replay record, see t1-cx-library-networkbatch/net-replay-record.go.
 
 static char *netReplayField(char **cursor) {
 	char *s = *cursor;
@@ -2416,7 +2416,7 @@ void cx_rt_serialize_value_decode(uint8_t *mem, uint64_t size, uint32_t ptrSize,
 }
 
 // The meta opcodes, decision D151. They add records to the type table in
-// the room it keeps, as the Go functions of meta.go in
+// the room it keeps, as the Go functions of meta-record-write.go in
 // t2-cx-library-reflecttable do, and write it in place in mem.
 #define metaTagPackage 0x42
 #define metaKindInvalid 0

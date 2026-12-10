@@ -68,89 +68,79 @@ func toneLPCRetryNeeded(lpc0, lpc1 float32, success bool) bool {
 // toneLPCRetry48kMono fuses the 48 kHz mono retry-delay correlations while
 // preserving the ascending accumulation order used by separate toneLPC calls.
 func toneLPCRetry48kMono(x []float32, maxDelay int) (float32, float32, bool, int) {
-	if !toneLPCRetry48kMonoUseFused {
-		return toneLPCRetry48kMonoSequential(x, maxDelay)
-	}
+	return toneLPCRetry48kMonoFast(x, maxDelay)
+}
 
+func toneLPCRetry48kMonoScalarFused(x []float32, maxDelay int) (float32, float32, bool, int) {
 	n := len(x)
-	_ = x[n-1]
 	cnt2 := n - 4
 	cnt4 := n - 8
 	cnt8 := n - 16
 	cnt16 := n - 32
 	cnt32 := n - 64
 
-	var r002, r012, r022 float32
-	var r004, r014, r024 float32
-	var r008, r018, r028 float32
-	var r0016, r0116, r0216 float32
-	var r0032, r0132, r0232 float32
+	x0 := x[:cnt2:cnt2]
+	x2 := x[2 : 2+cnt2 : 2+cnt2]
+	x4 := x[4 : 4+cnt2 : 4+cnt2]
+	x8 := x[8 : 8+cnt4 : 8+cnt4]
+	x16 := x[16 : 16+cnt8 : 16+cnt8]
+	x32 := x[32 : 32+cnt16 : 32+cnt16]
+	x64 := x[64 : 64+cnt32 : 64+cnt32]
+
+	// All 15 correlation sums across delays 2, 4, 8, 16, 32 share 7 prefix sums:
+	// r00 is common to every delay, and r02(d) == r01(2d) over the common prefix.
+	var s0, s2, s4, s8, s16, s32, s64 float32
 
 	i := 0
 	for ; i < cnt32; i++ {
-		xi := x[i]
-		xi2 := xi * xi
-		r002 += xi2
-		r012 += xi * x[i+2]
-		r022 += xi * x[i+4]
-		r004 += xi2
-		r014 += xi * x[i+4]
-		r024 += xi * x[i+8]
-		r008 += xi2
-		r018 += xi * x[i+8]
-		r028 += xi * x[i+16]
-		r0016 += xi2
-		r0116 += xi * x[i+16]
-		r0216 += xi * x[i+32]
-		r0032 += xi2
-		r0132 += xi * x[i+32]
-		r0232 += xi * x[i+64]
+		xi := x0[i]
+		s0 += xi * xi
+		s2 += xi * x2[i]
+		s4 += xi * x4[i]
+		s8 += xi * x8[i]
+		s16 += xi * x16[i]
+		s32 += xi * x32[i]
+		s64 += xi * x64[i]
 	}
+	r0032, r0132, r0232 := s0, s32, s64
+
 	for ; i < cnt16; i++ {
-		xi := x[i]
-		xi2 := xi * xi
-		r002 += xi2
-		r012 += xi * x[i+2]
-		r022 += xi * x[i+4]
-		r004 += xi2
-		r014 += xi * x[i+4]
-		r024 += xi * x[i+8]
-		r008 += xi2
-		r018 += xi * x[i+8]
-		r028 += xi * x[i+16]
-		r0016 += xi2
-		r0116 += xi * x[i+16]
-		r0216 += xi * x[i+32]
+		xi := x0[i]
+		s0 += xi * xi
+		s2 += xi * x2[i]
+		s4 += xi * x4[i]
+		s8 += xi * x8[i]
+		s16 += xi * x16[i]
+		s32 += xi * x32[i]
 	}
+	r0016, r0116, r0216 := s0, s16, s32
+
 	for ; i < cnt8; i++ {
-		xi := x[i]
-		xi2 := xi * xi
-		r002 += xi2
-		r012 += xi * x[i+2]
-		r022 += xi * x[i+4]
-		r004 += xi2
-		r014 += xi * x[i+4]
-		r024 += xi * x[i+8]
-		r008 += xi2
-		r018 += xi * x[i+8]
-		r028 += xi * x[i+16]
+		xi := x0[i]
+		s0 += xi * xi
+		s2 += xi * x2[i]
+		s4 += xi * x4[i]
+		s8 += xi * x8[i]
+		s16 += xi * x16[i]
 	}
+	r008, r018, r028 := s0, s8, s16
+
 	for ; i < cnt4; i++ {
-		xi := x[i]
-		xi2 := xi * xi
-		r002 += xi2
-		r012 += xi * x[i+2]
-		r022 += xi * x[i+4]
-		r004 += xi2
-		r014 += xi * x[i+4]
-		r024 += xi * x[i+8]
+		xi := x0[i]
+		s0 += xi * xi
+		s2 += xi * x2[i]
+		s4 += xi * x4[i]
+		s8 += xi * x8[i]
 	}
+	r004, r014, r024 := s0, s4, s8
+
 	for ; i < cnt2; i++ {
-		xi := x[i]
-		r002 += xi * xi
-		r012 += xi * x[i+2]
-		r022 += xi * x[i+4]
+		xi := x0[i]
+		s0 += xi * xi
+		s2 += xi * x2[i]
+		s4 += xi * x4[i]
 	}
+	r002, r012, r022 := s0, s2, s4
 
 	delay := 2
 	lpc0, lpc1, success := toneLPCSolveFromCorr(x, delay, r002, r012, r022)
@@ -433,8 +423,8 @@ func (e *Encoder) transientAnalysisMonoFloat32(pcm []float32, frameSize int, all
 	)
 	var mask float32
 	mean := float32(0)
-	src := pcm[:samplesPerChannel]
-	_ = src[2*len2-1]
+	src := pcm[: 2*len2 : 2*len2]
+	energy = energy[:len2:len2]
 
 	// Keep the high-pass recurrence in the same two-state form as
 	// celt/celt_encoder.c transient_analysis(). On arm64 the selected libopus
@@ -442,25 +432,63 @@ func (e *Encoder) transientAnalysisMonoFloat32(pcm []float32, frameSize int, all
 	// the Go compiler lowers this source order to the same sequence. The
 	// algebraically reduced second-order recurrence changes float32 rounding.
 	var hp0, hp1 float32
-	for i := range len2 {
+	warm := min(warmupPairs, len2)
+	for i := range warm {
 		j := i << 1
-
 		x0 := src[j]
+		hp00 := hp0
+		hp0 = hp0 - x0 + hpFeedback*hp1
+		hp1 = x0 - hp00
+		x1 := src[j+1]
+		hp00 = hp0
+		hp0 = hp0 - x1 + hpFeedback*hp1
+		hp1 = x1 - hp00
+		energy[i] = 0
+	}
+	i := warm
+	for ; i+1 < len2; i += 2 {
+		j := i << 1
+		s := src[j : j+4 : j+4]
+		x0, x1, x2, x3 := s[0], s[1], s[2], s[3]
+
 		y0 := hp0 + x0
 		hp00 := hp0
 		hp0 = hp0 - x0 + hpFeedback*hp1
 		hp1 = x0 - hp00
 
-		x1 := src[j+1]
 		y1 := hp0 + x1
 		hp00 = hp0
 		hp0 = hp0 - x1 + hpFeedback*hp1
 		hp1 = x1 - hp00
 
-		if i < warmupPairs {
-			y0 = 0
-			y1 = 0
-		}
+		pair0 := y0*y0 + y1*y1
+		mean += pair0
+		mask = pair0 + forwardRetain*mask
+		energy[i] = forwardDecay * mask
+
+		y2 := hp0 + x2
+		hp00 = hp0
+		hp0 = hp0 - x2 + hpFeedback*hp1
+		hp1 = x2 - hp00
+
+		y3 := hp0 + x3
+		hp00 = hp0
+		hp0 = hp0 - x3 + hpFeedback*hp1
+		hp1 = x3 - hp00
+
+		pair1 := y2*y2 + y3*y3
+		mean += pair1
+		mask = pair1 + forwardRetain*mask
+		energy[i+1] = forwardDecay * mask
+	}
+	if i < len2 {
+		j := i << 1
+		x0 := src[j]
+		y0 := hp0 + x0
+		hp0 = hp0 - x0 + hpFeedback*hp1
+
+		x1 := src[j+1]
+		y1 := hp0 + x1
 
 		pair := y0*y0 + y1*y1
 		mean += pair
@@ -470,11 +498,24 @@ func (e *Encoder) transientAnalysisMonoFloat32(pcm []float32, frameSize int, all
 
 	var maxE float32
 	mask = 0
-	for i := len2; i > 0; {
-		i--
-		mask = energy[i] + backwardRetain*mask
+	bi := len2
+	for ; bi >= 2; bi -= 2 {
+		e1 := energy[bi-1]
+		e0 := energy[bi-2]
+		mask = e1 + backwardRetain*mask
+		ei1 := backwardScale * mask
+		energy[bi-1] = ei1
+		maxE = opusmath.MaxF32(maxE, ei1)
+
+		mask = e0 + backwardRetain*mask
+		ei0 := backwardScale * mask
+		energy[bi-2] = ei0
+		maxE = opusmath.MaxF32(maxE, ei0)
+	}
+	if bi == 1 {
+		mask = energy[0] + backwardRetain*mask
 		ei := backwardScale * mask
-		energy[i] = ei
+		energy[0] = ei
 		maxE = opusmath.MaxF32(maxE, ei)
 	}
 
@@ -485,7 +526,7 @@ func (e *Encoder) transientAnalysisMonoFloat32(pcm []float32, frameSize int, all
 	const epsF32 = float32(1e-15)
 	var unmask int
 	for i := 12; i < len2-5; i += 4 {
-		id := min(int(normE*(energy[i]+epsF32)), 127)
+		id := transientInvIndex(normE * (energy[i] + epsF32))
 		unmask += transientInvTable[id]
 	}
 
@@ -607,92 +648,15 @@ func (e *Encoder) transientAnalysisScratchF32(pcm []float32, frameSize int, allo
 			energyR = make([]float32, len2)
 		}
 
-		const (
-			hpFeedback     = float32(0.5)
-			backwardRetain = float32(0.875)
-			backwardScale  = float32(0.125)
-			warmupPairs    = 6
-		)
-		var hp0L, hp1L float32
-		var hp0R, hp1R float32
-		var maskL, maskR float32
-		meanL := float32(0)
-		meanR := float32(0)
 		energyR = energyR[:len(energy)]
 		// pcm is planar with channel stride samplesPerChannel, as C indexes
 		// in[i+c*len].
 		srcL := pcm[:2*len(energy)]
 		srcR := pcm[samplesPerChannel : samplesPerChannel+2*len(energy)]
-		var tone []float32
 		if deferStereoToneDetect {
-			tone = toneBuf[:2*len(energy)]
+			toneSumStereo(toneBuf[:2*len(energy)], srcL, srcR)
 		}
-		for i := range energy {
-			// srcL, srcR and tone advance by one sample pair per step, so each
-			// iteration checks its bounds once.
-			_ = srcL[1]
-			_ = srcR[1]
-			xL0 := float32(srcL[0])
-			xR0 := float32(srcR[0])
-			xL1 := float32(srcL[1])
-			xR1 := float32(srcR[1])
-			srcL = srcL[2:]
-			srcR = srcR[2:]
-			if tone != nil {
-				_ = tone[1]
-				tone[0] = xL0 + xR0
-				tone[1] = xL1 + xR1
-				tone = tone[2:]
-			}
-			// L and R high-pass filter computations interleaved so the CPU
-			// can overlap their independent chains to hide IIR multiply latency.
-			yL0 := hp0L + xL0
-			yR0 := hp0R + xR0
-			hp00L := hp0L
-			hp00R := hp0R
-			hp0L = hp0L - xL0 + hpFeedback*hp1L
-			hp0R = hp0R - xR0 + hpFeedback*hp1R
-			hp1L = xL0 - hp00L
-			hp1R = xR0 - hp00R
-
-			yL1 := hp0L + xL1
-			yR1 := hp0R + xR1
-			hp00L = hp0L
-			hp00R = hp0R
-			hp0L = hp0L - xL1 + hpFeedback*hp1L
-			hp0R = hp0R - xR1 + hpFeedback*hp1R
-			hp1L = xL1 - hp00L
-			hp1R = xR1 - hp00R
-
-			if i < warmupPairs {
-				yL0, yL1, yR0, yR1 = 0, 0, 0, 0
-			}
-
-			// Energy and masking for both channels interleaved.
-			pairL := yL0*yL0 + yL1*yL1
-			pairR := yR0*yR0 + yR1*yR1
-			meanL += pairL
-			meanR += pairR
-			maskL = pairL + forwardRetain*maskL
-			maskR = pairR + forwardRetain*maskR
-			energy[i] = forwardDecay * maskL
-			energyR[i] = forwardDecay * maskR
-		}
-
-		var maxEL, maxER float32
-		maskL = 0
-		maskR = 0
-		for i := len(energy) - 1; i >= 0; i-- {
-			maskL = energy[i] + backwardRetain*maskL
-			maskR = energyR[i] + backwardRetain*maskR
-			eiL := backwardScale * maskL
-			eiR := backwardScale * maskR
-			energy[i] = eiL
-			energyR[i] = eiR
-			// MAX16(maxE, 0.125f*mem0) as a conditional move.
-			maxEL = opusmath.MaxF32(maxEL, eiL)
-			maxER = opusmath.MaxF32(maxER, eiR)
-		}
+		meanL, meanR, maxEL, maxER := transientStereoForwardBackward(srcL, srcR, energy, energyR, forwardDecay, forwardRetain)
 
 		const epsilon = 1e-15
 		normEL := float32(64*len2) / (transientFrameEnergy(meanL, maxEL, len2) + epsilon)
@@ -701,10 +665,10 @@ func (e *Encoder) transientAnalysisScratchF32(pcm []float32, frameSize int, allo
 		const epsF32 = float32(1e-15)
 		var unmaskL, unmaskR int
 		for i := 12; i < len2-5; i += 4 {
-			idL := min(int(normEL*(energy[i]+epsF32)), 127)
+			idL := transientInvIndex(normEL * (energy[i] + epsF32))
 			unmaskL += transientInvTable[idL]
 
-			idR := min(int(normER*(energyR[i]+epsF32)), 127)
+			idR := transientInvIndex(normER * (energyR[i] + epsF32))
 			unmaskR += transientInvTable[idR]
 		}
 
@@ -807,10 +771,7 @@ func (e *Encoder) transientAnalysisScratchF32(pcm []float32, frameSize int, allo
 		const epsF32 = float32(1e-15)
 		var unmask int
 		for i := 12; i < len2-5; i += 4 {
-			// Map energy to table index
-			// For non-negative values, int(x) truncates toward zero which equals floor.
-			// energy[i] + epsilon is always >= 0, so int() is equivalent to math.Floor.
-			id := min(int(normE*(energy[i]+epsF32)), 127)
+			id := transientInvIndex(normE * (energy[i] + epsF32))
 			unmask += transientInvTable[id]
 		}
 
@@ -955,6 +916,7 @@ func PatchTransientDecisionWithScratch(newE []celtGLog, oldE []celtGLog, nbEBand
 	}
 
 	// Backward pass: spread from high to low frequencies
+	spreadOld = spreadOld[:end:end]
 	for i := end - 2; i >= start; i-- {
 		if v := spreadOld[i+1] - 1.0; v > spreadOld[i] {
 			spreadOld[i] = v
@@ -965,9 +927,10 @@ func PatchTransientDecisionWithScratch(newE []celtGLog, oldE []celtGLog, nbEBand
 	var meanDiff celtGLog
 	startBand := max(start, 2)
 
-	for c := range channels {
+	if channels == 1 {
+		newE = newE[:end:end]
 		for i := startBand; i < end-1; i++ {
-			x1 := newE[i+c*nbEBands]
+			x1 := newE[i]
 			if x1 < 0 {
 				x1 = 0
 			}
@@ -977,6 +940,23 @@ func PatchTransientDecisionWithScratch(newE []celtGLog, oldE []celtGLog, nbEBand
 			}
 			if diff := x1 - x2; diff > 0 {
 				meanDiff += diff
+			}
+		}
+	} else {
+		for c := range channels {
+			base := c * nbEBands
+			for i := startBand; i < end-1; i++ {
+				x1 := newE[base+i]
+				if x1 < 0 {
+					x1 = 0
+				}
+				x2 := spreadOld[i]
+				if x2 < 0 {
+					x2 = 0
+				}
+				if diff := x1 - x2; diff > 0 {
+					meanDiff += diff
+				}
 			}
 		}
 	}
@@ -992,6 +972,16 @@ func PatchTransientDecisionWithScratch(newE []celtGLog, oldE []celtGLog, nbEBand
 // (celt/celt_encoder.c): the float product mean*maxE widens to C double for
 // the .5 and len2 factors, which it holds exactly, and for the square root
 // before rounding to float.
+func transientInvIndex(x float32) int {
+	if !(x > 0) {
+		return 0
+	}
+	if x >= 127 {
+		return 127
+	}
+	return int(x)
+}
+
 func transientFrameEnergy(mean, maxE float32, len2 int) float32 {
 	return float32(math.Sqrt(opusmath.CReal(mean*maxE) * 0.5 * opusmath.CReal(len2)))
 }

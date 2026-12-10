@@ -5,6 +5,8 @@ import (
 	"html"
 	"io"
 	"regexp"
+
+	"github.com/gomarkdown/markdown/internal/textutil"
 )
 
 const (
@@ -25,6 +27,9 @@ const (
 	unquotedValue         = "[^\"'=<>`\\x00-\\x20]+"
 )
 
+// htmlTagRe matches one tag at the start of the text only. Out and Outs rely
+// on that, and on every htmlTag alternative starting with '<', to skip it for
+// text that does not start with '<'; TestStripTagsNeedsLeadingAngle checks it.
 var htmlTagRe = regexp.MustCompile("(?i)^" + htmlTag)
 
 var entityRe = regexp.MustCompile(`&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);`)
@@ -99,18 +104,31 @@ func Escape(w io.Writer, text []byte) {
 }
 
 // removeBackslashEscapes returns text without the backslashes of Markdown
-// escapes.
+// escapes. A backslash before anything but ASCII punctuation, or at the end,
+// is literal and stays, as in C:\dir.
 func removeBackslashEscapes(text []byte) []byte {
+	return removeEscapes(text, textutil.IsEscapable)
+}
+
+// removeScriptEscapes is removeBackslashEscapes for the text of a super- or
+// subscript, which can only include whitespace escaped, as in P~a\ cat~. The
+// parser accepts any escaped whitespace there, tabs included, so drop the
+// backslash before all of it.
+func removeScriptEscapes(text []byte) []byte {
+	return removeEscapes(text, func(c byte) bool { return isSpace(c) || textutil.IsEscapable(c) })
+}
+
+// removeEscapes drops each backslash before a character that escapable
+// reports.
+func removeEscapes(text []byte, escapable func(byte) bool) []byte {
 	out := make([]byte, 0, len(text))
-	escaped := false
-	for _, char := range text {
-		if char == '\\' {
-			escaped = !escaped
-			if escaped {
-				continue
-			}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c == '\\' && i+1 < len(text) && escapable(text[i+1]) {
+			i++
+			c = text[i]
 		}
-		out = append(out, char)
+		out = append(out, c)
 	}
 	return out
 }

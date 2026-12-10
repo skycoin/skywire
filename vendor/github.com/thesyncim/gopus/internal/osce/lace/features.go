@@ -387,7 +387,7 @@ func (s *FeatureState) CalculateFeatures(
 	var (
 		fftIn  [specWindowSize]complex64
 		fftOut [specWindowSize]complex64
-		fftTmp [specWindowSize]celt.KissCpx
+		fftTmp [2 * specWindowSize]float32
 		// Reused buffers across subframes.
 		magBuf  [specWindowSize]float32
 		invBuf  [specNumFreqs]float32
@@ -478,7 +478,7 @@ func calculateLogSpectrumFromLPC(
 	aQ12 []int16,
 	lpcOrder int,
 	fftIn, fftOut []complex64,
-	fftTmp []celt.KissCpx,
+	fftTmp []float32,
 	magBuf []float32,
 	invBuf []float32,
 ) {
@@ -487,7 +487,8 @@ func calculateLogSpectrumFromLPC(
 		magBuf[i] = 0
 	}
 	magBuf[0] = 1
-	for i := range lpcOrder {
+	order := min(max(lpcOrder, 0), min(len(aQ12), len(magBuf)-1))
+	for i := range order {
 		magBuf[i+1] = -float32(aQ12[i]) / float32(1<<12)
 	}
 
@@ -518,7 +519,7 @@ func calculateCepstrum(
 	cepstrum []float32,
 	signal []float32, // length specWindowSize
 	fftIn, fftOut []complex64,
-	fftTmp []celt.KissCpx,
+	fftTmp []float32,
 	magBuf []float32,
 	cepBuf []float32, // length noisySpecNumBands
 	specBuf []float32, // length noisySpecNumBands
@@ -560,7 +561,7 @@ func magSpec320OneSided(
 	out []float32,
 	in []float32,
 	fftIn, fftOut []complex64,
-	fftTmp []celt.KissCpx,
+	fftTmp []float32,
 ) {
 	const fftScale = float32(1.0 / specWindowSize)
 	for n := range specWindowSize {
@@ -653,6 +654,17 @@ func calculateAcorr(
 	buffer []float32,
 	lag int,
 ) {
+	if len(acorr) < 5 || len(signal) < SubframeSize || len(buffer) == 0 {
+		return
+	}
+	minLag := signalAbsBase + SubframeSize + 1 - len(buffer)
+	maxLag := signalAbsBase - 2
+	if lag < minLag {
+		lag = minLag
+	}
+	if lag > maxLag {
+		lag = maxLag
+	}
 	for k := -2; k <= 2; k++ {
 		var xx, xy, yy float32
 		for n := range SubframeSize {

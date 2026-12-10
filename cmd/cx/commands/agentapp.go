@@ -62,7 +62,7 @@ func agentArgs(args []string, workDir string) []string {
 			agentArguments = append(agentArguments, a)
 		}
 	}
-	defaults := []string{"--enable=file,net,osproc", "--sandbox=" + workDir}
+	defaults := []string{"--enable=file,net,osproc,clock", "--sandbox=" + workDir}
 	for _, d := range defaults {
 		name, _, _ := strings.Cut(d, "=")
 		if !flagSet(cxFlags, name) {

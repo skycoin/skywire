@@ -6,9 +6,11 @@ build them, start the web GUI, and do a first run. Every step was done on
 Linux while writing it. Nothing here costs money, because it all uses the
 free stub model.
 
-For more detail on femtoclaw, mimiclaw and zclaw, on the browser and on
+For more detail on femtoclaw and zclaw, on the browser and on
 Android, read microagents-guide.txt. agent-server-main-go/README.md is
-the full reference for the server.
+the full reference for the server. agent-execution-modes-guide.txt says
+where the agents run, on your computer (host) or in a browser page
+(browser), and how to pick.
 
 Screenshots are PNG files in docs/guide-images/. Each step names the
 file that shows it.
@@ -36,7 +38,7 @@ An agent is a program that talks to an AI model and uses tools for it.
 The tools read and write files, tell the time, and run CX programs.
 
 cx-agent is the primary agent. It is a coding agent written in CX, the
-Skycoin language. Beside it are femtoclaw, mimiclaw and zclaw, three
+Skycoin language. Beside it are femtoclaw and zclaw, two
 smaller agents ported to CX from C, which are kept as reference agents.
 They all speak to the model the same way.
 
@@ -51,7 +53,7 @@ called a sandbox. It records everything the agent does, so you can see
 each change, undo it, and run it again. You use it through a web page
 (the GUI) or through a command line tool (the CLI).
 
-The server runs all four agents. cx-agent is the default in the GUI, in
+The server runs all three agents. cx-agent is the default in the GUI, in
 the CLI and in the server, and this guide uses it. The reference agents
 stay one pick away. You can also run cx-agent from the command line or
 the terminal UI, shown later in this guide.
@@ -336,7 +338,7 @@ Make a sandbox:
     $C sandbox create cli-try
 
 Start a run and watch it (-follow prints each step as it happens). The
-agent is cx-agent unless you add -agent femtoclaw, mimiclaw or zclaw:
+agent is cx-agent unless you add -agent femtoclaw or zclaw:
 
     $C run start -sandbox cli-try -follow -message '[[tool write_file {"path":"/spiffs/hello.txt","content":"hi"}]]'
 
@@ -420,7 +422,7 @@ cx-agent with one message:
 
     cd ~/cx-agent-work
 
-    $A/build/microagents/cx --enable=file,net,osproc $A/t0-cx-agent-cx '++task=[[tool write_file {"path":"/spiffs/hello.txt","content":"hi"}]]' ++model-backend-url=http://127.0.0.1:18080 ++host-client-command=$A/build/microagents/backendstore
+    $A/build/microagents/cx --enable=file,net,osproc,clock $A/t0-cx-agent-cx '++task=[[tool write_file {"path":"/spiffs/hello.txt","content":"hi"}]]' ++model-backend-url=http://127.0.0.1:18080 ++host-client-command=$A/build/microagents/backendstore
 
 It prints the answer and makes spiffs/hello.txt:
 

@@ -385,6 +385,13 @@ func run(screen tcell.Screen, opt Options, resize func(cols, rows int), frame fu
 			}
 			frame(cols, rows, dt)
 			screen.Show()
+			// A frame that takes longer than a tick leaves the next tick already
+			// waiting, so this loop would never block. Under js/wasm nothing else
+			// runs until every goroutine has blocked, because the page only gets
+			// the thread back then, so the tab froze on the first slow frame and no
+			// key or timer was ever heard again. A sleep of any real length hands the
+			// thread back, and a zero one does not.
+			time.Sleep(time.Millisecond)
 		}
 	}
 }

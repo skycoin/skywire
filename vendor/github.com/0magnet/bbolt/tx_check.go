@@ -68,7 +68,7 @@ func (tx *Tx) check(cfg checkConfig, ch chan error) {
 	if cfg.pageId == 0 {
 		// Check the whole db file, starting from the root bucket and
 		// recursively check all child buckets.
-		tx.recursivelyCheckBucket(&tx.root, reachable, freed, cfg.kvStringer, ch)
+		tx.recursivelyCheckBucket(tx.root, reachable, freed, cfg.kvStringer, ch)
 
 		// Ensure all pages below high water mark are either reachable or freed.
 		for i := common.Pgid(0); i < tx.meta.Pgid(); i++ {
@@ -109,7 +109,7 @@ func (tx *Tx) recursivelyCheckBucketInPage(pageId common.Pgid, reachable map[com
 			elem := p.LeafPageElement(uint16(i))
 			if elem.IsBucketEntry() {
 				inBkt := common.NewInBucket(pageId, 0)
-				tmpBucket := Bucket{
+				tmpBucket := &Bucket{
 					InBucket:    &inBkt,
 					rootNode:    &node{isLeaf: p.IsLeafPage()},
 					FillPercent: DefaultFillPercent,
@@ -157,19 +157,20 @@ func verifyPageReachable(p *common.Page, hwm common.Pgid, stack []common.Pgid, r
 		ch <- fmt.Errorf("page %d: out of bounds: %d (stack: %v)", int(p.Id()), int(hwm), stack)
 	}
 
-	// Ensure each page is only referenced once.
+	// Ensure each page is only referenced once and is not on the freelist.
 	for i := common.Pgid(0); i <= common.Pgid(p.Overflow()); i++ {
 		var id = p.Id() + i
 		if _, ok := reachable[id]; ok {
 			ch <- fmt.Errorf("page %d: multiple references (stack: %v)", int(id), stack)
 		}
 		reachable[id] = p
+		if freed[id] {
+			ch <- fmt.Errorf("page %d: reachable freed", int(id))
+		}
 	}
 
 	// We should only encounter un-freed leaf and branch pages.
-	if freed[p.Id()] {
-		ch <- fmt.Errorf("page %d: reachable freed", int(p.Id()))
-	} else if !p.IsBranchPage() && !p.IsLeafPage() {
+	if !freed[p.Id()] && !p.IsBranchPage() && !p.IsLeafPage() {
 		ch <- fmt.Errorf("page %d: invalid type: %s (stack: %v)", int(p.Id()), p.Typ(), stack)
 	}
 }

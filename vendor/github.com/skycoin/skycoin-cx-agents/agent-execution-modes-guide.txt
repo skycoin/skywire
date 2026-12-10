@@ -1,0 +1,144 @@
+WHERE THE AGENTS RUN
+Plain text. The two execution modes of the CX agents, why they exist,
+and how to pick one.
+
+There are two modes. The GUI, the CLI and this file use these names.
+
+  host      the agents run as Go and cx on a computer: Linux, macOS,
+            Windows, or inside a skywire visor on one
+  browser   the agents run as wasm inside a browser page, with no
+            computer side at all
+
+The agent-server web GUI is NOT the browser mode. The GUI is a page that
+shows and controls a host mode server. Section 3 says why it is wasm
+anyway.
+
+======================================================================
+1. HOST MODE
+======================================================================
+
+What runs where:
+
+  agent-server        Go, on the computer. It holds the sandboxes, runs,
+                      history, model cache and the API token.
+  each turn           cx running the agent, started by the server
+  the sandbox         a folder on disk, DATA/sandboxes/NAME, seen by the
+                      agent as /spiffs
+  the model request   the server answers it, through backendstore or a
+                      backends file, so the agent never holds a key
+  the web GUI         a page in your browser that calls the server's
+                      HTTP API at 127.0.0.1:18090
+
+The server runs each turn one of two ways (-turn-runner):
+
+  process     (default) a new cx process for each turn. Needs a cx
+              binary. run_cx and replays work.
+  in-process  the turn runs inside the server, with the cx built into
+              it. Needs no cx binary and starts no process. run_cx and
+              replays answer an error. This is how the skywire visor
+              app agent-server runs.
+
+Ways to start it:
+
+  make server, then agent-server                 see
+                                                 cx-agent-and-web-gui-guide.txt, section 4
+  skywire cli visor app add agent-server agent-server
+  skywire cli visor app start agent-server       section 4A of that guide
+  sh t0-cxtui-cx.tools/run.sh cx-agent           the terminal UI, no server,
+                                                 section 9 of that guide
+
+Use host mode for real work. It has a live model, sandboxes on disk,
+file history, revert, replay and check, export and import, and several
+runs at once (-max-runs, default 4).
+
+======================================================================
+2. BROWSER MODE
+======================================================================
+
+What runs where: everything is in the page. cx is compiled to wasm,
+the agent's /spiffs is the page's in-memory file system, and nothing
+is installed on the computer.
+
+There are two browser hosts:
+
+  the skywire wasm visor desk
+      t1-cx-tools-deskrunner runs cx-agent, built in, inside one js/wasm
+      process of the desk. It reaches the model through the proxy that
+      HTTP_PROXY, HTTPS_PROXY or ALL_PROXY names, dialed on the desk's
+      loopback, so a model key can stay on a visor. Build it with
+      make deskrunner (build/microagents/deskrunner.wasm). Its tests run
+      under Node with make test-wasm. Skywire does not ship it or start
+      it yet, so today it is a building block, not something a user
+      opens.
+
+  the CX playground desk
+      https://skycoin.github.io/skycoin-cx-playground/desk.html runs
+      cx.wasm in a Worker. It replays agents from tapes. It has no
+      model setting, so it cannot make a live model request
+      (microagents-guide.txt, section 2b).
+
+What browser mode cannot do: there is no agent-server in the page, so
+no saved sandboxes, file history, revert, replay and check, or several
+runs at once. A page cannot start a process, so run_cx is not
+available. The files are gone when the page closes, unless the host
+saves them.
+
+Use browser mode to try an agent with nothing installed, to show it on
+a machine you do not control, or where only a browser is available.
+
+======================================================================
+3. WHY THE WEB GUI IS WASM
+======================================================================
+
+The GUI (agent-server-webgui-main-go) is Go, compiled to wasm by
+TinyGo. It runs in the page and calls the same HTTP API as the CLI.
+
+Why:
+
+  - One language and one set of types. The GUI uses the request and
+    reply types and the Go client of agent-server-api-go, the same ones
+    the server and the CLI use, so a change to the API breaks the GUI
+    build instead of the GUI at run time.
+  - No JavaScript to maintain beside the Go.
+  - TinyGo keeps it smaller than standard Go wasm: 1.2 MB gzipped. JSON
+    is read and written without reflection (jsoncodec-go), which TinyGo
+    needs.
+  - It is committed built, as agentserver-go/webgui/agent-server.wasm.gz,
+    so go build and go install need no TinyGo. CI checks that the
+    committed file matches a fresh build.
+
+Since #65 the GUI sends its requests with the browser's fetch itself, so a
+GUI built by any TinyGo reaches the server. Before that, a TinyGo whose
+net/http had no fetch path built a GUI whose every request failed with
+"Netdev not set".
+
+The other choices, and why they were not taken:
+
+  server-rendered HTML
+      Every view would be a page load, and the live event stream of a
+      run would need a second protocol. The page would also be a second
+      client of the API to keep in step, in another language.
+  JavaScript
+      A second implementation of every API type, checked only at run
+      time.
+  the terminal UI only
+      It exists (t0-cxtui-cx) and needs nothing but a terminal, but it
+      drives one agent with no sandboxes or history. It suits a quick
+      chat, not managing runs.
+
+======================================================================
+4. HOW TO PICK
+======================================================================
+
+  You want real work with a live model, files kept on disk,
+  history and replay                          host, agent-server
+  You run a skywire visor and want no build    host, the visor app agent-server
+  You only have a terminal                     host, the terminal UI
+  You have nothing installed, or only a browser
+                                               browser, the wasm visor desk
+  You want to replay a recorded tape to see what an agent did
+                                               either. In host mode,
+                                               replay and check.
+
+Today you pick the mode by what you start. Nothing switches a running
+server between the modes.

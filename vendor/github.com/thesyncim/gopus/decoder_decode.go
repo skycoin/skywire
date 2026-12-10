@@ -40,9 +40,6 @@ func (d *Decoder) decodeFloat32(data []byte, pcm []float32, clearSoftClipOnPacke
 	dredPossible := false
 	if extsupport.DREDRuntime {
 		dredPossible = d.dredDecodeSidecarPossible()
-		if len(data) > 0 && dredPossible && d.dredCachedPayloadActive() {
-			d.invalidateDREDPayloadState()
-		}
 	}
 
 	if len(data) == 0 {
@@ -77,6 +74,10 @@ func (d *Decoder) decodeFloat32(data []byte, pcm []float32, clearSoftClipOnPacke
 			return 0, err
 		}
 		return 0, ErrBufferTooSmall
+	}
+
+	if extsupport.DREDRuntime && dredPossible && d.dredCachedPayloadActive() {
+		d.invalidateDREDPayloadState()
 	}
 
 	if d.beginDREDRawMonoFrameCapture(toc.Mode) {
@@ -355,25 +356,12 @@ func (d *Decoder) decodeMultiFrameFloat32(pcm []float32, data []byte, toc *TOC, 
 		padding := 0
 
 		if hasPadding {
-			for {
-				if offset >= len(data) {
-					return 0, ErrPacketTooShort
-				}
-				padByte := int(data[offset])
-				offset++
-				if padByte == 255 {
-					padding += 254
-				} else {
-					padding += padByte
-				}
-				if padByte < 255 {
-					break
-				}
+			var err error
+			offset, padding, err = parseCode3Padding(data, offset)
+			if err != nil {
+				return 0, err
 			}
 			if extsupport.QEXT && !d.ignoreExtensions && toc.Mode != ModeSILK {
-				if padding > len(data) {
-					return 0, ErrInvalidPacket
-				}
 				qextPayloads.collect(data[len(data)-padding:], m, qextPacketExtensionID)
 			}
 		}
@@ -494,8 +482,6 @@ func (d *Decoder) decodeWithFECFloat32(data []byte, pcm []float32) (int, error) 
 			}
 			return d.decodePLCForFEC(pcm, plcSize)
 		}
-		d.lastPacketMode = toc.Mode
-
 		if toc.Mode == ModeSILK || toc.Mode == ModeHybrid {
 			firstFrameData, err := extractFirstFramePayload(data, toc)
 			if err != nil {
@@ -504,12 +490,16 @@ func (d *Decoder) decodeWithFECFloat32(data []byte, pcm []float32) (int, error) 
 			if !packetHasLBRR(firstFrameData, toc) {
 				d.clearFECState()
 				if extsupport.DREDRuntime && d.dredCachedPayloadActive() {
-					return d.decodePLCForFECWithState(pcm, requestedFrameSize, plcDecodeState{
+					n, err := d.decodePLCForFECWithState(pcm, requestedFrameSize, plcDecodeState{
 						packetFrameSize: frameSize,
 						mode:            toc.Mode,
 						bandwidth:       toc.Bandwidth,
 						packetStereo:    toc.Stereo,
 					})
+					if err == nil {
+						d.lastPacketMode = toc.Mode
+					}
+					return n, err
 				}
 				d.storeFECDataForDecode(firstFrameData, toc, frameCount, frameSize)
 				n, err := d.decodeFECFrame(pcm, requestedFrameSize)
@@ -525,12 +515,16 @@ func (d *Decoder) decodeWithFECFloat32(data []byte, pcm []float32) (int, error) 
 			}
 			d.clearFECState()
 		}
-		return d.decodePLCForFECWithState(pcm, requestedFrameSize, plcDecodeState{
+		n, err := d.decodePLCForFECWithState(pcm, requestedFrameSize, plcDecodeState{
 			packetFrameSize: frameSize,
 			mode:            toc.Mode,
 			bandwidth:       toc.Bandwidth,
 			packetStereo:    toc.Stereo,
 		})
+		if err == nil {
+			d.lastPacketMode = toc.Mode
+		}
+		return n, err
 	}
 
 	d.clearFECState()

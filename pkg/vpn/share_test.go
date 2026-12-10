@@ -120,7 +120,7 @@ func newShareRig(t *testing.T) *shareRig {
 func serveRemoteHTTP(t *testing.T, remote *netstackTUN) {
 	t.Helper()
 	l, err := gonet.ListenTCP(remote.stack, tcpip.FullAddress{
-		NIC: netstackNICID, Addr: tcpip.AddrFrom4(shareRemoteIP), Port: 80,
+		NIC: netstackNICID, Addr: netip.AddrFrom4(shareRemoteIP), Port: 80,
 	}, ipv4.ProtocolNumber)
 	require.NoError(t, err)
 	srv := &http.Server{
@@ -137,7 +137,7 @@ func serveRemoteHTTP(t *testing.T, remote *netstackTUN) {
 func serveRemoteDNS(t *testing.T, remote *netstackTUN) {
 	t.Helper()
 	pc, err := gonet.DialUDP(remote.stack, &tcpip.FullAddress{
-		NIC: netstackNICID, Addr: tcpip.AddrFrom4(shareRemoteIP), Port: 53,
+		NIC: netstackNICID, Addr: netip.AddrFrom4(shareRemoteIP), Port: 53,
 	}, nil, ipv4.ProtocolNumber)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pc.Close() }) //nolint:errcheck

@@ -110,6 +110,97 @@ func quantCoarseEnergyImpl(
 	if nbEBands <= 0 {
 		nbEBands = MaxBands
 	}
+	if start < end && channels > 0 {
+		maxIdx := (channels-1)*nbEBands + end - 1
+		_ = eBands[maxIdx]
+		_ = oldEBands[maxIdx]
+		_ = error[maxIdx]
+	}
+
+	if channels == 1 && start < end {
+		eB := eBands[:end:end]
+		oldB := oldEBands[:end:end]
+		errB := error[:end:end]
+		var prev0 float32
+		const minEnergy = float32(-9.0)
+		const minDecay = float32(-28.0)
+		for i := start; i < end; i++ {
+			x := eB[i]
+			oldEBandVal := oldB[i]
+			oldE := oldEBandVal
+			if oldE < minEnergy {
+				oldE = minEnergy
+			}
+			f, oldProduct := quantCoarseEnergyResidual32(x, coef, oldE, prev0)
+			qi := floor32ToInt(f + 0.5)
+			decayBound := oldEBandVal
+			if decayBound < minDecay {
+				decayBound = minDecay
+			}
+			decayBound -= maxDecay
+			if qi < 0 && x < decayBound {
+				qi += int(decayBound - x)
+				if qi > 0 {
+					qi = 0
+				}
+			}
+			qi0 := qi
+			tellNow := re.Tell()
+			remaining := budget - tellNow
+			bitsLeft := remaining - 3*(end-i)
+			if i != start && bitsLeft < 30 {
+				if bitsLeft < 24 && qi > 1 {
+					qi = 1
+				}
+				if bitsLeft < 16 && qi < -1 {
+					qi = -1
+				}
+			}
+			if lfe && i >= 2 && qi > 0 {
+				qi = 0
+			}
+			if remaining >= 15 {
+				pi := min(2*i, 40)
+				fs := int(probModel[pi]) << 7
+				decay := int(probModel[pi+1]) << 6
+				qi = encodeLaplaceEnergy(re, qi, fs, decay)
+			} else if remaining >= 2 {
+				if qi > 1 {
+					qi = 1
+				}
+				if qi < -1 {
+					qi = -1
+				}
+				var s int
+				if qi < 0 {
+					s = -2*qi - 1
+				} else {
+					s = 2 * qi
+				}
+				re.EncodeICDF(s, smallEnergyICDF, 2)
+			} else if remaining >= 1 {
+				if qi > 0 {
+					qi = 0
+				}
+				re.EncodeBit(-qi, 1)
+			} else {
+				qi = -1
+			}
+			errB[i] = celtGLog(f - float32(qi))
+			if qi0 > qi {
+				badness += qi0 - qi
+			} else {
+				badness += qi - qi0
+			}
+			q := float32(qi)
+			oldB[i] = celtGLog(quantCoarseEnergyReconstruct32(oldProduct, coef, oldE, prev0, q))
+			prev0 = quantCoarseEnergyUpdate32(prev0, q, beta)
+		}
+		if lfe {
+			return 0
+		}
+		return badness
+	}
 
 	for i := start; i < end; i++ {
 		for c := range channels {
@@ -119,8 +210,9 @@ func quantCoarseEnergyImpl(
 			x := eBands[idx]
 
 			// Previous frame energy for prediction (clamped to minimum)
-			oldE := oldEBands[idx]
-			minEnergy := float32(-9.0)
+			oldEBandVal := oldEBands[idx]
+			oldE := oldEBandVal
+			const minEnergy = float32(-9.0)
 			if oldE < minEnergy {
 				oldE = minEnergy
 			}
@@ -134,9 +226,8 @@ func quantCoarseEnergyImpl(
 
 			// Compute decay bound to prevent energy from dropping too quickly
 			// decay_bound = max(-28, oldEBands[i]) - max_decay
-			oldEBandVal := oldEBands[idx]
 			decayBound := oldEBandVal
-			minDecay := float32(-28.0)
+			const minDecay = float32(-28.0)
 			if decayBound < minDecay {
 				decayBound = minDecay
 			}
@@ -236,35 +327,39 @@ func quantCoarseEnergyImpl(
 // encodeLaplaceEnergy encodes a Laplace-distributed value for coarse energy.
 // This matches libopus ec_laplace_encode().
 func encodeLaplaceEnergy(re *rangecoding.Encoder, val int, fs int, decay int) int {
-	fl := 0
-	if val != 0 {
-		s := 0
-		if val < 0 {
-			s = -1
+	if val == 0 {
+		if fs > laplaceFS {
+			fs = laplaceFS
 		}
-		absVal := (val + s) ^ s
-		fl = fs
-		fs = ec_laplace_get_freq1(fs, decay)
-		i := 1
-		for fs > 0 && i < absVal {
-			fs *= 2
-			fl += fs + 2*laplaceMinP
-			fs = (fs * decay) >> 15
-			i++
-		}
-		if fs == 0 {
-			ndiMax := (laplaceFS - fl + laplaceMinP - 1) >> laplaceLogMinP
-			ndiMax = (ndiMax - s) >> 1
-			di := min(absVal-i, ndiMax-1)
-			fl += (2*di + 1 + s) * laplaceMinP
-			fs = min(laplaceFS-fl, laplaceMinP)
-			absVal = i + di
-			val = (absVal + s) ^ s
-		} else {
-			fs += laplaceMinP
-			if s == 0 {
-				fl += fs
-			}
+		re.EncodeBin(0, uint32(fs), laplaceFTBits)
+		return 0
+	}
+	s := 0
+	if val < 0 {
+		s = -1
+	}
+	absVal := (val + s) ^ s
+	fl := fs
+	fs = ec_laplace_get_freq1(fs, decay)
+	i := 1
+	for fs > 0 && i < absVal {
+		fs *= 2
+		fl += fs + 2*laplaceMinP
+		fs = (fs * decay) >> 15
+		i++
+	}
+	if fs == 0 {
+		ndiMax := (laplaceFS - fl + laplaceMinP - 1) >> laplaceLogMinP
+		ndiMax = (ndiMax - s) >> 1
+		di := min(absVal-i, ndiMax-1)
+		fl += (2*di + 1 + s) * laplaceMinP
+		fs = min(laplaceFS-fl, laplaceMinP)
+		absVal = i + di
+		val = (absVal + s) ^ s
+	} else {
+		fs += laplaceMinP
+		if s == 0 {
+			fl += fs
 		}
 	}
 	if fl+fs > laplaceFS {

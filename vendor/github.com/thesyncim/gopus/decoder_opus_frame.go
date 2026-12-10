@@ -28,32 +28,46 @@ func smoothFade(in1, in2, out []float32, overlap, channels, sampleRate int) {
 		maxSamples = min(len(out), min(len(in1), len(in2)))
 		overlap = maxSamples / channels
 	}
-	for c := range channels {
-		for i := 0; i < overlap; i++ {
-			w := win[i*inc]
-			w = smoothFadeMul32(w, w)
-			idx := i*channels + c
-			if idx >= len(out) || idx >= len(in1) || idx >= len(in2) {
-				break
-			}
-			oneMinusW := smoothFadeSub32(float32(1), w)
-			out[idx] = smoothFadeFMA32(w, in2[idx], smoothFadeMul32(oneMinusW, in1[idx]))
+	if overlap <= 0 {
+		return
+	}
+	if inc == 1 && (channels == 1 || channels == 2) && overlap >= 4 {
+		if smoothFade48kSIMD(in1[:overlap*channels], in2[:overlap*channels], out[:overlap*channels], win[:overlap], overlap, channels) {
+			return
 		}
 	}
-}
-
-func smoothFadeFMA32(a, b, c float32) float32 {
-	return a*b + c
-}
-
-//go:noinline
-func smoothFadeMul32(a, b float32) float32 {
-	return a * b
-}
-
-//go:noinline
-func smoothFadeSub32(a, b float32) float32 {
-	return a - b
+	in1 = in1[:overlap*channels]
+	in2 = in2[:overlap*channels]
+	out = out[:overlap*channels]
+	if channels == 1 {
+		for i := range overlap {
+			w := win[i*inc]
+			w = float32(w * w)
+			oneMinusW := float32(1 - w)
+			out[i] = w*in2[i] + float32(oneMinusW*in1[i])
+		}
+		return
+	}
+	if channels == 2 {
+		for i := range overlap {
+			w := win[i*inc]
+			w = float32(w * w)
+			oneMinusW := float32(1 - w)
+			idx := 2 * i
+			out[idx] = w*in2[idx] + float32(oneMinusW*in1[idx])
+			out[idx+1] = w*in2[idx+1] + float32(oneMinusW*in1[idx+1])
+		}
+		return
+	}
+	for c := range channels {
+		for i := range overlap {
+			w := win[i*inc]
+			w = float32(w * w)
+			idx := i*channels + c
+			oneMinusW := float32(1 - w)
+			out[idx] = w*in2[idx] + float32(oneMinusW*in1[idx])
+		}
+	}
 }
 
 func copyFloat32(dst []float32, src []float32) {
@@ -610,67 +624,34 @@ func (d *Decoder) decodeOpusFrameIntoWithStatePolicyAndQEXT(
 			}
 		} else {
 			d.prepareStereoTransition(silkStereo, silkBW)
+			// Normal >=10 ms PLC decodes straight into out with no copy; only
+			// <10 ms requests (where silkDecodeSize == F10 > frameSize) use the
+			// 10 ms decoder scratch and copy the requested prefix.
+			plcDst := out
+			useScratch := frameSize < silkDecodeSize
+			if useScratch {
+				neededPLC := silkDecodeSize * channels
+				if cap(d.scratchSilkPLC) < neededPLC {
+					d.scratchSilkPLC = make([]float32, neededPLC)
+				}
+				plcDst = d.scratchSilkPLC[:neededPLC]
+			}
+			var n int
 			switch {
 			case silkStereo && channels == 2:
-				// Zero-allocation stereo SILK PLC: conceal interleaved L/R into
-				// decoder-owned scratch (sized once at NewDecoder) and copy the
-				// requested frame into out.
-				if cap(d.scratchSilkPLC) < silkDecodeSize*channels {
-					d.scratchSilkPLC = make([]float32, silkDecodeSize*channels)
-				}
-				plcBuf := d.scratchSilkPLC[:silkDecodeSize*channels]
-				var n int
-				n, err = d.silkDecoder.DecodePLCStereoInto(silkBW, silkDecodeSize, plcBuf)
-				if err == nil {
-					silkSamples = n / channels
-					if frameSize < silkDecodeSize {
-						silkSamples = frameSize
-					}
-					copyFloat32(out, plcBuf[:silkSamples*channels])
-				}
+				n, err = d.silkDecoder.DecodePLCStereoInto(silkBW, silkDecodeSize, plcDst)
 			case silkStereo && channels == 1:
-				if cap(d.scratchSilkPLC) < silkDecodeSize {
-					d.scratchSilkPLC = make([]float32, silkDecodeSize)
-				}
-				plcBuf := d.scratchSilkPLC[:silkDecodeSize]
-				var n int
-				n, err = d.silkDecoder.DecodePLCStereoToMonoInto(silkBW, silkDecodeSize, plcBuf)
-				if err == nil {
-					silkSamples = n / channels
-					if frameSize < silkDecodeSize {
-						silkSamples = frameSize
-					}
-					copyFloat32(out, plcBuf[:silkSamples*channels])
-				}
+				n, err = d.silkDecoder.DecodePLCStereoToMonoInto(silkBW, silkDecodeSize, plcDst)
 			case !silkStereo && channels == 2:
-				if cap(d.scratchSilkPLC) < silkDecodeSize*channels {
-					d.scratchSilkPLC = make([]float32, silkDecodeSize*channels)
-				}
-				plcBuf := d.scratchSilkPLC[:silkDecodeSize*channels]
-				var n int
-				n, err = d.silkDecoder.DecodeMonoToStereoPLCInto(silkBW, silkDecodeSize, d.silkDecoder.InternalStereo(), plcBuf)
-				if err == nil {
-					silkSamples = n / channels
-					if frameSize < silkDecodeSize {
-						silkSamples = frameSize
-					}
-					copyFloat32(out, plcBuf[:silkSamples*channels])
-				}
+				n, err = d.silkDecoder.DecodeMonoToStereoPLCInto(silkBW, silkDecodeSize, d.silkDecoder.InternalStereo(), plcDst)
 			default:
-				// Zero-allocation mono SILK PLC: conceal into decoder-owned scratch
-				// (sized once at NewDecoder) and copy the requested frame into out.
-				if cap(d.scratchSilkPLC) < silkDecodeSize {
-					d.scratchSilkPLC = make([]float32, silkDecodeSize)
-				}
-				plcBuf := d.scratchSilkPLC[:silkDecodeSize]
-				var n int
-				n, err = d.silkDecoder.DecodePLCInto(silkBW, silkDecodeSize, plcBuf)
-				if err == nil {
-					silkSamples = n / channels
-					if frameSize < silkDecodeSize {
-						silkSamples = frameSize
-					}
-					copyFloat32(out, plcBuf[:silkSamples*channels])
+				n, err = d.silkDecoder.DecodePLCInto(silkBW, silkDecodeSize, plcDst)
+			}
+			if err == nil {
+				silkSamples = n / channels
+				if useScratch {
+					silkSamples = frameSize
+					copyFloat32(out, plcDst[:frameSize*channels])
 				}
 			}
 		}

@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"io"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -57,7 +58,7 @@ func TestNetstackTUNLoopback(t *testing.T) {
 	// Echo listener inside the server stack.
 	lis, err := gonet.ListenTCP(serverTUN.stack, tcpip.FullAddress{
 		NIC:  netstackNICID,
-		Addr: tcpip.AddrFrom4([4]byte{10, 8, 0, 1}),
+		Addr: netip.AddrFrom4([4]byte{10, 8, 0, 1}),
 		Port: 8080,
 	}, ipv4.ProtocolNumber)
 	require.NoError(t, err)

@@ -34,7 +34,7 @@ const (
 // handlers as port 53, under a leaf minted for the resolver's IP.
 func (e *Engine) serveDoH(h dns.Handler, minter skynetca.IPMinter) error {
 	ip := netip.MustParseAddr(ResolverAddr)
-	at := tcpip.FullAddress{NIC: nicID, Addr: tcpip.AddrFrom4(ip.As4()), Port: 443}
+	at := tcpip.FullAddress{NIC: nicID, Addr: netip.AddrFrom4(ip.As4()), Port: 443}
 	ln, err := gonet.ListenTCP(e.stack, at, ipv4.ProtocolNumber)
 	if err != nil {
 		return fmt.Errorf("skydns: doh listen: %w", err)

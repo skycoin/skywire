@@ -273,10 +273,7 @@ func (b *BridgeEndpoint) DelNIC(nic *nic) tcpip.Error {
 func (b *BridgeEndpoint) MTU() uint32 {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	if b.mtu > header.EthernetMinimumSize {
-		return b.mtu - header.EthernetMinimumSize
-	}
-	return 0
+	return b.mtu
 }
 
 // SetMTU implements stack.LinkEndpoint.SetMTU.
@@ -314,9 +311,6 @@ func (b *BridgeEndpoint) Capabilities() LinkEndpointCapabilities {
 func (b *BridgeEndpoint) Attach(dispatcher NetworkDispatcher) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for _, p := range b.ports {
-		p.nic.Primary = nil
-	}
 	b.dispatcher = dispatcher
 	b.ports = make(map[tcpip.NICID]*bridgePort)
 	b.localAddrs = make(map[tcpip.LinkAddress]int)

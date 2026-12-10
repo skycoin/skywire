@@ -95,34 +95,6 @@ func (p *portDescriptor) StateLoad(ctx context.Context, stateSourceObject state.
 	stateSourceObject.LoadUint16(2, &p.port)
 }
 
-func (d *destination) StateTypeName() string {
-	return "pkg/tcpip/ports.destination"
-}
-
-func (d *destination) StateFields() []string {
-	return []string{
-		"addr",
-		"port",
-	}
-}
-
-func (d *destination) beforeSave() {}
-
-// +checklocksignore
-func (d *destination) StateSave(stateSinkObject state.Sink) {
-	d.beforeSave()
-	stateSinkObject.Save(0, &d.addr)
-	stateSinkObject.SaveUint16(1, &d.port)
-}
-
-func (d *destination) afterLoad(context.Context) {}
-
-// +checklocksignore
-func (d *destination) StateLoad(ctx context.Context, stateSourceObject state.Source) {
-	stateSourceObject.Load(0, &d.addr)
-	stateSourceObject.LoadUint16(1, &d.port)
-}
-
 func (pm *PortManager) StateTypeName() string {
 	return "pkg/tcpip/ports.PortManager"
 }
@@ -158,6 +130,5 @@ func init() {
 	state.RegisterNoHooks((*Flags)(nil))
 	state.RegisterNoHooks((*FlagCounter)(nil))
 	state.RegisterNoHooks((*portDescriptor)(nil))
-	state.RegisterNoHooks((*destination)(nil))
 	state.RegisterNoHooks((*PortManager)(nil))
 }

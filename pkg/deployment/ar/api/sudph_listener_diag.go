@@ -3,31 +3,36 @@ package api
 
 import (
 	"reflect"
-	"sync"
 	"unsafe"
 
 	kcp "github.com/0magnet/kcp-go/v5"
 )
 
-// listenerSessions reports how many sessions the KCP listener's own map holds
-// and the addresses of those sessions, read under the listener's lock. The
-// map is unexported, so this reaches it by reflection; it is diagnostic only.
+// listenerSessionSet is the part of the KCP listener's unexported session
+// manager this reads. Since kcp-go v5.7 it is a concurrent map (connmgr.go).
+type listenerSessionSet interface {
+	Range(func(*kcp.UDPSession))
+	Size() int
+}
+
+// listenerSessions reports how many sessions the KCP listener's own session
+// manager holds and the addresses of those sessions. The manager is
+// unexported, so this reaches it by reflection; it is diagnostic only.
 func listenerSessions(l *kcp.Listener) (n int, ptrs map[uintptr]bool, ok bool) {
 	if l == nil {
 		return 0, nil, false
 	}
-	v := reflect.ValueOf(l).Elem()
-	m, mu := v.FieldByName("sessions"), v.FieldByName("sessionLock")
-	if !m.IsValid() || m.Kind() != reflect.Map || !mu.IsValid() || !mu.CanAddr() {
+	f := reflect.ValueOf(l).Elem().FieldByName("sessions")
+	if !f.IsValid() || !f.CanAddr() {
 		return 0, nil, false
 	}
-	lock := (*sync.RWMutex)(unsafe.Pointer(mu.UnsafeAddr())) //nolint:gosec
-	lock.RLock()
-	defer lock.RUnlock()
-	ptrs = make(map[uintptr]bool, m.Len())
-	it := m.MapRange()
-	for it.Next() {
-		ptrs[it.Value().Pointer()] = true
+	set, ok := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Interface().(listenerSessionSet) //nolint:gosec
+	if !ok {
+		return 0, nil, false
 	}
-	return m.Len(), ptrs, true
+	ptrs = make(map[uintptr]bool, set.Size())
+	set.Range(func(s *kcp.UDPSession) {
+		ptrs[uintptr(unsafe.Pointer(s))] = true //nolint:gosec
+	})
+	return len(ptrs), ptrs, true
 }

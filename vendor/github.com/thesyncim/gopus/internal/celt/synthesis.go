@@ -83,13 +83,21 @@ func (d *Decoder) effectiveEndBand(frameSize int) int {
 
 // validFrameSize reports whether frameSize is acceptable for the active mode.
 func (d *Decoder) validFrameSize(frameSize int) bool {
+	if frameSize <= 0 {
+		return false
+	}
 	if d.customScaleBase > 0 {
-		return frameSize > 0 && frameSize%d.customScaleBase == 0
+		for lm := 0; lm <= 3; lm++ {
+			if d.customScaleBase<<lm == frameSize {
+				return true
+			}
+		}
+		return false
 	}
 	if d.sampleRate == 96000 && d.synthOverlap == 240 {
 		return frameSize == 240 || frameSize == 480 || frameSize == 960 || frameSize == 1920
 	}
-	return ValidFrameSize(frameSize)
+	return frameSize == 120 || frameSize == 240 || frameSize == 480 || frameSize == 960
 }
 
 // OverlapAdd combines the current frame with the previous overlap.
@@ -263,7 +271,7 @@ func (d *Decoder) SynthesizeStereoFloat32(coeffsL, coeffsR []float32, transient 
 		return nil
 	}
 	outL := d.synthesizeOverlapOnly(0, coeffsL, transient, shortBlocks, &d.scratchSynthF32, &d.scratchIMDCTF32)
-	outR := d.synthesizeOverlapOnly(1, coeffsR, transient, shortBlocks, &d.scratchSynthRF32, &d.scratchIMDCTF32R)
+	outR := d.synthesizeOverlapOnly(1, coeffsR, transient, shortBlocks, &d.scratchSynthRF32, &d.scratchIMDCTF32)
 	n := min(len(outL), len(outR))
 	stereo := ensureFloat32Slice(&d.scratchStereoF32, n*2)
 	for i := range n {

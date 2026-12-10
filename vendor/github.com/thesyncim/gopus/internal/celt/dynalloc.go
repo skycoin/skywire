@@ -6,6 +6,7 @@ package celt
 import (
 	"math"
 
+	"github.com/thesyncim/gopus/internal/arena"
 	"github.com/thesyncim/gopus/internal/opusmath"
 )
 
@@ -43,11 +44,6 @@ func dynallocImportanceFromFollower(follower float32) int32 {
 // DynallocResult contains the output of dynalloc_analysis.
 // These values are used for VBR target computation and bit allocation.
 type DynallocResult struct {
-	// MaxDepth is the maximum signal level relative to noise floor (in dB).
-	// Used for floor_depth calculation in VBR.
-	// Reference: libopus celt_encoder.c lines 1682-1693
-	MaxDepth celtGLog
-
 	// Offsets contains per-band allocation offsets for dynamic bit allocation.
 	// Bands with high energy variance get extra bits.
 	Offsets []int32
@@ -59,6 +55,11 @@ type DynallocResult struct {
 	// Importance contains per-band importance values (0-13 typically).
 	// Used for bit allocation prioritization.
 	Importance []int32
+
+	// MaxDepth is the maximum signal level relative to noise floor (in dB).
+	// Used for floor_depth calculation in VBR.
+	// Reference: libopus celt_encoder.c lines 1682-1693
+	MaxDepth celtGLog
 
 	// TotBoost is the total boost in bits (Q3 format).
 	// Represents extra bits allocated beyond base target.
@@ -613,68 +614,68 @@ func DynallocAnalysis(
 }
 
 // DynallocScratch holds pre-allocated buffers for DynallocAnalysis.
+// Standard Opus frames (nbBands <= MaxBands, channels <= 2) use the inline
+// pointer-free arrays in the noscan tail; wider custom/QEXT modes fall back
+// to the overflow arenas.
 type DynallocScratch struct {
-	// Result arrays (caller provides these in result struct)
-	Offsets      []int32
-	SpreadWeight []int32
-	Importance   []int32
+	i32   arena.Bump[int32]
+	f32   arena.Bump[float32]
+	padE  []celtGLog
+	padE2 []celtGLog
 
-	// Libopus-width scratch buffers.
-	NoiseFloor []float32
-
-	// Masking model buffers
-	Mask      []float32
-	Sig       []float32
-	Follower  []float32
-	BandLogE3 []float32
-
-	// Zero-padded copies of short band-energy inputs.
-	padE, padE2 []celtGLog
+	// --- Pointer-free (noscan) inline buffers for standard Opus ---
+	offsetsBuf      [MaxBands]int32
+	spreadWeightBuf [MaxBands]int32
+	importanceBuf   [MaxBands]int32
+	noiseFloorBuf   [MaxBands]float32
+	maskBuf         [MaxBands]float32
+	sigBuf          [MaxBands]float32
+	followerBuf     [2 * MaxBands]float32
+	bandLogE3Buf    [MaxBands]float32
 }
 
-// EnsureDynallocScratch ensures scratch buffers are large enough.
+// EnsureDynallocScratch ensures overflow scratch buffers are large enough for
+// non-standard modes wider than MaxBands or 2 channels.
 func (s *DynallocScratch) EnsureDynallocScratch(nbBands, channels int) {
+	if nbBands <= MaxBands && channels <= 2 {
+		return
+	}
 	maxSize := nbBands * channels
-	if cap(s.Offsets) < nbBands {
-		s.Offsets = make([]int32, nbBands)
-	} else {
-		s.Offsets = s.Offsets[:nbBands]
+	needI32 := 3 * nbBands
+	needF32 := 4*nbBands + maxSize
+	if s.i32.Cap() < needI32 {
+		s.i32.Ensure(needI32)
 	}
-	if cap(s.SpreadWeight) < nbBands {
-		s.SpreadWeight = make([]int32, nbBands)
-	} else {
-		s.SpreadWeight = s.SpreadWeight[:nbBands]
+	if s.f32.Cap() < needF32 {
+		s.f32.Ensure(needF32)
 	}
-	if cap(s.Importance) < nbBands {
-		s.Importance = make([]int32, nbBands)
-	} else {
-		s.Importance = s.Importance[:nbBands]
+}
+
+func (s *DynallocScratch) buffers(nbBands, channels int) (
+	offsets, spreadWeight, importance []int32,
+	noiseFloor, mask, sig, follower, bandLogE3 []float32,
+) {
+	maxSize := nbBands * channels
+	if nbBands <= MaxBands && channels <= 2 {
+		return s.offsetsBuf[:nbBands],
+			s.spreadWeightBuf[:nbBands],
+			s.importanceBuf[:nbBands],
+			s.noiseFloorBuf[:nbBands],
+			s.maskBuf[:nbBands],
+			s.sigBuf[:nbBands],
+			s.followerBuf[:maxSize],
+			s.bandLogE3Buf[:nbBands]
 	}
-	if cap(s.NoiseFloor) < nbBands {
-		s.NoiseFloor = make([]float32, nbBands)
-	} else {
-		s.NoiseFloor = s.NoiseFloor[:nbBands]
-	}
-	if cap(s.Mask) < nbBands {
-		s.Mask = make([]float32, nbBands)
-	} else {
-		s.Mask = s.Mask[:nbBands]
-	}
-	if cap(s.Sig) < nbBands {
-		s.Sig = make([]float32, nbBands)
-	} else {
-		s.Sig = s.Sig[:nbBands]
-	}
-	if cap(s.Follower) < maxSize {
-		s.Follower = make([]float32, maxSize)
-	} else {
-		s.Follower = s.Follower[:maxSize]
-	}
-	if cap(s.BandLogE3) < nbBands {
-		s.BandLogE3 = make([]float32, nbBands)
-	} else {
-		s.BandLogE3 = s.BandLogE3[:nbBands]
-	}
+	s.i32.Ensure(3 * nbBands)
+	s.f32.Ensure(4*nbBands + maxSize)
+	return s.i32.AllocN(nbBands),
+		s.i32.AllocN(nbBands),
+		s.i32.AllocN(nbBands),
+		s.f32.AllocN(nbBands),
+		s.f32.AllocN(nbBands),
+		s.f32.AllocN(nbBands),
+		s.f32.AllocN(maxSize),
+		s.f32.AllocN(nbBands)
 }
 
 // DynallocAnalysisWithScratch is the zero-allocation version of DynallocAnalysis:
@@ -699,21 +700,24 @@ func DynallocAnalysisWithScratch(
 		scratch = &DynallocScratch{}
 	}
 	nbBands = max(nbBands, 0)
-	scratch.EnsureDynallocScratch(nbBands, channels)
+	offsetsBuf, spreadWeightBuf, importanceBuf, noiseFloorBuf, maskBuf, sigBuf, followerBuf, bandLogE3Buf := scratch.buffers(nbBands, channels)
 	end = min(end, nbBands)
 	start = min(max(start, 0), end)
 
 	result := DynallocResult{
 		MaxDepth:     celtGLog(-31.9),
-		Offsets:      scratch.Offsets[:nbBands],
-		SpreadWeight: scratch.SpreadWeight[:nbBands],
-		Importance:   scratch.Importance[:nbBands],
+		Offsets:      offsetsBuf[:nbBands],
+		SpreadWeight: spreadWeightBuf[:nbBands],
+		Importance:   importanceBuf[:nbBands],
 	}
 	clear(result.Offsets)
-	clear(result.SpreadWeight)
 	clear(result.Importance)
 	if end <= 0 {
+		clear(result.SpreadWeight)
 		return result
+	}
+	if end < nbBands {
+		clear(result.SpreadWeight[end:])
 	}
 
 	// Every loop below indexes [0,end) of a channel, so each channel view is
@@ -724,43 +728,51 @@ func DynallocAnalysisWithScratch(
 	}
 	bandLogE = scratch.dynallocPadded(bandLogE, total, &scratch.padE)
 	bandLogE2 = scratch.dynallocPadded(bandLogE2, total, &scratch.padE2)
-	e0 := bandLogE[:end]
-	var e1 []celtGLog
-	if channels == 2 {
-		e1 = bandLogE[nbBands:][:end]
-	}
+	e0 := bandLogE[:end:end]
 
-	noiseFloor := scratch.NoiseFloor[:end]
-	for i := range noiseFloor {
-		logNVal := int16(0)
-		if i < len(logN) {
-			logNVal = logN[i]
-		}
-		noiseFloor[i] = computeNoiseFloor32(i, lsbDepth, logNVal)
-	}
-
+	noiseFloor := noiseFloorBuf[:end:end]
+	mask := maskBuf[:end:end]
+	sig := sigBuf[:end:end]
 	maxDepth := float32(result.MaxDepth)
-	for c := range channels {
-		ec := bandLogE[c*nbBands:][:end]
-		for i, v := range ec {
-			maxDepth = opusmath.MaxF32(maxDepth, v-noiseFloor[i])
+	var e1 []celtGLog
+	if channels == 1 {
+		for i := range end {
+			logNVal := int16(0)
+			if i < len(logN) {
+				logNVal = logN[i]
+			}
+			nf := computeNoiseFloor32(i, lsbDepth, logNVal)
+			noiseFloor[i] = nf
+			d := e0[i] - nf
+			maxDepth = opusmath.MaxF32(maxDepth, d)
+			mask[i] = d
+			sig[i] = d
+		}
+	} else {
+		e1 = bandLogE[nbBands : nbBands+end : nbBands+end]
+		for i := range end {
+			logNVal := int16(0)
+			if i < len(logN) {
+				logNVal = logN[i]
+			}
+			nf := computeNoiseFloor32(i, lsbDepth, logNVal)
+			noiseFloor[i] = nf
+			d0 := e0[i] - nf
+			maxDepth = opusmath.MaxF32(maxDepth, d0)
+			mask[i] = d0
+		}
+		for i := range end {
+			d1 := e1[i] - noiseFloor[i]
+			maxDepth = opusmath.MaxF32(maxDepth, d1)
+			m := opusmath.MaxF32(mask[i], d1)
+			mask[i] = m
+			sig[i] = m
 		}
 	}
 	result.MaxDepth = celtGLog(maxDepth)
 
 	// Masking model for the spreading decision. The MAXG/MING steps are
 	// conditional moves with C's operand order: MAXG(a, b) is a > b ? a : b.
-	mask := scratch.Mask[:end]
-	sig := scratch.Sig[:end]
-	for i, v := range e0 {
-		mask[i] = v - noiseFloor[i]
-	}
-	if channels == 2 {
-		for i, v := range e1[:len(mask)] {
-			mask[i] = opusmath.MaxF32(mask[i], v-noiseFloor[i])
-		}
-	}
-	copy(sig, mask)
 	for i := 1; i < end; i++ {
 		mask[i] = opusmath.MaxF32(mask[i], mask[i-1]-2.0)
 	}
@@ -784,10 +796,10 @@ func DynallocAnalysisWithScratch(
 		return result
 	}
 
-	follower := scratch.Follower[:total]
+	follower := followerBuf[:total]
 	clear(follower)
 	last := 0
-	bandLogE3 := scratch.BandLogE3[:end]
+	bandLogE3 := bandLogE3Buf[:end]
 	for c := range channels {
 		copy(bandLogE3, bandLogE2[c*nbBands:][:end])
 		if lm == 0 {

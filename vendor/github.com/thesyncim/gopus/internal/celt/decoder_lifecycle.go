@@ -10,6 +10,14 @@ import (
 // Valid channel counts are 1 (mono) or 2 (stereo).
 // The decoder is ready to process CELT frames after creation.
 func NewDecoder(channels int) *Decoder {
+	d := &Decoder{}
+	d.Init(channels)
+	return d
+}
+
+// Init initializes d in place for channels (1 or 2) so callers can embed
+// celt.Decoder inline without a separate heap allocation.
+func (d *Decoder) Init(channels int) {
 	if channels < 1 {
 		channels = 1
 	}
@@ -17,39 +25,46 @@ func NewDecoder(channels int) *Decoder {
 		channels = 2
 	}
 
-	d := &Decoder{
-		channels:   int32(channels),
-		sampleRate: 48000, // Standard-mode default; EnableHD96kMode selects 96 kHz.
-		downsample: 1,
-
-		// Energy-prediction history is sized to two channels regardless of the
-		// decoder channel count, matching libopus, which always allocates
-		// oldBandE/oldLogE/oldLogE2/backgroundLogE as 2*nbEBands. A mono stream
-		// keeps the right-channel slot as a shadow copy of the left (libopus
-		// `if (C==1) OPUS_COPY(&oldBandE[nbEBands], oldBandE, nbEBands)`), which the
-		// loss-recovery prediction folds back in after a concealed gap.
-		prevEnergy:       make([]celtGLog, MaxBands*2),
-		prevLogE:         make([]celtGLog, MaxBands*2),
-		prevLogE2:        make([]celtGLog, MaxBands*2),
-		backgroundEnergy: make([]celtGLog, MaxBands*2),
-
-		// De-emphasis filter state, one per channel
-		preemphState: make([]celtSig, channels),
-
-		plcLPC: make([]float32, celtPLCLPCOrder*channels),
-
-		// RNG state (libopus initializes to zero)
-		rng: 0,
-
-		bandwidth:              CELTFullband,
-		phaseInversionDisabled: channels == 1,
-		plcState:               plc.NewState(),
+	// Carve fixed-size float32 state slices from d.stateBuf in the noscan tail
+	// to avoid a separate heap allocation per Decoder.
+	const energyLen = MaxBands * 2
+	plcLPCLen := celtPLCLPCOrder * channels
+	stateSlab := d.stateBuf[:4*energyLen+channels+plcLPCLen]
+	off := 0
+	carve := func(n int) []float32 {
+		s := stateSlab[off : off+n : off+n]
+		off += n
+		return s
 	}
+
+	d.channels = int32(channels)
+	d.sampleRate = 48000 // Standard-mode default; EnableHD96kMode selects 96 kHz.
+	d.downsample = 1
+
+	// Energy-prediction history is sized to two channels regardless of the
+	// decoder channel count, matching libopus, which always allocates
+	// oldBandE/oldLogE/oldLogE2/backgroundLogE as 2*nbEBands. A mono stream
+	// keeps the right-channel slot as a shadow copy of the left (libopus
+	// `if (C==1) OPUS_COPY(&oldBandE[nbEBands], oldBandE, nbEBands)`), which the
+	// loss-recovery prediction folds back in after a concealed gap.
+	d.prevEnergy = carve(energyLen)
+	d.prevLogE = carve(energyLen)
+	d.prevLogE2 = carve(energyLen)
+	d.backgroundEnergy = carve(energyLen)
+
+	// De-emphasis filter state, one per channel
+	d.preemphState = carve(channels)
+	d.plcLPC = carve(plcLPCLen)
+
+	// RNG state (libopus initializes to zero)
+	d.rng = 0
+	d.bandwidth = CELTFullband
+	d.phaseInversionDisabled = channels == 1
+	d.plcStateVal.Init()
+	d.plcState = &d.plcStateVal
 
 	// Match libopus init/reset defaults (oldLogE/oldLogE2 = -28, buffers cleared).
 	d.Reset()
-
-	return d
 }
 
 // SetPhaseInversionDisabled toggles stereo phase inversion during CELT decoding.
@@ -129,6 +144,7 @@ func (d *Decoder) Reset() {
 	d.rangeDecoder = nil
 	d.rangeDecoderScratch = rangecoding.Decoder{}
 	d.directOutPCM = nil
+	d.directOutAccum = false
 	d.decoderDREDState = decoderDREDState{}
 	d.rng = 0
 	d.prevStreamChannels = 0
@@ -172,7 +188,6 @@ func (d *Decoder) clearDecoderScratchForReset() {
 	clearInt32Cap(d.scratchAllocWork)
 	d.scratchBands.clearForReset()
 	d.scratchIMDCTF32.clearForReset()
-	d.scratchIMDCTF32R.clearForReset()
 	clearFloat32Cap(d.scratchSpecRF32)
 	clearFloat32Cap(d.scratchStereoF32)
 	clearFloat32Cap(d.scratchShortCoeffsF32)
@@ -204,13 +219,15 @@ func (s *bandDecodeScratch) clearForReset() {
 	clearNormCap(s.norm)
 	clearNormCap(s.lowband)
 	clearNormCap(s.coeffs)
-	clear(s.bandVectors)
-	clear(s.bandVectorsL)
-	clear(s.bandVectorsR)
-	for i := range s.bandStorage {
-		clearNormCap(s.bandStorage[i])
-		clearNormCap(s.bandStorageL[i])
-		clearNormCap(s.bandStorageR[i])
+	if lb := s.legacyBands; lb != nil {
+		clear(lb.bandVectors)
+		clear(lb.bandVectorsL)
+		clear(lb.bandVectorsR)
+		for i := range lb.bandStorage {
+			clearNormCap(lb.bandStorage[i])
+			clearNormCap(lb.bandStorageL[i])
+			clearNormCap(lb.bandStorageR[i])
+		}
 	}
 	clearInt32Cap(s.pvqPulses)
 	clearInt32Cap(s.pvqRefine)
@@ -222,8 +239,8 @@ func (s *bandDecodeScratch) clearForReset() {
 }
 
 func (s *imdctScratchF32) clearForReset() {
-	clearComplex64Cap(s.fftIn)
-	clearKissCpxCap(s.fftTmp)
+	clearFloat32Cap(s.fftIn)
+	clearFloat32Cap(s.fftTmp)
 	clearFloat32Cap(s.buf)
 	clearFloat32Cap(s.out)
 }
@@ -259,13 +276,5 @@ func clearByteCap(s []byte) {
 }
 
 func clearUint32Cap(s []uint32) {
-	clear(s[:cap(s)])
-}
-
-func clearComplex64Cap(s []complex64) {
-	clear(s[:cap(s)])
-}
-
-func clearKissCpxCap(s []kissCpx) {
 	clear(s[:cap(s)])
 }

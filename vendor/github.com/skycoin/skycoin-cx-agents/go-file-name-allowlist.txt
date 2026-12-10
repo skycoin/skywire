@@ -1,0 +1,4 @@
+# Go files that go-file-name-check.sh lets through with a name that is not
+# two or more lower-case words joined by hyphens, one path from the
+# repository root per line. The check fails on an entry that is fixed or
+# gone, so the list only shrinks. It is empty and should stay so.

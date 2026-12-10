@@ -104,3 +104,13 @@ func (s *Stack) afterLoad(context.Context) {
 		s.preservedNICs = make(map[tcpip.NICID]*nic)
 	}
 }
+
+// saveName is invoked by stateify.
+func (n *nic) saveName() string {
+	return n.Name()
+}
+
+// loadName is invoked by stateify.
+func (n *nic) loadName(_ context.Context, name string) {
+	n.setName(name)
+}
