@@ -11,10 +11,10 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"time"
 
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -29,8 +29,9 @@ type PtyFsMountRun func(ctx context.Context, mount visorconfig.PtyFsMount, dial 
 var ptyFsMountRetryMin = 5 * time.Second
 
 const (
-	ptyFsMountRetryMax = 5 * time.Minute
-	ptyFsMountStopWait = 5 * time.Second
+	ptyFsMountRetryMax     = 5 * time.Minute
+	ptyFsMountStopWait     = 5 * time.Second
+	ptyFsMountDmsgDialWait = 10 * time.Second
 )
 
 // ptyFsMounts is the set of running mounts, keyed by local directory.
@@ -146,12 +147,15 @@ func (v *Visor) ptyFsMountsReconcile(want []visorconfig.PtyFsMount) {
 func (v *Visor) ptyFsMountKeep(ctx context.Context, r *ptyFsMountRunning) {
 	defer close(r.done)
 	log := v.ptyFsMounts.log.WithField("dir", r.mount.Dir).WithField("pk", r.mount.PK.String())
-	addr := net.JoinHostPort(r.mount.PK.Hex(), strconv.Itoa(int(skyenv.DmsgPtyPort)))
 	dialDmsg := func() (net.Conn, error) {
 		if v.dmsgC == nil {
 			return nil, errors.New("dmsg client not available")
 		}
-		return v.dialDmsgHTTP(ctx, "tcp", addr)
+		// A dmsg stream: dialDmsgHTTP would try skynet first, whose forwarding
+		// mux mirrors only :80, so the peer would close a pty dial.
+		dctx, cancel := context.WithTimeout(ctx, ptyFsMountDmsgDialWait)
+		defer cancel()
+		return v.dmsgC.DialStream(dctx, dmsg.Addr{PK: r.mount.PK, Port: skyenv.DmsgPtyPort})
 	}
 	dialSkynet := func() (net.Conn, error) { return v.dialPortSkynet(ctx, r.mount.PK, skyenv.DmsgPtyPort) }
 	dial := dialDmsg
