@@ -136,3 +136,13 @@ func ptyFsMountTestDir(name string) string {
 	}
 	return "/mnt/" + name
 }
+
+// A saved skynet mount dials as the visor starts, before the transport
+// module is up: that must be an error the mount retries, not a panic.
+func TestPtyFsMountSkynetDialBeforeTransports(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	v := &Visor{}
+	_, err := v.dialPortSkynet(context.Background(), pk, 22)
+	require.Error(t, err)
+	require.Error(t, v.ensureFastTransport(pk))
+}

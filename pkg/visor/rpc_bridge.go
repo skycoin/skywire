@@ -215,6 +215,10 @@ func openDmsgStream(ctx context.Context, dmsgC *dmsg.Client, targetPK cipher.Pub
 // skynet dialer. ctx bounds the conn's life; the dial alone is capped at
 // bridgeDialTimeout.
 func (v *Visor) dialPortSkynet(ctx context.Context, targetPK cipher.PubKey, targetPort uint16) (net.Conn, error) {
+	// A saved pty fs mount starts dialing before the transport module is up.
+	if v.tpM == nil || v.router == nil {
+		return nil, errors.New("skynet not available yet")
+	}
 	dialCtx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(bridgeDialTimeout, cancel)
 	conn, err := skywireDialer{ensureTransport: v.ensureFastTransport}.DialStream(dialCtx, targetPK, targetPort)
