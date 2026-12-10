@@ -15,14 +15,4 @@ import (
 // that way, with TinyGo's own wasm loader.
 func registerCipherWasm() {
 	skycoinweb.RegisterCipherWasm(wasmtinygo.WasmFileGz, wasmtinygo.WasmExecJS)
-	cipherWasmRegistered = true
 }
-
-// cipherWasmRegistered records whether registerCipherWasm supplied a cipher.
-// skycoin-web keeps its own copy of this state unexported, so there is no way to
-// ask it from here; the alternative to tracking it is that a build silently
-// serving no cipher looks exactly like one that works.
-var cipherWasmRegistered bool
-
-// cipherWasmAvailable reports whether `skywire skycoin web` can serve a cipher.
-func cipherWasmAvailable() bool { return cipherWasmRegistered }

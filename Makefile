@@ -564,10 +564,9 @@ check-netview-wasm: ## Fail if the committed netview module differs from a fresh
 # github.com/0magnet/winbox-go, which the Go desk host links directly. To
 # update it: push winbox-go, then
 # `go get github.com/0magnet/winbox-go@main && go mod vendor` here.
-# embed-wallet was removed: the wallet is now served straight from the VENDORED
-# skycoin module's own embedded dist (skycoin-web/src/gui.DistFS, via
-# visor.WalletUIFS) — a skycoin vendor bump IS the wallet update; there is no
-# copied pkg/visor/static/wallet tree to sync (or forget to sync) anymore.
+# embed-wallet was removed: the wallet is skycoin's server rendered pages
+# (src/ui2) from the vendored skycoin module, so a skycoin bump is the wallet
+# update.
 
 tpviz-ui: ## Build transport visualizer TypeScript UI into pkg/tpviz/legacy for embedding
 	cd ./pkg/tpviz/ui && npm install && npm run build

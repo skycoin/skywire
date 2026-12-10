@@ -16,16 +16,13 @@ package visor
 import (
 	"errors"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/skycoin/skycoin/src/api"
-	skycoinweb "github.com/skycoin/skycoin/src/skycoin-web/src/gui"
 	skycoinui2 "github.com/skycoin/skycoin/src/ui2"
 
 	"github.com/skycoin/skywire/pkg/app/appserver/spec"
@@ -141,11 +138,11 @@ func walletNodeKey(node string) (string, bool) {
 var walletPagesWrites = map[string]bool{"/hw/list": true, "/tx/review": true, "/tx/broadcast": true}
 
 // walletPagesHandler is the pages and what they load relative to the mount:
-// the node API at api/, the cipher and the skycoin-web assets at assets/.
+// the node API at api/ and the cipher at assets/scripts/. ui2 serves its own
+// static files and favicon.
 func walletPagesHandler(fetch walletNodeFetch, csrf http.Handler) http.Handler {
 	node := walletPagesNodeAPI(fetch)
-	pages := skycoinui2.Handler(walletPagesNodeClient{api.HandlerClient(node, "localhost")},
-		skycoinui2.Options{Classic: "../../angular/#/wallet"})
+	pages := skycoinui2.Handler(walletPagesNodeClient{api.HandlerClient(node, "localhost")}, skycoinui2.Options{})
 	pages = api.CSPHandler(pages, walletPagesCSP)
 	cipher := (&Hypervisor{}).walletCipherHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,8 +161,6 @@ func walletPagesHandler(fetch walletNodeFetch, csrf http.Handler) http.Handler {
 			node.ServeHTTP(w, r)
 		case read && (p == "/assets/scripts/wasm_exec.js" || p == "/assets/scripts/skycoin-lite.wasm"):
 			cipher.ServeHTTP(w, r)
-		case read && (strings.HasPrefix(p, "/assets/") || p == "/favicon.ico"):
-			walletPagesAssets().ServeHTTP(w, r)
 		case read:
 			pages.ServeHTTP(w, r)
 		case r.Method == http.MethodPost && (strings.HasPrefix(p, "/bw/") || walletPagesWrites[p]):
@@ -179,16 +174,6 @@ func walletPagesHandler(fetch walletNodeFetch, csrf http.Handler) http.Handler {
 // walletPagesCSP is skycoin's policy for these pages, framed by the
 // hypervisor's own wallet tab.
 var walletPagesCSP = strings.Replace(api.ContentSecurityPolicy, "frame-ancestors 'none'", "frame-ancestors 'self'", 1)
-
-// walletPagesAssets serves the icons, QR code script and bip39 word list the
-// pages take from skycoin-web's build, embedded in the skycoin module.
-var walletPagesAssets = sync.OnceValue(func() http.Handler {
-	dist, err := fs.Sub(skycoinweb.DistFS, "dist")
-	if err != nil {
-		return http.NotFoundHandler()
-	}
-	return http.FileServerFS(dist)
-})
 
 // walletPagesNodeAPI forwards the node API to fetch, except the node's
 // wallet API, which would keep wallets and their seeds on the node.

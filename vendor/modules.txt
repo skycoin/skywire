@@ -1025,7 +1025,7 @@ github.com/sirupsen/logrus
 # github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14
 ## explicit
 github.com/skycoin/gltext
-# github.com/skycoin/skycoin v0.28.9-0.20261209192425-b5e1a0891e12
+# github.com/skycoin/skycoin v0.28.9-0.20261209235957-a26da25be8bc
 ## explicit; go 1.27.4
 github.com/skycoin/skycoin/cmd/explorer/commands
 github.com/skycoin/skycoin/cmd/newcoin/commands
@@ -1073,7 +1073,6 @@ github.com/skycoin/skycoin/src/readable
 github.com/skycoin/skycoin/src/skycoin
 github.com/skycoin/skycoin/src/skycoin-lite/wasm-tinygo
 github.com/skycoin/skycoin/src/skycoin-lite/wasmgz
-github.com/skycoin/skycoin/src/skycoin-web/src/gui
 github.com/skycoin/skycoin/src/skydex/chain
 github.com/skycoin/skycoin/src/skydex/db
 github.com/skycoin/skycoin/src/skydex/jobs
@@ -1084,6 +1083,7 @@ github.com/skycoin/skycoin/src/skydex/server
 github.com/skycoin/skycoin/src/skydex/walletaddr
 github.com/skycoin/skycoin/src/transaction
 github.com/skycoin/skycoin/src/ui2
+github.com/skycoin/skycoin/src/ui2/cipherwasm
 github.com/skycoin/skycoin/src/util/apputil
 github.com/skycoin/skycoin/src/util/buildinfo
 github.com/skycoin/skycoin/src/util/calvin

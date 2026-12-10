@@ -824,8 +824,8 @@ github.com/skycoin/encodertest v0.0.0-20190217072920-14c2e31898b9 h1:DElGw1Fhj4a
 github.com/skycoin/encodertest v0.0.0-20190217072920-14c2e31898b9/go.mod h1:OQz8NXVJUWEw7PWYASZ/1BIw5GXgVMTGvrCGDlZa9+k=
 github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14 h1:A3h5e2AIp7vQTrJGeM/t+/gHs54R0VJ1Gtdb5jFvqyQ=
 github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14/go.mod h1:Zy/QpZ0lNGam8oqDXU0wMeNe6yZbTnMueJrz8CeAzt8=
-github.com/skycoin/skycoin v0.28.9-0.20261209192425-b5e1a0891e12 h1:H2gnxP20pEPvNzLVeeNQIY3wxeM3FZv9AVMaiKMcRYY=
-github.com/skycoin/skycoin v0.28.9-0.20261209192425-b5e1a0891e12/go.mod h1:/SI8YvGUYr/iYMoTsVaavU7OGH6NyJXbQ+rNy6F5NTw=
+github.com/skycoin/skycoin v0.28.9-0.20261209235957-a26da25be8bc h1:QluU6Q8Qg7lUpovisoWWs2bTOIWM+HjB8p1qeEf36ig=
+github.com/skycoin/skycoin v0.28.9-0.20261209235957-a26da25be8bc/go.mod h1:/SI8YvGUYr/iYMoTsVaavU7OGH6NyJXbQ+rNy6F5NTw=
 github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261205195303-cf665ec60a4b h1:MuJdnm1HDg7x3MxOCl91gvd00a22ebAluFS/jdZ9VIc=
 github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261205195303-cf665ec60a4b/go.mod h1:R7NyMYhks9G7GX+tFqjWrpjo4X2gqq/AzU721NGZSHA=
 github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261208054453-4f1214e28d7c h1:QeKDQRG0u3TCnzrtYLUVvdpLGenryZFgzTPcyoRECnc=

@@ -20,18 +20,23 @@ templ Layout(title, nav string) {
 				<meta name="twitter:card" content="summary_large_image"/>
 				<meta name="twitter:image" content={ From(ctx).Card }/>
 			}
-			<link rel="icon" href={ From(ctx).Root + "favicon.ico" }/>
+			<link rel="icon" href={ Asset("favicon.ico") }/>
 			<script src={ Asset("theme.js") }></script>
 			<link rel="stylesheet" href={ Asset("ui2.css") }/>
 			<script src={ Asset("htmx.min.js") } defer></script>
 			<script src={ Asset("ui2.js") } defer></script>
 			<script src={ Asset("hw.js") } defer></script>
 			<script src={ Asset("bw.js") } defer></script>
+			<script src={ Asset("price.js") } defer></script>
 		</head>
-		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-cached={ T(ctx, "history.cached") } data-insecure={ T(ctx, "bw.insecure") } data-csrf={ From(ctx).Root + "api/v1/csrf" } data-build={ From(ctx).Build }>
+		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-cached={ T(ctx, "history.cached") } data-insecure={ T(ctx, "bw.insecure") } data-csrf={ From(ctx).Root + "api/v1/csrf" } data-build={ From(ctx).Build }
+			if From(ctx).Price.ID != "" {
+				data-price-id={ From(ctx).Price.ID } data-price-source={ From(ctx).Price.SourceName() } data-msg-usd={ T(ctx, "price.usd") } data-msg-usd-total={ T(ctx, "price.usd-total") } data-msg-usd-note={ T(ctx, "price.note") }
+			}
+		>
 			<header class="top">
 				<a class="brand" href="./">
-					<img src={ From(ctx).Root + "assets/icons/icon-192.png" } alt="" width="32" height="32"/>
+					<img src={ Asset("icon-192.png") } alt="" width="32" height="32"/>
 					<span>{ T(ctx, "app.name") }</span>
 				</a>
 				<button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="top-menu" aria-label={ T(ctx, "ui2.menu") } data-menu-toggle><span class="mi">menu</span></button>
@@ -63,7 +68,6 @@ templ Layout(title, nav string) {
 							}
 						</select>
 						<button class="icon-btn" type="button" data-theme-toggle title={ T(ctx, "ui2.theme") } aria-label={ T(ctx, "ui2.theme") }><span class="mi">brightness_6</span></button>
-						<a class="btn sm" href={ templ.URL(From(ctx).Classic) }>{ T(ctx, "ui2.classic") }</a>
 					</div>
 				</div>
 			</header>
@@ -93,7 +97,7 @@ templ ErrorBox(msg string) {
 templ WalletAPIOff() {
 	<div class="alert warn">
 		<p>{ T(ctx, "wallets.api-off") }</p>
-		<p><a class="btn primary" href={ templ.URL(From(ctx).Classic) }>{ T(ctx, "ui2.classic") }</a></p>
+		<p><a class="btn primary" href="./">{ T(ctx, "nav.wallets") }</a></p>
 	</div>
 }
 
