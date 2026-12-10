@@ -19,6 +19,7 @@ package visor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -101,6 +102,9 @@ func (v *Visor) TransportRPCCall(remotePK cipher.PubKey, method string, args jso
 // peer from stalling the caller for the full address-resolver
 // retrier budget.
 func (v *Visor) ensureFastTransport(remotePK cipher.PubKey) error {
+	if v.tpM == nil {
+		return errors.New("transport manager not available yet")
+	}
 	if hasFastTransportTo(v.tpM, remotePK) {
 		return nil
 	}
