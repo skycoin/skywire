@@ -13818,6 +13818,9 @@
           return;
         }
         if (this._isGroupHidden(gid, tsNano != null ? String(tsNano) : '')) return; // hidden-for-me
+        // The visor can deliver a message again (backfill, resubscribe), and
+        // history may already hold it. The feed timestamp identifies it.
+        if (tsNano != null && (this.messages[gid] || []).some(m => m.tsNano != null && String(m.tsNano) === String(tsNano))) return;
         // A group file reference carries the same additive file_* fields as a
         // DM file event, so fileFromSSE builds the descriptor (its .from = the
         // sender, which powers the re-request link when the bytes aren't held).
