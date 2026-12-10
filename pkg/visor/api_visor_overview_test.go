@@ -15,6 +15,7 @@ func TestOverviewListsEachConnectedHypervisorOnce(t *testing.T) {
 		connectedHypervisors: map[cipher.PubKey]bool{hvPK: true},
 		initLock:             new(sync.RWMutex),
 	}
+	linkServing(v, hvPK)
 	overview, err := v.Overview()
 	if err != nil {
 		t.Fatal(err)

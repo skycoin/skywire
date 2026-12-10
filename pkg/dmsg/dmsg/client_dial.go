@@ -56,7 +56,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 	// Client.dialFail): a persistently unreachable destination otherwise costs
 	// every periodic caller the full dial ladder — stream attempts across all
 	// existing sessions plus new-session noise handshakes — every tick.
-	if failErr, backing := ce.dialFailCheck(addr.PK); backing {
+	if failErr, backing := ce.dialFailFastCheck(ctx, addr.PK); backing {
 		return nil, failErr
 	}
 
@@ -786,6 +786,25 @@ type serverSweepKey struct{}
 // holds no session to. That is the one case the normal ladder cannot reach.
 func WithServerSweep(ctx context.Context) context.Context {
 	return context.WithValue(ctx, serverSweepKey{}, true)
+}
+
+type dialFailBackoffOffKey struct{}
+
+// WithoutDialFailBackoff makes DialStream try the ladder even inside the
+// destination's failure-backoff window. It is for a caller that already paces
+// its own redials to one peer it expects back soon, such as a visor redialing
+// a hypervisor that just restarted.
+func WithoutDialFailBackoff(ctx context.Context) context.Context {
+	return context.WithValue(ctx, dialFailBackoffOffKey{}, true)
+}
+
+// dialFailFastCheck is dialFailCheck unless ctx opted out with
+// WithoutDialFailBackoff.
+func (ce *Client) dialFailFastCheck(ctx context.Context, dst cipher.PubKey) (error, bool) {
+	if off, _ := ctx.Value(dialFailBackoffOffKey{}).(bool); off {
+		return nil, false
+	}
+	return ce.dialFailCheck(dst)
 }
 
 // serverSweepEnabled reports whether ctx opted into the sweep.
