@@ -5,6 +5,7 @@ package cliptyfs
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -29,8 +30,11 @@ func mountsSave(cmd *cobra.Command, m visorconfig.PtyFsMount) error {
 		return fmt.Errorf("ptyfs: %w", err)
 	}
 	if err := visorapi.PtyFsMountsWrite(c, visorapi.PtyFsMountsUpsert(mounts, m)); err != nil {
+		if m.Transport != "" && strings.Contains(err.Error(), `unknown field "transport"`) {
+			return fmt.Errorf("ptyfs: this visor predates saved mount transports; update it or save with --transport auto: %w", err)
+		}
 		return fmt.Errorf("ptyfs: %w", err)
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: saved %s -> %s (remote-root=%s); the visor mounts it now and at every start\n", m.Dir, m.PK, mountRemoteRootOf(m))
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: saved %s -> %s (remote-root=%s, transport=%s); the visor mounts it now and at every start\n", m.Dir, m.PK, mountRemoteRootOf(m), mountTransportOf(m))
 	return err
 }

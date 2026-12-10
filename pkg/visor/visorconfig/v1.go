@@ -1091,7 +1091,16 @@ type PtyFsMount struct {
 	Dir        string        `json:"dir"`
 	RemoteRoot string        `json:"remote_root,omitempty"`
 	ReadOnly   bool          `json:"read_only,omitempty"`
+	// Transport is "dmsg", "skynet", or empty for auto (skynet, then dmsg).
+	Transport string `json:"transport,omitempty"`
 }
+
+// PtyFsMount transports.
+const (
+	PtyFsMountTransportAuto   = "auto"
+	PtyFsMountTransportDmsg   = "dmsg"
+	PtyFsMountTransportSkynet = "skynet"
+)
 
 // PtyFsMountsUpdate replaces pty_fs_mounts and writes the config.
 func (v1 *V1) PtyFsMountsUpdate(mounts []PtyFsMount) error {

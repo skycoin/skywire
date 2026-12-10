@@ -80,7 +80,7 @@ func init() {
 	RootCmd.PersistentFlags().StringVarP(&ptyfsDefPort, "port", "p", "2022",
 		"default port when the destination omits one (e.g. '<pk>@host' resolves to <pk>@host:<port>)")
 	RootCmd.PersistentFlags().StringVar(&ptyfsTransport, "transport", internal.TransportAuto,
-		"transport: auto|dmsg (via-visor) | tcp (direct, needs a <pk>@host:port target); skynet is not wired, --standalone forces standalone-dmsg")
+		"transport: auto (via-visor, skynet then dmsg) | dmsg | skynet (via-visor) | tcp (direct, needs a <pk>@host:port target); --standalone forces standalone-dmsg")
 	RootCmd.PersistentFlags().BoolVar(&ptyfsVisorKey, "visor-key", true,
 		"borrow the local visor's SK from "+visorconfig.SkywireConfig()+" for the tcp noise handshake (default true; --sk wins)")
 	_ = RootCmd.PersistentFlags().MarkHidden("no-visor-key") //nolint:errcheck

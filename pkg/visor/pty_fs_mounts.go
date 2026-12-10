@@ -73,6 +73,11 @@ func ptyFsMountsValidate(mounts []visorconfig.PtyFsMount) error {
 		if !filepath.IsAbs(m.Dir) {
 			return fmt.Errorf("pty fs mount dir %q is not an absolute path", m.Dir)
 		}
+		switch m.Transport {
+		case "", visorconfig.PtyFsMountTransportAuto, visorconfig.PtyFsMountTransportDmsg, visorconfig.PtyFsMountTransportSkynet:
+		default:
+			return fmt.Errorf("pty fs mount transport %q: want auto, dmsg or skynet", m.Transport)
+		}
 		d := filepath.Clean(m.Dir)
 		if seen[d] {
 			return fmt.Errorf("two pty fs mounts at %s", d)
@@ -142,11 +147,30 @@ func (v *Visor) ptyFsMountKeep(ctx context.Context, r *ptyFsMountRunning) {
 	defer close(r.done)
 	log := v.ptyFsMounts.log.WithField("dir", r.mount.Dir).WithField("pk", r.mount.PK.String())
 	addr := net.JoinHostPort(r.mount.PK.Hex(), strconv.Itoa(int(skyenv.DmsgPtyPort)))
-	dial := func() (net.Conn, error) {
+	dialDmsg := func() (net.Conn, error) {
 		if v.dmsgC == nil {
 			return nil, errors.New("dmsg client not available")
 		}
 		return v.dialDmsgHTTP(ctx, "tcp", addr)
+	}
+	dialSkynet := func() (net.Conn, error) { return v.dialPortSkynet(ctx, r.mount.PK, skyenv.DmsgPtyPort) }
+	dial := dialDmsg
+	switch r.mount.Transport {
+	case visorconfig.PtyFsMountTransportSkynet:
+		dial = dialSkynet
+	case "", visorconfig.PtyFsMountTransportAuto:
+		// As `pty exec` does: skynet first, then dmsg.
+		dial = func() (net.Conn, error) {
+			conn, err := dialSkynet()
+			if err == nil {
+				return conn, nil
+			}
+			conn, derr := dialDmsg()
+			if derr != nil {
+				return nil, fmt.Errorf("skynet: %v; dmsg: %w", err, derr)
+			}
+			return conn, nil
+		}
 	}
 	wait := ptyFsMountRetryMin
 	for {

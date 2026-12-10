@@ -36,7 +36,6 @@ import (
 	"github.com/spf13/cobra"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
-	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
@@ -102,32 +101,36 @@ selected by the target shape and the --standalone flag:
                           skywire cli pty fs mount <pk>@1.2.3.4:2022 ~/mnt/peer
 
 Unified transport (--transport, default auto):
-  auto|dmsg  via-visor bridge (default). dmsg://<pk> selects it too.
+  auto       via-visor, skynet first, then dmsg, as 'pty exec' does.
+  dmsg       via-visor over dmsg. dmsg://<pk> selects it too.
+  skynet     via-visor over a skynet route. skynet://<pk> selects it too.
   tcp        direct-TCP; a <pk>@host:port target (or tcp://<pk>@host:port)
              selects it automatically.
-  skynet     not wired yet (no skynet-via-visor sftp bridge) — errors.
 --standalone still forces the dmsg-standalone client path on a bare <pk>.
 A target scheme that disagrees with an explicit --transport errors.
 
 Runs in the foreground. Send SIGINT (Ctrl-C) or SIGTERM to unmount
 and exit. With --persist the mount is saved in the visor config instead,
-and the visor process mounts it now and at every start (bare <pk> only).
-List or remove saved mounts with 'pty fs mounts'.`,
+with its transport, and the visor process mounts it now and at every
+start (auto, dmsg or skynet only). List or remove saved mounts with
+'pty fs mounts'.`,
 	Args:                  cobra.ExactArgs(2),
 	SilenceErrors:         true,
 	SilenceUsage:          true,
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		target := args[0]
 		mountpoint := args[1]
+		eff, rest, err := mountTransportResolve(args[0], cmd.Flags().Changed("transport"))
+		if err != nil {
+			return err
+		}
 
 		if mountPersist {
-			if mountStandalone || ptyfsTransport == internal.TransportTCP {
+			if mountStandalone || eff == internal.TransportTCP {
 				return fmt.Errorf("ptyfs: --persist mounts through the visor; it takes no --standalone or tcp transport")
 			}
-			_, rest := internal.SplitTargetScheme(target)
-			m, err := mountsEntry(rest, mountpoint, mountRemoteRoot, mountReadOnly)
+			m, err := mountsEntry(rest, mountpoint, mountRemoteRoot, mountReadOnly, eff)
 			if err != nil {
 				return err
 			}
@@ -145,19 +148,6 @@ List or remove saved mounts with 'pty fs mounts'.`,
 		ctx, cancel := cmdutil.SignalContext(cmd.Context(), nil)
 		defer cancel()
 
-		// A <scheme>:// prefix selects the transport; a bare
-		// <pk>@host:port still implies tcp. dmsg://<pk> is via-visor (or
-		// dmsg-standalone with --standalone); skynet is not wired here.
-		scheme, rest := internal.SplitTargetScheme(target)
-		targetScheme := scheme
-		if targetScheme == "" && strings.Contains(rest, "@") {
-			targetScheme = internal.TransportTCP
-		}
-		eff, err := internal.ResolveTransport(ptyfsTransport, cmd.Flags().Changed("transport"), targetScheme)
-		if err != nil {
-			return fmt.Errorf("ptyfs: %w", err)
-		}
-
 		// --visor-key is canonical; --no-visor-key is the hidden opt-out
 		// alias. --visor-key wins when both are set. Consulted only on
 		// the direct-TCP path — the dmsg paths never borrow the visor key
@@ -168,9 +158,6 @@ List or remove saved mounts with 'pty fs mounts'.`,
 		}
 
 		switch eff {
-		case internal.TransportSkynet:
-			return fmt.Errorf("ptyfs: --transport skynet not wired yet (no skynet-via-visor sftp bridge); use dmsg|auto (via-visor), --standalone (dmsg-standalone), or tcp")
-
 		case internal.TransportTCP:
 			// standalone-tcp: direct noise-XK TCP to the peer's pty-host.
 			if mountStandalone {
@@ -186,8 +173,11 @@ List or remove saved mounts with 'pty fs mounts'.`,
 			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s@%s (tcp)", rPK, addr), mountFlagOptions())
 
 		default:
-			// via-visor (auto/dmsg) or dmsg-standalone (--standalone).
+			// via-visor (auto/dmsg/skynet) or dmsg-standalone (--standalone).
 			if mountStandalone {
+				if eff == internal.TransportSkynet {
+					return fmt.Errorf("ptyfs: --standalone dials over dmsg; skynet goes through the local visor")
+				}
 				// dmsg-standalone: ephemeral dmsg client. NEVER the visor
 				// SK here — a second client registering the visor's PK
 				// collides with the running visor in dmsg discovery.
@@ -205,27 +195,14 @@ List or remove saved mounts with 'pty fs mounts'.`,
 				return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (dmsg-standalone)", rPK), mountFlagOptions())
 			}
 
-			// via-visor: bridge through the LOCAL visor's authorized dmsg
-			// client to the peer's dmsgpty (port 22). No CLI key needs
-			// whitelisting and there's no discovery collision — the visor
-			// (e.g. the hypervisor) is already authorized to the peer.
+			// via-visor: the LOCAL visor opens the stream to the peer's
+			// pty port (22) as itself, over dmsg or a skynet route. No CLI
+			// key needs whitelisting and there's no discovery collision.
 			rPK, err := parseBarePK(rest)
 			if err != nil {
 				return err
 			}
-			dial := func() (io.ReadWriteCloser, error) {
-				conn, err := clirpc.BridgeConn(0 /* dmsg */, rPK, skyenv.DmsgPtyPort)
-				if err != nil {
-					return nil, fmt.Errorf("ptyfs: via-visor bridge (is the local visor running? add --standalone for a visorless dmsg dial): %w", err)
-				}
-				rwc, err := pty.OpenSftpConn(conn)
-				if err != nil {
-					_ = conn.Close() //nolint:errcheck,gosec
-					return nil, err
-				}
-				return rwc, nil
-			}
-			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (via-visor)", rPK), mountFlagOptions())
+			return runMount(ctx, bridgeSftpDial(eff, rPK), rPK, mountpoint, fmt.Sprintf("%s (via-visor %s)", rPK, eff), mountFlagOptions())
 		}
 	},
 }
@@ -509,31 +486,21 @@ func (r *sftpRoot) openFile(p string, flags int) (*sftpHandle, error) {
 	return h, nil
 }
 
-// sftpNode is one inode in the FUSE tree. relPath is the path
-// relative to the mount's remoteRoot; the absolute remote path is
-// joined on demand to keep the node small and to make rename / move
-// work without rewriting every descendant.
+// sftpNode is one inode in the FUSE tree. Its remote path comes from the
+// inode tree on every call, so a rename moves it and all its descendants.
 type sftpNode struct {
 	fs.Inode
-	root    *sftpRoot
-	relPath string
+	root *sftpRoot
 }
 
 // remotePath returns the absolute remote path this inode refers to.
 func (n *sftpNode) remotePath() string {
-	if n.relPath == "" {
-		return n.root.remoteRoot
-	}
-	return path.Join(n.root.remoteRoot, n.relPath)
+	return path.Join(n.root.remoteRoot, n.Path(nil))
 }
 
-// childRelPath joins this node's relPath with name without leaving
-// the relative-root invariant intact.
+// childRelPath is the path of child name relative to the mount's remoteRoot.
 func (n *sftpNode) childRelPath(name string) string {
-	if n.relPath == "" {
-		return name
-	}
-	return path.Join(n.relPath, name)
+	return path.Join(n.Path(nil), name)
 }
 
 // fillAttrFromFileInfo copies sftp.FileInfo attrs into a fuse.Attr.
@@ -579,7 +546,7 @@ func (n *sftpNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 		return nil, sftpToErrno(err)
 	}
 	fillAttrFromFileInfo(fi, &out.Attr)
-	child := &sftpNode{root: n.root, relPath: rel}
+	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), 0
 }
@@ -647,7 +614,7 @@ func (n *sftpNode) Create(ctx context.Context, name string, flags uint32, mode u
 		return nil, nil, 0, sftpToErrno(err)
 	}
 	fillAttrFromFileInfo(fi, &out.Attr)
-	child := &sftpNode{root: n.root, relPath: rel}
+	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), h, 0, 0
 }
@@ -666,7 +633,7 @@ func (n *sftpNode) Mkdir(ctx context.Context, name string, mode uint32, out *fus
 		return nil, sftpToErrno(err)
 	}
 	fillAttrFromFileInfo(fi, &out.Attr)
-	child := &sftpNode{root: n.root, relPath: rel}
+	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), 0
 }

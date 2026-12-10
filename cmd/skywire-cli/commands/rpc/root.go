@@ -69,6 +69,14 @@ var (
 // import of the visor package's internal constants.
 const dmsgBridgeMagic = "SKYBRI"
 
+// Bridge scheme bytes for BridgeConn, matching pkg/visor/rpc_bridge.go.
+const (
+	// BridgeSchemeDmsg reaches the port over a dmsg stream.
+	BridgeSchemeDmsg byte = 0
+	// BridgeSchemePortSkynet reaches the port over a skynet route, as `pty exec --transport skynet` does.
+	BridgeSchemePortSkynet byte = 3
+)
+
 // getDefaultRPCAddr returns the RPC address from environment variable or the default value
 func getDefaultRPCAddr() string {
 	if addr := os.Getenv(RPCAddrEnvVar); addr != "" {
