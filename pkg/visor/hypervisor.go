@@ -51,8 +51,10 @@ type Conn struct {
 	PtyUI *dmsgPtyUI
 }
 type Hypervisor struct {
-	c            visorconfig.HypervisorConfig
-	visor        *Visor
+	c     visorconfig.HypervisorConfig
+	visor *Visor
+	// ptyFsFiles are the pty fs documents the app has open.
+	ptyFsFiles   ptyFsOpenFiles
 	remoteVisors map[cipher.PubKey]Conn // connected remote visors to hypervisor
 	dmsgC        *dmsg.Client
 	users        *usermanager.UserManager
@@ -952,6 +954,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Get("/visors/{pk}/health", hv.getHealth())
 				hv.mailRoutes(r)
 				hv.contactsRoutes(r)
+				hv.ptyFsRoutes(r)
 				r.Get("/visors/{pk}/apps", hv.getApps())
 				r.Get("/visors/{pk}/apps/{app}", hv.getApp())
 				r.Put("/visors/{pk}/apps/{app}", hv.putApp())
