@@ -509,31 +509,21 @@ func (r *sftpRoot) openFile(p string, flags int) (*sftpHandle, error) {
 	return h, nil
 }
 
-// sftpNode is one inode in the FUSE tree. relPath is the path
-// relative to the mount's remoteRoot; the absolute remote path is
-// joined on demand to keep the node small and to make rename / move
-// work without rewriting every descendant.
+// sftpNode is one inode in the FUSE tree. Its remote path comes from the
+// inode tree on every call, so a rename moves it and all its descendants.
 type sftpNode struct {
 	fs.Inode
-	root    *sftpRoot
-	relPath string
+	root *sftpRoot
 }
 
 // remotePath returns the absolute remote path this inode refers to.
 func (n *sftpNode) remotePath() string {
-	if n.relPath == "" {
-		return n.root.remoteRoot
-	}
-	return path.Join(n.root.remoteRoot, n.relPath)
+	return path.Join(n.root.remoteRoot, n.Path(nil))
 }
 
-// childRelPath joins this node's relPath with name without leaving
-// the relative-root invariant intact.
+// childRelPath is the path of child name relative to the mount's remoteRoot.
 func (n *sftpNode) childRelPath(name string) string {
-	if n.relPath == "" {
-		return name
-	}
-	return path.Join(n.relPath, name)
+	return path.Join(n.Path(nil), name)
 }
 
 // fillAttrFromFileInfo copies sftp.FileInfo attrs into a fuse.Attr.
@@ -579,7 +569,7 @@ func (n *sftpNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 		return nil, sftpToErrno(err)
 	}
 	fillAttrFromFileInfo(fi, &out.Attr)
-	child := &sftpNode{root: n.root, relPath: rel}
+	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), 0
 }
@@ -647,7 +637,7 @@ func (n *sftpNode) Create(ctx context.Context, name string, flags uint32, mode u
 		return nil, nil, 0, sftpToErrno(err)
 	}
 	fillAttrFromFileInfo(fi, &out.Attr)
-	child := &sftpNode{root: n.root, relPath: rel}
+	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), h, 0, 0
 }
@@ -666,7 +656,7 @@ func (n *sftpNode) Mkdir(ctx context.Context, name string, mode uint32, out *fus
 		return nil, sftpToErrno(err)
 	}
 	fillAttrFromFileInfo(fi, &out.Attr)
-	child := &sftpNode{root: n.root, relPath: rel}
+	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), 0
 }
