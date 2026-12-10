@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -77,4 +78,36 @@ func TestRedactHostBridgeSecret(t *testing.T) {
 	var back visorconfig.V1
 	require.NoError(t, json.Unmarshal(out, &back), "the redacted config must stay valid JSON")
 	require.Equal(t, "ws://127.0.0.1:3438/t", back.HostBridge.URL)
+}
+
+// The PQ seeds never leave the process through the runtime-config view, the
+// rest of the view stays valid JSON, and a save of that view keeps the seeds.
+func TestSetRuntimeConfig_PQSeedsRedactionRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "skywire-config.json")
+	_, sk := cipher.GenerateKeyPair()
+	common, err := visorconfig.NewCommon(nil, path, &sk)
+	require.NoError(t, err)
+	seeds, _, err := pqidentity.SeedsGenerate()
+	require.NoError(t, err)
+	common.PQSeeds = seeds
+	conf := &visorconfig.V1{Common: common}
+	initial, err := json.MarshalIndent(conf, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, initial, 0o600))
+	v := &Visor{conf: conf}
+
+	got, err := v.GetRuntimeConfig()
+	require.NoError(t, err)
+	for _, secret := range []string{seeds.MLKEM, seeds.MLDSA, "pq_seeds", sk.Hex()} {
+		require.NotContains(t, string(got), secret)
+	}
+	var view map[string]any
+	require.NoError(t, json.Unmarshal(got, &view), "the redacted view is still JSON")
+
+	require.NoError(t, v.SetRuntimeConfig(got))
+	reread, err := visorconfig.ReadFile(path)
+	require.NoError(t, err)
+	require.NotNil(t, reread.PQSeeds)
+	require.Equal(t, *seeds, *reread.PQSeeds, "the seeds are re-injected on save")
 }

@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/pqbinding"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/router"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/transport"
@@ -26,6 +28,9 @@ var (
 	ErrNotImplemented = errors.New("not implemented")
 	// ErrNoPQBinding occurs when the visor publishes no post-quantum binding. The visor log says why.
 	ErrNoPQBinding = errors.New("this visor publishes no pq binding; see the visor log for the reason")
+	// ErrPQSeedsNotStored occurs when discovery accepted a rebind but the visor
+	// could not write the new seeds to its config.
+	ErrPQSeedsNotStored = errors.New("discovery accepted the pq rebind but the new seeds could not be written to the config")
 )
 
 type AppLogsRequest struct {
@@ -725,4 +730,13 @@ type SkychatHTTPOut struct {
 	Status  int
 	Headers map[string][]string
 	Body    []byte
+}
+
+// PQRebindIn carries a rebind prepared by the CLI: the new seeds, and the
+// proof made with the recovery key, which itself never reaches the visor.
+type PQRebindIn struct {
+	Seeds             pqidentity.Seeds
+	Replaced          pqbinding.Digest
+	RecoveryKey       []byte
+	RecoverySignature []byte
 }

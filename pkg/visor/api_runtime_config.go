@@ -47,11 +47,15 @@ var topLevelSKRe = regexp.MustCompile(`(?m)^  "sk": "[0-9a-fA-F]*",?\n`)
 // field, so dropping the line leaves valid JSON.
 var hostBridgeSecretRe = regexp.MustCompile(`(?m)^    "secret": "[0-9a-fA-F]*",\n`)
 
-// redactSecrets removes the visor's secret key and its host bridge pairing
-// secret from a marshaled config, so neither leaves the process via the
+// pqSeedsRe matches the top-level "pq_seeds" object of a 2-space-indented
+// rendering. It is never the last field, so dropping it leaves valid JSON.
+var pqSeedsRe = regexp.MustCompile(`(?m)^  "pq_seeds": \{\n(?:    .*\n)*  \},\n`)
+
+// redactSecrets removes the visor's secret key, its PQ seeds and its host bridge pairing
+// secret from a marshaled config, so none of them leaves the process via the
 // runtime-config view.
 func redactSecrets(b []byte) []byte {
-	return hostBridgeSecretRe.ReplaceAll(topLevelSKRe.ReplaceAll(b, nil), nil)
+	return pqSeedsRe.ReplaceAll(hostBridgeSecretRe.ReplaceAll(topLevelSKRe.ReplaceAll(b, nil), nil), nil)
 }
 
 // SetRuntimeConfig validates and writes the visor's on-disk config.
@@ -92,6 +96,11 @@ func (v *Visor) SetRuntimeConfig(rawJSON []byte) error {
 	// The pairing secret is redacted the same way, so keep the running one.
 	if newConf.HostBridge != nil && newConf.HostBridge.Secret == "" && v.conf.HostBridge != nil && v.conf.HostBridge.Secret != "" {
 		newConf.HostBridge.Secret = v.conf.HostBridge.Secret
+		preservedSK = true
+	}
+	// The PQ seeds are redacted the same way and belong to the unchanged key.
+	if newConf.PQSeeds == nil && v.conf.PQSeeds != nil {
+		newConf.PQSeeds = v.conf.PQSeeds
 		preservedSK = true
 	}
 	if newConf.SK.Null() && !v.conf.SK.Null() {

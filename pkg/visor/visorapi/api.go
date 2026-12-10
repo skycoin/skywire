@@ -88,6 +88,9 @@ type Node interface {
 	Ports() (map[string]PortDetail, error)
 	// PQBinding returns the post-quantum binding the visor publishes in dmsg discovery.
 	PQBinding() (*pqbinding.Binding, error)
+	// PQRebind replaces the visor's PQ binding through its recovery key and
+	// stores the new seeds in its config (docs/design/pq-identity.md §5).
+	PQRebind(in *PQRebindIn) (*pqbinding.Binding, error)
 	SetRewardAddress(string) (string, error)
 	// SetSingleRewardAddress sets a single address with the opt-in, refusing one that has sent coins.
 	SetSingleRewardAddress(string) (string, error)

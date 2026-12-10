@@ -45,7 +45,7 @@ func pqBindingForTest(t *testing.T, sk cipher.SecKey) *pqbinding.Binding {
 	require.NoError(t, err)
 	dsa, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	require.NoError(t, err)
-	b, err := pqbinding.New(sk, kem.EncapsulationKey().Bytes(), dsa.PublicKey().Bytes(), pqbinding.Digest{1}, time.Now())
+	b, err := pqbinding.New(sk, dsa, kem.EncapsulationKey().Bytes(), pqbinding.Digest{1})
 	require.NoError(t, err)
 	return b
 }
@@ -100,8 +100,12 @@ func TestEntryPQBindingCheckRejects(t *testing.T) {
 	e := NewClientEntry(pk, 0, nil)
 
 	e.PQBinding = pqBindingForTest(t, sk)
-	e.PQBinding.Timestamp++
+	e.PQBinding.RecoveryDigest[0] ^= 1
 	require.ErrorIs(t, e.PQBindingCheck(), ErrValidationPQBinding)
+
+	e.PQBinding = pqBindingForTest(t, sk)
+	e.PQBinding.MLDSASignature = nil
+	require.ErrorIs(t, e.PQBindingCheck(), ErrValidationPQBinding, "a binding without its ML-DSA self-signature")
 
 	_, otherSK := cipher.GenerateKeyPair()
 	e.PQBinding = pqBindingForTest(t, otherSK)

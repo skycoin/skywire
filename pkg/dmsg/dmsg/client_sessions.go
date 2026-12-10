@@ -16,6 +16,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 )
 
 // EnsureAndObtainSession attempts to obtain a session.
@@ -1012,4 +1013,28 @@ func (ce *Client) logSessionEnd(dSes ClientSession, started time.Time, err error
 		WithField("lived", time.Since(started).Round(time.Second).String()).
 		WithError(err).
 		Info("dmsg session ended: " + reason)
+}
+
+// PQRebind sends rebind to the primary discovery (docs/design/pq-identity.md
+// §5). Once the discovery accepts it, this client publishes the new binding.
+func (ce *Client) PQRebind(ctx context.Context, rebind *pqbinding.Rebind) error {
+	ce.convMx.RLock()
+	live := ce.liveDisc
+	ce.convMx.RUnlock()
+	var rebinder disc.PQRebinder
+	for _, dc := range []disc.APIClient{live, ce.dc} {
+		if r, ok := dc.(disc.PQRebinder); ok {
+			rebinder = r
+			break
+		}
+	}
+	if rebinder == nil {
+		return errors.New("this dmsg client's discovery cannot take a pq rebind")
+	}
+	if err := rebinder.PQRebind(ctx, rebind); err != nil {
+		return err
+	}
+	ce.SetPQBinding(rebind.Binding)
+	ce.nudgeEntryUpdate()
+	return nil
 }

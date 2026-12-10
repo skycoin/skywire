@@ -83,6 +83,15 @@ var (
 		ErrValidationUnspecifiedServerAddress.Error(): ErrValidationUnspecifiedServerAddress,
 		ErrValidationPQBinding.Error():                ErrValidationPQBinding,
 		ErrPQBindingConflict.Error():                  ErrPQBindingConflict,
+		pqbinding.ErrRebindStale.Error():              pqbinding.ErrRebindStale,
+		pqbinding.ErrRebindRecoveryKey.Error():        pqbinding.ErrRebindRecoveryKey,
+		pqbinding.ErrRebindRecoveryReused.Error():     pqbinding.ErrRebindRecoveryReused,
+		pqbinding.ErrRebindSignature.Error():          pqbinding.ErrRebindSignature,
+		pqbinding.ErrRebindPK.Error():                 pqbinding.ErrRebindPK,
+		pqbinding.ErrSignature.Error():                pqbinding.ErrSignature,
+		pqbinding.ErrMLDSASignature.Error():           pqbinding.ErrMLDSASignature,
+		pqbinding.ErrLabel.Error():                    pqbinding.ErrLabel,
+		pqbinding.ErrKeySize.Error():                  pqbinding.ErrKeySize,
 	}
 )
 

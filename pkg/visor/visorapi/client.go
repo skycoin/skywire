@@ -2885,3 +2885,12 @@ func (rc *rpcClient) PQBinding() (*pqbinding.Binding, error) {
 	}
 	return out, nil
 }
+
+// PQRebind calls PQRebind.
+func (rc *rpcClient) PQRebind(in *PQRebindIn) (*pqbinding.Binding, error) {
+	out := new(pqbinding.Binding)
+	if err := rc.Call("PQRebind", in, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

@@ -2,27 +2,27 @@
 //
 // A binding ties a post-quantum identity to a secp256k1 key: the ML-KEM-768
 // encapsulation key, the ML-DSA-65 public key and the digest of an offline
-// recovery key, signed by the secp256k1 key. Design: docs/design/pq-identity.md §3 and §5.
+// recovery key, signed by the secp256k1 key and by the bound ML-DSA key.
+// Design: docs/design/pq-identity.md §3 and §5.
 package pqbinding
 
 import (
 	"bytes"
+	"crypto/mldsa"
 	"crypto/mlkem"
 	"crypto/sha256"
 	"encoding/base32"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
 const (
-	// Label names the binding format. It is the first field of the signed bytes.
-	Label = "skywire-pq-binding-v1"
+	// Label names the binding format. It is the first field of the signed content.
+	Label = "skywire-pq-binding-v2"
 	// IDLabel is the domain label hashed into an ID (docs/design/pq-identity.md §3).
 	IDLabel = "skywire-id-v1"
 	// KeyTypeMLKEM768MLDSA65 is the key type byte for secp256k1 with ML-KEM-768 and ML-DSA-65.
@@ -32,6 +32,8 @@ const (
 	MLKEMKeySize = mlkem.EncapsulationKeySize768
 	// MLDSAKeySize is the size of an ML-DSA-65 public key (FIPS 204, Table 2).
 	MLDSAKeySize = 1952
+	// MLDSASignatureSize is the size of an ML-DSA-65 signature (FIPS 204, Table 2).
+	MLDSASignatureSize = mldsa.MLDSA65SignatureSize
 )
 
 var (
@@ -41,6 +43,9 @@ var (
 	ErrKeySize = errors.New("pq binding key has the wrong size")
 	// ErrSignature is returned when the secp256k1 signature does not match.
 	ErrSignature = errors.New("pq binding signature does not match its public key")
+	// ErrMLDSASignature is returned when the ML-DSA self-signature is missing
+	// or does not match the bound ML-DSA key.
+	ErrMLDSASignature = errors.New("pq binding ML-DSA signature does not match its ML-DSA key")
 )
 
 // Digest is a SHA-256 digest, written as hex in JSON.
@@ -90,52 +95,64 @@ func (id ID) MarshalText() ([]byte, error) { return Digest(id).MarshalText() }
 // UnmarshalText implements encoding.TextUnmarshaler.
 func (id *ID) UnmarshalText(text []byte) error { return (*Digest)(id).UnmarshalText(text) }
 
-// Binding is a signed record binding PQ keys to a secp256k1 key.
+// Binding is a signed record binding PQ keys to a secp256k1 key. Its content
+// holds no time or counter, so the same seeds always give the same content.
 type Binding struct {
 	Label          string        `json:"label"`
 	PK             cipher.PubKey `json:"pk"`
 	MLKEMKey       []byte        `json:"mlkem768_key"`
 	MLDSAKey       []byte        `json:"mldsa65_key"`
 	RecoveryDigest Digest        `json:"recovery_digest"`
-	Timestamp      int64         `json:"timestamp"`
 	Signature      cipher.Sig    `json:"signature"`
+	// MLDSASignature is made with the bound ML-DSA key over the same content,
+	// proving the node holds that key.
+	MLDSASignature []byte `json:"mldsa65_signature"`
 }
 
-// New builds a binding for sk's public key and signs it with sk.
-func New(sk cipher.SecKey, mlkemKey, mldsaKey []byte, recoveryDigest Digest, at time.Time) (*Binding, error) {
-	pk, err := sk.PubKey()
-	if err != nil {
-		return nil, err
-	}
-	b := &Binding{
+// Unsigned returns a binding with its content set and no signatures. Its
+// ContentHash and the rebind message for it can be computed without the
+// secp256k1 key.
+func Unsigned(pk cipher.PubKey, mlkemKey, mldsaKey []byte, recoveryDigest Digest) *Binding {
+	return &Binding{
 		Label:          Label,
 		PK:             pk,
 		MLKEMKey:       bytes.Clone(mlkemKey),
 		MLDSAKey:       bytes.Clone(mldsaKey),
 		RecoveryDigest: recoveryDigest,
-		Timestamp:      at.Unix(),
 	}
-	if err := b.checkFields(); err != nil {
-		return nil, err
-	}
-	sig, err := cipher.SignPayload(b.signedBytes(), sk)
+}
+
+// New builds a binding for sk's public key and signs it with sk and with dsa,
+// the ML-DSA key it binds.
+func New(sk cipher.SecKey, dsa *mldsa.PrivateKey, mlkemKey []byte, recoveryDigest Digest) (*Binding, error) {
+	pk, err := sk.PubKey()
 	if err != nil {
 		return nil, err
 	}
-	b.Signature = sig
+	b := Unsigned(pk, mlkemKey, dsa.PublicKey().Bytes(), recoveryDigest)
+	if err := b.checkFields(); err != nil {
+		return nil, err
+	}
+	content := b.signedBytes()
+	if b.Signature, err = cipher.SignPayload(content, sk); err != nil {
+		return nil, err
+	}
+	if b.MLDSASignature, err = dsa.SignDeterministic(content, &mldsa.Options{Context: Label}); err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 
-// signedBytes is the fixed-layout form the signature covers: the label, the
-// secp256k1 key, both PQ keys, the recovery digest and a big-endian timestamp.
+// signedBytes is the fixed-layout content both signatures cover: the label,
+// the secp256k1 key, both PQ keys and the recovery digest. Every field has a
+// fixed length for the label, so the layout is unambiguous.
 func (b *Binding) signedBytes() []byte {
-	out := make([]byte, 0, len(b.Label)+len(b.PK)+len(b.MLKEMKey)+len(b.MLDSAKey)+len(b.RecoveryDigest)+8)
+	out := make([]byte, 0, len(b.Label)+len(b.PK)+len(b.MLKEMKey)+len(b.MLDSAKey)+len(b.RecoveryDigest))
 	out = append(out, b.Label...)
 	out = append(out, b.PK[:]...)
 	out = append(out, b.MLKEMKey...)
 	out = append(out, b.MLDSAKey...)
-	out = append(out, b.RecoveryDigest[:]...)
-	return binary.BigEndian.AppendUint64(out, uint64(b.Timestamp)) //nolint:gosec // a timestamp, sign bit included as is
+	return append(out, b.RecoveryDigest[:]...)
 }
 
 func (b *Binding) checkFields() error {
@@ -151,24 +168,46 @@ func (b *Binding) checkFields() error {
 	return nil
 }
 
-// Verify checks the label, the key sizes and the secp256k1 signature.
+// Verify checks the label, the key sizes, the secp256k1 signature and the
+// ML-DSA self-signature.
 func (b *Binding) Verify() error {
 	if err := b.checkFields(); err != nil {
 		return err
 	}
-	if err := cipher.VerifyPubKeySignedPayload(b.PK, b.Signature, b.signedBytes()); err != nil {
+	content := b.signedBytes()
+	if err := cipher.VerifyPubKeySignedPayload(b.PK, b.Signature, content); err != nil {
 		return fmt.Errorf("%w: %w", ErrSignature, err)
+	}
+	if err := mldsaVerify(b.MLDSAKey, content, b.MLDSASignature, Label); err != nil {
+		return fmt.Errorf("%w: %w", ErrMLDSASignature, err)
 	}
 	return nil
 }
 
-// SameContent reports whether b and other bind the same keys at the same time.
-// Signatures are not compared, since both are checked by Verify.
+func mldsaVerify(key, message, sig []byte, context string) error {
+	if len(sig) != MLDSASignatureSize {
+		return fmt.Errorf("signature is %d bytes, want %d", len(sig), MLDSASignatureSize)
+	}
+	pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), key)
+	if err != nil {
+		return err
+	}
+	return mldsa.Verify(pub, message, sig, &mldsa.Options{Context: context})
+}
+
+// SameContent reports whether b and other bind the same keys and recovery
+// digest. Signatures are not compared, since both are checked by Verify.
 func (b *Binding) SameContent(other *Binding) bool {
 	if b == nil || other == nil {
 		return b == other
 	}
-	return b.Label == other.Label && bytes.Equal(b.signedBytes(), other.signedBytes())
+	return bytes.Equal(b.signedBytes(), other.signedBytes())
+}
+
+// ContentHash is the SHA-256 of the signed content. A rebind names the binding
+// it replaces by this hash.
+func (b *Binding) ContentHash() Digest {
+	return sha256.Sum256(b.signedBytes())
 }
 
 // ID returns the hash of the label, the key type byte and the three public keys.

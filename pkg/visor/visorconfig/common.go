@@ -6,6 +6,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 )
 
 const (
@@ -31,6 +32,9 @@ type Common struct {
 	Version string        `json:"version"`
 	SK      cipher.SecKey `json:"sk,omitempty"`
 	PK      cipher.PubKey `json:"pk,omitempty"`
+	// PQSeeds are the post-quantum seeds the visor's binding is rebuilt from
+	// (docs/design/pq-identity.md §5). They are secret like SK and belong to it.
+	PQSeeds *pqidentity.Seeds `json:"pq_seeds,omitempty"`
 }
 
 // NewCommon returns a new Common.

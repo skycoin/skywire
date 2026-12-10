@@ -8,6 +8,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 )
 
 var apiErrors = map[error]func() (int, string){
@@ -31,6 +32,16 @@ var apiErrors = map[error]func() (int, string){
 	disc.ErrPQBindingConflict: func() (int, string) {
 		return http.StatusConflict, disc.ErrPQBindingConflict.Error()
 	},
+
+	pqbinding.ErrRebindStale:          pqRebindError(http.StatusConflict, pqbinding.ErrRebindStale),
+	pqbinding.ErrRebindRecoveryKey:    pqRebindError(http.StatusForbidden, pqbinding.ErrRebindRecoveryKey),
+	pqbinding.ErrRebindRecoveryReused: pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindRecoveryReused),
+	pqbinding.ErrRebindSignature:      pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindSignature),
+	pqbinding.ErrRebindPK:             pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindPK),
+	pqbinding.ErrSignature:            pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrSignature),
+	pqbinding.ErrMLDSASignature:       pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrMLDSASignature),
+	pqbinding.ErrLabel:                pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrLabel),
+	pqbinding.ErrKeySize:              pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrKeySize),
 }
 
 func (a *API) handleError(w http.ResponseWriter, r *http.Request, e error) {
@@ -81,4 +92,10 @@ func logAPIError(log logging.FieldLogger, code int, e error) {
 	default:
 		log.Debugf("%d: %s", code, e)
 	}
+}
+
+// pqRebindError answers a refused rebind with code and the error's own text,
+// which disc maps back to the same error on the client.
+func pqRebindError(code int, e error) func() (int, string) {
+	return func() (int, string) { return code, e.Error() }
 }

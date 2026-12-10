@@ -80,6 +80,7 @@ Use --path to print just the config file path.`,
 		// otherwise print the visor's identity secret to the terminal.
 		if m, ok := v.(map[string]any); ok {
 			delete(m, "sk")
+			delete(m, "pq_seeds")
 		}
 
 		// Apply jq filter if provided. Collect results so --json emits a

@@ -2,6 +2,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"sync"
 	"time"
@@ -12,12 +13,13 @@ import (
 
 // MockStore implements a storer mock
 type MockStore struct {
-	mLock       sync.RWMutex
-	serversLock sync.RWMutex
-	m           map[string][]byte
-	servers     map[string][]byte
-	inboxes     map[cipher.PubKey]mockInbox
-	pqBindings  map[cipher.PubKey][]byte
+	mLock            sync.RWMutex
+	serversLock      sync.RWMutex
+	m                map[string][]byte
+	servers          map[string][]byte
+	inboxes          map[cipher.PubKey]mockInbox
+	pqBindings       map[cipher.PubKey][]byte
+	pqBindingHistory map[cipher.PubKey][][]byte
 }
 
 type mockInbox struct {
@@ -322,4 +324,26 @@ func (ms *MockStore) PQBindingSetFirst(_ context.Context, pk cipher.PubKey, reco
 	}
 	ms.pqBindings[pk] = append([]byte(nil), record...)
 	return record, nil
+}
+
+// PQBindingReplace implements Storer.
+func (ms *MockStore) PQBindingReplace(_ context.Context, pk cipher.PubKey, current, next, record []byte) (bool, error) {
+	ms.mLock.Lock()
+	defer ms.mLock.Unlock()
+	if !bytes.Equal(ms.pqBindings[pk], current) {
+		return false, nil
+	}
+	ms.pqBindings[pk] = bytes.Clone(next)
+	if ms.pqBindingHistory == nil {
+		ms.pqBindingHistory = map[cipher.PubKey][][]byte{}
+	}
+	ms.pqBindingHistory[pk] = append(ms.pqBindingHistory[pk], bytes.Clone(record))
+	return true, nil
+}
+
+// PQBindingHistory implements Storer.
+func (ms *MockStore) PQBindingHistory(_ context.Context, pk cipher.PubKey) ([][]byte, error) {
+	ms.mLock.RLock()
+	defer ms.mLock.RUnlock()
+	return append([][]byte(nil), ms.pqBindingHistory[pk]...), nil
 }

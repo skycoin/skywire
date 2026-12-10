@@ -2,14 +2,12 @@ package api
 
 import (
 	"context"
-	"crypto/mldsa"
-	"crypto/mlkem"
+
 	stdjson "encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -19,17 +17,16 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/discovery/store"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pqbinding"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 )
 
 func pqBindingForTest(t *testing.T, sk cipher.SecKey) *pqbinding.Binding {
 	t.Helper()
-	kem, err := mlkem.GenerateKey768()
+	seeds, _, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
-	dsa, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	id, err := seeds.Identity(sk)
 	require.NoError(t, err)
-	b, err := pqbinding.New(sk, kem.EncapsulationKey().Bytes(), dsa.PublicKey().Bytes(), pqbinding.Digest{7}, time.Now())
-	require.NoError(t, err)
-	return b
+	return id.Binding
 }
 
 func pqBindingServer(t *testing.T) (*httptest.Server, disc.APIClient) {
@@ -64,7 +61,11 @@ func TestPQBindingFirstWins(t *testing.T) {
 	_, status := pqBindingFetch(t, srv, pk)
 	require.Equal(t, http.StatusNotFound, status)
 
-	first := pqBindingForTest(t, sk)
+	seeds, _, err := pqidentity.SeedsGenerate()
+	require.NoError(t, err)
+	id, err := seeds.Identity(sk)
+	require.NoError(t, err)
+	first := id.Binding
 	e := disc.NewClientEntry(pk, 0, nil)
 	e.PQBinding = first
 	require.NoError(t, e.Sign(sk))
@@ -78,10 +79,10 @@ func TestPQBindingFirstWins(t *testing.T) {
 	// Identical re-publication, as every entry update does.
 	require.NoError(t, dc.PutEntry(ctx, sk, e))
 
-	// The same content signed again is the same binding.
-	resigned, err := pqbinding.New(sk, first.MLKEMKey, first.MLDSAKey, first.RecoveryDigest, time.Unix(first.Timestamp, 0))
+	// The binding rebuilt from the same seeds, as after a restart, is the same binding.
+	rebuilt, err := seeds.Identity(sk)
 	require.NoError(t, err)
-	e.PQBinding = resigned
+	e.PQBinding = rebuilt.Binding
 	require.NoError(t, dc.PutEntry(ctx, sk, e))
 
 	// A different binding for the same key is refused and the first one kept.
@@ -109,7 +110,7 @@ func TestPQBindingInvalidIsRefused(t *testing.T) {
 	require.ErrorIs(t, dc.PostEntry(ctx, e), disc.ErrValidationPQBinding, "another key's binding")
 
 	e.PQBinding = pqBindingForTest(t, sk)
-	e.PQBinding.Timestamp++
+	e.PQBinding.RecoveryDigest[0] ^= 1
 	require.NoError(t, e.Sign(sk))
 	require.ErrorIs(t, dc.PostEntry(ctx, e), disc.ErrValidationPQBinding, "a tampered binding")
 

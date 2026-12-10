@@ -55,7 +55,7 @@ func TestUpdateClientEntry_PublishesPQBindingOnce(t *testing.T) {
 	require.NoError(t, err)
 	dsa, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	require.NoError(t, err)
-	b, err := pqbinding.New(sk, kem.EncapsulationKey().Bytes(), dsa.PublicKey().Bytes(), pqbinding.Digest{}, time.Now())
+	b, err := pqbinding.New(sk, dsa, kem.EncapsulationKey().Bytes(), pqbinding.Digest{})
 	require.NoError(t, err)
 
 	dc := &pqBindingDisc{selfEntry: disc.NewClientEntry(pk, 1, []cipher.PubKey{srvPK})}
@@ -89,4 +89,42 @@ func TestUpdateClientEntry_PublishesPQBindingOnce(t *testing.T) {
 	require.NoError(t, c.updateClientEntry(ctx, done, "visor"))
 	puts := dc.puts()
 	require.Nil(t, puts[len(puts)-1])
+}
+
+// rebindDisc takes rebinds and answers with err.
+type rebindDisc struct {
+	disc.APIClient
+	err     error
+	rebinds []*pqbinding.Rebind
+}
+
+func (d *rebindDisc) PQRebind(_ context.Context, r *pqbinding.Rebind) error {
+	d.rebinds = append(d.rebinds, r)
+	return d.err
+}
+
+func TestClientPQRebind(t *testing.T) {
+	pk, sk := cipher.GenerateKeyPair()
+	old := &pqbinding.Binding{PK: pk}
+	next := &pqbinding.Binding{PK: pk, Label: "next"}
+	live := &rebindDisc{}
+	ce := NewClient(pk, sk, &pqBindingDisc{}, nil)
+	ce.SetLiveDiscovery(live)
+	ce.SetPQBinding(old)
+	ce.pqBindingSent.Store(true)
+
+	live.err = pqbinding.ErrRebindStale
+	require.ErrorIs(t, ce.PQRebind(context.Background(), &pqbinding.Rebind{Binding: next}), pqbinding.ErrRebindStale)
+	require.Same(t, old, ce.PQBinding(), "a refused rebind keeps the old binding")
+	require.False(t, ce.pqBindingPending())
+
+	live.err = nil
+	require.NoError(t, ce.PQRebind(context.Background(), &pqbinding.Rebind{Binding: next}))
+	require.Same(t, next, ce.PQBinding())
+	require.True(t, ce.pqBindingPending(), "the new binding goes out with the next entry update")
+	require.Len(t, live.rebinds, 2)
+
+	// Without a discovery that takes rebinds.
+	plain := NewClient(pk, sk, &pqBindingDisc{}, nil)
+	require.Error(t, plain.PQRebind(context.Background(), &pqbinding.Rebind{Binding: next}))
 }
