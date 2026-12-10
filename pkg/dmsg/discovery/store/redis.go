@@ -682,3 +682,31 @@ func (r *redisStore) Inbox(ctx context.Context, pk cipher.PubKey) ([]byte, error
 	}
 	return b, nil
 }
+
+func pqBindingKey(pk cipher.PubKey) string { return "pqbinding:" + pk.Hex() }
+
+// PQBinding implements Storer.
+func (r *redisStore) PQBinding(ctx context.Context, pk cipher.PubKey) ([]byte, error) {
+	b, err := r.client.Get(ctx, pqBindingKey(pk)).Bytes()
+	if err == redis.Nil {
+		return nil, disc.ErrKeyNotFound
+	}
+	if err != nil {
+		return nil, disc.ErrUnexpected
+	}
+	return b, nil
+}
+
+// PQBindingSetFirst implements Storer. SETNX makes the first writer win
+// across replicas sharing one redis.
+func (r *redisStore) PQBindingSetFirst(ctx context.Context, pk cipher.PubKey, record []byte) ([]byte, error) {
+	set, err := r.client.SetNX(ctx, pqBindingKey(pk), record, 0).Result()
+	if err != nil {
+		log.WithError(err).Error("Failed to set pq binding in redis")
+		return nil, disc.ErrUnexpected
+	}
+	if set {
+		return record, nil
+	}
+	return r.PQBinding(ctx, pk)
+}

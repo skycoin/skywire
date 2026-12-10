@@ -27,6 +27,10 @@ var apiErrors = map[error]func() (int, string){
 	disc.ErrBadInput: func() (int, string) {
 		return http.StatusBadRequest, disc.ErrBadInput.Error()
 	},
+
+	disc.ErrPQBindingConflict: func() (int, string) {
+		return http.StatusConflict, disc.ErrPQBindingConflict.Error()
+	},
 }
 
 func (a *API) handleError(w http.ResponseWriter, r *http.Request, e error) {

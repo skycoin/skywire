@@ -8,6 +8,15 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+A visor now has a post-quantum identity and publishes it in its dmsg
+discovery entry (docs/design/pq-identity.md, Phase 1). It keeps the keys
+in `pq-identity.json` next to its config and writes an offline recovery
+key to `pq-recovery.json` once, which operators should move off the
+machine. dmsg discovery keeps the first binding for each key and refuses
+a different one. `skywire cli visor pq binding` shows the visor's binding
+and ID, and `skywire cli visor pq check <pk>` verifies another key's.
+Operators: move `pq-recovery.json` to offline storage after upgrading.
+
 Go dependencies are updated to their latest versions, including the
 0magnet forks and kcp-go v5.7.12.
 

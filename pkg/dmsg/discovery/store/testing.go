@@ -17,6 +17,7 @@ type MockStore struct {
 	m           map[string][]byte
 	servers     map[string][]byte
 	inboxes     map[cipher.PubKey]mockInbox
+	pqBindings  map[cipher.PubKey][]byte
 }
 
 type mockInbox struct {
@@ -296,4 +297,29 @@ func (ms *MockStore) GetAllVisorSummaries(_ context.Context, _ bool, _ bool) ([]
 
 func (ms *MockStore) GetDailyTimeline(_ context.Context, _ string, _ time.Time) map[string]string {
 	return nil
+}
+
+// PQBinding implements Storer.
+func (ms *MockStore) PQBinding(_ context.Context, pk cipher.PubKey) ([]byte, error) {
+	ms.mLock.RLock()
+	defer ms.mLock.RUnlock()
+	b, ok := ms.pqBindings[pk]
+	if !ok {
+		return nil, disc.ErrKeyNotFound
+	}
+	return b, nil
+}
+
+// PQBindingSetFirst implements Storer.
+func (ms *MockStore) PQBindingSetFirst(_ context.Context, pk cipher.PubKey, record []byte) ([]byte, error) {
+	ms.mLock.Lock()
+	defer ms.mLock.Unlock()
+	if b, ok := ms.pqBindings[pk]; ok {
+		return b, nil
+	}
+	if ms.pqBindings == nil {
+		ms.pqBindings = map[cipher.PubKey][]byte{}
+	}
+	ms.pqBindings[pk] = append([]byte(nil), record...)
+	return record, nil
 }

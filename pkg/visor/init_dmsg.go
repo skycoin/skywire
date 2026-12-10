@@ -242,6 +242,11 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	httpC := &http.Client{}
 	directOnly := v.conf.Dmsg != nil && v.conf.Dmsg.DirectOnly
 	dmsgC := dmsgc.New(v.conf.PK, v.conf.SK, v.ebc, &dmsgConf, httpC, v.dClient, directOnly, v.MasterLogger())
+	// The PQ binding (docs/design/pq-identity.md §5, Phase 1) rides the client entry.
+	pqBinding := v.pqIdentityLoad(log)
+	if pqBinding != nil {
+		dmsgC.SetPQBinding(pqBinding)
+	}
 	selfOnly := dmsgConf.Server != nil && dmsgConf.Server.Enabled && dmsgConf.Server.ConfigPath == "" &&
 		!dmsgc.SkipSelfServer(v.conf.PK, &dmsgConf)
 	// skynet carrier: seeded "skynet://<pk>:70" server entries are dialed as a
@@ -294,6 +299,7 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 
 	v.initLock.Lock()
 	v.dmsgC = dmsgC
+	v.pqBinding = pqBinding
 	v.dmsgDC = dmsgC // single client: dmsgDC consumers (router, resolver, vpn) ride dmsgC
 	v.dmsgHTTP = httpC
 	v.dmsgSelfOnly = selfOnly

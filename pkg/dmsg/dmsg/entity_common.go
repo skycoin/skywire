@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
+	"github.com/skycoin/skywire/pkg/pqbinding"
 )
 
 // discoveryEndpoint represents one dmsg-discovery the entity registers
@@ -134,6 +135,11 @@ type EntityCommon struct {
 	// callback. Nil for servers and clients that do not opt in; fired at most
 	// once per successful update, for the primary discovery only.
 	entryPublishHook atomic.Pointer[EntryPublishFunc]
+
+	// pqBinding is published in the client entry when set. pqBindingSent is
+	// set once a publish carried it, so it forces at most one extra update.
+	pqBinding     atomic.Pointer[pqbinding.Binding]
+	pqBindingSent atomic.Bool
 
 	// cxoKeepaliveHealthyFn, when set and returning true, means this CLIENT's
 	// discovery entry is being kept alive over a healthy registration-over-CXO
@@ -981,6 +987,7 @@ func (c *EntityCommon) initilizeClientEntry(ctx context.Context, clientType stri
 		entry := disc.NewClientEntry(c.pk, 0, srvPKs)
 		entry.ClientType = clientType
 		entry.Protocol = protocol
+		entry.PQBinding = c.pqBinding.Load()
 		if signErr := entry.Sign(c.sk); signErr != nil {
 			if firstErr == nil {
 				firstErr = signErr
@@ -988,11 +995,13 @@ func (c *EntityCommon) initilizeClientEntry(ctx context.Context, clientType stri
 			continue
 		}
 		if postErr := ep.Client.PostEntry(ctx, entry); postErr != nil {
+			c.pqBindingRefusedCheck(postErr)
 			if firstErr == nil {
 				firstErr = postErr
 			}
 			continue
 		}
+		c.pqBindingSentMark(entry)
 	}
 	return firstErr
 }
@@ -1017,6 +1026,41 @@ func (c *EntityCommon) SetEntryPublishHook(fn EntryPublishFunc) {
 		return
 	}
 	c.entryPublishHook.Store(&fn)
+}
+
+// SetPQBinding sets the pq binding published in this client's discovery entry
+// (docs/design/pq-identity.md §5). Call it before Serve.
+func (c *EntityCommon) SetPQBinding(b *pqbinding.Binding) {
+	c.pqBinding.Store(b)
+	c.pqBindingSent.Store(false)
+}
+
+// PQBinding returns the pq binding this client publishes, or nil.
+func (c *EntityCommon) PQBinding() *pqbinding.Binding {
+	return c.pqBinding.Load()
+}
+
+// pqBindingPending reports whether a binding is set that no publish carried yet.
+func (c *EntityCommon) pqBindingPending() bool {
+	return c.pqBinding.Load() != nil && !c.pqBindingSent.Load()
+}
+
+// pqBindingSentMark records that a published entry carried the binding.
+func (c *EntityCommon) pqBindingSentMark(entry *disc.Entry) {
+	if entry.PQBinding != nil {
+		c.pqBindingSent.Store(true)
+	}
+}
+
+// pqBindingRefusedCheck stops publishing the binding when discovery refused
+// it, so the entry itself keeps registering.
+func (c *EntityCommon) pqBindingRefusedCheck(err error) {
+	if !errors.Is(err, disc.ErrPQBindingConflict) && !errors.Is(err, disc.ErrValidationPQBinding) {
+		return
+	}
+	if c.pqBinding.Swap(nil) != nil {
+		c.log.WithError(err).Error("Discovery refused this visor's pq binding; the entry is published without it from now on")
+	}
 }
 
 // fireEntryPublishHook invokes the installed publish hook, if any, with entry.
@@ -1084,7 +1128,8 @@ func (c *EntityCommon) updateClientEntry(ctx context.Context, done chan struct{}
 		}
 		return nil
 	}
-	if _, due := c.updateIsDue(); !due && lastPushed != nil && cipher.SamePubKeys(srvPKs, lastPushed) {
+	pqPending := c.pqBindingPending()
+	if _, due := c.updateIsDue(); !due && !pqPending && lastPushed != nil && cipher.SamePubKeys(srvPKs, lastPushed) {
 		return nil
 	}
 
@@ -1092,8 +1137,9 @@ func (c *EntityCommon) updateClientEntry(ctx context.Context, done chan struct{}
 	// now has one to publish: force the write through even if the read-modify-
 	// write below finds a matching set already on record. See the mustPublish
 	// argument of updateClientEntryOnEndpoint for why "already matching" is not
-	// the same as "already published".
-	mustPublish := lastPushed == nil && len(srvPKs) > 0
+	// the same as "already published". A pq binding no publish carried yet
+	// forces one write too.
+	mustPublish := (lastPushed == nil && len(srvPKs) > 0) || pqPending
 
 	var firstErr error
 	anyOK := false
@@ -1200,12 +1246,15 @@ func (c *EntityCommon) updateClientEntryOnEndpoint(ctx context.Context, ep *disc
 		}
 		entry = disc.NewClientEntry(c.pk, 0, srvPKs)
 		entry.ClientType = clientType
+		entry.PQBinding = c.pqBinding.Load()
 		if err := entry.Sign(c.sk); err != nil {
 			return nil, err
 		}
 		if err := ep.Client.PostEntry(ctx, entry); err != nil {
+			c.pqBindingRefusedCheck(err)
 			return nil, err
 		}
+		c.pqBindingSentMark(entry)
 		return entry, nil
 	}
 
@@ -1230,10 +1279,13 @@ func (c *EntityCommon) updateClientEntryOnEndpoint(ctx context.Context, ep *disc
 
 	entry.ClientType = clientType
 	entry.Client.DelegatedServers = srvPKs
+	entry.PQBinding = c.pqBinding.Load()
 	c.log.WithField("entry", entry).Debug("Updating entry.")
 	if err := ep.Client.PutEntry(ctx, c.sk, entry); err != nil {
+		c.pqBindingRefusedCheck(err)
 		return nil, err
 	}
+	c.pqBindingSentMark(entry)
 	return entry, nil
 }
 

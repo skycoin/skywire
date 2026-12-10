@@ -156,3 +156,36 @@ func TestRedisStoreInbox(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []byte(`{"seq":1}`), got)
 }
+
+func TestRedisStorePQBindingFirstWins(t *testing.T) {
+	ctx := t.Context()
+	redis, err := newRedis(ctx, redisURL, redisPassword, 0, 0, log)
+	require.NoError(t, err)
+	pk, _ := cipher.GenerateKeyPair()
+
+	_, err = redis.PQBinding(ctx, pk)
+	require.ErrorIs(t, err, disc.ErrKeyNotFound)
+	got, err := redis.PQBindingSetFirst(ctx, pk, []byte(`{"n":1}`))
+	require.NoError(t, err)
+	assert.Equal(t, []byte(`{"n":1}`), got)
+	got, err = redis.PQBindingSetFirst(ctx, pk, []byte(`{"n":2}`))
+	require.NoError(t, err)
+	assert.Equal(t, []byte(`{"n":1}`), got, "the first record stays")
+	ttl, err := redis.(*redisStore).client.TTL(ctx, pqBindingKey(pk)).Result()
+	require.NoError(t, err)
+	assert.Equal(t, time.Duration(-1), ttl, "no expiry")
+}
+
+func TestMockStorePQBindingFirstWins(t *testing.T) {
+	ctx := t.Context()
+	ms := NewMock()
+	pk, _ := cipher.GenerateKeyPair()
+	_, err := ms.PQBinding(ctx, pk)
+	require.ErrorIs(t, err, disc.ErrKeyNotFound)
+	got, err := ms.PQBindingSetFirst(ctx, pk, []byte("a"))
+	require.NoError(t, err)
+	assert.Equal(t, []byte("a"), got)
+	got, err = ms.PQBindingSetFirst(ctx, pk, []byte("b"))
+	require.NoError(t, err)
+	assert.Equal(t, []byte("a"), got)
+}
