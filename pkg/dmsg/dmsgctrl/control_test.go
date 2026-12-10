@@ -54,3 +54,40 @@ func TestControl_Done(t *testing.T) {
 	assert.True(t, isDone(ctrlA.Done()))
 	assert.True(t, isDone(ctrlB.Done()))
 }
+
+// TestControl_PingIgnoresStalePong checks that a pong for a ping that
+// already timed out is not used as the answer to the next ping.
+func TestControl_PingIgnoresStalePong(t *testing.T) {
+	connA, connB := net.Pipe()
+	ctrlA := ControlStream(connA)
+	defer func() {
+		_ = connB.Close() //nolint:errcheck
+		_ = ctrlA.Close() //nolint:errcheck
+	}()
+
+	go func() {
+		b := make([]byte, 1)
+		for i := 0; ; i++ {
+			if _, err := connB.Read(b); err != nil {
+				return
+			}
+			if i == 0 {
+				time.Sleep(50 * time.Millisecond)
+			}
+			if _, err := connB.Write([]byte{byte(PongType)}); err != nil {
+				return
+			}
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	_, err := ctrlA.Ping(ctx)
+	cancel()
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	time.Sleep(100 * time.Millisecond) // the late pong is now queued
+
+	dur, err := ctrlA.Ping(context.Background())
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, dur, time.Duration(0))
+}

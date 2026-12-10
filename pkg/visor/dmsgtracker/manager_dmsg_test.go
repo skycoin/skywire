@@ -35,7 +35,8 @@ func newTrackerEnv(t *testing.T) (track *dmsg.Client, listenerPK cipher.PubKey) 
 	require.NoError(t, err)
 	l, err := cL.Listen(skyenv.DmsgCtrlPort)
 	require.NoError(t, err)
-	dmsgctrl.ServeListener(l, 0)
+	// A zero-length channel drops and closes every accepted control.
+	dmsgctrl.ServeListener(l, 16)
 
 	cT, err := env.NewClient(&conf)
 	require.NoError(t, err)
@@ -97,6 +98,24 @@ func TestManager_ShouldGetSpawnsEstablishment(t *testing.T) {
 	// test mesh can transiently fail the one attempt.
 	require.Eventually(t, func() bool {
 		return dtm.InProgressCount() == 0
+	}, 8*time.Second, 100*time.Millisecond)
+}
+
+// TestManager_GetBulkEstablishesAfterCallerCancel covers the hypervisor's
+// pattern: GetBulk with a ctx that is canceled as soon as it returns.
+func TestManager_GetBulkEstablishesAfterCallerCancel(t *testing.T) {
+	cT, listenerPK := newTrackerEnv(t)
+
+	dtm := NewDmsgTrackerManager(logging.NewMasterLogger(), cT, time.Minute, 5*time.Second)
+	t.Cleanup(func() { _ = dtm.Close() }) //nolint
+
+	ctx, cancel := context.WithCancel(context.Background())
+	require.Empty(t, dtm.GetBulk(ctx, []cipher.PubKey{listenerPK}))
+	cancel()
+
+	require.Eventually(t, func() bool {
+		_, ok := dtm.Get(listenerPK)
+		return ok
 	}, 8*time.Second, 100*time.Millisecond)
 }
 
