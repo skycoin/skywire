@@ -57,7 +57,9 @@ var (
 	mountStandalone bool
 )
 
-func init() {
+// mountCommandsAdd registers mount and umount on RootCmd. The init in
+// ptyfs.go calls it.
+func mountCommandsAdd() {
 	mountCmd.Flags().SortFlags = false
 	mountCmd.Flags().BoolVar(&mountStandalone, "standalone", false,
 		"dmsg-standalone: dial over an ephemeral dmsg client instead of bridging through the local visor (peer must whitelist --sk; default uses the visor)")

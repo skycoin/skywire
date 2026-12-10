@@ -38,7 +38,9 @@ var (
 	mountRemoteRoot string
 )
 
-func init() {
+// mountCommandsAdd registers mount and umount on RootCmd. The init in
+// ptyfs.go calls it.
+func mountCommandsAdd() {
 	mountCmd.Flags().BoolVar(&mountReadOnly, "ro", false, "mount read-only (writes return EROFS)")
 	mountCmd.Flags().StringVar(&mountRemoteRoot, "remote-root", "/", "absolute path on the remote to expose as the mount root")
 	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)

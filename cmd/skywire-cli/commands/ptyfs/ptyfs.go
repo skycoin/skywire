@@ -85,4 +85,5 @@ func init() {
 		"borrow the local visor's SK from "+visorconfig.SkywireConfig()+" for the tcp noise handshake (default true; --sk wins)")
 	_ = RootCmd.PersistentFlags().MarkHidden("no-visor-key") //nolint:errcheck
 	RootCmd.AddCommand(mountsCmd)
+	mountCommandsAdd()
 }

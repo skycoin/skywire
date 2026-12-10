@@ -111,9 +111,6 @@ cmd/skywire-cli/commands/proxy/server.go
 cmd/skywire-cli/commands/proxy/settings.go
 cmd/skywire-cli/commands/proxy/tree.go
 cmd/skywire-cli/commands/pty/root.go
-cmd/skywire-cli/commands/ptyfs/mount_js.go
-cmd/skywire-cli/commands/ptyfs/mount_linux.go
-cmd/skywire-cli/commands/ptyfs/mount_other.go
 cmd/skywire-cli/commands/ptyfs/ptyfs.go
 cmd/skywire-cli/commands/pv/pv.go
 cmd/skywire-cli/commands/resolver/ca.go
