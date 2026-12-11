@@ -11,15 +11,21 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 A visor now has a post-quantum identity and publishes it in its dmsg
 discovery entry (docs/design/pq-identity.md, Phase 1). The seeds live in
 the config as `pq_seeds`, next to `sk`, and regenerating the config keeps
-them. An offline recovery key is written once to `pq-recovery.json`. The
-binding has no timestamp, so the same config always gives the same
-binding, and it carries an ML-DSA self-signature. dmsg discovery keeps
-the first binding for each key and replaces it only through
-`skywire cli visor pq rebind --recovery <file>`, which is signed by the
-recovery key. `skywire cli visor pq binding`, `pq check <pk>` and
-`pq history <pk>` show and verify bindings. A visor's dmsg entry update is
-no longer refused once as out of sequence before its retry.
-Operators: move `pq-recovery.json` to offline storage after upgrading.
+them. They include the seed of an SLH-DSA recovery key, so no key file is
+written beside the config. The binding has no timestamp, so the same
+config always gives the same binding, and it carries an ML-DSA
+self-signature. dmsg discovery keeps the first binding for each key and
+replaces it only through a rebind signed by the recovery key. When the
+config lost its other seeds but kept the recovery seed, the visor rebinds
+by itself. `skywire cli visor pq rebind --recovery <config backup>` does
+it from a backup. The node ID is the hash of the first binding and stays
+the same across rebinds. Discovery serves the whole chain, and
+`skywire cli visor pq binding`, `pq check <pk>` and `pq history <pk>` show
+and verify it. `skywire cli visor state` and the hypervisor overview show
+whether the binding is bound, rebinding or refused. A visor's dmsg entry
+update is no longer refused once as out of sequence before its retry.
+`config gen -r` and `config update` keep config keys they do not know,
+and `config update` no longer logs `sk` or `pq_seeds`.
 
 Go dependencies are updated to their latest versions, including the
 0magnet forks and kcp-go v5.7.12.
