@@ -1,0 +1,38 @@
+package ast
+
+// serializeName names a section, a manager or a value in the text of a
+// serializeFailure.
+type serializeName uint8
+
+const (
+	serializeNameNone serializeName = iota
+	serializeNameInteger
+	serializeNameStructReference
+	serializeNameSectionProgram
+	serializeNameSectionStrings
+	serializeNameSectionPackages
+	serializeNameSectionStructs
+	serializeNameSectionFunctions
+	serializeNameSectionExpressions
+	serializeNameSectionArguments
+	serializeNameSectionTypeSignatures
+	serializeNameSectionMemory
+	serializeNameCXFunctionMng
+	serializeNameCXLineMng
+	serializeNameCXArgumentMng
+	serializeNameCXArgumentDebugMng
+	serializeNameCXTypeSignatureMng
+	serializeNameCXTypeSignatureArrayMng
+	serializeNameCXTypeSignatureStructMng
+	serializeNameReferencePackage
+	serializeNameReferenceStruct
+	serializeNameReferenceFunction
+	serializeNameReferenceTypeSignature
+	serializeNameReferenceTypeSignatureArray
+	serializeNameReferenceTypeSignatureStruct
+	serializeNameReferenceArgument
+	serializeNameReferenceAtomicOperator
+	serializeNameReferenceGlobals
+	serializeNameReferenceLineCount
+	serializeNameReferenceTypeSignatureKind
+)

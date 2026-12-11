@@ -13,32 +13,6 @@ import (
 	ast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// SymbolTableKey names a symbol of a scope by its package name and its name.
-type SymbolTableKey struct {
-	SymbolTableKeyPackage stringpool.StringGid
-	SymbolTableKeyName    stringpool.StringGid
-}
-
-type SymbolTable struct {
-	varCount     int
-	symbols      []ast.CXTypeSignatureIndex
-	symbolsIndex []map[SymbolTableKey]int
-	// functionSymbols are the signatures lookupSymbol made for function names,
-	// released with their arguments at the end of FunctionDeclaration.
-	functionSymbols []ast.CXTypeSignatureIndex
-	// escaped are the names of the locals that live in heap objects, and
-	// escapedSlots the frame slots of their declarations.
-	escaped      map[stringpool.StringGid]bool
-	escapedSlots []escapeSlot
-	// shortDeclarationNew is whether the := being declared has declared a
-	// new name yet, see CXExpressionTypeShortDeclarationShared.
-	shortDeclarationNew bool
-	// shortDeclarationFirst is the first name of that :=, where a := that
-	// declares nothing is reported.
-	shortDeclarationFirst ast.CXArgumentDebugGid
-	shortDeclarationOpen  bool
-}
-
 // FunctionHeader takes a function name ('fnName') and either creates the
 // function if it's not known before or returns the already existing function
 // if it is.
@@ -496,10 +470,6 @@ func pointerIndexedBeforeDeref(specs []int) bool {
 	}
 	return false
 }
-
-// CXOperatorSymbolText is how CX source spells an operator, such as +, <=
-// or the := and += of an assignment.
-type CXOperatorSymbolText string
 
 var operatorSymbols = map[int]CXOperatorSymbolText{
 	opcodetable.OpEqual:    "==",
@@ -3915,15 +3885,6 @@ func indexDerefsOfLengths(arg *ast.CXArgument, lengths []valuetypes.Pointer) {
 	}
 }
 
-// shortDeclarationType is the type of the value of x := v.
-type shortDeclarationType struct {
-	typeCode, pointerTargetType valuetypes.Code
-	sizeBytes                   valuetypes.Pointer
-	specs                       []int
-	lengths                     []valuetypes.Pointer
-	structType                  *ast.CXStruct
-}
-
 // shortDeclarationCollectionType returns the type of the value sig names
 // when it is an array or a slice, as s, m[0], r[1] and p.xs are.
 // &a of such a value is a pointer to it.
@@ -4219,18 +4180,6 @@ func shortDeclarationPointerType(prgrm *ast.CXProgram, sig *ast.CXTypeSignature)
 		DeclarationSpecifiers(&targetArgument, nil, opcodetable.DeclarationPointer)
 	}
 	return shortDeclarationTypeOf(&targetArgument), true
-}
-
-// shortDeclarationTypeOf returns the type of arg.
-func shortDeclarationTypeOf(arg *ast.CXArgument) shortDeclarationType {
-	return shortDeclarationType{
-		typeCode:          arg.Type,
-		pointerTargetType: arg.PointerTargetType,
-		sizeBytes:         arg.SizeBytes,
-		specs:             arg.DeclarationSpecifiers,
-		lengths:           arg.Lengths,
-		structType:        arg.StructType,
-	}
 }
 
 // typeSignatureArgument returns the argument a declaration of the type of

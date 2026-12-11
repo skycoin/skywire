@@ -14,14 +14,6 @@
 
 package floatparse
 
-type decimal struct {
-	digits [800]byte // digits, big-endian representation
-	nd     int       // number of digits used
-	dp     int       // decimal point
-	neg    bool      // negative flag
-	trunc  bool      // discarded nonzero digits beyond d[:nd]
-}
-
 // trim trailing zeros from number.
 // (They are meaningless; the decimal point is tracked
 // independent of the number of digits.)
@@ -91,21 +83,6 @@ func rightShift(a *decimal, k uint) {
 
 	a.nd = w
 	trim(a)
-}
-
-// Cheat sheet for left shift: table indexed by shift count giving
-// number of new digits that will be introduced by that shift.
-//
-// For example, leftcheats[4] = {2, "625"}.  That means that
-// if we are shifting by 4 (multiplying by 16), it will add 2 digits
-// when the string prefix is "625" through "999", and one fewer digit
-// if the string prefix is "000" through "624".
-//
-// Credit for this trick goes to Ken.
-
-type leftCheat struct {
-	delta  int    // number of new digits
-	cutoff []byte // minus one digit if original < a.
 }
 
 var leftcheats = [...]leftCheat{
@@ -244,26 +221,6 @@ func leftShift(a *decimal, k uint) {
 	trim(a)
 }
 
-// Binary shift left (k > 0) or right (k < 0).
-func (a *decimal) Shift(k int) {
-	switch {
-	case a.nd == 0:
-		// nothing to do: a == 0
-	case k > 0:
-		for k > maxShift {
-			leftShift(a, maxShift)
-			k -= maxShift
-		}
-		leftShift(a, uint(k))
-	case k < 0:
-		for k < -maxShift {
-			rightShift(a, maxShift)
-			k += maxShift
-		}
-		rightShift(a, uint(-k))
-	}
-}
-
 // If we chop a at nd digits, should we round up?
 func shouldRoundUp(a *decimal, nd int) bool {
 	if nd < 0 || nd >= a.nd {
@@ -278,24 +235,4 @@ func shouldRoundUp(a *decimal, nd int) bool {
 	}
 	// not halfway - digit tells all
 	return a.digits[nd] >= '5'
-}
-
-// Extract integer part, rounded appropriately.
-// No guarantees about overflow.
-func (a *decimal) RoundedInteger() uint64 {
-	if a.dp > 20 {
-		return 0xFFFFFFFFFFFFFFFF
-	}
-	var i int
-	n := uint64(0)
-	for i = 0; i < a.dp && i < a.nd; i++ {
-		n = n*10 + uint64(a.digits[i]-'0')
-	}
-	for ; i < a.dp; i++ {
-		n *= 10
-	}
-	if shouldRoundUp(a, a.dp) {
-		n++
-	}
-	return n
 }

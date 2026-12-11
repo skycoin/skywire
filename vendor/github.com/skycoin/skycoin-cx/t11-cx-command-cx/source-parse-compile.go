@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
 	filelog "github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog"
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-hostpath"
 
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t1-cx-runtime-profiling"

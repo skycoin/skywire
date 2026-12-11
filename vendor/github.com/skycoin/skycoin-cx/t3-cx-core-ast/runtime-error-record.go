@@ -2,7 +2,6 @@ package ast
 
 import (
 	"runtime/debug"
-	"strconv"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
@@ -36,10 +35,6 @@ type RuntimeErrorRecord struct {
 	RuntimeErrorRecordBackstop bool
 }
 
-// RuntimeErrorDescriptionText describes a runtime error after the name of
-// its error code.
-type RuntimeErrorDescriptionText string
-
 // ErrorString returns the name of the CX error code, CX_RUNTIME_ERROR for a
 // code it does not know.
 func ErrorString(code int) opcodetable.CXErrorCodeName {
@@ -66,23 +61,6 @@ func errorBytesTableMake() map[int][]byte {
 		table[code] = []byte(text)
 	}
 	return table
-}
-
-// RuntimeOutOfMemory is the panic value of an allocation of
-// RuntimeOutOfMemoryRequest bytes that does not fit the heap cap. Its
-// message is what the runtime error prints.
-type RuntimeOutOfMemory struct {
-	RuntimeOutOfMemoryRequest uint64
-	// RuntimeOutOfMemoryTaken is the heap pointer, garbage included, as the
-	// collector runs only between two steps.
-	RuntimeOutOfMemoryTaken valuetypes.Pointer
-	RuntimeOutOfMemoryCap   valuetypes.Pointer
-}
-
-func (outOfMemory RuntimeOutOfMemory) Error() string {
-	return "out of memory: " + strconv.FormatUint(outOfMemory.RuntimeOutOfMemoryRequest, 10) + " bytes requested with " +
-		strconv.FormatUint(uint64(outOfMemory.RuntimeOutOfMemoryTaken), 10) + " taken do not fit the heap cap of " +
-		strconv.FormatUint(uint64(outOfMemory.RuntimeOutOfMemoryCap), 10) + " bytes, raise it with -heap-max"
 }
 
 func errorCode(r interface{}) int {
@@ -163,45 +141,4 @@ func RuntimeFaultStackOverflowRaise(prgrm *CXProgram) {
 // RuntimeFaultRaised is true once a runtime error ended the run of prgrm.
 func (prgrm *CXProgram) RuntimeFaultRaised() bool {
 	return prgrm.RuntimeError.RuntimeErrorRecordRaised
-}
-
-// RuntimeIntegerDivideByZero is the value of an integer division or
-// modulo by zero, which prints as the Go runtime error did.
-type RuntimeIntegerDivideByZero struct{}
-
-func (RuntimeIntegerDivideByZero) Error() string {
-	return "runtime error: integer divide by zero"
-}
-
-// RuntimeAddressInvalid is the value of a str or pointer read outside
-// program memory, which only a damaged state or image can hold.
-type RuntimeAddressInvalid struct{}
-
-func (RuntimeAddressInvalid) Error() string {
-	return "address outside program memory"
-}
-
-// RuntimeTypeUnknown is the value of an operand of a type the opcode does
-// not handle, which only a damaged state or image can hold.
-type RuntimeTypeUnknown struct{}
-
-func (RuntimeTypeUnknown) Error() string {
-	return "type is not known"
-}
-
-// RuntimeStackOverflow is the value of a call that does not fit the stack.
-type RuntimeStackOverflow struct{}
-
-func (RuntimeStackOverflow) Error() string {
-	return opcodetable.StackOverflowError
-}
-
-// RuntimeStepLimit is the value of a run that reached its step limit, the
-// step_limit of a chain spec, see docs/Chain.md.
-type RuntimeStepLimit struct {
-	RuntimeStepLimitSteps uint64
-}
-
-func (stepLimit RuntimeStepLimit) Error() string {
-	return "step limit of " + strconv.FormatUint(stepLimit.RuntimeStepLimitSteps, 10) + " steps reached"
 }

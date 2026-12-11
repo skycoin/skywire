@@ -5,44 +5,12 @@ import (
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// ScopeGlobalName is one name of a global statement, `counter` or
-// `config.Limit`, at its position. Package is StringGidNil for the own
-// package.
-type ScopeGlobalName struct {
-	Package    stringpool.StringGid
-	GlobalName stringpool.StringGid
-	Line       int
-	Column     int
-}
-
-// scopeGlobalDeclaration is a global a function declared, the name as
-// written with its position, and whether the body used it.
-type scopeGlobalDeclaration struct {
-	key        SymbolTableKey
-	globalName ScopeGlobalName
-	used       bool
-}
-
 // scopeGlobalNameText returns the name as written, for an error.
 func scopeGlobalNameText(prgrm *ast.CXProgram, globalName ScopeGlobalName) ast.CXNameText {
 	if globalName.Package == stringpool.StringGidNil {
 		return prgrm.CXProgramNameText(globalName.GlobalName)
 	}
 	return prgrm.CXProgramNameText(globalName.Package) + "." + prgrm.CXProgramNameText(globalName.GlobalName)
-}
-
-// scopeGlobalsState holds the global statements of the function being
-// parsed, from its header to the end of FunctionDeclaration, see #486.
-type scopeGlobalsState struct {
-	function      ast.CXFunctionGid
-	active        bool
-	checking      bool
-	statementSeen bool
-	// maskingWarning is set by //cx:masking warning on the line before the
-	// function, see #487.
-	maskingWarning bool
-	declarations   []scopeGlobalDeclaration
-	reported       map[SymbolTableKey]bool
 }
 
 var scopeGlobals scopeGlobalsState

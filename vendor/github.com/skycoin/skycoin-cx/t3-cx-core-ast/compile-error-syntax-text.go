@@ -2,17 +2,6 @@ package ast
 
 import "strings"
 
-// compileErrorSyntaxTokens names the parser tokens in syntax errors as the
-// source spells them. A token that is not listed is named in lower case,
-// which is how the keywords are spelled.
-// compileErrorSyntaxTokenName is a token as goyacc names it, such as
-// IDENTIFIER.
-type compileErrorSyntaxTokenName string
-
-// compileErrorSyntaxTokenText is a token as a syntax error names it, such as
-// name or end of file.
-type compileErrorSyntaxTokenText string
-
 var compileErrorSyntaxTokens = map[compileErrorSyntaxTokenName]compileErrorSyntaxTokenText{
 	"$end":                   "end of file",
 	"$unk":                   "unknown token",

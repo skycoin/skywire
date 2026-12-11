@@ -11,25 +11,6 @@ import (
 // handed to the go command.
 const ModulePath = "github.com/skycoin/skycoin-cx"
 
-// VersionText is the version of cx that cx version prints: a module version,
-// or (devel) and the commit.
-type VersionText string
-
-// ModuleVersionText is a module version of cx as go mod download takes it,
-// such as v0.9.1 or a pseudo-version.
-type ModuleVersionText string
-
-// CommitTimeText is the vcs.time the toolchain stamped, an RFC 3339 time.
-type CommitTimeText string
-
-// GoVersionText is the version of the Go toolchain that built the binary,
-// such as go1.24.0.
-type GoVersionText string
-
-// versionDevelopment is the version of a build the toolchain stamped no
-// module version into, as go build -buildvcs=false or a copy without .git.
-const versionDevelopment ModuleVersionText = "(devel)"
-
 // Version returns the version of cx in this binary: the tag of a build at a
 // tag, the pseudo-version of go install ...@main or of a build in a git
 // checkout, or (devel) and the commit when the toolchain stamped none.

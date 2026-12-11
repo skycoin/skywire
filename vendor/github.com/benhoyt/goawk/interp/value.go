@@ -107,7 +107,7 @@ func (v value) boolean() bool {
 // allow "+nan" and "-nan" (though they both return math.NaN()). Also disallow
 // underscore digit separators.
 func parseFloat(s string) (float64, error) {
-	s = strings.TrimSpace(s)
+	s = trimASCIISpace(s)
 	if len(s) > 1 && (s[0] == '+' || s[0] == '-') {
 		if len(s) == 4 && hasNaNPrefix(s[1:]) {
 			// ParseFloat doesn't handle "nan" with sign prefix, so handle it here.
@@ -125,6 +125,18 @@ func parseFloat(s string) (float64, error) {
 		return 0, strconv.ErrSyntax
 	}
 	return n, err
+}
+
+// Like strings.TrimSpace, but only trims ASCII whitespace (as parseFloatPrefix does).
+func trimASCIISpace(s string) string {
+	start, end := 0, len(s)
+	for start < end && asciiSpace[s[start]] != 0 {
+		start++
+	}
+	for end > start && asciiSpace[s[end-1]] != 0 {
+		end--
+	}
+	return s[start:end]
 }
 
 // Return value's string value, or convert to a string using given
@@ -151,8 +163,16 @@ func numToStr(n float64, floatFormat string) string {
 		} else {
 			return "inf"
 		}
-	case n == float64(int64(n)):
-		return strconv.FormatInt(int64(n), 10)
+	case n == math.Trunc(n):
+		// Integral values are printed in full as integers (never via
+		// OFMT/CONVFMT), matching gawk and the one true awk.
+		if n >= math.MinInt64 && n < 1<<63 { // not MaxInt64: as a float64 it rounds up to 1<<63
+			// Fast path for the common int64 range.
+			return strconv.FormatInt(int64(n), 10)
+		}
+		// Integral values outside the int64 range are formatted without an
+		// exponent, so 1e20 prints as "100000000000000000000".
+		return strconv.FormatFloat(n, 'f', 0, 64)
 	case floatFormat == "%.6g": // speed up the default case
 		return strconv.FormatFloat(n, 'g', 6, 64)
 	default:
@@ -164,7 +184,7 @@ func numToStr(n float64, floatFormat string) string {
 // or OFMT: integers and nan/inf are converted without reference to the format
 // (as in other AWKs).
 func needsNumFormat(n float64) bool {
-	return !math.IsNaN(n) && !math.IsInf(n, 0) && n != float64(int64(n))
+	return !math.IsNaN(n) && !math.IsInf(n, 0) && n != math.Trunc(n)
 }
 
 // Return value's number value, converting from string if necessary

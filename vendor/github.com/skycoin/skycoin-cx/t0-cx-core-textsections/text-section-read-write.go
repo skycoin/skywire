@@ -12,46 +12,6 @@ import (
 	"strings"
 )
 
-// TextSectionHeaderName is the name in brackets on the header line of a
-// section, such as record or entries.
-type TextSectionHeaderName string
-
-// TextSectionColumnName is one column name after the brackets of a header
-// line, such as key or value.
-type TextSectionColumnName string
-
-// TextSectionEntryLineText is one entry line of a section, without its new
-// line. Its fields are the columns of the section.
-type TextSectionEntryLineText string
-
-// TextSectionCommentText is one comment line of a file, without the "# "
-// that starts it.
-type TextSectionCommentText string
-
-// TextSection is one section of a file.
-type TextSection struct {
-	TextSectionName    TextSectionHeaderName
-	TextSectionColumns []TextSectionColumnName
-	TextSectionEntries []TextSectionEntry
-}
-
-// TextSectionEntry is one entry line of a section.
-type TextSectionEntry struct {
-	// TextSectionEntryLine is the line number in the file, from 1.
-	TextSectionEntryLine int
-	TextSectionEntryText TextSectionEntryLineText
-}
-
-// TextSectionColumnsParse returns the column names of the text after the
-// brackets of a header line, split at spaces.
-func TextSectionColumnsParse(columnsText string) []TextSectionColumnName {
-	var columns []TextSectionColumnName
-	for _, column := range strings.Fields(columnsText) {
-		columns = append(columns, TextSectionColumnName(column))
-	}
-	return columns
-}
-
 // TextSectionsRead returns the sections of content in file order. A header
 // without a blank line before it or an entry outside a section is an error.
 func TextSectionsRead(content []byte) ([]TextSection, error) {
@@ -104,14 +64,4 @@ func TextSectionsWrite(comments []TextSectionCommentText, sections []TextSection
 		}
 	}
 	return out.Bytes()
-}
-
-// TextSectionFind returns the first section named sectionName.
-func TextSectionFind(sections []TextSection, sectionName TextSectionHeaderName) (TextSection, bool) {
-	for _, section := range sections {
-		if section.TextSectionName == sectionName {
-			return section, true
-		}
-	}
-	return TextSection{}, false
 }

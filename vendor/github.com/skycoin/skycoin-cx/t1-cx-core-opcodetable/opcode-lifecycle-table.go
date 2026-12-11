@@ -966,40 +966,6 @@ var OpcodeLifecycleTable = [...]OpcodeLifecycle{
 	{1013, "os.TerminalKeyRead", 2612010001, 0, 0},
 }
 
-// CXBuiltinName is the name a CX program calls a built-in by, an opcode such
-// as add or a library function such as osproc.Run. Programs use it, so it is
-// never renamed.
-type CXBuiltinName string
-
-// OpcodeLifecycle is one row of OpcodeLifecycleTable.
-type OpcodeLifecycle struct {
-	Code                int
-	BuiltinName         CXBuiltinName
-	VersionAdded        int64
-	VersionDeprecated   int64
-	VersionReassignable int64
-}
-
-// OpcodeLifecycleLiveByName returns the live row named builtinName.
-func OpcodeLifecycleLiveByName(builtinName CXBuiltinName) (OpcodeLifecycle, bool) {
-	for _, row := range OpcodeLifecycleTable {
-		if row.BuiltinName == builtinName && row.VersionDeprecated == 0 {
-			return row, true
-		}
-	}
-	return OpcodeLifecycle{}, false
-}
-
-// OpcodeLifecycleLiveByCode returns the live row of opcode code.
-func OpcodeLifecycleLiveByCode(code int) (OpcodeLifecycle, bool) {
-	for _, row := range OpcodeLifecycleTable {
-		if row.Code == code && row.VersionDeprecated == 0 {
-			return row, true
-		}
-	}
-	return OpcodeLifecycle{}, false
-}
-
 // OpcodeRenameTable is every opcode rename, in version order. A renamed opcode
 // keeps its number and its row in OpcodeLifecycleTable, which holds the new
 // name, and the old name cannot be called. Read only.
@@ -1032,14 +998,6 @@ var OpcodeRenameTable = [...]OpcodeRename{
 	{981, "os.RunKill", "osproc.RunKill", 2611290003},
 	{982, "os.RunWait", "osproc.RunWait", 2611290003},
 	{983, "os.EnvironmentVariableRead", "osproc.EnvironmentVariableRead", 2611290003},
-}
-
-// OpcodeRename is one row of OpcodeRenameTable.
-type OpcodeRename struct {
-	Code           int
-	BuiltinNameOld CXBuiltinName
-	BuiltinNameNew CXBuiltinName
-	Version        int64
 }
 
 // OpcodeRenamed follows the renames of the former opcode name old and returns

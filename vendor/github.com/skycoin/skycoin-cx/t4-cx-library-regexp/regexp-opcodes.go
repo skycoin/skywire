@@ -14,54 +14,14 @@ import (
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// LibraryState is the state of the regexp library, its one global,
-// see D139 on #412. LibraryPool interns every expression a program
-// compiles, and LibraryCompiledMng holds the compiled form of each.
-type LibraryState struct {
-	LibraryPool        stringpool.StringPool
-	LibraryCompiledMng CompiledMng
-}
-
 // Library is the state of the regexp library.
 var Library LibraryState
-
-// regexpPoolFull is the runtime error of a new expression when LibraryPool
-// has no room for it.
-type regexpPoolFull struct{}
-
-func (regexpPoolFull) Error() string {
-	return "the regexp expression pool is full"
-}
-
-// CompiledMng holds the compiled expressions in a backing array, by the slot
-// of the Gid of their expression plus one, and the empty expression at 0. A
-// slot is nil for an expression that did not compile.
-type CompiledMng struct {
-	CompiledMngSlots []*regexp.Regexp
-}
 
 func compiledMngIndex(expression stringpool.StringGid) int {
 	if expression == stringpool.StringGidNil {
 		return 0
 	}
 	return int(objmodel.GidIndex(int64(expression))) + 1
-}
-
-// CompiledGet returns the compiled form of expression, nil when it has none.
-func (regexps *CompiledMng) CompiledGet(expression stringpool.StringGid) *regexp.Regexp {
-	if index := compiledMngIndex(expression); index < len(regexps.CompiledMngSlots) {
-		return regexps.CompiledMngSlots[index]
-	}
-	return nil
-}
-
-// CompiledSet records compiled as the compiled form of expression.
-func (regexps *CompiledMng) CompiledSet(expression stringpool.StringGid, compiled *regexp.Regexp) {
-	index := compiledMngIndex(expression)
-	for len(regexps.CompiledMngSlots) <= index {
-		regexps.CompiledMngSlots = append(regexps.CompiledMngSlots, nil)
-	}
-	regexps.CompiledMngSlots[index] = compiled
 }
 
 // expOffset returns the offset of the `exp` field of the CX `regexp.Regexp`

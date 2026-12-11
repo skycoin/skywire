@@ -9,27 +9,6 @@ package cipherstate
 // that holds more states at once ends with a runtime error.
 const HashStateCountMax = 64
 
-// HashStateInvalid is the runtime error of a handle out of range or naming
-// a released or never created state. Its text is what the vm prints too.
-type HashStateInvalid struct{}
-
-func (HashStateInvalid) Error() string {
-	return "cipher hash state is out of range, released or never created"
-}
-
-// HashStateTableFull is the runtime error of a new state when every state
-// is taken.
-type HashStateTableFull struct{}
-
-func (HashStateTableFull) Error() string {
-	return "cipher hash state table is full, it holds 64"
-}
-
-// CipherState marks the taken handles of the incremental hash table.
-type CipherState struct {
-	CipherHashStateTaken [HashStateCountMax]bool
-}
-
 // VIOLATION: state outside State. Owner: t0-cx-library-cipherstate; moves to a per program state with the cxfx tables, see D45.
 var cipherState CipherState
 

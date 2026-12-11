@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-// validatedHostPath is a path type of t0-cx-runtime-hostpath, such as
+// validatedHostPath is a path type of t0-cx-library-driver/t0-cx-runtime-hostpath, such as
 // hostpath.Path. Both packages are tier 0, so this one cannot import it.
 type validatedHostPath interface {
 	Text() string

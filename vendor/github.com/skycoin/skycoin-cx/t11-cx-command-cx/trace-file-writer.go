@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-hostpath"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
 	hosttrace "github.com/skycoin/skycoin-cx/t1-cx-runtime-hosttrace"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )

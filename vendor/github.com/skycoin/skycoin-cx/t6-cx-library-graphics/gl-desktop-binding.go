@@ -9,22 +9,22 @@ import (
 )
 
 const (
-	cxglCLAMP_TO_EDGE               = gl.CLAMP_TO_EDGE
-	cxglNEAREST                     = gl.NEAREST
-	cxglRGB                         = gl.RGB
-	cxglRGBA                        = gl.RGBA
-	cxglRGBA8                       = gl.RGBA8
-	cxglRGB16F                      = gl.RGB16F
-	cxglTEXTURE_2D                  = gl.TEXTURE_2D
-	cxglTEXTURE_CUBE_MAP            = gl.TEXTURE_CUBE_MAP
-	cxglTEXTURE_CUBE_MAP_POSITIVE_X = gl.TEXTURE_CUBE_MAP_POSITIVE_X
-	cxglTEXTURE_MAG_FILTER          = gl.TEXTURE_MAG_FILTER
-	cxglTEXTURE_MIN_FILTER          = gl.TEXTURE_MIN_FILTER
-	cxglTEXTURE_WRAP_R              = gl.TEXTURE_WRAP_R
-	cxglTEXTURE_WRAP_S              = gl.TEXTURE_WRAP_S
-	cxglTEXTURE_WRAP_T              = gl.TEXTURE_WRAP_T
-	cxglUNSIGNED_BYTE               = gl.UNSIGNED_BYTE
-	cxglFLOAT                       = gl.FLOAT
+	cxglClampToEdge                = gl.CLAMP_TO_EDGE
+	cxglNearest                    = gl.NEAREST
+	cxglRGB                        = gl.RGB
+	cxglRGBA                       = gl.RGBA
+	cxglRGBA8                      = gl.RGBA8
+	cxglRGB16F                     = gl.RGB16F
+	cxglTexture2D                  = gl.TEXTURE_2D
+	cxglTextureCubeMap             = gl.TEXTURE_CUBE_MAP
+	cxglTextureCubeMapPositiveX    = gl.TEXTURE_CUBE_MAP_POSITIVE_X
+	cxglTextureMagnificationFilter = gl.TEXTURE_MAG_FILTER
+	cxglTextureMinificationFilter  = gl.TEXTURE_MIN_FILTER
+	cxglTextureWrapR               = gl.TEXTURE_WRAP_R
+	cxglTextureWrapS               = gl.TEXTURE_WRAP_S
+	cxglTextureWrapT               = gl.TEXTURE_WRAP_T
+	cxglUnsignedByte               = gl.UNSIGNED_BYTE
+	cxglFloat                      = gl.FLOAT
 )
 
 // gogl
@@ -96,12 +96,12 @@ func cxglDrawBuffers(bufferCount int32, bufs []uint8) {
 	gl.DrawBuffers(bufferCount, (*uint32)(SliceUI8ToPtr(bufs)))
 }
 
-func cxglBindAttribLocation(program uint32, index uint32, name []byte) {
-	gl.BindAttribLocation(program, index, cxfxTextNulTerminated(name))
+func cxglBindAttribLocation(program uint32, index uint32, attributeName []byte) {
+	gl.BindAttribLocation(program, index, cxfxTextNulTerminated(attributeName))
 }
 
-func cxglGetAttribLocation(program uint32, name []byte) int32 {
-	return gl.GetAttribLocation(program, cxfxTextNulTerminated(name))
+func cxglGetAttribLocation(program uint32, attributeName []byte) int32 {
+	return gl.GetAttribLocation(program, cxfxTextNulTerminated(attributeName))
 }
 
 func cxglGetProgramiv(program uint32, pname uint32) int32 {
@@ -134,8 +134,8 @@ func cxglGetShaderInfoLog(shader uint32, logSizeMaxBytes int32) []byte {
 	return buffer[:logSizeBytes]
 }
 
-func cxglGetUniformLocation(program uint32, name []byte) int32 {
-	return gl.GetUniformLocation(program, cxfxTextNulTerminated(name))
+func cxglGetUniformLocation(program uint32, uniformName []byte) int32 {
+	return gl.GetUniformLocation(program, cxfxTextNulTerminated(uniformName))
 }
 
 // cxglShaderSource hands GL the source where it is in program memory with its
@@ -161,61 +161,61 @@ func cxglShaderSource(shader uint32, count int32, source []byte) {
 	argument.CxfxShaderSourcePointer = nil
 }
 
-func cxglUniform1fv(location int32, count int32, value []uint8) {
-	gl.Uniform1fv(location, count, (*float32)(SliceUI8ToPtr(value)))
+func cxglUniform1fv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform1fv(location, count, (*float32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniform2fv(location int32, count int32, value []uint8) {
-	gl.Uniform2fv(location, count, (*float32)(SliceUI8ToPtr(value)))
+func cxglUniform2fv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform2fv(location, count, (*float32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniform3fv(location int32, count int32, value []uint8) {
-	gl.Uniform3fv(location, count, (*float32)(SliceUI8ToPtr(value)))
+func cxglUniform3fv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform3fv(location, count, (*float32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniform4fv(location int32, count int32, value []uint8) {
-	gl.Uniform4fv(location, count, (*float32)(SliceUI8ToPtr(value)))
+func cxglUniform4fv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform4fv(location, count, (*float32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniform1iv(location int32, count int32, value []uint8) {
-	gl.Uniform1iv(location, count, (*int32)(SliceUI8ToPtr(value)))
+func cxglUniform1iv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform1iv(location, count, (*int32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniform2iv(location int32, count int32, value []uint8) {
-	gl.Uniform2iv(location, count, (*int32)(SliceUI8ToPtr(value)))
+func cxglUniform2iv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform2iv(location, count, (*int32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniform3iv(location int32, count int32, value []uint8) {
-	gl.Uniform3iv(location, count, (*int32)(SliceUI8ToPtr(value)))
+func cxglUniform3iv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform3iv(location, count, (*int32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniform4iv(location int32, count int32, value []uint8) {
-	gl.Uniform4iv(location, count, (*int32)(SliceUI8ToPtr(value)))
+func cxglUniform4iv(location int32, count int32, uniformValueBytes []uint8) {
+	gl.Uniform4iv(location, count, (*int32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniformMatrix2fv(location int32, count int32, transpose bool, value []uint8) {
-	gl.UniformMatrix2fv(location, count, transpose, (*float32)(SliceUI8ToPtr(value)))
+func cxglUniformMatrix2fv(location int32, count int32, transpose bool, uniformValueBytes []uint8) {
+	gl.UniformMatrix2fv(location, count, transpose, (*float32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniformMatrix3fv(location int32, count int32, transpose bool, value []uint8) {
-	gl.UniformMatrix3fv(location, count, transpose, (*float32)(SliceUI8ToPtr(value)))
+func cxglUniformMatrix3fv(location int32, count int32, transpose bool, uniformValueBytes []uint8) {
+	gl.UniformMatrix3fv(location, count, transpose, (*float32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
-func cxglUniformMatrix4fv(location int32, count int32, transpose bool, value []uint8) {
-	gl.UniformMatrix4fv(location, count, transpose, (*float32)(SliceUI8ToPtr(value)))
+func cxglUniformMatrix4fv(location int32, count int32, transpose bool, uniformValueBytes []uint8) {
+	gl.UniformMatrix4fv(location, count, transpose, (*float32)(SliceUI8ToPtr(uniformValueBytes)))
 }
 
 // cxgl_3_0
-func cxglClearBufferiv(buffer uint32, drawBuffer int32, value []int32) {
-	gl.ClearBufferiv(buffer, drawBuffer, (*int32)(SliceI32ToPtr(value)))
+func cxglClearBufferiv(buffer uint32, drawBuffer int32, clearValues []int32) {
+	gl.ClearBufferiv(buffer, drawBuffer, (*int32)(SliceI32ToPtr(clearValues)))
 }
 
-func cxglClearBufferuiv(buffer uint32, drawBuffer int32, value []uint32) {
-	gl.ClearBufferuiv(buffer, drawBuffer, (*uint32)(SliceUI32ToPtr(value)))
+func cxglClearBufferuiv(buffer uint32, drawBuffer int32, clearValues []uint32) {
+	gl.ClearBufferuiv(buffer, drawBuffer, (*uint32)(SliceUI32ToPtr(clearValues)))
 }
 
-func cxglClearBufferfv(buffer uint32, drawBuffer int32, value []float32) {
-	gl.ClearBufferfv(buffer, drawBuffer, (*float32)(SliceF32ToPtr(value)))
+func cxglClearBufferfv(buffer uint32, drawBuffer int32, clearValues []float32) {
+	gl.ClearBufferfv(buffer, drawBuffer, (*float32)(SliceF32ToPtr(clearValues)))
 }
 
 func cxglDeleteRenderbuffers(n int32, renderbuffers *uint32) {

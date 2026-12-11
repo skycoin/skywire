@@ -5,24 +5,6 @@ import (
 	"strings"
 )
 
-// constToken is one token of a source, as constDeclarationsExpand reads it.
-type constToken struct {
-	constTokenText  string
-	constTokenStart int
-	constTokenEnd   int
-	// constTokenNewline is set on a newline, which may end a spec.
-	constTokenNewline bool
-}
-
-// constSpecLast is the type and the value of the last spec of a const group
-// with a value, which a spec of names alone repeats, as in Go
-// (https://go.dev/ref/spec#Constant_declarations).
-type constSpecLast struct {
-	constSpecLastType  string
-	constSpecLastValue []constToken
-	constSpecLastSet   bool
-}
-
 // constLiteralSuffixes gives the suffix that makes an untyped integer literal
 // a literal of the type of its const.
 var constLiteralSuffixes = map[string]string{
@@ -247,15 +229,6 @@ func constIntegerUntyped(text string) bool {
 		}
 	}
 	return true
-}
-
-// constTokenSpace is the space between two tokens of a value: the source
-// text between them when it is blank, or one space.
-func constTokenSpace(before constToken, after constToken) string {
-	if after.constTokenStart == before.constTokenEnd {
-		return ""
-	}
-	return " "
 }
 
 // constTokensText joins the tokens from start to end with single spaces

@@ -16,43 +16,43 @@ import (
 	"runtime"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-filetable"
-	sandbox "github.com/skycoin/skycoin-cx/t1-cx-runtime-sandbox"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable"
+	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 
 	"unsafe"
 )
 
-func SliceUI8ToPtr(value []uint8) unsafe.Pointer {
-	count := len(value)
+func SliceUI8ToPtr(elements []uint8) unsafe.Pointer {
+	count := len(elements)
 	if count == 0 {
 		return unsafe.Pointer(nil)
 	}
-	return unsafe.Pointer(&value[0])
+	return unsafe.Pointer(&elements[0])
 }
 
-func SliceUI32ToPtr(value []uint32) unsafe.Pointer {
-	count := len(value)
+func SliceUI32ToPtr(elements []uint32) unsafe.Pointer {
+	count := len(elements)
 	if count == 0 {
 		return unsafe.Pointer(nil)
 	}
-	return unsafe.Pointer(&value[0])
+	return unsafe.Pointer(&elements[0])
 }
 
-func SliceI32ToPtr(value []int32) unsafe.Pointer {
-	count := len(value)
+func SliceI32ToPtr(elements []int32) unsafe.Pointer {
+	count := len(elements)
 	if count == 0 {
 		return unsafe.Pointer(nil)
 	}
-	return unsafe.Pointer(&value[0])
+	return unsafe.Pointer(&elements[0])
 }
 
-func SliceF32ToPtr(value []float32) unsafe.Pointer {
-	count := len(value)
+func SliceF32ToPtr(elements []float32) unsafe.Pointer {
+	count := len(elements)
 	if count == 0 {
 		return unsafe.Pointer(nil)
 	}
-	return unsafe.Pointer(&value[0])
+	return unsafe.Pointer(&elements[0])
 }
 
 // The first bytes of the image formats imageDecode reads, as image/png,
@@ -119,10 +119,11 @@ const (
 	HDRFormatRLERGBE32
 	MINLEN = 8
 	MAXLEN = 0x7fff
-	R      = 0
-	G      = 1
-	B      = 2
-	E      = 3
+	// The bytes of an RGBE pixel, red, green, blue and the shared exponent.
+	rgbeChannelRed      = 0
+	rgbeChannelGreen    = 1
+	rgbeChannelBlue     = 2
+	rgbeChannelExponent = 3
 )
 
 func unpack(file filetable.File, width valuetypes.Pointer, line []byte) bool {
@@ -131,12 +132,12 @@ func unpack(file filetable.File, width valuetypes.Pointer, line []byte) bool {
 	}
 
 	file.Read(line[:4])
-	if line[R] != 2 {
+	if line[rgbeChannelRed] != 2 {
 		file.Seek(-4, io.SeekCurrent)
 		return unpack_(file, width, line)
 	}
 
-	if line[G] != 2 || (line[B]&128) != 0 {
+	if line[rgbeChannelGreen] != 2 || (line[rgbeChannelBlue]&128) != 0 {
 		return unpack_(file, width-1, line[4:])
 	}
 
@@ -148,9 +149,9 @@ func unpack(file filetable.File, width valuetypes.Pointer, line []byte) bool {
 			if count > 128 {
 				count &= 127
 				file.Read(b[:])
-				var value int = int(b[0])
+				var repeatedByte int = int(b[0])
 				for c := valuetypes.Pointer(0); c < count; c++ {
-					line[j+c+i] = byte(value)
+					line[j+c+i] = byte(repeatedByte)
 				}
 			} else {
 				for c := valuetypes.Pointer(0); c < count; c++ {
@@ -168,8 +169,8 @@ func unpack_(file filetable.File, width valuetypes.Pointer, line []byte) bool {
 	var repeat [4]byte
 	for width > 0 {
 		file.Read(line[0:4])
-		if line[R] == 1 && line[G] == 1 && line[B] == 1 {
-			for i := line[E] << rshift; i > 0; i-- {
+		if line[rgbeChannelRed] == 1 && line[rgbeChannelGreen] == 1 && line[rgbeChannelBlue] == 1 {
+			for i := line[rgbeChannelExponent] << rshift; i > 0; i-- {
 				copy(line[0:4], repeat[:])
 				line = line[4:]
 				width--
@@ -232,14 +233,14 @@ func hdrDecimal(field []byte) (int, bool) {
 	if len(field) == 0 || len(field) > 9 {
 		return 0, false
 	}
-	value := 0
+	parsedInt := 0
 	for _, digit := range field {
 		if digit < '0' || digit > '9' {
 			return 0, false
 		}
-		value = value*10 + int(digit-'0')
+		parsedInt = parsedInt*10 + int(digit-'0')
 	}
-	return sign * value, true
+	return sign * parsedInt, true
 }
 
 // VIOLATION STRHOT-197: E, prints why an HDR file does not decode and goes on without the texture, on a failure branch only, #432.
@@ -341,7 +342,7 @@ func uploadTexture(prgrm *ast.CXProgram, pathBytes []byte, target uint32, level 
 	}
 	defer file.Close()
 
-	pixelsHandle := int32(-1)
+	texturePixelsIndex := int32(-1)
 	ext := texturePathExtension(pathBytes)
 	var pixelBytes []byte
 	var internalFormat int32
@@ -353,10 +354,10 @@ func uploadTexture(prgrm *ast.CXProgram, pathBytes []byte, target uint32, level 
 	if bytes.Equal(ext, textureExtensionPng) || bytes.Equal(ext, textureExtensionJpeg) || bytes.Equal(ext, textureExtensionJpg) {
 		internalFormat = cxglRGBA8
 		inputFormat = cxglRGBA
-		inputType = cxglUNSIGNED_BYTE
+		inputType = cxglUnsignedByte
 		pixelBytes, width, height, pixels = decodeImg(file, cpuCopy)
 		if len(pixels) > 0 {
-			pixelsHandle = cxfxTexturePixelsAdd(TexturePixels{
+			texturePixelsIndex = cxfxTexturePixelsAdd(TexturePixels{
 				TexturePixelsWidth:  width,
 				TexturePixelsHeight: height,
 				TexturePixelsLevel:  level,
@@ -366,28 +367,28 @@ func uploadTexture(prgrm *ast.CXProgram, pathBytes []byte, target uint32, level 
 	} else if bytes.Equal(ext, textureExtensionHdr) {
 		internalFormat = cxglRGB16F
 		inputFormat = cxglRGB
-		inputType = cxglFLOAT
+		inputType = cxglFloat
 		pixelBytes, width, height = decodeHdr(file)
 	}
 
 	if len(pixelBytes) > 0 {
 		cxglTexImage2D(target, int32(level), internalFormat, width, height, 0, inputFormat, inputType, pixelBytes)
 	}
-	return pixelsHandle
+	return texturePixelsIndex
 }
 
 // gogl
 func OpGlNewTexture(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	var texture uint32
-	cxglEnable(cxglTEXTURE_2D)
+	cxglEnable(cxglTexture2D)
 	cxglGenTextures(1, &texture)
-	cxglBindTexture(cxglTEXTURE_2D, texture)
-	cxglTexParameteri(cxglTEXTURE_2D, cxglTEXTURE_MIN_FILTER, cxglNEAREST)
-	cxglTexParameteri(cxglTEXTURE_2D, cxglTEXTURE_MAG_FILTER, cxglNEAREST)
-	cxglTexParameteri(cxglTEXTURE_2D, cxglTEXTURE_WRAP_S, cxglCLAMP_TO_EDGE)
-	cxglTexParameteri(cxglTEXTURE_2D, cxglTEXTURE_WRAP_T, cxglCLAMP_TO_EDGE)
+	cxglBindTexture(cxglTexture2D, texture)
+	cxglTexParameteri(cxglTexture2D, cxglTextureMinificationFilter, cxglNearest)
+	cxglTexParameteri(cxglTexture2D, cxglTextureMagnificationFilter, cxglNearest)
+	cxglTexParameteri(cxglTexture2D, cxglTextureWrapS, cxglClampToEdge)
+	cxglTexParameteri(cxglTexture2D, cxglTextureWrapT, cxglClampToEdge)
 
-	uploadTexture(prgrm, ast.ProgramStringBytesRead(prgrm, &inputs[0]), cxglTEXTURE_2D, 0, false)
+	uploadTexture(prgrm, ast.ProgramStringBytesRead(prgrm, &inputs[0]), cxglTexture2D, 0, false)
 
 	outputs[0].I32Set(prgrm, int32(texture))
 }
@@ -398,14 +399,14 @@ func OpGlNewTexture(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 // docs/GarbageCollector.md.
 func OpGlNewTextureCube(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	var texture uint32
-	cxglEnable(cxglTEXTURE_CUBE_MAP)
+	cxglEnable(cxglTextureCubeMap)
 	cxglGenTextures(1, &texture)
-	cxglBindTexture(cxglTEXTURE_CUBE_MAP, texture)
-	cxglTexParameteri(cxglTEXTURE_CUBE_MAP, cxglTEXTURE_MIN_FILTER, cxglNEAREST)
-	cxglTexParameteri(cxglTEXTURE_CUBE_MAP, cxglTEXTURE_MAG_FILTER, cxglNEAREST)
-	cxglTexParameteri(cxglTEXTURE_CUBE_MAP, cxglTEXTURE_WRAP_S, cxglCLAMP_TO_EDGE)
-	cxglTexParameteri(cxglTEXTURE_CUBE_MAP, cxglTEXTURE_WRAP_T, cxglCLAMP_TO_EDGE)
-	cxglTexParameteri(cxglTEXTURE_CUBE_MAP, cxglTEXTURE_WRAP_R, cxglCLAMP_TO_EDGE)
+	cxglBindTexture(cxglTextureCubeMap, texture)
+	cxglTexParameteri(cxglTextureCubeMap, cxglTextureMinificationFilter, cxglNearest)
+	cxglTexParameteri(cxglTextureCubeMap, cxglTextureMagnificationFilter, cxglNearest)
+	cxglTexParameteri(cxglTextureCubeMap, cxglTextureWrapS, cxglClampToEdge)
+	cxglTexParameteri(cxglTextureCubeMap, cxglTextureWrapT, cxglClampToEdge)
+	cxglTexParameteri(cxglTextureCubeMap, cxglTextureWrapR, cxglClampToEdge)
 
 	var faces = [6][4]byte{{'p', 'o', 's', 'x'}, {'n', 'e', 'g', 'x'}, {'p', 'o', 's', 'y'}, {'n', 'e', 'g', 'y'}, {'p', 'o', 's', 'z'}, {'n', 'e', 'g', 'z'}}
 	pattern := ast.ProgramStringBytesRead(prgrm, &inputs[0])
@@ -413,7 +414,7 @@ func OpGlNewTextureCube(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 	for i := 0; i < 6; i++ {
 		path := make([]byte, 0, len(pattern)+len(faces[i])+len(extension))
 		path = append(append(append(path, pattern...), faces[i][:]...), extension...)
-		uploadTexture(prgrm, path, uint32(cxglTEXTURE_CUBE_MAP_POSITIVE_X+i), 0, false)
+		uploadTexture(prgrm, path, uint32(cxglTextureCubeMapPositiveX+i), 0, false)
 	}
 	outputs[0].I32Set(prgrm, int32(texture))
 }
@@ -460,9 +461,9 @@ func OpGlNewGIF(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValu
 }
 
 func OpGlFreeGIF(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	handle := inputs[0].I32Get(prgrm)
-	cxfxGifGet(handle)
-	cxfxState.CxfxGifTable[handle] = nil
+	gifIndex := inputs[0].I32Get(prgrm)
+	cxfxGifGet(gifIndex)
+	cxfxState.CxfxGifTable[gifIndex] = nil
 }
 
 // GCREACH: draws the frame into a new RGBA image, see docs/GarbageCollector.md.
@@ -475,8 +476,8 @@ func OpGlGIFFrameToTexture(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 	rgba := image.NewRGBA(img.Bounds())
 	draw.Draw(rgba, rgba.Bounds(), img, image.Point{0, 0}, draw.Src)
 
-	cxglBindTexture(cxglTEXTURE_2D, uint32(texture))
-	cxglTexImage2D(cxglTEXTURE_2D, 0, cxglRGBA, int32(rgba.Rect.Size().X), int32(rgba.Rect.Size().Y), 0, cxglRGBA, cxglUNSIGNED_BYTE, rgba.Pix)
+	cxglBindTexture(cxglTexture2D, uint32(texture))
+	cxglTexImage2D(cxglTexture2D, 0, cxglRGBA, int32(rgba.Rect.Size().X), int32(rgba.Rect.Size().Y), 0, cxglRGBA, cxglUnsignedByte, rgba.Pix)
 
 	outputs[0].I32Set(prgrm, int32(animation.Delay[frame]))
 	outputs[1].I32Set(prgrm, int32(animation.Disposal[frame]))
