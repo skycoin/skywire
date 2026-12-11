@@ -1,11 +1,13 @@
 package pqidentity
 
 import (
+	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,14 +19,18 @@ import (
 // Rebuilding from the same seeds gives byte-identical content and the same ID.
 func TestSeedsIdentityDeterministic(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
-	seeds, recoverySeed, err := SeedsGenerate()
+	seeds, err := SeedsGenerate()
 	require.NoError(t, err)
-	require.Len(t, recoverySeed, 32)
+	require.True(t, seeds.RecoveryCurrent())
+	seed, err := hex.DecodeString(seeds.RecoverySeed)
+	require.NoError(t, err)
+	require.Len(t, seed, pqbinding.RecoverySeedSize)
 
 	a, err := seeds.Identity(sk)
 	require.NoError(t, err)
 	require.NoError(t, a.Binding.Verify())
 	require.Equal(t, pk, a.Binding.PK)
+	require.Equal(t, seeds.Recovery(), a.Binding.Recovery())
 
 	// A JSON round trip, as through the config file.
 	raw, err := json.Marshal(seeds)
@@ -42,20 +48,31 @@ func TestSeedsIdentityDeterministic(t *testing.T) {
 	unsigned, err := reread.Unsigned(pk)
 	require.NoError(t, err)
 	require.True(t, unsigned.SameContent(a.Binding))
+
+	key, err := reread.RecoveryKeyFor(a.Binding.Recovery())
+	require.NoError(t, err)
+	require.Equal(t, a.Binding.Recovery(), key.Commitment())
 }
 
 func TestSeedsHiddenFromFormatting(t *testing.T) {
-	seeds, _, err := SeedsGenerate()
+	seeds, err := SeedsGenerate()
 	require.NoError(t, err)
-	for _, s := range []string{fmt.Sprint(seeds), fmt.Sprint(*seeds), fmt.Sprintf("%v %+v %#v %s", seeds, *seeds, *seeds, seeds)} {
+	require.NoError(t, seeds.RecoveryRotate())
+	older := seeds.RecoverySeedsOlder[0]
+	for _, s := range []string{
+		fmt.Sprint(seeds), fmt.Sprint(*seeds), fmt.Sprintf("%v %+v %#v %s", seeds, *seeds, *seeds, seeds),
+		fmt.Sprintf("%v %+v %#v", older, older, older),
+	} {
 		require.NotContains(t, s, seeds.MLKEM)
 		require.NotContains(t, s, seeds.MLDSA)
+		require.NotContains(t, s, seeds.RecoverySeed)
+		require.NotContains(t, s, older.Seed)
 	}
 }
 
 func TestSeedsMalformed(t *testing.T) {
 	_, sk := cipher.GenerateKeyPair()
-	seeds, _, err := SeedsGenerate()
+	seeds, err := SeedsGenerate()
 	require.NoError(t, err)
 	bad := *seeds
 	bad.MLDSA = bad.MLDSA[:10]
@@ -67,38 +84,85 @@ func TestSeedsMalformed(t *testing.T) {
 	require.ErrorIs(t, err, ErrSeeds)
 }
 
-func TestRecoveryFileRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	pk, _ := cipher.GenerateKeyPair()
-	seeds, recoverySeed, err := SeedsGenerate()
+// Rotating keeps the replaced recovery seed, so a rebind signed with it can
+// still be sent, and dropping a spent one forgets it.
+func TestSeedsRecoveryRotate(t *testing.T) {
+	seeds, err := SeedsGenerate()
+	require.NoError(t, err)
+	first := seeds.Recovery()
+	require.NoError(t, seeds.RecoveryRotate())
+	require.NotEqual(t, first, seeds.Recovery())
+	require.Len(t, seeds.RecoverySeedsOlder, 1)
+
+	key, err := seeds.RecoveryKeyFor(first)
+	require.NoError(t, err, "the older seed still answers for the first commitment")
+	require.Equal(t, first, key.Commitment())
+	_, err = seeds.RecoveryKeyFor(seeds.Recovery())
 	require.NoError(t, err)
 
-	path := RecoveryFileFree(dir, seeds.RecoveryDigest)
-	require.Equal(t, filepath.Join(dir, RecoveryFileName), path)
-	require.NoError(t, RecoveryFileWrite(path, pk, recoverySeed))
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(path)
-		require.NoError(t, err)
-		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	seeds.RecoverySeedOlderDrop(first)
+	require.Empty(t, seeds.RecoverySeedsOlder)
+	_, err = seeds.RecoveryKeyFor(first)
+	require.ErrorIs(t, err, ErrRecoverySeedMissing)
+
+	for range recoverySeedsOlderMax + 3 {
+		seeds.RecoverySeedOlderAdd(RecoverySeed{Seed: hex.EncodeToString([]byte(fmt.Sprint(len(seeds.RecoverySeedsOlder), first)))})
 	}
-	rk, err := RecoveryFileRead(path)
-	require.NoError(t, err)
-	require.Equal(t, pk, rk.PK)
-	require.Equal(t, seeds.RecoveryDigest, rk.Digest)
-	require.Equal(t, seeds.RecoveryDigest, pqbinding.RecoveryDigestOf(rk.Key.PublicKey().Bytes()))
+	require.Len(t, seeds.RecoverySeedsOlder, recoverySeedsOlderMax)
 
-	// A recovery file is never overwritten.
-	require.Error(t, RecoveryFileWrite(path, pk, recoverySeed))
-	other := RecoveryFileFree(dir, pqbinding.Digest{9})
-	require.NotEqual(t, path, other)
-	require.Contains(t, other, pqbinding.Digest{9}.Hex())
+	// A digest that matches but a seed that does not derive to it is refused.
+	forged := Seeds{RecoveryAlgorithm: first.Algorithm, RecoveryDigest: first.Digest, RecoverySeed: seeds.RecoverySeed}
+	_, err = forged.RecoveryKeyFor(first)
+	require.ErrorIs(t, err, ErrRecoverySeedMissing)
 }
 
-// A pq-identity.json from a develop build gives back its seeds.
+// The recovery files a develop build wrote are read for migration into the
+// config: those for this key, under both of their names, and nothing else.
+func TestRecoveryFilesRead(t *testing.T) {
+	dir := t.TempDir()
+	pk, _ := cipher.GenerateKeyPair()
+	other, _ := cipher.GenerateKeyPair()
+	write := func(name string, owner cipher.PubKey) string {
+		seed := make([]byte, mldsa.PrivateKeySize)
+		copy(seed, name)
+		key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seed)
+		require.NoError(t, err)
+		raw, err := json.Marshal(map[string]any{
+			"note":            "Offline recovery key",
+			"pk":              owner,
+			"mldsa65_seed":    hex.EncodeToString(seed),
+			"recovery_digest": pqbinding.Digest(sha256Of(key.PublicKey().Bytes())),
+		})
+		require.NoError(t, err)
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, raw, 0o600))
+		return path
+	}
+	a := write(RecoveryFileName, pk)
+	b := write("pq-recovery-"+pqbinding.Digest{7}.Hex()+".json", pk)
+	write("pq-recovery-"+pqbinding.Digest{8}.Hex()+".json", other)
+	write("pq-recovery-seed.json", pk)
+
+	seeds, paths, skipped := RecoveryFilesRead(dir, pk)
+	require.ErrorIs(t, skipped, ErrKeyMismatch)
+	require.ElementsMatch(t, []string{a, b}, paths)
+	require.Len(t, seeds, 2)
+	for _, s := range seeds {
+		require.Equal(t, pqbinding.RecoveryAlgorithmMLDSA65, s.Algorithm)
+	}
+
+	none, nonePaths, err := RecoveryFilesRead(filepath.Join(dir, "missing"), pk)
+	require.NoError(t, err)
+	require.Empty(t, none)
+	require.Empty(t, nonePaths)
+}
+
+// A pq-identity.json from a develop build gives back its identity seeds,
+// which still need a fresh recovery key.
 func TestLegacyFileRead(t *testing.T) {
 	dir := t.TempDir()
 	pk, sk := cipher.GenerateKeyPair()
-	seeds, _, err := SeedsGenerate()
+	seeds, err := SeedsGenerate()
 	require.NoError(t, err)
 	legacy := map[string]any{
 		"mlkem768_seed":   seeds.MLKEM,
@@ -112,12 +176,16 @@ func TestLegacyFileRead(t *testing.T) {
 
 	got, err := LegacyFileRead(dir, pk)
 	require.NoError(t, err)
-	require.Equal(t, *seeds, *got)
+	require.Equal(t, seeds.MLKEM, got.MLKEM)
+	require.Equal(t, seeds.MLDSA, got.MLDSA)
+	require.False(t, got.RecoveryCurrent())
+	require.NoError(t, got.RecoveryRotate())
+	require.True(t, got.RecoveryCurrent())
 	a, err := seeds.Identity(sk)
 	require.NoError(t, err)
 	b, err := got.Identity(sk)
 	require.NoError(t, err)
-	require.True(t, a.Binding.SameContent(b.Binding))
+	require.Equal(t, a.Binding.MLDSAKey, b.Binding.MLDSAKey, "the identity keys stay")
 
 	other, _ := cipher.GenerateKeyPair()
 	_, err = LegacyFileRead(dir, other)
@@ -126,3 +194,5 @@ func TestLegacyFileRead(t *testing.T) {
 	_, err = LegacyFileRead(t.TempDir(), pk)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func sha256Of(b []byte) [32]byte { return sha256.Sum256(b) }

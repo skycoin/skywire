@@ -140,6 +140,8 @@ type EntityCommon struct {
 	// set once a publish carried it, so it forces at most one extra update.
 	pqBinding     atomic.Pointer[pqbinding.Binding]
 	pqBindingSent atomic.Bool
+	// pqBindingRefusedHook is told when discovery refuses the binding.
+	pqBindingRefusedHook atomic.Pointer[func(error)]
 
 	// cxoKeepaliveHealthyFn, when set and returning true, means this CLIENT's
 	// discovery entry is being kept alive over a healthy registration-over-CXO
@@ -1029,10 +1031,22 @@ func (c *EntityCommon) SetEntryPublishHook(fn EntryPublishFunc) {
 }
 
 // SetPQBinding sets the pq binding published in this client's discovery entry
-// (docs/design/pq-identity.md §5). Call it before Serve.
+// (docs/design/pq-identity.md §5) and asks for an entry update to carry it.
 func (c *EntityCommon) SetPQBinding(b *pqbinding.Binding) {
 	c.pqBinding.Store(b)
 	c.pqBindingSent.Store(false)
+	c.nudgeEntryUpdate()
+}
+
+// SetPQBindingRefusedHook installs (or, with nil, clears) a callback run when
+// discovery refuses the published binding. It runs on the entry-update
+// goroutine and must not block.
+func (c *EntityCommon) SetPQBindingRefusedHook(fn func(error)) {
+	if fn == nil {
+		c.pqBindingRefusedHook.Store(nil)
+		return
+	}
+	c.pqBindingRefusedHook.Store(&fn)
 }
 
 // PQBinding returns the pq binding this client publishes, or nil.
@@ -1059,7 +1073,10 @@ func (c *EntityCommon) pqBindingRefusedCheck(err error) {
 		return
 	}
 	if c.pqBinding.Swap(nil) != nil {
-		c.log.WithError(err).Error("Discovery refused this visor's pq binding; the entry is published without it from now on")
+		c.log.WithError(err).Error("Discovery refused this visor's pq binding; the entry is published without it until the binding is rebound")
+		if fn := c.pqBindingRefusedHook.Load(); fn != nil {
+			(*fn)(err)
+		}
 	}
 }
 

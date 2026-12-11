@@ -1355,3 +1355,10 @@ func (v1 *V1) PQSeedsSet(seeds *pqidentity.Seeds) error {
 	}
 	return v1.flush(v1)
 }
+
+// PQSeedsGet returns a copy of the post-quantum seeds, or nil.
+func (v1 *V1) PQSeedsGet() *pqidentity.Seeds {
+	v1.mu.Lock()
+	defer v1.mu.Unlock()
+	return v1.PQSeeds.Clone()
+}

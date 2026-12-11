@@ -13,13 +13,15 @@ import (
 
 // MockStore implements a storer mock
 type MockStore struct {
-	mLock            sync.RWMutex
-	serversLock      sync.RWMutex
-	m                map[string][]byte
-	servers          map[string][]byte
-	inboxes          map[cipher.PubKey]mockInbox
-	pqBindings       map[cipher.PubKey][]byte
-	pqBindingHistory map[cipher.PubKey][][]byte
+	mLock       sync.RWMutex
+	serversLock sync.RWMutex
+	m           map[string][]byte
+	servers     map[string][]byte
+	inboxes     map[cipher.PubKey]mockInbox
+	// pqRecords and pqHistory are keyed like the redis keys, by pqBindingKey
+	// and pqBindingHistoryKey.
+	pqRecords map[string][]byte
+	pqHistory map[string][][]byte
 }
 
 type mockInbox struct {
@@ -305,7 +307,7 @@ func (ms *MockStore) GetDailyTimeline(_ context.Context, _ string, _ time.Time) 
 func (ms *MockStore) PQBinding(_ context.Context, pk cipher.PubKey) ([]byte, error) {
 	ms.mLock.RLock()
 	defer ms.mLock.RUnlock()
-	b, ok := ms.pqBindings[pk]
+	b, ok := ms.pqRecords[pqBindingKey(pk)]
 	if !ok {
 		return nil, disc.ErrKeyNotFound
 	}
@@ -316,13 +318,13 @@ func (ms *MockStore) PQBinding(_ context.Context, pk cipher.PubKey) ([]byte, err
 func (ms *MockStore) PQBindingSetFirst(_ context.Context, pk cipher.PubKey, record []byte) ([]byte, error) {
 	ms.mLock.Lock()
 	defer ms.mLock.Unlock()
-	if b, ok := ms.pqBindings[pk]; ok {
+	if b, ok := ms.pqRecords[pqBindingKey(pk)]; ok {
 		return b, nil
 	}
-	if ms.pqBindings == nil {
-		ms.pqBindings = map[cipher.PubKey][]byte{}
+	if ms.pqRecords == nil {
+		ms.pqRecords = map[string][]byte{}
 	}
-	ms.pqBindings[pk] = append([]byte(nil), record...)
+	ms.pqRecords[pqBindingKey(pk)] = bytes.Clone(record)
 	return record, nil
 }
 
@@ -330,14 +332,14 @@ func (ms *MockStore) PQBindingSetFirst(_ context.Context, pk cipher.PubKey, reco
 func (ms *MockStore) PQBindingReplace(_ context.Context, pk cipher.PubKey, current, next, record []byte) (bool, error) {
 	ms.mLock.Lock()
 	defer ms.mLock.Unlock()
-	if !bytes.Equal(ms.pqBindings[pk], current) {
+	if !bytes.Equal(ms.pqRecords[pqBindingKey(pk)], current) {
 		return false, nil
 	}
-	ms.pqBindings[pk] = bytes.Clone(next)
-	if ms.pqBindingHistory == nil {
-		ms.pqBindingHistory = map[cipher.PubKey][][]byte{}
+	ms.pqRecords[pqBindingKey(pk)] = bytes.Clone(next)
+	if ms.pqHistory == nil {
+		ms.pqHistory = map[string][][]byte{}
 	}
-	ms.pqBindingHistory[pk] = append(ms.pqBindingHistory[pk], bytes.Clone(record))
+	ms.pqHistory[pqBindingHistoryKey(pk)] = append(ms.pqHistory[pqBindingHistoryKey(pk)], bytes.Clone(record))
 	return true, nil
 }
 
@@ -345,5 +347,5 @@ func (ms *MockStore) PQBindingReplace(_ context.Context, pk cipher.PubKey, curre
 func (ms *MockStore) PQBindingHistory(_ context.Context, pk cipher.PubKey) ([][]byte, error) {
 	ms.mLock.RLock()
 	defer ms.mLock.RUnlock()
-	return append([][]byte(nil), ms.pqBindingHistory[pk]...), nil
+	return append([][]byte(nil), ms.pqHistory[pqBindingHistoryKey(pk)]...), nil
 }

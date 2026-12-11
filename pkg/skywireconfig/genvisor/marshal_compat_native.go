@@ -1536,5 +1536,35 @@ func marshalPQSeedsNative(w *strings.Builder, s *pqidentity.Seeds, indent int) {
 	writeQuotedNative(w, s.MLDSA)
 	o.field("recovery_digest")
 	writeQuotedNative(w, s.RecoveryDigest.Hex())
+	if s.RecoveryAlgorithm != 0 {
+		o.field("recovery_algorithm")
+		writeUintNative(w, uint64(s.RecoveryAlgorithm))
+	}
+	if s.RecoverySeed != "" {
+		o.field("recovery_seed")
+		writeQuotedNative(w, s.RecoverySeed)
+	}
+	if len(s.RecoverySeedsOlder) > 0 {
+		o.field("recovery_seeds_older")
+		w.WriteByte('[')
+		for i, old := range s.RecoverySeedsOlder {
+			if i > 0 {
+				w.WriteByte(',')
+			}
+			w.WriteByte('\n')
+			writeIndentNative(w, indent+2)
+			ob := newObjNative(w, indent+2)
+			ob.field("algorithm")
+			writeUintNative(w, uint64(old.Algorithm))
+			ob.field("seed")
+			writeQuotedNative(w, old.Seed)
+			ob.field("digest")
+			writeQuotedNative(w, old.Digest.Hex())
+			ob.close()
+		}
+		w.WriteByte('\n')
+		writeIndentNative(w, indent+1)
+		w.WriteByte(']')
+	}
 	o.close()
 }

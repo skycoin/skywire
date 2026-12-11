@@ -737,6 +737,7 @@ type SkychatHTTPOut struct {
 type PQRebindIn struct {
 	Seeds             pqidentity.Seeds
 	Replaced          pqbinding.Digest
+	RecoveryAlgorithm pqbinding.RecoveryAlgorithm
 	RecoveryKey       []byte
 	RecoverySignature []byte
 }

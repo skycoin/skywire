@@ -132,8 +132,13 @@ type Visor struct {
 
 	ebc   *appevent.Broadcaster // event broadcaster
 	dmsgC *dmsg.Client
-	// pqBinding is published in the dmsg discovery entry. Nil when the visor has no PQ key file.
+	// pqBinding is published in the dmsg discovery entry. Nil until the PQ
+	// identity loaded, and when its seeds cannot be used.
 	pqBinding *pqbinding.Binding
+	// pqStatus is the state of pqBinding at discovery. pqMu serializes the
+	// check, the automatic rebind and a rebind asked for over RPC.
+	pqStatus atomic.Pointer[visorapi.PQBindingStatus]
+	pqMu     sync.Mutex
 	// dmsgHTTPTr is DmsgHTTP's shared keep-alive transport (dmsg_over_skynet.go).
 	dmsgHTTPOnce sync.Once
 	dmsgHTTPTr   *http.Transport

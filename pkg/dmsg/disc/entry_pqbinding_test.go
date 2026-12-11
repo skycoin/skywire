@@ -45,7 +45,7 @@ func pqBindingForTest(t *testing.T, sk cipher.SecKey) *pqbinding.Binding {
 	require.NoError(t, err)
 	dsa, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	require.NoError(t, err)
-	b, err := pqbinding.New(sk, dsa, kem.EncapsulationKey().Bytes(), pqbinding.Digest{1})
+	b, err := pqbinding.New(sk, dsa, kem.EncapsulationKey().Bytes(), pqbinding.RecoveryCommitment{Algorithm: pqbinding.RecoveryAlgorithmSLHDSASHA2192s, Digest: pqbinding.Digest{1}})
 	require.NoError(t, err)
 	return b
 }

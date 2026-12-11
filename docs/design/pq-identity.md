@@ -48,23 +48,25 @@ schemes cannot be an address.
 ## 3. Design: the address is a hash of the keys
 
 A node holds its secp256k1 key and two post-quantum keys: an ML-KEM-768 key
-for handshakes (§4) and an ML-DSA-65 key for signed records (Phase 3). Its ID is
+for handshakes (§4) and an ML-DSA-65 key for signed records (Phase 3), bound
+to the secp256k1 key in a binding (§5). Its ID is the hash of its first binding
 
 ```
-ID = SHA-256( "skywire-id-v1" || key type || secp256k1 public key
-              || ML-KEM-768 encapsulation key || ML-DSA-65 public key )
+ID = SHA-256( "skywire-id-v2" || key type || signed content of the first binding )
 ```
 
-which is 32 bytes: 52 base32 characters or 64 hex characters. A Skycoin address
+which is 32 bytes: 52 base32 characters or 64 hex characters. The binding holds
+all three keys and the commitment to a recovery key, so the ID covers them, and
+as in KERI a rebind to new keys keeps it (§5). A Skycoin address
 is built the same way, as a hash of a public key.
 
 The label and the key type byte come from libp2p and Tor (§8). Key type 1 is
 the set above. A later key set gets a new type byte and keeps the same address
 form. Every field has a fixed length for its type, so the input is unambiguous.
 
-- The full keys travel with the ID: in the handshake, in discovery, or from a
-  local cache. A receiver hashes them and refuses them if the hash does not
-  match.
+- The chain of bindings (§5) travels with the ID: in the handshake, in
+  discovery, or from a local cache. A receiver hashes the first binding,
+  checks each rebind, and refuses the keys if the hash does not match.
 - Impersonating an ID needs keys that hash to it, a second preimage. Even with
   Grover's algorithm that is about 2^128 work.
 - An old key (66 hex characters, starting `02` or `03`) and a new ID (64 hex
@@ -118,30 +120,75 @@ serve several identities, as TLS SNI does. That is left for later.
 ### Phase 1: bind a PQ key to each existing key
 
 Each node generates its PQ keys from fresh random seeds and signs a binding
-with its secp256k1 key. The binding (label `skywire-pq-binding-v2`) holds
+with its secp256k1 key. The binding (label `skywire-pq-binding-v3`) holds
 
 - the label
 - the secp256k1 public key
 - the ML-KEM-768 encapsulation key
 - the ML-DSA-65 public key
-- the SHA-256 digest of a recovery ML-DSA-65 public key
+- the recovery algorithm, one byte, 1 for SLH-DSA-SHA2-192s
+- the recovery digest, SHA-256 of the algorithm byte followed by the recovery
+  public key
 
 and two signatures over exactly those fields, concatenated in that order:
 one by the secp256k1 key and one by the bound ML-DSA-65 key. The binding goes
-in the node's dmsg discovery entry as an optional field, and in the handshake
-for hosts that have no discovery.
+in the node's dmsg discovery entry as the optional field `pq_binding`, and in
+the handshake for hosts that have no discovery. In JSON the algorithm is the
+new field `recovery_algorithm`. A parser that predates it ignores the field
+and still reads the rest, so old and new visors and discoveries keep
+exchanging entries.
 
 The content has no timestamp and no counter. Everything in it is derived from
-the seeds and the recovery digest, so a node rebuilds the same content from
-the same config on every start. A timestamp made every restart look like a
-different binding, and a counter would be state the node has to keep, which a
-restored config backup would get wrong. The ML-DSA signature is deterministic
-(`SignDeterministic`), so that part is byte-identical too.
+the seeds, so a node rebuilds the same content from the same config on every
+start. A timestamp made every restart look like a different binding, and a
+counter would be state the node has to keep, which a restored config backup
+would get wrong. The ML-DSA signature is deterministic (`SignDeterministic`),
+so that part is byte-identical too.
 
 Discovery and peers keep the **first binding seen** for a key and refuse to
 replace it, except through a rebind (below). A binding published before a
 quantum computer exists cannot be overwritten later, even by someone who has
 recovered the secp256k1 secret key.
+
+Bindings labelled `skywire-pq-binding-v2`, from develop builds before this
+format, are ignored entirely. Discovery stores v3 under the redis keys
+`pqbinding3:<pk>` and `pqbinding3-history:<pk>`. It never reads the v2 keys
+`pqbinding:<pk>`, and drops a v2 binding from an entry it is posted with, so
+such a visor's entry is still published, without a binding.
+
+#### The recovery key
+
+The recovery key is SLH-DSA-SHA2-192s (FIPS 205), a hash-based signature.
+Its security rests on SHA-2 alone, not on the lattice problems ML-DSA and
+ML-KEM share, so a break of those still leaves a way to move a binding to
+new keys. Its public key is 48 B and a signature is 16224 B. Signing takes a
+few seconds, which is fine for a step that runs once in a node's life.
+
+The algorithm byte is part of the digest, so a recovery key of one algorithm
+can never stand in for the digest of another. A rebind signed by an ML-DSA
+recovery key is refused.
+
+#### The ID and the chain
+
+The node ID is the hash of its **first** binding, the inception binding, as
+in KERI: SHA-256 of `skywire-id-v2`, the key type and the signed content of
+that binding. It covers the recovery commitment, so the ID names the key
+that may rebind it. A rebind does not change the ID.
+
+The chain is the inception binding followed by each rebind in order.
+Discovery serves it at `GET /dmsg-discovery/pq-binding/{pk}/chain`. To check
+a chain against an ID, hash the inception binding and compare, then check
+that each rebind is signed by the recovery key the binding before it commits
+to, and that every binding verifies. `skywire cli visor pq check <pk> --id
+<id>` and `pq history <pk> --id <id>` do this. Without `--id` they print the
+chain's own ID, which is only as good as discovery's word.
+
+The chain has a compact binary form for the Phase 2 handshake: a format byte
+(1), the inception binding as its signed content, 65-byte secp256k1 signature
+and ML-DSA signature, a varint count, then for each rebind its binding, the
+algorithm byte, the 48-byte recovery key and the SLH-DSA signature. The hash
+each rebind replaces is left out and rebuilt from the binding before it. A
+chain with no rebinds is 6599 B, and each rebind adds 22870 B.
 
 #### Proof of possession
 
@@ -152,20 +199,34 @@ Phase 2, where the peer encapsulates to it during the handshake.
 
 #### Where the seeds live
 
-The seeds sit in the visor config next to `sk`, as `pq_seeds`: the 64-byte
-ML-KEM seed, the 32-byte ML-DSA seed and the recovery digest. The public keys
-are derived and not stored. The field is optional, so older configs still
-parse.
+The seeds sit in the visor config next to `sk`, as `pq_seeds`:
+
+- `mlkem768_seed`, 64 bytes, and `mldsa65_seed`, 32 bytes
+- `recovery_algorithm` and `recovery_digest`, the commitment
+- `recovery_seed`, the 72-byte SLH-DSA seed the digest commits to
+- `recovery_seeds_older`, recovery seeds the node held before, each with its
+  algorithm and digest, at most eight
+
+The public keys are derived and not stored. The fields are optional, so
+older configs still parse.
 
 - `config gen -r`, `config update`, `skywire autoconfig` and the package
   post-install scripts (which run autoconfig) keep `pq_seeds` whenever they
   keep `sk`. A config regenerated under a different key starts without seeds.
+  `config gen -r` and `config update` also keep config keys they do not know.
 - `pq_seeds` is hidden wherever `sk` is: the runtime config the hypervisor UI
-  and `config show` read, the file fallback of `config show`, and logs.
-  `config identity export` prints it with the key, since it belongs to it.
+  and `config show` read, the file fallback of `config show`, and the config
+  `config update` logs. `config identity export` prints it with the key,
+  since it belongs to it.
 - A config with no seeds gets fresh ones on the visor's next start, written
   into the config. A `pq-identity.json` left by a develop build is moved into
   the config once and deleted.
+- Seeds a develop build wrote, with an ML-DSA recovery digest and no
+  algorithm, keep their ML-KEM and ML-DSA seeds and get a fresh SLH-DSA
+  recovery seed. The `pq-recovery.json` and `pq-recovery-<digest>.json` files
+  those builds wrote beside the config move into `recovery_seeds_older` once
+  and are deleted after the config is written. They cannot sign a v3 rebind,
+  but nothing that was meant to be kept is thrown away.
 - A config that cannot be written, or that came from stdin, keeps fresh seeds
   in memory and the visor logs one warning. Its binding then changes on every
   start, and discovery refuses every one after the first, which only means
@@ -175,71 +236,104 @@ parse.
   is saved to IndexedDB, so it publishes a binding too and keeps its seeds
   across reloads.
 
-The recovery seed is never in the config. It goes in `pq-recovery.json`
-beside the config (or in the visor's local directory for a stdin config),
-mode 0600, and is meant to be moved offline. A recovery file is never
-overwritten: a fresh one goes to `pq-recovery-<digest>.json` when an older
-one is in the way.
+The recovery seed sits in the config with the rest. Keeping it apart from
+`sk` would only help against an attacker who reads the config, and that case
+is answered differently (below).
 
 #### Rebind
 
 The recovery key answers the case of a lost PQ secret, as KERI pre-rotation
-does. Only its digest is published, and the key itself is kept offline. A
-quantum attacker cannot use it, because the digest hides the key until it is
-used.
+does. Only its digest is published. A quantum attacker cannot use it, because
+the digest hides the key until it is used.
+
+Rebind exists for two cases only: the ML-KEM and ML-DSA seeds are lost while
+`sk` survives, and moving to new algorithms after a break. **A stolen config
+is not answered by a rebind.** Whoever holds the config holds `sk` and the
+recovery seed too, so the owner generates a new identity, with a new `sk`,
+and stops using the old one.
 
 A rebind carries
 
 - the new binding, with both of its signatures, committing to a fresh
   recovery digest
-- the revealed recovery ML-DSA-65 public key
-- an ML-DSA-65 signature by that key, with context `skywire-pq-rebind-v1`,
-  over `"skywire-pq-rebind-v1" || SHA-256(content of the replaced binding) ||
+- the recovery algorithm and the revealed recovery public key
+- an SLH-DSA signature by that key, with context `skywire-pq-rebind-v3`,
+  over `"skywire-pq-rebind-v3" || SHA-256(content of the replaced binding) ||
   content of the new binding`
 
 and goes to `POST /dmsg-discovery/pq-binding/{pk}/rebind`. Discovery accepts it
-only if the replaced hash is that of the binding it holds now, the revealed key
-hashes to the digest that binding commits to, the new binding commits to a
-different digest, and every signature holds. It then swaps the stored binding
-in a redis script that checks the stored value first, so of two rebinds of the
-same binding exactly one wins and the other is refused as stale. Each rebind
-names the binding it replaces, so the bindings form a chain. A replay names a
-binding that is no longer stored, and its recovery key matches no current
-digest, so it changes nothing.
+only if the replaced hash is that of the binding it holds now, the algorithm
+matches the one that binding commits to, the revealed key hashes to its
+digest, the new binding commits to a different digest, and every signature
+holds. It then swaps the stored binding in a redis script that checks the
+stored value first, so of two rebinds of the same binding exactly one wins and
+the other is refused as stale. Each rebind names the binding it replaces, so
+the bindings form the chain above. A replay names a binding that is no longer
+stored, and its recovery key matches no current digest, so it changes nothing.
 
 Discovery keeps every rebind, with the binding it replaced, in an append-only
-list. `GET /dmsg-discovery/pq-binding/{pk}/history` serves it and
-`skywire cli visor pq history <pk>` checks each step again.
+list, served at `GET /dmsg-discovery/pq-binding/{pk}/history` and as the chain.
 
-The operator runs
+#### Automatic rebind
+
+The visor reads the chain discovery holds for its key shortly after start,
+every 30 minutes after that, and at once when discovery refuses the binding in
+its entry. When discovery holds a different binding and a recovery seed in
+the config, current or older, matches the digest that binding commits to, the
+visor rebinds by itself:
+
+1. if that seed is the current one, it moves to `recovery_seeds_older` and a
+   fresh recovery seed takes its place, since the new binding must commit to
+   a different key
+2. the visor writes the new seeds into its config, then signs and sends the
+   rebind
+3. once discovery accepts, the spent recovery seed is dropped from the config
+   and the new binding is published. If discovery refuses, the previous seeds
+   go back
+
+Writing the seeds first means the recovery seed the new binding commits to is
+never only in memory once discovery holds it.
+
+The common case is a config whose ML-KEM or ML-DSA seed was lost or edited
+away while the recovery seed survived. The visor makes fresh ML-KEM and
+ML-DSA seeds, keeps its recovery seeds, and the check above moves the binding.
+
+When no recovery seed in the config matches, the visor does not rebind, and
+its status says so. The operator then runs
 
 ```
-skywire cli visor pq rebind --recovery /path/to/pq-recovery.json
+skywire cli visor pq rebind --recovery /path/to/config-backup.json
 ```
 
-on a machine that can reach the visor's RPC. The command
+on a machine that can reach the visor's RPC, with a visor config, or a backup
+of one, whose `pq_seeds` hold the matching recovery seed. The command makes
+new seeds and a new recovery seed, signs the rebind locally and hands both to
+the visor, which writes the seeds into its config and sends the rebind as
+above. The backup's recovery seed never reaches the visor.
 
-1. reads the recovery key and fetches the binding discovery holds
-2. makes new seeds and a new recovery key, and signs the rebind locally
-3. writes the new recovery key to `pq-recovery.json.next`, keeping the old file
-4. sends the new seeds and the signed rebind to the visor, which sends the
-   rebind to discovery and, once discovery accepts it, writes the seeds into
-   its config and publishes the new binding
-5. moves `pq-recovery.json.next` over `pq-recovery.json`
+#### Status
 
-The recovery key never reaches the visor. A crash at any point leaves the key
-discovery expects on disk: the old file until discovery accepts, the `.next`
-file after. Running the command again with the same `--recovery` finds which
-one discovery expects and finishes from there.
+The visor reports the state of its binding as `pq_binding` in its health,
+which `skywire cli visor state` (`--select health`), `visor pq binding` and
+the hypervisor UI overview show. The overview raises an alert when the
+binding is refused.
+
+- `pending`, the binding is published and discovery has not confirmed it
+- `bound`, discovery holds this visor's binding. The status carries the ID
+  and the number of rebinds
+- `rebinding`, discovery holds another binding and the visor is replacing it
+- `refused`, discovery holds another binding and the visor cannot replace it
+  by itself. The reason says what to do
+- `none`, the visor publishes no binding. The reason says why
 
 #### Lost config
 
 If the config is lost but `sk` survives (from `config identity export` or
 another backup), the new config has no seeds. The visor makes fresh ones and
-discovery refuses the new binding, so the entry is published without it. Run
-`pq rebind` with the offline recovery file to move the binding to the new
-keys. Without the recovery file the key keeps its first binding for good,
-which is the point of the first-binding rule.
+discovery refuses the new binding, so the entry is published without it, and
+the status is `refused`. Run `pq rebind` with a config backup that holds the
+recovery seed to move the binding to the new keys. Without one the key keeps
+its first binding for good, which is the point of the first-binding rule.
 
 #### Not yet done
 
@@ -253,8 +347,8 @@ its own first binding, and drops the binding of an entry that differs from it.
 
 This is the only time-sensitive step. A binding published after a quantum
 computer exists cannot be trusted. Every binding published before then can be.
-It costs two seeds in the config, one offline recovery file, one field in the
-discovery entry and a few CLI commands.
+It costs a few seeds in the config, one field in the discovery entry and a few
+CLI commands.
 
 ### Phase 2: a post-quantum proof in every handshake
 
@@ -298,6 +392,7 @@ rules, and changing them needs a hard fork.
 
 - Which first-contact shape for the standalone host, the extra message or an
   ML-DSA signature (§4).
+- Whether routing ever addresses a node by its ID rather than its key (Phase 4).
 - Who the log witnesses are besides transport discovery, and how visors
   compare checkpoints (§5).
 
@@ -492,10 +587,11 @@ hybrid, since nothing says which family the findings touch.
    encapsulate to the host until it receives the host's keys, so the first
    connection needs one extra message (as in pqXX) or an ML-DSA transcript
    signature. Later connections use the cached keys.
-4. **Commit to a recovery key in the Phase 1 binding.** In the design, §5. Include the digest of a
-   second ML-DSA public key kept offline, as KERI pre-rotation does. A node that
-   loses its PQ secret reveals the recovery key and signs with it. This
-   answers the recovery question in §7 for 32 bytes per binding.
+4. **Commit to a recovery key in the Phase 1 binding.** In the design, §5. Include the digest of an
+   SLH-DSA public key, as KERI pre-rotation does. Its seed lives in the config,
+   so a node that loses its PQ seeds but keeps that seed rebinds by itself.
+   A hash-based key also survives a break of the lattice schemes. This answers
+   the recovery question in §7 for 33 bytes per binding.
 5. **Witness bindings.** In the design, §5, as a follow-up to Phase 1. Put first bindings in an append-only log with a
    checkpoint cosigned by transport discovery and other witnesses, and have
    visors compare checkpoints. This answers the "only witness" question in §7.

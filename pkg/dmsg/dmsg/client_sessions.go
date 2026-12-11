@@ -1038,3 +1038,18 @@ func (ce *Client) PQRebind(ctx context.Context, rebind *pqbinding.Rebind) error 
 	ce.nudgeEntryUpdate()
 	return nil
 }
+
+// PQChain fetches pk's chain from the primary discovery: the inception binding
+// and every rebind since (docs/design/pq-identity.md §3). The chain is not
+// verified.
+func (ce *Client) PQChain(ctx context.Context, pk cipher.PubKey) (*pqbinding.Chain, error) {
+	ce.convMx.RLock()
+	live := ce.liveDisc
+	ce.convMx.RUnlock()
+	for _, dc := range []disc.APIClient{live, ce.dc} {
+		if r, ok := dc.(disc.PQChainReader); ok {
+			return r.PQChain(ctx, pk)
+		}
+	}
+	return nil, errors.New("this dmsg client's discovery cannot serve a pq chain")
+}

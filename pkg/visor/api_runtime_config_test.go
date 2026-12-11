@@ -88,8 +88,9 @@ func TestSetRuntimeConfig_PQSeedsRedactionRoundTrip(t *testing.T) {
 	_, sk := cipher.GenerateKeyPair()
 	common, err := visorconfig.NewCommon(nil, path, &sk)
 	require.NoError(t, err)
-	seeds, _, err := pqidentity.SeedsGenerate()
+	seeds, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
+	require.NoError(t, seeds.RecoveryRotate(), "an older recovery seed nests an array inside pq_seeds")
 	common.PQSeeds = seeds
 	conf := &visorconfig.V1{Common: common}
 	initial, err := json.MarshalIndent(conf, "", "  ")
@@ -99,7 +100,7 @@ func TestSetRuntimeConfig_PQSeedsRedactionRoundTrip(t *testing.T) {
 
 	got, err := v.GetRuntimeConfig()
 	require.NoError(t, err)
-	for _, secret := range []string{seeds.MLKEM, seeds.MLDSA, "pq_seeds", sk.Hex()} {
+	for _, secret := range []string{seeds.MLKEM, seeds.MLDSA, seeds.RecoverySeed, seeds.RecoverySeedsOlder[0].Seed, "pq_seeds", "recovery_seed", sk.Hex()} {
 		require.NotContains(t, string(got), secret)
 	}
 	var view map[string]any

@@ -683,7 +683,10 @@ func (r *redisStore) Inbox(ctx context.Context, pk cipher.PubKey) ([]byte, error
 	return b, nil
 }
 
-func pqBindingKey(pk cipher.PubKey) string { return "pqbinding:" + pk.Hex() }
+// pqBindingKey holds pk's binding. The prefix names the v3 format
+// (docs/design/pq-identity.md §5). Records of the retired v2 format sit under
+// "pqbinding:" and "pqbinding-history:", and nothing reads them.
+func pqBindingKey(pk cipher.PubKey) string { return "pqbinding3:" + pk.Hex() }
 
 // PQBinding implements Storer.
 func (r *redisStore) PQBinding(ctx context.Context, pk cipher.PubKey) ([]byte, error) {
@@ -711,7 +714,7 @@ func (r *redisStore) PQBindingSetFirst(ctx context.Context, pk cipher.PubKey, re
 	return r.PQBinding(ctx, pk)
 }
 
-func pqBindingHistoryKey(pk cipher.PubKey) string { return "pqbinding-history:" + pk.Hex() }
+func pqBindingHistoryKey(pk cipher.PubKey) string { return "pqbinding3-history:" + pk.Hex() }
 
 // pqBindingReplaceScript swaps the stored binding only while it still holds
 // the one the rebind was checked against, and logs the rebind in the same step,

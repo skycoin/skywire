@@ -2,13 +2,13 @@ package api
 
 import (
 	"context"
-	"crypto/mldsa"
 	stdjson "encoding/json"
 	"io"
 	"net/http"
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -22,16 +22,16 @@ type pqNodeForTest struct {
 	pk       cipher.PubKey
 	sk       cipher.SecKey
 	seeds    *pqidentity.Seeds
-	recovery *mldsa.PrivateKey
+	recovery *pqbinding.RecoveryKey
 }
 
 func newPQNodeForTest(t *testing.T, sk cipher.SecKey) pqNodeForTest {
 	t.Helper()
 	pk, err := sk.PubKey()
 	require.NoError(t, err)
-	seeds, recoverySeed, err := pqidentity.SeedsGenerate()
+	seeds, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
-	recovery, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), recoverySeed)
+	recovery, err := seeds.RecoveryKeyFor(seeds.Recovery())
 	require.NoError(t, err)
 	return pqNodeForTest{pk: pk, sk: sk, seeds: seeds, recovery: recovery}
 }
@@ -73,6 +73,7 @@ func pqHistoryFetch(t *testing.T, url string, client *http.Client, pk cipher.Pub
 }
 
 func TestPQRebindAcceptedThenReplayRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, dc := pqBindingServer(t)
 	rebinder := dc.(disc.PQRebinder)
@@ -112,33 +113,48 @@ func TestPQRebindAcceptedThenReplayRefused(t *testing.T) {
 }
 
 func TestPQRebindRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, dc := pqBindingServer(t)
 	rebinder := dc.(disc.PQRebinder)
 	_, sk := cipher.GenerateKeyPair()
 	first := newPQNodeForTest(t, sk)
+	second := newPQNodeForTest(t, sk)
+	stranger := newPQNodeForTest(t, sk)
+	// SLH-DSA signatures take seconds, so each is made once and copied.
+	valid := first.rebindTo(t, second)
+	otherContent := first.rebindTo(t, stranger)
+	strangerKey, err := pqbinding.RebindSign(stranger.recovery, first.binding(t), second.binding(t))
+	require.NoError(t, err)
+	clone := func(r *pqbinding.Rebind) *pqbinding.Rebind {
+		c := *r
+		b := *r.Binding
+		c.Binding = &b
+		return &c
+	}
 
 	// Nothing to replace yet.
-	second := newPQNodeForTest(t, sk)
-	require.ErrorIs(t, rebinder.PQRebind(ctx, first.rebindTo(t, second)), disc.ErrKeyNotFound)
+	require.ErrorIs(t, rebinder.PQRebind(ctx, valid), disc.ErrKeyNotFound)
 
 	require.NoError(t, pqEntryPost(ctx, t, dc, first))
 
 	// A recovery key the current binding does not commit to.
-	stranger := newPQNodeForTest(t, sk)
-	r, err := pqbinding.RebindSign(stranger.recovery, first.binding(t), second.binding(t))
-	require.NoError(t, err)
-	require.ErrorIs(t, rebinder.PQRebind(ctx, r), pqbinding.ErrRebindRecoveryKey)
+	require.ErrorIs(t, rebinder.PQRebind(ctx, strangerKey), pqbinding.ErrRebindRecoveryKey)
 
 	// The new binding without its ML-DSA self-signature.
-	r = first.rebindTo(t, second)
+	r := clone(valid)
 	r.Binding.MLDSASignature = nil
 	require.ErrorIs(t, rebinder.PQRebind(ctx, r), pqbinding.ErrMLDSASignature)
 
 	// A recovery signature over other content.
-	r = first.rebindTo(t, second)
-	r.RecoverySignature = first.rebindTo(t, stranger).RecoverySignature
+	r = clone(valid)
+	r.RecoverySignature = otherContent.RecoverySignature
 	require.ErrorIs(t, rebinder.PQRebind(ctx, r), pqbinding.ErrRebindSignature)
+
+	// A recovery algorithm other than the one the binding commits to.
+	r = clone(valid)
+	r.RecoveryAlgorithm = pqbinding.RecoveryAlgorithmMLDSA65
+	require.ErrorIs(t, rebinder.PQRebind(ctx, r), pqbinding.ErrRebindRecoveryAlgorithm)
 
 	got, _ := pqBindingFetch(t, srv, first.pk)
 	require.True(t, got.SameContent(first.binding(t)), "every refusal leaves the binding as it was")
@@ -148,6 +164,7 @@ func TestPQRebindRefused(t *testing.T) {
 // Two rebinds of the same binding race. Exactly one wins and the other is
 // refused as stale.
 func TestPQRebindConcurrentOneWins(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, dc := pqBindingServer(t)
 	rebinder := dc.(disc.PQRebinder)
@@ -155,13 +172,19 @@ func TestPQRebindConcurrentOneWins(t *testing.T) {
 	first := newPQNodeForTest(t, sk)
 	require.NoError(t, pqEntryPost(ctx, t, dc, first))
 
-	const n = 8
+	const n = 3
 	nexts := make([]pqNodeForTest, n)
 	rebinds := make([]*pqbinding.Rebind, n)
+	var signing sync.WaitGroup
 	for i := range n {
 		nexts[i] = newPQNodeForTest(t, sk)
-		rebinds[i] = first.rebindTo(t, nexts[i])
+		signing.Go(func() {
+			r, err := pqbinding.RebindSign(first.recovery, first.binding(t), nexts[i].binding(t))
+			assert.NoError(t, err)
+			rebinds[i] = r
+		})
 	}
+	signing.Wait()
 	errs := make([]error, n)
 	var wg sync.WaitGroup
 	for i := range n {
@@ -199,4 +222,65 @@ func TestPQBindingForgedSelfSignatureRefused(t *testing.T) {
 	require.ErrorIs(t, dc.PostEntry(ctx, e), disc.ErrValidationPQBinding)
 	_, status := pqBindingFetch(t, srv, n.pk)
 	require.Equal(t, http.StatusNotFound, status)
+}
+
+// The chain endpoint serves the inception binding and every rebind. Its ID is
+// that of the first binding and stays the same across rebinds.
+func TestPQBindingChain(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, dc := pqBindingServer(t)
+	reader := dc.(disc.PQChainReader)
+	_, sk := cipher.GenerateKeyPair()
+	first := newPQNodeForTest(t, sk)
+
+	_, err := reader.PQChain(ctx, first.pk)
+	require.ErrorIs(t, err, disc.ErrKeyNotFound)
+
+	require.NoError(t, pqEntryPost(ctx, t, dc, first))
+	chain, err := reader.PQChain(ctx, first.pk)
+	require.NoError(t, err)
+	id := first.binding(t).ID()
+	require.NoError(t, chain.Verify(id))
+	require.Empty(t, chain.Rebinds)
+
+	second := newPQNodeForTest(t, sk)
+	require.NoError(t, dc.(disc.PQRebinder).PQRebind(ctx, first.rebindTo(t, second)))
+	chain, err = reader.PQChain(ctx, first.pk)
+	require.NoError(t, err)
+	require.NoError(t, chain.Verify(id), "the ID is unchanged by the rebind")
+	require.Equal(t, id, chain.ID())
+	require.Len(t, chain.Rebinds, 1)
+	require.True(t, chain.Current().SameContent(second.binding(t)))
+	require.ErrorIs(t, chain.Verify(second.binding(t).ID()), pqbinding.ErrChainID)
+}
+
+// A develop build's visor still sends a v2 binding. Discovery drops it from
+// the entry, keeps the entry and stores nothing for the key, so the key's
+// first v3 binding is still open.
+func TestPQBindingV2InEntryIgnored(t *testing.T) {
+	ctx := context.Background()
+	srv, dc := pqBindingServer(t)
+	pk, sk := cipher.GenerateKeyPair()
+	n := newPQNodeForTest(t, sk)
+
+	v2 := n.binding(t)
+	v2.Label = pqbinding.LabelV2
+	e := disc.NewClientEntry(pk, 0, nil)
+	e.PQBinding = v2
+	require.NoError(t, e.Sign(sk))
+	require.NoError(t, dc.PostEntry(ctx, e))
+
+	got, err := dc.Entry(ctx, pk)
+	require.NoError(t, err)
+	require.NoError(t, got.VerifySignature())
+	require.Nil(t, got.PQBinding, "the v2 binding is not kept in the entry")
+	_, status := pqBindingFetch(t, srv, pk)
+	require.Equal(t, http.StatusNotFound, status, "nor stored as a first binding")
+
+	e.PQBinding = n.binding(t)
+	require.NoError(t, dc.PutEntry(ctx, sk, e))
+	stored, status := pqBindingFetch(t, srv, pk)
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, stored.SameContent(n.binding(t)))
 }

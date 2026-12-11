@@ -85,6 +85,8 @@ var (
 		ErrPQBindingConflict.Error():                  ErrPQBindingConflict,
 		pqbinding.ErrRebindStale.Error():              pqbinding.ErrRebindStale,
 		pqbinding.ErrRebindRecoveryKey.Error():        pqbinding.ErrRebindRecoveryKey,
+		pqbinding.ErrRebindRecoveryAlgorithm.Error():  pqbinding.ErrRebindRecoveryAlgorithm,
+		pqbinding.ErrRecoveryAlgorithm.Error():        pqbinding.ErrRecoveryAlgorithm,
 		pqbinding.ErrRebindRecoveryReused.Error():     pqbinding.ErrRebindRecoveryReused,
 		pqbinding.ErrRebindSignature.Error():          pqbinding.ErrRebindSignature,
 		pqbinding.ErrRebindPK.Error():                 pqbinding.ErrRebindPK,

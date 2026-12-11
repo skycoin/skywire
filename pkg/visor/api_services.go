@@ -21,6 +21,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pqbinding"
+	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -801,13 +802,25 @@ func (v *Visor) PQBinding() (*pqbinding.Binding, error) {
 }
 
 // PQRebind builds the binding from in.Seeds and sends the rebind to dmsg
-// discovery. Once discovery accepts it, the seeds go into the config and the
-// new binding is published (docs/design/pq-identity.md §5).
+// discovery (docs/design/pq-identity.md §5). The seeds go into the config
+// first, with the recovery seeds the visor held kept beside them, and back out
+// if discovery refuses. Once discovery accepts, the new binding is published.
 func (v *Visor) PQRebind(in *visorapi.PQRebindIn) (*pqbinding.Binding, error) {
 	if in == nil {
 		return nil, errors.New("no rebind given")
 	}
-	id, err := in.Seeds.Identity(v.conf.SK)
+	seeds := in.Seeds.Clone()
+	if prev := v.conf.PQSeedsGet(); prev != nil {
+		if prev.RecoverySeed != "" {
+			seeds.RecoverySeedOlderAdd(pqidentity.RecoverySeed{
+				Algorithm: prev.RecoveryAlgorithm, Seed: prev.RecoverySeed, Digest: prev.RecoveryDigest,
+			})
+		}
+		for _, old := range prev.RecoverySeedsOlder {
+			seeds.RecoverySeedOlderAdd(old)
+		}
+	}
+	id, err := seeds.Identity(v.conf.SK)
 	if err != nil {
 		return nil, err
 	}
@@ -820,23 +833,26 @@ func (v *Visor) PQRebind(in *visorapi.PQRebindIn) (*pqbinding.Binding, error) {
 	rebind := &pqbinding.Rebind{
 		Binding:           id.Binding,
 		Replaced:          in.Replaced,
+		RecoveryAlgorithm: in.RecoveryAlgorithm,
 		RecoveryKey:       in.RecoveryKey,
 		RecoverySignature: in.RecoverySignature,
 	}
+	v.pqMu.Lock()
+	defer v.pqMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := dmsgC.PQRebind(ctx, rebind); err != nil {
+	log := v.MasterLogger().PackageLogger("visor:pq")
+	if err := v.pqRebindSend(ctx, dmsgC, seeds, id.Binding, rebind, log); err != nil {
+		if errors.Is(err, visorapi.ErrPQSeedsNotStored) {
+			return id.Binding, err
+		}
 		return nil, err
 	}
-	v.initLock.Lock()
-	v.pqBinding = id.Binding
-	v.initLock.Unlock()
-	log := v.MasterLogger().PackageLogger("visor:pq")
-	log.WithField("pq_id", id.Binding.ID()).Info("PQ binding replaced through the recovery key")
-	seeds := in.Seeds
-	if err := v.conf.PQSeedsSet(&seeds); err != nil {
-		log.WithError(err).Error("PQ identity: the new seeds are in memory only; rebind again after the config is writable")
-		return id.Binding, fmt.Errorf("%w: %w", visorapi.ErrPQSeedsNotStored, err)
+	log.WithField("pq_binding", id.Binding.ContentHash()).Info("PQ binding replaced through the recovery key")
+	status := visorapi.PQBindingStatus{State: visorapi.PQBindingStateBound, Binding: id.Binding.ContentHash().Hex()}
+	if prev := v.pqBindingStatus(); prev != nil && prev.ID != "" {
+		status.ID, status.Rebinds = prev.ID, prev.Rebinds+1
 	}
+	v.pqStatusSet(status)
 	return id.Binding, nil
 }

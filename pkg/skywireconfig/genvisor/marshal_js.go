@@ -1521,5 +1521,35 @@ func marshalPQSeeds(w *strings.Builder, s *pqidentity.Seeds, indent int) {
 	writeQuoted(w, s.MLDSA)
 	o.field("recovery_digest")
 	writeQuoted(w, s.RecoveryDigest.Hex())
+	if s.RecoveryAlgorithm != 0 {
+		o.field("recovery_algorithm")
+		writeUint(w, uint64(s.RecoveryAlgorithm))
+	}
+	if s.RecoverySeed != "" {
+		o.field("recovery_seed")
+		writeQuoted(w, s.RecoverySeed)
+	}
+	if len(s.RecoverySeedsOlder) > 0 {
+		o.field("recovery_seeds_older")
+		w.WriteByte('[')
+		for i, old := range s.RecoverySeedsOlder {
+			if i > 0 {
+				w.WriteByte(',')
+			}
+			w.WriteByte('\n')
+			writeIndent(w, indent+2)
+			ob := newObj(w, indent+2)
+			ob.field("algorithm")
+			writeUint(w, uint64(old.Algorithm))
+			ob.field("seed")
+			writeQuoted(w, old.Seed)
+			ob.field("digest")
+			writeQuoted(w, old.Digest.Hex())
+			ob.close()
+		}
+		w.WriteByte('\n')
+		writeIndent(w, indent+1)
+		w.WriteByte(']')
+	}
 	o.close()
 }
