@@ -8,6 +8,16 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.118
+
+The Angular hypervisor UI, wallet and explorer are removed, and ui2 is the
+only hypervisor UI. A visor can mount a peer's filesystem over skynet, and
+the Android Files app shows those mounts. CX programs in the wasm desk run
+in a worker, so a loop no longer freezes the desk, and agent-server runs in
+the visor as an in-process app. A visor redials its hypervisor after a hung
+RPC call or a hypervisor restart, and visor pings no longer go missing or
+negative.
+
 The unreleased post-quantum identity binding (#6567, #6571, #6574) is
 removed. A `pq_seeds` block it left in a config is kept and ignored. A
 visor's dmsg entry update is no longer refused once as out of sequence
@@ -157,6 +167,67 @@ Removed hypervisor routes:
 - `GET /api/visors/{pk}/uptime`
 - `GET /api/visors-tree-summary`
 - `GET /assets/scripts/wasm_exec.js` and `GET /assets/scripts/skycoin-lite.wasm` at the root (the built-in wallet serves them under `wallet/pages/`)
+
+-   deps: update go modules  [#6576](https://github.com/skycoin/skywire/pull/6576)
+-   all: remove the post-quantum identity binding  [#6575](https://github.com/skycoin/skywire/pull/6575)
+-   pqbinding, visor, ui2, cli/config: v3 pq binding with SLH-DSA recovery and automatic rebind  [#6574](https://github.com/skycoin/skywire/pull/6574)
+-   visor: dial a saved pty fs mount's dmsg transport over dmsg  [#6573](https://github.com/skycoin/skywire/pull/6573)
+-   pqbinding, visor, dmsg-discovery, cli: deterministic pq binding, seeds in config, rebind  [#6571](https://github.com/skycoin/skywire/pull/6571)
+-   cli/ptyfs: register mount commands without a per-platform init  [#6570](https://github.com/skycoin/skywire/pull/6570)
+-   deps: move xsync to its main branch to fix the tinygo build  [#6569](https://github.com/skycoin/skywire/pull/6569)
+-   cli/ptyfs, ptyfsdocuments, sh: show pty fs mounts in the android Files app  [#6568](https://github.com/skycoin/skywire/pull/6568)
+-   pqbinding, pqidentity, dmsg, visor, cli/visor: bind a post-quantum identity to each visor key  [#6567](https://github.com/skycoin/skywire/pull/6567)
+-   docs: fold prior art recommendations into the pq identity design  [#6566](https://github.com/skycoin/skywire/pull/6566)
+-   docs: add prior art to the post-quantum identity design  [#6565](https://github.com/skycoin/skywire/pull/6565)
+-   visor: do not crash when a saved skynet pty fs mount dials at startup  [#6564](https://github.com/skycoin/skywire/pull/6564)
+-   docs: design post-quantum node identity  [#6563](https://github.com/skycoin/skywire/pull/6563)
+-   wasmhv, visor, deps: run cx programs in a worker so a loop cannot freeze the desk  [#6561](https://github.com/skycoin/skywire/pull/6561)
+-   cli/ptyfs, visor: mount a peer filesystem over skynet  [#6560](https://github.com/skycoin/skywire/pull/6560)
+-   skychat: drop a group message the page already shows  [#6559](https://github.com/skycoin/skywire/pull/6559)
+-   dmsgctrl, dmsgtracker: fix missing and negative visor pings  [#6558](https://github.com/skycoin/skywire/pull/6558)
+-   visor, dmsg: redial a hypervisor past a hung RPC call and soon after it restarts  [#6557](https://github.com/skycoin/skywire/pull/6557)
+-   visor: list each connected hypervisor once in the overview  [#6556](https://github.com/skycoin/skywire/pull/6556)
+-   build, tpviz: rebuild netview and raise the android size budget  [#6555](https://github.com/skycoin/skywire/pull/6555)
+-   all: update go dependencies to their latest versions  [#6554](https://github.com/skycoin/skywire/pull/6554)
+-   deps, visor, cmd/skycoin: bump skycoin past the Angular wallet removal  [#6553](https://github.com/skycoin/skywire/pull/6553)
+-   cli/autoconfig: list LAN URLs only when the hypervisor UI listens on them  [#6552](https://github.com/skycoin/skywire/pull/6552)
+-   cli/sh, logging: show the process's own stdout and stderr in the window  [#6551](https://github.com/skycoin/skywire/pull/6551)
+-   deps, cli/sh: window icon, tab close buttons, ask before closing  [#6550](https://github.com/skycoin/skywire/pull/6550)
+-   visor, httputil, cmdutil: send visor request and server logs to the visor's log output  [#6549](https://github.com/skycoin/skywire/pull/6549)
+-   deps: bump skycoin for the explorer --files-folder branding  [#6548](https://github.com/skycoin/skywire/pull/6548)
+-   deps: bump gio and progterm for Termux style keys in the Android app  [#6547](https://github.com/skycoin/skywire/pull/6547)
+-   scripts: run the dev visor in the Gio window when ./local/visor-window exists  [#6546](https://github.com/skycoin/skywire/pull/6546)
+-   skychat/call, app/appserver: fix two flaky tests on develop  [#6545](https://github.com/skycoin/skywire/pull/6545)
+-   visor/ui2: give the chat height a vh fallback for older browsers  [#6544](https://github.com/skycoin/skywire/pull/6544)
+-   deps: bump skycoin to drop the Angular explorer  [#6543](https://github.com/skycoin/skywire/pull/6543)
+-   cli/config: set USERPROFILE too in the identity tests  [#6542](https://github.com/skycoin/skywire/pull/6542)
+-   cli/config: find the home config when no -i is given  [#6541](https://github.com/skycoin/skywire/pull/6541)
+-   vpn: restore the tun address before adding the client's gateway route  [#6540](https://github.com/skycoin/skywire/pull/6540)
+-   all: remove the Angular UI scripts and update the docs  [#6539](https://github.com/skycoin/skywire/pull/6539)
+-   visor, ui2: remove the Angular hypervisor UI  [#6538](https://github.com/skycoin/skywire/pull/6538)
+-   visor: sync the committed UI bundle's translations  [#6537](https://github.com/skycoin/skywire/pull/6537)
+-   hypervisorui: drop the removed ui2 classic keys from zh_base.json  [#6536](https://github.com/skycoin/skywire/pull/6536)
+-   visor, ui2: remove the fallbacks to the Angular UI  [#6535](https://github.com/skycoin/skywire/pull/6535)
+-   docs: point the reward xpub guide at the ui2 wallet  [#6534](https://github.com/skycoin/skywire/pull/6534)
+-   visor, cli, autoconfig, hvinspect: point the remaining callers at ui2  [#6533](https://github.com/skycoin/skywire/pull/6533)
+-   browseui, deskhost, visor: open ui2 in the desk windows  [#6532](https://github.com/skycoin/skywire/pull/6532)
+-   visor: expect the vpn tab on a browser tab hypervisor in TestUI2WasmTabs  [#6531](https://github.com/skycoin/skywire/pull/6531)
+-   visor/ui2, deskhost: rewrite the dashboard tour for ui2  [#6530](https://github.com/skycoin/skywire/pull/6530)
+-   hypervisorui, visor/ui2: show the vpn tab for a visor in a browser tab  [#6529](https://github.com/skycoin/skywire/pull/6529)
+-   deskhost: update websh so tab completion no longer freezes the desk terminal  [#6528](https://github.com/skycoin/skywire/pull/6528)
+-   hypervisorui: load the vpn page under the desk's path prefix  [#6527](https://github.com/skycoin/skywire/pull/6527)
+-   visor/ui2: offer remove only for apps the operator added  [#6525](https://github.com/skycoin/skywire/pull/6525)
+-   skychat: list the most recent chat first  [#6524](https://github.com/skycoin/skywire/pull/6524)
+-   skychat, visor/ui2: play videos in the chat tab, fix group history  [#6523](https://github.com/skycoin/skywire/pull/6523)
+-   visor/ui2: show saved avatars in the chat tab  [#6522](https://github.com/skycoin/skywire/pull/6522)
+-   go.mod: bump skycoin-cx-agents for the security fixes and the CX logo  [#6521](https://github.com/skycoin/skywire/pull/6521)
+-   pty, visor: run pty start through the visor RPC port  [#6520](https://github.com/skycoin/skywire/pull/6520)
+-   visor: give a restarted vpn-client its vpn env  [#6518](https://github.com/skycoin/skywire/pull/6518)
+-   visor/ui2, hypervisorui: link skychat, vpn, skydex and wallet apps  [#6517](https://github.com/skycoin/skywire/pull/6517)
+-   hypervisorui: float the label on form fields that have a placeholder  [#6516](https://github.com/skycoin/skywire/pull/6516)
+-   visor, appnet: dial a fresh remote conn per reverse proxy accept  [#6515](https://github.com/skycoin/skywire/pull/6515)
+-   visor/ui2: open the agent-server GUI from the apps list  [#6514](https://github.com/skycoin/skywire/pull/6514)
+-   cx: run agent-server and its web GUI in the visor as the in-process app agent-server  [#6513](https://github.com/skycoin/skywire/pull/6513)
 
 ## 1.3.117
 
