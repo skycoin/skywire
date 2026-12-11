@@ -159,12 +159,15 @@ func (b *Binding) Recovery() RecoveryCommitment {
 	return RecoveryCommitment{Algorithm: b.RecoveryAlgorithm, Digest: b.RecoveryDigest}
 }
 
+// signedSize is the length of signedBytes for a binding with keys of the right size.
+const signedSize = len(Label) + len(cipher.PubKey{}) + MLKEMKeySize + MLDSAKeySize + 1 + len(Digest{})
+
 // signedBytes is the fixed-layout content both signatures cover: the label,
 // the secp256k1 key, both PQ keys, the recovery algorithm byte and the
 // recovery digest. Every field has a fixed length for the label, so the
 // layout is unambiguous.
 func (b *Binding) signedBytes() []byte {
-	out := make([]byte, 0, len(b.Label)+len(b.PK)+len(b.MLKEMKey)+len(b.MLDSAKey)+1+len(b.RecoveryDigest))
+	out := make([]byte, 0, signedSize)
 	out = append(out, b.Label...)
 	out = append(out, b.PK[:]...)
 	out = append(out, b.MLKEMKey...)

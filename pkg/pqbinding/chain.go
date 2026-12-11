@@ -70,8 +70,7 @@ func (c *Chain) Verify(id ID) error {
 
 // bindingSize is the binary size of a binding: its signed content and both signatures.
 func bindingSize() int {
-	return len(Label) + len(cipher.PubKey{}) + MLKEMKeySize + MLDSAKeySize + 1 + len(Digest{}) +
-		len(cipher.Sig{}) + MLDSASignatureSize
+	return signedSize + len(cipher.Sig{}) + MLDSASignatureSize
 }
 
 // MarshalBinary encodes the chain compactly for a handshake: the format byte,
