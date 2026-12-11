@@ -5,14 +5,6 @@ import (
 	"strings"
 )
 
-// PackageName is the name of a built-in package without SysPrefix, the
-// name a CX program uses for it, such as os or cipher.
-type PackageName string
-
-// PackageImportPathText is the path of a CX import declaration, such as
-// sys/os or a workspace package path.
-type PackageImportPathText string
-
 // DefaultPackages are the built-in packages, implemented in the compiler and
 // runtime. Each is imported as SysPrefix + name, see docs/Conventions.md rule 14.
 var DefaultPackages = []PackageName{

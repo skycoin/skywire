@@ -9,9 +9,6 @@ package cxshell
 import (
 	"bytes"
 	"context"
-	"io"
-
-	sandbox "github.com/skycoin/skycoin-cx/t1-cx-runtime-sandbox"
 )
 
 // Exit codes of a run that did not get to run the whole script.
@@ -32,39 +29,6 @@ const OutputLimitDefault = 16 << 20
 
 // Identity is what hostname and uname print in cxshell.
 const Identity = "cxshell"
-
-// ScriptText is the shell script a run parses and runs.
-type ScriptText string
-
-// RunOutputText is the standard output or the standard error of a run.
-type RunOutputText string
-
-// CommandName is the name of a command cxshell runs besides the
-// interpreter builtins.
-type CommandName string
-
-// Options are the inputs of a run other than the script. The environment
-// and the arguments stay []string, the type websh and interp take them as.
-type Options struct {
-	// OptionsFileSystem holds every file of the run. Required.
-	OptionsFileSystem sandbox.FileSystem
-	// OptionsStdin is the standard input, none when nil.
-	OptionsStdin io.Reader
-	// OptionsStdout and OptionsStderr take the output, dropped when nil.
-	OptionsStdout io.Writer
-	OptionsStderr io.Writer
-	// OptionsEnvironment is NAME=VALUE pairs added to the fixed
-	// environment. The host environment is never read.
-	OptionsEnvironment []string
-	// OptionsArguments are $1, $2 and on.
-	OptionsArguments []string
-	// OptionsClock is the time date prints, in seconds since 1970 UTC.
-	// sleep moves it on instead of waiting.
-	OptionsClock int64
-	// OptionsCommandBudget and OptionsOutputLimit take their defaults when 0.
-	OptionsCommandBudget int
-	OptionsOutputLimit   int
-}
 
 // RunText runs script with options and returns its exit code, standard
 // output and standard error, for a host that wants them as text.

@@ -8,7 +8,8 @@ import (
 	"os"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-filetable"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable"
+	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
 	filelog "github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog"
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
@@ -91,7 +92,9 @@ func osWriteEncoded(prgrm *ast.CXProgram, resource int32, encoded []byte) bool {
 }
 
 func OpOsLogFile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	filelog.Enable(inputs[0].BoolGet(prgrm))
+	fileLogEnabled := inputs[0].BoolGet(prgrm)
+	filelog.Enable(fileLogEnabled)
+	sandbox.FileLogEnable(fileLogEnabled)
 }
 
 func OpOsReadAllText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {

@@ -9,56 +9,11 @@ import (
 	ast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// ImportScopedName is one name of import (a, b) "pkg", at its position.
-type ImportScopedName struct {
-	ImportScopedNameText ast.CXNameText
-	Line                 int
-	Column               int
-}
-
-// ImportScopeName is the word before an import into scope, the CX keyword
-// file or none.
-type ImportScopeName string
-
-const (
-	// ImportScopePackage brings the names into the whole package.
-	ImportScopePackage ImportScopeName = ""
-	// ImportScopeFile brings the names into the file of the import only.
-	ImportScopeFile ImportScopeName = "file"
-)
-
-// importScopedShorthand is a name the parser read as pkg.name because an
-// import into scope brings it in, at its position.
-type importScopedShorthand struct {
-	shorthandName stringpool.StringGid
-	line          int
-	column        int
-}
-
-// importScopedShorthandKey is the expression of a shorthand.
-type importScopedShorthandKey struct {
-	index     int
-	operation ast.CXOperationType
-}
-
-// importScopedState holds the names of the function being parsed that hide
-// the imports into scope, and the shorthands it read, see #487.
-type importScopedState struct {
-	locals     map[stringpool.StringGid]bool
-	shorthands map[importScopedShorthandKey]importScopedShorthand
-}
-
 var importScoped importScopedState
 
 // importScopedDirectiveMaskingWarning is the text of the directive that makes
 // masking in the function after it a warning, see #487 D14.
 var importScopedDirectiveMaskingWarning = []byte("//cx:masking warning")
-
-// importScopedDirectiveKey is a line of a file.
-type importScopedDirectiveKey struct {
-	file ast.SourceFileGid
-	line int
-}
 
 // importScopedDirectives holds the lines that hold //cx:masking warning.
 var importScopedDirectives map[importScopedDirectiveKey]bool

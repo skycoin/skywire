@@ -234,6 +234,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 					continue
 				}
 			}
+			ts.Scale = e.Metric.PxPerDp
 			stripH := glterm.StripHeight(grid)
 			keysH := 0
 			if extraKeysShown(e.Insets.Bottom, &phone) {
@@ -443,8 +444,13 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 				press(phone.key(ke))
 			}
 		case pointer.Event:
+			// A program's surface takes its taps; the strip still brings up
+			// the keyboard, for its keys and Ctrl+C.
+			surface := t.Term.SurfaceShown()
 			if ev.Kind == pointer.Press {
 				src.Execute(key.FocusCmd{Tag: tag})
+			}
+			if ev.Kind == pointer.Press && (!surface || int(ev.Position.Y) < stripH) {
 				src.Execute(key.SoftKeyboardCmd{Show: true})
 			}
 			if keys.size.Y > 0 && int(ev.Position.Y) >= keys.top && *held == 0 {
@@ -480,7 +486,9 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 				*held = ev.Buttons
 				continue
 			}
-			if ev.Source == pointer.Touch {
+			// On a surface a finger is a pointer: taps press and drags move,
+			// with no selection, scrolling or pinch zoom of the terminal's.
+			if ev.Source == pointer.Touch && !surface {
 				if pinching := pin.on; pin.event(ev, zoom) {
 					if !pinching {
 						for _, me := range tch.abort() {

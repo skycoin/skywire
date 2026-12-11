@@ -13,12 +13,6 @@ import (
 	fullparsing "github.com/skycoin/skycoin-cx/t8-cx-compiler-fullparsing" // thin: only Identifiers; no depth gain
 )
 
-// globalDeferredKey names a global of a package.
-type globalDeferredKey struct {
-	globalDeferredKeyPackage ast.CXPackageIndex
-	globalDeferredKeyName    stringpool.StringGid
-}
-
 // globalsDeferredInfer gives each global pass one deferred from index from on
 // the type of its value, as Go does
 // (https://go.dev/ref/spec#Variable_declarations). The functions and the
@@ -97,12 +91,6 @@ func globalsDeferredInfer(prgrm *ast.CXProgram, sources []string, fileNames []as
 			visit(i)
 		}
 	}
-}
-
-// globalDeferredKeyOf is the key of the global of deferred.
-func globalDeferredKeyOf(prgrm *ast.CXProgram, deferred *ast.GlobalDeferred) globalDeferredKey {
-	declarator := prgrm.CXArgGet(deferred.GlobalDeferredDeclarator)
-	return globalDeferredKey{deferred.GlobalDeferredPackage, declarator.NameGid}
 }
 
 // globalDeferredText is the text of the value of deferred in source.
@@ -486,13 +474,6 @@ func globalDeferredErrorsKeep(prgrm *ast.CXProgram, deferred *ast.GlobalDeferred
 // otherLine and otherColumn. A column of 0 is anywhere on its line.
 func globalsPositionBefore(line int, column int, otherLine int, otherColumn int) bool {
 	return line < otherLine || line == otherLine && (column <= otherColumn || column == 0 || otherColumn == 0)
-}
-
-// globalsInitializerReference is a global that an initializer or a function
-// refers to, through the functions of globalsInitializerReferenceVia.
-type globalsInitializerReference struct {
-	globalsInitializerReferenceName stringpool.StringGid
-	globalsInitializerReferenceVia  []stringpool.StringGid
 }
 
 // globalsInitializersOrder orders the initializers of the globals of each

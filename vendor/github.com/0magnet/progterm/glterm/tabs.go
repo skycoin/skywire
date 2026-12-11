@@ -22,6 +22,9 @@ type Tabs struct {
 	Cur  int
 	// Confirm, when set, is a close waiting for the user to confirm it.
 	Confirm *CloseConfirm
+	// Scale is the window's device pixels to a density-independent pixel,
+	// given to each tab's Terminal.
+	Scale float32
 }
 
 // Active is the current tab, or nil when there are none.
@@ -35,6 +38,10 @@ func (ts *Tabs) Active() *Shown {
 // Add appends t, in front when front is set and behind the current tab
 // otherwise.
 func (ts *Tabs) Add(t *Shown, front bool) {
+	if t.Term != nil && t.Term.Scale != ts.Scale {
+		t.Term.Scale = ts.Scale
+		t.Term.Resize(t.Term.size.Dx(), t.Term.size.Dy())
+	}
 	ts.List = append(ts.List, t)
 	if front {
 		ts.Cur = len(ts.List) - 1
@@ -96,6 +103,7 @@ func (ts *Tabs) Resize(g *Grid, w, h int) {
 	for _, t := range ts.List {
 		t.Term.Grid = g
 		t.Term.Sess.Resize(cols, rows, w, h)
+		t.Term.Scale = ts.Scale
 		t.Term.Resize(w, h)
 		t.Term.Menu.Close()
 	}
@@ -224,7 +232,7 @@ func OpenTab(opt Options, spec Tab, g *Grid, w, h int, clip Clipboard, onChange 
 	}
 	t := &Shown{Term: &Terminal{Sess: s, Grid: g, Clip: clip}, Title: TitleOf(spec, shell)}
 	t.Term.Resize(w, h)
-	s.OnChange = onChange
+	s.onChangeSet(onChange)
 	go func() {
 		<-s.Done()
 		onChange()

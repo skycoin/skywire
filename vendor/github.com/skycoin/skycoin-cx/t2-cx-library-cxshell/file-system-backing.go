@@ -7,7 +7,7 @@ import (
 
 	"github.com/0magnet/websh/shell/backingfs"
 
-	sandbox "github.com/skycoin/skycoin-cx/t1-cx-runtime-sandbox"
+	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
 )
 
 // fileSystemBacking is the websh file backing over the sandbox backing of

@@ -7,12 +7,12 @@ import (
 	"sync/atomic"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
+	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-hostpath"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	hosttrace "github.com/skycoin/skycoin-cx/t1-cx-runtime-hosttrace"
-	sandbox "github.com/skycoin/skycoin-cx/t1-cx-runtime-sandbox"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	fileprovider "github.com/skycoin/skycoin-cx/t2-cx-runtime-fileprovider"
 )

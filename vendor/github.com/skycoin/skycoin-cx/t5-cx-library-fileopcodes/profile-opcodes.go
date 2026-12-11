@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
+	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
 	"github.com/skycoin/skycoin-cx/t1-cx-runtime-profiling" // thin: only CPUProfileStartOnFile; no depth gain
-	sandbox "github.com/skycoin/skycoin-cx/t1-cx-runtime-sandbox"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )

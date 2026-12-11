@@ -18,14 +18,6 @@ import (
 // cx -ast prints it.
 type SyntaxTreeText string
 
-// CXArgumentAccessText is how CX source accesses an argument, its name with
-// the package, indexes, fields and address operator, such as pkg.foo[0].bar.
-type CXArgumentAccessText string
-
-// CXOperatorName is the name of the operator of an expression, a built-in
-// or a function.
-type CXOperatorName string
-
 // ToString returns the abstract syntax tree of a CX program in a
 // string format.
 func ToString(cxprogram *CXProgram) SyntaxTreeText {

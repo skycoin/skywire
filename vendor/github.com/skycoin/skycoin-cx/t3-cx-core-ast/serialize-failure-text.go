@@ -1,44 +1,5 @@
 package ast
 
-import "fmt"
-
-// serializeFailure is one way a serialized program fails to load. A decoder
-// records it with its operands and, for the failures whose format starts with
-// %s, a serializeName, and the text is built only when it is printed (#412).
-type serializeFailure uint8
-
-const (
-	serializeFailureRange serializeFailure = iota
-	serializeFailureUint32
-	serializeFailureUint8
-	serializeFailureBool
-	serializeFailurePointer
-	serializeFailureLength
-	serializeFailureSectionLeftOver
-	serializeFailureTrailing
-	serializeFailureMngCounts
-	serializeFailureMngFreeSlot
-	serializeFailureMngLive
-	serializeFailureCallStack
-	serializeFailureCallFunction
-	serializeFailureStringRepeat
-	serializeFailureStringGid
-	serializeFailureLibraryFunction
-	serializeFailureEscape
-	serializeFailureExpressionFunction
-	serializeFailureMemorySize
-	serializeFailureMemoryFit
-	serializeFailureLibraries
-	serializeFailureOpcodeSet
-	serializeFailureOutputMode
-	serializeFailureHeaderMagic
-	serializeFailureHeaderFormat
-	serializeFailureHeaderPointerSize
-	serializeFailureHeaderLanguageVersion
-	serializeFailureReference
-	serializeFailureStringPoolFull
-)
-
 var serializeFailureFormats = [...]string{
 	serializeFailureRange:                 "%s %d is outside %d to %d",
 	serializeFailureUint32:                "value %d does not fit 32 bits",
@@ -71,49 +32,6 @@ var serializeFailureFormats = [...]string{
 	serializeFailureStringPoolFull:        "string slot %d does not fit the string pool",
 }
 
-// serializeName names a section, a manager or a value in the text of a
-// serializeFailure.
-type serializeName uint8
-
-const (
-	serializeNameNone serializeName = iota
-	serializeNameInteger
-	serializeNameStructReference
-	serializeNameSectionProgram
-	serializeNameSectionStrings
-	serializeNameSectionPackages
-	serializeNameSectionStructs
-	serializeNameSectionFunctions
-	serializeNameSectionExpressions
-	serializeNameSectionArguments
-	serializeNameSectionTypeSignatures
-	serializeNameSectionMemory
-	serializeNameCXFunctionMng
-	serializeNameCXLineMng
-	serializeNameCXArgumentMng
-	serializeNameCXArgumentDebugMng
-	serializeNameCXTypeSignatureMng
-	serializeNameCXTypeSignatureArrayMng
-	serializeNameCXTypeSignatureStructMng
-	serializeNameReferencePackage
-	serializeNameReferenceStruct
-	serializeNameReferenceFunction
-	serializeNameReferenceTypeSignature
-	serializeNameReferenceTypeSignatureArray
-	serializeNameReferenceTypeSignatureStruct
-	serializeNameReferenceArgument
-	serializeNameReferenceAtomicOperator
-	serializeNameReferenceGlobals
-	serializeNameReferenceLineCount
-	serializeNameReferenceTypeSignatureKind
-)
-
-// serializeNameText is how the text of a failure names a serializeName.
-type serializeNameText string
-
-// serializeFailureDescriptionText is the text of a serialize failure.
-type serializeFailureDescriptionText string
-
 var serializeNameTexts = [...]serializeNameText{
 	serializeNameNone:                         "",
 	serializeNameInteger:                      "integer",
@@ -145,49 +63,6 @@ var serializeNameTexts = [...]serializeNameText{
 	serializeNameReferenceGlobals:             "globals of package",
 	serializeNameReferenceLineCount:           "line count",
 	serializeNameReferenceTypeSignatureKind:   "type signature kind",
-}
-
-// serializeMalformedError is a malformed serialized program, a failure with
-// its name and operands. Error builds the text only when it is printed.
-type serializeMalformedError struct {
-	serializeMalformedErrorFailure  serializeFailure
-	serializeMalformedErrorName     serializeName
-	serializeMalformedErrorOperands []interface{}
-}
-
-func (malformed serializeMalformedError) Error() string {
-	return "serialized program is malformed: " + string(serializeFailureText(malformed.serializeMalformedErrorFailure, malformed.serializeMalformedErrorName, malformed.serializeMalformedErrorOperands))
-}
-
-// serializeHeaderError is a header this cx cannot load.
-type serializeHeaderError struct {
-	serializeHeaderErrorFailure  serializeFailure
-	serializeHeaderErrorOperands []interface{}
-}
-
-func (header serializeHeaderError) Error() string {
-	return string(serializeFailureText(header.serializeHeaderErrorFailure, serializeNameNone, header.serializeHeaderErrorOperands))
-}
-
-// serializeSectionError is the failure err inside a section.
-type serializeSectionError struct {
-	serializeSectionErrorName  serializeName
-	serializeSectionErrorCause error
-}
-
-func (section serializeSectionError) Error() string {
-	return string(serializeNameTexts[section.serializeSectionErrorName]) + " section: " + section.serializeSectionErrorCause.Error()
-}
-
-func (section serializeSectionError) Unwrap() error {
-	return section.serializeSectionErrorCause
-}
-
-func serializeFailureText(failure serializeFailure, subject serializeName, operands []interface{}) serializeFailureDescriptionText {
-	if subject != serializeNameNone {
-		operands = append([]interface{}{serializeNameTexts[subject]}, operands...)
-	}
-	return serializeFailureDescriptionText(fmt.Sprintf(serializeFailureFormats[failure], operands...))
 }
 
 var serializeMagicBytes = [len(serializeMagic)]byte{'C', 'X', 'P', 'R', 'O', 'G', 'R', 'M'}

@@ -1,9 +1,10 @@
 // Package glterm is a terminal drawn without a browser: xterm-go's terminal
 // core (vt) fed by a shell on a pty, its cells drawn with the Go fonts into an
 // image a window puts on the screen (gioterm, on Gio). It is the host that
-// runs where no page can, a phone's app among them, and it draws cells only: a
-// progressive program finds no host to ask (PROTOCOL.md in websh) and draws
-// as it does in any terminal.
+// runs where no page can, a phone's app among them. It draws cells, and a
+// program run in its process may take its tab over to draw images
+// (TabSurface); a progressive program finds no host to ask (PROTOCOL.md in
+// websh) and draws as it does in any terminal.
 package glterm
 
 import (

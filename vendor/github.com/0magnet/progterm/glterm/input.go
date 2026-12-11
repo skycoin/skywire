@@ -26,6 +26,9 @@ type Terminal struct {
 	Clip Clipboard
 	Sel  Selection
 	Menu Menu
+	// Scale is the window's device pixels to a density-independent pixel,
+	// which a TabSurface is told. Zero means 1.
+	Scale float32
 
 	size     image.Rectangle // the window, in pixels
 	dragging bool
@@ -38,11 +41,27 @@ type Terminal struct {
 // triple click.
 const clickGap = 400 * time.Millisecond
 
-// Resize records the window's size in pixels.
-func (t *Terminal) Resize(w, h int) { t.size = image.Rect(0, 0, w, h) }
+// Resize records the window's size in pixels, and its scale (Scale) for a
+// TabSurface.
+func (t *Terminal) Resize(w, h int) {
+	t.size = image.Rect(0, 0, w, h)
+	scale := t.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	if t.Sess != nil {
+		t.Sess.surfaceResize(image.Pt(w, h), scale)
+	}
+}
 
-// Draw paints the terminal and whatever is over it into dst.
+// Draw paints the terminal and whatever is over it into dst: its cells, or
+// the frame a program presented on its TabSurface.
 func (t *Terminal) Draw(dst *image.RGBA) {
+	if ts := t.surface(); ts != nil {
+		_, bg := t.Grid.Colors()
+		ts.draw(dst, &image.Uniform{bg})
+		return
+	}
 	t.Sess.Lock()
 	t.Grid.Draw(t.Sess.Term, dst, &t.Sel)
 	t.Sess.Unlock()
@@ -58,6 +77,10 @@ func (t *Terminal) cell(x, y float32) (Pos, int, int) {
 
 // Mouse handles a mouse event, and reports whether the window needs redrawing.
 func (t *Terminal) Mouse(e MouseEvent) bool {
+	if ts := t.surface(); ts != nil {
+		ts.send(TabSurfaceEvent{Kind: TabSurfacePointer, Mouse: e})
+		return false
+	}
 	x, y := int(e.X), int(e.Y)
 	if t.Menu.Open {
 		switch {
@@ -197,6 +220,10 @@ func (t *Terminal) wheel(up bool, lines int) {
 // Key handles a key press: the terminal's own shortcuts first, then what goes
 // to the program. It reports whether the window needs redrawing.
 func (t *Terminal) Key(e KeyEvent) bool {
+	if ts := t.surface(); ts != nil {
+		t.surfaceKey(ts, e)
+		return false
+	}
 	if t.Menu.Open && e.Key == KeyEscape {
 		t.Menu.Close()
 		return true
@@ -244,6 +271,12 @@ func (t *Terminal) Key(e KeyEvent) bool {
 // on-screen keyboard or an input method. It goes to the program as typed.
 func (t *Terminal) Text(s string) bool {
 	if s == "" {
+		return false
+	}
+	if ts := t.surface(); ts != nil {
+		for _, r := range s {
+			t.surfaceKey(ts, KeyEvent{Rune: r})
+		}
 		return false
 	}
 	t.Sel.Clear()

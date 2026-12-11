@@ -8,33 +8,6 @@ import (
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// LiteralElement is one element of an array or slice literal. An elided
-// element, `{1, 2}` or `{x: 1}`, takes its type from the enclosing literal.
-type LiteralElement struct {
-	Expressions []ast.CXExpression
-	Elements    []LiteralElement
-	Fields      []ast.CXExpression
-	Elided      bool
-	Keyed       bool
-	Line        int
-	Column      int
-}
-
-// LiteralType is the type of an array or slice literal. Lengths are
-// outermost first and 0 for a slice dimension, as in CXArgument.Lengths.
-type LiteralType struct {
-	Lengths    []valuetypes.Pointer
-	Slice      bool
-	TypeCode   valuetypes.Code
-	StructName ast.CXNameText
-	// StructPackage is the import a struct of another package is named by, or "".
-	StructPackage ast.CXNameText
-	// Line and Column are where the literal starts, where a missing struct
-	// is reported, or 0 for the token the parser is at.
-	Line   int
-	Column int
-}
-
 // LiteralElementsFlatten flattens elems of a literal of type typ into the
 // expressions the literal actions take, building every elided element.
 func LiteralElementsFlatten(prgrm *ast.CXProgram, typ LiteralType, elems []LiteralElement) []ast.CXExpression {
@@ -196,15 +169,6 @@ func literalValueInvalid(prgrm *ast.CXProgram, exprs []ast.CXExpression) bool {
 	}
 	outputs := prgrm.CXAtomicOps[exprs[len(exprs)-1].Index].OutputsGet(prgrm)
 	return len(outputs) == 1 && typeSignatureInvalid(prgrm, prgrm.CXTypeSignatureFromArrayGet(outputs[0]))
-}
-
-// LiteralTypeSlices makes elem the element type of count slice dimensions,
-// as [][] before *T gives [][]*T.
-func LiteralTypeSlices(elem *ast.CXArgument, count int) *ast.CXArgument {
-	for i := 0; i < count; i++ {
-		elem = DeclarationSpecifiers(elem, []valuetypes.Pointer{0}, opcodetable.DeclarationSlice)
-	}
-	return elem
 }
 
 // LiteralCompound builds a literal of the array or slice type typ, whose

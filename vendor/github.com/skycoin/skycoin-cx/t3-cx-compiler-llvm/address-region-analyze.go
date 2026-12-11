@@ -6,26 +6,6 @@ import (
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 
-// An array whose address never leaves its function is an alloca, and each
-// global is its own LLVM global, so neither shares cx_mem with the rest of
-// the program (optimizations/0005). An address slot that points into such
-// a region holds the offset into the region instead of the vm address.
-
-// addressRegion is a frame region of the current function, or a global
-// region when addressRegionGlobal is set.
-type addressRegion struct {
-	addressRegionGlobal bool
-	addressRegionIndex  int
-}
-
-// addressProducer is an OpcodeAddressIndexStatic of a region, or an
-// OpcodeAddressIndex of a slot that one wrote, with the largest offset into
-// the region its slot can hold.
-type addressProducer struct {
-	addressProducerRegion    addressRegion
-	addressProducerOffsetMax uint64
-}
-
 // funcLeaders returns the pcs that start a basic block of fn.
 func funcLeaders(fn *ir.Func) map[uint32]bool {
 	leaders := map[uint32]bool{0: true}

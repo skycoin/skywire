@@ -1,19 +1,8 @@
 package lower
 
 import (
-	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
-	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
-
-// opcodeEntry maps a language opcode to the image opcode with the same
-// operands, inputs then outputs as A, B and C.
-type opcodeEntry struct {
-	opcodeEntryName    opcodetable.CXBuiltinName
-	opcodeEntryOpcode  ir.Opcode
-	opcodeEntryInputs  int
-	opcodeEntryOutputs int
-}
 
 // opcodeEntries is the scalar subset of step 4 of #408 that maps one to one.
 // identity, the jumps, nop and test have their own lowering.
@@ -339,20 +328,4 @@ var opcodeEntries = [...]opcodeEntry{
 	{"f32.OfBits", ir.OpcodeF32OfBits, 1, 1},
 }
 
-// opcodeTable is indexed by language opcode number. A zero entry is outside
-// the subset.
-type opcodeTable [opcodeTableCount]opcodeEntry
-
 const opcodeTableCount = 1024
-
-// opcodeTableBuild fills table from opcodeEntries by the live names of
-// constants.OpcodeLifecycleTable. A name that is not live is a class B
-// violation of this file.
-func opcodeTableBuild(table *opcodeTable) {
-	for _, entry := range opcodeEntries {
-		row, found := opcodetable.OpcodeLifecycleLiveByName(entry.opcodeEntryName)
-		assert.InvariantTrue(found, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" is not live"))
-		assert.InvariantTrue(row.Code > 0 && row.Code < opcodeTableCount, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" outside the table"))
-		table[row.Code] = entry
-	}
-}
