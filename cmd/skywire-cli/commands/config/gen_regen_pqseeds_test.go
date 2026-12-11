@@ -43,7 +43,7 @@ func TestRegenKeepsPQSeeds(t *testing.T) {
 	c, err := visorconfig.ReadFile(path)
 	require.NoError(t, err)
 	require.Nil(t, c.PQSeeds, "config gen makes no seeds; the visor does")
-	seeds, _, err := pqidentity.SeedsGenerate()
+	seeds, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
 	raw, err := os.ReadFile(path) //nolint:gosec
 	require.NoError(t, err)

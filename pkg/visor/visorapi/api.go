@@ -767,6 +767,40 @@ type HealthInfo struct {
 	UptimeTrackerHealth    string `json:"uptime_tracker_health,omitempty"`
 	AutoconnectHealth      string `json:"autoconnect_health,omitempty"`
 	TransportabilityHealth string `json:"transportability_health,omitempty"`
+	// PQBinding is the state of the visor's post-quantum binding at its dmsg
+	// discovery. Nil on a visor that predates it.
+	PQBinding *PQBindingStatus `json:"pq_binding,omitempty"`
+}
+
+// The states of PQBindingStatus.
+const (
+	// PQBindingStateNone means the visor publishes no binding. Reason says why.
+	PQBindingStateNone = "none"
+	// PQBindingStatePending means the binding is published but discovery has
+	// not confirmed it yet.
+	PQBindingStatePending = "pending"
+	// PQBindingStateBound means discovery holds this visor's binding.
+	PQBindingStateBound = "bound"
+	// PQBindingStateRebinding means discovery holds another binding and the
+	// visor is replacing it with a recovery seed from its config.
+	PQBindingStateRebinding = "rebinding"
+	// PQBindingStateRefused means discovery holds another binding and the
+	// visor cannot replace it by itself. Reason says what to do.
+	PQBindingStateRefused = "refused"
+)
+
+// PQBindingStatus is the state of the visor's post-quantum binding
+// (docs/design/pq-identity.md §5).
+type PQBindingStatus struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	// ID names the node: the hash of its inception binding, which a rebind
+	// does not change. Empty until discovery confirmed a chain.
+	ID string `json:"id,omitempty"`
+	// Binding is the content hash of the binding the visor publishes.
+	Binding string `json:"binding,omitempty"`
+	// Rebinds is the number of rebinds in the chain discovery holds.
+	Rebinds int `json:"rebinds,omitempty"`
 }
 
 // DmsgPtyExecArgs is the request shape for API.DmsgPtyExec.

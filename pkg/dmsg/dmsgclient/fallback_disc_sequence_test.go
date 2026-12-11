@@ -109,7 +109,7 @@ func TestRegisteringFallback_SequenceAfterRefusedBinding(t *testing.T) {
 
 func pqBindingTest(t *testing.T, sk cipher.SecKey) *pqbinding.Binding {
 	t.Helper()
-	seeds, _, err := pqidentity.SeedsGenerate()
+	seeds, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
 	id, err := seeds.Identity(sk)
 	require.NoError(t, err)

@@ -33,15 +33,17 @@ var apiErrors = map[error]func() (int, string){
 		return http.StatusConflict, disc.ErrPQBindingConflict.Error()
 	},
 
-	pqbinding.ErrRebindStale:          pqRebindError(http.StatusConflict, pqbinding.ErrRebindStale),
-	pqbinding.ErrRebindRecoveryKey:    pqRebindError(http.StatusForbidden, pqbinding.ErrRebindRecoveryKey),
-	pqbinding.ErrRebindRecoveryReused: pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindRecoveryReused),
-	pqbinding.ErrRebindSignature:      pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindSignature),
-	pqbinding.ErrRebindPK:             pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindPK),
-	pqbinding.ErrSignature:            pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrSignature),
-	pqbinding.ErrMLDSASignature:       pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrMLDSASignature),
-	pqbinding.ErrLabel:                pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrLabel),
-	pqbinding.ErrKeySize:              pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrKeySize),
+	pqbinding.ErrRebindStale:             pqRebindError(http.StatusConflict, pqbinding.ErrRebindStale),
+	pqbinding.ErrRebindRecoveryKey:       pqRebindError(http.StatusForbidden, pqbinding.ErrRebindRecoveryKey),
+	pqbinding.ErrRebindRecoveryAlgorithm: pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindRecoveryAlgorithm),
+	pqbinding.ErrRecoveryAlgorithm:       pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRecoveryAlgorithm),
+	pqbinding.ErrRebindRecoveryReused:    pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindRecoveryReused),
+	pqbinding.ErrRebindSignature:         pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindSignature),
+	pqbinding.ErrRebindPK:                pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrRebindPK),
+	pqbinding.ErrSignature:               pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrSignature),
+	pqbinding.ErrMLDSASignature:          pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrMLDSASignature),
+	pqbinding.ErrLabel:                   pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrLabel),
+	pqbinding.ErrKeySize:                 pqRebindError(http.StatusUnprocessableEntity, pqbinding.ErrKeySize),
 }
 
 func (a *API) handleError(w http.ResponseWriter, r *http.Request, e error) {

@@ -55,7 +55,7 @@ func TestUpdateClientEntry_PublishesPQBindingOnce(t *testing.T) {
 	require.NoError(t, err)
 	dsa, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	require.NoError(t, err)
-	b, err := pqbinding.New(sk, dsa, kem.EncapsulationKey().Bytes(), pqbinding.Digest{})
+	b, err := pqbinding.New(sk, dsa, kem.EncapsulationKey().Bytes(), pqbinding.RecoveryCommitment{Algorithm: pqbinding.RecoveryAlgorithmSLHDSASHA2192s})
 	require.NoError(t, err)
 
 	dc := &pqBindingDisc{selfEntry: disc.NewClientEntry(pk, 1, []cipher.PubKey{srvPK})}
@@ -63,6 +63,8 @@ func TestUpdateClientEntry_PublishesPQBindingOnce(t *testing.T) {
 	c.init(pk, sk, dc, logging.MustGetLogger("test"), time.Minute*5)
 	c.sessions[srvPK] = &SessionCommon{rPK: srvPK}
 	c.SetPQBinding(b)
+	var refused []error
+	c.SetPQBindingRefusedHook(func(err error) { refused = append(refused, err) })
 	ctx := context.Background()
 	done := make(chan struct{})
 
@@ -84,6 +86,8 @@ func TestUpdateClientEntry_PublishesPQBindingOnce(t *testing.T) {
 	dc.putErr = disc.ErrPQBindingConflict
 	require.ErrorIs(t, c.updateClientEntry(ctx, done, "visor"), disc.ErrPQBindingConflict)
 	require.Nil(t, c.PQBinding())
+	require.Len(t, refused, 1, "the visor is told, so it can rebind")
+	require.ErrorIs(t, refused[0], disc.ErrPQBindingConflict)
 
 	dc.putErr = nil
 	require.NoError(t, c.updateClientEntry(ctx, done, "visor"))

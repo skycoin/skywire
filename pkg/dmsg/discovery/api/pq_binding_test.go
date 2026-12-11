@@ -22,7 +22,7 @@ import (
 
 func pqBindingForTest(t *testing.T, sk cipher.SecKey) *pqbinding.Binding {
 	t.Helper()
-	seeds, _, err := pqidentity.SeedsGenerate()
+	seeds, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
 	id, err := seeds.Identity(sk)
 	require.NoError(t, err)
@@ -61,7 +61,7 @@ func TestPQBindingFirstWins(t *testing.T) {
 	_, status := pqBindingFetch(t, srv, pk)
 	require.Equal(t, http.StatusNotFound, status)
 
-	seeds, _, err := pqidentity.SeedsGenerate()
+	seeds, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
 	id, err := seeds.Identity(sk)
 	require.NoError(t, err)

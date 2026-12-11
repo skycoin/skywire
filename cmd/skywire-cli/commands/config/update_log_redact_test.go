@@ -20,7 +20,7 @@ import (
 func TestUpdateLogRedactsSecrets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "skywire-config.json")
 	configCmdRun(t, "gen", "--nofetch", "-o", path)
-	seeds, _, err := pqidentity.SeedsGenerate()
+	seeds, err := pqidentity.SeedsGenerate()
 	require.NoError(t, err)
 	raw, err := os.ReadFile(path) //nolint:gosec
 	require.NoError(t, err)
@@ -45,6 +45,7 @@ func TestUpdateLogRedactsSecrets(t *testing.T) {
 	require.NotContains(t, out, conf.SK.Hex())
 	require.NotContains(t, out, seeds.MLKEM)
 	require.NotContains(t, out, seeds.MLDSA)
+	require.NotContains(t, out, seeds.RecoverySeed)
 	require.NotContains(t, out, "pq_seeds")
 
 	after, err := visorconfig.ReadFile(path)

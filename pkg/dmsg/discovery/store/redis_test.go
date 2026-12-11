@@ -245,3 +245,81 @@ func TestRedisStorePQBindingReplace(t *testing.T) {
 	require.NoError(t, err)
 	pqBindingReplaceRace(t, redis)
 }
+
+// pqBindingV2Ignored plants a v2 binding and its history under the retired
+// keys, as production holds them, and checks that the store neither reads nor
+// changes them: the key starts with no binding and takes a v3 one.
+func pqBindingV2Ignored(t *testing.T, s Storer, plant func(key string, value []byte, list bool), read func(key string, list bool) []byte) {
+	ctx := t.Context()
+	pk, _ := cipher.GenerateKeyPair()
+	v2Key, v2HistoryKey := "pqbinding:"+pk.Hex(), "pqbinding-history:"+pk.Hex()
+	v2 := []byte(`{"label":"skywire-pq-binding-v2"}`)
+	plant(v2Key, v2, false)
+	plant(v2HistoryKey, []byte(`{"at":1}`), true)
+
+	_, err := s.PQBinding(ctx, pk)
+	require.ErrorIs(t, err, disc.ErrKeyNotFound, "a v2 binding is not read")
+	history, err := s.PQBindingHistory(ctx, pk)
+	require.NoError(t, err)
+	require.Empty(t, history, "nor is its history")
+
+	v3 := []byte(`{"label":"skywire-pq-binding-v3"}`)
+	got, err := s.PQBindingSetFirst(ctx, pk, v3)
+	require.NoError(t, err)
+	require.Equal(t, v3, got, "the v2 binding does not count as the first binding")
+	ok, err := s.PQBindingReplace(ctx, pk, v3, []byte(`{"n":2}`), []byte(`{"r":1}`))
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	require.Equal(t, v2, read(v2Key, false), "the v2 record is left as it was")
+	require.Equal(t, []byte(`{"at":1}`), read(v2HistoryKey, true))
+}
+
+func TestMockStorePQBindingV2Ignored(t *testing.T) {
+	ms := NewMock().(*MockStore)
+	pqBindingV2Ignored(t, ms,
+		func(key string, value []byte, list bool) {
+			if list {
+				if ms.pqHistory == nil {
+					ms.pqHistory = map[string][][]byte{}
+				}
+				ms.pqHistory[key] = append(ms.pqHistory[key], value)
+				return
+			}
+			if ms.pqRecords == nil {
+				ms.pqRecords = map[string][]byte{}
+			}
+			ms.pqRecords[key] = value
+		},
+		func(key string, list bool) []byte {
+			if list {
+				return ms.pqHistory[key][0]
+			}
+			return ms.pqRecords[key]
+		})
+}
+
+func TestRedisStorePQBindingV2Ignored(t *testing.T) {
+	ctx := t.Context()
+	s, err := newRedis(ctx, redisURL, redisPassword, 0, 0, log)
+	require.NoError(t, err)
+	client := s.(*redisStore).client
+	pqBindingV2Ignored(t, s,
+		func(key string, value []byte, list bool) {
+			if list {
+				require.NoError(t, client.RPush(ctx, key, value).Err())
+				return
+			}
+			require.NoError(t, client.Set(ctx, key, value, 0).Err())
+		},
+		func(key string, list bool) []byte {
+			if list {
+				v, err := client.LIndex(ctx, key, 0).Bytes()
+				require.NoError(t, err)
+				return v
+			}
+			v, err := client.Get(ctx, key).Bytes()
+			require.NoError(t, err)
+			return v
+		})
+}

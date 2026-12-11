@@ -48,6 +48,7 @@ require (
 	github.com/ccding/go-stun v0.1.6
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/chen3feng/safecast v0.0.0-20220908170618-81b2ecd47937
+	github.com/cloudflare/circl v1.6.5
 	github.com/cloudfoundry-attic/jibber_jabber v0.0.0-20151120183258-bcc4c8345a21
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24

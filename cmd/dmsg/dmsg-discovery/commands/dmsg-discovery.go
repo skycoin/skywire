@@ -61,6 +61,7 @@ HTTP Endpoints:
   GET  /dmsg-discovery/entry/{pk}             Get entry by public key
   GET  /dmsg-discovery/pq-binding/{pk}        Current pq binding for a key
   GET  /dmsg-discovery/pq-binding/{pk}/history Rebinds of that binding, oldest first
+  GET  /dmsg-discovery/pq-binding/{pk}/chain   First binding and every rebind, to verify against the ID
   POST /dmsg-discovery/pq-binding/{pk}/rebind  Replace it through its recovery key
   POST /dmsg-discovery/entry/                 Register/update entry
   POST /dmsg-discovery/entry/{pk}             Register/update entry
