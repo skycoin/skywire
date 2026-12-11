@@ -10,13 +10,11 @@ package dmsgclient
 
 import (
 	"context"
-	"errors"
 	"sync"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/logging"
-	"github.com/skycoin/skywire/pkg/pqbinding"
 )
 
 // fallbackDiscClient tries direct client first, falls back to HTTP discovery for unknown entries
@@ -220,22 +218,4 @@ func (f *fallbackDiscClient) publishedOwn(pk cipher.PubKey) bool {
 	defer f.publishedMx.Unlock()
 	_, ok := f.published[pk]
 	return ok
-}
-
-// PQRebind sends a rebind to the live discovery, which holds the binding.
-func (f *fallbackDiscClient) PQRebind(ctx context.Context, rebind *pqbinding.Rebind) error {
-	r, ok := f.http.(disc.PQRebinder)
-	if !ok {
-		return errors.New("this discovery client cannot take a pq rebind")
-	}
-	return r.PQRebind(ctx, rebind)
-}
-
-// PQChain reads a key's chain from the live discovery.
-func (f *fallbackDiscClient) PQChain(ctx context.Context, pk cipher.PubKey) (*pqbinding.Chain, error) {
-	r, ok := f.http.(disc.PQChainReader)
-	if !ok {
-		return nil, errors.New("this discovery client cannot serve a pq chain")
-	}
-	return r.PQChain(ctx, pk)
 }

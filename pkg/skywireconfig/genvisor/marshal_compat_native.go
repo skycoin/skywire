@@ -57,7 +57,6 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	dmsgspec "github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
-	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	tnspec "github.com/skycoin/skywire/pkg/transport/network/spec"
 	tspec "github.com/skycoin/skywire/pkg/transport/spec"
@@ -262,10 +261,6 @@ func marshalV1Native(w *strings.Builder, v *visorconfig.V1, indent int) {
 		writeSecKeyNative(w, v.Common.SK)
 		o.field("pk")
 		writePubKeyNative(w, v.Common.PK)
-		if v.Common.PQSeeds != nil {
-			o.field("pq_seeds")
-			marshalPQSeedsNative(w, v.Common.PQSeeds, o.indent+1)
-		}
 	}
 
 	// dmsg (no omitempty)
@@ -1524,47 +1519,6 @@ func marshalAutoconnectNative(w *strings.Builder, a *visorconfig.Autoconnect, in
 	if a.MaxTotal != 0 {
 		o.field("max_total")
 		writeIntNative(w, int64(a.MaxTotal))
-	}
-	o.close()
-}
-
-func marshalPQSeedsNative(w *strings.Builder, s *pqidentity.Seeds, indent int) {
-	o := newObjNative(w, indent)
-	o.field("mlkem768_seed")
-	writeQuotedNative(w, s.MLKEM)
-	o.field("mldsa65_seed")
-	writeQuotedNative(w, s.MLDSA)
-	o.field("recovery_digest")
-	writeQuotedNative(w, s.RecoveryDigest.Hex())
-	if s.RecoveryAlgorithm != 0 {
-		o.field("recovery_algorithm")
-		writeUintNative(w, uint64(s.RecoveryAlgorithm))
-	}
-	if s.RecoverySeed != "" {
-		o.field("recovery_seed")
-		writeQuotedNative(w, s.RecoverySeed)
-	}
-	if len(s.RecoverySeedsOlder) > 0 {
-		o.field("recovery_seeds_older")
-		w.WriteByte('[')
-		for i, old := range s.RecoverySeedsOlder {
-			if i > 0 {
-				w.WriteByte(',')
-			}
-			w.WriteByte('\n')
-			writeIndentNative(w, indent+2)
-			ob := newObjNative(w, indent+2)
-			ob.field("algorithm")
-			writeUintNative(w, uint64(old.Algorithm))
-			ob.field("seed")
-			writeQuotedNative(w, old.Seed)
-			ob.field("digest")
-			writeQuotedNative(w, old.Digest.Hex())
-			ob.close()
-		}
-		w.WriteByte('\n')
-		writeIndentNative(w, indent+1)
-		w.WriteByte(']')
 	}
 	o.close()
 }

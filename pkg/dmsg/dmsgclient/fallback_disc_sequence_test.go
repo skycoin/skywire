@@ -16,8 +16,6 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/discovery/api"
 	"github.com/skycoin/skywire/pkg/dmsg/discovery/store"
 	"github.com/skycoin/skywire/pkg/logging"
-	"github.com/skycoin/skywire/pkg/pqbinding"
-	"github.com/skycoin/skywire/pkg/pqidentity"
 )
 
 // statusCounter counts the status codes a discovery returned to entry posts.
@@ -55,7 +53,7 @@ func (r *statusRecorder) WriteHeader(code int) {
 
 // entryPublish does what dmsg's updateClientEntryOnEndpoint does: read this
 // client's entry, change it, and put it back.
-func entryPublish(ctx context.Context, t *testing.T, dc disc.APIClient, pk cipher.PubKey, sk cipher.SecKey, srv cipher.PubKey, b *pqbinding.Binding) error {
+func entryPublish(ctx context.Context, t *testing.T, dc disc.APIClient, pk cipher.PubKey, sk cipher.SecKey, srv cipher.PubKey) error {
 	t.Helper()
 	entry, err := dc.Entry(ctx, pk)
 	require.NoError(t, err)
@@ -63,16 +61,13 @@ func entryPublish(ctx context.Context, t *testing.T, dc disc.APIClient, pk ciphe
 		entry.Client = &disc.Client{}
 	}
 	entry.Client.DelegatedServers = []cipher.PubKey{srv}
-	entry.PQBinding = b
 	return dc.PutEntry(ctx, sk, entry)
 }
 
 // A visor seeds its own key into the direct client, so its entry reads came
 // from that seed, always sequence 0, and every update after the first was
-// rejected once as out of sequence before the retry. A refused pq binding
-// must not cost the resend a sequence either: the resend goes through on its
-// first post.
-func TestRegisteringFallback_SequenceAfterRefusedBinding(t *testing.T) {
+// rejected once as out of sequence before the retry.
+func TestRegisteringFallback_SequenceOfOwnEntry(t *testing.T) {
 	ctx := context.Background()
 	log := logging.MustGetLogger("test")
 	pk, sk := cipher.GenerateKeyPair()
@@ -90,28 +85,12 @@ func TestRegisteringFallback_SequenceAfterRefusedBinding(t *testing.T) {
 	seeded := direct.NewClient(direct.GetAllEntries(cipher.PubKeys{pk}, []*disc.Entry{srvEntry}), log)
 	dc := NewRegisteringFallbackDiscClient(seeded, live, log)
 
-	first := pqBindingTest(t, sk)
-	require.NoError(t, entryPublish(ctx, t, dc, pk, sk, srvPK, first))
-	require.NoError(t, entryPublish(ctx, t, dc, pk, sk, srvPK, first))
+	for range 3 {
+		require.NoError(t, entryPublish(ctx, t, dc, pk, sk, srvPK))
+	}
 	require.Zero(t, counter.count(http.StatusUnprocessableEntity), "a steady update must not be rejected as out of sequence")
-
-	other := pqBindingTest(t, sk)
-	require.ErrorIs(t, entryPublish(ctx, t, dc, pk, sk, srvPK, other), disc.ErrPQBindingConflict)
-
-	// The visor drops the refused binding and sends the entry again.
-	require.NoError(t, entryPublish(ctx, t, dc, pk, sk, srvPK, nil))
-	require.Zero(t, counter.count(http.StatusUnprocessableEntity), "the resend after a refusal must use the next sequence")
 
 	stored, err := live.Entry(ctx, pk)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), stored.Sequence)
-}
-
-func pqBindingTest(t *testing.T, sk cipher.SecKey) *pqbinding.Binding {
-	t.Helper()
-	seeds, err := pqidentity.SeedsGenerate()
-	require.NoError(t, err)
-	id, err := seeds.Identity(sk)
-	require.NoError(t, err)
-	return id.Binding
 }

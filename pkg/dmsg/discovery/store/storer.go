@@ -90,18 +90,6 @@ type Storer interface {
 	UptimeTracker
 	InboxStore
 
-	// PQBinding returns the first pq binding stored for pk, or disc.ErrKeyNotFound.
-	PQBinding(ctx context.Context, pk cipher.PubKey) ([]byte, error)
-	// PQBindingSetFirst stores record as pk's pq binding unless one is already
-	// stored, with no expiry. It returns the binding stored for pk afterwards.
-	PQBindingSetFirst(ctx context.Context, pk cipher.PubKey, record []byte) ([]byte, error)
-	// PQBindingReplace stores next as pk's binding if current is still stored,
-	// and appends record to pk's rebind history, in one atomic step. It
-	// reports false, changing nothing, when the stored binding is not current.
-	PQBindingReplace(ctx context.Context, pk cipher.PubKey, current, next, record []byte) (bool, error)
-	// PQBindingHistory returns pk's rebind records, oldest first.
-	PQBindingHistory(ctx context.Context, pk cipher.PubKey) ([][]byte, error)
-
 	// RemoveOldServerEntries check and remove old server entries that left on redis because of unexpected server shutdown
 	RemoveOldServerEntries(ctx context.Context) error
 

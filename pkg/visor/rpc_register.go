@@ -19,7 +19,6 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/netutil"
-	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/router"
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
@@ -2212,26 +2211,6 @@ func registerVisorRPC(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC) error {
 		return func() (any, error) {
 			rpcReply := new(visorapi.Overview)
 			return rpcReply, rpcRcvr.Overview(rpcArg, rpcReply)
-		}, nil
-	})
-	rpcSrv.HandleCall(rpcName+".PQBinding", func(rpcDec *gob.Decoder) (rpc.CallFunc, error) {
-		rpcArg := new(struct{})
-		if err := rpcDec.Decode(rpcArg); err != nil {
-			return nil, err
-		}
-		return func() (any, error) {
-			rpcReply := new(pqbinding.Binding)
-			return rpcReply, rpcRcvr.PQBinding(rpcArg, rpcReply)
-		}, nil
-	})
-	rpcSrv.HandleCall(rpcName+".PQRebind", func(rpcDec *gob.Decoder) (rpc.CallFunc, error) {
-		rpcArg := new(visorapi.PQRebindIn)
-		if err := rpcDec.Decode(rpcArg); err != nil {
-			return nil, err
-		}
-		return func() (any, error) {
-			rpcReply := new(pqbinding.Binding)
-			return rpcReply, rpcRcvr.PQRebind(rpcArg, rpcReply)
 		}, nil
 	})
 	rpcSrv.HandleCall(rpcName+".PairAdd", func(rpcDec *gob.Decoder) (rpc.CallFunc, error) {

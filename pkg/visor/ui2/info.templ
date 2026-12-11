@@ -57,9 +57,6 @@ templ overview(i Info) {
 			@healthRow(i.health().UptimeTrackerHealth, "node.overview.uptime-tracker")
 			@healthRow(i.health().AutoconnectHealth, "node.overview.autoconnect")
 			@healthRow(i.health().TransportabilityHealth, "node.overview.transportability")
-			if i.health().PQBinding != nil {
-				@healthRow(i.pqBindingHealth(), "node.overview.pq-binding")
-			}
 		</div>
 		<a class="ov-card link" href={ templ.URL(VisorURL(i.PK, "transports")) }>
 			<span class="ov-title">{ T(ctx, "node.overview.transports") }</span>

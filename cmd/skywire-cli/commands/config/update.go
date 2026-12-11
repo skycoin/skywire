@@ -260,8 +260,8 @@ func saveConfig(conf *visorconfig.V1) {
 	logger.Infof("Updated file '%s' to: %s", output, configSecretsRedact(j))
 }
 
-// configSecretsRedact returns a config as indented JSON without sk and
-// pq_seeds, the fields config show leaves out too.
+// configSecretsRedact returns a config as indented JSON without sk, as config
+// show leaves it out. pq_seeds is secret material from older develop builds.
 func configSecretsRedact(raw []byte) []byte {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -290,7 +290,6 @@ func initUpdate() (conf *visorconfig.V1) {
 	if err != nil {
 		mLog.WithError(ok).Fatal("Failed to regenerate config.")
 	}
-	cc.PQSeeds = conf.PQSeeds
 	conf.Common = cc
 	return conf
 }

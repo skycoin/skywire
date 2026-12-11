@@ -298,8 +298,6 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	v.dmsgHTTP = httpC
 	v.dmsgSelfOnly = selfOnly
 	v.initLock.Unlock()
-	// The PQ binding (docs/design/pq-identity.md §5) rides the client entry.
-	go v.pqBindingRun(ctx, dmsgC, v.MasterLogger().PackageLogger("visor:pq"))
 	// The other half of the skynet carrier: serve attached peers as a dmsg relay.
 	v.initDmsgRelay(ctx, dmsgC)
 	// ...and the LOCAL half: a standalone process on this host attaching to the

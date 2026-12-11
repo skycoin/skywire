@@ -2,7 +2,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"sync"
 	"time"
@@ -18,10 +17,6 @@ type MockStore struct {
 	m           map[string][]byte
 	servers     map[string][]byte
 	inboxes     map[cipher.PubKey]mockInbox
-	// pqRecords and pqHistory are keyed like the redis keys, by pqBindingKey
-	// and pqBindingHistoryKey.
-	pqRecords map[string][]byte
-	pqHistory map[string][][]byte
 }
 
 type mockInbox struct {
@@ -301,51 +296,4 @@ func (ms *MockStore) GetAllVisorSummaries(_ context.Context, _ bool, _ bool) ([]
 
 func (ms *MockStore) GetDailyTimeline(_ context.Context, _ string, _ time.Time) map[string]string {
 	return nil
-}
-
-// PQBinding implements Storer.
-func (ms *MockStore) PQBinding(_ context.Context, pk cipher.PubKey) ([]byte, error) {
-	ms.mLock.RLock()
-	defer ms.mLock.RUnlock()
-	b, ok := ms.pqRecords[pqBindingKey(pk)]
-	if !ok {
-		return nil, disc.ErrKeyNotFound
-	}
-	return b, nil
-}
-
-// PQBindingSetFirst implements Storer.
-func (ms *MockStore) PQBindingSetFirst(_ context.Context, pk cipher.PubKey, record []byte) ([]byte, error) {
-	ms.mLock.Lock()
-	defer ms.mLock.Unlock()
-	if b, ok := ms.pqRecords[pqBindingKey(pk)]; ok {
-		return b, nil
-	}
-	if ms.pqRecords == nil {
-		ms.pqRecords = map[string][]byte{}
-	}
-	ms.pqRecords[pqBindingKey(pk)] = bytes.Clone(record)
-	return record, nil
-}
-
-// PQBindingReplace implements Storer.
-func (ms *MockStore) PQBindingReplace(_ context.Context, pk cipher.PubKey, current, next, record []byte) (bool, error) {
-	ms.mLock.Lock()
-	defer ms.mLock.Unlock()
-	if !bytes.Equal(ms.pqRecords[pqBindingKey(pk)], current) {
-		return false, nil
-	}
-	ms.pqRecords[pqBindingKey(pk)] = bytes.Clone(next)
-	if ms.pqHistory == nil {
-		ms.pqHistory = map[string][][]byte{}
-	}
-	ms.pqHistory[pqBindingHistoryKey(pk)] = append(ms.pqHistory[pqBindingHistoryKey(pk)], bytes.Clone(record))
-	return true, nil
-}
-
-// PQBindingHistory implements Storer.
-func (ms *MockStore) PQBindingHistory(_ context.Context, pk cipher.PubKey) ([][]byte, error) {
-	ms.mLock.RLock()
-	defer ms.mLock.RUnlock()
-	return append([][]byte(nil), ms.pqHistory[pqBindingHistoryKey(pk)]...), nil
 }

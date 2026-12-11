@@ -14,7 +14,6 @@ var logger = logging.MustGetLogger("skywire-cli")
 func init() {
 	RootCmd.PersistentFlags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr, "RPC server address (env: SKYWIRE_RPC)")
 	RootCmd.AddCommand(ping.RootCmd)
-	pqCommandsAdd()
 }
 
 // RootCmd contains commands that interact with the skywire-visor
