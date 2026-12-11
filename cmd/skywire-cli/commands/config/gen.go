@@ -41,7 +41,6 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
-	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -795,7 +794,6 @@ var genConfigCmd = &cobra.Command{
 		conf.Common.Version = x
 		conf.Common.SK = sk
 		conf.Common.PK = pk
-		conf.Common.PQSeeds = pqSeedsRetained(oldConfCache, sk)
 
 		if deploymentHost != "" {
 			if err := configureDeployment(pk); err != nil {
@@ -3198,16 +3196,6 @@ func skydnsArgs(base []string) []string {
 		return base
 	}
 	return setFlag(base, "--ca", resolverCA)
-}
-
-// pqSeedsRetained returns the old config's PQ seeds when the regenerated
-// config keeps its secret key. The seeds belong to that key, so a new key
-// starts without them and the visor makes fresh ones.
-func pqSeedsRetained(old *visorconfig.V1, sk cipher.SecKey) *pqidentity.Seeds {
-	if old == nil || old.Common == nil || old.PQSeeds == nil || old.SK.Null() || old.SK != sk {
-		return nil
-	}
-	return old.PQSeeds
 }
 
 // unknownKeysCarry adds the keys of the config being regenerated that this

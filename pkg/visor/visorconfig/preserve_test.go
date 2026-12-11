@@ -350,3 +350,30 @@ func TestFlushDropsRetiredRSNOracleSwitch(t *testing.T) {
 		t.Error("min_hops missing after flush")
 	}
 }
+
+// TestFlushKeepsOldPQSeeds: develop builds of the removed PQ binding wrote a
+// pq_seeds block. Such a config still loads, and a flush keeps the block.
+func TestFlushKeepsOldPQSeeds(t *testing.T) {
+	seeds := `{"mlkem768_seed":"aa11","mldsa65_seed":"bb22","recovery_digest":"cc33","recovery_seeds_older":[{"algorithm":"slh-dsa-shake-128s","seed":"dd44","digest":"ee55"}]}`
+	path := writeConf(t, `{"version": "v1.3.118", "pq_seeds": `+seeds+`, "routing": {"min_hops": 1}}`)
+
+	conf, err := ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if err := conf.UpdateMinHops(2); err != nil {
+		t.Fatalf("UpdateMinHops (flush): %v", err)
+	}
+
+	got := loadJSON(t, path)
+	var want any
+	if err := json.Unmarshal([]byte(seeds), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got["pq_seeds"], want) {
+		t.Errorf("pq_seeds = %v, want %v", got["pq_seeds"], want)
+	}
+	if _, err := ReadFile(path); err != nil {
+		t.Fatalf("flushed config does not load: %v", err)
+	}
+}

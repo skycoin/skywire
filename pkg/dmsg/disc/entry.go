@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/pqbinding"
 )
 
 const (
@@ -57,10 +56,6 @@ var (
 	ErrValidationUnspecifiedServerAddress = NewEntryValidationError("server address host cannot be unspecified")
 	// ErrUnauthorizedNetworkMonitor occurs in case of invalid network monitor key
 	ErrUnauthorizedNetworkMonitor = errors.New("invalid network monitor key")
-	// ErrValidationPQBinding occurs when an entry's pq binding is invalid or is for another key.
-	ErrValidationPQBinding = NewEntryValidationError("pq binding is invalid or does not match the entry key")
-	// ErrPQBindingConflict occurs when a key already has a different first pq binding (docs/design/pq-identity.md §5).
-	ErrPQBindingConflict = errors.New("pq binding differs from the first binding recorded for this key, which cannot be replaced")
 
 	errReverseMap = map[string]error{
 		ErrKeyNotFound.Error():                        ErrKeyNotFound,
@@ -81,19 +76,6 @@ var (
 		ErrValidationServerAddress.Error():            ErrValidationServerAddress,
 		ErrValidationEmptyServerAddress.Error():       ErrValidationEmptyServerAddress,
 		ErrValidationUnspecifiedServerAddress.Error(): ErrValidationUnspecifiedServerAddress,
-		ErrValidationPQBinding.Error():                ErrValidationPQBinding,
-		ErrPQBindingConflict.Error():                  ErrPQBindingConflict,
-		pqbinding.ErrRebindStale.Error():              pqbinding.ErrRebindStale,
-		pqbinding.ErrRebindRecoveryKey.Error():        pqbinding.ErrRebindRecoveryKey,
-		pqbinding.ErrRebindRecoveryAlgorithm.Error():  pqbinding.ErrRebindRecoveryAlgorithm,
-		pqbinding.ErrRecoveryAlgorithm.Error():        pqbinding.ErrRecoveryAlgorithm,
-		pqbinding.ErrRebindRecoveryReused.Error():     pqbinding.ErrRebindRecoveryReused,
-		pqbinding.ErrRebindSignature.Error():          pqbinding.ErrRebindSignature,
-		pqbinding.ErrRebindPK.Error():                 pqbinding.ErrRebindPK,
-		pqbinding.ErrSignature.Error():                pqbinding.ErrSignature,
-		pqbinding.ErrMLDSASignature.Error():           pqbinding.ErrMLDSASignature,
-		pqbinding.ErrLabel.Error():                    pqbinding.ErrLabel,
-		pqbinding.ErrKeySize.Error():                  pqbinding.ErrKeySize,
 	}
 )
 
@@ -148,11 +130,6 @@ type Entry struct {
 
 	// Protocol is the lib that use for multiplexing.
 	Protocol string `json:"protocol,omitempty"`
-
-	// PQBinding binds post-quantum keys to Static. It carries its own
-	// signature and is left out of the bytes Signature covers, so a parser
-	// that drops the field still verifies the entry.
-	PQBinding *pqbinding.Binding `json:"pq_binding,omitempty"`
 }
 
 func (e *Entry) String() string {
@@ -162,9 +139,6 @@ func (e *Entry) String() string {
 	res += fmt.Sprintf("\tregistered at: %d\n", e.Timestamp)
 	res += fmt.Sprintf("\tstatic public key: %s\n", e.Static)
 	res += fmt.Sprintf("\tsignature: %s\n", e.Signature)
-	if e.PQBinding != nil {
-		res += fmt.Sprintf("\tpq id: %s\n", e.PQBinding.ID())
-	}
 
 	if e.Client != nil {
 		indentedStr := strings.Replace(e.Client.String(), "\n\t", "\n\t\t\t", -1)
@@ -414,19 +388,6 @@ func Copy(dst, src *Entry) {
 	// Protocol is signed like every other field; dropping it here silently
 	// stripped "quic" from entries read back through the mock discovery.
 	dst.Protocol = src.Protocol
-	dst.PQBinding = src.PQBinding
-}
-
-// PQBindingCheck verifies e.PQBinding and that it binds e.Static. An entry
-// without a binding passes.
-func (e *Entry) PQBindingCheck() error {
-	if e.PQBinding == nil {
-		return nil
-	}
-	if e.PQBinding.PK != e.Static || e.PQBinding.Verify() != nil {
-		return ErrValidationPQBinding
-	}
-	return nil
 }
 
 // AddressUnspecified reports whether the host of addr is empty or an

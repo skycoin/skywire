@@ -1,6 +1,19 @@
 # Post-Quantum Identity
 
-Status: **Phase 1 implemented**, the rest is a proposal. Companion to
+## Status
+
+Phase 1 was implemented (#6567, #6571, #6574) and removed on 2026-12-11.
+No handshake used the bound keys before Phase 2, so the binding protected
+nothing yet. Embedding it in every dmsg discovery entry grew an entry from
+178 B to 9,206 B, and it was resent on every entry update. A future attempt
+keeps the binding out of the entry, on a dedicated discovery endpoint where
+it is sent once, and lands together with Phase 2.
+
+The Phase 1 section below describes the removed implementation. None of it,
+including `pq_seeds`, the `pq-binding` endpoints and `skywire cli visor pq`,
+is in the code. A `pq_seeds` block left in a config is kept and ignored.
+
+The whole document is a proposal. Companion to
 [pq-hybrid-noise-handshake.md](pq-hybrid-noise-handshake.md), which protects
 the secrecy of traffic, and [pq-signatures-mldsa.md](pq-signatures-mldsa.md),
 which covers signatures.
@@ -118,6 +131,9 @@ serve several identities, as TLS SNI does. That is left for later.
 ## 5. Phases
 
 ### Phase 1: bind a PQ key to each existing key
+
+This was implemented and then removed on 2026-12-11 (see Status). It is
+kept as a record of that design, not a description of current code.
 
 Each node generates its PQ keys from fresh random seeds and signs a binding
 with its secp256k1 key. The binding (label `skywire-pq-binding-v3`) holds

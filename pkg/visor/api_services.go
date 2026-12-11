@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,8 +19,6 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/logging"
-	"github.com/skycoin/skywire/pkg/pqbinding"
-	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -787,72 +784,4 @@ func (v *Visor) GetConfigPath() (string, error) {
 // PublicAutoconnectStatus returns whether public autoconnect is currently running
 func (v *Visor) PublicAutoconnectStatus() (bool, error) {
 	return v.PublicAutoconnectRunning(), nil
-}
-
-// PQBinding returns the post-quantum binding the visor publishes in dmsg
-// discovery, or visorapi.ErrNoPQBinding.
-func (v *Visor) PQBinding() (*pqbinding.Binding, error) {
-	v.initLock.Lock()
-	b := v.pqBinding
-	v.initLock.Unlock()
-	if b == nil {
-		return nil, visorapi.ErrNoPQBinding
-	}
-	return b, nil
-}
-
-// PQRebind builds the binding from in.Seeds and sends the rebind to dmsg
-// discovery (docs/design/pq-identity.md §5). The seeds go into the config
-// first, with the recovery seeds the visor held kept beside them, and back out
-// if discovery refuses. Once discovery accepts, the new binding is published.
-func (v *Visor) PQRebind(in *visorapi.PQRebindIn) (*pqbinding.Binding, error) {
-	if in == nil {
-		return nil, errors.New("no rebind given")
-	}
-	seeds := in.Seeds.Clone()
-	if prev := v.conf.PQSeedsGet(); prev != nil {
-		if prev.RecoverySeed != "" {
-			seeds.RecoverySeedOlderAdd(pqidentity.RecoverySeed{
-				Algorithm: prev.RecoveryAlgorithm, Seed: prev.RecoverySeed, Digest: prev.RecoveryDigest,
-			})
-		}
-		for _, old := range prev.RecoverySeedsOlder {
-			seeds.RecoverySeedOlderAdd(old)
-		}
-	}
-	id, err := seeds.Identity(v.conf.SK)
-	if err != nil {
-		return nil, err
-	}
-	v.initLock.Lock()
-	dmsgC := v.dmsgC
-	v.initLock.Unlock()
-	if dmsgC == nil {
-		return nil, errors.New("dmsg is not running on this visor")
-	}
-	rebind := &pqbinding.Rebind{
-		Binding:           id.Binding,
-		Replaced:          in.Replaced,
-		RecoveryAlgorithm: in.RecoveryAlgorithm,
-		RecoveryKey:       in.RecoveryKey,
-		RecoverySignature: in.RecoverySignature,
-	}
-	v.pqMu.Lock()
-	defer v.pqMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	log := v.MasterLogger().PackageLogger("visor:pq")
-	if err := v.pqRebindSend(ctx, dmsgC, seeds, id.Binding, rebind, log); err != nil {
-		if errors.Is(err, visorapi.ErrPQSeedsNotStored) {
-			return id.Binding, err
-		}
-		return nil, err
-	}
-	log.WithField("pq_binding", id.Binding.ContentHash()).Info("PQ binding replaced through the recovery key")
-	status := visorapi.PQBindingStatus{State: visorapi.PQBindingStateBound, Binding: id.Binding.ContentHash().Hex()}
-	if prev := v.pqBindingStatus(); prev != nil && prev.ID != "" {
-		status.ID, status.Rebinds = prev.ID, prev.Rebinds+1
-	}
-	v.pqStatusSet(status)
-	return id.Binding, nil
 }

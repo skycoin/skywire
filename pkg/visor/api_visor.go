@@ -249,11 +249,10 @@ func (v *Visor) Summary() (*visorapi.Summary, error) {
 // Health implements API.
 func (v *Visor) Health() (*visorapi.HealthInfo, error) {
 	if v.isServicesHealthy == nil {
-		return &visorapi.HealthInfo{PQBinding: v.pqBindingStatus()}, nil
+		return &visorapi.HealthInfo{}, nil
 	}
 	hi := &visorapi.HealthInfo{
 		ServicesHealth: v.isServicesHealthy.value(),
-		PQBinding:      v.pqBindingStatus(),
 	}
 	if v.isUptimeTrackerHealthy != nil {
 		hi.UptimeTrackerHealth = v.isUptimeTrackerHealthy.value()

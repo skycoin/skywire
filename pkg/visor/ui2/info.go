@@ -59,20 +59,6 @@ func (i Info) health() *visorapi.HealthInfo {
 	return i.Sum.Health
 }
 
-// pqBindingHealth puts the PQ binding state on the health scale: bound is
-// healthy, refused is unhealthy, and the rest are still settling.
-func (i Info) pqBindingHealth() string {
-	switch p := i.health().PQBinding; {
-	case p == nil:
-		return ""
-	case p.State == visorapi.PQBindingStateBound:
-		return "healthy"
-	case p.State == visorapi.PQBindingStateRefused:
-		return "unhealthy"
-	}
-	return "connecting"
-}
-
 // MeshName is the visor's .skynet and .dmsg host name.
 func (i Info) MeshName() string {
 	var pk cipher.PubKey
@@ -173,9 +159,6 @@ func (i Info) Alerts(ctx context.Context) []Alert {
 		if c.state != "" && c.state != "healthy" {
 			out = append(out, Alert{settled, T(ctx, c.key)})
 		}
-	}
-	if p := h.PQBinding; p != nil && p.State == visorapi.PQBindingStateRefused {
-		out = append(out, Alert{true, T(ctx, "node.overview.alert-pq-binding-refused", "why", p.Reason)})
 	}
 	for _, a := range i.ov().Apps {
 		if a == nil {
