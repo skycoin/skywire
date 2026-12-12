@@ -819,6 +819,7 @@ var genConfigCmd = &cobra.Command{
 
 		configureHypervisor(log)
 		keepPersistentTransports()
+		keepPtyKeyAccess()
 		keepAutoconnect()
 		if err := applyAutoconnectVars(); err != nil {
 			log.Fatal(err)
@@ -3215,4 +3216,13 @@ func unknownKeysCarry(log *logging.Logger, jsonData []byte) []byte {
 		return jsonData
 	}
 	return indented.Bytes()
+}
+
+// keepPtyKeyAccess carries over on a regen the per-key pty limits set with
+// "config set pty.key_access". No skywire.conf variable holds them.
+func keepPtyKeyAccess() {
+	if !regenerate || oldConfCache == nil || oldConfCache.Pty == nil || conf.Pty == nil {
+		return
+	}
+	conf.Pty.KeyAccess = oldConfCache.Pty.KeyAccess
 }

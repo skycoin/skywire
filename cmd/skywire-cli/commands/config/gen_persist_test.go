@@ -37,3 +37,16 @@ func TestRegenKeepsPersistentTransports(t *testing.T) {
 		{PK: kept, NetType: tptypes.WS},
 	}, conf.PersistentTransports)
 }
+
+func TestKeepPtyKeyAccessOnRegen(t *testing.T) {
+	restoreRegen, restoreOld, restoreConf := regenerate, oldConfCache, conf
+	t.Cleanup(func() { regenerate, oldConfCache, conf = restoreRegen, restoreOld, restoreConf })
+	pk, _ := cipher.GenerateKeyPair()
+	entries := []visorconfig.PtyKeyAccess{{PK: pk, Root: "/srv/share"}}
+	regenerate = true
+	oldConfCache = &visorconfig.V1{Pty: &visorconfig.Pty{KeyAccess: entries}}
+	conf = &visorconfig.V1{Pty: &visorconfig.Pty{}}
+
+	keepPtyKeyAccess()
+	require.Equal(t, entries, conf.Pty.KeyAccess)
+}

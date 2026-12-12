@@ -111,6 +111,7 @@ var regenKeeps = map[string]string{
 	"skynet_web.upstream_rules":          "configureResolvingProxies",
 	"persistent_transports":              "keepPersistentTransports",
 	"pty_fs_mounts":                      "keepPersistentTransports",
+	"pty.key_access":                     "keepPtyKeyAccess",
 	"transport.autoconnect.site_links":   "keepAutoconnect",
 	"transport.autoconnect.site_types":   "keepAutoconnect",
 	"transport.autoconnect.max_per_type": "keepAutoconnect",
