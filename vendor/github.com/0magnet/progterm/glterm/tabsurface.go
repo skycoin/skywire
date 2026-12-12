@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || js
 
 package glterm
 
@@ -94,7 +94,11 @@ func TabSurfaceOpen(tty *os.File) (*TabSurface, error) {
 	if !ok {
 		return nil, ErrTabSurfaceNone
 	}
-	s := v.(*Session) //nolint:forcetypeassert // only sessions are stored
+	return v.(*Session).surfaceOpen() //nolint:forcetypeassert // only sessions are stored
+}
+
+// surfaceOpen takes over the session's tab area for its program.
+func (s *Session) surfaceOpen() (*TabSurface, error) {
 	s.surfaceMu.Lock()
 	defer s.surfaceMu.Unlock()
 	if s.surface != nil {

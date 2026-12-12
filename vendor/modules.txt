@@ -169,7 +169,7 @@ github.com/0magnet/plot-go
 # github.com/0magnet/progkit v0.0.0-20261210211156-6008648356a6
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261210233614-8c6cba0fb390
+# github.com/0magnet/progterm v0.0.0-20261212025321-02354dabf79b
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm
@@ -200,7 +200,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261210210426-6ba74935ca4c
+# github.com/0magnet/websh v0.0.1-0.20261211221204-fb130dd51198
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -1467,7 +1467,7 @@ golang.org/x/crypto/xtea
 # golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
-# golang.org/x/exp/shiny v0.0.0-20261210151726-b1bff2ab1152
+# golang.org/x/exp/shiny v0.0.0-20261211212107-2c960c75c82f
 ## explicit; go 1.26.0
 golang.org/x/exp/shiny/iconvg
 golang.org/x/exp/shiny/iconvg/internal/gradient

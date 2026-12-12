@@ -26,13 +26,13 @@ require (
 	github.com/0magnet/osnotify v0.0.1-0.20261123113915-f41c4f8af1c7
 	github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494
 	github.com/0magnet/progkit v0.0.0-20261210211156-6008648356a6
-	github.com/0magnet/progterm v0.0.0-20261210233614-8c6cba0fb390
+	github.com/0magnet/progterm v0.0.0-20261212025321-02354dabf79b
 	github.com/0magnet/realorigin v0.2.4-0.20261209190737-cd1904ab9f44
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936
 	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261210210426-6ba74935ca4c
+	github.com/0magnet/websh v0.0.1-0.20261211221204-fb130dd51198
 	github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
 	github.com/0magnet/winbox-go v0.0.1-0.20261209190905-4d4320174f0a
 	github.com/0magnet/wisp v0.0.0-20261209190820-ac4d618abf8a
@@ -271,7 +271,7 @@ require (
 	go.uber.org/mock v0.6.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152 // indirect
-	golang.org/x/exp/shiny v0.0.0-20261210151726-b1bff2ab1152 // indirect
+	golang.org/x/exp/shiny v0.0.0-20261211212107-2c960c75c82f // indirect
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca // indirect
 	golang.org/x/text v0.45.0 // indirect

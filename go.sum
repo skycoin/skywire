@@ -111,8 +111,8 @@ github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494 h1:heDjnwYDVdCJI
 github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494/go.mod h1:SPdEIkbuE6PjbbCoCkX3gwYycrA+OZPrOfYFLUg6xss=
 github.com/0magnet/progkit v0.0.0-20261210211156-6008648356a6 h1:CKlcDwIE6TL7x4IKZzUtzb51CJeFal9KDxTgsuRpvHg=
 github.com/0magnet/progkit v0.0.0-20261210211156-6008648356a6/go.mod h1:jarMQesei5c1A6UfZiP6IfJdERPUaqVFY+aRkQquKVc=
-github.com/0magnet/progterm v0.0.0-20261210233614-8c6cba0fb390 h1:vNuMmOx70sK85dufyTlAEC6Q7V3ntlCGK2QCvYHPIhA=
-github.com/0magnet/progterm v0.0.0-20261210233614-8c6cba0fb390/go.mod h1:oFQUxQF3eNsC4vW6E1g6PAIP0n0Pj/ULq3sZ65PeOHQ=
+github.com/0magnet/progterm v0.0.0-20261212025321-02354dabf79b h1:i7BKyKHX6OO87b2mOLWJueR4kTl8rO1jXcG8HNXepCU=
+github.com/0magnet/progterm v0.0.0-20261212025321-02354dabf79b/go.mod h1:0Rjl8wDrVT43d3m7BBoJkK7aSJNkth4uB/dCAaWz7BQ=
 github.com/0magnet/realorigin v0.2.4-0.20261209190737-cd1904ab9f44 h1:7wn4vYbNFASNInYoPwgcvLii5kvDNBpNPUho+uybhbA=
 github.com/0magnet/realorigin v0.2.4-0.20261209190737-cd1904ab9f44/go.mod h1:l04bgGrl8a7mctUjwIV1evzKOM+JVQFJ3d6qcqH/Nmw=
 github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076 h1:25bEd9CynC/HmPEo+vqxcm3ne1j4/x2Ee1iIKKXf0Ww=
@@ -123,8 +123,8 @@ github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936 h1:g9wpVsl/gZAI
 github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936/go.mod h1:3bDNh9rnhLlVNfUdCogA4rkKly5gq7f07mk9QVPZdhA=
 github.com/0magnet/webrtc/v4 v4.2.30 h1:ROzuk9wGom06e3n0o0ps/ndXt53pKJD0vc1hnkW7GH8=
 github.com/0magnet/webrtc/v4 v4.2.30/go.mod h1:7rxAbdHoW8d/RoEj66+ENHegNHYXxT7Au7ZYAwt0hEQ=
-github.com/0magnet/websh v0.0.1-0.20261210210426-6ba74935ca4c h1:Aj6kB69T4eLOFgPaqFY3aQbsmUui52IfBROdn3iNGi0=
-github.com/0magnet/websh v0.0.1-0.20261210210426-6ba74935ca4c/go.mod h1:R0DQ9YKYW2MIfar04NT2HGLl3rfIrnsjsGJ+sSAJNcs=
+github.com/0magnet/websh v0.0.1-0.20261211221204-fb130dd51198 h1:eMtqFaFr0+xC9XnsxTjOnM+D1kP+IJ7RGfvyquEYDPY=
+github.com/0magnet/websh v0.0.1-0.20261211221204-fb130dd51198/go.mod h1:YDutBnIRg314QIjL6BYUuKXUsNUAQMPNVHeEAjjvf9E=
 github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9 h1:U/tgLaBB/YB+c5GBv9NvCOarQgk4qa018musgrXYVMw=
 github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9/go.mod h1:3aUbMX0qzOvfJ7m9F73pHuJ5+7oMAeFhPclsowa0LdY=
 github.com/0magnet/winbox-go v0.0.1-0.20261209190905-4d4320174f0a h1:NqDekYSGbP8svrGOSKjvH24dk9cDYn9MLfDMCpy5Qww=
@@ -1009,8 +1009,8 @@ golang.org/x/exp v0.0.0-20200207192155-f17229e696bd/go.mod h1:J/WKrq2StrnmMY6+EH
 golang.org/x/exp v0.0.0-20200224162631-6cc2880d07d6/go.mod h1:3jZMyOhIsHpP37uCMkUooju7aAi5cS1Q23tOzKc+0MU=
 golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152 h1:LXXejFFrndIFdGFpyE3oSRhrBGM+A9g8HC3Vdw61Kq4=
 golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152/go.mod h1:yQNWZSf4gBbOR5JnOhNe004XISHw2NlzKE9YD4krasM=
-golang.org/x/exp/shiny v0.0.0-20261210151726-b1bff2ab1152 h1:WN5Ti6OWmjvZr/l3lZPg5Z6SuVvtQPakZv8Mqq5loYw=
-golang.org/x/exp/shiny v0.0.0-20261210151726-b1bff2ab1152/go.mod h1:wOf+oXKd07pRm5rsti2GAko2DLfkiZn43szDWCnjkDM=
+golang.org/x/exp/shiny v0.0.0-20261211212107-2c960c75c82f h1:dQcxpdmNnsnP8w4p/rEiZxwZb9mruCDDia9gYjW8TbI=
+golang.org/x/exp/shiny v0.0.0-20261211212107-2c960c75c82f/go.mod h1:wOf+oXKd07pRm5rsti2GAko2DLfkiZn43szDWCnjkDM=
 golang.org/x/image v0.0.0-20190227222117-0694c2d4d067/go.mod h1:kZ7UVZpmo3dzQBMxlp+ypCbDeSB+sBbTgSJuh5dn5js=
 golang.org/x/image v0.0.0-20190802002840-cff245a6509b/go.mod h1:FeLwcggjj3mMvU+oOTbSwawSJRM1uh48EjtB4UJZlP0=
 golang.org/x/image v0.0.0-20191009234506-e7c1f5e7dbb8/go.mod h1:FeLwcggjj3mMvU+oOTbSwawSJRM1uh48EjtB4UJZlP0=

@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || js
 
 package glterm
 
@@ -222,9 +222,12 @@ func OpenTab(opt Options, spec Tab, g *Grid, w, h int, clip Clipboard, onChange 
 	cols, rows := g.Size(w, h)
 	var s *Session
 	var err error
-	if spec.Run != nil {
+	switch {
+	case spec.RunStream != nil:
+		s, err = StartStream(spec.RunStream, cols, rows)
+	case spec.Run != nil:
 		s, err = StartFunc(spec.Run, cols, rows)
-	} else {
+	default:
 		s, err = Start(shell, args, cols, rows)
 	}
 	if err != nil {

@@ -1,4 +1,4 @@
-//go:build cgo && unix
+//go:build (cgo && unix) || js
 
 package gioterm
 
