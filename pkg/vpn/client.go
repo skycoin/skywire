@@ -622,8 +622,15 @@ func (c *Client) setupDirectRoutes() error {
 	c.directIPSMu.Lock()
 	defer c.directIPSMu.Unlock()
 
-	for _, ip := range c.directIPs {
-		if err := c.setupDirectRoute(ip); err != nil {
+	for i, ip := range c.directIPs {
+		if err := c.addDirect(ip); err != nil {
+			// Serve returns before it defers removeDirectRoutes, so take
+			// back the routes this call already added.
+			for _, added := range c.directIPs[:i] {
+				if delErr := c.delDirect(added); delErr != nil {
+					c.logger().WithError(delErr).Warnf("Error removing direct route to %s", added)
+				}
+			}
 			return err
 		}
 	}
