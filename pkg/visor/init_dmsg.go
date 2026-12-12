@@ -946,6 +946,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	// pty AppFunc where it has a serving-lifetime ctx.
 	host.SetPersistentSessions(conf.PersistentSessions, 0)
 	// An invalid entry refuses its key everything until it is fixed.
+	host.SftpChildCommandSet(ptySftpChildCommand())
 	if err := host.KeyAccessSet(ptyKeyAccessOf(conf.KeyAccess)); err != nil {
 		log.WithError(err).Error("pty.key_access has an invalid entry; that key is refused.")
 	}

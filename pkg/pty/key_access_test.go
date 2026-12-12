@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/logging"
 )
 
 // sftpRootClient serves one root-limited sftp session over a pipe and
@@ -23,7 +22,7 @@ func sftpRootClient(t *testing.T, rootPath string) *sftp.Client {
 	serverConn, clientConn := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- serveSftpRoot(ctx, logging.MustGetLogger("test"), serverConn, rootPath) }()
+	go func() { served <- SftpServe(ctx, serverConn, rootPath) }()
 	client, err := sftp.NewClientPipe(clientConn, clientConn)
 	require.NoError(t, err)
 	t.Cleanup(func() {

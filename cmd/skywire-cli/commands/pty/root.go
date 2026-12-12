@@ -58,12 +58,14 @@ func init() {
 	clisshd.RootCmd.Use = "host"
 	clissh.RootCmd.Use = "shell <pk>@<host>[:<port>] [-- <command> [args...]]"
 	cliptyfs.RootCmd.Use = "fs"
+	sftpServerSetup()
 
 	RootCmd.AddCommand(
 		clisshd.RootCmd,
 		clissh.RootCmd,
 		cliptyfs.RootCmd,
 		whitelistCmd,
+		sftpServerCmd,
 	)
 
 	// Fold the dmsg-overlay pty commands (exec/start/list/ui/url) in too:
