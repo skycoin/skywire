@@ -11,10 +11,11 @@ import (
 
 func TestPtyKeyAccessCheck(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
-	require.NoError(t, ptyKeyAccessCheck([]visorconfig.PtyKeyAccess{{PK: pk, Root: "/srv/share"}, {PK: pk}}))
+	folder := t.TempDir()
+	require.NoError(t, ptyKeyAccessCheck([]visorconfig.PtyKeyAccess{{PK: pk, Root: folder}, {PK: pk}}))
 	require.Error(t, ptyKeyAccessCheck([]visorconfig.PtyKeyAccess{{PK: pk, Root: "srv/share"}}))
-	converted := ptyKeyAccessOf([]visorconfig.PtyKeyAccess{{PK: pk, Root: "/srv/share"}})
+	converted := ptyKeyAccessOf([]visorconfig.PtyKeyAccess{{PK: pk, Root: folder}})
 	require.Len(t, converted, 1)
 	require.Equal(t, pk, converted[0].PK)
-	require.Equal(t, "/srv/share", converted[0].Root)
+	require.Equal(t, folder, converted[0].Root)
 }
