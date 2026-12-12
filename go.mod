@@ -19,7 +19,7 @@ require (
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261209190709-0f92b08433b4
 	github.com/0magnet/gotop/v4 v4.2.1-0.20261013215112-c72a4dc29a54
-	github.com/0magnet/kcp-go/v5 v5.7.12-0.20261210000628-797f1e154946
+	github.com/0magnet/kcp-go/v5 v5.7.12-0.20261212001813-f139031f7998
 	github.com/0magnet/lolcat-go v0.0.1-0.20261125222059-e56e4561ced3
 	github.com/0magnet/metrics v1.44.1-0.20261104204112-415e795e7886
 	github.com/0magnet/netscrape v0.0.1-0.20261209190723-44620afb0341

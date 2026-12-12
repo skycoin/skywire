@@ -97,8 +97,8 @@ github.com/0magnet/gotop/v4 v4.2.1-0.20261013215112-c72a4dc29a54 h1:7BESgOFFEUIW
 github.com/0magnet/gotop/v4 v4.2.1-0.20261013215112-c72a4dc29a54/go.mod h1:SgxWmIgu46cajN0KsBsKJXEVugmpNLZjNhz+KH44hXU=
 github.com/0magnet/img2txt-go v0.0.1-0.20261209190716-9fb33547bf7e h1:FAuoUslo+ZWenpCtiatwo9ieagW0Qzr5eHjyuLykxxI=
 github.com/0magnet/img2txt-go v0.0.1-0.20261209190716-9fb33547bf7e/go.mod h1:ngn+X65GBZr68bWAX4rgTc6AYM6UVAjnZlPWkb7YiaI=
-github.com/0magnet/kcp-go/v5 v5.7.12-0.20261210000628-797f1e154946 h1:q5ckGMYVA7ZWggSLXYbkcblcbtKeRtEGh1xKbXsRAis=
-github.com/0magnet/kcp-go/v5 v5.7.12-0.20261210000628-797f1e154946/go.mod h1:Ih6hnOwxnybhSg8zF+rN0yLpZb3StQqqT7yWOPSbDHg=
+github.com/0magnet/kcp-go/v5 v5.7.12-0.20261212001813-f139031f7998 h1:Nktq7BqS8o+Tz9xcRkxO8VhrXbOaAcfHW8GoCeyvegU=
+github.com/0magnet/kcp-go/v5 v5.7.12-0.20261212001813-f139031f7998/go.mod h1:Ih6hnOwxnybhSg8zF+rN0yLpZb3StQqqT7yWOPSbDHg=
 github.com/0magnet/lolcat-go v0.0.1-0.20261125222059-e56e4561ced3 h1:WGqO08c3Ey7OYqcJq00UZYk31NTgvlDrNajNn0WTRqg=
 github.com/0magnet/lolcat-go v0.0.1-0.20261125222059-e56e4561ced3/go.mod h1:DbbClVrvQ558CvwGWU78xx0k03aEY/uS9qf5Wtw+n3o=
 github.com/0magnet/metrics v1.44.1-0.20261104204112-415e795e7886 h1:sFcrhDVYBGsyNF+VwjTcOxLhgTwtq0lpSSjYhSBHD1w=

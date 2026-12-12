@@ -1,4 +1,4 @@
-//go:build !(kcp_mmsg_on || kcp_mmsg_off)
+//go:build !(kcp_mmsg_on || kcp_mmsg_off) && !(tinygo && 386)
 
 package kcp
 
@@ -27,7 +27,7 @@ func useBatchConn() bool {
 
 // newBatchConn returns nil when batching is disabled or when the batch package
 // rejects the connection. The read and write loops then use per-packet I/O.
-func newBatchConn(conn net.PacketConn) batch.Conn {
+func newBatchConn(conn net.PacketConn) batchPacketConn {
 	if !useBatchConn() {
 		return nil
 	}
