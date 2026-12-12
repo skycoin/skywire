@@ -65,6 +65,15 @@ func Asset(name string) string {
 	return "static/" + name + "?v=" + assetVer[name]
 }
 
+// TourText is the dashboard tour's text in lang, hv-tour.<lang>.md, else the
+// English hv-tour.md.
+func TourText(lang string) string {
+	if name := "hv-tour." + lang + ".md"; assetVer[name] != "" {
+		return name
+	}
+	return "hv-tour.md"
+}
+
 // BaseFor is the relative path from the request path back to the root. Every
 // URL in a page is relative to it, so pages keep working under the
 // /vnet/<port>/ prefix the in-tab visor's service worker adds.
