@@ -90,9 +90,10 @@ func (s *Server) ServeUnifiedQUIC(udpConn net.PacketConn, advertisedUDPAddr, adv
 					return identTLS, nil // skywire ALPN → native dmsg-QUIC (mutual TLS)
 				},
 			}
-			// WebTransport needs datagrams + partial stream-reset delivery; both are
-			// harmless for native dmsg-QUIC sharing the same listener config.
+			// WebTransport needs partial stream-reset delivery and stream credit
+			// release. Native dmsg-QUIC releases credit on accept (quic_native.go).
 			quicConf.EnableStreamResetPartialDelivery = true
+			quicConf.RequireStreamCreditRelease = true
 		}
 	}
 
@@ -155,6 +156,7 @@ func (s *Server) buildWTServer() (*webtransport.Server, *skyquic.RotatingWebTran
 			EnableDatagrams:                  true,
 			MaxIncomingStreams:               quicMaxIncomingStreams,
 			EnableStreamResetPartialDelivery: true,
+			RequireStreamCreditRelease:       true,
 			// Receive windows: quic-go's 768 KB default connection window caps ONE
 			// connection at 768 KiB/RTT = 5.1 MB/s at 150 ms; see pkg/skyquic.
 			InitialStreamReceiveWindow:     skyquic.InitialStreamReceiveWindow,

@@ -154,6 +154,7 @@ func wtDial(ctx context.Context, url string, certHashHex ...string) (net.Conn, e
 			MaxConnectionReceiveWindow:       skyquic.MaxConnectionReceiveWindow,
 			EnableDatagrams:                  true,
 			EnableStreamResetPartialDelivery: true, // required by webtransport-go
+			RequireStreamCreditRelease:       true,
 		},
 	}
 	_, sess, err := d.Dial(ctx, url, nil)
@@ -310,6 +311,7 @@ func sharedWebTransport(m *sharedQUICMux) (*sharedWT, error) {
 				MaxConnectionReceiveWindow:       skyquic.MaxConnectionReceiveWindow,
 				EnableDatagrams:                  true,
 				EnableStreamResetPartialDelivery: true,
+				RequireStreamCreditRelease:       true,
 			},
 		}
 		webtransport.ConfigureHTTP3Server(h3)
@@ -381,6 +383,7 @@ func newWTListener(addr string) (*wtListener, error) {
 			MaxConnectionReceiveWindow:       skyquic.MaxConnectionReceiveWindow,
 			EnableDatagrams:                  true,
 			EnableStreamResetPartialDelivery: true,
+			RequireStreamCreditRelease:       true,
 		},
 	}
 	webtransport.ConfigureHTTP3Server(h3)

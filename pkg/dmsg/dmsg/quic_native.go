@@ -48,6 +48,9 @@ func (c quicConnWrap) AcceptStream(ctx context.Context) (quicStream, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The listener shares its config with WebTransport, which needs
+	// RequireStreamCreditRelease. Release at once to keep the default credit.
+	s.ReleaseStreamCredit()
 	return quicStreamWrap{s}, nil
 }
 

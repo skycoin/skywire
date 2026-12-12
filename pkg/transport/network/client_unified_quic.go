@@ -78,6 +78,7 @@ func newSharedQUICMux(conn net.PacketConn, log *logging.Logger) *sharedQUICMux {
 			MaxConnectionReceiveWindow:       skyquic.MaxConnectionReceiveWindow,
 			EnableDatagrams:                  true,
 			EnableStreamResetPartialDelivery: true,
+			RequireStreamCreditRelease:       true,
 			MaxIdleTimeout:                   quicMaxIdleTimeout,
 			KeepAlivePeriod:                  quicKeepAlivePeriod,
 		},
