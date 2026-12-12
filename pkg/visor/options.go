@@ -2,6 +2,7 @@
 package visor
 
 import (
+	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -49,6 +50,10 @@ type Options struct {
 	// PtyFsMountRun mounts each entry of pty_fs_mounts. When nil the list is
 	// kept in the config but nothing is mounted.
 	PtyFsMountRun PtyFsMountRun
+
+	// PtyFsDocuments is the document provider PtyFsMountRun serves mounts
+	// from, on Android. The local API serves it to the app when set.
+	PtyFsDocuments *ptyfsdocuments.Provider
 
 	// reloadConfigs carries the config Reload read to the run that owns the
 	// visor, which then ends this visor and starts the next one with it.

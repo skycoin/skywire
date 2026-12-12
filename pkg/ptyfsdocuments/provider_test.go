@@ -49,7 +49,9 @@ func providerWithRoot(t *testing.T, readOnly bool) (*Provider, string, string, *
 		<-done
 		<-changed
 		require.Empty(t, p.Roots())
+		require.Equal(t, uint64(2), p.RootsGeneration())
 	})
+	require.Equal(t, uint64(1), p.RootsGeneration())
 	roots := p.Roots()
 	require.Len(t, roots, 1)
 	require.Equal(t, pk.String()+":"+dir, roots[0].Summary)

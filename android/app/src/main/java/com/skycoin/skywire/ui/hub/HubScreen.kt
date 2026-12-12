@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VpnLock
@@ -200,6 +201,16 @@ fun HubScreen(
                 category = HubCategory.NETWORK,
                 wide = true,
                 onClick = { onOpenRoute(Routes.FLEET) },
+            ),
+        )
+        add(
+            HubTile(
+                name = stringResource(R.string.app_remote_folders),
+                subtitle = stringResource(R.string.hub_remote_folders_sub),
+                icon = Icons.Rounded.FolderShared,
+                category = HubCategory.NETWORK,
+                wide = true,
+                onClick = { onOpenRoute(Routes.PTY_FS) },
             ),
         )
         add(

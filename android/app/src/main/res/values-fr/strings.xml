@@ -1899,4 +1899,41 @@
     <string name="dex_notif_market_connected">Connecté au marché %1$s</string>
     <string name="dex_notif_stopped">Le client de trading s’est arrêté de façon inattendue.</string>
     <!-- skydex-native:end -->
+    <!-- Remote folders (pty fs mounts) -->
+    <string name="app_remote_folders">Dossiers distants</string>
+    <string name="hub_remote_folders_sub">Les fichiers d\'un autre visor, dans l\'app Fichiers</string>
+    <string name="ptyfs_core_offline">Connectez-vous d\'abord. Les dossiers distants sont servis par le visor en marche.</string>
+    <string name="ptyfs_core_starting">Le visor démarre…</string>
+    <string name="ptyfs_unsupported">Ce visor ne fournit pas de dossiers à l\'app Fichiers.</string>
+    <string name="ptyfs_this_phone">Clé de ce téléphone</string>
+    <string name="ptyfs_whitelist_body">L\'autre visor doit d\'abord autoriser ce téléphone. Lancez ceci dessus :</string>
+    <string name="ptyfs_add_title">Ajouter un dossier</string>
+    <string name="ptyfs_field_pk">Clé publique du visor distant</string>
+    <string name="ptyfs_field_remote_root">Dossier distant</string>
+    <string name="ptyfs_field_name">Nom dans Fichiers</string>
+    <string name="ptyfs_bad_pk">Pas une clé publique (66 caractères hexadécimaux)</string>
+    <string name="ptyfs_bad_name">Utilisez un nom sans barre oblique</string>
+    <string name="ptyfs_read_only">Lecture seule</string>
+    <string name="ptyfs_transport">Transport</string>
+    <string name="ptyfs_transport_auto">Auto</string>
+    <string name="ptyfs_add_action">Ajouter</string>
+    <string name="ptyfs_added">%1$s ajouté. Il apparaît dans l\'app Fichiers.</string>
+    <string name="ptyfs_removed">%1$s retiré</string>
+    <string name="ptyfs_saved_title">Dossiers enregistrés</string>
+    <string name="ptyfs_none">Aucun dossier pour l\'instant.</string>
+    <string name="ptyfs_mode">Accès</string>
+    <string name="ptyfs_mode_ro">Lecture seule</string>
+    <string name="ptyfs_mode_rw">Lecture et écriture</string>
+    <string name="ptyfs_state">État</string>
+    <string name="ptyfs_state_waiting">Démarrage</string>
+    <string name="ptyfs_state_checking">Vérification…</string>
+    <string name="ptyfs_state_reachable">Joignable</string>
+    <string name="ptyfs_state_unreachable">Injoignable : %1$s</string>
+    <string name="ptyfs_open_files">Ouvrir dans Fichiers</string>
+    <string name="ptyfs_no_files_app">Aucune app Fichiers pour l\'ouvrir</string>
+    <string name="ptyfs_remove">Retirer</string>
+    <string name="ptyfs_remove_title">Retirer %1$s ?</string>
+    <string name="ptyfs_remove_body">Il disparaît de l\'app Fichiers. Rien n\'est supprimé sur l\'autre visor.</string>
+    <string name="help_ptyfs_title">À propos des dossiers distants</string>
+    <string name="help_ptyfs_body">Un dossier distant est un dossier d\'un autre visor, affiché dans l\'app Fichiers et dans le sélecteur de fichiers de toutes les apps. Le visor le garde connecté par le réseau Skywire et le rétablit à chaque démarrage.\n\nL\'autre visor décide qui peut le lire : il doit ajouter la clé de ce téléphone avec skywire cli pty whitelist add. Lecture seule empêche ce téléphone d\'y modifier quoi que ce soit.</string>
 </resources>

@@ -230,6 +230,21 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+        <!-- Peer visors' folders (pty fs mounts) in the Files app and the
+             system document picker. Exported so the system can bind it;
+             MANAGE_DOCUMENTS is signature|privileged, so only the system's
+             document UI can call it, and apps reach a document only through
+             a grant the user made in that UI. -->
+        <provider
+            android:name=".core.PtyFsDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
         <!-- The wallet's QR scanner. The library declares it sensorLandscape;
              it now opens the way the phone is held, portrait when upright. -->
         <activity

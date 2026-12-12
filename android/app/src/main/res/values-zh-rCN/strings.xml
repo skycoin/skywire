@@ -1805,4 +1805,41 @@
     <string name="dex_notif_market_connected">已连接到市场 %1$s</string>
     <string name="dex_notif_stopped">交易客户端意外停止。</string>
     <!-- skydex-native:end -->
+    <!-- Remote folders (pty fs mounts) -->
+    <string name="app_remote_folders">远程文件夹</string>
+    <string name="hub_remote_folders_sub">在“文件”应用中查看另一个节点的文件</string>
+    <string name="ptyfs_core_offline">请先连接。远程文件夹由运行中的节点提供。</string>
+    <string name="ptyfs_core_starting">节点正在启动…</string>
+    <string name="ptyfs_unsupported">此节点不向“文件”应用提供文件夹。</string>
+    <string name="ptyfs_this_phone">本机公钥</string>
+    <string name="ptyfs_whitelist_body">对方节点需要先允许本机。在对方节点上运行：</string>
+    <string name="ptyfs_add_title">添加文件夹</string>
+    <string name="ptyfs_field_pk">远程节点公钥</string>
+    <string name="ptyfs_field_remote_root">远程文件夹</string>
+    <string name="ptyfs_field_name">在“文件”中的名称</string>
+    <string name="ptyfs_bad_pk">不是公钥（应为 66 个十六进制字符）</string>
+    <string name="ptyfs_bad_name">名称中不能包含斜杠</string>
+    <string name="ptyfs_read_only">只读</string>
+    <string name="ptyfs_transport">传输方式</string>
+    <string name="ptyfs_transport_auto">自动</string>
+    <string name="ptyfs_add_action">添加</string>
+    <string name="ptyfs_added">已添加 %1$s，可在“文件”应用中找到。</string>
+    <string name="ptyfs_removed">已移除 %1$s</string>
+    <string name="ptyfs_saved_title">已保存的文件夹</string>
+    <string name="ptyfs_none">还没有文件夹。</string>
+    <string name="ptyfs_mode">权限</string>
+    <string name="ptyfs_mode_ro">只读</string>
+    <string name="ptyfs_mode_rw">读写</string>
+    <string name="ptyfs_state">状态</string>
+    <string name="ptyfs_state_waiting">正在启动</string>
+    <string name="ptyfs_state_checking">正在检查…</string>
+    <string name="ptyfs_state_reachable">可访问</string>
+    <string name="ptyfs_state_unreachable">无法访问：%1$s</string>
+    <string name="ptyfs_open_files">在“文件”中打开</string>
+    <string name="ptyfs_no_files_app">没有可以打开它的“文件”应用</string>
+    <string name="ptyfs_remove">移除</string>
+    <string name="ptyfs_remove_title">移除 %1$s？</string>
+    <string name="ptyfs_remove_body">它会从“文件”应用中消失。对方节点上的内容不会被删除。</string>
+    <string name="help_ptyfs_title">关于远程文件夹</string>
+    <string name="help_ptyfs_body">远程文件夹是另一个节点上的文件夹，显示在“文件”应用和所有应用的文件选择器中。节点通过 Skywire 网络保持连接，并在每次启动时重新连接。\n\n对方节点决定谁可以访问：需要用 skywire cli pty whitelist add 将本机公钥加入白名单。选择只读后，本机无法修改对方的任何内容。</string>
 </resources>
