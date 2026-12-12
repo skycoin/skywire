@@ -1074,27 +1074,19 @@ func (v *Visor) GetAppConnectionsSummary(appName string) ([]appserver.Connection
 
 // GetVPNClientAddress get PK address of server set on vpn-client
 func (v *Visor) GetVPNClientAddress() string {
-	for _, v := range v.conf.Launcher.Apps {
-		if v.Name == skyenv.VPNClientName {
-			for index := range v.Args {
-				if v.Args[index] == "--srv" && index+1 < len(v.Args) {
-					return v.Args[index+1]
-				}
-			}
-		}
-	}
-	return ""
+	return v.appArgValue(skyenv.VPNClientName, "srv")
 }
 
 // GetSkysocksClientAddress get PK address of server set on skysocks-client
 func (v *Visor) GetSkysocksClientAddress() string {
-	for _, v := range v.conf.Launcher.Apps {
-		if v.Name == skyenv.SkysocksClientName {
-			for index := range v.Args {
-				if v.Args[index] == "--srv" && index+1 < len(v.Args) {
-					return v.Args[index+1]
-				}
-			}
+	return v.appArgValue(skyenv.SkysocksClientName, "srv")
+}
+
+// appArgValue returns the value of a string flag in the config args of appName.
+func (v *Visor) appArgValue(appName, flag string) string {
+	for _, a := range v.conf.Launcher.Apps {
+		if a.Name == appName {
+			return visorconfig.AppArgValue(a.Args, flag)
 		}
 	}
 	return ""

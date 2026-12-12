@@ -144,20 +144,23 @@ func (v *VPNClient) appSet(a *appserver.AppState) {
 // "--name v". set is whether it is there at all. A bool flag with no value
 // gives "".
 func VPNArgValue(args []string, name string) (value string, set bool) {
+	// A repeated flag gives its last value, as the app's flag parser does.
 	for i, a := range args {
 		key, val, eq := strings.Cut(strings.TrimLeft(a, "-"), "=")
 		if !strings.HasPrefix(a, "-") || key != name {
 			continue
 		}
-		if eq {
-			return val, true
+		switch {
+		case eq:
+			value = val
+		case i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
+			value = args[i+1]
+		default:
+			value = ""
 		}
-		if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-			return args[i+1], true
-		}
-		return "", true
+		set = true
 	}
-	return "", false
+	return value, set
 }
 
 // VPNConnOf sums the client's connections: speeds and latency averaged,

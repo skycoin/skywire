@@ -263,15 +263,10 @@ func argsContain(args []string, flag string) bool {
 	return slices.Contains(args, flag)
 }
 
-// argValue returns the value following flag in an app's args, or "" when the
-// flag is absent or is the last token (a flag with no value).
+// argValue returns the value of a string flag in an app's args, in any form,
+// or "" when the flag is absent or has no value.
 func argValue(args []string, flag string) string {
-	for i, a := range args {
-		if a == flag && i+1 < len(args) {
-			return args[i+1]
-		}
-	}
-	return ""
+	return visorconfig.AppArgValue(args, flag)
 }
 
 // PinnedProxyExit returns the skysocks-client --srv key the CONFIG carried at
