@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -193,9 +194,14 @@ func (c *ProcConfig) EnsureKey() {
 }
 
 // Envs returns the env variables that are passed to the associated proc.
+//
+// PROC_CONFIG leaves ProcEnvs out, since each is a var already: one var over
+// 128 KiB (MAX_ARG_STRLEN, execve(2)) made every exec fail with E2BIG.
 func (c *ProcConfig) Envs() []string {
 	const format = "%s=%s"
-	return append(c.ProcEnvs, fmt.Sprintf(format, EnvProcConfig, string(c.encodeJSON())))
+	conf := *c
+	conf.ProcEnvs = nil
+	return append(slices.Clone(c.ProcEnvs), fmt.Sprintf(format, EnvProcConfig, string(conf.encodeJSON())))
 }
 
 // ContainsFlag checks if a given flag has been passed to the ProcConfig.
