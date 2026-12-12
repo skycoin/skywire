@@ -1101,6 +1101,9 @@ type PtyFsMount struct {
 	// LocalUser owns the mounted files, which other local users may then
 	// open as their mode allows. Empty keeps the mount to the visor's user.
 	LocalUser string `json:"local_user,omitempty"`
+	// RemoteUser asks the peer to serve the files as that account. The peer
+	// allows it only if its pty.key_access lists that user for this visor.
+	RemoteUser string `json:"remote_user,omitempty"`
 }
 
 // PtyFsMount transports.
@@ -1359,6 +1362,8 @@ type PtyKeyAccess struct {
 	// User runs the key's shell, exec and file mount as that account. Only a
 	// visor running as root can switch to another user.
 	User string `json:"user,omitempty"`
+	// Users are other accounts the key may ask for with --remote-user.
+	Users []string `json:"users,omitempty"`
 }
 
 // UpdatePtyKeyAccess replaces the per-key limits and flushes the config.

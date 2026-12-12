@@ -33,7 +33,7 @@ import (
 // closes or the stream breaks. A key with a KeyAccess user is served by a
 // child process running as that user.
 func handleSftp(h *Host) connHandleFunc {
-	return func(ctx context.Context, _ *url.URL, conn net.Conn) error {
+	return func(ctx context.Context, uri *url.URL, conn net.Conn) error {
 		log := logging.MustGetLogger("dmsgpty:sftp")
 		if h.dmsgC != nil {
 			if ml := h.dmsgC.MasterLogger(); ml != nil {
@@ -42,7 +42,7 @@ func handleSftp(h *Host) connHandleFunc {
 		}
 
 		pk := remotePKFromCtx(ctx)
-		user, err := h.keyRunAs(pk)
+		user, err := h.keyRunAs(pk, subsystemURIUser(uri))
 		if err != nil {
 			_ = conn.Close() //nolint:errcheck
 			return err

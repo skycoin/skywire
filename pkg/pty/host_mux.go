@@ -24,6 +24,9 @@ type muxEntry struct {
 
 type hostMux struct {
 	entries []muxEntry
+	// connAdmit, when set, runs before a raw-conn handler is accepted, so a
+	// refusal reaches the client as an error rather than a closed stream.
+	connAdmit func(ctx context.Context, uri *url.URL) error
 }
 
 type handleFunc func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error
@@ -83,6 +86,11 @@ func (h *hostMux) ServeConn(ctx context.Context, conn net.Conn) error {
 			continue
 		}
 		if entry.connFn != nil {
+			if h.connAdmit != nil {
+				if err := h.connAdmit(ctx, uri); err != nil {
+					return writeResponse(conn, err)
+				}
+			}
 			if err := writeResponse(conn, nil); err != nil {
 				return err
 			}

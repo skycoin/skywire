@@ -22,10 +22,19 @@ type PtyClient struct {
 
 // NewPtyClient creates a new pty client that interacts with a local pty.
 func NewPtyClient(conn io.ReadWriteCloser) (*PtyClient, error) {
-	if err := writeRequest(conn, PtyURI); err != nil {
+	return NewPtyClientAs(conn, "")
+}
+
+// NewPtyClientAs is NewPtyClient that asks the remote to run the shell and
+// exec as user. A remote that does not allow it, or predates it, refuses.
+func NewPtyClientAs(conn io.ReadWriteCloser, user string) (*PtyClient, error) {
+	if err := writeRequest(conn, SubsystemURIForUser(PtyURI, user)); err != nil {
 		return nil, err
 	}
 	if err := readResponse(conn); err != nil {
+		if user != "" {
+			return nil, RemoteUserRefused(user, err)
+		}
 		return nil, err
 	}
 	return &PtyClient{

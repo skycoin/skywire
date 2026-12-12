@@ -52,9 +52,9 @@ Fields applied LIVE today — everything else is restart-required:
   launcher.apps[*].env               replace the named app's environment (KEY=VALUE entries)
   log_level                          visor log level (trace|debug|info|warn|error|fatal|panic|none)
   persistent_transports              transports the visor re-dials until they exist
+  pty.key_access                     per-key limits on this visor's pty, [{pk,root,user,users}]: root limits a key to files in that folder, user runs it as that account, users may be asked for with --remote-user
   pty.whitelist                      PKs allowed to use this visor's pty, sftp and RPC besides its hypervisors
-  pty.key_access                     per-key limits on this visor's pty, [{pk,root,user}]: root limits a key to files in that folder, user runs it as that account
-  pty_fs_mounts                      peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only}] (`cli pty fs mounts`)
+  pty_fs_mounts                      peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only,transport,local_user,remote_user}] (`cli pty fs mounts`)
   reward_address                     skycoin address rewards are paid to (durable store is <local_path>/reward.txt, not this json)
   routing.calculate_routes           calculate routes locally instead of asking the route finder
   routing.min_hops                   minimum intermediate hops per route
@@ -65,7 +65,15 @@ Fields applied LIVE today — everything else is restart-required:
   skynet_web.proxy_addr              SOCKS5 bind address for the .skynet resolving proxy — "" is loopback (also enables it)
   skynet_web.upstream_rules          per-domain upstreams for the .skynet proxy — [{suffix,upstream}], upstream is host:port or "direct"
   skynet_web.upstream_socks          SOCKS5 upstream the .skynet proxy forwards non-matching CONNECTs to
+  transport.autoconnect.max_per_type cap on transports autoconnect dials per type (0 = none), from the next autoconnect cycle
+  transport.autoconnect.max_total    cap on transports autoconnect dials of all types (0 = none), from the next autoconnect cycle
+  transport.autoconnect.site_links   transports kept between two sites for site_types (0 = no limit), from the next autoconnect cycle
+  transport.autoconnect.site_types   transport types site_links applies to (empty = sudph)
+  transport.network                  interfaces and addresses offered to peers: {"allow": [globs or CIDRs], "deny": [...]}, deny wins
+  transport.network_watch_interval   how often to check the interface addresses and route for a network change (0 = 12s, negative = off)
   transport.public_autoconnect       auto-dial transports to public visors
+  transport.public_ip_check_interval how often to ask the dmsg servers for the public IP (0 = 12m, negative = off)
+  transport.tcp_notsent_lowat        unsent bytes the kernel holds per stcpr/stcp transport (0 = kernel default), for transports opened after the change
 
 Read a value back with `config show`, which reads the running visor and
 honors the global --jq filter:
@@ -81,20 +89,20 @@ skywire cli config set <dotted.path>=<value> [<dotted.path>=<value>…]
 ## Flags
 
 ```
-      --restart      halt the visor after a restart-required change (the service manager restarts it)
-      --rpc string   RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
+      --restart[=true|false]   halt the visor after a restart-required change (the service manager restarts it)
+      --rpc string             RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
 ```
 
 ## Global Flags
 
 ```
-  -h, --help              show help menu
-      --jq string         filter JSON output through a jq/gojq expression (implies --json)
-      --json              print output as JSON
-      --shape             print the output schema skeleton (zero values, all fields) instead of data
-      --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
-      --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+  -h, --help[=true|false]    show help menu
+      --jq string            filter JSON output through a jq/gojq expression (implies --json)
+      --json[=true|false]    print output as JSON
+      --shape[=true|false]   print the output schema skeleton (zero values, all fields) instead of data
+      --timeout int          RPC timeout in seconds (0 = unlimited) (default 30)
+      --tui[=true|false]     browse commands and help interactively
+      --via dmsg://<pk>      remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

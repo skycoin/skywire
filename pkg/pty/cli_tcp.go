@@ -55,7 +55,7 @@ func (cli *CLI) ExecRemoteTCP(
 	}
 	defer conn.Close() //nolint:errcheck
 
-	ptyC, err := NewPtyClient(conn)
+	ptyC, err := NewPtyClientAs(conn, cli.RemoteUser)
 	if err != nil {
 		return nil, fmt.Errorf("dmsgpty-tcp: NewPtyClient: %w", err)
 	}
@@ -88,7 +88,7 @@ func (cli *CLI) StartRemotePtyTCP(
 		return err
 	}
 
-	ptyC, err := NewPtyClient(conn)
+	ptyC, err := NewPtyClientAs(conn, cli.RemoteUser)
 	if err != nil {
 		_ = conn.Close() //nolint:errcheck,gosec
 		return fmt.Errorf("dmsgpty-tcp: NewPtyClient: %w", err)

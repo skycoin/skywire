@@ -12,7 +12,7 @@ import (
 func ptyKeyAccessOf(entries []visorconfig.PtyKeyAccess) []pty.KeyAccess {
 	out := make([]pty.KeyAccess, 0, len(entries))
 	for _, entry := range entries {
-		out = append(out, pty.KeyAccess{PK: entry.PK, Root: entry.Root, User: entry.User})
+		out = append(out, pty.KeyAccess{PK: entry.PK, Root: entry.Root, User: entry.User, Users: entry.Users})
 	}
 	return out
 }

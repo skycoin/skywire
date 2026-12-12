@@ -460,9 +460,13 @@ func cliEndpoints(h *Host) (mux hostMux) {
 
 // dmsgEndpoints returns the endpoints served for remote dmsg connections.
 func dmsgEndpoints(h *Host) (mux hostMux) {
-	mux.Handle(PtyURI, handlePty(h))                   //nolint:errcheck,gosec
-	mux.HandleConn(SftpURI, handleSftp(h))             //nolint:errcheck,gosec
-	mux.HandleConn(ExecStreamURI, handleExecStream(h)) //nolint:errcheck,gosec
+	mux.Handle(PtyURI, handlePty(h))                                    //nolint:errcheck,gosec
+	mux.HandleConn(SftpURI, handleSftp(h))                              //nolint:errcheck,gosec
+	mux.HandleConn(ExecStreamURI, handleExecStream(h))                  //nolint:errcheck,gosec
+	mux.Handle(PtyURI+uriUserInfix+"*", handlePty(h))                   //nolint:errcheck,gosec
+	mux.HandleConn(SftpURI+uriUserInfix+"*", handleSftp(h))             //nolint:errcheck,gosec
+	mux.HandleConn(ExecStreamURI+uriUserInfix+"*", handleExecStream(h)) //nolint:errcheck,gosec
+	mux.connAdmit = h.keyAccessAdmit
 	return mux
 }
 
@@ -477,11 +481,11 @@ func handleWhitelist(h *Host) handleFunc {
 
 func handlePty(h *Host) handleFunc {
 	//	return func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error {
-	return func(ctx context.Context, _ *url.URL, rpcS *rpc.Server) error {
+	return func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error {
 		if refusal := h.keyAccessShellRefusal(remotePKFromCtx(ctx)); refusal != nil {
 			return refusal
 		}
-		user, err := h.keyRunAs(remotePKFromCtx(ctx))
+		user, err := h.keyRunAs(remotePKFromCtx(ctx), subsystemURIUser(uri))
 		if err != nil {
 			return err
 		}
