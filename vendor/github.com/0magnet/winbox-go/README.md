@@ -3,7 +3,7 @@
 </h1>
 <h3>winbox-go: a full Go/WebAssembly port of WinBox.js — modern window manager for the web: lightweight, no dependencies, fully customizable, open source!</h3>
 
-<a href="https://winbox-go.magnetosphere.net/">Demo</a> &ensp;&bull;&ensp; <a href="#started">Getting Started</a> &ensp;&bull;&ensp; <a href="#options">Options</a> &ensp;&bull;&ensp; <a href="#api">API</a> &ensp;&bull;&ensp; <a href="#themes">Themes</a> &ensp;&bull;&ensp; <a href="#customize">Customize</a> &ensp;&bull;&ensp; <a href="#jsapi">From JavaScript</a> &ensp;&bull;&ensp; <a href="#differences">Differences from WinBox.js</a>
+<a href="https://winbox-go.magnetosphere.net/">Demo</a> &ensp;&bull;&ensp; <a href="#started">Getting Started</a> &ensp;&bull;&ensp; <a href="#options">Options</a> &ensp;&bull;&ensp; <a href="#api">API</a> &ensp;&bull;&ensp; <a href="#themes">Themes</a> &ensp;&bull;&ensp; <a href="#customize">Customize</a> &ensp;&bull;&ensp; <a href="#jsapi">From JavaScript</a> &ensp;&bull;&ensp; <a href="#gio">Gio</a> &ensp;&bull;&ensp; <a href="#differences">Differences from WinBox.js</a>
 
 This is a complete port of [WinBox.js](https://github.com/nextapps-de/winbox) by Thomas Wilkerling to Go, targeting WebAssembly via `syscall/js`. It compiles with both the **standard Go toolchain** (`GOOS=js GOARCH=wasm`) and **TinyGo** (`-target wasm`), and ports the entire feature set: drag, 8-direction resize, minimize with split-screen taskbar stacking, maximize, browser fullscreen, modals, DOM mount/unmount, iframes, custom controls and templates, viewport limits, percentage/centered positioning, and all lifecycle callbacks.
 
@@ -71,6 +71,73 @@ Load it from a page (no stylesheet needed — it's embedded):
 ```
 
 See <a href="examples/demo">examples/demo</a> for a runnable example with a build script for both toolchains.
+
+<a name="renderers"></a>
+## One window manager, two renderers
+
+The window rules live in package [`wm`](wm), which is plain Go with no
+renderer in it and builds for every GOOS. It holds the windows and their
+stacking, geometry, limits and state, and it does the drag and resize math,
+the minimize row, maximize and restore, fullscreen, docking and the hit
+testing of the title bar, buttons and eight resize handles. A renderer feeds
+it pointer, key and viewport events and is told what changed through a
+`wm.Surface`.
+
+| Package | Renders with | Builds for |
+| --- | --- | --- |
+| `github.com/0magnet/winbox-go` | the DOM, through `syscall/js` | js/wasm (Go and TinyGo) |
+| `github.com/0magnet/winbox-go/gio` | [Gio](https://github.com/0magnet/gio) | native with cgo, and js/wasm |
+
+The DOM package keeps its API. Each `WinBox` holds a `wm.Window`, reachable
+with `w.Window()`, and `winbox.Manager()` is the manager behind the page.
+
+<a name="gio"></a>
+### Gio
+
+The Gio renderer is a module of its own, so the root module stays cgo-free.
+
+```cmd
+go get github.com/0magnet/winbox-go/gio
+```
+
+```go
+import (
+    winboxgio "github.com/0magnet/winbox-go/gio"
+    "github.com/0magnet/winbox-go/wm"
+)
+
+desk := winboxgio.NewDesktop(1280, 800)
+desk.Open(&winboxgio.Options{
+    Options: wm.Options{Title: "Hello", X: wm.Center, Y: wm.Center, Width: wm.Px(520)},
+    Content: func(gtx layout.Context) layout.Dimensions {
+        return material.Body1(desk.Theme, "Hello from Gio").Layout(gtx)
+    },
+})
+
+// every frame, after laying out whatever sits behind the windows:
+desk.Layout(gtx)
+```
+
+Geometry is in Dp. Each window's `Content` is a `layout.Widget` laid out in
+the window body with exact constraints, and its own pointer handlers get the
+presses on the body. Set `FocusTag` to have the key focus handed to the
+content whenever the window takes focus. Frames match winbox.css: the title
+bar color (or a gradient with `BackgroundEnd`), the white 14px title, the
+min, max, full and close buttons, and the drop shadow. Gio windows also show
+a dock button, which docks to the nearest edge and undocks again; add the
+`no-dock` class to hide it. Fullscreen covers the Gio window with the body
+and Escape leaves it.
+
+The demo in [gio/examples/demo](gio/examples/demo) opens the same kinds of
+window as the browser demo and builds both ways:
+
+```cmd
+cd gio
+go run ./examples/demo                                  # native, needs cgo
+GOOS=js GOARCH=wasm go build -o demo.wasm ./examples/demo  # serve with examples/demo/index.html
+```
+
+![winbox-go drawn by Gio](docs/winbox-go-gio.png "the Gio demo: four windows, a counter and an editor taking input")
 
 <a name="units"></a>
 ## Units
@@ -1182,18 +1249,17 @@ gocloc --not-match-d='(vendor|node_modules|\.git)' .
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-Go                              16            413            579           2919
-Markdown                         1            217              1            981
-JavaScript                       3            112            120            961
-CSS                              1              0             39            294
-HTML                             2              4              4            160
-Makefile                         1             22             52            118
+Go                              29            630            767           5061
+JavaScript                       3            141            180           1464
+Markdown                         2            252              1           1069
+CSS                              1              0             41            294
+HTML                             3              4              4            196
+Makefile                         1             24             53            121
 YAML                             1              0              7             98
 Bourne Shell                     4             19             61             93
-JSON                             1              0              0              8
 XML                              1              0              0              4
 Plain Text                       1              1              0              3
 -------------------------------------------------------------------------------
-TOTAL                           32            788            863           5639
+TOTAL                           46           1071           1114           8403
 -------------------------------------------------------------------------------
 ```

@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // screen is the X screen's size in pixels and the pixels to a dp Gio will
@@ -42,3 +43,10 @@ func screen() (image.Point, float32) {
 	}
 	return size, scale
 }
+
+// wheelNotchesOnly reports whether Gio reads the wheel through X11, where
+// each step is a notch of 10 pixels whatever the device, or not the distance
+// it moved (Gio's app/os_x11.go). Gio takes Wayland when WAYLAND_DISPLAY is set.
+var wheelNotchesOnly = sync.OnceValue(func() bool {
+	return os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") != ""
+})

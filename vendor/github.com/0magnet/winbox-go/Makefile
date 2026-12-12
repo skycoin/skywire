@@ -111,7 +111,7 @@ vet: ## Run go vet
 
 test: ## Run tests. Falls back to the js/wasm ones where nothing builds here
 	@if [ -n "$(PKGS)" ]; then \
-		${OPTS} go test $(PKGS); \
+		CGO_ENABLED=$(CGO) ${OPTS} go test $(PKGS); \
 	else \
 		echo '--- nothing builds for this host; running the js/wasm tests instead'; \
 		$(MAKE) --no-print-directory -f $(THIS) test-wasm; \

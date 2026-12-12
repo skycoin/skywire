@@ -145,13 +145,13 @@ type sender struct {
 	// for zero receive window.
 	//
 	// +checklocks:ep.mu
-	zeroWindowProbing bool `state:"nosave"`
+	zeroWindowProbing bool
 
 	// unackZeroWindowProbes is the number of unacknowledged zero
 	// window probes.
 	//
 	// +checklocks:ep.mu
-	unackZeroWindowProbes uint32 `state:"nosave"`
+	unackZeroWindowProbes uint32
 
 	// writeNext is the next segment to write that hasn't already been
 	// written, i.e. the first payload starting at SND.NXT.

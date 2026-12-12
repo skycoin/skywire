@@ -1125,6 +1125,8 @@ func (s *sender) StateFields() []string {
 		"smallSegmentEnd",
 		"lr",
 		"firstRetransmittedSegXmitTime",
+		"zeroWindowProbing",
+		"unackZeroWindowProbes",
 		"writeNext",
 		"writeList",
 		"rtt",
@@ -1152,19 +1154,21 @@ func (s *sender) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(3, &s.smallSegmentEnd)
 	stateSinkObject.Save(4, &s.lr)
 	stateSinkObject.Save(5, &s.firstRetransmittedSegXmitTime)
-	stateSinkObject.Save(6, &s.writeNext)
-	stateSinkObject.Save(7, &s.writeList)
-	stateSinkObject.Save(8, &s.rtt)
-	stateSinkObject.Save(9, &s.minRTO)
-	stateSinkObject.Save(10, &s.maxRTO)
-	stateSinkObject.SaveUint32(11, &s.maxRetries)
-	stateSinkObject.SaveBool(12, &s.gso)
-	stateSinkObject.Save(13, &s.state)
-	stateSinkObject.Save(14, &s.cc)
-	stateSinkObject.Save(15, &s.rc)
-	stateSinkObject.SaveBool(16, &s.spuriousRecovery)
-	stateSinkObject.SaveUint32(17, &s.retransmitTS)
-	stateSinkObject.SaveBool(18, &s.startCork)
+	stateSinkObject.SaveBool(6, &s.zeroWindowProbing)
+	stateSinkObject.SaveUint32(7, &s.unackZeroWindowProbes)
+	stateSinkObject.Save(8, &s.writeNext)
+	stateSinkObject.Save(9, &s.writeList)
+	stateSinkObject.Save(10, &s.rtt)
+	stateSinkObject.Save(11, &s.minRTO)
+	stateSinkObject.Save(12, &s.maxRTO)
+	stateSinkObject.SaveUint32(13, &s.maxRetries)
+	stateSinkObject.SaveBool(14, &s.gso)
+	stateSinkObject.Save(15, &s.state)
+	stateSinkObject.Save(16, &s.cc)
+	stateSinkObject.Save(17, &s.rc)
+	stateSinkObject.SaveBool(18, &s.spuriousRecovery)
+	stateSinkObject.SaveUint32(19, &s.retransmitTS)
+	stateSinkObject.SaveBool(20, &s.startCork)
 }
 
 func (s *sender) afterLoad(context.Context) {}
@@ -1177,19 +1181,21 @@ func (s *sender) StateLoad(ctx context.Context, stateSourceObject state.Source) 
 	stateSourceObject.Load(3, &s.smallSegmentEnd)
 	stateSourceObject.Load(4, &s.lr)
 	stateSourceObject.Load(5, &s.firstRetransmittedSegXmitTime)
-	stateSourceObject.Load(6, &s.writeNext)
-	stateSourceObject.Load(7, &s.writeList)
-	stateSourceObject.Load(8, &s.rtt)
-	stateSourceObject.Load(9, &s.minRTO)
-	stateSourceObject.Load(10, &s.maxRTO)
-	stateSourceObject.LoadUint32(11, &s.maxRetries)
-	stateSourceObject.LoadBool(12, &s.gso)
-	stateSourceObject.Load(13, &s.state)
-	stateSourceObject.Load(14, &s.cc)
-	stateSourceObject.Load(15, &s.rc)
-	stateSourceObject.LoadBool(16, &s.spuriousRecovery)
-	stateSourceObject.LoadUint32(17, &s.retransmitTS)
-	stateSourceObject.LoadBool(18, &s.startCork)
+	stateSourceObject.LoadBool(6, &s.zeroWindowProbing)
+	stateSourceObject.LoadUint32(7, &s.unackZeroWindowProbes)
+	stateSourceObject.Load(8, &s.writeNext)
+	stateSourceObject.Load(9, &s.writeList)
+	stateSourceObject.Load(10, &s.rtt)
+	stateSourceObject.Load(11, &s.minRTO)
+	stateSourceObject.Load(12, &s.maxRTO)
+	stateSourceObject.LoadUint32(13, &s.maxRetries)
+	stateSourceObject.LoadBool(14, &s.gso)
+	stateSourceObject.Load(15, &s.state)
+	stateSourceObject.Load(16, &s.cc)
+	stateSourceObject.Load(17, &s.rc)
+	stateSourceObject.LoadBool(18, &s.spuriousRecovery)
+	stateSourceObject.LoadUint32(19, &s.retransmitTS)
+	stateSourceObject.LoadBool(20, &s.startCork)
 }
 
 func (wl *protectedWriteList) StateTypeName() string {

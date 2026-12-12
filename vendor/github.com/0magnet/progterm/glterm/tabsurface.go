@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -27,6 +28,13 @@ type TabSurface struct {
 	shown  *image.RGBA // what the tab shows, the program's frames copied in
 	size   image.Point // the tab's area, in device pixels
 	scale  float32
+	layer  any // drawn by the window over the frames (LayerSet)
+	// image is drawn by the window over the frames (ImageSet).
+	image TabSurfaceImage
+	// stripHidden gives the tab the strip's room too (StripHiddenSet).
+	stripHidden bool
+	// frames is the surfaceFrames count at its last frame presented.
+	frames uint64
 }
 
 // TabSurfaceEventKind says which of a TabSurfaceEvent's fields is set.
@@ -114,6 +122,7 @@ func (s *Session) surfaceOpen() (*TabSurface, error) {
 		size: s.surfaceSize, scale: s.surfaceScale,
 	}
 	ts.shown = image.NewRGBA(image.Rectangle{Max: ts.size})
+	ts.frames = surfaceFrames.Add(1)
 	s.surface = ts
 	s.changed()
 	return ts, nil
@@ -151,6 +160,7 @@ func (ts *TabSurface) Present(img *image.RGBA, changed []image.Rectangle) {
 	if changed == nil {
 		changed = []image.Rectangle{b}
 	}
+	ts.frames = surfaceFrames.Add(1)
 	for _, r := range changed {
 		r = r.Intersect(b)
 		for y := r.Min.Y; y < r.Max.Y; y++ {
@@ -268,4 +278,113 @@ func (t *Terminal) surface() *TabSurface {
 		return nil
 	}
 	return t.Sess.surfaceShown()
+}
+
+// LayerSet gives the window something to draw over the surface's frames
+// with its own toolkit each time it paints the tab, such as windows around
+// parts of the frame. gioterm takes a gioterm.SurfaceLayer; a window that
+// has no toolkit, as x11term, ignores it. Nil takes it away.
+func (ts *TabSurface) LayerSet(l any) {
+	ts.mu.Lock()
+	ts.layer = l
+	ts.mu.Unlock()
+	ts.sess.changed()
+}
+
+// Layer is what LayerSet gave, or nil.
+func (ts *TabSurface) Layer() any {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.layer
+}
+
+// Redraw asks the window to paint the tab again, for a layer that changed
+// with no new frame.
+func (ts *TabSurface) Redraw() { ts.sess.changed() }
+
+// SurfaceLayer is what the program showing a TabSurface in the tab gave
+// LayerSet, or nil.
+func (t *Terminal) SurfaceLayer() any {
+	if ts := t.surface(); ts != nil {
+		return ts.Layer()
+	}
+	return nil
+}
+
+// TabSurfaceImage is an image a window draws over a surface's frames, as
+// part of them and under the layer (TabSurface.ImageSet).
+type TabSurfaceImage struct {
+	// At is where the image goes, in the surface's pixels.
+	At image.Rectangle
+	// Image is what to draw. A window draws the kinds it knows (gioterm: a
+	// glimage.Drawer, drawn on the GPU) and leaves others out, as x11term
+	// leaves out all.
+	Image any
+	// Covers are parts of At where the frames stay on top, such as a
+	// window the program draws in them.
+	Covers []image.Rectangle
+}
+
+// ImageSet has the window draw img over the surface's frames, and draw it
+// again now. An img with no Image takes it away.
+func (ts *TabSurface) ImageSet(img TabSurfaceImage) {
+	ts.mu.Lock()
+	if ts.closed {
+		ts.mu.Unlock()
+		return
+	}
+	ts.image = img
+	ts.mu.Unlock()
+	ts.sess.changed()
+}
+
+// SurfaceImage is the image over the tab's surface, if any.
+func (t *Terminal) SurfaceImage() TabSurfaceImage {
+	ts := t.surface()
+	if ts == nil {
+		return TabSurfaceImage{}
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.image
+}
+
+// SurfaceFrame changes with each frame presented on the tab's surface, so
+// a window can tell the surface is as it last drew it. ok is false with no
+// surface.
+func (t *Terminal) SurfaceFrame() (n uint64, ok bool) {
+	ts := t.surface()
+	if ts == nil {
+		return 0, false
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.frames, true
+}
+
+// surfaceFrames counts the frames presented on every surface, and the
+// surfaces opened.
+var surfaceFrames atomic.Uint64
+
+// StripHiddenSet has the window leave its tab strip out while the surface
+// shows in the current tab, so the surface has the whole window, as a page
+// with no tabs has. The tabs' shortcuts still work. The strip comes back
+// when the surface closes.
+func (ts *TabSurface) StripHiddenSet(hidden bool) {
+	ts.mu.Lock()
+	ts.stripHidden = hidden
+	ts.mu.Unlock()
+	ts.sess.changed()
+}
+
+// SurfaceStripHidden reports whether the surface in the tab asked for the
+// window's tab strip to be left out (TabSurface.StripHiddenSet).
+func (t *Terminal) SurfaceStripHidden() bool {
+	ts := t.surface()
+	if ts == nil {
+		return false
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.stripHidden
 }

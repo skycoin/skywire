@@ -278,6 +278,13 @@ func (e *Endpoint) Restore(s *stack.Stack) {
 			// drain all the segments in the queue after restore.
 			e.snd.corkTimer.enable(MinRTO)
 		}
+		// Rearm the retransmission timer, which also drives zero-window
+		// probing and stands in for any RACK timer that was pending at save.
+		if e.snd.writeNext != nil && e.snd.SndWnd == 0 {
+			e.snd.enableZeroWindowProbing()
+		} else if e.snd.SndUna != e.snd.SndNxt {
+			e.snd.resendTimer.enable(e.snd.RTO)
+		}
 		e.rcv.delayedACK = e.protocol.delayedACKEnabled()
 		if e.rcv.RcvNxt != e.snd.MaxSentAck {
 			// Rearm the timer for an ACK that was delayed at save.
