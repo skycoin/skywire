@@ -61,12 +61,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0magnet/kcp-go/v5/internal/cmsg"
 	"github.com/juju/ratelimit"
 	"github.com/pion/transport/v5/deadline"
 	"github.com/pkg/errors"
 	"github.com/puzpuzpuz/xsync/v4"
-	"github.com/0magnet/kcp-go/v5/internal/cmsg"
-	"github.com/xtaci/xlib-go/net/netio/batch"
 	libnetip "github.com/xtaci/xlib-go/net/netip"
 	libsync "github.com/xtaci/xlib-go/sync"
 	"golang.org/x/net/ipv4"
@@ -142,12 +141,12 @@ type OOBCallBackType func([]byte)
 type (
 	// UDPSession is a KCP session over UDP.
 	UDPSession struct {
-		conn      net.PacketConn // the underlying packet connection
-		batchConn batch.Conn     // the underlying batch connection, if available
-		ownConn   bool           // true if we created conn internally, false if provided by caller
-		kcp       *KCP           // KCP ARQ protocol
-		l         *Listener      // pointing to the Listener object if it's been accepted by a Listener
-		block     BlockCrypt     // block encryption object
+		conn      net.PacketConn  // the underlying packet connection
+		batchConn batchPacketConn // the underlying batch connection, if available
+		ownConn   bool            // true if we created conn internally, false if provided by caller
+		kcp       *KCP            // KCP ARQ protocol
+		l         *Listener       // pointing to the Listener object if it's been accepted by a Listener
+		block     BlockCrypt      // block encryption object
 
 		updateFn func() // s.update, made once so rescheduling does not allocate
 
@@ -1390,7 +1389,7 @@ type (
 		dataShards   int            // number of FEC data shards
 		parityShards int            // number of FEC parity shards
 		conn         net.PacketConn // the underlying packet connection
-		batchConn    batch.Conn
+		batchConn    batchPacketConn
 		localPort    uint16 // the local UDP port, if applicable
 		ownConn      bool   // true if we created conn internally, false if provided by caller
 

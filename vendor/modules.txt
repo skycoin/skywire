@@ -147,7 +147,7 @@ github.com/0magnet/gotop/v4/widgets
 # github.com/0magnet/img2txt-go v0.0.1-0.20261209190716-9fb33547bf7e
 ## explicit; go 1.26.0
 github.com/0magnet/img2txt-go/shape
-# github.com/0magnet/kcp-go/v5 v5.7.12-0.20261210000628-797f1e154946
+# github.com/0magnet/kcp-go/v5 v5.7.12-0.20261212001813-f139031f7998
 ## explicit; go 1.26.2
 github.com/0magnet/kcp-go/v5
 github.com/0magnet/kcp-go/v5/internal/cmsg

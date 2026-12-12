@@ -1,4 +1,4 @@
-//go:build kcp_mmsg_on
+//go:build kcp_mmsg_on && !(tinygo && 386)
 
 package kcp
 
@@ -10,7 +10,7 @@ import (
 
 // newBatchConn attempts to enable batching regardless of the platform
 // default. The batch package can still reject the platform or connection.
-func newBatchConn(conn net.PacketConn) batch.Conn {
+func newBatchConn(conn net.PacketConn) batchPacketConn {
 	batchConn, err := batch.NewPacketConn(conn)
 	if err != nil {
 		return nil
