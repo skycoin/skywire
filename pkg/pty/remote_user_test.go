@@ -76,12 +76,15 @@ func TestRemoteUserOverMux(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	h := NewHost(nil, nil)
 
-	// The visor's own user is served to a key without limits.
-	client, err := sftp.NewClientPipe(mustOpenSftp(t, sftpOverMux(t, dmsgEndpoints(h), pk), current.Username))
-	require.NoError(t, err)
-	_, err = client.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, client.Close())
+	// The visor's own user is served to a key without limits. A Windows
+	// name such as DOMAIN\user is not a valid remote user name.
+	if RemoteUserNameValid(current.Username) {
+		client, err := sftp.NewClientPipe(mustOpenSftp(t, sftpOverMux(t, dmsgEndpoints(h), pk), current.Username))
+		require.NoError(t, err)
+		_, err = client.Getwd()
+		require.NoError(t, err)
+		require.NoError(t, client.Close())
+	}
 
 	// Another user is refused before the host accepts, with the reason.
 	if current.Username != "root" {
