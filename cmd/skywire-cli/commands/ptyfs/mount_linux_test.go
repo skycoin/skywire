@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanwen/go-fuse/v2/fuse"
 	"github.com/pkg/sftp"
 	"github.com/stretchr/testify/require"
 
@@ -92,5 +93,18 @@ func TestMountLocalUserOwnsFiles(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("mount did not end")
 		}
+	}
+}
+
+func TestFillAttrFromFileInfoLinkCount(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+	for _, p := range []string{dir, file} {
+		fi, err := os.Lstat(p)
+		require.NoError(t, err)
+		var a fuse.Attr
+		fillAttrFromFileInfo(fi, &a)
+		require.Equal(t, uint32(1), a.Nlink, p)
 	}
 }
