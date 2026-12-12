@@ -171,6 +171,8 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 		// closeForced lets a close the program asked for skip the
 		// confirmation a running program would need.
 		closeForced bool
+		// surfaceDrawn is the surface frame the canvas holds, if any.
+		surfaceDrawn surfaceDrawnFrame
 	)
 	pending := append([]glterm.Tab{{Shell: opt.Shell, Args: opt.Args, Run: opt.Run, RunStream: opt.RunStream}}, opt.Tabs...)
 	defer ts.CloseAll()
@@ -236,6 +238,9 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 			}
 			ts.Scale = e.Metric.PxPerDp
 			stripH := glterm.StripHeight(grid)
+			if a := ts.Active(); a != nil && a.Term.SurfaceStripHidden() && ts.Confirm == nil {
+				stripH = 0
+			}
 			keysH := 0
 			if extraKeysShown(e.Insets.Bottom, &phone) {
 				keysH = len(extraKeyRows) * e.Metric.Dp(extraKeyRowDp)
@@ -316,18 +321,38 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 			// Unclipped, so it is also what shows under the system bars, edge to edge.
 			_, bg := grid.Colors()
 			paint.Fill(gtx.Ops, color.NRGBA{R: bg.R, G: bg.G, B: bg.B, A: 0xff})
-			glterm.DrawStrip(bar, grid, &ts, s)
-			barBands.paint(gtx.Ops, bar, image.Point{}, stripH)
+			if stripH > 0 {
+				glterm.DrawStrip(bar, grid, &ts, s)
+				barBands.paint(gtx.Ops, bar, image.Point{}, stripH)
+			}
 
 			if canvas == nil {
 				canvas = image.NewRGBA(image.Rectangle{Max: area})
+				surfaceDrawn = surfaceDrawnFrame{}
 			}
-			ts.Active().Term.Draw(canvas)
-			if c := ts.Confirm; c != nil {
-				glterm.DrawConfirm(canvas, grid, c, glterm.LayoutConfirm(c, grid, area))
+			// A program's surface that has not presented since is not
+			// drawn and compared again, as when only its image or layer moves.
+			term := ts.Active().Term
+			frame, surface := term.SurfaceFrame()
+			kept := surfaceDrawnFrame{term, frame}
+			if surface && ts.Confirm == nil && kept == surfaceDrawn && termBands.h == grid.CellH {
+				termBands.paintKept(gtx.Ops, image.Pt(0, stripH))
+			} else {
+				term.Draw(canvas)
+				if c := ts.Confirm; c != nil {
+					glterm.DrawConfirm(canvas, grid, c, glterm.LayoutConfirm(c, grid, area))
+				}
+				termBands.paint(gtx.Ops, canvas, image.Pt(0, stripH), grid.CellH)
+				surfaceDrawn = surfaceDrawnFrame{}
+				if surface && ts.Confirm == nil {
+					surfaceDrawn = kept
+				}
 			}
-			termBands.paint(gtx.Ops, canvas, image.Pt(0, stripH), grid.CellH)
+			if img := term.SurfaceImage(); img.Image != nil && ts.Confirm == nil {
+				surfaceImagePaint(gtx.Ops, img, area, stripH)
+			}
 			selHandlesPaint(gtx.Ops, ts.Active().Term, stripH, ts.Scale)
+			layerPaint(gtx, ts.Active().Term.SurfaceLayer(), tag, image.Pt(0, stripH), area)
 			// Over the terminal, which is drawn its old size until a new one holds.
 			if keysH > 0 {
 				if keysImg == nil || keysImg.Bounds().Size() != keys.size {
@@ -511,7 +536,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 				*held = ev.Buttons
 				continue
 			}
-			for _, me := range termMouse(ev, held) {
+			for _, me := range termMouse(ev, held, wheelNotchesOnly()) {
 				t.Term.Mouse(me)
 			}
 		case transfer.DataEvent:
@@ -587,8 +612,9 @@ func termKey(e key.Event) (glterm.KeyEvent, bool) {
 }
 
 // termMouse is a Gio pointer event as glterm's MouseEvents. Gio reports which
-// buttons are held; a press or release is of the ones that changed.
-func termMouse(e pointer.Event, held *pointer.Buttons) []glterm.MouseEvent {
+// buttons are held; a press or release is of the ones that changed. With
+// notchesOnly a wheel step is a notch, and says no distance.
+func termMouse(e pointer.Event, held *pointer.Buttons, notchesOnly bool) []glterm.MouseEvent {
 	at := func(b glterm.Button, a glterm.Action) glterm.MouseEvent {
 		return glterm.MouseEvent{X: e.Position.X, Y: e.Position.Y, Button: b, Action: a, Mods: mods(e.Modifiers)}
 	}
@@ -619,7 +645,18 @@ func termMouse(e pointer.Event, held *pointer.Buttons) []glterm.MouseEvent {
 			if e.Scroll.Y < 0 {
 				b = glterm.WheelUp
 			}
-			out = append(out, at(b, glterm.Press))
+			m := at(b, glterm.Press)
+			if m.Scroll = e.Scroll.Y; m.Scroll == 0 {
+				m.Scroll = e.Scroll.X // Shift turns the wheel sideways
+			}
+			if notchesOnly {
+				// The sign says the way, and Shift's sideways notch has only X.
+				if m.Scroll < 0 {
+					m.Button = glterm.WheelUp
+				}
+				m.Scroll = 0
+			}
+			out = append(out, m)
 		}
 	}
 	*held = e.Buttons

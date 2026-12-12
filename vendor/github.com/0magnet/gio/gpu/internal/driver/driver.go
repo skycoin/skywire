@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/0magnet/gio/internal/f32color"
+	"github.com/0magnet/gio/internal/gl"
 	"gioui.org/shader"
 )
 
@@ -250,4 +251,12 @@ func UploadImage(t Texture, offset image.Point, img *image.RGBA) {
 	end := img.PixOffset(min.X+size.X, min.Y+size.Y-1)
 	pixels = img.Pix[start:end]
 	t.Upload(offset, size, pixels, img.Stride)
+}
+
+// GLDevice is a Device on OpenGL or WebGL 2 that lets code outside Gio
+// draw into one of its textures (gpu/glimage).
+type GLDevice interface {
+	// TextureDrawGL calls draw with t's framebuffer bound, and then restores
+	// the GL state Gio relies on.
+	TextureDrawGL(t Texture, draw func(f *gl.Functions, fbo gl.Framebuffer))
 }

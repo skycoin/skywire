@@ -1,6 +1,6 @@
 module github.com/skycoin/skywire
 
-go 1.27.4
+go 1.27.5
 
 require (
 	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4
@@ -14,7 +14,7 @@ require (
 	github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 	github.com/0magnet/desk v0.0.3-0.20261209192150-55a63b741eb7
 	github.com/0magnet/desk/panes v0.0.1-0.20261209192150-55a63b741eb7
-	github.com/0magnet/gio v0.10.4-0.20261210185951-5abf30dcf561
+	github.com/0magnet/gio v0.10.4-0.20261212181245-989c41febdb3
 	github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261209190709-0f92b08433b4
@@ -25,16 +25,16 @@ require (
 	github.com/0magnet/netscrape v0.0.1-0.20261209190723-44620afb0341
 	github.com/0magnet/osnotify v0.0.1-0.20261123113915-f41c4f8af1c7
 	github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494
-	github.com/0magnet/progkit v0.0.0-20261210211156-6008648356a6
-	github.com/0magnet/progterm v0.0.0-20261212025321-02354dabf79b
+	github.com/0magnet/progkit v0.0.0-20261212210543-5236a45b5439
+	github.com/0magnet/progterm v0.0.0-20261212210557-dd37e366353f
 	github.com/0magnet/realorigin v0.2.4-0.20261209190737-cd1904ab9f44
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936
 	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261211221204-fb130dd51198
+	github.com/0magnet/websh v0.0.1-0.20261212205740-d6f8a3b33137
 	github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
-	github.com/0magnet/winbox-go v0.0.1-0.20261209190905-4d4320174f0a
+	github.com/0magnet/winbox-go v0.0.1-0.20261212205422-d0e02034f264
 	github.com/0magnet/wisp v0.0.0-20261209190820-ac4d618abf8a
 	github.com/0magnet/yamux v0.1.3-0.20261104192149-fa611686e2cf
 	github.com/ActiveState/termtest/conpty v0.5.0
@@ -90,12 +90,12 @@ require (
 	github.com/pires/go-proxyproto v0.16.0
 	github.com/pkg/sftp v1.13.13
 	github.com/quic-go/quic-go v0.66.0
-	github.com/quic-go/webtransport-go v0.13.0
+	github.com/quic-go/webtransport-go v0.14.0
 	github.com/rivo/uniseg v0.4.7
 	github.com/robert-nix/ansihtml v1.0.1
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
-	github.com/skycoin/skycoin v0.28.9-0.20261209235957-a26da25be8bc
+	github.com/skycoin/skycoin v0.28.9-0.20261212214416-c79a38c7c219
 	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261211134820-98e2a948c9f3
 	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261211144303-4bb2e5fb6161
 	github.com/soheilhy/cmux v0.1.5
@@ -126,7 +126,7 @@ require (
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	gopkg.in/telebot.v3 v3.3.8
-	gvisor.dev/gvisor v0.0.0-20261211093950-04810f6297f3
+	gvisor.dev/gvisor v0.0.0-20261212202516-2571c16bec5a
 	mvdan.cc/sh/v3 v3.15.0
 )
 
@@ -177,7 +177,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
-	github.com/gomarkdown/markdown v0.0.0-20261210213449-dd9b72e27da7 // indirect
+	github.com/gomarkdown/markdown v0.0.0-20261212190629-88835f076b9d // indirect
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/gopacket v1.1.19 // indirect
@@ -216,7 +216,7 @@ require (
 	github.com/onsi/gomega v1.36.3 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
-	github.com/oschwald/maxminddb-golang/v2 v2.9.1 // indirect
+	github.com/oschwald/maxminddb-golang/v2 v2.10.0 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
@@ -246,7 +246,7 @@ require (
 	github.com/shoenig/go-m1cpu v0.2.4 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14 // indirect
-	github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261211071825-58410d06deb1 // indirect
+	github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261212162735-fb2744dbaf14 // indirect
 	github.com/spf13/afero v1.16.1 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
@@ -270,7 +270,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.uber.org/mock v0.6.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152 // indirect
+	golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f // indirect
 	golang.org/x/exp/shiny v0.0.0-20261211212107-2c960c75c82f // indirect
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca // indirect
@@ -281,7 +281,7 @@ require (
 	gotest.tools/v3 v3.5.2 // indirect
 	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9 // indirect
 	lukechampine.com/blake3 v1.5.3 // indirect
-	modernc.org/libc v1.83.1 // indirect
+	modernc.org/libc v1.83.2 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.2 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
