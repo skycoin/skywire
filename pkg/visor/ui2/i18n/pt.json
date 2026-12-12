@@ -30,7 +30,8 @@
     "remove": "Remover",
     "remove-confirm": "Remover esta montagem? O visor a desmonta.",
     "removed": "Montagem removida.",
-    "empty": "Nenhuma montagem salva."
+    "empty": "Nenhuma montagem salva.",
+    "local-user-label": "Usuário local dono dos arquivos (opcional)"
   },
   "common": {
     "save": "Salvar",

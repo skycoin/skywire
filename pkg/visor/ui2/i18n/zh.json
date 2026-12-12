@@ -30,7 +30,8 @@
     "remove": "移除",
     "remove-confirm": "移除此挂载？visor 会将其卸载。",
     "removed": "挂载已移除。",
-    "empty": "没有已保存的挂载。"
+    "empty": "没有已保存的挂载。",
+    "local-user-label": "拥有文件的本地用户（可选）"
   },
   "common": {
     "open-full-page": "打开完整页面",

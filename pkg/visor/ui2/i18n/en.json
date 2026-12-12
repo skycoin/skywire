@@ -30,7 +30,8 @@
     "remove": "Remove",
     "remove-confirm": "Remove this mount? The visor unmounts it.",
     "removed": "Mount removed.",
-    "empty": "No saved mounts."
+    "empty": "No saved mounts.",
+    "local-user-label": "Local user owning the files (optional)"
   },
   "common": {
     "open-full-page": "Open full page",

@@ -30,7 +30,8 @@
     "remove": "Entfernen",
     "remove-confirm": "Diesen Mount entfernen? Der Visor hängt ihn aus.",
     "removed": "Mount entfernt.",
-    "empty": "Keine gespeicherten Mounts."
+    "empty": "Keine gespeicherten Mounts.",
+    "local-user-label": "Lokaler Benutzer als Besitzer der Dateien (optional)"
   },
   "common": {
     "save": "Speichern",

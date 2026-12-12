@@ -1093,6 +1093,9 @@ type PtyFsMount struct {
 	ReadOnly   bool          `json:"read_only,omitempty"`
 	// Transport is "dmsg", "skynet", or empty for auto (skynet, then dmsg).
 	Transport string `json:"transport,omitempty"`
+	// LocalUser owns the mounted files, which other local users may then
+	// open as their mode allows. Empty keeps the mount to the visor's user.
+	LocalUser string `json:"local_user,omitempty"`
 }
 
 // PtyFsMount transports.

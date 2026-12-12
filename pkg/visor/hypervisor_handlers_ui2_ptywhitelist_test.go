@@ -84,17 +84,19 @@ func TestUI2PtyFsMounts(t *testing.T) {
 	code, body := ui2Do(t, ui2Req(t, http.MethodGet, base+"/terminal", "", ""))
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, `id="pty-fs-mounts"`)
+	require.Contains(t, body, `name="local_user"`)
 	require.Contains(t, body, "No saved mounts.")
 
 	pk, _ := cipher.GenerateKeyPair()
 	peerDir := ptyFsMountTestDir("peer")
-	form := url.Values{"pk": {pk.Hex()}, "dir": {peerDir + string(filepath.Separator)}, "remote_root": {"/srv"}, "read_only": {"1"}}
+	form := url.Values{"pk": {pk.Hex()}, "dir": {peerDir + string(filepath.Separator)}, "remote_root": {"/srv"}, "read_only": {"1"}, "local_user": {" alice "}}
 	code, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, "Mount saved.")
 	require.Contains(t, body, pk.Hex())
 	require.Contains(t, body, peerDir)
-	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: peerDir, RemoteRoot: "/srv", ReadOnly: true}}, ptyFsMountsOnDisk(t, path))
+	require.Contains(t, body, ">alice</span>")
+	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: peerDir, RemoteRoot: "/srv", ReadOnly: true, LocalUser: "alice"}}, ptyFsMountsOnDisk(t, path))
 
 	form = url.Values{"pk": {pk.Hex()}, "dir": {"relative"}}
 	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
