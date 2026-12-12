@@ -75,7 +75,7 @@ func ui2PtyFsMountsApply(api visorapi.API, op string, form url.Values) error {
 		}
 		return visorapi.PtyFsMountsWrite(api, ms)
 	}
-	m := visorconfig.PtyFsMount{Dir: dir, RemoteRoot: strings.TrimSpace(form.Get("remote_root")), ReadOnly: form.Get("read_only") != ""}
+	m := visorconfig.PtyFsMount{Dir: dir, RemoteRoot: strings.TrimSpace(form.Get("remote_root")), ReadOnly: form.Get("read_only") != "", LocalUser: strings.TrimSpace(form.Get("local_user"))}
 	if err := m.PK.Set(strings.TrimSpace(form.Get("pk"))); err != nil {
 		return err
 	}

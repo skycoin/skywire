@@ -24,7 +24,9 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -55,6 +57,7 @@ var (
 	mountEntryTTL   time.Duration
 	mountRemoteRoot string
 	mountStandalone bool
+	mountLocalUser  string
 )
 
 // mountCommandsAdd registers mount and umount on RootCmd. The init in
@@ -73,6 +76,8 @@ func mountCommandsAdd() {
 		"how long the kernel may cache directory-entry lookups")
 	mountCmd.Flags().StringVar(&mountRemoteRoot, "remote-root", "/",
 		"absolute path on the remote to expose as the mount root")
+	mountCmd.Flags().StringVar(&mountLocalUser, "local-user", "",
+		"local user that owns the mounted files; other users may open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)")
 	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)
 	RootCmd.AddCommand(mountCmd, umountCmd)
 }
@@ -136,6 +141,7 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 			if err != nil {
 				return err
 			}
+			m.LocalUser = mountLocalUser
 			return mountsSave(cmd, m)
 		}
 
@@ -241,12 +247,32 @@ type mountOptions struct {
 	remoteRoot        string
 	readOnly, debug   bool
 	attrTTL, entryTTL time.Duration
+	localUser         string
 }
 
 // mountFlagOptions returns the mount command's flags as mountOptions.
 func mountFlagOptions() mountOptions {
 	return mountOptions{remoteRoot: mountRemoteRoot, readOnly: mountReadOnly, debug: mountDebug,
-		attrTTL: mountAttrTTL, entryTTL: mountEntryTTL}
+		attrTTL: mountAttrTTL, entryTTL: mountEntryTTL, localUser: mountLocalUser}
+}
+
+// mountOwnerLookup returns the uid and gid of a local user name or numeric uid.
+func mountOwnerLookup(name string) (*fuse.Owner, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		if u, err = user.LookupId(name); err != nil {
+			return nil, fmt.Errorf("ptyfs: local user %q: %w", name, err)
+		}
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("ptyfs: local user %q uid: %w", name, err)
+	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("ptyfs: local user %q gid: %w", name, err)
+	}
+	return &fuse.Owner{Uid: uint32(uid), Gid: uint32(gid)}, nil
 }
 
 // MountRun mounts m for the visor (visor.Options.PtyFsMountRun). dial opens
@@ -271,7 +297,7 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 		}
 		return rwc, nil
 	}
-	mo := mountOptions{remoteRoot: m.RemoteRoot, readOnly: m.ReadOnly, attrTTL: time.Second, entryTTL: time.Second}
+	mo := mountOptions{remoteRoot: m.RemoteRoot, readOnly: m.ReadOnly, attrTTL: time.Second, entryTTL: time.Second, localUser: m.LocalUser}
 	return runMount(ctx, sftpDial, m.PK, m.Dir, fmt.Sprintf("%s (visor)", m.PK), mo)
 }
 
@@ -290,6 +316,13 @@ func runMount(
 	mo mountOptions,
 ) error {
 	sr := &sftpRoot{dial: dial, remoteRoot: path.Clean(mountpoint_remote_default(mo.remoteRoot))}
+	if mo.localUser != "" {
+		owner, err := mountOwnerLookup(mo.localUser)
+		if err != nil {
+			return err
+		}
+		sr.owner = owner
+	}
 	if _, _, err := sr.session(); err != nil {
 		return fmt.Errorf("ptyfs: sftp handshake: %w", err)
 	}
@@ -306,6 +339,11 @@ func runMount(
 	opts.MountOptions.FsName = rPK.String()
 	if mo.readOnly {
 		opts.MountOptions.Options = append(opts.MountOptions.Options, "ro")
+	}
+	if sr.owner != nil {
+		// The kernel checks each open against the mode and the owner below (fuse(8), default_permissions).
+		opts.MountOptions.AllowOther = true
+		opts.MountOptions.Options = append(opts.MountOptions.Options, "default_permissions")
 	}
 
 	server, err := fs.Mount(mountpoint, root, opts)
@@ -385,6 +423,7 @@ func startPTYFSDmsgClient(ctx context.Context, pk cipher.PubKey, sk cipher.SecKe
 type sftpRoot struct {
 	dial       func() (io.ReadWriteCloser, error)
 	remoteRoot string
+	owner      *fuse.Owner // reported owner of every file; nil leaves uid and gid 0
 
 	mu  sync.Mutex
 	cli *sftp.Client
@@ -505,6 +544,14 @@ func (n *sftpNode) childRelPath(name string) string {
 	return path.Join(n.Path(nil), name)
 }
 
+// attrFill copies fi into a, with the mount's owner when it has one.
+func (r *sftpRoot) attrFill(fi os.FileInfo, a *fuse.Attr) {
+	fillAttrFromFileInfo(fi, a)
+	if r.owner != nil {
+		a.Owner = *r.owner
+	}
+}
+
 // fillAttrFromFileInfo copies sftp.FileInfo attrs into a fuse.Attr.
 func fillAttrFromFileInfo(fi os.FileInfo, a *fuse.Attr) {
 	a.Mode = uint32(fi.Mode().Perm())
@@ -547,7 +594,7 @@ func (n *sftpNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 	if err != nil {
 		return nil, sftpToErrno(err)
 	}
-	fillAttrFromFileInfo(fi, &out.Attr)
+	n.root.attrFill(fi, &out.Attr)
 	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), 0
@@ -558,7 +605,7 @@ func (n *sftpNode) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut
 	if err != nil {
 		return sftpToErrno(err)
 	}
-	fillAttrFromFileInfo(fi, &out.Attr)
+	n.root.attrFill(fi, &out.Attr)
 	return 0
 }
 
@@ -615,7 +662,7 @@ func (n *sftpNode) Create(ctx context.Context, name string, flags uint32, mode u
 		_ = h.Release(context.Background()) //nolint:errcheck
 		return nil, nil, 0, sftpToErrno(err)
 	}
-	fillAttrFromFileInfo(fi, &out.Attr)
+	n.root.attrFill(fi, &out.Attr)
 	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), h, 0, 0
@@ -634,7 +681,7 @@ func (n *sftpNode) Mkdir(ctx context.Context, name string, mode uint32, out *fus
 	if err != nil {
 		return nil, sftpToErrno(err)
 	}
-	fillAttrFromFileInfo(fi, &out.Attr)
+	n.root.attrFill(fi, &out.Attr)
 	child := &sftpNode{root: n.root}
 	stable := fs.StableAttr{Mode: out.Attr.Mode & syscall.S_IFMT}
 	return n.NewInode(ctx, child, stable), 0
@@ -705,7 +752,7 @@ func (n *sftpNode) Setattr(_ context.Context, _ fs.FileHandle, in *fuse.SetAttrI
 	if err != nil {
 		return sftpToErrno(err)
 	}
-	fillAttrFromFileInfo(fi, &out.Attr)
+	n.root.attrFill(fi, &out.Attr)
 	return 0
 }
 

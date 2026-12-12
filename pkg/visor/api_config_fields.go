@@ -143,11 +143,11 @@ var liveConfigFieldTable = []liveConfigField{
 		},
 	}, {
 		Path: "pty_fs_mounts",
-		Desc: "peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only}] (`cli pty fs mounts`)",
+		Desc: "peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only,transport,local_user}] (`cli pty fs mounts`)",
 		apply: func(v *Visor, _ string, nv reflect.Value) error {
 			ms, ok := nv.Interface().([]visorconfig.PtyFsMount)
 			if !ok {
-				return errors.New("pty_fs_mounts must be a list of {pk, dir, remote_root, read_only}")
+				return errors.New("pty_fs_mounts must be a list of {pk, dir, remote_root, read_only, transport, local_user}")
 			}
 			return v.ptyFsMountsSet(ms)
 		},

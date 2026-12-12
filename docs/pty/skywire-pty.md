@@ -175,6 +175,14 @@ skywire cli pty fs mounts              # list
 skywire cli pty fs mounts rm ~/mnt/peer
 ```
 
+A visor that runs as root mounts as root, so only root can open the
+mount. Give the mount a local user to own its files, and that user can
+open them as their mode allows:
+
+```bash
+skywire cli pty fs mount --persist --local-user alice <remote-pk> /mnt/peer
+```
+
 ### Web terminal
 
 ```bash

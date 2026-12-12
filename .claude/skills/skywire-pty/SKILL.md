@@ -12,7 +12,7 @@ Key addressed remote access over the dmsgpty subsystem. It is noise authenticate
 - `pty start <pk>` is an interactive shell over dmsg and needs a TTY.
 - `pty shell <pk>@<host>:<port> [-- <cmd>]` is a shell or exec over direct TCP to a `pty host` listener.
 - `pty host` runs a direct TCP pty server. `pty list` shows connected visors. `pty ui` and `pty url` give the web UI.
-- `pty fs mount <pk>[@host:port] <mountpoint>` mounts a peer filesystem with sftp and FUSE. `pty fs umount <mountpoint>` removes it. `--persist` saves it to `pty_fs_mounts` instead, and the visor keeps it mounted across restarts and desk reloads. `pty fs mounts [ls|rm <dir>]` lists or removes saved ones.
+- `pty fs mount <pk>[@host:port] <mountpoint>` mounts a peer filesystem with sftp and FUSE. `pty fs umount <mountpoint>` removes it. `--persist` saves it to `pty_fs_mounts` instead, and the visor keeps it mounted across restarts and desk reloads. `pty fs mounts [ls|rm <dir>]` lists or removes saved ones. A visor running as root mounts as root, so add `--local-user <name>` for a desktop user to open the files.
 - On Android there is no FUSE. In the Gio app a mount, saved or from `pty fs mount`, shows in the Files app and the document picker as a storage location named after its dir (provider authority `com.skycoin.skywire.term.documents`). pkg/ptyfsdocuments answers the provider calls.
 
 ## Whitelist

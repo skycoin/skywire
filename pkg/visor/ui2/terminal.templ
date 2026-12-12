@@ -26,6 +26,9 @@ templ PtyFsMountsSection(s PtyFsMounts) {
 					<span class="mono small">{ m.Dir }</span>
 					<span class="key mono small" data-copy={ m.PK.Hex() }>{ m.PK.Hex() }</span>
 					<span class="mono small dim">{ ptyFsMountRemoteRoot(m) }</span>
+					if m.LocalUser != "" {
+						<span class="badge">{ m.LocalUser }</span>
+					}
 					if m.ReadOnly {
 						<span class="badge off">{ T(ctx, "pty-fs-mounts.read-only") }</span>
 					}
@@ -40,6 +43,7 @@ templ PtyFsMountsSection(s PtyFsMounts) {
 			<input class="pk-input" name="pk" required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.pk-label") } aria-label={ T(ctx, "pty-fs-mounts.pk-label") }/>
 			<input name="dir" required pattern="/.*" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.dir-label") } aria-label={ T(ctx, "pty-fs-mounts.dir-label") }/>
 			<input name="remote_root" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.remote-root-label") } aria-label={ T(ctx, "pty-fs-mounts.remote-root-label") }/>
+			<input name="local_user" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.local-user-label") } aria-label={ T(ctx, "pty-fs-mounts.local-user-label") }/>
 			<label class="check small"><input type="checkbox" name="read_only" value="1"/> { T(ctx, "pty-fs-mounts.read-only") }</label>
 			<button class="btn primary" type="submit">{ T(ctx, "pty-fs-mounts.add") }</button>
 		</form>
