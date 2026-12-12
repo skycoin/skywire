@@ -176,7 +176,7 @@ func TestSkillFlagsExistSomewhere(t *testing.T) {
 	known := map[string]bool{"help": true, "max-time": true, "remote-debugging-port": true}
 	if runtime.GOOS != "linux" {
 		// pty fs mount uses FUSE, so its flags exist only in Linux builds.
-		known["ro"], known["remote-root"] = true, true
+		known["ro"], known["remote-root"], known["local-user"] = true, true, true
 	}
 	if runtime.GOOS == "windows" {
 		// rewards systemd is left out of Windows builds.
