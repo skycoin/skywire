@@ -77,7 +77,7 @@ func mountCommandsAdd() {
 	mountCmd.Flags().StringVar(&mountRemoteRoot, "remote-root", "/",
 		"absolute path on the remote to expose as the mount root")
 	mountCmd.Flags().StringVar(&mountLocalUser, "local-user", "",
-		"local user that owns the mounted files; other users may open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)")
+		"local user that owns the mounted files instead of the user running the mount; other users may then open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)")
 	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)
 	RootCmd.AddCommand(mountCmd, umountCmd)
 }
@@ -316,6 +316,9 @@ func runMount(
 	mo mountOptions,
 ) error {
 	sr := &sftpRoot{dial: dial, remoteRoot: path.Clean(mountpoint_remote_default(mo.remoteRoot))}
+	// Files are reported as the mounting user's, so access checks, which go-fuse
+	// answers from the owner and mode (fs.rawBridge.Access), let that user in.
+	sr.owner = &fuse.Owner{Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid())} //nolint:gosec // uid and gid are non-negative and fit uint32
 	if mo.localUser != "" {
 		owner, err := mountOwnerLookup(mo.localUser)
 		if err != nil {
@@ -340,7 +343,7 @@ func runMount(
 	if mo.readOnly {
 		opts.MountOptions.Options = append(opts.MountOptions.Options, "ro")
 	}
-	if sr.owner != nil {
+	if sr.owner.Uid != uint32(os.Getuid()) { //nolint:gosec // uid is non-negative and fits uint32
 		// The kernel checks each open against the mode and the owner below (fuse(8), default_permissions).
 		opts.MountOptions.AllowOther = true
 		opts.MountOptions.Options = append(opts.MountOptions.Options, "default_permissions")
@@ -423,7 +426,7 @@ func startPTYFSDmsgClient(ctx context.Context, pk cipher.PubKey, sk cipher.SecKe
 type sftpRoot struct {
 	dial       func() (io.ReadWriteCloser, error)
 	remoteRoot string
-	owner      *fuse.Owner // reported owner of every file; nil leaves uid and gid 0
+	owner      *fuse.Owner // reported owner of every file, the mounting user by default
 
 	mu  sync.Mutex
 	cli *sftp.Client

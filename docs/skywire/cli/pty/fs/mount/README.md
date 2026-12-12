@@ -54,7 +54,7 @@ skywire cli pty fs mount <pk>[@<host>:<port>] <mountpoint>
       --attr-ttl duration    how long the kernel may cache stat results (longer = faster ls/stat, staler attrs) (default 1s)
       --entry-ttl duration   how long the kernel may cache directory-entry lookups (default 1s)
       --remote-root string   absolute path on the remote to expose as the mount root (default "/")
-      --local-user string    local user that owns the mounted files; other users may open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)
+      --local-user string    local user that owns the mounted files instead of the user running the mount; other users may then open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)
       --persist              save the mount in the visor config; the visor mounts it now and at every start
 ```
 
