@@ -14,6 +14,9 @@ type Options struct {
 	// Run, when set, runs in this process in place of Shell, on a pty of its
 	// own (StartFunc), in the first tab and each tab opened after it.
 	Run func(tty *os.File, sig <-chan os.Signal) int
+	// RunStream, when set, runs in this process in place of Shell and Run,
+	// with no pty (StartStream), as in a browser, where there are none.
+	RunStream func(t *TabStream, sig <-chan os.Signal) int
 	// Font is the font, "Family Size" as GTK names one ("DejaVu Sans Mono 10").
 	// Empty means the desktop terminal's (DesktopFont), and Go Mono where
 	// there is none or it cannot be loaded.
@@ -36,11 +39,12 @@ type Options struct {
 	OpenURL func(u *url.URL) (windowClose bool)
 }
 
-// Tab is a program a tab runs: Run in this process, or else Shell, where an
-// empty Shell is the Options' own.
+// Tab is a program a tab runs: RunStream or Run in this process, or else
+// Shell, where an empty Shell is the Options' own.
 type Tab struct {
-	Title string
-	Shell string
-	Args  []string
-	Run   func(tty *os.File, sig <-chan os.Signal) int
+	Title     string
+	Shell     string
+	Args      []string
+	Run       func(tty *os.File, sig <-chan os.Signal) int
+	RunStream func(t *TabStream, sig <-chan os.Signal) int
 }

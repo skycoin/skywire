@@ -135,3 +135,13 @@ func wordAt(t *vt.Terminal, p Pos) (first, last int) {
 	}
 	return first, last
 }
+
+// Span is the selection's first and last cells, inclusive and widened to its
+// unit against t's buffer, and false when nothing is selected.
+func (s *Selection) Span(t *vt.Terminal) (from, to Pos, ok bool) {
+	if s.Empty() {
+		return from, to, false
+	}
+	from, to = s.span(t)
+	return from, to, true
+}

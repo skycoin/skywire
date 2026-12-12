@@ -1,4 +1,4 @@
-//go:build cgo && unix && !((linux || freebsd || openbsd) && !android && !nox11)
+//go:build (cgo && unix && !((linux || freebsd || openbsd) && !android && !nox11)) || js
 
 package gioterm
 

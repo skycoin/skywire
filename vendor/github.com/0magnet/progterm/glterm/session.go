@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || js
 
 package glterm
 
@@ -11,14 +11,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/0magnet/xterm-go/vt"
-	"github.com/creack/pty"
 )
 
-// Session is a shell on a pty, with the terminal it draws on.
+// Session is a shell on a pty, or a program on a TabStream, with the
+// terminal it draws on.
 //
 // The terminal is read and written from two goroutines — the pty's output and
 // the window's input and drawing — so every use of Term goes through Lock and
@@ -27,7 +26,7 @@ type Session struct {
 	Term *vt.Terminal
 
 	mu   sync.Mutex
-	pty  *os.File
+	pty  terminalEnd
 	cmd  *exec.Cmd
 	done chan struct{}
 	err  error
@@ -56,32 +55,11 @@ type Session struct {
 // this process to return, as websh's does once it has ended what it runs.
 const ProgramEndWait = 3 * time.Second
 
-// Start runs shell, with args, on a pty of cols by rows.
-func Start(shell string, args []string, cols, rows int) (*Session, error) {
-	o := vt.NewOptions()
-	o.Scrollback = 5000
-	o.XTVersion = "progterm-gl"
-	s := &Session{Term: vt.NewTerminal(o), done: make(chan struct{})}
-	s.Term.Resize(cols, rows)
-
-	cmd := exec.Command(shell, args...) //nolint:gosec // the user's own shell, by their flag
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}) //nolint:gosec // a window's size in cells
-	if err != nil {
-		return nil, err
-	}
-	if f, err = pollable(f); err != nil {
-		cmd.Process.Kill() //nolint:errcheck,gosec // it has no terminal to run on
-		cmd.Wait()         //nolint:errcheck,gosec // as above
-		return nil, err
-	}
-	s.pty, s.cmd = f, cmd
-	// What the terminal says goes to the program: typed keys, and its
-	// replies to the program's queries.
-	s.Term.OnData = func(d string) { s.pty.WriteString(d) } //nolint:errcheck,gosec // a closed pty ends the session on the read side
-	s.commandMarksWatch()
-	go s.read()
-	return s, nil
+// terminalEnd is the window's end of a tab's terminal: a pty's master, or a
+// TabStream's pipes where there is no pty (StartStream).
+type terminalEnd interface {
+	io.ReadWriteCloser
+	WriteString(s string) (int, error)
 }
 
 // commandMarksWatch follows the shell's OSC 133 marks for Busy, and closes a
@@ -115,7 +93,7 @@ func (s *Session) Busy() bool {
 	if s.cmd == nil || s.cmd.Process == nil {
 		return false
 	}
-	g := foregroundGroup(s.pty)
+	g := foregroundGroup(s.ptyFile())
 	return g > 0 && g != s.cmd.Process.Pid
 }
 
@@ -175,7 +153,9 @@ func (s *Session) Resize(cols, rows, wpx, hpx int) {
 		return
 	}
 	s.Term.Resize(cols, rows)
-	ptySizeSet(s.pty, cols, rows, wpx, hpx)
+	if f := s.ptyFile(); f != nil {
+		ptySizeSet(f, cols, rows, wpx, hpx)
+	}
 }
 
 // Done is closed when the shell has exited.
@@ -187,11 +167,11 @@ func (s *Session) Done() <-chan struct{} { return s.done }
 func (s *Session) Close() error {
 	s.surfaceClose()
 	if s.cmd != nil && s.cmd.Process != nil {
-		s.cmd.Process.Signal(syscall.SIGHUP) //nolint:errcheck,gosec // it may have exited
+		s.cmd.Process.Signal(hangupSignal) //nolint:errcheck,gosec // it may have exited
 	}
 	if s.hangup != nil {
 		select {
-		case s.hangup <- syscall.SIGHUP:
+		case s.hangup <- hangupSignal:
 		default: // a signal is already waiting
 		}
 	}

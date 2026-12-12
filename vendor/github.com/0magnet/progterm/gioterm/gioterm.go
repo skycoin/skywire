@@ -1,4 +1,4 @@
-//go:build cgo && unix
+//go:build (cgo && unix) || js
 
 // Package gioterm is glterm's terminal in a Gio window: the same session,
 // grid, selection and menu, with Gio as the platform layer underneath —
@@ -172,7 +172,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 		// confirmation a running program would need.
 		closeForced bool
 	)
-	pending := append([]glterm.Tab{{Shell: opt.Shell, Args: opt.Args, Run: opt.Run}}, opt.Tabs...)
+	pending := append([]glterm.Tab{{Shell: opt.Shell, Args: opt.Args, Run: opt.Run, RunStream: opt.RunStream}}, opt.Tabs...)
 	defer ts.CloseAll()
 
 	open := func(spec glterm.Tab, front bool) error {
@@ -278,7 +278,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 
 			s := glterm.LayoutStrip(ts.Labels(), grid.CellW, size.X, stripH)
 			newTab := func() {
-				if err := open(glterm.Tab{Run: opt.Run}, true); err != nil {
+				if err := open(glterm.Tab{Run: opt.Run, RunStream: opt.RunStream}, true); err != nil {
 					fmt.Fprintln(os.Stderr, "progterm: tab:", err)
 				}
 			}
@@ -327,6 +327,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 				glterm.DrawConfirm(canvas, grid, c, glterm.LayoutConfirm(c, grid, area))
 			}
 			termBands.paint(gtx.Ops, canvas, image.Pt(0, stripH), grid.CellH)
+			selHandlesPaint(gtx.Ops, ts.Active().Term, stripH, ts.Scale)
 			// Over the terminal, which is drawn its old size until a new one holds.
 			if keysH > 0 {
 				if keysImg == nil || keysImg.Bounds().Size() != keys.size {
@@ -384,7 +385,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		key.NameF7, key.NameF8, key.NameF9, key.NameF10, key.NameF11, key.NameF12} {
 		filters = append(filters, key.Filter{Focus: tag, Name: n, Optional: key.ModShift | key.ModCtrl | key.ModAlt})
 	}
-	for _, me := range tch.expire(now) {
+	for _, me := range tch.expire(now, rowH, 2*selHandleRadiusDp*max(ts.Scale, 1)) {
 		ts.Active().Term.Mouse(me)
 	}
 	for {
@@ -450,7 +451,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 			if ev.Kind == pointer.Press {
 				src.Execute(key.FocusCmd{Tag: tag})
 			}
-			if ev.Kind == pointer.Press && (!surface || int(ev.Position.Y) < stripH) {
+			if keyboardOnPointer(ev, tch, !surface && int(ev.Position.Y) >= stripH && (keys.size.Y == 0 || int(ev.Position.Y) < keys.top)) && (!surface || int(ev.Position.Y) < stripH) {
 				src.Execute(key.SoftKeyboardCmd{Show: true})
 			}
 			if keys.size.Y > 0 && int(ev.Position.Y) >= keys.top && *held == 0 {
@@ -488,6 +489,11 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 			}
 			// On a surface a finger is a pointer: taps press and drags move,
 			// with no selection, scrolling or pinch zoom of the terminal's.
+			if !surface && tch.sel.event(ev, t.Term, ts.Scale) {
+				*held = ev.Buttons
+				src.Execute(op.InvalidateCmd{})
+				continue
+			}
 			if ev.Source == pointer.Touch && !surface {
 				if pinching := pin.on; pin.event(ev, zoom) {
 					if !pinching {
