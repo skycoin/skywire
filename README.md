@@ -46,10 +46,10 @@ go run github.com/skycoin/skywire@develop cli config gen -r
 go run github.com/skycoin/skywire@develop visor
 ```
 
-Set a reward address and read the state of the running visor:
+Set the reward account and read the state of the running visor:
 
 ```
-skywire cli reward <skycoin-address>
+skywire cli reward <account-xpub>
 skywire cli visor state
 ```
 
@@ -62,8 +62,8 @@ The same visor runs as a native program, [in a browser tab](https://skywire.dev)
 with nothing to install, and in the [Android app](android/README.md). They share
 one network but not every capability. A browser visor can borrow its
 computer's sockets through the [host bridge](docs/guides/host-bridge.md), a small
-program it hands out itself. The bridge is only for the browser (wasm) visor:
-native and Android visors already have their computer's sockets.
+program it hands out itself. The bridge is only for the browser (wasm) visor.
+Native and Android visors already have their computer's sockets.
 
 | | Native | Browser tab | Browser tab + host bridge | Android |
 |---|:-:|:-:|:-:|:-:|
@@ -93,7 +93,7 @@ native and Android visors already have their computer's sockets.
 ⁵ Through the [resolving proxy](docs/guides/resolving-proxy.md), or with
 [SkyDNS](docs/guides/resolving-proxy.md#skydns-no-proxy-at-all) for every program with no proxy setting. SkyDNS is on by default on Linux with systemd-resolved.
 
-⁶ SkyDNS, in the VPN tunnel or on its own.
+⁶ SkyDNS resolves them, inside the VPN tunnel or on its own.
 
 ⁷ The tab hosts a websh shell and its own files, not the computer's.
 
@@ -117,76 +117,75 @@ visor over dmsg. [mesh-addresses.md](docs/guides/mesh-addresses.md) explains
 every form, and [publish-a-site.md](docs/guides/publish-a-site.md) covers the
 other side.
 
-The browser visor opens the same addresses from a link:
+The browser visor opens the same addresses from a link, such as
 [skywire.dev/?skynet=status.skywire.dev.aka2cawifaqoqejwrsgqfdhrdmnjqucdw4tldpg3r7hitmttqszmw.skynet&kiosk=1](https://skywire.dev/?skynet=status.skywire.dev.aka2cawifaqoqejwrsgqfdhrdmnjqucdw4tldpg3r7hitmttqszmw.skynet&kiosk=1)
 or [skywire.dev/?dmsg=rewards.dmsg](https://skywire.dev/?dmsg=rewards.dmsg). `&kiosk=1` maximizes the window.
 
 ## Features
 
-* **Skywire is encrypted UDP & TCP.** Every byte between visors is
-  wrapped in the Noise Protocol (ChaCha20-Poly1305). There is no
-  plaintext mode, no opt-in TLS layer, no CA system; encryption is
-  not a feature, it is a property of the network. Both TCP services
-  and UDP datagrams carry end-to-end on the encrypted overlay.
+* **Skywire is encrypted UDP and TCP.** The Noise Protocol
+  (ChaCha20-Poly1305) encrypts every byte between visors. There is no
+  plaintext mode, no opt-in TLS layer and no certificate authority.
+  Encryption is a property of the network, not a feature to turn on.
+  TCP services and UDP datagrams both travel end to end over the
+  encrypted overlay.
 
-* **The public key is the address.** A 33-byte pubkey is what a peer
-  dials; the Noise handshake proves the remote side holds the
-  matching private key. Authentication is implicit because the name
-  *is* the key — there is no external naming authority to consult,
-  and no certificate to validate. The property holds for every
-  operation — transports, routes, app dial-out, CLI, hypervisor —
-  not just for hidden services or routing alone.
+* **The public key is the address.** A peer dials a 33-byte public
+  key, and the Noise handshake proves that the remote side holds the
+  matching private key. Because the name *is* the key, a visor needs
+  no naming authority and no certificate to authenticate a peer. This
+  holds for every operation, including transports, routes, app
+  connections, the CLI and the hypervisor.
 
-* **DMSG: the anonymous relay layer.** Clients connect *out* to a
-  DMSG server; neither side needs a public-facing port, and neither
-  client learns the other's IP. The server passes the encrypted
-  stream between them without being able to read it. DMSG is the
-  always-on baseline that lets any pubkey reach any other, and the
-  substrate Skywire's discovery and control-plane services sit on.
+* **DMSG is the anonymous relay layer.** Both clients connect *out*
+  to a DMSG server. Neither side needs an open port, and neither
+  client learns the other's IP address. The server passes the
+  encrypted stream between them and cannot read it. DMSG is always
+  on, so any public key can reach any other, and Skywire's discovery
+  and control services run on top of it.
 
-* **Skynet: peer-to-peer, multi-hop, and multiplexed routing.**
-  Routes carry Noise-encrypted packets end-to-end across one or
-  more direct transports; intermediate visors see only their
-  immediate neighbors, never the route's source or destination.
-  Paths come from the route finder service, from local computation
-  against the transport discovery graph, or — for two-hop routes —
-  from the destination's own transport list, which it hands over to
-  a query signed by a route setup node. Multi-route mux is an opt-in
-  capability that runs several whole routes at once, reorders and
-  retransmits across them, and schedules each packet onto the route
-  predicted to deliver it soonest.
+* **Skynet routes traffic peer to peer, over one hop or many.**
+  Routes carry Noise-encrypted packets end to end across one or more
+  direct transports. A visor in the middle of a route sees only its
+  two neighbors, never the route's source or destination. A visor
+  gets its paths from the route finder service or computes them from
+  the transport discovery graph. For a two-hop route it can also use
+  the destination's own transport list, which the destination returns
+  to a query that a route setup node signed. Multi-route mux is
+  optional. It runs several whole routes at once, reorders and
+  retransmits packets across them, and sends each packet on the route
+  that should deliver it first.
 
-* **Skynet & DMSG port forwarding and reverse proxy.** Expose a
-  local TCP service on a visor's pubkey, or forward a remote
+* **Skynet and DMSG port forwarding and reverse proxy.** A visor can
+  publish a local TCP service at its public key, or forward a remote
   `pubkey:port` to a local port. Both directions work over Skynet
-  routes (direct / multi-hop) or a DMSG relay, with per-pubkey
-  whitelisting for access control and multiple named instances per
-  visor.
+  routes or a DMSG relay. A whitelist of public keys controls access,
+  and a visor can run several named instances.
 
-* **Resolving SOCKS5 proxy and mail bridge.** Bridges from legacy
-  ecosystems into the overlay: the embedded `skynetweb` /
-  `dmsgweb` SOCKS5 resolvers translate `<pk>.skynet` / `<pk>.dmsg`
-  URLs for a browser, and `skymail-bridge` lets a standard SMTP
-  sender deliver mail to a skywire mailbox.
+* **A resolving SOCKS5 proxy and a mail bridge connect existing
+  software to the overlay.** The embedded `skynetweb` and `dmsgweb`
+  SOCKS5 resolvers let a browser open `<pk>.skynet` and `<pk>.dmsg`
+  URLs. `skymail-bridge` lets a standard SMTP sender deliver mail to
+  a Skywire mailbox.
 
-* **Remote monitoring and remote management over the overlay.**
-  All over the same pubkey-authenticated transport:
-  - `skywire cli pty` — SSH-equivalent interactive shell
-    (`shell`, `start`) and one-shot commands (`exec`) on a remote visor.
-  - `skywire cli gotop --remote <pk>` — terminal activity monitor
-    pulling CPU / memory / temperature from a remote visor over
-    DMSG.
-  - Hypervisor browser UI and `skywire cli visor` (with `--via dmsg://<pk>`) — manage
-    clusters of visors from the browser or the terminal.
+* **Remote monitoring and management run over the same
+  key-authenticated transport.**
+  - `skywire cli pty` opens an interactive shell (`shell`, `start`)
+    or runs one command (`exec`) on a remote visor, like SSH.
+  - `skywire cli gotop --remote <pk>` shows a remote visor's CPU,
+    memory and temperature in the terminal over DMSG.
+  - The hypervisor browser UI manages a group of visors from a
+    browser. `skywire cli visor --via dmsg://<pk>` does the same from a
+    terminal.
 
-  No public IP, no SSH key sprawl, no jump host.
+  The remote visor needs no public IP address, no SSH keys and no
+  jump host.
 
-* **Native applications, managed by the visor.** VPN client and
-  server, SOCKS5 proxy client and server (skysocks /
-  skysocks-client), and skychat — a messenger with persistent
-  history (CXO + bbolt) and group support. The visor starts,
-  stops, lifecycle-manages, and registers them in service
-  discovery.
+* **The visor runs and manages its applications.** The bundled
+  applications are a VPN client and server, a SOCKS5 proxy client and
+  server (skysocks and skysocks-client), and skychat, a messenger
+  with stored history (CXO and bbolt) and groups. The visor starts
+  and stops them and registers them in service discovery.
 
 * **Custom, private, and multi-deployment networks.** The whole
   service stack (transport discovery, route finder, service
@@ -205,18 +204,20 @@ or [skywire.dev/?dmsg=rewards.dmsg](https://skywire.dev/?dmsg=rewards.dmsg). `&k
 
 The Internet's security stack is a thirty-year pile of patches over a
 network that was designed without any. TCP/IP assumed a trusted
-backbone. SMTP, DNS, and HTTP shipped plaintext. Every fix since —
-TLS, X.509, Certificate Authorities, DNSSEC, DKIM, SPF, DMARC, HSTS,
-CT logs — bolts confidentiality, identity, or authenticity onto a
-layer that lacks it, via yet another layer that barely knows about the
-ones above and below. CAs get compromised. DNS hijacks break TLS. BGP
-hijacks break DNS. The address, the identity, and the name live in
-three separate systems, and the browser juggles them on every page
-load to keep the illusion together.
+backbone. SMTP, DNS and HTTP sent everything in plaintext. Each later
+fix adds confidentiality, identity or authenticity to a layer that
+lacks it, through one more layer that knows little about the layers
+above and below. These fixes include TLS, X.509, certificate
+authorities, DNSSEC, DKIM, SPF, DMARC, HSTS and Certificate
+Transparency logs. Attackers compromise certificate authorities. DNS
+hijacks break TLS, and BGP hijacks break DNS. The address, the
+identity and the name live in three separate systems, and the browser
+reconciles them on every page load.
 
-Skywire starts from a different premise: **the address is the
-cryptographic identity.** From that one decision almost everything
-else follows.
+Skywire starts from a different premise. **The address is the
+cryptographic identity.** Almost everything else follows from that
+one decision.
+
 ## How Skywire compares
 
 Each column is defined in the legend under the tables. The first table
@@ -259,26 +260,26 @@ network. Footnotes apply to both.
 | [Nebula](https://github.com/slackhq/nebula) | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ |
 | [WireGuard](https://www.wireguard.com/) | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ |
 
-- **Key** (dial by key) — a peer is reached by its public key (or an address
-  derived from it), not by an IP an operator assigned.
-- **No port** (no open port) — a node behind NAT with no inbound port is still
-  reachable.
-- **Hole punch** (hole punching) — two nodes behind NAT can open a direct link
-  between themselves, without a relay carrying the traffic.
-- **Multi-hop** — traffic can be forwarded through other peers, so two
-  nodes with no direct link still connect.
-- **Multi-path** — one connection's traffic travels over several paths
-  at the same time.
-- **IP** (carries IP) — arbitrary IP traffic, as a VPN or virtual interface.
-- **Exit** (internet exit) — a node can carry other nodes' traffic out to the
-  internet as a built-in feature, not by hand-configured routing.
-- **Serve** (serve by key) — a local service can be published at the node's key.
-- **Browser** (in browser) — a node or client runs inside a web browser.
-- **Private** (private network) — a fully separate network can run on your own
+- **Key** means that a node dials a peer by its public key, or by an address derived
+  from it, not by an IP address that an operator assigned.
+- **No port** means that a node behind NAT with no inbound port is still reachable.
+- **Hole punch** means that two nodes behind NAT can open a direct link to each
+  other, so no relay carries their traffic.
+- **Multi-hop** means that other peers can forward traffic, so two nodes with no
+  direct link still connect.
+- **Multi-path** means that one connection's traffic travels over several paths at
+  the same time.
+- **IP** means that the network carries any IP traffic, as a VPN or a virtual
+  interface.
+- **Exit** means that a node can carry other nodes' traffic out to the internet as
+  a built-in feature, with no hand-configured routing.
+- **Serve** means that a node can publish a local service at its own key.
+- **Browser** means that a node or client runs inside a web browser.
+- **Private** means that you can run a fully separate network on your own
   infrastructure.
-- **No central** (no central service) — runs with no operator-run discovery or
-  coordination server.
-- **Rewards** (node rewards) — people running nodes are paid for it.
+- **No central** means that the network runs with no discovery or coordination
+  server that an operator runs.
+- **Rewards** means that the network pays the people who run nodes.
 
 ¹ Each deployment runs discovery, route-finding and relay services,
 but anyone can run a deployment.
@@ -287,18 +288,19 @@ but anyone can run a deployment.
 
 ³ iroh keeps standby paths behind a single active one.
 
-⁴ Through a relay only; browsers cannot send raw UDP.
+⁴ iroh reaches a browser only through a relay, because browsers cannot send raw UDP.
 
-⁵ With Headscale, a third-party coordination server.
+⁵ This needs Headscale, a third-party coordination server.
 
-⁶ Bonding across a node's own network interfaces.
+⁶ ZeroTier bonds across a node's own network interfaces.
 
 ### Carriers
 
-What each one's links run over, counting relayed links (iroh's
-relays, Tailscale's DERP, ZeroTier's TCP fallback) and Tor's bridge
-transports. **UDP** means a protocol of its own over UDP; **QUIC** is
-listed separately. The second table covers non-IP media.
+These tables show what each network's links run over. They count
+relayed links (iroh's relays, Tailscale's DERP and ZeroTier's TCP
+fallback) and Tor's bridge transports. **UDP** means a protocol of its
+own over UDP, and **QUIC** has its own column. The second table covers
+media other than IP.
 
 | | TCP | UDP | QUIC | WebSocket | WebTransport | WebRTC |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -348,7 +350,7 @@ many peers ([route-spread-policy.md](docs/design/route-spread-policy.md)).
 - **Endgame mode.** The last chunks of an object are duplicated onto an idle
   tunnel, so one slow route does not decide when the object finishes. Skywire
   duplicates only when fewer chunks remain than tunnels, and only onto the
-  fastest idle tunnel. Off by default (`spread.endgame`).
+  fastest idle tunnel. It is off by default (`spread.endgame`).
   [spread.go](pkg/skysocks/spread.go)
 - **Snubbing and optimistic unchoke.** A tunnel that stops delivering is
   benched and its chunks are fetched elsewhere, then it is retried with a
@@ -356,16 +358,17 @@ many peers ([route-spread-policy.md](docs/design/route-spread-policy.md)).
   byte or ack as progress, and waits at least twice the tunnel's smoothed RTT
   so a far route is not mistaken for a dead one.
   [tunnel_snub.go](pkg/skysocks/tunnel_snub.go)
-- **Request pipelining.** Each tunnel keeps as many chunks in flight as its own
-  measured rate times RTT can hold, one on a near tunnel and several on a far
-  one. Off by default (`chunk.depth_dynamic`, `upload.depth_dynamic`).
+- **Request pipelining.** Each tunnel keeps as many chunks outstanding as its
+  own measured rate times RTT can hold. That is one chunk on a near tunnel and
+  several on a far one. A chunk is outstanding from its request until it
+  arrives. It is off by default (`chunk.depth_dynamic`, `upload.depth_dynamic`).
   [tunnel_depth.go](pkg/skysocks/tunnel_depth.go)
 - **Per-peer limits.** BitTorrent's per-peer caps became `spread.max_share`
   (no route carries more than a set share of an object) and
   `spread.min_routes`. The privacy reason for them, an even split so no single
   route sees most of the traffic, is Skywire's own and has no BitTorrent
   equivalent.
-- **HTTP range requests** (RFC 7233). One download is split into parallel
+- **HTTP range requests (RFC 7233).** One download is split into parallel
   ranged requests over separate routes and reassembled by offset, so no
   reorder buffer is needed. [rangesplit.go](pkg/skysocks/rangesplit.go)
 
@@ -377,20 +380,22 @@ These come from multipath TCP, QUIC and TCP congestion control research
 - **ECF scheduling** (Lim et al., CoNEXT 2017), the default leg scheduler.
   It sends on the fastest leg unless waiting would cost more than using a
   slower one. Skywire has no congestion window, so each leg's capacity is its
-  measured rate times RTT plus an in-flight estimate.
+  measured rate times RTT, plus an estimate of the data sent on it and not
+  yet acknowledged.
   [transport_selector.go](pkg/router/transport_selector.go)
 - **OTIAS** (Yang et al.), an alternative scheduler built on the same per-leg
   estimates. [mux_scheduler.go](pkg/router/mux_scheduler.go)
-- **RACK-TLP loss detection** (RFC 8985). The retransmit threshold follows
+- **RACK-TLP loss detection (RFC 8985).** The retransmit threshold follows
   the slowest active leg's ack delay, and a tail-loss probe resends the end
   of a burst after about twice the slowest leg's RTT.
   [rack_tlp.go](pkg/router/rack_tlp.go), [sack.go](pkg/router/sack.go)
-- **Karn's rule.** Retransmitted packets never feed the RTT estimate.
-- **Shared-bottleneck detection** (RFC 8382). Legs whose one-way delays move
+- **Karn's rule.** The RTT estimate never uses a retransmitted packet.
+- **Shared-bottleneck detection (RFC 8382).** Legs whose one-way delays move
   together share an uplink further out, so they are not counted as separate
   capacity. [bottleneck.go](pkg/router/bottleneck.go)
-- **BBR's minimum RTT and application-limited rule.** A sliding minimum RTT
-  per leg, and a goodput check so queueing delay is not read as a bad leg.
+- **BBR's minimum RTT and application-limited rule.** Each leg keeps a
+  sliding minimum RTT, and a goodput check stops the scheduler from treating
+  queueing delay as a bad leg.
   [leg_rtt_window.go](pkg/router/leg_rtt_window.go)
 - **MPTCP's receive-buffer rule** (twice the sum of bandwidths times the
   largest RTT) sizes the reorder window. [route_mux.go](pkg/router/route_mux.go)
@@ -419,19 +424,19 @@ These come from multipath TCP, QUIC and TCP congestion control research
 ### Skywire Control and Data Planes
 
 [dmsg](https://github.com/skycoin/dmsg) (read "D-message") is the
-**control plane** — the always-on relay layer over which visors
-reach the public
-[Skywire Network's](https://conf.skywire.skycoin.com) discovery
-services, or a self-hosted equivalent. Skynet is the **data
-plane** — direct peer-to-peer transports between visors and the
-routes built across them.
+**control plane**. It is the always-on relay layer that visors use to
+reach the discovery services of the public
+[Skywire Network](https://conf.skywire.skycoin.com), or a self-hosted
+equivalent. Skynet is the **data plane**. It is made of the direct
+peer-to-peer transports between visors and the routes built across
+them.
 
 ### Skywire Network and Transports
 
-Direct transports between visors come in two types: **STCPR**
-(Skywire TCP Relay) and **SUDPH** (Skywire UDP Hole-punching).
-An [automatic transport creation mechanism](pkg/visor/autoconnect.go),
-enabled by default, establishes STCPR transports to
+The main direct transport types between visors are **STCPR** (Skywire
+TCP with the address resolver) and **SUDPH** (Skywire UDP with hole
+punching). [Public autoconnect](pkg/visor/autoconnect.go) is on by
+default. It creates STCPR transports to
 public visors (`skywire cli pv`, which reads service discovery at `dmsg://0204890f9def4f9a5448c2e824c6a4afc85fd1f877322320898fafdf407cc6fef7:80/api/services?type=visor`)
 and SUDPH transports to visors connected to those public visors,
 populating each visor with enough transports for multi-hop
@@ -441,39 +446,35 @@ consult the route finder service over
 
 ### Skywire Routing
 
-A route is a chain of one or more transports between visors and
-may not transit the same public key twice, preventing data loops.
-When a transport simultaneously carries data for multiple
-unrelated source/destination pairs, traffic-correlation attacks
-become correspondingly harder — compounding the per-hop visibility
-limit the routing model already imposes. Route multiplexing
-between the same endpoints is similar in concept to BitTorrent's
-piece-level parallelism.
+A route is a chain of one or more transports between visors. A route
+never passes through the same public key twice, so data cannot loop.
+When one transport carries data for many unrelated pairs of source and
+destination, an observer finds it harder to match traffic going in to
+traffic coming out. This adds to the limit the routing model already
+sets, where each hop sees only its neighbors. Route multiplexing
+between the same two endpoints resembles BitTorrent's parallel
+download of pieces.
 
 ### Skywire Visor
 
-The name 'visor' was chosen as a less ambiguous term than 'node' to
-refer to the running Skywire process. The term 'node' is typically
-reserved as a reference to the hardware on which Skywire is running,
-in this ecosystem. A Skywire visor participates in transports and
-provides an interface to applications which can be accessed over or
-consume routes. The Skywire visor can also be configured to provide a
-hypervisor web UI for remotely managing a cluster of Skywire visors /
-nodes, typically referred to as a
+Skywire calls its running process a "visor" because "node" is
+ambiguous. In this project "node" usually means the hardware that runs
+Skywire. A visor takes part in transports and gives applications
+access to routes. A visor can also serve the hypervisor web UI, which
+manages a group of visors remotely. Such a group is often called a
 [skyminer](https://www.skycoin.com/skyminer/).
 
-For running and configuring a visor see
 [docs/guides/visor.md](docs/guides/visor.md) and
-[docs/guides/configuration.md](docs/guides/configuration.md).
+[docs/guides/configuration.md](docs/guides/configuration.md) explain how
+to run and configure a visor.
 
-### Skywire Cli (command line interface)
+### Skywire CLI
 
-`skywire cli` is the primary interface to a running Skywire visor.
-Skywire cli provides an interface to generate a JSON config file for
-the Skywire visor, to control visor native applications, and to access
-data from different Skywire services.
-
-Full reference: [docs/skywire/cli/](docs/skywire/cli/README.md).
+`skywire cli` is the main interface to a running visor. It generates
+the visor's JSON config file, controls the visor's applications, and
+reads data from the Skywire services.
+[docs/skywire/cli/](docs/skywire/cli/README.md) holds the full
+reference.
 
 ### Skywire CX
 
@@ -488,60 +489,59 @@ See [cmd/cx-skywire/README.md](cmd/cx-skywire/README.md) and
 
 ### Skywire Apps
 
-Server-side apps auto-register in the
-proxy server (`skywire cli proxy list`) /
-VPN server (`skywire cli vpn list`)
-service discovery on startup; clients dial them by pubkey over a
-direct or multi-hop route.
+A proxy server or VPN server app registers itself in service discovery
+when it starts. `skywire cli proxy list` and `skywire cli vpn list` show
+the registered servers. Clients dial a server by its public key over a
+direct or multi-hop route. The operator guides cover
+[vpn](docs/guides/vpn.md), [socks5](docs/guides/socks5.md) and
+[skynet](docs/guides/skynet.md).
 
-Operator guides: [vpn](docs/guides/vpn.md), [socks5](docs/guides/socks5.md), [skynet](docs/guides/skynet.md).
+### DmsgWeb, anonymous port forwarding over DMSG
 
-### DmsgWeb – Anonymous port forwarding over DMSG
+`skywire dmsg web` (client) and `skywire dmsg web srv` (server) forward
+TCP ports over DMSG. I2P inspired the resolving SOCKS5 side. A browser
+that also goes through a Skywire SOCKS5 proxy gets both DMSG's relay
+anonymity and Skynet's multi-hop routing.
 
-`skywire dmsg web` (client) and `skywire dmsg web srv` (server)
-forward TCP ports over DMSG; the resolving SOCKS5 side was
-inspired by I2P. Chaining a browser through a Skywire SOCKS5
-proxy on top composes DMSG's relay anonymity with Skynet's
-multi-hop routing.
+### SkyNet, peer-to-peer port forwarding over Skywire
 
-### SkyNet – P2P port forwarding over Skywire
-
-SkyNet is the counterpart to DmsgWeb — port forwarding over
-Skynet routes (direct + multi-hop) rather than over a DMSG relay.
-Server-side: expose local TCP services on the visor's pubkey,
-with per-pubkey whitelisting for access control. Client-side:
-forward a remote pubkey:port to a local port. Multiple server and
-client instances run simultaneously under unique names.
-
-Operator usage: [docs/guides/skynet.md](docs/guides/skynet.md).
+SkyNet forwards ports over Skynet routes, direct or multi-hop, where
+DmsgWeb uses a DMSG relay. On the server side, a visor publishes local
+TCP services at its public key, and a whitelist of public keys controls
+access. On the client side, a visor forwards a remote `pubkey:port` to a
+local port. Several servers and clients can run at once under unique
+names. [docs/guides/skynet.md](docs/guides/skynet.md) explains how to
+use it.
 
 ## Skywire Rewards
 
-The [Skywire reward system](https://theskywirenetwork.net) is the
-distribution mechanism for [Skycoin](https://skycoin.com). Skycoin is
-not 'mined' as with other cryptocurrencies; rewards in Skycoin ($SKY)
-are distributed daily to eligible Skywire visors who meet the
-[requirements for obtaining rewards](rewards/mainnet_rules.md).
+The [Skywire reward system](https://theskywirenetwork.net) distributes
+[Skycoin](https://skycoin.com). Nobody mines Skycoin as with other
+cryptocurrencies. Instead the reward system pays Skycoin ($SKY) every
+day to the visors that meet the
+[reward requirements](rewards/mainnet_rules.md).
 
-Despite the terminology, Skywire visors do not process Skycoin
-transactions. Skywire visors do not sync the Skycoin blockchain and
-have no involvement in transaction processing. The only relationship
-between skywire and the skycoin cryptocurrency is via the reward
-system acting as the distribution mechanism for Skycoin.
+Visors do not process Skycoin transactions and do not sync the Skycoin
+blockchain. The reward system is the only link between Skywire and the
+Skycoin cryptocurrency.
 
-Set a reward address:
+To set the visor's reward account, give it a BIP44 account xpub, so
+that each reward goes to a fresh address:
+
 ```
-skywire cli reward <skycoin-address>
+skywire cli reward <account-xpub>
 ```
-Visors meeting uptime and eligibility requirements will receive daily
-skycoin rewards for up to 8 visors per location / IP address. Only
-package-based linux installations are currently supported for rewards.
+
+Up to 8 visors at one location (IP address) can each earn a reward
+share. Browser visors earn no rewards. The
+[rules](rewards/mainnet_rules.md) list every requirement, including
+uptime, the minimum version and the limit of one visor per machine.
 
 ## Documentation
 
 Every document in the repository is linked below. Long lists are folded.
 
-Command-line reference, generated from the live cobra tree:
+`skywire doc` generates the command-line reference from the live cobra tree.
 
 * [docs/skywire/](docs/skywire/README.md) — every command's `--help`,
   one markdown page per command, mirroring the subcommand hierarchy.
@@ -808,20 +808,21 @@ Further docs: [skywire wiki](https://github.com/skycoin/skywire/wiki).
 
 ## Resource usage
 
-Approximate memory footprint, read from live fleet nodes over dmsg with pprof
-(in-use heap) and, for the dmsg server, the process's peak RSS.
+These are approximate memory figures. The visor figures are the in-use
+heap, read from live fleet visors over dmsg with pprof. The dmsg server
+figure is the process's peak RSS. The measurements were taken on
+2026-10-04 on visors running v1.3.97 and v1.3.98, and on a dmsg server
+running v1.3.98-103-g960cf0872.
 
-Measured 2026-10-04 on fleet visors running v1.3.97 and v1.3.98, and on a
-dmsg server running v1.3.98-103-g960cf0872.
-
-- **Visor:** about **215 to 240 MB of live heap**, and nearly flat in the
-  number of transports: three healthy visors with 28, 29 and 232 transports
-  held 232, 237 and 216 MB. The base dominates. Its two largest fixed parts
+- **Visor.** A visor holds about **215 to 240 MB of live heap**, almost
+  regardless of its number of transports. Three healthy visors with 28, 29
+  and 232 transports held 232, 237 and 216 MB. Most of it is a fixed base. Its two largest fixed parts
   are the embedded GeoIP database behind the hypervisor's transport map
   (~59 MB) and the gzipped wasm visor the hypervisor serves (~38 MB). In June
   2026 (v1.3.66) a visor was ~110 MB plus ~90 KB per transport.
-- **dmsg server:** about **0.5 MB of RSS per connected client** (the
-  per-client noise session, yamux mux and relay stream buffers). A server with
+- **dmsg server.** A server uses about **0.5 MB of RSS per connected
+  client**, for that client's noise session, yamux mux and relay stream
+  buffers. A server with
   1213 clients peaked at 650 MB RSS, about 0.54 MB per client including its
   base. A busy relay must be sized for its peak client load. Cap a relay's
   `max_sessions` to bound its footprint and shed excess load to other servers.
@@ -830,17 +831,19 @@ dmsg server running v1.3.98-103-g960cf0872.
 
 ### Build Deps
 
-* `golang` (go 1.27 or newer, see `go.mod`) — install with your system package manager on most linux
-  distributions, or follow [go.dev/doc/install](https://go.dev/doc/install).
-  Basic setup of the `go` environment is further described
-  [here](https://github.com/skycoin/skycoin/blob/develop/INSTALLATION.md#setup-your-gopath).
-* `git` (optional)
-* `musl` and `kernel-headers-musl` or equivalent — for static
-  compilation; see [docs/guides/install.md](docs/guides/install.md).
+* The build needs `golang`, go 1.27 or newer (see `go.mod`). Most Linux
+  distributions ship it as a package, or follow
+  [go.dev/doc/install](https://go.dev/doc/install). The Skycoin
+  [installation notes](https://github.com/skycoin/skycoin/blob/develop/INSTALLATION.md#setup-your-gopath)
+  describe the basic `go` environment.
+* `git` is optional.
+* A static build needs `musl` and `kernel-headers-musl`, or an
+  equivalent. See [docs/guides/install.md](docs/guides/install.md).
 
 ### Visor Runtime Deps
 
-* `glibc` or `libc6` — unless statically compiled.
+* The visor needs `glibc` or `libc6`, unless the binary is statically
+  linked.
 
 ### Testing Deps
 
@@ -850,9 +853,9 @@ dmsg server running v1.3.98-103-g960cf0872.
 
 ## Dependency Graph
 
-Reflects skywire v1.3.98-103-g960cf0872 (commit `960cf0872`), generated 2026-10-04.
+This reflects skywire v1.3.98-103-g960cf0872 (commit `960cf0872`) on 2026-10-04.
 
-Made with [goda](https://github.com/loov/goda):
+[goda](https://github.com/loov/goda) drew the graph with this command.
 
 ```
 go run github.com/loov/goda@latest graph github.com/skycoin/skywire/... | dot -Tsvg -o docs/skywire-goda-graph.svg
@@ -862,9 +865,9 @@ go run github.com/loov/goda@latest graph github.com/skycoin/skywire/... | dot -T
 
 ## Lines of Code
 
-Reflects skywire v1.3.98-103-g960cf0872 (commit `960cf0872`), generated 2026-10-04.
+This reflects skywire v1.3.98-103-g960cf0872 (commit `960cf0872`) on 2026-10-04.
 
-Made with [gocloc](https://github.com/hhatto/gocloc) (excludes `vendor/`, `node_modules/`, `.git/`):
+[gocloc](https://github.com/hhatto/gocloc) counted the lines with this command, which leaves out `vendor/`, `node_modules/` and `.git/`.
 
 ```
 gocloc --not-match-d='(vendor|node_modules|\.git)' .
@@ -904,6 +907,6 @@ TOTAL                         5501         101000         174669        1073821
 ## License
 
 Skywire is licensed under the [GNU Affero General Public License v3.0](LICENSE)
-(AGPL-3.0-only). A commercial license is also available for use that cannot
-comply with the AGPL — see [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
+(AGPL-3.0-only). A commercial license is also available for uses that cannot
+comply with the AGPL. See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
 Third-party code under `vendor/` keeps its own license.
