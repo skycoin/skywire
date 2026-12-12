@@ -81,6 +81,15 @@ function ui2EmbedHref(href) {
 		if (e.detail.target && e.detail.target.id === 'toast') arm();
 	});
 
+	// A row's settings or options open in a panel above the list, out of sight
+	// when the list is scrolled down. Bring the panel into view.
+	document.addEventListener('htmx:afterSwap', function (e) {
+		var p = e.detail.target;
+		if (!p || (p.id !== 'app-panel' && p.id !== 'tp-panel') || !p.firstElementChild) return;
+		var top = p.getBoundingClientRect().top;
+		if (top < parseFloat(getComputedStyle(p).scrollMarginTop || '0') || top > window.innerHeight) p.scrollIntoView({ block: 'start' });
+	});
+
 	// The JSON handlers answer errors as {"error": "..."}. The text after the
 	// translated lead-in may be the API's own English.
 	document.addEventListener('htmx:responseError', function (e) {
