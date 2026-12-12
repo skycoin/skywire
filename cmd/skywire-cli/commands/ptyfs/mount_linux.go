@@ -564,6 +564,8 @@ func fillAttrFromFileInfo(fi os.FileInfo, a *fuse.Attr) {
 		a.Mode |= syscall.S_IFREG
 	}
 	a.Size = uint64(fi.Size()) //nolint:gosec // os.FileInfo.Size is int64, FUSE attr expects uint64; negative sizes don't occur for valid files
+	// sftp v3 carries no link count. 0 reads as a deleted file; 1 is what sshfs reports.
+	a.Nlink = 1
 	mtime := fi.ModTime()
 	a.Mtime = uint64(mtime.Unix())           //nolint:gosec // unix epoch fits uint64 well past year 9999
 	a.Mtimensec = uint32(mtime.Nanosecond()) //nolint:gosec // Nanosecond is [0, 1e9), fits uint32
