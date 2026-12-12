@@ -5,7 +5,7 @@ description: The skywire pty subsystem. Remote command execution, interactive sh
 
 # skywire pty, the ssh of skywire
 
-Key addressed remote access over the dmsgpty subsystem. It is noise authenticated and gated by the remote visor's dmsgpty whitelist. Commands run as the remote visor's user. Everything is under `skywire cli pty`. Use `--help` for the flags. `skywire cli dmsg scp` is the scp and `pty fs mount` is the sshfs.
+Key addressed remote access over the dmsgpty subsystem. It is noise authenticated and gated by the remote visor's dmsgpty whitelist. Commands run as the remote visor's user unless its `pty.key_access` says otherwise. Everything is under `skywire cli pty`. Use `--help` for the flags. `skywire cli dmsg scp` is the scp and `pty fs mount` is the sshfs.
 
 ## Commands
 - `pty exec <pk> -- <cmd...>` runs one command with no TTY. Stdout and stderr come back, and the remote exit code is returned. The host caps output at 16 MiB and runtime at 5 minutes. Use `-t` or `--timeout`, `-e KEY=VAL` for environment. For pipelines use `-- /bin/sh -c '<script>'`.
@@ -19,6 +19,7 @@ Key addressed remote access over the dmsgpty subsystem. It is noise authenticate
 - `pty whitelist [ls|add|rm|clear] [pk]...` lists or edits `pty.whitelist` on the running visor. Add `--via <pk>` for a remote visor and `--json` for scripts. A change applies at once with no restart. An added key can connect, and a removed key is refused on its next connection. It is written to the config and to DMSGPTYPKS in skywire.conf.
 - The visor's own key and its configured hypervisors are allowed implicitly. `ls` marks them `implicit`, and `rm` and `clear` never remove them. To take a hypervisor's access away, use `skywire cli visor hv rm <pk>`. Keys a connected hypervisor vouched for show as `implicit (transitive)`.
 - The ui2 terminal tab has the same list with add and remove.
+- `--remote-user <name>` on exec, start, shell and fs mount (saved as `remote_user`) asks the remote to run as that user. The remote allows it only if its `pty.key_access` entry for your key lists it (`user` or `users`), and only a root visor can switch. A refused or older remote answers "the remote refused to serve this key as user ..."; the reason is in the remote's log.
 - `pty.key_access` limits a key to files in one folder: `skywire cli config set pty.key_access '[{"pk":"<pk>","root":"/srv/share"}]'`. That key's mount sees the folder as `/` (os.Root, no `..` or symlink escape), and its shell and exec are refused. Keys without an entry keep full access. Add `"user":"alice"` to run a key's shell, exec and mount as that account (root visors only; the mount runs `skywire cli pty sftp-server` as that user).
 
 ## Transport

@@ -3,6 +3,7 @@ package pty
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -19,6 +20,8 @@ type KeyAccess struct {
 	// User, when set, is the account the key's shell, exec and file mount
 	// run as. Only a visor running as root can switch to another user.
 	User string
+	// Users are other accounts a client may ask for with --remote-user.
+	Users []string
 	// refused is set for an entry that failed its check, so the key gets
 	// nothing at all rather than more than the entry meant to give.
 	refused bool
@@ -46,8 +49,15 @@ func keyAccessEntryCheck(entry KeyAccess) error {
 	if entry.Root != "" && !filepath.IsAbs(entry.Root) {
 		return errors.New("pty key access root must be an absolute path: " + entry.Root)
 	}
-	_, err := runAsResolve(entry.User)
-	return err
+	for _, name := range append([]string{entry.User}, entry.Users...) {
+		if name != "" && !RemoteUserNameValid(name) {
+			return fmt.Errorf("pty key access user %q is not a valid user name", name)
+		}
+		if _, err := runAsResolve(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // KeyAccessSet replaces the per-key limits for every connection opened after
@@ -94,14 +104,19 @@ func (h *Host) keyAccessShellRefusal(pk cipher.PubKey) error {
 }
 
 // keyRunAs returns the account pk's processes run as: nil for the visor's
-// own user, or an error that refuses pk.
-func (h *Host) keyRunAs(pk cipher.PubKey) (*runAs, error) {
+// own user, or an error that refuses pk. requested is the user the client
+// asked for, or "" for the key's default.
+func (h *Host) keyRunAs(pk cipher.PubKey, requested string) (*runAs, error) {
 	entry, found := h.keyAccessOf(pk)
-	if !found {
-		return nil, nil
-	}
-	if entry.refused {
+	if found && entry.refused {
 		return nil, errKeyAccessRefused
 	}
-	return runAsResolve(entry.User)
+	name := entry.User
+	if requested != "" {
+		if !RemoteUserNameValid(requested) || !keyAccessUserAllowed(entry, found, requested) {
+			return nil, remoteUserRefusal(requested)
+		}
+		name = requested
+	}
+	return runAsResolve(name)
 }

@@ -21,16 +21,16 @@ import (
 
 // bridgeSftpDial returns a dial that opens pk's sftp subsystem through the
 // local visor. auto tries skynet first and falls back to dmsg, as pty exec does.
-func bridgeSftpDial(transport string, pk cipher.PubKey) func() (io.ReadWriteCloser, error) {
+func bridgeSftpDial(transport string, pk cipher.PubKey, user string) func() (io.ReadWriteCloser, error) {
 	return func() (io.ReadWriteCloser, error) {
 		if transport != internal.TransportAuto {
-			return bridgeSftpOpen(transport, pk)
+			return bridgeSftpOpen(transport, pk, user)
 		}
-		rwc, err := bridgeSftpOpen(internal.TransportSkynet, pk)
+		rwc, err := bridgeSftpOpen(internal.TransportSkynet, pk, user)
 		if err == nil {
 			return rwc, nil
 		}
-		rwc, derr := bridgeSftpOpen(internal.TransportDmsg, pk)
+		rwc, derr := bridgeSftpOpen(internal.TransportDmsg, pk, user)
 		if derr != nil {
 			return nil, fmt.Errorf("%v; %w", err, derr)
 		}
@@ -40,7 +40,7 @@ func bridgeSftpDial(transport string, pk cipher.PubKey) func() (io.ReadWriteClos
 
 // bridgeSftpOpen opens pk's sftp subsystem through the local visor over
 // transport, dmsg or skynet.
-func bridgeSftpOpen(transport string, pk cipher.PubKey) (io.ReadWriteCloser, error) {
+func bridgeSftpOpen(transport string, pk cipher.PubKey, user string) (io.ReadWriteCloser, error) {
 	scheme := clirpc.BridgeSchemeDmsg
 	if transport == internal.TransportSkynet {
 		scheme = clirpc.BridgeSchemePortSkynet
@@ -49,7 +49,7 @@ func bridgeSftpOpen(transport string, pk cipher.PubKey) (io.ReadWriteCloser, err
 	if err != nil {
 		return nil, fmt.Errorf("ptyfs: %s through the local visor: %w", transport, err)
 	}
-	rwc, err := pty.OpenSftpConn(conn)
+	rwc, err := pty.OpenSftpConnAs(conn, user)
 	if err != nil {
 		_ = conn.Close() //nolint:errcheck,gosec
 		if transport == internal.TransportSkynet {

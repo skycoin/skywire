@@ -50,7 +50,7 @@ func TestRunAsResolveRefusedWithoutRoot(t *testing.T) {
 	h := NewHost(nil, nil)
 	require.Error(t, h.KeyAccessSet([]KeyAccess{{PK: pk, User: "root"}}))
 	require.ErrorIs(t, h.keyAccessShellRefusal(pk), errKeyAccessRefused)
-	_, err = h.keyRunAs(pk)
+	_, err = h.keyRunAs(pk, "")
 	require.ErrorIs(t, err, errKeyAccessRefused)
 }
 
@@ -167,4 +167,62 @@ func TestRunAsSwitchesUser(t *testing.T) {
 	info, err := os.Stat(filepath.Join(shared, "made"))
 	require.NoError(t, err)
 	require.Equal(t, account.Uid, fmt.Sprint(info.Sys().(*syscall.Stat_t).Uid))
+}
+
+// execOverMux runs `id <flag>` on a host for pk, asking for remoteUser.
+func execOverMux(t *testing.T, h *Host, pk cipher.PubKey, remoteUser, flag string) (string, error) {
+	t.Helper()
+	cli := DefaultCLI()
+	cli.RemoteUser = remoteUser
+	resp, err := cli.ExecRemoteConn(sftpOverMux(t, dmsgEndpoints(h), pk), &CommandExecReq{Name: "id", Arg: []string{flag}})
+	if err != nil {
+		return "", err
+	}
+	return string(resp.Stdout), nil
+}
+
+func TestRemoteUserExecOverMux(t *testing.T) {
+	current, err := user.Current()
+	require.NoError(t, err)
+	pk, _ := cipher.GenerateKeyPair()
+	h := NewHost(nil, nil)
+	out, err := execOverMux(t, h, pk, current.Username, "-un")
+	require.NoError(t, err)
+	require.Equal(t, current.Username+"\n", out)
+	if current.Username != "root" {
+		_, err = execOverMux(t, h, pk, "root", "-un")
+		require.ErrorContains(t, err, `refused to serve this key as user "root"`)
+	}
+}
+
+// TestRemoteUserSwitchesUser runs as root with SKYWIRE_PTY_RUNAS_USER, as
+// TestRunAsSwitchesUser does. A key whose entry lists that user may ask for
+// it, and no other.
+func TestRemoteUserSwitchesUser(t *testing.T) {
+	name := os.Getenv("SKYWIRE_PTY_RUNAS_USER")
+	if name == "" || os.Geteuid() != 0 {
+		t.Skip("needs root and SKYWIRE_PTY_RUNAS_USER")
+	}
+	account, err := user.Lookup(name)
+	require.NoError(t, err)
+	pk, _ := cipher.GenerateKeyPair()
+	h := NewHost(nil, nil)
+	require.NoError(t, h.KeyAccessSet([]KeyAccess{{PK: pk, Users: []string{name}}}))
+	out, err := execOverMux(t, h, pk, name, "-u")
+	require.NoError(t, err)
+	require.Equal(t, account.Uid+"\n", out)
+	out, err = execOverMux(t, h, pk, "", "-u")
+	require.NoError(t, err)
+	require.Equal(t, "0\n", out, "without --remote-user the key keeps the visor's user")
+	_, err = execOverMux(t, h, pk, "daemon", "-u")
+	require.Error(t, err)
+
+	// A key limited to a user may not ask for root.
+	limited, _ := cipher.GenerateKeyPair()
+	require.NoError(t, h.KeyAccessSet([]KeyAccess{{PK: limited, User: name}}))
+	_, err = execOverMux(t, h, limited, "root", "-u")
+	require.Error(t, err)
+	out, err = execOverMux(t, h, limited, "", "-u")
+	require.NoError(t, err)
+	require.Equal(t, account.Uid+"\n", out)
 }

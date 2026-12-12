@@ -25,6 +25,9 @@ type CLI struct {
 	// Dial, when set, replaces dialing Net and Addr, so the same protocol
 	// can run over another connection such as the visor RPC port.
 	Dial func() (net.Conn, error) `json:"-"`
+	// RemoteUser, when set, asks a remote reached over direct TCP to run the
+	// shell or exec as that account (--remote-user).
+	RemoteUser string `json:"-"`
 }
 
 // DefaultCLI returns a CLI with default values.

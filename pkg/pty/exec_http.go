@@ -270,7 +270,7 @@ func (sw execStreamWriter) Write(p []byte) (int, error) {
 // back the chunked-encoding and trailer machinery that is the reason for
 // choosing HTTP at all.
 func handleExecStream(h *Host) connHandleFunc {
-	return func(ctx context.Context, _ *url.URL, conn net.Conn) error {
+	return func(ctx context.Context, uri *url.URL, conn net.Conn) error {
 		log := logging.MustGetLogger("dmsgpty:exec-stream")
 		if h != nil && h.dmsgC != nil {
 			if ml := h.dmsgC.MasterLogger(); ml != nil {
@@ -285,7 +285,7 @@ func handleExecStream(h *Host) connHandleFunc {
 				return refusal
 			}
 			var err error
-			if user, err = h.keyRunAs(remotePKFromCtx(ctx)); err != nil {
+			if user, err = h.keyRunAs(remotePKFromCtx(ctx), subsystemURIUser(uri)); err != nil {
 				_ = conn.Close() //nolint:errcheck
 				return err
 			}

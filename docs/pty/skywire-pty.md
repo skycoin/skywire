@@ -156,6 +156,36 @@ else accepts only its own user name here, and `config set` refuses any
 other. A shell that is already running keeps the user it started with when
 the entry changes.
 
+#### Asking for a remote user from the client
+
+Like `ssh alice@host`, a client can ask the remote to run as a given user
+with `--remote-user` on `pty exec`, `pty start`, `pty shell` and
+`pty fs mount` (also saved in a `--persist` mount as `remote_user`):
+
+```
+skywire cli pty fs mount <pk> ~/mnt/peer --remote-user alice
+skywire cli pty exec <pk> --remote-user alice -- id
+```
+
+The remote allows it only when its `pty.key_access` entry for the client's
+key lists that user, as `user` or in `users`:
+
+```
+skywire cli config set pty.key_access '[{"pk":"<pk>","users":["alice","bob"]}]'
+```
+
+Without `--remote-user` the key runs as its entry's `user`, or as the
+visor's user. A key with no entry may ask only for the visor's own user,
+and a key whose entry names a `user` may not ask for any user it does not
+list. A visor that does not run as root refuses any other user.
+
+The request names the user in the stream's request path, so a remote that
+predates this refuses it rather than serving the visor's user. The refusal
+does not carry a reason; the remote logs it. Through the local visor,
+`exec` and `start` with `--remote-user` open a bridged stream and do the
+pty handshake in the CLI. `exec --transport tcp` dialed by the visor does
+not take it; use `--via tcp://<pk>@host:port --visor-key` instead.
+
 ## Reaching the host
 
 ### Through your local visor (the common path)

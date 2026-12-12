@@ -58,6 +58,7 @@ var (
 	mountRemoteRoot string
 	mountStandalone bool
 	mountLocalUser  string
+	mountRemoteUser string
 )
 
 // mountCommandsAdd registers mount and umount on RootCmd. The init in
@@ -78,6 +79,8 @@ func mountCommandsAdd() {
 		"absolute path on the remote to expose as the mount root")
 	mountCmd.Flags().StringVar(&mountLocalUser, "local-user", "",
 		"local user that owns the mounted files instead of the user running the mount; other users may then open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)")
+	mountCmd.Flags().StringVar(&mountRemoteUser, "remote-user", "",
+		"ask the remote to serve the files as this user; the remote allows it only if its pty.key_access lists that user for your key")
 	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)
 	RootCmd.AddCommand(mountCmd, umountCmd)
 }
@@ -127,6 +130,9 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if mountRemoteUser != "" && !pty.RemoteUserNameValid(mountRemoteUser) {
+			return fmt.Errorf("ptyfs: --remote-user %q is not a valid user name", mountRemoteUser)
+		}
 		mountpoint := args[1]
 		eff, rest, err := mountTransportResolve(args[0], cmd.Flags().Changed("transport"))
 		if err != nil {
@@ -142,6 +148,7 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 				return err
 			}
 			m.LocalUser = mountLocalUser
+			m.RemoteUser = mountRemoteUser
 			return mountsSave(cmd, m)
 		}
 
@@ -177,7 +184,9 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 				return err
 			}
 			myPK, mySK := resolvePTYFSIdentity(ptyfsSK, useVisorKey)
-			dial := func() (io.ReadWriteCloser, error) { return pty.DialSftpTCP(ctx, addr, myPK, mySK, rPK) }
+			dial := func() (io.ReadWriteCloser, error) {
+				return pty.DialSftpTCP(ctx, addr, myPK, mySK, rPK, mountRemoteUser)
+			}
 			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s@%s (tcp)", rPK, addr), mountFlagOptions())
 
 		default:
@@ -199,7 +208,9 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 					return err
 				}
 				defer stop()
-				dial := func() (io.ReadWriteCloser, error) { return pty.DialSftpDmsg(ctx, dmsgC, rPK, skyenv.DmsgPtyPort) }
+				dial := func() (io.ReadWriteCloser, error) {
+					return pty.DialSftpDmsg(ctx, dmsgC, rPK, skyenv.DmsgPtyPort, mountRemoteUser)
+				}
 				return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (dmsg-standalone)", rPK), mountFlagOptions())
 			}
 
@@ -210,7 +221,7 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 			if err != nil {
 				return err
 			}
-			return runMount(ctx, bridgeSftpDial(eff, rPK), rPK, mountpoint, fmt.Sprintf("%s (via-visor %s)", rPK, eff), mountFlagOptions())
+			return runMount(ctx, bridgeSftpDial(eff, rPK, mountRemoteUser), rPK, mountpoint, fmt.Sprintf("%s (via-visor %s)", rPK, eff), mountFlagOptions())
 		}
 	},
 }
@@ -290,7 +301,7 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 		if err != nil {
 			return nil, err
 		}
-		rwc, err := pty.OpenSftpConn(conn)
+		rwc, err := pty.OpenSftpConnAs(conn, m.RemoteUser)
 		if err != nil {
 			_ = conn.Close() //nolint:errcheck,gosec
 			return nil, err
