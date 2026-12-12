@@ -2496,5 +2496,14 @@
       "log-random": "random exit",
       "log-exit-set": "exit set"
     }
+  },
+  "tour": {
+    "skip": "Skip",
+    "back": "Back",
+    "next": "Next",
+    "done": "Done",
+    "short": "Short tour",
+    "all": "All steps",
+    "launch": "Take the dashboard tour"
   }
 }

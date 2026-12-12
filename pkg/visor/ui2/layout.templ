@@ -23,7 +23,7 @@ templ Layout(title string) {
 			<link rel="stylesheet" href={ Asset("ui2.css") }/>
 			<script src={ Asset("htmx.min.js") } defer></script>
 			<script src={ Asset("ui2.js") } defer></script>
-			<script src={ Asset("hv-tour.js") } data-text={ Asset("hv-tour.md") } data-wasm?={ From(ctx).Wasm } defer></script>
+			<script src={ Asset("hv-tour.js") } data-text={ Asset(TourText(From(ctx).Lang)) } data-wasm?={ From(ctx).Wasm } data-label-skip={ T(ctx, "tour.skip") } data-label-back={ T(ctx, "tour.back") } data-label-next={ T(ctx, "tour.next") } data-label-done={ T(ctx, "tour.done") } data-label-short={ T(ctx, "tour.short") } data-label-all={ T(ctx, "tour.all") } data-label-launch={ T(ctx, "tour.launch") } defer></script>
 		</head>
 		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-failed={ T(ctx, "ui2.errors.failed") } data-request-failed={ T(ctx, "ui2.errors.request-failed") } data-hvpk={ From(ctx).HVPK }>
 			<header class="top">
