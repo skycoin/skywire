@@ -156,3 +156,21 @@ func TestDirectRouteSkipsIPv6(t *testing.T) {
 	require.NoError(t, c.setupDirectRoute(netip.MustParseAddr("2001:db8::1")))
 	require.NoError(t, c.removeDirectRoute(netip.MustParseAddr("2001:db8::1")))
 }
+
+// TestDirectRoutesUndoneOnFailure: when one direct route fails, Serve
+// returns before it defers the cleanup, so the routes added before the
+// failure must be removed by setupDirectRoutes itself.
+func TestDirectRoutesUndoneOnFailure(t *testing.T) {
+	c, rr := testClient(t)
+	c.directIPs = []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.3")}
+	failing := errors.New("route refused")
+	c.addDirect = func(ip netip.Addr) error {
+		if ip.String() == "192.0.2.3" {
+			return failing
+		}
+		rr.installed[ip.String()] = true
+		return nil
+	}
+	require.ErrorIs(t, c.setupDirectRoutes(), failing)
+	require.Empty(t, rr.installed)
+}
