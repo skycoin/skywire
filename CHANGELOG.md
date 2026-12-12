@@ -8,6 +8,29 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.119
+
+The VPN client starts again on a visor with many transports. The client
+gets one environment variable per transport remote IP, and the app's
+PROC_CONFIG variable copied all of them into one string. On a public visor
+with about 1700 transports that string passed the kernel's 128 KiB limit,
+and since the client runs in the visor's process every exec from the visor
+failed with "argument list too long". PROC_CONFIG no longer carries them.
+On Linux the client also reads the default gateway from /proc/net/route
+instead of running `ip r` through a shell. Remaining shell-outs are listed
+in #6581.
+
+In the Android app's terminal a held Backspace repeats, the on-screen
+keyboard comes up only on a tap instead of on every touch, and a long press
+selects the word under the finger with a handle at each end and the
+Copy and Paste menu above it, as in Termux.
+
+The hypervisor dashboard tour follows the UI language, and a Chinese tour
+is added.
+
+TinyGo builds for linux/386 are back, after kcp-go stopped pulling in
+assembly TinyGo cannot link.
+
 ## 1.3.118
 
 The Angular hypervisor UI, wallet and explorer are removed, and ui2 is the
