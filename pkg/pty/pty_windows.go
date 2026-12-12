@@ -163,3 +163,6 @@ func (s *Pty) SetPtySize(size *WinSize) error {
 
 	return s.pty.Resize(size.X, size.Y)
 }
+
+// runAsSet is a no-op: this platform never resolves another user.
+func (s *Pty) runAsSet(*runAs) {}

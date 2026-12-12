@@ -16,6 +16,9 @@ type KeyAccess struct {
 	// this folder as /, and its shell and exec are refused, because a shell
 	// can leave any folder.
 	Root string
+	// User, when set, is the account the key's shell, exec and file mount
+	// run as. Only a visor running as root can switch to another user.
+	User string
 	// refused is set for an entry that failed its check, so the key gets
 	// nothing at all rather than more than the entry meant to give.
 	refused bool
@@ -28,6 +31,25 @@ var (
 	errKeyAccessRefused = errors.New("this key's access entry on this visor is invalid")
 )
 
+// KeyAccessCheck returns the first problem in entries: a root that is not an
+// absolute path, or a user this visor cannot run as.
+func KeyAccessCheck(entries []KeyAccess) error {
+	for _, entry := range entries {
+		if err := keyAccessEntryCheck(entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func keyAccessEntryCheck(entry KeyAccess) error {
+	if entry.Root != "" && !filepath.IsAbs(entry.Root) {
+		return errors.New("pty key access root must be an absolute path: " + entry.Root)
+	}
+	_, err := runAsResolve(entry.User)
+	return err
+}
+
 // KeyAccessSet replaces the per-key limits for every connection opened after
 // the call. An invalid entry is kept as a refusal of its key, and the first
 // such problem is returned.
@@ -35,10 +57,10 @@ func (h *Host) KeyAccessSet(entries []KeyAccess) error {
 	var problem error
 	byPK := make(map[cipher.PubKey]KeyAccess, len(entries))
 	for _, entry := range entries {
-		if entry.Root != "" && !filepath.IsAbs(entry.Root) {
+		if err := keyAccessEntryCheck(entry); err != nil {
 			entry.refused = true
 			if problem == nil {
-				problem = errors.New("pty key access root must be an absolute path: " + entry.Root)
+				problem = err
 			}
 		}
 		byPK[entry.PK] = entry
@@ -69,4 +91,17 @@ func (h *Host) keyAccessShellRefusal(pk cipher.PubKey) error {
 		return errKeyAccessFilesOnly
 	}
 	return nil
+}
+
+// keyRunAs returns the account pk's processes run as: nil for the visor's
+// own user, or an error that refuses pk.
+func (h *Host) keyRunAs(pk cipher.PubKey) (*runAs, error) {
+	entry, found := h.keyAccessOf(pk)
+	if !found {
+		return nil, nil
+	}
+	if entry.refused {
+		return nil, errKeyAccessRefused
+	}
+	return runAsResolve(entry.User)
 }

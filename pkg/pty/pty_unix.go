@@ -27,6 +27,8 @@ type Pty struct {
 	pty *os.File
 	cmd *exec.Cmd
 	mx  sync.RWMutex
+	// runAs, when set, is the user the shell runs as.
+	runAs *runAs
 }
 
 // NewPty creates a new Pty.
@@ -110,12 +112,16 @@ func (s *Pty) Start(name string, args []string, size *WinSize, env []string) err
 	}
 
 	path := commandNameResolve(name)
+	if s.runAs != nil && name == DefaultCmd && s.runAs.shell != "" {
+		path = s.runAs.shell
+	}
 	cmd := exec.Command(path, args...) //nolint:gosec
 	if name == DefaultCmd && len(args) == 0 {
 		// A leading dash starts it as a login shell, which reads the user's profile.
 		cmd.Args[0] = "-" + filepath.Base(path)
 	}
 	cmd.Env = mergeEnv(os.Environ(), env)
+	s.runAs.apply(cmd)
 	var sz *pty.Winsize
 	var err error
 
@@ -125,7 +131,7 @@ func (s *Pty) Start(name string, args []string, size *WinSize, env []string) err
 		sz = size.PtySize()
 	}
 
-	f, err := pty.StartWithSize(cmd, sz) //nolint:gosec
+	f, err := ptyStartAs(cmd, sz, s.runAs)
 	if err != nil {
 		return err
 	}
@@ -202,11 +208,15 @@ func commandNameResolve(name string) string {
 // passwdShell is the login shell /etc/passwd gives the user running this
 // process, or "" where there is none.
 func passwdShell() string {
+	return passwdShellOf(strconv.Itoa(os.Getuid()))
+}
+
+// passwdShellOf is the login shell /etc/passwd gives uid, or "".
+func passwdShellOf(uid string) string {
 	passwd, err := os.ReadFile("/etc/passwd")
 	if err != nil {
 		return ""
 	}
-	uid := strconv.Itoa(os.Getuid())
 	for _, line := range strings.Split(string(passwd), "\n") {
 		fields := strings.Split(line, ":")
 		if len(fields) == 7 && fields[2] == uid {
@@ -214,4 +224,43 @@ func passwdShell() string {
 		}
 	}
 	return ""
+}
+
+// runAsSet makes the next Start run as r.
+func (s *Pty) runAsSet(r *runAs) {
+	s.mx.Lock()
+	s.runAs = r
+	s.mx.Unlock()
+}
+
+// ptyStartAs starts cmd on a new pty like pty.StartWithSize. When r is set
+// it first gives r the terminal device, as sshd does, so tools that open
+// it by name work for that user.
+func ptyStartAs(cmd *exec.Cmd, sz *pty.Winsize, r *runAs) (*os.File, error) {
+	if r == nil {
+		return pty.StartWithSize(cmd, sz) //nolint:gosec
+	}
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer tty.Close() //nolint:errcheck
+	if err := os.Chown(tty.Name(), int(r.uid), int(r.gid)); err != nil {
+		_ = ptmx.Close() //nolint:errcheck
+		return nil, err
+	}
+	if sz != nil {
+		if err := pty.Setsize(ptmx, sz); err != nil {
+			_ = ptmx.Close() //nolint:errcheck
+			return nil, err
+		}
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+	cmd.SysProcAttr.Setsid = true
+	cmd.SysProcAttr.Setctty = true
+	if err := cmd.Start(); err != nil {
+		_ = ptmx.Close() //nolint:errcheck
+		return nil, err
+	}
+	return ptmx, nil
 }

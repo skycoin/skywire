@@ -201,7 +201,8 @@ type Pty struct {
 	Whitelist []cipher.PubKey `json:"whitelist"`
 
 	// KeyAccess limits whitelisted keys on this visor. A key with a root may
-	// use files only, inside that folder (`cli config set pty.key_access`).
+	// use files only, inside that folder. A key with a user runs as that
+	// account (`cli config set pty.key_access`).
 	KeyAccess []PtyKeyAccess `json:"key_access,omitempty"`
 
 	// SshListen, when non-empty, brings up a direct-TCP entry point
@@ -1355,6 +1356,9 @@ func (v1 *V1) UpdateHostBridge(hb *HostBridgeConfig) error {
 type PtyKeyAccess struct {
 	PK   cipher.PubKey `json:"pk"`
 	Root string        `json:"root,omitempty"`
+	// User runs the key's shell, exec and file mount as that account. Only a
+	// visor running as root can switch to another user.
+	User string `json:"user,omitempty"`
 }
 
 // UpdatePtyKeyAccess replaces the per-key limits and flushes the config.

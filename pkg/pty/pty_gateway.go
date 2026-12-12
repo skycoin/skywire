@@ -44,6 +44,8 @@ type CommandReq struct {
 // LocalPtyGateway is the gateway to a local pty.
 type LocalPtyGateway struct {
 	ses *Pty
+	// runAs, when set, is the user Exec runs commands as.
+	runAs *runAs
 }
 
 // NewPtyGateway creates a new gateway to a local pty.

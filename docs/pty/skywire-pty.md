@@ -133,6 +133,29 @@ refuses that key everything until the entry is fixed. Under TinyGo,
 `os.Root` checks paths lexically, so a symlink swapped in during a request
 is not caught there.
 
+#### Running a key as another user
+
+A visor that runs as root gives every whitelisted key root's shell and
+files. The `user` field of a `pty.key_access` entry runs that key as
+another account instead:
+
+```
+skywire cli config set pty.key_access '[{"pk":"<pk>","user":"alice"}]'
+```
+
+The key's shell, exec and file mount then run with alice's uid, gid and
+groups, in her home directory with her `HOME`, `USER` and `LOGNAME`. The
+shell is her login shell, and her terminal device is given to her as sshd
+does. The file mount runs in a child process, the visor binary's hidden
+`skywire cli pty sftp-server` started as alice, so that binary must be
+executable by her. `user` and `root` can be combined: the key then gets
+only that folder, as alice, and no shell.
+
+Only a visor running as root can switch users. A visor running as anyone
+else accepts only its own user name here, and `config set` refuses any
+other. A shell that is already running keeps the user it started with when
+the entry changes.
+
 ## Reaching the host
 
 ### Through your local visor (the common path)

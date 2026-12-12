@@ -143,11 +143,11 @@ var liveConfigFieldTable = []liveConfigField{
 		},
 	}, {
 		Path: "pty.key_access",
-		Desc: "per-key limits on this visor's pty, [{pk,root}]: a key with a root may use files only, inside that folder",
+		Desc: "per-key limits on this visor's pty, [{pk,root,user}]: root limits a key to files in that folder, user runs it as that account",
 		apply: func(v *Visor, _ string, nv reflect.Value) error {
 			entries, ok := nv.Interface().([]visorconfig.PtyKeyAccess)
 			if !ok {
-				return errors.New("pty.key_access must be a list of {pk, root}")
+				return errors.New("pty.key_access must be a list of {pk, root, user}")
 			}
 			return v.setPtyKeyAccessLive(entries)
 		},

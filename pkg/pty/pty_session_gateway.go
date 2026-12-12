@@ -25,6 +25,8 @@ import (
 type sessionPtyGateway struct {
 	h     *Host
 	owner cipher.PubKey
+	// runAs, when set, is the user the shell and Exec run as.
+	runAs *runAs
 
 	mu   sync.Mutex
 	sess *ptySession
@@ -68,6 +70,7 @@ func (g *sessionPtyGateway) start(req *CommandReq) (string, error) {
 		return "", ErrPtyAlreadyRunning
 	}
 	p := NewPty()
+	p.runAsSet(g.runAs)
 	if err := p.Start(req.Name, req.Arg, req.Size, req.Env); err != nil {
 		return "", err
 	}
@@ -172,7 +175,7 @@ func (g *sessionPtyGateway) Ping(_, _ *struct{}) error { return nil }
 // persistent session (it spawns its own os/exec.Cmd and never touches the
 // session's pty), so it delegates to the stateless LocalPtyGateway impl.
 func (g *sessionPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) error {
-	return (&LocalPtyGateway{}).Exec(req, resp)
+	return (&LocalPtyGateway{runAs: g.runAs}).Exec(req, resp)
 }
 
 // detach releases this gateway's follower without killing the shell. The host
