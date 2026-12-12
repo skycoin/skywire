@@ -1131,8 +1131,8 @@ github.com/skycoin/skycoin/src/wallet/sweep
 github.com/skycoin/skycoin/src/wallet/sweep/plan
 github.com/skycoin/skycoin/src/wallet/xpubwallet
 github.com/skycoin/skycoin/templates
-# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261211134820-98e2a948c9f3
-## explicit; go 1.27.4
+# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261212162735-fb2744dbaf14
+## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx/t0-cx-compiler-sourceargs
 github.com/skycoin/skycoin-cx/t0-cx-core-assert
 github.com/skycoin/skycoin-cx/t0-cx-core-digest
@@ -1185,7 +1185,6 @@ github.com/skycoin/skycoin-cx/t4-cx-runtime-printer
 github.com/skycoin/skycoin-cx/t5-cx-compiler-partialparsing
 github.com/skycoin/skycoin-cx/t5-cx-library-cxshellopcodes
 github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes
-github.com/skycoin/skycoin-cx/t5-cx-runtime-chain
 github.com/skycoin/skycoin-cx/t5-cx-runtime-core
 github.com/skycoin/skycoin-cx/t6-cx-library-graphics
 github.com/skycoin/skycoin-cx/t7-cx-runtime-libraries

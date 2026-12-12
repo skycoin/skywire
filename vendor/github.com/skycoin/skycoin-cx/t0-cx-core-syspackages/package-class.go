@@ -14,8 +14,6 @@ type PackageClass struct {
 	// PackageClassCommandGroups are the host command groups of
 	// docs/Sandbox.md section 2 that the package maps to.
 	PackageClassCommandGroups []PackageHostCommandGroupName
-	// PackageClassChainAllowed is true when chain mode accepts the package.
-	PackageClassChainAllowed bool
 	// PackageClassNamesProposed are the import paths proposed in
 	// docs/Libraries.md. Nothing uses them yet.
 	PackageClassNamesProposed []PackageImportPathText

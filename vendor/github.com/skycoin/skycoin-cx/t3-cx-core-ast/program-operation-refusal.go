@@ -27,7 +27,7 @@ func (prgrm *CXProgram) CXProgramOperationRefused() int {
 		if code == 0 || library == 0 || prgrm.ProgramOperationsEnabled.OpcodeSetContains(code) {
 			continue
 		}
-		// A seeded source draws the same numbers on every run (chain mode).
+		// A seeded source draws the same numbers on every run.
 		if library == opcodetable.LibraryCodeRandom && prgrm.ProgramRandomSource != nil {
 			continue
 		}

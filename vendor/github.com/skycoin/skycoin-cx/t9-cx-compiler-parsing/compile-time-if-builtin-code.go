@@ -8,7 +8,7 @@ const (
 	compileTimeIfBuiltinCodeOperatingSystem compileTimeIfBuiltinCode = iota
 	compileTimeIfBuiltinCodeArchitecture
 	compileTimeIfBuiltinCodeExecutor
-	compileTimeIfBuiltinCodeChainMode
+	compileTimeIfBuiltinCodeHostIndependent
 	compileTimeIfBuiltinCodeVersion
 	compileTimeIfBuiltinCodeLibraryEnabled
 	compileTimeIfBuiltinCodeCount

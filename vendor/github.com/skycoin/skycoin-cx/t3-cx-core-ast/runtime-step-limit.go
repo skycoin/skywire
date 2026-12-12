@@ -5,7 +5,7 @@ import (
 )
 
 // RuntimeStepLimit is the value of a run that reached its step limit, the
-// step_limit of a chain spec, see docs/Chain.md.
+// ProgramStepLimit the host set.
 type RuntimeStepLimit struct {
 	RuntimeStepLimitSteps uint64
 }

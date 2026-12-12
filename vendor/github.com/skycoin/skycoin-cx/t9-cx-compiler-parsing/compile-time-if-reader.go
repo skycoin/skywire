@@ -124,8 +124,8 @@ func (reader *compileTimeIfReader) operandRead() (compileTimeIfValue, string) {
 // if section of LanguageGuide.md.
 func (reader *compileTimeIfReader) builtinRead(builtin compileTimeIfBuiltinCode) (compileTimeIfValue, string) {
 	target := reader.pass.program.CxIrState.CxIrStateCompileTarget
-	if compileTimeIfBuiltinHostFacts[builtin] && target.CompileTargetChain {
-		return compileTimeIfValue{}, compileTimeIfChainRefusal(builtin)
+	if compileTimeIfBuiltinHostFacts[builtin] && target.CompileTargetHostIndependent {
+		return compileTimeIfValue{}, compileTimeIfHostIndependentRefusal(builtin)
 	}
 	text := func(targetText string, fallback string) (compileTimeIfValue, string) {
 		if targetText == "" {
@@ -140,8 +140,8 @@ func (reader *compileTimeIfReader) builtinRead(builtin compileTimeIfBuiltinCode)
 		return text(string(target.CompileTargetArch), runtime.GOARCH)
 	case compileTimeIfBuiltinCodeExecutor:
 		return text(string(target.CompileTargetExecutor), "auto")
-	case compileTimeIfBuiltinCodeChainMode:
-		return compileTimeIfValue{valueKind: compileTimeIfKindBool, valueTruth: target.CompileTargetChain}, ""
+	case compileTimeIfBuiltinCodeHostIndependent:
+		return compileTimeIfValue{valueKind: compileTimeIfKindBool, valueTruth: target.CompileTargetHostIndependent}, ""
 	case compileTimeIfBuiltinCodeVersion:
 		return compileTimeIfValue{valueKind: compileTimeIfKindInteger, valueInteger: opcodetable.LanguageVersionCurrent}, ""
 	}
@@ -163,7 +163,7 @@ func (reader *compileTimeIfReader) builtinRead(builtin compileTimeIfBuiltinCode)
 		return argument, fmt.Sprintf("cx.LibraryEnabled(%q) names no library", argument.valueUnquotedText)
 	}
 	prgrm := reader.pass.program
-	enabled := !target.CompileTargetChain && (prgrm.ProgramLibrariesEnabled[library.LibraryCode] || prgrm.ProgramOperationsEnabled.OpcodeSetLibraryAny(library.LibraryCode))
+	enabled := !target.CompileTargetHostIndependent && (prgrm.ProgramLibrariesEnabled[library.LibraryCode] || prgrm.ProgramOperationsEnabled.OpcodeSetLibraryAny(library.LibraryCode))
 	return compileTimeIfValue{valueKind: compileTimeIfKindBool, valueTruth: enabled}, ""
 }
 

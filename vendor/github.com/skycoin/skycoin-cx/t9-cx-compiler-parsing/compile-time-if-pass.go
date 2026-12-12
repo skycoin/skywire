@@ -195,9 +195,10 @@ func (pass *compileTimeIfPass) braceMatch(open int, end int) (int, bool) {
 }
 
 // conditionCheckUntaken checks a condition inside a branch not taken, which
-// is not evaluated: it may not read a fact of the host in a chain program.
+// is not evaluated: it may not read a fact of the host in a host independent
+// program.
 func (pass *compileTimeIfPass) conditionCheckUntaken(condition [2]int) {
-	if !pass.program.CxIrState.CxIrStateCompileTarget.CompileTargetChain {
+	if !pass.program.CxIrState.CxIrStateCompileTarget.CompileTargetHostIndependent {
 		return
 	}
 	for i := condition[0]; i+2 < condition[1]; i++ {
@@ -205,7 +206,7 @@ func (pass *compileTimeIfPass) conditionCheckUntaken(condition [2]int) {
 			continue
 		}
 		if builtin, found := compileTimeIfBuiltinCodeFind(pass.tokens[i+2].constTokenText); found && compileTimeIfBuiltinHostFacts[builtin] {
-			pass.errorAt(pass.tokens[i].constTokenStart, compileTimeIfChainRefusal(builtin))
+			pass.errorAt(pass.tokens[i].constTokenStart, compileTimeIfHostIndependentRefusal(builtin))
 		}
 	}
 }

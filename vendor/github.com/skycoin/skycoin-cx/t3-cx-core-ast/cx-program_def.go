@@ -147,14 +147,14 @@ type CXProgram struct {
 	// set by ProgramStdinInit, see skycoin/cx#110. Nil reads as end of input.
 	ProgramStdin *bufio.Reader
 
-	// ProgramRandomSource is the source of the rand opcodes, seeded by a chain
-	// from the hash of the state a step starts from, see docs/Chain.md. Nil
+	// ProgramRandomSource is the source of the rand opcodes, seeded by a host
+	// that needs the same numbers on every run. Nil
 	// takes the global source of math/rand.
 	ProgramRandomSource *rand.ChaCha8
 
 	// ProgramStepLimit is the most steps a run may take, 0 for no limit, and
 	// ProgramStepCount the steps taken. A step is one expression of the old
-	// loop that is not a line marker, see docs/Chain.md.
+	// loop that is not a line marker.
 	ProgramStepLimit uint64
 	ProgramStepCount uint64
 

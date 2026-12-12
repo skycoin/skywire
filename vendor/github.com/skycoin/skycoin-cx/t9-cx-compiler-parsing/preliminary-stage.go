@@ -197,9 +197,9 @@ func Preliminarystage(srcStrs []string, srcNames []ast.CXSourceFilePathText) (in
 					importPath := syspackages.PackageImportPathText(sourceLine[match[len(match)-2]:match[len(match)-1]])
 					// Checking if the package of `importPath` already exists and if it's not a standard library package.
 					if _, err := partialparsing.Program.PackageGet(preliminaryImportIdent(partialparsing.Program, importPath)); err != nil && !syspackages.ImportBuiltin(importPath) && !partialparsing.Program.CXProgramImportFailed(preliminaryImportIdent(partialparsing.Program, importPath)) {
-						if partialparsing.Program.CxIrState.CxIrStateCompileTarget.CompileTargetChain {
-							// A chain program is the files it names, never CXPATH of the host (docs/Chain.md).
-							preliminaryImportFailed(partialparsing.Program, importPath, partialparsing.Program.CXProgramSourceFileIntern(srcNames[i]), lineno, match[len(match)-2], "a chain program gives the files of every package it imports")
+						if partialparsing.Program.CxIrState.CxIrStateCompileTarget.CompileTargetSourcesClosed {
+							// The host gave every file of the program, so CXPATH is never read.
+							preliminaryImportFailed(partialparsing.Program, importPath, partialparsing.Program.CXProgramSourceFileIntern(srcNames[i]), lineno, match[len(match)-2], "the program is the files it was given, so every package it imports must be one of them")
 							continue
 						}
 						importDirectoryText := filepath.Join(preliminarySourcePath(partialparsing.Program), string(importPath))

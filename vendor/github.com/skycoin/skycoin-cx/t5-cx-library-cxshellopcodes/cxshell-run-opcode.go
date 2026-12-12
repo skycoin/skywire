@@ -6,7 +6,7 @@ package cxshellopcodes
 // The cxshell system library, sys/cxshell, runs a shell script inside the
 // executor on the file backing of the run (decision D172). It starts no
 // process and reads no host path, environment or clock, but it is a library
-// like osproc, off unless the run enables it, and chain mode refuses it.
+// like osproc, off unless the run enables it.
 
 import (
 	"context"

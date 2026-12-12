@@ -14,10 +14,10 @@ var compileTimeIfKindNames = [...]string{"bool", "integer", "str"}
 
 // compileTimeIfBuiltinTexts is the name a program writes after cx. for each
 // built-in.
-var compileTimeIfBuiltinTexts = [compileTimeIfBuiltinCodeCount]string{"OS", "ARCH", "Executor", "ChainMode", "Version", "LibraryEnabled"}
+var compileTimeIfBuiltinTexts = [compileTimeIfBuiltinCodeCount]string{"OS", "ARCH", "Executor", "HostIndependent", "Version", "LibraryEnabled"}
 
 // compileTimeIfBuiltinHostFacts are the built-ins whose value depends on the
-// host or the build, which a chain program may not read.
+// host or the build, which a host independent program may not read.
 var compileTimeIfBuiltinHostFacts = [compileTimeIfBuiltinCodeCount]bool{
 	compileTimeIfBuiltinCodeOperatingSystem: true,
 	compileTimeIfBuiltinCodeArchitecture:    true,
@@ -101,9 +101,10 @@ func compileTimeIfConstantsRead(sources []string) map[compileTimeIfConstKey]*com
 	return constants
 }
 
-// compileTimeIfChainRefusal is the error of a host fact in a chain program.
-func compileTimeIfChainRefusal(builtin compileTimeIfBuiltinCode) string {
-	return "a chain program cannot read cx." + compileTimeIfBuiltinTexts[builtin] + " in #if, which depends on the host, as every node must compile the same program"
+// compileTimeIfHostIndependentRefusal is the error of a host fact in a host
+// independent program.
+func compileTimeIfHostIndependentRefusal(builtin compileTimeIfBuiltinCode) string {
+	return "a host independent program cannot read cx." + compileTimeIfBuiltinTexts[builtin] + " in #if, which depends on the host"
 }
 
 // compileTimeIfLiteralInteger reads an integer literal with or without a
