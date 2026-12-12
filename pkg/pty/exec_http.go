@@ -278,6 +278,13 @@ func handleExecStream(h *Host) connHandleFunc {
 			}
 		}
 
+		if h != nil {
+			if refusal := h.keyAccessShellRefusal(remotePKFromCtx(ctx)); refusal != nil {
+				_ = conn.Close() //nolint:errcheck
+				return refusal
+			}
+		}
+
 		srv := newExecStreamServer(execStreamHandler(ctx, log))
 
 		// Close the conn on ctx-cancel so a host shutdown tears the session

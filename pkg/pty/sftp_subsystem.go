@@ -10,11 +10,9 @@
 // implicitly trust them for filesystem access, mirroring OpenSSH's
 // default where sshd grants both unless explicitly subsystem-restricted.
 //
-// Mount-side concerns (read-only, chroot, allow-list of paths) are out
-// of scope for v1 and belong in a follow-up that adds subsystem-level
-// policy hooks shared between exec/pty/sftp. Until then the served root
-// is the host process's filesystem view as it would be over ssh; the
-// dmsgpty_whitelist gate is the operator's lever.
+// A key with a KeyAccess root is served only that folder (serveSftpRoot,
+// key_access.go). Every other whitelisted key gets the host process's
+// filesystem view, as it would over ssh.
 package pty
 
 import (
@@ -23,6 +21,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 
 	"github.com/pkg/sftp"
 
@@ -41,6 +40,16 @@ func handleSftp(h *Host) connHandleFunc {
 		if h.dmsgC != nil {
 			if ml := h.dmsgC.MasterLogger(); ml != nil {
 				log = ml.PackageLogger("dmsgpty:sftp")
+			}
+		}
+
+		if entry, found := h.keyAccessOf(remotePKFromCtx(ctx)); found {
+			if entry.refused {
+				_ = conn.Close() //nolint:errcheck
+				return errKeyAccessRefused
+			}
+			if entry.Root != "" {
+				return serveSftpRoot(ctx, log, conn, entry.Root)
 			}
 		}
 
@@ -70,4 +79,33 @@ func handleSftp(h *Host) connHandleFunc {
 		}
 		return nil
 	}
+}
+
+// serveSftpRoot serves one sftp session limited to rootPath, for a key whose
+// KeyAccess names a folder.
+func serveSftpRoot(ctx context.Context, log logging.FieldLogger, conn net.Conn, rootPath string) error {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		log.WithError(err).Warn("sftp: key access root cannot be opened.")
+		_ = conn.Close() //nolint:errcheck
+		return errors.Join(errSftpRootMissing, err)
+	}
+	defer root.Close() //nolint:errcheck
+
+	srv := sftp.NewRequestServer(conn, newSftpRootHandlers(root))
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = srv.Close() //nolint:errcheck
+		case <-done:
+		}
+	}()
+	defer close(done)
+
+	if err := srv.Serve(); err != nil && !errors.Is(err, io.EOF) {
+		log.WithError(err).Debug("sftp: Serve returned with error.")
+		return err
+	}
+	return nil
 }

@@ -945,6 +945,10 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	// by id. Default TTL (0 → host default). The GC sweeper is started in the
 	// pty AppFunc where it has a serving-lifetime ctx.
 	host.SetPersistentSessions(conf.PersistentSessions, 0)
+	// An invalid entry refuses its key everything until it is fixed.
+	if err := host.KeyAccessSet(ptyKeyAccessOf(conf.KeyAccess)); err != nil {
+		log.WithError(err).Error("pty.key_access has an invalid entry; that key is refused.")
+	}
 	// Expose the Host on the visor so the RPC layer can drive Exec
 	// directly (see pkg/visor/rpc_visor.go DmsgPtyExec). Without this
 	// the integrated `skywire cli dmsg pty exec` path is forced

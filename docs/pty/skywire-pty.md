@@ -113,6 +113,26 @@ skywire app pty exec whitelist                      --cliaddr /tmp/pty.sock   # 
 
 To persist across restarts, use `skywire cli pty whitelist` instead.
 
+#### Limiting a key to one folder
+
+By default a whitelisted key gets everything the visor's user has: a
+shell, exec and the whole filesystem over `pty fs mount`. `pty.key_access`
+limits a key to file access inside one folder:
+
+```
+skywire cli config set pty.key_access '[{"pk":"<pk>","root":"/srv/share"}]'
+```
+
+For that key the visor serves `/srv/share` as `/` of its file mount, through
+Go's `os.Root`, so `..` and symlinks cannot leave the folder. Its shell
+(`pty start`, `pty shell`) and exec are refused, because a shell can leave
+any folder. The change applies to the next connection. Keys without an
+entry keep full access. An entry whose root is not an absolute path is
+refused when it is set; if one reaches the config another way, the visor
+refuses that key everything until the entry is fixed. Under TinyGo,
+`os.Root` checks paths lexically, so a symlink swapped in during a request
+is not caught there.
+
 ## Reaching the host
 
 ### Through your local visor (the common path)

@@ -53,6 +53,7 @@ Fields applied LIVE today — everything else is restart-required:
   log_level                          visor log level (trace|debug|info|warn|error|fatal|panic|none)
   persistent_transports              transports the visor re-dials until they exist
   pty.whitelist                      PKs allowed to use this visor's pty, sftp and RPC besides its hypervisors
+  pty.key_access                     per-key limits on this visor's pty, [{pk,root}]: a key with a root may use files only, inside that folder
   pty_fs_mounts                      peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only}] (`cli pty fs mounts`)
   reward_address                     skycoin address rewards are paid to (durable store is <local_path>/reward.txt, not this json)
   routing.calculate_routes           calculate routes locally instead of asking the route finder

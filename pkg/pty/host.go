@@ -51,6 +51,10 @@ type Host struct {
 	// wedges.
 	execMu   sync.Mutex
 	execPool map[execKey]*pooledExec
+
+	// keyAccess holds the per-key limits, see key_access.go.
+	keyAccessMu sync.RWMutex
+	keyAccess   map[cipher.PubKey]KeyAccess
 }
 
 // NewHost creates a new pty.Host with a given dmsg.Client and
@@ -472,6 +476,9 @@ func handleWhitelist(h *Host) handleFunc {
 func handlePty(h *Host) handleFunc {
 	//	return func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error {
 	return func(ctx context.Context, _ *url.URL, rpcS *rpc.Server) error {
+		if refusal := h.keyAccessShellRefusal(remotePKFromCtx(ctx)); refusal != nil {
+			return refusal
+		}
 		// Persistent path: back the gateway with a registry-tracked session
 		// whose pump keeps the shell alive across a dropped stream. On
 		// connection teardown we DETACH (keep the shell) instead of Stop

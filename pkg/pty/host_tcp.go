@@ -211,7 +211,8 @@ func (h *Host) serveTCPConn(
 	log.Debug("dmsgpty-tcp: stream accepted.")
 
 	nc := &noiseNetConn{Conn: conn, rw: rw, rPK: rPK}
-	h.serveConn(ctx, log, mux, nc)
+	// The handlers read the remote key from ctx for its KeyAccess limits.
+	h.serveConn(withRemotePK(ctx, rPK), log, mux, nc)
 }
 
 // noiseNetConn adapts a noise.ReadWriter back to net.Conn so the

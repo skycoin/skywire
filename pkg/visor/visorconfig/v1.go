@@ -200,6 +200,10 @@ type Pty struct {
 	CLIAddr   string          `json:"cli_address"`
 	Whitelist []cipher.PubKey `json:"whitelist"`
 
+	// KeyAccess limits whitelisted keys on this visor. A key with a root may
+	// use files only, inside that folder (`cli config set pty.key_access`).
+	KeyAccess []PtyKeyAccess `json:"key_access,omitempty"`
+
 	// SshListen, when non-empty, brings up a direct-TCP entry point
 	// for the dmsgpty / dmsgscp / dmsgcat protocols, separate from the
 	// dmsg-overlay path. Listening address in net.Listen format —
@@ -1341,6 +1345,25 @@ type HostBridgeForwardConfig struct {
 func (v1 *V1) UpdateHostBridge(hb *HostBridgeConfig) error {
 	v1.mu.Lock()
 	v1.HostBridge = hb
+	v1.mu.Unlock()
+
+	return v1.flush(v1)
+}
+
+// PtyKeyAccess limits one whitelisted key. Root is an absolute folder: the
+// key's file mount sees it as /, and its shell and exec are refused.
+type PtyKeyAccess struct {
+	PK   cipher.PubKey `json:"pk"`
+	Root string        `json:"root,omitempty"`
+}
+
+// UpdatePtyKeyAccess replaces the per-key limits and flushes the config.
+func (v1 *V1) UpdatePtyKeyAccess(entries []PtyKeyAccess) error {
+	v1.mu.Lock()
+	if v1.Pty == nil {
+		v1.Pty = &Pty{}
+	}
+	v1.Pty.KeyAccess = entries
 	v1.mu.Unlock()
 
 	return v1.flush(v1)

@@ -19,6 +19,7 @@ Key addressed remote access over the dmsgpty subsystem. It is noise authenticate
 - `pty whitelist [ls|add|rm|clear] [pk]...` lists or edits `pty.whitelist` on the running visor. Add `--via <pk>` for a remote visor and `--json` for scripts. A change applies at once with no restart. An added key can connect, and a removed key is refused on its next connection. It is written to the config and to DMSGPTYPKS in skywire.conf.
 - The visor's own key and its configured hypervisors are allowed implicitly. `ls` marks them `implicit`, and `rm` and `clear` never remove them. To take a hypervisor's access away, use `skywire cli visor hv rm <pk>`. Keys a connected hypervisor vouched for show as `implicit (transitive)`.
 - The ui2 terminal tab has the same list with add and remove.
+- `pty.key_access` limits a key to files in one folder: `skywire cli config set pty.key_access '[{"pk":"<pk>","root":"/srv/share"}]'`. That key's mount sees the folder as `/` (os.Root, no `..` or symlink escape), and its shell and exec are refused. Keys without an entry keep full access.
 
 ## Transport
 Exec, start, shell, fs and `dmsg scp` take `--transport auto|dmsg|skynet|tcp`. A target can also select it: `dmsg://<pk>`, `skynet://<pk>` or `tcp://<pk>@host:port`. A scheme that disagrees with `--transport` is an error.
