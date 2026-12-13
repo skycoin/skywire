@@ -414,6 +414,11 @@ func (g *bridgeGroupRPC) FileFetch(ctx context.Context, f bridge.GroupFile, limi
 				if int64(len(out.Body)) > limit {
 					return bridge.ErrMediaTooLarge
 				}
+				// skychat serves a file it is still receiving, short or empty,
+				// so a body under the posted size has not arrived yet.
+				if len(out.Body) == 0 || int64(len(out.Body)) < f.Size {
+					continue
+				}
 				_, err := dst.Write(out.Body)
 				return err
 			case http.StatusNotFound:
