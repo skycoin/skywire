@@ -7,7 +7,7 @@ require (
 	github.com/0magnet/afero v1.15.1-0.20261208045428-0071938b85ac
 	github.com/0magnet/ansifilter-go v0.0.1-0.20261209192623-4f6fb10146aa
 	github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340
-	github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7
+	github.com/0magnet/bbolt v1.5.1-0.20261213113410-23493f068377
 	github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf
 	github.com/0magnet/bottle v0.0.1-0.20261210171325-9462206cff50
 	github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
