@@ -2121,7 +2121,14 @@
     "transports": {
       "throughput": "Throughput",
       "remove-all": "Remove all",
-      "remove-all-confirm": "Remove every transport of this visor? Persistent ones may be created again shortly."
+      "remove-all-confirm": "Remove every transport of this visor? Persistent ones may be created again shortly.",
+      "port": "Transport port:",
+      "port-info": "One port that every transport type shares. 0 lets each type choose its own port. The visor uses a new port after it restarts.",
+      "port-save": "Save",
+      "port-saved": "Saved. Restart the visor to use the new port.",
+      "port-invalid": "The port must be a number from 0 to 65535.",
+      "forward-port": "Behind a router, forward port {{ port }}, both TCP and UDP, to this computer.",
+      "forward-set-port": "Behind a router, set a transport port here and forward it, both TCP and UDP, to this computer. A computer connected straight to the internet needs no port."
     },
     "route-viz": "Route visualizer",
     "alerts": {

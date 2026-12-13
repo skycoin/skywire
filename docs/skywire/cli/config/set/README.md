@@ -15,7 +15,7 @@ addressed by NAME rather than array position, and so is an embedded service
   skywire cli config set is_public=true
   skywire cli config set 'launcher.apps[skysocks].auto_start=false'
   skywire cli config set 'embedded_services[setup-node].log_level=info' --restart
-  skywire cli config set transport.transport_port=7777 routing.min_hops=1
+  skywire cli config set transport.transport_port=7800 routing.min_hops=1
   skywire cli config set log_level=debug --json
   skywire cli config set --via dmsg://<pk> is_public=true
 

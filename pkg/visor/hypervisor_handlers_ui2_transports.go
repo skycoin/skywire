@@ -3,7 +3,10 @@ package visor
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -40,6 +43,7 @@ func (hv *Hypervisor) ui2TransportsRoutes(r *httputil.Router) {
 		return ui2CallAPI(w, r, hv.putIsPublic(), isPublicResp{Public: r.FormValue("on") != ""})
 	}, "transports.changes-made"))
 	r.Put("/visors/{pk}/transports/persistent", hv.ui2TransportWrite(ui2SetPersistent, "transports.changes-made"))
+	r.Put("/visors/{pk}/transports/port", hv.ui2TransportWrite(ui2SetTransportPort, "ui2.transports.port-saved"))
 }
 
 func ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Transports {
@@ -64,10 +68,12 @@ func ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Transports {
 		var c struct {
 			Transport struct {
 				PublicAutoconnect bool `json:"public_autoconnect"`
+				TransportPort     int  `json:"transport_port"`
 			} `json:"transport"`
 		}
 		if json.Unmarshal(raw, &c) == nil {
 			t.Autoconnect = c.Transport.PublicAutoconnect
+			t.TransportPort = c.Transport.TransportPort
 		}
 	}
 	if len(errs) > 0 {
@@ -98,8 +104,23 @@ func (hv *Hypervisor) ui2TransportWrite(op ui2TransportOp, done string) http.Han
 			return
 		}
 		t := ui2LoadTransports(ctx, r)
-		hv.render(w, r, ui2.TransportsBody(t), ui2.TransportsSummary(t, true), ui2.Toast(hv.ui2T(r, done), false))
+		hv.render(w, r, ui2.TransportsBody(t), ui2.TransportsSummary(t, true), ui2.TransportsPort(t, true), ui2.Toast(hv.ui2T(r, done), false))
 	})
+}
+
+// ui2SetTransportPort saves transport.transport_port. The visor binds the new
+// port after it restarts, which the toast tells the user.
+func ui2SetTransportPort(hv *Hypervisor, w http.ResponseWriter, r *http.Request, ctx *httpCtx) bool {
+	port, err := strconv.Atoi(strings.TrimSpace(r.FormValue("port")))
+	if err != nil || port < 0 || port > 65535 {
+		httputil.WriteJSON(w, r, http.StatusBadRequest, errors.New(hv.ui2T(r, "ui2.transports.port-invalid")))
+		return false
+	}
+	if _, err := ctx.API.SetConfigFields(map[string]json.RawMessage{"transport.transport_port": json.RawMessage(strconv.Itoa(port))}); err != nil {
+		httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
+		return false
+	}
+	return true
 }
 
 // ui2TransportAdd adds a transport and, when asked, makes it persistent.

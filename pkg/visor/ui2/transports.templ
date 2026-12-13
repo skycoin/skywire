@@ -30,6 +30,7 @@ templ TransportsPage(t Transports) {
 			</form>
 		</details>
 		@TransportsSummary(t, false)
+		@TransportsPort(t, false)
 		<div id="tp-panel"></div>
 		<div id="tp-view" data-labels>
 			<div class="bar">
@@ -64,6 +65,32 @@ templ TransportsSummary(t Transports, oob bool) {
 			<dt title={ T(ctx, "node.details.transports-info.is-public-info") }>{ T(ctx, "node.details.transports-info.is-public") }</dt>
 			<dd>@toggle(t.url("/public"), t.Public, T(ctx, "node.details.transports-info.is-public-info"))</dd>
 		</dl>
+	</div>
+}
+
+// TransportsPort sets the shared transport port and says which port a router
+// must forward. It stays out of the poll, so a refresh cannot clear the input.
+templ TransportsPort(t Transports, oob bool) {
+	<div
+		id="tp-port"
+		if oob {
+			hx-swap-oob="true"
+		}
+	>
+		<form class="form tp-port" hx-put={ t.url("/port") } hx-target="#tp-body" hx-swap="outerHTML" hx-include="#tp-view">
+			<label title={ T(ctx, "ui2.transports.port-info") }>
+				{ T(ctx, "ui2.transports.port") }
+				<input type="number" name="port" min="0" max="65535" value={ itoa(t.TransportPort) }/>
+			</label>
+			<button class="btn sm" type="submit">{ T(ctx, "ui2.transports.port-save") }</button>
+		</form>
+		if t.Public {
+			if t.TransportPort > 0 {
+				<p class="small dim">{ T(ctx, "ui2.transports.forward-port", "port", itoa(t.TransportPort)) }</p>
+			} else {
+				<p class="small dim">{ T(ctx, "ui2.transports.forward-set-port") }</p>
+			}
+		}
 	</div>
 }
 

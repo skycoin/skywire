@@ -2121,7 +2121,14 @@
     "transports": {
       "throughput": "吞吐量",
       "remove-all": "全部移除",
-      "remove-all-confirm": "移除此 Visor 的所有传输？持久传输可能很快会被重新创建。"
+      "remove-all-confirm": "移除此 Visor 的所有传输？持久传输可能很快会被重新创建。",
+      "port": "传输端口：",
+      "port-info": "所有传输类型共用的一个端口。0 表示每种类型各自选择端口。节点重启后使用新端口。",
+      "port-save": "保存",
+      "port-saved": "已保存。重启节点后使用新端口。",
+      "port-invalid": "端口必须是 0 到 65535 之间的数字。",
+      "forward-port": "如果在路由器后面，请在路由器上把端口 {{ port }}（TCP 和 UDP）转发到这台电脑。",
+      "forward-set-port": "如果在路由器后面，请在这里设置传输端口，并在路由器上把它（TCP 和 UDP）转发到这台电脑。直接连接互联网的电脑不需要端口。"
     },
     "route-viz": "路由可视化",
     "alerts": {
