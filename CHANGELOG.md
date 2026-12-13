@@ -8,6 +8,33 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.120
+
+Visors on 32-bit ARM start again. Since v1.3.118 they stopped at startup
+with "panic: unaligned 64-bit atomic operation" in the bbolt database
+library, which kept a 64-bit counter off an 8-byte boundary on 32-bit
+platforms. The crash stopped Raspberry Pi boards on the 32-bit Raspberry Pi OS.
+The bbolt fork now keeps the counter aligned and tests for it (#6603).
+
+An operator can limit a whitelisted pty key to file access in one folder,
+and the key can run as another local user (#6591, #6592, #6593, #6594, #6595).
+A saved pty fs mount is open to local users, and its files belong to the
+user who mounted it (#6584, #6585, #6586).
+
+The dashboard sets the transport port beside the public switch, and it
+names the port to forward on the router (#6599). The VPN server changes
+in every form of the --srv setting (#6587). The VPN client adds no direct
+route for an IPv6 address, and it removes the routes it already added
+when one fails (#6589, #6590).
+
+In skychat a history page requests the pictures it shows (#6600). The
+Telegram bridge waits for the whole attachment before it relays one. It
+redials the visor after a name lookup finds the connection shut down
+(#6601, #6602).
+
+This release updates all Go modules and moves to webtransport-go v0.14
+(#6597, #6598). The README now uses plain sentences (#6596).
+
 ## 1.3.119
 
 The VPN client starts again on a visor with many transports. The client
