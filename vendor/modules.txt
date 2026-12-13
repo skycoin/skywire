@@ -18,7 +18,7 @@ github.com/0magnet/ansifilter-go/ansifilter
 # github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340
 ## explicit; go 1.26.2
 github.com/0magnet/audioprism-go/pkg/spectrogram
-# github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7
+# github.com/0magnet/bbolt v1.5.1-0.20261213113410-23493f068377
 ## explicit; go 1.26.0
 github.com/0magnet/bbolt
 github.com/0magnet/bbolt/errors
