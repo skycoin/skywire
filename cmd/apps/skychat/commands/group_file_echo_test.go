@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +176,65 @@ func TestMediaInline(t *testing.T) {
 		if got := mediaInline(name); got != want {
 			t.Errorf("mediaInline(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// TestHistoryPhotoIsPulledWhenShown: a picture older than the arrival window,
+// such as one in history synced after a fresh install, is requested when a
+// history page shows it. A held file, a document and a page past the cap are
+// not.
+func TestHistoryPhotoIsPulledWhenShown(t *testing.T) {
+	withLifecycleEnv(t)
+	pulls := make(chan string, 64)
+	old := clipPull
+	clipPull = func(_ cipher.PubKey, id, _ string) { pulls <- id }
+	t.Cleanup(func() { clipPull = old })
+
+	bridge, _ := cipher.GenerateKeyPair()
+	row := func(id, name, url string) map[string]any {
+		r := map[string]any{"sender_pk": bridge.Hex(), "file_id": id, "file_name": name, "file_size": int64(9000)}
+		if url != "" {
+			r["file_url"] = url
+		}
+		t.Cleanup(func() { clearRequestedFile(id) })
+		return r
+	}
+	rows := []map[string]any{
+		row("old-photo", "tg-photo-20261201-101500.jpg", ""),
+		row("held-photo", "tg-photo-20261201-101600.jpg", "/files/held-photo.jpg"),
+		row("old-doc", "notes.pdf", ""),
+		{"sender_pk": bridge.Hex(), "text": "plain line"},
+	}
+	for i := 0; i < historyPullMax+5; i++ {
+		rows = append(rows, row(fmt.Sprintf("bulk-%d", i), "tg-photo-bulk.jpg", ""))
+	}
+	got := map[string]bool{}
+	drain := func(want int) {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for n := 0; n < want; n++ {
+			select {
+			case id := <-pulls:
+				if got[id] {
+					t.Fatalf("%s was pulled twice", id)
+				}
+				got[id] = true
+			case <-deadline:
+				t.Fatalf("pulled %d files, want %d", n, want)
+			}
+		}
+		select {
+		case id := <-pulls:
+			t.Fatalf("pulled %s past the cap", id)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	pullHistoryMedia(rows)
+	drain(historyPullMax)
+	// Loading the page again asks for the rest, and nothing twice.
+	pullHistoryMedia(rows)
+	drain(historyPullMax + 5 + 1 - historyPullMax)
+	if !got["old-photo"] || got["held-photo"] || got["old-doc"] {
+		t.Fatalf("wrong files pulled: %v", got)
 	}
 }

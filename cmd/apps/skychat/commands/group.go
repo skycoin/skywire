@@ -1280,6 +1280,7 @@ func groupItemHandler() http.HandlerFunc {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			pullHistoryMedia(out)
 			writeJSON(w, out)
 
 		default:
