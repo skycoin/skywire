@@ -46,7 +46,9 @@ type Transports struct {
 	Types       []string
 	Autoconnect bool
 	Public      bool
-	Err         string
+	// TransportPort is transport.transport_port from the config, 0 when unset.
+	TransportPort int
+	Err           string
 }
 
 // Online is the number of transports that are up.
