@@ -716,6 +716,10 @@ document.addEventListener('DOMContentLoaded', function () {
 	// swapped, and a pill counts the new messages waiting below.
 	var fromEnd = 0, prevTop = 0, height = 0, first = true, swapped = false, last = {}, hash = {}, lastSeen = '', held = false, heldPoke = 0;
 	function logAway(l) { return l.scrollHeight - l.scrollTop - l.clientHeight >= 40; }
+	// logMoving is a scroll in progress. A swap then would cut a fling short,
+	// so the next poll brings the messages instead.
+	var scrolledAt = 0;
+	function logMoving() { return Date.now() - scrolledAt < 700; }
 	function logPicked(l) {
 		var s = window.getSelection && window.getSelection();
 		return !!(s && !s.isCollapsed && s.rangeCount && (l.contains(s.anchorNode) || l.contains(s.focusNode)));
@@ -797,6 +801,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (rc.verb === 'get') {
 			var h = (e.detail.xhr && e.detail.xhr.getResponseHeader('X-UI2-Hash')) || '';
 			if (last[key] === resp) { e.detail.shouldSwap = false; hash[key] = h; return; }
+			if (logMoving()) { e.detail.shouldSwap = false; return; }
 			if (logAway(l) || logPicked(l)) {
 				// The room list and pins still update out of band.
 				e.detail.swapOverride = 'none';
@@ -839,10 +844,13 @@ document.addEventListener('DOMContentLoaded', function () {
 		first = false;
 		down();
 	}
+	// down walks every message, so a fast scroll runs it once a frame, not
+	// once an event, which made scrolling drag on a phone.
+	var downFrame = 0;
 	document.addEventListener('scroll', function (e) {
 		if (!e.target || e.target.id !== 'chat-log') return;
-		down();
-		heldRelease();
+		scrolledAt = Date.now();
+		if (!downFrame) downFrame = requestAnimationFrame(function () { downFrame = 0; down(); heldRelease(); });
 		clearTimeout(posTimer);
 		posTimer = setTimeout(posSave, 150);
 	}, true);
@@ -1379,7 +1387,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		}, 180);
 	});
 
-	// Messages: a right click or long press opens a message's menu, and
+	// Messages: a right click, or a tap on a touch screen, opens a message's menu, and
 	// Select picks several to copy, forward or delete together.
 	function msgText(m) {
 		var t = m.querySelector('.tg-text:not(.tg-deleted)');
@@ -1396,7 +1404,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		setTimeout(function () { t.className = ''; }, 1500);
 	}
 	function copyText(s) { if (s && navigator.clipboard) navigator.clipboard.writeText(s).then(flash); }
-	var menuMsg = null, msgTimer = 0, msgPressed = false;
+	var menuMsg = null, msgPressed = false;
 	function msgMenu() { return document.getElementById('chat-msg-menu'); }
 	function msgMenuClose() {
 		var m = msgMenu();
@@ -1418,29 +1426,44 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (first) first.focus();
 	}
 	function msgAt(t) { return t.closest && t.closest('#chat-log .tg-msg[data-msg]:not([data-msg=""])'); }
+	// On a touch screen a tap opens the menu, as in Telegram's phone app, and
+	// a long press is left to the browser, which selects text with it.
+	var touchLast = false, msgTap = null;
+	document.addEventListener('pointerdown', function (e) { touchLast = e.pointerType === 'touch'; }, { passive: true, capture: true });
 	document.addEventListener('contextmenu', function (e) {
 		var msg = msgAt(e.target);
-		if (!msg || selecting() || String(window.getSelection())) return;
+		if (!msg || touchLast || selecting() || String(window.getSelection())) return;
 		e.preventDefault();
 		var x = e.clientX, y = e.clientY;
 		if (!x && !y) { var b = msg.getBoundingClientRect(); x = b.left + 24; y = b.top + 24; }
 		msgMenuOpen(msg, x, y);
 	});
+	function msgTapTarget(msg, t) {
+		var c = t.closest && t.closest('a, button, input, textarea, select, label, img, video, audio, canvas, summary, [hx-get], [hx-post], [data-act]');
+		return !(c && msg.contains(c));
+	}
 	document.addEventListener('touchstart', function (e) {
 		var msg = e.touches.length === 1 && msgAt(e.target);
 		msgPressed = false;
-		clearTimeout(msgTimer);
-		if (!msg || selecting()) return;
+		msgTap = null;
+		if (!msg || selecting() || !msgTapTarget(msg, e.target)) return;
 		var t = e.touches[0];
-		msgTimer = setTimeout(function () {
-			msgPressed = true;
-			if (navigator.vibrate) navigator.vibrate(10);
-			msgMenuOpen(msg, t.clientX, t.clientY);
-		}, 500);
+		msgTap = { msg: msg, x: t.clientX, y: t.clientY, at: Date.now() };
 	}, { passive: true });
-	['touchend', 'touchmove', 'touchcancel'].forEach(function (n) {
-		document.addEventListener(n, function () { clearTimeout(msgTimer); }, { passive: true });
-	});
+	document.addEventListener('touchmove', function (e) {
+		if (!msgTap) return;
+		var t = e.touches[0];
+		if (Math.abs(t.clientX - msgTap.x) > 10 || Math.abs(t.clientY - msgTap.y) > 10) msgTap = null;
+	}, { passive: true });
+	document.addEventListener('touchcancel', function () { msgTap = null; }, { passive: true });
+	document.addEventListener('touchend', function () {
+		var tap = msgTap;
+		msgTap = null;
+		if (!tap || Date.now() - tap.at > 400 || String(window.getSelection())) return;
+		msgPressed = true;
+		if (menuMsg) { msgMenuClose(); return; }
+		msgMenuOpen(tap.msg, tap.x, tap.y);
+	}, { passive: true });
 	document.addEventListener('keydown', function (e) {
 		var m = msgMenu();
 		if (!m || m.hidden) return;

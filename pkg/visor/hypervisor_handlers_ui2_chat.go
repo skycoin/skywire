@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -341,6 +342,12 @@ func (hv *Hypervisor) ui2ChatRooms(api visorapi.API, c ui2.Chat, group string) u
 		pks = append(pks, m.SenderPK.Hex())
 		if c.Group != nil && m.GroupID == group {
 			c.GMsgs = append(c.GMsgs, m)
+		}
+	}
+	if c.Group != nil {
+		c.GMsgs = ui2GroupMsgsWithHistory(api, group, c.GMsgs)
+		for _, m := range c.GMsgs {
+			pks = append(pks, m.SenderPK.Hex())
 		}
 	}
 	var members []string
@@ -1064,4 +1071,32 @@ func ui2ChatJoinArgs(field string) visorapi.GroupJoinArgs {
 		return visorapi.GroupJoinArgs{Invite: v}
 	}
 	return visorapi.GroupJoinArgs{Address: v}
+}
+
+// ui2GroupHistoryShown is how many stored messages the open room loads
+// besides the inbox, which keeps only what arrived since the visor started.
+const ui2GroupHistoryShown = 200
+
+// ui2GroupMsgsWithHistory adds the room's newest stored messages to the
+// inbox ones and orders all of them by the time they were posted. Sorting
+// by arrival put a message backfilled today below newer ones.
+func ui2GroupMsgsWithHistory(api visorapi.API, group string, inbox []visorapi.GroupMessage) []visorapi.GroupMessage {
+	stored, err := api.GroupHistory(group, ui2GroupHistoryShown)
+	if err != nil {
+		stored = nil
+	}
+	seen := make(map[string]bool, len(stored)+len(inbox))
+	out := make([]visorapi.GroupMessage, 0, len(stored)+len(inbox))
+	for _, list := range [][]visorapi.GroupMessage{stored, inbox} {
+		for _, m := range list {
+			k := m.SenderPK.Hex() + "|" + strconv.FormatInt(m.TS.UnixNano(), 10) + "|" + m.Text
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, m)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TS.Before(out[j].TS) })
+	return out
 }
