@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/rpc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/skychat/bridge"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -152,5 +154,35 @@ func TestBridgeFileFetchWaitsForWholeFile(t *testing.T) {
 	var out bytes.Buffer
 	if err := g.FileFetch(context.Background(), bridge.GroupFile{ID: "shot", Name: "s.png", Size: 6, SenderPK: pk}, 100, &out); err != nil || out.String() != "pixels" {
 		t.Fatalf("fetched %q, %v", out.String(), err)
+	}
+}
+
+// bridgeProfileVisor answers ProfileFetch with err.
+type bridgeProfileVisor struct {
+	visorapi.API
+	err error
+}
+
+func (v *bridgeProfileVisor) ProfileFetch(cipher.PubKey) (visorapi.Profile, error) {
+	return visorapi.Profile{Name: "Ywena"}, v.err
+}
+
+func (v *bridgeProfileVisor) Close() error { return nil }
+
+// TestBridgeProfileNameResetsDeadClient: after the visor RPC connection
+// shut down, every name lookup failed and Telegram showed members by their
+// short key. A shut-down connection is dropped so the next lookup redials,
+// and a peer that is only offline keeps the connection.
+func TestBridgeProfileNameResetsDeadClient(t *testing.T) {
+	key, _ := cipher.GenerateKeyPair()
+	pk := key.Hex()
+	offline := &bridgeProfileVisor{err: errors.New("peer offline")}
+	g := &bridgeGroupRPC{groupID: "g1", api: offline}
+	if _, err := g.ProfileName(context.Background(), pk); err == nil || g.api == nil {
+		t.Fatalf("an offline peer dropped the client: err %v", err)
+	}
+	g.api = &bridgeProfileVisor{err: rpc.ErrShutdown}
+	if _, err := g.ProfileName(context.Background(), pk); err == nil || g.api != nil {
+		t.Fatalf("a shut-down connection was kept: err %v", err)
 	}
 }

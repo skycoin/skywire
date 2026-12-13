@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/rpc"
 	"net/url"
 	"os"
 	"os/signal"
@@ -333,6 +334,9 @@ func (g *bridgeGroupRPC) ProfileName(_ context.Context, pk string) (string, erro
 	}
 	p, err := api.ProfileFetch(key)
 	if err != nil {
+		if errors.Is(err, rpc.ErrShutdown) {
+			g.reset(api)
+		}
 		return "", err
 	}
 	return p.Name, nil
