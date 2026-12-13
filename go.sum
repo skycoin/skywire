@@ -67,8 +67,6 @@ github.com/0magnet/ansifilter-go v0.0.1-0.20261209192623-4f6fb10146aa h1:2WhsnPH
 github.com/0magnet/ansifilter-go v0.0.1-0.20261209192623-4f6fb10146aa/go.mod h1:QnLLIHo9iYnvlZ03gSH5tSrpfbIep2fJU2iTX+GA1f8=
 github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340 h1:2SUn8uyIG3xoptenYx31ApO7rsYhWn6WTSWhxgs/55s=
 github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340/go.mod h1:UtesDqbC8/2xkzf5OXxX/xfjSG7h6aCeZVrm23V1PHo=
-github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7 h1:9a7SfXmiqCTJqQmdMTu8C+12n5NIRs/zlQqdgZQDpu4=
-github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7/go.mod h1:N+N7Z/3Srw8SiNpvPdN1Y5AFuHClZw0k0+H3F4fq/p0=
 github.com/0magnet/bbolt v1.5.1-0.20261213113410-23493f068377 h1:xdq6B4ryUdDH1YvBWs/RR+k5ux2qaOwHj5Br1nEoHPQ=
 github.com/0magnet/bbolt v1.5.1-0.20261213113410-23493f068377/go.mod h1:N+N7Z/3Srw8SiNpvPdN1Y5AFuHClZw0k0+H3F4fq/p0=
 github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf h1:8loCRR5zpFciDp/cTm8K1zAki4jElVtslgxf3xytE54=
