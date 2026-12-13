@@ -8493,9 +8493,16 @@
           : this.isVideoMessage(file) ? t('Video message') : name;
         const sub = this._fileRefused(file) ? this._fileRefusalText(file)
           : file.status === 'failed' ? t('transfer failed') : sizeStr;
-        const dl = urlAttr
-          ? `<a class="file-dl" href="${urlAttr}" download="${nameAttr}" title="${t('Download')}">${icon('download', 18)}</a>`
-          : '';
+        // Without the bytes the same spot asks the sender for them, so the
+        // card says it can be fetched without opening the message menu.
+        let dl = '';
+        if (urlAttr) {
+          dl = `<a class="file-dl" href="${urlAttr}" download="${nameAttr}" title="${t('Download')}">${icon('download', 18)}</a>`;
+        } else if (file.from && file.id && !file.local) {
+          dl = `<a class="file-dl" href="#" role="button" title="${t('Re-request file')}" aria-label="${t('Re-request file')}"
+              data-from="${this.escapeAttr(file.from)}" data-fid="${this.escapeAttr(file.id)}" data-fname="${nameAttr}"
+              onclick="app.requestFile(this); return false">${icon('download', 18)}</a>`;
+        }
         return `<div class="file-card">
             <div class="file-icon">${icon('paperclip', 22)}</div>
             <div class="file-meta">
