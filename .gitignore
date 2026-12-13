@@ -187,3 +187,4 @@ docs/playground/wasm_exec.js
 
 # The cx build core archive scripts/cx-core-archive.sh writes for release builds
 vendor/github.com/skycoin/skycoin-cx/t11-cx-command-cx/build_cores/build_cores.tar.zst
+/test-32bit.log
