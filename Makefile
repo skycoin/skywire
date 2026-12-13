@@ -630,8 +630,9 @@ test-32bit: ## Run the packages that use 64-bit atomics under a 32-bit GOARCH, w
 	# offsets differ only by word size, so a 386 run reproduces what an armhf
 	# visor does — and 386 test binaries are static and run on an amd64 host,
 	# which arm ones do not. Declaring such counters atomic.Int64/Uint64 is the
-	# fix; this is how the ones that were not get found.
-	CGO_ENABLED=0 GOARCH=386 go test  ./pkg/transport/... ./pkg/router/... ./pkg/dmsg/... ./pkg/logging/... ./pkg/vpn/... ./pkg/httpauthclient/... ./pkg/metricsutil/...
+	# fix; this is how the ones that were not get found. It covers the whole
+	# tree, since a dependency can break it too (bbolt in v1.3.118, #6603).
+	CGO_ENABLED=0 GOARCH=386 go test -short -timeout=25m -mod=vendor -tags no_ci ./internal/... ./pkg/... ./cmd/...
 
 test-windows: ## Run tests on windows
 	${OPTS} go test ${TEST_OPTS_WINDOWS} ./internal/... ./pkg/... ./cmd/skywire-cli... ./cmd/skywire-visor... ./cmd/skywire... ./cmd/apps...
