@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -601,7 +602,38 @@ var (
 	_ fs.NodeRenamer    = (*sftpNode)(nil)
 	_ fs.NodeReadlinker = (*sftpNode)(nil)
 	_ fs.NodeSetattrer  = (*sftpNode)(nil)
+	_ fs.NodeStatfser   = (*sftpNode)(nil)
 )
+
+// statfsNameMax is NAME_MAX on Linux, reported when the remote cannot say.
+const statfsNameMax = 255
+
+// Statfs reports the remote filesystem's statvfs. Without it go-fuse leaves
+// every field zero, and file managers then reject any new name as too long.
+func (n *sftpNode) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
+	out.NameLen = statfsNameMax
+	out.Bsize = 4096
+	out.Frsize = 4096
+	var st *sftp.StatVFS
+	if err := n.root.do(func(c *sftp.Client) (err error) {
+		st, err = c.StatVFS(n.remotePath())
+		return err
+	}); err != nil || st == nil {
+		return 0
+	}
+	out.Blocks, out.Bfree, out.Bavail = st.Blocks, st.Bfree, st.Bavail
+	out.Files, out.Ffree = st.Files, st.Ffree
+	if st.Frsize > 0 && st.Frsize <= math.MaxUint32 {
+		out.Frsize = uint32(st.Frsize) //nolint:gosec // bounded above
+	}
+	if st.Bsize > 0 && st.Bsize <= math.MaxUint32 {
+		out.Bsize = uint32(st.Bsize) //nolint:gosec // bounded above
+	}
+	if st.Namemax > 0 && st.Namemax <= math.MaxUint32 {
+		out.NameLen = uint32(st.Namemax) //nolint:gosec // bounded above
+	}
+	return 0
+}
 
 func (n *sftpNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	rel := n.childRelPath(name)
