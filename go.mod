@@ -31,7 +31,7 @@ require (
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936
-	github.com/0magnet/webrtc/v4 v4.2.30
+	github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0
 	github.com/0magnet/websh v0.0.1-0.20261212205740-d6f8a3b33137
 	github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
 	github.com/0magnet/winbox-go v0.0.1-0.20261212205422-d0e02034f264
