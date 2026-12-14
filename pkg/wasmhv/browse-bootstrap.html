@@ -486,7 +486,9 @@
     window.__mb.topStatus = res && res.status;
     window.__mb.topLen = (res && res.body) ? res.body.byteLength : 0;
     if (!res || res.error) { window.__mb.err = (res && res.error) || 'no response'; fail('mesh: ' + ((res && res.error) || 'no response')); return; }
-    if ((res.status | 0) >= 400) { fail('mesh: HTTP ' + res.status); return; }
+    // An error status with a page is shown as the site sent it, as any browser
+    // does: a 429 from a search engine is its CAPTCHA page, not a dead end.
+    if ((res.status | 0) >= 400 && !(res.body && res.body.byteLength)) { fail('mesh: HTTP ' + res.status); return; }
     // Success: the route is up and the page arrived — finish the checklist, clear
     // the auto-retry budget, then replace the shell with the real page ON THIS
     // ORIGIN. Subresources it requests are relative/absolute to B and the SW handles them.
