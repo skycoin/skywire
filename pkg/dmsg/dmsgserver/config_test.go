@@ -21,7 +21,7 @@ func TestGenerateDefaultConfig(t *testing.T) {
 	assert.Equal(t, dmsgserver.DefaultConfigPath, c.Path)
 	assert.False(t, c.PubKey.Null(), "PubKey should be populated")
 	assert.False(t, c.SecKey.Null(), "SecKey should be populated")
-	assert.NotEmpty(t, c.Discovery, "Discovery URL should be set")
+	assert.NotEmpty(t, c.DiscoveryDmsg, "dmsg discovery URL should be set")
 	assert.Equal(t, "127.0.0.1:8081", c.PublicAddress)
 	assert.Equal(t, ":8081", c.LocalAddress)
 	assert.Equal(t, ":8082", c.HTTPAddress)
@@ -89,4 +89,31 @@ func TestWSTLS_OffByDefault(t *testing.T) {
 	if strings.Contains(string(zb), "ws_tls_address") {
 		t.Fatalf("ws_tls_address must be omitempty; got %s", zb)
 	}
+}
+
+// TestGeneratedConfigRoundTripHasDiscoveryDmsg writes a config the way
+// config gen does, reads it back as start does, and checks that the
+// deployment it registers with carries a dmsg discovery key.
+func TestGeneratedConfigRoundTripHasDiscoveryDmsg(t *testing.T) {
+	var gen dmsgserver.Config
+	dmsgserver.GenerateDefaultConfig(&gen)
+	raw, err := json.Marshal(gen)
+	require.NoError(t, err)
+
+	var c dmsgserver.Config
+	require.NoError(t, json.Unmarshal(raw, &c))
+	deps := c.NormalizedDeployments()
+	require.Len(t, deps, 1)
+	assert.False(t, dmsgserver.PKFromDmsgURL(deps[0].DiscoveryDmsg).Null(), "discovery_dmsg %q", deps[0].DiscoveryDmsg)
+}
+
+// TestOldGeneratedConfigStillStarts reads the shape v1.3.120 config gen
+// wrote: the dmsg:// URL under discovery and "dmsg": null.
+func TestOldGeneratedConfigStillStarts(t *testing.T) {
+	raw := `{"dmsg": null, "discovery": "dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80"}`
+	var c dmsgserver.Config
+	require.NoError(t, json.Unmarshal([]byte(raw), &c))
+	deps := c.NormalizedDeployments()
+	require.Len(t, deps, 1)
+	assert.False(t, dmsgserver.PKFromDmsgURL(deps[0].DiscoveryDmsg).Null(), "discovery_dmsg %q", deps[0].DiscoveryDmsg)
 }
