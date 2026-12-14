@@ -121,8 +121,8 @@ github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d h1:PD556/F46
 github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d/go.mod h1:Lo6dEOjpVn+ra0q7gNWsvxxcd/SUF7Pg3dkRhykOScI=
 github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936 h1:g9wpVsl/gZAIFnzLJpAlvWoZBfx9i1pY8l9NzjnzwcY=
 github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936/go.mod h1:3bDNh9rnhLlVNfUdCogA4rkKly5gq7f07mk9QVPZdhA=
-github.com/0magnet/webrtc/v4 v4.2.30 h1:ROzuk9wGom06e3n0o0ps/ndXt53pKJD0vc1hnkW7GH8=
-github.com/0magnet/webrtc/v4 v4.2.30/go.mod h1:7rxAbdHoW8d/RoEj66+ENHegNHYXxT7Au7ZYAwt0hEQ=
+github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0 h1:rcRSmH20taHFULjp7onXGTXf+NBlBMIKNpofLDIGrcE=
+github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0/go.mod h1:b7u8Ctr9SF5vzt63malNunn8a010CUyWygKhKPMYS38=
 github.com/0magnet/websh v0.0.1-0.20261212205740-d6f8a3b33137 h1:RuFUw7W9BK1dUBU9pRhdNZV+2F7AN1jflClrhhGZTEc=
 github.com/0magnet/websh v0.0.1-0.20261212205740-d6f8a3b33137/go.mod h1:4Y6kriC2lrUXaHZTh90X8j/ZMDM0wWw/I+2XJE/oros=
 github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9 h1:U/tgLaBB/YB+c5GBv9NvCOarQgk4qa018musgrXYVMw=
