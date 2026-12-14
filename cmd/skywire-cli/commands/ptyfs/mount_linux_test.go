@@ -86,6 +86,11 @@ func TestMountLocalUserOwnsFiles(t *testing.T) {
 		}, 10*time.Second, 50*time.Millisecond, "mount %q", tc.localUser)
 		require.Equal(t, tc.uid, st.Uid, "uid with local user %q", tc.localUser)
 		require.Equal(t, uint32(0o600), st.Mode&0o777)
+		// A file manager refuses every new name when statfs reports NameLen 0.
+		var sfs syscall.Statfs_t
+		require.NoError(t, syscall.Statfs(dir, &sfs))
+		require.Positive(t, sfs.Namelen, "statfs name length")
+		require.Positive(t, sfs.Blocks, "statfs blocks from the remote statvfs")
 		// The file manager asks access() before it lists a folder. The owner of
 		// the 0700 folder may list it; anyone else is refused by the mode.
 		err := syscall.Access(filepath.Join(dir, "private"), unix.R_OK|unix.X_OK)
