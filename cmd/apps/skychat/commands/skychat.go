@@ -103,8 +103,10 @@ var (
 	persistWhitelistFile string
 	persistSeedCount     int
 
-	// historyStore is nil when persistence is disabled.
-	historyStore history.Store
+	// historyStore keeps the chat history: on disk with --persist, else in
+	// memory for the life of the process. historyOnDisk says which.
+	historyStore  history.Store
+	historyOnDisk bool
 
 	// runtime counters surfaced via /status — single mutex covers
 	// all of them since they're updated in lockstep with sse hub
@@ -903,17 +905,21 @@ func RunSkychat(ctx context.Context, args []string) error {
 
 	if persistEnabled {
 		if err := openHistoryStore(); err != nil {
-			appLog("Failed to open history store: %v — continuing in ephemeral mode", err)
+			appLog("Failed to open history store: %v — keeping history in memory only", err)
 		} else {
-			defer func() {
-				if historyStore != nil {
-					if err := historyStore.Close(); err != nil {
-						appLog("history store close: %v", err)
-					}
-				}
-			}()
+			historyOnDisk = true
 		}
 	}
+	if historyStore == nil {
+		historyStore = openMemoryHistory()
+	}
+	defer func() {
+		if historyStore != nil {
+			if err := historyStore.Close(); err != nil {
+				appLog("history store close: %v", err)
+			}
+		}
+	}()
 
 	hub = newSSEHub()
 
@@ -1724,7 +1730,7 @@ func historyPeersHandler(w http.ResponseWriter, _ *http.Request) {
 //	peers                PKs of the active_peer_conns. Same
 //	                     chat-app-layer caveat — these are NOT the
 //	                     visor's dmsg session list.
-//	persistence_enabled  history store is initialized
+//	persistence_enabled  history is kept on disk (--persist)
 //	pairing_enabled      pair-control sub-protocol is on
 //	frame_proto_version  on-the-wire chat-frame version (diagnose
 //	                     staggered-deploy version skew before it
@@ -1804,7 +1810,7 @@ func statusHandler(w http.ResponseWriter, _ *http.Request) {
 		"sse_subscribers":         subscriberCount,
 		"active_peer_conns":       connCount,
 		"peers":                   peers,
-		"persistence_enabled":     historyStore != nil,
+		"persistence_enabled":     historyOnDisk,
 		"pairing_enabled":         pairEnable,
 		"frame_proto_version":     frameProtoVersion,
 		"schema_version":          schemaVersion,
@@ -2117,4 +2123,18 @@ func ipcSignalLoop(client ipcConn) {
 
 	}
 	client.Close()
+}
+
+// openMemoryHistory is the history of a run without --persist, so the chat
+// page still shows the threads of this run.
+func openMemoryHistory() history.Store {
+	limits := history.DefaultLimits()
+	limits.PerPeerRatePerMin = 0
+	limits.TTL = 0
+	s, err := history.NewMemStore(limits)
+	if err != nil {
+		appLog("memory history: %v", err)
+		return nil
+	}
+	return s
 }
