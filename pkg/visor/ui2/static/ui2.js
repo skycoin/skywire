@@ -2444,3 +2444,38 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (sec > 0) slowStart(sec * 1000 - Date.now() % (sec * 1000));
 	});
 })();
+
+// A polled [data-hold-on-select] region skips a reload while text in it is
+// selected, and keeps each [data-keep-scroll] box's scroll across reloads.
+(function () {
+	'use strict';
+	var kept = {};
+	document.addEventListener('htmx:beforeSwap', function (e) {
+		var t = e.detail.target;
+		if (!t || !t.hasAttribute || !t.hasAttribute('data-hold-on-select')) return;
+		var s = window.getSelection && window.getSelection();
+		if (s && !s.isCollapsed && t.contains(s.anchorNode)) {
+			e.detail.shouldSwap = false;
+			return;
+		}
+		t.querySelectorAll('[data-keep-scroll]').forEach(function (el) {
+			kept[el.getAttribute('data-keep-scroll')] = [el.scrollLeft, el.scrollTop];
+		});
+	});
+	// Restored after the swap and again after htmx settles, which can lay
+	// the new box out again.
+	function restore() {
+		document.querySelectorAll('[data-keep-scroll]').forEach(function (el) {
+			var p = kept[el.getAttribute('data-keep-scroll')];
+			if (p) {
+				el.scrollLeft = p[0];
+				el.scrollTop = p[1];
+			}
+		});
+	}
+	document.addEventListener('htmx:afterSwap', restore);
+	document.addEventListener('htmx:afterSettle', function () {
+		restore();
+		kept = {};
+	});
+})();

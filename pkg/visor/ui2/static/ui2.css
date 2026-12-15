@@ -914,3 +914,72 @@ html[data-embed] main > .card { border: 0; box-shadow: none; padding: 4px 0; bor
 .tg-panel-form .btn { width: auto; flex: none; }
 .tg-panel-body .tg-member { min-width: 0; }
 .tg-member-who, .tg-call-who { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+
+/* Route tree, the same <pre class="bitree"> status.skywire draws
+   (pkg/proxystatus RouteTreeHTML). The hop and stream hues are the status
+   page's, darkened for a light theme. */
+.rtree {
+  --rt-src: var(--accent); --rt-ok: rgb(var(--green)); --rt-standby: rgb(var(--amber)); --rt-muted: rgba(var(--fg), 0.62);
+  --rt-exit: #ff5c5c; --rt-hop1: #4fc3f7; --rt-hop2: #c48cff; --rt-hop3: #ffb74d; --rt-hop4: #4dd0a0;
+  --rt-s0: #7c9cff; --rt-s1: #ff9e64; --rt-s2: #e879c9; --rt-s3: #4dd0e1; --rt-s4: #c3a6ff;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .rtree {
+    --rt-exit: #c8102e; --rt-hop1: #0a6fb0; --rt-hop2: #6a3fd0; --rt-hop3: #a85a00; --rt-hop4: #0a7a4c;
+    --rt-s0: #3a5bd0; --rt-s1: #b85c1a; --rt-s2: #b03592; --rt-s3: #0a7c88; --rt-s4: #6a3fd0;
+  }
+}
+:root[data-theme="light"] .rtree {
+  --rt-exit: #c8102e; --rt-hop1: #0a6fb0; --rt-hop2: #6a3fd0; --rt-hop3: #a85a00; --rt-hop4: #0a7a4c;
+  --rt-s0: #3a5bd0; --rt-s1: #b85c1a; --rt-s2: #b03592; --rt-s3: #0a7c88; --rt-s4: #6a3fd0;
+}
+.rtree-user { margin-top: 18px; }
+.rtree-user h3 { font-size: 0.95rem; margin: 0 0 6px; }
+.rtree-count, .rtree-layers { margin: 4px 0; }
+.rtree-layers { display: flex; flex-wrap: wrap; gap: 2px 20px; color: var(--rt-muted); }
+.rtree-layers b { font-family: ui-monospace, monospace; }
+.rt-layer-tunnel b { color: var(--rt-s0); }
+.rt-layer-leg b { color: var(--rt-s1); }
+.rtree .rt-ok { color: var(--rt-ok); }
+.rtree .rt-standby { color: var(--rt-standby); }
+/* Full viewport width, centered like status.skywire, so the transport columns
+   show without a scroll; the box scrolls only when the tree is wider still. */
+.rtree-scroll {
+  width: calc(100vw - 32px); margin-left: calc(50% - 50vw + 16px); text-align: center;
+  overflow-x: auto; overflow-y: hidden; padding: 10px 12px; border-radius: 6px;
+  background: var(--input-bg); border: 1px solid var(--card-border);
+}
+.rtree .tree { margin: 0; }
+.rtree-legend { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 12px; text-transform: uppercase; letter-spacing: 0.3px; font-weight: 700; }
+.rt-src { color: var(--rt-src); }
+.rt-exit { color: var(--rt-exit); }
+.rt-hop1 { color: var(--rt-hop1); }
+.rt-hop2 { color: var(--rt-hop2); }
+.rt-hop3 { color: var(--rt-hop3); }
+.rtree pre.bitree {
+  display: inline-block; margin: 0; white-space: pre; word-break: normal; text-align: left; color: rgba(var(--fg), 0.92);
+  font-family: 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums; font-size: 11.5px; line-height: 1; letter-spacing: 0;
+}
+.rtree pre.bitree code, .rtree pre.bitree span {
+  font: inherit; color: inherit; line-height: 1; letter-spacing: 0; white-space: pre;
+  word-break: normal; background: none; border: 0; padding: 0;
+}
+.rtree pre.bitree .copy { cursor: copy; border-radius: 3px; }
+.rtree pre.bitree .copy:hover { background: rgba(var(--fg), 0.1); }
+.rtree pre.bitree .src code.fpk { color: var(--rt-src); font-weight: 700; }
+.rtree pre.bitree .hop-exit code.fpk { color: var(--rt-exit); font-weight: 700; }
+.rtree pre.bitree .hop-l1 code.fpk { color: var(--rt-hop1); }
+.rtree pre.bitree .hop-l2 code.fpk { color: var(--rt-hop2); }
+.rtree pre.bitree .hop-l3 code.fpk { color: var(--rt-hop3); }
+.rtree pre.bitree .hop-l4 code.fpk { color: var(--rt-hop4); }
+.rtree pre.bitree code.ftid, .rtree pre.bitree .thop, .rtree pre.bitree .thead { color: var(--rt-muted); }
+.rtree pre.bitree .lsum.ok, .rtree pre.bitree .tstate.ok, .rtree pre.bitree .trole.ok { color: var(--rt-ok); }
+.rtree pre.bitree .lsum.standby, .rtree pre.bitree .tstate.standby, .rtree pre.bitree .trole.standby { color: var(--rt-standby); }
+.rtree pre.bitree .tstate, .rtree pre.bitree .trole, .rtree pre.bitree .stream { font-weight: 700; }
+.rtree pre.bitree .streamhdr { font-weight: 700; border-bottom: 1px solid currentColor; }
+.rtree pre.bitree .s0 { color: var(--rt-s0); }
+.rtree pre.bitree .s1 { color: var(--rt-s1); }
+.rtree pre.bitree .s2 { color: var(--rt-s2); }
+.rtree pre.bitree .s3 { color: var(--rt-s3); }
+.rtree pre.bitree .s4 { color: var(--rt-s4); }
