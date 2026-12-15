@@ -23,17 +23,22 @@ import (
 // Every mirrored path must name a real config field and an autoconfig flag
 // that writes skywire.conf, or the mirror silently drops it.
 func TestAutoconfigFlagForIsValid(t *testing.T) {
-	conf, _ := newTestConfig(t)
-	// Gen writes the bridge block only when it is on; the mirror reads a
-	// missing block as its zero value.
-	conf.SkymailBridge = &visorconfig.SkymailBridgeConfig{}
-	root := reflect.ValueOf(conf).Elem()
+	// The mirror reads a missing block as its zero value, so the field type is
+	// what each entry has to handle.
 	for path, flagFor := range autoconfigFlagFor {
-		tgt, err := resolveConfigTarget(root, path)
+		typ := configFieldType(reflect.TypeFor[visorconfig.V1](), path)
+		require.NotNil(t, typ, path)
+		flag, val := flagFor(reflect.Zero(typ))
+		_, err := autoconfigcmd.EditFor(flag, val)
 		require.NoError(t, err, path)
-		flag, val := flagFor(reflect.Zero(tgt.typ))
-		_, err = autoconfigcmd.EditFor(flag, val)
-		require.NoError(t, err, path)
+	}
+	for name, flag := range appAutostartFlags {
+		_, err := autoconfigcmd.EditFor(flag, "true")
+		require.NoError(t, err, name)
+	}
+	for name, flag := range appUserFlags {
+		_, err := autoconfigcmd.EditFor(flag, "")
+		require.NoError(t, err, name)
 	}
 }
 
