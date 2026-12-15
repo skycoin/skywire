@@ -38,13 +38,17 @@ var (
 
 	cxoGroup      string // --cxo-group <id>: enable federated group mode
 	cxoGroupOwner string // --cxo-group-owner <pk>
+	cxoGroupName  string // --cxo-group-name: shown in the web page
 
-	cxoMu        sync.Mutex
-	cxoPub       *treestore.Publisher
-	cxoMyPK      cipher.PubKey
-	cxoSubs      []*treestore.Subscriber
-	cxoSeq       atomic.Uint64
-	cxoGroupSess *group.Session
+	cxoMu           sync.Mutex
+	cxoPub          *treestore.Publisher
+	cxoMyPK         cipher.PubKey
+	cxoSubs         []*treestore.Subscriber
+	cxoSeq          atomic.Uint64
+	cxoGroupSess    *group.Session
+	cxoGroupOwnerPK cipher.PubKey
+	cxoGroupMembers []cipher.PubKey
+	cxoGroupRole    group.Role
 )
 
 // startCXOTCP brings up CXO-over-native-TCP messaging when --cxo is set.
@@ -232,12 +236,15 @@ func startCXOGroup(ctx context.Context) error {
 	cxoMu.Lock()
 	cxoGroupSess = sess
 	cxoMyPK = pk
+	cxoGroupOwnerPK = ownerPK
+	cxoGroupMembers = members
+	cxoGroupRole = role
 	cxoMu.Unlock()
 	appLog("skychat: cxo-group %q OPEN as pk=%s role=%s on %s, %d members (identity source: %s)",
 		cxoGroup, pk, role, cxoListen, len(members), source)
 
 	sess.SetMessageHandler(func(_ string, sender cipher.PubKey, msg group.Message) {
-		surfaceCXOInbound(sender.Hex(), msg.Text)
+		surfaceCXOGroupMessage(sender, msg, "in")
 	})
 	go func() {
 		if cerr := sess.Connect(ctx); cerr != nil {

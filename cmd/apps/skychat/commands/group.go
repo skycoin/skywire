@@ -618,6 +618,7 @@ func stopGroupPoller() {
 // root.
 func registerGroupHTTPHandlers(mux *http.ServeMux) {
 	if !pairEnable {
+		registerCXOGroupHTTPHandlers(mux)
 		return
 	}
 	mux.HandleFunc("/group", requireAuthFunc(groupRootHandler()))
