@@ -89,7 +89,11 @@ a few page-global primitives:
   and `Cmd.OffThread` in the Go adapter falls back to the page thread when it
   is not. `stdin: "pipe"` works for a worker child
   too: its reads of fd 0 wait on a jsfs pipe through the same bridge, so a
-  program that reads its input need not run on the page thread.
+  program that reads its input need not run on the page thread. A worker
+  child has a `proc` of its own whose children the page starts, so `go build`
+  in a worker runs compile and link each in a worker too, with their output
+  piped back. It can dial the page's vnet, as cmd/go does through
+  `ALL_PROXY`, but not listen on it.
 - **`vnet-sw.js`** — a service worker that turns vnet ports into same-origin
   URLs, `/vnet/<port>/...`, so an iframe can load an in-page server with
   native resolution. The page calls `vnet.enableSW()`; `bottle.VNetSWJS()`
