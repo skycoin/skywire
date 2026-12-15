@@ -96,19 +96,6 @@ func TestLoadWhitelist(t *testing.T) {
 	}
 }
 
-func TestGetFileSystem(t *testing.T) {
-	fsys := getFileSystem()
-	if fsys == nil {
-		t.Fatal("getFileSystem returned nil")
-	}
-	// The embedded UI is served from static/; index.html must resolve.
-	f, err := fsys.Open("index.html")
-	if err != nil {
-		t.Fatalf("open embedded index.html: %v", err)
-	}
-	_ = f.Close() //nolint:errcheck
-}
-
 func TestPersistMessage(t *testing.T) {
 	if appLog == nil {
 		appLog = func(string, ...any) {}

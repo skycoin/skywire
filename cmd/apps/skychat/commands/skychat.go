@@ -4,12 +4,10 @@ package commands
 import (
 	"context"
 	cryptoRand "crypto/rand"
-	"embed"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -158,11 +156,6 @@ func newEventID() string {
 	_, _ = cryptoRand.Read(buf[:]) //nolint:errcheck
 	return fmt.Sprintf("%016x", binary.BigEndian.Uint64(buf[:]))
 }
-
-// the go embed static points to skywire/cmd/apps/skychat/static
-
-//go:embed static
-var embededFiles embed.FS
 
 // sseSubscriberBufSize is the per-client outbound message buffer
 // depth. A slow SSE client (or a stalled browser tab) drops messages
@@ -1076,7 +1069,6 @@ func RunSkychat(ctx context.Context, args []string) error {
 	// recover from a transient failure or any other re-launch path.
 	mux := http.NewServeMux()
 	logOSNotifyStartup()
-	mux.Handle("/", requireAuth(http.FileServer(getFileSystem())))
 	mux.HandleFunc("/message", requireAuthFunc(waitsOnPeer(messageHandler(ctx))))
 	mux.HandleFunc("/link", requireAuthFunc(linkHandler()))
 	mux.HandleFunc("/sse", requireAuthFunc(sseHandler))
@@ -2074,14 +2066,6 @@ func loadWhitelist(path string) (map[string]bool, error) {
 		wl[line] = true
 	}
 	return wl, nil
-}
-
-func getFileSystem() http.FileSystem {
-	fsys, err := fs.Sub(embededFiles, "static")
-	if err != nil {
-		panic(err)
-	}
-	return http.FS(fsys)
 }
 
 // ipcStartupDelay is the grace period before the IPC handler starts reading,

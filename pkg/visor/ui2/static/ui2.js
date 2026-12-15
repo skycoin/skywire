@@ -1734,15 +1734,24 @@ document.addEventListener('DOMContentLoaded', function () {
 	}
 	function notifyToggle(box) {
 		var set = function (on) { try { localStorage.setItem(notifyKey(), on ? '1' : '0'); } catch (_) { /* private mode */ } box.checked = on; };
-		if (!box.checked || !window.Notification) { set(false); return; }
+		if (!box.checked || !window.Notification) { set(false); notifyLease(true); return; }
 		Notification.requestPermission().then(function (p) {
 			set(p === 'granted');
+			notifyLease(true);
 			if (p !== 'granted') toast(box.getAttribute('data-denied') || p, true);
 		});
 	}
 	function notifyShow() {
 		document.querySelectorAll('[data-browser-notify]').forEach(function (b) { b.checked = notifyOn(); });
 	}
+	// While the browser notifies, skychat holds back its OS notification
+	// (cmd/apps/skychat/commands/osnotify.go, a 45 s lease).
+	function notifyLease(toggled) {
+		var r = root();
+		if (!r || (!toggled && !notifyOn())) return;
+		write('notify-capable', JSON.stringify({ capable: notifyOn() }), 'application/json').catch(function () { /* an older skychat */ });
+	}
+	setInterval(function () { notifyLease(false); }, 30000);
 	document.addEventListener('htmx:afterSettle', notifyShow);
 	document.addEventListener('DOMContentLoaded', notifyShow);
 	document.addEventListener('chat:event', function (e) {
