@@ -1683,6 +1683,7 @@ document.addEventListener('DOMContentLoaded', function () {
 				.catch(function (err) { toast(failed(err.message), true); });
 		});
 	}
+	window.ui2ChatSendFiles = send;
 	document.addEventListener('click', function (e) {
 		var b = e.target.closest && e.target.closest('[data-attach]');
 		if (!b) return;
@@ -1765,6 +1766,270 @@ document.addEventListener('DOMContentLoaded', function () {
 			n.onclick = function () { window.focus(); n.close(); };
 		} catch (_) { /* a browser without page notifications */ }
 	});
+})();
+
+// Chat panels, QR codes, scanning, recorded messages and the ringback
+// tone. A panel loads into one dialog. Recordings go out as files through
+// the attach path. The ringback plays while a call we placed rings.
+(function () {
+	'use strict';
+	function root() { return document.querySelector('[data-chat]'); }
+	function toast(msg, isErr) {
+		var t = document.getElementById('toast');
+		if (!t) return;
+		t.textContent = msg;
+		t.className = 'show' + (isErr ? ' err' : '');
+		clearTimeout(toast.timer);
+		toast.timer = setTimeout(function () { t.className = ''; }, 4000);
+	}
+	function api(rest) { return 'api/visors/' + root().getAttribute('data-chat-pk') + '/skychat/proxy/' + rest; }
+	function write(url, method, body, type) {
+		return fetch('api/csrf', { credentials: 'same-origin' })
+			.then(function (r) { return r.json(); })
+			.then(function (j) {
+				var h = { 'X-CSRF-Token': j.csrf_token || '' };
+				if (type) h['Content-Type'] = type;
+				return fetch(url, { method: method, credentials: 'same-origin', headers: h, body: body });
+			})
+			.then(function (r) {
+				if (r.ok) return r;
+				return r.text().then(function (t) { throw new Error(t.trim() || r.statusText); });
+			});
+	}
+
+	// Panels.
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		var d = document.getElementById('chat-panel');
+		if (!d || !d.showModal) return;
+		if (e.target.closest('[data-panel-open]')) {
+			document.querySelectorAll('.tg details.tg-pop[open]').forEach(function (p) { p.removeAttribute('open'); });
+			if (!d.open) d.showModal();
+		} else if (e.target.closest('[data-panel-close]') || e.target === d) {
+			d.close();
+			var j = document.getElementById('chat-join');
+			if (j && j.open && e.target.closest('[data-panel-close][hx-post]')) j.close();
+		}
+	});
+
+	// QR codes: a canvas names its text, and qr.js draws it.
+	function qrs() {
+		if (!window.ui2QR) return;
+		document.querySelectorAll('canvas[data-qr]:not([data-qr-done])').forEach(function (c) {
+			c.setAttribute('data-qr-done', '');
+			if (!window.ui2QR.draw(c, c.getAttribute('data-qr'))) {
+				var p = document.createElement('p');
+				p.className = 'small dim';
+				p.textContent = c.getAttribute('data-qr-long') || '';
+				c.replaceWith(p);
+			}
+		});
+	}
+	document.addEventListener('htmx:afterSettle', qrs);
+	document.addEventListener('DOMContentLoaded', qrs);
+	document.addEventListener('toggle', qrs, true);
+
+	// Scanning: the Android app lends a decoder, Chrome has its own, and the
+	// rest cannot read a QR code (window.SkywireQr in the old page).
+	function detector() {
+		if (window.SkywireQr && typeof window.SkywireQr.decode === 'function') {
+			var cv = document.createElement('canvas');
+			return { detect: function (src) {
+				var w = src.videoWidth || src.width, h = src.videoHeight || src.height;
+				if (!w || !h) return Promise.resolve([]);
+				var s = Math.min(1, 640 / Math.max(w, h));
+				cv.width = Math.round(w * s); cv.height = Math.round(h * s);
+				cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+				var text = window.SkywireQr.decode(cv.toDataURL('image/jpeg', 0.8));
+				return Promise.resolve(text ? [{ rawValue: text }] : []);
+			} };
+		}
+		if (typeof window.BarcodeDetector === 'function') {
+			try { return new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (_) { /* no QR support */ }
+		}
+		return null;
+	}
+	function scan(btn) {
+		var box = btn.closest('form, label, .tg-join-line'), input = box && box.querySelector('[data-scan-target]');
+		var det = detector();
+		if (!input) return;
+		if (!det || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+			toast(btn.getAttribute('data-scan-off') || '', true);
+			return;
+		}
+		var dlg = document.createElement('dialog'), video = document.createElement('video'), stop = document.createElement('button');
+		dlg.className = 'tg-dialog tg-scan';
+		video.setAttribute('playsinline', ''); video.muted = true;
+		stop.type = 'button'; stop.className = 'btn sm'; stop.textContent = '×';
+		dlg.appendChild(video); dlg.appendChild(stop);
+		document.body.appendChild(dlg);
+		var stream = null, timer = 0;
+		function end() {
+			clearInterval(timer);
+			if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+			dlg.remove();
+		}
+		stop.addEventListener('click', end);
+		dlg.addEventListener('close', end);
+		navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }).then(function (s) {
+			stream = s;
+			video.srcObject = s;
+			video.play();
+			dlg.showModal();
+			timer = setInterval(function () {
+				det.detect(video).then(function (found) {
+					if (!found || !found.length) return;
+					input.value = found[0].rawValue;
+					input.dispatchEvent(new Event('input', { bubbles: true }));
+					end();
+				}).catch(function () { /* next frame */ });
+			}, 300);
+		}).catch(function (err) { end(); toast(err.message, true); });
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-scan]');
+		if (b) { e.preventDefault(); scan(b); }
+	});
+
+	// Recorded messages: a click starts, a second click stops and sends.
+	// Voice is Opus in WebM sent as .weba so it plays as audio, as the old
+	// page sent it.
+	var rec = null;
+	function recMime(kind) {
+		var want = kind === 'video'
+			? [['video/webm;codecs=vp9,opus', 'webm'], ['video/webm;codecs=vp8,opus', 'webm'], ['video/webm', 'webm'], ['video/mp4', 'mp4']]
+			: [['audio/webm;codecs=opus', 'weba'], ['audio/webm', 'weba'], ['audio/ogg;codecs=opus', 'oga'], ['audio/ogg', 'oga']];
+		for (var i = 0; i < want.length; i++) {
+			if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(want[i][0])) return { mime: want[i][0], ext: want[i][1] };
+		}
+		return null;
+	}
+	function recStop(send) {
+		if (!rec) return;
+		var r = rec;
+		rec = null;
+		r.btn.classList.remove('rec');
+		r.btn.querySelector('.mi').textContent = r.icon;
+		r.send = send;
+		if (r.recorder.state !== 'inactive') r.recorder.stop();
+	}
+	function recStart(btn) {
+		var kind = btn.getAttribute('data-record');
+		if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)) {
+			toast(btn.getAttribute('data-record-off') || '', true);
+			return;
+		}
+		var codec = recMime(kind);
+		if (!codec) { toast(btn.getAttribute('data-record-off') || '', true); return; }
+		navigator.mediaDevices.getUserMedia(kind === 'video' ? { audio: true, video: true } : { audio: true, video: false }).then(function (stream) {
+			var chunks = [], started = new Date();
+			var r = { btn: btn, icon: btn.querySelector('.mi').textContent, send: false, recorder: new MediaRecorder(stream, { mimeType: codec.mime }) };
+			r.recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+			r.recorder.onstop = function () {
+				stream.getTracks().forEach(function (t) { t.stop(); });
+				if (!r.send || !chunks.length) return;
+				var stamp = started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+				var name = (kind === 'video' ? 'video-' : 'voice-') + stamp + '.' + codec.ext;
+				if (window.ui2ChatSendFiles) window.ui2ChatSendFiles([new File([new Blob(chunks, { type: codec.mime })], name, { type: codec.mime })]);
+			};
+			r.recorder.start(1000);
+			rec = r;
+			btn.classList.add('rec');
+			btn.querySelector('.mi').textContent = 'stop';
+			btn.title = btn.getAttribute('data-record-stop') || btn.title;
+		}).catch(function (err) { toast(err.message, true); });
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-record]');
+		if (!b) return;
+		if (rec && rec.btn === b) recStop(true);
+		else { recStop(false); recStart(b); }
+	});
+	document.addEventListener('htmx:beforeSwap', function (e) {
+		if (rec && e.detail.target && e.detail.target.contains(rec.btn)) recStop(false);
+	});
+
+	// Ringback: the tone this visor's callers hear, in the settings.
+	function ringbackShow() {
+		document.querySelectorAll('[data-ringback]:not([data-ringback-done])').forEach(function (box) {
+			box.setAttribute('data-ringback-done', '');
+			fetch(box.getAttribute('data-ringback-url') + '?info=1', { credentials: 'same-origin' })
+				.then(function (r) { return r.ok ? r.json() : null; })
+				.then(function (j) { ringbackState(box, !!(j && j.set)); })
+				.catch(function () { ringbackState(box, false); });
+		});
+	}
+	function ringbackState(box, set) {
+		box.querySelector('[data-ringback-state]').textContent = box.getAttribute(set ? 'data-ringback-set' : 'data-ringback-none');
+		box.querySelector('[data-ringback-play]').hidden = !set;
+		box.querySelector('[data-ringback-clear]').hidden = !set;
+	}
+	document.addEventListener('htmx:afterSettle', ringbackShow);
+	document.addEventListener('DOMContentLoaded', ringbackShow);
+	document.addEventListener('change', function (e) {
+		var i = e.target;
+		if (!i.matches || !i.matches('[data-ringback-input]') || !i.files.length) return;
+		var box = i.closest('[data-ringback]'), f = i.files[0];
+		write(box.getAttribute('data-ringback-url'), 'PUT', f, f.type || 'application/octet-stream')
+			.then(function () { ringbackState(box, true); })
+			.catch(function (err) { toast(err.message, true); })
+			.then(function () { i.value = ''; });
+	});
+	document.addEventListener('click', function (e) {
+		var box = e.target.closest && e.target.closest('[data-ringback]');
+		if (!box) return;
+		if (e.target.closest('[data-ringback-play]')) {
+			new Audio(box.getAttribute('data-ringback-url') + '?t=' + Date.now()).play().catch(function (err) { toast(err.message, true); });
+		} else if (e.target.closest('[data-ringback-clear]')) {
+			write(box.getAttribute('data-ringback-url'), 'DELETE', null)
+				.then(function () { ringbackState(box, false); })
+				.catch(function (err) { toast(err.message, true); });
+		}
+	});
+
+	// While a call we placed rings, play the tone the peer chose, or a
+	// plain ring when it chose none (GET /voice/ringback answers 404 then).
+	var ring = null;
+	function ringSync() {
+		var el = document.querySelector('[data-voice-dialing]'), id = el && el.getAttribute('data-voice-dialing-id');
+		if (ring && ring.id === id) return;
+		if (ring) { ring.stop(); ring = null; }
+		if (!id || !root()) return;
+		ring = { id: id, stop: function () {} };
+		var mine = ring;
+		fetch(api('voice/ringback?call=' + encodeURIComponent(id)), { credentials: 'same-origin' })
+			.then(function (r) { return r.ok ? r.blob() : null; })
+			.then(function (b) {
+				if (ring !== mine) return;
+				if (b) {
+					var a = new Audio(URL.createObjectURL(b));
+					a.loop = true;
+					a.play().catch(function () { /* autoplay refused */ });
+					mine.stop = function () { a.pause(); URL.revokeObjectURL(a.src); };
+				} else {
+					mine.stop = plainRing();
+				}
+			})
+			.catch(function () { if (ring === mine) mine.stop = plainRing(); });
+	}
+	// plainRing is a 425 Hz tone, one second on and four off.
+	function plainRing() {
+		var Ctx = window.AudioContext || window.webkitAudioContext;
+		if (!Ctx) return function () {};
+		var ac = new Ctx(), on = true;
+		function beep() {
+			if (!on) return;
+			var o = ac.createOscillator(), g = ac.createGain();
+			o.frequency.value = 425; g.gain.value = 0.08;
+			o.connect(g); g.connect(ac.destination);
+			o.start(); o.stop(ac.currentTime + 1);
+		}
+		beep();
+		var t = setInterval(beep, 5000);
+		return function () { on = false; clearInterval(t); ac.close(); };
+	}
+	document.addEventListener('htmx:afterSettle', ringSync);
+	document.addEventListener('DOMContentLoaded', ringSync);
 })();
 
 // A polled region keeps its open [data-open-key] details open across swaps.

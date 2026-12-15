@@ -43,6 +43,9 @@ type Visor interface {
 	GroupSetReadOnly(id string, readOnly bool) (visorapi.GroupInfo, error)
 	GroupSetListed(id string, listed bool) (visorapi.GroupInfo, error)
 	GroupRotateKey(id string) (visorapi.GroupInfo, error)
+	GroupSetJoinPoW(id string, bits uint8) (visorapi.GroupInfo, error)
+	GroupCatalog(host cipher.PubKey) ([]visorapi.GroupCatalogEntry, bool, error)
+	GroupResolve(args visorapi.GroupResolveArgs) (visorapi.GroupResolveResult, error)
 
 	ProfileGet() (visorapi.Profile, error)
 	ProfileSet(args visorapi.ProfileSetArgs) (visorapi.Profile, error)

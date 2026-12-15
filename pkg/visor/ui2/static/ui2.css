@@ -890,3 +890,27 @@ html[data-embed] main > .card { border: 0; box-shadow: none; padding: 4px 0; bor
 .tg-name.mono, .tg-title.mono, .tg-sub.mono, .tg-from.mono, .tg-member-key, .tg-mention-key {
   overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere;
 }
+/* Chat panels, presence, link state, QR, scanning and recording. */
+.tg-panel { width: min(480px, calc(100vw - 32px)); }
+.tg-panel-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 16px 8px; overflow-y: auto; }
+.tg-panel-form, .tg-join-line { display: flex; gap: 6px; align-items: center; }
+.tg-panel-form input, .tg-join-line input { flex: 1; min-width: 0; }
+.tg-call { color: inherit; text-decoration: none; }
+.tg-call.error .mi { color: rgb(var(--rose)); }
+.tg-call-who { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.tg-presence { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px; background: rgba(var(--fg), 0.25); vertical-align: middle; }
+.tg-presence.on { background: rgb(var(--green)); }
+.tg-link-state { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(var(--fg), 0.6); white-space: nowrap; }
+.tg-link-state .mi { font-size: 16px; }
+.tg-link-state.ok { color: rgb(var(--green)); }
+.tg-link-state.error { color: rgb(var(--rose)); }
+.tg-qr { display: block; width: 160px; height: 160px; margin: 6px auto; image-rendering: pixelated; border-radius: 6px; }
+.tg-scan { padding: 8px; }
+.tg-scan video { width: 100%; border-radius: 8px; }
+.tg-audio { width: 100%; max-width: 320px; }
+.tg-attach.rec { color: rgb(var(--rose)); }
+.tg-join-catalog { align-self: flex-start; }
+.tg-panel-body { overflow-x: hidden; }
+.tg-panel-form .btn { width: auto; flex: none; }
+.tg-panel-body .tg-member { min-width: 0; }
+.tg-member-who, .tg-call-who { min-width: 0; flex: 1; overflow-wrap: anywhere; }

@@ -20,7 +20,7 @@ templ ChatVoice(v Voice) {
 				</div>
 			}
 			for _, d := range v.Dialing {
-				<div class="voice-row">
+				<div class="voice-row" data-voice-dialing?={ d.State == "" || d.State == "ringing" || d.State == "calling" || d.State == "connecting" } data-voice-dialing-id={ d.CallID }>
 					<span class="mi">phone_forwarded</span>
 					<span class="mono small pk-text" data-label-for={ d.Peer }>{ d.Peer }</span>
 					<span class="small dim">{ dialState(ctx, d) }</span>
