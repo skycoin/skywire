@@ -15,8 +15,9 @@
 // vertex arrays of its own and sets back anything else it changes, such as
 // DEPTH_TEST, SCISSOR_TEST, CULL_FACE, the blend equation and the color mask.
 //
-// Backends other than OpenGL (Vulkan, Direct3D, Metal) do not call the
-// Drawer and paint nothing.
+// Backends other than OpenGL (Vulkan, Direct3D, Metal), and OpenGL ES 2
+// and WebGL 1, do not call the Drawer and paint nothing; a Fallback is
+// told so.
 package glimage
 
 import (
@@ -46,6 +47,15 @@ type Drawer interface {
 	// the viewport set to all of it. It is called at most once a frame,
 	// in every frame the op is painted in.
 	DrawGL(f *Functions, fbo Framebuffer, size image.Point)
+}
+
+// Fallback is a Drawer that is told when the backend cannot call DrawGL:
+// Vulkan, Direct3D and Metal, and OpenGL ES 2 or WebGL 1, which lack the
+// GLSL ES 3.00 a Drawer is written in. It can then show its image some
+// other way. DrawGLUnavailable is called in place of DrawGL, at most once
+// a frame.
+type Fallback interface {
+	DrawGLUnavailable()
 }
 
 // ImageOp is an ImageOp of size whose pixels d draws.

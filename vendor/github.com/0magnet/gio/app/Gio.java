@@ -3,17 +3,23 @@
 package org.gioui;
 
 import android.app.Activity;
+import android.Manifest;
 import android.app.Application;
+import android.content.ActivityNotFoundException;
 import android.content.ClipboardManager;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Environment;
 import android.os.PersistableBundle;
+import android.provider.Settings;
 
 import java.io.UnsupportedEncodingException;
 
@@ -107,6 +113,43 @@ public final class Gio {
 
 	static void stopForeground(Context ctx) {
 		ctx.stopService(new Intent(ctx, GioForegroundService.class));
+	}
+
+	// allFilesAccess reports whether the app may read and write all shared
+	// storage, as the system file manager can.
+	static boolean allFilesAccess(Context ctx) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			return Environment.isExternalStorageManager();
+		}
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+			return ctx.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+		}
+		return true;
+	}
+
+	// allFilesAccessRequest opens the system page where the user grants the
+	// app all files access: the "All files access" page on Android 11 and
+	// later, the app's own settings, where storage is, before.
+	static void allFilesAccessRequest(Context ctx) {
+		Uri pkg = Uri.fromParts("package", ctx.getPackageName(), null);
+		Intent i;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg);
+		} else {
+			i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg);
+		}
+		i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+		try {
+			ctx.startActivity(i);
+		} catch (ActivityNotFoundException e) {
+			if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+				throw e;
+			}
+			// Some builds have only the list of every app's access.
+			Intent all = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+			all.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+			ctx.startActivity(all);
+		}
 	}
 
 	static void documentsRootsChanged(Context ctx) {

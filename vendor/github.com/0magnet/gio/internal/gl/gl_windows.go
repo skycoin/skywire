@@ -111,6 +111,7 @@ func loadGLESv2Procs() error {
 		"glUniform2f":                           &_glUniform2f,
 		"glUniform3f":                           &_glUniform3f,
 		"glUniform4f":                           &_glUniform4f,
+		"glUniformMatrix4fv":                    &_glUniformMatrix4fv,
 		"glUseProgram":                          &_glUseProgram,
 		"glVertexAttribPointer":                 &_glVertexAttribPointer,
 		"glViewport":                            &_glViewport,
@@ -211,6 +212,7 @@ var (
 	_glUniform2f                           *windows.Proc
 	_glUniform3f                           *windows.Proc
 	_glUniform4f                           *windows.Proc
+	_glUniformMatrix4fv                    *windows.Proc
 	_glUseProgram                          *windows.Proc
 	_glVertexAttribPointer                 *windows.Proc
 	_glViewport                            *windows.Proc
@@ -711,4 +713,10 @@ func cString(s string) []byte {
 // workaround for golang.org/issue/34474.
 func issue34474KeepAlive(v any) {
 	runtime.KeepAlive(v)
+}
+
+// UniformMatrix4fv sets the mat4 uniform dst to m, column-major.
+func (c *Functions) UniformMatrix4fv(dst Uniform, m *[16]float32) {
+	syscall.Syscall6(_glUniformMatrix4fv.Addr(), 4, uintptr(dst.V), 1, 0, uintptr(unsafe.Pointer(&m[0])), 0, 0)
+	issue34474KeepAlive(m)
 }

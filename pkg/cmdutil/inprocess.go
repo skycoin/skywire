@@ -32,9 +32,13 @@ type inproc struct {
 	// contained marks a Contain run, which shares its process with goroutines
 	// that are not its own, so it is never the fallback for an unknown one.
 	contained bool
-	stdin     io.Reader
-	stdout    io.Writer
-	stderr    io.Writer
+	// ended is set once Run has returned. Goroutines the run left behind stay
+	// its own, and what they write is dropped, not shown in another terminal.
+	ended  atomic.Bool
+	ctx    context.Context
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
 }
 
 var (
@@ -74,7 +78,7 @@ func (stderrWriter) Write(p []byte) (int, error) { return Stderr().Write(p) }
 // Runs may overlap, as a visor and a cli command do in one shell: each sets its
 // stdio on the command it runs, not the root, and resets only that path's flags.
 func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	r := &inproc{exited: make(chan int, 1), stdin: stdin, stdout: stdout, stderr: stderr}
+	r := &inproc{exited: make(chan int, 1), ctx: ctx, stdin: stdin, stdout: stdout, stderr: stderr}
 	// fatih/color, and coloredcobra with it, decide color once for the process
 	// from its own stdout. A run decides for its own; the latest to start wins.
 	startMu.Lock()
@@ -110,6 +114,9 @@ func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 	leaf.SetIn(stdin)
 	leaf.SetOut(stdout)
 	leaf.SetErr(stderr)
+	// cobra gives a subcommand the root's context only while its own is nil, so
+	// without this a command would keep the first run's, ended long ago.
+	leaf.SetContext(ctx)
 	defer func() {
 		leaf.SetIn(nil)
 		leaf.SetOut(nil)
@@ -128,7 +135,9 @@ func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 			runsMu.Lock()
 			delete(runs, id)
 			active.Add(-1)
-			forget(r)
+			r.ended.Store(true)
+			family[id] = r
+			orphaned.Store(true)
 			runsMu.Unlock()
 		}()
 		done <- execute(ctx, root, stderr)
@@ -174,7 +183,7 @@ func Exit(code int) {
 	if own {
 		panic(exitCode(code))
 	}
-	if n > 0 {
+	if n > 0 || orphaned.Load() {
 		if r := ancestorRun(id); r != nil {
 			select {
 			case r.exited <- code:

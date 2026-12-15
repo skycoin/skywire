@@ -1373,6 +1373,9 @@ func firstBufferType(typ driver.BufferBinding) gl.Enum {
 	}
 }
 
+// GLES3 implements driver.GLDevice.
+func (b *Backend) GLES3() bool { return !b.gles || b.glver[0] >= 3 }
+
 // TextureDrawGL implements driver.GLDevice. The state Gio keeps in step
 // with is set back as it was without reading it, as reading GL state is
 // slow in WebGL; draw sets back anything else it changes (gpu/glimage).

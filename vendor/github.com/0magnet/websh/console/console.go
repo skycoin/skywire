@@ -67,6 +67,15 @@ type Options struct {
 	// that is not the process's own, as a window's tab is: its host sends them
 	// here. Nil listens for the process's signals.
 	Signals <-chan os.Signal
+
+	// HistoryFile keeps the command history across sessions: its last
+	// HistorySize lines are read at the start and each line run is appended.
+	// Empty keeps the history in memory only. See HistoryFileDefault.
+	HistoryFile string
+
+	// HistorySize is how many lines HistoryFile keeps. 0 means
+	// HistorySizeDefault.
+	HistorySize int
 }
 
 // Run is an interactive websh on the terminal until the shell exits, and
@@ -148,6 +157,16 @@ func Run(opt Options) (int, error) {
 	if err := sh.UseHistory(c.ed.History, c.ed.ClearHistory); err != nil {
 		c.write("history unavailable: " + err.Error() + "\r\n")
 	}
+	var hist *historyFile
+	if opt.HistoryFile != "" {
+		hist = &historyFile{path: opt.HistoryFile, size: opt.HistorySize}
+		if hist.size <= 0 {
+			hist.size = HistorySizeDefault
+		}
+		for _, l := range hist.load() {
+			c.ed.AddHistory(l)
+		}
+	}
 
 	// Ctrl+C reaches the shell as SIGINT while a command runs; at the prompt
 	// the terminal is raw and it is a key. Ctrl+\ is the same to a shell.
@@ -186,7 +205,7 @@ func Run(opt Options) (int, error) {
 	}
 	first := opt.Run
 	for {
-		line, ok := first, true
+		line, ok, typed := first, true, first == ""
 		if first != "" {
 			c.writePrompt()
 			c.write(first + "\n") // the terminal is not raw here, so it makes \r\n
@@ -199,7 +218,12 @@ func Run(opt Options) (int, error) {
 			return 0, nil
 		}
 		if !sh.Pending() {
+			n := len(c.ed.History())
 			c.ed.AddHistory(line)
+			// Opt.Run is run at every start, so the file would fill with it.
+			if hist != nil && typed && len(c.ed.History()) > n {
+				hist.add(line)
+			}
 		}
 		interrupted, err := c.runLine(line)
 		if opt.AfterCommand != nil {

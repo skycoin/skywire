@@ -27,9 +27,11 @@ func init() {
 	keepRunning = func() {
 		foregroundStop, _ = app.StartForeground(app.ForegroundOptions{Title: "Skywire", Text: "skywire sh is running"}) //nolint:errcheck // without it the app still runs while in front
 		go followNetwork()
+		go allFilesAskOnce()
 	}
 	launcherShortcutOpen = launcherShortcutRun
 	documentsProviderStart()
+	androidCommandsAdd()
 }
 
 // networkRetry is how often an undelivered report is offered again, for
