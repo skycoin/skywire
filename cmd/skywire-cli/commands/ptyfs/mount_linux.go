@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -342,6 +343,7 @@ func runMount(
 		return fmt.Errorf("ptyfs: sftp handshake: %w", err)
 	}
 	defer sr.close()
+	sr.remoteRootFallback()
 
 	root := &sftpNode{root: sr}
 
@@ -432,6 +434,12 @@ func startPTYFSDmsgClient(ctx context.Context, pk cipher.PubKey, sk cipher.SecKe
 	return bootstrap.Client, bootstrap.Close, nil
 }
 
+// sftpAnswerTimeout is how long a request may wait while the peer sends
+// nothing at all. The session is then dropped and dialed again, so a peer
+// that went silent gives an error rather than a file operation that never
+// returns.
+var sftpAnswerTimeout = 30 * time.Second
+
 // sftpRoot is the per-mount state shared by every sftpNode in the tree: the
 // sftp session, redialed when it drops, and the remote root node paths are
 // rooted at.
@@ -440,9 +448,25 @@ type sftpRoot struct {
 	remoteRoot string
 	owner      *fuse.Owner // reported owner of every file, the mounting user by default
 
-	mu  sync.Mutex
-	cli *sftp.Client
-	gen int // bumped per session
+	mu       sync.Mutex
+	cli      *sftp.Client
+	received *sftpConnReceived // counts what the current session reads
+	gen      int               // bumped per session
+}
+
+// sftpConnReceived counts the reads that returned data, so a waiting
+// request can tell a slow peer from a silent one.
+type sftpConnReceived struct {
+	io.ReadWriteCloser
+	reads atomic.Uint64
+}
+
+func (c *sftpConnReceived) Read(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Read(p)
+	if n > 0 {
+		c.reads.Add(1)
+	}
+	return n, err
 }
 
 // session returns the live sftp client, dialing a new one if the last was lost.
@@ -456,17 +480,83 @@ func (r *sftpRoot) session() (*sftp.Client, int, error) {
 	if err != nil {
 		return nil, r.gen, err
 	}
-	c, err := sftp.NewClientPipe(rwc, rwc)
+	received := &sftpConnReceived{ReadWriteCloser: rwc}
+	// NewClientPipe waits for the peer's version packet with no limit of its own.
+	silent := time.AfterFunc(sftpAnswerTimeout, func() { _ = rwc.Close() }) //nolint:errcheck,gosec
+	c, err := sftp.NewClientPipe(received, received)
+	if !silent.Stop() {
+		if err == nil {
+			_ = c.Close() //nolint:errcheck,gosec
+		}
+		err = fmt.Errorf("the peer did not start the sftp session in %s", sftpAnswerTimeout)
+	}
 	if err != nil {
 		_ = rwc.Close() //nolint:errcheck,gosec
-		return nil, r.gen, err
+		return nil, r.gen, fmt.Errorf("sftp session with the peer: %w", err)
 	}
 	r.cli = c
+	r.received = received
 	r.gen++
 	if r.gen > 1 {
 		cmdutil.Eprintln("ptyfs: reconnected to the peer") //nolint:errcheck
 	}
 	return c, r.gen, nil
+}
+
+// silenceWatch drops session gen when the peer sends nothing for
+// sftpAnswerTimeout, which fails the requests waiting on it. The caller runs
+// the returned stop when its request is done.
+func (r *sftpRoot) silenceWatch(gen int) (stop func()) {
+	r.mu.Lock()
+	received, current := r.received, r.gen
+	r.mu.Unlock()
+	if received == nil || current != gen {
+		return func() {}
+	}
+	wait := sftpAnswerTimeout
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTimer(wait)
+		defer t.Stop()
+		last := received.reads.Load()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				n := received.reads.Load()
+				if n == last {
+					cmdutil.Eprintf("ptyfs: the peer sent nothing for %s, reconnecting\n", wait) //nolint:errcheck
+					r.lost(gen)
+					return
+				}
+				last = n
+				t.Reset(wait)
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
+// remoteRootAndroidShared is the shared storage of an Android peer, the
+// folder its Files app shows.
+const remoteRootAndroidShared = "/storage/emulated/0"
+
+// remoteRootFallback moves a mount of "/" to the peer's shared storage when
+// the peer may not list "/", as an Android app may not.
+func (r *sftpRoot) remoteRootFallback() {
+	if r.remoteRoot != "/" {
+		return
+	}
+	if _, err := r.readDir("/"); err == nil || !errors.Is(err, os.ErrPermission) {
+		return
+	}
+	if fi, err := r.lstat(remoteRootAndroidShared); err != nil || !fi.IsDir() {
+		cmdutil.Eprintln("ptyfs: the peer may not list /; mount a folder it allows with --remote-root") //nolint:errcheck
+		return
+	}
+	r.remoteRoot = remoteRootAndroidShared
+	cmdutil.Eprintf("ptyfs: the peer may not list /; mounting its shared storage %s instead\n", remoteRootAndroidShared) //nolint:errcheck
 }
 
 // lost drops session gen, so the next call dials a new one.
@@ -502,7 +592,9 @@ func (r *sftpRoot) doGen(fn func(c *sftp.Client, gen int) error) error {
 		if err != nil {
 			return err
 		}
+		stop := r.silenceWatch(gen)
 		err = fn(c, gen)
+		stop()
 		if err != nil && sessionGone(err) && attempt == 0 {
 			r.lost(gen)
 			continue
@@ -881,7 +973,9 @@ func (h *sftpHandle) Release(_ context.Context) syscall.Errno {
 	if h.f == nil {
 		return 0
 	}
+	stop := h.root.silenceWatch(h.gen)
 	err := h.f.Close()
+	stop()
 	h.f = nil
 	if err != nil && !sessionGone(err) {
 		return sftpToErrno(err)
