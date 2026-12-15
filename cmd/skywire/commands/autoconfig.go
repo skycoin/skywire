@@ -50,6 +50,7 @@ import (
 
 	cliconfig "github.com/skycoin/skywire/cmd/skywire-cli/commands/config"
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
@@ -876,16 +877,12 @@ func printWelcome(pubkey string, hypervisor bool) {
 
 func getLANIPs() []string {
 	var ips []string
-	addrs, err := net.InterfaceAddrs()
+	local, err := netutil.LocalNetworkInterfaceIPs()
 	if err != nil {
 		return ips
 	}
-	for _, addr := range addrs {
-		if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() {
-			if ipnet.IP.To4() != nil {
-				ips = append(ips, ipnet.IP.String())
-			}
-		}
+	for _, ip := range local {
+		ips = append(ips, ip.String())
 	}
 	return ips
 }

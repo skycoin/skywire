@@ -11,10 +11,11 @@ package visorconfig
 
 import (
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/bitfield/script"
+
+	"github.com/skycoin/skywire/pkg/androidenv"
 )
 
 // resolveVersion implements the version-discovery fallback for
@@ -31,10 +32,11 @@ func resolveVersion(buildVersion string) string {
 	if _, err := os.Stat(".git"); err != nil {
 		return buildVersion
 	}
-	if _, err := exec.LookPath("git"); err != nil {
+	gitPath, err := androidenv.LookPath("git")
+	if err != nil {
 		return buildVersion
 	}
-	v, err := script.Exec(`git describe --always`).String()
+	v, err := script.Exec(gitPath + ` describe --always`).String()
 	if err != nil {
 		return buildVersion
 	}

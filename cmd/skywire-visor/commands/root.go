@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	cliptyfs "github.com/skycoin/skywire/cmd/skywire-cli/commands/ptyfs"
+	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -292,7 +293,7 @@ var RootCmd = &cobra.Command{
 			hypervisorUI = true
 		}
 		//warn about creating files & directories as root in non root-owned dir
-		if skyenv.OS == "linux" {
+		if skyenv.OS == "linux" && !androidenv.Detected() {
 			//`stat` command on linux will give file ownership whereas os.Stat() does not
 			if _, err := exec.LookPath("stat"); err == nil {
 				c, _ := filepath.Split(confPath)
