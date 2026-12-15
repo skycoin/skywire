@@ -159,3 +159,18 @@ func TestPtyFsMountSkynetDialBeforeTransports(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, v.ensureFastTransport(pk))
 }
+
+type routedConn struct {
+	net.Conn
+	routed bool
+}
+
+func (c routedConn) Routed() bool { return c.routed }
+
+func TestSkynetConnRouted(t *testing.T) {
+	a, b := net.Pipe()
+	t.Cleanup(func() { _ = a.Close(); _ = b.Close() }) //nolint:errcheck
+	require.True(t, skynetConnRouted(&connCancel{Conn: routedConn{Conn: a, routed: true}, cancel: func() {}}))
+	require.False(t, skynetConnRouted(&connCancel{Conn: routedConn{Conn: a}, cancel: func() {}}))
+	require.False(t, skynetConnRouted(a), "a conn that does not say is direct")
+}

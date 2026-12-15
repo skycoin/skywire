@@ -72,27 +72,73 @@ func (p *Provider) RootsChangedNotify(f func()) {
 }
 
 // ConnTransport is a session stream that names the transport it went over,
-// skynet or dmsg. A dial for an auto mount returns one so the provider can
-// tell a dmsg fallback from a skynet session.
+// skynet or dmsg, and whether a skynet stream went over a route through
+// other visors. A dial for an auto mount returns one so the provider can
+// tell a fallback from a direct skynet session.
 type ConnTransport struct {
 	io.ReadWriteCloser
 	Transport string
+	Routed    bool
 }
 
 // TransportName returns the transport the stream went over.
 func (c ConnTransport) TransportName() string { return c.Transport }
 
-// connTransportName returns the transport a dialed stream names, or "".
-func connTransportName(rwc io.ReadWriteCloser) string {
-	if tn, ok := rwc.(interface{ TransportName() string }); ok {
-		return tn.TransportName()
-	}
-	return ""
+// TransportRouted reports whether the stream went over a skynet route
+// rather than a direct transport to the peer.
+func (c ConnTransport) TransportRouted() bool { return c.Routed }
+
+// sessionPath is how a session reaches the peer.
+type sessionPath struct {
+	// transport is skynet or dmsg, "" when the dial did not say.
+	transport string
+	// routed is set for a skynet session over a route through other visors.
+	routed bool
 }
 
-// An auto mount whose session fell back to dmsg dials again after
-// sessionUpgradeWaitMin, doubling to sessionUpgradeWaitMax, and moves to
-// the new session when it goes over skynet.
+// sessionPathOf returns the path a dialed stream names.
+func sessionPathOf(rwc io.ReadWriteCloser) sessionPath {
+	var s sessionPath
+	if tn, ok := rwc.(interface{ TransportName() string }); ok {
+		s.transport = tn.TransportName()
+	}
+	if tr, ok := rwc.(interface{ TransportRouted() bool }); ok {
+		s.routed = tr.TransportRouted()
+	}
+	return s
+}
+
+// rank orders paths from dmsg, through a skynet route, to a direct skynet
+// transport. An unnamed path ranks with dmsg.
+func (s sessionPath) rank() int {
+	switch {
+	case s.transport == visorconfig.PtyFsMountTransportSkynet && !s.routed:
+		return 2
+	case s.transport == visorconfig.PtyFsMountTransportSkynet:
+		return 1
+	}
+	return 0
+}
+
+// upgradeWanted reports whether an auto mount on s should dial again for a
+// direct skynet session.
+func (s sessionPath) upgradeWanted() bool {
+	return s.transport == visorconfig.PtyFsMountTransportDmsg || (s.transport == visorconfig.PtyFsMountTransportSkynet && s.routed)
+}
+
+// shown is the path as the Files app summary names it.
+func (s sessionPath) shown() string {
+	if s.routed {
+		return s.transport + " route"
+	}
+	return s.transport
+}
+
+// An auto mount whose session fell back to dmsg, or to a skynet route
+// through other visors, dials again after sessionUpgradeWaitMin, doubling to
+// sessionUpgradeWaitMax, and moves to the new session when it is better.
+// A session that started before the direct transport to the peer was up
+// would otherwise keep the slow path for good.
 var (
 	sessionUpgradeWaitMin = 30 * time.Second
 	sessionUpgradeWaitMax = 5 * time.Minute
@@ -114,13 +160,13 @@ type root struct {
 
 	mu     sync.Mutex
 	client *sftp.Client
-	// transport is the one client went over, "" when the dial did not say.
-	transport string
+	// path is the one client went over.
+	path sessionPath
 	// files counts the open Files of each client. A client replaced by a
 	// skynet session is retired and closed when its last File closes.
 	files   map[*sftp.Client]int
 	retired map[*sftp.Client]bool
-	// upgradeAt is when a dmsg session of an auto mount dials again.
+	// upgradeAt is when a dmsg or routed session of an auto mount dials again.
 	upgradeAt   time.Time
 	upgradeWait time.Duration
 	upgrading   bool
@@ -237,24 +283,24 @@ func (r *root) document(rel string, fi os.FileInfo) Document {
 }
 
 // sessionOpen dials the peer and opens an sftp session, and returns the
-// transport the dial names.
-func (r *root) sessionOpen() (*sftp.Client, string, error) {
+// path the dial names.
+func (r *root) sessionOpen() (*sftp.Client, sessionPath, error) {
 	rwc, err := r.dial()
 	if err != nil {
-		return nil, "", fmt.Errorf("ptyfs documents: dial %s: %w", r.mount.PK, err)
+		return nil, sessionPath{}, fmt.Errorf("ptyfs documents: dial %s: %w", r.mount.PK, err)
 	}
 	// Concurrent writes pipeline a buffered File write instead of paying a
 	// round trip per 32 KB packet.
 	c, err := sftp.NewClientPipe(rwc, rwc, sftp.UseConcurrentWrites(true))
 	if err != nil {
 		_ = rwc.Close() //nolint:errcheck
-		return nil, "", fmt.Errorf("ptyfs documents: sftp handshake with %s: %w", r.mount.PK, err)
+		return nil, sessionPath{}, fmt.Errorf("ptyfs documents: sftp handshake with %s: %w", r.mount.PK, err)
 	}
-	return c, connTransportName(rwc), nil
+	return c, sessionPathOf(rwc), nil
 }
 
 // sessionSet makes c the session. r.mu is held.
-func (r *root) sessionSet(c *sftp.Client, transport string) {
+func (r *root) sessionSet(c *sftp.Client, sp sessionPath) {
 	if old := r.client; old != nil {
 		if r.files[old] == 0 {
 			_ = old.Close() //nolint:errcheck
@@ -262,9 +308,9 @@ func (r *root) sessionSet(c *sftp.Client, transport string) {
 			r.retired[old] = true
 		}
 	}
-	r.client, r.transport = c, transport
-	r.transportShown.Store(transport)
-	if r.auto && transport == visorconfig.PtyFsMountTransportDmsg {
+	r.client, r.path = c, sp
+	r.transportShown.Store(sp.shown())
+	if r.auto && sp.upgradeWanted() {
 		r.upgradeWait = sessionUpgradeWaitMin
 		r.upgradeAt = time.Now().Add(r.upgradeWait)
 	}
@@ -274,7 +320,7 @@ func (r *root) session() (*sftp.Client, error) {
 	r.mu.Lock()
 	if r.client != nil {
 		c := r.client
-		upgrade := r.auto && r.transport == visorconfig.PtyFsMountTransportDmsg && !r.upgrading && time.Now().After(r.upgradeAt)
+		upgrade := r.auto && r.path.upgradeWanted() && !r.upgrading && time.Now().After(r.upgradeAt)
 		r.upgrading = r.upgrading || upgrade
 		r.mu.Unlock()
 		if upgrade {
@@ -282,9 +328,9 @@ func (r *root) session() (*sftp.Client, error) {
 		}
 		return c, nil
 	}
-	c, transport, err := r.sessionOpen()
+	c, sp, err := r.sessionOpen()
 	if err == nil {
-		r.sessionSet(c, transport)
+		r.sessionSet(c, sp)
 	}
 	r.mu.Unlock()
 	if err != nil {
@@ -294,13 +340,14 @@ func (r *root) session() (*sftp.Client, error) {
 	return c, nil
 }
 
-// sessionUpgrade dials again for an auto mount on dmsg and moves to the new
-// session when it goes over skynet. Open files stay on the old one.
+// sessionUpgrade dials again for an auto mount on dmsg or a skynet route and
+// moves to the new session when its path ranks higher. Open files stay on
+// the old one.
 func (r *root) sessionUpgrade() {
-	c, transport, err := r.sessionOpen()
+	c, sp, err := r.sessionOpen()
 	r.mu.Lock()
 	r.upgrading = false
-	if err != nil || transport != visorconfig.PtyFsMountTransportSkynet || r.ended || r.client == nil {
+	if err != nil || sp.rank() <= r.path.rank() || r.ended || r.client == nil {
 		r.upgradeWait = min(2*r.upgradeWait, sessionUpgradeWaitMax)
 		r.upgradeAt = time.Now().Add(r.upgradeWait)
 		r.mu.Unlock()
@@ -309,7 +356,7 @@ func (r *root) sessionUpgrade() {
 		}
 		return
 	}
-	r.sessionSet(c, transport)
+	r.sessionSet(c, sp)
 	r.mu.Unlock()
 	r.changed()
 }

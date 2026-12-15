@@ -217,3 +217,96 @@ func TestProviderSessionUpgradeToSkynet(t *testing.T) {
 	_, err = p.Children(top)
 	require.NoError(t, err)
 }
+
+// A saved mount restored at visor start can reach skynet before the direct
+// transport to the peer is up, and then gets a route through other visors.
+// It moves to the direct transport once that is up.
+func TestProviderSessionUpgradeRouteToDirect(t *testing.T) {
+	old := sessionUpgradeWaitMin
+	sessionUpgradeWaitMin = 0
+	t.Cleanup(func() { sessionUpgradeWaitMin = old })
+
+	dir := t.TempDir()
+	pk, _ := cipher.GenerateKeyPair()
+	p := NewProvider()
+	changed := make(chan struct{}, 16)
+	p.RootsChangedNotify(func() { changed <- struct{}{} })
+	var mu sync.Mutex
+	routedNow := true
+	dial := func() (io.ReadWriteCloser, error) {
+		client, server := net.Pipe()
+		srv, err := sftp.NewServer(server)
+		require.NoError(t, err)
+		go srv.Serve() //nolint:errcheck
+		mu.Lock()
+		defer mu.Unlock()
+		return ConnTransport{ReadWriteCloser: client, Transport: visorconfig.PtyFsMountTransportSkynet, Routed: routedNow}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m := visorconfig.PtyFsMount{PK: pk, Dir: "/data/peer", RemoteRoot: dir}
+	go func() {
+		defer close(done)
+		require.NoError(t, p.RootRun(ctx, m, dial))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	<-changed
+	top := p.Roots()[0].DocumentID
+	r, _, err := p.resolve(top)
+	require.NoError(t, err)
+	upgradeDue := func() {
+		r.mu.Lock()
+		r.upgradeAt = time.Time{}
+		r.mu.Unlock()
+	}
+	upgradeDone := func() {
+		require.Eventually(t, func() bool {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return !r.upgrading
+		}, time.Second, time.Millisecond)
+	}
+
+	_, err = p.Children(top)
+	require.NoError(t, err)
+	<-changed
+	require.Equal(t, "over skynet route, "+pk.String()+":"+dir, p.Roots()[0].Summary)
+	r.mu.Lock()
+	routedClient := r.client
+	r.mu.Unlock()
+
+	// Another route is no better: the session stays.
+	upgradeDue()
+	_, err = p.Children(top)
+	require.NoError(t, err)
+	upgradeDone()
+	r.mu.Lock()
+	require.Equal(t, routedClient, r.client)
+	r.mu.Unlock()
+
+	mu.Lock()
+	routedNow = false
+	mu.Unlock()
+	upgradeDue()
+	_, err = p.Children(top)
+	require.NoError(t, err)
+	<-changed
+	require.Equal(t, "over skynet, "+pk.String()+":"+dir, p.Roots()[0].Summary)
+	_, err = routedClient.Getwd()
+	require.Error(t, err, "the routed session is closed")
+
+	// A direct session does not dial again.
+	r.mu.Lock()
+	directClient := r.client
+	r.mu.Unlock()
+	upgradeDue()
+	_, err = p.Children(top)
+	require.NoError(t, err)
+	r.mu.Lock()
+	require.False(t, r.upgrading)
+	require.Equal(t, directClient, r.client)
+	r.mu.Unlock()
+}
