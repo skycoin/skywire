@@ -88,8 +88,29 @@ func ptyFsMountsValidate(mounts []visorconfig.PtyFsMount) error {
 	return nil
 }
 
+// ptyFsMountsDirResolve makes each relative dir absolute against the visor's
+// working directory, as the CLI does with its own. A bare name from the
+// hypervisor UI is resolved here, on the visor that mounts it. On Android the
+// dir only names the mount in the Files app, by its last element.
+func ptyFsMountsDirResolve(mounts []visorconfig.PtyFsMount) error {
+	for i := range mounts {
+		if mounts[i].Dir == "" || filepath.IsAbs(mounts[i].Dir) {
+			continue
+		}
+		abs, err := filepath.Abs(mounts[i].Dir)
+		if err != nil {
+			return fmt.Errorf("pty fs mount dir %q: %w", mounts[i].Dir, err)
+		}
+		mounts[i].Dir = abs
+	}
+	return nil
+}
+
 // ptyFsMountsSet saves the list and starts or stops mounts to match it.
 func (v *Visor) ptyFsMountsSet(mounts []visorconfig.PtyFsMount) error {
+	if err := ptyFsMountsDirResolve(mounts); err != nil {
+		return err
+	}
 	if err := ptyFsMountsValidate(mounts); err != nil {
 		return err
 	}

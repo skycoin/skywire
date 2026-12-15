@@ -299,6 +299,7 @@ const (
 	errUI2NothingChosen    = ui2Err("nothing chosen")
 	errUI2NothingToForward = ui2Err("nothing to forward")
 	errUI2NoAppChosen      = ui2Err("no app chosen")
+	errUI2PtyFsMountNoDir  = ui2Err("pty fs mount needs a dir")
 )
 
 // ui2ErrorKeys are the translation keys of the errors the ui2 handlers make.
@@ -312,6 +313,7 @@ var ui2ErrorKeys = []struct {
 	{errUI2NothingChosen, "ui2.errors.nothing-chosen"},
 	{errUI2NothingToForward, "ui2.errors.nothing-to-forward"},
 	{errUI2NoAppChosen, "ui2.errors.no-app-chosen"},
+	{errUI2PtyFsMountNoDir, "ui2.errors.pty-fs-mount-no-dir"},
 	{ui2.ErrBadReplyReference, "ui2.errors.bad-reply"},
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
@@ -106,7 +107,6 @@ func TestPtyFsMounts(t *testing.T) {
 	require.Empty(t, ptyFsMountsOnDisk(t, path))
 
 	for _, bad := range []string{
-		`[{"pk":"` + pk.Hex() + `","dir":"rel"}]`,
 		`[{"dir":"/mnt/c"}]`,
 		`[{"pk":"` + pk.Hex() + `","dir":"/mnt/c","transport":"tcp"}]`,
 		`[{"pk":"` + pk.Hex() + `","dir":"/mnt/c"},{"pk":"` + pk.Hex() + `","dir":"/mnt/c/"}]`,
@@ -126,6 +126,19 @@ func TestPtyFsMountsNoRunner(t *testing.T) {
 	m := []visorconfig.PtyFsMount{{PK: pk, Dir: ptyFsMountTestDir("a")}}
 	require.NoError(t, v.ptyFsMountsSet(m))
 	require.Equal(t, m, ptyFsMountsOnDisk(t, path))
+}
+
+// A bare name, as the hypervisor UI may send, is saved as the absolute path
+// filepath.Abs gives it on the visor, as the CLI does.
+func TestPtyFsMountsRelativeDir(t *testing.T) {
+	conf, path := newTestConfig(t)
+	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex)}
+	require.NoError(t, initPtyFsMounts(context.Background(), v, logging.MustGetLogger("test")))
+	pk, _ := cipher.GenerateKeyPair()
+	require.NoError(t, v.ptyFsMountsSet([]visorconfig.PtyFsMount{{PK: pk, Dir: "pc"}}))
+	want, err := filepath.Abs("pc")
+	require.NoError(t, err)
+	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: want}}, ptyFsMountsOnDisk(t, path))
 }
 
 // ptyFsMountTestDir is an absolute mount dir on this OS: /mnt/name, or
