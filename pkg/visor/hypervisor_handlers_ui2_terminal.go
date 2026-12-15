@@ -68,7 +68,13 @@ func ui2PtyFsMountsApply(api visorapi.API, op string, form url.Values) error {
 	if err != nil {
 		return err
 	}
-	dir := path.Clean(strings.TrimSpace(form.Get("dir")))
+	dir := strings.TrimSpace(form.Get("dir"))
+	if dir == "" {
+		return errUI2PtyFsMountNoDir
+	}
+	// A relative dir is left relative: the visor that mounts it resolves it,
+	// and the hypervisor may run on another OS.
+	dir = path.Clean(dir)
 	if op == "rm" {
 		if ms, err = visorapi.PtyFsMountsRemove(ms, dir); err != nil {
 			return err

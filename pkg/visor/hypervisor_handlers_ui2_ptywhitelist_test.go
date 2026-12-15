@@ -98,12 +98,26 @@ func TestUI2PtyFsMounts(t *testing.T) {
 	require.Contains(t, body, ">alice</span>")
 	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: peerDir, RemoteRoot: "/srv", ReadOnly: true, LocalUser: "alice"}}, ptyFsMountsOnDisk(t, path))
 
-	form = url.Values{"pk": {pk.Hex()}, "dir": {"relative"}}
+	form = url.Values{"pk": {pk.Hex()}, "dir": {"  "}}
 	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
 	require.Contains(t, body, `class="show err"`)
 
-	form = url.Values{"dir": {peerDir}}
-	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/rm", "application/x-www-form-urlencoded", form.Encode())
-	require.Contains(t, body, "Mount removed.")
+	// A bare name is resolved on the visor, as the CLI resolves its own.
+	form = url.Values{"pk": {pk.Hex()}, "dir": {"pc"}}
+	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
+	require.Contains(t, body, "Mount saved.")
+	pcDir, err := filepath.Abs("pc")
+	require.NoError(t, err)
+	require.Contains(t, body, pcDir)
+	require.Equal(t, []visorconfig.PtyFsMount{
+		{PK: pk, Dir: peerDir, RemoteRoot: "/srv", ReadOnly: true, LocalUser: "alice"},
+		{PK: pk, Dir: pcDir},
+	}, ptyFsMountsOnDisk(t, path))
+
+	for _, dir := range []string{peerDir, pcDir} {
+		form = url.Values{"dir": {dir}}
+		_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/rm", "application/x-www-form-urlencoded", form.Encode())
+		require.Contains(t, body, "Mount removed.")
+	}
 	require.Empty(t, ptyFsMountsOnDisk(t, path))
 }
