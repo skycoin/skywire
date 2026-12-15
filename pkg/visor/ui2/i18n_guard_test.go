@@ -17,7 +17,7 @@ import (
 // templLiteralWordsAllowed are words a page may write as is: product and
 // protocol names and units. Anything else a user reads goes through T.
 var templLiteralWordsAllowed = map[string]bool{
-	"skywire": true, "skynet": true, "dmsg": true, "vpn": true, "localhost": true,
+	"skywire": true, "skychat": true, "skynet": true, "dmsg": true, "vpn": true, "localhost": true,
 	"pk": true, "tcp": true, "udp": true, "stcp": true, "stcpr": true, "sudph": true,
 	"http": true, "https": true, "socks5": true, "sky": true, "ms": true, "xpub": true,
 }

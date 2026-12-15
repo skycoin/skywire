@@ -627,7 +627,20 @@
         "muted": "Du bist in dieser Gruppe stummgeschaltet.",
         "channel": "Nur Admins können in diesem Kanal schreiben.",
         "read-only": "Diese Gruppe ist schreibgeschützt."
-      }
+      },
+      "attach": "Dateien anhängen",
+      "attach-sending": "{{ name }} wird gesendet…",
+      "channel": "Kanal",
+      "private-channel": "privater Kanal",
+      "my-address": "Meine Chat-Adresse",
+      "browser-notify": "Browser-Benachrichtigungen für neue Nachrichten",
+      "browser-notify-denied": "Dieser Browser blockiert Benachrichtigungen für diese Seite.",
+      "new-contact": "Neuer Kontakt",
+      "transfer": "Diesen Chat umziehen",
+      "transfer-help": "SkyChat synchronisiert nicht zwischen Geräten. Der Export schreibt deine Nachrichten und dein Adressbuch in eine Datei, der Import führt eine solche Datei auf diesem Gerät zusammen.",
+      "export": "In eine Datei exportieren",
+      "import": "Aus einer Datei importieren",
+      "imported": "Importiert"
     },
     "errors": {
       "failed": "Fehler: {{ error }}",

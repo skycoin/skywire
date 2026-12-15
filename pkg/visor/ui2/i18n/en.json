@@ -2440,7 +2440,20 @@
         "muted": "You are muted in this group.",
         "channel": "Only admins can post in this channel.",
         "read-only": "This group is read-only."
-      }
+      },
+      "attach": "Attach files",
+      "attach-sending": "Sending {{ name }}…",
+      "channel": "channel",
+      "private-channel": "private channel",
+      "my-address": "My chat address",
+      "browser-notify": "Browser notifications for new messages",
+      "browser-notify-denied": "This browser blocks notifications for this page.",
+      "new-contact": "New contact",
+      "transfer": "Move this chat",
+      "transfer-help": "SkyChat does not sync between devices. Export writes your messages and address book to one file, and import merges such a file into this device.",
+      "export": "Export to a file",
+      "import": "Import from a file",
+      "imported": "Imported"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",

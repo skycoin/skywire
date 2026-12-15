@@ -344,7 +344,9 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		if t.Voice {
 			c.Voice = VoiceState(api, ui2.Voice{PK: c.PK, Peer: c.Peer, CanCall: c.Mode != "groups"})
 		}
-		c.PwSet, _ = api.SkychatPasswordIsSet() //nolint:errcheck
+		var pwErr error
+		c.PwSet, pwErr = api.SkychatPasswordIsSet()
+		c.PwOff = pwErr != nil
 		c.Privacy = s.privacy(c.PK)
 		if p, err := api.ProfileGet(); err == nil {
 			c.Profile = &p
@@ -354,6 +356,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 			// A ?join= link to a room already in the list opens the room.
 			c.Join = ""
 		}
+		c.Contacts = s.contactsAll(api, c.Contacts, c.Names)
 		s.read(c)
 		s.render(w, r, ui2.ChatPage(c))
 	case "log":
@@ -533,6 +536,29 @@ func groupKind(v string) skychatgroup.Kind {
 		return skychatgroup.KindPublic
 	}
 	return k
+}
+
+// contactsAll marks every key the contact book names, so the new message
+// form can offer them, and adds their names.
+func (s *Server) contactsAll(api Visor, book map[string]bool, names map[string]string) map[string]bool {
+	if book == nil {
+		book = map[string]bool{}
+	}
+	all, err := api.ContactsList()
+	if err != nil {
+		return book
+	}
+	for _, c := range all {
+		for _, k := range c.Keys {
+			if c.Name != "" {
+				book[k.Hex()] = true
+				if names != nil {
+					names[k.Hex()] = c.Name
+				}
+			}
+		}
+	}
+	return book
 }
 
 // eachForm runs act on each value of the form field key, as a selection of

@@ -1011,7 +1011,20 @@
         "muted": "Estás silenciado en este grupo.",
         "channel": "Solo los administradores pueden publicar en este canal.",
         "read-only": "Este grupo es de solo lectura."
-      }
+      },
+      "attach": "Adjuntar archivos",
+      "attach-sending": "Enviando {{ name }}…",
+      "channel": "canal",
+      "private-channel": "canal privado",
+      "my-address": "Mi dirección de chat",
+      "browser-notify": "Notificaciones del navegador para mensajes nuevos",
+      "browser-notify-denied": "Este navegador bloquea las notificaciones de esta página.",
+      "new-contact": "Nuevo contacto",
+      "transfer": "Mover este chat",
+      "transfer-help": "SkyChat no se sincroniza entre dispositivos. Exportar guarda tus mensajes y tu libreta de direcciones en un archivo, e importar une ese archivo en este dispositivo.",
+      "export": "Exportar a un archivo",
+      "import": "Importar desde un archivo",
+      "imported": "Importado"
     },
     "errors": {
       "failed": "Error: {{ error }}",
