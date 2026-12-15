@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -65,34 +66,85 @@ func RulesOf(rules []routing.Rule) []Rule {
 
 // Group is one active route group row.
 type Group struct {
+	App        string
 	Initiator  bool
 	Remote     string
 	Ports      string
+	Legs       int
+	Sent       uint64
+	Received   uint64
+	UpSpeed    uint32
+	DownSpeed  uint32
 	FwdRID     string
 	ConsumeRID string
 	Hops       int
 	NextTP     string
 }
 
-// GroupsOf turns the visor's route groups into rows.
-func GroupsOf(gs []visorapi.RouteGroupInfo) []Group {
-	out := make([]Group, 0, len(gs))
-	for _, g := range gs {
-		remote := g.Desc.SrcPK
-		if g.Initiator {
-			remote = g.Desc.DstPK
+// GroupKey names a route group by its remote end and local port, the same
+// for an active route and for its mux snapshot.
+func GroupKey(remote cipher.PubKey, remotePort, localPort routing.Port) string {
+	return remote.Hex() + ":" + strconv.Itoa(int(remotePort)) + ">" + strconv.Itoa(int(localPort))
+}
+
+// GroupAppTags maps each route group's GroupKey to the app name it was
+// dialed with, such as skynet-client-8080 for a skynet forward.
+func GroupAppTags(infos []visorapi.MuxRouteGroupInfo) map[string]string {
+	tags := make(map[string]string, len(infos))
+	for _, info := range infos {
+		if info.AppName != "" {
+			tags[GroupKey(info.Desc.SrcPK, info.Desc.SrcPort, info.Desc.DstPort)] = info.AppName
 		}
-		out = append(out, Group{
-			Initiator:  g.Initiator,
-			Remote:     remote.Hex(),
-			Ports:      strconv.Itoa(int(g.Desc.SrcPort)) + ":" + strconv.Itoa(int(g.Desc.DstPort)),
-			FwdRID:     strconv.FormatUint(uint64(g.FwdRuleID), 10),
-			ConsumeRID: strconv.FormatUint(uint64(g.ConsumeRuleID), 10),
-			Hops:       len(g.Hops),
-			NextTP:     g.FwdNextTpID,
-		})
 	}
+	return tags
+}
+
+// GroupsOf turns the visor's active routes into rows, sorted by app and
+// ports. Each route is one route group and each of its transports one leg.
+// A group shows the app name it was dialed with when tags has one, else
+// the name `rg ls` shows.
+func GroupsOf(routes []visorapi.AppRouteStatus, tags map[string]string) []Group {
+	out := make([]Group, 0, len(routes))
+	for _, ar := range routes {
+		s := ar.Route
+		app := ar.AppName
+		if tag := tags[GroupKey(s.RemotePK, s.RemotePort, s.LocalPort)]; tag != "" {
+			app = tag
+		}
+		g := Group{
+			App:       app,
+			Initiator: s.Initiator,
+			Remote:    s.RemotePK.Hex(),
+			Ports:     strconv.Itoa(int(s.RemotePort)) + ":" + strconv.Itoa(int(s.LocalPort)),
+			Legs:      len(s.Transports),
+			Sent:      s.BandwidthSent,
+			Received:  s.BandwidthReceived,
+			UpSpeed:   s.UploadSpeed,
+			DownSpeed: s.DownloadSpeed,
+			Hops:      len(s.Hops),
+		}
+		if len(s.Transports) > 0 {
+			g.FwdRID = strconv.FormatUint(uint64(s.Transports[0].FwdRuleID), 10)
+			g.ConsumeRID = strconv.FormatUint(uint64(s.Transports[0].RvsRuleID), 10)
+			g.NextTP = s.Transports[0].ID.String()
+		}
+		out = append(out, g)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].App != out[j].App {
+			return out[i].App < out[j].App
+		}
+		return out[i].Ports < out[j].Ports
+	})
 	return out
+}
+
+// Speed prints a rate in bytes per second, or "-" when idle.
+func Speed(bps uint32) string {
+	if bps == 0 {
+		return "-"
+	}
+	return Bytes(uint64(bps)) + "/s"
 }
 
 // Path is one route a route find or calculation returned: the visors it

@@ -1706,7 +1706,13 @@
       "fwd-rule": "Fwd RID",
       "consume-rule": "Consume RID",
       "hops": "Hops",
-      "next-tp": "Next TP"
+      "next-tp": "Next TP",
+      "app": "App",
+      "legs": "Legs",
+      "sent": "Sent",
+      "received": "Received",
+      "upload-speed": "Up",
+      "download-speed": "Down"
     },
     "find": {
       "title": "Find Route",

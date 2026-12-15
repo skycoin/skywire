@@ -973,6 +973,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Delete("/visors/{pk}/transports/{tid}", hv.deleteTransport())
 				r.Get("/visors/{pk}/routes", hv.getRoutes())
 				r.Get("/visors/{pk}/route-mux", hv.getRouteMux())
+				r.Get("/visors/{pk}/route-mux/apps", hv.getRouteMuxApps())
 				r.Post("/visors/{pk}/restart", hv.restart())
 				r.Get("/visors/{pk}/runtime-logs", hv.getRuntimeLogs())
 				r.Get("/visors/{pk}/reward", hv.getRewardAddress())
