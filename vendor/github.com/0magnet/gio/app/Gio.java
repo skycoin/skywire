@@ -94,8 +94,14 @@ public final class Gio {
 		}
 
 		@Override public void onActivityCreated(Activity activity, Bundle state) {}
-		@Override public void onActivityResumed(Activity activity) {}
-		@Override public void onActivityPaused(Activity activity) {}
+		@Override public void onActivityResumed(Activity activity) {
+			resumed = activity;
+		}
+		@Override public void onActivityPaused(Activity activity) {
+			if (resumed == activity) {
+				resumed = null;
+			}
+		}
 		@Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
 		@Override public void onActivityDestroyed(Activity activity) {}
 	}
@@ -151,6 +157,51 @@ public final class Gio {
 			ctx.startActivity(all);
 		}
 	}
+
+
+	// resumed is the activity in front, for a permission request.
+	private static volatile Activity resumed;
+
+	// permissionGranted reports whether the app holds the runtime
+	// permission perm.
+	static boolean permissionGranted(Context ctx, String perm) {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+			return true;
+		}
+		return ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
+	}
+
+	// permissionRequest asks the user for the runtime permission perm in the
+	// activity in front. The answer comes to onPermissionResult, at once and
+	// refused when no activity is in front.
+	static void permissionRequest(Context ctx, final String perm) {
+		if (permissionGranted(ctx, perm)) {
+			onPermissionResult(perm, true);
+			return;
+		}
+		final Activity a = resumed;
+		if (a == null) {
+			onPermissionResult(perm, false);
+			return;
+		}
+		handler.post(new Runnable() {
+			@Override public void run() {
+				a.requestPermissions(new String[]{perm}, PERMISSION_REQUEST);
+			}
+		});
+	}
+
+	// PERMISSION_REQUEST is the request code of permissionRequest's requests.
+	static final int PERMISSION_REQUEST = 0x6710;
+
+	// permissionResults passes an activity's answer to permissionRequest on.
+	static void permissionResults(String[] perms, int[] results) {
+		for (int i = 0; i < perms.length && i < results.length; i++) {
+			onPermissionResult(perms[i], results[i] == PackageManager.PERMISSION_GRANTED);
+		}
+	}
+
+	static private native void onPermissionResult(String perm, boolean granted);
 
 	static void documentsRootsChanged(Context ctx) {
 		GioDocumentsProvider.rootsChanged(ctx);
