@@ -178,7 +178,7 @@ func TestProviderSessionUpgradeToSkynet(t *testing.T) {
 	f, err := p.Open(top+"a.txt", "r")
 	require.NoError(t, err)
 	<-changed
-	require.Equal(t, pk.String()+":"+dir+" over dmsg", p.Roots()[0].Summary)
+	require.Equal(t, "over dmsg, "+pk.String()+":"+dir, p.Roots()[0].Summary)
 	r, _, err := p.resolve(top)
 	require.NoError(t, err)
 	r.mu.Lock()
@@ -204,7 +204,7 @@ func TestProviderSessionUpgradeToSkynet(t *testing.T) {
 	_, err = p.Children(top)
 	require.NoError(t, err)
 	<-changed
-	require.Equal(t, pk.String()+":"+dir+" over skynet", p.Roots()[0].Summary)
+	require.Equal(t, "over skynet, "+pk.String()+":"+dir, p.Roots()[0].Summary)
 
 	// The file opened on dmsg still reads, and its close closes the dmsg session.
 	b := make([]byte, 5)
