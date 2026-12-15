@@ -83,6 +83,10 @@ type Hypervisor struct {
 	summaryCache   map[cipher.PubKey]cachedSummary
 	summaryCacheMx sync.RWMutex
 
+	// roundTrips is each visor's RPC round trip for the visor list
+	// (hypervisor_round_trip.go).
+	roundTrips roundTripTable
+
 	// Runtime state for enable/disable toggle
 	httpSrv        *http.Server // nil when the web UI isn't serving
 	deskSrv        *http.Server // the desk's own listener (DeskAddr); nil when not serving
@@ -808,6 +812,8 @@ func (hv *Hypervisor) warmSummaryCache(pk cipher.PubKey, api visorapi.API) {
 	if api == nil {
 		return
 	}
+	// Before Summary, so the small reply does not queue behind its large one.
+	hv.roundTripMeasure(pk, api)
 	sum, err := api.Summary()
 	if err != nil || sum == nil {
 		return

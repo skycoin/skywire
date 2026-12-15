@@ -191,10 +191,10 @@ templ infoCards(i Info) {
 				}
 				<dt title={ T(ctx, "node.details.node-info.ping-info") }>{ T(ctx, "node.details.node-info.ping") }</dt>
 				<dd>
-					if i.Sum.DmsgStats != nil {
-						{ T(ctx, "common.time-in-ms", "time", strconv.FormatInt(i.Sum.DmsgStats.RoundTrip.Milliseconds(), 10)) }
+					if _, ms := RoundTripOf(i.Sum); ms > 0 || i.Sum.HypervisorRoundTrip != nil {
+						{ T(ctx, "common.time-in-ms", "time", strconv.Itoa(ms)) }
 					} else {
-						-
+						<span class="dim">{ T(ctx, "nodes.ping-measuring") }</span>
 					}
 				</dd>
 			</dl>

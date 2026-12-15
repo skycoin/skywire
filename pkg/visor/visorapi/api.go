@@ -697,6 +697,12 @@ type Overview struct {
 	Hostname string `json:"hostname,omitempty"`
 }
 
+// RoundTripSample is one timed round trip and when it was taken.
+type RoundTripSample struct {
+	RoundTrip  time.Duration `json:"round_trip"`
+	MeasuredAt time.Time     `json:"measured_at"`
+}
+
 // Summary provides detailed info including overview and health of the visor.
 type Summary struct {
 	Overview    *Overview         `json:"overview"`
@@ -709,10 +715,13 @@ type Summary struct {
 	// when Hypervisor=true. Empty when this visor isn't hosting a
 	// hypervisor (or when v.conf.Hypervisor is nil). Sourced from
 	// v.conf.Hypervisor.HTTPAddr.
-	HypervisorAddr       string                         `json:"hypervisor_addr,omitempty"`
-	DmsgStats            *dmsgtracker.DmsgClientSummary `json:"dmsg_stats"`
-	ConnectedDmsgServers []string                       `json:"connected_dmsg_servers"` // Deprecated: use DMSGServers instead
-	DMSGServers          []DMSGServerInfo               `json:"dmsg_servers"`           // Connected DMSG servers with latencies
+	HypervisorAddr string                         `json:"hypervisor_addr,omitempty"`
+	DmsgStats      *dmsgtracker.DmsgClientSummary `json:"dmsg_stats"`
+	// HypervisorRoundTrip is the hypervisor's own timing of a small RPC to
+	// this visor, nil until the first sample. DmsgStats can be shared by visors.
+	HypervisorRoundTrip  *RoundTripSample `json:"hypervisor_round_trip,omitempty"`
+	ConnectedDmsgServers []string         `json:"connected_dmsg_servers"` // Deprecated: use DMSGServers instead
+	DMSGServers          []DMSGServerInfo `json:"dmsg_servers"`           // Connected DMSG servers with latencies
 	// DmsgRelays is the visors this visor reaches dmsg through as a relay
 	// (skynet carrier sessions). They are not dmsg servers.
 	DmsgRelays []string `json:"dmsg_relays,omitempty"`
