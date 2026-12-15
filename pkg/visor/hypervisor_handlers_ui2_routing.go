@@ -9,6 +9,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 // The routing tab of the server rendered UI. Writes and the route queries go
@@ -109,13 +110,30 @@ func (hv *Hypervisor) ui2RuleDelete() http.HandlerFunc {
 
 func (hv *Hypervisor) ui2RouteGroups() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		gs, err := ctx.API.RouteGroups()
+		routes, err := ctx.API.ActiveRoutes()
 		msg := ""
 		if err != nil {
 			msg = hv.ui2ErrorText(r, err)
 		}
-		hv.render(w, r, ui2.GroupsView(ui2.GroupsOf(gs), msg))
+		// The dial tags only improve the names, so the view stands without them.
+		groups := ui2.GroupsOf(routes, ui2.GroupAppTags(ui2MuxRouteGroups(ctx)))
+		pk := r.PathValue("pk")
+		if r.FormValue("list") != "" {
+			hv.render(w, r, ui2.GroupsList(pk, groups, msg))
+			return
+		}
+		hv.render(w, r, ui2.GroupsView(pk, groups, msg))
 	})
+}
+
+// ui2MuxRouteGroups is the mux snapshot of every active route group, or nil
+// when the visor cannot give one.
+func ui2MuxRouteGroups(ctx *httpCtx) []visorapi.MuxRouteGroupInfo {
+	snap, err := ctx.API.StateSnapshotProjected([]string{"mux_route_groups"})
+	if err != nil || snap == nil {
+		return nil
+	}
+	return snap.MuxRouteGroups
 }
 
 func (hv *Hypervisor) ui2RoutingPolicies() http.HandlerFunc {

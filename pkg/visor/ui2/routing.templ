@@ -113,48 +113,68 @@ templ RulesList(r Rules) {
 	</div>
 }
 
-// GroupsView is the active route groups table.
-templ GroupsView(groups []Group, errMsg string) {
+// GroupsView is the active route groups view.
+templ GroupsView(pk string, groups []Group, errMsg string) {
 	<h2>{ T(ctx, "routing.groups.title") }</h2>
-	@ErrorBox(errMsg)
-	if len(groups) == 0 {
-		<p class="dim">{ T(ctx, "routing.groups.empty") }</p>
-	} else {
-		<div class="table-wrap">
-			<table class="list">
-				<thead>
-					<tr>
-						<th>{ T(ctx, "routing.groups.role") }</th>
-						<th>{ T(ctx, "routing.groups.remote") }</th>
-						<th>{ T(ctx, "routing.groups.ports") }</th>
-						<th class="num">{ T(ctx, "routing.groups.fwd-rule") }</th>
-						<th class="num">{ T(ctx, "routing.groups.consume-rule") }</th>
-						<th class="num">{ T(ctx, "routing.groups.hops") }</th>
-						<th>{ T(ctx, "routing.groups.next-tp") }</th>
-					</tr>
-				</thead>
-				<tbody>
-					for _, g := range groups {
+	@GroupsList(pk, groups, errMsg)
+}
+
+// GroupsList is the active route groups table. It reloads itself every
+// two seconds while it is on the page, so the traffic columns stay live.
+templ GroupsList(pk string, groups []Group, errMsg string) {
+	<div id="rt-groups" hx-get={ VisorURL(pk, "routing") + "/groups?list=1" } hx-trigger="every 2s [document.visibilityState === 'visible']" hx-swap="outerHTML">
+		@ErrorBox(errMsg)
+		if len(groups) == 0 {
+			<p class="dim">{ T(ctx, "routing.groups.empty") }</p>
+		} else {
+			<div class="table-wrap">
+				<table class="list">
+					<thead>
 						<tr>
-							<td data-label={ T(ctx, "routing.groups.role") }>
-								if g.Initiator {
-									<span class="badge on">{ T(ctx, "ui2.routing.initiator") }</span>
-								} else {
-									<span class="badge">{ T(ctx, "ui2.routing.responder") }</span>
-								}
-							</td>
-							<td class="mono small" data-label={ T(ctx, "routing.groups.remote") }><span class="key" data-copy={ g.Remote }>{ g.Remote }</span></td>
-							<td class="mono" data-label={ T(ctx, "routing.groups.ports") }>{ g.Ports }</td>
-							<td class="num" data-label={ T(ctx, "routing.groups.fwd-rule") }>{ g.FwdRID }</td>
-							<td class="num" data-label={ T(ctx, "routing.groups.consume-rule") }>{ g.ConsumeRID }</td>
-							<td class="num" data-label={ T(ctx, "routing.groups.hops") }>{ itoa(g.Hops) }</td>
-							<td class="mono small" data-label={ T(ctx, "routing.groups.next-tp") }>{ g.NextTP }</td>
+							<th>{ T(ctx, "routing.groups.app") }</th>
+							<th>{ T(ctx, "routing.groups.role") }</th>
+							<th>{ T(ctx, "routing.groups.remote") }</th>
+							<th>{ T(ctx, "routing.groups.ports") }</th>
+							<th class="num">{ T(ctx, "routing.groups.legs") }</th>
+							<th class="num">{ T(ctx, "routing.groups.sent") }</th>
+							<th class="num">{ T(ctx, "routing.groups.received") }</th>
+							<th class="num">{ T(ctx, "routing.groups.upload-speed") }</th>
+							<th class="num">{ T(ctx, "routing.groups.download-speed") }</th>
+							<th class="num">{ T(ctx, "routing.groups.fwd-rule") }</th>
+							<th class="num">{ T(ctx, "routing.groups.consume-rule") }</th>
+							<th class="num">{ T(ctx, "routing.groups.hops") }</th>
+							<th>{ T(ctx, "routing.groups.next-tp") }</th>
 						</tr>
-					}
-				</tbody>
-			</table>
-		</div>
-	}
+					</thead>
+					<tbody>
+						for _, g := range groups {
+							<tr>
+								<td class="name" data-label={ T(ctx, "routing.groups.app") }>{ g.App }</td>
+								<td data-label={ T(ctx, "routing.groups.role") }>
+									if g.Initiator {
+										<span class="badge on">{ T(ctx, "ui2.routing.initiator") }</span>
+									} else {
+										<span class="badge">{ T(ctx, "ui2.routing.responder") }</span>
+									}
+								</td>
+								<td class="mono small" data-label={ T(ctx, "routing.groups.remote") }><span class="key" data-copy={ g.Remote }>{ g.Remote }</span></td>
+								<td class="mono" data-label={ T(ctx, "routing.groups.ports") }>{ g.Ports }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.legs") }>{ itoa(g.Legs) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.sent") }>{ Bytes(g.Sent) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.received") }>{ Bytes(g.Received) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.upload-speed") }>{ Speed(g.UpSpeed) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.download-speed") }>{ Speed(g.DownSpeed) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.fwd-rule") }>{ g.FwdRID }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.consume-rule") }>{ g.ConsumeRID }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.hops") }>{ itoa(g.Hops) }</td>
+								<td class="mono small" data-label={ T(ctx, "routing.groups.next-tp") }>{ g.NextTP }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	</div>
 }
 
 // PathView is the route find or the route calculation form, with the paths

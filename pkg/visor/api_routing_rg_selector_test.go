@@ -61,3 +61,17 @@ func TestSelectRouteDescByPort(t *testing.T) {
 		t.Error("selectRouteDesc(1234): want an error, got nil")
 	}
 }
+
+// TestRouteGroupAppName names a group by the app on its local port, and a
+// skynet forward's group, which has no app there, as port:N like `rg ls`.
+func TestRouteGroupAppName(t *testing.T) {
+	appByPort := map[routing.Port]string{3: "skysocks-client"}
+	for port, want := range map[routing.Port]string{3: "skysocks-client", 46: "port:46"} {
+		if got := routeGroupAppName(appByPort, port); got != want {
+			t.Fatalf("port %d: got %q, want %q", port, got, want)
+		}
+	}
+	if got := routeGroupAppName(nil, 46); got != "port:46" {
+		t.Fatalf("nil map: got %q", got)
+	}
+}

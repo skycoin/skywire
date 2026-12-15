@@ -127,10 +127,20 @@
       onVisorChange();
     }catch(e){ statustxt.innerHTML='<span class="err">could not list visors: '+e+'</span>'; }
   }
-  function onVisorChange(){
+  // The app list is the visor's apps plus every name an active route group
+  // carries, which adds skynet forwards as port:N.
+  async function onVisorChange(){
     const opt=visorSel.selectedOptions[0];
+    const names=new Set(opt&&opt._apps&&opt._apps.length?opt._apps:['skysocks-client','vpn-client']);
+    if(opt){
+      try{
+        const r=await fetch('/api/visors/'+opt.value+'/route-mux/apps',{credentials:'same-origin'});
+        if(r.ok) (await r.json()||[]).forEach(n=>names.add(n));
+      }catch(e){}
+    }
+    if(visorSel.selectedOptions[0]!==opt) return;
     appsList.innerHTML='';
-    (opt&&opt._apps||['skysocks-client','vpn-client']).forEach(n=>{
+    names.forEach(n=>{
       const o=document.createElement('option'); o.value=n; appsList.appendChild(o);
     });
   }

@@ -1706,7 +1706,13 @@
       "fwd-rule": "转发 RID",
       "consume-rule": "消费 RID",
       "hops": "跳数",
-      "next-tp": "下一传输"
+      "next-tp": "下一传输",
+      "app": "应用",
+      "legs": "链路数",
+      "sent": "已发送",
+      "received": "已接收",
+      "upload-speed": "上行",
+      "download-speed": "下行"
     },
     "find": {
       "title": "查找路由",
