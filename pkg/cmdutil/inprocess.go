@@ -131,6 +131,10 @@ func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 		runs[id] = r
 		active.Add(1)
 		runsMu.Unlock()
+		code := 0
+		// Deferred first so it runs last: Run returns only after the run is
+		// unregistered, or StderrOfRun just after Run can still find it.
+		defer func() { done <- code }()
 		defer func() {
 			runsMu.Lock()
 			delete(runs, id)
@@ -140,7 +144,7 @@ func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 			orphaned.Store(true)
 			runsMu.Unlock()
 		}()
-		done <- execute(ctx, root, stderr)
+		code = execute(ctx, root, stderr)
 	}()
 	select {
 	case code := <-done:
