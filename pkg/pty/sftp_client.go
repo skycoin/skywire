@@ -13,13 +13,20 @@ package pty
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
+
+// sftpHandshakeTimeout bounds the wait for the remote's answer to the sftp
+// subsystem request.
+var sftpHandshakeTimeout = 30 * time.Second
 
 // DialSftpTCP opens an sftp-subsystem stream to a remote dmsgpty-host
 // over its direct-TCP entry point (Dmsgpty.SshListen). The noise-XK
@@ -106,10 +113,17 @@ func OpenSftpConnAs(conn net.Conn, user string) (io.ReadWriteCloser, error) {
 // sftp subsystem. The conn is positioned for sftp protocol bytes on
 // successful return.
 func openSftpSubsystem(conn net.Conn, user string) error {
+	// A peer that accepts the stream and never answers would hold the caller forever.
+	if conn.SetDeadline(time.Now().Add(sftpHandshakeTimeout)) == nil {
+		defer conn.SetDeadline(time.Time{}) //nolint:errcheck
+	}
 	if err := writeRequest(conn, SubsystemURIForUser(SftpURI, user)); err != nil {
 		return fmt.Errorf("dmsgpty-sftp: write request: %w", err)
 	}
 	if err := readResponse(conn); err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return fmt.Errorf("dmsgpty-sftp: the peer did not answer the sftp request in %s: %w", sftpHandshakeTimeout, err)
+		}
 		if user != "" {
 			return RemoteUserRefused(user, err)
 		}

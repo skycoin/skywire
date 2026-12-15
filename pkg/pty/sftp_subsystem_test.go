@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"testing"
 	"time"
 
@@ -132,12 +133,14 @@ func TestSftpSubsystem_EndToEnd(t *testing.T) {
 		_ = mux.ServeConn(context.Background(), srvConn) //nolint:errcheck
 	}()
 
-	if err := writeRequest(cliConn, SftpURI); err != nil {
-		t.Fatalf("writeRequest: %v", err)
+	saved := sftpHandshakeTimeout
+	sftpHandshakeTimeout = 100 * time.Millisecond
+	defer func() { sftpHandshakeTimeout = saved }()
+	if _, err := OpenSftpConn(cliConn); err != nil {
+		t.Fatalf("OpenSftpConn: %v", err)
 	}
-	if err := readResponse(cliConn); err != nil {
-		t.Fatalf("readResponse: %v", err)
-	}
+	// The handshake deadline must not outlive the handshake.
+	time.Sleep(2 * sftpHandshakeTimeout)
 
 	sc, err := sftp.NewClientPipe(cliConn, cliConn)
 	if err != nil {
@@ -162,5 +165,32 @@ func TestSftpSubsystem_EndToEnd(t *testing.T) {
 	case <-serveDone:
 	case <-time.After(2 * time.Second):
 		t.Fatalf("mux.ServeConn never returned after client close")
+	}
+}
+
+// TestOpenSftpConn_SilentPeerTimesOut checks that a peer which accepts the
+// stream and reads the request but never answers fails the handshake.
+func TestOpenSftpConn_SilentPeerTimesOut(t *testing.T) {
+	saved := sftpHandshakeTimeout
+	sftpHandshakeTimeout = 200 * time.Millisecond
+	defer func() { sftpHandshakeTimeout = saved }()
+
+	client, server := net.Pipe()
+	defer client.Close()                               //nolint:errcheck
+	defer server.Close()                               //nolint:errcheck
+	go func() { _, _ = io.Copy(io.Discard, server) }() //nolint:errcheck
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := OpenSftpConn(client)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("want a deadline error, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OpenSftpConn waited on a silent peer")
 	}
 }

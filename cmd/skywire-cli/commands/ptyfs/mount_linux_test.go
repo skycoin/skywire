@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && !android
 
 package cliptyfs
 
@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -131,5 +132,149 @@ func TestFillAttrFromFileInfoLinkCount(t *testing.T) {
 		var a fuse.Attr
 		fillAttrFromFileInfo(fi, &a)
 		require.Equal(t, uint32(1), a.Nlink, p)
+	}
+}
+
+// sftpPeerDial returns a dial to an in-process sftp server over handlers, or
+// the host filesystem when handlers is nil. While muted is set, the peer's
+// answers are dropped, as from a peer that stopped answering.
+func sftpPeerDial(t *testing.T, handlers *sftp.Handlers, muted *atomic.Bool, dials *atomic.Int32) func() (io.ReadWriteCloser, error) {
+	return func() (io.ReadWriteCloser, error) {
+		dials.Add(1)
+		client, local := net.Pipe()
+		peer, server := net.Pipe()
+		t.Cleanup(func() { _ = client.Close(); _ = peer.Close() }) //nolint:errcheck
+		if handlers != nil {
+			go sftp.NewRequestServer(server, *handlers).Serve() //nolint:errcheck
+		} else {
+			srv, err := sftp.NewServer(server)
+			if err != nil {
+				return nil, err
+			}
+			go srv.Serve() //nolint:errcheck
+		}
+		go func() { _, _ = io.Copy(peer, local) }() //nolint:errcheck
+		mutedNow := muted
+		go func() {
+			buf := make([]byte, 64<<10)
+			for {
+				n, err := peer.Read(buf)
+				if err != nil {
+					_ = local.Close() //nolint:errcheck
+					return
+				}
+				if mutedNow != nil && mutedNow.Load() {
+					continue
+				}
+				if _, err := local.Write(buf[:n]); err != nil {
+					return
+				}
+			}
+		}()
+		return client, nil
+	}
+}
+
+// TestSftpRootSilentPeerRedials checks that a request to a peer that stopped
+// answering fails over to a new session instead of waiting forever.
+func TestSftpRootSilentPeerRedials(t *testing.T) {
+	saved := sftpAnswerTimeout
+	sftpAnswerTimeout = 200 * time.Millisecond
+	defer func() { sftpAnswerTimeout = saved }()
+
+	remote := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(remote, "hello.txt"), []byte("hi"), 0o600))
+	var muted atomic.Bool
+	var dials atomic.Int32
+	silentFirst := sftpPeerDial(t, nil, &muted, &dials)
+	answering := sftpPeerDial(t, nil, nil, &dials)
+	r := &sftpRoot{remoteRoot: remote, dial: func() (io.ReadWriteCloser, error) {
+		if dials.Load() == 0 {
+			return silentFirst()
+		}
+		return answering()
+	}}
+	_, _, err := r.session()
+	require.NoError(t, err)
+	defer r.close()
+	muted.Store(true)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.lstat(filepath.Join(remote, "hello.txt"))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("lstat waited forever on a silent peer")
+	}
+	require.Equal(t, int32(2), dials.Load(), "a second session was dialed")
+}
+
+// TestSftpRootSessionSilentPeer checks that a peer which never sends its
+// version packet fails the session instead of holding it forever.
+func TestSftpRootSessionSilentPeer(t *testing.T) {
+	saved := sftpAnswerTimeout
+	sftpAnswerTimeout = 200 * time.Millisecond
+	defer func() { sftpAnswerTimeout = saved }()
+
+	var muted atomic.Bool
+	var dials atomic.Int32
+	muted.Store(true)
+	r := &sftpRoot{remoteRoot: "/", dial: sftpPeerDial(t, nil, &muted, &dials)}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := r.session()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("session waited forever on a silent peer")
+	}
+}
+
+// sftpRootListDenied refuses to list "/", as Android does for an app.
+type sftpRootListDenied struct{ sftp.FileLister }
+
+func (l sftpRootListDenied) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
+	if r.Method == "List" && r.Filepath == "/" {
+		return nil, &os.PathError{Op: "open", Path: "/", Err: syscall.EACCES}
+	}
+	return l.FileLister.Filelist(r)
+}
+
+// TestRemoteRootFallback checks that a mount of "/" on a peer that may not
+// list it starts at the peer's shared storage, as on Android.
+func TestRemoteRootFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		denied bool
+		shared bool
+		want   string
+	}{
+		{"android", true, true, remoteRootAndroidShared},
+		{"listable root", false, true, "/"},
+		{"no shared storage", true, false, "/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handlers := sftp.InMemHandler()
+			if tc.denied {
+				handlers.FileList = sftpRootListDenied{handlers.FileList}
+			}
+			var dials atomic.Int32
+			r := &sftpRoot{remoteRoot: "/", dial: sftpPeerDial(t, &handlers, nil, &dials)}
+			c, _, err := r.session()
+			require.NoError(t, err)
+			defer r.close()
+			if tc.shared {
+				require.NoError(t, c.MkdirAll(remoteRootAndroidShared))
+			}
+			r.remoteRootFallback()
+			require.Equal(t, tc.want, r.remoteRoot)
+		})
 	}
 }

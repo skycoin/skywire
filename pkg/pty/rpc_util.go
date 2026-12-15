@@ -89,7 +89,7 @@ func writeResponse(w io.Writer, err error) error {
 func readResponse(r io.Reader) error {
 	rawR := make([]byte, 1)
 	if _, err := io.ReadFull(r, rawR); err != nil {
-		return fmt.Errorf("failed to read response: %v", err)
+		return fmt.Errorf("failed to read response: %w", err)
 	}
 	if rawR[0] != 0 {
 		return errors.New("request rejected by remote dmsgpty-host")
