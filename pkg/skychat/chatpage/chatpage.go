@@ -357,10 +357,12 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 			c.Join = ""
 		}
 		c.Contacts = s.contactsAll(api, c.Contacts, c.Names)
+		c.Online = s.presence(t, c)
 		s.read(c)
 		s.render(w, r, ui2.ChatPage(c))
 	case "log":
 		c = s.load(api, c, group)
+		c.Online = s.presence(t, c)
 		s.read(c)
 		s.renderPolled(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
 	case "send", "delete":
@@ -901,6 +903,13 @@ func (s *Server) more(w http.ResponseWriter, r *http.Request, api Visor, c ui2.C
 			_, err = api.GroupSetListed(group, on)
 		case "rotate":
 			_, err = api.GroupRotateKey(group)
+		case "join-pow":
+			bits, perr := strconv.ParseUint(r.FormValue("bits"), 10, 8)
+			if perr != nil {
+				err = errors.New(s.text(r, "ui2.errors.bad-request"))
+				break
+			}
+			_, err = api.GroupSetJoinPoW(group, uint8(bits))
 		case "avatar":
 			meta := visorapi.GroupSetMetaArgs{ID: group, SetAvatar: true, Avatar: r.FormValue("avatar")}
 			if r.FormValue("clear_avatar") == "" && meta.Avatar == "" {

@@ -41,37 +41,42 @@ func (hv *Hypervisor) ui2ChatPage() *chatpage.Server {
 	return &hv.chat.page
 }
 
+// ui2ChatServe is the chatpage method that serves a group of routes.
+type ui2ChatServe func(*chatpage.Server) func(http.ResponseWriter, *http.Request, string, chatpage.Target)
+
 func (hv *Hypervisor) ui2ChatRoutes(r *httputil.Router) {
-	add := func(rt chatpage.Route, voice bool) {
-		if rt.Method == http.MethodPost {
-			r.Post("/visors/{pk}/"+rt.Path, hv.ui2Chat(rt.Op, voice))
-			return
+	add := func(routes []chatpage.Route, serve ui2ChatServe, voice bool) {
+		for _, rt := range routes {
+			if rt.Method == http.MethodPost {
+				r.Post("/visors/{pk}/"+rt.Path, hv.ui2Chat(rt.Op, serve, voice))
+				continue
+			}
+			r.Get("/visors/{pk}/"+rt.Path, hv.ui2Chat(rt.Op, serve, voice))
 		}
-		r.Get("/visors/{pk}/"+rt.Path, hv.ui2Chat(rt.Op, voice))
 	}
-	for _, rt := range chatpage.Routes {
-		add(rt, false)
-	}
-	for _, rt := range chatpage.VoiceRoutes {
-		add(rt, true)
-	}
+	add(chatpage.Routes, func(s *chatpage.Server) func(http.ResponseWriter, *http.Request, string, chatpage.Target) {
+		return s.Serve
+	}, false)
+	add(chatpage.PeerRoutes, func(s *chatpage.Server) func(http.ResponseWriter, *http.Request, string, chatpage.Target) {
+		return s.Peers
+	}, false)
+	add(chatpage.VoiceRoutes, func(s *chatpage.Server) func(http.ResponseWriter, *http.Request, string, chatpage.Target) {
+		return s.Voice
+	}, true)
 }
 
-// ui2Chat serves one chat page action, or a voice strip action when voice
-// is set, for the visor in the path.
-func (hv *Hypervisor) ui2Chat(op string, voice bool) http.HandlerFunc {
+// ui2Chat serves one chat page action for the visor in the path. The voice
+// strip, when voice is set, shows its own off state.
+func (hv *Hypervisor) ui2Chat(op string, serve ui2ChatServe, voice bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		pk := r.PathValue("pk")
 		local := pk == hv.c.PK.Hex()
 		t := chatpage.Target{PK: pk, Visor: ctx.API, Voice: local && hv.visor != nil}
-		switch {
-		case voice:
-			hv.ui2ChatPage().Voice(w, r, op, t)
-		case local && hv.visor == nil:
+		if local && hv.visor == nil && !voice {
 			hv.ui2ChatPage().Unavailable(w, r, pk, errSkychatProxyNoLocal.Error())
-		default:
-			hv.ui2ChatPage().Serve(w, r, op, t)
+			return
 		}
+		serve(hv.ui2ChatPage())(w, r, op, t)
 	})
 }
 

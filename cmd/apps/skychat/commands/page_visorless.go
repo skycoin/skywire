@@ -142,6 +142,18 @@ func (visorless) GroupRotateKey(string) (visorapi.GroupInfo, error) {
 	return visorapi.GroupInfo{}, errVisorless
 }
 
+func (visorless) GroupSetJoinPoW(string, uint8) (visorapi.GroupInfo, error) {
+	return visorapi.GroupInfo{}, errVisorless
+}
+
+func (visorless) GroupCatalog(cipher.PubKey) ([]visorapi.GroupCatalogEntry, bool, error) {
+	return nil, false, errVisorless
+}
+
+func (visorless) GroupResolve(visorapi.GroupResolveArgs) (visorapi.GroupResolveResult, error) {
+	return visorapi.GroupResolveResult{}, errVisorless
+}
+
 func (visorless) ProfileGet() (visorapi.Profile, error) { return visorapi.Profile{}, errVisorless }
 func (visorless) ProfileSet(visorapi.ProfileSetArgs) (visorapi.Profile, error) {
 	return visorapi.Profile{}, errVisorless

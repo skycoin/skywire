@@ -133,6 +133,9 @@ func registerPageHandlers(mux *http.ServeMux) {
 	for _, rt := range chatpage.Routes {
 		add(rt, pageServer.Serve)
 	}
+	for _, rt := range chatpage.PeerRoutes {
+		add(rt, pageServer.Peers)
+	}
 	for _, rt := range chatpage.VoiceRoutes {
 		add(rt, pageServer.Voice)
 	}
