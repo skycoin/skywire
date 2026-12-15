@@ -187,7 +187,9 @@ func (r *root) session() (*sftp.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ptyfs documents: dial %s: %w", r.mount.PK, err)
 	}
-	c, err := sftp.NewClientPipe(rwc, rwc)
+	// Concurrent writes pipeline a buffered File write instead of paying a
+	// round trip per 32 KB packet.
+	c, err := sftp.NewClientPipe(rwc, rwc, sftp.UseConcurrentWrites(true))
 	if err != nil {
 		_ = rwc.Close() //nolint:errcheck
 		return nil, fmt.Errorf("ptyfs documents: sftp handshake with %s: %w", r.mount.PK, err)
@@ -280,14 +282,61 @@ func (p *Provider) Children(id string) ([]Document, error) {
 	return out, err
 }
 
-// File is an open document.
+// The Android proxy file descriptor calls back with small chunks, and each
+// sftp call costs a round trip, so File batches writes and reads ahead.
+const (
+	fileWriteBehindSize = 1 << 20
+	fileReadAheadMin    = 128 << 10
+	fileReadAheadMax    = 1 << 20
+)
+
+// File is an open document. Sequential writes are held in a buffer of up to
+// fileWriteBehindSize and sent as one pipelined write; an error from that
+// write is returned by the next call. Sequential reads fetch a window that
+// grows to fileReadAheadMax and serve later reads from it.
 type File struct {
 	f        *sftp.File
 	writable bool
+
+	mu sync.Mutex
+	// writeBuf holds bytes not yet sent, for the range starting at writeOff.
+	writeBuf []byte
+	writeOff int64
+	// writeErr is the error of a write already reported as done.
+	writeErr error
+	// readBuf is the window read at readOff; readEOF marks it as ending the file.
+	readBuf []byte
+	readOff int64
+	readEOF bool
+	// readNext is where the last read ended, and readAhead the window size
+	// a read starting there fetches.
+	readNext  int64
+	readAhead int
+}
+
+// writeFlush sends the buffered writes. f.mu is held.
+func (f *File) writeFlush() error {
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+	if len(f.writeBuf) == 0 {
+		return nil
+	}
+	_, err := f.f.WriteAt(f.writeBuf, f.writeOff)
+	f.writeBuf = f.writeBuf[:0]
+	if err != nil {
+		f.writeErr = err
+	}
+	return err
 }
 
 // Size returns the file's current size.
 func (f *File) Size() (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.writeFlush(); err != nil {
+		return 0, err
+	}
 	fi, err := f.f.Stat()
 	if err != nil {
 		return 0, err
@@ -296,22 +345,102 @@ func (f *File) Size() (int64, error) {
 }
 
 // ReadAt reads at off. It returns io.EOF at the end, as io.ReaderAt does.
-func (f *File) ReadAt(b []byte, off int64) (int, error) { return f.f.ReadAt(b, off) }
+func (f *File) ReadAt(b []byte, off int64) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.writeFlush(); err != nil {
+		return 0, err
+	}
+	if n, ok, err := f.readWindow(b, off); ok {
+		f.readNext = off + int64(n)
+		return n, err
+	}
+	if off == f.readNext {
+		f.readAhead = min(max(2*f.readAhead, fileReadAheadMin), fileReadAheadMax)
+	} else {
+		f.readAhead = 0
+	}
+	if f.readAhead <= len(b) {
+		n, err := f.f.ReadAt(b, off)
+		f.readNext = off + int64(n)
+		return n, err
+	}
+	buf := f.readBuf[:0]
+	if cap(buf) < f.readAhead {
+		buf = make([]byte, f.readAhead)
+	}
+	buf = buf[:f.readAhead]
+	n, err := f.f.ReadAt(buf, off)
+	if err != nil && err != io.EOF {
+		f.readBuf = f.readBuf[:0]
+		return 0, err
+	}
+	f.readBuf, f.readOff, f.readEOF = buf[:n], off, err == io.EOF
+	n, _, err = f.readWindow(b, off)
+	f.readNext = off + int64(n)
+	return n, err
+}
 
-// WriteAt writes at off.
+// readWindow serves b at off from the read-ahead window, when the window
+// holds all of it or holds the end of the file. f.mu is held.
+func (f *File) readWindow(b []byte, off int64) (int, bool, error) {
+	end := f.readOff + int64(len(f.readBuf))
+	if off < f.readOff || off > end || len(f.readBuf) == 0 && !f.readEOF {
+		return 0, false, nil
+	}
+	n := copy(b, f.readBuf[off-f.readOff:])
+	if n == len(b) {
+		return n, true, nil
+	}
+	if f.readEOF {
+		return n, true, io.EOF
+	}
+	return 0, false, nil
+}
+
+// WriteAt writes at off. The write may be held back until the next call.
 func (f *File) WriteAt(b []byte, off int64) (int, error) {
 	if !f.writable {
 		return 0, fs.ErrPermission
 	}
-	return f.f.WriteAt(b, off)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readBuf, f.readEOF = f.readBuf[:0], false
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	if len(f.writeBuf) > 0 && off != f.writeOff+int64(len(f.writeBuf)) {
+		if err := f.writeFlush(); err != nil {
+			return 0, err
+		}
+	}
+	if len(f.writeBuf) == 0 {
+		if len(b) >= fileWriteBehindSize {
+			return f.f.WriteAt(b, off)
+		}
+		f.writeOff = off
+	}
+	f.writeBuf = append(f.writeBuf, b...)
+	if len(f.writeBuf) >= fileWriteBehindSize {
+		if err := f.writeFlush(); err != nil {
+			// The caller's bytes were not written; earlier ones were reported done.
+			return 0, err
+		}
+	}
+	return len(b), nil
 }
 
 // Writable reports whether the file was opened for writing.
 func (f *File) Writable() bool { return f.writable }
 
-// Sync flushes the file on the peer. A peer without fsync support is not an
-// error, there is nothing more to do there.
+// Sync sends buffered writes and flushes the file on the peer. A peer
+// without fsync support is not an error, there is nothing more to do there.
 func (f *File) Sync() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.writeFlush(); err != nil {
+		return err
+	}
 	err := f.f.Sync()
 	var se *sftp.StatusError
 	if errors.As(err, &se) && se.FxCode() == sftp.ErrSSHFxOpUnsupported {
@@ -320,8 +449,17 @@ func (f *File) Sync() error {
 	return err
 }
 
-// Close closes the file.
-func (f *File) Close() error { return f.f.Close() }
+// Close sends buffered writes and closes the file. It returns the first
+// write error not yet reported.
+func (f *File) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	err := f.writeFlush()
+	if cerr := f.f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
 
 // openFlags maps an Android open mode ("r", "w", "wt", "wa", "rw", "rwt") to
 // os flags. "w" alone truncates, as the platform's own providers do.
