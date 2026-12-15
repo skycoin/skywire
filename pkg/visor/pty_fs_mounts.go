@@ -42,6 +42,16 @@ type ptyFsMounts struct {
 	running map[string]*ptyFsMountRunning
 }
 
+// ptyFsMountConn is a stream to the peer's pty port that names the transport
+// it went over, for PtyFsMountRun.
+type ptyFsMountConn struct {
+	net.Conn
+	transport string
+}
+
+// TransportName returns skynet or dmsg.
+func (c ptyFsMountConn) TransportName() string { return c.transport }
+
 type ptyFsMountRunning struct {
 	mount  visorconfig.PtyFsMount
 	cancel context.CancelFunc
@@ -155,20 +165,32 @@ func (v *Visor) ptyFsMountKeep(ctx context.Context, r *ptyFsMountRunning) {
 		// mux mirrors only :80, so the peer would close a pty dial.
 		dctx, cancel := context.WithTimeout(ctx, ptyFsMountDmsgDialWait)
 		defer cancel()
-		return v.dmsgC.DialStream(dctx, dmsg.Addr{PK: r.mount.PK, Port: skyenv.DmsgPtyPort})
+		conn, err := v.dmsgC.DialStream(dctx, dmsg.Addr{PK: r.mount.PK, Port: skyenv.DmsgPtyPort})
+		if err != nil {
+			return nil, err
+		}
+		return ptyFsMountConn{Conn: conn, transport: visorconfig.PtyFsMountTransportDmsg}, nil
 	}
-	dialSkynet := func() (net.Conn, error) { return v.dialPortSkynet(ctx, r.mount.PK, skyenv.DmsgPtyPort) }
+	dialSkynet := func() (net.Conn, error) {
+		conn, err := v.dialPortSkynet(ctx, r.mount.PK, skyenv.DmsgPtyPort)
+		if err != nil {
+			return nil, err
+		}
+		return ptyFsMountConn{Conn: conn, transport: visorconfig.PtyFsMountTransportSkynet}, nil
+	}
 	dial := dialDmsg
 	switch r.mount.Transport {
 	case visorconfig.PtyFsMountTransportSkynet:
 		dial = dialSkynet
 	case "", visorconfig.PtyFsMountTransportAuto:
-		// As `pty exec` does: skynet first, then dmsg.
+		// As `pty exec` does: skynet first, then dmsg. The mount names the
+		// transport, so it can move a dmsg session to skynet later.
 		dial = func() (net.Conn, error) {
 			conn, err := dialSkynet()
 			if err == nil {
 				return conn, nil
 			}
+			log.WithError(err).Debug("pty fs mount: no skynet route to the peer, trying dmsg")
 			conn, derr := dialDmsg()
 			if derr != nil {
 				return nil, fmt.Errorf("skynet: %v; dmsg: %w", err, derr)

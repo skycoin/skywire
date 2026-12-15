@@ -146,6 +146,9 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 			_ = conn.Close() //nolint:errcheck
 			return nil, err
 		}
+		if tn, ok := conn.(interface{ TransportName() string }); ok {
+			rwc = ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: tn.TransportName()}
+		}
 		return rwc, nil
 	}
 	return Documents.RootRun(ctx, m, sftpDial)
