@@ -8,6 +8,26 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.123
+
+The Android app no longer loses typed letters. Some keyboards, such as
+Baidu Input, read the text around the cursor before each key and wait for
+the app to answer. The app answered only between frames, and the keyboard
+dropped the keys typed while it waited. The app now answers those reads on
+a thread of its own (#6635).
+
+An upgrade no longer resets settings changed while the visor runs. The
+transport ports, dmsg server and local relay settings, hypervisor
+addresses, public visor limits, stun servers, WS peers and app autostart
+are now saved to skywire.conf, and config gen keeps the operator key
+lists. A new test fails when a setting can be changed at runtime but would
+be lost on the next autoconfig (#6634).
+
+The browser desk installs packages. websh install takes a package
+manifest, mounts the package at /usr/lib/NAME and links its programs into
+/usr/bin, which replaces /usr/local/bin. The first package is the Go
+toolchain (#6636).
+
 ## 1.3.122
 
 This release fixes more problems that testers reported with phone mounts
