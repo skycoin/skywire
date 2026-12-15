@@ -18,6 +18,7 @@ skywire cli contacts add <name>
       --mail strings    a mail address (repeatable)
       --note string     notes
       --pay strings     a payment address as coin:address, e.g. skycoin:2jBbGx (repeatable)
+      --service strings a service on the contact's visor as name=port, e.g. jellyfin=8096, reached at http://<service>.<contact>.dmsg (repeatable)
 ```
 
 ## Global Flags
