@@ -51,7 +51,7 @@ var shCmd = &cobra.Command{
 				_ = os.Setenv("TMPDIR", cache) //nolint:errcheck // os.TempDir then stays /data/local/tmp
 			}
 		}
-		opt := console.Options{Host: "skywire", Exec: execSkywire, HistoryFile: console.HistoryFileDefault()}
+		opt := shConsoleOptions()
 		if len(shTabs) > 0 {
 			opt.Run = shTabs[0] // in a window, its first tab's
 		}
@@ -95,6 +95,12 @@ var shCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// shConsoleOptions is websh as skywire sh runs it: its prompt, skywire in
+// this process and the history file.
+func shConsoleOptions() console.Options {
+	return console.Options{Host: "skywire", Exec: execSkywire, HistoryFile: console.HistoryFileDefault()}
 }
 
 // windowOpenError is a window that failed before any tab started, so sh
