@@ -8,6 +8,46 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.121
+
+This release fixes the problems that testers reported on the Android app
+and on phone mounts.
+
+A pty fs mount between a phone and a PC is much faster. The phone now
+batches writes up to 1 MB and reads ahead, so a copy needs far fewer
+round trips (#6619). A mount that fell back to dmsg at startup used to
+stay there. Now it retries skynet every 30 seconds and moves over, and
+the phone's Files app shows whether a mount runs over skynet or dmsg
+(#6621). A mount reports its disk space, so file managers can create
+files on it (#6614). The dashboard's mount form accepts a plain name
+such as pc (#6624).
+
+In the Android app, Ctrl+C stops a visor that runs in a tab, and closing
+the tab stops it. Its output no longer appears in another tab. The shell
+keeps its command history across restarts. The app asks for access to all
+files, so a PC can see the phone's files over a mount. Pinch zoom in the
+terminal is calmer (#6625).
+
+The Linux build runs in Termux. It no longer crashes on Android's system
+call filter, and it lists network interfaces without netlink (#6622,
+#6623). DNS lookups in Termux still fail with this build.
+
+The hypervisor's visor list shows a round trip for each visor. It used
+to time one shared connection, so several visors showed the same value.
+A visor with no fresh sample shows "measuring" (#6620).
+
+A generated dmsg server config starts without edits (#6615, #6616). A
+standalone skychat group shows as one group in the web page (#6617,
+#6618). In skychat a file card whose bytes are missing has a fetch button
+(#6611), and the dashboard chat shows stored room history and scrolls
+freely on a phone (#6610). The mesh browser shows a site's own error page
+(#6613).
+
+The webrtc fork moves to upstream v4.2.30 (#6612). Skycoin moves to a
+version whose wallet pending bar counts only the wallet's own transactions
+(#6609). Docker images build with Go 1.27.5 (#6607). CI runs the whole
+tree as 386 on every push (#6606, #6608).
+
 ## 1.3.120
 
 Visors on 32-bit ARM start again. Since v1.3.118 they stopped at startup
