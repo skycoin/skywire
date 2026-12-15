@@ -788,6 +788,7 @@ func init() {
 	RootCmd.Flags().StringSliceVar(&cxoPeers, "cxo-peer", nil, "subscribe to a peer's CXO feed: tcp://<feedpk>@host:port (repeat for many)")
 	RootCmd.Flags().StringVar(&cxoGroup, "cxo-group", "", "enable federated CXO GROUP chat with this group id (over native TCP, roster/signing/gossip); members from --cxo-peer, owner from --cxo-group-owner")
 	RootCmd.Flags().StringVar(&cxoGroupOwner, "cxo-group-owner", "", "group owner PK (your role is owner if it equals your identity, else member)")
+	RootCmd.Flags().StringVar(&cxoGroupName, "cxo-group-name", "", "name the web page shows for the --cxo-group (default: the group id)")
 	RootCmd.Flags().BoolVar(&standalone, "standalone", false, "run without a parent visor: skip PROC_CONFIG handshake, disable skynet/dmsg listenLoops, keep --tcp-listen/--tcp-peer + the HTTP control surface. Pair-RPC endpoints become 503 (no visor pair-rpc to relay through). Use this to run a long-lived chat-app that survives visor restarts — reachable via TCP-direct only.")
 }
 
@@ -1302,7 +1303,7 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 			myPK := cxoMyPK
 			cxoMu.Unlock()
 			_ = path
-			hub.publishEvent(chatEvent{
+			ev := chatEvent{
 				ID:        newEventID(),
 				Channel:   channelGroup,
 				Transport: "cxo",
@@ -1311,7 +1312,14 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 				To:        data.Recipient,
 				GroupID:   cxoGroup,
 				Text:      data.Message,
-			})
+			}
+			if cxoGroup != "" {
+				// The group echoes our own message back as a group event, so
+				// the page must not also get this one as a DM.
+				hub.recordEvent(ev)
+			} else {
+				hub.publishEvent(ev)
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"ok":true,"network":"cxo"}`)) //nolint:errcheck,gosec
 			return
@@ -1773,6 +1781,10 @@ func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	var visorPKErr string
 	if appCl != nil {
 		visorPK = appCl.Config().VisorPK.Hex()
+	} else if pk := cxoIdentityPK(); !pk.Null() {
+		// Standalone CXO: the page needs its own key to spot its own group
+		// messages coming back.
+		visorPK = pk.Hex()
 	} else {
 		visorPKErr = "app client not initialized"
 	}
