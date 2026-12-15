@@ -12,6 +12,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/app/idmanager"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/router"
@@ -205,6 +206,18 @@ func (r *RPCIngressGateway) ContactNames(_ *struct{}, resp *map[string]string) (
 		return nil
 	}
 	*resp = r.proc.m.ContactNames(r.proc.appName)
+	return nil
+}
+
+// ContactResolverNames returns the contacts as resolver names, label to visor
+// and its services, limited to what the calling app may read. Read-only; an
+// app that may not read them gets an empty map.
+func (r *RPCIngressGateway) ContactResolverNames(_ *struct{}, resp *map[string]contacts.NamedVisor) (err error) {
+	defer rpcutil.LogCall(r.log, "ContactResolverNames", nil)(nil, &err)
+	if r.proc == nil || r.proc.m == nil {
+		return nil
+	}
+	*resp = r.proc.m.ContactResolverNames(r.proc.appName)
 	return nil
 }
 

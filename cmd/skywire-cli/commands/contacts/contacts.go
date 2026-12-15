@@ -25,6 +25,7 @@ var (
 	cKeys   []string
 	cMail   []string
 	cPay    []string
+	cSvc    []string
 	cGroups []string
 	cNote   string
 	cOut    string
@@ -35,6 +36,7 @@ func init() {
 		c.Flags().StringSliceVar(&cKeys, "key", nil, "a skywire public key (repeatable)")
 		c.Flags().StringSliceVar(&cMail, "mail", nil, "a mail address (repeatable)")
 		c.Flags().StringSliceVar(&cPay, "pay", nil, "a payment address as coin:address, e.g. skycoin:2jBbGx (repeatable)")
+		c.Flags().StringSliceVar(&cSvc, "service", nil, "a service on the contact's visor as name=port, e.g. jellyfin=8096, reached at http://<service>.<contact>.dmsg (repeatable)")
 		c.Flags().StringSliceVar(&cGroups, "group", nil, "a group (repeatable)")
 		c.Flags().StringVar(&cNote, "note", "", "notes")
 	}
@@ -51,9 +53,18 @@ var RootCmd = &cobra.Command{
 		"keys, mail and payment addresses that reach them. Each contact is a vCard\n" +
 		"4.0 file beside the visor's local directory, so the book imports from and\n" +
 		"exports to any address book. Nothing in it is published. A contact is named\n" +
-		"by its UID or its name. Bare `contacts` lists the book.",
+		"by its UID or its name. Bare `contacts` lists the book.\n\n" +
+		"A contact with one skywire key is also a name in this visor's resolving\n" +
+		"proxies and SkyDNS: \"My Server\" is my-server.dmsg and my-server.skynet.\n" +
+		"The name is lowercased and each run of characters outside a-z and 0-9\n" +
+		"becomes one \"-\". A --service name=port makes http://<service>.<name>.dmsg\n" +
+		"reach that port. A key in the host always wins, then the built-in names\n" +
+		"(skywire, home, status, tpd, ar, rsn0 and the like), which a contact cannot\n" +
+		"take. Two contacts with one name, or a contact with several keys, get none.",
 	Example: `  skywire cli contacts add Alice --key 02a4... --pay skycoin:2jBbGx --group friends
   skywire cli contacts set Alice --mail alice@example.com
+  skywire cli contacts add myhomeserver --key 03c7... --service jellyfin=8096
+  curl -x socks5h://127.0.0.1:4445 http://jellyfin.myhomeserver.dmsg/
   skywire cli contacts export -o contacts.vcf
   skywire cli contacts import phone.vcf`,
 	Run: func(cmd *cobra.Command, _ []string) { list(cmd) },
@@ -70,8 +81,13 @@ var showCmd = &cobra.Command{
 	Short: "Show one contact",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		c := find(cmd, api(cmd), args[0])
-		internal.PrintOutput(cmd.Flags(), c, describe(c))
+		rpc := api(cmd)
+		c := find(cmd, rpc, args[0])
+		all, err := rpc.ContactsList()
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		internal.PrintOutput(cmd.Flags(), c, describe(c)+resolverName(c, all))
 	},
 }
 
@@ -242,6 +258,16 @@ func apply(cmd *cobra.Command, c *contacts.Contact) {
 			c.Payments = append(c.Payments, p)
 		}
 	}
+	if f.Changed("service") {
+		c.Services = nil
+		for _, s := range cSvc {
+			svc, err := contacts.ParseService(s)
+			if err != nil {
+				internal.PrintFatalError(f, err)
+			}
+			c.Services = append(c.Services, svc)
+		}
+	}
 	setIf(f, "mail", &c.Mail, cMail)
 	setIf(f, "group", &c.Groups, cGroups)
 	if f.Changed("note") {
@@ -260,7 +286,35 @@ func put(cmd *cobra.Command, rpc visorapi.API, c contacts.Contact, verb string) 
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), err)
 	}
-	internal.PrintOutput(cmd.Flags(), stored, fmt.Sprintf("%s %s (%s)\n", stored.Name, verb, stored.UID))
+	all, err := rpc.ContactsList()
+	if err != nil {
+		all = []contacts.Contact{*stored}
+	}
+	internal.PrintOutput(cmd.Flags(), stored, fmt.Sprintf("%s %s (%s)\n%s", stored.Name, verb, stored.UID, resolverName(*stored, all)))
+}
+
+// resolverName says which names reach c through the resolving proxies, or why
+// none does. A contact with no key is not a visor and gets no line.
+func resolverName(c contacts.Contact, all []contacts.Contact) string {
+	if len(c.Keys) == 0 {
+		return ""
+	}
+	label := contacts.Label(c.Name)
+	names, problems := contacts.ResolverNames(all)
+	if nv, ok := names[label]; ok && nv.PK == c.Keys[0] {
+		var b strings.Builder
+		fmt.Fprintf(&b, "resolver name: %s.dmsg, %s.skynet\n", label, label)
+		for _, s := range c.Services {
+			fmt.Fprintf(&b, "service: http://%s.%s.dmsg/ (port %d)\n", s.Name, label, s.Port)
+		}
+		return b.String()
+	}
+	for _, p := range problems {
+		if strings.Contains(p, fmt.Sprintf("%q", c.Name)) {
+			return "no resolver name: " + p + "\n"
+		}
+	}
+	return ""
 }
 
 func describe(c contacts.Contact) string {

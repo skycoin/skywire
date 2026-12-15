@@ -45,6 +45,7 @@ func RunSkyDNS(ctx context.Context, cfg SkyDNSConfig) error {
 		Upstream: up,
 		Minter:   cfg.Minter,
 		Aliases:  cfg.Aliases,
+		Names:    cfg.Names,
 		MTU:      TUNMTU,
 		Log:      log,
 	})

@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 
@@ -22,9 +24,11 @@ import (
 	"github.com/skycoin/skywire/pkg/app/launcher"
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/skydns"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skynetca"
+	"github.com/skycoin/skywire/pkg/skynetweb"
 	"github.com/skycoin/skywire/pkg/vpn"
 )
 
@@ -104,6 +108,7 @@ func RunSkyDNS(ctx context.Context, args []string) error {
 		Minter:   minter,
 		// home.skynet is this visor's directory of the mesh (dmsgweb.HomeAlias).
 		Aliases: map[string]cipher.PubKey{"home": appCl.Config().VisorPK},
+		Names:   contactNames(appCl),
 		Log:     logger,
 	})
 	if err != nil {
@@ -112,6 +117,28 @@ func RunSkyDNS(ctx context.Context, args []string) error {
 		}
 	}
 	return err
+}
+
+// contactNamesTTL is how long SkyDNS reuses the visor's contact names.
+const contactNamesTTL = 3 * time.Second
+
+// contactNames resolves the visor's contact names, such as myhomeserver.skynet,
+// asking the visor at most once per contactNamesTTL.
+func contactNames(appCl *app.Client) skynetweb.NameLookup {
+	var mu sync.Mutex
+	var names map[string]contacts.NamedVisor
+	var at time.Time
+	return func(label string) (cipher.PubKey, map[string]uint16, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if names == nil || time.Since(at) > contactNamesTTL {
+			if fresh, err := appCl.ContactResolverNames(); err == nil {
+				names, at = fresh, time.Now()
+			}
+		}
+		nv, ok := names[label]
+		return nv.PK, nv.Services, ok
+	}
 }
 
 // caMinter loads the CA in dir for HTTPS to mesh names. An empty dir means

@@ -33,6 +33,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skynetca"
+	"github.com/skycoin/skywire/pkg/skynetweb"
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
@@ -70,6 +71,8 @@ type Config struct {
 	Upstream Exchanger
 	// Aliases maps friendly names to PKs. Optional.
 	Aliases map[string]cipher.PubKey
+	// Names resolves other names, such as the visor's contacts. Optional.
+	Names skynetweb.NameLookup
 	// Minter, when set, terminates HTTPS to mesh names. Optional.
 	Minter skynetca.LeafMinter
 	// MTU of the tunnel. Zero means 1500.
@@ -127,6 +130,9 @@ func New(cfg Config) (*Engine, error) {
 	}
 	if cfg.Local != nil {
 		gw.SetLocal(cfg.Local)
+	}
+	if cfg.Names != nil {
+		gw.SetNames(cfg.Names)
 	}
 
 	s := stack.New(stack.Options{

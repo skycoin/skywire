@@ -28,6 +28,7 @@ import (
 const (
 	fieldSkywireKey = "X-SKYWIRE-PK"
 	fieldPayment    = "X-PAYMENT"
+	fieldService    = "X-SKYWIRE-SERVICE"
 	imppScheme      = "skychat:"
 )
 
@@ -58,6 +59,7 @@ type Contact struct {
 	Keys     []cipher.PubKey `json:"keys,omitempty"`
 	Mail     []string        `json:"mail,omitempty"`
 	Payments []Payment       `json:"payments,omitempty"`
+	Services []Service       `json:"services,omitempty"`
 	Groups   []string        `json:"groups,omitempty"`
 	Notes    string          `json:"notes,omitempty"`
 }
@@ -82,6 +84,9 @@ func (c Contact) card() vcard.Card {
 	}
 	for _, p := range c.Payments {
 		card.AddValue(fieldPayment, p.URI())
+	}
+	for _, s := range c.Services {
+		card.AddValue(fieldService, s.String())
 	}
 	for _, g := range c.Groups {
 		card.AddValue(vcard.FieldCategories, g)
@@ -123,6 +128,13 @@ func fromCard(card vcard.Card) (Contact, error) {
 		}
 		c.Payments = append(c.Payments, p)
 	}
+	for _, v := range card.Values(fieldService) {
+		s, err := ParseService(v)
+		if err != nil {
+			return Contact{}, fmt.Errorf("contact %q: %w", c.Name, err)
+		}
+		c.Services = append(c.Services, s)
+	}
 	for _, v := range card.Values(vcard.FieldCategories) {
 		for g := range strings.SplitSeq(v, ",") {
 			if g = strings.TrimSpace(g); g != "" {
@@ -144,6 +156,12 @@ func (c Contact) normalized() (Contact, error) {
 		c.UID = id.String()
 	} else {
 		c.UID = uuid.NewString()
+	}
+	for i, s := range c.Services {
+		var err error
+		if c.Services[i], err = ParseService(s.String()); err != nil {
+			return Contact{}, fmt.Errorf("contact %q: %w", c.Name, err)
+		}
 	}
 	slices.Sort(c.Groups)
 	return c, nil

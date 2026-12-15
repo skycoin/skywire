@@ -246,6 +246,8 @@ type Visor struct {
 
 	// contacts is the address book, opened on first use.
 	contacts contactBook
+	// contactNames is the book as resolver names, reused for a few seconds.
+	contactNames contactNameCache
 
 	// async is dmsg-async: the inbox host and this visor's own inbox.
 	async asyncState

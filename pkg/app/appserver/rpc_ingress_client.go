@@ -10,6 +10,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appcommon"
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/routing"
 )
@@ -39,6 +40,9 @@ type RPCIngressClient interface {
 	// ContactNames fetches the visor contact book as key hex to name. Empty
 	// when this app may not read it.
 	ContactNames() (map[string]string, error)
+	// ContactResolverNames fetches the contacts as resolver names. Empty when
+	// this app may not read them.
+	ContactResolverNames() (map[string]contacts.NamedVisor, error)
 	// MailSeal, MailOpen and MailHostInfo are the mailbox app's calls; the
 	// visor keeps its key and answers them only for that app (mail_host.go).
 	MailSeal(msg []byte, rcpt cipher.PubKey) ([]byte, error)
@@ -138,6 +142,15 @@ func (c *rpcIngressClient) SetAppPort(port routing.Port) error {
 func (c *rpcIngressClient) LocalServices() ([]appnet.LocalService, error) {
 	var resp []appnet.LocalService
 	if err := c.rpc.Call(c.formatMethod("LocalServices"), &struct{}{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ContactResolverNames asks the visor for its contacts as resolver names.
+func (c *rpcIngressClient) ContactResolverNames() (map[string]contacts.NamedVisor, error) {
+	var resp map[string]contacts.NamedVisor
+	if err := c.rpc.Call(c.formatMethod("ContactResolverNames"), &struct{}{}, &resp); err != nil {
 		return nil, err
 	}
 	return resp, nil
