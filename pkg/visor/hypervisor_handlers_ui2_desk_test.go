@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skychat/chatpage"
 )
 
 // TestUI2Embed serves a visor page chrome-less with ?embed=1 and keeps the
@@ -121,7 +122,7 @@ func TestUI2ChatJoin(t *testing.T) {
 	require.NotContains(t, body, `data-join-show`)
 	require.Contains(t, body, `value="" data-join-input`, "nothing else is echoed")
 
-	require.Equal(t, addr, ui2ChatJoinLink(" "+addr+"\n"))
-	require.Equal(t, "", ui2ChatJoinLink("skychat://"+host.Hex()), "a DM address is not a room")
-	require.Equal(t, "1b4e28ba-2fa1-11d2-883f-0016d3cca427", ui2ChatJoinGroupID(addr))
+	require.Equal(t, addr, chatpage.JoinLink(" "+addr+"\n"))
+	require.Equal(t, "", chatpage.JoinLink("skychat://"+host.Hex()), "a DM address is not a room")
+	require.Equal(t, "1b4e28ba-2fa1-11d2-883f-0016d3cca427", chatpage.JoinGroupID(addr))
 }

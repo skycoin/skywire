@@ -22,6 +22,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/httputil"
+	"github.com/skycoin/skywire/pkg/skychat/chatpage"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -29,7 +30,7 @@ var (
 	errSkychatProxyNoLocal   = errors.New("skychat proxy: no local visor")
 	errSkychatProxyNoDmsg    = errors.New("skychat proxy: this hypervisor has no dmsg client to reach a remote visor")
 	errSkychatProxyUnmanaged = errors.New("skychat proxy: the chat of a visor is only available through a hypervisor it is connected to")
-	errSkychatProxyRemoteOld = errors.New("skychat proxy: this visor runs a version that does not serve its chat to its hypervisor, update it to use the Chat tab here")
+	errSkychatProxyRemoteOld = chatpage.UnavailableError("skychat proxy: this visor runs a version that does not serve its chat to its hypervisor, update it to use the Chat tab here")
 )
 
 // skychatRemoteDialTimeout and skychatRemoteHeaderTimeout bound a request to
