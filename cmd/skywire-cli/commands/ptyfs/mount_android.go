@@ -147,7 +147,11 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 			return nil, err
 		}
 		if tn, ok := conn.(interface{ TransportName() string }); ok {
-			rwc = ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: tn.TransportName()}
+			ct := ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: tn.TransportName()}
+			if tr, ok := conn.(interface{ TransportRouted() bool }); ok {
+				ct.Routed = tr.TransportRouted()
+			}
+			rwc = ct
 		}
 		return rwc, nil
 	}

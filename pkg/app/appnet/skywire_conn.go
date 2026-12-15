@@ -90,6 +90,10 @@ func (c *SkywireConn) GetError() error {
 	return c.nrg.GetError()
 }
 
+// Routed reports whether the conn goes over a route group rather than the
+// direct transport shortcut.
+func (c *SkywireConn) Routed() bool { return c.nrg != nil }
+
 // RouteHops returns the list of visor public keys that form the route path.
 func (c *SkywireConn) RouteHops() []cipher.PubKey {
 	if c.nrg == nil {

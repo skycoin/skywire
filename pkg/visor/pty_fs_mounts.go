@@ -47,10 +47,25 @@ type ptyFsMounts struct {
 type ptyFsMountConn struct {
 	net.Conn
 	transport string
+	routed    bool
 }
 
 // TransportName returns skynet or dmsg.
 func (c ptyFsMountConn) TransportName() string { return c.transport }
+
+// TransportRouted reports whether a skynet stream goes over a route through
+// other visors rather than a direct transport to the peer.
+func (c ptyFsMountConn) TransportRouted() bool { return c.routed }
+
+// skynetConnRouted reports whether a conn from dialPortSkynet went over a
+// route group.
+func skynetConnRouted(conn net.Conn) bool {
+	if cc, ok := conn.(*connCancel); ok {
+		conn = cc.Conn
+	}
+	rc, ok := conn.(interface{ Routed() bool })
+	return ok && rc.Routed()
+}
 
 type ptyFsMountRunning struct {
 	mount  visorconfig.PtyFsMount
@@ -197,7 +212,7 @@ func (v *Visor) ptyFsMountKeep(ctx context.Context, r *ptyFsMountRunning) {
 		if err != nil {
 			return nil, err
 		}
-		return ptyFsMountConn{Conn: conn, transport: visorconfig.PtyFsMountTransportSkynet}, nil
+		return ptyFsMountConn{Conn: conn, transport: visorconfig.PtyFsMountTransportSkynet, routed: skynetConnRouted(conn)}, nil
 	}
 	dial := dialDmsg
 	switch r.mount.Transport {
