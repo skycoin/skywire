@@ -23,37 +23,45 @@ templ Layout(title string) {
 			<link rel="stylesheet" href={ Asset("ui2.css") }/>
 			<script src={ Asset("htmx.min.js") } defer></script>
 			<script src={ Asset("ui2.js") } defer></script>
-			<script src={ Asset("hv-tour.js") } data-text={ Asset(TourText(From(ctx).Lang)) } data-wasm?={ From(ctx).Wasm } data-label-skip={ T(ctx, "tour.skip") } data-label-back={ T(ctx, "tour.back") } data-label-next={ T(ctx, "tour.next") } data-label-done={ T(ctx, "tour.done") } data-label-short={ T(ctx, "tour.short") } data-label-all={ T(ctx, "tour.all") } data-label-launch={ T(ctx, "tour.launch") } defer></script>
+			if !From(ctx).Skychat {
+				<script src={ Asset("hv-tour.js") } data-text={ Asset(TourText(From(ctx).Lang)) } data-wasm?={ From(ctx).Wasm } data-label-skip={ T(ctx, "tour.skip") } data-label-back={ T(ctx, "tour.back") } data-label-next={ T(ctx, "tour.next") } data-label-done={ T(ctx, "tour.done") } data-label-short={ T(ctx, "tour.short") } data-label-all={ T(ctx, "tour.all") } data-label-launch={ T(ctx, "tour.launch") } defer></script>
+			}
 		</head>
 		<body data-unreachable={ T(ctx, "ui2.unreachable") } data-failed={ T(ctx, "ui2.errors.failed") } data-request-failed={ T(ctx, "ui2.errors.request-failed") } data-hvpk={ From(ctx).HVPK }>
 			<header class="top">
 				<a class="brand" href="./">
 					<img src={ Asset("skywire-icon.png") } alt="" width="32" height="32"/>
-					<span>Skywire</span>
+					if From(ctx).Skychat {
+						<span>Skychat</span>
+					} else {
+						<span>Skywire</span>
+					}
 				</a>
 				<button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="top-menu" aria-label={ T(ctx, "ui2.menu") } data-menu-toggle><span class="mi">menu</span></button>
 				<div class="menu-items" id="top-menu">
-					<nav class="home">
-						<a href="./">{ T(ctx, "nodes.title") }</a>
-						if From(ctx).HVPK != "" {
-							<a href={ templ.URL(VisorURL(From(ctx).HVPK, "info")) }>{ T(ctx, "nodes.local-visor-title") }</a>
-						}
-						// A browser tab has no host to measure and cannot reach the
-						// reward system (home-tabs.ts in the Angular UI).
-						if !From(ctx).Wasm {
-							<a href="rewards">{ T(ctx, "nodes.rewards-title") }</a>
-							<a href="resources">{ T(ctx, "nodes.resources-title") }</a>
-						}
-						if From(ctx).TPViz {
-							<a href="tp-viz/">{ T(ctx, "node.details.tpviz.title") }</a>
-						}
-						<a href="network">{ T(ctx, "nodes.network-title") }</a>
-						<a href="transports">{ T(ctx, "nodes.transports-title") }</a>
-						<a href="uptime">{ T(ctx, "nodes.uptime-title") }</a>
-						<a href="services">{ T(ctx, "nodes.services-health-title") }</a>
-						<a href="route-viz">{ T(ctx, "ui2.route-viz") }</a>
-						<a href="settings">{ T(ctx, "settings.title") }</a>
-					</nav>
+					if !From(ctx).Skychat {
+						<nav class="home">
+							<a href="./">{ T(ctx, "nodes.title") }</a>
+							if From(ctx).HVPK != "" {
+								<a href={ templ.URL(VisorURL(From(ctx).HVPK, "info")) }>{ T(ctx, "nodes.local-visor-title") }</a>
+							}
+							// A browser tab has no host to measure and cannot reach the
+							// reward system (home-tabs.ts in the Angular UI).
+							if !From(ctx).Wasm {
+								<a href="rewards">{ T(ctx, "nodes.rewards-title") }</a>
+								<a href="resources">{ T(ctx, "nodes.resources-title") }</a>
+							}
+							if From(ctx).TPViz {
+								<a href="tp-viz/">{ T(ctx, "node.details.tpviz.title") }</a>
+							}
+							<a href="network">{ T(ctx, "nodes.network-title") }</a>
+							<a href="transports">{ T(ctx, "nodes.transports-title") }</a>
+							<a href="uptime">{ T(ctx, "nodes.uptime-title") }</a>
+							<a href="services">{ T(ctx, "nodes.services-health-title") }</a>
+							<a href="route-viz">{ T(ctx, "ui2.route-viz") }</a>
+							<a href="settings">{ T(ctx, "settings.title") }</a>
+						</nav>
+					}
 					<span class="spacer"></span>
 					<div class="tools">
 						<select class="lang" aria-label={ T(ctx, "ui2.language") } data-lang>

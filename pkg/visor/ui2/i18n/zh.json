@@ -2440,7 +2440,20 @@
         "muted": "你在此群组中已被禁言。",
         "channel": "只有管理员可以在此频道发言。",
         "read-only": "此群组为只读。"
-      }
+      },
+      "attach": "附加文件",
+      "attach-sending": "正在发送 {{ name }}…",
+      "channel": "频道",
+      "private-channel": "私有频道",
+      "my-address": "我的聊天地址",
+      "browser-notify": "新消息的浏览器通知",
+      "browser-notify-denied": "此浏览器阻止了此页面的通知。",
+      "new-contact": "新联系人",
+      "transfer": "迁移此聊天",
+      "transfer-help": "SkyChat 不会在设备之间同步。导出会把消息和通讯录写入一个文件，导入会把这样的文件合并到此设备。",
+      "export": "导出到文件",
+      "import": "从文件导入",
+      "imported": "已导入"
     },
     "errors": {
       "visor-unavailable": "节点不可用。",

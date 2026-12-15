@@ -102,6 +102,9 @@ type Page struct {
 	Wasm bool
 	// Refresh is how often, in seconds, the visor list polls.
 	Refresh int
+	// Skychat is the chat page the skychat app serves on its own address,
+	// with no hypervisor menus or visor tabs around it.
+	Skychat bool
 	cat     *Catalog
 }
 

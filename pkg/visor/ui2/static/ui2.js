@@ -1250,6 +1250,7 @@ document.addEventListener('DOMContentLoaded', function () {
 			var d;
 			try { d = JSON.parse(ev.data); } catch (_) { return; }
 			if (!d || typeof d !== 'object') return;
+			document.dispatchEvent(new CustomEvent('chat:event', { detail: d }));
 			if (d.channel === 'dm-status') {
 				if ((d.status === 'received' || d.status === 'read') && d.id && ticks[d.id] !== 'read') { ticks[d.id] = d.status; applyTicks(); return; }
 				if (d.status !== 'deleted') return;
@@ -1623,6 +1624,138 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('htmx:afterSettle', settle);
 	document.addEventListener('DOMContentLoaded', settle);
 	window.addEventListener('load', function () { first = true; settle(); });
+})();
+
+// Chat files and the settings' extras: the attach button, a drop or a paste
+// on the open chat sends files through skychat's /send-file, an archive
+// file goes to /import, and the browser notifies new messages while the page
+// is hidden, once the operator turns that on.
+(function () {
+	'use strict';
+	function root() { return document.querySelector('[data-chat]'); }
+	function api(rest) { return 'api/visors/' + root().getAttribute('data-chat-pk') + '/skychat/proxy/' + rest; }
+	function toast(msg, isErr) {
+		var t = document.getElementById('toast');
+		if (!t) return;
+		t.textContent = msg;
+		t.className = 'show' + (isErr ? ' err' : '');
+		clearTimeout(toast.timer);
+		toast.timer = setTimeout(function () { t.className = ''; }, 4000);
+	}
+	function failed(msg) {
+		var f = document.body.getAttribute('data-failed');
+		return f ? f.replace('{{ error }}', msg) : msg;
+	}
+	// write posts body to the skychat API with the hypervisor's CSRF token,
+	// which the skychat app answers with an empty one.
+	function write(rest, body, type) {
+		return fetch('api/csrf', { credentials: 'same-origin' })
+			.then(function (r) { return r.json(); })
+			.then(function (j) {
+				var h = { 'X-CSRF-Token': j.csrf_token || '' };
+				if (type) h['Content-Type'] = type;
+				return fetch(api(rest), { method: 'POST', credentials: 'same-origin', headers: h, body: body });
+			})
+			.then(function (r) {
+				if (r.ok) return r.text();
+				return r.text().then(function (t) { throw new Error(t.trim() || r.statusText); });
+			});
+	}
+	// target is the open chat's form field naming where a file goes.
+	function target() {
+		var f = document.getElementById('chat-form');
+		if (!f) return null;
+		var g = f.querySelector('input[name=group]'), to = f.querySelector('input[name=to][type=hidden]');
+		if (g && g.value) return ['group', g.value];
+		if (to && to.value) return ['pk', to.value];
+		return null;
+	}
+	function send(files) {
+		var t = target(), input = document.querySelector('[data-attach-input]');
+		if (!t || !files || !files.length) return;
+		Array.prototype.forEach.call(files, function (file) {
+			var fd = new FormData();
+			fd.append(t[0], t[1]);
+			fd.append('file', file, file.name);
+			if (input) toast((input.getAttribute('data-sending') || '#').replace('#', file.name), false);
+			write('send-file', fd)
+				.then(function () { if (window.htmx) window.htmx.trigger(document.body, 'chat:new'); })
+				.catch(function (err) { toast(failed(err.message), true); });
+		});
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-attach]');
+		if (!b) return;
+		var i = b.parentNode.querySelector('[data-attach-input]');
+		if (i) i.click();
+	});
+	document.addEventListener('change', function (e) {
+		var i = e.target;
+		if (i.matches && i.matches('[data-attach-input]')) {
+			send(i.files);
+			i.value = '';
+		} else if (i.matches && i.matches('[data-import-input]') && i.files.length) {
+			i.files[0].text()
+				.then(function (body) { return write('import', body, 'application/json'); })
+				.then(function () { toast(i.getAttribute('data-done') || 'ok', false); })
+				.catch(function (err) { toast(failed(err.message), true); })
+				.then(function () { i.value = ''; });
+		} else if (i.matches && i.matches('[data-browser-notify]')) {
+			notifyToggle(i);
+		}
+	});
+	function dropZone(e) { return e.target.closest && e.target.closest('.tg-main') && target(); }
+	document.addEventListener('dragover', function (e) {
+		if (!dropZone(e) || !e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') < 0) return;
+		e.preventDefault();
+		e.target.closest('.tg-main').classList.add('tg-drop');
+	});
+	document.addEventListener('dragleave', function (e) {
+		var m = e.target.closest && e.target.closest('.tg-main');
+		if (m && !m.contains(e.relatedTarget)) m.classList.remove('tg-drop');
+	});
+	document.addEventListener('drop', function (e) {
+		if (!dropZone(e) || !e.dataTransfer || !e.dataTransfer.files.length) return;
+		e.preventDefault();
+		e.target.closest('.tg-main').classList.remove('tg-drop');
+		send(e.dataTransfer.files);
+	});
+	document.addEventListener('paste', function (e) {
+		var ta = e.target.closest && e.target.closest('#chat-form textarea');
+		if (!ta || !e.clipboardData || !e.clipboardData.files.length) return;
+		e.preventDefault();
+		send(e.clipboardData.files);
+	});
+
+	// Browser notifications, kept per visor in this browser.
+	function notifyKey() { var r = root(); return 'ui2-chat-notify-' + (r ? r.getAttribute('data-chat-pk') : ''); }
+	function notifyOn() {
+		try { return localStorage.getItem(notifyKey()) === '1' && window.Notification && Notification.permission === 'granted'; } catch (_) { return false; }
+	}
+	function notifyToggle(box) {
+		var set = function (on) { try { localStorage.setItem(notifyKey(), on ? '1' : '0'); } catch (_) { /* private mode */ } box.checked = on; };
+		if (!box.checked || !window.Notification) { set(false); return; }
+		Notification.requestPermission().then(function (p) {
+			set(p === 'granted');
+			if (p !== 'granted') toast(box.getAttribute('data-denied') || p, true);
+		});
+	}
+	function notifyShow() {
+		document.querySelectorAll('[data-browser-notify]').forEach(function (b) { b.checked = notifyOn(); });
+	}
+	document.addEventListener('htmx:afterSettle', notifyShow);
+	document.addEventListener('DOMContentLoaded', notifyShow);
+	document.addEventListener('chat:event', function (e) {
+		var d = e.detail, r = root();
+		if (!r || !notifyOn() || document.visibilityState === 'visible') return;
+		var text = d.text || d.message, from = d.sender || d.from || d.peer || '';
+		if (!text || d.dir === 'out' || from === r.getAttribute('data-chat-pk')) return;
+		if (d.channel && d.channel !== 'dm' && d.channel !== 'group') return;
+		try {
+			var n = new Notification(d.group_id || from, { body: String(text).slice(0, 140), tag: d.group_id || from });
+			n.onclick = function () { window.focus(); n.close(); };
+		} catch (_) { /* a browser without page notifications */ }
+	});
 })();
 
 // A polled region keeps its open [data-open-key] details open across swaps.

@@ -1106,6 +1106,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	mux.HandleFunc("/pins", requireAuthFunc(pinsHandler))
 	registerTransferHandlers(mux)
 	registerPresenceHTTPHandlers(mux)
+	registerPageHandlers(mux)
 	startPresenceLoop(ctx)
 
 	// Publish the mux to the visor's in-process HTTP-handler registry so the

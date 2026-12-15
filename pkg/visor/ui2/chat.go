@@ -91,6 +91,9 @@ type Chat struct {
 	// PwSet is whether the skychat password gates the standalone page.
 	PwSet bool
 	PwErr string
+	// PwOff is a skychat with no visor to keep its password, so the page
+	// offers none.
+	PwOff bool
 
 	Voice Voice
 
@@ -624,17 +627,40 @@ var chatImageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".
 func (c Chat) fileOf(m ChatMsg) ChatFile {
 	f := ChatFile{Name: m.FileName, Size: m.FileSize, Status: m.FileStatus, Limit: m.FileLimit}
 	if name := strings.TrimPrefix(m.FileURL, "/files/"); name != m.FileURL && name != "" && !strings.Contains(name, "/") {
-		proxy := "api/visors/" + c.PK + "/skychat/proxy/"
-		f.URL = proxy + "files/" + name
+		f.URL = c.skychatURL("files/" + name)
 		extension := strings.ToLower(path.Ext(name))
 		if chatImageExt[extension] {
-			f.Thumb = proxy + "thumb/" + name
+			f.Thumb = c.skychatURL("thumb/" + name)
 		}
 		if chatVideoExt[extension] {
 			f.Video = f.URL
 		}
 	}
 	return f
+}
+
+// skychatURL is rest of the skychat HTTP API of this chat's visor, through
+// the hypervisor's skychat proxy. The skychat app serves the same path.
+func (c Chat) skychatURL(rest string) string {
+	return "api/visors/" + c.PK + "/skychat/proxy/" + rest
+}
+
+// ContactKeys are the keys the contact book names, by name, for the new
+// message form to offer.
+func (c Chat) ContactKeys() []string {
+	var pks []string
+	for pk, ok := range c.Contacts {
+		if ok {
+			pks = append(pks, pk)
+		}
+	}
+	sort.Slice(pks, func(i, j int) bool {
+		if a, b := c.Names[pks[i]], c.Names[pks[j]]; a != b {
+			return a < b
+		}
+		return pks[i] < pks[j]
+	})
+	return pks
 }
 
 // chatVideoExt are the video files a browser plays in a video element.

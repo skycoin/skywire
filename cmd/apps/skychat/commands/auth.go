@@ -104,7 +104,7 @@ func requireAuth(next http.Handler) http.Handler {
 		token := authInternalToken
 		authMu.RUnlock()
 
-		if !set {
+		if !set || pageCall(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
