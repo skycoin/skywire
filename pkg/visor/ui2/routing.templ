@@ -1,6 +1,10 @@
 package ui2
 
-import "context"
+import (
+	"context"
+
+	"github.com/skycoin/skywire/pkg/proxystatus"
+)
 
 // RoutingPage is the routing tab: the min hops setting, then one sub view.
 templ RoutingPage(pk string, minHops string, view string) {
@@ -113,18 +117,20 @@ templ RulesList(r Rules) {
 	</div>
 }
 
-// GroupsView is the active route groups view.
-templ GroupsView(pk string, groups []Group, errMsg string) {
+// GroupsView is the active route groups view: the route users status.skywire
+// shows, then the route tree of each.
+templ GroupsView(pk string, users []RouteUser, errMsg string) {
 	<h2>{ T(ctx, "routing.groups.title") }</h2>
-	@GroupsList(pk, groups, errMsg)
+	@GroupsList(pk, users, errMsg)
 }
 
-// GroupsList is the active route groups table. It reloads itself every
-// two seconds while it is on the page, so the traffic columns stay live.
-templ GroupsList(pk string, groups []Group, errMsg string) {
-	<div id="rt-groups" hx-get={ VisorURL(pk, "routing") + "/groups?list=1" } hx-trigger="every 2s [document.visibilityState === 'visible']" hx-swap="outerHTML">
+// GroupsList is the route users table and their route trees. It reloads
+// itself every two seconds while it is on the page. A tree keeps its scroll
+// across reloads, and a reload waits while text in it is selected.
+templ GroupsList(pk string, users []RouteUser, errMsg string) {
+	<div id="rt-groups" class="rtree" hx-get={ VisorURL(pk, "routing") + "/groups?list=1" } hx-trigger="every 2s [document.visibilityState === 'visible']" hx-swap="outerHTML" data-hold-on-select>
 		@ErrorBox(errMsg)
-		if len(groups) == 0 {
+		if len(users) == 0 {
 			<p class="dim">{ T(ctx, "routing.groups.empty") }</p>
 		} else {
 			<div class="table-wrap">
@@ -132,47 +138,79 @@ templ GroupsList(pk string, groups []Group, errMsg string) {
 					<thead>
 						<tr>
 							<th>{ T(ctx, "routing.groups.app") }</th>
-							<th>{ T(ctx, "routing.groups.role") }</th>
-							<th>{ T(ctx, "routing.groups.remote") }</th>
-							<th>{ T(ctx, "routing.groups.ports") }</th>
-							<th class="num">{ T(ctx, "routing.groups.legs") }</th>
+							<th>{ T(ctx, "routing.groups.state") }</th>
+							<th class="num">{ T(ctx, "routing.groups.tunnels") }</th>
+							<th class="num">{ T(ctx, "routing.groups.live-legs") }</th>
 							<th class="num">{ T(ctx, "routing.groups.sent") }</th>
 							<th class="num">{ T(ctx, "routing.groups.received") }</th>
 							<th class="num">{ T(ctx, "routing.groups.upload-speed") }</th>
 							<th class="num">{ T(ctx, "routing.groups.download-speed") }</th>
-							<th class="num">{ T(ctx, "routing.groups.fwd-rule") }</th>
-							<th class="num">{ T(ctx, "routing.groups.consume-rule") }</th>
-							<th class="num">{ T(ctx, "routing.groups.hops") }</th>
-							<th>{ T(ctx, "routing.groups.next-tp") }</th>
+							<th>{ T(ctx, "routing.groups.far-end") }</th>
 						</tr>
 					</thead>
 					<tbody>
-						for _, g := range groups {
+						for _, u := range users {
 							<tr>
-								<td class="name" data-label={ T(ctx, "routing.groups.app") }>{ g.App }</td>
-								<td data-label={ T(ctx, "routing.groups.role") }>
-									if g.Initiator {
-										<span class="badge on">{ T(ctx, "ui2.routing.initiator") }</span>
-									} else {
-										<span class="badge">{ T(ctx, "ui2.routing.responder") }</span>
+								<td class="name" data-label={ T(ctx, "routing.groups.app") }>{ u.Name }</td>
+								<td data-label={ T(ctx, "routing.groups.state") }>
+									<span class={ "badge", templ.KV("on", u.State != "stopped") }>{ T(ctx, "routing.groups.state-" + u.State) }</span>
+									if u.DmsgConns > 0 {
+										<span class="badge">{ T(ctx, "routing.groups.over-dmsg", "count", itoa(u.DmsgConns)) }</span>
 									}
 								</td>
-								<td class="mono small" data-label={ T(ctx, "routing.groups.remote") }><span class="key" data-copy={ g.Remote }>{ g.Remote }</span></td>
-								<td class="mono" data-label={ T(ctx, "routing.groups.ports") }>{ g.Ports }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.legs") }>{ itoa(g.Legs) }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.sent") }>{ Bytes(g.Sent) }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.received") }>{ Bytes(g.Received) }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.upload-speed") }>{ Speed(g.UpSpeed) }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.download-speed") }>{ Speed(g.DownSpeed) }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.fwd-rule") }>{ g.FwdRID }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.consume-rule") }>{ g.ConsumeRID }</td>
-								<td class="num" data-label={ T(ctx, "routing.groups.hops") }>{ itoa(g.Hops) }</td>
-								<td class="mono small" data-label={ T(ctx, "routing.groups.next-tp") }>{ g.NextTP }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.tunnels") }>{ itoa(u.Tunnels) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.live-legs") }>{ itoa(u.LiveLegs) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.sent") }>{ Bytes(u.Sent) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.received") }>{ Bytes(u.Received) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.upload-speed") }>{ Speed(u.UpSpeed) }</td>
+								<td class="num" data-label={ T(ctx, "routing.groups.download-speed") }>{ Speed(u.DownSpeed) }</td>
+								<td class="mono small" data-label={ T(ctx, "routing.groups.far-end") }>
+									for i, end := range u.FarEnds {
+										if i > 0 {
+											<br/>
+										}
+										<span class="key" data-copy={ end }>{ end }</span>
+									}
+								</td>
 							</tr>
 						}
 					</tbody>
 				</table>
 			</div>
+			for _, u := range users {
+				<section class="rtree-user">
+					<h3>{ u.Name }</h3>
+					if u.Tunnels > 1 {
+						<p class="rtree-count small">
+							<b>{ T(ctx, "routing.groups.tunnel-count", "count", itoa(u.Tunnels)) }</b>
+							if u.Active+u.Standby > 0 {
+								· <span class="rt-ok">{ T(ctx, "routing.groups.tunnels-active", "count", itoa(u.Active)) }</span>, <span class="rt-standby">{ T(ctx, "routing.groups.tunnels-standby", "count", itoa(u.Standby)) }</span>
+							}
+						</p>
+						<p class="rtree-layers small">
+							<span class="rt-layer-tunnel"><b>{ proxystatus.StreamHeaderGlyph } { T(ctx, "routing.groups.layer-tunnel") }</b> · { T(ctx, "routing.groups.layer-tunnel-help") }</span>
+							<span class="rt-layer-leg"><b>{ proxystatus.StreamBandGlyph + "sN" } { T(ctx, "routing.groups.layer-leg") }</b> · { T(ctx, "routing.groups.layer-leg-help") }</span>
+						</p>
+					}
+					if u.Tunnels > 0 || u.DmsgConns == 0 {
+						<div class="rtree-scroll" data-keep-scroll={ u.Name }>
+							@templ.Raw(u.TreeHTML)
+						</div>
+					}
+					if u.DmsgConns > 0 {
+						<p class="small dim">{ T(ctx, "routing.groups.dmsg-help", "count", itoa(u.DmsgConns)) }</p>
+					}
+				</section>
+			}
+			<p class="rtree-legend small">
+				<span class="rt-src">{ T(ctx, "routing.groups.legend-source") }</span>
+				<span class="rt-hop1">{ T(ctx, "routing.groups.legend-hop", "n", "1") }</span>
+				<span class="rt-hop2">{ T(ctx, "routing.groups.legend-hop", "n", "2") }</span>
+				<span class="rt-hop3">{ T(ctx, "routing.groups.legend-hop", "n", "3") }</span>
+				<span class="rt-exit">{ T(ctx, "routing.groups.legend-exit") }</span>
+				<span class="rt-ok">{ T(ctx, "routing.groups.legend-active") } { proxystatus.GlyphActive }</span>
+				<span class="rt-standby">{ T(ctx, "routing.groups.legend-standby") } { proxystatus.GlyphStandby }</span>
+			</p>
 		}
 	</div>
 }

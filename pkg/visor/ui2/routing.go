@@ -3,10 +3,11 @@ package ui2
 
 import (
 	"cmp"
+	"slices"
 	"sort"
 	"strconv"
 
-	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -64,87 +65,97 @@ func RulesOf(rules []routing.Rule) []Rule {
 	return out
 }
 
-// Group is one active route group row.
-type Group struct {
-	App        string
-	Initiator  bool
-	Remote     string
-	Ports      string
-	Legs       int
-	Sent       uint64
-	Received   uint64
-	UpSpeed    uint32
-	DownSpeed  uint32
-	FwdRID     string
-	ConsumeRID string
-	Hops       int
-	NextTP     string
+// RouteUser is one app or visor subsystem holding route groups or direct
+// streams, with the route tree status.skywire draws for it.
+type RouteUser struct {
+	Name string
+	// State is running, stopped or accepted, an i18n key suffix.
+	State     string
+	Tunnels   int
+	Active    int
+	Standby   int
+	LiveLegs  int
+	Sent      uint64
+	Received  uint64
+	UpSpeed   uint64
+	DownSpeed uint64
+	FarEnds   []string
+	// DmsgConns counts the dmsg connections, which hold no route group.
+	DmsgConns int
+	// TreeHTML is proxystatus.RouteTreeHTML, which escapes every value.
+	TreeHTML string
 }
 
-// GroupKey names a route group by its remote end and local port, the same
-// for an active route and for its mux snapshot.
-func GroupKey(remote cipher.PubKey, remotePort, localPort routing.Port) string {
-	return remote.Hex() + ":" + strconv.Itoa(int(remotePort)) + ">" + strconv.Itoa(int(localPort))
+// RouteSpeed is a route group's current rate each way, in bytes per second.
+type RouteSpeed struct {
+	Up   uint64
+	Down uint64
 }
 
-// GroupAppTags maps each route group's GroupKey to the app name it was
-// dialed with, such as skynet-client-8080 for a skynet forward.
-func GroupAppTags(infos []visorapi.MuxRouteGroupInfo) map[string]string {
-	tags := make(map[string]string, len(infos))
-	for _, info := range infos {
-		if info.AppName != "" {
-			tags[GroupKey(info.Desc.SrcPK, info.Desc.SrcPort, info.Desc.DstPort)] = info.AppName
-		}
-	}
-	return tags
+// routeSpeedKey names a route group by its far end and ports, the same for
+// an active route and for its status tunnel.
+func routeSpeedKey(remotePK string, remotePort, localPort uint16) string {
+	return remotePK + ":" + strconv.Itoa(int(remotePort)) + ">" + strconv.Itoa(int(localPort))
 }
 
-// GroupsOf turns the visor's active routes into rows, sorted by app and
-// ports. Each route is one route group and each of its transports one leg.
-// A group shows the app name it was dialed with when tags has one, else
-// the name `rg ls` shows.
-func GroupsOf(routes []visorapi.AppRouteStatus, tags map[string]string) []Group {
-	out := make([]Group, 0, len(routes))
+// RouteSpeedsOf maps each active route group to its current rates.
+func RouteSpeedsOf(routes []visorapi.AppRouteStatus) map[string]RouteSpeed {
+	out := make(map[string]RouteSpeed, len(routes))
 	for _, ar := range routes {
 		s := ar.Route
-		app := ar.AppName
-		if tag := tags[GroupKey(s.RemotePK, s.RemotePort, s.LocalPort)]; tag != "" {
-			app = tag
-		}
-		g := Group{
-			App:       app,
-			Initiator: s.Initiator,
-			Remote:    s.RemotePK.Hex(),
-			Ports:     strconv.Itoa(int(s.RemotePort)) + ":" + strconv.Itoa(int(s.LocalPort)),
-			Legs:      len(s.Transports),
-			Sent:      s.BandwidthSent,
-			Received:  s.BandwidthReceived,
-			UpSpeed:   s.UploadSpeed,
-			DownSpeed: s.DownloadSpeed,
-			Hops:      len(s.Hops),
-		}
-		if len(s.Transports) > 0 {
-			g.FwdRID = strconv.FormatUint(uint64(s.Transports[0].FwdRuleID), 10)
-			g.ConsumeRID = strconv.FormatUint(uint64(s.Transports[0].RvsRuleID), 10)
-			g.NextTP = s.Transports[0].ID.String()
-		}
-		out = append(out, g)
+		out[routeSpeedKey(s.RemotePK.Hex(), uint16(s.RemotePort), uint16(s.LocalPort))] = RouteSpeed{Up: uint64(s.UploadSpeed), Down: uint64(s.DownloadSpeed)}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].App != out[j].App {
-			return out[i].App < out[j].App
+	return out
+}
+
+// RouteUsersOf turns the route users of status.skywire into rows, each with
+// its route tree rooted at selfPK, in the order consumers has them.
+func RouteUsersOf(selfPK string, consumers []proxystatus.Consumer, speeds map[string]RouteSpeed) []RouteUser {
+	snap := proxystatus.Snapshot{Surface: proxystatus.SurfaceSkywire, SelfPK: selfPK}
+	out := make([]RouteUser, 0, len(consumers))
+	for _, c := range consumers {
+		u := RouteUser{Name: c.Name, State: "stopped", Tunnels: len(c.Tunnels)}
+		switch {
+		case c.Inbound:
+			u.State = "accepted"
+		case c.Running, c.Name == "visor":
+			u.State = "running"
 		}
-		return out[i].Ports < out[j].Ports
-	})
+		for _, t := range c.Tunnels {
+			if !slices.Contains(u.FarEnds, t.ExitPK) {
+				u.FarEnds = append(u.FarEnds, t.ExitPK)
+			}
+			for _, l := range t.Legs {
+				if l.Alive {
+					u.LiveLegs++
+				}
+				u.Sent += l.SentBytes
+				u.Received += l.RecvBytes
+			}
+			sp := speeds[routeSpeedKey(t.ExitPK, t.RemotePort, t.LocalPort)]
+			u.UpSpeed += sp.Up
+			u.DownSpeed += sp.Down
+		}
+		for _, pk := range c.DmsgPeers {
+			if !slices.Contains(u.FarEnds, pk) {
+				u.FarEnds = append(u.FarEnds, pk)
+			}
+		}
+		u.DmsgConns = len(c.DmsgPeers)
+		sub := proxystatus.ConsumerSnapshot(snap, c)
+		u.Active, u.Standby = proxystatus.TunnelRoleCounts(sub)
+		u.TreeHTML = proxystatus.RouteTreeHTML(sub)
+		out = append(out, u)
+	}
 	return out
 }
 
 // Speed prints a rate in bytes per second, or "-" when idle.
-func Speed(bps uint32) string {
+func Speed(bps uint64) string {
 	if bps == 0 {
 		return "-"
 	}
-	return Bytes(uint64(bps)) + "/s"
+	return Bytes(bps) + "/s"
 }
 
 // Path is one route a route find or calculation returned: the visors it

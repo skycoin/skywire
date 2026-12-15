@@ -783,15 +783,7 @@ func writeTunnelCount(b *bytes.Buffer, snap Snapshot) {
 	if len(snap.Tunnels) < 2 {
 		return
 	}
-	var active, standby int
-	for _, t := range snap.Tunnels {
-		switch tunnelRole(t.Role) {
-		case RoleActive:
-			active++
-		case RoleStandby:
-			standby++
-		}
-	}
+	active, standby := TunnelRoleCounts(snap)
 	fmt.Fprintf(b, `<p class="tcount"><b>%d tunnels</b>`, len(snap.Tunnels))
 	if active+standby > 0 {
 		fmt.Fprintf(b, ` · <span class="ok">%d active</span>, <span class="standby">%d standby</span>`, active, standby)

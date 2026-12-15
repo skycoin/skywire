@@ -14,11 +14,6 @@ import (
 // tree itself. Shared by a proxy surface's mux section and each consumer on
 // the skywire surface.
 func writeRouteTree(b *bytes.Buffer, snap Snapshot) {
-	hLeft, hLabel, hCols := TreeHeader()
-	// Per-hop color classes, keyed by PK: the exit red, each intermediate hop
-	// LEVEL its own hue (see hopClassMap). Captured in the StyleCell closure so the
-	// PK label cells can be wrapped without disturbing bitree's plain-text layout.
-	hopClasses := hopClassMap(snap)
 	// The tunnel census, above the tree: how many route groups this proxy holds
 	// and how they are SPLIT by role. Inside the live region, so each ~1s push
 	// re-renders it from the fresh snapshot.
@@ -29,22 +24,46 @@ func writeRouteTree(b *bytes.Buffer, snap Snapshot) {
 	if len(snap.Tunnels) > 1 {
 		writeLayerLegend(b)
 	}
-	b.WriteString(`<div class="tree">`)
-	b.WriteString(`<pre class="bitree">`)
-	b.WriteString(bitree.Render(RouteTree(snap), bitree.Options{
-		StyleCell: func(text string, kind bitree.CellKind) string {
-			return htmlStyleCell(text, kind, hopClasses)
-		},
-		HeaderLeft:  hLeft,
-		HeaderLabel: hLabel,
-		HeaderCols:  hCols,
-	}))
-	b.WriteString(`</pre>`)
-	b.WriteString(`</div>`)
+	b.WriteString(RouteTreeHTML(snap))
 }
 
-// consumerSnapshot is the view of one consumer that the route tree renders.
-func consumerSnapshot(snap Snapshot, c Consumer) Snapshot {
+// RouteTreeHTML is the route tree alone, a <div class="tree"> holding the
+// <pre class="bitree">, so another page can embed the status page's tree.
+// Every value in it is HTML escaped.
+func RouteTreeHTML(snap Snapshot) string {
+	hLeft, hLabel, hCols := TreeHeader()
+	// Per-hop color classes, keyed by PK: the exit red, each intermediate hop
+	// LEVEL its own hue (see hopClassMap). Captured in the StyleCell closure so the
+	// PK label cells can be wrapped without disturbing bitree's plain-text layout.
+	hopClasses := hopClassMap(snap)
+	return `<div class="tree"><pre class="bitree">` +
+		bitree.Render(RouteTree(snap), bitree.Options{
+			StyleCell: func(text string, kind bitree.CellKind) string {
+				return htmlStyleCell(text, kind, hopClasses)
+			},
+			HeaderLeft:  hLeft,
+			HeaderLabel: hLabel,
+			HeaderCols:  hCols,
+		}) +
+		`</pre></div>`
+}
+
+// TunnelRoleCounts counts snap's tunnels labeled active and standby. An
+// unlabeled tunnel is in neither count.
+func TunnelRoleCounts(snap Snapshot) (active, standby int) {
+	for _, t := range snap.Tunnels {
+		switch tunnelRole(t.Role) {
+		case RoleActive:
+			active++
+		case RoleStandby:
+			standby++
+		}
+	}
+	return active, standby
+}
+
+// ConsumerSnapshot is the view of one consumer that the route tree renders.
+func ConsumerSnapshot(snap Snapshot, c Consumer) Snapshot {
 	sub := Snapshot{Surface: snap.Surface, SelfPK: snap.SelfPK, Tunnels: c.Tunnels}
 	if len(c.Tunnels) > 0 {
 		sub.MuxEnabled = c.Tunnels[0].MuxEnabled
@@ -120,7 +139,7 @@ func writeConsumersSection(b *bytes.Buffer, snap Snapshot) {
 	for _, c := range snap.Consumers {
 		fmt.Fprintf(b, `<section><h2>%s</h2>`, html.EscapeString(c.Name))
 		if len(c.Tunnels) > 0 || len(c.DmsgPeers) == 0 {
-			writeRouteTree(b, consumerSnapshot(snap, c))
+			writeRouteTree(b, ConsumerSnapshot(snap, c))
 		}
 		if len(c.DmsgPeers) > 0 {
 			fmt.Fprintf(b, `<p>%d connection(s) over dmsg, which use no route group.</p>`, len(c.DmsgPeers))

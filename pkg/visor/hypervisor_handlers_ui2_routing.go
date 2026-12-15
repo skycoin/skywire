@@ -7,7 +7,12 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/google/uuid"
+
+	"github.com/skycoin/skywire/pkg/app/appserver"
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
+	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -110,30 +115,69 @@ func (hv *Hypervisor) ui2RuleDelete() http.HandlerFunc {
 
 func (hv *Hypervisor) ui2RouteGroups() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		routes, err := ctx.API.ActiveRoutes()
+		pk := r.PathValue("pk")
+		self, _ := pkFromParam(r) //nolint:errcheck
+		consumers, err := ui2RouteUsers(ctx, self)
 		msg := ""
 		if err != nil {
 			msg = hv.ui2ErrorText(r, err)
 		}
-		// The dial tags only improve the names, so the view stands without them.
-		groups := ui2.GroupsOf(routes, ui2.GroupAppTags(ui2MuxRouteGroups(ctx)))
-		pk := r.PathValue("pk")
+		// The rates only fill two columns, so the view stands without them.
+		routes, _ := ctx.API.ActiveRoutes() //nolint:errcheck
+		users := ui2.RouteUsersOf(self.String(), consumers, ui2.RouteSpeedsOf(routes))
 		if r.FormValue("list") != "" {
-			hv.render(w, r, ui2.GroupsList(pk, groups, msg))
+			hv.render(w, r, ui2.GroupsList(pk, users, msg))
 			return
 		}
-		hv.render(w, r, ui2.GroupsView(pk, groups, msg))
+		hv.render(w, r, ui2.GroupsView(pk, users, msg))
 	})
 }
 
-// ui2MuxRouteGroups is the mux snapshot of every active route group, or nil
-// when the visor cannot give one.
-func ui2MuxRouteGroups(ctx *httpCtx) []visorapi.MuxRouteGroupInfo {
+// ui2RouteUsers builds the route users status.skywire shows from the visor
+// API, so a remote visor's routing tab draws the same trees as its own
+// status page. Transport type and RTT come from the visor's transport list.
+func ui2RouteUsers(ctx *httpCtx, self cipher.PubKey) ([]proxystatus.Consumer, error) {
 	snap, err := ctx.API.StateSnapshotProjected([]string{"mux_route_groups"})
-	if err != nil || snap == nil {
-		return nil
+	if err != nil {
+		return nil, err
 	}
-	return snap.MuxRouteGroups
+	src := statusRouteUsers{self: self, appPorts: map[uint16]string{}}
+	if snap != nil {
+		src.groups = snap.MuxRouteGroups
+	}
+	running := map[string]bool{}
+	if apps, err := ctx.API.Apps(); err == nil {
+		for _, a := range apps {
+			if a == nil {
+				continue
+			}
+			if _, ok := src.appPorts[uint16(a.Port)]; !ok {
+				src.appPorts[uint16(a.Port)] = a.Name
+			}
+			running[a.Name] = a.Status == appserver.AppStatusRunning
+		}
+	}
+	src.running = func(app string) bool { return running[app] }
+	tps := map[uuid.UUID]statusTransport{}
+	if list, err := ctx.API.Transports(nil, nil, false); err == nil {
+		for _, tp := range list {
+			if tp != nil {
+				tps[tp.ID] = statusTransport{Type: string(tp.Type), LatencyMS: tp.LatencyMS, ThroughputBps: tp.ThroughputBps}
+			}
+		}
+	}
+	src.throughput = func(tpID string) float64 {
+		id, err := uuid.Parse(tpID)
+		if err != nil {
+			return 0
+		}
+		return tps[id].ThroughputBps
+	}
+	src.transport = func(id uuid.UUID) statusTransport { return tps[id] }
+	if direct, err := ctx.API.AppDirectStreams(""); err == nil {
+		src.direct = direct
+	}
+	return src.consumers(), nil
 }
 
 func (hv *Hypervisor) ui2RoutingPolicies() http.HandlerFunc {
@@ -201,4 +245,14 @@ func (hv *Hypervisor) ui2PathRun(calc bool) http.HandlerFunc {
 		}
 		hv.render(w, r, ui2.PathView(q))
 	}
+}
+
+// ui2MuxRouteGroups is the mux snapshot of every active route group, or nil
+// when the visor cannot give one.
+func ui2MuxRouteGroups(ctx *httpCtx) []visorapi.MuxRouteGroupInfo {
+	snap, err := ctx.API.StateSnapshotProjected([]string{"mux_route_groups"})
+	if err != nil || snap == nil {
+		return nil
+	}
+	return snap.MuxRouteGroups
 }
