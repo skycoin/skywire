@@ -89,6 +89,13 @@ public final class GioActivity extends Activity {
 			super.onBackPressed();
 	}
 
+	@Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+		super.onRequestPermissionsResult(code, perms, results);
+		if (code == Gio.PERMISSION_REQUEST) {
+			Gio.permissionResults(perms, results);
+		}
+	}
+
 	@Override protected void onNewIntent(Intent intent) {
 		super.onNewIntent(intent);
 		view.onIntentEvent(intent);

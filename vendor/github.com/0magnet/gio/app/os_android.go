@@ -245,6 +245,8 @@ var android struct {
 	mstopNetwork      C.jmethodID
 	mallFiles         C.jmethodID
 	mallFilesRequest  C.jmethodID
+	mpermGranted      C.jmethodID
+	mpermRequest      C.jmethodID
 
 	// android.view.accessibility.AccessibilityNodeInfo class.
 	accessibilityNodeInfo struct {
@@ -459,6 +461,8 @@ func initJVM(env *C.JNIEnv, gio C.jclass, ctx C.jobject) {
 	android.mstopNetwork = getStaticMethodID(env, gio, "stopNetworkWatch", "(Landroid/content/Context;)V")
 	android.mallFiles = getStaticMethodID(env, gio, "allFilesAccess", "(Landroid/content/Context;)Z")
 	android.mallFilesRequest = getStaticMethodID(env, gio, "allFilesAccessRequest", "(Landroid/content/Context;)V")
+	android.mpermGranted = getStaticMethodID(env, gio, "permissionGranted", "(Landroid/content/Context;Ljava/lang/String;)Z")
+	android.mpermRequest = getStaticMethodID(env, gio, "permissionRequest", "(Landroid/content/Context;Ljava/lang/String;)V")
 
 	intern := func(s string) C.jstring {
 		ref := C.jni_NewGlobalRef(env, C.jobject(javaString(env, s)))
@@ -1675,4 +1679,49 @@ func allFilesAccessRequest() error {
 		err = callStaticVoidMethod(env, android.gioCls, android.mallFilesRequest, jvalue(android.appCtx))
 	})
 	return err
+}
+
+// permissionWaits are the requests waiting for an answer, by permission.
+var permissionWaits = struct {
+	sync.Mutex
+	done map[string][]func(bool)
+}{done: map[string][]func(bool){}}
+
+func permissionGranted(perm string) bool {
+	var ok bool
+	runInJVM(javaVM(), func(env *C.JNIEnv) {
+		res := C.jni_CallStaticBooleanMethodA(env, android.gioCls, android.mpermGranted, varArgs([]jvalue{jvalue(android.appCtx), jvalue(javaString(env, perm))}))
+		ok = res == C.JNI_TRUE && exception(env) == nil
+	})
+	return ok
+}
+
+func permissionRequest(perm string, done func(bool)) error {
+	permissionWaits.Lock()
+	permissionWaits.done[perm] = append(permissionWaits.done[perm], done)
+	permissionWaits.Unlock()
+	var err error
+	runInJVM(javaVM(), func(env *C.JNIEnv) {
+		err = callStaticVoidMethod(env, android.gioCls, android.mpermRequest, jvalue(android.appCtx), jvalue(javaString(env, perm)))
+	})
+	if err != nil {
+		permissionAnswer(perm, false)
+	}
+	return err
+}
+
+// permissionAnswer calls the requests waiting for perm with the answer.
+func permissionAnswer(perm string, granted bool) {
+	permissionWaits.Lock()
+	waits := permissionWaits.done[perm]
+	delete(permissionWaits.done, perm)
+	permissionWaits.Unlock()
+	for _, done := range waits {
+		go done(granted)
+	}
+}
+
+//export Java_org_gioui_Gio_onPermissionResult
+func Java_org_gioui_Gio_onPermissionResult(env *C.JNIEnv, class C.jclass, jperm C.jstring, granted C.jboolean) {
+	permissionAnswer(goString(env, jperm), granted == C.JNI_TRUE)
 }
