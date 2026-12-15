@@ -8,6 +8,26 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.122
+
+This release fixes more problems that testers reported with phone mounts
+and the Android app.
+
+A PC mount of a phone could hang, so that ls never returned while the
+mount still showed as mounted. The mount now gives up on a peer that sends
+nothing for 30 seconds and connects again. A mount of / on a phone opens
+the phone's shared storage, because Android does not let an app list /
+(#6632).
+
+A saved mount that started over a skynet route stayed on it, which was as
+slow as dmsg. It now moves to the direct transport once there is one, and
+the phone's Files app shows the transport before the key, so it is not cut
+off (#6630, #6631).
+
+In the Android app, a remote terminal can run the skywire command (#6627).
+The transport port setting now survives an upgrade (#6628). A race in the
+in-process command runner that failed a test is fixed (#6629).
+
 ## 1.3.121
 
 This release fixes the problems that testers reported on the Android app
