@@ -45,6 +45,7 @@ var autoconfigFlagFor = map[string]func(nv reflect.Value) (flag, value string){
 	"transport.autoconnect.max_total":    intFlag("autoconn-max-total"),
 	"transport.autoconnect.site_links":   optIntFlag("autoconn-site-links"),
 	"transport.autoconnect.max_per_type": mapIntFlag("autoconn-max-per-type"),
+	"transport.transport_port":           intFlag("transport-port"),
 	"transport.public_autoconnect": func(nv reflect.Value) (string, string) {
 		return "disable-public-autoconn", strconv.FormatBool(!nv.Bool())
 	},
