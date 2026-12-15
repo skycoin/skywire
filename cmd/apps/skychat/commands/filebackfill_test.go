@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skychat/xfer"
 )
 
 func TestRequestedFilesRegistry(t *testing.T) {
@@ -79,6 +80,16 @@ func TestFindFileByID(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(sent) }) //nolint
 	if p, ok := findFileByID("abc123", "photo.png"); !ok || p != sent {
 		t.Errorf("sender-copy lookup: p=%q ok=%v, want %q", p, ok, sent)
+	}
+
+	// The sender copy keeps the extension's case, as sentCopyName writes it.
+	upper := filepath.Join(dir, sentCopyName(xfer.Offer{ID: "abc124", Name: "Notes.TXT"}))
+	if err := os.WriteFile(upper, []byte("txt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(upper) }) //nolint
+	if p, ok := findFileByID("abc124", "Notes.TXT"); !ok || p != upper {
+		t.Errorf("upper-case sender-copy lookup: p=%q ok=%v, want %q", p, ok, upper)
 	}
 
 	// Received naming: safeFileName(name, id).
