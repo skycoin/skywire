@@ -90,9 +90,9 @@ func TestEnv_Skynet(t *testing.T) {
 	}()
 	t.Logf("skynet-client on visor-b: %s", strings.TrimSpace(cliOut))
 
-	// The forwarded local port must serve visor-a's skychat page. Retry to absorb
-	// the skynet route establishment after the client reports Running.
-	curlCmd := fmt.Sprintf("curl -s -m 10 http://127.0.0.1:%d/", localPort)
+	// The forwarded local port must serve visor-a's skychat page, which / redirects
+	// to. Retry to absorb the skynet route establishment after the client reports Running.
+	curlCmd := fmt.Sprintf("curl -s -L -m 10 http://127.0.0.1:%d/", localPort)
 	var body string
 	require.Eventually(t, func() bool {
 		res, e := env.execResult(curlCmd)
