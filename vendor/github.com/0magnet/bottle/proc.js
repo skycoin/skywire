@@ -8,8 +8,9 @@
 //   globalThis.proc.spawn({argv, env, cwd, stdout, stderr, stdin, tty})
 //     -> { pid, id, exited: Promise<exitCode>, kill(force), stdin, resize(c, r) }
 //
-// - argv[0] is resolved against jsfs (absolute, cwd-relative, or PATH-walked);
-//   the file's bytes ARE the program, read asynchronously under a mount.
+// - argv[0] is resolved against jsfs (absolute, cwd-relative, or PATH-walked),
+//   or opts.path in its place, which runs a program whose argv[0] names it
+//   otherwise; the file's bytes ARE the program, read asynchronously under a mount.
 //   Compiled modules are cached by path so repeat spawns skip the compile.
 //   A program too big to hold as bytes is bound to its path with
 //   registerModule / registerURL instead, and a caller
@@ -24,7 +25,8 @@
 //   is the whole point: a parent writes $WORK, the child compiler reads it.
 //   When it exits, the vnet claims it could not unlisten are released for it.
 // - stdio is per-process. fds 1/2 route to the caller's stdout/stderr sinks
-//   and fd 0 pulls from stdin; unset streams inherit the page defaults. The
+//   and fd 0 pulls from stdin; unset streams inherit those of the process
+//   that spawned the child, or the page defaults when no process did. The
 //   active set is swapped around each wasm execution slice (each _resume is
 //   synchronous and atomic on the one JS thread), so interleaved processes
 //   never cross streams. Pipe them together with proc.pipe().
@@ -229,7 +231,8 @@
 			: ((env && env.PATH) || "/bin").split(":").map((dir) => join(dir, argv0));
 		for (let i = 0; i < candidates.length; i++) {
 			if (jsfs.mounted && jsfs.mounted(candidates[i])) return findLater(candidates.slice(i));
-			const bytes = jsfs.readFile(candidates[i]);
+			let bytes = null;
+			try { bytes = jsfs.readFile(candidates[i]); } catch (e) { /* a missing directory on the way */ }
 			if (bytes) return { path: candidates[i], bytes };
 		}
 		return null;
@@ -439,7 +442,7 @@
 		let cwd = opts.cwd || jsfs.getCwd();
 		const env = opts.env || {};
 
-		let prog = programOf(opts, argv[0], cwd, env);
+		let prog = programOf(opts, opts.path || argv[0], cwd, env);
 		const pid = nextPID++;
 		const id = opts.id || ("p" + pid);
 		if (!prog) {
@@ -461,11 +464,15 @@
 		// the caller the write end through the handle's stdin.
 		let stdinR = -1, stdinW = -1;
 		if (opts.stdin === "pipe") [stdinR, stdinW] = jsfs.pipe();
+		// A stream the caller leaves unset is inherited, as across exec: from
+		// the process spawning it when a process is (go run's program prints
+		// where go prints), from the page otherwise.
+		const parent = active || pageDefaults;
 		const myStdio = {
-			stdout: opts.stdout || pageDefaults.stdout,
-			stderr: opts.stderr || pageDefaults.stderr,
-			stdin: typeof opts.stdin === "function" ? opts.stdin : pageDefaults.stdin,
-			stdinPipe: stdinR,
+			stdout: opts.stdout || parent.stdout,
+			stderr: opts.stderr || parent.stderr,
+			stdin: typeof opts.stdin === "function" ? opts.stdin : parent.stdin,
+			stdinPipe: stdinR >= 0 || opts.stdin !== undefined || !active ? stdinR : active.stdinPipe,
 			// A child with a tty has its fds on that terminal, except a stdin
 			// its parent said is piped from elsewhere.
 			terminal: (fd) => !!opts.tty && !(fd === 0 && opts.tty.stdinPiped),
@@ -912,7 +919,7 @@ self.onmessage = async (ev) => {
 
 		const cwd = opts.cwd || jsfs.getCwd();
 		const env = Object.assign({}, opts.env || {});
-		let prog = programOf(opts, argv[0], cwd, env);
+		let prog = programOf(opts, opts.path || argv[0], cwd, env);
 		const pid = nextPID++;
 		const id = opts.id || ('p' + pid);
 		for (const k of idEnvNames(opts)) env[k] = id;
@@ -1269,6 +1276,168 @@ self.onmessage = async (ev) => {
 		};
 	}
 
+	// ---- a package tree served from the store ------------------------------
+	// storeTreeMount shows a stored, uncompressed tar as a read-only directory
+	// at prefix. entries (a JSON string or an array) name each member: {p, t,
+	// m, s, o, l, x}, its path in the tree, type "f", "d" or "l", mode, size,
+	// the offset of its bytes in the tar, a link's target, and x for a wasm
+	// program. A read slices the stored blob, so the tree is never copied into
+	// jsfs, and a program is registered by its path: spawn compiles it from
+	// the blob once, never reading it into memory as bytes.
+	const treeMounts = new Map(); // prefix -> [registered program paths]
+	async function storeBlob(key) {
+		const c = await storeCache();
+		if (c) {
+			const r = await c.match(storeRequest(key));
+			return r ? r.blob() : null;
+		}
+		const e = storeMem.get(key);
+		return e && !e.gz ? e.blob : null;
+	}
+	function storeTreeMount(prefix, key, entries) {
+		const p = (prefix || "").replace(/\/+$/, "");
+		if (!p.startsWith("/")) throw new Error("proc.storeTreeMount: prefix must be absolute: " + prefix);
+		if (typeof entries === "string") entries = JSON.parse(entries);
+		const nodes = new Map();
+		const dir = (m) => ({ t: "d", m: m || 0o755, s: 0, mt: Date.now(), kids: new Set() });
+		nodes.set("/", dir());
+		const parentOf = (rel) => {
+			const i = rel.lastIndexOf("/");
+			const up = i <= 0 ? "/" : rel.slice(0, i);
+			if (!nodes.has(up)) {
+				nodes.set(up, dir());
+				parentOf(up).kids.add(up.slice(up.lastIndexOf("/") + 1));
+			}
+			return nodes.get(up);
+		};
+		for (const e of entries) {
+			const rel = "/" + String(e.p).replace(/^\/+|\/+$/g, "");
+			if (rel === "/") continue;
+			const have = nodes.get(rel);
+			const n = { t: e.t || "f", m: e.m || 0o644, s: e.s || 0, o: e.o || 0, l: e.l || "", x: !!e.x, mt: e.mt || Date.now() };
+			if (n.t === "d") n.kids = have && have.kids ? have.kids : new Set();
+			nodes.set(rel, n);
+			parentOf(rel).kids.add(rel.slice(rel.lastIndexOf("/") + 1));
+		}
+		let blobP = null;
+		const blobOf = () => blobP || (blobP = storeBlob(key).then((b) => {
+			if (!b) { blobP = null; throw { code: "ENOENT", message: "package left the store: " + key }; }
+			return b;
+		}));
+		// find follows links inside the tree, as stat does; lstat does not.
+		const find = (rel, follow) => {
+			let at = rel === "/" ? "/" : "/" + rel.replace(/^\/+|\/+$/g, "");
+			for (let hops = 0; hops < 16; hops++) {
+				const n = nodes.get(at);
+				if (!n || n.t !== "l" || !follow) return n || null;
+				const base = at.slice(0, at.lastIndexOf("/")) || "/";
+				const parts = (n.l.startsWith("/") ? n.l : base + "/" + n.l).split("/");
+				const out = [];
+				for (const s of parts) {
+					if (!s || s === ".") continue;
+					if (s === "..") out.pop(); else out.push(s);
+				}
+				at = "/" + out.join("/");
+			}
+			return null;
+		};
+		const typeBits = { d: 0o40000, f: 0o100000, l: 0o120000 };
+		const statOf = (n) => ({
+			dev: 0, ino: 0, mode: typeBits[n.t] | (n.m & 0o7777), nlink: 1, uid: 0, gid: 0, rdev: 0,
+			size: n.t === "f" ? n.s : 0, blksize: 4096, blocks: Math.ceil(n.s / 512),
+			atimeMs: n.mt, mtimeMs: n.mt, ctimeMs: n.mt,
+		});
+		const rofs = (cb) => cb({ code: "EROFS", message: "read-only file system" });
+		const enoent = (cb, rel) => cb({ code: "ENOENT", message: "no such file: " + p + rel });
+		const handles = new Map();
+		let nextHandle = 1;
+		const provider = {
+			stat(rel, cb) { const n = find(rel, true); n ? cb(null, statOf(n)) : enoent(cb, rel); },
+			lstat(rel, cb) { const n = find(rel, false); n ? cb(null, statOf(n)) : enoent(cb, rel); },
+			readlink(rel, cb) {
+				const n = find(rel, false);
+				if (!n) { enoent(cb, rel); return; }
+				if (n.t !== "l") { cb({ code: "EINVAL", message: "not a link" }); return; }
+				cb(null, n.l);
+			},
+			readdir(rel, cb) {
+				const n = find(rel, true);
+				if (!n) { enoent(cb, rel); return; }
+				if (n.t !== "d") { cb({ code: "ENOTDIR", message: "not a directory" }); return; }
+				cb(null, [...n.kids].sort());
+			},
+			open(rel, flags, mode, cb) {
+				if ((flags & 3) !== 0) { rofs(cb); return; }
+				const n = find(rel, true);
+				if (!n) { enoent(cb, rel); return; }
+				const id = nextHandle++;
+				handles.set(id, { n, pos: 0 });
+				cb(null, id);
+			},
+			read(id, length, position, cb) {
+				const h = handles.get(id);
+				if (!h) { cb({ code: "EBADF", message: "bad handle" }); return; }
+				if (h.n.t === "d") { cb({ code: "EISDIR", message: "is a directory" }); return; }
+				const at = position === null ? h.pos : position;
+				const end = Math.min(h.n.s, at + length);
+				if (at >= end) { cb(null, new Uint8Array(0)); return; }
+				blobOf().then((b) => b.slice(h.n.o + at, h.n.o + end).arrayBuffer()).then((buf) => {
+					if (position === null) h.pos = end;
+					cb(null, new Uint8Array(buf));
+				}, (err) => cb(err));
+			},
+			fstat(id, cb) {
+				const h = handles.get(id);
+				h ? cb(null, statOf(h.n)) : cb({ code: "EBADF", message: "bad handle" });
+			},
+			close(id, cb) { handles.delete(id); cb(null); },
+			fsync(id, cb) { cb(null); },
+			write(id, bytes, position, cb) { rofs(cb); },
+			mkdir(rel, mode, cb) { rofs(cb); },
+			rmdir(rel, cb) { rofs(cb); },
+			unlink(rel, cb) { rofs(cb); },
+			rename(from, to, cb) { rofs(cb); },
+			truncate(rel, len, cb) { rofs(cb); },
+			ftruncate(id, len, cb) { rofs(cb); },
+			chmod(rel, mode, cb) { rofs(cb); },
+			fchmod(id, mode, cb) { rofs(cb); },
+			utimes(rel, atime, mtime, cb) { rofs(cb); },
+			symlink(target, rel, cb) { rofs(cb); },
+			link(from, to, cb) { rofs(cb); },
+		};
+		if (treeMounts.has(p)) storeTreeUnmount(p);
+		jsfs.mount(p, provider);
+		const programs = [];
+		for (const [rel, n] of nodes) {
+			if (!n.x || n.t !== "f") continue;
+			const path = p + rel;
+			let compiling = null;
+			registered.add(path);
+			moduleCache.delete(path);
+			loaders.set(path, () => compiling || (compiling = blobOf().then((b) => {
+				const r = new Response(b.slice(n.o, n.o + n.s), { headers: { "Content-Type": "application/wasm" } });
+				return WebAssembly.compileStreaming ? WebAssembly.compileStreaming(Promise.resolve(r)) : r.arrayBuffer().then((a) => WebAssembly.compile(a));
+			}).catch((e) => { compiling = null; throw e; })));
+			programs.push(path);
+		}
+		treeMounts.set(p, programs);
+		return true;
+	}
+	// storeTreeUnmount takes away a tree storeTreeMount showed, and its programs.
+	function storeTreeUnmount(prefix) {
+		const p = (prefix || "").replace(/\/+$/, "");
+		const programs = treeMounts.get(p);
+		if (!programs) return false;
+		treeMounts.delete(p);
+		for (const path of programs) {
+			registered.delete(path);
+			loaders.delete(path);
+			moduleCache.delete(path);
+		}
+		try { jsfs.unmount(p); } catch (e) { /* already gone */ }
+		return true;
+	}
+
 	globalThis.proc = {
 		installed: true,
 		spawn, spawnWorker, pipeSink, pipeSource, assets,
@@ -1276,6 +1445,7 @@ self.onmessage = async (ev) => {
 		registerModule, registerURL, compileURL,
 		storePut, storeGet, storeHas, storeRemove, storeRename, storeRaw, storePersist,
 		storeIndexList, storeIndexSet, storeMount, storeKeyOf,
+		storeTreeMount, storeTreeUnmount,
 		// The two page-lifetime registries. Exposed so a page can name them
 		// under its own globals (a child's Go signal handler registers into
 		// proc.signals by whatever alias the page gave it) and so an operator

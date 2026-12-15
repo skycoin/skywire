@@ -197,9 +197,12 @@
 	// owns the snapshot: identity and config persist, runtime stores do not. A
 	// bbolt database snapshotted mid-write restores corrupt and hangs its
 	// consumer on the next boot (observed: the hypervisor module stalling on a
-	// restored users.db). Caches rebuild; keys don't.
+	// restored users.db). Caches rebuild; keys don't. So ~/.cache and go
+	// build's work directories stay out too, tens of MB rewritten all through
+	// a build.
 	function excluded(p) {
-		return /\.db$/.test(p) || p.indexOf('/opt/skywire/local/') === 0 || p === '/opt/skywire/local';
+		return /\.db$/.test(p) || p.indexOf('/opt/skywire/local/') === 0 || p === '/opt/skywire/local' ||
+			/\/\.cache(\/|$)/.test(p) || p.indexOf('/tmp/go-build') === 0;
 	}
 
 	function init(m) {
