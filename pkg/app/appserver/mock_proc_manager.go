@@ -9,6 +9,8 @@ import (
 
 	appcommon "github.com/skycoin/skywire/pkg/app/appcommon"
 
+	contacts "github.com/skycoin/skywire/pkg/contacts"
+
 	net "net"
 
 	proxystatus "github.com/skycoin/skywire/pkg/proxystatus"
@@ -62,6 +64,14 @@ func (_m *MockProcManager) SetContactNamesFn(fn func(appName string) map[string]
 // ContactNames reports no names. Like the settings trio below it is not
 // mock.Called, so tests that reach the ingress do not panic.
 func (_m *MockProcManager) ContactNames(string) map[string]string { return nil }
+
+// SetContactResolverNamesFn provides a mock function with given fields: fn
+func (_m *MockProcManager) SetContactResolverNamesFn(fn func(appName string) map[string]contacts.NamedVisor) {
+	_m.Called(fn)
+}
+
+// ContactResolverNames reports no names, for the reason ContactNames does.
+func (_m *MockProcManager) ContactResolverNames(string) map[string]contacts.NamedVisor { return nil }
 
 // SetMailHostFn provides a mock function with given fields: fn
 func (_m *MockProcManager) SetMailHostFn(fn func(appName string) MailHost) {

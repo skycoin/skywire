@@ -82,6 +82,11 @@ func (v *Visor) browseAliases() map[string]cipher.PubKey {
 	return aliases
 }
 
+// browseNames is browseAliases with the visor's contact names after them.
+func (v *Visor) browseNames() skynetweb.ResolverNames {
+	return skynetweb.ResolverNames{Aliases: v.browseAliases(), Lookup: v.contactNameLookup}
+}
+
 // browseHomePage renders the resolver's synthetic "home" alias directory if host
 // is the reserved home label (home.dmsg / home.skynet), else returns nil. The
 // home page is generated in-process and reachable ONLY through the resolver — it
@@ -145,17 +150,17 @@ func (v *Visor) resolveBrowseHost(host string, reqPort uint16) (cipher.PubKey, u
 		return pk, port, "", nil
 	}
 	// alias.dmsg / <pk>.dmsg / <name>.<pk>.dmsg / alias.skynet
-	aliases := v.browseAliases()
+	names := v.browseNames()
 	for _, suffix := range []string{".dmsg", ".skynet"} {
 		if strings.HasSuffix(lower, suffix) {
-			vhost, _, dest, p, err := skynetweb.ParseResolverHost(host, suffix, aliases)
+			h, err := names.Parse(host, suffix)
 			if err != nil {
 				return cipher.PubKey{}, 0, "", err
 			}
-			if reqPort == 0 && p != 0 {
-				port = p
+			if reqPort == 0 && h.Port != 0 {
+				port = h.Port
 			}
-			return dest, port, vhost, nil
+			return h.Dest, h.WebPort(port), h.Vhost, nil
 		}
 	}
 	return cipher.PubKey{}, 0, "", fmt.Errorf("cannot resolve %q (use a pk, <pk>.dmsg, or alias.dmsg)", host)

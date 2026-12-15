@@ -63,38 +63,84 @@ func classifyRouteLabel(label string) (RouteLabel, bool) {
 // aliases maps a human-friendly destination label (e.g. "skywire") to a PK, so
 // "skywire.dmsg" resolves exactly like "<pk>.dmsg". Nil/empty disables aliasing.
 func ParseResolverHost(host, suffix string, aliases map[string]cipher.PubKey) (vhost string, route []RouteLabel, dest cipher.PubKey, port uint16, err error) {
+	h, err := ResolverNames{Aliases: aliases}.Parse(host, suffix)
+	return h.Vhost, h.Route, h.Dest, h.Port, err
+}
+
+// NameLookup finds the visor a destination label names besides a key or an
+// alias, such as a contact, with the ports of its named services.
+type NameLookup func(label string) (pk cipher.PubKey, services map[string]uint16, ok bool)
+
+// ResolverNames are the names a destination label may be. A key always wins,
+// then Aliases, then Lookup.
+type ResolverNames struct {
+	Aliases map[string]cipher.PubKey
+	Lookup  NameLookup
+}
+
+// ResolverHost is a parsed resolver host.
+type ResolverHost struct {
+	Vhost string
+	Route []RouteLabel
+	Dest  cipher.PubKey
+	// Port is the port in the host, 80 when it names none.
+	Port uint16
+	// ServicePort is the port of the named service the vhost picked, as in
+	// jellyfin.myhomeserver.dmsg, or 0.
+	ServicePort uint16
+}
+
+// WebPort is the port to dial for a request to the web port p: the named
+// service's port when p is 80, since a URL without a port cannot be told from
+// one with :80 once it reaches a proxy. Callers pass the port after any TLS
+// termination, so https to a service reaches it too.
+func (h ResolverHost) WebPort(p uint16) uint16 {
+	if h.ServicePort != 0 && p == 80 {
+		return h.ServicePort
+	}
+	return p
+}
+
+// Parse parses host as ParseResolverHost does, and resolves a destination label
+// that is not a key through n.
+func (n ResolverNames) Parse(host, suffix string) (ResolverHost, error) {
+	var h ResolverHost
 	hostPart, portStr, withPort := splitHostPort(host)
-	port = 80
+	h.Port = 80
 	if withPort {
 		p, perr := parseUint16(portStr)
 		if perr != nil {
-			return "", nil, cipher.PubKey{}, 0, fmt.Errorf("invalid port %q: %w", portStr, perr)
+			return ResolverHost{}, fmt.Errorf("invalid port %q: %w", portStr, perr)
 		}
-		port = p
+		h.Port = p
 	}
 
 	if len(hostPart) <= len(suffix) || hostPart[len(hostPart)-len(suffix):] != suffix {
-		return "", nil, cipher.PubKey{}, 0, fmt.Errorf("host %q has no suffix %q", hostPart, suffix)
+		return ResolverHost{}, fmt.Errorf("host %q has no suffix %q", hostPart, suffix)
 	}
 	stripped := hostPart[:len(hostPart)-len(suffix)]
 	if stripped == "" {
-		return "", nil, cipher.PubKey{}, 0, fmt.Errorf("host %q has no labels before %q", host, suffix)
+		return ResolverHost{}, fmt.Errorf("host %q has no labels before %q", host, suffix)
 	}
 
 	labels := strings.Split(stripped, ".")
 	last := len(labels) - 1
 
 	// Destination = the label adjacent to the suffix (must be a PK — a route
-	// always ends at a visor, never a transport). An alias label substitutes
-	// for its mapped PK before the PK parse.
-	if aliasPK, ok := aliases[labels[last]]; ok {
-		dest = aliasPK
-	} else {
-		dest, err = parsePKLabel(labels[last])
-		if err != nil {
-			return "", nil, cipher.PubKey{}, 0, fmt.Errorf("invalid destination PK %q: %w", labels[last], err)
+	// always ends at a visor, never a transport).
+	var services map[string]uint16
+	dest, err := parsePKLabel(labels[last])
+	if err != nil {
+		aliasPK, ok := n.Aliases[labels[last]]
+		if !ok && n.Lookup != nil {
+			aliasPK, services, ok = n.Lookup(strings.ToLower(labels[last]))
 		}
+		if !ok {
+			return ResolverHost{}, fmt.Errorf("invalid destination PK %q: %w", labels[last], err)
+		}
+		dest = aliasPK
 	}
+	h.Dest = dest
 
 	// Walk left while labels classify as routing elements (PK or TpID),
 	// collecting nearest-the-dest first. The first non-routing label is the
@@ -110,13 +156,18 @@ func ParseResolverHost(host, suffix string, aliases map[string]cipher.PubKey) (v
 	}
 
 	// Reverse to source order (route[0] = nearest the source).
-	route = make([]RouteLabel, 0, len(nearestDestFirst))
-	for _, n := range slices.Backward(nearestDestFirst) {
-		route = append(route, n)
+	h.Route = make([]RouteLabel, 0, len(nearestDestFirst))
+	for _, rl := range slices.Backward(nearestDestFirst) {
+		h.Route = append(h.Route, rl)
 	}
 
 	if i >= 0 {
-		vhost = strings.Join(labels[:i+1], ".")
+		h.Vhost = strings.Join(labels[:i+1], ".")
 	}
-	return vhost, route, dest, port, nil
+	// A vhost that names one of the visor's services picks its port and is not
+	// sent on as a vhost.
+	if p, ok := services[strings.ToLower(h.Vhost)]; ok {
+		h.ServicePort, h.Vhost = p, ""
+	}
+	return h, nil
 }

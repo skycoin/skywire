@@ -8,6 +8,12 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+Contacts are names in the resolving proxies, SkyDNS and the desk browser.
+A contact named myhomeserver with one skywire key is myhomeserver.dmsg and
+myhomeserver.skynet, and `skywire cli contacts set myhomeserver --service
+jellyfin=8096` makes jellyfin.myhomeserver.dmsg reach port 8096. The names
+stay on the visor, and home.skynet lists them for its own user.
+
 ## 1.3.123
 
 The Android app no longer loses typed letters. Some keyboards, such as

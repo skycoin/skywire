@@ -92,6 +92,7 @@ func RunSkyDNS(ctx context.Context, cfg SkyDNSConfig) error {
 		Upstream: skydns.NewUpstream(res.upstream, d.DialContext, false),
 		Minter:   cfg.Minter,
 		Aliases:  cfg.Aliases,
+		Names:    cfg.Names,
 		MTU:      TUNMTU,
 		Log:      log,
 	})

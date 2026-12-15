@@ -116,6 +116,34 @@ type HomeLists struct {
 	Managed []cipher.PubKey
 	// Visors are every visor the deployment knows.
 	Visors []cipher.PubKey
+	// Contacts are the visor's contact names, shown only to its own user.
+	Contacts []HomeContact
+}
+
+// HomeContact is a contact name the resolver answers, with its services.
+type HomeContact struct {
+	Label    string
+	Name     string
+	PK       cipher.PubKey
+	Services []string
+}
+
+// writeContacts lists the contact names, each linked with its services.
+func writeContacts(b *strings.Builder, list []HomeContact, suffix string) {
+	if len(list) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "<h2>Contacts (%d)</h2><ul>", len(list))
+	for _, c := range list {
+		host := html.EscapeString(c.Label + suffix)
+		fmt.Fprintf(b, `<li><a href="http://%s/">%s</a> %s`, host, host, html.EscapeString(c.Name))
+		for _, s := range c.Services {
+			sh := html.EscapeString(s + "." + c.Label + suffix)
+			fmt.Fprintf(b, ` · <a href="http://%s/">%s</a>`, sh, html.EscapeString(s))
+		}
+		fmt.Fprintf(b, ` <code>%s</code></li>`, c.PK.Hex())
+	}
+	b.WriteString("</ul>")
 }
 
 type homeEntry struct {
@@ -227,6 +255,7 @@ func renderHomePage(aliases map[string]cipher.PubKey, suffix string, localPK cip
 	b.WriteString(`<section class="tab" id="tab-hv">`)
 	writeHomeGroup(&b, "This visor", self, suffix, "/")
 	writeSiteRows(&b, localPK, lists.Managed, suffix)
+	writeContacts(&b, lists.Contacts, suffix)
 	b.WriteString("</section>")
 
 	b.WriteString(`<section class="tab" id="tab-all">`)

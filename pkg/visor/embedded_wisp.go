@@ -194,6 +194,7 @@ func initEmbeddedWisp(_ context.Context, v *Visor, log *logging.Logger) error {
 	}
 	w := newEmbeddedWisp(cfg, log)
 	if gw, err := meshgw.New(v.wispMeshDial, wispMeshCIDR, v.browseAliases(), log.FieldLogger); err == nil {
+		gw.SetNames(v.contactNameLookup)
 		w.mesh = gw
 	} else {
 		log.WithError(err).Warn("wisp: no mesh names")

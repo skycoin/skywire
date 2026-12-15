@@ -63,6 +63,8 @@ type EmbeddedSkynetWeb struct {
 	// proxy (http://status.skynet/ etc.). Set by initEmbeddedSkynetWeb; nil
 	// disables the status hosts.
 	statusProvider proxystatus.Provider
+	// names resolves the visor's contact names; nil resolves none.
+	names skynetweb.NameLookup
 	// publishLocal / unpublishLocal publish this resolver as an in-process local
 	// service for this visor's own apps. Set by wireLocalResolverPublish; nil
 	// means the resolver is reachable only through its listener.
@@ -243,6 +245,7 @@ func (e *EmbeddedSkynetWeb) serve(ctx context.Context) {
 		}
 	}
 	cfg.Aliases = resolverAliasMap(e.cfg.Alias, e.localPK)
+	cfg.Names = e.names
 	// Reserved in-process status host owned by this layer: only status.skynet is
 	// answered here; status.dmsg / status.skysocks fall through up the chain.
 	cfg.StatusProvider = e.statusProvider
@@ -657,6 +660,7 @@ func initEmbeddedSkynetWeb(ctx context.Context, v *Visor, log *logging.Logger) e
 		}
 	}
 	runtime := newEmbeddedSkynetWeb(ctx, v.router, v.tpM, &v.skynetFwdMux, v.conf.PK, v.services.SelfDial, v.services.SelfDialAs, cfg, log)
+	runtime.names = v.contactNameLookup
 	v.wireLocalResolverPublish(runtime)
 	v.wireResolverRequests(runtime)
 	runtime.statusProvider = v.proxyStatusProvider()

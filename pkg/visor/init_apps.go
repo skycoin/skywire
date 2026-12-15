@@ -87,6 +87,8 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 	// Skychat reads the contact book so a contact named there shows by name
 	// where the operator has not set a skychat nickname. No other app may.
 	procM.SetContactNamesFn(v.appContactNames)
+	// SkyDNS answers contact names as the resolving proxies do.
+	procM.SetContactResolverNamesFn(v.appContactResolverNames)
 
 	// The mailbox app seals and opens mail with the visor's key, which stays here.
 	procM.SetMailHostFn(v.appMailHost)

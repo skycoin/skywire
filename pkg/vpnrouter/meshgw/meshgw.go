@@ -62,6 +62,9 @@ type target struct {
 	dest   cipher.PubKey
 	route  []skynetweb.RouteLabel // labels left of dest, e.g. a pinned transport
 	host   string                 // set for a name the visor serves itself, reached by local
+	// service is what the name says a web request goes to, such as
+	// jellyfin.myhomeserver.skynet; see ResolverHost.WebPort.
+	service skynetweb.ResolverHost
 }
 
 // Gateway resolves .dmsg/.skynet names to synthetic IPs and proxies TCP to them
@@ -70,6 +73,7 @@ type Gateway struct {
 	dial    MeshDial
 	local   LocalDial                // optional: the visor's own names (status pages)
 	aliases map[string]cipher.PubKey // optional friendly-name → PK
+	names   skynetweb.NameLookup     // optional: contact names, asked per lookup
 	log     logging.FieldLogger
 
 	// TLS-MITM (optional): when minter is non-nil, connections whose original
@@ -111,6 +115,10 @@ func (g *Gateway) EnableTLSMITM(minter skynetca.LeafMinter, tlsPort uint16) {
 // before the gateway answers names.
 func (g *Gateway) SetLocal(local LocalDial) { g.local = local }
 
+// SetNames resolves names that are neither keys nor aliases, such as the
+// visor's contacts, through names. Call before the gateway answers names.
+func (g *Gateway) SetNames(names skynetweb.NameLookup) { g.names = names }
+
 // New builds a Gateway that leases synthetic IPs from cidr (e.g.
 // "100.64.0.0/16" — a slice of shared/CGNAT space unlikely to collide with the
 // LAN). dial performs the mesh dial; aliases (may be nil) maps friendly names to
@@ -151,13 +159,14 @@ func (g *Gateway) resolve(scheme, name string) (net.IP, error) {
 		if scheme == "skywire" {
 			return nil, fmt.Errorf("meshgw: %q is not a name this visor serves", name)
 		}
-		dest, route, err := g.parse(scheme, name)
+		h, err := g.parse(scheme, name)
 		if err != nil {
 			return nil, err
 		}
 		// A name with route labels gets an IP of its own: one pinned to a
-		// transport must not share the plain name's.
-		t, key = target{scheme: scheme, dest: dest, route: route}, scheme+"|"+routeKey(route)+dest.Hex()
+		// transport must not share the plain name's, nor a service the visor's.
+		t = target{scheme: scheme, dest: h.Dest, route: h.Route, service: skynetweb.ResolverHost{ServicePort: h.ServicePort}}
+		key = fmt.Sprintf("%s|%s%s|%d", scheme, routeKey(h.Route), h.Dest.Hex(), h.ServicePort)
 	}
 
 	g.mu.Lock()
@@ -179,13 +188,12 @@ func (g *Gateway) resolve(scheme, name string) (net.IP, error) {
 // parse turns a query name (without trailing dot) into a destination PK and its
 // route labels, reusing dmsgweb's resolver-host grammar (raw hex PK, DNSLabel,
 // or alias, plus optional PK or transport ID labels).
-func (g *Gateway) parse(scheme, name string) (cipher.PubKey, []skynetweb.RouteLabel, error) {
-	suffix := "." + scheme
-	_, route, dest, _, err := skynetweb.ParseResolverHost(name, suffix, g.aliases)
+func (g *Gateway) parse(scheme, name string) (skynetweb.ResolverHost, error) {
+	h, err := skynetweb.ResolverNames{Aliases: g.aliases, Lookup: g.names}.Parse(name, "."+scheme)
 	if err != nil {
-		return cipher.PubKey{}, nil, fmt.Errorf("meshgw: parse %q: %w", name, err)
+		return h, fmt.Errorf("meshgw: parse %q: %w", name, err)
 	}
-	return dest, route, nil
+	return h, nil
 }
 
 // routeKey spells route out for the lease map, one label per element.
@@ -289,6 +297,7 @@ func (g *Gateway) bridge(ctx context.Context, conn net.Conn, origIP net.IP, orig
 	if mitm {
 		dialPort = g.tlsUpstreamPort
 	}
+	dialPort = t.service.WebPort(dialPort)
 	mesh, err := g.dialTarget(ctx, t, dialPort)
 	if err != nil {
 		g.log.WithError(err).WithField("dest", t.dest.Hex()).WithField("host", t.host).WithField("port", dialPort).
