@@ -36,3 +36,19 @@ func TestCreateRPCClientSuccess(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, client)
 }
+
+func TestParseWhitelist(t *testing.T) {
+	a := "0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c"
+	b := "027087fe40d97f7f0be4a0dc768462ddbb371d4b9e7679d4f11f117d757b9856ed"
+	keys, err := parseWhitelist(" " + a + ", ," + b)
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	assert.Equal(t, a, keys[0].Hex())
+
+	keys, err = parseWhitelist("")
+	require.NoError(t, err)
+	assert.Empty(t, keys)
+
+	_, err = parseWhitelist("notakey")
+	require.Error(t, err)
+}

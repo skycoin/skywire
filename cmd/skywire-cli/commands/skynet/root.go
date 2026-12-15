@@ -15,6 +15,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/routing"
+	skynetfwd "github.com/skycoin/skywire/pkg/skynet"
 )
 
 const (
@@ -38,6 +39,7 @@ var (
 	startSpares     int    // spare routes held for leg fail-over (-1 = auto)
 	startDirect     bool   // force a direct-transport-only route (create on demand, dial 1-hop)
 	startRoutingPol string // per-app routing policy (@file.wasm / preset:<name> / "none")
+	startTransport  string // auto, skynet or dmsg
 )
 
 func init() {
@@ -69,6 +71,7 @@ func init() {
 	startCmd.Flags().IntVar(&startSpares, "spares", -1, "spare routes held for leg fail-over; a dead leg is replaced from them (-1 = 3 with --routes above 1, else 0)")
 	startCmd.Flags().BoolVar(&startDirect, "direct", false, "force a direct-transport-only route: create the transport to the server on demand, dial 1-hop over it, bypass the route-finder; self-heals if the transport drops (e.g. server restart). For reliable control-plane forwards like the rsn-pprof resolving-proxy bridge.")
 	startCmd.Flags().StringVar(&startRoutingPol, "routing-policy", "", "per-app routing policy for this skynet forward's mesh route: @/path/to/policy.wasm, preset:<name>, or \"none\" to clear (parity with `proxy start --routing-policy`)")
+	startCmd.Flags().StringVar(&startTransport, "transport", "", "path to the server: auto tries skynet and sends a connection over dmsg when no skynet route comes up within 5s, skynet uses routes only, dmsg uses dmsg only (default auto, or skynet when a route flag such as --direct or --min-hops is set). The dmsg path needs the server started by skynet srv start with --dmsg, the default")
 	startCmd.MarkFlagsMutuallyExclusive("internal", "external")
 
 	stopCmd.Flags().StringVarP(&clientName, "name", "n", "", "name of the client instance to stop")
@@ -90,7 +93,18 @@ Server commands (srv) expose local ports over the network.`,
 var startCmd = &cobra.Command{
 	Use:   "start [pk]",
 	Short: "Start skynet client to connect to a remote server",
-	Long:  `Connect to a remote skynet server and forward traffic to a local port.`,
+	Long: `Connect to a remote skynet server and forward traffic to a local port.
+
+--transport picks the path to the server. auto, the default, tries a skynet
+route and sends a connection over dmsg when no route comes up within 5
+seconds, for example when both visors are behind NAT. After a failure it
+uses dmsg alone for a minute before it tries skynet again. skynet uses
+routes only and dmsg uses dmsg only. When a route flag such as --direct,
+--routes or --min-hops is set the default is skynet, since those ask for a
+route that dmsg would not give. Either way the server's whitelist applies.
+skynet status shows how many connections each path holds.`,
+	Example: `  skywire cli skynet start -k <server-pk> -r 8096 -l 8096
+  skywire cli skynet start -k <server-pk> -r 8096 -l 8096 --transport dmsg`,
 	Run: func(cmd *cobra.Command, args []string) {
 		// Accept PK as positional arg or --pk flag
 		if remotePk == "" && len(args) > 0 {
@@ -173,6 +187,13 @@ var startCmd = &cobra.Command{
 
 		if cmd.Flags().Changed("spares") {
 			arguments["--spares"] = fmt.Sprintf("%d", startSpares)
+		}
+
+		if cmd.Flags().Changed("transport") {
+			if _, err := skynetfwd.ParseTransport(startTransport); err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+			arguments["--transport"] = startTransport
 		}
 
 		if startDirect {
@@ -345,6 +366,10 @@ Examples:
 			Port      routing.Port `json:"port"`
 			Args      []string     `json:"args,omitempty"`
 			Details   string       `json:"details,omitempty"`
+			// Connections counts the open connections by network: one per
+			// dmsg connection, one per skynet route group (which carries
+			// every skynet connection of the forward).
+			Connections map[string]int `json:"connections,omitempty"`
 		}
 
 		var allStatus []clientStatus
@@ -375,12 +400,13 @@ Examples:
 				}
 
 				jsonStatus := clientStatus{
-					Name:      state.Name,
-					Status:    status,
-					AutoStart: state.AutoStart,
-					Port:      state.Port,
-					Args:      state.Args,
-					Details:   state.DetailedStatus,
+					Name:        state.Name,
+					Status:      status,
+					AutoStart:   state.AutoStart,
+					Port:        state.Port,
+					Connections: state.ConnectionNetworks,
+					Args:        state.Args,
+					Details:     state.DetailedStatus,
 				}
 				allStatus = append(allStatus, jsonStatus)
 
@@ -403,6 +429,10 @@ Examples:
 						_, err = fmt.Fprintf(w, "RemotePort:\t%s\n", state.Args[i+1])
 						internal.Catch(cmd.Flags(), err)
 					}
+					if arg == "--transport" && i+1 < len(state.Args) {
+						_, err = fmt.Fprintf(w, "Transport:\t%s\n", state.Args[i+1])
+						internal.Catch(cmd.Flags(), err)
+					}
 					if arg == "--local" && i+1 < len(state.Args) {
 						_, err = fmt.Fprintf(w, "LocalPort:\t%s\n", state.Args[i+1])
 						internal.Catch(cmd.Flags(), err)
@@ -411,6 +441,11 @@ Examples:
 
 				if state.DetailedStatus != "" {
 					_, err = fmt.Fprintf(w, "Details:\t%s\n", state.DetailedStatus)
+					internal.Catch(cmd.Flags(), err)
+				}
+				if status == "running" {
+					_, err = fmt.Fprintf(w, "Paths:\t%d skynet route group(s), %d dmsg connection(s)\n",
+						state.ConnectionNetworks["skynet"], state.ConnectionNetworks["dmsg"])
 					internal.Catch(cmd.Flags(), err)
 				}
 				_, _ = fmt.Fprintln(w, "---") //nolint:errcheck

@@ -8,6 +8,13 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+A skynet forward falls back to dmsg. `skywire cli skynet start` takes
+`--transport auto|skynet|dmsg`, and auto, the default, sends a connection
+over dmsg when no skynet route comes up within 5 seconds, as happens behind
+double NAT. `skynet srv` now serves its ports over dmsg too and enforces
+its `--whitelist`, which it used to ignore, on both paths. `skynet status`
+and status.skywire show which path the connections took.
+
 Contacts are names in the resolving proxies, SkyDNS and the desk browser.
 A contact named myhomeserver with one skywire key is myhomeserver.dmsg and
 myhomeserver.skynet, and `skywire cli contacts set myhomeserver --service

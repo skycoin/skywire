@@ -20,6 +20,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/app/launcher"
 	"github.com/skycoin/skywire/pkg/buildinfo"
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -28,6 +29,9 @@ var (
 	localPorts string
 	// whitelist is a comma-separated list of public keys allowed to connect
 	whitelist string
+	// noDmsg serves the ports over skynet only. By default they are also
+	// served over dmsg, so a client's --transport auto or dmsg reaches them.
+	noDmsg bool
 	// rpcAddr is the visor RPC address
 	rpcAddr string
 )
@@ -36,7 +40,8 @@ func init() {
 	launcher.RegisterApp("skynet", RunSkynet)
 	launcher.RegisterAppFlags("skynet", RootCmd.Flags())
 	RootCmd.Flags().StringVar(&localPorts, "ports", "", "comma-separated list of local ports to expose (e.g., '8080,9000')")
-	RootCmd.Flags().StringVar(&whitelist, "whitelist", "", "comma-separated list of public keys allowed to connect (not currently supported)")
+	RootCmd.Flags().StringVar(&whitelist, "whitelist", "", whitelistHelp)
+	RootCmd.Flags().BoolVar(&noDmsg, "no-dmsg", false, noDmsgHelp)
 	RootCmd.Flags().StringVar(&rpcAddr, "rpc", "localhost:3435", "visor RPC address")
 }
 
@@ -64,7 +69,8 @@ func RunSkynet(ctx context.Context, args []string) error {
 	if len(args) > 0 {
 		fs := pflag.NewFlagSet("skynet", pflag.ContinueOnError)
 		fs.StringVar(&localPorts, "ports", "", "comma-separated list of local ports to expose")
-		fs.StringVar(&whitelist, "whitelist", "", "comma-separated list of allowed public keys (not currently supported)")
+		fs.StringVar(&whitelist, "whitelist", "", whitelistHelp)
+		fs.BoolVar(&noDmsg, "no-dmsg", false, noDmsgHelp)
 		fs.StringVar(&rpcAddr, "rpc", "localhost:3435", "visor RPC address")
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
@@ -103,12 +109,13 @@ func RunSkynet(ctx context.Context, args []string) error {
 		return err
 	}
 
-	// Warn about whitelist
-	if whitelist != "" {
-		appCl.Log().Warn("Whitelist is not currently supported with the built-in sky_forwarding service")
+	allowed, err := parseWhitelist(whitelist)
+	if err != nil {
+		appCl.SetErrorOrLog(err)
+		return err
 	}
 
-	appCl.Log().Infof("Exposing ports: %v via built-in sky_forwarding", ports)
+	appCl.Log().Infof("Exposing ports: %v via built-in sky_forwarding (dmsg %t, %d whitelisted keys)", ports, !noDmsg, len(allowed))
 
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStarting)
 
@@ -122,7 +129,10 @@ func RunSkynet(ctx context.Context, args []string) error {
 	// Register all ports with the visor
 	registeredPorts := []int{}
 	for _, port := range ports {
-		if err := rpcClient.RegisterTCPPort(port); err != nil {
+		// The visor checks the whitelist on the skynet handshake and on the
+		// dmsg listener alike.
+		fp := visorapi.ForwardedPort{Port: port, Skynet: true, DMSG: !noDmsg, ShowOnLanding: true, Whitelist: allowed}
+		if err := rpcClient.RegisterForwardedPort(fp); err != nil {
 			appCl.Log().Errorf("Failed to register port %d: %v", port, err)
 			// Deregister any ports we already registered
 			for _, p := range registeredPorts {
@@ -171,6 +181,26 @@ func RunSkynet(ctx context.Context, args []string) error {
 
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStopped)
 	return nil
+}
+
+const whitelistHelp = "comma-separated public keys allowed to connect, over skynet and dmsg alike (empty allows every key)"
+
+const noDmsgHelp = "serve the ports over skynet only; by default they are also served over dmsg, with the same whitelist, so a client with --transport auto or dmsg reaches them"
+
+// parseWhitelist reads the comma-separated keys of --whitelist.
+func parseWhitelist(s string) ([]cipher.PubKey, error) {
+	var out []cipher.PubKey
+	for k := range strings.SplitSeq(s, ",") {
+		if k = strings.TrimSpace(k); k == "" {
+			continue
+		}
+		var pk cipher.PubKey
+		if err := pk.Set(k); err != nil {
+			return nil, fmt.Errorf("--whitelist key %q: %w", k, err)
+		}
+		out = append(out, pk)
+	}
+	return out, nil
 }
 
 func createRPCClient(addr string) (visorapi.API, error) {

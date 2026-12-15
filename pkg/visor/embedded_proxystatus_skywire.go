@@ -14,6 +14,7 @@ import (
 
 	"github.com/0magnet/bottle/vnet"
 
+	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	"github.com/skycoin/skywire/pkg/proxystatus"
@@ -144,6 +145,21 @@ func (p *visorStatusProvider) skywireSnapshot() proxystatus.Snapshot {
 			}
 			c := consumer(name, false)
 			c.Tunnels = append(c.Tunnels, p.directTunnel(len(c.Tunnels), s, self))
+		}
+	}
+
+	// An app's connections over dmsg, such as a skynet forward that fell back
+	// to dmsg, hold no route group, so they are listed by peer.
+	if p.v.procM != nil && p.v.conf != nil && p.v.conf.Launcher != nil {
+		for _, ac := range p.v.conf.Launcher.Apps {
+			proc, ok := p.v.procM.ProcByName(ac.Name)
+			if !ok || proc == nil {
+				continue
+			}
+			for _, pk := range proc.ConnectionPeers()[string(appnet.TypeDmsg)] {
+				c := consumer(ac.Name, false)
+				c.DmsgPeers = append(c.DmsgPeers, pk.Hex())
+			}
 		}
 	}
 
