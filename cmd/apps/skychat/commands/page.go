@@ -99,6 +99,11 @@ func pagePK() string {
 	if pk := cxoIdentityPK(); !pk.Null() {
 		return pk.Hex()
 	}
+	if tcpListen != "" || len(tcpPeers) > 0 {
+		if pk, _, _, err := resolveTCPIdentity(); err == nil {
+			return pk.Hex()
+		}
+	}
 	return "local"
 }
 
