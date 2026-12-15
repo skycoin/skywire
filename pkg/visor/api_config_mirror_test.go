@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	dmsgspec "github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
@@ -132,6 +133,24 @@ func TestEveryLiveSettingSurvivesAutoconfig(t *testing.T) {
 			t.Errorf("%s is live but neither mirrored to skywire.conf nor kept by config gen", f.Path)
 		}
 	}
+}
+
+// The dashboard sets the transport port through config set. It was saved only
+// to the json, so the autoconfig run on upgrade reset it to 0.
+func TestTransportPortReachesSkyenv(t *testing.T) {
+	conf, _ := newTestConfig(t)
+	envFile := filepath.Join(t.TempDir(), "skywire.conf")
+	require.NoError(t, os.WriteFile(envFile, []byte("#TRANSPORTPORT=0\n"), 0o600))
+	conf.Skyenv = envFile
+	v := &Visor{conf: conf, log: logging.MustGetLogger("test")}
+	v.watchSkyenv()
+
+	_, err := v.SetConfigFields(map[string]json.RawMessage{"transport.transport_port": json.RawMessage(`7777`)})
+	require.NoError(t, err)
+	env, err := os.ReadFile(envFile) //nolint:gosec
+	require.NoError(t, err)
+	require.Contains(t, string(env), "TRANSPORTPORT=7777")
+	require.Equal(t, 7777, cmdutil.SkyenvInt("${TRANSPORTPORT:-0}", envFile), "config gen reads the port back")
 }
 
 // A setter that persists without going through config set is saved to
