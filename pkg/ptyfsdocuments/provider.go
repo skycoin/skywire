@@ -178,9 +178,11 @@ func (p *Provider) Roots() []Root {
 	defer p.mu.Unlock()
 	out := make([]Root, 0, len(p.roots))
 	for _, r := range p.roots {
+		// The transport goes first: the system picker cuts the summary to one
+		// line, which the 66-character key fills.
 		summary := r.mount.PK.String() + ":" + r.remoteRoot
 		if t, _ := r.transportShown.Load().(string); t != "" {
-			summary += " over " + t
+			summary = "over " + t + ", " + summary
 		}
 		out = append(out, Root{
 			ID:         r.id,
