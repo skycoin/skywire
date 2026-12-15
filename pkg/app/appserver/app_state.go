@@ -73,6 +73,9 @@ type AppState struct {
 	// AutoExit is the exit the visor chose for skysocks-client at random. It is
 	// never persisted. Runtime-only.
 	AutoExit string `json:"auto_exit,omitempty"`
+	// ConnectionNetworks counts the app's open connections by network, such as
+	// skynet and dmsg, so an operator sees which path they took. Runtime-only.
+	ConnectionNetworks map[string]int `json:"connection_networks,omitempty"`
 }
 
 // AppDetailedStatus is a app's detailed status.

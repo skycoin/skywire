@@ -86,6 +86,12 @@ func writeConsumersSection(b *bytes.Buffer, snap Snapshot) {
 				recv += l.RecvBytes
 			}
 		}
+		for _, pk := range c.DmsgPeers {
+			if _, ok := ends[pk]; !ok {
+				ends[pk] = struct{}{}
+				endList = append(endList, pk)
+			}
+		}
 		state := "stopped"
 		switch {
 		case c.Inbound:
@@ -94,6 +100,9 @@ func writeConsumersSection(b *bytes.Buffer, snap Snapshot) {
 			state = "running"
 		case c.Name == "visor":
 			state = "running"
+		}
+		if len(c.DmsgPeers) > 0 {
+			state += fmt.Sprintf(", %d over dmsg", len(c.DmsgPeers))
 		}
 		fmt.Fprintf(b, `<tr><td>%s</td><td>%s</td><td class="num">%d</td><td class="num">%d</td>`+
 			`<td class="num">%s</td><td class="num">%s</td><td>`,
@@ -110,7 +119,12 @@ func writeConsumersSection(b *bytes.Buffer, snap Snapshot) {
 
 	for _, c := range snap.Consumers {
 		fmt.Fprintf(b, `<section><h2>%s</h2>`, html.EscapeString(c.Name))
-		writeRouteTree(b, consumerSnapshot(snap, c))
+		if len(c.Tunnels) > 0 || len(c.DmsgPeers) == 0 {
+			writeRouteTree(b, consumerSnapshot(snap, c))
+		}
+		if len(c.DmsgPeers) > 0 {
+			fmt.Fprintf(b, `<p>%d connection(s) over dmsg, which use no route group.</p>`, len(c.DmsgPeers))
+		}
 		b.WriteString(`</section>`)
 	}
 	writeTreeLegend(b)

@@ -205,6 +205,12 @@ func (l *AppLauncher) AppState(name string) (*appserver.AppState, bool) {
 		// publishes this so an operator can read it from the hypervisor app
 		// list to log into that app's own UI.
 		state.OTP = proc.OTP()
+		for network, peers := range proc.ConnectionPeers() {
+			if state.ConnectionNetworks == nil {
+				state.ConnectionNetworks = make(map[string]int)
+			}
+			state.ConnectionNetworks[network] = len(peers)
+		}
 		if connSummary != nil {
 			state.Status = appserver.AppStatusRunning
 			state.DetailedStatus = procStatus

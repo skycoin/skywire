@@ -28,6 +28,7 @@ var (
 	srvUseInternal bool
 	srvUseExternal bool
 	srvName        string // optional custom name for the server instance
+	srvDmsg        bool   // also serve the ports over dmsg
 )
 
 func init() {
@@ -37,7 +38,8 @@ func init() {
 		srvStatusCmd,
 	)
 	srvStartCmd.Flags().StringVarP(&srvPorts, "ports", "p", "", "comma-separated list of local ports to expose (e.g., '8080,9000')")
-	srvStartCmd.Flags().StringVarP(&srvWhitelist, "whitelist", "w", "", "comma-separated list of public keys allowed to connect (empty = allow all)")
+	srvStartCmd.Flags().StringVarP(&srvWhitelist, "whitelist", "w", "", "comma-separated list of public keys allowed to connect, over skynet and dmsg alike (empty = allow all)")
+	srvStartCmd.Flags().BoolVar(&srvDmsg, "dmsg", true, "also serve the ports over dmsg with the same whitelist, so a client with --transport auto or dmsg reaches them")
 	srvStartCmd.Flags().Uint16Var(&srvAppPort, "port", 0, "routing port for communication between app and visor")
 	srvStartCmd.Flags().BoolVar(&srvUseInternal, "internal", false, "force internal launcher")
 	srvStartCmd.Flags().BoolVar(&srvUseExternal, "external", false, "force external launcher")
@@ -58,7 +60,9 @@ Other visors can connect to these ports using the skynet client.
 Multiple server instances can run simultaneously with different ports.
 Each instance gets a unique name (e.g., skynet-3435, skynet-8080).
 
-With whitelist support, you can restrict access to specific public keys.`,
+--whitelist restricts access to the listed public keys. The ports are also
+served over dmsg unless --dmsg=false, so a client behind NAT that cannot
+build a skynet route still reaches them. The whitelist applies on both paths.`,
 }
 
 var srvStartCmd = &cobra.Command{
@@ -119,6 +123,10 @@ var srvStartCmd = &cobra.Command{
 
 		if srvWhitelist != "" {
 			arguments["--whitelist"] = srvWhitelist
+		}
+
+		if !srvDmsg {
+			arguments["--no-dmsg"] = true
 		}
 
 		if srvAppPort != 0 {

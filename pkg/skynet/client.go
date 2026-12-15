@@ -168,9 +168,11 @@ func (c *Client) handleLocalConn(localConn net.Conn) {
 	}
 	defer func() { _ = remoteConn.Close() }() //nolint:errcheck
 
-	if err := c.Connect(remoteConn); err != nil {
-		c.log.WithError(err).Warn("handleLocalConn: skynet handshake failed; dropping conn")
-		return
+	if _, atPort := remoteConn.(PortConn); !atPort {
+		if err := c.Connect(remoteConn); err != nil {
+			c.log.WithError(err).Warn("handleLocalConn: skynet handshake failed; dropping conn")
+			return
+		}
 	}
 
 	c.forwardOnce(localConn, remoteConn)

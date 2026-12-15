@@ -28,6 +28,22 @@ func TestRenderSkywireConsumers(t *testing.T) {
 	}
 }
 
+func TestRenderSkywireDmsgConsumer(t *testing.T) {
+	server := "03" + strings.Repeat("c", 64)
+	snap := Snapshot{Surface: SurfaceSkywire, Running: true, Consumers: []Consumer{
+		{Name: "skynet-client-8096", Running: true, DmsgPeers: []string{server, server}},
+	}}
+	page := string(Render(snap))
+	for _, want := range []string{"skynet-client-8096", "running, 2 over dmsg", "2 connection(s) over dmsg", server} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, `<pre class="bitree">`) {
+		t.Fatal("a consumer with only dmsg connections has no route tree")
+	}
+}
+
 func TestMatchSkywire(t *testing.T) {
 	if s, ok := Match("status.skywire"); !ok || s != SurfaceSkywire {
 		t.Fatalf("status.skywire: got %q %v", s, ok)
