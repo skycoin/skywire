@@ -15,6 +15,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/routing"
+	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
 const (
@@ -123,6 +124,12 @@ var srvStartCmd = &cobra.Command{
 
 		if srvWhitelist != "" {
 			arguments["--whitelist"] = srvWhitelist
+		}
+
+		// The app registers its ports over the visor RPC, so a visor on another
+		// cli_addr needs that address passed on.
+		if clirpc.Addr != skyenv.RPCAddr && !strings.Contains(clirpc.Addr, "://") {
+			arguments["--rpc"] = clirpc.Addr
 		}
 
 		if !srvDmsg {
