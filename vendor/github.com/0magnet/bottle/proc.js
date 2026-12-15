@@ -33,6 +33,8 @@
 // - opts.stdin "pipe" gives the child a stdin it can wait on, as a program
 //   reading a terminal does: the handle's stdin.write(bytes) feeds it and
 //   stdin.close() ends it. A function there is a synchronous puller instead.
+//   opts.stdinFd names a jsfs pipe read fd that fd 0 reads instead, one the
+//   child shares and does not close: a worker child's stdin, for its children.
 // - opts.tty {cols, rows, onRaw} makes the child a terminal program: it finds
 //   its size, sets raw mode and hears of resizes through proc.tty(its id), and
 //   the parent resizes it with proc.resize(id, cols, rows). Its fds 0-2 stat
@@ -472,7 +474,8 @@
 			stdout: opts.stdout || parent.stdout,
 			stderr: opts.stderr || parent.stderr,
 			stdin: typeof opts.stdin === "function" ? opts.stdin : parent.stdin,
-			stdinPipe: stdinR >= 0 || opts.stdin !== undefined || !active ? stdinR : active.stdinPipe,
+			stdinPipe: opts.stdinFd >= 0 && stdinR < 0 ? opts.stdinFd
+				: stdinR >= 0 || opts.stdin !== undefined || !active ? stdinR : active.stdinPipe,
 			// A child with a tty has its fds on that terminal, except a stdin
 			// its parent said is piped from elsewhere.
 			terminal: (fd) => !!opts.tty && !(fd === 0 && opts.tty.stdinPiped),
@@ -871,6 +874,7 @@ self.onmessage = async (ev) => {
       }
       return rawRead(fd, buf, offset, length, position, cb);
     };
+    if (m.procPort) installProc(m.procPort, m.vnet);
 
     const go = new Go();
     go.argv = m.argv.slice();
@@ -896,6 +900,111 @@ self.onmessage = async (ev) => {
     postMessage({ exit: 1 });
   }
 };
+
+// installProc gives the program a proc whose children the spawning thread
+// starts, as cmd/go starts compile and link. A stream that is a function here
+// gets the child's output posted back; an unset one goes where this
+// program's own output goes. A pipe stdin is pumped across. With withVnet
+// the program also dials the spawning thread's vnet, as cmd/go does to fetch
+// modules through ALL_PROXY; it cannot listen.
+function installProc(port, withVnet) {
+  const kids = new Map();
+  let seq = 0;
+  const conns = withVnet ? installVnetDialer(port) : null;
+  port.onmessage = (ev) => {
+    const r = ev.data;
+    if (r.cid !== undefined) { if (conns) conns.deliver(r); return; }
+    const k = kids.get(r.sid);
+    if (!k) return;
+    if (r.fd) { if (k.sinks[r.fd]) k.sinks[r.fd](r.b); return; }
+    if (r.exit !== undefined) { kids.delete(r.sid); k.resolve(r.exit); }
+  };
+  const tagged = (fd, f) => { f.pipeFd = fd; return f; };
+  const pump = (sid, fd) => {
+    const buf = new Uint8Array(32768);
+    const next = () => fs.read(fd, buf, 0, buf.length, null, (err, n) => {
+      if (err || !n) { port.postMessage({ sid: sid, inEnd: true }); return; }
+      port.postMessage({ sid: sid, in: buf.slice(0, n) });
+      next();
+    });
+    next();
+  };
+  const start = (method, o) => {
+    o = o || {};
+    const sid = ++seq, sinks = {};
+    const req = {};
+    for (const k of ['argv', 'env', 'cwd', 'path', 'stamp', 'store', 'bytes', 'id', 'idEnv']) {
+      if (o[k] !== undefined) req[k] = o[k];
+    }
+    if (typeof o.stdout === 'function') { sinks[1] = o.stdout; req.stdout = true; }
+    if (typeof o.stderr === 'function') { sinks[2] = o.stderr; req.stderr = true; }
+    const fromPipe = typeof o.stdin === 'function' && o.stdin.pipeFd !== undefined;
+    if (o.stdin === 'pipe' || fromPipe) req.stdin = 'pipe';
+    const exited = new Promise((resolve) => kids.set(sid, { sinks: sinks, resolve: resolve }));
+    port.postMessage({ sid: sid, method: method, opts: req });
+    if (fromPipe) pump(sid, o.stdin.pipeFd);
+    return {
+      pid: sid, id: 'c' + sid, exited: exited,
+      kill: (force) => { port.postMessage({ sid: sid, kill: true, force: !!force }); return kids.has(sid); },
+      stdin: {
+        write: (b) => { port.postMessage({ sid: sid, in: b.slice() }); return kids.has(sid); },
+        close: () => port.postMessage({ sid: sid, inEnd: true }),
+      },
+      resize: () => {},
+    };
+  };
+  globalThis.proc = {
+    installed: true,
+    spawn: (o) => start('spawn', o),
+    spawnWorker: (o) => start('spawnWorker', o),
+    pipeSink: (fd) => tagged(fd, (b) => { try { fs.writeSync(fd, b); } catch (e) { /* read end gone */ } }),
+    pipeSource: (fd) => tagged(fd, () => null),
+  };
+}
+
+// installVnetDialer is the dialing half of vnet.js over port: a dial returns
+// at once and a refused one reads as EOF. The thread that spawned this one
+// holds the real conn (serveChildren).
+function installVnetDialer(port) {
+  const conns = new Map();
+  let next = 1;
+  const wake = (c) => { const f = c.wake; c.wake = null; if (f) queueMicrotask(f); };
+  globalThis.vnet = {
+    installed: true,
+    dial(p, owner) {
+      const id = next++;
+      conns.set(id, { q: [], eof: false, wake: null });
+      port.postMessage({ cid: id, dial: p, owner: owner || '' });
+      return id;
+    },
+    send(id, side, b) {
+      if (!conns.has(id)) return false;
+      port.postMessage({ cid: id, send: b.slice() });
+      return true;
+    },
+    recv(id) { const c = conns.get(id); return c && c.q.length ? c.q.shift() : null; },
+    eof(id) { const c = conns.get(id); return !c || (c.eof && !c.q.length); },
+    onReadable(id, side, cb) {
+      const c = conns.get(id);
+      if (!c || c.q.length || c.eof) { queueMicrotask(cb); return; }
+      c.wake = cb;
+    },
+    close(id) { if (conns.delete(id)) port.postMessage({ cid: id, close: true }); },
+    listen() { return false; },
+    unlisten() {},
+    listening() { return false; },
+    releaseOwner() { return 0; },
+  };
+  return {
+    deliver(r) {
+      const c = conns.get(r.cid);
+      if (!c) return;
+      if (r.data) c.q.push(r.data);
+      if (r.eof) c.eof = true;
+      wake(c);
+    },
+  };
+}
 `;
 
 	let workerURL = null;
@@ -955,6 +1064,8 @@ self.onmessage = async (ev) => {
 		}
 		const w = new Worker(workerBlobURL());
 		let settled = false;
+		const kidCh = new MessageChannel();
+		const kids = serveChildren(kidCh.port1, myStdio, stdinR >= 0 ? stdinR : (opts.stdinFd >= 0 ? opts.stdinFd : -1));
 
 		let terminate = null;
 		let notFound = null;
@@ -964,6 +1075,7 @@ self.onmessage = async (ev) => {
 				settled = true;
 				stopServing();
 				w.terminate();
+				kids.stop();
 				closeStdin(stdinR, stdinW);
 				reap(id);
 				if (rec) rec.exitInfo = { code: code, crashed: !!wasCrash };
@@ -1006,9 +1118,10 @@ self.onmessage = async (ev) => {
 				const loader = kind === 'tinygo' ? assets.wasmExecTinyGo : (assets.wasmExecGo || assets.wasmExec);
 				// The worker runs from a blob: URL, which cannot resolve a relative path.
 				const absolute = (u) => (u && globalThis.location ? new URL(u, globalThis.location.href).href : u);
-				const msg = { sab, fsPort, mod, argv: argv.slice(), env, cwd, stdinFd: stdinR,
+				const msg = { sab, fsPort, mod, argv: argv.slice(), env, cwd, procPort: kidCh.port2, vnet: !!globalThis.vnet,
+					stdinFd: stdinR >= 0 ? stdinR : (opts.stdinFd >= 0 ? opts.stdinFd : -1),
 					assets: { fsbridge: absolute(assets.fsbridge), wasmExec: absolute(loader) } };
-				w.postMessage(msg, fsPort ? [fsPort] : []);
+				w.postMessage(msg, fsPort ? [fsPort, kidCh.port2] : [kidCh.port2]);
 			} catch (e) {
 				myStdio.stderr(new TextEncoder().encode('proc: ' + ((e && e.message) || e) + '\n'));
 				w.dispatchEvent(new ErrorEvent('error', { message: String((e && e.message) || e) }));
@@ -1016,6 +1129,87 @@ self.onmessage = async (ev) => {
 		})();
 
 		return { pid, id, exited, kill: () => terminate(), stdin: stdinW >= 0 ? stdinOf(stdinW) : closedStdin };
+	}
+
+	// serveChildren starts, on this thread, the children a worker child asks
+	// for over port (see installProc in WORKER_SRC). A child's stream the
+	// worker asked for is posted back to it; an unset one goes to parentStdio,
+	// and an unset stdin reads parentStdin, the worker's own stdin pipe. stop
+	// kills every child still running, as the worker that started them is gone.
+	function serveChildren(port, parentStdio, parentStdin) {
+		const kids = new Map();
+		const conns = new Map(); // the worker's conn id -> this thread's vnet conn id
+		const enc = new TextEncoder();
+		const post = (m, transfer) => { try { port.postMessage(m, transfer || []); } catch (e) { /* worker gone */ } };
+		const back = (sid, fd) => (b) => {
+			const c = b.slice();
+			post({ sid: sid, fd: fd, b: c }, [c.buffer]);
+		};
+		// pumpConn posts what the dialed listener writes until it closes.
+		const pumpConn = (cid) => {
+			const id = conns.get(cid);
+			if (id === undefined) return;
+			for (;;) {
+				const b = globalThis.vnet.recv(id, 'a');
+				if (!b) break;
+				post({ cid: cid, data: b });
+			}
+			if (globalThis.vnet.eof(id, 'a')) { post({ cid: cid, eof: true }); return; }
+			globalThis.vnet.onReadable(id, 'a', () => pumpConn(cid));
+		};
+		port.onmessage = (ev) => {
+			const r = ev.data;
+			if (r.cid !== undefined) {
+				const v = globalThis.vnet;
+				if (r.dial !== undefined) {
+					const id = v ? v.dial(r.dial, r.owner) : -1;
+					if (id < 0) { post({ cid: r.cid, eof: true }); return; }
+					conns.set(r.cid, id);
+					pumpConn(r.cid);
+				} else if (r.send) {
+					if (conns.has(r.cid)) v.send(conns.get(r.cid), 'a', r.send);
+				} else if (r.close && conns.has(r.cid)) {
+					v.close(conns.get(r.cid), 'a');
+					conns.delete(r.cid);
+				}
+				return;
+			}
+			if (r.method) {
+				const o = Object.assign({}, r.opts);
+				o.stdout = o.stdout ? back(r.sid, 1) : parentStdio.stdout;
+				o.stderr = o.stderr ? back(r.sid, 2) : parentStdio.stderr;
+				if (o.stdin === undefined && parentStdin >= 0) o.stdinFd = parentStdin;
+				let h;
+				try {
+					h = (r.method === 'spawnWorker' ? spawnWorker : spawn)(o);
+				} catch (e) {
+					parentStdio.stderr(enc.encode('proc: ' + ((e && e.message) || e) + '\n'));
+					port.postMessage({ sid: r.sid, exit: 127 });
+					return;
+				}
+				kids.set(r.sid, h);
+				h.exited.then((code) => {
+					kids.delete(r.sid);
+					try { port.postMessage({ sid: r.sid, exit: code }); } catch (e) { /* worker gone */ }
+				});
+				return;
+			}
+			const h = kids.get(r.sid);
+			if (!h) return;
+			if (r.kill) h.kill(r.force);
+			else if (r.in) h.stdin.write(r.in);
+			else if (r.inEnd) h.stdin.close();
+		};
+		return {
+			stop() {
+				port.onmessage = null;
+				for (const h of kids.values()) { try { h.kill(true); } catch (e) { /* gone */ } }
+				kids.clear();
+				for (const id of conns.values()) globalThis.vnet.close(id, 'a');
+				conns.clear();
+				port.close();
+			},
+		};
 	}
 
 	// ---- the program store ------------------------------------------------

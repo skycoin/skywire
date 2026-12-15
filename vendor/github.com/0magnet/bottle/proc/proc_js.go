@@ -47,10 +47,11 @@ type Cmd struct {
 
 	// OffThread runs the child in a Worker instead of on the page's one JS
 	// thread, so a long build does not freeze the tab. The child still sees
-	// this tab's filesystem but not its vnet or a terminal. Its stdin works as
-	// on the page thread. Suitable for compute like cmd/compile and cmd/link,
-	// and for a program that must not hold the page; not for a child that
-	// listens or dials.
+	// this tab's filesystem and can dial its vnet, but cannot listen on vnet
+	// and has no terminal. Its stdin works as on the page thread, and the page
+	// starts the children it spawns. Suitable for compute like cmd/go and
+	// cmd/compile, and for a program that must not hold the page; not for a
+	// child that listens.
 	//
 	// On a cross-origin isolated page (COOP/COEP headers) the child reaches
 	// jsfs over a blocking channel. Without isolation it reaches it over a

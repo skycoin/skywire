@@ -517,11 +517,23 @@ func openShell(el js.Value) (*web.Session, error) {
 	})
 }
 
-// programOffThread runs a cx program from a source file in a Worker, so a
-// long loop in it cannot freeze the desk. The cx REPL needs the terminal and
+// programOffThread runs a cx program from a source file, and the go command,
+// in a Worker, so a long loop or a build cannot freeze the desk. The page
+// still starts go's compile and link, each in a Worker of its own, and its
+// vnet carries go's module downloads. The cx REPL needs the terminal and
 // stays on the page thread.
 func programOffThread(args []string) bool {
-	if len(args) < 2 || strings.TrimSuffix(filepath.Base(args[0]), ".wasm") != "cx" {
+	if len(args) == 0 {
+		return false
+	}
+	switch strings.TrimSuffix(filepath.Base(args[0]), ".wasm") {
+	case "go":
+		return true
+	case "cx":
+	default:
+		return false
+	}
+	if len(args) < 2 {
 		return false
 	}
 	source := false

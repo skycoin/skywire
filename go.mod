@@ -9,7 +9,7 @@ require (
 	github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340
 	github.com/0magnet/bbolt v1.5.1-0.20261213113410-23493f068377
 	github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf
-	github.com/0magnet/bottle v0.0.1-0.20261215180551-a77c5544f234
+	github.com/0magnet/bottle v0.0.1-0.20261215212404-2f365bc61770
 	github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
 	github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 	github.com/0magnet/desk v0.0.3-0.20261209192150-55a63b741eb7

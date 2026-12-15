@@ -131,10 +131,10 @@
 				try {
 					j = enc.encode(JSON.stringify(out));
 				} catch (e) {
-					j = enc.encode(JSON.stringify({ err: 'fsbridge: unserializable reply: ' + ((e && e.message) || e) }));
+					j = enc.encode(JSON.stringify({ err: 'fsbridge: unserializable reply: ' + ((e && e.message) || e), code: 'EIO' }));
 				}
 				if (j.length > bytes.length) {
-					j = enc.encode(JSON.stringify({ err: 'fsbridge: reply header too large (' + j.length + ' bytes)' }));
+					j = enc.encode(JSON.stringify({ err: 'fsbridge: reply header too large (' + j.length + ' bytes)', code: 'EIO' }));
 					tail = null;
 				}
 				bytes.set(j, 0);
@@ -182,7 +182,7 @@
 						out = r.out;
 						tail = r.tail || null;
 					} catch (e) {
-						out = { err: String((e && e.message) || e), code: e && e.code };
+						out = { err: String((e && e.message) || e), code: errnoOf(e) };
 					}
 
 					if (globalThis.fsbridge.debug) globalThis.fsbridge.debug('reply', out && out.err ? out.err : 'ok', tail ? tail.length : 0);
@@ -294,7 +294,7 @@
 				const tn = Atomics.load(ctl, BLEN);
 				const out = JSON.parse(decodeShared(bytes, 0, jn));
 				const rtail = tn ? copyOut(bytes, jn, tn) : null;
-				if (out && out.err) throw Object.assign(new Error(out.err), { code: out.code });
+				if (out && out.err) throw Object.assign(new Error(out.err), { code: errnoOf({ code: out.code, message: out.err }) });
 				return { v: out.v, tail: rtail, total: out.total };
 			};
 
@@ -442,7 +442,7 @@
 				try {
 					port.postMessage({ id: id, v: await handle(m, a) });
 				} catch (e) {
-					port.postMessage({ id: id, err: String((e && e.message) || e), code: e && e.code });
+					port.postMessage({ id: id, err: String((e && e.message) || e), code: errnoOf(e) });
 				}
 			};
 			return () => { port.onmessage = null; port.close(); };
@@ -461,7 +461,7 @@
 				const w = waiting.get(r.id);
 				if (!w) return;
 				waiting.delete(r.id);
-				if (r.err) w.rej(Object.assign(new Error(r.err), { code: r.code }));
+				if (r.err) w.rej(Object.assign(new Error(r.err), { code: errnoOf({ code: r.code, message: r.err }) }));
 				else w.res(r.v);
 			};
 			const call = (m, a) => new Promise((res, rej) => {
@@ -495,13 +495,42 @@
 					call(m, fix(m, args)).then((v) => cb(null, reviveStat(v)), (e) => cb(e));
 				};
 			}
+			// Pipes stay on this thread: fs.pipe is synchronous, which a call to
+			// the owner cannot be, and a pipe here joins the program to the
+			// children it starts, whose output proc posts back to this thread.
+			const pipes = localPipes();
+			shim.pipe = pipes.make;
+			shim.pipeRetain = pipes.retain;
+			shim.pipeRelease = pipes.close;
+			shim.isPipe = pipes.has;
+			shim.writeSync = function (fd, buf) {
+				if (pipes.has(fd)) return pipes.write(fd, buf);
+				return notHere('writeSync')();
+			};
+			const rawClose = shim.close, rawFstat = shim.fstat;
+			shim.close = function (fd, cb) {
+				if (pipes.close(fd)) { queueMicrotask(() => cb(null)); return; }
+				rawClose(fd, cb);
+			};
+			shim.fstat = function (fd, cb) {
+				if (pipes.has(fd)) { queueMicrotask(() => cb(null, pipeStat())); return; }
+				rawFstat(fd, cb);
+			};
+
 			shim.read = function (fd, buf, offset, length, position, cb) {
+				if (pipes.has(fd)) { pipes.read(fd, buf, offset, length, cb); return; }
 				call('read', [fd, null, 0, length, position]).then((r) => {
 					if (r.n > 0) buf.set(r.b.subarray(0, r.n), offset);
 					cb(null, r.n);
 				}, (e) => cb(e));
 			};
 			shim.write = function (fd, buf, offset, length, position, cb) {
+				if (pipes.has(fd)) {
+					let n;
+					try { n = pipes.write(fd, buf.subarray(offset, offset + length)); } catch (e) { queueMicrotask(() => cb(e)); return; }
+					queueMicrotask(() => cb(null, n));
+					return;
+				}
 				// slice copies: posting a view would clone the whole wasm memory.
 				call('write', [fd, buf.slice(offset, offset + length), 0, length, position])
 					.then((r) => cb(null, r.n), (e) => cb(e));
@@ -544,6 +573,80 @@
 		return shim;
 	}
 
+	// localPipes keeps an async client's pipes on its own thread, with jsfs's
+	// semantics (jsfs.js, pipes). Their fds start at PIPE_FD so they never
+	// meet one of the owner's.
+	const PIPE_FD = 1 << 24;
+	function localPipes() {
+		const ends = new Map(); // fd -> {p, write}
+		let next = PIPE_FD;
+		const fail = (code, msg) => Object.assign(new Error(code + ': ' + msg), { code: code });
+		const deliver = (p) => {
+			while (p.readers.length) {
+				if (!p.chunks.length) {
+					if (p.wRefs > 0) break;
+					const r = p.readers.shift();
+					queueMicrotask(() => r.cb(null, 0));
+					continue;
+				}
+				const r = p.readers.shift();
+				let got = 0;
+				while (got < r.length && p.chunks.length) {
+					const c = p.chunks[0];
+					const take = Math.min(r.length - got, c.length);
+					r.buf.set(c.subarray(0, take), r.offset + got);
+					got += take;
+					if (take === c.length) p.chunks.shift();
+					else p.chunks[0] = c.subarray(take);
+				}
+				queueMicrotask(() => r.cb(null, got));
+			}
+		};
+		return {
+			has: (fd) => ends.has(fd),
+			make() {
+				const p = { chunks: [], readers: [], wRefs: 1, rRefs: 1 };
+				const r = next++, w = next++;
+				ends.set(r, { p: p, write: false });
+				ends.set(w, { p: p, write: true });
+				return [r, w];
+			},
+			retain(fd) {
+				const e = ends.get(fd);
+				if (e) { if (e.write) e.p.wRefs++; else e.p.rRefs++; }
+				return fd;
+			},
+			close(fd) {
+				const e = ends.get(fd);
+				if (!e) return false;
+				if (e.write) { if (--e.p.wRefs <= 0) ends.delete(fd); }
+				else if (--e.p.rRefs <= 0) ends.delete(fd);
+				deliver(e.p);
+				return true;
+			},
+			read(fd, buf, offset, length, cb) {
+				const e = ends.get(fd);
+				if (!e || e.write) { queueMicrotask(() => cb(fail('EBADF', 'pipe read fd ' + fd))); return; }
+				e.p.readers.push({ buf: buf, offset: offset, length: length, cb: cb });
+				deliver(e.p);
+			},
+			write(fd, b) {
+				const e = ends.get(fd);
+				if (!e || !e.write) throw fail('EBADF', 'pipe write fd ' + fd);
+				if (e.p.rRefs <= 0) throw fail('EPIPE', 'pipe read end closed');
+				e.p.chunks.push(b.slice());
+				deliver(e.p);
+				return b.length;
+			},
+		};
+	}
+	function pipeStat() {
+		return reviveStat({
+			__stat: true, dev: 0, ino: 0, mode: 0o010600, nlink: 1, uid: 0, gid: 0, rdev: 0,
+			size: 0, blksize: 4096, blocks: 0, atimeMs: 0, mtimeMs: 0, ctimeMs: 0,
+		});
+	}
+
 	// absolute resolves p against cwd. Paths leave a client absolute because
 	// jsfs resolves relative ones against its one module-global cwd.
 	function absolute(cwd, p) {
@@ -577,9 +680,22 @@
 
 	function cbCall(owner, m, args) {
 		return new Promise((res, rej) => {
-			if (!owner || typeof owner[m] !== 'function') { rej(new Error('fsbridge: no method ' + m)); return; }
+			if (!owner || typeof owner[m] !== 'function') { rej(Object.assign(new Error('fsbridge: no method ' + m), { code: 'ENOSYS' })); return; }
 			owner[m].apply(owner, args.concat([(err, v) => (err ? rej(err) : res(v))]));
 		});
+	}
+
+	// errnoOf names e's errno for a reply. Go's syscall mapJSError panics on a
+	// code it does not know (src/syscall/fs_js.go), so anything else is EIO.
+	const ERRNOS = new Set(['ENOENT', 'EEXIST', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM',
+		'EBADF', 'EINVAL', 'ENOTEMPTY', 'EPIPE', 'ENOSYS', 'EIO', 'ENOSPC', 'EROFS', 'EMFILE',
+		'EXDEV', 'ELOOP', 'ENAMETOOLONG', 'EAGAIN', 'ENOTSUP', 'ETIMEDOUT', 'ECONNREFUSED',
+		'EINTR', 'ESPIPE', 'EFBIG', 'ENXIO', 'EBUSY']);
+	function errnoOf(e) {
+		const c = e && e.code;
+		if (typeof c === 'string' && ERRNOS.has(c)) return c;
+		const m = /\b(E[A-Z]+)\b/.exec(String((e && e.message) || e || ''));
+		return m && ERRNOS.has(m[1]) ? m[1] : 'EIO';
 	}
 
 	// stat objects carry is*() methods that JSON drops; strip them on the way
