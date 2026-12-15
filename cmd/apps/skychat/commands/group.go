@@ -28,6 +28,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/skychat/address"
 	"github.com/skycoin/skywire/pkg/skychat/group"
+	"github.com/skycoin/skywire/pkg/skychat/xfer"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -149,7 +150,7 @@ func sendFileToVisorGroup(_ context.Context, groupID, path, name string) (string
 		releaseOwnFileEcho(fileID)
 		return "", "", err
 	}
-	return fileID, "/files/" + fileID + strings.ToLower(filepath.Ext(name)), nil
+	return fileID, "/files/" + sentCopyName(xfer.Offer{ID: fileID, Name: name}), nil
 }
 
 // ownFileEchoGrace is how long the echo of our own group file post waits

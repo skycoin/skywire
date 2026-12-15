@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skychat/xfer"
 )
 
 // fileReqType is the control-envelope type for a re-send request.
@@ -120,6 +121,7 @@ func findFileByID(fileID, fileName string) (string, bool) {
 		return "", false
 	}
 	candidates := []string{
+		filepath.Join(dir, sentCopyName(xfer.Offer{ID: fileID, Name: fileName})),
 		filepath.Join(dir, fileID+strings.ToLower(filepath.Ext(fileName))),
 		filepath.Join(dir, safeFileName(fileName, fileID)),
 	}
