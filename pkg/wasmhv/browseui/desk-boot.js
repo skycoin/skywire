@@ -816,9 +816,11 @@
 					// Persist identity + config + user files; NEVER the runtime
 					// stores. A bbolt database snapshotted mid-write restores corrupt
 					// and hangs its consumer on the next boot (the hypervisor module
-					// stalling on a restored users.db) — caches rebuild, keys don't.
+					// stalling on a restored users.db) — caches rebuild, keys don't, and
+					// so ~/.cache and go build's work directories stay out too.
 					exclude: function (p) {
-						return /\.db$/.test(p) || p.indexOf('/opt/skywire/local/') === 0 || p === '/opt/skywire/local';
+						return /\.db$/.test(p) || p.indexOf('/opt/skywire/local/') === 0 || p === '/opt/skywire/local' ||
+							/\/\.cache(\/|$)/.test(p) || p.indexOf('/tmp/go-build') === 0;
 					},
 				});
 			}).then(function (p) {

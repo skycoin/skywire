@@ -63,6 +63,14 @@ func (s *Shell) execExternal(ctx context.Context, args []string) (int, bool) {
 	// file without its execute bit) but said to be what it is.
 	if key, ok := proc.StoreKeyOf(bin); ok {
 		c.Store = key
+	} else if l, ok := s.programLinkRead(bin); ok && l.Package != "" {
+		// A package's program runs by its path in the package's tree, which
+		// proc compiles from the store once.
+		if err := s.packageEnsure(ctx, l.Package, &hc); err != nil {
+			Printf(hc.Stderr, "%s: %v\n", args[0], err)
+			return 126, true
+		}
+		c.Path = l.Path
 	} else if l, ok := s.programLinkRead(bin); ok && l.Path != "" && s.programFileReadable(l.Path) {
 		// install -d kept it as a file, such as on a mounted host disk.
 		pfi, err := s.FS.Stat(l.Path)

@@ -3,12 +3,13 @@
 // Package deskhost pkg/wasmhv/deskhost/shellinstall_js.go c3-vis-wasm
 //
 // Installed programs in the desk shell. websh's install fetches a wasm
-// program into bottle's program store and links it from /usr/local/bin; the
-// desk puts that directory on the PATH and sends the download through the
-// proxy the shell's environment names, as curl does. With the tab's
-// ALL_PROXY that is its resolving proxy, so a program installs from an https
-// or http URL, or from a .dmsg or .skynet address, alike. The store itself is
-// mounted at /opt/wasm, as files.
+// program, or a package of many files from its manifest, into bottle's
+// program store and links each program from /usr/bin, a package's tree being
+// mounted at /usr/lib/NAME. The desk puts /usr/bin on the PATH and sends the
+// download through the proxy the shell's environment names, as curl does.
+// With the tab's ALL_PROXY that is its resolving proxy, so a program installs
+// from an https or http URL, or from a .dmsg or .skynet address, alike. The
+// store itself is mounted at /opt/wasm, as files.
 package deskhost
 
 import (
@@ -24,7 +25,7 @@ import (
 )
 
 // deskShellPath puts installed programs on the PATH ahead of the applets.
-const deskShellPath = "PATH=/usr/local/bin:/bin"
+const deskShellPath = "PATH=/usr/bin:/bin"
 
 // deskShellHTTPClient is the client a shell download of rawURL uses: SOCKS5
 // through the proxy env names, over the page's vnet, or nil for the

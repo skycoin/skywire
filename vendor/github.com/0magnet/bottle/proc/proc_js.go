@@ -21,7 +21,7 @@ import (
 // Cmd is one child process: a program in the page filesystem plus the argv,
 // env, cwd and stdio to run it with. Zero value is not useful; use Command.
 type Cmd struct {
-	Path   string   // argv[0]: resolved against jsfs (abs, cwd-relative, or PATH)
+	Path   string   // the program, resolved against jsfs (abs, cwd-relative, or PATH); run even when Args[0] differs
 	Args   []string // argv, including Args[0] == the program name
 	Env    []string // "KEY=value"; empty inherits nothing (pass explicitly)
 	Dir    string   // working directory; empty means the page cwd
@@ -168,6 +168,9 @@ func (c *Cmd) Start() (*Process, error) {
 		u := js.Global().Get("Uint8Array").New(len(c.Program))
 		js.CopyBytesToJS(u, c.Program)
 		opts.Set("bytes", u)
+	}
+	if c.Program == nil && c.Store == "" && c.Stamp == "" && c.Path != "" && len(c.Args) > 0 && c.Path != c.Args[0] {
+		opts.Set("path", c.Path) // run the program at Path, its argv[0] kept as given
 	}
 
 	if c.Stdout != nil {

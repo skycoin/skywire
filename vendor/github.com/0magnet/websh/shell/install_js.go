@@ -24,8 +24,9 @@ import (
 	"mvdan.cc/sh/v3/interp"
 )
 
-// programInstallDir is where install writes program links.
-const programInstallDir = "/usr/local/bin"
+// programInstallDir is where install writes program links, as a Linux
+// package manager puts programs in /usr/bin.
+const programInstallDir = "/usr/bin"
 
 // programLinkHeadSize is how much of a file is read to find a link.
 const programLinkHeadSize = 4096
@@ -35,8 +36,8 @@ const programFetchReport = 4 << 20
 
 // appletsRegisterPlatform adds the applets only a page can run.
 func appletsRegisterPlatform() {
-	applets["install"] = applet{"install a wasm program from a URL: install [-n name] URL [sha256=HEX]; -l lists, --verify checks", runInstall}
-	applets["uninstall"] = applet{"remove an installed program: uninstall NAME", runUninstall}
+	applets["install"] = applet{"install a wasm program from a URL, or a package from its manifest (URL.json): install [-n name] URL [sha256=HEX]; -l lists, --verify checks", runInstall}
+	applets["uninstall"] = applet{"remove an installed program or package: uninstall NAME", runUninstall}
 }
 
 // programHTTPClient is the client a download of rawURL uses: the embedder's,
@@ -275,6 +276,12 @@ func runInstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args [
 	case rawURL == "":
 		fprintln(hc.Stderr, installUsage)
 		return 2
+	case packageManifestURL(rawURL):
+		if name != "" || dir != "" {
+			fprintln(hc.Stderr, "install: a package names itself and lives in /usr/lib: no -n or -d")
+			return 2
+		}
+		return s.packageInstall(ctx, hc, rawURL, want)
 	}
 	if name == "" {
 		name = programNameOf(rawURL)
@@ -330,6 +337,9 @@ func runUninstall(ctx context.Context, s *Shell, hc *interp.HandlerContext, args
 	if len(args) != 1 || strings.Contains(args[0], "/") {
 		fprintln(hc.Stderr, "usage: uninstall NAME")
 		return 2
+	}
+	if code, ok := s.packageUninstall(hc, args[0]); ok {
+		return code
 	}
 	target := path.Join(programInstallDir, args[0])
 	l, ok := s.programLinkRead(target)
@@ -413,10 +423,14 @@ func programState(l programLink, verify bool) string {
 // verify finds a program corrupt.
 func programInstalledList(s *Shell, hc *interp.HandlerContext, verify bool) int {
 	code := 0
+	s.packagesList(hc)
 	for _, e := range s.programInstalled() {
 		state := s.programLinkState(e.link, verify)
 		if state == "CORRUPT" {
 			code = 1
+		}
+		if e.link.Package != "" {
+			state += ", package " + e.link.Package
 		}
 		fmt.Fprintf(hc.Stdout, "%-12s %7.1f MB  %-19s %s\n", path.Base(e.path), float64(e.link.Size)/(1<<20), state, e.link.URL) //nolint:errcheck // terminal output
 	}
@@ -446,7 +460,10 @@ func programVerifyNamed(s *Shell, hc *interp.HandlerContext, names []string) int
 		}
 		delete(want, name)
 		state := s.programLinkState(e.link, true)
-		if state == "CORRUPT" && e.link.Path != "" {
+		if state == "CORRUPT" && e.link.Package != "" {
+			code = 1
+			state = "CORRUPT, install package " + e.link.Package + " again"
+		} else if state == "CORRUPT" && e.link.Path != "" {
 			code = 1
 			_ = s.FS.Remove(e.link.Path) //nolint:errcheck // fetched again on its next run
 			state = "CORRUPT, removed " + e.link.Path
