@@ -819,6 +819,7 @@ var genConfigCmd = &cobra.Command{
 		configureHypervisor(log)
 		keepPersistentTransports()
 		keepPtyKeyAccess()
+		keepUserKeys()
 		keepAutoconnect()
 		if err := applyAutoconnectVars(); err != nil {
 			log.Fatal(err)
@@ -1819,6 +1820,22 @@ func keepPersistentTransports() {
 		}
 	}
 	conf.PtyFsMounts = oldConfCache.PtyFsMounts
+}
+
+// keepUserKeys carries the operator's own survey, route setup and transport
+// setup keys over a regenerate. They are set with config set and have no
+// skywire.conf variable, unlike the deployment lists beside them.
+func keepUserKeys() {
+	if !regenerate || oldConfCache == nil {
+		return
+	}
+	conf.UserSurveyWhitelist = oldConfCache.UserSurveyWhitelist
+	if conf.Routing != nil && oldConfCache.Routing != nil {
+		conf.Routing.UserRouteSetupNodes = oldConfCache.Routing.UserRouteSetupNodes
+	}
+	if conf.Transport != nil && oldConfCache.Transport != nil {
+		conf.Transport.UserTransportSetupPKs = oldConfCache.Transport.UserTransportSetupPKs
+	}
 }
 
 // keepAutoconnect carries the autoconnect limits over a regenerate: they are
