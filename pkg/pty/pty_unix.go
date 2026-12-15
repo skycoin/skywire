@@ -29,6 +29,8 @@ type Pty struct {
 	mx  sync.RWMutex
 	// runAs, when set, is the user the shell runs as.
 	runAs *runAs
+	// shellSignals, for a ShellInProcess session, carries its typed signals.
+	shellSignals chan os.Signal
 }
 
 // NewPty creates a new Pty.
@@ -47,6 +49,11 @@ func (s *Pty) Stop() error {
 
 	err := s.pty.Close()
 	s.pty = nil
+	if s.shellSignals != nil {
+		// a command the in-process shell runs ends as on Ctrl+C, then the shell on the hangup
+		shellSignalOffer(s.shellSignals, os.Interrupt)
+		s.shellSignals = nil
+	}
 	// Reap the child process to avoid zombies.
 	if s.cmd != nil {
 		// Force-terminate the shell's process GROUP before waiting. Closing the
@@ -91,11 +98,14 @@ func (s *Pty) Read(b []byte) (int, error) {
 // is full, and holding the lock would deadlock Stop.
 func (s *Pty) Write(b []byte) (int, error) {
 	s.mx.RLock()
-	f := s.pty
+	f, sig := s.pty, s.shellSignals
 	s.mx.RUnlock()
 
 	if f == nil {
 		return 0, ErrPtyNotRunning
+	}
+	if sig != nil {
+		shellSignalSend(f, b, sig)
 	}
 
 	return f.Write(b)
@@ -109,6 +119,9 @@ func (s *Pty) Start(name string, args []string, size *WinSize, env []string) err
 
 	if s.pty != nil {
 		return ErrPtyAlreadyRunning
+	}
+	if started, err := s.shellInProcessStart(name, args, size, env); started {
+		return err
 	}
 
 	path := commandNameResolve(name)
@@ -224,6 +237,14 @@ func passwdShellOf(uid string) string {
 		}
 	}
 	return ""
+}
+
+// shellSignalOffer sends s unless one is already waiting.
+func shellSignalOffer(sig chan os.Signal, s os.Signal) {
+	select {
+	case sig <- s:
+	default:
+	}
 }
 
 // runAsSet makes the next Start run as r.

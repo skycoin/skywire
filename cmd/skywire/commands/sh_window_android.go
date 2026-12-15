@@ -12,9 +12,11 @@ import (
 	"github.com/0magnet/gio/app"
 	_ "github.com/0magnet/gio/app/permission/foreground"   // declares the service in the APK
 	_ "github.com/0magnet/gio/app/permission/networkstate" // lets the app follow the network
+	"github.com/0magnet/websh/console"
 
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -32,6 +34,18 @@ func init() {
 	launcherShortcutOpen = launcherShortcutRun
 	documentsProviderStart()
 	androidCommandsAdd()
+	pty.ShellInProcess = ptyShellRun
+}
+
+// ptyShellRun is the shell of a remote pty session that asks for the default
+// one: websh in this process, as in the app's tabs, since there is no skywire
+// binary for /system/bin/sh to run.
+func ptyShellRun(tty *os.File, sig <-chan os.Signal, env []string) int {
+	opt := shConsoleOptions()
+	opt.In, opt.Out, opt.Signals = tty, tty, sig
+	opt.Env = append([]string{"TERM=xterm-256color", "COLORTERM=truecolor"}, env...)
+	code, _ := console.Run(opt) //nolint:errcheck // the session shows its own errors
+	return code
 }
 
 // networkRetry is how often an undelivered report is offered again, for
