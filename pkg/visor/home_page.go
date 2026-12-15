@@ -10,6 +10,7 @@ package visor
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -38,8 +39,21 @@ func (v *Visor) homePageFor(suffix string, ownUser bool) []byte {
 	lists := &dmsgweb.HomeLists{Visors: v.meshVisors()}
 	if ownUser {
 		lists.Managed = v.ManagedVisors()
+		lists.Contacts = v.homeContacts()
 	}
 	return dmsgweb.RenderHomePageWith(v.browseAliases(), suffix, v.conf.PK, lists)
+}
+
+// homeContacts is the contact names the resolver answers, sorted by label.
+func (v *Visor) homeContacts() []dmsgweb.HomeContact {
+	names := v.contactResolverNames()
+	out := make([]dmsgweb.HomeContact, 0, len(names))
+	for label, nv := range names {
+		services := slices.Sorted(maps.Keys(nv.Services))
+		out = append(out, dmsgweb.HomeContact{Label: label, Name: nv.Name, PK: nv.PK, Services: services})
+	}
+	slices.SortFunc(out, func(a, b dmsgweb.HomeContact) int { return cmp.Compare(a.Label, b.Label) })
+	return out
 }
 
 // meshVisors returns the visors bound with the address resolver, sorted by

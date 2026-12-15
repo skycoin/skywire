@@ -251,7 +251,7 @@ const bootReportJS = `(function () {
   document.addEventListener('DOMContentLoaded', function () {
     var boot = document.getElementById('boot');
     if (!boot) return;
-    var check = function () { if (/\bgone\b/.test(boot.className)) done = true; };
+    var check = function () { if (/\b(gone|ready)\b/.test(boot.className)) done = true; };
     check();
     new MutationObserver(check).observe(boot, {attributes: true, attributeFilter: ['class']});
   });

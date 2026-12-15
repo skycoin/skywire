@@ -84,6 +84,7 @@ func initEmbeddedResolvers(ctx context.Context, v *Visor, log *logging.Logger) e
 			applyResolverChain(v, rc, &cfg.UpstreamSOCKS, rlog)
 			rt := newEmbeddedSkynetWeb(ctx, v.router, v.tpM, &v.skynetFwdMux, v.conf.PK,
 				v.services.SelfDial, v.services.SelfDialAs, cfg, rlog)
+			rt.names = v.contactNameLookup
 			rt.statusProvider = v.proxyStatusProvider()
 			v.wireLocalResolverPublish(rt)
 			v.wireResolverRequests(rt)
@@ -116,6 +117,7 @@ func initEmbeddedResolvers(ctx context.Context, v *Visor, log *logging.Logger) e
 			if resolverC == v.dmsgC {
 				rt.skynetDial = v.dmsgWebSkynetDial
 				rt.homePage = v.homePage
+				rt.names = v.contactNameLookup
 			}
 			er.dmsg = rt
 		}

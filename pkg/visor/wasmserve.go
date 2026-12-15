@@ -825,8 +825,10 @@ __DESK_SCRIPTS__
 <script>
 skywireDeskBoot(Object.assign({
   onStatus: function (s) { var el = document.getElementById('boot-msg'); if (el) el.textContent = s; },
+  bootLog: document.getElementById('boot'),
 }, __DESK_OPTS__)).then(function () {
-  document.getElementById('boot').className = 'gone';
+  // A boot that keeps a boot log hides the overlay itself.
+  if (!skywireDeskBoot.bootLog) document.getElementById('boot').className = 'gone';
 }).catch(function (e) {
   var el = document.getElementById('boot-msg');
   if (el) el.textContent = 'boot failed: ' + ((e && e.message) || e);

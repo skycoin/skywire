@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/app/idmanager"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -194,6 +195,15 @@ func (c *Client) ContactNames() (map[string]string, error) {
 		return nil, nil
 	}
 	return c.rpcC.ContactNames()
+}
+
+// ContactResolverNames returns the visor's contacts as resolver names, label
+// to visor and services, or nothing when this app may not read them.
+func (c *Client) ContactResolverNames() (map[string]contacts.NamedVisor, error) {
+	if c == nil || c.rpcC == nil {
+		return nil, nil
+	}
+	return c.rpcC.ContactResolverNames()
 }
 
 // MailSeal asks the visor to seal msg for rcpt with its key. Only the mailbox

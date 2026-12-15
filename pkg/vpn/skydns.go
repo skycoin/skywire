@@ -8,6 +8,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skydns"
 	"github.com/skycoin/skywire/pkg/skynetca"
+	"github.com/skycoin/skywire/pkg/skynetweb"
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
@@ -39,5 +40,7 @@ type SkyDNSConfig struct {
 	Minter skynetca.LeafMinter
 	// Aliases maps names such as "home" to the visors they stand for.
 	Aliases map[string]cipher.PubKey
-	Log     logging.FieldLogger
+	// Names resolves the visor's contact names. Optional.
+	Names skynetweb.NameLookup
+	Log   logging.FieldLogger
 }

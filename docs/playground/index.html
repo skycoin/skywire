@@ -17,44 +17,12 @@
   #boot .t{color:#9d7cff;font:600 18px system-ui}
   #boot .s{color:#9aa0a6;font:12px monospace;max-width:44em;text-align:center}
   #boot.gone{display:none}
-  /* Static greeting: what `skywire --help` prints, shown while the real
-     terminal (which runs the same command in wasm) is still loading. */
-  #boot-help{margin:0;padding:1em 1.4em;max-width:min(64em,92vw);max-height:60vh;overflow:auto;
-    background:#12101a;border:1px solid #2a2438;border-radius:6px;
-    color:#cdd2da;font:12px/1.45 ui-monospace,monospace;text-align:left;white-space:pre}
-  #boot-help .p{color:#7bd88f}
-  #boot-help .l{color:#9d7cff}
 </style>
 </head>
 <body>
 <div id="boot">
   <div class="t">skywire terminal</div>
-<pre id="boot-help"><span class="p">$ skywire --help</span>
-<span class="l">┌─┐┬┌─┬ ┬┬ ┬┬┬─┐┌─┐
-└─┐├┴┐└┬┘││││├┬┘├┤
-└─┘┴ ┴ ┴ └┴┘┴┴└─└─┘</span>
-
-Usage:
-  skywire
-
-Available Commands:
-  app                        skywire native applications
-  cli                        Command Line Interface for skywire
-  cxo                        CXO object distribution system
-  dmsg                       DMSG services &amp; utilities
-  skycoin                    skycoin daemon &amp; cli
-  svc                        Skywire services
-  visor                      Skywire Visor
-
-Flags:
-  -b, --bv          print runtime/debug.BuildInfo.Main.Version
-  -d, --info        print runtime/debug.BuildInfo
-      --jq string   filter JSON output through a jq/gojq expression (implies --json)
-      --json        print output as JSON
-      --shape       print the output schema skeleton (zero values, all fields) instead of data
-      --tui         browse commands and help interactively
-  -v, --version     version for skywire</pre>
-  <div class="s" id="boot-msg">loading the real one…</div>
+  <div class="s" id="boot-msg">loading…</div>
 </div>
 <script>
 // Early error trap: keep uncaught-error stacks for diagnosis without devtools.
@@ -89,8 +57,10 @@ skywireDeskBoot({
   autostartVisor: false,
   helpTerminal: true,
   onStatus: function (s) { var el = document.getElementById('boot-msg'); if (el) el.textContent = s; },
+  bootLog: document.getElementById('boot'),
 }).then(function () {
-  document.getElementById('boot').className = 'gone';
+  // A boot that keeps a boot log hides the overlay itself.
+  if (!skywireDeskBoot.bootLog) document.getElementById('boot').className = 'gone';
 }).catch(function (e) {
   var el = document.getElementById('boot-msg');
   if (el) el.textContent = 'boot failed: ' + ((e && e.message) || e);
