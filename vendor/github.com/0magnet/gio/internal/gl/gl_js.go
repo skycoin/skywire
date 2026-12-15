@@ -109,6 +109,7 @@ type Functions struct {
 	_uniform2f                         js.Value
 	_uniform3f                         js.Value
 	_uniform4f                         js.Value
+	_uniformMatrix4fv                  js.Value
 	_useProgram                        js.Value
 	_vertexAttribPointer               js.Value
 	_viewport                          js.Value
@@ -208,6 +209,7 @@ func NewFunctions(ctx Context, forceES bool) (*Functions, error) {
 		_uniform2f:                         _bind(webgl, `uniform2f`),
 		_uniform3f:                         _bind(webgl, `uniform3f`),
 		_uniform4f:                         _bind(webgl, `uniform4f`),
+		_uniformMatrix4fv:                  _bind(webgl, `uniformMatrix4fv`),
 		_useProgram:                        _bind(webgl, `useProgram`),
 		_vertexAttribPointer:               _bind(webgl, `vertexAttribPointer`),
 		_viewport:                          _bind(webgl, `viewport`),
@@ -760,4 +762,13 @@ func paramVal(v js.Value) int {
 	default:
 		panic("unknown parameter type")
 	}
+}
+
+// UniformMatrix4fv sets the mat4 uniform dst to m, column-major.
+func (f *Functions) UniformMatrix4fv(dst Uniform, m *[16]float32) {
+	a := js.Global().Get("Float32Array").New(16)
+	for i, v := range m {
+		a.SetIndex(i, v)
+	}
+	f._uniformMatrix4fv.Invoke(js.Value(dst), false, a)
 }

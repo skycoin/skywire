@@ -33,6 +33,8 @@ type TabSurface struct {
 	image TabSurfaceImage
 	// stripHidden gives the tab the strip's room too (StripHiddenSet).
 	stripHidden bool
+	// keyReleases sends it TabSurfaceKeyRelease events (KeyReleasesSet).
+	keyReleases bool
 	// frames is the surfaceFrames count at its last frame presented.
 	frames uint64
 }
@@ -50,6 +52,9 @@ const (
 	TabSurfaceKey
 	// TabSurfaceResize is a new size in Size and Scale.
 	TabSurfaceResize
+	// TabSurfaceKeyRelease is a key let go, in Key, for a surface that asked
+	// for releases (KeyReleasesSet). A window that cannot tell sends none.
+	TabSurfaceKeyRelease
 )
 
 // TabSurfaceEvent is input for a surface, or news of its size.
@@ -124,6 +129,7 @@ func (s *Session) surfaceOpen() (*TabSurface, error) {
 	ts.shown = image.NewRGBA(image.Rectangle{Max: ts.size})
 	ts.frames = surfaceFrames.Add(1)
 	s.surface = ts
+	s.surfaceEarly = !s.commandRunning.Load()
 	s.changed()
 	return ts, nil
 }
@@ -258,6 +264,30 @@ func (s *Session) surfaceClose() {
 	}
 }
 
+// surfaceMarkCommand notes that the session has read the C mark of the
+// command that opened the surface.
+func (s *Session) surfaceMarkCommand() {
+	s.surfaceMu.Lock()
+	s.surfaceEarly = false
+	s.surfaceMu.Unlock()
+}
+
+// surfaceCloseEnded closes the open surface on an A, B or D mark: its command
+// has ended. A surface opened before the session read its command's C mark
+// stays open, since the marks before that C are a prompt's that the session
+// had not read yet, such as a first command run as the shell starts.
+func (s *Session) surfaceCloseEnded() {
+	s.surfaceMu.Lock()
+	ts := s.surface
+	if s.surfaceEarly {
+		ts = nil
+	}
+	s.surfaceMu.Unlock()
+	if ts != nil {
+		ts.Close()
+	}
+}
+
 // SurfaceShown reports whether a program shows a TabSurface in the tab, which
 // then takes the pointer, keys and touch as they come.
 func (t *Terminal) SurfaceShown() bool { return t.surface() != nil }
@@ -387,4 +417,33 @@ func (t *Terminal) SurfaceStripHidden() bool {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	return ts.stripHidden
+}
+
+// KeyReleasesSet asks the window to send TabSurfaceKeyRelease events, for a
+// surface that holds something down while a key is, as a keyboard's notes.
+func (ts *TabSurface) KeyReleasesSet(on bool) {
+	ts.mu.Lock()
+	ts.keyReleases = on
+	ts.mu.Unlock()
+	ts.sess.changed()
+}
+
+// SurfaceKeyReleases reports whether the surface in the tab asked for key
+// releases (TabSurface.KeyReleasesSet).
+func (t *Terminal) SurfaceKeyReleases() bool {
+	ts := t.surface()
+	if ts == nil {
+		return false
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.keyReleases
+}
+
+// KeyRelease sends the surface in the tab a key let go, if it asked for
+// releases.
+func (t *Terminal) KeyRelease(e KeyEvent) {
+	if ts := t.surface(); ts != nil && t.SurfaceKeyReleases() {
+		ts.send(TabSurfaceEvent{Kind: TabSurfaceKeyRelease, Key: e})
+	}
 }

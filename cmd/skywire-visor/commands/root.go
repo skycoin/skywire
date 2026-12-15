@@ -325,7 +325,7 @@ var RootCmd = &cobra.Command{
 		}
 
 	},
-	Run: func(_ *cobra.Command, _ []string) {
+	Run: func(cmd *cobra.Command, _ []string) {
 		if runSystrayOnly {
 			visor.RunTrayOnly(systrayRPCAddr)
 			return
@@ -338,7 +338,16 @@ var RootCmd = &cobra.Command{
 			visor.RunSystray(conf, options())
 			return
 		}
-		if err := visor.Run(context.Background(), conf, options()); err != nil {
+		// In a shell tab the run's context ends on Ctrl+C or when the tab closes,
+		// and the visor's lines stay in that tab, not another, while it stops.
+		if w, ok := cmdutil.StderrOfRun(); ok {
+			conf.MasterLogger().SetOutput(w)
+		}
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if err := visor.Run(ctx, conf, options()); err != nil {
 			mLog.WithError(err).Fatal("a fatal error occurred")
 		}
 	},

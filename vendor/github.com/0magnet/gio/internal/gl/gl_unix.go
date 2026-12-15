@@ -104,6 +104,7 @@ typedef void (*_glUniform1i)(GLint location, GLint v0);
 typedef void (*_glUniform2f)(GLint location, GLfloat v0, GLfloat v1);
 typedef void (*_glUniform3f)(GLint location, GLfloat v0, GLfloat v1, GLfloat v2);
 typedef void (*_glUniform4f)(GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3);
+typedef void (*_glUniformMatrix4fv)(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
 typedef void (*_glUseProgram)(GLuint program);
 typedef void (*_glVertexAttribPointer)(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void *pointer);
 typedef void (*_glViewport)(GLint x, GLint y, GLsizei width, GLsizei height);
@@ -421,6 +422,10 @@ static void glUniform4f(_glUniform4f f, GLint location, GLfloat v0, GLfloat v1, 
 	f(location, v0, v1, v2, v3);
 }
 
+static void glUniformMatrix4fv(_glUniformMatrix4fv f, GLint location, const GLfloat *value) {
+	f(location, 1, 0, value);
+}
+
 static void glUseProgram(_glUseProgram f, GLuint program) {
 	f(program);
 }
@@ -598,6 +603,7 @@ type Functions struct {
 	glUniform2f                           C._glUniform2f
 	glUniform3f                           C._glUniform3f
 	glUniform4f                           C._glUniform4f
+	glUniformMatrix4fv                    C._glUniformMatrix4fv
 	glUseProgram                          C._glUseProgram
 	glVertexAttribPointer                 C._glVertexAttribPointer
 	glViewport                            C._glViewport
@@ -760,6 +766,7 @@ func (f *Functions) load(forceES bool) error {
 	f.glUniform2f = must("glUniform2f")
 	f.glUniform3f = must("glUniform3f")
 	f.glUniform4f = must("glUniform4f")
+	f.glUniformMatrix4fv = must("glUniformMatrix4fv")
 	f.glUseProgram = must("glUseProgram")
 	f.glVertexAttribPointer = must("glVertexAttribPointer")
 	f.glViewport = must("glViewport")
@@ -1239,7 +1246,10 @@ func (f *Functions) RenderbufferStorage(target, internalformat Enum, width, heig
 
 func (f *Functions) ShaderSource(s Shader, src string) {
 	strlen := C.GLint(len(src))
-	pstr := unsafe.StringData(src)
+	// A copy in C memory: &pstr would be a Go pointer to a Go pointer,
+	// which cgo refuses for a source built at run time.
+	pstr := C.CString(src)
+	defer C.free(unsafe.Pointer(pstr))
 	C.glShaderSource(f.glShaderSource, C.GLuint(s.V), 1, (**C.GLchar)(unsafe.Pointer(&pstr)), &strlen)
 }
 
@@ -1303,4 +1313,9 @@ func (f *Functions) VertexAttribPointer(dst Attrib, size int, ty Enum, normalize
 
 func (f *Functions) Viewport(x int, y int, width int, height int) {
 	C.glViewport(f.glViewport, C.GLint(x), C.GLint(y), C.GLsizei(width), C.GLsizei(height))
+}
+
+// UniformMatrix4fv sets the mat4 uniform dst to m, column-major.
+func (f *Functions) UniformMatrix4fv(dst Uniform, m *[16]float32) {
+	C.glUniformMatrix4fv(f.glUniformMatrix4fv, C.GLint(dst.V), (*C.GLfloat)(unsafe.Pointer(&m[0])))
 }

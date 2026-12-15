@@ -28,7 +28,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"runtime"
@@ -96,7 +95,7 @@ func execConfigGen(r resolvedConfig, args []string) error {
 // runInProcess runs args on RootCmd through cmdutil.Run, as the shell does.
 // Setting RootCmd's args directly races any command another tab is starting.
 func runInProcess(args []string) int {
-	return cmdutil.Run(context.Background(), RootCmd, args, cmdutil.Stdin(), cmdutil.Stdout(), cmdutil.Stderr())
+	return cmdutil.Run(cmdutil.Context(), RootCmd, args, cmdutil.Stdin(), cmdutil.Stdout(), cmdutil.Stderr())
 }
 
 // restartOrPrompt under js only explains what happens next — the

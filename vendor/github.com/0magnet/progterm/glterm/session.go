@@ -43,6 +43,9 @@ type Session struct {
 	surface      *TabSurface
 	surfaceSize  image.Point
 	surfaceScale float32
+	// surfaceEarly is set while the open surface was opened before the
+	// session read its command's C mark: the marks read until then are older.
+	surfaceEarly bool
 
 	// OnChange is called, from the reading goroutine, whenever the screen
 	// may have changed. OpenTab sets it under onChangeMu, as the reading
@@ -70,9 +73,10 @@ func (s *Session) commandMarksWatch() {
 		switch {
 		case strings.HasPrefix(data, "C"):
 			s.commandRunning.Store(true)
+			s.surfaceMarkCommand()
 		case strings.HasPrefix(data, "A"), strings.HasPrefix(data, "B"), strings.HasPrefix(data, "D"):
 			s.commandRunning.Store(false)
-			s.surfaceClose()
+			s.surfaceCloseEnded()
 		}
 		return false
 	})

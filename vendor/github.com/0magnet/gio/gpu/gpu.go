@@ -1629,11 +1629,16 @@ func (r *renderer) externalTexture(cache *textureCache, data imageOpData, d glim
 		tex.tex = handle
 		tex.drawn = 0
 	}
-	if dev, ok := r.ctx.(driver.GLDevice); ok && tex.drawn != r.frames {
-		tex.drawn = r.frames
+	if tex.drawn == r.frames {
+		return tex.tex
+	}
+	tex.drawn = r.frames
+	if dev, ok := r.ctx.(driver.GLDevice); ok && dev.GLES3() {
 		dev.TextureDrawGL(tex.tex, func(f *gl.Functions, fbo gl.Framebuffer) {
 			d.DrawGL(f, fbo, size)
 		})
+	} else if fb, ok := d.(glimage.Fallback); ok {
+		fb.DrawGLUnavailable()
 	}
 	return tex.tex
 }

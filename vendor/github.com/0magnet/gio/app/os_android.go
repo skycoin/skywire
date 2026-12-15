@@ -104,6 +104,10 @@ static jobject jni_CallObjectMethodA(JNIEnv *env, jobject obj, jmethodID method,
 	return (*env)->CallObjectMethodA(env, obj, method, args);
 }
 
+static jboolean jni_CallStaticBooleanMethodA(JNIEnv *env, jclass cls, jmethodID method, jvalue *args) {
+	return (*env)->CallStaticBooleanMethodA(env, cls, method, args);
+}
+
 static jobject jni_CallStaticObjectMethodA(JNIEnv *env, jclass cls, jmethodID method, jvalue *args) {
 	return (*env)->CallStaticObjectMethodA(env, cls, method, args);
 }
@@ -239,6 +243,8 @@ var android struct {
 	mstopForeground   C.jmethodID
 	mstartNetwork     C.jmethodID
 	mstopNetwork      C.jmethodID
+	mallFiles         C.jmethodID
+	mallFilesRequest  C.jmethodID
 
 	// android.view.accessibility.AccessibilityNodeInfo class.
 	accessibilityNodeInfo struct {
@@ -451,6 +457,8 @@ func initJVM(env *C.JNIEnv, gio C.jclass, ctx C.jobject) {
 	android.mstopForeground = getStaticMethodID(env, gio, "stopForeground", "(Landroid/content/Context;)V")
 	android.mstartNetwork = getStaticMethodID(env, gio, "startNetworkWatch", "(Landroid/content/Context;)V")
 	android.mstopNetwork = getStaticMethodID(env, gio, "stopNetworkWatch", "(Landroid/content/Context;)V")
+	android.mallFiles = getStaticMethodID(env, gio, "allFilesAccess", "(Landroid/content/Context;)Z")
+	android.mallFilesRequest = getStaticMethodID(env, gio, "allFilesAccessRequest", "(Landroid/content/Context;)V")
 
 	intern := func(s string) C.jstring {
 		ref := C.jni_NewGlobalRef(env, C.jobject(javaString(env, s)))
@@ -1650,4 +1658,21 @@ func Java_org_gioui_GioNetwork_onNetwork(env *C.JNIEnv, class C.jclass, jid, jif
 //export Java_org_gioui_GioNetwork_onNetworkLost
 func Java_org_gioui_GioNetwork_onNetworkLost(env *C.JNIEnv, class C.jclass, jid C.jstring) {
 	networkLost(goString(env, jid))
+}
+
+func allFilesAccess() bool {
+	var ok bool
+	runInJVM(javaVM(), func(env *C.JNIEnv) {
+		res := C.jni_CallStaticBooleanMethodA(env, android.gioCls, android.mallFiles, varArgs([]jvalue{jvalue(android.appCtx)}))
+		ok = res == C.JNI_TRUE && exception(env) == nil
+	})
+	return ok
+}
+
+func allFilesAccessRequest() error {
+	var err error
+	runInJVM(javaVM(), func(env *C.JNIEnv) {
+		err = callStaticVoidMethod(env, android.gioCls, android.mallFilesRequest, jvalue(android.appCtx))
+	})
+	return err
 }

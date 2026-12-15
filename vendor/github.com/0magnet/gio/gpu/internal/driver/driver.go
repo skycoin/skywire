@@ -259,4 +259,7 @@ type GLDevice interface {
 	// TextureDrawGL calls draw with t's framebuffer bound, and then restores
 	// the GL state Gio relies on.
 	TextureDrawGL(t Texture, draw func(f *gl.Functions, fbo gl.Framebuffer))
+	// GLES3 reports whether the context runs GLSL ES 3.00: OpenGL ES 3,
+	// WebGL 2 or desktop OpenGL, not OpenGL ES 2 or WebGL 1.
+	GLES3() bool
 }

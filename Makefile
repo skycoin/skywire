@@ -387,7 +387,7 @@ android-apk-debug: ## Build + the debug-signed APK (installable via adb) — the
 # is the target SDK), ANDROID_NDK_ROOT and a JDK. ANDROID_SH_VERSION=X.Y.Z
 # stamps it, the version code X*1000000+Y*1000+Z. Signed with the keystore
 # ANDROID_SH_KEYSTORE and its password in GOGIO_SIGNPASS, else a debug key.
-GOGIO_VERSION := 028d06a
+GOGIO_VERSION := ff8c5e3
 ANDROID_SH_APPID := com.skycoin.skywire.term
 ANDROID_SH_ARCH ?= arm64,amd64
 ANDROID_SH_APK ?= skywire-android.apk

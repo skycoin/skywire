@@ -70,12 +70,13 @@ github.com/0magnet/dtls/v3/pkg/protocol/alert
 github.com/0magnet/dtls/v3/pkg/protocol/extension
 github.com/0magnet/dtls/v3/pkg/protocol/handshake
 github.com/0magnet/dtls/v3/pkg/protocol/recordlayer
-# github.com/0magnet/gio v0.10.4-0.20261212181245-989c41febdb3
+# github.com/0magnet/gio v0.10.4-0.20261215045217-bf480a3d3cae
 ## explicit; go 1.24.0
 github.com/0magnet/gio/app
 github.com/0magnet/gio/app/internal/ibus
 github.com/0magnet/gio/app/internal/windows
 github.com/0magnet/gio/app/internal/xkb
+github.com/0magnet/gio/app/permission/allfiles
 github.com/0magnet/gio/app/permission/documents
 github.com/0magnet/gio/app/permission/foreground
 github.com/0magnet/gio/app/permission/networkstate
@@ -170,7 +171,7 @@ github.com/0magnet/plot-go
 # github.com/0magnet/progkit v0.0.0-20261212210543-5236a45b5439
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261212210557-dd37e366353f
+# github.com/0magnet/progterm v0.0.0-20261215044307-43e92453f9a7
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm
@@ -201,7 +202,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261212205740-d6f8a3b33137
+# github.com/0magnet/websh v0.0.1-0.20261215044748-fd23b0c42e77
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -216,7 +217,7 @@ github.com/0magnet/websh/widget
 # github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261212205422-d0e02034f264
+# github.com/0magnet/winbox-go v0.0.1-0.20261214225638-9c95b10f1c59
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
 github.com/0magnet/winbox-go/wm
@@ -1468,7 +1469,7 @@ golang.org/x/crypto/xtea
 # golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
-# golang.org/x/exp/shiny v0.0.0-20261211212107-2c960c75c82f
+# golang.org/x/exp/shiny v0.0.0-20261214193729-c46b427933ef
 ## explicit; go 1.26.0
 golang.org/x/exp/shiny/iconvg
 golang.org/x/exp/shiny/iconvg/internal/gradient

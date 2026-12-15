@@ -17,6 +17,8 @@ type Options struct {
 	Exec         func(ctx context.Context, args []string) (code int, handled bool)
 	AfterCommand func()
 	In, Out      *os.File
+	HistoryFile  string
+	HistorySize  int
 }
 
 var errNoConsole = errors.New("console: websh on a terminal needs a unix system")

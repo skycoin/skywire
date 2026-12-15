@@ -68,10 +68,15 @@ type MasterLogger struct {
 // stderr, or that of an in-process run (cmdutil replaces it).
 var Stderr = func() io.Writer { return os.Stderr }
 
-// stderrWriter writes to whatever Stderr is at the time of each write.
+// stderrWriter writes to whatever Stderr is at the time of each write. A write
+// that fails is dropped: the terminal of an in-process run may be closed, and
+// reporting that on the process's stderr would show it in another terminal.
 type stderrWriter struct{}
 
-func (stderrWriter) Write(p []byte) (int, error) { return Stderr().Write(p) }
+func (stderrWriter) Write(p []byte) (int, error) {
+	_, _ = Stderr().Write(p) //nolint:errcheck // nowhere better to put it
+	return len(p), nil
+}
 
 // ExitFunc ends the program after a Fatal line. A host that runs commands in
 // its own process replaces it (cmdutil.Exit).
