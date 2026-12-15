@@ -1,3 +1,6 @@
+// Package commands cmd/apps/skychat/commands/cxo_group_http.go c4-app-chat
+// serves the /group list, send and history routes for a standalone
+// --cxo-group, so the web page shows it as one group.
 package commands
 
 import (
