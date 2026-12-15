@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,4 +134,86 @@ func TestProviderSessionRedial(t *testing.T) {
 	_, err = p.Children(top)
 	require.NoError(t, err)
 	require.Equal(t, 2, *dials)
+}
+
+func TestProviderSessionUpgradeToSkynet(t *testing.T) {
+	old := sessionUpgradeWaitMin
+	sessionUpgradeWaitMin = 0
+	t.Cleanup(func() { sessionUpgradeWaitMin = old })
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o600))
+	pk, _ := cipher.GenerateKeyPair()
+	p := NewProvider()
+	changed := make(chan struct{}, 16)
+	p.RootsChangedNotify(func() { changed <- struct{}{} })
+	var mu sync.Mutex
+	skynetUp := false
+	dial := func() (io.ReadWriteCloser, error) {
+		client, server := net.Pipe()
+		srv, err := sftp.NewServer(server)
+		require.NoError(t, err)
+		go srv.Serve() //nolint:errcheck
+		mu.Lock()
+		defer mu.Unlock()
+		if skynetUp {
+			return ConnTransport{ReadWriteCloser: client, Transport: visorconfig.PtyFsMountTransportSkynet}, nil
+		}
+		return ConnTransport{ReadWriteCloser: client, Transport: visorconfig.PtyFsMountTransportDmsg}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m := visorconfig.PtyFsMount{PK: pk, Dir: "/data/peer", RemoteRoot: dir, Transport: visorconfig.PtyFsMountTransportAuto}
+	go func() {
+		defer close(done)
+		require.NoError(t, p.RootRun(ctx, m, dial))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	<-changed
+	top := p.Roots()[0].DocumentID
+
+	f, err := p.Open(top+"a.txt", "r")
+	require.NoError(t, err)
+	<-changed
+	require.Equal(t, pk.String()+":"+dir+" over dmsg", p.Roots()[0].Summary)
+	r, _, err := p.resolve(top)
+	require.NoError(t, err)
+	r.mu.Lock()
+	dmsgClient := r.client
+	r.mu.Unlock()
+
+	// While skynet is down the session stays on dmsg.
+	_, err = p.Children(top)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return !r.upgrading
+	}, time.Second, time.Millisecond)
+	require.Equal(t, dmsgClient, r.client)
+
+	mu.Lock()
+	skynetUp = true
+	mu.Unlock()
+	r.mu.Lock()
+	r.upgradeAt = time.Time{}
+	r.mu.Unlock()
+	_, err = p.Children(top)
+	require.NoError(t, err)
+	<-changed
+	require.Equal(t, pk.String()+":"+dir+" over skynet", p.Roots()[0].Summary)
+
+	// The file opened on dmsg still reads, and its close closes the dmsg session.
+	b := make([]byte, 5)
+	_, err = f.ReadAt(b, 0)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(b))
+	require.NoError(t, f.Close())
+	_, err = dmsgClient.Getwd()
+	require.Error(t, err, "the retired dmsg session is closed")
+	_, err = p.Children(top)
+	require.NoError(t, err)
 }

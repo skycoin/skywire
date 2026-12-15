@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -70,6 +71,33 @@ func (p *Provider) RootsChangedNotify(f func()) {
 	p.mu.Unlock()
 }
 
+// ConnTransport is a session stream that names the transport it went over,
+// skynet or dmsg. A dial for an auto mount returns one so the provider can
+// tell a dmsg fallback from a skynet session.
+type ConnTransport struct {
+	io.ReadWriteCloser
+	Transport string
+}
+
+// TransportName returns the transport the stream went over.
+func (c ConnTransport) TransportName() string { return c.Transport }
+
+// connTransportName returns the transport a dialed stream names, or "".
+func connTransportName(rwc io.ReadWriteCloser) string {
+	if tn, ok := rwc.(interface{ TransportName() string }); ok {
+		return tn.TransportName()
+	}
+	return ""
+}
+
+// An auto mount whose session fell back to dmsg dials again after
+// sessionUpgradeWaitMin, doubling to sessionUpgradeWaitMax, and moves to
+// the new session when it goes over skynet.
+var (
+	sessionUpgradeWaitMin = 30 * time.Second
+	sessionUpgradeWaitMax = 5 * time.Minute
+)
+
 // root is one mount and its sftp session, opened on first use and opened
 // again after it drops.
 type root struct {
@@ -77,9 +105,26 @@ type root struct {
 	mount      visorconfig.PtyFsMount
 	remoteRoot string
 	dial       func() (io.ReadWriteCloser, error)
+	// auto is set when the mount's transport is auto.
+	auto    bool
+	changed func()
+	// transportShown is the transport of the last session, for Roots, which
+	// must not wait on mu while a dial runs.
+	transportShown atomic.Value
 
 	mu     sync.Mutex
 	client *sftp.Client
+	// transport is the one client went over, "" when the dial did not say.
+	transport string
+	// files counts the open Files of each client. A client replaced by a
+	// skynet session is retired and closed when its last File closes.
+	files   map[*sftp.Client]int
+	retired map[*sftp.Client]bool
+	// upgradeAt is when a dmsg session of an auto mount dials again.
+	upgradeAt   time.Time
+	upgradeWait time.Duration
+	upgrading   bool
+	ended       bool
 }
 
 // RootRun serves m as a root until ctx ends. dial opens the peer's sftp
@@ -90,7 +135,12 @@ func (p *Provider) RootRun(ctx context.Context, m visorconfig.PtyFsMount, dial f
 	if m.RemoteRoot == "" {
 		remoteRoot = "/"
 	}
-	r := &root{id: url.PathEscape(m.Dir), mount: m, remoteRoot: remoteRoot, dial: dial}
+	r := &root{
+		id: url.PathEscape(m.Dir), mount: m, remoteRoot: remoteRoot, dial: dial,
+		auto:    m.Transport == "" || m.Transport == visorconfig.PtyFsMountTransportAuto,
+		changed: p.rootsChangedCall,
+		files:   map[*sftp.Client]int{}, retired: map[*sftp.Client]bool{},
+	}
 	p.mu.Lock()
 	if _, ok := p.roots[r.id]; ok {
 		p.mu.Unlock()
@@ -105,6 +155,9 @@ func (p *Provider) RootRun(ctx context.Context, m visorconfig.PtyFsMount, dial f
 	p.mu.Lock()
 	delete(p.roots, r.id)
 	p.mu.Unlock()
+	r.mu.Lock()
+	r.ended = true
+	r.mu.Unlock()
 	r.sessionDrop(nil)
 	p.rootsChangedCall()
 	return nil
@@ -125,11 +178,15 @@ func (p *Provider) Roots() []Root {
 	defer p.mu.Unlock()
 	out := make([]Root, 0, len(p.roots))
 	for _, r := range p.roots {
+		summary := r.mount.PK.String() + ":" + r.remoteRoot
+		if t, _ := r.transportShown.Load().(string); t != "" {
+			summary += " over " + t
+		}
 		out = append(out, Root{
 			ID:         r.id,
 			DocumentID: r.id + "/",
 			Title:      "Skywire " + path.Base(r.mount.Dir),
-			Summary:    r.mount.PK.String() + ":" + r.remoteRoot,
+			Summary:    summary,
 			Writable:   !r.mount.ReadOnly,
 		})
 	}
@@ -177,25 +234,82 @@ func (r *root) document(rel string, fi os.FileInfo) Document {
 	}
 }
 
-func (r *root) session() (*sftp.Client, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.client != nil {
-		return r.client, nil
-	}
+// sessionOpen dials the peer and opens an sftp session, and returns the
+// transport the dial names.
+func (r *root) sessionOpen() (*sftp.Client, string, error) {
 	rwc, err := r.dial()
 	if err != nil {
-		return nil, fmt.Errorf("ptyfs documents: dial %s: %w", r.mount.PK, err)
+		return nil, "", fmt.Errorf("ptyfs documents: dial %s: %w", r.mount.PK, err)
 	}
 	// Concurrent writes pipeline a buffered File write instead of paying a
 	// round trip per 32 KB packet.
 	c, err := sftp.NewClientPipe(rwc, rwc, sftp.UseConcurrentWrites(true))
 	if err != nil {
 		_ = rwc.Close() //nolint:errcheck
-		return nil, fmt.Errorf("ptyfs documents: sftp handshake with %s: %w", r.mount.PK, err)
+		return nil, "", fmt.Errorf("ptyfs documents: sftp handshake with %s: %w", r.mount.PK, err)
 	}
-	r.client = c
+	return c, connTransportName(rwc), nil
+}
+
+// sessionSet makes c the session. r.mu is held.
+func (r *root) sessionSet(c *sftp.Client, transport string) {
+	if old := r.client; old != nil {
+		if r.files[old] == 0 {
+			_ = old.Close() //nolint:errcheck
+		} else {
+			r.retired[old] = true
+		}
+	}
+	r.client, r.transport = c, transport
+	r.transportShown.Store(transport)
+	if r.auto && transport == visorconfig.PtyFsMountTransportDmsg {
+		r.upgradeWait = sessionUpgradeWaitMin
+		r.upgradeAt = time.Now().Add(r.upgradeWait)
+	}
+}
+
+func (r *root) session() (*sftp.Client, error) {
+	r.mu.Lock()
+	if r.client != nil {
+		c := r.client
+		upgrade := r.auto && r.transport == visorconfig.PtyFsMountTransportDmsg && !r.upgrading && time.Now().After(r.upgradeAt)
+		r.upgrading = r.upgrading || upgrade
+		r.mu.Unlock()
+		if upgrade {
+			go r.sessionUpgrade()
+		}
+		return c, nil
+	}
+	c, transport, err := r.sessionOpen()
+	if err == nil {
+		r.sessionSet(c, transport)
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	r.changed()
 	return c, nil
+}
+
+// sessionUpgrade dials again for an auto mount on dmsg and moves to the new
+// session when it goes over skynet. Open files stay on the old one.
+func (r *root) sessionUpgrade() {
+	c, transport, err := r.sessionOpen()
+	r.mu.Lock()
+	r.upgrading = false
+	if err != nil || transport != visorconfig.PtyFsMountTransportSkynet || r.ended || r.client == nil {
+		r.upgradeWait = min(2*r.upgradeWait, sessionUpgradeWaitMax)
+		r.upgradeAt = time.Now().Add(r.upgradeWait)
+		r.mu.Unlock()
+		if c != nil {
+			_ = c.Close() //nolint:errcheck
+		}
+		return
+	}
+	r.sessionSet(c, transport)
+	r.mu.Unlock()
+	r.changed()
 }
 
 // sessionDrop closes the session if it is still c, or whatever it is when c
@@ -206,6 +320,29 @@ func (r *root) sessionDrop(c *sftp.Client) {
 	if r.client != nil && (c == nil || r.client == c) {
 		_ = r.client.Close() //nolint:errcheck
 		r.client = nil
+	}
+}
+
+// fileOpened counts an open File on c.
+func (r *root) fileOpened(c *sftp.Client) {
+	r.mu.Lock()
+	r.files[c]++
+	r.mu.Unlock()
+}
+
+// fileClosed uncounts a File on c and closes c when it was retired and this
+// was its last File.
+func (r *root) fileClosed(c *sftp.Client) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.files[c]--
+	if r.files[c] > 0 {
+		return
+	}
+	delete(r.files, c)
+	if r.retired[c] {
+		delete(r.retired, c)
+		_ = c.Close() //nolint:errcheck
 	}
 }
 
@@ -297,6 +434,9 @@ const (
 type File struct {
 	f        *sftp.File
 	writable bool
+	// root and client are where Close uncounts the file.
+	root   *root
+	client *sftp.Client
 
 	mu sync.Mutex
 	// writeBuf holds bytes not yet sent, for the range starting at writeOff.
@@ -458,6 +598,10 @@ func (f *File) Close() error {
 	if cerr := f.f.Close(); err == nil {
 		err = cerr
 	}
+	if f.root != nil {
+		f.root.fileClosed(f.client)
+		f.root = nil
+	}
 	return err
 }
 
@@ -500,15 +644,21 @@ func (p *Provider) Open(id, mode string) (*File, error) {
 		return nil, fmt.Errorf("ptyfs documents: %s is read only: %w", r.mount.Dir, fs.ErrPermission)
 	}
 	var f *sftp.File
+	var client *sftp.Client
 	err = r.do(func(c *sftp.Client) error {
+		// Counted first, so the session is not closed under the open.
+		r.fileOpened(c)
 		var err error
-		f, err = c.OpenFile(r.remote(rel), flags)
+		if f, err = c.OpenFile(r.remote(rel), flags); err != nil {
+			r.fileClosed(c)
+		}
+		client = c
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &File{f: f, writable: write}, nil
+	return &File{f: f, writable: write, root: r, client: client}, nil
 }
 
 func nameCheck(name string) error {

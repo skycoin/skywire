@@ -16,6 +16,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/pty"
+	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
@@ -57,7 +58,7 @@ func bridgeSftpOpen(transport string, pk cipher.PubKey, user string) (io.ReadWri
 		}
 		return nil, fmt.Errorf("ptyfs: %s: %w", transport, err)
 	}
-	return rwc, nil
+	return ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: transport}, nil
 }
 
 // mountTransportResolve returns the transport and the target without its
