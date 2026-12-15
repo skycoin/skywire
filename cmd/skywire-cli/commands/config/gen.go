@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -22,11 +21,11 @@ import (
 	coinCipher "github.com/skycoin/skycoin/src/cipher"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"github.com/wlynxg/anet"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/alerts"
+	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/app/appcommon"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/buildinfo"
@@ -708,18 +707,18 @@ var genConfigCmd = &cobra.Command{
 		}
 		//don't write file with stdout
 		if !stdout {
-			if skyenv.OS == "linux" {
+			if skyenv.OS == "linux" && !androidenv.Detected() {
 				//warn when writing config as root to non root owned dir & fail on the reverse instance
-				if _, err = exec.LookPath("stat"); err == nil {
+				if statPath, err := androidenv.LookPath("stat"); err == nil {
 					confPath1, _ := filepath.Split(confPath)
 					if confPath1 == "" {
 						confPath1 = "./"
 					}
-					owner, err := script.Exec(`stat -c '%U' ` + confPath1).String()
+					owner, err := script.Exec(statPath + ` -c '%U' ` + confPath1).String()
 					if err != nil {
 						log.Error("cannot stat: " + confPath1)
 					}
-					rootOwner, err := script.Exec(`stat -c '%U' /root`).String()
+					rootOwner, err := script.Exec(statPath + ` -c '%U' /root`).String()
 					if err != nil {
 						log.Error("cannot stat: /root")
 					}
@@ -777,8 +776,8 @@ var genConfigCmd = &cobra.Command{
 			//check for .git folder for versioning
 			if _, err := os.Stat(".git"); err == nil {
 				//attempt to version from git sources
-				if _, err = exec.LookPath("git"); err == nil {
-					if x, err = script.Exec(`git describe`).String(); err == nil {
+				if gitPath, err := androidenv.LookPath("git"); err == nil {
+					if x, err = script.Exec(gitPath + ` describe`).String(); err == nil {
 						x = strings.ReplaceAll(x, "\n", "")
 						x = strings.Split(x, "-")[0]
 					}
@@ -2902,16 +2901,9 @@ func writeConfigOutput(log *logging.Logger) {
 }
 
 func getInterfaceNames() string { //nolint Note: pending implementation for config gen
-	// anet, not net — the same reason as everywhere else in this repo
-	// (pkg/netutil/net_native.go): Android 11+ denies unprivileged processes
-	// the netlink RIB dump the standard library uses, so net.Interfaces()
-	// there fails with "route ip+net: netlinkrib: permission denied". This
-	// runs at flag-registration time, i.e. on EVERY invocation of this
-	// binary, so on Android the standard library put that error on stdout
-	// ahead of the output of whatever command was actually asked for —
-	// including the `config pk` output the Android app parses. anet is a
-	// straight pass-through to the standard library off Android.
-	interfaces, err := anet.Interfaces()
+	// This runs at flag registration, on every invocation. netutil, not net,
+	// because Android denies net.Interfaces the netlink dump it needs.
+	interfaces, err := netutil.Interfaces()
 	if err != nil {
 		cmdutil.Println("Error:", err)
 		return ""

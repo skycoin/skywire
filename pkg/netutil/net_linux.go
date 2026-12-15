@@ -14,8 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/wlynxg/anet"
 )
 
 // DefaultNetworkInterface fetches default network interface name: the
@@ -91,12 +89,12 @@ func routedInterface() string {
 	if !ok {
 		return ""
 	}
-	ifaces, err := anet.Interfaces()
+	ifaces, err := Interfaces()
 	if err != nil {
 		return ""
 	}
 	for _, iface := range ifaces {
-		addrs, err := anet.InterfaceAddrsByInterface(&iface)
+		addrs, err := InterfaceAddrs(&iface)
 		if err != nil {
 			continue
 		}
@@ -110,7 +108,7 @@ func routedInterface() string {
 }
 
 func firstRoutableInterface() (string, error) {
-	ifaces, err := anet.Interfaces()
+	ifaces, err := Interfaces()
 	if err != nil {
 		return "", fmt.Errorf("error getting network interfaces: %w", err)
 	}
@@ -121,7 +119,7 @@ func firstRoutableInterface() (string, error) {
 		if IsVirtualInterface(iface.Name) {
 			continue
 		}
-		addrs, err := anet.InterfaceAddrsByInterface(&iface)
+		addrs, err := InterfaceAddrs(&iface)
 		if err != nil {
 			continue
 		}
