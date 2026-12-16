@@ -28,7 +28,12 @@ import (
 const fastResolveRepeatAfter = 2 * time.Minute
 
 type arBindingsIndex struct {
-	acquire sync.Once
+	// hold, heldSince, lastUse and release keep the feed subscribed while
+	// lookups come, and let it go arBindingsIdleRelease after the last.
+	holdMu    sync.Mutex
+	heldSince time.Time
+	lastUse   time.Time
+	release   *time.Timer
 
 	mu      sync.RWMutex
 	builtAt time.Time
@@ -50,9 +55,9 @@ func (v *Visor) arResolveFast(_ context.Context, tType string, pk cipher.PubKey)
 		return addrresolver.VisorData{}, false
 	}
 	idx := &v.arBindings
-	idx.acquire.Do(func() { mgr.AcquireFor(TabARResolve) })
+	heldSince := idx.hold(mgr)
 	last := mgr.LastSync(FeedARBindings)
-	if last.IsZero() {
+	if last.IsZero() || last.Before(heldSince) {
 		return addrresolver.VisorData{}, false
 	}
 	b := idx.lookup(mgr, last, pk.Hex())
@@ -116,6 +121,41 @@ func (idx *arBindingsIndex) mayServe(key string, now time.Time) bool {
 	return true
 }
 
+// arBindingsIdleRelease is how long the bindings feed, which changes with every
+// binding in the network, stays subscribed after the last lookup.
+const arBindingsIdleRelease = 15 * time.Minute
+
+// hold keeps the feed subscribed and returns when the current hold began. An
+// older snapshot may be hours stale, so lookups do not answer from it.
+func (idx *arBindingsIndex) hold(mgr *CXOSubscriptionManager) time.Time {
+	idx.holdMu.Lock()
+	defer idx.holdMu.Unlock()
+	now := time.Now()
+	idx.lastUse = now
+	if idx.release == nil {
+		mgr.AcquireFor(TabARResolve)
+		idx.heldSince = now
+		idx.release = time.AfterFunc(arBindingsIdleRelease, func() { idx.releaseIfIdle(mgr) })
+	}
+	return idx.heldSince
+}
+
+// releaseIfIdle lets the feed go once no lookup has come for
+// arBindingsIdleRelease, and otherwise waits out the rest of that time.
+func (idx *arBindingsIndex) releaseIfIdle(mgr *CXOSubscriptionManager) {
+	idx.holdMu.Lock()
+	defer idx.holdMu.Unlock()
+	if idx.release == nil {
+		return
+	}
+	if idle := time.Since(idx.lastUse); idle < arBindingsIdleRelease {
+		idx.release.Reset(arBindingsIdleRelease - idle)
+		return
+	}
+	idx.release = nil
+	mgr.ReleaseFor(TabARResolve)
+}
+
 // arAdvertised reports which transport types pk has a binding for, from the
 // bindings feed, so automatic transports need not fetch every peer's list
 // from the address resolver. ok is false until the feed has synced.
@@ -125,9 +165,9 @@ func (v *Visor) arAdvertised(pk cipher.PubKey) (map[types.Type]bool, bool) {
 		return nil, false
 	}
 	idx := &v.arBindings
-	idx.acquire.Do(func() { mgr.AcquireFor(TabARResolve) })
+	heldSince := idx.hold(mgr)
 	last := mgr.LastSync(FeedARBindings)
-	if last.IsZero() {
+	if last.IsZero() || last.Before(heldSince) {
 		return nil, false
 	}
 	out := map[types.Type]bool{}
@@ -150,9 +190,9 @@ func (v *Visor) arBindingsAll() (map[string]*arfeed.PeerBindings, bool) {
 		return nil, false
 	}
 	idx := &v.arBindings
-	idx.acquire.Do(func() { mgr.AcquireFor(TabARResolve) })
+	heldSince := idx.hold(mgr)
 	last := mgr.LastSync(FeedARBindings)
-	if last.IsZero() {
+	if last.IsZero() || last.Before(heldSince) {
 		return nil, false
 	}
 	idx.lookup(mgr, last, "")
