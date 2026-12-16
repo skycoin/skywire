@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 func TestDmsgSkynetSkipsRelaysThatCannotReachDst(t *testing.T) {
@@ -107,4 +110,30 @@ func TestDmsgURLRoundTripperRewritesDmsgScheme(t *testing.T) {
 	}
 	require.Equal(t, []string{"http", "http"}, rec.schemes)
 	require.Equal(t, "dmsg", dmsgReq.URL.Scheme, "the caller's request must not change")
+}
+
+func TestDmsgSkynetSkipExpires(t *testing.T) {
+	var s dmsgSkynetStats
+	pk, _ := cipher.GenerateKeyPair()
+	require.False(t, s.skynetSkipped(pk))
+	s.skipSkynet(pk, time.Hour)
+	require.True(t, s.skynetSkipped(pk))
+	s.skipSkynet(pk, -time.Second)
+	require.False(t, s.skynetSkipped(pk))
+}
+
+func TestDialDmsgHTTPServesOwnKeyInProcess(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	v := &Visor{conf: &visorconfig.V1{Common: &visorconfig.Common{PK: pk}}, services: NewServiceRegistry()}
+	v.services.Register(80, "test", func(conn net.Conn) {
+		_, _ = conn.Write([]byte("self")) //nolint:errcheck
+		_ = conn.Close()                  //nolint:errcheck
+	})
+	conn, err := v.dialDmsgHTTP(context.Background(), "tcp", pk.Hex()+":80")
+	require.NoError(t, err)
+	defer conn.Close() //nolint:errcheck
+	got := make([]byte, 4)
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	require.Equal(t, "self", string(got))
 }

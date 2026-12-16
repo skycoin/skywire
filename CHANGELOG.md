@@ -8,6 +8,13 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+A `.dmsg` site opened through the visor's browse origin now goes over a
+skynet transport to the peer, or through a visor that has one, before
+it uses a dmsg server. DmsgHTTP and the other users of that dialer now
+give up on skynet for a peer after 5 seconds instead of 20, and skip
+it for a minute after a timeout. A request to the visor's own key is
+served in process.
+
 The visor's hourly conf service refresh, its reward survey push and the
 hypervisor's network view now reach their deployment service over a
 skynet transport to the service's host when there is one, as DmsgHTTP

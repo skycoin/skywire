@@ -168,13 +168,15 @@ func (v *Visor) skynetHTTPTransport() http.RoundTripper {
 	}
 }
 
-// meshTransport builds the dmsg+skynet dispatching round-tripper. Caller must
-// have verified v.dmsgHTTP.Transport is non-nil.
+// meshRoundTripper builds the dmsg+skynet dispatching round-tripper. A .dmsg
+// request goes over a skynet transport to the peer or a relay when there is
+// one (dialDmsgHTTP), else over dmsg. Caller must have verified the dmsg client
+// is up (v.dmsgHTTP.Transport is non-nil).
 func (v *Visor) meshRoundTripper() *meshTransport {
 	// The skynet transport is always constructed; its DialContext guards v.router
 	// at dial time (nil until routing is up), so a router that comes up after this
 	// proxy is built still works.
-	return &meshTransport{dmsg: v.dmsgHTTP.Transport, skynet: v.skynetHTTPTransport()}
+	return &meshTransport{dmsg: v.dmsgURLTransport(), skynet: v.skynetHTTPTransport()}
 }
 
 // meshInterstitialSoftTimeout bounds how long a COLD (not-yet-warm) top-level
