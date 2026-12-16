@@ -8,6 +8,25 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.126
+
+The Android app no longer closes itself on Android 10 and 11. At start
+and on `pty exec` Go called pidfd_open, which seccomp kills before
+Android 12. The visor now skips the pid 0 lines that in-process apps
+leave in apps-pid.txt, turns pidfd off on Android, and sets the shell
+PATH when the app has none, so `pty exec` of a bare name works (#6668).
+
+The first start "All files access" prompt now runs only on Android 11
+and later. On Android 10 it opened App info and left the app (#6666).
+
+Browsing a phone mounted with a remote root of `/` from another phone's
+Files app now shows its shared storage, `/storage/emulated/0`, as `pty
+fs mount` on Linux already did (#6667).
+
+A mount that cannot be listed now shows the reason in the system
+picker instead of "Content can't be loaded", and a refused `pty fs
+mount` names the pty whitelist first (#6669).
+
 ## 1.3.125
 
 A pty fs mount to a peer on the same LAN, such as a phone on the same
