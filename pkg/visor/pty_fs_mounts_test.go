@@ -160,6 +160,24 @@ func TestPtyFsMountSkynetDialBeforeTransports(t *testing.T) {
 	require.Error(t, v.ensureFastTransport(pk))
 }
 
+// A skynet dial to a peer with no transport makes one inside the dial's time
+// bound, and a dial that fails says why the transport was not made and that
+// the bound ran out, not only "context canceled".
+func TestSkynetDialTransportWithinBound(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	d := skywireDialer{ensureTransport: func(ctx context.Context, _ cipher.PubKey) error {
+		<-ctx.Done()
+		return errors.New("stcpr: connection refused")
+	}}
+	start := time.Now()
+	_, err := dialConnWithin(context.Background(), 50*time.Millisecond, func(ctx context.Context) (net.Conn, error) {
+		return d.DialStream(ctx, pk, 22)
+	})
+	require.Less(t, time.Since(start), 5*time.Second)
+	require.ErrorContains(t, err, "dial timed out after 50ms")
+	require.ErrorContains(t, err, "stcpr: connection refused")
+}
+
 type routedConn struct {
 	net.Conn
 	routed bool

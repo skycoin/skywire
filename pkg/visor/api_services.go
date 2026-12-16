@@ -655,7 +655,7 @@ func (v *Visor) DmsgPtyExec(args visorapi.DmsgPtyExecArgs) (*pty.CommandExecResu
 		}
 		return v.dmsgPty.ExecRemoteVia(ctx, pty.NewDmsgDialer(v.dmsgC), args.RemotePK, args.RemotePort, &req)
 	case "skynet":
-		return v.dmsgPty.ExecRemoteVia(ctx, skywireDialer{ensureTransport: v.ensureFastTransport}, args.RemotePK, args.RemotePort, &req)
+		return v.dmsgPty.ExecRemoteVia(ctx, skywireDialer{ensureTransport: v.ensureDirectTransport}, args.RemotePK, args.RemotePort, &req)
 	case "tcp":
 		// A standalone pty host's own listener, reached as this visor so
 		// its whitelist sees the visor's key. Plain TCP, not a transport.

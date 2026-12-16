@@ -33,6 +33,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -219,18 +220,30 @@ func (v *Visor) dialPortSkynet(ctx context.Context, targetPK cipher.PubKey, targ
 	if v.tpM == nil || v.router == nil {
 		return nil, errors.New("skynet not available yet")
 	}
-	dialCtx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(bridgeDialTimeout, cancel)
-	conn, err := skywireDialer{ensureTransport: v.ensureFastTransport}.DialStream(dialCtx, targetPK, targetPort)
+	return dialConnWithin(ctx, bridgeDialTimeout, func(dialCtx context.Context) (net.Conn, error) {
+		return skywireDialer{ensureTransport: v.ensureDirectTransport}.DialStream(dialCtx, targetPK, targetPort)
+	})
+}
+
+// dialConnWithin runs dial on a ctx that wait cancels, and that the returned conn
+// keeps until it closes. A dial cut off by wait says so, not "context canceled".
+func dialConnWithin(ctx context.Context, wait time.Duration, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
+	dialCtx, cancel := context.WithCancelCause(ctx)
+	timeout := fmt.Errorf("dial timed out after %s", wait)
+	timer := time.AfterFunc(wait, func() { cancel(timeout) })
+	conn, err := dial(dialCtx)
 	if err != nil || !timer.Stop() {
-		cancel()
+		cancel(nil)
 		if err == nil {
 			_ = conn.Close() //nolint:errcheck,gosec
-			err = context.DeadlineExceeded
+			return nil, timeout
+		}
+		if errors.Is(context.Cause(dialCtx), timeout) {
+			return nil, fmt.Errorf("%w: %w", timeout, err)
 		}
 		return nil, err
 	}
-	return &connCancel{Conn: conn, cancel: cancel}, nil
+	return &connCancel{Conn: conn, cancel: func() { cancel(nil) }}, nil
 }
 
 // connCancel releases its dial context when the conn closes.

@@ -46,18 +46,16 @@ import (
 // matching the behavior we'd want anyway.
 //
 // ensureTransport, when set, is called before the skynet dial to
-// auto-establish a fast (stcpr→sudph) direct transport to the peer
-// if none exists — so skynet has a real route to dial over instead
-// of failing and dropping the caller to the raw-dmsg relay fallback.
-// This is the crux of pty/scp/fs stability: a co-located peer gets a
+// establish a direct transport to the peer if none exists, so skynet
+// has a real route to dial over instead of failing and dropping the
+// caller to the raw-dmsg relay fallback. A co-located peer gets a
 // direct stcpr transport (zero dmsg-server relay), matching what an
 // operator would otherwise do by hand with `tp add --type stcpr`. It
-// is best-effort: a failure (peer not directly reachable, or a
-// standalone dmsgpty-host that isn't a visor and can't peer a
-// transport) is non-fatal — the skynet dial then fails on "no route"
-// and the MultiDialer falls through to dmsg as before.
+// runs under the dial's ctx. Its failure (peer not directly reachable,
+// or a standalone dmsgpty-host that cannot peer a transport) does not
+// stop the dial, but it is part of the error when the dial fails too.
 type skywireDialer struct {
-	ensureTransport func(cipher.PubKey) error
+	ensureTransport func(context.Context, cipher.PubKey) error
 }
 
 // DialStream resolves the skynet networker on every call and dials
@@ -65,13 +63,18 @@ type skywireDialer struct {
 // MultiDialer's joined-error output identifies skynet as the
 // strategy that failed.
 func (d skywireDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
-	// Best-effort: ensure a direct transport exists so skynet can
-	// route over it. Errors are intentionally swallowed — see the
-	// type doc; the dial below (and the MultiDialer's dmsg fallback)
-	// still runs.
+	var tpErr error
 	if d.ensureTransport != nil {
-		_ = d.ensureTransport(pk) //nolint:errcheck // best-effort; skynet dial + dmsg fallback handle the miss
+		tpErr = d.ensureTransport(ctx, pk)
 	}
+	conn, err := d.dialSkynet(ctx, pk, port)
+	if err != nil && tpErr != nil {
+		return nil, fmt.Errorf("no direct transport: %v; skynet: %w", tpErr, err)
+	}
+	return conn, err
+}
+
+func (d skywireDialer) dialSkynet(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	n, err := appnet.ResolveNetworker(appnet.TypeSkynet)
 	if err != nil {
 		return nil, fmt.Errorf("skywire: networker unavailable: %w", err)
@@ -196,11 +199,11 @@ func startSkywirePtyListener(ctx context.Context, pty *pty.Host, localPK cipher.
 // Future strategies (stcpr, sudpr, direct-TCP) prepend or splice in
 // here without revisiting any other call site.
 //
-// ensureTransport is the visor's ensureFastTransport (or nil in
+// ensureTransport is the visor's ensureDirectTransport (or nil in
 // contexts without a transport manager, e.g. tests): threaded into
 // the skynet strategy so it auto-establishes a direct transport
 // before dialing.
-func buildDmsgptyDialer(dmsgC *dmsg.Client, ensureTransport func(cipher.PubKey) error) pty.StreamDialer {
+func buildDmsgptyDialer(dmsgC *dmsg.Client, ensureTransport func(context.Context, cipher.PubKey) error) pty.StreamDialer {
 	return pty.MultiDialer{
 		skynetWaitDialer{
 			dialer:  skywireDialer{ensureTransport: ensureTransport},

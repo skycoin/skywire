@@ -28,6 +28,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/transport"
+	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
@@ -102,6 +103,25 @@ func (v *Visor) TransportRPCCall(remotePK cipher.PubKey, method string, args jso
 // peer from stalling the caller for the full address-resolver
 // retrier budget.
 func (v *Visor) ensureFastTransport(remotePK cipher.PubKey) error {
+	return v.ensureFastTransportCtx(context.Background(), remotePK)
+}
+
+// ensureDirectTransport is ensureFastTransport for a skynet dial that is
+// waiting on it: it tries a peer on our LAN at its local address first, asks
+// the address resolver rather than a cached answer, and ends with ctx.
+func (v *Visor) ensureDirectTransport(ctx context.Context, remotePK cipher.PubKey) error {
+	if v.tpM == nil {
+		return errors.New("transport manager not available yet")
+	}
+	ctx = addrresolver.AskResolver(ctx)
+	err := v.tpM.EnsureLocalTransport(ctx, remotePK)
+	if err == nil || !errors.Is(err, transport.ErrNotLocal) {
+		return err
+	}
+	return v.ensureFastTransportCtx(ctx, remotePK)
+}
+
+func (v *Visor) ensureFastTransportCtx(parent context.Context, remotePK cipher.PubKey) error {
 	if v.tpM == nil {
 		return errors.New("transport manager not available yet")
 	}
@@ -123,7 +143,7 @@ func (v *Visor) ensureFastTransport(remotePK cipher.PubKey) error {
 		if attempt == tptypes.SUDPH && !localSUDPH {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 		_, err := v.tpM.SaveTransport(ctx, remotePK, attempt, transport.LabelAutomatic)
 		cancel()
 		if err == nil {
