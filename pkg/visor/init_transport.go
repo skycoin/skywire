@@ -401,7 +401,7 @@ func (v *Visor) retryStunOnTransientFail(log *logging.Logger) {
 		// Mirrors the default branch of initSudphClient. tpM.InitClient is
 		// safe to call post-init: it locks, registers the client, runs it.
 		log.Info("STUN: lazy-starting SUDPH transport client now that STUN succeeded")
-		v.tpM.InitClient(ctx, types.SUDPH, v.conf.Transport.SudphPort)
+		v.sudphStart(ctx, log)
 		return
 	}
 }
@@ -434,10 +434,23 @@ func initSudphClient(ctx context.Context, v *Visor, log *logging.Logger) error {
 			// detection later succeeds.
 			log.Warnf("SUDPH transport wont be available yet: STUN detection failed (%v); will retry in background", sc.NATType.String())
 		default:
-			v.tpM.InitClient(ctx, types.SUDPH, v.conf.Transport.SudphPort)
+			v.sudphStart(ctx, log)
 		}
 	}
 	return nil
+}
+
+// sudphStart starts the sudph client. A visor that is not public and does not
+// autoconnect defers it to its first sudph dial instead: a bound client lists
+// the visor for every autoconnecting visor's sudph phase, and on a phone the
+// transports they open keep the radio awake (skywire-specs 25, phase 3).
+func (v *Visor) sudphStart(ctx context.Context, log *logging.Logger) {
+	if !v.conf.Public && !v.conf.Transport.PublicAutoconnect {
+		log.Info("sudph transport client starts on the first sudph dial, as this visor does not autoconnect")
+		v.tpM.ClientDeferToDial(ctx, types.SUDPH, v.conf.Transport.SudphPort)
+		return
+	}
+	v.tpM.InitClient(ctx, types.SUDPH, v.conf.Transport.SudphPort)
 }
 
 func initStcprClient(ctx context.Context, v *Visor, log *logging.Logger) error {
@@ -980,6 +993,9 @@ func (v *Visor) startPublicAutoconnectInternal(ctx context.Context, log *logging
 // StartPublicAutoconnect starts public autoconnect if not already running.
 func (v *Visor) StartPublicAutoconnect() error {
 	log := v.MasterLogger().PackageLogger("public_autoconnect")
+	if v.tpM != nil {
+		v.tpM.ClientStartDeferred(types.SUDPH)
+	}
 	return v.startPublicAutoconnectInternal(context.Background(), log)
 }
 

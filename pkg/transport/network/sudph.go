@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	kcp "github.com/0magnet/kcp-go/v5"
@@ -39,6 +40,9 @@ type sudphClient struct {
 	// (see udpDemux). nil = bind a dedicated socket (default / per-type-port).
 	// sudph's internal pfilter still wraps it exactly as it wraps a real socket.
 	sharedConn net.PacketConn
+	// bound is closed once the address resolver has taken the binding.
+	bound     chan struct{}
+	boundOnce sync.Once
 }
 
 // makeSudphClient is the build-tagged SUDPH constructor used by MakeClient. The
@@ -49,7 +53,7 @@ func makeSudphClient(resolved *resolvedClient, port int) (Client, error) { //nol
 }
 
 func newSudph(resolved *resolvedClient, port int) Client {
-	client := &sudphClient{resolvedClient: resolved, port: port}
+	client := &sudphClient{resolvedClient: resolved, port: port, bound: make(chan struct{})}
 	client.netType = types.SUDPH
 	return client
 }
@@ -119,6 +123,7 @@ func (c *sudphClient) listen() (net.Listener, error) {
 	}
 
 	c.log.Debugf("Successfully bound sudph to port %s", localPort)
+	c.boundOnce.Do(func() { close(c.bound) })
 
 	go c.acceptAddresses(c.sudphVisorsConn, addrCh)
 	return kcp.ServeConn(nil, 0, 0, pushPacketConn(c.sudphVisorsConn))
@@ -347,3 +352,17 @@ func pushPacketConn(c net.PacketConn) net.PacketConn {
 }
 
 var _ PushSource = (*kcp.UDPSession)(nil)
+
+// WaitBound blocks until the address resolver has taken this client's
+// binding, which a dial needs, or until ctx ends.
+func (c *sudphClient) WaitBound(ctx context.Context) error {
+	if c.bound == nil {
+		return nil
+	}
+	select {
+	case <-c.bound:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("sudph: no address resolver binding yet: %w", ctx.Err())
+	}
+}
