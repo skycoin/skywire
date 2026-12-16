@@ -8,6 +8,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+`skywire cli pty start` takes `--transport skynet`. Its default auto
+tries skynet first, as before, but now gives up on skynet after 5
+seconds and uses dmsg, where it could wait much longer. `pty start
+--remote-user` now honors `--rpc`.
+
 A skynet forward falls back to dmsg. `skywire cli skynet start` takes
 `--transport auto|skynet|dmsg`, and auto, the default, sends a connection
 over dmsg when no skynet route comes up within 5 seconds, as happens behind

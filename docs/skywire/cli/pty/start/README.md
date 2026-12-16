@@ -18,7 +18,7 @@ skywire cli pty start <pk>
       --rpc string                RPC server address (default "localhost:3435")
   -s, --sk cipher.SecKey          local secret key for the --via direct-TCP path's noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
       --standalone[=true|false]   connect to the dmsgpty host's own CLI socket (pty.cliaddr) instead of the visor RPC; needs access to that socket
-      --transport string          transport: auto (dmsg through the local visor) | dmsg (same path) | tcp (direct-TCP, needs a host:port target); skynet is exec-only (default "auto")
+      --transport string          transport: auto (the local visor tries skynet for 5s, then dmsg) | skynet | dmsg (both through the local visor) | tcp (direct-TCP, needs a host:port target) (default "auto")
       --via string                bypass local visor + dial remote dmsgpty-host's direct-TCP listener: tcp://<pk>@<host>:<port>
       --via-visor[=true|false]    borrow local visor's secret key from /opt/skywire/skywire.json for the --via noise handshake (--sk wins if set)
       --visor-key[=true|false]    borrow the local visor's SK from /opt/skywire/skywire.json for the tcp noise handshake (default false: opt-in; --sk wins)

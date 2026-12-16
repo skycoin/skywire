@@ -5,14 +5,38 @@
 package visor
 
 import (
+	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/routing"
+	"github.com/skycoin/skywire/pkg/skynet"
 )
+
+// blockingStreamDialer dials nothing until its ctx ends.
+type blockingStreamDialer struct{}
+
+func (blockingStreamDialer) DialStream(ctx context.Context, _ cipher.PubKey, _ uint16) (net.Conn, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSkynetWaitDialer_GivesUpAfterWait(t *testing.T) {
+	d := skynetWaitDialer{dialer: blockingStreamDialer{}, wait: 50 * time.Millisecond}
+	start := time.Now()
+	conn, err := d.DialStream(context.Background(), cipher.PubKey{}, 22)
+	if err == nil {
+		_ = conn.Close() //nolint:errcheck
+		t.Fatal("DialStream succeeded on a dialer that never connects")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("DialStream took %s, want about the 50ms wait", took)
+	}
+}
 
 // fakeAppnetConn is a net.Conn whose RemoteAddr returns an
 // appnet.Addr — what SkywireConn would return in production. Only
@@ -80,8 +104,15 @@ func TestBuildDmsgptyDialer_SkywireFirstDmsgFallback(t *testing.T) {
 	if len(chain) != 2 {
 		t.Fatalf("chain length = %d, want 2 (skywire + dmsg)", len(chain))
 	}
-	if _, ok := chain[0].(skywireDialer); !ok {
-		t.Errorf("chain[0] = %T, want skywireDialer (transport-aware must come first)", chain[0])
+	first, ok := chain[0].(skynetWaitDialer)
+	if !ok {
+		t.Fatalf("chain[0] = %T, want skynetWaitDialer", chain[0])
+	}
+	if _, ok := first.dialer.(skywireDialer); !ok {
+		t.Errorf("chain[0].dialer = %T, want skywireDialer (transport-aware must come first)", first.dialer)
+	}
+	if first.wait != skynet.DefaultSkynetWait {
+		t.Errorf("chain[0].wait = %s, want %s", first.wait, skynet.DefaultSkynetWait)
 	}
 	// chain[1] is the dmsg adapter (unexported type in dmsgpty);
 	// asserting on type name isn't useful — just confirm it's
