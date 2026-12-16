@@ -1,5 +1,6 @@
 //go:build android
 
+// Package androidenv pkg/androidenv/process_android.go c0-com-util
 package androidenv
 
 import (
