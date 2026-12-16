@@ -20,10 +20,12 @@ import (
 
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"github.com/pkg/sftp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 )
 
 func TestMountOwnerLookup(t *testing.T) {
@@ -298,4 +300,115 @@ func TestRemoteRootFallback(t *testing.T) {
 			require.Equal(t, tc.want, r.remoteRoot)
 		})
 	}
+}
+
+// TestSftpHandleWriteSendsChunksAtOnce checks that one FUSE write sends all
+// its sftp chunks before the first answer, so it costs one round trip and not
+// one per 32 KiB packet. The peer's answers are held until it has them all.
+func TestSftpHandleWriteSendsChunksAtOnce(t *testing.T) {
+	remote := t.TempDir()
+	var sent atomic.Int64
+	var hold atomic.Bool
+	dial := func() (io.ReadWriteCloser, error) {
+		client, local := net.Pipe()
+		peer, server := net.Pipe()
+		t.Cleanup(func() { _ = client.Close(); _ = peer.Close() }) //nolint:errcheck
+		srv, err := sftp.NewServer(server)
+		if err != nil {
+			return nil, err
+		}
+		go srv.Serve() //nolint:errcheck
+		toPeer := make(chan []byte, 1024)
+		go func() {
+			defer close(toPeer)
+			for {
+				buf := make([]byte, 64<<10)
+				n, err := local.Read(buf)
+				if err != nil {
+					return
+				}
+				sent.Add(int64(n))
+				toPeer <- buf[:n]
+			}
+		}()
+		go func() {
+			for b := range toPeer {
+				if _, err := peer.Write(b); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			buf := make([]byte, 64<<10)
+			for {
+				n, err := peer.Read(buf)
+				if err != nil {
+					_ = local.Close() //nolint:errcheck
+					return
+				}
+				for hold.Load() {
+					time.Sleep(time.Millisecond)
+				}
+				if _, err := local.Write(buf[:n]); err != nil {
+					return
+				}
+			}
+		}()
+		return client, nil
+	}
+	r := &sftpRoot{remoteRoot: remote, dial: dial}
+	_, _, err := r.session()
+	require.NoError(t, err)
+	defer r.close()
+
+	file := filepath.Join(remote, "w.bin")
+	h, err := r.openFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	require.NoError(t, err)
+	data := make([]byte, mountMaxWrite)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	before := sent.Load()
+	hold.Store(true)
+	type written struct {
+		n     uint32
+		errno syscall.Errno
+	}
+	done := make(chan written, 1)
+	go func() {
+		n, errno := h.Write(context.Background(), data, 0)
+		done <- written{n, errno}
+	}()
+	pipelined := assert.Eventually(t, func() bool { return sent.Load()-before >= int64(len(data)) }, 5*time.Second, 10*time.Millisecond,
+		"the client waited for an answer before sending the next chunk")
+	hold.Store(false)
+	w := <-done
+	require.True(t, pipelined)
+	require.Equal(t, syscall.Errno(0), w.errno)
+	require.Equal(t, uint32(mountMaxWrite), w.n)
+	require.Equal(t, syscall.Errno(0), h.Fsync(context.Background(), 0), "fsync on a peer without fsync@openssh.com")
+	require.Equal(t, syscall.Errno(0), h.Release(context.Background()))
+	got, err := os.ReadFile(file) //nolint:gosec // test temp dir
+	require.NoError(t, err)
+	require.Equal(t, data, got)
+}
+
+func TestMountTransportShown(t *testing.T) {
+	conn := struct{ io.ReadWriteCloser }{}
+	require.Empty(t, mountTransportShown(conn))
+	cases := []struct {
+		transport string
+		routed    bool
+		want      string
+	}{
+		{"dmsg", false, "dmsg"},
+		{"skynet", false, "skynet direct"},
+		{"skynet", true, "skynet route"},
+	}
+	for _, tc := range cases {
+		ct := ptyfsdocuments.ConnTransport{Transport: tc.transport, Routed: tc.routed}
+		require.Equal(t, tc.want, mountTransportShown(ct))
+	}
+	bridged := bridgeConnTransport{ptyfsdocuments.ConnTransport{Transport: "skynet"}}
+	require.Equal(t, "skynet", mountTransportShown(bridged))
 }

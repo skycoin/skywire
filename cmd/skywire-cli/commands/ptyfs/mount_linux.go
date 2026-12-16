@@ -47,6 +47,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgboot"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
+	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -255,6 +256,10 @@ var umountCmd = &cobra.Command{
 	},
 }
 
+// mountMaxWrite is the largest FUSE read or write the mount asks for, the
+// kernel's default fs.fuse.max_pages_limit of 256 pages.
+const mountMaxWrite = 1 << 20
+
 // mountOptions are the per-mount settings runMount reads.
 type mountOptions struct {
 	remoteRoot        string
@@ -308,6 +313,13 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 			_ = conn.Close() //nolint:errcheck,gosec
 			return nil, err
 		}
+		if tn, ok := conn.(interface{ TransportName() string }); ok {
+			ct := ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: tn.TransportName()}
+			if tr, ok := conn.(interface{ TransportRouted() bool }); ok {
+				ct.Routed = tr.TransportRouted()
+			}
+			rwc = ct
+		}
 		return rwc, nil
 	}
 	mo := mountOptions{remoteRoot: m.RemoteRoot, readOnly: m.ReadOnly, attrTTL: time.Second, entryTTL: time.Second, localUser: m.LocalUser}
@@ -352,6 +364,9 @@ func runMount(
 		EntryTimeout: &mo.entryTTL,
 	}
 	opts.MountOptions.Debug = mo.debug
+	// Larger FUSE writes carry more concurrent sftp chunks per round trip.
+	// go-fuse lowers it to the kernel's fs.fuse.max_pages_limit.
+	opts.MountOptions.MaxWrite = mountMaxWrite
 	opts.MountOptions.Name = "skywire-ptyfs"
 	opts.MountOptions.FsName = rPK.String()
 	if mo.readOnly {
@@ -367,7 +382,10 @@ func runMount(
 	if err != nil {
 		return fmt.Errorf("ptyfs: FUSE mount %s: %w", mountpoint, err)
 	}
-	cmdutil.Eprintf("ptyfs: mounted %s -> %s (remote-root=%s)\n", mountpoint, display, root.root.remoteRoot) //nolint:errcheck
+	sr.mu.Lock()
+	transport := sr.transport
+	sr.mu.Unlock()
+	cmdutil.Eprintf("ptyfs: mounted %s -> %s%s (remote-root=%s)\n", mountpoint, display, mountTransportSuffix(transport), root.root.remoteRoot) //nolint:errcheck
 
 	// Either the caller's ctx fires (Ctrl-C) or the kernel unmounts
 	// out from under us (e.g. external `fusermount -u`). Wait for
@@ -448,10 +466,11 @@ type sftpRoot struct {
 	remoteRoot string
 	owner      *fuse.Owner // reported owner of every file, the mounting user by default
 
-	mu       sync.Mutex
-	cli      *sftp.Client
-	received *sftpConnReceived // counts what the current session reads
-	gen      int               // bumped per session
+	mu        sync.Mutex
+	cli       *sftp.Client
+	received  *sftpConnReceived // counts what the current session reads
+	gen       int               // bumped per session
+	transport string            // the current session's transport, "" when unnamed
 }
 
 // sftpConnReceived counts the reads that returned data, so a waiting
@@ -483,7 +502,7 @@ func (r *sftpRoot) session() (*sftp.Client, int, error) {
 	received := &sftpConnReceived{ReadWriteCloser: rwc}
 	// NewClientPipe waits for the peer's version packet with no limit of its own.
 	silent := time.AfterFunc(sftpAnswerTimeout, func() { _ = rwc.Close() }) //nolint:errcheck,gosec
-	c, err := sftp.NewClientPipe(received, received)
+	c, err := sftp.NewClientPipe(received, received, sftpClientOptions()...)
 	if !silent.Stop() {
 		if err == nil {
 			_ = c.Close() //nolint:errcheck,gosec
@@ -496,11 +515,48 @@ func (r *sftpRoot) session() (*sftp.Client, int, error) {
 	}
 	r.cli = c
 	r.received = received
+	r.transport = mountTransportShown(rwc)
 	r.gen++
 	if r.gen > 1 {
-		cmdutil.Eprintln("ptyfs: reconnected to the peer") //nolint:errcheck
+		cmdutil.Eprintf("ptyfs: reconnected to the peer%s\n", mountTransportSuffix(r.transport)) //nolint:errcheck
 	}
 	return c, r.gen, nil
+}
+
+// sftpClientOptions sends the chunks of one FUSE write at once, as the
+// client already does for reads, so a write costs one round trip rather
+// than one per 32 KiB packet. WriteAt still returns only when every chunk
+// is acknowledged, and reports the first failed offset.
+func sftpClientOptions() []sftp.ClientOption {
+	return []sftp.ClientOption{sftp.UseConcurrentWrites(true)}
+}
+
+// mountTransportShown names the transport a session stream went over, ""
+// when the dial did not say.
+func mountTransportShown(rwc io.ReadWriteCloser) string {
+	if tp, ok := rwc.(interface{ TransportPath() string }); ok {
+		return tp.TransportPath()
+	}
+	tn, ok := rwc.(interface{ TransportName() string })
+	if !ok || tn.TransportName() == "" {
+		return ""
+	}
+	name := tn.TransportName()
+	if name != visorconfig.PtyFsMountTransportSkynet {
+		return name
+	}
+	if tr, ok := rwc.(interface{ TransportRouted() bool }); ok && tr.TransportRouted() {
+		return name + " route"
+	}
+	return name + " direct"
+}
+
+// mountTransportSuffix is " over <transport>" for a named transport.
+func mountTransportSuffix(transport string) string {
+	if transport == "" {
+		return ""
+	}
+	return " over " + transport
 }
 
 // silenceWatch drops session gen when the peer sends nothing for
@@ -666,6 +722,9 @@ func (n *sftpNode) childRelPath(name string) string {
 // attrFill copies fi into a, with the mount's owner when it has one.
 func (r *sftpRoot) attrFill(fi os.FileInfo, a *fuse.Attr) {
 	fillAttrFromFileInfo(fi, a)
+	// st_blksize: cp and other copiers size their buffer from it, so each
+	// write fills one FUSE write instead of a quarter of it.
+	a.Blksize = mountMaxWrite
 	if r.owner != nil {
 		a.Owner = *r.owner
 	}
@@ -926,7 +985,19 @@ var (
 	_ fs.FileWriter   = (*sftpHandle)(nil)
 	_ fs.FileReleaser = (*sftpHandle)(nil)
 	_ fs.FileFlusher  = (*sftpHandle)(nil)
+	_ fs.FileFsyncer  = (*sftpHandle)(nil)
 )
+
+// Fsync asks the peer to sync the file when it offers fsync@openssh.com.
+// Every write was already acknowledged, so a peer without it reports success, as sshfs does.
+func (h *sftpHandle) Fsync(_ context.Context, _ uint32) syscall.Errno {
+	err := h.with(func(f *sftp.File) error { return f.Sync() })
+	var status *sftp.StatusError
+	if errors.As(err, &status) && status.FxCode() == sftp.ErrSSHFxOpUnsupported {
+		return 0
+	}
+	return sftpToErrno(err)
+}
 
 // with runs fn on the file, reopening it on a new session if needed.
 func (h *sftpHandle) with(fn func(f *sftp.File) error) error {
@@ -974,7 +1045,7 @@ func (h *sftpHandle) Write(_ context.Context, data []byte, off int64) (uint32, s
 		return err
 	})
 	if err != nil {
-		return uint32(n), sftpToErrno(err) //nolint:gosec // WriteAt returns int <= len(data), FUSE limits per-write to max_write (typically <= 128 KiB)
+		return uint32(n), sftpToErrno(err) //nolint:gosec // WriteAt returns int <= len(data), FUSE limits per-write to max_write (mountMaxWrite)
 	}
 	return uint32(n), 0 //nolint:gosec // same: int n bounded by FUSE max_write
 }
