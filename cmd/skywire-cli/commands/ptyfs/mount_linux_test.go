@@ -4,6 +4,7 @@ package cliptyfs
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"github.com/pkg/sftp"
 	"github.com/stretchr/testify/assert"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 func TestMountOwnerLookup(t *testing.T) {
@@ -411,4 +414,120 @@ func TestMountTransportShown(t *testing.T) {
 	}
 	bridged := bridgeConnTransport{ptyfsdocuments.ConnTransport{Transport: "skynet"}}
 	require.Equal(t, "skynet", mountTransportShown(bridged))
+}
+
+// mountFuseSkip skips a test that needs to mount FUSE as this user.
+func mountFuseSkip(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat("/dev/fuse"); err != nil {
+		t.Skip("no /dev/fuse")
+	}
+	if _, err := exec.LookPath("fusermount"); err != nil && os.Geteuid() != 0 {
+		t.Skip("no fusermount")
+	}
+}
+
+// TestRunMountBusyUnmounts checks that ending a mount that a process still
+// has open takes it off the mount table, so the dir can be mounted again.
+// Before, the plain unmount failed as busy and left a mount that answered
+// every request with EIO.
+func TestRunMountBusyUnmounts(t *testing.T) {
+	mountFuseSkip(t)
+	remote := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(remote, "hello.txt"), []byte("hi"), 0o600))
+	dial := func() (io.ReadWriteCloser, error) {
+		client, server := net.Pipe()
+		srv, err := sftp.NewServer(server)
+		if err != nil {
+			return nil, err
+		}
+		go srv.Serve() //nolint:errcheck
+		return client, nil
+	}
+	dir := t.TempDir()
+	t.Cleanup(func() { _ = mountDetach(dir) }) //nolint:errcheck
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runMount(ctx, dial, cipher.PubKey{}, dir, "test",
+			mountOptions{remoteRoot: remote, attrTTL: time.Second, entryTTL: time.Second})
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "hello.txt"))
+		return err == nil
+	}, 10*time.Second, 50*time.Millisecond)
+	busy, err := os.Open(filepath.Join(dir, "hello.txt")) //nolint:gosec // a file in the test mount
+	require.NoError(t, err)
+	defer busy.Close() //nolint:errcheck
+	cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("mount did not end")
+	}
+	require.False(t, mountInfoPtyfsListed(dir), "a busy mount is still listed at %s", dir)
+	st, err := os.Stat(dir)
+	require.NoError(t, err)
+	require.True(t, st.IsDir())
+}
+
+// ptyfsRootEIO is a mount root that fails every stat, as a pty fs mount whose
+// session is gone does.
+type ptyfsRootEIO struct{ fs.Inode }
+
+func (*ptyfsRootEIO) Getattr(context.Context, fs.FileHandle, *fuse.AttrOut) syscall.Errno {
+	return syscall.EIO
+}
+
+// TestMountStaleClear checks that a pty fs mount that answers EIO is
+// unmounted before the dir is mounted again, and one that answers is kept.
+func TestMountStaleClear(t *testing.T) {
+	mountFuseSkip(t)
+	opts := &fs.Options{}
+	opts.MountOptions.Name = "skywire-ptyfs"
+
+	stale := t.TempDir()
+	t.Cleanup(func() { _ = mountDetach(stale) }) //nolint:errcheck
+	server, err := fs.Mount(stale, &ptyfsRootEIO{}, opts)
+	require.NoError(t, err)
+	defer server.Unmount() //nolint:errcheck
+	require.True(t, mountInfoPtyfsListed(stale))
+	_, err = os.Stat(stale)
+	require.ErrorIs(t, err, syscall.EIO)
+	require.NoError(t, mountStaleClear(stale))
+	require.False(t, mountInfoPtyfsListed(stale))
+	_, err = os.Stat(stale)
+	require.NoError(t, err)
+
+	live := t.TempDir()
+	server, err = fs.Mount(live, &fs.Inode{}, opts)
+	require.NoError(t, err)
+	defer server.Unmount() //nolint:errcheck
+	require.Error(t, mountStaleClear(live))
+	require.True(t, mountInfoPtyfsListed(live))
+
+	require.NoError(t, mountStaleClear(t.TempDir()))
+}
+
+func TestMountInfoPtyfsAt(t *testing.T) {
+	info := "36 35 98:0 / / rw,relatime master:1 - ext4 /dev/root rw\n" +
+		"80 36 0:50 / /home/u/ptysftp/honor\\04070 rw,nosuid,nodev,relatime shared:40 - fuse.skywire-ptyfs 02ab rw,user_id=0,group_id=0\n" +
+		"81 36 0:51 / /home/u/other rw,relatime shared:41 - fuse.sshfs host: rw\n"
+	assert.True(t, mountInfoPtyfsAt(info, "/home/u/ptysftp/honor 70"))
+	assert.False(t, mountInfoPtyfsAt(info, "/home/u/other"))
+	assert.False(t, mountInfoPtyfsAt(info, "/home/u/ptysftp"))
+}
+
+// TestMountRunFailRemovesCreatedDir checks that a mount that fails leaves no
+// dir it created, and keeps a dir that was already there.
+func TestMountRunFailRemovesCreatedDir(t *testing.T) {
+	fail := func() (net.Conn, error) { return nil, errors.New("peer away") }
+	dir := filepath.Join(t.TempDir(), "peer")
+	require.Error(t, MountRun(context.Background(), visorconfig.PtyFsMount{Dir: dir}, fail))
+	require.NoDirExists(t, dir)
+
+	kept := t.TempDir()
+	require.Error(t, MountRun(context.Background(), visorconfig.PtyFsMount{Dir: kept}, fail))
+	require.DirExists(t, kept)
 }
