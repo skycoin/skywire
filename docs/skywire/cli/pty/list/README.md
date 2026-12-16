@@ -13,7 +13,7 @@ skywire cli pty list
 ## Flags
 
 ```
-      --rpc string   RPC server address (default "localhost:3435")
+      --rpc string   RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
 ```
 
 ## Global Flags

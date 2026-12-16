@@ -99,10 +99,10 @@ func init() {
 	)
 
 	// Flags for list command
-	ptyListCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", "localhost:3435", "RPC server address")
+	ptyListCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", clirpc.DefaultRPCAddr, "RPC server address (env: "+clirpc.RPCAddrEnvVar+")")
 
 	// Flags for start command
-	ptyStartCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", "localhost:3435", "RPC server address")
+	ptyStartCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", clirpc.DefaultRPCAddr, "RPC server address (env: "+clirpc.RPCAddrEnvVar+")")
 	ptyStartCmd.PersistentFlags().StringVarP(&ptyPort, "port", "p", "22", "port of remote visor dmsgpty")
 	ptyStartCmd.Flags().StringVar(&ptyVia, "via", "",
 		"bypass local visor + dial remote dmsgpty-host's direct-TCP listener: tcp://<pk>@<host>:<port>")
@@ -120,7 +120,7 @@ func init() {
 	_ = ptyStartCmd.Flags().MarkHidden("via-visor") //nolint:errcheck
 
 	// Flags for exec command
-	ptyExecCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", "localhost:3435", "RPC server address")
+	ptyExecCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", clirpc.DefaultRPCAddr, "RPC server address (env: "+clirpc.RPCAddrEnvVar+")")
 	ptyExecCmd.PersistentFlags().StringVarP(&ptyPort, "port", "p", "22", "port of remote visor dmsgpty")
 	ptyExecCmd.Flags().StringVarP(&ptyExecTimeout, "timeout", "t", "30s", "max command duration (e.g. 30s, 2m); host-side cap is 5m")
 	ptyExecCmd.Flags().StringArrayVarP(&ptyExecEnv, "env", "e", nil, "extra env var KEY=VALUE; repeatable")
@@ -334,6 +334,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 		if err := ptyRemoteUserCheck(ptyExecRemoteUser); err != nil {
 			return err
 		}
+		clirpc.Addr = ptyRpcAddr
 		internal.CheckDirectViaScheme(cmd.Flags(), ptyVia, "a direct noise-TCP target (tcp://<pk>@host:port)")
 		timeout, err := time.ParseDuration(ptyExecTimeout)
 		if err != nil {
