@@ -23,7 +23,7 @@ skywire cli pty fs umount <mountpoint>
       --timeout int        RPC timeout in seconds (0 = unlimited) (default 30)
       --transport string   transport: auto (via-visor, skynet then dmsg) | dmsg | skynet (via-visor) | tcp (direct, needs a <pk>@host:port target); --standalone forces standalone-dmsg (default "auto")
       --tui                browse commands and help interactively
-      --via dmsg://<pk>    remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --via auto://<pk>    remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
       --visor-key          borrow the local visor's SK from /opt/skywire/skywire.json for the tcp noise handshake (default true; --sk wins) (default true)
 ```
 

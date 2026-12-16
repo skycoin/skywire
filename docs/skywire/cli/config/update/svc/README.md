@@ -34,7 +34,7 @@ skywire cli config update svc
       --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
       --tui               browse commands and help interactively
   -u, --user              update config at: $HOME/skywire-config.json
-      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --via auto://<pk>   remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

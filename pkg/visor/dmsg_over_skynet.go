@@ -96,21 +96,28 @@ func (v *Visor) dialDmsgHTTP(ctx context.Context, _, addr string) (net.Conn, err
 		if conn, err := v.dialServiceOverSkynet(ctx, pk, uint16(port)); err == nil {
 			return conn, nil
 		}
-	} else if !v.dmsgSkynet.skynetSkipped(pk) {
-		sctx, scancel := context.WithTimeout(ctx, skynet.DefaultSkynetWait)
-		conn, err := v.dialDmsgOverSkynet(sctx, pk, uint16(port))
-		timedOut := err != nil && sctx.Err() != nil && ctx.Err() == nil
-		scancel()
-		if err == nil {
-			return conn, nil
-		}
-		if timedOut {
-			v.dmsgSkynet.skipSkynet(pk, skynet.DefaultSkynetBackoff)
-		}
+	} else if conn, err := v.dialDmsgOverSkynetBounded(ctx, pk, uint16(port)); err == nil {
+		return conn, nil
 	}
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return v.dmsgC.DialStream(dctx, dmsg.Addr{PK: pk, Port: uint16(port)})
+}
+
+// dialDmsgOverSkynetBounded is dialDmsgOverSkynet that gives up after
+// skynet.DefaultSkynetWait. A peer it timed out on is not tried again for
+// skynet.DefaultSkynetBackoff, so the caller goes to dmsg at once.
+func (v *Visor) dialDmsgOverSkynetBounded(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
+	if v.dmsgSkynet.skynetSkipped(pk) {
+		return nil, errors.New("skynet skipped after a recent timeout")
+	}
+	sctx, cancel := context.WithTimeout(ctx, skynet.DefaultSkynetWait)
+	defer cancel()
+	conn, err := v.dialDmsgOverSkynet(sctx, pk, port)
+	if err != nil && sctx.Err() != nil && ctx.Err() == nil {
+		v.dmsgSkynet.skipSkynet(pk, skynet.DefaultSkynetBackoff)
+	}
+	return conn, err
 }
 
 // dialDmsgOverSkynet reaches pk:port over the visor-relay rather than a

@@ -70,7 +70,7 @@ skywire cli pty shell <pk>@<host>[:<port>] [-- <command> [args...]]
       --json[=true|false]    print output as JSON
       --shape[=true|false]   print the output schema skeleton (zero values, all fields) instead of data
       --tui[=true|false]     browse commands and help interactively
-      --via dmsg://<pk>      remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --via auto://<pk>      remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/rpc"
 	"os"
 	"strconv"
 	"strings"
@@ -29,6 +31,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/skynet"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -55,6 +58,8 @@ var (
 	//     <pk>:DmsgVisorRPCPort
 	//     and bridges bytes back to this CLI (multiplexed onto the
 	//     existing --rpc port via cmux + magic-byte prefix).
+	//   - "auto://<pk>" — skynet:// when the visor answers over it within
+	//     skynet.DefaultSkynetWait, else dmsg://.
 	//   - "skynet://<pk>" — local visor proxies via TransportRPCCall
 	//     (route ID 0 / VisorRPCPacket).
 	//   - "hv://<pk>" (or "hv:<pk>") — local visor, as hypervisor, tunnels
@@ -178,13 +183,16 @@ func viaClient(cmdFlags *pflag.FlagSet, via string, quiet bool) (visorapi.API, e
 	case strings.HasPrefix(via, "skynet://"):
 		rest = strings.TrimPrefix(via, "skynet://")
 		scheme = 1 // bridgeSchemeSkynet
+	case strings.HasPrefix(via, "auto://"):
+		rest = strings.TrimPrefix(via, "auto://")
+		scheme = viaSchemeAuto
 	case strings.HasPrefix(via, "hv:"):
 		rest = strings.TrimPrefix(strings.TrimPrefix(via, "hv:"), "//")
 		scheme = 2 // bridgeSchemeHypervisor
 	default:
 		if !quiet {
 			internal.PrintError(cmdFlags, fmt.Errorf(
-				"--via must be dmsg://<pk>[:<port>], skynet://<pk> or hv://<pk>; got %q", via))
+				"--via must be auto://<pk>, dmsg://<pk>[:<port>], skynet://<pk> or hv://<pk>; got %q", via))
 		}
 		return nil, fmt.Errorf("unsupported --via scheme: %q", via)
 	}
@@ -208,7 +216,47 @@ func viaClient(cmdFlags *pflag.FlagSet, via string, quiet bool) (visorapi.API, e
 		}
 		port = uint16(p)
 	}
+	if scheme == viaSchemeAuto {
+		return viaAutoClient(cmdFlags, pkStr, port, quiet)
+	}
 	return bridgeClient(cmdFlags, scheme, pkStr, port, quiet)
+}
+
+// viaSchemeAuto marks auto:// in viaClient. It never goes on the wire.
+const viaSchemeAuto byte = 255
+
+// viaAutoClient reaches the visor over skynet:// when it answers a probe call
+// within skynet.DefaultSkynetWait, and otherwise over dmsg://.
+func viaAutoClient(cmdFlags *pflag.FlagSet, pkStr string, port uint16, quiet bool) (visorapi.API, error) {
+	var remotePK cipher.PubKey
+	if err := remotePK.UnmarshalText([]byte(pkStr)); err != nil {
+		if !quiet {
+			internal.PrintError(cmdFlags, fmt.Errorf("invalid PK after scheme: %w", err))
+		}
+		return nil, err
+	}
+	if err := viaSkynetProbe(remotePK); err == nil {
+		return bridgeClient(cmdFlags, 1, pkStr, port, quiet)
+	} else if !quiet {
+		logger.WithError(err).Infof("Using dmsg for --via: no skynet answer within %s", skynet.DefaultSkynetWait)
+	}
+	return bridgeClient(cmdFlags, 0, pkStr, port, quiet)
+}
+
+// viaSkynetProbe makes one Uptime call to remotePK over skynet://. An error
+// the remote visor sends back still proves the route works.
+func viaSkynetProbe(remotePK cipher.PubKey) error {
+	conn, err := BridgeConn(1, remotePK, skyenv.DmsgVisorRPCPort)
+	if err != nil {
+		return err
+	}
+	probe := visorapi.NewRPCClient(logger, conn, visorapi.RPCPrefix, skynet.DefaultSkynetWait)
+	defer conn.Close() //nolint:errcheck
+	_, err = probe.Uptime()
+	if _, ok := errors.AsType[rpc.ServerError](err); ok {
+		return nil
+	}
+	return err
 }
 
 // bridgeClient dials the local visor's CLI RPC port (default

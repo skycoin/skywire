@@ -152,7 +152,7 @@ func handleBridgeConn(ctx context.Context, log *logging.Logger, tcpConn net.Conn
 		// is reached over it, as DmsgHTTP does: the pty host, sftp and scp
 		// listen on skynet at the same port. dmsg servers are the fallback.
 		if !v.isDmsgServiceKey(targetPK) {
-			if conn, serr := v.dialDmsgOverSkynet(ctx, targetPK, targetPort); serr == nil {
+			if conn, serr := v.dialDmsgOverSkynetBounded(ctx, targetPK, targetPort); serr == nil {
 				stream = conn
 				break
 			}
