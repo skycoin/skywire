@@ -8,6 +8,15 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.127
+
+An Android 10 phone can now share its storage over a pty fs mount. The
+app manifest sets requestLegacyExternalStorage, and below Android 11
+the app asks for the storage permission at start, as does `skywire
+android files-access`. When the phone still may not list its shared
+storage, pty fs mount and the documents provider fall back to the
+peer's working folder and say why (#6672).
+
 ## 1.3.126
 
 The Android app no longer closes itself on Android 10 and 11. At start
