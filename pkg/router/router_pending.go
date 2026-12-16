@@ -48,10 +48,12 @@ type pendingPackets struct {
 	mu     sync.Mutex
 	byDesc map[routing.RouteDescriptor][]pendingPacket
 	total  int
+	// parked wakes runSweep, which sleeps while nothing is parked.
+	parked chan struct{}
 }
 
 func newPendingPackets() *pendingPackets {
-	return &pendingPackets{byDesc: make(map[routing.RouteDescriptor][]pendingPacket)}
+	return &pendingPackets{byDesc: make(map[routing.RouteDescriptor][]pendingPacket), parked: make(chan struct{}, 1)}
 }
 
 // park stores pkt for desc until the route group registers (take) or the TTL
@@ -65,6 +67,10 @@ func (p *pendingPackets) park(desc routing.RouteDescriptor, pkt routing.Packet, 
 	}
 	p.byDesc[desc] = append(p.byDesc[desc], pendingPacket{pkt: pkt, deadline: now.Add(pendingPacketTTL)})
 	p.total++
+	select {
+	case p.parked <- struct{}{}:
+	default:
+	}
 	return true
 }
 
@@ -106,20 +112,33 @@ func (p *pendingPackets) sweep(now time.Time) int {
 	return dropped
 }
 
-// runSweep periodically drops expired parked packets until ctx is done. Parked
+// runSweep periodically drops expired parked packets until ctx is done, and
+// sleeps while nothing is parked. Parked
 // frames are normally taken within milliseconds (on route-group registration);
 // the sweep only reclaims frames for descriptors that never register.
 func (p *pendingPackets) runSweep(ctx context.Context, log *logging.Logger) {
-	t := time.NewTicker(pendingSweepInterval)
-	defer t.Stop()
 	for {
+		if p.empty() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.parked:
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-t.C:
+		case now := <-time.After(pendingSweepInterval):
 			if n := p.sweep(now); n > 0 && log != nil {
 				log.WithField("dropped", n).Debug("Dropped parked packets whose route group never registered")
 			}
 		}
 	}
+}
+
+// empty reports whether nothing is parked.
+func (p *pendingPackets) empty() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.total == 0
 }

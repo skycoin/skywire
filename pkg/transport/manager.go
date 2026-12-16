@@ -251,8 +251,7 @@ func (tm *Manager) Serve(ctx context.Context) {
 	// for cleanup, reconnect, re-registration, deferred deletion, and
 	// transport-maintenance goroutines (the latter replaces what used
 	// to be 2 goroutines per ManagedTransport)
-	tm.wg.Add(7)
-	go tm.cleanupTransports(ctx)
+	tm.wg.Add(6)
 	go tm.runReconnectPersistent(ctx)
 	go tm.runReRegisterTransports(ctx)
 	go tm.runDeferredDeletions(ctx)
@@ -298,6 +297,7 @@ func (tm *Manager) runTransportMaintenance(ctx context.Context) {
 		case <-logTicker.C:
 			tm.recordAllTransportLogs()
 		case <-pingTicker.C:
+			tm.cleanupTransports()
 			tm.pingDueTransports(tick)
 			tick++
 		case <-bwProbeTicker.C:
@@ -1121,41 +1121,22 @@ func (tm *Manager) acceptTransports(ctx context.Context, lis network.Listener, t
 	}
 }
 
-func (tm *Manager) cleanupTransports(ctx context.Context) {
-	defer tm.wg.Done()
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			tm.mx.Lock()
-			var toDelete []*ManagedTransport
-			for _, tp := range tm.tps {
-				if tp.Closed() {
-					toDelete = append(toDelete, tp)
-				}
-			}
-			for _, tp := range toDelete {
-				delete(tm.tps, tp.Entry.ID)
-			}
-			tm.mx.Unlock()
-			if len(toDelete) > 0 {
-				tm.Logger.Debugf("Deleted %d unused transport entries", len(toDelete))
-			}
-		// Both cancellations end the loop. ctx.Done() previously had an empty
-		// body and no return, which is a busy-wait: a canceled context's
-		// channel stays ready forever, so this select spun as fast as the
-		// scheduler would run it from the moment ctx was canceled until
-		// Manager.Close() closed tm.done. Those are separate signals —
-		// Visor.Suspend cancels the network context first (api_suspend.go) and
-		// only then walks the close stack — so the spin covers the whole
-		// teardown window, and lasts indefinitely for any caller that cancels
-		// the serve context without going on to close the manager.
-		case <-ctx.Done():
-			return
-		case <-tm.done:
-			return
+// cleanupTransports drops closed transports from the map. It runs on the
+// maintenance loop's ping tick so an idle visor wakes once a second, not twice.
+func (tm *Manager) cleanupTransports() {
+	tm.mx.Lock()
+	var toDelete []*ManagedTransport
+	for _, tp := range tm.tps {
+		if tp.Closed() {
+			toDelete = append(toDelete, tp)
 		}
+	}
+	for _, tp := range toDelete {
+		delete(tm.tps, tp.Entry.ID)
+	}
+	tm.mx.Unlock()
+	if len(toDelete) > 0 {
+		tm.Logger.Debugf("Deleted %d unused transport entries", len(toDelete))
 	}
 }
 

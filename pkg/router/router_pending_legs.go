@@ -53,10 +53,12 @@ type pendingLegs struct {
 	mu     sync.Mutex
 	byDesc map[routing.RouteDescriptor][]pendingLeg
 	total  int
+	// parked wakes runSweep, which sleeps while nothing is parked.
+	parked chan struct{}
 }
 
 func newPendingLegs() *pendingLegs {
-	return &pendingLegs{byDesc: make(map[routing.RouteDescriptor][]pendingLeg)}
+	return &pendingLegs{byDesc: make(map[routing.RouteDescriptor][]pendingLeg), parked: make(chan struct{}, 1)}
 }
 
 // park stores an aux leg's rules for desc until the route group registers
@@ -70,6 +72,10 @@ func (p *pendingLegs) park(desc routing.RouteDescriptor, rules routing.EdgeRules
 	}
 	p.byDesc[desc] = append(p.byDesc[desc], pendingLeg{rules: rules, deadline: now.Add(pendingLegTTL)})
 	p.total++
+	select {
+	case p.parked <- struct{}{}:
+	default:
+	}
 	return true
 }
 
@@ -111,20 +117,33 @@ func (p *pendingLegs) sweep(now time.Time) int {
 	return dropped
 }
 
-// runSweep periodically drops expired buffered legs until ctx is done. Buffered
+// runSweep periodically drops expired buffered legs until ctx is done, and
+// sleeps while nothing is buffered. Buffered
 // legs are normally taken within the setup window (on route-group registration);
 // the sweep only reclaims legs for descriptors that never register.
 func (p *pendingLegs) runSweep(ctx context.Context, log *logging.Logger) {
-	t := time.NewTicker(pendingSweepInterval)
-	defer t.Stop()
 	for {
+		if p.empty() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.parked:
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-t.C:
+		case now := <-time.After(pendingSweepInterval):
 			if n := p.sweep(now); n > 0 && log != nil {
 				log.WithField("dropped", n).Debug("Dropped buffered aux mux legs whose route group never registered")
 			}
 		}
 	}
+}
+
+// empty reports whether nothing is parked.
+func (p *pendingLegs) empty() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.total == 0
 }
