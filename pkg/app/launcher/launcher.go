@@ -746,6 +746,10 @@ func (l *AppLauncher) pidFile() (*os.File, error) {
 }
 
 func (l *AppLauncher) persistPID(appName string, pid appcommon.ProcID) error {
+	if pid <= 0 {
+		// An app run in-process has no process of its own to kill later.
+		return nil
+	}
 	log := l.log.
 		WithField("func", "persistPID").
 		WithField("app_name", appName).
@@ -810,6 +814,11 @@ func (l *AppLauncher) killHangingProcesses() error {
 }
 
 func (l *AppLauncher) killHangingProc(appName string, pid int) {
+	if pid <= 0 {
+		// Older pid files list in-process apps as 0. os.FindProcess(0) checks
+		// pidfd first, which kills the whole app before Android 12.
+		return
+	}
 	log := l.log.WithField("app_name", appName).WithField("pid", pid)
 
 	p, err := os.FindProcess(pid)
@@ -865,6 +874,9 @@ func (l *AppLauncher) killApp(appName string) error {
 }
 
 func (l *AppLauncher) killArbitraryProc(appName string, pid int) {
+	if pid <= 0 {
+		return // an in-process app; see killHangingProc
+	}
 	log := l.log.WithField("app_name", appName).WithField("pid", pid)
 
 	p, err := os.FindProcess(pid)
