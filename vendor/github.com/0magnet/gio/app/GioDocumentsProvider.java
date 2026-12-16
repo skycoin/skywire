@@ -163,7 +163,17 @@ public final class GioDocumentsProvider extends DocumentsProvider {
 		ensureLoaded();
 		MatrixCursor c = new MatrixCursor(projection != null ? projection : DOCUMENT_COLUMNS);
 		try {
-			JSONObject a = answer(nativeChildren(parentDocumentId));
+			JSONObject a;
+			try {
+				a = answer(nativeChildren(parentDocumentId));
+			} catch (FileNotFoundException e) {
+				// The picker shows EXTRA_ERROR in the folder, where a thrown
+				// error shows only "Content can't be loaded".
+				Bundle extras = new Bundle();
+				extras.putString(DocumentsContract.EXTRA_ERROR, e.getMessage());
+				c.setExtras(extras);
+				a = new JSONObject().put("children", new JSONArray());
+			}
 			JSONArray children = a.getJSONArray("children");
 			for (int i = 0; i < children.length(); i++) {
 				addDocument(c, children.getJSONObject(i));
