@@ -223,6 +223,34 @@ func (r *router) serveTransportManager(ctx context.Context) {
 	}
 }
 
+// setupProbeWait is how long a refused setup connection is watched for a
+// request before it is closed.
+const setupProbeWait = 2 * time.Second
+
+// refuseSetup closes a setup connection from a key that is neither a setup
+// node nor a direct peer, without serving it. The visor's self probe and a
+// managed visor probing its hypervisor open this port and close it unwritten,
+// so only a connection that sends a request is reported as untrusted.
+func (r *router) refuseSetup(conn net.Conn, remotePK cipher.PubKey) {
+	probe := setupConnProbe(conn, setupProbeWait)
+	closeErr := conn.Close()
+	log := r.logger.WithField("remote_pk", remotePK).WithField("close_err", closeErr)
+	if probe {
+		log.Debug("Closed a probe of the setup port")
+		return
+	}
+	log.Warn("Closing conn from untrusted setup node")
+}
+
+// setupConnProbe reports whether the remote closed conn within wait without
+// sending anything.
+func setupConnProbe(conn net.Conn, wait time.Duration) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(wait)) //nolint:errcheck
+	n, err := conn.Read(make([]byte, 1))
+	var ne net.Error
+	return n == 0 && err != nil && !(errors.As(err, &ne) && ne.Timeout())
+}
+
 func (r *router) serveSetup() {
 	for {
 		// Check shutdown before blocking on AcceptStream
@@ -250,10 +278,7 @@ func (r *router) serveSetup() {
 			continue
 		}
 		if !r.SetupIsTrusted(remotePK) {
-			closeErr := conn.Close()
-			r.logger.WithField("remote_pk", remotePK).
-				WithField("close_err", closeErr).
-				Warn("Closing conn from untrusted setup node")
+			go r.refuseSetup(conn, remotePK)
 			continue
 		}
 

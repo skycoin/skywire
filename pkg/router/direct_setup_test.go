@@ -141,6 +141,23 @@ func TestDirectSetup_RefusesWhatIsNotADirectRoute(t *testing.T) {
 	require.Empty(t, b.accept)
 }
 
+// A connection closed unwritten is a probe of the setup port. One that sends a
+// request, or stays open and silent, is a refused setup attempt.
+func TestSetupConnProbe(t *testing.T) {
+	cliConn, srvConn := net.Pipe()
+	require.NoError(t, cliConn.Close())
+	require.True(t, setupConnProbe(srvConn, time.Second))
+
+	cliConn, srvConn = net.Pipe()
+	go func() { _, _ = cliConn.Write([]byte("setup request")) }() //nolint:errcheck
+	require.False(t, setupConnProbe(srvConn, time.Second))
+	_ = cliConn.Close() //nolint:errcheck
+
+	cliConn, srvConn = net.Pipe()
+	require.False(t, setupConnProbe(srvConn, 50*time.Millisecond))
+	_ = cliConn.Close() //nolint:errcheck
+}
+
 // A peer that predates direct setup closes the setup connection unanswered,
 // and only that marks it for the setup node.
 func TestRefusedDirectSetup(t *testing.T) {
