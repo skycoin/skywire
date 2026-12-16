@@ -108,6 +108,10 @@ skywire cli --via dmsg://<pk> visor app log skysocks-client beginning
 when a direct path exists; prefer `dmsg://` for NAT-bound targets.
 `--rpc dmsg://<pk>` / `--rpc skynet://<pk>` are accepted as aliases.
 
+`--via auto://<pk>` tries `skynet://` first. If the target does not
+answer over skynet within 5 seconds, the command goes over `dmsg://`.
+`dmsg://` and `skynet://` keep their meaning and never switch.
+
 ### The diagnosis session
 
 The shape that replaces poking at a device's GUI — one terminal

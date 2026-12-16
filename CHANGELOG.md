@@ -15,6 +15,12 @@ give up on skynet for a peer after 5 seconds instead of 20, and skip
 it for a minute after a timeout. A request to the visor's own key is
 served in process.
 
+`skywire cli --via auto://<pk>` reaches a remote visor over skynet when
+it answers within 5 seconds, and over dmsg otherwise. `dmsg://` and
+`skynet://` keep their meaning. The skynet try that `--via dmsg://`
+makes before its dmsg stream now gives up after 5 seconds, as DmsgHTTP
+does.
+
 The visor's hourly conf service refresh, its reward survey push and the
 hypervisor's network view now reach their deployment service over a
 skynet transport to the service's host when there is one, as DmsgHTTP
