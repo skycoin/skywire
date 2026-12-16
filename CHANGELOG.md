@@ -8,47 +8,81 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.124
+
+Skynet comes first in more places. `skywire cli pty start`, `dmsg scp`,
+`dmsg cat`, the visor's deployment service fetches, `.dmsg` browsing and
+the new `--via auto://<pk>` try a skynet transport for up to 5 seconds and
+then use dmsg (#6655, #6656, #6658, #6659, #6660). A skynet forward falls
+back to dmsg when no skynet route comes up (#6649).
+
 A `.dmsg` site opened through the visor's browse origin now goes over a
 skynet transport to the peer, or through a visor that has one, before
 it uses a dmsg server. DmsgHTTP and the other users of that dialer now
 give up on skynet for a peer after 5 seconds instead of 20, and skip
 it for a minute after a timeout. A request to the visor's own key is
-served in process.
+served in process (#6659).
 
 `skywire cli --via auto://<pk>` reaches a remote visor over skynet when
 it answers within 5 seconds, and over dmsg otherwise. `dmsg://` and
 `skynet://` keep their meaning. The skynet try that `--via dmsg://`
 makes before its dmsg stream now gives up after 5 seconds, as DmsgHTTP
-does.
+does (#6660).
 
 The visor's hourly conf service refresh, its reward survey push and the
 hypervisor's network view now reach their deployment service over a
 skynet transport to the service's host when there is one, as DmsgHTTP
-does, and use dmsg otherwise. They used dmsg only.
+does, and use dmsg otherwise. They used dmsg only (#6658).
 
 `skywire cli dmsg scp` and `dmsg cat` now try skynet first. Their
 default auto asked the local visor for a dmsg stream. It now asks the
 visor to try skynet for up to 5 seconds and then dmsg. A visor that
 predates this gets the old dmsg request. `dmsg cat --verbose` shows
-which path carried the stream.
+which path carried the stream (#6656).
 
 `skywire cli pty start` takes `--transport skynet`. Its default auto
 tries skynet first, as before, but now gives up on skynet after 5
 seconds and uses dmsg, where it could wait much longer. `pty start
---remote-user` now honors `--rpc`.
+--remote-user` now honors `--rpc` (#6655).
 
 A skynet forward falls back to dmsg. `skywire cli skynet start` takes
 `--transport auto|skynet|dmsg`, and auto, the default, sends a connection
 over dmsg when no skynet route comes up within 5 seconds, as happens behind
 double NAT. `skynet srv` now serves its ports over dmsg too and enforces
 its `--whitelist`, which it used to ignore, on both paths. `skynet status`
-and status.skywire show which path the connections took.
+and status.skywire show which path the connections took (#6649).
 
 Contacts are names in the resolving proxies, SkyDNS and the desk browser.
 A contact named myhomeserver with one skywire key is myhomeserver.dmsg and
 myhomeserver.skynet, and `skywire cli contacts set myhomeserver --service
 jellyfin=8096` makes jellyfin.myhomeserver.dmsg reach port 8096. The names
-stay on the visor, and home.skynet lists them for its own user.
+stay on the visor, and home.skynet lists them for its own user (#6648).
+
+Browsing a pty fs mount in the Android Files app no longer shows "Skywire
+is not responding". Provider calls now finish within the Files app's 20
+second limit, and a stalled session no longer wedges the mount (#6654).
+A mount that falls back from skynet to dmsg logs the skynet error at Info
+(#6657).
+
+A visor no longer logs "Closing conn from untrusted setup node" for its own
+setup port self probe or for a managed visor's probe. A connection closed
+without writing is logged at debug as a probe (#6653).
+
+The skychat app serves the same chat page as the hypervisor chat tab, and
+the old standalone page is gone. The page gained file sending with drop
+and paste, export and import, a new contact form, browser notifications,
+pairing with QR codes, voice and video messages, ringback tones, the room
+catalog and the call log (#6638, #6639, #6640, #6645). Without `--persist`
+skychat keeps history in memory (#6642). A group file whose extension has
+capitals is found again (#6644).
+
+The hypervisor routing tab draws route groups as the status page's route
+tree, and skynet forwards show their legs in the route groups view and the
+visualizer (#6646, #6650, #6652).
+
+The browser desk shows its boot as a log of steps, reports the real error
+when the visor module cannot compile, and runs go builds in workers so the
+desk stays responsive (#6643, #6647, #6651).
 
 ## 1.3.123
 
