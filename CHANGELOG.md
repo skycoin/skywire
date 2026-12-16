@@ -8,6 +8,24 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.125
+
+A pty fs mount to a peer on the same LAN, such as a phone on the same
+WiFi, now uses a direct transport. The skynet pty dial sets up its direct
+transport within its time bound, tries the same-LAN path first, then
+stcpr and sudph, asking the address resolver as `tp add` does. A dial
+that fails reports the transport error instead of "context canceled"
+(#6664).
+
+With `routing.policy_per_dial = preset:adaptive` set visor wide, the
+visor's own skynet dials are no longer refused with "avoid direct
+transport". dmsg over skynet, deployment services over skynet, the
+resolver and the rpc bridge used to fall back to dmsg servers. The
+policy now steers only a named app's direct hop (#6662).
+
+`skywire cli pty exec` honours `--rpc`, and the `--rpc` default of `pty
+list`, `start` and `exec` honours `SKYWIRE_RPC` (#6663).
+
 ## 1.3.124
 
 Skynet comes first in more places. `skywire cli pty start`, `dmsg scp`,
