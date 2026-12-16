@@ -6,17 +6,13 @@
 // plus the name dispatch (Decide) and the stateful tick engine
 // (Engine.OnTick).
 //
-// Two callers compile this same logic in and both must agree
-// byte-for-byte on every decision:
-//
-//   - The TinyGo wasm bundle
-//     (docs/examples/routing-policies/wasm/bundle/main.go) is a
-//     thin JSON/pointer shim over this package; the compiled
-//     bundle.wasm is what the NATIVE visor runs via wazero.
-//   - The native-Go preset evaluator
-//     (pkg/router/policy/preset/evaluator.go, tinygo-tagged) calls
-//     this package directly so the WASM visor — which cannot host
-//     wazero (wasm-in-wasm) — runs the identical preset logic.
+// The TinyGo wasm bundle
+// (docs/examples/routing-policies/wasm/bundle/main.go) is a thin
+// JSON/pointer shim over this package; the compiled bundle.wasm is
+// what the native visor runs via wazero. parity_test.go in
+// pkg/router/policy/wasm/presets checks that bundle.wasm and this
+// package agree on every decision. A TinyGo visor build has no
+// wasm engine and runs the Starlark twins of the presets instead.
 //
 // The types here intentionally mirror the flat wire structs in
 // pkg/router/policy/wasm/abi.go field-for-field, but as clean Go
@@ -288,8 +284,8 @@ func decideCoupled(ctx Context) Spec {
 	return Spec{}
 }
 
-// decideAdaptive is the COMPOSITE "adaptive" preset's decide logic — the
-// intended converged default (the config generator wires "preset:adaptive").
+// decideAdaptive is the COMPOSITE "adaptive" preset's decide logic. The config
+// generator does not wire it; an operator opts in with --policy preset:adaptive.
 //
 // It is deliberately APP-AGNOSTIC: every overlay app — vpn-client,
 // skysocks-client, skynet-client, the resolving-proxy / skynet-browser chain,

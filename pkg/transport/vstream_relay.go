@@ -174,7 +174,7 @@ func (m *VStreamMux) DialThroughRelay(relayPK, dstPK cipher.PubKey, appName stri
 		return nil, fmt.Errorf("vstream: no non-DMSG transport to relay %s", relayPK.String())
 	}
 	if hook := m.loadDirectDialHook(); hook != nil {
-		if err := hook(relayPK, string(relayTp.Type()), appName); err != nil {
+		if err := hook(relayPK, string(relayTp.Type()), appName, true); err != nil {
 			return nil, err
 		}
 	}
