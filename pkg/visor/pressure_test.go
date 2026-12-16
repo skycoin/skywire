@@ -87,3 +87,24 @@ func TestReachDeclUnderPressure(t *testing.T) {
 		require.Equal(t, arfeed.Unreachable, r.Verdict(typ, arfeed.NATFullCone, time.Now()), typ)
 	}
 }
+
+// A visor that is not public and does not autoconnect refuses automatic
+// transports and declares so, as a metered one does.
+func TestInboundGateOptedOutOfMesh(t *testing.T) {
+	otherPK, _ := cipher.GenerateKeyPair()
+	v := &Visor{
+		initLock: new(sync.RWMutex),
+		tpM:      &transport.Manager{},
+		conf:     &visorconfig.V1{Transport: &visorconfig.Transport{}},
+	}
+	require.False(t, v.inboundGate(otherPK, transport.LabelAutomatic))
+	require.True(t, v.inboundGate(otherPK, transport.LabelUser))
+	require.Equal(t, []string{arfeed.AcceptsNone}, v.reachDecl().Accepts)
+
+	v.conf.Transport.PublicAutoconnect = true
+	require.True(t, v.inboundGate(otherPK, transport.LabelAutomatic), "an autoconnecting visor takes them")
+
+	v.conf.Transport.PublicAutoconnect = false
+	v.conf.Public = true
+	require.True(t, v.inboundGate(otherPK, transport.LabelAutomatic), "a public visor takes them")
+}
