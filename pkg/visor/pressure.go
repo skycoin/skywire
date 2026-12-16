@@ -208,9 +208,9 @@ func runPressureLoop(ctx context.Context, v *Visor, log *logging.Logger) {
 // inboundGate is the transport manager's check on a new inbound transport.
 // Under pressure it refuses automatic transports, except from this visor's
 // hypervisors and from visors this visor is the hypervisor of. A metered
-// mode refuses them the same way.
+// mode, or a visor not public and not autoconnecting, refuses them the same way.
 func (v *Visor) inboundGate(remote cipher.PubKey, label transport.Label) bool {
-	if label != transport.LabelAutomatic || (!v.pressure.busy.Load() && !v.meter.lean.Load()) {
+	if label != transport.LabelAutomatic || !v.inboundAutomaticRefused() {
 		return true
 	}
 	if slices.Contains(v.conf.Hypervisors, remote) {
@@ -225,4 +225,16 @@ func (v *Visor) inboundGate(remote cipher.PubKey, label transport.Label) bool {
 		}
 	}
 	return false
+}
+
+// inboundAutomaticRefused reports whether new automatic transports from other
+// visors are refused: under pressure, metered, or opted out of the mesh.
+func (v *Visor) inboundAutomaticRefused() bool {
+	if v.pressure.busy.Load() || v.meter.lean.Load() {
+		return true
+	}
+	if v.conf == nil || v.conf.Public || v.conf.Transport == nil || v.conf.Transport.PublicAutoconnect {
+		return false
+	}
+	return !v.PublicAutoconnectRunning()
 }

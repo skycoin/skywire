@@ -200,6 +200,7 @@ func TestOfflineSkipsTheRefresh(t *testing.T) {
 // and still takes the operator's own.
 func TestLeanRefusesAutomaticInbound(t *testing.T) {
 	v, _ := meterVisor(t)
+	v.conf.Transport.PublicAutoconnect = true // refusing for the metered mode alone
 	pk, _ := cipher.GenerateKeyPair()
 	require.True(t, v.inboundGate(pk, transport.LabelAutomatic))
 	require.NoError(t, v.NetworkSet(visorapi.NetworkSettings{Metered: new("true")}))
