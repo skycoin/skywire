@@ -127,9 +127,9 @@ func openSftpSubsystem(conn net.Conn, user string) error {
 		if user != "" {
 			return RemoteUserRefused(user, err)
 		}
-		// Distinguish "no sftp subsystem on remote" (operator-actionable —
-		// older binary on the remote) from generic rejection.
-		return fmt.Errorf("dmsgpty-sftp: remote rejected sftp subsystem (peer may lack SftpURI registration): %w", err)
+		// The host answers one reject byte, for a key outside its whitelist or a
+		// subsystem it lacks, so both causes are named.
+		return fmt.Errorf("dmsgpty-sftp: the peer refused sftp; its pty whitelist may lack this visor's key, or it is too old to serve sftp: %w", err)
 	}
 	return nil
 }
