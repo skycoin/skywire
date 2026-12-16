@@ -542,8 +542,9 @@ func (r *sftpRoot) silenceWatch(gen int) (stop func()) {
 // folder its Files app shows.
 const remoteRootAndroidShared = "/storage/emulated/0"
 
-// remoteRootFallback moves a mount of "/" to the peer's shared storage when
-// the peer may not list "/", as an Android app may not.
+// remoteRootFallback moves a mount of "/" when the peer may not list "/", as
+// an Android app may not: to the peer's shared storage, else, when the app
+// may not read that either, to the peer's working folder, the app's own files.
 func (r *sftpRoot) remoteRootFallback() {
 	if r.remoteRoot != "/" {
 		return
@@ -551,12 +552,23 @@ func (r *sftpRoot) remoteRootFallback() {
 	if _, err := r.readDir("/"); err == nil || !errors.Is(err, os.ErrPermission) {
 		return
 	}
-	if fi, err := r.lstat(remoteRootAndroidShared); err != nil || !fi.IsDir() {
-		cmdutil.Eprintln("ptyfs: the peer may not list /; mount a folder it allows with --remote-root") //nolint:errcheck
+	_, err := r.readDir(remoteRootAndroidShared)
+	if err == nil {
+		r.remoteRoot = remoteRootAndroidShared
+		cmdutil.Eprintf("ptyfs: the peer may not list /; mounting its shared storage %s instead\n", remoteRootAndroidShared) //nolint:errcheck
 		return
 	}
-	r.remoteRoot = remoteRootAndroidShared
-	cmdutil.Eprintf("ptyfs: the peer may not list /; mounting its shared storage %s instead\n", remoteRootAndroidShared) //nolint:errcheck
+	sharedErr := err
+	var wd string
+	err = r.do(func(c *sftp.Client) error { wd, err = c.Getwd(); return err })
+	if err == nil && wd != "/" && wd != "" {
+		if _, err = r.readDir(wd); err == nil {
+			r.remoteRoot = wd
+			cmdutil.Eprintf("ptyfs: the peer may not list / or its shared storage %s (%v); mounting its working folder %s instead\n", remoteRootAndroidShared, sharedErr, wd) //nolint:errcheck
+			return
+		}
+	}
+	cmdutil.Eprintln("ptyfs: the peer may not list /; mount a folder it allows with --remote-root") //nolint:errcheck
 }
 
 // lost drops session gen, so the next call dials a new one.

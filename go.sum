@@ -85,6 +85,8 @@ github.com/0magnet/dtls/v3 v3.1.17 h1:4Nt8TtnO1FCY1/m8Jk1lwTsDUUtlpXGflgpld4jG+K
 github.com/0magnet/dtls/v3 v3.1.17/go.mod h1:4+o81WGOMZF/3pUtI9ICKb3Ns1VBtREBJdtzkt8a8F0=
 github.com/0magnet/gio v0.10.4-0.20261216085930-9f28b1c98abb h1:ZrkKeOukYSQzhAtdwC+mhZzLZqbtBmGcbx/R/FhnUdY=
 github.com/0magnet/gio v0.10.4-0.20261216085930-9f28b1c98abb/go.mod h1:s6Jv+G7IJtoOBtTnLLxtwyECQne5UPUCgu194IcM9L4=
+github.com/0magnet/gio v0.10.4-0.20261216123627-44e91995e7e0 h1:TDBlxHnObw1Bj1q97iNULVOMvQddlBJMdyMPRo//ixw=
+github.com/0magnet/gio v0.10.4-0.20261216123627-44e91995e7e0/go.mod h1:s6Jv+G7IJtoOBtTnLLxtwyECQne5UPUCgu194IcM9L4=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb h1:JAp38Yr7DXoyTVko9hDhBIJDpNZWRiVkp66vGLbYHCI=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb/go.mod h1:ThqukkPy/kmN6c6cyboZYESC9qdJKfYgHTMVp0iW7T0=
 github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6 h1:as3QzkgUBqnB+OX3Veka0wK3A0Pmp1sOodK0CXUKhRE=
