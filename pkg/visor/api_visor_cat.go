@@ -68,10 +68,10 @@ func (v *Visor) VisorCat(req visorapi.VisorCatRequest) (*visorapi.VisorCatRespon
 		transport = visorapi.VisorCatTransportDmsg
 	}
 	switch transport {
-	case visorapi.VisorCatTransportDmsg, visorapi.VisorCatTransportSkynet:
+	case visorapi.VisorCatTransportDmsg, visorapi.VisorCatTransportSkynet, visorapi.VisorCatTransportAuto:
 	default:
-		return nil, fmt.Errorf("VisorCat: bad transport %q (want %q or %q)",
-			transport, visorapi.VisorCatTransportDmsg, visorapi.VisorCatTransportSkynet)
+		return nil, fmt.Errorf("VisorCat: bad transport %q (want %q, %q or %q)",
+			transport, visorapi.VisorCatTransportDmsg, visorapi.VisorCatTransportSkynet, visorapi.VisorCatTransportAuto)
 	}
 	if req.Port == 0 {
 		return nil, errors.New("VisorCat: port required")
@@ -111,7 +111,7 @@ func (v *Visor) visorCatDial(req visorapi.VisorCatRequest, transport string) (*v
 	// propagate to the listener — the stream is dead by the time
 	// the splice runs.
 	dialCtx, dialCancel := context.WithTimeout(context.Background(), timeout)
-	remote, err := v.dialCatTransport(dialCtx, transport, req.RemotePK, req.Port, req.Routes)
+	remote, used, err := v.dialCatRemote(dialCtx, transport, req.RemotePK, req.Port, req.Routes)
 	dialCancel()
 	if err != nil {
 		return nil, fmt.Errorf("VisorCat: dial %s %s:%d: %w",
@@ -141,7 +141,7 @@ func (v *Visor) visorCatDial(req visorapi.VisorCatRequest, transport string) (*v
 		_ = splice(local, remote) //nolint:errcheck // best-effort splice; conn lifecycle owned by caller
 	}()
 
-	return &visorapi.VisorCatResponse{LocalAddr: lis.Addr().String()}, nil
+	return &visorapi.VisorCatResponse{LocalAddr: lis.Addr().String(), Transport: used}, nil
 }
 
 // visorCatListen binds the remote-side listener(s) eagerly so the RPC
@@ -391,6 +391,23 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 	}()
 
 	return &visorapi.VisorCatResponse{LocalAddr: loopLis.Addr().String()}, nil
+}
+
+// dialCatRemote opens the remote stream for dial mode and returns the network
+// it went over. Auto tries skynet for up to 5 seconds, then dmsg.
+func (v *Visor) dialCatRemote(ctx context.Context, transport string, rPK cipher.PubKey, port uint16, routes int) (net.Conn, string, error) {
+	if transport != visorapi.VisorCatTransportAuto {
+		conn, err := v.dialCatTransport(ctx, transport, rPK, port, routes)
+		return conn, transport, err
+	}
+	skynetDial := func(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
+		_ = v.ensureFastTransport(pk) //nolint:errcheck // best effort, the dial reports a real miss
+		return v.dialCatTransport(ctx, visorapi.VisorCatTransportSkynet, pk, port, routes)
+	}
+	dmsgDial := func(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
+		return v.dialCatTransport(ctx, visorapi.VisorCatTransportDmsg, pk, port, routes)
+	}
+	return dialSkynetFirst(ctx, "cat", rPK, port, skynetDial, dmsgDial)
 }
 
 // dialCatTransport opens a remote stream over the requested transport.

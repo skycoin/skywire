@@ -1064,6 +1064,8 @@ const (
 	// the dmsg overlay and lets the transfer ride whatever transports
 	// the router picks for the route group.
 	VisorSCPTransportSkynet = "skynet"
+	// VisorSCPTransportAuto tries skynet for up to 5 seconds, then dmsg.
+	VisorSCPTransportAuto = "auto"
 )
 
 // VisorSCPRequest describes a peer-to-peer file transfer the visor
@@ -1091,7 +1093,8 @@ type VisorSCPRequest struct {
 	// upload it's the destination; for a download it's the source.
 	// Absolute paths and `..` components are rejected by the peer.
 	RemotePath string `json:"remote_path"`
-	// Transport is VisorSCPTransportDmsg or VisorSCPTransportSkynet.
+	// Transport is VisorSCPTransportDmsg, VisorSCPTransportSkynet or
+	// VisorSCPTransportAuto.
 	// Empty defaults to dmsg.
 	Transport string `json:"transport,omitempty"`
 	// Timeout bounds the whole transfer (dial + scp protocol +
@@ -1122,6 +1125,8 @@ const (
 	// VisorCatTransportSkynet dials/listens over the skywire router
 	// (appnet.TypeSkynet).
 	VisorCatTransportSkynet = "skynet"
+	// VisorCatTransportAuto tries skynet for up to 5 seconds, then dmsg.
+	VisorCatTransportAuto = "auto"
 )
 
 // VisorCatRequest describes a stream-splice the visor should perform
@@ -1139,7 +1144,8 @@ type VisorCatRequest struct {
 	// Port is the remote port to dial in dial mode, or the local
 	// port to listen on in listen mode.
 	Port uint16 `json:"port"`
-	// Transport is VisorCatTransportDmsg or VisorCatTransportSkynet.
+	// Transport is VisorCatTransportDmsg, VisorCatTransportSkynet or
+	// VisorCatTransportAuto.
 	// Empty defaults to dmsg.
 	Transport string `json:"transport,omitempty"`
 	// Timeout bounds the dial (dial mode) or the accept-wait (listen
@@ -1161,6 +1167,9 @@ type VisorCatRequest struct {
 type VisorCatResponse struct {
 	// LocalAddr is "127.0.0.1:PORT" the CLI dials to bridge stdio.
 	LocalAddr string `json:"local_addr"`
+	// Transport is the network the dial went over, dmsg or skynet. Older
+	// visors leave it empty.
+	Transport string `json:"transport,omitempty"`
 }
 
 // FetchCXOArgs identifies which CXO feed + path the caller wants the

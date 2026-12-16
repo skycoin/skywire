@@ -96,12 +96,13 @@ skywire cli dmsg probe <pk> --ports 22,80,136    # listener reachability sweep
 
 ## Skynet first, dmsg as the fallback
 
-`skywire cli pty start <pk>` and `pty exec` reach the peer through the
-local visor. The visor tries a skynet route first, and when none comes
-up within 5 seconds it uses dmsg, so a peer without skynet is not slower
-to reach than before. The visor log says `Using dmsg for this pty` when
-it falls back. `--transport skynet` or `--transport dmsg` uses one path
-only.
+`skywire cli pty start <pk>`, `pty exec`, `dmsg scp` and `dmsg cat` reach
+the peer through the local visor. The visor tries a skynet route first,
+and when none comes up within 5 seconds it uses dmsg, so a peer without
+skynet is not slower to reach than before. The visor log says `Using
+dmsg for this pty` (or scp, or cat) when it falls back, and `dmsg cat
+--verbose` prints the path. `--transport skynet` or `--transport dmsg`
+uses one path only.
 
 ## Run a dmsg server inside the visor
 
