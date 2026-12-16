@@ -226,7 +226,7 @@ func (v *Visor) ptyFsMountKeep(ctx context.Context, r *ptyFsMountRunning) {
 			if err == nil {
 				return conn, nil
 			}
-			log.WithError(err).Debug("pty fs mount: no skynet route to the peer, trying dmsg")
+			log.WithError(err).Info("pty fs mount: skynet dial failed, trying dmsg")
 			conn, derr := dialDmsg()
 			if derr != nil {
 				return nil, fmt.Errorf("skynet: %v; dmsg: %w", err, derr)
