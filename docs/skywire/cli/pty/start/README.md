@@ -15,7 +15,7 @@ skywire cli pty start <pk>
 ```
   -p, --port string               port of remote visor dmsgpty (default "22")
       --remote-user string        run as this user on the remote; the remote allows it only if its pty.key_access lists that user for your key
-      --rpc string                RPC server address (default "localhost:3435")
+      --rpc string                RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
   -s, --sk cipher.SecKey          local secret key for the --via direct-TCP path's noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
       --standalone[=true|false]   connect to the dmsgpty host's own CLI socket (pty.cliaddr) instead of the visor RPC; needs access to that socket
       --transport string          transport: auto (the local visor tries skynet for 5s, then dmsg) | skynet | dmsg (both through the local visor) | tcp (direct-TCP, needs a host:port target) (default "auto")

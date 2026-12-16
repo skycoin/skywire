@@ -50,7 +50,7 @@ skywire cli pty exec <pk> <command> [args...]
   -e, --env stringArray           extra env var KEY=VALUE; repeatable
   -p, --port string               port of remote visor dmsgpty (default "22")
       --remote-user string        run as this user on the remote; the remote allows it only if its pty.key_access lists that user for your key
-      --rpc string                RPC server address (default "localhost:3435")
+      --rpc string                RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
       --scheme string             pin transport: "dmsg" (force dmsg only), "skynet" (force skynet only), or empty (default MultiDialer chain: skynet first, dmsg fallback)
   -s, --sk cipher.SecKey          local secret key for the --via direct-TCP path's noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
       --standalone[=true|false]   (not supported for pty exec yet — accepted for vocabulary parity; errors if set)
