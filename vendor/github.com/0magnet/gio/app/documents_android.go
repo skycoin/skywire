@@ -78,6 +78,17 @@ func documentsRootsChanged() {
 	})
 }
 
+func documentsChildrenChanged(parentID string) {
+	jvm := javaVM()
+	if jvm == nil {
+		return
+	}
+	runInJVM(jvm, func(env *C.JNIEnv) {
+		m := getStaticMethodID(env, android.gioCls, "documentsChildrenChanged", "(Landroid/content/Context;Ljava/lang/String;)V")
+		callStaticVoidMethod(env, android.gioCls, m, jvalue(android.appCtx), jvalue(javaString(env, parentID)))
+	})
+}
+
 //export Java_org_gioui_GioDocumentsProvider_nativeRoots
 func Java_org_gioui_GioDocumentsProvider_nativeRoots(env *C.JNIEnv, class C.jclass) C.jstring {
 	roots := []rootJSON{}
@@ -109,6 +120,9 @@ func Java_org_gioui_GioDocumentsProvider_nativeChildren(env *C.JNIEnv, class C.j
 	children := make([]documentJSON, 0, len(ds))
 	for _, d := range ds {
 		children = append(children, documentToJSON(d))
+	}
+	if errors.Is(err, DocumentsLoading) {
+		return documentsAnswer(env, map[string]any{"children": children, "loading": true}, nil)
 	}
 	return documentsAnswer(env, map[string]any{"children": children}, err)
 }

@@ -4,6 +4,8 @@
 package commands
 
 import (
+	"errors"
+
 	"github.com/0magnet/gio/app"
 	_ "github.com/0magnet/gio/app/permission/documents" // declares the provider in the APK
 
@@ -17,6 +19,7 @@ import (
 func documentsProviderStart() {
 	d := cliptyfs.Documents
 	d.RootsChangedNotify(app.DocumentsRootsChanged)
+	d.ChildrenChangedNotify(app.DocumentsChildrenChanged)
 	app.DocumentsProviderSet(&app.DocumentsProvider{
 		Roots: func() []app.DocumentRoot {
 			var out []app.DocumentRoot
@@ -31,6 +34,9 @@ func documentsProviderStart() {
 		},
 		Children: func(id string) ([]app.Document, error) {
 			docs, err := d.Children(id)
+			if errors.Is(err, ptyfsdocuments.ErrLoading) {
+				err = app.DocumentsLoading
+			}
 			out := make([]app.Document, 0, len(docs))
 			for _, doc := range docs {
 				out = append(out, documentToGio(doc))

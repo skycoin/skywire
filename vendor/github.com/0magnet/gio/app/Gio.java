@@ -207,6 +207,10 @@ public final class Gio {
 		GioDocumentsProvider.rootsChanged(ctx);
 	}
 
+	static void documentsChildrenChanged(Context ctx, String parentId) {
+		GioDocumentsProvider.childrenChanged(ctx, parentId);
+	}
+
 	static void startNetworkWatch(Context ctx) {
 		GioNetwork.start(ctx);
 	}

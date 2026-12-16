@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -212,8 +213,10 @@ func TestProviderSessionUpgradeToSkynet(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "hello", string(b))
 	require.NoError(t, f.Close())
-	_, err = dmsgClient.Getwd()
-	require.Error(t, err, "the retired dmsg session is closed")
+	require.Eventually(t, func() bool {
+		_, err := dmsgClient.Getwd()
+		return err != nil
+	}, time.Second, time.Millisecond, "the retired dmsg session is closed")
 	_, err = p.Children(top)
 	require.NoError(t, err)
 }
@@ -295,8 +298,10 @@ func TestProviderSessionUpgradeRouteToDirect(t *testing.T) {
 	require.NoError(t, err)
 	<-changed
 	require.Equal(t, "over skynet, "+pk.String()+":"+dir, p.Roots()[0].Summary)
-	_, err = routedClient.Getwd()
-	require.Error(t, err, "the routed session is closed")
+	require.Eventually(t, func() bool {
+		_, err := routedClient.Getwd()
+		return err != nil
+	}, time.Second, time.Millisecond, "the routed session is closed")
 
 	// A direct session does not dial again.
 	r.mu.Lock()
@@ -309,4 +314,179 @@ func TestProviderSessionUpgradeRouteToDirect(t *testing.T) {
 	require.False(t, r.upgrading)
 	require.Equal(t, directClient, r.client)
 	r.mu.Unlock()
+}
+
+// rootServe serves dir as a root of p with dial until the test ends.
+func rootServe(t *testing.T, p *Provider, mountDir, dir string, dial func() (io.ReadWriteCloser, error)) string {
+	pk, _ := cipher.GenerateKeyPair()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m := visorconfig.PtyFsMount{PK: pk, Dir: mountDir, RemoteRoot: dir, Transport: visorconfig.PtyFsMountTransportDmsg}
+	go func() {
+		defer close(done)
+		require.NoError(t, p.RootRun(ctx, m, dial))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	require.Eventually(t, func() bool {
+		for _, r := range p.Roots() {
+			if r.Title == "Skywire "+filepath.Base(mountDir) {
+				return true
+			}
+		}
+		return false
+	}, time.Second, time.Millisecond)
+	r, _, err := p.resolve(url.PathEscape(mountDir) + "/")
+	require.NoError(t, err)
+	return r.id + "/"
+}
+
+func waitsShorten(t *testing.T) {
+	oldCall, oldStall := providerCallWait, sessionStallWait
+	providerCallWait, sessionStallWait = 200*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { providerCallWait, sessionStallWait = oldCall, oldStall })
+}
+
+// A dial slower than the Files app waits must not hold a provider call past
+// providerCallWait, nor hold up calls on another root. The listing arrives
+// later through ChildrenChangedNotify.
+func TestProviderSlowDialBounded(t *testing.T) {
+	waitsShorten(t)
+	p := NewProvider()
+	changedIDs := make(chan string, 4)
+	p.ChildrenChangedNotify(func(id string) { changedIDs <- id })
+
+	slowDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(slowDir, "a.txt"), []byte("x"), 0o600))
+	dialRelease := make(chan struct{})
+	var dialsMu sync.Mutex
+	slowDials := 0
+	slowTop := rootServe(t, p, "/data/slow", slowDir, func() (io.ReadWriteCloser, error) {
+		dialsMu.Lock()
+		slowDials++
+		dialsMu.Unlock()
+		<-dialRelease // stands in for a 30 s dmsg dial
+		client, server := net.Pipe()
+		srv, err := sftp.NewServer(server)
+		require.NoError(t, err)
+		go srv.Serve() //nolint:errcheck
+		return client, nil
+	})
+	fastDials := 0
+	fastTop := rootServe(t, p, "/data/fast", t.TempDir(), sftpServerDial(t, &fastDials))
+
+	start := time.Now()
+	docs, err := p.Children(slowTop)
+	require.ErrorIs(t, err, ErrLoading)
+	require.Empty(t, docs)
+	_, err = p.Document(slowTop + "a.txt")
+	require.Error(t, err)
+	_, err = p.Open(slowTop+"a.txt", "r")
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 3*providerCallWait+time.Second)
+
+	// The dial does not hold the root's lock, which file closes and other
+	// calls on the root take.
+	slowRoot, _, err := p.resolve(slowTop)
+	require.NoError(t, err)
+	require.True(t, slowRoot.mu.TryLock(), "a dial holds the root lock")
+	slowRoot.mu.Unlock()
+
+	// The top answers without the peer, so the picker can open the root.
+	d, err := p.Document(slowTop)
+	require.NoError(t, err)
+	require.True(t, d.Dir)
+
+	// Another root, and the root list, do not wait on the slow dial.
+	start = time.Now()
+	_, err = p.Children(fastTop)
+	require.NoError(t, err)
+	require.Len(t, p.Roots(), 2)
+	require.Less(t, time.Since(start), providerCallWait)
+
+	close(dialRelease)
+	select {
+	case id := <-changedIDs:
+		require.Equal(t, slowTop, id)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no children changed notice after the dial finished")
+	}
+	docs, err = p.Children(slowTop)
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	require.Equal(t, "a.txt", docs[0].Name)
+	dialsMu.Lock()
+	require.Equal(t, 1, slowDials, "calls during a dial share it")
+	dialsMu.Unlock()
+}
+
+// stallConn stops passing bytes to the sftp server while stalled is closed,
+// as a dmsg stream does when it hangs without an error.
+type stallConn struct {
+	net.Conn
+	stalled <-chan struct{}
+	ended   <-chan struct{}
+}
+
+func (c stallConn) Read(b []byte) (int, error) {
+	select {
+	case <-c.stalled:
+		<-c.ended
+		return 0, io.EOF
+	default:
+	}
+	return c.Conn.Read(b)
+}
+
+// A session that stops answering is dropped, and the next call dials again.
+func TestProviderStalledSessionDropped(t *testing.T) {
+	waitsShorten(t)
+	dir := t.TempDir()
+	stalled := make(chan struct{})
+	ended := make(chan struct{})
+	t.Cleanup(func() { close(ended) })
+	var mu sync.Mutex
+	dials := 0
+	p := NewProvider()
+	top := rootServe(t, p, "/data/peer", dir, func() (io.ReadWriteCloser, error) {
+		mu.Lock()
+		dials++
+		stall := stalled
+		if dials > 1 {
+			stall = make(chan struct{})
+		}
+		mu.Unlock()
+		client, server := net.Pipe()
+		srv, err := sftp.NewServer(stallConn{Conn: server, stalled: stall, ended: ended})
+		require.NoError(t, err)
+		go srv.Serve() //nolint:errcheck
+		return client, nil
+	})
+	_, err := p.Children(top)
+	require.NoError(t, err)
+	r, _, err := p.resolve(top)
+	require.NoError(t, err)
+	r.mu.Lock()
+	stalledClient := r.client
+	r.mu.Unlock()
+
+	close(stalled)
+	_, err = p.Children(top)
+	require.ErrorIs(t, err, ErrLoading)
+	require.Eventually(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return !r.stallChecking && r.client != stalledClient
+	}, 5*time.Second, 10*time.Millisecond, "the stalled session is dropped")
+
+	// The listing left on the stalled session retries on a new session.
+	require.Eventually(t, func() bool {
+		_, err := p.Children(top)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	mu.Lock()
+	require.Equal(t, 2, dials)
+	mu.Unlock()
 }
