@@ -10,16 +10,17 @@ import (
 // next, the deployment's current services config, and returns the JSON
 // names of the fields it changed.
 //
-// A service address or the STUN list is deployment-managed when the config
-// holds nothing, the value prev held (the services config the visor last
-// applied), or the embedded deployment default. Anything else was set by
-// the operator and is left alone, so pointing one service at your own
-// instance survives a refresh. An empty field is filled only when next
-// differs from the embedded default, since empty already resolves to it.
+// A service address, the STUN list or survey_whitelist is deployment-managed
+// when the config holds nothing, the value prev held (the services config the
+// visor last applied), or the embedded deployment default. Anything else was
+// set by the operator and is left alone, so pointing one service at your own
+// instance or trimming survey_whitelist survives a refresh. An empty service
+// address is filled only when next differs from the embedded default, since
+// empty already resolves to it.
 //
-// The deployment key sets (route_setup_nodes, transport_setup,
-// survey_whitelist) are replaced outright, as before: operators' own keys
-// live in the user_* fields beside them and are merged at use time.
+// The route_setup_nodes and transport_setup key sets are replaced outright, as
+// before: operators' own keys live in the user_* fields beside them and are
+// merged at use time.
 //
 // prev may be nil, meaning nothing has been applied yet.
 func (v1 *V1) ApplyDeploymentServices(next, prev *Services) []string {
@@ -91,10 +92,11 @@ func (v1 *V1) ApplyDeploymentServices(next, prev *Services) []string {
 		changed = append(changed, "stun_servers")
 	}
 
-	// The phone deliberately generates an empty survey whitelist; refreshing
-	// it there would put back what generation left out.
-	if UseDeploymentSurveyWhitelist() {
-		keys("survey_whitelist", &v1.SurveyWhitelist, next.SurveyWhitelist)
+	if len(next.SurveyWhitelist) > 0 && !sameKeys(v1.SurveyWhitelist, next.SurveyWhitelist) &&
+		(len(v1.SurveyWhitelist) == 0 || sameKeys(v1.SurveyWhitelist, prev.SurveyWhitelist) ||
+			sameKeys(v1.SurveyWhitelist, emb.SurveyWhitelist)) {
+		v1.SurveyWhitelist = next.SurveyWhitelist
+		changed = append(changed, "survey_whitelist")
 	}
 
 	return changed

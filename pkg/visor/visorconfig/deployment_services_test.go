@@ -101,6 +101,36 @@ func TestApplyDeploymentServicesReplacesKeySets(t *testing.T) {
 	require.ElementsMatch(t, []cipher.PubKey{tps, mine}, conf.EffectiveTransportSetupPKs())
 }
 
+// survey_whitelist follows the deployment while it holds the deployment's
+// keys or nothing, which also refills a phone config generated without them.
+func TestApplyDeploymentServicesSurveyWhitelistFollowsDeployment(t *testing.T) {
+	next := deployment.Prod
+	surveyor, _ := cipher.GenerateKeyPair()
+	next.SurveyWhitelist = []cipher.PubKey{surveyor}
+
+	conf := prodConfig()
+	require.Contains(t, conf.ApplyDeploymentServices(&next, nil), "survey_whitelist")
+	require.Equal(t, []cipher.PubKey{surveyor}, conf.SurveyWhitelist)
+
+	empty := prodConfig()
+	empty.SurveyWhitelist = nil
+	require.Contains(t, empty.ApplyDeploymentServices(&next, nil), "survey_whitelist")
+	require.Equal(t, []cipher.PubKey{surveyor}, empty.SurveyWhitelist)
+}
+
+// An operator's own survey_whitelist survives a refresh.
+func TestApplyDeploymentServicesSurveyWhitelistKeepsOperatorKeys(t *testing.T) {
+	mine, _ := cipher.GenerateKeyPair()
+	conf := prodConfig()
+	conf.SurveyWhitelist = []cipher.PubKey{mine}
+	next := deployment.Prod
+	surveyor, _ := cipher.GenerateKeyPair()
+	next.SurveyWhitelist = []cipher.PubKey{surveyor}
+
+	require.NotContains(t, conf.ApplyDeploymentServices(&next, nil), "survey_whitelist")
+	require.Equal(t, []cipher.PubKey{mine}, conf.SurveyWhitelist)
+}
+
 // The current deployment changes nothing.
 func TestApplyDeploymentServicesNoChange(t *testing.T) {
 	conf := prodConfig()
