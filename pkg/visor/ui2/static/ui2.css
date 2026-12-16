@@ -942,11 +942,11 @@ html[data-embed] main > .card { border: 0; box-shadow: none; padding: 4px 0; bor
 .rt-layer-leg b { color: var(--rt-s1); }
 .rtree .rt-ok { color: var(--rt-ok); }
 .rtree .rt-standby { color: var(--rt-standby); }
-/* Full viewport width, centered like status.skywire, so the transport columns
-   show without a scroll; the box scrolls only when the tree is wider still. */
+/* The page grows wider while a route tree is shown, so at 1600px the tree
+   fits with its transport columns; narrower, the box scrolls. */
+main:has(.rtree) { max-width: 1600px; }
 .rtree-scroll {
-  width: calc(100vw - 32px); margin-left: calc(50% - 50vw + 16px); text-align: center;
-  overflow-x: auto; overflow-y: hidden; padding: 10px 12px; border-radius: 6px;
+  text-align: center; overflow-x: auto; overflow-y: hidden; padding: 10px 12px; border-radius: 6px;
   background: var(--input-bg); border: 1px solid var(--card-border);
 }
 .rtree .tree { margin: 0; }
