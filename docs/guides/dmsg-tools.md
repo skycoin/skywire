@@ -94,6 +94,15 @@ skywire cli dmsg probe <pk> --ports 22,80,136    # listener reachability sweep
 `--standalone`/`--sk` run without a local visor. Useful dmsg ports:
 **80** dmsg-HTTP, **22** pty, **23** scp, **136** route setup.
 
+## Skynet first, dmsg as the fallback
+
+`skywire cli pty start <pk>` and `pty exec` reach the peer through the
+local visor. The visor tries a skynet route first, and when none comes
+up within 5 seconds it uses dmsg, so a peer without skynet is not slower
+to reach than before. The visor log says `Using dmsg for this pty` when
+it falls back. `--transport skynet` or `--transport dmsg` uses one path
+only.
+
 ## Run a dmsg server inside the visor
 
 A host that runs a public dmsg server as a separate unit

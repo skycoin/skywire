@@ -19,6 +19,7 @@ import (
 	"github.com/toqueteos/webbrowser"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
+	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -110,7 +111,7 @@ func init() {
 	ptyStartCmd.Flags().BoolVar(&ptyViaVisor, "via-visor", false,
 		"borrow local visor's secret key from "+visorconfig.SkywireConfig()+" for the --via noise handshake (--sk wins if set)")
 	ptyStartCmd.Flags().StringVar(&ptyTransport, "transport", "auto",
-		"transport: auto (dmsg through the local visor) | dmsg (same path) | tcp (direct-TCP, needs a host:port target); skynet is exec-only")
+		"transport: auto (the local visor tries skynet for 5s, then dmsg) | skynet | dmsg (both through the local visor) | tcp (direct-TCP, needs a host:port target)")
 	ptyStartCmd.Flags().BoolVar(&ptyStandalone, "standalone", false,
 		"connect to the dmsgpty host's own CLI socket (pty.cliaddr) instead of the visor RPC; needs access to that socket")
 	ptyStartCmd.Flags().BoolVar(&ptyVisorKey, "visor-key", false,
@@ -231,14 +232,15 @@ var ptyStartCmd = &cobra.Command{
 			return (&tcpCli).StartRemotePtyTCP(ctx, rPK, addr, myPK, mySK, pty.DefaultCmd)
 		}
 
-		// A remote user needs the handshake done here, over a stream the local
-		// visor bridges, rather than by the visor's pty proxy.
-		if ptyStartRemoteUser != "" {
+		// A remote user or a pinned transport needs the handshake done here,
+		// over a stream the local visor bridges, rather than by its pty proxy.
+		clirpc.Addr = ptyRpcAddr
+		if ptyStartRemoteUser != "" || eff == internal.TransportSkynet || eff == internal.TransportDmsg {
 			if len(args) < 1 {
 				return fmt.Errorf("pty start: <pk> required")
 			}
 			if ptyStandalone {
-				return fmt.Errorf("pty start: --remote-user goes through the local visor; it takes no --standalone")
+				return fmt.Errorf("pty start: --remote-user and --transport %s go through the local visor; they take no --standalone", eff)
 			}
 			rPK := internal.ParsePK(cmd.Flags(), "pk", args[0])
 			port, _ := strconv.ParseUint(ptyPort, 10, 16) //nolint:errcheck
@@ -248,14 +250,13 @@ var ptyStartCmd = &cobra.Command{
 			}
 			userCli := pty.DefaultCLI()
 			userCli.RemoteUser = ptyStartRemoteUser
-			return userCli.StartRemotePtyConn(ctx, conn, pty.DefaultCmd)
+			if err := userCli.StartRemotePtyConn(ctx, conn, pty.DefaultCmd); err != nil {
+				return fmt.Errorf("pty start: %w (the local visor closes the stream when it cannot reach %s over %s)", err, rPK, eff)
+			}
+			return nil
 		}
 
-		// via-visor path (local dmsgpty-host proxy). This path is dmsg;
-		// skynet is not wired for the interactive start command.
-		if eff == internal.TransportSkynet {
-			return fmt.Errorf("pty start: --transport skynet not wired for the interactive start path; use `cli pty exec --transport skynet` for a via-visor skynet exec")
-		}
+		// Auto: the visor's pty proxy tries skynet for up to 5 s, then dmsg.
 		if len(args) < 1 {
 			return fmt.Errorf("pty start: <pk> required (or use --via tcp://<pk>@<host:port>)")
 		}

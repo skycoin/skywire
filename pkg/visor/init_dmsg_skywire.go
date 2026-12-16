@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -29,6 +30,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/routing"
+	"github.com/skycoin/skywire/pkg/skynet"
 )
 
 // skywireDialer is a pty.StreamDialer backed by the visor's
@@ -189,6 +191,7 @@ func startSkywirePtyListener(ctx context.Context, pty *pty.Host, localPK cipher.
 // (fallback). Skywire failures fall through to dmsg via
 // MultiDialer's strategy-walk semantics so an operator with no
 // skynet route to the target peer keeps the historical behavior.
+// The skynet attempt gives up after skynet.DefaultSkynetWait.
 //
 // Future strategies (stcpr, sudpr, direct-TCP) prepend or splice in
 // here without revisiting any other call site.
@@ -199,7 +202,55 @@ func startSkywirePtyListener(ctx context.Context, pty *pty.Host, localPK cipher.
 // before dialing.
 func buildDmsgptyDialer(dmsgC *dmsg.Client, ensureTransport func(cipher.PubKey) error) pty.StreamDialer {
 	return pty.MultiDialer{
-		skywireDialer{ensureTransport: ensureTransport},
+		skynetWaitDialer{
+			dialer:  skywireDialer{ensureTransport: ensureTransport},
+			wait:    skynet.DefaultSkynetWait,
+			service: "pty",
+		},
 		pty.NewDmsgDialer(dmsgC),
+	}
+}
+
+// skynetWaitDialer gives up on dialer after wait, so the next strategy runs
+// no later than that when no skynet route comes up. service names the caller
+// in the fallback log line.
+type skynetWaitDialer struct {
+	dialer  pty.StreamDialer
+	wait    time.Duration
+	service string
+}
+
+type dialStreamResult struct {
+	conn net.Conn
+	err  error
+}
+
+// DialStream returns the skynet conn, or an error once wait has passed. A
+// dial that finishes later is closed.
+func (d skynetWaitDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
+	done := make(chan dialStreamResult, 1)
+	go func() {
+		conn, err := d.dialer.DialStream(ctx, pk, port)
+		done <- dialStreamResult{conn, err}
+	}()
+	timer := time.NewTimer(d.wait)
+	defer timer.Stop()
+	log := logging.MustGetLogger("skynet_first").WithField("pk", pk.String()).WithField("port", port)
+	select {
+	case r := <-done:
+		if r.err != nil {
+			log.Infof("Using dmsg for this %s: skynet dial failed: %v", d.service, r.err)
+			return nil, r.err
+		}
+		log.Debugf("Reached the %s over skynet", d.service)
+		return r.conn, nil
+	case <-timer.C:
+		go func() {
+			if r := <-done; r.err == nil {
+				_ = r.conn.Close() //nolint:errcheck
+			}
+		}()
+		log.Infof("Using dmsg for this %s: no skynet route within %s", d.service, d.wait)
+		return nil, fmt.Errorf("skywire: no skynet route within %s", d.wait)
 	}
 }
