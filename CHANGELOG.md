@@ -8,6 +8,12 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+`skywire cli dmsg scp` and `dmsg cat` now try skynet first. Their
+default auto asked the local visor for a dmsg stream. It now asks the
+visor to try skynet for up to 5 seconds and then dmsg. A visor that
+predates this gets the old dmsg request. `dmsg cat --verbose` shows
+which path carried the stream.
+
 `skywire cli pty start` takes `--transport skynet`. Its default auto
 tries skynet first, as before, but now gives up on skynet after 5
 seconds and uses dmsg, where it could wait much longer. `pty start

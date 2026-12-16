@@ -58,7 +58,7 @@ const (
 func init() {
 	catCmd.Flags().SortFlags = false
 	catCmd.Flags().StringVar(&catTransport, "transport", catTransportAuto,
-		"transport: auto (try visor first, fallback dmsg) | dmsg | skynet")
+		"transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet")
 	catCmd.Flags().DurationVarP(&catTimeout, "timeout", "t", 60*time.Second,
 		"dial / accept timeout")
 	catCmd.Flags().IntVar(&catRoutes, "routes", 1,
@@ -97,8 +97,9 @@ Examples:
   skywire cli dmsg cat <pk>:1234 < payload.bin > response.bin
 
 Transport selection (--transport):
-  - auto    (default) try the local visor's VisorCat RPC first so
-            the stream rides whatever transport the visor has up.
+  - auto    (default) the local visor's VisorCat RPC tries skynet
+            first and uses dmsg when no skynet route comes up within
+            5 seconds. --verbose shows which one carried the stream.
             Falls back to standalone dmsg when no visor is reachable
             on --rpc.
   - dmsg    standalone dmsg path — the CLI bootstraps its own
@@ -145,7 +146,10 @@ dmsg path; the VisorCat RPC uses the visor's own PK.`,
 		// stable + already on the peer's whitelist, so we save the
 		// operator from threading --sk.
 		if catTransport == catTransportAuto {
-			err := runVisorCatDial(visorapi.VisorCatTransportDmsg, peerPK, port, cmd)
+			err := runVisorCatDial(visorapi.VisorCatTransportAuto, peerPK, port, cmd)
+			if visorLacksAuto(err) {
+				err = runVisorCatDial(visorapi.VisorCatTransportDmsg, peerPK, port, cmd)
+			}
 			if err == nil {
 				return nil
 			}
@@ -255,6 +259,9 @@ func runVisorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *c
 	}
 	defer conn.Close() //nolint:errcheck
 	if catVerbose {
+		if resp.Transport != "" {
+			transport = resp.Transport
+		}
 		cmdutil.Eprintf("connected to %s:%d (via visor %s)\n", peerPK, port, transport)
 	}
 	return spliceStdio(conn)

@@ -11,8 +11,9 @@ Examples:
   skywire cli dmsg cat <pk>:1234 < payload.bin > response.bin
 
 Transport selection (--transport):
-  - auto    (default) try the local visor's VisorCat RPC first so
-            the stream rides whatever transport the visor has up.
+  - auto    (default) the local visor's VisorCat RPC tries skynet
+            first and uses dmsg when no skynet route comes up within
+            5 seconds. --verbose shows which one carried the stream.
             Falls back to standalone dmsg when no visor is reachable
             on --rpc.
   - dmsg    standalone dmsg path — the CLI bootstraps its own
@@ -40,7 +41,7 @@ skywire cli dmsg cat <pk>:<port>
 ## Flags
 
 ```
-      --transport string   transport: auto (try visor first, fallback dmsg) | dmsg | skynet (default "auto")
+      --transport string   transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet (default "auto")
   -t, --timeout duration   dial / accept timeout (default 1m0s)
       --routes int         number of parallel skynet mux routes (skynet transport only; 0 or 1 = single route) (default 1)
   -v, --verbose            print connection info to stderr
