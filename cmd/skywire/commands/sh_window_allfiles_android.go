@@ -3,6 +3,9 @@
 // Package commands cmd/skywire/commands/sh_window_allfiles_android.go c4-vis-cli
 package commands
 
+// #include <android/api-level.h>
+import "C"
+
 import (
 	"os"
 	"path/filepath"
@@ -18,10 +21,17 @@ import (
 // page once, so later starts do not open it again.
 const allFilesAskedFile = "skywire-all-files-asked"
 
+// allFilesAccessPageAPILevel is Android 11, which added the "All files access" page.
+// https://developer.android.com/reference/android/provider/Settings#ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
+const allFilesAccessPageAPILevel = 30
+
 // allFilesAskOnce opens the system's "All files access" page for this app
 // at its first start without it. Without it a pty fs mount of the phone shows
 // only the app's own files.
 func allFilesAskOnce() {
+	if int(C.android_get_device_api_level()) < allFilesAccessPageAPILevel {
+		return
+	}
 	if app.AllFilesAccess() {
 		return
 	}
