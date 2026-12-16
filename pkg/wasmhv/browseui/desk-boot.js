@@ -105,6 +105,7 @@
 	var deskChannel = null;
 	try { deskChannel = new BroadcastChannel('skywire-desk'); } catch (e) { /* no cross-tab channel */ }
 	var yielding = false; // this tab is handing the desk to another one
+	var bootFailure = null; // the error the boot failed with
 
 	// labelToHex turns a key's 53 character base32 label (the form mesh names
 	// use) into hex, and returns anything else unchanged.
@@ -561,6 +562,51 @@
 
 	function bootLogError(e) { return String((e && e.message) || e || 'unknown error'); }
 
+	// bootErrorPermanent: the module will fail the same way on every fetch, so
+	// a retry or a reload only downloads the same bytes again. A network error,
+	// a 5xx or a timeout can pass and is not permanent.
+	function bootErrorPermanent(e) {
+		if (!e) return false;
+		if (e.permanent === true) return true;
+		if (e.name === 'CompileError' || e.name === 'LinkError') return true;
+		var W = globalThis.WebAssembly;
+		if (W && W.CompileError && e instanceof W.CompileError) return true;
+		var msg = bootLogError(e);
+		// bottle proc.js compileURL: "fetch <url>: HTTP <status>".
+		// 408 and 429 ask the client to come back later.
+		var http = /\bHTTP (4\d\d)\b/.exec(msg);
+		if (http && http[1] !== '408' && http[1] !== '429') return true;
+		// compileStreaming refuses a response that is not application/wasm.
+		return /\bMIME type\b/i.test(msg);
+	}
+
+	function bootLogHex(b) {
+		return Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(' ');
+	}
+
+	// bootLogModuleProblem checks the first bytes of a module download. It
+	// returns '' for a wasm module (gzip for a .gz URL, which bottle inflates)
+	// and otherwise says what arrived, with the headers that explain it.
+	function bootLogModuleProblem(head, gz, contentType, contentEncoding) {
+		var b = head || [];
+		var hdrs = ' (Content-Type ' + (contentType || 'none') + ', Content-Encoding ' + (contentEncoding || 'none') + ')';
+		var wasm = b.length >= 4 && b[0] === 0 && b[1] === 0x61 && b[2] === 0x73 && b[3] === 0x6d;
+		var gzip = b.length >= 2 && b[0] === 0x1f && b[1] === 0x8b;
+		if (gz ? gzip : wasm) {
+			if (gz || /^application\/wasm\b/i.test(contentType || '')) return '';
+			return 'a wasm module served as ' + (contentType || 'no Content-Type') + ', not application/wasm' + hdrs;
+		}
+		if (!b.length) return 'an empty body' + hdrs;
+		if (gzip) return 'a gzip body without Content-Encoding: gzip, not a wasm module' + hdrs;
+		if (wasm) return 'a wasm module where gzip was expected, already inflated by Content-Encoding' + hdrs;
+		var printable = Array.prototype.every.call(b, function (x) { return x === 9 || x === 10 || x === 13 || (x >= 0x20 && x < 0x7f); });
+		if (printable) {
+			var lead = String.fromCharCode.apply(null, Array.prototype.slice.call(b)).trim();
+			return (lead[0] === '<' ? 'an HTML page' : 'text') + ', not a wasm module' + hdrs;
+		}
+		return 'bytes ' + bootLogHex(Array.prototype.slice.call(b, 0, 4)) + ', not the ' + (gz ? 'gzip magic 1f 8b' : 'wasm magic 00 61 73 6d') + hdrs;
+	}
+
 	var BOOT_LOG_CSS =
 		// Above the desk's windows, below the one-tab notice and the ephemeral notice.
 		'#boot.bootlog{z-index:2147483000;background:#0e0c14;transition:opacity .25s ease}' +
@@ -664,11 +710,12 @@
 			n.appendChild(el('span', 'bl-tx', text));
 			return n;
 		}
-		// put appends n, or puts it in place of old, and keeps a log that was
+		// put appends n, removing old if given, and keeps a log that was
 		// scrolled to its end there.
 		function put(n, old) {
 			var stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-			if (old) log.replaceChild(n, old); else log.appendChild(n);
+			if (old) log.removeChild(old);
+			log.appendChild(n);
 			if (stick) log.scrollTop = log.scrollHeight;
 		}
 		var running = [];
@@ -696,8 +743,9 @@
 				if (s.done) return;
 				s.done = true;
 				running.splice(running.indexOf(s), 1);
-				// A new node, so a screen reader announces the result.
-				var n = render(kind, at, t);
+				// Stamped and placed when it finished, so the log reads in time
+				// order. A new node, so a screen reader announces the result.
+				var n = render(kind, now(), t);
 				put(n, node);
 				node = n;
 				setMsg(t);
@@ -764,7 +812,9 @@
 				line('desk boot failed: ' + bootLogError(err), 'fail');
 				root.classList.add('bl-failed');
 				root.setAttribute('aria-busy', 'false');
-				hint.textContent = state === 'ready' ? 'press any key or click to open the desk' : 'reload the page to try again';
+				hint.textContent = state === 'ready' ? 'press any key or click to open the desk'
+					: bootErrorPermanent(err) ? 'a reload fetches the same module, the server has to be fixed'
+						: 'reload the page to try again';
 			},
 		};
 	}
@@ -782,6 +832,14 @@
 		if (!W || typeof globalThis.fetch !== 'function' || typeof ReadableStream === 'undefined') return function () {};
 		var rawFetch = globalThis.fetch, rawCS = W.compileStreaming, rawC = W.compile;
 		var armed = false; // a tracked fetch is waiting for its compile
+		var gz = /\.gz$/.test(modulePath);
+		// badModule: the last download was not a module, as a permanent error.
+		// Its compile fails with it instead of the browser's own wording.
+		var badModule = null;
+		// shortBy: the bytes the last download fell short of its stated size.
+		// A server that restarts mid-download cuts the module, and that
+		// compile error passes on a retry.
+		var shortBy = '';
 		function trackedFetch(input, init) {
 			var url = typeof input === 'string' ? input : (input && input.url) || String(input);
 			var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -791,9 +849,14 @@
 			var st = screen.step('fetching ' + modulePath, 'fetch');
 			var started = Date.now();
 			armed = true;
+			badModule = null;
+			shortBy = '';
 			return rawFetch.apply(this, arguments).then(function (resp) {
+				var ctype = resp.headers.get('Content-Type') || '', cenc = resp.headers.get('Content-Encoding') || '';
 				if (!resp.ok || !resp.body) {
-					st.fail(new Error('HTTP ' + resp.status));
+					armed = false;
+					st.fail(new Error('HTTP ' + resp.status + (resp.statusText ? ' ' + resp.statusText : '') +
+						' (Content-Type ' + (ctype || 'none') + ')'));
 					return resp;
 				}
 				// A body the browser decodes from gzip is counted decoded, so the
@@ -801,14 +864,43 @@
 				// the decoded size in X-Decoded-Content-Length.
 				var total = parseInt(resp.headers.get('X-Decoded-Content-Length') ||
 					(resp.headers.get('Content-Encoding') ? '' : resp.headers.get('Content-Length')) || '0', 10) || 0;
-				var got = 0, reader = resp.body.getReader();
+				var got = 0, reader = resp.body.getReader(), head = [];
+				// notModule fails the download at its first bytes and stops it.
+				function notModule(c) {
+					var why = bootLogModuleProblem(head, gz, ctype, cenc);
+					if (!why) return false;
+					badModule = new Error('fetched ' + modulePath + ' and got ' + why);
+					badModule.permanent = true;
+					st.fail(new Error('got ' + why), 'fetching ' + modulePath);
+					reader.cancel(badModule).catch(function () {});
+					if (c) c.error(badModule);
+					return true;
+				}
+				// compileStreaming refuses any Content-Type but application/wasm
+				// before it reads a byte, so read the first bytes here to say what arrived.
+				if (!gz && !/^application\/wasm\b/i.test(ctype)) {
+					return reader.read().then(function (r) {
+						head = r.done ? [] : Array.prototype.slice.call(r.value.subarray(0, 4));
+						notModule(null);
+						return new Response('', { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+					}, function (e) {
+						st.fail(e);
+						throw e;
+					});
+				}
 				var body = new ReadableStream({
 					pull: function (c) {
 						return reader.read().then(function (r) {
 							if (r.done) {
+								if (head.length < 4 && notModule(c)) return;
+								if (total > 0 && got < total) shortBy = bootLogBytes(got) + ' of ' + bootLogBytes(total);
 								st.ok('fetched ' + modulePath + ': ' + bootLogBytes(got) + ' in ' + bootLogSeconds(Date.now() - started));
 								c.close();
 								return;
+							}
+							if (head.length < 4) {
+								for (var i = 0; i < r.value.byteLength && head.length < 4; i++) head.push(r.value[i]);
+								if (head.length >= 4 && notModule(c)) return;
 							}
 							got += r.value.byteLength;
 							st.text(bootLogFetchText(modulePath, got, total), total > 0 && got <= total ? got / total : null);
@@ -833,9 +925,14 @@
 				var cs = screen.step('compiling ' + modulePath + ' as it arrives', 'compile');
 				var started = Date.now();
 				return raw.apply(W, arguments).then(function (m) {
-					cs.ok('compiled ' + modulePath + ' in ' + bootLogSeconds(Date.now() - started));
+					cs.ok('compiled ' + modulePath + ' in ' + bootLogSeconds(Date.now() - started) + ', streamed with its download');
 					return m;
 				}, function (e) {
+					if (badModule) {
+						cs.fail(new Error('not a wasm module'), 'compiling ' + modulePath);
+						throw badModule;
+					}
+					if (shortBy) e = new Error('the download stopped at ' + shortBy + ': ' + bootLogError(e));
 					cs.fail(e, 'compiling ' + modulePath);
 					throw e;
 				});
@@ -928,6 +1025,7 @@
 		var screen = bootScreen(opts.bootLog, phases);
 		screen.line('skywire desk on ' + location.host + (ephemeral ? ', ephemeral' : ''));
 		return oneLiveTab(opts).then(function () { return deskBoot(opts, screen, watchVisor); }).catch(function (e) {
+			bootFailure = e;
 			screen.failed(e);
 			throw e;
 		});
@@ -937,6 +1035,8 @@
 	globalThis.skywireDeskBoot.bootLog = true;
 	globalThis.skywireDeskBoot.bootLogStamp = bootLogStamp;
 	globalThis.skywireDeskBoot.bootLogFetchText = bootLogFetchText;
+	globalThis.skywireDeskBoot.bootErrorPermanent = bootErrorPermanent;
+	globalThis.skywireDeskBoot.bootLogModuleProblem = bootLogModuleProblem;
 
 	function deskBoot(opts, screen, watchVisor) {
 		// Drop the pre-vault plaintext key an older build left behind. It does
@@ -960,6 +1060,8 @@
 		var BOOT_DEADLINE_MS = 60000; // waitFor gives up around 30s; leave room past it
 		setTimeout(function () {
 			if (globalThis.__skywireDesk) { return; }
+			// The boot log already says a reload fetches the same broken module.
+			if (bootErrorPermanent(bootFailure)) { return; }
 			console.warn('skywire desk: no desk panel after ' + (BOOT_DEADLINE_MS / 1000) + 's');
 			notifyReload('The desk did not finish starting',
 				'Reloading fetches the module again and starts over.', 15);
@@ -1150,28 +1252,59 @@
 			// or compile. The usual cause is the server restarting mid-download —
 			// which an update does, at the very moment autoupdate reloads every
 			// open desk — so try again rather than leave the page stalled.
-			// bottle forgets a failed compile, so each attempt refetches.
+			// bottle forgets a failed compile, so each attempt refetches. A module
+			// that is not wasm or does not compile fails the boot at once: every
+			// retry would download the same bytes (bootErrorPermanent).
 			var DESK_HOST_RETRIES = [2000, 4000, 8000, 16000, 30000];
+			// DESK_HOST_WAIT_MS: how long one spawn has to install the shell and
+			// the desk panel before the boot gives up on it.
+			var DESK_HOST_WAIT_MS = 30000;
+			// startDeskHost resolves when the shell and the desk panel are up and
+			// rejects with the spawn's own error when it cannot start.
 			function startDeskHost() {
 				if (!localExec || typeof localExec.spawn !== 'function') {
 					return Promise.reject(new Error('no process layer to spawn the desk host on'));
 				}
-				(function spawnDeskHost(attempt) {
-					var p = localExec.spawn(['desk-host'], {});
-					p.exited.then(function (code) {
-						console.error('desk host exited (' + code + ') — the desk surfaces are gone; reload the page');
-					}, function (e) {
-						if (attempt >= DESK_HOST_RETRIES.length) {
-							console.error('desk host:', e);
+				return new Promise(function (resolve, reject) {
+					var settled = false, attemptAt = Date.now(), lastErr = null, retrying = false;
+					function fail(e) {
+						if (settled) return;
+						settled = true;
+						reject(e);
+					}
+					(function poll() {
+						if (settled) return;
+						if (globalThis.skywireShell && globalThis.__skywireDesk) { settled = true; resolve(); return; }
+						if (!retrying && Date.now() - attemptAt > DESK_HOST_WAIT_MS) {
+							fail(new Error('the shell and the desk panel were not up ' + (DESK_HOST_WAIT_MS / 1000) + ' s after the spawn' +
+								(lastErr ? ', after an earlier try failed: ' + bootLogError(lastErr) : '')));
 							return;
 						}
-						console.warn('desk host: ' + ((e && e.message) || e) + ' — retrying (' + (attempt + 1) + '/' + DESK_HOST_RETRIES.length + ')');
-						status('downloading the desk again…');
-						screen.line('desk host: retrying in ' + (DESK_HOST_RETRIES[attempt] / 1000) + ' s (' + (attempt + 1) + '/' + DESK_HOST_RETRIES.length + ')');
-						setTimeout(function () { spawnDeskHost(attempt + 1); }, DESK_HOST_RETRIES[attempt]);
-					});
-				})(0);
-				return Promise.resolve();
+						setTimeout(poll, 50);
+					})();
+					(function spawnDeskHost(attempt) {
+						attemptAt = Date.now();
+						retrying = false;
+						var p;
+						try { p = localExec.spawn(['desk-host'], {}); } catch (e) { fail(e); return; }
+						p.exited.then(function (code) {
+							console.error('desk host exited (' + code + ') — the desk surfaces are gone; reload the page');
+							fail(new Error('the desk host exited with code ' + code));
+						}, function (e) {
+							lastErr = e;
+							if (bootErrorPermanent(e) || attempt >= DESK_HOST_RETRIES.length) {
+								console.error('desk host:', e);
+								fail(e);
+								return;
+							}
+							console.warn('desk host: ' + bootLogError(e) + ' — retrying (' + (attempt + 1) + '/' + DESK_HOST_RETRIES.length + ')');
+							status('downloading the desk again…');
+							retrying = true;
+							screen.line('desk host: ' + bootLogError(e) + ', retrying in ' + (DESK_HOST_RETRIES[attempt] / 1000) + ' s (' + (attempt + 1) + '/' + DESK_HOST_RETRIES.length + ')');
+							setTimeout(function () { spawnDeskHost(attempt + 1); }, DESK_HOST_RETRIES[attempt]);
+						});
+					})(0);
+				});
 			}
 
 			// The vnet service worker: registered up front (it takes a moment to
@@ -1263,11 +1396,6 @@
 				unwrapModule = bootLogModule(screen, skywireExec.wasmURL);
 				deskStep = screen.step('desk host: spawning skywire desk-host', 'desk');
 				return startDeskHost();
-			}).then(function () {
-				return Promise.all([
-					waitFor(function () { return globalThis.skywireShell; }, 'the shell'),
-					waitFor(function () { return globalThis.__skywireDesk; }, 'the desk panel'),
-				]);
 			}).then(function () {
 				unwrapModule();
 				deskStep.ok('desk host: the shell and the desk panel are up');
