@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -489,4 +490,65 @@ func TestProviderStalledSessionDropped(t *testing.T) {
 	mu.Lock()
 	require.Equal(t, 2, dials)
 	mu.Unlock()
+}
+
+// sftpRootListDenied refuses to list "/", as Android does for an app.
+type sftpRootListDenied struct{ sftp.FileLister }
+
+func (l sftpRootListDenied) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
+	if r.Method == "List" && r.Filepath == "/" {
+		return nil, &os.PathError{Op: "open", Path: "/", Err: syscall.EACCES}
+	}
+	return l.FileLister.Filelist(r)
+}
+
+// TestProviderRemoteRootFallback checks that a root of "/" on a peer that may
+// not list it shows the peer's shared storage, as on Android.
+func TestProviderRemoteRootFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		denied bool
+		shared bool
+		want   string
+	}{
+		{"android", true, true, remoteRootAndroidShared},
+		{"listable root", false, true, "/"},
+		{"no shared storage", true, false, "/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handlers := sftp.InMemHandler()
+			if tc.denied {
+				handlers.FileList = sftpRootListDenied{handlers.FileList}
+			}
+			dial := func() (io.ReadWriteCloser, error) {
+				client, server := net.Pipe()
+				go sftp.NewRequestServer(server, handlers).Serve() //nolint:errcheck
+				return client, nil
+			}
+			if tc.shared {
+				rwc, err := dial()
+				require.NoError(t, err)
+				c, err := sftp.NewClientPipe(rwc, rwc)
+				require.NoError(t, err)
+				require.NoError(t, c.MkdirAll(remoteRootAndroidShared))
+				f, err := c.Create(remoteRootAndroidShared + "/photo.jpg")
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+				require.NoError(t, c.Close())
+			}
+			p := NewProvider()
+			id := rootServe(t, p, "/data/peer", "/", dial)
+			docs, err := p.Children(id)
+			if tc.want == remoteRootAndroidShared {
+				require.NoError(t, err)
+				require.Len(t, docs, 1)
+				require.Equal(t, "photo.jpg", docs[0].Name)
+			}
+			r, _, err := p.resolve(id)
+			require.NoError(t, err)
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			require.Equal(t, tc.want, r.remoteRoot)
+		})
+	}
 }

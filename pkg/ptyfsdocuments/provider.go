@@ -104,7 +104,7 @@ var providerCallWait = 15 * time.Second
 // dropped, which fails the calls stuck on it and makes the next call dial.
 var sessionStallWait = 30 * time.Second
 
-// sessionInitWait bounds the sftp handshake after a dial.
+// sessionInitWait bounds the sftp handshake and remoteRootFallback after a dial.
 var sessionInitWait = 30 * time.Second
 
 // listingKeep is how long a listing that finished after its caller gave up
@@ -187,10 +187,9 @@ var (
 // root is one mount and its sftp session, opened on first use and opened
 // again after it drops.
 type root struct {
-	id         string
-	mount      visorconfig.PtyFsMount
-	remoteRoot string
-	dial       func() (io.ReadWriteCloser, error)
+	id    string
+	mount visorconfig.PtyFsMount
+	dial  func() (io.ReadWriteCloser, error)
 	// auto is set when the mount's transport is auto.
 	auto            bool
 	changed         func()
@@ -199,8 +198,12 @@ type root struct {
 	transportShown atomic.Value
 
 	// mu is never held across a call to the peer.
-	mu     sync.Mutex
-	client *sftp.Client
+	mu sync.Mutex
+	// remoteRoot is the peer folder the root shows. remoteRootChecked is set
+	// once remoteRootFallback has run on a session.
+	remoteRoot        string
+	remoteRootChecked bool
+	client            *sftp.Client
 	// dialing is the dial in progress while client is nil.
 	dialing *sessionDial
 	// stallChecking is set while a stall check runs on client.
@@ -276,7 +279,9 @@ func (p *Provider) Roots() []Root {
 	for _, r := range p.roots {
 		// The transport goes first: the system picker cuts the summary to one
 		// line, which the 66-character key fills.
+		r.mu.Lock()
 		summary := r.mount.PK.String() + ":" + r.remoteRoot
+		r.mu.Unlock()
 		if t, _ := r.transportShown.Load().(string); t != "" {
 			summary = "over " + t + ", " + summary
 		}
@@ -308,7 +313,41 @@ func (p *Provider) resolve(id string) (*root, string, error) {
 	return r, path.Clean(id[i:]), nil
 }
 
-func (r *root) remote(rel string) string { return path.Join(r.remoteRoot, rel) }
+func (r *root) remote(rel string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return path.Join(r.remoteRoot, rel)
+}
+
+// remoteRootAndroidShared is the shared storage of an Android peer, the
+// folder its Files app shows.
+const remoteRootAndroidShared = "/storage/emulated/0"
+
+// remoteRootFallback moves a root of "/" to the peer's shared storage when
+// the peer may not list "/", as an Android app may not. pty fs mount does the same.
+func (r *root) remoteRootFallback(c *sftp.Client) {
+	r.mu.Lock()
+	checked := r.remoteRootChecked || r.remoteRoot != "/"
+	r.mu.Unlock()
+	if checked {
+		return
+	}
+	_, err := c.ReadDir("/")
+	if sessionLost(err) {
+		return
+	}
+	shared := false
+	if errors.Is(err, fs.ErrPermission) {
+		fi, err := c.Lstat(remoteRootAndroidShared)
+		shared = err == nil && fi.IsDir()
+	}
+	r.mu.Lock()
+	r.remoteRootChecked = true
+	if shared {
+		r.remoteRoot = remoteRootAndroidShared
+	}
+	r.mu.Unlock()
+}
 
 func (r *root) documentID(rel string) string {
 	if rel == "/" {
@@ -344,6 +383,9 @@ func (r *root) sessionOpen() (*sftp.Client, io.Closer, sessionPath, error) {
 	// Concurrent writes pipeline a buffered File write instead of paying a
 	// round trip per 32 KB packet.
 	c, err := sftp.NewClientPipe(rwc, rwc, sftp.UseConcurrentWrites(true))
+	if err == nil {
+		r.remoteRootFallback(c)
+	}
 	if !initTimer.Stop() {
 		if err == nil {
 			clientClose(c, rwc)
