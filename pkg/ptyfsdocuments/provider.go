@@ -27,6 +27,7 @@ import (
 
 	"github.com/pkg/sftp"
 
+	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -323,8 +324,10 @@ func (r *root) remote(rel string) string {
 // folder its Files app shows.
 const remoteRootAndroidShared = "/storage/emulated/0"
 
-// remoteRootFallback moves a root of "/" to the peer's shared storage when
-// the peer may not list "/", as an Android app may not. pty fs mount does the same.
+// remoteRootFallback moves a root of "/" when the peer may not list "/", as an
+// Android app may not: to the peer's shared storage, else, when the app may
+// not read that either, to the peer's working folder, the app's own files.
+// pty fs mount does the same.
 func (r *root) remoteRootFallback(c *sftp.Client) {
 	r.mu.Lock()
 	checked := r.remoteRootChecked || r.remoteRoot != "/"
@@ -336,17 +339,49 @@ func (r *root) remoteRootFallback(c *sftp.Client) {
 	if sessionLost(err) {
 		return
 	}
-	shared := false
+	fallback := ""
 	if errors.Is(err, fs.ErrPermission) {
-		fi, err := c.Lstat(remoteRootAndroidShared)
-		shared = err == nil && fi.IsDir()
+		fallback, err = remoteRootReadable(c)
+		if sessionLost(err) {
+			return
+		}
+		log := logging.MustGetLogger("ptyfs_documents").WithField("pk", r.mount.PK.String())
+		switch {
+		case fallback == "":
+			log.WithError(err).Warn("The peer may not list / and has no readable shared storage or working folder; mount a folder it allows.")
+		case err != nil:
+			log.WithError(err).WithField("remote_root", fallback).Info("The peer may not list / or its shared storage; showing its working folder.")
+		default:
+			log.WithField("remote_root", fallback).Info("The peer may not list /; showing its shared storage.")
+		}
 	}
 	r.mu.Lock()
 	r.remoteRootChecked = true
-	if shared {
-		r.remoteRoot = remoteRootAndroidShared
+	if fallback != "" {
+		r.remoteRoot = fallback
 	}
 	r.mu.Unlock()
+}
+
+// remoteRootReadable returns the peer's shared storage when it can be listed,
+// else its working folder when that is not "/" and can be listed, with the
+// error that ruled the shared storage out.
+func remoteRootReadable(c *sftp.Client) (string, error) {
+	_, sharedErr := c.ReadDir(remoteRootAndroidShared)
+	if sharedErr == nil {
+		return remoteRootAndroidShared, nil
+	}
+	if sessionLost(sharedErr) {
+		return "", sharedErr
+	}
+	wd, err := c.Getwd()
+	if err != nil || wd == "/" || wd == "" {
+		return "", sharedErr
+	}
+	if _, err := c.ReadDir(wd); err != nil {
+		return "", sharedErr
+	}
+	return wd, fmt.Errorf("shared storage %s: %w", remoteRootAndroidShared, sharedErr)
 }
 
 func (r *root) documentID(rel string) string {

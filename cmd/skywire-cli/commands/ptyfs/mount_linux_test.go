@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -237,34 +238,53 @@ func TestSftpRootSessionSilentPeer(t *testing.T) {
 	}
 }
 
-// sftpRootListDenied refuses to list "/", as Android does for an app.
-type sftpRootListDenied struct{ sftp.FileLister }
+// sftpListDenied refuses to list the folders in denied, as Android does for
+// an app, and answers "." with wd.
+type sftpListDenied struct {
+	sftp.FileLister
+	denied map[string]bool
+	wd     string
+}
 
-func (l sftpRootListDenied) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
-	if r.Method == "List" && r.Filepath == "/" {
-		return nil, &os.PathError{Op: "open", Path: "/", Err: syscall.EACCES}
+func (l sftpListDenied) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
+	if r.Method == "List" && l.denied[r.Filepath] {
+		return nil, &os.PathError{Op: "open", Path: r.Filepath, Err: syscall.EACCES}
 	}
 	return l.FileLister.Filelist(r)
 }
 
+func (l sftpListDenied) RealPath(p string) (string, error) {
+	if p == "." || p == "" {
+		return l.wd, nil
+	}
+	return path.Clean("/" + p), nil
+}
+
+// remoteRootAndroidFiles is an Android app's own files, its working folder.
+const remoteRootAndroidFiles = "/data/user/0/com.skycoin.skywire.term/files"
+
 // TestRemoteRootFallback checks that a mount of "/" on a peer that may not
-// list it starts at the peer's shared storage, as on Android.
+// list it starts at the peer's shared storage, as on Android, else at its
+// working folder.
 func TestRemoteRootFallback(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		denied bool
-		shared bool
-		want   string
+		name         string
+		denied       bool
+		shared       bool
+		sharedDenied bool
+		wd           string
+		want         string
 	}{
-		{"android", true, true, remoteRootAndroidShared},
-		{"listable root", false, true, "/"},
-		{"no shared storage", true, false, "/"},
+		{"android", true, true, false, remoteRootAndroidFiles, remoteRootAndroidShared},
+		{"listable root", false, true, false, remoteRootAndroidFiles, "/"},
+		{"shared storage denied", true, true, true, remoteRootAndroidFiles, remoteRootAndroidFiles},
+		{"no shared storage", true, false, false, remoteRootAndroidFiles, remoteRootAndroidFiles},
+		{"working folder is root", true, false, false, "/", "/"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handlers := sftp.InMemHandler()
-			if tc.denied {
-				handlers.FileList = sftpRootListDenied{handlers.FileList}
-			}
+			denied := map[string]bool{"/": tc.denied, remoteRootAndroidShared: tc.sharedDenied}
+			handlers.FileList = sftpListDenied{FileLister: handlers.FileList, denied: denied, wd: tc.wd}
 			var dials atomic.Int32
 			r := &sftpRoot{remoteRoot: "/", dial: sftpPeerDial(t, &handlers, nil, &dials)}
 			c, _, err := r.session()
@@ -273,6 +293,7 @@ func TestRemoteRootFallback(t *testing.T) {
 			if tc.shared {
 				require.NoError(t, c.MkdirAll(remoteRootAndroidShared))
 			}
+			require.NoError(t, c.MkdirAll(remoteRootAndroidFiles))
 			r.remoteRootFallback()
 			require.Equal(t, tc.want, r.remoteRoot)
 		})
