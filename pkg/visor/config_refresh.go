@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/deployment"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 	"github.com/skycoin/skywire/pkg/visor/visorcore"
@@ -140,8 +139,8 @@ func servicesEqual(a, b *visorconfig.Services) bool {
 }
 
 // fetchServicesConfig fetches the services config from the conf service
-// over dmsg-HTTP. Deployment services are dmsg-only; there is no clearnet
-// fallback.
+// over dmsg-HTTP, through a skynet transport to its host when there is one.
+// Deployment services are dmsg-only; there is no clearnet fallback.
 func (v *Visor) fetchServicesConfig(ctx context.Context, log *logging.Logger) *visorconfig.Services {
 	confDmsg := visorcore.ResolveServices(v.conf).ConfDmsg
 	if confDmsg == "" || v.dmsgC == nil {
@@ -151,10 +150,14 @@ func (v *Visor) fetchServicesConfig(ctx context.Context, log *logging.Logger) *v
 	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	transport := dmsghttp.MakeHTTPTransport(fetchCtx, v.dmsgC)
-	client := &http.Client{Transport: transport, Timeout: 25 * time.Second}
+	client := &http.Client{Transport: v.dmsgURLTransport(), Timeout: 25 * time.Second}
 
-	resp, err := client.Get(confDmsg)
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, confDmsg, nil)
+	if err != nil {
+		log.WithError(err).Debug("Config refresh: bad conf service URL")
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		log.WithError(err).Debug("Config refresh via DMSG failed")
 		return nil

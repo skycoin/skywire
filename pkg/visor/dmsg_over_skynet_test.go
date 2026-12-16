@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -80,4 +81,30 @@ func TestDmsgSkynetStatsRecordsRelayFailures(t *testing.T) {
 	require.Len(t, snap.Failures, dmsgSkynetFailureRing)
 	require.Empty(t, snap.Failures[0].Dst)
 	require.Equal(t, "other", snap.Failures[len(snap.Failures)-1].Error)
+}
+
+// schemeRecorder records the URL scheme each request reaches it with.
+type schemeRecorder struct{ schemes []string }
+
+func (r *schemeRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.schemes = append(r.schemes, req.URL.Scheme)
+	return nil, errors.New("recorded")
+}
+
+func TestDmsgURLRoundTripperRewritesDmsgScheme(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	var rec schemeRecorder
+	rt := dmsgURLRoundTripper{next: &rec}
+	dmsgReq, err := http.NewRequest(http.MethodGet, "dmsg://"+pk.Hex()+":80/health", nil)
+	require.NoError(t, err)
+	httpReq, err := http.NewRequest(http.MethodGet, "http://"+pk.Hex()+":80/health", nil)
+	require.NoError(t, err)
+	for _, req := range []*http.Request{dmsgReq, httpReq} {
+		resp, _ := rt.RoundTrip(req) //nolint:errcheck
+		if resp != nil {
+			_ = resp.Body.Close() //nolint:errcheck
+		}
+	}
+	require.Equal(t, []string{"http", "http"}, rec.schemes)
+	require.Equal(t, "dmsg", dmsgReq.URL.Scheme, "the caller's request must not change")
 }
