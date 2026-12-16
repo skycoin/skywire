@@ -74,7 +74,8 @@ func (p *Provider) RootsChangedNotify(f func()) {
 }
 
 // ChildrenChangedNotify sets f to be called with a directory's ID when a
-// listing that Children reported as ErrLoading is ready.
+// listing that Children reported as ErrLoading is ready, and after Create,
+// Delete, Rename or a write changed what the directory holds.
 func (p *Provider) ChildrenChangedNotify(f func(id string)) {
 	p.mu.Lock()
 	p.childrenChanged = f
@@ -780,6 +781,17 @@ func (r *root) listingRun(rel string, l *listing) {
 	}
 }
 
+// parentChanged tells the system to list the directory holding rel again, as
+// a client keeps showing its old listing until told. A listing begun before
+// the change is not given to the next Children call.
+func (r *root) parentChanged(rel string) {
+	parent := path.Dir(rel)
+	r.mu.Lock()
+	delete(r.listings, parent)
+	r.mu.Unlock()
+	r.childrenChanged(r.documentID(parent))
+}
+
 func (r *root) children(rel string) ([]Document, error) {
 	var out []Document
 	err := r.do(func(c *sftp.Client) error {
@@ -817,9 +829,11 @@ const (
 type File struct {
 	f        *sftp.File
 	writable bool
-	// root and client are where Close uncounts the file.
+	// root and client are where Close uncounts the file. rel is its path
+	// under the root.
 	root   *root
 	client *sftp.Client
+	rel    string
 
 	mu sync.Mutex
 	// writeBuf holds bytes not yet sent, for the range starting at writeOff.
@@ -973,7 +987,8 @@ func (f *File) Sync() error {
 }
 
 // Close sends buffered writes and closes the file. It returns the first
-// write error not yet reported.
+// write error not yet reported. Closing a file opened for writing lists its
+// directory again, for the new size and time.
 func (f *File) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -983,6 +998,9 @@ func (f *File) Close() error {
 	}
 	if f.root != nil {
 		f.root.fileClosed(f.client)
+		if f.writable {
+			f.root.parentChanged(f.rel)
+		}
 		f.root = nil
 	}
 	return err
@@ -1042,7 +1060,7 @@ func (p *Provider) Open(id, mode string) (*File, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &File{f: f, writable: write, root: r, client: client}, nil
+		return &File{f: f, writable: write, root: r, client: client, rel: rel}, nil
 	}, func(f *File) { _ = f.Close() }) //nolint:errcheck
 }
 
@@ -1068,7 +1086,7 @@ func (p *Provider) Create(parentID, name string, dir bool) (string, error) {
 	}
 	child := path.Join(rel, name)
 	_, err = callBounded(r, func() (struct{}, error) {
-		return struct{}{}, r.do(func(c *sftp.Client) error {
+		err := r.do(func(c *sftp.Client) error {
 			if dir {
 				return c.Mkdir(r.remote(child))
 			}
@@ -1078,6 +1096,10 @@ func (p *Provider) Create(parentID, name string, dir bool) (string, error) {
 			}
 			return f.Close()
 		})
+		if err == nil {
+			r.parentChanged(child)
+		}
+		return struct{}{}, err
 	}, nil)
 	if err != nil {
 		return "", err
@@ -1098,7 +1120,11 @@ func (p *Provider) Delete(id string) error {
 		return fmt.Errorf("ptyfs documents: %s is read only: %w", r.mount.Dir, fs.ErrPermission)
 	}
 	_, err = callBounded(r, func() (struct{}, error) {
-		return struct{}{}, r.do(func(c *sftp.Client) error { return c.RemoveAll(r.remote(rel)) })
+		err := r.do(func(c *sftp.Client) error { return c.RemoveAll(r.remote(rel)) })
+		if err == nil {
+			r.parentChanged(rel)
+		}
+		return struct{}{}, err
 	}, nil)
 	return err
 }
@@ -1121,7 +1147,11 @@ func (p *Provider) Rename(id, name string) (string, error) {
 	}
 	to := path.Join(path.Dir(rel), name)
 	_, err = callBounded(r, func() (struct{}, error) {
-		return struct{}{}, r.do(func(c *sftp.Client) error { return c.Rename(r.remote(rel), r.remote(to)) })
+		err := r.do(func(c *sftp.Client) error { return c.Rename(r.remote(rel), r.remote(to)) })
+		if err == nil {
+			r.parentChanged(to)
+		}
+		return struct{}{}, err
 	}, nil)
 	if err != nil {
 		return "", err

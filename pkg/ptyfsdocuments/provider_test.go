@@ -113,6 +113,52 @@ func TestProviderDocuments(t *testing.T) {
 	require.Equal(t, 1, *dials)
 }
 
+// A client keeps its old listing after a delete or rename until the provider
+// says the parent changed, so the deleted file stayed in the Files app.
+func TestProviderChangesNotifyParent(t *testing.T) {
+	p, top, dir, _ := providerWithRoot(t, false)
+	changedIDs := make(chan string, 16)
+	p.ChildrenChangedNotify(func(id string) { changedIDs <- id })
+	changed := func() string {
+		select {
+		case id := <-changedIDs:
+			return id
+		case <-time.After(5 * time.Second):
+			return "no change notified"
+		}
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.jpg"), []byte("x"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+
+	require.NoError(t, p.Delete(top+"a.jpg"))
+	require.Equal(t, top, changed())
+
+	id, err := p.Create(top+"sub", "b.txt", false)
+	require.NoError(t, err)
+	require.Equal(t, top+"sub", changed())
+
+	id, err = p.Rename(id, "c.txt")
+	require.NoError(t, err)
+	require.Equal(t, top+"sub", changed())
+
+	f, err := p.Open(id, "w")
+	require.NoError(t, err)
+	_, err = f.WriteAt([]byte("written"), 0)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.Equal(t, top+"sub", changed())
+
+	f, err = p.Open(id, "r")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.Error(t, p.Delete(top+"missing"))
+	select {
+	case id := <-changedIDs:
+		t.Fatalf("reading or a failed delete notified %q", id)
+	default:
+	}
+}
+
 func TestProviderReadOnly(t *testing.T) {
 	p, top, dir, _ := providerWithRoot(t, true)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o600))
