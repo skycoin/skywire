@@ -67,6 +67,22 @@ func skynetConnRouted(conn net.Conn) bool {
 	return ok && rc.Routed()
 }
 
+// bridgeSkynetPath names a skynet conn as "skynet direct" or "skynet route",
+// or just "skynet" when the conn does not say.
+func bridgeSkynetPath(conn net.Conn) string {
+	if cc, ok := conn.(*connCancel); ok {
+		conn = cc.Conn
+	}
+	rc, ok := conn.(interface{ Routed() bool })
+	switch {
+	case !ok:
+		return visorconfig.PtyFsMountTransportSkynet
+	case rc.Routed():
+		return visorconfig.PtyFsMountTransportSkynet + " route"
+	}
+	return visorconfig.PtyFsMountTransportSkynet + " direct"
+}
+
 type ptyFsMountRunning struct {
 	mount  visorconfig.PtyFsMount
 	cancel context.CancelFunc
@@ -234,9 +250,20 @@ func (v *Visor) ptyFsMountKeep(ctx context.Context, r *ptyFsMountRunning) {
 			return conn, nil
 		}
 	}
+	dialLogged := func() (net.Conn, error) {
+		conn, err := dial()
+		if err == nil {
+			path := visorconfig.PtyFsMountTransportDmsg
+			if mc, ok := conn.(ptyFsMountConn); ok && mc.transport == visorconfig.PtyFsMountTransportSkynet {
+				path = bridgeSkynetPath(mc.Conn)
+			}
+			log.WithField("path", path).Info("pty fs mount: connected to the peer")
+		}
+		return conn, err
+	}
 	wait := ptyFsMountRetryMin
 	for {
-		err := v.opts.PtyFsMountRun(ctx, r.mount, dial)
+		err := v.opts.PtyFsMountRun(ctx, r.mount, dialLogged)
 		if ctx.Err() != nil {
 			return
 		}

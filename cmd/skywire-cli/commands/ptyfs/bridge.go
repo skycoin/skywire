@@ -15,6 +15,7 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -35,8 +36,24 @@ func bridgeSftpDial(transport string, pk cipher.PubKey, user string) func() (io.
 		if derr != nil {
 			return nil, fmt.Errorf("%v; %w", err, derr)
 		}
+		cmdutil.Eprintf("ptyfs: %v; using dmsg\n", err) //nolint:errcheck
 		return rwc, nil
 	}
+}
+
+// bridgeConnTransport is a stream through the local visor. The CLI knows the
+// transport it asked for, and the visor log names the path it took.
+type bridgeConnTransport struct {
+	ptyfsdocuments.ConnTransport
+}
+
+// TransportPath names the transport for the mount's output. The visor
+// carries a dmsg bridge over its skynet transport to the peer when it has one.
+func (c bridgeConnTransport) TransportPath() string {
+	if c.Transport == internal.TransportDmsg {
+		return "dmsg (the local visor may carry it over skynet; its log says)"
+	}
+	return c.Transport
 }
 
 // bridgeSftpOpen opens pk's sftp subsystem through the local visor over
@@ -58,7 +75,7 @@ func bridgeSftpOpen(transport string, pk cipher.PubKey, user string) (io.ReadWri
 		}
 		return nil, fmt.Errorf("ptyfs: %s: %w", transport, err)
 	}
-	return ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: transport}, nil
+	return bridgeConnTransport{ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: transport}}, nil
 }
 
 // mountTransportResolve returns the transport and the target without its

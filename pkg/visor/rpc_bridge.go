@@ -44,6 +44,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
 // bridgeMagic is the 6-byte cmux-matched prefix. Chosen so it
@@ -147,6 +148,7 @@ func handleBridgeConn(ctx context.Context, log *logging.Logger, tcpConn net.Conn
 
 	var stream io.ReadWriteCloser
 	var err error
+	var path string
 	switch scheme {
 	case bridgeSchemeDmsg:
 		// A peer the visor has a skynet transport to (or a relay that does)
@@ -154,17 +156,24 @@ func handleBridgeConn(ctx context.Context, log *logging.Logger, tcpConn net.Conn
 		// listen on skynet at the same port. dmsg servers are the fallback.
 		if !v.isDmsgServiceKey(targetPK) {
 			if conn, serr := v.dialDmsgOverSkynetBounded(ctx, targetPK, targetPort); serr == nil {
-				stream = conn
+				stream, path = conn, "dmsg over "+bridgeSkynetPath(conn)
 				break
 			}
 		}
 		stream, err = openDmsgStream(ctx, v.dmsgC, targetPK, targetPort)
+		path = "dmsg"
 	case bridgeSchemeSkynet:
 		stream, err = openSkynetStream(v, targetPK)
+		path = "skynet"
 	case bridgeSchemeHypervisor:
 		stream, err = v.rpcTunnelDial(targetPK)
+		path = "hypervisor rpc"
 	case bridgeSchemePortSkynet:
-		stream, err = v.dialPortSkynet(ctx, targetPK, targetPort)
+		var conn net.Conn
+		conn, err = v.dialPortSkynet(ctx, targetPK, targetPort)
+		if err == nil {
+			stream, path = conn, bridgeSkynetPath(conn)
+		}
 	default:
 		log.WithField("scheme", scheme).Warn("rpc bridge: unsupported scheme")
 		return
@@ -178,9 +187,16 @@ func handleBridgeConn(ctx context.Context, log *logging.Logger, tcpConn net.Conn
 	}
 	defer stream.Close() //nolint:errcheck,gosec
 
-	log.WithField("scheme", scheme).
+	established := log.WithField("scheme", scheme).
 		WithField("target_pk", targetPK.String()).
-		Debug("rpc bridge: stream established")
+		WithField("port", targetPort).
+		WithField("path", path)
+	if targetPort == skyenv.DmsgPtyPort {
+		// pty exec, shell and fs mount: the operator wants to see the path.
+		established.Info("rpc bridge: stream established")
+	} else {
+		established.Debug("rpc bridge: stream established")
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
