@@ -3,6 +3,7 @@
 package app
 
 import (
+	"errors"
 	"sync"
 	"time"
 )
@@ -12,12 +13,18 @@ import (
 // a system thread, several at a time, and may block on I/O. A nil func
 // refuses the operation. The app must import package
 // github.com/0magnet/gio/app/permission/documents.
+//
+// Android's Files app reports the provider's app as not responding when a
+// call takes longer than 20 seconds (DocumentsUI PROVIDER_ANR_TIMEOUT), so
+// every func but the DocumentFile ones must return well within that.
 type DocumentsProvider struct {
 	// Roots lists the top level locations, each shown as a storage location.
 	Roots func() []DocumentRoot
 	// Document describes one document.
 	Document func(id string) (Document, error)
-	// Children lists a directory.
+	// Children lists a directory. A listing that is not ready returns what
+	// it has with an error wrapping DocumentsLoading, and calls
+	// DocumentsChildrenChanged when the rest is ready.
 	Children func(parentID string) ([]Document, error)
 	// Open opens a file. mode is "r", "w", "wt", "wa", "rw" or "rwt", as
 	// Android's ParcelFileDescriptor.parseMode takes it; "w" and "t" truncate.
@@ -91,6 +98,16 @@ func DocumentsProviderSet(p *DocumentsProvider) {
 // root shows, changed.
 func DocumentsRootsChanged() {
 	documentsRootsChanged()
+}
+
+// DocumentsLoading marks a Children answer that is not complete yet. The
+// system shows the documents returned so far with a loading indicator.
+var DocumentsLoading = errors.New("documents still loading")
+
+// DocumentsChildrenChanged tells the system to list the directory parentID
+// again.
+func DocumentsChildrenChanged(parentID string) {
+	documentsChildrenChanged(parentID)
 }
 
 func documentsProvider() *DocumentsProvider {

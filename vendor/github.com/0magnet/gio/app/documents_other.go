@@ -5,3 +5,5 @@
 package app
 
 func documentsRootsChanged() {}
+
+func documentsChildrenChanged(string) {}
