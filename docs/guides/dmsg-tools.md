@@ -104,6 +104,15 @@ dmsg for this pty` (or scp, or cat) when it falls back, and `dmsg cat
 --verbose` prints the path. `--transport skynet` or `--transport dmsg`
 uses one path only.
 
+The visor's own fetches from deployment services work the same way:
+the hourly conf service refresh, the reward survey push and the
+hypervisor's network view. They reach the service through a skynet
+transport to the visor that hosts it, when the transport discovery
+shows one, and use dmsg when that takes more than 6 seconds. A service
+that skynet failed to reach goes straight to dmsg for 2 minutes.
+`skywire cli visor state --select diag` counts both paths under
+`dmsg.over_skynet`.
+
 ## Run a dmsg server inside the visor
 
 A host that runs a public dmsg server as a separate unit

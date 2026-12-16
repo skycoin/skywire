@@ -29,7 +29,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -130,10 +129,9 @@ func (v *Visor) pushSurveyOnce(ctx context.Context, log *logging.Logger, checksu
 	localHex := hex.EncodeToString(sha256Sum(body))
 
 	client := &http.Client{
-		Transport: dmsghttp.MakeHTTPTransport(ctx, v.dmsgC),
+		Transport: v.dmsgURLTransport(),
 		Timeout:   rewardPushHTTPTimeout,
 	}
-	defer client.CloseIdleConnections()
 
 	// Conditional PUT: skip the POST if the reward system already holds this exact
 	// survey. A failure here (unreachable / no stored copy) just falls through to POST.

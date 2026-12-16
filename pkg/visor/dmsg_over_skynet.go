@@ -48,6 +48,26 @@ func (v *Visor) dmsgHTTPTransport() *http.Transport {
 	return v.dmsgHTTPTr
 }
 
+// dmsgURLTransport returns a round tripper for dmsg:// and http://<pk>:<port>
+// URLs over dmsgHTTPTransport, which tries skynet before dmsg.
+func (v *Visor) dmsgURLTransport() http.RoundTripper {
+	return dmsgURLRoundTripper{next: v.dmsgHTTPTransport()}
+}
+
+// dmsgURLRoundTripper rewrites a dmsg:// URL to http://, the only scheme
+// http.Transport knows. Its dialer reads the host as a dmsg address.
+type dmsgURLRoundTripper struct {
+	next http.RoundTripper
+}
+
+func (t dmsgURLRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme == "dmsg" {
+		req = req.Clone(req.Context())
+		req.URL.Scheme = "http"
+	}
+	return t.next.RoundTrip(req)
+}
+
 // dialDmsgHTTP opens a connection to the peer at addr ("<pk>:<port>"): over a
 // skynet transport when the visor has one to the peer or to a relay that
 // does, else a dmsg stream through the dmsg servers. Deployment services have

@@ -8,6 +8,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+The visor's hourly conf service refresh, its reward survey push and the
+hypervisor's network view now reach their deployment service over a
+skynet transport to the service's host when there is one, as DmsgHTTP
+does, and use dmsg otherwise. They used dmsg only.
+
 `skywire cli dmsg scp` and `dmsg cat` now try skynet first. Their
 default auto asked the local visor for a dmsg stream. It now asks the
 visor to try skynet for up to 5 seconds and then dmsg. A visor that
