@@ -3,7 +3,9 @@
 Every visor and deployment service is reachable by its public key, under two
 suffixes:
 
-- `.dmsg` goes over dmsg, through a dmsg server both sides use.
+- `.dmsg` goes over dmsg, through a dmsg server both sides use. The
+  visor's browse origin first tries a skynet transport to the peer, or
+  to a visor that has one, and waits at most 5 seconds for it.
 - `.skynet` goes over skywire transports and routes, the same way
   `skywire cli skynet` port forwarding does.
 

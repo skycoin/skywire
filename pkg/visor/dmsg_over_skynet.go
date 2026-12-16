@@ -21,6 +21,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/skynet"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -70,10 +71,11 @@ func (t dmsgURLRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 
 // dialDmsgHTTP opens a connection to the peer at addr ("<pk>:<port>"): over a
 // skynet transport when the visor has one to the peer or to a relay that
-// does, else a dmsg stream through the dmsg servers. Deployment services have
-// no skynet transports to reach, so they go straight to dmsg: trying skynet
-// first can only fail, and failing takes up to twelve seconds (a TPD query,
-// then every candidate relay waiting out its handshake).
+// does, else a dmsg stream through the dmsg servers. A deployment service is
+// reached through the visor that hosts it (dialServiceOverSkynet). The skynet
+// try for a peer gives up after skynet.DefaultSkynetWait, and a peer it timed
+// out on goes straight to dmsg for skynet.DefaultSkynetBackoff. The visor's
+// own key is served in process, as dmsg does not loop back.
 func (v *Visor) dialDmsgHTTP(ctx context.Context, _, addr string) (net.Conn, error) {
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -87,12 +89,24 @@ func (v *Visor) dialDmsgHTTP(ctx context.Context, _, addr string) (net.Conn, err
 	if err != nil {
 		return nil, fmt.Errorf("invalid port in %q: %w", addr, err)
 	}
+	if pk == v.conf.PK && v.services != nil {
+		return v.services.SelfDialAs(uint16(port), v.conf.PK)
+	}
 	if v.isDmsgServiceKey(pk) {
 		if conn, err := v.dialServiceOverSkynet(ctx, pk, uint16(port)); err == nil {
 			return conn, nil
 		}
-	} else if conn, err := v.dialDmsgOverSkynet(ctx, pk, uint16(port)); err == nil {
-		return conn, nil
+	} else if !v.dmsgSkynet.skynetSkipped(pk) {
+		sctx, scancel := context.WithTimeout(ctx, skynet.DefaultSkynetWait)
+		conn, err := v.dialDmsgOverSkynet(sctx, pk, uint16(port))
+		timedOut := err != nil && sctx.Err() != nil && ctx.Err() == nil
+		scancel()
+		if err == nil {
+			return conn, nil
+		}
+		if timedOut {
+			v.dmsgSkynet.skipSkynet(pk, skynet.DefaultSkynetBackoff)
+		}
 	}
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -155,6 +169,37 @@ type dmsgSkynetStats struct {
 	lastPK           string
 	failures         []visorapi.DiagSkynetDialFailure
 	relaySkip        map[cipher.PubKey]time.Time
+	skynetSkip       map[cipher.PubKey]time.Time
+}
+
+// skynetSkipped reports whether pk goes straight to dmsg after a skynet try
+// timed out (skipSkynet).
+func (s *dmsgSkynetStats) skynetSkipped(pk cipher.PubKey) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.skynetSkip[pk]
+	if ok && time.Now().After(until) {
+		delete(s.skynetSkip, pk)
+		return false
+	}
+	return ok
+}
+
+// skipSkynet sends pk straight to dmsg for d.
+func (s *dmsgSkynetStats) skipSkynet(pk cipher.PubKey, d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.skynetSkip == nil {
+		s.skynetSkip = make(map[cipher.PubKey]time.Time)
+	}
+	if len(s.skynetSkip) >= 1024 {
+		for k, until := range s.skynetSkip {
+			if time.Now().After(until) {
+				delete(s.skynetSkip, k)
+			}
+		}
+	}
+	s.skynetSkip[pk] = time.Now().Add(d)
 }
 
 // skipRelay reports whether pk's relay tier is skipped (relaySkipTTL).
