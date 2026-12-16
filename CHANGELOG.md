@@ -8,6 +8,19 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.128
+
+Copying into a Linux `pty fs mount` is much faster. Writes now go out
+without waiting for each ack, FUSE writes can be 1 MiB, files report a
+1 MiB block size, and fsync no longer fails. A 64 MiB copy into the
+mount at 20 ms round trip took 44.6 s before and 2.4 s after. The mount
+prints the transport it went over, and the visor logs the path of each
+pty bridge stream and saved mount (#6674).
+
+The Android documents provider now refreshes the folder listing after a
+delete, rename, create or write, so a deleted or renamed file no longer
+stays listed (#6675).
+
 ## 1.3.127
 
 An Android 10 phone can now share its storage over a pty fs mount. The
