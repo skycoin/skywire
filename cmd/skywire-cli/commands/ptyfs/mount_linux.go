@@ -296,12 +296,16 @@ func mountOwnerLookup(name string) (*fuse.Owner, error) {
 // MountRun mounts m for the visor (visor.Options.PtyFsMountRun). dial opens
 // the visor's own stream to the peer's pty port.
 func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Conn, error)) error {
-	if _, err := os.Stat(m.Dir); errors.Is(err, syscall.ENOTCONN) {
-		// A mount left by a visor that did not stop cleanly.
-		_, _ = exec.Command("fusermount", "-uz", m.Dir).CombinedOutput() //nolint:errcheck,gosec // fixed system binary, the dir is from the visor config
+	if err := mountStaleClear(m.Dir); err != nil {
+		return err
 	}
+	_, statErr := os.Stat(m.Dir)
 	if err := os.MkdirAll(m.Dir, 0o750); err != nil {
 		return fmt.Errorf("ptyfs: mountpoint %s: %w", m.Dir, err)
+	}
+	if errors.Is(statErr, os.ErrNotExist) {
+		// Removing a mount, or a retry wait, leaves no dir the visor made.
+		defer os.Remove(m.Dir) //nolint:errcheck // only an empty dir goes; a filled one stays
 	}
 	sftpDial := func() (io.ReadWriteCloser, error) {
 		conn, err := dial()
@@ -409,8 +413,120 @@ func runMount(
 		return nil
 	}
 	if err := server.Unmount(); err != nil {
-		cmdutil.Eprintf("ptyfs: unmount returned: %v (falling back to fusermount -u)\n", err) //nolint:errcheck
-		_, _ = exec.Command("fusermount", "-u", mountpoint).CombinedOutput()                  //nolint:errcheck,gosec // fixed system binary, mountpoint is the operator-supplied path we just unmounted
+		// Busy, as when a file manager has it open. A lazy unmount frees the
+		// path now and lets the open handles fail.
+		cmdutil.Eprintf("ptyfs: unmount %s: %v; detaching it\n", mountpoint, strings.Join(strings.Fields(err.Error()), " ")) //nolint:errcheck
+		if err := mountDetach(mountpoint); err != nil {
+			cmdutil.Eprintf("ptyfs: detach %s: %v\n", mountpoint, err) //nolint:errcheck
+		}
+	}
+	return nil
+}
+
+// mountStaleProbeWait bounds the stat of a mountpoint whose server may hang.
+const mountStaleProbeWait = 2 * time.Second
+
+// mountStaleClear lazily unmounts a mount left at dir by a server that is
+// gone (ENOTCONN) or by a pty fs mount that no longer answers (EIO), so dir
+// can be mounted again. A pty fs mount at dir that still answers is an error.
+func mountStaleClear(dir string) error {
+	statErr := mountStatProbe(dir)
+	listed := mountInfoPtyfsListed(dir)
+	switch {
+	case errors.Is(statErr, syscall.ENOTCONN), errors.Is(statErr, syscall.ECONNABORTED):
+	case listed && statErr != nil:
+	case listed:
+		return fmt.Errorf("ptyfs: %s is already a pty fs mount", dir)
+	default:
+		return nil
+	}
+	if err := mountDetach(dir); err != nil {
+		return fmt.Errorf("ptyfs: stale mount at %s: %w", dir, err)
+	}
+	cmdutil.Eprintf("ptyfs: removed a stale mount at %s\n", dir) //nolint:errcheck
+	return nil
+}
+
+// mountStatProbe stats dir, giving up after mountStaleProbeWait; the stat of
+// a hung FUSE mount may never return, and its goroutine is then left behind.
+func mountStatProbe(dir string) error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := os.Stat(dir)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(mountStaleProbeWait):
+		return fmt.Errorf("stat %s: no answer in %s", dir, mountStaleProbeWait)
+	}
+}
+
+// mountInfoPtyfsListed reports whether /proc/self/mountinfo lists a pty fs
+// mount at dir.
+func mountInfoPtyfsListed(dir string) bool {
+	info, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return false
+	}
+	return mountInfoPtyfsAt(string(info), dir)
+}
+
+// mountInfoPtyfsAt reports whether the mountinfo text lists a
+// fuse.skywire-ptyfs mount at dir (proc_pid_mountinfo(5)).
+func mountInfoPtyfsAt(info, dir string) bool {
+	for _, line := range strings.Split(info, "\n") {
+		pre, post, ok := strings.Cut(line, " - ")
+		if !ok {
+			continue
+		}
+		fields, postFields := strings.Fields(pre), strings.Fields(post)
+		if len(fields) < 5 || len(postFields) < 1 {
+			continue
+		}
+		if postFields[0] == "fuse.skywire-ptyfs" && mountInfoUnescape(fields[4]) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// mountInfoUnescape undoes the octal escapes of space, tab, newline and
+// backslash in a mountinfo path.
+func mountInfoUnescape(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// mountDetach lazily unmounts dir (MNT_DETACH, umount(2)): the path is free at
+// once and open files fail. As root by umount(2), else by fusermount -uz.
+func mountDetach(dir string) error {
+	if os.Geteuid() == 0 {
+		return syscall.Unmount(dir, syscall.MNT_DETACH)
+	}
+	bin, err := exec.LookPath("fusermount3")
+	if err != nil {
+		if bin, err = exec.LookPath("fusermount"); err != nil {
+			return err
+		}
+	}
+	out, err := exec.Command(bin, "-u", "-z", dir).CombinedOutput() //nolint:gosec // fusermount from PATH, the dir is the mountpoint
+	if err != nil {
+		return fmt.Errorf("%s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }
@@ -471,7 +587,11 @@ type sftpRoot struct {
 	received  *sftpConnReceived // counts what the current session reads
 	gen       int               // bumped per session
 	transport string            // the current session's transport, "" when unnamed
+	closed    bool              // the mount ended; no more dials
 }
+
+// errMountClosed fails requests on a mount that was unmounted while in use.
+var errMountClosed = errors.New("ptyfs: the mount was removed")
 
 // sftpConnReceived counts the reads that returned data, so a waiting
 // request can tell a slow peer from a silent one.
@@ -494,6 +614,9 @@ func (r *sftpRoot) session() (*sftp.Client, int, error) {
 	defer r.mu.Unlock()
 	if r.cli != nil {
 		return r.cli, r.gen, nil
+	}
+	if r.closed {
+		return nil, r.gen, errMountClosed
 	}
 	rwc, err := r.dial()
 	if err != nil {
@@ -638,6 +761,9 @@ func (r *sftpRoot) lost(gen int) {
 }
 
 func (r *sftpRoot) close() {
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
 	r.lost(r.gen)
 }
 
