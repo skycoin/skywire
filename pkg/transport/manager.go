@@ -128,6 +128,9 @@ type Manager struct {
 
 	factory    network.ClientFactory
 	netClients map[types.Type]network.Client
+	// clientsDeferred holds the network types whose client starts on the
+	// first dial of that type rather than at boot (ClientDeferToDial).
+	clientsDeferred map[types.Type]clientDeferred
 
 	// routeChecker is called before tearing down an existing transport for re-creation.
 	// If it returns true, the transport has active routes and must not be torn down.
@@ -954,6 +957,7 @@ func (tm *Manager) InitClient(ctx context.Context, netType types.Type, port int)
 	tm.mx.Lock()
 	prev := tm.netClients[netType]
 	tm.netClients[netType] = client
+	delete(tm.clientsDeferred, netType)
 	tm.mx.Unlock()
 
 	// Without this the evicted client leaked. Its 90s AR re-registration loop
@@ -972,6 +976,65 @@ func (tm *Manager) InitClient(ctx context.Context, netType types.Type, port int)
 	// Transport Manager is 'ready' once we have successfully initilized
 	// with at least one transport client.
 	tm.readyOnce.Do(func() { close(tm.ready) })
+}
+
+// clientDeferred is what InitClient needs to start a deferred client later.
+type clientDeferred struct {
+	ctx  context.Context
+	port int
+}
+
+// clientBindTimeout bounds how long the first dial of a deferred type waits
+// for its client to bind with the address resolver.
+const clientBindTimeout = 20 * time.Second
+
+// ClientDeferToDial records netType to start on its first dial instead of now.
+// A client that is not running neither binds with the address resolver nor
+// listens, so other visors cannot open automatic transports to this one over
+// it. ClientStartDeferred starts it early.
+func (tm *Manager) ClientDeferToDial(ctx context.Context, netType types.Type, port int) {
+	tm.mx.Lock()
+	defer tm.mx.Unlock()
+	if _, running := tm.netClients[netType]; running {
+		return
+	}
+	if tm.clientsDeferred == nil {
+		tm.clientsDeferred = make(map[types.Type]clientDeferred)
+	}
+	tm.clientsDeferred[netType] = clientDeferred{ctx: ctx, port: port}
+}
+
+// ClientStartDeferred starts the deferred client of netType. It reports
+// false when that type was not deferred.
+func (tm *Manager) ClientStartDeferred(netType types.Type) bool {
+	tm.mx.Lock()
+	d, ok := tm.clientsDeferred[netType]
+	delete(tm.clientsDeferred, netType)
+	tm.mx.Unlock()
+	if !ok {
+		return false
+	}
+	tm.Logger.Infof("Starting the %s transport client for its first dial", netType)
+	tm.InitClient(d.ctx, netType, d.port)
+	return true
+}
+
+// clientStartForDial starts a deferred client for a dial and waits until it
+// can dial, when the client says how (WaitBound).
+func (tm *Manager) clientStartForDial(ctx context.Context, netType types.Type) error {
+	if !tm.ClientStartDeferred(netType) {
+		return ErrUnknownNetwork
+	}
+	tm.mx.RLock()
+	client := tm.netClients[netType]
+	tm.mx.RUnlock()
+	waiter, ok := client.(interface{ WaitBound(context.Context) error })
+	if !ok {
+		return nil
+	}
+	wctx, cancel := context.WithTimeout(ctx, clientBindTimeout)
+	defer cancel()
+	return waiter.WaitBound(wctx)
 }
 
 // HTTPAcceptor returns the network client for netType as an http.Handler when
@@ -1402,6 +1465,14 @@ func (tm *Manager) KnownNetwork(netName types.Type) bool {
 	return tm.isKnownNetworkLocked(netName)
 }
 
+// clientIsDeferred reports whether netType waits for its first dial.
+func (tm *Manager) clientIsDeferred(netType types.Type) bool {
+	tm.mx.RLock()
+	defer tm.mx.RUnlock()
+	_, ok := tm.clientsDeferred[netType]
+	return ok
+}
+
 // isKnownNetworkLocked is the lockless variant of IsKnownNetwork.
 // Caller must hold tm.mx (read or write).
 func (tm *Manager) isKnownNetworkLocked(netName types.Type) bool {
@@ -1543,12 +1614,18 @@ func (tm *Manager) CanCreateTransport(netType types.Type) bool {
 }
 
 func (tm *Manager) saveTransportInternal(ctx context.Context, remote cipher.PubKey, netType types.Type, label Label, opts SaveTransportOptions) (*ManagedTransport, error) {
-	if !tm.KnownNetwork(netType) {
+	known := tm.KnownNetwork(netType)
+	if !known && !tm.clientIsDeferred(netType) {
 		return nil, ErrUnknownNetwork
 	}
 	if tm.transportCreateDenied(netType) {
 		tm.Logger.Debugf("Refusing to create %s transport to %s: disabled by transport-creation policy", netType, remote)
 		return nil, ErrTransportCreateDisabled
+	}
+	if !known {
+		if err := tm.clientStartForDial(ctx, netType); err != nil {
+			return nil, err
+		}
 	}
 
 	tpID := tm.tpIDFromPK(remote, netType)
