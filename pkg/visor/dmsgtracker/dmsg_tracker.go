@@ -49,7 +49,10 @@ func isExpectedTrackerLookupErr(err error) bool {
 // Default values for DmsgTrackerManager
 const (
 	DefaultDTMUpdateInterval = skyenv.DmsgTrackerUpdateInterval
-	DefaultDTMUpdateTimeout  = skyenv.DmsgTrackerUpdateTimeout
+	// trackerReadIdle is how long after its last read a tracker is still
+	// updated.
+	trackerReadIdle         = 5 * time.Minute
+	DefaultDTMUpdateTimeout = skyenv.DmsgTrackerUpdateTimeout
 
 	// failedEstablishBackoff is how long a PK whose tracker could not be
 	// established (peer offline, not in discovery, or its delegated dmsg
@@ -70,6 +73,9 @@ type DmsgClientSummary struct {
 type DmsgTracker struct {
 	sum  DmsgClientSummary // dmsg summary
 	ctrl *dmsgctrl.Control // dmsg ctrl
+	// readAt is when a caller last read sum. updateAllTrackers pings only
+	// trackers read within trackerReadIdle, guarded by Manager.mx.
+	readAt time.Time
 }
 
 // newDmsgTracker creates a new DmsgTracker.
@@ -199,10 +205,18 @@ func (dtm *Manager) updateAllTrackers(ctx context.Context) {
 		err error
 	}
 
-	dtsLen := len(dtm.dts)
-	errCh := make(chan errReport, dtsLen)
-
+	// A tracker nobody has read lately is left alone: each update is a
+	// round trip through a dmsg server, which wakes a phone's radio.
+	now := time.Now()
+	var due []*DmsgTracker
 	for _, dt := range dtm.dts {
+		if now.Sub(dt.readAt) < trackerReadIdle {
+			due = append(due, dt)
+		}
+	}
+	dtsLen := len(due)
+	errCh := make(chan errReport, dtsLen)
+	for _, dt := range due {
 		go func() {
 			err := dt.Update(cancelCtx)
 			select {
@@ -240,6 +254,7 @@ func (dtm *Manager) ShouldGet(ctx context.Context, pk cipher.PubKey) (DmsgClient
 	}
 
 	if e, ok := dtm.dts[pk]; ok && !isDone(e.ctrl.Done()) {
+		e.readAt = time.Now()
 		return e.sum, nil
 	}
 
@@ -313,6 +328,7 @@ func (dtm *Manager) establishTracker(ctx context.Context, pk cipher.PubKey) {
 	}
 	if dt != nil {
 		dtm.mx.Lock()
+		dt.readAt = time.Now()
 		dtm.dts[pk] = dt
 		dtm.mx.Unlock()
 		dtm.inProgressMx.Lock()
@@ -351,6 +367,7 @@ func (dtm *Manager) get(pk cipher.PubKey) (DmsgClientSummary, bool) {
 	if !ok {
 		return DmsgClientSummary{}, false
 	}
+	dt.readAt = time.Now()
 	return dt.sum, true
 }
 
