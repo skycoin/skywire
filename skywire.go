@@ -8,6 +8,7 @@ import (
 	cx "github.com/skycoin/skywire/cmd/cx/commands"
 	skycoin "github.com/skycoin/skywire/cmd/skycoin/commands"
 	"github.com/skycoin/skywire/cmd/skywire/commands"
+	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/flags"
 )
 
@@ -21,5 +22,7 @@ func init() {
 }
 
 func main() {
+	androidenv.PidfdOff()
+	androidenv.PathDefaultSet()
 	commands.Execute()
 }
