@@ -126,3 +126,32 @@ func TestBuildDmsgptyDialer_SkywireFirstDmsgFallback(t *testing.T) {
 // Compile-time confirmation the extractor matches pty.PKExtractor.
 // Catches signature drift if either side changes shape.
 var _ pty.PKExtractor = skywireConnPK
+
+// A direct transport attempt that never ends must leave the skynet route dial
+// most of the dial's time.
+func TestSkywireDialer_DirectAttemptLeavesRouteTime(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	var routeLeft time.Duration
+	d := skywireDialer{ensureTransport: func(ctx context.Context, _ cipher.PubKey) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	tpCtx, tpCancel := ensureTransportContext(ctx)
+	_ = d.ensureTransport(tpCtx, cipher.PubKey{}) //nolint:errcheck
+	tpCancel()
+	if deadline, ok := ctx.Deadline(); ok {
+		routeLeft = time.Until(deadline)
+	}
+	if ctx.Err() != nil || routeLeft < 150*time.Millisecond {
+		t.Fatalf("route dial left %v of 300ms, want at least 150ms", routeLeft)
+	}
+}
+
+func TestEnsureTransportContext_NoDeadlineKeepsCallerBound(t *testing.T) {
+	ctx, cancel := ensureTransportContext(context.Background())
+	defer cancel()
+	if _, ok := ctx.Deadline(); ok {
+		t.Fatal("a dial without a deadline got one for its direct attempt")
+	}
+}

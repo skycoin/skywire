@@ -65,13 +65,30 @@ type skywireDialer struct {
 func (d skywireDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	var tpErr error
 	if d.ensureTransport != nil {
-		tpErr = d.ensureTransport(ctx, pk)
+		tpCtx, cancel := ensureTransportContext(ctx)
+		tpErr = d.ensureTransport(tpCtx, pk)
+		cancel()
 	}
 	conn, err := d.dialSkynet(ctx, pk, port)
 	if err != nil && tpErr != nil {
 		return nil, fmt.Errorf("no direct transport: %v; skynet: %w", tpErr, err)
 	}
 	return conn, err
+}
+
+// directAttemptShare divides a dial's time: the direct transport attempt gets
+// 1/directAttemptShare of it, and the skynet route dial through other visors
+// keeps the rest for when that attempt fails.
+const directAttemptShare = 3
+
+// ensureTransportContext bounds the direct transport attempt of a dial with a
+// deadline to its share of the time left.
+func ensureTransportContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/directAttemptShare)
 }
 
 func (d skywireDialer) dialSkynet(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
