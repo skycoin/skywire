@@ -48,6 +48,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
+	"github.com/skycoin/skywire/pkg/readahead"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -817,6 +818,7 @@ func (r *sftpRoot) readLink(p string) (s string, err error) {
 
 func (r *sftpRoot) openFile(p string, flags int) (*sftpHandle, error) {
 	h := &sftpHandle{root: r, path: p, flags: flags}
+	h.ra = readahead.New(h.readDirect)
 	err := r.doGen(func(c *sftp.Client, gen int) error {
 		f, err := c.OpenFile(p, flags)
 		if err != nil {
@@ -1108,8 +1110,7 @@ type sftpHandle struct {
 	f   *sftp.File
 	gen int
 
-	raMu sync.Mutex
-	ra   readAhead
+	ra *readahead.Reader
 }
 
 var (
@@ -1157,7 +1158,7 @@ func (h *sftpHandle) with(fn func(f *sftp.File) error) error {
 }
 
 func (h *sftpHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	n, err := h.readAheadRead(ctx, dest, off)
+	n, err := h.ra.ReadAt(ctx, dest, off)
 	if errors.Is(err, io.EOF) {
 		err = nil
 	}
@@ -1171,7 +1172,7 @@ func (h *sftpHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Rea
 }
 
 func (h *sftpHandle) Write(_ context.Context, data []byte, off int64) (uint32, syscall.Errno) {
-	h.readAheadDrop()
+	h.ra.Drop()
 	var n int
 	err := h.with(func(f *sftp.File) error {
 		var err error
@@ -1185,7 +1186,7 @@ func (h *sftpHandle) Write(_ context.Context, data []byte, off int64) (uint32, s
 }
 
 func (h *sftpHandle) Release(_ context.Context) syscall.Errno {
-	h.readAheadDrop()
+	h.ra.Drop()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.f == nil {
