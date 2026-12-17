@@ -107,6 +107,9 @@ type Event struct {
 	Modifiers Modifiers
 	// State is the state of the key when the event was fired.
 	State State
+	// Keypad is set for a key on the numeric keypad. Its Name is the same
+	// as that of the main keyboard's key, such as "1" or "+".
+	Keypad bool
 }
 
 // An EditEvent requests an edit by an input method.

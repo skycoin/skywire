@@ -1248,7 +1248,9 @@ func Java_org_gioui_GioView_imeToUTF16(env *C.JNIEnv, class C.jclass, handle C.j
 
 func (w *window) EditorStateChanged(old, new editorState) {
 	runInJVM(javaVM(), func(env *C.JNIEnv) {
-		if old.Snippet != new.Snippet {
+		// An EditText reports a Backspace's erasure with updateSelection. A restart
+		// would end a held key's repeat and lose a key typed during it.
+		if old.Snippet != new.Snippet && !snippetCut(old, new) {
 			callVoidMethod(env, w.view, gioView.restartInput)
 			return
 		}

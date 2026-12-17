@@ -22,25 +22,15 @@ type imeMirror struct {
 	// it to the end, leaving the text as it is, so the input method is not
 	// restarted; an edit never erases before it.
 	base int
-	// erased runes before erasedEnd were erased by Backspace keys but are
-	// still reported. A restart would end a held Backspace's repeat.
-	erased, erasedEnd int
+	// keypad is the text a keypad key is about to type, which a surface already
+	// had as the key (glterm.Keypad), so it is not typed again.
+	keypad string
 }
 
 // edit applies e, and returns how many runes to erase from the end of what
 // the terminal was sent and what to type after.
 func (m *imeMirror) edit(e key.EditEvent) (erase int, typed string) {
 	start, end := min(e.Range.Start, e.Range.End), max(e.Range.Start, e.Range.End)
-	if m.erased > 0 {
-		// The range counts the erased runes. A delete keeps its length, as
-		// it means to erase more of what the terminal shows.
-		length := end - start
-		start, end = m.unerased(start), m.unerased(end)
-		if e.Text == "" && length > 0 {
-			start = max(0, end-length)
-		}
-		m.settle()
-	}
 	n := len(m.text)
 	start, end = max(0, min(start, n)), max(0, min(end, n))
 	text := []rune(e.Text)
@@ -59,43 +49,18 @@ func (m *imeMirror) edit(e key.EditEvent) (erase int, typed string) {
 // newLine starts a line after a key that ends it or moves the terminal's
 // cursor, and lets the text go once it is long.
 func (m *imeMirror) newLine() {
-	m.settle()
 	if len(m.text) > imeMax {
 		m.text = m.text[:0]
 	}
 	m.base = len(m.text)
 }
 
-// backspace notes that a Backspace key erased the line's last rune. The text
-// keeps it until the next edit or line, so the input method is not restarted
-// while the key is held.
+// backspace notes that a Backspace key erased the line's last rune. Gio tells
+// the input method with an update, not a restart, so a held Backspace repeats.
 func (m *imeMirror) backspace() {
-	if m.erased == 0 {
-		m.erasedEnd = len(m.text)
+	if len(m.text) > m.base {
+		m.text = m.text[:len(m.text)-1]
 	}
-	if m.erasedEnd-m.erased > m.base {
-		m.erased++
-	}
-}
-
-// settle drops the runes Backspace keys erased.
-func (m *imeMirror) settle() {
-	if m.erased > 0 {
-		m.text = append(m.text[:m.erasedEnd-m.erased], m.text[m.erasedEnd:]...)
-		m.erased = 0
-	}
-}
-
-// unerased maps a position in the reported text to the same place in the
-// text without the erased runes.
-func (m *imeMirror) unerased(p int) int {
-	switch from := m.erasedEnd - m.erased; {
-	case p >= m.erasedEnd:
-		return p - m.erased
-	case p > from:
-		return from
-	}
-	return p
 }
 
 // report tells the input method the text and the caret at its end.
@@ -103,4 +68,16 @@ func (m *imeMirror) report(exec func(input.Command), tag *int) {
 	n := len(m.text)
 	exec(key.SnippetCmd{Tag: tag, Snippet: key.Snippet{Range: key.Range{End: n}, Text: string(m.text)}})
 	exec(key.SelectionCmd{Tag: tag, Range: key.Range{Start: n, End: n}})
+}
+
+// keypadPressed notes the text a keypad key is about to type, or "" when
+// the key is let go.
+func (m *imeMirror) keypadPressed(text string) { m.keypad = text }
+
+// keypadTyped reports whether an edit that erases nothing and types typed
+// is the text of the keypad key just pressed, and forgets that key.
+func (m *imeMirror) keypadTyped(erase int, typed string) bool {
+	k := m.keypad
+	m.keypad = ""
+	return erase == 0 && typed != "" && typed == k
 }
