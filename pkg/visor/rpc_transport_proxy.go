@@ -17,6 +17,7 @@
 package visor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -94,12 +95,12 @@ func (v *Visor) TransportRPCCall(remotePK cipher.PubKey, method string, args jso
 
 // ensureFastTransport guarantees a non-dmsg ManagedTransport to
 // remotePK is in place before a transport-RPC dial. No-op when one
-// already exists; otherwise tries stcpr first (direct TCP, no dmsg
-// signaling), then sudph (UDP with NAT hole-punch). dmsg is not a
+// already exists; otherwise tries stcpr (direct TCP, no dmsg
+// signaling) and sudph (UDP with NAT hole-punch) at once. dmsg is not a
 // candidate here — VStreamMux excludes dmsg transports because
 // VisorRPCPacket on route ID 0 doesn't ride dmsg's own stream mux.
 //
-// Bounded dial timeout (8s per attempt) keeps a totally unreachable
+// Bounded dial timeout (8s for the attempt) keeps a totally unreachable
 // peer from stalling the caller for the full address-resolver
 // retrier budget.
 func (v *Visor) ensureFastTransport(remotePK cipher.PubKey) error {
@@ -135,23 +136,16 @@ func (v *Visor) ensureFastTransportCtx(parent context.Context, remotePK cipher.P
 		return fmt.Errorf("local visor has neither stcpr nor sudph available")
 	}
 
-	var firstErr error
-	for _, attempt := range []tptypes.Type{tptypes.STCPR, tptypes.SUDPH} {
-		if attempt == tptypes.STCPR && !localSTCPR {
-			continue
-		}
-		if attempt == tptypes.SUDPH && !localSUDPH {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(parent, 8*time.Second)
-		_, err := v.tpM.SaveTransport(ctx, remotePK, attempt, transport.LabelAutomatic)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		if firstErr == nil {
-			firstErr = err
-		}
+	var attempts []tptypes.Type
+	if localSTCPR {
+		attempts = append(attempts, tptypes.STCPR)
+	}
+	if localSUDPH {
+		attempts = append(attempts, tptypes.SUDPH)
+	}
+	raceErr := v.fastTransportRace(parent, remotePK, attempts)
+	if raceErr == nil {
+		return nil
 	}
 	// hasFastTransportTo is the source of truth — SaveTransport can
 	// return an error if the peer entry already exists with the same
@@ -159,10 +153,68 @@ func (v *Visor) ensureFastTransportCtx(parent context.Context, remotePK cipher.P
 	if hasFastTransportTo(v.tpM, remotePK) {
 		return nil
 	}
-	if firstErr != nil && strings.Contains(firstErr.Error(), "context") {
-		return fmt.Errorf("transport create timed out: %w", firstErr)
+	if strings.Contains(raceErr.Error(), "context") {
+		return fmt.Errorf("transport create timed out: %w", raceErr)
 	}
-	return fmt.Errorf("transport create failed: %w", firstErr)
+	return fmt.Errorf("transport create failed: %w", raceErr)
+}
+
+// fastTransportAttemptTimeout bounds the race of all transport types.
+const fastTransportAttemptTimeout = 8 * time.Second
+
+// fastTransportAttempt is one transport type's answer in fastTransportRace.
+type fastTransportAttempt struct {
+	i   int
+	tp  *transport.ManagedTransport
+	err error
+}
+
+// fastTransportRace dials every type in attempts at once and keeps the first
+// transport that comes up. A peer behind a NAT never answers stcpr, so trying
+// the types one after another spent the whole attempt on stcpr before sudph
+// started. It returns when one succeeds or parent ends, not when the last
+// attempt gives up, and reports each type's error otherwise.
+func (v *Visor) fastTransportRace(parent context.Context, remotePK cipher.PubKey, attempts []tptypes.Type) error {
+	if len(attempts) == 0 {
+		return errors.New("no transport type to try")
+	}
+	ctx, cancel := context.WithTimeout(parent, fastTransportAttemptTimeout)
+	defer cancel()
+	results := make(chan fastTransportAttempt, len(attempts))
+	for i, t := range attempts {
+		go func() {
+			tp, err := v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelAutomatic)
+			results <- fastTransportAttempt{i: i, tp: tp, err: err}
+		}()
+	}
+	errs := make([]error, len(attempts))
+	for left := len(attempts); left > 0; left-- {
+		select {
+		case r := <-results:
+			if r.err == nil {
+				go v.fastTransportRaceDrop(results, left-1, r.tp)
+				return nil
+			}
+			errs[r.i] = r.err
+		case <-ctx.Done():
+			left = 0
+		}
+	}
+	err := fmt.Errorf("%s: %w", attempts[0], cmp.Or(errs[0], ctx.Err()))
+	for i := 1; i < len(attempts); i++ {
+		err = fmt.Errorf("%w; %s: %v", err, attempts[i], cmp.Or(errs[i], ctx.Err()))
+	}
+	return err
+}
+
+// fastTransportRaceDrop deletes the transports the n attempts still running
+// bring up after winner did, so the race leaves one transport to the peer.
+func (v *Visor) fastTransportRaceDrop(results <-chan fastTransportAttempt, n int, winner *transport.ManagedTransport) {
+	for range n {
+		if r := <-results; r.err == nil && r.tp != nil && r.tp != winner {
+			v.tpM.DeleteTransport(r.tp.Entry.ID)
+		}
+	}
 }
 
 // DialTransportRPC opens a VStream to a remote visor on the visor's

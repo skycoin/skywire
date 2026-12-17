@@ -75,7 +75,7 @@ const (
 	// skynet stream to the target peer. dmsg-discovery / transport
 	// auto-create usually finish well under this; a longer wait
 	// means the target is offline.
-	bridgeDialTimeout = 15 * time.Second
+	bridgeDialTimeout = 20 * time.Second
 )
 
 // serveRPCBridge accepts conns on lis (which was cmux-matched by
@@ -236,9 +236,19 @@ func (v *Visor) dialPortSkynet(ctx context.Context, targetPK cipher.PubKey, targ
 	if v.tpM == nil || v.router == nil {
 		return nil, errors.New("skynet not available yet")
 	}
-	return dialConnWithin(ctx, bridgeDialTimeout, func(dialCtx context.Context) (net.Conn, error) {
-		return skywireDialer{ensureTransport: v.ensureDirectTransport}.DialStream(dialCtx, targetPK, targetPort)
+	// The conn keeps dialConnWithin's ctx, which has no deadline to split, so
+	// the direct transport attempt gets its share of the wait here.
+	start := time.Now()
+	tpCtx, cancel := context.WithTimeout(ctx, bridgeDialTimeout/directAttemptShare)
+	tpErr := v.ensureDirectTransport(tpCtx, targetPK)
+	cancel()
+	conn, err := dialConnWithin(ctx, bridgeDialTimeout-time.Since(start), func(dialCtx context.Context) (net.Conn, error) {
+		return skywireDialer{}.DialStream(dialCtx, targetPK, targetPort)
 	})
+	if err != nil && tpErr != nil {
+		return nil, fmt.Errorf("no direct transport: %v; skynet: %w", tpErr, err)
+	}
+	return conn, err
 }
 
 // dialConnWithin runs dial on a ctx that wait cancels, and that the returned conn
