@@ -8,6 +8,15 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.130
+
+A skynet dial to a phone now tries stcpr and sudph at once, and falls
+back to routing through other visors when no direct transport comes up
+in time, instead of failing (#6697).
+
+The Android document provider mount reads ahead on sequential reads, so
+large files open faster over a slow link (#6698).
+
 ## 1.3.129
 
 Idle visors use much less battery. The router and transport manager no
