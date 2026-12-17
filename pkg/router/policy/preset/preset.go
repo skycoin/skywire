@@ -12,7 +12,7 @@
 // what the native visor runs via wazero. parity_test.go in
 // pkg/router/policy/wasm/presets checks that bundle.wasm and this
 // package agree on every decision. A TinyGo visor build has no
-// wasm engine and runs the Starlark twins of the presets instead.
+// wasm engine and calls this package directly instead.
 //
 // The types here intentionally mirror the flat wire structs in
 // pkg/router/policy/wasm/abi.go field-for-field, but as clean Go
@@ -310,10 +310,10 @@ func decideCoupled(ctx Context) Spec {
 //     tickAdaptive, so its whole park/promote machine was inert. Full-duplex
 //     setup fixes both.
 //   - The forward-lean / reverse-wide asymmetry is now applied at SEND time, not
-//     baked into the rule setup: tickAdaptive keeps the STEADY active width at 1
-//     (parking the rest as an always-on full-duplex warm-standby reserve), so an
-//     interactive / idle flow rides ONE healthy leg and pays no mux head-of-line
-//     cost. The active set WIDENS only under SUSTAINED bulk load (promoting warm
+//     baked into the rule setup: tickAdaptive keeps the STEADY active width at
+//     AdaptRevActive (2 by default; parking the rest as an always-on full-duplex
+//     warm-standby reserve), so an interactive / idle flow rides a few healthy
+//     legs. The active set WIDENS only under SUSTAINED bulk load (promoting warm
 //     spares, dip-free) and shrinks back when load ends. Because the standby legs
 //     are full-duplex, that widening is available in EITHER direction and can
 //     flip on demand (upload-saturation grows the forward width via rule 4b)
