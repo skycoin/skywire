@@ -106,7 +106,9 @@ func (rg *RouteGroup) rotationServiceFn(_ time.Duration) {
 	legs := rg.snapshotLegs()
 	shown := rg.legIDsLocked() // what each index in legs means
 	rg.mu.Unlock()
-	if hook == nil {
+	// A tunnel the shape parked back in the pool holds one leg until it is
+	// promoted again, so the policy has nothing to grow or shrink.
+	if hook == nil || rg.standbyTunnel() {
 		return
 	}
 	// Track the live self-heal target for an adaptive group: its pool size
