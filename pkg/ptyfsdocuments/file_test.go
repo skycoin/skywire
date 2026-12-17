@@ -290,3 +290,39 @@ func TestFileReadSequentialDelayedLink(t *testing.T) {
 			times, float64(size)/1e6/median.Seconds())
 	}
 }
+
+// TestFileWriteSequentialDelayedLink writes a file in 128 KiB calls over a
+// link with a 150 ms round trip, timed up to Close. PTYFS_WRITE_BENCH set
+// writes 64 MiB at 60 and 150 ms three times each and logs the median.
+func TestFileWriteSequentialDelayedLink(t *testing.T) {
+	size, rtts, runs := 8<<20, []time.Duration{150 * time.Millisecond}, 1
+	if os.Getenv("PTYFS_WRITE_BENCH") != "" {
+		size, rtts, runs = 64<<20, []time.Duration{60 * time.Millisecond, 150 * time.Millisecond}, 3
+	}
+	data := make([]byte, size)
+	_, _ = rand.Read(data) //nolint:errcheck
+	for _, rtt := range rtts {
+		var times []time.Duration
+		for range runs {
+			p, top, dir := providerDelayed(t, rtt, new(atomic.Int64))
+			id, err := p.Create(top, "w.bin", false)
+			require.NoError(t, err)
+			f, err := p.Open(id, "w")
+			require.NoError(t, err)
+			start := time.Now()
+			for off := 0; off < size; off += 128 << 10 {
+				_, err := f.WriteAt(data[off:min(off+128<<10, size)], int64(off))
+				require.NoError(t, err)
+			}
+			require.NoError(t, f.Close())
+			times = append(times, time.Since(start))
+			got, err := os.ReadFile(filepath.Join(dir, "w.bin")) //nolint:gosec // the test's own temp dir
+			require.NoError(t, err)
+			require.True(t, bytes.Equal(data, got), "wrote the file")
+		}
+		slices.Sort(times)
+		median := times[len(times)/2]
+		t.Logf("%d MiB over a %s rtt: median %s of %v, %.1f MB/s", size>>20, rtt, median.Round(time.Millisecond),
+			times, float64(size)/1e6/median.Seconds())
+	}
+}
