@@ -15,15 +15,12 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// GetAllVisorSummaries returns uptime summaries for all visors with active transports.
-// Online status is determined by having active transports.
-// Version and Daily uptime fields require uptime tracker integration.
 // uptimeKey returns the Redis key for a visor's heartbeat data on a given date.
 func uptimeKey(pk string, date string) string {
 	return fmt.Sprintf("%s:uptime:%s:%s", serviceName, pk, date)
 }
 
-// uptimeOnlineKey returns the Redis key for the set of visors seen today.
+// uptimeOnlineKey returns the Redis key for the set of visors seen on date.
 func uptimeOnlineKey(date string) string {
 	return fmt.Sprintf("%s:uptime:online:%s", serviceName, date)
 }
@@ -39,12 +36,14 @@ func currentTimelineSlot(t time.Time) int64 {
 	return int64(t.Hour()*12 + t.Minute()/5)
 }
 
+// GetAllVisorSummaries returns a summary for every visor seen in the history
+// window or with transports now. Online means two or more non-dmsg transports.
 func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline bool) ([]VisorSummary, error) {
 	now := time.Now().UTC()
-	today := now.Format("2006-01-02")
 
-	// Get all visors that have been seen today (from heartbeats)
-	heartbeatVisors, err := s.client.SMembers(ctx, uptimeOnlineKey(today)).Result()
+	// Every visor seen in the history window, so one that is offline now still
+	// shows the days it was up. The reward run reads yesterday after midnight.
+	heartbeatVisors, err := s.client.SUnion(ctx, uptimeOnlineKeysHistory(now)...).Result()
 	if err != nil {
 		heartbeatVisors = nil
 	}
@@ -87,15 +86,7 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 		// not just dmsg infrastructure connectivity.
 		online := p2pCounts[pkHex] >= minP2PTransportsOnline
 
-		// Get version from heartbeat data.
-		version := ""
-		key := uptimeKey(pkHex, today)
-		vals, err := s.client.HMGet(ctx, key, "version").Result()
-		if err == nil && len(vals) >= 1 {
-			if v, ok := vals[0].(string); ok {
-				version = v
-			}
-		}
+		version := s.versionLatest(ctx, pkHex, now)
 
 		summary := VisorSummary{
 			PK:      pk,
@@ -117,6 +108,28 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 	}
 
 	return result, nil
+}
+
+// uptimeOnlineKeysHistory returns the online set keys for each day of the
+// history window, today first.
+func uptimeOnlineKeysHistory(now time.Time) []string {
+	keys := make([]string, 0, uptimeHistoryDays)
+	for i := range uptimeHistoryDays {
+		keys = append(keys, uptimeOnlineKey(now.AddDate(0, 0, -i).Format("2006-01-02")))
+	}
+	return keys
+}
+
+// versionLatest returns the version from the visor's most recent heartbeat
+// in the history window, or "" when it sent none.
+func (s *redisStore) versionLatest(ctx context.Context, pkHex string, now time.Time) string {
+	for i := range uptimeHistoryDays {
+		v, err := s.client.HGet(ctx, uptimeKey(pkHex, now.AddDate(0, 0, -i).Format("2006-01-02")), "version").Result()
+		if err == nil && v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // getDailyUptime computes the last 7 days of uptime percentages for a visor.
