@@ -17,6 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/transport"
+	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -202,10 +203,10 @@ func TestLeanRefusesAutomaticInbound(t *testing.T) {
 	v, _ := meterVisor(t)
 	v.conf.Transport.PublicAutoconnect = true // refusing for the metered mode alone
 	pk, _ := cipher.GenerateKeyPair()
-	require.True(t, v.inboundGate(pk, transport.LabelAutomatic))
+	require.True(t, v.inboundGate(pk, tptypes.SUDPH, transport.LabelAutomatic))
 	require.NoError(t, v.NetworkSet(visorapi.NetworkSettings{Metered: new("true")}))
-	require.False(t, v.inboundGate(pk, transport.LabelAutomatic))
-	require.True(t, v.inboundGate(pk, transport.LabelUser))
+	require.False(t, v.inboundGate(pk, tptypes.SUDPH, transport.LabelAutomatic))
+	require.True(t, v.inboundGate(pk, tptypes.SUDPH, transport.LabelUser))
 }
 
 func TestPostNetworkEndpoint(t *testing.T) {
