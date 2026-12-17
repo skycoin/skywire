@@ -1,5 +1,7 @@
 //go:build linux && !android
 
+// Package cliptyfs cmd/skywire-cli/commands/ptyfs/readahead_linux.go c4-vis-cli
+// Read ahead for sequential reads of a FUSE mounted sftp file.
 package cliptyfs
 
 import (
