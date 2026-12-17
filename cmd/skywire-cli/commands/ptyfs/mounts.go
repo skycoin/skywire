@@ -6,6 +6,8 @@ package cliptyfs
 
 import (
 	"fmt"
+	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
@@ -130,4 +132,25 @@ func mountTransportOf(m visorconfig.PtyFsMount) string {
 		return visorconfig.PtyFsMountTransportAuto
 	}
 	return m.Transport
+}
+
+// mountUserCurrent is the user who ran the command, or the user behind sudo.
+// A root run has none, since root owning the mount is already the default.
+func mountUserCurrent() string {
+	if u, err := user.Current(); err == nil && u.Uid != "0" {
+		return u.Username
+	}
+	if name := os.Getenv("SUDO_USER"); name != "root" {
+		return name
+	}
+	return ""
+}
+
+// mountsLocalUserFill sets local_user to current when the entry has none, so
+// every transport form saves the same owner for the visor's mount.
+func mountsLocalUserFill(m visorconfig.PtyFsMount, current string) visorconfig.PtyFsMount {
+	if m.LocalUser == "" {
+		m.LocalUser = current
+	}
+	return m
 }
