@@ -376,6 +376,7 @@ func options() visor.Options {
 		LogJSON:               logJSON,
 		ForceColor:            forceColor,
 		PtyFsMountRun:         cliptyfs.MountRun,
+		PtyFsMountClear:       cliptyfs.MountClear,
 	}
 }
 

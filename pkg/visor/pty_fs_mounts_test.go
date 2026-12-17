@@ -192,3 +192,37 @@ func TestSkynetConnRouted(t *testing.T) {
 	require.False(t, skynetConnRouted(&connCancel{Conn: routedConn{Conn: a}, cancel: func() {}}))
 	require.False(t, skynetConnRouted(a), "a conn that does not say is direct")
 }
+
+// A mount that is removed from the list is unmounted after it stops.
+func TestPtyFsMountsClearOnRemove(t *testing.T) {
+	conf, _ := newTestConfig(t)
+	pk, _ := cipher.GenerateKeyPair()
+	a := visorconfig.PtyFsMount{PK: pk, Dir: ptyFsMountTestDir("clear")}
+	fake := &ptyFsMountsFake{calls: map[string]int{}, live: map[string]bool{}}
+	var mu sync.Mutex
+	var cleared []string
+	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex), opts: Options{
+		PtyFsMountRun: fake.run,
+		PtyFsMountClear: func(dir string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			cleared = append(cleared, dir)
+			return nil
+		},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, initPtyFsMounts(ctx, v, logging.MustGetLogger("test")))
+	require.NoError(t, v.ptyFsMountsSet([]visorconfig.PtyFsMount{a}))
+	require.Eventually(t, func() bool { _, live := fake.state(a.Dir); return live }, 5*time.Second, 5*time.Millisecond)
+	a2 := a
+	a2.ReadOnly = true
+	require.NoError(t, v.ptyFsMountsSet([]visorconfig.PtyFsMount{a2}))
+	mu.Lock()
+	require.Equal(t, []string{a.Dir}, cleared, "a replaced mount is unmounted before the new one starts")
+	mu.Unlock()
+	require.NoError(t, v.ptyFsMountsSet(nil))
+	mu.Lock()
+	require.Equal(t, []string{a.Dir, a.Dir}, cleared)
+	mu.Unlock()
+}

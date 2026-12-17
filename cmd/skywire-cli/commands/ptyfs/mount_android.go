@@ -157,3 +157,6 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 	}
 	return Documents.RootRun(ctx, m, sftpDial)
 }
+
+// MountClear does nothing in this build (visor.Options.PtyFsMountClear).
+func MountClear(string) error { return nil }

@@ -50,6 +50,10 @@ type Options struct {
 	// kept in the config but nothing is mounted.
 	PtyFsMountRun PtyFsMountRun
 
+	// PtyFsMountClear unmounts a pty fs mount left at dir after its mount
+	// was stopped. May be nil.
+	PtyFsMountClear func(dir string) error
+
 	// reloadConfigs carries the config Reload read to the run that owns the
 	// visor, which then ends this visor and starts the next one with it.
 	reloadConfigs chan *visorconfig.V1

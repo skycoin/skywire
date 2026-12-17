@@ -594,3 +594,6 @@ func jsErr(err error) js.Value {
 	}
 	return js.ValueOf(map[string]any{"code": code, "message": err.Error()})
 }
+
+// MountClear does nothing in this build (visor.Options.PtyFsMountClear).
+func MountClear(string) error { return nil }
