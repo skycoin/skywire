@@ -11,6 +11,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/deployment/ar/arfeed"
 	"github.com/skycoin/skywire/pkg/transport"
+	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -65,14 +66,14 @@ func TestInboundGate(t *testing.T) {
 		hvInstance: &Hypervisor{mu: new(sync.RWMutex), remoteVisors: map[cipher.PubKey]Conn{childPK: {}}},
 	}
 
-	require.True(t, v.inboundGate(otherPK, transport.LabelAutomatic), "not busy takes everything")
+	require.True(t, v.inboundGate(otherPK, tptypes.SUDPH, transport.LabelAutomatic), "not busy takes everything")
 
 	v.pressure.busy.Store(true)
-	require.False(t, v.inboundGate(otherPK, transport.LabelAutomatic))
-	require.True(t, v.inboundGate(otherPK, transport.LabelUser))
-	require.True(t, v.inboundGate(otherPK, transport.LabelSkycoin))
-	require.True(t, v.inboundGate(hvPK, transport.LabelAutomatic), "own hypervisor")
-	require.True(t, v.inboundGate(childPK, transport.LabelAutomatic), "visor this one is the hypervisor of")
+	require.False(t, v.inboundGate(otherPK, tptypes.SUDPH, transport.LabelAutomatic))
+	require.True(t, v.inboundGate(otherPK, tptypes.SUDPH, transport.LabelUser))
+	require.True(t, v.inboundGate(otherPK, tptypes.SUDPH, transport.LabelSkycoin))
+	require.True(t, v.inboundGate(hvPK, tptypes.SUDPH, transport.LabelAutomatic), "own hypervisor")
+	require.True(t, v.inboundGate(childPK, tptypes.SUDPH, transport.LabelAutomatic), "visor this one is the hypervisor of")
 }
 
 func TestReachDeclUnderPressure(t *testing.T) {
@@ -89,7 +90,7 @@ func TestReachDeclUnderPressure(t *testing.T) {
 }
 
 // A visor that is not public and does not autoconnect refuses automatic
-// transports and declares so, as a metered one does.
+// webrtc only, so skynet dials to it still get sudph and stcpr.
 func TestInboundGateOptedOutOfMesh(t *testing.T) {
 	otherPK, _ := cipher.GenerateKeyPair()
 	v := &Visor{
@@ -97,14 +98,16 @@ func TestInboundGateOptedOutOfMesh(t *testing.T) {
 		tpM:      &transport.Manager{},
 		conf:     &visorconfig.V1{Transport: &visorconfig.Transport{}},
 	}
-	require.False(t, v.inboundGate(otherPK, transport.LabelAutomatic))
-	require.True(t, v.inboundGate(otherPK, transport.LabelUser))
+	require.True(t, v.inboundGate(otherPK, tptypes.SUDPH, transport.LabelAutomatic))
+	require.True(t, v.inboundGate(otherPK, tptypes.STCPR, transport.LabelAutomatic))
+	require.False(t, v.inboundGate(otherPK, tptypes.WEBRTC, transport.LabelAutomatic))
+	require.True(t, v.inboundGate(otherPK, tptypes.WEBRTC, transport.LabelUser))
 	require.Equal(t, []string{arfeed.AcceptsNone}, v.reachDecl().Accepts)
 
 	v.conf.Transport.PublicAutoconnect = true
-	require.True(t, v.inboundGate(otherPK, transport.LabelAutomatic), "an autoconnecting visor takes them")
+	require.True(t, v.inboundGate(otherPK, tptypes.WEBRTC, transport.LabelAutomatic), "an autoconnecting visor takes them")
 
 	v.conf.Transport.PublicAutoconnect = false
 	v.conf.Public = true
-	require.True(t, v.inboundGate(otherPK, transport.LabelAutomatic), "a public visor takes them")
+	require.True(t, v.inboundGate(otherPK, tptypes.WEBRTC, transport.LabelAutomatic), "a public visor takes them")
 }

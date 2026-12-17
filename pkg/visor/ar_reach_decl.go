@@ -76,7 +76,7 @@ func (v *Visor) reachDecl() arfeed.ReachDecl {
 	if tm == nil {
 		return d
 	}
-	if v.inboundAutomaticRefused() {
+	if v.inboundAutomaticRefused() || v.meshOptedOut() {
 		d.Accepts = []string{arfeed.AcceptsNone}
 		return d
 	}

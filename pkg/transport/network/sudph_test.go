@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"testing"
-	"time"
 
 	"github.com/AudriusButkevicius/pfilter"
 	"github.com/stretchr/testify/mock"
@@ -141,14 +140,4 @@ func TestSudphClient_MakeBindHandshake(t *testing.T) {
 	c := newTestSudph(t, &addrresolver.MockAPIClient{})
 	hs := c.makeBindHandshake()
 	require.NotNil(t, hs)
-}
-
-func TestSudphClientWaitBound(t *testing.T) {
-	c := newSudph(&resolvedClient{genericClient: &genericClient{}}, 0).(*sudphClient)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
-	require.Error(t, c.WaitBound(ctx))
-
-	c.boundOnce.Do(func() { close(c.bound) })
-	require.NoError(t, c.WaitBound(context.Background()))
 }

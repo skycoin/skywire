@@ -39,9 +39,9 @@ func (tm *Manager) LastInbound() map[types.Type]time.Time {
 	return out
 }
 
-// InboundGate reports whether a new inbound transport from remote, dialed
-// with label, is taken.
-type InboundGate func(remote cipher.PubKey, label Label) bool
+// InboundGate reports whether a new inbound transport of netType from remote,
+// dialed with label, is taken.
+type InboundGate func(remote cipher.PubKey, netType types.Type, label Label) bool
 
 // ErrInboundRefused is returned when an inbound gate turns a transport away.
 var ErrInboundRefused = errors.New("inbound transport refused")
