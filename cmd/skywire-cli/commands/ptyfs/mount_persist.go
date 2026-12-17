@@ -21,6 +21,7 @@ const mountPersistUsage = "save the mount in the visor config; the visor mounts 
 
 // mountsSave adds m to the visor's pty_fs_mounts, replacing one at the same dir.
 func mountsSave(cmd *cobra.Command, m visorconfig.PtyFsMount) error {
+	m = mountsLocalUserFill(m, mountUserCurrent())
 	c, err := clirpc.Client(cmd.Flags())
 	if err != nil {
 		return err
