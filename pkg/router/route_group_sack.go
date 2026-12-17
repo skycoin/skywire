@@ -160,14 +160,17 @@ func (rg *RouteGroup) resendSeqs(seqs []uint32) error {
 			continue
 		}
 
-		// The leg this sequence was last sent on is the one that failed to
-		// deliver it, so it is the one leg the retry must not use (see
-		// routeMux.selectRetxTransport).
-		avoid := rg.mux.retxLastTp(seq)
+		// Every leg this sequence already went out on failed to deliver it, so
+		// the retry takes a ready leg it has not been on. Avoiding only the last
+		// one let two dead legs take turns while a live leg stayed unused.
+		tried := rg.mux.retxBuf.TriedTps(seq)
 
 		rg.mu.Lock()
-		tp, rule, leg, err := rg.nextRetxTransport(avoid)
+		tp, rule, leg, untried, err := rg.nextRetxTransportUntried(tried)
 		rg.mu.Unlock()
+		if !untried {
+			rg.mux.retxBuf.RetxCycleRestart(seq)
+		}
 		if err != nil {
 			rg.mux.retxSendErrors.Add(1)
 			return err

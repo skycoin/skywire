@@ -648,6 +648,26 @@ func (rg *RouteGroup) nextRetxTransport(avoid uuid.UUID) (*transport.ManagedTran
 	return tp, rule, rg.mux.legAt(idx), err
 }
 
+// nextRetxTransportUntried picks the leg for a resend of a sequence already
+// sent on the transports in tried (the latest last). It prefers a ready leg
+// the sequence has not been on. untried is false once every ready leg has
+// been tried, and the pick then only avoids the latest send. Caller holds rg.mu.
+func (rg *RouteGroup) nextRetxTransportUntried(tried []uuid.UUID) (tp *transport.ManagedTransport, rule routing.Rule, leg *muxLeg, untried bool, err error) {
+	if len(tried) > 1 && rg.mux != nil && len(rg.legs) > 2 {
+		if directional, _, _, _ := rg.mux.dirConfig(); !directional || !rg.mux.forwardSender() {
+			if idx := rg.mux.retxLegAvoiding(rg.legs, tried); idx >= 0 {
+				return rg.legs[idx].tp, rg.legs[idx].fwd, rg.mux.legAt(idx), true, nil
+			}
+		}
+	}
+	last := uuid.Nil
+	if len(tried) > 0 {
+		last = tried[len(tried)-1]
+	}
+	tp, rule, leg, err = rg.nextRetxTransport(last)
+	return tp, rule, leg, len(tried) <= 1, err
+}
+
 // dropLegs removes the legs on the given transports from this group and fires
 // OnLegChange. It never drops the last alive leg.
 //
