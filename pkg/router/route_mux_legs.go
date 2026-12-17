@@ -5,13 +5,33 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skycoin/skywire/pkg/router/policy/preset"
 )
 
 // addLegLocked adds the record of a new last leg. Leg 0 is ready and never
 // standby. An aux leg starts not-ready, and standby when standbyNewLegs is set.
+// With standbyFillsFloor set, a leg the active set needs to reach the adaptive
+// floor is born active instead: a leg replacing a lost one waited parked for
+// the next policy tick while the group ran on its last active leg.
 func (m *routeMux) addLegLocked(id uuid.UUID) {
 	aux := len(m.legs) > 0
-	m.legs = append(m.legs, &muxLeg{id: id, ready: !aux, standby: aux && m.standbyNewLegs, group: noLegGroup})
+	standby := aux && m.standbyNewLegs
+	if standby && m.standbyFillsFloor && m.activeLegsLocked() < preset.AdaptRevActive() {
+		standby = false
+	}
+	m.legs = append(m.legs, &muxLeg{id: id, ready: !aux, standby: standby, group: noLegGroup})
+}
+
+// activeLegsLocked counts the leg records that are not standby. Caller holds legMu.
+func (m *routeMux) activeLegsLocked() int {
+	n := 0
+	for _, l := range m.legs {
+		if !l.standby {
+			n++
+		}
+	}
+	return n
 }
 
 // syncLegs brings the records in step with the rg's legs, given as their
@@ -49,6 +69,16 @@ func (m *routeMux) legAt(idx int) *muxLeg {
 func (m *routeMux) SetStandbyNewLegs(v bool) {
 	m.legMu.Lock()
 	m.standbyNewLegs = v
+	m.legMu.Unlock()
+}
+
+// SetStandbyFillsFloor makes new legs that the active set needs to reach the
+// adaptive floor skip standby (see addLegLocked). Only the initiator, which
+// owns the active set, sets it. An acceptor keeps every new leg standby until
+// the initiator's mirror activates it.
+func (m *routeMux) SetStandbyFillsFloor(v bool) {
+	m.legMu.Lock()
+	m.standbyFillsFloor = v
 	m.legMu.Unlock()
 }
 

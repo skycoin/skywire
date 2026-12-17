@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skycoin/skywire/pkg/router/policy/preset"
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/transport"
@@ -53,6 +54,7 @@ func (rg *RouteGroup) SetRotation(hook RotationHook, applyAdd, applyAddForward f
 	rg.standbyNewLegs = promoting
 	if promoting && rg.mux != nil {
 		rg.mux.SetStandbyNewLegs(true)
+		rg.mux.SetStandbyFillsFloor(true)
 	}
 	rg.mu.Unlock()
 	// Start the rotation goroutine now (startOffServiceLoops fired
@@ -74,13 +76,25 @@ func (rg *RouteGroup) SetRotation(hook RotationHook, applyAdd, applyAddForward f
 // is the requested mux degree (legs the group should maintain). A target of
 // 0 or 1 disables self-heal (a single-leg group has nothing to spread to).
 func (rg *RouteGroup) SetSelfHeal(applyAdd func(excludeHops []string), target int) {
-	if target > 1 && !rg.poolWideningAllowed() {
-		target = 1 // a standby tunnel holds one leg, whatever the width says
-	}
+	target = rg.selfHealDegree(target)
 	rg.mu.Lock()
 	rg.selfHealAdd = applyAdd
 	rg.selfHealTarget = target
 	rg.mu.Unlock()
+}
+
+// selfHealDegree clamps a requested leg count to what this group may hold. A
+// standby tunnel holds one leg. An active tunnel of an app with its own standby
+// pool holds at most the adaptive active cap: the pool is its warm reserve, and
+// legs past the cap only add chains to the exit the adaptive tick never uses.
+func (rg *RouteGroup) selfHealDegree(target int) int {
+	if target > 1 && !rg.poolWideningAllowed() {
+		return 1
+	}
+	if c := preset.AdaptCap(); target > c && appReportsTunnelRoles(rg.AppName()) {
+		return c
+	}
+	return target
 }
 
 // setSelfHealTarget updates ONLY the self-heal degree, leaving the applyAdd
@@ -90,9 +104,7 @@ func (rg *RouteGroup) SetSelfHeal(applyAdd func(excludeHops []string), target in
 // live self-heal target instead of letting maybeSelfHeal keep re-dialing back
 // toward the (larger) dial-time value.
 func (rg *RouteGroup) setSelfHealTarget(target int) {
-	if target > 1 && !rg.poolWideningAllowed() {
-		target = 1 // a standby tunnel holds one leg, whatever the width says
-	}
+	target = rg.selfHealDegree(target)
 	rg.mu.Lock()
 	rg.selfHealTarget = target
 	rg.mu.Unlock()

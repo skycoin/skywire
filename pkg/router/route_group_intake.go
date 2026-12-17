@@ -203,6 +203,7 @@ func (rg *RouteGroup) handlePacketNow(packet routing.Packet) error {
 				// present in legs; the primary (index 0) is always active.
 				if rg.standbyNewLegs {
 					rg.mux.SetStandbyNewLegs(true)
+					rg.mux.SetStandbyFillsFloor(true)
 				}
 				// rg.legs already has the primary leg, and may have aux legs. Later
 				// appends add their own record.
