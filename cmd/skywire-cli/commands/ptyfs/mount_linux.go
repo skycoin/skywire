@@ -1104,6 +1104,9 @@ type sftpHandle struct {
 	mu  sync.Mutex
 	f   *sftp.File
 	gen int
+
+	raMu sync.Mutex
+	ra   readAhead
 }
 
 var (
@@ -1143,20 +1146,21 @@ func (h *sftpHandle) with(fn func(f *sftp.File) error) error {
 		}
 		f := h.f
 		h.mu.Unlock()
+		if f == nil {
+			return os.ErrClosed
+		}
 		return fn(f)
 	})
 }
 
-func (h *sftpHandle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	var n int
-	err := h.with(func(f *sftp.File) error {
-		var err error
-		n, err = f.ReadAt(dest, off)
-		if err == io.EOF {
-			return nil
-		}
-		return err
-	})
+func (h *sftpHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	n, err := h.readAheadRead(ctx, dest, off)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	if ctx.Err() != nil {
+		return nil, syscall.EINTR
+	}
 	if err != nil {
 		return nil, sftpToErrno(err)
 	}
@@ -1164,6 +1168,7 @@ func (h *sftpHandle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadR
 }
 
 func (h *sftpHandle) Write(_ context.Context, data []byte, off int64) (uint32, syscall.Errno) {
+	h.readAheadDrop()
 	var n int
 	err := h.with(func(f *sftp.File) error {
 		var err error
@@ -1177,6 +1182,7 @@ func (h *sftpHandle) Write(_ context.Context, data []byte, off int64) (uint32, s
 }
 
 func (h *sftpHandle) Release(_ context.Context) syscall.Errno {
+	h.readAheadDrop()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.f == nil {
