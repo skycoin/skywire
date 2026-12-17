@@ -8,6 +8,14 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.131
+
+`skywire cli ut` says so when a visor is not in the uptime tracker list
+instead of failing (#6700).
+
+A pty fs mount keeps several writes in flight, so copying a large file
+to a peer over a slow link is much faster (#6701).
+
 ## 1.3.130
 
 A skynet dial to a phone now tries stcpr and sudph at once, and falls
