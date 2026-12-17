@@ -8,6 +8,35 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.129
+
+Idle visors use much less battery. The router and transport manager no
+longer wake every second with nothing to do (#6681), the dmsg tracker
+pings only trackers that someone reads (#6680), and the address resolver
+bindings feed is released 15 minutes after the last lookup (#6683). A
+visor that is not public and does not autoconnect refuses automatic
+inbound webrtc transports (#6682). It still starts sudph at boot, so
+other visors can open a direct transport to a phone and skynet mounts to
+a phone no longer fall back to dmsg (#6689).
+
+The adaptive routing preset is steadier. Pooled tunnels get the policy
+tick (#6688), the adaptive reserve of pooled tunnels is capped, and a
+leg that is needed to reach the floor is born active (#6685). Rotation
+legs are planned at the group's own hop length, a missing sequence is
+resent on every ready leg in turn, and a new leg is not pruned before it
+has a baseline sample (#6688). A TinyGo visor now runs the embedded
+presets natively, so preset:adaptive works there (#6684).
+
+Reading from a Linux `pty fs mount` over a slow link is faster. The file
+handle reads ahead on sequential reads, up to 8 MiB (#6686, #6687).
+`--persist` now saves `local_user` for every form, so a saved mount no
+longer comes up as root and fails with permission denied (#6691). The
+visor unmounts a pty fs mount when its saved entry stops, so a dead
+mount no longer stays behind with EIO (#6692, #6677).
+
+The skychat profile popover stays inside the chat panel and scrolls, so
+the QR code is no longer cut off (#6694).
+
 ## 1.3.128
 
 Copying into a Linux `pty fs mount` is much faster. Writes now go out
