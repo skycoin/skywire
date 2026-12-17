@@ -15,6 +15,7 @@ import (
 	"github.com/bitfield/script"
 	"github.com/spf13/cobra"
 
+	"github.com/skycoin/skywire/cmd/skywire-cli/cliuptime"
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/deployment"
@@ -388,10 +389,33 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 			return
 		}
 
+		if pk != "" {
+			var listed []struct {
+				PK string `json:"pk"`
+				On bool   `json:"on"`
+			}
+			if err := json.Unmarshal([]byte(uts), &listed); err == nil {
+				matched := false
+				for _, e := range listed {
+					if !strings.Contains(e.PK, pk) {
+						continue
+					}
+					matched = true
+					if !e.On {
+						fmt.Fprintf(cmd.ErrOrStderr(), "%s on=no\n", e.PK) //nolint:errcheck,gosec
+					}
+				}
+				if !matched {
+					fmt.Fprintln(cmd.ErrOrStderr(), cliuptime.UptimeNotListedMessage(pk)) //nolint:errcheck,gosec
+					return
+				}
+			}
+		}
+
 		dailyFilter := ""
 		if dateFilter != "" {
 			dailyFilter = " | select(.key == \"" + dateFilter + "\")"
 		}
-		internal.PrintPipe(cmd.Flags(), script.Echo(uts).JQ(".[] | \"\\(.pk) \\(.daily | to_entries[]"+dailyFilter+" | select(.value | tonumber > "+fmt.Sprintf("%d", minUT)+") | \"\\(.key) \\(.value)\")\"").Match(pk).Replace("\"", ""))
+		internal.PrintPipe(cmd.Flags(), script.Echo(uts).JQ(".[] | \"\\(.pk) \\((.daily // {}) | to_entries[]"+dailyFilter+" | select(.value | tonumber > "+fmt.Sprintf("%d", minUT)+") | \"\\(.key) \\(.value)\")\"").Match(pk).Replace("\"", ""))
 	},
 }
