@@ -3,6 +3,7 @@ package router
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -253,11 +254,22 @@ func (m *routeMux) selectRetxTransport(legs []groupLeg, avoid uuid.UUID) (*trans
 	if avoid == uuid.Nil || len(legs) < 2 {
 		return m.selectFastestTransport(legs)
 	}
+	if idx := m.retxLegAvoiding(legs, []uuid.UUID{avoid}); idx >= 0 {
+		return legs[idx].tp, legs[idx].fwd, idx, nil
+	}
+	// Nothing else is ready: better to retry down the same leg than to
+	// drop the frame the receiver's frontier is waiting for.
+	return m.selectFastestTransport(legs)
+}
+
+// retxLegAvoiding is the lowest-latency ready leg whose transport is not in
+// avoid, or -1 when there is none. A leg of unknown latency is a last resort.
+func (m *routeMux) retxLegAvoiding(legs []groupLeg, avoid []uuid.UUID) int {
 	bestIdx, firstReady := -1, -1
 	bestLat := -1.0
 	for idx := range legs {
 		tp := legs[idx].tp
-		if tp == nil || tp.Closed() || tp.Entry.ID == avoid || !m.legReadyAt(idx) {
+		if tp == nil || tp.Closed() || slices.Contains(avoid, tp.Entry.ID) || !m.legReadyAt(idx) {
 			continue
 		}
 		if firstReady < 0 {
@@ -265,21 +277,16 @@ func (m *routeMux) selectRetxTransport(legs []groupLeg, avoid uuid.UUID) (*trans
 		}
 		lat := tp.GetLatency()
 		if lat <= 0 {
-			continue // unknown latency — only a last resort
+			continue
 		}
 		if bestLat < 0 || lat < bestLat {
 			bestLat, bestIdx = lat, idx
 		}
 	}
 	if bestIdx < 0 {
-		bestIdx = firstReady
+		return firstReady
 	}
-	if bestIdx < 0 {
-		// Nothing else is ready: better to retry down the same leg than to
-		// drop the frame the receiver's frontier is waiting for.
-		return m.selectFastestTransport(legs)
-	}
-	return legs[bestIdx].tp, legs[bestIdx].fwd, bestIdx, nil
+	return bestIdx
 }
 
 // retxLastTp is the transport a held sequence was last sent on, or uuid.Nil when

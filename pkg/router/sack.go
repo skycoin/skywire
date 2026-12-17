@@ -210,6 +210,9 @@ type retxEntry struct {
 	// of a retransmit storm.
 	lastTxAt  time.Time
 	retxCount uint8
+	// tried lists the transports this sequence has been sent on since its
+	// retransmits last cycled through every ready leg (see TriedTps).
+	tried []uuid.UUID
 }
 
 // retxBackoffMaxShift caps the per-entry exponential backoff between successive
@@ -346,7 +349,38 @@ func (rb *retxBuffer) SetTpID(seq uint32, tpID uuid.UUID) {
 	if e, ok := rb.entries[seq]; ok && e.tpID != tpID {
 		rb.subHeld(e.tpID, len(e.data))
 		rb.heldByTp[tpID] += int64(len(e.data))
+		if e.tpID != uuid.Nil && !slices.Contains(e.tried, e.tpID) {
+			e.tried = append(e.tried, e.tpID)
+		}
 		e.tpID = tpID
+	}
+}
+
+// TriedTps returns the transports seq has been sent on in this retransmit
+// cycle, the current one last. Nil for a seq no longer held.
+func (rb *retxBuffer) TriedTps(seq uint32) []uuid.UUID {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	e, ok := rb.entries[seq]
+	if !ok {
+		return nil
+	}
+	out := make([]uuid.UUID, 0, len(e.tried)+1)
+	for _, id := range e.tried {
+		if id != e.tpID {
+			out = append(out, id)
+		}
+	}
+	return append(out, e.tpID)
+}
+
+// RetxCycleRestart starts a new retransmit cycle for seq: every ready leg has
+// been tried, so only the transport of the latest send stays on the list.
+func (rb *retxBuffer) RetxCycleRestart(seq uint32) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if e, ok := rb.entries[seq]; ok {
+		e.tried = nil
 	}
 }
 

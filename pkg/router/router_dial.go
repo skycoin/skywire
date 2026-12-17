@@ -891,19 +891,23 @@ func (r *router) finishDial(
 	// in hand: a pooled tunnel never wires SetSelfHeal at the visor width and
 	// never runs establishMuxRoutes, which is where its second leg came from
 	// (rig 2026-09-22, 33 leg_added on 30 standby groups, zero pool_leg_taken).
+	// policyTarget is the width the dial asked for before a standby role
+	// clamped it. A pooled tunnel the shape later promotes is wired to it then.
+	policyTarget := muxTarget
 	if clamped := nrg.rg.dialMuxTarget(muxTarget); clamped != muxTarget {
 		r.logger.WithField("dst", forwardDesc.DstPK().String()).
 			WithField("tunnel_role", nrg.rg.TunnelRole()).
 			Debug("standby tunnel: single leg whatever the mux width says")
 		muxTarget = clamped
 	}
-	if muxTarget > 1 && isControlPlanePort(rPort) {
+	if policyTarget > 1 && isControlPlanePort(rPort) {
 		r.logger.WithField("dst", forwardDesc.DstPK().String()).
 			WithField("port", rPort).
 			Debug("control-plane destination port: forcing direct (no warm-standby mux)")
 		muxTarget = 1
+		policyTarget = 1
 	}
-	if muxTarget > 1 {
+	if policyTarget > 1 {
 		// Capture everything the async establishment needs into locals so the
 		// goroutine never races the dial return: a COPY of opts, the route
 		// descriptor, the route group, and the primary transport id.
@@ -911,54 +915,15 @@ func (r *router) finishDial(
 		fwdDescCopy := forwardDesc
 		nrgCapture := nrg
 		primaryTpID := rules.Forward.NextTransportID()
-		applyAdd := func(excludeHops []string) {
-			addCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			excludePKs := make([]cipher.PubKey, 0, len(excludeHops))
-			for _, h := range excludeHops {
-				var pk cipher.PubKey
-				if err := pk.Set(h); err == nil {
-					excludePKs = append(excludePKs, pk)
-				}
-			}
-			if err := r.addOneAuxForwardLeg(addCtx, nrgCapture, &optsCopy, fwdDescCopy, excludePKs); err != nil {
-				r.logger.WithError(err).Debug("Mux add-leg failed; route group keeps current leg set")
-			}
+		wire := r.muxPolicyWiring(nrgCapture, &optsCopy, fwdDescCopy, rPort)
+		if muxTarget <= 1 {
+			// A pooled standby holds one leg. If the shape promotes it, it
+			// becomes a tunnel the policy governs and needs the same wiring.
+			nrg.rg.setPromoteWiring(func() { wire(policyTarget) })
+			nrg.rg.applyDistribution(opts.Distribution)
+			return nrg
 		}
-		// Self-healing: any leg death triggers a background replacement
-		// dial to restore the requested degree, while surviving legs
-		// carry the traffic. General to every mux dial, not just ones
-		// with a rotation policy. This only installs the callback (no
-		// dialing) — wire it before the async establishment below so the
-		// machinery is ready as legs appear.
-		nrg.rg.SetSelfHeal(applyAdd, muxTarget)
-
-		// Periodic rotation (policy on_tick) reuses the same callback.
-		// Like SetSelfHeal, this only installs a callback / starts the
-		// rotation ticker — no dialing — so it stays synchronous.
-		if rh, ok := r.effectiveDialHook(rPort).(RotationHook); ok && rh != nil && opts.RotationIntervalSeconds > 0 {
-			interval := time.Duration(opts.RotationIntervalSeconds) * time.Second
-			// Forward-only add-leg callback: the adaptive preset's AddForwardLeg
-			// (upload-saturation widen) dials an aux leg addFwd=true/addRev=false
-			// so the extra upstream send capacity does not enlarge the
-			// reverse/download set. Distinct from applyAdd (full-duplex) so the
-			// two directions size independently.
-			applyAddForward := func(excludeHops []string) {
-				addCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				excludePKs := make([]cipher.PubKey, 0, len(excludeHops))
-				for _, h := range excludeHops {
-					var pk cipher.PubKey
-					if err := pk.Set(h); err == nil {
-						excludePKs = append(excludePKs, pk)
-					}
-				}
-				if err := r.addOneAuxSendLeg(addCtx, nrgCapture, &optsCopy, fwdDescCopy, excludePKs); err != nil {
-					r.logger.WithError(err).Debug("Mux forward add-leg failed; route group keeps current leg set")
-				}
-			}
-			nrg.rg.SetRotation(rh, applyAdd, applyAddForward, interval)
-		}
+		wire(muxTarget)
 
 		// SLOW part: establishing the foreground mux legs plans each aux
 		// leg through the route-finder, which can block for tens of seconds
@@ -996,6 +961,44 @@ func (r *router) finishDial(
 	// r.conf.MinHops is never mutated by the dial path.
 
 	return nrg
+}
+
+// muxPolicyWiring returns the function that wires a multiplexed group's
+// self-heal and policy tick at a given width. Self-heal and the tick share one
+// add-leg callback, which keeps a replacement leg in the original dial's shape.
+func (r *router) muxPolicyWiring(nrg *NoiseRouteGroup, opts *DialOptions, fwdDesc routing.RouteDescriptor, rPort routing.Port) func(target int) {
+	excludePKsOf := func(excludeHops []string) []cipher.PubKey {
+		pks := make([]cipher.PubKey, 0, len(excludeHops))
+		for _, h := range excludeHops {
+			var pk cipher.PubKey
+			if err := pk.Set(h); err == nil {
+				pks = append(pks, pk)
+			}
+		}
+		return pks
+	}
+	applyAdd := func(excludeHops []string) {
+		addCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := r.addOneAuxForwardLeg(addCtx, nrg, opts, fwdDesc, excludePKsOf(excludeHops)); err != nil {
+			r.logger.WithError(err).Debug("Mux add-leg failed; route group keeps current leg set")
+		}
+	}
+	// The forward-only add-leg serves the adaptive preset's AddForwardLeg: extra
+	// upstream capacity without enlarging the download set.
+	applyAddForward := func(excludeHops []string) {
+		addCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := r.addOneAuxSendLeg(addCtx, nrg, opts, fwdDesc, excludePKsOf(excludeHops)); err != nil {
+			r.logger.WithError(err).Debug("Mux forward add-leg failed; route group keeps current leg set")
+		}
+	}
+	return func(target int) {
+		nrg.rg.SetSelfHeal(applyAdd, target)
+		if rh, ok := r.effectiveDialHook(rPort).(RotationHook); ok && rh != nil && opts.RotationIntervalSeconds > 0 {
+			nrg.rg.SetRotation(rh, applyAdd, applyAddForward, time.Duration(opts.RotationIntervalSeconds)*time.Second)
+		}
+	}
 }
 
 // setupPingRoute sets up a ping route with the given forward and reverse paths.
