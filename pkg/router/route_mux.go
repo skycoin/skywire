@@ -468,6 +468,9 @@ type routeMux struct {
 	// stay active-on-add so a non-adaptive group never strands aux legs in
 	// standby. Guarded by legMu.
 	standbyNewLegs bool
+	// standbyFillsFloor exempts from standbyNewLegs a new leg the active set
+	// needs to reach the adaptive floor. Initiator only. Guarded by legMu.
+	standbyFillsFloor bool
 
 	// legLatencyFn resolves ONE leg's measured END-TO-END route latency in ms
 	// from its transport id — the EWMA of the per-leg liveness pong across ALL

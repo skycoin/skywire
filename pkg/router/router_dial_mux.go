@@ -68,6 +68,7 @@ func (r *router) establishMuxRoutes(
 	if fg := DialForegroundMux(); maxCount > fg {
 		maxCount = fg
 	}
+	maxCount = nrg.rg.selfHealDegree(maxCount)
 	if maxCount <= 1 || nrg.rg.mux == nil {
 		return
 	}

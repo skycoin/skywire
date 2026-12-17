@@ -1,6 +1,10 @@
 package router
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/skycoin/skywire/pkg/router/policy/preset"
+)
 
 // TestMuxStandbyLegNotSelected pins the warm-standby leg semantics: a leg put
 // on standby is never reported selectable (legReadyAt=false), while its rules
@@ -95,27 +99,44 @@ func TestMuxStandbyNewLegsOnAdd(t *testing.T) {
 		}
 	}
 
-	// Promoting engine wired: aux legs (index > 0) enter standby on add; the
-	// primary stays active.
+	// Promoting engine wired on the initiator: aux legs up to the adaptive floor are
+	// born active, so a group that lost a leg gets its replacement at once; the
+	// rest enter standby on add. The primary stays active.
 	m := &routeMux{}
 	m.SetStandbyNewLegs(true)
+	m.SetStandbyFillsFloor(true)
 	m.growLegs(4)
+	floor := preset.AdaptRevActive()
 	if m.isLegStandby(0) {
 		t.Error("primary leg 0 must never enter standby on add")
 	}
 	for _, idx := range []int{1, 2, 3} {
-		if !m.isLegStandby(idx) {
-			t.Errorf("aux leg %d must enter standby on add when standbyNewLegs is set", idx)
+		if want := idx >= floor; m.isLegStandby(idx) != want {
+			t.Errorf("aux leg %d: standby=%v, want %v with an active floor of %d", idx, m.isLegStandby(idx), want, floor)
 		}
 	}
 	// Even after a leg becomes ready (inbound packet), a standby leg is not
 	// selectable until the engine promotes it (clears the flag).
-	m.markLegReady(1)
-	if m.legReadyAt(1) {
+	m.markLegReady(3)
+	if m.legReadyAt(3) {
 		t.Error("ready-but-standby aux leg must not be selectable until promoted")
 	}
-	m.setLegStandby(1, false) // engine promotes
-	if !m.legReadyAt(1) {
+	m.setLegStandby(3, false) // engine promotes
+	if !m.legReadyAt(3) {
 		t.Error("promoted, ready aux leg must be selectable")
+	}
+}
+
+// TestMuxStandbyNewLegsAcceptorKeepsStandby checks that an acceptor, which
+// never sets standbyFillsFloor, still births every aux leg standby until the
+// initiator's mirror activates it.
+func TestMuxStandbyNewLegsAcceptorKeepsStandby(t *testing.T) {
+	m := &routeMux{}
+	m.SetStandbyNewLegs(true)
+	m.growLegs(3)
+	for _, idx := range []int{1, 2} {
+		if !m.isLegStandby(idx) {
+			t.Errorf("acceptor aux leg %d must enter standby on add", idx)
+		}
 	}
 }
