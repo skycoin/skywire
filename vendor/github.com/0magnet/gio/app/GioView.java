@@ -635,7 +635,10 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 	private static HandlerThread imeThread;
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private final Object imeShownLock = new Object();
-	private ImeShown imeShown = new ImeShown();
+	private GioImeShown imeShown = GioImeShown.EMPTY;
+	// imePending counts the input method's edits not yet run on the main thread.
+	// imeShown already has them, and is not refreshed from the editor until they ran.
+	private int imePending;
 
 	private static synchronized Handler imeHandler() {
 		if (imeThread == null) {
@@ -645,36 +648,54 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		return new Handler(imeThread.getLooper());
 	}
 
-	// imeShownUpdate copies the editor state the input method reads. It runs on
-	// the main thread.
+	// imeShownUpdate copies the editor state the input method reads, unless
+	// an edit of the input method's has yet to run. It runs on the main thread.
 	private void imeShownUpdate() {
 		if (nhandle == 0) {
 			return;
 		}
-		ImeShown s = new ImeShown();
-		s.snippet = getSnippet();
-		s.selStart = imeSelectionStart(nhandle);
-		s.selEnd = imeSelectionEnd(nhandle);
+		Snippet snip = getSnippet();
+		GioImeShown s = new GioImeShown(snip.snippet, snip.offset,
+			imeSelectionStart(nhandle), imeSelectionEnd(nhandle),
+			imeComposingStart(nhandle), imeComposingEnd(nhandle));
 		synchronized (imeShownLock) {
-			imeShown = s;
+			if (imePending == 0) {
+				imeShown = s;
+			}
 		}
 	}
 
-	private ImeShown imeShownGet() {
+	private GioImeShown imeShownGet() {
 		synchronized (imeShownLock) {
 			return imeShown;
 		}
 	}
 
-	// imeMain runs an edit from the input method on the main thread, then
-	// copies the state it left.
-	private void imeMain(Runnable edit) {
+	// ImeShownEdit is what an edit of the input method's does to what it reads.
+	private interface ImeShownEdit {
+		GioImeShown apply(GioImeShown s);
+	}
+
+	private static final ImeShownEdit imeShownKept = new ImeShownEdit() {
+		@Override public GioImeShown apply(GioImeShown s) { return s; }
+	};
+
+	// imeEdit applies an edit from the input method at once to what it reads,
+	// so that a read after the edit finds it, as in an EditText. The edit then
+	// runs on the main thread, in order.
+	private void imeEdit(ImeShownEdit shown, Runnable edit) {
+		synchronized (imeShownLock) {
+			imeShown = shown.apply(imeShown);
+			imePending++;
+		}
 		mainHandler.post(new Runnable() {
 			@Override public void run() {
-				if (nhandle == 0) {
-					return;
+				if (nhandle != 0) {
+					edit.run();
 				}
-				edit.run();
+				synchronized (imeShownLock) {
+					imePending--;
+				}
 				imeShownUpdate();
 			}
 		});
@@ -682,11 +703,11 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 	// imeSnippetExpand asks the editor for more text around the selection, for
 	// a later read, where the copy does not hold it.
-	private void imeSnippetExpand(ImeShown s, int before, int after) {
+	private void imeSnippetExpand(GioImeShown s, int before, int after) {
 		int start = Math.max(0, s.selStart - before);
 		int end = s.selEnd + after;
-		int runes = s.snippet.snippet.codePointCount(0, s.snippet.snippet.length());
-		if (start >= s.snippet.offset && end <= s.snippet.offset + runes) {
+		int runes = s.text.codePointCount(0, s.text.length());
+		if (start >= s.offset && end <= s.offset + runes) {
 			return;
 		}
 		mainHandler.post(new Runnable() {
@@ -696,42 +717,6 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 				}
 			}
 		});
-	}
-
-	// ImeShown is the editor state as the input method last saw it, in runes.
-	private static class ImeShown {
-		Snippet snippet = Snippet.empty();
-		int selStart, selEnd;
-
-		// toUTF16 converts a rune index into Java characters, as
-		// editorState.UTF16Index does.
-		int toUTF16(int runes) {
-			if (runes == -1) {
-				return -1;
-			}
-			int off = snippet.offset;
-			String text = snippet.snippet;
-			if (runes < off) {
-				return runes;
-			}
-			int n = Math.min(runes - off, text.codePointCount(0, text.length()));
-			return off + text.offsetByCodePoints(0, n) + (runes - off - n);
-		}
-
-		// toRunes converts a Java character index into runes, as
-		// editorState.RunesIndex does.
-		int toRunes(int chars) {
-			if (chars == -1) {
-				return -1;
-			}
-			int off = snippet.offset;
-			String text = snippet.snippet;
-			if (chars < off) {
-				return chars;
-			}
-			int n = Math.min(chars - off, text.length());
-			return off + text.codePointCount(0, n) + (chars - off - n);
-		}
 	}
 
 	private class GioInputConnection implements InputConnection {
@@ -762,7 +747,9 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 		@Override public boolean commitText(CharSequence text, int cursor) {
 			String str = text.toString();
-			imeMain(new Runnable() {
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) { return s.composed(str, cursor, true); }
+			}, new Runnable() {
 				@Override public void run() {
 					composingTextSet(str, cursor);
 					imeSetComposingRegion(nhandle, -1, -1);
@@ -772,7 +759,13 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		@Override public boolean deleteSurroundingText(int beforeChars, int afterChars) {
-			imeMain(new Runnable() {
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) {
+					int before = s.selStart - s.toRunes(s.toUTF16(s.selStart) - beforeChars);
+					int after = s.selEnd - s.toRunes(s.toUTF16(s.selEnd) - afterChars);
+					return s.deleted(before, after);
+				}
+			}, new Runnable() {
 				@Override public void run() {
 					// translate before and after to runes.
 					int selStart = imeSelectionStart(nhandle);
@@ -786,17 +779,21 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		@Override public boolean finishComposingText() {
-			imeMain(new Runnable() { @Override public void run() { imeSetComposingRegion(nhandle, -1, -1); } });
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) { return s.withComposing(-1, -1); }
+			}, new Runnable() {
+				@Override public void run() { imeSetComposingRegion(nhandle, -1, -1); }
+			});
 			return true;
 		}
 
 		@Override public int getCursorCapsMode(int reqModes) {
-			ImeShown s = imeShownGet();
-			int off = s.toUTF16(s.selStart) - s.toUTF16(s.snippet.offset);
-			if (off < 0 || off > s.snippet.snippet.length()) {
+			GioImeShown s = imeShownGet();
+			int off = s.toUTF16(s.selStart) - s.toUTF16(s.offset);
+			if (off < 0 || off > s.text.length()) {
 				return 0;
 			}
-			return TextUtils.getCapsMode(s.snippet.snippet, off, reqModes);
+			return TextUtils.getCapsMode(s.text, off, reqModes);
 		}
 
 		@Override public ExtractedText getExtractedText(ExtractedTextRequest request, int flags) {
@@ -804,26 +801,26 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		@Override public CharSequence getSelectedText(int flags) {
-			ImeShown s = imeShownGet();
-			return s.snippet.substringRunes(s.selStart, s.selEnd);
+			GioImeShown s = imeShownGet();
+			return s.substringRunes(s.selStart, s.selEnd);
 		}
 
 		@Override public CharSequence getTextAfterCursor(int n, int flags) {
-			ImeShown s = imeShownGet();
+			GioImeShown s = imeShownGet();
 			// n are in Java characters, but in worst case we'll just ask for more runes
 			// than wanted.
 			imeSnippetExpand(s, n, n);
 			int end = s.toRunes(s.toUTF16(s.selEnd) + n);
-			return s.snippet.substringRunes(s.selEnd, end);
+			return s.substringRunes(s.selEnd, end);
 		}
 
 		@Override public CharSequence getTextBeforeCursor(int n, int flags) {
-			ImeShown s = imeShownGet();
+			GioImeShown s = imeShownGet();
 			// n are in Java characters, but in worst case we'll just ask for more runes
 			// than wanted.
 			imeSnippetExpand(s, n, n);
 			int start = s.toRunes(s.toUTF16(s.selStart) - n);
-			return s.snippet.substringRunes(start, s.selStart);
+			return s.substringRunes(start, s.selStart);
 		}
 
 		@Override public boolean performContextMenuAction(int id) {
@@ -831,7 +828,7 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		@Override public boolean performEditorAction(int editorAction) {
-			imeMain(new Runnable() {
+			imeEdit(imeShownKept, new Runnable() {
 				@Override public void run() {
 					long eventTime = SystemClock.uptimeMillis();
 					// Translate to enter key.
@@ -851,17 +848,26 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		@Override public boolean sendKeyEvent(KeyEvent event) {
-			imeMain(new Runnable() {
+			boolean pressed = event.getAction() == KeyEvent.ACTION_DOWN;
+			int r = event.getUnicodeChar();
+			int mods = KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_LEFT_ON | KeyEvent.META_META_ON;
+			// The editor types a key's character, as onKeyEvent does.
+			boolean types = pressed && r >= 0x20 && r != 0x7f && (event.getMetaState() & mods) == 0;
+			String str = types ? new String(Character.toChars(r)) : "";
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) { return types ? s.inserted(str) : s; }
+			}, new Runnable() {
 				@Override public void run() {
-					boolean pressed = event.getAction() == KeyEvent.ACTION_DOWN;
-					onKeyEvent(nhandle, event.getKeyCode(), event.getUnicodeChar(), event.getMetaState(), pressed, event.getEventTime());
+					onKeyEvent(nhandle, event.getKeyCode(), r, event.getMetaState(), pressed, event.getEventTime());
 				}
 			});
 			return true;
 		}
 
 		@Override public boolean setComposingRegion(int startChars, int endChars) {
-			imeMain(new Runnable() {
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) { return s.withComposing(s.toRunes(startChars), s.toRunes(endChars)); }
+			}, new Runnable() {
 				@Override public void run() {
 					int compStart = imeToRunes(nhandle, startChars);
 					int compEnd = imeToRunes(nhandle, endChars);
@@ -873,12 +879,18 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 		@Override public boolean setComposingText(CharSequence text, int relCursor) {
 			String str = text.toString();
-			imeMain(new Runnable() { @Override public void run() { composingTextSet(str, relCursor); } });
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) { return s.composed(str, relCursor, false); }
+			}, new Runnable() {
+				@Override public void run() { composingTextSet(str, relCursor); }
+			});
 			return true;
 		}
 
 		@Override public boolean setSelection(int startChars, int endChars) {
-			imeMain(new Runnable() {
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) { return s.withSelection(s.toRunes(startChars), s.toRunes(endChars)); }
+			}, new Runnable() {
 				@Override public void run() {
 					int start = imeToRunes(nhandle, startChars);
 					int end = imeToRunes(nhandle, endChars);
@@ -906,15 +918,19 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		/*@Override*/ public boolean deleteSurroundingTextInCodePoints(int before, int after) {
-			imeMain(new Runnable() { @Override public void run() { surroundingDelete(before, after); } });
+			imeEdit(new ImeShownEdit() {
+				@Override public GioImeShown apply(GioImeShown s) { return s.deleted(before, after); }
+			}, new Runnable() {
+				@Override public void run() { surroundingDelete(before, after); }
+			});
 			return true;
 		}
 
 		/*@Override*/ public SurroundingText getSurroundingText(int beforeChars, int afterChars, int flags) {
-			ImeShown s = imeShownGet();
+			GioImeShown s = imeShownGet();
 			// Expanding in Java characters is ok.
 			imeSnippetExpand(s, beforeChars, afterChars);
-			return new SurroundingText(s.snippet.snippet, s.toUTF16(s.selStart), s.toUTF16(s.selEnd), s.toUTF16(s.snippet.offset));
+			return new SurroundingText(s.text, s.toUTF16(s.selStart), s.toUTF16(s.selEnd), s.toUTF16(s.offset));
 		}
 	}
 
@@ -963,12 +979,6 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 	// Snippet is like android.view.inputmethod.SurroundingText but available for Android < 31.
 	private static class Snippet {
-		static Snippet empty() {
-			Snippet s = new Snippet();
-			s.snippet = "";
-			return s;
-		}
-
 		String snippet;
 		// offset of snippet into the entire editor content. It is in runes because we won't require
 		// Gio editors to keep track of UTF-16 offsets. The distinction won't matter in practice because IMEs only

@@ -13,6 +13,9 @@ const (
 	Ctrl
 	Alt
 	Meta
+	// Keypad marks a key on the numeric keypad. A window that can tell sets it
+	// only while a surface shows, and the surface gets the key instead of text.
+	Keypad
 )
 
 // Key is a key that is not a character.
@@ -91,4 +94,24 @@ type MouseEvent struct {
 	Mods   Mods
 	Lines  int
 	Scroll float32
+}
+
+// PinchPhase is where a pinch is: its start, a move of its fingers, or its
+// end.
+type PinchPhase int
+
+// The phases.
+const (
+	PinchStart PinchPhase = iota
+	PinchMove
+	PinchEnd
+)
+
+// PinchEvent is two fingers on a surface: their middle at (X, Y) in pixels
+// and Dist pixels apart. At PinchStart the press of the first finger, sent
+// as a pointer, is void, and no release follows it.
+type PinchEvent struct {
+	Phase PinchPhase
+	X, Y  float32
+	Dist  float32
 }

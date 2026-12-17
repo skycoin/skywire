@@ -588,6 +588,8 @@ func (w *window) keyEvent(e js.Value, ks key.State) {
 			Name:      n,
 			Modifiers: modifiersFor(e),
 			State:     ks,
+			// DOM_KEY_LOCATION_NUMPAD (https://www.w3.org/TR/uievents/#dom-keyboardevent-dom_key_location_numpad).
+			Keypad: e.Get("location").Int() == 3,
 		}
 		w.processEvent(cmd)
 	}

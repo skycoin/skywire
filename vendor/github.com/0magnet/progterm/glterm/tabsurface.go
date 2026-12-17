@@ -55,6 +55,9 @@ const (
 	// TabSurfaceKeyRelease is a key let go, in Key, for a surface that asked
 	// for releases (KeyReleasesSet). A window that cannot tell sends none.
 	TabSurfaceKeyRelease
+	// TabSurfacePinch is two fingers on the surface, in Pinch. A window
+	// without touch sends none.
+	TabSurfacePinch
 )
 
 // TabSurfaceEvent is input for a surface, or news of its size.
@@ -62,6 +65,7 @@ type TabSurfaceEvent struct {
 	Kind  TabSurfaceEventKind
 	Mouse MouseEvent
 	Key   KeyEvent
+	Pinch PinchEvent
 	Size  image.Point
 	Scale float32
 }
@@ -301,6 +305,17 @@ func (t *Terminal) surfaceKey(ts *TabSurface, e KeyEvent) {
 	}
 	ts.send(TabSurfaceEvent{Kind: TabSurfaceKey, Key: e})
 }
+
+// Pinch sends the surface in the tab two fingers' pinch, if one shows.
+func (t *Terminal) Pinch(e PinchEvent) {
+	if ts := t.surface(); ts != nil {
+		ts.send(TabSurfaceEvent{Kind: TabSurfacePinch, Pinch: e})
+	}
+}
+
+// Interrupt types Ctrl+C at the tab's terminal, as the key would, so the
+// shell stops the program: for a button that does what the key does.
+func (ts *TabSurface) Interrupt() { ts.sess.Input("\x03") }
 
 // surface is the open surface of the terminal's session, or nil.
 func (t *Terminal) surface() *TabSurface {
