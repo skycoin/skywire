@@ -108,6 +108,7 @@ func newTableCmd(cfg Config) *cobra.Command {
 				fatal(c, err)
 			}
 			filtered := applyFilters(entries, onlineOnly, pkFilter, versionEq, minVersion, minDaily)
+			notListedNote(c, pkFilter, visorFilter, entries)
 			if jsonOut {
 				_ = json.NewEncoder(cmdutil.Stdout()).Encode(filtered) //nolint:errcheck,gosec
 				return
@@ -202,6 +203,7 @@ and --per-day modes; --hours ignores them.`,
 				fatal(c, err)
 			}
 			filtered := applyFilters(entries, onlineOnly, pkFilter, versionEq, minVersion, 0)
+			notListedNote(c, pkFilter, visorFilter, entries)
 			// --shuffle: render in random row order. Useful for the
 			// "is the visual structure I'm seeing PK-correlated?" test
 			// — if banding patterns travel with the rows under shuffle,
@@ -745,4 +747,27 @@ func rollingLabels(hoursBack int) string {
 func fatal(c *cobra.Command, err error) {
 	fmt.Fprintf(c.ErrOrStderr(), "error: %v\n", err) //nolint:errcheck,gosec
 	cmdutil.Exit(1)
+}
+
+// UptimeNotListedMessage explains an empty result for a key lookup.
+func UptimeNotListedMessage(key string) string {
+	return fmt.Sprintf("%s is not in the uptime tracker's current list. This happens when the visor is offline now, and does not mean it had no uptime on past days.", key)
+}
+
+// notListedNote reports each looked-up key absent from the response on
+// stderr, so JSON on stdout stays valid.
+func notListedNote(c *cobra.Command, key string, visors []string, entries []uptimestats.VisorSummary) {
+	keys := append([]string{key}, visors...)
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		found := slices.ContainsFunc(entries, func(e uptimestats.VisorSummary) bool {
+			return strings.Contains(e.PK.Hex(), k)
+		})
+		if !found {
+			fmt.Fprintln(c.ErrOrStderr(), UptimeNotListedMessage(k)) //nolint:errcheck,gosec
+		}
+	}
 }
