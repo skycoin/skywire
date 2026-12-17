@@ -42,6 +42,7 @@ func TestARBindingsHoldReleasesWhenIdle(t *testing.T) {
 	idx.releaseIfIdle(mgr)
 	require.Equal(t, 0, refcount(), "released after the idle time")
 
-	require.True(t, idx.hold(mgr).After(first), "the next lookup starts a new hold")
+	// Windows clocks can return the same instant, so only order is checked.
+	require.False(t, idx.hold(mgr).Before(first), "the next lookup starts a new hold")
 	require.Equal(t, 1, refcount())
 }
