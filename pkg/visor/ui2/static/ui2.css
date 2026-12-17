@@ -721,6 +721,8 @@ form.tg-compose { position: relative; }
 }
 .tg-side-tools .tg-pop-body { left: auto; right: 0; }
 .tg-pop.right .tg-pop-body { left: auto; right: 0; }
+#chat-settings.tg-pop { position: static; }
+#chat-settings .tg-pop-body { top: 48px; bottom: 8px; right: 8px; max-height: none; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 
 .tg.selecting .tg-msg[data-msg]:not([data-msg=""]) { cursor: pointer; border-radius: 10px; }
 .tg.selecting .tg-msg[data-msg]:not([data-msg=""])::before {
