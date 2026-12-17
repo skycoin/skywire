@@ -30,6 +30,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/readahead"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+	"github.com/skycoin/skywire/pkg/writebehind"
 )
 
 // Root is one mount as a document provider root.
@@ -815,14 +816,10 @@ func (r *root) children(rel string) ([]Document, error) {
 	return out, err
 }
 
-// The Android proxy file descriptor calls back with small chunks, and each
-// sftp call costs a round trip, so File batches writes and reads ahead.
-const fileWriteBehindSize = 1 << 20
-
-// File is an open document. Sequential writes are held in a buffer of up to
-// fileWriteBehindSize and sent as one pipelined write; an error from that
-// write is returned by the next call. Sequential reads are served by a
-// readahead.Reader, which keeps chunks requested ahead of the reader.
+// File is an open document. Each sftp call costs a round trip, so sequential
+// writes go to a writebehind.Writer, which keeps several chunks in flight. A
+// failed write is returned by the next call and at the latest by Sync or
+// Close. Sequential reads are served by a readahead.Reader.
 type File struct {
 	f        *sftp.File
 	writable bool
@@ -832,36 +829,16 @@ type File struct {
 	client *sftp.Client
 	rel    string
 	ra     *readahead.Reader
+	wb     *writebehind.Writer
 
 	mu sync.Mutex
-	// writeBuf holds bytes not yet sent, for the range starting at writeOff.
-	writeBuf []byte
-	writeOff int64
-	// writeErr is the error of a write already reported as done.
-	writeErr error
-}
-
-// writeFlush sends the buffered writes. f.mu is held.
-func (f *File) writeFlush() error {
-	if f.writeErr != nil {
-		return f.writeErr
-	}
-	if len(f.writeBuf) == 0 {
-		return nil
-	}
-	_, err := f.f.WriteAt(f.writeBuf, f.writeOff)
-	f.writeBuf = f.writeBuf[:0]
-	if err != nil {
-		f.writeErr = err
-	}
-	return err
 }
 
 // Size returns the file's current size.
 func (f *File) Size() (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.writeFlush(); err != nil {
+	if err := f.wb.Flush(); err != nil {
 		return 0, err
 	}
 	fi, err := f.f.Stat()
@@ -875,13 +852,13 @@ func (f *File) Size() (int64, error) {
 func (f *File) ReadAt(b []byte, off int64) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.writeFlush(); err != nil {
+	if err := f.wb.Flush(); err != nil {
 		return 0, err
 	}
 	return f.ra.ReadAt(context.Background(), b, off)
 }
 
-// WriteAt writes at off. The write may be held back until the next call.
+// WriteAt writes at off. The write may still be in flight when it returns.
 func (f *File) WriteAt(b []byte, off int64) (int, error) {
 	if !f.writable {
 		return 0, fs.ErrPermission
@@ -889,39 +866,18 @@ func (f *File) WriteAt(b []byte, off int64) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ra.Drop()
-	if f.writeErr != nil {
-		return 0, f.writeErr
-	}
-	if len(f.writeBuf) > 0 && off != f.writeOff+int64(len(f.writeBuf)) {
-		if err := f.writeFlush(); err != nil {
-			return 0, err
-		}
-	}
-	if len(f.writeBuf) == 0 {
-		if len(b) >= fileWriteBehindSize {
-			return f.f.WriteAt(b, off)
-		}
-		f.writeOff = off
-	}
-	f.writeBuf = append(f.writeBuf, b...)
-	if len(f.writeBuf) >= fileWriteBehindSize {
-		if err := f.writeFlush(); err != nil {
-			// The caller's bytes were not written; earlier ones were reported done.
-			return 0, err
-		}
-	}
-	return len(b), nil
+	return f.wb.WriteAt(b, off)
 }
 
 // Writable reports whether the file was opened for writing.
 func (f *File) Writable() bool { return f.writable }
 
-// Sync sends buffered writes and flushes the file on the peer. A peer
-// without fsync support is not an error, there is nothing more to do there.
+// Sync waits for the writes in flight and flushes the file on the peer. A
+// peer without fsync support is not an error, there is nothing more to do there.
 func (f *File) Sync() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.writeFlush(); err != nil {
+	if err := f.wb.Flush(); err != nil {
 		return err
 	}
 	err := f.f.Sync()
@@ -932,14 +888,14 @@ func (f *File) Sync() error {
 	return err
 }
 
-// Close sends buffered writes and closes the file. It returns the first
-// write error not yet reported. Closing a file opened for writing lists its
+// Close waits for the writes in flight and closes the file. It returns the
+// first write error. Closing a file opened for writing lists its
 // directory again, for the new size and time.
 func (f *File) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ra.Drop()
-	err := f.writeFlush()
+	err := f.wb.Flush()
 	if cerr := f.f.Close(); err == nil {
 		err = cerr
 	}
@@ -1007,7 +963,7 @@ func (p *Provider) Open(id, mode string) (*File, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &File{f: f, writable: write, root: r, client: client, rel: rel, ra: readahead.New(f.ReadAt)}, nil
+		return &File{f: f, writable: write, root: r, client: client, rel: rel, ra: readahead.New(f.ReadAt), wb: writebehind.New(f.WriteAt)}, nil
 	}, func(f *File) { _ = f.Close() }) //nolint:errcheck
 }
 

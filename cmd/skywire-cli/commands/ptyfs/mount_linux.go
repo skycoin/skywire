@@ -51,6 +51,7 @@ import (
 	"github.com/skycoin/skywire/pkg/readahead"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+	"github.com/skycoin/skywire/pkg/writebehind"
 )
 
 // mountCmd flag storage.
@@ -592,6 +593,9 @@ type sftpRoot struct {
 	gen       int               // bumped per session
 	transport string            // the current session's transport, "" when unnamed
 	closed    bool              // the mount ended; no more dials
+
+	handlesMu sync.Mutex
+	handles   map[*sftpHandle]struct{} // open file handles, for writesDrain
 }
 
 // errMountClosed fails requests on a mount that was unmounted while in use.
@@ -819,6 +823,7 @@ func (r *sftpRoot) readLink(p string) (s string, err error) {
 func (r *sftpRoot) openFile(p string, flags int) (*sftpHandle, error) {
 	h := &sftpHandle{root: r, path: p, flags: flags}
 	h.ra = readahead.New(h.readDirect)
+	h.wb = writebehind.New(h.writeDirect)
 	err := r.doGen(func(c *sftp.Client, gen int) error {
 		f, err := c.OpenFile(p, flags)
 		if err != nil {
@@ -830,6 +835,7 @@ func (r *sftpRoot) openFile(p string, flags int) (*sftpHandle, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.handleOpened(h)
 	return h, nil
 }
 
@@ -932,6 +938,7 @@ func (n *sftpNode) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno 
 func (n *sftpNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	rel := n.childRelPath(name)
 	abs := path.Join(n.root.remoteRoot, rel)
+	n.root.writesDrain(abs)
 	fi, err := n.root.lstat(abs)
 	if err != nil {
 		return nil, sftpToErrno(err)
@@ -943,6 +950,7 @@ func (n *sftpNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 }
 
 func (n *sftpNode) Getattr(_ context.Context, _ fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	n.root.writesDrain(n.remotePath())
 	fi, err := n.root.lstat(n.remotePath())
 	if err != nil {
 		return sftpToErrno(err)
@@ -1064,8 +1072,12 @@ func (n *sftpNode) Readlink(_ context.Context) ([]byte, syscall.Errno) {
 	return []byte(target), 0
 }
 
-func (n *sftpNode) Setattr(_ context.Context, _ fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
+func (n *sftpNode) Setattr(_ context.Context, fh fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
 	abs := n.remotePath()
+	if h, ok := fh.(*sftpHandle); ok {
+		_ = h.wb.Flush() //nolint:errcheck // returned by the handle's own Flush
+	}
+	n.root.writesDrain(abs)
 	if mode, ok := in.GetMode(); ok {
 		if err := n.root.do(func(c *sftp.Client) error { return c.Chmod(abs, os.FileMode(mode&0o7777)) }); err != nil {
 			return sftpToErrno(err)
@@ -1111,6 +1123,7 @@ type sftpHandle struct {
 	gen int
 
 	ra *readahead.Reader
+	wb *writebehind.Writer
 }
 
 var (
@@ -1121,9 +1134,12 @@ var (
 	_ fs.FileFsyncer  = (*sftpHandle)(nil)
 )
 
-// Fsync asks the peer to sync the file when it offers fsync@openssh.com.
-// Every write was already acknowledged, so a peer without it reports success, as sshfs does.
+// Fsync waits for the writes in flight, then asks the peer to sync the file
+// when it offers fsync@openssh.com. A peer without it reports success, as sshfs does.
 func (h *sftpHandle) Fsync(_ context.Context, _ uint32) syscall.Errno {
+	if err := h.wb.Flush(); err != nil {
+		return sftpToErrno(err)
+	}
 	err := h.with(func(f *sftp.File) error { return f.Sync() })
 	var status *sftp.StatusError
 	if errors.As(err, &status) && status.FxCode() == sftp.ErrSSHFxOpUnsupported {
@@ -1158,6 +1174,9 @@ func (h *sftpHandle) with(fn func(f *sftp.File) error) error {
 }
 
 func (h *sftpHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	if err := h.wb.Flush(); err != nil {
+		return nil, sftpToErrno(err)
+	}
 	n, err := h.ra.ReadAt(ctx, dest, off)
 	if errors.Is(err, io.EOF) {
 		err = nil
@@ -1171,41 +1190,45 @@ func (h *sftpHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Rea
 	return fuse.ReadResultData(dest[:n]), 0
 }
 
+// Write hands data to the write behind window and returns before the peer
+// has it. A failed write is returned by a later Write, Flush, Fsync or Release.
 func (h *sftpHandle) Write(_ context.Context, data []byte, off int64) (uint32, syscall.Errno) {
 	h.ra.Drop()
-	var n int
-	err := h.with(func(f *sftp.File) error {
-		var err error
-		n, err = f.WriteAt(data, off)
-		return err
-	})
+	n, err := h.wb.WriteAt(data, off)
 	if err != nil {
-		return uint32(n), sftpToErrno(err) //nolint:gosec // WriteAt returns int <= len(data), FUSE limits per-write to max_write (mountMaxWrite)
+		return 0, sftpToErrno(err)
 	}
-	return uint32(n), 0 //nolint:gosec // same: int n bounded by FUSE max_write
+	return uint32(n), 0 //nolint:gosec // n is len(data), which FUSE bounds by max_write (mountMaxWrite)
 }
 
+// Release waits for the writes in flight and closes the file, returning the
+// first error of either.
 func (h *sftpHandle) Release(_ context.Context) syscall.Errno {
 	h.ra.Drop()
+	werr := h.wb.Flush()
+	h.root.handleReleased(h)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.f == nil {
-		return 0
+		return sftpToErrno(werr)
 	}
 	stop := h.root.silenceWatch(h.gen)
 	err := h.f.Close()
 	stop()
 	h.f = nil
+	if werr != nil {
+		return sftpToErrno(werr)
+	}
 	if err != nil && !sessionGone(err) {
 		return sftpToErrno(err)
 	}
 	return 0
 }
 
+// Flush runs on every close of a file descriptor. It waits for the writes in
+// flight, so close returns their first error.
 func (h *sftpHandle) Flush(_ context.Context) syscall.Errno {
-	// sftp.File has no separate flush; data is committed on each
-	// WriteAt. Returning 0 is correct.
-	return 0
+	return sftpToErrno(h.wb.Flush())
 }
 
 // sftpToErrno maps an sftp.Client error to the closest syscall.Errno
