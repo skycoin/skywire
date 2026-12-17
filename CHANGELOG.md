@@ -8,6 +8,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.132
+
+The Android app keyboard no longer restarts when Backspace is pressed,
+which lost letters typed right after it (#6703).
+
 ## 1.3.131
 
 `skywire cli ut` says so when a visor is not in the uptime tracker list
