@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -246,6 +247,46 @@ func TestFileReadRandom(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	require.Equal(t, fileReadAheadMin, f.readAhead, "only the sequential read fetched a window")
 	require.NoError(t, f.Close())
+}
+
+// TestFileReadSequentialDelayedLink reads a file in 128 KiB calls, the most
+// Android's appfuse asks for at once (libappfuse kFuseMaxRead), over a link
+// with a 150 ms round trip. PTYFS_READ_BENCH set reads 64 MiB at 60 and
+// 150 ms three times each and logs the median.
+func TestFileReadSequentialDelayedLink(t *testing.T) {
+	size, rtts, runs := 8<<20, []time.Duration{150 * time.Millisecond}, 1
+	if os.Getenv("PTYFS_READ_BENCH") != "" {
+		size, rtts, runs = 64<<20, []time.Duration{60 * time.Millisecond, 150 * time.Millisecond}, 3
+	}
+	data := make([]byte, size)
+	_, _ = rand.Read(data) //nolint:errcheck
+	for _, rtt := range rtts {
+		var times []time.Duration
+		for range runs {
+			p, top, dir := providerDelayed(t, rtt, new(atomic.Int64))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "r.bin"), data, 0o600))
+			f, err := p.Open(top+"r.bin", "r")
+			require.NoError(t, err)
+			start := time.Now()
+			got := make([]byte, 0, size)
+			b := make([]byte, 128<<10)
+			for off := int64(0); ; {
+				n, err := f.ReadAt(b, off)
+				got = append(got, b[:n]...)
+				off += int64(n)
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+			}
+			times = append(times, time.Since(start))
+			require.NoError(t, f.Close())
+			require.True(t, bytes.Equal(data, got), "read the file")
+		}
+		slices.Sort(times)
+		median := times[len(times)/2]
+		t.Logf("%d MiB over a %s rtt: median %s of %v, %.1f MB/s", size>>20, rtt, median.Round(time.Millisecond),
+			times, float64(size)/1e6/median.Seconds())
+	}
 }

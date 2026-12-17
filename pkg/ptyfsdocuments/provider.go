@@ -28,6 +28,7 @@ import (
 	"github.com/pkg/sftp"
 
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/readahead"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -816,16 +817,12 @@ func (r *root) children(rel string) ([]Document, error) {
 
 // The Android proxy file descriptor calls back with small chunks, and each
 // sftp call costs a round trip, so File batches writes and reads ahead.
-const (
-	fileWriteBehindSize = 1 << 20
-	fileReadAheadMin    = 128 << 10
-	fileReadAheadMax    = 1 << 20
-)
+const fileWriteBehindSize = 1 << 20
 
 // File is an open document. Sequential writes are held in a buffer of up to
 // fileWriteBehindSize and sent as one pipelined write; an error from that
-// write is returned by the next call. Sequential reads fetch a window that
-// grows to fileReadAheadMax and serve later reads from it.
+// write is returned by the next call. Sequential reads are served by a
+// readahead.Reader, which keeps chunks requested ahead of the reader.
 type File struct {
 	f        *sftp.File
 	writable bool
@@ -834,6 +831,7 @@ type File struct {
 	root   *root
 	client *sftp.Client
 	rel    string
+	ra     *readahead.Reader
 
 	mu sync.Mutex
 	// writeBuf holds bytes not yet sent, for the range starting at writeOff.
@@ -841,14 +839,6 @@ type File struct {
 	writeOff int64
 	// writeErr is the error of a write already reported as done.
 	writeErr error
-	// readBuf is the window read at readOff; readEOF marks it as ending the file.
-	readBuf []byte
-	readOff int64
-	readEOF bool
-	// readNext is where the last read ended, and readAhead the window size
-	// a read starting there fetches.
-	readNext  int64
-	readAhead int
 }
 
 // writeFlush sends the buffered writes. f.mu is held.
@@ -888,51 +878,7 @@ func (f *File) ReadAt(b []byte, off int64) (int, error) {
 	if err := f.writeFlush(); err != nil {
 		return 0, err
 	}
-	if n, ok, err := f.readWindow(b, off); ok {
-		f.readNext = off + int64(n)
-		return n, err
-	}
-	if off == f.readNext {
-		f.readAhead = min(max(2*f.readAhead, fileReadAheadMin), fileReadAheadMax)
-	} else {
-		f.readAhead = 0
-	}
-	if f.readAhead <= len(b) {
-		n, err := f.f.ReadAt(b, off)
-		f.readNext = off + int64(n)
-		return n, err
-	}
-	buf := f.readBuf[:0]
-	if cap(buf) < f.readAhead {
-		buf = make([]byte, f.readAhead)
-	}
-	buf = buf[:f.readAhead]
-	n, err := f.f.ReadAt(buf, off)
-	if err != nil && err != io.EOF {
-		f.readBuf = f.readBuf[:0]
-		return 0, err
-	}
-	f.readBuf, f.readOff, f.readEOF = buf[:n], off, err == io.EOF
-	n, _, err = f.readWindow(b, off)
-	f.readNext = off + int64(n)
-	return n, err
-}
-
-// readWindow serves b at off from the read-ahead window, when the window
-// holds all of it or holds the end of the file. f.mu is held.
-func (f *File) readWindow(b []byte, off int64) (int, bool, error) {
-	end := f.readOff + int64(len(f.readBuf))
-	if off < f.readOff || off > end || len(f.readBuf) == 0 && !f.readEOF {
-		return 0, false, nil
-	}
-	n := copy(b, f.readBuf[off-f.readOff:])
-	if n == len(b) {
-		return n, true, nil
-	}
-	if f.readEOF {
-		return n, true, io.EOF
-	}
-	return 0, false, nil
+	return f.ra.ReadAt(context.Background(), b, off)
 }
 
 // WriteAt writes at off. The write may be held back until the next call.
@@ -942,7 +888,7 @@ func (f *File) WriteAt(b []byte, off int64) (int, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.readBuf, f.readEOF = f.readBuf[:0], false
+	f.ra.Drop()
 	if f.writeErr != nil {
 		return 0, f.writeErr
 	}
@@ -992,6 +938,7 @@ func (f *File) Sync() error {
 func (f *File) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.ra.Drop()
 	err := f.writeFlush()
 	if cerr := f.f.Close(); err == nil {
 		err = cerr
@@ -1060,7 +1007,7 @@ func (p *Provider) Open(id, mode string) (*File, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &File{f: f, writable: write, root: r, client: client, rel: rel}, nil
+		return &File{f: f, writable: write, root: r, client: client, rel: rel, ra: readahead.New(f.ReadAt)}, nil
 	}, func(f *File) { _ = f.Close() }) //nolint:errcheck
 }
 
