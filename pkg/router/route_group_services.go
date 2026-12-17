@@ -508,11 +508,15 @@ func (rg *RouteGroup) legDataProgressServiceFn(_ time.Duration) {
 	// Compute per-leg recv deltas vs the last sample and refresh the snapshot.
 	rg.legLivenessMu.Lock()
 	perDelta := make(map[uuid.UUID]uint64, len(legs))
+	// A leg seen for the first time has no baseline yet: its zero delta says
+	// nothing about delivery, so it is not judged until the next sample.
+	baseline := make(map[uuid.UUID]bool, len(legs))
 	var aggDelta uint64
 	liveIDs := make(map[uuid.UUID]struct{}, len(legs))
 	for _, l := range legs {
 		liveIDs[l.id] = struct{}{}
 		if prev, ok := rg.legRecvSnap[l.id]; ok && l.recv >= prev {
+			baseline[l.id] = true
 			d := l.recv - prev
 			perDelta[l.id] = d
 			aggDelta += d
@@ -528,7 +532,7 @@ func (rg *RouteGroup) legDataProgressServiceFn(_ time.Duration) {
 
 	deltas := make([]legRecvDelta, 0, len(legs))
 	for _, l := range legs {
-		deltas = append(deltas, legRecvDelta{id: l.id, delta: perDelta[l.id], standby: l.standby})
+		deltas = append(deltas, legRecvDelta{id: l.id, delta: perDelta[l.id], standby: l.standby || !baseline[l.id]})
 	}
 
 	// Directional confinement / fan-out observability. Under CapUniDir the download
