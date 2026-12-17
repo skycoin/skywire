@@ -5,6 +5,8 @@ package cliptyfs
 
 import (
 	"fmt"
+	"os"
+	"os/user"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -38,4 +40,25 @@ func mountsSave(cmd *cobra.Command, m visorconfig.PtyFsMount) error {
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: saved %s -> %s (remote-root=%s, transport=%s); the visor mounts it now and at every start\n", m.Dir, m.PK, mountRemoteRootOf(m), mountTransportOf(m))
 	return err
+}
+
+// mountUserCurrent is the user who ran the command, or the user behind sudo.
+// A root run has none, since root owning the mount is already the default.
+func mountUserCurrent() string {
+	if u, err := user.Current(); err == nil && u.Uid != "0" {
+		return u.Username
+	}
+	if name := os.Getenv("SUDO_USER"); name != "root" {
+		return name
+	}
+	return ""
+}
+
+// mountsLocalUserFill sets local_user to current when the entry has none, so
+// every transport form saves the same owner for the visor's mount.
+func mountsLocalUserFill(m visorconfig.PtyFsMount, current string) visorconfig.PtyFsMount {
+	if m.LocalUser == "" {
+		m.LocalUser = current
+	}
+	return m
 }
