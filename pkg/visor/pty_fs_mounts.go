@@ -192,6 +192,11 @@ func (v *Visor) ptyFsMountsReconcile(want []visorconfig.PtyFsMount) {
 			s.log.WithField("dir", dir).Warn("pty fs mount did not stop in time")
 		}
 		delete(s.running, dir)
+		if v.opts.PtyFsMountClear != nil {
+			if err := v.opts.PtyFsMountClear(dir); err != nil {
+				s.log.WithError(err).WithField("dir", dir).Warn("pty fs mount: could not unmount the stopped mount")
+			}
+		}
 	}
 	for dir, m := range wanted {
 		if _, ok := s.running[dir]; ok {

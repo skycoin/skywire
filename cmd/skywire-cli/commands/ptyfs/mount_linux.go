@@ -301,6 +301,9 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 	}
 	_, statErr := os.Stat(m.Dir)
 	if err := os.MkdirAll(m.Dir, 0o750); err != nil {
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("ptyfs: mountpoint %s exists but cannot be read (%v), so it is not a usable directory: %w", m.Dir, statErr, err)
+		}
 		return fmt.Errorf("ptyfs: mountpoint %s: %w", m.Dir, err)
 	}
 	if errors.Is(statErr, os.ErrNotExist) {
@@ -1229,4 +1232,22 @@ func sftpToErrno(err error) syscall.Errno {
 	// shell tooling shows a clear "I/O error" rather than masking the
 	// failure as ENOENT.
 	return syscall.EIO
+}
+
+// MountClear lazily unmounts a pty fs mount still listed at dir after the
+// visor stopped its server (visor.Options.PtyFsMountClear). Any other mount
+// at dir is left alone.
+func MountClear(dir string) error {
+	return mountClearFrom(dir, mountInfoPtyfsListed, mountDetach)
+}
+
+// mountClearFrom detaches dir when listed says a pty fs mount is there.
+func mountClearFrom(dir string, listed func(string) bool, detach func(string) error) error {
+	if !listed(dir) {
+		return nil
+	}
+	if err := detach(dir); err != nil {
+		return fmt.Errorf("ptyfs: unmount %s: %w", dir, err)
+	}
+	return nil
 }

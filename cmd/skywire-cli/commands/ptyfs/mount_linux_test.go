@@ -531,3 +531,13 @@ func TestMountRunFailRemovesCreatedDir(t *testing.T) {
 	require.Error(t, MountRun(context.Background(), visorconfig.PtyFsMount{Dir: kept}, fail))
 	require.DirExists(t, kept)
 }
+
+func TestMountClearFrom(t *testing.T) {
+	var detached []string
+	detach := func(d string) error { detached = append(detached, d); return nil }
+	require.NoError(t, mountClearFrom("/x/other", func(string) bool { return false }, detach))
+	require.Empty(t, detached, "a dir that is not a pty fs mount is left alone")
+	require.NoError(t, mountClearFrom("/x/ptyfs", func(string) bool { return true }, detach))
+	require.Equal(t, []string{"/x/ptyfs"}, detached)
+	require.Error(t, mountClearFrom("/x/busy", func(string) bool { return true }, func(string) error { return syscall.EBUSY }))
+}
