@@ -46,3 +46,30 @@ func TestTextFormatterStderrTerminalPerLine(t *testing.T) {
 	require.Contains(t, tab, "\x1b[")
 	require.True(t, strings.Contains(tab, "second"))
 }
+
+type writerWrapped struct{ w io.Writer }
+
+func (w writerWrapped) Write(p []byte) (int, error) { return w.w.Write(p) }
+
+func (w writerWrapped) Unwrap() io.Writer { return w.w }
+
+// A logger whose output wraps a terminal, as a visor run in a shell tab has,
+// colors its lines.
+func TestTextFormatterWrappedTerminalColored(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = r.Close() //nolint:errcheck
+		_ = w.Close() //nolint:errcheck
+	})
+	TerminalFileAdd(w)
+	t.Cleanup(func() { TerminalFileRemove(w) })
+
+	m := NewMasterLogger()
+	m.SetOutput(writerWrapped{w})
+	m.PackageLogger("test").Info("wrapped")
+	buf := make([]byte, 4096)
+	n, err := r.Read(buf)
+	require.NoError(t, err)
+	require.Contains(t, string(buf[:n]), "\x1b[")
+}
