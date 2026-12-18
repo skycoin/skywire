@@ -92,6 +92,9 @@ func stdioCaptureStart() (*stdioCapture, error) {
 	c.stderr = os.NewFile(uintptr(c.stderrFD), "/dev/stderr")
 	c.stderrPrevious = os.Stderr
 	c.stderrPipe = os.NewFile(uintptr(errPipe[1]), "/dev/stderr")
+	// What arrives on the pipes is shown in a tab, so loggers color it.
+	logging.TerminalFileAdd(c.stderrPipe)
+	logging.TerminalFileAdd(os.Stdout)
 	os.Stderr = c.stderrPipe
 	if err := logging.CrashOutputStderr(c.stderr); err != nil {
 		fmt.Fprintln(c.stderr, "skywire sh: crash output:", err) //nolint:errcheck
@@ -185,6 +188,8 @@ func (c *stdioCapture) stop() {
 	_ = unix.Dup2(c.stdoutFD, 1)       //nolint:errcheck // nothing better to do with fd 1
 	_ = unix.Dup2(c.stderrFD, 2)       //nolint:errcheck
 	_ = logging.CrashOutputStderr(nil) //nolint:errcheck // the runtime's fd 2 copy is back
+	logging.TerminalFileRemove(c.stderrPipe)
+	logging.TerminalFileRemove(os.Stdout)
 	if os.Stderr == c.stderrPipe {
 		os.Stderr = c.stderrPrevious
 		_ = c.stderrPipe.Close() //nolint:errcheck // a logger still holding it now fails, not blocks
