@@ -152,3 +152,6 @@ func (w runStderr) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// Unwrap returns the run's stderr, so a logger can tell it is a terminal.
+func (w runStderr) Unwrap() io.Writer { return w.r.stderr }

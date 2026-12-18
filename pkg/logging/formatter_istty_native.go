@@ -30,6 +30,10 @@ func (f *TextFormatter) checkIfTerminal(w io.Writer) bool {
 			return true
 		}
 		return term.IsTerminal(int(v.Fd())) //nolint:gosec
+	case interface{ Unwrap() io.Writer }:
+		// A wrapper, such as cmdutil's for an in-process run's stderr, is a
+		// terminal when what it writes to is one.
+		return f.checkIfTerminal(v.Unwrap())
 	default:
 		return false
 	}
