@@ -1,3 +1,4 @@
+// Package chatpage pkg/skychat/chatpage/pkfield.go c4-app-chat
 package chatpage
 
 import (
