@@ -260,6 +260,14 @@ func (v1 *V1) AddAppConfig(launch *launcher.AppLauncher, appName, binaryName str
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
+	// The binary is exec'd as filepath.Join(bin_path, binary) at
+	// launch, so a name that escapes bin_path is arbitrary code
+	// execution for anyone who can call the app-add APIs. Security
+	// review of mobile 0.0.16, finding 2.
+	if !launcher.ValidBinaryName(binaryName) {
+		return fmt.Errorf("invalid app binary name %q: must be a relative path inside bin_path without \"..\"", binaryName)
+	}
+
 	conf := v1.Launcher
 	busyPorts := map[routing.Port]bool{}
 	for _, app := range conf.Apps {
