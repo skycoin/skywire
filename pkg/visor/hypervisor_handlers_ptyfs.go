@@ -337,6 +337,11 @@ func (hv *Hypervisor) getPtyFsDocument() http.HandlerFunc {
 func (hv *Hypervisor) getPtyFsChildren() http.HandlerFunc {
 	return hv.ptyFsWithDocuments(func(w http.ResponseWriter, r *http.Request, p *ptyfsdocuments.Provider) {
 		docs, err := p.Children(r.URL.Query().Get("id"))
+		if errors.Is(err, ptyfsdocuments.ErrLoading) {
+			// The listing goes on; the app shows it loading and asks again.
+			httputil.WriteJSON(w, r, http.StatusAccepted, err)
+			return
+		}
 		if err != nil {
 			ptyFsErrorWrite(w, r, err)
 			return
