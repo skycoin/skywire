@@ -400,7 +400,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		key.Filter{Focus: tag, Name: "", Required: key.ModAlt, Optional: key.ModShift},
 		pointer.Filter{
 			Target:  tag,
-			Kinds:   pointer.Press | pointer.Release | pointer.Drag | pointer.Move | pointer.Scroll,
+			Kinds:   pointer.Press | pointer.Release | pointer.Drag | pointer.Move | pointer.Scroll | pointer.Cancel,
 			ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20},
 		},
 		transfer.TargetFilter{Target: tag, Type: "application/text"},
@@ -471,6 +471,8 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		case key.FocusEvent:
 			if !ev.Focus {
 				phone.release()
+				touchCancel(t.Term, tch, pin, sp)
+				*held = 0
 				if releases {
 					// Keys held as the window lost the keyboard are let go, so none sticks.
 					for _, n := range typingKeyNames {
@@ -539,6 +541,22 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 			// A program's surface takes its taps; the strip still brings up
 			// the keyboard, for its keys and Ctrl+C.
 			surface := t.Term.SurfaceShown()
+			// A cancel has no position, so it is not routed by one.
+			if ev.Kind == pointer.Cancel {
+				touchCancel(t.Term, tch, pin, sp)
+				*held = 0
+				src.Execute(op.InvalidateCmd{})
+				continue
+			}
+			if ev.Source == pointer.Touch {
+				if surface {
+					pin.reset()
+				} else if pin.eventAnywhere(ev, zoom) {
+					*held = ev.Buttons
+					src.Execute(op.InvalidateCmd{})
+					continue
+				}
+			}
 			if ev.Kind == pointer.Press {
 				src.Execute(key.FocusCmd{Tag: tag})
 			}
