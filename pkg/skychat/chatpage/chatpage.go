@@ -93,6 +93,7 @@ var Routes = []Route{
 	{http.MethodPost, "chat/pin", "pin"},
 	{http.MethodGet, "chat/info", "info"},
 	{http.MethodPost, "chat/forward", "forward"},
+	{http.MethodPost, "chat/scan", "scan"},
 }
 
 // Unavailable renders the page saying why the chat of pk cannot be shown.
@@ -314,8 +315,12 @@ func (s *Server) roomInfo(api Visor, c ui2.Chat, group string) ui2.Chat {
 
 // Serve runs the page action op for the chat t.
 func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Target) {
-	if op == "avatar" {
+	switch op {
+	case "avatar":
 		s.Avatar(w, r, t)
+		return
+	case "scan":
+		s.Scan(w, r)
 		return
 	}
 	api := t.Visor

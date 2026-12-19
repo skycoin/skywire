@@ -1801,7 +1801,11 @@ document.addEventListener('DOMContentLoaded', function () {
 			})
 			.then(function (r) {
 				if (r.ok) return r;
-				return r.text().then(function (t) { throw new Error(t.trim() || r.statusText); });
+				return r.text().then(function (t) {
+					var e = new Error(t.trim() || r.statusText);
+					e.status = r.status;
+					throw e;
+				});
 			});
 	}
 
@@ -1837,30 +1841,48 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('DOMContentLoaded', qrs);
 	document.addEventListener('toggle', qrs, true);
 
-	// Scanning: the Android app lends a decoder, Chrome has its own, and the
-	// rest cannot read a QR code (window.SkywireQr in the old page).
+	// Scanning: the Android app lends a decoder, Chrome on Android, macOS and
+	// ChromeOS has BarcodeDetector, and every other browser posts frames to
+	// chat/scan, which the visor decodes.
+	function frameDetector(decode) {
+		var cv = document.createElement('canvas'), busy = false;
+		return { detect: function (src) {
+			var w = src.videoWidth || src.width, h = src.videoHeight || src.height;
+			if (busy || !w || !h) return Promise.resolve([]);
+			var s = Math.min(1, 640 / Math.max(w, h));
+			cv.width = Math.round(w * s); cv.height = Math.round(h * s);
+			cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+			busy = true;
+			return Promise.resolve(decode(cv)).then(function (text) {
+				busy = false;
+				return text ? [{ rawValue: text }] : [];
+			}, function (err) { busy = false; throw err; });
+		} };
+	}
 	function detector() {
 		if (window.SkywireQr && typeof window.SkywireQr.decode === 'function') {
-			var cv = document.createElement('canvas');
-			return { detect: function (src) {
-				var w = src.videoWidth || src.width, h = src.videoHeight || src.height;
-				if (!w || !h) return Promise.resolve([]);
-				var s = Math.min(1, 640 / Math.max(w, h));
-				cv.width = Math.round(w * s); cv.height = Math.round(h * s);
-				cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
-				var text = window.SkywireQr.decode(cv.toDataURL('image/jpeg', 0.8));
-				return Promise.resolve(text ? [{ rawValue: text }] : []);
-			} };
+			return frameDetector(function (cv) { return window.SkywireQr.decode(cv.toDataURL('image/jpeg', 0.8)); });
 		}
 		if (typeof window.BarcodeDetector === 'function') {
 			try { return new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (_) { /* no QR support */ }
 		}
-		return null;
+		var r = root(), base = r && r.getAttribute('data-chat-base');
+		if (!base) return null;
+		return frameDetector(function (cv) {
+			return new Promise(function (ok) { cv.toBlob(ok, 'image/jpeg', 0.8); })
+				.then(function (blob) { return write(base + '/scan', 'POST', blob, 'image/jpeg'); })
+				.then(function (res) { return res.status === 204 ? '' : res.text(); });
+		});
 	}
 	function scan(btn) {
 		var box = btn.closest('form, label, .tg-join-line'), input = box && box.querySelector('[data-scan-target]');
 		var det = detector();
 		if (!input) return;
+		// Browsers hide the camera on plain http to anything but localhost.
+		if (window.isSecureContext === false) {
+			toast(btn.getAttribute('data-scan-insecure') || '', true);
+			return;
+		}
 		if (!det || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
 			toast(btn.getAttribute('data-scan-off') || '', true);
 			return;
@@ -1890,7 +1912,9 @@ document.addEventListener('DOMContentLoaded', function () {
 					input.value = found[0].rawValue;
 					input.dispatchEvent(new Event('input', { bubbles: true }));
 					end();
-				}).catch(function () { /* next frame */ });
+				}).catch(function (err) {
+					if (err && err.status === 501) { end(); toast(btn.getAttribute('data-scan-off') || '', true); }
+				});
 			}, 300);
 		}).catch(function (err) { end(); toast(err.message, true); });
 	}
