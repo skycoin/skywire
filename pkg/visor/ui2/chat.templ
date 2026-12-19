@@ -251,7 +251,7 @@ templ chatRow(c Chat, r ChatRow) {
 								if r.Mine {
 									<span class="tg-you">{ T(ctx, "skychat.you") }: </span>
 								}
-								{ r.Preview }
+								{ chatCallText(ctx, r.Preview) }
 							</span>
 						} else if r.Group != nil {
 							<span class="tg-preview">{ chatGroupTerm(ctx, string(r.Group.Mode)) } · { itoa(len(r.Group.Members)) } { T(ctx, "skychat.members") }</span>
@@ -336,7 +336,7 @@ templ chatBubble(c Chat, l ChatLine) {
 					@chatFile(l.File)
 				}
 				<div class="tg-text">
-					for _, p := range c.TextParts(l.Text) {
+					for _, p := range c.TextParts(chatCallText(ctx, l.Text)) {
 						if p.PK != "" {
 							<span class={ "tg-mention", templ.KV("me", p.PK == c.PK) } title={ p.PK }>{ p.Text }</span>
 						} else if p.URL != "" {
@@ -806,7 +806,7 @@ templ ChatHits(c Chat) {
 						<span class="tg-name">{ c.HitTitle(h) }</span>
 						<span class="tg-time">{ chatListTime(h.TS, time.Now()) }</span>
 					</div>
-					<div class="tg-preview">{ chatClip(groupText(h.Text), 90) }</div>
+					<div class="tg-preview">{ chatClip(chatCallText(ctx, groupText(h.Text)), 90) }</div>
 				</a>
 			}
 		}

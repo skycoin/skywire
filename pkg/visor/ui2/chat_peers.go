@@ -4,6 +4,7 @@ package ui2
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
 	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
@@ -136,6 +137,21 @@ func chatCallOutcome(ctx context.Context, outcome string) string {
 		return outcome
 	}
 	return T(ctx, "ui2.chat.call-"+key)
+}
+
+// chatCallText translates the outcome in a call record message, which
+// skychat writes as "📞 <outcome>" or "📞 <outcome> · m:ss" (voice_missed.go).
+func chatCallText(ctx context.Context, text string) string {
+	body, ok := strings.CutPrefix(text, "\U0001F4DE ")
+	if !ok {
+		return text
+	}
+	outcome, length, timed := strings.Cut(body, " · ")
+	translated := "\U0001F4DE " + chatCallOutcome(ctx, outcome)
+	if timed {
+		translated += " · " + length
+	}
+	return translated
 }
 
 // chatPairStatus translates a pairing status.

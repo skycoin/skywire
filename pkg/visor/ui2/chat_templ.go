@@ -2028,9 +2028,9 @@ func chatRow(c Chat, r ChatRow) templ.Component {
 					}
 				}
 				var templ_7745c5c3_Var105 string
-				templ_7745c5c3_Var105, templ_7745c5c3_Err = templ.JoinStringErrs(r.Preview)
+				templ_7745c5c3_Var105, templ_7745c5c3_Err = templ.JoinStringErrs(chatCallText(ctx, r.Preview))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `chat.templ`, Line: 254, Col: 19}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `chat.templ`, Line: 254, Col: 38}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var105))
 				if templ_7745c5c3_Err != nil {
@@ -2625,7 +2625,7 @@ func chatBubble(c Chat, l ChatLine) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			for _, p := range c.TextParts(l.Text) {
+			for _, p := range c.TextParts(chatCallText(ctx, l.Text)) {
 				if p.PK != "" {
 					{
 						templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
@@ -7029,9 +7029,9 @@ func ChatHits(c Chat) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var403 string
-				templ_7745c5c3_Var403, templ_7745c5c3_Err = templ.JoinStringErrs(chatClip(groupText(h.Text), 90))
+				templ_7745c5c3_Var403, templ_7745c5c3_Err = templ.JoinStringErrs(chatClip(chatCallText(ctx, groupText(h.Text)), 90))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `chat.templ`, Line: 809, Col: 62}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `chat.templ`, Line: 809, Col: 81}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var403))
 				if templ_7745c5c3_Err != nil {
