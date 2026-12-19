@@ -48,5 +48,14 @@ class VoiceCallReceiver : BroadcastReceiver() {
 
         const val ACTION_DECLINE = "com.skycoin.skywire.call.DECLINE"
         const val EXTRA_CALL_ID = "call_id"
+
+        /**
+         * The per-call token [VoiceCallWatcher] mints when the ringing
+         * notification is posted and checks before answering. It travels
+         * only in this app's own PendingIntent, so an answer intent sent
+         * by another app has nothing that matches — see
+         * [VoiceCalls.validAnswerToken].
+         */
+        const val EXTRA_ANSWER_TOKEN = "answer_token"
     }
 }

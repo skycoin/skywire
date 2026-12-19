@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
 /** What the phone knows about calls right now. */
@@ -97,6 +98,30 @@ object VoiceCalls {
      */
     private val answerRequests = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 1)
     val answers: SharedFlow<String> = answerRequests.asSharedFlow()
+
+    /**
+     * The per-call token this app put in the ringing notification's Answer
+     * intent, keyed by call id.
+     *
+     * MainActivity is exported, so any app on the phone can send it an
+     * answer intent naming a call id — the id is known to whoever is
+     * calling. The token is the thing an outsider cannot know: it travels
+     * only inside this app's own PendingIntent, and an answer request is
+     * honored solely when it carries the token minted for that call
+     * (security review of mobile 0.0.16, finding 3).
+     */
+    private val answerTokens = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Mints the answer token for [callId], replacing any earlier one. */
+    internal fun mintAnswerToken(callId: String): String {
+        val token = UUID.randomUUID().toString()
+        answerTokens.update { it + (callId to token) }
+        return token
+    }
+
+    /** [token] is the one minted for [callId]; anything else answers nothing. */
+    fun validAnswerToken(callId: String, token: String?): Boolean =
+        token != null && answerTokens.value[callId] == token
 
     /** The notification's Answer was tapped for [callId]. */
     fun requestAnswer(callId: String) {
@@ -188,6 +213,8 @@ object VoiceCalls {
         // for the life of the process.
         val reported = ringing.map { it.callId } + dialing.map { it.callId } + activeIds
         ended.update { it intersect reported.toSet() }
+        // A token for a call the visor stopped reporting answers nothing.
+        answerTokens.update { it.filterKeys { id -> id in reported.toSet() } }
         val hidden = ended.value
         mutable.update {
             it.copy(
@@ -337,7 +364,7 @@ internal class VoiceCallWatcher(context: Context) {
             Log.i(TAG, "no full-screen-intent permission — the call arrives as a banner")
         }
         val screen = callScreenIntent(invite.callId, answer = false)
-        val answer = callScreenIntent(invite.callId, answer = true)
+        val answer = callScreenIntent(invite.callId, answer = true, VoiceCalls.mintAnswerToken(invite.callId))
         val decline = PendingIntent.getBroadcast(
             app,
             1,
@@ -408,11 +435,14 @@ internal class VoiceCallWatcher(context: Context) {
      * Distinct request codes, or the two would collide as one PendingIntent
      * and Answer would arrive wearing Decline's extras.
      */
-    private fun callScreenIntent(callId: String, answer: Boolean): PendingIntent {
+    private fun callScreenIntent(callId: String, answer: Boolean, answerToken: String? = null): PendingIntent {
         val intent = Intent(app, MainActivity::class.java)
             .setAction(if (answer) ACTION_ANSWER_CALL else Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (answer) intent.putExtra(VoiceCallReceiver.EXTRA_CALL_ID, callId)
+        if (answer) {
+            intent.putExtra(VoiceCallReceiver.EXTRA_CALL_ID, callId)
+            intent.putExtra(VoiceCallReceiver.EXTRA_ANSWER_TOKEN, answerToken)
+        }
         return PendingIntent.getActivity(
             app,
             if (answer) 2 else 0,

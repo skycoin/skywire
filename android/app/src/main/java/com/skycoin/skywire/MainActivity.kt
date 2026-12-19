@@ -209,12 +209,20 @@ class MainActivity : FragmentActivity() {
      * because the notification may be older than this process — the app can
      * be started by that tap — so the screen cannot be assumed to know which
      * call it is for.
+     *
+     * This Activity is exported, so the intent may just as well come from
+     * another app on the phone. Only this app's own notification carries
+     * the per-call token minted when the call started ringing; a request
+     * whose token does not match answers nothing.
      */
     private fun offerCallAnswer(intent: Intent) {
         if (intent.action != VoiceCallWatcher.ACTION_ANSWER_CALL) return
-        intent.getStringExtra(VoiceCallReceiver.EXTRA_CALL_ID)
+        val callId = intent.getStringExtra(VoiceCallReceiver.EXTRA_CALL_ID)
             ?.takeIf { it.isNotEmpty() }
-            ?.let(VoiceCalls::requestAnswer)
+            ?: return
+        val token = intent.getStringExtra(VoiceCallReceiver.EXTRA_ANSWER_TOKEN)
+        if (!VoiceCalls.validAnswerToken(callId, token)) return
+        VoiceCalls.requestAnswer(callId)
     }
 
     private companion object {
