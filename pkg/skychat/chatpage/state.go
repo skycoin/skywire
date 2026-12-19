@@ -31,8 +31,18 @@ type cachedProfile struct {
 	at time.Time
 }
 
+// fresh is whether the cached answer is recent enough to keep. A failed
+// fetch is retried sooner, so one timeout does not hide a name for long.
+func (e cachedProfile) fresh() bool {
+	if e.ok {
+		return time.Since(e.at) < profileTTL
+	}
+	return time.Since(e.at) < profileRetry
+}
+
 const (
-	profileTTL = 30 * time.Minute
+	profileTTL   = 30 * time.Minute
+	profileRetry = 2 * time.Minute
 	// readMax bounds the read receipt set, which restarts when full.
 	readMax = 5000
 	// readWindow is how old an inbound message may be and still get a read
@@ -58,7 +68,7 @@ func (s *pageState) profilesFetch(api Visor, pks []string) bool {
 			missing = true
 		}
 		var pk cipher.PubKey
-		if s.fetching[hex] || (cached && time.Since(e.at) < profileTTL) || pk.Set(hex) != nil {
+		if s.fetching[hex] || (cached && e.fresh()) || pk.Set(hex) != nil {
 			continue
 		}
 		s.fetching[hex] = true
@@ -89,7 +99,7 @@ func (s *pageState) profile(api Visor, pk cipher.PubKey) (visorapi.Profile, bool
 	s.mu.Lock()
 	e, ok := s.profiles[pk.Hex()]
 	s.mu.Unlock()
-	if ok && time.Since(e.at) < profileTTL {
+	if ok && e.fresh() {
 		return e.p, e.ok
 	}
 	p, err := api.ProfileFetch(pk)

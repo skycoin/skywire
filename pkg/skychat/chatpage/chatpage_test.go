@@ -1,12 +1,17 @@
 package chatpage
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -69,4 +74,77 @@ func TestGroupMsgsWithHistory(t *testing.T) {
 func TestGroupKind(t *testing.T) {
 	require.Equal(t, "channel", string(groupKind("channel")))
 	require.Equal(t, "public", string(groupKind("bogus")))
+}
+
+// roomStub is a visor with one room whose members publish profiles.
+type roomStub struct {
+	Visor
+	room     visorapi.GroupInfo
+	profiles map[cipher.PubKey]visorapi.Profile
+	book     []contacts.Contact
+}
+
+func (v roomStub) GroupGet(string) (visorapi.GroupInfo, error) { return v.room, nil }
+func (v roomStub) ContactsList() ([]contacts.Contact, error)   { return v.book, nil }
+func (v roomStub) ProfileGet() (visorapi.Profile, error)       { return visorapi.Profile{}, nil }
+func (v roomStub) ProfileFetch(pk cipher.PubKey) (visorapi.Profile, error) {
+	if p, ok := v.profiles[pk]; ok {
+		return p, nil
+	}
+	return visorapi.Profile{}, errors.New("unreachable")
+}
+
+// TestMentionPopNamesMembers checks the composer's member list, as its reload
+// serves it, names each member and shows its picture once the profiles are in.
+func TestMentionPopNamesMembers(t *testing.T) {
+	me, _ := cipher.GenerateKeyPair()
+	alice, _ := cipher.GenerateKeyPair()
+	bob, _ := cipher.GenerateKeyPair()
+	gone, _ := cipher.GenerateKeyPair()
+	pic := "data:image/png;base64,iVBORw0KGgo="
+	v := roomStub{
+		room: visorapi.GroupInfo{ID: "g1", Name: "room", OwnerPK: alice, Members: []cipher.PubKey{me, alice, bob, gone}},
+		profiles: map[cipher.PubKey]visorapi.Profile{
+			alice: {Name: "Alice", Avatar: pic},
+			bob:   {Name: "Bob from profile"},
+		},
+		book: []contacts.Contact{{Name: "Bobby", Keys: []cipher.PubKey{bob}}},
+	}
+	s := &Server{Host: &skychatStub{}}
+	serve := func(op, form string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.Serve(w, httptest.NewRequest(http.MethodGet, "/x?"+form, nil), op, Target{PK: me.Hex(), Visor: v})
+		return w
+	}
+
+	out := serve("gmention", "group=g1").Body.String()
+	require.Contains(t, out, `data-mention-reload="visors/`+me.Hex()+`/chat/groups/mention?group=g1"`, "profiles still coming, so the list reloads")
+	require.Contains(t, out, `<span class="tg-mention-name">Bobby</span>`, "a contact is named before any profile arrives")
+	require.NotContains(t, out, "Alice")
+
+	require.Eventually(t, func() bool {
+		s.state.mu.Lock()
+		defer s.state.mu.Unlock()
+		_, a := s.state.profiles[alice.Hex()]
+		_, g := s.state.profiles[gone.Hex()]
+		return a && g
+	}, 5*time.Second, 10*time.Millisecond)
+	out = serve("gmention", "group=g1").Body.String()
+	require.NotContains(t, out, "data-mention-reload", "every profile answered or failed")
+	require.Contains(t, out, `<span class="tg-mention-name">Alice</span>`)
+	require.Contains(t, out, `<span class="tg-mention-name">Bobby</span>`, "the contact name wins over the profile name")
+	require.NotContains(t, out, "Bob from profile")
+	require.Contains(t, out, "chat/avatar?pk="+alice.Hex())
+	for _, pk := range []cipher.PubKey{alice, bob, gone} {
+		require.Contains(t, out, `<span class="tg-mention-key mono">`+pk.Hex()+`</span>`, "each row shows the whole key")
+	}
+	require.NotContains(t, out, `data-mention-pick="{&#34;pk&#34;:&#34;`+me.Hex(), "this visor is not offered")
+	require.Equal(t, 3, strings.Count(out, "data-mention-pick="))
+
+	w := serve("avatar", "pk="+alice.Hex())
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
+	w = serve("avatar", "pk="+gone.Hex())
+	require.Equal(t, http.StatusNotFound, w.Code)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"), "a failed fetch is not cached by the browser")
 }

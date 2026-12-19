@@ -701,15 +701,16 @@ a.tg-menu-item { text-decoration: none; }
 .tg-badge.tg-at { min-width: 22px; padding: 0; }
 form.tg-compose { position: relative; }
 .tg-mention-pop {
-  position: absolute; left: 16px; right: 72px; bottom: calc(100% - 4px); z-index: 4; max-height: 264px; overflow-y: auto; padding: 4px;
+  position: absolute; left: 16px; right: 72px; bottom: calc(100% - 4px); z-index: 4; max-height: min(320px, 40vh); max-height: min(320px, 40dvh); overflow-y: auto; overscroll-behavior: contain; padding: 4px;
   border-radius: 12px; background: var(--bg-2); border: 1px solid var(--card-border); box-shadow: 0 6px 24px rgba(var(--shade), 0.45);
 }
 .tg-mention-pop[hidden] { display: none; }
-.tg-mention-opt { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tg-mention-opt { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .tg-mention-opt[hidden] { display: none; }
 .tg-mention-opt:hover, .tg-mention-opt.on { background: rgba(var(--fg), 0.1); }
-.tg-mention-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tg-mention-key { font-size: 0.75em; color: rgba(var(--fg), 0.6); flex-shrink: 0; }
+.tg-mention-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tg-mention-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-mention-key { font-size: 0.75em; color: rgba(var(--fg), 0.6); }
 
 /* The contact picker under the new message's key field. */
 .tg-contact-pick {
@@ -772,7 +773,7 @@ form.tg-compose { position: relative; }
   .tg-log-inner, .tg-compose { padding-left: 8px; padding-right: 8px; }
   .tg-bubble { max-width: 88%; }
   .tg-net { width: 48px; padding: 0 4px; }
-  .tg-mention-pop { left: 8px; right: 64px; }
+  .tg-mention-pop { left: 8px; right: 8px; }
   .tg-info { top: 0; width: 100%; border-left: 0; }
   .tg-main, .tg-info { touch-action: pan-y pinch-zoom; overscroll-behavior-x: none; }
 }

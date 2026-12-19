@@ -68,6 +68,7 @@ var Routes = []Route{
 	{http.MethodPost, "chat/groups/create", "gcreate"},
 	{http.MethodPost, "chat/groups/join", "gjoin"},
 	{http.MethodGet, "chat/groups/info", "ginfo"},
+	{http.MethodGet, "chat/groups/mention", "gmention"},
 	{http.MethodGet, "chat/groups/invite", "ginvite"},
 	{http.MethodPost, "chat/groups/add-member", "gadd"},
 	{http.MethodPost, "chat/groups/member", "gmember"},
@@ -108,9 +109,15 @@ func (s *Server) Avatar(w http.ResponseWriter, r *http.Request, t Target) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, max-age=600")
 	p, ok := s.state.profile(t.Visor, pk)
 	mime, data, found := DataURI(p.Avatar)
+	// A failed fetch is retried soon (profileRetry), so the browser must
+	// not keep its 404 for long.
+	if ok {
+		w.Header().Set("Cache-Control", "private, max-age=600")
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if !ok || !found {
 		http.NotFound(w, r)
 		return
@@ -219,6 +226,12 @@ func (s *Server) rooms(api Visor, c ui2.Chat, group string) ui2.Chat {
 			pks = append(pks, m.SenderPK.Hex())
 		}
 	}
+	return s.roomNames(api, c, pks)
+}
+
+// roomNames names the senders pks and the open room's members, and starts
+// fetching the profiles of the members still unnamed.
+func (s *Server) roomNames(api Visor, c ui2.Chat, pks []string) ui2.Chat {
 	var members []string
 	if c.Group != nil {
 		for _, m := range c.Group.Members {
@@ -403,6 +416,14 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		c.Mode = "groups"
 		c = s.load(api, c, group)
 		s.renderPolled(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true), ui2.ChatPins(c, true))
+	case "gmention":
+		c.Mode = "groups"
+		if g, err := api.GroupGet(group); err == nil {
+			c.Groups = []visorapi.GroupInfo{g}
+			c.Group = &c.Groups[0]
+		}
+		c = s.roomNames(api, c, nil)
+		s.render(w, r, ui2.ChatMentionPop(c))
 	case "gsend":
 		c.Mode = "groups"
 		text, err := ui2.GroupMentionBody(r.FormValue("text"), r.FormValue("mentions")), error(nil)
