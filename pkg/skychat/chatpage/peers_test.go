@@ -71,7 +71,7 @@ func TestPeersPairs(t *testing.T) {
 	require.Contains(t, strings.Join(h.calls, "\n"), `POST pair  {"peer_pk":"`+pk.Hex()+`"}`)
 
 	body = peersServe(t, s, http.MethodPost, "pairs", url.Values{"action": {"add"}, "peer": {"nope"}}.Encode())
-	require.Contains(t, body, "not a public key")
+	require.Contains(t, body, "this one has 4.")
 
 	off := &Server{Host: &skychatStub{}}
 	require.Contains(t, peersServe(t, off, http.MethodGet, "pairs", ""), "--pair-enable", "a skychat without pairing says so")

@@ -373,8 +373,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 	case "send", "delete":
 		var err error
 		if op == "send" {
-			c.Peer = strings.TrimSpace(r.FormValue("to"))
-			if err = pk.Set(c.Peer); err == nil {
+			if _, c.Peer, err = pkFieldParse(r.FormValue("to")); err == nil {
 				network := r.FormValue("network")
 				if network != "skynet" && network != "dmsg" {
 					network = "auto"
@@ -397,7 +396,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		}
 		c = s.load(api, c, group)
 		if err != nil {
-			c.Err = err.Error()
+			c.Err = s.errorText(r, err)
 		}
 		s.render(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
 	case "glog":
@@ -423,6 +422,9 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		s.notifySet(w, r, api, c)
 	case "forward":
 		kind, to := r.FormValue("kind"), r.FormValue("to")
+		if kind != "group" {
+			to = pkFieldClean(to)
+		}
 		if err := s.forward(api, c.PK, kind, to, r.Form["text"]); err != nil {
 			s.render(w, r, ui2.Toast(s.errorText(r, err), true))
 			return
@@ -482,7 +484,10 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		case "gcreate":
 			info, _, err = api.GroupCreate(visorapi.GroupCreateArgs{Name: strings.TrimSpace(r.FormValue("name")), Kind: groupKind(r.FormValue("mode"))})
 		case "gjoin":
-			info, err = api.GroupJoin(JoinArgs(r.FormValue("invite")))
+			args := JoinArgs(r.FormValue("invite"))
+			if err = joinAddressCheck(args.Address); err == nil {
+				info, err = api.GroupJoin(args)
+			}
 		case "gask":
 			info, err = api.GroupAskAgain(group)
 		case "gleave":
@@ -507,7 +512,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		var err error
 		var invite string
 		if op != "ginfo" && op != "ginvite" {
-			err = pk.Set(strings.TrimSpace(r.FormValue("pk")))
+			pk, _, err = pkFieldParse(r.FormValue("pk"))
 		}
 		if err == nil {
 			switch op {
@@ -528,7 +533,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		c = s.roomInfo(api, c, group)
 		c.Invite = invite
 		if err != nil {
-			c.Err = err.Error()
+			c.Err = s.errorText(r, err)
 		}
 		s.render(w, r, ui2.ChatRoomInfo(c))
 	default:
@@ -590,9 +595,8 @@ func (s *Server) forward(api Visor, visorPK, kind, to string, texts []string) er
 	if len(texts) == 0 {
 		return errNothingToForward
 	}
-	var pk cipher.PubKey
 	if kind != "group" {
-		if err := pk.Set(to); err != nil {
+		if _, _, err := pkFieldParse(to); err != nil {
 			return err
 		}
 	}
@@ -798,7 +802,7 @@ func (s *Server) more(w http.ResponseWriter, r *http.Request, api Visor, c ui2.C
 		if name == "" {
 			name = strings.TrimSpace(r.FormValue("name"))
 		}
-		err := pk.Set(r.FormValue("peer"))
+		pk, _, err := pkFieldParse(r.FormValue("peer"))
 		if err == nil && name == "" {
 			err = errors.New(s.text(r, "ui2.chat.add-contact-prompt"))
 		}
@@ -809,7 +813,7 @@ func (s *Server) more(w http.ResponseWriter, r *http.Request, api Visor, c ui2.C
 			c.Mode = "groups"
 			c = s.roomInfo(api, c, group)
 			if err != nil {
-				c.Err = err.Error()
+				c.Err = s.errorText(r, err)
 			}
 			s.render(w, r, ui2.ChatRoomInfo(c))
 			return
@@ -979,7 +983,7 @@ func JoinGroupID(v string) string {
 // JoinArgs sends the join field as an invite link, or as a skychat://
 // address when it is one.
 func JoinArgs(field string) visorapi.GroupJoinArgs {
-	v := strings.TrimSpace(field)
+	v := pkFieldClean(field)
 	if skychataddr.LooksLikeInvite(v) {
 		return visorapi.GroupJoinArgs{Invite: v}
 	}

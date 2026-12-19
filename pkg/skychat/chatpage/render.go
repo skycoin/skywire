@@ -99,6 +99,10 @@ func (s *Server) errorText(r *http.Request, err error) string {
 	if err == nil {
 		return ""
 	}
+	var pkErr pkFieldError
+	if errors.As(err, &pkErr) {
+		return ui2.T(s.Host.PageContext(r), pkErr.Key, pkErr.Args...)
+	}
 	for _, e := range errorKeys {
 		if errors.Is(err, e.err) {
 			return s.text(r, e.key)

@@ -85,12 +85,10 @@ func (s *Server) contactNames(t Target) map[string]string {
 func (s *Server) pairs(r *http.Request, t Target) ui2.ChatPanel {
 	p := ui2.ChatPanel{PK: t.PK, Names: s.contactNames(t)}
 	if r.Method == http.MethodPost {
-		var pk cipher.PubKey
-		peer := strings.TrimSpace(r.FormValue("peer"))
-		if err := pk.Set(peer); err != nil {
-			p.Err = s.text(r, "ui2.chat.bad-key")
+		_, peer, err := pkFieldParse(r.FormValue("peer"))
+		if err != nil {
+			p.Err = s.errorText(r, err)
 		} else {
-			var err error
 			switch r.FormValue("action") {
 			case "add":
 				_, _, err = s.Host.SkychatCall(t.PK, http.MethodPost, "pair", "", map[string]string{"peer_pk": peer})
@@ -190,7 +188,7 @@ func (s *Server) catalog(r *http.Request, t Target) ui2.ChatPanel {
 // says nothing rather than an error.
 func (s *Server) resolve(r *http.Request, t Target) ui2.ChatResolved {
 	v := ui2.ChatResolved{PK: t.PK}
-	addr := strings.TrimSpace(r.FormValue("invite"))
+	addr := pkFieldClean(r.FormValue("invite"))
 	if addr == "" {
 		return v
 	}
