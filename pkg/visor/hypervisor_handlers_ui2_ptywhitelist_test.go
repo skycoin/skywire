@@ -1,15 +1,19 @@
 package visor
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -120,4 +124,66 @@ func TestUI2PtyFsMounts(t *testing.T) {
 		require.Contains(t, body, "Mount removed.")
 	}
 	require.Empty(t, ptyFsMountsOnDisk(t, path))
+}
+
+// TestUI2PtyFsMountsEdit replaces a saved mount in place from the terminal
+// tab, unmounts the old one, and refuses a dir another mount uses.
+func TestUI2PtyFsMountsEdit(t *testing.T) {
+	v, path, _ := newPtyWhitelistVisor(t)
+	base := newUI2FakeServer(t, &ui2PtyWhitelistAPI{v: v})
+
+	fake := &ptyFsMountsFake{calls: map[string]int{}, live: map[string]bool{}}
+	var mu sync.Mutex
+	var cleared []string
+	v.initLock = new(sync.RWMutex)
+	v.opts.PtyFsMountRun = fake.run
+	v.opts.PtyFsMountClear = func(dir string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		cleared = append(cleared, dir)
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, initPtyFsMounts(ctx, v, logging.MustGetLogger("test")))
+
+	pk, _ := cipher.GenerateKeyPair()
+	pk2, _ := cipher.GenerateKeyPair()
+	a, b, c := ptyFsMountTestDir("ea"), ptyFsMountTestDir("eb"), ptyFsMountTestDir("ec")
+	for _, d := range []string{a, b} {
+		form := url.Values{"pk": {pk.Hex()}, "dir": {d}}
+		_, body := ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
+		require.Contains(t, body, "Mount saved.")
+	}
+	require.Eventually(t, func() bool { _, live := fake.state(a); return live }, 5*time.Second, 5*time.Millisecond)
+
+	_, body := ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/edit-open", "application/x-www-form-urlencoded", url.Values{"dir": {a}}.Encode())
+	require.Contains(t, body, `name="old_dir"`)
+	require.Contains(t, body, `value="`+pk.Hex()+`"`)
+
+	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/edit-cancel", "application/x-www-form-urlencoded", "")
+	require.NotContains(t, body, `name="old_dir"`)
+	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: a}, {PK: pk, Dir: b}}, ptyFsMountsOnDisk(t, path))
+
+	form := url.Values{"old_dir": {a}, "pk": {pk2.Hex()}, "dir": {c}, "remote_root": {"/srv"}, "read_only": {"1"}, "local_user": {"alice"}}
+	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/edit", "application/x-www-form-urlencoded", form.Encode())
+	require.Contains(t, body, "Mount updated.")
+	require.Equal(t, []visorconfig.PtyFsMount{
+		{PK: pk2, Dir: c, RemoteRoot: "/srv", ReadOnly: true, LocalUser: "alice"},
+		{PK: pk, Dir: b},
+	}, ptyFsMountsOnDisk(t, path), "replaced in place")
+	mu.Lock()
+	require.Equal(t, []string{a}, cleared, "the old mount is unmounted")
+	mu.Unlock()
+	_, live := fake.state(a)
+	require.False(t, live)
+	require.Eventually(t, func() bool { _, live := fake.state(c); return live }, 5*time.Second, 5*time.Millisecond)
+
+	form = url.Values{"old_dir": {c}, "pk": {pk.Hex()}, "dir": {b}}
+	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/edit", "application/x-www-form-urlencoded", form.Encode())
+	require.Contains(t, body, `class="show err"`)
+	require.Contains(t, body, "Another saved mount already uses that local directory.")
+	require.Equal(t, pk2, ptyFsMountsOnDisk(t, path)[0].PK, "a refused edit changes nothing")
+	_, live = fake.state(c)
+	require.True(t, live)
 }

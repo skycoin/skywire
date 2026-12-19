@@ -20,6 +20,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 // The server rendered UI (pkg/visor/ui2) at the root of the hypervisor. Its
@@ -317,6 +318,7 @@ var ui2ErrorKeys = []struct {
 	{errUI2NothingToForward, "ui2.errors.nothing-to-forward"},
 	{errUI2NoAppChosen, "ui2.errors.no-app-chosen"},
 	{errUI2PtyFsMountNoDir, "ui2.errors.pty-fs-mount-no-dir"},
+	{visorapi.ErrPtyFsMountDirTaken, "ui2.errors.pty-fs-mount-dir-taken"},
 	{ui2.ErrBadReplyReference, "ui2.errors.bad-reply"},
 }
 

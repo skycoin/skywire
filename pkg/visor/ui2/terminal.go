@@ -22,6 +22,8 @@ type PtyFsMounts struct {
 	PK     string
 	Mounts []visorconfig.PtyFsMount
 	Err    string
+	// EditDir is the dir of the saved mount shown as an edit form.
+	EditDir string
 }
 
 func (s PtyFsMounts) url(op string) string { return VisorURL(s.PK, "pty-fs-mounts") + op }
