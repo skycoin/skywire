@@ -377,6 +377,7 @@ func options() visor.Options {
 		ForceColor:            forceColor,
 		PtyFsMountRun:         cliptyfs.MountRun,
 		PtyFsMountClear:       cliptyfs.MountClear,
+		PtyFsDocuments:        cliptyfs.Documents,
 	}
 }
 

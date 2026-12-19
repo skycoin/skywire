@@ -677,6 +677,116 @@ class VisorApi(context: Context) {
         }
     }
 
+    // --- pty fs: peer filesystems shown in the Files app ---
+
+    suspend fun ptyFsStatus(): PtyFsStatus = authedGet("/api/pty-fs/status")
+
+    /** The saved mounts, each with whether the visor serves it right now. */
+    suspend fun ptyFsMounts(): List<PtyFsMountState> =
+        authedGet("/api/visors/${localPk()}/pty-fs/mounts")
+
+    /** Saves [mount], replacing one at the same dir; the visor mounts it now and at every start. */
+    suspend fun ptyFsMountAdd(mount: PtyFsMount): Unit = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(PtyFsMount.serializer(), mount)
+        postWithRelogin("/api/visors/${localPk()}/pty-fs/mounts", body).use { resp ->
+            if (!resp.isSuccessful) throw IOException(errorBody(resp))
+        }
+    }
+
+    suspend fun ptyFsMountRemove(dir: String): Unit = withContext(Dispatchers.IO) {
+        val q = URLEncoder.encode(dir, "UTF-8")
+        deleteWithRelogin("/api/visors/${localPk()}/pty-fs/mounts?dir=$q").use { resp ->
+            if (!resp.isSuccessful && resp.code != HTTP_NOT_FOUND) throw IOException(errorBody(resp))
+        }
+    }
+
+    /*
+     * The document calls below answer the system's DocumentsProvider calls,
+     * which are blocking, so they are plain functions. They skip the CSRF
+     * token: the routes are outside `/visors/{pk}`, and csrfGuard passes a
+     * request no browser sent. A read or write is one request per block, and
+     * a token fetch would double them.
+     */
+
+    fun ptyFsRoots(): PtyFsRoots = ptyFsJson("GET", "/api/pty-fs/roots", null)
+
+    fun ptyFsDocument(id: String): PtyFsDocument =
+        ptyFsJson("GET", "/api/pty-fs/document?id=${enc(id)}", null)
+
+    fun ptyFsChildren(id: String): List<PtyFsDocument> =
+        ptyFsJson("GET", "/api/pty-fs/children?id=${enc(id)}", null)
+
+    fun ptyFsChild(parentId: String, id: String): Boolean =
+        ptyFsJson("GET", "/api/pty-fs/child?parent_id=${enc(parentId)}&id=${enc(id)}", null)
+
+    /** Makes a file, or a directory with [dir], and returns its document ID. */
+    fun ptyFsCreate(parentId: String, name: String, dir: Boolean): String =
+        ptyFsJson<PtyFsIdReply>(
+            "POST", "/api/pty-fs/create",
+            json.encodeToString(PtyFsCreateRequest.serializer(), PtyFsCreateRequest(parentId, name, dir)),
+        ).id
+
+    fun ptyFsDelete(id: String) {
+        ptyFsJson<Boolean>("POST", "/api/pty-fs/delete", json.encodeToString(PtyFsIdRequest.serializer(), PtyFsIdRequest(id)))
+    }
+
+    /** Renames in place and returns the new document ID. */
+    fun ptyFsRename(id: String, name: String): String =
+        ptyFsJson<PtyFsIdReply>(
+            "POST", "/api/pty-fs/rename",
+            json.encodeToString(PtyFsRenameRequest.serializer(), PtyFsRenameRequest(id, name)),
+        ).id
+
+    /** Opens [id] with an Android open mode ("r", "w", "wt", "wa", "rw", "rwt"). */
+    fun ptyFsOpen(id: String, mode: String): PtyFsOpenReply =
+        ptyFsJson("POST", "/api/pty-fs/files", json.encodeToString(PtyFsOpenRequest.serializer(), PtyFsOpenRequest(id, mode)))
+
+    /** Up to [length] bytes at [offset]; fewer means the end of the file. */
+    fun ptyFsRead(file: Long, offset: Long, length: Int): ByteArray =
+        ptyFsCall("GET", "/api/pty-fs/files/$file?offset=$offset&length=$length", null) { it.body.bytes() }
+
+    fun ptyFsWrite(file: Long, offset: Long, data: ByteArray, size: Int) {
+        val body = data.toRequestBody("application/octet-stream".toMediaType(), 0, size)
+        ptyFsCall("PUT", "/api/pty-fs/files/$file?offset=$offset", body) { }
+    }
+
+    fun ptyFsSize(file: Long): Long =
+        ptyFsJson<PtyFsSizeReply>("GET", "/api/pty-fs/files/$file/size", null).size
+
+    fun ptyFsSync(file: Long) {
+        ptyFsJson<Boolean>("POST", "/api/pty-fs/files/$file/sync", "")
+    }
+
+    fun ptyFsClose(file: Long) {
+        ptyFsJson<Boolean>("DELETE", "/api/pty-fs/files/$file", null)
+    }
+
+    private inline fun <reified T> ptyFsJson(method: String, path: String, body: String?): T =
+        ptyFsCall(method, path, body?.toRequestBody("application/json".toMediaType())) { decode<T>(it) }
+
+    private fun <T> ptyFsCall(
+        method: String,
+        path: String,
+        body: RequestBody?,
+        read: (okhttp3.Response) -> T,
+    ): T {
+        val request = {
+            Request.Builder().url("$BASE$path").method(method, body).build()
+        }
+        var resp = relayClient.newCall(request()).execute()
+        if (resp.code == 401) {
+            resp.close()
+            kotlinx.coroutines.runBlocking { ensureSession() }
+            resp = relayClient.newCall(request()).execute()
+        }
+        return resp.use {
+            if (!it.isSuccessful) throw PtyFsException(it.code, errorBody(it))
+            read(it)
+        }
+    }
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
     /** Fresh 30-second CSRF token for a mutating `/api/visors/{pk}/…` call. */
     suspend fun csrfToken(): String = withContext(Dispatchers.IO) {
         get("/api/csrf").use { decode<CsrfToken>(it).token }

@@ -61,6 +61,17 @@ type Provider struct {
 	roots           map[string]*root
 	rootsChanged    func()
 	childrenChanged func(id string)
+	// rootsGeneration counts root additions and removals, for callers that
+	// poll instead of taking the single RootsChangedNotify callback.
+	rootsGeneration uint64
+}
+
+// RootsGeneration returns a number that changes whenever a root is added or
+// removed.
+func (p *Provider) RootsGeneration() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.rootsGeneration
 }
 
 // NewProvider returns a Provider with no roots.
@@ -238,7 +249,7 @@ func (p *Provider) RootRun(ctx context.Context, m visorconfig.PtyFsMount, dial f
 		remoteRoot = "/"
 	}
 	r := &root{
-		id: url.PathEscape(m.Dir), mount: m, remoteRoot: remoteRoot, dial: dial,
+		id: RootID(m.Dir), mount: m, remoteRoot: remoteRoot, dial: dial,
 		auto:    m.Transport == "" || m.Transport == visorconfig.PtyFsMountTransportAuto,
 		changed: p.rootsChangedCall, childrenChanged: p.childrenChangedCall,
 		files: map[*sftp.Client]int{}, retired: map[*sftp.Client]bool{},
@@ -250,6 +261,7 @@ func (p *Provider) RootRun(ctx context.Context, m visorconfig.PtyFsMount, dial f
 		return fmt.Errorf("ptyfs documents: %s is served already", m.Dir)
 	}
 	p.roots[r.id] = r
+	p.rootsGeneration++
 	p.mu.Unlock()
 	p.rootsChangedCall()
 
@@ -257,6 +269,7 @@ func (p *Provider) RootRun(ctx context.Context, m visorconfig.PtyFsMount, dial f
 
 	p.mu.Lock()
 	delete(p.roots, r.id)
+	p.rootsGeneration++
 	p.mu.Unlock()
 	r.mu.Lock()
 	r.ended = true
@@ -990,6 +1003,10 @@ func (p *Provider) Create(parentID, name string, dir bool) (string, error) {
 	child := path.Join(rel, name)
 	_, err = callBounded(r, func() (struct{}, error) {
 		err := r.do(func(c *sftp.Client) error {
+			// sftp reports mkdir over an existing name as a generic failure.
+			if _, err := c.Lstat(r.remote(child)); err == nil {
+				return fmt.Errorf("ptyfs documents: %s: %w", name, fs.ErrExist)
+			}
 			if dir {
 				return c.Mkdir(r.remote(child))
 			}
@@ -1077,3 +1094,6 @@ func (p *Provider) IsChild(parentID, id string) bool {
 	}
 	return strings.HasPrefix(rel, prel+"/")
 }
+
+// RootID returns the ID of the root that serves the mount at dir.
+func RootID(dir string) string { return url.PathEscape(dir) }

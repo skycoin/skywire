@@ -2,6 +2,7 @@
 package visor
 
 import (
+	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -53,6 +54,10 @@ type Options struct {
 	// PtyFsMountClear unmounts a pty fs mount left at dir after its mount
 	// was stopped. May be nil.
 	PtyFsMountClear func(dir string) error
+
+	// PtyFsDocuments is the document provider PtyFsMountRun serves mounts
+	// from, on Android. The local API serves it to the app when set.
+	PtyFsDocuments *ptyfsdocuments.Provider
 
 	// reloadConfigs carries the config Reload read to the run that owns the
 	// visor, which then ends this visor and starts the next one with it.

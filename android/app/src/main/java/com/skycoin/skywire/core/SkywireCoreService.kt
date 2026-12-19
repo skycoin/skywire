@@ -76,6 +76,7 @@ class SkywireCoreService : Service() {
     private var callWatcher: Job? = null
     private var notifyBridge: Job? = null
     private var networkWatcher: Job? = null
+    private var ptyFsRoots: Job? = null
     private var contactsCopy: Job? = null
     private var internetWatch: Job? = null
 
@@ -238,6 +239,9 @@ class SkywireCoreService : Service() {
                     networkWatcher?.cancel()
                     networkWatcher =
                         NetworkWatcher(this@SkywireCoreService).watch(scope)
+                    // Saved pty fs mounts come up with the visor; Files hears of them.
+                    ptyFsRoots?.cancel()
+                    ptyFsRoots = PtyFsRootsWatcher(this@SkywireCoreService).watch(scope)
                     // The phone's copy of the contact book catches up with
                     // whatever changed in it while the core was down.
                     contactsCopy?.cancel()
@@ -264,6 +268,8 @@ class SkywireCoreService : Service() {
                     notifyBridge = null
                     networkWatcher?.cancel()
                     networkWatcher = null
+                    ptyFsRoots?.cancel()
+                    ptyFsRoots = null
                     contactsCopy?.cancel()
                     contactsCopy = null
                     internetWatch?.cancel()
