@@ -2376,6 +2376,7 @@
       "block": "Block",
       "block-confirm": "Block this peer? Their messages, files and calls are refused.",
       "unblock": "Unblock",
+      "contacts": "Contacts",
       "add-contact": "Add to contacts",
       "add-contact-prompt": "Contact name",
       "delete-mine": "Delete for me",

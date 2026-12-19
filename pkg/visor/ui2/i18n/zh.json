@@ -2376,6 +2376,7 @@
       "block": "屏蔽",
       "block-confirm": "屏蔽此节点？其消息、文件和通话将被拒绝。",
       "unblock": "取消屏蔽",
+      "contacts": "联系人",
       "add-contact": "添加到联系人",
       "add-contact-prompt": "联系人名称",
       "delete-mine": "仅为我删除",

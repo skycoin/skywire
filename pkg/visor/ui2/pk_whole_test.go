@@ -15,7 +15,7 @@ var (
 	pkSliceRE = regexp.MustCompile(`(?i)\b(pk|key|peer|hex)\w*\[:\d+\]|\bshort(key|pk)\w*\(|\b(pk|key)\w*\.(slice|substr|substring)\(0,`)
 	cssRuleRE = regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
 	// pkSelectorRE is a selector for an element that shows a public key.
-	pkSelectorRE = regexp.MustCompile(`pk-|fleet-pk|tg-member-key|tg-mention-key|\.mono\b`)
+	pkSelectorRE = regexp.MustCompile(`pk-|fleet-pk|tg-member-key|tg-mention-key|tg-contact-pick-key|\.mono\b`)
 )
 
 // pkShortenAllowed lists "file: selector or line" entries that may still cut

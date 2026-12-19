@@ -1007,6 +1007,58 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (pop) pop.hidden = true;
 	});
 
+	// Contact picker: typing in its key field filters it by name or key, and
+	// the arrow keys and Enter pick a contact from the keyboard.
+	function contactPickOf(inp) { return inp && inp.id && document.querySelector('[data-contact-pick][data-contact-field="' + inp.id + '"]'); }
+	function contactPickShown(p) { return Array.prototype.filter.call(p.querySelectorAll('[data-contact-key]'), function (o) { return !o.hidden; }); }
+	function contactPickMark(p, inp, i) {
+		var opts = contactPickShown(p);
+		opts.forEach(function (o, j) { o.classList.toggle('on', j === i); o.setAttribute('aria-selected', j === i ? 'true' : 'false'); });
+		if (opts[i]) { opts[i].scrollIntoView({ block: 'nearest' }); inp.setAttribute('aria-activedescendant', opts[i].id); } else inp.removeAttribute('aria-activedescendant');
+	}
+	// A pick with a message already typed sends it, as the send button would.
+	// Otherwise the link opens the chat.
+	function contactPickChoose(inp, o, e) {
+		inp.value = o.getAttribute('data-contact-key');
+		var f = inp.form, ta = f && f.querySelector('[data-enter-send]');
+		if (ta && ta.value.trim()) {
+			if (e) e.preventDefault();
+			f.requestSubmit();
+		} else if (!e) {
+			o.click();
+		}
+	}
+	document.addEventListener('input', function (e) {
+		var inp = e.target, p = contactPickOf(inp);
+		if (!p) return;
+		var q = inp.value.trim().toLowerCase(), n = 0;
+		p.querySelectorAll('[data-contact-key]').forEach(function (o) {
+			o.hidden = q !== '' && o.getAttribute('data-contact-search').indexOf(q) < 0;
+			if (!o.hidden) n++;
+		});
+		p.querySelector('[data-contact-none]').hidden = n > 0;
+		contactPickMark(p, inp, -1);
+	});
+	document.addEventListener('keydown', function (e) {
+		var inp = e.target, p = contactPickOf(inp);
+		if (!p) return;
+		var opts = contactPickShown(p), i = opts.findIndex(function (o) { return o.classList.contains('on'); });
+		if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && opts.length) {
+			contactPickMark(p, inp, i < 0 ? (e.key === 'ArrowDown' ? 0 : opts.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length);
+		} else if (e.key === 'Enter' && i >= 0 && !e.isComposing) {
+			contactPickChoose(inp, opts[i]);
+		} else if (e.key === 'Escape' && i >= 0) {
+			contactPickMark(p, inp, -1);
+		} else {
+			return;
+		}
+		e.preventDefault();
+	});
+	document.addEventListener('click', function (e) {
+		var o = e.target.closest && e.target.closest('[data-contact-pick] [data-contact-key]');
+		if (o) contactPickChoose(document.getElementById(o.closest('[data-contact-pick]').getAttribute('data-contact-field')), o, e);
+	});
+
 	// A profile picture that does not load leaves the initials.
 	document.addEventListener('error', function (e) {
 		if (e.target.matches && e.target.matches('.tg-av img')) e.target.remove();

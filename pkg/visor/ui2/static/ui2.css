@@ -711,6 +711,20 @@ form.tg-compose { position: relative; }
 .tg-mention-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tg-mention-key { font-size: 0.75em; color: rgba(var(--fg), 0.6); flex-shrink: 0; }
 
+/* The contact picker under the new message's key field. */
+.tg-contact-pick {
+  flex-shrink: 0; max-height: 45%; overflow-y: auto; overscroll-behavior: contain; padding: 2px 8px 6px;
+  border-bottom: 1px solid var(--tg-line); background: var(--bar-bg);
+}
+.tg-contact-pick-head { padding: 4px 8px 2px; }
+.tg-contact-pick-opt { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 8px; border-radius: 10px; color: inherit; text-decoration: none; }
+.tg-contact-pick-opt[hidden] { display: none; }
+.tg-contact-pick-opt:hover, .tg-contact-pick-opt.on { background: rgba(var(--fg), 0.1); }
+.tg-contact-pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tg-contact-pick-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-contact-pick-key { font-size: 0.75em; color: rgba(var(--fg), 0.6); }
+.tg-contact-pick .tg-note { margin: 8px auto; }
+
 .tg-pop { position: relative; }
 .tg-pop > summary { list-style: none; }
 .tg-pop > summary::-webkit-details-marker { display: none; }
@@ -890,7 +904,7 @@ html[data-embed] main { padding: 8px 12px; max-width: none; }
 html[data-embed] main > .card { border: 0; box-shadow: none; padding: 4px 0; border-radius: 0; }
 
 /* a public key is always shown whole and wraps instead of being cut */
-.tg-name.mono, .tg-title.mono, .tg-sub.mono, .tg-from.mono, .tg-member-key, .tg-mention-key {
+.tg-name.mono, .tg-title.mono, .tg-sub.mono, .tg-from.mono, .tg-member-key, .tg-mention-key, .tg-contact-pick-key {
   overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere;
 }
 /* Chat panels, presence, link state, QR, scanning and recording. */
