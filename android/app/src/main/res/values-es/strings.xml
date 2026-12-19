@@ -684,13 +684,13 @@
     <string name="settings_dns_cleared">Se usan los servidores DNS predeterminados.</string>
 
     <string name="settings_remote">Gestión remota</string>
-    <string name="settings_remote_hint">Permite que otro nodo —el tuyo, en un escritorio— gobierne este por la red: iniciar y detener apps, cambiar el enrutamiento, leer los registros. Nada es alcanzable hasta que concedas una clave, y la clave concedida tiene control total, así que debería ser una máquina tuya. En ningún sentido hay acceso a la shell ni a los archivos.</string>
+    <string name="settings_remote_hint">Permite que otro nodo —el tuyo, en un escritorio— gobierne este por la red: iniciar y detener las apps que ya tiene, cambiar el enrutamiento, leer los registros. No puede añadir apps ni cambiar sus argumentos, reescribir la configuración, cambiar una contraseña, ni usar una shell ni tocar archivos. Nada es alcanzable hasta que concedas una clave, así que debería ser una máquina tuya.</string>
     <string name="settings_remote_restart">Conceder o revocar se aplica la próxima vez que arranque el núcleo.</string>
     <string name="settings_remote_grant">Conceder acceso…</string>
     <string name="settings_remote_grant_confirm">Conceder</string>
     <string name="settings_remote_revoke">Revocar</string>
     <string name="settings_remote_dialog_title">Conceder la gestión remota</string>
-    <string name="settings_remote_dialog_hint">Pega la clave pública del nodo que va a gobernar: «skywire cli visor pk» la imprime en esa máquina. Esa máquina obtendrá control total de este nodo la próxima vez que arranque el núcleo, y este teléfono aparecerá en su lista de hipervisores.</string>
+    <string name="settings_remote_dialog_hint">Pega la clave pública del nodo que va a gobernar: «skywire cli visor pk» la imprime en esa máquina. La próxima vez que arranque el núcleo, esa máquina podrá gobernar este nodo por la red —iniciar y detener sus apps, cambiar el enrutamiento, leer los registros— y nada más: sin apps nuevas, sin cambios de configuración o de contraseña, sin shell ni archivos. Este teléfono aparecerá en su lista de hipervisores.</string>
     <string name="settings_remote_label">Clave pública</string>
     <string name="settings_remote_invalid">No es la clave pública de un nodo: se esperaban 66 caracteres hexadecimales.</string>
     <string name="settings_remote_granted">Acceso concedido. Se aplica la próxima vez que arranque el núcleo.</string>

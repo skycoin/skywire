@@ -643,13 +643,13 @@
     <string name="settings_dns_cleared">Using the default DNS servers.</string>
 
     <string name="settings_remote">Remote management</string>
-    <string name="settings_remote_hint">Lets one other visor — yours, on a desk — drive this one over the network: start and stop apps, change routing, read the logs. Nothing is reachable until a key is granted, and the granted key has full control, so it should be a machine you own. No shell or file access either way.</string>
+    <string name="settings_remote_hint">Lets one other visor — yours, on a desk — drive this one over the network: start and stop the apps already on it, change routing, read the logs. It cannot add apps or change their arguments, rewrite the config, change a password, or reach a shell or files. Nothing is reachable until a key is granted, so it should be a machine you own.</string>
     <string name="settings_remote_restart">Granting or revoking applies when the core next starts.</string>
     <string name="settings_remote_grant">Grant access…</string>
     <string name="settings_remote_grant_confirm">Grant</string>
     <string name="settings_remote_revoke">Revoke</string>
     <string name="settings_remote_dialog_title">Grant remote management</string>
-    <string name="settings_remote_dialog_hint">Paste the public key of the controlling visor — “skywire cli visor pk” on that machine prints it. That machine gains full control of this visor the next time the core starts, and appears in its hypervisor list as this phone.</string>
+    <string name="settings_remote_dialog_hint">Paste the public key of the controlling visor — “skywire cli visor pk” on that machine prints it. That machine can drive this visor over the network the next time the core starts — start and stop its apps, change routing, read the logs — and nothing beyond that: no new apps, no config or password changes, no shell, no files. It appears in this visor's hypervisor list as this phone.</string>
     <string name="settings_remote_label">Public key</string>
     <string name="settings_remote_invalid">Not a visor public key — expected 66 hex characters.</string>
     <string name="settings_remote_granted">Access granted. Applies when the core next starts.</string>

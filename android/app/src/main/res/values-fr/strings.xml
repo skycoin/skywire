@@ -682,13 +682,13 @@
     <string name="settings_dns_cleared">Utilisation des serveurs DNS par défaut.</string>
 
     <string name="settings_remote">Gestion à distance</string>
-    <string name="settings_remote_hint">Permet à un autre visor — le vôtre, sur un bureau — de piloter celui-ci via le réseau : démarrer et arrêter des applications, changer le routage, lire les journaux. Rien n’est joignable tant qu’une clé n’est pas accordée, et la clé accordée a le contrôle total : ce doit être une machine à vous. Pas d’accès shell ni fichier dans un sens comme dans l’autre.</string>
+    <string name="settings_remote_hint">Permet à un autre visor — le vôtre, sur un bureau — de piloter celui-ci via le réseau : démarrer et arrêter les applications déjà présentes, changer le routage, lire les journaux. Il ne peut ni ajouter des applications ni changer leurs arguments, ni réécrire la configuration, ni changer un mot de passe, ni accéder à un shell ou aux fichiers. Rien n’est joignable tant qu’une clé n’est pas accordée, ce doit donc être une machine à vous.</string>
     <string name="settings_remote_restart">Accorder ou révoquer s’applique au prochain démarrage du cœur.</string>
     <string name="settings_remote_grant">Accorder l’accès…</string>
     <string name="settings_remote_grant_confirm">Accorder</string>
     <string name="settings_remote_revoke">Révoquer</string>
     <string name="settings_remote_dialog_title">Accorder la gestion à distance</string>
-    <string name="settings_remote_dialog_hint">Collez la clé publique du visor de contrôle — « skywire cli visor pk » sur cette machine l’affiche. Cette machine gagne le contrôle total de ce visor au prochain démarrage du cœur, et apparaît dans sa liste d’hyperviseurs comme ce téléphone.</string>
+    <string name="settings_remote_dialog_hint">Collez la clé publique du visor de contrôle — « skywire cli visor pk » sur cette machine l’affiche. Au prochain démarrage du cœur, cette machine pourra piloter ce visor via le réseau — démarrer et arrêter ses applications, changer le routage, lire les journaux — et rien de plus : pas de nouvelles applications, pas de changement de configuration ou de mot de passe, pas de shell, pas de fichiers. Elle apparaît dans la liste d’hyperviseurs de ce visor comme ce téléphone.</string>
     <string name="settings_remote_label">Clé publique</string>
     <string name="settings_remote_invalid">Ce n’est pas une clé publique de visor — 66 caractères hexadécimaux attendus.</string>
     <string name="settings_remote_granted">Accès accordé. S’applique au prochain démarrage du cœur.</string>

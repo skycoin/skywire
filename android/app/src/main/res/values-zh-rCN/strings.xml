@@ -622,13 +622,13 @@
 
     <!-- 远程管理 -->
     <string name="settings_remote">远程管理</string>
-    <string name="settings_remote_hint">允许另一个节点——你自己桌上的那台——通过网络操作本节点：启动和停止应用、修改路由、读取日志。在授权公钥之前外部无法访问；被授权的公钥拥有完全控制权，因此只应授权你自己的设备。双向都不提供 shell 或文件访问。</string>
+    <string name="settings_remote_hint">允许另一个节点——你自己桌上的那台——通过网络操作本节点：启动和停止已有的应用、修改路由、读取日志。它不能添加应用或更改应用参数、改写配置、更改密码，也无法使用 shell 或访问文件。在授权公钥之前外部无法访问，因此只应授权你自己的设备。</string>
     <string name="settings_remote_restart">授权或撤销在核心下次启动时生效。</string>
     <string name="settings_remote_grant">授权访问…</string>
     <string name="settings_remote_grant_confirm">授权</string>
     <string name="settings_remote_revoke">撤销</string>
     <string name="settings_remote_dialog_title">授权远程管理</string>
-    <string name="settings_remote_dialog_hint">粘贴控制端节点的公钥——在那台机器上运行“skywire cli visor pk”即可打印出来。核心下次启动后，那台机器将获得本节点的完全控制权，同时这部手机会出现在它的 hypervisor 列表中。</string>
+    <string name="settings_remote_dialog_hint">粘贴控制端节点的公钥——在那台机器上运行“skywire cli visor pk”即可打印出来。核心下次启动后，那台机器可以通过网络操作本节点——启动和停止应用、修改路由、读取日志——仅此而已：不能添加新应用、不能更改配置或密码、没有 shell、没有文件访问。同时这部手机会出现在它的 hypervisor 列表中。</string>
     <string name="settings_remote_label">公钥</string>
     <string name="settings_remote_invalid">这不是节点公钥——应为 66 位十六进制字符。</string>
     <string name="settings_remote_granted">已授权访问。核心下次启动时生效。</string>
