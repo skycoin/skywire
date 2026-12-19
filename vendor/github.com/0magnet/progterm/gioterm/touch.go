@@ -4,6 +4,7 @@ package gioterm
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/0magnet/gio/f32"
@@ -145,13 +146,31 @@ func (t *touch) abort() []glterm.MouseEvent {
 	return out
 }
 
+// touchCancel ends every finger's gesture, for a pointer cancel or the window
+// losing focus, after which Gio sends no release for a finger still down.
+func touchCancel(term *glterm.Terminal, tch *touch, pin *pinch, sp *surfaceTouch) {
+	for _, me := range tch.abort() {
+		term.Mouse(me)
+	}
+	tch.sel = selHandleDrag{}
+	pin.reset()
+	out := sp.event(pointer.Event{Kind: pointer.Cancel, Source: pointer.Touch})
+	for _, me := range out.mouse {
+		term.Mouse(me)
+	}
+	if out.pinch != nil {
+		term.Pinch(*out.pinch)
+	}
+}
+
 // pinch scales the font with two fingers. From the second finger down until
 // the last is up the touch is the pinch's, and no finger selects.
 type pinch struct {
-	at map[pointer.ID]f32.Point
-	on bool
-	d0 float32 // the fingers' distance when the second came down
-	z0 float64 // the zoom then
+	at   map[pointer.ID]f32.Point
+	down []pointer.ID // the fingers down, in the order they came
+	on   bool
+	d0   float32 // the fingers' distance when the second came down
+	z0   float64 // the zoom then
 }
 
 // event takes a touch event and reports whether the pinch took it, setting
@@ -162,15 +181,19 @@ func (p *pinch) event(e pointer.Event, zoom *float64) bool {
 	}
 	switch e.Kind {
 	case pointer.Press:
+		if _, ok := p.at[e.PointerID]; !ok {
+			p.down = append(p.down, e.PointerID)
+		}
 		p.at[e.PointerID] = e.Position
 	case pointer.Drag, pointer.Move:
 		if _, ok := p.at[e.PointerID]; ok {
 			p.at[e.PointerID] = e.Position
 		}
 	case pointer.Release:
-		delete(p.at, e.PointerID)
+		p.forget(e.PointerID)
 	case pointer.Cancel:
-		clear(p.at)
+		p.reset()
+		return false
 	}
 	switch {
 	case p.on && len(p.at) == 0:
@@ -188,16 +211,40 @@ func (p *pinch) event(e pointer.Event, zoom *float64) bool {
 	return false
 }
 
+// eventAnywhere takes a touch event before it is routed by where it lands.
+// While a pinch is on, every finger is the pinch's wherever it moves or lifts,
+// and a finger lifted elsewhere is forgotten, so none stays down as a phantom.
+func (p *pinch) eventAnywhere(e pointer.Event, zoom *float64) bool {
+	if p.on {
+		p.event(e, zoom)
+		return true
+	}
+	if e.Kind == pointer.Release {
+		p.forget(e.PointerID)
+	}
+	return false
+}
+
+// forget drops a finger that is up.
+func (p *pinch) forget(id pointer.ID) {
+	delete(p.at, id)
+	p.down = slices.DeleteFunc(p.down, func(d pointer.ID) bool { return d == id })
+}
+
+// reset drops every finger and ends the pinch. Gio cancels the pointers when
+// the window loses focus, as for Home, and sends no release for them after.
+func (p *pinch) reset() {
+	clear(p.at)
+	p.down = p.down[:0]
+	p.on = false
+}
+
 // dist is the distance between the first two fingers down.
 func (p *pinch) dist() float32 {
-	var pts []f32.Point
-	for _, v := range p.at {
-		pts = append(pts, v)
-	}
-	if len(pts) < 2 {
+	if len(p.down) < 2 {
 		return 0
 	}
-	d := pts[0].Sub(pts[1])
+	d := p.at[p.down[0]].Sub(p.at[p.down[1]])
 	return float32(math.Hypot(float64(d.X), float64(d.Y)))
 }
 

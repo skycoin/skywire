@@ -26,16 +26,16 @@ require (
 	github.com/0magnet/osnotify v0.0.1-0.20261123113915-f41c4f8af1c7
 	github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494
 	github.com/0magnet/progkit v0.0.0-20261212210543-5236a45b5439
-	github.com/0magnet/progterm v0.0.0-20261217162220-4783f6a4501a
+	github.com/0magnet/progterm v0.0.0-20261219053447-27c9641ea97e
 	github.com/0magnet/realorigin v0.2.4-0.20261209190737-cd1904ab9f44
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936
 	github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0
-	github.com/0magnet/websh v0.0.1-0.20261217115053-19e4c1a652ae
+	github.com/0magnet/websh v0.0.1-0.20261218113259-5cb99baf06ef
 	github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
-	github.com/0magnet/winbox-go v0.0.1-0.20261217114849-75a6d55537b7
-	github.com/0magnet/wisp v0.0.0-20261209190820-ac4d618abf8a
+	github.com/0magnet/winbox-go v0.0.1-0.20261218113006-34bc22a8dde2
+	github.com/0magnet/wisp v0.0.0-20261218113009-f9381cd5a19e
 	github.com/0magnet/yamux v0.1.3-0.20261104192149-fa611686e2cf
 	github.com/ActiveState/termtest/conpty v0.5.0
 	github.com/AudriusButkevicius/pfilter v0.0.12
@@ -49,7 +49,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/chen3feng/safecast v0.0.0-20220908170618-81b2ecd47937
 	github.com/cloudfoundry-attic/jibber_jabber v0.0.0-20151120183258-bcc4c8345a21
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/disintegration/imaging v1.6.2
 	github.com/docker/docker v28.5.2+incompatible
@@ -272,7 +272,7 @@ require (
 	go.uber.org/mock v0.6.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f // indirect
-	golang.org/x/exp/shiny v0.0.0-20261216152054-b7a3c825e62f // indirect
+	golang.org/x/exp/shiny v0.0.0-20261217223541-e6460879a3b2 // indirect
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca // indirect
 	golang.org/x/text v0.45.0 // indirect
