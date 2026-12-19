@@ -18,6 +18,7 @@ object Routes {
     const val FLEET = "fleet"
     const val MAIL = "mail"
     const val PTY_FS = "ptyfs"
+    const val PTY_WHITELIST = "ptywhitelist"
 
     /** Logs & diagnostics — pushed from Settings. */
     const val DIAGNOSTICS = "diagnostics"
@@ -50,7 +51,7 @@ object Routes {
     fun logs(source: String) = "logs/$source"
 
     /** Routes pushed from the hub; the bar keeps the hub slot highlighted. */
-    val hubPushed = setOf(SOCKS, VPN, DEX, FLEET, PTY_FS)
+    val hubPushed = setOf(SOCKS, VPN, DEX, FLEET, PTY_FS, PTY_WHITELIST)
 
     /** Same, for the Settings tab. */
     val settingsPushed = setOf(DIAGNOSTICS)

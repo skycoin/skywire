@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Videocam
@@ -211,6 +212,16 @@ fun HubScreen(
                 category = HubCategory.NETWORK,
                 wide = true,
                 onClick = { onOpenRoute(Routes.PTY_FS) },
+            ),
+        )
+        add(
+            HubTile(
+                name = stringResource(R.string.app_pty_access),
+                subtitle = stringResource(R.string.hub_pty_access_sub),
+                icon = Icons.Rounded.AdminPanelSettings,
+                category = HubCategory.NETWORK,
+                wide = true,
+                onClick = { onOpenRoute(Routes.PTY_WHITELIST) },
             ),
         )
         add(

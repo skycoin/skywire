@@ -1973,4 +1973,25 @@
     <string name="ptyfs_remove_body">It leaves the Files app. Nothing on the other visor is deleted.</string>
     <string name="help_ptyfs_title">About remote folders</string>
     <string name="help_ptyfs_body">A remote folder is a folder on another visor, shown in the Files app and in every app\'s file picker. The visor keeps it connected over the Skywire network and brings it back each time it starts.\n\nThe other visor decides who may read it: it has to whitelist this phone\'s key with skywire cli pty whitelist add. Read only keeps this phone from changing anything there.</string>
+    <string name="app_pty_access">Pty access</string>
+    <string name="hub_pty_access_sub">Who may use this phone\'s shell and files</string>
+    <string name="ptywl_add_title">Allow a visor</string>
+    <string name="ptywl_add_body">Paste or scan the other visor\'s public key. Spaces and hidden characters from chat apps are removed.</string>
+    <string name="ptywl_paste">Paste</string>
+    <string name="ptywl_add_action">Allow</string>
+    <string name="ptywl_added">Allowed %1$s</string>
+    <string name="ptywl_removed">Removed %1$s</string>
+    <string name="ptywl_list_title">Allowed keys</string>
+    <string name="ptywl_none">No other visor is allowed yet.</string>
+    <string name="ptywl_implicit">Allowed by the visor config. It cannot be removed here.</string>
+    <string name="ptywl_remove_title">Remove this key?</string>
+    <string name="ptywl_remove_body">%1$s will no longer be able to open a shell on this phone or browse its files.</string>
+    <string name="ptywl_source_whitelist">Allowed here</string>
+    <string name="ptywl_source_hypervisor">Hypervisor</string>
+    <string name="ptywl_source_visor">This phone</string>
+    <string name="ptywl_source_transitive">Hypervisor of a connected hypervisor</string>
+    <string name="help_ptywl_title">About pty access</string>
+    <string name="help_ptywl_body">The visors listed here may open a shell on this phone\'s visor and browse its files as a remote folder. It is the same list as skywire cli pty whitelist.\n\nThis phone\'s own key and its hypervisors are always allowed. Change those in the visor config.</string>
+    <string name="chat_day_today">Today</string>
+    <string name="chat_day_yesterday">Yesterday</string>
 </resources>

@@ -1007,6 +1007,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				hv.mailRoutes(r)
 				hv.contactsRoutes(r)
 				hv.ptyFsRoutes(r)
+				hv.ptyWhitelistRoutes(r)
 				r.Get("/visors/{pk}/apps", hv.getApps())
 				r.Get("/visors/{pk}/apps/{app}", hv.getApp())
 				r.Put("/visors/{pk}/apps/{app}", hv.putApp())

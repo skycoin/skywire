@@ -80,6 +80,7 @@ import com.skycoin.skywire.chat.ChatRepository
 import com.skycoin.skywire.ui.dex.DexScreen
 import com.skycoin.skywire.ui.mail.MailScreen
 import com.skycoin.skywire.ui.ptyfs.PtyFsScreen
+import com.skycoin.skywire.ui.ptyfs.PtyWhitelistScreen
 import com.skycoin.skywire.ui.fleet.FleetScreen
 import com.skycoin.skywire.ui.home.HomeScreen
 import com.skycoin.skywire.ui.hub.HubScreen
@@ -447,6 +448,9 @@ fun SkywireApp() {
                 }
                 composable(Routes.PTY_FS) {
                     PtyFsScreen(onBack = { navController.popBackStack() })
+                }
+                composable(Routes.PTY_WHITELIST) {
+                    PtyWhitelistScreen(onBack = { navController.popBackStack() })
                 }
                 composable(Routes.FLEET) {
                     FleetScreen(

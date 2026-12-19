@@ -1,6 +1,7 @@
 package com.skycoin.skywire.api
 
 import android.content.Context
+import android.os.CancellationSignal
 import com.skycoin.skywire.core.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -80,6 +81,23 @@ class VisorApi(context: Context) {
     private val relayClient = client.newBuilder()
         .readTimeout(45, TimeUnit.SECONDS)
         .callTimeout(50, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * For the pty fs document calls the Files app makes. The visor waits on
+     * the peer at most 15 s (pkg/ptyfsdocuments providerCallWait); the call
+     * ends at 17 s, short of the 20 s after which Files reports Skywire as
+     * not responding.
+     */
+    private val docClient = client.newBuilder()
+        .readTimeout(17, TimeUnit.SECONDS)
+        .callTimeout(17, TimeUnit.SECONDS)
+        .build()
+
+    /** The roots are the visor's own list and never wait on a peer. */
+    private val rootsClient = client.newBuilder()
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .build()
 
     /**
@@ -709,21 +727,45 @@ class VisorApi(context: Context) {
         }
     }
 
+    // --- pty whitelist: who may open a shell or browse this phone's files ---
+
+    suspend fun ptyWhitelist(): PtyWhitelist = authedGet("/api/visors/${localPk()}/pty-whitelist")
+
+    /** Adds or removes [pks] ([op] is "add" or "rm") and answers the whole list. */
+    suspend fun ptyWhitelistEdit(op: String, pks: List<String>): PtyWhitelist = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(PtyWhitelistEditRequest.serializer(), PtyWhitelistEditRequest(op, pks))
+        postWithRelogin("/api/visors/${localPk()}/pty-whitelist", body).use { resp ->
+            if (!resp.isSuccessful) throw IOException(errorBody(resp))
+            decode<PtyWhitelist>(resp)
+        }
+    }
+
     /*
      * The document calls below answer the system's DocumentsProvider calls,
      * which are blocking, so they are plain functions. They skip the CSRF
      * token: the routes are outside `/visors/{pk}`, and csrfGuard passes a
      * request no browser sent. A read or write is one request per block, and
      * a token fetch would double them.
+     *
+     * Every call but a read or write uses [docClient], whose budget stays
+     * under the Files app's 20 s provider timeout: past it Files reports
+     * Skywire as not responding (DocumentsUI PROVIDER_ANR_TIMEOUT).
      */
 
-    fun ptyFsRoots(): PtyFsRoots = ptyFsJson("GET", "/api/pty-fs/roots", null)
+    fun ptyFsRoots(): PtyFsRoots = ptyFsJson("GET", "/api/pty-fs/roots", null, rootsClient)
 
-    fun ptyFsDocument(id: String): PtyFsDocument =
-        ptyFsJson("GET", "/api/pty-fs/document?id=${enc(id)}", null)
+    fun ptyFsDocument(id: String, signal: CancellationSignal? = null): PtyFsDocument =
+        ptyFsJson("GET", "/api/pty-fs/document?id=${enc(id)}", null, signal = signal)
 
-    fun ptyFsChildren(id: String): List<PtyFsDocument> =
-        ptyFsJson("GET", "/api/pty-fs/children?id=${enc(id)}", null)
+    /**
+     * Lists [id], or returns null while the visor is still listing it: a
+     * large folder or a slow peer. The visor keeps the listing, so asking
+     * again later returns it.
+     */
+    fun ptyFsChildren(id: String, signal: CancellationSignal? = null): List<PtyFsDocument>? =
+        ptyFsCall("GET", "/api/pty-fs/children?id=${enc(id)}", null, relayClient, signal) {
+            if (it.code == HTTP_ACCEPTED) null else decode<List<PtyFsDocument>>(it)
+        }
 
     fun ptyFsChild(parentId: String, id: String): Boolean =
         ptyFsJson("GET", "/api/pty-fs/child?parent_id=${enc(parentId)}&id=${enc(id)}", null)
@@ -747,46 +789,70 @@ class VisorApi(context: Context) {
         ).id
 
     /** Opens [id] with an Android open mode ("r", "w", "wt", "wa", "rw", "rwt"). */
-    fun ptyFsOpen(id: String, mode: String): PtyFsOpenReply =
-        ptyFsJson("POST", "/api/pty-fs/files", json.encodeToString(PtyFsOpenRequest.serializer(), PtyFsOpenRequest(id, mode)))
+    fun ptyFsOpen(id: String, mode: String, signal: CancellationSignal? = null): PtyFsOpenReply =
+        ptyFsJson(
+            "POST", "/api/pty-fs/files",
+            json.encodeToString(PtyFsOpenRequest.serializer(), PtyFsOpenRequest(id, mode)),
+            signal = signal,
+        )
 
     /** Up to [length] bytes at [offset]; fewer means the end of the file. */
     fun ptyFsRead(file: Long, offset: Long, length: Int): ByteArray =
-        ptyFsCall("GET", "/api/pty-fs/files/$file?offset=$offset&length=$length", null) { it.body.bytes() }
+        ptyFsCall("GET", "/api/pty-fs/files/$file?offset=$offset&length=$length", null, relayClient) { it.body.bytes() }
 
     fun ptyFsWrite(file: Long, offset: Long, data: ByteArray, size: Int) {
         val body = data.toRequestBody("application/octet-stream".toMediaType(), 0, size)
-        ptyFsCall("PUT", "/api/pty-fs/files/$file?offset=$offset", body) { }
+        ptyFsCall("PUT", "/api/pty-fs/files/$file?offset=$offset", body, relayClient) { }
     }
 
     fun ptyFsSize(file: Long): Long =
-        ptyFsJson<PtyFsSizeReply>("GET", "/api/pty-fs/files/$file/size", null).size
+        ptyFsJson<PtyFsSizeReply>("GET", "/api/pty-fs/files/$file/size", null, relayClient).size
 
     fun ptyFsSync(file: Long) {
-        ptyFsJson<Boolean>("POST", "/api/pty-fs/files/$file/sync", "")
+        ptyFsJson<Boolean>("POST", "/api/pty-fs/files/$file/sync", "", relayClient)
     }
 
     fun ptyFsClose(file: Long) {
-        ptyFsJson<Boolean>("DELETE", "/api/pty-fs/files/$file", null)
+        ptyFsJson<Boolean>("DELETE", "/api/pty-fs/files/$file", null, relayClient)
     }
 
-    private inline fun <reified T> ptyFsJson(method: String, path: String, body: String?): T =
-        ptyFsCall(method, path, body?.toRequestBody("application/json".toMediaType())) { decode<T>(it) }
+    private inline fun <reified T> ptyFsJson(
+        method: String,
+        path: String,
+        body: String?,
+        http: OkHttpClient = docClient,
+        signal: CancellationSignal? = null,
+    ): T = ptyFsCall(method, path, body?.toRequestBody("application/json".toMediaType()), http, signal) { decode<T>(it) }
 
+    /** One pty fs request; [signal] cancels it, and a 401 logs in again once. */
     private fun <T> ptyFsCall(
         method: String,
         path: String,
         body: RequestBody?,
+        http: OkHttpClient,
+        signal: CancellationSignal? = null,
         read: (okhttp3.Response) -> T,
     ): T {
-        val request = {
-            Request.Builder().url("$BASE$path").method(method, body).build()
+        val started = System.nanoTime()
+        val execute = {
+            val call = http.newCall(Request.Builder().url("$BASE$path").method(method, body).build())
+            signal?.throwIfCanceled()
+            signal?.setOnCancelListener { call.cancel() }
+            try {
+                call.execute()
+            } finally {
+                signal?.setOnCancelListener(null)
+            }
         }
-        var resp = relayClient.newCall(request()).execute()
+        var resp = execute()
         if (resp.code == 401) {
             resp.close()
+            // A second try only fits in the budget when the first was quick.
+            if (http === docClient && System.nanoTime() - started > RELOGIN_BUDGET_NS) {
+                throw PtyFsException(401, "visor session expired")
+            }
             kotlinx.coroutines.runBlocking { ensureSession() }
-            resp = relayClient.newCall(request()).execute()
+            resp = execute()
         }
         return resp.use {
             if (!it.isSuccessful) throw PtyFsException(it.code, errorBody(it))
@@ -952,6 +1018,8 @@ class VisorApi(context: Context) {
          */
         private const val HTTP_UNAVAILABLE = 503
         private const val HTTP_NOT_FOUND = 404
+        private const val HTTP_ACCEPTED = 202
+        private const val RELOGIN_BUDGET_NS = 2_000_000_000L
         private const val HTTP_BAD_REQUEST = 400
 
         /** Enough to outlast a hypervisor-client redial (measured ~4 s). */

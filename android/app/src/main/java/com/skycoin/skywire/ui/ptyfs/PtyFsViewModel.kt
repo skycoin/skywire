@@ -120,14 +120,18 @@ class PtyFsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Lists the root's top directory, which is what Files does first. */
+    /**
+     * Lists the root's top directory, which is what Files does first. The
+     * root's own entry answers without the peer, so only a listing says the
+     * peer serves it. A listing still on its way keeps the state Checking.
+     */
     private suspend fun checkReach(rootId: String) {
         if (mutable.value.reach[rootId] == null) {
             mutable.update { it.copy(reach = it.reach + (rootId to PtyFsReach.Checking)) }
         }
         val reach = withContext(Dispatchers.IO) {
-            runCatching { api.ptyFsDocument("$rootId/") }
-                .fold({ PtyFsReach.Reachable }, { PtyFsReach.Unreachable(it.message.orEmpty()) })
+            runCatching { api.ptyFsChildren("$rootId/") }
+                .fold({ if (it == null) PtyFsReach.Checking else PtyFsReach.Reachable }, { PtyFsReach.Unreachable(it.message.orEmpty()) })
         }
         mutable.update { it.copy(reach = it.reach + (rootId to reach)) }
     }

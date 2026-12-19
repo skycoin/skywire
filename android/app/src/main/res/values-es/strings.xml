@@ -2011,4 +2011,25 @@
     <string name="ptyfs_remove_body">Desaparece de la app Archivos. No se borra nada en el otro visor.</string>
     <string name="help_ptyfs_title">Acerca de las carpetas remotas</string>
     <string name="help_ptyfs_body">Una carpeta remota es una carpeta de otro visor que aparece en la app Archivos y en el selector de archivos de cualquier app. El visor la mantiene conectada por la red Skywire y la recupera cada vez que se inicia.\n\nEl otro visor decide quién puede leerla: debe añadir la clave de este teléfono con skywire cli pty whitelist add. Solo lectura impide que este teléfono cambie nada allí.</string>
+    <string name="app_pty_access">Acceso pty</string>
+    <string name="hub_pty_access_sub">Quién usa la terminal y archivos del teléfono</string>
+    <string name="ptywl_add_title">Permitir un visor</string>
+    <string name="ptywl_add_body">Pega o escanea la clave pública del otro visor. Se quitan los espacios y caracteres ocultos de las apps de chat.</string>
+    <string name="ptywl_paste">Pegar</string>
+    <string name="ptywl_add_action">Permitir</string>
+    <string name="ptywl_added">Permitido %1$s</string>
+    <string name="ptywl_removed">Quitado %1$s</string>
+    <string name="ptywl_list_title">Claves permitidas</string>
+    <string name="ptywl_none">Todavía no se permite ningún otro visor.</string>
+    <string name="ptywl_implicit">Permitida por la configuración del visor. No se puede quitar aquí.</string>
+    <string name="ptywl_remove_title">¿Quitar esta clave?</string>
+    <string name="ptywl_remove_body">%1$s ya no podrá abrir una terminal en este teléfono ni ver sus archivos.</string>
+    <string name="ptywl_source_whitelist">Permitida aquí</string>
+    <string name="ptywl_source_hypervisor">Hypervisor</string>
+    <string name="ptywl_source_visor">Este teléfono</string>
+    <string name="ptywl_source_transitive">Hypervisor de un hypervisor conectado</string>
+    <string name="help_ptywl_title">Acerca del acceso pty</string>
+    <string name="help_ptywl_body">Los visores de esta lista pueden abrir una terminal en el visor de este teléfono y ver sus archivos como carpeta remota. Es la misma lista que skywire cli pty whitelist.\n\nLa clave propia del teléfono y sus hypervisors siempre están permitidos. Se cambian en la configuración del visor.</string>
+    <string name="chat_day_today">Hoy</string>
+    <string name="chat_day_yesterday">Ayer</string>
 </resources>
