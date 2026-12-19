@@ -34,6 +34,9 @@ const (
 	profileMissTTL  = time.Minute
 	backoffMin      = time.Second
 	backoffMax      = time.Minute
+	// backfillGrace is how far behind the newest relayed message a skychat
+	// message may be and still go to Telegram, for a member who posted offline.
+	backfillGrace = 24 * time.Hour
 )
 
 // GroupMessage is one message from the skychat group.
@@ -392,6 +395,12 @@ func (b *Telegram) skychatAccept(m GroupMessage) {
 			delete(b.seen, old)
 		}
 		b.state.SkychatSeen = append([]string(nil), b.state.SkychatSeen[len(b.state.SkychatSeen)-seenLimit:]...)
+	}
+	if since := b.state.SkychatSinceNs; since > 0 && m.TimestampNs < since-int64(backfillGrace) {
+		// History a member synced again, already relayed or too old to post now.
+		b.log.Debugf("skipping skychat message ts=%d from %s, older than the cursor", m.TimestampNs, m.SenderPK)
+		b.saveLocked()
+		return
 	}
 	if m.TimestampNs > b.state.SkychatSinceNs {
 		b.state.SkychatSinceNs = m.TimestampNs

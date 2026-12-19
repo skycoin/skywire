@@ -752,3 +752,36 @@ func TestTelegramMediaFile(t *testing.T) {
 		}
 	}
 }
+
+func TestTelegramSkipsResyncedHistory(t *testing.T) {
+	tg := newFakeTelegram(t)
+	g := &fakeGroup{}
+	now := time.Now().UnixNano()
+	g.clock = now
+	_, cancel, wg := testBridge(t, tg, g, filepath.Join(t.TempDir(), "state.json"), 10*time.Millisecond)
+	defer func() { cancel(); wg.Wait() }()
+
+	g.post(testPeerPK, "new")
+	waitFor(t, "new message", func() bool { return len(tg.sentLines()) == 1 })
+
+	// A member's history sync replays a week-old message, then a late one
+	// from an hour ago and a new one arrive.
+	g.mu.Lock()
+	g.clock = now - int64(7*24*time.Hour)
+	g.mu.Unlock()
+	g.post(testPeerPK, "a week old")
+	g.mu.Lock()
+	g.clock = now - int64(time.Hour)
+	g.mu.Unlock()
+	g.post(testPeerPK, "an hour late")
+	g.mu.Lock()
+	g.clock = now + 10
+	g.mu.Unlock()
+	g.post(testPeerPK, "newer")
+	waitFor(t, "late and newer", func() bool { return len(tg.sentLines()) >= 3 })
+	time.Sleep(100 * time.Millisecond)
+
+	if got, want := strings.Join(tg.sentLines(), "\n"), "[skychat] Alice: new\n[skychat] Alice: an hour late\n[skychat] Alice: newer"; got != want {
+		t.Errorf("telegram got %q, want %q", got, want)
+	}
+}
