@@ -474,6 +474,7 @@
     <string name="settings_backup_done">备份已保存。</string>
     <string name="settings_backup_working">正在重启 Skywire 核心以包含群组数据…</string>
     <string name="settings_backup_unreadable">此文件不是 Skywire 备份。</string>
+    <string name="settings_backup_too_large">这个备份太大，无法恢复。</string>
     <string name="settings_restore">恢复备份</string>
     <string name="settings_restore_extra">此备份属于 %1$s。其频道和群组会一起恢复。</string>
     <string name="settings_restore_done">备份已恢复。</string>

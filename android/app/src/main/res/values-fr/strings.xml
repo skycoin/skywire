@@ -522,6 +522,7 @@
     <string name="settings_backup_done">Sauvegarde enregistrée.</string>
     <string name="settings_backup_working">Redémarrage du cœur Skywire pour inclure les données des groupes…</string>
     <string name="settings_backup_unreadable">Ce fichier n’est pas une sauvegarde Skywire.</string>
+    <string name="settings_backup_too_large">Cette sauvegarde est trop grosse pour être restaurée.</string>
     <string name="settings_restore">Restaurer une sauvegarde</string>
     <string name="settings_restore_extra">La sauvegarde est celle de %1$s. Ses chaînes et groupes reviennent avec elle.</string>
     <string name="settings_restore_done">Sauvegarde restaurée.</string>

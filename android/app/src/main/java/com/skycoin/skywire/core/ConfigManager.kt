@@ -15,9 +15,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -690,9 +692,31 @@ class ConfigManager(
     /** The secret key in a backup, or null when [input] is not one. */
     fun backupSecretKey(input: InputStream): String? = runCatching {
         ZipInputStream(input).use { zip ->
-            generateSequence { zip.nextEntry }.firstOrNull { it.name == BACKUP_CONFIG }?.let { secretKeyOf(zip.readBytes()) }
+            generateSequence { zip.nextEntry }.firstOrNull { it.name == BACKUP_CONFIG }?.let {
+                val config = ByteArrayOutputStream()
+                copyCapped(zip, config, BACKUP_MAX_CONFIG_BYTES, 0)
+                secretKeyOf(config.toByteArray())
+            }
         }
     }.getOrNull()
+
+    /**
+     * Copies [input] into [out] until EOF, failing the restore once [cap]
+     * bytes have passed — [already] counts what earlier entries wrote. A
+     * crafted zip must not spend memory or disk without bound (security
+     * review of mobile 0.0.16, L4). Returns the new total.
+     */
+    private fun copyCapped(input: InputStream, out: OutputStream, cap: Long, already: Long): Long {
+        val buf = ByteArray(BUFFER)
+        var written = already
+        while (true) {
+            val n = input.read(buf)
+            if (n == -1) return written
+            written += n
+            require(written <= cap) { context.getString(R.string.settings_backup_too_large) }
+            out.write(buf, 0, n)
+        }
+    }
 
     /**
      * Install a backup's identity, then its group state, and return the
@@ -706,16 +730,21 @@ class ConfigManager(
             }
             try {
                 var sk: String? = null
+                var written = 0L
+                var entries = 0
                 ZipInputStream(input).use { zip ->
                     generateSequence { zip.nextEntry }.forEach { e ->
+                        require(++entries <= BACKUP_MAX_ENTRIES) { context.getString(R.string.settings_backup_too_large) }
                         if (e.name == BACKUP_CONFIG) {
-                            sk = secretKeyOf(zip.readBytes())
+                            val config = ByteArrayOutputStream()
+                            copyCapped(zip, config, BACKUP_MAX_CONFIG_BYTES, 0)
+                            sk = secretKeyOf(config.toByteArray())
                         } else if (e.name.startsWith("$BACKUP_GROUPS/") && !e.isDirectory) {
                             val target = File(staged, e.name).canonicalFile
                             // An entry naming ../ must not land outside the staging dir.
                             require(target.path.startsWith(staged.canonicalPath + File.separator)) { context.getString(R.string.settings_backup_unreadable) }
                             target.parentFile?.mkdirs()
-                            target.outputStream().use { zip.copyTo(it) }
+                            target.outputStream().use { written = copyCapped(zip, it, BACKUP_MAX_TOTAL_BYTES, written) }
                         }
                     }
                 }
@@ -802,6 +831,14 @@ class ConfigManager(
         const val TAG = "SkywireConfig"
         const val BACKUP_CONFIG = "skywire-config.json"
         const val BACKUP_GROUPS = "skychat"
+
+        // Caps for reading a backup back in: a crafted zip must not spend
+        // memory or disk without bound (security review of mobile 0.0.16,
+        // L4). Group state from our own writer stays far below these.
+        const val BACKUP_MAX_ENTRIES = 2_000
+        const val BACKUP_MAX_CONFIG_BYTES = 16L * 1024 * 1024
+        const val BACKUP_MAX_TOTAL_BYTES = 512L * 1024 * 1024
+
         private const val BUFFER = 64 * 1024
         val MAILBOX_CHOICES = setOf("settings.json", "whitelist")
         const val MAX_CAPTURE = 256 * 1024
