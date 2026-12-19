@@ -6,14 +6,15 @@
 //
 // Usage:
 //
-//	go run ./internal/rpcgen -type T=registerT[,U=registerU] -o x_rpc.go
+//	go run ./internal/rpcgen -type T=registerT[,U=registerU:skip=M1;M2] -o x_rpc.go
 //
 // It reads the package in -dir (default ".") as each build in targets sees it,
 // fails unless they all agree on the methods of *T that net/rpc would
 // register, and writes func registerT(s *rpc.Server, name string, r *T) error,
 // which calls s.HandleCall(name+".Method", ...) for each method. The argument
 // is decoded on the read loop and the method runs in its own goroutine, as
-// with net/rpc.
+// with net/rpc. A skip attribute omits the named methods, for a restricted
+// registration served to limited callers.
 package main
 
 import (
@@ -60,7 +61,14 @@ var targets = []target{
 }
 
 // spec pairs a receiver type with the function name to generate for it.
-type spec struct{ typ, fn string }
+// fn may carry one attribute after a colon: Name:skip=A;B;C omits the
+// named methods from the generated function, producing a restricted
+// registration over the same receiver.
+type spec struct {
+	typ  string
+	fn   string
+	skip map[string]bool
+}
 
 // config is one rpcgen invocation.
 type config struct {
@@ -128,11 +136,30 @@ func parseArgs(args []string) (config, error) {
 func parseSpecs(s string) ([]spec, error) {
 	var specs []spec
 	for part := range strings.SplitSeq(s, ",") {
-		typ, fn, ok := strings.Cut(strings.TrimSpace(part), "=")
+		part = strings.TrimSpace(part)
+		typ, fn, ok := strings.Cut(part, "=")
 		if !ok || typ == "" || fn == "" {
 			return nil, fmt.Errorf("bad -type entry %q, want Type=funcName", part)
 		}
-		specs = append(specs, spec{typ, fn})
+		sp := spec{typ: typ}
+		if base, attrs, hasAttrs := strings.Cut(fn, ":"); hasAttrs {
+			sp.fn = base
+			// One attribute, skip=A;B;C: the semicolon list is the
+			// value, so nothing after the colon splits on ";".
+			name, val, ok := strings.Cut(attrs, "=")
+			if !ok || val == "" || name != "skip" {
+				return nil, fmt.Errorf("bad attributes %q in -type entry %q, want skip=Method;Method", attrs, part)
+			}
+			sp.skip = map[string]bool{}
+			for m := range strings.SplitSeq(val, ";") {
+				if m != "" {
+					sp.skip[m] = true
+				}
+			}
+		} else {
+			sp.fn = fn
+		}
+		specs = append(specs, sp)
 	}
 	return specs, nil
 }
@@ -219,10 +246,20 @@ func generate(cfg config) ([]byte, error) {
 	for _, sp := range cfg.specs {
 		names := make([]string, 0, len(methods[sp.typ]))
 		for n := range methods[sp.typ] {
-			names = append(names, n)
+			if !sp.skip[n] {
+				names = append(names, n)
+			}
 		}
 		slices.Sort(names)
 		fmt.Fprintf(&b, "\n// %s registers each net/rpc method of *%s as a reflection-free handler.\n", sp.fn, sp.typ)
+		if len(sp.skip) > 0 {
+			skipped := make([]string, 0, len(sp.skip))
+			for n := range sp.skip {
+				skipped = append(skipped, n)
+			}
+			slices.Sort(skipped)
+			fmt.Fprintf(&b, "// It omits %s.\n", strings.Join(skipped, ", "))
+		}
 		fmt.Fprintf(&b, "func %s(rpcSrv *rpc.Server, rpcName string, rpcRcvr *%s) error {\n", sp.fn, sp.typ)
 		for _, n := range names {
 			m := methods[sp.typ][n]

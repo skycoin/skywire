@@ -89,6 +89,15 @@ type V1 struct {
 	Hypervisors         []cipher.PubKey `json:"hypervisors"`
 	CLIAddr             string          `json:"cli_addr"`
 
+	// HypervisorRPCRestricted serves the reduced RPC method set
+	// (registerVisorRPCRestricted) to every network-facing RPC peer —
+	// hypervisors, transport and dmsg RPC — instead of the full set.
+	// The phone profile pins it on: the app tells the user a granted
+	// key drives the visor without running programs or rewriting the
+	// config, and the method set is what makes that true. Desktop
+	// visors leave it off and keep the full set.
+	HypervisorRPCRestricted bool `json:"hypervisor_rpc_restricted,omitempty"`
+
 	// KeyRing is a small wallet-like set of deterministically-derived keys (from
 	// the visor secret key). Currently mints standalone-hypervisor identities
 	// (the since-retired cli hv gen). Optional; absent on visors that never derived one.
