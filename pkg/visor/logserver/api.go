@@ -185,11 +185,16 @@ func ptyPKAllowed(wl pty.Whitelist, remoteHost string) bool {
 
 // New creates a new API.
 //
+// whitelistedPKs is the full tier — the visor's own key, hypervisors
+// and the dmsgpty whitelist — and holds every auth'd route. surveyPKs
+// is the survey tier; it may read the node survey only. A listener
+// with no whitelists at all (the localhost API) serves without auth.
+//
 // The trailing unused string parameter is legacy: historical bandwidth is
 // now served from the bbolt stats store via /stats/transports/history, and
 // the on-disk CSV transport-log store (with its /transport_logs/:file route)
 // has been removed.
-func New(log *logging.Logger, localPath, _ string, whitelistedPKs []cipher.PubKey, survey *visorconfig.Survey, requestLog io.Writer) *API {
+func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []cipher.PubKey, survey *visorconfig.Survey, requestLog io.Writer) *API {
 	api := &API{
 		logger:    log,
 		startedAt: time.Now(),
@@ -206,6 +211,24 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs []cipher.PubKe
 		r.Handle(pattern, h)
 	}
 
+	// The node survey is the one surface the survey tier holds:
+	// full-tier keys read it too, and the survey whitelist does not
+	// reach anything else on this listener — logs, pprof and heap
+	// dumps are not survey data (security review of mobile 0.0.16,
+	// finding 6). No whitelists at all — the localhost API — keeps
+	// serving it without auth.
+	nodeInfoPKs := whitelistedPKs
+	if len(surveyPKs) > 0 {
+		nodeInfoPKs = append(append([]cipher.PubKey{}, whitelistedPKs...), surveyPKs...)
+	}
+	nodeInfoRoute := func(pattern string, h http.HandlerFunc) {
+		if len(nodeInfoPKs) > 0 {
+			r.Handle(pattern, whitelistAuth(nodeInfoPKs, func() string { return api.publicKey }, http.HandlerFunc(h)))
+			return
+		}
+		r.Handle(pattern, h)
+	}
+
 	// serve the file with the reward address - only exists if the reward address is set
 	rewardFile := filepath.Join(localPath, skyenv.RewardFile)
 	authRoute("GET /"+skyenv.RewardFile, func(w http.ResponseWriter, req *http.Request) {
@@ -213,12 +236,12 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs []cipher.PubKe
 	})
 
 	// This survey endpoint generates the survey as a response
-	authRoute("GET /node-info", func(w http.ResponseWriter, _ *http.Request) {
+	nodeInfoRoute("GET /node-info", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, *survey)
 	})
 
 	// Checksum endpoint for survey — allows collectors to skip re-downloading unchanged surveys
-	authRoute("GET /node-info/checksum", func(w http.ResponseWriter, _ *http.Request) {
+	nodeInfoRoute("GET /node-info/checksum", func(w http.ResponseWriter, _ *http.Request) {
 		data, err := json.Marshal(*survey)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)

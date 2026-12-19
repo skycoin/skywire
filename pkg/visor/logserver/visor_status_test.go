@@ -22,7 +22,7 @@ func TestVisorStatusPrivate(t *testing.T) {
 	page := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("visor charts")) }) //nolint:errcheck,gosec
 
 	for _, wl := range [][]cipher.PubKey{nil, {allowed}} {
-		api := New(logging.MustGetLogger("logserver-test"), t.TempDir(), "", wl, &visorconfig.Survey{}, io.Discard)
+		api := New(logging.MustGetLogger("logserver-test"), t.TempDir(), "", wl, nil, &visorconfig.Survey{}, io.Discard)
 		api.SetIdentity(self.Hex(), "")
 		api.SetVisorStatusPage(page, func() []cipher.PubKey { return []cipher.PubKey{hv} })
 		get := func(path string, pk cipher.PubKey) *httptest.ResponseRecorder {

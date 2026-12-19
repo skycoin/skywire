@@ -22,7 +22,7 @@ func TestRoutes(t *testing.T) {
 	allowed, _ := cipher.GenerateKeyPair()
 	other, _ := cipher.GenerateKeyPair()
 	var requestLog strings.Builder
-	api := New(logging.MustGetLogger("logserver-test"), dir, "", []cipher.PubKey{allowed}, &visorconfig.Survey{}, &requestLog)
+	api := New(logging.MustGetLogger("logserver-test"), dir, "", []cipher.PubKey{allowed}, nil, &visorconfig.Survey{}, &requestLog)
 
 	get := func(method, path string, pk cipher.PubKey) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
