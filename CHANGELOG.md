@@ -8,6 +8,23 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.133
+
+The skychat page fits the chat header and message box on a phone
+screen (#6711).
+
+The uptime summaries keep offline visors in the list (#6705, #6706).
+
+The log in a sh window tab is colored (#6707, #6708).
+
+The Android app shows pty fs mounts in the Files app and has a Remote
+folders screen, plus pins, permissions, slow mode, admin delete and
+other chat fixes (#6461, #6709). Phones get the default survey
+whitelist (#6678).
+
+The VPN reconnects after a dropped session and keeps the killswitch up
+(#6712).
+
 ## 1.3.132
 
 The Android app keyboard no longer restarts when Backspace is pressed,
