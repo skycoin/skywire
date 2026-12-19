@@ -72,8 +72,12 @@ func TestMountsCmdRegistered(t *testing.T) {
 
 func TestMountsEdit(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
-	a := visorconfig.PtyFsMount{PK: pk, Dir: "/mnt/a", RemoteRoot: "/srv"}
-	b := visorconfig.PtyFsMount{PK: pk, Dir: "/mnt/b"}
+	dirA, err := filepath.Abs("/mnt/a")
+	require.NoError(t, err)
+	dirB, err := filepath.Abs("/mnt/b")
+	require.NoError(t, err)
+	a := visorconfig.PtyFsMount{PK: pk, Dir: dirA, RemoteRoot: "/srv"}
+	b := visorconfig.PtyFsMount{PK: pk, Dir: dirB}
 	ms := []visorconfig.PtyFsMount{a, b}
 
 	cmd := &cobra.Command{Use: "mounts"}
@@ -85,17 +89,17 @@ func TestMountsEdit(t *testing.T) {
 	require.NoError(t, cmd.Flags().Set("remote-root", "/"))
 	require.NoError(t, cmd.Flags().Set("owner", "bob"))
 	require.NoError(t, cmd.Flags().Set("ro", "true"))
-	out, err := mountsEdit(cmd, ms, "/mnt/a")
+	out, err := mountsEdit(cmd, ms, dirA)
 	require.NoError(t, err)
-	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: "/mnt/a", LocalUser: "bob", ReadOnly: true}, b}, out)
+	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: dirA, LocalUser: "bob", ReadOnly: true}, b}, out)
 
-	_, err = mountsEdit(cmd, ms, "/mnt/zz")
+	_, err = mountsEdit(cmd, ms, filepath.Join(dirA, "zz"))
 	require.Error(t, err)
 
 	cmd = &cobra.Command{Use: "mounts"}
 	cmd.Flags().String("local", "", "")
-	require.NoError(t, cmd.Flags().Set("local", "/mnt/b"))
-	mountsEditLocal = "/mnt/b"
-	_, err = mountsEdit(cmd, ms, "/mnt/a")
+	require.NoError(t, cmd.Flags().Set("local", dirB))
+	mountsEditLocal = dirB
+	_, err = mountsEdit(cmd, ms, dirA)
 	require.Error(t, err, "the dir of another saved mount is refused")
 }
