@@ -1007,6 +1007,20 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (pop) pop.hidden = true;
 	});
 
+	// A key pasted from a page or a chat app can carry spaces, line breaks and
+	// invisible characters. Key fields drop them as they are typed, as the
+	// server does (pkg/skychat/chatpage/pkfield.go).
+	var keyJunk = /[\s\u200B-\u200D\u2060\uFEFF]/g;
+	document.addEventListener('input', function (e) {
+		var inp = e.target;
+		if (!inp.matches || !inp.matches('input.pk-input, input[data-key-paste]')) return;
+		var v = inp.value, clean = v.replace(keyJunk, '');
+		if (clean === v) return;
+		var at = inp.selectionStart == null ? clean.length : v.slice(0, inp.selectionStart).replace(keyJunk, '').length;
+		inp.value = clean;
+		try { inp.setSelectionRange(at, at); } catch (_) { /* not a text input */ }
+	}, true);
+
 	// Contact picker: typing in its key field filters it by name or key, and
 	// the arrow keys and Enter pick a contact from the keyboard.
 	function contactPickOf(inp) { return inp && inp.id && document.querySelector('[data-contact-pick][data-contact-field="' + inp.id + '"]'); }

@@ -2535,6 +2535,8 @@
       "record-stop": "Stop and send",
       "record-off": "This browser cannot record here. Recording needs https or localhost and a microphone.",
       "bad-key": "That is not a public key.",
+      "key-length": "A public key has 66 hex characters, this one has {{ count }}.",
+      "key-not-hex": "A public key has only hex characters, 0-9 and a-f, and this one has \"{{ char }}\".",
       "pairs-off": "Pairing needs skychat running in a visor with pairing on (--pair-enable).",
       "file-requested": "Asked the sender for the file."
     },

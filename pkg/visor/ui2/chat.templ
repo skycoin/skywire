@@ -1277,7 +1277,7 @@ templ chatJoin(c Chat) {
 			<label class="tg-join-field">
 				<span class="small dim">{ T(ctx, "ui2.chat.join-field") }</span>
 				<span class="tg-join-line">
-					<input class="mono" name="invite" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.join-placeholder") } aria-label={ T(ctx, "ui2.chat.join-field") } value={ c.Join } data-join-input data-scan-target hx-get={ c.url("/groups/resolve") } hx-trigger="input changed delay:500ms, load" hx-target="#chat-resolve" hx-swap="outerHTML" hx-params="invite"/>
+					<input class="mono" name="invite" required autocomplete="off" spellcheck="false" data-key-paste placeholder={ T(ctx, "ui2.chat.join-placeholder") } aria-label={ T(ctx, "ui2.chat.join-field") } value={ c.Join } data-join-input data-scan-target hx-get={ c.url("/groups/resolve") } hx-trigger="input changed delay:500ms, load" hx-target="#chat-resolve" hx-swap="outerHTML" hx-params="invite"/>
 					@chatScanButton()
 				</span>
 			</label>

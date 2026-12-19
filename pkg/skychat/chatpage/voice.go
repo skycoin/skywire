@@ -4,7 +4,6 @@ package chatpage
 import (
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -91,10 +90,10 @@ func (s *Server) Voice(w http.ResponseWriter, r *http.Request, op string, t Targ
 	case "call":
 		peer := v.Peer
 		if peer == "" {
-			peer = strings.TrimSpace(r.FormValue("to"))
+			peer = r.FormValue("to")
 		}
 		var pk cipher.PubKey
-		if err = pk.Set(peer); err == nil {
+		if pk, _, err = pkFieldParse(peer); err == nil {
 			_, err = api.VoiceDial(pk)
 		}
 	case "answer":
