@@ -630,9 +630,15 @@ fun noticeText(kind: String, name: String): String = when (kind) {
 @Composable
 private fun DayDivider(day: LocalDate) {
     val locale = LocalConfiguration.current.locales[0]
+    val today = LocalDate.now()
+    val label = when (day) {
+        today -> stringResource(R.string.chat_day_today)
+        today.minusDays(1) -> stringResource(R.string.chat_day_yesterday)
+        else -> day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, chatDaySkeleton(day, today)), locale))
+    }
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(
-            day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEMMMd"), locale)),
+            label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 10.dp, vertical = 3.dp),

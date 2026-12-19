@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextDecoration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -255,7 +257,7 @@ private fun Meta(vm: ChatViewModel, key: String, m: ChatMessage, group: Boolean,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            Instant.ofEpochMilli(m.ts).atZone(ZoneId.systemDefault()).format(CLOCK),
+            chatStamp(m.ts, LocalConfiguration.current.locales[0]),
             style = MaterialTheme.typography.labelSmall,
             color = colors.meta,
         )
@@ -405,4 +407,11 @@ private fun BridgedReply(note: String, colors: BubbleColors) {
         Spacer(Modifier.width(8.dp))
         Text(note, style = MaterialTheme.typography.bodySmall, color = colors.fg.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** The time under a bubble, with the date for a message not from today. */
+private fun chatStamp(ts: Long, locale: java.util.Locale): String {
+    val at = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault())
+    val skeleton = chatStampSkeleton(at.toLocalDate(), LocalDate.now()) ?: return at.format(CLOCK)
+    return at.format(DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale))
 }

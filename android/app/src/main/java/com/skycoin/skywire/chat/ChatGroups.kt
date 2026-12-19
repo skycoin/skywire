@@ -245,8 +245,20 @@ fun ChatRepository.setGroupAvatar(gid: String, dataUrl: String) {
     }
 }
 
-suspend fun ChatRepository.inviteLink(gid: String): String? =
-    runCatching { api.invite(gid) }.onFailure { note(R.string.chat_note_no_invite, error = true) }.getOrNull()
+/**
+ * The group's invite link. Only the visor that owns the group mints one, so a
+ * member gets the group's skychat:// address, the one its QR code shows: it
+ * joins a public group and asks to join a private one.
+ */
+suspend fun ChatRepository.inviteLink(gid: String): String? {
+    runCatching { api.invite(gid) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+    val owner = groupInfo(gid)?.ownerPk?.lowercase()?.takeIf { it.isNotEmpty() }
+    if (owner == null) {
+        note(R.string.chat_note_no_invite, error = true)
+        return null
+    }
+    return "skychat://$owner/$gid"
+}
 
 fun ChatRepository.leaveGroup(gid: String, done: () -> Unit) {
     val channel = groupInfo(gid)?.isChannel == true
