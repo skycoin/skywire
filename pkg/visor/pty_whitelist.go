@@ -54,6 +54,13 @@ func (v *Visor) PtyWhitelist() (*visorapi.PtyWhitelist, error) {
 			e.Implicit = true
 		}
 	}
+	if v.rpcRestricted() {
+		// Only pty.whitelist opens the pty here, see newPtyWhitelist.
+		for _, pk := range wl {
+			note(pk, visorapi.PtyWhitelistSourceConfig)
+		}
+		return out, nil
+	}
 	note(v.conf.PK, visorapi.PtyWhitelistSourceVisor)
 	for _, pk := range hvs {
 		note(pk, visorapi.PtyWhitelistSourceHypervisor)

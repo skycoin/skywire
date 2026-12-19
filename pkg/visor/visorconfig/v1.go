@@ -94,8 +94,9 @@ type V1 struct {
 	// hypervisors, transport and dmsg RPC — instead of the full set.
 	// The phone profile pins it on: the app tells the user a granted
 	// key drives the visor without running programs or rewriting the
-	// config, and the method set is what makes that true. Desktop
-	// visors leave it off and keep the full set.
+	// config, and the method set is what makes that true. It also keeps
+	// the pty (shell, files) to the keys in pty.whitelist, so a
+	// hypervisor gets neither. Desktop visors leave it off.
 	HypervisorRPCRestricted bool `json:"hypervisor_rpc_restricted,omitempty"`
 
 	// KeyRing is a small wallet-like set of deterministically-derived keys (from

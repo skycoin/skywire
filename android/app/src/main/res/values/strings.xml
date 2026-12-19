@@ -1991,7 +1991,7 @@
     <string name="ptywl_source_visor">This phone</string>
     <string name="ptywl_source_transitive">Hypervisor of a connected hypervisor</string>
     <string name="help_ptywl_title">About pty access</string>
-    <string name="help_ptywl_body">The visors listed here may open a shell on this phone\'s visor and browse its files as a remote folder. It is the same list as skywire cli pty whitelist.\n\nThis phone\'s own key and its hypervisors are always allowed. Change those in the visor config.</string>
+    <string name="help_ptywl_body">The visors listed here may open a shell on this phone\'s visor and browse its files as a remote folder. It is the same list as skywire cli pty whitelist.\n\nNo other key is allowed, and a remote management key is not either unless you add it here.</string>
     <string name="chat_day_today">Today</string>
     <string name="chat_day_yesterday">Yesterday</string>
 </resources>

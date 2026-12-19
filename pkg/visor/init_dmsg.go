@@ -731,12 +731,9 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		ptyHandler := ptyUI.Handler(map[string][]string{
 			"update": visorconfig.UpdateCommand(),
 		})
-		// Gate /pty on the shared peer whitelist (own PK + hypervisors
-		// + configured pty whitelist, plus any runtime transitive
-		// additions) so the web terminal honors the same live set as
-		// the dmsgpty host.
-		lsAPI.SetPtyHandler(ptyHandler, v.peerWhitelist)
-		logger.Info("Mounted /pty on logserver (gated by shared peer whitelist)")
+		// Gate /pty on the same live whitelist as the dmsgpty host.
+		lsAPI.SetPtyHandler(ptyHandler, v.ptyWhitelist)
+		logger.Info("Mounted /pty on logserver (gated by the pty whitelist)")
 	}
 
 	// Mount the website handler for port 80 — rewards UI if configured,
@@ -925,7 +922,8 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	// dmsgscp and the /pty web terminal consult — so a runtime
 	// transitive addition (a connected hypervisor pushing its own
 	// hypervisors via AddPtyWhitelist) reaches all of them at once.
-	wl := v.peerWhitelist
+	// On a phone it is pty.whitelist alone, see newPtyWhitelist.
+	wl := v.ptyWhitelist
 
 	dmsgC := v.dmsgC
 	if dmsgC == nil {

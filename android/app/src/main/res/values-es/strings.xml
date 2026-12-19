@@ -2029,7 +2029,7 @@
     <string name="ptywl_source_visor">Este teléfono</string>
     <string name="ptywl_source_transitive">Hypervisor de un hypervisor conectado</string>
     <string name="help_ptywl_title">Acerca del acceso pty</string>
-    <string name="help_ptywl_body">Los visores de esta lista pueden abrir una terminal en el visor de este teléfono y ver sus archivos como carpeta remota. Es la misma lista que skywire cli pty whitelist.\n\nLa clave propia del teléfono y sus hypervisors siempre están permitidos. Se cambian en la configuración del visor.</string>
+    <string name="help_ptywl_body">Los visores de esta lista pueden abrir una terminal en el visor de este teléfono y ver sus archivos como carpeta remota. Es la misma lista que skywire cli pty whitelist.\n\nNinguna otra clave está permitida, tampoco la de administración remota, salvo que la añadas aquí.</string>
     <string name="chat_day_today">Hoy</string>
     <string name="chat_day_yesterday">Ayer</string>
 </resources>
