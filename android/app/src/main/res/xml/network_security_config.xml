@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- targetSdk ≥ 28 blocks cleartext HTTP by default. Two things here still
-     need it, and neither can be named by domain:
+<!-- targetSdk ≥ 28 blocks cleartext HTTP by default. Cleartext stays
+     permitted for the loopback addresses only: the visor's own API, plain
+     HTTP on 127.0.0.1, is what needs it, and a loopback connection never
+     leaves the device. Everything else this app talks to is https, and the
+     built-in node moved there with the rest (see CoinSpec.SKY).
 
-       - the visor's own API, plain HTTP on 127.0.0.1;
-       - user-added fiber-coin nodes, commonly plain HTTP on a bare IP,
-         because their operators rarely front them with TLS. Those addresses
-         are free-form user input, so there is no domain to whitelist.
-
-     So cleartext stays permitted at the base. It is no longer permitted for
-     the built-in node: every endpoint this app ships with is https, and the
-     Skycoin node moved there with the rest (see CoinSpec.SKY).
-
-     The older note here said nothing secret rides on those connections,
-     since balances and transactions are public chain data. Each item is —
-     but the query is not: a balance call names the whole address book at
+     A user-added fiber-coin node on plain HTTP to a bare IP can no longer
+     be reached — the platform refuses the connection, and the wallet screen
+     already marks such a node with the open lock (WalletNode.cleartextNode).
+     That is deliberate: the balance query names the whole address book at
      once, and which addresses belong to one wallet is precisely what a
-     wallet has to keep to itself. Funds are not at risk either way, because
-     keys never leave the device and signing is local, but that linkage
-     cannot be taken back once it has been seen. Anyone pointing this app at
-     a cleartext node of their own is choosing that for themselves. -->
+     wallet has to keep to itself. A node operator who wants plain HTTP can
+     front it with TLS; a user who wants it anyway runs it on the phone
+     itself. Funds were never at risk either way — keys never leave the
+     device and signing is local — but the linkage cannot be taken back
+     once it has been seen. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
 </network-security-config>
