@@ -5,7 +5,8 @@
 // live, per-connection: the dmsgpty host, dmsgscp, the /pty web
 // terminal, and the transport-RPC / dmsg-gRPC / dmsg visor-RPC
 // servers. Because they all hold the same mutable reference, a
-// runtime addition propagates to all of them at once.
+// runtime addition propagates to all of them at once. On a phone the
+// shell and file surfaces use a narrower set, see newPtyWhitelist.
 //
 // Transitive trust: a visor configured with hypervisor H connects to
 // H and serves its RPC to it. On accept, H pushes its OWN configured
@@ -35,6 +36,24 @@ func newPeerWhitelist(conf *visorconfig.V1) pty.Whitelist {
 		pks = append(pks, conf.Pty.Whitelist...)
 	}
 	_ = wl.Add(pks...) //nolint:errcheck,gosec // memoryWhitelist.Add never errors
+	return wl
+}
+
+// newPtyWhitelist builds the set of keys that may open a shell or use files
+// on this visor: the pty host, the /pty web terminal, dmsgscp and VisorCat
+// ask it. It is the shared peer whitelist, except under
+// hypervisor_rpc_restricted (the phone). There a hypervisor may drive the
+// visor but gets no shell and no files, so the set holds pty.whitelist alone.
+// The visor's own key is left out too: a hypervisor can make the visor dial
+// itself.
+func newPtyWhitelist(conf *visorconfig.V1, peers pty.Whitelist) pty.Whitelist {
+	if !conf.HypervisorRPCRestricted {
+		return peers
+	}
+	wl := pty.NewMemoryWhitelist()
+	if conf.Pty != nil {
+		_ = wl.Add(conf.Pty.Whitelist...) //nolint:errcheck,gosec // memoryWhitelist.Add never errors
+	}
 	return wl
 }
 
@@ -77,6 +96,19 @@ func (v *Visor) setPtyWhitelistLive(want []cipher.PubKey) error {
 	}
 	if err := v.conf.UpdatePtyWhitelist(want); err != nil {
 		return err
+	}
+	if v.rpcRestricted() && v.ptyWhitelist != nil {
+		if err := v.ptyWhitelist.Add(want...); err != nil {
+			return err
+		}
+		for _, pk := range had {
+			if pkIn(want, pk) {
+				continue
+			}
+			if err := v.ptyWhitelist.Remove(pk); err != nil {
+				return err
+			}
+		}
 	}
 	if v.peerWhitelist == nil {
 		return nil

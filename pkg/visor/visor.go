@@ -282,6 +282,9 @@ type Visor struct {
 	// Seeded from config; extended at runtime when a connected
 	// hypervisor pushes its own hypervisors. See peer_whitelist.go.
 	peerWhitelist pty.Whitelist
+	// ptyWhitelist is who may open a shell or use files here: peerWhitelist,
+	// or pty.whitelist alone on a phone. See newPtyWhitelist.
+	ptyWhitelist pty.Whitelist
 	// requestLog keeps the resolving proxies' recent requests for the status pages.
 	requestLog *proxystatus.RequestLog
 
@@ -1002,6 +1005,7 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 		// initSDRegCXO attaches a publisher.
 		sdEntryMirror: newSDEntryMirror(),
 	}
+	v.ptyWhitelist = newPtyWhitelist(conf, v.peerWhitelist)
 	v.watchSkyenv()
 	v.isServicesHealthy.init()
 	v.isUptimeTrackerHealthy.init()

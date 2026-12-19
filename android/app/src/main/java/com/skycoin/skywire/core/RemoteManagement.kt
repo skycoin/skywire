@@ -18,7 +18,8 @@ package com.skycoin.skywire.core
  * the reads and the app, routing and log calls remote management needs.
  * Nothing that registers a binary or changes its arguments, rewrites the
  * config or the reward address, changes a password, or reaches the remote
- * shell and file transfer (dmsgpty and dmsgscp, both dropped here anyway).
+ * shell and file transfer. The pty host runs on the phone, but the same flag
+ * keeps it to the keys of the Pty access screen, and dmsgscp is off.
  * Security review of mobile 0.0.16, finding 2.
  *
  * Off by default, and one key rather than a list: nothing on the phone is

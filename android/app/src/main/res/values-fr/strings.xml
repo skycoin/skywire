@@ -2027,7 +2027,7 @@
     <string name="ptywl_source_visor">Ce téléphone</string>
     <string name="ptywl_source_transitive">Hypervisor d\'un hypervisor connecté</string>
     <string name="help_ptywl_title">À propos de l\'accès pty</string>
-    <string name="help_ptywl_body">Les visors listés ici peuvent ouvrir un terminal sur le visor de ce téléphone et parcourir ses fichiers comme dossier distant. C\'est la même liste que skywire cli pty whitelist.\n\nLa clé propre du téléphone et ses hypervisors sont toujours autorisés. Modifiez-les dans la configuration du visor.</string>
+    <string name="help_ptywl_body">Les visors listés ici peuvent ouvrir un terminal sur le visor de ce téléphone et parcourir ses fichiers comme dossier distant. C\'est la même liste que skywire cli pty whitelist.\n\nAucune autre clé n\'est autorisée, pas même celle de la gestion à distance, sauf si vous l\'ajoutez ici.</string>
     <string name="chat_day_today">Aujourd’hui</string>
     <string name="chat_day_yesterday">Hier</string>
 </resources>
