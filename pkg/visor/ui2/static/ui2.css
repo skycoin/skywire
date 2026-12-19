@@ -780,6 +780,16 @@ form.tg-compose { position: relative; }
 .voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .voice-row.ring, .voice-row.incall { padding: 6px 10px; border-radius: 8px; border: 1px solid rgb(var(--green)); }
 .voice-row.incall .mi:first-child { color: rgb(var(--green)); }
+/* The call popup on every page; the open chat's strip shows the call itself. */
+.voice-ring { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 30; width: min(560px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--card-border); border-radius: 12px; background: var(--bg-2); box-shadow: 0 10px 40px rgba(var(--shade), 0.5); }
+.voice-ring[hidden] { display: none; }
+.voice-ring .voice-row.ring .mi:first-child { color: rgb(var(--green)); animation: voice-ring-pulse 1s ease-in-out infinite alternate; }
+.voice-audio-resume { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 30; }
+.rec-preview { position: fixed; right: 16px; bottom: 84px; z-index: 25; width: min(240px, 45vw); border-radius: 10px; border: 2px solid rgb(var(--rose)); background: #000; transform: scaleX(-1); box-shadow: 0 6px 24px rgba(var(--shade), 0.5); }
+@keyframes voice-ring-pulse { from { opacity: 0.4; } to { opacity: 1; } }
+body:has(#voice-ring:not([hidden]) .voice-row.ring) #chat-voice .voice-row.ring { display: none; }
+body:has(#chat-voice .voice-row.incall) .voice-ring .voice-row.incall { display: none; }
+body:has(#chat-voice .voice-row.incall) .voice-ring:not(:has(.voice-row.ring)) { display: none; }
 .voice-meter { width: 180px; max-width: 100%; height: 22px; }
 /* bandwidth */
 .bw-row { border-bottom: 1px solid rgba(var(--fg), 0.1); padding: 6px 0; }

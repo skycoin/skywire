@@ -105,7 +105,9 @@ type Page struct {
 	// Skychat is the chat page the skychat app serves on its own address,
 	// with no hypervisor menus or visor tabs around it.
 	Skychat bool
-	cat     *Catalog
+	// CallPK is the visor whose incoming calls ring on every page, "" for none.
+	CallPK string
+	cat    *Catalog
 }
 
 type pageKey struct{}

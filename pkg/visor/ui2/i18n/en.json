@@ -1001,7 +1001,8 @@
         "busy": "The peer is busy",
         "no-answer": "No answer",
         "failed": "Call failed"
-      }
+      },
+      "audio-resume": "Turn on call sound"
     },
     "rooms": "Rooms",
     "rooms-empty": "No rooms yet. Create one or join with an invite link.",

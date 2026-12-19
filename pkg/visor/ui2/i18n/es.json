@@ -1000,7 +1000,8 @@
         "busy": "El contacto está ocupado",
         "no-answer": "Sin respuesta",
         "failed": "La llamada falló"
-      }
+      },
+      "audio-resume": "Activar el sonido de la llamada"
     }
   },
   "ui2": {

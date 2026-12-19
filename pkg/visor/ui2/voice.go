@@ -116,3 +116,7 @@ func voiceClock(secs int64) string {
 	}
 	return strconv.FormatInt(secs/60, 10) + ":" + s
 }
+
+// audioURL is where the page streams call audio to and from a visor whose
+// device is the page's own (pkg/visor/hypervisor_handlers_voice_audio.go).
+func (v Voice) audioURL() string { return "api/voice-audio/" + v.PK }

@@ -29,9 +29,9 @@ import (
 // mute call. The host app owns the only real device on the platform.
 func voiceAudioBridged() bool { return runtime.GOOS == "android" }
 
-// VoiceAudioBridge returns the host-app audio device this visor is using, or
-// nil when it opens a device of its own (or has none). The local API's voice
-// audio routes are served only when this is non-nil.
+// VoiceAudioBridge returns the audio device an app or the ui2 page lends this
+// visor, nil without voice. On Android it is the only device. Elsewhere a call
+// uses it only when the visor's own device did not open.
 func (v *Visor) VoiceAudioBridge() *skycall.Bridge { return v.voiceAudio }
 
 // voiceSkynetDialBudget caps one skynet signaling attempt. Long enough for
@@ -131,13 +131,17 @@ func initVoice(_ context.Context, v *Visor, log *logging.Logger) error {
 		log.Infof("voice: audio bridged to the host app (%d Hz mono) — calls ring; answer to connect",
 			skycall.SampleRate)
 	default:
+		// A device that does not open falls back to the bridge, so the ui2
+		// page of a visor run with no audio server carries the call instead.
+		bridge := skycall.NewBridge()
+		v.voiceAudio = bridge
 		cfg.ManualAnswer = true
 		cfg.Visualize = true // tap call audio for `voice spectrogram --call`
 		cfg.NewSource = func() skycall.Source {
-			return micOrSilence(func() (skycall.Source, error) { return skycall.NewMicSource(false, 0) }, log)
+			return micOrSilence(func() (skycall.Source, error) { return skycall.NewMicSource(false, 0) }, bridge.Source, log)
 		}
 		cfg.NewSink = func() skycall.Sink {
-			return speakerOrNull(func() (skycall.Sink, error) { return skycall.NewSpeakerSink(0) }, log)
+			return speakerOrNull(func() (skycall.Sink, error) { return skycall.NewSpeakerSink(0) }, bridge.Sink, log)
 		}
 		cfg.Ring = ring
 		go func() {
@@ -188,24 +192,32 @@ func initVoice(_ context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// micOrSilence opens a call's microphone, or sends silence and records why so
-// the call can report it.
-func micOrSilence(open func() (skycall.Source, error), log *logging.Logger) skycall.Source {
+// micOrSilence opens a call's microphone. When it does not open, the call
+// takes fallback, or sends silence and records why when fallback is nil.
+func micOrSilence(open func() (skycall.Source, error), fallback func() skycall.Source, log *logging.Logger) skycall.Source {
 	s, err := open()
-	if err != nil {
-		log.WithError(err).Warn("voice: audio capture unavailable — using silence (call still connects)")
-		return skycall.UnavailableSource{Err: err}
+	if err == nil {
+		return s
 	}
-	return s
+	if fallback != nil {
+		log.WithError(err).Warn("voice: audio capture unavailable — the ui2 page's microphone carries the call, silence until it attaches")
+		return fallback()
+	}
+	log.WithError(err).Warn("voice: audio capture unavailable — using silence (call still connects)")
+	return skycall.UnavailableSource{Err: err}
 }
 
-// speakerOrNull opens a call's speaker, or drops the peer's audio and records
-// why so the call can report it.
-func speakerOrNull(open func() (skycall.Sink, error), log *logging.Logger) skycall.Sink {
+// speakerOrNull opens a call's speaker. When it does not open, the call takes
+// fallback, or drops the peer's audio and records why when fallback is nil.
+func speakerOrNull(open func() (skycall.Sink, error), fallback func() skycall.Sink, log *logging.Logger) skycall.Sink {
 	s, err := open()
-	if err != nil {
-		log.WithError(err).Warn("voice: audio playback unavailable — the peer will not be heard (call still connects)")
-		return skycall.UnavailableSink{Err: err}
+	if err == nil {
+		return s
 	}
-	return s
+	if fallback != nil {
+		log.WithError(err).Warn("voice: audio playback unavailable — the ui2 page plays the call when it attaches")
+		return fallback()
+	}
+	log.WithError(err).Warn("voice: audio playback unavailable — the peer will not be heard (call still connects)")
+	return skycall.UnavailableSink{Err: err}
 }

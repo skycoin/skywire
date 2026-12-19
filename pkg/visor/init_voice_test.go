@@ -16,14 +16,18 @@ func TestVoiceDeviceFallbackKeepsTheReason(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	noServer := errors.New("voice: pulse connect: no such file or directory")
 
-	src := micOrSilence(func() (skycall.Source, error) { return nil, noServer }, log)
+	src := micOrSilence(func() (skycall.Source, error) { return nil, noServer }, nil, log)
 	require.Equal(t, skycall.UnavailableSource{Err: noServer}, src)
 
-	sink := speakerOrNull(func() (skycall.Sink, error) { return nil, noServer }, log)
+	sink := speakerOrNull(func() (skycall.Sink, error) { return nil, noServer }, nil, log)
 	require.Equal(t, skycall.UnavailableSink{Err: noServer}, sink)
 
 	real := skycall.NullSink{}
-	require.Equal(t, real, speakerOrNull(func() (skycall.Sink, error) { return real, nil }, log))
+	require.Equal(t, real, speakerOrNull(func() (skycall.Sink, error) { return real, nil }, nil, log))
+
+	bridge := skycall.NewBridge()
+	micOrSilence(func() (skycall.Source, error) { return nil, noServer }, bridge.Source, log)
+	require.True(t, bridge.Live(), "the call takes the page's microphone instead")
 }
 
 func TestVoiceCallDevicesWithoutVoice(t *testing.T) {
