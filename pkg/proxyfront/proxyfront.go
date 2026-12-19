@@ -154,6 +154,17 @@ func (c *trackedConn) Close() error {
 	return err
 }
 
+// CloseWrite half-closes the wrapped conn when it can. go-socks5's
+// relay half-closes one direction when the other ends, and this
+// wrapper's embedded net.Conn interface does not carry CloseWrite —
+// without this the peer never sees the half close and waits forever.
+func (c *trackedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return c.Conn.Close()
+}
+
 // Accept returns the next SOCKS5 connection.
 func (s *splitListener) Accept() (net.Conn, error) {
 	select {
