@@ -673,6 +673,12 @@ document.addEventListener('DOMContentLoaded', function () {
 	}
 	window.addEventListener('resize', fit);
 
+	function msgFlash(m) {
+		m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		m.classList.add('flash');
+		setTimeout(function () { m.classList.remove('flash'); }, 1200);
+	}
+
 	document.addEventListener('click', function (e) {
 		if (!e.target.closest) return;
 		var f = document.getElementById('chat-form');
@@ -697,11 +703,18 @@ document.addEventListener('DOMContentLoaded', function () {
 			e.preventDefault();
 			var m = document.querySelector('[data-msg="' + q.getAttribute('data-quote-of') + '"]');
 			if (m) {
-				m.scrollIntoView({ behavior: 'smooth', block: 'center' });
-				m.classList.add('flash');
-				setTimeout(function () { m.classList.remove('flash'); }, 1200);
+				// The down button returns to the reply first, as in Telegram.
+				var from = q.closest('.tg-msg[data-msg]'), db = document.querySelector('[data-chat-down]');
+				if (from && db) { db.setAttribute('data-back-to', from.getAttribute('data-msg')); db.hidden = false; }
+				msgFlash(m);
 			}
 			return;
+		}
+		var back = e.target.closest('[data-chat-down][data-back-to]');
+		if (back) {
+			var rm = document.querySelector('[data-msg="' + back.getAttribute('data-back-to') + '"]');
+			back.removeAttribute('data-back-to');
+			if (rm) { msgFlash(rm); return; }
 		}
 		if (e.target.closest('[data-chat-down], [data-chat-fresh]')) {
 			var l = log();
@@ -776,7 +789,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (!away || !past) n = 0;
 		var c = b.querySelector('[data-down-count]');
 		if (c) { c.textContent = n > 99 ? '99+' : String(n); c.hidden = n === 0; }
-		b.hidden = !away;
+		b.hidden = !away && !b.hasAttribute('data-back-to');
 	}
 	// Each chat keeps its scroll position for this tab, as its distance from
 	// the newest message.
