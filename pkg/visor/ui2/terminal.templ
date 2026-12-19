@@ -14,7 +14,7 @@ templ TerminalPage(pk string, wl PtyWhitelist, mounts PtyFsMounts) {
 }
 
 // PtyFsMountsSection lists the peer filesystems the visor keeps mounted, with
-// add and remove (skywire cli pty fs mounts).
+// add, edit and remove (skywire cli pty fs mounts).
 templ PtyFsMountsSection(s PtyFsMounts) {
 	<section id="pty-fs-mounts" class="card">
 		<h2>{ T(ctx, "pty-fs-mounts.title") }</h2>
@@ -22,18 +22,34 @@ templ PtyFsMountsSection(s PtyFsMounts) {
 		@ErrorBox(s.Err)
 		<ul class="plain">
 			for _, m := range s.Mounts {
-				<li class="bar">
-					<span class="mono small">{ m.Dir }</span>
-					<span class="key mono small" data-copy={ m.PK.Hex() }>{ m.PK.Hex() }</span>
-					<span class="mono small dim">{ ptyFsMountRemoteRoot(m) }</span>
-					if m.LocalUser != "" {
-						<span class="badge">{ m.LocalUser }</span>
-					}
-					if m.ReadOnly {
-						<span class="badge off">{ T(ctx, "pty-fs-mounts.read-only") }</span>
-					}
-					<button class="btn warn sm" type="button" hx-post={ s.url("/rm") } hx-vals={ jsonVals(map[string]string{"dir": m.Dir}) } hx-confirm={ T(ctx, "pty-fs-mounts.remove-confirm") } hx-target="#pty-fs-mounts" hx-swap="outerHTML">{ T(ctx, "pty-fs-mounts.remove") }</button>
-				</li>
+				if m.Dir == s.EditDir {
+					<li>
+						<form class="bar" hx-post={ s.url("/edit") } hx-target="#pty-fs-mounts" hx-swap="outerHTML">
+							<input type="hidden" name="old_dir" value={ m.Dir }/>
+							<input class="pk-input" name="pk" value={ m.PK.Hex() } required minlength="66" maxlength="66" pattern="[0-9a-fA-F]{66}" autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.pk-label") } aria-label={ T(ctx, "pty-fs-mounts.pk-label") }/>
+							<input name="dir" value={ m.Dir } required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.dir-label") } aria-label={ T(ctx, "pty-fs-mounts.dir-label") }/>
+							<input name="remote_root" value={ ptyFsMountRemoteRoot(m) } autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.remote-root-label") } aria-label={ T(ctx, "pty-fs-mounts.remote-root-label") }/>
+							<input name="local_user" value={ m.LocalUser } autocomplete="off" spellcheck="false" placeholder={ T(ctx, "pty-fs-mounts.local-user-label") } aria-label={ T(ctx, "pty-fs-mounts.local-user-label") }/>
+							<label class="check small"><input type="checkbox" name="read_only" value="1" checked?={ m.ReadOnly }/> { T(ctx, "pty-fs-mounts.read-only") }</label>
+							<button class="btn primary" type="submit">{ T(ctx, "common.save") }</button>
+							<button class="btn sm" type="button" hx-post={ s.url("/edit-cancel") } hx-target="#pty-fs-mounts" hx-swap="outerHTML">{ T(ctx, "common.cancel") }</button>
+						</form>
+					</li>
+				} else {
+					<li class="bar">
+						<span class="mono small">{ m.Dir }</span>
+						<span class="key mono small" data-copy={ m.PK.Hex() }>{ m.PK.Hex() }</span>
+						<span class="mono small dim">{ ptyFsMountRemoteRoot(m) }</span>
+						if m.LocalUser != "" {
+							<span class="badge">{ m.LocalUser }</span>
+						}
+						if m.ReadOnly {
+							<span class="badge off">{ T(ctx, "pty-fs-mounts.read-only") }</span>
+						}
+						<button class="btn sm" type="button" hx-post={ s.url("/edit-open") } hx-vals={ jsonVals(map[string]string{"dir": m.Dir}) } hx-target="#pty-fs-mounts" hx-swap="outerHTML">{ T(ctx, "pty-fs-mounts.edit") }</button>
+						<button class="btn warn sm" type="button" hx-post={ s.url("/rm") } hx-vals={ jsonVals(map[string]string{"dir": m.Dir}) } hx-confirm={ T(ctx, "pty-fs-mounts.remove-confirm") } hx-target="#pty-fs-mounts" hx-swap="outerHTML">{ T(ctx, "pty-fs-mounts.remove") }</button>
+					</li>
+				}
 			}
 		</ul>
 		if len(s.Mounts) == 0 && s.Err == "" {

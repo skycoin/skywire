@@ -20,15 +20,18 @@ import (
 )
 
 var mountsCmd = &cobra.Command{
-	Use:   "mounts [ls|rm <dir>]",
-	Short: "List or remove the mounts the visor keeps mounted",
+	Use:   "mounts [ls|rm <dir>|edit <dir>]",
+	Short: "List, edit or remove the mounts the visor keeps mounted",
 	Long: `mounts lists pty_fs_mounts, the peer filesystems the visor mounts at
 start and keeps mounted. 'pty fs mount --persist' adds one. rm removes the
-one at <dir> and the visor unmounts it.
+one at <dir> and the visor unmounts it. edit changes the one at <dir> in place,
+only the fields given as flags, and the visor remounts it.
 
 Examples:
   skywire cli pty fs mount --persist <pk> ~/mnt/peer --remote-root /srv
   skywire cli pty fs mounts
+  skywire cli pty fs mounts edit ~/mnt/peer --remote-root /data --ro
+  skywire cli pty fs mounts edit ~/mnt/peer --local ~/mnt/other
   skywire cli pty fs mounts rm ~/mnt/peer`,
 	Args:                  cobra.MaximumNArgs(2),
 	DisableFlagsInUseLine: true,
@@ -45,6 +48,14 @@ Examples:
 		mounts, err := visorapi.PtyFsMountsRead(c)
 		if err != nil {
 			return fmt.Errorf("ptyfs: %w", err)
+		}
+		if op == "edit" {
+			if mounts, err = mountsEdit(cmd, mounts, dir); err != nil {
+				return fmt.Errorf("ptyfs: %w", err)
+			}
+			if err := visorapi.PtyFsMountsWrite(c, mounts); err != nil {
+				return fmt.Errorf("ptyfs: %w", err)
+			}
 		}
 		if op == "rm" {
 			if mounts, err = visorapi.PtyFsMountsRemove(mounts, dir); err != nil {
@@ -70,14 +81,14 @@ func mountsArgsParse(args []string) (string, string, error) {
 			return "", "", fmt.Errorf("ls takes no arguments")
 		}
 		return "ls", "", nil
-	case "rm":
+	case "rm", "edit":
 		if len(args) != 2 {
-			return "", "", fmt.Errorf("rm needs the mount's directory")
+			return "", "", fmt.Errorf("%s needs the mount's directory", args[0])
 		}
 		dir, err := filepath.Abs(args[1])
-		return "rm", dir, err
+		return args[0], dir, err
 	}
-	return "", "", fmt.Errorf("unknown action %q: want ls or rm", args[0])
+	return "", "", fmt.Errorf("unknown action %q: want ls, rm or edit", args[0])
 }
 
 // mountsEntry builds a saved mount from the mount command's arguments.
@@ -130,4 +141,56 @@ func mountTransportOf(m visorconfig.PtyFsMount) string {
 		return visorconfig.PtyFsMountTransportAuto
 	}
 	return m.Transport
+}
+
+var (
+	mountsEditRemoteRoot string
+	mountsEditLocal      string
+	mountsEditOwner      string
+	mountsEditReadOnly   bool
+)
+
+// mountsEditFlagsAdd registers the flags of `mounts edit`.
+func mountsEditFlagsAdd() {
+	f := mountsCmd.Flags()
+	f.StringVar(&mountsEditRemoteRoot, "remote-root", "", "edit: new remote root")
+	f.StringVar(&mountsEditLocal, "local", "", "edit: new local directory")
+	f.StringVar(&mountsEditOwner, "owner", "", "edit: new local owner user, empty clears it")
+	f.BoolVar(&mountsEditReadOnly, "ro", false, "edit: mount read only; --ro=false makes it writable")
+}
+
+// mountsEdit returns mounts with the one at dir changed by the flags that were
+// given, in the same position.
+func mountsEdit(cmd *cobra.Command, mounts []visorconfig.PtyFsMount, dir string) ([]visorconfig.PtyFsMount, error) {
+	var m visorconfig.PtyFsMount
+	found := false
+	for _, e := range mounts {
+		if e.Dir == dir {
+			m, found = e, true
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("no saved mount at %s", dir)
+	}
+	fl := cmd.Flags()
+	if fl.Changed("remote-root") {
+		m.RemoteRoot = mountsEditRemoteRoot
+		if m.RemoteRoot == "/" {
+			m.RemoteRoot = ""
+		}
+	}
+	if fl.Changed("local") {
+		abs, err := filepath.Abs(mountsEditLocal)
+		if err != nil {
+			return nil, err
+		}
+		m.Dir = abs
+	}
+	if fl.Changed("owner") {
+		m.LocalUser = mountsEditOwner
+	}
+	if fl.Changed("ro") {
+		m.ReadOnly = mountsEditReadOnly
+	}
+	return visorapi.PtyFsMountsReplace(mounts, dir, m)
 }

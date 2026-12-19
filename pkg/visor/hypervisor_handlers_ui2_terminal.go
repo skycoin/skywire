@@ -36,12 +36,16 @@ func ui2PtyFsMountsOf(pk string, api visorapi.API) ui2.PtyFsMounts {
 	return out
 }
 
-// ui2PtyFsMountsEdit adds the mount in the form, or removes the one at the
-// form field dir, and answers with the whole section.
+// ui2PtyFsMountsEdit adds the mount in the form, removes the one at the form
+// field dir, or replaces the one at old_dir (op edit), and answers with the
+// whole section. The ops edit-open and edit-cancel only show or hide the edit
+// form of the row at dir.
 func (hv *Hypervisor) ui2PtyFsMountsEdit() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		op := r.PathValue("op")
-		if op != "add" && op != "rm" {
+		switch op {
+		case "add", "rm", "edit", "edit-open", "edit-cancel":
+		default:
 			http.NotFound(w, r)
 			return
 		}
@@ -49,15 +53,29 @@ func (hv *Hypervisor) ui2PtyFsMountsEdit() http.HandlerFunc {
 			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
 			return
 		}
+		if op == "edit-open" || op == "edit-cancel" {
+			sec := ui2PtyFsMountsOf(r.PathValue("pk"), ctx.API)
+			if op == "edit-open" {
+				sec.EditDir = strings.TrimSpace(r.PostForm.Get("dir"))
+			}
+			hv.render(w, r, ui2.PtyFsMountsSection(sec))
+			return
+		}
 		err := ui2PtyFsMountsApply(ctx.API, op, r.PostForm)
 		sec := ui2PtyFsMountsOf(r.PathValue("pk"), ctx.API)
 		if err != nil {
+			if op == "edit" {
+				sec.EditDir = strings.TrimSpace(r.PostForm.Get("old_dir"))
+			}
 			hv.render(w, r, ui2.PtyFsMountsSection(sec), ui2.Toast(hv.ui2ErrorText(r, err), true))
 			return
 		}
 		toast := hv.ui2T(r, "pty-fs-mounts.added")
-		if op == "rm" {
+		switch op {
+		case "rm":
 			toast = hv.ui2T(r, "pty-fs-mounts.removed")
+		case "edit":
+			toast = hv.ui2T(r, "pty-fs-mounts.edited")
 		}
 		hv.render(w, r, ui2.PtyFsMountsSection(sec), ui2.Toast(toast, false))
 	})
@@ -87,6 +105,19 @@ func ui2PtyFsMountsApply(api visorapi.API, op string, form url.Values) error {
 	}
 	if m.RemoteRoot == "/" {
 		m.RemoteRoot = ""
+	}
+	if op == "edit" {
+		// The transport is not in the form, so the saved one is kept.
+		oldDir := path.Clean(strings.TrimSpace(form.Get("old_dir")))
+		for _, e := range ms {
+			if e.Dir == oldDir {
+				m.Transport = e.Transport
+			}
+		}
+		if ms, err = visorapi.PtyFsMountsReplace(ms, oldDir, m); err != nil {
+			return err
+		}
+		return visorapi.PtyFsMountsWrite(api, ms)
 	}
 	return visorapi.PtyFsMountsWrite(api, visorapi.PtyFsMountsUpsert(ms, m))
 }

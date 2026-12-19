@@ -6,6 +6,7 @@ package visorapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -64,5 +65,29 @@ func PtyFsMountsRemove(mounts []visorconfig.PtyFsMount, dir string) ([]visorconf
 	if len(out) == len(mounts) {
 		return nil, fmt.Errorf("no saved mount at %s", dir)
 	}
+	return out, nil
+}
+
+// ErrPtyFsMountDirTaken is returned by PtyFsMountsReplace when the new dir is
+// the dir of another saved mount.
+var ErrPtyFsMountDirTaken = errors.New("another saved mount uses that dir")
+
+// PtyFsMountsReplace returns mounts with the one at oldDir replaced by m, in
+// the same position. A dir used by another saved mount is refused.
+func PtyFsMountsReplace(mounts []visorconfig.PtyFsMount, oldDir string, m visorconfig.PtyFsMount) ([]visorconfig.PtyFsMount, error) {
+	at := -1
+	for i, e := range mounts {
+		switch e.Dir {
+		case oldDir:
+			at = i
+		case m.Dir:
+			return nil, fmt.Errorf("%w: %s", ErrPtyFsMountDirTaken, m.Dir)
+		}
+	}
+	if at < 0 {
+		return nil, fmt.Errorf("no saved mount at %s", oldDir)
+	}
+	out := append([]visorconfig.PtyFsMount(nil), mounts...)
+	out[at] = m
 	return out, nil
 }
