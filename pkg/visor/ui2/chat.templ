@@ -553,7 +553,7 @@ templ chatRoomMain(c Chat) {
 							<input type="hidden" name="mentions" value="" data-mention-input/>
 							@chatComposeHelp()
 							@chatReplyBar()
-							@chatMentionPop(c)
+							@ChatMentionPop(c)
 							<div class="tg-compose-row">
 								@chatComposeOpen()
 								@chatAttach()
@@ -749,18 +749,30 @@ templ ChatPassword(c Chat) {
 	</details>
 }
 
-// chatMentionPop is the member list the composer offers after @. The page
-// script filters it as the name is typed and records each pick.
-templ chatMentionPop(c Chat) {
+// ChatMentionPop is the member list the composer offers after @. The page
+// script filters it as the name is typed and records each pick. While member
+// profiles are still being fetched, the script reloads it from the reload URL.
+templ ChatMentionPop(c Chat) {
 	if rows := c.MentionRows(); len(rows) > 0 {
-		<div class="tg-mention-pop" data-mention-pop hidden role="listbox" aria-label={ T(ctx, "ui2.chat.mention-members") }>
+		<div
+			class="tg-mention-pop"
+			data-mention-pop
+			hidden
+			role="listbox"
+			aria-label={ T(ctx, "ui2.chat.mention-members") }
+			if c.NamesPending {
+				data-mention-reload={ c.url("/groups/mention?group=" + c.Group.ID) }
+			}
+		>
 			for _, m := range rows {
-				<button class="tg-mention-opt" type="button" role="option" tabindex="-1" data-mention-pick={ c.mentionPickJSON(m) } data-mention-search={ chatMentionSearch(c.LabelOf(m.PK), m.PK) }>
+				<button class="tg-mention-opt" type="button" role="option" tabindex="-1" title={ m.PK } data-mention-pick={ c.mentionPickJSON(m) } data-mention-search={ chatMentionSearch(c.LabelOf(m.PK), m.PK) }>
 					@chatAvatar(m.PK, m.Name, c.avatarURL(m.PK), "xs")
-					<span class="tg-mention-name">{ c.LabelOf(m.PK) }</span>
-					if m.Name != "" {
+					<span class="tg-mention-text">
+						if m.Name != "" {
+							<span class="tg-mention-name">{ m.Name }</span>
+						}
 						<span class="tg-mention-key mono">{ m.PK }</span>
-					}
+					</span>
 				</button>
 			}
 		</div>

@@ -936,17 +936,52 @@ document.addEventListener('DOMContentLoaded', function () {
 		opts.forEach(function (o, j) { o.classList.toggle('on', j === i); o.setAttribute('aria-selected', j === i ? 'true' : 'false'); });
 		if (opts[i]) opts[i].scrollIntoView({ block: 'nearest' });
 	}
-	function mentionFilter(ta) {
+	// mentionFilter shows every member matching the typed name, keeping the
+	// member keyed keep highlighted when it still matches.
+	function mentionFilter(ta, keep) {
 		var pop = mentionPop(ta);
 		if (!pop) return;
-		var mq = mentionQuery(ta), n = 0;
+		var mq = mentionQuery(ta), at = 0;
 		pop.querySelectorAll('[data-mention-pick]').forEach(function (o) {
 			var s = o.getAttribute('data-mention-search'), k = s.lastIndexOf(' ');
-			o.hidden = !mq || n >= 8 || (s.slice(0, k).indexOf(mq.q) < 0 && s.slice(k + 1).indexOf(mq.q) !== 0);
-			if (!o.hidden) n++;
+			o.hidden = !mq || (s.slice(0, k).indexOf(mq.q) < 0 && s.slice(k + 1).indexOf(mq.q) !== 0);
 		});
-		pop.hidden = n === 0;
-		if (n) mentionMark(pop, 0);
+		var opts = mentionShown(pop);
+		pop.hidden = !opts.length;
+		if (pop.hidden) return;
+		if (keep) at = Math.max(0, opts.findIndex(function (o) { return mentionKey(o) === keep; }));
+		var vv = window.visualViewport, pane = ta.closest('.tg-main') || ta.form;
+		var room = ta.form.getBoundingClientRect().top - Math.max(vv ? vv.offsetTop : 0, pane.getBoundingClientRect().top) - 8;
+		pop.style.maxHeight = Math.max(132, Math.min(320, room)) + 'px';
+		mentionMark(pop, at);
+		mentionReload(ta);
+	}
+	function mentionKey(o) { return o && JSON.parse(o.getAttribute('data-mention-pick')).pk; }
+	// Member profiles arrive in the background. While some are missing the
+	// open list reloads, to show their names and pictures as they come.
+	function mentionReload(ta) {
+		var pop = mentionPop(ta), url = pop && pop.getAttribute('data-mention-reload');
+		if (!url || pop.reloading) return;
+		pop.reloading = true;
+		setTimeout(function () {
+			fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+				var t = document.createElement('template');
+				t.innerHTML = html;
+				var fresh = t.content.querySelector('[data-mention-pop]');
+				if (!fresh || mentionPop(ta) !== pop) return;
+				var keep = mentionKey(pop.querySelector('[data-mention-pick].on')), top = pop.scrollTop;
+				pop.innerHTML = fresh.innerHTML;
+				if (!fresh.hasAttribute('data-mention-reload')) pop.removeAttribute('data-mention-reload');
+				if (!pop.hidden) {
+					mentionFilter(ta, keep);
+					pop.scrollTop = top;
+				}
+			}).catch(function () {}).then(function () {
+				pop.reloading = false;
+				if (!pop.hidden) mentionReload(ta);
+			});
+		}, pop.reloaded ? 3000 : 0);
+		pop.reloaded = true;
 	}
 	function mentionPick(ta, o) {
 		var mq = mentionQuery(ta), pop = mentionPop(ta);
@@ -996,11 +1031,14 @@ document.addEventListener('DOMContentLoaded', function () {
 		e.preventDefault();
 		e.stopPropagation();
 	}, true);
+	// A press anywhere in the list keeps the composer focused, so dragging
+	// its scroll bar does not close it.
 	document.addEventListener('mousedown', function (e) {
-		var o = e.target.closest && e.target.closest('[data-mention-pick]');
-		if (!o) return;
+		var pop = e.target.closest && e.target.closest('[data-mention-pop]');
+		if (!pop) return;
 		e.preventDefault();
-		mentionPick(o.closest('form').querySelector('[data-enter-send]'), o);
+		var o = e.target.closest('[data-mention-pick]');
+		if (o) mentionPick(pop.closest('form').querySelector('[data-enter-send]'), o);
 	});
 	document.addEventListener('focusout', function (e) {
 		var pop = e.target.matches && e.target.matches('[data-enter-send]') && mentionPop(e.target);
