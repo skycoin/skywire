@@ -607,6 +607,10 @@
     <string name="wallet_verify_done">Portefeuille activé</string>
 
     <string name="wallet_restore_title">Restaurer le portefeuille</string>
+    <!-- Une même phrase sur deux pièces fiber signe les mêmes adresses sur les deux chaînes ; un nœud qui ment pour l’une peut montrer les sorties de l’autre. L’écran de restauration demande avant de réutiliser. -->
+    <string name="wallet_duplicate_title">Phrase déjà utilisée</string>
+    <string name="wallet_duplicate_body">Cette phrase est déjà utilisée par le portefeuille « %1$s » (%2$s). La même phrase sur deux pièces signe les mêmes adresses sur les deux chaînes, et un nœud qui ment pour l’une peut montrer les sorties de l’autre. Garder un portefeuille par phrase et le miroir à la place ?</string>
+    <string name="wallet_duplicate_confirm">Utiliser quand même</string>
     <string name="wallet_restore_progress">Mot %1$d sur %2$s</string>
     <string name="wallet_restore_paste">Coller la phrase entière</string>
     <string name="wallet_restore_pasted">Douze mots lus depuis le presse-papiers</string>
