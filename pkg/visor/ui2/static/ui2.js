@@ -2132,6 +2132,31 @@ document.addEventListener('DOMContentLoaded', function () {
 				.catch(function () { ringbackState(box, false); });
 		});
 	}
+	var rbAudio = null, rbBtn = null;
+	function rbReset() {
+		if (rbAudio) { rbAudio.pause(); rbAudio.currentTime = 0; rbAudio = null; }
+		if (rbBtn) {
+			rbBtn.querySelector('.mi').textContent = 'play_arrow';
+			rbBtn.querySelector('[data-ringback-label]').textContent = rbBtn.getAttribute('data-play');
+			rbBtn = null;
+		}
+	}
+	function rbPlay(box) {
+		var btn = box.querySelector('[data-ringback-play]'), a = new Audio(box.getAttribute('data-ringback-url') + '?t=' + Date.now());
+		rbReset();
+		rbAudio = a; rbBtn = btn;
+		btn.querySelector('.mi').textContent = 'stop';
+		btn.querySelector('[data-ringback-label]').textContent = btn.getAttribute('data-stop');
+		a.addEventListener('ended', function () { if (rbAudio === a) rbReset(); });
+		a.play().catch(function (err) { if (rbAudio === a) rbReset(); toast(err.message, true); });
+	}
+	// The sound stops when the panel closes or the page swaps it out.
+	document.addEventListener('toggle', function (e) {
+		if (rbBtn && e.target.open === false && e.target.contains(rbBtn)) rbReset();
+	}, true);
+	['htmx:beforeSwap', 'htmx:afterSettle'].forEach(function (n) {
+		document.addEventListener(n, function () { if (rbBtn && !rbBtn.isConnected) rbReset(); });
+	});
 	function ringbackState(box, set) {
 		box.querySelector('[data-ringback-state]').textContent = box.getAttribute(set ? 'data-ringback-set' : 'data-ringback-none');
 		box.querySelector('[data-ringback-play]').hidden = !set;
@@ -2142,6 +2167,7 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('change', function (e) {
 		var i = e.target;
 		if (!i.matches || !i.matches('[data-ringback-input]') || !i.files.length) return;
+		rbReset();
 		var box = i.closest('[data-ringback]'), f = i.files[0];
 		write(box.getAttribute('data-ringback-url'), 'PUT', f, f.type || 'application/octet-stream')
 			.then(function () { ringbackState(box, true); })
@@ -2152,8 +2178,9 @@ document.addEventListener('DOMContentLoaded', function () {
 		var box = e.target.closest && e.target.closest('[data-ringback]');
 		if (!box) return;
 		if (e.target.closest('[data-ringback-play]')) {
-			new Audio(box.getAttribute('data-ringback-url') + '?t=' + Date.now()).play().catch(function (err) { toast(err.message, true); });
+			if (rbBtn && box.contains(rbBtn)) rbReset(); else rbPlay(box);
 		} else if (e.target.closest('[data-ringback-clear]')) {
+			rbReset();
 			write(box.getAttribute('data-ringback-url'), 'DELETE', null)
 				.then(function () { ringbackState(box, false); })
 				.catch(function (err) { toast(err.message, true); });

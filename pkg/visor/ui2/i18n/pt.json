@@ -684,6 +684,7 @@
       "ringback-none": "Quem liga ouve um toque comum.",
       "ringback-pick": "Escolher um som",
       "ringback-play": "Tocar",
+      "ringback-stop": "Parar",
       "ringback-clear": "Remover",
       "join-pow": "Trabalho para entrar (bits)",
       "join-pow-help": "Quanta prova de trabalho uma entrada precisa fazer, o que freia entradas de spam. 0 é nenhuma.",

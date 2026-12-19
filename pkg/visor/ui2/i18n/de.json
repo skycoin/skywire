@@ -683,6 +683,7 @@
       "ringback-none": "Anrufer hören ein normales Klingeln.",
       "ringback-pick": "Ton wählen",
       "ringback-play": "Abspielen",
+      "ringback-stop": "Stoppen",
       "ringback-clear": "Entfernen",
       "join-pow": "Beitrittsarbeit (Bits)",
       "join-pow-help": "Wie viel Proof of Work ein Beitritt leisten muss, was Spam-Beitritte bremst. 0 heißt keine.",

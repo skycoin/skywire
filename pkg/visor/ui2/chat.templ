@@ -1000,7 +1000,7 @@ templ ChatSettings(c Chat) {
 							<span class="mi">file_upload</span>{ T(ctx, "ui2.chat.ringback-pick") }
 							<input type="file" accept="audio/*" hidden data-ringback-input/>
 						</label>
-						<button class="btn sm" type="button" data-ringback-play><span class="mi">play_arrow</span>{ T(ctx, "ui2.chat.ringback-play") }</button>
+						<button class="btn sm" type="button" data-ringback-play data-play={ T(ctx, "ui2.chat.ringback-play") } data-stop={ T(ctx, "ui2.chat.ringback-stop") }><span class="mi">play_arrow</span><span data-ringback-label>{ T(ctx, "ui2.chat.ringback-play") }</span></button>
 						<button class="btn sm" type="button" data-ringback-clear><span class="mi">delete</span>{ T(ctx, "ui2.chat.ringback-clear") }</button>
 					</div>
 				</div>
