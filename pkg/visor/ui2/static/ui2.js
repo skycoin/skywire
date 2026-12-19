@@ -2009,7 +2009,66 @@ document.addEventListener('DOMContentLoaded', function () {
 		r.btn.classList.remove('rec');
 		r.btn.querySelector('.mi').textContent = r.icon;
 		r.send = send;
+		if (r.meterStop) r.meterStop();
 		if (r.recorder.state !== 'inactive') r.recorder.stop();
+	}
+	// While it records, the message box gives way to the microphone level and
+	// the length so far, as the old skychat page showed them (87b8c8853).
+	function recMeterStart(r, stream) {
+		var row = r.btn.closest('.tg-compose-row');
+		if (!row) return;
+		var box = document.createElement('div'), cv = document.createElement('canvas'), time = document.createElement('span');
+		box.className = 'rec-meter';
+		time.className = 'rec-time';
+		time.textContent = '0:00';
+		box.appendChild(cv);
+		box.appendChild(time);
+		row.insertBefore(box, row.querySelector('textarea'));
+		var ac = null, an = null, buf = null, levels = [], peak = 0, last = 0, started = Date.now(), raf = 0;
+		try {
+			ac = new (window.AudioContext || window.webkitAudioContext)();
+			if (ac.state === 'suspended') ac.resume();
+			an = ac.createAnalyser();
+			an.fftSize = 1024;
+			an.smoothingTimeConstant = 0.4;
+			ac.createMediaStreamSource(stream).connect(an);
+			buf = new Uint8Array(an.fftSize);
+		} catch (err) { an = null; }
+		function frame() {
+			raf = requestAnimationFrame(frame);
+			var s = Math.floor((Date.now() - started) / 1000);
+			time.textContent = Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+			if (!an) return;
+			an.getByteTimeDomainData(buf);
+			var sum = 0;
+			for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
+			peak = Math.max(peak, Math.min(1, Math.pow(Math.sqrt(sum / buf.length) * 3.2, 0.7)));
+			var dpr = window.devicePixelRatio || 1, w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+			if (!w || !h) return;
+			if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+			var step = 5 * dpr, bar = 3 * dpr, min = 2 * dpr;
+			if (Date.now() - last >= 55) {
+				last = Date.now();
+				levels.push(peak);
+				peak = 0;
+				if (levels.length > w / step + 8) levels.shift();
+			}
+			var g = cv.getContext('2d');
+			g.clearRect(0, 0, w, h);
+			g.fillStyle = getComputedStyle(cv).color;
+			for (var j = levels.length - 1; j >= 0; j--) {
+				var x = w - (levels.length - j) * step, bh = Math.max(min, levels[j] * (h - min));
+				if (x + bar < 0) break;
+				g.fillRect(x, (h - bh) / 2, bar, bh);
+			}
+		}
+		frame();
+		r.meterStop = function () {
+			r.meterStop = null;
+			cancelAnimationFrame(raf);
+			box.remove();
+			if (ac) ac.close().catch(function () { /* already closed */ });
+		};
 	}
 	function recStart(btn) {
 		var kind = btn.getAttribute('data-record');
@@ -2037,6 +2096,7 @@ document.addEventListener('DOMContentLoaded', function () {
 				r.preview = v;
 			}
 			r.recorder.onstop = function () {
+				if (r.meterStop) r.meterStop();
 				stream.getTracks().forEach(function (t) { t.stop(); });
 				if (r.preview) { r.preview.srcObject = null; r.preview.remove(); }
 				if (!r.send || !chunks.length) return;
@@ -2046,6 +2106,7 @@ document.addEventListener('DOMContentLoaded', function () {
 			};
 			r.recorder.start(1000);
 			rec = r;
+			recMeterStart(r, stream);
 			btn.classList.add('rec');
 			btn.querySelector('.mi').textContent = 'stop';
 			btn.title = btn.getAttribute('data-record-stop') || btn.title;

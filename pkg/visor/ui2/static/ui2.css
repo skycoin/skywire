@@ -936,6 +936,10 @@ html[data-embed] main > .card { border: 0; box-shadow: none; padding: 4px 0; bor
 .tg-scan video { width: 100%; border-radius: 8px; }
 .tg-audio { width: 100%; max-width: 320px; }
 .tg-attach.rec { color: rgb(var(--rose)); }
+.rec-meter { flex: 1; min-width: 0; height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 18px; border-radius: 24px; border: 1px solid rgb(var(--rose)); background: var(--input-bg); color: rgb(var(--rose)); }
+.rec-meter canvas { flex: 1; min-width: 0; height: 28px; display: block; color: inherit; }
+.rec-time { font-size: 0.9em; font-variant-numeric: tabular-nums; }
+.tg-compose-row:has(> .rec-meter) > textarea { display: none; }
 .tg-join-catalog { align-self: flex-start; }
 .tg-panel-body { overflow-x: hidden; }
 .tg-panel-form .btn { width: auto; flex: none; }
@@ -1040,7 +1044,7 @@ main:has(.rtree) { max-width: 1600px; }
   .tg-compose:not(.tools):not(.composing) .tg-compose-row > :is(.tg-net, .tg-compose-open, .tg-attach:not(.rec)) { display: none; }
   .tg-compose.tools .tg-compose-row { flex-wrap: wrap; }
   .tg-compose-row > :is(.tg-net, .tg-compose-open, .tg-attach) { order: -1; }
-  .tg-compose.tools textarea { flex-basis: calc(100% - 54px); }
+  .tg-compose.tools :is(textarea, .rec-meter) { flex-basis: calc(100% - 54px); }
   .tg-net { width: auto; max-width: 120px; padding: 0 8px; }
   .tg-compose.composing .tg-compose-row > .tg-compose-tools { display: none; }
   .tg-compose.composing.tools .tg-compose-row { flex-wrap: nowrap; }
