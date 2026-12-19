@@ -207,6 +207,9 @@ func (hv *Hypervisor) ui2Auth(next http.Handler) http.Handler {
 func (hv *Hypervisor) ui2Ctx(r *http.Request) context.Context {
 	p := ui2.Page{Base: ui2.BaseFor(r.URL.Path), HVPK: hv.c.PK.Hex(), TPViz: hv.tpvizServer != nil,
 		Embed: ui2EmbedRequested(r), Wasm: ui2HypervisorWasm}
+	if hv.visor != nil {
+		p.CallPK = p.HVPK
+	}
 	p.Auth = hv.c.EnableAuth && hv.users != nil && hv.users.SessionLive(r)
 	var lang string
 	if c, err := r.Cookie(ui2.LangCookie); err == nil {

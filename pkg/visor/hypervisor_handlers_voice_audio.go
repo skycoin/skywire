@@ -3,7 +3,8 @@
 // The two routes that carry a call's AUDIO between the visor and the app that
 // started it, for a visor whose audio device belongs to that app rather than to
 // itself — Android, where nothing else can work (see pkg/skychat/call/bridge.go
-// and voiceAudioBridged in init_voice.go).
+// and voiceAudioBridged in init_voice.go). The ui2 page uses them too, on
+// Android and on a visor whose own device did not open (ui2.js, ?page=1).
 //
 //	POST /skychat/voice/mic      the app's microphone, streamed in
 //	GET  /skychat/voice/speaker  what the calls want played, streamed out
@@ -29,10 +30,12 @@
 package visor
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -67,7 +70,8 @@ func (hv *Hypervisor) voiceBridge(w http.ResponseWriter, r *http.Request, ctx *h
 		return nil
 	}
 	bridge := hv.visor.VoiceAudioBridge()
-	if bridge == nil {
+	// Off Android the bridge only stands in for a device that did not open.
+	if bridge == nil || (!voiceAudioBridged() && !bridge.Live()) {
 		httputil.WriteJSON(w, r, http.StatusServiceUnavailable,
 			map[string]string{"error": "this visor uses its own audio device"})
 		return nil
@@ -86,6 +90,10 @@ func (hv *Hypervisor) postVoiceMic() http.HandlerFunc {
 			return
 		}
 		defer func() { _ = r.Body.Close() }() //nolint:errcheck
+		if voiceAudioFromPage(r) && !hv.voiceAudioHold.pageHolds() {
+			writeVoiceAudioHeld(w, r)
+			return
+		}
 
 		rc := http.NewResponseController(w)
 		buf := make([]byte, skycall.FrameSamples*2*voiceAudioChunkFrames)
@@ -148,6 +156,12 @@ func (hv *Hypervisor) getVoiceSpeaker() http.HandlerFunc {
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 			return
 		}
+		held, release, ok := hv.voiceAudioHold.speaker(r.Context(), voiceAudioFromPage(r))
+		if !ok {
+			writeVoiceAudioHeld(w, r)
+			return
+		}
+		defer release()
 
 		rc := http.NewResponseController(w)
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -165,7 +179,7 @@ func (hv *Hypervisor) getVoiceSpeaker() http.HandlerFunc {
 
 		for {
 			select {
-			case <-r.Context().Done():
+			case <-held.Done():
 				return
 			case <-tick.C:
 			}
@@ -182,4 +196,67 @@ func (hv *Hypervisor) getVoiceSpeaker() http.HandlerFunc {
 			flusher.Flush()
 		}
 	})
+}
+
+// voiceAudioHolders keeps one bridged call's audio with one client. Two
+// clients pulling the speaker would each get half the frames and two pushing
+// the mic would interleave. The host app always wins over a browser page,
+// whose speaker stream it ends, and a second page is refused.
+type voiceAudioHolders struct {
+	mu   sync.Mutex
+	apps int
+	page *voicePageHold
+}
+
+// voicePageHold is the browser page that holds the audio.
+type voicePageHold struct{ cancel context.CancelFunc }
+
+// speaker claims playback for a page or an app. The returned context ends
+// when an app takes the audio from the page.
+func (h *voiceAudioHolders) speaker(ctx context.Context, page bool) (context.Context, func(), bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !page {
+		h.apps++
+		if h.page != nil {
+			h.page.cancel()
+			h.page = nil
+		}
+		return ctx, func() {
+			h.mu.Lock()
+			h.apps--
+			h.mu.Unlock()
+		}, true
+	}
+	if h.apps > 0 || h.page != nil {
+		return nil, nil, false
+	}
+	pctx, cancel := context.WithCancel(ctx)
+	hold := &voicePageHold{cancel: cancel}
+	h.page = hold
+	return pctx, func() {
+		h.mu.Lock()
+		if h.page == hold {
+			h.page = nil
+		}
+		h.mu.Unlock()
+		cancel()
+	}, true
+}
+
+// pageHolds reports whether a page holds playback, which a page's microphone
+// needs before it is taken.
+func (h *voiceAudioHolders) pageHolds() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.page != nil
+}
+
+// voiceAudioFromPage reports whether ui2.js sent the request rather than the
+// host app.
+func voiceAudioFromPage(r *http.Request) bool { return r.URL.Query().Get("page") == "1" }
+
+func writeVoiceAudioHeld(w http.ResponseWriter, r *http.Request) {
+	httputil.WriteJSON(w, r, http.StatusConflict,
+		map[string]string{"error": "another client holds this visor's call audio"})
 }

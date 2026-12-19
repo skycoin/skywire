@@ -41,6 +41,9 @@ type pageHost struct{}
 
 func (pageHost) PageContext(r *http.Request) context.Context {
 	p := ui2.Page{Base: ui2.BaseFor(r.URL.Path), Skychat: true, Embed: chatpage.EmbedRequested(r)}
+	if pairEnable {
+		p.CallPK = pagePK()
+	}
 	var lang string
 	if c, err := r.Cookie(ui2.LangCookie); err == nil {
 		lang = c.Value

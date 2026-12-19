@@ -616,7 +616,8 @@
         "busy": "Der Gesprächspartner ist besetzt",
         "no-answer": "Keine Antwort",
         "failed": "Anruf fehlgeschlagen"
-      }
+      },
+      "audio-resume": "Anruf-Ton einschalten"
     }
   },
   "ui2": {

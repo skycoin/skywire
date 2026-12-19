@@ -617,7 +617,8 @@
         "busy": "O contato está ocupado",
         "no-answer": "Sem resposta",
         "failed": "A chamada falhou"
-      }
+      },
+      "audio-resume": "Ativar o som da chamada"
     }
   },
   "ui2": {

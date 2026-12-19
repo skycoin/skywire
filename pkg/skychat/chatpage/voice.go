@@ -13,6 +13,7 @@ import (
 // VoiceRoutes are the voice strip's URLs under visors/<pk>/, served by Voice.
 var VoiceRoutes = []Route{
 	{http.MethodGet, "chat/voice", ""},
+	{http.MethodGet, "chat/voice/ring", "ring"},
 	{http.MethodPost, "chat/voice/call", "call"},
 	{http.MethodPost, "chat/voice/answer", "answer"},
 	{http.MethodPost, "chat/voice/decline", "decline"},
@@ -80,6 +81,15 @@ func (s *Server) Voice(w http.ResponseWriter, r *http.Request, op string, t Targ
 	v := voiceFrom(r, t.PK)
 	if !t.Voice {
 		v.Off = true
+	}
+	if op == "ring" {
+		if !v.Off {
+			v = VoiceState(t.Visor, v)
+		}
+		s.render(w, r, ui2.ChatVoicePopup(v))
+		return
+	}
+	if v.Off {
 		s.render(w, r, ui2.ChatVoice(v))
 		return
 	}

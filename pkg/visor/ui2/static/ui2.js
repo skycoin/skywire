@@ -2023,8 +2023,22 @@ document.addEventListener('DOMContentLoaded', function () {
 			var chunks = [], started = new Date();
 			var r = { btn: btn, icon: btn.querySelector('.mi').textContent, send: false, recorder: new MediaRecorder(stream, { mimeType: codec.mime }) };
 			r.recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+			// A video message shows the camera while it records.
+			if (kind === 'video') {
+				var v = document.createElement('video');
+				v.className = 'rec-preview';
+				v.muted = true;
+				v.autoplay = true;
+				v.playsInline = true;
+				v.setAttribute('playsinline', '');
+				v.srcObject = stream;
+				document.body.appendChild(v);
+				v.play().catch(function () { /* autoplay of a muted video is allowed */ });
+				r.preview = v;
+			}
 			r.recorder.onstop = function () {
 				stream.getTracks().forEach(function (t) { t.stop(); });
+				if (r.preview) { r.preview.srcObject = null; r.preview.remove(); }
 				if (!r.send || !chunks.length) return;
 				var stamp = started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
 				var name = (kind === 'video' ? 'video-' : 'voice-') + stamp + '.' + codec.ext;
@@ -2294,6 +2308,277 @@ document.addEventListener('DOMContentLoaded', function () {
 		var c = document.querySelector('canvas[data-voice-levels]');
 		if (c) draw(c);
 	});
+})();
+
+// Calls ring on every page: #voice-ring polls the visor's ringing calls, plays
+// a ring and notifies. While a call is up on a visor whose audio device is the
+// page (an Android visor with no host app attached), the page carries the
+// call's microphone and speaker through api/voice-audio.
+(function () {
+	'use strict';
+	var Ctx = window.AudioContext || window.webkitAudioContext;
+	var ac = null;
+	// A context made without a user gesture starts suspended (the autoplay
+	// policy), so every gesture resumes it.
+	function audioContext() {
+		if (!ac && Ctx) ac = new Ctx();
+		if (ac && ac.state === 'suspended') ac.resume().catch(function () { /* waits for a gesture */ });
+		return ac;
+	}
+	['pointerdown', 'keydown', 'touchend'].forEach(function (t) {
+		document.addEventListener(t, function (e) {
+			// Call and Answer make the context inside their gesture.
+			if (e.target.closest && e.target.closest('#voice-ring, [hx-post*="chat/voice/"]')) audioContext();
+			if (ac && ac.state === 'suspended') ac.resume().catch(function () { /* not allowed yet */ });
+		}, true);
+	});
+
+	var ringing = null, notes = {};
+	function ringStart() {
+		if (ringing) return;
+		var c = audioContext(), on = true;
+		function burst() {
+			if (!on || !c) return;
+			[0, 0.6].forEach(function (at) {
+				var t0 = c.currentTime + at, g = c.createGain();
+				g.gain.value = 0.1;
+				g.connect(c.destination);
+				[400, 450].forEach(function (f) {
+					var o = c.createOscillator();
+					o.frequency.value = f;
+					o.connect(g);
+					o.start(t0);
+					o.stop(t0 + 0.4);
+				});
+			});
+		}
+		burst();
+		var t = setInterval(burst, 3000);
+		ringing = function () { on = false; clearInterval(t); };
+	}
+	function ringStop() {
+		if (ringing) { ringing(); ringing = null; }
+		Object.keys(notes).forEach(function (id) { if (notes[id]) notes[id].close(); delete notes[id]; });
+	}
+	function notify(row) {
+		var id = row.getAttribute('data-voice-ring-id');
+		if (id in notes) return;
+		notes[id] = null;
+		if (!window.Notification || Notification.permission !== 'granted') return;
+		try {
+			var n = new Notification(row.querySelector('.small').textContent, {
+				body: row.getAttribute('data-voice-ring-from') || '', tag: 'voice-' + id, requireInteraction: true
+			});
+			n.onclick = function () { window.focus(); n.close(); };
+			notes[id] = n;
+		} catch (_) { /* a browser that notifies only from a service worker */ }
+	}
+	function settle(box) {
+		var rows = box ? box.querySelectorAll('[data-voice-ring-id]') : [];
+		if (rows.length) {
+			ringStart();
+			rows.forEach(notify);
+		} else {
+			ringStop();
+		}
+		audioSync();
+	}
+
+	var busy = false, idleUntil = 0;
+	function poll() {
+		var box = document.getElementById('voice-ring');
+		if (!box || busy || Date.now() < idleUntil) return;
+		busy = true;
+		fetch(box.getAttribute('data-voice-ring-url'), { credentials: 'same-origin', headers: { 'HX-Request': 'true' } })
+			.then(function (r) { return r.ok ? r.text() : ''; })
+			.then(function (html) {
+				busy = false;
+				var t = document.createElement('div');
+				t.innerHTML = html;
+				var next = t.querySelector('#voice-ring'), cur = document.getElementById('voice-ring');
+				if (!cur) return;
+				// No voice, or a page behind a login: ask again later.
+				if (!next || next.hasAttribute('data-voice-off')) { idleUntil = Date.now() + 30000; return; }
+				if (cur.innerHTML !== next.innerHTML || cur.hidden !== next.hidden) {
+					cur.replaceWith(next);
+					if (window.htmx) window.htmx.process(next);
+					cur = next;
+				}
+				settle(cur);
+			})
+			.catch(function () { busy = false; });
+	}
+	setInterval(poll, 2000);
+	document.addEventListener('DOMContentLoaded', poll);
+	document.addEventListener('htmx:afterRequest', function (e) {
+		var b = e.detail.elt;
+		if (!b || !b.closest || !b.closest('#voice-ring')) return;
+		// The call stays on this page: a page loaded after the Answer click
+		// could not start its sound until another gesture.
+		ringStop();
+		idleUntil = 0;
+		poll();
+	});
+
+	// Call audio through the page. The visor streams 48 kHz mono int16 PCM
+	// (pkg/skychat/call/bridge.go); the page converts to and from its own rate.
+	var bridgeRate = 48000, link = null;
+	function audioSync() {
+		var el = document.querySelector('[data-voice-audio]'), id = el && el.getAttribute('data-voice-call');
+		if (link && link.id === id) return;
+		if (link) { link.stop(); link = null; }
+		if (id) link = audioLink(id, el.getAttribute('data-voice-audio'));
+	}
+	document.addEventListener('htmx:afterSettle', audioSync);
+	document.addEventListener('DOMContentLoaded', audioSync);
+	// A page loaded during a call has no gesture to start its sound with, as
+	// Firefox requires, so it offers a button. Any click resumes the context.
+	var resume = null;
+	setInterval(function () {
+		var want = !!(link && window.ui2CallAudio && window.ui2CallAudio.state === 'playing' && ac && ac.state !== 'running');
+		if (want && !resume) {
+			var box = document.getElementById('voice-ring');
+			resume = document.createElement('button');
+			resume.type = 'button';
+			resume.className = 'btn primary voice-audio-resume';
+			resume.textContent = box ? box.getAttribute('data-voice-audio-resume') : '';
+			document.body.appendChild(resume);
+		} else if (!want && resume) {
+			resume.remove();
+			resume = null;
+		}
+	}, 500);
+
+	function resampler(from, to) {
+		var step = from / to, pos = 0, prev = 0;
+		return function (inp) {
+			var out = [], n = inp.length;
+			while (pos < n) {
+				var i = Math.floor(pos), f = pos - i, a = i === 0 ? prev : inp[i - 1];
+				out.push(a + (inp[i] - a) * f);
+				pos += step;
+			}
+			pos -= n;
+			if (n) prev = inp[n - 1];
+			return out;
+		};
+	}
+	function rms(a) {
+		var s = 0;
+		for (var i = 0; i < a.length; i++) s += a[i] * a[i];
+		return a.length ? Math.sqrt(s / a.length) : 0;
+	}
+
+	// window.ui2CallAudio reports the page's side of the call for debugging.
+	function audioLink(id, base) {
+		var st = window.ui2CallAudio = { call: id, state: 'probing', rx: 0, tx: 0, rxBytes: 0, txBytes: 0, error: '' };
+		var live = true, abort = new AbortController(), stream = null, nodes = [];
+		function stop() {
+			live = false;
+			abort.abort();
+			if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+			nodes.forEach(function (n) { n.disconnect(); });
+			if (st.state !== 'visor-device') st.state = 'stopped';
+		}
+		fetch(base + '/speaker?page=1', { credentials: 'same-origin', signal: abort.signal })
+			.then(function (r) {
+				if (!r.ok || !r.body) {
+					// 503: the visor opens its own device. 409: an app holds it.
+					st.state = 'visor-device';
+					st.error = 'speaker ' + r.status;
+					return;
+				}
+				var c = audioContext();
+				if (!c) { st.error = 'no Web Audio'; abort.abort(); return; }
+				st.state = 'playing';
+				play(c, r.body.getReader());
+				capture(c);
+			})
+			.catch(function (err) { if (live) { st.state = 'failed'; st.error = String(err); } });
+
+		function play(c, reader) {
+			var queue = [], held = 0, carry = null, toPage = resampler(bridgeRate, c.sampleRate);
+			var out = c.createScriptProcessor(2048, 1, 1);
+			out.onaudioprocess = function (e) {
+				var dst = e.outputBuffer.getChannelData(0), k = 0;
+				// More than 0.4 s behind is latency the call never wins back.
+				while (held > c.sampleRate * 0.4 && queue.length > 1) held -= queue.shift().length;
+				while (k < dst.length && queue.length) {
+					var q = queue[0], m = Math.min(q.length, dst.length - k);
+					dst.set(q.subarray(0, m), k);
+					k += m;
+					held -= m;
+					if (m === q.length) queue.shift(); else queue[0] = q.subarray(m);
+				}
+				dst.fill(0, k);
+				st.rx = rms(dst);
+			};
+			out.connect(c.destination);
+			nodes.push(out);
+			(function read() {
+				reader.read().then(function (r) {
+					if (r.done || !live) { if (live) { st.state = 'ended'; stop(); } return; }
+					var b = r.value;
+					st.rxBytes += b.length;
+					if (carry !== null) { var j = new Uint8Array(b.length + 1); j[0] = carry; j.set(b, 1); b = j; carry = null; }
+					if (b.length % 2) { carry = b[b.length - 1]; b = b.subarray(0, b.length - 1); }
+					var dv = new DataView(b.buffer, b.byteOffset, b.length), f = new Float32Array(b.length / 2);
+					for (var i = 0; i < f.length; i++) f[i] = dv.getInt16(i * 2, true) / 32768;
+					var s = Float32Array.from(toPage(f));
+					queue.push(s);
+					held += s.length;
+					read();
+				}).catch(function (err) { if (live) { st.state = 'ended'; st.error = String(err); stop(); } });
+			})();
+		}
+
+		function capture(c) {
+			if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { st.error = 'no microphone API (needs https or localhost)'; return; }
+			navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
+				.then(function (s) {
+					if (!live) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+					stream = s;
+					var src = c.createMediaStreamSource(s), proc = c.createScriptProcessor(2048, 1, 1), toVisor = resampler(c.sampleRate, bridgeRate);
+					var pending = [], sending = false, token = '', tokenAt = 0;
+					proc.onaudioprocess = function (e) {
+						var inp = e.inputBuffer.getChannelData(0);
+						st.tx = rms(inp);
+						e.outputBuffer.getChannelData(0).fill(0);
+						pending = pending.concat(toVisor(inp));
+						if (pending.length > bridgeRate) pending = pending.slice(pending.length - bridgeRate);
+					};
+					src.connect(proc);
+					proc.connect(c.destination);
+					nodes.push(src, proc);
+					function csrf() {
+						if (token && Date.now() - tokenAt < 20000) return Promise.resolve(token);
+						return fetch('api/csrf', { credentials: 'same-origin' })
+							.then(function (r) { return r.json(); })
+							.then(function (j) { token = j.csrf_token || ''; tokenAt = Date.now(); return token; });
+					}
+					// A page cannot stream a request body in every browser, so the
+					// microphone goes up as a short POST every 100 ms.
+					var timer = setInterval(function () {
+						if (!live) { clearInterval(timer); return; }
+						if (sending || !pending.length) return;
+						var b = new ArrayBuffer(pending.length * 2), dv = new DataView(b);
+						pending.forEach(function (v, i) { dv.setInt16(i * 2, Math.max(-32768, Math.min(32767, Math.round(v * 32767))), true); });
+						pending = [];
+						sending = true;
+						csrf().then(function (tk) {
+							return fetch(base + '/mic?page=1', { method: 'POST', credentials: 'same-origin', signal: abort.signal,
+								headers: { 'X-CSRF-Token': tk, 'Content-Type': 'application/octet-stream' }, body: b });
+						}).then(function (r) {
+							sending = false;
+							if (r.ok) st.txBytes += b.byteLength;
+							else if (r.status === 409) { st.error = 'mic 409'; stop(); }
+						}).catch(function (err) { sending = false; if (live) st.error = String(err); });
+					}, 100);
+				})
+				.catch(function (err) { st.error = 'microphone: ' + err.message; });
+		}
+		return { id: id, stop: stop };
+	}
 })();
 
 // Push alerts: "Notify this device" subscribes this browser as the Angular

@@ -80,6 +80,9 @@ templ Layout(title string) {
 			<main>
 				{ children... }
 			</main>
+			if From(ctx).CallPK != "" {
+				<div id="voice-ring" class="voice-ring" hidden data-voice-ring-url={ VisorURL(From(ctx).CallPK, "chat/voice/ring") } data-voice-audio-resume={ T(ctx, "skychat.voice.audio-resume") }></div>
+			}
 			<div id="toast" role="status"></div>
 		</body>
 	</html>

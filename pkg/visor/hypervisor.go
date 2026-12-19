@@ -66,6 +66,9 @@ type Hypervisor struct {
 
 	// links holds goodbyes and call back outcomes, see visorState.
 	links linkTable
+	// voiceAudioHold says who streams a bridged call's audio, an app or a page
+	// (hypervisor_handlers_voice_audio.go).
+	voiceAudioHold voiceAudioHolders
 	// dialBack replaces callBack in tests.
 	dialBack func(context.Context, cipher.PubKey) dialBackResult
 

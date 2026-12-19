@@ -29,7 +29,7 @@ templ ChatVoice(v Voice) {
 				</div>
 			}
 			if v.Call != "" {
-				<div class="voice-row incall">
+				<div class="voice-row incall" data-voice-call={ v.Call } data-voice-audio={ v.audioURL() }>
 					<span class="mi">graphic_eq</span>
 					<span class="mono small" data-voice-secs={ itoa(int(v.Secs)) }>{ voiceClock(v.Secs) }</span>
 					<canvas class="voice-meter" width="360" height="44" data-voice-levels={ v.levelsURL() } title={ T(ctx, "skychat.voice.viz-levels") }></canvas>
@@ -56,6 +56,35 @@ templ ChatVoice(v Voice) {
 					} else {
 						<button class="btn sm" type="button" hx-post={ v.url("/call") } hx-vals={ jsonVals(v.vals(nil)) } hx-include="#chat-form [name=to]" hx-target="#chat-voice" hx-swap="outerHTML" title={ T(ctx, "skychat.voice.call-tip") }><span class="mi">call</span>{ T(ctx, "skychat.voice.call") }</button>
 					}
+				</div>
+			}
+		</div>
+	}
+}
+
+// ChatVoicePopup is the call popup on every page, so a call rings wherever the
+// operator is. ui2.js polls it, plays the ring and keeps call audio going.
+templ ChatVoicePopup(v Voice) {
+	if v.Off {
+		<div id="voice-ring" class="voice-ring" hidden data-voice-off data-voice-ring-url={ v.url("/ring") }></div>
+	} else {
+		<div id="voice-ring" class="voice-ring" hidden?={ len(v.Incoming) == 0 && v.Call == "" } data-voice-ring-url={ v.url("/ring") } data-voice-audio-resume={ T(ctx, "skychat.voice.audio-resume") }>
+			for _, c := range v.Incoming {
+				<div class="voice-row ring" role="alertdialog" data-voice-ring-id={ c.ID } data-voice-ring-from={ c.From }>
+					<span class="mi">ring_volume</span>
+					<span class="small">{ T(ctx, "skychat.voice.incoming") }</span>
+					<span class="mono small pk-text" data-label-for={ c.From }>{ c.From }</span>
+					<span class="spacer"></span>
+					<button class="btn sm primary" type="button" data-voice-ring-answer hx-post={ v.url("/answer") } hx-vals={ jsonVals(map[string]string{"call_id": c.ID}) } hx-swap="none"><span class="mi">call</span>{ T(ctx, "skychat.voice.answer") }</button>
+					<button class="btn sm warn" type="button" data-voice-ring-decline hx-post={ v.url("/decline") } hx-vals={ jsonVals(map[string]string{"call_id": c.ID}) } hx-swap="none">{ T(ctx, "skychat.voice.decline") }</button>
+				</div>
+			}
+			if v.Call != "" {
+				<div class="voice-row incall" data-voice-call={ v.Call } data-voice-audio={ v.audioURL() }>
+					<span class="mi">graphic_eq</span>
+					<span class="small">{ T(ctx, "skychat.voice.connected") }</span>
+					<span class="spacer"></span>
+					<button class="btn sm warn" type="button" hx-post={ v.url("/hangup") } hx-vals={ jsonVals(map[string]string{"call_id": v.Call}) } hx-swap="none" data-voice-ring-hangup title={ T(ctx, "skychat.voice.hangup-tip") }><span class="mi">call_end</span>{ T(ctx, "skychat.voice.hangup") }</button>
 				</div>
 			}
 		</div>
