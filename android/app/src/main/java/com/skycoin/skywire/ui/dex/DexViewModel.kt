@@ -13,6 +13,7 @@ import com.skycoin.skywire.api.DexProduct
 import com.skycoin.skywire.api.DexPurchase
 import com.skycoin.skywire.api.MarketStatus
 import com.skycoin.skywire.api.SkydexApi
+import com.skycoin.skywire.api.SkydexException
 import com.skycoin.skywire.api.VisorApi
 import com.skycoin.skywire.core.AppPreferences
 import com.skycoin.skywire.core.CoreServiceState
@@ -282,13 +283,13 @@ class DexViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelOrder(order: DexOrder) = cancel(order.id) {
         val reply = skydex.cancelOrder(base(), order.id)
-        notice(reply.message.ifEmpty { text(R.string.dex_order_canceled) })
+        notice(skydex.messageText(reply).ifEmpty { text(R.string.dex_order_canceled) })
         refreshOrders()
     }
 
     fun cancelListing(listing: DexListing) = cancel(listing.id) {
         val reply = skydex.cancelListing(base(), listing.id)
-        notice(reply.message.ifEmpty { text(R.string.dex_offer_canceled) })
+        notice(skydex.messageText(reply).ifEmpty { text(R.string.dex_offer_canceled) })
         val fresh = skydex.listings(base())
         mutable.update { it.copy(listings = fresh) }
     }
@@ -401,7 +402,7 @@ class DexViewModel(app: Application) : AndroidViewModel(app) {
      * every call then fails. Dial the same market again, at most every 20 s.
      */
     private suspend fun redial(e: Exception): Boolean {
-        if (!DROPPED.containsMatchIn(e.message.orEmpty())) return false
+        if (!DROPPED.containsMatchIn(englishMessage(e))) return false
         val url = mutable.value.uiUrl ?: return false
         val pk = mutable.value.market?.marketPk?.takeIf { it.isNotEmpty() } ?: return false
         val now = System.currentTimeMillis()
@@ -427,9 +428,8 @@ class DexViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 block()
             } catch (e: Exception) {
-                val message = e.message.orEmpty()
-                mutable.update { it.copy(actionError = message) }
-                if (REGISTER.containsMatchIn(message)) mutable.update { it.copy(tab = DexTab.SETTINGS) }
+                mutable.update { it.copy(actionError = e.message.orEmpty()) }
+                if (REGISTER.containsMatchIn(englishMessage(e))) mutable.update { it.copy(tab = DexTab.SETTINGS) }
                 if (redial(e)) notice(text(R.string.dex_reconnected))
             } finally {
                 mutable.update { it.copy(working = false) }
@@ -552,6 +552,9 @@ class DexViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun text(id: Int): String = getApplication<Application>().getString(id)
+
+    /** The market's English wording, which [REGISTER] and [DROPPED] are written against. */
+    private fun englishMessage(e: Exception): String = (e as? SkydexException)?.englishMessage ?: e.message.orEmpty()
 
     private companion object {
         const val KEY_RECENTS = "dex_recent_markets"

@@ -129,6 +129,33 @@ class SkychatClient(val http: SkychatHttp) {
         http.delete("/group/$gid/message?ts=${enc(tsNano)}")
     }
 
+    /** An admin deletes another member's message for everyone (`?sender=`, #6386). */
+    suspend fun groupRemoveMessage(gid: String, tsNano: String, sender: String) {
+        http.delete("/group/$gid/message?ts=${enc(tsNano)}&sender=${enc(sender)}")
+    }
+
+    /** One group with its pins, which the `GET /group` list leaves out. */
+    suspend fun group(gid: String): GroupInfo = decodeGroupAnswer(http.get("/group/$gid"))
+
+    /** Pin or unpin the message [sender] posted at [tsNano], written as digits so no precision is lost. */
+    suspend fun groupPin(gid: String, sender: String, tsNano: String, pin: Boolean): GroupInfo {
+        val ts = tsNano.filter { it.isDigit() }.ifEmpty { "0" }
+        val body = "{\"sender\":${kotlinx.serialization.json.JsonPrimitive(sender)},\"ts\":$ts,\"pin\":$pin}"
+        return decodeGroupAnswer(http.post("/group/$gid/pin", body, slowPeer = true))
+    }
+
+    /** Change one member right, the slow mode (`off`, `10s` … `1h`), or both. */
+    suspend fun groupPermissions(gid: String, set: Map<String, Boolean>?, slowMode: String?): GroupInfo = decodeGroupAnswer(
+        http.post(
+            "/group/$gid/permissions",
+            obj {
+                set?.let { s -> putJsonObject("set") { s.forEach { (k, v) -> put(k, v) } } }
+                slowMode?.let { put("slow_mode", it) }
+            },
+            slowPeer = true,
+        ),
+    )
+
     suspend fun createGroup(name: String, kind: String, peerBackfill: Boolean?, listed: Boolean?): GroupCreated =
         decode(
             GroupCreated.serializer(),

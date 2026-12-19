@@ -79,6 +79,15 @@ sealed interface UpdateStatus {
     data class Failed(val reason: String) : UpdateStatus
 }
 
+/** The work that has the core stopped, which decides what the Identity card says meanwhile. */
+enum class SettingsBusyWork {
+    /** A replaced key, a new identity or a restored backup: the visor comes back as another key. */
+    IdentityChange,
+
+    /** A backup: the same key, stopped only so the group state is copied whole. */
+    Backup,
+}
+
 /** Everything the Settings tab renders. */
 data class SettingsUiState(
     val coreState: CoreState = CoreState.Stopped,
@@ -116,13 +125,15 @@ data class SettingsUiState(
     val revealUpdate: Boolean = false,
     /** From the running visor's own summary; empty while the core is down. */
     val coreVersion: String = "",
-    /** An identity operation is in flight; the core is coming down and back. */
-    val busy: Boolean = false,
+    /** What has the core down and back right now, or null when nothing does. */
+    val busyWork: SettingsBusyWork? = null,
     /** One-shot feedback for the snackbar. */
     val message: String? = null,
 ) {
     /** No config yet — the core has never successfully generated one. */
     val hasIdentity: Boolean get() = publicKey.isNotEmpty()
+
+    val busy: Boolean get() = busyWork != null
 }
 
 /**
@@ -589,7 +600,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun backup(uri: Uri) = action {
         val app = getApplication<Application>()
-        mutable.update { it.copy(busy = true) }
+        mutable.update { it.copy(busyWork = SettingsBusyWork.Backup) }
         val staged = withContext(Dispatchers.IO) { File.createTempFile("backup", ".zip", app.cacheDir) }
         try {
             withCoreStopped { config.writeBackup(staged) }
@@ -600,7 +611,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             mutable.update { it.copy(message = app.getString(R.string.settings_backup_done)) }
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { staged.delete() }
-            mutable.update { it.copy(busy = false) }
+            mutable.update { it.copy(busyWork = null) }
         }
     }
 
@@ -809,7 +820,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
      * cancelled, but the work is not — only the message is lost.
      */
     private fun identityAction(successMessage: Int, block: suspend () -> String) = action {
-        mutable.update { it.copy(busy = true) }
+        mutable.update { it.copy(busyWork = SettingsBusyWork.IdentityChange) }
         try {
             withCoreStopped(block)
             // The API client caches this visor's key for the life of the
@@ -820,7 +831,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(message = getApplication<Application>().getString(successMessage))
             }
         } finally {
-            mutable.update { it.copy(busy = false) }
+            mutable.update { it.copy(busyWork = null) }
         }
     }
 

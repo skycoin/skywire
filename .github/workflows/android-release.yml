@@ -113,12 +113,26 @@ jobs:
             git status --porcelain
             exit 1
           fi
-          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" make android-mobile-ndk
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" make android-mobile-ndk android-mobile-ndk-arm
 
       - name: Decode keystore
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      # The 32-bit ARM APK first, moved aside, because assembleRelease writes
+      # every ABI to the same app-release.apk.
+      - name: Assemble signed 32-bit ARM APK
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          make android-apk APK_ABIS=armeabi-v7a \
+            APK_VERSION="${{ steps.version.outputs.name }}" \
+            ANDROID_JAVA_HOME="$JAVA_HOME"
+          mv android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/app-release-armeabi-v7a.apk"
 
       # Through make, so these are the same commands a maintainer runs locally.
       # ANDROID_JAVA_HOME points at the runner's JDK instead of the Makefile's
@@ -130,7 +144,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          make android-apk android-aab \
+          make android-apk android-aab AAB_ABIS=arm64-v8a,armeabi-v7a \
             APK_VERSION="${{ steps.version.outputs.name }}" \
             ANDROID_JAVA_HOME="$JAVA_HOME"
 
@@ -169,12 +183,23 @@ jobs:
           mv "$aab" "$out.aab"
           sha256sum "$out.apk" > "$out.apk.sha256"
           sha256sum "$out.aab" > "$out.aab.sha256"
+          arm="$RUNNER_TEMP/app-release-armeabi-v7a.apk"
+          "$signer" verify --print-certs "$arm" >/dev/null \
+            || { echo "::error::32-bit ARM APK is not signed"; exit 1; }
+          arm_size=$(wc -c < "$arm" | tr -d '[:space:]')
+          echo "32-bit ARM APK: $arm_size bytes (budget $apk_max)"
+          [ "$arm_size" -le "$apk_max" ] \
+            || { echo "::error::32-bit ARM APK is $arm_size bytes, over the $apk_max-byte budget"; exit 1; }
+          arm_out="skywire-${{ steps.version.outputs.name }}-armeabi-v7a"
+          mv "$arm" "$arm_out.apk"
+          sha256sum "$arm_out.apk" > "$arm_out.apk.sha256"
 
       - name: Publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           out="skywire-${{ steps.version.outputs.name }}-arm64-v8a"
+          arm_out="skywire-${{ steps.version.outputs.name }}-armeabi-v7a"
           # A full release, not a pre-release: the app's updater skips
           # pre-releases, so one would reach no phone until someone flipped the
           # flag by hand. --latest=false keeps the desktop `v*` release as the
@@ -194,7 +219,8 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "Skywire Mobile ${{ steps.version.outputs.name }}" \
             "${args[@]}" \
-            "$out.apk" "$out.apk.sha256" "$out.aab" "$out.aab.sha256"
+            "$out.apk" "$out.apk.sha256" "$out.aab" "$out.aab.sha256" \
+            "$arm_out.apk" "$arm_out.apk.sha256"
 
   # Once the GitHub release is out: stamps this tag's version for F-Droid,
   # builds it the way F-Droid's update bot and build server will, signs that

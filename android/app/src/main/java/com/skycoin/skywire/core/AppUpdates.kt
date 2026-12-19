@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
@@ -64,6 +65,10 @@ object AppUpdates {
 
     /** GitHub rejects an API request that does not say who is asking. */
     private const val USER_AGENT = "skywire-android"
+
+    /** The ABI each release APK names: skywire-X.Y.Z-arm64-v8a.apk and skywire-X.Y.Z-armeabi-v7a.apk. */
+    internal const val APK_ABI_ARM64 = "arm64"
+    internal const val APK_ABI_ARM32 = "armeabi-v7a"
 
     /** How long a check stands before the screen asks again on its own. */
     val CHECK_INTERVAL_MS = TimeUnit.HOURS.toMillis(6)
@@ -134,7 +139,7 @@ object AppUpdates {
     }.getOrNull()?.let(::versionOf)
 
     /**
-     * The newest published release carrying an arm64 APK, or null when there
+     * The newest published release carrying an APK for this device, or null when there
      * is none newer than what is installed.
      *
      * Deliberately not `/releases/latest`: that is the newest release of the
@@ -159,7 +164,7 @@ object AppUpdates {
                 if (!response.isSuccessful) error("GitHub answered ${response.code}")
                 response.body.string()
             }
-            selectUpdate(body, installed)
+            selectUpdate(body, installed, deviceApkAbi())
         }.onFailure { Log.w(TAG, "release check failed", it) }
     }
 
@@ -170,12 +175,12 @@ object AppUpdates {
      * releases is newest. Kept separate from the request so it can be tested
      * against a fixture instead of against GitHub.
      */
-    internal fun selectUpdate(body: String, installed: Version): Release? =
+    internal fun selectUpdate(body: String, installed: Version, apkAbi: String = APK_ABI_ARM64): Release? =
         json.decodeFromString<List<GhRelease>>(body)
             .asSequence()
             .filterNot { it.draft || it.prerelease }
             .filter(::isMobileRelease)
-            .mapNotNull(::toRelease)
+            .mapNotNull { toRelease(it, apkAbi) }
             .filter { it.version > installed }
             .maxByOrNull { it.version }
 
@@ -233,11 +238,18 @@ object AppUpdates {
     /** "Skywire Mobile", as a phrase on word boundaries - see [isMobileRelease]. */
     private val MOBILE_TITLE = Regex("\\bskywire\\s+mobile\\b", RegexOption.IGNORE_CASE)
 
-    /** A GitHub release becomes ours only if it has an APK we can install. */
-    private fun toRelease(gh: GhRelease): Release? {
+    /**
+     * The APK name part for this device: 32-bit ARM when it has no 64-bit ABI, which is
+     * the case on TV boxes with a 32-bit userland over a 64-bit kernel.
+     */
+    private fun deviceApkAbi(): String =
+        if (Build.SUPPORTED_64_BIT_ABIS.isEmpty()) APK_ABI_ARM32 else APK_ABI_ARM64
+
+    /** A GitHub release becomes ours only if it has an APK for [apkAbi] we can install. */
+    private fun toRelease(gh: GhRelease, apkAbi: String): Release? {
         val version = versionOf(gh.tagName) ?: return null
         val apk = gh.assets.firstOrNull {
-            it.name.endsWith(".apk", ignoreCase = true) && it.name.contains("arm64", true)
+            it.name.endsWith(".apk", ignoreCase = true) && it.name.contains(apkAbi, true)
         } ?: return null
         val sha = gh.assets.firstOrNull { it.name.equals("${apk.name}.sha256", true) }
         return Release(

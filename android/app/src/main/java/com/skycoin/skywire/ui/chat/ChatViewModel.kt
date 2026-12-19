@@ -14,7 +14,8 @@ sealed interface ChatPage {
     data object Home : ChatPage
     data class Thread(val key: String) : ChatPage
     data class Contacts(val pick: Boolean) : ChatPage
-    data class ContactSettings(val pk: String) : ChatPage
+    /** [viaTelegram]: opened from a Telegram bridge line, so [pk] is the bridge visor and not the sender. */
+    data class ContactSettings(val pk: String, val viaTelegram: Boolean = false) : ChatPage
     data class NewContact(val prefill: String) : ChatPage
     data object MyProfile : ChatPage
     data object Settings : ChatPage
@@ -97,3 +98,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         repo.setOpen(null)
     }
 }
+
+/** The line prefix the Telegram bridge writes (pkg/skychat/bridge TelegramPrefix). */
+private const val TELEGRAM_BRIDGE_PREFIX = "[TG] "
+
+/** The profile a group message's sender opens; a bridged Telegram line opens the bridge visor's (desktop #6383). */
+fun senderProfilePage(from: String, text: String): ChatPage.ContactSettings =
+    ChatPage.ContactSettings(from, viaTelegram = text.startsWith(TELEGRAM_BRIDGE_PREFIX))
