@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -157,4 +158,79 @@ func TestHTTPDialFailureIs502(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close() //nolint:errcheck
 	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+}
+
+// An origin that drains whatever the proxy sends upstream, so an
+// over-sized upload reaches the body cap instead of deadlocking on a
+// full socket buffer.
+func drainingOrigin(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) //nolint:errcheck
+		w.WriteHeader(http.StatusOK)
+	})}
+	t.Cleanup(func() { _ = srv.Close() }) //nolint:errcheck
+	go srv.Serve(l)                       //nolint:errcheck
+	return l.Addr().String()
+}
+
+// A forwarded plain-HTTP request past the body cap is answered 413
+// and never relays (security review of mobile 0.0.16, L5).
+func TestHTTPBodyTooLarge(t *testing.T) {
+	addr := front(t, drainingOrigin(t))
+	up, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer up.Close() //nolint:errcheck
+
+	// The refusal fires on the declared Content-Length, before the
+	// proxy reads any body bytes, so the headers alone carry the case.
+	req := fmt.Sprintf("POST http://site.dmsg/upload HTTP/1.1\r\nHost: site.dmsg\r\nContent-Length: %d\r\n\r\n", maxHTTPBody+1024)
+	_, err = up.Write([]byte(req))
+	require.NoError(t, err)
+
+	resp, err := http.ReadResponse(bufio.NewReader(up), nil)
+	require.NoError(t, err)
+	defer resp.Body.Close() //nolint:errcheck
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+}
+
+// Connections past the client cap are closed at accept, while the
+// earlier connections keep their slots (security review of mobile
+// 0.0.16, L5).
+func TestProxyClientCap(t *testing.T) {
+	addr := front(t, httpOrigin(t))
+
+	conns := make([]net.Conn, 0, maxProxyClients+1)
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close() //nolint:errcheck
+		}
+	}()
+	for range maxProxyClients + 1 {
+		c, err := net.Dial("tcp", addr)
+		require.NoError(t, err)
+		// A SOCKS5 first byte: the conn sniffs as SOCKS5 and holds a
+		// slot for as long as no one serves it.
+		_, err = c.Write([]byte{socks5Version})
+		require.NoError(t, err)
+		conns = append(conns, c)
+	}
+
+	// The last conn went past the cap and was closed by the server
+	// (read fails rather than timing out; the pending write makes the
+	// close land as a reset). The others stay open: their reads time
+	// out.
+	last := conns[maxProxyClients]
+	require.NoError(t, last.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err := last.Read(make([]byte, 1))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "the conn past the cap was never closed")
+
+	for _, c := range conns[:maxProxyClients] {
+		require.NoError(t, c.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
+		_, err := c.Read(make([]byte, 1))
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded, "a conn holding a slot must stay open")
+	}
 }
