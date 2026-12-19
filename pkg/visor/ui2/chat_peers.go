@@ -88,6 +88,21 @@ func (l ChatLink) pollEvery() string {
 	return "every 2s"
 }
 
+// stateText says what the link chip shows, for its title where a phone
+// shows only the icon.
+func (l ChatLink) stateText(ctx context.Context) string {
+	switch {
+	case l.Ready && l.Network != "":
+		return T(ctx, "ui2.chat.link-ready-via", "network", l.Network)
+	case l.Ready:
+		return T(ctx, "ui2.chat.link-ready")
+	case l.Err != "":
+		return T(ctx, "ui2.chat.link-failed") + ": " + l.Err
+	default:
+		return T(ctx, "ui2.chat.link-connecting")
+	}
+}
+
 // callIcon is the arrow of a call log row.
 func (c ChatCall) callIcon() string {
 	switch c.Outcome {

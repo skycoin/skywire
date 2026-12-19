@@ -117,7 +117,7 @@ templ ChatLinkState(l ChatLink) {
 	if l.Off {
 		<span id="chat-link" class="tg-link-state" hidden></span>
 	} else {
-		<span id="chat-link" class={ "tg-link-state", templ.KV("ok", l.Ready), templ.KV("error", l.Err != "") } hx-get={ l.url("/link?peer=" + l.Peer) } hx-trigger={ l.pollEvery() } hx-swap="outerHTML">
+		<span id="chat-link" class={ "tg-link-state", templ.KV("ok", l.Ready), templ.KV("error", l.Err != "") } title={ l.stateText(ctx) } hx-get={ l.url("/link?peer=" + l.Peer) } hx-trigger={ l.pollEvery() } hx-swap="outerHTML">
 			switch {
 				case l.Ready:
 					<span class="mi">link</span>

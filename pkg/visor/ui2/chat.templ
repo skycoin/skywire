@@ -87,7 +87,7 @@ templ chatDirectMain(c Chat) {
 						} else {
 							<span class="tg-title mono" data-label-for={ c.Peer }>{ c.Peer }</span>
 						}
-						<span class="tg-sub mono">{ c.Peer }</span>
+						<span class="tg-sub mono tg-head-key" title={ c.Peer }>{ c.Peer }</span>
 						@chatPresence(c, c.Peer)
 					</span>
 				</button>
@@ -143,6 +143,7 @@ templ chatDirectMain(c Chat) {
 					@chatAttach()
 					@chatRecord()
 				}
+				@chatComposeTools()
 				<textarea name="message" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
 				<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
 			</div>
@@ -484,9 +485,9 @@ templ chatRoomMain(c Chat) {
 				</button>
 				@ChatMute(c, c.Group.ID)
 				if c.Group.CanInvite || c.Moderator() {
-					<button class="icon-btn" type="button" hx-get={ c.url("/groups/invite?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "skychat.invite") } aria-label={ T(ctx, "skychat.invite") }><span class="mi">link</span></button>
+					<button class="icon-btn tg-head-wide" type="button" hx-get={ c.url("/groups/invite?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "skychat.invite") } aria-label={ T(ctx, "skychat.invite") }><span class="mi">link</span></button>
 				}
-				<button class="icon-btn" type="button" hx-get={ c.url("/groups/info?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.info") } aria-label={ T(ctx, "ui2.chat.info") }><span class="mi">info</span></button>
+				<button class="icon-btn tg-head-wide" type="button" hx-get={ c.url("/groups/info?group=" + c.Group.ID) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.info") } aria-label={ T(ctx, "ui2.chat.info") }><span class="mi">info</span></button>
 				@chatRoomMenu(c)
 			</header>
 			@ChatVoice(c.Voice)
@@ -533,6 +534,7 @@ templ chatRoomMain(c Chat) {
 								@chatComposeOpen()
 								@chatAttach()
 								@chatRecord()
+								@chatComposeTools()
 								<textarea name="text" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
 								<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
 							</div>
@@ -971,7 +973,7 @@ templ ChatSettings(c Chat) {
 					<p class="small dim" data-ringback-state></p>
 					<div class="bar">
 						<label class="btn sm tg-import">
-							<span class="mi">upload</span>{ T(ctx, "ui2.chat.ringback-pick") }
+							<span class="mi">file_upload</span>{ T(ctx, "ui2.chat.ringback-pick") }
 							<input type="file" accept="audio/*" hidden data-ringback-input/>
 						</label>
 						<button class="btn sm" type="button" data-ringback-play><span class="mi">play_arrow</span>{ T(ctx, "ui2.chat.ringback-play") }</button>
@@ -993,9 +995,9 @@ templ ChatSettings(c Chat) {
 				<div class="small dim">{ T(ctx, "ui2.chat.transfer") }</div>
 				<p class="small dim">{ T(ctx, "ui2.chat.transfer-help") }</p>
 				<div class="bar">
-					<a class="btn sm" href={ templ.SafeURL(c.skychatURL("export/skychat-archive.json")) } download="skychat-archive.json"><span class="mi">download</span>{ T(ctx, "ui2.chat.export") }</a>
+					<a class="btn sm" href={ templ.SafeURL(c.skychatURL("export/skychat-archive.json")) } download="skychat-archive.json"><span class="mi">file_download</span>{ T(ctx, "ui2.chat.export") }</a>
 					<label class="btn sm tg-import">
-						<span class="mi">upload</span>{ T(ctx, "ui2.chat.import") }
+						<span class="mi">file_upload</span>{ T(ctx, "ui2.chat.import") }
 						<input type="file" accept=".json,application/json" hidden data-import-input data-done={ T(ctx, "ui2.chat.imported") }/>
 					</label>
 				</div>
@@ -1226,6 +1228,12 @@ templ chatPermToggle(c Chat, p ChatPermRow) {
 // adds a line and only Ctrl+Enter or the send button sends.
 templ chatComposeOpen() {
 	<button class="icon-btn tg-compose-open" type="button" data-compose-toggle data-open={ T(ctx, "ui2.chat.compose-open") } data-close={ T(ctx, "ui2.chat.compose-close") } title={ T(ctx, "ui2.chat.compose-open") } aria-label={ T(ctx, "ui2.chat.compose-open") } aria-pressed="false"><span class="mi">fullscreen</span></button>
+}
+
+// chatComposeTools shows or hides the composer's other buttons on a phone,
+// where they would leave the message box too narrow to type in.
+templ chatComposeTools() {
+	<button class="icon-btn tg-compose-tools" type="button" data-compose-tools data-open={ T(ctx, "ui2.chat.compose-tools") } data-close={ T(ctx, "ui2.chat.compose-tools-hide") } title={ T(ctx, "ui2.chat.compose-tools") } aria-label={ T(ctx, "ui2.chat.compose-tools") } aria-expanded="false"><span class="mi">add_circle_outline</span></button>
 }
 
 templ chatComposeHelp() {

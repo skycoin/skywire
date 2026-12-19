@@ -2459,6 +2459,8 @@
       "compose-open": "打开大编辑器",
       "compose-close": "关闭大编辑器",
       "compose-help": "Enter 换行,Ctrl+Enter 或发送按钮发送。",
+      "compose-tools": "显示输入框按钮",
+      "compose-tools-hide": "收起输入框按钮",
       "telegram": "Telegram",
       "bridged-by": "由 {{ name }} 从 Telegram 转发",
       "post-blocked": {

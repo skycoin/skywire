@@ -852,6 +852,8 @@ func chatMemberVerb(action string, on bool) string {
 	return action
 }
 
+// chatMemberIcon is the icon of a member action. The bundled icon font is an
+// older Material Icons, so newer names such as add_moderator do not draw.
 func chatMemberIcon(action string, on bool) string {
 	switch action {
 	case "mute":
@@ -861,11 +863,11 @@ func chatMemberIcon(action string, on bool) string {
 		return "volume_off"
 	case "admin":
 		if on {
-			return "remove_moderator"
+			return "star"
 		}
-		return "add_moderator"
+		return "star_border"
 	}
-	return "person_remove"
+	return "remove_circle"
 }
 
 func chatMemberConfirm(ctx context.Context, action string) string {
