@@ -43,20 +43,20 @@ set -u
 # shellcheck disable=SC2154
 : "${fdroidserver:?not the F-Droid build server image}" "${ANDROID_HOME:?}"
 
-# fdroidserver at a pinned release, verified by checksum: master moved under
-# this script once already, and it runs in the same container as the decoded
-# keystore (security review of mobile 0.0.16, finding 7). The sdist is what
-# `pip install fdroidserver==2.4.6` verifies.
-step "fdroidserver 2.4.6, pinned"
+# fdroidserver at the commit check.sh pins: master moved under this script
+# once already, and it runs in the same container as the decoded keystore
+# (security review of mobile 0.0.16, finding 7).
+FDROIDSERVER_COMMIT=08c94c9e0062da004b841727164a55301127d07b
+step "fdroidserver $FDROIDSERVER_COMMIT, pinned"
 apt-get -qq update
-apt-get -qqy install curl openjdk-21-jdk-headless >/dev/null
+apt-get -qqy install git openjdk-21-jdk-headless >/dev/null
 update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
 rm -rf "$fdroidserver"
 mkdir -p "$fdroidserver"
-curl -fsSL "https://pypi.io/packages/source/f/fdroidserver/fdroidserver-2.4.6.tar.gz" \
-  -o /tmp/fdroidserver.tar.gz || exit 1
-echo "7670265ee239665eb8cbaa98839e6e863aca9f2f13a41fd1c26a2cc379e22984  /tmp/fdroidserver.tar.gz" | sha256sum -c - || exit 1
-tar -xz --directory="$fdroidserver" --strip-components=1 -f /tmp/fdroidserver.tar.gz
+git -C "$fdroidserver" init -q
+git -C "$fdroidserver" fetch -q --depth=1 https://gitlab.com/fdroid/fdroidserver.git "$FDROIDSERVER_COMMIT"
+git -C "$fdroidserver" checkout -q --detach FETCH_HEAD
+[ "$(git -C "$fdroidserver" rev-parse HEAD)" = "$FDROIDSERVER_COMMIT" ] || exit 1
 
 # The image has no build-tools: in check.sh's container gradle installs them
 # as the build needs them. This is the version the build uses, and the
