@@ -8,6 +8,26 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.134
+
+Calls ring on every page of the web UI, and call audio now passes
+through the page, so calls on the Android terminal app are no longer
+mute (#6724).
+
+The skychat QR scanner works in desktop browsers, because the visor
+decodes the scanned frame (#6716, #6718).
+
+The new message view lists contacts under the key field (#6721).
+Pasted keys lose stray whitespace and invisible characters, and a bad
+key says what is wrong with it (#6722, #6723).
+
+Call records in chat messages are translated (#6715).
+
+The Android terminal app no longer keeps stale pinch fingers after
+returning from the background (#6719). The F-Droid build deletes the
+agent-server wasm before the scan (#6717), and the Android app has its
+0.0.16 changelog (#6714).
+
 ## 1.3.133
 
 The skychat page fits the chat header and message box on a phone
