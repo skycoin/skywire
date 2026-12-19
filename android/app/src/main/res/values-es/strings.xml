@@ -524,6 +524,7 @@
     <string name="settings_backup_done">Copia guardada.</string>
     <string name="settings_backup_working">Reiniciando el núcleo de Skywire para incluir los datos de los grupos…</string>
     <string name="settings_backup_unreadable">Este archivo no es una copia de Skywire.</string>
+    <string name="settings_backup_too_large">Esta copia es demasiado grande para restaurarla.</string>
     <string name="settings_restore">Restaurar una copia</string>
     <string name="settings_restore_extra">La copia es de %1$s. Sus canales y grupos vuelven con ella.</string>
     <string name="settings_restore_done">Copia restaurada.</string>
@@ -608,6 +609,10 @@
     <string name="wallet_verify_done">Billetera activada</string>
 
     <string name="wallet_restore_title">Restaurar la billetera</string>
+    <!-- La misma frase en dos monedas fiber firma las mismas direcciones en las dos cadenas; un nodo que miente para una puede mostrar las salidas de la otra. La pantalla de restauración pregunta antes de reutilizarla. -->
+    <string name="wallet_duplicate_title">Frase ya en uso</string>
+    <string name="wallet_duplicate_body">Esta frase ya la usa la billetera “%1$s” (%2$s). La misma frase en dos monedas firma las mismas direcciones en ambas cadenas, y un nodo que mienta para una puede mostrar las salidas de la otra. ¿Mejor una billetera por frase y reflejarla?</string>
+    <string name="wallet_duplicate_confirm">Usar de todos modos</string>
     <string name="wallet_restore_progress">Palabra %1$d de %2$s</string>
     <string name="wallet_restore_paste">Pegar la semilla entera</string>
     <string name="wallet_restore_pasted">Doce palabras leídas del portapapeles</string>
@@ -684,13 +689,13 @@
     <string name="settings_dns_cleared">Se usan los servidores DNS predeterminados.</string>
 
     <string name="settings_remote">Gestión remota</string>
-    <string name="settings_remote_hint">Permite que otro nodo —el tuyo, en un escritorio— gobierne este por la red: iniciar y detener apps, cambiar el enrutamiento, leer los registros. Nada es alcanzable hasta que concedas una clave, y la clave concedida tiene control total, así que debería ser una máquina tuya. En ningún sentido hay acceso a la shell ni a los archivos.</string>
+    <string name="settings_remote_hint">Permite que otro nodo —el tuyo, en un escritorio— gobierne este por la red: iniciar y detener las apps que ya tiene, cambiar el enrutamiento, leer los registros. No puede añadir apps ni cambiar sus argumentos, reescribir la configuración, cambiar una contraseña, ni usar una shell ni tocar archivos. Nada es alcanzable hasta que concedas una clave, así que debería ser una máquina tuya.</string>
     <string name="settings_remote_restart">Conceder o revocar se aplica la próxima vez que arranque el núcleo.</string>
     <string name="settings_remote_grant">Conceder acceso…</string>
     <string name="settings_remote_grant_confirm">Conceder</string>
     <string name="settings_remote_revoke">Revocar</string>
     <string name="settings_remote_dialog_title">Conceder la gestión remota</string>
-    <string name="settings_remote_dialog_hint">Pega la clave pública del nodo que va a gobernar: «skywire cli visor pk» la imprime en esa máquina. Esa máquina obtendrá control total de este nodo la próxima vez que arranque el núcleo, y este teléfono aparecerá en su lista de hipervisores.</string>
+    <string name="settings_remote_dialog_hint">Pega la clave pública del nodo que va a gobernar: «skywire cli visor pk» la imprime en esa máquina. La próxima vez que arranque el núcleo, esa máquina podrá gobernar este nodo por la red —iniciar y detener sus apps, cambiar el enrutamiento, leer los registros— y nada más: sin apps nuevas, sin cambios de configuración o de contraseña, sin shell ni archivos. Este teléfono aparecerá en su lista de hipervisores.</string>
     <string name="settings_remote_label">Clave pública</string>
     <string name="settings_remote_invalid">No es la clave pública de un nodo: se esperaban 66 caracteres hexadecimales.</string>
     <string name="settings_remote_granted">Acceso concedido. Se aplica la próxima vez que arranque el núcleo.</string>

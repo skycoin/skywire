@@ -444,6 +444,7 @@ class WalletRepository private constructor(private val context: Context) {
         derivation: Derivation = Derivation.STANDARD,
         passphrase: String = "",
         exact: Boolean = false,
+        allowDuplicate: Boolean = false,
     ): WalletMeta =
         withContext(Dispatchers.IO) {
             val core = coreFor(spec)
@@ -452,6 +453,16 @@ class WalletRepository private constructor(private val context: Context) {
             val anyText = exact && seed.isNotEmpty() && derivation == Derivation.STANDARD && core.takesAnySeed()
             require(core.validateSeed(seed) || (legacy && core.acceptsLegacySeed(seed)) || anyText) {
                 context.getString(R.string.wallet_seed_invalid)
+            }
+
+            // The same phrase under two different coins signs the same
+            // addresses on two chains, and a node lying for one coin can
+            // then show the other's outputs. Reusing a phrase in the app is
+            // therefore a confirmed choice, not an accident (security
+            // review of mobile 0.0.16, L3). Same-coin restores are handled
+            // below by adopting the existing wallet instead.
+            if (!allowDuplicate) {
+                duplicatePhraseWallet(seed, spec)?.let { throw DuplicateSeedException(it) }
             }
 
             // null means the question could not be put, which is different
@@ -515,6 +526,16 @@ class WalletRepository private constructor(private val context: Context) {
             setActiveWallet(spec.id, meta.id)
             if (spec.isEthFamily) mirrorIntoEthFamily(meta, seed, pass, book, exceptCoin = spec.id)
             meta
+        }
+
+    /**
+     * The wallet already holding [seed] under a different coin, if any. The
+     * stored phrases are decrypted to compare, which a handful of wallets
+     * makes cheap.
+     */
+    private suspend fun duplicatePhraseWallet(seed: String, spec: CoinSpec): WalletMeta? =
+        wallets().first().firstOrNull { meta ->
+            meta.coinId != spec.id && seeds.seed(meta.id) == seed
         }
 
     /**
@@ -961,3 +982,10 @@ internal class NodeFailover(bases: List<String>) : okhttp3.Interceptor {
         val failures = java.util.concurrent.ConcurrentHashMap<String, Long>()
     }
 }
+
+/**
+ * The phrase the user entered is already in use by another wallet of the
+ * app, under a different coin. The restore screen asks for confirmation
+ * before the phrase is reused — see [WalletRepository.addWallet].
+ */
+class DuplicateSeedException(val existing: WalletMeta) : Exception()

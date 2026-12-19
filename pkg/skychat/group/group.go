@@ -822,10 +822,10 @@ type Message struct {
 	//
 	// Zero value (cipher.Sig{}) means "unsigned legacy leaf" — a
 	// publisher predating the admin-aggregator design. VerifyMessage
-	// returns ErrLeafUnsignedLegacy for this case so the inbox path
-	// can downgrade to accept-with-warning during the deprecation
-	// window, then flip to strict-reject once those publishers
-	// have aged out.
+	// returns ErrLeafUnsignedLegacy for this case and the inbox path
+	// accepts one only when the leaf arrived on the feed of the
+	// sender it names; everything else unsigned is rejected as a
+	// forgery.
 	//
 	// JSON `omitempty` is honored when the field is exactly the
 	// zero value, keeping pre-signing leaves on disk byte-identical

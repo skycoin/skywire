@@ -648,23 +648,21 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		requestLog = v.MasterLogger()
 	}
 
-	//whitelist access to the surveys for the hypervisor, dmsggpty whitelist, and for the surveywhitelist of keys which is fetched from the conf service
-	// The visor's own PK is always whitelisted — it should have full
-	// access to its own log server, surveys, and pprof.
-	whitelistedPKs := []cipher.PubKey{v.conf.PK}
-	if sw := v.conf.EffectiveSurveyWhitelist(); sw != nil {
-		whitelistedPKs = append(whitelistedPKs, sw...)
-	}
+	// The visor's own PK, hypervisors and the dmsgpty whitelist hold
+	// the full surface: logs, pprof, heap dumps, the log level. The
+	// survey whitelist holds only the node survey — whoever holds one
+	// of those keys cannot read the log or write a heap dump to the
+	// visor (security review of mobile 0.0.16, finding 6).
+	fullPKs := []cipher.PubKey{v.conf.PK}
 	if v.conf.Hypervisors != nil {
-		whitelistedPKs = append(whitelistedPKs, v.conf.Hypervisors...)
+		fullPKs = append(fullPKs, v.conf.Hypervisors...)
 	}
-	if v.conf.Pty != nil {
-		if v.conf.Pty.Whitelist != nil {
-			whitelistedPKs = append(whitelistedPKs, v.conf.Pty.Whitelist...)
-		}
+	if v.conf.Pty != nil && v.conf.Pty.Whitelist != nil {
+		fullPKs = append(fullPKs, v.conf.Pty.Whitelist...)
 	}
+	surveyPKs := v.conf.EffectiveSurveyWhitelist()
 
-	lsAPI := logserver.New(logger, v.conf.LocalPath, "", whitelistedPKs, &v.survey.data, requestLog)
+	lsAPI := logserver.New(logger, v.conf.LocalPath, "", fullPKs, surveyPKs, &v.survey.data, requestLog)
 
 	// Set visor as health stats provider for /health endpoint
 	lsAPI.SetHealthStatsProvider(v)
@@ -810,19 +808,23 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	})
 
 	// Also serve on localhost, without a whitelist, for local tools.
-	// When LogServer.LocalAddr is configured, use that; otherwise
-	// auto-bind on :0 (OS-assigned port).
+	// LocalDisabled turns the listener off entirely: every app on the
+	// phone can reach loopback ports, and this listener answers
+	// without a password (security review of mobile 0.0.16, finding
+	// 4). When LocalAddr is configured, use that; otherwise auto-bind
+	// on :0 (OS-assigned port).
 	localAddr := ""
-	if v.conf.LogServer != nil && v.conf.LogServer.LocalAddr != "" {
+	if v.conf.LogServer != nil && !v.conf.LogServer.LocalDisabled {
 		localAddr = v.conf.LogServer.LocalAddr
-	} else {
-		localAddr = "localhost:0" // auto-assign
+		if localAddr == "" {
+			localAddr = "localhost:0" // auto-assign
+		}
 	}
 	if localAddr != "" {
 		logger.WithField("local_addr", localAddr).Info("Starting localhost log server")
 
 		// Create a separate API without whitelist authentication for localhost
-		localAPI := logserver.New(logger, v.conf.LocalPath, "", nil, &v.survey.data, requestLog)
+		localAPI := logserver.New(logger, v.conf.LocalPath, "", nil, nil, &v.survey.data, requestLog)
 
 		// Set visor as health stats provider for /health endpoint
 		localAPI.SetHealthStatsProvider(v)

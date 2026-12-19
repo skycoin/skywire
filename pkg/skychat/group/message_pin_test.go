@@ -53,7 +53,7 @@ func TestMessagePin_FromNonAdminIgnored(t *testing.T) {
 	ts := time.Now().UTC().Add(-time.Minute)
 	for _, sk := range []cipher.SecKey{f.senderSK, f.readerSK} {
 		p, b := f.pinLeaf(t, sk, f.senderPK, ts.UnixNano(), "hello", true, time.Now())
-		s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}})
+		s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}}, f.adminPK)
 	}
 	require.Empty(t, s.Pins())
 	require.ErrorIs(t, s.PublishPin(f.senderPK, ts.UnixNano(), MessageSHA256("hello"), true), ErrPinNotPermitted)
@@ -67,7 +67,7 @@ func TestMessagePin_PinUnpinAndRestart(t *testing.T) {
 
 	p1, b1 := f.pinLeaf(t, f.adminSK, f.senderPK, t1.UnixNano(), "first", true, base.Add(10*time.Minute))
 	p2, b2 := f.pinLeaf(t, f.adminSK, f.senderPK, t2.UnixNano(), "second", true, base.Add(20*time.Minute))
-	s.onUpdate([]treestore.UpdateEvent{{Path: p1, Value: b1}, {Path: p2, Value: b2}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: p1, Value: b1}, {Path: p2, Value: b2}}, f.adminPK)
 	pins := s.Pins()
 	require.Len(t, pins, 2)
 	require.Equal(t, t2.UnixNano(), pins[0].TSNano, "newest pin first")
@@ -77,11 +77,11 @@ func TestMessagePin_PinUnpinAndRestart(t *testing.T) {
 	require.Equal(t, b1, got)
 
 	u1, ub1 := f.pinLeaf(t, f.adminSK, f.senderPK, t1.UnixNano(), "first", false, base.Add(30*time.Minute))
-	s.onUpdate([]treestore.UpdateEvent{{Path: u1, Value: ub1}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: u1, Value: ub1}}, f.adminPK)
 	require.Len(t, s.Pins(), 1)
 
 	// The old pin arriving again must not undo the newer unpin.
-	s.onUpdate([]treestore.UpdateEvent{{Path: p1, Value: b1}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: p1, Value: b1}}, f.adminPK)
 	require.Len(t, s.Pins(), 1)
 	require.Equal(t, t2.UnixNano(), s.Pins()[0].TSNano)
 
@@ -119,11 +119,11 @@ func TestMessagePin_MemberMayPinWhenGranted(t *testing.T) {
 	f := newRemoveFixture()
 	s := f.session(t, f.readerPK, f.readerSK, f.record())
 	pp, pb := f.permissionsLeaf(t, f.adminSK, PermissionsDefault|PermPinMessages, 0, time.Now().Add(-time.Minute))
-	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 
 	ts := time.Now().UTC().Add(-time.Minute)
 	p, b := f.pinLeaf(t, f.senderSK, f.senderPK, ts.UnixNano(), "hello", true, time.Now())
-	s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}}, f.adminPK)
 	require.Len(t, s.Pins(), 1)
 	require.NoError(t, s.PublishPin(f.senderPK, ts.UnixNano(), MessageSHA256("hello"), false))
 	require.Empty(t, s.Pins())
@@ -139,9 +139,9 @@ func TestMessagePin_FounderPinNeedsFounderToUnpin(t *testing.T) {
 	ts := time.Now().UTC().Add(-time.Minute)
 
 	p, b := f.pinLeaf(t, f.adminSK, f.senderPK, ts.UnixNano(), "hello", true, time.Now().Add(-time.Second))
-	s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}}, f.adminPK)
 	u, ub := f.pinLeaf(t, promotedSK, f.senderPK, ts.UnixNano(), "hello", false, time.Now())
-	s.onUpdate([]treestore.UpdateEvent{{Path: u, Value: ub}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: u, Value: ub}}, f.adminPK)
 	require.Len(t, s.Pins(), 1, "a promoted admin cannot unpin the founder's pin")
 
 	promoted := f.session(t, promotedPK, promotedSK, s.cfg.Record)

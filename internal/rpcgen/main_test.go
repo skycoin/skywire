@@ -6,7 +6,7 @@ import (
 )
 
 func TestMethodRules(t *testing.T) {
-	cfg := config{dir: "testdata/sample", specs: []spec{{"S", "registerS"}}, out: "x.go"}
+	cfg := config{dir: "testdata/sample", specs: []spec{{typ: "S", fn: "registerS"}}, out: "x.go"}
 	out, err := generate(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestTargetsMustAgree(t *testing.T) {
 		{"testdata/mismatch", "M", "JSOnly only on tinygo js/wasm"},
 		{"testdata/notiny", "N", "NativeOnly only on linux/amd64"},
 	} {
-		_, err := generate(config{dir: tc.dir, specs: []spec{{tc.typ, "register"}}, out: "a.go"})
+		_, err := generate(config{dir: tc.dir, specs: []spec{{typ: tc.typ, fn: "register"}}, out: "a.go"})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want %q, got %v", tc.dir, tc.want, err)
 		}
@@ -49,8 +49,40 @@ func TestTargetsMustAgree(t *testing.T) {
 }
 
 func TestEmbeddedFieldRejected(t *testing.T) {
-	_, err := generate(config{dir: "testdata/embedded", specs: []spec{{"E", "registerE"}}, out: "a.go"})
+	_, err := generate(config{dir: "testdata/embedded", specs: []spec{{typ: "E", fn: "registerE"}}, out: "a.go"})
 	if err == nil || !strings.Contains(err.Error(), "embeds a field") {
 		t.Fatalf("want an embedded field error, got %v", err)
+	}
+}
+
+func TestSkipAttribute(t *testing.T) {
+	specs, err := parseSpecs(`S=registerAll,S=registerFew:skip=PtrArg;ValArg`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if specs[0].fn != "registerAll" || specs[0].skip != nil {
+		t.Fatalf("plain spec changed: %+v", specs[0])
+	}
+	if specs[1].fn != "registerFew" || !specs[1].skip["PtrArg"] || !specs[1].skip["ValArg"] || specs[1].skip["Grouped"] {
+		t.Fatalf("skip attribute misparsed: %+v", specs[1])
+	}
+	if _, err := parseSpecs(`S=registerS:unknown=a;b`); err == nil {
+		t.Error("an unknown attribute must be rejected")
+	}
+
+	out, err := generate(config{dir: "testdata/sample", specs: specs, out: "x.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(out)
+	restricted := src[strings.Index(src, "// registerFew registers"):]
+	if strings.Contains(restricted, `rpcName+".PtrArg"`) || strings.Contains(restricted, `rpcName+".ValArg"`) {
+		t.Error("the restricted registration registers a skipped method")
+	}
+	if !strings.Contains(restricted, `rpcName+".Grouped"`) {
+		t.Error("the restricted registration lost an unskipped method")
+	}
+	if !strings.Contains(restricted, "// It omits PtrArg, ValArg.") {
+		t.Error("the restricted registration does not document its skip list")
 	}
 }

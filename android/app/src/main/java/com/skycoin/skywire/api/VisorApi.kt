@@ -145,7 +145,16 @@ class VisorApi(context: Context) {
                 resp.isSuccessful && decode<UserExists>(resp).exists
             }
             if (!exists) {
-                postJson("/api/create-account", Credentials("admin", password)).use { resp ->
+                // The core service hands the visor this same password as the
+                // account bootstrap secret, so first-account creation is
+                // gated on it: a local app that reaches the API before this
+                // one cannot take the account (security review of mobile
+                // 0.0.16, finding 5).
+                postJson(
+                    "/api/create-account",
+                    Credentials("admin", password),
+                    BOOTSTRAP_SECRET_HEADER to password,
+                ).use { resp ->
                     // 500 "user exists" just means we raced/lost state — the
                     // login below is the real gate.
                     if (!resp.isSuccessful && resp.code != 500) {
@@ -896,12 +905,18 @@ class VisorApi(context: Context) {
                 .build(),
         ).execute()
 
-    private inline fun <reified T> postJson(path: String, body: T): okhttp3.Response {
+    private inline fun <reified T> postJson(
+        path: String,
+        body: T,
+        header: Pair<String, String>? = null,
+    ): okhttp3.Response {
         val payload = json.encodeToString(
             kotlinx.serialization.serializer<T>(),
             body,
         ).toRequestBody("application/json".toMediaType())
-        return client.newCall(Request.Builder().url("$BASE$path").post(payload).build()).execute()
+        val builder = Request.Builder().url("$BASE$path").post(payload)
+        header?.let { (name, value) -> builder.header(name, value) }
+        return client.newCall(builder.build()).execute()
     }
 
     private inline fun <reified T> decode(resp: okhttp3.Response): T =
@@ -921,6 +936,15 @@ class VisorApi(context: Context) {
 
         private const val BASE = "http://127.0.0.1:8000"
         private const val CSRF_HEADER = "X-CSRF-Token"
+
+        /**
+         * Header carrying the account bootstrap secret on create-account,
+         * and the name of the environment variable the core service hands
+         * the visor the same secret in. The secret is the app's stored API
+         * password (security review of mobile 0.0.16, finding 5).
+         */
+        const val BOOTSTRAP_SECRET_HEADER = "X-Bootstrap-Secret"
+        const val BOOTSTRAP_SECRET_ENV = "SKYWIRE_BOOTSTRAP_SECRET"
 
         /**
          * The visor's "that feature is off here" answer — and, on the

@@ -971,7 +971,7 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		// to think about, one config field. The bridge protocol /
 		// security model is unchanged; see pkg/visor/dmsg_bridge.go.)
 
-		rpcS, err = newRPCServer(v, "CLI")
+		rpcS, err = newFullRPCServer(v, "CLI")
 		if err != nil {
 			return fmt.Errorf("failed to start rpc server for cli: %w", err)
 		}

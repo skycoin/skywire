@@ -43,14 +43,20 @@ set -u
 # shellcheck disable=SC2154
 : "${fdroidserver:?not the F-Droid build server image}" "${ANDROID_HOME:?}"
 
-step "fdroidserver master, as check.sh and F-Droid's build run it"
+# fdroidserver at a pinned release, verified by checksum: master moved under
+# this script once already, and it runs in the same container as the decoded
+# keystore (security review of mobile 0.0.16, finding 7). The sdist is what
+# `pip install fdroidserver==2.4.6` verifies.
+step "fdroidserver 2.4.6, pinned"
 apt-get -qq update
 apt-get -qqy install curl openjdk-21-jdk-headless >/dev/null
 update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
 rm -rf "$fdroidserver"
 mkdir -p "$fdroidserver"
-curl -fsSL https://gitlab.com/fdroid/fdroidserver/-/archive/master/fdroidserver-master.tar.gz \
-  | tar -xz --directory="$fdroidserver" --strip-components=1
+curl -fsSL "https://pypi.io/packages/source/f/fdroidserver/fdroidserver-2.4.6.tar.gz" \
+  -o /tmp/fdroidserver.tar.gz || exit 1
+echo "7670265ee239665eb8cbaa98839e6e863aca9f2f13a41fd1c26a2cc379e22984  /tmp/fdroidserver.tar.gz" | sha256sum -c - || exit 1
+tar -xz --directory="$fdroidserver" --strip-components=1 -f /tmp/fdroidserver.tar.gz
 
 # The image has no build-tools: in check.sh's container gradle installs them
 # as the build needs them. This is the version the build uses, and the

@@ -188,10 +188,15 @@ internal class NotificationBridge(context: Context) {
                 PendingIntent.FLAG_IMMUTABLE,
             )
         }
-        val body = shownBody(event)
+        // A locked phone shows whatever lands in the shade. While the app
+        // lock holds, the content stays behind it: the label names the app
+        // and nothing else is readable (security review of mobile 0.0.16,
+        // L2).
+        val locked = AppLock.isLocked.value
+        val body = if (locked) "" else shownBody(event)
         val builder = NotificationCompat.Builder(app, channel.id)
             .setSmallIcon(R.drawable.skywire_logo)
-            .setContentTitle(shownTitle(event).ifEmpty { channel.label })
+            .setContentTitle((if (locked) "" else shownTitle(event)).ifEmpty { channel.label })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(open)

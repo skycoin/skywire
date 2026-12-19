@@ -68,7 +68,10 @@ type v1JSON struct {
 	UserSurveyWhitelist []cipher.PubKey `json:"user_survey_whitelist,omitempty"`
 	Hypervisors         []cipher.PubKey `json:"hypervisors"`
 	CLIAddr             string          `json:"cli_addr"`
-	KeyRing             *KeyRing        `json:"keyring,omitempty"`
+
+	HypervisorRPCRestricted bool `json:"hypervisor_rpc_restricted,omitempty"`
+
+	KeyRing *KeyRing `json:"keyring,omitempty"`
 
 	LogLevel             string                       `json:"log_level"`
 	LogHookLevel         string                       `json:"log_hook_level,omitempty"`
@@ -142,6 +145,7 @@ func (v *V1) UnmarshalJSON(data []byte) error {
 	v.UserSurveyWhitelist = mirror.UserSurveyWhitelist
 	v.Hypervisors = mirror.Hypervisors
 	v.CLIAddr = mirror.CLIAddr
+	v.HypervisorRPCRestricted = mirror.HypervisorRPCRestricted
 	v.KeyRing = mirror.KeyRing
 	v.LogLevel = mirror.LogLevel
 	v.LogHookLevel = mirror.LogHookLevel

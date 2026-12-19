@@ -401,7 +401,7 @@ func (hv *Hypervisor) ui2LoginPost() http.HandlerFunc {
 				fail(hv.ui2T(r, "ui2.password-mismatch"))
 				return
 			}
-			if cw := callJSON(w, r, hv.users.CreateAccount(), creds); cw.code != http.StatusOK {
+			if cw := callJSON(w, r, hv.gateCreateAccount(hv.users.CreateAccount()), creds); cw.code != http.StatusOK {
 				fail(cw.errText())
 				return
 			}

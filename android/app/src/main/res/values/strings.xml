@@ -479,6 +479,7 @@
     <string name="settings_backup_done">Backup saved.</string>
     <string name="settings_backup_working">Restarting the Skywire core to include the group data…</string>
     <string name="settings_backup_unreadable">This file is not a Skywire backup.</string>
+    <string name="settings_backup_too_large">This backup is too large to restore.</string>
     <string name="settings_restore">Restore a backup</string>
     <string name="settings_restore_extra">The backup is for %1$s. Its channels and groups come back with it.</string>
     <string name="settings_restore_done">Backup restored.</string>
@@ -567,6 +568,12 @@
     <string name="wallet_verify_done">Wallet activated</string>
 
     <string name="wallet_restore_title">Restore wallet</string>
+    <!-- Reusing one phrase under two fiber coins signs the same addresses on
+         two chains; a lying node for one coin can then show the other one's
+         outputs. The restore screen asks before the phrase is reused. -->
+    <string name="wallet_duplicate_title">Phrase already in use</string>
+    <string name="wallet_duplicate_body">This phrase is already used by wallet “%1$s” (%2$s). The same phrase on two coins signs the same addresses on both chains, and a node lying for one coin can show the other one\'s outputs. Keep one wallet per phrase and mirror it instead?</string>
+    <string name="wallet_duplicate_confirm">Use anyway</string>
     <string name="wallet_restore_progress">Word %1$d of %2$s</string>
     <string name="wallet_restore_paste">Paste whole seed</string>
     <string name="wallet_restore_pasted">Twelve words read from the clipboard</string>
@@ -643,13 +650,13 @@
     <string name="settings_dns_cleared">Using the default DNS servers.</string>
 
     <string name="settings_remote">Remote management</string>
-    <string name="settings_remote_hint">Lets one other visor — yours, on a desk — drive this one over the network: start and stop apps, change routing, read the logs. Nothing is reachable until a key is granted, and the granted key has full control, so it should be a machine you own. No shell or file access either way.</string>
+    <string name="settings_remote_hint">Lets one other visor — yours, on a desk — drive this one over the network: start and stop the apps already on it, change routing, read the logs. It cannot add apps or change their arguments, rewrite the config, change a password, or reach a shell or files. Nothing is reachable until a key is granted, so it should be a machine you own.</string>
     <string name="settings_remote_restart">Granting or revoking applies when the core next starts.</string>
     <string name="settings_remote_grant">Grant access…</string>
     <string name="settings_remote_grant_confirm">Grant</string>
     <string name="settings_remote_revoke">Revoke</string>
     <string name="settings_remote_dialog_title">Grant remote management</string>
-    <string name="settings_remote_dialog_hint">Paste the public key of the controlling visor — “skywire cli visor pk” on that machine prints it. That machine gains full control of this visor the next time the core starts, and appears in its hypervisor list as this phone.</string>
+    <string name="settings_remote_dialog_hint">Paste the public key of the controlling visor — “skywire cli visor pk” on that machine prints it. That machine can drive this visor over the network the next time the core starts — start and stop its apps, change routing, read the logs — and nothing beyond that: no new apps, no config or password changes, no shell, no files. It appears in this visor’s hypervisor list as this phone.</string>
     <string name="settings_remote_label">Public key</string>
     <string name="settings_remote_invalid">Not a visor public key — expected 66 hex characters.</string>
     <string name="settings_remote_granted">Access granted. Applies when the core next starts.</string>

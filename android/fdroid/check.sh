@@ -44,14 +44,18 @@ set -u
 # shellcheck disable=SC2154
 : "${home_vagrant:?not the F-Droid build server image}" "${fdroidserver:?}" "${ANDROID_HOME:?}"
 
-step "fdroidserver master, as fdroiddata's CI and the update bot run it"
+# fdroidserver at a pinned release, verified by checksum — it executes in
+# the build path (security review of mobile 0.0.16, finding 7).
+step "fdroidserver 2.4.6, pinned"
 apt-get -qq update
 apt-get -qqy install sudo git curl openjdk-21-jdk-headless >/dev/null
 update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
 rm -rf "$fdroidserver"
 mkdir -p "$fdroidserver"
-curl -fsSL https://gitlab.com/fdroid/fdroidserver/-/archive/master/fdroidserver-master.tar.gz \
-  | tar -xz --directory="$fdroidserver" --strip-components=1
+curl -fsSL "https://pypi.io/packages/source/f/fdroidserver/fdroidserver-2.4.6.tar.gz" \
+  -o /tmp/fdroidserver.tar.gz || exit 1
+echo "7670265ee239665eb8cbaa98839e6e863aca9f2f13a41fd1c26a2cc379e22984  /tmp/fdroidserver.tar.gz" | sha256sum -c - || exit 1
+tar -xz --directory="$fdroidserver" --strip-components=1 -f /tmp/fdroidserver.tar.gz
 git -C "$home_vagrant/gradlew-fdroid" pull -q || true
 # The source repo belongs to whoever ran docker; the builds run as vagrant.
 git config --system --add safe.directory '*'

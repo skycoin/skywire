@@ -17,6 +17,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/armon/go-socks5"
@@ -28,6 +30,18 @@ const socks5Version = 0x05
 // sniffTimeout bounds how long a new connection may stay silent before its
 // protocol is known.
 const sniffTimeout = 30 * time.Second
+
+// maxProxyClients caps the split listener's concurrent connections.
+// The hotspot proxy answers everything on its own subnet, so one
+// client that opens sockets by the hundred must not pin the proxy's
+// goroutines and memory (security review of mobile 0.0.16, L5).
+// Connections past the cap are closed at accept.
+const maxProxyClients = 256
+
+// maxHTTPBody caps a forwarded plain-HTTP request body. CONNECT
+// tunnels are unbounded by design; an over-sized body is answered
+// with 413 (security review of mobile 0.0.16, L5).
+const maxHTTPBody = 8 << 20 // 8 MiB
 
 // DialFunc opens a connection to host:port the way the proxy's SOCKS5 server
 // would for a CONNECT to that name.
@@ -47,6 +61,9 @@ type splitListener struct {
 
 	done chan struct{}
 	err  error
+	// count is the number of conns handed to the served side and not
+	// yet closed by it.
+	count atomic.Int64
 }
 
 func (s *splitListener) run(serveHTTP func(net.Conn)) {
@@ -56,6 +73,11 @@ func (s *splitListener) run(serveHTTP func(net.Conn)) {
 			s.err = err
 			close(s.done)
 			return
+		}
+		if s.count.Add(1) > maxProxyClients {
+			s.count.Add(-1)
+			_ = c.Close() //nolint:errcheck
+			continue
 		}
 		go s.route(c, serveHTTP)
 	}
@@ -96,17 +118,51 @@ func sniff(c net.Conn) (pc net.Conn, socks, ok bool) {
 func (s *splitListener) route(c net.Conn, serveHTTP func(net.Conn)) {
 	pc, socks, ok := sniff(c)
 	if !ok {
+		// The conn is dead and no served side will close it, so the
+		// count is released here rather than through the wrapper.
+		s.count.Add(-1)
 		return
 	}
+	t := &trackedConn{Conn: pc, split: s}
 	if !socks {
-		serveHTTP(pc)
+		serveHTTP(t)
 		return
 	}
 	select {
-	case s.socks <- pc:
+	case s.socks <- t:
 	case <-s.done:
-		_ = c.Close() //nolint:errcheck
+		_ = t.Close() //nolint:errcheck
 	}
+}
+
+// trackedConn releases the split listener's open-connection count
+// when the served side closes it. The SOCKS server and ServeHTTP own
+// the conn after the handoff, so Close is the only reliable signal;
+// the wrapper is what they see.
+type trackedConn struct {
+	net.Conn
+	split *splitListener
+	once  sync.Once
+}
+
+func (c *trackedConn) Close() error {
+	var err error
+	c.once.Do(func() {
+		c.split.count.Add(-1)
+		err = c.Conn.Close()
+	})
+	return err
+}
+
+// CloseWrite half-closes the wrapped conn when it can. go-socks5's
+// relay half-closes one direction when the other ends, and this
+// wrapper's embedded net.Conn interface does not carry CloseWrite —
+// without this the peer never sees the half close and waits forever.
+func (c *trackedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return c.Conn.Close()
 }
 
 // Accept returns the next SOCKS5 connection.
@@ -179,6 +235,10 @@ func ServeHTTP(ctx context.Context, c net.Conn, dial DialFunc) {
 		return
 	}
 	host, port := splitHostPort(req.URL.Host, "80")
+	if req.ContentLength > maxHTTPBody {
+		writeStatus(c, http.StatusRequestEntityTooLarge, errors.New("request body too large"))
+		return
+	}
 	up, err := dial(ctx, host, port)
 	if err != nil {
 		writeStatus(c, http.StatusBadGateway, err)
@@ -191,7 +251,15 @@ func ServeHTTP(ctx context.Context, c net.Conn, dial DialFunc) {
 	// One request per upstream connection: a keep-alive client's next request
 	// may name another host.
 	req.Close = true
+	req.Body = http.MaxBytesReader(nil, req.Body, maxHTTPBody)
 	if err := req.Write(up); err != nil {
+		// http.Request.Write wraps the body read error in an
+		// unexported type, so the size refusal is matched on the
+		// message MaxBytesError carries.
+		if strings.Contains(err.Error(), "request body too large") {
+			writeStatus(c, http.StatusRequestEntityTooLarge, errors.New("request body too large"))
+			return
+		}
 		writeStatus(c, http.StatusBadGateway, err)
 		return
 	}

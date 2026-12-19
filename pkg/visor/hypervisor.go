@@ -3,6 +3,7 @@ package visor
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -38,6 +40,48 @@ import (
 const (
 	httpTimeout = 30 * time.Second
 )
+
+// bootstrapSecretEnv names the environment variable that, when set,
+// gates POST /api/create-account while no admin account exists: the
+// request must carry the same value in X-Bootstrap-Secret. The
+// Android core service passes the app's own API password, so the
+// first account can only be created by the process that already
+// holds the password — a local app that reaches the loopback API
+// before the app does cannot take the visor over. Once an admin
+// exists the gate is inert and desktop visors, which set no such
+// variable, are unaffected. Security review of mobile 0.0.16,
+// finding 5.
+const bootstrapSecretEnv = "SKYWIRE_BOOTSTRAP_SECRET"
+
+// bootstrapAccountHeader carries the bootstrap secret on
+// POST /api/create-account.
+const bootstrapAccountHeader = "X-Bootstrap-Secret"
+
+// gateCreateAccount wraps the account-creation handler with the
+// bootstrap-secret gate. Without the environment variable set, or
+// once an admin account exists, it is a pass-through.
+func (hv *Hypervisor) gateCreateAccount(next http.HandlerFunc) http.HandlerFunc {
+	secret := os.Getenv(bootstrapSecretEnv)
+	if secret == "" {
+		return next
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if hv.users.AdminExists() {
+			next(w, r)
+			return
+		}
+		provided := r.Header.Get(bootstrapAccountHeader)
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
+			hv.logger.WithField("remote", r.RemoteAddr).
+				Warn("create-account refused: missing or wrong bootstrap secret")
+			httputil.WriteJSON(w, r, http.StatusForbidden,
+				"bootstrap secret required to create the first account")
+			return
+		}
+		next(w, r)
+	}
+}
+
 const (
 	statusStop = iota
 	statusStart
@@ -925,7 +969,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 
 			if hv.c.EnableAuth {
 				r.Group(func(r *httputil.Router) {
-					r.Post("/create-account", hv.users.CreateAccount())
+					r.Post("/create-account", hv.gateCreateAccount(hv.users.CreateAccount()))
 					r.Post("/login", hv.users.Login())
 					r.Post("/logout", hv.users.Logout())
 				})

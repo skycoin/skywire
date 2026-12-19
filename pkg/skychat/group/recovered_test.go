@@ -35,7 +35,7 @@ func TestOnlyARecoveredOwnPostReachesTheHandler(t *testing.T) {
 	}
 
 	s, box := session()
-	s.onUpdate(events)
+	s.onUpdate(events, s.cfg.MyPK)
 	require.Empty(t, box.snapshot(), "an own post came back as an echo")
 
 	s, box = session()

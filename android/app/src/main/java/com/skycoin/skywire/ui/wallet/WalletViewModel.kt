@@ -11,6 +11,7 @@ import com.skycoin.skywire.core.CoreServiceState
 import com.skycoin.skywire.core.CoreState
 import com.skycoin.skywire.wallet.CoinKind
 import com.skycoin.skywire.wallet.CoinSpec
+import com.skycoin.skywire.wallet.DuplicateSeedException
 import com.skycoin.skywire.wallet.WalletMeta
 import com.skycoin.skywire.wallet.WalletRepository
 import com.skycoin.skywire.wallet.WalletMesh
@@ -140,6 +141,12 @@ data class WalletUiState(
     val usdQuote: WalletPrices.Quote? = null,
     /** Prices are on, the service did not answer and no quote is stored. */
     val usdMissing: Boolean = false,
+    /**
+     * The wallet already using the phrase being restored, under another
+     * coin. Set, the restore screen asks whether to reuse it anyway
+     * (security review of mobile 0.0.16, L3).
+     */
+    val duplicate: WalletMeta? = null,
 )
 
 class WalletViewModel(app: Application) : AndroidViewModel(app) {
@@ -451,20 +458,38 @@ class WalletViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * The phrase is validated by the restore screen before this is called.
      * [legacy] is a checksum-less phrase the user chose to restore anyway.
+     * A phrase already in use by another wallet stops the restore until
+     * it is confirmed — [force] is that confirmation (security review of
+     * mobile 0.0.16, L3).
      */
-    fun restoreWallet(seedText: String, legacy: Boolean = false, exact: Boolean = false, onDone: () -> Unit) {
+    fun restoreWallet(
+        seedText: String,
+        legacy: Boolean = false,
+        exact: Boolean = false,
+        force: Boolean = false,
+        onDone: () -> Unit,
+    ) {
         val draft = mutable.value.draft
         action {
             mutable.update { it.copy(restoring = true) }
-            val name = defaultWalletName(draft.coin)
-            repo.addWallet(
-                draft.coin, name, seedText, restored = true, legacy = legacy,
-                derivation = draft.derivation, passphrase = draft.passphrase, exact = exact,
-            )
-            mutable.update { it.copy(draft = DraftState(), restoring = false) }
+            try {
+                val name = defaultWalletName(draft.coin)
+                repo.addWallet(
+                    draft.coin, name, seedText, restored = true, legacy = legacy,
+                    derivation = draft.derivation, passphrase = draft.passphrase, exact = exact,
+                    allowDuplicate = force,
+                )
+            } catch (e: DuplicateSeedException) {
+                mutable.update { it.copy(restoring = false, duplicate = e.existing) }
+                return@action
+            }
+            mutable.update { it.copy(draft = DraftState(), restoring = false, duplicate = null) }
             onDone()
         }
     }
+
+    /** The reuse warning was put away without confirming. */
+    fun dismissDuplicate() = mutable.update { it.copy(duplicate = null) }
 
     private suspend fun defaultWalletName(coin: CoinSpec): String {
         val count = repo.wallets().first().count { it.coinId == coin.id }

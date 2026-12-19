@@ -19,7 +19,7 @@ kotlinxSerialization = "1.11.0"
 coroutines = "1.10.2"
 # Wallet: BouncyCastle lightweight API only (no JCA provider registration) —
 # secp256k1 curve math, RFC 6979 nonces and RIPEMD-160 for address hashing.
-bouncycastle = "1.80"
+bouncycastle = "1.85"
 # QR scan (journeyapps wraps zxing with a capture activity; core also renders
 # the receive-address QR). The one camera dependency the wallet adds.
 zxingEmbedded = "4.3.0"

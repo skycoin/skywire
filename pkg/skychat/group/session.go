@@ -1493,7 +1493,7 @@ func (s *Session) makePeerOnUpdate(pk cipher.PubKey) treestore.UpdateCallback {
 				c.Add(1)
 			}
 		}
-		s.onUpdate(events)
+		s.onUpdate(events, pk)
 	}
 }
 
@@ -1534,7 +1534,7 @@ func (s *Session) makeLegacySubOnUpdate() treestore.UpdateCallback {
 		if len(events) > 0 {
 			s.subLastInboundNs.Store(time.Now().UnixNano())
 		}
-		s.onUpdate(events)
+		s.onUpdate(events, s.cfg.Record.OwnerPK)
 	}
 }
 
@@ -2865,17 +2865,22 @@ func (h *replayHeap) Pop() any {
 // turn out to be heartbeats. This is the unified liveness signal
 // that replaces the four-flag tangle (subAlive bool +
 // lastHeartbeatNs + LastMessageAt + Status's health semantics).
-func (s *Session) onUpdate(events []treestore.UpdateEvent) {
-	s.applyUpdates(events, false)
+// onUpdate takes the source PK of the feed the events came off, so the
+// signature check can tell which feed a leaf arrived on. The owner-feed
+// subscriber passes Record.OwnerPK (makeLegacySubOnUpdate), every peer
+// subscriber passes its own PK (makePeerOnUpdate).
+func (s *Session) onUpdate(events []treestore.UpdateEvent, sourcePK cipher.PubKey) {
+	s.applyUpdates(events, false, sourcePK)
 }
 
 // onRecovered takes the leaves a restored visor got back from a peer. Its own
-// posts count here, since it holds no copy and no local echo will come.
+// posts count here, since it holds no copy and no local echo will come. The
+// recovered feed is this session's own publisher feed, so the source is MyPK.
 func (s *Session) onRecovered(events []treestore.UpdateEvent) {
-	s.applyUpdates(events, true)
+	s.applyUpdates(events, true, s.cfg.MyPK)
 }
 
-func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool) {
+func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sourcePK cipher.PubKey) {
 	if len(events) > 0 {
 		s.lastInboundNs.Store(time.Now().UnixNano())
 	}
@@ -2965,23 +2970,27 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool) {
 		// Verify the leaf's signature against the claimed SenderPK.
 		// Admin-aggregator republishes are accepted iff the original
 		// author's signature still verifies — admins can omit but not
-		// alter. Backward-compat: pre-signing publishers produce
-		// unsigned leaves (Signature == cipher.Sig{}); these surface
-		// as ErrLeafUnsignedLegacy which we accept-with-warning during
-		// the deprecation window, then flip to strict-reject once
-		// publisher TTL elapses. Any other VerifyMessage error
-		// (forged signature, wrong PK, unknown canonical version) is
-		// a strict reject right now — the leaf is silently dropped
-		// at debug log because an honest admin shouldn't be
-		// republishing leaves that don't verify and we don't want a
-		// noisy log surface for what's effectively an attack signal.
+		// alter. Any VerifyMessage error is a strict reject, with one
+		// fallback: an unsigned leaf (Signature == cipher.Sig{},
+		// ErrLeafUnsignedLegacy) is accepted only when the feed it
+		// arrived on belongs to the member it names. Only the feed
+		// owner's key signs that feed's roots, so a self-named
+		// unsigned leaf is the owner's own pre-signing history, while
+		// an unsigned leaf naming anyone else is unattributable —
+		// accepting it let any group member post as another member or
+		// as an admin, past mute and posting permissions. Rejected
+		// leaves are dropped at debug log because an honest admin
+		// shouldn't be republishing leaves that don't verify and we
+		// don't want a noisy log surface for what's effectively an
+		// attack signal.
 		if err := VerifyMessage(msg); err != nil {
-			if errors.Is(err, ErrLeafUnsignedLegacy) {
+			if errors.Is(err, ErrLeafUnsignedLegacy) && msg.SenderPK == sourcePK {
 				s.log.WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
-					Debug("group: accepting unsigned legacy leaf (deprecated; publisher predates signing)")
+					Debug("group: accepting unsigned legacy leaf from the feed's own owner")
 				// Fall through — accept the leaf.
 			} else {
 				s.log.WithError(err).WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
+					WithField("source_pk", sourcePK.String()).
 					Debug("group: rejecting leaf with bad signature")
 				continue
 			}
@@ -3040,8 +3049,13 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool) {
 		//
 		// Gating:
 		//   - VerifyMessage above succeeded (or was the unsigned-legacy
-		//     accept-with-warning) — a mirror must not launder forged
+		//     owner-feed fallback) — a mirror must not launder forged
 		//     input. A bad signature already continued out of the loop.
+		//     Note the mirrored copy itself may no longer pass on the
+		//     reader's side: an unsigned legacy leaf mirrors only to
+		//     feeds whose owner is not its sender, and those readers
+		//     reject it. Legacy history has to be read from its
+		//     author's own feed; mirrors never launder it.
 		//   - The moderation gate above already dropped muted / banned
 		//     authors, so a mirror cannot resurrect suppressed content.
 		//   - s.pub != nil — degraded sessions (e.g. the test fixture

@@ -474,6 +474,7 @@
     <string name="settings_backup_done">备份已保存。</string>
     <string name="settings_backup_working">正在重启 Skywire 核心以包含群组数据…</string>
     <string name="settings_backup_unreadable">此文件不是 Skywire 备份。</string>
+    <string name="settings_backup_too_large">这个备份太大，无法恢复。</string>
     <string name="settings_restore">恢复备份</string>
     <string name="settings_restore_extra">此备份属于 %1$s。其频道和群组会一起恢复。</string>
     <string name="settings_restore_done">备份已恢复。</string>
@@ -557,6 +558,10 @@
     <string name="wallet_verify_done">钱包已启用</string>
 
     <string name="wallet_restore_title">恢复钱包</string>
+    <!-- 一个助记词用于两条 fiber 链会在两条链上签出相同的地址；一个链的节点说谎就能显示另一条链的输出。恢复屏幕在复用之前会先询问。 -->
+    <string name="wallet_duplicate_title">助记词已被使用</string>
+    <string name="wallet_duplicate_body">这个助记词已被钱包“%1$s”（%2$s）使用。同一助记词用于两种币会在两条链上签出相同的地址，一个链的节点说谎就能显示另一条链的输出。改为每个助记词只保留一个钱包并使用镜像，好吗？</string>
+    <string name="wallet_duplicate_confirm">仍然使用</string>
     <string name="wallet_restore_progress">第 %1$d 个词，共 %2$s 个</string>
     <string name="wallet_restore_paste">粘贴完整助记词</string>
     <string name="wallet_restore_pasted">已从剪贴板读取十二个助记词</string>
@@ -622,13 +627,13 @@
 
     <!-- 远程管理 -->
     <string name="settings_remote">远程管理</string>
-    <string name="settings_remote_hint">允许另一个节点——你自己桌上的那台——通过网络操作本节点：启动和停止应用、修改路由、读取日志。在授权公钥之前外部无法访问；被授权的公钥拥有完全控制权，因此只应授权你自己的设备。双向都不提供 shell 或文件访问。</string>
+    <string name="settings_remote_hint">允许另一个节点——你自己桌上的那台——通过网络操作本节点：启动和停止已有的应用、修改路由、读取日志。它不能添加应用或更改应用参数、改写配置、更改密码，也无法使用 shell 或访问文件。在授权公钥之前外部无法访问，因此只应授权你自己的设备。</string>
     <string name="settings_remote_restart">授权或撤销在核心下次启动时生效。</string>
     <string name="settings_remote_grant">授权访问…</string>
     <string name="settings_remote_grant_confirm">授权</string>
     <string name="settings_remote_revoke">撤销</string>
     <string name="settings_remote_dialog_title">授权远程管理</string>
-    <string name="settings_remote_dialog_hint">粘贴控制端节点的公钥——在那台机器上运行“skywire cli visor pk”即可打印出来。核心下次启动后，那台机器将获得本节点的完全控制权，同时这部手机会出现在它的 hypervisor 列表中。</string>
+    <string name="settings_remote_dialog_hint">粘贴控制端节点的公钥——在那台机器上运行“skywire cli visor pk”即可打印出来。核心下次启动后，那台机器可以通过网络操作本节点——启动和停止应用、修改路由、读取日志——仅此而已：不能添加新应用、不能更改配置或密码、没有 shell、没有文件访问。同时这部手机会出现在它的 hypervisor 列表中。</string>
     <string name="settings_remote_label">公钥</string>
     <string name="settings_remote_invalid">这不是节点公钥——应为 66 位十六进制字符。</string>
     <string name="settings_remote_granted">已授权访问。核心下次启动时生效。</string>

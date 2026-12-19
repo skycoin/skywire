@@ -97,13 +97,13 @@ func TestMessageRemove_RecordFromNonAdminIgnored(t *testing.T) {
 	s := f.session(t, f.readerPK, f.readerSK, f.record())
 	ts := time.Now().UTC().Add(-time.Minute)
 	path, body := f.messageLeaf(t, "spam", ts)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, f.senderPK)
 	require.Len(t, f.delivered, 1)
 
 	// The sender itself and the reader are members, not admins.
 	for _, sk := range []cipher.SecKey{f.senderSK, f.readerSK} {
 		rp, rb := f.removeLeaf(t, sk, ts.UnixNano(), "spam")
-		s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}})
+		s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}}, f.adminPK)
 	}
 	require.Empty(t, f.removed)
 	require.Empty(t, s.RemovedMessages())
@@ -118,13 +118,13 @@ func TestMessageRemove_AdminRecordRemovesDeliveredMessage(t *testing.T) {
 	ts := time.Now().UTC().Add(-time.Minute)
 	path, body := f.messageLeaf(t, "spam", ts)
 	keepPath, keepBody := f.messageLeaf(t, "fine", ts.Add(time.Second))
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}, {Path: keepPath, Value: keepBody}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}, {Path: keepPath, Value: keepBody}}, f.senderPK)
 	require.Len(t, f.delivered, 2, "the message is delivered before the record arrives")
 	_, mirrored := s.pub.Get(path)
 	require.True(t, mirrored, "a backfill peer mirrors the leaf")
 
 	rp, rb := f.removeLeaf(t, f.adminSK, ts.UnixNano(), "spam")
-	s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}}, f.adminPK)
 
 	require.Len(t, f.removed, 1, "the visor is told to drop its delivered copy")
 	require.Equal(t, f.senderPK, f.removed[0].SenderPK)
@@ -145,7 +145,7 @@ func TestMessageRemove_AdminRecordRemovesDeliveredMessage(t *testing.T) {
 	// and not mirrored again.
 	s.dedup = newRecentSet(inboxDedupCap)
 	f.delivered = nil
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, f.senderPK)
 	require.Empty(t, f.delivered)
 	_, served = s.pub.Get(path)
 	require.False(t, served)
@@ -156,7 +156,7 @@ func TestMessageRemove_AdminRecordRemovesDeliveredMessage(t *testing.T) {
 	f.modState.applyTo(&rec)
 	f.delivered = nil
 	restarted := f.session(t, f.readerPK, f.readerSK, rec)
-	restarted.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}, {Path: keepPath, Value: keepBody}})
+	restarted.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}, {Path: keepPath, Value: keepBody}}, f.senderPK)
 	require.Len(t, f.delivered, 1)
 	require.Equal(t, "fine", f.delivered[0].Text)
 }
@@ -175,7 +175,7 @@ func TestMessageRemove_PrivateGroupMatchesPlaintext(t *testing.T) {
 	body, err := json.Marshal(msg)
 	require.NoError(t, err)
 	path := messagePath(f.senderPK, ts, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, f.senderPK)
 	require.Len(t, f.delivered, 1)
 
 	text, ok := s.MessageText(f.senderPK, ts.UnixNano())
@@ -185,7 +185,7 @@ func TestMessageRemove_PrivateGroupMatchesPlaintext(t *testing.T) {
 	rp, rb := f.removeLeaf(t, f.adminSK, ts.UnixNano(), "secret spam")
 	sealed, err := s.sealGossipBody(rb)
 	require.NoError(t, err)
-	s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: sealed}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: sealed}}, f.adminPK)
 	require.Len(t, f.removed, 1)
 	_, served := s.pub.Get(path)
 	require.False(t, served)
@@ -197,10 +197,10 @@ func TestMessageRemove_DifferentBodyHashDoesNothing(t *testing.T) {
 	s := f.session(t, f.readerPK, f.readerSK, f.record())
 	ts := time.Now().UTC().Add(-time.Minute)
 	path, body := f.messageLeaf(t, "the real text", ts)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, f.senderPK)
 
 	rp, rb := f.removeLeaf(t, f.adminSK, ts.UnixNano(), "some other text")
-	s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}}, f.adminPK)
 	require.Len(t, s.RemovedMessages(), 1, "the record is valid and kept")
 
 	_, held := s.pub.Get(path)
@@ -208,7 +208,7 @@ func TestMessageRemove_DifferentBodyHashDoesNothing(t *testing.T) {
 	require.Len(t, replayed(s), 1)
 	s.dedup = newRecentSet(inboxDedupCap)
 	f.delivered = nil
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, f.senderPK)
 	require.Len(t, f.delivered, 1)
 }
 
@@ -217,7 +217,7 @@ func TestMessageRemove_AdminStopsRepublishing(t *testing.T) {
 	s := f.session(t, f.adminPK, f.adminSK, f.record())
 	ts := time.Now().UTC().Add(-time.Minute)
 	path, body := f.messageLeaf(t, "spam", ts)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, f.senderPK)
 	_, republished := s.pub.Get(path)
 	require.True(t, republished)
 
@@ -229,7 +229,7 @@ func TestMessageRemove_AdminStopsRepublishing(t *testing.T) {
 	require.Len(t, f.removed, 1)
 
 	s.dedup = newRecentSet(inboxDedupCap)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, f.senderPK)
 	_, republished = s.pub.Get(path)
 	require.False(t, republished, "the aggregator never republishes it")
 }
@@ -247,7 +247,7 @@ func TestMessageRemove_FounderMessageNeedsFounder(t *testing.T) {
 	reader := f.session(t, f.readerPK, f.readerSK, rec)
 	f.senderPK = f.adminPK
 	rp, rb := f.removeLeaf(t, promotedSK, time.Now().UnixNano(), "x")
-	reader.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}})
+	reader.onUpdate([]treestore.UpdateEvent{{Path: rp, Value: rb}}, f.adminPK)
 	require.Empty(t, reader.RemovedMessages())
 }
 

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ScreenshotMonitor
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -392,6 +393,9 @@ fun WalletRestoreScreen(
     val custom = customMode && anyText
     var customText by remember { mutableStateOf("") }
     var customAccepted by remember { mutableStateOf(false) }
+    // The last restore attempt, so confirming a phrase reuse re-runs it
+    // with the force flag set (security review of mobile 0.0.16, L3).
+    var retryDuplicate by remember { mutableStateOf<(() -> Unit)?>(null) }
     val clipboard = LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -416,6 +420,13 @@ fun WalletRestoreScreen(
         }
     }
 
+    fun attemptRestore(phrase: String, legacy: Boolean = false, exact: Boolean = false) {
+        retryDuplicate = {
+            viewModel.restoreWallet(phrase, legacy = legacy, exact = exact, force = true, onDone = onRestored)
+        }
+        viewModel.restoreWallet(phrase, legacy = legacy, exact = exact, onDone = onRestored)
+    }
+
     fun finish(force: Boolean = false) {
         if (words.size != 12 && words.size != 24) {
             error = context.getString(R.string.wallet_restore_short, words.size)
@@ -433,7 +444,7 @@ fun WalletRestoreScreen(
                 state.draft.coin.kind == CoinKind.SKY_FIBER && state.draft.derivation == Derivation.STANDARD
             if (legacy && force) {
                 legacyOffer = false
-                viewModel.restoreWallet(phrase, legacy = true, onDone = onRestored)
+                attemptRestore(phrase, legacy = true)
                 return
             }
             if (legacy) {
@@ -446,7 +457,7 @@ fun WalletRestoreScreen(
             return
         }
         legacyOffer = false
-        viewModel.restoreWallet(phrase, onDone = onRestored)
+        attemptRestore(phrase)
     }
 
     Scaffold(
@@ -456,6 +467,26 @@ fun WalletRestoreScreen(
         if (!screenLock) {
             ScreenLockNeeded(Modifier.padding(padding))
             return@Scaffold
+        }
+        state.duplicate?.let { dup ->
+            val coin = state.coins.firstOrNull { it.id == dup.coinId }?.ticker ?: dup.coinId
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissDuplicate(); retryDuplicate = null },
+                title = { Text(stringResource(R.string.wallet_duplicate_title)) },
+                text = { Text(stringResource(R.string.wallet_duplicate_body, dup.name, coin)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.dismissDuplicate()
+                        retryDuplicate?.invoke()
+                        retryDuplicate = null
+                    }) { Text(stringResource(R.string.wallet_duplicate_confirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissDuplicate(); retryDuplicate = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+            )
         }
         LazyColumn(
             modifier = Modifier.padding(padding),
@@ -553,7 +584,7 @@ fun WalletRestoreScreen(
                     }
                     Button(
                         // Exactly as typed: no trimming or case folding, since every byte is part of the seed.
-                        onClick = { viewModel.restoreWallet(customText, exact = true, onDone = onRestored) },
+                        onClick = { attemptRestore(customText, exact = true) },
                         enabled = customAccepted && customText.isNotBlank() && !state.restoring,
                         modifier = Modifier
                             .fillMaxWidth()

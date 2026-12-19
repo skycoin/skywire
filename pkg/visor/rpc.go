@@ -31,7 +31,7 @@ var (
 	ErrNotFound = errors.New("not found")
 )
 
-//go:generate go run ../../internal/rpcgen -type RPC=registerVisorRPC,TPSRPCGateway=registerTPSRPCGateway -o rpc_register.go
+//go:generate go run ../../internal/rpcgen -type RPC=registerVisorRPC,TPSRPCGateway=registerTPSRPCGateway,RPC=registerVisorRPCRestricted:skip=AddApp;HVAddApp;RegisterApp;SetAppArgs;SetAppEnv;SetAppEnvBatch;SetAppEnvFull;DoCustomSetting;SetConfigFields;SetRuntimeConfig;GetRuntimeConfig;SetHypervisorPassword;SetHypervisorPasswordForce;SetHypervisorAuth;SetSkychatPassword;ClearSkychatPassword;AddHypervisor;RemoveHypervisor;RemoveAllHypervisors;ApproveHypervisor;EnableHypervisor;DisableHypervisor;EnableHypervisorUI;DisableHypervisorUI;SetRewardAddress;SetSingleRewardAddress;DeleteRewardAddress;HVSetRewardAddress;HVSetSingleRewardAddress;NewPairCode;DmsgPtyExec;VisorSCP;PtyWhitelistEdit;AddPtyWhitelist;SetSkyenv -o rpc_register.go
 
 type RPC struct {
 	visor visorapi.API
@@ -40,15 +40,39 @@ type RPC struct {
 	link *hvLink
 }
 
+// The skip list in the go:generate directive above is what the phone
+// profile promises a granted key (RemoteManagement.kt,
+// settings_remote_hint): drive the visor without registering binaries
+// (AddApp family, args and env writes), rewriting the config
+// (SetConfigFields, SetRuntimeConfig, GetRuntimeConfig, SetSkyenv,
+// reward address), changing credentials (passwords, hypervisor auth),
+// managing the hypervisor set or minting a pairing code, and without
+// the remote shell and file transfer surfaces (DmsgPtyExec, VisorSCP,
+// pty whitelist).
+
 func newRPCServer(v *Visor, remoteName string) (*rpc.Server, error) {
-	return newRPCServerWith(v, remoteName, nil)
+	return newRPCServerWith(v, remoteName, nil, v.rpcRestricted())
+}
+
+// newFullRPCServer always registers the full method set. The local
+// CLI server uses it: it binds the loopback CLI address the operator
+// configures, not a network-facing surface.
+func newFullRPCServer(v *Visor, remoteName string) (*rpc.Server, error) {
+	return newRPCServerWith(v, remoteName, nil, false)
+}
+
+// rpcRestricted reports whether this visor serves the reduced method
+// set to network-facing RPC peers. The phone profile pins
+// hypervisor_rpc_restricted on; desktop visors leave it off.
+func (v *Visor) rpcRestricted() bool {
+	return v.conf != nil && v.conf.HypervisorRPCRestricted
 }
 
 // newHypervisorRPCServer is the RPC server a visor serves to hvPK, with
 // the link that carries its goodbye.
 func newHypervisorRPCServer(v *Visor, hvPK cipher.PubKey) (*rpc.Server, *hvLink, error) {
 	link := newHVLink()
-	rpcS, err := newRPCServerWith(v, hvPK.String()[:shortHashLen], link)
+	rpcS, err := newRPCServerWith(v, hvPK.String()[:shortHashLen], link, v.rpcRestricted())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -56,7 +80,7 @@ func newHypervisorRPCServer(v *Visor, hvPK cipher.PubKey) (*rpc.Server, *hvLink,
 	return rpcS, link, nil
 }
 
-func newRPCServerWith(v *Visor, remoteName string, link *hvLink) (*rpc.Server, error) {
+func newRPCServerWith(v *Visor, remoteName string, link *hvLink, restricted bool) (*rpc.Server, error) {
 	rpcS := rpc.NewServer()
 	rpcG := &RPC{
 		visor: v,
@@ -64,7 +88,11 @@ func newRPCServerWith(v *Visor, remoteName string, link *hvLink) (*rpc.Server, e
 		link:  link,
 	}
 
-	if err := registerVisorRPC(rpcS, visorapi.RPCPrefix, rpcG); err != nil {
+	register := registerVisorRPC
+	if restricted {
+		register = registerVisorRPCRestricted
+	}
+	if err := register(rpcS, visorapi.RPCPrefix, rpcG); err != nil {
 		return nil, fmt.Errorf("failed to create visor RPC server: %w", err)
 	}
 

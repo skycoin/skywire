@@ -13,9 +13,13 @@ package com.skycoin.skywire.core
  * is what turns a tester's "it doesn't connect" into a trace someone at a
  * desk can read (docs/guides/remote-visor-cli.md).
  *
- * The grant is deliberately narrower than on a desktop visor: this phone
- * runs no dmsgpty and pins dmsgscp off, so the key gets the typed API only —
- * no remote shell, no file access.
+ * The grant is deliberately narrower than on a desktop visor: the phone
+ * pins `hypervisor_rpc_restricted`, so the key gets the reduced RPC set —
+ * the reads and the app, routing and log calls remote management needs.
+ * Nothing that registers a binary or changes its arguments, rewrites the
+ * config or the reward address, changes a password, or reaches the remote
+ * shell and file transfer (dmsgpty and dmsgscp, both dropped here anyway).
+ * Security review of mobile 0.0.16, finding 2.
  *
  * Off by default, and one key rather than a list: nothing on the phone is
  * remotely reachable until its owner pastes a key in, and "the machine on my

@@ -6,6 +6,7 @@ import android.webkit.HttpAuthHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.skycoin.skywire.api.DexOrder
+import com.skycoin.skywire.core.LOOPBACK_HOST
 import com.skycoin.skywire.core.SkydexProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,13 @@ object DexLegacyImport {
             view.settings.domStorageEnabled = true
             view.webViewClient = object : WebViewClient() {
                 override fun onReceivedHttpAuthRequest(v: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+                    // The skydex password answers the loopback skydex API and
+                    // nothing else: an auth challenge from any other host is
+                    // cancelled (security review of mobile 0.0.16, L8).
+                    if (host != LOOPBACK_HOST) {
+                        handler.cancel()
+                        return
+                    }
                     handler.proceed(SkydexProfile.USER, password)
                 }
 
