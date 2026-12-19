@@ -438,9 +438,8 @@ func TestTelegramRateLimitQueues(t *testing.T) {
 			t.Errorf("line %d = %q, want %q", i, l, want)
 		}
 	}
-	if q := b.State().ToTelegram; len(q) != 0 {
-		t.Errorf("queue holds %d lines after delivery", len(q))
-	}
+	// The bridge clears the queue after telegram has answered.
+	waitFor(t, "queue empty after delivery", func() bool { return len(b.State().ToTelegram) == 0 })
 }
 
 func TestTelegramRestartResume(t *testing.T) {
