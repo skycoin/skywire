@@ -1,4 +1,4 @@
-//go:build !tinygo
+//go:build !tinygo && !mobile
 
 // Package chatpage pkg/skychat/chatpage/scan_qr.go c4-app-chat
 package chatpage

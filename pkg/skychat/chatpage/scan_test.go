@@ -1,4 +1,4 @@
-//go:build !tinygo
+//go:build !tinygo && !mobile
 
 package chatpage
 
