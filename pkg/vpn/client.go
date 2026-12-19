@@ -33,6 +33,9 @@ const (
 	ipv4FirstHalfAddr      = "0.0.0.0/1"
 	ipv4SecondHalfAddr     = "128.0.0.0/1"
 	directRouteNetmaskCIDR = "/32"
+
+	// maxFirstDials is how often the first connection is tried.
+	maxFirstDials = 3
 )
 
 // Client is a VPN client.
@@ -237,39 +240,77 @@ func (c *Client) Serve() error {
 
 	c.setAppStatus(appserver.AppDetailedStatusVPNConnecting)
 
-	r := netutil.NewRetrier(nil, netutil.DefaultInitBackoff, netutil.DefaultMaxBackoff, 3, netutil.DefaultFactor).
-		WithErrWhitelist(errHandshakeStatusForbidden, errHandshakeStatusInternalError, errHandshakeNoFreeIPs,
-			errHandshakeStatusBadRequest, errNoTransportFound, errTransportNotFound, errErrSetupNode, errNotPermitted,
-			errErrServerOffline)
-
-	err := r.Do(context.Background(), func() error {
-		if c.isClosed() {
-			return nil
-		}
-
-		if err := c.dialServeConn(); err != nil {
-			switch err {
-			case errHandshakeStatusForbidden, errHandshakeStatusInternalError, errHandshakeNoFreeIPs,
-				errHandshakeStatusBadRequest, errNoTransportFound, errTransportNotFound, errErrSetupNode, errNotPermitted,
-				errErrServerOffline:
-				c.setAppError(err)
-				c.resetConnDuration()
-				return err
-			default:
-				c.resetConnDuration()
-				c.setAppStatus(appserver.AppDetailedStatusReconnecting)
-				c.setAppError(errTimeout)
-				c.logger().Warn("Connection broke, reconnecting...")
-				return fmt.Errorf("dialServeConn: %w", err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	if err := c.serveSessions(c.dialServeConn, netutil.DefaultInitBackoff); err != nil {
 		return fmt.Errorf("failed to connect to the server: %w", err)
 	}
 
 	return nil
+}
+
+// serveSessions runs serve, one dial and the session on it, until the client
+// is closed. A client that has not had a session yet gives up on an error that
+// a retry cannot fix, or after maxFirstDials tries. After the first session it
+// keeps dialing whatever the error, because returning removes the TUN, and the
+// killswitch with it.
+func (c *Client) serveSessions(serve func() error, initBackoff time.Duration) error {
+	var connected bool
+	var failed int
+	backoff := initBackoff
+
+	for {
+		err := serve()
+		if err == nil || c.isClosed() {
+			return nil
+		}
+		c.resetConnDuration()
+
+		ended := errors.Is(err, errSessionEnded)
+		if ended {
+			connected = true
+			backoff = initBackoff
+		}
+		final := finalDialError(err)
+		if !connected {
+			if final {
+				c.setAppError(err)
+				return err
+			}
+			if failed++; failed >= maxFirstDials {
+				c.setAppError(errTimeout)
+				return fmt.Errorf("%w: %v", netutil.ErrMaximumRetriesReached, err)
+			}
+		}
+
+		c.setAppStatus(appserver.AppDetailedStatusReconnecting)
+		if final {
+			c.setAppError(err)
+		} else {
+			c.setAppError(errTimeout)
+		}
+		c.logger().WithError(err).Warnf("Connection broke, reconnecting in %s", backoff)
+
+		select {
+		case <-time.After(backoff):
+		case <-c.closeC:
+			return nil
+		}
+		if !ended {
+			backoff = min(time.Duration(float64(backoff)*netutil.DefaultFactor), netutil.DefaultMaxBackoff)
+		}
+	}
+}
+
+// finalDialError reports whether err is an answer that dialing again soon is
+// not expected to change.
+func finalDialError(err error) bool {
+	switch err {
+	case errHandshakeStatusForbidden, errHandshakeStatusInternalError, errHandshakeNoFreeIPs,
+		errHandshakeStatusBadRequest, errNoTransportFound, errTransportNotFound, errErrSetupNode, errNotPermitted,
+		errErrServerOffline:
+		return true
+	default:
+		return false
+	}
 }
 
 // ListenIPC starts named-pipe based connection server for windows or unix socket in Linux/Mac
@@ -559,8 +600,10 @@ serveLoop:
 	return nil
 }
 
+// dialServeConn dials the server and runs one session. It returns nil only when
+// the client is closed, and errSessionEnded when a running session ended.
 func (c *Client) dialServeConn() error {
-	conn, err := c.dialServer(c.appCl, c.cfg.ServerPK)
+	conn, err := c.dialServerUntilClosed()
 	if err != nil {
 		c.logger().WithError(err).Error("Error connecting to VPN server")
 		return err
@@ -581,8 +624,38 @@ func (c *Client) dialServeConn() error {
 		c.logger().WithError(err).Error("Error serving app conn")
 		return err
 	}
+	if c.isClosed() {
+		return nil
+	}
 
-	return nil
+	return errSessionEnded
+}
+
+// dialServerUntilClosed is dialServer that returns as soon as the client is
+// closed. A dial can take long with the network down, and a stopped client must
+// not remove its TUN after the next one has started.
+func (c *Client) dialServerUntilClosed() (net.Conn, error) {
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	dialed := make(chan result, 1)
+	go func() {
+		conn, err := c.dialServer(c.appCl, c.cfg.ServerPK)
+		dialed <- result{conn, err}
+	}()
+
+	select {
+	case r := <-dialed:
+		return r.conn, r.err
+	case <-c.closeC:
+		go func() {
+			if r := <-dialed; r.conn != nil {
+				_ = r.conn.Close() //nolint:errcheck
+			}
+		}()
+		return nil, errors.New("client got closed")
+	}
 }
 
 func (c *Client) routeTrafficThroughTUN(tunGateway netip.Addr, newRoute bool) error {

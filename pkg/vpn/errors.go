@@ -21,6 +21,7 @@ var (
 	errNotPermitted                   = errors.New("ioctl: operation not permitted")
 	errVPNServerClosed                = errors.New("vpn-server closed")
 	errPermissionDenied               = errors.New("permission denied")
+	errSessionEnded                   = errors.New("vpn session ended")
 
 	errNoTransportFound = appserver.RPCErr{
 		Err: router.ErrNoTransportFound.Error(),
