@@ -696,8 +696,8 @@ func (c Chat) skychatURL(rest string) string {
 	return "api/visors/" + c.PK + "/skychat/proxy/" + rest
 }
 
-// ContactKeys are the keys the contact book names, by name, for the new
-// message form to offer.
+// ContactKeys are the keys the contact book names, by name, then the
+// contacts without a name by key.
 func (c Chat) ContactKeys() []string {
 	var pks []string
 	for pk, ok := range c.Contacts {
@@ -707,11 +707,29 @@ func (c Chat) ContactKeys() []string {
 	}
 	sort.Slice(pks, func(i, j int) bool {
 		if a, b := c.Names[pks[i]], c.Names[pks[j]]; a != b {
-			return a < b
+			return b == "" || (a != "" && a < b)
 		}
 		return pks[i] < pks[j]
 	})
 	return pks
+}
+
+// ChatContact is a contact the contact picker offers.
+type ChatContact struct {
+	PK   string
+	Name string
+	// Href opens the direct chat with PK.
+	Href string
+}
+
+// ContactRows are the contact book's entries for the contact picker, by name.
+func (c Chat) ContactRows() []ChatContact {
+	keys := c.ContactKeys()
+	rows := make([]ChatContact, 0, len(keys))
+	for _, pk := range keys {
+		rows = append(rows, ChatContact{PK: pk, Name: c.NameOf(pk), Href: c.url("?mode=dm&peer=" + pk)})
+	}
+	return rows
 }
 
 // chatVideoExt are the video files a browser plays in a video element.

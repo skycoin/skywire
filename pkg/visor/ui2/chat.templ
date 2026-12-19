@@ -100,15 +100,17 @@ templ chatDirectMain(c Chat) {
 			} else {
 				<div class="tg-head-text">
 					<div class="tg-title">{ T(ctx, "ui2.chat.new-message") }</div>
-					<input class="pk-input tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off" list="chat-contacts"/>
-					<datalist id="chat-contacts">
-						for _, pk := range c.ContactKeys() {
-							<option value={ pk } label={ c.NameOf(pk) }></option>
-						}
-					</datalist>
+					if len(c.ContactKeys()) > 0 {
+						<input id="chat-to" class="pk-input tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="chat-contact-pick"/>
+					} else {
+						<input id="chat-to" class="pk-input tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off"/>
+					}
 				</div>
 			}
 		</header>
+		if c.Peer == "" {
+			@ChatContactPick(c, "chat-to")
+		}
 		@ChatVoice(c.Voice)
 		<div class="tg-thread">
 			@ChatLog(c)
@@ -149,6 +151,28 @@ templ chatDirectMain(c Chat) {
 			</div>
 		</form>
 	</section>
+}
+
+// ChatContactPick lists the contact book under the key field whose id is
+// field. Typing there filters it, and a pick opens the chat with that key.
+templ ChatContactPick(c Chat, field string) {
+	if rows := c.ContactRows(); len(rows) > 0 {
+		<div id="chat-contact-pick" class="tg-contact-pick" role="listbox" aria-label={ T(ctx, "ui2.chat.contacts") } data-contact-pick data-contact-field={ field }>
+			<div class="tg-contact-pick-head small dim">{ T(ctx, "ui2.chat.contacts") }</div>
+			for _, r := range rows {
+				<a id={ "chat-pick-" + r.PK } class="tg-contact-pick-opt" href={ templ.URL(r.Href) } role="option" aria-selected="false" tabindex="-1" title={ r.PK } data-contact-key={ r.PK } data-contact-search={ chatMentionSearch(r.Name, r.PK) }>
+					@chatAvatar(r.PK, r.Name, c.avatarURL(r.PK), "sm")
+					<span class="tg-contact-pick-text">
+						if r.Name != "" {
+							<span class="tg-contact-pick-name">{ r.Name }</span>
+						}
+						<span class="tg-contact-pick-key mono">{ r.PK }</span>
+					</span>
+				</a>
+			}
+			<p class="tg-note" data-contact-none hidden>{ T(ctx, "contacts.no-match") }</p>
+		</div>
+	}
 }
 
 templ chatDown() {
