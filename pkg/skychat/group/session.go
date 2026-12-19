@@ -1489,12 +1489,12 @@ func (s *Session) makePeerOnUpdate(pk cipher.PubKey) treestore.UpdateCallback {
 			if a != nil {
 				a.Store(time.Now().UnixNano())
 			}
-		if c != nil {
-			c.Add(1)
+			if c != nil {
+				c.Add(1)
+			}
 		}
+		s.onUpdate(events, pk)
 	}
-	s.onUpdate(events, pk)
-}
 }
 
 // PeerUpdateCounts returns a snapshot of the per-peer OnUpdate-callback

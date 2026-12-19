@@ -81,6 +81,7 @@ func (hv *Hypervisor) gateCreateAccount(next http.HandlerFunc) http.HandlerFunc 
 		next(w, r)
 	}
 }
+
 const (
 	statusStop = iota
 	statusStart
