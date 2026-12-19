@@ -157,6 +157,10 @@ class ConfigManager(
         "--disableapps", "skysocks,vpn-server,vpn-router,skydex-market,skycoin-web",
         "--binpath", paths.binDir.absolutePath,
         "--nofetch",
+        // The mesh browse proxy is gen's default and nothing on the phone
+        // uses it; [applyPhoneProfile] removes the block as well, so the
+        // flag keeps even the generated copy off.
+        "--no-browse-origin",
     )
 
     private suspend fun runGen(): CommandResult = runCommand(genArgs(), timeoutSeconds = 90)
@@ -244,6 +248,12 @@ class ConfigManager(
      *    surfaces, so a key planted by anything other than the setting —
      *    a hand edit, a runtime `hv add` the visor persisted — must not
      *    outlive the user's answer.
+     *  - no `browse_origin`, `log_server.local_disabled`, and
+     *    `hypervisor_rpc_restricted` — the loopback surfaces a granted
+     *    key or a local app reaches must not hand out the log server or
+     *    the full RPC set (security review of mobile 0.0.16, findings
+     *    2, 4 and 6). Written on every launch with the rest of the
+     *    profile.
      */
     private fun applyPhoneProfile(
         transportPrimary: String,
@@ -351,6 +361,14 @@ class ConfigManager(
                 put("upstream_socks", JsonPrimitive("none"))
                 put("self_loopback_authenticated", JsonPrimitive(false))
             }
+            // The mesh browse proxy forwards this visor's log server routes
+            // to any app that can reach loopback, and the localhost log
+            // server answers without a password: the phone exposes neither
+            // (security review of mobile 0.0.16, findings 4 and 6). A
+            // granted key drives the reduced RPC set (finding 2).
+            put("browse_origin", buildJsonObject { put("enable", JsonPrimitive(false)) })
+            putObject("log_server") { put("local_disabled", JsonPrimitive(true)) }
+            put("hypervisor_rpc_restricted", JsonPrimitive(true))
         }
         paths.configFile.writeText(json.encodeToString(JsonObject.serializer(), edited))
     }
