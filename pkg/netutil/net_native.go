@@ -15,16 +15,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/wlynxg/anet"
 )
 
-// Interface enumeration goes through anet, not net, because Android 11+
-// denies unprivileged processes the netlink RIB dump the standard library
-// uses: net.Interfaces() there fails with "route ip+net: netlinkrib:
-// permission denied" and every caller of these helpers breaks. anet reads
-// the same data by other means on Android and is a straight pass-through to
-// the standard library everywhere else.
+// Interface enumeration goes through Interfaces and InterfaceAddrs, not net,
+// because Android 11+ denies unprivileged processes the netlink RIB dump the
+// standard library uses: net.Interfaces() there fails with "route ip+net:
+// netlinkrib: permission denied". See interfaces.go and interfaces_linux.go.
 
 // LocalNetworkInterfaceIPs gets IPs of all local interfaces.
 func LocalNetworkInterfaceIPs() ([]net.IP, error) {
@@ -43,7 +39,7 @@ func NetworkInterfaceIPs(name string) ([]net.IP, error) {
 func localNetworkInterfaceIPs(ifcName string) ([]net.IP, []net.IP, error) {
 	var ifcIPs []net.IP
 
-	ifaces, err := anet.Interfaces()
+	ifaces, err := Interfaces()
 	if err != nil {
 		return nil, nil, fmt.Errorf("error getting network interfaces: %w", err)
 	}
@@ -57,7 +53,7 @@ func localNetworkInterfaceIPs(ifcName string) ([]net.IP, []net.IP, error) {
 			continue // loopback interface
 		}
 
-		addrs, err := anet.InterfaceAddrsByInterface(&iface)
+		addrs, err := InterfaceAddrs(&iface)
 		if err != nil {
 			return nil, nil, fmt.Errorf("error getting addresses for interface %s: %w", iface.Name, err)
 		}
@@ -129,7 +125,7 @@ func LocalAddresses() ([]string, error) {
 // LocalAddressesDetail is LocalAddresses plus what the advertise policy
 // removed, each as "address (interface)".
 func LocalAddressesDetail() (kept, excluded []string, err error) {
-	ifaces, err := anet.Interfaces()
+	ifaces, err := Interfaces()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -144,7 +140,7 @@ func LocalAddressesDetail() (kept, excluded []string, err error) {
 		if IsVirtualInterface(iface.Name) && !pol.AllowsNamed(iface.Name) {
 			continue
 		}
-		addrs, err := anet.InterfaceAddrsByInterface(&iface)
+		addrs, err := InterfaceAddrs(&iface)
 		if err != nil {
 			continue
 		}
@@ -176,12 +172,12 @@ func PolicyPermitsIP(ip net.IP) bool {
 	if pol.IsZero() {
 		return true
 	}
-	ifaces, err := anet.Interfaces()
+	ifaces, err := Interfaces()
 	if err != nil {
 		return pol.Permits("", ip)
 	}
 	for _, iface := range ifaces {
-		addrs, err := anet.InterfaceAddrsByInterface(&iface)
+		addrs, err := InterfaceAddrs(&iface)
 		if err != nil {
 			continue
 		}
@@ -248,13 +244,13 @@ func RouteInterfaces() []IfaceAddr {
 	if len(want) == 0 {
 		return nil
 	}
-	ifaces, err := anet.Interfaces()
+	ifaces, err := Interfaces()
 	if err != nil {
 		return nil
 	}
 	var out []IfaceAddr
 	for _, iface := range ifaces {
-		addrs, err := anet.InterfaceAddrsByInterface(&iface)
+		addrs, err := InterfaceAddrs(&iface)
 		if err != nil {
 			continue
 		}

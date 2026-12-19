@@ -16,10 +16,10 @@ parser. No size cap — large transfers stream through the underlying
 transport without buffering the whole payload in memory.
 
 Transport selection (--transport):
-  - auto    (default) try the local visor's VisorSCP RPC first
-            so the transfer rides whatever transport the visor
-            already has up. Falls back to standalone dmsg when no
-            visor is reachable on --rpc.
+  - auto    (default) the local visor's VisorSCP RPC tries skynet
+            first and uses dmsg when no skynet route comes up within
+            5 seconds. Falls back to standalone dmsg when no visor is
+            reachable on --rpc.
   - dmsg    standalone dmsg path — the CLI bootstraps its own
             dmsg.Client and dials peer:port directly. Works without
             a local visor.
@@ -56,7 +56,7 @@ skywire cli dmsg scp <src> <dst>
   -s, --sk cipher.SecKey   secret key for the standalone dmsg client (random if unset) (default 0000000000000000000000000000000000000000000000000000000000000000)
   -p, --port uint16        remote dmsg port for the dmsgscp host (default 23)
   -t, --timeout duration   no-progress (idle) timeout: the transfer aborts only after this long with ZERO bytes moving — a progressing transfer of any size never times out (the payload is not capped by total duration) (default 1m0s)
-      --transport string   transport: auto (try visor first, fallback dmsg) | dmsg | skynet | tcp (not supported yet) (default "auto")
+      --transport string   transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet | tcp (not supported yet) (default "auto")
       --standalone         force the standalone-dmsg client path (skip the visor RPC); needs --sk for a stable identity
       --visor-key          via-visor transports run under the visor's own identity; standalone uses --sk (see help) (default true)
       --rpc string         local visor RPC server address (env: SKYWIRE_RPC). Used for skynet / auto transports. (default "localhost:3435")
@@ -71,7 +71,7 @@ skywire cli dmsg scp <src> <dst>
       --json              print output as JSON
       --shape             print the output schema skeleton (zero values, all fields) instead of data
       --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --via auto://<pk>   remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

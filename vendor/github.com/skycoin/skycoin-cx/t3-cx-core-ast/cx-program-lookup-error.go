@@ -6,23 +6,6 @@ import (
 	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 )
 
-// CXProgramLookupErrorCode names the program table or the lookup that
-// failed, see the code ranges of docs/ErrorHandling.md.
-type CXProgramLookupErrorCode uint32
-
-const (
-	CXProgramLookupErrorCodePackageIndex CXProgramLookupErrorCode = 8001 + iota
-	CXProgramLookupErrorCodeStructIndex
-	CXProgramLookupErrorCodeLineIndex
-	CXProgramLookupErrorCodeArgumentIndex
-	CXProgramLookupErrorCodeAtomicOperatorIndex
-	CXProgramLookupErrorCodeTypeSignatureIndex
-	CXProgramLookupErrorCodeTypeSignatureArrayIndex
-	CXProgramLookupErrorCodeTypeSignatureStructIndex
-	CXProgramLookupErrorCodeOperationTypeMissing
-	CXProgramLookupErrorCodeLineMissing
-)
-
 // CXProgramLookupError is a failed lookup in a table of the program as
 // data. Error builds the text only when it is printed, after the run (#412).
 type CXProgramLookupError struct {

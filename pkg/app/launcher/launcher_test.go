@@ -654,3 +654,20 @@ func TestStopAppWaitsForRunFunc(t *testing.T) {
 	require.NotNil(t, stopped)
 	require.True(t, returned.Load(), "StopApp returned while RunFunc was still running")
 }
+
+// TestPIDFileSkipsInProcessApps checks that an in-process app, whose pid is
+// 0, is neither saved nor killed: os.FindProcess(0) crashes the Android app
+// before Android 12.
+func TestPIDFileSkipsInProcessApps(t *testing.T) {
+	l := &AppLauncher{conf: AppLauncherConfig{LocalPath: t.TempDir()}, log: testLogger()}
+	pidPath := filepath.Join(l.conf.LocalPath, appsPIDFileName)
+
+	require.NoError(t, l.persistPID("skychat", 0))
+	require.NoFileExists(t, pidPath)
+
+	require.NoError(t, os.WriteFile(pidPath, []byte("skychat 0\n"), 0o600))
+	require.NoError(t, l.killHangingProcesses())
+	data, err := os.ReadFile(pidPath) //nolint:gosec
+	require.NoError(t, err)
+	require.Empty(t, data)
+}

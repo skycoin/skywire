@@ -4,12 +4,10 @@ package commands
 import (
 	"context"
 	cryptoRand "crypto/rand"
-	"embed"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -105,8 +103,10 @@ var (
 	persistWhitelistFile string
 	persistSeedCount     int
 
-	// historyStore is nil when persistence is disabled.
-	historyStore history.Store
+	// historyStore keeps the chat history: on disk with --persist, else in
+	// memory for the life of the process. historyOnDisk says which.
+	historyStore  history.Store
+	historyOnDisk bool
 
 	// runtime counters surfaced via /status — single mutex covers
 	// all of them since they're updated in lockstep with sse hub
@@ -158,11 +158,6 @@ func newEventID() string {
 	_, _ = cryptoRand.Read(buf[:]) //nolint:errcheck
 	return fmt.Sprintf("%016x", binary.BigEndian.Uint64(buf[:]))
 }
-
-// the go embed static points to skywire/cmd/apps/skychat/static
-
-//go:embed static
-var embededFiles embed.FS
 
 // sseSubscriberBufSize is the per-client outbound message buffer
 // depth. A slow SSE client (or a stalled browser tab) drops messages
@@ -788,6 +783,7 @@ func init() {
 	RootCmd.Flags().StringSliceVar(&cxoPeers, "cxo-peer", nil, "subscribe to a peer's CXO feed: tcp://<feedpk>@host:port (repeat for many)")
 	RootCmd.Flags().StringVar(&cxoGroup, "cxo-group", "", "enable federated CXO GROUP chat with this group id (over native TCP, roster/signing/gossip); members from --cxo-peer, owner from --cxo-group-owner")
 	RootCmd.Flags().StringVar(&cxoGroupOwner, "cxo-group-owner", "", "group owner PK (your role is owner if it equals your identity, else member)")
+	RootCmd.Flags().StringVar(&cxoGroupName, "cxo-group-name", "", "name the web page shows for the --cxo-group (default: the group id)")
 	RootCmd.Flags().BoolVar(&standalone, "standalone", false, "run without a parent visor: skip PROC_CONFIG handshake, disable skynet/dmsg listenLoops, keep --tcp-listen/--tcp-peer + the HTTP control surface. Pair-RPC endpoints become 503 (no visor pair-rpc to relay through). Use this to run a long-lived chat-app that survives visor restarts — reachable via TCP-direct only.")
 }
 
@@ -909,17 +905,21 @@ func RunSkychat(ctx context.Context, args []string) error {
 
 	if persistEnabled {
 		if err := openHistoryStore(); err != nil {
-			appLog("Failed to open history store: %v — continuing in ephemeral mode", err)
+			appLog("Failed to open history store: %v — keeping history in memory only", err)
 		} else {
-			defer func() {
-				if historyStore != nil {
-					if err := historyStore.Close(); err != nil {
-						appLog("history store close: %v", err)
-					}
-				}
-			}()
+			historyOnDisk = true
 		}
 	}
+	if historyStore == nil {
+		historyStore = openMemoryHistory()
+	}
+	defer func() {
+		if historyStore != nil {
+			if err := historyStore.Close(); err != nil {
+				appLog("history store close: %v", err)
+			}
+		}
+	}()
 
 	hub = newSSEHub()
 
@@ -1075,7 +1075,6 @@ func RunSkychat(ctx context.Context, args []string) error {
 	// recover from a transient failure or any other re-launch path.
 	mux := http.NewServeMux()
 	logOSNotifyStartup()
-	mux.Handle("/", requireAuth(http.FileServer(getFileSystem())))
 	mux.HandleFunc("/message", requireAuthFunc(waitsOnPeer(messageHandler(ctx))))
 	mux.HandleFunc("/link", requireAuthFunc(linkHandler()))
 	mux.HandleFunc("/sse", requireAuthFunc(sseHandler))
@@ -1105,6 +1104,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	mux.HandleFunc("/pins", requireAuthFunc(pinsHandler))
 	registerTransferHandlers(mux)
 	registerPresenceHTTPHandlers(mux)
+	registerPageHandlers(mux)
 	startPresenceLoop(ctx)
 
 	// Publish the mux to the visor's in-process HTTP-handler registry so the
@@ -1302,7 +1302,7 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 			myPK := cxoMyPK
 			cxoMu.Unlock()
 			_ = path
-			hub.publishEvent(chatEvent{
+			ev := chatEvent{
 				ID:        newEventID(),
 				Channel:   channelGroup,
 				Transport: "cxo",
@@ -1311,7 +1311,14 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 				To:        data.Recipient,
 				GroupID:   cxoGroup,
 				Text:      data.Message,
-			})
+			}
+			if cxoGroup != "" {
+				// The group echoes our own message back as a group event, so
+				// the page must not also get this one as a DM.
+				hub.recordEvent(ev)
+			} else {
+				hub.publishEvent(ev)
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"ok":true,"network":"cxo"}`)) //nolint:errcheck,gosec
 			return
@@ -1723,7 +1730,7 @@ func historyPeersHandler(w http.ResponseWriter, _ *http.Request) {
 //	peers                PKs of the active_peer_conns. Same
 //	                     chat-app-layer caveat — these are NOT the
 //	                     visor's dmsg session list.
-//	persistence_enabled  history store is initialized
+//	persistence_enabled  history is kept on disk (--persist)
 //	pairing_enabled      pair-control sub-protocol is on
 //	frame_proto_version  on-the-wire chat-frame version (diagnose
 //	                     staggered-deploy version skew before it
@@ -1773,6 +1780,10 @@ func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	var visorPKErr string
 	if appCl != nil {
 		visorPK = appCl.Config().VisorPK.Hex()
+	} else if pk := cxoIdentityPK(); !pk.Null() {
+		// Standalone CXO: the page needs its own key to spot its own group
+		// messages coming back.
+		visorPK = pk.Hex()
 	} else {
 		visorPKErr = "app client not initialized"
 	}
@@ -1799,7 +1810,7 @@ func statusHandler(w http.ResponseWriter, _ *http.Request) {
 		"sse_subscribers":         subscriberCount,
 		"active_peer_conns":       connCount,
 		"peers":                   peers,
-		"persistence_enabled":     historyStore != nil,
+		"persistence_enabled":     historyOnDisk,
 		"pairing_enabled":         pairEnable,
 		"frame_proto_version":     frameProtoVersion,
 		"schema_version":          schemaVersion,
@@ -2063,14 +2074,6 @@ func loadWhitelist(path string) (map[string]bool, error) {
 	return wl, nil
 }
 
-func getFileSystem() http.FileSystem {
-	fsys, err := fs.Sub(embededFiles, "static")
-	if err != nil {
-		panic(err)
-	}
-	return http.FS(fsys)
-}
-
 // ipcStartupDelay is the grace period before the IPC handler starts reading,
 // giving the visor's IPC server time to come up. A package var so tests can
 // drive the handler without waiting it out.
@@ -2120,4 +2123,18 @@ func ipcSignalLoop(client ipcConn) {
 
 	}
 	client.Close()
+}
+
+// openMemoryHistory is the history of a run without --persist, so the chat
+// page still shows the threads of this run.
+func openMemoryHistory() history.Store {
+	limits := history.DefaultLimits()
+	limits.PerPeerRatePerMin = 0
+	limits.TTL = 0
+	s, err := history.NewMemStore(limits)
+	if err != nil {
+		appLog("memory history: %v", err)
+		return nil
+	}
+	return s
 }

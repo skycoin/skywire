@@ -2,6 +2,7 @@
 package router
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -72,4 +73,17 @@ func TestPendingPackets_SweepExpired(t *testing.T) {
 	require.Equal(t, 1, p.sweep(base.Add(pendingPacketTTL+time.Second)))
 	require.Empty(t, p.take(desc))
 	require.Zero(t, p.total)
+}
+
+// The sweep sleeps while nothing is parked, and a park wakes it so an
+// expired frame is still reclaimed.
+func TestPendingPackets_SweepWakesOnPark(t *testing.T) {
+	p := newPendingPackets()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.runSweep(ctx, nil)
+
+	pkt := routing.MakePingPacket(routing.RouteID(1), 0, 0)
+	require.True(t, p.park(testPendingDesc(1, 2), pkt, time.Now().Add(-pendingPacketTTL)))
+	require.Eventually(t, p.empty, 3*pendingSweepInterval, 50*time.Millisecond)
 }

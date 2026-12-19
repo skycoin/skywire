@@ -40,11 +40,6 @@ func (set *OpcodeSet) OpcodeSetLibraryAny(library int) bool {
 	return false
 }
 
-// LibraryOperationEnableName is the name --enable takes for one library
-// opcode, the library name, a dot and the CX function name after its
-// package, such as cipher.HashStateNew or file.Open.
-type LibraryOperationEnableName string
-
 // LibraryOperationName returns the name --enable takes for the library
 // opcode code, the library name and the CX function name after its
 // package, cipher.HashStateNew for cipher.HashStateNew and file.Open for

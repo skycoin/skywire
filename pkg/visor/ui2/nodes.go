@@ -31,9 +31,14 @@ type Node struct {
 	Routes      int
 	DmsgServer  string
 	DmsgPing    string
-	PingMS      int
-	Reward      string
-	LastSeen    string
+	// RoundTrip is the ping column: the hypervisor's RPC round trip to a
+	// remote visor, or DmsgPing for the hypervisor's own row. PingMS sorts it.
+	RoundTrip string
+	PingMS    int
+	// RoundTripMeasuring is an online visor with no sample yet.
+	RoundTripMeasuring bool
+	Reward             string
+	LastSeen           string
 	// Outdated is a version older than the newest one in the list.
 	Outdated bool
 
@@ -82,12 +87,26 @@ func NodeOf(s visorapi.Summary) Node {
 	if d := s.DmsgStats; d != nil {
 		n.DmsgServer = d.ServerPK.Hex()
 		n.DmsgPing = Millis(d.RoundTrip)
-		n.PingMS = int(d.RoundTrip.Milliseconds())
 	}
+	n.RoundTrip, n.PingMS = RoundTripOf(s)
+	n.RoundTripMeasuring = n.RoundTrip == "" && s.Online
 	if s.LastSeenAt != nil && !s.Online {
 		n.LastSeen = s.LastSeenAt.Local().Format(time.DateTime)
 	}
 	return n
+}
+
+// RoundTripOf is the visor's ping as text and in milliseconds, "" and 0 when
+// there is no sample. The hypervisor's own row has no RPC connection to time,
+// so it keeps the dmsg tracker's value, which on that row is its own.
+func RoundTripOf(s visorapi.Summary) (string, int) {
+	if rt := s.HypervisorRoundTrip; rt != nil && rt.RoundTrip > 0 {
+		return Millis(rt.RoundTrip), int(rt.RoundTrip.Milliseconds())
+	}
+	if d := s.DmsgStats; s.Hypervisor && d != nil && d.RoundTrip > 0 {
+		return Millis(d.RoundTrip), int(d.RoundTrip.Milliseconds())
+	}
+	return "", 0
 }
 
 // TreeOrder lists every visor of the tree, each sub-hypervisor's visors

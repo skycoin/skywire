@@ -151,6 +151,9 @@ type Config struct {
 	// Aliases maps a destination label to a PK (e.g. "skywire" -> LocalPK), so
 	// "skywire.skynet" resolves exactly like "<pk>.skynet".
 	Aliases map[string]cipher.PubKey
+	// Names resolves a label that is neither a key nor an alias, such as a
+	// contact, at request time. Optional.
+	Names NameLookup
 
 	// StatusProvider, when non-nil, enables the reserved in-process status hosts
 	// served through this proxy — a read-only diagnostic page (logs +
@@ -387,10 +390,11 @@ func serveSOCKS5(ctx context.Context, log *logging.Logger, dialer SkynetDialer, 
 				if addrPort != "" && addrPort != "80" {
 					hostWithPort = origHost + ":" + addrPort
 				}
-				vhost, route, dest, hport, err := ParseResolverHost(hostWithPort, cfg.DomainSuffix, cfg.Aliases)
+				parsed, err := ResolverNames{Aliases: cfg.Aliases, Lookup: cfg.Names}.Parse(hostWithPort, cfg.DomainSuffix)
 				if err != nil {
 					return nil, fmt.Errorf("skynet dial: %w", err)
 				}
+				vhost, route, dest, hport := parsed.Vhost, parsed.Route, parsed.Dest, parsed.Port
 
 				// A MITM'd TLS connection arrives decrypted, so it goes to the
 				// site's plain-HTTP port rather than the TLS port the browser named.
@@ -399,6 +403,7 @@ func serveSOCKS5(ctx context.Context, log *logging.Logger, dialer SkynetDialer, 
 				if mitm {
 					dialPort = cfg.TLSUpstreamPort
 				}
+				dialPort = parsed.WebPort(dialPort)
 
 				// Self-lookup short-circuit: serve a request destined for THIS
 				// visor from the local service in-process instead of routing out
@@ -611,13 +616,15 @@ func skynetRedialProbe(dialer SkynetDialer, cfg Config, upstream *proxyroute.For
 			if addrPort != "" && addrPort != "80" {
 				hostWithPort = origHost + ":" + addrPort
 			}
-			_, route, dest, hport, err := ParseResolverHost(hostWithPort, cfg.DomainSuffix, cfg.Aliases)
+			parsed, err := ResolverNames{Aliases: cfg.Aliases, Lookup: cfg.Names}.Parse(hostWithPort, cfg.DomainSuffix)
 			if err != nil {
 				return err
 			}
+			route, dest, hport := parsed.Route, parsed.Dest, parsed.Port
 			if cfg.TLSMITM && hport == cfg.TLSPort {
 				hport = cfg.TLSUpstreamPort
 			}
+			hport = parsed.WebPort(hport)
 			c, e := dialer.DialSkynet(ctx, dest, hport, route)
 			if e == nil {
 				_ = c.Close() //nolint:errcheck

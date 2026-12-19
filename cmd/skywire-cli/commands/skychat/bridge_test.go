@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/rpc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/skychat/bridge"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -54,6 +56,8 @@ type bridgeFilesVisor struct {
 	held      map[string]string
 	requested map[string]string
 	posted    []string
+	// filling is a file skychat is still receiving: served empty once, then whole.
+	filling map[string]string
 }
 
 func (v *bridgeFilesVisor) ProfileGet() (visorapi.Profile, error) {
@@ -88,6 +92,11 @@ func (v *bridgeFilesVisor) SkychatHTTP(in visorapi.SkychatHTTPIn) (visorapi.Skyc
 		}
 		return visorapi.SkychatHTTPOut{Status: 204}, nil
 	case strings.HasPrefix(in.Path, "files/"):
+		if body, ok := v.filling[strings.TrimPrefix(in.Path, "files/")]; ok {
+			delete(v.filling, strings.TrimPrefix(in.Path, "files/"))
+			v.held[strings.TrimPrefix(in.Path, "files/")] = body
+			return visorapi.SkychatHTTPOut{Status: 200}, nil
+		}
 		if body, ok := v.held[strings.TrimPrefix(in.Path, "files/")]; ok {
 			return visorapi.SkychatHTTPOut{Status: 200, Body: []byte(body)}, nil
 		}
@@ -128,5 +137,52 @@ func TestBridgeGroupFiles(t *testing.T) {
 	defer cancel()
 	if err := g.FileFetch(ctx, bridge.GroupFile{ID: "gone", Name: "a.bin", SenderPK: pk}, 100, io.Discard); err == nil {
 		t.Fatal("a file never received should time out")
+	}
+}
+
+// TestBridgeFileFetchWaitsForWholeFile: skychat serves a file it is still
+// receiving as an empty body. The bridge used to upload that empty file to
+// Telegram, which refused it, so the picture was never relayed.
+func TestBridgeFileFetchWaitsForWholeFile(t *testing.T) {
+	prev := bridgeFilePollInterval
+	bridgeFilePollInterval = time.Millisecond
+	defer func() { bridgeFilePollInterval = prev }()
+	v := &bridgeFilesVisor{held: map[string]string{}, requested: map[string]string{}, filling: map[string]string{"shot.png": "pixels"}}
+	g := &bridgeGroupRPC{groupID: "g1", api: v}
+	pk := "03aaaaaaaa00000000000000000000000000000000000000000000000000bbbb"
+
+	var out bytes.Buffer
+	if err := g.FileFetch(context.Background(), bridge.GroupFile{ID: "shot", Name: "s.png", Size: 6, SenderPK: pk}, 100, &out); err != nil || out.String() != "pixels" {
+		t.Fatalf("fetched %q, %v", out.String(), err)
+	}
+}
+
+// bridgeProfileVisor answers ProfileFetch with err.
+type bridgeProfileVisor struct {
+	visorapi.API
+	err error
+}
+
+func (v *bridgeProfileVisor) ProfileFetch(cipher.PubKey) (visorapi.Profile, error) {
+	return visorapi.Profile{Name: "Ywena"}, v.err
+}
+
+func (v *bridgeProfileVisor) Close() error { return nil }
+
+// TestBridgeProfileNameResetsDeadClient: after the visor RPC connection
+// shut down, every name lookup failed and Telegram showed members by their
+// short key. A shut-down connection is dropped so the next lookup redials,
+// and a peer that is only offline keeps the connection.
+func TestBridgeProfileNameResetsDeadClient(t *testing.T) {
+	key, _ := cipher.GenerateKeyPair()
+	pk := key.Hex()
+	offline := &bridgeProfileVisor{err: errors.New("peer offline")}
+	g := &bridgeGroupRPC{groupID: "g1", api: offline}
+	if _, err := g.ProfileName(context.Background(), pk); err == nil || g.api == nil {
+		t.Fatalf("an offline peer dropped the client: err %v", err)
+	}
+	g.api = &bridgeProfileVisor{err: rpc.ErrShutdown}
+	if _, err := g.ProfileName(context.Background(), pk); err == nil || g.api != nil {
+		t.Fatalf("a shut-down connection was kept: err %v", err)
 	}
 }

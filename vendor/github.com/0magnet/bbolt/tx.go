@@ -25,13 +25,16 @@ import (
 // are using them. A long running read transaction can cause the database to
 // quickly grow.
 type Tx struct {
+	// stats comes first: its int64 fields are updated atomically, and only the
+	// first word of an allocated struct is 64-bit aligned on 32-bit platforms.
+	// https://pkg.go.dev/sync/atomic#pkg-note-BUG
+	stats          TxStats
 	writable       bool
 	managed        bool
 	db             *DB
 	meta           *common.Meta
 	root           *Bucket
 	pages          map[common.Pgid]*common.Page
-	stats          TxStats
 	commitHandlers []func()
 
 	// WriteFlag specifies the flag for write-related methods like WriteTo().

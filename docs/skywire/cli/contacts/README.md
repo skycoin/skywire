@@ -8,6 +8,14 @@ keys, mail and payment addresses that reach them. Each contact is a vCard
 exports to any address book. Nothing in it is published. A contact is named
 by its UID or its name. Bare `contacts` lists the book.
 
+A contact with one skywire key is also a name in this visor's resolving
+proxies and SkyDNS: "My Server" is my-server.dmsg and my-server.skynet.
+The name is lowercased and each run of characters outside a-z and 0-9
+becomes one "-". A --service name=port makes http://<service>.<name>.dmsg
+reach that port. A key in the host always wins, then the built-in names
+(skywire, home, status, tpd, ar, rsn0 and the like), which a contact cannot
+take. Two contacts with one name, or a contact with several keys, get none.
+
 ## Usage
 
 ```
@@ -29,6 +37,8 @@ skywire cli contacts
 ```
 skywire cli contacts add Alice --key 02a4... --pay skycoin:2jBbGx --group friends
   skywire cli contacts set Alice --mail alice@example.com
+  skywire cli contacts add myhomeserver --key 03c7... --service jellyfin=8096
+  curl -x socks5h://127.0.0.1:4445 http://jellyfin.myhomeserver.dmsg/
   skywire cli contacts export -o contacts.vcf
   skywire cli contacts import phone.vcf
 ```
@@ -42,7 +52,7 @@ skywire cli contacts add Alice --key 02a4... --pay skycoin:2jBbGx --group friend
       --shape             print the output schema skeleton (zero values, all fields) instead of data
       --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
       --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --via auto://<pk>   remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

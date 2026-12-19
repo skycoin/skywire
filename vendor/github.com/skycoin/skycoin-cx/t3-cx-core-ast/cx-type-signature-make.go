@@ -7,39 +7,6 @@ import (
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
 
-// CXTypeSignatureType enum contains CXTypeSignature types.
-type CXTypeSignatureType int
-
-type CXTypeSignatureIndex int
-
-const (
-	TypeUnused CXTypeSignatureType = iota
-	TypeAtomic
-	TypePointerAtomic
-	TypeArrayAtomic
-	TypePointerArrayAtomic
-	TypeSliceAtomic
-	TypePointerSliceAtomic
-
-	TypeStruct
-	TypePointerStruct
-	TypeArrayStruct
-	TypePointerArrayStruct
-	TypeSliceStruct
-	TypeSlicePointerStruct
-
-	TypeComplex
-	TypePointerComplex
-	TypeArrayComplex
-	TypeArrayPointerComplex
-	TypeSliceComplex
-	TypeSlicePointerComplex
-
-	// For CXArgument usage
-	// To be deprecated
-	TypeCXArgumentDeprecate
-)
-
 // ----------------------------------------------------------------
 //                             `CXTypeSignature` Handlers
 

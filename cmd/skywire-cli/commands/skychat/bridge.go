@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/rpc"
 	"net/url"
 	"os"
 	"os/signal"
@@ -333,6 +334,9 @@ func (g *bridgeGroupRPC) ProfileName(_ context.Context, pk string) (string, erro
 	}
 	p, err := api.ProfileFetch(key)
 	if err != nil {
+		if errors.Is(err, rpc.ErrShutdown) {
+			g.reset(api)
+		}
 		return "", err
 	}
 	return p.Name, nil
@@ -413,6 +417,11 @@ func (g *bridgeGroupRPC) FileFetch(ctx context.Context, f bridge.GroupFile, limi
 			case http.StatusOK:
 				if int64(len(out.Body)) > limit {
 					return bridge.ErrMediaTooLarge
+				}
+				// skychat serves a file it is still receiving, short or empty,
+				// so a body under the posted size has not arrived yet.
+				if len(out.Body) == 0 || int64(len(out.Body)) < f.Size {
+					continue
 				}
 				_, err := dst.Write(out.Body)
 				return err

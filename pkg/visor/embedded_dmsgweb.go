@@ -44,6 +44,7 @@ import (
 	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/skynetweb"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -91,6 +92,8 @@ type EmbeddedDmsgWeb struct {
 
 	// homePage renders home.dmsg and home.skynet; nil keeps the alias list.
 	homePage func(suffix string) []byte
+	// names resolves contact names; nil when the resolver runs under another key.
+	names skynetweb.NameLookup
 
 	// statusProvider serves the reserved in-process status hosts through this
 	// proxy (http://status.dmsg/ etc.). Set by initEmbeddedDmsgWeb; nil disables
@@ -299,6 +302,7 @@ func (e *EmbeddedDmsgWeb) serve(ctx context.Context) {
 	maps.Copy(cfg.Aliases, e.serviceAliases)
 	maps.Copy(cfg.Aliases, resolverAliasMap(e.cfg.Alias, e.localPK))
 	cfg.HomePage = e.homePage
+	cfg.Names = e.names
 	// Direct-client path for non-discovery dmsg servers.
 	cfg.DirectClient = e.directClient
 	cfg.DirectServerPKs = e.directServerPKs
@@ -548,6 +552,7 @@ func initEmbeddedDmsgWeb(ctx context.Context, v *Visor, log *logging.Logger) err
 	if resolverC == v.dmsgC {
 		runtime.skynetDial = v.dmsgWebSkynetDial
 		runtime.homePage = v.homePage
+		runtime.names = v.contactNameLookup
 	}
 	v.initLock.Lock()
 	v.embeddedDmsgWeb = runtime

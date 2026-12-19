@@ -11,57 +11,6 @@ import (
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 )
 
-// TraceEntry is one host command of a traced run. Its slices are valid
-// only during TraceSink.TraceEntryWrite.
-type TraceEntry struct {
-	TraceEntryStartNano    int64
-	TraceEntryDurationNano int64
-	TraceEntryCommand      *hostcommand.Command
-	TraceEntryResult       *hostcommand.CommandResult
-	// TraceEntryPath is the program path of the command, or of the file a
-	// command on an open file handle was opened with.
-	TraceEntryPath []byte
-	// TraceEntryWritten is set on the FileClose of a file the run created
-	// or wrote. TraceEntryContentBefore then holds the content the file had
-	// before it was opened, TraceEntryContentAfter the content at close,
-	// and TraceEntryContentBeforeFound says whether it existed before.
-	TraceEntryWritten            bool
-	TraceEntryContentBeforeFound bool
-	TraceEntryContentBefore      []byte
-	TraceEntryContentAfter       []byte
-}
-
-// TraceProgramRun is one osproc run of a traced run. Its slices are valid
-// only during TraceSink.TraceProgramRunWrite.
-type TraceProgramRun struct {
-	TraceProgramRunStartNano    int64
-	TraceProgramRunDurationNano int64
-	TraceProgramRunCommand      []byte
-	TraceProgramRunDirectory    []byte
-	// TraceProgramRunError is the osproc.RUN code, 0 when the command ran.
-	TraceProgramRunError    int32
-	TraceProgramRunExitCode int32
-	// TraceProgramRunOutput is the standard output, or both outputs for
-	// osproc.Run, which joins them.
-	TraceProgramRunOutput []byte
-	TraceProgramRunStderr []byte
-}
-
-// TraceSink receives the entries of a traced run in the order they end.
-type TraceSink interface {
-	TraceEntryWrite(entry *TraceEntry)
-	TraceProgramRunWrite(run *TraceProgramRun)
-}
-
-// traceFile is a file handle the run holds open.
-type traceFile struct {
-	traceFilePath        []byte
-	traceFileMode        int64
-	traceFileWritten     bool
-	traceFileBeforeFound bool
-	traceFileBefore      []byte
-}
-
 // TraceProvider runs every command on the provider it wraps and hands it
 // to its sink. It reads the content of a file the run creates before the
 // open and after the close, two more commands on the wrapped provider, so

@@ -142,12 +142,22 @@ var liveConfigFieldTable = []liveConfigField{
 			return v.SetPersistentTransports(pts)
 		},
 	}, {
+		Path: "pty.key_access",
+		Desc: "per-key limits on this visor's pty, [{pk,root,user,users}]: root limits a key to files in that folder, user runs it as that account, users may be asked for with --remote-user",
+		apply: func(v *Visor, _ string, nv reflect.Value) error {
+			entries, ok := nv.Interface().([]visorconfig.PtyKeyAccess)
+			if !ok {
+				return errors.New("pty.key_access must be a list of {pk, root, user, users}")
+			}
+			return v.setPtyKeyAccessLive(entries)
+		},
+	}, {
 		Path: "pty_fs_mounts",
-		Desc: "peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only}] (`cli pty fs mounts`)",
+		Desc: "peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only,transport,local_user,remote_user}] (`cli pty fs mounts`)",
 		apply: func(v *Visor, _ string, nv reflect.Value) error {
 			ms, ok := nv.Interface().([]visorconfig.PtyFsMount)
 			if !ok {
-				return errors.New("pty_fs_mounts must be a list of {pk, dir, remote_root, read_only}")
+				return errors.New("pty_fs_mounts must be a list of {pk, dir, remote_root, read_only, transport, local_user, remote_user}")
 			}
 			return v.ptyFsMountsSet(ms)
 		},

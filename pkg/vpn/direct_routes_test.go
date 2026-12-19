@@ -137,3 +137,40 @@ func TestRepinNeedsAGateway(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "192.168.1.1", tb.routes["203.0.113.10"], "routes stay when there is nothing to move to")
 }
+
+// TestDirectRouteSkipsIPv6: a tester's Pi failed to start the vpn client
+// because a transport peer had an IPv6 address and "route add <ipv6>/32 via
+// <ipv4 gateway>" is refused. The tunnel takes only IPv4, so IPv6 needs no
+// direct route.
+func TestDirectRouteSkipsIPv6(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"203.0.113.7":        true,
+		"::ffff:203.0.113.7": true,
+		"127.0.0.1":          false,
+		"2001:db8::1":        false,
+		"::1":                false,
+	} {
+		require.Equal(t, want, directRouteNeeded(netip.MustParseAddr(addr)), addr)
+	}
+	c := &Client{closeC: make(chan struct{})}
+	require.NoError(t, c.setupDirectRoute(netip.MustParseAddr("2001:db8::1")))
+	require.NoError(t, c.removeDirectRoute(netip.MustParseAddr("2001:db8::1")))
+}
+
+// TestDirectRoutesUndoneOnFailure: when one direct route fails, Serve
+// returns before it defers the cleanup, so the routes added before the
+// failure must be removed by setupDirectRoutes itself.
+func TestDirectRoutesUndoneOnFailure(t *testing.T) {
+	c, rr := testClient(t)
+	c.directIPs = []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.3")}
+	failing := errors.New("route refused")
+	c.addDirect = func(ip netip.Addr) error {
+		if ip.String() == "192.0.2.3" {
+			return failing
+		}
+		rr.installed[ip.String()] = true
+		return nil
+	}
+	require.ErrorIs(t, c.setupDirectRoutes(), failing)
+	require.Empty(t, rr.installed)
+}

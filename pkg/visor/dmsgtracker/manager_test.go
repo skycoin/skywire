@@ -122,3 +122,19 @@ func TestManager_InProgressCount(t *testing.T) {
 	dtm.inProgress[pk] = struct{}{}
 	require.Equal(t, 1, dtm.InProgressCount())
 }
+
+// An update pings only trackers read within trackerReadIdle. The seeded
+// tracker has no ctrl, so pinging it would panic.
+func TestManager_UpdateSkipsUnreadTrackers(t *testing.T) {
+	dtm := newManagerNoDC(t, time.Minute, time.Second)
+	pk, _ := cipher.GenerateKeyPair()
+	dtm.dts[pk] = &DmsgTracker{sum: DmsgClientSummary{PK: pk}, readAt: time.Now().Add(-trackerReadIdle)}
+
+	dtm.updateAllTrackers(context.Background())
+	_, ok := dtm.dts[pk]
+	require.True(t, ok, "an unread tracker is kept, just not pinged")
+
+	_, ok = dtm.Get(pk)
+	require.True(t, ok)
+	require.WithinDuration(t, time.Now(), dtm.dts[pk].readAt, time.Second, "a read marks the tracker")
+}

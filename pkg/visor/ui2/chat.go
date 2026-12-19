@@ -42,6 +42,7 @@ type ChatMsg struct {
 	ReplyTo  string    `json:"reply_to"`
 	Deleted  bool      `json:"deleted"`
 
+	FileID         string `json:"file_id"`
 	FileName       string `json:"file_name"`
 	FileSize       int64  `json:"file_size"`
 	FileStatus     string `json:"file_status"`
@@ -71,6 +72,9 @@ type Chat struct {
 
 	// Names maps a public key to its contact book or profile name.
 	Names map[string]string
+	// Online is whether each watched peer answered skychat's presence probe;
+	// nil when that skychat probes no one.
+	Online map[string]bool
 	// Contacts are the keys the contact book names.
 	Contacts map[string]bool
 	// NamesPending is whether profiles of the open room's members are still
@@ -91,6 +95,9 @@ type Chat struct {
 	// PwSet is whether the skychat password gates the standalone page.
 	PwSet bool
 	PwErr string
+	// PwOff is a skychat with no visor to keep its password, so the page
+	// offers none.
+	PwOff bool
 
 	Voice Voice
 
@@ -534,6 +541,10 @@ type ChatFile struct {
 	URL    string // the download through the hypervisor's skychat proxy
 	Thumb  string // a thumbnail, for an image
 	Video  string // the URL a video element plays, for a video
+	Audio  string // the URL an audio element plays, for a voice message
+	// Request asks the sender to send the file again, for a file this
+	// visor does not hold: the form URL, the file id and the sender.
+	Request, ID, From string
 }
 
 // chatFileStatus is a file's status for its card. A refusal names the limit.
@@ -576,7 +587,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 				l.ReplyTo = GroupMsgID(r.ToSender, r.ToTS)
 			case isGroupFile(m.Text):
 				f, _ := parseGroupFile(m.Text)
-				l.Text, l.File = "", ChatFile{Name: f.Name, Size: f.Size}
+				l.Text, l.File = "", c.groupFileOf(f, m.SenderPK.Hex(), l.Out)
 			case isGroupForward(m.Text):
 				f, _ := parseGroupForward(m.Text)
 				l.Text, l.Forwarded = f.Text, true
@@ -624,17 +635,83 @@ var chatImageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".
 func (c Chat) fileOf(m ChatMsg) ChatFile {
 	f := ChatFile{Name: m.FileName, Size: m.FileSize, Status: m.FileStatus, Limit: m.FileLimit}
 	if name := strings.TrimPrefix(m.FileURL, "/files/"); name != m.FileURL && name != "" && !strings.Contains(name, "/") {
-		proxy := "api/visors/" + c.PK + "/skychat/proxy/"
-		f.URL = proxy + "files/" + name
-		extension := strings.ToLower(path.Ext(name))
-		if chatImageExt[extension] {
-			f.Thumb = proxy + "thumb/" + name
-		}
-		if chatVideoExt[extension] {
-			f.Video = f.URL
-		}
+		c.fileMedia(&f, name)
+	} else if !m.Outgoing && m.FileID != "" && m.FileStatus != "refused-size" && m.FileStatus != "refused-full" {
+		f.Request, f.ID, f.From = c.url("/request-file"), m.FileID, m.Peer
 	}
 	return f
+}
+
+// groupFileOf is the card of a room file. Skychat keeps a sent file as
+// <id><ext> and a received one under its own name (findFileByID in
+// cmd/apps/skychat/commands/filebackfill.go), so the link names that copy.
+// A member who does not hold it asks the sender again.
+func (c Chat) groupFileOf(g groupFile, sender string, out bool) ChatFile {
+	f := ChatFile{Name: g.Name, Size: g.Size}
+	name := chatSafeFileName(g.Name, g.ID)
+	if out {
+		name = g.ID + path.Ext(g.Name)
+	} else {
+		f.Request, f.ID, f.From = c.url("/request-file"), g.ID, sender
+	}
+	c.fileMedia(&f, name)
+	return f
+}
+
+// chatSafeFileName is skychat's safeFileName
+// (cmd/apps/skychat/commands/filexfer.go): the last path element, without
+// leading dots, or file-<id> when nothing safe is left.
+func chatSafeFileName(name, id string) string {
+	name = strings.ReplaceAll(name, `\`, "/")
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		name = name[i+1:]
+	}
+	name = strings.TrimLeft(name, ".")
+	if name == "" || strings.Contains(name, "..") {
+		name = "file-" + id
+	}
+	return name
+}
+
+// fileMedia sets the links of a file skychat serves as name.
+func (c Chat) fileMedia(f *ChatFile, name string) {
+	f.URL = c.skychatURL("files/" + url.PathEscape(name))
+	extension := strings.ToLower(path.Ext(name))
+	switch {
+	case chatImageExt[extension]:
+		f.Thumb = c.skychatURL("thumb/" + url.PathEscape(name))
+	case chatAudioExt[extension]:
+		f.Audio = f.URL
+	case chatVideoExt[extension]:
+		f.Video = f.URL
+	}
+}
+
+// chatAudioExt are the audio files a browser plays in an audio element.
+var chatAudioExt = map[string]bool{".weba": true, ".mp3": true, ".m4a": true, ".ogg": true, ".oga": true, ".opus": true, ".wav": true, ".flac": true, ".aac": true}
+
+// skychatURL is rest of the skychat HTTP API of this chat's visor, through
+// the hypervisor's skychat proxy. The skychat app serves the same path.
+func (c Chat) skychatURL(rest string) string {
+	return "api/visors/" + c.PK + "/skychat/proxy/" + rest
+}
+
+// ContactKeys are the keys the contact book names, by name, for the new
+// message form to offer.
+func (c Chat) ContactKeys() []string {
+	var pks []string
+	for pk, ok := range c.Contacts {
+		if ok {
+			pks = append(pks, pk)
+		}
+	}
+	sort.Slice(pks, func(i, j int) bool {
+		if a, b := c.Names[pks[i]], c.Names[pks[j]]; a != b {
+			return a < b
+		}
+		return pks[i] < pks[j]
+	})
+	return pks
 }
 
 // chatVideoExt are the video files a browser plays in a video element.

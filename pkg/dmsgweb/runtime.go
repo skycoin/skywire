@@ -150,6 +150,9 @@ type Config struct {
 	// Aliases maps a destination label to a PK (e.g. "skywire" -> LocalPK), so
 	// "skywire.dmsg" resolves exactly like "<pk>.dmsg".
 	Aliases map[string]cipher.PubKey
+	// Names resolves a label that is neither a key nor an alias, such as a
+	// contact, at request time. Optional.
+	Names skynetweb.NameLookup
 
 	// HomePage, when set, renders the home directory instead of the alias
 	// list alone, so the proxy shows the same page as the visor.
@@ -479,10 +482,11 @@ func serveSOCKS5Direct(ctx context.Context, log *logging.Logger, dmsgC *dmsg.Cli
 					return &tcpAddrConn{Conn: serveHomeInProcess(cfg.Aliases, cfg.DomainSuffix, cfg.LocalPK)}, nil
 				}
 
-				vhost, route, dest, _, perr := skynetweb.ParseResolverHost(origHost, cfg.DomainSuffix, cfg.Aliases)
+				parsed, perr := skynetweb.ResolverNames{Aliases: cfg.Aliases, Lookup: cfg.Names}.Parse(origHost, cfg.DomainSuffix)
 				if perr != nil {
 					return nil, fmt.Errorf("invalid dmsg hostname %q: %w", origHost, perr)
 				}
+				vhost, route, dest := parsed.Vhost, parsed.Route, parsed.Dest
 				port, err := strconv.ParseUint(origPort, 10, 16)
 				if err != nil {
 					return nil, fmt.Errorf("invalid port: %w", err)
@@ -495,6 +499,7 @@ func serveSOCKS5Direct(ctx context.Context, log *logging.Logger, dmsgC *dmsg.Cli
 				if mitm {
 					dialPort = cfg.TLSUpstreamPort
 				}
+				dialPort = parsed.WebPort(dialPort)
 
 				// Self-lookup short-circuit: a request whose destination is THIS
 				// visor is served from the local service in-process, rather than
@@ -712,13 +717,15 @@ func dmsgRedialProbe(dmsgC *dmsg.Client, upstream *proxyroute.Forwarder, cfg Con
 			if origPort != "" && origPort != "80" {
 				hp = origHost + ":" + origPort
 			}
-			_, _, dest, port, perr := skynetweb.ParseResolverHost(hp, cfg.DomainSuffix, cfg.Aliases)
+			parsed, perr := skynetweb.ResolverNames{Aliases: cfg.Aliases, Lookup: cfg.Names}.Parse(hp, cfg.DomainSuffix)
 			if perr != nil {
 				return perr
 			}
+			dest, port := parsed.Dest, parsed.Port
 			if cfg.TLSMITM && port == cfg.TLSPort {
 				port = cfg.TLSUpstreamPort
 			}
+			port = parsed.WebPort(port)
 			c, e := dmsgC.Dial(ctx, dmsg.Addr{PK: dest, Port: port})
 			if e == nil {
 				_ = c.Close() //nolint:errcheck

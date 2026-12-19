@@ -117,6 +117,7 @@ func (w *window) init() error {
 		scale = dpi / 96
 	}
 	w.font, w.basePx, w.zoom = f, f.Pt*glterm.DpPerPt()*scale, 1
+	w.ts.Scale = float32(scale)
 	if w.grid, err = glterm.NewGridFont(f, w.basePx); err != nil {
 		return err
 	}

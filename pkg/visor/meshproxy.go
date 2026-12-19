@@ -95,7 +95,7 @@ const (
 // upstream vhost (for the outbound Host header) and the selected transport
 // ("dmsg"/"skynet"/"" = auto). Subdomain mode parses the Host per request; port
 // mode returns a fixed dest baked into the per-site listener.
-type meshResolveFn func(inHost string) (dest cipher.PubKey, vhost, network string, err error)
+type meshResolveFn func(inHost string) (dest cipher.PubKey, port uint16, vhost, network string, err error)
 
 // meshTransport dispatches each browse request to the dmsg or skynet round-
 // tripper by the network stashed in the request context. "" (auto) tries skynet
@@ -168,13 +168,15 @@ func (v *Visor) skynetHTTPTransport() http.RoundTripper {
 	}
 }
 
-// meshTransport builds the dmsg+skynet dispatching round-tripper. Caller must
-// have verified v.dmsgHTTP.Transport is non-nil.
+// meshRoundTripper builds the dmsg+skynet dispatching round-tripper. A .dmsg
+// request goes over a skynet transport to the peer or a relay when there is
+// one (dialDmsgHTTP), else over dmsg. Caller must have verified the dmsg client
+// is up (v.dmsgHTTP.Transport is non-nil).
 func (v *Visor) meshRoundTripper() *meshTransport {
 	// The skynet transport is always constructed; its DialContext guards v.router
 	// at dial time (nil until routing is up), so a router that comes up after this
 	// proxy is built still works.
-	return &meshTransport{dmsg: v.dmsgHTTP.Transport, skynet: v.skynetHTTPTransport()}
+	return &meshTransport{dmsg: v.dmsgURLTransport(), skynet: v.skynetHTTPTransport()}
 }
 
 // meshInterstitialSoftTimeout bounds how long a COLD (not-yet-warm) top-level
@@ -534,7 +536,7 @@ func (v *Visor) newMeshReverseProxy(resolve meshResolveFn) (*httputil.ReversePro
 		// us stash per-request state in the outbound context instead of leaking
 		// X-Mesh-* headers to the upstream site.
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			dest, vhost, network, err := resolve(hostWithoutPort(pr.In.Host))
+			dest, port, vhost, network, err := resolve(hostWithoutPort(pr.In.Host))
 			ctx := pr.In.Context()
 			if err != nil {
 				pr.Out.URL.Scheme = "http"
@@ -543,7 +545,7 @@ func (v *Visor) newMeshReverseProxy(resolve meshResolveFn) (*httputil.ReversePro
 				return
 			}
 			pr.Out.URL.Scheme = "http"
-			pr.Out.URL.Host = fmt.Sprintf("%s:%d", dest.Hex(), meshProxyDefaultPort)
+			pr.Out.URL.Host = fmt.Sprintf("%s:%d", dest.Hex(), port)
 			// Upstream sees the real vhost (name-based backends like caddy need it).
 			if vhost != "" {
 				pr.Out.Host = vhost
@@ -598,14 +600,14 @@ func (v *Visor) newMeshReverseProxy(resolve meshResolveFn) (*httputil.ReversePro
 // <net> is an optional "dmsg"/"skynet" transport selector (default auto).
 // aliases maps a bare name label (e.g. "home") to a PK, mirroring the dmsgweb
 // resolver.
-func subdomainResolver(suffix string, aliases map[string]cipher.PubKey) meshResolveFn {
-	return func(inHost string) (cipher.PubKey, string, string, error) {
+func subdomainResolver(suffix string, names skynetweb.ResolverNames) meshResolveFn {
+	return func(inHost string) (cipher.PubKey, uint16, string, string, error) {
 		if !strings.HasSuffix(inHost, suffix) {
-			return cipher.PubKey{}, "", "", fmt.Errorf("host %q has no suffix %q", inHost, suffix)
+			return cipher.PubKey{}, 0, "", "", fmt.Errorf("host %q has no suffix %q", inHost, suffix)
 		}
 		core, network := peelNetLabel(strings.TrimSuffix(inHost, suffix))
-		vhost, _, dest, _, err := skynetweb.ParseResolverHost(core+suffix, suffix, aliases)
-		return dest, vhost, network, err
+		h, err := names.Parse(core+suffix, suffix)
+		return h.Dest, h.WebPort(meshProxyDefaultPort), h.Vhost, network, err
 	}
 }
 
@@ -768,7 +770,7 @@ func desktopBrowseSuffix(cfg *visorconfig.BrowseOriginConfig) string {
 // meshSubdomainHandler is the listener's handler for one suffix: proxy-status
 // hosts, browse-origin hosts and mesh sites.
 func (v *Visor) meshSubdomainHandler(suffix string, aliases map[string]cipher.PubKey) (http.Handler, error) {
-	rp, err := v.newMeshReverseProxy(subdomainResolver(suffix, aliases))
+	rp, err := v.newMeshReverseProxy(subdomainResolver(suffix, skynetweb.ResolverNames{Aliases: aliases, Lookup: v.contactNameLookup}))
 	if err != nil {
 		return nil, err
 	}
@@ -887,7 +889,7 @@ type meshPortManager struct {
 // <name>.<pk>.dmsg) to its dedicated loopback origin URL, creating the per-site
 // listener on first use and reusing it thereafter.
 func (m *meshPortManager) originFor(host string) (string, error) {
-	pk, _, vhost, err := m.v.resolveBrowseHost(host, 0)
+	pk, destPort, vhost, err := m.v.resolveBrowseHost(host, 0)
 	if err != nil {
 		return "", err
 	}
@@ -898,7 +900,7 @@ func (m *meshPortManager) originFor(host string) (string, error) {
 	case strings.Contains(lh, ".dmsg"):
 		network = "dmsg"
 	}
-	key := pk.Hex() + "|" + vhost + "|" + network
+	key := fmt.Sprintf("%s|%s|%s|%d", pk.Hex(), vhost, network, destPort)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e, ok := m.byKey[key]; ok {
@@ -917,7 +919,9 @@ func (m *meshPortManager) originFor(host string) (string, error) {
 		}
 	}
 	dest := pk
-	rp, rerr := m.v.newMeshReverseProxy(func(string) (cipher.PubKey, string, string, error) { return dest, vhost, network, nil })
+	rp, rerr := m.v.newMeshReverseProxy(func(string) (cipher.PubKey, uint16, string, string, error) {
+		return dest, destPort, vhost, network, nil
+	})
 	if rerr != nil {
 		_ = lis.Close() //nolint:errcheck
 		return "", rerr

@@ -25,30 +25,6 @@ type NativeNameIndex struct {
 	NativeNameIndexLinkedOnly bool
 }
 
-// NativeNameEntry is one registered built-in name and its code.
-type NativeNameEntry struct {
-	NativeNameEntryText opcodetable.CXBuiltinName
-	NativeNameEntryCode int
-}
-
-// NativeNameKey is the name a program looks a built-in up by, the Gids of its
-// package, receiver and name. An empty part is left out of the name, so
-// {os, nil, ReadFile} is "os.ReadFile" and {nil, nil, len} is "len".
-type NativeNameKey struct {
-	NativeNameKeyIndex    *NativeNameIndex
-	NativeNameKeyPackage  stringpool.StringGid
-	NativeNameKeyReceiver stringpool.StringGid
-	NativeNameKeyName     stringpool.StringGid
-}
-
-// NativeNameFound is a cached lookup, the entry found or none, and the
-// generation of the index it was found in.
-type NativeNameFound struct {
-	NativeNameFoundEntry      NativeNameEntry
-	NativeNameFoundOk         bool
-	NativeNameFoundGeneration uint32
-}
-
 // NativeNames holds the names of constants.NativeNameTable, the opcodes and
 // the library functions. A lookup finds only those NativeLinked reports.
 // VIOLATION: init chaining. Init 2: built from the table at package init.

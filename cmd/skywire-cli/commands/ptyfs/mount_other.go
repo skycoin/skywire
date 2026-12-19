@@ -49,3 +49,6 @@ var umountStubCmd = &cobra.Command{
 		return errPtyfsNotSupported
 	},
 }
+
+// MountClear does nothing in this build (visor.Options.PtyFsMountClear).
+func MountClear(string) error { return nil }

@@ -193,3 +193,10 @@ func (t OpacityStack) Pop() {
 	data := ops.Write(t.ops, ops.TypePopOpacityLen)
 	data[0] = byte(ops.TypePopOpacity)
 }
+
+// NewExternalImageOp is an ImageOp of size whose pixels src draws on the GPU
+// each frame the op is painted in, for a src the GPU backend knows how to
+// call (gpu/glimage for OpenGL and WebGL 2). Other backends paint nothing.
+func NewExternalImageOp(size image.Point, src any) ImageOp {
+	return ImageOp{src: &image.RGBA{Rect: image.Rectangle{Max: size}}, handle: src}
+}

@@ -80,6 +80,7 @@ Use --path to print just the config file path.`,
 		// otherwise print the visor's identity secret to the terminal.
 		if m, ok := v.(map[string]any); ok {
 			delete(m, "sk")
+			// Secret seeds left in configs by develop builds of the removed PQ binding.
 			delete(m, "pq_seeds")
 		}
 

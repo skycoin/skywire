@@ -3,9 +3,11 @@ package ui2
 
 import (
 	"cmp"
+	"slices"
 	"sort"
 	"strconv"
 
+	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -63,36 +65,97 @@ func RulesOf(rules []routing.Rule) []Rule {
 	return out
 }
 
-// Group is one active route group row.
-type Group struct {
-	Initiator  bool
-	Remote     string
-	Ports      string
-	FwdRID     string
-	ConsumeRID string
-	Hops       int
-	NextTP     string
+// RouteUser is one app or visor subsystem holding route groups or direct
+// streams, with the route tree status.skywire draws for it.
+type RouteUser struct {
+	Name string
+	// State is running, stopped or accepted, an i18n key suffix.
+	State     string
+	Tunnels   int
+	Active    int
+	Standby   int
+	LiveLegs  int
+	Sent      uint64
+	Received  uint64
+	UpSpeed   uint64
+	DownSpeed uint64
+	FarEnds   []string
+	// DmsgConns counts the dmsg connections, which hold no route group.
+	DmsgConns int
+	// TreeHTML is proxystatus.RouteTreeHTML, which escapes every value.
+	TreeHTML string
 }
 
-// GroupsOf turns the visor's route groups into rows.
-func GroupsOf(gs []visorapi.RouteGroupInfo) []Group {
-	out := make([]Group, 0, len(gs))
-	for _, g := range gs {
-		remote := g.Desc.SrcPK
-		if g.Initiator {
-			remote = g.Desc.DstPK
-		}
-		out = append(out, Group{
-			Initiator:  g.Initiator,
-			Remote:     remote.Hex(),
-			Ports:      strconv.Itoa(int(g.Desc.SrcPort)) + ":" + strconv.Itoa(int(g.Desc.DstPort)),
-			FwdRID:     strconv.FormatUint(uint64(g.FwdRuleID), 10),
-			ConsumeRID: strconv.FormatUint(uint64(g.ConsumeRuleID), 10),
-			Hops:       len(g.Hops),
-			NextTP:     g.FwdNextTpID,
-		})
+// RouteSpeed is a route group's current rate each way, in bytes per second.
+type RouteSpeed struct {
+	Up   uint64
+	Down uint64
+}
+
+// routeSpeedKey names a route group by its far end and ports, the same for
+// an active route and for its status tunnel.
+func routeSpeedKey(remotePK string, remotePort, localPort uint16) string {
+	return remotePK + ":" + strconv.Itoa(int(remotePort)) + ">" + strconv.Itoa(int(localPort))
+}
+
+// RouteSpeedsOf maps each active route group to its current rates.
+func RouteSpeedsOf(routes []visorapi.AppRouteStatus) map[string]RouteSpeed {
+	out := make(map[string]RouteSpeed, len(routes))
+	for _, ar := range routes {
+		s := ar.Route
+		out[routeSpeedKey(s.RemotePK.Hex(), uint16(s.RemotePort), uint16(s.LocalPort))] = RouteSpeed{Up: uint64(s.UploadSpeed), Down: uint64(s.DownloadSpeed)}
 	}
 	return out
+}
+
+// RouteUsersOf turns the route users of status.skywire into rows, each with
+// its route tree rooted at selfPK, in the order consumers has them.
+func RouteUsersOf(selfPK string, consumers []proxystatus.Consumer, speeds map[string]RouteSpeed) []RouteUser {
+	snap := proxystatus.Snapshot{Surface: proxystatus.SurfaceSkywire, SelfPK: selfPK}
+	out := make([]RouteUser, 0, len(consumers))
+	for _, c := range consumers {
+		u := RouteUser{Name: c.Name, State: "stopped", Tunnels: len(c.Tunnels)}
+		switch {
+		case c.Inbound:
+			u.State = "accepted"
+		case c.Running, c.Name == "visor":
+			u.State = "running"
+		}
+		for _, t := range c.Tunnels {
+			if !slices.Contains(u.FarEnds, t.ExitPK) {
+				u.FarEnds = append(u.FarEnds, t.ExitPK)
+			}
+			for _, l := range t.Legs {
+				if l.Alive {
+					u.LiveLegs++
+				}
+				u.Sent += l.SentBytes
+				u.Received += l.RecvBytes
+			}
+			sp := speeds[routeSpeedKey(t.ExitPK, t.RemotePort, t.LocalPort)]
+			u.UpSpeed += sp.Up
+			u.DownSpeed += sp.Down
+		}
+		for _, pk := range c.DmsgPeers {
+			if !slices.Contains(u.FarEnds, pk) {
+				u.FarEnds = append(u.FarEnds, pk)
+			}
+		}
+		u.DmsgConns = len(c.DmsgPeers)
+		sub := proxystatus.ConsumerSnapshot(snap, c)
+		u.Active, u.Standby = proxystatus.TunnelRoleCounts(sub)
+		u.TreeHTML = proxystatus.RouteTreeHTML(sub)
+		out = append(out, u)
+	}
+	return out
+}
+
+// Speed prints a rate in bytes per second, or "-" when idle.
+func Speed(bps uint64) string {
+	if bps == 0 {
+		return "-"
+	}
+	return Bytes(bps) + "/s"
 }
 
 // Path is one route a route find or calculation returned: the visors it

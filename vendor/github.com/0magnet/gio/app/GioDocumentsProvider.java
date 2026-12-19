@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
+import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -162,9 +163,27 @@ public final class GioDocumentsProvider extends DocumentsProvider {
 		ensureLoaded();
 		MatrixCursor c = new MatrixCursor(projection != null ? projection : DOCUMENT_COLUMNS);
 		try {
-			JSONArray children = answer(nativeChildren(parentDocumentId)).getJSONArray("children");
+			JSONObject a;
+			try {
+				a = answer(nativeChildren(parentDocumentId));
+			} catch (FileNotFoundException e) {
+				// The picker shows EXTRA_ERROR in the folder, where a thrown
+				// error shows only "Content can't be loaded".
+				Bundle extras = new Bundle();
+				extras.putString(DocumentsContract.EXTRA_ERROR, e.getMessage());
+				c.setExtras(extras);
+				a = new JSONObject().put("children", new JSONArray());
+			}
+			JSONArray children = a.getJSONArray("children");
 			for (int i = 0; i < children.length(); i++) {
 				addDocument(c, children.getJSONObject(i));
+			}
+			if (a.optBoolean("loading")) {
+				// The picker shows a spinner and queries again on the change
+				// Go sends when the listing is ready.
+				Bundle extras = new Bundle();
+				extras.putBoolean(DocumentsContract.EXTRA_LOADING, true);
+				c.setExtras(extras);
 			}
 		} catch (JSONException e) {
 			throw new FileNotFoundException(e.toString());
@@ -266,9 +285,14 @@ public final class GioDocumentsProvider extends DocumentsProvider {
 
 	private void childrenChanged(String parentDocumentId) {
 		if (getContext() != null) {
-			getContext().getContentResolver().notifyChange(
-				DocumentsContract.buildChildDocumentsUri(authority, parentDocumentId), null);
+			childrenChanged(getContext(), parentDocumentId);
 		}
+	}
+
+	// childrenChanged tells the system to list the directory again.
+	static void childrenChanged(Context ctx, String parentDocumentId) {
+		ctx.getContentResolver().notifyChange(
+			DocumentsContract.buildChildDocumentsUri(authority(ctx), parentDocumentId), null);
 	}
 
 	static private native String nativeRoots();

@@ -94,6 +94,7 @@ func (v *Visor) SetEmbeddedProxyEnabled(kind string, enable bool) error {
 			runtime = newEmbeddedDmsgWeb(v.ctx, v.dmsgC, v.dmsgDC, v.conf.PK, v.services.SelfDial, v.services.SelfDialAs, aliases, dmsgSet, cfg, log)
 			runtime.skynetDial = v.dmsgWebSkynetDial
 			runtime.homePage = v.homePage
+			runtime.names = v.contactNameLookup
 			v.wireLocalResolverPublish(runtime)
 			v.wireResolverRequests(runtime)
 			v.embeddedDmsgWeb = runtime
@@ -127,6 +128,7 @@ func (v *Visor) SetEmbeddedProxyEnabled(kind string, enable bool) error {
 			cfg := &visorconfig.SkynetWebConfig{Enable: true}
 			log := logging.MustGetLogger("embedded_skynetweb")
 			runtime = newEmbeddedSkynetWeb(v.ctx, v.router, v.tpM, &v.skynetFwdMux, v.conf.PK, v.services.SelfDial, v.services.SelfDialAs, cfg, log)
+			runtime.names = v.contactNameLookup
 			v.wireLocalResolverPublish(runtime)
 			v.wireResolverRequests(runtime)
 			v.embeddedSkynetWeb = runtime
@@ -335,6 +337,7 @@ func (v *Visor) autoStartSkynetWeb() {
 		cfg := &visorconfig.SkynetWebConfig{Enable: true}
 		log := logging.MustGetLogger("embedded_skynetweb")
 		runtime = newEmbeddedSkynetWeb(v.ctx, v.router, v.tpM, &v.skynetFwdMux, v.conf.PK, v.services.SelfDial, v.services.SelfDialAs, cfg, log)
+		runtime.names = v.contactNameLookup
 		v.wireLocalResolverPublish(runtime)
 		v.wireResolverRequests(runtime)
 		v.embeddedSkynetWeb = runtime

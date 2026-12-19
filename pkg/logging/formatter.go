@@ -4,10 +4,12 @@ package logging
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -187,7 +189,30 @@ type TextFormatter struct {
 	// Whether the logger's out is to a terminal.
 	terminal bool
 
+	// Whether the logger writes to Stderr, which can change between entries,
+	// so terminal is checked again whenever Stderr is another writer.
+	stderrFollowed bool
+	stderrChecked  atomic.Pointer[stderrTerminal]
+
 	sync.Once
+}
+
+// stderrTerminal is the terminal check of the last Stderr writer seen.
+type stderrTerminal struct {
+	writer   io.Writer
+	terminal bool
+}
+
+// stderrTerminalCheck reports whether Stderr is a terminal now, checking only
+// when it is another writer than last time.
+func (f *TextFormatter) stderrTerminalCheck() bool {
+	w := Stderr()
+	if c := f.stderrChecked.Load(); c != nil && c.writer == w {
+		return c.terminal
+	}
+	t := f.checkIfTerminal(w)
+	f.stderrChecked.Store(&stderrTerminal{writer: w, terminal: t})
+	return t
 }
 
 func getCompiledColor(main string, fallback string) ansiStyle {
@@ -221,6 +246,7 @@ func (f *TextFormatter) init(entry *Entry) {
 		f.QuoteCharacter = "\""
 	}
 	if entry.Logger != nil {
+		_, f.stderrFollowed = entry.Logger.Out.(stderrWriter)
 		f.terminal = f.checkIfTerminal(entry.Logger.Out)
 	}
 }
@@ -262,14 +288,18 @@ func (f *TextFormatter) Format(entry *Entry) ([]byte, error) {
 
 	f.Do(func() { f.init(entry) })
 
-	formatted := f.ForceFormatting || f.terminal
+	terminal := f.terminal
+	if f.stderrFollowed {
+		terminal = f.stderrTerminalCheck()
+	}
+	formatted := f.ForceFormatting || terminal
 
 	timestampFormat := f.TimestampFormat
 	if timestampFormat == "" {
 		timestampFormat = defaultTimestampFormat
 	}
 	if formatted {
-		colored := (f.ForceColors || f.terminal) && !f.DisableColors
+		colored := (f.ForceColors || terminal) && !f.DisableColors
 		var colorScheme *compiledColorScheme
 		if colored {
 			if f.colorScheme == nil {

@@ -65,6 +65,8 @@ pre { white-space: pre-wrap; word-break: break-all; margin: 0; }
   min-height: 56px; padding: 6px 16px; background: var(--bar-bg); border-bottom: 1px solid var(--card-border);
   backdrop-filter: blur(6px);
 }
+/* A panel scrolled into view (ui2.js) stops below the sticky bar. */
+#app-panel, #tp-panel { scroll-margin-top: 72px; }
 .brand {
   display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none;
   font-weight: 700; font-size: 1.2rem; letter-spacing: 0.01em; flex-shrink: 0;
@@ -719,6 +721,8 @@ form.tg-compose { position: relative; }
 }
 .tg-side-tools .tg-pop-body { left: auto; right: 0; }
 .tg-pop.right .tg-pop-body { left: auto; right: 0; }
+#chat-settings.tg-pop { position: static; }
+#chat-settings .tg-pop-body { top: 48px; bottom: 8px; right: 8px; max-height: none; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 
 .tg.selecting .tg-msg[data-msg]:not([data-msg=""]) { cursor: pointer; border-radius: 10px; }
 .tg.selecting .tg-msg[data-msg]:not([data-msg=""])::before {
@@ -860,6 +864,12 @@ input.tg-switch:checked::after { left: 21px; }
 @media (prefers-reduced-motion: reduce) { .tg-spin { animation: none; } }
 .tg-empty { flex-direction: column; gap: 12px; }
 .tg-compose-open { width: 40px; height: 48px; flex-shrink: 0; color: rgba(var(--fg), 0.6); }
+.tg-attach { width: 40px; height: 48px; flex-shrink: 0; color: rgba(var(--fg), 0.6); }
+.tg-main.tg-drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
+.tg-set-sec { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.tg-import { cursor: pointer; }
+.tg-set-sec .bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.tg-set-sec .bar .btn { width: auto; display: inline-flex; align-items: center; gap: 4px; }
 .tg-compose-help { display: none; }
 .tg-compose.composing .tg-compose-help { display: flex; }
 .tg-main:has(.tg-compose.composing) .tg-thread { display: none; }
@@ -882,3 +892,96 @@ html[data-embed] main > .card { border: 0; box-shadow: none; padding: 4px 0; bor
 .tg-name.mono, .tg-title.mono, .tg-sub.mono, .tg-from.mono, .tg-member-key, .tg-mention-key {
   overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere;
 }
+/* Chat panels, presence, link state, QR, scanning and recording. */
+.tg-panel { width: min(480px, calc(100vw - 32px)); }
+.tg-panel-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 16px 8px; overflow-y: auto; }
+.tg-panel-form, .tg-join-line { display: flex; gap: 6px; align-items: center; }
+.tg-panel-form input, .tg-join-line input { flex: 1; min-width: 0; }
+.tg-call { color: inherit; text-decoration: none; }
+.tg-call.error .mi { color: rgb(var(--rose)); }
+.tg-call-who { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.tg-presence { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px; background: rgba(var(--fg), 0.25); vertical-align: middle; }
+.tg-presence.on { background: rgb(var(--green)); }
+.tg-link-state { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(var(--fg), 0.6); white-space: nowrap; }
+.tg-link-state .mi { font-size: 16px; }
+.tg-link-state.ok { color: rgb(var(--green)); }
+.tg-link-state.error { color: rgb(var(--rose)); }
+.tg-qr { display: block; width: 160px; height: 160px; margin: 6px auto; image-rendering: pixelated; border-radius: 6px; }
+.tg-scan { padding: 8px; }
+.tg-scan video { width: 100%; border-radius: 8px; }
+.tg-audio { width: 100%; max-width: 320px; }
+.tg-attach.rec { color: rgb(var(--rose)); }
+.tg-join-catalog { align-self: flex-start; }
+.tg-panel-body { overflow-x: hidden; }
+.tg-panel-form .btn { width: auto; flex: none; }
+.tg-panel-body .tg-member { min-width: 0; }
+.tg-member-who, .tg-call-who { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+
+/* Route tree, the same <pre class="bitree"> status.skywire draws
+   (pkg/proxystatus RouteTreeHTML). The hop and stream hues are the status
+   page's, darkened for a light theme. */
+.rtree {
+  --rt-src: var(--accent); --rt-ok: rgb(var(--green)); --rt-standby: rgb(var(--amber)); --rt-muted: rgba(var(--fg), 0.62);
+  --rt-exit: #ff5c5c; --rt-hop1: #4fc3f7; --rt-hop2: #c48cff; --rt-hop3: #ffb74d; --rt-hop4: #4dd0a0;
+  --rt-s0: #7c9cff; --rt-s1: #ff9e64; --rt-s2: #e879c9; --rt-s3: #4dd0e1; --rt-s4: #c3a6ff;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .rtree {
+    --rt-exit: #c8102e; --rt-hop1: #0a6fb0; --rt-hop2: #6a3fd0; --rt-hop3: #a85a00; --rt-hop4: #0a7a4c;
+    --rt-s0: #3a5bd0; --rt-s1: #b85c1a; --rt-s2: #b03592; --rt-s3: #0a7c88; --rt-s4: #6a3fd0;
+  }
+}
+:root[data-theme="light"] .rtree {
+  --rt-exit: #c8102e; --rt-hop1: #0a6fb0; --rt-hop2: #6a3fd0; --rt-hop3: #a85a00; --rt-hop4: #0a7a4c;
+  --rt-s0: #3a5bd0; --rt-s1: #b85c1a; --rt-s2: #b03592; --rt-s3: #0a7c88; --rt-s4: #6a3fd0;
+}
+.rtree-user { margin-top: 18px; }
+.rtree-user h3 { font-size: 0.95rem; margin: 0 0 6px; }
+.rtree-count, .rtree-layers { margin: 4px 0; }
+.rtree-layers { display: flex; flex-wrap: wrap; gap: 2px 20px; color: var(--rt-muted); }
+.rtree-layers b { font-family: ui-monospace, monospace; }
+.rt-layer-tunnel b { color: var(--rt-s0); }
+.rt-layer-leg b { color: var(--rt-s1); }
+.rtree .rt-ok { color: var(--rt-ok); }
+.rtree .rt-standby { color: var(--rt-standby); }
+/* The page grows wider while a route tree is shown, so at 1600px the tree
+   fits with its transport columns; narrower, the box scrolls. */
+main:has(.rtree) { max-width: 1600px; }
+.rtree-scroll {
+  text-align: center; overflow-x: auto; overflow-y: hidden; padding: 10px 12px; border-radius: 6px;
+  background: var(--input-bg); border: 1px solid var(--card-border);
+}
+.rtree .tree { margin: 0; }
+.rtree-legend { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 12px; text-transform: uppercase; letter-spacing: 0.3px; font-weight: 700; }
+.rt-src { color: var(--rt-src); }
+.rt-exit { color: var(--rt-exit); }
+.rt-hop1 { color: var(--rt-hop1); }
+.rt-hop2 { color: var(--rt-hop2); }
+.rt-hop3 { color: var(--rt-hop3); }
+.rtree pre.bitree {
+  display: inline-block; margin: 0; white-space: pre; word-break: normal; text-align: left; color: rgba(var(--fg), 0.92);
+  font-family: 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums; font-size: 11.5px; line-height: 1; letter-spacing: 0;
+}
+.rtree pre.bitree code, .rtree pre.bitree span {
+  font: inherit; color: inherit; line-height: 1; letter-spacing: 0; white-space: pre;
+  word-break: normal; background: none; border: 0; padding: 0;
+}
+.rtree pre.bitree .copy { cursor: copy; border-radius: 3px; }
+.rtree pre.bitree .copy:hover { background: rgba(var(--fg), 0.1); }
+.rtree pre.bitree .src code.fpk { color: var(--rt-src); font-weight: 700; }
+.rtree pre.bitree .hop-exit code.fpk { color: var(--rt-exit); font-weight: 700; }
+.rtree pre.bitree .hop-l1 code.fpk { color: var(--rt-hop1); }
+.rtree pre.bitree .hop-l2 code.fpk { color: var(--rt-hop2); }
+.rtree pre.bitree .hop-l3 code.fpk { color: var(--rt-hop3); }
+.rtree pre.bitree .hop-l4 code.fpk { color: var(--rt-hop4); }
+.rtree pre.bitree code.ftid, .rtree pre.bitree .thop, .rtree pre.bitree .thead { color: var(--rt-muted); }
+.rtree pre.bitree .lsum.ok, .rtree pre.bitree .tstate.ok, .rtree pre.bitree .trole.ok { color: var(--rt-ok); }
+.rtree pre.bitree .lsum.standby, .rtree pre.bitree .tstate.standby, .rtree pre.bitree .trole.standby { color: var(--rt-standby); }
+.rtree pre.bitree .tstate, .rtree pre.bitree .trole, .rtree pre.bitree .stream { font-weight: 700; }
+.rtree pre.bitree .streamhdr { font-weight: 700; border-bottom: 1px solid currentColor; }
+.rtree pre.bitree .s0 { color: var(--rt-s0); }
+.rtree pre.bitree .s1 { color: var(--rt-s1); }
+.rtree pre.bitree .s2 { color: var(--rt-s2); }
+.rtree pre.bitree .s3 { color: var(--rt-s3); }
+.rtree pre.bitree .s4 { color: var(--rt-s4); }

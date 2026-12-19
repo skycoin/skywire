@@ -1372,3 +1372,47 @@ func firstBufferType(typ driver.BufferBinding) gl.Enum {
 		panic("unsupported buffer type")
 	}
 }
+
+// GLES3 implements driver.GLDevice.
+func (b *Backend) GLES3() bool { return !b.gles || b.glver[0] >= 3 }
+
+// TextureDrawGL implements driver.GLDevice. The state Gio keeps in step
+// with is set back as it was without reading it, as reading GL state is
+// slow in WebGL; draw sets back anything else it changes (gpu/glimage).
+func (b *Backend) TextureDrawGL(tex driver.Texture, draw func(f *gl.Functions, fbo gl.Framebuffer)) {
+	t := tex.(*texture)
+	fbo := t.ensureFBO()
+	b.glstate.bindFramebuffer(b.funcs, gl.FRAMEBUFFER, fbo)
+	b.glstate.setViewport(b.funcs, 0, 0, t.width, t.height)
+	saved := b.glstate
+	draw(b.funcs, fbo)
+	f := b.funcs
+	es3 := !b.gles || b.glver[0] >= 3
+	f.BindFramebuffer(gl.FRAMEBUFFER, saved.drawFBO)
+	if es3 && !saved.readFBO.Equal(saved.drawFBO) {
+		f.BindFramebuffer(gl.READ_FRAMEBUFFER, saved.readFBO)
+	}
+	v := saved.viewport
+	f.Viewport(v[0], v[1], v[2], v[3])
+	f.UseProgram(saved.prog)
+	if es3 {
+		f.BindVertexArray(saved.vertArray)
+		f.PixelStorei(gl.UNPACK_ROW_LENGTH, saved.unpack_row_length)
+	}
+	f.BindBuffer(gl.ARRAY_BUFFER, saved.arrayBuf)
+	for i, tex := range saved.texUnits.binds {
+		f.ActiveTexture(gl.TEXTURE0 + gl.Enum(i))
+		f.BindTexture(gl.TEXTURE_2D, tex)
+	}
+	f.ActiveTexture(saved.texUnits.active)
+	if saved.blend.enable {
+		f.Enable(gl.BLEND)
+	} else {
+		f.Disable(gl.BLEND)
+	}
+	bf := saved.blend
+	f.BlendFuncSeparate(bf.srcRGB, bf.dstRGB, bf.srcA, bf.dstA)
+	c := saved.clearColor
+	f.ClearColor(c[0], c[1], c[2], c[3])
+	b.glstate = saved
+}

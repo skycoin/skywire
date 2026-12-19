@@ -94,6 +94,10 @@ func TestVPNArgValue(t *testing.T) {
 	require.Empty(t, v)
 	_, ok = VPNArgValue(args, "pk")
 	require.False(t, ok)
+
+	// A repeated flag shows the server the client runs with: the last one.
+	v, _ = VPNArgValue(append(args, "--srv", vpnTestPK('b')), "srv")
+	require.Equal(t, vpnTestPK('b'), v)
 }
 
 // TestVPNClientOf reads the state, server and settings as processAppData.

@@ -19,20 +19,6 @@ import (
 // CXInternalError in t0-cx-core-valuetypes, which this tier 0 package cannot import.
 const ExitCode = 3
 
-// ViolationText says what a failed check found, for the stderr report.
-type ViolationText string
-
-// ConditionKindName names the kind of a failed check in the stderr report.
-type ConditionKindName string
-
-// The kinds of check, one for each exported function.
-const (
-	ConditionKindPrecondition  ConditionKindName = "precondition"
-	ConditionKindInvariant     ConditionKindName = "invariant"
-	ConditionKindPostcondition ConditionKindName = "postcondition"
-	ConditionKindUnreachable   ConditionKindName = "unreachable"
-)
-
 // PreconditionTrue crashes when a function's input breaks its contract.
 // VIOLATION STRHOT-223: E, error or assert text, built on a failure branch only, #412.
 func PreconditionTrue(condition bool, violationText ViolationText) {

@@ -32,6 +32,22 @@ const (
 	netType = appnet.TypeSkynet
 )
 
+const transportHelp = "path to the server: auto tries skynet and sends a connection over dmsg when no skynet route comes up within 5s, " +
+	"skynet uses routes only, dmsg uses dmsg only (default auto, or skynet when a route flag such as --direct or --min-hops is set)"
+
+// transportDefault is --transport, or when it is unset auto, unless a skynet
+// route flag is set: a route shape such as --min-hops asks for skynet, and
+// sending those connections over dmsg would quietly drop it.
+func transportDefault() (string, error) {
+	if transport != "" {
+		return skynet.ParseTransport(transport)
+	}
+	if direct || routes != 0 || minHops != 0 || fwdMinHops != 0 || revMinHops != 0 || fwdMux != 0 || revMux != 0 {
+		return skynet.TransportSkynet, nil
+	}
+	return skynet.TransportAuto, nil
+}
+
 var (
 	// srv is the remote server public key
 	srv string
@@ -90,6 +106,9 @@ var (
 	// spares is how many standby route groups a multi-route forward holds so
 	// the router can replace a dead leg from them. -1 picks automatically.
 	spares int
+	// transport is auto, skynet or dmsg; empty picks auto, or skynet when a
+	// skynet route flag is set (see transportDefault).
+	transport string
 )
 
 func init() {
@@ -109,6 +128,7 @@ func init() {
 	RootCmd.Flags().BoolVar(&reconnect, "reconnect", false, "retry per-accept dial indefinitely instead of dropping local conn on remote-visor failure")
 	RootCmd.Flags().Int64Var(&reconnectDelay, "reconnect-delay", 2, "seconds between per-accept dial retries when --reconnect is set")
 	RootCmd.Flags().IntVar(&spares, "spares", -1, "spare routes held for leg fail-over; a dead leg is replaced from them (-1 = 3 with --routes above 1, else 0)")
+	RootCmd.Flags().StringVar(&transport, "transport", "", transportHelp)
 }
 
 // RootCmd is the root command for skynet-client
@@ -148,6 +168,7 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 		fs.BoolVar(&reconnect, "reconnect", false, "retry per-accept dial indefinitely on failure")
 		fs.Int64Var(&reconnectDelay, "reconnect-delay", 2, "seconds between per-accept dial retries")
 		fs.IntVar(&spares, "spares", -1, "spare routes held for leg fail-over (-1 = auto)")
+		fs.StringVar(&transport, "transport", "", transportHelp)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
@@ -193,6 +214,12 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStarting)
 
+	network, err := transportDefault()
+	if err != nil {
+		appCl.SetErrorOrLog(err)
+		return err
+	}
+
 	// A skynet-client is a port-forward — a control/tunnel channel (pprof,
 	// debug, dmsgweb, :4443…), not bulk data. So when the operator has set NO
 	// routing flags at all, default to a direct 1-hop route instead of
@@ -223,7 +250,7 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 			spareCount = skynet.DefaultSpares
 		}
 	}
-	if direct {
+	if direct || network == skynet.TransportDmsg {
 		spareCount = 0
 	}
 	mainRole := ""
@@ -275,6 +302,7 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	if direct {
 		dialShape += " direct(force-direct-tp, ensure-on-demand)"
 	}
+	dialShape += ", transport " + network
 	appCl.Log().Infof("Per-accept dial shape: %s", dialShape)
 
 	// rawDial57 is the 1:1 legacy path: a fresh route group to
@@ -357,20 +385,48 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 		return nil, err
 	}
 
-	// --reconnect wraps rawDial in a retry loop bounded only by ctx.
+	// The dmsg path reaches the server's dmsg listener for the port itself,
+	// so the conn carries no skynet handshake.
+	dmsgAddr := appnet.Addr{Net: appnet.TypeDmsg, PubKey: remotePK, Port: routing.Port(remotePort)} //nolint:gosec // checked 1-65535 above
+	dmsgDial := func() (net.Conn, error) { return appCl.Dial(dmsgAddr) }
+	fallback := &skynet.FallbackDial{
+		Skynet:  rawDial,
+		Dmsg:    dmsgDial,
+		Wait:    skynet.DefaultSkynetWait,
+		Backoff: skynet.DefaultSkynetBackoff,
+		Log:     appCl.Log(),
+	}
+	transportDial := rawDial
+	switch network {
+	case skynet.TransportDmsg:
+		transportDial = func() (net.Conn, error) {
+			c, err := dmsgDial()
+			if err != nil {
+				return nil, err
+			}
+			return skynet.PortConn{Conn: c}, nil
+		}
+	case skynet.TransportAuto:
+		transportDial = func() (net.Conn, error) {
+			c, _, err := fallback.Dial()
+			return c, err
+		}
+	}
+
+	// --reconnect wraps the dial in a retry loop bounded only by ctx.
 	// First attempt is immediate (no warmup pause); subsequent
 	// attempts wait --reconnect-delay seconds. pkg/skynet.Client
 	// invokes the factory per local TCP accept, so each accept that
 	// happens during a remote-visor outage keeps trying until the
 	// remote returns or the parent ctx is canceled (e.g. the local
 	// TCP closes because the browser tab gave up).
-	dialRemote := rawDial
+	dialRemote := transportDial
 	if reconnect {
 		delay := time.Duration(reconnectDelay) * time.Second
 		dialRemote = func() (net.Conn, error) {
 			attempt := 0
 			for {
-				conn, err := rawDial()
+				conn, err := transportDial()
 				if err == nil {
 					if attempt > 0 {
 						appCl.Log().Infof("Dial succeeded after %d retries", attempt)

@@ -91,3 +91,49 @@ func TestParseResolverHost(t *testing.T) {
 		})
 	}
 }
+
+func TestResolverNamesParse(t *testing.T) {
+	home := mustPK(t, "0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c")
+	self := mustPK(t, "027087fe40d97f7f0be4a0dc768462ddbb371d4b9e7679d4f11f117d757b9856ed")
+	n := ResolverNames{
+		Aliases: map[string]cipher.PubKey{"skywire": self},
+		Lookup: func(label string) (cipher.PubKey, map[string]uint16, bool) {
+			switch label {
+			case "myhomeserver":
+				return home, map[string]uint16{"jellyfin": 8096}, true
+			case "skywire":
+				return home, nil, true
+			}
+			return cipher.PubKey{}, nil, false
+		},
+	}
+	for _, tc := range []struct {
+		host        string
+		dest        cipher.PubKey
+		vhost       string
+		port, wport uint16
+	}{
+		{"myhomeserver.dmsg:8096", home, "", 8096, 8096},
+		{"myhomeserver.skynet", home, "", 80, 80},
+		{"jellyfin.myhomeserver.skynet", home, "", 80, 8096},
+		{"Jellyfin.MyHomeServer.dmsg", home, "", 80, 8096},
+		{"jellyfin.myhomeserver.dmsg:9000", home, "", 9000, 9000},
+		{"blog.myhomeserver.dmsg", home, "blog", 80, 80},
+		{"skywire.dmsg", self, "", 80, 80}, // an alias beats a contact
+		{self.Hex() + ".dmsg", self, "", 80, 80},
+	} {
+		h, err := n.Parse(tc.host, ".dmsg")
+		if tc.host[len(tc.host)-7:] == ".skynet" {
+			h, err = n.Parse(tc.host, ".skynet")
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", tc.host, err)
+		}
+		if h.Dest != tc.dest || h.Vhost != tc.vhost || h.Port != tc.port || h.WebPort(h.Port) != tc.wport {
+			t.Fatalf("%s: got dest %s vhost %q port %d web port %d", tc.host, h.Dest, h.Vhost, h.Port, h.WebPort(h.Port))
+		}
+	}
+	if _, err := n.Parse("nobody.dmsg", ".dmsg"); err == nil {
+		t.Fatal("an unknown name must not resolve")
+	}
+}

@@ -23,7 +23,6 @@ import (
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
@@ -84,6 +83,10 @@ type Hypervisor struct {
 	// from the next successful summary after a hypervisor restart.
 	summaryCache   map[cipher.PubKey]cachedSummary
 	summaryCacheMx sync.RWMutex
+
+	// roundTrips is each visor's RPC round trip for the visor list
+	// (hypervisor_round_trip.go).
+	roundTrips roundTripTable
 
 	// Runtime state for enable/disable toggle
 	httpSrv        *http.Server // nil when the web UI isn't serving
@@ -355,7 +358,7 @@ func (hv *Hypervisor) startUI() error {
 		hv.tpvizStartOnce.Do(func() {
 			// Give tpviz an HTTP-over-dmsg client so its deployment-discovery
 			// fetches (notably /api/services → service-discovery, the source of
-			// per-visor country/geo) resolve over dmsg instead of the dead
+			// per-visor country/geo) resolve over dmsg-HTTP, skynet first, instead of the dead
 			// clearnet SD frontend. Without this the SD CXO feed is the only
 			// source, and when it's empty the network view loses all country
 			// grouping. Mirrors `cli tp viz` / the reward server.
@@ -363,7 +366,7 @@ func (hv *Hypervisor) startUI() error {
 			// what bounds a fetch to a dmsg peer that accepts and then stalls.
 			if hv.visor != nil && hv.visor.dmsgC != nil {
 				hv.tpvizServer.SetDmsgHTTPClient(&http.Client{
-					Transport: dmsghttp.MakeHTTPTransport(context.Background(), hv.visor.dmsgC),
+					Transport: hv.visor.dmsgURLTransport(),
 					Timeout:   30 * time.Second,
 				})
 			}
@@ -810,6 +813,8 @@ func (hv *Hypervisor) warmSummaryCache(pk cipher.PubKey, api visorapi.API) {
 	if api == nil {
 		return
 	}
+	// Before Summary, so the small reply does not queue behind its large one.
+	hv.roundTripMeasure(pk, api)
 	sum, err := api.Summary()
 	if err != nil || sum == nil {
 		return
@@ -970,6 +975,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Delete("/visors/{pk}/transports/{tid}", hv.deleteTransport())
 				r.Get("/visors/{pk}/routes", hv.getRoutes())
 				r.Get("/visors/{pk}/route-mux", hv.getRouteMux())
+				r.Get("/visors/{pk}/route-mux/apps", hv.getRouteMuxApps())
 				r.Post("/visors/{pk}/restart", hv.restart())
 				r.Get("/visors/{pk}/runtime-logs", hv.getRuntimeLogs())
 				r.Get("/visors/{pk}/reward", hv.getRewardAddress())

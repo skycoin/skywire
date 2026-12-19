@@ -19,6 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appdisc"
 	"github.com/skycoin/skywire/pkg/app/appevent"
 	"github.com/skycoin/skywire/pkg/app/appnet"
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/routing"
 )
@@ -589,6 +590,34 @@ func (p *Proc) Error() string {
 	defer p.errMx.RUnlock()
 
 	return p.err
+}
+
+// ConnectionPeers lists the remote keys of the app's open connections by
+// network, such as "skynet" and "dmsg". Nil when the app has none.
+func (p *Proc) ConnectionPeers() map[string][]cipher.PubKey {
+	p.rpcGWMu.Lock()
+	rpcGW := p.rpcGW
+	p.rpcGWMu.Unlock()
+	if rpcGW == nil {
+		return nil
+	}
+	var out map[string][]cipher.PubKey
+	rpcGW.cm.DoRange(func(_ uint16, v any) bool {
+		conn, ok := v.(net.Conn)
+		if !ok || conn == nil {
+			return true
+		}
+		addr, ok := conn.RemoteAddr().(appnet.Addr)
+		if !ok {
+			return true
+		}
+		if out == nil {
+			out = make(map[string][]cipher.PubKey)
+		}
+		out[string(addr.Net)] = append(out[string(addr.Net)], addr.PubKey)
+		return true
+	})
+	return out
 }
 
 // ConnectionSummary sums up the connection stats.

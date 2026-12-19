@@ -53,6 +53,39 @@ Stop a client:
 skywire cli skynet stop --name skynet-client-9000
 ```
 
+## When skynet routes fail: dmsg fallback
+
+A skynet route needs a transport between the visors or through others. When
+both visors are behind NAT, or behind double NAT, no route may come up. The
+client then falls back to dmsg, which every visor reaches through the dmsg
+servers.
+
+```bash
+# auto is the default: skynet first, dmsg for a connection when no skynet
+# route comes up within 5 seconds
+skywire cli skynet start --pk <server-pk> --remote 8096 --local 8096
+
+# one path only
+skywire cli skynet start --pk <server-pk> --remote 8096 --local 8096 --transport skynet
+skywire cli skynet start --pk <server-pk> --remote 8096 --local 8096 --transport dmsg
+```
+
+After skynet fails, auto sends connections straight over dmsg for a minute,
+then tries skynet again. A skynet route that comes up late stays warm, so the
+next connection uses it. When a route flag such as `--direct`, `--routes` or
+`--min-hops` is set the default is `skynet`, since dmsg would not give the
+route those flags ask for.
+
+The server serves its ports over dmsg too unless it was started with
+`--dmsg=false`. Its `--whitelist` applies on both paths: a key that is not on
+it is refused over skynet and over dmsg alike. A server started before this
+version serves skynet only until it is started again.
+
+`skywire cli skynet status` shows the paths each forward holds, such as
+`1 skynet route group(s), 2 dmsg connection(s)`. Every skynet connection of a
+forward rides one route group, so the route groups view lists that group, and
+status.skywire lists the dmsg connections beside it.
+
 ## Example: Exposing a Web Server
 
 On the server visor:

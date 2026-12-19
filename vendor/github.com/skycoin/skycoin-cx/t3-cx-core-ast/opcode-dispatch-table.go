@@ -4,13 +4,6 @@ import (
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 )
 
-// OpcodeGoFunction is the signature of an opcode or library function handler.
-type OpcodeGoFunction func(prgrm *CXProgram, inputs []CXValue, outputs []CXValue)
-
-// OpcodeDispatchFunction runs the opcode code on its operands and reports
-// false for an opcode this binary does not link.
-type OpcodeDispatchFunction func(prgrm *CXProgram, code int, inputs []CXValue, outputs []CXValue) bool
-
 // OpcodeDispatch is the generated opcode switch the old loop calls. The
 // registration of the binary sets it once, see Register and PackagesRegister.
 // VIOLATION: state outside State. Owner: t3-cx-core-ast; moves to CXNativeFunctionMng in phase 1.
@@ -104,7 +97,3 @@ func NativeParameters(prgrm *CXProgram, parameters []opcodetable.OpcodeParameter
 	}
 	return args
 }
-
-// RuntimeOpcodeUnlinked is the panic value of an opcode the binary does not
-// link. cx and a cx build core refuse such a program before it runs.
-type RuntimeOpcodeUnlinked int

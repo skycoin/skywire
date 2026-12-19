@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	dmsgdisc "github.com/skycoin/skywire/pkg/dmsg/disc"
 	dmsgspec "github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -120,4 +121,24 @@ func TestServiceAliasMapNil(t *testing.T) {
 	a, s := dmsgServerAliases(nil)
 	assert.Empty(t, a)
 	assert.Empty(t, s)
+}
+
+// TestContactLabelsCannotTakeBuiltinAliases keeps contacts.ReservedLabel in
+// step with the aliases the resolver answers, so a contact never shadows one.
+func TestContactLabelsCannotTakeBuiltinAliases(t *testing.T) {
+	url := func() string { u, _ := dmsgURL(t); return u }
+	pk, _ := cipher.GenerateKeyPair()
+	conf := &visorconfig.V1{
+		Dmsg:             &dmsgspec.DmsgConfig{DiscoveryDmsg: url()},
+		Transport:        &visorconfig.Transport{DiscoveryDmsg: url(), AddressResolverDmsg: url(), TransportSetupPKs: []cipher.PubKey{pk, pk}},
+		Routing:          &visorconfig.Routing{RouteFinderDmsg: url(), RouteSetupNodes: []cipher.PubKey{pk, pk}},
+		Launcher:         &visorconfig.Launcher{ServiceDiscDmsg: url()},
+		RewardSystemDmsg: url(),
+	}
+	servers, _ := dmsgServerAliases([]*dmsgdisc.Entry{{Static: pk}, {Static: pk}})
+	for _, m := range []map[string]cipher.PubKey{serviceAliasMap(conf), resolverAliasMap("", pk), servers} {
+		for label := range m {
+			assert.True(t, contacts.ReservedLabel(label), label)
+		}
+	}
 }

@@ -566,6 +566,9 @@ func (hv *Hypervisor) getVisorSummary() http.HandlerFunc {
 			summary.DmsgStats = &stat
 		}
 		// If stats not found, leave DmsgStats as nil (don't create empty struct with 0ms latency)
+		one := []visorapi.Summary{*summary}
+		hv.roundTripAttach(one, time.Now())
+		summary = &one[0]
 
 		// Check if this is the local visor (hypervisor)
 		summary.Hypervisor = summary.Overview.PubKey == hv.visor.conf.PK
@@ -837,6 +840,7 @@ func (hv *Hypervisor) allVisorSummaries() []visorapi.Summary {
 			summaries[i].DmsgStats = &stat
 		}
 	}
+	hv.roundTripAttach(summaries, time.Now())
 
 	return compactSummaryTransports(summaries)
 }

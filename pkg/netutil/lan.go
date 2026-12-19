@@ -3,15 +3,13 @@ package netutil
 
 import (
 	"net"
-
-	"github.com/wlynxg/anet"
 )
 
 // LocalNetworks are the private networks this host is on: its RFC 1918 and
 // unique local addresses with their masks, on up interfaces that are not
 // loopback or virtual. A VPN tunnel is left out, as its peers are not here.
 func LocalNetworks() []*net.IPNet {
-	ifaces, err := anet.Interfaces()
+	ifaces, err := Interfaces()
 	if err != nil {
 		return nil
 	}
@@ -20,7 +18,7 @@ func LocalNetworks() []*net.IPNet {
 		if iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagUp == 0 || IsVirtualInterface(iface.Name) {
 			continue
 		}
-		addrs, err := anet.InterfaceAddrsByInterface(&iface)
+		addrs, err := InterfaceAddrs(&iface)
 		if err != nil {
 			continue
 		}

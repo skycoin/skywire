@@ -9,12 +9,15 @@ import (
 	"strings"
 	"syscall/js"
 
+	"github.com/0magnet/afero"
+
 	"github.com/0magnet/websh/progressive"
 )
 
 // Files dropped onto the terminal (PROTOCOL.md): each is saved in the
-// shell's filesystem, in ~/Downloads, and in the page's (jsfs, where a
-// program run from the filesystem reads), and then, as a desktop terminal
+// shell's filesystem, in ~/Downloads, and also in the page's jsfs (where a
+// program run from the filesystem reads) when the shell has a filesystem
+// of its own. Then, as a desktop terminal
 // does, its path is typed where the cursor is: at the prompt, or to the
 // running program. A program that asked (OSC 7337 listen;drop) gets a drop
 // event instead, with the path, name, size and type.
@@ -96,11 +99,9 @@ func (s *Session) dropped(name, mime string, b []byte) {
 		s.toast("Not saved: "+name, err.Error())
 		return
 	}
-	if j := js.Global().Get("jsfs"); j.Truthy() { // where programs run from the filesystem read
-		j.Call("mkdirp", dir)
-		buf := js.Global().Get("Uint8Array").New(len(b))
-		js.CopyBytesToJS(buf, b)
-		j.Call("writeFile", p, buf)
+	// An afero.OsFs under js/wasm already is the page's jsfs.
+	if _, onPageFS := s.Shell.FS.(*afero.OsFs); !onPageFS {
+		dropToPageFS(dir, p, b)
 	}
 	if s.running && s.dropListen {
 		data, err := json.Marshal(map[string]any{"path": p, "name": name, "size": len(b), "type": mime})
@@ -164,4 +165,16 @@ func shellQuote(p string) string {
 		return p
 	}
 	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+}
+
+// dropToPageFS also writes a dropped file into the page's jsfs, when there is one.
+func dropToPageFS(dir, p string, b []byte) {
+	j := js.Global().Get("jsfs")
+	if !j.Truthy() {
+		return
+	}
+	j.Call("mkdirp", dir)
+	buf := js.Global().Get("Uint8Array").New(len(b))
+	js.CopyBytesToJS(buf, b)
+	j.Call("writeFile", p, buf)
 }

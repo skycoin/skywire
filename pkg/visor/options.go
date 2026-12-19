@@ -51,6 +51,10 @@ type Options struct {
 	// kept in the config but nothing is mounted.
 	PtyFsMountRun PtyFsMountRun
 
+	// PtyFsMountClear unmounts a pty fs mount left at dir after its mount
+	// was stopped. May be nil.
+	PtyFsMountClear func(dir string) error
+
 	// PtyFsDocuments is the document provider PtyFsMountRun serves mounts
 	// from, on Android. The local API serves it to the app when set.
 	PtyFsDocuments *ptyfsdocuments.Provider

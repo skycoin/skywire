@@ -3,6 +3,7 @@
 package app
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -138,6 +139,15 @@ func (e *editorState) RunesIndex(chars int) int {
 	}
 	// Assume runes after snippets are one UTF-16 character each.
 	return runes + chars
+}
+
+// snippetCut reports whether new is old with runes erased before a caret
+// at the end, as a Backspace key erases them.
+func snippetCut(old, new editorState) bool {
+	o, n := old.Snippet, new.Snippet
+	return n.Start == o.Start && n.End < o.End && strings.HasPrefix(o.Text, n.Text) &&
+		old.Selection.Range == key.Range{Start: o.End, End: o.End} &&
+		new.Selection.Range == key.Range{Start: n.End, End: n.End}
 }
 
 // areSnippetsConsistent reports whether the content of the old snippet is

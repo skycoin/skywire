@@ -641,7 +641,7 @@ const (
 // (skywire cli proxy mux width / cap / standby) without a rebuild — the adaptive
 // engine reads them (via AdaptRevActive / AdaptCap / AdaptStandbyMax) every tick
 // on a per-route-group goroutine while the setter runs on the RPC goroutine.
-// Defaults: a floor of 1 active download leg (one-healthy-leg steady width), a
+// Defaults: a floor of 2 active download legs (see init below), a
 // ceiling of 8 (reorder-safe active width), and a warm-standby reserve of 512
 // (held-warm, never reaped). These are DEFAULTS — all three are overridable at
 // runtime (the setters below, driven by the RPC) and per policy
@@ -1263,8 +1263,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 	// Two properties matter here, both driven by the live end-to-end route
 	// latency (snapshotLegs sources LegInfo.LatencyMs from legEndToEndLatencyMs,
 	// not the stale first-hop transport RTT):
-	//   - ALL surplus at once: with the mux uncapped (adaptStandbyMax=60) the
-	//     router brings up ~60 legs ALL born active; a one-leg-per-tick park can
+	//   - ALL surplus at once: with the mux uncapped (adaptStandbyMax, 60 when
+	//     this was measured) the router brings up ~60 legs ALL born active; a one-leg-per-tick park can
 	//     never catch up, leaving a 25-30-wide active mux whose no-skip reorder
 	//     buffer head-of-line-stalls on its slowest leg (measured: 335 B took
 	//     22 s over a 28-wide idle mux). Parking the whole surplus in one tick
@@ -1371,7 +1371,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{AddForwardLeg: true}
 	}
 
-	// (5) Shrink on SUSTAINED idle back toward the single-leg steady target, so a
+	// (5) Shrink on SUSTAINED idle back toward the adaptRevActive steady target, so a
 	// finished bulk transfer releases its extra legs (parked to the reserve, or
 	// dropped once it is full). Never leg 0. The download-portion width
 	// (aliveCount-forwardExtra-nonDLActive) gates this so neither forward-grown

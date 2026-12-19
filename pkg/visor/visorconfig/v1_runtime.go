@@ -404,41 +404,75 @@ func (v1 *V1) DeleteAppConfig(launch *launcher.AppLauncher, appName string) erro
 // It removes argName from app args if value is an empty string.
 // The updated config gets flushed to file if there are any changes.
 func updateStringArg(conf *Launcher, appName, argName, value string) bool {
-	configChanged := false
-
 	for i := range conf.Apps {
 		if conf.Apps[i].Name != appName {
 			continue
 		}
-
-		configChanged = true
-
-		argChanged := false
-		l := len(conf.Apps[i].Args)
-		for j := range l {
-			equalArgName := conf.Apps[i].Args[j] == argName && j+1 < len(conf.Apps[i].Args)
-			if !equalArgName {
-				continue
-			}
-
-			if value == "" {
-				conf.Apps[i].Args = append(conf.Apps[i].Args[:j], conf.Apps[i].Args[j+2:]...)
-			} else {
-				conf.Apps[i].Args[j+1] = value
-			}
-
-			argChanged = true
-			break
-		}
-
-		if !argChanged && value != "" {
-			conf.Apps[i].Args = append(conf.Apps[i].Args, argName, value)
-		}
-
-		break
+		conf.Apps[i].Args = appArgsSet(conf.Apps[i].Args, argName, value)
+		return true
 	}
+	return false
+}
 
-	return configChanged
+// appArgsSet sets the string flag argName to value in args, where the flag
+// first appears, else at the end. Every other form of it goes, so a
+// "--srv=old" written elsewhere cannot sit beside the new value. An empty
+// value removes the flag.
+func appArgsSet(args []string, argName, value string) []string {
+	name := strings.TrimLeft(argName, "-")
+	out := make([]string, 0, len(args))
+	placed := false
+	for i := 0; i < len(args); i++ {
+		n, inline, flag := appArgFlagName(args[i])
+		if !flag || n != name {
+			out = append(out, args[i])
+			continue
+		}
+		if !inline {
+			i++ // its value
+		}
+		if !placed && value != "" {
+			out = append(out, argName, value)
+		}
+		placed = true
+	}
+	if !placed && value == "" {
+		return args
+	}
+	if !placed {
+		out = append(out, argName, value)
+	}
+	return out
+}
+
+// appArgFlagName returns the flag name of arg ("srv" for "--srv=x" or "-srv"),
+// whether arg carries its value after "=", and false when arg is no flag.
+func appArgFlagName(arg string) (name string, inline, flag bool) {
+	if !strings.HasPrefix(arg, "-") {
+		return "", false, false
+	}
+	name, _, inline = strings.Cut(strings.TrimLeft(arg, "-"), "=")
+	return name, inline, true
+}
+
+// AppArgValue returns the value of the string flag name in an app's args, in
+// any form. A repeated flag gives its last value, as the app's flag parser does.
+func AppArgValue(args []string, name string) string {
+	name = strings.TrimLeft(name, "-")
+	value := ""
+	for i := 0; i < len(args); i++ {
+		n, inline, flag := appArgFlagName(args[i])
+		if !flag || n != name {
+			continue
+		}
+		if inline {
+			_, value, _ = strings.Cut(args[i], "=")
+		} else if i+1 < len(args) {
+			value = args[i+1]
+			i++
+		}
+	}
+	return value
 }
 
 // updateBoolArg updates the cli boolean flag of the specified app config and also within the

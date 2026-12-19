@@ -199,3 +199,65 @@ func TestRunPersistentHelpDoesNotLeak(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// A command run again gets the new run's context, not the first one's, which
+// cobra would otherwise keep on the subcommand.
+func TestRunContextPerRun(t *testing.T) {
+	root := &cobra.Command{Use: "t", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(&cobra.Command{Use: "ctx", Run: func(c *cobra.Command, _ []string) {
+		fmt.Fprint(c.OutOrStdout(), c.Context().Err() == nil, Context().Err() == nil) //nolint:errcheck
+	}})
+	run := func(ctx context.Context) string {
+		var out bytes.Buffer
+		require.Equal(t, 0, Run(ctx, root, []string{"ctx"}, strings.NewReader(""), &out, io.Discard))
+		return out.String()
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.Equal(t, "false false", run(ended))
+	require.Equal(t, "true true", run(context.Background()))
+}
+
+// A goroutine a run leaves behind writes nowhere once the run has ended, not
+// to the process's stderr, which a window shows in another terminal.
+func TestRunLeftBehindWritesNowhere(t *testing.T) {
+	root := &cobra.Command{Use: "t", SilenceUsage: true, SilenceErrors: true}
+	late := make(chan struct{})
+	got := make(chan io.Writer, 1)
+	root.AddCommand(&cobra.Command{Use: "leave", Run: func(*cobra.Command, []string) {
+		go func() {
+			<-late
+			got <- Stderr()
+		}()
+	}})
+	var errb bytes.Buffer
+	require.Equal(t, 0, Run(context.Background(), root, []string{"leave"}, strings.NewReader(""), io.Discard, &errb))
+	close(late)
+	select {
+	case w := <-got:
+		require.Equal(t, io.Discard, w)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the goroutine left behind never wrote")
+	}
+}
+
+// StderrOfRun reaches the run's stderr from a goroutine with no tie to the run,
+// and drops what is written after the run has ended.
+func TestStderrOfRun(t *testing.T) {
+	_, ok := StderrOfRun()
+	require.False(t, ok, "outside a run")
+	root := &cobra.Command{Use: "t", SilenceUsage: true, SilenceErrors: true}
+	got := make(chan io.Writer, 1)
+	root.AddCommand(&cobra.Command{Use: "held", Run: func(*cobra.Command, []string) {
+		w, ok := StderrOfRun()
+		require.True(t, ok)
+		fmt.Fprint(w, "during") //nolint:errcheck
+		got <- w
+	}})
+	var errb bytes.Buffer
+	require.Equal(t, 0, Run(context.Background(), root, []string{"held"}, strings.NewReader(""), io.Discard, &errb))
+	n, err := fmt.Fprint(<-got, "after")
+	require.NoError(t, err)
+	require.Equal(t, 5, n)
+	require.Equal(t, "during", errb.String())
+}

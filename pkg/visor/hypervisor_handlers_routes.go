@@ -4,6 +4,8 @@ package visor
 import (
 	"io"
 	"net/http"
+	"slices"
+	"sort"
 
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/usermanager"
@@ -71,6 +73,35 @@ func (hv *Hypervisor) getRouteMux() http.HandlerFunc {
 			infos = []visorapi.MuxRouteGroupInfo{}
 		}
 		httputil.WriteJSON(w, r, http.StatusOK, infos)
+	})
+}
+
+// getRouteMuxApps lists the names the route-mux endpoint answers for the
+// visor's active route groups: the app each was dialed with, such as
+// skynet-client-8080 for a forward, and the name `rg ls` shows, port:N.
+//
+//	GET /api/visors/{pk}/route-mux/apps
+func (hv *Hypervisor) getRouteMuxApps() http.HandlerFunc {
+	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		routes, err := ctx.API.ActiveRoutes()
+		if err != nil {
+			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
+			return
+		}
+		names := []string{}
+		add := func(name string) {
+			if name != "" && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+		for _, info := range ui2MuxRouteGroups(ctx) {
+			add(info.AppName)
+		}
+		for _, rt := range routes {
+			add(rt.AppName)
+		}
+		sort.Strings(names)
+		httputil.WriteJSON(w, r, http.StatusOK, names)
 	})
 }
 

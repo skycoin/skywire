@@ -105,6 +105,7 @@
 	var deskChannel = null;
 	try { deskChannel = new BroadcastChannel('skywire-desk'); } catch (e) { /* no cross-tab channel */ }
 	var yielding = false; // this tab is handing the desk to another one
+	var bootFailure = null; // the error the boot failed with
 
 	// labelToHex turns a key's 53 character base32 label (the form mesh names
 	// use) into hex, and returns anything else unchanged.
@@ -533,6 +534,481 @@
 		} catch (e) { return false; } // cross-origin top — not our frame to judge
 	}
 
+	// ---- boot log ----------------------------------------------------------
+	// The loading screen is a log of the boot, one line per real step, stamped
+	// with seconds since page load as a kernel log is, ending OK or FAIL.
+
+	function bootLogStamp(ms) {
+		var s = (Math.max(0, ms || 0) / 1000).toFixed(3);
+		while (s.length < 7) s = ' ' + s;
+		return '[' + s + ']';
+	}
+
+	function bootLogBytes(n) {
+		if (n < 1048576) return (n / 1024).toFixed(1) + ' KiB';
+		return (n / 1048576).toFixed(1) + ' MiB';
+	}
+
+	// bootLogFetchText reports a download. total is 0 when the server did not
+	// say how many bytes the body decodes to; got above total means it was wrong.
+	function bootLogFetchText(url, got, total) {
+		if (total > 0 && got <= total) {
+			return 'fetching ' + url + ': ' + bootLogBytes(got) + ' of ' + bootLogBytes(total) + ', ' + Math.floor(got * 100 / total) + '%';
+		}
+		return 'fetching ' + url + ': ' + bootLogBytes(got);
+	}
+
+	function bootLogSeconds(ms) { return (ms / 1000).toFixed(2) + ' s'; }
+
+	function bootLogError(e) { return String((e && e.message) || e || 'unknown error'); }
+
+	// bootErrorPermanent: the module will fail the same way on every fetch, so
+	// a retry or a reload only downloads the same bytes again. A network error,
+	// a 5xx or a timeout can pass and is not permanent.
+	function bootErrorPermanent(e) {
+		if (!e) return false;
+		if (e.permanent === true) return true;
+		if (e.name === 'CompileError' || e.name === 'LinkError') return true;
+		var W = globalThis.WebAssembly;
+		if (W && W.CompileError && e instanceof W.CompileError) return true;
+		var msg = bootLogError(e);
+		// bottle proc.js compileURL: "fetch <url>: HTTP <status>".
+		// 408 and 429 ask the client to come back later.
+		var http = /\bHTTP (4\d\d)\b/.exec(msg);
+		if (http && http[1] !== '408' && http[1] !== '429') return true;
+		// compileStreaming refuses a response that is not application/wasm.
+		return /\bMIME type\b/i.test(msg);
+	}
+
+	function bootLogHex(b) {
+		return Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(' ');
+	}
+
+	// bootLogModuleProblem checks the first bytes of a module download. It
+	// returns '' for a wasm module (gzip for a .gz URL, which bottle inflates)
+	// and otherwise says what arrived, with the headers that explain it.
+	function bootLogModuleProblem(head, gz, contentType, contentEncoding) {
+		var b = head || [];
+		var hdrs = ' (Content-Type ' + (contentType || 'none') + ', Content-Encoding ' + (contentEncoding || 'none') + ')';
+		var wasm = b.length >= 4 && b[0] === 0 && b[1] === 0x61 && b[2] === 0x73 && b[3] === 0x6d;
+		var gzip = b.length >= 2 && b[0] === 0x1f && b[1] === 0x8b;
+		if (gz ? gzip : wasm) {
+			if (gz || /^application\/wasm\b/i.test(contentType || '')) return '';
+			return 'a wasm module served as ' + (contentType || 'no Content-Type') + ', not application/wasm' + hdrs;
+		}
+		if (!b.length) return 'an empty body' + hdrs;
+		if (gzip) return 'a gzip body without Content-Encoding: gzip, not a wasm module' + hdrs;
+		if (wasm) return 'a wasm module where gzip was expected, already inflated by Content-Encoding' + hdrs;
+		var printable = Array.prototype.every.call(b, function (x) { return x === 9 || x === 10 || x === 13 || (x >= 0x20 && x < 0x7f); });
+		if (printable) {
+			var lead = String.fromCharCode.apply(null, Array.prototype.slice.call(b)).trim();
+			return (lead[0] === '<' ? 'an HTML page' : 'text') + ', not a wasm module' + hdrs;
+		}
+		return 'bytes ' + bootLogHex(Array.prototype.slice.call(b, 0, 4)) + ', not the ' + (gz ? 'gzip magic 1f 8b' : 'wasm magic 00 61 73 6d') + hdrs;
+	}
+
+	var BOOT_LOG_CSS =
+		// Above the desk's windows, below the one-tab notice and the ephemeral notice.
+		'#boot.bootlog{z-index:2147483000;background:#0e0c14;transition:opacity .25s ease}' +
+		'#boot.bootlog.bl-leaving{opacity:0}' +
+		'#boot.bootlog>.t,#boot.bootlog>.s{display:none}' +
+		'.bl-panel{width:min(62em,94vw);display:flex;flex-direction:column;gap:.6em;text-align:left}' +
+		'.bl-title{color:#9d7cff;font:600 15px system-ui,sans-serif}' +
+		'.bl-title span{color:#9aa0a6;font-weight:400;margin-left:.6em}' +
+		'.bl-log{margin:0;padding:.8em 1em;max-height:min(62vh,36em);overflow:auto;background:#12101a;' +
+		'border:1px solid #2a2438;border-radius:6px;color:#cdd2da;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;' +
+		'white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-color:#2a2438 #12101a}' +
+		'.bl-log::after{content:"_";color:#9d7cff;animation:bl-blink 1s steps(1) infinite}' +
+		'#boot.ready .bl-log::after,#boot.bl-failed .bl-log::after{content:none}' +
+		'.bl-ts{color:#6e6a85}' +
+		'.bl-st{color:#9d7cff}' +
+		'.bl-ok .bl-st{color:#7bd88f}' +
+		'.bl-fail .bl-st,.bl-fail .bl-tx{color:#ff6b81}' +
+		'.bl-bar{height:3px;background:#221d33;border-radius:2px;overflow:hidden}' +
+		'.bl-bar>i{display:block;height:100%;width:0;background:#9d7cff;transition:width .2s ease}' +
+		'.bl-foot{display:flex;justify-content:space-between;gap:1em;color:#9aa0a6;font:12px ui-monospace,monospace}' +
+		'.bl-hint{color:#9d7cff}' +
+		'@keyframes bl-blink{50%{opacity:0}}' +
+		'@media (prefers-reduced-motion: reduce){#boot.bootlog,.bl-bar>i{transition:none}.bl-log::after{animation:none}}';
+
+	// bootScreen turns the page's #boot overlay into the boot log. Phases are
+	// the planned steps the progress bar counts; a step names its phase.
+	// Without an overlay every call is a no-op.
+	function bootScreen(root, phases) {
+		function noop() {}
+		var noStep = { done: true, text: noop, ok: noop, fail: noop };
+		if (!root || !root.appendChild || !globalThis.document) {
+			return { step: function () { return noStep; }, line: noop, skip: noop, ready: noop, finish: noop, failed: noop, fail: noop };
+		}
+		var t0 = (globalThis.performance && performance.now) ? 0 : Date.now();
+		function now() { return t0 ? Date.now() - t0 : performance.now(); }
+		var reduceMotion = !!(globalThis.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+		if (!document.getElementById('skywire-bootlog-style')) {
+			var css = document.createElement('style');
+			css.id = 'skywire-bootlog-style';
+			css.textContent = BOOT_LOG_CSS;
+			document.head.appendChild(css);
+		}
+		function el(tag, cls, text) {
+			var n = document.createElement(tag);
+			if (cls) n.className = cls;
+			if (text != null) n.textContent = text;
+			return n;
+		}
+		root.classList.add('bootlog');
+		root.setAttribute('aria-busy', 'true');
+		var panel = el('div', 'bl-panel');
+		var title = el('div', 'bl-title', 'skywire');
+		title.appendChild(el('span', '', 'desk boot log'));
+		var log = el('div', 'bl-log');
+		log.setAttribute('role', 'log');
+		log.setAttribute('aria-live', 'polite');
+		// Additions only: a download's running byte count is not read out, its
+		// finished line is.
+		log.setAttribute('aria-relevant', 'additions');
+		log.setAttribute('aria-label', 'desk boot log');
+		var bar = el('div', 'bl-bar');
+		bar.setAttribute('role', 'progressbar');
+		bar.setAttribute('aria-label', 'desk boot progress');
+		bar.setAttribute('aria-valuemin', '0');
+		bar.setAttribute('aria-valuemax', '100');
+		var fill = el('i');
+		bar.appendChild(fill);
+		var foot = el('div', 'bl-foot');
+		var pct = el('span', '', '0%');
+		var hint = el('span', 'bl-hint');
+		hint.setAttribute('aria-live', 'polite');
+		foot.appendChild(pct); foot.appendChild(hint);
+		panel.appendChild(title); panel.appendChild(log); panel.appendChild(bar); panel.appendChild(foot);
+		var nav = root.querySelector('nav');
+		root.insertBefore(panel, nav || null);
+
+		var phaseState = {};
+		(phases || []).forEach(function (p) { phaseState[p] = 0; });
+		var state = 'boot'; // boot, ready, gone
+		function setMsg(text) {
+			// The boot reporter sends this element's text as the stage.
+			var m = document.getElementById('boot-msg');
+			if (m) m.textContent = text;
+		}
+		function paintBar() {
+			var keys = Object.keys(phaseState), sum = 0;
+			keys.forEach(function (k) { sum += Math.min(1, phaseState[k]); });
+			var p = keys.length ? Math.floor(sum * 100 / keys.length) : 0;
+			fill.style.width = p + '%';
+			bar.setAttribute('aria-valuenow', String(p));
+			pct.textContent = p + '%';
+		}
+		function render(kind, at, text) {
+			var n = el('div', 'bl-' + kind);
+			n.appendChild(el('span', 'bl-ts', bootLogStamp(at)));
+			n.appendChild(document.createTextNode(' '));
+			if (kind !== 'info') {
+				n.appendChild(el('span', 'bl-st', kind === 'ok' ? '[ OK ]' : kind === 'fail' ? '[FAIL]' : '[ .. ]'));
+				n.appendChild(document.createTextNode(' '));
+			}
+			n.appendChild(el('span', 'bl-tx', text));
+			return n;
+		}
+		// put appends n, removing old if given, and keeps a log that was
+		// scrolled to its end there.
+		function put(n, old) {
+			var stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+			if (old) log.removeChild(old);
+			log.appendChild(n);
+			if (stick) log.scrollTop = log.scrollHeight;
+		}
+		var running = [];
+		function step(text, phase) {
+			var at = now(), node = render('run', at, text), painted = 0;
+			put(node);
+			setMsg(text);
+			var s = {
+				done: false,
+				// text replaces the running line's text, at most every 100 ms.
+				text: function (t, frac) {
+					if (s.done) return;
+					if (phase && frac != null) phaseState[phase] = Math.max(0, Math.min(0.999, frac));
+					var ms = Date.now();
+					if (ms - painted < 100) return;
+					painted = ms;
+					node.lastChild.textContent = t;
+					setMsg(t);
+					paintBar();
+				},
+				ok: function (t) { end('ok', t || text); },
+				fail: function (e, t) { end('fail', (t || text) + ': ' + bootLogError(e)); },
+			};
+			function end(kind, t) {
+				if (s.done) return;
+				s.done = true;
+				running.splice(running.indexOf(s), 1);
+				// Stamped and placed when it finished, so the log reads in time
+				// order. A new node, so a screen reader announces the result.
+				var n = render(kind, now(), t);
+				put(n, node);
+				node = n;
+				setMsg(t);
+				if (phase) phaseState[phase] = kind === 'ok' ? 1 : phaseState[phase];
+				paintBar();
+			}
+			running.push(s);
+			return s;
+		}
+		function line(text, kind) {
+			put(render(kind || 'info', now(), text));
+			setMsg(text);
+		}
+		function dismiss() {
+			if (state === 'gone') return;
+			state = 'gone';
+			removeEventListener('keydown', onKey, true);
+			root.removeEventListener('pointerdown', onPointer, true);
+			root.setAttribute('aria-busy', 'false');
+			if (reduceMotion) { root.className = 'gone'; return; }
+			root.classList.add('bl-leaving');
+			setTimeout(function () { root.className = 'gone'; }, 260);
+		}
+		function onKey(ev) {
+			if (state !== 'ready') return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			dismiss();
+		}
+		function onPointer(ev) {
+			if (state !== 'ready') return;
+			ev.preventDefault();
+			dismiss();
+		}
+		return {
+			step: step,
+			line: line,
+			// skip marks a planned phase that this boot has no step for.
+			skip: function (phase) { if (phase in phaseState) { phaseState[phase] = 1; paintBar(); } },
+			// ready: the desk is up behind the log. With more to show, a key or
+			// a click goes to the desk; with nothing more, the log goes now.
+			ready: function (more) {
+				if (state !== 'boot') return;
+				state = 'ready';
+				root.classList.add('ready');
+				if (!more) { dismiss(); return; }
+				hint.textContent = 'press any key or click to open the desk';
+				addEventListener('keydown', onKey, true);
+				root.addEventListener('pointerdown', onPointer, true);
+			},
+			// finish: every planned step is done.
+			finish: function () {
+				Object.keys(phaseState).forEach(function (k) { phaseState[k] = 1; });
+				paintBar();
+				dismiss();
+			},
+			// fail ends every running step with err.
+			fail: function (err) {
+				running.slice().forEach(function (s) { s.fail(err); });
+			},
+			// failed: the boot rejected. Running steps end FAIL and the log stays.
+			failed: function (err) {
+				running.slice().forEach(function (s) { s.fail(err); });
+				line('desk boot failed: ' + bootLogError(err), 'fail');
+				root.classList.add('bl-failed');
+				root.setAttribute('aria-busy', 'false');
+				hint.textContent = state === 'ready' ? 'press any key or click to open the desk'
+					: bootErrorPermanent(err) ? 'a reload fetches the same module, the server has to be fixed'
+						: 'reload the page to try again';
+			},
+		};
+	}
+
+	// bootLogModule reports the download and compile of the command module
+	// this page spawns the desk host from. bottle's proc fetches and compiles
+	// it with the page's fetch and WebAssembly.compileStreaming, so both are
+	// wrapped while the desk boots. Returns the function that unwraps them.
+	function bootLogModule(screen, wasmURL) {
+		var target;
+		try { target = new URL(wasmURL, location.href).href; } catch (e) { return function () {}; }
+		// Its path is what the log shows: the origin is the page's own.
+		var modulePath = new URL(target).pathname;
+		var W = globalThis.WebAssembly;
+		if (!W || typeof globalThis.fetch !== 'function' || typeof ReadableStream === 'undefined') return function () {};
+		var rawFetch = globalThis.fetch, rawCS = W.compileStreaming, rawC = W.compile;
+		var armed = false; // a tracked fetch is waiting for its compile
+		var gz = /\.gz$/.test(modulePath);
+		// badModule: the last download was not a module, as a permanent error.
+		// Its compile fails with it instead of the browser's own wording.
+		var badModule = null;
+		// shortBy: the bytes the last download fell short of its stated size.
+		// A server that restarts mid-download cuts the module, and that
+		// compile error passes on a retry.
+		var shortBy = '';
+		function trackedFetch(input, init) {
+			var url = typeof input === 'string' ? input : (input && input.url) || String(input);
+			var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+			var href = '';
+			try { href = new URL(url, location.href).href; } catch (e) { /* not ours */ }
+			if (href !== target || method !== 'GET') return rawFetch.apply(this, arguments);
+			var st = screen.step('fetching ' + modulePath, 'fetch');
+			var started = Date.now();
+			armed = true;
+			badModule = null;
+			shortBy = '';
+			return rawFetch.apply(this, arguments).then(function (resp) {
+				var ctype = resp.headers.get('Content-Type') || '', cenc = resp.headers.get('Content-Encoding') || '';
+				if (!resp.ok || !resp.body) {
+					armed = false;
+					st.fail(new Error('HTTP ' + resp.status + (resp.statusText ? ' ' + resp.statusText : '') +
+						' (Content-Type ' + (ctype || 'none') + ')'));
+					return resp;
+				}
+				// A body the browser decodes from gzip is counted decoded, so the
+				// encoded Content-Length does not measure it. execwasm.Serve sends
+				// the decoded size in X-Decoded-Content-Length.
+				var total = parseInt(resp.headers.get('X-Decoded-Content-Length') ||
+					(resp.headers.get('Content-Encoding') ? '' : resp.headers.get('Content-Length')) || '0', 10) || 0;
+				var got = 0, reader = resp.body.getReader(), head = [];
+				// notModule fails the download at its first bytes and stops it.
+				function notModule(c) {
+					var why = bootLogModuleProblem(head, gz, ctype, cenc);
+					if (!why) return false;
+					badModule = new Error('fetched ' + modulePath + ' and got ' + why);
+					badModule.permanent = true;
+					st.fail(new Error('got ' + why), 'fetching ' + modulePath);
+					reader.cancel(badModule).catch(function () {});
+					if (c) c.error(badModule);
+					return true;
+				}
+				// compileStreaming refuses any Content-Type but application/wasm
+				// before it reads a byte, so read the first bytes here to say what arrived.
+				if (!gz && !/^application\/wasm\b/i.test(ctype)) {
+					return reader.read().then(function (r) {
+						head = r.done ? [] : Array.prototype.slice.call(r.value.subarray(0, 4));
+						notModule(null);
+						return new Response('', { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+					}, function (e) {
+						st.fail(e);
+						throw e;
+					});
+				}
+				var body = new ReadableStream({
+					pull: function (c) {
+						return reader.read().then(function (r) {
+							if (r.done) {
+								if (head.length < 4 && notModule(c)) return;
+								if (total > 0 && got < total) shortBy = bootLogBytes(got) + ' of ' + bootLogBytes(total);
+								st.ok('fetched ' + modulePath + ': ' + bootLogBytes(got) + ' in ' + bootLogSeconds(Date.now() - started));
+								c.close();
+								return;
+							}
+							if (head.length < 4) {
+								for (var i = 0; i < r.value.byteLength && head.length < 4; i++) head.push(r.value[i]);
+								if (head.length >= 4 && notModule(c)) return;
+							}
+							got += r.value.byteLength;
+							st.text(bootLogFetchText(modulePath, got, total), total > 0 && got <= total ? got / total : null);
+							c.enqueue(r.value);
+						}, function (e) {
+							st.fail(e);
+							c.error(e);
+						});
+					},
+					cancel: function (why) { return reader.cancel(why); },
+				});
+				return new Response(body, { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+			}, function (e) {
+				st.fail(e);
+				throw e;
+			});
+		}
+		function trackedCompile(raw) {
+			return function () {
+				if (!armed) return raw.apply(W, arguments);
+				armed = false;
+				var cs = screen.step('compiling ' + modulePath + ' as it arrives', 'compile');
+				var started = Date.now();
+				return raw.apply(W, arguments).then(function (m) {
+					cs.ok('compiled ' + modulePath + ' in ' + bootLogSeconds(Date.now() - started) + ', streamed with its download');
+					return m;
+				}, function (e) {
+					if (badModule) {
+						cs.fail(new Error('not a wasm module'), 'compiling ' + modulePath);
+						throw badModule;
+					}
+					if (shortBy) e = new Error('the download stopped at ' + shortBy + ': ' + bootLogError(e));
+					cs.fail(e, 'compiling ' + modulePath);
+					throw e;
+				});
+			};
+		}
+		var wrapCS = rawCS ? trackedCompile(rawCS) : null, wrapC = trackedCompile(rawC);
+		globalThis.fetch = trackedFetch;
+		if (wrapCS) W.compileStreaming = wrapCS;
+		W.compile = wrapC;
+		return function () {
+			if (globalThis.fetch === trackedFetch) globalThis.fetch = rawFetch;
+			if (wrapCS && W.compileStreaming === wrapCS) W.compileStreaming = rawCS;
+			if (W.compile === wrapC) W.compile = rawC;
+		};
+	}
+
+	// BOOT_LOG_DMSG matches the dmsg client's first session with a server
+	// (pkg/dmsg/dmsg/client_sessions.go dialSession).
+	var BOOT_LOG_DMSG = /\b([a-z]+) stream session initial for ([0-9a-f]{66})/;
+	// BOOT_LOG_TRANSPORT matches the visor reporting itself online with its
+	// first transports (pkg/visor/netonline.go).
+	var BOOT_LOG_TRANSPORT = /network: (\S+) \(([1-9][0-9]*) transports?, ([0-9]+) dmsg sessions?\)/;
+	var BOOT_LOG_VISOR_MS = 120000;
+
+	// bootLogVisor follows the visor the desk just started until its
+	// hypervisor UI listens: its RPC port, its first dmsg session and its first
+	// transport, read from the vnet port table and the visor's stderr ring.
+	function bootLogVisor(screen, hvPort) {
+		var started = Date.now();
+		var rpc = screen.step('visor: waiting for its RPC on vnet:3435', 'visor');
+		var dm = null, tp = null, hv = null;
+		function record() {
+			var reg = globalThis.__skywireExecTails || {}, best = -1, rec = null;
+			Object.keys(reg).forEach(function (k) {
+				if (!/autoconfig/.test((reg[k].argv || []).join(' '))) return;
+				var n = parseInt(String(k).replace(/^\D+/, ''), 10);
+				if (isFinite(n) && n > best) { best = n; rec = reg[k]; }
+			});
+			return rec;
+		}
+		var timer = setInterval(function () {
+			// The log is colored; the patterns match the plain text.
+			var v = globalThis.vnet, rec = record(), tail = ((rec && rec.tail) || '').replace(/\x1b\[[0-9;]*m/g, '');
+			if (rec && rec.exitInfo) {
+				clearInterval(timer);
+				var last = tail.trim().split('\n').pop() || '';
+				screen.failed(new Error('the visor exited (' + (rec.exitInfo.crashed ? 'crashed' : 'code ' + rec.exitInfo.code) + ')' + (last ? ': ' + last.slice(0, 300) : '')));
+				return;
+			}
+			if (!rpc.done && v && v.listening(3435)) {
+				rpc.ok('visor: RPC listening on vnet:3435 after ' + bootLogSeconds(Date.now() - started));
+				dm = screen.step('dmsg: waiting for a session with a dmsg server', 'dmsg');
+				tp = screen.step('transports: waiting for the first transport', 'transport');
+				hv = screen.step('hypervisor UI: waiting for vnet:' + hvPort, 'hv');
+			}
+			if (dm && !dm.done) {
+				var m = BOOT_LOG_DMSG.exec(tail);
+				if (m) dm.ok('dmsg: session with server ' + m[2] + ' over ' + m[1]);
+			}
+			if (tp && !tp.done) {
+				var t = BOOT_LOG_TRANSPORT.exec(tail);
+				if (t) tp.ok('transports: ' + t[2] + ' up, network ' + t[1] + ' with ' + t[3] + ' dmsg sessions');
+			}
+			if (hv && !hv.done && v && v.listening(hvPort)) {
+				hv.ok('hypervisor UI: listening on vnet:' + hvPort + ' after ' + bootLogSeconds(Date.now() - started));
+				clearInterval(timer);
+				screen.finish();
+				return;
+			}
+			if (Date.now() - started > BOOT_LOG_VISOR_MS) {
+				clearInterval(timer);
+				screen.failed(new Error('not done after ' + (BOOT_LOG_VISOR_MS / 1000) + ' s, the visor terminal has its log'));
+			}
+		}, 250);
+	}
+
 	globalThis.skywireDeskBoot = function (opts) {
 		opts = opts || {};
 		ephemeral = isEphemeral(opts, globalThis.location);
@@ -540,11 +1016,29 @@
 			globalThis.__SKYWIRE_EPHEMERAL__ = true; // identity-vault.js reads it
 			if (deskChannel) { try { deskChannel.close(); } catch (e) { /* closed */ } deskChannel = null; }
 		}
-		return oneLiveTab(opts).then(function () { return deskBoot(opts); });
+		var session = loadSession();
+		// The log stays up for the visor only where the desk waits on the
+		// tab's own visor for its dashboard.
+		var watchVisor = !!opts.autostartVisor && !opts.dashboardURL && !(session && session.visorRunning === false);
+		var phases = ['host', 'fs', 'fetch', 'compile', 'desk'];
+		if (watchVisor) phases = phases.concat(['visor', 'dmsg', 'transport', 'hv']);
+		var screen = bootScreen(opts.bootLog, phases);
+		screen.line('skywire desk on ' + location.host + (ephemeral ? ', ephemeral' : ''));
+		return oneLiveTab(opts).then(function () { return deskBoot(opts, screen, watchVisor); }).catch(function (e) {
+			bootFailure = e;
+			screen.failed(e);
+			throw e;
+		});
 	};
 	globalThis.skywireDeskBoot.isEphemeral = isEphemeral;
+	// The page leaves hiding the overlay to the boot when it passes bootLog.
+	globalThis.skywireDeskBoot.bootLog = true;
+	globalThis.skywireDeskBoot.bootLogStamp = bootLogStamp;
+	globalThis.skywireDeskBoot.bootLogFetchText = bootLogFetchText;
+	globalThis.skywireDeskBoot.bootErrorPermanent = bootErrorPermanent;
+	globalThis.skywireDeskBoot.bootLogModuleProblem = bootLogModuleProblem;
 
-	function deskBoot(opts) {
+	function deskBoot(opts, screen, watchVisor) {
 		// Drop the pre-vault plaintext key an older build left behind. It does
 		// not derive this visor's public key and nothing reads it — a dead
 		// 32-byte secret sitting in storage only ever benefits whoever takes
@@ -566,6 +1060,8 @@
 		var BOOT_DEADLINE_MS = 60000; // waitFor gives up around 30s; leave room past it
 		setTimeout(function () {
 			if (globalThis.__skywireDesk) { return; }
+			// The boot log already says a reload fetches the same broken module.
+			if (bootErrorPermanent(bootFailure)) { return; }
 			console.warn('skywire desk: no desk panel after ' + (BOOT_DEADLINE_MS / 1000) + 's');
 			notifyReload('The desk did not finish starting',
 				'Reloading fetches the module again and starts over.', 15);
@@ -718,6 +1214,8 @@
 		// where a page can run its own visor there is no /ws to bridge to, so
 		// the probe simply comes back empty.
 		function bootWasm(bridged, attachable) {
+			// The module download is followed from the desk host spawn to the desk.
+			var unwrapModule = function () {}, deskStep = null;
 			// The host's pty page, published BEFORE the module runs so installDesk
 			// registers it as the terminal app.
 			if (opts.terminalURL) {
@@ -754,27 +1252,59 @@
 			// or compile. The usual cause is the server restarting mid-download —
 			// which an update does, at the very moment autoupdate reloads every
 			// open desk — so try again rather than leave the page stalled.
-			// bottle forgets a failed compile, so each attempt refetches.
+			// bottle forgets a failed compile, so each attempt refetches. A module
+			// that is not wasm or does not compile fails the boot at once: every
+			// retry would download the same bytes (bootErrorPermanent).
 			var DESK_HOST_RETRIES = [2000, 4000, 8000, 16000, 30000];
+			// DESK_HOST_WAIT_MS: how long one spawn has to install the shell and
+			// the desk panel before the boot gives up on it.
+			var DESK_HOST_WAIT_MS = 30000;
+			// startDeskHost resolves when the shell and the desk panel are up and
+			// rejects with the spawn's own error when it cannot start.
 			function startDeskHost() {
 				if (!localExec || typeof localExec.spawn !== 'function') {
 					return Promise.reject(new Error('no process layer to spawn the desk host on'));
 				}
-				(function spawnDeskHost(attempt) {
-					var p = localExec.spawn(['desk-host'], {});
-					p.exited.then(function (code) {
-						console.error('desk host exited (' + code + ') — the desk surfaces are gone; reload the page');
-					}, function (e) {
-						if (attempt >= DESK_HOST_RETRIES.length) {
-							console.error('desk host:', e);
+				return new Promise(function (resolve, reject) {
+					var settled = false, attemptAt = Date.now(), lastErr = null, retrying = false;
+					function fail(e) {
+						if (settled) return;
+						settled = true;
+						reject(e);
+					}
+					(function poll() {
+						if (settled) return;
+						if (globalThis.skywireShell && globalThis.__skywireDesk) { settled = true; resolve(); return; }
+						if (!retrying && Date.now() - attemptAt > DESK_HOST_WAIT_MS) {
+							fail(new Error('the shell and the desk panel were not up ' + (DESK_HOST_WAIT_MS / 1000) + ' s after the spawn' +
+								(lastErr ? ', after an earlier try failed: ' + bootLogError(lastErr) : '')));
 							return;
 						}
-						console.warn('desk host: ' + ((e && e.message) || e) + ' — retrying (' + (attempt + 1) + '/' + DESK_HOST_RETRIES.length + ')');
-						status('downloading the desk again…');
-						setTimeout(function () { spawnDeskHost(attempt + 1); }, DESK_HOST_RETRIES[attempt]);
-					});
-				})(0);
-				return Promise.resolve();
+						setTimeout(poll, 50);
+					})();
+					(function spawnDeskHost(attempt) {
+						attemptAt = Date.now();
+						retrying = false;
+						var p;
+						try { p = localExec.spawn(['desk-host'], {}); } catch (e) { fail(e); return; }
+						p.exited.then(function (code) {
+							console.error('desk host exited (' + code + ') — the desk surfaces are gone; reload the page');
+							fail(new Error('the desk host exited with code ' + code));
+						}, function (e) {
+							lastErr = e;
+							if (bootErrorPermanent(e) || attempt >= DESK_HOST_RETRIES.length) {
+								console.error('desk host:', e);
+								fail(e);
+								return;
+							}
+							console.warn('desk host: ' + bootLogError(e) + ' — retrying (' + (attempt + 1) + '/' + DESK_HOST_RETRIES.length + ')');
+							status('downloading the desk again…');
+							retrying = true;
+							screen.line('desk host: ' + bootLogError(e) + ', retrying in ' + (DESK_HOST_RETRIES[attempt] / 1000) + ' s (' + (attempt + 1) + '/' + DESK_HOST_RETRIES.length + ')');
+							setTimeout(function () { spawnDeskHost(attempt + 1); }, DESK_HOST_RETRIES[attempt]);
+						});
+					})(0);
+				});
 			}
 
 			// The vnet service worker: registered up front (it takes a moment to
@@ -808,20 +1338,31 @@
 			// The worker owns the IndexedDB snapshot when it comes up (one
 			// writer, and it is the side the visor writes from), so the page
 			// enables persistence only when there is no worker.
+			var fsDB = opts.persistDB || 'skywire-desk';
+			var workerStep = globalThis.SkywireExecWorker ? screen.step('exec worker: starting ' + (opts.execWorkerURL || 'skywire-worker.js'), 'fs') : null;
+			var fsStep = null;
 			return workerExec().then(function (w) {
 				execWorker = w;
+				if (workerStep) workerStep.ok(w ? 'exec worker: up, skywire commands run off the page thread' : 'exec worker: not available, skywire commands run on the page');
+				if (!w && !ephemeral) fsStep = screen.step('jsfs: restoring the snapshot from IndexedDB \'' + fsDB + '\'', 'fs');
 				if (w) return { restored: w.restored };
 				if (ephemeral) return { restored: false };
 				return jsfs.persist.enable(opts.persistDB || 'skywire-desk', {
 					// Persist identity + config + user files; NEVER the runtime
 					// stores. A bbolt database snapshotted mid-write restores corrupt
 					// and hangs its consumer on the next boot (the hypervisor module
-					// stalling on a restored users.db) — caches rebuild, keys don't.
+					// stalling on a restored users.db) — caches rebuild, keys don't, and
+					// so ~/.cache and go build's work directories stay out too.
 					exclude: function (p) {
-						return /\.db$/.test(p) || p.indexOf('/opt/skywire/local/') === 0 || p === '/opt/skywire/local';
+						return /\.db$/.test(p) || p.indexOf('/opt/skywire/local/') === 0 || p === '/opt/skywire/local' ||
+							/\/\.cache(\/|$)/.test(p) || p.indexOf('/tmp/go-build') === 0;
 					},
 				});
 			}).then(function (p) {
+				var fsText = ephemeral ? 'jsfs: ephemeral, no snapshot' : p.restored
+					? 'jsfs: restored the snapshot from IndexedDB \'' + fsDB + '\''
+					: 'jsfs: no snapshot in IndexedDB \'' + fsDB + '\' yet, starting empty';
+				if (fsStep) fsStep.ok(fsText); else screen.step(fsText, 'fs').ok();
 				status((p.restored ? 'filesystem restored — ' : '') + 'starting the desk…');
 				// Where the hypervisor UI lives, spelled CANONICALLY as
 				// vnet:<port> rather than as the served form
@@ -852,13 +1393,12 @@
 				// embed=1 also rides in the hash so the injected launcher inside
 				// knows not to grow a taskbar of its own.
 				globalThis.__DESK_DASHBOARD_URL__ = dashURL;
+				unwrapModule = bootLogModule(screen, skywireExec.wasmURL);
+				deskStep = screen.step('desk host: spawning skywire desk-host', 'desk');
 				return startDeskHost();
 			}).then(function () {
-				return Promise.all([
-					waitFor(function () { return globalThis.skywireShell; }, 'the shell'),
-					waitFor(function () { return globalThis.__skywireDesk; }, 'the desk panel'),
-				]);
-			}).then(function () {
+				unwrapModule();
+				deskStep.ok('desk host: the shell and the desk panel are up');
 				// skywireVisor is the legacy in-page visor's function table. The
 				// desk host publishes none (its visor is the terminal instance),
 				// so the fallbacks below that reach for it simply do not apply.
@@ -1361,6 +1901,10 @@
 						autoconfigCmd += ' --loglvl ' + loglvl;
 					}
 					panel.openConsole({ title: 'visor', initCmd: startVisor ? autoconfigCmd : '' });
+					if (watchVisor && startVisor) {
+						screen.line('visor: started in the visor terminal: ' + autoconfigCmd);
+						bootLogVisor(screen, hvPort);
+					}
 					// Liveness watchdog. The session flag is only ever read to
 					// SUPPRESS an autostart, so nothing noticed a visor that was
 					// gone while the page stayed open: the desk kept pointing its
@@ -1438,6 +1982,9 @@
 					}
 					startedVisor = startVisor;
 				}
+				// With the visor to follow, the log stays until its hypervisor UI
+				// listens; otherwise the desk is all there is to wait for.
+				screen.ready(watchVisor && startVisor);
 				if (opts.helpTerminal !== false) {
 					// bg: a background TAB of the terminal window — the visor's log
 					// stays front, and this tab's session (and its `skywire --help`)
@@ -1620,6 +2167,14 @@
 		// way the SAME desk boots — one desk, one code path; the bridge only
 		// decides where the panels' traffic goes and whether a visor of the
 		// tab's own is offered at all.
-		return Promise.all([hostBridge(), hostAttachable()]).then(function (r) { return bootWasm(r[0], r[1]); });
+		var probeStep = globalThis.SkywireHVWS ? screen.step('host: probing ' + location.host + ' for a hypervisor', 'host') : null;
+		if (!probeStep) screen.skip('host');
+		return Promise.all([hostBridge(), hostAttachable()]).then(function (r) {
+			if (probeStep) {
+				probeStep.ok('host: ' + (r[0] ? 'a hypervisor answers /ws, the desk is a shell over it' : 'no hypervisor answers /ws, the tab runs its own visor') +
+					(opts.attach && opts.attach.pk ? (r[1] ? ', its transport endpoint answers' : ', its transport endpoint does not answer, roaming') : ''));
+			}
+			return bootWasm(r[0], r[1]);
+		});
 	}
 })();

@@ -80,12 +80,28 @@ data class GroupInfo(
     @SerialName("key_age_seconds") val keyAgeSeconds: Long = 0,
     @SerialName("key_rotates_in_seconds") val keyRotatesInSeconds: Long? = null,
     @SerialName("governance_sealed") val governanceSealed: Boolean = false,
+    /** Rights non-admin members have, by name (pkg/skychat/group PermissionNames); null from an older visor. */
+    val permissions: Map<String, Boolean>? = null,
+    @SerialName("slow_mode_sec") val slowModeSec: Long = 0,
+    @SerialName("slow_mode_wait_ms") val slowModeWaitMs: Long = 0,
+    @SerialName("can_pin") val canPin: Boolean = false,
+    /** Pinned messages, newest first; only `GET /group/<id>` and the pin answer carry them. */
+    val pins: List<GroupPin> = emptyList(),
 ) {
     val isChannel: Boolean get() = kind == "channel"
     val encrypted: Boolean get() = kind == "private" || mode == "private"
     val approval: Boolean get() = joinPolicy == "approval" || policy == "approval"
     val postable: Boolean get() = canPost != false
 }
+
+/** One pinned group message (visorapi.GroupPin); [ts] is the message's exact UnixNano feed time. */
+@Serializable
+data class GroupPin(
+    @SerialName("sender_pk") val senderPk: String = "",
+    val ts: Long = 0,
+    val text: String = "",
+    val by: String = "",
+)
 
 @Serializable
 data class GroupCreated(val invite: String = "", val info: GroupInfo = GroupInfo())

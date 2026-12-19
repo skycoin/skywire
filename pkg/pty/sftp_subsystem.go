@@ -10,11 +10,9 @@
 // implicitly trust them for filesystem access, mirroring OpenSSH's
 // default where sshd grants both unless explicitly subsystem-restricted.
 //
-// Mount-side concerns (read-only, chroot, allow-list of paths) are out
-// of scope for v1 and belong in a follow-up that adds subsystem-level
-// policy hooks shared between exec/pty/sftp. Until then the served root
-// is the host process's filesystem view as it would be over ssh; the
-// dmsgpty_whitelist gate is the operator's lever.
+// A key with a KeyAccess root is served only that folder (serveSftpRoot,
+// key_access.go). Every other whitelisted key gets the host process's
+// filesystem view, as it would over ssh.
 package pty
 
 import (
@@ -23,20 +21,19 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
 
 	"github.com/pkg/sftp"
 
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// handleSftp returns the connHandleFunc registered against SftpURI.
-// Each accepted conn becomes its own sftp.Server bound to the
-// underlying stream — the server runs until the client closes or an
-// I/O error tears the stream down, then returns. Errors are logged at
-// debug; a torn stream is not a hot-loop concern, the listener loop
-// hands the next conn its own server.
+// handleSftp returns the connHandleFunc registered against SftpURI. Each
+// accepted conn gets its own sftp session, which runs until the client
+// closes or the stream breaks. A key with a KeyAccess user is served by a
+// child process running as that user.
 func handleSftp(h *Host) connHandleFunc {
-	return func(ctx context.Context, _ *url.URL, conn net.Conn) error {
+	return func(ctx context.Context, uri *url.URL, conn net.Conn) error {
 		log := logging.MustGetLogger("dmsgpty:sftp")
 		if h.dmsgC != nil {
 			if ml := h.dmsgC.MasterLogger(); ml != nil {
@@ -44,30 +41,60 @@ func handleSftp(h *Host) connHandleFunc {
 			}
 		}
 
-		srv, err := sftp.NewServer(conn)
+		pk := remotePKFromCtx(ctx)
+		user, err := h.keyRunAs(pk, subsystemURIUser(uri))
 		if err != nil {
-			log.WithError(err).Warn("sftp: NewServer failed.")
+			_ = conn.Close() //nolint:errcheck
 			return err
 		}
-
-		// Close srv on ctx-cancel so a host shutdown tears the session
-		// down deterministically. srv.Serve returns io.EOF on clean
-		// client-side close; ignore it the same way OpenSSH's sftp
-		// server treats EOF as a normal session end.
-		done := make(chan struct{})
-		go func() {
-			select {
-			case <-ctx.Done():
-				_ = srv.Close() //nolint:errcheck
-			case <-done:
-			}
-		}()
-		defer close(done)
-
-		if err := srv.Serve(); err != nil && !errors.Is(err, io.EOF) {
-			log.WithError(err).Debug("sftp: Serve returned with error.")
+		entry, _ := h.keyAccessOf(pk)
+		if user != nil {
+			return h.sftpChildServe(ctx, log, conn, entry.Root, user)
+		}
+		if err := SftpServe(ctx, conn, entry.Root); err != nil {
+			log.WithError(err).Debug("sftp: session ended with error.")
 			return err
 		}
 		return nil
 	}
+}
+
+// SftpServe serves one sftp session on rw until the client closes it or
+// ctx ends. A non-empty root limits the session to that folder, which the
+// client sees as "/". `skywire cli pty sftp-server` runs it in a child.
+func SftpServe(ctx context.Context, rw io.ReadWriteCloser, root string) error {
+	var serve, stop func() error
+	if root == "" {
+		srv, err := sftp.NewServer(rw)
+		if err != nil {
+			_ = rw.Close() //nolint:errcheck
+			return err
+		}
+		serve, stop = srv.Serve, srv.Close
+	} else {
+		folder, err := os.OpenRoot(root)
+		if err != nil {
+			_ = rw.Close() //nolint:errcheck
+			return errors.Join(errSftpRootMissing, err)
+		}
+		defer folder.Close() //nolint:errcheck
+		srv := sftp.NewRequestServer(rw, newSftpRootHandlers(folder))
+		serve, stop = srv.Serve, srv.Close
+	}
+
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = stop() //nolint:errcheck
+		case <-done:
+		}
+	}()
+	defer close(done)
+
+	// Serve returns io.EOF when the client closes, which is a normal end.
+	if err := serve(); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
 }

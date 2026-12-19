@@ -23,7 +23,6 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
-	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/router"
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
@@ -2076,14 +2075,4 @@ func (mc *mockRPCClient) SetSingleRewardAddress(_ string) (string, error) {
 // HVSetSingleRewardAddress implements API.
 func (mc *mockRPCClient) HVSetSingleRewardAddress(_ cipher.PubKey, _ string) (string, error) {
 	return "", fmt.Errorf("not supported in mock")
-}
-
-// PQBinding implements API.
-func (mc *mockRPCClient) PQBinding() (*pqbinding.Binding, error) {
-	return nil, ErrNoPQBinding
-}
-
-// PQRebind implements API.
-func (mc *mockRPCClient) PQRebind(_ *PQRebindIn) (*pqbinding.Binding, error) {
-	return nil, ErrNoPQBinding
 }

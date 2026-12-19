@@ -48,30 +48,32 @@ skywire cli pty fs mount <pk>[@<host>:<port>] <mountpoint>
 ## Flags
 
 ```
-      --standalone           dmsg-standalone: dial over an ephemeral dmsg client instead of bridging through the local visor (peer must whitelist --sk; default uses the visor)
-      --ro                   mount read-only (writes return EROFS)
-      --debug                verbose FUSE debug logging to stderr
-      --attr-ttl duration    how long the kernel may cache stat results (longer = faster ls/stat, staler attrs) (default 1s)
-      --entry-ttl duration   how long the kernel may cache directory-entry lookups (default 1s)
-      --remote-root string   absolute path on the remote to expose as the mount root (default "/")
-      --persist              save the mount in the visor config; the visor mounts it now and at every start
+      --standalone[=true|false]   dmsg-standalone: dial over an ephemeral dmsg client instead of bridging through the local visor (peer must whitelist --sk; default uses the visor)
+      --ro[=true|false]           mount read-only (writes return EROFS)
+      --debug[=true|false]        verbose FUSE debug logging to stderr
+      --attr-ttl duration         how long the kernel may cache stat results (longer = faster ls/stat, staler attrs) (default 1s)
+      --entry-ttl duration        how long the kernel may cache directory-entry lookups (default 1s)
+      --remote-root string        absolute path on the remote to expose as the mount root (default "/")
+      --local-user string         local user that owns the mounted files instead of the user running the mount; other users may then open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)
+      --remote-user string        ask the remote to serve the files as this user; the remote allows it only if its pty.key_access lists that user for your key
+      --persist[=true|false]      save the mount in the visor config; the visor mounts it now and at every start
 ```
 
 ## Global Flags
 
 ```
-  -h, --help               show help menu
-      --jq string          filter JSON output through a jq/gojq expression (implies --json)
-      --json               print output as JSON
-      --no-visor-key       don't borrow the local visor's SK from /opt/skywire/skywire.json — use --sk or a random one instead
-  -p, --port string        default port when the destination omits one (e.g. '<pk>@host' resolves to <pk>@host:<port>) (default "2022")
-      --shape              print the output schema skeleton (zero values, all fields) instead of data
-  -s, --sk cipher.SecKey   local client SK for the noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
-      --timeout int        RPC timeout in seconds (0 = unlimited) (default 30)
-      --transport string   transport: auto (via-visor, skynet then dmsg) | dmsg | skynet (via-visor) | tcp (direct, needs a <pk>@host:port target); --standalone forces standalone-dmsg (default "auto")
-      --tui                browse commands and help interactively
-      --via dmsg://<pk>    remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
-      --visor-key          borrow the local visor's SK from /opt/skywire/skywire.json for the tcp noise handshake (default true; --sk wins) (default true)
+  -h, --help[=true|false]           show help menu
+      --jq string                   filter JSON output through a jq/gojq expression (implies --json)
+      --json[=true|false]           print output as JSON
+      --no-visor-key[=true|false]   don't borrow the local visor's SK from /opt/skywire/skywire.json — use --sk or a random one instead
+  -p, --port string                 default port when the destination omits one (e.g. '<pk>@host' resolves to <pk>@host:<port>) (default "2022")
+      --shape[=true|false]          print the output schema skeleton (zero values, all fields) instead of data
+  -s, --sk cipher.SecKey            local client SK for the noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
+      --timeout int                 RPC timeout in seconds (0 = unlimited) (default 30)
+      --transport string            transport: auto (via-visor, skynet then dmsg) | dmsg | skynet (via-visor) | tcp (direct, needs a <pk>@host:port target); --standalone forces standalone-dmsg (default "auto")
+      --tui[=true|false]            browse commands and help interactively
+      --via auto://<pk>             remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --visor-key[=true|false]      borrow the local visor's SK from /opt/skywire/skywire.json for the tcp noise handshake (default true; --sk wins) (default true)
 ```
 
 ---

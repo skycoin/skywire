@@ -21,6 +21,13 @@
     return new URL(t || "static/hv-tour.md", document.baseURI).href;
   }
 
+
+  // label is a button's text in the page's language, from the script tag's
+  // data-label-<name>, else English.
+  function label(name, english) {
+    return (script && script.getAttribute("data-label-" + name)) || english;
+  }
+
   // The script tag says whether the hypervisor runs in a browser tab.
   function detectMode() {
     return script && script.hasAttribute("data-wasm") ? "wasm" : "native";
@@ -301,11 +308,11 @@
         parts.push('<details class="skywire-tour-more"><summary>' + step.disc.summary + "</summary><div>" + step.disc.details + "</div></details>");
       }
       var forward = path
-        ? '<button data-act="next" class="skywire-tour-next">' + (i === total - 1 ? "Done" : "Next") + "</button>"
-        : '<button data-act="short" class="skywire-tour-next">Short tour (' + stepsOnPath("short").length + ")</button>" +
-          '<button data-act="full">All steps (' + total + ")</button>";
-      parts.push('<div class="skywire-tour-btns"><button data-act="skip" class="skywire-tour-skip">Skip</button>' +
-        '<span class="skywire-tour-spacer"></span><button data-act="back"' + (i === 0 ? " disabled" : "") + ">Back</button>" +
+        ? '<button data-act="next" class="skywire-tour-next">' + (i === total - 1 ? label("done", "Done") : label("next", "Next")) + "</button>"
+        : '<button data-act="short" class="skywire-tour-next">' + label("short", "Short tour") + ' (' + stepsOnPath("short").length + ")</button>" +
+          '<button data-act="full">' + label("all", "All steps") + ' (' + total + ")</button>";
+      parts.push('<div class="skywire-tour-btns"><button data-act="skip" class="skywire-tour-skip">' + label("skip", "Skip") + "</button>" +
+        '<span class="skywire-tour-spacer"></span><button data-act="back"' + (i === 0 ? " disabled" : "") + ">" + label("back", "Back") + "</button>" +
         forward + "</div>");
       call.innerHTML = parts.join("");
       call.querySelector('[data-act="skip"]').onclick = cleanup;
@@ -411,7 +418,7 @@
     b.id = "skywire-tour-launch";
     b.type = "button";
     b.textContent = "?";
-    b.title = "Take the dashboard tour";
+    b.title = label("launch", "Take the dashboard tour");
     b.setAttribute("aria-label", b.title);
     b.onclick = function () { start(""); };
     document.body.appendChild(b);

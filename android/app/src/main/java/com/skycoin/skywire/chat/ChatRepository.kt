@@ -96,6 +96,10 @@ class ChatRepository private constructor(internal val app: Context) {
     val hist = MutableStateFlow<Map<String, HistPage>>(emptyMap())
     val summaries = MutableStateFlow<Map<String, ThreadSummary>>(emptyMap())
 
+    /** Each group's pinned messages, newest first, and when this visor may post again under slow mode (epoch ms). */
+    val groupPins = MutableStateFlow<Map<String, List<GroupPin>>>(emptyMap())
+    val groupSlowUntil = MutableStateFlow<Map<String, Long>>(emptyMap())
+
     /** Route for DM sends: `skynet`, `dmsg` or `cxo`. */
     val network = MutableStateFlow("skynet")
 

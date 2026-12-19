@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -29,6 +30,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/routing"
+	"github.com/skycoin/skywire/pkg/skynet"
 )
 
 // skywireDialer is a pty.StreamDialer backed by the visor's
@@ -44,18 +46,16 @@ import (
 // matching the behavior we'd want anyway.
 //
 // ensureTransport, when set, is called before the skynet dial to
-// auto-establish a fast (stcpr→sudph) direct transport to the peer
-// if none exists — so skynet has a real route to dial over instead
-// of failing and dropping the caller to the raw-dmsg relay fallback.
-// This is the crux of pty/scp/fs stability: a co-located peer gets a
+// establish a direct transport to the peer if none exists, so skynet
+// has a real route to dial over instead of failing and dropping the
+// caller to the raw-dmsg relay fallback. A co-located peer gets a
 // direct stcpr transport (zero dmsg-server relay), matching what an
 // operator would otherwise do by hand with `tp add --type stcpr`. It
-// is best-effort: a failure (peer not directly reachable, or a
-// standalone dmsgpty-host that isn't a visor and can't peer a
-// transport) is non-fatal — the skynet dial then fails on "no route"
-// and the MultiDialer falls through to dmsg as before.
+// runs under the dial's ctx. Its failure (peer not directly reachable,
+// or a standalone dmsgpty-host that cannot peer a transport) does not
+// stop the dial, but it is part of the error when the dial fails too.
 type skywireDialer struct {
-	ensureTransport func(cipher.PubKey) error
+	ensureTransport func(context.Context, cipher.PubKey) error
 }
 
 // DialStream resolves the skynet networker on every call and dials
@@ -63,13 +63,35 @@ type skywireDialer struct {
 // MultiDialer's joined-error output identifies skynet as the
 // strategy that failed.
 func (d skywireDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
-	// Best-effort: ensure a direct transport exists so skynet can
-	// route over it. Errors are intentionally swallowed — see the
-	// type doc; the dial below (and the MultiDialer's dmsg fallback)
-	// still runs.
+	var tpErr error
 	if d.ensureTransport != nil {
-		_ = d.ensureTransport(pk) //nolint:errcheck // best-effort; skynet dial + dmsg fallback handle the miss
+		tpCtx, cancel := ensureTransportContext(ctx)
+		tpErr = d.ensureTransport(tpCtx, pk)
+		cancel()
 	}
+	conn, err := d.dialSkynet(ctx, pk, port)
+	if err != nil && tpErr != nil {
+		return nil, fmt.Errorf("no direct transport: %v; skynet: %w", tpErr, err)
+	}
+	return conn, err
+}
+
+// directAttemptShare divides a dial's time: the direct transport attempt gets
+// 1/directAttemptShare of it, and the skynet route dial through other visors
+// keeps the rest for when that attempt fails.
+const directAttemptShare = 3
+
+// ensureTransportContext bounds the direct transport attempt of a dial with a
+// deadline to its share of the time left.
+func ensureTransportContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/directAttemptShare)
+}
+
+func (d skywireDialer) dialSkynet(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	n, err := appnet.ResolveNetworker(appnet.TypeSkynet)
 	if err != nil {
 		return nil, fmt.Errorf("skywire: networker unavailable: %w", err)
@@ -189,17 +211,66 @@ func startSkywirePtyListener(ctx context.Context, pty *pty.Host, localPK cipher.
 // (fallback). Skywire failures fall through to dmsg via
 // MultiDialer's strategy-walk semantics so an operator with no
 // skynet route to the target peer keeps the historical behavior.
+// The skynet attempt gives up after skynet.DefaultSkynetWait.
 //
 // Future strategies (stcpr, sudpr, direct-TCP) prepend or splice in
 // here without revisiting any other call site.
 //
-// ensureTransport is the visor's ensureFastTransport (or nil in
+// ensureTransport is the visor's ensureDirectTransport (or nil in
 // contexts without a transport manager, e.g. tests): threaded into
 // the skynet strategy so it auto-establishes a direct transport
 // before dialing.
-func buildDmsgptyDialer(dmsgC *dmsg.Client, ensureTransport func(cipher.PubKey) error) pty.StreamDialer {
+func buildDmsgptyDialer(dmsgC *dmsg.Client, ensureTransport func(context.Context, cipher.PubKey) error) pty.StreamDialer {
 	return pty.MultiDialer{
-		skywireDialer{ensureTransport: ensureTransport},
+		skynetWaitDialer{
+			dialer:  skywireDialer{ensureTransport: ensureTransport},
+			wait:    skynet.DefaultSkynetWait,
+			service: "pty",
+		},
 		pty.NewDmsgDialer(dmsgC),
+	}
+}
+
+// skynetWaitDialer gives up on dialer after wait, so the next strategy runs
+// no later than that when no skynet route comes up. service names the caller
+// in the fallback log line.
+type skynetWaitDialer struct {
+	dialer  pty.StreamDialer
+	wait    time.Duration
+	service string
+}
+
+type dialStreamResult struct {
+	conn net.Conn
+	err  error
+}
+
+// DialStream returns the skynet conn, or an error once wait has passed. A
+// dial that finishes later is closed.
+func (d skynetWaitDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
+	done := make(chan dialStreamResult, 1)
+	go func() {
+		conn, err := d.dialer.DialStream(ctx, pk, port)
+		done <- dialStreamResult{conn, err}
+	}()
+	timer := time.NewTimer(d.wait)
+	defer timer.Stop()
+	log := logging.MustGetLogger("skynet_first").WithField("pk", pk.String()).WithField("port", port)
+	select {
+	case r := <-done:
+		if r.err != nil {
+			log.Infof("Using dmsg for this %s: skynet dial failed: %v", d.service, r.err)
+			return nil, r.err
+		}
+		log.Debugf("Reached the %s over skynet", d.service)
+		return r.conn, nil
+	case <-timer.C:
+		go func() {
+			if r := <-done; r.err == nil {
+				_ = r.conn.Close() //nolint:errcheck
+			}
+		}()
+		log.Infof("Using dmsg for this %s: no skynet route within %s", d.service, d.wait)
+		return nil, fmt.Errorf("skywire: no skynet route within %s", d.wait)
 	}
 }

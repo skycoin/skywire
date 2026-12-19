@@ -160,7 +160,7 @@ func makeSettlementRespHS(gate InboundGate) SettlementHS {
 			return "", err
 		}
 
-		if gate != nil && !gate(transport.RemotePK(), recvSE.Entry.Label) {
+		if gate != nil && !gate(transport.RemotePK(), transport.Network(), recvSE.Entry.Label) {
 			writeHsResponse(transport, responseFailure) //nolint:errcheck, gosec
 			return "", ErrInboundRefused
 		}

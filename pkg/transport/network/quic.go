@@ -223,6 +223,7 @@ func (l *quicListener) handleConn(conn *quic.Conn) {
 		conn.CloseWithError(quicErrNoStream, "no stream opened") //nolint:errcheck,gosec
 		return
 	}
+	stream.ReleaseStreamCredit() // see quic_native.go: the shared config requires the release
 	select {
 	case l.conns <- &quicStreamConn{Stream: stream, conn: conn}:
 	case <-l.done:
@@ -357,6 +358,7 @@ func (c *quicClient) listenShared() (net.Listener, error) {
 			conn.CloseWithError(quicErrNoStream, "no stream opened") //nolint:errcheck,gosec
 			return
 		}
+		stream.ReleaseStreamCredit() // see quic_native.go: the shared config requires the release
 		lis.push(&quicStreamConn{Stream: stream, conn: conn})
 	}
 	if err := c.mux.register(quicALPN, srvTLS, handle); err != nil {

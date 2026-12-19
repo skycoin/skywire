@@ -488,6 +488,13 @@ func (s *service) serveDmsgSurfaces(
 	log := s.log
 
 	startedAt := time.Now()
+	var healthDiscovery string
+	if deps := cfg.NormalizedDeployments(); len(deps) > 0 {
+		healthDiscovery = deps[0].DiscoveryDmsg
+		if healthDiscovery == "" {
+			healthDiscovery = deps[0].Discovery
+		}
+	}
 	dmsgAddr := fmt.Sprintf("%s:%d", cfg.PubKey.Hex(), dmsg.DefaultDmsgHTTPPort)
 	healthMux := http.NewServeMux()
 	healthMux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -501,7 +508,7 @@ func (s *service) serveDmsgSurfaces(
 			BuildInfo:     buildinfo.Get(),
 			StartedAt:     startedAt,
 			DmsgAddr:      dmsgAddr,
-			DmsgDiscovery: cfg.Discovery,
+			DmsgDiscovery: healthDiscovery,
 			PeerServers:   peerPKs,
 		}
 		if srv != nil {

@@ -1,9 +1,5 @@
 package opcodetable
 
-import (
-	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
-)
-
 // System libraries, see docs/Conventions.md and "System libraries" in
 // LanguageGuide.md.
 //
@@ -47,17 +43,6 @@ const (
 // enables every library the program calls. Decision D17 on skycoin-cx#492.
 const LibraryPolicyEnabledWhenImported = false
 
-// Library is one row of LibraryTable. LibraryEnabledDefault enables the
-// library unless --disable names it, and LibraryLinkedEveryCore links it into
-// every cx build core with no cxcorelibrary tag.
-type Library struct {
-	LibraryCode            int
-	LibraryName            syspackages.PackageLibraryName
-	LibraryVersionAdded    int64
-	LibraryEnabledDefault  bool
-	LibraryLinkedEveryCore bool
-}
-
 // LibraryTable is every system library, in number order. LibraryName is the
 // name --enable and --disable take. Library 3 was process until 2611290003,
 // when it became osproc (decision D170). clock, random and graphics gate
@@ -80,36 +65,6 @@ var LibraryTable = [...]Library{
 	{LibraryCodeClock, "clock", 2612020001, false, true},
 	{LibraryCodeRandom, "random", 2612020001, false, true},
 	{LibraryCodeGraphics, "graphics", 2612020001, false, false},
-}
-
-// LibraryByName returns the library named libraryName.
-func LibraryByName(libraryName syspackages.PackageLibraryName) (Library, bool) {
-	for _, library := range LibraryTable {
-		if library.LibraryName == libraryName {
-			return library, true
-		}
-	}
-	return Library{}, false
-}
-
-// LibraryNameOf returns the name of library libraryCode, "" when there is none.
-func LibraryNameOf(libraryCode int) syspackages.PackageLibraryName {
-	for _, library := range LibraryTable {
-		if library.LibraryCode == libraryCode {
-			return library.LibraryName
-		}
-	}
-	return ""
-}
-
-// LibraryFunctionLifecycle is one row of LibraryFunctionLifecycleTable.
-type LibraryFunctionLifecycle struct {
-	LibraryCode         int
-	FunctionCode        int
-	BuiltinName         CXBuiltinName
-	VersionAdded        int64
-	VersionDeprecated   int64
-	VersionReassignable int64
 }
 
 // LibraryFunctionLifecycleTable is every function number ever assigned in a
@@ -219,40 +174,6 @@ var LibraryFunctionLifecycleTable = [...]LibraryFunctionLifecycle{
 	{LibraryCodeCxshell, 1, "cxshell.Run", 2612010002, 0, 0},
 }
 
-// LibraryFunctionLiveByName returns the live function named builtinName of
-// library.
-func LibraryFunctionLiveByName(library int, builtinName CXBuiltinName) (LibraryFunctionLifecycle, bool) {
-	for _, row := range LibraryFunctionLifecycleTable {
-		if row.LibraryCode == library && row.BuiltinName == builtinName && row.VersionDeprecated == 0 {
-			return row, true
-		}
-	}
-	return LibraryFunctionLifecycle{}, false
-}
-
-// LibraryFunctionLiveByCode returns the live function functionCode of library.
-func LibraryFunctionLiveByCode(library int, functionCode int) (LibraryFunctionLifecycle, bool) {
-	for _, row := range LibraryFunctionLifecycleTable {
-		if row.LibraryCode == library && row.FunctionCode == functionCode && row.VersionDeprecated == 0 {
-			return row, true
-		}
-	}
-	return LibraryFunctionLifecycle{}, false
-}
-
-// LibraryFunctionLiveNameBytes returns the name of the live function functionCode
-// of library without building a string, nil when there is none. The caller
-// must not write to it.
-func LibraryFunctionLiveNameBytes(library int, functionCode int) []byte {
-	for i := range LibraryFunctionLifecycleTable {
-		row := &LibraryFunctionLifecycleTable[i]
-		if row.LibraryCode == library && row.FunctionCode == functionCode && row.VersionDeprecated == 0 {
-			return libraryFunctionLifecycleNames[i]
-		}
-	}
-	return nil
-}
-
 // libraryFunctionLifecycleNames holds the Name of each row of
 // LibraryFunctionLifecycleTable as bytes, built while the package
 // initializes.
@@ -265,10 +186,4 @@ func libraryFunctionLifecycleNamesMake() [][]byte {
 		names[i] = names[i][:len(names[i]):len(names[i])]
 	}
 	return names
-}
-
-// LibraryLinkedEveryCoreOf reports whether every cx build core links library
-// libraryCode, so no core is named after it.
-func LibraryLinkedEveryCoreOf(libraryCode int) bool {
-	return libraryCode > 0 && libraryCode < LibraryCount && LibraryTable[libraryCode-1].LibraryLinkedEveryCore
 }

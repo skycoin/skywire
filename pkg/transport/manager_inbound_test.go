@@ -37,7 +37,7 @@ func TestSettlementInboundGate(t *testing.T) {
 
 			var seenPK cipher.PubKey
 			var seenLabel Label
-			gate := func(remote cipher.PubKey, label Label) bool {
+			gate := func(remote cipher.PubKey, _ types.Type, label Label) bool {
 				seenPK, seenLabel = remote, label
 				return label != LabelAutomatic
 			}

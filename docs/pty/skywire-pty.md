@@ -113,6 +113,79 @@ skywire app pty exec whitelist                      --cliaddr /tmp/pty.sock   # 
 
 To persist across restarts, use `skywire cli pty whitelist` instead.
 
+#### Limiting a key to one folder
+
+By default a whitelisted key gets everything the visor's user has: a
+shell, exec and the whole filesystem over `pty fs mount`. `pty.key_access`
+limits a key to file access inside one folder:
+
+```
+skywire cli config set pty.key_access '[{"pk":"<pk>","root":"/srv/share"}]'
+```
+
+For that key the visor serves `/srv/share` as `/` of its file mount, through
+Go's `os.Root`, so `..` and symlinks cannot leave the folder. Its shell
+(`pty start`, `pty shell`) and exec are refused, because a shell can leave
+any folder. The change applies to the next connection. Keys without an
+entry keep full access. An entry whose root is not an absolute path is
+refused when it is set; if one reaches the config another way, the visor
+refuses that key everything until the entry is fixed. Under TinyGo,
+`os.Root` checks paths lexically, so a symlink swapped in during a request
+is not caught there.
+
+#### Running a key as another user
+
+A visor that runs as root gives every whitelisted key root's shell and
+files. The `user` field of a `pty.key_access` entry runs that key as
+another account instead:
+
+```
+skywire cli config set pty.key_access '[{"pk":"<pk>","user":"alice"}]'
+```
+
+The key's shell, exec and file mount then run with alice's uid, gid and
+groups, in her home directory with her `HOME`, `USER` and `LOGNAME`. The
+shell is her login shell, and her terminal device is given to her as sshd
+does. The file mount runs in a child process, the visor binary's hidden
+`skywire cli pty sftp-server` started as alice, so that binary must be
+executable by her. `user` and `root` can be combined: the key then gets
+only that folder, as alice, and no shell.
+
+Only a visor running as root can switch users. A visor running as anyone
+else accepts only its own user name here, and `config set` refuses any
+other. A shell that is already running keeps the user it started with when
+the entry changes.
+
+#### Asking for a remote user from the client
+
+Like `ssh alice@host`, a client can ask the remote to run as a given user
+with `--remote-user` on `pty exec`, `pty start`, `pty shell` and
+`pty fs mount` (also saved in a `--persist` mount as `remote_user`):
+
+```
+skywire cli pty fs mount <pk> ~/mnt/peer --remote-user alice
+skywire cli pty exec <pk> --remote-user alice -- id
+```
+
+The remote allows it only when its `pty.key_access` entry for the client's
+key lists that user, as `user` or in `users`:
+
+```
+skywire cli config set pty.key_access '[{"pk":"<pk>","users":["alice","bob"]}]'
+```
+
+Without `--remote-user` the key runs as its entry's `user`, or as the
+visor's user. A key with no entry may ask only for the visor's own user,
+and a key whose entry names a `user` may not ask for any user it does not
+list. A visor that does not run as root refuses any other user.
+
+The request names the user in the stream's request path, so a remote that
+predates this refuses it rather than serving the visor's user. The refusal
+does not carry a reason; the remote logs it. Through the local visor,
+`exec` and `start` with `--remote-user` open a bridged stream and do the
+pty handshake in the CLI. `exec --transport tcp` dialed by the visor does
+not take it; use `--via tcp://<pk>@host:port --visor-key` instead.
+
 ## Reaching the host
 
 ### Through your local visor (the common path)
@@ -173,6 +246,14 @@ terminal tab of the hypervisor UI lists and edits the same entries.
 skywire cli pty fs mount --persist <remote-pk> ~/mnt/peer --remote-root /srv
 skywire cli pty fs mounts              # list
 skywire cli pty fs mounts rm ~/mnt/peer
+```
+
+A visor that runs as root mounts as root, so only root can open the
+mount. Give the mount a local user to own its files, and that user can
+open them as their mode allows:
+
+```bash
+skywire cli pty fs mount --persist --local-user alice <remote-pk> /mnt/peer
 ```
 
 ### Web terminal

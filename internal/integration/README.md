@@ -74,7 +74,7 @@ the Notifications API only work in a secure context, which plain HTTP satisfies
 for `127.0.0.1`/`localhost` but *not* for a LAN IP. Reaching these UIs over the
 network silently disables voice/video messages and desktop notifications.
 
-**After editing the UI.** `cmd/apps/skychat/commands/static/index.html` is
+**After editing the UI.** The chat page (`pkg/visor/ui2`, `pkg/skychat/chatpage`) is
 `go:embed`-ed into the visor binary and skychat runs in-process, so a browser
 reload won't pick up changes — rebuild the image and let compose recreate the
 containers:
@@ -86,8 +86,8 @@ make e2e-dock && make e2e-run   # e2e-dock is the image build without the sudo s
 **Not exercisable here: real-time voice calls.** The visor captures and plays
 host audio (`pkg/skychat/call`), and these alpine containers run no
 PulseAudio/PipeWire daemon, so the call manager reports disabled and the UI
-hides its call controls. Voice/video *messages* are unaffected — the browser
-records them and they ship over the ordinary file-transfer path.
+hides its call controls. File messages are unaffected — they ship over the
+ordinary file-transfer path.
 
 **If you regenerate the visor configs**, check skychat's args still read
 `--addr *:8001 --pair-enable`. `make e2e-config` produces them itself —

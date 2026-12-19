@@ -22,6 +22,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/transport"
+	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -208,9 +209,13 @@ func runPressureLoop(ctx context.Context, v *Visor, log *logging.Logger) {
 // inboundGate is the transport manager's check on a new inbound transport.
 // Under pressure it refuses automatic transports, except from this visor's
 // hypervisors and from visors this visor is the hypervisor of. A metered
-// mode refuses them the same way.
-func (v *Visor) inboundGate(remote cipher.PubKey, label transport.Label) bool {
-	if label != transport.LabelAutomatic || (!v.pressure.busy.Load() && !v.meter.lean.Load()) {
+// mode refuses them the same way. A visor opted out of the mesh refuses
+// automatic webrtc only, as skynet dials to it need sudph and stcpr.
+func (v *Visor) inboundGate(remote cipher.PubKey, netType tptypes.Type, label transport.Label) bool {
+	if label != transport.LabelAutomatic {
+		return true
+	}
+	if !v.inboundAutomaticRefused() && (netType != tptypes.WEBRTC || !v.meshOptedOut()) {
 		return true
 	}
 	if slices.Contains(v.conf.Hypervisors, remote) {
@@ -225,4 +230,19 @@ func (v *Visor) inboundGate(remote cipher.PubKey, label transport.Label) bool {
 		}
 	}
 	return false
+}
+
+// inboundAutomaticRefused reports whether new automatic transports from other
+// visors are refused: under pressure or metered.
+func (v *Visor) inboundAutomaticRefused() bool {
+	return v.pressure.busy.Load() || v.meter.lean.Load()
+}
+
+// meshOptedOut reports whether the visor is not public and does not
+// autoconnect, so peers have no reason to pick it for the mesh.
+func (v *Visor) meshOptedOut() bool {
+	if v.conf == nil || v.conf.Public || v.conf.Transport == nil || v.conf.Transport.PublicAutoconnect {
+		return false
+	}
+	return !v.PublicAutoconnectRunning()
 }

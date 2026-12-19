@@ -2,14 +2,8 @@
 
 package kcp
 
-import (
-	"net"
+import "net"
 
-	"github.com/xtaci/xlib-go/net/netio/batch"
-)
-
-// newBatchConn disables batching for clients and listeners, including accepted
-// sessions that share the listener's batch connection.
-func newBatchConn(conn net.PacketConn) batch.Conn {
+func newBatchConn(conn net.PacketConn) batchPacketConn {
 	return nil
 }

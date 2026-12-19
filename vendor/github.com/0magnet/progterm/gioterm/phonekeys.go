@@ -1,3 +1,5 @@
+//go:build (cgo && unix) || js
+
 package gioterm
 
 import (

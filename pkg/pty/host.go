@@ -51,6 +51,12 @@ type Host struct {
 	// wedges.
 	execMu   sync.Mutex
 	execPool map[execKey]*pooledExec
+
+	// keyAccess holds the per-key limits, see key_access.go.
+	keyAccessMu sync.RWMutex
+	keyAccess   map[cipher.PubKey]KeyAccess
+	// sftpChildArgv serves files as a key's user, see sftp_child.go.
+	sftpChildArgv []string
 }
 
 // NewHost creates a new pty.Host with a given dmsg.Client and
@@ -454,9 +460,13 @@ func cliEndpoints(h *Host) (mux hostMux) {
 
 // dmsgEndpoints returns the endpoints served for remote dmsg connections.
 func dmsgEndpoints(h *Host) (mux hostMux) {
-	mux.Handle(PtyURI, handlePty(h))                   //nolint:errcheck,gosec
-	mux.HandleConn(SftpURI, handleSftp(h))             //nolint:errcheck,gosec
-	mux.HandleConn(ExecStreamURI, handleExecStream(h)) //nolint:errcheck,gosec
+	mux.Handle(PtyURI, handlePty(h))                                    //nolint:errcheck,gosec
+	mux.HandleConn(SftpURI, handleSftp(h))                              //nolint:errcheck,gosec
+	mux.HandleConn(ExecStreamURI, handleExecStream(h))                  //nolint:errcheck,gosec
+	mux.Handle(PtyURI+uriUserInfix+"*", handlePty(h))                   //nolint:errcheck,gosec
+	mux.HandleConn(SftpURI+uriUserInfix+"*", handleSftp(h))             //nolint:errcheck,gosec
+	mux.HandleConn(ExecStreamURI+uriUserInfix+"*", handleExecStream(h)) //nolint:errcheck,gosec
+	mux.connAdmit = h.keyAccessAdmit
 	return mux
 }
 
@@ -471,13 +481,21 @@ func handleWhitelist(h *Host) handleFunc {
 
 func handlePty(h *Host) handleFunc {
 	//	return func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error {
-	return func(ctx context.Context, _ *url.URL, rpcS *rpc.Server) error {
+	return func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error {
+		if refusal := h.keyAccessShellRefusal(remotePKFromCtx(ctx)); refusal != nil {
+			return refusal
+		}
+		user, err := h.keyRunAs(remotePKFromCtx(ctx), subsystemURIUser(uri))
+		if err != nil {
+			return err
+		}
 		// Persistent path: back the gateway with a registry-tracked session
 		// whose pump keeps the shell alive across a dropped stream. On
 		// connection teardown we DETACH (keep the shell) instead of Stop
 		// (kill it); the GC reaps it if no reattach arrives within the TTL.
 		if enabled, _ := h.persistentSessions(); enabled {
 			gw := newSessionPtyGateway(h, remotePKFromCtx(ctx))
+			gw.runAs = user
 			go func() {
 				<-ctx.Done()
 				gw.detach()
@@ -487,13 +505,14 @@ func handlePty(h *Host) handleFunc {
 		}
 		// Classic path: one pty per connection, killed when the stream ends.
 		pty := NewPty()
+		pty.runAsSet(user)
 		go func() {
 			<-ctx.Done()
 			h.log().
 				WithError(pty.Stop()).
 				Debug("PTY stopped.")
 		}()
-		return registerLocalPtyGateway(rpcS, PtyRPCName, &LocalPtyGateway{ses: pty})
+		return registerLocalPtyGateway(rpcS, PtyRPCName, &LocalPtyGateway{ses: pty, runAs: user})
 	}
 }
 

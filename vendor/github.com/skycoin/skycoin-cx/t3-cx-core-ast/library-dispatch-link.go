@@ -4,12 +4,6 @@ import (
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 )
 
-// LibraryDispatchFunction runs function of one system library on its
-// operands and reports false for a number the library does not define. The
-// switches are generated from constants.LibraryFunctionDefinitionTable
-// (decision D96).
-type LibraryDispatchFunction func(prgrm *CXProgram, function int, inputs []CXValue, outputs []CXValue) bool
-
 // LibraryDispatches holds the switch of each system library this binary
 // links, by library number, nil for a library it leaves out. The
 // registration of the binary sets it, see opcodes.LibraryLink.
@@ -52,24 +46,6 @@ func (fn *CXFunction) BuiltInNameBytes() []byte {
 		return opcodetable.LibraryFunctionLiveNameBytes(fn.LibraryCode, fn.LibraryFunctionCode)
 	}
 	return opcodetable.OpcodeNameBytesOf(fn.Opcode)
-}
-
-// RuntimeLibraryDisabled is the panic value of a call into a system library
-// the run did not enable, the library number. Error builds the message the
-// runtime error prints, after the run (#412).
-type RuntimeLibraryDisabled struct {
-	RuntimeLibraryDisabledLibrary int
-}
-
-func (disabled RuntimeLibraryDisabled) Error() string {
-	return string(RuntimeLibraryDisabledText(disabled.RuntimeLibraryDisabledLibrary))
-}
-
-// RuntimeLibraryDisabledText describes a call into the disabled library
-// number.
-func RuntimeLibraryDisabledText(library int) RuntimeErrorDescriptionText {
-	libraryName := opcodetable.LibraryNameOf(library)
-	return RuntimeErrorDescriptionText("library " + libraryName + " is not enabled, enable it with --enable=" + libraryName)
 }
 
 // libraryCall runs library function fn through the switch of its library

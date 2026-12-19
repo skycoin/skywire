@@ -50,11 +50,6 @@ func pack32(m uint32, e int) (float32, FloatParseResult) {
 	return math.Float32frombits(m&^(1<<23) | uint32(150+e)<<23), FloatParseResultOK
 }
 
-// An unrounded represents an unrounded value.
-type unrounded uint64
-
-func (u unrounded) round() uint64 { return uint64((u + 1 + (u>>2)&1) >> 2) }
-
 // log2Pow10(x) returns ⌊log₂ 10**x⌋ = ⌊x * log₂ 10⌋.
 func log2Pow10(x int) int {
 	// log₂ 10 ≈ 3.32192809489 ≈ 108853 / 2^15
@@ -116,20 +111,6 @@ func parseFloat32(d uint64, p int, sign uint32) (float32, FloatParseResult) {
 // unmin returns the minimum unrounded that rounds to x.
 func unmin(x uint64) unrounded {
 	return unrounded(x<<2 - 2)
-}
-
-// A pmHiLo represents hi<<64 - lo.
-type pmHiLo struct {
-	hi uint64
-	lo uint64
-}
-
-// A scaler holds derived scaling constants for a given e, p pair.
-type scaler struct {
-	// Note: using pm pmHiLo here nudges uscale just over the inlining boundary. Don't.
-	pmHi  uint64
-	pmLo  uint64
-	shift int
 }
 
 // prescale returns the scaling constants for e, p.

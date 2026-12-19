@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
@@ -41,7 +42,9 @@ func (hv *Hypervisor) ui2Summary(ctx *httpCtx) (visorapi.Summary, error) {
 		}
 	}
 	s.Hypervisor = s.Overview.PubKey == hv.c.PK
-	return *s, nil
+	one := []visorapi.Summary{*s}
+	hv.roundTripAttach(one, time.Now())
+	return one[0], nil
 }
 
 type ui2Err string

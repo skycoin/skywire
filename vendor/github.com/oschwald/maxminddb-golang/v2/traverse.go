@@ -1,6 +1,7 @@
 package maxminddb
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"iter"
@@ -28,7 +29,7 @@ var (
 	allIPv6 = netip.MustParsePrefix("::/0")
 )
 
-// NetworksOption are options for Networks and NetworksWithin.
+// NetworksOption configures [Reader.Networks] and [Reader.NetworksWithin].
 type NetworksOption func(*networkOptions)
 
 // IncludeAliasedNetworks is an option for Networks and NetworksWithin
@@ -49,9 +50,7 @@ func IncludeNetworksWithoutData() NetworksOption {
 }
 
 // SkipEmptyValues is an option for Networks and NetworksWithin that makes
-// them skip networks whose data is an empty map or empty array. This is
-// useful for databases that store empty maps or arrays for records without
-// meaningful data, allowing iteration over only records with actual content.
+// them skip networks whose data is an empty map or empty array.
 func SkipEmptyValues() NetworksOption {
 	return func(networks *networkOptions) {
 		networks.skipEmptyValues = true
@@ -68,6 +67,9 @@ func SkipEmptyValues() NetworksOption {
 //
 // Networks without data are excluded by default. To include them, use
 // [IncludeNetworksWithoutData].
+//
+// Check each Result for an error. A closed or zero-value Reader yields one
+// Result with an error.
 func (r *Reader) Networks(options ...NetworksOption) iter.Seq[Result] {
 	if r.Metadata.IPVersion == 6 {
 		return r.NetworksWithin(allIPv6, options...)
@@ -84,12 +86,24 @@ func (r *Reader) Networks(options ...NetworksOption) iter.Seq[Result] {
 // [IncludeAliasedNetworks] option.
 //
 // If the provided prefix is contained within a network in the database, the
-// iterator will iterate over exactly one network, the containing network.
+// iterator will iterate over exactly one network, the containing network, if
+// the options do not exclude that network.
+// A prefix inside an alias of the IPv4 subtree is an exception. For such a
+// prefix, the iterator has no networks unless [IncludeAliasedNetworks] is set.
 //
 // Networks without data are excluded by default. To include them, use
 // [IncludeNetworksWithoutData].
+//
+// Check each Result for an error. A closed or zero-value Reader and an
+// invalid prefix yield one Result with an error.
 func (r *Reader) NetworksWithin(prefix netip.Prefix, options ...NetworksOption) iter.Seq[Result] {
 	return func(yield func(Result) bool) {
+		if r.buffer == nil {
+			yield(Result{
+				err: errors.New("cannot call NetworksWithin on a closed database"),
+			})
+			return
+		}
 		if !prefix.IsValid() {
 			yield(Result{
 				err: errors.New("invalid prefix"),
@@ -114,12 +128,27 @@ func (r *Reader) NetworksWithin(prefix netip.Prefix, options ...NetworksOption) 
 		ip := prefix.Addr()
 		netIP := ip
 		stopBit := prefix.Bits()
+		// Only an IPv6 prefix outside ::/96 can start below the root of an alias.
+		// The IPv4 path must not pay for this check.
+		stopAtAliasRoot := false
 		if ip.Is4() {
 			netIP = v4ToV16(ip)
 			stopBit += 96
+		} else {
+			stopAtAliasRoot = !n.includeAliasedNetworks && !isInIPv4Subtree(ip) &&
+				r.canHaveIPv4Aliases()
 		}
 
-		pointer, bit, err := r.traverseTree(ip, 0, stopBit)
+		var (
+			pointer uint
+			bit     int
+			err     error
+		)
+		if stopAtAliasRoot {
+			pointer, bit, err = r.startNodeSkippingAliases(ip, stopBit)
+		} else {
+			pointer, bit, err = r.traverseTree(ip, 0, stopBit)
+		}
 		if err != nil {
 			yield(Result{
 				ip:  ip,
@@ -241,6 +270,55 @@ func (r *Reader) NetworksWithin(prefix netip.Prefix, options ...NetworksOption) 
 		}
 		runtime.KeepAlive(r)
 	}
+}
+
+// canHaveIPv4Aliases returns true if the search tree has an IPv4 subtree
+// that other parts of the tree can point to.
+func (r *Reader) canHaveIPv4Aliases() bool {
+	return r.ipv4Start != 0 && r.hasIPv4Subtree()
+}
+
+// startNodeSkippingAliases returns the node and depth where the iteration
+// for an IPv6 prefix outside ::/96 starts when the iteration skips aliases.
+// The caller must check canHaveIPv4Aliases first.
+//
+// It walks the tree as traverseTree does, but it also stops at the root of an
+// alias of the IPv4 subtree. NetworksWithin skips that node. Without this
+// stop, a prefix below the root of an alias starts inside the alias, where
+// NetworksWithin cannot identify the alias.
+func (r *Reader) startNodeSkippingAliases(ip netip.Addr, stopBit int) (uint, int, error) {
+	nodeCount := r.Metadata.NodeCount
+	recordSize := r.Metadata.RecordSize
+	buffer := r.buffer
+	// This check makes the reads in the loop safe, as in traverseTree24.
+	if uint(len(buffer)) < nodeCount*(recordSize/4) {
+		return 0, 0, mmdberrors.NewInvalidDatabaseError("bounds check failed during tree traversal")
+	}
+	ip16 := ip.As16()
+	hi := binary.BigEndian.Uint64(ip16[:8])
+	lo := binary.BigEndian.Uint64(ip16[8:])
+	node := uint(0)
+	i := 0
+	for i < stopBit && node < nodeCount && node != r.ipv4Start {
+		// The next bit of the address is always the top bit of hi.
+		bit := uint(hi >> 63)
+		hi = hi<<1 | lo>>63
+		lo <<= 1
+		switch recordSize {
+		case 24:
+			offset := node*6 + bit*3
+			node = uint(buffer[offset])<<16 | uint(buffer[offset+1])<<8 | uint(buffer[offset+2])
+		case 28:
+			node = readNode28(buffer, node*7, bit)
+		case 32:
+			offset := node*8 + bit*4
+			node = uint(binary.BigEndian.Uint32(buffer[offset:]))
+		default:
+			return 0, 0, unsupportedRecordSizeError(recordSize)
+		}
+		i++
+	}
+	return node, i, nil
 }
 
 var ipv4SubtreeBoundary = netip.MustParseAddr("::255.255.255.255").Next()

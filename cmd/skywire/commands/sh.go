@@ -36,7 +36,8 @@ var shCmd = &cobra.Command{
 		"needs no binary of its own. With -c it runs a command line, with FILE a script,\n" +
 		"and with its input not a terminal, the script it reads. With --window it opens a\n" +
 		"window of websh tabs instead, or stays on this terminal where none can open.\n" +
-		"An interactive websh sources ~/.webshrc first, where PS1 sets the prompt.",
+		"An interactive websh sources ~/.webshrc first, where PS1 sets the prompt, and\n" +
+		"keeps its history in $HISTFILE, else ~/.websh_history.",
 	Args:         cobra.ArbitraryArgs,
 	SilenceUsage: true,
 	RunE: func(c *cobra.Command, args []string) error {
@@ -50,7 +51,7 @@ var shCmd = &cobra.Command{
 				_ = os.Setenv("TMPDIR", cache) //nolint:errcheck // os.TempDir then stays /data/local/tmp
 			}
 		}
-		opt := console.Options{Host: "skywire", Exec: execSkywire}
+		opt := shConsoleOptions()
 		if len(shTabs) > 0 {
 			opt.Run = shTabs[0] // in a window, its first tab's
 		}
@@ -94,6 +95,12 @@ var shCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// shConsoleOptions is websh as skywire sh runs it: its prompt, skywire in
+// this process and the history file.
+func shConsoleOptions() console.Options {
+	return console.Options{Host: "skywire", Exec: execSkywire, HistoryFile: console.HistoryFileDefault()}
 }
 
 // windowOpenError is a window that failed before any tab started, so sh

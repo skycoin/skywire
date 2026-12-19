@@ -40,10 +40,21 @@ func StartFunc(fn func(tty *os.File, sig <-chan os.Signal) int, cols, rows int) 
 		signalFor(ptm, d, sig)
 		s.pty.WriteString(d) //nolint:errcheck,gosec // a closed pty ends the session on the read side
 	}
+	// The program can find its tab by its terminal, for a TabSurface.
+	dev, registered := terminalDevice(pts)
+	if registered {
+		sessionsByTerminal.Store(dev, s)
+	}
 	go func() {
 		fn(pts, sig)
 		close(s.programEnded)
 		pts.Close() //nolint:errcheck,gosec // with the program's own copies closed, the pty's reads end
+	}()
+	go func() {
+		<-s.done
+		if registered {
+			sessionsByTerminal.CompareAndDelete(dev, s)
+		}
 	}()
 	go s.read()
 	return s, nil

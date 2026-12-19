@@ -43,6 +43,7 @@ var (
 	sshSK         cipher.SecKey
 	sshNoVisor    bool
 	sshEnv        []string
+	sshRemoteUser string
 	sshTimeout    string
 	sshNoPty      bool
 	sshDefPort    string
@@ -58,6 +59,8 @@ func init() {
 		"local client SK for the noise handshake (random if unset; pin for stable whitelist authorization)")
 	RootCmd.Flags().BoolVar(&sshNoVisor, "no-visor-key", false,
 		"don't borrow the local visor's SK from "+visorconfig.SkywireConfig()+" — use --sk or a random one instead")
+	RootCmd.Flags().StringVar(&sshRemoteUser, "remote-user", "",
+		"run as this user on the remote; the remote allows it only if its pty.key_access lists that user for your key")
 	RootCmd.Flags().StringArrayVarP(&sshEnv, "env", "e", nil,
 		"extra env var KEY=VALUE; repeatable; exec mode only")
 	RootCmd.Flags().StringVarP(&sshTimeout, "timeout", "t", "30s",
@@ -166,7 +169,11 @@ ssh-shaped alias over that path.`,
 		ctx, cancel := cmdutil.SignalContext(context.Background(), nil)
 		defer cancel()
 
+		if sshRemoteUser != "" && !pty.RemoteUserNameValid(sshRemoteUser) {
+			return fmt.Errorf("--remote-user %q is not a valid user name", sshRemoteUser)
+		}
 		cli := pty.DefaultCLI()
+		cli.RemoteUser = sshRemoteUser
 
 		// Interactive when no positional command follows.
 		if len(args) == 1 {

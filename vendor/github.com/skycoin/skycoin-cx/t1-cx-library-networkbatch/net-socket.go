@@ -12,6 +12,132 @@ import (
 	"unsafe"
 )
 
+// netSocket is one open socket. It is made when the socket opens, so the
+// goroutines that read and write it may outlive its socket index, and a socket index
+// reused after a close never meets an event of the old socket.
+type netSocket struct {
+	socketKind  netSocketKind
+	socketIndex int32
+	// socketAddress holds the address a TCP socket dials, the first
+	// socketAddressSizeBytes of it, for the dial goroutine.
+	socketAddress          [NetAddressLengthMaximum]byte
+	socketAddressSizeBytes int
+
+	socketStream   net.Conn
+	socketListener net.Listener
+	socketPacket   *net.UDPConn
+	// socketQuit is closed when the program closes the socket index. A goroutine
+	// of the socket then posts nothing more.
+	socketQuit chan struct{}
+
+	// socketRing receives the payloads. socketRingWrite belongs to the
+	// reader, socketRingUsed to netMutex. The bytes are freed in arrival
+	// order, so the oldest are always the next to free.
+	socketRing      []byte
+	socketRingWrite int
+	socketRingUsed  int
+	// socketSpaceReady wakes a reader waiting for ring space.
+	socketSpaceReady chan struct{}
+	// socketDatagram receives one UDP datagram before it is copied into the
+	// ring.
+	socketDatagram []byte
+
+	// socketVisibleBytes are the ring bytes of the visible batch, freed at
+	// the next update. socketTouched lists the socket in netTouched once.
+	socketVisibleBytes int
+	socketTouched      bool
+
+	// socketDropped counts UDP datagrams dropped since the last dropped
+	// entry, under netMutex.
+	socketDropped int32
+
+	// The program writes socketSend and the writer goroutine socketFlush.
+	// An update swaps them when the writer holds the idle token.
+	socketSend          []byte
+	socketSendSizeBytes int
+	socketFlush         []byte
+	socketWriterWake    chan struct{}
+	socketWriterIdle    chan struct{}
+	socketWriterStart   bool
+	socketClosing       bool
+	socketSendPending   bool
+
+	// socketConnectedVisible is set when the program has seen the socket
+	// connected, accepted or bound. Writes before it are refused.
+	socketConnectedVisible bool
+	socketClosedByProgram  bool
+}
+
+// netSocketIndexTake returns the lowest free socket index, or 0 when the table is full.
+// Only the program takes and frees socket indexes, so the numbers are a function of
+// the program and its batches.
+func netSocketIndexTake() int32 {
+	for socketIndex := int32(1); socketIndex < NetSocketCountMax; socketIndex++ {
+		if netState.netSockets[socketIndex] == nil {
+			return socketIndex
+		}
+	}
+	return 0
+}
+
+// netSocketNew makes a socket of kind. A replay socket has no buffers.
+func netSocketNew(kind netSocketKind) *netSocket {
+	socket := &netSocket{socketKind: kind, socketQuit: make(chan struct{})}
+	if netState.netMode == NetModeReplay || kind == netSocketKindTCPListener {
+		return socket
+	}
+	socket.socketRing = make([]byte, NetRingSizeBytes)
+	socket.socketSpaceReady = make(chan struct{}, 1)
+	socket.socketSend = make([]byte, 0, NetSendSizeBytes)
+	socket.socketFlush = make([]byte, 0, NetSendSizeBytes)
+	socket.socketWriterWake = make(chan struct{}, 1)
+	socket.socketWriterIdle = make(chan struct{}, 1)
+	if kind == netSocketKindUDP {
+		socket.socketDatagram = make([]byte, NetDatagramSizeMax)
+	}
+	return socket
+}
+
+// netSocketClose is NetClose. A close that is not graceful drops what the
+// program queued and does not wait for the writer, as a run stops.
+func netSocketClose(socketIndex int32, graceful bool) bool {
+	if !NetSocketIndexValid(socketIndex) {
+		return false
+	}
+	s := &netState
+	socket := s.netSockets[socketIndex]
+	s.netSockets[socketIndex] = nil
+	s.netTimers.TimerStop(socketIndex)
+	s.netMutex.Lock()
+	socket.socketClosedByProgram = true
+	writerStarted := socket.socketWriterStart
+	s.netMutex.Unlock()
+	close(socket.socketQuit)
+	if s.netMode == NetModeReplay {
+		return true
+	}
+	if socket.socketListener != nil {
+		socket.socketListener.Close()
+	}
+	if writerStarted && graceful {
+		netWriterHandoff(socket, true)
+		return true
+	}
+	if writerStarted {
+		close(socket.socketWriterWake)
+	}
+	s.netMutex.Lock()
+	stream, packet := socket.socketStream, socket.socketPacket
+	s.netMutex.Unlock()
+	if stream != nil {
+		stream.Close()
+	}
+	if packet != nil {
+		packet.Close()
+	}
+	return true
+}
+
 // NetTCPListen opens a TCP listener on address and returns its socket index, or
 // 0 when the socket index table is full. The bind result is the listening entry,
 // with the port, or an error entry of the next update.
@@ -236,7 +362,7 @@ func netTCPReadLoop(socket *netSocket) {
 			socket.socketRingUsed += read
 			s.netMutex.Unlock()
 			socket.socketRingWrite = (start + read) % len(socket.socketRing)
-			if !netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerData, arrivalOffset: int32(start), arrivalSizeBytes: int32(read)}) {
+			if !netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerReceived, arrivalOffset: int32(start), arrivalSizeBytes: int32(read)}) {
 				return
 			}
 		}
@@ -285,7 +411,7 @@ func netUDPReadLoop(socket *netSocket) {
 		copy(ring, socket.socketDatagram[copied:read])
 		socket.socketRingUsed += read
 		s.netMutex.Unlock()
-		arrival := netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerData, arrivalOffset: int32(start), arrivalSizeBytes: int32(read), arrivalPeer: netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port())}
+		arrival := netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerReceived, arrivalOffset: int32(start), arrivalSizeBytes: int32(read), arrivalPeer: netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port())}
 		select {
 		case s.netArrivals <- arrival:
 			socket.socketRingWrite = (start + read) % len(ring)

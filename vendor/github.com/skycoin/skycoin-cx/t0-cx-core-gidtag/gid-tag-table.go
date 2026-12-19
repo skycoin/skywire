@@ -6,41 +6,6 @@ package gidtag
 
 //go:generate go run ../t1-cx-core-gidtaggen -root ..
 
-// Variant is the bit layout of a Gid. Bits 0 to 31 are the index and 56 to
-// 63 the tag in every variant, the variants differ in bits 32 to 55.
-type Variant uint8
-
-const (
-	// VariantObject has a 24 bit generation that changes on each release.
-	VariantObject Variant = 1
-	// VariantInterned is never released, its generation stays 1.
-	VariantInterned Variant = 2
-	// VariantType has the kind in bits 32 to 39 and a 16 bit generation in
-	// 40 to 55, see decision D153.
-	VariantType Variant = 3
-	// VariantLibraryResource has the object layout. A system library
-	// releases its slot when the resource is closed.
-	VariantLibraryResource Variant = 4
-)
-
-// RangeDescriptionText says which part of CX a Range is kept for.
-type RangeDescriptionText string
-
-// TagConstantName is the name of the generated constant of a Tag, the Go
-// name of the object type that holds the tag, such as CXProgram.
-type TagConstantName string
-
-// TagOwnerDirectoryName is the module directory of the package that makes
-// Gids of a tag, such as t3-cx-core-ast.
-type TagOwnerDirectoryName string
-
-// Range is a block of tags kept for one part of CX.
-type Range struct {
-	RangeName  RangeDescriptionText
-	RangeFirst uint8
-	RangeLast  uint8
-}
-
 // The tag ranges of decision D154. Tag 0x00 is GidNil and 0x80 to 0xFF are
 // never used, so every valid Gid is positive.
 var (
@@ -52,17 +17,6 @@ var (
 
 // RangeTable lists the ranges in tag order.
 var RangeTable = []Range{RangeCompiler, RangeSystemLibrary, RangeReflect, RangeReserved}
-
-// Tag is one row of Table. TagName is also the name of its generated
-// constant and its entry in NameTable. TagOwner is the package that makes
-// Gids of the tag.
-type Tag struct {
-	TagName    TagConstantName
-	TagValue   uint8
-	TagVariant Variant
-	TagRange   Range
-	TagOwner   TagOwnerDirectoryName
-}
 
 // Table is every tag in use. Run go generate in this directory, or make
 // generate-gidtags, after changing it.

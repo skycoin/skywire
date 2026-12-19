@@ -242,11 +242,6 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	httpC := &http.Client{}
 	directOnly := v.conf.Dmsg != nil && v.conf.Dmsg.DirectOnly
 	dmsgC := dmsgc.New(v.conf.PK, v.conf.SK, v.ebc, &dmsgConf, httpC, v.dClient, directOnly, v.MasterLogger())
-	// The PQ binding (docs/design/pq-identity.md §5, Phase 1) rides the client entry.
-	pqBinding := v.pqIdentityLoad(log)
-	if pqBinding != nil {
-		dmsgC.SetPQBinding(pqBinding)
-	}
 	selfOnly := dmsgConf.Server != nil && dmsgConf.Server.Enabled && dmsgConf.Server.ConfigPath == "" &&
 		!dmsgc.SkipSelfServer(v.conf.PK, &dmsgConf)
 	// skynet carrier: seeded "skynet://<pk>:70" server entries are dialed as a
@@ -299,7 +294,6 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 
 	v.initLock.Lock()
 	v.dmsgC = dmsgC
-	v.pqBinding = pqBinding
 	v.dmsgDC = dmsgC // single client: dmsgDC consumers (router, resolver, vpn) ride dmsgC
 	v.dmsgHTTP = httpC
 	v.dmsgSelfOnly = selfOnly
@@ -945,12 +939,17 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	// the chain here rather than at NewHost preserves backward
 	// compat for every other NewHost caller (cmd/dmsg/pty-host,
 	// sshd CLI, tests).
-	host := pty.NewHostWithDialer(dmsgC, wl, buildDmsgptyDialer(dmsgC, v.ensureFastTransport))
+	host := pty.NewHostWithDialer(dmsgC, wl, buildDmsgptyDialer(dmsgC, v.ensureDirectTransport))
 	// Opt-in persistent pty sessions: an interactive shell survives a dropped
 	// stream and a reconnecting client (the web terminal / `cli pty`) reattaches
 	// by id. Default TTL (0 → host default). The GC sweeper is started in the
 	// pty AppFunc where it has a serving-lifetime ctx.
 	host.SetPersistentSessions(conf.PersistentSessions, 0)
+	// An invalid entry refuses its key everything until it is fixed.
+	host.SftpChildCommandSet(ptySftpChildCommand())
+	if err := host.KeyAccessSet(ptyKeyAccessOf(conf.KeyAccess)); err != nil {
+		log.WithError(err).Error("pty.key_access has an invalid entry; that key is refused.")
+	}
 	// Expose the Host on the visor so the RPC layer can drive Exec
 	// directly (see pkg/visor/rpc_visor.go DmsgPtyExec). Without this
 	// the integrated `skywire cli dmsg pty exec` path is forced

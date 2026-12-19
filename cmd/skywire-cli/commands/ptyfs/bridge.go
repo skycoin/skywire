@@ -15,32 +15,50 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/pty"
+	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
 // bridgeSftpDial returns a dial that opens pk's sftp subsystem through the
 // local visor. auto tries skynet first and falls back to dmsg, as pty exec does.
-func bridgeSftpDial(transport string, pk cipher.PubKey) func() (io.ReadWriteCloser, error) {
+func bridgeSftpDial(transport string, pk cipher.PubKey, user string) func() (io.ReadWriteCloser, error) {
 	return func() (io.ReadWriteCloser, error) {
 		if transport != internal.TransportAuto {
-			return bridgeSftpOpen(transport, pk)
+			return bridgeSftpOpen(transport, pk, user)
 		}
-		rwc, err := bridgeSftpOpen(internal.TransportSkynet, pk)
+		rwc, err := bridgeSftpOpen(internal.TransportSkynet, pk, user)
 		if err == nil {
 			return rwc, nil
 		}
-		rwc, derr := bridgeSftpOpen(internal.TransportDmsg, pk)
+		rwc, derr := bridgeSftpOpen(internal.TransportDmsg, pk, user)
 		if derr != nil {
 			return nil, fmt.Errorf("%v; %w", err, derr)
 		}
+		cmdutil.Eprintf("ptyfs: %v; using dmsg\n", err) //nolint:errcheck
 		return rwc, nil
 	}
 }
 
+// bridgeConnTransport is a stream through the local visor. The CLI knows the
+// transport it asked for, and the visor log names the path it took.
+type bridgeConnTransport struct {
+	ptyfsdocuments.ConnTransport
+}
+
+// TransportPath names the transport for the mount's output. The visor
+// carries a dmsg bridge over its skynet transport to the peer when it has one.
+func (c bridgeConnTransport) TransportPath() string {
+	if c.Transport == internal.TransportDmsg {
+		return "dmsg (the local visor may carry it over skynet; its log says)"
+	}
+	return c.Transport
+}
+
 // bridgeSftpOpen opens pk's sftp subsystem through the local visor over
 // transport, dmsg or skynet.
-func bridgeSftpOpen(transport string, pk cipher.PubKey) (io.ReadWriteCloser, error) {
+func bridgeSftpOpen(transport string, pk cipher.PubKey, user string) (io.ReadWriteCloser, error) {
 	scheme := clirpc.BridgeSchemeDmsg
 	if transport == internal.TransportSkynet {
 		scheme = clirpc.BridgeSchemePortSkynet
@@ -49,7 +67,7 @@ func bridgeSftpOpen(transport string, pk cipher.PubKey) (io.ReadWriteCloser, err
 	if err != nil {
 		return nil, fmt.Errorf("ptyfs: %s through the local visor: %w", transport, err)
 	}
-	rwc, err := pty.OpenSftpConn(conn)
+	rwc, err := pty.OpenSftpConnAs(conn, user)
 	if err != nil {
 		_ = conn.Close() //nolint:errcheck,gosec
 		if transport == internal.TransportSkynet {
@@ -57,7 +75,7 @@ func bridgeSftpOpen(transport string, pk cipher.PubKey) (io.ReadWriteCloser, err
 		}
 		return nil, fmt.Errorf("ptyfs: %s: %w", transport, err)
 	}
-	return rwc, nil
+	return bridgeConnTransport{ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: transport}}, nil
 }
 
 // mountTransportResolve returns the transport and the target without its

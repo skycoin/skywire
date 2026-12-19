@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/0magnet/bottle/vnet"
+	"github.com/google/uuid"
 
+	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	"github.com/skycoin/skywire/pkg/proxystatus"
@@ -21,8 +23,21 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
+// statusTransport is what the route tree shows of one transport.
+type statusTransport struct {
+	Type          string
+	LatencyMS     float64
+	ThroughputBps float64
+}
+
 // tunnelFrom converts one route group into a status Tunnel.
 func (p *visorStatusProvider) tunnelFrom(index int, info visorapi.MuxRouteGroupInfo, self cipher.PubKey) proxystatus.Tunnel {
+	return statusTunnelOf(index, info, self, p.hopThroughputBps)
+}
+
+// statusTunnelOf converts one route group into a status Tunnel. throughput
+// gives a hop transport's peak goodput, and may be nil.
+func statusTunnelOf(index int, info visorapi.MuxRouteGroupInfo, self cipher.PubKey, throughput func(string) float64) proxystatus.Tunnel {
 	// The exit is the descriptor end that is NOT this visor, which the
 	// router now names outright: a client route group's descriptor carries
 	// the local visor as Dst and the exit as Src, so hardcoding DstPK
@@ -53,25 +68,36 @@ func (p *visorStatusProvider) tunnelFrom(index int, info visorapi.MuxRouteGroupI
 		RemotePort: uint16(remotePort),
 	}
 	for _, leg := range info.Legs {
-		t.Legs = append(t.Legs, proxyLegFrom(leg, p.hopThroughputBps))
+		t.Legs = append(t.Legs, proxyLegFrom(leg, throughput))
 	}
 	return t
 }
 
-// directTunnel models one direct (0-hop) stream as a one-leg tunnel. A
-// shortcut-eligible dial builds no route group, so without this a working
-// session had nothing to draw.
+// directTunnel models one direct (0-hop) stream as a one-leg tunnel.
 func (p *visorStatusProvider) directTunnel(index int, s transport.VStreamInfo, self cipher.PubKey) proxystatus.Tunnel {
-	tpType, rtt := p.directTpDetail(s.TpID)
+	return statusDirectTunnelOf(index, s, self, p.statusTransportOf)
+}
+
+// statusTransportOf is what this visor's transport manager knows of tpID.
+func (p *visorStatusProvider) statusTransportOf(tpID uuid.UUID) statusTransport {
+	tpType, rtt := p.directTpDetail(tpID)
+	return statusTransport{Type: tpType, LatencyMS: rtt, ThroughputBps: p.hopThroughputBps(tpID.String())}
+}
+
+// statusDirectTunnelOf models one direct (0-hop) stream as a one-leg tunnel.
+// A shortcut-eligible dial builds no route group, so without this a working
+// session had nothing to draw.
+func statusDirectTunnelOf(index int, s transport.VStreamInfo, self cipher.PubKey, lookup func(uuid.UUID) statusTransport) proxystatus.Tunnel {
+	tp := lookup(s.TpID)
 	return proxystatus.Tunnel{
 		Index:  index,
 		ExitPK: s.RemotePK.String(),
 		Legs: []proxystatus.Leg{{
 			Index:       index,
 			TransportID: s.TpID.String(),
-			TpType:      tpType,
+			TpType:      tp.Type,
 			RemotePK:    s.RemotePK.String(),
-			LatencyMS:   rtt,
+			LatencyMS:   tp.LatencyMS,
 			// The direct path IS one hop, so describe it as one
 			// rather than as a leg with no path. hopToNode then
 			// renders the type, transport id and RTT exactly as
@@ -81,9 +107,9 @@ func (p *visorStatusProvider) directTunnel(index int, s transport.VStreamInfo, s
 				From:          self.String(),
 				To:            s.RemotePK.String(),
 				TpID:          s.TpID.String(),
-				TpType:        tpType,
-				LatencyMS:     rtt,
-				ThroughputBps: p.hopThroughputBps(s.TpID.String()),
+				TpType:        tp.Type,
+				LatencyMS:     tp.LatencyMS,
+				ThroughputBps: tp.ThroughputBps,
 			}},
 			Direct: true,
 			// Alive is what the tree renderer gates on: it skips
@@ -99,18 +125,29 @@ func (p *visorStatusProvider) directTunnel(index int, s transport.VStreamInfo, s
 	}
 }
 
-// skywireSnapshot groups every route group and direct stream on the visor by
-// the app that dialed it. A route group with no app name is one this visor
-// accepted; it is named after the local app listening on its port.
-func (p *visorStatusProvider) skywireSnapshot() proxystatus.Snapshot {
-	snap := proxystatus.Snapshot{Surface: proxystatus.SurfaceSkywire, App: "visor", Running: true}
-	snap.DomainRoutes = p.domainRoutes()
-	var self cipher.PubKey
-	if p.v.conf != nil && p.v.conf.Common != nil {
-		self = p.v.conf.PK
-		snap.SelfPK = self.String()
-	}
+// statusRouteUsers is what the skywire surface's route users are built from.
+// The visor's status page fills it from the visor itself and the hypervisor's
+// routing tab from the visor API, so both draw the same trees.
+type statusRouteUsers struct {
+	self   cipher.PubKey
+	groups []visorapi.MuxRouteGroupInfo
+	direct []transport.VStreamInfo
+	// appPorts names the launcher app listening on each port.
+	appPorts   map[uint16]string
+	running    func(app string) bool
+	throughput func(tpID string) float64
+	transport  func(tpID uuid.UUID) statusTransport
+	// dmsgPeers are the far ends of each app's dmsg connections, for the
+	// apps in dmsgApps, in that order.
+	dmsgApps  []string
+	dmsgPeers map[string][]string
+}
 
+// consumers groups every route group and direct stream by the app that
+// dialed it, dialed first and then accepted, by name within each. A route
+// group with no app name is one this visor accepted, named after the local
+// app listening on its port.
+func (s statusRouteUsers) consumers() []proxystatus.Consumer {
 	byName := map[string]*proxystatus.Consumer{}
 	consumer := func(name string, inbound bool) *proxystatus.Consumer {
 		c, ok := byName[name]
@@ -120,48 +157,110 @@ func (p *visorStatusProvider) skywireSnapshot() proxystatus.Snapshot {
 		}
 		return c
 	}
-
-	if infos, err := p.v.AllRouteGroupMuxInfo(); err == nil {
-		for _, info := range infos {
-			t := p.tunnelFrom(0, info, self)
-			name, inbound := info.AppName, false
-			if name == "" {
-				name, inbound = p.inboundName(t.LocalPort), true
-			}
-			c := consumer(name, inbound)
-			t.Index = len(c.Tunnels)
-			c.Tunnels = append(c.Tunnels, t)
+	for _, info := range s.groups {
+		t := statusTunnelOf(0, info, s.self, s.throughput)
+		name, inbound := info.AppName, false
+		if name == "" {
+			name, inbound = statusInboundName(s.appPorts, t.LocalPort), true
 		}
-	} else {
-		snap.Note = appendNote(snap.Note, "route groups unavailable: "+err.Error())
+		c := consumer(name, inbound)
+		t.Index = len(c.Tunnels)
+		c.Tunnels = append(c.Tunnels, t)
 	}
-	if direct, err := p.v.AppDirectStreams(""); err == nil {
-		for _, s := range direct {
-			name := s.AppName
-			if name == "" {
-				// The visor's own streams (skymail, dmsg over skynet) carry no app name.
-				name = "visor"
-			}
-			c := consumer(name, false)
-			c.Tunnels = append(c.Tunnels, p.directTunnel(len(c.Tunnels), s, self))
+	for _, d := range s.direct {
+		name := d.AppName
+		if name == "" {
+			// The visor's own streams (skymail, dmsg over skynet) carry no app name.
+			name = "visor"
+		}
+		c := consumer(name, false)
+		c.Tunnels = append(c.Tunnels, statusDirectTunnelOf(len(c.Tunnels), d, s.self, s.transport))
+	}
+	// An app's connections over dmsg, such as a skynet forward that fell back
+	// to dmsg, hold no route group, so they are listed by peer.
+	for _, app := range s.dmsgApps {
+		for _, pk := range s.dmsgPeers[app] {
+			c := consumer(app, false)
+			c.DmsgPeers = append(c.DmsgPeers, pk)
 		}
 	}
-
+	out := make([]proxystatus.Consumer, 0, len(byName))
 	for _, c := range byName {
-		if !c.Inbound && p.v.procM != nil {
-			proc, ok := p.v.procM.ProcByName(c.Name)
-			c.Running = ok && proc != nil
+		if !c.Inbound && s.running != nil {
+			c.Running = s.running(c.Name)
 		}
-		snap.Consumers = append(snap.Consumers, *c)
+		out = append(out, *c)
 	}
-	// Dialed first, then accepted; by name within each.
-	sort.Slice(snap.Consumers, func(i, j int) bool {
-		a, b := snap.Consumers[i], snap.Consumers[j]
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		if a.Inbound != b.Inbound {
 			return !a.Inbound
 		}
 		return a.Name < b.Name
 	})
+	return out
+}
+
+// statusInboundName names an accepted route group after the launcher app
+// that listens on its local port, or by the port alone.
+func statusInboundName(appPorts map[uint16]string, port uint16) string {
+	if name := appPorts[port]; name != "" {
+		return name + " (inbound)"
+	}
+	return fmt.Sprintf("inbound :%d", port)
+}
+
+// skywireSnapshot groups every route group and direct stream on the visor by
+// the app that dialed it.
+func (p *visorStatusProvider) skywireSnapshot() proxystatus.Snapshot {
+	snap := proxystatus.Snapshot{Surface: proxystatus.SurfaceSkywire, App: "visor", Running: true}
+	snap.DomainRoutes = p.domainRoutes()
+	src := statusRouteUsers{
+		appPorts:   map[uint16]string{},
+		throughput: p.hopThroughputBps,
+		transport:  p.statusTransportOf,
+	}
+	if p.v.conf != nil && p.v.conf.Common != nil {
+		src.self = p.v.conf.PK
+		snap.SelfPK = src.self.String()
+	}
+	if p.v.conf != nil && p.v.conf.Launcher != nil {
+		for _, app := range p.v.conf.Launcher.Apps {
+			if _, ok := src.appPorts[uint16(app.Port)]; !ok {
+				src.appPorts[uint16(app.Port)] = app.Name
+			}
+		}
+	}
+	if p.v.procM != nil {
+		src.running = func(app string) bool {
+			proc, ok := p.v.procM.ProcByName(app)
+			return ok && proc != nil
+		}
+		if p.v.conf != nil && p.v.conf.Launcher != nil {
+			src.dmsgPeers = map[string][]string{}
+			for _, ac := range p.v.conf.Launcher.Apps {
+				proc, ok := p.v.procM.ProcByName(ac.Name)
+				if !ok || proc == nil {
+					continue
+				}
+				for _, pk := range proc.ConnectionPeers()[string(appnet.TypeDmsg)] {
+					src.dmsgPeers[ac.Name] = append(src.dmsgPeers[ac.Name], pk.Hex())
+				}
+				if len(src.dmsgPeers[ac.Name]) > 0 {
+					src.dmsgApps = append(src.dmsgApps, ac.Name)
+				}
+			}
+		}
+	}
+	if infos, err := p.v.AllRouteGroupMuxInfo(); err == nil {
+		src.groups = infos
+	} else {
+		snap.Note = appendNote(snap.Note, "route groups unavailable: "+err.Error())
+	}
+	if direct, err := p.v.AppDirectStreams(""); err == nil {
+		src.direct = direct
+	}
+	snap.Consumers = src.consumers()
 	if len(snap.Consumers) == 0 {
 		snap.Note = appendNote(snap.Note, "nothing on this visor holds a route or a direct stream right now")
 	}
@@ -176,19 +275,6 @@ func (p *visorStatusProvider) skywireSnapshot() proxystatus.Snapshot {
 		snap.Note = appendNote(snap.Note, "dmsg session collection timed out after "+statusFillBudget.String()+" — section omitted")
 	}
 	return snap
-}
-
-// inboundName names an accepted route group after the launcher app that
-// listens on its local port, or by the port alone.
-func (p *visorStatusProvider) inboundName(port uint16) string {
-	if p.v.conf != nil && p.v.conf.Launcher != nil {
-		for _, app := range p.v.conf.Launcher.Apps {
-			if uint16(app.Port) == port {
-				return app.Name + " (inbound)"
-			}
-		}
-	}
-	return fmt.Sprintf("inbound :%d", port)
 }
 
 // domainRoutes lists the resolvers' per-domain upstream rules, then the

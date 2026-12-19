@@ -224,6 +224,7 @@ func NewWithOptions(options Options) (*Shell, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.platformSetup()
 	if options.BinStubsSkipped {
 		return s, nil
 	}

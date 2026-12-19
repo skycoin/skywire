@@ -60,9 +60,15 @@ a few page-global primitives:
   directory: one file per indexed program whose bytes are actually stored, at
   the module's size and reading as the module, so `ls` there lists what can
   run. `proc.storeKeyOf(path)` gives a shell the key to run such a file by
-  instead of reading it. In Go these are `proc.StorePut`, `StoreHas`,
-  `StoreRemove`, `StoreRename`, `StoreOpen`, `StorePersist`, `StoreIndexSet`,
-  `StoreMount`, `StoreKeyOf` and `Cmd.Store`.
+  instead of reading it. A multi-file **package** is kept as one uncompressed
+  tar, and `proc.storeTreeMount(prefix, key, entries)` shows it as a read-only
+  tree, each read a slice of the stored bytes; its programs run by path
+  (`opts.path` runs a program whose argv[0] names it otherwise) and compile
+  from the store once. `packages/` holds the PKGBUILDs desk packages are built
+  from, such as `packages/go`, the Go toolchain. In Go these are
+  `proc.StorePut`, `StoreHas`, `StoreRemove`, `StoreRename`, `StoreOpen`,
+  `StorePersist`, `StoreIndexSet`, `StoreMount`, `StoreKeyOf`,
+  `StoreTreeMount`, `StoreTreeUnmount` and `Cmd.Store`.
   The **`proc`** subpackage is its Go adapter: `proc.Command(...).Run()` or
   `Start()`, os/exec-shaped, with `Kill` and `Resize`. `Cmd.Program` and
   `Cmd.Stamp` carry a program kept outside jsfs and compile it once, and
@@ -83,7 +89,11 @@ a few page-global primitives:
   and `Cmd.OffThread` in the Go adapter falls back to the page thread when it
   is not. `stdin: "pipe"` works for a worker child
   too: its reads of fd 0 wait on a jsfs pipe through the same bridge, so a
-  program that reads its input need not run on the page thread.
+  program that reads its input need not run on the page thread. A worker
+  child has a `proc` of its own whose children the page starts, so `go build`
+  in a worker runs compile and link each in a worker too, with their output
+  piped back. It can dial the page's vnet, as cmd/go does through
+  `ALL_PROXY`, but not listen on it.
 - **`vnet-sw.js`** — a service worker that turns vnet ports into same-origin
   URLs, `/vnet/<port>/...`, so an iframe can load an in-page server with
   native resolution. The page calls `vnet.enableSW()`; `bottle.VNetSWJS()`

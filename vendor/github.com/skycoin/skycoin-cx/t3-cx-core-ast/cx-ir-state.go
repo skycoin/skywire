@@ -59,13 +59,6 @@ type CxIrState struct {
 	CxIrStateCompileTarget CompileTarget
 }
 
-// CxIrStateMngLen is the type tag of one manager's objects and its LiveCount,
-// for the teardown test. objmodel.GidTypeTagNameTable names the tag.
-type CxIrStateMngLen struct {
-	TypeTag   objmodel.TypeTag
-	LiveCount int
-}
-
 // CxIrStateInit sets up every manager. One state holds one program, and the
 // call stack has its fixed size. The other Caps are at least twice the most
 // objects one compile stage allocates for any program in tests/ and
@@ -146,10 +139,6 @@ func (state *CxIrState) CxIrStateMngGrowBoundary() {
 	cxIrStateGrowWarn("CXTypeSignatureStructMng", state.CXTypeSignatureStructMng.CXTypeSignatureStructMngGrowBoundary)
 	cxIrStateGrowWarn("CXCallMng", state.CXCallMng.CXCallMngGrowBoundary)
 }
-
-// cxIrStateMngName is the name of a manager field of CxIrState, as a
-// warning names it.
-type cxIrStateMngName string
 
 func cxIrStateGrowWarn(mngName cxIrStateMngName, grow func() (int, int)) {
 	if oldCap, newCap := grow(); newCap != oldCap {

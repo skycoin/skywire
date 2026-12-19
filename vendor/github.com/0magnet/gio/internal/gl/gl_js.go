@@ -33,6 +33,9 @@ type Functions struct {
 	_bindFramebuffer                   js.Value
 	_bindRenderbuffer                  js.Value
 	_bindTexture                       js.Value
+	_bindVertexArray                   js.Value
+	_createVertexArray                 js.Value
+	_deleteVertexArray                 js.Value
 	_blendEquation                     js.Value
 	_blendFunc                         js.Value
 	_bufferData                        js.Value
@@ -106,6 +109,7 @@ type Functions struct {
 	_uniform2f                         js.Value
 	_uniform3f                         js.Value
 	_uniform4f                         js.Value
+	_uniformMatrix4fv                  js.Value
 	_useProgram                        js.Value
 	_vertexAttribPointer               js.Value
 	_viewport                          js.Value
@@ -129,6 +133,9 @@ func NewFunctions(ctx Context, forceES bool) (*Functions, error) {
 		_bindFramebuffer:                   _bind(webgl, `bindFramebuffer`),
 		_bindRenderbuffer:                  _bind(webgl, `bindRenderbuffer`),
 		_bindTexture:                       _bind(webgl, `bindTexture`),
+		_bindVertexArray:                   _bind(webgl, `bindVertexArray`),
+		_createVertexArray:                 _bind(webgl, `createVertexArray`),
+		_deleteVertexArray:                 _bind(webgl, `deleteVertexArray`),
 		_blendEquation:                     _bind(webgl, `blendEquation`),
 		_blendFunc:                         _bind(webgl, `blendFunc`),
 		_bufferData:                        _bind(webgl, `bufferData`),
@@ -202,6 +209,7 @@ func NewFunctions(ctx Context, forceES bool) (*Functions, error) {
 		_uniform2f:                         _bind(webgl, `uniform2f`),
 		_uniform3f:                         _bind(webgl, `uniform3f`),
 		_uniform4f:                         _bind(webgl, `uniform4f`),
+		_uniformMatrix4fv:                  _bind(webgl, `uniformMatrix4fv`),
 		_useProgram:                        _bind(webgl, `useProgram`),
 		_vertexAttribPointer:               _bind(webgl, `vertexAttribPointer`),
 		_viewport:                          _bind(webgl, `viewport`),
@@ -289,7 +297,10 @@ func (f *Functions) BindImageTexture(unit int, t Texture, level int, layered boo
 }
 
 func (f *Functions) BindVertexArray(a VertexArray) {
-	panic("not supported")
+	if !f.isWebGL2 {
+		panic("not supported")
+	}
+	f._bindVertexArray.Invoke(js.Value(a))
 }
 
 func (f *Functions) BlendEquation(mode Enum) {
@@ -373,7 +384,10 @@ func (f *Functions) CreateTexture() Texture {
 }
 
 func (f *Functions) CreateVertexArray() VertexArray {
-	panic("not supported")
+	if !f.isWebGL2 {
+		panic("not supported")
+	}
+	return VertexArray(f._createVertexArray.Invoke())
 }
 
 func (f *Functions) DeleteBuffer(v Buffer) {
@@ -409,7 +423,10 @@ func (f *Functions) DeleteTexture(v Texture) {
 }
 
 func (f *Functions) DeleteVertexArray(a VertexArray) {
-	panic("not implemented")
+	if !f.isWebGL2 {
+		panic("not implemented")
+	}
+	f._deleteVertexArray.Invoke(js.Value(a))
 }
 
 func (f *Functions) DepthFunc(fn Enum) {
@@ -745,4 +762,13 @@ func paramVal(v js.Value) int {
 	default:
 		panic("unknown parameter type")
 	}
+}
+
+// UniformMatrix4fv sets the mat4 uniform dst to m, column-major.
+func (f *Functions) UniformMatrix4fv(dst Uniform, m *[16]float32) {
+	a := js.Global().Get("Float32Array").New(16)
+	for i, v := range m {
+		a.SetIndex(i, v)
+	}
+	f._uniformMatrix4fv.Invoke(js.Value(dst), false, a)
 }

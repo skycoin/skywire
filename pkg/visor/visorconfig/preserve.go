@@ -54,10 +54,10 @@
 //     array's residue rather than risk grafting a key onto the wrong
 //     element.
 //
-// A config regenerated from scratch (`skywire cli config gen`,
-// `skywire autoconfig`) does not go through flush at all — those
-// paths build V1 in memory and write it with their own os.WriteFile —
-// so regenerating remains the way to clear genuinely stale keys.
+// A config generated from scratch (`skywire cli config gen` without -r)
+// does not go through flush and keeps nothing. `config gen -r` carries
+// the unknown keys of the file it overwrites with UnknownKeysCarry, so a
+// key newer than the binary that regenerates survives too.
 package visorconfig
 
 import (
@@ -204,6 +204,12 @@ func arrayResidue(raw json.RawMessage, t reflect.Type, path string) any {
 		return nil
 	}
 	return out
+}
+
+// UnknownKeysCarry returns marshaled, a V1 config as JSON, with the keys of
+// prior that V1 has no field for. The result is compact JSON.
+func UnknownKeysCarry(prior, marshaled []byte) ([]byte, error) {
+	return mergeUnknown(marshaled, captureUnknown(prior, reflect.TypeFor[*V1]()))
 }
 
 // mergeUnknown re-attaches residue to freshly marshaled JSON, returning

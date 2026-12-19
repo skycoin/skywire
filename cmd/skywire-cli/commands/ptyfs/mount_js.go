@@ -87,7 +87,7 @@ mounts it now and after every page reload. List or remove saved mounts with
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		m := &browserMount{pk: rPK, root: mountRemoteRoot, ro: mountReadOnly, dial: bridgeSftpDial(eff, rPK), files: map[int]*mountedFile{}}
+		m := &browserMount{pk: rPK, root: mountRemoteRoot, ro: mountReadOnly, dial: bridgeSftpDial(eff, rPK, ""), files: map[int]*mountedFile{}}
 		return m.run(ctx, dir, func() {
 			fmt.Fprintf(cmd.OutOrStdout(), "ptyfs: mounted %s -> %s (remote-root=%s, transport=%s)\n", dir, rPK, mountRemoteRootOf(visorconfig.PtyFsMount{RemoteRoot: mountRemoteRoot}), eff) //nolint:errcheck
 		})
@@ -102,7 +102,7 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 		if err != nil {
 			return nil, err
 		}
-		rwc, err := pty.OpenSftpConn(conn)
+		rwc, err := pty.OpenSftpConnAs(conn, m.RemoteUser)
 		if err != nil {
 			_ = conn.Close() //nolint:errcheck
 			return nil, err
@@ -594,3 +594,6 @@ func jsErr(err error) js.Value {
 	}
 	return js.ValueOf(map[string]any{"code": code, "message": err.Error()})
 }
+
+// MountClear does nothing in this build (visor.Options.PtyFsMountClear).
+func MountClear(string) error { return nil }

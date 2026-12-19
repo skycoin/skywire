@@ -146,6 +146,63 @@ func StoreKeyOf(path string) (string, bool) {
 	return v.String(), true
 }
 
+// StoreTreeEntry is one member of a package tree kept in the store as an
+// uncompressed tar: its path in the tree, its type ("f", "d" or "l"), mode,
+// size, the offset of its bytes in the tar, a link's target, and whether it
+// is a wasm program, which spawn then runs by its path.
+type StoreTreeEntry struct {
+	Path    string `json:"p"`
+	Type    string `json:"t"`
+	Mode    uint32 `json:"m"`
+	Size    int64  `json:"s,omitempty"`
+	Offset  int64  `json:"o,omitempty"`
+	Target  string `json:"l,omitempty"`
+	Program bool   `json:"x,omitempty"`
+	MtimeMs int64  `json:"mt,omitempty"`
+}
+
+// StoreTreeMount shows the tar stored under key as a read-only directory at
+// prefix, its members described by entriesJSON, a JSON array of
+// StoreTreeEntry. Reads slice the stored bytes, nothing is copied into the
+// filesystem, and each program member runs by its path.
+func StoreTreeMount(prefix, key, entriesJSON string) error {
+	proc, err := procJS()
+	if err != nil {
+		return err
+	}
+	if proc.Get("storeTreeMount").Type() != js.TypeFunction {
+		return errors.New("proc: this page's proc.js cannot mount a package tree")
+	}
+	return jsCall(func() { proc.Call("storeTreeMount", prefix, key, entriesJSON) })
+}
+
+// StoreTreeUnmount takes away a tree StoreTreeMount showed at prefix.
+func StoreTreeUnmount(prefix string) error {
+	proc, err := procJS()
+	if err != nil {
+		return err
+	}
+	if proc.Get("storeTreeUnmount").Type() != js.TypeFunction {
+		return nil
+	}
+	return jsCall(func() { proc.Call("storeTreeUnmount", prefix) })
+}
+
+// jsCall runs f, returning a JS exception it throws as an error.
+func jsCall(f func()) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if je, ok := r.(js.Error); ok {
+				err = je
+				return
+			}
+			panic(r)
+		}
+	}()
+	f()
+	return nil
+}
+
 // StorePersist asks the browser to keep the store through storage pressure
 // and reports whether it will. Without it the browser may clear the store,
 // and a program then has to be fetched again.

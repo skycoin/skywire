@@ -18,10 +18,12 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/0magnet/gio/gpu/glimage"
 	"github.com/0magnet/gio/gpu/internal/driver"
 	"github.com/0magnet/gio/internal/byteslice"
 	"github.com/0magnet/gio/internal/f32"
 	"github.com/0magnet/gio/internal/f32color"
+	"github.com/0magnet/gio/internal/gl"
 	"github.com/0magnet/gio/internal/ops"
 	"github.com/0magnet/gio/internal/scene"
 	"github.com/0magnet/gio/internal/stroke"
@@ -66,6 +68,8 @@ type renderer struct {
 	intersections packer
 	layers        packer
 	layerFBOs     fboSet
+	// frames counts the frames drawn, from 1.
+	frames uint64
 }
 
 type drawOps struct {
@@ -256,6 +260,8 @@ type resource interface {
 type texture struct {
 	src *image.RGBA
 	tex driver.Texture
+	// drawn is the frame an external image was last drawn in.
+	drawn uint64
 }
 
 type blitter struct {
@@ -399,6 +405,7 @@ func (g *gpu) frame(target RenderTarget) error {
 	viewport := g.renderer.blitter.viewport
 	defFBO := g.ctx.BeginFrame(target, g.drawOps.clear, viewport)
 	defer g.ctx.EndFrame()
+	g.renderer.frames++
 	g.drawOps.buildPaths(g.ctx)
 	for _, img := range g.drawOps.imageOps {
 		expandPathOp(img.path, img.clip)
@@ -448,6 +455,9 @@ func (g *gpu) Profile() string {
 }
 
 func (r *renderer) texHandle(cache *textureCache, data imageOpData) driver.Texture {
+	if d, ok := data.handle.(glimage.Drawer); ok {
+		return r.externalTexture(cache, data, d)
+	}
 	key := textureCacheKey{
 		filter: data.filter,
 		handle: data.handle,
@@ -1590,4 +1600,45 @@ func newShaders(ctx driver.Device, vsrc, fsrc shader.Sources) (vert driver.Verte
 		vert.Release()
 	}
 	return
+}
+
+// externalTexture is the texture of an external image op, drawn by d once
+// in each frame it is painted in.
+func (r *renderer) externalTexture(cache *textureCache, data imageOpData, d glimage.Drawer) driver.Texture {
+	key := textureCacheKey{filter: data.filter, handle: data.handle}
+	size := data.src.Bounds().Size()
+	var tex *texture
+	if t, exists := cache.get(key); exists {
+		tex = t.(*texture)
+		if tex.tex != nil && tex.src.Bounds().Size() != size {
+			tex.tex.Release()
+			tex.tex = nil
+		}
+		tex.src = data.src
+	} else {
+		tex = &texture{src: data.src}
+		cache.put(key, tex)
+	}
+	if tex.tex == nil {
+		handle, err := r.ctx.NewTexture(driver.TextureFormatSRGBA, size.X, size.Y,
+			driver.FilterLinear, driver.FilterLinear,
+			driver.BufferBindingTexture|driver.BufferBindingFramebuffer)
+		if err != nil {
+			panic(err)
+		}
+		tex.tex = handle
+		tex.drawn = 0
+	}
+	if tex.drawn == r.frames {
+		return tex.tex
+	}
+	tex.drawn = r.frames
+	if dev, ok := r.ctx.(driver.GLDevice); ok && dev.GLES3() {
+		dev.TextureDrawGL(tex.tex, func(f *gl.Functions, fbo gl.Framebuffer) {
+			d.DrawGL(f, fbo, size)
+		})
+	} else if fb, ok := d.(glimage.Fallback); ok {
+		fb.DrawGLUnavailable()
+	}
+	return tex.tex
 }

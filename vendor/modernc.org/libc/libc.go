@@ -1012,6 +1012,34 @@ func X__builtin_isnan(t *TLS, x float64) int32 {
 	return Bool32(math.IsNaN(x))
 }
 
+// The illumos <math.h> defines signbit(x) as __builtin_signbit(x) != 0 for
+// every floating type.
+//
+// cc/v4 declares no __builtin_signbit*, so a call passes its argument promoted
+// to double: X__builtin_signbitf takes a float64 too. The promotion keeps the
+// sign.
+
+func X__builtin_signbit(t *TLS, x float64) int32 {
+	if __ccgo_strace {
+		trc("t=%v x=%v, (%v:)", t, x, origin(2))
+	}
+	return int32(math.Float64bits(x) >> 63)
+}
+
+func X__builtin_signbitf(t *TLS, x float64) int32 {
+	if __ccgo_strace {
+		trc("t=%v x=%v, (%v:)", t, x, origin(2))
+	}
+	return int32(math.Float64bits(x) >> 63)
+}
+
+func X__builtin_signbitl(t *TLS, x float64) int32 {
+	if __ccgo_strace {
+		trc("t=%v x=%v, (%v:)", t, x, origin(2))
+	}
+	return int32(math.Float64bits(x) >> 63)
+}
+
 func X__builtin_llabs(tls *TLS, a int64) int64 {
 	if __ccgo_strace {
 		trc("tls=%v a=%v, (%v:)", tls, a, origin(2))

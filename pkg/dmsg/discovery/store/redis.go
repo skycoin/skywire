@@ -519,11 +519,34 @@ func (r *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 	return err
 }
 
+// uptimeOnlineKeysHistory returns the online set keys for each day of the
+// history window, today first.
+func uptimeOnlineKeysHistory(now time.Time) []string {
+	keys := make([]string, 0, uptimeHistoryDays)
+	for i := range uptimeHistoryDays {
+		keys = append(keys, uptimeOnlineKey(now.AddDate(0, 0, -i).Format("2006-01-02")))
+	}
+	return keys
+}
+
+// versionLatest returns the version from the visor's most recent heartbeat
+// in the history window, or "" when it sent none.
+func (r *redisStore) versionLatest(ctx context.Context, pkHex string, now time.Time) string {
+	for i := range uptimeHistoryDays {
+		v, err := r.client.HGet(ctx, uptimeKey(pkHex, now.AddDate(0, 0, -i).Format("2006-01-02")), "version").Result()
+		if err == nil && v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func (r *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline bool) ([]VisorSummary, error) {
 	now := time.Now().UTC()
-	today := now.Format("2006-01-02")
 
-	heartbeatVisors, err := r.client.SMembers(ctx, uptimeOnlineKey(today)).Result()
+	// Every visor seen in the history window, so one that is offline now still
+	// shows the days it was up. The reward run reads yesterday after midnight.
+	heartbeatVisors, err := r.client.SUnion(ctx, uptimeOnlineKeysHistory(now)...).Result()
 	if err != nil {
 		heartbeatVisors = nil
 	}
@@ -547,14 +570,7 @@ func (r *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 			online = true
 		}
 
-		version := ""
-		key := uptimeKey(pkHex, today)
-		vals, err := r.client.HMGet(ctx, key, "version").Result()
-		if err == nil && len(vals) >= 1 {
-			if v, ok := vals[0].(string); ok {
-				version = v
-			}
-		}
+		version := r.versionLatest(ctx, pkHex, now)
 
 		summary := VisorSummary{
 			PK:      pk,
@@ -681,68 +697,4 @@ func (r *redisStore) Inbox(ctx context.Context, pk cipher.PubKey) ([]byte, error
 		return nil, disc.ErrUnexpected
 	}
 	return b, nil
-}
-
-func pqBindingKey(pk cipher.PubKey) string { return "pqbinding:" + pk.Hex() }
-
-// PQBinding implements Storer.
-func (r *redisStore) PQBinding(ctx context.Context, pk cipher.PubKey) ([]byte, error) {
-	b, err := r.client.Get(ctx, pqBindingKey(pk)).Bytes()
-	if err == redis.Nil {
-		return nil, disc.ErrKeyNotFound
-	}
-	if err != nil {
-		return nil, disc.ErrUnexpected
-	}
-	return b, nil
-}
-
-// PQBindingSetFirst implements Storer. SETNX makes the first writer win
-// across replicas sharing one redis.
-func (r *redisStore) PQBindingSetFirst(ctx context.Context, pk cipher.PubKey, record []byte) ([]byte, error) {
-	set, err := r.client.SetNX(ctx, pqBindingKey(pk), record, 0).Result()
-	if err != nil {
-		log.WithError(err).Error("Failed to set pq binding in redis")
-		return nil, disc.ErrUnexpected
-	}
-	if set {
-		return record, nil
-	}
-	return r.PQBinding(ctx, pk)
-}
-
-func pqBindingHistoryKey(pk cipher.PubKey) string { return "pqbinding-history:" + pk.Hex() }
-
-// pqBindingReplaceScript swaps the stored binding only while it still holds
-// the one the rebind was checked against, and logs the rebind in the same step,
-// so of two concurrent rebinds exactly one wins.
-var pqBindingReplaceScript = redis.NewScript(`
-if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-redis.call('SET', KEYS[1], ARGV[2])
-redis.call('RPUSH', KEYS[2], ARGV[3])
-return 1
-`)
-
-// PQBindingReplace implements Storer.
-func (r *redisStore) PQBindingReplace(ctx context.Context, pk cipher.PubKey, current, next, record []byte) (bool, error) {
-	n, err := pqBindingReplaceScript.Run(ctx, r.client,
-		[]string{pqBindingKey(pk), pqBindingHistoryKey(pk)}, current, next, record).Int()
-	if err != nil {
-		log.WithError(err).Error("Failed to replace pq binding in redis")
-		return false, disc.ErrUnexpected
-	}
-	return n == 1, nil
-}
-
-// PQBindingHistory implements Storer.
-func (r *redisStore) PQBindingHistory(ctx context.Context, pk cipher.PubKey) ([][]byte, error) {
-	items, err := r.client.LRange(ctx, pqBindingHistoryKey(pk), 0, -1).Result()
-	if err != nil {
-		return nil, disc.ErrUnexpected
-	}
-	out := make([][]byte, len(items))
-	for i, s := range items {
-		out[i] = []byte(s)
-	}
-	return out, nil
 }

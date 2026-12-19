@@ -8,18 +8,337 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
-A visor now has a post-quantum identity and publishes it in its dmsg
-discovery entry (docs/design/pq-identity.md, Phase 1). The seeds live in
-the config as `pq_seeds`, next to `sk`, and regenerating the config keeps
-them. An offline recovery key is written once to `pq-recovery.json`. The
-binding has no timestamp, so the same config always gives the same
-binding, and it carries an ML-DSA self-signature. dmsg discovery keeps
-the first binding for each key and replaces it only through
-`skywire cli visor pq rebind --recovery <file>`, which is signed by the
-recovery key. `skywire cli visor pq binding`, `pq check <pk>` and
-`pq history <pk>` show and verify bindings. A visor's dmsg entry update is
-no longer refused once as out of sequence before its retry.
-Operators: move `pq-recovery.json` to offline storage after upgrading.
+## 1.3.132
+
+The Android app keyboard no longer restarts when Backspace is pressed,
+which lost letters typed right after it (#6703).
+
+## 1.3.131
+
+`skywire cli ut` says so when a visor is not in the uptime tracker list
+instead of failing (#6700).
+
+A pty fs mount keeps several writes in flight, so copying a large file
+to a peer over a slow link is much faster (#6701).
+
+## 1.3.130
+
+A skynet dial to a phone now tries stcpr and sudph at once, and falls
+back to routing through other visors when no direct transport comes up
+in time, instead of failing (#6697).
+
+The Android document provider mount reads ahead on sequential reads, so
+large files open faster over a slow link (#6698).
+
+## 1.3.129
+
+Idle visors use much less battery. The router and transport manager no
+longer wake every second with nothing to do (#6681), the dmsg tracker
+pings only trackers that someone reads (#6680), and the address resolver
+bindings feed is released 15 minutes after the last lookup (#6683). A
+visor that is not public and does not autoconnect refuses automatic
+inbound webrtc transports (#6682). It still starts sudph at boot, so
+other visors can open a direct transport to a phone and skynet mounts to
+a phone no longer fall back to dmsg (#6689).
+
+The adaptive routing preset is steadier. Pooled tunnels get the policy
+tick (#6688), the adaptive reserve of pooled tunnels is capped, and a
+leg that is needed to reach the floor is born active (#6685). Rotation
+legs are planned at the group's own hop length, a missing sequence is
+resent on every ready leg in turn, and a new leg is not pruned before it
+has a baseline sample (#6688). A TinyGo visor now runs the embedded
+presets natively, so preset:adaptive works there (#6684).
+
+Reading from a Linux `pty fs mount` over a slow link is faster. The file
+handle reads ahead on sequential reads, up to 8 MiB (#6686, #6687).
+`--persist` now saves `local_user` for every form, so a saved mount no
+longer comes up as root and fails with permission denied (#6691). The
+visor unmounts a pty fs mount when its saved entry stops, so a dead
+mount no longer stays behind with EIO (#6692, #6677).
+
+The skychat profile popover stays inside the chat panel and scrolls, so
+the QR code is no longer cut off (#6694).
+
+## 1.3.128
+
+Copying into a Linux `pty fs mount` is much faster. Writes now go out
+without waiting for each ack, FUSE writes can be 1 MiB, files report a
+1 MiB block size, and fsync no longer fails. A 64 MiB copy into the
+mount at 20 ms round trip took 44.6 s before and 2.4 s after. The mount
+prints the transport it went over, and the visor logs the path of each
+pty bridge stream and saved mount (#6674).
+
+The Android documents provider now refreshes the folder listing after a
+delete, rename, create or write, so a deleted or renamed file no longer
+stays listed (#6675).
+
+## 1.3.127
+
+An Android 10 phone can now share its storage over a pty fs mount. The
+app manifest sets requestLegacyExternalStorage, and below Android 11
+the app asks for the storage permission at start, as does `skywire
+android files-access`. When the phone still may not list its shared
+storage, pty fs mount and the documents provider fall back to the
+peer's working folder and say why (#6672).
+
+## 1.3.126
+
+The Android app no longer closes itself on Android 10 and 11. At start
+and on `pty exec` Go called pidfd_open, which seccomp kills before
+Android 12. The visor now skips the pid 0 lines that in-process apps
+leave in apps-pid.txt, turns pidfd off on Android, and sets the shell
+PATH when the app has none, so `pty exec` of a bare name works (#6668).
+
+The first start "All files access" prompt now runs only on Android 11
+and later. On Android 10 it opened App info and left the app (#6666).
+
+Browsing a phone mounted with a remote root of `/` from another phone's
+Files app now shows its shared storage, `/storage/emulated/0`, as `pty
+fs mount` on Linux already did (#6667).
+
+A mount that cannot be listed now shows the reason in the system
+picker instead of "Content can't be loaded", and a refused `pty fs
+mount` names the pty whitelist first (#6669).
+
+## 1.3.125
+
+A pty fs mount to a peer on the same LAN, such as a phone on the same
+WiFi, now uses a direct transport. The skynet pty dial sets up its direct
+transport within its time bound, tries the same-LAN path first, then
+stcpr and sudph, asking the address resolver as `tp add` does. A dial
+that fails reports the transport error instead of "context canceled"
+(#6664).
+
+With `routing.policy_per_dial = preset:adaptive` set visor wide, the
+visor's own skynet dials are no longer refused with "avoid direct
+transport". dmsg over skynet, deployment services over skynet, the
+resolver and the rpc bridge used to fall back to dmsg servers. The
+policy now steers only a named app's direct hop (#6662).
+
+`skywire cli pty exec` honours `--rpc`, and the `--rpc` default of `pty
+list`, `start` and `exec` honours `SKYWIRE_RPC` (#6663).
+
+## 1.3.124
+
+Skynet comes first in more places. `skywire cli pty start`, `dmsg scp`,
+`dmsg cat`, the visor's deployment service fetches, `.dmsg` browsing and
+the new `--via auto://<pk>` try a skynet transport for up to 5 seconds and
+then use dmsg (#6655, #6656, #6658, #6659, #6660). A skynet forward falls
+back to dmsg when no skynet route comes up (#6649).
+
+A `.dmsg` site opened through the visor's browse origin now goes over a
+skynet transport to the peer, or through a visor that has one, before
+it uses a dmsg server. DmsgHTTP and the other users of that dialer now
+give up on skynet for a peer after 5 seconds instead of 20, and skip
+it for a minute after a timeout. A request to the visor's own key is
+served in process (#6659).
+
+`skywire cli --via auto://<pk>` reaches a remote visor over skynet when
+it answers within 5 seconds, and over dmsg otherwise. `dmsg://` and
+`skynet://` keep their meaning. The skynet try that `--via dmsg://`
+makes before its dmsg stream now gives up after 5 seconds, as DmsgHTTP
+does (#6660).
+
+The visor's hourly conf service refresh, its reward survey push and the
+hypervisor's network view now reach their deployment service over a
+skynet transport to the service's host when there is one, as DmsgHTTP
+does, and use dmsg otherwise. They used dmsg only (#6658).
+
+`skywire cli dmsg scp` and `dmsg cat` now try skynet first. Their
+default auto asked the local visor for a dmsg stream. It now asks the
+visor to try skynet for up to 5 seconds and then dmsg. A visor that
+predates this gets the old dmsg request. `dmsg cat --verbose` shows
+which path carried the stream (#6656).
+
+`skywire cli pty start` takes `--transport skynet`. Its default auto
+tries skynet first, as before, but now gives up on skynet after 5
+seconds and uses dmsg, where it could wait much longer. `pty start
+--remote-user` now honors `--rpc` (#6655).
+
+A skynet forward falls back to dmsg. `skywire cli skynet start` takes
+`--transport auto|skynet|dmsg`, and auto, the default, sends a connection
+over dmsg when no skynet route comes up within 5 seconds, as happens behind
+double NAT. `skynet srv` now serves its ports over dmsg too and enforces
+its `--whitelist`, which it used to ignore, on both paths. `skynet status`
+and status.skywire show which path the connections took (#6649).
+
+Contacts are names in the resolving proxies, SkyDNS and the desk browser.
+A contact named myhomeserver with one skywire key is myhomeserver.dmsg and
+myhomeserver.skynet, and `skywire cli contacts set myhomeserver --service
+jellyfin=8096` makes jellyfin.myhomeserver.dmsg reach port 8096. The names
+stay on the visor, and home.skynet lists them for its own user (#6648).
+
+Browsing a pty fs mount in the Android Files app no longer shows "Skywire
+is not responding". Provider calls now finish within the Files app's 20
+second limit, and a stalled session no longer wedges the mount (#6654).
+A mount that falls back from skynet to dmsg logs the skynet error at Info
+(#6657).
+
+A visor no longer logs "Closing conn from untrusted setup node" for its own
+setup port self probe or for a managed visor's probe. A connection closed
+without writing is logged at debug as a probe (#6653).
+
+The skychat app serves the same chat page as the hypervisor chat tab, and
+the old standalone page is gone. The page gained file sending with drop
+and paste, export and import, a new contact form, browser notifications,
+pairing with QR codes, voice and video messages, ringback tones, the room
+catalog and the call log (#6638, #6639, #6640, #6645). Without `--persist`
+skychat keeps history in memory (#6642). A group file whose extension has
+capitals is found again (#6644).
+
+The hypervisor routing tab draws route groups as the status page's route
+tree, and skynet forwards show their legs in the route groups view and the
+visualizer (#6646, #6650, #6652).
+
+The browser desk shows its boot as a log of steps, reports the real error
+when the visor module cannot compile, and runs go builds in workers so the
+desk stays responsive (#6643, #6647, #6651).
+
+## 1.3.123
+
+The Android app no longer loses typed letters. Some keyboards, such as
+Baidu Input, read the text around the cursor before each key and wait for
+the app to answer. The app answered only between frames, and the keyboard
+dropped the keys typed while it waited. The app now answers those reads on
+a thread of its own (#6635).
+
+An upgrade no longer resets settings changed while the visor runs. The
+transport ports, dmsg server and local relay settings, hypervisor
+addresses, public visor limits, stun servers, WS peers and app autostart
+are now saved to skywire.conf, and config gen keeps the operator key
+lists. A new test fails when a setting can be changed at runtime but would
+be lost on the next autoconfig (#6634).
+
+The browser desk installs packages. websh install takes a package
+manifest, mounts the package at /usr/lib/NAME and links its programs into
+/usr/bin, which replaces /usr/local/bin. The first package is the Go
+toolchain (#6636).
+
+## 1.3.122
+
+This release fixes more problems that testers reported with phone mounts
+and the Android app.
+
+A PC mount of a phone could hang, so that ls never returned while the
+mount still showed as mounted. The mount now gives up on a peer that sends
+nothing for 30 seconds and connects again. A mount of / on a phone opens
+the phone's shared storage, because Android does not let an app list /
+(#6632).
+
+A saved mount that started over a skynet route stayed on it, which was as
+slow as dmsg. It now moves to the direct transport once there is one, and
+the phone's Files app shows the transport before the key, so it is not cut
+off (#6630, #6631).
+
+In the Android app, a remote terminal can run the skywire command (#6627).
+The transport port setting now survives an upgrade (#6628). A race in the
+in-process command runner that failed a test is fixed (#6629).
+
+## 1.3.121
+
+This release fixes the problems that testers reported on the Android app
+and on phone mounts.
+
+A pty fs mount between a phone and a PC is much faster. The phone now
+batches writes up to 1 MB and reads ahead, so a copy needs far fewer
+round trips (#6619). A mount that fell back to dmsg at startup used to
+stay there. Now it retries skynet every 30 seconds and moves over, and
+the phone's Files app shows whether a mount runs over skynet or dmsg
+(#6621). A mount reports its disk space, so file managers can create
+files on it (#6614). The dashboard's mount form accepts a plain name
+such as pc (#6624).
+
+In the Android app, Ctrl+C stops a visor that runs in a tab, and closing
+the tab stops it. Its output no longer appears in another tab. The shell
+keeps its command history across restarts. The app asks for access to all
+files, so a PC can see the phone's files over a mount. Pinch zoom in the
+terminal is calmer (#6625).
+
+The Linux build runs in Termux. It no longer crashes on Android's system
+call filter, and it lists network interfaces without netlink (#6622,
+#6623). DNS lookups in Termux still fail with this build.
+
+The hypervisor's visor list shows a round trip for each visor. It used
+to time one shared connection, so several visors showed the same value.
+A visor with no fresh sample shows "measuring" (#6620).
+
+A generated dmsg server config starts without edits (#6615, #6616). A
+standalone skychat group shows as one group in the web page (#6617,
+#6618). In skychat a file card whose bytes are missing has a fetch button
+(#6611), and the dashboard chat shows stored room history and scrolls
+freely on a phone (#6610). The mesh browser shows a site's own error page
+(#6613).
+
+The webrtc fork moves to upstream v4.2.30 (#6612). Skycoin moves to a
+version whose wallet pending bar counts only the wallet's own transactions
+(#6609). Docker images build with Go 1.27.5 (#6607). CI runs the whole
+tree as 386 on every push (#6606, #6608).
+
+## 1.3.120
+
+Visors on 32-bit ARM start again. Since v1.3.118 they stopped at startup
+with "panic: unaligned 64-bit atomic operation" in the bbolt database
+library, which kept a 64-bit counter off an 8-byte boundary on 32-bit
+platforms. The crash stopped Raspberry Pi boards on the 32-bit Raspberry Pi OS.
+The bbolt fork now keeps the counter aligned and tests for it (#6603).
+
+An operator can limit a whitelisted pty key to file access in one folder,
+and the key can run as another local user (#6591, #6592, #6593, #6594, #6595).
+A saved pty fs mount is open to local users, and its files belong to the
+user who mounted it (#6584, #6585, #6586).
+
+The dashboard sets the transport port beside the public switch, and it
+names the port to forward on the router (#6599). The VPN server changes
+in every form of the --srv setting (#6587). The VPN client adds no direct
+route for an IPv6 address, and it removes the routes it already added
+when one fails (#6589, #6590).
+
+In skychat a history page requests the pictures it shows (#6600). The
+Telegram bridge waits for the whole attachment before it relays one. It
+redials the visor after a name lookup finds the connection shut down
+(#6601, #6602).
+
+This release updates all Go modules and moves to webtransport-go v0.14
+(#6597, #6598). The README now uses plain sentences (#6596).
+
+## 1.3.119
+
+The VPN client starts again on a visor with many transports. The client
+gets one environment variable per transport remote IP, and the app's
+PROC_CONFIG variable copied all of them into one string. On a public visor
+with about 1700 transports that string passed the kernel's 128 KiB limit,
+and since the client runs in the visor's process every exec from the visor
+failed with "argument list too long". PROC_CONFIG no longer carries them.
+On Linux the client also reads the default gateway from /proc/net/route
+instead of running `ip r` through a shell. Remaining shell-outs are listed
+in #6581.
+
+In the Android app's terminal a held Backspace repeats, the on-screen
+keyboard comes up only on a tap instead of on every touch, and a long press
+selects the word under the finger with a handle at each end and the
+Copy and Paste menu above it, as in Termux.
+
+The hypervisor dashboard tour follows the UI language, and a Chinese tour
+is added.
+
+TinyGo builds for linux/386 are back, after kcp-go stopped pulling in
+assembly TinyGo cannot link.
+
+## 1.3.118
+
+The Angular hypervisor UI, wallet and explorer are removed, and ui2 is the
+only hypervisor UI. A visor can mount a peer's filesystem over skynet, and
+the Android Files app shows those mounts. CX programs in the wasm desk run
+in a worker, so a loop no longer freezes the desk, and agent-server runs in
+the visor as an in-process app. A visor redials its hypervisor after a hung
+RPC call or a hypervisor restart, and visor pings no longer go missing or
+negative.
+
+The unreleased post-quantum identity binding (#6567, #6571, #6574) is
+removed. A `pq_seeds` block it left in a config is kept and ignored. A
+visor's dmsg entry update is no longer refused once as out of sequence
+before its retry. `config gen -r` and `config update` keep config keys
+they do not know, and `config update` no longer logs `sk`.
 
 Go dependencies are updated to their latest versions, including the
 0magnet forks and kcp-go v5.7.12.
@@ -164,6 +483,67 @@ Removed hypervisor routes:
 - `GET /api/visors/{pk}/uptime`
 - `GET /api/visors-tree-summary`
 - `GET /assets/scripts/wasm_exec.js` and `GET /assets/scripts/skycoin-lite.wasm` at the root (the built-in wallet serves them under `wallet/pages/`)
+
+-   deps: update go modules  [#6576](https://github.com/skycoin/skywire/pull/6576)
+-   all: remove the post-quantum identity binding  [#6575](https://github.com/skycoin/skywire/pull/6575)
+-   pqbinding, visor, ui2, cli/config: v3 pq binding with SLH-DSA recovery and automatic rebind  [#6574](https://github.com/skycoin/skywire/pull/6574)
+-   visor: dial a saved pty fs mount's dmsg transport over dmsg  [#6573](https://github.com/skycoin/skywire/pull/6573)
+-   pqbinding, visor, dmsg-discovery, cli: deterministic pq binding, seeds in config, rebind  [#6571](https://github.com/skycoin/skywire/pull/6571)
+-   cli/ptyfs: register mount commands without a per-platform init  [#6570](https://github.com/skycoin/skywire/pull/6570)
+-   deps: move xsync to its main branch to fix the tinygo build  [#6569](https://github.com/skycoin/skywire/pull/6569)
+-   cli/ptyfs, ptyfsdocuments, sh: show pty fs mounts in the android Files app  [#6568](https://github.com/skycoin/skywire/pull/6568)
+-   pqbinding, pqidentity, dmsg, visor, cli/visor: bind a post-quantum identity to each visor key  [#6567](https://github.com/skycoin/skywire/pull/6567)
+-   docs: fold prior art recommendations into the pq identity design  [#6566](https://github.com/skycoin/skywire/pull/6566)
+-   docs: add prior art to the post-quantum identity design  [#6565](https://github.com/skycoin/skywire/pull/6565)
+-   visor: do not crash when a saved skynet pty fs mount dials at startup  [#6564](https://github.com/skycoin/skywire/pull/6564)
+-   docs: design post-quantum node identity  [#6563](https://github.com/skycoin/skywire/pull/6563)
+-   wasmhv, visor, deps: run cx programs in a worker so a loop cannot freeze the desk  [#6561](https://github.com/skycoin/skywire/pull/6561)
+-   cli/ptyfs, visor: mount a peer filesystem over skynet  [#6560](https://github.com/skycoin/skywire/pull/6560)
+-   skychat: drop a group message the page already shows  [#6559](https://github.com/skycoin/skywire/pull/6559)
+-   dmsgctrl, dmsgtracker: fix missing and negative visor pings  [#6558](https://github.com/skycoin/skywire/pull/6558)
+-   visor, dmsg: redial a hypervisor past a hung RPC call and soon after it restarts  [#6557](https://github.com/skycoin/skywire/pull/6557)
+-   visor: list each connected hypervisor once in the overview  [#6556](https://github.com/skycoin/skywire/pull/6556)
+-   build, tpviz: rebuild netview and raise the android size budget  [#6555](https://github.com/skycoin/skywire/pull/6555)
+-   all: update go dependencies to their latest versions  [#6554](https://github.com/skycoin/skywire/pull/6554)
+-   deps, visor, cmd/skycoin: bump skycoin past the Angular wallet removal  [#6553](https://github.com/skycoin/skywire/pull/6553)
+-   cli/autoconfig: list LAN URLs only when the hypervisor UI listens on them  [#6552](https://github.com/skycoin/skywire/pull/6552)
+-   cli/sh, logging: show the process's own stdout and stderr in the window  [#6551](https://github.com/skycoin/skywire/pull/6551)
+-   deps, cli/sh: window icon, tab close buttons, ask before closing  [#6550](https://github.com/skycoin/skywire/pull/6550)
+-   visor, httputil, cmdutil: send visor request and server logs to the visor's log output  [#6549](https://github.com/skycoin/skywire/pull/6549)
+-   deps: bump skycoin for the explorer --files-folder branding  [#6548](https://github.com/skycoin/skywire/pull/6548)
+-   deps: bump gio and progterm for Termux style keys in the Android app  [#6547](https://github.com/skycoin/skywire/pull/6547)
+-   scripts: run the dev visor in the Gio window when ./local/visor-window exists  [#6546](https://github.com/skycoin/skywire/pull/6546)
+-   skychat/call, app/appserver: fix two flaky tests on develop  [#6545](https://github.com/skycoin/skywire/pull/6545)
+-   visor/ui2: give the chat height a vh fallback for older browsers  [#6544](https://github.com/skycoin/skywire/pull/6544)
+-   deps: bump skycoin to drop the Angular explorer  [#6543](https://github.com/skycoin/skywire/pull/6543)
+-   cli/config: set USERPROFILE too in the identity tests  [#6542](https://github.com/skycoin/skywire/pull/6542)
+-   cli/config: find the home config when no -i is given  [#6541](https://github.com/skycoin/skywire/pull/6541)
+-   vpn: restore the tun address before adding the client's gateway route  [#6540](https://github.com/skycoin/skywire/pull/6540)
+-   all: remove the Angular UI scripts and update the docs  [#6539](https://github.com/skycoin/skywire/pull/6539)
+-   visor, ui2: remove the Angular hypervisor UI  [#6538](https://github.com/skycoin/skywire/pull/6538)
+-   visor: sync the committed UI bundle's translations  [#6537](https://github.com/skycoin/skywire/pull/6537)
+-   hypervisorui: drop the removed ui2 classic keys from zh_base.json  [#6536](https://github.com/skycoin/skywire/pull/6536)
+-   visor, ui2: remove the fallbacks to the Angular UI  [#6535](https://github.com/skycoin/skywire/pull/6535)
+-   docs: point the reward xpub guide at the ui2 wallet  [#6534](https://github.com/skycoin/skywire/pull/6534)
+-   visor, cli, autoconfig, hvinspect: point the remaining callers at ui2  [#6533](https://github.com/skycoin/skywire/pull/6533)
+-   browseui, deskhost, visor: open ui2 in the desk windows  [#6532](https://github.com/skycoin/skywire/pull/6532)
+-   visor: expect the vpn tab on a browser tab hypervisor in TestUI2WasmTabs  [#6531](https://github.com/skycoin/skywire/pull/6531)
+-   visor/ui2, deskhost: rewrite the dashboard tour for ui2  [#6530](https://github.com/skycoin/skywire/pull/6530)
+-   hypervisorui, visor/ui2: show the vpn tab for a visor in a browser tab  [#6529](https://github.com/skycoin/skywire/pull/6529)
+-   deskhost: update websh so tab completion no longer freezes the desk terminal  [#6528](https://github.com/skycoin/skywire/pull/6528)
+-   hypervisorui: load the vpn page under the desk's path prefix  [#6527](https://github.com/skycoin/skywire/pull/6527)
+-   visor/ui2: offer remove only for apps the operator added  [#6525](https://github.com/skycoin/skywire/pull/6525)
+-   skychat: list the most recent chat first  [#6524](https://github.com/skycoin/skywire/pull/6524)
+-   skychat, visor/ui2: play videos in the chat tab, fix group history  [#6523](https://github.com/skycoin/skywire/pull/6523)
+-   visor/ui2: show saved avatars in the chat tab  [#6522](https://github.com/skycoin/skywire/pull/6522)
+-   go.mod: bump skycoin-cx-agents for the security fixes and the CX logo  [#6521](https://github.com/skycoin/skywire/pull/6521)
+-   pty, visor: run pty start through the visor RPC port  [#6520](https://github.com/skycoin/skywire/pull/6520)
+-   visor: give a restarted vpn-client its vpn env  [#6518](https://github.com/skycoin/skywire/pull/6518)
+-   visor/ui2, hypervisorui: link skychat, vpn, skydex and wallet apps  [#6517](https://github.com/skycoin/skywire/pull/6517)
+-   hypervisorui: float the label on form fields that have a placeholder  [#6516](https://github.com/skycoin/skywire/pull/6516)
+-   visor, appnet: dial a fresh remote conn per reverse proxy accept  [#6515](https://github.com/skycoin/skywire/pull/6515)
+-   visor/ui2: open the agent-server GUI from the apps list  [#6514](https://github.com/skycoin/skywire/pull/6514)
+-   cx: run agent-server and its web GUI in the visor as the in-process app agent-server  [#6513](https://github.com/skycoin/skywire/pull/6513)
 
 ## 1.3.117
 

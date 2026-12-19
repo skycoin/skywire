@@ -622,8 +622,15 @@ func (c *Client) setupDirectRoutes() error {
 	c.directIPSMu.Lock()
 	defer c.directIPSMu.Unlock()
 
-	for _, ip := range c.directIPs {
-		if err := c.setupDirectRoute(ip); err != nil {
+	for i, ip := range c.directIPs {
+		if err := c.addDirect(ip); err != nil {
+			// Serve returns before it defers removeDirectRoutes, so take
+			// back the routes this call already added.
+			for _, added := range c.directIPs[:i] {
+				if delErr := c.delDirect(added); delErr != nil {
+					c.logger().WithError(delErr).Warnf("Error removing direct route to %s", added)
+				}
+			}
 			return err
 		}
 	}
@@ -631,8 +638,17 @@ func (c *Client) setupDirectRoutes() error {
 	return nil
 }
 
+// directRouteNeeded reports whether ip needs a route around the tunnel. The
+// tunnel takes only IPv4 (ipv4FirstHalfAddr, ipv4SecondHalfAddr), so IPv6
+// already goes directly, and an IPv6 route via an IPv4 gateway is refused.
+func directRouteNeeded(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.Is4() && !ip.IsLoopback()
+}
+
 func (c *Client) setupDirectRoute(ip netip.Addr) error {
-	if !ip.IsLoopback() {
+	if directRouteNeeded(ip) {
+		ip = ip.Unmap()
 		c.logger().Infof("Adding direct route to %s, via %s", ip.String(), c.defaultGateway.String())
 		if err := c.AddRoute(ip.String()+directRouteNetmaskCIDR, c.defaultGateway.String()); err != nil {
 			return fmt.Errorf("error adding direct route to %s: %w", ip.String(), err)
@@ -643,7 +659,8 @@ func (c *Client) setupDirectRoute(ip netip.Addr) error {
 }
 
 func (c *Client) removeDirectRoute(ip netip.Addr) error {
-	if !ip.IsLoopback() {
+	if directRouteNeeded(ip) {
+		ip = ip.Unmap()
 		c.logger().Infof("Removing direct route to %s", ip.String())
 		if err := c.DeleteRoute(ip.String()+directRouteNetmaskCIDR, c.defaultGateway.String()); err != nil {
 			return err

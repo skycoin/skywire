@@ -3,31 +3,33 @@
 package winbox
 
 import (
-	"fmt"
-	"math"
 	"strings"
 	"syscall/js"
 	"time"
+
+	"github.com/0magnet/winbox-go/wm"
 )
 
 var (
-	stackMin []*WinBox
-	stackWin []*WinBox
-
 	body          js.Value
-	idCounter     int
-	indexCounter  = 10
-	isFullscreen  *WinBox
 	prefixRequest string
 	prefixExit    string
-	rootW, rootH  float64
 	windowClicked bool
 )
 
 // Stack returns all open windows in stacking order (last = topmost).
 func Stack() []*WinBox {
-	return stackWin
+	out := make([]*WinBox, 0, len(mgr.Stack()))
+	for _, c := range mgr.Stack() {
+		if w, ok := c.Host.(*WinBox); ok {
+			out = append(out, w)
+		}
+	}
+	return out
 }
+
+// Manager returns the window manager behind every window on the page.
+func Manager() *wm.Manager { return mgr }
 
 func setup() {
 	body = document.Get("body")
@@ -63,15 +65,10 @@ func setup() {
 	}
 
 	addListener(window, "resize", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
-		initRoot()
-		// updateDocks re-places the docks against the new viewport and calls
-		// updateMinStack itself; with nothing docked it is the bare
-		// updateMinStack the original does here and nothing more.
-		if len(stackDock) > 0 {
-			updateDocks()
-		} else {
-			updateMinStack()
-		}
+		doc := document.Get("documentElement")
+		pushAll()
+		mgr.SetViewport(doc.Get("clientWidth").Float(), doc.Get("clientHeight").Float())
+		pullAll()
 		return nil
 	}), js.Undefined())
 
@@ -85,11 +82,9 @@ func setup() {
 
 	addListener(body, "mousedown", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
 		if !windowClicked {
-			for i := len(stackWin) - 1; i >= 0; i-- {
-				lastFocus := stackWin[i]
-				if lastFocus.Focused {
-					lastFocus.Blur()
-					break
+			if f := mgr.Focused(); f != nil {
+				if w, ok := f.Host.(*WinBox); ok {
+					w.Blur()
 				}
 			}
 		}
@@ -99,54 +94,33 @@ func setup() {
 	initRoot()
 }
 
+// initRoot reads the viewport size without re-placing anything.
 func initRoot() {
 	doc := document.Get("documentElement")
-	rootW = doc.Get("clientWidth").Float()
-	rootH = doc.Get("clientHeight").Float()
+	mgr.Width = doc.Get("clientWidth").Float()
+	mgr.Height = doc.Get("clientHeight").Float()
 }
 
 func register(w *WinBox) {
-	addWindowListener(w, "drag")
-	addWindowListener(w, "n")
-	addWindowListener(w, "s")
-	addWindowListener(w, "w")
-	addWindowListener(w, "e")
-	addWindowListener(w, "nw")
-	addWindowListener(w, "ne")
-	addWindowListener(w, "se")
-	addWindowListener(w, "sw")
+	for _, p := range []wm.Part{wm.PartTitle, wm.PartN, wm.PartS, wm.PartW, wm.PartE, wm.PartNW, wm.PartNE, wm.PartSE, wm.PartSW} {
+		addWindowListener(w, p)
+	}
 
-	w.listen(getByClass(w.DOM, "wb-min"), "click", func(event js.Value) {
-		preventEvent(event, false)
-		if w.Min {
-			w.Restore().Focus()
-		} else {
-			w.Minimize()
-		}
-	}, js.Undefined())
-
-	w.listen(getByClass(w.DOM, "wb-max"), "click", func(event js.Value) {
-		preventEvent(event, false)
-		if w.Max {
-			w.Restore().Focus()
-		} else {
-			w.Maximize().Focus()
-		}
-	}, js.Undefined())
+	for _, p := range []wm.Part{wm.PartMin, wm.PartMax, wm.PartClose} {
+		w.listen(getByClass(w.DOM, "wb-"+p.String()), "click", func(event js.Value) {
+			preventEvent(event, false)
+			w.run(func(c *wm.Window) { c.Click(p) })
+		}, js.Undefined())
+	}
 
 	if prefixRequest != "" {
 		w.listen(getByClass(w.DOM, "wb-full"), "click", func(event js.Value) {
 			preventEvent(event, false)
-			w.Fullscreen().Focus()
+			w.run(func(c *wm.Window) { c.Click(wm.PartFull) })
 		}, js.Undefined())
 	} else {
 		w.AddClass("no-full")
 	}
-
-	w.listen(getByClass(w.DOM, "wb-close"), "click", func(event js.Value) {
-		preventEvent(event, false)
-		w.Close(false)
-	}, js.Undefined())
 
 	w.listen(w.DOM, "mousedown", func(event js.Value) {
 		windowClicked = true
@@ -174,62 +148,16 @@ func (w *WinBox) listen(node js.Value, event string, fn func(event js.Value), op
 	addListener(node, event, f, opt)
 }
 
-func removeMinStack(w *WinBox) {
-	for i, s := range stackMin {
-		if s == w {
-			stackMin = append(stackMin[:i], stackMin[i+1:]...)
-			break
-		}
-	}
-	updateMinStack()
-	w.RemoveClass("min")
-	w.Min = false
-	w.DOM.Set("title", "")
-}
-
-func updateMinStack() {
-	splitscreenIndex := map[string]float64{}
-	splitscreenLength := map[string]float64{}
-
-	for _, w := range stackMin {
-		key := fmt.Sprintf("%v:%v", w.Left, w.Top)
-		splitscreenLength[key]++
-	}
-
-	// Along the bottom of the area the docks leave, not of the raw viewport, so
-	// minimized windows stack above a bottom dock instead of underneath it.
-	// With nothing docked cx and cy are zero and cw/ch are the viewport, which
-	// is the original's arithmetic unchanged.
-	cx, cy, cw, ch := dockContentBox()
-
-	for _, w := range stackMin {
-		key := fmt.Sprintf("%v:%v", w.Left, w.Top)
-		width := math.Min((cw-w.Left-w.Right)/splitscreenLength[key], 250)
-		w.resizeRaw(math.Trunc(width+1), w.Header)
-		w.moveRaw(math.Trunc(cx+w.Left+splitscreenIndex[key]*width), cy+ch-w.Bottom-w.Header)
-		splitscreenIndex[key]++
-	}
-}
-
-func focusNext() {
-	for i := len(stackWin) - 1; i >= 0; i-- {
-		lastFocus := stackWin[i]
-		if !lastFocus.Min {
-			lastFocus.Focus()
-			break
-		}
-	}
-}
-
-func addWindowListener(w *WinBox, dir string) {
-	node := getByClass(w.DOM, "wb-"+dir)
+// addWindowListener wires the title bar or one resize handle to wm: a press
+// starts a grab there, and the window's mousemove and mouseup carry it on
+// and end it.
+func addWindowListener(w *WinBox, part wm.Part) {
+	node := getByClass(w.DOM, "wb-"+part.String())
 	if !node.Truthy() {
 		return
 	}
 
 	var touch bool
-	var x, y float64
-	var dblclickTimer int64
 	var mousemoveFn, mouseupFn js.Func
 
 	mousemoveFn = js.FuncOf(func(this js.Value, args []js.Value) interface{} {
@@ -239,160 +167,17 @@ func addWindowListener(w *WinBox, dir string) {
 		if touch {
 			event = event.Get("touches").Index(0)
 		}
-
-		pageX := event.Get("pageX").Float()
-		pageY := event.Get("pageY").Float()
-		offsetX := pageX - x
-		offsetY := pageY - y
-
-		oldW := w.Width
-		oldH := w.Height
-		oldX := w.X
-		oldY := w.Y
-
-		var resizeW, resizeH, moveX, moveY bool
-
-		// A docked window answers the pointer differently: its one live handle
-		// sets the thickness, and dragging its title pulls it off the edge —
-		// the same way dragging a maximized window restores it below.
-		if w.dock != EdgeNone {
-			if dir != "drag" {
-				if dir != dockHandleFor(w.dock) {
-					return nil
-				}
-				// Tracked straight from the pointer rather than through
-				// Width/Height: those still hold the floating geometry Undock
-				// will restore, so deriving a delta from them would resize the
-				// dock to the wrong base and lose the window's old size.
-				switch w.dock {
-				case EdgeTop:
-					w.dockThick += offsetY
-				case EdgeBottom:
-					w.dockThick -= offsetY
-				case EdgeLeft:
-					w.dockThick += offsetX
-				case EdgeRight:
-					w.dockThick -= offsetX
-				case EdgeNone:
-				}
-				w.clampDockThick()
-				updateDocks()
-				x, y = pageX, pageY
-				return nil
-			}
-			w.Undock()
-		}
-
-		if dir == "drag" {
-			if w.HasClass("no-move") {
-				return nil
-			}
-			w.X += offsetX
-			w.Y += offsetY
-			moveX, moveY = true, true
-		} else {
-			switch dir {
-			case "e", "se", "ne":
-				w.Width += offsetX
-				resizeW = true
-			case "w", "sw", "nw":
-				w.X += offsetX
-				w.Width -= offsetX
-				resizeW = true
-				moveX = true
-			}
-			switch dir {
-			case "s", "se", "sw":
-				w.Height += offsetY
-				resizeH = true
-			case "n", "ne", "nw":
-				w.Y += offsetY
-				w.Height -= offsetY
-				resizeH = true
-				moveY = true
-			}
-		}
-
-		// The limit is what the viewport allows now, which is read live and so
-		// follows a zoom or a rotation. A caller's own maximum, if it set one,
-		// applies on top of that.
-		if resizeW {
-			limit := rootW - w.X - w.Right
-			if w.MaxWidth > 0 && w.MaxWidth < limit {
-				limit = w.MaxWidth
-			}
-			w.Width = math.Max(math.Min(w.Width, limit), w.MinWidth)
-			resizeW = w.Width != oldW
-		}
-
-		if resizeH {
-			limit := rootH - w.Y - w.Bottom
-			if w.MaxHeight > 0 && w.MaxHeight < limit {
-				limit = w.MaxHeight
-			}
-			w.Height = math.Max(math.Min(w.Height, limit), w.MinHeight)
-			resizeH = w.Height != oldH
-		}
-
-		if resizeW || resizeH {
-			w.applySize()
-		}
-
-		if moveX {
-			if w.Max {
-				switch {
-				case pageX < rootW/3:
-					w.X = w.Left
-				case pageX > rootW/3*2:
-					w.X = rootW - w.Width - w.Right
-				default:
-					w.X = rootW/2 - w.Width/2
-				}
-				w.X += offsetX
-			}
-
-			high := rootW - w.Width - w.Right
-			low := w.Left
-			if w.Overflow {
-				high = rootW - 30
-				low = 30 - w.Width
-			}
-			w.X = math.Max(math.Min(w.X, high), low)
-			moveX = w.X != oldX
-		}
-
-		if moveY {
-			if w.Max {
-				w.Y = w.Top + offsetY
-			}
-
-			high := rootH - w.Height - w.Bottom
-			if w.Overflow {
-				high = rootH - w.Header
-			}
-			w.Y = math.Max(math.Min(w.Y, high), w.Top)
-			moveY = w.Y != oldY
-		}
-
-		if moveX || moveY {
-			if w.Max {
-				w.Restore()
-			}
-			w.applyPos()
-		}
-
-		if resizeW || moveX {
-			x = pageX
-		}
-		if resizeH || moveY {
-			y = pageY
-		}
+		x, y := event.Get("pageX").Float(), event.Get("pageY").Float()
+		w.run(func(c *wm.Window) { c.GrabMove(x, y) })
 		return nil
 	})
 
 	mouseupFn = js.FuncOf(func(this js.Value, args []js.Value) interface{} {
 		preventEvent(args[0], false)
 		removeClass(body, "wb-lock")
+		if w.win != nil {
+			w.win.GrabEnd()
+		}
 
 		if touch {
 			removeListener(window, "touchmove", mousemoveFn, eventOptionsPassive)
@@ -407,10 +192,10 @@ func addWindowListener(w *WinBox, dir string) {
 	mousedownFn := js.FuncOf(func(this js.Value, args []js.Value) interface{} {
 		event := args[0]
 
-		// A press on a control that lives in the title bar — a tab, a button —
+		// A press on a control that lives in the title bar, a tab or a button,
 		// is that control's, not the start of a drag. Leave the event alone so
 		// it reaches the control and its click can form; raising the window is
-		// still right, a press anywhere on a window does that.
+		// still right.
 		if t := event.Get("target"); t.Truthy() && pressIsOwned(t, node) {
 			w.Focus()
 			return nil
@@ -419,47 +204,28 @@ func addWindowListener(w *WinBox, dir string) {
 		// prevent the full iteration through the fallback chain of a touch
 		// event (touch > mouse > click)
 		preventEvent(event, true)
-		w.Focus()
 
-		if dir == "drag" {
-			if w.Min {
-				w.Restore()
-				return nil
-			}
+		touches := event.Get("touches")
+		touch = touches.Truthy() && touches.Index(0).Truthy()
+		pt := event
+		if touch {
+			pt = touches.Index(0)
+		}
+		x, y := pt.Get("pageX").Float(), pt.Get("pageY").Float()
 
-			if !w.HasClass("no-max") {
-				now := time.Now().UnixMilli()
-				diff := now - dblclickTimer
-				dblclickTimer = now
-
-				if diff < 300 {
-					if w.Max {
-						w.Restore()
-					} else {
-						w.Maximize()
-					}
-					return nil
-				}
-			}
+		var grab bool
+		w.run(func(c *wm.Window) { grab = c.Press(part, x, y, time.Now()) })
+		if !grab {
+			return nil
 		}
 
-		if !w.Min {
-			addClass(body, "wb-lock")
-
-			touches := event.Get("touches")
-			if touches.Truthy() && touches.Index(0).Truthy() {
-				touch = true
-				event = touches.Index(0)
-				addListener(window, "touchmove", mousemoveFn, eventOptionsPassive)
-				addListener(window, "touchend", mouseupFn, eventOptionsPassive)
-			} else {
-				touch = false
-				addListener(window, "mousemove", mousemoveFn, eventOptionsPassive)
-				addListener(window, "mouseup", mouseupFn, eventOptionsPassive)
-			}
-
-			x = event.Get("pageX").Float()
-			y = event.Get("pageY").Float()
+		addClass(body, "wb-lock")
+		if touch {
+			addListener(window, "touchmove", mousemoveFn, eventOptionsPassive)
+			addListener(window, "touchend", mouseupFn, eventOptionsPassive)
+		} else {
+			addListener(window, "mousemove", mousemoveFn, eventOptionsPassive)
+			addListener(window, "mouseup", mouseupFn, eventOptionsPassive)
 		}
 		return nil
 	})
@@ -475,18 +241,6 @@ func hasFullscreen() bool {
 		document.Get("fullscreenElement").Truthy() ||
 		document.Get("webkitFullscreenElement").Truthy() ||
 		document.Get("mozFullScreenElement").Truthy()
-}
-
-func cancelFullscreen() bool {
-	isFullscreen.Full = false
-
-	if hasFullscreen() {
-		// exitFullscreen runs async and returns a promise; the important part
-		// is that the promise callback runs before "onresize" fires
-		document.Call(prefixExit)
-		return true
-	}
-	return false
 }
 
 // Frames are made inert for the length of a drag by CSS, not by an overlay:
@@ -506,8 +260,9 @@ func cancelFullscreen() bool {
 // frame, which can sit any depth below the window body.
 func focusWindowOwning(el js.Value) {
 	for node := el; node.Truthy(); node = node.Get("parentElement") {
-		for i := len(stackWin) - 1; i >= 0; i-- {
-			if w := stackWin[i]; w.DOM.Truthy() && w.DOM.Equal(node) {
+		stack := Stack()
+		for i := len(stack) - 1; i >= 0; i-- {
+			if w := stack[i]; w.DOM.Truthy() && w.DOM.Equal(node) {
 				if !w.Focused {
 					w.Focus()
 				}

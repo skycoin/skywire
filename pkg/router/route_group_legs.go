@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skycoin/skywire/pkg/router/policy/preset"
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/transport"
@@ -53,6 +54,7 @@ func (rg *RouteGroup) SetRotation(hook RotationHook, applyAdd, applyAddForward f
 	rg.standbyNewLegs = promoting
 	if promoting && rg.mux != nil {
 		rg.mux.SetStandbyNewLegs(true)
+		rg.mux.SetStandbyFillsFloor(true)
 	}
 	rg.mu.Unlock()
 	// Start the rotation goroutine now (startOffServiceLoops fired
@@ -74,13 +76,25 @@ func (rg *RouteGroup) SetRotation(hook RotationHook, applyAdd, applyAddForward f
 // is the requested mux degree (legs the group should maintain). A target of
 // 0 or 1 disables self-heal (a single-leg group has nothing to spread to).
 func (rg *RouteGroup) SetSelfHeal(applyAdd func(excludeHops []string), target int) {
-	if target > 1 && !rg.poolWideningAllowed() {
-		target = 1 // a standby tunnel holds one leg, whatever the width says
-	}
+	target = rg.selfHealDegree(target)
 	rg.mu.Lock()
 	rg.selfHealAdd = applyAdd
 	rg.selfHealTarget = target
 	rg.mu.Unlock()
+}
+
+// selfHealDegree clamps a requested leg count to what this group may hold. A
+// standby tunnel holds one leg. An active tunnel of an app with its own standby
+// pool holds at most the adaptive active cap: the pool is its warm reserve, and
+// legs past the cap only add chains to the exit the adaptive tick never uses.
+func (rg *RouteGroup) selfHealDegree(target int) int {
+	if target > 1 && !rg.poolWideningAllowed() {
+		return 1
+	}
+	if c := preset.AdaptCap(); target > c && appReportsTunnelRoles(rg.AppName()) {
+		return c
+	}
+	return target
 }
 
 // setSelfHealTarget updates ONLY the self-heal degree, leaving the applyAdd
@@ -90,9 +104,7 @@ func (rg *RouteGroup) SetSelfHeal(applyAdd func(excludeHops []string), target in
 // live self-heal target instead of letting maybeSelfHeal keep re-dialing back
 // toward the (larger) dial-time value.
 func (rg *RouteGroup) setSelfHealTarget(target int) {
-	if target > 1 && !rg.poolWideningAllowed() {
-		target = 1 // a standby tunnel holds one leg, whatever the width says
-	}
+	target = rg.selfHealDegree(target)
 	rg.mu.Lock()
 	rg.selfHealTarget = target
 	rg.mu.Unlock()
@@ -634,6 +646,26 @@ func (rg *RouteGroup) nextRetxTransport(avoid uuid.UUID) (*transport.ManagedTran
 	}
 	tp, rule, idx, err := rg.mux.selectRetxTransport(rg.legs, avoid)
 	return tp, rule, rg.mux.legAt(idx), err
+}
+
+// nextRetxTransportUntried picks the leg for a resend of a sequence already
+// sent on the transports in tried (the latest last). It prefers a ready leg
+// the sequence has not been on. untried is false once every ready leg has
+// been tried, and the pick then only avoids the latest send. Caller holds rg.mu.
+func (rg *RouteGroup) nextRetxTransportUntried(tried []uuid.UUID) (tp *transport.ManagedTransport, rule routing.Rule, leg *muxLeg, untried bool, err error) {
+	if len(tried) > 1 && rg.mux != nil && len(rg.legs) > 2 {
+		if directional, _, _, _ := rg.mux.dirConfig(); !directional || !rg.mux.forwardSender() {
+			if idx := rg.mux.retxLegAvoiding(rg.legs, tried); idx >= 0 {
+				return rg.legs[idx].tp, rg.legs[idx].fwd, rg.mux.legAt(idx), true, nil
+			}
+		}
+	}
+	last := uuid.Nil
+	if len(tried) > 0 {
+		last = tried[len(tried)-1]
+	}
+	tp, rule, leg, err = rg.nextRetxTransport(last)
+	return tp, rule, leg, len(tried) <= 1, err
 }
 
 // dropLegs removes the legs on the given transports from this group and fires

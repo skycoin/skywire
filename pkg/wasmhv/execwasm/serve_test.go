@@ -55,6 +55,9 @@ func TestServe(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" || !bytes.Equal(w.Body.Bytes(), gz) {
 		t.Fatalf("gzip client: code %d encoding %q, %d bytes", w.Code, w.Header().Get("Content-Encoding"), w.Body.Len())
 	}
+	if got, want := w.Header().Get("X-Decoded-Content-Length"), fmt.Sprint(len(raw)); got != want {
+		t.Fatalf("X-Decoded-Content-Length = %q, want %s", got, want)
+	}
 	if w.Header().Get("ETag") != `"`+stamp+`"` {
 		t.Fatalf("ETag = %q", w.Header().Get("ETag"))
 	}

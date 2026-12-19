@@ -291,11 +291,14 @@ func (m *VStreamMux) localPK() cipher.PubKey {
 // branch on ctx.app for direct dials just as it does for
 // overlay dials.
 //
+// relayHop is true when remotePK is the relay of DialThroughRelay
+// rather than the destination, so the stream is not a direct path.
+//
 // Lives as a func type rather than an interface so the transport
 // package doesn't take a dependency on the router/policy package
 // — the visor wires this with a closure that bridges into the
 // existing routing-policy stack.
-type DirectDialHookFn func(remotePK cipher.PubKey, transportKind, appName string) error
+type DirectDialHookFn func(remotePK cipher.PubKey, transportKind, appName string, relayHop bool) error
 
 // SetDirectDialHook attaches a hook fired before every Dial.
 // Returning an error from the hook causes Dial to fail with that
@@ -351,7 +354,7 @@ func (m *VStreamMux) Dial(remotePK cipher.PubKey, appName string) (*VStream, err
 	// sudph-only on a busy uplink). Hook errors are propagated as
 	// the Dial error.
 	if hook := m.loadDirectDialHook(); hook != nil {
-		if err := hook(remotePK, string(targetTp.Type()), appName); err != nil {
+		if err := hook(remotePK, string(targetTp.Type()), appName, false); err != nil {
 			m.log.WithField("remote", remotePK.String()).
 				WithField("type", targetTp.Type()).
 				WithError(err).

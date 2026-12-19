@@ -11,43 +11,13 @@ import (
 	"strings"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-buildversion"
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-hostpath"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	core "github.com/skycoin/skycoin-cx/t5-cx-runtime-core" // thin: only ExecutorAuto; no depth gain
 )
-
-type cxCmdFlags struct {
-	baseOutput       bool
-	lexerOutput      string
-	replMode         bool
-	printVersion     bool
-	printEnv         bool
-	printAST         bool
-	tokenizeMode     bool
-	initialHeap      string
-	maxHeap          string
-	stackSizeText    string
-	minHeapFreeRatio float64
-	maxHeapFreeRatio float64
-	cxpath           string
-	sandbox          string
-	fileSystem       string
-	executor         string
-	enable           string
-	disable          string
-	outputMode       string
-	netRecord        string
-	netReplay        string
-	trace            string
-
-	// Debug flags for the CX developers
-	debugFileAccess bool
-	debugProfile    int
-	debugGoStack    bool
-}
 
 func defaultCmdFlags() cxCmdFlags {
 	return cxCmdFlags{
@@ -64,12 +34,6 @@ func defaultCmdFlags() cxCmdFlags {
 
 // VIOLATION: state outside State. Owner: t11-cx-command-cx; moves to ConfigMng in phase 2.
 var commandLine = flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
-
-// flagAlias is a second name of a flag of cx, as -hi of -heap-initial.
-type flagAlias struct {
-	flagAliasName   string
-	flagAliasTarget string
-}
 
 // flagAliases are the second names of the flags of cx. The help shows a one
 // letter alias as the short form of its flag.

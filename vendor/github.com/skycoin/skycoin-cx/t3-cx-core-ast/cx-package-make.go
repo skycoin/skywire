@@ -7,15 +7,6 @@ import (
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
 
-type CXPackageIndex int
-
-// CXPackageMethodKey names a method by the name of its receiver struct and
-// its own name.
-type CXPackageMethodKey struct {
-	CXPackageMethodKeyStruct stringpool.StringGid
-	CXPackageMethodKeyMethod stringpool.StringGid
-}
-
 // FunctionGet returns the function fnName of pkg. A function of an import
 // is reached as pkg.name or through an import into scope, see #487.
 func (pkg *CXPackage) FunctionGet(prgrm *CXProgram, fnName stringpool.StringGid) (*CXFunction, error) {

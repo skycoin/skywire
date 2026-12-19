@@ -1,40 +1,40 @@
 module github.com/skycoin/skywire
 
-go 1.27.4
+go 1.27.5
 
 require (
 	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4
 	github.com/0magnet/afero v1.15.1-0.20261208045428-0071938b85ac
 	github.com/0magnet/ansifilter-go v0.0.1-0.20261209192623-4f6fb10146aa
 	github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340
-	github.com/0magnet/bbolt v1.5.1-0.20261208045629-aeebd9275fc7
+	github.com/0magnet/bbolt v1.5.1-0.20261213113410-23493f068377
 	github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf
-	github.com/0magnet/bottle v0.0.1-0.20261210171325-9462206cff50
+	github.com/0magnet/bottle v0.0.1-0.20261215212404-2f365bc61770
 	github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
 	github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 	github.com/0magnet/desk v0.0.3-0.20261209192150-55a63b741eb7
 	github.com/0magnet/desk/panes v0.0.1-0.20261209192150-55a63b741eb7
-	github.com/0magnet/gio v0.10.4-0.20261210185951-5abf30dcf561
+	github.com/0magnet/gio v0.10.4-0.20261217162117-bc442ee43a8e
 	github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261209190709-0f92b08433b4
 	github.com/0magnet/gotop/v4 v4.2.1-0.20261013215112-c72a4dc29a54
-	github.com/0magnet/kcp-go/v5 v5.7.12-0.20261210000628-797f1e154946
+	github.com/0magnet/kcp-go/v5 v5.7.12-0.20261212001813-f139031f7998
 	github.com/0magnet/lolcat-go v0.0.1-0.20261125222059-e56e4561ced3
 	github.com/0magnet/metrics v1.44.1-0.20261104204112-415e795e7886
 	github.com/0magnet/netscrape v0.0.1-0.20261209190723-44620afb0341
 	github.com/0magnet/osnotify v0.0.1-0.20261123113915-f41c4f8af1c7
 	github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494
-	github.com/0magnet/progkit v0.0.0-20261209192106-603ef757308b
-	github.com/0magnet/progterm v0.0.0-20261209200430-7c4933e70eb4
+	github.com/0magnet/progkit v0.0.0-20261212210543-5236a45b5439
+	github.com/0magnet/progterm v0.0.0-20261217162220-4783f6a4501a
 	github.com/0magnet/realorigin v0.2.4-0.20261209190737-cd1904ab9f44
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936
-	github.com/0magnet/webrtc/v4 v4.2.30
-	github.com/0magnet/websh v0.0.1-0.20261210171359-fa6d35125c95
+	github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0
+	github.com/0magnet/websh v0.0.1-0.20261217115053-19e4c1a652ae
 	github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
-	github.com/0magnet/winbox-go v0.0.1-0.20261209190905-4d4320174f0a
+	github.com/0magnet/winbox-go v0.0.1-0.20261217114849-75a6d55537b7
 	github.com/0magnet/wisp v0.0.0-20261209190820-ac4d618abf8a
 	github.com/0magnet/yamux v0.1.3-0.20261104192149-fa611686e2cf
 	github.com/ActiveState/termtest/conpty v0.5.0
@@ -72,7 +72,7 @@ require (
 	github.com/guptarohit/asciigraph v0.10.0
 	github.com/hanwen/go-fuse/v2 v2.12.1-0.20261104063644-78661f400093
 	github.com/hashicorp/go-version v1.9.0
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.21
 	github.com/ivanpirog/coloredcobra v1.0.2-0.20261108023330-9f19e1d2ab67
 	github.com/jaypipes/ghw v0.27.0
 	github.com/jfreymuth/pulse v0.1.3
@@ -90,14 +90,14 @@ require (
 	github.com/pires/go-proxyproto v0.16.0
 	github.com/pkg/sftp v1.13.13
 	github.com/quic-go/quic-go v0.66.0
-	github.com/quic-go/webtransport-go v0.13.0
+	github.com/quic-go/webtransport-go v0.14.0
 	github.com/rivo/uniseg v0.4.7
 	github.com/robert-nix/ansihtml v1.0.1
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
-	github.com/skycoin/skycoin v0.28.9-0.20261209235957-a26da25be8bc
-	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261209234819-b1e93ba4e5ff
-	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261209141026-93cfd3d9c2d2
+	github.com/skycoin/skycoin v0.28.9-0.20261213194718-48e353a4bd14
+	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261212162735-fb2744dbaf14
+	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261211144303-4bb2e5fb6161
 	github.com/soheilhy/cmux v0.1.5
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/spf13/cobra v1.10.2
@@ -115,18 +115,18 @@ require (
 	github.com/yuin/goldmark v1.8.7
 	github.com/zcalusic/sysinfo v1.2.3
 	go.starlark.net v0.0.0-20261204002516-d911e04ae551
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 	golang.org/x/time v0.16.0
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
-	google.golang.org/grpc v1.85.1
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	gopkg.in/telebot.v3 v3.3.8
-	gvisor.dev/gvisor v0.0.0-20261209235731-19bca38e83c0
+	gvisor.dev/gvisor v0.0.0-20261212202516-2571c16bec5a
 	mvdan.cc/sh/v3 v3.15.0
 )
 
@@ -143,7 +143,7 @@ require (
 	github.com/VividCortex/ewma v1.2.0 // indirect
 	github.com/alecthomas/chroma v0.10.0 // indirect
 	github.com/anatol/smart.go v0.0.0-20261201170436-8da543c15c33 // indirect
-	github.com/benhoyt/goawk v1.32.0 // indirect
+	github.com/benhoyt/goawk v1.33.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/blang/semver v3.5.1+incompatible // indirect
 	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
@@ -177,7 +177,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
-	github.com/gomarkdown/markdown v0.0.0-20261209150329-4bbc1cd9a4d4 // indirect
+	github.com/gomarkdown/markdown v0.0.0-20261212190629-88835f076b9d // indirect
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/gopacket v1.1.19 // indirect
@@ -199,7 +199,7 @@ require (
 	github.com/madelynnblue/go-dsp v1.0.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mattn/go-runewidth v0.0.32 // indirect
+	github.com/mattn/go-runewidth v0.0.33 // indirect
 	github.com/mdlayher/netlink v1.11.2 // indirect
 	github.com/mdlayher/packet v1.2.0 // indirect
 	github.com/mdlayher/socket v0.8.0 // indirect
@@ -211,19 +211,19 @@ require (
 	github.com/modern-go/reflect2 v1.0.2 // indirect
 	github.com/morikuni/aec v1.1.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/ncruces/go-strftime v1.2.0 // indirect
+	github.com/ncruces/go-strftime v1.2.1 // indirect
 	github.com/nsf/termbox-go v1.1.2 // indirect
 	github.com/onsi/gomega v1.36.3 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
-	github.com/oschwald/maxminddb-golang/v2 v2.9.1 // indirect
+	github.com/oschwald/maxminddb-golang/v2 v2.10.0 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/mdns/v2 v2.2.2 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
-	github.com/pion/rtcp v1.2.20 // indirect
+	github.com/pion/rtcp v1.2.21 // indirect
 	github.com/pion/sctp v1.12.3 // indirect
 	github.com/pion/sdp/v3 v3.0.20 // indirect
 	github.com/pion/srtp/v3 v3.1.3 // indirect
@@ -246,6 +246,7 @@ require (
 	github.com/shoenig/go-m1cpu v0.2.4 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14 // indirect
+	github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261212162735-fb2744dbaf14 // indirect
 	github.com/spf13/afero v1.16.1 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
@@ -269,10 +270,10 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.uber.org/mock v0.6.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf // indirect
-	golang.org/x/exp/shiny v0.0.0-20261206190424-7640f1e0f9bf // indirect
+	golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f // indirect
+	golang.org/x/exp/shiny v0.0.0-20261216152054-b7a3c825e62f // indirect
 	golang.org/x/image v0.49.0 // indirect
-	golang.org/x/mobile v0.0.0-20261202152028-1141fba19917 // indirect
+	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
@@ -280,9 +281,9 @@ require (
 	gotest.tools/v3 v3.5.2 // indirect
 	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9 // indirect
 	lukechampine.com/blake3 v1.5.3 // indirect
-	modernc.org/libc v1.83.0 // indirect
+	modernc.org/libc v1.83.2 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.13.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )
 

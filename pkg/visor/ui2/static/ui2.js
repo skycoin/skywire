@@ -81,6 +81,15 @@ function ui2EmbedHref(href) {
 		if (e.detail.target && e.detail.target.id === 'toast') arm();
 	});
 
+	// A row's settings or options open in a panel above the list, out of sight
+	// when the list is scrolled down. Bring the panel into view.
+	document.addEventListener('htmx:afterSwap', function (e) {
+		var p = e.detail.target;
+		if (!p || (p.id !== 'app-panel' && p.id !== 'tp-panel') || !p.firstElementChild) return;
+		var top = p.getBoundingClientRect().top;
+		if (top < parseFloat(getComputedStyle(p).scrollMarginTop || '0') || top > window.innerHeight) p.scrollIntoView({ block: 'start' });
+	});
+
 	// The JSON handlers answer errors as {"error": "..."}. The text after the
 	// translated lead-in may be the API's own English.
 	document.addEventListener('htmx:responseError', function (e) {
@@ -707,6 +716,10 @@ document.addEventListener('DOMContentLoaded', function () {
 	// swapped, and a pill counts the new messages waiting below.
 	var fromEnd = 0, prevTop = 0, height = 0, first = true, swapped = false, last = {}, hash = {}, lastSeen = '', held = false, heldPoke = 0;
 	function logAway(l) { return l.scrollHeight - l.scrollTop - l.clientHeight >= 40; }
+	// logMoving is a scroll in progress. A swap then would cut a fling short,
+	// so the next poll brings the messages instead.
+	var scrolledAt = 0;
+	function logMoving() { return Date.now() - scrolledAt < 700; }
 	function logPicked(l) {
 		var s = window.getSelection && window.getSelection();
 		return !!(s && !s.isCollapsed && s.rangeCount && (l.contains(s.anchorNode) || l.contains(s.focusNode)));
@@ -788,6 +801,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (rc.verb === 'get') {
 			var h = (e.detail.xhr && e.detail.xhr.getResponseHeader('X-UI2-Hash')) || '';
 			if (last[key] === resp) { e.detail.shouldSwap = false; hash[key] = h; return; }
+			if (logMoving()) { e.detail.shouldSwap = false; return; }
 			if (logAway(l) || logPicked(l)) {
 				// The room list and pins still update out of band.
 				e.detail.swapOverride = 'none';
@@ -830,10 +844,13 @@ document.addEventListener('DOMContentLoaded', function () {
 		first = false;
 		down();
 	}
+	// down walks every message, so a fast scroll runs it once a frame, not
+	// once an event, which made scrolling drag on a phone.
+	var downFrame = 0;
 	document.addEventListener('scroll', function (e) {
 		if (!e.target || e.target.id !== 'chat-log') return;
-		down();
-		heldRelease();
+		scrolledAt = Date.now();
+		if (!downFrame) downFrame = requestAnimationFrame(function () { downFrame = 0; down(); heldRelease(); });
 		clearTimeout(posTimer);
 		posTimer = setTimeout(posSave, 150);
 	}, true);
@@ -1233,6 +1250,7 @@ document.addEventListener('DOMContentLoaded', function () {
 			var d;
 			try { d = JSON.parse(ev.data); } catch (_) { return; }
 			if (!d || typeof d !== 'object') return;
+			document.dispatchEvent(new CustomEvent('chat:event', { detail: d }));
 			if (d.channel === 'dm-status') {
 				if ((d.status === 'received' || d.status === 'read') && d.id && ticks[d.id] !== 'read') { ticks[d.id] = d.status; applyTicks(); return; }
 				if (d.status !== 'deleted') return;
@@ -1370,7 +1388,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		}, 180);
 	});
 
-	// Messages: a right click or long press opens a message's menu, and
+	// Messages: a right click, or a tap on a touch screen, opens a message's menu, and
 	// Select picks several to copy, forward or delete together.
 	function msgText(m) {
 		var t = m.querySelector('.tg-text:not(.tg-deleted)');
@@ -1387,7 +1405,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		setTimeout(function () { t.className = ''; }, 1500);
 	}
 	function copyText(s) { if (s && navigator.clipboard) navigator.clipboard.writeText(s).then(flash); }
-	var menuMsg = null, msgTimer = 0, msgPressed = false;
+	var menuMsg = null, msgPressed = false;
 	function msgMenu() { return document.getElementById('chat-msg-menu'); }
 	function msgMenuClose() {
 		var m = msgMenu();
@@ -1409,29 +1427,44 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (first) first.focus();
 	}
 	function msgAt(t) { return t.closest && t.closest('#chat-log .tg-msg[data-msg]:not([data-msg=""])'); }
+	// On a touch screen a tap opens the menu, as in Telegram's phone app, and
+	// a long press is left to the browser, which selects text with it.
+	var touchLast = false, msgTap = null;
+	document.addEventListener('pointerdown', function (e) { touchLast = e.pointerType === 'touch'; }, { passive: true, capture: true });
 	document.addEventListener('contextmenu', function (e) {
 		var msg = msgAt(e.target);
-		if (!msg || selecting() || String(window.getSelection())) return;
+		if (!msg || touchLast || selecting() || String(window.getSelection())) return;
 		e.preventDefault();
 		var x = e.clientX, y = e.clientY;
 		if (!x && !y) { var b = msg.getBoundingClientRect(); x = b.left + 24; y = b.top + 24; }
 		msgMenuOpen(msg, x, y);
 	});
+	function msgTapTarget(msg, t) {
+		var c = t.closest && t.closest('a, button, input, textarea, select, label, img, video, audio, canvas, summary, [hx-get], [hx-post], [data-act]');
+		return !(c && msg.contains(c));
+	}
 	document.addEventListener('touchstart', function (e) {
 		var msg = e.touches.length === 1 && msgAt(e.target);
 		msgPressed = false;
-		clearTimeout(msgTimer);
-		if (!msg || selecting()) return;
+		msgTap = null;
+		if (!msg || selecting() || !msgTapTarget(msg, e.target)) return;
 		var t = e.touches[0];
-		msgTimer = setTimeout(function () {
-			msgPressed = true;
-			if (navigator.vibrate) navigator.vibrate(10);
-			msgMenuOpen(msg, t.clientX, t.clientY);
-		}, 500);
+		msgTap = { msg: msg, x: t.clientX, y: t.clientY, at: Date.now() };
 	}, { passive: true });
-	['touchend', 'touchmove', 'touchcancel'].forEach(function (n) {
-		document.addEventListener(n, function () { clearTimeout(msgTimer); }, { passive: true });
-	});
+	document.addEventListener('touchmove', function (e) {
+		if (!msgTap) return;
+		var t = e.touches[0];
+		if (Math.abs(t.clientX - msgTap.x) > 10 || Math.abs(t.clientY - msgTap.y) > 10) msgTap = null;
+	}, { passive: true });
+	document.addEventListener('touchcancel', function () { msgTap = null; }, { passive: true });
+	document.addEventListener('touchend', function () {
+		var tap = msgTap;
+		msgTap = null;
+		if (!tap || Date.now() - tap.at > 400 || String(window.getSelection())) return;
+		msgPressed = true;
+		if (menuMsg) { msgMenuClose(); return; }
+		msgMenuOpen(tap.msg, tap.x, tap.y);
+	}, { passive: true });
 	document.addEventListener('keydown', function (e) {
 		var m = msgMenu();
 		if (!m || m.hidden) return;
@@ -1591,6 +1624,412 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('htmx:afterSettle', settle);
 	document.addEventListener('DOMContentLoaded', settle);
 	window.addEventListener('load', function () { first = true; settle(); });
+})();
+
+// Chat files and the settings' extras: the attach button, a drop or a paste
+// on the open chat sends files through skychat's /send-file, an archive
+// file goes to /import, and the browser notifies new messages while the page
+// is hidden, once the operator turns that on.
+(function () {
+	'use strict';
+	function root() { return document.querySelector('[data-chat]'); }
+	function api(rest) { return 'api/visors/' + root().getAttribute('data-chat-pk') + '/skychat/proxy/' + rest; }
+	function toast(msg, isErr) {
+		var t = document.getElementById('toast');
+		if (!t) return;
+		t.textContent = msg;
+		t.className = 'show' + (isErr ? ' err' : '');
+		clearTimeout(toast.timer);
+		toast.timer = setTimeout(function () { t.className = ''; }, 4000);
+	}
+	function failed(msg) {
+		var f = document.body.getAttribute('data-failed');
+		return f ? f.replace('{{ error }}', msg) : msg;
+	}
+	// write posts body to the skychat API with the hypervisor's CSRF token,
+	// which the skychat app answers with an empty one.
+	function write(rest, body, type) {
+		return fetch('api/csrf', { credentials: 'same-origin' })
+			.then(function (r) { return r.json(); })
+			.then(function (j) {
+				var h = { 'X-CSRF-Token': j.csrf_token || '' };
+				if (type) h['Content-Type'] = type;
+				return fetch(api(rest), { method: 'POST', credentials: 'same-origin', headers: h, body: body });
+			})
+			.then(function (r) {
+				if (r.ok) return r.text();
+				return r.text().then(function (t) { throw new Error(t.trim() || r.statusText); });
+			});
+	}
+	// target is the open chat's form field naming where a file goes.
+	function target() {
+		var f = document.getElementById('chat-form');
+		if (!f) return null;
+		var g = f.querySelector('input[name=group]'), to = f.querySelector('input[name=to][type=hidden]');
+		if (g && g.value) return ['group', g.value];
+		if (to && to.value) return ['pk', to.value];
+		return null;
+	}
+	function send(files) {
+		var t = target(), input = document.querySelector('[data-attach-input]');
+		if (!t || !files || !files.length) return;
+		Array.prototype.forEach.call(files, function (file) {
+			var fd = new FormData();
+			fd.append(t[0], t[1]);
+			fd.append('file', file, file.name);
+			if (input) toast((input.getAttribute('data-sending') || '#').replace('#', file.name), false);
+			write('send-file', fd)
+				.then(function () { if (window.htmx) window.htmx.trigger(document.body, 'chat:new'); })
+				.catch(function (err) { toast(failed(err.message), true); });
+		});
+	}
+	window.ui2ChatSendFiles = send;
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-attach]');
+		if (!b) return;
+		var i = b.parentNode.querySelector('[data-attach-input]');
+		if (i) i.click();
+	});
+	document.addEventListener('change', function (e) {
+		var i = e.target;
+		if (i.matches && i.matches('[data-attach-input]')) {
+			send(i.files);
+			i.value = '';
+		} else if (i.matches && i.matches('[data-import-input]') && i.files.length) {
+			i.files[0].text()
+				.then(function (body) { return write('import', body, 'application/json'); })
+				.then(function () { toast(i.getAttribute('data-done') || 'ok', false); })
+				.catch(function (err) { toast(failed(err.message), true); })
+				.then(function () { i.value = ''; });
+		} else if (i.matches && i.matches('[data-browser-notify]')) {
+			notifyToggle(i);
+		}
+	});
+	function dropZone(e) { return e.target.closest && e.target.closest('.tg-main') && target(); }
+	document.addEventListener('dragover', function (e) {
+		if (!dropZone(e) || !e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') < 0) return;
+		e.preventDefault();
+		e.target.closest('.tg-main').classList.add('tg-drop');
+	});
+	document.addEventListener('dragleave', function (e) {
+		var m = e.target.closest && e.target.closest('.tg-main');
+		if (m && !m.contains(e.relatedTarget)) m.classList.remove('tg-drop');
+	});
+	document.addEventListener('drop', function (e) {
+		if (!dropZone(e) || !e.dataTransfer || !e.dataTransfer.files.length) return;
+		e.preventDefault();
+		e.target.closest('.tg-main').classList.remove('tg-drop');
+		send(e.dataTransfer.files);
+	});
+	document.addEventListener('paste', function (e) {
+		var ta = e.target.closest && e.target.closest('#chat-form textarea');
+		if (!ta || !e.clipboardData || !e.clipboardData.files.length) return;
+		e.preventDefault();
+		send(e.clipboardData.files);
+	});
+
+	// Browser notifications, kept per visor in this browser.
+	function notifyKey() { var r = root(); return 'ui2-chat-notify-' + (r ? r.getAttribute('data-chat-pk') : ''); }
+	function notifyOn() {
+		try { return localStorage.getItem(notifyKey()) === '1' && window.Notification && Notification.permission === 'granted'; } catch (_) { return false; }
+	}
+	function notifyToggle(box) {
+		var set = function (on) { try { localStorage.setItem(notifyKey(), on ? '1' : '0'); } catch (_) { /* private mode */ } box.checked = on; };
+		if (!box.checked || !window.Notification) { set(false); notifyLease(true); return; }
+		Notification.requestPermission().then(function (p) {
+			set(p === 'granted');
+			notifyLease(true);
+			if (p !== 'granted') toast(box.getAttribute('data-denied') || p, true);
+		});
+	}
+	function notifyShow() {
+		document.querySelectorAll('[data-browser-notify]').forEach(function (b) { b.checked = notifyOn(); });
+	}
+	// While the browser notifies, skychat holds back its OS notification
+	// (cmd/apps/skychat/commands/osnotify.go, a 45 s lease).
+	function notifyLease(toggled) {
+		var r = root();
+		if (!r || (!toggled && !notifyOn())) return;
+		write('notify-capable', JSON.stringify({ capable: notifyOn() }), 'application/json').catch(function () { /* an older skychat */ });
+	}
+	setInterval(function () { notifyLease(false); }, 30000);
+	document.addEventListener('htmx:afterSettle', notifyShow);
+	document.addEventListener('DOMContentLoaded', notifyShow);
+	document.addEventListener('chat:event', function (e) {
+		var d = e.detail, r = root();
+		if (!r || !notifyOn() || document.visibilityState === 'visible') return;
+		var text = d.text || d.message, from = d.sender || d.from || d.peer || '';
+		if (!text || d.dir === 'out' || from === r.getAttribute('data-chat-pk')) return;
+		if (d.channel && d.channel !== 'dm' && d.channel !== 'group') return;
+		try {
+			var n = new Notification(d.group_id || from, { body: String(text).slice(0, 140), tag: d.group_id || from });
+			n.onclick = function () { window.focus(); n.close(); };
+		} catch (_) { /* a browser without page notifications */ }
+	});
+})();
+
+// Chat panels, QR codes, scanning, recorded messages and the ringback
+// tone. A panel loads into one dialog. Recordings go out as files through
+// the attach path. The ringback plays while a call we placed rings.
+(function () {
+	'use strict';
+	function root() { return document.querySelector('[data-chat]'); }
+	function toast(msg, isErr) {
+		var t = document.getElementById('toast');
+		if (!t) return;
+		t.textContent = msg;
+		t.className = 'show' + (isErr ? ' err' : '');
+		clearTimeout(toast.timer);
+		toast.timer = setTimeout(function () { t.className = ''; }, 4000);
+	}
+	function api(rest) { return 'api/visors/' + root().getAttribute('data-chat-pk') + '/skychat/proxy/' + rest; }
+	function write(url, method, body, type) {
+		return fetch('api/csrf', { credentials: 'same-origin' })
+			.then(function (r) { return r.json(); })
+			.then(function (j) {
+				var h = { 'X-CSRF-Token': j.csrf_token || '' };
+				if (type) h['Content-Type'] = type;
+				return fetch(url, { method: method, credentials: 'same-origin', headers: h, body: body });
+			})
+			.then(function (r) {
+				if (r.ok) return r;
+				return r.text().then(function (t) { throw new Error(t.trim() || r.statusText); });
+			});
+	}
+
+	// Panels.
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest) return;
+		var d = document.getElementById('chat-panel');
+		if (!d || !d.showModal) return;
+		if (e.target.closest('[data-panel-open]')) {
+			document.querySelectorAll('.tg details.tg-pop[open]').forEach(function (p) { p.removeAttribute('open'); });
+			if (!d.open) d.showModal();
+		} else if (e.target.closest('[data-panel-close]') || e.target === d) {
+			d.close();
+			var j = document.getElementById('chat-join');
+			if (j && j.open && e.target.closest('[data-panel-close][hx-post]')) j.close();
+		}
+	});
+
+	// QR codes: a canvas names its text, and qr.js draws it.
+	function qrs() {
+		if (!window.ui2QR) return;
+		document.querySelectorAll('canvas[data-qr]:not([data-qr-done])').forEach(function (c) {
+			c.setAttribute('data-qr-done', '');
+			if (!window.ui2QR.draw(c, c.getAttribute('data-qr'))) {
+				var p = document.createElement('p');
+				p.className = 'small dim';
+				p.textContent = c.getAttribute('data-qr-long') || '';
+				c.replaceWith(p);
+			}
+		});
+	}
+	document.addEventListener('htmx:afterSettle', qrs);
+	document.addEventListener('DOMContentLoaded', qrs);
+	document.addEventListener('toggle', qrs, true);
+
+	// Scanning: the Android app lends a decoder, Chrome has its own, and the
+	// rest cannot read a QR code (window.SkywireQr in the old page).
+	function detector() {
+		if (window.SkywireQr && typeof window.SkywireQr.decode === 'function') {
+			var cv = document.createElement('canvas');
+			return { detect: function (src) {
+				var w = src.videoWidth || src.width, h = src.videoHeight || src.height;
+				if (!w || !h) return Promise.resolve([]);
+				var s = Math.min(1, 640 / Math.max(w, h));
+				cv.width = Math.round(w * s); cv.height = Math.round(h * s);
+				cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+				var text = window.SkywireQr.decode(cv.toDataURL('image/jpeg', 0.8));
+				return Promise.resolve(text ? [{ rawValue: text }] : []);
+			} };
+		}
+		if (typeof window.BarcodeDetector === 'function') {
+			try { return new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (_) { /* no QR support */ }
+		}
+		return null;
+	}
+	function scan(btn) {
+		var box = btn.closest('form, label, .tg-join-line'), input = box && box.querySelector('[data-scan-target]');
+		var det = detector();
+		if (!input) return;
+		if (!det || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+			toast(btn.getAttribute('data-scan-off') || '', true);
+			return;
+		}
+		var dlg = document.createElement('dialog'), video = document.createElement('video'), stop = document.createElement('button');
+		dlg.className = 'tg-dialog tg-scan';
+		video.setAttribute('playsinline', ''); video.muted = true;
+		stop.type = 'button'; stop.className = 'btn sm'; stop.textContent = '×';
+		dlg.appendChild(video); dlg.appendChild(stop);
+		document.body.appendChild(dlg);
+		var stream = null, timer = 0;
+		function end() {
+			clearInterval(timer);
+			if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+			dlg.remove();
+		}
+		stop.addEventListener('click', end);
+		dlg.addEventListener('close', end);
+		navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }).then(function (s) {
+			stream = s;
+			video.srcObject = s;
+			video.play();
+			dlg.showModal();
+			timer = setInterval(function () {
+				det.detect(video).then(function (found) {
+					if (!found || !found.length) return;
+					input.value = found[0].rawValue;
+					input.dispatchEvent(new Event('input', { bubbles: true }));
+					end();
+				}).catch(function () { /* next frame */ });
+			}, 300);
+		}).catch(function (err) { end(); toast(err.message, true); });
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-scan]');
+		if (b) { e.preventDefault(); scan(b); }
+	});
+
+	// Recorded messages: a click starts, a second click stops and sends.
+	// Voice is Opus in WebM sent as .weba so it plays as audio, as the old
+	// page sent it.
+	var rec = null;
+	function recMime(kind) {
+		var want = kind === 'video'
+			? [['video/webm;codecs=vp9,opus', 'webm'], ['video/webm;codecs=vp8,opus', 'webm'], ['video/webm', 'webm'], ['video/mp4', 'mp4']]
+			: [['audio/webm;codecs=opus', 'weba'], ['audio/webm', 'weba'], ['audio/ogg;codecs=opus', 'oga'], ['audio/ogg', 'oga']];
+		for (var i = 0; i < want.length; i++) {
+			if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(want[i][0])) return { mime: want[i][0], ext: want[i][1] };
+		}
+		return null;
+	}
+	function recStop(send) {
+		if (!rec) return;
+		var r = rec;
+		rec = null;
+		r.btn.classList.remove('rec');
+		r.btn.querySelector('.mi').textContent = r.icon;
+		r.send = send;
+		if (r.recorder.state !== 'inactive') r.recorder.stop();
+	}
+	function recStart(btn) {
+		var kind = btn.getAttribute('data-record');
+		if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)) {
+			toast(btn.getAttribute('data-record-off') || '', true);
+			return;
+		}
+		var codec = recMime(kind);
+		if (!codec) { toast(btn.getAttribute('data-record-off') || '', true); return; }
+		navigator.mediaDevices.getUserMedia(kind === 'video' ? { audio: true, video: true } : { audio: true, video: false }).then(function (stream) {
+			var chunks = [], started = new Date();
+			var r = { btn: btn, icon: btn.querySelector('.mi').textContent, send: false, recorder: new MediaRecorder(stream, { mimeType: codec.mime }) };
+			r.recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+			r.recorder.onstop = function () {
+				stream.getTracks().forEach(function (t) { t.stop(); });
+				if (!r.send || !chunks.length) return;
+				var stamp = started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+				var name = (kind === 'video' ? 'video-' : 'voice-') + stamp + '.' + codec.ext;
+				if (window.ui2ChatSendFiles) window.ui2ChatSendFiles([new File([new Blob(chunks, { type: codec.mime })], name, { type: codec.mime })]);
+			};
+			r.recorder.start(1000);
+			rec = r;
+			btn.classList.add('rec');
+			btn.querySelector('.mi').textContent = 'stop';
+			btn.title = btn.getAttribute('data-record-stop') || btn.title;
+		}).catch(function (err) { toast(err.message, true); });
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-record]');
+		if (!b) return;
+		if (rec && rec.btn === b) recStop(true);
+		else { recStop(false); recStart(b); }
+	});
+	document.addEventListener('htmx:beforeSwap', function (e) {
+		if (rec && e.detail.target && e.detail.target.contains(rec.btn)) recStop(false);
+	});
+
+	// Ringback: the tone this visor's callers hear, in the settings.
+	function ringbackShow() {
+		document.querySelectorAll('[data-ringback]:not([data-ringback-done])').forEach(function (box) {
+			box.setAttribute('data-ringback-done', '');
+			fetch(box.getAttribute('data-ringback-url') + '?info=1', { credentials: 'same-origin' })
+				.then(function (r) { return r.ok ? r.json() : null; })
+				.then(function (j) { ringbackState(box, !!(j && j.set)); })
+				.catch(function () { ringbackState(box, false); });
+		});
+	}
+	function ringbackState(box, set) {
+		box.querySelector('[data-ringback-state]').textContent = box.getAttribute(set ? 'data-ringback-set' : 'data-ringback-none');
+		box.querySelector('[data-ringback-play]').hidden = !set;
+		box.querySelector('[data-ringback-clear]').hidden = !set;
+	}
+	document.addEventListener('htmx:afterSettle', ringbackShow);
+	document.addEventListener('DOMContentLoaded', ringbackShow);
+	document.addEventListener('change', function (e) {
+		var i = e.target;
+		if (!i.matches || !i.matches('[data-ringback-input]') || !i.files.length) return;
+		var box = i.closest('[data-ringback]'), f = i.files[0];
+		write(box.getAttribute('data-ringback-url'), 'PUT', f, f.type || 'application/octet-stream')
+			.then(function () { ringbackState(box, true); })
+			.catch(function (err) { toast(err.message, true); })
+			.then(function () { i.value = ''; });
+	});
+	document.addEventListener('click', function (e) {
+		var box = e.target.closest && e.target.closest('[data-ringback]');
+		if (!box) return;
+		if (e.target.closest('[data-ringback-play]')) {
+			new Audio(box.getAttribute('data-ringback-url') + '?t=' + Date.now()).play().catch(function (err) { toast(err.message, true); });
+		} else if (e.target.closest('[data-ringback-clear]')) {
+			write(box.getAttribute('data-ringback-url'), 'DELETE', null)
+				.then(function () { ringbackState(box, false); })
+				.catch(function (err) { toast(err.message, true); });
+		}
+	});
+
+	// While a call we placed rings, play the tone the peer chose, or a
+	// plain ring when it chose none (GET /voice/ringback answers 404 then).
+	var ring = null;
+	function ringSync() {
+		var el = document.querySelector('[data-voice-dialing]'), id = el && el.getAttribute('data-voice-dialing-id');
+		if (ring && ring.id === id) return;
+		if (ring) { ring.stop(); ring = null; }
+		if (!id || !root()) return;
+		ring = { id: id, stop: function () {} };
+		var mine = ring;
+		fetch(api('voice/ringback?call=' + encodeURIComponent(id)), { credentials: 'same-origin' })
+			.then(function (r) { return r.ok ? r.blob() : null; })
+			.then(function (b) {
+				if (ring !== mine) return;
+				if (b) {
+					var a = new Audio(URL.createObjectURL(b));
+					a.loop = true;
+					a.play().catch(function () { /* autoplay refused */ });
+					mine.stop = function () { a.pause(); URL.revokeObjectURL(a.src); };
+				} else {
+					mine.stop = plainRing();
+				}
+			})
+			.catch(function () { if (ring === mine) mine.stop = plainRing(); });
+	}
+	// plainRing is a 425 Hz tone, one second on and four off.
+	function plainRing() {
+		var Ctx = window.AudioContext || window.webkitAudioContext;
+		if (!Ctx) return function () {};
+		var ac = new Ctx(), on = true;
+		function beep() {
+			if (!on) return;
+			var o = ac.createOscillator(), g = ac.createGain();
+			o.frequency.value = 425; g.gain.value = 0.08;
+			o.connect(g); g.connect(ac.destination);
+			o.start(); o.stop(ac.currentTime + 1);
+		}
+		beep();
+		var t = setInterval(beep, 5000);
+		return function () { on = false; clearInterval(t); ac.close(); };
+	}
+	document.addEventListener('htmx:afterSettle', ringSync);
+	document.addEventListener('DOMContentLoaded', ringSync);
 })();
 
 // A polled region keeps its open [data-open-key] details open across swaps.
@@ -2003,5 +2442,40 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (/id="toast"[^>]*class="show err"/.test(e.detail.xhr.responseText || '')) return;
 		var sec = Number(form.getAttribute('data-slow-sec')) || 0;
 		if (sec > 0) slowStart(sec * 1000 - Date.now() % (sec * 1000));
+	});
+})();
+
+// A polled [data-hold-on-select] region skips a reload while text in it is
+// selected, and keeps each [data-keep-scroll] box's scroll across reloads.
+(function () {
+	'use strict';
+	var kept = {};
+	document.addEventListener('htmx:beforeSwap', function (e) {
+		var t = e.detail.target;
+		if (!t || !t.hasAttribute || !t.hasAttribute('data-hold-on-select')) return;
+		var s = window.getSelection && window.getSelection();
+		if (s && !s.isCollapsed && t.contains(s.anchorNode)) {
+			e.detail.shouldSwap = false;
+			return;
+		}
+		t.querySelectorAll('[data-keep-scroll]').forEach(function (el) {
+			kept[el.getAttribute('data-keep-scroll')] = [el.scrollLeft, el.scrollTop];
+		});
+	});
+	// Restored after the swap and again after htmx settles, which can lay
+	// the new box out again.
+	function restore() {
+		document.querySelectorAll('[data-keep-scroll]').forEach(function (el) {
+			var p = kept[el.getAttribute('data-keep-scroll')];
+			if (p) {
+				el.scrollLeft = p[0];
+				el.scrollTop = p[1];
+			}
+		});
+	}
+	document.addEventListener('htmx:afterSwap', restore);
+	document.addEventListener('htmx:afterSettle', function () {
+		restore();
+		kept = {};
 	});
 })();

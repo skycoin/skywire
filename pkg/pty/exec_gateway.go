@@ -131,6 +131,7 @@ func (g *LocalPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) err
 	// Setsid so a hung child doesn't take the parent visor with it
 	// — SIGKILL on context timeout reaches the whole process group.
 	cmd.SysProcAttr = execSysProcAttr()
+	g.runAs.apply(cmd)
 
 	if len(req.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(req.Stdin)

@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skychat/xfer"
 )
 
 // fileReqType is the control-envelope type for a re-send request.
@@ -120,6 +121,7 @@ func findFileByID(fileID, fileName string) (string, bool) {
 		return "", false
 	}
 	candidates := []string{
+		filepath.Join(dir, sentCopyName(xfer.Offer{ID: fileID, Name: fileName})),
 		filepath.Join(dir, fileID+strings.ToLower(filepath.Ext(fileName))),
 		filepath.Join(dir, safeFileName(fileName, fileID)),
 	}
@@ -273,15 +275,58 @@ func mediaInline(name string) bool {
 // to a group by someone else, when they are not held here and the post is
 // recent.
 func pullGroupClip(sender cipher.PubKey, ts time.Time, meta groupFileMeta) {
-	if !(recordedClip(meta.Name) || mediaInline(meta.Name)) || meta.Size > clipPullMaxSize || fileTooLarge(meta.Size) || time.Since(ts) > clipPullMaxAge {
+	if time.Since(ts) > clipPullMaxAge {
 		return
+	}
+	pullGroupMedia(sender, meta)
+}
+
+// pullGroupMedia requests a clip or inline media from its sender when it is
+// small, not held here and not already asked for. It reports whether it asked.
+func pullGroupMedia(sender cipher.PubKey, meta groupFileMeta) bool {
+	if !(recordedClip(meta.Name) || mediaInline(meta.Name)) || meta.Size > clipPullMaxSize || fileTooLarge(meta.Size) {
+		return false
 	}
 	if appCl != nil && sender == appCl.Config().VisorPK {
-		return
+		return false
 	}
 	if _, held := findFileByID(meta.ID, meta.Name); held || isRequestedFile(meta.ID, sender) {
-		return
+		return false
 	}
 	markFileRequested(meta.ID, sender)
 	go clipPull(sender, meta.ID, meta.Name)
+	return true
+}
+
+// historyPullMax caps the pulls one history page starts, so a page full of
+// pictures does not flood their senders.
+const historyPullMax = 20
+
+// pullHistoryMedia requests the media of a history page the browser is about
+// to show. Older posts miss the pull on arrival, for example after a fresh
+// install synced the history, and would otherwise stay bare cards.
+func pullHistoryMedia(rows []map[string]any) {
+	pulled := 0
+	for _, row := range rows {
+		if pulled >= historyPullMax {
+			return
+		}
+		if _, held := row["file_url"]; held {
+			continue
+		}
+		id, _ := row["file_id"].(string)
+		name, _ := row["file_name"].(string)
+		size, _ := row["file_size"].(int64)
+		hexPK, _ := row["sender_pk"].(string)
+		if id == "" {
+			continue
+		}
+		var sender cipher.PubKey
+		if sender.Set(hexPK) != nil {
+			continue
+		}
+		if pullGroupMedia(sender, groupFileMeta{ID: id, Name: name, Size: size}) {
+			pulled++
+		}
+	}
 }

@@ -61,7 +61,7 @@ func init() {
 	scpCmd.Flags().DurationVarP(&scpTimeout, "timeout", "t", 60*time.Second,
 		"no-progress (idle) timeout: the transfer aborts only after this long with ZERO bytes moving — a progressing transfer of any size never times out (the payload is not capped by total duration)")
 	scpCmd.Flags().StringVar(&scpTransport, "transport", scpTransportAuto,
-		"transport: auto (try visor first, fallback dmsg) | dmsg | skynet | tcp (not supported yet)")
+		"transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet | tcp (not supported yet)")
 	scpCmd.Flags().BoolVar(&scpStandalone, "standalone", false,
 		"force the standalone-dmsg client path (skip the visor RPC); needs --sk for a stable identity")
 	scpCmd.Flags().BoolVar(&scpVisorKey, "visor-key", true,
@@ -92,10 +92,10 @@ parser. No size cap — large transfers stream through the underlying
 transport without buffering the whole payload in memory.
 
 Transport selection (--transport):
-  - auto    (default) try the local visor's VisorSCP RPC first
-            so the transfer rides whatever transport the visor
-            already has up. Falls back to standalone dmsg when no
-            visor is reachable on --rpc.
+  - auto    (default) the local visor's VisorSCP RPC tries skynet
+            first and uses dmsg when no skynet route comes up within
+            5 seconds. Falls back to standalone dmsg when no visor is
+            reachable on --rpc.
   - dmsg    standalone dmsg path — the CLI bootstraps its own
             dmsg.Client and dials peer:port directly. Works without
             a local visor.
@@ -195,7 +195,10 @@ standalone dmsg path; the VisorSCP RPC uses the visor's own PK.`,
 		// standalone dmsg when --rpc is unreachable (typical for an
 		// operator running the CLI on a host without a local visor).
 		if eff == scpTransportAuto && !scpStandalone {
-			err := runVisorSCP(visorapi.VisorSCPTransportDmsg, peerPK, direction, localPath, remotePath, cmd)
+			err := runVisorSCP(visorapi.VisorSCPTransportAuto, peerPK, direction, localPath, remotePath, cmd)
+			if visorLacksAuto(err) {
+				err = runVisorSCP(visorapi.VisorSCPTransportDmsg, peerPK, direction, localPath, remotePath, cmd)
+			}
 			if err == nil {
 				return nil
 			}
@@ -268,6 +271,11 @@ standalone dmsg path; the VisorSCP RPC uses the visor's own PK.`,
 var errVisorUnreachable = errors.New("no visor on --rpc")
 
 func visorUnreachable(err error) bool { return errors.Is(err, errVisorUnreachable) }
+
+// visorLacksAuto reports an older visor that refused the auto transport.
+func visorLacksAuto(err error) bool {
+	return err != nil && strings.Contains(err.Error(), `bad transport "auto"`)
+}
 
 func runVisorSCP(transport string, peerPK cipher.PubKey, direction scpDirection, localPath, remotePath string, cmd *cobra.Command) error {
 	abs, err := filepath.Abs(localPath)

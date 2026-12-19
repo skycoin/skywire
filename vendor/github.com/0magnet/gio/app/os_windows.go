@@ -319,6 +319,7 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 				Name:      n,
 				Modifiers: getModifiers(),
 				State:     key.Press,
+				Keypad:    keypadKeyCode(wParam, lParam),
 			}
 			if msg == windows.WM_KEYUP || msg == windows.WM_SYSKEYUP {
 				e.State = key.Release
@@ -1160,6 +1161,19 @@ func (w *window) Perform(acts system.Action) {
 			windows.PostMessage(w.hwnd, windows.WM_CLOSE, 0, 0)
 		}
 	})
+}
+
+// keypadKeyCode reports whether a key message is from the numeric keypad.
+// Its Enter is VK_RETURN with the extended key flag, bit 24 of lParam
+// (https://learn.microsoft.com/windows/win32/inputdev/about-keyboard-input#extended-key-flag).
+func keypadKeyCode(code, lParam uintptr) bool {
+	switch code {
+	case windows.VK_ADD, windows.VK_SUBTRACT, windows.VK_MULTIPLY, windows.VK_DIVIDE, windows.VK_DECIMAL:
+		return true
+	case windows.VK_RETURN:
+		return lParam&(1<<24) != 0
+	}
+	return windows.VK_NUMPAD0 <= code && code <= windows.VK_NUMPAD9
 }
 
 func convertKeyCode(code uintptr) (key.Name, bool) {

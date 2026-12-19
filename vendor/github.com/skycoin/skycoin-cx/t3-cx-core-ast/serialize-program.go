@@ -3,7 +3,6 @@ package ast
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"sort"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
@@ -12,13 +11,6 @@ import (
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
-
-// SerializeCodec compresses the serialized bytes, as t0-cx-core-compression does. The
-// interface keeps the compressor out of the packages that only load programs.
-type SerializeCodec interface {
-	Compress(src []byte) ([]byte, error)
-	Decompress(src []byte) ([]byte, error)
-}
 
 // A serialized program is a snapshot of the arenas and managers of a
 // compiled program, so that a deserialized program lowers and runs as the
@@ -149,28 +141,6 @@ func encodeCXProgram(prgrm *CXProgram, includeMemory bool) ([]byte, SerializedSi
 	return encoder.serializeEncoderBytes, sizes, nil
 }
 
-// serializeUnusedMngError is a manager the serialized form does not carry
-// that holds objects, as its type tag. Error builds the text when it is
-// printed (#412).
-type serializeUnusedMngError struct {
-	serializeUnusedMngErrorTypeTag objmodel.TypeTag
-}
-
-func (unused serializeUnusedMngError) Error() string {
-	return fmt.Sprintf("cannot serialize the program: %sMng holds objects and the serialized form does not carry them yet", objmodel.GidTypeTagNameTable[unused.serializeUnusedMngErrorTypeTag])
-}
-
-// serializeStructMissingError is a struct that is referenced but is not in
-// CXStructs, as its name viewed from the string pool. Error builds the text
-// when it is printed (#412).
-type serializeStructMissingError struct {
-	serializeStructMissingErrorName []byte
-}
-
-func (missing serializeStructMissingError) Error() string {
-	return fmt.Sprintf("cannot serialize the program: struct %q is referenced but is not in CXStructs", string(missing.serializeStructMissingErrorName))
-}
-
 // serializeUnusedManagersCheck fails when a manager that no compile stage
 // fills yet holds an object, since the serialized form does not carry it.
 func serializeUnusedManagersCheck(state *CxIrState) error {
@@ -290,22 +260,6 @@ func deserializeStruct(decoder *serializeDecoder, strct *CXStruct) {
 	strct.FileColumn = decoder.serializeDecoderIntValue()
 }
 
-// ----------------------------------------------------------------
-//                     Managers
-
-// serializeMngSlots is the bookkeeping of one manager besides its
-// objects, see docs/ObjectModel.md.
-type serializeMngSlots struct {
-	serializeMngSlotsCapacity    int
-	serializeMngSlotsGenerations []uint32
-	serializeMngSlotsLive        []bool
-	serializeMngSlotsFree        []uint32
-	serializeMngSlotsNext        uint32
-	serializeMngSlotsRetired     uint32
-	serializeMngSlotsLiveCount   int
-	serializeMngSlotsGrowable    bool
-}
-
 // serializeMng writes a manager's slots up to Next and its live objects,
 // so that every Gid stays valid after deserializing.
 func serializeMng[Element any](encoder *serializeEncoder, objectAt func(index uint32) *Element, slots serializeMngSlots, objectEncode func(object *Element) error) error {
@@ -383,17 +337,6 @@ func deserializeMng[Element any](decoder *serializeDecoder, subject serializeNam
 		decoder.serializeDecoderFailNamed(serializeFailureMngLive, subject, live, liveCount)
 	}
 	return objects, slots
-}
-
-// ----------------------------------------------------------------
-//                     Program section
-
-// serializeCallReference is a call stack entry whose operator is a function
-// index, resolved once every section is read.
-type serializeCallReference struct {
-	serializeCallReferenceOperator     int64
-	serializeCallReferenceLine         int
-	serializeCallReferenceFramePointer valuetypes.Pointer
 }
 
 func serializeProgramFields(prgrm *CXProgram, encoder *serializeEncoder) error {

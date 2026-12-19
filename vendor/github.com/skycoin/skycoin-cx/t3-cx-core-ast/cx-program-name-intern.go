@@ -2,18 +2,6 @@ package ast
 
 import stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 
-// CXNameText is the text of a name a CX program declares or refers to, a
-// package, function, struct, field or variable, as the string pool holds it.
-type CXNameText string
-
-// CXSourceFilePathText is the path of a CX source file, as the command line
-// or the package loader gives it to the compiler.
-type CXSourceFilePathText string
-
-// CXSourceLineText is the source text of the line a CX statement is on, which
-// a line expression keeps for the -ast output.
-type CXSourceLineText string
-
 // CXProgramSourceLineIntern interns the source text of a line in the string
 // pool of the program. It is called while compiling only.
 func (prgrm *CXProgram) CXProgramSourceLineIntern(text CXSourceLineText) stringpool.StringGid {

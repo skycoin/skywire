@@ -47,7 +47,7 @@ skywire cli route calc [<src-pk>] <dst-pk>
       --rpc string        RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
       --shape             print the output schema skeleton (zero values, all fields) instead of data
       --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --via auto://<pk>   remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

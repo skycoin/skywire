@@ -270,7 +270,7 @@ func (sw execStreamWriter) Write(p []byte) (int, error) {
 // back the chunked-encoding and trailer machinery that is the reason for
 // choosing HTTP at all.
 func handleExecStream(h *Host) connHandleFunc {
-	return func(ctx context.Context, _ *url.URL, conn net.Conn) error {
+	return func(ctx context.Context, uri *url.URL, conn net.Conn) error {
 		log := logging.MustGetLogger("dmsgpty:exec-stream")
 		if h != nil && h.dmsgC != nil {
 			if ml := h.dmsgC.MasterLogger(); ml != nil {
@@ -278,7 +278,20 @@ func handleExecStream(h *Host) connHandleFunc {
 			}
 		}
 
-		srv := newExecStreamServer(execStreamHandler(ctx, log))
+		var user *runAs
+		if h != nil {
+			if refusal := h.keyAccessShellRefusal(remotePKFromCtx(ctx)); refusal != nil {
+				_ = conn.Close() //nolint:errcheck
+				return refusal
+			}
+			var err error
+			if user, err = h.keyRunAs(remotePKFromCtx(ctx), subsystemURIUser(uri)); err != nil {
+				_ = conn.Close() //nolint:errcheck
+				return err
+			}
+		}
+
+		srv := newExecStreamServer(execStreamHandler(ctx, log, user))
 
 		// Close the conn on ctx-cancel so a host shutdown tears the session
 		// down deterministically, as the sftp subsystem does.
@@ -401,7 +414,7 @@ func (c *closeNotifyConn) Close() error {
 // a status code with a plain-text explanation, so a client is never left
 // waiting on a stream that will not speak — the failure mode that a
 // hand-rolled protocol has to defend against by hand on each error path.
-func execStreamHandler(hostCtx context.Context, log *logging.Logger) http.Handler {
+func execStreamHandler(hostCtx context.Context, log *logging.Logger, user *runAs) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -491,6 +504,7 @@ func execStreamHandler(hostCtx context.Context, log *logging.Logger) http.Handle
 		// Setsid, as in the buffered path: SIGKILL on timeout then reaches
 		// the whole process group rather than leaving orphans behind.
 		cmd.SysProcAttr = execSysProcAttr()
+		user.apply(cmd)
 		if len(req.Stdin) > 0 {
 			cmd.Stdin = bytes.NewReader(req.Stdin)
 		}

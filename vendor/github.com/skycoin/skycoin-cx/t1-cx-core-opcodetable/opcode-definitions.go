@@ -865,25 +865,3 @@ var OpcodeDefinitionTable = [...]OpcodeDefinition{
 	{1012, "os.TerminalRawSet", "terminalopcodes.OpOsTerminalRawSet", "bool", "bool", ""},
 	{1013, "os.TerminalKeyRead", "terminalopcodes.OpOsTerminalKeyRead", "", "i32", ""},
 }
-
-// DefinitionGoFunctionText is the Go function a generated switch calls for
-// a definition row, package.Function, or an inline package.call.
-type DefinitionGoFunctionText string
-
-// DefinitionParameterTypesText is the inputs or the outputs of a definition
-// row, CX type names separated by spaces.
-type DefinitionParameterTypesText string
-
-// DefinitionOperatorText is the type and the untyped operator of a typed
-// operator row, such as i32 add.
-type DefinitionOperatorText string
-
-// OpcodeDefinition is one row of OpcodeDefinitionTable.
-type OpcodeDefinition struct {
-	Code        int
-	BuiltinName CXBuiltinName
-	GoFunction  DefinitionGoFunctionText
-	Inputs      DefinitionParameterTypesText
-	Outputs     DefinitionParameterTypesText
-	Operator    DefinitionOperatorText
-}

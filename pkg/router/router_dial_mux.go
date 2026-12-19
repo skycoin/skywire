@@ -68,6 +68,7 @@ func (r *router) establishMuxRoutes(
 	if fg := DialForegroundMux(); maxCount > fg {
 		maxCount = fg
 	}
+	maxCount = nrg.rg.selfHealDegree(maxCount)
 	if maxCount <= 1 || nrg.rg.mux == nil {
 		return
 	}
@@ -156,6 +157,7 @@ func (r *router) establishMuxRoutes(
 		parentRevMinHops = opts.ReverseMinHops
 		parentAppName = opts.AppName
 	}
+	parentFwdMinHops = nrg.rg.legForwardMinHops(parentFwdMinHops, parentMinHops, r.conf.MinHops)
 
 	// Cap on consecutive planning failures. A fully-broken
 	// route-finder + local-calc combo would otherwise pin us for
@@ -425,6 +427,38 @@ func (r *router) addOneAuxForwardLeg(ctx context.Context, nrg *NoiseRouteGroup, 
 // leg-liveness prunes evict it if the far end mis-spreads bulk download onto
 // it. It is the "forward actuation can't fully mirror reverse" corner: the warm
 // standby pool is full-duplex, so a forward-only widen must be a fresh leg.
+// warmPlanOfGroupLength is the warm pool's best plan whose length matches the
+// group's legs (leg.hops_match). A plan of another length has its first hop
+// ruled out and the pool is asked again, a few times at most.
+func (r *router) warmPlanOfGroupLength(rg *RouteGroup, dst cipher.PubKey, minHops uint16, excludeIDs, excludeRemoteIDs []uuid.UUID, excludePKs []cipher.PubKey) (fwd, rev []routing.Hop, source string, ok bool) {
+	skip := slices.Clone(excludeIDs)
+	for range 4 {
+		fwd, rev, source, ok = r.warmRoutes.bestPlanSourced(dst, minHops, skip, excludeRemoteIDs, excludePKs)
+		if !ok || rg.legHopsMatch(fwd) {
+			return fwd, rev, source, ok
+		}
+		skip = append(skip, fwd[0].TpID)
+	}
+	return nil, nil, "", false
+}
+
+// legForwardMinHops raises a dial's forward hop floor to the length of the
+// group's legs, so an added leg is planned at the length leg.hops_match takes.
+// It returns the ForwardMinHops value to dial with.
+func (rg *RouteGroup) legForwardMinHops(fwdMin, minHops int, visorMin uint16) int {
+	eff := fwdMin
+	if eff == 0 {
+		eff = minHops
+	}
+	if eff == 0 {
+		eff = int(visorMin)
+	}
+	if target := rg.legHopsTarget(); target > eff {
+		return target
+	}
+	return fwdMin
+}
+
 func (r *router) addOneAuxSendLeg(ctx context.Context, nrg *NoiseRouteGroup, opts *DialOptions, forwardDesc routing.RouteDescriptor, extraExcludePKs []cipher.PubKey) error {
 	return r.addOneAuxLeg(ctx, nrg, opts, forwardDesc, extraExcludePKs, false)
 }
@@ -472,6 +506,7 @@ func (r *router) addOneAuxLeg(ctx context.Context, nrg *NoiseRouteGroup, opts *D
 		parentFwdMinHops = opts.ForwardMinHops
 		parentAppName = opts.AppName
 	}
+	parentFwdMinHops = nrg.rg.legForwardMinHops(parentFwdMinHops, parentMinHops, r.conf.MinHops)
 
 	muxOpts := &DialOptions{
 		MinForwardRts:             1,
@@ -509,7 +544,16 @@ func (r *router) addOneAuxLeg(ctx context.Context, nrg *NoiseRouteGroup, opts *D
 	// everything below is byte-for-byte what it was.
 	r.seedPoolPlans(nrg.rg.desc, keyMinHops)
 	var muxFwd, muxRev []routing.Hop
-	if cf, cr, source, ok := r.warmRoutes.bestPlanSourced(rPK, keyMinHops, excludeIDs, excludeRemoteIDs, excludePKs); ok {
+	if nrg.rg.legHopsTarget() == 1 {
+		// A direct group grows only by another direct transport to the exit
+		// (leg.hops_match). Asking the route finder yields chains it refuses.
+		hop, ok := r.directHopExcluding(lPK, rPK, excludeIDs)
+		if !ok {
+			return errors.New("rotation add-leg: no other direct transport to the exit for a direct group (leg.hops_match)")
+		}
+		muxFwd = []routing.Hop{hop}
+		muxRev = reverseHops(muxFwd)
+	} else if cf, cr, source, ok := r.warmPlanOfGroupLength(nrg.rg, rPK, keyMinHops, excludeIDs, excludeRemoteIDs, excludePKs); ok {
 		muxFwd, muxRev = cf, cr
 		log.WithField("first_tp", func() string {
 			if len(cf) > 0 {

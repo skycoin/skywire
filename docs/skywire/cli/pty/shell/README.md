@@ -50,26 +50,27 @@ skywire cli pty shell <pk>@<host>[:<port>] [-- <command> [args...]]
 ## Flags
 
 ```
-  -s, --sk cipher.SecKey   local client SK for the noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
-      --no-visor-key       don't borrow the local visor's SK from /opt/skywire/skywire.json — use --sk or a random one instead
-  -e, --env stringArray    extra env var KEY=VALUE; repeatable; exec mode only
-  -t, --timeout string     max command duration in exec mode (e.g. 30s, 2m); host-side cap is 5m (default "30s")
-      --no-pty             force exec mode even when no command is given (rarely useful — defaults to interactive when no command, exec when command is present, matching ssh's behavior)
-  -p, --port string        default port when the destination omits one (e.g. 'ssh <pk>@host' resolves to <pk>@host:<port>) (default "2022")
-      --transport string   transport: auto|tcp (pty shell is direct-TCP only; dmsg|skynet error — use 'cli pty exec' for those) (default "auto")
-      --standalone         (not supported for pty shell — accepted for vocabulary parity; errors if set)
-      --visor-key          borrow the local visor's SK from /opt/skywire/skywire.json for the noise handshake (default true; --sk wins) (default true)
+  -s, --sk cipher.SecKey            local client SK for the noise handshake (random if unset; pin for stable whitelist authorization) (default 0000000000000000000000000000000000000000000000000000000000000000)
+      --no-visor-key[=true|false]   don't borrow the local visor's SK from /opt/skywire/skywire.json — use --sk or a random one instead
+      --remote-user string          run as this user on the remote; the remote allows it only if its pty.key_access lists that user for your key
+  -e, --env stringArray             extra env var KEY=VALUE; repeatable; exec mode only
+  -t, --timeout string              max command duration in exec mode (e.g. 30s, 2m); host-side cap is 5m (default "30s")
+      --no-pty[=true|false]         force exec mode even when no command is given (rarely useful — defaults to interactive when no command, exec when command is present, matching ssh's behavior)
+  -p, --port string                 default port when the destination omits one (e.g. 'ssh <pk>@host' resolves to <pk>@host:<port>) (default "2022")
+      --transport string            transport: auto|tcp (pty shell is direct-TCP only; dmsg|skynet error — use 'cli pty exec' for those) (default "auto")
+      --standalone[=true|false]     (not supported for pty shell — accepted for vocabulary parity; errors if set)
+      --visor-key[=true|false]      borrow the local visor's SK from /opt/skywire/skywire.json for the noise handshake (default true; --sk wins) (default true)
 ```
 
 ## Global Flags
 
 ```
-  -h, --help              show help menu
-      --jq string         filter JSON output through a jq/gojq expression (implies --json)
-      --json              print output as JSON
-      --shape             print the output schema skeleton (zero values, all fields) instead of data
-      --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+  -h, --help[=true|false]    show help menu
+      --jq string            filter JSON output through a jq/gojq expression (implies --json)
+      --json[=true|false]    print output as JSON
+      --shape[=true|false]   print the output schema skeleton (zero values, all fields) instead of data
+      --tui[=true|false]     browse commands and help interactively
+      --via auto://<pk>      remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

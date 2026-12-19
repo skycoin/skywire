@@ -8,8 +8,8 @@ import (
 	"runtime/pprof"
 	"time"
 
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
 	filelog "github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog"
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-hostpath"
 )
 
 // VIOLATION: state outside State. Owner: t1-cx-runtime-profiling; moves to ConfigMng in phase 2.

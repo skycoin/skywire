@@ -18,38 +18,8 @@ import (
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-digest"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-hostpath"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
 )
-
-// EntryFileName is the file name of an archive entry, a core, the sums file
-// or the platform file, and of the same file beside the cores on disk.
-type EntryFileName string
-
-// EntryHashHexText is the BLAKE3-256 of an entry in hex, as the sums file
-// spells it.
-type EntryHashHexText string
-
-// PlatformText is the GOOS and GOARCH of the cores of an archive, as
-// goos/goarch.
-type PlatformText string
-
-// PlatformOperatingSystemName is a GOOS, such as linux or windows.
-type PlatformOperatingSystemName string
-
-// PlatformArchitectureName is a GOARCH, such as amd64.
-type PlatformArchitectureName string
-
-// CoreName starts the file name of every core, see FileName.
-const CoreName EntryFileName = "cx-core"
-
-// SumsFileName is the first entry of an archive and the file beside the
-// cores that cx cores builds: one line per core, its BLAKE3-256 in hex, two
-// spaces and its file name.
-const SumsFileName EntryFileName = "cx-core.sums"
-
-// PlatformFileName is the first entry of an archive, the GOOS and GOARCH of
-// its cores as goos/goarch.
-const PlatformFileName EntryFileName = "cx-core.platform"
 
 // windowBytes is the zstd window. A core is about 5.5 MB, so the window holds
 // the previous cores, and the decoder never keeps more than this in memory.
@@ -199,11 +169,6 @@ func entryRead(archive []byte, entryFileName EntryFileName) ([]byte, error) {
 func Platform(archive []byte) (PlatformText, error) {
 	platform, err := entryRead(archive, PlatformFileName)
 	return PlatformText(bytes.TrimSuffix(platform, []byte("\n"))), err
-}
-
-// PlatformTextOf returns the platform text of goos and goarch, goos/goarch.
-func PlatformTextOf(goos PlatformOperatingSystemName, goarch PlatformArchitectureName) PlatformText {
-	return PlatformText(goos) + "/" + PlatformText(goarch)
 }
 
 // Sums returns the hashes of the sums file of archive.

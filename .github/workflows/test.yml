@@ -421,6 +421,23 @@ jobs:
       - name: Run the wasm visor e2e
         run: go test -mod=vendor -tags client_e2e -v -timeout=25m -run 'TestVisorConnectivity|TestWasmVisor' ./internal/nativee2e/
 
+  # A misaligned 64-bit atomic panics only on 32-bit platforms, and v1.3.118
+  # and v1.3.119 crashed every armhf visor at startup that way (#6603).
+  linux-32bit:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run the tests as 386
+        run: make test-32bit
+
   # Compile-only lane for the browser/wasm binaries. Every wasm main package is
   # guarded by //go:build js && wasm, so the default-GOARCH unit lanes never even
   # build them — a break in the js/wasm code (e.g. an import that isn't

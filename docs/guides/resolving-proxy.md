@@ -143,6 +143,37 @@ Notes:
 - An unknown label still **fails closed** — it's neither a PK nor a known alias,
   so it resolves to nothing rather than somewhere wrong.
 
+### Contact names
+
+The visor's address book (`skywire cli contacts`) names other visors. A contact
+with one skywire key is reachable by its name, and each service saved on it by
+the service name, with no port to type:
+
+```
+skywire cli contacts add myhomeserver --key <pk> --service jellyfin=8096
+curl -x socks5h://127.0.0.1:4445 http://myhomeserver.dmsg:8096/
+curl -x socks5h://127.0.0.1:4445 http://jellyfin.myhomeserver.skynet/
+```
+
+`skywire cli contacts set myhomeserver --service jellyfin=8096 --service web=80`
+replaces the services. They are saved in the contact's vCard as
+`X-SKYWIRE-SERVICE:jellyfin=8096`, so they survive export and import.
+
+- The name is the contact name in lowercase, with each run of characters
+  outside `a-z` and `0-9` turned into one `-`. "My Home Server" is
+  `my-home-server`. `skywire cli contacts show <name>` prints it.
+- A service picks its port when the request goes to the web port, that is a URL
+  with no port or `:80`, or `https://` when the resolver terminates TLS. Any
+  other port in the URL is used as given.
+- A key in the host always wins. Then the built-in names: `skywire` (or your
+  `alias`), `home`, `status` and the service aliases above. A contact cannot take
+  one of those, and the visor logs the clash. Two contacts with the same name,
+  or a contact with several keys, get no name, since the resolver must not
+  guess a key.
+- The names work in both resolving proxies, skysocks-client, SkyDNS, the desk
+  browser and the wasm visor. They are local to the visor and never published.
+  A resolver running under its own `secret_key` does not answer them.
+
 ### Directory page (`home.dmsg`)
 
 `http://home.dmsg/` is a **directory of every alias above**, rendered by the
@@ -155,7 +186,8 @@ and the visor does **not** serve it on any real port. It exists only *as seen
 through the proxy*. The service links point at each service's `/health` endpoint
 (deployment services don't serve `/`), while the `skywire` link opens your
 visor's real landing page at `/`. `home` is a reserved label (it shadows any
-same-named configured alias).
+same-named configured alias). The "This visor" tab also lists your
+[contact names](#contact-names) and their services. Only you see that list.
 
 ### Status pages (`status.dmsg`, `status.skynet`)
 

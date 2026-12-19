@@ -112,7 +112,7 @@ func (v *Visor) RouteGroupMuxInfo(appName string) ([]visorapi.MuxRouteGroupInfo,
 	if v.router == nil {
 		return nil, nil
 	}
-	return muxRouteGroupInfoFrom(v.router.RouteGroupMuxInfoForApp(appName)), nil
+	return muxRouteGroupInfoFrom(v.routeGroupMuxInfoForApp(appName)), nil
 }
 
 // AllRouteGroupMuxInfo implements API. Returns per-mux-leg counters for
@@ -236,38 +236,68 @@ func (v *Visor) ActiveRoutes() ([]visorapi.AppRouteStatus, error) {
 	}
 
 	statuses := v.router.ActiveRouteStatuses()
-
-	// Build port → app name map.
-	// Collect names first, then look up ports outside the Range callback
-	// to avoid RWMutex deadlock (Range holds RLock, GetAppPort also needs RLock,
-	// but a pending writer between them causes deadlock).
-	portToApp := make(map[routing.Port]string)
-	if v.procM != nil {
-		var names []string
-		v.procM.Range(func(name string, _ *appserver.Proc) bool {
-			names = append(names, name)
-			return true
-		})
-		for _, name := range names {
-			if port, err := v.procM.GetAppPort(name); err == nil && port != 0 {
-				portToApp[port] = name
-			}
-		}
-	}
+	appByPort := v.appNamesByPort()
 
 	result := make([]visorapi.AppRouteStatus, 0, len(statuses))
 	for _, s := range statuses {
-		appName := portToApp[s.LocalPort]
-		if appName == "" {
-			appName = fmt.Sprintf("port:%d", s.LocalPort)
-		}
 		result = append(result, visorapi.AppRouteStatus{
-			AppName: appName,
+			AppName: routeGroupAppName(appByPort, s.LocalPort),
 			Route:   s,
 		})
 	}
 
 	return result, nil
+}
+
+// appNamesByPort maps each running app's port to its name.
+// Names are collected first and their ports looked up outside the Range
+// callback, because a pending writer between two RLocks deadlocks.
+func (v *Visor) appNamesByPort() map[routing.Port]string {
+	appByPort := make(map[routing.Port]string)
+	if v.procM == nil {
+		return appByPort
+	}
+	var names []string
+	v.procM.Range(func(name string, _ *appserver.Proc) bool {
+		names = append(names, name)
+		return true
+	})
+	for _, name := range names {
+		if port, err := v.procM.GetAppPort(name); err == nil && port != 0 {
+			appByPort[port] = name
+		}
+	}
+	return appByPort
+}
+
+// routeGroupAppName is the name `rg ls` shows for a route group: the app
+// bound to its local port, else "port:N" as for a skynet forward.
+func routeGroupAppName(appByPort map[routing.Port]string, localPort routing.Port) string {
+	if name := appByPort[localPort]; name != "" {
+		return name
+	}
+	return fmt.Sprintf("port:%d", localPort)
+}
+
+// routeGroupMuxInfoForApp returns the mux snapshots of the route groups
+// tagged with appName. A skynet forward's groups carry no such tag, so
+// when none match it falls back to the name `rg ls` shows, as port:N.
+func (v *Visor) routeGroupMuxInfoForApp(appName string) []router.MuxInfo {
+	if infos := v.router.RouteGroupMuxInfoForApp(appName); len(infos) > 0 || appName == "" {
+		return infos
+	}
+	appByPort := v.appNamesByPort()
+	var out []router.MuxInfo
+	for _, info := range v.router.RouteGroupMuxInfoAll() {
+		if routeGroupAppName(appByPort, info.Desc.DstPort()) != appName {
+			continue
+		}
+		if info.AppName == "" {
+			info.AppName = appName
+		}
+		out = append(out, info)
+	}
+	return out
 }
 
 // findRouteDescForApp resolves an active rg's descriptor for the
@@ -296,7 +326,7 @@ func (v *Visor) findRouteDescForApp(appName string, port uint16) (routing.RouteD
 	if v.router == nil {
 		return routing.RouteDescriptor{}, errors.New("router not available")
 	}
-	return selectRouteDesc(v.router.RouteGroupMuxInfoForApp(appName), appName, port)
+	return selectRouteDesc(v.routeGroupMuxInfoForApp(appName), appName, port)
 }
 
 // selectRouteDesc is the pure selector behind findRouteDescForApp.

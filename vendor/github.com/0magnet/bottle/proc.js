@@ -8,8 +8,9 @@
 //   globalThis.proc.spawn({argv, env, cwd, stdout, stderr, stdin, tty})
 //     -> { pid, id, exited: Promise<exitCode>, kill(force), stdin, resize(c, r) }
 //
-// - argv[0] is resolved against jsfs (absolute, cwd-relative, or PATH-walked);
-//   the file's bytes ARE the program, read asynchronously under a mount.
+// - argv[0] is resolved against jsfs (absolute, cwd-relative, or PATH-walked),
+//   or opts.path in its place, which runs a program whose argv[0] names it
+//   otherwise; the file's bytes ARE the program, read asynchronously under a mount.
 //   Compiled modules are cached by path so repeat spawns skip the compile.
 //   A program too big to hold as bytes is bound to its path with
 //   registerModule / registerURL instead, and a caller
@@ -24,13 +25,16 @@
 //   is the whole point: a parent writes $WORK, the child compiler reads it.
 //   When it exits, the vnet claims it could not unlisten are released for it.
 // - stdio is per-process. fds 1/2 route to the caller's stdout/stderr sinks
-//   and fd 0 pulls from stdin; unset streams inherit the page defaults. The
+//   and fd 0 pulls from stdin; unset streams inherit those of the process
+//   that spawned the child, or the page defaults when no process did. The
 //   active set is swapped around each wasm execution slice (each _resume is
 //   synchronous and atomic on the one JS thread), so interleaved processes
 //   never cross streams. Pipe them together with proc.pipe().
 // - opts.stdin "pipe" gives the child a stdin it can wait on, as a program
 //   reading a terminal does: the handle's stdin.write(bytes) feeds it and
 //   stdin.close() ends it. A function there is a synchronous puller instead.
+//   opts.stdinFd names a jsfs pipe read fd that fd 0 reads instead, one the
+//   child shares and does not close: a worker child's stdin, for its children.
 // - opts.tty {cols, rows, onRaw} makes the child a terminal program: it finds
 //   its size, sets raw mode and hears of resizes through proc.tty(its id), and
 //   the parent resizes it with proc.resize(id, cols, rows). Its fds 0-2 stat
@@ -229,7 +233,8 @@
 			: ((env && env.PATH) || "/bin").split(":").map((dir) => join(dir, argv0));
 		for (let i = 0; i < candidates.length; i++) {
 			if (jsfs.mounted && jsfs.mounted(candidates[i])) return findLater(candidates.slice(i));
-			const bytes = jsfs.readFile(candidates[i]);
+			let bytes = null;
+			try { bytes = jsfs.readFile(candidates[i]); } catch (e) { /* a missing directory on the way */ }
 			if (bytes) return { path: candidates[i], bytes };
 		}
 		return null;
@@ -439,7 +444,7 @@
 		let cwd = opts.cwd || jsfs.getCwd();
 		const env = opts.env || {};
 
-		let prog = programOf(opts, argv[0], cwd, env);
+		let prog = programOf(opts, opts.path || argv[0], cwd, env);
 		const pid = nextPID++;
 		const id = opts.id || ("p" + pid);
 		if (!prog) {
@@ -461,11 +466,16 @@
 		// the caller the write end through the handle's stdin.
 		let stdinR = -1, stdinW = -1;
 		if (opts.stdin === "pipe") [stdinR, stdinW] = jsfs.pipe();
+		// A stream the caller leaves unset is inherited, as across exec: from
+		// the process spawning it when a process is (go run's program prints
+		// where go prints), from the page otherwise.
+		const parent = active || pageDefaults;
 		const myStdio = {
-			stdout: opts.stdout || pageDefaults.stdout,
-			stderr: opts.stderr || pageDefaults.stderr,
-			stdin: typeof opts.stdin === "function" ? opts.stdin : pageDefaults.stdin,
-			stdinPipe: stdinR,
+			stdout: opts.stdout || parent.stdout,
+			stderr: opts.stderr || parent.stderr,
+			stdin: typeof opts.stdin === "function" ? opts.stdin : parent.stdin,
+			stdinPipe: opts.stdinFd >= 0 && stdinR < 0 ? opts.stdinFd
+				: stdinR >= 0 || opts.stdin !== undefined || !active ? stdinR : active.stdinPipe,
 			// A child with a tty has its fds on that terminal, except a stdin
 			// its parent said is piped from elsewhere.
 			terminal: (fd) => !!opts.tty && !(fd === 0 && opts.tty.stdinPiped),
@@ -864,6 +874,7 @@ self.onmessage = async (ev) => {
       }
       return rawRead(fd, buf, offset, length, position, cb);
     };
+    if (m.procPort) installProc(m.procPort, m.vnet);
 
     const go = new Go();
     go.argv = m.argv.slice();
@@ -889,6 +900,111 @@ self.onmessage = async (ev) => {
     postMessage({ exit: 1 });
   }
 };
+
+// installProc gives the program a proc whose children the spawning thread
+// starts, as cmd/go starts compile and link. A stream that is a function here
+// gets the child's output posted back; an unset one goes where this
+// program's own output goes. A pipe stdin is pumped across. With withVnet
+// the program also dials the spawning thread's vnet, as cmd/go does to fetch
+// modules through ALL_PROXY; it cannot listen.
+function installProc(port, withVnet) {
+  const kids = new Map();
+  let seq = 0;
+  const conns = withVnet ? installVnetDialer(port) : null;
+  port.onmessage = (ev) => {
+    const r = ev.data;
+    if (r.cid !== undefined) { if (conns) conns.deliver(r); return; }
+    const k = kids.get(r.sid);
+    if (!k) return;
+    if (r.fd) { if (k.sinks[r.fd]) k.sinks[r.fd](r.b); return; }
+    if (r.exit !== undefined) { kids.delete(r.sid); k.resolve(r.exit); }
+  };
+  const tagged = (fd, f) => { f.pipeFd = fd; return f; };
+  const pump = (sid, fd) => {
+    const buf = new Uint8Array(32768);
+    const next = () => fs.read(fd, buf, 0, buf.length, null, (err, n) => {
+      if (err || !n) { port.postMessage({ sid: sid, inEnd: true }); return; }
+      port.postMessage({ sid: sid, in: buf.slice(0, n) });
+      next();
+    });
+    next();
+  };
+  const start = (method, o) => {
+    o = o || {};
+    const sid = ++seq, sinks = {};
+    const req = {};
+    for (const k of ['argv', 'env', 'cwd', 'path', 'stamp', 'store', 'bytes', 'id', 'idEnv']) {
+      if (o[k] !== undefined) req[k] = o[k];
+    }
+    if (typeof o.stdout === 'function') { sinks[1] = o.stdout; req.stdout = true; }
+    if (typeof o.stderr === 'function') { sinks[2] = o.stderr; req.stderr = true; }
+    const fromPipe = typeof o.stdin === 'function' && o.stdin.pipeFd !== undefined;
+    if (o.stdin === 'pipe' || fromPipe) req.stdin = 'pipe';
+    const exited = new Promise((resolve) => kids.set(sid, { sinks: sinks, resolve: resolve }));
+    port.postMessage({ sid: sid, method: method, opts: req });
+    if (fromPipe) pump(sid, o.stdin.pipeFd);
+    return {
+      pid: sid, id: 'c' + sid, exited: exited,
+      kill: (force) => { port.postMessage({ sid: sid, kill: true, force: !!force }); return kids.has(sid); },
+      stdin: {
+        write: (b) => { port.postMessage({ sid: sid, in: b.slice() }); return kids.has(sid); },
+        close: () => port.postMessage({ sid: sid, inEnd: true }),
+      },
+      resize: () => {},
+    };
+  };
+  globalThis.proc = {
+    installed: true,
+    spawn: (o) => start('spawn', o),
+    spawnWorker: (o) => start('spawnWorker', o),
+    pipeSink: (fd) => tagged(fd, (b) => { try { fs.writeSync(fd, b); } catch (e) { /* read end gone */ } }),
+    pipeSource: (fd) => tagged(fd, () => null),
+  };
+}
+
+// installVnetDialer is the dialing half of vnet.js over port: a dial returns
+// at once and a refused one reads as EOF. The thread that spawned this one
+// holds the real conn (serveChildren).
+function installVnetDialer(port) {
+  const conns = new Map();
+  let next = 1;
+  const wake = (c) => { const f = c.wake; c.wake = null; if (f) queueMicrotask(f); };
+  globalThis.vnet = {
+    installed: true,
+    dial(p, owner) {
+      const id = next++;
+      conns.set(id, { q: [], eof: false, wake: null });
+      port.postMessage({ cid: id, dial: p, owner: owner || '' });
+      return id;
+    },
+    send(id, side, b) {
+      if (!conns.has(id)) return false;
+      port.postMessage({ cid: id, send: b.slice() });
+      return true;
+    },
+    recv(id) { const c = conns.get(id); return c && c.q.length ? c.q.shift() : null; },
+    eof(id) { const c = conns.get(id); return !c || (c.eof && !c.q.length); },
+    onReadable(id, side, cb) {
+      const c = conns.get(id);
+      if (!c || c.q.length || c.eof) { queueMicrotask(cb); return; }
+      c.wake = cb;
+    },
+    close(id) { if (conns.delete(id)) port.postMessage({ cid: id, close: true }); },
+    listen() { return false; },
+    unlisten() {},
+    listening() { return false; },
+    releaseOwner() { return 0; },
+  };
+  return {
+    deliver(r) {
+      const c = conns.get(r.cid);
+      if (!c) return;
+      if (r.data) c.q.push(r.data);
+      if (r.eof) c.eof = true;
+      wake(c);
+    },
+  };
+}
 `;
 
 	let workerURL = null;
@@ -912,7 +1028,7 @@ self.onmessage = async (ev) => {
 
 		const cwd = opts.cwd || jsfs.getCwd();
 		const env = Object.assign({}, opts.env || {});
-		let prog = programOf(opts, argv[0], cwd, env);
+		let prog = programOf(opts, opts.path || argv[0], cwd, env);
 		const pid = nextPID++;
 		const id = opts.id || ('p' + pid);
 		for (const k of idEnvNames(opts)) env[k] = id;
@@ -948,6 +1064,8 @@ self.onmessage = async (ev) => {
 		}
 		const w = new Worker(workerBlobURL());
 		let settled = false;
+		const kidCh = new MessageChannel();
+		const kids = serveChildren(kidCh.port1, myStdio, stdinR >= 0 ? stdinR : (opts.stdinFd >= 0 ? opts.stdinFd : -1));
 
 		let terminate = null;
 		let notFound = null;
@@ -957,6 +1075,7 @@ self.onmessage = async (ev) => {
 				settled = true;
 				stopServing();
 				w.terminate();
+				kids.stop();
 				closeStdin(stdinR, stdinW);
 				reap(id);
 				if (rec) rec.exitInfo = { code: code, crashed: !!wasCrash };
@@ -999,9 +1118,10 @@ self.onmessage = async (ev) => {
 				const loader = kind === 'tinygo' ? assets.wasmExecTinyGo : (assets.wasmExecGo || assets.wasmExec);
 				// The worker runs from a blob: URL, which cannot resolve a relative path.
 				const absolute = (u) => (u && globalThis.location ? new URL(u, globalThis.location.href).href : u);
-				const msg = { sab, fsPort, mod, argv: argv.slice(), env, cwd, stdinFd: stdinR,
+				const msg = { sab, fsPort, mod, argv: argv.slice(), env, cwd, procPort: kidCh.port2, vnet: !!globalThis.vnet,
+					stdinFd: stdinR >= 0 ? stdinR : (opts.stdinFd >= 0 ? opts.stdinFd : -1),
 					assets: { fsbridge: absolute(assets.fsbridge), wasmExec: absolute(loader) } };
-				w.postMessage(msg, fsPort ? [fsPort] : []);
+				w.postMessage(msg, fsPort ? [fsPort, kidCh.port2] : [kidCh.port2]);
 			} catch (e) {
 				myStdio.stderr(new TextEncoder().encode('proc: ' + ((e && e.message) || e) + '\n'));
 				w.dispatchEvent(new ErrorEvent('error', { message: String((e && e.message) || e) }));
@@ -1009,6 +1129,87 @@ self.onmessage = async (ev) => {
 		})();
 
 		return { pid, id, exited, kill: () => terminate(), stdin: stdinW >= 0 ? stdinOf(stdinW) : closedStdin };
+	}
+
+	// serveChildren starts, on this thread, the children a worker child asks
+	// for over port (see installProc in WORKER_SRC). A child's stream the
+	// worker asked for is posted back to it; an unset one goes to parentStdio,
+	// and an unset stdin reads parentStdin, the worker's own stdin pipe. stop
+	// kills every child still running, as the worker that started them is gone.
+	function serveChildren(port, parentStdio, parentStdin) {
+		const kids = new Map();
+		const conns = new Map(); // the worker's conn id -> this thread's vnet conn id
+		const enc = new TextEncoder();
+		const post = (m, transfer) => { try { port.postMessage(m, transfer || []); } catch (e) { /* worker gone */ } };
+		const back = (sid, fd) => (b) => {
+			const c = b.slice();
+			post({ sid: sid, fd: fd, b: c }, [c.buffer]);
+		};
+		// pumpConn posts what the dialed listener writes until it closes.
+		const pumpConn = (cid) => {
+			const id = conns.get(cid);
+			if (id === undefined) return;
+			for (;;) {
+				const b = globalThis.vnet.recv(id, 'a');
+				if (!b) break;
+				post({ cid: cid, data: b });
+			}
+			if (globalThis.vnet.eof(id, 'a')) { post({ cid: cid, eof: true }); return; }
+			globalThis.vnet.onReadable(id, 'a', () => pumpConn(cid));
+		};
+		port.onmessage = (ev) => {
+			const r = ev.data;
+			if (r.cid !== undefined) {
+				const v = globalThis.vnet;
+				if (r.dial !== undefined) {
+					const id = v ? v.dial(r.dial, r.owner) : -1;
+					if (id < 0) { post({ cid: r.cid, eof: true }); return; }
+					conns.set(r.cid, id);
+					pumpConn(r.cid);
+				} else if (r.send) {
+					if (conns.has(r.cid)) v.send(conns.get(r.cid), 'a', r.send);
+				} else if (r.close && conns.has(r.cid)) {
+					v.close(conns.get(r.cid), 'a');
+					conns.delete(r.cid);
+				}
+				return;
+			}
+			if (r.method) {
+				const o = Object.assign({}, r.opts);
+				o.stdout = o.stdout ? back(r.sid, 1) : parentStdio.stdout;
+				o.stderr = o.stderr ? back(r.sid, 2) : parentStdio.stderr;
+				if (o.stdin === undefined && parentStdin >= 0) o.stdinFd = parentStdin;
+				let h;
+				try {
+					h = (r.method === 'spawnWorker' ? spawnWorker : spawn)(o);
+				} catch (e) {
+					parentStdio.stderr(enc.encode('proc: ' + ((e && e.message) || e) + '\n'));
+					port.postMessage({ sid: r.sid, exit: 127 });
+					return;
+				}
+				kids.set(r.sid, h);
+				h.exited.then((code) => {
+					kids.delete(r.sid);
+					try { port.postMessage({ sid: r.sid, exit: code }); } catch (e) { /* worker gone */ }
+				});
+				return;
+			}
+			const h = kids.get(r.sid);
+			if (!h) return;
+			if (r.kill) h.kill(r.force);
+			else if (r.in) h.stdin.write(r.in);
+			else if (r.inEnd) h.stdin.close();
+		};
+		return {
+			stop() {
+				port.onmessage = null;
+				for (const h of kids.values()) { try { h.kill(true); } catch (e) { /* gone */ } }
+				kids.clear();
+				for (const id of conns.values()) globalThis.vnet.close(id, 'a');
+				conns.clear();
+				port.close();
+			},
+		};
 	}
 
 	// ---- the program store ------------------------------------------------
@@ -1269,6 +1470,168 @@ self.onmessage = async (ev) => {
 		};
 	}
 
+	// ---- a package tree served from the store ------------------------------
+	// storeTreeMount shows a stored, uncompressed tar as a read-only directory
+	// at prefix. entries (a JSON string or an array) name each member: {p, t,
+	// m, s, o, l, x}, its path in the tree, type "f", "d" or "l", mode, size,
+	// the offset of its bytes in the tar, a link's target, and x for a wasm
+	// program. A read slices the stored blob, so the tree is never copied into
+	// jsfs, and a program is registered by its path: spawn compiles it from
+	// the blob once, never reading it into memory as bytes.
+	const treeMounts = new Map(); // prefix -> [registered program paths]
+	async function storeBlob(key) {
+		const c = await storeCache();
+		if (c) {
+			const r = await c.match(storeRequest(key));
+			return r ? r.blob() : null;
+		}
+		const e = storeMem.get(key);
+		return e && !e.gz ? e.blob : null;
+	}
+	function storeTreeMount(prefix, key, entries) {
+		const p = (prefix || "").replace(/\/+$/, "");
+		if (!p.startsWith("/")) throw new Error("proc.storeTreeMount: prefix must be absolute: " + prefix);
+		if (typeof entries === "string") entries = JSON.parse(entries);
+		const nodes = new Map();
+		const dir = (m) => ({ t: "d", m: m || 0o755, s: 0, mt: Date.now(), kids: new Set() });
+		nodes.set("/", dir());
+		const parentOf = (rel) => {
+			const i = rel.lastIndexOf("/");
+			const up = i <= 0 ? "/" : rel.slice(0, i);
+			if (!nodes.has(up)) {
+				nodes.set(up, dir());
+				parentOf(up).kids.add(up.slice(up.lastIndexOf("/") + 1));
+			}
+			return nodes.get(up);
+		};
+		for (const e of entries) {
+			const rel = "/" + String(e.p).replace(/^\/+|\/+$/g, "");
+			if (rel === "/") continue;
+			const have = nodes.get(rel);
+			const n = { t: e.t || "f", m: e.m || 0o644, s: e.s || 0, o: e.o || 0, l: e.l || "", x: !!e.x, mt: e.mt || Date.now() };
+			if (n.t === "d") n.kids = have && have.kids ? have.kids : new Set();
+			nodes.set(rel, n);
+			parentOf(rel).kids.add(rel.slice(rel.lastIndexOf("/") + 1));
+		}
+		let blobP = null;
+		const blobOf = () => blobP || (blobP = storeBlob(key).then((b) => {
+			if (!b) { blobP = null; throw { code: "ENOENT", message: "package left the store: " + key }; }
+			return b;
+		}));
+		// find follows links inside the tree, as stat does; lstat does not.
+		const find = (rel, follow) => {
+			let at = rel === "/" ? "/" : "/" + rel.replace(/^\/+|\/+$/g, "");
+			for (let hops = 0; hops < 16; hops++) {
+				const n = nodes.get(at);
+				if (!n || n.t !== "l" || !follow) return n || null;
+				const base = at.slice(0, at.lastIndexOf("/")) || "/";
+				const parts = (n.l.startsWith("/") ? n.l : base + "/" + n.l).split("/");
+				const out = [];
+				for (const s of parts) {
+					if (!s || s === ".") continue;
+					if (s === "..") out.pop(); else out.push(s);
+				}
+				at = "/" + out.join("/");
+			}
+			return null;
+		};
+		const typeBits = { d: 0o40000, f: 0o100000, l: 0o120000 };
+		const statOf = (n) => ({
+			dev: 0, ino: 0, mode: typeBits[n.t] | (n.m & 0o7777), nlink: 1, uid: 0, gid: 0, rdev: 0,
+			size: n.t === "f" ? n.s : 0, blksize: 4096, blocks: Math.ceil(n.s / 512),
+			atimeMs: n.mt, mtimeMs: n.mt, ctimeMs: n.mt,
+		});
+		const rofs = (cb) => cb({ code: "EROFS", message: "read-only file system" });
+		const enoent = (cb, rel) => cb({ code: "ENOENT", message: "no such file: " + p + rel });
+		const handles = new Map();
+		let nextHandle = 1;
+		const provider = {
+			stat(rel, cb) { const n = find(rel, true); n ? cb(null, statOf(n)) : enoent(cb, rel); },
+			lstat(rel, cb) { const n = find(rel, false); n ? cb(null, statOf(n)) : enoent(cb, rel); },
+			readlink(rel, cb) {
+				const n = find(rel, false);
+				if (!n) { enoent(cb, rel); return; }
+				if (n.t !== "l") { cb({ code: "EINVAL", message: "not a link" }); return; }
+				cb(null, n.l);
+			},
+			readdir(rel, cb) {
+				const n = find(rel, true);
+				if (!n) { enoent(cb, rel); return; }
+				if (n.t !== "d") { cb({ code: "ENOTDIR", message: "not a directory" }); return; }
+				cb(null, [...n.kids].sort());
+			},
+			open(rel, flags, mode, cb) {
+				if ((flags & 3) !== 0) { rofs(cb); return; }
+				const n = find(rel, true);
+				if (!n) { enoent(cb, rel); return; }
+				const id = nextHandle++;
+				handles.set(id, { n, pos: 0 });
+				cb(null, id);
+			},
+			read(id, length, position, cb) {
+				const h = handles.get(id);
+				if (!h) { cb({ code: "EBADF", message: "bad handle" }); return; }
+				if (h.n.t === "d") { cb({ code: "EISDIR", message: "is a directory" }); return; }
+				const at = position === null ? h.pos : position;
+				const end = Math.min(h.n.s, at + length);
+				if (at >= end) { cb(null, new Uint8Array(0)); return; }
+				blobOf().then((b) => b.slice(h.n.o + at, h.n.o + end).arrayBuffer()).then((buf) => {
+					if (position === null) h.pos = end;
+					cb(null, new Uint8Array(buf));
+				}, (err) => cb(err));
+			},
+			fstat(id, cb) {
+				const h = handles.get(id);
+				h ? cb(null, statOf(h.n)) : cb({ code: "EBADF", message: "bad handle" });
+			},
+			close(id, cb) { handles.delete(id); cb(null); },
+			fsync(id, cb) { cb(null); },
+			write(id, bytes, position, cb) { rofs(cb); },
+			mkdir(rel, mode, cb) { rofs(cb); },
+			rmdir(rel, cb) { rofs(cb); },
+			unlink(rel, cb) { rofs(cb); },
+			rename(from, to, cb) { rofs(cb); },
+			truncate(rel, len, cb) { rofs(cb); },
+			ftruncate(id, len, cb) { rofs(cb); },
+			chmod(rel, mode, cb) { rofs(cb); },
+			fchmod(id, mode, cb) { rofs(cb); },
+			utimes(rel, atime, mtime, cb) { rofs(cb); },
+			symlink(target, rel, cb) { rofs(cb); },
+			link(from, to, cb) { rofs(cb); },
+		};
+		if (treeMounts.has(p)) storeTreeUnmount(p);
+		jsfs.mount(p, provider);
+		const programs = [];
+		for (const [rel, n] of nodes) {
+			if (!n.x || n.t !== "f") continue;
+			const path = p + rel;
+			let compiling = null;
+			registered.add(path);
+			moduleCache.delete(path);
+			loaders.set(path, () => compiling || (compiling = blobOf().then((b) => {
+				const r = new Response(b.slice(n.o, n.o + n.s), { headers: { "Content-Type": "application/wasm" } });
+				return WebAssembly.compileStreaming ? WebAssembly.compileStreaming(Promise.resolve(r)) : r.arrayBuffer().then((a) => WebAssembly.compile(a));
+			}).catch((e) => { compiling = null; throw e; })));
+			programs.push(path);
+		}
+		treeMounts.set(p, programs);
+		return true;
+	}
+	// storeTreeUnmount takes away a tree storeTreeMount showed, and its programs.
+	function storeTreeUnmount(prefix) {
+		const p = (prefix || "").replace(/\/+$/, "");
+		const programs = treeMounts.get(p);
+		if (!programs) return false;
+		treeMounts.delete(p);
+		for (const path of programs) {
+			registered.delete(path);
+			loaders.delete(path);
+			moduleCache.delete(path);
+		}
+		try { jsfs.unmount(p); } catch (e) { /* already gone */ }
+		return true;
+	}
+
 	globalThis.proc = {
 		installed: true,
 		spawn, spawnWorker, pipeSink, pipeSource, assets,
@@ -1276,6 +1639,7 @@ self.onmessage = async (ev) => {
 		registerModule, registerURL, compileURL,
 		storePut, storeGet, storeHas, storeRemove, storeRename, storeRaw, storePersist,
 		storeIndexList, storeIndexSet, storeMount, storeKeyOf,
+		storeTreeMount, storeTreeUnmount,
 		// The two page-lifetime registries. Exposed so a page can name them
 		// under its own globals (a child's Go signal handler registers into
 		// proc.signals by whatever alias the page gave it) and so an operator

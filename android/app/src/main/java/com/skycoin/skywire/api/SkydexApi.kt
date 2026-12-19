@@ -158,6 +158,10 @@ class SkydexApi private constructor(context: Context) {
         return market(baseUrl + "api/listings", body, DexCreatedListing.serializer())
     }
 
+    /** [reply] in the app's language when the market sent a known code, else as the market wrote it. */
+    fun messageText(reply: DexMessage): String =
+        SkydexMessageCodes.text(app, reply.messageCode, reply.params.orEmpty(), reply.message)
+
     suspend fun cancelListing(baseUrl: String, listingId: String): DexMessage =
         market(baseUrl + "api/listings/cancel", idBody("listing_id", listingId), DexMessage.serializer())
 
@@ -174,10 +178,12 @@ class SkydexApi private constructor(context: Context) {
                 val text = resp.body.string()
                 if (!resp.isSuccessful) {
                     val refusal = runCatching { json.decodeFromString(DexRefusal.serializer(), text) }.getOrNull()
+                    val english = refusal?.error?.takeIf { it.isNotEmpty() } ?: app.getString(R.string.dex_error_connect, resp.code)
                     throw SkydexException(
-                        refusal?.error?.takeIf { it.isNotEmpty() } ?: app.getString(R.string.dex_error_connect, resp.code),
+                        SkydexMessageCodes.text(app, refusal?.messageCode.orEmpty(), refusal?.params.orEmpty(), english),
                         refusal?.code.orEmpty(),
                         resp.code,
+                        english,
                     )
                 }
                 json.decodeFromString(deserializer, text.ifBlank { EMPTY_BODY })
@@ -188,7 +194,12 @@ class SkydexApi private constructor(context: Context) {
         json.encodeToString(JsonObject.serializer(), JsonObject(mapOf(key to JsonPrimitive(id))))
 
     @Serializable
-    private data class DexRefusal(val error: String = "", val code: String = "")
+    private data class DexRefusal(
+        val error: String = "",
+        val code: String = "",
+        @SerialName("message_code") val messageCode: String = "",
+        val params: Map<String, String>? = null,
+    )
 
     // --- plumbing ---
 

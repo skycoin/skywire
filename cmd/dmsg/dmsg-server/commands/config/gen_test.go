@@ -38,5 +38,5 @@ func TestGenConfigDefault(t *testing.T) {
 
 	var cfg dmsgserver.Config
 	require.NoError(t, json.Unmarshal(raw, &cfg))
-	assert.NotEmpty(t, cfg.Discovery, "default config should set a discovery URL")
+	assert.NotEmpty(t, cfg.DiscoveryDmsg, "default config should set a dmsg discovery URL")
 }

@@ -78,6 +78,7 @@ func (s *Server) ServeWebTransport(udpConn net.PacketConn, advertisedWTURL strin
 			EnableDatagrams:                  true,
 			MaxIncomingStreams:               quicMaxIncomingStreams,
 			EnableStreamResetPartialDelivery: true, // required by webtransport-go
+			RequireStreamCreditRelease:       true,
 		},
 	}
 	// Advertise the WebTransport SETTINGS (SETTINGS_WT_ENABLED etc.) in the H3
@@ -176,6 +177,7 @@ func (ce *Client) dialSessionWT(ctx context.Context, entry *disc.Entry) (ClientS
 			EnableDatagrams:                  true,
 			MaxIncomingStreams:               quicMaxIncomingStreams,
 			EnableStreamResetPartialDelivery: true, // required by webtransport-go
+			RequireStreamCreditRelease:       true,
 		},
 	}
 	_, sess, err := d.Dial(ctx, entry.Server.AddressWT, nil)

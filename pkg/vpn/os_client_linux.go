@@ -4,9 +4,14 @@
 package vpn
 
 import (
-	"bytes"
+	"bufio"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"net/netip"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/syndtr/gocapability/capability"
@@ -16,33 +21,51 @@ import (
 	"github.com/skycoin/skywire/pkg/vpn/netctl"
 )
 
-const (
-	defaultNetworkGatewayCMD = `ip r | grep "default via" | awk '{print $3}'`
-)
-
-// DefaultNetworkGateway fetches system's default network gateway.
+// DefaultNetworkGateway fetches system's default network gateway: that of the
+// IPv4 default route with the lowest metric. It reads the kernel's routing
+// table, so it works where starting a shell does not.
 func DefaultNetworkGateway() (netip.Addr, error) {
-	outBytes, err := osutil.RunWithResult("sh", "-c", defaultNetworkGatewayCMD)
+	f, err := os.Open("/proc/net/route")
 	if err != nil {
 		return netip.Addr{}, err
 	}
+	defer f.Close() //nolint:errcheck // read-only
+	return defaultRouteGateway(f)
+}
 
-	outBytes = bytes.TrimRight(outBytes, "\n")
-
-	outLines := bytes.SplitSeq(outBytes, []byte{'\n'})
-
-	for l := range outLines {
-		if bytes.Count(l, []byte{'.'}) != 3 {
-			// initially look for IPv4 address
+// defaultRouteGateway reads a /proc/net/route table. Its addresses are hex in
+// host byte order (proc(5), /proc/net/route).
+func defaultRouteGateway(r io.Reader) (netip.Addr, error) {
+	const rtfUp, rtfGateway = 0x1, 0x2
+	var gw netip.Addr
+	best := -1
+	s := bufio.NewScanner(r)
+	s.Scan() // the header
+	for s.Scan() {
+		f := strings.Fields(s.Text())
+		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
 			continue
 		}
-
-		if ip, err := netip.ParseAddr(string(l)); err == nil && ip.Unmap().Is4() {
-			return ip.Unmap(), nil
+		flags, err := strconv.ParseUint(f[3], 16, 32)
+		if err != nil || flags&(rtfUp|rtfGateway) != rtfUp|rtfGateway {
+			continue
 		}
+		hex, err := strconv.ParseUint(f[2], 16, 32)
+		if err != nil {
+			continue
+		}
+		metric, _ := strconv.Atoi(f[6]) //nolint:errcheck // 0 sorts first, as it would
+		if best >= 0 && metric >= best {
+			continue
+		}
+		var a [4]byte
+		binary.NativeEndian.PutUint32(a[:], uint32(hex))
+		gw, best = netip.AddrFrom4(a), metric
 	}
-
-	return netip.Addr{}, errCouldFindDefaultNetworkGateway
+	if !gw.IsValid() {
+		return netip.Addr{}, errCouldFindDefaultNetworkGateway
+	}
+	return gw, nil
 }
 
 func setupClientSysPrivileges() (int, error) {

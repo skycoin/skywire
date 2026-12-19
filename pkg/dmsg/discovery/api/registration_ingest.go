@@ -67,12 +67,6 @@ func (a *API) IngestEntryFromCXO(ctx context.Context, entry *disc.Entry, reporte
 		log.WithField("reporter", reporter).Debug("registration-cxo: signature verification failed")
 		return
 	}
-	// A refused pq binding is dropped and the entry kept. The entry signature
-	// does not cover the binding, and the HTTP path reports the refusal.
-	if err := a.pqBindingFirstEnforce(ctx, entry); err != nil {
-		log.WithError(err).WithField("reporter", reporter).Debug("registration-cxo: pq binding refused; dropping it")
-		entry.PQBinding = nil
-	}
 
 	old, err := a.db.Entry(ctx, entry.Static)
 	if err == disc.ErrKeyNotFound {

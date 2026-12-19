@@ -316,7 +316,8 @@ type Config struct {
 	CSVOutput CSVOutputConfig
 
 	// Set to true to count using Unicode chars instead of bytes for
-	// index(), length(), match(), substr(), and printf %c.
+	// index(), length(), match() positions, substr(), printf %c, and the
+	// width and precision of printf %s.
 	Chars bool
 
 	// NewlineOutput specifies how newline characters are handled when writing
@@ -844,7 +845,7 @@ func (p *interp) setVarByName(name, value string) error {
 func (p *interp) setSpecial(index int, v value) error {
 	switch index {
 	case ast.V_NF:
-		numFields := int(v.num())
+		numFields := intClamp(v.num(), math.MinInt, math.MaxInt)
 		if numFields < 0 {
 			return newError("NF set to negative value: %d", numFields)
 		}
@@ -872,7 +873,7 @@ func (p *interp) setSpecial(index int, v value) error {
 	case ast.V_FNR:
 		p.fileLineNum = v
 	case ast.V_ARGC:
-		argc := int(v.num())
+		argc := intClamp(v.num(), math.MinInt, math.MaxInt)
 		if argc > maxFieldIndex {
 			return newError("ARGC set too large: %d", argc)
 		}

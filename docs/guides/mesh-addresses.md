@@ -3,7 +3,9 @@
 Every visor and deployment service is reachable by its public key, under two
 suffixes:
 
-- `.dmsg` goes over dmsg, through a dmsg server both sides use.
+- `.dmsg` goes over dmsg, through a dmsg server both sides use. The
+  visor's browse origin first tries a skynet transport to the peer, or
+  to a visor that has one, and waits at most 5 seconds for it.
 - `.skynet` goes over skywire transports and routes, the same way
   `skywire cli skynet` port forwarding does.
 
@@ -65,6 +67,19 @@ Short names exist only inside the proxy. SkyDNS and other visors do not know
 them. [resolving-proxy.md](resolving-proxy.md#service-aliases-configured-deployment-services)
 has the full list.
 
+## Contact names
+
+A contact in the visor's [address book](resolving-proxy.md#contact-names) with
+one skywire key is a name too. A contact named `myhomeserver` is
+`myhomeserver.dmsg` and `myhomeserver.skynet`, and a service saved on it is
+`jellyfin.myhomeserver.dmsg` without the port.
+
+```
+skywire cli contacts add myhomeserver --key <pk> --service jellyfin=8096
+```
+
+Contact names stay on your visor. Other visors do not know them.
+
 ## Choosing the path
 
 Two prefixes pin how a connection travels. Most people never need them.
@@ -78,13 +93,13 @@ label is a site name.
 
 ## Where these names work
 
-| Where | Hex | Base32 | Short names |
-|---|:-:|:-:|:-:|
-| [resolving proxy](resolving-proxy.md), `127.0.0.1:4445` | ✓ | ✓ | ✓ |
-| skysocks-client, `127.0.0.1:1080` | ✓ | ✓ | ✓ |
-| [SkyDNS](resolving-proxy.md#skydns-no-proxy-at-all), no proxy | ✗ | ✓ | ✗ |
-| the desk browser and [desk links](browser-visor.md#links-that-open-something) | ✓ | ✓ | ✓ |
-| HTTPS in a browser, with the [local CA](resolving-proxy.md#https) | ✗ | ✓ | ✓ |
+| Where | Hex | Base32 | Short names | Contact names |
+|---|:-:|:-:|:-:|:-:|
+| [resolving proxy](resolving-proxy.md), `127.0.0.1:4445` | ✓ | ✓ | ✓ | ✓ |
+| skysocks-client, `127.0.0.1:1080` | ✓ | ✓ | ✓ | ✓ |
+| [SkyDNS](resolving-proxy.md#skydns-no-proxy-at-all), no proxy | ✗ | ✓ | ✗ | ✓ |
+| the desk browser and [desk links](browser-visor.md#links-that-open-something) | ✓ | ✓ | ✓ | ✓ |
+| HTTPS in a browser, with the [local CA](resolving-proxy.md#https) | ✗ | ✓ | ✓ | ✓ |
 
 ## Try it
 

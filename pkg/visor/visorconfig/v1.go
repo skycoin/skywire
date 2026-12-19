@@ -7,7 +7,6 @@ import (
 	"github.com/skycoin/skywire/pkg/alerts"
 	"github.com/skycoin/skywire/pkg/cipher"
 	dmsgspec "github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
-	"github.com/skycoin/skywire/pkg/pqidentity"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	"github.com/skycoin/skywire/pkg/services"
 	tnspec "github.com/skycoin/skywire/pkg/transport/network/spec"
@@ -200,6 +199,11 @@ type Pty struct {
 	CLINet    string          `json:"cli_network"`
 	CLIAddr   string          `json:"cli_address"`
 	Whitelist []cipher.PubKey `json:"whitelist"`
+
+	// KeyAccess limits whitelisted keys on this visor. A key with a root may
+	// use files only, inside that folder. A key with a user runs as that
+	// account (`cli config set pty.key_access`).
+	KeyAccess []PtyKeyAccess `json:"key_access,omitempty"`
 
 	// SshListen, when non-empty, brings up a direct-TCP entry point
 	// for the dmsgpty / dmsgscp / dmsgcat protocols, separate from the
@@ -1094,6 +1098,12 @@ type PtyFsMount struct {
 	ReadOnly   bool          `json:"read_only,omitempty"`
 	// Transport is "dmsg", "skynet", or empty for auto (skynet, then dmsg).
 	Transport string `json:"transport,omitempty"`
+	// LocalUser owns the mounted files, which other local users may then
+	// open as their mode allows. Empty keeps the mount to the visor's user.
+	LocalUser string `json:"local_user,omitempty"`
+	// RemoteUser asks the peer to serve the files as that account. The peer
+	// allows it only if its pty.key_access lists that user for this visor.
+	RemoteUser string `json:"remote_user,omitempty"`
 }
 
 // PtyFsMount transports.
@@ -1344,14 +1354,26 @@ func (v1 *V1) UpdateHostBridge(hb *HostBridgeConfig) error {
 	return v1.flush(v1)
 }
 
-// PQSeedsSet stores the post-quantum seeds and flushes the config. A config
-// read from stdin keeps them in memory only and returns ErrNoConfigPath.
-func (v1 *V1) PQSeedsSet(seeds *pqidentity.Seeds) error {
+// PtyKeyAccess limits one whitelisted key. Root is an absolute folder: the
+// key's file mount sees it as /, and its shell and exec are refused.
+type PtyKeyAccess struct {
+	PK   cipher.PubKey `json:"pk"`
+	Root string        `json:"root,omitempty"`
+	// User runs the key's shell, exec and file mount as that account. Only a
+	// visor running as root can switch to another user.
+	User string `json:"user,omitempty"`
+	// Users are other accounts the key may ask for with --remote-user.
+	Users []string `json:"users,omitempty"`
+}
+
+// UpdatePtyKeyAccess replaces the per-key limits and flushes the config.
+func (v1 *V1) UpdatePtyKeyAccess(entries []PtyKeyAccess) error {
 	v1.mu.Lock()
-	v1.PQSeeds = seeds
-	v1.mu.Unlock()
-	if v1.Path() == Stdin {
-		return ErrNoConfigPath
+	if v1.Pty == nil {
+		v1.Pty = &Pty{}
 	}
+	v1.Pty.KeyAccess = entries
+	v1.mu.Unlock()
+
 	return v1.flush(v1)
 }

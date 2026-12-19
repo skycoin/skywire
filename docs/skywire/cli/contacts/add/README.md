@@ -18,6 +18,7 @@ skywire cli contacts add <name>
       --mail strings    a mail address (repeatable)
       --note string     notes
       --pay strings     a payment address as coin:address, e.g. skycoin:2jBbGx (repeatable)
+      --service strings a service on the contact's visor as name=port, e.g. jellyfin=8096, reached at http://<service>.<contact>.dmsg (repeatable)
 ```
 
 ## Global Flags
@@ -29,7 +30,7 @@ skywire cli contacts add <name>
       --shape             print the output schema skeleton (zero values, all fields) instead of data
       --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
       --tui               browse commands and help interactively
-      --via dmsg://<pk>   remote visor target — dmsg://<pk>, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --via auto://<pk>   remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

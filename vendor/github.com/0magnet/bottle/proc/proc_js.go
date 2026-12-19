@@ -21,7 +21,7 @@ import (
 // Cmd is one child process: a program in the page filesystem plus the argv,
 // env, cwd and stdio to run it with. Zero value is not useful; use Command.
 type Cmd struct {
-	Path   string   // argv[0]: resolved against jsfs (abs, cwd-relative, or PATH)
+	Path   string   // the program, resolved against jsfs (abs, cwd-relative, or PATH); run even when Args[0] differs
 	Args   []string // argv, including Args[0] == the program name
 	Env    []string // "KEY=value"; empty inherits nothing (pass explicitly)
 	Dir    string   // working directory; empty means the page cwd
@@ -47,10 +47,11 @@ type Cmd struct {
 
 	// OffThread runs the child in a Worker instead of on the page's one JS
 	// thread, so a long build does not freeze the tab. The child still sees
-	// this tab's filesystem but not its vnet or a terminal. Its stdin works as
-	// on the page thread. Suitable for compute like cmd/compile and cmd/link,
-	// and for a program that must not hold the page; not for a child that
-	// listens or dials.
+	// this tab's filesystem and can dial its vnet, but cannot listen on vnet
+	// and has no terminal. Its stdin works as on the page thread, and the page
+	// starts the children it spawns. Suitable for compute like cmd/go and
+	// cmd/compile, and for a program that must not hold the page; not for a
+	// child that listens.
 	//
 	// On a cross-origin isolated page (COOP/COEP headers) the child reaches
 	// jsfs over a blocking channel. Without isolation it reaches it over a
@@ -168,6 +169,9 @@ func (c *Cmd) Start() (*Process, error) {
 		u := js.Global().Get("Uint8Array").New(len(c.Program))
 		js.CopyBytesToJS(u, c.Program)
 		opts.Set("bytes", u)
+	}
+	if c.Program == nil && c.Store == "" && c.Stamp == "" && c.Path != "" && len(c.Args) > 0 && c.Path != c.Args[0] {
+		opts.Set("path", c.Path) // run the program at Path, its argv[0] kept as given
 	}
 
 	if c.Stdout != nil {

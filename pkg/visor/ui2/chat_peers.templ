@@ -1,0 +1,192 @@
+package ui2
+
+import "time"
+
+// chatPanelDialog holds the panels the list header opens. The buttons load
+// a panel into it and the page script shows the dialog.
+templ chatPanelDialog() {
+	<dialog id="chat-panel" class="tg-dialog tg-panel" aria-labelledby="chat-panel-title">
+		<div id="chat-panel-body"></div>
+	</dialog>
+}
+
+// chatPanelOpen is a list header button that opens panel op.
+templ chatPanelOpen(c Chat, op, icon, label string) {
+	<button class="icon-btn" type="button" data-panel-open hx-get={ c.url("/" + op) } hx-target="#chat-panel-body" hx-swap="innerHTML" title={ label } aria-label={ label }><span class="mi">{ icon }</span></button>
+}
+
+templ chatPanelHead(title string) {
+	<div class="tg-info-head">
+		<button class="icon-btn" type="button" data-panel-close aria-label={ T(ctx, "common.close") }><span class="mi">close</span></button>
+		<strong id="chat-panel-title">{ title }</strong>
+	</div>
+}
+
+// ChatPairs is the pairing panel: who this visor is paired with, the
+// pairings peers asked for, and a form to ask for one.
+templ ChatPairs(p ChatPanel) {
+	@chatPanelHead(T(ctx, "ui2.chat.pairs"))
+	<div class="tg-panel-body" data-labels>
+		<p class="small dim">{ T(ctx, "ui2.chat.pairs-help") }</p>
+		if p.Err != "" {
+			<p class="error">{ p.Err }</p>
+		} else {
+			<form class="tg-panel-form" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "add"}) } hx-target="#chat-panel-body" hx-swap="innerHTML">
+				<input class="pk-input mono" name="peer" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.public-key") } aria-label={ T(ctx, "ui2.chat.public-key") } data-scan-target/>
+				@chatScanButton()
+				<button class="btn sm primary" type="submit"><span class="mi">people</span>{ T(ctx, "ui2.chat.pair-add") }</button>
+			</form>
+			if len(p.Invites) > 0 {
+				<div class="small dim">{ T(ctx, "ui2.chat.pair-invites") }</div>
+				for _, inv := range p.Invites {
+					<div class="tg-member">
+						@chatName(p.NameOf(inv.Peer), inv.Peer, "tg-name")
+						<button class="btn sm primary" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "accept", "peer": inv.Peer}) } hx-target="#chat-panel-body" hx-swap="innerHTML">{ T(ctx, "ui2.chat.accept") }</button>
+						<button class="btn sm" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "decline", "peer": inv.Peer}) } hx-target="#chat-panel-body" hx-swap="innerHTML">{ T(ctx, "ui2.chat.decline") }</button>
+					</div>
+				}
+			}
+			if len(p.Pairs) == 0 {
+				<p class="small dim">{ T(ctx, "ui2.chat.pairs-none") }</p>
+			}
+			for _, pr := range p.Pairs {
+				<div class="tg-member">
+					<a class="tg-member-who" href={ templ.URL(p.url("?mode=dm&peer=" + pr.Peer)) }>
+						@chatName(p.NameOf(pr.Peer), pr.Peer, "tg-name")
+					</a>
+					<span class="badge">{ chatPairStatus(ctx, pr.Status) }</span>
+					<button class="icon-btn" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "remove", "peer": pr.Peer}) } hx-confirm={ T(ctx, "ui2.chat.pair-remove-confirm") } hx-target="#chat-panel-body" hx-swap="innerHTML" title={ T(ctx, "ui2.chat.pair-remove") } aria-label={ T(ctx, "ui2.chat.pair-remove") }><span class="mi">remove_circle_outline</span></button>
+				</div>
+			}
+		}
+	</div>
+}
+
+// ChatCalls is the call log, newest first.
+templ ChatCalls(p ChatPanel) {
+	@chatPanelHead(T(ctx, "ui2.chat.calls"))
+	<div class="tg-panel-body" data-labels>
+		if p.Err != "" {
+			<p class="error">{ p.Err }</p>
+		} else if len(p.Calls) == 0 {
+			<p class="small dim">{ T(ctx, "ui2.chat.calls-none") }</p>
+		}
+		for _, cl := range p.Calls {
+			<a class={ "tg-member", "tg-call", templ.KV("error", cl.Outcome == "Missed call") } href={ templ.URL(p.url("?mode=dm&peer=" + cl.Peer)) }>
+				<span class="mi">{ cl.callIcon() }</span>
+				<span class="tg-call-who">
+					@chatName(p.NameOf(cl.Peer), cl.Peer, "tg-name")
+					<span class="small dim">{ chatCallOutcome(ctx, cl.Outcome) } { cl.callLength() }</span>
+				</span>
+				<span class="tg-time">{ chatListTime(cl.At, time.Now()) }</span>
+			</a>
+		}
+	</div>
+}
+
+// ChatCatalog is the rooms a visor lists in its catalog, each with a join.
+templ ChatCatalog(p ChatPanel) {
+	@chatPanelHead(T(ctx, "ui2.chat.catalog"))
+	<div class="tg-panel-body">
+		<p class="small dim">{ T(ctx, "ui2.chat.catalog-help") }</p>
+		<form class="tg-panel-form" hx-get={ p.url("/groups/catalog") } hx-target="#chat-panel-body" hx-swap="innerHTML">
+			<input class="pk-input mono" name="host" value={ p.Host } autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.catalog-host") } aria-label={ T(ctx, "ui2.chat.catalog-host") } data-scan-target/>
+			@chatScanButton()
+			<button class="btn sm" type="submit"><span class="mi">explore</span>{ T(ctx, "ui2.chat.catalog-look") }</button>
+		</form>
+		if p.Err != "" {
+			<p class="error">{ p.Err }</p>
+		} else if len(p.Catalog) == 0 {
+			<p class="small dim">{ T(ctx, "ui2.chat.catalog-none") }</p>
+		}
+		for _, g := range p.Catalog {
+			<div class="tg-member">
+				<span class="tg-call-who">
+					<span class="tg-name">{ g.Name }</span>
+					<span class="small dim">{ chatGroupTerm(ctx, string(g.Mode)) } · { chatGroupTerm(ctx, string(g.Kind)) }</span>
+				</span>
+				<button class="btn sm primary" type="button" hx-post={ p.url("/groups/join") } hx-vals={ jsonVals(map[string]string{"invite": g.Address}) } hx-target="#chat-list" hx-swap="outerHTML" data-panel-close>{ T(ctx, "skychat.join") }</button>
+			</div>
+		}
+	</div>
+}
+
+// ChatLinkState is the open direct chat's link to its peer, under the name
+// in the header. It asks skychat again while a dial is in flight.
+templ ChatLinkState(l ChatLink) {
+	if l.Off {
+		<span id="chat-link" class="tg-link-state" hidden></span>
+	} else {
+		<span id="chat-link" class={ "tg-link-state", templ.KV("ok", l.Ready), templ.KV("error", l.Err != "") } hx-get={ l.url("/link?peer=" + l.Peer) } hx-trigger={ l.pollEvery() } hx-swap="outerHTML">
+			switch {
+				case l.Ready:
+					<span class="mi">link</span>
+					if l.Network != "" {
+						{ T(ctx, "ui2.chat.link-ready-via", "network", l.Network) }
+					} else {
+						{ T(ctx, "ui2.chat.link-ready") }
+					}
+				case l.Err != "":
+					<span class="mi">cloud_off</span>
+					<span title={ l.Err }>{ T(ctx, "ui2.chat.link-failed") }</span>
+					<button class="btn sm" type="button" hx-post={ l.url("/link") } hx-vals={ jsonVals(map[string]string{"peer": l.Peer}) } hx-target="#chat-link" hx-swap="outerHTML">{ T(ctx, "ui2.chat.link-retry") }</button>
+				default:
+					<span class="mi tg-spin">autorenew</span>
+					{ T(ctx, "ui2.chat.link-connecting") }
+			}
+		</span>
+	}
+}
+
+// ChatResolve says what the join dialog's address names.
+templ ChatResolve(v ChatResolved) {
+	<p id="chat-resolve" class="small" role="status">
+		if v.Err != "" {
+			<span class="dim">{ v.Err }</span>
+		} else if res := v.Result; res != nil {
+			if res.Target == "dm" {
+				<span class="mi">person</span>
+				<a href={ templ.URL(v.url("?mode=dm&peer=" + res.PK.Hex())) }>{ T(ctx, "ui2.chat.resolve-dm") }</a>
+			} else if res.Group != nil {
+				<span class="mi">group</span>
+				<strong>{ res.Group.Name }</strong>
+				<span class="dim">{ chatGroupTerm(ctx, string(res.Group.Mode)) }</span>
+				if res.Joined {
+					<span class="badge">{ T(ctx, "ui2.chat.resolve-joined") }</span>
+				} else if res.Status != "" {
+					<span class="badge">{ chatGroupTerm(ctx, string(res.Status)) }</span>
+				}
+			}
+		}
+	</p>
+}
+
+// chatScanButton reads a QR code with the camera, or from an image, into the
+// form's [data-scan-target] input.
+templ chatScanButton() {
+	<button class="icon-btn" type="button" data-scan title={ T(ctx, "ui2.chat.scan") } aria-label={ T(ctx, "ui2.chat.scan") } data-scan-none={ T(ctx, "ui2.chat.scan-none") } data-scan-off={ T(ctx, "ui2.chat.scan-off") }><span class="mi">photo_camera</span></button>
+}
+
+// chatQR draws text as a QR code in the page script.
+templ chatQR(text string) {
+	<canvas class="tg-qr" width="200" height="200" data-qr={ text } data-qr-long={ T(ctx, "ui2.chat.qr-long") } aria-label={ T(ctx, "ui2.chat.qr") }></canvas>
+}
+
+// chatPresence is a dot for whether pk answered the last presence probe,
+// and nothing when skychat probes no one.
+templ chatPresence(c Chat, pk string) {
+	if online, known := c.PresenceOf(pk); known {
+		if online {
+			<span class="tg-presence on" title={ T(ctx, "ui2.chat.online") } aria-label={ T(ctx, "ui2.chat.online") }></span>
+		} else {
+			<span class="tg-presence" title={ T(ctx, "ui2.chat.offline") } aria-label={ T(ctx, "ui2.chat.offline") }></span>
+		}
+	}
+}
+
+// chatRecord records a voice message, or a video one, in the browser. The
+// page script sends the recording as a file, as the attach button does.
+templ chatRecord() {
+	<button class="icon-btn tg-attach" type="button" data-record="audio" data-record-stop={ T(ctx, "ui2.chat.record-stop") } data-record-off={ T(ctx, "ui2.chat.record-off") } title={ T(ctx, "ui2.chat.record-voice") } aria-label={ T(ctx, "ui2.chat.record-voice") }><span class="mi">mic</span></button>
+	<button class="icon-btn tg-attach" type="button" data-record="video" data-record-stop={ T(ctx, "ui2.chat.record-stop") } data-record-off={ T(ctx, "ui2.chat.record-off") } title={ T(ctx, "ui2.chat.record-video") } aria-label={ T(ctx, "ui2.chat.record-video") }><span class="mi">videocam</span></button>
+}

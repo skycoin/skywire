@@ -281,3 +281,6 @@ func (b *outBuf) Close() error {
 	b.mu.Unlock()
 	return nil
 }
+
+// runAsSet is a no-op: this platform never resolves another user.
+func (s *Pty) runAsSet(*runAs) {}

@@ -169,6 +169,7 @@ func (x *Context) DispatchKey(keyCode uint32, state key.State) (symbol uint32, e
 			Name:      name,
 			Modifiers: x.Modifiers(),
 			State:     state,
+			Keypad:    keysymKeypad(uint32(sym)),
 		}
 		// Ensure that a physical backtab key is translated to
 		// Shift-Tab.
@@ -243,6 +244,12 @@ func (x *Context) UpdateMask(depressed, latched, locked, depressedGroup, latched
 	}
 	C.xkb_state_update_mask(x.state, C.xkb_mod_mask_t(depressed), C.xkb_mod_mask_t(latched), C.xkb_mod_mask_t(locked),
 		C.xkb_layout_index_t(depressedGroup), C.xkb_layout_index_t(latchedGroup), C.xkb_layout_index_t(lockedGroup))
+}
+
+// keysymKeypad reports whether sym is a keypad keysym, XKB_KEY_KP_Space
+// through XKB_KEY_KP_9 or XKB_KEY_KP_Equal (xkbcommon-keysyms.h).
+func keysymKeypad(sym uint32) bool {
+	return C.XKB_KEY_KP_Space <= sym && sym <= C.XKB_KEY_KP_9 || sym == C.XKB_KEY_KP_Equal
 }
 
 func convertKeysym(s C.xkb_keysym_t) (key.Name, bool) {

@@ -260,6 +260,9 @@ type RouteGroup struct {
 	// no idea which of a peer's tunnels are in standby. Set via
 	// SetTunnelRole from finishDial, read back in MuxStats.
 	tunnelRole string
+	// promoteWiring wires the policy tick and self-heal of a tunnel dialed
+	// as a pooled standby, run once when the shape promotes it to active.
+	promoteWiring func()
 	// legReserve marks a group a leg split built (leg_split.go): a chain handed
 	// back to the pool with no app session and no end-to-end handshake of its
 	// own. It may be taken again as a LEG, never promoted to a tunnel: only
@@ -666,12 +669,35 @@ func (rg *RouteGroup) SetTunnelRole(role string) {
 	rg.mu.Lock()
 	prev := rg.tunnelRole
 	rg.tunnelRole = role
+	var wire func()
+	if role == tunnelRoleActive {
+		wire, rg.promoteWiring = rg.promoteWiring, nil
+	}
 	rg.mu.Unlock()
+	// PROMOTION of a pooled tunnel: it now carries streams, so the routing
+	// policy governs it like a tunnel born active.
+	if wire != nil {
+		wire()
+	}
 	// DEMOTION to standby: whatever width this group held as an active tunnel,
 	// a pooled one holds a single leg. Give the extras back now rather than
 	// leaving them parked on the exit (pool_arbiter.go).
 	if role == tunnelRoleStandby && prev != tunnelRoleStandby {
 		rg.shedLegsForStandby()
+	}
+}
+
+// setPromoteWiring keeps the policy wiring of a tunnel dialed as a pooled
+// standby until SetTunnelRole promotes it. A tunnel already active is wired now.
+func (rg *RouteGroup) setPromoteWiring(wire func()) {
+	rg.mu.Lock()
+	active := rg.tunnelRole == tunnelRoleActive
+	if !active {
+		rg.promoteWiring = wire
+	}
+	rg.mu.Unlock()
+	if active {
+		wire()
 	}
 }
 

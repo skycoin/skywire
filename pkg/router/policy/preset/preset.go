@@ -6,17 +6,13 @@
 // plus the name dispatch (Decide) and the stateful tick engine
 // (Engine.OnTick).
 //
-// Two callers compile this same logic in and both must agree
-// byte-for-byte on every decision:
-//
-//   - The TinyGo wasm bundle
-//     (docs/examples/routing-policies/wasm/bundle/main.go) is a
-//     thin JSON/pointer shim over this package; the compiled
-//     bundle.wasm is what the NATIVE visor runs via wazero.
-//   - The native-Go preset evaluator
-//     (pkg/router/policy/preset/evaluator.go, tinygo-tagged) calls
-//     this package directly so the WASM visor — which cannot host
-//     wazero (wasm-in-wasm) — runs the identical preset logic.
+// The TinyGo wasm bundle
+// (docs/examples/routing-policies/wasm/bundle/main.go) is a thin
+// JSON/pointer shim over this package; the compiled bundle.wasm is
+// what the native visor runs via wazero. parity_test.go in
+// pkg/router/policy/wasm/presets checks that bundle.wasm and this
+// package agree on every decision. A TinyGo visor build has no
+// wasm engine and calls this package directly instead.
 //
 // The types here intentionally mirror the flat wire structs in
 // pkg/router/policy/wasm/abi.go field-for-field, but as clean Go
@@ -288,8 +284,8 @@ func decideCoupled(ctx Context) Spec {
 	return Spec{}
 }
 
-// decideAdaptive is the COMPOSITE "adaptive" preset's decide logic — the
-// intended converged default (the config generator wires "preset:adaptive").
+// decideAdaptive is the COMPOSITE "adaptive" preset's decide logic. The config
+// generator does not wire it; an operator opts in with --policy preset:adaptive.
 //
 // It is deliberately APP-AGNOSTIC: every overlay app — vpn-client,
 // skysocks-client, skynet-client, the resolving-proxy / skynet-browser chain,
@@ -314,10 +310,10 @@ func decideCoupled(ctx Context) Spec {
 //     tickAdaptive, so its whole park/promote machine was inert. Full-duplex
 //     setup fixes both.
 //   - The forward-lean / reverse-wide asymmetry is now applied at SEND time, not
-//     baked into the rule setup: tickAdaptive keeps the STEADY active width at 1
-//     (parking the rest as an always-on full-duplex warm-standby reserve), so an
-//     interactive / idle flow rides ONE healthy leg and pays no mux head-of-line
-//     cost. The active set WIDENS only under SUSTAINED bulk load (promoting warm
+//     baked into the rule setup: tickAdaptive keeps the STEADY active width at
+//     AdaptRevActive (2 by default; parking the rest as an always-on full-duplex
+//     warm-standby reserve), so an interactive / idle flow rides a few healthy
+//     legs. The active set WIDENS only under SUSTAINED bulk load (promoting warm
 //     spares, dip-free) and shrinks back when load ends. Because the standby legs
 //     are full-duplex, that widening is available in EITHER direction and can
 //     flip on demand (upload-saturation grows the forward width via rule 4b)

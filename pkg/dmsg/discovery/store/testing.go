@@ -2,7 +2,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"sync"
 	"time"
@@ -13,13 +12,11 @@ import (
 
 // MockStore implements a storer mock
 type MockStore struct {
-	mLock            sync.RWMutex
-	serversLock      sync.RWMutex
-	m                map[string][]byte
-	servers          map[string][]byte
-	inboxes          map[cipher.PubKey]mockInbox
-	pqBindings       map[cipher.PubKey][]byte
-	pqBindingHistory map[cipher.PubKey][][]byte
+	mLock       sync.RWMutex
+	serversLock sync.RWMutex
+	m           map[string][]byte
+	servers     map[string][]byte
+	inboxes     map[cipher.PubKey]mockInbox
 }
 
 type mockInbox struct {
@@ -299,51 +296,4 @@ func (ms *MockStore) GetAllVisorSummaries(_ context.Context, _ bool, _ bool) ([]
 
 func (ms *MockStore) GetDailyTimeline(_ context.Context, _ string, _ time.Time) map[string]string {
 	return nil
-}
-
-// PQBinding implements Storer.
-func (ms *MockStore) PQBinding(_ context.Context, pk cipher.PubKey) ([]byte, error) {
-	ms.mLock.RLock()
-	defer ms.mLock.RUnlock()
-	b, ok := ms.pqBindings[pk]
-	if !ok {
-		return nil, disc.ErrKeyNotFound
-	}
-	return b, nil
-}
-
-// PQBindingSetFirst implements Storer.
-func (ms *MockStore) PQBindingSetFirst(_ context.Context, pk cipher.PubKey, record []byte) ([]byte, error) {
-	ms.mLock.Lock()
-	defer ms.mLock.Unlock()
-	if b, ok := ms.pqBindings[pk]; ok {
-		return b, nil
-	}
-	if ms.pqBindings == nil {
-		ms.pqBindings = map[cipher.PubKey][]byte{}
-	}
-	ms.pqBindings[pk] = append([]byte(nil), record...)
-	return record, nil
-}
-
-// PQBindingReplace implements Storer.
-func (ms *MockStore) PQBindingReplace(_ context.Context, pk cipher.PubKey, current, next, record []byte) (bool, error) {
-	ms.mLock.Lock()
-	defer ms.mLock.Unlock()
-	if !bytes.Equal(ms.pqBindings[pk], current) {
-		return false, nil
-	}
-	ms.pqBindings[pk] = bytes.Clone(next)
-	if ms.pqBindingHistory == nil {
-		ms.pqBindingHistory = map[cipher.PubKey][][]byte{}
-	}
-	ms.pqBindingHistory[pk] = append(ms.pqBindingHistory[pk], bytes.Clone(record))
-	return true, nil
-}
-
-// PQBindingHistory implements Storer.
-func (ms *MockStore) PQBindingHistory(_ context.Context, pk cipher.PubKey) ([][]byte, error) {
-	ms.mLock.RLock()
-	defer ms.mLock.RUnlock()
-	return append([][]byte(nil), ms.pqBindingHistory[pk]...), nil
 }

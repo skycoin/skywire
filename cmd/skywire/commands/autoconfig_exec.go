@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
@@ -95,6 +96,13 @@ func execConfigGen(r resolvedConfig, args []string) error {
 func restartOrPrompt(r resolvedConfig) {
 	if runtime.GOOS == "windows" {
 		msg2(fmt.Sprintf("Start skywire on Windows with (admin PowerShell):\n\t%sskywire visor -c %q%s",
+			colorRed, r.configPath, colorReset))
+		return
+	}
+	// Android has no systemd, and running a bare "systemctl" there would
+	// call faccessat2, which its seccomp policy kills (see pkg/androidenv).
+	if androidenv.Detected() {
+		msg2(fmt.Sprintf("Start skywire with:\n\t%sskywire visor -c %q%s",
 			colorRed, r.configPath, colorReset))
 		return
 	}

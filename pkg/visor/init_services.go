@@ -1453,7 +1453,28 @@ func wireDirectDialPolicyHook(v *Visor, mux *transport.VStreamMux) {
 	if hook == nil {
 		return
 	}
-	mux.SetDirectDialHook(func(remotePK cipher.PubKey, transportKind, appName string) error {
+	sameLANPeer := func(remotePK cipher.PubKey) bool {
+		if v.tpM == nil {
+			return false
+		}
+		var self net.IP
+		if ip := v.stunPublicIP(); ip != "" {
+			self = net.ParseIP(ip)
+		}
+		return slices.Contains(v.tpM.SameLANPeers(self), remotePK)
+	}
+	mux.SetDirectDialHook(directDialPolicyCheck(hook, sameLANPeer))
+}
+
+// directDialPolicyCheck runs the routing policy for one VStreamMux dial. A
+// "drop" fallback refuses any dial. AvoidDirect only refuses a named app's
+// direct hop to a peer off our LAN: tryDirectDial in skywire_networker then
+// falls through to the route group overlay the policy asked for. The visor's
+// own dials (app "", e.g. dmsg over skynet, deployment services, the
+// resolver) have no overlay to fall back to, and a relay hop is not a direct
+// path, so AvoidDirect never applies to them.
+func directDialPolicyCheck(hook router.DialHook, sameLANPeer func(cipher.PubKey) bool) transport.DirectDialHookFn {
+	return func(remotePK cipher.PubKey, transportKind, appName string, relayHop bool) error {
 		info := router.DialInfo{
 			AppName:       appName,
 			PeerPK:        remotePK,
@@ -1462,42 +1483,15 @@ func wireDirectDialPolicyHook(v *Visor, mux *transport.VStreamMux) {
 		}
 		adj, err := hook.BeforeDial(context.Background(), info)
 		if err != nil {
-			// Hook errored — proceed without refusing. The hook's
-			// own failure-mode (Fallback vs Drop) already decided
-			// what to return; surface as no-op here, matching
-			// how DialRoutes handles a hook error.
+			// Matches DialRoutes, which also proceeds on a hook error.
 			return nil
 		}
 		if adj.Fallback == "drop" {
 			return router.ErrDialPolicyDropped
 		}
-		if adj.AvoidDirect {
-			// Same-LAN DESTINATION exception → passthrough. If the peer we
-			// are dialing is itself on our own local network (reached over a
-			// direct transport), forcing an overlay is pointless and wrong:
-			// muxing to a LAN neighbor would have to route its aux legs
-			// through REMOTE intermediates (the same-LAN INTERMEDIATE
-			// exclusion rules out the sane local paths) just to reach a box
-			// on our own LAN. The single direct transport is already the best
-			// path, so honor the direct dial instead of refusing it. (This is
-			// the "direct/LAN → passthrough" arm of the adaptive design; the
-			// remote-destination case still gets the full overlay above.)
-			if v.tpM != nil {
-				var self net.IP
-				if ip := v.stunPublicIP(); ip != "" {
-					self = net.ParseIP(ip)
-				}
-				if slices.Contains(v.tpM.SameLANPeers(self), remotePK) {
-					return nil // same-LAN destination → direct passthrough
-				}
-			}
-			// Policy wants overlay even though a direct transport
-			// exists. tryDirectDial in skywire_networker treats
-			// any error as direct-failed, falling through to the
-			// route-setup overlay path — exactly the behavior we
-			// want here.
-			return router.ErrPolicyAvoidDirect
+		if !adj.AvoidDirect || appName == "" || relayHop || sameLANPeer(remotePK) {
+			return nil
 		}
-		return nil
-	})
+		return router.ErrPolicyAvoidDirect
+	}
 }

@@ -133922,19 +133922,11 @@ func _fstatat_kstat(tls *TLS, fd int32, path uintptr, st uintptr, flag int32) (r
 			ret = int32(X__syscall4(tls, int64(SYS_newfstatat), int64(fd), int64(path), int64(bp), int64(flag)))
 			if ret == -int32(EINVAL) {
 				X__procfdname(tls, bp+144, Uint32FromInt32(fd))
-				ret = int32(X__syscall2(tls, int64(SYS_stat), int64(bp+144), int64(bp)))
+				ret = int32(X__syscall4(tls, int64(SYS_newfstatat), int64(-Int32FromInt32(100)), int64(bp+144), int64(bp), int64(Int32FromInt32(0))))
 			}
 		}
 	} else {
-		if (fd == -int32(100) || int32(*(*int8)(__ccgo_ptr(path))) == int32('/')) && flag == int32(AT_SYMLINK_NOFOLLOW) {
-			ret = int32(X__syscall2(tls, int64(SYS_lstat), int64(path), int64(bp)))
-		} else {
-			if (fd == -int32(100) || int32(*(*int8)(__ccgo_ptr(path))) == int32('/')) && !(flag != 0) {
-				ret = int32(X__syscall2(tls, int64(SYS_stat), int64(path), int64(bp)))
-			} else {
-				ret = int32(X__syscall4(tls, int64(SYS_newfstatat), int64(fd), int64(path), int64(bp), int64(flag)))
-			}
-		}
+		ret = int32(X__syscall4(tls, int64(SYS_newfstatat), int64(fd), int64(path), int64(bp), int64(flag)))
 	}
 	if ret != 0 {
 		return ret

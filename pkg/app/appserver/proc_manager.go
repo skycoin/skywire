@@ -13,6 +13,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appcommon"
 	"github.com/skycoin/skywire/pkg/app/appdisc"
 	"github.com/skycoin/skywire/pkg/app/appevent"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/proxystatus"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -79,6 +80,12 @@ type ProcManager interface {
 	SetContactNamesFn(fn func(appName string) map[string]string)
 	// ContactNames returns the contact book names appName may see, or nil.
 	ContactNames(appName string) map[string]string
+	// SetContactResolverNamesFn wires the contacts as resolver names (label to
+	// visor and services) that the ContactResolverNames app RPC answers from.
+	// The fn decides which apps may read them. Nil-safe: unset means no names.
+	SetContactResolverNamesFn(fn func(appName string) map[string]contacts.NamedVisor)
+	// ContactResolverNames returns the resolver names appName may see, or nil.
+	ContactResolverNames(appName string) map[string]contacts.NamedVisor
 	// SetMailHostFn wires what the visor does for its mailbox app (mail_host.go).
 	// fn decides which app may use it. Nil-safe: unset means no app may.
 	SetMailHostFn(fn func(appName string) MailHost)
@@ -143,6 +150,8 @@ type procManager struct {
 	// contactNamesFn answers ContactNames. Set once via SetContactNamesFn; nil
 	// is valid (wasm/tests).
 	contactNamesFn func(appName string) map[string]string
+	// contactResolverNamesFn answers ContactResolverNames; nil is valid.
+	contactResolverNamesFn func(appName string) map[string]contacts.NamedVisor
 
 	// mailHostFn answers the mail calls. Set once via SetMailHostFn; nil is
 	// valid (wasm/tests).
@@ -439,6 +448,26 @@ func (m *procManager) SetContactNamesFn(fn func(appName string) map[string]strin
 	m.mx.Lock()
 	defer m.mx.Unlock()
 	m.contactNamesFn = fn
+}
+
+// SetContactResolverNamesFn wires the resolver names view. See the ProcManager
+// interface doc.
+func (m *procManager) SetContactResolverNamesFn(fn func(appName string) map[string]contacts.NamedVisor) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+	m.contactResolverNamesFn = fn
+}
+
+// ContactResolverNames returns the resolver names appName may see, or nil when
+// no view is wired.
+func (m *procManager) ContactResolverNames(appName string) map[string]contacts.NamedVisor {
+	m.mx.RLock()
+	fn := m.contactResolverNamesFn
+	m.mx.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(appName)
 }
 
 // ContactNames returns the contact book names appName may see, or nil when no

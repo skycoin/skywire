@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +19,6 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/logging"
-	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -657,7 +655,7 @@ func (v *Visor) DmsgPtyExec(args visorapi.DmsgPtyExecArgs) (*pty.CommandExecResu
 		}
 		return v.dmsgPty.ExecRemoteVia(ctx, pty.NewDmsgDialer(v.dmsgC), args.RemotePK, args.RemotePort, &req)
 	case "skynet":
-		return v.dmsgPty.ExecRemoteVia(ctx, skywireDialer{ensureTransport: v.ensureFastTransport}, args.RemotePK, args.RemotePort, &req)
+		return v.dmsgPty.ExecRemoteVia(ctx, skywireDialer{ensureTransport: v.ensureDirectTransport}, args.RemotePK, args.RemotePort, &req)
 	case "tcp":
 		// A standalone pty host's own listener, reached as this visor so
 		// its whitelist sees the visor's key. Plain TCP, not a transport.
@@ -786,57 +784,4 @@ func (v *Visor) GetConfigPath() (string, error) {
 // PublicAutoconnectStatus returns whether public autoconnect is currently running
 func (v *Visor) PublicAutoconnectStatus() (bool, error) {
 	return v.PublicAutoconnectRunning(), nil
-}
-
-// PQBinding returns the post-quantum binding the visor publishes in dmsg
-// discovery, or visorapi.ErrNoPQBinding.
-func (v *Visor) PQBinding() (*pqbinding.Binding, error) {
-	v.initLock.Lock()
-	b := v.pqBinding
-	v.initLock.Unlock()
-	if b == nil {
-		return nil, visorapi.ErrNoPQBinding
-	}
-	return b, nil
-}
-
-// PQRebind builds the binding from in.Seeds and sends the rebind to dmsg
-// discovery. Once discovery accepts it, the seeds go into the config and the
-// new binding is published (docs/design/pq-identity.md §5).
-func (v *Visor) PQRebind(in *visorapi.PQRebindIn) (*pqbinding.Binding, error) {
-	if in == nil {
-		return nil, errors.New("no rebind given")
-	}
-	id, err := in.Seeds.Identity(v.conf.SK)
-	if err != nil {
-		return nil, err
-	}
-	v.initLock.Lock()
-	dmsgC := v.dmsgC
-	v.initLock.Unlock()
-	if dmsgC == nil {
-		return nil, errors.New("dmsg is not running on this visor")
-	}
-	rebind := &pqbinding.Rebind{
-		Binding:           id.Binding,
-		Replaced:          in.Replaced,
-		RecoveryKey:       in.RecoveryKey,
-		RecoverySignature: in.RecoverySignature,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := dmsgC.PQRebind(ctx, rebind); err != nil {
-		return nil, err
-	}
-	v.initLock.Lock()
-	v.pqBinding = id.Binding
-	v.initLock.Unlock()
-	log := v.MasterLogger().PackageLogger("visor:pq")
-	log.WithField("pq_id", id.Binding.ID()).Info("PQ binding replaced through the recovery key")
-	seeds := in.Seeds
-	if err := v.conf.PQSeedsSet(&seeds); err != nil {
-		log.WithError(err).Error("PQ identity: the new seeds are in memory only; rebind again after the config is writable")
-		return id.Binding, fmt.Errorf("%w: %w", visorapi.ErrPQSeedsNotStored, err)
-	}
-	return id.Binding, nil
 }

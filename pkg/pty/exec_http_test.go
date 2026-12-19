@@ -277,7 +277,7 @@ func serveExecStreamWith(t *testing.T, tune func(*http.Server)) net.Conn {
 	t.Helper()
 	cliConn, hostConn := net.Pipe()
 	srv := newExecStreamServer(execStreamHandler(context.Background(),
-		logging.MustGetLogger("dmsgpty:exec-stream-test")))
+		logging.MustGetLogger("dmsgpty:exec-stream-test"), nil))
 	tune(srv)
 	go func() {
 		_ = srv.Serve(&singleConnListener{conn: hostConn, released: make(chan struct{})}) //nolint:errcheck

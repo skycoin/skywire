@@ -86,9 +86,15 @@ func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
 		conn, err = v.dialSCPDmsg(ctx, req.RemotePK, req.Port)
 	case visorapi.VisorSCPTransportSkynet:
 		conn, err = v.dialSCPSkynet(ctx, req.RemotePK, req.Port)
+	case visorapi.VisorSCPTransportAuto:
+		var used string
+		conn, used, err = dialSkynetFirst(ctx, "scp", req.RemotePK, req.Port, v.dialSCPSkynet, v.dialSCPDmsg)
+		if err == nil {
+			v.log.WithField("remote", req.RemotePK.String()).Infof("VisorSCP: %s over %s", req.Direction, used)
+		}
 	default:
-		return fmt.Errorf("VisorSCP: bad transport %q (want %q or %q)",
-			transport, visorapi.VisorSCPTransportDmsg, visorapi.VisorSCPTransportSkynet)
+		return fmt.Errorf("VisorSCP: bad transport %q (want %q, %q or %q)",
+			transport, visorapi.VisorSCPTransportDmsg, visorapi.VisorSCPTransportSkynet, visorapi.VisorSCPTransportAuto)
 	}
 	if err != nil {
 		return fmt.Errorf("VisorSCP: dial %s %s:%d: %w",

@@ -17,7 +17,6 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/netutil"
-	"github.com/skycoin/skywire/pkg/pqbinding"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/router"
@@ -86,11 +85,6 @@ type Node interface {
 	HostStats() (*HostStatsInfo, error)
 	NetworkView() (*NetworkViewResponse, error)
 	Ports() (map[string]PortDetail, error)
-	// PQBinding returns the post-quantum binding the visor publishes in dmsg discovery.
-	PQBinding() (*pqbinding.Binding, error)
-	// PQRebind replaces the visor's PQ binding through its recovery key and
-	// stores the new seeds in its config (docs/design/pq-identity.md §5).
-	PQRebind(in *PQRebindIn) (*pqbinding.Binding, error)
 	SetRewardAddress(string) (string, error)
 	// SetSingleRewardAddress sets a single address with the opt-in, refusing one that has sent coins.
 	SetSingleRewardAddress(string) (string, error)
@@ -703,6 +697,12 @@ type Overview struct {
 	Hostname string `json:"hostname,omitempty"`
 }
 
+// RoundTripSample is one timed round trip and when it was taken.
+type RoundTripSample struct {
+	RoundTrip  time.Duration `json:"round_trip"`
+	MeasuredAt time.Time     `json:"measured_at"`
+}
+
 // Summary provides detailed info including overview and health of the visor.
 type Summary struct {
 	Overview    *Overview         `json:"overview"`
@@ -715,10 +715,13 @@ type Summary struct {
 	// when Hypervisor=true. Empty when this visor isn't hosting a
 	// hypervisor (or when v.conf.Hypervisor is nil). Sourced from
 	// v.conf.Hypervisor.HTTPAddr.
-	HypervisorAddr       string                         `json:"hypervisor_addr,omitempty"`
-	DmsgStats            *dmsgtracker.DmsgClientSummary `json:"dmsg_stats"`
-	ConnectedDmsgServers []string                       `json:"connected_dmsg_servers"` // Deprecated: use DMSGServers instead
-	DMSGServers          []DMSGServerInfo               `json:"dmsg_servers"`           // Connected DMSG servers with latencies
+	HypervisorAddr string                         `json:"hypervisor_addr,omitempty"`
+	DmsgStats      *dmsgtracker.DmsgClientSummary `json:"dmsg_stats"`
+	// HypervisorRoundTrip is the hypervisor's own timing of a small RPC to
+	// this visor, nil until the first sample. DmsgStats can be shared by visors.
+	HypervisorRoundTrip  *RoundTripSample `json:"hypervisor_round_trip,omitempty"`
+	ConnectedDmsgServers []string         `json:"connected_dmsg_servers"` // Deprecated: use DMSGServers instead
+	DMSGServers          []DMSGServerInfo `json:"dmsg_servers"`           // Connected DMSG servers with latencies
 	// DmsgRelays is the visors this visor reaches dmsg through as a relay
 	// (skynet carrier sessions). They are not dmsg servers.
 	DmsgRelays []string `json:"dmsg_relays,omitempty"`
@@ -1061,6 +1064,8 @@ const (
 	// the dmsg overlay and lets the transfer ride whatever transports
 	// the router picks for the route group.
 	VisorSCPTransportSkynet = "skynet"
+	// VisorSCPTransportAuto tries skynet for up to 5 seconds, then dmsg.
+	VisorSCPTransportAuto = "auto"
 )
 
 // VisorSCPRequest describes a peer-to-peer file transfer the visor
@@ -1088,7 +1093,8 @@ type VisorSCPRequest struct {
 	// upload it's the destination; for a download it's the source.
 	// Absolute paths and `..` components are rejected by the peer.
 	RemotePath string `json:"remote_path"`
-	// Transport is VisorSCPTransportDmsg or VisorSCPTransportSkynet.
+	// Transport is VisorSCPTransportDmsg, VisorSCPTransportSkynet or
+	// VisorSCPTransportAuto.
 	// Empty defaults to dmsg.
 	Transport string `json:"transport,omitempty"`
 	// Timeout bounds the whole transfer (dial + scp protocol +
@@ -1119,6 +1125,8 @@ const (
 	// VisorCatTransportSkynet dials/listens over the skywire router
 	// (appnet.TypeSkynet).
 	VisorCatTransportSkynet = "skynet"
+	// VisorCatTransportAuto tries skynet for up to 5 seconds, then dmsg.
+	VisorCatTransportAuto = "auto"
 )
 
 // VisorCatRequest describes a stream-splice the visor should perform
@@ -1136,7 +1144,8 @@ type VisorCatRequest struct {
 	// Port is the remote port to dial in dial mode, or the local
 	// port to listen on in listen mode.
 	Port uint16 `json:"port"`
-	// Transport is VisorCatTransportDmsg or VisorCatTransportSkynet.
+	// Transport is VisorCatTransportDmsg, VisorCatTransportSkynet or
+	// VisorCatTransportAuto.
 	// Empty defaults to dmsg.
 	Transport string `json:"transport,omitempty"`
 	// Timeout bounds the dial (dial mode) or the accept-wait (listen
@@ -1158,6 +1167,9 @@ type VisorCatRequest struct {
 type VisorCatResponse struct {
 	// LocalAddr is "127.0.0.1:PORT" the CLI dials to bridge stdio.
 	LocalAddr string `json:"local_addr"`
+	// Transport is the network the dial went over, dmsg or skynet. Older
+	// visors leave it empty.
+	Transport string `json:"transport,omitempty"`
 }
 
 // FetchCXOArgs identifies which CXO feed + path the caller wants the

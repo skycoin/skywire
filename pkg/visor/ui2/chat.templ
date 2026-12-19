@@ -8,7 +8,7 @@ import (
 // ChatPage is the chat tab, laid out after Telegram Web: the chat list on
 // the left and the open thread on the right, one at a time on a phone.
 templ ChatPage(c Chat) {
-	@VisorLayout(c.PK, "chat") {
+	@chatFrame(c.PK) {
 		if c.Unavailable != "" {
 			<h1>{ T(ctx, "skychat.title") }</h1>
 			<p class="dim">{ c.Unavailable }</p>
@@ -20,9 +20,13 @@ templ ChatPage(c Chat) {
 						<span class="spacer"></span>
 						<span class="tg-conn" data-chat-conn hidden data-on={ T(ctx, "skychat.connected") } data-off={ T(ctx, "skychat.disconnected") }></span>
 						<button class="icon-btn" type="button" data-join-open title={ T(ctx, "ui2.chat.join-group") } aria-label={ T(ctx, "ui2.chat.join-group") }><span class="mi">input</span></button>
+						@chatPanelOpen(c, "pairs", "people", T(ctx, "ui2.chat.pairs"))
+						@chatPanelOpen(c, "calls", "history", T(ctx, "ui2.chat.calls"))
 						@ChatNotifyAll(c)
 						@ChatSettings(c)
-						@ChatPassword(c)
+						if !c.PwOff {
+							@ChatPassword(c)
+						}
 					</div>
 					<div class="tg-side-tools">
 						<label class="tg-search">
@@ -47,7 +51,24 @@ templ ChatPage(c Chat) {
 				@chatMsgMenu(c)
 				@chatForward(c)
 				@chatJoin(c)
+				@chatPanelDialog()
 			</div>
+		}
+	}
+}
+
+// chatFrame is the page around the chat: the visor's tabs in the
+// hypervisor, a plain page in the skychat app.
+templ chatFrame(pk string) {
+	if From(ctx).Skychat {
+		@Layout(T(ctx, "skychat.title")) {
+			<section class="card tg-app">
+				{ children... }
+			</section>
+		}
+	} else {
+		@VisorLayout(pk, "chat") {
+			{ children... }
 		}
 	}
 }
@@ -67,8 +88,10 @@ templ chatDirectMain(c Chat) {
 							<span class="tg-title mono" data-label-for={ c.Peer }>{ c.Peer }</span>
 						}
 						<span class="tg-sub mono">{ c.Peer }</span>
+						@chatPresence(c, c.Peer)
 					</span>
 				</button>
+				<span id="chat-link" class="tg-link-state" hx-get={ c.url("/link?peer=" + c.Peer) } hx-trigger="load" hx-swap="outerHTML"></span>
 				@ChatMute(c, c.Peer)
 				@chatPeerMenu(c)
 				if !c.Voice.Off {
@@ -77,7 +100,12 @@ templ chatDirectMain(c Chat) {
 			} else {
 				<div class="tg-head-text">
 					<div class="tg-title">{ T(ctx, "ui2.chat.new-message") }</div>
-					<input class="pk-input tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off"/>
+					<input class="pk-input tg-to" form="chat-form" name="to" required placeholder={ T(ctx, "skychat.to") } aria-label={ T(ctx, "skychat.to") } autocomplete="off" list="chat-contacts"/>
+					<datalist id="chat-contacts">
+						for _, pk := range c.ContactKeys() {
+							<option value={ pk } label={ c.NameOf(pk) }></option>
+						}
+					</datalist>
 				</div>
 			}
 		</header>
@@ -111,6 +139,10 @@ templ chatDirectMain(c Chat) {
 					<option value="dmsg">dmsg</option>
 				</select>
 				@chatComposeOpen()
+				if c.Peer != "" {
+					@chatAttach()
+					@chatRecord()
+				}
 				<textarea name="message" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
 				<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
 			</div>
@@ -198,6 +230,9 @@ templ chatRow(c Chat, r ChatRow) {
 					<span class="mi tg-lock">group</span>
 				}
 				@chatName(r.Name, r.ID, "tg-name")
+				if r.Group == nil {
+					@chatPresence(c, r.ID)
+				}
 				if c.Notify.MutedKey(r.ID) {
 					<span class="mi tg-lock" title={ T(ctx, "ui2.chat.notify-muted") }>volume_off</span>
 				}
@@ -357,6 +392,9 @@ templ chatFile(f ChatFile) {
 		if f.Video != "" {
 			<video class="tg-video" src={ f.Video } controls preload="metadata" playsinline></video>
 		}
+		if f.Audio != "" {
+			<audio class="tg-audio" src={ f.Audio } controls preload="metadata"></audio>
+		}
 		<div class="tg-file-row">
 			<span class="mi tg-file-icon">description</span>
 			<div class="tg-file-text">
@@ -374,6 +412,9 @@ templ chatFile(f ChatFile) {
 					}
 				</span>
 			</div>
+			if f.Request != "" {
+				<button class="icon-btn" type="button" hx-post={ f.Request } hx-vals={ jsonVals(map[string]string{"from": f.From, "file_id": f.ID, "file_name": f.Name}) } hx-swap="none" title={ T(ctx, "ui2.chat.file-request") } aria-label={ T(ctx, "ui2.chat.file-request") }><span class="mi">cloud_download</span></button>
+			}
 		</div>
 	</div>
 }
@@ -392,6 +433,8 @@ templ chatNewMenu(c Chat) {
 					<select name="mode" aria-label={ T(ctx, "skychat.mode-groups") }>
 						<option value="public">{ T(ctx, "ui2.chat.public") }</option>
 						<option value="private">{ T(ctx, "ui2.chat.private") }</option>
+						<option value="channel">{ T(ctx, "ui2.chat.channel") }</option>
+						<option value="private-channel">{ T(ctx, "ui2.chat.private-channel") }</option>
 					</select>
 					<button class="btn primary" type="submit">{ T(ctx, "skychat.create") }</button>
 				</form>
@@ -488,6 +531,8 @@ templ chatRoomMain(c Chat) {
 							@chatMentionPop(c)
 							<div class="tg-compose-row">
 								@chatComposeOpen()
+								@chatAttach()
+								@chatRecord()
 								<textarea name="text" rows="1" required placeholder={ T(ctx, "ui2.chat.placeholder") } aria-label={ T(ctx, "skychat.message") } data-enter-send></textarea>
 								<button class="tg-send" type="submit" title={ T(ctx, "skychat.send") } aria-label={ T(ctx, "skychat.send") }><span class="mi">send</span></button>
 							</div>
@@ -913,8 +958,57 @@ templ ChatSettings(c Chat) {
 					}
 				}
 			}
+			if a := chatAddress(c.PK); a != "" {
+				<div class="tg-set-sec">
+					<div class="small dim">{ T(ctx, "ui2.chat.my-address") }</div>
+					@chatCopyLine(a, T(ctx, "ui2.chat.copy-address"))
+					@chatQR(a)
+				</div>
+			}
+			if !c.Voice.Off {
+				<div class="tg-set-sec" data-ringback data-ringback-url={ c.skychatURL("voice/my-ringback") } data-ringback-set={ T(ctx, "ui2.chat.ringback-set") } data-ringback-none={ T(ctx, "ui2.chat.ringback-none") }>
+					<div class="small dim">{ T(ctx, "ui2.chat.ringback") }</div>
+					<p class="small dim" data-ringback-state></p>
+					<div class="bar">
+						<label class="btn sm tg-import">
+							<span class="mi">upload</span>{ T(ctx, "ui2.chat.ringback-pick") }
+							<input type="file" accept="audio/*" hidden data-ringback-input/>
+						</label>
+						<button class="btn sm" type="button" data-ringback-play><span class="mi">play_arrow</span>{ T(ctx, "ui2.chat.ringback-play") }</button>
+						<button class="btn sm" type="button" data-ringback-clear><span class="mi">delete</span>{ T(ctx, "ui2.chat.ringback-clear") }</button>
+					</div>
+				</div>
+			}
+			<label class="tg-check">
+				<input type="checkbox" data-browser-notify data-denied={ T(ctx, "ui2.chat.browser-notify-denied") }/>
+				{ T(ctx, "ui2.chat.browser-notify") }
+			</label>
+			<form class="tg-set-sec form" hx-post={ c.url("/contact") } hx-swap="none" data-reset-on-ok>
+				<div class="small dim">{ T(ctx, "ui2.chat.new-contact") }</div>
+				<input class="pk-input" name="peer" required placeholder={ T(ctx, "ui2.chat.public-key") } aria-label={ T(ctx, "ui2.chat.public-key") } autocomplete="off"/>
+				<input name="name" required maxlength="64" placeholder={ T(ctx, "ui2.chat.add-contact-prompt") } aria-label={ T(ctx, "ui2.chat.add-contact-prompt") }/>
+				<button class="btn sm" type="submit"><span class="mi">person_add</span>{ T(ctx, "ui2.chat.add-contact") }</button>
+			</form>
+			<div class="tg-set-sec">
+				<div class="small dim">{ T(ctx, "ui2.chat.transfer") }</div>
+				<p class="small dim">{ T(ctx, "ui2.chat.transfer-help") }</p>
+				<div class="bar">
+					<a class="btn sm" href={ templ.SafeURL(c.skychatURL("export/skychat-archive.json")) } download="skychat-archive.json"><span class="mi">download</span>{ T(ctx, "ui2.chat.export") }</a>
+					<label class="btn sm tg-import">
+						<span class="mi">upload</span>{ T(ctx, "ui2.chat.import") }
+						<input type="file" accept=".json,application/json" hidden data-import-input data-done={ T(ctx, "ui2.chat.imported") }/>
+					</label>
+				</div>
+			</div>
 		</div>
 	</details>
+}
+
+// chatAttach picks files to send in the open chat. The page script uploads
+// them to skychat's /send-file, as a drop or a paste on the chat does.
+templ chatAttach() {
+	<button class="icon-btn tg-attach" type="button" data-attach title={ T(ctx, "ui2.chat.attach") } aria-label={ T(ctx, "ui2.chat.attach") }><span class="mi">attach_file</span></button>
+	<input type="file" multiple hidden data-attach-input data-sending={ T(ctx, "ui2.chat.attach-sending", "name", "#") }/>
 }
 
 // chatRoomSettings are a room's settings for its admins: name, read only,
@@ -947,6 +1041,15 @@ templ chatRoomSettings(c Chat) {
 			<button class="btn sm" type="button" hx-post={ c.url("/groups/settings") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "action": "rotate"}) } hx-target="#chat-info" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.rotate-confirm") }><span class="mi">vpn_key</span>{ T(ctx, "ui2.chat.rotate") }</button>
 		}
 	</div>
+	if c.Owner() {
+		<form class="tg-info-sec tg-add" hx-post={ c.url("/groups/settings") } hx-target="#chat-info" hx-swap="outerHTML">
+			<input type="hidden" name="group" value={ c.Group.ID }/>
+			<input type="hidden" name="action" value="join-pow"/>
+			<label class="small dim" for="chat-join-pow" title={ T(ctx, "ui2.chat.join-pow-help") }>{ T(ctx, "ui2.chat.join-pow") }</label>
+			<input id="chat-join-pow" name="bits" type="number" min="0" max={ itoa(chatJoinPoWMax) } value={ itoa(int(c.Group.JoinPoWBits)) } title={ T(ctx, "ui2.chat.join-pow-help") }/>
+			<button class="btn sm" type="submit">{ T(ctx, "common.save") }</button>
+		</form>
+	}
 }
 
 // chatSender labels a room bubble: the sender's name, or the whole key.
@@ -1141,8 +1244,13 @@ templ chatJoin(c Chat) {
 		<form class="tg-join-form" hx-post={ c.url("/groups/join") } hx-target="#chat-list" hx-swap="outerHTML" hx-disabled-elt="find input, find button">
 			<label class="tg-join-field">
 				<span class="small dim">{ T(ctx, "ui2.chat.join-field") }</span>
-				<input class="mono" name="invite" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.join-placeholder") } aria-label={ T(ctx, "ui2.chat.join-field") } value={ c.Join } data-join-input/>
+				<span class="tg-join-line">
+					<input class="mono" name="invite" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.chat.join-placeholder") } aria-label={ T(ctx, "ui2.chat.join-field") } value={ c.Join } data-join-input data-scan-target hx-get={ c.url("/groups/resolve") } hx-trigger="input changed delay:500ms, load" hx-target="#chat-resolve" hx-swap="outerHTML" hx-params="invite"/>
+					@chatScanButton()
+				</span>
 			</label>
+			<p id="chat-resolve" class="small" role="status"></p>
+			<button class="btn sm tg-join-catalog" type="button" data-panel-open hx-get={ c.url("/groups/catalog") } hx-target="#chat-panel-body" hx-swap="innerHTML"><span class="mi">explore</span>{ T(ctx, "ui2.chat.catalog") }</button>
 			<p class="tg-join-wait small dim" role="status"><span class="mi tg-spin">autorenew</span>{ T(ctx, "ui2.chat.join-wait") }</p>
 			<div class="tg-join-acts">
 				<button class="btn" type="button" data-join-close>{ T(ctx, "common.cancel") }</button>

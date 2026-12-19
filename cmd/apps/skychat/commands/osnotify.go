@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/osnotify.go c4-app-chat
 //
 // Host-OS desktop notifications for inbound messages — the background-process
-// complement to the browser's Web Notifications (static/index.html). The two
+// complement to the browser notifications of the chat page (pkg/visor/ui2). The two
 // never double up: the browser owns notifications whenever a UI that CAN show
 // them is attached (it alone knows which thread is focused + per-thread mutes);
 // the Go process fills the gap when NO capable UI is present — the UI is closed,

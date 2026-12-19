@@ -19,6 +19,7 @@ import (
 	"github.com/toqueteos/webbrowser"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
+	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -28,15 +29,17 @@ import (
 )
 
 var (
-	ptyPort        string
-	ptyRpcAddr     string
-	ptyPath        string
-	ptyPK          string
-	ptyURL         string
-	ptyPkg         bool
-	ptyLogger      = logging.MustGetLogger("dmsgpty")
-	ptyExecTimeout string
-	ptyExecEnv     []string
+	ptyPort            string
+	ptyRpcAddr         string
+	ptyPath            string
+	ptyPK              string
+	ptyURL             string
+	ptyPkg             bool
+	ptyLogger          = logging.MustGetLogger("dmsgpty")
+	ptyExecTimeout     string
+	ptyExecEnv         []string
+	ptyExecRemoteUser  string
+	ptyStartRemoteUser string
 	// ptyVia, when set, bypasses the local dmsgpty-host RPC path and
 	// dials the remote dmsgpty-host's direct-TCP listener instead.
 	// Format: `tcp://<pk>@<host>:<port>`. The remote PK is pinned in
@@ -96,10 +99,10 @@ func init() {
 	)
 
 	// Flags for list command
-	ptyListCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", "localhost:3435", "RPC server address")
+	ptyListCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", clirpc.DefaultRPCAddr, "RPC server address (env: "+clirpc.RPCAddrEnvVar+")")
 
 	// Flags for start command
-	ptyStartCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", "localhost:3435", "RPC server address")
+	ptyStartCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", clirpc.DefaultRPCAddr, "RPC server address (env: "+clirpc.RPCAddrEnvVar+")")
 	ptyStartCmd.PersistentFlags().StringVarP(&ptyPort, "port", "p", "22", "port of remote visor dmsgpty")
 	ptyStartCmd.Flags().StringVar(&ptyVia, "via", "",
 		"bypass local visor + dial remote dmsgpty-host's direct-TCP listener: tcp://<pk>@<host>:<port>")
@@ -108,18 +111,20 @@ func init() {
 	ptyStartCmd.Flags().BoolVar(&ptyViaVisor, "via-visor", false,
 		"borrow local visor's secret key from "+visorconfig.SkywireConfig()+" for the --via noise handshake (--sk wins if set)")
 	ptyStartCmd.Flags().StringVar(&ptyTransport, "transport", "auto",
-		"transport: auto (dmsg through the local visor) | dmsg (same path) | tcp (direct-TCP, needs a host:port target); skynet is exec-only")
+		"transport: auto (the local visor tries skynet for 5s, then dmsg) | skynet | dmsg (both through the local visor) | tcp (direct-TCP, needs a host:port target)")
 	ptyStartCmd.Flags().BoolVar(&ptyStandalone, "standalone", false,
 		"connect to the dmsgpty host's own CLI socket (pty.cliaddr) instead of the visor RPC; needs access to that socket")
 	ptyStartCmd.Flags().BoolVar(&ptyVisorKey, "visor-key", false,
 		"borrow the local visor's SK from "+visorconfig.SkywireConfig()+" for the tcp noise handshake (default false: opt-in; --sk wins)")
+	ptyStartCmd.Flags().StringVar(&ptyStartRemoteUser, "remote-user", "", ptyRemoteUserUsage)
 	_ = ptyStartCmd.Flags().MarkHidden("via-visor") //nolint:errcheck
 
 	// Flags for exec command
-	ptyExecCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", "localhost:3435", "RPC server address")
+	ptyExecCmd.PersistentFlags().StringVarP(&ptyRpcAddr, "rpc", "", clirpc.DefaultRPCAddr, "RPC server address (env: "+clirpc.RPCAddrEnvVar+")")
 	ptyExecCmd.PersistentFlags().StringVarP(&ptyPort, "port", "p", "22", "port of remote visor dmsgpty")
 	ptyExecCmd.Flags().StringVarP(&ptyExecTimeout, "timeout", "t", "30s", "max command duration (e.g. 30s, 2m); host-side cap is 5m")
 	ptyExecCmd.Flags().StringArrayVarP(&ptyExecEnv, "env", "e", nil, "extra env var KEY=VALUE; repeatable")
+	ptyExecCmd.Flags().StringVar(&ptyExecRemoteUser, "remote-user", "", ptyRemoteUserUsage)
 	ptyExecCmd.Flags().StringVar(&ptyVia, "via", "",
 		"bypass local visor + dial remote dmsgpty-host's direct-TCP listener: tcp://<pk>@<host>:<port>")
 	ptyExecCmd.Flags().VarP(&ptySK, "sk", "s",
@@ -177,6 +182,9 @@ var ptyStartCmd = &cobra.Command{
 	Short: "Start dmsgpty session",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := ptyRemoteUserCheck(ptyStartRemoteUser); err != nil {
+			return err
+		}
 		internal.CheckDirectViaScheme(cmd.Flags(), ptyVia, "a direct noise-TCP target (tcp://<pk>@host:port)")
 		ctx, cancel := cmdutil.SignalContext(context.Background(), nil)
 		defer cancel()
@@ -220,14 +228,35 @@ var ptyStartCmd = &cobra.Command{
 			}
 			myPK, mySK := resolveTCPIdentity(ptySK, useVisorKey)
 			tcpCli := pty.DefaultCLI()
+			tcpCli.RemoteUser = ptyStartRemoteUser
 			return (&tcpCli).StartRemotePtyTCP(ctx, rPK, addr, myPK, mySK, pty.DefaultCmd)
 		}
 
-		// via-visor path (local dmsgpty-host proxy). This path is dmsg;
-		// skynet is not wired for the interactive start command.
-		if eff == internal.TransportSkynet {
-			return fmt.Errorf("pty start: --transport skynet not wired for the interactive start path; use `cli pty exec --transport skynet` for a via-visor skynet exec")
+		// A remote user or a pinned transport needs the handshake done here,
+		// over a stream the local visor bridges, rather than by its pty proxy.
+		clirpc.Addr = ptyRpcAddr
+		if ptyStartRemoteUser != "" || eff == internal.TransportSkynet || eff == internal.TransportDmsg {
+			if len(args) < 1 {
+				return fmt.Errorf("pty start: <pk> required")
+			}
+			if ptyStandalone {
+				return fmt.Errorf("pty start: --remote-user and --transport %s go through the local visor; they take no --standalone", eff)
+			}
+			rPK := internal.ParsePK(cmd.Flags(), "pk", args[0])
+			port, _ := strconv.ParseUint(ptyPort, 10, 16) //nolint:errcheck
+			conn, err := ptyBridgeDial(eff, rPK, uint16(port))
+			if err != nil {
+				return fmt.Errorf("pty start: %w", err)
+			}
+			userCli := pty.DefaultCLI()
+			userCli.RemoteUser = ptyStartRemoteUser
+			if err := userCli.StartRemotePtyConn(ctx, conn, pty.DefaultCmd); err != nil {
+				return fmt.Errorf("pty start: %w (the local visor closes the stream when it cannot reach %s over %s)", err, rPK, eff)
+			}
+			return nil
 		}
+
+		// Auto: the visor's pty proxy tries skynet for up to 5 s, then dmsg.
 		if len(args) < 1 {
 			return fmt.Errorf("pty start: <pk> required (or use --via tcp://<pk>@<host:port>)")
 		}
@@ -302,6 +331,10 @@ Target grammar — in addition to the bare <pk>:
 A target scheme that disagrees with an explicit --transport errors.`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := ptyRemoteUserCheck(ptyExecRemoteUser); err != nil {
+			return err
+		}
+		clirpc.Addr = ptyRpcAddr
 		internal.CheckDirectViaScheme(cmd.Flags(), ptyVia, "a direct noise-TCP target (tcp://<pk>@host:port)")
 		timeout, err := time.ParseDuration(ptyExecTimeout)
 		if err != nil {
@@ -392,6 +425,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 				cmdArgs = args[1:]
 			}
 			tcpCli := pty.DefaultCLI()
+			tcpCli.RemoteUser = ptyExecRemoteUser
 			resp, err := (&tcpCli).ExecRemoteTCP(ctx, rPK, addr, myPK, mySK, name, cmdArgs, ptyExecEnv, nil, timeout)
 			if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "exec: %v\n", err) //nolint:errcheck
@@ -463,6 +497,25 @@ A target scheme that disagrees with an explicit --transport errors.`,
 		// CLI follow whatever the visor RPC is configured at and
 		// removes the unix-socket-permission gate that the standalone
 		// dmsgpty-cli still hits.
+		if ptyExecRemoteUser != "" {
+			if tcpAddr != "" {
+				return fmt.Errorf("pty exec: --remote-user does not work with a tcp transport dialed by the visor; use --via tcp://<pk>@<host:port> --visor-key")
+			}
+			conn, err := ptyBridgeDial(eff, addr, uint16(port))
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "exec: %v\n", err) //nolint:errcheck
+				cmdutil.Exit(1)
+			}
+			userCli := pty.DefaultCLI()
+			userCli.RemoteUser = ptyExecRemoteUser
+			resp, err := userCli.ExecRemoteConn(conn, &pty.CommandExecReq{Name: name, Arg: cmdArgs, Env: ptyExecEnv, TimeoutMS: timeout.Milliseconds()})
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "exec: %v\n", err) //nolint:errcheck
+				cmdutil.Exit(1)
+			}
+			reportExecResult(cmd, resp)
+			return nil
+		}
 		rpcCli := ptyRPCClient(cmd.Flags())
 		resp, err := rpcCli.DmsgPtyExec(visorapi.DmsgPtyExecArgs{
 			RemotePK:   addr,

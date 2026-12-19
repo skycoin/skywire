@@ -12,7 +12,6 @@ import (
 	valuetypes "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	cx "github.com/skycoin/skycoin-cx/t11-cx-command-cx"
 	fileopcodes "github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes"
-	core "github.com/skycoin/skycoin-cx/t5-cx-runtime-core"
 )
 
 // turnRunnerEmbedded runs the cx program of a turn inside the server with
@@ -36,7 +35,7 @@ type turnEmbeddedOptions struct {
 // turnEmbeddedOptionsParse reads the cx arguments of a turn. A relative
 // path is made relative to folder, where cx would run.
 func turnEmbeddedOptionsParse(arguments []string, folder string) (turnEmbeddedOptions, error) {
-	options := turnEmbeddedOptions{executor: string(core.ExecutorAuto)}
+	options := turnEmbeddedOptions{executor: api.ExecutorAuto}
 	inFolder := func(path string) string {
 		if path == "" || filepath.IsAbs(path) {
 			return path

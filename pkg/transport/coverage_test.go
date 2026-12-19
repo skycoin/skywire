@@ -800,7 +800,7 @@ func TestVStreamMuxDialHookRefusal(t *testing.T) {
 	servingTransport(t, tm, remote, types.STCPR)
 	mux := NewVStreamMux(tm, routing.DHTPacket, logging.MustGetLogger("vstream-test"))
 
-	mux.SetDirectDialHook(func(cipher.PubKey, string, string) error {
+	mux.SetDirectDialHook(func(cipher.PubKey, string, string, bool) error {
 		return errors.New("policy refused")
 	})
 	if _, err := mux.Dial(remote, "app"); err == nil {

@@ -52,24 +52,6 @@ const (
 // makes. Its data segment starts after it.
 const ImageStoreStackSizeCreated = 64 << 10
 
-// ImageStoreRoom bounds an ImageStore, fixed before the run so no call
-// allocates (decision D153). Every count but the names is per image.
-type ImageStoreRoom struct {
-	ImageStoreRoomImages       int
-	ImageStoreRoomFunctions    int
-	ImageStoreRoomInstructions int
-	ImageStoreRoomSlots        int
-	ImageStoreRoomLines        int
-	ImageStoreRoomLocals       int
-	ImageStoreRoomSpans        int
-	ImageStoreRoomFileNames    int
-	ImageStoreRoomLocalNames   int
-	ImageStoreRoomSegmentBytes int
-	ImageStoreRoomTextBytes    int
-	ImageStoreRoomNames        int
-	ImageStoreRoomNameBytes    int
-}
-
 // ImageStoreRoomDefault is the room of a program that calls sys/cxir, about
 // 2 MiB.
 var ImageStoreRoomDefault = ImageStoreRoom{
@@ -88,27 +70,6 @@ var ImageStoreRoomDefault = ImageStoreRoom{
 	ImageStoreRoomNameBytes:    64 << 10,
 }
 
-// imageStoreSlot is one writable image and the fixed arrays its tables are
-// slices of.
-type imageStoreSlot struct {
-	slotImage            Image
-	slotFunctions        []Func
-	slotInstructions     []Instr
-	slotInstructionCount int
-	slotSlots            []Slot
-	slotSlotCount        int
-	slotLines            []Line
-	slotLocals           []Local
-	slotSpans            []Span
-	slotNames            imageStoreNames
-	slotNameRoom         imageStoreNames
-	slotSegment          []byte
-	slotText             []byte
-	slotRunning          bool
-	slotUsed             bool
-	slotGeneration       uint32
-}
-
 // ImageStore holds the images a CX program builds or decodes with sys/cxir
 // and the names it reads, all in room fixed before the run (decision D153).
 // Gid index 0 is the image that runs, which is read only. The images
@@ -123,22 +84,6 @@ type ImageStore struct {
 	imageStoreOpcodeNames  [OpcodeCount]int64
 	imageStoreCurrent      *Image
 	imageStoreCurrentNames imageStoreNames
-}
-
-// imageStoreNames are the names of the file, function and variable name
-// tables of an image, by name Gid, 0 for an empty name. The store reads
-// and writes them in place of the strings of Image, so the run path has no
-// string (STRHOT, D139).
-type imageStoreNames struct {
-	namesFile     []int64
-	namesFunction []int64
-	namesLocal    []int64
-}
-
-// imageStoreNameEntry is where the text of a name lies in the name bytes.
-type imageStoreNameEntry struct {
-	nameEntryOffset    int32
-	nameEntrySizeBytes int32
 }
 
 // ImageStoreNew returns a store with the room of room.
@@ -643,20 +588,6 @@ func (store *ImageStore) slotDecode(slot *imageStoreSlot, file []byte) bool {
 	}
 	image.ImageOutputMode = output.Mode(mode)
 	return !reader.imageFileReaderShort && len(reader.imageFileReaderBytes) == 0
-}
-
-// slotsRead reads a slot table into the slot array of slot.
-func (slot *imageStoreSlot) slotsRead(reader *imageFileReader) ([]Slot, bool) {
-	count := int(reader.countRead(8))
-	if slot.slotSlotCount+count > len(slot.slotSlots) {
-		return nil, false
-	}
-	slots := slot.slotSlots[slot.slotSlotCount : slot.slotSlotCount+count : slot.slotSlotCount+count]
-	slot.slotSlotCount += count
-	for i := range slots {
-		slots[i] = Slot{SlotOffset: reader.uint32Read(), SlotSizeBytes: reader.uint32Read()}
-	}
-	return slots, true
 }
 
 // namesRead reads a string table into room as names of store.

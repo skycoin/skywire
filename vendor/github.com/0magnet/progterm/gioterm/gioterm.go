@@ -1,4 +1,4 @@
-//go:build cgo && unix
+//go:build (cgo && unix) || js
 
 // Package gioterm is glterm's terminal in a Gio window: the same session,
 // grid, selection and menu, with Gio as the platform layer underneath —
@@ -161,6 +161,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 		sizedGrid  *glterm.Grid
 		resizeGrid *glterm.Grid
 		pin        pinch
+		surfTouch  surfaceTouch // fingers on a program's surface
 		// The volume buttons and the extra keys row above an on-screen
 		// keyboard, labeled in a grid of their own size.
 		phone        phoneModifiers
@@ -171,8 +172,10 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 		// closeForced lets a close the program asked for skip the
 		// confirmation a running program would need.
 		closeForced bool
+		// surfaceDrawn is the surface frame the canvas holds, if any.
+		surfaceDrawn surfaceDrawnFrame
 	)
-	pending := append([]glterm.Tab{{Shell: opt.Shell, Args: opt.Args, Run: opt.Run}}, opt.Tabs...)
+	pending := append([]glterm.Tab{{Shell: opt.Shell, Args: opt.Args, Run: opt.Run, RunStream: opt.RunStream}}, opt.Tabs...)
 	defer ts.CloseAll()
 
 	open := func(spec glterm.Tab, front bool) error {
@@ -234,7 +237,11 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 					continue
 				}
 			}
+			ts.Scale = e.Metric.PxPerDp
 			stripH := glterm.StripHeight(grid)
+			if a := ts.Active(); a != nil && a.Term.SurfaceStripHidden() && ts.Confirm == nil {
+				stripH = 0
+			}
 			keysH := 0
 			if extraKeysShown(e.Insets.Bottom, &phone) {
 				keysH = len(extraKeyRows) * e.Metric.Dp(extraKeyRowDp)
@@ -277,7 +284,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 
 			s := glterm.LayoutStrip(ts.Labels(), grid.CellW, size.X, stripH)
 			newTab := func() {
-				if err := open(glterm.Tab{Run: opt.Run}, true); err != nil {
+				if err := open(glterm.Tab{Run: opt.Run, RunStream: opt.RunStream}, true); err != nil {
 					fmt.Fprintln(os.Stderr, "progterm: tab:", err)
 				}
 			}
@@ -293,7 +300,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 				gtx.Execute(key.FocusCmd{Tag: tag})
 				focused = true
 			}
-			windowClose := handle(gtx.Source, tag, &ts, s, stripH, keys, newTab, cb, &buttons, &ime, &tch, &pin, &phone, &zoom, gtx.Now, grid, area)
+			windowClose := handle(gtx.Source, tag, &ts, s, stripH, keys, newTab, cb, &buttons, &ime, &tch, &pin, &surfTouch, &phone, &zoom, gtx.Now, grid, area)
 			whole.Pop()
 			if windowClose {
 				return nil
@@ -315,17 +322,38 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 			// Unclipped, so it is also what shows under the system bars, edge to edge.
 			_, bg := grid.Colors()
 			paint.Fill(gtx.Ops, color.NRGBA{R: bg.R, G: bg.G, B: bg.B, A: 0xff})
-			glterm.DrawStrip(bar, grid, &ts, s)
-			barBands.paint(gtx.Ops, bar, image.Point{}, stripH)
+			if stripH > 0 {
+				glterm.DrawStrip(bar, grid, &ts, s)
+				barBands.paint(gtx.Ops, bar, image.Point{}, stripH)
+			}
 
 			if canvas == nil {
 				canvas = image.NewRGBA(image.Rectangle{Max: area})
+				surfaceDrawn = surfaceDrawnFrame{}
 			}
-			ts.Active().Term.Draw(canvas)
-			if c := ts.Confirm; c != nil {
-				glterm.DrawConfirm(canvas, grid, c, glterm.LayoutConfirm(c, grid, area))
+			// A program's surface that has not presented since is not
+			// drawn and compared again, as when only its image or layer moves.
+			term := ts.Active().Term
+			frame, surface := term.SurfaceFrame()
+			kept := surfaceDrawnFrame{term, frame}
+			if surface && ts.Confirm == nil && kept == surfaceDrawn && termBands.h == grid.CellH {
+				termBands.paintKept(gtx.Ops, image.Pt(0, stripH))
+			} else {
+				term.Draw(canvas)
+				if c := ts.Confirm; c != nil {
+					glterm.DrawConfirm(canvas, grid, c, glterm.LayoutConfirm(c, grid, area))
+				}
+				termBands.paint(gtx.Ops, canvas, image.Pt(0, stripH), grid.CellH)
+				surfaceDrawn = surfaceDrawnFrame{}
+				if surface && ts.Confirm == nil {
+					surfaceDrawn = kept
+				}
 			}
-			termBands.paint(gtx.Ops, canvas, image.Pt(0, stripH), grid.CellH)
+			if img := term.SurfaceImage(); img.Image != nil && ts.Confirm == nil {
+				surfaceImagePaint(gtx.Ops, img, area, stripH)
+			}
+			selHandlesPaint(gtx.Ops, ts.Active().Term, stripH, ts.Scale)
+			layerPaint(gtx, ts.Active().Term.SurfaceLayer(), tag, image.Pt(0, stripH), area)
 			// Over the terminal, which is drawn its old size until a new one holds.
 			if keysH > 0 {
 				if keysImg == nil || keysImg.Bounds().Size() != keys.size {
@@ -343,7 +371,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 // the rest for the current tab's terminal, which sees the pointer relative to
 // its own top. While a close waits for confirmation, keys and presses on the
 // terminal go to its dialog, and windowClose reports a window close confirmed.
-func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, keys extraKeysArea, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, phone *phoneModifiers, zoom *float64, now time.Time, grid *glterm.Grid, area image.Point) (windowClose bool) {
+func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH int, keys extraKeysArea, newTab func(), cb *clipboardBridge, held *pointer.Buttons, ime *imeMirror, tch *touch, pin *pinch, sp *surfaceTouch, phone *phoneModifiers, zoom *float64, now time.Time, grid *glterm.Grid, area image.Point) (windowClose bool) {
 	slop, rowH := float32(grid.CellW), float32(grid.CellH)
 	// press sends a key to the current terminal, unless it is a zoom or tab shortcut.
 	press := func(ke glterm.KeyEvent) {
@@ -366,6 +394,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		// input method also send.
 		key.Filter{Focus: tag, Name: key.NameTab, Optional: key.ModShift | key.ModCtrl},
 		// Back is taken so it never closes the terminal and the shell in it.
+		// While a program shows its surface it stops the program instead.
 		key.Filter{Focus: tag, Name: key.NameBack},
 		key.Filter{Focus: tag, Name: "", Required: key.ModCtrl, Optional: key.ModShift | key.ModAlt},
 		key.Filter{Focus: tag, Name: "", Required: key.ModAlt, Optional: key.ModShift},
@@ -383,7 +412,21 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		key.NameF7, key.NameF8, key.NameF9, key.NameF10, key.NameF11, key.NameF12} {
 		filters = append(filters, key.Filter{Focus: tag, Name: n, Optional: key.ModShift | key.ModCtrl | key.ModAlt})
 	}
-	for _, me := range tch.expire(now) {
+	// A surface that holds notes while keys are down hears their releases: the
+	// typing keys taken as key events too, whose presses still come as text.
+	releases := ts.Active().Term.SurfaceKeyReleases()
+	if releases {
+		for _, n := range typingKeyNames {
+			filters = append(filters, key.Filter{Focus: tag, Name: n, Optional: key.ModShift})
+		}
+	}
+	surface := ts.Active().Term.SurfaceShown()
+	if surface {
+		for _, n := range keypadTypingNames {
+			filters = append(filters, key.Filter{Focus: tag, Name: n, Optional: key.ModShift})
+		}
+	}
+	for _, me := range tch.expire(now, rowH, 2*selHandleRadiusDp*max(ts.Scale, 1)) {
 		ts.Active().Term.Mouse(me)
 	}
 	for {
@@ -395,6 +438,12 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		switch ev := ev.(type) {
 		case key.EditEvent:
 			erase, typed := ime.edit(ev)
+			if ime.keypadTyped(erase, typed) {
+				// The surface already had this as the keypad key.
+				ime.newLine()
+				ime.report(src.Execute, tag)
+				continue
+			}
 			if ts.Confirm != nil {
 				for _, r := range typed {
 					press(glterm.KeyEvent{Rune: r})
@@ -422,15 +471,56 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 		case key.FocusEvent:
 			if !ev.Focus {
 				phone.release()
+				if releases {
+					// Keys held as the window lost the keyboard are let go, so none sticks.
+					for _, n := range typingKeyNames {
+						t.Term.KeyRelease(glterm.KeyEvent{Rune: []rune(strings.ToLower(string(n)))[0]})
+					}
+					for _, k := range []glterm.Key{glterm.KeyUp, glterm.KeyDown, glterm.KeyLeft, glterm.KeyRight} {
+						t.Term.KeyRelease(glterm.KeyEvent{Key: k})
+					}
+				}
 			}
 		case key.Event:
 			if phone.volume(ev) {
 				continue
 			}
+			if surface && keypadTypingName(ev.Name) && ev.Modifiers&^key.ModShift == 0 {
+				if ev.Keypad {
+					// The surface gets the key, marked, and not the text it types.
+					ke := glterm.KeyEvent{Rune: rune(ev.Name[0]), Mods: mods(ev.Modifiers) | glterm.Keypad}
+					if ev.State == key.Press {
+						ime.keypadPressed(string(ev.Name))
+						press(ke)
+					} else {
+						ime.keypadPressed("")
+						t.Term.KeyRelease(ke)
+					}
+					continue
+				}
+				if !releases || !typingKey(ev.Name) {
+					continue // taken only for the keypad; its text comes as an EditEvent
+				}
+			}
+			if releases && ev.State == key.Release {
+				if typingKey(ev.Name) {
+					t.Term.KeyRelease(glterm.KeyEvent{Rune: []rune(strings.ToLower(string(ev.Name)))[0]})
+				} else if ke, ok := termKey(ev); ok {
+					t.Term.KeyRelease(ke)
+				}
+				continue
+			}
+			if releases && typingKey(ev.Name) && ev.Modifiers&^key.ModShift == 0 {
+				continue // its press comes as text
+			}
 			if ev.State != key.Press {
 				continue
 			}
 			if ev.Name == key.NameBack {
+				// While a program shows its surface, Back stops it as Ctrl+C does.
+				if ts.Active().Term.SurfaceShown() {
+					press(glterm.KeyEvent{Rune: 'c', Mods: glterm.Ctrl})
+				}
 				continue
 			}
 			if ev.Name == key.NameDeleteBackward {
@@ -440,11 +530,19 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 			}
 			ime.report(src.Execute, tag)
 			if ke, ok := termKey(ev); ok {
+				if surface && ev.Keypad {
+					ke.Mods |= glterm.Keypad // the keypad's Enter
+				}
 				press(phone.key(ke))
 			}
 		case pointer.Event:
+			// A program's surface takes its taps; the strip still brings up
+			// the keyboard, for its keys and Ctrl+C.
+			surface := t.Term.SurfaceShown()
 			if ev.Kind == pointer.Press {
 				src.Execute(key.FocusCmd{Tag: tag})
+			}
+			if keyboardOnPointer(ev, tch, !surface && int(ev.Position.Y) >= stripH && (keys.size.Y == 0 || int(ev.Position.Y) < keys.top)) && (!surface || int(ev.Position.Y) < stripH) {
 				src.Execute(key.SoftKeyboardCmd{Show: true})
 			}
 			if keys.size.Y > 0 && int(ev.Position.Y) >= keys.top && *held == 0 {
@@ -480,7 +578,25 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 				*held = ev.Buttons
 				continue
 			}
-			if ev.Source == pointer.Touch {
+			// On a surface one finger is a pointer, taps pressing and drags
+			// moving, and two are the surface's pinch, not the terminal's.
+			if ev.Source == pointer.Touch && surface {
+				out := sp.event(ev)
+				for _, me := range out.mouse {
+					t.Term.Mouse(me)
+				}
+				if out.pinch != nil {
+					t.Term.Pinch(*out.pinch)
+				}
+				*held = ev.Buttons
+				continue
+			}
+			if !surface && tch.sel.event(ev, t.Term, ts.Scale) {
+				*held = ev.Buttons
+				src.Execute(op.InvalidateCmd{})
+				continue
+			}
+			if ev.Source == pointer.Touch && !surface {
 				if pinching := pin.on; pin.event(ev, zoom) {
 					if !pinching {
 						for _, me := range tch.abort() {
@@ -497,7 +613,7 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 				*held = ev.Buttons
 				continue
 			}
-			for _, me := range termMouse(ev, held) {
+			for _, me := range termMouse(ev, held, wheelNotchesOnly()) {
 				t.Term.Mouse(me)
 			}
 		case transfer.DataEvent:
@@ -511,6 +627,9 @@ func handle(src input.Source, tag *int, ts *glterm.Tabs, s glterm.Strip, stripH 
 				}
 			}
 		}
+	}
+	if p := sp.flush(); p != nil {
+		ts.Active().Term.Pinch(*p)
 	}
 	if at, ok := tch.due(); ok {
 		src.Execute(op.InvalidateCmd{At: at})
@@ -573,8 +692,9 @@ func termKey(e key.Event) (glterm.KeyEvent, bool) {
 }
 
 // termMouse is a Gio pointer event as glterm's MouseEvents. Gio reports which
-// buttons are held; a press or release is of the ones that changed.
-func termMouse(e pointer.Event, held *pointer.Buttons) []glterm.MouseEvent {
+// buttons are held; a press or release is of the ones that changed. With
+// notchesOnly a wheel step is a notch, and says no distance.
+func termMouse(e pointer.Event, held *pointer.Buttons, notchesOnly bool) []glterm.MouseEvent {
 	at := func(b glterm.Button, a glterm.Action) glterm.MouseEvent {
 		return glterm.MouseEvent{X: e.Position.X, Y: e.Position.Y, Button: b, Action: a, Mods: mods(e.Modifiers)}
 	}
@@ -605,9 +725,52 @@ func termMouse(e pointer.Event, held *pointer.Buttons) []glterm.MouseEvent {
 			if e.Scroll.Y < 0 {
 				b = glterm.WheelUp
 			}
-			out = append(out, at(b, glterm.Press))
+			m := at(b, glterm.Press)
+			if m.Scroll = e.Scroll.Y; m.Scroll == 0 {
+				m.Scroll = e.Scroll.X // Shift turns the wheel sideways
+			}
+			if notchesOnly {
+				// The sign says the way, and Shift's sideways notch has only X.
+				if m.Scroll < 0 {
+					m.Button = glterm.WheelUp
+				}
+				m.Scroll = 0
+			}
+			out = append(out, m)
 		}
 	}
 	*held = e.Buttons
 	return out
+}
+
+// typingKeyNames are the keys that type a letter, a digit, a comma or a
+// period, as Gio names them.
+var typingKeyNames = func() []key.Name {
+	var ns []key.Name
+	for _, r := range "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,." {
+		ns = append(ns, key.Name(string(r)))
+	}
+	return ns
+}()
+
+// typingKey reports whether n is one of typingKeyNames.
+func typingKey(n key.Name) bool {
+	return len(n) == 1 && strings.ContainsAny(string(n), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,.")
+}
+
+// keypadTypingNames are the keys on the numeric keypad that type a
+// character, as Gio names them and their twins on the main keyboard.
+var keypadTypingNames = func() []key.Name {
+	var ns []key.Name
+	for _, r := range keypadTypingChars {
+		ns = append(ns, key.Name(string(r)))
+	}
+	return ns
+}()
+
+const keypadTypingChars = "0123456789.+-*/"
+
+// keypadTypingName reports whether n is one of keypadTypingNames.
+func keypadTypingName(n key.Name) bool {
+	return len(n) == 1 && strings.ContainsAny(string(n), keypadTypingChars)
 }

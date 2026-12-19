@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
@@ -106,7 +107,6 @@ func TestPtyFsMounts(t *testing.T) {
 	require.Empty(t, ptyFsMountsOnDisk(t, path))
 
 	for _, bad := range []string{
-		`[{"pk":"` + pk.Hex() + `","dir":"rel"}]`,
 		`[{"dir":"/mnt/c"}]`,
 		`[{"pk":"` + pk.Hex() + `","dir":"/mnt/c","transport":"tcp"}]`,
 		`[{"pk":"` + pk.Hex() + `","dir":"/mnt/c"},{"pk":"` + pk.Hex() + `","dir":"/mnt/c/"}]`,
@@ -128,6 +128,19 @@ func TestPtyFsMountsNoRunner(t *testing.T) {
 	require.Equal(t, m, ptyFsMountsOnDisk(t, path))
 }
 
+// A bare name, as the hypervisor UI may send, is saved as the absolute path
+// filepath.Abs gives it on the visor, as the CLI does.
+func TestPtyFsMountsRelativeDir(t *testing.T) {
+	conf, path := newTestConfig(t)
+	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex)}
+	require.NoError(t, initPtyFsMounts(context.Background(), v, logging.MustGetLogger("test")))
+	pk, _ := cipher.GenerateKeyPair()
+	require.NoError(t, v.ptyFsMountsSet([]visorconfig.PtyFsMount{{PK: pk, Dir: "pc"}}))
+	want, err := filepath.Abs("pc")
+	require.NoError(t, err)
+	require.Equal(t, []visorconfig.PtyFsMount{{PK: pk, Dir: want}}, ptyFsMountsOnDisk(t, path))
+}
+
 // ptyFsMountTestDir is an absolute mount dir on this OS: /mnt/name, or
 // C:\mnt\name on windows, where a path needs a drive to be absolute.
 func ptyFsMountTestDir(name string) string {
@@ -145,4 +158,71 @@ func TestPtyFsMountSkynetDialBeforeTransports(t *testing.T) {
 	_, err := v.dialPortSkynet(context.Background(), pk, 22)
 	require.Error(t, err)
 	require.Error(t, v.ensureFastTransport(pk))
+}
+
+// A skynet dial to a peer with no transport makes one inside the dial's time
+// bound, and a dial that fails says why the transport was not made and that
+// the bound ran out, not only "context canceled".
+func TestSkynetDialTransportWithinBound(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	d := skywireDialer{ensureTransport: func(ctx context.Context, _ cipher.PubKey) error {
+		<-ctx.Done()
+		return errors.New("stcpr: connection refused")
+	}}
+	start := time.Now()
+	_, err := dialConnWithin(context.Background(), 50*time.Millisecond, func(ctx context.Context) (net.Conn, error) {
+		return d.DialStream(ctx, pk, 22)
+	})
+	require.Less(t, time.Since(start), 5*time.Second)
+	require.ErrorContains(t, err, "dial timed out after 50ms")
+	require.ErrorContains(t, err, "stcpr: connection refused")
+}
+
+type routedConn struct {
+	net.Conn
+	routed bool
+}
+
+func (c routedConn) Routed() bool { return c.routed }
+
+func TestSkynetConnRouted(t *testing.T) {
+	a, b := net.Pipe()
+	t.Cleanup(func() { _ = a.Close(); _ = b.Close() }) //nolint:errcheck
+	require.True(t, skynetConnRouted(&connCancel{Conn: routedConn{Conn: a, routed: true}, cancel: func() {}}))
+	require.False(t, skynetConnRouted(&connCancel{Conn: routedConn{Conn: a}, cancel: func() {}}))
+	require.False(t, skynetConnRouted(a), "a conn that does not say is direct")
+}
+
+// A mount that is removed from the list is unmounted after it stops.
+func TestPtyFsMountsClearOnRemove(t *testing.T) {
+	conf, _ := newTestConfig(t)
+	pk, _ := cipher.GenerateKeyPair()
+	a := visorconfig.PtyFsMount{PK: pk, Dir: ptyFsMountTestDir("clear")}
+	fake := &ptyFsMountsFake{calls: map[string]int{}, live: map[string]bool{}}
+	var mu sync.Mutex
+	var cleared []string
+	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex), opts: Options{
+		PtyFsMountRun: fake.run,
+		PtyFsMountClear: func(dir string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			cleared = append(cleared, dir)
+			return nil
+		},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, initPtyFsMounts(ctx, v, logging.MustGetLogger("test")))
+	require.NoError(t, v.ptyFsMountsSet([]visorconfig.PtyFsMount{a}))
+	require.Eventually(t, func() bool { _, live := fake.state(a.Dir); return live }, 5*time.Second, 5*time.Millisecond)
+	a2 := a
+	a2.ReadOnly = true
+	require.NoError(t, v.ptyFsMountsSet([]visorconfig.PtyFsMount{a2}))
+	mu.Lock()
+	require.Equal(t, []string{a.Dir}, cleared, "a replaced mount is unmounted before the new one starts")
+	mu.Unlock()
+	require.NoError(t, v.ptyFsMountsSet(nil))
+	mu.Lock()
+	require.Equal(t, []string{a.Dir, a.Dir}, cleared)
+	mu.Unlock()
 }

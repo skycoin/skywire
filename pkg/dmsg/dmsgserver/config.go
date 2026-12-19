@@ -66,7 +66,12 @@ type DmsgConfig struct {
 
 // UnmarshalJSON accepts either a single Deployment object or an array.
 func (c *DmsgConfig) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimLeft(data, " \t\n\r")
+	trimmed := bytes.TrimSpace(data)
+	// config gen writes "dmsg": null; it means no deployments, not one empty one.
+	if bytes.Equal(trimmed, []byte("null")) {
+		c.Deployments = nil
+		return nil
+	}
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		return json.Unmarshal(data, &c.Deployments)
 	}
@@ -205,7 +210,7 @@ func GenerateDefaultConfig(c *Config) {
 	c.Path = DefaultConfigPath
 	c.PubKey = pk
 	c.SecKey = sk
-	c.Discovery = defaultDiscoveryURL
+	c.DiscoveryDmsg = defaultDiscoveryURL
 	c.PublicAddress = defaultPublicAddress
 	c.LocalAddress = defaultLocalAddress
 	c.HTTPAddress = defaultHTTPAddress
@@ -236,6 +241,10 @@ func (c *Config) NormalizedDeployments() []Deployment {
 		src = c.Dmsg.Deployments
 	case c.Discovery != "" || c.DiscoveryDmsg != "":
 		src = []Deployment{{Discovery: c.Discovery, DiscoveryDmsg: c.DiscoveryDmsg}}
+		// Older config gen wrote the dmsg:// discovery URL into discovery.
+		if src[0].DiscoveryDmsg == "" && strings.HasPrefix(src[0].Discovery, "dmsg://") {
+			src[0].DiscoveryDmsg, src[0].Discovery = src[0].Discovery, ""
+		}
 	default:
 		// No explicit dmsg/discovery block in the config: fall back to
 		// the embedded deployment config so a dmsg server needs no

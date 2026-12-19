@@ -10,21 +10,21 @@ import (
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 
-	"github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes" // thin: only ValidFile; could move ValidFile to t1-cx-runtime-sandbox or t3-cx-core-ast, max tier 11 to 10
+	"github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes" // thin: only ValidFile; could move ValidFile to t0-cx-library-driver/t1-cx-runtime-sandbox or t3-cx-core-ast, max tier 11 to 10
 )
 
 // A font is an i32 handle into State.CxfxFontTable, returned by
 // gltext.LoadTrueType, see #432. A file that does not load returns -1.
 func loadTrueType(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue, fixedPipeline bool) {
-	handle := int32(-1)
+	fontIndex := int32(-1)
 	if file := fileopcodes.ValidFile(inputs[0].I32Get(prgrm)); file != nil {
 		if font, err := gltext.LoadTruetype(file,
 			inputs[1].I32Get(prgrm), rune(inputs[2].I32Get(prgrm)), rune(inputs[3].I32Get(prgrm)),
 			gltext.Direction(inputs[4].I32Get(prgrm)), fixedPipeline); err == nil {
-			handle = cxfxFontAdd(font)
+			fontIndex = cxfxFontAdd(font)
 		}
 	}
-	outputs[0].I32Set(prgrm, handle)
+	outputs[0].I32Set(prgrm, fontIndex)
 }
 
 func OpGltextLoadTrueType(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {

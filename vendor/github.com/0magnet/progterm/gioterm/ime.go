@@ -22,13 +22,16 @@ type imeMirror struct {
 	// it to the end, leaving the text as it is, so the input method is not
 	// restarted; an edit never erases before it.
 	base int
+	// keypad is the text a keypad key is about to type, which a surface already
+	// had as the key (glterm.Keypad), so it is not typed again.
+	keypad string
 }
 
 // edit applies e, and returns how many runes to erase from the end of what
 // the terminal was sent and what to type after.
 func (m *imeMirror) edit(e key.EditEvent) (erase int, typed string) {
-	n := len(m.text)
 	start, end := min(e.Range.Start, e.Range.End), max(e.Range.Start, e.Range.End)
+	n := len(m.text)
 	start, end = max(0, min(start, n)), max(0, min(end, n))
 	text := []rune(e.Text)
 	// An input method composing a word retypes it whole, including what was
@@ -52,7 +55,8 @@ func (m *imeMirror) newLine() {
 	m.base = len(m.text)
 }
 
-// backspace forgets the last rune of the line, which a Backspace key erased.
+// backspace notes that a Backspace key erased the line's last rune. Gio tells
+// the input method with an update, not a restart, so a held Backspace repeats.
 func (m *imeMirror) backspace() {
 	if len(m.text) > m.base {
 		m.text = m.text[:len(m.text)-1]
@@ -64,4 +68,16 @@ func (m *imeMirror) report(exec func(input.Command), tag *int) {
 	n := len(m.text)
 	exec(key.SnippetCmd{Tag: tag, Snippet: key.Snippet{Range: key.Range{End: n}, Text: string(m.text)}})
 	exec(key.SelectionCmd{Tag: tag, Range: key.Range{Start: n, End: n}})
+}
+
+// keypadPressed notes the text a keypad key is about to type, or "" when
+// the key is let go.
+func (m *imeMirror) keypadPressed(text string) { m.keypad = text }
+
+// keypadTyped reports whether an edit that erases nothing and types typed
+// is the text of the keypad key just pressed, and forgets that key.
+func (m *imeMirror) keypadTyped(erase int, typed string) bool {
+	k := m.keypad
+	m.keypad = ""
+	return erase == 0 && typed != "" && typed == k
 }

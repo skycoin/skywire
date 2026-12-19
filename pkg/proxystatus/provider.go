@@ -308,6 +308,9 @@ type Consumer struct {
 	Inbound bool
 	Running bool
 	Tunnels []Tunnel
+	// DmsgPeers are the far ends of the app's open dmsg connections, one entry
+	// each. They hold no route group, so they have no tunnel.
+	DmsgPeers []string
 }
 
 // Tunnel is one STREAM-level route group — a single --tunnels stream to the exit,

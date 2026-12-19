@@ -160,7 +160,13 @@ templ nodeRow(n Node, parent string) {
 		</td>
 		<td class="num" data-label={ T(ctx, "nodes.transports") }>{ itoa(n.Transports) }</td>
 		<td class="num" data-label={ T(ctx, "node.tabs.apps") }>{ itoa(n.AppsRunning) } / { itoa(n.Apps) }</td>
-		<td class="num small" data-label={ T(ctx, "nodes.ping") }>{ n.DmsgPing }</td>
+		<td class="num small" data-label={ T(ctx, "nodes.ping") } title={ T(ctx, "node.details.node-info.ping-info") }>
+			if n.RoundTrip != "" {
+				{ n.RoundTrip }
+			} else if n.RoundTripMeasuring {
+				<span class="dim">{ T(ctx, "nodes.ping-measuring") }</span>
+			}
+		</td>
 		<td class="reward" data-label={ T(ctx, "nodes.reward") }>
 			if n.Reward != "" {
 				<span class="mi ok" title={ T(ctx, "nodes.reward-set") }>check_circle</span>

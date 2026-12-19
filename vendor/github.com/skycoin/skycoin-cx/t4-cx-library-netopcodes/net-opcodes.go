@@ -3,17 +3,8 @@ package netopcodes
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
-	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
-
-// netBufferTypeInvalid is the runtime error of a buffer that is not a ui8
-// array.
-type netBufferTypeInvalid struct{}
-
-func (netBufferTypeInvalid) Error() string {
-	return "a net buffer must be a ui8 array, such as var buffer [1024]ui8"
-}
 
 // netBufferView returns the bytes of the ui8 array value, in place in
 // program memory, or nil after it raised the runtime error of a buffer that
@@ -132,14 +123,6 @@ func netAddress(prgrm *ast.CXProgram, inputs []ast.CXValue) []byte {
 	pool.StringPoolReset()
 	address := networkbatch.NetAddressAppend(pool.StringPoolArenaFree(), inputs[0].StrBytesGet(prgrm), inputs[1].I32Get(prgrm))
 	return pool.StringPoolBytes(pool.StringPoolIntern(address))
-}
-
-// NetLibraryState is the state the net library keeps in this package, its
-// one global beside the sockets of networkbatch, see D139 on #412.
-// NetLibraryCallPool holds the address of one opcode call and is reset when
-// the call starts.
-type NetLibraryState struct {
-	NetLibraryCallPool stringpool.StringPool
 }
 
 // NetLibrary is the state of the net library.

@@ -1,11 +1,7 @@
 // Package visorconfig pkg/visor/visorconfig/common_native.go c3-vis-core
 //
-// Native (non-WASM) implementation of Common.flush — writes a
-// JSON-encoded config back to its on-disk path. encoding/json
-// imports the reflect runtime helpers TinyGo's stdlib doesn't
-// provide, so this code path is tagged off the WASM build to
-// keep `tinygo build -target wasm` viable for the install-page
-// generator. The browser-side caller can't write files anyway.
+// Common.flush writes a JSON-encoded config back to its on-disk path.
+// It has no build tag: the browser visor writes to its tab's virtual filesystem.
 package visorconfig
 
 import (

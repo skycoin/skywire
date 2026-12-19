@@ -11,6 +11,8 @@ import (
 
 	cipher "github.com/skycoin/skywire/pkg/cipher"
 
+	contacts "github.com/skycoin/skywire/pkg/contacts"
+
 	proxystatus "github.com/skycoin/skywire/pkg/proxystatus"
 
 	routing "github.com/skycoin/skywire/pkg/routing"
@@ -221,6 +223,21 @@ func (_m *MockRPCIngressClient) ContactNames() (map[string]string, error) {
 	var r0 map[string]string
 	if ret.Get(0) != nil {
 		r0 = ret.Get(0).(map[string]string)
+	}
+	return r0, ret.Error(1)
+}
+
+// ContactResolverNames provides a mock function with no fields
+func (_m *MockRPCIngressClient) ContactResolverNames() (map[string]contacts.NamedVisor, error) {
+	ret := _m.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for ContactResolverNames")
+	}
+
+	var r0 map[string]contacts.NamedVisor
+	if ret.Get(0) != nil {
+		r0 = ret.Get(0).(map[string]contacts.NamedVisor)
 	}
 	return r0, ret.Error(1)
 }

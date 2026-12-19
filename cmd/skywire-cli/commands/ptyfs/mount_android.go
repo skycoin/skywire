@@ -85,7 +85,7 @@ serves it now and at every start. List or remove saved mounts with
 		if err != nil {
 			return err
 		}
-		dial := bridgeSftpDial(eff, rPK)
+		dial := bridgeSftpDial(eff, rPK, "")
 		rwc, err := dial()
 		if err != nil {
 			return err
@@ -141,12 +141,22 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 		if err != nil {
 			return nil, err
 		}
-		rwc, err := pty.OpenSftpConn(conn)
+		rwc, err := pty.OpenSftpConnAs(conn, m.RemoteUser)
 		if err != nil {
 			_ = conn.Close() //nolint:errcheck
 			return nil, err
+		}
+		if tn, ok := conn.(interface{ TransportName() string }); ok {
+			ct := ptyfsdocuments.ConnTransport{ReadWriteCloser: rwc, Transport: tn.TransportName()}
+			if tr, ok := conn.(interface{ TransportRouted() bool }); ok {
+				ct.Routed = tr.TransportRouted()
+			}
+			rwc = ct
 		}
 		return rwc, nil
 	}
 	return Documents.RootRun(ctx, m, sftpDial)
 }
+
+// MountClear does nothing in this build (visor.Options.PtyFsMountClear).
+func MountClear(string) error { return nil }
