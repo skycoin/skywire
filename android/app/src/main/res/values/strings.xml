@@ -479,6 +479,7 @@
     <string name="settings_backup_done">Backup saved.</string>
     <string name="settings_backup_working">Restarting the Skywire core to include the group data…</string>
     <string name="settings_backup_unreadable">This file is not a Skywire backup.</string>
+    <string name="settings_backup_too_large">This backup is too large to restore.</string>
     <string name="settings_restore">Restore a backup</string>
     <string name="settings_restore_extra">The backup is for %1$s. Its channels and groups come back with it.</string>
     <string name="settings_restore_done">Backup restored.</string>
@@ -649,7 +650,7 @@
     <string name="settings_remote_grant_confirm">Grant</string>
     <string name="settings_remote_revoke">Revoke</string>
     <string name="settings_remote_dialog_title">Grant remote management</string>
-    <string name="settings_remote_dialog_hint">Paste the public key of the controlling visor — “skywire cli visor pk” on that machine prints it. That machine can drive this visor over the network the next time the core starts — start and stop its apps, change routing, read the logs — and nothing beyond that: no new apps, no config or password changes, no shell, no files. It appears in this visor's hypervisor list as this phone.</string>
+    <string name="settings_remote_dialog_hint">Paste the public key of the controlling visor — “skywire cli visor pk” on that machine prints it. That machine can drive this visor over the network the next time the core starts — start and stop its apps, change routing, read the logs — and nothing beyond that: no new apps, no config or password changes, no shell, no files. It appears in this visor’s hypervisor list as this phone.</string>
     <string name="settings_remote_label">Public key</string>
     <string name="settings_remote_invalid">Not a visor public key — expected 66 hex characters.</string>
     <string name="settings_remote_granted">Access granted. Applies when the core next starts.</string>
