@@ -6,7 +6,7 @@ import (
 )
 
 func TestMethodRules(t *testing.T) {
-	cfg := config{dir: "testdata/sample", specs: []spec{spec{typ: "S", fn: "registerS"}}, out: "x.go"}
+	cfg := config{dir: "testdata/sample", specs: []spec{{typ: "S", fn: "registerS"}}, out: "x.go"}
 	out, err := generate(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestTargetsMustAgree(t *testing.T) {
 		{"testdata/mismatch", "M", "JSOnly only on tinygo js/wasm"},
 		{"testdata/notiny", "N", "NativeOnly only on linux/amd64"},
 	} {
-		_, err := generate(config{dir: tc.dir, specs: []spec{spec{typ: tc.typ, fn: "register"}}, out: "a.go"})
+		_, err := generate(config{dir: tc.dir, specs: []spec{{typ: tc.typ, fn: "register"}}, out: "a.go"})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want %q, got %v", tc.dir, tc.want, err)
 		}
@@ -49,7 +49,7 @@ func TestTargetsMustAgree(t *testing.T) {
 }
 
 func TestEmbeddedFieldRejected(t *testing.T) {
-	_, err := generate(config{dir: "testdata/embedded", specs: []spec{spec{typ: "E", fn: "registerE"}}, out: "a.go"})
+	_, err := generate(config{dir: "testdata/embedded", specs: []spec{{typ: "E", fn: "registerE"}}, out: "a.go"})
 	if err == nil || !strings.Contains(err.Error(), "embeds a field") {
 		t.Fatalf("want an embedded field error, got %v", err)
 	}

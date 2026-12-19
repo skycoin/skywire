@@ -26,7 +26,7 @@ import (
 // net.Pipe to a stdlib net/rpc client, and calls method.
 func callRPC(t *testing.T, registerFn func(*gobrpc.Server, string, *RPC) error, method string, arg any, reply any) error {
 	t.Helper()
-	_, api, err := visorapi.NewMockRPCClient(rand.New(rand.NewSource(1)), 4, 4)
+	_, api, err := visorapi.NewMockRPCClient(rand.New(rand.NewSource(1)), 4, 4) //nolint:gosec // deterministic seed for the mock, not a secret
 	require.NoError(t, err)
 
 	gobSrv := gobrpc.NewServer()
@@ -36,7 +36,7 @@ func callRPC(t *testing.T, registerFn func(*gobrpc.Server, string, *RPC) error, 
 	clientConn, serverConn := net.Pipe()
 	go func() {
 		gobSrv.ServeConn(serverConn)
-		_ = serverConn.Close()
+		_ = serverConn.Close() //nolint:errcheck // the pipe's cleanup; nothing to report to
 	}()
 	client := rpc.NewClient(clientConn)
 	t.Cleanup(func() { _ = client.Close() }) //nolint:errcheck

@@ -223,7 +223,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 	}
 	nodeInfoRoute := func(pattern string, h http.HandlerFunc) {
 		if len(nodeInfoPKs) > 0 {
-			r.Handle(pattern, whitelistAuth(nodeInfoPKs, func() string { return api.publicKey }, http.HandlerFunc(h)))
+			r.Handle(pattern, whitelistAuth(nodeInfoPKs, func() string { return api.publicKey }, h))
 			return
 		}
 		r.Handle(pattern, h)
