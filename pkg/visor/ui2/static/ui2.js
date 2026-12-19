@@ -881,6 +881,14 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('click', function (e) {
 		var b = e.target.closest && e.target.closest('[data-compose-toggle]');
 		if (b && b.form) composeSet(b.form, !composing(b.form));
+		var t = e.target.closest && e.target.closest('[data-compose-tools]');
+		if (t && t.form) {
+			var on = t.form.classList.toggle('tools');
+			t.setAttribute('aria-expanded', on ? 'true' : 'false');
+			t.title = t.getAttribute(on ? 'data-close' : 'data-open');
+			t.setAttribute('aria-label', t.title);
+			t.querySelector('.mi').textContent = on ? 'cancel' : 'add_circle_outline';
+		}
 	});
 	// It grows up to half the window and then scrolls. A height dragged with
 	// the resize handle stays as the least it shows until the message is sent.

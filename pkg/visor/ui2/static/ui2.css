@@ -545,7 +545,7 @@ a.tg-menu-item { text-decoration: none; }
 .tg-search .mi { color: rgba(var(--fg), 0.55); }
 .tg-search input { border: 0; background: transparent; padding: 0; outline: none; min-width: 0; }
 .tg-list { flex: 1; overflow-y: auto; padding: 6px 8px 84px; min-height: 0; }
-.tg-row { display: flex; align-items: center; gap: 10px; height: 68px; padding: 0 10px; border-radius: 12px; color: inherit; text-decoration: none; }
+.tg-row { display: flex; align-items: center; gap: 10px; min-height: 68px; padding: 6px 10px; border-radius: 12px; color: inherit; text-decoration: none; }
 .tg-row:hover { background: rgba(var(--fg), 0.06); }
 .tg-row.active { background: var(--accent); color: var(--accent-fg); }
 .tg-row.active .tg-time, .tg-row.active .tg-preview, .tg-row.active .tg-you, .tg-row.active .tg-lock { color: inherit; opacity: 0.85; }
@@ -748,7 +748,8 @@ form.tg-compose { position: relative; }
 .tg-fwd-row { width: 100%; height: 56px; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
 .tg-fwd-row[hidden] { display: none; }
 
-@media (max-width: 760px) {
+/* Phones, upright or on their side, show one column at a time. */
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
   .card:has(> .tg) { border-radius: 0; border-left: 0; border-right: 0; margin-left: -16px; margin-right: -16px; }
   .tg { grid-template-columns: 1fr; }
   .tg.thread-open .tg-side, .tg:not(.thread-open) .tg-main { display: none; }
@@ -985,3 +986,49 @@ main:has(.rtree) { max-width: 1600px; }
 .rtree pre.bitree .s2 { color: var(--rt-s2); }
 .rtree pre.bitree .s3 { color: var(--rt-s3); }
 .rtree pre.bitree .s4 { color: var(--rt-s4); }
+
+/* Chat on a phone. The header keeps the key on one line that scrolls
+   sideways, whole in the page; a tap on it opens the profile with the key
+   and its copy button. The composer hides its other buttons behind a
+   toggle so the message box keeps most of the row. */
+.tg-compose-tools { display: none; }
+@media (max-width: 600px) {
+  .card:has(> .tg) { margin-left: -8px; margin-right: -8px; }
+}
+@media (max-height: 500px) and (max-width: 1000px) {
+  .tg { min-height: 260px; }
+}
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
+  .tg-head { gap: 2px; padding: 6px 4px; }
+  .tg-head-who { gap: 8px; }
+  .tg-head .tg-av.sm { width: 36px; height: 36px; font-size: 14px; }
+  .tg-head-wide { display: none; }
+  .tg-link-state { font-size: 0; padding: 0 4px; }
+  .tg-link-state .mi { font-size: 20px; }
+  .tg-link-state .btn { font-size: 12px; }
+  .tg-head .tg-sub.tg-head-key, .tg-head .tg-title.mono {
+    white-space: nowrap; overflow-x: auto; overflow-y: hidden; overflow-wrap: normal; scrollbar-width: none; padding-right: 20px;
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  .tg-head .tg-sub.tg-head-key::-webkit-scrollbar, .tg-head .tg-title.mono::-webkit-scrollbar { display: none; }
+  .tg-compose-row { gap: 6px; }
+  .tg-compose-tools { display: inline-flex; width: 40px; height: 48px; flex-shrink: 0; color: rgba(var(--fg), 0.6); }
+  .tg-compose:not(.tools):not(.composing) .tg-compose-row > :is(.tg-net, .tg-compose-open, .tg-attach:not(.rec)) { display: none; }
+  .tg-compose.tools .tg-compose-row { flex-wrap: wrap; }
+  .tg-compose-row > :is(.tg-net, .tg-compose-open, .tg-attach) { order: -1; }
+  .tg-compose.tools textarea { flex-basis: calc(100% - 54px); }
+  .tg-net { width: auto; max-width: 120px; padding: 0 8px; }
+  .tg-compose.composing .tg-compose-row > .tg-compose-tools { display: none; }
+  .tg-compose.composing.tools .tg-compose-row { flex-wrap: nowrap; }
+  .tg-compose.composing .tg-compose-row > :is(.tg-net, .tg-attach:not(.rec)) { display: none; }
+}
+/* Enter always breaks the line on a touch screen, so the large editor's
+   keyboard hint does not apply there. */
+@media (pointer: coarse) {
+  .tg-compose.composing .tg-compose-help { display: none; }
+}
+@media (max-width: 360px) {
+  .tg-side-head { gap: 0; padding: 10px 4px 4px 8px; }
+  .tg-side-head .icon-btn { width: 34px; }
+  .tg-conn { margin: 0 4px; }
+}
