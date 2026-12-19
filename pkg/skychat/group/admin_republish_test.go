@@ -99,7 +99,7 @@ func TestAdminRepublishesVerifiedLeafVerbatim(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
 	path, body := makeSignedLeaf(t, senderPK, senderSK, "hello from peer", ts, 7)
 
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 
 	got := pubReadable(t, s.pub, path)
 	if string(got) != string(body) {
@@ -140,7 +140,7 @@ func TestAdminRepublishPreservesCiphertext(t *testing.T) {
 	}
 	path := fmt.Sprintf("%s/%s/%d/%d", MessagePathPrefix, senderPK.Hex(), ts.UnixNano(), 1)
 
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 
 	got := pubReadable(t, s.pub, path)
 	if string(got) != string(body) {
@@ -167,7 +167,7 @@ func TestNonAdminMirrorsUnlessBackfillIsOff(t *testing.T) {
 	t.Run("default_mirrors", func(t *testing.T) {
 		s := nonAdminSessionFixture(t)
 		path, body := makeSignedLeaf(t, senderPK, senderSK, "hi", ts, 1)
-		s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+		s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 		got, ok := s.pub.Get(path)
 		if !ok {
 			t.Fatal("a plain member did not mirror the leaf onto its own feed")
@@ -181,7 +181,7 @@ func TestNonAdminMirrorsUnlessBackfillIsOff(t *testing.T) {
 		s := nonAdminSessionFixture(t)
 		s.cfg.Record.PeerBackfillDisabled = true
 		path, body := makeSignedLeaf(t, senderPK, senderSK, "hi", ts, 2)
-		s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+		s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 		if _, ok := s.pub.Get(path); ok {
 			t.Error("a member mirrored despite the group disabling peer backfill")
 		}
@@ -191,7 +191,7 @@ func TestNonAdminMirrorsUnlessBackfillIsOff(t *testing.T) {
 		s := nonAdminSessionFixture(t)
 		s.cfg.PeerFanout = -1
 		path, body := makeSignedLeaf(t, senderPK, senderSK, "hi", ts, 3)
-		s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+		s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 		if _, ok := s.pub.Get(path); ok {
 			t.Error("a member that follows nobody still mirrored")
 		}
@@ -208,7 +208,7 @@ func TestAdminSkipsOwnMessage(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
 	path, body := makeSignedLeaf(t, s.cfg.MyPK, s.cfg.MySK, "from me", ts, 99)
 
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, s.cfg.MyPK)
 
 	if _, ok := s.pub.Get(path); ok {
 		t.Errorf("admin republished its own message (the SenderPK==MyPK gate failed)")
@@ -221,7 +221,7 @@ func TestAdminSkipsHeartbeat(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
 	path, body := makeSignedLeaf(t, senderPK, senderSK, HeartbeatMarker, ts, 1)
 
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 
 	if _, ok := s.pub.Get(path); ok {
 		t.Errorf("admin republished a heartbeat (the Heartbeat gate failed)")
@@ -245,7 +245,7 @@ func TestAdminSkipsBadSignature(t *testing.T) {
 	}
 	path := fmt.Sprintf("%s/%s/%d/%d", MessagePathPrefix, senderPK.Hex(), ts.UnixNano(), 1)
 
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 
 	if _, ok := s.pub.Get(path); ok {
 		t.Errorf("admin republished a leaf whose signature failed verification")
@@ -266,7 +266,7 @@ func TestAdminDedupSuppressesSecondRepublish(t *testing.T) {
 	ts := time.Unix(1700000000, 0).UTC()
 	path, body := makeSignedLeaf(t, senderPK, senderSK, "once", ts, 1)
 
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, senderPK)
 	got := pubReadable(t, s.pub, path)
 	if string(got) != string(body) {
 		t.Fatalf("first observation should have republished verbatim")

@@ -94,7 +94,7 @@ func TestApplyRosterLeaf_AdminAddConverges(t *testing.T) {
 	s, cap := reconcileSession(t, myPK, mySK, rec)
 
 	path, body := signedRosterLeaf(t, gid, RosterOpAdd, newMember, ownerSK, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, ownerPK)
 
 	if !containsPK(s.cfg.Record.Members, newMember) {
 		t.Error("member set should converge to include the admin-added member")
@@ -115,7 +115,7 @@ func TestApplyRosterLeaf_NonAdminIssuerRejected(t *testing.T) {
 
 	// A valid signature, but the issuer has no roster authority.
 	path, body := signedRosterLeaf(t, gid, RosterOpAdd, newMember, nonAdminSK, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, ownerPK)
 
 	if containsPK(s.cfg.Record.Members, newMember) {
 		t.Error("a non-admin's roster mutation must be rejected (the authority gate)")
@@ -134,7 +134,7 @@ func TestApplyRosterLeaf_AdminRemoveDropsMember(t *testing.T) {
 	s, _ := reconcileSession(t, myPK, mySK, rec)
 
 	path, body := signedRosterLeaf(t, gid, RosterOpRemove, victim, ownerSK, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, ownerPK)
 
 	if containsPK(s.cfg.Record.Members, victim) {
 		t.Error("an admin's remove mutation should drop the member")
@@ -156,7 +156,7 @@ func TestApplyRosterLeaf_RemoveNeverStripsFounder(t *testing.T) {
 
 	// A real admin issues a remove targeting the founder — must be refused.
 	path, body := signedRosterLeaf(t, gid, RosterOpRemove, ownerPK, admin2SK, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, ownerPK)
 
 	if !containsPK(s.cfg.Record.Members, ownerPK) {
 		t.Error("the founder must never be removed from the member set")
@@ -172,7 +172,7 @@ func TestApplyAdminLeaf_PromoteConverges(t *testing.T) {
 	s, _ := reconcileSession(t, myPK, mySK, rec)
 
 	path, body := signedAdminLeaf(t, gid, AdminOpPromote, promoted, ownerSK, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, ownerPK)
 
 	if !s.cfg.Record.AdministeredBy(promoted) {
 		t.Error("admin promote should add the peer to the admin set")
@@ -194,7 +194,7 @@ func TestApplyAdminLeaf_CannotDemoteFounder(t *testing.T) {
 
 	// A valid admin tries to demote the founder — the reconciler refuses.
 	path, body := signedAdminLeaf(t, gid, AdminOpDemote, ownerPK, admin2SK, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, ownerPK)
 
 	if !s.cfg.Record.AdministeredBy(ownerPK) {
 		t.Error("the founder must never be demotable")
@@ -212,7 +212,7 @@ func TestApplyRosterLeaf_WrongGroupIgnored(t *testing.T) {
 
 	// Mutation carries a different group id — must be ignored entirely.
 	path, body := signedRosterLeaf(t, otherGid, RosterOpAdd, newMember, ownerSK, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: path, Value: body}}, ownerPK)
 
 	if containsPK(s.cfg.Record.Members, newMember) {
 		t.Error("a mutation for a different group must not apply")

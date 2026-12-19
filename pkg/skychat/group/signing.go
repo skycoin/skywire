@@ -17,9 +17,11 @@
 // Wire format: the Signature field is appended to the existing
 // Message JSON. Backward-compat: legacy leaves on disk (pre-signing
 // publishers) arrive with Signature=zero; VerifyMessage returns
-// ErrLeafUnsignedLegacy which callers can choose to accept with a
-// deprecation warning during the transition window, then flip to
-// strict-reject once publisher TTL elapses.
+// ErrLeafUnsignedLegacy and the session accepts one only when the
+// feed it arrived on belongs to the sender it names — the feed
+// owner's key signs that feed's roots, so a self-named unsigned
+// leaf is the owner's own pre-signing history. Anything else
+// unsigned is a forgery and is rejected.
 package group
 
 import (
@@ -60,9 +62,9 @@ var (
 
 	// ErrLeafUnsignedLegacy is returned by VerifyMessage when the
 	// Signature field is the zero value. Distinct from
-	// ErrLeafBadSignature so the inbox path can downgrade to a
-	// debug log + accept during the deprecation window, then flip
-	// to strict-reject once unsigned publishers have aged out.
+	// ErrLeafBadSignature so the inbox path can decide: accept only
+	// when the leaf arrived on the feed of the sender it names
+	// (pre-signing history), reject everything else unsigned.
 	ErrLeafUnsignedLegacy = errors.New("group: leaf unsigned (legacy publisher)")
 )
 

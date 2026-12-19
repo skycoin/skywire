@@ -62,14 +62,14 @@ func TestPermissions_EachSendToggle(t *testing.T) {
 		s := f.session(t, f.readerPK, f.readerSK, f.record())
 		since := time.Now().UTC().Add(-time.Hour)
 		pp, pb := f.permissionsLeaf(t, f.adminSK, PermissionsDefault&^off, 0, since)
-		s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+		s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 
 		ts := since.Add(time.Minute)
 		for perm, body := range bodies {
 			ts = ts.Add(time.Second)
 			p, b := f.messageLeaf(t, body, ts)
 			f.delivered = nil
-			s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}})
+			s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}}, f.senderPK)
 			blocked := perm == off || (off == PermSendMessages && perm == PermEmbedLinks)
 			if blocked {
 				require.Empty(t, f.delivered, "with %#x off, %q must be dropped", uint32(off), body)
@@ -87,19 +87,19 @@ func TestPermissions_AdminsExemptAndForwardOnly(t *testing.T) {
 	s := f.session(t, f.readerPK, f.readerSK, f.record())
 	since := time.Now().UTC().Add(-time.Hour)
 	pp, pb := f.permissionsLeaf(t, f.adminSK, PermissionsDefault&^PermSendPhotos, 0, since)
-	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 
 	before, bb := f.messageLeaf(t, fileBody("old.png"), since.Add(-time.Minute))
-	s.onUpdate([]treestore.UpdateEvent{{Path: before, Value: bb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: before, Value: bb}}, f.senderPK)
 	require.Len(t, f.delivered, 1, "a photo sent before the rule stays")
 
 	ts := since.Add(time.Minute)
 	_, adminBody := makeSignedLeaf(t, f.adminPK, f.adminSK, fileBody("admin.png"), ts, 1)
-	s.onUpdate([]treestore.UpdateEvent{{Path: messagePath(f.adminPK, ts, 1), Value: adminBody}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: messagePath(f.adminPK, ts, 1), Value: adminBody}}, f.adminPK)
 	require.Len(t, f.delivered, 2, "admins are exempt")
 
 	p, b := f.messageLeaf(t, fileBody("new.png"), ts.Add(time.Second))
-	s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: p, Value: b}}, f.senderPK)
 	require.Len(t, f.delivered, 2)
 	require.Len(t, replayed(s), 2, "replay drops it too")
 }
@@ -108,12 +108,12 @@ func TestPermissions_NonAdminRecordIgnoredAndNewestWins(t *testing.T) {
 	f := newRemoveFixture()
 	s := f.session(t, f.readerPK, f.readerSK, f.record())
 	pp, pb := f.permissionsLeaf(t, f.senderSK, 0, 0, time.Now().Add(-time.Minute))
-	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 	require.Equal(t, PermissionsDefault, s.cfg.Record.Permissions())
 
 	newer, nb := f.permissionsLeaf(t, f.adminSK, PermSendMessages, 30, time.Now().Add(-time.Second))
 	older, ob := f.permissionsLeaf(t, f.adminSK, 0, 0, time.Now().Add(-time.Minute))
-	s.onUpdate([]treestore.UpdateEvent{{Path: newer, Value: nb}, {Path: older, Value: ob}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: newer, Value: nb}, {Path: older, Value: ob}}, f.adminPK)
 	require.Equal(t, PermSendMessages, s.cfg.Record.Permissions())
 	require.Equal(t, uint32(30), s.cfg.Record.SlowModeSec)
 	require.ErrorIs(t, s.PublishPermissions(0, 0), ErrPermissionsNotAdmin)
@@ -123,7 +123,7 @@ func TestPermissions_ComposerRefuses(t *testing.T) {
 	f := newRemoveFixture()
 	s := f.session(t, f.senderPK, f.senderSK, f.record())
 	pp, pb := f.permissionsLeaf(t, f.adminSK, PermSendMessages, 60, time.Now().Add(-time.Hour))
-	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 
 	ok, why := s.CanPostText(fileBody("a.png"))
 	require.False(t, ok)
@@ -157,7 +157,7 @@ func TestSlowMode_DeterministicAcrossReaders(t *testing.T) {
 	delivered := func(s *Session, events ...treestore.UpdateEvent) []string {
 		f.delivered = nil
 		for _, ev := range events {
-			s.onUpdate([]treestore.UpdateEvent{ev})
+			s.onUpdate([]treestore.UpdateEvent{ev}, f.senderPK)
 		}
 		var out []string
 		for _, m := range f.delivered {
@@ -166,7 +166,7 @@ func TestSlowMode_DeterministicAcrossReaders(t *testing.T) {
 		return out
 	}
 	first := f.session(t, f.readerPK, f.readerSK, f.record())
-	first.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+	first.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 	got1 := delivered(first, treestore.UpdateEvent{Path: p1, Value: b1}, treestore.UpdateEvent{Path: p2, Value: b2}, treestore.UpdateEvent{Path: p3, Value: b3})
 
 	// The second reader holds a feed with every leaf already (the sender's
@@ -175,7 +175,7 @@ func TestSlowMode_DeterministicAcrossReaders(t *testing.T) {
 	rec := f.record()
 	rec.Members = append(rec.Members, otherPK)
 	second := f.session(t, otherPK, otherSK, rec)
-	second.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+	second.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 	for _, l := range []struct {
 		p string
 		b []byte
@@ -217,13 +217,13 @@ func TestPermissions_AddMembersAndChangeInfoToggles(t *testing.T) {
 		require.NoError(t, SignMod(&m, sk))
 		body, err := MarshalMod(m)
 		require.NoError(t, err)
-		s.onUpdate([]treestore.UpdateEvent{{Path: groupInfoPath, Value: body}})
+		s.onUpdate([]treestore.UpdateEvent{{Path: groupInfoPath, Value: body}}, f.adminPK)
 	}
 	rename(f.senderSK, "member name", time.Now().Add(-time.Minute))
 	require.Empty(t, s.cfg.Record.Name, "a member may not rename by default")
 
 	pp, pb := f.permissionsLeaf(t, f.adminSK, PermissionsDefault|PermChangeInfo|PermAddMembers, 0, time.Now().Add(-time.Hour))
-	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}})
+	s.onUpdate([]treestore.UpdateEvent{{Path: pp, Value: pb}}, f.adminPK)
 	rename(f.senderSK, "member name", time.Now().Add(-time.Minute))
 	require.Equal(t, "member name", s.cfg.Record.Name)
 	rename(f.adminSK, "stale", time.Now().Add(-2*time.Minute))
