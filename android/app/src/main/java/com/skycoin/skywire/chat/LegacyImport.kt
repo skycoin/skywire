@@ -5,6 +5,7 @@ import android.webkit.HttpAuthHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.skycoin.skywire.core.ChatPageLog
+import com.skycoin.skywire.core.LOOPBACK_HOST
 import com.skycoin.skywire.core.SecretStore
 import com.skycoin.skywire.core.SkychatProfile
 import kotlinx.coroutines.CompletableDeferred
@@ -57,6 +58,13 @@ internal object LegacyImport {
         view.settings.domStorageEnabled = true
         view.webViewClient = object : WebViewClient() {
             override fun onReceivedHttpAuthRequest(v: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+                // The skychat password answers the loopback skychat API and
+                // nothing else: an auth challenge from any other host is
+                // cancelled (security review of mobile 0.0.16, L8).
+                if (host != LOOPBACK_HOST) {
+                    handler.cancel()
+                    return
+                }
                 handler.proceed(SkychatProfile.USER, password)
             }
 
