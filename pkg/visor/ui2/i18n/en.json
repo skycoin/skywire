@@ -2515,6 +2515,7 @@
       "scan": "Scan a QR code",
       "scan-none": "No QR code found.",
       "scan-off": "This browser cannot read QR codes. Paste the text instead.",
+      "scan-insecure": "The camera only works on a secure page. Open this page over https or at http://127.0.0.1, or paste the text instead.",
       "qr": "QR code",
       "qr-long": "This is too long for a QR code. Copy the text instead.",
       "online": "online",

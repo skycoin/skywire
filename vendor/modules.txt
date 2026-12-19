@@ -751,6 +751,16 @@ github.com/lufia/plan9stats
 # github.com/madelynnblue/go-dsp v1.0.0
 ## explicit; go 1.25.5
 github.com/madelynnblue/go-dsp/wav
+# github.com/makiuchi-d/gozxing v0.1.1
+## explicit; go 1.17
+github.com/makiuchi-d/gozxing
+github.com/makiuchi-d/gozxing/common
+github.com/makiuchi-d/gozxing/common/reedsolomon
+github.com/makiuchi-d/gozxing/common/util
+github.com/makiuchi-d/gozxing/qrcode
+github.com/makiuchi-d/gozxing/qrcode/decoder
+github.com/makiuchi-d/gozxing/qrcode/detector
+github.com/makiuchi-d/gozxing/qrcode/encoder
 # github.com/mattn/go-colorable v0.1.16
 ## explicit; go 1.18
 github.com/mattn/go-colorable
@@ -1551,8 +1561,13 @@ golang.org/x/term
 ## explicit; go 1.26.0
 golang.org/x/text/encoding
 golang.org/x/text/encoding/charmap
+golang.org/x/text/encoding/ianaindex
 golang.org/x/text/encoding/internal
 golang.org/x/text/encoding/internal/identifier
+golang.org/x/text/encoding/japanese
+golang.org/x/text/encoding/korean
+golang.org/x/text/encoding/simplifiedchinese
+golang.org/x/text/encoding/traditionalchinese
 golang.org/x/text/encoding/unicode
 golang.org/x/text/internal/language
 golang.org/x/text/internal/language/compact
@@ -1567,6 +1582,10 @@ golang.org/x/text/unicode/norm
 # golang.org/x/time v0.16.0
 ## explicit; go 1.26.0
 golang.org/x/time/rate
+# golang.org/x/xerrors v0.0.0-20220517211312-f3a8303e98df
+## explicit; go 1.17
+golang.org/x/xerrors
+golang.org/x/xerrors/internal
 # golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2
 ## explicit; go 1.17
 golang.zx2c4.com/wintun

@@ -164,7 +164,7 @@ templ ChatResolve(v ChatResolved) {
 // chatScanButton reads a QR code with the camera, or from an image, into the
 // form's [data-scan-target] input.
 templ chatScanButton() {
-	<button class="icon-btn" type="button" data-scan title={ T(ctx, "ui2.chat.scan") } aria-label={ T(ctx, "ui2.chat.scan") } data-scan-none={ T(ctx, "ui2.chat.scan-none") } data-scan-off={ T(ctx, "ui2.chat.scan-off") }><span class="mi">photo_camera</span></button>
+	<button class="icon-btn" type="button" data-scan title={ T(ctx, "ui2.chat.scan") } aria-label={ T(ctx, "ui2.chat.scan") } data-scan-none={ T(ctx, "ui2.chat.scan-none") } data-scan-off={ T(ctx, "ui2.chat.scan-off") } data-scan-insecure={ T(ctx, "ui2.chat.scan-insecure") }><span class="mi">photo_camera</span></button>
 }
 
 // chatQR draws text as a QR code in the page script.
