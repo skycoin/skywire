@@ -213,8 +213,8 @@ class ConfigManager(
      * The edits `config gen` cannot express:
      *  - `cli_addr: ""` — no RPC listener (an empty flag value falls back to
      *    localhost:3435, so this must be a post-edit);
-     *  - drop `pty` — dmsgpty would try a unix socket in an unwritable
-     *    system temp dir, and the phone has no use for it;
+     *  - `pty` with its control socket in the app's private dir (the
+     *    default is an unwritable system temp dir), see [phonePty];
      *  - drop `hypervisor.lan_dmsg_server` — force-enabled by `-i`, opens a
      *    LAN-reachable listener;
      *  - `hypervisor.dmsg_ingest` — the Fleet opt-in (see [Fleet]), written
@@ -274,7 +274,7 @@ class ConfigManager(
         val edited = buildJsonObject {
             for ((key, value) in root) {
                 when (key) {
-                    "pty", "skywire-tcp" -> Unit // dropped
+                    "pty", "skywire-tcp" -> Unit // pty is written below, skywire-tcp dropped
                     "cli_addr" -> put(key, JsonPrimitive(""))
                     "hypervisors" -> put(
                         key,
@@ -353,6 +353,10 @@ class ConfigManager(
                     else -> put(key, value)
                 }
             }
+            // The pty host is what lets another visor mount this phone's files
+            // or open a shell on it, gated by pty.whitelist. Its control socket
+            // goes in the app's private dir; the default is an unwritable temp dir.
+            put("pty", phonePty(root["pty"] as? JsonObject))
             putObject("dmsgscp") { put("disabled", JsonPrimitive(true)) }
             // The wallet reaches nodes named <pk>.dmsg through the visor's own
             // resolver. Any app on the phone can reach a loopback port, so it
@@ -373,6 +377,19 @@ class ConfigManager(
             put("hypervisor_rpc_restricted", JsonPrimitive(true))
         }
         paths.configFile.writeText(json.encodeToString(JsonObject.serializer(), edited))
+    }
+
+    /**
+     * The pty section as the phone runs it. The whitelist and key limits
+     * the visor saved are kept; the control socket is app-private, and the
+     * direct-TCP ssh listener stays off.
+     */
+    private fun phonePty(current: JsonObject?): JsonObject = (current ?: JsonObject(emptyMap())).edit {
+        if (this["dmsg_port"] == null) put("dmsg_port", JsonPrimitive(PTY_DMSG_PORT))
+        if (this["whitelist"] !is JsonArray) put("whitelist", JsonArray(emptyList()))
+        put("cli_network", JsonPrimitive("unix"))
+        put("cli_address", JsonPrimitive(File(paths.dataDir, "dmsgpty.sock").absolutePath))
+        remove("ssh_listen")
     }
 
     /**
@@ -829,6 +846,9 @@ class ConfigManager(
 
     private companion object {
         const val TAG = "SkywireConfig"
+
+        // skyenv.DmsgPtyPort, the port a peer's `pty fs mount` and `cli pty` dial.
+        const val PTY_DMSG_PORT = 22
         const val BACKUP_CONFIG = "skywire-config.json"
         const val BACKUP_GROUPS = "skychat"
 

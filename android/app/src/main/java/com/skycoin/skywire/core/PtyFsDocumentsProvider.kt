@@ -22,7 +22,6 @@ import com.skycoin.skywire.R
 import com.skycoin.skywire.api.PtyFsDocument
 import com.skycoin.skywire.api.PtyFsException
 import com.skycoin.skywire.api.VisorApi
-import kotlinx.coroutines.runBlocking
 import java.io.FileNotFoundException
 
 /**
@@ -40,13 +39,14 @@ class PtyFsDocumentsProvider : DocumentsProvider() {
     private val ctx: Context get() = checkNotNull(context) { "provider not attached" }
     private val api by lazy { VisorApi.get(ctx) }
     private val authority by lazy { authority(ctx) }
+    private val listings = PtyFsListings()
 
     override fun onCreate(): Boolean = true
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: ROOT_COLUMNS)
         val roots = runCatching {
-            if (!runBlocking { api.ping() }) emptyList() else api.ptyFsRoots().roots
+            api.ptyFsRoots().roots
         }.getOrElse {
             Log.w(TAG, "roots: $it")
             emptyList()
@@ -66,6 +66,14 @@ class PtyFsDocumentsProvider : DocumentsProvider() {
         return cursor
     }
 
+    // The roots claim neither recents nor search, but Files may still ask.
+    // An empty answer at once keeps its Recent view from waiting on a peer.
+    override fun queryRecentDocuments(rootId: String, projection: Array<out String>?): Cursor =
+        MatrixCursor(projection ?: DOCUMENT_COLUMNS)
+
+    override fun querySearchDocuments(rootId: String, query: String, projection: Array<out String>?): Cursor =
+        MatrixCursor(projection ?: DOCUMENT_COLUMNS)
+
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
         documentRow(cursor, call { api.ptyFsDocument(documentId) })
@@ -78,12 +86,21 @@ class PtyFsDocumentsProvider : DocumentsProvider() {
         sortOrder: String?,
     ): Cursor {
         val cursor = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
-        try {
-            api.ptyFsChildren(parentDocumentId).forEach { documentRow(cursor, it) }
-        } catch (e: Exception) {
-            // An unreachable peer or a refused whitelist: Files shows this
-            // text in place of the listing, which says more than an empty one.
-            cursor.extras = Bundle().apply { putString(DocumentsContract.EXTRA_ERROR, e.message) }
+        val listing = listings.start(parentDocumentId) { listingRun(parentDocumentId, it) }
+        when (val result = listing.await(LISTING_WAIT_MS)) {
+            null -> {
+                // Files shows a spinner and asks again when the listing is told changed.
+                cursor.extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) }
+            }
+            else -> {
+                listings.taken(parentDocumentId, listing)
+                result.onSuccess { docs -> docs.forEach { documentRow(cursor, it) } }
+                    .onFailure { e ->
+                        // An unreachable peer or a refused whitelist: Files shows this
+                        // text in place of the listing, which says more than an empty one.
+                        cursor.extras = Bundle().apply { putString(DocumentsContract.EXTRA_ERROR, e.message) }
+                    }
+            }
         }
         cursor.setNotificationUri(
             ctx.contentResolver,
@@ -92,12 +109,33 @@ class PtyFsDocumentsProvider : DocumentsProvider() {
         return cursor
     }
 
+    /**
+     * Lists [parentId] off the binder thread. The visor answers "still
+     * loading" for a folder that takes it over 15 s, and keeps listing, so
+     * this asks again until the listing comes or [LISTING_MAX_MS] passes.
+     */
+    private fun listingRun(parentId: String, listing: PtyFsListing) {
+        val result = runCatching { listingFetch(parentId, listing) }
+        if (listing.finish(result)) childrenChanged(parentId)
+    }
+
+    private fun listingFetch(parentId: String, listing: PtyFsListing): List<PtyFsDocument> {
+        val deadline = System.nanoTime() + LISTING_MAX_MS * 1_000_000
+        while (true) {
+            api.ptyFsChildren(parentId)?.let { return it }
+            if (System.nanoTime() > deadline) {
+                throw java.io.IOException("the peer did not finish listing this folder in ${LISTING_MAX_MS / 1000} s")
+            }
+            Thread.sleep(LISTING_POLL_MS)
+        }
+    }
+
     override fun openDocument(
         documentId: String,
         mode: String,
         signal: CancellationSignal?,
     ): ParcelFileDescriptor {
-        val opened = call { api.ptyFsOpen(documentId, mode) }
+        val opened = call { api.ptyFsOpen(documentId, mode, signal) }
         val thread = HandlerThread("ptyfs-file-${opened.file}").apply { start() }
         val storage = ctx.getSystemService(StorageManager::class.java)
         return try {
@@ -184,6 +222,11 @@ class PtyFsDocumentsProvider : DocumentsProvider() {
         private const val TAG = "PtyFsDocuments"
         private const val CREATE_ATTEMPTS = 32
         private const val HTTP_CONFLICT = 409
+
+        // Under the Files app's 20 s provider timeout, with room for a slow phone.
+        private const val LISTING_WAIT_MS = 5_000L
+        private const val LISTING_POLL_MS = 1_000L
+        private const val LISTING_MAX_MS = 3 * 60_000L
 
         private val ROOT_COLUMNS = arrayOf(
             Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE,

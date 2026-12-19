@@ -1915,4 +1915,25 @@
     <string name="ptyfs_remove_body">它会从“文件”应用中消失。对方节点上的内容不会被删除。</string>
     <string name="help_ptyfs_title">关于远程文件夹</string>
     <string name="help_ptyfs_body">远程文件夹是另一个节点上的文件夹，显示在“文件”应用和所有应用的文件选择器中。节点通过 Skywire 网络保持连接，并在每次启动时重新连接。\n\n对方节点决定谁可以访问：需要用 skywire cli pty whitelist add 将本机公钥加入白名单。选择只读后，本机无法修改对方的任何内容。</string>
+    <string name="app_pty_access">Pty 访问权限</string>
+    <string name="hub_pty_access_sub">谁可以使用本机的终端和文件</string>
+    <string name="ptywl_add_title">允许一个节点</string>
+    <string name="ptywl_add_body">粘贴或扫描对方节点的公钥。聊天软件带来的空格和隐藏字符会被自动去除。</string>
+    <string name="ptywl_paste">粘贴</string>
+    <string name="ptywl_add_action">允许</string>
+    <string name="ptywl_added">已允许 %1$s</string>
+    <string name="ptywl_removed">已移除 %1$s</string>
+    <string name="ptywl_list_title">已允许的公钥</string>
+    <string name="ptywl_none">还没有允许其他节点。</string>
+    <string name="ptywl_implicit">由节点配置允许，无法在此移除。</string>
+    <string name="ptywl_remove_title">移除这个公钥？</string>
+    <string name="ptywl_remove_body">%1$s 将无法再在本机打开终端或浏览本机文件。</string>
+    <string name="ptywl_source_whitelist">在此允许</string>
+    <string name="ptywl_source_hypervisor">管理节点 (hypervisor)</string>
+    <string name="ptywl_source_visor">本机</string>
+    <string name="ptywl_source_transitive">已连接管理节点的管理节点</string>
+    <string name="help_ptywl_title">关于 pty 访问权限</string>
+    <string name="help_ptywl_body">这里列出的节点可以在本机节点上打开终端，并以远程文件夹的方式浏览本机文件。这与 skywire cli pty whitelist 是同一个列表。\n\n本机自己的公钥和它的管理节点 (hypervisor) 始终被允许，需在节点配置中修改。</string>
+    <string name="chat_day_today">今天</string>
+    <string name="chat_day_yesterday">昨天</string>
 </resources>

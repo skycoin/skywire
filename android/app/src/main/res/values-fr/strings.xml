@@ -2009,4 +2009,25 @@
     <string name="ptyfs_remove_body">Il disparaît de l\'app Fichiers. Rien n\'est supprimé sur l\'autre visor.</string>
     <string name="help_ptyfs_title">À propos des dossiers distants</string>
     <string name="help_ptyfs_body">Un dossier distant est un dossier d\'un autre visor, affiché dans l\'app Fichiers et dans le sélecteur de fichiers de toutes les apps. Le visor le garde connecté par le réseau Skywire et le rétablit à chaque démarrage.\n\nL\'autre visor décide qui peut le lire : il doit ajouter la clé de ce téléphone avec skywire cli pty whitelist add. Lecture seule empêche ce téléphone d\'y modifier quoi que ce soit.</string>
+    <string name="app_pty_access">Accès pty</string>
+    <string name="hub_pty_access_sub">Qui utilise le terminal et les fichiers</string>
+    <string name="ptywl_add_title">Autoriser un visor</string>
+    <string name="ptywl_add_body">Collez ou scannez la clé publique de l\'autre visor. Les espaces et caractères cachés des messageries sont retirés.</string>
+    <string name="ptywl_paste">Coller</string>
+    <string name="ptywl_add_action">Autoriser</string>
+    <string name="ptywl_added">%1$s autorisé</string>
+    <string name="ptywl_removed">%1$s retiré</string>
+    <string name="ptywl_list_title">Clés autorisées</string>
+    <string name="ptywl_none">Aucun autre visor n\'est encore autorisé.</string>
+    <string name="ptywl_implicit">Autorisée par la configuration du visor. Elle ne peut pas être retirée ici.</string>
+    <string name="ptywl_remove_title">Retirer cette clé ?</string>
+    <string name="ptywl_remove_body">%1$s ne pourra plus ouvrir de terminal sur ce téléphone ni parcourir ses fichiers.</string>
+    <string name="ptywl_source_whitelist">Autorisée ici</string>
+    <string name="ptywl_source_hypervisor">Hypervisor</string>
+    <string name="ptywl_source_visor">Ce téléphone</string>
+    <string name="ptywl_source_transitive">Hypervisor d\'un hypervisor connecté</string>
+    <string name="help_ptywl_title">À propos de l\'accès pty</string>
+    <string name="help_ptywl_body">Les visors listés ici peuvent ouvrir un terminal sur le visor de ce téléphone et parcourir ses fichiers comme dossier distant. C\'est la même liste que skywire cli pty whitelist.\n\nLa clé propre du téléphone et ses hypervisors sont toujours autorisés. Modifiez-les dans la configuration du visor.</string>
+    <string name="chat_day_today">Aujourd’hui</string>
+    <string name="chat_day_yesterday">Hier</string>
 </resources>
