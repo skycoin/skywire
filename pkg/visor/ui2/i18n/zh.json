@@ -2527,6 +2527,7 @@
       "ringback-none": "来电者会听到普通铃声。",
       "ringback-pick": "选择声音",
       "ringback-play": "播放",
+      "ringback-stop": "停止",
       "ringback-clear": "移除",
       "join-pow": "加入工作量（位）",
       "join-pow-help": "加入时需要完成的工作量证明，可减缓垃圾加入。0 表示不需要。",

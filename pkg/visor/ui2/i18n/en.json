@@ -2527,6 +2527,7 @@
       "ringback-none": "Callers hear an ordinary ring.",
       "ringback-pick": "Choose a sound",
       "ringback-play": "Play",
+      "ringback-stop": "Stop",
       "ringback-clear": "Remove",
       "join-pow": "Join work (bits)",
       "join-pow-help": "How much proof of work a join must do, which slows down spam joins. 0 is none.",

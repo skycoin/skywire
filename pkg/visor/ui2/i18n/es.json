@@ -1067,6 +1067,7 @@
       "ringback-none": "Quien llama oye un timbre normal.",
       "ringback-pick": "Elegir un sonido",
       "ringback-play": "Reproducir",
+      "ringback-stop": "Detener",
       "ringback-clear": "Quitar",
       "join-pow": "Trabajo para unirse (bits)",
       "join-pow-help": "Cuánta prueba de trabajo debe hacer quien se une, lo que frena las uniones de spam. 0 es ninguna.",
