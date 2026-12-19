@@ -80,6 +80,8 @@ class SkywireCoreService : Service() {
     private var contactsCopy: Job? = null
     private var internetWatch: Job? = null
 
+    private lateinit var secrets: SecretStore
+
     @Volatile private var child: Process? = null
 
     @Volatile private var stopRequested = false
@@ -87,7 +89,8 @@ class SkywireCoreService : Service() {
     override fun onCreate() {
         super.onCreate()
         paths = SkywirePaths(this)
-        configManager = ConfigManager(paths, SecretStore(this), this)
+        secrets = SecretStore(this)
+        configManager = ConfigManager(paths, secrets, this)
         vault = ConfigVault(paths, this)
         prefs = AppPreferences(this)
         metered = MobileData.metered(this).stateIn(scope, SharingStarted.Eagerly, null)
@@ -369,11 +372,22 @@ class SkywireCoreService : Service() {
             }
     }
 
-    private fun spawnVisor(config: File): Process =
+    private suspend fun spawnVisor(config: File): Process =
         ProcessBuilder(paths.visorBinary.absolutePath, "visor", "-c", config.absolutePath)
             .directory(paths.dataDir)
             .redirectErrorStream(true)
-            .apply { environment().putAll(coreEnv(paths)) }
+            .apply {
+                environment().putAll(coreEnv(paths))
+                // The app's stored API password doubles as the account
+                // bootstrap secret: until an admin exists, the visor's
+                // create-account route answers only a request carrying
+                // it, so another app on the phone cannot take the
+                // account in the window before this app logs in
+                // (security review of mobile 0.0.16, finding 5). Env,
+                // not the config: the config is written to disk and a
+                // secret in it would sit there in the clear.
+                environment()[VisorApi.BOOTSTRAP_SECRET_ENV] = secrets.apiPassword()
+            }
             .start()
 
     // --- notification ---
