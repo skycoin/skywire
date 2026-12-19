@@ -104,7 +104,7 @@ Builds:
     # the host bridge binaries only a browser visor embeds (hostbridge), or
     # the web terminal's compiled websh (term): pkg/pty leaves it out under
     # the mobile tag. Nor does it have progterm's gzipped kana font, which
-    # serves only `skywire sh --window`.
+    # serves only `skywire sh --window`, or the web GUI of cx's agent-server.
     scandelete:
       - pkg/geoip/GeoLite2-City.mmdb.gz
       - docs/examples/routing-policies/wasm/*/*.wasm
@@ -117,6 +117,7 @@ Builds:
       - pkg/hostbridge/dist/*.gz
       - vendor/github.com/0magnet/websh/term/term.wasm.gz
       - vendor/github.com/0magnet/progterm/glterm/kana.gz
+      - vendor/github.com/skycoin/skycoin-cx-agents/agentserver-go/webgui/agent-server.wasm.gz
     gradleprops:
       # Strips the in-app updater and REQUEST_INSTALL_PACKAGES: F-Droid
       # delivers the updates. See android/app/build.gradle.kts.
