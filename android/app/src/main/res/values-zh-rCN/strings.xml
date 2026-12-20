@@ -1934,6 +1934,11 @@
     <string name="ptywl_source_transitive">已连接管理节点的管理节点</string>
     <string name="help_ptywl_title">关于 pty 访问权限</string>
     <string name="help_ptywl_body">这里列出的节点可以在本机节点上打开终端，并以远程文件夹的方式浏览本机文件。这与 skywire cli pty whitelist 是同一个列表。\n\n其他公钥一律不允许。远程管理的公钥也不例外，除非你在这里添加它。</string>
+    <string name="ptywl_files_title">文件访问</string>
+    <string name="ptywl_files_granted">已授权。允许的节点可以浏览并读取本机文件。</string>
+    <string name="ptywl_files_denied">未授权。允许的节点无法读取本机文件，挂载本机存储时会显示“权限被拒绝”或只有空文件夹。</string>
+    <string name="ptywl_files_action">允许文件访问</string>
+    <string name="ptywl_files_no_settings">本机没有文件访问的设置页面。请在系统设置中为 Skywire 允许文件访问。</string>
     <string name="chat_day_today">今天</string>
     <string name="chat_day_yesterday">昨天</string>
 </resources>

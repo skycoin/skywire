@@ -2030,6 +2030,11 @@
     <string name="ptywl_source_transitive">Hypervisor de un hypervisor conectado</string>
     <string name="help_ptywl_title">Acerca del acceso pty</string>
     <string name="help_ptywl_body">Los visores de esta lista pueden abrir una terminal en el visor de este teléfono y ver sus archivos como carpeta remota. Es la misma lista que skywire cli pty whitelist.\n\nNinguna otra clave está permitida, tampoco la de administración remota, salvo que la añadas aquí.</string>
+    <string name="ptywl_files_title">Acceso a archivos</string>
+    <string name="ptywl_files_granted">Concedido. Los visores permitidos pueden ver y leer los archivos de este teléfono.</string>
+    <string name="ptywl_files_denied">No concedido. Los visores permitidos no pueden leer los archivos de este teléfono, y montar su almacenamiento muestra permiso denegado o carpetas vacías.</string>
+    <string name="ptywl_files_action">Permitir acceso a archivos</string>
+    <string name="ptywl_files_no_settings">Este teléfono no tiene una pantalla de acceso a archivos. Permítelo para Skywire en los ajustes del sistema.</string>
     <string name="chat_day_today">Hoy</string>
     <string name="chat_day_yesterday">Ayer</string>
 </resources>

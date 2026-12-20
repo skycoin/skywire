@@ -2028,6 +2028,11 @@
     <string name="ptywl_source_transitive">Hypervisor d\'un hypervisor connecté</string>
     <string name="help_ptywl_title">À propos de l\'accès pty</string>
     <string name="help_ptywl_body">Les visors listés ici peuvent ouvrir un terminal sur le visor de ce téléphone et parcourir ses fichiers comme dossier distant. C\'est la même liste que skywire cli pty whitelist.\n\nAucune autre clé n\'est autorisée, pas même celle de la gestion à distance, sauf si vous l\'ajoutez ici.</string>
+    <string name="ptywl_files_title">Accès aux fichiers</string>
+    <string name="ptywl_files_granted">Accordé. Les visors autorisés peuvent parcourir et lire les fichiers de ce téléphone.</string>
+    <string name="ptywl_files_denied">Non accordé. Les visors autorisés ne peuvent pas lire les fichiers de ce téléphone, et monter son stockage affiche permission refusée ou des dossiers vides.</string>
+    <string name="ptywl_files_action">Autoriser l\'accès aux fichiers</string>
+    <string name="ptywl_files_no_settings">Ce téléphone n\'a pas d\'écran pour l\'accès aux fichiers. Autorisez-le pour Skywire dans les paramètres du système.</string>
     <string name="chat_day_today">Aujourd’hui</string>
     <string name="chat_day_yesterday">Hier</string>
 </resources>
