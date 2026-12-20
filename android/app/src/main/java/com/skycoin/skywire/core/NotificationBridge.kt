@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
@@ -114,6 +115,7 @@ internal class NotificationBridge(context: Context) {
     private val manager =
         app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val api = VisorApi.get(app)
+    private val prefs = AppPreferences(app)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /** Channels registered this session, so each is created once. */
@@ -156,7 +158,7 @@ internal class NotificationBridge(context: Context) {
         }
     }
 
-    private fun show(event: NotifyEvent) {
+    private suspend fun show(event: NotifyEvent) {
         if (event.app == SKYCHAT && !chatAllows(event)) return
         val channel = channelFor(event.app)
         // SkyChat's tag names the conversation, so its notification opens it.
@@ -191,8 +193,10 @@ internal class NotificationBridge(context: Context) {
         // A locked phone shows whatever lands in the shade. While the app
         // lock holds, the content stays behind it: the label names the app
         // and nothing else is readable (security review of mobile 0.0.16,
-        // L2).
-        val locked = AppLock.isLocked.value
+        // L2). AppLock starts locked in every process, so the preference
+        // decides whether that state means anything.
+        val locked = AppLock.isLocked.value &&
+            prefs.boolean(AppLock.PREF_KEY, AppLock.DEFAULT).first()
         val body = if (locked) "" else shownBody(event)
         val builder = NotificationCompat.Builder(app, channel.id)
             .setSmallIcon(R.drawable.skywire_logo)
