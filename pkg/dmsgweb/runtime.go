@@ -512,6 +512,11 @@ func serveSOCKS5Direct(ctx context.Context, log *logging.Logger, dmsgC *dmsg.Cli
 					if derr != nil {
 						return nil, derr
 					}
+					// Same rewrite as the remote path below: the local service
+					// cannot resolve a contact name in the Host.
+					if vhost != "" && (uint16(port) != cfg.TLSPort || cfg.TLSMITM) {
+						c = skynetweb.NewHostRewriteConn(c, vhost)
+					}
 					if mitm {
 						leaf, lerr := cfg.LeafMinter.For(origHost)
 						if lerr != nil {

@@ -415,6 +415,11 @@ func serveSOCKS5(ctx context.Context, log *logging.Logger, dialer SkynetDialer, 
 					if derr != nil {
 						return nil, derr
 					}
+					// Same rewrite as the remote path below: the local service
+					// cannot resolve a contact name in the Host.
+					if vhost != "" && (hport != cfg.TLSPort || cfg.TLSMITM) {
+						c = NewHostRewriteConn(c, vhost)
+					}
 					if mitm {
 						leaf, lerr := cfg.LeafMinter.For(origHost)
 						if lerr != nil {
