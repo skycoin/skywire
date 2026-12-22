@@ -17,12 +17,12 @@ package flags
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
 )
@@ -54,8 +54,9 @@ func clearSecKeys(cmd *cobra.Command) {
 			return
 		}
 		delete(secKeysFilled, f)
-		if sk, ok := f.Value.(*cipher.SecKey); ok && !f.Changed {
-			*sk = cipher.SecKey{}
+		// By reflection, since pkg/cipher is too heavy an import for this package.
+		if v := reflect.ValueOf(f.Value); v.Kind() == reflect.Pointer && !f.Changed {
+			v.Elem().SetZero()
 		}
 	})
 }
