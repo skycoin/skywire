@@ -65,6 +65,9 @@ type target struct {
 	// service is what the name says a web request goes to, such as
 	// jellyfin.myhomeserver.skynet; see ResolverHost.WebPort.
 	service skynetweb.ResolverHost
+	// vhost is the site named in front of a contact or an alias. The peer
+	// cannot resolve that name, so its Host is rewritten to vhost.
+	vhost string
 }
 
 // Gateway resolves .dmsg/.skynet names to synthetic IPs and proxies TCP to them
@@ -166,7 +169,12 @@ func (g *Gateway) resolve(scheme, name string) (net.IP, error) {
 		// A name with route labels gets an IP of its own: one pinned to a
 		// transport must not share the plain name's, nor a service the visor's.
 		t = target{scheme: scheme, dest: h.Dest, route: h.Route, service: skynetweb.ResolverHost{ServicePort: h.ServicePort}}
-		key = fmt.Sprintf("%s|%s%s|%d", scheme, routeKey(h.Route), h.Dest.Hex(), h.ServicePort)
+		// The peer reads the site out of a name with its key in it, so only
+		// the sites of other names need an IP each.
+		if _, _, _, _, kerr := skynetweb.ParseResolverHost(name, "."+scheme, nil); kerr != nil {
+			t.vhost = h.Vhost
+		}
+		key = fmt.Sprintf("%s|%s%s|%d|%s", scheme, routeKey(h.Route), h.Dest.Hex(), h.ServicePort, t.vhost)
 	}
 
 	g.mu.Lock()
@@ -244,7 +252,13 @@ func (g *Gateway) dialTarget(ctx context.Context, t target, port uint16) (net.Co
 	if t.host != "" {
 		return g.local(ctx, t.host, port)
 	}
-	return g.dial(ctx, t.scheme, t.dest, port, t.route)
+	conn, err := g.dial(ctx, t.scheme, t.dest, port, t.route)
+	// Only port 80, where a visor serves its named sites: any other port may
+	// carry something other than HTTP.
+	if err != nil || t.vhost == "" || port != 80 {
+		return conn, err
+	}
+	return skynetweb.NewHostRewriteConn(conn, t.vhost), nil
 }
 
 // ServeTransparent accepts REDIRECT'd TCP connections on lis and bridges each to

@@ -26,6 +26,10 @@ skywire cli serve vhost add blog --to 127.0.0.1:8080
 landing page stays on the bare name. Add more sites the same way, each with
 its own name.
 
+A visitor with a contact for your visor opens the site as
+`http://blog.<contact name>.skynet/`. A named site needs no port number and no
+service entry in the contact.
+
 To also answer for a real domain name, give it as an alias. Visitors then use
 `http://blog.example.com.<base32-pk>.skynet/`:
 
