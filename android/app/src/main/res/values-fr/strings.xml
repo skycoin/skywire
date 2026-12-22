@@ -1416,6 +1416,7 @@
     <string name="chat_address_placeholder">Clé publique, skychat://… ou lien d’invitation</string>
     <string name="chat_allow_notifications">Autoriser les notifications</string>
     <string name="chat_already_in_book">Cette clé est déjà dans votre carnet d’adresses.</string>
+    <string name="chat_own_key">C’est votre propre clé, elle ne peut pas être un contact.</string>
     <string name="chat_approval">Approuver d’abord les nouveaux contacts</string>
     <string name="chat_approval_sub">Les messages des personnes que vous n’avez ni enregistrées ni contactées attendent dans Demandes jusqu’à ce que vous les acceptiez. Leurs appels ne sonnent pas et y apparaissent comme manqués.</string>
     <string name="chat_approval_needed">approbation requise</string>
