@@ -121,12 +121,12 @@ func (w *window) init() error {
 	if w.grid, err = glterm.NewGridFont(f, w.basePx); err != nil {
 		return err
 	}
-	cols, rows := w.opt.Cols, w.opt.Rows
-	if cols <= 0 || rows <= 0 {
-		cols, rows = 100, 30
+	w.opt.ScrollBar = true
+	if w.opt.Cols <= 0 || w.opt.Rows <= 0 {
+		w.opt.Cols, w.opt.Rows = 100, 30
 	}
 	w.stripH = glterm.StripHeight(w.grid)
-	w.size = glterm.WindowSize(w.grid, cols, rows, image.Pt(int(w.scr.WidthInPixels), int(w.scr.HeightInPixels)))
+	w.size = w.opt.WindowSize(w.grid, image.Pt(int(w.scr.WidthInPixels), int(w.scr.HeightInPixels)))
 	return w.createWindow()
 }
 
@@ -230,9 +230,9 @@ func (w *window) createWindow() error {
 	// WM_SIZE_HINTS: PMinSize, PResizeInc and PBaseSize (ICCCM 4.1.2.3).
 	hints := make([]uint32, 18)
 	hints[0] = 1<<4 | 1<<6 | 1<<8
-	hints[5], hints[6] = uint32(20*g.CellW), uint32(w.stripH+5*g.CellH) //nolint:gosec // cell sizes
+	hints[5], hints[6] = uint32(21*g.CellW), uint32(w.stripH+5*g.CellH) //nolint:gosec // 20 cells and the scroll bar
 	hints[9], hints[10] = uint32(g.CellW), uint32(g.CellH)              //nolint:gosec // as above
-	hints[15], hints[16] = 0, uint32(w.stripH)                          //nolint:gosec // as above
+	hints[15], hints[16] = uint32(g.CellW), uint32(w.stripH)            //nolint:gosec // as above
 	w.setProp(xproto.AtomWmNormalHints, xproto.AtomWmSizeHints, 32, u32(hints...))
 	return xproto.MapWindowChecked(c, w.win).Check()
 }

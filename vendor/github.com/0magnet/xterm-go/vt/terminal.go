@@ -286,6 +286,13 @@ func (t *Terminal) ScrollToLine(line int) {
 	}
 }
 
+// ViewportHold keeps the viewport on its text as output arrives, as scrolling
+// back does, until it is scrolled to the bottom.
+func (t *Terminal) ViewportHold() { t.bufferService.IsUserScrolling = true }
+
+// ViewportHeld reports whether output leaves the viewport where it is.
+func (t *Terminal) ViewportHeld() bool { return t.bufferService.IsUserScrolling }
+
 // Reset restores the terminal to its initial state.
 func (t *Terminal) Reset() {
 	t.inputHandler.Reset()

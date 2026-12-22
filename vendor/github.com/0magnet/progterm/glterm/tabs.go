@@ -99,10 +99,11 @@ func (ts *Tabs) Labels() []string {
 
 // Resize lays every tab out in w by h pixels.
 func (ts *Tabs) Resize(g *Grid, w, h int) {
-	cols, rows := g.Size(w, h)
 	for _, t := range ts.List {
 		t.Term.Grid = g
-		t.Term.Sess.Resize(cols, rows, w, h)
+		textW := w - scrollBarWidth(g, t.Term.ScrollBar)
+		cols, rows := g.Size(textW, h)
+		t.Term.Sess.Resize(cols, rows, textW, h)
 		t.Term.Scale = ts.Scale
 		t.Term.Resize(w, h)
 		t.Term.Menu.Close()
@@ -219,7 +220,7 @@ func OpenTab(opt Options, spec Tab, g *Grid, w, h int, clip Clipboard, onChange 
 			args = opt.Args
 		}
 	}
-	cols, rows := g.Size(w, h)
+	cols, rows := g.Size(w-scrollBarWidth(g, opt.ScrollBar), h)
 	var s *Session
 	var err error
 	switch {
@@ -233,7 +234,7 @@ func OpenTab(opt Options, spec Tab, g *Grid, w, h int, clip Clipboard, onChange 
 	if err != nil {
 		return nil, err
 	}
-	t := &Shown{Term: &Terminal{Sess: s, Grid: g, Clip: clip}, Title: TitleOf(spec, shell)}
+	t := &Shown{Term: &Terminal{Sess: s, Grid: g, Clip: clip, ScrollBar: opt.ScrollBar}, Title: TitleOf(spec, shell)}
 	t.Term.Resize(w, h)
 	s.onChangeSet(onChange)
 	go func() {
@@ -385,4 +386,10 @@ func WindowSize(g *Grid, cols, rows int, screen image.Point) image.Point {
 		}
 	}
 	return image.Pt(cols*g.CellW, rows*g.CellH+stripH)
+}
+
+// WindowSize is the size in pixels of the window that opt asks for over cells
+// of g, with room for the scroll bar where opt has one.
+func (opt Options) WindowSize(g *Grid, screen image.Point) image.Point {
+	return WindowSize(g, opt.Cols+scrollBarWidth(g, opt.ScrollBar)/g.CellW, opt.Rows, screen)
 }

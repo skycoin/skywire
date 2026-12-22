@@ -29,12 +29,18 @@ type Terminal struct {
 	// Scale is the window's device pixels to a density-independent pixel,
 	// which a TabSurface is told. Zero means 1.
 	Scale float32
+	// ScrollBar shows a scroll bar on the right edge while there is scrollback.
+	ScrollBar bool
 
 	size     image.Rectangle // the window, in pixels
 	dragging bool
 	lastDown time.Time
-	lastCell Pos
+	lastCell image.Point // the viewport cell of the last press
 	clicks   int
+	// viewHeld is set while the view is kept still for the selection, and not
+	// because the user scrolled back.
+	viewHeld   bool
+	scrollDrag scrollBarDrag
 }
 
 // clickGap is how close together presses must be to count as a double or
@@ -63,7 +69,9 @@ func (t *Terminal) Draw(dst *image.RGBA) {
 		return
 	}
 	t.Sess.Lock()
+	t.viewRelease()
 	t.Grid.Draw(t.Sess.Term, dst, &t.Sel)
+	t.scrollBarDraw(dst)
 	t.Sess.Unlock()
 	t.Menu.Draw(t.Grid, dst)
 }
@@ -72,7 +80,7 @@ func (t *Terminal) Draw(dst *image.RGBA) {
 func (t *Terminal) cell(x, y float32) (Pos, int, int) {
 	col := max(0, min(int(x)/t.Grid.CellW, t.Sess.Term.Cols()-1))
 	row := max(0, min(int(y)/t.Grid.CellH, t.Sess.Term.Rows()-1))
-	return Pos{t.Sess.Term.Buffer().YDisp + row, col}, col, row
+	return Pos{ViewportLine(t.Sess.Term) + row, col}, col, row
 }
 
 // Mouse handles a mouse event, and reports whether the window needs redrawing.
@@ -99,6 +107,9 @@ func (t *Terminal) Mouse(e MouseEvent) bool {
 	t.Sess.Lock()
 	defer t.Sess.Unlock()
 	term := t.Sess.Term
+	if t.scrollBarMouse(e) {
+		return true
+	}
 	// A program that asked for the mouse gets it; Shift takes it back, as in
 	// xterm, so text can still be selected over a TUI.
 	if term.MouseService().AreMouseEventsActive() && e.Mods&Shift == 0 {
@@ -106,7 +117,7 @@ func (t *Terminal) Mouse(e MouseEvent) bool {
 		return false
 	}
 
-	pos, _, _ := t.cell(e.X, e.Y)
+	pos, col, row := t.cell(e.X, e.Y)
 	switch {
 	case e.Button == WheelUp || e.Button == WheelDown:
 		t.wheel(e.Button == WheelUp, e.Lines)
@@ -114,13 +125,14 @@ func (t *Terminal) Mouse(e MouseEvent) bool {
 
 	case e.Button == ButtonLeft && e.Action == Press:
 		now := time.Now()
-		if now.Sub(t.lastDown) < clickGap && pos == t.lastCell {
+		if now.Sub(t.lastDown) < clickGap && image.Pt(col, row) == t.lastCell {
 			t.clicks = t.clicks%3 + 1
 		} else {
 			t.clicks = 1
 		}
-		t.lastDown, t.lastCell = now, pos
-		t.Sel.Start(pos, Unit(t.clicks-1))
+		t.lastDown, t.lastCell = now, image.Pt(col, row)
+		t.viewHold()
+		t.Sel.Start(term, pos, Unit(t.clicks-1))
 		t.dragging = true
 		return true
 
@@ -130,6 +142,11 @@ func (t *Terminal) Mouse(e MouseEvent) bool {
 
 	case e.Button == ButtonLeft && e.Action == Release:
 		t.dragging = false
+		if t.viewHeld && t.Sel.Empty(term) {
+			// A bare click selects nothing, so once it cannot become a double click
+			// the view follows the output again, in the frame asked for here.
+			time.AfterFunc(clickGap, t.Sess.changed)
+		}
 		if text := t.Sel.Text(term); text != "" && t.Clip != nil {
 			t.Clip.Set(true, text) // what is selected is the primary selection
 		}
@@ -211,9 +228,9 @@ func (t *Terminal) wheel(up bool, lines int) {
 		return
 	}
 	if up {
-		term.ScrollLines(-lines)
+		t.scrollBy(-lines)
 	} else {
-		term.ScrollLines(lines)
+		t.scrollBy(lines)
 	}
 }
 
@@ -239,6 +256,7 @@ func (t *Terminal) Key(e KeyEvent) bool {
 		return false
 	case ctrl && shift && letter == 'a':
 		t.Sess.Lock()
+		t.viewHold()
 		t.Sel.All(t.Sess.Term)
 		t.Sess.Unlock()
 		return true
@@ -251,7 +269,7 @@ func (t *Terminal) Key(e KeyEvent) bool {
 		if e.Key == KeyPageUp {
 			n = -n
 		}
-		t.Sess.Term.ScrollLines(n)
+		t.scrollBy(n)
 		t.Sess.Unlock()
 		return true
 	}
@@ -287,13 +305,14 @@ func (t *Terminal) Text(s string) bool {
 // openMenu shows the context menu at (x, y).
 func (t *Terminal) openMenu(x, y int) {
 	t.Sess.Lock()
-	has := !t.Sel.Empty()
+	has := !t.Sel.Empty(t.Sess.Term)
 	t.Sess.Unlock()
 	t.Menu.Show(t.Grid, x, y, t.size, []MenuItem{
 		{"Copy", "Ctrl+Shift+C", has, t.copy},
 		{"Paste", "Ctrl+Shift+V", t.Clip != nil, func() { t.paste(false) }},
 		{"Select All", "Ctrl+Shift+A", true, func() {
 			t.Sess.Lock()
+			t.viewHold()
 			t.Sel.All(t.Sess.Term)
 			t.Sess.Unlock()
 		}},
@@ -316,4 +335,38 @@ func (t *Terminal) paste(primary bool) {
 		return
 	}
 	t.Clip.Get(primary, t.Sess.Paste)
+}
+
+// viewHold keeps the view on its text as output arrives, so that a selection
+// is made and kept on text that does not move. The session is locked.
+func (t *Terminal) viewHold() {
+	if term := t.Sess.Term; !term.ViewportHeld() {
+		term.ViewportHold()
+		t.viewHeld = true
+	}
+}
+
+// viewRelease lets a view that viewHold kept follow the output again once
+// nothing is selected. The session is locked.
+func (t *Terminal) viewRelease() {
+	if t.viewHeld && !t.dragging && t.Sel.Empty(t.Sess.Term) && time.Since(t.lastDown) >= clickGap {
+		t.viewHeld = false
+		t.Sess.Term.ScrollToBottom()
+	}
+}
+
+// scrollBy scrolls the view by lines for the user, whose view it then is: it
+// follows the output from the end of the buffer and stays put above it. The
+// session is locked.
+func (t *Terminal) scrollBy(lines int) {
+	t.viewHeld = false
+	t.Sess.Term.ScrollLines(lines)
+}
+
+// Select selects from one cell to another by character, as the drag of a
+// selection's end does. The session is locked.
+func (t *Terminal) Select(from, to Pos) {
+	t.viewHold()
+	t.Sel.Start(t.Sess.Term, from, ByChar)
+	t.Sel.Extend(to)
 }

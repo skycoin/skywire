@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,8 @@ func Run(opt glterm.Options) error {
 	if opt.Cols <= 0 || opt.Rows <= 0 {
 		opt.Cols, opt.Rows = 100, 30
 	}
+	// A phone scrolls by touch, and a bar would take touches at its edge.
+	opt.ScrollBar = runtime.GOOS != "android" && runtime.GOOS != "ios" && runtime.GOOS != "js"
 	w := new(app.Window)
 	// windowCloseRequested holds a close that OpenURL asked for until a frame
 	// can act on it: on Android a shortcut that starts the app arrives before
@@ -65,7 +68,7 @@ func Run(opt glterm.Options) error {
 			opts = append(opts, app.Icon(opt.Icon))
 		}
 		if g, err := glterm.NewGridFont(f, f.Pt*glterm.DpPerPt()*float64(scale)); err == nil {
-			size = glterm.WindowSize(g, opt.Cols, opt.Rows, scr)
+			size = opt.WindowSize(g, scr)
 			// A phone's status and navigation bars sit on the window's edges.
 			_, bg := g.Colors()
 			c := color.NRGBA{R: bg.R, G: bg.G, B: bg.B, A: 0xff}
@@ -229,7 +232,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 				// resized under a prompt can lose track of its cursor.
 				sized = true
 				scr, _ := screen()
-				if want := glterm.WindowSize(grid, opt.Cols, opt.Rows, scr); want != size {
+				if want := opt.WindowSize(grid, scr); want != size {
 					dp := func(px int) unit.Dp { return unit.Dp(float32(px) / e.Metric.PxPerDp) }
 					w.Option(app.Size(dp(want.X), dp(want.Y)))
 					e.Frame(gtx.Ops)
@@ -352,7 +355,7 @@ func loop(w *app.Window, opt glterm.Options, f glterm.Font, windowCloseRequested
 			if img := term.SurfaceImage(); img.Image != nil && ts.Confirm == nil {
 				surfaceImagePaint(gtx.Ops, img, area, stripH)
 			}
-			selHandlesPaint(gtx.Ops, ts.Active().Term, stripH, ts.Scale)
+			selHandlesPaint(gtx.Ops, ts.Active().Term, image.Rectangle{Min: image.Pt(0, stripH), Max: image.Pt(area.X, stripH+area.Y)}, ts.Scale)
 			layerPaint(gtx, ts.Active().Term.SurfaceLayer(), tag, image.Pt(0, stripH), area)
 			// Over the terminal, which is drawn its old size until a new one holds.
 			if keysH > 0 {

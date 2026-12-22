@@ -171,7 +171,7 @@ github.com/0magnet/plot-go
 # github.com/0magnet/progkit v0.0.0-20261212210543-5236a45b5439
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261219053447-27c9641ea97e
+# github.com/0magnet/progterm v0.0.0-20261222043812-96f2916f0dbf
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm
@@ -202,7 +202,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261218113259-5cb99baf06ef
+# github.com/0magnet/websh v0.0.1-0.20261221131710-d912aa53ccca
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -217,14 +217,14 @@ github.com/0magnet/websh/widget
 # github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261218113006-34bc22a8dde2
+# github.com/0magnet/winbox-go v0.0.1-0.20261221131509-2b2d039446c3
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
 github.com/0magnet/winbox-go/wm
 # github.com/0magnet/wisp v0.0.0-20261218113009-f9381cd5a19e
 ## explicit; go 1.26.4
 github.com/0magnet/wisp
-# github.com/0magnet/xterm-go v0.0.1-0.20261204230106-4893855c23a6
+# github.com/0magnet/xterm-go v0.0.1-0.20261222043653-22ecc3bc25e8
 ## explicit; go 1.24
 github.com/0magnet/xterm-go
 github.com/0magnet/xterm-go/vt
@@ -1479,7 +1479,7 @@ golang.org/x/crypto/xtea
 # golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
-# golang.org/x/exp/shiny v0.0.0-20261217223541-e6460879a3b2
+# golang.org/x/exp/shiny v0.0.0-20261218190411-d2ce13eaf1d9
 ## explicit; go 1.26.0
 golang.org/x/exp/shiny/iconvg
 golang.org/x/exp/shiny/iconvg/internal/gradient
