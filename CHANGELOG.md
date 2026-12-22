@@ -8,6 +8,46 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+## 1.3.135
+
+Operators: a forwarded port whose dmsg switch was turned off, or a
+forward that was removed, could stay reachable over dmsg until the
+visor restarted. Update and restart. Both switches now apply at once,
+and a forward's local port works over skynet too (#6744).
+
+Operators: a database that another visor still has open is no longer
+set aside as corrupt. If chat groups vanished after a restart, stop the
+visor and rename the original `local/skychat/groups.db.corrupt.<time>`
+file back to `groups.db` (#6738).
+
+Each forwarded port has an access table that shows who uses it, and its
+whitelist is edited one key at a time (#6748). With SkyDNS or the VPN
+mesh gateway on, `.skynet` names reach forwarded ports without a
+resolving proxy (#6745).
+
+A contact shows its browser name, has an edit button and keeps its
+services (#6746). Typing @ in a room lists every member with name and
+picture (#6729). Jumping to a quoted message and back returns to the
+reply (#6735). A level meter shows the microphone while a voice message
+records (#6726), and the ringback Play button can stop the tone
+(#6727). The tabs stay on one row while a page loads (#6747).
+
+A saved pty fs mount can be edited in place (#6730, #6731). A selection
+in a `skywire sh` window stays on its text, and desktop windows have a
+scroll bar (#6743). Browser wallets show payments past their stored
+addresses (#6742).
+
+The findings of a security review of the Android app are fixed (#6728).
+The app has a Pty access screen, the phone can be mounted again and the
+Files app no longer freezes (#6732). A remote management key gets no
+shell or files on a phone (#6733). The F-Droid build pins a newer
+fdroidserver (#6734).
+
+A release now pushes the `latest` Docker tag, and `skywire` is on the
+path in the container (#6740). The skychat bridge no longer reposts old
+messages (#6736), and the router warns about unidirectional fan-out
+only when the exit had a better path (#6741).
+
 ## 1.3.134
 
 Calls ring on every page of the web UI, and call audio now passes
