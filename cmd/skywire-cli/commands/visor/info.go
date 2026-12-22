@@ -564,7 +564,9 @@ func printLogEntry(rawJSON string, filter *logFilter, jsonOut bool) {
 		return
 	}
 	var entry map[string]any
-	if err := json.Unmarshal([]byte(rawJSON), &entry); err != nil {
+	dec := json.NewDecoder(strings.NewReader(rawJSON))
+	dec.UseNumber() // a float64 prints a byte count as 5.24288e+06
+	if err := dec.Decode(&entry); err != nil {
 		// Malformed — print raw so nothing is silently swallowed.
 		cmdutil.Println(rawJSON)
 		return
@@ -590,6 +592,7 @@ func printLogEntry(rawJSON string, filter *logFilter, jsonOut bool) {
 		}
 		extras = append(extras, fmt.Sprintf("%s=%v", k, v))
 	}
+	slices.Sort(extras)
 	if len(extras) > 0 {
 		cmdutil.Printf("  %s  %-5s  [%s]  %s  %s\n",
 			tStr, strings.ToUpper(level), module, msg, strings.Join(extras, " "))
