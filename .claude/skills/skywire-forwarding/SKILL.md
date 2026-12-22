@@ -35,6 +35,7 @@ Flags change often. Run `<cmd> --help` for the current list and `skywire doc` fo
 - `skywire cli serve add <port> --to <host:port|port>` exposes a local port on the visor's .skynet and .dmsg face. Options are `--label`, `--desc`, `--skynet`, `--dmsg`, `--landing`, `--preserve-host`, `--inject-pk`, `--whitelist <pk-csv>`.
 - `serve` or `serve ls` lists, `serve rm <port>` removes, `serve whitelist <port> <pk-csv|clear|none>` edits the whitelist in place, `serve vhost` serves local sites on port 80 by Host header.
 - Port 80 is the dmsghttp landing server. `--preserve-host` is for vhost backends. `--inject-pk` adds `X-Skywire-Remote-PK` for per key backend auth, on both the dmsg and the skynet path.
+- `skywire cli visor log -f -m forward_access` shows who visits. Port 80 sites, `--inject-pk` and `--visor-pages` ports give one line per request, other ports one per connection when it ends, and a whitelist refusal one warning. Each port or site writes at most 20 lines at once and 6 a minute, then a count of the rest. The visor's own pages on its bare name, such as `/health`, are not logged.
 - `serve add <port> --model-key-file <path> --whitelist <pks>` is the model key service. It answers only `POST /v1/messages` for the listed visors and forwards it to the Anthropic API with the key from the file, which must be mode 600. The key never leaves the visor and is never logged; a browser desk points `cx-agent ++model-backend-url=http://<pk>.dmsg:<port>` at it.
 
 ## Resolving SOCKS proxy

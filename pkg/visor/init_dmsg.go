@@ -706,6 +706,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	// what ports are available for skynet forwarding.
 	lsAPI.SetServiceLister(v.services)
 	lsAPI.SetForwardedPortLister(v.forwardedPorts)
+	lsAPI.SetAccessLog(v.forwardAccess)
 	lsAPI.SetHomePage(v.homePageFor)
 	// Related nodes (managed visors + configured hypervisors) — shown as
 	// links to authenticated callers on the landing page.
@@ -762,6 +763,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		IdleTimeout:       skyenv.HTTPIdleTimeout,
 		ReadHeaderTimeout: skyenv.HTTPReadHeaderTimeout,
 		Handler:           mux,
+		ConnContext:       connTransportContext,
 	}
 
 	wg := new(sync.WaitGroup)
@@ -877,6 +879,14 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	}
 
 	return nil
+}
+
+// connTransportContext names what carried conn, for the access lines.
+func connTransportContext(ctx context.Context, conn net.Conn) context.Context {
+	if _, ok := conn.RemoteAddr().(dmsg.Addr); ok {
+		return logserver.WithTransportName(ctx, "dmsg")
+	}
+	return logserver.WithTransportName(ctx, "skynet")
 }
 
 func initDmsgTrackers(_ context.Context, v *Visor, _ *logging.Logger) error {

@@ -108,6 +108,42 @@ Everyone, unless you say otherwise:
   service as a header, so it can decide per visitor. See
   [skynet-website-auth.md](skynet-website-auth.md).
 
+## See who visits
+
+The visor logs each visit to your sites and ports. Watch them live:
+
+```
+skywire cli visor log -f -m forward_access
+```
+
+A named site, the website on port 80 and a port with `--inject-pk` or
+`--visor-pages` give one line per request. Any other port gives one line per
+connection, written when it ends. A visitor a whitelist keeps out gives one
+warning.
+
+```
+INFO   [forward_access]  request  bytes=5120 duration=4.1ms method=GET path=/about peer=<hex-pk> port=80 status=200 transport=skynet vhost=blog
+INFO   [forward_access]  connection  bytes_in=812 bytes_out=40960 duration=2m3s peer=<hex-pk> port=8092 transport=dmsg
+WARNING  [forward_access]  refused: not on the whitelist  peer=<hex-pk> port=80 transport=skynet vhost=blog
+```
+
+`transport=self` is this visor's own proxy. The lines hold no query strings,
+headers, bodies or IP addresses.
+
+The visor's log is a short buffer in memory. Each port and each named site can
+write 20 lines at once and then 6 a minute, and the `*` site shares that over
+all its names. The rest are counted in one line,
+at most once a minute, where `refused` is how many of them were refusals:
+
+```
+INFO   [forward_access]  more visits, not listed one by one  left_out=131 port=80 refused=2 vhost=blog
+```
+
+Requests for the visor's own pages on its bare name, the landing page among
+them, are not logged. Other visors and the network's services ask for `/health`
+and the like all the time. UDP forwards are not logged. A model key port logs its
+requests under the module `model_key`.
+
 ## HTTPS
 
 Nothing to set up on your side. A visitor whose proxy has the
