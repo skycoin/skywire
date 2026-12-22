@@ -51,6 +51,19 @@ the name the visitor asked for, so the web server picks the site. A Caddy site
 block for `status.skywire.dev` then also answers
 `http://status.skywire.dev.<base32-pk>.skynet/`.
 
+The visor asks the web server over plain http, so the server has to answer the
+name there. Caddy redirects http to https by default, which sends the visitor
+to the site's internet address. Start the site block with `http://`:
+
+```
+http://status.skywire.dev {
+	reverse_proxy 127.0.0.1:8092
+}
+```
+
+A site that is also on the internet lists both,
+`http://status.skywire.dev, https://status.skywire.dev {`.
+
 The landing page links each site the web server serves. With Caddy on the same
 machine the visor reads them from Caddy's admin API, at its default address
 `127.0.0.1:2019`. For another web server, name them with `--site`, which can
