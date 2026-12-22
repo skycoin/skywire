@@ -308,6 +308,7 @@ type Visor struct {
 
 	// Rich port forwarding with metadata, whitelist, landing page integration
 	forwardedPorts *ForwardedPorts
+	forwardPeers   forwardPeers
 
 	// Persisted dmsg-server discovery entries — survives restarts so the
 	// bootstrap direct client uses the addresses last learned from

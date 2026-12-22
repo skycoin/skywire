@@ -656,10 +656,18 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		}
 	}
 
+	// counted runs serve with the caller on the port's peer list meanwhile.
+	counted := func(serve func()) {
+		if fp != nil && pkOK {
+			defer v.forwardPeers.opened(cMsg.Port, remotePK)()
+		}
+		serve()
+	}
+
 	// The model key service has no local service to check or dial.
 	if fp != nil && fp.ModelKeyFile != "" {
 		sendError(log, remoteConn, nil)
-		go v.serveModelKey(remoteConn, fp.ModelKeyFile, remotePK, pkOK)
+		go counted(func() { v.serveModelKey(remoteConn, fp.ModelKeyFile, remotePK, pkOK) })
 		return
 	}
 
@@ -669,7 +677,7 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		if pkOK {
 			caller = &pkAddrConn{Conn: remoteConn, remote: skynetPeerAddr(remotePK)}
 		}
-		go v.serveOwnPages(caller)
+		go counted(func() { v.serveOwnPages(caller) })
 		return
 	}
 
@@ -694,7 +702,7 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 	// A .dmsg dial that a peer carried over skynet arrives here too, so the
 	// caller key header must be stamped on this path as well.
 	if fp != nil && fp.InjectPK {
-		go v.servePKInjectedForward(remoteConn, lHost, "skynet", remotePK, pkOK, fp.PreserveHost)
+		go counted(func() { v.servePKInjectedForward(remoteConn, lHost, "skynet", remotePK, pkOK, fp.PreserveHost) })
 		return
 	}
 
@@ -704,7 +712,7 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 				log.Errorf("Panic in forward handler: %v", r)
 			}
 		}()
-		forwardRawTCP(log, remoteConn, lHost)
+		counted(func() { forwardRawTCP(log, remoteConn, lHost) })
 	}()
 }
 

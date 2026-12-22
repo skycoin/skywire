@@ -389,6 +389,7 @@ func (v *Visor) DeregisterTCPPort(localPort int) error {
 	if err := v.forwardedPorts.Deregister(localPort); err != nil {
 		return err
 	}
+	v.forwardPeers.forget(localPort)
 	if localPort == int(visorconfig.DmsgHTTPPort) {
 		v.refreshWebsiteHandler(v.log)
 	}
@@ -461,7 +462,11 @@ func (v *Visor) UpdateForwardedPort(p visorapi.ForwardedPort) error {
 
 // ListForwardedPorts returns all forwarded ports with metadata.
 func (v *Visor) ListForwardedPorts() ([]visorapi.ForwardedPort, error) {
-	return v.forwardedPorts.List(), nil
+	ports := v.forwardedPorts.List()
+	for i := range ports {
+		ports[i].Peers = v.forwardPeers.list(ports[i].Port)
+	}
+	return ports, nil
 }
 
 // isPeerAllowed reports whether the peer is allowed to access the given
@@ -757,6 +762,9 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 			log.WithField("peer", pk).Warn("Rejected: peer not in whitelist")
 			return
 		}
+	}
+	if pkOK {
+		defer v.forwardPeers.opened(port, pk)()
 	}
 	if fp.VisorPages {
 		v.serveOwnPages(conn)

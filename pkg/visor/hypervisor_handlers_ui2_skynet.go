@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -20,7 +22,7 @@ import (
 
 func (hv *Hypervisor) ui2SkynetRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/skynet", hv.ui2Skynet(""))
-	for _, op := range []string{"ports", "toggle", "whitelist", "remove", "connect", "disconnect"} {
+	for _, op := range []string{"ports", "toggle", "whitelist-add", "whitelist-remove", "remove", "connect", "disconnect"} {
 		r.Post("/visors/{pk}/skynet/"+op, hv.ui2Skynet(op))
 	}
 }
@@ -33,6 +35,9 @@ func ui2LoadSkynet(api visorapi.API, pk string) ui2.Skynet {
 	}
 	sort.Slice(ports, func(i, j int) bool { return ports[i].Port < ports[j].Port })
 	s.Ports = ports
+	if list, err := api.ContactsList(); err == nil {
+		s.Names = contacts.Names(list)
+	}
 	if fw, err := api.ListRawTCP(); err == nil {
 		b, _ := json.Marshal(fw) //nolint:errcheck
 		var m map[string]ui2.SkynetForward
@@ -55,7 +60,9 @@ func ui2ParsePKs(raw string) ([]cipher.PubKey, error) {
 		if err := pk.Set(f); err != nil {
 			return nil, errors.New(f)
 		}
-		pks = append(pks, pk)
+		if !slices.Contains(pks, pk) {
+			pks = append(pks, pk)
+		}
 	}
 	return pks, nil
 }
@@ -67,11 +74,15 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 			hv.render(w, r, ui2.SkynetPage(ui2LoadSkynet(ctx.API, pk)))
 			return
 		}
-		fail := func(msg string) {
-			s := ui2LoadSkynet(ctx.API, pk)
-			hv.render(w, r, ui2.SkynetBody(s), ui2.Toast(msg, true))
-		}
 		port, _ := strconv.Atoi(r.FormValue("port")) //nolint:errcheck
+		load := func() ui2.Skynet {
+			s := ui2LoadSkynet(ctx.API, pk)
+			if strings.HasPrefix(op, "whitelist-") {
+				s.AccessOpen = port
+			}
+			return s
+		}
+		fail := func(msg string) { hv.render(w, r, ui2.SkynetBody(load()), ui2.Toast(msg, true)) }
 		find := func() (visorapi.ForwardedPort, bool) {
 			ports, err := ctx.API.ListForwardedPorts()
 			if err == nil {
@@ -103,7 +114,7 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 				Whitelist: wl, ModelKeyFile: strings.TrimSpace(r.FormValue("model_key_file")),
 			}
 			ok = ui2CallAPI(w, r, hv.postRegisterForwardedPort(), fp)
-		case "toggle", "whitelist":
+		case "toggle", "whitelist-add", "whitelist-remove":
 			fp, found := find()
 			if !found {
 				fail(hv.ui2T(r, "ui2.skynet.bad-port"))
@@ -119,12 +130,16 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 					fp.ShowOnLanding = !fp.ShowOnLanding
 				}
 			} else {
-				wl, err := ui2ParsePKs(r.FormValue("whitelist"))
+				pks, err := ui2ParsePKs(r.FormValue("whitelist"))
 				if err != nil {
 					fail(hv.ui2T(r, "ui2.skynet.bad-pk", "pk", err.Error()))
 					return
 				}
-				fp.Whitelist = wl
+				kept := slices.DeleteFunc(slices.Clone(fp.Whitelist), func(pk cipher.PubKey) bool { return slices.Contains(pks, pk) })
+				if op == "whitelist-add" {
+					kept = append(kept, pks...)
+				}
+				fp.Whitelist = kept
 			}
 			ok = ui2CallAPI(w, r, hv.postUpdateForwardedPort(), fp)
 		case "remove":
@@ -148,6 +163,6 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		hv.render(w, r, ui2.SkynetBody(ui2LoadSkynet(ctx.API, pk)), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
+		hv.render(w, r, ui2.SkynetBody(load()), ui2.Toast(hv.ui2T(r, "apps.operation-completed"), false))
 	})
 }

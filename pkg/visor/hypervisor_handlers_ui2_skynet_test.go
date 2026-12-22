@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -70,7 +71,26 @@ func TestUI2Skynet(t *testing.T) {
 
 	_, _ = ui2HX(t, http.MethodPost, base+"/skynet/toggle", form, "port=8080&field=dmsg")
 	require.True(t, api.ports[0].DMSG)
-	_, _ = ui2HX(t, http.MethodPost, base+"/skynet/whitelist", form, "port=8080&whitelist=")
+	other, _ := cipher.GenerateKeyPair()
+	_, body = ui2HX(t, http.MethodPost, base+"/skynet/whitelist-add", form, "port=8080&whitelist="+other.DNSLabel())
+	require.Equal(t, []cipher.PubKey{peer, other}, api.ports[0].Whitelist, "a base32 key is taken too")
+	require.Contains(t, body, "<details open>", "the table stays open")
+	_, _ = ui2HX(t, http.MethodPost, base+"/skynet/whitelist-add", form, "port=8080&whitelist="+other.Hex())
+	require.Equal(t, []cipher.PubKey{peer, other}, api.ports[0].Whitelist, "no key twice")
+	_, body = ui2HX(t, http.MethodPost, base+"/skynet/whitelist-add", form, "port=8080&whitelist=nonsense")
+	require.Contains(t, body, "nonsense")
+	require.Contains(t, body, "<details open>", "the table stays open on an error")
+	_, body = ui2HX(t, http.MethodPost, base+"/skynet/whitelist-remove", form, "port=8080&whitelist="+peer.Hex())
+	require.Equal(t, []cipher.PubKey{other}, api.ports[0].Whitelist)
+	require.Contains(t, body, "This is the last key on the whitelist.")
+
+	// The table shows who uses the port, on the whitelist or not.
+	api.ports[0].Peers = []visorapi.ForwardedPortPeer{{PK: other, Conns: 1, LastSeen: time.Now()}, {PK: peer, LastSeen: time.Now()}}
+	_, body = ui2HX(t, http.MethodPost, base+"/skynet/toggle", form, "port=8080&field=show_on_landing")
+	require.Contains(t, body, "1 connected")
+	require.Contains(t, body, "last seen ")
+	require.Contains(t, body, peer.Hex())
+	_, _ = ui2HX(t, http.MethodPost, base+"/skynet/whitelist-remove", form, "port=8080&whitelist="+other.Hex())
 	require.Empty(t, api.ports[0].Whitelist)
 	_, _ = ui2HX(t, http.MethodPost, base+"/skynet/remove", form, "port=8080")
 	require.Empty(t, api.ports)
