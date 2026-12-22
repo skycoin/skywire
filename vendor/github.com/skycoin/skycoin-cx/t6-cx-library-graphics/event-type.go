@@ -16,6 +16,7 @@ const (
 	AppPaint
 	AppCursorPos   // TODO : to deprecate
 	AppMouseButton // TODO : to deprecate
+	AppScroll
 	// AppEventCount is one past the last event type.
 	AppEventCount
 )

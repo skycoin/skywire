@@ -8,9 +8,15 @@ import (
 )
 
 // Callback runs the function gid names with inputs written to its frame in a
-// nested loop, for the callbacks of t6-cx-library-graphics. Its results are left in the frame.
-func Callback(cxprogram *ast.CXProgram, gid ast.CXFunctionGid, inputs [][]byte) {
+// nested loop, for the callbacks of t6-cx-library-graphics and the function
+// values a Go function of t5-cx-library-gostd calls. It returns the frame
+// pointer of the call, whose results stay in the frame until the next call.
+// A call that does not fit raises a stack overflow and runs nothing.
+func Callback(cxprogram *ast.CXProgram, gid ast.CXFunctionGid, inputs [][]byte) valuetypes.Pointer {
 	fn := cxprogram.CxIrState.CXFunctionMng.CXFunctionGet(gid)
+	if !ast.CallPushCheck(cxprogram, fn) {
+		return 0
+	}
 	line := cxprogram.CallStack[cxprogram.CallStackTop].ExpressionIndex
 	previousCall := cxprogram.CallStackTop
 	cxprogram.CallStackTop++
@@ -47,9 +53,10 @@ func Callback(cxprogram *ast.CXProgram, gid ast.CXFunctionGid, inputs [][]byte) 
 	}
 	// The frames of a runtime error stay for the printer.
 	if cxprogram.RuntimeFaultRaised() {
-		return
+		return newFP
 	}
 
 	cxprogram.CallStackTop = previousCall
 	cxprogram.CallStack[cxprogram.CallStackTop].ExpressionIndex = line
+	return newFP
 }

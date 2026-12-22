@@ -21,3 +21,13 @@ func ExtensionLibraryByName(libraryName syspackages.PackageLibraryName) int {
 	}
 	return -1
 }
+
+// ProgramExtensionLibrariesCopy gives prgrm the libraries --enable and
+// --disable left enabled in ExtensionLibraries, which the flags of the next
+// program change while prgrm runs.
+func (prgrm *CXProgram) ProgramExtensionLibrariesCopy() {
+	prgrm.ProgramExtensionLibrariesEnabled = make([]bool, len(ExtensionLibraries))
+	for library := range ExtensionLibraries {
+		prgrm.ProgramExtensionLibrariesEnabled[library] = ExtensionLibraries[library].ExtensionLibraryEnabled
+	}
+}

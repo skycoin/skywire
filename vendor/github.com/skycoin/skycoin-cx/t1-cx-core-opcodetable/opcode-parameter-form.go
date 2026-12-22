@@ -9,4 +9,7 @@ const (
 	OpcodeParameterFormAtomic
 	OpcodeParameterFormSlice
 	OpcodeParameterFormStruct
+	// OpcodeParameterFormFunction is a function type, a parameter of a
+	// registered function that a Go function calls back (skycoin-cx#895).
+	OpcodeParameterFormFunction
 )

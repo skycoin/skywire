@@ -1,6 +1,7 @@
 package ast
 
 import (
+	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 )
 
@@ -31,15 +32,17 @@ var ExtensionLibraries []ExtensionLibrary
 // VIOLATION: state outside State. Owner: t3-cx-core-ast; the registered packages belong to the process.
 var ExtensionPackageRegisters []func(prgrm *CXProgram)
 
-// ExtensionRunEnds run after each program run of cx, so a library gives back
-// what a program left open, such as a terminal screen.
+// ExtensionRunEnds run after each run of a program that calls a registered
+// function, so a library gives back what the program left open, such as a
+// terminal screen.
 // VIOLATION: state outside State. Owner: t3-cx-core-ast; the registered libraries belong to the process.
 var ExtensionRunEnds []func()
 
-// extensionFunctionEnabled reports whether a run may call function, which
+// programExtensionFunctionEnabled reports whether prgrm may call function, which
 // needs no library or one --enable named.
-func extensionFunctionEnabled(function *ExtensionFunction) bool {
-	return function.ExtensionFunctionLibrary < 0 || ExtensionLibraries[function.ExtensionFunctionLibrary].ExtensionLibraryEnabled
+func (prgrm *CXProgram) programExtensionFunctionEnabled(function *ExtensionFunction) bool {
+	library := function.ExtensionFunctionLibrary
+	return library < 0 || library < len(prgrm.ProgramExtensionLibrariesEnabled) && prgrm.ProgramExtensionLibrariesEnabled[library]
 }
 
 // extensionNativeFunction makes the native of the registered function code.
@@ -57,9 +60,20 @@ func extensionParameters(prgrm *CXProgram, parameters []ExtensionParameter) []*C
 	for _, parameter := range parameters {
 		switch parameter.ExtensionParameterForm {
 		case opcodetable.OpcodeParameterFormSlice:
-			args = append(args, Slice(parameter.ExtensionParameterType))
+			arg := Slice(parameter.ExtensionParameterType)
+			for depth := 1; depth < parameter.ExtensionParameterSliceDepth; depth++ {
+				arg.DeclarationSpecifiers = append(arg.DeclarationSpecifiers, opcodetable.DeclarationSlice)
+				arg.Lengths = append(arg.Lengths, 0)
+			}
+			args = append(args, arg)
 		case opcodetable.OpcodeParameterFormStruct:
 			args = append(args, StructParameterMake(prgrm, parameter.ExtensionParameterStructPackage, parameter.ExtensionParameterStructType, parameter.ExtensionParameterName))
+		case opcodetable.OpcodeParameterFormFunction:
+			arg := Param(valuetypes.FUNC)
+			arg.DeclarationSpecifiers = []int{opcodetable.DeclarationFunc}
+			arg.Inputs = prgrm.PointerArgsToCXArgsArrayAdd(extensionParameters(prgrm, parameter.ExtensionParameterFunctionInputs))
+			arg.Outputs = prgrm.PointerArgsToCXArgsArrayAdd(extensionParameters(prgrm, parameter.ExtensionParameterFunctionOutputs))
+			args = append(args, arg)
 		default:
 			args = append(args, Param(parameter.ExtensionParameterType))
 		}
@@ -74,7 +88,7 @@ func extensionCall(prgrm *CXProgram, code int, inputs []CXValue, outputs []CXVal
 	if function == nil {
 		return false
 	}
-	if !extensionFunctionEnabled(function) {
+	if !prgrm.programExtensionFunctionEnabled(function) {
 		RuntimeFaultRaise(prgrm, RuntimeExtensionLibraryDisabled{ExtensionFunctionLibrary: function.ExtensionFunctionLibrary})
 		return true
 	}
@@ -82,15 +96,15 @@ func extensionCall(prgrm *CXProgram, code int, inputs []CXValue, outputs []CXVal
 	return true
 }
 
-// ExtensionVmCall runs the vm form of the registered function index on the
+// ProgramExtensionVmCall runs the vm form of the registered function index on the
 // block at block of memory, the vm.ExtensionCallRunner cx gives a machine. It
 // reports false when the function has no vm form or its library is not enabled.
-func ExtensionVmCall(index uint32, memory []byte, block uint32) bool {
+func (prgrm *CXProgram) ProgramExtensionVmCall(index uint32, memory []byte, block uint32) bool {
 	if int(index) >= len(ExtensionFunctions) {
 		return false
 	}
 	function := &ExtensionFunctions[index]
-	if function.ExtensionFunctionVmRun == nil || !extensionFunctionEnabled(function) {
+	if function.ExtensionFunctionVmRun == nil || !prgrm.programExtensionFunctionEnabled(function) {
 		return false
 	}
 	function.ExtensionFunctionVmRun(memory, block)

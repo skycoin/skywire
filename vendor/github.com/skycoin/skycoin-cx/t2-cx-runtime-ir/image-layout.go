@@ -87,3 +87,11 @@ const (
 	OpcodeHeapFirst = OpcodeAddressSliceIndexStatic
 	OpcodeHeapLast  = OpcodeFormatPlan
 )
+
+// OpcodeFloatMathGoFirst and OpcodeFloatMathGoLast bound the float math whose
+// result is that of Go's math package, which is not correctly rounded, so the
+// C library of a native program can differ in the last bit.
+const (
+	OpcodeFloatMathGoFirst = OpcodeF32Pow
+	OpcodeFloatMathGoLast  = OpcodeF64Tanh
+)

@@ -28,7 +28,7 @@ func netBufferLength(buffer []byte, bufferUsedBytes int32) []byte {
 // program with a runtime error, since the program then differs from the
 // recorded one.
 func OpNetUpdate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	count := networkbatch.NetUpdate(inputs[0].I32Get(prgrm))
+	count := prgrm.ProgramNet.NetUpdate(inputs[0].I32Get(prgrm))
 	if count < 0 {
 		ast.RuntimeFaultRaise(prgrm, networkbatch.NetReplayRecordMismatch{})
 		return
@@ -37,11 +37,11 @@ func OpNetUpdate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVal
 }
 
 func OpNetReadyCount(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, networkbatch.NetReadyCount())
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetReadyCount())
 }
 
 func OpNetReadyNext(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	socketIndex, trigger, entryIndex, detail := networkbatch.NetReadyNext()
+	socketIndex, trigger, entryIndex, detail := prgrm.ProgramNet.NetReadyNext()
 	outputs[0].I32Set(prgrm, socketIndex)
 	outputs[1].I32Set(prgrm, int32(trigger))
 	outputs[2].I32Set(prgrm, entryIndex)
@@ -49,7 +49,7 @@ func OpNetReadyNext(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 }
 
 func OpNetClock(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I64Set(prgrm, networkbatch.NetClock())
+	outputs[0].I64Set(prgrm, prgrm.ProgramNet.NetClock())
 }
 
 func OpNetRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
@@ -57,7 +57,7 @@ func OpNetRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue
 	if !valid {
 		return
 	}
-	outputs[0].I32Set(prgrm, networkbatch.NetRead(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), buffer, inputs[3].I32Get(prgrm)))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetRead(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), buffer, inputs[3].I32Get(prgrm)))
 }
 
 func OpNetWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
@@ -66,31 +66,31 @@ func OpNetWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValu
 		return
 	}
 	buffer = netBufferLength(buffer, inputs[2].I32Get(prgrm))
-	outputs[0].I32Set(prgrm, networkbatch.NetWrite(inputs[0].I32Get(prgrm), buffer))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetWrite(inputs[0].I32Get(prgrm), buffer))
 }
 
 func OpNetClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].BoolSet(prgrm, networkbatch.NetClose(inputs[0].I32Get(prgrm)))
+	outputs[0].BoolSet(prgrm, prgrm.ProgramNet.NetClose(inputs[0].I32Get(prgrm)))
 }
 
 func OpNetTimeoutSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].BoolSet(prgrm, networkbatch.NetTimeoutSet(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm)))
+	outputs[0].BoolSet(prgrm, prgrm.ProgramNet.NetTimeoutSet(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm)))
 }
 
 func OpNetTCPListen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, networkbatch.NetTCPListen(netAddress(prgrm, inputs)))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetTCPListen(netAddress(prgrm, inputs)))
 }
 
 func OpNetTCPDial(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, networkbatch.NetTCPDial(netAddress(prgrm, inputs)))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetTCPDial(netAddress(prgrm, inputs)))
 }
 
 func OpNetUDPListen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, networkbatch.NetUDPListen(netAddress(prgrm, inputs)))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetUDPListen(netAddress(prgrm, inputs)))
 }
 
 func OpNetUDPDial(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, networkbatch.NetUDPDial(netAddress(prgrm, inputs)))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetUDPDial(netAddress(prgrm, inputs)))
 }
 
 func OpNetUDPReadFrom(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
@@ -98,7 +98,7 @@ func OpNetUDPReadFrom(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 	if !valid {
 		return
 	}
-	readSizeBytes, peer := networkbatch.NetUDPReadFrom(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), buffer, inputs[3].I32Get(prgrm))
+	readSizeBytes, peer := prgrm.ProgramNet.NetUDPReadFrom(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), buffer, inputs[3].I32Get(prgrm))
 	outputs[0].I32Set(prgrm, readSizeBytes)
 	outputs[1].I32Set(prgrm, peer)
 }
@@ -109,21 +109,15 @@ func OpNetUDPWriteTo(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 		return
 	}
 	buffer = netBufferLength(buffer, inputs[3].I32Get(prgrm))
-	outputs[0].I32Set(prgrm, networkbatch.NetUDPWriteTo(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), buffer))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetUDPWriteTo(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), buffer))
 }
 
 func OpNetUDPPeerResolve(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, networkbatch.NetUDPPeerResolve(netAddress(prgrm, inputs)))
+	outputs[0].I32Set(prgrm, prgrm.ProgramNet.NetUDPPeerResolve(netAddress(prgrm, inputs)))
 }
 
 // netAddress joins the host and port of inputs as Go's net package takes
-// them, in the call pool of the net library.
+// them.
 func netAddress(prgrm *ast.CXProgram, inputs []ast.CXValue) []byte {
-	pool := &NetLibrary.NetLibraryCallPool
-	pool.StringPoolReset()
-	address := networkbatch.NetAddressAppend(pool.StringPoolArenaFree(), inputs[0].StrBytesGet(prgrm), inputs[1].I32Get(prgrm))
-	return pool.StringPoolBytes(pool.StringPoolIntern(address))
+	return networkbatch.NetAddressAppend(nil, inputs[0].StrBytesGet(prgrm), inputs[1].I32Get(prgrm))
 }
-
-// NetLibrary is the state of the net library.
-var NetLibrary NetLibraryState

@@ -40,6 +40,7 @@ var ReasonNames = [ReasonCount]FailureReasonText{
 	ReasonOperandOutsideFrame:          "operand outside frame",
 	ReasonLibraryFunctionOutsideSubset: "library function outside subset",
 	ReasonOperationRefused:             "operation not enabled",
+	ReasonFunctionValueCallImage:       "function value call in an image",
 }
 
 // Program lowers every function of prgrm that is not a built-in. Functions
@@ -47,17 +48,34 @@ var ReasonNames = [ReasonCount]FailureReasonText{
 // be compiled and not yet run. A program that uses the heap is lowered a
 // second time with the scratch after a heap of the heap cap.
 func Program(prgrm *ast.CXProgram) (ir.Image, []Failure) {
+	return programLowerWithHeapCap(prgrm, false)
+}
+
+// ProgramWithOldLoopOperators is Program for a run in this process, where a
+// vm can reach prgrm. A graphics, random or clock operator, or a registered
+// function without a vm form, lowers to OpcodeOldLoopOperatorRun, which runs
+// it on the handler of the old loop, so such a call no longer keeps its
+// function off vm.
+// An image file, cxir and --target=llvm use Program.
+func ProgramWithOldLoopOperators(prgrm *ast.CXProgram) (ir.Image, []Failure) {
+	return programLowerWithHeapCap(prgrm, true)
+}
+
+// programLowerWithHeapCap is Program, with old loop operators when
+// oldLoopOperatorsAllowed. A program that uses the heap is lowered again
+// with the heap cap.
+func programLowerWithHeapCap(prgrm *ast.CXProgram, oldLoopOperatorsAllowed bool) (ir.Image, []Failure) {
 	if code := prgrm.CXProgramOperationRefused(); code != 0 {
 		return ir.Image{}, []Failure{{FailureReason: ReasonOperationRefused, FailureOpcode: uint32(code)}}
 	}
-	image, failures, heapFunction := programLower(prgrm, 0)
+	image, failures, heapFunction := programLower(prgrm, 0, oldLoopOperatorsAllowed)
 	if heapFunction >= 0 && ast.ReflectTableUsed(prgrm) {
 		// The type table of reflect lies where the heap of the old loop starts.
 		return image, append(failures, Failure{FailureFunction: uint32(heapFunction), FailureReason: ReasonOperandHeap})
 	}
 	if heapFunction >= 0 {
 		heapCap := pointerToUint32(min(ast.HeapCap(prgrm), opcodetable.EscapeOffsetFlag/2))
-		image, failures, _ = programLower(prgrm, heapCap)
+		image, failures, _ = programLower(prgrm, heapCap, oldLoopOperatorsAllowed)
 		image.ImageHeapSizeBytes = heapCap
 		image.ImageHeapSizeInit = pointerToUint32(min(prgrm.ProgramHeapInitialSizeOf(), opcodetable.EscapeOffsetFlag/2))
 	}
@@ -66,14 +84,15 @@ func Program(prgrm *ast.CXProgram) (ir.Image, []Failure) {
 
 // programLower is Program with the scratch heapSizeBytes bytes after the data
 // segment. It returns the first function that uses the heap, or -1.
-func programLower(prgrm *ast.CXProgram, heapSizeBytes uint32) (ir.Image, []Failure, int) {
+func programLower(prgrm *ast.CXProgram, heapSizeBytes uint32, oldLoopOperatorsAllowed bool) (ir.Image, []Failure, int) {
 	s := &state{
-		stateProgram:        prgrm,
-		stateHeapSizeBytes:  heapSizeBytes,
-		stateStackSizeBytes: pointerToUint32(prgrm.Stack.SizeBytes),
-		stateDataStart:      pointerToUint32(prgrm.Data.StartsAt),
-		stateFiles:          map[ast.SourceFileGid]uint32{},
-		stateLocalNames:     map[ir.ImageNameText]uint32{},
+		stateProgram:                 prgrm,
+		stateOldLoopOperatorsAllowed: oldLoopOperatorsAllowed,
+		stateHeapSizeBytes:           heapSizeBytes,
+		stateStackSizeBytes:          pointerToUint32(prgrm.Stack.SizeBytes),
+		stateDataStart:               pointerToUint32(prgrm.Data.StartsAt),
+		stateFiles:                   map[ast.SourceFileGid]uint32{},
+		stateLocalNames:              map[ir.ImageNameText]uint32{},
 	}
 	s.stateDataEnd = s.stateDataStart + pointerToUint32(prgrm.Data.SizeBytes)
 	opcodeTableBuild(&s.stateTable)

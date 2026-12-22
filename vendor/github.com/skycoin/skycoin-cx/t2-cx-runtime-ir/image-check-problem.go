@@ -14,8 +14,8 @@ const (
 	// ImageCheckProblemTables is a function whose lines or variables lie
 	// outside the tables of the image, or a frame larger than the stack.
 	ImageCheckProblemTables
-	// ImageCheckProblemOpcode is OpcodeInvalid or a number past the last
-	// opcode.
+	// ImageCheckProblemOpcode is OpcodeInvalid, a number past the last
+	// opcode, OpcodeOldLoopOperatorRun or OpcodeFunctionValueCall.
 	ImageCheckProblemOpcode
 	// ImageCheckProblemEnd is a function whose last instruction is neither
 	// OpcodeReturn nor OpcodeJump, so the run could leave its code.

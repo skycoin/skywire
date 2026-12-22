@@ -241,3 +241,33 @@ func OpF32Bits(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue
 func OpF32OfBits(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	outputs[0].F32Set(prgrm, math.Float32frombits(inputs[0].UI32Get(prgrm)))
 }
+
+// OpF32Exp returns e raised to the operand, math.Exp of Go.
+func OpF32Exp(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F32Set(prgrm, float32(math.Exp(float64(inputs[0].F32Get(prgrm)))))
+}
+
+// OpF32Tan returns the tangent of the operand, math.Tan of Go.
+func OpF32Tan(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F32Set(prgrm, float32(math.Tan(float64(inputs[0].F32Get(prgrm)))))
+}
+
+// OpF32Atan returns the arc tangent of the operand, math.Atan of Go.
+func OpF32Atan(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F32Set(prgrm, float32(math.Atan(float64(inputs[0].F32Get(prgrm)))))
+}
+
+// OpF32Tanh returns the hyperbolic tangent of the operand, math.Tanh of Go.
+func OpF32Tanh(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F32Set(prgrm, float32(math.Tanh(float64(inputs[0].F32Get(prgrm)))))
+}
+
+// OpF32Floor returns the largest integer value not greater than the operand, math.Floor of Go.
+func OpF32Floor(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F32Set(prgrm, float32(math.Floor(float64(inputs[0].F32Get(prgrm)))))
+}
+
+// OpF32Atan2 returns the arc tangent of y/x in the quadrant of the signs, math.Atan2(y, x) of Go.
+func OpF32Atan2(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F32Set(prgrm, float32(math.Atan2(float64(inputs[0].F32Get(prgrm)), float64(inputs[1].F32Get(prgrm)))))
+}

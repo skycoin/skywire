@@ -964,6 +964,35 @@ var OpcodeLifecycleTable = [...]OpcodeLifecycle{
 	{1011, "os.TerminalStyleSet", 2612010001, 0, 0},
 	{1012, "os.TerminalRawSet", 2612010001, 0, 0},
 	{1013, "os.TerminalKeyRead", 2612010001, 0, 0},
+	{1014, "f32.exp", 2612180001, 0, 0},
+	{1015, "f32.tan", 2612180001, 0, 0},
+	{1016, "f32.atan", 2612180001, 0, 0},
+	{1017, "f32.atan2", 2612180001, 0, 0},
+	{1018, "f32.tanh", 2612180001, 0, 0},
+	{1019, "f32.floor", 2612180001, 0, 0},
+	{1020, "f64.exp", 2612180001, 0, 0},
+	{1021, "f64.tan", 2612180001, 0, 0},
+	{1022, "f64.atan", 2612180001, 0, 0},
+	{1023, "f64.atan2", 2612180001, 0, 0},
+	{1024, "f64.tanh", 2612180001, 0, 0},
+	{1025, "f64.floor", 2612180001, 0, 0},
+	{1026, "glfw.SetScrollCallback", 2612180002, 0, 0},
+	{1027, "gl.DrawArraysInstanced", 2612180003, 0, 0},
+	{1028, "gl.VertexAttribDivisor", 2612180003, 0, 0},
+	{1029, "gl.DisableVertexAttribArray", 2612180004, 0, 0},
+	{1030, "gl.DisableClientState", 2612180004, 0, 0},
+	{1031, "gl.VertexAttrib4f", 2612180004, 0, 0},
+	{1032, "gl.GetExtension", 2612190001, 0, 0},
+	{1033, "gl.ReadPixels", 2612190001, 0, 0},
+	{1034, "gl.GetBufferSubData", 2612190001, 0, 0},
+	{1035, "gl.TransformFeedbackVaryings", 2612190001, 0, 0},
+	{1036, "gl.BindBufferBase", 2612190001, 0, 0},
+	{1037, "gl.BeginTransformFeedback", 2612190001, 0, 0},
+	{1038, "gl.EndTransformFeedback", 2612190001, 0, 0},
+	{1039, "gl.GenTransformFeedbacks", 2612190001, 0, 0},
+	{1040, "gl.BindTransformFeedback", 2612190001, 0, 0},
+	{1041, "gl.DeleteTransformFeedbacks", 2612190001, 0, 0},
+	{1042, "FunctionValueCall", 2612190002, 0, 0},
 }
 
 // OpcodeRenameTable is every opcode rename, in version order. A renamed opcode
@@ -1095,6 +1124,11 @@ const (
 	// OpLibraryCall calls function CXFunction.LibraryFunctionCode of system
 	// library CXFunction.LibraryCode, see library-table.go.
 	OpLibraryCall = 795
+
+	// OpFunctionValueCall calls the function whose CXFunctionGid its first
+	// input holds with the other inputs, f(x) for a variable f of a
+	// function type, skycoin-cx#895. Like OpLibraryCall it has no row.
+	OpFunctionValueCall = 1042
 
 	// The cipher library, decision D119. Each function is its own opcode,
 	// run only when the run enables the library, see OpcodeLibraryOf.

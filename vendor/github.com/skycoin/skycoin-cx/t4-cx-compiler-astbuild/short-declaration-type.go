@@ -12,6 +12,9 @@ type shortDeclarationType struct {
 	specs                       []int
 	lengths                     []valuetypes.Pointer
 	structType                  *ast.CXStruct
+	// functionInputs and functionOutputs are the signature of a function
+	// type, or of the elements of a slice or array of one (skycoin-cx#895).
+	functionInputs, functionOutputs []ast.CXArgumentIndex
 }
 
 // shortDeclarationTypeOf returns the type of arg.
@@ -23,5 +26,7 @@ func shortDeclarationTypeOf(arg *ast.CXArgument) shortDeclarationType {
 		specs:             arg.DeclarationSpecifiers,
 		lengths:           arg.Lengths,
 		structType:        arg.StructType,
+		functionInputs:    arg.Inputs,
+		functionOutputs:   arg.Outputs,
 	}
 }

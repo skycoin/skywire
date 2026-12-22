@@ -97,10 +97,10 @@ func GCTypeOf(prgrm *CXProgram, specs []int, typ valuetypes.Code, strct *CXStruc
 		if len(lengths) > gcArrayCount(inner) {
 			lengths = lengths[1:]
 		}
+		// The element size of a slice without references is for the heap
+		// check of a loaded program, see deserializeHeapCheck.
 		slice := &gc.Type{TypeKind: gc.KindSlice, TypeElement: GCTypeOf(prgrm, inner, typ, strct, lengths)}
-		if slice.TypeElement != nil {
-			slice.TypeElementSizeBytes = gcValueSize(prgrm, inner, typ, strct, lengths)
-		}
+		slice.TypeElementSizeBytes = gcValueSize(prgrm, inner, typ, strct, lengths)
 		return gcTypeAdd(prgrm, slice)
 	case opcodetable.DeclarationArray:
 		if len(lengths) == 0 || lengths[0] == 0 {

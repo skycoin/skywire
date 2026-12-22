@@ -30,6 +30,7 @@ func (Compiler) CompilerSourcesParse(names [][]byte, sources [][]byte, operation
 	}
 	builtinPackages := len(prgrm.CXPackages)
 	prgrm.ProgramOperationsEnabled = *operations
+	prgrm.ProgramExtensionLibrariesCopy()
 	prgrm.ProgramOutputMode = mode
 	CompilerStateReset(prgrm)
 	fileNames := make([]ast.CXSourceFilePathText, len(names))
@@ -39,10 +40,7 @@ func (Compiler) CompilerSourcesParse(names [][]byte, sources [][]byte, operation
 	}
 	err := parsing.SourceStringsParseQuiet(texts, fileNames)
 	prgrm = astbuild.AST
-	syntax := err != nil && len(prgrm.CxIrState.CompileErrorList.CompileErrorListRecords) == 0
-	for _, record := range prgrm.CxIrState.CompileErrorList.CompileErrorListRecords {
-		syntax = syntax || record.CompileErrorRecordCode == ast.CompileErrorCodeSyntax || record.CompileErrorRecordCode == ast.CompileErrorCodeNoPackageDefined
-	}
+	syntax := SyntaxErrorsReported(prgrm, err)
 	var parse compileropcodes.CompilerParse
 	if !syntax {
 		if _, missing := prgrm.FunctionGet(prgrm.CxIrState.CxIrStateNameMain, prgrm.CxIrState.CxIrStateNameMain); missing != nil {

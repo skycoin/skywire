@@ -241,3 +241,33 @@ func OpF64Bits(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue
 func OpF64OfBits(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	outputs[0].F64Set(prgrm, math.Float64frombits(inputs[0].UI64Get(prgrm)))
 }
+
+// OpF64Exp returns e raised to the operand, math.Exp of Go.
+func OpF64Exp(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F64Set(prgrm, math.Exp(inputs[0].F64Get(prgrm)))
+}
+
+// OpF64Tan returns the tangent of the operand, math.Tan of Go.
+func OpF64Tan(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F64Set(prgrm, math.Tan(inputs[0].F64Get(prgrm)))
+}
+
+// OpF64Atan returns the arc tangent of the operand, math.Atan of Go.
+func OpF64Atan(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F64Set(prgrm, math.Atan(inputs[0].F64Get(prgrm)))
+}
+
+// OpF64Tanh returns the hyperbolic tangent of the operand, math.Tanh of Go.
+func OpF64Tanh(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F64Set(prgrm, math.Tanh(inputs[0].F64Get(prgrm)))
+}
+
+// OpF64Floor returns the largest integer value not greater than the operand, math.Floor of Go.
+func OpF64Floor(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F64Set(prgrm, math.Floor(inputs[0].F64Get(prgrm)))
+}
+
+// OpF64Atan2 returns the arc tangent of y/x in the quadrant of the signs, math.Atan2(y, x) of Go.
+func OpF64Atan2(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].F64Set(prgrm, math.Atan2(inputs[0].F64Get(prgrm), inputs[1].F64Get(prgrm)))
+}

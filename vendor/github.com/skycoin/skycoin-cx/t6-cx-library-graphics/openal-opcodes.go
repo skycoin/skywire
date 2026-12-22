@@ -1,4 +1,4 @@
-//go:build cxfx
+//go:build cxfx && !js
 
 package graphics
 

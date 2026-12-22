@@ -687,6 +687,29 @@ static double goMin(double x, double y) {
 CX_FLOAT(f32, float, 32)
 CX_FLOAT(f64, double, 64)
 
+// The float math of package math. The vm computes the f32 forms in float64
+// and rounds, as cx does with math of Go.
+#define CX_FLOAT_MATH(N, T)                                                                 \
+	T cx_rt_##N##_pow(T a, T b) { return (T)pow(a, b); }                                    \
+	T cx_rt_##N##_atan2(T a, T b) { return (T)atan2(a, b); }                                \
+	T cx_rt_##N##_acos(T a) { return (T)acos(a); }                                          \
+	T cx_rt_##N##_cos(T a) { return (T)cos(a); }                                            \
+	T cx_rt_##N##_asin(T a) { return (T)asin(a); }                                          \
+	T cx_rt_##N##_sin(T a) { return (T)sin(a); }                                            \
+	T cx_rt_##N##_sqrt(T a) { return (T)sqrt(a); }                                          \
+	T cx_rt_##N##_log(T a) { return (T)log(a); }                                            \
+	T cx_rt_##N##_log2(T a) { return (T)log2(a); }                                          \
+	T cx_rt_##N##_log10(T a) { return (T)log10(a); }                                        \
+	T cx_rt_##N##_exp(T a) { return (T)exp(a); }                                            \
+	T cx_rt_##N##_tan(T a) { return (T)tan(a); }                                            \
+	T cx_rt_##N##_atan(T a) { return (T)atan(a); }                                          \
+	T cx_rt_##N##_tanh(T a) { return (T)tanh(a); }                                          \
+	T cx_rt_##N##_floor(T a) { return (T)floor(a); }                                        \
+	int8_t cx_rt_##N##_isnan(T a) { return a != a; }
+
+CX_FLOAT_MATH(f32, float)
+CX_FLOAT_MATH(f64, double)
+
 // The IEEE 754 bit casts, math.Float64bits and the like of Go.
 #define CX_FLOAT_BITS(N, T, U)                                                              \
 	U cx_rt_##N##_Bits(T a) { U bits; memcpy(&bits, &a, sizeof bits); return bits; }        \

@@ -4,6 +4,7 @@ import (
 	"sync/atomic"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
@@ -62,6 +63,11 @@ type Machine struct {
 	// backward jump once another goroutine sets it. It is never nil.
 	MachineStopRequested      *atomic.Bool
 	machineStopRequestedNever atomic.Bool
+	// MachineTerminal is the terminal library of the program, never nil, and
+	// MachineNet its net library, nil for a program without it. The host sets
+	// them.
+	MachineTerminal *terminal.ProgramState
+	MachineNet      *MachineNetState
 	// MachineExitCode is the code of the os.Exit that stopped the run with
 	// StopProgramExit.
 	MachineExitCode int32
@@ -76,6 +82,9 @@ type Machine struct {
 	// MachineExtensionCall runs the vm form of a registered function for
 	// OpcodeExtensionCall, set by the host, nil where none is registered.
 	MachineExtensionCall ExtensionCallRunner
+	// MachineOldLoopOperatorRun runs OpcodeOldLoopOperatorRun, set by the host
+	// that compiled the program, nil for a machine without one.
+	MachineOldLoopOperatorRun OldLoopOperatorRunner
 	// machinePath holds the cleaned path of a file opcode.
 	machinePath []byte
 	// machineWriteSizeHeaderBytes holds the length os.WriteStr writes before
@@ -89,9 +98,10 @@ func MachineNew(image *ir.Image, outputSizeBytes int) *Machine {
 	machine := &Machine{MachineImage: image}
 	machine.machineDataEnd = ir.ImageDataEnd(image)
 	machine.MachineHostProvider = machineHostProviderDefault()
-	machine.MachineHeapFreeRatioMinimum = opcodetable.MinHeapFreeRatio
-	machine.MachineHeapFreeRatioMaximum = opcodetable.MaxHeapFreeRatio
+	machine.MachineHeapFreeRatioMinimum = opcodetable.HeapFreeRatioMinimumDefault
+	machine.MachineHeapFreeRatioMaximum = opcodetable.HeapFreeRatioMaximumDefault
 	machine.MachineStopRequested = &machine.machineStopRequestedNever
+	machine.MachineTerminal = &terminal.ProgramState{}
 	machine.machineHeapEnd = machine.machineDataEnd + image.ImageHeapSizeBytes
 	machine.MachineMemory = make([]byte, int(ir.ImageScratchStart(image))+int(image.ImageScratchSizeBytes)+ir.ImageCheckTailSizeBytes)
 	machine.MachineOutput = make([]byte, 0, max(outputSizeBytes, MachineOutputMin))

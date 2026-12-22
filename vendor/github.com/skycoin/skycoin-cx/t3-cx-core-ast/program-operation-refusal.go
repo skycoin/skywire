@@ -18,7 +18,7 @@ func (prgrm *CXProgram) CXProgramOperationRefused() int {
 		}
 		code := fn.Opcode
 		if function := ExtensionFunctionOf(code); function != nil {
-			if !extensionFunctionEnabled(function) && (refused == 0 || code < refused) {
+			if !prgrm.programExtensionFunctionEnabled(function) && (refused == 0 || code < refused) {
 				refused = code
 			}
 			continue

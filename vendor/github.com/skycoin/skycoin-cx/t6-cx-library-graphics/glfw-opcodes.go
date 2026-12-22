@@ -3,7 +3,7 @@
 package graphics
 
 import (
-	"github.com/go-gl/glfw/v3.3/glfw"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-glfw"
 
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
@@ -90,14 +90,14 @@ func glfwSetKeyCallback(window *glfw.Window) {
 
 func glfwSetCursorPosCallback(window *glfw.Window, eventType EventType) {
 	window.SetCursorPosCallback(func(w *glfw.Window, xpos float64, ypos float64) {
-		MouseEventPush(eventType, ActionMove, 0, -1, 0, xpos, ypos)
+		MouseEventPush(eventType, ActionMove, 0, windowPointerIdentifier(w), 0, xpos, ypos)
 	})
 }
 
 func glfwSetMouseButtonCallback(window *glfw.Window, eventType EventType) {
 	window.SetMouseButtonCallback(func(w *glfw.Window, key glfw.MouseButton, action glfw.Action, mods glfw.ModifierKey) {
 		x, y := w.GetCursorPos()
-		MouseEventPush(eventType, ActionType(action), int32(key), -1, int32(mods), x, y)
+		MouseEventPush(eventType, ActionType(action), int32(key), windowPointerIdentifier(w), int32(mods), x, y)
 	})
 }
 
@@ -147,6 +147,13 @@ func OpGlfwSetWindowPosCallback(prgrm *ast.CXProgram, inputs []ast.CXValue, outp
 		WindowPositionEventPush(float64(x), float64(y)) // TODO to deprecate, use float64
 	})
 	cxfxAppCallbackSet(prgrm, AppWindowPosition, inputs)
+}
+
+func OpGlfwSetScrollCallback(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	cxfxWindowGet(inputs[0].I32Get(prgrm)).SetScrollCallback(func(w *glfw.Window, xoff float64, yoff float64) {
+		ScrollEventPush(xoff, yoff)
+	})
+	cxfxAppCallbackSet(prgrm, AppScroll, inputs)
 }
 
 func OpGlfwSetStartCallback(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {

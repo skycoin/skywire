@@ -5,7 +5,6 @@ package terminalopcodes
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
@@ -30,47 +29,47 @@ func terminalBufferView(prgrm *ast.CXProgram, cxValue *ast.CXValue) ([]byte, boo
 }
 
 func OpOsArgCount(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, terminal.ArgCount())
+	outputs[0].I32Set(prgrm, prgrm.ProgramTerminal.ArgCount())
 }
 
 func OpOsArgRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	if buffer, valid := terminalBufferView(prgrm, &inputs[1]); valid {
-		outputs[0].I32Set(prgrm, terminal.ArgRead(inputs[0].I32Get(prgrm), buffer))
+		outputs[0].I32Set(prgrm, prgrm.ProgramTerminal.ArgRead(inputs[0].I32Get(prgrm), buffer))
 	}
 }
 
 func OpOsInputLineRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	if buffer, valid := terminalBufferView(prgrm, &inputs[0]); valid {
-		outputs[0].I32Set(prgrm, terminal.InputLineRead(buffer))
+		outputs[0].I32Set(prgrm, prgrm.ProgramTerminal.InputLineRead(buffer))
 	}
 }
 
 func OpOsTerminalSizeGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	columns, rows := terminal.ScreenSizeGet()
+	columns, rows := prgrm.ProgramTerminal.ScreenSizeGet()
 	outputs[0].I32Set(prgrm, columns)
 	outputs[1].I32Set(prgrm, rows)
 }
 
 func OpOsTerminalClear(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	terminal.ScreenClear()
+	prgrm.ProgramTerminal.ScreenClear()
 }
 
 func OpOsTerminalCursorMove(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	terminal.ScreenCursorMove(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm))
+	prgrm.ProgramTerminal.ScreenCursorMove(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm))
 }
 
 func OpOsTerminalCursorVisibleSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	terminal.ScreenCursorVisibleSet(inputs[0].BoolGet(prgrm))
+	prgrm.ProgramTerminal.ScreenCursorVisibleSet(inputs[0].BoolGet(prgrm))
 }
 
 func OpOsTerminalStyleSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	terminal.ScreenStyleSet(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), inputs[2].I32Get(prgrm))
+	prgrm.ProgramTerminal.ScreenStyleSet(inputs[0].I32Get(prgrm), inputs[1].I32Get(prgrm), inputs[2].I32Get(prgrm))
 }
 
 func OpOsTerminalRawSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].BoolSet(prgrm, terminal.ScreenRawSet(inputs[0].BoolGet(prgrm)))
+	outputs[0].BoolSet(prgrm, prgrm.ProgramTerminal.ScreenRawSet(inputs[0].BoolGet(prgrm)))
 }
 
 func OpOsTerminalKeyRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, terminal.ScreenKeyRead())
+	outputs[0].I32Set(prgrm, prgrm.ProgramTerminal.ScreenKeyRead())
 }

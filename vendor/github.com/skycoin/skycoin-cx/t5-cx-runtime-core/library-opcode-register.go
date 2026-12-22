@@ -57,11 +57,12 @@ func ProgramMake() *ast.CXProgram {
 	}
 }
 
-// OpcodeLinked reports whether the core runs opcode code: LibraryCall,
-// which the loop runs, or an opcode with a handler outside t6-cx-library-graphics that the
-// build tags link. The core is built with the tags of cx, so cx can ask.
+// OpcodeLinked reports whether the core runs opcode code: LibraryCall or
+// FunctionValueCall, which the loop runs, or an opcode with a handler outside
+// t6-cx-library-graphics that the build tags link. The core is built with the
+// tags of cx, so cx can ask.
 func OpcodeLinked(code int) bool {
-	if code == opcodetable.OpLibraryCall {
+	if code == opcodetable.OpLibraryCall || code == opcodetable.OpFunctionValueCall {
 		return true
 	}
 	return opcodetable.OpcodeHandled(code) && opcodetable.OpcodeLinked(code) && opcodetable.OpcodeSignatureOf(code).OpcodeSignatureGroup != opcodetable.OpcodeGroupCxfx

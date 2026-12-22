@@ -5,8 +5,6 @@ package graphics
 import (
 	"unicode/utf8"
 
-	"github.com/skycoin/gltext"
-
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 
@@ -18,9 +16,9 @@ import (
 func loadTrueType(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue, fixedPipeline bool) {
 	fontIndex := int32(-1)
 	if file := fileopcodes.ValidFile(inputs[0].I32Get(prgrm)); file != nil {
-		if font, err := gltext.LoadTruetype(file,
-			inputs[1].I32Get(prgrm), rune(inputs[2].I32Get(prgrm)), rune(inputs[3].I32Get(prgrm)),
-			gltext.Direction(inputs[4].I32Get(prgrm)), fixedPipeline); err == nil {
+		if font, err := fontTrueTypeLoad(file,
+			inputs[1].I32Get(prgrm), inputs[2].I32Get(prgrm), inputs[3].I32Get(prgrm),
+			inputs[4].I32Get(prgrm), fixedPipeline); err == nil {
 			fontIndex = cxfxFontAdd(font)
 		}
 	}
@@ -58,14 +56,13 @@ func OpGltextNextGlyph(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 	text := ast.ProgramStringBytesRead(prgrm, &inputs[1])
 	index := int(inputs[2].I32Get(prgrm))
 	var runeValue rune = -1
-	var width int = -1
+	width := -1
 	var x, y, w, h, advance int
 	if index < len(text) {
 		runeValue, width = utf8.DecodeRune(text[index:])
-		g := font.Glyphs()[runeValue-font.Low()]
-		x, y, w, h, advance = g.X, g.Y, g.Width, g.Height, g.Advance
+		x, y, w, h, advance = fontGlyphGet(font, int(runeValue-font.Low()))
 	}
-	outputs[0].I32Set(prgrm, int32(runeValue-font.Low()))
+	outputs[0].I32Set(prgrm, runeValue-font.Low())
 	outputs[1].I32Set(prgrm, int32(width))
 	outputs[2].I32Set(prgrm, int32(x))
 	outputs[3].I32Set(prgrm, int32(y))
@@ -87,10 +84,10 @@ func OpGltextGlyphMetrics(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 }
 
 func OpGltextGlyphInfo(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	g := cxfxFontGet(inputs[0].I32Get(prgrm)).Glyphs()[inputs[1].I32Get(prgrm)]
-	outputs[0].I32Set(prgrm, int32(g.X))
-	outputs[1].I32Set(prgrm, int32(g.Y))
-	outputs[2].I32Set(prgrm, int32(g.Width))
-	outputs[3].I32Set(prgrm, int32(g.Height))
-	outputs[4].I32Set(prgrm, int32(g.Advance))
+	left, top, width, height, advance := fontGlyphGet(cxfxFontGet(inputs[0].I32Get(prgrm)), int(inputs[1].I32Get(prgrm)))
+	outputs[0].I32Set(prgrm, int32(left))
+	outputs[1].I32Set(prgrm, int32(top))
+	outputs[2].I32Set(prgrm, int32(width))
+	outputs[3].I32Set(prgrm, int32(height))
+	outputs[4].I32Set(prgrm, int32(advance))
 }

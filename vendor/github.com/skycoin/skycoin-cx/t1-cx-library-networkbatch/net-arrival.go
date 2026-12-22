@@ -19,8 +19,7 @@ type netArrival struct {
 // socket first. The closed check and the post happen under netMutex, which
 // netSocketClose takes to mark the socket, so a closed socket posts nothing.
 // Only a full channel makes the post wait, and then the quit channel decides.
-func netArrivalSend(socket *netSocket, arrival netArrival) bool {
-	s := &netState
+func (s *NetState) netArrivalSend(socket *netSocket, arrival netArrival) bool {
 	s.netMutex.Lock()
 	if socket.socketClosedByProgram {
 		s.netMutex.Unlock()
@@ -43,7 +42,7 @@ func netArrivalSend(socket *netSocket, arrival netArrival) bool {
 
 // netArrivalAdd makes arrival an entry, unless the program closed its socket.
 // The ring bytes of a data entry are freed at the next update.
-func netArrivalAdd(arrival netArrival) {
+func (s *NetState) netArrivalAdd(arrival netArrival) {
 	socket := arrival.arrivalSocket
 	if socket.socketClosedByProgram {
 		return
@@ -63,11 +62,11 @@ func netArrivalAdd(arrival netArrival) {
 		socket.socketVisibleBytes += int(arrival.arrivalSizeBytes)
 		if !socket.socketTouched {
 			socket.socketTouched = true
-			netState.netTouched[netState.netTouchedCount] = socket
-			netState.netTouchedCount++
+			s.netTouched[s.netTouchedCount] = socket
+			s.netTouchedCount++
 		}
 	case NetTriggerAccepted:
 		entry.entrySocket = arrival.arrivalAccepted
 	}
-	netEntryAdd(entry)
+	s.netEntryAdd(entry)
 }

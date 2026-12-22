@@ -39,6 +39,8 @@ var StopExitCodes = [StopCount]int32{
 	StopStrParseInvalid:          valuetypes.CXRuntimeError,
 	StopProgramExit:              valuetypes.CXSuccess,
 	StopProgramStopped:           valuetypes.CXRuntimeStopped,
+	StopOldLoopOperatorFault:     valuetypes.CXRuntimeError,
+	StopFunctionValueNil:         valuetypes.CXRuntimeError,
 }
 
 // StopDescriptions is what vm prints after the error string for each error
@@ -55,6 +57,8 @@ var StopDescriptions = [StopCount]StopDescriptionText{
 	StopNetReplayRecordMismatch:  "the net replay record has no such update, or one of its entries names a socket the program did not open",
 	StopHeapExhausted:            "out of memory",
 	StopStrParseInvalid:          StopDescriptionText(strconv.Itoa(valuetypes.CXRuntimeError)),
+	// The text of ast.RuntimeFunctionValueNil, which the old loop prints.
+	StopFunctionValueNil: "runtime error: call of a nil function value",
 }
 
 // Resumable reports whether the caller may Resume after stop.

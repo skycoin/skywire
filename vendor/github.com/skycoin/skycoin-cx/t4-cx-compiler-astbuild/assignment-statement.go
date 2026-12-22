@@ -441,7 +441,9 @@ func shortDeclarationAssignment(prgrm *ast.CXProgram, pkg *ast.CXPackage, toExpr
 			// then it's a literal
 			_, sym = ast.ArgumentMake(prgrm, toExpressionOutputTypeSig.NameGid, CurrentFile, LineNo)
 			sym.TypeSet(fromExpressionOutputArg.Type)
-			if len(fromExpressionOutputArg.Fields) > 0 {
+			// A function value, as h := p.f, takes its signature once ShortDeclarationComplete
+			// resolves the value (skycoin-cx#895).
+			if len(fromExpressionOutputArg.Fields) > 0 || fromExpressionOutputArg.Type == valuetypes.FUNC {
 				// x := f().y, which ShortDeclarationComplete types from the field.
 				sym.Type, sym.SizeBytes = valuetypes.IDENTIFIER, valuetypes.IDENTIFIER.Size()
 			} else if fromExpressionOutputArg.Type == valuetypes.STRUCT && fromExpressionOutputArg.StructType != nil {

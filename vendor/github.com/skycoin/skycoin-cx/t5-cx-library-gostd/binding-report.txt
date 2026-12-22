@@ -1,0 +1,185 @@
+# Written by t0-cx-tools-gobindings: for each Go package, the CX functions it
+# got, the Go functions it did not get and why, and the functions the test
+# does not call because Go panics for the sample inputs.
+
+math as sys/gomath: 67 bound, 0 skipped
+  bound: Abs Acos Acosh Asin Asinh Atan Atan2 Atanh Cbrt Ceil Copysign Cos Cosh Dim Erf Erfc Erfcinv Erfinv Exp Exp2 Expm1 FMA Float32bits Float32frombits Float64bits Float64frombits Floor Frexp Gamma Hypot Ilogb Inf IsInf IsNaN J0 J1 Jn Ldexp Lgamma Log Log10 Log1p Log2 Logb Max Min Mod Modf NaN Nextafter Nextafter32 Pow Pow10 Remainder Round RoundToEven Signbit Sin Sincos Sinh Sqrt Tan Tanh Trunc Y0 Y1 Yn
+
+strings as sys/gostrings: 74 bound, 8 skipped
+  bound: BuilderNew BuilderCap BuilderGrow BuilderLen BuilderReset BuilderString BuilderWrite BuilderWriteByte BuilderWriteRune BuilderWriteString Clone Compare Contains ContainsAny ContainsFunc ContainsRune Count Cut CutLast CutPrefix CutSuffix EqualFold Fields FieldsFunc HasPrefix HasSuffix Index IndexAny IndexByte IndexFunc IndexRune Join LastIndex LastIndexAny LastIndexByte LastIndexFunc Map NewReader NewReplacer ReaderLen ReaderRead ReaderReadAt ReaderReadByte ReaderReadRune ReaderReset ReaderSeek ReaderSize ReaderUnreadByte ReaderUnreadRune ReaderWriteTo Repeat Replace ReplaceAll ReplacerReplace ReplacerWriteString Split SplitAfter SplitAfterN SplitN Title ToLower ToTitle ToUpper ToValidUTF8 Trim TrimFunc TrimLeft TrimLeftFunc TrimPrefix TrimRight TrimRightFunc TrimSpace TrimSuffix WriterWrite
+  object references: Builder Reader Replacer io.Writer, freed with ReferenceRelease and counted with ReferenceCount
+  skipped FieldsFuncSeq: output iter.Seq[string]: a function output has no CX type, CX cannot hold a Go function
+  skipped FieldsSeq: output iter.Seq[string]: a function output has no CX type, CX cannot hold a Go function
+  skipped Lines: output iter.Seq[string]: a function output has no CX type, CX cannot hold a Go function
+  skipped SplitAfterSeq: output iter.Seq[string]: a function output has no CX type, CX cannot hold a Go function
+  skipped SplitSeq: output iter.Seq[string]: a function output has no CX type, CX cannot hold a Go function
+  skipped ToLowerSpecial: input unicode.SpecialCase: a slice of unicode.CaseRange has no CX type
+  skipped ToTitleSpecial: input unicode.SpecialCase: a slice of unicode.CaseRange has no CX type
+  skipped ToUpperSpecial: input unicode.SpecialCase: a slice of unicode.CaseRange has no CX type
+
+strconv as sys/gostrconv: 34 bound, 2 skipped
+  bound: AppendBool AppendFloat AppendInt AppendQuote AppendQuoteRune AppendQuoteRuneToASCII AppendQuoteRuneToGraphic AppendQuoteToASCII AppendQuoteToGraphic AppendUint Atoi CanBackquote ErrRangeError ErrSyntaxError FormatBool FormatFloat FormatInt FormatUint IsGraphic IsPrint Itoa ParseBool ParseFloat ParseInt ParseUint Quote QuoteRune QuoteRuneToASCII QuoteRuneToGraphic QuoteToASCII QuoteToGraphic QuotedPrefix Unquote UnquoteChar
+  skipped FormatComplex: input complex128: a complex128 has no CX type
+  skipped ParseComplex: output complex128: a complex128 has no CX type
+  not in the test, Go panics for the sample inputs: AppendFloat FormatFloat
+
+bytes as sys/gobytes: 90 bound, 9 skipped
+  bound: BufferAvailable BufferAvailableBuffer BufferBytes BufferCap BufferGrow BufferLen BufferNext BufferPeek BufferRead BufferReadByte BufferReadBytes BufferReadFrom BufferReadRune BufferReadString BufferReset BufferString BufferTruncate BufferUnreadByte BufferUnreadRune BufferWrite BufferWriteByte BufferWriteRune BufferWriteString BufferWriteTo Clone Compare Contains ContainsAny ContainsFunc ContainsRune Count Cut CutLast CutPrefix CutSuffix Equal EqualFold ErrTooLargeError Fields FieldsFunc HasPrefix HasSuffix Index IndexAny IndexByte IndexFunc IndexRune Join LastIndex LastIndexAny LastIndexByte LastIndexFunc Map NewBuffer NewBufferString NewReader ReaderLen ReaderRead ReaderReadAt ReaderReadByte ReaderReadRune ReaderReset ReaderSeek ReaderSize ReaderUnreadByte ReaderUnreadRune ReaderWriteTo Repeat Replace ReplaceAll Runes Split SplitAfter SplitAfterN SplitN Title ToLower ToTitle ToUpper ToValidUTF8 Trim TrimFunc TrimLeft TrimLeftFunc TrimPrefix TrimRight TrimRightFunc TrimSpace TrimSuffix WriterWrite
+  object references: Buffer Reader io.Reader io.Writer, freed with ReferenceRelease and counted with ReferenceCount
+  skipped FieldsFuncSeq: output iter.Seq[[]byte]: a function output has no CX type, CX cannot hold a Go function
+  skipped FieldsSeq: output iter.Seq[[]byte]: a function output has no CX type, CX cannot hold a Go function
+  skipped Lines: output iter.Seq[[]byte]: a function output has no CX type, CX cannot hold a Go function
+  skipped SplitAfterSeq: output iter.Seq[[]byte]: a function output has no CX type, CX cannot hold a Go function
+  skipped SplitSeq: output iter.Seq[[]byte]: a function output has no CX type, CX cannot hold a Go function
+  skipped ToLowerSpecial: input unicode.SpecialCase: a slice of unicode.CaseRange has no CX type
+  skipped ToTitleSpecial: input unicode.SpecialCase: a slice of unicode.CaseRange has no CX type
+  skipped ToUpperSpecial: input unicode.SpecialCase: a slice of unicode.CaseRange has no CX type
+  skipped io.Reader.Read: its CX name ReaderRead is taken
+
+unicode as sys/gounicode: 24 bound, 3 skipped
+  bound: AzeriCaseToLower AzeriCaseToTitle AzeriCaseToUpper IsControl IsDigit IsGraphic IsLetter IsLower IsMark IsNumber IsPrint IsPunct IsSpace IsSymbol IsTitle IsUpper SimpleFold To ToLower ToTitle ToUpper TurkishCaseToLower TurkishCaseToTitle TurkishCaseToUpper
+  skipped In: input []*RangeTable: a slice of *unicode.RangeTable has no CX type
+  skipped Is: input *RangeTable: a pointer has no CX type
+  skipped IsOneOf: input []*RangeTable: a slice of *unicode.RangeTable has no CX type
+
+sort as sys/gosort: 11 bound, 7 skipped
+  bound: Find Float64s Float64sAreSorted Ints IntsAreSorted Search SearchFloat64s SearchInts SearchStrings Strings StringsAreSorted
+  skipped IsSorted: input Interface: an interface has no CX type
+  skipped Reverse: input Interface: an interface has no CX type
+  skipped Slice: input any: an interface has no CX type
+  skipped SliceIsSorted: input any: an interface has no CX type
+  skipped SliceStable: input any: an interface has no CX type
+  skipped Sort: input Interface: an interface has no CX type
+  skipped Stable: input Interface: an interface has no CX type
+
+encoding/hex as sys/gohex: 18 bound, 0 skipped
+  bound: AppendDecode AppendEncode Decode DecodeString DecodedLen Dump Dumper Encode EncodeToString EncodedLen ErrLengthError InvalidByteErrorError NewDecoder NewEncoder ReaderRead WriterWrite WriteCloserClose WriteCloserWrite
+  object references: io.Reader io.Writer io.WriteCloser, freed with ReferenceRelease and counted with ReferenceCount
+
+encoding/base64 as sys/gobase64: 33 bound, 11 skipped
+  bound: CorruptInputErrorError RawStdEncodingAppendDecode RawStdEncodingAppendEncode RawStdEncodingDecode RawStdEncodingDecodeString RawStdEncodingDecodedLen RawStdEncodingEncode RawStdEncodingEncodeToString RawStdEncodingEncodedLen RawURLEncodingAppendDecode RawURLEncodingAppendEncode RawURLEncodingDecode RawURLEncodingDecodeString RawURLEncodingDecodedLen RawURLEncodingEncode RawURLEncodingEncodeToString RawURLEncodingEncodedLen StdEncodingAppendDecode StdEncodingAppendEncode StdEncodingDecode StdEncodingDecodeString StdEncodingDecodedLen StdEncodingEncode StdEncodingEncodeToString StdEncodingEncodedLen URLEncodingAppendDecode URLEncodingAppendEncode URLEncodingDecode URLEncodingDecodeString URLEncodingDecodedLen URLEncodingEncode URLEncodingEncodeToString URLEncodingEncodedLen
+  skipped NewDecoder: input *Encoding: a pointer has no CX type
+  skipped NewEncoder: input *Encoding: a pointer has no CX type
+  skipped NewEncoding: output *Encoding: a pointer has no CX type
+  skipped RawStdEncoding.Strict: output *Encoding: a pointer has no CX type
+  skipped RawStdEncoding.WithPadding: output *Encoding: a pointer has no CX type
+  skipped RawURLEncoding.Strict: output *Encoding: a pointer has no CX type
+  skipped RawURLEncoding.WithPadding: output *Encoding: a pointer has no CX type
+  skipped StdEncoding.Strict: output *Encoding: a pointer has no CX type
+  skipped StdEncoding.WithPadding: output *Encoding: a pointer has no CX type
+  skipped URLEncoding.Strict: output *Encoding: a pointer has no CX type
+  skipped URLEncoding.WithPadding: output *Encoding: a pointer has no CX type
+
+hash/crc32 as sys/gocrc32: 13 bound, 0 skipped
+  bound: Checksum ChecksumIEEE IEEETable MakeTable New NewIEEE Update Hash32BlockSize Hash32Reset Hash32Size Hash32Sum Hash32Sum32 Hash32Write
+  object references: Table hash.Hash32, freed with ReferenceRelease and counted with ReferenceCount
+
+time as sys/gotime: 66 bound, 18 skipped
+  bound: Date DurationAbs DurationHours DurationMicroseconds DurationMilliseconds DurationMinutes DurationNanoseconds DurationRound DurationSeconds DurationString DurationTruncate FixedZone LocationString MonthString Parse ParseDuration ParseInLocation TimeAdd TimeAddDate TimeAfter TimeAppendBinary TimeAppendFormat TimeAppendText TimeBefore TimeClock TimeCompare TimeDate TimeDay TimeEqual TimeFormat TimeGoString TimeGobDecode TimeGobEncode TimeHour TimeISOWeek TimeIn TimeIsDST TimeIsZero TimeLocation TimeMarshalBinary TimeMarshalJSON TimeMarshalText TimeMinute TimeMonth TimeNanosecond TimeRound TimeSecond TimeString TimeSub TimeTruncate TimeUTC TimeUnix TimeUnixMicro TimeUnixMilli TimeUnixNano TimeUnmarshalBinary TimeUnmarshalJSON TimeUnmarshalText TimeWeekday TimeYear TimeYearDay TimeZone TimeZoneBounds UTC UTCString WeekdayString
+  object references: Time Location, freed with ReferenceRelease and counted with ReferenceCount
+  skipped After: left out by the package list, it reads the host
+  skipped AfterFunc: left out by the package list, it reads the host
+  skipped LoadLocation: left out by the package list, it reads the host
+  skipped LoadLocationFromTZData: left out by the package list, it reads the host
+  skipped Local: left out by the package list, it reads the host
+  skipped NewTicker: left out by the package list, it reads the host
+  skipped NewTimer: left out by the package list, it reads the host
+  skipped Now: left out by the package list, it reads the host
+  skipped Since: left out by the package list, it reads the host
+  skipped Sleep: left out by the package list, it reads the host
+  skipped Tick: left out by the package list, it reads the host
+  skipped Ticker: left out by the package list, it reads the host
+  skipped Time.Local: left out by the package list, it reads the host
+  skipped Timer: left out by the package list, it reads the host
+  skipped Unix: left out by the package list, it reads the host
+  skipped UnixMicro: left out by the package list, it reads the host
+  skipped UnixMilli: left out by the package list, it reads the host
+  skipped Until: left out by the package list, it reads the host
+
+unicode/utf8 as sys/goutf8: 15 bound, 0 skipped
+  bound: AppendRune DecodeLastRune DecodeLastRuneInString DecodeRune DecodeRuneInString EncodeRune FullRune FullRuneInString RuneCount RuneCountInString RuneLen RuneStart Valid ValidRune ValidString
+
+unicode/utf16 as sys/goutf16: 7 bound, 0 skipped
+  bound: AppendRune Decode DecodeRune Encode EncodeRune IsSurrogate RuneLen
+
+path as sys/gopath: 9 bound, 0 skipped
+  bound: Base Clean Dir ErrBadPatternError Ext IsAbs Join Match Split
+
+math/bits as sys/gobits: 49 bound, 0 skipped
+  bound: Add Add32 Add64 Div Div32 Div64 LeadingZeros LeadingZeros16 LeadingZeros32 LeadingZeros64 LeadingZeros8 Len Len16 Len32 Len64 Len8 Mul Mul32 Mul64 OnesCount OnesCount16 OnesCount32 OnesCount64 OnesCount8 Rem Rem32 Rem64 Reverse Reverse16 Reverse32 Reverse64 Reverse8 ReverseBytes ReverseBytes16 ReverseBytes32 ReverseBytes64 RotateLeft RotateLeft16 RotateLeft32 RotateLeft64 RotateLeft8 Sub Sub32 Sub64 TrailingZeros TrailingZeros16 TrailingZeros32 TrailingZeros64 TrailingZeros8
+  not in the test, Go panics for the sample inputs: Div Div32 Div64
+
+html as sys/gohtml: 2 bound, 0 skipped
+  bound: EscapeString UnescapeString
+
+hash/fnv as sys/gofnv: 23 bound, 0 skipped
+  bound: New128 New128a New32 New32a New64 New64a Hash32BlockSize Hash32Reset Hash32Size Hash32Sum Hash32Sum32 Hash32Write Hash64BlockSize Hash64Reset Hash64Size Hash64Sum Hash64Sum64 Hash64Write HashBlockSize HashReset HashSize HashSum HashWrite
+  object references: hash.Hash32 hash.Hash64 hash.Hash, freed with ReferenceRelease and counted with ReferenceCount
+
+hash/adler32 as sys/goadler32: 8 bound, 0 skipped
+  bound: Checksum New Hash32BlockSize Hash32Reset Hash32Size Hash32Sum Hash32Sum32 Hash32Write
+  object references: hash.Hash32, freed with ReferenceRelease and counted with ReferenceCount
+
+hash/crc64 as sys/gocrc64: 10 bound, 0 skipped
+  bound: Checksum MakeTable New Update Hash64BlockSize Hash64Reset Hash64Size Hash64Sum Hash64Sum64 Hash64Write
+  object references: Table hash.Hash64, freed with ReferenceRelease and counted with ReferenceCount
+
+crypto/sha256 as sys/gosha256: 9 bound, 0 skipped
+  bound: New New224 Sum224 Sum256 HashBlockSize HashReset HashSize HashSum HashWrite
+  object references: hash.Hash, freed with ReferenceRelease and counted with ReferenceCount
+
+crypto/sha1 as sys/gosha1: 7 bound, 0 skipped
+  bound: New Sum HashBlockSize HashReset HashSize HashSum HashWrite
+  object references: hash.Hash, freed with ReferenceRelease and counted with ReferenceCount
+
+crypto/sha512 as sys/gosha512: 13 bound, 0 skipped
+  bound: New New384 New512_224 New512_256 Sum384 Sum512 Sum512_224 Sum512_256 HashBlockSize HashReset HashSize HashSum HashWrite
+  object references: hash.Hash, freed with ReferenceRelease and counted with ReferenceCount
+
+crypto/md5 as sys/gomd5: 7 bound, 0 skipped
+  bound: New Sum HashBlockSize HashReset HashSize HashSum HashWrite
+  object references: hash.Hash, freed with ReferenceRelease and counted with ReferenceCount
+
+encoding/binary as sys/gobinary: 33 bound, 7 skipped
+  bound: AppendUvarint AppendVarint BigEndianAppendUint16 BigEndianAppendUint32 BigEndianAppendUint64 BigEndianGoString BigEndianPutUint16 BigEndianPutUint32 BigEndianPutUint64 BigEndianString BigEndianUint16 BigEndianUint32 BigEndianUint64 LittleEndianAppendUint16 LittleEndianAppendUint32 LittleEndianAppendUint64 LittleEndianGoString LittleEndianPutUint16 LittleEndianPutUint32 LittleEndianPutUint64 LittleEndianString LittleEndianUint16 LittleEndianUint32 LittleEndianUint64 PutUvarint PutVarint ReadUvarint ReadVarint Uvarint Varint ReaderRead WriterWrite ByteReaderReadByte
+  object references: io.Reader io.Writer io.ByteReader, freed with ReferenceRelease and counted with ReferenceCount
+  skipped Append: input ByteOrder: an interface has no CX type
+  skipped Decode: input ByteOrder: an interface has no CX type
+  skipped Encode: input ByteOrder: an interface has no CX type
+  skipped NativeEndian: left out by the package list, it reads the host
+  skipped Read: input ByteOrder: an interface has no CX type
+  skipped Size: input any: an interface has no CX type
+  skipped Write: input ByteOrder: an interface has no CX type
+
+container/list as sys/golist: 21 bound, 0 skipped
+  bound: ElementNew ElementNext ElementPrev ElementValue ElementValueSet ListBack ListFront ListInit ListInsertAfter ListInsertBefore ListLen ListMoveAfter ListMoveBefore ListMoveToBack ListMoveToFront ListPushBack ListPushBackList ListPushFront ListPushFrontList ListRemove New
+  object references: List Element, freed with ReferenceRelease and counted with ReferenceCount
+
+io as sys/goio: 19 bound, 6 skipped
+  bound: Copy CopyBuffer CopyN Discard DiscardWrite EOFError ErrClosedPipeError ErrNoProgressError ErrShortBufferError ErrShortWriteError ErrUnexpectedEOFError LimitReader ReadAll ReadAtLeast ReadFull TeeReader WriteString ReaderRead WriterWrite
+  object references: Reader Writer, freed with ReferenceRelease and counted with ReferenceCount
+  skipped MultiReader: input []Reader: a slice of io.Reader has no CX type
+  skipped MultiWriter: input []Writer: a slice of io.Writer has no CX type
+  skipped NewOffsetWriter: input WriterAt: an interface has no CX type
+  skipped NewSectionReader: input ReaderAt: an interface has no CX type
+  skipped NopCloser: output ReadCloser: an interface has no CX type
+  skipped Pipe: output *PipeReader: a pointer has no CX type
+
+bufio as sys/gobufio: 49 bound, 4 skipped
+  bound: ErrAdvanceTooFarError ErrBadReadCountError ErrBufferFullError ErrFinalTokenError ErrInvalidUnreadByteError ErrInvalidUnreadRuneError ErrNegativeAdvanceError ErrNegativeCountError ErrTooLongError NewReader NewReaderSize NewScanner NewWriter NewWriterSize ReaderBuffered ReaderDiscard ReaderPeek ReaderRead ReaderReadByte ReaderReadBytes ReaderReadLine ReaderReadRune ReaderReadSlice ReaderReadString ReaderReset ReaderSize ReaderUnreadByte ReaderUnreadRune ReaderWriteTo ScanBytes ScanLines ScanRunes ScanWords ScannerBuffer ScannerBytes ScannerErr ScannerScan ScannerText WriterAvailable WriterAvailableBuffer WriterBuffered WriterFlush WriterReadFrom WriterReset WriterSize WriterWrite WriterWriteByte WriterWriteRune WriterWriteString
+  object references: Reader Writer Scanner io.Reader io.Writer, freed with ReferenceRelease and counted with ReferenceCount
+  skipped NewReadWriter: output *ReadWriter: a pointer has no CX type
+  skipped Scanner.Split: input SplitFunc: a function value of more than one result is not bound yet
+  skipped io.Reader.Read: its CX name ReaderRead is taken
+  skipped io.Writer.Write: its CX name WriterWrite is taken
+
+compress/gzip as sys/gogzip: 13 bound, 2 skipped
+  bound: ErrChecksumError ErrHeaderError NewReader NewWriter NewWriterLevel ReaderClose ReaderMultistream ReaderRead ReaderReset WriterClose WriterFlush WriterReset WriterWrite
+  object references: Reader Writer io.Reader io.Writer, freed with ReferenceRelease and counted with ReferenceCount
+  skipped io.Reader.Read: its CX name ReaderRead is taken
+  skipped io.Writer.Write: its CX name WriterWrite is taken
+
+compress/flate as sys/goflate: 13 bound, 1 skipped
+  bound: CorruptInputErrorError InternalErrorError NewReader NewReaderDict NewWriter NewWriterDict WriterClose WriterFlush WriterReset WriterWrite ReaderRead ReadCloserClose ReadCloserRead
+  object references: Writer io.Reader io.Writer io.ReadCloser, freed with ReferenceRelease and counted with ReferenceCount
+  skipped io.Writer.Write: its CX name WriterWrite is taken

@@ -23,7 +23,7 @@ var ScopeGlobalsInitializer bool
 // whose header the parser just read.
 func ScopeGlobalsBegin(fnIdx ast.CXFunctionGid) {
 	fn := AST.CxIrState.CXFunctionMng.CXFunctionGet(fnIdx)
-	scopeGlobals = scopeGlobalsState{function: fnIdx, active: !ScopeGlobalsInitializer, maskingWarning: importScopedDirectiveMasking(fn.FileName, fn.FileLine)}
+	scopeGlobals = scopeGlobalsState{function: fnIdx, active: !ScopeGlobalsInitializer, maskingWarning: importScopedDirectiveMasking(fn.FileName, fn.FileLine), errorCountBegin: AST.CXProgramCompileErrorCount()}
 	importScopedBegin()
 }
 
@@ -125,12 +125,14 @@ func scopeGlobalsUse(prgrm *ast.CXProgram, symPkg *ast.CXPackage, ident stringpo
 }
 
 // scopeGlobalsEnd reports the declared globals the function did not use and
-// ends its global statements.
+// ends its global statements. After an error in the body it reports none,
+// as an expression that failed may hold the use.
 func scopeGlobalsEnd(prgrm *ast.CXProgram) {
 	if scopeGlobals.checking {
 		fn := prgrm.CxIrState.CXFunctionMng.CXFunctionGet(scopeGlobals.function)
+		bodyFailed := prgrm.CXProgramCompileErrorCount() != scopeGlobals.errorCountBegin
 		for _, declaration := range scopeGlobals.declarations {
-			if !declaration.used {
+			if !declaration.used && !bodyFailed {
 				prgrm.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeGlobalDeclaredUnused, fn.FileName, declaration.globalName.Line, declaration.globalName.Column, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(prgrm, scopeGlobalNameText(prgrm, declaration.globalName)), int64(fn.NameGid)})
 			}
 		}

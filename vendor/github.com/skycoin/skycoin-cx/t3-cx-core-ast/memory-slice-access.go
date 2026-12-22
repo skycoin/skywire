@@ -46,10 +46,17 @@ func SliceOffsetGet(prgrm *CXProgram, fp valuetypes.Pointer, argTypeSig *CXTypeS
 	return valuetypes.InvalidPointer
 }
 
-// SliceHeaderGet ...
+// SliceHeaderGet returns the capacity and length of the slice object at
+// offset. A slice outside program memory, which only a damaged state or
+// image holds, raises RuntimeAddressInvalid and reads as empty.
 func SliceHeaderGet(prgrm *CXProgram, offset valuetypes.Pointer) []byte {
 	if offset > 0 && offset.Valid() {
-		return prgrm.Memory[offset+valuetypes.ObjectHeaderSizeBytes : offset+valuetypes.ObjectHeaderSizeBytes+opcodetable.SliceHeaderSizeBytes]
+		end := uint64(offset) + uint64(valuetypes.ObjectHeaderSizeBytes+opcodetable.SliceHeaderSizeBytes)
+		if end > uint64(len(prgrm.Memory)) {
+			RuntimeFaultRaise(prgrm, RuntimeAddressInvalid{})
+			return make([]byte, opcodetable.SliceHeaderSizeBytes)
+		}
+		return prgrm.Memory[offset+valuetypes.ObjectHeaderSizeBytes : end]
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package ast
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	objmodel "github.com/skycoin/skycoin-cx/t1-cx-core-objmodel"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	//"fmt"
 )
@@ -134,24 +135,21 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 			inputValue.SizeBytes = code.Size()
 			inputValue.Offset = frameAddress(prgrm, fp, inputTypeSignature.Offset)
 			inputValue.Type = code
+		} else if inputTypeSignature.Type == TypeCXArgumentDeprecate {
+			// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
+			// Now an arena getter, site S0106.
+			input := prgrm.CXArgFromArrayGet(CXArgumentIndex(inputTypeSignature.Meta))
+			// What SizeGet and FinalOffsetGet give, with one lookup of the argument.
+			inputValue.SizeBytes = ArgSizeGet(prgrm, input)
+			inputValue.Offset = FinalOffsetGet(prgrm, fp, input, inputTypeSignature)
+			inputValue.Type = input.Type
+			if input.Type == valuetypes.POINTER {
+				inputValue.Type = input.PointerTargetType
+			}
 		} else {
 			inputValue.SizeBytes = inputTypeSignature.SizeGet(prgrm, false)
-			offset := FinalOffsetGet(prgrm, fp, nil, inputTypeSignature)
-			inputValue.Offset = offset
-
-			var input *CXArgument
-			if inputTypeSignature.Type == TypeCXArgumentDeprecate {
-				// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
-				// Now an arena getter, site S0106.
-				input = prgrm.CXArgFromArrayGet(CXArgumentIndex(inputTypeSignature.Meta))
-
-				inputValue.Type = input.Type
-				if input.Type == valuetypes.POINTER {
-					inputValue.Type = input.PointerTargetType
-				}
-			} else {
-				inputValue.Type = inputTypeSignature.TypeGet(prgrm)
-			}
+			inputValue.Offset = FinalOffsetGet(prgrm, fp, nil, inputTypeSignature)
+			inputValue.Type = inputTypeSignature.TypeGet(prgrm)
 		}
 
 		inputValue.FramePointer = fp
@@ -172,24 +170,20 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 			inputValue.SizeBytes = code.Size()
 			inputValue.Offset = frameAddress(prgrm, fp, outputTypeSignature.Offset)
 			inputValue.Type = code
+		} else if outputTypeSignature.Type == TypeCXArgumentDeprecate {
+			// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
+			// Now an arena getter, site S0109.
+			output := prgrm.CXArgFromArrayGet(CXArgumentIndex(outputTypeSignature.Meta))
+			inputValue.SizeBytes = ArgSizeGet(prgrm, output)
+			inputValue.Offset = FinalOffsetGet(prgrm, fp, output, outputTypeSignature)
+			inputValue.Type = output.Type
+			if output.Type == valuetypes.POINTER {
+				inputValue.Type = output.PointerTargetType
+			}
 		} else {
 			inputValue.SizeBytes = outputTypeSignature.SizeGet(prgrm, false)
-			offset := FinalOffsetGet(prgrm, fp, nil, outputTypeSignature)
-			inputValue.Offset = offset
-
-			var output *CXArgument
-			if outputTypeSignature.Type == TypeCXArgumentDeprecate {
-				// OBJMODEL: state.CXArgumentMng.CXArgumentGet(gid), phase 5 #327.
-				// Now an arena getter, site S0109.
-				output = prgrm.CXArgFromArrayGet(CXArgumentIndex(outputTypeSignature.Meta))
-
-				inputValue.Type = output.Type
-				if output.Type == valuetypes.POINTER {
-					inputValue.Type = output.PointerTargetType
-				}
-			} else {
-				inputValue.Type = outputTypeSignature.TypeGet(prgrm)
-			}
+			inputValue.Offset = FinalOffsetGet(prgrm, fp, nil, outputTypeSignature)
+			inputValue.Type = outputTypeSignature.TypeGet(prgrm)
 		}
 
 		inputValue.FramePointer = fp
@@ -218,14 +212,14 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 	return nil
 }
 
-func stepCallRun(prgrm *CXProgram, cxAtomicOp *CXAtomicOperator, callee *CXFunction, fp valuetypes.Pointer) error {
+func stepCallRun(prgrm *CXProgram, inputs []CXTypeSignatureIndex, calleeGid CXFunctionGid, callee *CXFunction, fp valuetypes.Pointer) error {
 	//TODO: Is this only called for user defined functions?
 	/*
 	   It was not a native, so we need to create another call
 	   with the current expression's operator
 	*/
 	newFP := prgrm.Stack.Pointer
-	if !callPushCheck(prgrm, callee) {
+	if !CallPushCheck(prgrm, callee) {
 		return nil
 	}
 
@@ -236,7 +230,7 @@ func stepCallRun(prgrm *CXProgram, cxAtomicOp *CXAtomicOperator, callee *CXFunct
 	}
 
 	newCallOperatorInputs := callee.InputsGet(prgrm)
-	for i, inputIdx := range cxAtomicOp.InputsGet(prgrm) {
+	for i, inputIdx := range inputs {
 		// OBJMODEL: state.CXTypeSignatureMng.CXTypeSignatureGet(gid), phase 5 #332.
 		// Now an arena getter, site S0112.
 		input := prgrm.CXTypeSignatureFromArrayGet(inputIdx)
@@ -278,13 +272,13 @@ func stepCallRun(prgrm *CXProgram, cxAtomicOp *CXAtomicOperator, callee *CXFunct
 	if prgrm.RuntimeFaultRaised() {
 		return nil
 	}
-	callPush(prgrm, cxAtomicOp.Callee, callee)
+	callPush(prgrm, calleeGid, callee)
 	return nil
 }
 
-// callPushCheck is false, with a stack overflow raised, when a call of
+// CallPushCheck is false, with a stack overflow raised, when a call of
 // operator does not fit in the call stack or the stack. The caller stays the current call.
-func callPushCheck(prgrm *CXProgram, operator *CXFunction) bool {
+func CallPushCheck(prgrm *CXProgram, operator *CXFunction) bool {
 	if prgrm.CallStackTop+1 >= opcodetable.CallStackFrameCount || prgrm.Stack.Pointer+operator.FrameSizeBytes > prgrm.ProgramStackSizeOf() {
 		RuntimeFaultStackOverflowRaise(prgrm)
 		return false
@@ -293,9 +287,9 @@ func callPushCheck(prgrm *CXProgram, operator *CXFunction) bool {
 }
 
 // callPush makes operator, the function gid names, the current call, with its
-// frame at the stack pointer, after callPushCheck.
+// frame at the stack pointer, after CallPushCheck.
 func callPush(prgrm *CXProgram, gid CXFunctionGid, operator *CXFunction) {
-	if !callPushCheck(prgrm, operator) {
+	if !CallPushCheck(prgrm, operator) {
 		return
 	}
 	prgrm.CallStackTop++
@@ -366,6 +360,8 @@ func (call *CXCall) Call(prgrm *CXProgram, fn *CXFunction, inputScratch *[]CXVal
 		}
 
 		call.ExpressionIndex++
+	} else if callee.BuiltIn() && callee.Opcode == opcodetable.OpFunctionValueCall {
+		return stepFunctionValueCallRun(prgrm, cxAtomicOp, fp)
 	} else if callee.BuiltIn() {
 		//TODO: SLICES ARE NON ATOMIC
 		err := stepNativeRun(prgrm, expr, cxAtomicOp, callee, inputScratch, outputScratch, fp)
@@ -379,11 +375,47 @@ func (call *CXCall) Call(prgrm *CXProgram, fn *CXFunction, inputScratch *[]CXVal
 		call.ExpressionIndex++
 	} else {
 		//NON-ATOMIC OPERATOR
-		err := stepCallRun(prgrm, cxAtomicOp, callee, fp)
+		err := stepCallRun(prgrm, cxAtomicOp.InputsGet(prgrm), cxAtomicOp.Callee, callee, fp)
 		if err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// stepFunctionValueCallRun runs f(x) for a function value f, the first input
+// of cxAtomicOp, by calling the function whose CXFunctionGid f holds with
+// the other inputs (skycoin-cx#895). The return step writes the results to
+// the outputs of cxAtomicOp as for any call.
+func stepFunctionValueCallRun(prgrm *CXProgram, cxAtomicOp *CXAtomicOperator, fp valuetypes.Pointer) error {
+	inputs := cxAtomicOp.InputsGet(prgrm)
+	valueOffset := FinalOffsetGet(prgrm, fp, nil, prgrm.CXTypeSignatureFromArrayGet(inputs[0]))
+	if prgrm.RuntimeFaultRaised() {
+		return nil
+	}
+	calleeGid := CXFunctionGid(valuetypes.I64Read(prgrm.Memory, valueOffset))
+	callee := FunctionValueTarget(prgrm, calleeGid)
+	if callee == nil {
+		RuntimeFaultRaise(prgrm, RuntimeFunctionValueNil{})
+		return nil
+	}
+	return stepCallRun(prgrm, inputs[1:], calleeGid, callee, fp)
+}
+
+// FunctionValueTarget returns the CX function a function value holding gid
+// calls, or nil for 0 or a gid that names no CX function.
+func FunctionValueTarget(prgrm *CXProgram, gid CXFunctionGid) *CXFunction {
+	functionArena := &prgrm.CxIrState.CXFunctionMng
+	index := objmodel.GidIndex(int64(gid))
+	// The test of CXFunctionGet, which reports a failure instead.
+	if gid == CXFunctionGidNil || objmodel.GidTypeTag(int64(gid)) != CXFunctionGidTypeTag || uint64(index) >= uint64(len(functionArena.CXFunctionMngLive)) ||
+		!functionArena.CXFunctionMngLive[index] || functionArena.CXFunctionMngGenerations[index] != objmodel.GidGeneration(int64(gid)) {
+		return nil
+	}
+	target := functionArena.CXFunctionMngSlot(index)
+	if target.BuiltIn() {
+		return nil
+	}
+	return target
 }

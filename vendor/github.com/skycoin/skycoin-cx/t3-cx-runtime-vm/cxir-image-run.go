@@ -27,6 +27,10 @@ func (machine *Machine) cxirRun() Stop {
 	}
 	child := &runner.imageRunnerMachine
 	child.MachineStopRequested = machine.MachineStopRequested
+	child.MachineTerminal = machine.MachineTerminal
+	child.MachineNet = machine.MachineNet
+	child.MachineHeapFreeRatioMinimum = machine.MachineHeapFreeRatioMinimum
+	child.MachineHeapFreeRatioMaximum = machine.MachineHeapFreeRatioMaximum
 	child.MachineOutput = machine.MachineOutput
 	stop, done, code := runner.imageRunnerResume()
 	machine.MachineOutput = child.MachineOutput

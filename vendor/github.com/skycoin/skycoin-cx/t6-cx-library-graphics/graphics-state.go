@@ -6,8 +6,7 @@ import (
 	"image/gif"
 	"runtime"
 
-	"github.com/go-gl/glfw/v3.3/glfw"
-	"github.com/skycoin/gltext"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-glfw"
 
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
@@ -18,7 +17,7 @@ import (
 // one state, see #432.
 type State struct {
 	CxfxWindowTable        [WindowCountMax]*glfw.Window
-	CxfxFontTable          [FontCountMax]*gltext.Font
+	CxfxFontTable          [FontCountMax]*Font
 	CxfxTexturePixelsTable [TexturePixelsCountMax]TexturePixels
 	CxfxGifTable           [GifCountMax]*gif.GIF
 

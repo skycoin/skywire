@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"image/gif"
 
-	"github.com/go-gl/glfw/v3.3/glfw"
-	"github.com/skycoin/gltext"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-glfw"
 
 	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
@@ -64,24 +63,6 @@ func cxfxWindowAdd(window *glfw.Window) int32 {
 		}
 	}
 	cxfxTableFullAssertFailure(CxfxTableKindWindow, WindowCountMax)
-	return -1
-}
-
-func cxfxFontGet(fontIndex int32) *gltext.Font {
-	if uint32(fontIndex) >= FontCountMax || cxfxState.CxfxFontTable[fontIndex] == nil {
-		cxfxTableIndexAssertFailure(CxfxTableKindFont, fontIndex)
-	}
-	return cxfxState.CxfxFontTable[fontIndex]
-}
-
-func cxfxFontAdd(font *gltext.Font) int32 {
-	for fontIndex := range cxfxState.CxfxFontTable {
-		if cxfxState.CxfxFontTable[fontIndex] == nil {
-			cxfxState.CxfxFontTable[fontIndex] = font
-			return int32(fontIndex)
-		}
-	}
-	cxfxTableFullAssertFailure(CxfxTableKindFont, FontCountMax)
 	return -1
 }
 

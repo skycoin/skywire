@@ -35,6 +35,20 @@ const ExecutorOutputSizeBytes = 64 << 10
 // it returns why not.
 func ExecutorLower(prgrm *ast.CXProgram) (image ir.Image, failures []lower.Failure, outside ExecutorVmRefusalText) {
 	image, failures = lower.Program(prgrm)
+	return executorLowerCheck(prgrm, image, failures)
+}
+
+// ExecutorLowerWithOldLoopOperators is ExecutorLower for a run of prgrm in
+// this process, with lower.ProgramWithOldLoopOperators. The image may run
+// operators of prgrm on the old loop, so only ExecutorVmRunMachine with prgrm
+// runs it.
+func ExecutorLowerWithOldLoopOperators(prgrm *ast.CXProgram) (image ir.Image, failures []lower.Failure, outside ExecutorVmRefusalText) {
+	image, failures = lower.ProgramWithOldLoopOperators(prgrm)
+	return executorLowerCheck(prgrm, image, failures)
+}
+
+// executorLowerCheck is the check of ExecutorLower on a lowered image.
+func executorLowerCheck(prgrm *ast.CXProgram, image ir.Image, failures []lower.Failure) (ir.Image, []lower.Failure, ExecutorVmRefusalText) {
 	switch {
 	case len(failures) > 0:
 		return image, failures, executorFailureDescribe(prgrm, failures[0])
@@ -95,13 +109,18 @@ func ExecutorVmRunMachine(prgrm *ast.CXProgram, machine *vm.Machine) int32 {
 	machine.Reset()
 	machine.MachineHostProvider = prgrm.ProgramHostProviderOf()
 	machine.MachineStopRequested = &prgrm.ProgramStopRequested
+	machine.MachineTerminal = &prgrm.ProgramTerminal
+	machine.MachineNet = prgrm.ProgramNet
 	machine.MachineHeapFreeRatioMinimum = prgrm.ProgramHeapFreeRatioMinimumOf()
 	machine.MachineHeapFreeRatioMaximum = prgrm.ProgramHeapFreeRatioMaximumOf()
 	if machine.MachineExtensionCall == nil {
-		machine.MachineExtensionCall = ast.ExtensionVmCall
+		machine.MachineExtensionCall = prgrm.ProgramExtensionVmCall
 	}
 	if machine.MachineProgramRun == nil {
 		machine.MachineProgramRun = vm.ProgramRunner(prgrm.ProgramOsprocRun)
+	}
+	if machine.MachineOldLoopOperatorRun == nil && image.ImageHeapSizeBytes != 0 {
+		machine.MachineOldLoopOperatorRun = executorOldLoopOperatorRunner(prgrm)
 	}
 	if image.ImageHeapSizeBytes != 0 && machine.MachineHeapCollector == nil {
 		heapStart := ir.ImageDataEnd(image)
@@ -171,6 +190,9 @@ func executorVmRunEntry(prgrm *ast.CXProgram, machine *vm.Machine, writer *outpu
 			return valuetypes.CXRuntimeStopped, true
 		case stop == vm.StopTestFailed:
 			printer.VmTestFailureWrite(prgrm.ProgramStdoutWriterOf(), machine)
+		case stop == vm.StopOldLoopOperatorFault:
+			printer.VmErrorPrint(prgrm, machine, stop)
+			return int32(prgrm.RuntimeError.RuntimeErrorRecordCode), false
 		case !vm.Resumable(stop):
 			printer.VmErrorPrint(prgrm, machine, stop)
 			return vm.StopExitCodes[stop], false

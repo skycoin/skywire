@@ -77,6 +77,9 @@ func Deserialize(b []byte, codec SerializeCodec) (*CXProgram, error) {
 	if decoder.serializeDecoderError == nil {
 		deserializeReferencesCheck(prgrm, &decoder)
 	}
+	if decoder.serializeDecoderError == nil {
+		deserializeHeapCheck(prgrm, &decoder)
+	}
 	if decoder.serializeDecoderError != nil {
 		return nil, decoder.serializeDecoderError
 	}
@@ -326,8 +329,13 @@ func deserializeMng[Element any](decoder *serializeDecoder, subject serializeNam
 	slots.serializeMngSlotsLive = make([]bool, capacity)
 	live := uint64(0)
 	for index := uint64(0); index < next && decoder.serializeDecoderError == nil; index++ {
-		slots.serializeMngSlotsGenerations[index] = decoder.serializeDecoderUint32()
+		generation := decoder.serializeDecoderUint32()
+		slots.serializeMngSlotsGenerations[index] = generation
 		if decoder.serializeDecoderBool() {
+			if generation < objmodel.GidGenerationFirst || generation >= objmodel.GidGenerationLast {
+				decoder.serializeDecoderFailNamed(serializeFailureMngGeneration, subject, index, generation)
+				return nil, slots
+			}
 			slots.serializeMngSlotsLive[index] = true
 			live++
 			objectDecode(&objects[index])
@@ -551,12 +559,17 @@ func deserializeStringGid(decoder *serializeDecoder, pool *stringpool.StringPool
 	if gid == int64(stringpool.StringGidNil) {
 		return stringpool.StringGidNil
 	}
-	if objmodel.GidTypeTag(gid) != stringpool.StringGidTypeTag || objmodel.GidGeneration(gid) != objmodel.GidGenerationFirst ||
-		uint64(objmodel.GidIndex(gid)) >= uint64(pool.StringPoolLen()) {
+	if !serializeStringGidValid(pool, gid) {
 		decoder.serializeDecoderFailWith(serializeFailureStringGid, gid)
 		return stringpool.StringGidNil
 	}
 	return stringpool.StringGid(gid)
+}
+
+// serializeStringGidValid is true when gid names a string of pool.
+func serializeStringGidValid(pool *stringpool.StringPool, gid int64) bool {
+	return objmodel.GidTypeTag(gid) == stringpool.StringGidTypeTag && objmodel.GidGeneration(gid) == objmodel.GidGenerationFirst &&
+		uint64(objmodel.GidIndex(gid)) < uint64(pool.StringPoolLen())
 }
 
 // ----------------------------------------------------------------
@@ -1162,7 +1175,10 @@ func deserializeMemory(prgrm *CXProgram, decoder *serializeDecoder) {
 	}
 	first := decoder.serializeDecoderUint()
 	stored := decoder.serializeDecoderByteSlice()
-	if decoder.serializeDecoderError == nil && (first > memorySizeBytes || uint64(len(stored)) > memorySizeBytes-first) {
+	if decoder.serializeDecoderError != nil {
+		return
+	}
+	if first > memorySizeBytes || uint64(len(stored)) > memorySizeBytes-first {
 		decoder.serializeDecoderFailWith(serializeFailureMemoryFit, len(stored), first, memorySizeBytes)
 		return
 	}

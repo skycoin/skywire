@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// NetState is the whole net runtime. One exists per process.
+// NetState is the net runtime of one program run, see NetRunStart.
 type NetState struct {
 	netMutex sync.Mutex
 	netMode  NetMode
@@ -32,6 +32,9 @@ type NetState struct {
 	netClockMilliseconds int64
 	netUpdateCount       int64
 	netWaitTimer         *time.Timer
+	// netStop is closed when the host stops the program, see NetStopRequest.
+	netStop     chan struct{}
+	netStopOnce sync.Once
 
 	netTimers NetTimerWheel
 	netPeers  NetPeerTable
