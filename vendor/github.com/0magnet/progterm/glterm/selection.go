@@ -6,11 +6,15 @@ import (
 	"github.com/0magnet/xterm-go/vt"
 )
 
-// Pos is a cell in the buffer: Line counts from the top of the scrollback,
-// so a selection stays on its text as the view scrolls.
+// Pos is a cell in the buffer. Line counts from the first line the buffer
+// ever held, so it stays on its text as the view scrolls and as a full
+// scrollback drops its oldest lines.
 type Pos struct{ Line, Col int }
 
 func (p Pos) before(q Pos) bool { return p.Line < q.Line || (p.Line == q.Line && p.Col < q.Col) }
+
+// ViewportLine is the Pos.Line of the first row t shows.
+func ViewportLine(t *vt.Terminal) int { return t.Buffer().LinesTrimmed + t.Buffer().YDisp }
 
 // Unit is what a selection grows by as it is dragged.
 type Unit int
@@ -27,11 +31,16 @@ const (
 type Selection struct {
 	anchor, head Pos
 	unit         Unit
-	on           bool
+	// The buffer it was made in and its width then: another buffer, or lines
+	// wrapped to another width, leave its positions without a meaning.
+	buffer *vt.Buffer
+	cols   int
 }
 
-// Start begins a selection at p, by unit.
-func (s *Selection) Start(p Pos, unit Unit) { *s = Selection{anchor: p, head: p, unit: unit, on: true} }
+// Start begins a selection at p in t's buffer, by unit.
+func (s *Selection) Start(t *vt.Terminal, p Pos, unit Unit) {
+	*s = Selection{anchor: p, head: p, unit: unit, buffer: t.Buffer(), cols: t.Cols()}
+}
 
 // Extend moves the selection's free end to p.
 func (s *Selection) Extend(p Pos) { s.head = p }
@@ -41,18 +50,25 @@ func (s *Selection) Clear() { *s = Selection{} }
 
 // All selects every line of t's buffer.
 func (s *Selection) All(t *vt.Terminal) {
-	n := t.Buffer().Lines.Length()
-	*s = Selection{anchor: Pos{0, 0}, head: Pos{n - 1, t.Cols() - 1}, unit: ByChar, on: true}
+	first := t.Buffer().LinesTrimmed
+	s.Start(t, Pos{first, 0}, ByChar)
+	s.Extend(Pos{first + t.Buffer().Lines.Length() - 1, t.Cols() - 1})
 }
 
-// Empty reports whether nothing is selected: no selection, or a single click
-// that has not moved.
-func (s *Selection) Empty() bool {
-	return !s.on || (s.unit == ByChar && s.anchor == s.head)
+// Empty reports whether nothing in t is selected: no selection, a single
+// click that has not moved, or text t no longer holds.
+func (s *Selection) Empty(t *vt.Terminal) bool {
+	if s.buffer == nil || s.buffer != t.Buffer() || s.cols != t.Cols() {
+		return true
+	}
+	if s.unit == ByChar && s.anchor == s.head {
+		return true
+	}
+	return max(s.anchor.Line, s.head.Line) < s.buffer.LinesTrimmed
 }
 
 // span is the selection's first and last cells, inclusive, widened to its
-// unit against t's buffer.
+// unit against t's buffer and without the lines the buffer has dropped.
 func (s *Selection) span(t *vt.Terminal) (from, to Pos) {
 	from, to = s.anchor, s.head
 	if to.before(from) {
@@ -65,12 +81,15 @@ func (s *Selection) span(t *vt.Terminal) (from, to Pos) {
 	case ByLine:
 		from.Col, to.Col = 0, t.Cols()-1
 	}
+	if first := t.Buffer().LinesTrimmed; from.Line < first {
+		from = Pos{first, 0}
+	}
 	return from, to
 }
 
-// Contains reports whether cell (line, col) is selected.
+// Contains reports whether the cell at column col of line, a Pos.Line, is selected.
 func (s *Selection) Contains(t *vt.Terminal, line, col int) bool {
-	if s.Empty() {
+	if s.Empty(t) {
 		return false
 	}
 	from, to := s.span(t)
@@ -81,14 +100,15 @@ func (s *Selection) Contains(t *vt.Terminal, line, col int) bool {
 // Text is the selected text: rows joined by newlines, except where a row
 // wrapped onto the next, and trailing blanks dropped.
 func (s *Selection) Text(t *vt.Terminal) string {
-	if s.Empty() {
+	if s.Empty(t) {
 		return ""
 	}
 	from, to := s.span(t)
 	buf := t.Buffer()
 	var b strings.Builder
-	for i := from.Line; i <= to.Line && i < buf.Lines.Length(); i++ {
-		line := buf.Lines.Get(i)
+	first := buf.LinesTrimmed
+	for i := from.Line; i <= to.Line && i-first < buf.Lines.Length(); i++ {
+		line := buf.Lines.Get(i - first)
 		if line == nil {
 			continue
 		}
@@ -111,10 +131,11 @@ func (s *Selection) Text(t *vt.Terminal) string {
 // but blanks and the punctuation that usually separates words in a terminal.
 func wordAt(t *vt.Terminal, p Pos) (first, last int) {
 	buf := t.Buffer()
-	if p.Line < 0 || p.Line >= buf.Lines.Length() {
+	i := p.Line - buf.LinesTrimmed
+	if i < 0 || i >= buf.Lines.Length() {
 		return p.Col, p.Col
 	}
-	line := buf.Lines.Get(p.Line)
+	line := buf.Lines.Get(i)
 	if line == nil {
 		return p.Col, p.Col
 	}
@@ -139,7 +160,7 @@ func wordAt(t *vt.Terminal, p Pos) (first, last int) {
 // Span is the selection's first and last cells, inclusive and widened to its
 // unit against t's buffer, and false when nothing is selected.
 func (s *Selection) Span(t *vt.Terminal) (from, to Pos, ok bool) {
-	if s.Empty() {
+	if s.Empty(t) {
 		return from, to, false
 	}
 	from, to = s.span(t)

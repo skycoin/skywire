@@ -36,6 +36,9 @@ type Buffer struct {
 	SavedCurAttrData *AttributeData
 	SavedCharset     Charset
 	Markers          []*Marker
+	// LinesTrimmed counts the lines dropped from the top so far. A line's index
+	// plus LinesTrimmed names it for as long as the buffer holds it.
+	LinesTrimmed int
 
 	nullCell       *CellData
 	whitespaceCell *CellData
@@ -69,6 +72,7 @@ func NewBuffer(hasScrollback bool, opts *Options, cols, rows int) *Buffer {
 
 // marker adjustments replacing the JS per-marker event registrations
 func (b *Buffer) onLinesTrim(amount int) {
+	b.LinesTrimmed += amount
 	for _, marker := range b.Markers {
 		marker.Line -= amount
 		if marker.Line < 0 {
@@ -178,6 +182,7 @@ func (b *Buffer) FillViewportRows(fillAttr *AttributeData) {
 
 // Clear resets the buffer to its initial state.
 func (b *Buffer) Clear() {
+	b.LinesTrimmed += b.Lines.Length()
 	b.YDisp = 0
 	b.YBase = 0
 	b.Y = 0

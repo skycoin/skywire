@@ -26,6 +26,9 @@ type Options struct {
 	// Cols and Rows are the size a window opens at, in cells. Zero means 100
 	// by 30, made smaller where the screen is.
 	Cols, Rows int
+	// ScrollBar puts a scroll bar on the terminal's right edge. x11term sets it,
+	// and gioterm on a desktop, where no finger scrolls the text itself.
+	ScrollBar bool
 	// Title is the window's title. Empty means progterm.
 	Title string
 	// Icon, when set, is the window's icon, given to the window manager at

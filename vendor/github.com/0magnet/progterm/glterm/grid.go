@@ -110,7 +110,7 @@ func (g *Grid) Draw(t *vt.Terminal, dst *image.RGBA, sel *Selection) {
 				continue // the right half of a wide character
 			}
 			cursor := cursorOn && row == buf.Y && col == buf.X
-			g.drawCell(dst, col, row, w, cell, cursor, sel != nil && sel.Contains(t, i, col))
+			g.drawCell(dst, col, row, w, cell, cursor, sel != nil && sel.Contains(t, buf.LinesTrimmed+i, col))
 		}
 	}
 }

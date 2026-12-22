@@ -39,14 +39,14 @@ func selHandles(t *glterm.Terminal, scale float32) (start, end f32.Point, from, 
 	}
 	t.Sess.Lock()
 	from, to, ok = t.Sel.Span(t.Sess.Term)
-	ydisp, cols := t.Sess.Term.Buffer().YDisp, t.Sess.Term.Cols()
+	top, cols := glterm.ViewportLine(t.Sess.Term), t.Sess.Term.Cols()
 	t.Sess.Unlock()
 	if !ok {
 		return
 	}
 	cw, ch := float32(t.Grid.CellW), float32(t.Grid.CellH)
 	r := selHandleRadiusDp * max(scale, 1)
-	rowTop = func(p glterm.Pos) float32 { return float32(p.Line-ydisp) * ch }
+	rowTop = func(p glterm.Pos) float32 { return float32(p.Line-top) * ch }
 	start = f32.Pt(float32(from.Col)*cw-r, rowTop(from)+ch+r)
 	end = f32.Pt(float32(to.Col+1)*cw+r, rowTop(to)+ch+r)
 	// At the window's edges a handle is moved in, to be seen and grabbed.
@@ -55,16 +55,18 @@ func selHandles(t *glterm.Terminal, scale float32) (start, end f32.Point, from, 
 	return start, end, from, to, rowTop, true
 }
 
-// selHandlesPaint draws the handles over the terminal, whose top is at top.
-func selHandlesPaint(ops *op.Ops, t *glterm.Terminal, top int, scale float32) {
+// selHandlesPaint draws the handles over the terminal, which has area of the
+// window: a handle of text scrolled out of view is not drawn over the tabs.
+func selHandlesPaint(ops *op.Ops, t *glterm.Terminal, area image.Rectangle, scale float32) {
 	start, end, _, _, _, ok := selHandles(t, scale)
 	if !ok {
 		return
 	}
 	r := selHandleRadiusDp * max(scale, 1)
+	defer clip.Rect(area).Push(ops).Pop()
 	// A teardrop: a circle with a square corner pointing at the selection's end.
 	drop := func(c f32.Point, corner image.Point) {
-		c.Y += float32(top)
+		c.Y += float32(area.Min.Y)
 		circle := image.Rect(int(c.X-r), int(c.Y-r), int(c.X+r), int(c.Y+r))
 		paint.FillShape(ops, selHandleColor, clip.Ellipse(circle).Op(ops))
 		sq := image.Rectangle{Min: image.Pt(int(c.X), int(c.Y)), Max: image.Pt(int(c.X)+corner.X*int(r), int(c.Y)+corner.Y*int(r))}.Canon()
@@ -114,12 +116,11 @@ func (d *selHandleDrag) event(e pointer.Event, t *glterm.Terminal, scale float32
 		term := t.Sess.Term
 		col := max(0, min(int(p.X/cw), term.Cols()-1))
 		row := max(0, min(int(p.Y/ch), term.Rows()-1))
-		at := glterm.Pos{Line: term.Buffer().YDisp + row, Col: col}
+		at := glterm.Pos{Line: glterm.ViewportLine(term) + row, Col: col}
 		// One cell on its own is an empty selection by character; keep two.
 		if at != d.fixed && at != d.last {
 			d.last = at
-			t.Sel.Start(d.fixed, glterm.ByChar)
-			t.Sel.Extend(at)
+			t.Select(d.fixed, at)
 		}
 		t.Sess.Unlock()
 		return true
