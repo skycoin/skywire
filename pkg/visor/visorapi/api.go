@@ -1429,6 +1429,17 @@ type ForwardedPort struct {
 	// HideSites keeps the sites served on port 80 off the landing page and
 	// GET /.skywire/sites. They are still served. Set on the port 80 entry.
 	HideSites bool `json:"hide_sites,omitempty"`
+	// Peers are the keys that have used this port since the visor started.
+	// ListForwardedPorts fills it, and a stored entry never holds it.
+	Peers []ForwardedPortPeer `json:"peers,omitempty"`
+}
+
+// ForwardedPortPeer is a key that has used a forwarded port.
+type ForwardedPortPeer struct {
+	PK cipher.PubKey `json:"pk"`
+	// Conns is how many connections it holds open now.
+	Conns    int       `json:"conns"`
+	LastSeen time.Time `json:"last_seen"`
 }
 
 // Vhost is a site the visor serves on port 80 for one or more Host names, as

@@ -226,6 +226,13 @@ table.list { width: 100%; border-collapse: collapse; }
 .contact-key + .contact-key { margin-top: 8px; }
 .contact-key .key { overflow-wrap: anywhere; }
 .contact-key-name { display: flex; align-items: center; gap: 6px; }
+.port-access > td { padding-top: 0; }
+.port-access summary { cursor: pointer; }
+.access-keys { list-style: none; margin: 8px 0; padding: 0; }
+.access-keys li { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid rgba(var(--fg), 0.08); }
+.access-key { flex: 1 1 300px; min-width: 0; }
+.access-key .key { overflow-wrap: anywhere; }
+.access-state { white-space: nowrap; }
 .table-wrap { overflow-x: auto; }
 
 .form { display: flex; flex-direction: column; gap: 8px; }

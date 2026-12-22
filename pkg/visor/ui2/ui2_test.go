@@ -45,7 +45,7 @@ func TestShown(t *testing.T) {
 	require.Equal(t, "Alice", l.Shown()[0].Name)
 	l.Filter = pk.Hex()[10:30]
 	require.Equal(t, "Bob", l.Shown()[0].Name)
-	l.Filter = "zzz"
+	l.Filter = "no such contact"
 	require.Empty(t, l.Shown())
 }
 

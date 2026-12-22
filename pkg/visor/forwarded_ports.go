@@ -47,6 +47,7 @@ func (fp *ForwardedPorts) Register(p visorapi.ForwardedPort) error {
 	if p.ModelKeyFile != "" && len(p.Whitelist) == 0 {
 		return errModelKeyNoWhitelist
 	}
+	p.Peers = nil
 	fp.mu.Lock()
 	fp.ports[p.Port] = &p
 	fp.mu.Unlock()
