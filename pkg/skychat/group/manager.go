@@ -1111,8 +1111,14 @@ func (m *Manager) detectStaleAndReconnect(ctx context.Context) {
 			}
 			legacySubStale = lag > subscriberStaleThreshold
 		}
-		if len(stalePeers) == 0 && !legacySubStale {
+		// One fresh feed, the owner's or any peer's, means messages arrive.
+		// Members who are offline stay stale and must not hold the status.
+		freshPeer := len(stalePeers) < len(peers)
+		freshOwnerFeed := sess.LegacySubPresent() && !legacySubStale
+		if freshPeer || freshOwnerFeed {
 			m.promoteIfRecovered(r)
+		}
+		if len(stalePeers) == 0 && !legacySubStale {
 			continue
 		}
 		// Per-peer path: tryReconnectPeers consults peerReconnectShouldAttempt
@@ -1146,7 +1152,7 @@ func (m *Manager) detectStaleAndReconnect(ctx context.Context) {
 	}
 }
 
-// promoteIfRecovered marks a pending group active once its subscribers are
+// promoteIfRecovered marks a pending group active once one of its subscribers is
 // fresh again. The subscriber's own watchdog can recover without this loop.
 func (m *Manager) promoteIfRecovered(r Record) {
 	if r.Status != StatusPending {
@@ -1157,7 +1163,7 @@ func (m *Manager) promoteIfRecovered(r Record) {
 			Warn("group: reconnect: SetStatus active failed")
 		return
 	}
-	m.log.WithField("id", r.ID).Info("group: reconnect: subscribers fresh, group active")
+	m.log.WithField("id", r.ID).Info("group: reconnect: feed fresh, group active")
 }
 
 // tryReconnect runs one Connect attempt under reconnectAttemptTimeout.

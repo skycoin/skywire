@@ -1170,14 +1170,14 @@ func (s *Session) Connect(ctx context.Context) error {
 				// refused us rather than being unreachable.
 				legacyErr = fmt.Errorf("group: Connect: %w", err)
 				s.log.WithError(err).Debug("group: Connect: legacy owner-feed sub failed; continuing to peer subs")
+			} else {
+				// Bump per-s.sub liveness: a successful Connect is positive
+				// evidence the legacy owner-feed subscriber is attached, even
+				// before the first inbound leaf arrives. A failed one is not,
+				// and must leave the feed stale so the loop retries it.
+				s.subLastInboundNs.Store(time.Now().UnixNano())
 			}
 		}
-		// Bump per-s.sub liveness: a successful Connect is positive
-		// evidence the legacy owner-feed subscriber is attached, even
-		// before the first inbound leaf arrives. Lets the staleness
-		// window for s.sub start ticking from here, mirroring the
-		// per-peerSub Connect-bump behavior below.
-		s.subLastInboundNs.Store(time.Now().UnixNano())
 	}
 	// D1 per-PK peer subscribers. Best-effort: if a single peer's
 	// publisher isn't reachable yet (e.g. they restarted), that one
