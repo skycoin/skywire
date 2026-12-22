@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/app"
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/routing"
+	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skynetca"
 	"github.com/skycoin/skywire/pkg/skynetweb"
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
@@ -36,12 +38,39 @@ func MeshDialer(appCl *app.Client) meshgw.MeshDial {
 		if len(route) > 0 {
 			return nil, fmt.Errorf("mesh dial: a routed %s name needs the visor's resolving proxy, which is not running", scheme)
 		}
-		return appCl.Dial(appnet.Addr{
-			Net:    appnet.Type(scheme),
-			PubKey: dest,
-			Port:   routing.Port(port),
-		})
+		return meshDialDirect(ctx, appCl.Dial, scheme, dest, port)
 	}
+}
+
+// skynetHandshakeTimeout bounds the wait for a visor's forwarding server.
+const skynetHandshakeTimeout = 20 * time.Second
+
+// meshDialDirect reaches dest without a resolving proxy. A forwarded skynet
+// port has no listener of its own, so it is asked of the forwarding server.
+func meshDialDirect(ctx context.Context, dial func(appnet.Addr) (net.Conn, error), scheme string, dest cipher.PubKey, port uint16) (net.Conn, error) {
+	addr := appnet.Addr{Net: appnet.Type(scheme), PubKey: dest, Port: routing.Port(port)}
+	if addr.Net != appnet.TypeSkynet {
+		return dial(addr)
+	}
+	addr.Port = routing.Port(skyenv.SkyForwardingServerPort)
+	conn, err := dial(addr)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, skynetHandshakeTimeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- skynetweb.PerformHandshake(conn, port) }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = conn.Close() //nolint:errcheck
+		return nil, err
+	}
+	return conn, nil
 }
 
 // ParseMeshAliases turns repeated `name=<pk>` strings into a friendly-name → PK
