@@ -96,6 +96,8 @@ func (s *store) collectLogs(from, to int64) []string {
 
 // GetLogs returns most recent log lines (up to cap log lines is stored
 func (s *store) GetLogs() ([]string, int64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.entryNum < s.cap {
 		return s.collectLogs(0, s.entryNum), 0
 	}
