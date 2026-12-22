@@ -48,6 +48,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 	"github.com/skycoin/skywire/pkg/transport/network/stcp"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
+	"github.com/skycoin/skywire/pkg/visor/accesslog"
 	"github.com/skycoin/skywire/pkg/visor/dmsgtracker"
 	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/logstore"
@@ -309,6 +310,8 @@ type Visor struct {
 	// Rich port forwarding with metadata, whitelist, landing page integration
 	forwardedPorts *ForwardedPorts
 	forwardPeers   forwardPeers
+	// forwardAccess writes who visits the forwarded ports and sites.
+	forwardAccess *accesslog.Log
 
 	// Persisted dmsg-server discovery entries — survives restarts so the
 	// bootstrap direct client uses the addresses last learned from
@@ -1050,6 +1053,7 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 	// the post-NewVisor setters and either getting "log broadcaster not
 	// available" or segfaulting on a nil logstore. The hooks were attached to
 	// the loggers by the caller, so entries are already being captured.
+	v.forwardAccess = accesslog.New(v.conf.MasterLogger().PackageLogger(accesslog.Module))
 	v.logBcast = logBcast
 	v.logstore = logStore
 	v.services = NewServiceRegistry()

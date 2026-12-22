@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/0magnet/bottle/vnet"
@@ -28,6 +29,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skynet"
 	types "github.com/skycoin/skywire/pkg/transport/types"
+	"github.com/skycoin/skywire/pkg/visor/accesslog"
 	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -126,13 +128,13 @@ func stampSkywireIdentity(out *http.Request, pk cipher.PubKey, havePK bool, tran
 	out.Header.Set("X-Skywire-Transport", transport)
 }
 
-func (v *Visor) servePKInjectedForward(conn net.Conn, target, transport string, pk cipher.PubKey, havePK, preserveHost bool) {
+func (v *Visor) servePKInjectedForward(conn net.Conn, target string, pk cipher.PubKey, havePK, preserveHost bool, visit accesslog.Visit) {
 	u := &url.URL{Scheme: "http", Host: target}
 	rp := buildReverseProxy(v.log, u, preserveHost)
 	base := rp.Rewrite
 	rp.Rewrite = func(r *httputil.ProxyRequest) {
 		base(r)
-		stampSkywireIdentity(r.Out, pk, havePK, transport)
+		stampSkywireIdentity(r.Out, pk, havePK, visit.Transport)
 	}
 	// Serve HTTP over this single connection. ConnState closes the
 	// one-shot listener once the connection is done so Serve's accept
@@ -140,7 +142,7 @@ func (v *Visor) servePKInjectedForward(conn net.Conn, target, transport string, 
 	lis := newSingleConnListener(conn)
 	srv := &http.Server{
 		ErrorLog:          logging.NewStdLogger(v.log),
-		Handler:           rp,
+		Handler:           v.forwardAccess.RequestHandler(visit, rp),
 		ReadHeaderTimeout: 30 * time.Second,
 		ConnState: func(_ net.Conn, s http.ConnState) {
 			if s == http.StateClosed || s == http.StateHijacked {
@@ -738,6 +740,10 @@ func (v *Visor) vhostSites(log *logging.Logger) []logserver.Vhost {
 	return sites
 }
 
+// forwardCountTimeout bounds the wait for a closed connection's last bytes,
+// which only its access line needs.
+const forwardCountTimeout = time.Second
+
 // serveForwardConn bridges one caller of a forwarded port to its local target,
 // applying the port's whitelist and, when set, the caller-key header.
 func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log logging.FieldLogger) {
@@ -751,23 +757,18 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 		return
 	}
 	pk, pkOK := remotePK(conn.RemoteAddr())
+	visit := accesslog.Visit{Port: port, Peer: accesslog.PeerName(pk, pkOK), Transport: transport}
 	// Per-port PK whitelist applies regardless of transport;
 	// fail closed if we can't identify the caller.
-	if len(fp.Whitelist) > 0 {
-		if !pkOK {
-			log.Warn("Rejected: cannot identify peer on whitelisted port")
-			return
-		}
-		if !v.isPeerAllowed(port, pk) {
-			log.WithField("peer", pk).Warn("Rejected: peer not in whitelist")
-			return
-		}
+	if len(fp.Whitelist) > 0 && (!pkOK || !v.isPeerAllowed(port, pk)) {
+		v.forwardAccess.Refused(visit)
+		return
 	}
 	if pkOK {
 		defer v.forwardPeers.opened(port, pk)()
 	}
 	if fp.VisorPages {
-		v.serveOwnPages(conn)
+		v.serveOwnPages(conn, visit)
 		return
 	}
 	if fp.ModelKeyFile != "" {
@@ -779,7 +780,7 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 	// caller PK into a header the backend can trust, instead of a
 	// blind byte splice.
 	if fp.InjectPK {
-		v.servePKInjectedForward(conn, target, transport, pk, pkOK, fp.PreserveHost)
+		v.servePKInjectedForward(conn, target, pk, pkOK, fp.PreserveHost, visit)
 		return
 	}
 	local, err := dialLocal(context.Background(), "tcp", target)
@@ -788,8 +789,10 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 		return
 	}
 	defer local.Close() //nolint:errcheck
+	start := time.Now()
+	var bytesIn, bytesOut atomic.Int64
 	done := make(chan struct{}, 2)
-	pipe := func(dst, src net.Conn) {
+	pipe := func(dst, src net.Conn, copied *atomic.Int64) {
 		buf := make([]byte, 32*1024)
 		for {
 			n, rErr := src.Read(buf)
@@ -797,6 +800,7 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 				if _, wErr := dst.Write(buf[:n]); wErr != nil {
 					break
 				}
+				copied.Add(int64(n))
 			}
 			if rErr != nil {
 				break
@@ -804,9 +808,17 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 		}
 		done <- struct{}{}
 	}
-	go pipe(local, conn)
-	go pipe(conn, local)
+	go pipe(local, conn, &bytesIn)
+	go pipe(conn, local, &bytesOut)
 	<-done
+	// Closing both ends the other direction, whose last bytes count too.
+	_ = conn.Close()  //nolint:errcheck
+	_ = local.Close() //nolint:errcheck
+	select {
+	case <-done:
+	case <-time.After(forwardCountTimeout):
+	}
+	v.forwardAccess.ConnEnded(visit, bytesIn.Load(), bytesOut.Load(), time.Since(start))
 }
 
 // selfDialForwarded serves this visor's own request for a forwarded port in
@@ -817,7 +829,7 @@ func (v *Visor) selfDialForwarded(port uint16) (net.Conn, error) {
 		return nil, fmt.Errorf("no local service registered on port %d", port)
 	}
 	clientEnd, serverEnd := net.Pipe()
-	log := v.log.WithField("fwd", port).WithField("transport", "self")
-	go v.serveForwardConn(&pkAddrConn{Conn: serverEnd, remote: dmsg.Addr{PK: v.conf.PK, Port: port}}, int(port), "self", log)
+	log := v.log.WithField("fwd", port).WithField("transport", transportSelf)
+	go v.serveForwardConn(&pkAddrConn{Conn: serverEnd, remote: dmsg.Addr{PK: v.conf.PK, Port: port}}, int(port), transportSelf, log)
 	return clientEnd, nil
 }

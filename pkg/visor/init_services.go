@@ -33,6 +33,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 	types "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/utclient"
+	"github.com/skycoin/skywire/pkg/visor/accesslog"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -641,16 +642,15 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 	// Fail-closed when a whitelist is set but the peer PK can't be
 	// determined — the alternative would silently bypass the gate.
 	remotePK, pkOK := remotePKFromForwardingConn(remoteConn)
+	visit := accesslog.Visit{Port: cMsg.Port, Peer: accesslog.PeerName(remotePK, pkOK), Transport: "skynet"}
 	if fp != nil && len(fp.Whitelist) > 0 {
 		if !pkOK {
-			log.WithField("port", cMsg.Port).
-				Warn("Rejected: cannot identify peer on whitelisted port")
+			v.forwardAccess.Refused(visit)
 			sendError(log, remoteConn, fmt.Errorf("port :%v: cannot verify peer", cMsg.Port))
 			return
 		}
 		if !v.isPeerAllowed(cMsg.Port, remotePK) {
-			log.WithField("peer", remotePK).WithField("port", cMsg.Port).
-				Warn("Rejected: peer not in whitelist")
+			v.forwardAccess.Refused(visit)
 			sendError(log, remoteConn, fmt.Errorf("port :%v: not whitelisted", cMsg.Port))
 			return
 		}
@@ -677,7 +677,7 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		if pkOK {
 			caller = &pkAddrConn{Conn: remoteConn, remote: skynetPeerAddr(remotePK)}
 		}
-		go counted(func() { v.serveOwnPages(caller) })
+		go counted(func() { v.serveOwnPages(caller, visit) })
 		return
 	}
 
@@ -702,7 +702,7 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 	// A .dmsg dial that a peer carried over skynet arrives here too, so the
 	// caller key header must be stamped on this path as well.
 	if fp != nil && fp.InjectPK {
-		go counted(func() { v.servePKInjectedForward(remoteConn, lHost, "skynet", remotePK, pkOK, fp.PreserveHost) })
+		go counted(func() { v.servePKInjectedForward(remoteConn, lHost, remotePK, pkOK, fp.PreserveHost, visit) })
 		return
 	}
 
@@ -712,7 +712,13 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 				log.Errorf("Panic in forward handler: %v", r)
 			}
 		}()
-		counted(func() { forwardRawTCP(log, remoteConn, lHost) })
+		counted(func() {
+			start := time.Now()
+			bytesIn, bytesOut, dialed := forwardRawTCP(log, remoteConn, lHost)
+			if dialed {
+				v.forwardAccess.ConnEnded(visit, bytesIn, bytesOut, time.Since(start))
+			}
+		})
 	}()
 }
 
@@ -750,12 +756,15 @@ func servedOverHidden(v *Visor, port int) bool {
 //
 // Connections that don't implement CloseWrite fall back to the
 // prior immediate-close behavior (no worse than before).
-func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) {
+//
+// It returns the bytes carried from and to the remote peer, and whether the
+// local service was reached.
+func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) (bytesIn, bytesOut int64, dialed bool) {
 	localConn, err := dialLocal(context.Background(), "tcp", lHost)
 	if err != nil {
 		log.WithError(err).Error("Failed to dial local server")
 		closeConn(log, remoteConn)
-		return
+		return 0, 0, false
 	}
 	log.WithField("local", lHost).Debug("forwardRawTCP: connected to local server")
 
@@ -789,7 +798,15 @@ func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) {
 	// write so the peer drains its receive buffer and the other
 	// io.Copy returns naturally. Then wait (bounded) for the second
 	// io.Copy to finish before fully closing both conns.
+	count := func(e doneEvent) {
+		if e.d == dirRemoteToLocal {
+			bytesIn = e.n
+		} else {
+			bytesOut = e.n
+		}
+	}
 	first := <-done
+	count(first)
 	switch first.d {
 	case dirLocalToRemote:
 		// Local side stopped sending — tell the remote "I'm done
@@ -805,14 +822,26 @@ func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) {
 	// peer doesn't pin the goroutines forever. The drain budget is
 	// generous relative to typical RTT but well short of operator
 	// patience for a hung route group.
+	drained := true
 	select {
-	case <-done:
+	case second := <-done:
+		count(second)
 	case <-time.After(forwardRawTCPDrainTimeout):
 		log.Debug("forwardRawTCP: drain timeout, forcing close")
+		drained = false
 	}
 
 	closeConn(log, remoteConn)
 	closeConn(log, localConn)
+	if !drained {
+		// The close ends the copy, which then reports its count.
+		select {
+		case second := <-done:
+			count(second)
+		case <-time.After(forwardCountTimeout):
+		}
+	}
+	return bytesIn, bytesOut, true
 }
 
 // forwardRawTCPDrainTimeout bounds how long forwardRawTCP waits for

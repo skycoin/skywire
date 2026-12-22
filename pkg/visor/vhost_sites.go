@@ -14,6 +14,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/visor/accesslog"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -137,7 +138,7 @@ func isLoopback(host string) bool {
 
 // serveOwnPages serves the visor's own pages over conn, for a forwarded port
 // set to show the landing page.
-func (v *Visor) serveOwnPages(conn net.Conn) {
+func (v *Visor) serveOwnPages(conn net.Conn, visit accesslog.Visit) {
 	v.initLock.RLock()
 	lsAPI := v.logServer.api
 	v.initLock.RUnlock()
@@ -147,7 +148,7 @@ func (v *Visor) serveOwnPages(conn net.Conn) {
 	lis := newSingleConnListener(conn)
 	srv := &http.Server{
 		ErrorLog:          logging.NewStdLogger(v.log),
-		Handler:           lsAPI.OwnPages(),
+		Handler:           v.forwardAccess.RequestHandler(visit, lsAPI.OwnPages()),
 		ReadHeaderTimeout: 30 * time.Second,
 		ConnState: func(_ net.Conn, s http.ConnState) {
 			if s == http.StateClosed || s == http.StateHijacked {

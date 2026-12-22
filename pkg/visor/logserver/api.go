@@ -30,6 +30,7 @@ import (
 	"github.com/skycoin/skywire/pkg/serviceuptime"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skynetweb"
+	"github.com/skycoin/skywire/pkg/visor/accesslog"
 	"github.com/skycoin/skywire/pkg/visor/logserver/landingpage"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
@@ -164,6 +165,8 @@ type API struct {
 	transportListProvider TransportListProvider
 	// reachCardProvider serves GET /reach, how to dial this visor.
 	reachCardProvider ReachCardProvider
+	// accessLog gets the visits to the vhosts and the website.
+	accessLog *accesslog.Log
 	// wasmModulePath is the js/wasm module served under GET /wasm/.
 	wasmModulePath string
 }
@@ -612,11 +615,12 @@ func (api *API) OwnPages() http.Handler { return api.ownPages }
 
 // serveWebsite serves the port 80 site to the keys its forwarded port allows.
 func (api *API) serveWebsite(w http.ResponseWriter, req *http.Request) {
-	if api.forwardedPortLister != nil && !callerAllowed(req, api.forwardedPortLister.PortWhitelist(80)) {
+	if api.forwardedPortLister != nil && !callerAllowed(req, api.forwardedPortLister.PortWhitelist(sitesPort)) {
+		api.accessLog.Refused(siteVisit(req, ""))
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	api.websiteHandler.ServeHTTP(w, req)
+	api.accessLog.RequestServe(siteVisit(req, ""), w, req, api.websiteHandler)
 }
 
 // SetWebsiteHandler sets a custom HTTP handler for serving unmatched
@@ -1023,18 +1027,20 @@ func (api *API) vhostRouter(next http.Handler) http.Handler {
 				v = (*vs)[AnyVhost]
 			}
 			if v != nil {
+				visit := siteVisit(req, v.Name)
 				if !callerAllowed(req, v.Whitelist) {
+					api.accessLog.Refused(visit)
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
 				if v.VisorPages {
-					api.ownPages.ServeHTTP(w, req)
+					api.accessLog.RequestServe(visit, w, req, api.ownPages)
 					return
 				}
 				// The site sees the name it was asked by, not the visor's suffix.
 				r := *req
 				r.Host = name
-				v.Handler.ServeHTTP(w, &r)
+				api.accessLog.RequestServe(visit, w, &r, v.Handler)
 				return
 			}
 		}

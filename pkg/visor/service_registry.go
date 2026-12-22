@@ -216,10 +216,13 @@ func HTTPHandler(h http.Handler, log logging.FieldLogger) ConnHandler {
 	return func(conn net.Conn) {
 		defer conn.Close()                                                  //nolint:errcheck,gosec
 		srv := http.Server{Handler: h, ErrorLog: logging.NewStdLogger(log)} //nolint:gosec
-		if oc, ok := conn.(overTransportConn); ok && oc.Conn != nil {
-			srv.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
-				return logserver.WithOverTransport(ctx)
+		oc, ok := conn.(overTransportConn)
+		overTransport := ok && oc.Conn != nil
+		srv.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+			if !overTransport {
+				return logserver.WithTransportName(ctx, transportSelf)
 			}
+			return logserver.WithTransportName(logserver.WithOverTransport(ctx), "skynet")
 		}
 		// Serve on a listener that yields conn once; Serve returns when the
 		// connection closes.
@@ -275,6 +278,9 @@ func (l *singleConnListener) Addr() net.Addr {
 	}
 	return nil
 }
+
+// transportSelf names the in-process path of the visor's own proxy.
+const transportSelf = "self"
 
 // overTransportConn marks a connection the skynet forwarding server took in
 // over a skywire transport, so an HTTP handler can tell it from a dmsg one.
