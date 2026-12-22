@@ -211,3 +211,20 @@ func TestSubcommandPreRunDoesNotShadowTheFallback(t *testing.T) {
 		t.Errorf("sk = %s, want %s — a subcommand hook is hiding the root's fallback", got, testSK)
 	}
 }
+
+// In a shell that runs commands in its process, a key taken from the file is
+// gone when the same command runs again without SKYENV.
+func TestSecKeyFromSkyenvIsNotKept(t *testing.T) {
+	skyenvWith(t, "SK='"+testSK+"'\n")
+	c, sk := cmdWithSK()
+	if err := fillSecKeys(c); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SKYENV", "")
+	if err := fillSecKeys(c); err != nil {
+		t.Fatal(err)
+	}
+	if !isAllZeros(sk.Hex()) {
+		t.Errorf("sk is still set: %s", sk.Hex())
+	}
+}

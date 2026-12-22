@@ -28,7 +28,7 @@ func runMuxBandwidthTUI(_ *cobra.Command, args []string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	client, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	client, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		cmdutil.Eprintf("mux-bw-tui: gRPC client connect: %v\n", err)
 		cmdutil.Exit(1)

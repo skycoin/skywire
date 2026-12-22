@@ -284,7 +284,7 @@ var startCmd = &cobra.Command{
 			if clientName == "" {
 				clientName = defaultClientName
 			}
-			vs, err := clirpc.OpenVerbose(ctx, clirpc.Addr, clirpc.VerboseFilter{
+			vs, err := clirpc.OpenVerbose(ctx, clirpc.AddrOfRun(), clirpc.VerboseFilter{
 				AppName: clientName,
 				Level:   startVerboseLevel,
 			})

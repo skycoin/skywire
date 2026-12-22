@@ -14,6 +14,7 @@ import (
 	"github.com/0magnet/websh/console"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
@@ -122,7 +123,27 @@ func execSkywire(ctx context.Context, args []string) (int, bool) {
 	if hc.Dir != "" {
 		_ = os.Chdir(hc.Dir) //nolint:errcheck // a directory gone since the shell left it is the command's to report
 	}
-	return cmdutil.Run(ctx, RootCmd, args[1:], hc.Stdin, hc.Stdout, hc.Stderr), true
+	return cmdutil.RunEnv(ctx, shellEnv(hc.Env), RootCmd, args[1:], hc.Stdin, hc.Stdout, hc.Stderr), true
+}
+
+// shellEnv is what the shell exports, as it gives it to a program it starts:
+// a variable it unset or does not export hides an inherited one.
+func shellEnv(env expand.Environ) []string {
+	vars := map[string]string{}
+	env.Each(func(name string, vr expand.Variable) bool {
+		switch {
+		case vr.IsSet() && vr.Exported && vr.Kind == expand.String:
+			vars[name] = vr.String()
+		case vr.IsSet() || !vr.Local:
+			delete(vars, name)
+		}
+		return true
+	})
+	list := make([]string, 0, len(vars))
+	for name, v := range vars {
+		list = append(list, name+"="+v)
+	}
+	return list
 }
 
 func init() {

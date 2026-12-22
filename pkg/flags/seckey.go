@@ -17,11 +17,13 @@ package flags
 
 import (
 	"fmt"
-	"os"
+	"sync"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
 )
 
@@ -35,6 +37,29 @@ const secKeyType = "cipher.SecKey"
 // `skywire autoconfig --sk` writes — see autoconfigcmd.EnvMap.
 const skyenvSKKey = "SK"
 
+// secKeysFilled are the flags fillSecKeys set, on a command tree that skywire
+// sh runs again and again in one process.
+var (
+	secKeysFilledMu sync.Mutex
+	secKeysFilled   = map[*pflag.Flag]struct{}{}
+)
+
+// clearSecKeys empties the flags of cmd an earlier run filled, so its key does
+// not become this run's.
+func clearSecKeys(cmd *cobra.Command) {
+	secKeysFilledMu.Lock()
+	defer secKeysFilledMu.Unlock()
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if _, ok := secKeysFilled[f]; !ok {
+			return
+		}
+		delete(secKeysFilled, f)
+		if sk, ok := f.Value.(*cipher.SecKey); ok && !f.Changed {
+			*sk = cipher.SecKey{}
+		}
+	})
+}
+
 // fillSecKeys sets any unset secret-key flag on cmd from the skyenv file.
 //
 // A flag the operator passed is left alone: an explicit --sk outranks the
@@ -42,7 +67,8 @@ const skyenvSKKey = "SK"
 // value is left alone too, which covers a command that generated an ephemeral
 // key into its flag variable before parsing.
 func fillSecKeys(cmd *cobra.Command) error {
-	if os.Getenv(skyenvfile.SKYENVVar) == "" {
+	clearSecKeys(cmd)
+	if cmdutil.Getenv(skyenvfile.SKYENVVar) == "" {
 		return nil
 	}
 	path := skyenvfile.Path()
@@ -61,7 +87,11 @@ func fillSecKeys(cmd *cobra.Command) error {
 		}
 		if err := f.Value.Set(sk); err != nil {
 			firstErr = fmt.Errorf("%s: bad %s in %s: %w", f.Name, skyenvSKKey, path, err)
+			return
 		}
+		secKeysFilledMu.Lock()
+		secKeysFilled[f] = struct{}{}
+		secKeysFilledMu.Unlock()
 	}
 	cmd.Flags().VisitAll(fill)
 	cmd.PersistentFlags().VisitAll(fill)

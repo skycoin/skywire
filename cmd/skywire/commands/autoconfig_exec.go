@@ -67,7 +67,7 @@ func execConfigGen(r resolvedConfig, args []string) error {
 	cmd := exec.Command(skywireBin(), args...) //nolint:gosec
 	cmd.Stdout = cmdutil.Stdout()
 	cmd.Stderr = &stderrBuf
-	cmd.Env = os.Environ()
+	cmd.Env = cmdutil.Environ()
 	if r.skyenvPath != "" {
 		cmd.Env = append(cmd.Env, "SKYENV="+r.skyenvPath)
 	}

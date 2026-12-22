@@ -1736,7 +1736,7 @@ func printDifference(key string, value1, value2 any) {
 
 // defaultSkycoinNode is SKYCOINNODE, the variable the reward server also broadcasts with.
 func defaultSkycoinNode() string {
-	if n := strings.TrimSpace(os.Getenv("SKYCOINNODE")); n != "" {
+	if n := strings.TrimSpace(cmdutil.Getenv("SKYCOINNODE")); n != "" {
 		return n
 	}
 	return "http://127.0.0.1:6420"

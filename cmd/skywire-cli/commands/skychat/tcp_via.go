@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/tcpnoise"
 )
 
@@ -179,7 +180,7 @@ func resolveTCPIdentityCLI() (cipher.PubKey, cipher.SecKey, error) {
 		}
 		return pk, sk, nil
 	}
-	if env := os.Getenv("DMSGCURL_SK"); env != "" {
+	if env := cmdutil.Getenv("DMSGCURL_SK"); env != "" {
 		var sk cipher.SecKey
 		if err := sk.Set(env); err == nil {
 			pk, err := sk.PubKey()

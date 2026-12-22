@@ -68,7 +68,7 @@ func extraGenArgs() []string {
 }
 
 // execConfigGen re-enters the command tree in-process with the
-// assembled `cli config gen` args. SKYENV is exported first so gen
+// assembled `cli config gen` args. The run is given SKYENV so gen
 // sources the same env file autoconfig resolved (subprocess parity
 // with the native path, which passes it via cmd.Env).
 func execConfigGen(r resolvedConfig, args []string) error {
@@ -81,12 +81,7 @@ func execConfigGen(r resolvedConfig, args []string) error {
 			}
 		}
 	}
-	if r.skyenvPath != "" {
-		if err := os.Setenv("SKYENV", r.skyenvPath); err != nil {
-			return err
-		}
-	}
-	if code := runInProcess(args); code != 0 {
+	if code := runInProcess(r, args); code != 0 {
 		return fmt.Errorf("skywire %s exited with status %d", strings.Join(args, " "), code)
 	}
 	return nil
@@ -94,8 +89,13 @@ func execConfigGen(r resolvedConfig, args []string) error {
 
 // runInProcess runs args on RootCmd through cmdutil.Run, as the shell does.
 // Setting RootCmd's args directly races any command another tab is starting.
-func runInProcess(args []string) int {
-	return cmdutil.Run(cmdutil.Context(), RootCmd, args, cmdutil.Stdin(), cmdutil.Stdout(), cmdutil.Stderr())
+// The run has the environment autoconfig has, with SKYENV naming its file.
+func runInProcess(r resolvedConfig, args []string) int {
+	env := cmdutil.Environ()
+	if r.skyenvPath != "" {
+		env = append(env, "SKYENV="+r.skyenvPath)
+	}
+	return cmdutil.RunEnv(cmdutil.Context(), env, RootCmd, args, cmdutil.Stdin(), cmdutil.Stdout(), cmdutil.Stderr())
 }
 
 // restartOrPrompt under js only explains what happens next — the
@@ -123,7 +123,7 @@ func finishAutoconfig(r resolvedConfig) {
 		return
 	}
 	msg2(fmt.Sprintf("Starting visor in the foreground:\n  %sskywire visor -c %s%s", colorCyan, r.configPath, colorReset))
-	if code := runInProcess([]string{"visor", "-c", r.configPath}); code != 0 {
+	if code := runInProcess(r, []string{"visor", "-c", r.configPath}); code != 0 {
 		cmdutil.Printf("%s>>> FATAL:%s visor exited with status %d\n", colorRed, colorReset, code)
 		cmdutil.Exit(code)
 	}

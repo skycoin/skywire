@@ -27,6 +27,7 @@ import (
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/pkg/buildinfo"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
 const defaultModule = "github.com/skycoin/skywire"
@@ -134,7 +135,7 @@ func resolveViaGoList(ctx context.Context, module, query string) (*modVersion, e
 	// module/query come from the operator's own flags (safe defaults), invoking
 	// the read-only `go list` on their own machine — not an injection surface.
 	cmd := exec.CommandContext(ctx, "go", "list", "-m", "-json", module+"@"+query) //nolint:gosec
-	cmd.Env = append(os.Environ(), "GO111MODULE=on")
+	cmd.Env = append(cmdutil.Environ(), "GO111MODULE=on")
 	cmd.Dir = os.TempDir()
 	out, err := cmd.Output()
 	if err != nil {
@@ -218,7 +219,7 @@ func goProxyBase() string {
 	if proxyBase != "" {
 		return strings.TrimRight(proxyBase, "/")
 	}
-	gp := os.Getenv("GOPROXY")
+	gp := cmdutil.Getenv("GOPROXY")
 	if gp == "" {
 		return "https://proxy.golang.org"
 	}

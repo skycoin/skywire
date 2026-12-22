@@ -281,7 +281,7 @@ func newGot(cmd *cobra.Command, rawURL string) (*got.Got, error) {
 
 	p := proxyAddr
 	if p == "" && (cmd == nil || !cmd.Flags().Changed("proxy")) {
-		p = proxyenv.For(rawURL, os.Getenv)
+		p = proxyenv.For(rawURL, cmdutil.Getenv)
 	}
 	if p != "" {
 		return got.NewWithProxy(context.TODO(), p)

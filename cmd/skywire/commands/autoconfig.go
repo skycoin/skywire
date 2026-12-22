@@ -338,7 +338,7 @@ var autoconfigCmd *cobra.Command
 // init(). Extracted from the pre-factory inline closure so the
 // init body stays small.
 func autoconfigRun(cmd *cobra.Command, args []string) {
-	if os.Getenv("NOAUTOCONFIG") == "true" {
+	if cmdutil.Getenv("NOAUTOCONFIG") == "true" {
 		cmdutil.Println("autoconfiguration disabled. to configure and start skywire run: skywire autoconfig")
 		cmdutil.Exit(0)
 	}
@@ -416,7 +416,7 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 	// config built entirely from flag defaults — no SK, no hypervisors,
 	// is_public false — over whatever the operator already had. Stop.
 	if resolved.skyenvMissing {
-		cmdutil.Printf("%s>>> FATAL:%s SKYENV=%s does not exist\n", colorRed, colorReset, os.Getenv("SKYENV"))
+		cmdutil.Printf("%s>>> FATAL:%s SKYENV=%s does not exist\n", colorRed, colorReset, cmdutil.Getenv("SKYENV"))
 		cmdutil.Printf("            a missing skyenv file reads as empty, so every value would fall back to its default\n")
 		cmdutil.Exit(1)
 	}
@@ -517,7 +517,7 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 	// piece of the autoconfig parity project (see project memory
 	// project_windows_autoconfig_parity.md). For now Windows
 	// operators run `skywire visor` directly after autoconfig.
-	if runtime.GOOS == "linux" && !resolved.useUserUnit && os.Getenv("SKYBIAN") == "true" {
+	if runtime.GOOS == "linux" && !resolved.useUserUnit && cmdutil.Getenv("SKYBIAN") == "true" {
 		msg3("Enabling skywire service and starting...")
 		_ = exec.Command("systemctl", "enable", "--now", "skywire.service").Run() //nolint:errcheck,gosec
 	}
@@ -607,7 +607,7 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 func resolveConfig() resolvedConfig {
 	r := resolvedConfig{}
 	r.noRestart = autoconfigVals.NoRestart
-	r.skyenvPath = os.Getenv("SKYENV")
+	r.skyenvPath = cmdutil.Getenv("SKYENV")
 	if r.skyenvPath == "" {
 		candidate := defaultSkyenvPath()
 		if _, err := os.Stat(candidate); err == nil {

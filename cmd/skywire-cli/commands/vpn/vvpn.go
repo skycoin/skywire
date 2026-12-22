@@ -124,7 +124,7 @@ var startCmd = &cobra.Command{
 		// captured. Mirrors 'proxy start --verbose'.
 		var verboseStream *clirpc.VerboseStream
 		if startVerbose {
-			vs, err := clirpc.OpenVerbose(ctx, clirpc.Addr, clirpc.VerboseFilter{
+			vs, err := clirpc.OpenVerbose(ctx, clirpc.AddrOfRun(), clirpc.VerboseFilter{
 				AppName: stateName,
 				Level:   startVerboseLevel,
 			})

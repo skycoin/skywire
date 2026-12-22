@@ -528,6 +528,12 @@ func init() {
 			genConfigCmd.Flags().MarkHidden(j) //nolint:errcheck,gosec
 		}
 	}
+	// --help skips PreRun, so refresh the defaults it shows here.
+	genConfigCmd.SetHelpFunc(func(c *cobra.Command, args []string) {
+		skyenvfile = resolveSkyenvFile()
+		refreshSkyenvDefaults(c.Flags())
+		c.Parent().HelpFunc()(c, args)
+	})
 }
 
 var genConfigCmd = &cobra.Command{
@@ -2894,10 +2900,10 @@ func writeConfigOutput(log *logging.Logger) {
 	//print config to stdout, omit logging messages, exit
 	if stdout {
 		if squash {
-			script.Echo(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(string(j), " ", ""), "\n", ""), "\t", "")).Stdout() //nolint:errcheck,gosec
+			cmdutil.Print(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(string(j), " ", ""), "\n", ""), "\t", "")) //nolint:errcheck,gosec
 			return
 		}
-		script.Echo(string(j)).Stdout() //nolint:errcheck,gosec
+		cmdutil.Print(string(j)) //nolint:errcheck,gosec
 		return
 	}
 	//hide the printing of the config to the terminal

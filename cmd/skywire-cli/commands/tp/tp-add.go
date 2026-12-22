@@ -119,7 +119,7 @@ var addTpCmd = &cobra.Command{
 		if addVerbose {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			vs, vErr := clirpc.OpenVerbose(ctx, clirpc.Addr, clirpc.VerboseFilter{
+			vs, vErr := clirpc.OpenVerbose(ctx, clirpc.AddrOfRun(), clirpc.VerboseFilter{
 				Modules: []string{"transport_manager", "dmsgC", "stcpr", "sudph", "address_resolver", "tp"},
 				Level:   addVerboseLevel,
 			})

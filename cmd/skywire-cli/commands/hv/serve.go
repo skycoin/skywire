@@ -146,7 +146,7 @@ page never asks anyone to type a secret key.`,
 // defaultBootReports puts the boot report file in the unit's state directory
 // when systemd gives it one, since ProtectSystem=strict leaves /tmp read-only.
 func defaultBootReports() string {
-	dir := os.Getenv("STATE_DIRECTORY")
+	dir := cmdutil.Getenv("STATE_DIRECTORY")
 	if dir == "" {
 		dir = os.TempDir()
 	}

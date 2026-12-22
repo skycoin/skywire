@@ -94,8 +94,8 @@ func channelStateDefault() string {
 		return ""
 	}
 	target := "local"
-	for _, v := range []string{clirpc.Via, clirpc.VisorPK, clirpc.Addr} {
-		if v == "" || (v == clirpc.Addr && !strings.Contains(v, "://")) {
+	for _, v := range []string{clirpc.Via, clirpc.VisorPK, clirpc.AddrOfRun()} {
+		if v == "" || (v == clirpc.AddrOfRun() && !strings.Contains(v, "://")) {
 			continue
 		}
 		target = strings.NewReplacer("dmsg://", "", "skynet://", "", "tp://", "", ":", "_", "/", "_").Replace(v)

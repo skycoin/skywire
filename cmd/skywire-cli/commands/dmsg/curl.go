@@ -165,7 +165,7 @@ func curlViaVisor(cmd *cobra.Command, ctx context.Context, log *logging.Logger, 
 	// tears the stream down.
 	var verboseStream *clirpc.VerboseStream
 	if curlVerbose {
-		vs, vErr := clirpc.OpenVerbose(ctx, rpcAddr, clirpc.VerboseFilter{
+		vs, vErr := clirpc.OpenVerbose(ctx, clirpc.AddrOr(rpcAddr), clirpc.VerboseFilter{
 			Modules: []string{"dmsgC", "dmsghttp", "dmsg_grpc", "dmsg_disc", "dmsg_tracker"},
 			Level:   curlVerboseLevel,
 		})
@@ -462,7 +462,7 @@ func startDmsgClientWT(ctx context.Context, log *logging.Logger, pk cipher.PubKe
 
 func rpcClient(_ *cobra.Command) (visorapi.API, error) {
 	const rpcDialTimeout = time.Second * 5
-	conn, err := vnet.DialTimeout("tcp", rpcAddr, rpcDialTimeout)
+	conn, err := vnet.DialTimeout("tcp", clirpc.AddrOr(rpcAddr), rpcDialTimeout)
 	if err != nil {
 		return nil, err
 	}

@@ -76,7 +76,7 @@ and leaves the running proxy untouched.
 		ctx, cancel := cmdutil.SignalContext(context.Background(), logging.Discard())
 		defer cancel()
 
-		vs, err := clirpc.OpenVerboseTo(ctx, clirpc.Addr, clirpc.VerboseFilter{
+		vs, err := clirpc.OpenVerboseTo(ctx, clirpc.AddrOfRun(), clirpc.VerboseFilter{
 			AppName: clientName,
 			Level:   logLevel,
 		}, cmdutil.Stdout())

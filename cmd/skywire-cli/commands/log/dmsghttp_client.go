@@ -20,12 +20,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgboot"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
@@ -51,7 +51,7 @@ func resolveSurveySK() (cipher.SecKey, string) {
 	if sk != zero {
 		return sk, "--sk flag"
 	}
-	if env := os.Getenv("DMSGCURL_SK"); env != "" {
+	if env := cmdutil.Getenv("DMSGCURL_SK"); env != "" {
 		var k cipher.SecKey
 		if err := k.Set(env); err == nil {
 			return k, "DMSGCURL_SK env"
