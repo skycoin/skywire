@@ -465,6 +465,10 @@ type RouteGroup struct {
 	// by legDataProgressServiceFn (see there) so a busy download does not spam it.
 	dirFanoutTicks int
 
+	// dirMisplacedTicks counts consecutive samples in which the download arrived
+	// on legs this end did not select for it (see downloadMisplacedBytes).
+	dirMisplacedTicks int
+
 	// Per-leg end-to-end liveness (issue #2). Keyed by leg transport ID so the
 	// state survives index shifts from prune/append. legPongSeen records
 	// whether the echo for a leg's probe came back since the last tick;

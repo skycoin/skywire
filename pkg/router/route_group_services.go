@@ -488,6 +488,7 @@ func (rg *RouteGroup) legDataProgressServiceFn(_ time.Duration) {
 		recv    uint64
 		standby bool
 		direct  bool
+		closed  bool
 	}
 	legs := make([]legRecv, 0, len(tpsCopy))
 	for i, tp := range tpsCopy {
@@ -499,6 +500,7 @@ func (rg *RouteGroup) legDataProgressServiceFn(_ time.Duration) {
 			recv:    stats[i].PayloadBytes, // payload only: control frames (SACKs) must not elect a leader while the peer downloads
 			standby: standbyAt[i],
 			direct:  rg.mux.legIsDirectTp(tp),
+			closed:  tp.Closed(),
 		})
 	}
 
@@ -535,19 +537,14 @@ func (rg *RouteGroup) legDataProgressServiceFn(_ time.Duration) {
 		deltas = append(deltas, legRecvDelta{id: l.id, delta: perDelta[l.id], standby: l.standby || !baseline[l.id]})
 	}
 
-	// Directional confinement / fan-out observability. Under CapUniDir the download
-	// must ride only the ACTIVE reverse (multihop) legs — the initiator-mirrored
-	// active set. Two failure signatures make the collapse-to-0 diagnosable:
-	//   reverse_standby_recv > 0 — the exit is spraying the download onto standby
-	//     reverse legs it should not use (the fan-out bug that over-subscribes the
-	//     reorder frontier and wedges the group), and
-	//   direct_recv > 0 during a download — confinement broke and payload is
-	//     landing on the wrong-direction direct leg.
-	// Logged only while data is actually moving, throttled, and immediately when a
-	// failure signature appears so a wedge's cause is in the log next to it.
+	// Directional confinement / fan-out observability. Under CapUniDir the exit
+	// must confine the download to the legs this end wants it on. Logged only
+	// while data moves, throttled, and as a warning only for a lasting fault.
 	if rg.mux.isDirectional() && aggDelta > 0 {
+		received := make([]dirLegReceived, len(legs))
 		var revActive, revStandby, directRecv int
-		for _, l := range legs {
+		for i, l := range legs {
+			received[i] = dirLegReceived{bytes: perDelta[l.id], direct: l.direct, standby: l.standby, closed: l.closed}
 			if perDelta[l.id] == 0 {
 				continue
 			}
@@ -560,21 +557,28 @@ func (rg *RouteGroup) legDataProgressServiceFn(_ time.Duration) {
 				revActive++
 			}
 		}
+		direction := "upload"
+		var misplaced uint64
+		if rg.initiator {
+			direction = "download"
+			misplaced = rg.mux.downloadMisplacedBytes(received)
+		}
+		if misplaced > aggDelta/dirMisplacedShareDivisor {
+			rg.dirMisplacedTicks++
+		} else {
+			rg.dirMisplacedTicks = 0
+		}
 		rg.dirFanoutTicks++
-		badSignature := revStandby > 0 || directRecv > 0
-		if badSignature || rg.dirFanoutTicks == 1 || rg.dirFanoutTicks%10 == 0 {
-			lvl := rg.logger.Debugf
-			if badSignature {
-				lvl = rg.logger.Warnf
-			}
-			msg := "unidir fan-out: download on reverse_active=%d reverse_STANDBY=%d direct=%d legs (moved %dB)"
-			if badSignature {
-				msg += " — STANDBY/direct recv should be 0: the exit is not honoring the mirrored active set (reorder-frontier over-subscription)"
-			}
-			lvl(msg, revActive, revStandby, directRecv, aggDelta)
+		if rg.dirMisplacedTicks == dirMisplacedTicksWarn || (rg.dirMisplacedTicks > 0 && rg.dirMisplacedTicks%10 == 0) {
+			rg.logger.Warnf("unidir fan-out: download on reverse_active=%d reverse_STANDBY=%d direct=%d legs, %dB of %dB on legs this end did not select for it — the exit is not honoring the mirrored active set (reorder-frontier over-subscription)",
+				revActive, revStandby, directRecv, misplaced, aggDelta)
+		} else if rg.dirFanoutTicks == 1 || rg.dirFanoutTicks%10 == 0 {
+			rg.logger.Debugf("unidir fan-out: %s on reverse_active=%d reverse_STANDBY=%d direct=%d legs (moved %dB)",
+				direction, revActive, revStandby, directRecv, aggDelta)
 		}
 	} else {
 		rg.dirFanoutTicks = 0
+		rg.dirMisplacedTicks = 0
 	}
 	dead := selectDataStalledLegsWith(rg.knobs(), deltas, gapStuck)
 	if len(dead) > 0 {

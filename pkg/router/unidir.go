@@ -172,6 +172,48 @@ func legIsDirect(tp *transport.ManagedTransport, dst, src cipher.PubKey) bool {
 	return r == dst || r == src
 }
 
+const (
+	// dirMisplacedTicksWarn is how many samples in a row must be misplaced before
+	// the warning, so frames in flight across a park or a flip are not a fault.
+	dirMisplacedTicksWarn = 2
+	// dirMisplacedShareDivisor tolerates 1/4 of the bytes on other legs, because
+	// a retransmit takes the fastest active leg of either class.
+	dirMisplacedShareDivisor = 4
+)
+
+// dirLegReceived is what one leg delivered over one data-progress sample.
+type dirLegReceived struct {
+	bytes   uint64
+	direct  bool
+	standby bool
+	closed  bool
+}
+
+// downloadMisplacedBytes counts the download bytes that arrived on legs the
+// exit's selectByDirection should have passed over. Call it on the initiator.
+// A leg is misplaced only while a better one exists: with no leg of the wanted
+// class the exit may use any leg, and with no active leg it may use a standby.
+func (m *routeMux) downloadMisplacedBytes(legs []dirLegReceived) uint64 {
+	// The exit wants the class this end does not: multihop, or direct when flipped.
+	_, uploadDirect, _, _ := m.dirConfig()
+	wantDirect := !uploadDirect
+	var classLeg, activeLeg bool
+	for _, l := range legs {
+		classLeg = classLeg || (!l.closed && l.direct == wantDirect)
+	}
+	wanted := func(l dirLegReceived) bool { return !classLeg || l.direct == wantDirect }
+	for _, l := range legs {
+		activeLeg = activeLeg || (!l.closed && !l.standby && wanted(l))
+	}
+	var misplaced uint64
+	for _, l := range legs {
+		if !wanted(l) || (m.legStateEnabled && activeLeg && l.standby) {
+			misplaced += l.bytes
+		}
+	}
+	return misplaced
+}
+
 // unidirFlipTick runs one flip-controller tick: it samples the active legs'
 // absolute upload/download goodput and flips (or reverts) the direction mapping
 // when the heavy direction has out-weighed the light one by flipRatio for
