@@ -98,6 +98,7 @@ func (hv *Hypervisor) ui2ContactSave() http.HandlerFunc {
 			Keys:     r.PostForm.Get("keys"),
 			Mail:     r.PostForm.Get("mail"),
 			Payments: r.PostForm.Get("payments"),
+			Services: r.PostForm.Get("services"),
 			Groups:   r.PostForm.Get("groups"),
 			Notes:    r.PostForm.Get("notes"),
 		}

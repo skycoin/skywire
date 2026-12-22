@@ -29,7 +29,7 @@ func (l List) Shown() []contacts.Contact {
 		fields := append([]string{c.Name}, c.Mail...)
 		fields = append(fields, c.Groups...)
 		for _, k := range c.Keys {
-			fields = append(fields, k.Hex())
+			fields = append(fields, k.Hex(), k.DNSLabel())
 		}
 		for _, s := range fields {
 			if strings.Contains(strings.ToLower(s), f) {
@@ -49,6 +49,7 @@ type Form struct {
 	Keys     string
 	Mail     string
 	Payments string
+	Services string
 	Groups   string
 	Notes    string
 	Err      string
@@ -64,6 +65,10 @@ func FormOf(pk string, c contacts.Contact) Form {
 	for i, p := range c.Payments {
 		pays[i] = p.URI()
 	}
+	services := make([]string, len(c.Services))
+	for i, s := range c.Services {
+		services[i] = s.String()
+	}
 	return Form{
 		PK:       pk,
 		UID:      c.UID,
@@ -71,6 +76,7 @@ func FormOf(pk string, c contacts.Contact) Form {
 		Keys:     strings.Join(keys, "\n"),
 		Mail:     strings.Join(c.Mail, "\n"),
 		Payments: strings.Join(pays, "\n"),
+		Services: strings.Join(services, "\n"),
 		Groups:   strings.Join(c.Groups, ", "),
 		Notes:    c.Notes,
 	}
@@ -97,6 +103,13 @@ func (f Form) Contact() (contacts.Contact, error) {
 			return c, err
 		}
 		c.Payments = append(c.Payments, p)
+	}
+	for _, l := range lines(f.Services) {
+		s, err := contacts.ParseService(l)
+		if err != nil {
+			return c, err
+		}
+		c.Services = append(c.Services, s)
 	}
 	for g := range strings.SplitSeq(f.Groups, ",") {
 		if g = strings.TrimSpace(g); g != "" {

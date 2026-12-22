@@ -217,6 +217,9 @@ table.list { width: 100%; border-collapse: collapse; }
 .list .row:hover { background: rgba(var(--fg), 0.05); }
 .list .keys { max-width: 420px; }
 .key { cursor: copy; }
+.contact-key + .contact-key { margin-top: 8px; }
+.contact-key .key { overflow-wrap: anywhere; }
+.contact-key-name { display: flex; align-items: center; gap: 6px; }
 .table-wrap { overflow-x: auto; }
 
 .form { display: flex; flex-direction: column; gap: 8px; }
