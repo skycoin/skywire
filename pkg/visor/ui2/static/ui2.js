@@ -260,6 +260,7 @@ document.addEventListener('DOMContentLoaded', function () {
 	function fit() {
 		var p = parts();
 		if (!p) return;
+		p.more.parentNode.setAttribute('data-tabs-fitted', '');
 		open(p, false);
 		p.tabs.forEach(function (t) { t.hidden = false; });
 		p.items.forEach(function (i) { i.hidden = true; });
@@ -299,8 +300,12 @@ document.addEventListener('DOMContentLoaded', function () {
 	});
 	var frame = 0;
 	window.addEventListener('resize', function () { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); });
-	document.addEventListener('DOMContentLoaded', fit);
+	// Deferred, so the tabs are there: fit them before the first paint.
+	fit();
 	if (document.fonts) document.fonts.ready.then(fit);
+	// Runs before a paint, so a font that widens the tabs shows no second row.
+	var nav = document.querySelector('nav.tabs[data-tabs]');
+	if (nav && window.ResizeObserver) new ResizeObserver(fit).observe(nav);
 })();
 
 // A ?join= link opens the chat's join dialog filled in. Joining stays a click.
@@ -672,6 +677,10 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (r) r.style.setProperty('--tg-top', Math.max(0, r.getBoundingClientRect().top + window.scrollY) + 'px');
 	}
 	window.addEventListener('resize', fit);
+	// Before the first paint, so the chat does not jump to its place.
+	fit();
+	var tabs = root() && document.querySelector('nav.tabs');
+	if (tabs && window.ResizeObserver) new ResizeObserver(fit).observe(tabs);
 
 	function msgFlash(m) {
 		m.scrollIntoView({ behavior: 'smooth', block: 'center' });
