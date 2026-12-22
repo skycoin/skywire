@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 
@@ -20,7 +21,9 @@ type Skynet struct {
 	Names map[string]string
 	// AccessOpen is the port whose access table is shown open, or 0.
 	AccessOpen int
-	Err        string
+	// SiteOpen is the site whose settings are shown open, or empty.
+	SiteOpen string
+	Err      string
 }
 
 // skynetAccessKey is a key in a port's access table: one on its whitelist,
@@ -82,6 +85,44 @@ func accessRemoveConfirm(ctx context.Context, p visorapi.ForwardedPort) string {
 	return T(ctx, "ui2.skynet.access-remove-confirm")
 }
 
+// sites are the vhosts of the port 80 entry.
+func (s Skynet) sites() []visorapi.Vhost {
+	for _, p := range s.Ports {
+		if p.Port == visorapi.VhostsPort {
+			return p.Vhosts
+		}
+	}
+	return nil
+}
+
+// siteHost is the host visitors open for a site name, under this visor's key.
+func (s Skynet) siteHost(name string) string {
+	var pk cipher.PubKey
+	if pk.Set(s.PK) != nil {
+		return name + "." + s.PK + ".skynet"
+	}
+	return name + "." + pk.DNSLabel() + ".skynet"
+}
+
+// showsVisorPages reports a port that shows the visor's own pages: one set to,
+// or port 80 without a website.
+func showsVisorPages(p visorapi.ForwardedPort) bool {
+	return p.VisorPages || p.Port == visorapi.VhostsPort && p.ProxyAddr == "" && p.LocalPort == 0
+}
+
+// portRemovable is false for a port 80 entry that only holds sites, which are
+// removed one by one.
+func portRemovable(p visorapi.ForwardedPort) bool {
+	return !showsVisorPages(p) || len(p.Vhosts) == 0
+}
+
+func siteKeyRemoveConfirm(ctx context.Context, v visorapi.Vhost) string {
+	if len(v.Whitelist) == 1 {
+		return T(ctx, "ui2.skynet.site-last-confirm")
+	}
+	return T(ctx, "ui2.skynet.access-remove-confirm")
+}
+
 templ SkynetPage(s Skynet) {
 	@VisorLayout(s.PK, "skynet") {
 		<div class="head"><h1>{ T(ctx, "node.tabs.skynet") }</h1></div>
@@ -135,6 +176,7 @@ templ SkynetBody(s Skynet) {
 				<p><button class="btn primary" type="submit">{ T(ctx, "ui2.skynet.add") }</button></p>
 			</form>
 		</details>
+		@skynetSites(s)
 		<h2>{ T(ctx, "ui2.skynet.proxy-title") }</h2>
 		if len(s.Forwards) == 0 {
 			<p class="dim">{ T(ctx, "ui2.skynet.no-proxies") }</p>
@@ -183,6 +225,8 @@ templ skynetPortRow(s Skynet, p visorapi.ForwardedPort) {
 		<td class="mono small" data-label={ T(ctx, "ui2.skynet.target") }>
 			if p.ModelKeyFile != "" {
 				{ T(ctx, "ui2.skynet.model-key-service") }
+			} else if showsVisorPages(p) {
+				{ T(ctx, "ui2.skynet.site-visor-pages") }
 			} else if p.ProxyAddr != "" {
 				{ p.ProxyAddr }
 			} else if p.LocalPort != 0 {
@@ -201,7 +245,9 @@ templ skynetPortRow(s Skynet, p visorapi.ForwardedPort) {
 		@skynetFlag(s, p.Port, "dmsg", p.DMSG, T(ctx, "ui2.skynet.dmsg"))
 		@skynetFlag(s, p.Port, "show_on_landing", p.ShowOnLanding, T(ctx, "ui2.skynet.landing"))
 		<td class="actions">
-			<button class="btn sm" type="button" hx-post={ s.url("/remove") } hx-vals={ jsonVals(map[string]string{"port": itoa(p.Port)}) } hx-confirm={ T(ctx, "ui2.skynet.remove-confirm") } hx-target="#skynet" hx-swap="outerHTML">{ T(ctx, "ui2.skynet.remove") }</button>
+			if portRemovable(p) {
+				<button class="btn sm" type="button" hx-post={ s.url("/remove") } hx-vals={ jsonVals(map[string]string{"port": itoa(p.Port)}) } hx-confirm={ T(ctx, "ui2.skynet.remove-confirm") } hx-target="#skynet" hx-swap="outerHTML">{ T(ctx, "ui2.skynet.remove") }</button>
+			}
 		</td>
 	</tr>
 }
@@ -271,6 +317,124 @@ templ skynetAccessItem(s Skynet, p visorapi.ForwardedPort, k skynetAccessKey) {
 			<button class="btn sm" type="button" hx-post={ s.url("/whitelist-add") } hx-vals={ jsonVals(map[string]string{"port": itoa(p.Port), "whitelist": k.PK.Hex()}) } hx-target="#skynet" hx-swap="outerHTML">{ T(ctx, "ui2.skynet.access-allow") }</button>
 		}
 	</li>
+}
+
+// skynetSites is the named sites on port 80, each with its settings and
+// whitelist folded under its row.
+templ skynetSites(s Skynet) {
+	<h2>{ T(ctx, "ui2.skynet.sites-title") }</h2>
+	<p class="small dim">{ T(ctx, "ui2.skynet.sites-help") }</p>
+	if len(s.sites()) == 0 {
+		<p class="dim">{ T(ctx, "ui2.skynet.no-sites") }</p>
+	} else {
+		<div class="table-wrap">
+			<table class="list">
+				<thead>
+					<tr>
+						<th>{ T(ctx, "ui2.skynet.site-name") }</th>
+						<th>{ T(ctx, "ui2.skynet.site-address") }</th>
+						<th>{ T(ctx, "ui2.skynet.site-service") }</th>
+						<th></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, v := range s.sites() {
+						@skynetSiteRow(s, v)
+						@skynetSiteSettingsRow(s, v)
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+	<details class="add">
+		<summary class="btn sm"><span class="mi">add</span>{ T(ctx, "ui2.skynet.site-add") }</summary>
+		<form class="form" hx-post={ s.url("/site-add") } hx-target="#skynet" hx-swap="outerHTML">
+			<label>{ T(ctx, "ui2.skynet.site-name") } <span class="small dim">{ T(ctx, "ui2.skynet.site-name-help") }</span><input class="mono" name="site" required autocomplete="off" spellcheck="false"/></label>
+			@skynetSiteFields(visorapi.Vhost{})
+			<label>{ T(ctx, "ui2.skynet.whitelist") } <span class="small dim">{ T(ctx, "ui2.skynet.site-whitelist-help") }</span><textarea class="mono" name="whitelist" rows="2"></textarea></label>
+			<p><button class="btn primary" type="submit">{ T(ctx, "ui2.skynet.site-add") }</button></p>
+		</form>
+	</details>
+}
+
+templ skynetSiteFields(v visorapi.Vhost) {
+	<label>{ T(ctx, "ui2.skynet.site-aliases") } <span class="small dim">{ T(ctx, "ui2.skynet.site-aliases-help") }</span><input class="mono" name="aliases" value={ strings.Join(v.Aliases, " ") } autocomplete="off" spellcheck="false"/></label>
+	if !v.VisorPages {
+		<label>{ T(ctx, "ui2.skynet.site-service") } <span class="small dim">{ T(ctx, "ui2.skynet.site-service-help") }</span><input class="mono" name="proxy_addr" value={ v.ProxyAddr } placeholder="127.0.0.1:8080" required autocomplete="off" spellcheck="false"/></label>
+		<label class="check"><input type="checkbox" name="preserve_host" value="1" checked?={ v.PreserveHost }/> { T(ctx, "ui2.skynet.site-preserve-host") }</label>
+	}
+}
+
+templ skynetSiteRow(s Skynet, v visorapi.Vhost) {
+	<tr>
+		<td class="mono" data-label={ T(ctx, "ui2.skynet.site-name") }>{ v.Name }</td>
+		<td class="mono small site-address" data-label={ T(ctx, "ui2.skynet.site-address") }>
+			for _, n := range v.Names() {
+				<div>
+					if n == visorapi.VhostAny {
+						{ s.siteHost("<" + T(ctx, "ui2.skynet.site-any-name") + ">") }
+					} else {
+						<a href={ templ.URL("http://" + s.siteHost(n) + "/") } target="_blank" rel="noopener">{ "http://" + s.siteHost(n) + "/" }</a>
+						<button class="icon-btn sm" type="button" data-copy={ "http://" + s.siteHost(n) + "/" } title={ T(ctx, "ui2.skynet.site-copy") } aria-label={ T(ctx, "ui2.skynet.site-copy") }><span class="mi">content_copy</span></button>
+					}
+				</div>
+			}
+		</td>
+		<td class="mono small" data-label={ T(ctx, "ui2.skynet.site-service") }>
+			if v.VisorPages {
+				{ T(ctx, "ui2.skynet.site-visor-pages") }
+			} else {
+				{ v.ProxyAddr }
+			}
+		</td>
+		<td class="actions">
+			<button class="btn sm" type="button" hx-post={ s.url("/site-remove") } hx-vals={ jsonVals(map[string]string{"site": v.Name}) } hx-confirm={ T(ctx, "ui2.skynet.site-remove-confirm") } hx-target="#skynet" hx-swap="outerHTML">{ T(ctx, "ui2.skynet.remove") }</button>
+		</td>
+	</tr>
+}
+
+templ skynetSiteSettingsRow(s Skynet, v visorapi.Vhost) {
+	<tr class="port-access">
+		<td colspan="4">
+			<details open?={ s.SiteOpen == v.Name }>
+				<summary>
+					{ T(ctx, "ui2.skynet.site-settings") }:
+					if len(v.Whitelist) == 0 {
+						{ T(ctx, "ui2.skynet.everyone") }
+					} else {
+						{ T(ctx, "ui2.skynet.keys-only", "n", itoa(len(v.Whitelist))) }
+					}
+				</summary>
+				if len(v.Whitelist) > 0 {
+					<ul class="access-keys">
+						for _, pk := range v.Whitelist {
+							<li>
+								<div class="access-key">
+									if n := s.Names[pk.Hex()]; n != "" {
+										<strong>{ n }</strong>
+									}
+									<span class="mono small key" data-copy={ pk.Hex() } title={ T(ctx, "nodes.copy-key") }>{ pk.Hex() }</span>
+								</div>
+								<button class="btn sm" type="button" hx-post={ s.url("/site-whitelist-remove") } hx-vals={ jsonVals(map[string]string{"site": v.Name, "whitelist": pk.Hex()}) } hx-confirm={ siteKeyRemoveConfirm(ctx, v) } hx-target="#skynet" hx-swap="outerHTML">{ T(ctx, "ui2.skynet.remove") }</button>
+							</li>
+						}
+					</ul>
+				} else {
+					<p class="small dim">{ T(ctx, "ui2.skynet.site-access-first-help") }</p>
+				}
+				<form class="bar" hx-post={ s.url("/site-whitelist-add") } hx-target="#skynet" hx-swap="outerHTML">
+					<input type="hidden" name="site" value={ v.Name }/>
+					<input class="pk-input" name="whitelist" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.skynet.access-key") } aria-label={ T(ctx, "ui2.skynet.access-key") }/>
+					<button class="btn sm primary" type="submit"><span class="mi">add</span>{ T(ctx, "ui2.skynet.access-add") }</button>
+				</form>
+				<form class="form" hx-post={ s.url("/site-save") } hx-target="#skynet" hx-swap="outerHTML">
+					<input type="hidden" name="site" value={ v.Name }/>
+					@skynetSiteFields(v)
+					<p><button class="btn sm primary" type="submit">{ T(ctx, "skynet.save") }</button></p>
+				</form>
+			</details>
+		</td>
+	</tr>
 }
 
 templ skynetFlag(s Skynet, port int, field string, on bool, label string) {

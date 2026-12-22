@@ -108,7 +108,7 @@ var (
 func ui2EnglishWords(body string, allowed ...string) []string {
 	ok := map[string]bool{"Skywire": true, "Skynet": true, "skynet": true, "DMSG": true, "dmsg": true,
 		"English": true, "Español": true, "Deutsch": true, "Português": true, "Brazil": true, "localhost": true,
-		"Web": true, "VPN": true}
+		"Web": true, "VPN": true, "Caddy": true, "nginx": true}
 	for _, w := range allowed {
 		ok[w] = true
 	}
@@ -138,12 +138,12 @@ func TestUI2SkynetZH(t *testing.T) {
 	body := get()
 	require.Contains(t, body, "没有转发的端口。")
 	require.Contains(t, body, `placeholder="远程公钥"`)
-	require.Empty(t, ui2EnglishWords(body))
+	require.Empty(t, ui2EnglishWords(body, "blog"))
 
 	api.ports = []visorapi.ForwardedPort{{Port: 8080, Label: "web", Skynet: true}}
 	body = get()
 	require.Contains(t, body, "所有人")
-	require.Empty(t, ui2EnglishWords(body, "web"))
+	require.Empty(t, ui2EnglishWords(body, "web", "blog"))
 }
 
 // TestUI2PagesZH renders other tabs the fake API can serve in Chinese. Log
