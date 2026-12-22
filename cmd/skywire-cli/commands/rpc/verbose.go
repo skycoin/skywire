@@ -64,7 +64,7 @@ type VerboseStream struct {
 //
 // Either filter.AppName or filter.Modules must be non-empty.
 //
-// rpcAddr is typically clirpc.Addr; the gRPC server is multiplexed
+// rpcAddr is typically clirpc.AddrOfRun(); the gRPC server is multiplexed
 // onto the same port as the standard RPC server via cmux.
 func OpenVerbose(ctx context.Context, rpcAddr string, filter VerboseFilter) (*VerboseStream, error) {
 	return OpenVerboseTo(ctx, rpcAddr, filter, cmdutil.Stderr())

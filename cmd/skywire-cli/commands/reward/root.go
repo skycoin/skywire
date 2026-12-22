@@ -169,7 +169,7 @@ func longText() string {
 	//show configured reward address if valid configuration exists
 	// try RPC first to get the visor's actual reward address
 	const rpcDialTimeout = time.Second * 2
-	conn, dialErr := vnet.DialTimeout("tcp", clirpc.Addr, rpcDialTimeout)
+	conn, dialErr := vnet.DialTimeout("tcp", clirpc.AddrOfRun(), rpcDialTimeout)
 	if dialErr == nil {
 		rpcLogger := logging.MustGetLogger("rpc-reward")
 		client := visorapi.NewRPCClient(rpcLogger, conn, visorapi.RPCPrefix, 0)
@@ -466,7 +466,7 @@ func warnIfExposed(client visorapi.API, addr string) {
 	e, err := client.RewardAddressExposure(addr)
 	if err != nil {
 		// A remote visor on an older build lacks the call. The chain is the same from here, so ask the local visor.
-		if conn, dialErr := vnet.DialTimeout("tcp", clirpc.Addr, 2*time.Second); dialErr == nil {
+		if conn, dialErr := vnet.DialTimeout("tcp", clirpc.AddrOfRun(), 2*time.Second); dialErr == nil {
 			defer conn.Close() //nolint:errcheck
 			e, err = visorapi.NewRPCClient(logging.MustGetLogger("rpc-reward"), conn, visorapi.RPCPrefix, 0).RewardAddressExposure(addr)
 		}
@@ -483,7 +483,7 @@ func warnIfExposed(client visorapi.API, addr string) {
 // checkUnspentOffline refuses a single address that has sent coins when no
 // visor is running to check it, asking the skycoin node directly.
 func checkUnspentOffline(addr string) error {
-	node := strings.TrimSpace(os.Getenv("SKYCOINNODE"))
+	node := strings.TrimSpace(cmdutil.Getenv("SKYCOINNODE"))
 	if node == "" {
 		node = "https://node.skycoin.com"
 	}

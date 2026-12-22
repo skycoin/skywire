@@ -17,7 +17,6 @@ package clissh
 import (
 	"context"
 	"fmt"
-	"os"
 	"regexp"
 	"time"
 
@@ -262,7 +261,7 @@ func resolveSSHIdentity(skFlag cipher.SecKey, useVisorKey bool) (cipher.PubKey, 
 	var zero cipher.SecKey
 	sk := skFlag
 	if sk == zero {
-		if env := os.Getenv("DMSGPTY_SK"); env != "" {
+		if env := cmdutil.Getenv("DMSGPTY_SK"); env != "" {
 			_ = sk.Set(env) //nolint:errcheck,gosec
 		}
 	}

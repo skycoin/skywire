@@ -21,6 +21,10 @@ import (
 // it — see pkg/flags.
 const SKYENVVar = "SKYENV"
 
+// Getenv reads the environment. pkg/cmdutil makes it the environment of the
+// calling command, which in skywire sh is not the process's.
+var Getenv = os.Getenv
+
 // ResolvePath returns the skyenv file to read: $SKYENV when set, otherwise the
 // canonical location for the OS.
 //
@@ -29,7 +33,7 @@ const SKYENVVar = "SKYENV"
 // configuration mistake rather than a feature, and following it indefinitely
 // would let a loop hang the caller.
 func ResolvePath() string {
-	if p := os.Getenv(SKYENVVar); p != "" {
+	if p := Getenv(SKYENVVar); p != "" {
 		return p
 	}
 	return DefaultPath()

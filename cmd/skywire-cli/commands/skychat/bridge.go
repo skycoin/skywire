@@ -112,7 +112,7 @@ a root only EnvironmentFile.`,
 		if bridgeTelegramChat == 0 || bridgeTelegramGroup == "" {
 			internal.PrintFatalError(cmd.Flags(), errors.New("--chat and --group are required"))
 		}
-		token := os.Getenv(bridgeTelegramTokenEnv)
+		token := cmdutil.Getenv(bridgeTelegramTokenEnv)
 		if bridgeTelegramEnvFile != "" {
 			fileToken, err := bridgeEnvFileToken(bridgeTelegramEnvFile)
 			if err != nil {
@@ -145,7 +145,7 @@ a root only EnvironmentFile.`,
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		log.Infof("bridging skychat group %s on %s", bridgeTelegramGroup, clirpc.Addr)
+		log.Infof("bridging skychat group %s on %s", bridgeTelegramGroup, clirpc.AddrOfRun())
 		b.Run(ctx)
 	},
 }
@@ -169,15 +169,15 @@ func bridgeTelegramFlags() {
 // bridgeTelegramDefaults fills flags the operator left unset from the
 // environment.
 func bridgeTelegramDefaults(f *pflag.FlagSet) {
-	if v := os.Getenv(bridgeTelegramChatEnv); v != "" && !f.Changed("chat") {
+	if v := cmdutil.Getenv(bridgeTelegramChatEnv); v != "" && !f.Changed("chat") {
 		if id, err := strconv.ParseInt(v, 10, 64); err == nil {
 			bridgeTelegramChat = id
 		}
 	}
-	if v := os.Getenv(bridgeTelegramGroupEnv); v != "" && !f.Changed("group") {
+	if v := cmdutil.Getenv(bridgeTelegramGroupEnv); v != "" && !f.Changed("group") {
 		bridgeTelegramGroup = v
 	}
-	if v := os.Getenv(bridgeTelegramStateEnv); v != "" && !f.Changed("state") {
+	if v := cmdutil.Getenv(bridgeTelegramStateEnv); v != "" && !f.Changed("state") {
 		bridgeTelegramState = v
 	}
 }
@@ -247,7 +247,7 @@ RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
-`, bridgeTelegramTokenEnv, exe, clirpc.Addr, chat, group)
+`, bridgeTelegramTokenEnv, exe, clirpc.AddrOfRun(), chat, group)
 }
 
 // bridgeGroupRPC is a skychat group reached over the visor RPC, the same
@@ -297,7 +297,7 @@ func (g *bridgeGroupRPC) Send(_ context.Context, text string) error {
 }
 
 func (g *bridgeGroupRPC) Stream(ctx context.Context, sinceNs int64, deliver func(bridge.GroupMessage)) error {
-	c, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	c, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		return err
 	}

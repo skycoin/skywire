@@ -271,7 +271,7 @@ func runMuxPlotStream(cmd *cobra.Command) {
 
 	muxPlotSubject = fmt.Sprintf("mux→%s r%d%s", muxPlotPK, muxPlotRoutes, leadIf(" ", muxPlotPolicy))
 
-	client, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	client, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("gRPC client connect: %w", err))
 	}
@@ -379,7 +379,7 @@ func runMuxPlotInfoStream(_ *cobra.Command, _ func() (any, error)) bool {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	client, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	client, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		// gRPC surface unreachable — let the caller poll instead.
 		return false

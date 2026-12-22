@@ -54,7 +54,7 @@ Use --dmsg-only to only test over dmsg.`,
 		pk := internal.ParsePK(cmd.Flags(), "pk", args[0])
 
 		// Use gRPC streaming for real-time output
-		grpcClient, err := rpcgrpc.NewPingClient(clirpc.Addr)
+		grpcClient, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to connect to gRPC server: %w", err))
 		}

@@ -944,7 +944,7 @@ it. --json keeps the body as sent and adds "mentions" (pk and name) and
 			if ctx.Err() != nil {
 				return
 			}
-			grpcClient, err := rpcgrpc.NewPingClient(clirpc.Addr)
+			grpcClient, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 			if err != nil {
 				if !lastErrLogged {
 					cmdutil.Eprintf("group listen: gRPC dial %v (reconnecting in %s)\n", err, backoff) //nolint:errcheck

@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
 )
 
 // exitCode unwinds an in-process run to Run, which returns it.
@@ -39,6 +40,9 @@ type inproc struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
+	// env is the run's environment, nil for the process's own.
+	env  map[string]string
+	args []string
 }
 
 var (
@@ -63,6 +67,7 @@ func init() {
 	logging.StandardLogger().ExitFunc = Exit
 	logging.ExitFunc = Exit
 	logging.Stderr = Stderr
+	skyenvfile.Getenv = Getenv
 	log.SetOutput(stderrWriter{})
 }
 
@@ -77,8 +82,21 @@ func (stderrWriter) Write(p []byte) (int, error) { return Stderr().Write(p) }
 //
 // Runs may overlap, as a visor and a cli command do in one shell: each sets its
 // stdio on the command it runs, not the root, and resets only that path's flags.
+//
+// The run has the environment of the run that starts it, or the process's own.
 func Run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	r := &inproc{exited: make(chan int, 1), ctx: ctx, stdin: stdin, stdout: stdout, stderr: stderr}
+	return run(ctx, envInherited(), root, args, stdin, stdout, stderr)
+}
+
+// RunEnv is Run with env, KEY=value entries, as the whole environment of the
+// run. Only what the run reads through Getenv, LookupEnv and Environ sees it:
+// the process keeps its own, which other runs and a visor in it share.
+func RunEnv(ctx context.Context, env []string, root *cobra.Command, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return run(ctx, envMap(env), root, args, stdin, stdout, stderr)
+}
+
+func run(ctx context.Context, env map[string]string, root *cobra.Command, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	r := &inproc{exited: make(chan int, 1), ctx: ctx, stdin: stdin, stdout: stdout, stderr: stderr, env: env, args: args}
 	// fatih/color, and coloredcobra with it, decide color once for the process
 	// from its own stdout. A run decides for its own; the latest to start wins.
 	startMu.Lock()

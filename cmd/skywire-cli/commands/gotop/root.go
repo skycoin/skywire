@@ -121,7 +121,7 @@ If unavailable, falls back to running gotop directly using local gopsutil.`,
 		}
 
 		// Default: try visor gRPC first, fall back to direct gotop
-		grpcClient, err := rpcgrpc.NewPingClient(clirpc.Addr)
+		grpcClient, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 		if err != nil {
 			// gRPC not available, fall back to direct gotop
 			stderrLogger.Printf("Visor gRPC not available, running gotop directly: %v", err)
@@ -305,7 +305,7 @@ func runVisorGotop(grpcClient *rpcgrpc.PingClient, updateInterval time.Duration)
 // runRemoteMode connects to a remote visor over DMSG via local visor's gRPC
 func runRemoteMode(_ *cobra.Command, updateInterval time.Duration) error {
 	// Connect to local visor's gRPC
-	grpcClient, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	grpcClient, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		return fmt.Errorf("failed to connect to local visor gRPC: %v", err)
 	}

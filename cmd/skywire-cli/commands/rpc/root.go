@@ -25,6 +25,7 @@ import (
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/clicache"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgc"
@@ -82,9 +83,22 @@ const (
 	BridgeSchemePortSkynet byte = 3
 )
 
+// AddrOfRun is the visor RPC address of the calling command: --rpc, else its
+// own SKYWIRE_RPC, else the default. The default of --rpc is read once for the
+// process, before a command in skywire sh has its environment.
+func AddrOfRun() string { return AddrOr(Addr) }
+
+// AddrOr is flagValue, or the calling command's default when --rpc is not given.
+func AddrOr(flagValue string) string {
+	if flagValue != DefaultRPCAddr || cmdutil.FlagGiven("rpc") {
+		return flagValue
+	}
+	return getDefaultRPCAddr()
+}
+
 // getDefaultRPCAddr returns the RPC address from environment variable or the default value
 func getDefaultRPCAddr() string {
-	if addr := os.Getenv(RPCAddrEnvVar); addr != "" {
+	if addr := cmdutil.Getenv(RPCAddrEnvVar); addr != "" {
 		return addr
 	}
 	return skyenv.RPCAddr
@@ -128,14 +142,15 @@ func clientImpl(cmdFlags *pflag.FlagSet, quiet bool) (visorapi.API, error) {
 	// on --rpc are kept as aliases for backward compat (a brief
 	// transition; remove in a later release).
 	via := Via
+	addr := AddrOfRun()
 	switch {
 	case via != "":
 		// fall through to via dispatch below
-	case strings.HasPrefix(Addr, "dmsg://"):
-		via = Addr
+	case strings.HasPrefix(addr, "dmsg://"):
+		via = addr
 		Addr = DefaultRPCAddr
-	case strings.HasPrefix(Addr, "skynet://"), strings.HasPrefix(Addr, "tp://"):
-		via = strings.Replace(Addr, "tp://", "skynet://", 1)
+	case strings.HasPrefix(addr, "skynet://"), strings.HasPrefix(addr, "tp://"):
+		via = strings.Replace(addr, "tp://", "skynet://", 1)
 		Addr = DefaultRPCAddr
 	}
 
@@ -150,7 +165,7 @@ func clientImpl(cmdFlags *pflag.FlagSet, quiet bool) (visorapi.API, error) {
 
 	// Default: TCP connection to local RPC
 	const rpcDialTimeout = time.Second * 5
-	conn, err := vnet.DialTimeout("tcp", Addr, rpcDialTimeout)
+	conn, err := vnet.DialTimeout("tcp", addr, rpcDialTimeout)
 	if err != nil {
 		if !quiet {
 			internal.PrintError(cmdFlags, fmt.Errorf("RPC connection failed; is skywire running?: %v", err))
@@ -160,7 +175,7 @@ func clientImpl(cmdFlags *pflag.FlagSet, quiet bool) (visorapi.API, error) {
 	// Timeout of 0 means unlimited
 	rpcCallTimeout := time.Duration(Timeout) * time.Second
 	// Use logger with RPC address as tag for better identification
-	rpcLogger := logging.MustGetLogger(fmt.Sprintf("rpc://%s", Addr))
+	rpcLogger := logging.MustGetLogger(fmt.Sprintf("rpc://%s", addr))
 	return visorapi.NewRPCClient(rpcLogger, conn, visorapi.RPCPrefix, rpcCallTimeout), nil
 }
 
@@ -278,9 +293,9 @@ func viaSkynetProbe(remotePK cipher.PubKey) error {
 // (port = skyenv.DmsgPtyPort, then the sftp-subsystem handshake);
 // bridgeClient uses it for the `--via` RPC path (port = visor RPC).
 func BridgeConn(scheme byte, remotePK cipher.PubKey, port uint16) (net.Conn, error) {
-	localAddr := Addr
+	localAddr := AddrOfRun()
 	if localAddr == "" || strings.Contains(localAddr, "://") {
-		localAddr = DefaultRPCAddr
+		localAddr = getDefaultRPCAddr()
 	}
 	const dialTimeout = time.Second * 5
 	conn, err := vnet.DialTimeout("tcp", localAddr, dialTimeout)
@@ -528,7 +543,7 @@ func resolveFetchIdentity(flags *pflag.FlagSet) (cipher.PubKey, cipher.SecKey, [
 	}
 
 	for _, env := range []string{"DMSG_SK", "DMSGCURL_SK"} {
-		if v := os.Getenv(env); v != "" {
+		if v := cmdutil.Getenv(env); v != "" {
 			var sk cipher.SecKey
 			if err := sk.Set(v); err == nil {
 				pk, perr := sk.PubKey()

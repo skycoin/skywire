@@ -128,8 +128,8 @@ var srvStartCmd = &cobra.Command{
 
 		// The app registers its ports over the visor RPC, so a visor on another
 		// cli_addr needs that address passed on.
-		if clirpc.Addr != skyenv.RPCAddr && !strings.Contains(clirpc.Addr, "://") {
-			arguments["--rpc"] = clirpc.Addr
+		if clirpc.AddrOfRun() != skyenv.RPCAddr && !strings.Contains(clirpc.AddrOfRun(), "://") {
+			arguments["--rpc"] = clirpc.AddrOfRun()
 		}
 
 		if !srvDmsg {

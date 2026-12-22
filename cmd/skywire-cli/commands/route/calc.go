@@ -477,7 +477,7 @@ func streamRoutesViaGRPC(
 	count, queueCap int,
 	source, tpdU string,
 ) error {
-	grpcClient, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	grpcClient, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		return fmt.Errorf("grpc dial: %w", err)
 	}

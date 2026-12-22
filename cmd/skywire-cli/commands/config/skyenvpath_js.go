@@ -4,8 +4,7 @@
 package cliconfig
 
 import (
-	"os"
-
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	skyenvpath "github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
 )
 
@@ -32,7 +31,7 @@ import (
 // parser reports a missing file as "no variables set", which is the
 // built-in defaults, which is what gen did before.
 func resolveSkyenvFile() string {
-	if p := os.Getenv("SKYENV"); p != "" {
+	if p := cmdutil.Getenv("SKYENV"); p != "" {
 		return p
 	}
 	return skyenvpath.DefaultPath()

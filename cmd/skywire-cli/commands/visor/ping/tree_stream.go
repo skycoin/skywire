@@ -160,7 +160,7 @@ func runPingTreeStream(cmd *cobra.Command, _ []string) {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	client, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	client, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		cmdutil.Eprintf("error: gRPC client connect: %v\n", err)
 		cmdutil.Exit(1)

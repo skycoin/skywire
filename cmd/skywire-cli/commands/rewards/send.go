@@ -28,6 +28,7 @@ import (
 
 	"github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/deployment"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/deployment/rewards"
 )
 
@@ -83,7 +84,7 @@ WALLET_FILE and REWARD_SYS_URL can come from an env file, flags override it:
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		cfg := sendFlags
-		if err := applySkyenv(cmd, &cfg, os.Getenv("SKYENV")); err != nil {
+		if err := applySkyenv(cmd, &cfg, cmdutil.Getenv("SKYENV")); err != nil {
 			return err
 		}
 		s, err := newSender(cfg)
@@ -115,7 +116,7 @@ func applySkyenv(cmd *cobra.Command, cfg *sendConfig, skyenv string) error {
 w=$WALLET_FILE
 case $w in /*) command -v cygpath >/dev/null 2>&1 && w=$(cygpath -w "$w") ;; esac
 printf '%s\n%s\n' "$w" "$REWARD_SYS_URL"`) //nolint:gosec
-	c.Env = append(envWithout(os.Environ(), "SKYENV"), "SENDREWARDS_CONF="+path)
+	c.Env = append(envWithout(cmdutil.Environ(), "SKYENV"), "SENDREWARDS_CONF="+path)
 	c.Stderr = io.Discard
 	out, err := c.Output()
 	if err != nil {

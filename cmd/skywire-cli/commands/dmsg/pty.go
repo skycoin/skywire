@@ -576,7 +576,7 @@ func reportExecResult(cmd *cobra.Command, resp *pty.CommandExecResult) {
 // TCP dial. Without one, the local visor dials as itself.
 func tcpIdentityGiven(cmd *cobra.Command) bool {
 	f := cmd.Flags()
-	return f.Changed("sk") || f.Changed("visor-key") || f.Changed("via-visor") || os.Getenv("DMSGPTY_SK") != ""
+	return f.Changed("sk") || f.Changed("visor-key") || f.Changed("via-visor") || cmdutil.Getenv("DMSGPTY_SK") != ""
 }
 
 func resolveVisorKeyBorrow(cmd *cobra.Command, visorKey, viaVisor bool) bool {
@@ -630,7 +630,7 @@ func resolveTCPIdentity(skFlag cipher.SecKey, useVisorKey bool) (cipher.PubKey, 
 	var zero cipher.SecKey
 	sk := skFlag
 	if sk == zero {
-		if env := os.Getenv("DMSGPTY_SK"); env != "" {
+		if env := cmdutil.Getenv("DMSGPTY_SK"); env != "" {
 			_ = sk.Set(env) //nolint:errcheck,gosec
 		}
 	}

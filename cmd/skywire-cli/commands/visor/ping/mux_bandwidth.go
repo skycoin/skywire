@@ -209,7 +209,7 @@ func runMuxBandwidth(cmd *cobra.Command, args []string) {
 	ctx, cancel := muxBwSignalContext()
 	defer cancel()
 
-	client, err := rpcgrpc.NewPingClient(clirpc.Addr)
+	client, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
 	if err != nil {
 		cmdutil.Eprintf("mux-bw: gRPC client connect: %v\n", err)
 		cmdutil.Exit(1)
