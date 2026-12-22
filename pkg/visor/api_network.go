@@ -415,28 +415,36 @@ func (v *Visor) RegisterForwardedPort(p visorapi.ForwardedPort) error {
 	if err := v.forwardedPorts.Register(p); err != nil {
 		return err
 	}
-	// Keep legacy allowed map in sync for sky-forwarding server.
-	if p.Skynet {
-		v.allowed.mu.Lock()
-		v.allowed.ports[p.Port] = true
-		v.allowed.mu.Unlock()
-	}
-	// Create a DMSG listener for this port so .dmsg:<port> works.
-	if p.DMSG {
-		v.startDmsgForwarder(p.Port, p.LocalPort)
-	}
+	v.forwardedPortApply(p)
 	// Faithful-UDP (#2607): mark datagram intent so the router's accept
 	// side builds a sibling for inbound datagram routes to this port. The
 	// accept loop (serveUDPForwards) bridges them to the local service.
 	if p.UDP && v.router != nil {
 		v.router.RegisterDatagramPort(routing.Port(p.Port)) //nolint:gosec // port fits routing.Port
 	}
-	// If this is the dmsghttp port (80) entry, refresh the logserver's
-	// website handler so a new ProxyAddr takes effect immediately.
+	return nil
+}
+
+// forwardedPortApply makes the live listeners match a stored entry, so a
+// network switched off for a port stops reaching it at once.
+func (v *Visor) forwardedPortApply(p visorapi.ForwardedPort) {
+	v.allowed.mu.Lock()
+	if p.Skynet {
+		v.allowed.ports[p.Port] = true
+	} else {
+		delete(v.allowed.ports, p.Port)
+	}
+	v.allowed.mu.Unlock()
+	// The logserver holds port 80 itself, and its entry only sets the website.
 	if p.Port == int(visorconfig.DmsgHTTPPort) {
 		v.refreshWebsiteHandler(v.log)
+		return
 	}
-	return nil
+	if p.DMSG {
+		v.startDmsgForwarder(p.Port)
+	} else {
+		v.stopDmsgForwarder(p.Port)
+	}
 }
 
 // UpdateForwardedPort updates metadata for an existing forwarded port.
@@ -447,17 +455,7 @@ func (v *Visor) UpdateForwardedPort(p visorapi.ForwardedPort) error {
 	if err := v.forwardedPorts.Register(p); err != nil {
 		return err
 	}
-	// Sync legacy allowed map.
-	v.allowed.mu.Lock()
-	if p.Skynet {
-		v.allowed.ports[p.Port] = true
-	} else {
-		delete(v.allowed.ports, p.Port)
-	}
-	v.allowed.mu.Unlock()
-	if p.Port == int(visorconfig.DmsgHTTPPort) {
-		v.refreshWebsiteHandler(v.log)
-	}
+	v.forwardedPortApply(p)
 	return nil
 }
 
@@ -596,19 +594,16 @@ func shutdownDmsgDependentComponents(v *Visor, log *logging.Logger) error {
 }
 
 // startDmsgForwarder creates parallel dmsg + skynet listeners on the
-// given port and forwards accepted connections to localhost:localPort.
+// given port and forwards accepted connections to the entry's local target.
 // Enables .dmsg:<port> AND skynet access to forwarded ports — every
 // port forwarded over dmsg is also reachable over skywire transports
 // at the same port number.
 //
 // The function name keeps the historical "Dmsg" prefix for caller
 // stability; behavior covers both transports.
-func (v *Visor) startDmsgForwarder(port, localPort int) {
+func (v *Visor) startDmsgForwarder(port int) {
 	if v.dmsgC == nil {
 		return
-	}
-	if localPort == 0 {
-		localPort = port
 	}
 
 	v.dmsgFwdMu.Lock()
@@ -625,13 +620,23 @@ func (v *Visor) startDmsgForwarder(port, localPort int) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // cancel stored in dmsgFwdListeners
-	v.dmsgFwdListeners[port] = cancel
+	// Accept does not watch ctx, so stopping closes both listeners.
+	ctx, cancel := context.WithCancel(context.Background())
+	mirror := make(chan net.Listener, 1)
+	v.dmsgFwdListeners[port] = func() {
+		cancel()
+		_ = lis.Close() //nolint:errcheck
+		select {
+		case skyLis := <-mirror:
+			_ = skyLis.Close() //nolint:errcheck
+		default:
+		}
+	}
 
 	serveForward := func(lis net.Listener, transport string) {
 		defer lis.Close() //nolint:errcheck
 		log := v.log.WithField("fwd", port).WithField("transport", transport)
-		log.WithField("local", localPort).Info("Forwarder started")
+		log.Info("Forwarder started")
 		for {
 			conn, err := lis.Accept()
 			if err != nil {
@@ -644,7 +649,12 @@ func (v *Visor) startDmsgForwarder(port, localPort int) {
 				log.WithError(err).Debug("Forwarder accept error")
 				return
 			}
-			go v.serveForwardConn(conn, port, localPort, transport, log)
+			if !v.forwardedPorts.DMSGAllowed(port) {
+				log.Warn("Rejected: port is not forwarded over dmsg")
+				_ = conn.Close() //nolint:errcheck
+				continue
+			}
+			go v.serveForwardConn(conn, port, transport, log)
 		}
 	}
 
@@ -655,11 +665,17 @@ func (v *Visor) startDmsgForwarder(port, localPort int) {
 	// same localhost target as dmsg peers do.
 	goServeSkynetMirror(ctx, v.conf.PK, uint16(port), "fwd", v.log, //nolint:gosec
 		func(skyLis net.Listener) {
+			mirror <- skyLis
+			// Stopped while binding: the stop saw no mirror to close.
+			if ctx.Err() != nil {
+				_ = skyLis.Close() //nolint:errcheck
+				return
+			}
 			serveForward(skyLis, "skynet")
 		})
 }
 
-// stopDmsgForwarder cancels the DMSG listener goroutine for the given port.
+// stopDmsgForwarder closes the port's dmsg listener and its skynet mirror.
 func (v *Visor) stopDmsgForwarder(port int) {
 	v.dmsgFwdMu.Lock()
 	defer v.dmsgFwdMu.Unlock()
@@ -719,16 +735,20 @@ func (v *Visor) vhostSites(log *logging.Logger) []logserver.Vhost {
 
 // serveForwardConn bridges one caller of a forwarded port to its local target,
 // applying the port's whitelist and, when set, the caller-key header.
-func (v *Visor) serveForwardConn(conn net.Conn, port, localPort int, transport string, log logging.FieldLogger) {
+func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log logging.FieldLogger) {
 	defer conn.Close() //nolint:errcheck
 	// Identify the peer once (used for the whitelist gate AND,
 	// when enabled, the X-Skywire-Remote-PK header injection).
 	// remotePK pulls the PK from either dmsg.Addr or appnet.Addr.
 	fp := v.forwardedPorts.Get(port)
+	if fp == nil {
+		log.Warn("Rejected: port is no longer forwarded")
+		return
+	}
 	pk, pkOK := remotePK(conn.RemoteAddr())
 	// Per-port PK whitelist applies regardless of transport;
 	// fail closed if we can't identify the caller.
-	if fp != nil && len(fp.Whitelist) > 0 {
+	if len(fp.Whitelist) > 0 {
 		if !pkOK {
 			log.Warn("Rejected: cannot identify peer on whitelisted port")
 			return
@@ -738,24 +758,19 @@ func (v *Visor) serveForwardConn(conn net.Conn, port, localPort int, transport s
 			return
 		}
 	}
-	if fp != nil && fp.VisorPages {
+	if fp.VisorPages {
 		v.serveOwnPages(conn)
 		return
 	}
-	if fp != nil && fp.ModelKeyFile != "" {
+	if fp.ModelKeyFile != "" {
 		v.serveModelKey(conn, fp.ModelKeyFile, pk, pkOK)
 		return
 	}
-	// ProxyAddr wins when set so users can forward to an arbitrary
-	// IP:port instead of localhost:localPort.
-	target := fmt.Sprintf("localhost:%d", localPort)
-	if fp != nil && fp.ProxyAddr != "" {
-		target = fp.ProxyAddr
-	}
+	target := fp.DialTarget()
 	// HTTP-aware mode: terminate HTTP and stamp the authenticated
 	// caller PK into a header the backend can trust, instead of a
 	// blind byte splice.
-	if fp != nil && fp.InjectPK {
+	if fp.InjectPK {
 		v.servePKInjectedForward(conn, target, transport, pk, pkOK, fp.PreserveHost)
 		return
 	}
@@ -793,12 +808,8 @@ func (v *Visor) selfDialForwarded(port uint16) (net.Conn, error) {
 	if fp == nil || (!fp.DMSG && !fp.Skynet) {
 		return nil, fmt.Errorf("no local service registered on port %d", port)
 	}
-	localPort := fp.LocalPort
-	if localPort == 0 {
-		localPort = int(port)
-	}
 	clientEnd, serverEnd := net.Pipe()
 	log := v.log.WithField("fwd", port).WithField("transport", "self")
-	go v.serveForwardConn(&pkAddrConn{Conn: serverEnd, remote: dmsg.Addr{PK: v.conf.PK, Port: port}}, int(port), localPort, "self", log)
+	go v.serveForwardConn(&pkAddrConn{Conn: serverEnd, remote: dmsg.Addr{PK: v.conf.PK, Port: port}}, int(port), "self", log)
 	return clientEnd, nil
 }

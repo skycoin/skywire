@@ -630,13 +630,11 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		return
 	}
 
-	// ProxyAddr wins when set so users can forward to an arbitrary
-	// IP:port instead of localhost:port. Default falls back to
-	// localhost:cMsg.Port for entries that don't override the target.
+	// The entry's own target, with its local port, as on the dmsg path.
 	lHost := fmt.Sprintf("localhost:%v", cMsg.Port)
 	fp := v.forwardedPorts.Get(cMsg.Port)
-	if fp != nil && fp.ProxyAddr != "" {
-		lHost = fp.ProxyAddr
+	if fp != nil {
+		lHost = fp.DialTarget()
 	}
 
 	// Enforce per-port PK whitelist if one is set on the forwarded port.
@@ -665,16 +663,27 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		return
 	}
 
+	if fp != nil && fp.VisorPages {
+		sendError(log, remoteConn, nil)
+		caller := remoteConn
+		if pkOK {
+			caller = &pkAddrConn{Conn: remoteConn, remote: skynetPeerAddr(remotePK)}
+		}
+		go v.serveOwnPages(caller)
+		return
+	}
+
 	// Skip the local-listener check when ProxyAddr points elsewhere —
 	// the target host:port may not even be on this machine. The dial in
 	// forwardRawTCP will surface a real failure to the peer.
 	if fp == nil || fp.ProxyAddr == "" {
-		ok = isPortAvailable(log, cMsg.Port)
-		if ok {
-			log.Errorf("Failed to dial port %v", cMsg.Port)
+		probe, err := dialLocal(context.Background(), "tcp", lHost)
+		if err != nil {
+			log.WithError(err).WithField("local", lHost).Errorf("Failed to dial port %v", cMsg.Port)
 			sendError(log, remoteConn, fmt.Errorf("failed to dial port %v", cMsg.Port))
 			return
 		}
+		closeConn(log, probe)
 	}
 
 	log.Debugf("Forwarding %s via localhost TCP", lHost)

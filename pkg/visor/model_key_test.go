@@ -201,7 +201,7 @@ func TestModelKeyOverDmsg(t *testing.T) {
 	call := func(pk cipher.PubKey) (*http.Response, error) {
 		tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 			server, client := net.Pipe()
-			go v.serveForwardConn(dmsgPeerConn{Conn: server, pk: pk}, port, port, "dmsg", v.log) //nolint:gosec // a test conn, no request context
+			go v.serveForwardConn(dmsgPeerConn{Conn: server, pk: pk}, port, "dmsg", v.log) //nolint:gosec // a test conn, no request context
 			return client, nil
 		}}
 		defer tr.CloseIdleConnections()
