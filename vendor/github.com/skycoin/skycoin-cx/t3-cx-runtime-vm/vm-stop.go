@@ -52,6 +52,12 @@ const (
 	// StopProgramStopped is a run its host stopped through MachineStopRequested,
 	// seen at a backward jump. It prints nothing.
 	StopProgramStopped
+	// StopOldLoopOperatorFault is a runtime error an operator raised on the
+	// old loop through OpcodeOldLoopOperatorRun. The program holds its record.
+	StopOldLoopOperatorFault
+	// StopFunctionValueNil is f(x) for a function value f that names no
+	// function, as one never assigned (skycoin-cx#895).
+	StopFunctionValueNil
 	// StopCount is one past the last Stop.
 	StopCount
 )

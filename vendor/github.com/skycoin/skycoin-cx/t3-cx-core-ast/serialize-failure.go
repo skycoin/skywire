@@ -37,6 +37,9 @@ const (
 	serializeFailureHeaderLanguageVersion
 	serializeFailureReference
 	serializeFailureStringPoolFull
+	serializeFailureSlotIndex
+	serializeFailureMngGeneration
+	serializeFailureHeapReference
 )
 
 func serializeFailureText(failure serializeFailure, subject serializeName, operands []interface{}) serializeFailureDescriptionText {

@@ -30,6 +30,9 @@ var serializeFailureFormats = [...]string{
 	serializeFailureHeaderLanguageVersion: "serialized program is language version %d, this CX implements version %d, recompile it from source",
 	serializeFailureReference:             "%s %d is not in the program, which has %d",
 	serializeFailureStringPoolFull:        "string slot %d does not fit the string pool",
+	serializeFailureSlotIndex:             "%s in slot %d says it is in slot %d",
+	serializeFailureMngGeneration:         "%s slot %d is live with generation %d",
+	serializeFailureHeapReference:         "the reference at %d leads outside the heap objects or the memory of %d bytes",
 }
 
 var serializeNameTexts = [...]serializeNameText{
@@ -63,6 +66,7 @@ var serializeNameTexts = [...]serializeNameText{
 	serializeNameReferenceGlobals:             "globals of package",
 	serializeNameReferenceLineCount:           "line count",
 	serializeNameReferenceTypeSignatureKind:   "type signature kind",
+	serializeNameReferenceValueType:           "value type",
 }
 
 var serializeMagicBytes = [len(serializeMagic)]byte{'C', 'X', 'P', 'R', 'O', 'G', 'R', 'M'}

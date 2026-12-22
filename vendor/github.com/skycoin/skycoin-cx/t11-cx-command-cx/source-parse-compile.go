@@ -106,8 +106,11 @@ func sourceFilesCompileNames(sourceFiles []hostpath.SourceFile) []ast.CXSourceFi
 // with its *init. The cx command and the tests compile through it (#516).
 func compileSourceStrings(fileNames []ast.CXSourceFilePathText, sources []string) error {
 	embedding.CompilerStateReset(astbuild.AST)
-	if err := parsing.SourceStringsParse(sources, fileNames); err != nil {
-		return err
+	// The compile errors print on return, and before a panic of the compiler.
+	defer func() { printer.CompileErrorsPrint(astbuild.AST) }()
+	parseError := parsing.SourceStringsParseQuiet(sources, fileNames)
+	if embedding.SyntaxErrorsReported(astbuild.AST, parseError) {
+		return parseError
 	}
 
 	// Checking if a main package exists. If not, create and add it to `AST`.
@@ -115,15 +118,15 @@ func compileSourceStrings(fileNames []ast.CXSourceFilePathText, sources []string
 		embedding.MainPackageAdd(astbuild.AST)
 	}
 
-	// Adding *init function that initializes all the global variables.
-	if err := parsing.SysInitFunctionAdd(astbuild.AST); err != nil {
+	// *init initializes the globals. It compiles after errors in the function
+	// bodies too, to report the errors of the global initializers.
+	if err := parsing.SysInitFunctionAdd(astbuild.AST); err != nil && parseError == nil {
 		return fmt.Errorf("initializing *init: %w", err)
 	}
 
 	astbuild.LineNo = 0
 
-	if astbuild.AST.CxIrState.CompileErrorList.CompileErrorListFailed {
-		printer.CompileErrorsPrint(astbuild.AST)
+	if parseError != nil || astbuild.AST.CxIrState.CompileErrorList.CompileErrorListFailed {
 		return parsing.ErrCompilation
 	}
 	return nil

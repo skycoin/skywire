@@ -61,11 +61,20 @@ func VmErrorPrint(prgrm *ast.CXProgram, machine *vm.Machine, stop vm.Stop) {
 	image := machine.MachineImage
 	fileName, lineSourceIndex := printerVmStopLine(machine)
 	code := int(vm.StopExitCodes[stop])
-	stopDescription := vm.StopDescriptions[stop]
-	if stop == vm.StopHeapExhausted {
+	var stopDescription any = vm.StopDescriptions[stop]
+	stackPrint := true
+	switch stop {
+	case vm.StopHeapExhausted:
 		stopDescription = vm.StopDescriptionText(ast.RuntimeOutOfMemory{RuntimeOutOfMemoryRequest: machine.MachineHeapRequest, RuntimeOutOfMemoryTaken: machine.MachineHeapPointer, RuntimeOutOfMemoryCap: valuetypes.Pointer(image.ImageHeapSizeBytes)}.Error())
+	case vm.StopOldLoopOperatorFault:
+		// The operator ran on the old loop, which recorded the error.
+		record := &prgrm.RuntimeError
+		code, stopDescription, stackPrint = record.RuntimeErrorRecordCode, record.RuntimeErrorRecordPanicValue, record.RuntimeErrorRecordStackPrint
 	}
 	printerTextWrite(prgrm.ProgramStdoutWriterOf(), fmt.Sprintf("%s, %s, %v", ErrorHeader(fileName, lineSourceIndex), ast.ErrorString(code), stopDescription))
+	if !stackPrint {
+		return
+	}
 
 	end := ir.ImageDataEnd(image)
 	if image.ImageHeapSizeBytes != 0 {

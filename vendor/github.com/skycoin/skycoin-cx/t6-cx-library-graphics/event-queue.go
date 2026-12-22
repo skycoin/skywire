@@ -64,6 +64,14 @@ func FramebufferSizeEventPush(width float64, height float64) {
 	events[index].vertical = height
 }
 
+// ScrollEventPush queues the offsets of a mouse wheel or touchpad scroll.
+func ScrollEventPush(xoff float64, yoff float64) {
+	index := eventCount
+	EventPush(AppScroll)
+	events[index].horizontal = xoff
+	events[index].vertical = yoff
+}
+
 func KeyboardEventPush(action ActionType, key int32, scancode int64, mods int32) {
 	index := eventCount
 	EventPush(AppKeyboard)
@@ -119,6 +127,10 @@ func PollEvents(prgrm *ast.CXProgram) {
 		case AppFramebufferSize, AppWindowSize, AppWindowPosition:
 			cxfxCallbackInputsI32(1, int32(e.horizontal)) // TODO : use float64 (deprecate int32)
 			cxfxCallbackInputsI32(2, int32(e.vertical))   // TODO : use float64 (deprecate int32)
+			cxfxAppCallbackCall(prgrm, e.eventType, 2)
+		case AppScroll:
+			cxfxCallbackInputsF64(1, e.horizontal)
+			cxfxCallbackInputsF64(2, e.vertical)
 			cxfxAppCallbackCall(prgrm, e.eventType, 2)
 		case AppCursorPos: // TODO : to deprecate
 			cxfxCallbackInputsF64(1, e.horizontal)

@@ -71,9 +71,9 @@ type netSocket struct {
 // netSocketIndexTake returns the lowest free socket index, or 0 when the table is full.
 // Only the program takes and frees socket indexes, so the numbers are a function of
 // the program and its batches.
-func netSocketIndexTake() int32 {
+func (s *NetState) netSocketIndexTake() int32 {
 	for socketIndex := int32(1); socketIndex < NetSocketCountMax; socketIndex++ {
-		if netState.netSockets[socketIndex] == nil {
+		if s.netSockets[socketIndex] == nil {
 			return socketIndex
 		}
 	}
@@ -81,9 +81,9 @@ func netSocketIndexTake() int32 {
 }
 
 // netSocketNew makes a socket of kind. A replay socket has no buffers.
-func netSocketNew(kind netSocketKind) *netSocket {
+func (s *NetState) netSocketNew(kind netSocketKind) *netSocket {
 	socket := &netSocket{socketKind: kind, socketQuit: make(chan struct{})}
-	if netState.netMode == NetModeReplay || kind == netSocketKindTCPListener {
+	if s.netMode == NetModeReplay || kind == netSocketKindTCPListener {
 		return socket
 	}
 	socket.socketRing = make([]byte, NetRingSizeBytes)
@@ -100,11 +100,10 @@ func netSocketNew(kind netSocketKind) *netSocket {
 
 // netSocketClose is NetClose. A close that is not graceful drops what the
 // program queued and does not wait for the writer, as a run stops.
-func netSocketClose(socketIndex int32, graceful bool) bool {
-	if !NetSocketIndexValid(socketIndex) {
+func (s *NetState) netSocketClose(socketIndex int32, graceful bool) bool {
+	if !s.NetSocketIndexValid(socketIndex) {
 		return false
 	}
-	s := &netState
 	socket := s.netSockets[socketIndex]
 	s.netSockets[socketIndex] = nil
 	s.netTimers.TimerStop(socketIndex)
@@ -119,8 +118,7 @@ func netSocketClose(socketIndex int32, graceful bool) bool {
 	if socket.socketListener != nil {
 		socket.socketListener.Close()
 	}
-	if writerStarted && graceful {
-		netWriterHandoff(socket, true)
+	if writerStarted && graceful && s.netWriterHandoff(socket, true) {
 		return true
 	}
 	if writerStarted {
@@ -143,25 +141,25 @@ func netSocketClose(socketIndex int32, graceful bool) bool {
 // with the port, or an error entry of the next update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 // VIOLATION STRHOT-339: B, net.Listen takes the address as a string, a view of the program bytes, #508.
-func NetTCPListen(address []byte) int32 {
-	socketIndex := netSocketIndexTake()
+func (s *NetState) NetTCPListen(address []byte) int32 {
+	socketIndex := s.netSocketIndexTake()
 	if socketIndex == 0 {
 		return 0
 	}
-	socket := netSocketNew(netSocketKindTCPListener)
+	socket := s.netSocketNew(netSocketKindTCPListener)
 	socket.socketIndex = socketIndex
-	netState.netSockets[socketIndex] = socket
-	if netState.netMode == NetModeReplay {
+	s.netSockets[socketIndex] = socket
+	if s.netMode == NetModeReplay {
 		return socketIndex
 	}
 	listener, err := netTCPListenerOpen(unsafe.String(unsafe.SliceData(address), len(address)))
 	if err != nil {
-		netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
+		s.netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
 		return socketIndex
 	}
 	socket.socketListener = listener
-	netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerListening, arrivalDetail: int32(netPortOf(listener.Addr()))})
-	go netTCPAcceptLoop(socket)
+	s.netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerListening, arrivalDetail: int32(netPortOf(listener.Addr()))})
+	go s.netTCPAcceptLoop(socket)
 	return socketIndex
 }
 
@@ -169,23 +167,23 @@ func NetTCPListen(address []byte) int32 {
 // when the socket index table is full. The result is the connected entry or an
 // error entry of a later update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
-func NetTCPDial(address []byte) int32 {
-	socketIndex := netSocketIndexTake()
+func (s *NetState) NetTCPDial(address []byte) int32 {
+	socketIndex := s.netSocketIndexTake()
 	if socketIndex == 0 {
 		return 0
 	}
-	socket := netSocketNew(netSocketKindTCPStream)
+	socket := s.netSocketNew(netSocketKindTCPStream)
 	socket.socketIndex = socketIndex
-	netState.netSockets[socketIndex] = socket
-	if netState.netMode == NetModeReplay {
+	s.netSockets[socketIndex] = socket
+	if s.netMode == NetModeReplay {
 		return socketIndex
 	}
 	if len(address) > len(socket.socketAddress) {
-		netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(NetErrorAddress)})
+		s.netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(NetErrorAddress)})
 		return socketIndex
 	}
 	socket.socketAddressSizeBytes = copy(socket.socketAddress[:], address)
-	go netTCPDialRun(socket)
+	go s.netTCPDialRun(socket)
 	return socketIndex
 }
 
@@ -193,29 +191,29 @@ func NetTCPDial(address []byte) int32 {
 // 0 when the socket index table is full. The bind result is the listening entry or
 // an error entry of the next update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
-func NetUDPListen(address []byte) int32 {
-	return netUDPOpen(address, false)
+func (s *NetState) NetUDPListen(address []byte) int32 {
+	return s.netUDPOpen(address, false)
 }
 
 // NetUDPDial opens a UDP socket whose writes go to address, through NetWrite,
 // and returns its socket index, or 0 when the socket index table is full. The result is
 // the connected entry or an error entry of the next update.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
-func NetUDPDial(address []byte) int32 {
-	return netUDPOpen(address, true)
+func (s *NetState) NetUDPDial(address []byte) int32 {
+	return s.netUDPOpen(address, true)
 }
 
 // netUDPOpen is NetUDPListen and NetUDPDial.
 // VIOLATION STRHOT-343: B, net.ResolveUDPAddr takes the address as a string, a view of the program bytes, #508.
-func netUDPOpen(address []byte, dial bool) int32 {
-	socketIndex := netSocketIndexTake()
+func (s *NetState) netUDPOpen(address []byte, dial bool) int32 {
+	socketIndex := s.netSocketIndexTake()
 	if socketIndex == 0 {
 		return 0
 	}
-	socket := netSocketNew(netSocketKindUDP)
+	socket := s.netSocketNew(netSocketKindUDP)
 	socket.socketIndex = socketIndex
-	netState.netSockets[socketIndex] = socket
-	if netState.netMode == NetModeReplay {
+	s.netSockets[socketIndex] = socket
+	if s.netMode == NetModeReplay {
 		return socketIndex
 	}
 	var packet *net.UDPConn
@@ -233,17 +231,17 @@ func netUDPOpen(address []byte, dial bool) int32 {
 		}
 	}
 	if err != nil {
-		netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
+		s.netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
 		return socketIndex
 	}
 	socket.socketPacket = packet
-	netWriterStart(socket)
+	s.netWriterStart(socket)
 	trigger, detail := NetTriggerConnected, int32(0)
 	if !dial {
 		trigger, detail = NetTriggerListening, int32(netPortOf(packet.LocalAddr()))
 	}
-	netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: trigger, arrivalDetail: detail})
-	go netUDPReadLoop(socket)
+	s.netLocalPost(netArrival{arrivalSocket: socket, arrivalTrigger: trigger, arrivalDetail: detail})
+	go s.netUDPReadLoop(socket)
 	return socketIndex
 }
 
@@ -251,12 +249,12 @@ func netUDPOpen(address []byte, dial bool) int32 {
 // 127.0.0.1:9000, adding it to the peer table, or 0 when it does not parse or
 // the table is full.
 // VIOLATION STRHOT-344: B, netip.ParseAddrPort takes the address as a string, a view of the program bytes, #508.
-func NetUDPPeerResolve(address []byte) int32 {
+func (s *NetState) NetUDPPeerResolve(address []byte) int32 {
 	parsed, err := netip.ParseAddrPort(unsafe.String(unsafe.SliceData(address), len(address)))
 	if err != nil {
 		return 0
 	}
-	return netState.netPeers.PeerFind(netip.AddrPortFrom(parsed.Addr().Unmap(), parsed.Port()), true)
+	return s.netPeers.PeerFind(netip.AddrPortFrom(parsed.Addr().Unmap(), parsed.Port()), true)
 }
 
 // netPortOf returns the port of a bound address.
@@ -293,55 +291,55 @@ func netErrorOf(err error) NetError {
 // netTCPDialRun connects socket, then reads it. The writer starts before
 // the connected entry is posted, so it runs when the program can write.
 // VIOLATION STRHOT-347: B, net.Dialer.Dial takes the address as a string, a view of the socket's address bytes, in the dial goroutine, #508.
-func netTCPDialRun(socket *netSocket) {
+func (s *NetState) netTCPDialRun(socket *netSocket) {
 	stream, err := netTCPStreamOpen(unsafe.String(&socket.socketAddress[0], socket.socketAddressSizeBytes))
 	if err != nil {
-		netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
+		s.netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
 		return
 	}
-	netState.netMutex.Lock()
+	s.netMutex.Lock()
 	if socket.socketClosedByProgram {
-		netState.netMutex.Unlock()
+		s.netMutex.Unlock()
 		stream.Close()
 		return
 	}
 	socket.socketStream = stream
-	netState.netMutex.Unlock()
-	if !netWriterStart(socket) {
+	s.netMutex.Unlock()
+	if !s.netWriterStart(socket) {
 		stream.Close()
 		return
 	}
-	if !netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerConnected}) {
+	if !s.netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerConnected}) {
 		return
 	}
-	netTCPReadLoop(socket)
+	s.netTCPReadLoop(socket)
 }
 
 // netTCPAcceptLoop accepts connections until the listener closes. Each
 // accepted entry is posted before the reader of the connection starts, so
 // it comes first in the arrival order.
-func netTCPAcceptLoop(listener *netSocket) {
+func (s *NetState) netTCPAcceptLoop(listener *netSocket) {
 	for {
 		stream, err := listener.socketListener.Accept()
 		if err != nil {
-			netArrivalSend(listener, netArrival{arrivalSocket: listener, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
+			s.netArrivalSend(listener, netArrival{arrivalSocket: listener, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
 			return
 		}
-		accepted := netSocketNew(netSocketKindTCPStream)
+		accepted := s.netSocketNew(netSocketKindTCPStream)
 		accepted.socketStream = stream
-		netWriterStart(accepted)
-		if !netArrivalSend(listener, netArrival{arrivalSocket: listener, arrivalTrigger: NetTriggerAccepted, arrivalAccepted: accepted}) {
+		s.netWriterStart(accepted)
+		if !s.netArrivalSend(listener, netArrival{arrivalSocket: listener, arrivalTrigger: NetTriggerAccepted, arrivalAccepted: accepted}) {
+			close(accepted.socketWriterWake)
 			stream.Close()
 			return
 		}
-		go netTCPReadLoop(accepted)
+		go s.netTCPReadLoop(accepted)
 	}
 }
 
 // netTCPReadLoop reads socket into its ring until it closes. A full ring
 // stops it until an update frees bytes, and TCP then slows the peer.
-func netTCPReadLoop(socket *netSocket) {
-	s := &netState
+func (s *NetState) netTCPReadLoop(socket *netSocket) {
 	for {
 		s.netMutex.Lock()
 		for socket.socketRingUsed == len(socket.socketRing) {
@@ -362,7 +360,7 @@ func netTCPReadLoop(socket *netSocket) {
 			socket.socketRingUsed += read
 			s.netMutex.Unlock()
 			socket.socketRingWrite = (start + read) % len(socket.socketRing)
-			if !netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerReceived, arrivalOffset: int32(start), arrivalSizeBytes: int32(read)}) {
+			if !s.netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerReceived, arrivalOffset: int32(start), arrivalSizeBytes: int32(read)}) {
 				return
 			}
 		}
@@ -371,7 +369,7 @@ func netTCPReadLoop(socket *netSocket) {
 			if !errors.Is(err, io.EOF) {
 				arrival.arrivalTrigger, arrival.arrivalDetail = NetTriggerError, int32(netErrorOf(err))
 			}
-			netArrivalSend(socket, arrival)
+			s.netArrivalSend(socket, arrival)
 			return
 		}
 	}
@@ -380,8 +378,7 @@ func netTCPReadLoop(socket *netSocket) {
 // netUDPReadLoop reads datagrams into the ring until the socket closes. A
 // datagram that does not fit in the ring or the channel is dropped and
 // counted for the dropped entry of the next update.
-func netUDPReadLoop(socket *netSocket) {
-	s := &netState
+func (s *NetState) netUDPReadLoop(socket *netSocket) {
 	ring := socket.socketRing
 	for {
 		read, peer, err := socket.socketPacket.ReadFromUDPAddrPort(socket.socketDatagram)
@@ -395,14 +392,14 @@ func netUDPReadLoop(socket *netSocket) {
 				return
 			}
 			// A dialed UDP socket reads the ICMP error of an earlier write.
-			if !netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))}) {
+			if !s.netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))}) {
 				return
 			}
 			continue
 		}
 		s.netMutex.Lock()
 		if read > len(ring)-socket.socketRingUsed {
-			netDroppedCount(socket)
+			s.netDroppedAdd(socket)
 			s.netMutex.Unlock()
 			continue
 		}
@@ -420,15 +417,14 @@ func netUDPReadLoop(socket *netSocket) {
 		default:
 			s.netMutex.Lock()
 			socket.socketRingUsed -= read
-			netDroppedCount(socket)
+			s.netDroppedAdd(socket)
 			s.netMutex.Unlock()
 		}
 	}
 }
 
-// netDroppedCount counts a dropped datagram of socket, under netMutex.
-func netDroppedCount(socket *netSocket) {
-	s := &netState
+// netDroppedAdd counts a dropped datagram of socket, under netMutex.
+func (s *NetState) netDroppedAdd(socket *netSocket) {
 	socket.socketDropped++
 	if socket.socketDropped == 1 {
 		s.netDroppedList[s.netDroppedCount] = socket
@@ -438,32 +434,43 @@ func netDroppedCount(socket *netSocket) {
 
 // netWriterStart starts the writer of socket, idle, and reports false when
 // the program closed the socket first.
-func netWriterStart(socket *netSocket) bool {
-	netState.netMutex.Lock()
+func (s *NetState) netWriterStart(socket *netSocket) bool {
+	s.netMutex.Lock()
 	if socket.socketClosedByProgram {
-		netState.netMutex.Unlock()
+		s.netMutex.Unlock()
 		return false
 	}
 	socket.socketWriterStart = true
-	netState.netMutex.Unlock()
+	s.netMutex.Unlock()
 	socket.socketWriterIdle <- struct{}{}
-	go netWriteLoop(socket)
+	go s.netWriteLoop(socket)
 	return true
 }
 
 // netWriterHandoff waits for the writer of socket to be idle and hands it
 // what the program queued. With closing the writer closes the socket after.
-func netWriterHandoff(socket *netSocket, closing bool) {
-	<-socket.socketWriterIdle
+// It reports false, with nothing handed over, when the host stopped the
+// program while the writer was still sending.
+func (s *NetState) netWriterHandoff(socket *netSocket, closing bool) bool {
+	select {
+	case <-socket.socketWriterIdle:
+	default:
+		select {
+		case <-socket.socketWriterIdle:
+		case <-s.netStop:
+			return false
+		}
+	}
 	socket.socketClosing = closing
 	socket.socketSend, socket.socketFlush = socket.socketFlush[:0], socket.socketSend
 	socket.socketWriterWake <- struct{}{}
+	return true
 }
 
 // netWriteLoop writes each handed off buffer. After a failed write it posts
 // the error once and discards the rest. It closes the socket after the last
 // buffer when the program closed the socket index.
-func netWriteLoop(socket *netSocket) {
+func (s *NetState) netWriteLoop(socket *netSocket) {
 	failed := false
 	for range socket.socketWriterWake {
 		flush := socket.socketFlush
@@ -477,7 +484,7 @@ func netWriteLoop(socket *netSocket) {
 		}
 		if err != nil && !failed {
 			failed = true
-			netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
+			s.netArrivalSend(socket, netArrival{arrivalSocket: socket, arrivalTrigger: NetTriggerError, arrivalDetail: int32(netErrorOf(err))})
 		}
 		if socket.socketClosing {
 			if socket.socketStream != nil {

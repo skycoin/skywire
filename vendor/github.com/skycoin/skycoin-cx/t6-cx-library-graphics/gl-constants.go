@@ -279,6 +279,26 @@ var constantDefinitionTable = [...]constantDefinition{
 	{"al.FormatStereo16", 0x1103},
 	{"al.WavFormatPCM", 1},
 	{"al.WavFormatIEEEFloat", 3},
+
+	// gl_3_0, float render targets and transform feedback for programs
+	// that compute on the GPU. Added after the others, so no code moves.
+	{"gl.RGBA32F", 0x8814},
+	{"gl.RGB32F", 0x8815},
+	{"gl.R16F", 0x822D},
+	{"gl.R32F", 0x822E},
+	{"gl.RG16F", 0x822F},
+	{"gl.RG32F", 0x8230},
+	{"gl.RG", 0x8227},
+	{"gl.COLOR_ATTACHMENT1", 0x8CE1},
+	{"gl.COLOR_ATTACHMENT2", 0x8CE2},
+	{"gl.COLOR_ATTACHMENT3", 0x8CE3},
+	{"gl.READ_FRAMEBUFFER", 0x8CA8},
+	{"gl.DRAW_FRAMEBUFFER", 0x8CA9},
+	{"gl.RASTERIZER_DISCARD", 0x8C89},
+	{"gl.TRANSFORM_FEEDBACK", 0x8E22},
+	{"gl.TRANSFORM_FEEDBACK_BUFFER", 0x8C8E},
+	{"gl.INTERLEAVED_ATTRIBS", 0x8C8C},
+	{"gl.SEPARATE_ATTRIBS", 0x8C8D},
 }
 
 // ConstantsInit registers the gl.*, glfw.*, gltext.* and al.* constants in

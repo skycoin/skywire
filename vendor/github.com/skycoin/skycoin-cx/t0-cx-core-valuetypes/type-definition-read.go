@@ -85,7 +85,7 @@ var definitions []Type = []Type{
 	{"array", ArraySizeBytes, false},
 	{"slice", SliceSizeBytes, false},
 	{"struct", InvalidPointer, false},
-	{"func", InvalidPointer, false},
+	{"func", I64SizeBytes, false}, // the CXFunctionGid of a function value, skycoin-cx#895
 	{"aff", AffSizeBytes, false},
 	{"und", InvalidPointer, false},
 	{"ident", PointerSizeBytes, false}, // TODO:PTR use InvalidPointer to track addressing issues.

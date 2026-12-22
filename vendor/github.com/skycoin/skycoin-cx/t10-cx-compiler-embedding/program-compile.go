@@ -65,11 +65,11 @@ func CompilerStateReset(prgrm *ast.CXProgram) {
 func ProgramCompile(prgrm *ast.CXProgram, fileNames []ast.CXSourceFilePathText, sources []string) ([]string, error) {
 	CompilerStateReset(prgrm)
 	err := parsing.SourceStringsParseQuiet(sources, fileNames)
-	if err == nil {
+	if !SyntaxErrorsReported(prgrm, err) {
 		if _, missing := prgrm.FunctionGet(prgrm.CxIrState.CxIrStateNameMain, prgrm.CxIrState.CxIrStateNameMain); missing != nil {
 			MainPackageAdd(prgrm)
 		}
-		if initError := parsing.SysInitFunctionAdd(prgrm); initError != nil {
+		if initError := parsing.SysInitFunctionAdd(prgrm); initError != nil && err == nil {
 			err = errors.Join(parsing.ErrCompilation, initError)
 		}
 		astbuild.LineNo = 0

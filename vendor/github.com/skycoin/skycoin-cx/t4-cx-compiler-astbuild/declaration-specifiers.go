@@ -52,8 +52,14 @@ func DeclarationSpecifiers(declSpec *ast.CXArgument, arrayLengths []valuetypes.P
 
 		return arg
 	case opcodetable.DeclarationFunc:
-		// Creating this case if additional operations are needed in the
-		// future.
+		// A function type, func (i32) (bool), whose value is the
+		// CXFunctionGid of a function as an i64, skycoin-cx#895. Its
+		// specifier replaces the basic one TypeSet gave it.
+		if last := len(declSpec.DeclarationSpecifiers) - 1; last >= 0 && declSpec.DeclarationSpecifiers[last] == opcodetable.DeclarationBasic {
+			declSpec.DeclarationSpecifiers = declSpec.DeclarationSpecifiers[:last]
+		}
+		declSpec.DeclarationSpecifiers = append(declSpec.DeclarationSpecifiers, opcodetable.DeclarationFunc)
+		declSpec.SizeBytes = valuetypes.FUNC.Size()
 		return declSpec
 	}
 

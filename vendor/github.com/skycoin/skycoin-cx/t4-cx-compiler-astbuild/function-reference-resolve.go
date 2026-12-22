@@ -2,6 +2,7 @@ package astbuild
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
@@ -43,7 +44,9 @@ func functionReferenceParameter(prgrm *ast.CXProgram, typeSigIdx ast.CXTypeSigna
 	if typeSig.Type != ast.TypeCXArgumentDeprecate {
 		return false
 	}
-	return prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(typeSig.Meta)).Type == valuetypes.FUNC
+	arg := prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(typeSig.Meta))
+	// A function type, as the first input of OpFunctionValueCall, takes a value.
+	return arg.Type == valuetypes.FUNC && !functionTypeDeclared(arg)
 }
 
 // functionReferenceUnresolved reports a name that is neither a variable nor a
@@ -74,4 +77,44 @@ func functionReferenceTarget(prgrm *ast.CXProgram, typeSig *ast.CXTypeSignature)
 		return ast.CXFunctionGidNil, false
 	}
 	return prgrm.CXProgramFunctionGid(fn), true
+}
+
+// functionValueInputsResolve replaces each input of expression that names a
+// function, such as isVowel in f = isVowel, with an i64 literal holding its
+// CXFunctionGid, the value of a function type (skycoin-cx#895). It runs
+// after TypesCheck, which compares the signature of the function with the
+// function type the input goes to.
+func functionValueInputsResolve(prgrm *ast.CXProgram, expression *ast.CXAtomicOperator) {
+	if expression.Inputs == nil {
+		return
+	}
+	received := expression.Inputs.Fields
+	for i := range received {
+		receivedTypeSig := prgrm.CXTypeSignatureFromArrayGet(received[i])
+		if receivedTypeSig.Type != ast.TypeCXArgumentDeprecate || functionTypeDeclared(prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(receivedTypeSig.Meta))) {
+			continue
+		}
+		function, found := functionReferenceTarget(prgrm, receivedTypeSig)
+		if !found {
+			continue
+		}
+		var literal [8]byte
+		valuetypes.I64Write(literal[:], 0, int64(function))
+		// A function value literal, so append and the type checks see the element type.
+		functionLiteral := PrimaryWrite(prgrm, valuetypes.I64, literal[:], false)
+		functionLiteral.Type = valuetypes.FUNC
+		functionLiteral.DeclarationSpecifiers = []int{opcodetable.DeclarationFunc}
+		received[i] = ast.CXTypeSignatureOfCXArgBuilderAlloc(prgrm, functionLiteral)
+	}
+}
+
+// functionTypeDeclared reports a variable, parameter or field declared with
+// a function type, as opposed to the name of a function.
+func functionTypeDeclared(arg *ast.CXArgument) bool {
+	for _, spec := range arg.DeclarationSpecifiers {
+		if spec == opcodetable.DeclarationFunc {
+			return true
+		}
+	}
+	return false
 }

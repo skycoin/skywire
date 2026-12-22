@@ -111,6 +111,9 @@ func buildLlvm(options buildOptions) int {
 	if buildLlvmOpcodeUsed(&image, ir.OpcodeHost) {
 		return buildFail(buildLlvmHostRefusal)
 	}
+	if buildLlvmOpcodeUsed(&image, ir.OpcodeFloatMathGo) {
+		return buildFail(buildLlvmFloatMathRefusal)
+	}
 	if llvmOptions.RefusalLine == "" {
 		report, recursive := buildCallGraphReport(&image, options.buildOptionsDepthQuiet, options.buildOptionsRecursionRefuse)
 		fmt.Fprint(os.Stderr, report)
@@ -317,6 +320,11 @@ const buildLlvmHeapRefusal = "the program uses the heap or a str operation, whic
 // buildLlvmHostRefusal is why a program that reads the clock or calls os.Exit
 // has no native program yet.
 const buildLlvmHostRefusal = "the program reads the clock or calls os.Exit, which have no native form yet, run it with cx"
+
+// buildLlvmFloatMathRefusal is why a program that calls float math such as
+// f64.sin has no native form yet: the C library can differ from Go's math in
+// the last bit, and every form of a program gives the same result.
+const buildLlvmFloatMathRefusal = "the program uses float math such as sin or pow, whose C library result can differ from cx in the last bit, run it with cx"
 
 // buildLlvmCompilerRefusal is why a program that calls sys/compiler has no
 // native form: it runs the Go compiler of cx, which a native executable does

@@ -31,13 +31,7 @@ const (
 	StyleReverse   int32 = 32
 )
 
-// VIOLATION: state outside State. Owner: t0-cx-library-terminal; moves to TerminalMng in phase 1.
-var screen Screen = ScreenStdout{}
-
-// VIOLATION: state outside State. Owner: t0-cx-library-terminal; moves to TerminalMng in phase 1.
-var screenInput []byte
-
-// ScreenStdout is the terminal before ScreenSet, which the cores keep. It
+// ScreenStdout is the screen before ScreenSet, which the cores keep. It
 // writes the control sequences to standard output and has no size, no raw
 // mode, so only turning raw mode off succeeds, and no input.
 type ScreenStdout struct{}

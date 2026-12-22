@@ -6,7 +6,8 @@ package opcodetable
 // handler and signature, in number order. t2-cx-core-opcodegen reads it and
 // writes the signature tables of opcode-signatures_gen.go and the opcode
 // switch, so the opcode set is fixed when cx is compiled (decision D21).
-// OpLibraryCall has no row, the loop runs it and no program names it.
+// OpLibraryCall and OpFunctionValueCall have no row, the loop runs them and
+// no program names them.
 //
 // GoFunction is the Go function the switch calls, package.Function, with the
 // package one of opcodes (t4-cx-runtime-opcodes), printer (t4-cx-runtime-printer),
@@ -511,8 +512,8 @@ var OpcodeDefinitionTable = [...]OpcodeDefinition{
 	{657, "gl.BindBuffer", "graphics.gl.BindBuffer(uint32(%0), uint32(%1))", "i32 i32", "", ""},
 	{658, "gl.DeleteBuffers", "graphics.OpGlDeleteBuffers", "i32 i32", "", ""},
 	{659, "gl.GenBuffers", "graphics.OpGlGenBuffers", "i32 i32", "i32", ""},
-	{660, "gl.BufferData", "graphics.OpGlBufferData", "i32 i32 []ui8 i32", "", ""},
-	{661, "gl.BufferSubData", "graphics.OpGlBufferSubData", "i32 i32 i32 []ui8", "", ""},
+	{660, "gl.BufferData", "graphics.OpGlBufferData", "i32 i32 []und i32", "", ""},
+	{661, "gl.BufferSubData", "graphics.OpGlBufferSubData", "i32 i32 i32 []und", "", ""},
 	{662, "gl.DrawBuffers", "graphics.OpGlDrawBuffers", "i32 []ui32", "", ""},
 	{663, "gl.StencilOpSeparate", "graphics.gl.StencilOpSeparate(uint32(%0), uint32(%1), uint32(%2), uint32(%3))", "i32 i32 i32 i32", "", ""},
 	{664, "gl.StencilFuncSeparate", "graphics.gl.StencilFuncSeparate(uint32(%0), uint32(%1), %2, uint32(%3))", "i32 i32 i32 i32", "", ""},
@@ -864,4 +865,32 @@ var OpcodeDefinitionTable = [...]OpcodeDefinition{
 	{1011, "os.TerminalStyleSet", "terminalopcodes.OpOsTerminalStyleSet", "i32 i32 i32", "", ""},
 	{1012, "os.TerminalRawSet", "terminalopcodes.OpOsTerminalRawSet", "bool", "bool", ""},
 	{1013, "os.TerminalKeyRead", "terminalopcodes.OpOsTerminalKeyRead", "", "i32", ""},
+	{1014, "f32.exp", "opcodes.OpF32Exp", "f32", "f32", ""},
+	{1015, "f32.tan", "opcodes.OpF32Tan", "f32", "f32", ""},
+	{1016, "f32.atan", "opcodes.OpF32Atan", "f32", "f32", ""},
+	{1017, "f32.atan2", "opcodes.OpF32Atan2", "f32 f32", "f32", ""},
+	{1018, "f32.tanh", "opcodes.OpF32Tanh", "f32", "f32", ""},
+	{1019, "f32.floor", "opcodes.OpF32Floor", "f32", "f32", ""},
+	{1020, "f64.exp", "opcodes.OpF64Exp", "f64", "f64", ""},
+	{1021, "f64.tan", "opcodes.OpF64Tan", "f64", "f64", ""},
+	{1022, "f64.atan", "opcodes.OpF64Atan", "f64", "f64", ""},
+	{1023, "f64.atan2", "opcodes.OpF64Atan2", "f64 f64", "f64", ""},
+	{1024, "f64.tanh", "opcodes.OpF64Tanh", "f64", "f64", ""},
+	{1025, "f64.floor", "opcodes.OpF64Floor", "f64", "f64", ""},
+	{1026, "glfw.SetScrollCallback", "graphics.OpGlfwSetScrollCallback", "i32 func", "", ""},
+	{1027, "gl.DrawArraysInstanced", "graphics.gl.DrawArraysInstanced(uint32(%0), %1, %2, %3)", "i32 i32 i32 i32", "", ""},
+	{1028, "gl.VertexAttribDivisor", "graphics.cxglVertexAttribDivisor(uint32(%0), uint32(%1))", "i32 i32", "", ""},
+	{1029, "gl.DisableVertexAttribArray", "graphics.gl.DisableVertexAttribArray(uint32(%0))", "i32", "", ""},
+	{1030, "gl.DisableClientState", "graphics.gl.DisableClientState(uint32(%0))", "i32", "", ""},
+	{1031, "gl.VertexAttrib4f", "graphics.gl.VertexAttrib4f(uint32(%0), %1, %2, %3, %4)", "i32 f32 f32 f32 f32", "", ""},
+	{1032, "gl.GetExtension", "graphics.OpGlGetExtension", "str", "bool", ""},
+	{1033, "gl.ReadPixels", "graphics.OpGlReadPixels", "i32 i32 i32 i32 i32 i32 []und", "", ""},
+	{1034, "gl.GetBufferSubData", "graphics.OpGlBufferBytesRead", "i32 i32 []und", "", ""},
+	{1035, "gl.TransformFeedbackVaryings", "graphics.OpGlTransformFeedbackVaryings", "i32 []str i32", "", ""},
+	{1036, "gl.BindBufferBase", "graphics.gl.BindBufferBase(uint32(%0), uint32(%1), uint32(%2))", "i32 i32 i32", "", ""},
+	{1037, "gl.BeginTransformFeedback", "graphics.gl.BeginTransformFeedback(uint32(%0))", "i32", "", ""},
+	{1038, "gl.EndTransformFeedback", "graphics.gl.EndTransformFeedback()", "", "", ""},
+	{1039, "gl.GenTransformFeedbacks", "graphics.OpGlGenTransformFeedbacks", "i32 i32", "i32", ""},
+	{1040, "gl.BindTransformFeedback", "graphics.gl.BindTransformFeedback(uint32(%0), uint32(%1))", "i32 i32", "", ""},
+	{1041, "gl.DeleteTransformFeedbacks", "graphics.OpGlDeleteTransformFeedbacks", "i32 i32", "", ""},
 }

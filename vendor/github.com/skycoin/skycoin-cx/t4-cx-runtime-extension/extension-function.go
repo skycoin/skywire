@@ -11,7 +11,7 @@ type Function struct {
 	FunctionName string
 	// FunctionInputs and FunctionOutputs are the CX types separated by
 	// spaces, as the opcode tables write them: an atomic type such as i32 or
-	// str, a slice such as []ui8, or a struct as name:package.Struct.
+	// str, a slice such as []ui8 or [][]ui8, or a struct as name:package.Struct.
 	FunctionInputs  string
 	FunctionOutputs string
 	// FunctionRun runs the function on the old loop. It reads inputs and

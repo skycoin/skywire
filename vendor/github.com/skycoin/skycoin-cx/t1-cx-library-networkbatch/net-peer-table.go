@@ -11,11 +11,6 @@ type NetPeerTable struct {
 	peerIndex   [2 * NetPeerCountMax]int32
 }
 
-// peerTableClear empties the table.
-func (table *NetPeerTable) peerTableClear() {
-	*table = NetPeerTable{}
-}
-
 // PeerFind returns the peer of address, adding it when add is set. It
 // returns 0 for an address not found or a full table.
 func (table *NetPeerTable) PeerFind(address netip.AddrPort, add bool) int32 {

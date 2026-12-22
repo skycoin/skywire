@@ -35,4 +35,5 @@ const (
 	serializeNameReferenceGlobals
 	serializeNameReferenceLineCount
 	serializeNameReferenceTypeSignatureKind
+	serializeNameReferenceValueType
 )

@@ -28,8 +28,8 @@ func netPayloadQuote(line []byte, payload []byte) []byte {
 
 // NetReplayUpdatesLeft reports how many updates of the replay record are not
 // shown yet.
-func NetReplayUpdatesLeft() int {
-	return len(netState.netReplay.replayUpdates) - netState.netReplay.replayNext
+func (s *NetState) NetReplayUpdatesLeft() int {
+	return len(s.netReplay.replayUpdates) - s.netReplay.replayNext
 }
 
 var netHexDigits = [16]byte{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}

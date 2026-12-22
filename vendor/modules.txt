@@ -1142,7 +1142,7 @@ github.com/skycoin/skycoin/src/wallet/sweep
 github.com/skycoin/skycoin/src/wallet/sweep/plan
 github.com/skycoin/skycoin/src/wallet/xpubwallet
 github.com/skycoin/skycoin/templates
-# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261212162735-fb2744dbaf14
+# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222190521-02665e57048a
 ## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx/t0-cx-compiler-sourceargs
 github.com/skycoin/skycoin-cx/t0-cx-core-assert
@@ -1153,7 +1153,9 @@ github.com/skycoin/skycoin-cx/t0-cx-core-syspackages
 github.com/skycoin/skycoin-cx/t0-cx-core-textsections
 github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes
 github.com/skycoin/skycoin-cx/t0-cx-library-cipherstate
+github.com/skycoin/skycoin-cx/t0-cx-library-glfw
 github.com/skycoin/skycoin-cx/t0-cx-library-terminal
+github.com/skycoin/skycoin-cx/t0-cx-library-webgl
 github.com/skycoin/skycoin-cx/t0-cx-runtime-buildversion
 github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog
 github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand
@@ -1196,6 +1198,8 @@ github.com/skycoin/skycoin-cx/t4-cx-runtime-printer
 github.com/skycoin/skycoin-cx/t5-cx-compiler-partialparsing
 github.com/skycoin/skycoin-cx/t5-cx-library-cxshellopcodes
 github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes
+github.com/skycoin/skycoin-cx/t5-cx-library-gostd
+github.com/skycoin/skycoin-cx/t5-cx-library-javascript
 github.com/skycoin/skycoin-cx/t5-cx-runtime-core
 github.com/skycoin/skycoin-cx/t6-cx-library-graphics
 github.com/skycoin/skycoin-cx/t7-cx-runtime-libraries
@@ -1211,7 +1215,7 @@ github.com/skycoin/skycoin-cx-agents/cxprogramhost-go
 github.com/skycoin/skycoin-cx-agents/jsoncodec-go
 github.com/skycoin/skycoin-cx-agents/modelbackend-go
 github.com/skycoin/skycoin-cx-agents/modelstub-go
-# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261212162735-fb2744dbaf14
+# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222190521-02665e57048a
 ## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable
 github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath

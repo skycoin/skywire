@@ -481,29 +481,17 @@ direct_declarator:
                 { $$ = $2 }
                 ;
 
-id_list:	IDENTIFIER
+// id_list is the parameter or result types of a function type, any type a
+// declaration takes (skycoin-cx#895).
+id_list:	declaration_specifiers
 		{
-			arg := astbuild.DeclarationSpecifiersStruct(Program,$1, "", false, CurrentFile, $<line>1, $<column>1)
 			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
 			// Now a slice of objects, site S1405.
-			$$ = []*ast.CXArgument{arg}
+			$$ = []*ast.CXArgument{$1}
 		}
-	|	type_specifier
+	|	id_list COMMA declaration_specifiers
 		{
-			arg := astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code($1))			 
-			// OBJMODEL: state.CXArgumentMng (manager storage) or []CXArgumentGid, phase 4 #326.
-			// Now a slice of objects, site S1406.
-			$$ = []*ast.CXArgument{arg}
-		}
-	|	id_list COMMA IDENTIFIER
-		{
-			arg := astbuild.DeclarationSpecifiersStruct(Program,$3, "", false, CurrentFile, $<line>3, $<column>3)
-			$$ = append($1, arg)
-		}
-	|	id_list COMMA type_specifier
-		{
-			arg := astbuild.DeclarationSpecifiersBasic(Program, valuetypes.Code($3))
-			$$ = append($1, arg)
+			$$ = append($1, $3)
 		}
 	;
 
@@ -592,6 +580,18 @@ array_element:
                 {
 			$$ = astbuild.DeclarationSpecifiers($3, []valuetypes.Pointer{0}, opcodetable.DeclarationSlice)
                 }
+        |       FUNC types_list types_list
+		{
+			_, arg := ast.ArgumentMake(Program, stringpool.StringGidNil, astbuild.CurrentFile, astbuild.LineNo)
+			arg.TypeSet(valuetypes.FUNC)
+			// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
+			// Now an arena insert, site S1408.
+			arg.Inputs = Program.PointerArgsToCXArgsArrayAdd($2)
+			// OBJMODEL: state.CXArgumentMng.CXArgumentAlloc(), phase 4 #326.
+			// Now an arena insert, site S1409.
+			arg.Outputs = Program.PointerArgsToCXArgsArrayAdd($3)
+			$$ = astbuild.DeclarationSpecifiers(arg, []valuetypes.Pointer{0}, opcodetable.DeclarationFunc)
+		}
                 ;
 
 type_specifier:

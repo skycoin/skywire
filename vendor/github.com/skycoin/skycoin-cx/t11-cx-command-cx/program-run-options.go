@@ -5,6 +5,7 @@ import (
 	"io"
 
 	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
@@ -18,6 +19,9 @@ type ProgramRunOptions struct {
 	// ProgramRunOptionsStdinReader is the input of read() and of the terminal
 	// library. Nil reads as the end of input.
 	ProgramRunOptionsStdinReader io.Reader
+	// ProgramRunOptionsScreen is the screen of the terminal library. Nil
+	// writes to standard output and has no keys, no size and no raw mode.
+	ProgramRunOptionsScreen terminal.Screen
 	// ProgramRunOptionsOsprocCommandRun answers osproc.Run in place of a
 	// started process. Nil starts a process, as cx does.
 	ProgramRunOptionsOsprocCommandRun ast.OsprocCommandRunFunction

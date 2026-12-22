@@ -827,6 +827,30 @@ func CoreOpcodeDispatch(prgrm *ast.CXProgram, code int, inputs []ast.CXValue, ou
 		opcodes.OpF32Bits(prgrm, inputs, outputs)
 	case 1006:
 		opcodes.OpF32OfBits(prgrm, inputs, outputs)
+	case 1014:
+		opcodes.OpF32Exp(prgrm, inputs, outputs)
+	case 1015:
+		opcodes.OpF32Tan(prgrm, inputs, outputs)
+	case 1016:
+		opcodes.OpF32Atan(prgrm, inputs, outputs)
+	case 1017:
+		opcodes.OpF32Atan2(prgrm, inputs, outputs)
+	case 1018:
+		opcodes.OpF32Tanh(prgrm, inputs, outputs)
+	case 1019:
+		opcodes.OpF32Floor(prgrm, inputs, outputs)
+	case 1020:
+		opcodes.OpF64Exp(prgrm, inputs, outputs)
+	case 1021:
+		opcodes.OpF64Tan(prgrm, inputs, outputs)
+	case 1022:
+		opcodes.OpF64Atan(prgrm, inputs, outputs)
+	case 1023:
+		opcodes.OpF64Atan2(prgrm, inputs, outputs)
+	case 1024:
+		opcodes.OpF64Tanh(prgrm, inputs, outputs)
+	case 1025:
+		opcodes.OpF64Floor(prgrm, inputs, outputs)
 	case 135, 136, 137, 190:
 		return coreOpcodeDispatchOsCore(prgrm, code, inputs, outputs)
 	case 203, 204, 205:

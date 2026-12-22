@@ -16,4 +16,6 @@ type scopeGlobalsState struct {
 	maskingWarning bool
 	declarations   []scopeGlobalDeclaration
 	reported       map[SymbolTableKey]bool
+	// errorCountBegin is the count of compile errors when the header was read.
+	errorCountBegin int
 }

@@ -13,13 +13,11 @@ import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
 	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 	filelog "github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
 	"github.com/skycoin/skycoin-cx/t1-cx-library-terminalos"
 
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
-	"github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
 	"github.com/skycoin/skycoin-cx/t1-cx-runtime-profiling"
 	"github.com/skycoin/skycoin-cx/t10-cx-compiler-embedding"
 	"github.com/skycoin/skycoin-cx/t10-cx-tools-repl" // thin: only Repl, TargetFunctionName; only user of cxrepl, could merge it here, max tier 11 to 10
@@ -52,17 +50,24 @@ func MainWithLibraries(libraries ...extension.Library) {
 // Run runs the cx command tree of RootCommand with args. A run that fails
 // ends the process with its exit code.
 func Run(args []string) {
+	libraryBuiltInRegister()
 	commandRun(RootCommand(), args)
 }
 
 // programRunStateLock is held while a ProgramRun reads or writes the state
-// the compiler, the flags of cx and the system libraries share in the
+// the compiler, the flags of cx and some system libraries share in the
 // process: astbuild.AST and the parser, the heap and stack flags in
 // opcodetable, the opcode and library switches and the library tables. A run
-// lets it go once its program is ready to run, unless the program calls a
-// library other than osproc, which holds it until the run ends.
+// lets it go once its program is ready to run, unless
+// programRunStateShared, which holds it until the run ends.
 // VIOLATION: state outside State. Owner: t11-cx-command-cx; goes when the compiler and the libraries keep their state per program.
 var programRunStateLock sync.Mutex
+
+// programRunExtensionTurn holds one value while a program that calls
+// registered functions runs. Their libraries keep one state per process, such
+// as the screen of a terminal, which ast.ExtensionRunEnds clear.
+// VIOLATION: state outside State. Owner: t11-cx-command-cx; goes when the registered libraries keep their state per program.
+var programRunExtensionTurn = make(chan struct{}, 1)
 
 // ProgramRun compiles and runs the source files of args, which take the
 // flags of cx, inside the calling process, and returns the exit code cx would
@@ -71,16 +76,18 @@ var programRunStateLock sync.Mutex
 // only the program.
 //
 // ProgramRun may be called from several goroutines at once. The compiles
-// take turns, and so do the runs of programs that call a system library
-// other than osproc. The other runs, those of programs that use only the
-// core and osproc, run at the same time. A run in the graphics build is not
-// supported.
+// take turns. The runs of programs that use only the core and the net,
+// terminal, osproc, clock and random libraries go on at the same time, each
+// with its own sockets, arguments, input and screen. A program that uses
+// another system library runs alone, so no other program starts before it
+// ends. Programs that call registered functions take turns with each other.
+// A run in the graphics build is not supported.
 func ProgramRun(args []string, options ProgramRunOptions) int {
+	libraryBuiltInRegister()
 	programRunStateLock.Lock()
 	memoryLimits := programRunMemoryLimitsOf()
 	options.programRunStateRelease = sync.OnceFunc(func() {
 		astbuild.AST = nil
-		networkbatch.NetRunStop()
 		programRunMemoryLimitsSet(memoryLimits)
 		programRunStateLock.Unlock()
 	})
@@ -91,15 +98,42 @@ func ProgramRun(args []string, options ProgramRunOptions) int {
 }
 
 // programRunStateShared reports whether prgrm calls a system library whose
-// state the process shares, any library but osproc, clock and random, so
-// its run holds programRunStateLock to its end.
+// state the process shares, so its run holds programRunStateLock to its end.
 func programRunStateShared(prgrm *ast.CXProgram) bool {
 	for library, used := range prgrm.ProgramLibrariesUsed {
-		if used && library != opcodetable.LibraryCodeOsproc && library != opcodetable.LibraryCodeClock && library != opcodetable.LibraryCodeRandom {
-			return true
+		switch library {
+		case opcodetable.LibraryCodeNet, opcodetable.LibraryCodeTerminal, opcodetable.LibraryCodeOsproc, opcodetable.LibraryCodeClock, opcodetable.LibraryCodeRandom:
+		default:
+			if used {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// programRunExtensionStart waits for the turn of prgrm when it, or a program
+// it compiles, may call registered functions, and returns what ends the turn.
+// It reports false when the host stopped the run before its turn.
+func programRunExtensionStart(prgrm *ast.CXProgram, host *ProgramRunOptions) (end func(), started bool) {
+	if !prgrm.ProgramExtensionFunctionUsed && !prgrm.ProgramLibrariesUsed[opcodetable.LibraryCodeCompiler] {
+		return func() {}, true
+	}
+	var stopped <-chan struct{}
+	if host != nil && host.ProgramRunOptionsStopContext != nil {
+		stopped = host.ProgramRunOptionsStopContext.Done()
+	}
+	select {
+	case programRunExtensionTurn <- struct{}{}:
+	case <-stopped:
+		return nil, false
+	}
+	return func() {
+		for _, runEnd := range ast.ExtensionRunEnds {
+			runEnd()
+		}
+		<-programRunExtensionTurn
+	}, true
 }
 
 // programRunStopWatch stops prgrm when the stop context of host is done, and
@@ -212,16 +246,18 @@ func runProgramCode(options cxCmdFlags, cxArgs []string, sourceCode []*os.File, 
 		return valuetypes.CXCompilationError
 	}
 	defer traceStop()
-	terminal.ArgsSet(cxArgs)
+	programTerminal := &astbuild.AST.ProgramTerminal
+	programTerminal.ArgsSet(cxArgs)
 	if host == nil {
 		astbuild.AST.ProgramStdinInit(os.Stdin)
-		terminal.ScreenSet(terminalos.ScreenNew())
+		programTerminal.ScreenSet(terminalos.ScreenNew())
 	} else {
 		stdin := host.ProgramRunOptionsStdinReader
 		if stdin == nil {
 			stdin = strings.NewReader("")
 		}
 		astbuild.AST.ProgramStdinInit(stdin)
+		programTerminal.ScreenSet(host.ProgramRunOptionsScreen)
 	}
 
 	if host == nil {
@@ -241,21 +277,22 @@ func runProgramCode(options cxCmdFlags, cxArgs []string, sourceCode []*os.File, 
 	}
 
 	prgrm := astbuild.AST
-	stopWatchEnd := programRunStopWatch(prgrm, host)
-	defer stopWatchEnd()
 	plan := core.ExecutorRunPlanBuild(prgrm, executor)
 	if host != nil && !programRunStateShared(prgrm) {
 		// From here the run reads only prgrm, so other runs may start.
 		host.programRunStateRelease()
 	}
+	// The watch starts here, as a stop also wakes the net library of the plan.
+	stopWatchEnd := programRunStopWatch(prgrm, host)
+	defer stopWatchEnd()
+	extensionEnd, started := programRunExtensionStart(prgrm, host)
+	if !started {
+		return valuetypes.CXRuntimeStopped
+	}
 	code := core.ExecutorRunPlanRun(prgrm, &plan, cxArgs)
-	for _, runEnd := range ast.ExtensionRunEnds {
-		runEnd()
-	}
-	if host == nil {
-		// A program that ends in raw mode leaves the terminal as it found it.
-		terminal.ScreenRawSet(false)
-	}
+	extensionEnd()
+	// A program that ends in raw mode leaves its screen as it found it.
+	programTerminal.ScreenRawSet(false)
 	return int(code)
 }
 
@@ -435,6 +472,7 @@ func runStartCode(args []string, host *ProgramRunOptions) (options cxCmdFlags, c
 		fmt.Fprintln(stderr, problem)
 		return options, nil, sourceCode, nil, false, valuetypes.CXCompilationError
 	}
+	astbuild.AST.ProgramExtensionLibrariesCopy()
 	astbuild.AST.ProgramLibrariesEnabled = enabled
 	astbuild.AST.ProgramOperationsEnabled = operations
 	mode, found := output.ModeByName(output.ModeName(options.outputMode))

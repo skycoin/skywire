@@ -378,6 +378,19 @@ func formatParameters(prgrm *CXProgram, params []CXTypeSignatureIndex) valuetype
 	return parameterTypes
 }
 
+// formatArgumentParameters is formatParameters for the inputs or outputs of
+// a function type, which are arguments.
+func formatArgumentParameters(prgrm *CXProgram, params []CXArgumentIndex) valuetypes.CXTypeName {
+	parameterTypes := valuetypes.CXTypeName("(")
+	for i, paramIdx := range params {
+		parameterTypes += formattedTypeCXArgGet(prgrm, prgrm.CXArgFromArrayGet(paramIdx))
+		if i != len(params)-1 {
+			parameterTypes += ", "
+		}
+	}
+	return parameterTypes + ")"
+}
+
 // FormattedTypeGet builds a string with the CXGO type representation of `arg`.
 func FormattedTypeGet(prgrm *CXProgram, typeSig *CXTypeSignature) valuetypes.CXTypeName {
 	var typ valuetypes.CXTypeName
@@ -542,6 +555,10 @@ func formattedTypeCXArgGet(prgrm *CXProgram, arg *CXArgument) valuetypes.CXTypeN
 			typ = "[]" + typ
 			arrDeclCount--
 		case opcodetable.DeclarationIndexing:
+		case opcodetable.DeclarationFunc:
+			// A function type, such as the type of a variable that holds a
+			// function value, skycoin-cx#895.
+			typ += valuetypes.FUNC.TypeName() + formatArgumentParameters(prgrm, elt.Inputs) + formatArgumentParameters(prgrm, elt.Outputs)
 		default:
 			// base type
 			if elt.StructType != nil {

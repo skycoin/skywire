@@ -1,0 +1,38 @@
+# The Go packages t0-cx-tools-gobindings binds for CX, one per line: the
+# import path, then -Name for each function, variable, type or Type.Method it
+# must leave out because it reads the host, such as the clock, *Name for each
+# type whose pointers cross into CX as object references, such as *Builder,
+# and +Name for each type whose values do, such as +Time. *Name also names an
+# interface, of the package or another, that the package takes or returns,
+# such as *hash.Hash32 or *io.Reader, held as it is.
+# any=i32 makes an any of the package hold a CX i32. Regenerate with
+# make generate-gobindings, or add a package with
+# go run ./t0-cx-tools-gobindings -root . -add <import path>.
+math
+strings *Builder *Reader *Replacer *io.Writer
+strconv
+bytes *Buffer *Reader *io.Reader *io.Writer
+unicode
+sort
+encoding/hex *io.Reader *io.Writer *io.WriteCloser
+encoding/base64
+hash/crc32 *Table *hash.Hash32
+time +Time *Location -Now -Since -Until -Sleep -Tick -After -AfterFunc -NewTicker -NewTimer -Timer -Ticker -Local -LoadLocation -LoadLocationFromTZData -Unix -UnixMilli -UnixMicro -Time.Local
+unicode/utf8
+unicode/utf16
+path
+math/bits
+html
+hash/fnv *hash.Hash32 *hash.Hash64 *hash.Hash
+hash/adler32 *hash.Hash32
+hash/crc64 *Table *hash.Hash64
+crypto/sha256 *hash.Hash
+crypto/sha1 *hash.Hash
+crypto/sha512 *hash.Hash
+crypto/md5 *hash.Hash
+encoding/binary -NativeEndian *io.Reader *io.Writer *io.ByteReader
+container/list *List *Element any=i32
+io *Reader *Writer
+bufio *Reader *Writer *Scanner *io.Reader *io.Writer
+compress/gzip *Reader *Writer *io.Reader *io.Writer
+compress/flate *Writer *io.Reader *io.Writer *io.ReadCloser

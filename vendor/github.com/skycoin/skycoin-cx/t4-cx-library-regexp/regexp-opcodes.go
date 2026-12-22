@@ -46,6 +46,8 @@ func regexpCompile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXV
 	// parts of a program shares one compiled instance.
 	ast.StrBytesAllocateAt(prgrm, expOffset(outputs[0]), exp, nil)
 
+	Library.LibraryMutex.Lock()
+	defer Library.LibraryMutex.Unlock()
 	expression, room := Library.LibraryPool.StringPoolInternBounded(exp)
 	if !room {
 		ast.RuntimeFaultRaise(prgrm, regexpPoolFull{})
@@ -109,8 +111,10 @@ func OpRegexpCompile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 // VIOLATION VMALLOC-017: compiles and matches with the Go regexp package, #407.
 func OpRegexpFind(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	exp := valuetypes.StrBytesRead(prgrm.Memory, expOffset(inputs[0]))
+	Library.LibraryMutex.Lock()
 	expression, found := Library.LibraryPool.StringPoolFind(exp)
 	r := Library.LibraryCompiledMng.CompiledGet(expression)
+	Library.LibraryMutex.Unlock()
 	if !found || r == nil {
 		regexpFindFailureReport(prgrm, exp)
 		return

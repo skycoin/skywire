@@ -45,6 +45,13 @@ type state struct {
 	// uses the heap. stateHeapUsed is set when one does.
 	stateHeapSizeBytes uint32
 	stateHeapUsed      bool
+	// stateOldLoopOperatorsAllowed lowers an operator outside the subset that
+	// oldLoopOperatorRunnable accepts to OpcodeOldLoopOperatorRun, for a run in
+	// this process. stateAtomicOperatorIndex is the operator being lowered and
+	// stateExpressionIndex its expression in the function.
+	stateOldLoopOperatorsAllowed bool
+	stateAtomicOperatorIndex     int
+	stateExpressionIndex         int
 }
 
 // function lowers fn into stateImage.ImageFuncs[functionIndex].
@@ -108,9 +115,12 @@ func (s *state) function(functionIndex uint32, fn *ast.CXFunction) (Failure, boo
 		switch {
 		case operator == nil:
 			code, reason = s.declaration(code, cxAtomicOp)
+		case operator.BuiltIn() && operator.Opcode == opcodetable.OpFunctionValueCall:
+			code, reason = s.functionValueCall(code, cxAtomicOp, operator)
 		case operator.BuiltIn():
 			var fixup jumpFixup
 			var jump bool
+			s.stateAtomicOperatorIndex, s.stateExpressionIndex = expr.Index, line
 			code, fixup, jump, reason, failure.FailureOpcode = s.builtIn(code, line, cxAtomicOp, operator)
 			if jump {
 				fixups = append(fixups, fixup)
@@ -281,6 +291,9 @@ func (s *state) builtIn(code []ir.Instr, line int, cxAtomicOp *ast.CXAtomicOpera
 		}
 		code, reason := s.libraryCall(code, cxAtomicOp, operator, ir.Instr{InstrOpcode: ir.OpcodeOsprocRun})
 		return code, noFixup, false, reason, 0
+	}
+	if s.oldLoopOperatorRunnable(opcode) {
+		return s.oldLoopOperatorRun(code), noFixup, false, ReasonNone, 0
 	}
 	if function := ast.ExtensionFunctionOf(opcode); function != nil {
 		// A registered function runs on vm only through its vm form.
@@ -476,33 +489,9 @@ func (s *state) call(code []ir.Instr, cxAtomicOp *ast.CXAtomicOperator, callee *
 		if reason != ReasonNone {
 			return code, ReasonCalleeLayout
 		}
-		signature := prgrm.CXTypeSignatureFromArrayGet(signatureIndex)
-		byReference := signature.PassBy == opcodetable.PassByReference
-		if signature.Type == ast.TypeCXArgumentDeprecate {
-			byReference = byReference || prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(signature.Meta)).PassBy == opcodetable.PassByReference
-		}
-		var source place
-		if code, source, reason = s.placeOf(code, signatureIndex); reason != ReasonNone {
+		if code, reason = s.callArgument(code, signatureIndex, destination); reason != ReasonNone {
 			return code, reason
 		}
-		var sourceOperand operand
-		if byReference {
-			if signature.InnerReference(prgrm) {
-				return code, ReasonOperandByReference
-			}
-			var in ir.Instr
-			if code, in, reason = s.addressOf(code, source, true); reason != ReasonNone {
-				return code, reason
-			}
-			sourceOperand = operand{operandOffset: s.scratch(machinePointerSizeBytes), operandSizeBytes: machinePointerSizeBytes}
-			operandSet(&in, 2, sourceOperand)
-			code = append(code, in)
-		} else if code, sourceOperand, reason = s.placeRead(code, source); reason != ReasonNone {
-			return code, reason
-		}
-		in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: destination.SlotOffset, InstrN: sourceOperand.operandSizeBytes}
-		operandSet(&in, 0, sourceOperand)
-		code = append(code, in)
 	}
 
 	code = append(code, ir.Instr{InstrOpcode: ir.OpcodeCall, InstrM: ast.CXFunctionGidSlot(cxAtomicOp.Callee)})
@@ -518,6 +507,40 @@ func (s *state) call(code []ir.Instr, cxAtomicOp *ast.CXAtomicOperator, callee *
 		sources = append(sources, source)
 	}
 	return s.callResults(code, outputs, sources)
+}
+
+// callArgument copies the input signatureIndex of a call, or its address
+// when it is passed by reference, to destination in the frame at sp.
+func (s *state) callArgument(code []ir.Instr, signatureIndex ast.CXTypeSignatureIndex, destination ir.Slot) ([]ir.Instr, ReasonCode) {
+	prgrm := s.stateProgram
+	signature := prgrm.CXTypeSignatureFromArrayGet(signatureIndex)
+	byReference := signature.PassBy == opcodetable.PassByReference
+	if signature.Type == ast.TypeCXArgumentDeprecate {
+		byReference = byReference || prgrm.CXArgFromArrayGet(ast.CXArgumentIndex(signature.Meta)).PassBy == opcodetable.PassByReference
+	}
+	var source place
+	var reason ReasonCode
+	if code, source, reason = s.placeOf(code, signatureIndex); reason != ReasonNone {
+		return code, reason
+	}
+	var sourceOperand operand
+	if byReference {
+		if signature.InnerReference(prgrm) {
+			return code, ReasonOperandByReference
+		}
+		var in ir.Instr
+		if code, in, reason = s.addressOf(code, source, true); reason != ReasonNone {
+			return code, reason
+		}
+		sourceOperand = operand{operandOffset: s.scratch(machinePointerSizeBytes), operandSizeBytes: machinePointerSizeBytes}
+		operandSet(&in, 2, sourceOperand)
+		code = append(code, in)
+	} else if code, sourceOperand, reason = s.placeRead(code, source); reason != ReasonNone {
+		return code, reason
+	}
+	in := ir.Instr{InstrOpcode: ir.OpcodeCallArg, InstrC: destination.SlotOffset, InstrN: sourceOperand.operandSizeBytes}
+	operandSet(&in, 0, sourceOperand)
+	return append(code, in), ReasonNone
 }
 
 // callResults copies the outputs of the call that just returned, from the

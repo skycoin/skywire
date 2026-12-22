@@ -1,5 +1,5 @@
 // Package extension registers the CX functions of a Go module that binds a
-// library for CX, such as github.com/0magnet/cx-tcell, so a cx built with the
+// library for CX, such as github.com/skycoin/skycoin-cx-tcell, so a cx built with the
 // module calls them by name as it calls a built-in. The module stays outside
 // skycoin-cx, and a main package links it, see docs/Wrappinggolanglibraries.md.
 package extension
@@ -58,11 +58,20 @@ func packageNameListed(packageNames []syspackages.PackageName, packageName syspa
 	return false
 }
 
-// parametersParse reads a signature of CX types separated by spaces.
+// parametersParse reads a signature of CX types separated by spaces. A
+// function type is written with no spaces, as func(i32,i32)(bool).
 func parametersParse(text string) ([]ast.ExtensionParameter, error) {
 	var parameters []ast.ExtensionParameter
 	for _, typeName := range strings.Fields(text) {
 		parameter := ast.ExtensionParameter{ExtensionParameterForm: opcodetable.OpcodeParameterFormAtomic}
+		if strings.HasPrefix(typeName, "func(") {
+			function, err := functionParameterParse(typeName)
+			if err != nil {
+				return nil, err
+			}
+			parameters = append(parameters, function)
+			continue
+		}
 		if parameterName, structName, found := strings.Cut(typeName, ":"); found {
 			packageName, structType, qualified := strings.Cut(structName, ".")
 			if !qualified {
@@ -75,8 +84,9 @@ func parametersParse(text string) ([]ast.ExtensionParameter, error) {
 			parameters = append(parameters, parameter)
 			continue
 		}
-		if element, slice := strings.CutPrefix(typeName, "[]"); slice {
+		for element, slice := strings.CutPrefix(typeName, "[]"); slice; element, slice = strings.CutPrefix(typeName, "[]") {
 			parameter.ExtensionParameterForm = opcodetable.OpcodeParameterFormSlice
+			parameter.ExtensionParameterSliceDepth++
 			typeName = element
 		}
 		typeCode, known := typeCodeOf(valuetypes.CXTypeName(typeName))
@@ -96,4 +106,28 @@ func typeCodeOf(typeName valuetypes.CXTypeName) (valuetypes.Code, bool) {
 		}
 	}
 	return 0, false
+}
+
+// functionParameterParse reads a function type such as func(i32,i32)(bool),
+// whose inputs and outputs are CX types separated by commas (skycoin-cx#895).
+func functionParameterParse(typeName string) (ast.ExtensionParameter, error) {
+	inputsText, rest, inputsClosed := strings.Cut(strings.TrimPrefix(typeName, "func("), ")")
+	outputsText, outputsOpened := strings.CutPrefix(rest, "(")
+	if !inputsClosed || !outputsOpened || !strings.HasSuffix(outputsText, ")") {
+		return ast.ExtensionParameter{}, fmt.Errorf("function type %q is not func(inputs)(outputs)", typeName)
+	}
+	inputs, err := parametersParse(strings.ReplaceAll(inputsText, ",", " "))
+	if err != nil {
+		return ast.ExtensionParameter{}, err
+	}
+	outputs, err := parametersParse(strings.ReplaceAll(strings.TrimSuffix(outputsText, ")"), ",", " "))
+	if err != nil {
+		return ast.ExtensionParameter{}, err
+	}
+	return ast.ExtensionParameter{
+		ExtensionParameterForm:            opcodetable.OpcodeParameterFormFunction,
+		ExtensionParameterType:            valuetypes.FUNC,
+		ExtensionParameterFunctionInputs:  inputs,
+		ExtensionParameterFunctionOutputs: outputs,
+	}, nil
 }

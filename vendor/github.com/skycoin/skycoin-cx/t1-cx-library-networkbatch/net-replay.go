@@ -100,10 +100,9 @@ func (replay *netReplay) replayLoad(recordFile hostpath.NetReplayRecordFile) err
 
 // replayUpdate shows the next update of the record and returns its entry
 // count, or -1 when the record has no more updates.
-func (replay *netReplay) replayUpdate() int32 {
-	s := &netState
+func (replay *netReplay) replayUpdate(s *NetState) int32 {
 	s.netBatchCount, s.netBatchNext = 0, 0
-	netSendFlush()
+	s.netSendFlush()
 	if replay.replayNext >= len(replay.replayUpdates) {
 		return -1
 	}
@@ -124,8 +123,8 @@ func (replay *netReplay) replayUpdate() int32 {
 			// The record does not belong to this program.
 			return -1
 		}
-		netEntryAdd(entry)
+		s.netEntryAdd(entry)
 	}
-	netBatchFinish()
+	s.netBatchFinish()
 	return int32(s.netBatchCount)
 }

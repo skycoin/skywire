@@ -1,4 +1,4 @@
-//go:build cxfx
+//go:build cxfx && !js
 
 package graphics
 
@@ -90,6 +90,12 @@ func cxglBufferData(target uint32, sizeBytes int, buffer []uint8, usage uint32) 
 
 func cxglBufferSubData(target uint32, offset int, sizeBytes int, buffer []uint8) {
 	gl.BufferSubData(target, offset, sizeBytes, SliceUI8ToPtr(buffer))
+}
+
+// cxglVertexAttribDivisor is glVertexAttribDivisor of OpenGL 3.3, which the
+// 3.2 compatibility profile has as ARB_instanced_arrays.
+func cxglVertexAttribDivisor(index, divisor uint32) {
+	gl.VertexAttribDivisorARB(index, divisor)
 }
 
 func cxglDrawBuffers(bufferCount int32, bufs []uint8) {
@@ -286,4 +292,65 @@ func cxglGenVertexArrays(n int32, arrays *uint32) {
 func OpGlLightfv(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	// pointers
 	panic("gl.Lightfv")
+}
+
+// cxglFloatExtensionsCore are the WebGL extensions whose features OpenGL
+// 3.0 and later have in core, float color buffers, their blending and
+// linear filtering of float textures, so the desktop answers yes to them.
+var cxglFloatExtensionsCore = map[string]bool{
+	"EXT_color_buffer_float":   true,
+	"EXT_float_blend":          true,
+	"OES_texture_float_linear": true,
+}
+
+// VIOLATION STRHOT-514: B, GL names its extensions in C strings, compared with the name the program gave, #412.
+// cxglGetExtension is true for the WebGL names of features that are core
+// in OpenGL 3.0, and for a name in GL_EXTENSIONS, with or without GL_.
+func cxglGetExtension(extensionNameBytes []byte) bool {
+	extensionName := string(extensionNameBytes)
+	if cxglFloatExtensionsCore[extensionName] {
+		return true
+	}
+	var count int32
+	gl.GetIntegerv(gl.NUM_EXTENSIONS, &count)
+	for index := int32(0); index < count; index++ {
+		extension := gl.GoStr(gl.GetStringi(gl.EXTENSIONS, uint32(index)))
+		if extension == extensionName || extension == "GL_"+extensionName {
+			return true
+		}
+	}
+	return false
+}
+
+func cxglReadPixels(x, y, width, height int32, format, kind uint32, pixels []uint8) {
+	gl.ReadPixels(x, y, width, height, format, kind, SliceUI8ToPtr(pixels))
+}
+
+func cxglBufferBytesRead(target uint32, offset int, bufferBytes []uint8) {
+	gl.GetBufferSubData(target, offset, len(bufferBytes), SliceUI8ToPtr(bufferBytes))
+}
+
+// VIOLATION STRHOT-513: B, glTransformFeedbackVaryings takes the names as NUL terminated C strings, #412.
+func cxglTransformFeedbackVaryings(program uint32, varyings []string, bufferMode uint32) {
+	if len(varyings) == 0 {
+		gl.TransformFeedbackVaryings(program, 0, nil, bufferMode)
+		return
+	}
+	terminated := make([]string, len(varyings))
+	for index, varying := range varyings {
+		terminated[index] = varying + "\x00"
+	}
+	names, free := gl.Strs(terminated...)
+	defer free()
+	gl.TransformFeedbackVaryings(program, int32(len(varyings)), names, bufferMode)
+}
+
+// cxglGenTransformFeedbacks is glGenTransformFeedbacks of OpenGL 4.0, which
+// the 3.2 compatibility profile has as ARB_transform_feedback2.
+func cxglGenTransformFeedbacks(n int32, transformFeedbackNames *uint32) {
+	gl.GenTransformFeedbacks(n, transformFeedbackNames)
+}
+
+func cxglDeleteTransformFeedbacks(n int32, transformFeedbackNames *uint32) {
+	gl.DeleteTransformFeedbacks(n, transformFeedbackNames)
 }

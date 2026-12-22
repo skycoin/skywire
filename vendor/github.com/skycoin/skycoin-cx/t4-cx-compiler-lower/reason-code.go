@@ -48,6 +48,10 @@ const (
 	// ReasonOperationRefused is a program that uses a library opcode its run
 	// does not enable, FailureOpcode names it. Nothing is lowered (D119).
 	ReasonOperationRefused
+	// ReasonFunctionValueCallImage is f(x) for a function value f in a program
+	// lowered for an image file, which does not hold function values
+	// (skycoin-cx#895).
+	ReasonFunctionValueCallImage
 	// ReasonCount is one past the last reason.
 	ReasonCount
 )

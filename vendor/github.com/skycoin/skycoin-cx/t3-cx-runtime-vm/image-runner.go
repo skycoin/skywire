@@ -2,6 +2,7 @@ package vm
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
@@ -30,8 +31,8 @@ func ImageRunnerNew(store *ir.ImageStore, operations *opcodetable.OpcodeSet) *Im
 	runner.imageRunnerMemory = make([]byte, ImageRunMemoryMax+ir.ImageCheckTailSizeBytes)
 	runner.imageRunnerLabels = make([]uint64, store.ImageStoreRoom.ImageStoreRoomInstructions/64+1)
 	runner.imageRunnerMachine.MachineOutput = make([]byte, 0, MachineOutputMin)
-	runner.imageRunnerMachine.MachineHeapFreeRatioMinimum = opcodetable.MinHeapFreeRatio
-	runner.imageRunnerMachine.MachineHeapFreeRatioMaximum = opcodetable.MaxHeapFreeRatio
+	runner.imageRunnerMachine.MachineHeapFreeRatioMinimum = opcodetable.HeapFreeRatioMinimumDefault
+	runner.imageRunnerMachine.MachineHeapFreeRatioMaximum = opcodetable.HeapFreeRatioMaximumDefault
 	runner.imageRunnerMachine.MachineStopRequested = &runner.imageRunnerMachine.machineStopRequestedNever
 	return runner
 }
@@ -122,12 +123,14 @@ func (runner *ImageRunner) imageRunnerMainFramePointer() uint32 {
 // ImageRunnerRun runs the image of imageGid to its end for a caller that is
 // not a machine, the old loop, passing its output to write at every stop.
 // It returns the exit code, -1 when the image is refused. current is the
-// image of the caller, nil when it has none.
-func (runner *ImageRunner) ImageRunnerRun(current *ir.Image, imageGid int64, write func([]byte)) int32 {
+// image of the caller, nil when it has none, and terminalState and netState
+// are its libraries, which the image shares.
+func (runner *ImageRunner) ImageRunnerRun(current *ir.Image, imageGid int64, terminalState *terminal.ProgramState, netState *MachineNetState, write func([]byte)) int32 {
 	if runner.imageRunnerActive || !runner.imageRunnerStart(current, imageGid) {
 		return -1
 	}
 	machine := &runner.imageRunnerMachine
+	machine.MachineTerminal, machine.MachineNet = terminalState, netState
 	for {
 		_, done, code := runner.imageRunnerResume()
 		write(machine.MachineOutput)

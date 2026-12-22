@@ -9,6 +9,7 @@ import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
 	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
@@ -146,6 +147,23 @@ type CXProgram struct {
 	// ProgramStdin is the one reader read() takes lines from for the whole run,
 	// set by ProgramStdinInit, see skycoin/cx#110. Nil reads as end of input.
 	ProgramStdin *bufio.Reader
+
+	// ProgramTerminal is the terminal library of the program, its arguments,
+	// input and screen.
+	ProgramTerminal terminal.ProgramState
+
+	// ProgramNet is the net library of the run, its sockets, batch and clock,
+	// set by the executor when the program uses the library, nil otherwise.
+	ProgramNet *ProgramNetState
+
+	// ProgramExtensionFunctionUsed records that the program calls a function
+	// of a registered library, whose state belongs to the process.
+	ProgramExtensionFunctionUsed bool
+
+	// ProgramExtensionLibrariesEnabled marks the registered libraries this run
+	// may call, by row of ExtensionLibraries, see
+	// ProgramExtensionLibrariesCopy.
+	ProgramExtensionLibrariesEnabled []bool
 
 	// ProgramRandomSource is the source of the rand opcodes, seeded by a host
 	// that needs the same numbers on every run. Nil

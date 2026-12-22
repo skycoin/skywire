@@ -2,6 +2,7 @@ package ast
 
 import (
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
 
 // LibraryDispatches holds the switch of each system library this binary
@@ -59,4 +60,10 @@ func libraryCall(prgrm *CXProgram, fn *CXFunction, inputs []CXValue, outputs []C
 	if dispatch == nil || !dispatch(prgrm, fn.LibraryFunctionCode, inputs, outputs) {
 		RuntimeFaultRaise(prgrm, RuntimeOpcodeUnlinked(opcodetable.OpLibraryCall))
 	}
+}
+
+// FunctionValueCall reports the native of f(x) for a function value f,
+// whose NameGid is the name of f, so an error names f (skycoin-cx#895).
+func (fn *CXFunction) FunctionValueCall() bool {
+	return fn.Opcode == opcodetable.OpFunctionValueCall && fn.NameGid != stringpool.StringGidNil
 }
