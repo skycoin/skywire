@@ -54,7 +54,7 @@ templ Rows(l List) {
 			<p class="dim">{ T(ctx, "contacts.no-match") }</p>
 		} else {
 			<table class="list">
-				<thead><tr><th>{ T(ctx, "contacts.name") }</th><th>{ T(ctx, "contacts.keys") }</th><th>{ T(ctx, "contacts.groups") }</th></tr></thead>
+				<thead><tr><th>{ T(ctx, "contacts.name") }</th><th>{ T(ctx, "contacts.keys") }</th><th>{ T(ctx, "contacts.groups") }</th><th></th></tr></thead>
 				<tbody>
 					for _, c := range shown {
 						@contactRow(l, c)
@@ -70,10 +70,19 @@ templ contactRow(l List, c contacts.Contact) {
 		<td class="name" data-label={ T(ctx, "contacts.name") }>{ c.Name }</td>
 		<td class="mono small keys" data-label={ T(ctx, "contacts.keys") }>
 			for _, k := range c.Keys {
-				<div class="key" data-copy={ k.Hex() } title={ T(ctx, "contacts.copy") }>{ k.Hex() }</div>
+				<div class="contact-key">
+					<div class="key" data-copy={ k.Hex() } title={ T(ctx, "contacts.copy") }>{ k.Hex() }</div>
+					<div class="contact-key-name" title={ T(ctx, "contacts.browser-name-help") }>
+						<span class="dim">{ T(ctx, "contacts.browser-name") }</span>
+						<span class="key" data-copy={ k.DNSLabel() }>{ k.DNSLabel() }</span>
+						<button class="icon-btn sm" type="button" data-copy={ k.DNSLabel() } title={ T(ctx, "contacts.browser-name-copy") } aria-label={ T(ctx, "contacts.browser-name-copy") }><span class="mi">content_copy</span></button>
+					</div>
+				</div>
 			}
 		</td>
 		<td class="small" data-label={ T(ctx, "contacts.groups") }>{ strings.Join(c.Groups, ", ") }</td>
+		// The click bubbles to the row, which opens the form.
+		<td class="actions"><button class="btn sm" type="button"><span class="mi">edit</span>{ T(ctx, "contacts.edit") }</button></td>
 	</tr>
 }
 
@@ -86,6 +95,7 @@ templ FormView(f Form) {
 		<label>{ T(ctx, "contacts.keys") } <span class="dim">{ T(ctx, "contacts.one-per-line") }</span><textarea class="mono" name="keys" rows="3">{ f.Keys }</textarea></label>
 		<label>{ T(ctx, "contacts.mail") } <span class="dim">{ T(ctx, "contacts.one-per-line") }</span><textarea class="mono" name="mail" rows="2">{ f.Mail }</textarea></label>
 		<label>{ T(ctx, "contacts.payments") } <span class="dim">{ T(ctx, "contacts.payments-help") }</span><textarea class="mono" name="payments" rows="2" placeholder="skycoin:2jBbGx...">{ f.Payments }</textarea></label>
+		<label>{ T(ctx, "contacts.services") } <span class="dim">{ T(ctx, "contacts.services-help") }</span><textarea class="mono" name="services" rows="2" placeholder="jellyfin=8096">{ f.Services }</textarea></label>
 		<label>{ T(ctx, "contacts.groups") } <span class="dim">{ T(ctx, "contacts.groups-help") }</span><input name="groups" value={ f.Groups }/></label>
 		<label>{ T(ctx, "contacts.notes") }<textarea name="notes" rows="4">{ f.Notes }</textarea></label>
 		<div class="bar">

@@ -113,6 +113,24 @@ func TestUI2Contacts(t *testing.T) {
 	require.Len(t, list, 1)
 	require.Equal(t, "Alice B", list[0].Name)
 
+	// The page shows the base32 form a browser address takes, and an edit.
+	require.Contains(t, body, `data-copy="`+pk.DNSLabel()+`"`)
+	require.Contains(t, body, ">Edit</button>")
+	code, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/rows?q="+pk.DNSLabel(), "", ""))
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, body, "Alice B")
+
+	// Saving the form used to drop the contact's services.
+	edit.Set("services", "jellyfin=8096")
+	code, body = ui2Do(t, ui2Req(t, http.MethodPost, base, form, edit.Encode()))
+	require.Equal(t, http.StatusOK, code, body)
+	list, err = v.ContactsList()
+	require.NoError(t, err)
+	require.Equal(t, []contacts.Service{{Name: "jellyfin", Port: 8096}}, list[0].Services)
+	code, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/"+alice.UID+"/edit", "", ""))
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, body, "jellyfin=8096</textarea>")
+
 	vcf, err := v.ContactsExport()
 	require.NoError(t, err)
 	code, body = ui2Do(t, ui2Req(t, http.MethodDelete, base+"/"+alice.UID, "", ""))

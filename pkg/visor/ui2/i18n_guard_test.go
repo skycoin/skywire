@@ -28,6 +28,7 @@ var templLiteralTextAllowed = map[string]bool{
 	"sudo skywire autoconfig": true,
 	"{…} /health":             true,
 	"skycoin:2jBbGx...":       true,
+	"jellyfin=8096":           true,
 	"anyone@<pk>.skynet":      true,
 }
 

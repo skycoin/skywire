@@ -20,6 +20,7 @@ func TestFormRoundTrip(t *testing.T) {
 		Keys:     []cipher.PubKey{pk},
 		Mail:     []string{"a@example.org", "b@example.org"},
 		Payments: []contacts.Payment{{Coin: "skycoin", Address: "2jBbGx"}},
+		Services: []contacts.Service{{Name: "jellyfin", Port: 8096}},
 		Groups:   []string{"work", "friends"},
 		Notes:    "hi",
 	}
