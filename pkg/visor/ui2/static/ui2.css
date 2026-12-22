@@ -50,7 +50,9 @@ h2 { font-size: 1.05rem; font-weight: 700; margin: 20px 0 8px; }
 .ok { color: rgb(var(--green)); }
 .warn-text { color: rgb(var(--amber)); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* The fixed width keeps an icon's name from taking room until the font loads. */
 .mi {
+  display: inline-block; flex: none; width: 1em; overflow: hidden;
   font-family: 'Material Icons'; font-weight: normal; font-style: normal; font-size: 20px; line-height: 1;
   letter-spacing: normal; text-transform: none; white-space: nowrap; direction: ltr; vertical-align: middle;
   -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased;
@@ -123,6 +125,10 @@ nav.tabs .tab .mi { font-size: 18px; }
 /* Wider screens keep one row: ui2.js moves the tabs that do not fit into the
    More menu. */
 nav.tabs .tab[hidden] { display: none; }
+/* Until ui2.js has fitted them, the tabs must not wrap to a second row. */
+@media (scripting: enabled) and (min-width: 601px) {
+  nav.tabs:not([data-tabs-fitted]) { flex-wrap: nowrap; overflow: hidden; }
+}
 nav.tabs .tab-more { position: relative; display: flex; }
 nav.tabs .tab-more[hidden] { display: none; }
 nav.tabs button.tab { background: transparent; border-top: 0; border-left: 0; border-right: 0; font: inherit; cursor: pointer; }
