@@ -3,7 +3,6 @@ package cliserve
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -72,14 +71,10 @@ var vhostAddCmd = &cobra.Command{
 		}
 		var proxyAddr string
 		if !vhostVisorPages {
-			host, p, err := splitTo(vhostTo)
-			if err != nil {
+			var err error
+			if proxyAddr, err = visorapi.VhostProxyAddr(vhostTo); err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--to: %w", err))
 			}
-			if host == "" {
-				host = "127.0.0.1"
-			}
-			proxyAddr = fmt.Sprintf("%s:%d", host, p)
 		}
 		wl, err := parsePKs(vhostWhitelist)
 		if err != nil {
@@ -95,19 +90,7 @@ var vhostAddCmd = &cobra.Command{
 			Sites:        vhostSites,
 		}
 		updateVhosts(cmd, func(vs []visorapi.Vhost) ([]visorapi.Vhost, error) {
-			var out []visorapi.Vhost
-			for _, v := range vs {
-				if v.Name == name {
-					continue
-				}
-				for _, n := range v.Names() {
-					if slices.Contains(vh.Names(), n) {
-						return nil, fmt.Errorf("%s is already a name of vhost %s", n, v.Name)
-					}
-				}
-				out = append(out, v)
-			}
-			return append(out, vh), nil
+			return visorapi.VhostsWith(vs, vh)
 		})
 		internal.PrintOutput(cmd.Flags(), vh, fmt.Sprintf("vhost %s -> %s\n", name, vhostTarget(vh)))
 	},
@@ -120,13 +103,8 @@ var vhostRmCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		name := strings.ToLower(args[0])
 		updateVhosts(cmd, func(vs []visorapi.Vhost) ([]visorapi.Vhost, error) {
-			var out []visorapi.Vhost
-			for _, v := range vs {
-				if v.Name != name {
-					out = append(out, v)
-				}
-			}
-			if len(out) == len(vs) {
+			out, found := visorapi.VhostsWithout(vs, name)
+			if !found {
 				return nil, fmt.Errorf("no vhost named %s", name)
 			}
 			return out, nil

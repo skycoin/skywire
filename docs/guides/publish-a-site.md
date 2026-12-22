@@ -134,6 +134,8 @@ skywire cli serve vhost rm blog
 ```
 
 Both tables live in the visor and survive a restart and a regenerate.
+The Skynet tab of the web UI shows and edits both, for a visor managed through a
+hypervisor too.
 
 ## A static folder
 

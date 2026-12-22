@@ -22,7 +22,8 @@ import (
 
 func (hv *Hypervisor) ui2SkynetRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/skynet", hv.ui2Skynet(""))
-	for _, op := range []string{"ports", "toggle", "whitelist-add", "whitelist-remove", "remove", "connect", "disconnect"} {
+	for _, op := range []string{"ports", "toggle", "whitelist-add", "whitelist-remove", "remove", "connect", "disconnect",
+		"site-add", "site-save", "site-remove", "site-whitelist-add", "site-whitelist-remove"} {
 		r.Post("/visors/{pk}/skynet/"+op, hv.ui2Skynet(op))
 	}
 }
@@ -67,6 +68,74 @@ func ui2ParsePKs(raw string) ([]cipher.PubKey, error) {
 	return pks, nil
 }
 
+// ui2WhitelistChange is wl with pks added or taken out.
+func ui2WhitelistChange(wl, pks []cipher.PubKey, add bool) []cipher.PubKey {
+	kept := slices.DeleteFunc(slices.Clone(wl), func(pk cipher.PubKey) bool { return slices.Contains(pks, pk) })
+	if add {
+		kept = append(kept, pks...)
+	}
+	return kept
+}
+
+// ui2SiteError is a problem with a site form, as a translation key.
+type ui2SiteError struct{ key, name string }
+
+func (e *ui2SiteError) Error() string { return e.key + " " + e.name }
+
+// ui2SiteChange applies a site form to the vhosts vs. A change keeps every
+// setting of the site that its form does not show.
+func ui2SiteChange(r *http.Request, op string, vs []visorapi.Vhost) ([]visorapi.Vhost, error) {
+	name := strings.ToLower(strings.TrimSpace(r.FormValue("site")))
+	at := slices.IndexFunc(vs, func(v visorapi.Vhost) bool { return v.Name == name })
+	vh := visorapi.Vhost{Name: name}
+	switch {
+	case op == "site-add" && at >= 0:
+		return nil, &visorapi.VhostNameTakenError{Name: name, Owner: name}
+	case op != "site-add" && at < 0:
+		return nil, &ui2SiteError{key: "ui2.skynet.site-missing", name: name}
+	case at >= 0:
+		vh = vs[at]
+	}
+	if op == "site-remove" {
+		out, _ := visorapi.VhostsWithout(vs, name)
+		return out, nil
+	}
+	if op != "site-save" {
+		pks, err := ui2ParsePKs(r.FormValue("whitelist"))
+		if err != nil {
+			return nil, &ui2SiteError{key: "ui2.skynet.bad-pk", name: err.Error()}
+		}
+		vh.Whitelist = ui2WhitelistChange(vh.Whitelist, pks, op != "site-whitelist-remove")
+	}
+	if op == "site-add" || op == "site-save" {
+		vh.Aliases = strings.FieldsFunc(strings.ToLower(r.FormValue("aliases")), func(c rune) bool { return c == ',' || c == ' ' })
+		vh.PreserveHost = r.FormValue("preserve_host") != ""
+		if !vh.VisorPages {
+			addr, err := visorapi.VhostProxyAddr(strings.TrimSpace(r.FormValue("proxy_addr")))
+			if err != nil {
+				return nil, &ui2SiteError{key: "ui2.skynet.bad-target"}
+			}
+			vh.ProxyAddr = addr
+		}
+	}
+	return visorapi.VhostsWith(vs, vh)
+}
+
+func (hv *Hypervisor) ui2SiteErrorText(r *http.Request, err error) string {
+	var form *ui2SiteError
+	var name *visorapi.VhostNameError
+	var taken *visorapi.VhostNameTakenError
+	switch {
+	case errors.As(err, &form):
+		return hv.ui2T(r, form.key, "name", form.name, "pk", form.name)
+	case errors.As(err, &name):
+		return hv.ui2T(r, "ui2.skynet.bad-site-name", "name", name.Name)
+	case errors.As(err, &taken):
+		return hv.ui2T(r, "ui2.skynet.site-taken", "name", taken.Name, "owner", taken.Owner)
+	}
+	return err.Error()
+}
+
 func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		pk := r.PathValue("pk")
@@ -79,6 +148,9 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 			s := ui2LoadSkynet(ctx.API, pk)
 			if strings.HasPrefix(op, "whitelist-") {
 				s.AccessOpen = port
+			}
+			if strings.HasPrefix(op, "site-") && op != "site-add" {
+				s.SiteOpen = r.FormValue("site")
 			}
 			return s
 		}
@@ -94,8 +166,28 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 			}
 			return visorapi.ForwardedPort{}, false
 		}
+		if strings.HasPrefix(op, "site-") {
+			port = visorapi.VhostsPort
+		}
+		// save stores fp, a new entry or a changed one.
+		save := func(fp visorapi.ForwardedPort, found bool) bool {
+			if found {
+				return ui2CallAPI(w, r, hv.postUpdateForwardedPort(), fp)
+			}
+			return ui2CallAPI(w, r, hv.postRegisterForwardedPort(), fp)
+		}
 		var ok bool
 		switch op {
+		case "site-add", "site-save", "site-remove", "site-whitelist-add", "site-whitelist-remove":
+			fp, found := find()
+			fp.Port = port
+			vhosts, err := ui2SiteChange(r, op, fp.Vhosts)
+			if err != nil {
+				fail(hv.ui2SiteErrorText(r, err))
+				return
+			}
+			fp.Vhosts = vhosts
+			ok = save(fp, found)
 		case "ports":
 			if port < 1 || port > 65535 {
 				fail(hv.ui2T(r, "ui2.skynet.bad-port"))
@@ -112,6 +204,11 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 				Label: strings.TrimSpace(r.FormValue("label")), Description: strings.TrimSpace(r.FormValue("description")),
 				Skynet: r.FormValue("skynet") != "", DMSG: r.FormValue("dmsg") != "", ShowOnLanding: r.FormValue("show_on_landing") != "",
 				Whitelist: wl, ModelKeyFile: strings.TrimSpace(r.FormValue("model_key_file")),
+			}
+			// The sites share the port 80 entry with its website.
+			if port == visorapi.VhostsPort {
+				old, _ := find()
+				fp.Vhosts, fp.HideSites = old.Vhosts, old.HideSites
 			}
 			ok = ui2CallAPI(w, r, hv.postRegisterForwardedPort(), fp)
 		case "toggle", "whitelist-add", "whitelist-remove":
@@ -135,14 +232,14 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 					fail(hv.ui2T(r, "ui2.skynet.bad-pk", "pk", err.Error()))
 					return
 				}
-				kept := slices.DeleteFunc(slices.Clone(fp.Whitelist), func(pk cipher.PubKey) bool { return slices.Contains(pks, pk) })
-				if op == "whitelist-add" {
-					kept = append(kept, pks...)
-				}
-				fp.Whitelist = kept
+				fp.Whitelist = ui2WhitelistChange(fp.Whitelist, pks, op == "whitelist-add")
 			}
 			ok = ui2CallAPI(w, r, hv.postUpdateForwardedPort(), fp)
 		case "remove":
+			if fp, found := find(); found && len(fp.Vhosts) > 0 {
+				ok = save(fp.WebsiteRemoved(), true)
+				break
+			}
 			ok = ui2CallAPI(w, r, hv.postDeregisterSkynetPort(), map[string]int{"port": port})
 		case "connect":
 			var rpk cipher.PubKey

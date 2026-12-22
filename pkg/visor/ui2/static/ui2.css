@@ -233,6 +233,7 @@ table.list { width: 100%; border-collapse: collapse; }
 .access-key { flex: 1 1 300px; min-width: 0; }
 .access-key .key { overflow-wrap: anywhere; }
 .access-state { white-space: nowrap; }
+.site-address { overflow-wrap: anywhere; }
 .table-wrap { overflow-x: auto; }
 
 .form { display: flex; flex-direction: column; gap: 8px; }
