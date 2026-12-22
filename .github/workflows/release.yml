@@ -644,6 +644,14 @@ jobs:
           # Also tag with the release version
           docker tag skycoin/skywire:test "skycoin/skywire:${{ env.RELEASE_TAG }}"
           docker push "skycoin/skywire:${{ env.RELEASE_TAG }}"
+          # latest follows releases, never prereleases like v1.3.104-alpha1.
+          case "${{ env.RELEASE_TAG }}" in
+            *-*) ;;
+            *)
+              docker tag skycoin/skywire:test skycoin/skywire:latest
+              docker push skycoin/skywire:latest
+              ;;
+          esac
         shell: bash
 
   create-checksums:

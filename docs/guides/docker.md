@@ -13,17 +13,17 @@ make docker-build
 
 That runs `docker/docker_build.sh prod`. `make docker-build-test` builds the
 `:test` tag, which is what the [docker auto-pull](../packaging/auto-update.md)
-path tracks.
+path tracks. `:latest` is the newest release, `:test` the newest develop build.
 
 ## Run the visor
 
 ```
 # without a custom config — one is generated on first start
-docker run --rm -p 8000:8000 --name=skywire skycoin/skywire:test skywire visor
+docker run --rm -p 8000:8000 --name=skywire skycoin/skywire:test visor
 
 # with a config mounted from the host
 docker run --rm -p 8000:8000 -v <YOUR_CONFIG_DIR>:/opt/skywire --name=skywire \
-  skycoin/skywire:test skywire visor -c /opt/skywire/<YOUR_CONFIG_NAME>.json
+  skycoin/skywire:test visor -c /opt/skywire/<YOUR_CONFIG_NAME>.json
 ```
 
 `-p 8000:8000` publishes the hypervisor web UI. It is only served if the
@@ -39,11 +39,11 @@ a mounted config directory:
 ```
 # a config with the local hypervisor UI enabled
 docker run --rm -v <YOUR_CONFIG_DIR>:/opt/skywire \
-  skycoin/skywire:test skywire cli config gen -i
+  skycoin/skywire:test cli config gen -i
 
 # add a remote hypervisor to an existing config
 docker run --rm -v <YOUR_CONFIG_DIR>:/opt/skywire \
-  skycoin/skywire:test skywire cli config update hv --add-pks <public-key>
+  skycoin/skywire:test cli config update hv --add-pks <public-key>
 ```
 
 Note this is `config gen`, not `skywire autoconfig`: there is no systemd unit

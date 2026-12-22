@@ -53,6 +53,7 @@ COPY --from=builder /release /release
 RUN sh -c /tmp/install-prequisites.sh \
     && rm -rf /tmp/install-prequisites.sh \
     && mkdir -p /opt/skywire \
+    && ln -s /release/skywire /usr/local/bin/skywire \
     && apk add curl
 
 STOPSIGNAL SIGINT
