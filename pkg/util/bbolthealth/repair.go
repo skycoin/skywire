@@ -20,9 +20,11 @@ import (
 	"io/fs"
 	"os"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	bolt "github.com/0magnet/bbolt"
+	bolterrors "github.com/0magnet/bbolt/errors"
 )
 
 // RepairIfCorrupt opens the bbolt file at path (if it exists), runs a
@@ -35,6 +37,9 @@ import (
 //   - the file doesn't exist (nothing to check)
 //   - the file passes the integrity check
 //   - a corrupt file was successfully moved aside
+//   - the file could not be opened for a reason that says nothing about
+//     its content, such as another process holding its lock; the caller's
+//     own open then waits or reports it
 //
 // Returns an error only when:
 //   - statting the path failed for a reason other than non-existence
@@ -101,8 +106,11 @@ func probeIntegrity(path string) (probeErr error) {
 		Timeout: 5 * time.Second,
 	})
 	if openErr != nil {
+		if !openErrorMeansCorrupt(openErr) {
+			return nil
+		}
 		// File exists but bbolt won't open it — header corruption,
-		// truncation, or unrelated I/O error.
+		// or truncation.
 		return fmt.Errorf("open: %w", openErr)
 	}
 	defer func() {
@@ -136,6 +144,18 @@ func probeIntegrity(path string) (probeErr error) {
 		return fmt.Errorf("integrity walk: %w", viewErr)
 	}
 	return nil
+}
+
+// openErrorMeansCorrupt tells an error about the file's content from one
+// about opening it: a lock held by a visor that is still shutting down, or
+// an error from the operating system. Moving a healthy file aside for those
+// loses its data. EIO is the exception: the disk cannot read the file back.
+func openErrorMeansCorrupt(err error) bool {
+	var errno syscall.Errno
+	if errors.Is(err, bolterrors.ErrTimeout) {
+		return false
+	}
+	return !errors.As(err, &errno) || errno == syscall.EIO
 }
 
 // walkAllPages forces synchronous access to every reachable b-tree page by

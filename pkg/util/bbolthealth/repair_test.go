@@ -283,3 +283,19 @@ func TestRepairIfCorrupt_TruncatedFileMovedAside(t *testing.T) {
 		t.Errorf("truncated file should have been moved aside; still present (err=%v)", err)
 	}
 }
+
+func TestRepairIfCorrupt_LockedFileStays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "locked.db")
+	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("create bbolt: %v", err)
+	}
+	defer db.Close() //nolint:errcheck
+
+	if err := RepairIfCorrupt(path); err != nil {
+		t.Fatalf("locked file should be left alone, got: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("locked file was moved aside: %v", err)
+	}
+}

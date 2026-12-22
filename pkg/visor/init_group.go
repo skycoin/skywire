@@ -206,11 +206,8 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 	v.grouping.profile = profileStore
 	v.initLock.Unlock()
 
-	if err := mgr.Resume(); err != nil {
-		log.WithError(err).Warn("Grouping: Resume returned error; partial recovery only")
-	}
-	log.Info("Grouping: manager ready")
-
+	// Before Resume, which can take minutes: a visor stopped during it must
+	// still release groups.db, or the next one in this process finds it locked.
 	v.pushCloseStack("grouping", func() error {
 		var firstErr error
 		if mgr != nil {
@@ -225,6 +222,11 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 		}
 		return firstErr
 	})
+
+	if err := mgr.Resume(); err != nil {
+		log.WithError(err).Warn("Grouping: Resume returned error; partial recovery only")
+	}
+	log.Info("Grouping: manager ready")
 
 	return nil
 }
