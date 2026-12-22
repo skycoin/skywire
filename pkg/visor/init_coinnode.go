@@ -162,7 +162,7 @@ func initCoinNodes(_ context.Context, v *Visor, log *logging.Logger) error {
 				Warn("coin_nodes: failed to register forwarded port; skipping")
 			continue
 		}
-		v.startDmsgForwarder(int(node.DmsgPort), 0)
+		v.startDmsgForwarder(int(node.DmsgPort))
 
 		// (2) Health-gated SD registrar for this node.
 		sdClient := servicedisc.NewClient(

@@ -324,7 +324,7 @@ type Visor struct {
 	deploySvcLast *visorconfig.Services
 
 	// DMSG listeners for forwarded ports (dmsg=true). Each entry is a
-	// cancel function that stops the listener goroutine.
+	// function that closes the port's listeners.
 	dmsgFwdMu        sync.Mutex
 	dmsgFwdListeners map[int]context.CancelFunc
 

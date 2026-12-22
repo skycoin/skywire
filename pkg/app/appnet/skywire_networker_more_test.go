@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,6 +87,7 @@ func TestSkywireListener_AcceptPassthrough(t *testing.T) {
 func TestSkywireListener_AcceptClosed(t *testing.T) {
 	lis := &skywireListener{
 		connsCh:  make(chan net.Conn),
+		done:     make(chan struct{}),
 		freePort: func() {},
 	}
 	require.NoError(t, lis.Close())
@@ -95,6 +97,21 @@ func TestSkywireListener_AcceptClosed(t *testing.T) {
 
 	// Close is once-guarded — second call is a no-op.
 	require.NoError(t, lis.Close())
+}
+
+// A caller handed over while the listener closes used to panic the visor with
+// a send on a closed channel.
+func TestSkywireListener_PutConnAfterClose(t *testing.T) {
+	lis := &skywireListener{connsCh: make(chan net.Conn, 8), done: make(chan struct{}), freePort: func() {}}
+	const callers = 200
+	closed := make(chan struct{}, callers)
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Go(func() { lis.putConn(serveConn{onClose: func() { closed <- struct{}{} }}) })
+	}
+	require.NoError(t, lis.Close())
+	wg.Wait()
+	require.Len(t, closed, callers, "no Accept took them, so each is closed")
 }
 
 func TestSkywireNetworker_Serve(t *testing.T) {

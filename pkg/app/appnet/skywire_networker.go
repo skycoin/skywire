@@ -604,6 +604,7 @@ func (r *SkywireNetworker) ListenContext(ctx context.Context, addr Addr) (net.Li
 	lis := &skywireListener{
 		addr:     addr,
 		connsCh:  make(chan net.Conn, bufSize),
+		done:     make(chan struct{}),
 		freePort: nil,
 	}
 
@@ -726,6 +727,7 @@ func (r *SkywireNetworker) close(closer io.Closer) {
 type skywireListener struct {
 	addr       Addr
 	connsCh    chan net.Conn
+	done       chan struct{} // closed by Close; connsCh never is, putConn may be sending
 	freePort   func()
 	freePortMx sync.RWMutex
 	once       sync.Once
@@ -736,9 +738,11 @@ type skywireListener struct {
 // through; otherwise it's a route-group conn that still needs the
 // NoiseRouteGroup wrap.
 func (l *skywireListener) Accept() (net.Conn, error) {
-	conn, ok := <-l.connsCh
-	if !ok {
+	var conn net.Conn
+	select {
+	case <-l.done:
 		return nil, ErrClosedConn
+	case conn = <-l.connsCh:
 	}
 	if sc, ok := conn.(*SkywireConn); ok {
 		return sc, nil
@@ -755,8 +759,9 @@ func (l *skywireListener) Close() error {
 		l.freePortMx.RLock()
 		defer l.freePortMx.RUnlock()
 		l.freePort()
-		close(l.connsCh)
+		close(l.done)
 	})
+	l.connsDrop()
 
 	return nil
 }
@@ -767,7 +772,35 @@ func (l *skywireListener) Addr() net.Addr {
 }
 
 // putConn puts accepted conn to the listener to be later retrieved
-// via `Accept`.
+// via `Accept`. A conn that meets a closed listener is closed.
 func (l *skywireListener) putConn(conn net.Conn) {
-	l.connsCh <- conn
+	select {
+	case <-l.done:
+		_ = conn.Close() //nolint:errcheck
+		return
+	default:
+	}
+	select {
+	case l.connsCh <- conn:
+		// Close may have drained the queue just before this conn went in.
+		select {
+		case <-l.done:
+			l.connsDrop()
+		default:
+		}
+	case <-l.done:
+		_ = conn.Close() //nolint:errcheck
+	}
+}
+
+// connsDrop closes the conns no Accept will take from a closed listener.
+func (l *skywireListener) connsDrop() {
+	for {
+		select {
+		case conn := <-l.connsCh:
+			_ = conn.Close() //nolint:errcheck
+		default:
+			return
+		}
+	}
 }
