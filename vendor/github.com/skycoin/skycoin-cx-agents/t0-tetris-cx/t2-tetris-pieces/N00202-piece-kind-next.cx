@@ -1,0 +1,10 @@
+package pieces
+
+// PieceKindNext advances the random state and returns the next piece kind.
+// A linear congruential generator with the constants of the example rand of
+// the C standard (ISO/IEC 9899, 7.22.2.2), kept to 32 bits by the mask. It
+// must give the kinds of termanim tetris.Game.randomNext exactly.
+func PieceKindNext(randomState i64) (nextState i64, kind i32) {
+	nextState = (randomState * 1103515245L + 12345L) & 4294967295L
+	kind = i64.i32((nextState >> 16L) % 7L)
+}

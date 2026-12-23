@@ -1,0 +1,64 @@
+package input
+
+import "board"
+
+// The keys of the tcell library a game reads, tcell.Key values (README of
+// github.com/skycoin/cx-tcell). A printable key is InputKeyRune with its
+// character.
+const (
+	InputKeyEnter = 13
+	InputKeyEscape = 27
+	InputKeyCtrlC = 67
+	InputKeyRune = 256
+	InputKeyUp = 257
+	InputKeyDown = 258
+	InputKeyRight = 259
+	InputKeyLeft = 260
+)
+
+// InputMoveOfKey returns the move of a key on the screen, as termanim
+// tetris keyMove: the letters of the move file, Space for a fall, and the
+// arrows, with Up rotating right and Down dropping.
+func InputMoveOfKey(key i32, character i32) (move i32, valid bool) {
+	move = 0
+	valid = true
+	if key == InputKeyLeft {
+		move = board.MoveLeft
+	} else if key == InputKeyRight {
+		move = board.MoveRight
+	} else if key == InputKeyUp {
+		move = board.MoveRotateRight
+	} else if key == InputKeyDown {
+		move = board.MoveDrop
+	} else if key == InputKeyRune && character != 95 {
+		move, valid = InputMoveOfByte(character)
+	} else {
+		valid = false
+	}
+}
+
+// InputKeyOfMove returns a key that plays move, the arrow where there is
+// one, for a test that posts the moves of a move file as keys.
+func InputKeyOfMove(move i32) (key i32, character i32) {
+	key = InputKeyRune
+	character = 0
+	if move == board.MoveLeft {
+		key = InputKeyLeft
+	} else if move == board.MoveRight {
+		key = InputKeyRight
+	} else if move == board.MoveRotateRight {
+		key = InputKeyUp
+	} else if move == board.MoveDrop {
+		key = InputKeyDown
+	} else if move == board.MoveRotateLeft {
+		character = 113
+	} else {
+		character = 32
+	}
+}
+
+// InputKeyQuit reports whether key ends the game on the screen: Esc or
+// Ctrl-C. Q is a move, so it does not quit.
+func InputKeyQuit(key i32) (quit bool) {
+	quit = key == InputKeyEscape || key == InputKeyCtrlC
+}

@@ -1,0 +1,16 @@
+package matchlink
+
+import "sys/string"
+
+// MatchLinkNumberRead reads a decimal number that is not negative. valid is
+// false for text that is not one.
+func MatchLinkNumberRead(text str) (number i64, valid bool) {
+	var bytes []ui8 = string.BytesOfString(text)
+	number = 0L
+	valid = len(bytes) > 0 && len(bytes) <= 18
+	for b := 0; b < len(bytes) && valid; b++ {
+		var digit i32 = ui8.i32(bytes[b]) - 48
+		valid = digit >= 0 && digit <= 9
+		number = number * 10L + i32.i64(digit)
+	}
+}

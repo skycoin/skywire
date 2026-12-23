@@ -1,0 +1,65 @@
+package board
+
+// BoardStateInitialize starts a game. The seed alone decides the order of
+// the pieces; its low 32 bits are the random state.
+func BoardStateInitialize(state *TetrisBoardState, seed i64) {
+	for row := 0; row < BoardRowCount; row++ {
+		for column := 0; column < BoardColumnCount; column++ {
+			state.cells[row][column] = 0
+		}
+	}
+	state.randomState = seed & 4294967295L
+	state.score.rowsClearedCount = 0
+	state.score.blocksPlacedCount = 0
+	state.score.turnsSurvivedCount = 0
+	state.over = false
+	BoardPieceSpawn(state)
+}
+
+// BoardTurn plays one move. A game that is over ignores every move.
+func BoardTurn(state *TetrisBoardState, move i32) {
+	if !state.over {
+		state.score.turnsSurvivedCount = state.score.turnsSurvivedCount + 1
+		if move == MoveDrop {
+			for BoardPieceFit(state, state.pieceRotation, state.pieceColumn, state.pieceRow + 1) {
+				state.pieceRow = state.pieceRow + 1
+			}
+			BoardPieceLock(state)
+		} else {
+			var rotation i32 = state.pieceRotation
+			var column i32 = state.pieceColumn
+			if move == MoveLeft {
+				column = column - 1
+			}
+			if move == MoveRight {
+				column = column + 1
+			}
+			if move == MoveRotateLeft {
+				rotation = (rotation + 3) % 4
+			}
+			if move == MoveRotateRight {
+				rotation = (rotation + 1) % 4
+			}
+			if BoardPieceFit(state, rotation, column, state.pieceRow) {
+				state.pieceRotation = rotation
+				state.pieceColumn = column
+			}
+			BoardPieceFall(state)
+		}
+	}
+}
+
+// BoardCellKindsFill writes what is drawn at each cell into kinds: 0 for
+// empty, or the kind plus one of the piece the block belongs to, the falling
+// piece included.
+func BoardCellKindsFill(state *TetrisBoardState, kinds *[16][10]i32) {
+	*kinds = state.cells
+	if !state.over {
+		for cellIndex := 0; cellIndex < 4; cellIndex++ {
+			var cellColumn i32
+			var cellRow i32
+			cellColumn, cellRow = BoardPieceCell(state, state.pieceRotation, state.pieceColumn, state.pieceRow, cellIndex)
+			kinds[cellRow][cellColumn] = state.pieceKind + 1
+		}
+	}
+}

@@ -147,6 +147,62 @@ skywire cli visor app args agent-server "-backends=/home/me/backends.txt"
 The dmsgweb SOCKS listens on `127.0.0.1:4445` while `skywire cli resolver up`
 runs. Without a backends file the GUI offers only the free `stub` model.
 
+## Play Tetris against another visor
+
+The app `cx-tetris` is a two player Tetris written in CX. Each player has a
+board and sees both. One visor is the host and the other the guest. The match
+goes through a skynet port forward, so each side names the other by its public
+key and only the invited key gets in.
+
+On the host:
+
+```
+skywire cli visor app add tetris cx-tetris
+skywire cli visor app args tetris "++match=host"
+skywire cli serve add 9200 --to 127.0.0.1:9200 --landing=false --whitelist <guest-pk>
+skywire cli visor app start tetris
+```
+
+On the guest:
+
+```
+skywire cli visor app add tetris cx-tetris
+skywire cli visor app args tetris "++match=guest"
+skywire cli skynet start --pk <host-pk> --remote 9200 --local 9200
+skywire cli visor app start tetris
+```
+
+Then each player opens the game in a terminal of at least 80 columns and 24
+rows on the host of their visor:
+
+```
+skywire cli util nc --raw 127.0.0.1 9201
+```
+
+In `skywire --tui` type `!cli util nc --raw 127.0.0.1 9201`. In the hypervisor,
+run the command in the terminal of the visor.
+
+Press Enter when you are ready. The match starts when both players are. A and
+D or the arrows move, Q and E rotate, Space falls one row and S drops. Ctrl-]
+closes the terminal and leaves the game running. Esc ends the app, and in a
+running match it loses that match.
+
+A full board ends the game of that player and the other plays on. When both
+boards are full, more rows win, then more turns. The result is in
+`skywire cli visor app log tetris beginning`, the same line on both visors.
+
+When the connection is lost the match stops on both sides and goes on when it
+comes back within 60 seconds. After that nobody wins. Enter after a result
+starts a new match with new pieces.
+
+| Arg | Does |
+|---|---|
+| `++port=N` | the port the host listens on and the guest dials on loopback, 9200 by default |
+| `++screen-port=N` | the loopback port of the screen, 9201 by default. Two games on one visor need two |
+| `++seed=N` | the pieces of the first match, chosen by the host |
+| `++resume-seconds=N` | how long to wait for a lost connection |
+| `++player=auto` | the visor plays by itself |
+
 ## Limits
 
 Programs compile one at a time. Programs that use the file, net, terminal,

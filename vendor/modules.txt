@@ -698,7 +698,7 @@ github.com/json-iterator/go
 # github.com/juju/ratelimit v1.0.2
 ## explicit
 github.com/juju/ratelimit
-# github.com/klauspost/compress v1.20.5
+# github.com/klauspost/compress v1.21.0
 ## explicit; go 1.25
 github.com/klauspost/compress
 github.com/klauspost/compress/flate
@@ -711,6 +711,7 @@ github.com/klauspost/compress/gzip
 github.com/klauspost/compress/huff0
 github.com/klauspost/compress/internal/cpuinfo
 github.com/klauspost/compress/internal/le
+github.com/klauspost/compress/internal/pool
 github.com/klauspost/compress/internal/regmask
 github.com/klauspost/compress/internal/snapref
 github.com/klauspost/compress/zstd
@@ -1052,6 +1053,9 @@ github.com/shopspring/decimal
 # github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
 ## explicit; go 1.23
 github.com/sirupsen/logrus
+# github.com/skycoin/cx-tcell v0.0.0-20261223002634-5a92be6d4979
+## explicit; go 1.27.5
+github.com/skycoin/cx-tcell
 # github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14
 ## explicit
 github.com/skycoin/gltext
@@ -1142,7 +1146,7 @@ github.com/skycoin/skycoin/src/wallet/sweep
 github.com/skycoin/skycoin/src/wallet/sweep/plan
 github.com/skycoin/skycoin/src/wallet/xpubwallet
 github.com/skycoin/skycoin/templates
-# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222234842-3583291fd32d
+# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261223011448-e56fb3542f10
 ## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx/t0-cx-compiler-sourceargs
 github.com/skycoin/skycoin-cx/t0-cx-core-assert
@@ -1205,13 +1209,14 @@ github.com/skycoin/skycoin-cx/t6-cx-library-graphics
 github.com/skycoin/skycoin-cx/t7-cx-runtime-libraries
 github.com/skycoin/skycoin-cx/t8-cx-compiler-fullparsing
 github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing
-# github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261211144303-4bb2e5fb6161
-## explicit; go 1.27.4
+# github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261223013816-2964f59b1dfe
+## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx-agents
 github.com/skycoin/skycoin-cx-agents/agent-server-api-go
 github.com/skycoin/skycoin-cx-agents/agentserver-go
 github.com/skycoin/skycoin-cx-agents/agenttrace-go
 github.com/skycoin/skycoin-cx-agents/cxprogramhost-go
+github.com/skycoin/skycoin-cx-agents/cxtetrismatch-go
 github.com/skycoin/skycoin-cx-agents/jsoncodec-go
 github.com/skycoin/skycoin-cx-agents/modelbackend-go
 github.com/skycoin/skycoin-cx-agents/modelstub-go

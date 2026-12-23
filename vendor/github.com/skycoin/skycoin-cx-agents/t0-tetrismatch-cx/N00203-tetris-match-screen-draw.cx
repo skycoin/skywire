@@ -1,0 +1,71 @@
+package main
+
+import "sys/string"
+import "sys/tcell"
+import "sys/time"
+import "board"
+import "render"
+
+// The size of the two boards on the screen, in columns and rows: a title, the
+// board, the score, the help and the state of the match.
+const TetrisMatchBoardColumns = 34
+const TetrisMatchScreenColumns = 58
+const TetrisMatchScreenRows = 22
+
+// tetrisMatchStateText says what the match waits for or how it ended.
+func tetrisMatchStateText(match *TetrisMatchState) (text str) {
+	text = "playing"
+	if match.end != TetrisMatchEndNone {
+		text = "nobody wins"
+		if match.ownWon {
+			text = "you win"
+		}
+		if match.otherWon {
+			text = "you lose"
+		}
+		if match.end == TetrisMatchEndLeave && match.ownWon {
+			text = "you win, the other player left"
+		}
+		if match.end == TetrisMatchEndConnectionLost {
+			text = "nobody wins, the connection was lost"
+		}
+		text = string.Concatenation(text, ": Enter for a new match")
+	} else if match.link.lostTime != 0L {
+		var remaining i64 = (match.link.resumeMilliseconds - time.UnixMilli() + match.link.lostTime + 999L) / 1000L
+		text = string.Concatenation(string.Concatenation("connection lost, waiting for it for ", i64.str(remaining)), " s")
+	} else if !match.link.greeted {
+		text = "waiting for the other player to connect"
+	} else if !match.link.ownReady {
+		text = "connected: press Enter when you are ready"
+	} else if !match.link.otherReady {
+		text = "waiting for the other player to press Enter"
+	} else if match.ownBoard.over {
+		text = "your board is full, the other player plays on"
+	} else if match.otherBoard.over {
+		text = "the board of the other player is full"
+	}
+}
+
+// tetrisMatchScreenDraw draws both boards, the own one on the left.
+func tetrisMatchScreenDraw(match *TetrisMatchState) {
+	tcell.ScreenClear()
+	var columns i32
+	var rows i32
+	columns, rows = tcell.ScreenSizeGet()
+	var left i32 = (columns - TetrisMatchScreenColumns) / 2
+	var top i32 = (rows - TetrisMatchScreenRows) / 2
+	if left < 0 {
+		left = 0
+	}
+	if top < 0 {
+		top = 0
+	}
+	var otherLeft i32 = left + TetrisMatchBoardColumns
+	tcell.TextSet(left, top, "you", render.RenderColorDefault, render.RenderColorDefault, 1)
+	tcell.TextSet(otherLeft, top, "other player", render.RenderColorDefault, render.RenderColorDefault, 1)
+	render.RenderBoardDraw(&match.ownBoard, left, top + 1)
+	render.RenderBoardDraw(&match.otherBoard, otherLeft, top + 1)
+	tcell.TextSet(left, top + board.BoardRowCount + 4, tetrisMatchStateText(match), render.RenderColorDefault, render.RenderColorDefault, 1)
+	tcell.TextSet(left, top + board.BoardRowCount + 5, "A D move  Q E rotate  Space fall  S drop  Esc leave", render.RenderColorGray, render.RenderColorDefault, 0)
+	tcell.ScreenShow()
+}

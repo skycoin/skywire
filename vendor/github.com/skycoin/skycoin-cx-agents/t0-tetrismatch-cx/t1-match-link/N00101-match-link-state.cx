@@ -1,0 +1,63 @@
+package matchlink
+
+// The bytes a link keeps for itself. A game sends any other byte. Ready and
+// leave are in the stream of a player, which a new connection sends again
+// from the byte the other side is missing. Alive and leave seen are not.
+const (
+	MatchLinkByteReady = 82
+	MatchLinkByteLeave = 88
+	MatchLinkByteAlive = 46
+	MatchLinkByteLeaveSeen = 75
+)
+
+// MatchLink is the link of one player to the other. The game sets gameName,
+// host, port, seedNext and resumeMilliseconds, calls MatchLinkUpdate in its
+// loop, and reads the rest.
+type MatchLink struct {
+	// gameName names the game and the version of its bytes.
+	gameName str
+	// host listens on port of 127.0.0.1. A guest dials it.
+	host bool
+	port i32
+	// seedNext is the seed of the next match of a host, 0 for the time.
+	seedNext i64
+	// resumeMilliseconds is how long a match waits for a lost connection.
+	resumeMilliseconds i64
+
+	// seed is the match, the same on both sides, 0 for none. matchCount
+	// grows with every new match.
+	seed i64
+	matchCount i32
+	// ownStream is what this side sent, and otherGameBytes the game bytes of
+	// the other side.
+	ownStream []ui8
+	otherGameBytes []ui8
+	ownReady bool
+	otherReady bool
+	ownLeft bool
+	otherLeft bool
+	// leaveSeen says the other side saw this one leave.
+	leaveSeen bool
+	// matchLost says the connection did not come back in time.
+	matchLost bool
+	// matchEnded is set by the game, so a connection lost later does not
+	// matter.
+	matchEnded bool
+	// greeted says the other side is there. lostTime is when its connection
+	// was lost, 0 when it was not.
+	greeted bool
+	lostTime i64
+	// problem says why the link cannot work, "" when it can.
+	problem str
+
+	readyWanted bool
+	otherStreamCount i32
+	listener i32
+	connection i32
+	connected bool
+	greetingText str
+	sentCount i32
+	dialTime i64
+	heardTime i64
+	aliveTime i64
+}

@@ -1,0 +1,14 @@
+package pieces
+
+// PieceCellRotate returns cell number cellIndex of piece kind after rotation
+// clockwise quarter turns, as a column and row inside its box.
+func PieceCellRotate(kind i32, rotation i32, cellIndex i32) (column i32, row i32) { global PieceShapeCells, PieceShapeBoxSizes
+	column = PieceShapeCells[kind][cellIndex][0]
+	row = PieceShapeCells[kind][cellIndex][1]
+	var boxSize i32 = PieceShapeBoxSizes[kind]
+	for turn := 0; turn < rotation; turn++ {
+		var turnedColumn i32 = boxSize - 1 - row
+		row = column
+		column = turnedColumn
+	}
+}

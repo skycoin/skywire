@@ -1,5 +1,5 @@
 // Package extension registers the CX functions of a Go module that binds a
-// library for CX, such as github.com/0magnet/cx-tcell, so a cx built with the
+// library for CX, such as github.com/skycoin/cx-tcell, so a cx built with the
 // module calls them by name as it calls a built-in. The module stays outside
 // skycoin-cx, and a main package links it, see docs/Wrappinggolanglibraries.md.
 package extension

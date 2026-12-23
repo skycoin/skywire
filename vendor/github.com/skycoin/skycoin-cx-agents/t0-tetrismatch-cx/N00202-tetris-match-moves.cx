@@ -1,0 +1,49 @@
+package main
+
+import "sys/string"
+import "board"
+import "input"
+import "matchlink"
+
+// tetrisMatchPlaying reports whether the own player can move: the match runs,
+// the other side is connected and the own board has room.
+func tetrisMatchPlaying(match *TetrisMatchState) (playing bool) {
+	playing = match.started && match.end == TetrisMatchEndNone && match.link.greeted && !match.link.ownLeft && !match.ownBoard.over
+}
+
+// tetrisMatchMove plays one move on the own board and sends it.
+func tetrisMatchMove(match *TetrisMatchState, move i32) {
+	var character []ui8 = string.BytesOfString(input.InputMoveCharacter(move))
+	board.BoardTurn(&match.ownBoard, move)
+	matchlink.MatchLinkByteAdd(&match.link, ui8.i32(character[0]))
+	tetrisMatchEndCheck(match)
+}
+
+// tetrisMatchUpdate follows the link: it starts the boards of a new match and
+// plays the moves that came on the board of the other player.
+func tetrisMatchUpdate(match *TetrisMatchState) {
+	if match.matchCount != match.link.matchCount {
+		// The other side started again and has forgotten the match, if one ran.
+		tetrisMatchEndSet(match, TetrisMatchEndConnectionLost, false, false)
+		match.matchCount = match.link.matchCount
+		match.seed = match.link.seed
+		match.otherMoveCount = 0
+		match.started = false
+		match.end = TetrisMatchEndNone
+		match.ownWon = false
+		match.otherWon = false
+		board.BoardStateInitialize(&match.ownBoard, match.seed)
+		board.BoardStateInitialize(&match.otherBoard, match.seed)
+	}
+	match.started = match.started || matchlink.MatchLinkStarted(&match.link)
+	for match.otherMoveCount < len(match.link.otherGameBytes) {
+		var move i32
+		var valid bool
+		move, valid = input.InputMoveOfByte(ui8.i32(match.link.otherGameBytes[match.otherMoveCount]))
+		if valid {
+			board.BoardTurn(&match.otherBoard, move)
+		}
+		match.otherMoveCount = match.otherMoveCount + 1
+	}
+	tetrisMatchEndCheck(match)
+}

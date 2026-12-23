@@ -1,0 +1,45 @@
+package input
+
+import "board"
+
+// InputMoveOfByte returns the move of one byte of a move file or of a key:
+// A D Q E S, the lower case letters, and '_' or a space for a fall.
+func InputMoveOfByte(value i32) (move i32, valid bool) {
+	move = 0
+	valid = true
+	if value == 65 || value == 97 {
+		move = board.MoveLeft
+	} else if value == 68 || value == 100 {
+		move = board.MoveRight
+	} else if value == 81 || value == 113 {
+		move = board.MoveRotateLeft
+	} else if value == 69 || value == 101 {
+		move = board.MoveRotateRight
+	} else if value == 95 || value == 32 {
+		move = board.MoveFall
+	} else if value == 83 || value == 115 {
+		move = board.MoveDrop
+	} else {
+		valid = false
+	}
+}
+
+// InputMoveCharacter returns the character a move file holds for move.
+func InputMoveCharacter(move i32) (character str) {
+	character = "_"
+	if move == board.MoveLeft {
+		character = "A"
+	}
+	if move == board.MoveRight {
+		character = "D"
+	}
+	if move == board.MoveRotateLeft {
+		character = "Q"
+	}
+	if move == board.MoveRotateRight {
+		character = "E"
+	}
+	if move == board.MoveDrop {
+		character = "S"
+	}
+}
