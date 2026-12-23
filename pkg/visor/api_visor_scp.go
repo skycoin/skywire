@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
@@ -79,7 +80,8 @@ func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
 	}
 	transferCtx, transferCancel := context.WithCancel(context.Background())
 	defer transferCancel()
-	forget, err := v.scpTransfers.add(req.ID, transferCancel)
+	transfer := &scpTransfer{cancel: transferCancel}
+	forget, err := v.scpTransfers.add(req.ID, transfer)
 	if err != nil {
 		return err
 	}
@@ -110,32 +112,39 @@ func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
 		return fmt.Errorf("VisorSCP: dial %s %s:%d: %w",
 			transport, req.RemotePK, req.Port, err)
 	}
-	return scpTransferRun(transferCtx, conn, req, timeout)
+	return scpTransferRun(transferCtx, transfer, conn, req, timeout)
 }
 
-// scpTransfers holds the cancel of each running VisorSCP transfer, by ID.
+// scpTransfer is one running VisorSCP transfer.
+type scpTransfer struct {
+	cancel context.CancelFunc
+	// client is nil until the peer is connected.
+	client atomic.Pointer[dmsgscp.Client]
+}
+
+// scpTransfers holds the running VisorSCP transfers by ID.
 type scpTransfers struct {
-	mu     sync.Mutex
-	cancel map[string]context.CancelFunc
+	mu      sync.Mutex
+	running map[string]*scpTransfer
 }
 
 // add registers a transfer and returns the func that forgets it.
-func (s *scpTransfers) add(id string, cancel context.CancelFunc) (func(), error) {
+func (s *scpTransfers) add(id string, t *scpTransfer) (func(), error) {
 	if id == "" {
 		return func() {}, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.cancel[id]; ok {
+	if _, ok := s.running[id]; ok {
 		return nil, fmt.Errorf("VisorSCP: transfer %q is already running", id)
 	}
-	if s.cancel == nil {
-		s.cancel = map[string]context.CancelFunc{}
+	if s.running == nil {
+		s.running = map[string]*scpTransfer{}
 	}
-	s.cancel[id] = cancel
+	s.running[id] = t
 	return func() {
 		s.mu.Lock()
-		delete(s.cancel, id)
+		delete(s.running, id)
 		s.mu.Unlock()
 	}, nil
 }
@@ -144,19 +153,35 @@ func (s *scpTransfers) add(id string, cancel context.CancelFunc) (func(), error)
 // returns an error to its own caller, and a partial download is removed.
 func (v *Visor) VisorSCPCancel(id string) error {
 	v.scpTransfers.mu.Lock()
-	cancel := v.scpTransfers.cancel[id]
+	t := v.scpTransfers.running[id]
 	v.scpTransfers.mu.Unlock()
-	if cancel == nil {
+	if t == nil {
 		return fmt.Errorf("VisorSCPCancel: no running transfer %q", id)
 	}
-	cancel()
+	t.cancel()
 	return nil
 }
 
+// VisorSCPProgress returns how far the transfer VisorSCP runs under id is.
+func (v *Visor) VisorSCPProgress(id string) (*visorapi.VisorSCPTransferred, error) {
+	v.scpTransfers.mu.Lock()
+	t := v.scpTransfers.running[id]
+	v.scpTransfers.mu.Unlock()
+	if t == nil {
+		return nil, fmt.Errorf("VisorSCPProgress: no running transfer %q", id)
+	}
+	var out visorapi.VisorSCPTransferred
+	if c := t.client.Load(); c != nil {
+		out.Copied, out.Size = c.Progress()
+	}
+	return &out, nil
+}
+
 // scpTransferRun copies over conn until it is done or ctx ends.
-func scpTransferRun(ctx context.Context, conn net.Conn, req visorapi.VisorSCPRequest, idle time.Duration) error {
+func scpTransferRun(ctx context.Context, t *scpTransfer, conn net.Conn, req visorapi.VisorSCPRequest, idle time.Duration) error {
 	client := dmsgscp.NewClient(conn, req.RemotePK)
 	client.SetIdleTimeout(idle)
+	t.client.Store(client)
 	defer client.Close() //nolint:errcheck,gosec
 	defer client.CloseOnDone(ctx)()
 

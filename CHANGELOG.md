@@ -11,6 +11,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 Ctrl+C on `skywire cli dmsg scp` stops the copy. The visor used to keep
 copying after the command had ended.
 
+`skywire cli dmsg scp` shows the percent, speed and time left while it
+copies. The visor must be updated too, as it does the copying.
+
 `skywire cli dmsg scp` and `skywire cli dmsg cat` look for a device on the
 same local network first and connect to it directly, as `pty` does. They
 could fall back to a slow path through other visors or a dmsg server.

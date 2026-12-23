@@ -448,6 +448,7 @@ type Dmsg interface {
 	SkynetHTTP(req SkynetHTTPRequest) (*SkynetHTTPResponse, error)
 	VisorSCP(req VisorSCPRequest) error
 	VisorSCPCancel(id string) error
+	VisorSCPProgress(id string) (*VisorSCPTransferred, error)
 	VisorCat(req VisorCatRequest) (*VisorCatResponse, error)
 	DmsgConnectAll() (*DmsgConnectAllResult, error)
 	SetDmsgSessionsCount(count int) (*DmsgConnectAllResult, error)
@@ -1079,8 +1080,8 @@ const (
 // Operators running the CLI as the same user as the visor process
 // see the obvious "this is my $HOME" behavior.
 type VisorSCPRequest struct {
-	// ID names the transfer for VisorSCPCancel. Empty means it cannot be
-	// canceled.
+	// ID names the transfer for VisorSCPCancel and VisorSCPProgress. Empty
+	// means neither works.
 	ID string `json:"id,omitempty"`
 	// RemotePK is the peer's visor PK. The peer must have a dmsgscp
 	// host bound and the caller's PK on the host's whitelist.
@@ -1104,6 +1105,13 @@ type VisorSCPRequest struct {
 	// Timeout bounds the whole transfer (dial + scp protocol +
 	// payload). Zero falls back to a 5-minute default.
 	Timeout time.Duration `json:"timeout,omitempty"`
+}
+
+// VisorSCPTransferred is how far a running VisorSCP transfer is.
+type VisorSCPTransferred struct {
+	Copied int64 `json:"copied"`
+	// Size is the file size, and 0 until the payload starts.
+	Size int64 `json:"size"`
 }
 
 // VisorCatMode enumerates the two cat operation modes.

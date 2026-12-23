@@ -48,16 +48,21 @@ func TestVisorSCPCancel(t *testing.T) {
 			v := &Visor{}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			forget, err := v.scpTransfers.add("id", cancel)
+			transfer := &scpTransfer{cancel: cancel}
+			forget, err := v.scpTransfers.add("id", transfer)
 			require.NoError(t, err)
-			_, err = v.scpTransfers.add("id", cancel)
+			_, err = v.scpTransfers.add("id", transfer)
 			require.Error(t, err)
 
 			done := make(chan error, 1)
 			go func() {
-				done <- scpTransferRun(ctx, ours, visorapi.VisorSCPRequest{Direction: dir, LocalPath: local, RemotePath: "f"}, time.Minute)
+				done <- scpTransferRun(ctx, transfer, ours, visorapi.VisorSCPRequest{Direction: dir, LocalPath: local, RemotePath: "f"}, time.Minute)
 			}()
 			<-started
+			p, err := v.VisorSCPProgress("id")
+			require.NoError(t, err)
+			require.EqualValues(t, 1<<20, p.Size)
+			require.Less(t, p.Copied, p.Size)
 			require.NoError(t, v.VisorSCPCancel("id"))
 			select {
 			case err := <-done:
@@ -69,6 +74,8 @@ func TestVisorSCPCancel(t *testing.T) {
 			require.Equal(t, dir == visorapi.VisorSCPDownload, os.IsNotExist(serr))
 			forget()
 			require.Error(t, v.VisorSCPCancel("id"))
+			_, err = v.VisorSCPProgress("id")
+			require.Error(t, err)
 		})
 	}
 }
@@ -89,6 +96,10 @@ func (b *visorSCPBlocking) VisorSCPCancel(string) error {
 	return nil
 }
 
+func (b *visorSCPBlocking) VisorSCPProgress(string) (*visorapi.VisorSCPTransferred, error) {
+	return &visorapi.VisorSCPTransferred{Copied: 5, Size: 9}, nil
+}
+
 // The CLI cancels over the connection its copy is still waiting on.
 func TestVisorSCPCancelSameRPCConn(t *testing.T) {
 	api := &visorSCPBlocking{started: make(chan struct{}), canceled: make(chan struct{})}
@@ -100,6 +111,9 @@ func TestVisorSCPCancelSameRPCConn(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- rc.VisorSCP(visorapi.VisorSCPRequest{ID: "id"}) }()
 	<-api.started
+	p, err := rc.VisorSCPProgress("id")
+	require.NoError(t, err)
+	require.Equal(t, visorapi.VisorSCPTransferred{Copied: 5, Size: 9}, *p)
 	require.NoError(t, rc.VisorSCPCancel("id"))
 	select {
 	case err := <-done:
