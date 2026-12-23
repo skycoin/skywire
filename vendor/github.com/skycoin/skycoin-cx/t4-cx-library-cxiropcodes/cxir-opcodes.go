@@ -118,7 +118,7 @@ func OpCxProgramImageFileDecode(prgrm *ast.CXProgram, inputs []ast.CXValue, outp
 // OpCxProgramImageRun runs the image to its end, its prints after the
 // prints of the program so far.
 func OpCxProgramImageRun(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, Library.LibraryImageRunner.ImageRunnerRun(current(), inputs[0].I64Get(prgrm), &prgrm.ProgramTerminal, prgrm.ProgramNet, outputWriterOf(prgrm)))
+	outputs[0].I32Set(prgrm, Library.LibraryImageRunner.ImageRunnerRun(current(), inputs[0].I64Get(prgrm), &prgrm.ProgramTerminal, prgrm.ProgramNet, &prgrm.ProgramFiles, outputWriterOf(prgrm)))
 }
 
 func OpCxProgramFunctionNameGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {

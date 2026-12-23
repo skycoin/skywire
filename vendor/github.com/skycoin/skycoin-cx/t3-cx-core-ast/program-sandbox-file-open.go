@@ -17,7 +17,7 @@ func ProgramStringBytesRead(prgrm *CXProgram, cxValue *CXValue) []byte {
 // interns it cleaned in pool, the pool of the library that calls, see #433
 // and D139 on #412. The Path views the pool bytes of the Gid.
 func ProgramFileSystemPathRead(prgrm *CXProgram, cxValue *CXValue, pool *stringpool.StringPool) (sandbox.Path, stringpool.StringGid, *sandbox.FileError) {
-	cleaned, fileError := sandbox.PathClean(pool.StringPoolArenaFree(), ProgramStringBytesRead(prgrm, cxValue))
+	cleaned, fileError := sandbox.PathCleanLogged(pool.StringPoolArenaFree(), ProgramStringBytesRead(prgrm, cxValue), prgrm.ProgramFileLogOf())
 	if fileError != nil {
 		return sandbox.Path{}, stringpool.StringGidNil, fileError
 	}
@@ -32,7 +32,7 @@ func (prgrm *CXProgram) ProgramHostProviderOf() hostcommand.Provider {
 	if prgrm.ProgramHostProvider != nil {
 		return prgrm.ProgramHostProvider
 	}
-	prgrm.programFileProvider.FileSystemProviderFileSystem = prgrm.ProgramFileSystem
+	prgrm.programFileProviderPrepare()
 	return &prgrm.programFileProvider
 }
 

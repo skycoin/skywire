@@ -71,9 +71,10 @@ func ExecutorRunPlanBuild(prgrm *ast.CXProgram, executor ast.CompileTargetExecut
 // ExecutorRunPlanRun runs prgrm as plan says and returns the exit code, see
 // ExecutorRun. A run that ExecutorRunPlanBuild prepared reads no state of the
 // process apart from the system libraries the program calls, and closes the
-// sockets of prgrm at its end.
+// sockets and files of prgrm at its end.
 func ExecutorRunPlanRun(prgrm *ast.CXProgram, plan *ExecutorRunPlan, cxArgs []string) int32 {
 	defer executorNetRunStop(prgrm)
+	defer prgrm.ProgramFilesClose()
 	switch {
 	case plan.ExecutorRunPlanEnded:
 		return plan.ExecutorRunPlanExitCode

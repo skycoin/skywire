@@ -1142,7 +1142,7 @@ github.com/skycoin/skycoin/src/wallet/sweep
 github.com/skycoin/skycoin/src/wallet/sweep/plan
 github.com/skycoin/skycoin/src/wallet/xpubwallet
 github.com/skycoin/skycoin/templates
-# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222190521-02665e57048a
+# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222234842-3583291fd32d
 ## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx/t0-cx-compiler-sourceargs
 github.com/skycoin/skycoin-cx/t0-cx-core-assert
@@ -1215,7 +1215,7 @@ github.com/skycoin/skycoin-cx-agents/cxprogramhost-go
 github.com/skycoin/skycoin-cx-agents/jsoncodec-go
 github.com/skycoin/skycoin-cx-agents/modelbackend-go
 github.com/skycoin/skycoin-cx-agents/modelstub-go
-# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222190521-02665e57048a
+# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222212309-a00da9ddae74
 ## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable
 github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath

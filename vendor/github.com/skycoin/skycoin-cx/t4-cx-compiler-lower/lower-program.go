@@ -52,10 +52,10 @@ func Program(prgrm *ast.CXProgram) (ir.Image, []Failure) {
 }
 
 // ProgramWithOldLoopOperators is Program for a run in this process, where a
-// vm can reach prgrm. A graphics, random or clock operator, or a registered
-// function without a vm form, lowers to OpcodeOldLoopOperatorRun, which runs
-// it on the handler of the old loop, so such a call no longer keeps its
-// function off vm.
+// vm can reach prgrm. A file, graphics, random or clock operator, or a
+// registered function, without a vm form lowers to OpcodeOldLoopOperatorRun,
+// which runs it on the handler of the old loop, so such a call no longer keeps
+// its function off vm.
 // An image file, cxir and --target=llvm use Program.
 func ProgramWithOldLoopOperators(prgrm *ast.CXProgram) (ir.Image, []Failure) {
 	return programLowerWithHeapCap(prgrm, true)
@@ -69,10 +69,6 @@ func programLowerWithHeapCap(prgrm *ast.CXProgram, oldLoopOperatorsAllowed bool)
 		return ir.Image{}, []Failure{{FailureReason: ReasonOperationRefused, FailureOpcode: uint32(code)}}
 	}
 	image, failures, heapFunction := programLower(prgrm, 0, oldLoopOperatorsAllowed)
-	if heapFunction >= 0 && ast.ReflectTableUsed(prgrm) {
-		// The type table of reflect lies where the heap of the old loop starts.
-		return image, append(failures, Failure{FailureFunction: uint32(heapFunction), FailureReason: ReasonOperandHeap})
-	}
 	if heapFunction >= 0 {
 		heapCap := pointerToUint32(min(ast.HeapCap(prgrm), opcodetable.EscapeOffsetFlag/2))
 		image, failures, _ = programLower(prgrm, heapCap, oldLoopOperatorsAllowed)
@@ -114,7 +110,7 @@ func programLower(prgrm *ast.CXProgram, heapSizeBytes uint32, oldLoopOperatorsAl
 	image.ImageDataStart = s.stateDataStart
 	image.ImageData = append([]byte(nil), prgrm.Memory[s.stateDataStart:s.stateDataEnd]...)
 	if ast.ReflectTableUsed(prgrm) {
-		s.reflectTableAppend()
+		s.reflectTablePlace()
 	}
 	functions := prgrm.CXProgramFunctionSlotCount()
 	image.ImageFuncs = make([]ir.Func, functions)

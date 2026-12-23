@@ -42,7 +42,10 @@ type Machine struct {
 	MachineCompiler CompilerOpcodeRunner
 	// MachineHostProvider runs the file commands of the slow path, set by
 	// the host as CXProgram.ProgramHostProvider is, docs/Sandbox.md.
-	MachineHostProvider  hostcommand.Provider
+	MachineHostProvider hostcommand.Provider
+	// MachineFiles holds the open files and the file log of the program, which
+	// an image it runs shares. The host sets it.
+	MachineFiles         *MachineFileState
 	machineCommand       hostcommand.Command
 	machineCommandResult hostcommand.CommandResult
 	// The heap, see machine-heap-allocate.go. Its fields are those of HeapSegmentStruct
@@ -98,6 +101,7 @@ func MachineNew(image *ir.Image, outputSizeBytes int) *Machine {
 	machine := &Machine{MachineImage: image}
 	machine.machineDataEnd = ir.ImageDataEnd(image)
 	machine.MachineHostProvider = machineHostProviderDefault()
+	machine.machineFilesSet(&MachineFileState{})
 	machine.MachineHeapFreeRatioMinimum = opcodetable.HeapFreeRatioMinimumDefault
 	machine.MachineHeapFreeRatioMaximum = opcodetable.HeapFreeRatioMaximumDefault
 	machine.MachineStopRequested = &machine.machineStopRequestedNever
@@ -114,12 +118,13 @@ func MachineNew(image *ir.Image, outputSizeBytes int) *Machine {
 	return machine
 }
 
-// Reset clears the stack, the output and the test count and reloads the data
-// segment and the heap.
+// Reset clears the stack, the output, the test count and the heap and reloads
+// the data segment and the type table.
 func (machine *Machine) Reset() {
 	image := machine.MachineImage
 	clear(machine.MachineMemory[:image.ImageDataStart])
 	copy(machine.MachineMemory[image.ImageDataStart:machine.machineDataEnd], image.ImageData)
+	copy(machine.MachineMemory[ir.ImageTypeTableStart(image):], image.ImageTypeTable)
 	machine.MachineOutput = machine.MachineOutput[:0]
 	machine.machinePrintCursor = 0
 	machine.machineFormatSizeBytes = 0

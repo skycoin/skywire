@@ -94,3 +94,17 @@ func (state *ProgramState) ScreenKeyRead() int32 {
 	state.terminalScreenInput = state.terminalScreenInput[:copy(state.terminalScreenInput, state.terminalScreenInput[keyBytes:])]
 	return key
 }
+
+// ScreenHostSet is ScreenSet for a host that runs the program in its process,
+// which gives the program a screen of its own or nil.
+func (state *ProgramState) ScreenHostSet(backing Screen) {
+	state.ScreenSet(backing)
+	state.terminalScreenHost = backing
+}
+
+// ScreenHost returns the screen the host gave the program, nil when it has
+// none. A registered library that draws takes it in place of the terminal of
+// the process, which the program shares with the others.
+func (state *ProgramState) ScreenHost() Screen {
+	return state.terminalScreenHost
+}

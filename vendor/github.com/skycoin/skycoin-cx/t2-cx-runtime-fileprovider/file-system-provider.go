@@ -1,7 +1,7 @@
 // Package fileprovider runs the file commands of hostcommand on a
 // sandbox.FileSystem, the host and memory providers of docs/Sandbox.md
-// section 5 for the file kinds. Open files are kept by index in
-// filetable, which the old loop and the vm share.
+// section 5 for the file kinds. The open files of a program are kept by index
+// in its ProgramFileState, which the old loop and the vm share.
 package fileprovider
 
 import (
@@ -25,6 +25,10 @@ const fileSystemProviderReadKeep = 1 << 16
 // did before commands. The zero value is ready to use.
 type FileSystemProvider struct {
 	FileSystemProviderFileSystem sandbox.FileSystem
+	// FileSystemProviderFiles holds the open files and the file log of the
+	// program. Nil keeps them in the provider.
+	FileSystemProviderFiles    *ProgramFileState
+	fileSystemProviderFilesOwn ProgramFileState
 	// fileSystemProviderPath holds the path PathClean checks again, sized
 	// once for the longest path so it never grows.
 	fileSystemProviderPath []byte
@@ -35,6 +39,15 @@ type FileSystemProvider struct {
 // FileSystemProviderMake returns a provider over fileSystem.
 func FileSystemProviderMake(fileSystem sandbox.FileSystem) *FileSystemProvider {
 	return &FileSystemProvider{FileSystemProviderFileSystem: fileSystem}
+}
+
+// fileSystemProviderFilesOf returns the open files and the file log of the
+// program of provider.
+func (provider *FileSystemProvider) fileSystemProviderFilesOf() *ProgramFileState {
+	if provider.FileSystemProviderFiles != nil {
+		return provider.FileSystemProviderFiles
+	}
+	return &provider.fileSystemProviderFilesOwn
 }
 
 // ProviderCommandClass returns pure for the file kinds on the ram disk and
@@ -62,11 +75,11 @@ func (provider *FileSystemProvider) ProviderCommandRun(command *hostcommand.Comm
 	case hostcommand.CommandKindFileOpen:
 		provider.fileOpen(command, commandResult)
 	case hostcommand.CommandKindFileClose:
-		index, file := fileSystemProviderFileOf(command.CommandResource)
+		index, file := provider.fileSystemProviderFileOf(command.CommandResource)
 		switch {
 		case file == nil:
 			fileSystemProviderFail(commandResult, sandbox.FileErrorCodeResourceNotOpen)
-		case !filetable.FileClose(index):
+		case !provider.fileSystemProviderFilesOf().ProgramFileStateTable.FileClose(index):
 			fileSystemProviderFail(commandResult, sandbox.FileErrorCodeFileSystemCallFailure)
 		}
 	case hostcommand.CommandKindFileRead:
@@ -76,7 +89,7 @@ func (provider *FileSystemProvider) ProviderCommandRun(command *hostcommand.Comm
 		}
 		provider.fileRead(command, commandResult)
 	case hostcommand.CommandKindFileWrite:
-		_, file := fileSystemProviderFileOf(command.CommandResource)
+		_, file := provider.fileSystemProviderFileOf(command.CommandResource)
 		if file == nil {
 			fileSystemProviderFail(commandResult, sandbox.FileErrorCodeResourceNotOpen)
 			return
@@ -87,7 +100,7 @@ func (provider *FileSystemProvider) ProviderCommandRun(command *hostcommand.Comm
 			fileSystemProviderFail(commandResult, sandbox.FileErrorCodeFileSystemCallFailure)
 		}
 	case hostcommand.CommandKindFileSeek:
-		_, file := fileSystemProviderFileOf(command.CommandResource)
+		_, file := provider.fileSystemProviderFileOf(command.CommandResource)
 		if file == nil {
 			fileSystemProviderFail(commandResult, sandbox.FileErrorCodeResourceNotOpen)
 			return
@@ -99,7 +112,7 @@ func (provider *FileSystemProvider) ProviderCommandRun(command *hostcommand.Comm
 		}
 		commandResult.CommandResultIntegers[0] = position
 	case hostcommand.CommandKindFileSync:
-		_, file := fileSystemProviderFileOf(command.CommandResource)
+		_, file := provider.fileSystemProviderFileOf(command.CommandResource)
 		switch {
 		case file == nil:
 			fileSystemProviderFail(commandResult, sandbox.FileErrorCodeResourceNotOpen)
@@ -133,7 +146,7 @@ func (provider *FileSystemProvider) path(command *hostcommand.Command, commandRe
 	if provider.fileSystemProviderPath == nil {
 		provider.fileSystemProviderPath = make([]byte, 0, sandbox.PathLengthMaximum)
 	}
-	programPath, fileError := sandbox.PathClean(provider.fileSystemProviderPath[:0], command.CommandBytes)
+	programPath, fileError := sandbox.PathCleanLogged(provider.fileSystemProviderPath[:0], command.CommandBytes, &provider.fileSystemProviderFilesOf().ProgramFileStateLog)
 	if fileError != nil {
 		fileSystemProviderFail(commandResult, fileError.FileErrorCode)
 		return sandbox.Path{}, false
@@ -164,7 +177,7 @@ func (provider *FileSystemProvider) fileOpen(command *hostcommand.Command, comma
 		fileSystemProviderFail(commandResult, fileError.FileErrorCode)
 		return
 	}
-	commandResult.CommandResultResource = int64(filetable.FileIndexTake(file))
+	commandResult.CommandResultResource = int64(provider.fileSystemProviderFilesOf().ProgramFileStateTable.FileIndexTake(file))
 }
 
 func (provider *FileSystemProvider) fileReadWhole(command *hostcommand.Command, commandResult *hostcommand.CommandResult) {
@@ -183,7 +196,7 @@ func (provider *FileSystemProvider) fileReadWhole(command *hostcommand.Command, 
 // fileRead reads exactly the count of command, as binary.Read did before
 // commands: io.ReadFull, so a short read fails.
 func (provider *FileSystemProvider) fileRead(command *hostcommand.Command, commandResult *hostcommand.CommandResult) {
-	_, file := fileSystemProviderFileOf(command.CommandResource)
+	_, file := provider.fileSystemProviderFileOf(command.CommandResource)
 	if file == nil {
 		fileSystemProviderFail(commandResult, sandbox.FileErrorCodeResourceNotOpen)
 		return
@@ -242,12 +255,12 @@ func (provider *FileSystemProvider) pathCommand(command *hostcommand.Command, co
 
 // fileSystemProviderFileOf returns the file table index in resource and
 // its open file, nil for one that is not open or outside int32.
-func fileSystemProviderFileOf(resource int64) (int32, filetable.File) {
+func (provider *FileSystemProvider) fileSystemProviderFileOf(resource int64) (int32, filetable.File) {
 	if resource < math.MinInt32 || resource > math.MaxInt32 {
 		return -1, nil
 	}
 	index := int32(resource)
-	return index, filetable.FileGet(index)
+	return index, provider.fileSystemProviderFilesOf().ProgramFileStateTable.FileGet(index)
 }
 
 func fileSystemProviderFail(commandResult *hostcommand.CommandResult, code sandbox.FileErrorCode) {

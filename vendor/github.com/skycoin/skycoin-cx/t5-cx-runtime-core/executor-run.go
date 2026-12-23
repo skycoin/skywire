@@ -111,6 +111,7 @@ func ExecutorVmRunMachine(prgrm *ast.CXProgram, machine *vm.Machine) int32 {
 	machine.MachineStopRequested = &prgrm.ProgramStopRequested
 	machine.MachineTerminal = &prgrm.ProgramTerminal
 	machine.MachineNet = prgrm.ProgramNet
+	machine.MachineFiles = &prgrm.ProgramFiles
 	machine.MachineHeapFreeRatioMinimum = prgrm.ProgramHeapFreeRatioMinimumOf()
 	machine.MachineHeapFreeRatioMaximum = prgrm.ProgramHeapFreeRatioMaximumOf()
 	if machine.MachineExtensionCall == nil {
@@ -121,6 +122,9 @@ func ExecutorVmRunMachine(prgrm *ast.CXProgram, machine *vm.Machine) int32 {
 	}
 	if machine.MachineOldLoopOperatorRun == nil && image.ImageHeapSizeBytes != 0 {
 		machine.MachineOldLoopOperatorRun = executorOldLoopOperatorRunner(prgrm)
+	}
+	if image.ImageHeapSizeBytes != 0 && (len(image.ImageTypeTable) != 0 || machine.MachineImageStore != nil) {
+		defer executorOldLoopLibrariesShare(prgrm, machine)()
 	}
 	if image.ImageHeapSizeBytes != 0 && machine.MachineHeapCollector == nil {
 		heapStart := ir.ImageDataEnd(image)

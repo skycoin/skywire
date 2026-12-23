@@ -7,6 +7,7 @@ import (
 
 // fileSystemMemoryFile is an open file of the ram disk.
 type fileSystemMemoryFile struct {
+	fileSystemMemoryFileOwner    *FileSystemMemory
 	fileSystemMemoryFileNode     *fileSystemMemoryNode
 	fileSystemMemoryFileName     FileSystemPathText
 	fileSystemMemoryFilePosition int64
@@ -28,6 +29,8 @@ func (file *fileSystemMemoryFile) fileSystemMemoryFileCheck(operation fileSystem
 
 // Read reads from the position, io.EOF at the end.
 func (file *fileSystemMemoryFile) Read(buffer []byte) (int, error) {
+	file.fileSystemMemoryFileOwner.fileSystemMemoryLock.Lock()
+	defer file.fileSystemMemoryFileOwner.fileSystemMemoryLock.Unlock()
 	if err := file.fileSystemMemoryFileCheck(fileSystemCallRead); err != nil {
 		return 0, err
 	}
@@ -45,6 +48,8 @@ func (file *fileSystemMemoryFile) Read(buffer []byte) (int, error) {
 
 // Write writes at the position, filling a gap past the end with zeros.
 func (file *fileSystemMemoryFile) Write(buffer []byte) (int, error) {
+	file.fileSystemMemoryFileOwner.fileSystemMemoryLock.Lock()
+	defer file.fileSystemMemoryFileOwner.fileSystemMemoryLock.Unlock()
 	if err := file.fileSystemMemoryFileCheck(fileSystemCallWrite); err != nil {
 		return 0, err
 	}
@@ -64,6 +69,8 @@ func (file *fileSystemMemoryFile) Write(buffer []byte) (int, error) {
 // Seek moves the position as os.File.Seek does. A position before the start
 // is refused.
 func (file *fileSystemMemoryFile) Seek(offset int64, whence int) (int64, error) {
+	file.fileSystemMemoryFileOwner.fileSystemMemoryLock.Lock()
+	defer file.fileSystemMemoryFileOwner.fileSystemMemoryLock.Unlock()
 	if file.fileSystemMemoryFileClosed {
 		return 0, &fs.PathError{Op: "seek", Path: string(file.fileSystemMemoryFileName), Err: fs.ErrClosed}
 	}

@@ -1,14 +1,14 @@
-//go:build !nocxos
-
-package fileopcodes
+package ast
 
 import (
 	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
 
-// OsLibraryState is the state of the os library, its one global, see D139 on
-// #412. OsLibraryCallPool holds the text of one opcode call, a cleaned path,
+// OsLibraryState is what the os opcodes of the old loop keep for one program
+// from call to call, see D139 on
+// #412. A program runs one opcode at a time. OsLibraryCallPool holds the text
+// of one opcode call, a cleaned path,
 // and is reset when the call starts. OsLibraryPool holds the paths that
 // outlive a call, such as the path of a running CPU profile, interned once
 // each.
@@ -25,10 +25,6 @@ type OsLibraryState struct {
 	// from call to call.
 	OsLibraryWriteBuffer []byte
 }
-
-// OsLibrary is the state of the os library. The run loop calls the os
-// opcodes one at a time, so the call pool serves one call at a time.
-var OsLibrary OsLibraryState
 
 // OsLibraryCallPoolReset empties the call pool for a new opcode call and
 // returns it.

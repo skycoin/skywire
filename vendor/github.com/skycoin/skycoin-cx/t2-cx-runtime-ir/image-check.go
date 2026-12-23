@@ -47,7 +47,7 @@ func ImageCheckLabelWords(image *Image) int {
 // its memory, code or tables. labels is scratch of ImageCheckLabelWords
 // words, so the check allocates nothing.
 func ImageCheck(image *Image, labels []uint64) ImageCheckProblem {
-	memory := uint64(image.ImageDataStart) + uint64(len(image.ImageData)) + uint64(image.ImageHeapSizeBytes) + uint64(image.ImageScratchSizeBytes)
+	memory := uint64(image.ImageDataStart) + uint64(len(image.ImageData)) + uint64(image.ImageHeapSizeBytes) + uint64(len(image.ImageTypeTable)) + uint64(image.ImageScratchSizeBytes)
 	if image.ImageDataStart < image.ImageStackSizeBytes || memory+ImageCheckTailSizeBytes > math.MaxUint32 {
 		return ImageCheckProblemLayout
 	}

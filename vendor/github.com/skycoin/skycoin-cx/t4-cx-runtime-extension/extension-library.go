@@ -20,10 +20,22 @@ type Library struct {
 	// to each new program. Nil adds an empty package for each package the
 	// function names start with.
 	LibraryPackageRegister func(prgrm *ast.CXProgram)
-	// LibraryRunEnd runs after each program run of cx, so the library gives
-	// back what a program left open, such as a terminal screen. It may be nil.
-	LibraryRunEnd    func()
-	LibraryFunctions []Function
+	// LibraryRunEnd runs after each run of a program that calls a registered
+	// function and takes turns, so a library with one state for the process
+	// gives back what the program left open. It may be nil.
+	LibraryRunEnd func()
+	// LibraryProgramRunEnd runs after each run of a program that calls a
+	// registered function, with that program, the prgrm its FunctionRun calls
+	// got, so the library gives back what that program left open, such as its
+	// screen. Programs that end at once call it at once. It may be nil.
+	LibraryProgramRunEnd func(prgrm *ast.CXProgram)
+	// LibraryProgramsConcurrent lets the programs that call the library run
+	// at the same time in one process. The library then keeps its state per
+	// prgrm, takes calls from several goroutines, and uses
+	// LibraryProgramRunEnd in place of LibraryRunEnd. Without it programs that
+	// call registered functions take turns.
+	LibraryProgramsConcurrent bool
+	LibraryFunctions          []Function
 }
 
 // LibraryRegister registers library before any program compiles, and
@@ -32,6 +44,9 @@ type Library struct {
 // no vm form. No cx build core and no native executable runs a registered
 // function.
 func LibraryRegister(library Library) error {
+	if library.LibraryProgramsConcurrent && library.LibraryRunEnd != nil {
+		return fmt.Errorf("library %q runs its programs at once and has a LibraryRunEnd, which names no program", library.LibraryName)
+	}
 	libraryRow := -1
 	if library.LibraryName != "" {
 		libraryName := syspackages.PackageLibraryName(library.LibraryName)
@@ -63,13 +78,14 @@ func LibraryRegister(library Library) error {
 			return fmt.Errorf("function %s outputs: %w", function.FunctionName, err)
 		}
 		functions = append(functions, ast.ExtensionFunction{
-			ExtensionFunctionName:      builtinName,
-			ExtensionFunctionNameBytes: []byte(builtinName),
-			ExtensionFunctionLibrary:   libraryRow,
-			ExtensionFunctionInputs:    inputs,
-			ExtensionFunctionOutputs:   outputs,
-			ExtensionFunctionRun:       function.FunctionRun,
-			ExtensionFunctionVmRun:     function.FunctionVmRun,
+			ExtensionFunctionName:               builtinName,
+			ExtensionFunctionNameBytes:          []byte(builtinName),
+			ExtensionFunctionLibrary:            libraryRow,
+			ExtensionFunctionInputs:             inputs,
+			ExtensionFunctionOutputs:            outputs,
+			ExtensionFunctionRun:                function.FunctionRun,
+			ExtensionFunctionVmRun:              function.FunctionVmRun,
+			ExtensionFunctionProgramsConcurrent: library.LibraryProgramsConcurrent,
 		})
 		if !packageNameListed(packageNames, syspackages.PackageName(packageName)) {
 			packageNames = append(packageNames, syspackages.PackageName(packageName))
@@ -96,6 +112,9 @@ func LibraryRegister(library Library) error {
 		}
 	}
 	ast.ExtensionPackageRegisters = append(ast.ExtensionPackageRegisters, packageRegister)
+	if library.LibraryProgramRunEnd != nil {
+		ast.ExtensionProgramRunEnds = append(ast.ExtensionProgramRunEnds, library.LibraryProgramRunEnd)
+	}
 	if library.LibraryRunEnd != nil {
 		ast.ExtensionRunEnds = append(ast.ExtensionRunEnds, library.LibraryRunEnd)
 	}

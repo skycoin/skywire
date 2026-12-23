@@ -3,65 +3,65 @@
 // (decision D119). It uses only the standard library.
 package filetable
 
-// File is an open file of a file system backing, an *os.File for the OS
-// backing and an in memory file for the ram disk, see
-// t1-cx-runtime-sandbox.FileSystem.
-type File interface {
-	Read(buffer []byte) (int, error)
-	Write(buffer []byte) (int, error)
-	Seek(offset int64, whence int) (int64, error)
-	Sync() error
-	Close() error
+// FileTable is the open files of one program run. Programs that run at the
+// same time each have their own, so an index names a file of its program
+// only. The zero value holds no files.
+type FileTable struct {
+	fileTableFiles       []File
+	fileTableIndexesFree []int32
 }
 
-// VIOLATION: state outside State. Owner: t0-cx-library-filetable; moves to OsFileMng in phase 1.
-var fileTable []File
-
-// VIOLATION: state outside State. Owner: t0-cx-library-filetable; moves to OsFileMng in phase 1.
-var fileIndexesFree []int32
-
 // FileGet returns the open file of fileIndex, nil for an index that is not
-// open.
-func FileGet(fileIndex int32) File {
-	if fileIndex >= 0 && fileIndex < int32(len(fileTable)) && fileTable[fileIndex] != nil {
-		return fileTable[fileIndex]
+// open and for a nil table.
+func (table *FileTable) FileGet(fileIndex int32) File {
+	if table != nil && fileIndex >= 0 && fileIndex < int32(len(table.fileTableFiles)) {
+		return table.fileTableFiles[fileIndex]
 	}
 	return nil
 }
 
 // FileIndexTake gives file the lowest freed file index, or a new one.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
-func FileIndexTake(file File) int32 {
+func (table *FileTable) FileIndexTake(file File) int32 {
 	var fileIndex int32
-	if count := len(fileIndexesFree); count > 0 {
-		fileIndex = fileIndexesFree[count-1]
-		fileIndexesFree = fileIndexesFree[:count-1]
+	if count := len(table.fileTableIndexesFree); count > 0 {
+		fileIndex = table.fileTableIndexesFree[count-1]
+		table.fileTableIndexesFree = table.fileTableIndexesFree[:count-1]
 	} else {
-		fileIndex = int32(len(fileTable))
-		fileTable = append(fileTable, nil)
+		fileIndex = int32(len(table.fileTableFiles))
+		table.fileTableFiles = append(table.fileTableFiles, nil)
 	}
-	fileTable[fileIndex] = file
+	table.fileTableFiles[fileIndex] = file
 	return fileIndex
 }
 
 // FileClose closes the file of fileIndex and frees the index. It
 // returns false for an index that is not open or a failed close.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
-func FileClose(fileIndex int32) bool {
-	file := FileGet(fileIndex)
+func (table *FileTable) FileClose(fileIndex int32) bool {
+	file := table.FileGet(fileIndex)
 	if file == nil {
 		return false
 	}
 	closed := file.Close() == nil
-	fileTable[fileIndex] = nil
-	fileIndexesFree = append(fileIndexesFree, fileIndex)
+	table.fileTableFiles[fileIndex] = nil
+	table.fileTableIndexesFree = append(table.fileTableIndexesFree, fileIndex)
 	return closed
+}
+
+// FileTableClose closes every file the program left open and empties the
+// table, at the end of a run.
+func (table *FileTable) FileTableClose() {
+	for fileIndex := range table.fileTableFiles {
+		table.FileClose(int32(fileIndex))
+	}
+	*table = FileTable{}
 }
 
 // FileSeek moves the file of fileIndex to offset from whence and returns
 // the new offset, -1 for an index that is not open or a failed seek.
-func FileSeek(fileIndex int32, offset int64, whence int32) int64 {
-	file := FileGet(fileIndex)
+func (table *FileTable) FileSeek(fileIndex int32, offset int64, whence int32) int64 {
+	file := table.FileGet(fileIndex)
 	if file == nil {
 		return -1
 	}

@@ -37,8 +37,8 @@ type state struct {
 	stateLocalNames           map[ir.ImageNameText]uint32
 	stateReadOnly             []ir.Span
 	// stateReflectTable is the address of the type table of the reflect
-	// library in the data segment and stateReflectTypes the type number of
-	// each reflect.CxTypeOfValueGet input (decision D150).
+	// library, see reflectTablePlace, and stateReflectTypes the type number
+	// of each reflect.CxTypeOfValueGet input (decision D150).
 	stateReflectTable uint32
 	stateReflectTypes map[ast.CXTypeSignatureIndex]int32
 	// stateHeapSizeBytes is the heap the scratch starts after, 0 until a function
@@ -663,7 +663,7 @@ func (s *state) writeBegin(code []ir.Instr, signatureIndex ast.CXTypeSignatureIn
 // scratch reserves sizeBytes bytes of scratch for the current expression and
 // returns their absolute address.
 func (s *state) scratch(sizeBytes uint32) uint32 {
-	address := s.stateDataEnd + s.stateHeapSizeBytes + s.stateScratchUsed
+	address := s.stateDataEnd + s.stateHeapSizeBytes + uint32(len(s.stateImage.ImageTypeTable)) + s.stateScratchUsed
 	s.stateScratchUsed += sizeBytes
 	if s.stateScratchUsed > s.stateImage.ImageScratchSizeBytes {
 		s.stateImage.ImageScratchSizeBytes = s.stateScratchUsed
