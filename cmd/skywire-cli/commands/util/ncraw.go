@@ -4,12 +4,8 @@ package cliutil
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"net"
-	"os"
-
-	"golang.org/x/term"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )
@@ -22,27 +18,24 @@ const ncRawDisconnectKey = 0x1d
 const ncRawScreenRestore = "\x1b[?1049l\x1b[?25h\x1b[?7h\x1b[0m"
 
 // ncSpliceRaw makes the terminal of the process the terminal of conn, until
-// conn closes or Ctrl-] is typed. A standard input that is no terminal, as in
-// the phone app's shell, already gives each key unchanged.
+// conn closes or Ctrl-] is typed.
 func ncSpliceRaw(conn net.Conn) error {
-	stdin, stdout := cmdutil.Stdin(), cmdutil.Stdout()
-	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
-		state, err := term.MakeRaw(int(file.Fd()))
-		if err != nil {
-			return fmt.Errorf("nc: raw terminal: %w", err)
-		}
-		defer term.Restore(int(file.Fd()), state) //nolint:errcheck
+	keys, restore, err := ncRawTerminalOpen()
+	if err != nil {
+		return err
 	}
+	defer restore()
+	stdout := cmdutil.Stdout()
 	defer io.WriteString(stdout, ncRawScreenRestore) //nolint:errcheck
 
 	done := make(chan error, 2)
-	go func() { done <- ncRawKeysCopy(conn, stdin) }()
+	go func() { done <- ncRawKeysCopy(conn, keys) }()
 	go func() {
 		_, err := io.Copy(stdout, conn)
 		done <- err
 	}()
 	// The read of the keys cannot be stopped, so only the first end counts.
-	err := <-done
+	err = <-done
 	if errors.Is(err, net.ErrClosed) {
 		return nil
 	}

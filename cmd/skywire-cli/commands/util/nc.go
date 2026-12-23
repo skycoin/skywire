@@ -1,6 +1,7 @@
 // Package cliutil cmd/skywire-cli/commands/util/nc.go c4-vis-cli
 // util nc` — a pure-Go netcat clone. Plain TCP / UDP over the
-// kernel's stack; nothing in here touches a skywire transport. Lives
+// kernel's stack, or the tab's own loopback in a browser; nothing in here
+// touches a skywire transport. Lives
 // under `util` for the same reason `serve` does: it's a developer
 // convenience, not part of the visor RPC surface.
 //
@@ -31,6 +32,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/0magnet/bottle/vnet"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 
@@ -147,8 +150,7 @@ func parseNCArgs(args []string, listen bool) (string, string, error) {
 // ncDialTCP opens a TCP connection and splices stdio.
 func ncDialTCP(host, port string) error {
 	addr := net.JoinHostPort(host, port)
-	d := net.Dialer{Timeout: ncTimeout}
-	conn, err := d.Dial("tcp", addr)
+	conn, err := vnet.DialTimeout("tcp", addr, ncTimeout)
 	if err != nil {
 		return fmt.Errorf("nc: dial %s: %w", addr, err)
 	}
@@ -183,7 +185,7 @@ func ncDialUDP(host, port string) error {
 // multi-conn into the same stdout would interleave bytes.
 func ncListenTCP(host, port string) error {
 	addr := net.JoinHostPort(host, port)
-	lis, err := net.Listen("tcp", addr)
+	lis, err := vnet.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("nc: listen tcp %s: %w", addr, err)
 	}
@@ -301,8 +303,7 @@ func ncListenUDP(host, port string) error {
 // ncProbeTCP is the -z TCP probe: dial, close, exit by status.
 func ncProbeTCP(host, port string) error {
 	addr := net.JoinHostPort(host, port)
-	d := net.Dialer{Timeout: ncTimeout}
-	conn, err := d.Dial("tcp", addr)
+	conn, err := vnet.DialTimeout("tcp", addr, ncTimeout)
 	if err != nil {
 		if ncVerbose {
 			cmdutil.Eprintf("nc: connect to %s port %s (tcp) failed: %v\n", host, port, err)
