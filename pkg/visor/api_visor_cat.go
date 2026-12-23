@@ -401,7 +401,7 @@ func (v *Visor) dialCatRemote(ctx context.Context, transport string, rPK cipher.
 		return conn, transport, err
 	}
 	skynetDial := func(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
-		_ = v.ensureFastTransport(pk) //nolint:errcheck // best effort, the dial reports a real miss
+		_ = v.ensureDirectTransport(ctx, pk) //nolint:errcheck // best effort, the dial reports a real miss
 		return v.dialCatTransport(ctx, visorapi.VisorCatTransportSkynet, pk, port, routes)
 	}
 	dmsgDial := func(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
