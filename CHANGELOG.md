@@ -30,6 +30,9 @@ service.
 Esc in the two player Tetris closes the view and the app `cx-tetris` stays
 ready for the next match. It used to stop, so the next connect was refused.
 
+`skywire cli util nc` reaches the ports of the tab in the browser visor, and
+its `--raw` gets every key there. It was always refused.
+
 ## 1.3.135
 
 Operators: a forwarded port whose dmsg switch was turned off, or a

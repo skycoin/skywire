@@ -182,6 +182,21 @@ skywire cli util nc --raw 127.0.0.1 9201
 In `skywire --tui` type `!cli util nc --raw 127.0.0.1 9201`. In the hypervisor,
 run the command in the terminal of the visor.
 
+A visor in a browser tab has a loopback of its own, so `127.0.0.1` there is not
+your computer. To play from the terminal of skywire.dev, let the key of the tab
+(`skywire cli visor pk` there) reach the screen of your visor:
+
+```
+skywire cli serve add 9201 --to 127.0.0.1:9201 --landing=false --whitelist <tab-pk>
+```
+
+Then in the tab:
+
+```
+skywire cli skynet start --pk <your-visor-pk> --remote 9201 --local 9201
+skywire cli util nc --raw 127.0.0.1 9201
+```
+
 Press Enter when you are ready. The match starts when both players are. A and
 D or the arrows move, Q and E rotate, Space falls one row and S drops. Ctrl-]
 closes the terminal and leaves the game running. Esc closes it too, and in a
