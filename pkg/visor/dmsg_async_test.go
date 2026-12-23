@@ -38,6 +38,20 @@ func asyncVisor(t *testing.T, ctx context.Context, c *dmsg.Client, conf *visorco
 	return v
 }
 
+// asyncSyncTo syncs v's inbox until host has its registration. The test dmsg
+// server can take a moment to know the host's session after the host is up.
+func asyncSyncTo(t *testing.T, v *Visor, host cipher.PubKey) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		if v.DmsgAsyncSync() != nil {
+			return false
+		}
+		v.async.mu.Lock()
+		defer v.async.mu.Unlock()
+		return !v.async.reg[host].IsZero()
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
 // A hypervisor holds for a visor it is configured to accept. The visor
 // registers with it, a sender that has the visor's record leaves a message,
 // and the visor takes it, or its in-visor handler gets it on sync.
@@ -62,7 +76,7 @@ func TestDmsgAsyncVisor(t *testing.T) {
 	}}, hostC.LocalPK())
 	sender := asyncVisor(t, ctx, senderC, nil)
 
-	require.NoError(t, rcpt.DmsgAsyncSync())
+	asyncSyncTo(t, rcpt, hostC.LocalPK())
 	st, err := rcpt.DmsgAsyncStatus()
 	require.NoError(t, err)
 	require.True(t, st.Inbox.Enabled)
@@ -133,7 +147,7 @@ func TestDmsgAsyncHostSendsToItsVisor(t *testing.T) {
 		Enable: &on, Store: dmsgasync.StoreMemory, Hosted: []cipher.PubKey{rcptC.LocalPK()},
 	}})
 	rcpt := asyncVisor(t, ctx, rcptC, &visorconfig.DmsgAsyncConfig{Inbox: visorconfig.DmsgAsyncInboxConfig{Publish: &off}}, hostC.LocalPK())
-	require.NoError(t, rcpt.DmsgAsyncSync())
+	asyncSyncTo(t, rcpt, hostC.LocalPK())
 	// No cache and no discovery: the host knows the record from the registration.
 	res, err := host.DmsgAsyncSend(visorapi.DmsgAsyncSendRequest{To: rcptC.LocalPK(), Port: 1, Payload: []byte("from your hypervisor")})
 	require.NoError(t, err)
@@ -161,7 +175,7 @@ func TestDmsgAsyncRecordNamesOnlyRegisteredHosts(t *testing.T) {
 	}})
 	gone, _ := cipher.GenerateKeyPair()
 	rcpt := asyncVisor(t, ctx, rcptC, &visorconfig.DmsgAsyncConfig{Inbox: visorconfig.DmsgAsyncInboxConfig{Publish: &off}}, gone, hostC.LocalPK())
-	require.NoError(t, rcpt.DmsgAsyncSync())
+	asyncSyncTo(t, rcpt, hostC.LocalPK())
 
 	st, err := rcpt.DmsgAsyncStatus()
 	require.NoError(t, err)
@@ -193,7 +207,7 @@ func TestGroupParkWiring(t *testing.T) {
 	}})
 	rcpt := asyncVisor(t, ctx, rcptC, &visorconfig.DmsgAsyncConfig{Inbox: visorconfig.DmsgAsyncInboxConfig{Publish: &off}}, hostC.LocalPK())
 	sender := asyncVisor(t, ctx, senderC, nil)
-	require.NoError(t, rcpt.DmsgAsyncSync())
+	asyncSyncTo(t, rcpt, hostC.LocalPK())
 	st, err := rcpt.DmsgAsyncStatus()
 	require.NoError(t, err)
 	sender.async.mu.Lock()
