@@ -14,6 +14,9 @@ type ExtensionFunction struct {
 	ExtensionFunctionOutputs   []ExtensionParameter
 	ExtensionFunctionRun       OpcodeGoFunction
 	ExtensionFunctionVmRun     ExtensionVmFunction
+	// ExtensionFunctionProgramsConcurrent marks a function of a library that
+	// keeps its state per program, so its programs take no turns.
+	ExtensionFunctionProgramsConcurrent bool
 }
 
 // ExtensionFunctionOf returns the registered function code names, nil when

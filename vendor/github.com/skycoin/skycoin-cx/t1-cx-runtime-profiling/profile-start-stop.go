@@ -1,11 +1,13 @@
 package profiling
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"runtime/pprof"
+	"sync"
 	"time"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
@@ -24,6 +26,14 @@ var profiles = make(map[ProfileStageName]int64)
 // VIOLATION: state outside State. Owner: t1-cx-runtime-profiling; moves to ProfileMng in phase 1.
 // pprof runs one CPU profile at a time, this stops it.
 var stopCPU func() error
+
+// profilingCPULock guards stopCPU and the start and stop of the CPU profile,
+// as programs that run at the same time may each start one.
+// VIOLATION: state outside State. Owner: t1-cx-runtime-profiling; pprof has one CPU profile per process.
+var profilingCPULock sync.Mutex
+
+// errCPUProfileRunning refuses a CPU profile while another one runs.
+var errCPUProfileRunning = errors.New("cpu profiling already in use")
 
 // ProfileStageName names a stage of cx that a profile times, such as parse
 // or one source file.
@@ -80,6 +90,12 @@ func CPUProfileStartFile(profileFile hostpath.ProfileFile, profRate int) (stop f
 // It closes f on stop or failure, and returns the error of pprof unwrapped.
 // VIOLATION VMALLOC-018: a system library call allocates in Go and the OS, #407.
 func CPUProfileStartOnFile(f io.WriteCloser, profRate int) (stop func() error, err error) {
+	profilingCPULock.Lock()
+	defer profilingCPULock.Unlock()
+	if stopCPU != nil {
+		f.Close()
+		return nil, errCPUProfileRunning
+	}
 	if err := profilingCPUStartAtRate(f, profRate); err != nil {
 		f.Close()
 		return nil, err
@@ -87,6 +103,8 @@ func CPUProfileStartOnFile(f io.WriteCloser, profRate int) (stop func() error, e
 
 	stopped := false
 	stop = func() error {
+		profilingCPULock.Lock()
+		defer profilingCPULock.Unlock()
 		if stopped {
 			return nil
 		}

@@ -8,8 +8,8 @@ import (
 // Image is a program ready to run. ImageFuncs is indexed like the compiler's
 // function list, so a function id is the same in both. Memory is the stack,
 // ImageStackSizeBytes bytes from 0, then ImageData at ImageDataStart, then
-// ImageHeapSizeBytes bytes of heap, then ImageScratchSizeBytes bytes of scratch that
-// only the machine sees. The scratch
+// ImageHeapSizeBytes bytes of heap, then ImageTypeTable, then
+// ImageScratchSizeBytes bytes of scratch that only the machine sees. The scratch
 // holds computed addresses and loaded values for one expression at a time.
 // ImageText holds the constant bytes OpcodePrintText writes. An entry is a
 // function id or ImageFuncNone. ImageFuncNames[i] names ImageFuncs[i].
@@ -37,6 +37,10 @@ type Image struct {
 	// floor a collection shrinks the heap to.
 	ImageHeapSizeBytes uint32
 	ImageHeapSizeInit  uint32
+	// ImageTypeTable is the type table of the reflect library in an image with
+	// a heap. The heap must start where the data segment ends, so the table
+	// lies after it. In an image without a heap it ends the data segment.
+	ImageTypeTable []byte
 
 	// ImageOperationsEnabled holds the library opcodes the run may call, as
 	// CXProgram.ProgramOperationsEnabled. The loader refuses an image that
@@ -55,7 +59,13 @@ func ImageDataEnd(image *Image) uint32 {
 	return image.ImageDataStart + uint32(len(image.ImageData))
 }
 
-// ImageScratchStart returns the first byte of the scratch, after the heap.
-func ImageScratchStart(image *Image) uint32 {
+// ImageTypeTableStart returns the first byte of ImageTypeTable, after the
+// heap.
+func ImageTypeTableStart(image *Image) uint32 {
 	return ImageDataEnd(image) + image.ImageHeapSizeBytes
+}
+
+// ImageScratchStart returns the first byte of the scratch.
+func ImageScratchStart(image *Image) uint32 {
+	return ImageTypeTableStart(image) + uint32(len(image.ImageTypeTable))
 }

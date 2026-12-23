@@ -158,6 +158,9 @@ func (cxprogram *CXProgram) NativeFunctionInArrayAdd(fn *CXNativeFunction) CXFun
 		cxprogram.ProgramLibrariesUsed[fn.LibraryCode] = true
 	} else if fn.Opcode >= ExtensionFunctionCodeFirst {
 		cxprogram.ProgramExtensionFunctionUsed = true
+		if function := ExtensionFunctionOf(fn.Opcode); function == nil || !function.ExtensionFunctionProgramsConcurrent {
+			cxprogram.ProgramExtensionTurnNeeded = true
+		}
 	} else if library := opcodetable.OpcodeLibraryOf(fn.Opcode); library != 0 {
 		cxprogram.ProgramLibrariesUsed[library] = true
 	}

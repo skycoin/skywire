@@ -127,6 +127,7 @@ func programEvaluate(sources []string, sourceNames []ast.CXSourceFilePathText, p
 	// VIOLATION: init chaining. Init 7-8 again, a fresh program on REPL reset.
 	// OBJMODEL: state.CXProgramMng.CXProgramAlloc(), phase 4 #371.
 	// Also state.CXProgramMng.CXProgramRelease(gid), phase 4 #371. Site S0007 S0008.
+	astbuild.AST.ProgramFilesClose()
 	ast.ProgramMemoryRelease(astbuild.AST)
 	programReset(debugGoStack)
 	return outputText, succeeded

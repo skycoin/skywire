@@ -15,7 +15,7 @@ import (
 // gltext.LoadTrueType, see #432. A file that does not load returns -1.
 func loadTrueType(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue, fixedPipeline bool) {
 	fontIndex := int32(-1)
-	if file := fileopcodes.ValidFile(inputs[0].I32Get(prgrm)); file != nil {
+	if file := fileopcodes.ValidFile(prgrm, inputs[0].I32Get(prgrm)); file != nil {
 		if font, err := fontTrueTypeLoad(file,
 			inputs[1].I32Get(prgrm), inputs[2].I32Get(prgrm), inputs[3].I32Get(prgrm),
 			inputs[4].I32Get(prgrm), fixedPipeline); err == nil {

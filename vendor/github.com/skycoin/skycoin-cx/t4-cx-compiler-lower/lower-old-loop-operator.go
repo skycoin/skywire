@@ -10,12 +10,14 @@ import (
 
 // oldLoopOperatorRunnable reports whether the built-in opcode, which has no vm
 // form, runs on vm through OpcodeOldLoopOperatorRun: a registered function
-// without a vm form, or an operator of the graphics, random or clock library.
+// without a vm form, or an operator of the file, graphics, random or clock
+// library.
 // Each touches only its operands, the heap through SequenceAllocate and state
 // of its own library, so it runs the same on the memory of vm. The heap of
 // the old loop must start where the heap of the image does.
 func (s *state) oldLoopOperatorRunnable(opcode int) bool {
-	if !s.stateOldLoopOperatorsAllowed || uint64(s.stateProgram.Heap.StartsAt) != uint64(s.stateDataEnd) {
+	heapStart := s.stateProgram.Data.StartsAt + s.stateProgram.Data.SizeBytes
+	if !s.stateOldLoopOperatorsAllowed || s.stateProgram.Heap.StartsAt != heapStart {
 		return false
 	}
 	if function := ast.ExtensionFunctionOf(opcode); function != nil {
@@ -25,7 +27,7 @@ func (s *state) oldLoopOperatorRunnable(opcode int) bool {
 		return false
 	}
 	switch opcodetable.OpcodeLibraryOf(opcode) {
-	case opcodetable.LibraryCodeGraphics, opcodetable.LibraryCodeRandom, opcodetable.LibraryCodeClock:
+	case opcodetable.LibraryCodeFile, opcodetable.LibraryCodeGraphics, opcodetable.LibraryCodeRandom, opcodetable.LibraryCodeClock:
 		return true
 	}
 	return false

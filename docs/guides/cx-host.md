@@ -149,11 +149,12 @@ runs. Without a backends file the GUI offers only the free `stub` model.
 
 ## Limits
 
-Programs compile one at a time. Programs that use the net, terminal, osproc,
-clock and random libraries then run at the same time in one visor, such as a
-server and a client. Each has its own sockets, and a program that stops closes
-only its own.
+Programs compile one at a time. Programs that use the file, net, terminal,
+osproc, clock and random libraries then run at the same time in one visor,
+such as a server and several clients that write files. Each has its own open
+files and sockets, and a program that stops closes only its own.
 
-A program that uses another system library, such as file, keeps the cx runtime
-to itself until it ends, so start it after the others. No other program can
-start while it runs.
+A program that uses another system library, such as cipher, reflect or
+serialize, keeps the cx runtime to itself until it ends, so start it after the
+others. No other program can start while it runs. So does a program in the
+browser that keeps its files in local storage.

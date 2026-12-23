@@ -1,6 +1,4 @@
-//go:build !nocxos
-
-package fileopcodes
+package ast
 
 import (
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"

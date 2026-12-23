@@ -1,6 +1,4 @@
-//go:build !nocxos
-
-package fileopcodes
+package ast
 
 import (
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
@@ -34,4 +32,19 @@ func (profiles *OsProfileMng) OsProfileAdd(path stringpool.StringGid, stop func(
 		return
 	}
 	profiles.OsProfileMngSlots = append(profiles.OsProfileMngSlots, profile)
+}
+
+// OsProfilesStop stops every running profile and returns the first failure.
+func (profiles *OsProfileMng) OsProfilesStop() error {
+	var failure error
+	for _, profile := range profiles.OsProfileMngSlots {
+		if profile.OsProfilePath == stringpool.StringGidNil {
+			continue
+		}
+		if err := profile.OsProfileStop(); err != nil && failure == nil {
+			failure = err
+		}
+	}
+	profiles.OsProfileMngSlots = nil
+	return failure
 }

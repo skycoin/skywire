@@ -32,11 +32,17 @@ var ExtensionLibraries []ExtensionLibrary
 // VIOLATION: state outside State. Owner: t3-cx-core-ast; the registered packages belong to the process.
 var ExtensionPackageRegisters []func(prgrm *CXProgram)
 
-// ExtensionRunEnds run after each run of a program that calls a registered
-// function, so a library gives back what the program left open, such as a
-// terminal screen.
+// ExtensionRunEnds run after each run of a program that took the turn of the
+// registered functions, so a library with one state for the process gives back
+// what the program left open.
 // VIOLATION: state outside State. Owner: t3-cx-core-ast; the registered libraries belong to the process.
 var ExtensionRunEnds []func()
+
+// ExtensionProgramRunEnds run after each run of a program that calls a
+// registered function, with that program, so a library gives back what it left
+// open, such as its screen. Programs that run at once call them at once.
+// VIOLATION: state outside State. Owner: t3-cx-core-ast; the registered libraries belong to the process.
+var ExtensionProgramRunEnds []func(prgrm *CXProgram)
 
 // programExtensionFunctionEnabled reports whether prgrm may call function, which
 // needs no library or one --enable named.

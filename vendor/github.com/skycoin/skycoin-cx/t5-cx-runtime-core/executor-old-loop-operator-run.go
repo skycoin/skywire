@@ -7,6 +7,11 @@ import (
 	// for vm allocates on the heap of the machine, see docs/GarbageCollector.md "The vm".
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	vm "github.com/skycoin/skycoin-cx/t3-cx-runtime-vm"
+	"github.com/skycoin/skycoin-cx/t4-cx-library-compileropcodes"
+	"github.com/skycoin/skycoin-cx/t4-cx-library-cxiropcodes"
+	"github.com/skycoin/skycoin-cx/t4-cx-library-metaopcodes"
+	"github.com/skycoin/skycoin-cx/t4-cx-library-reflectopcodes"
+	"github.com/skycoin/skycoin-cx/t4-cx-library-serializeopcodes"
 )
 
 // executorOldLoopOperatorRunner returns the vm.OldLoopOperatorRunner of a vm
@@ -58,4 +63,36 @@ func executorOldLoopOperatorRunner(prgrm *ast.CXProgram) vm.OldLoopOperatorRunne
 		}
 		return vm.StopReturn
 	}
+}
+
+// executorOldLoopLibrariesShare gives the old loop the type table, image store
+// and image of machine, so a callback an operator makes finds the types and
+// images the program made on vm. It returns what takes them back. They are
+// state the process shares, which a host gives to one program at a time.
+func executorOldLoopLibrariesShare(prgrm *ast.CXProgram, machine *vm.Machine) (end func()) {
+	image := machine.MachineImage
+	if tableStart := ir.ImageTypeTableStart(image); len(image.ImageTypeTable) != 0 {
+		tableEnd := ir.ImageScratchStart(image)
+		executorTypeTableSet(ast.ReflectTable{ReflectTableBytes: machine.MachineMemory[tableStart:tableEnd:tableEnd], ReflectTableTypes: ast.ReflectTableBuild(prgrm).ReflectTableTypes})
+	}
+	if machine.MachineImageStore != nil {
+		cxiropcodes.Library = cxiropcodes.LibraryState{LibraryImageStore: machine.MachineImageStore, LibraryImageRunner: machine.MachineImageRunner, LibraryImageCurrent: image}
+	}
+	if machine.MachineCompiler != nil {
+		compileropcodes.Library.LibraryTypeTable = reflectopcodes.Library.LibraryTypeTable.ReflectTableBytes
+		compileropcodes.Library.LibraryImageStore = machine.MachineImageStore
+	}
+	return func() {
+		executorTypeTableSet(ast.ReflectTable{})
+		cxiropcodes.Library = cxiropcodes.LibraryState{}
+		compileropcodes.Library.LibraryTypeTable, compileropcodes.Library.LibraryImageStore = nil, nil
+	}
+}
+
+// executorTypeTableSet gives the reflect, serialize and meta libraries of the
+// old loop the type table of a program.
+func executorTypeTableSet(table ast.ReflectTable) {
+	reflectopcodes.Library.LibraryTypeTable = table
+	serializeopcodes.LibraryPrepare(table)
+	metaopcodes.LibraryPrepare(table)
 }

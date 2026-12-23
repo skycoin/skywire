@@ -123,14 +123,16 @@ func (runner *ImageRunner) imageRunnerMainFramePointer() uint32 {
 // ImageRunnerRun runs the image of imageGid to its end for a caller that is
 // not a machine, the old loop, passing its output to write at every stop.
 // It returns the exit code, -1 when the image is refused. current is the
-// image of the caller, nil when it has none, and terminalState and netState
+// image of the caller, nil when it has none, and terminalState, netState and
+// files
 // are its libraries, which the image shares.
-func (runner *ImageRunner) ImageRunnerRun(current *ir.Image, imageGid int64, terminalState *terminal.ProgramState, netState *MachineNetState, write func([]byte)) int32 {
+func (runner *ImageRunner) ImageRunnerRun(current *ir.Image, imageGid int64, terminalState *terminal.ProgramState, netState *MachineNetState, files *MachineFileState, write func([]byte)) int32 {
 	if runner.imageRunnerActive || !runner.imageRunnerStart(current, imageGid) {
 		return -1
 	}
 	machine := &runner.imageRunnerMachine
 	machine.MachineTerminal, machine.MachineNet = terminalState, netState
+	machine.machineFilesSet(files)
 	for {
 		_, done, code := runner.imageRunnerResume()
 		write(machine.MachineOutput)

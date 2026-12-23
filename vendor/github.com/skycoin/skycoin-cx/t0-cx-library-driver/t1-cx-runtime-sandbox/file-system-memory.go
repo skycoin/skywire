@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable"
 )
@@ -15,6 +16,9 @@ import (
 // system, so it serves js/wasm and devices, and it gives the same results as
 // the OS backing for every file opcode.
 type FileSystemMemory struct {
+	// fileSystemMemoryLock guards the nodes and their content, as a host may
+	// give one ram disk to programs that run at the same time.
+	fileSystemMemoryLock  sync.Mutex
 	fileSystemMemoryNodes map[FileSystemPathText]*fileSystemMemoryNode
 }
 
@@ -56,6 +60,8 @@ func (fileSystem *FileSystemMemory) fileSystemMemoryParentCheck(operation fileSy
 // FileSystemFileOpen opens programPath with flag, creating and truncating as
 // os.OpenFile does.
 func (fileSystem *FileSystemMemory) FileSystemFileOpen(programPath FileSystemPathText, flag int) (filetable.File, error) {
+	fileSystem.fileSystemMemoryLock.Lock()
+	defer fileSystem.fileSystemMemoryLock.Unlock()
 	node, found := fileSystem.fileSystemMemoryNodes[programPath]
 	if !found {
 		if flag&os.O_CREATE == 0 {
@@ -74,11 +80,13 @@ func (fileSystem *FileSystemMemory) FileSystemFileOpen(programPath FileSystemPat
 	if flag&os.O_TRUNC != 0 && writable {
 		node.fileSystemMemoryNodeContent = node.fileSystemMemoryNodeContent[:0]
 	}
-	return &fileSystemMemoryFile{fileSystemMemoryFileNode: node, fileSystemMemoryFileName: FileSystemPathText(strings.Clone(string(programPath))), fileSystemMemoryFileWritable: writable}, nil
+	return &fileSystemMemoryFile{fileSystemMemoryFileOwner: fileSystem, fileSystemMemoryFileNode: node, fileSystemMemoryFileName: FileSystemPathText(strings.Clone(string(programPath))), fileSystemMemoryFileWritable: writable}, nil
 }
 
 // FileSystemFileRemove removes the file or empty directory programPath.
 func (fileSystem *FileSystemMemory) FileSystemFileRemove(programPath FileSystemPathText) error {
+	fileSystem.fileSystemMemoryLock.Lock()
+	defer fileSystem.fileSystemMemoryLock.Unlock()
 	node, found := fileSystem.fileSystemMemoryNodes[programPath]
 	if !found {
 		return &fs.PathError{Op: string(fileSystemCallRemove), Path: string(programPath), Err: fs.ErrNotExist}
@@ -103,6 +111,14 @@ func (fileSystem *FileSystemMemory) fileSystemMemoryChildAny(programPath FileSys
 // FileSystemDirectoryTreeCreate creates programPath and the missing directories
 // above it. An existing directory is no failure, an existing file is.
 func (fileSystem *FileSystemMemory) FileSystemDirectoryTreeCreate(programPath FileSystemPathText) error {
+	fileSystem.fileSystemMemoryLock.Lock()
+	defer fileSystem.fileSystemMemoryLock.Unlock()
+	return fileSystem.fileSystemMemoryDirectoryTreeCreate(programPath)
+}
+
+// fileSystemMemoryDirectoryTreeCreate is FileSystemDirectoryTreeCreate for a
+// caller that holds fileSystemMemoryLock.
+func (fileSystem *FileSystemMemory) fileSystemMemoryDirectoryTreeCreate(programPath FileSystemPathText) error {
 	if node, found := fileSystem.fileSystemMemoryNodes[programPath]; found {
 		if node.fileSystemMemoryNodeDirectory {
 			return nil
@@ -110,7 +126,7 @@ func (fileSystem *FileSystemMemory) FileSystemDirectoryTreeCreate(programPath Fi
 		return &fs.PathError{Op: string(fileSystemCallDirectoryCreate), Path: string(programPath), Err: errFileSystemMemoryNotDirectory}
 	}
 	if parent := programPath.fileSystemPathParent(); parent != programPath {
-		if err := fileSystem.FileSystemDirectoryTreeCreate(parent); err != nil {
+		if err := fileSystem.fileSystemMemoryDirectoryTreeCreate(parent); err != nil {
 			return err
 		}
 	}
@@ -120,6 +136,8 @@ func (fileSystem *FileSystemMemory) FileSystemDirectoryTreeCreate(programPath Fi
 
 // FileSystemDirectoryTreeRemove removes programPath and everything below it.
 func (fileSystem *FileSystemMemory) FileSystemDirectoryTreeRemove(programPath FileSystemPathText) error {
+	fileSystem.fileSystemMemoryLock.Lock()
+	defer fileSystem.fileSystemMemoryLock.Unlock()
 	if _, found := fileSystem.fileSystemMemoryNodes[programPath]; !found {
 		if err := fileSystem.fileSystemMemoryParentCheck(fileSystemCallRemove, programPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -137,6 +155,8 @@ func (fileSystem *FileSystemMemory) FileSystemDirectoryTreeRemove(programPath Fi
 
 // FileSystemDirectoryEntriesRead returns the entries of the directory programPath.
 func (fileSystem *FileSystemMemory) FileSystemDirectoryEntriesRead(programPath FileSystemPathText) ([]FileSystemEntry, error) {
+	fileSystem.fileSystemMemoryLock.Lock()
+	defer fileSystem.fileSystemMemoryLock.Unlock()
 	node, found := fileSystem.fileSystemMemoryNodes[programPath]
 	switch {
 	case !found:

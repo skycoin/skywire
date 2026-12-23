@@ -32,7 +32,8 @@ type ProgramRunOptions struct {
 	ProgramRunOptionsStopContext context.Context
 	// ProgramRunOptionsFileSystem is the backing of the file library in
 	// place of the one --file-system and --sandbox open. The host keeps it
-	// and closes it after the run. Nil opens the backing as cx does.
+	// and closes it after the run. A backing given to several programs is
+	// called from their goroutines at once. Nil opens the backing as cx does.
 	ProgramRunOptionsFileSystem sandbox.FileSystem
 
 	// programRunStateRelease ends the part of the run that holds

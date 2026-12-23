@@ -7,8 +7,8 @@ import (
 )
 
 // reflectOpcodeRun runs the reflect opcode op on the block at offset,
-// decision D150. table is the address of the type table in the data
-// segment and typeIndex the type number of OpcodeReflectCxTypeOfValueGet. A
+// decision D150. table is the address of the type table in memory
+// and typeIndex the type number of OpcodeReflectCxTypeOfValueGet. A
 // value or buffer is the address and size the lowering wrote.
 func reflectOpcodeRun(op ir.Opcode, memory []byte, offset uint32, table uint32, typeIndex uint32) {
 	var types []byte

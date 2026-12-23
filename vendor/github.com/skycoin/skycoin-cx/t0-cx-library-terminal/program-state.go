@@ -11,6 +11,8 @@ type ProgramState struct {
 	terminalArgs   [][]byte
 	terminalInput  *bufio.Reader
 	terminalScreen Screen
+	// terminalScreenHost is terminalScreen when a host gave it.
+	terminalScreenHost Screen
 	// terminalScreenInput holds the input bytes ScreenKeyRead has not decoded.
 	terminalScreenInput []byte
 }

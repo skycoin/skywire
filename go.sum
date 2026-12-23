@@ -836,12 +836,12 @@ github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14 h1:A3h5e2AIp7vQTrJG
 github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14/go.mod h1:Zy/QpZ0lNGam8oqDXU0wMeNe6yZbTnMueJrz8CeAzt8=
 github.com/skycoin/skycoin v0.28.9-0.20261222044506-89e3da66a1e4 h1:22FygFU8OnciqY52JxPgX/fJZBJpG/zfa1wyDdGywEk=
 github.com/skycoin/skycoin v0.28.9-0.20261222044506-89e3da66a1e4/go.mod h1:l4+/IbsurWmgmStrWGv2GcVZaGXgTM10dKHQrehQooU=
-github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222190521-02665e57048a h1:BHGqhp8uciWJKtB6Jx2UBH2uS+Csf4cO4NSYuJVmj00=
-github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222190521-02665e57048a/go.mod h1:nGDsubgvYbVh0HMguBiZNtoOXtz/NDAVZuHkyTI/dps=
+github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222234842-3583291fd32d h1:R49qiQeA6ZebnOpVe6agcGVmrOGDlbbEWpzrBMiX6oY=
+github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222234842-3583291fd32d/go.mod h1:PYY6G1Kkg0nYEjXG3hTU20NJPbc8p/gdARS67S3Y78Q=
 github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261211144303-4bb2e5fb6161 h1:Gfsa+7Bo7aTU68GMsyidoPcijfz3PPppWzsT4R+TAyg=
 github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261211144303-4bb2e5fb6161/go.mod h1:jBAd/40TXoBbz65n73cAVMFlO7Hd5E+KReYS5fdJfDQ=
-github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222190521-02665e57048a h1:kOAQu56kdjcMf1kvsYoVs4xIxmpeFiMoS84lS6+LeMY=
-github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222190521-02665e57048a/go.mod h1:CSThBdyHdlx3L/f/EzXpoUf5SeMv77Nd7kSH+DX/Mro=
+github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222212309-a00da9ddae74 h1:xETr1MAb0oDSI0HuSpbpdmU5+Y6/J/Qq5K8sGvNItew=
+github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222212309-a00da9ddae74/go.mod h1:CSThBdyHdlx3L/f/EzXpoUf5SeMv77Nd7kSH+DX/Mro=
 github.com/soheilhy/cmux v0.1.5 h1:jjzc5WVemNEDTLwv9tlmemhC73tI08BNOIGwBOo10Js=
 github.com/soheilhy/cmux v0.1.5/go.mod h1:T7TcVDs9LWfQgPlPsdngu6I6QIoyIFZDDC6sNE1GqG0=
 github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8 h1:TG/diQgUe0pntT/2D9tmUCz4VNwm9MfrtPr0SU2qSX8=

@@ -944,7 +944,7 @@ func (machine *Machine) slow() Stop {
 		ir.OpcodeReflectCxFunctionOutputCountGet, ir.OpcodeReflectCxFunctionOutputTypeGet, ir.OpcodeReflectCxStringPoolTextRead:
 		reflectOpcodeRun(in.InstrOpcode, mem, machine.MachineStackPointer, in.InstrAux, in.InstrN)
 	case ir.OpcodeSerializeCxSerializeEncodedSizeInBytesGet, ir.OpcodeSerializeCxSerializeValueEncode, ir.OpcodeSerializeCxSerializeValueDecode:
-		serializeOpcodeRun(in.InstrOpcode, mem, machine.MachineStackPointer, in.InstrAux)
+		serializeOpcodeRun(in.InstrOpcode, mem, machine.MachineStackPointer, in.InstrAux, machine.programMemorySizeBytes(in.InstrAux))
 	case ir.OpcodeMetaCxStructDefinitionBegin, ir.OpcodeMetaCxStructDefinitionFieldAppend, ir.OpcodeMetaCxStructDefinitionMethodAppend,
 		ir.OpcodeMetaCxStructDefinitionFinish, ir.OpcodeMetaCxArrayTypeCreate, ir.OpcodeMetaCxSliceTypeCreate, ir.OpcodeMetaCxPointerTypeCreate,
 		ir.OpcodeMetaCxFunctionDefinitionBegin, ir.OpcodeMetaCxFunctionDefinitionInputAppend, ir.OpcodeMetaCxFunctionDefinitionOutputAppend,
