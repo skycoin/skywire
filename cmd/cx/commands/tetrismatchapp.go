@@ -24,8 +24,8 @@ const TetrisMatchAppName = "cx-tetris"
 // tetrisMatchScreenPortDefault is the loopback port of the game's screen.
 const tetrisMatchScreenPortDefault = "9201"
 
-// TetrisMatchAppRun plays inside the visor until the player leaves or ctx is
-// done. The result of each match goes to the app log.
+// TetrisMatchAppRun plays inside the visor until ctx is done. The result of
+// each match goes to the app log.
 func TetrisMatchAppRun(ctx context.Context, args []string) error {
 	appCl := app.NewClient(nil)
 	defer appCl.Close()
@@ -46,8 +46,9 @@ func TetrisMatchAppRun(ctx context.Context, args []string) error {
 	return err
 }
 
-// tetrisMatchRun plays a match on a screen served on ++screen-port of
-// loopback. The CX sources are in a folder below workDir while it runs.
+// tetrisMatchRun plays matches until ctx is done, on a screen served on
+// ++screen-port of loopback. A player who leaves ends the match and the view.
+// The CX sources are in a folder below workDir while it runs.
 func tetrisMatchRun(ctx context.Context, args []string, workDir string, stdout, stderr io.Writer) error {
 	screenPort := tetrisMatchScreenPortDefault
 	var matchArgs []string
@@ -64,15 +65,21 @@ func tetrisMatchRun(ctx context.Context, args []string, workDir string, stdout, 
 	}
 	defer screen.Close()
 	fmt.Fprintf(stdout, "play with: skywire cli util nc --raw 127.0.0.1 %s\n", screenPort) //nolint:errcheck
-	code, err := cxtetrismatch.Run(matchArgs, cxtetrismatch.RunOptions{
-		RunOptionsStdoutWriter: stdout,
-		RunOptionsStderrWriter: stderr,
-		RunOptionsScreen:       screen,
-		RunOptionsStopContext:  ctx,
-		RunOptionsSourceRoot:   workDir,
-	})
-	if err == nil && code != 0 {
-		err = fmt.Errorf("%s exited with code %d", TetrisMatchAppName, code)
+	for {
+		code, err := cxtetrismatch.Run(matchArgs, cxtetrismatch.RunOptions{
+			RunOptionsStdoutWriter: stdout,
+			RunOptionsStderrWriter: stderr,
+			RunOptionsScreen:       screen,
+			RunOptionsStopContext:  ctx,
+			RunOptionsSourceRoot:   workDir,
+		})
+		if err == nil && code != 0 {
+			err = fmt.Errorf("%s exited with code %d", TetrisMatchAppName, code)
+		}
+		if err != nil || ctx.Err() != nil {
+			return err
+		}
+		// The player left with Esc. The next one finds the game waiting.
+		screen.viewerClose()
 	}
-	return err
 }

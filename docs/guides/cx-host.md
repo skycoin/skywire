@@ -184,8 +184,8 @@ run the command in the terminal of the visor.
 
 Press Enter when you are ready. The match starts when both players are. A and
 D or the arrows move, Q and E rotate, Space falls one row and S drops. Ctrl-]
-closes the terminal and leaves the game running. Esc ends the app, and in a
-running match it loses that match.
+closes the terminal and leaves the game running. Esc closes it too, and in a
+running match it loses that match. The app stays and waits for the next match.
 
 A full board ends the game of that player and the other plays on. When both
 boards are full, more rows win, then more turns. The result is in

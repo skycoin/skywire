@@ -53,6 +53,17 @@ func (screen *appScreen) Close() {
 	}
 }
 
+// viewerClose cuts off the viewer and drops the keys it typed.
+func (screen *appScreen) viewerClose() {
+	screen.mu.Lock()
+	defer screen.mu.Unlock()
+	screen.keys = screen.keys[:0]
+	if screen.viewer != nil {
+		screen.viewer.Close() //nolint:errcheck,gosec
+		screen.viewer = nil
+	}
+}
+
 func (screen *appScreen) viewersAccept() {
 	for {
 		viewer, err := screen.listener.Accept()

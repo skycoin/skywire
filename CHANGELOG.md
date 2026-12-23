@@ -27,6 +27,9 @@ now refuses direct transports from others, answers no WebRTC offers and asks
 no STUN server for its address. The privacy guide has the steps for a hidden
 service.
 
+Esc in the two player Tetris closes the view and the app `cx-tetris` stays
+ready for the next match. It used to stop, so the next connect was refused.
+
 ## 1.3.135
 
 Operators: a forwarded port whose dmsg switch was turned off, or a

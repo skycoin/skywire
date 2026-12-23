@@ -68,7 +68,7 @@ func resultLines(text string) (results []string) {
 
 // TestTetrisMatchRun plays a match between two apps in this process, as two
 // visors with a port forward between them do. Both log the same result. A
-// terminal that connects gets the whole screen, and its Esc ends the app.
+// terminal that connects gets the whole screen, and its Esc ends only the view.
 func TestTetrisMatchRun(t *testing.T) {
 	require.NoError(t, tcellLibraryRegister())
 	matchPort := tetrisMatchTestPort(t)
@@ -101,11 +101,18 @@ func TestTetrisMatchRun(t *testing.T) {
 		}, tetrisMatchTestDeadline, 10*time.Millisecond, "the screen was not drawn")
 		viewer.Close() //nolint:errcheck,gosec
 	}
-	viewer, _ := tetrisMatchTestViewer(t, host.screenPort)
-	_, err := viewer.Write([]byte("\x1b"))
+	// Esc ends the view. The app stays and shows its screen to the next one.
+	viewer, err := net.Dial("tcp", "127.0.0.1:"+host.screenPort)
 	require.NoError(t, err)
-	cancelGuest := time.AfterFunc(time.Second, cancel)
-	defer cancelGuest.Stop()
+	defer viewer.Close() //nolint:errcheck
+	_, err = viewer.Write([]byte("\x1b"))
+	require.NoError(t, err)
+	require.NoError(t, viewer.SetReadDeadline(time.Now().Add(tetrisMatchTestDeadline)))
+	_, err = io.Copy(io.Discard, viewer)
+	require.NoError(t, err, "Esc did not end the view")
+	_, drawn := tetrisMatchTestViewer(t, host.screenPort)
+	require.Eventually(t, func() bool { return strings.Contains(drawn.String(), "other player") }, tetrisMatchTestDeadline, 10*time.Millisecond, "no game after Esc")
+	cancel()
 	for _, player := range players {
 		select {
 		case err := <-player.ended:
