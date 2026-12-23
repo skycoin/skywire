@@ -10,12 +10,12 @@
 //
 //   - dial: the visor opens the outbound stream and waits for the
 //     CLI to dial the returned loopback. Useful for the
-//     `cli dmsg cat <pk>:<port>` client.
+//     `cli cat <pk>:<port>` client.
 //   - listen: the visor binds a one-shot listener on the requested
 //     remote port (dmsg + skynet mirror), accepts the first inbound
 //     stream, authorizes the peer PK against the dmsgscp whitelist,
 //     and splices it to a loopback the CLI dials. Used by
-//     `cli dmsg cat listen <port>`.
+//     `cli cat listen <port>`.
 //
 // Listener concurrency is one-shot by design — accepting a second
 // stream into the same stdout would interleave bytes meaninglessly.

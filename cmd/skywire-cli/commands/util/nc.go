@@ -88,7 +88,7 @@ Examples:
   skywire cli util nc --raw 127.0.0.1 9201               # play cx-tetris
 
 This is a pure-stdlib implementation — no skywire transports are
-involved. For dmsg / skynet streams use ` + "`skywire cli dmsg cat`" + `.`,
+involved. For dmsg / skynet streams use ` + "`skywire cli cat`" + `.`,
 	Args:                  cobra.RangeArgs(0, 2),
 	SilenceErrors:         true,
 	SilenceUsage:          true,

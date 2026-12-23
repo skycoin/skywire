@@ -53,7 +53,6 @@ cmd/skywire-cli/commands/config/show.go
 cmd/skywire-cli/commands/config/update.go
 cmd/skywire-cli/commands/contacts/contacts.go
 cmd/skywire-cli/commands/dmsg/attach.go
-cmd/skywire-cli/commands/dmsg/cat.go
 cmd/skywire-cli/commands/dmsg/chat.go
 cmd/skywire-cli/commands/dmsg/connect_all.go
 cmd/skywire-cli/commands/dmsg/converge.go
@@ -64,7 +63,6 @@ cmd/skywire-cli/commands/dmsg/port_hits.go
 cmd/skywire-cli/commands/dmsg/probe.go
 cmd/skywire-cli/commands/dmsg/pty.go
 cmd/skywire-cli/commands/dmsg/root.go
-cmd/skywire-cli/commands/dmsg/scp.go
 cmd/skywire-cli/commands/dmsg/sessions.go
 cmd/skywire-cli/commands/dmsg/smb.go
 cmd/skywire-cli/commands/dmsg/sub.go

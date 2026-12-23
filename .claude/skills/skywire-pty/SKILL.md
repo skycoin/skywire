@@ -5,7 +5,7 @@ description: The skywire pty subsystem. Remote command execution, interactive sh
 
 # skywire pty, the ssh of skywire
 
-Key addressed remote access over the dmsgpty subsystem. It is noise authenticated and gated by the remote visor's dmsgpty whitelist. Commands run as the remote visor's user unless its `pty.key_access` says otherwise. Everything is under `skywire cli pty`. Use `--help` for the flags. `skywire cli dmsg scp` is the scp and `pty fs mount` is the sshfs.
+Key addressed remote access over the dmsgpty subsystem. It is noise authenticated and gated by the remote visor's dmsgpty whitelist. Commands run as the remote visor's user unless its `pty.key_access` says otherwise. Everything is under `skywire cli pty`. Use `--help` for the flags. `skywire cli scp` is the scp and `pty fs mount` is the sshfs.
 
 ## Commands
 - `pty exec <pk> -- <cmd...>` runs one command with no TTY. Stdout and stderr come back, and the remote exit code is returned. The host caps output at 16 MiB and runtime at 5 minutes. Use `-t` or `--timeout`, `-e KEY=VAL` for environment. For pipelines use `-- /bin/sh -c '<script>'`.
@@ -23,7 +23,7 @@ Key addressed remote access over the dmsgpty subsystem. It is noise authenticate
 - `pty.key_access` limits a key to files in one folder: `skywire cli config set pty.key_access '[{"pk":"<pk>","root":"/srv/share"}]'`. That key's mount sees the folder as `/` (os.Root, no `..` or symlink escape), and its shell and exec are refused. Keys without an entry keep full access. Add `"user":"alice"` to run a key's shell, exec and mount as that account (root visors only; the mount runs `skywire cli pty sftp-server` as that user).
 
 ## Transport
-Exec, start, shell, fs and `dmsg scp` take `--transport auto|dmsg|skynet|tcp`. A target can also select it: `dmsg://<pk>`, `skynet://<pk>` or `tcp://<pk>@host:port`. A scheme that disagrees with `--transport` is an error.
+Exec, start, shell, fs and `scp` take `--transport auto|dmsg|skynet|tcp`. A target can also select it: `dmsg://<pk>`, `skynet://<pk>` or `tcp://<pk>@host:port`. A scheme that disagrees with `--transport` is an error.
 - exec supports all four. `auto` tries skynet first and falls back to dmsg.
 - shell is direct TCP only. start supports auto, dmsg and tcp. fs mount supports auto, dmsg, skynet and tcp, and auto tries skynet then dmsg. A saved mount (--persist) keeps its transport.
 - `dmsg` needs no route or transport setup. It is the best choice for one off commands and for fan out to many hosts. Pass it explicitly, because `auto` picks skynet.
@@ -39,7 +39,7 @@ The noise key comes from `--sk` or `DMSGPTY_SK`, then the borrowed visor key whe
 - `exec` and `start` do not. Running `pty exec --via tcp://<pk>@host:port` without `--visor-key` uses a random key and a whitelisted host rejects it with `NewPtyClient: failed to read response: EOF`. Add `--visor-key` or `--sk <whitelisted key>`.
 
 ## Traps
-- `pty exec` does not forward stdin. A pipe into it goes nowhere. To send a small file, pass it as base64 inside the command: `pty exec <pk> -- /bin/sh -c 'echo <b64> | base64 -d > /path'`. For bigger files use `skywire cli dmsg scp`.
+- `pty exec` does not forward stdin. A pipe into it goes nowhere. To send a small file, pass it as base64 inside the command: `pty exec <pk> -- /bin/sh -c 'echo <b64> | base64 -d > /path'`. For bigger files use `skywire cli scp`.
 - `pty fs mount` without `--ro` is writable, so you can copy files in. It runs in the foreground, so background it or use another terminal.
 - A mount that failed leaves an empty local directory. Before writing into the mountpoint, check `mountpoint <dir>`, or you will write into the empty local directory.
 - Unmount with `pty fs umount` before restarting the local visor. The via-visor mode breaks when the visor halts.
@@ -52,4 +52,4 @@ The noise key comes from `--sk` or `DMSGPTY_SK`, then the borrowed visor key whe
 ## Recipes
 - `pty exec <pk> --transport dmsg -- /bin/sh -c 'grep -vE "^\s*#|^\s*$" /etc/skywire.conf'`
 - `pty exec <pk> --transport skynet -- journalctl -u skywire --since '5 min ago'`
-- `skywire cli dmsg scp <pk>:/remote/file ./file` and `skywire cli dmsg scp ./file <pk>:/remote/file`. `scp --transport dmsg` with a random key is rejected by the remote whitelist, so use `auto` or a whitelisted `--sk`.
+- `skywire cli scp <pk>:/remote/file ./file` and `skywire cli scp ./file <pk>:/remote/file`. `scp --transport dmsg` with a random key is rejected by the remote whitelist, so use `auto` or a whitelisted `--sk`.

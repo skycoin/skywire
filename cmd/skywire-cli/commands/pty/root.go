@@ -41,7 +41,7 @@ parallel ssh/sshd/sshfs only by analogy).
   pty url    print the dmsgpty web UI URL
   pty whitelist  list or change the keys allowed to use this visor's pty
 
-Transport vocabulary (shared with 'cli dmsg scp'): --transport
+Transport vocabulary (shared with 'cli scp'): --transport
 auto|dmsg|skynet|tcp, with per-command support (see each subcommand's
 --help for its own matrix). 'auto' preserves each command's historical
 default. Scheme-prefixed targets — dmsg://<pk>, skynet://<pk>,
