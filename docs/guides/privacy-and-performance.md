@@ -81,8 +81,28 @@ not edit the generated json by hand: the next autoconfig rebuilds it.
   transport (`stcpr`/`sudph`/`squicr`/`swsr`/`swtr`/`webrtc`); dmsg (a relay, not
   direct p2p) is still allowed. A direct transport reveals your IP to the peer;
   disabling direct creation means you reach others only over the mesh / dmsg.
+- **With `no_direct_transports: true` and `ar_transport_limit` below 0 together**,
+  the visor hides its address. It also refuses direct transports that others
+  open, does not answer WebRTC offers, and does not ask STUN servers for its
+  address.
 - **`transport_create_deny`** — advanced per-type deny list (may include `dmsg`),
   for forcing a pure-direct or fully-offline posture (mainly for testing).
+
+### Which dmsg servers it uses: `dmsg.servers_only`
+
+Every dmsg server a visor connects to sees its IP address. By default the visor
+takes its servers from the dmsg discovery, and connects to more of them when a
+peer is only reachable there. `DMSGSERVERS` in skywire.conf replaces that with
+your own list, and the visor then connects to no other dmsg server:
+
+```
+DMSGSERVERS=('<server-pk>@<ip:port>' '<server-pk>@<ip:port>')
+```
+
+A peer on another server is reached through the listed ones, which works while
+they are linked to the rest of the dmsg servers. Config generation uses the
+built-in deployment settings and fetches nothing. In the json this is
+`dmsg.servers` with `dmsg.servers_only: true`.
 
 ### How routes are built — `min_hops`, multiplexing, rotation
 
@@ -148,10 +168,9 @@ Combine the levers:
    `ar_transport_limit: -1` so you never register in the address resolver — no
    one can resolve your PK to an address, so no one can initiate a transport to
    you and learn your IP.
-3. **Reach deployment services through a non-public dmsg server.** Connect to a
-   dmsg server that itself is not publicly listed and that relays to the rest of
-   the deployment's dmsg servers, so those servers see the relay's IP, not yours.
-   *(Advanced/emerging — see [status](#feature-status) below.)*
+3. **Connect only to dmsg servers you trust.** List them in `DMSGSERVERS`. They relay to
+   the deployment's other dmsg servers, so those see the address of your server and
+   not yours.
 4. **Route with depth + spread + rotation.** For any app traffic, use
    `--min-hops 4` (or 5) with `--tunnels 4` and a rotating routing policy, so the
    full traffic is never on one path and the path set changes over time —
@@ -164,6 +183,61 @@ Combine the levers:
     works if the trusted peers you pin are actually up and reachable. Verify your
     connectivity (`skywire cli tp ls`, `skywire cli route ls`) after locking it
     down.
+
+### Hosting a hidden service
+
+A hidden service is a site or other TCP service that people reach by public key,
+without learning the IP address of the machine that hosts it. The rule is that
+the host connects only to machines you trust.
+
+**Without a visor.** This is the smallest setup. One process serves a local port
+under its own key, through one dmsg server that you choose:
+
+```
+skywire dmsg web srv -S <server-pk>@<ip:port> -s <secret-key> -p 8080 -d 80
+```
+
+It opens no transports and has no entry in the dmsg discovery. Visitors open
+`dmsg://<service-pk>:80`. They find it while your server is linked to the dmsg
+servers they use. If that server is down, so is the service. Other local users
+can read the secret key from the process list, so run it on a machine of its own.
+
+**With a visor.** Put this in skywire.conf and run `skywire autoconfig`:
+
+```
+DISABLEPUBLICAUTOCONN=true
+ARTRANSPORTLIMIT=-1
+NODIRECTTRANSPORTS=true
+PROXYSERVER=false
+VPNSERVER=false
+DMSGSERVERS=('<server-pk>@<ip:port>' '<server-pk>@<ip:port>')
+```
+
+Leave `VISORISPUBLIC`, `DISPLAYNODEIP` and `REWARDSKYADDR` unset: the first two
+publish the visor or its address, and the reward survey contains the IP address.
+Then publish the service:
+
+```
+skywire cli serve add 80 --to 127.0.0.1:8080
+```
+
+The listed dmsg servers are the trusted ingress. Use more than one, run by
+different people if you can. Anyone can see in the dmsg discovery which servers
+the visor uses, and those servers know its IP address.
+
+For either setup:
+
+- Use a new key. An old one may already be linked to an IP address.
+- Let the service listen on 127.0.0.1 only. Remove version numbers, names and
+  certificates that also appear on a public address.
+- Allow outgoing connections only to your dmsg servers in the firewall. Other
+  programs on the machine, such as an updater or the web application itself, make
+  their own connections, and Skywire does not control those.
+
+!!! warning "No guarantee"
+    This hides the IP address from visitors. It does not hide it from the dmsg
+    servers you chose or from someone who can watch the network at both ends. If
+    your safety depends on staying hidden, do not rely on it.
 
 ### Beyond the visor: anonymizing the dmsg client itself
 
@@ -199,14 +273,15 @@ Most levers here are established and shipping:
   `persistent_transports`, `transport_preference`, per-app `--mux`/`--routes`/
   `--min-hops`, `no_direct_transports` / `transport_create_deny`, routing policy
   with rotation.
-- 🧪 **Non-public dmsg server** (relay-only, unregistered) and **dmsg-client-over-skysocks**
-  egress are emerging / partially implemented — treat as advanced and verify
+- 🧪 **Hiding the address** (`DMSGSERVERS` with the settings above) has been tested with a
+  public dmsg server, not with an unlisted one. **dmsg-client-over-skysocks**
+  egress is partially implemented. Treat both as advanced and verify
   behavior before relying on them for a threat model.
 
 !!! info "Config vs. flags"
-    `min_hops`, `ar_transport_limit` and `no_direct_transports` are the
-    skywire.conf variables `MINHOPS`, `ARTRANSPORTLIMIT` and
-    `NODIRECTTRANSPORTS`. `transport_preference` and `persistent_transports` are
+    `min_hops`, `ar_transport_limit`, `no_direct_transports` and `servers_only` are the
+    skywire.conf variables `MINHOPS`, `ARTRANSPORTLIMIT`,
+    `NODIRECTTRANSPORTS` and `DMSGSERVERS`. `transport_preference` and `persistent_transports` are
     set on a running visor (`cli config set routing.transport_preference=...` and
     `persistent_transports=...`, or the dashboard) and kept when the config is regenerated.
     `transport_create_deny` has no variable yet. `cli config set

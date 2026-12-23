@@ -59,6 +59,7 @@ one that no longer exists. Regenerate rather than edit by hand.
 | `SVCCONFADDR` | `('')` | Set custom service conf URLs |
 | `DMSGHTTP` | `true` | Use dmsghttp to connect to the production deployment |
 | `MINDMSGSESS` | `8` | Number of dmsg serverts to connect to (0 unlimits) |
+| `DMSGSERVERS` | `('')` | Use only these dmsg servers, each as `<public key>@<ip:port>` |
 
 ### Transports
 

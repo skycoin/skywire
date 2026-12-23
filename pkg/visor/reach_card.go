@@ -62,6 +62,13 @@ func (v *Visor) advertisesReach() bool {
 	return v.conf != nil && (v.conf.Transport == nil || v.conf.Transport.ARTransportLimit >= 0)
 }
 
+// hidesAddress reports whether the visor keeps its IP address from other visors:
+// it stays out of the address resolver and opens no direct transports. It then
+// takes none either, and does not ask STUN servers for its address.
+func (v *Visor) hidesAddress() bool {
+	return !v.advertisesReach() && v.conf != nil && v.conf.Transport.NoDirectTransports
+}
+
 // ReachCardBody is this visor's signed reach card, built from its own address
 // resolver records.
 func (v *Visor) ReachCardBody() ([]byte, error) {

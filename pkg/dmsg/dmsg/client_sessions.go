@@ -587,6 +587,10 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 		ce.log.WithError(ierr).WithField("remote_pk", entry.Static).Debug("In-process session failed; dialing over the network")
 	}
 
+	if entry, err = ce.listedServer(entry); err != nil {
+		return ClientSession{}, err
+	}
+
 	// Pick the carrier from the client's ordered Carriers preference: the first
 	// listed carrier the server advertises wins; empty/no-match falls back to the
 	// default (QUIC when advertised, else TCP). The chosen carrier is dialed below
@@ -759,9 +763,12 @@ func (ce *Client) dialSessionOn(ctx context.Context, entry *disc.Entry, carrier 
 	if ce.dialPaused.Load() {
 		return ClientSession{}, ErrDialPaused
 	}
+	entry, err := ce.listedServer(entry)
+	if err != nil {
+		return ClientSession{}, err
+	}
 	var (
 		dSes     ClientSession
-		err      error
 		dialAddr string
 	)
 	switch carrier {

@@ -99,6 +99,7 @@ func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *Dms
 			},
 		},
 		ConnectedServersType: primary.ConnectedServersType,
+		OnlyServers:          OnlyServers(primary),
 		Protocol:             primary.Protocol,
 		// Ordered carrier preference (tcp/quic/ws/wt) from the visor config —
 		// how this client reaches dmsg servers. Empty = native default.
@@ -233,4 +234,13 @@ func relayMaxStreams(conf *spec.DmsgConfig) int {
 // own co-resident dmsg server. It does only while it knows another server to connect through.
 func SkipSelfServer(pk cipher.PubKey, conf *DmsgConfig) bool {
 	return conf.Server != nil && conf.Server.Enabled && !conf.OnlySelfServer(pk)
+}
+
+// OnlyServers is the complete server list of a deployment set to servers_only,
+// and nil for any other. An empty list stays non-nil, so nothing is dialed.
+func OnlyServers(d *spec.Deployment) []*disc.Entry {
+	if !d.ServersOnly {
+		return nil
+	}
+	return append([]*disc.Entry{}, d.Servers...)
 }

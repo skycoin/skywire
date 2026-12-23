@@ -127,6 +127,7 @@ var skyenvProbes = map[string]skyenvProbe{
 var skyenvUnprobed = map[string]string{
 	"SK":                  "the visor's identity, which config set refuses",
 	"DMSGWEBSK":           "a secret key, which config set refuses",
+	"DMSGSERVERS":         "dmsg.servers, which config set refuses",
 	"VERSION":             "a test override of the version string, not a setting",
 	"SVCCONFADDR":         "picks the deployment, whose service URLs config gen rewrites on purpose",
 	"SVCCONF":             "names a services file, whose service URLs config gen rewrites on purpose",

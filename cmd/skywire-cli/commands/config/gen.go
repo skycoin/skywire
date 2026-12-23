@@ -479,6 +479,7 @@ func init() {
 	skyenvStringVar(genConfigCmd.Flags(), &hvHTTPAddr, "hvaddr", "${HVHTTPADDR}", "hypervisor HTTP address")
 	gHiddenFlags = append(gHiddenFlags, "hvaddr")
 	skyenvArrayVar(genConfigCmd.Flags(), &stunServers, "stun", "${STUNSERVERS[@]}", "comma-separated list of STUN servers")
+	skyenvArrayVar(genConfigCmd.Flags(), &onlyDmsgServers, "dmsg-servers", "${DMSGSERVERS[@]}", "use only these dmsg servers, comma-separated <pk>@<ip:port>; the visor connects to no other")
 	gHiddenFlags = append(gHiddenFlags, "stun")
 	skyenvStringVar(genConfigCmd.Flags(), &shutdownTimeout, "timeout", "${SHUTDOWNTIMEOUT}", "graceful shutdown timeout (e.g. 10s)")
 	gHiddenFlags = append(gHiddenFlags, "timeout")
@@ -857,7 +858,8 @@ func logIfNotStdout(log *logging.Logger, err error, msg string) {
 //  3. Embedded — deployment.ServicesJSON (hardcoded defaults)
 func fetchServiceConfig(log *logging.Logger) {
 	var err error
-	if !noFetch && !dmsgHTTP {
+	// A host held to its own dmsg servers must not reach the public ones here.
+	if !noFetch && !dmsgHTTP && onlyDmsgServers == "" {
 		// Try DMSG-first fetch if we have a config service DMSG address
 		if fetchServiceConfigDmsg(log) {
 			return
@@ -1704,6 +1706,18 @@ func configureLauncher(log *logging.Logger) {
 		conf.Transport.Discovery = dmsgConf.TransportDiscovery
 		conf.Routing.RouteFinder = dmsgConf.RouteFinder
 		conf.Launcher.ServiceDisc = dmsgConf.ServiceDiscovery
+	}
+
+	// DMSGSERVERS replaces the deployment's servers and is the whole list.
+	if onlyDmsgServers != "" {
+		conf.Dmsg.Servers, conf.Dmsg.ServersOnly = nil, true
+		for s := range strings.SplitSeq(onlyDmsgServers, ",") {
+			entry, err := dmsgclient.ParseServerAddr(strings.TrimSpace(s))
+			if err != nil {
+				log.WithError(err).Fatal("--dmsg-servers")
+			}
+			conf.Dmsg.Servers = append(conf.Dmsg.Servers, entry)
+		}
 	}
 
 	// Fold a standalone dmsg server into this visor: DMSGSERVERCONF names the
@@ -3041,6 +3055,7 @@ var (
 		"proxywl":         "PROXYSERVERWL",
 		"skycoinwebnodes": "SKYCOINWEBNODES",
 		"stun":            "STUNSERVERS",
+		"dmsg-servers":    "DMSGSERVERS",
 		"ws-peer":         "WSPEERS",
 	}
 )

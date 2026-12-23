@@ -138,6 +138,7 @@ type Values struct {
 	SvcConf     string // SVCCONF (fallback service-configuration file)
 	MinSess     int    // MINDMSGSESS
 	StunServers string // STUNSERVERS (comma-separated)
+	DmsgServers string // DMSGSERVERS (comma-separated pk@ip:port, the only servers used)
 
 	// --- Public-visor transport limit ---
 	MaxTransports int // MAXTRANSPORTS (pause service-discovery registration at this DISTINCT-PEER count)
@@ -372,6 +373,7 @@ func New(v *Values) *cobra.Command {
 	cmd.Flags().IntVar(&v.MinSess, "minsess", 0, "number of dmsg servers to connect to (0 = unlimited; leave unset to keep default 2) — writes MINDMSGSESS in skywire.conf")
 	cmd.Flags().IntVar(&v.MaxTransports, "maxtransports", 0, "public visor peer limit — pause service-discovery registration once this many DISTINCT PEERS are connected, resuming when it drops (0 = leave unset; default 2048) — writes MAXTRANSPORTS in skywire.conf")
 	cmd.Flags().StringVar(&v.StunServers, "stun", "", "STUN servers, comma-separated — writes STUNSERVERS in skywire.conf")
+	cmd.Flags().StringVar(&v.DmsgServers, "dmsg-servers", "", "use only these dmsg servers, comma-separated <pk>@<ip:port> — writes DMSGSERVERS in skywire.conf")
 
 	// --- Transport ports ---
 	cmd.Flags().IntVar(&v.StcprPort, "stcpr", 0, "stcp transport listening port (0 = leave unchanged, random at runtime) — writes STCPRPORT in skywire.conf")
@@ -551,6 +553,7 @@ var envMap = map[string]EnvMapping{
 	"minsess":       {Key: "MINDMSGSESS", Format: EnvFormatInt, Default: "2"},
 	"maxtransports": {Key: "MAXTRANSPORTS", Format: EnvFormatInt, Default: "2048"},
 	"stun":          {Key: "STUNSERVERS", Format: EnvFormatBashArray},
+	"dmsg-servers":  {Key: "DMSGSERVERS", Format: EnvFormatBashArray, Note: "The visor connects to these dmsg servers and to no other, not even to reach a visor on one."},
 
 	// Transport ports. 0 = OS-assigned random port at runtime;
 	// stays unchanged across visor restarts only when pinned to a

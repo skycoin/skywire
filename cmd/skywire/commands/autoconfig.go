@@ -197,6 +197,7 @@ func collectSkyenvEdits(cmd *cobra.Command) []skyenvEdit {
 	addSoloBool("NODIRECTTRANSPORTS", "no-direct-transports", autoconfigVals.NoDirectTransports)
 	addSoloBool("PTYRPCEXEC", "pty-rpc-exec", autoconfigVals.PtyRPCExec)
 	addArray("STUNSERVERS", "stun", autoconfigVals.StunServers)
+	addArray("DMSGSERVERS", "dmsg-servers", autoconfigVals.DmsgServers)
 
 	// Transport ports
 	addInt("STCPRPORT", "stcpr", autoconfigVals.StcprPort)

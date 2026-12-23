@@ -22,6 +22,7 @@ import (
 	dmsgdisc "github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgboot"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgc"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
@@ -334,6 +335,12 @@ func initStunClient(_ context.Context, v *Visor, log *logging.Logger) error {
 		// stun.ready still has to be closed: anything waiting on the STUN
 		// verdict would otherwise block for the life of the visor.
 		log.Debug("stun is not available in a browser; not probed")
+		v.stun.readyOnce.Do(func() { close(v.stun.ready) })
+		return nil
+	}
+
+	if v.hidesAddress() {
+		log.Info("STUN is not used: this visor hides its address")
 		v.stun.readyOnce.Do(func() { close(v.stun.ready) })
 		return nil
 	}
@@ -828,6 +835,7 @@ func initEmbeddedTPS(ctx context.Context, v *Visor, log *logging.Logger) error {
 	dmsgConf := &dmsg.Config{
 		MinSessions:          minSessions,
 		ConnectedServersType: serverType,
+		OnlyServers:          dmsgc.OnlyServers(v.conf.Dmsg.Primary()),
 		Protocol:             v.conf.Dmsg.Protocol,
 	}
 	dmsgConf.ClientType = "tps"

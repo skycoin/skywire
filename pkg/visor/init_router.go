@@ -14,6 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	dmsgdisc "github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgc"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/rfclient"
@@ -476,6 +477,7 @@ func initEmbeddedRouteSetup(ctx context.Context, v *Visor, log *logging.Logger) 
 	}
 	dmsgConf := &dmsg.Config{
 		MinSessions: rsMinSessions,
+		OnlyServers: dmsgc.OnlyServers(v.conf.Dmsg.Primary()),
 		Protocol:    v.conf.Dmsg.Protocol,
 	}
 	dmsgConf.ClientType = "route_setup"

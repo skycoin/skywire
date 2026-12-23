@@ -111,3 +111,21 @@ func TestInboundGateOptedOutOfMesh(t *testing.T) {
 	v.conf.Public = true
 	require.True(t, v.inboundGate(otherPK, tptypes.WEBRTC, transport.LabelAutomatic), "a public visor takes them")
 }
+
+// A visor that stays out of the address resolver and opens no direct
+// transports takes none either, whatever their label.
+func TestInboundGateHiddenAddress(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	v := &Visor{conf: &visorconfig.V1{Transport: &visorconfig.Transport{ARTransportLimit: -1}}}
+	require.False(t, v.hidesAddress())
+	require.True(t, v.inboundGate(pk, tptypes.STCPR, transport.LabelUser))
+
+	v.conf.Transport.NoDirectTransports = true
+	require.True(t, v.hidesAddress())
+	require.False(t, v.inboundGate(pk, tptypes.STCPR, transport.LabelUser))
+	require.False(t, v.inboundGate(pk, tptypes.WEBRTC, transport.LabelAutomatic))
+	require.True(t, v.inboundGate(pk, tptypes.DMSG, transport.LabelUser))
+
+	v.conf.Transport.ARTransportLimit = 0
+	require.False(t, v.hidesAddress())
+}

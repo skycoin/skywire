@@ -18,6 +18,12 @@ could fall back to a slow path through other visors or a dmsg server.
 In Termux without root, `pty fs mount` and SkyDNS now say that Android
 does not allow them there and name what works instead.
 
+`DMSGSERVERS` in skywire.conf lists the only dmsg servers a visor connects
+to. A visor that also has `ARTRANSPORTLIMIT=-1` and `NODIRECTTRANSPORTS=true`
+now refuses direct transports from others, answers no WebRTC offers and asks
+no STUN server for its address. The privacy guide has the steps for a hidden
+service.
+
 ## 1.3.135
 
 Operators: a forwarded port whose dmsg switch was turned off, or a

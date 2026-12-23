@@ -110,6 +110,11 @@ type Config struct {
 	ConnectedServersType string
 	Protocol             string
 
+	// OnlyServers, when not nil, is the complete list of dmsg servers this
+	// client dials, at the addresses given here. The discovery is not asked for
+	// servers, and a destination delegated elsewhere is reached through these.
+	OnlyServers []*disc.Entry
+
 	// Carriers is the ordered preference of dmsg CARRIERS — how this client
 	// reaches a dmsg server — by name: "tcp", "ws", "wt", "quic". The first
 	// listed carrier the server advertises is dialed (falling back to TCP on dial
@@ -949,6 +954,9 @@ func (ce *Client) PinnedFailureCount() int64 {
 }
 
 func (ce *Client) discoverServers(ctx context.Context, all bool) (entries []*disc.Entry, err error) {
+	if ce.conf.OnlyServers != nil {
+		return slices.Clone(ce.conf.OnlyServers), nil
+	}
 	err = netutil.NewDefaultRetrier(ce.log).Do(ctx, func() error {
 		if all {
 			entries, err = ce.dc.AllServers(ctx)

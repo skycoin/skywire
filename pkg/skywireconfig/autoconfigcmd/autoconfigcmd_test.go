@@ -17,7 +17,7 @@ var allFlags = []string{
 	// Visor public/private + autoconnect
 	"rewardaddr", "public", "no-public", "publicip", "disable-public-autoconn",
 	// Service discovery / deployment
-	"url", "svcconf", "minsess", "maxtransports", "stun",
+	"url", "svcconf", "minsess", "maxtransports", "stun", "dmsg-servers",
 	// Transport ports + privacy/routing knobs
 	"stcpr", "sudph", "transport-port", "min-hops", "ar-transport-limit",
 	"no-direct-transports", "pty-rpc-exec", "lan-dmsg-port", "lan-dmsg-public",
