@@ -14,10 +14,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -39,7 +41,8 @@ type Client struct {
 	// idle is the no-progress deadline applied to the payload copy (see
 	// copyNIdle): the transfer aborts only after this long with zero bytes
 	// moving, never on total duration. Defaults to DefaultIdleTimeout.
-	idle time.Duration
+	idle         time.Duration
+	copied, size atomic.Int64
 }
 
 // SetIdleTimeout overrides the payload copy's no-progress deadline. A value
@@ -162,7 +165,7 @@ func (c *Client) Download(remotePath, localPath string) error {
 		return closeErr
 	}
 
-	if _, err := copyNIdle(f, c.reader, hdr.Size, c.conn, c.idle); err != nil {
+	if _, err := c.copyPayload(f, c.reader, hdr.Size); err != nil {
 		_ = cleanup(false) //nolint:errcheck
 		return fmt.Errorf("dmsgscp: read payload: %w", err)
 	}
@@ -236,7 +239,7 @@ func (c *Client) Upload(localPath, remotePath string) error {
 	}
 	defer f.Close() //nolint:errcheck
 
-	if _, err := copyNIdle(c.conn, f, info.Size(), c.conn, c.idle); err != nil {
+	if _, err := c.copyPayload(c.conn, f, info.Size()); err != nil {
 		return fmt.Errorf("dmsgscp: write payload: %w", err)
 	}
 
@@ -254,4 +257,27 @@ func (c *Client) Upload(localPath, remotePath string) error {
 	}
 
 	return nil
+}
+
+// Progress returns the payload bytes copied so far and the file size. The size
+// is 0 until the payload starts.
+func (c *Client) Progress() (copied, size int64) {
+	return c.copied.Load(), c.size.Load()
+}
+
+func (c *Client) copyPayload(dst io.Writer, src io.Reader, size int64) (int64, error) {
+	c.size.Store(size)
+	return copyNIdle(copiedCounter{dst, &c.copied}, src, size, c.conn, c.idle)
+}
+
+// copiedCounter adds the bytes written to w to n.
+type copiedCounter struct {
+	w io.Writer
+	n *atomic.Int64
+}
+
+func (c copiedCounter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n.Add(int64(n))
+	return n, err
 }

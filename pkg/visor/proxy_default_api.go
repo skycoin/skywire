@@ -821,6 +821,10 @@ func (proxyDefaultAPI) VisorSCP(_ visorapi.VisorSCPRequest) error {
 	return ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) VisorSCPProgress(_ string) (*visorapi.VisorSCPTransferred, error) {
+	return nil, ErrProxyNotSupported
+}
+
 func (proxyDefaultAPI) VisorSCPCancel(_ string) error {
 	return ErrProxyNotSupported
 }

@@ -121,6 +121,8 @@ random PK each invocation and the host will reject you unless its
 whitelist has been wide-opened. Identity only matters for the
 standalone dmsg path; the VisorSCP RPC uses the visor's own PK.
 
+In a terminal, the percent, speed and time left show while it copies.
+
 Ctrl-C stops the copy, also when the visor does the copying. An
 interrupted download leaves no partial file.`,
 	Args:                  cobra.ExactArgs(2),
@@ -245,15 +247,23 @@ interrupted download leaves no partial file.`,
 		defer c.Close() //nolint:errcheck
 		c.SetIdleTimeout(scpTimeout)
 		defer c.CloseOnDone(ctx)()
+		stopProgress := scpProgressStart(func() (int64, int64, error) {
+			copied, size := c.Progress()
+			return copied, size, nil
+		})
 
 		switch direction {
 		case scpDirDownload:
-			if err := c.Download(remotePath, localPath); err != nil {
+			err := c.Download(remotePath, localPath)
+			stopProgress()
+			if err != nil {
 				return err
 			}
 			cmdutil.Eprintf("downloaded %s:%s -> %s\n", peerPK, remotePath, localPath)
 		case scpDirUpload:
-			if err := c.Upload(localPath, remotePath); err != nil {
+			err := c.Upload(localPath, remotePath)
+			stopProgress()
+			if err != nil {
 				return err
 			}
 			cmdutil.Eprintf("uploaded %s -> %s:%s\n", localPath, peerPK, remotePath)
@@ -315,7 +325,16 @@ func runVisorSCP(transport string, peerPK cipher.PubKey, direction scpDirection,
 	}
 	ctx, cancel := cmdutil.SignalContext(cmd.Context(), nil)
 	defer cancel()
-	if err := visorSCPInterruptible(ctx, rc, req); err != nil {
+	stopProgress := scpProgressStart(func() (int64, int64, error) {
+		p, err := rc.VisorSCPProgress(req.ID)
+		if err != nil {
+			return 0, 0, err
+		}
+		return p.Copied, p.Size, nil
+	})
+	err = visorSCPInterruptible(ctx, rc, req)
+	stopProgress()
+	if err != nil {
 		return fmt.Errorf("VisorSCP (%s): %w", transport, err)
 	}
 	switch direction {

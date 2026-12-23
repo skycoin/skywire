@@ -116,6 +116,17 @@ func (r *RPC) VisorSCPCancel(id *string, out *bool) (err error) {
 	return nil
 }
 
+// VisorSCPProgress returns how far the VisorSCP transfer started with id is.
+func (r *RPC) VisorSCPProgress(id *string, out *visorapi.VisorSCPTransferred) (err error) {
+	defer rpcutil.LogCall(r.log, "VisorSCPProgress", id)(out, &err)
+	p, err := r.visor.VisorSCPProgress(*id)
+	if err != nil {
+		return err
+	}
+	*out = *p
+	return nil
+}
+
 // VisorCat opens or accepts a peer stream over the chosen transport
 // and bridges it to a 127.0.0.1 loopback the CLI dials to splice
 // stdio. See api_visor_cat.go.

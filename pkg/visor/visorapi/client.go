@@ -1653,6 +1653,12 @@ func (rc *rpcClient) VisorSCPCancel(id string) error {
 	return rc.Call("VisorSCPCancel", &id, &ok)
 }
 
+// VisorSCPProgress returns how far the VisorSCP transfer started with id is.
+func (rc *rpcClient) VisorSCPProgress(id string) (*VisorSCPTransferred, error) {
+	var out VisorSCPTransferred
+	return &out, rc.Call("VisorSCPProgress", &id, &out)
+}
+
 // VisorCat asks the visor to open or accept a peer stream over the
 // chosen transport and bridge it to a 127.0.0.1 loopback the CLI
 // can dial. See api_visor_cat.go for the splice contract.

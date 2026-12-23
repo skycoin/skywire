@@ -31,7 +31,7 @@ var (
 	ErrNotFound = errors.New("not found")
 )
 
-//go:generate go run ../../internal/rpcgen -type RPC=registerVisorRPC,TPSRPCGateway=registerTPSRPCGateway,RPC=registerVisorRPCRestricted:skip=AddApp;HVAddApp;RegisterApp;SetAppArgs;SetAppEnv;SetAppEnvBatch;SetAppEnvFull;DoCustomSetting;SetConfigFields;SetRuntimeConfig;GetRuntimeConfig;SetHypervisorPassword;SetHypervisorPasswordForce;SetHypervisorAuth;SetSkychatPassword;ClearSkychatPassword;AddHypervisor;RemoveHypervisor;RemoveAllHypervisors;ApproveHypervisor;EnableHypervisor;DisableHypervisor;EnableHypervisorUI;DisableHypervisorUI;SetRewardAddress;SetSingleRewardAddress;DeleteRewardAddress;HVSetRewardAddress;HVSetSingleRewardAddress;NewPairCode;DmsgPtyExec;VisorSCP;VisorSCPCancel;PtyWhitelistEdit;AddPtyWhitelist;SetSkyenv -o rpc_register.go
+//go:generate go run ../../internal/rpcgen -type RPC=registerVisorRPC,TPSRPCGateway=registerTPSRPCGateway,RPC=registerVisorRPCRestricted:skip=AddApp;HVAddApp;RegisterApp;SetAppArgs;SetAppEnv;SetAppEnvBatch;SetAppEnvFull;DoCustomSetting;SetConfigFields;SetRuntimeConfig;GetRuntimeConfig;SetHypervisorPassword;SetHypervisorPasswordForce;SetHypervisorAuth;SetSkychatPassword;ClearSkychatPassword;AddHypervisor;RemoveHypervisor;RemoveAllHypervisors;ApproveHypervisor;EnableHypervisor;DisableHypervisor;EnableHypervisorUI;DisableHypervisorUI;SetRewardAddress;SetSingleRewardAddress;DeleteRewardAddress;HVSetRewardAddress;HVSetSingleRewardAddress;NewPairCode;DmsgPtyExec;VisorSCP;VisorSCPCancel;VisorSCPProgress;PtyWhitelistEdit;AddPtyWhitelist;SetSkyenv -o rpc_register.go
 
 type RPC struct {
 	visor visorapi.API
