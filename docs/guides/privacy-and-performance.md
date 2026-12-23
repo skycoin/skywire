@@ -155,7 +155,7 @@ Combine the levers:
 4. **Route with depth + spread + rotation.** For any app traffic, use
    `--min-hops 4` (or 5) with `--tunnels 4` and a rotating routing policy, so the
    full traffic is never on one path and the path set changes over time —
-   defeating traffic correlation.
+   making traffic correlation much harder.
 5. **Rotate exits.** When using a skysocks exit for clearnet, change the exit
    node intermittently.
 
@@ -170,10 +170,15 @@ Combine the levers:
 The strongest posture treats even the visor's own dmsg control connection as
 something to anonymize. A dmsg client can be pointed at a dmsg server *through a
 visor's skysocks-client* — so the dmsg server sees the skysocks exit's IP, not
-the client's. With a sufficiently deep, multiplexed, rotating route to the exit
-(4–5 hops), traffic correlation back to the origin is not feasible, and the exit
-can be rotated intermittently. This is the logical end state of the recipe above
-and is an active area of work.
+the client's. The exit can also be rotated intermittently. This is the logical
+end state of the recipe above and is an active area of work.
+
+With a deep (4–5 hops), multiplexed, rotating route over transports that many
+users share, correlating traffic back to the origin is very hard for anyone who
+sees only part of the network. The route setup node builds the route, so the
+visors in the middle do not learn who asked for it. That makes the setup node a
+trusted service, since it knows the full route. As with other low-latency
+networks, this does not protect against someone who can watch both ends.
 
 ## A note on asymmetric routing
 
