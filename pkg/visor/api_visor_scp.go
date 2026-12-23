@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
@@ -32,6 +33,8 @@ import (
 // well-routed transport without being so generous that a wedged
 // stream sits forever.
 const visorSCPDefaultTimeout = 5 * time.Minute
+
+var errVisorSCPCanceled = errors.New("VisorSCP: transfer canceled")
 
 // VisorSCP runs a dmsgscp transfer to req.RemotePK:req.Port over
 // req.Transport ("dmsg" or "skynet"), uploading or downloading per
@@ -74,13 +77,17 @@ func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
 	if timeout <= 0 {
 		timeout = visorSCPDefaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	transferCtx, transferCancel := context.WithCancel(context.Background())
+	defer transferCancel()
+	forget, err := v.scpTransfers.add(req.ID, transferCancel)
+	if err != nil {
+		return err
+	}
+	defer forget()
+	ctx, cancel := context.WithTimeout(transferCtx, timeout)
 	defer cancel()
 
-	var (
-		conn net.Conn
-		err  error
-	)
+	var conn net.Conn
 	switch transport {
 	case visorapi.VisorSCPTransportDmsg:
 		conn, err = v.dialSCPDmsg(ctx, req.RemotePK, req.Port)
@@ -97,21 +104,72 @@ func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
 			transport, visorapi.VisorSCPTransportDmsg, visorapi.VisorSCPTransportSkynet, visorapi.VisorSCPTransportAuto)
 	}
 	if err != nil {
+		if transferCtx.Err() != nil {
+			return errVisorSCPCanceled
+		}
 		return fmt.Errorf("VisorSCP: dial %s %s:%d: %w",
 			transport, req.RemotePK, req.Port, err)
 	}
-	client := dmsgscp.NewClient(conn, req.RemotePK)
-	client.SetIdleTimeout(timeout)
-	defer client.Close() //nolint:errcheck,gosec
+	return scpTransferRun(transferCtx, conn, req, timeout)
+}
 
-	switch req.Direction {
-	case visorapi.VisorSCPUpload:
-		return client.Upload(req.LocalPath, req.RemotePath)
-	case visorapi.VisorSCPDownload:
-		return client.Download(req.RemotePath, req.LocalPath)
+// scpTransfers holds the cancel of each running VisorSCP transfer, by ID.
+type scpTransfers struct {
+	mu     sync.Mutex
+	cancel map[string]context.CancelFunc
+}
+
+// add registers a transfer and returns the func that forgets it.
+func (s *scpTransfers) add(id string, cancel context.CancelFunc) (func(), error) {
+	if id == "" {
+		return func() {}, nil
 	}
-	// Unreachable — direction validated above.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.cancel[id]; ok {
+		return nil, fmt.Errorf("VisorSCP: transfer %q is already running", id)
+	}
+	if s.cancel == nil {
+		s.cancel = map[string]context.CancelFunc{}
+	}
+	s.cancel[id] = cancel
+	return func() {
+		s.mu.Lock()
+		delete(s.cancel, id)
+		s.mu.Unlock()
+	}, nil
+}
+
+// VisorSCPCancel stops the transfer VisorSCP runs under id. VisorSCP then
+// returns an error to its own caller, and a partial download is removed.
+func (v *Visor) VisorSCPCancel(id string) error {
+	v.scpTransfers.mu.Lock()
+	cancel := v.scpTransfers.cancel[id]
+	v.scpTransfers.mu.Unlock()
+	if cancel == nil {
+		return fmt.Errorf("VisorSCPCancel: no running transfer %q", id)
+	}
+	cancel()
 	return nil
+}
+
+// scpTransferRun copies over conn until it is done or ctx ends.
+func scpTransferRun(ctx context.Context, conn net.Conn, req visorapi.VisorSCPRequest, idle time.Duration) error {
+	client := dmsgscp.NewClient(conn, req.RemotePK)
+	client.SetIdleTimeout(idle)
+	defer client.Close() //nolint:errcheck,gosec
+	defer client.CloseOnDone(ctx)()
+
+	var err error
+	if req.Direction == visorapi.VisorSCPUpload {
+		err = client.Upload(req.LocalPath, req.RemotePath)
+	} else {
+		err = client.Download(req.RemotePath, req.LocalPath)
+	}
+	if err != nil && ctx.Err() != nil {
+		return errVisorSCPCanceled
+	}
+	return err
 }
 
 // dialSCPDmsg opens a dmsg.Stream to (rPK:port). Reuses the visor's

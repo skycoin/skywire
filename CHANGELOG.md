@@ -8,6 +8,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+Ctrl+C on `skywire cli dmsg scp` stops the copy. The visor used to keep
+copying after the command had ended.
+
 In Termux without root, `pty fs mount` and SkyDNS now say that Android
 does not allow them there and name what works instead.
 

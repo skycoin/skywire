@@ -1307,6 +1307,11 @@ func (mc *mockRPCClient) VisorSCP(_ VisorSCPRequest) error {
 	return nil
 }
 
+// VisorSCPCancel implements API.
+func (mc *mockRPCClient) VisorSCPCancel(_ string) error {
+	return nil
+}
+
 // VisorCat implements API.
 func (mc *mockRPCClient) VisorCat(_ VisorCatRequest) (*VisorCatResponse, error) {
 	return &VisorCatResponse{LocalAddr: "127.0.0.1:0"}, nil

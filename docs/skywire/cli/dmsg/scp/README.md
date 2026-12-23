@@ -44,6 +44,9 @@ random PK each invocation and the host will reject you unless its
 whitelist has been wide-opened. Identity only matters for the
 standalone dmsg path; the VisorSCP RPC uses the visor's own PK.
 
+Ctrl-C stops the copy, also when the visor does the copying. An
+interrupted download leaves no partial file.
+
 ## Usage
 
 ```

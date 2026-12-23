@@ -821,6 +821,10 @@ func (proxyDefaultAPI) VisorSCP(_ visorapi.VisorSCPRequest) error {
 	return ErrProxyNotSupported
 }
 
+func (proxyDefaultAPI) VisorSCPCancel(_ string) error {
+	return ErrProxyNotSupported
+}
+
 func (proxyDefaultAPI) VisorCat(_ visorapi.VisorCatRequest) (*visorapi.VisorCatResponse, error) {
 	return nil, ErrProxyNotSupported
 }

@@ -106,6 +106,16 @@ func (r *RPC) VisorSCP(req *visorapi.VisorSCPRequest, out *bool) (err error) {
 	return nil
 }
 
+// VisorSCPCancel stops the VisorSCP transfer that was started with id.
+func (r *RPC) VisorSCPCancel(id *string, out *bool) (err error) {
+	defer rpcutil.LogCall(r.log, "VisorSCPCancel", id)(out, &err)
+	if err := r.visor.VisorSCPCancel(*id); err != nil {
+		return err
+	}
+	*out = true
+	return nil
+}
+
 // VisorCat opens or accepts a peer stream over the chosen transport
 // and bridges it to a 127.0.0.1 loopback the CLI dials to splice
 // stdio. See api_visor_cat.go.
