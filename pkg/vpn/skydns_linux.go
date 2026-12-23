@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skydns"
 	"github.com/skycoin/skywire/pkg/util/osutil"
@@ -29,10 +30,17 @@ const (
 	skyDNSResolvCheck = 5 * time.Second
 )
 
+// errSkyDNSAndroid is returned in an Android app such as Termux, which may not
+// open a tun device.
+var errSkyDNSAndroid = errors.New("skydns: Android does not let Termux create a network tunnel without root; use the Skywire Android app, or run 'skywire cli resolver up' and set the SOCKS5 proxy it shows in the browser")
+
 // RunSkyDNS serves SkyDNS on a tunnel of its own until ctx ends. Only
 // skydns.Range is routed into it. The host asks it for .dmsg and .skynet names
 // through systemd-resolved where that runs, and through resolv.conf otherwise.
 func RunSkyDNS(ctx context.Context, cfg SkyDNSConfig) error {
+	if androidenv.AppSandboxed() {
+		return errSkyDNSAndroid
+	}
 	log := cfg.Log
 	if log == nil {
 		log = logging.StandardLogger()

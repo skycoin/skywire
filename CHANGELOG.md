@@ -8,6 +8,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+In Termux without root, `pty fs mount` and SkyDNS now say that Android
+does not allow them there and name what works instead.
+
 ## 1.3.135
 
 Operators: a forwarded port whose dmsg switch was turned off, or a

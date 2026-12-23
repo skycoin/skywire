@@ -32,6 +32,12 @@ func Detected() bool {
 	return detected
 }
 
+// AppSandboxed reports whether the process runs on Android without root, as
+// in Termux. Android then allows it neither a tun device nor a FUSE mount.
+func AppSandboxed() bool {
+	return Detected() && os.Geteuid() != 0
+}
+
 func detect(goos string, getenv func(string) string, exists func(string) bool) bool {
 	if goos == "android" {
 		return true
