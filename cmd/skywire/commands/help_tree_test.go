@@ -65,6 +65,7 @@ func TestHelpDoesNotCaptureAnArgument(t *testing.T) {
 	flags.InstallHelpTree(RootCmd)
 
 	known := map[string]bool{
+		"skywire cli cat":            true, // <pk>:<port>
 		"skywire cli dmsg cat":       true, // <pk>:<port>
 		"skywire cli dmsg iperf":     true, // <pk>:<port>
 		"skywire cli got":            true, // URL

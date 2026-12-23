@@ -84,8 +84,8 @@ real work.
 
 ```
 skywire dmsg curl dmsg://<pk>:80/health          # HTTP over dmsg
-skywire cli dmsg cat <pk>:<port>                 # netcat over the mesh
-skywire cli dmsg scp <pk>:/remote/file ./local   # file copy (dmsgscp host, port 23)
+skywire cli cat <pk>:<port>                      # netcat over the mesh
+skywire cli scp <pk>:/remote/file ./local        # file copy (dmsgscp host, port 23)
 skywire cli dmsg iperf <pk>:<port> -d 10s        # throughput measurement
 skywire cli dmsg probe <pk> --ports 22,80,136    # listener reachability sweep
 ```
@@ -96,11 +96,11 @@ skywire cli dmsg probe <pk> --ports 22,80,136    # listener reachability sweep
 
 ## Skynet first, dmsg as the fallback
 
-`skywire cli pty start <pk>`, `pty exec`, `dmsg scp` and `dmsg cat` reach
+`skywire cli pty start <pk>`, `pty exec`, `scp` and `cat` reach
 the peer through the local visor. The visor tries a skynet route first,
 and when none comes up within 5 seconds it uses dmsg, so a peer without
 skynet is not slower to reach than before. The visor log says `Using
-dmsg for this pty` (or scp, or cat) when it falls back, and `dmsg cat
+dmsg for this pty` (or scp, or cat) when it falls back, and `cat
 --verbose` prints the path. `--transport skynet` or `--transport dmsg`
 uses one path only.
 

@@ -1,5 +1,5 @@
 // Package clidmsg cmd/skywire-cli/commands/dmsg/scp.go c4-vis-cli
-// `skywire cli dmsg scp` subcommand. Drives the dmsgscp client
+// `skywire cli scp` subcommand. Drives the dmsgscp client
 // against either a peer's dmsgscp Host or the local visor's
 // (loopback over its own dmsg PK).
 //
@@ -53,7 +53,7 @@ const (
 	scpTransportSkynet = "skynet"
 )
 
-func init() {
+func scpFlagsAdd(scpCmd *cobra.Command) {
 	scpCmd.Flags().SortFlags = false
 	scpCmd.Flags().VarP(&sk, "sk", "s",
 		"secret key for the standalone dmsg client (random if unset)")
@@ -76,16 +76,23 @@ func init() {
 	}
 }
 
-var scpCmd = &cobra.Command{
-	Use:   "scp <src> <dst>",
-	Short: "Copy a file between this host and a remote visor over dmsg",
-	Long: `DMSG scp — copy a single file between this machine and a remote
+// ScpCmd is `skywire cli scp`. scpDmsgCmd is its older name, `skywire cli dmsg scp`.
+var (
+	ScpCmd     = scpCmdBuild("Copy a file between this host and a remote visor")
+	scpDmsgCmd = scpCmdBuild("Copy a file to or from a visor (same as `cli scp`)")
+)
+
+func scpCmdBuild(short string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "scp <src> <dst>",
+		Short: short,
+		Long: `scp — copy a single file between this machine and a remote
 visor's dmsgscp Host. Exactly one of <src>/<dst> must carry a
 ` + "`PK:path`" + ` prefix (66-char hex public key + colon + path).
 
 Examples:
-  skywire cli dmsg scp ./local.bin <pk>:remote.bin       (upload)
-  skywire cli dmsg scp <pk>:remote.bin ./local.bin       (download)
+  skywire cli scp ./local.bin <pk>:remote.bin       (upload)
+  skywire cli scp <pk>:remote.bin ./local.bin       (download)
 
 The remote path is interpreted relative to the host's configured
 rootDir — absolute paths and ` + "`..`" + ` are rejected by the wire
@@ -111,8 +118,8 @@ Transport selection (--transport):
 
 Target grammar — the PK-bearing arg may also carry a scheme, which
 selects the transport (and must agree with an explicit --transport):
-  skywire cli dmsg scp ./f skynet://<pk>:remote.bin   (upload over skynet)
-  skywire cli dmsg scp dmsg://<pk>:remote.bin ./f     (download over dmsg)
+  skywire cli scp ./f skynet://<pk>:remote.bin   (upload over skynet)
+  skywire cli scp dmsg://<pk>:remote.bin ./f     (download over dmsg)
 A bare <pk>:path keeps using --transport.
 
 Identity: --sk gives the standalone dmsg client a stable PK so the
@@ -125,151 +132,152 @@ In a terminal, the percent, speed and time left show while it copies.
 
 Ctrl-C stops the copy, also when the visor does the copying. An
 interrupted download leaves no partial file.`,
-	Args:                  cobra.ExactArgs(2),
-	SilenceErrors:         true,
-	SilenceUsage:          true,
-	DisableSuggestions:    true,
-	DisableFlagsInUseLine: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		log := logging.MustGetLogger("dmsg-scp")
-		if logLvl != "" {
-			if lvl, err := logging.LevelFromString(logLvl); err == nil {
-				logging.SetLevel(lvl)
+		Args:                  cobra.ExactArgs(2),
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+		DisableSuggestions:    true,
+		DisableFlagsInUseLine: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			log := logging.MustGetLogger("dmsg-scp")
+			if logLvl != "" {
+				if lvl, err := logging.LevelFromString(logLvl); err == nil {
+					logging.SetLevel(lvl)
+				}
 			}
-		}
 
-		// A `<scheme>://` prefix may ride on whichever arg carries the
-		// PK (e.g. skynet://<pk>:remote.bin). Strip it before classify;
-		// the scheme selects the transport (subject to --transport
-		// precedence). A bare <pk>:path is untouched.
-		srcScheme, srcRest := internal.SplitTargetScheme(args[0])
-		dstScheme, dstRest := internal.SplitTargetScheme(args[1])
+			// A `<scheme>://` prefix may ride on whichever arg carries the
+			// PK (e.g. skynet://<pk>:remote.bin). Strip it before classify;
+			// the scheme selects the transport (subject to --transport
+			// precedence). A bare <pk>:path is untouched.
+			srcScheme, srcRest := internal.SplitTargetScheme(args[0])
+			dstScheme, dstRest := internal.SplitTargetScheme(args[1])
 
-		direction, peerPK, remotePath, localPath, err := classifyArgs(srcRest, dstRest)
-		if err != nil {
-			return err
-		}
-
-		// The transport scheme lives on the PK-bearing side.
-		targetScheme := dstScheme
-		if direction == scpDirDownload {
-			targetScheme = srcScheme
-		}
-		eff, err := internal.ResolveTransport(scpTransport, cmd.Flags().Changed("transport"), targetScheme)
-		if err != nil {
-			return fmt.Errorf("dmsg scp: %w", err)
-		}
-
-		switch eff {
-		case scpTransportAuto, scpTransportDmsg, scpTransportSkynet:
-		case internal.TransportTCP:
-			return fmt.Errorf("dmsg scp: --transport tcp not supported yet (no dmsgscp TCP host); use dmsg|skynet|auto")
-		default:
-			return fmt.Errorf("dmsg scp: bad --transport %q (want auto|dmsg|skynet)", eff)
-		}
-
-		// The standalone-dmsg path is taken explicitly via --standalone
-		// or implicitly via --transport dmsg; auto (without --standalone)
-		// prefers the visor RPC and only falls back to standalone.
-		standalonePath := scpStandalone || eff == scpTransportDmsg
-
-		// --visor-key is honest about scp's identity model: via-visor
-		// transports run under the visor's own key; the standalone dmsg
-		// path uses --sk (a second client on the visor's PK would collide
-		// in dmsg discovery). Only act when the user set it explicitly.
-		if cmd.Flags().Changed("visor-key") {
-			if scpVisorKey && standalonePath {
-				return fmt.Errorf("dmsg scp: --standalone / --transport dmsg cannot borrow the visor key (dmsg discovery collision); it uses --sk / a random identity")
-			}
-			if !scpVisorKey && !standalonePath {
-				return fmt.Errorf("dmsg scp: --visor-key=false has no effect on the via-visor transports; use --standalone --sk <sk> for a separate identity")
-			}
-		}
-
-		// Skynet path requires the visor (CLI has no appnet runtime) and
-		// has no standalone form.
-		if eff == scpTransportSkynet {
-			if scpStandalone {
-				return fmt.Errorf("dmsg scp: --standalone is dmsg-only; skynet requires the local visor")
-			}
-			return runVisorSCP(visorapi.VisorSCPTransportSkynet, peerPK, direction, localPath, remotePath, cmd)
-		}
-
-		// Auto path (without --standalone): try the visor's RPC first.
-		// The visor's own PK is stable + already on the peer's whitelist,
-		// so we save the operator from threading --sk. Fall back to
-		// standalone dmsg when --rpc is unreachable (typical for an
-		// operator running the CLI on a host without a local visor).
-		if eff == scpTransportAuto && !scpStandalone {
-			err := runVisorSCP(visorapi.VisorSCPTransportAuto, peerPK, direction, localPath, remotePath, cmd)
-			if visorLacksAuto(err) {
-				err = runVisorSCP(visorapi.VisorSCPTransportDmsg, peerPK, direction, localPath, remotePath, cmd)
-			}
-			if err == nil {
-				return nil
-			}
-			if !visorUnreachable(err) {
-				// The visor answered, so its key is the one the peer whitelists.
-				// A throwaway key would only be refused, and would hide this error.
-				return err
-			}
-			log.WithError(err).Debug("No visor on --rpc; falling back to standalone dmsg")
-		}
-
-		// Standalone dmsg path — the CLI bootstraps its own
-		// dmsg.Client and dials peer:port directly.
-		// The signal context is long-lived (no total deadline): the dmsg client
-		// bootstrapped below rides it, and capping it would cap the whole
-		// transfer. Dial gets its own bounded context; the payload is governed by
-		// the client's idle (no-progress) timeout, so a large but progressing
-		// transfer is never cut off.
-		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
-		defer cancel()
-
-		myPK, mySK := resolveChatIdentity(sk)
-		if !cmd.Flags().Changed("sk") && os.Getenv("DMSG_SK") == "" {
-			cmdutil.Eprintf("WARN: ephemeral identity. Your PK is %s — the host's whitelist must accept this PK or the transfer will be rejected. Use --sk / DMSG_SK= for a stable identity.\n\n",
-				myPK)
-		}
-
-		dmsgC, closeDmsg, err := startDmsgClient(ctx, log, myPK, mySK)
-		if err != nil {
-			return fmt.Errorf("dmsg client: %w", err)
-		}
-		defer closeDmsg()
-
-		dialCtx, dialCancel := context.WithTimeout(ctx, scpTimeout)
-		c, err := dmsgscp.Dial(dialCtx, dmsgC, peerPK, scpPort)
-		dialCancel()
-		if err != nil {
-			return err
-		}
-		defer c.Close() //nolint:errcheck
-		c.SetIdleTimeout(scpTimeout)
-		defer c.CloseOnDone(ctx)()
-		stopProgress := scpProgressStart(func() (int64, int64, error) {
-			copied, size := c.Progress()
-			return copied, size, nil
-		})
-
-		switch direction {
-		case scpDirDownload:
-			err := c.Download(remotePath, localPath)
-			stopProgress()
+			direction, peerPK, remotePath, localPath, err := classifyArgs(srcRest, dstRest)
 			if err != nil {
 				return err
 			}
-			cmdutil.Eprintf("downloaded %s:%s -> %s\n", peerPK, remotePath, localPath)
-		case scpDirUpload:
-			err := c.Upload(localPath, remotePath)
-			stopProgress()
+
+			// The transport scheme lives on the PK-bearing side.
+			targetScheme := dstScheme
+			if direction == scpDirDownload {
+				targetScheme = srcScheme
+			}
+			eff, err := internal.ResolveTransport(scpTransport, cmd.Flags().Changed("transport"), targetScheme)
+			if err != nil {
+				return fmt.Errorf("scp: %w", err)
+			}
+
+			switch eff {
+			case scpTransportAuto, scpTransportDmsg, scpTransportSkynet:
+			case internal.TransportTCP:
+				return fmt.Errorf("scp: --transport tcp not supported yet (no dmsgscp TCP host); use dmsg|skynet|auto")
+			default:
+				return fmt.Errorf("scp: bad --transport %q (want auto|dmsg|skynet)", eff)
+			}
+
+			// The standalone-dmsg path is taken explicitly via --standalone
+			// or implicitly via --transport dmsg; auto (without --standalone)
+			// prefers the visor RPC and only falls back to standalone.
+			standalonePath := scpStandalone || eff == scpTransportDmsg
+
+			// --visor-key is honest about scp's identity model: via-visor
+			// transports run under the visor's own key; the standalone dmsg
+			// path uses --sk (a second client on the visor's PK would collide
+			// in dmsg discovery). Only act when the user set it explicitly.
+			if cmd.Flags().Changed("visor-key") {
+				if scpVisorKey && standalonePath {
+					return fmt.Errorf("scp: --standalone / --transport dmsg cannot borrow the visor key (dmsg discovery collision); it uses --sk / a random identity")
+				}
+				if !scpVisorKey && !standalonePath {
+					return fmt.Errorf("scp: --visor-key=false has no effect on the via-visor transports; use --standalone --sk <sk> for a separate identity")
+				}
+			}
+
+			// Skynet path requires the visor (CLI has no appnet runtime) and
+			// has no standalone form.
+			if eff == scpTransportSkynet {
+				if scpStandalone {
+					return fmt.Errorf("scp: --standalone is dmsg-only; skynet requires the local visor")
+				}
+				return runVisorSCP(visorapi.VisorSCPTransportSkynet, peerPK, direction, localPath, remotePath, cmd)
+			}
+
+			// Auto path (without --standalone): try the visor's RPC first.
+			// The visor's own PK is stable + already on the peer's whitelist,
+			// so we save the operator from threading --sk. Fall back to
+			// standalone dmsg when --rpc is unreachable (typical for an
+			// operator running the CLI on a host without a local visor).
+			if eff == scpTransportAuto && !scpStandalone {
+				err := runVisorSCP(visorapi.VisorSCPTransportAuto, peerPK, direction, localPath, remotePath, cmd)
+				if visorLacksAuto(err) {
+					err = runVisorSCP(visorapi.VisorSCPTransportDmsg, peerPK, direction, localPath, remotePath, cmd)
+				}
+				if err == nil {
+					return nil
+				}
+				if !visorUnreachable(err) {
+					// The visor answered, so its key is the one the peer whitelists.
+					// A throwaway key would only be refused, and would hide this error.
+					return err
+				}
+				log.WithError(err).Debug("No visor on --rpc; falling back to standalone dmsg")
+			}
+
+			// Standalone dmsg path — the CLI bootstraps its own
+			// dmsg.Client and dials peer:port directly.
+			// The signal context is long-lived (no total deadline): the dmsg client
+			// bootstrapped below rides it, and capping it would cap the whole
+			// transfer. Dial gets its own bounded context; the payload is governed by
+			// the client's idle (no-progress) timeout, so a large but progressing
+			// transfer is never cut off.
+			ctx, cancel := cmdutil.SignalContext(context.Background(), log)
+			defer cancel()
+
+			myPK, mySK := resolveChatIdentity(sk)
+			if !cmd.Flags().Changed("sk") && os.Getenv("DMSG_SK") == "" {
+				cmdutil.Eprintf("WARN: ephemeral identity. Your PK is %s — the host's whitelist must accept this PK or the transfer will be rejected. Use --sk / DMSG_SK= for a stable identity.\n\n",
+					myPK)
+			}
+
+			dmsgC, closeDmsg, err := startDmsgClient(ctx, log, myPK, mySK)
+			if err != nil {
+				return fmt.Errorf("dmsg client: %w", err)
+			}
+			defer closeDmsg()
+
+			dialCtx, dialCancel := context.WithTimeout(ctx, scpTimeout)
+			c, err := dmsgscp.Dial(dialCtx, dmsgC, peerPK, scpPort)
+			dialCancel()
 			if err != nil {
 				return err
 			}
-			cmdutil.Eprintf("uploaded %s -> %s:%s\n", localPath, peerPK, remotePath)
-		}
-		return nil
-	},
+			defer c.Close() //nolint:errcheck
+			c.SetIdleTimeout(scpTimeout)
+			defer c.CloseOnDone(ctx)()
+			stopProgress := scpProgressStart(func() (int64, int64, error) {
+				copied, size := c.Progress()
+				return copied, size, nil
+			})
+
+			switch direction {
+			case scpDirDownload:
+				err := c.Download(remotePath, localPath)
+				stopProgress()
+				if err != nil {
+					return err
+				}
+				cmdutil.Eprintf("downloaded %s:%s -> %s\n", peerPK, remotePath, localPath)
+			case scpDirUpload:
+				err := c.Upload(localPath, remotePath)
+				stopProgress()
+				if err != nil {
+					return err
+				}
+				cmdutil.Eprintf("uploaded %s -> %s:%s\n", localPath, peerPK, remotePath)
+			}
+			return nil
+		},
+	}
 }
 
 // runVisorSCP delegates the transfer to the local visor via the
@@ -400,10 +408,10 @@ func classifyArgs(src, dst string) (scpDirection, cipher.PubKey, string, string,
 	switch {
 	case srcHasPK && dstHasPK:
 		return 0, cipher.PubKey{}, "", "",
-			errors.New("dmsg scp: only one of <src>/<dst> may carry a PK: prefix")
+			errors.New("scp: only one of <src>/<dst> may carry a PK: prefix")
 	case !srcHasPK && !dstHasPK:
 		return 0, cipher.PubKey{}, "", "",
-			errors.New("dmsg scp: exactly one of <src>/<dst> must carry a PK: prefix")
+			errors.New("scp: exactly one of <src>/<dst> must carry a PK: prefix")
 	case srcHasPK:
 		// PK on src = download.
 		return scpDirDownload, srcPK, srcPath, dst, nil

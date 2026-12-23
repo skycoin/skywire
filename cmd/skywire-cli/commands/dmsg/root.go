@@ -34,8 +34,8 @@ These commands fall into three families:
   ride a local visor's sessions while keeping that identity)
     attach        inspect the local visor's dmsg relay acceptor
     curl          fetch data over dmsg (HTTP-over-dmsg)
-    cat           splice stdio with a peer over dmsg or skynet
-    scp           copy a file to/from a remote visor's dmsgscp host
+    cat           older name of 'skywire cli cat'
+    scp           older name of 'skywire cli scp'
     iperf         bulk throughput / RTT measurement over a stream
     chat          interactive 1:1 chat over dmsg
     probe         test a remote port's reachability
@@ -49,11 +49,18 @@ visor terminals live under 'skywire cli pty' (formerly 'dmsg pty').`,
 func init() {
 	// PtyCmd's subcommands are re-parented onto `cli pty` (see the pty
 	// package); they are no longer registered under `cli dmsg`.
+	// Both names of a command share their flag variables.
+	for _, c := range []*cobra.Command{ScpCmd, scpDmsgCmd} {
+		scpFlagsAdd(c)
+	}
+	for _, c := range []*cobra.Command{CatCmd, catDmsgCmd} {
+		catFlagsAdd(c)
+	}
 	RootCmd.AddCommand(
 		curlCmd,
 		chatCmd,
-		scpCmd,
-		catCmd,
+		scpDmsgCmd,
+		catDmsgCmd,
 		iperfCmd,
 	)
 }

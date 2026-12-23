@@ -8,30 +8,41 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
-Ctrl+C on `skywire cli dmsg scp` stops the copy. The visor used to keep
-copying after the command had ended.
+## 1.3.136
 
-`skywire cli dmsg scp` shows the percent, speed and time left while it
-copies. The visor must be updated too, as it does the copying.
+`skywire cli scp` and `skywire cli cat` are the new names of `cli dmsg scp`
+and `cli dmsg cat`. Both use skynet first and dmsg second, so the old names
+said too little. The old names keep working (#6772).
 
-`skywire cli dmsg scp` and `skywire cli dmsg cat` look for a device on the
-same local network first and connect to it directly, as `pty` does. They
-could fall back to a slow path through other visors or a dmsg server.
-
-In Termux without root, `pty fs mount` and SkyDNS now say that Android
-does not allow them there and name what works instead.
+They also look for a device on the same local network first and connect to
+it directly, as `pty` does. A copy at home could take a slow path through
+other visors or a dmsg server (#6765). `scp` shows the percent, speed and
+time left (#6769), and Ctrl+C stops the copy (#6764). For these two the
+visor must be updated too, as it does the copying.
 
 `DMSGSERVERS` in skywire.conf lists the only dmsg servers a visor connects
 to. A visor that also has `ARTRANSPORTLIMIT=-1` and `NODIRECTTRANSPORTS=true`
 now refuses direct transports from others, answers no WebRTC offers and asks
-no STUN server for its address. The privacy guide has the steps for a hidden
-service.
+no STUN server for its address (#6768). The privacy guide has the steps for
+a hidden service and says what a rotating route does not hide (#6767).
 
-Esc in the two player Tetris closes the view and the app `cx-tetris` stays
-ready for the next match. It used to stop, so the next connect was refused.
+The Skynet tab lists, adds and edits the named sites on port 80. Changing
+the port 80 website there used to remove them all (#6758). A named site also
+opens through a contact name (#6751). The visor log says who visits
+forwarded ports and sites, with a limit per port (#6757).
 
-`skywire cli util nc` reaches the ports of the tab in the browser visor, and
-its `--raw` gets every key there. It was always refused.
+Two visors can play CX Tetris against each other with the new app
+`cx-tetris` (#6761, #6770). Several CX apps that use the network or files
+run in one visor at the same time (#6752, #6760).
+
+A chat group no longer stays pending after a restart while its messages
+arrive (#6750).
+
+`skywire` inside `skywire sh` sees the variables of that shell, such as
+SKYENV (#6753). `skywire cli util nc` has `--raw` for full screen programs
+and reaches the ports of the tab in the browser visor (#6771). In Termux
+without root, `pty fs mount` and SkyDNS say that Android does not allow them
+there and name what works instead (#6763).
 
 ## 1.3.135
 

@@ -101,6 +101,8 @@ func init() {
 	cliroute.RootCmd.GroupID = groupNet
 	clirg.RootCmd.GroupID = groupNet
 	clidmsg.RootCmd.GroupID = groupNet
+	clidmsg.ScpCmd.GroupID = groupNet
+	clidmsg.CatCmd.GroupID = groupNet
 
 	clisd.RootCmd.GroupID = groupDiscovery
 	climdisc.RootCmd.GroupID = groupDiscovery
@@ -126,6 +128,8 @@ func init() {
 	RootCmd.AddCommand(
 		cliconfig.RootCmd,
 		clidmsg.RootCmd,
+		clidmsg.ScpCmd,
+		clidmsg.CatCmd,
 		clihv.RootCmd,
 		cligotop.RootCmd,
 		clivisor.RootCmd,

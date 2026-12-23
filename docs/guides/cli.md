@@ -104,7 +104,7 @@ For browser access to the same address space, use the
 
 - `skywire cli util nc` — pure-Go netcat (`-l` listen, `-u` UDP, `-z`
   port probe). Plain TCP/UDP only; for mesh streams use
-  `skywire cli dmsg cat`.
+  `skywire cli cat`.
 - `skywire cli util serve <dir>` — static HTTP file server on a random
   localhost port; pair with `skywire cli serve add` to expose it over
   the mesh.

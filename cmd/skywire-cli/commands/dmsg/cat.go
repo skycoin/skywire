@@ -1,14 +1,14 @@
 // Package clidmsg cmd/skywire-cli/commands/dmsg/cat.go c4-vis-cli
-// `skywire cli dmsg cat` and `skywire cli dmsg cat listen`
+// `skywire cli cat` and `skywire cli cat listen`
 // subcommands. Splice stdio with a remote peer over either dmsg or
 // the skywire router.
 //
-// Client form  : `cli dmsg cat <pk>:<port>` — opens a stream, copies
+// Client form  : `cli cat <pk>:<port>` — opens a stream, copies
 //
 //	stdin → stream and stream → stdout, exits when
 //	either side EOFs.
 //
-// Listen form  : `cli dmsg cat listen <port>` — accepts one inbound
+// Listen form  : `cli cat listen <port>` — accepts one inbound
 //
 //	stream (after a whitelist check), then splices
 //	stdio. One-shot by design; multi-conn into the
@@ -55,7 +55,8 @@ const (
 	catTransportSkynet = "skynet"
 )
 
-func init() {
+func catFlagsAdd(catCmd *cobra.Command) {
+	catListenCmd := catListenCmdBuild()
 	catCmd.Flags().SortFlags = false
 	catCmd.Flags().StringVar(&catTransport, "transport", catTransportAuto,
 		"transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet")
@@ -85,16 +86,23 @@ func init() {
 	catCmd.AddCommand(catListenCmd)
 }
 
-var catCmd = &cobra.Command{
-	Use:   "cat <pk>:<port>",
-	Short: "Splice stdio with a remote peer over dmsg or skynet",
-	Long: `DMSG cat — open a stream to a remote peer and splice the
+// CatCmd is `skywire cli cat`. catDmsgCmd is its older name, `skywire cli dmsg cat`.
+var (
+	CatCmd     = catCmdBuild("Splice stdio with a remote peer over skynet or dmsg")
+	catDmsgCmd = catCmdBuild("Splice stdio with a peer (same as `cli cat`)")
+)
+
+func catCmdBuild(short string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "cat <pk>:<port>",
+		Short: short,
+		Long: `cat — open a stream to a remote peer and splice the
 local process's stdio with it. stdin flows to the peer, the peer's
 output flows to stdout. Exits when either side EOFs.
 
 Examples:
-  echo hello | skywire cli dmsg cat <pk>:1234
-  skywire cli dmsg cat <pk>:1234 < payload.bin > response.bin
+  echo hello | skywire cli cat <pk>:1234
+  skywire cli cat <pk>:1234 < payload.bin > response.bin
 
 Transport selection (--transport):
   - auto    (default) the local visor's VisorCat RPC tries skynet
@@ -113,84 +121,86 @@ Identity: --sk gives the standalone dmsg client a stable PK so the
 remote's whitelist can authorize it. Without --sk you get a fresh
 random PK each invocation. Identity only matters for the standalone
 dmsg path; the VisorCat RPC uses the visor's own PK.`,
-	Args:                  cobra.ExactArgs(1),
-	SilenceErrors:         true,
-	SilenceUsage:          true,
-	DisableSuggestions:    true,
-	DisableFlagsInUseLine: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		log := logging.MustGetLogger("dmsg-cat")
-		if logLvl != "" {
-			if lvl, err := logging.LevelFromString(logLvl); err == nil {
-				logging.SetLevel(lvl)
+		Args:                  cobra.ExactArgs(1),
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+		DisableSuggestions:    true,
+		DisableFlagsInUseLine: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			log := logging.MustGetLogger("dmsg-cat")
+			if logLvl != "" {
+				if lvl, err := logging.LevelFromString(logLvl); err == nil {
+					logging.SetLevel(lvl)
+				}
 			}
-		}
 
-		peerPK, port, err := splitPKPort(args[0])
-		if err != nil {
-			return err
-		}
-
-		switch catTransport {
-		case catTransportAuto, catTransportDmsg, catTransportSkynet:
-		default:
-			return fmt.Errorf("dmsg cat: bad --transport %q (want auto|dmsg|skynet)", catTransport)
-		}
-
-		// Skynet path requires the visor — CLI has no appnet runtime.
-		if catTransport == catTransportSkynet {
-			return runVisorCatDial(visorapi.VisorCatTransportSkynet, peerPK, port, cmd)
-		}
-
-		// Auto path: try the visor's RPC first. The visor's own PK is
-		// stable + already on the peer's whitelist, so we save the
-		// operator from threading --sk.
-		if catTransport == catTransportAuto {
-			err := runVisorCatDial(visorapi.VisorCatTransportAuto, peerPK, port, cmd)
-			if visorLacksAuto(err) {
-				err = runVisorCatDial(visorapi.VisorCatTransportDmsg, peerPK, port, cmd)
+			peerPK, port, err := splitPKPort(args[0])
+			if err != nil {
+				return err
 			}
-			if err == nil {
-				return nil
+
+			switch catTransport {
+			case catTransportAuto, catTransportDmsg, catTransportSkynet:
+			default:
+				return fmt.Errorf("cat: bad --transport %q (want auto|dmsg|skynet)", catTransport)
 			}
-			log.WithError(err).Debug("VisorCat RPC failed; falling back to standalone dmsg")
-		}
 
-		// Standalone dmsg path.
-		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
-		defer cancel()
-		ctx, timeoutCancel := context.WithTimeout(ctx, catTimeout)
-		defer timeoutCancel()
+			// Skynet path requires the visor — CLI has no appnet runtime.
+			if catTransport == catTransportSkynet {
+				return runVisorCatDial(visorapi.VisorCatTransportSkynet, peerPK, port, cmd)
+			}
 
-		myPK, mySK := resolveChatIdentity(sk)
-		if !cmd.Flags().Changed("sk") && os.Getenv("DMSG_SK") == "" {
-			cmdutil.Eprintf("WARN: ephemeral identity. Your PK is %s — the remote's whitelist must accept this PK or the stream will be rejected. Use --sk for a stable identity.\n",
-				myPK)
-		}
+			// Auto path: try the visor's RPC first. The visor's own PK is
+			// stable + already on the peer's whitelist, so we save the
+			// operator from threading --sk.
+			if catTransport == catTransportAuto {
+				err := runVisorCatDial(visorapi.VisorCatTransportAuto, peerPK, port, cmd)
+				if visorLacksAuto(err) {
+					err = runVisorCatDial(visorapi.VisorCatTransportDmsg, peerPK, port, cmd)
+				}
+				if err == nil {
+					return nil
+				}
+				log.WithError(err).Debug("VisorCat RPC failed; falling back to standalone dmsg")
+			}
 
-		dmsgC, closeDmsg, err := startDmsgClient(ctx, log, myPK, mySK)
-		if err != nil {
-			return fmt.Errorf("dmsg client: %w", err)
-		}
-		defer closeDmsg()
+			// Standalone dmsg path.
+			ctx, cancel := cmdutil.SignalContext(context.Background(), log)
+			defer cancel()
+			ctx, timeoutCancel := context.WithTimeout(ctx, catTimeout)
+			defer timeoutCancel()
 
-		stream, err := dmsgC.DialStream(ctx, dmsg.Addr{PK: peerPK, Port: port})
-		if err != nil {
-			return fmt.Errorf("dial %s:%d: %w", peerPK, port, err)
-		}
-		defer stream.Close() //nolint:errcheck
+			myPK, mySK := resolveChatIdentity(sk)
+			if !cmd.Flags().Changed("sk") && os.Getenv("DMSG_SK") == "" {
+				cmdutil.Eprintf("WARN: ephemeral identity. Your PK is %s — the remote's whitelist must accept this PK or the stream will be rejected. Use --sk for a stable identity.\n",
+					myPK)
+			}
 
-		if catVerbose {
-			cmdutil.Eprintf("connected to %s:%d (standalone dmsg)\n", peerPK, port)
-		}
-		return spliceStdio(stream)
-	},
+			dmsgC, closeDmsg, err := startDmsgClient(ctx, log, myPK, mySK)
+			if err != nil {
+				return fmt.Errorf("dmsg client: %w", err)
+			}
+			defer closeDmsg()
+
+			stream, err := dmsgC.DialStream(ctx, dmsg.Addr{PK: peerPK, Port: port})
+			if err != nil {
+				return fmt.Errorf("dial %s:%d: %w", peerPK, port, err)
+			}
+			defer stream.Close() //nolint:errcheck
+
+			if catVerbose {
+				cmdutil.Eprintf("connected to %s:%d (standalone dmsg)\n", peerPK, port)
+			}
+			return spliceStdio(stream)
+		},
+	}
 }
 
-var catListenCmd = &cobra.Command{
-	Use:   "listen <port>",
-	Short: "Accept one inbound stream and splice stdio with it",
-	Long: `DMSG cat listen — bind both a dmsg and a skynet listener on
+func catListenCmdBuild() *cobra.Command {
+	return &cobra.Command{
+		Use:   "listen <port>",
+		Short: "Accept one inbound stream and splice stdio with it",
+		Long: `cat listen — bind both a dmsg and a skynet listener on
 <port>, authorize the first inbound peer against the dmsgscp
 whitelist, then splice the local process's stdio with the accepted
 stream. The first stream to arrive on either transport wins; the
@@ -205,25 +215,26 @@ persistent listener feeding multiple peers into the same stdout
 would interleave bytes meaninglessly.
 
 Examples:
-  skywire cli dmsg cat listen 1234 > captured.bin
-  cat payload.bin | skywire cli dmsg cat listen 1234
+  skywire cli cat listen 1234 > captured.bin
+  cat payload.bin | skywire cli cat listen 1234
 
 This command requires a local visor on --rpc; there is no standalone
 fallback because listening requires the dmsgscp whitelist.`,
-	Args:                  cobra.ExactArgs(1),
-	SilenceErrors:         true,
-	SilenceUsage:          true,
-	DisableSuggestions:    true,
-	DisableFlagsInUseLine: true,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		port64, err := strconv.ParseUint(args[0], 10, 16)
-		if err != nil {
-			return fmt.Errorf("dmsg cat listen: bad port %q: %w", args[0], err)
-		}
-		port := uint16(port64)
+		Args:                  cobra.ExactArgs(1),
+		SilenceErrors:         true,
+		SilenceUsage:          true,
+		DisableSuggestions:    true,
+		DisableFlagsInUseLine: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			port64, err := strconv.ParseUint(args[0], 10, 16)
+			if err != nil {
+				return fmt.Errorf("cat listen: bad port %q: %w", args[0], err)
+			}
+			port := uint16(port64)
 
-		return runVisorCatListen(port, cmd)
-	},
+			return runVisorCatListen(port, cmd)
+		},
+	}
 }
 
 // runVisorCatDial delegates the dial to the visor and dials the
@@ -305,7 +316,7 @@ func runVisorCatListen(port uint16, cmd *cobra.Command) error {
 	return spliceStdioHalfClose(conn)
 }
 
-// splitPKPort parses a `pkhex:port` argument used by `cli dmsg cat`.
+// splitPKPort parses a `pkhex:port` argument used by `cli cat`.
 // Distinct from splitPKPath in scp.go because cat's RHS is a numeric
 // port (uint16), not a filesystem path.
 func splitPKPort(s string) (cipher.PubKey, uint16, error) {
@@ -313,15 +324,15 @@ func splitPKPort(s string) (cipher.PubKey, uint16, error) {
 	// the port. We can't just SplitN because a stray colon early in
 	// the string would mis-classify — anchor on the 66-char PK shape.
 	if len(s) < 67 || s[66] != ':' {
-		return cipher.PubKey{}, 0, fmt.Errorf("dmsg cat: expected <pk>:<port>, got %q", s)
+		return cipher.PubKey{}, 0, fmt.Errorf("cat: expected <pk>:<port>, got %q", s)
 	}
 	var pk cipher.PubKey
 	if err := pk.Set(s[:66]); err != nil {
-		return cipher.PubKey{}, 0, fmt.Errorf("dmsg cat: bad PK: %w", err)
+		return cipher.PubKey{}, 0, fmt.Errorf("cat: bad PK: %w", err)
 	}
 	port64, err := strconv.ParseUint(s[67:], 10, 16)
 	if err != nil {
-		return cipher.PubKey{}, 0, fmt.Errorf("dmsg cat: bad port: %w", err)
+		return cipher.PubKey{}, 0, fmt.Errorf("cat: bad port: %w", err)
 	}
 	return pk, uint16(port64), nil
 }

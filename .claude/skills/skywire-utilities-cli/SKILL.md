@@ -21,7 +21,7 @@ A terminal monitor. It needs a real TTY. By default it uses the local visor and 
 
 ## util
 - `util foreach <targets> '<cmd template>'` runs a command per target in parallel. Targets are a comma list or `@file` (one per line, `#` comments). Placeholders are `{pk}` and `{i}`. Flags are `-p`, `-t`, `--shell`, `--stop-on never|first-error|first-success`, `-q`. Exit is 0 when all succeed, 1 when any fail, 2 when any time out. `--json` emits NDJSON.
-- `util nc [host] [port]` is a plain TCP and UDP netcat with `-l -u -w -k -z -v`. It uses no skywire transport. For mesh streams use `skywire cli dmsg cat`.
+- `util nc [host] [port]` is a plain TCP and UDP netcat with `-l -u -w -k -z -v`. It uses no skywire transport. For mesh streams use `skywire cli cat`.
 - `util serve <dir>` serves static files, default on a random localhost port that it prints. Expose it over the mesh with `skywire cli serve add 80 --to <addr>`.
 - `util edit [file]` is a terminal editor and needs a TTY.
 
