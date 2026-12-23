@@ -214,6 +214,7 @@ var (
 	alertEmail               string
 	hvHTTPAddr               string
 	stunServers              string
+	onlyDmsgServers          string
 	shutdownTimeout          string
 	publicVisorRegTimeout    string
 	publicVisorMaxTransports int

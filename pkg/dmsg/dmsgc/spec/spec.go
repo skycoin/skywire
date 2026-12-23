@@ -38,12 +38,16 @@ import (
 // `dmsg://<PK>:<port>`) and is extracted on demand by callers that
 // need it for dmsgfirst registration; there is no separate PK field.
 type Deployment struct {
-	Discovery            string        `json:"discovery,omitempty"`
-	DiscoveryDmsg        string        `json:"discovery_dmsg,omitempty"`
-	SessionsCount        int           `json:"sessions_count,omitempty"`
-	Servers              []*disc.Entry `json:"servers,omitempty"`
-	ConnectedServersType string        `json:"servers_type,omitempty"`
-	Protocol             string        `json:"protocol,omitempty"`
+	Discovery     string        `json:"discovery,omitempty"`
+	DiscoveryDmsg string        `json:"discovery_dmsg,omitempty"`
+	SessionsCount int           `json:"sessions_count,omitempty"`
+	Servers       []*disc.Entry `json:"servers,omitempty"`
+	// ServersOnly makes Servers the complete list of dmsg servers the visor
+	// connects to, at the addresses given there. The discovery is not asked for
+	// more, and a peer on another server is reached through the listed ones.
+	ServersOnly          bool   `json:"servers_only,omitempty"`
+	ConnectedServersType string `json:"servers_type,omitempty"`
+	Protocol             string `json:"protocol,omitempty"`
 	// Carriers is the ordered carrier preference for reaching dmsg servers —
 	// "tcp", "quic", "ws", "wt" (see dmsg.Config.Carriers). Empty = the native
 	// default (QUIC when the server advertises it, else TCP). Set e.g. ["ws"]
@@ -86,6 +90,7 @@ type DmsgConfig struct {
 	DiscoveryDmsg        string        `json:"-"`
 	SessionsCount        int           `json:"-"`
 	Servers              []*disc.Entry `json:"-"`
+	ServersOnly          bool          `json:"-"`
 	ConnectedServersType string        `json:"-"`
 	Protocol             string        `json:"-"`
 	Carriers             []string      `json:"-"`
@@ -254,6 +259,7 @@ func (c *DmsgConfig) mirrorPrimary() {
 	c.DiscoveryDmsg = d.DiscoveryDmsg
 	c.SessionsCount = d.SessionsCount
 	c.Servers = d.Servers
+	c.ServersOnly = d.ServersOnly
 	c.ConnectedServersType = d.ConnectedServersType
 	c.Protocol = d.Protocol
 	c.Carriers = d.Carriers
@@ -268,6 +274,7 @@ func (c *DmsgConfig) toDeployment() Deployment {
 		DiscoveryDmsg:        c.DiscoveryDmsg,
 		SessionsCount:        c.SessionsCount,
 		Servers:              c.Servers,
+		ServersOnly:          c.ServersOnly,
 		ConnectedServersType: c.ConnectedServersType,
 		Protocol:             c.Protocol,
 		Carriers:             c.Carriers,

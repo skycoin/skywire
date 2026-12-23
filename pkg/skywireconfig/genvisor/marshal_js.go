@@ -437,6 +437,7 @@ func marshalDmsg(w *strings.Builder, c *dmsgspec.DmsgConfig, indent int) {
 			DiscoveryDmsg:        c.DiscoveryDmsg,
 			SessionsCount:        c.SessionsCount,
 			Servers:              c.Servers,
+			ServersOnly:          c.ServersOnly,
 			ConnectedServersType: c.ConnectedServersType,
 			Protocol:             c.Protocol,
 			LANServers:           c.LANServers,
@@ -483,6 +484,10 @@ func marshalDmsgDeployment(w *strings.Builder, d dmsgspec.Deployment, indent int
 	if len(d.Servers) > 0 {
 		o.field("servers")
 		marshalDiscEntries(w, d.Servers, o.indent+1)
+	}
+	if d.ServersOnly {
+		o.field("servers_only")
+		w.WriteString("true")
 	}
 	if d.ConnectedServersType != "" {
 		o.field("servers_type")

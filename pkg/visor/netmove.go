@@ -232,7 +232,7 @@ func (v *Visor) refreshNetwork(reason string) {
 		}
 	}
 
-	if runtime.GOOS != "js" && v.conf != nil && len(v.conf.StunServers) > 0 {
+	if runtime.GOOS != "js" && v.conf != nil && len(v.conf.StunServers) > 0 && !v.hidesAddress() {
 		if sc := network.GetStunDetails(v.conf.StunServers, log); sc != nil && !stunIsTransientFail(sc.NATType) {
 			v.setStun(sc)
 		}

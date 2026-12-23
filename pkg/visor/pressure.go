@@ -211,7 +211,11 @@ func runPressureLoop(ctx context.Context, v *Visor, log *logging.Logger) {
 // hypervisors and from visors this visor is the hypervisor of. A metered
 // mode refuses them the same way. A visor opted out of the mesh refuses
 // automatic webrtc only, as skynet dials to it need sudph and stcpr.
+// A visor that hides its address takes no direct transport at all.
 func (v *Visor) inboundGate(remote cipher.PubKey, netType tptypes.Type, label transport.Label) bool {
+	if t := tptypes.NormalizeType(netType); v.hidesAddress() && tptypes.Direct(t) && !tptypes.Local(t) {
+		return false
+	}
 	if label != transport.LabelAutomatic {
 		return true
 	}

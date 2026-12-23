@@ -61,7 +61,7 @@ func initDmsgHTTP(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	// so multi-deployment configs (each discovery with its own disjoint
 	// server set) are honored.
 	configured := v.conf.Dmsg.ResolvedServers()
-	if v.dmsgServersCache != nil {
+	if v.dmsgServersCache != nil && !v.conf.Dmsg.Primary().ServersOnly {
 		configured = v.dmsgServersCache.MergePreferringCache(configured)
 	}
 	log := v.MasterLogger().PackageLogger("dmsg_http")
@@ -201,7 +201,7 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	// process, and a restart re-seeds the same stale address. initDmsgHTTP
 	// already guards its bootstrap list this way; without the same merge
 	// here the two paths disagree and the session path keeps the old IP.
-	if v.dmsgServersCache != nil {
+	if v.dmsgServersCache != nil && !v.conf.Dmsg.Primary().ServersOnly {
 		dmsgConf.Servers = v.dmsgServersCache.MergePreferringCache(dmsgConf.Servers)
 		if len(dmsgConf.Deployments) > 0 {
 			deps := make([]dmsgc.Deployment, len(dmsgConf.Deployments))
@@ -397,7 +397,7 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	// Refresh the on-disk dmsg-servers cache from dmsg-discovery so the next
 	// bootstrap uses live addresses. Rides httpC (the single client's
 	// dmsg-HTTP transport).
-	if v.dmsgServersCache != nil {
+	if v.dmsgServersCache != nil && !v.conf.Dmsg.Primary().ServersOnly {
 		refreshURL := v.conf.Dmsg.Discovery
 		if refreshURL == "" {
 			refreshURL = v.conf.Dmsg.DiscoveryDmsg
@@ -593,8 +593,13 @@ func initDmsgCtrl(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	// has the dmsg client. InitClient also starts the dmsg signaling listener, so
 	// the visor ACCEPTS WebRTC dials (e.g. from browser visors). On by default,
 	// like stcpr/sudph — a visor accepts every transport type it can.
-	logger.Info("Initializing WebRTC transport client...")
-	v.tpM.InitClient(ctx, tptypes.WEBRTC, 0)
+	if v.hidesAddress() {
+		// An answer to a WebRTC offer carries this host's addresses.
+		logger.Info("WebRTC transport is not started: this visor hides its address")
+	} else {
+		logger.Info("Initializing WebRTC transport client...")
+		v.tpM.InitClient(ctx, tptypes.WEBRTC, 0)
+	}
 
 	// dmsgctrl setup — listen for incoming control streams (ping/pong).
 	// Each accepted Control is self-serving (handles ping/pong in its own goroutine).
