@@ -1,0 +1,31 @@
+package board
+
+import "pieces"
+
+// BoardPieceCell returns cell cellIndex of the falling piece if it were at
+// rotation, column and row, as a board column and row.
+func BoardPieceCell(state *TetrisBoardState, rotation i32, column i32, row i32, cellIndex i32) (cellColumn i32, cellRow i32) {
+	var boxColumn i32
+	var boxRow i32
+	boxColumn, boxRow = pieces.PieceCellRotate(state.pieceKind, rotation, cellIndex)
+	cellColumn = column + boxColumn
+	cellRow = row + boxRow
+}
+
+// BoardPieceFit reports whether the falling piece fits at rotation, column
+// and row: every cell inside the board and on an empty cell.
+func BoardPieceFit(state *TetrisBoardState, rotation i32, column i32, row i32) (fits bool) {
+	fits = true
+	for cellIndex := 0; cellIndex < 4; cellIndex++ {
+		var cellColumn i32
+		var cellRow i32
+		cellColumn, cellRow = BoardPieceCell(state, rotation, column, row, cellIndex)
+		if cellColumn < 0 || cellColumn >= BoardColumnCount || cellRow < 0 || cellRow >= BoardRowCount {
+			fits = false
+		} else {
+			if state.cells[cellRow][cellColumn] != 0 {
+				fits = false
+			}
+		}
+	}
+}

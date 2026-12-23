@@ -1,0 +1,76 @@
+package main
+
+import "sys/string"
+import "board"
+
+// tetrisMatchBoardResult is the score of a board for the result line.
+func tetrisMatchBoardResult(state *board.TetrisBoardState) (text str) {
+	text = string.Concatenation("rows ", i32.str(state.score.rowsClearedCount))
+	text = string.Concatenation(text, string.Concatenation(" blocks ", i32.str(state.score.blocksPlacedCount)))
+	text = string.Concatenation(text, string.Concatenation(" turns ", i32.str(state.score.turnsSurvivedCount)))
+}
+
+// tetrisMatchResultPrint prints the result, the same line on both sides
+// unless the connection was lost.
+func tetrisMatchResultPrint(match *TetrisMatchState) {
+	var hostText str = tetrisMatchBoardResult(&match.ownBoard)
+	var guestText str = tetrisMatchBoardResult(&match.otherBoard)
+	var hostWon bool = match.ownWon
+	var guestWon bool = match.otherWon
+	if !match.link.host {
+		hostText = tetrisMatchBoardResult(&match.otherBoard)
+		guestText = tetrisMatchBoardResult(&match.ownBoard)
+		hostWon = match.otherWon
+		guestWon = match.ownWon
+	}
+	var winner str = "none"
+	if hostWon {
+		winner = "host"
+	}
+	if guestWon {
+		winner = "guest"
+	}
+	var reason str = "score"
+	if match.end == TetrisMatchEndLeave {
+		reason = "leave"
+	}
+	if match.end == TetrisMatchEndConnectionLost {
+		reason = "connection-lost"
+	}
+	printf("match %s ended by %s, winner %s, host %s, guest %s\n", i64.str(match.seed), reason, winner, hostText, guestText)
+}
+
+// tetrisMatchEndSet ends the match, once.
+func tetrisMatchEndSet(match *TetrisMatchState, end i32, ownWon bool, otherWon bool) {
+	if match.started && match.end == TetrisMatchEndNone {
+		match.end = end
+		match.ownWon = ownWon
+		match.otherWon = otherWon
+		match.link.matchEnded = true
+		tetrisMatchResultPrint(match)
+	}
+}
+
+// tetrisMatchEndCheck ends the match when the players say so. Two full boards
+// end it by rows, then by turns. A player who leaves before that loses, which
+// the leaver knows once the other side saw it, and nobody wins when both
+// leave or when the connection does not come back.
+func tetrisMatchEndCheck(match *TetrisMatchState) {
+	if match.ownBoard.over && match.otherBoard.over {
+		var ownScore board.TetrisScore = match.ownBoard.score
+		var otherScore board.TetrisScore = match.otherBoard.score
+		var difference i32 = ownScore.rowsClearedCount - otherScore.rowsClearedCount
+		if difference == 0 {
+			difference = ownScore.turnsSurvivedCount - otherScore.turnsSurvivedCount
+		}
+		tetrisMatchEndSet(match, TetrisMatchEndScore, difference > 0, difference < 0)
+	} else if match.link.ownLeft && match.link.otherLeft {
+		tetrisMatchEndSet(match, TetrisMatchEndLeave, false, false)
+	} else if match.link.otherLeft {
+		tetrisMatchEndSet(match, TetrisMatchEndLeave, true, false)
+	} else if match.link.leaveSeen {
+		tetrisMatchEndSet(match, TetrisMatchEndLeave, false, true)
+	} else if match.link.matchLost {
+		tetrisMatchEndSet(match, TetrisMatchEndConnectionLost, false, false)
+	}
+}

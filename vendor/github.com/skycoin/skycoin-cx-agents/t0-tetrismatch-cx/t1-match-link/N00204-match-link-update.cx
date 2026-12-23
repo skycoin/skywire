@@ -1,0 +1,177 @@
+package matchlink
+
+import "sys/net"
+import "sys/string"
+import "sys/time"
+
+// The times of the connection, in milliseconds: between two dials, between
+// two alive bytes, and the silence that counts as a lost connection.
+const MatchLinkDialIntervalMilliseconds = 1000
+const MatchLinkAliveIntervalMilliseconds = 1000
+const MatchLinkSilenceMilliseconds = 10000
+
+// MatchLinkDrop closes the connection. The match waits for the next one.
+func MatchLinkDrop(link *MatchLink) {
+	if link.connection != 0 {
+		var closed bool = net.Close(link.connection)
+	}
+	if link.greeted && !link.matchEnded {
+		link.lostTime = time.UnixMilli()
+		printf("match %s: connection lost\n", i64.str(link.seed))
+	}
+	link.connection = 0
+	link.connected = false
+	link.greeted = false
+	link.greetingText = ""
+	link.dialTime = time.UnixMilli() + i32.i64(MatchLinkDialIntervalMilliseconds)
+}
+
+// MatchLinkAgain forgets the match after its end, so the next greeting starts
+// a new one, in which this player is ready.
+func MatchLinkAgain(link *MatchLink) {
+	MatchLinkDrop(link)
+	link.seed = 0L
+	link.ownReady = false
+	link.otherReady = false
+	link.dialTime = 0L
+	link.readyWanted = true
+}
+
+// matchLinkByteTake takes one byte of the other side. accepted is false for a
+// byte of the game before the match started.
+func matchLinkByteTake(link *MatchLink, value i32) (accepted bool) {
+	accepted = true
+	if value == MatchLinkByteLeaveSeen {
+		link.leaveSeen = link.ownLeft
+	} else if value != MatchLinkByteAlive {
+		link.otherStreamCount = link.otherStreamCount + 1
+		if value == MatchLinkByteReady {
+			link.otherReady = true
+		} else if value == MatchLinkByteLeave {
+			link.otherLeft = true
+			if !link.ownLeft {
+				matchLinkTextWrite(link, "K")
+			}
+		} else {
+			accepted = MatchLinkStarted(link)
+			link.otherGameBytes = append(link.otherGameBytes, i32.ui8(value))
+		}
+	}
+}
+
+// matchLinkBytesRead takes the bytes of one entry of the net library.
+func matchLinkBytesRead(link *MatchLink, messageIndex i32, byteCount i32) (accepted bool) { global matchLinkBuffer
+	accepted = true
+	var offset i32 = 0
+	for offset < byteCount && accepted {
+		var length i32 = net.Read(link.connection, messageIndex, matchLinkBuffer, offset)
+		// An answer to a byte is written from the same buffer.
+		var received []ui8
+		for b := 0; b < length; b++ {
+			received = append(received, matchLinkBuffer[b])
+		}
+		offset = offset + length
+		accepted = length > 0
+		for b := 0; b < length && accepted; b++ {
+			var value i32 = ui8.i32(received[b])
+			if link.greeted {
+				accepted = matchLinkByteTake(link, value)
+			} else if value == 10 {
+				accepted = matchLinkGreetingTake(link)
+			} else {
+				var character []ui8
+				character = append(character, received[b])
+				link.greetingText = string.Concatenation(link.greetingText, string.StringOfBytes(character))
+				accepted = string.ByteLength(link.greetingText) <= MatchLinkGreetingBytesMaximum
+			}
+		}
+	}
+}
+
+// matchLinkSend sends the part of the own stream the other side does not
+// have, or the alive byte when there was nothing to send for a while.
+func matchLinkSend(link *MatchLink) { global matchLinkBuffer
+	if link.greeted {
+		var length i32 = 0
+		for length < 1024 && link.sentCount + length < len(link.ownStream) {
+			matchLinkBuffer[length] = link.ownStream[link.sentCount + length]
+			length++
+		}
+		if length > 0 {
+			link.sentCount = link.sentCount + net.Write(link.connection, matchLinkBuffer, length)
+		} else if time.UnixMilli() >= link.aliveTime {
+			matchLinkTextWrite(link, ".")
+			length = 1
+		}
+		if length > 0 {
+			link.aliveTime = time.UnixMilli() + i32.i64(MatchLinkAliveIntervalMilliseconds)
+		}
+	}
+}
+
+// MatchLinkUpdate sends and receives, waiting up to waitMilliseconds for
+// something to arrive. changed is true when the match or the connection did.
+// A host takes the newest connection, and a guest dials until one holds.
+func MatchLinkUpdate(link *MatchLink, waitMilliseconds i32) (changed bool) {
+	changed = false
+	if link.host && link.listener == 0 {
+		link.listener = net.TCPListen("127.0.0.1", link.port)
+	}
+	if !link.host && link.connection == 0 && time.UnixMilli() >= link.dialTime {
+		link.connection = net.TCPDial("127.0.0.1", link.port)
+	}
+	matchLinkSend(link)
+	var count i32 = net.Update(waitMilliseconds)
+	for i := 0; i < count; i++ {
+		var handle i32
+		var trigger i32
+		var messageIndex i32
+		var detail i32
+		handle, trigger, messageIndex, detail = net.ReadyNext()
+		if handle == link.listener && link.host {
+			if trigger == net.TriggerAccepted {
+				MatchLinkDrop(link)
+				link.connection = detail
+				link.connected = true
+				link.heardTime = time.UnixMilli()
+				changed = true
+			}
+			if trigger == net.TriggerError && detail != net.ErrorSocketTableFull {
+				link.problem = string.Concatenation("cannot listen on 127.0.0.1:", i32.str(link.port))
+			}
+		} else if handle == link.connection && handle != 0 {
+			changed = true
+			var accepted bool = true
+			if trigger == net.TriggerConnected {
+				link.connected = true
+				link.heardTime = time.UnixMilli()
+				matchLinkGreetingWrite(link)
+			}
+			if trigger == net.TriggerData {
+				link.heardTime = time.UnixMilli()
+				accepted = matchLinkBytesRead(link, messageIndex, detail)
+			}
+			if !accepted || trigger == net.TriggerClosed || trigger == net.TriggerError {
+				MatchLinkDrop(link)
+			}
+		}
+	}
+	if link.connected && time.UnixMilli() - link.heardTime >= i32.i64(MatchLinkSilenceMilliseconds) {
+		MatchLinkDrop(link)
+		changed = true
+	}
+	if link.lostTime != 0L && time.UnixMilli() - link.lostTime >= link.resumeMilliseconds {
+		link.matchLost = true
+		link.lostTime = 0L
+		link.seed = 0L
+		changed = true
+	}
+}
+
+// MatchLinkClose sends what is left and closes the connection.
+func MatchLinkClose(link *MatchLink) {
+	link.matchEnded = true
+	matchLinkSend(link)
+	MatchLinkDrop(link)
+	var count i32 = net.Update(0)
+}

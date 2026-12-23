@@ -1,0 +1,106 @@
+package matchlink
+
+import "sys/net"
+import "sys/string"
+import "sys/time"
+
+// MatchLinkGreetingBytesMaximum is the longest greeting a side reads.
+const MatchLinkGreetingBytesMaximum = 64
+
+var matchLinkBuffer [1024]ui8
+
+// matchLinkTextWrite queues text on the connection.
+func matchLinkTextWrite(link *MatchLink, text str) { global matchLinkBuffer
+	var bytes []ui8 = string.BytesOfString(text)
+	for b := 0; b < len(bytes); b++ {
+		matchLinkBuffer[b] = bytes[b]
+	}
+	var queued i32 = net.Write(link.connection, matchLinkBuffer, len(bytes))
+}
+
+// matchLinkGreetingWrite greets the other side with the match and the count
+// of bytes of the other stream this side has.
+func matchLinkGreetingWrite(link *MatchLink) {
+	var text str = string.Concatenation(string.Concatenation(link.gameName, " "), i64.str(link.seed))
+	text = string.Concatenation(text, string.Concatenation(" ", i32.str(link.otherStreamCount)))
+	matchLinkTextWrite(link, string.Concatenation(text, "\n"))
+}
+
+// matchLinkMatchNew starts the match of seed, in which nobody is ready.
+func matchLinkMatchNew(link *MatchLink, seed i64) {
+	var noBytes []ui8
+	link.seed = seed
+	link.matchCount = link.matchCount + 1
+	link.ownStream = noBytes
+	link.otherGameBytes = noBytes
+	link.otherStreamCount = 0
+	link.ownReady = false
+	link.otherReady = false
+	link.ownLeft = false
+	link.otherLeft = false
+	link.leaveSeen = false
+	link.matchLost = false
+	link.matchEnded = false
+	printf("match %s: connected\n", i64.str(seed))
+}
+
+// matchLinkSeedNew returns the seed of the next match of a host.
+func matchLinkSeedNew(link *MatchLink) (seed i64) {
+	seed = link.seedNext
+	link.seedNext = 0L
+	if seed == 0L {
+		seed = time.UnixMilli()
+	}
+	if seed == link.seed {
+		seed = seed + 1L
+	}
+}
+
+// matchLinkGreetingTake reads the greeting of the other side. The guest
+// greets first and the host answers. A guest that names the match of the host
+// goes on with it, and any other guest starts a new one, whose seed the
+// answer names.
+func matchLinkGreetingTake(link *MatchLink) (accepted bool) {
+	var prefix str = string.Concatenation(link.gameName, " ")
+	accepted = string.ByteIndexOfFirstSubstring(link.greetingText, prefix) == 0
+	var seed i64
+	var count i64
+	if accepted {
+		var numbers str = string.SubstringByByteRange(link.greetingText, string.ByteLength(prefix), string.ByteLength(link.greetingText))
+		var space i32 = string.ByteIndexOfFirstSubstring(numbers, " ")
+		accepted = space > 0
+		if accepted {
+			var countValid bool
+			seed, accepted = MatchLinkNumberRead(string.SubstringByByteRange(numbers, 0, space))
+			count, countValid = MatchLinkNumberRead(string.SubstringByByteRange(numbers, space + 1, string.ByteLength(numbers)))
+			accepted = accepted && countValid && (link.host || seed != 0L)
+		}
+	}
+	if accepted {
+		if link.host && (seed == 0L || seed != link.seed) {
+			matchLinkMatchNew(link, matchLinkSeedNew(link))
+			count = 0L
+		} else if seed != link.seed {
+			matchLinkMatchNew(link, seed)
+			count = 0L
+		} else {
+			printf("match %s: connection back\n", i64.str(link.seed))
+		}
+		accepted = count <= i32.i64(len(link.ownStream))
+	}
+	if accepted {
+		if link.host {
+			matchLinkGreetingWrite(link)
+		}
+		link.lostTime = 0L
+		link.sentCount = i64.i32(count)
+		link.greeted = true
+		if link.otherLeft && !link.ownLeft {
+			matchLinkTextWrite(link, "K")
+		}
+		if link.readyWanted {
+			MatchLinkReady(link)
+			link.readyWanted = false
+		}
+	}
+}

@@ -96,9 +96,10 @@ require (
 	github.com/robert-nix/ansihtml v1.0.1
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
+	github.com/skycoin/cx-tcell v0.0.0-20261223002634-5a92be6d4979
 	github.com/skycoin/skycoin v0.28.9-0.20261222044506-89e3da66a1e4
-	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261222234842-3583291fd32d
-	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261211144303-4bb2e5fb6161
+	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261223011448-e56fb3542f10
+	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261223013816-2964f59b1dfe
 	github.com/soheilhy/cmux v0.1.5
 	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8
 	github.com/spf13/cobra v1.10.2
@@ -188,7 +189,7 @@ require (
 	github.com/jaypipes/pcidb v1.1.1 // indirect
 	github.com/jezek/xgb v1.3.1 // indirect
 	github.com/juju/ratelimit v1.0.2 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/klauspost/reedsolomon v1.14.2 // indirect
 	github.com/kr/fs v0.1.0 // indirect

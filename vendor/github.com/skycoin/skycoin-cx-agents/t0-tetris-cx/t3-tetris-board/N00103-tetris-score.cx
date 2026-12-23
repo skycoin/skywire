@@ -1,0 +1,8 @@
+package board
+
+// TetrisScore is the three counts a game is measured by.
+type TetrisScore struct {
+	rowsClearedCount i32
+	blocksPlacedCount i32
+	turnsSurvivedCount i32
+}

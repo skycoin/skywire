@@ -1,0 +1,30 @@
+package main
+
+import "board"
+import "matchlink"
+
+// How a match ended.
+const (
+	TetrisMatchEndNone = 0
+	TetrisMatchEndScore = 1
+	TetrisMatchEndLeave = 2
+	TetrisMatchEndConnectionLost = 3
+)
+
+// TetrisMatchState is the match as one side holds it. Each side plays its own
+// board and replays the board of the other from the moves it receives, so
+// both sides hold the same two boards.
+type TetrisMatchState struct {
+	link matchlink.MatchLink
+	// seed and matchCount are those of link the boards were started with.
+	seed i64
+	matchCount i32
+	ownBoard board.TetrisBoardState
+	otherBoard board.TetrisBoardState
+	// otherMoveCount is how many moves of the other player are played.
+	otherMoveCount i32
+	started bool
+	end i32
+	ownWon bool
+	otherWon bool
+}

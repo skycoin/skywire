@@ -1,0 +1,152 @@
+package render
+
+import "sys/string"
+import "sys/tcell"
+import "board"
+
+// The colors of the screen as the tcell library numbers them: 16777216 plus
+// n is color n of the terminal palette, and 0 to 16777215 an RGB color
+// (README of github.com/skycoin/cx-tcell). CX has no hex literals.
+const (
+	RenderColorDefault = -1
+	RenderColorGray = 16777224
+)
+
+// RenderPieceColors color a block by its piece, I O T S Z J L: aqua,
+// yellow, fuchsia, lime, red, blue and the RGB orange 0xFFA500, the colors
+// of termanim tetris.
+var RenderPieceColors [7]i32 = [7]i32{16777230, 16777227, 16777229, 16777226, 16777225, 16777228, 16753920}
+
+// renderScreenOrigin returns the column and row of the top left of the
+// board, centered on the screen.
+func renderScreenOrigin() (left i32, top i32) {
+	var columns i32
+	var rows i32
+	columns, rows = tcell.ScreenSizeGet()
+	left = (columns - (board.BoardColumnCount + 2) * 2) / 2
+	top = (rows - (board.BoardRowCount + 4)) / 2
+	if left < 0 {
+		left = 0
+	}
+	if top < 0 {
+		top = 0
+	}
+}
+
+// RenderScoreText is the score line under the board.
+func RenderScoreText(state *board.TetrisBoardState) (text str) {
+	text = string.Concatenation("rows ", i32.str(state.score.rowsClearedCount))
+	text = string.Concatenation(text, string.Concatenation("  blocks ", i32.str(state.score.blocksPlacedCount)))
+	text = string.Concatenation(text, string.Concatenation("  turns ", i32.str(state.score.turnsSurvivedCount)))
+}
+
+// RenderBoardDraw draws the board with its top left corner at column left and
+// row top: a gray border, each cell two columns wide so a block is square, a
+// block in the color of its piece, and the score below.
+func RenderBoardDraw(state *board.TetrisBoardState, left i32, top i32) { global RenderPieceColors
+	var borderBottom i32 = top + board.BoardRowCount + 1
+	for column := 0; column < board.BoardColumnCount + 2; column++ {
+		var screenColumn i32 = left + column * 2
+		tcell.CellSet(screenColumn, top, " ", RenderColorGray, RenderColorGray, 0)
+		tcell.CellSet(screenColumn + 1, top, " ", RenderColorGray, RenderColorGray, 0)
+		tcell.CellSet(screenColumn, borderBottom, " ", RenderColorGray, RenderColorGray, 0)
+		tcell.CellSet(screenColumn + 1, borderBottom, " ", RenderColorGray, RenderColorGray, 0)
+	}
+	var borderRight i32 = left + (board.BoardColumnCount + 1) * 2
+	var kinds [16][10]i32
+	board.BoardCellKindsFill(state, &kinds)
+	for row := 0; row < board.BoardRowCount; row++ {
+		var screenRow i32 = top + row + 1
+		tcell.CellSet(left, screenRow, " ", RenderColorGray, RenderColorGray, 0)
+		tcell.CellSet(left + 1, screenRow, " ", RenderColorGray, RenderColorGray, 0)
+		tcell.CellSet(borderRight, screenRow, " ", RenderColorGray, RenderColorGray, 0)
+		tcell.CellSet(borderRight + 1, screenRow, " ", RenderColorGray, RenderColorGray, 0)
+		for column := 0; column < board.BoardColumnCount; column++ {
+			var kind i32 = kinds[row][column]
+			if kind != 0 {
+				var background i32 = RenderPieceColors[kind - 1]
+				var cellScreenColumn i32 = left + column * 2 + 2
+				tcell.CellSet(cellScreenColumn, screenRow, " ", RenderColorDefault, background, 0)
+				tcell.CellSet(cellScreenColumn + 1, screenRow, " ", RenderColorDefault, background, 0)
+			}
+		}
+	}
+	tcell.TextSet(left, top + board.BoardRowCount + 2, RenderScoreText(state), RenderColorDefault, RenderColorDefault, 0)
+}
+
+// RenderScreenDraw draws the game on the tcell screen as termanim tetris
+// screenDraw does: the board centered in a gray border, each cell two
+// columns wide so a block is square, a block in the color of its piece, the
+// score below and a line of help under it, the demo help while the game
+// plays itself.
+func RenderScreenDraw(state *board.TetrisBoardState, demo bool) {
+	tcell.ScreenClear()
+	var left i32
+	var top i32
+	left, top = renderScreenOrigin()
+	RenderBoardDraw(state, left, top)
+	var help str = "A D move  Q E rotate  Space fall  S drop  M mute  Esc quit"
+	if demo {
+		help = "demo: press any key to play, M to mute"
+	} else if state.over {
+		help = "game over: Enter for a new game, Esc to quit"
+	}
+	tcell.TextSet(left, top + board.BoardRowCount + 3, help, RenderColorGray, RenderColorDefault, 0)
+	tcell.ScreenShow()
+}
+
+// renderScreenLineRead returns the text of row from column left to the right
+// edge of the screen, without the spaces at its end.
+func renderScreenLineRead(left i32, row i32) (text str) {
+	var columns i32
+	var rows i32
+	columns, rows = tcell.ScreenSizeGet()
+	text = ""
+	var kept str = ""
+	for column := left; column < columns; column++ {
+		var cell str
+		var foreground i32
+		var background i32
+		var attributes i32
+		cell, foreground, background, attributes = tcell.CellGet(column, row)
+		if string.ByteLength(cell) == 0 {
+			text = string.Concatenation(text, " ")
+		} else {
+			text = string.Concatenation(text, cell)
+			kept = text
+		}
+	}
+	text = kept
+}
+
+// RenderScreenFrameText reads the game back from the screen in the format of
+// RenderFrameText: '#' for a gray cell of the border, 'X' for a colored cell
+// of the board, the score line, and "game over" when the help line says so.
+// A test of the screen compares it with the frame of the Go reference.
+func RenderScreenFrameText() (text str) {
+	var left i32
+	var top i32
+	left, top = renderScreenOrigin()
+	text = ""
+	for row := 0; row < board.BoardRowCount + 2; row++ {
+		for column := 0; column < board.BoardColumnCount + 2; column++ {
+			var cell str
+			var foreground i32
+			var background i32
+			var attributes i32
+			cell, foreground, background, attributes = tcell.CellGet(left + column * 2, top + row)
+			if background == RenderColorGray {
+				text = string.Concatenation(text, "#")
+			} else if background != RenderColorDefault {
+				text = string.Concatenation(text, "X")
+			} else {
+				text = string.Concatenation(text, " ")
+			}
+		}
+		text = string.Concatenation(text, "\n")
+	}
+	text = string.Concatenation(text, string.Concatenation(renderScreenLineRead(left, top + board.BoardRowCount + 2), "\n"))
+	if string.ByteIndexOfFirstSubstring(renderScreenLineRead(left, top + board.BoardRowCount + 3), "game over") == 0 {
+		text = string.Concatenation(text, "game over\n")
+	}
+}

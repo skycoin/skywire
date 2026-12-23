@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 
+	cxtcell "github.com/skycoin/cx-tcell"
 	valuetypes "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	cx "github.com/skycoin/skycoin-cx/t11-cx-command-cx"
+	extension "github.com/skycoin/skycoin-cx/t4-cx-runtime-extension"
 
 	"github.com/skycoin/skywire/pkg/app"
 	"github.com/skycoin/skywire/pkg/app/appserver"
@@ -23,9 +25,19 @@ import (
 // binary is AppName runs its args as `cx` flags and source files.
 const AppName = "cx"
 
-// AppRegister makes AppName, AgentAppName and AgentServerAppName in-process
-// launcher apps.
+// tcellLibraryRegister registers the terminal library, once per process.
+var tcellLibraryRegister = sync.OnceValue(func() error {
+	return extension.LibraryRegister(cxtcell.Library())
+})
+
+// AppRegister makes AppName, AgentAppName, AgentServerAppName and
+// TetrisMatchAppName in-process launcher apps. It adds the terminal library
+// to cx, which a program uses with --enable=tcell.
 func AppRegister() {
+	if err := tcellLibraryRegister(); err != nil {
+		panic(err) // two libraries of this binary share a name
+	}
+	launcher.RegisterApp(TetrisMatchAppName, TetrisMatchAppRun)
 	launcher.RegisterApp(AppName, AppRun)
 	launcher.RegisterApp(AgentAppName, AgentAppRun)
 	agentServerAppRegister()

@@ -1,0 +1,12 @@
+package board
+
+// The moves of a turn. Every move but MoveDrop is followed by a fall of one
+// row, MoveFall is the fall alone, and MoveDrop falls until the piece locks.
+const (
+	MoveLeft = 1
+	MoveRight = 2
+	MoveRotateLeft = 3
+	MoveRotateRight = 4
+	MoveFall = 5
+	MoveDrop = 6
+)

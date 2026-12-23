@@ -14,6 +14,9 @@
 //	-z   zero-IO probe — TCP dial, exit 0/1 by success
 //	-v   verbose status to stderr
 //
+// --raw is ours: it turns nc into the terminal of a program that serves its
+// screen on a TCP port, as the visor app cx-tetris does.
+//
 // Intentionally absent: `-e/--exec`. Cross-host command execution is
 // dmsgpty's job; nc's `-e` is a well-known footgun and we'd rather
 // users compose with shell pipes.
@@ -41,6 +44,7 @@ var (
 	ncKeepListening bool
 	ncZeroIO        bool
 	ncVerbose       bool
+	ncRaw           bool
 )
 
 func init() {
@@ -54,6 +58,8 @@ func init() {
 	ncCmd.Flags().BoolVarP(&ncZeroIO, "zero-io", "z", false,
 		"zero-IO probe — TCP dial then close, exit 0 on success, 1 on failure")
 	ncCmd.Flags().BoolVarP(&ncVerbose, "verbose", "v", false, "print status to stderr")
+	ncCmd.Flags().BoolVar(&ncRaw, "raw", false,
+		"connect this terminal key by key, for a program that draws on its connection. Ctrl-] disconnects (TCP dial only)")
 	RootCmd.AddCommand(ncCmd)
 }
 
@@ -76,6 +82,7 @@ Examples:
   skywire cli util nc -lk 9000 > log.bin                 # keep listening
   skywire cli util nc -u 10.0.0.1 514 < syslog.txt       # UDP send
   skywire cli util nc -zw 1s 10.0.0.1 22                 # TCP probe
+  skywire cli util nc --raw 127.0.0.1 9201               # play cx-tetris
 
 This is a pure-stdlib implementation — no skywire transports are
 involved. For dmsg / skynet streams use ` + "`skywire cli dmsg cat`" + `.`,
@@ -90,6 +97,9 @@ involved. For dmsg / skynet streams use ` + "`skywire cli dmsg cat`" + `.`,
 			return err
 		}
 
+		if ncRaw && (ncListen || ncUDP || ncZeroIO) {
+			return errors.New("nc: --raw only dials TCP (drop -l, -u and -z)")
+		}
 		switch {
 		case ncZeroIO:
 			if ncUDP {
@@ -145,6 +155,9 @@ func ncDialTCP(host, port string) error {
 	defer conn.Close() //nolint:errcheck
 	if ncVerbose {
 		cmdutil.Eprintf("Connection to %s %s tcp succeeded!\n", host, port)
+	}
+	if ncRaw {
+		return ncSpliceRaw(conn)
 	}
 	return ncSpliceStdio(conn)
 }

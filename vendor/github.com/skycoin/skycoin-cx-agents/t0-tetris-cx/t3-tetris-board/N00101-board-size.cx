@@ -1,0 +1,7 @@
+package board
+
+// The board, in cells.
+const (
+	BoardColumnCount = 10
+	BoardRowCount = 16
+)

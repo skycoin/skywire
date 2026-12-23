@@ -1,0 +1,214 @@
+package main
+
+import "board"
+
+// tetrisAutoplayBoardSummary is what the scores of every landing of one plan
+// share, read once from the cells: the top row of each column, 16 when it is
+// empty, the blocks of each column from each row down, the blocks of each
+// row, and the rows already full.
+type tetrisAutoplayBoardSummary struct {
+	columnTopRows [10]i32
+	columnBlockCountsFromRow [17][10]i32
+	rowBlockCounts [16]i32
+	rowFullCount i32
+}
+
+// tetrisAutoplayBoardSummaryRead fills summary from the cells of state.
+func tetrisAutoplayBoardSummaryRead(state *board.TetrisBoardState, summary *tetrisAutoplayBoardSummary) {
+	summary.rowFullCount = 0
+	for c := 0; c < board.BoardColumnCount; c++ {
+		summary.columnTopRows[c] = board.BoardRowCount
+		summary.columnBlockCountsFromRow[board.BoardRowCount][c] = 0
+	}
+	var r i32 = board.BoardRowCount - 1
+	for r >= 0 {
+		var rowBlocks i32 = 0
+		var below i32 = r + 1
+		for c := 0; c < board.BoardColumnCount; c++ {
+			var blocks i32 = summary.columnBlockCountsFromRow[below][c]
+			if state.cells[r][c] != 0 {
+				blocks++
+				rowBlocks++
+				summary.columnTopRows[c] = r
+			}
+			summary.columnBlockCountsFromRow[r][c] = blocks
+		}
+		summary.rowBlockCounts[r] = rowBlocks
+		if rowBlocks == board.BoardColumnCount {
+			summary.rowFullCount++
+		}
+		r--
+	}
+}
+
+// tetrisAutoplayPieceFit reports whether the falling piece, its cells at
+// cellOffsets from column and row, fits as board.BoardPieceFit does.
+func tetrisAutoplayPieceFit(state *board.TetrisBoardState, cellOffsets *[4][2]i32, column i32, row i32) (fits bool) {
+	fits = true
+	for cellIndex := 0; cellIndex < 4 && fits; cellIndex++ {
+		var cellColumn i32 = column + cellOffsets[cellIndex][0]
+		var cellRow i32 = row + cellOffsets[cellIndex][1]
+		if cellColumn < 0 || cellColumn >= board.BoardColumnCount || cellRow < 0 || cellRow >= board.BoardRowCount {
+			fits = false
+		} else if state.cells[cellRow][cellColumn] != 0 {
+			fits = false
+		}
+	}
+}
+
+// tetrisAutoplayLandingRow returns the row the falling piece, its cells at
+// cellOffsets from column and row where it fits, drops to. When every cell
+// is above the top block of its column, the first block under it is that
+// top, so the drop is read from summary. Otherwise it drops a row at a time.
+func tetrisAutoplayLandingRow(state *board.TetrisBoardState, summary *tetrisAutoplayBoardSummary, cellOffsets *[4][2]i32, column i32, row i32) (landingRow i32) {
+	var drop i32 = board.BoardRowCount
+	var aboveTops bool = true
+	for cellIndex := 0; cellIndex < 4 && aboveTops; cellIndex++ {
+		var cellColumn i32 = column + cellOffsets[cellIndex][0]
+		var cellRow i32 = row + cellOffsets[cellIndex][1]
+		var topRow i32 = summary.columnTopRows[cellColumn]
+		if cellRow >= topRow {
+			aboveTops = false
+		} else if topRow - 1 - cellRow < drop {
+			drop = topRow - 1 - cellRow
+		}
+	}
+	if aboveTops {
+		landingRow = row + drop
+	} else {
+		landingRow = row
+		for tetrisAutoplayPieceFit(state, cellOffsets, column, landingRow + 1) {
+			landingRow++
+		}
+	}
+}
+
+// tetrisAutoplayMovesPlan chooses where the falling piece should land and
+// returns the moves that take it there, the rotations, the steps sideways,
+// then a drop, as termanim tetris AutoplayMovesPlan does. It plays the demo
+// shown before the first key.
+func tetrisAutoplayMovesPlan(state *board.TetrisBoardState) (moves []i32) {
+	var bestScore i32 = 0
+	var bestRotation i32 = 0
+	var bestColumn i32 = 0
+	var found bool = false
+	if !state.over {
+		var summary tetrisAutoplayBoardSummary
+		tetrisAutoplayBoardSummaryRead(state, &summary)
+		var cellOffsets [4][2]i32
+		for rotation := 0; rotation < 4; rotation++ {
+			for cellIndex := 0; cellIndex < 4; cellIndex++ {
+				var offsetColumn i32
+				var offsetRow i32
+				offsetColumn, offsetRow = board.BoardPieceCell(state, rotation, 0, 0, cellIndex)
+				cellOffsets[cellIndex][0] = offsetColumn
+				cellOffsets[cellIndex][1] = offsetRow
+			}
+			for column := -3; column < board.BoardColumnCount; column++ {
+				if tetrisAutoplayPieceFit(state, &cellOffsets, column, state.pieceRow) {
+					var row i32 = tetrisAutoplayLandingRow(state, &summary, &cellOffsets, column, state.pieceRow)
+					var score i32 = tetrisAutoplayLandingScore(&summary, &cellOffsets, column, row)
+					if !found || score > bestScore {
+						bestScore = score
+						bestRotation = rotation
+						bestColumn = column
+						found = true
+					}
+				}
+			}
+		}
+		if !found {
+			moves = append(moves, board.MoveDrop)
+		} else {
+			if bestRotation == 1 {
+				moves = append(moves, board.MoveRotateRight)
+			} else if bestRotation == 2 {
+				moves = append(moves, board.MoveRotateRight)
+				moves = append(moves, board.MoveRotateRight)
+			} else if bestRotation == 3 {
+				moves = append(moves, board.MoveRotateLeft)
+			}
+			for column := state.pieceColumn; column < bestColumn; column++ {
+				moves = append(moves, board.MoveRight)
+			}
+			for column := state.pieceColumn; column > bestColumn; column-- {
+				moves = append(moves, board.MoveLeft)
+			}
+			moves = append(moves, board.MoveDrop)
+		}
+	}
+}
+
+// tetrisAutoplayLandingScore scores the board the falling piece would leave
+// if it locked with its cells at cellOffsets from column and row, with the
+// rows cleared, the total height, the holes and the bumpiness, as termanim
+// tetris autoplayLandingScore does. Higher is better. Rows are not removed
+// before the height and holes are counted, so only the columns and rows the
+// piece covers differ from summary. A hole is an empty cell under the top
+// block of its column.
+func tetrisAutoplayLandingScore(summary *tetrisAutoplayBoardSummary, cellOffsets *[4][2]i32, column i32, row i32) (score i32) {
+	var columnTopRows [10]i32
+	var columnPieceCounts [10]i32
+	var rowPieceCounts [16]i32
+	for c := 0; c < board.BoardColumnCount; c++ {
+		columnTopRows[c] = summary.columnTopRows[c]
+	}
+	for cellIndex := 0; cellIndex < 4; cellIndex++ {
+		var cellColumn i32 = column + cellOffsets[cellIndex][0]
+		var cellRow i32 = row + cellOffsets[cellIndex][1]
+		columnPieceCounts[cellColumn]++
+		rowPieceCounts[cellRow]++
+		if cellRow < columnTopRows[cellColumn] {
+			columnTopRows[cellColumn] = cellRow
+		}
+	}
+	// A row the piece covers was not full, as the piece fits on its empty cells.
+	var rowsCleared i32 = summary.rowFullCount
+	for cellIndex := 0; cellIndex < 4; cellIndex++ {
+		var cellRow i32 = row + cellOffsets[cellIndex][1]
+		var pieceCount i32 = rowPieceCounts[cellRow]
+		if pieceCount != 0 {
+			if summary.rowBlockCounts[cellRow] + pieceCount == board.BoardColumnCount {
+				rowsCleared++
+			}
+			rowPieceCounts[cellRow] = 0
+		}
+	}
+	var heightTotal i32 = 0
+	var holeCount i32 = 0
+	var bumpiness i32 = 0
+	var previousHeight i32 = -1
+	for c := 0; c < board.BoardColumnCount; c++ {
+		var topRow i32 = columnTopRows[c]
+		var height i32 = board.BoardRowCount - topRow
+		holeCount = holeCount + height - summary.columnBlockCountsFromRow[topRow][c] - columnPieceCounts[c]
+		heightTotal = heightTotal + height
+		if previousHeight >= 0 {
+			var step i32 = height - previousHeight
+			if step < 0 {
+				step = 0 - step
+			}
+			bumpiness = bumpiness + step
+		}
+		previousHeight = height
+	}
+	score = 76 * rowsCleared - 51 * heightTotal - 36 * holeCount - 18 * bumpiness
+}
+
+// tetrisAutoplayGameMoves plays a game from seed with the autoplay until it
+// is over or has at least limit moves, and returns its moves, as the
+// autoplayGameMoves of the termanim tetris tests does.
+func tetrisAutoplayGameMoves(seed i64, limit i32) (moves []i32) {
+	var state board.TetrisBoardState
+	board.BoardStateInitialize(&state, seed)
+	for len(moves) < limit && !state.over {
+		var blocksBefore i32 = state.score.blocksPlacedCount
+		var plan []i32 = tetrisAutoplayMovesPlan(&state)
+		var locked bool = false
+		for m := 0; m < len(plan) && !locked; m++ {
+			board.BoardTurn(&state, plan[m])
+			moves = append(moves, plan[m])
+			locked = state.score.blocksPlacedCount != blocksBefore
+		}
+	}
+}

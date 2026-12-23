@@ -1,0 +1,28 @@
+package matchlink
+
+// MatchLinkStarted reports whether both players are ready.
+func MatchLinkStarted(link *MatchLink) (started bool) {
+	started = link.ownReady && link.otherReady
+}
+
+// MatchLinkByteAdd adds one byte of the game to the stream of the own player.
+// The next update sends it.
+func MatchLinkByteAdd(link *MatchLink, value i32) {
+	link.ownStream = append(link.ownStream, i32.ui8(value))
+}
+
+// MatchLinkReady says the own player is ready, once the other side is there.
+func MatchLinkReady(link *MatchLink) {
+	if link.greeted && !link.ownReady {
+		link.ownReady = true
+		MatchLinkByteAdd(link, MatchLinkByteReady)
+	}
+}
+
+// MatchLinkLeave says the own player leaves the match.
+func MatchLinkLeave(link *MatchLink) {
+	if !link.ownLeft {
+		link.ownLeft = true
+		MatchLinkByteAdd(link, MatchLinkByteLeave)
+	}
+}

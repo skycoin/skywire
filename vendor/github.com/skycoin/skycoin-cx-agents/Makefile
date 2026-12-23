@@ -59,7 +59,7 @@ test-wasm: cx-wasm ## Run every agent test on cx.wasm under Node, and the desk c
 test-tui: ## Replay each agent through cx-tui and compare the output
 	sh t0-cxtui-cx.tools/run-tests.sh
 
-cx-tetris: ## Build cx-tetris, cx with the tcell library of github.com/0magnet/cx-tcell, into build/microagents/cx-tetris
+cx-tetris: ## Build cx-tetris, cx with the tcell library of github.com/skycoin/cx-tcell, into build/microagents/cx-tetris
 	go build -o $(BUILD)/cx-tetris ./t0-cx-tools-cxtetris
 
 tetris: cx-tetris ## Play the CX Tetris on the terminal, ++seed=N in ARGS picks the game

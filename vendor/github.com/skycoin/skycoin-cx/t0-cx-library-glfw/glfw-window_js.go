@@ -190,9 +190,9 @@ func (window *Window) windowMouseButtonEvent(event js.Value) {
 	action := Release
 	if event.Get("type").String() == "pointerdown" {
 		action = Press
-		// A pointer an event of the page made up has no capture to take, and
-		// setPointerCapture throws for it.
-		if event.Get("isTrusted").Bool() {
+		// setPointerCapture throws for a pointer an event of the page made up,
+		// and while the pointer is locked, which already sends all its events here.
+		if event.Get("isTrusted").Bool() && !js.Global().Get("document").Get("pointerLockElement").Truthy() {
 			window.WindowCanvas.Call("setPointerCapture", event.Get("pointerId"))
 		}
 	}

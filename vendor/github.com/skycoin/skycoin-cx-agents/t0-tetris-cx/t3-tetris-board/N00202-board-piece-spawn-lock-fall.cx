@@ -1,0 +1,72 @@
+package board
+
+import "pieces"
+
+// BoardPieceSpawn puts the next piece at the top, centered, and ends the
+// game if it does not fit.
+func BoardPieceSpawn(state *TetrisBoardState) { global pieces.PieceShapeBoxSizes
+	var nextState i64
+	var kind i32
+	nextState, kind = pieces.PieceKindNext(state.randomState)
+	state.randomState = nextState
+	state.pieceKind = kind
+	state.pieceRotation = 0
+	state.pieceColumn = (BoardColumnCount - pieces.PieceShapeBoxSizes[kind]) / 2
+	state.pieceRow = 0
+	if !BoardPieceFit(state, state.pieceRotation, state.pieceColumn, state.pieceRow) {
+		state.over = true
+	}
+}
+
+// BoardRowsFullRemove removes every full row, moves the rows above it down,
+// and returns how many it removed.
+func BoardRowsFullRemove(state *TetrisBoardState) (removed i32) {
+	removed = 0
+	var target i32 = BoardRowCount - 1
+	for source := BoardRowCount - 1; source >= 0; source-- {
+		var full bool = true
+		for column := 0; column < BoardColumnCount; column++ {
+			if state.cells[source][column] == 0 {
+				full = false
+			}
+		}
+		if full {
+			removed++
+		} else {
+			for column := 0; column < BoardColumnCount; column++ {
+				state.cells[target][column] = state.cells[source][column]
+			}
+			target--
+		}
+	}
+	for target >= 0 {
+		for column := 0; column < BoardColumnCount; column++ {
+			state.cells[target][column] = 0
+		}
+		target--
+	}
+}
+
+// BoardPieceLock writes the falling piece into the cells, removes the full
+// rows and spawns the next piece.
+func BoardPieceLock(state *TetrisBoardState) {
+	for cellIndex := 0; cellIndex < 4; cellIndex++ {
+		var cellColumn i32
+		var cellRow i32
+		cellColumn, cellRow = BoardPieceCell(state, state.pieceRotation, state.pieceColumn, state.pieceRow, cellIndex)
+		state.cells[cellRow][cellColumn] = state.pieceKind + 1
+	}
+	state.score.blocksPlacedCount = state.score.blocksPlacedCount + 1
+	state.score.rowsClearedCount = state.score.rowsClearedCount + BoardRowsFullRemove(state)
+	BoardPieceSpawn(state)
+}
+
+// BoardPieceFall moves the piece down one row, or locks it where it is when
+// it cannot fall.
+func BoardPieceFall(state *TetrisBoardState) {
+	if BoardPieceFit(state, state.pieceRotation, state.pieceColumn, state.pieceRow + 1) {
+		state.pieceRow = state.pieceRow + 1
+	} else {
+		BoardPieceLock(state)
+	}
+}

@@ -1,0 +1,190 @@
+package main
+
+import "sys/os"
+import "sys/string"
+import "sys/tcell"
+import "sys/time"
+import "board"
+import "input"
+import "matchlink"
+
+// TetrisMatchFallIntervalMilliseconds is the time between two timed falls.
+const TetrisMatchFallIntervalMilliseconds = 600
+
+// TetrisMatchLeaveWaitMilliseconds is how long a player who leaves waits for
+// the other side to see it.
+const TetrisMatchLeaveWaitMilliseconds = 2000
+
+// TetrisMatchKeyCtrlL asks for the whole screen again, as a terminal that
+// just connected to the screen of the program does.
+const TetrisMatchKeyCtrlL = 76
+
+// tetrisMatchNumberRead returns the number of ++name=N, and stops the program
+// when it is not one.
+func tetrisMatchNumberRead(name str, fallback str) (number i64) {
+	var text str = tetrisArgumentValueRead(name, fallback)
+	var valid bool
+	number, valid = matchlink.MatchLinkNumberRead(text)
+	if !valid {
+		string.PrintLine(string.Concatenation(string.Concatenation("tetris-match: not a number: ++", name), string.Concatenation("=", text)))
+		os.Exit(1)
+	}
+}
+
+// tetrisMatchAgain forgets the match, so the next greeting starts a new one,
+// in which this player is ready.
+func tetrisMatchAgain(match *TetrisMatchState) {
+	matchlink.MatchLinkAgain(&match.link)
+	match.started = false
+	match.end = TetrisMatchEndNone
+}
+
+// tetrisMatchKeyTake does what a key says. quit is true when the program can
+// end at once.
+func tetrisMatchKeyTake(match *TetrisMatchState, key i32, character i32) (quit bool) {
+	quit = false
+	if input.InputKeyQuit(key) {
+		quit = match.link.ownLeft || match.end != TetrisMatchEndNone || !match.link.greeted || !match.started
+		if !quit {
+			matchlink.MatchLinkLeave(&match.link)
+		}
+	} else if key == TetrisMatchKeyCtrlL {
+		tcell.ScreenRedraw()
+	} else if key == input.InputKeyEnter {
+		if match.end != TetrisMatchEndNone {
+			tetrisMatchAgain(match)
+		} else {
+			matchlink.MatchLinkReady(&match.link)
+		}
+	} else if tetrisMatchPlaying(match) {
+		var move i32
+		var valid bool
+		move, valid = input.InputMoveOfKey(key, character)
+		if valid {
+			tetrisMatchMove(match, move)
+		}
+	}
+}
+
+// main plays a match against another run of this program on a tcell screen.
+// ++match=host listens on ++port=N of 127.0.0.1, 9200 when it is not given,
+// and ++match=guest dials it, so whatever carries that port between two
+// computers carries the match. ++seed=N picks the pieces of the first match of
+// a host. A lost connection stops the match, and both sides go on when it
+// comes back within ++resume-seconds=N, 60 when it is not given. With
+// ++player=auto the program plays by itself, a move every
+// ++move-milliseconds=N, 120 when it is not given.
+func main() {
+	var match TetrisMatchState
+	var role str = tetrisArgumentValueRead("match", "")
+	match.link.host = string.EqualityByByteValue(role, "host")
+	if !match.link.host && !string.EqualityByByteValue(role, "guest") {
+		string.PrintLine("tetris-match: ++match must be host or guest")
+		os.Exit(1)
+	}
+	match.link.port = i64.i32(tetrisMatchNumberRead("port", "9200"))
+	match.link.seedNext = tetrisMatchNumberRead("seed", "0")
+	match.link.resumeMilliseconds = tetrisMatchNumberRead("resume-seconds", "60") * 1000L
+	var automatic bool = string.EqualityByByteValue(tetrisArgumentValueRead("player", ""), "auto")
+	var moveMilliseconds i64 = tetrisMatchNumberRead("move-milliseconds", "120")
+	match.link.gameName = "cx-tetris-1"
+	board.BoardStateInitialize(&match.ownBoard, 1L)
+	board.BoardStateInitialize(&match.otherBoard, 1L)
+
+	var opened bool
+	var problem str
+	opened, problem = tcell.ScreenOpen()
+	if !opened {
+		string.PrintLine(string.Concatenation("tetris-match: cannot open the screen: ", problem))
+		os.Exit(1)
+	}
+	tcell.CursorHide()
+	var waitMilliseconds i32 = 20
+	if automatic && moveMilliseconds < 20L {
+		waitMilliseconds = i64.i32(moveMilliseconds)
+	}
+	var plannedMoves []i32
+	var plannedIndex i32 = 0
+	var moveTime i64 = 0L
+	var leaveTime i64 = 0L
+	var drawTime i64 = 0L
+	var wasPlaying bool = false
+	var quit bool = false
+	for !quit {
+		var changed bool = matchlink.MatchLinkUpdate(&match.link, waitMilliseconds)
+		tetrisMatchUpdate(&match)
+		if string.ByteLength(match.link.problem) > 0 {
+			tcell.ScreenClose()
+			string.PrintLine(string.Concatenation("tetris-match: ", match.link.problem))
+			os.Exit(1)
+		}
+		var kind i32 = 1
+		for kind != 0 && !quit {
+			var key i32
+			var character i32
+			var modifiers i32
+			var columns i32
+			var rows i32
+			kind, key, character, modifiers, columns, rows = tcell.EventRead(0)
+			if kind == 1 {
+				quit = tetrisMatchKeyTake(&match, key, character)
+			}
+			if kind == 2 {
+				tcell.ScreenRedraw()
+			}
+			if kind == 3 {
+				quit = true
+			}
+			changed = changed || kind != 0
+		}
+		if automatic {
+			matchlink.MatchLinkReady(&match.link)
+		}
+		var interval i64 = i32.i64(TetrisMatchFallIntervalMilliseconds)
+		if automatic {
+			interval = moveMilliseconds
+		}
+		if tetrisMatchPlaying(&match) && !quit {
+			if !wasPlaying {
+				moveTime = time.UnixMilli() + interval
+				var noMoves []i32
+				plannedMoves = noMoves
+				plannedIndex = 0
+			}
+			if time.UnixMilli() >= moveTime {
+				moveTime = time.UnixMilli() + interval
+				var move i32 = board.MoveFall
+				var blocksBefore i32 = match.ownBoard.score.blocksPlacedCount
+				if automatic {
+					if plannedIndex >= len(plannedMoves) {
+						plannedMoves = tetrisAutoplayMovesPlan(&match.ownBoard)
+						plannedIndex = 0
+					}
+					move = plannedMoves[plannedIndex]
+					plannedIndex++
+				}
+				tetrisMatchMove(&match, move)
+				if match.ownBoard.score.blocksPlacedCount != blocksBefore {
+					plannedIndex = len(plannedMoves)
+				}
+				changed = true
+			}
+		}
+		wasPlaying = tetrisMatchPlaying(&match)
+		if match.link.ownLeft && !quit {
+			if leaveTime == 0L {
+				leaveTime = time.UnixMilli() + i32.i64(TetrisMatchLeaveWaitMilliseconds)
+			}
+			if match.end == TetrisMatchEndNone && time.UnixMilli() >= leaveTime {
+				tetrisMatchEndSet(&match, TetrisMatchEndLeave, false, true)
+			}
+			quit = match.end != TetrisMatchEndNone
+		}
+		if (changed || (match.link.lostTime != 0L && time.UnixMilli() >= drawTime)) && !quit {
+			drawTime = time.UnixMilli() + 200L
+			tetrisMatchScreenDraw(&match)
+		}
+	}
+	matchlink.MatchLinkClose(&match.link)
+	tcell.ScreenClose()
+}

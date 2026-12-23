@@ -1,0 +1,56 @@
+package input
+
+import "sys/string"
+
+// InputMoveFileParse reads a move file: the seed in decimal on the first
+// line, then the moves, one character per turn. Line breaks and spaces
+// among the moves are skipped; any other character that is not a move
+// fails the parse, as termanim tetris.MoveRecordParse does.
+func InputMoveFileParse(text str) (seed i64, moves []i32, parsed bool) {
+	parsed = true
+	seed = 0L
+	var bytes []ui8 = string.BytesOfString(text)
+	var position i32 = 0
+	var negative bool = false
+	if position < len(bytes) && ui8.i32(bytes[position]) == 45 {
+		negative = true
+		position++
+	}
+	var digitCount i32 = 0
+	for position < len(bytes) && ui8.i32(bytes[position]) >= 48 && ui8.i32(bytes[position]) <= 57 {
+		seed = seed * 10L + i32.i64(ui8.i32(bytes[position]) - 48)
+		digitCount++
+		position++
+	}
+	if negative {
+		seed = 0L - seed
+	}
+	if digitCount == 0 || position >= len(bytes) || ui8.i32(bytes[position]) != 10 {
+		parsed = false
+	}
+	position++
+	for parsed && position < len(bytes) {
+		var value i32 = ui8.i32(bytes[position])
+		if value != 10 && value != 13 && value != 32 {
+			var move i32
+			var valid bool
+			move, valid = InputMoveOfByte(value)
+			if valid {
+				moves = append(moves, move)
+			} else {
+				parsed = false
+			}
+		}
+		position++
+	}
+}
+
+// InputMoveFileFormat writes a move file for seed and moves, as termanim
+// tetris.MoveRecordText does.
+func InputMoveFileFormat(seed i64, moves []i32) (text str) {
+	text = string.Concatenation(i64.str(seed), "\n")
+	for i := 0; i < len(moves); i++ {
+		text = string.Concatenation(text, InputMoveCharacter(moves[i]))
+	}
+	text = string.Concatenation(text, "\n")
+}

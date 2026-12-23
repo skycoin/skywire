@@ -1,0 +1,15 @@
+package board
+
+// TetrisBoardState is one game: the cells, 0 for empty and the piece kind
+// plus one for a block, the falling piece, the random state, the score, and
+// over once a new piece did not fit.
+type TetrisBoardState struct {
+	cells [16][10]i32
+	pieceKind i32
+	pieceRotation i32
+	pieceColumn i32
+	pieceRow i32
+	randomState i64
+	score TetrisScore
+	over bool
+}

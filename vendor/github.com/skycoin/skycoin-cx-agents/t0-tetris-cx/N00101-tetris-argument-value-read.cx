@@ -1,0 +1,18 @@
+package main
+
+import "sys/os"
+import "sys/string"
+
+// tetrisArgumentValueRead returns the value of ++name=value on the command
+// line, or fallback when it is not there.
+func tetrisArgumentValueRead(name str, fallback str) (value str) { global os.Args
+	value = fallback
+	var prefix str = string.Concatenation(string.Concatenation("++", name), "=")
+	var prefixLength i32 = string.ByteLength(prefix)
+	for a := 0; a < len(os.Args); a++ {
+		var argument str = os.Args[a]
+		if string.ByteIndexOfFirstSubstring(argument, prefix) == 0 {
+			value = string.SubstringByByteRange(argument, prefixLength, string.ByteLength(argument))
+		}
+	}
+}

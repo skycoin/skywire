@@ -1,0 +1,34 @@
+package render
+
+import "sys/string"
+import "board"
+
+// RenderFrameText is the game as text: the board in a border of '#', 'X'
+// for a block and a space for an empty cell, then the score line, then
+// "game over" once it is. It must give the bytes of termanim
+// tetris.Game.FrameText exactly.
+func RenderFrameText(state *board.TetrisBoardState) (text str) {
+	var border str = "############\n"
+	text = border
+	var kinds [16][10]i32
+	board.BoardCellKindsFill(state, &kinds)
+	for row := 0; row < board.BoardRowCount; row++ {
+		var line str = "#"
+		for column := 0; column < board.BoardColumnCount; column++ {
+			if kinds[row][column] != 0 {
+				line = string.Concatenation(line, "X")
+			} else {
+				line = string.Concatenation(line, " ")
+			}
+		}
+		text = string.Concatenation(text, string.Concatenation(line, "#\n"))
+	}
+	text = string.Concatenation(text, border)
+	text = string.Concatenation(text, string.Concatenation("rows ", i32.str(state.score.rowsClearedCount)))
+	text = string.Concatenation(text, string.Concatenation("  blocks ", i32.str(state.score.blocksPlacedCount)))
+	text = string.Concatenation(text, string.Concatenation("  turns ", i32.str(state.score.turnsSurvivedCount)))
+	text = string.Concatenation(text, "\n")
+	if state.over {
+		text = string.Concatenation(text, "game over\n")
+	}
+}
