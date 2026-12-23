@@ -250,7 +250,7 @@ build-merged-cgo: ## Build with CGO optimization for faster DMSG handshakes (req
 # the vendored wlynxg/anet uses //go:linkname into net (Go ≥1.23 blocks it).
 ANDROID_JNILIBS := android/app/src/main/jniLibs/arm64-v8a
 MOBILE_TAGS := mobile,withoutsystray
-# Size budget for the android payload, in bytes (76 MiB). The CI lane fails
+# Size budget for the android payload, in bytes (76.25 MiB). The CI lane fails
 # over it so the lite variant can't silently rot or regain the stripped fat.
 # It gates the pure-Go lane, which measured 68.8 MB (65.6 MiB) on 2026-09-23;
 # the NDK release lane is 6 MB smaller again (packed relocations).
@@ -260,7 +260,9 @@ MOBILE_TAGS := mobile,withoutsystray
 # Raised from 73 MiB on 2026-12-04: visor, ui2 and skychat features since then brought it to 77.8 MB.
 # Raised from 75 MiB on 2026-12-09: the dependency update (#6554), mostly kcp-go v5.7's
 # xsync session map and quic-go, added 852 KB and brought it to 78.7 MB.
-ANDROID_MOBILE_MAX_BYTES := 79691776
+# Raised from 76 MiB on 2026-12-22: klauspost/compress v1.21.0, which cx-tcell needs,
+# added 60 KB of code, two 64 KiB pages, and brought it to 79692070 bytes.
+ANDROID_MOBILE_MAX_BYTES := 79953920
 
 # MOBILE_APPINFO stamps the same symbols as $(BUILDINFO) with the phone's own
 # version. It is listed AFTER $(BUILDINFO) on the ldflags line, and the linker
