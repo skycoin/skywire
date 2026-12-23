@@ -41,6 +41,7 @@ import (
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/deployment"
+	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
@@ -135,6 +136,9 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := mountAndroidRefuse(androidenv.AppSandboxed()); err != nil {
+			return err
+		}
 		if mountRemoteUser != "" && !pty.RemoteUserNameValid(mountRemoteUser) {
 			return fmt.Errorf("ptyfs: --remote-user %q is not a valid user name", mountRemoteUser)
 		}
@@ -298,6 +302,9 @@ func mountOwnerLookup(name string) (*fuse.Owner, error) {
 // MountRun mounts m for the visor (visor.Options.PtyFsMountRun). dial opens
 // the visor's own stream to the peer's pty port.
 func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Conn, error)) error {
+	if err := mountAndroidRefuse(androidenv.AppSandboxed()); err != nil {
+		return err
+	}
 	if err := mountStaleClear(m.Dir); err != nil {
 		return err
 	}
@@ -1274,4 +1281,13 @@ func mountClearFrom(dir string, listed func(string) bool, detach func(string) er
 		return fmt.Errorf("ptyfs: unmount %s: %w", dir, err)
 	}
 	return nil
+}
+
+// mountAndroidRefuse is the error for a mount in an Android app such as
+// Termux, which may not mount and cannot add a location to the Files app.
+func mountAndroidRefuse(sandboxed bool) error {
+	if !sandboxed {
+		return nil
+	}
+	return errors.New("ptyfs: Android does not let Termux mount a filesystem without root; use the Skywire Android app, which shows mounts in the Files app, or copy single files with 'skywire cli dmsg scp'")
 }
