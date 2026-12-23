@@ -27,7 +27,7 @@ var foregroundStop func()
 // in it with it, unless a foreground service holds the process.
 func init() {
 	keepRunning = func() {
-		foregroundStop, _ = app.StartForeground(app.ForegroundOptions{Title: "Skywire", Text: "skywire sh is running"}) //nolint:errcheck // without it the app still runs while in front
+		foregroundStop, _ = app.StartForeground(app.ForegroundOptions{Title: "Skywire Terminal", Text: "skywire sh is running"}) //nolint:errcheck // without it the app still runs while in front
 		go followNetwork()
 		go allFilesAskOnce()
 	}
