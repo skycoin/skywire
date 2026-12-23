@@ -91,6 +91,9 @@ type Visor struct {
 	// hostBridge is the session to a host bridge. See hostbridge.go.
 	hostBridge hostBridgeState
 
+	// scpTransfers holds the running VisorSCP transfers.
+	scpTransfers scpTransfers
+
 	// tempLog is the log level set for a while from /debug/loglevel.
 	tempLog tempLogLevel
 

@@ -10,6 +10,7 @@ package clidmsg
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -118,7 +119,10 @@ Identity: --sk gives the standalone dmsg client a stable PK so the
 host's whitelist can authorize it. Without --sk you get a fresh
 random PK each invocation and the host will reject you unless its
 whitelist has been wide-opened. Identity only matters for the
-standalone dmsg path; the VisorSCP RPC uses the visor's own PK.`,
+standalone dmsg path; the VisorSCP RPC uses the visor's own PK.
+
+Ctrl-C stops the copy, also when the visor does the copying. An
+interrupted download leaves no partial file.`,
 	Args:                  cobra.ExactArgs(2),
 	SilenceErrors:         true,
 	SilenceUsage:          true,
@@ -240,6 +244,7 @@ standalone dmsg path; the VisorSCP RPC uses the visor's own PK.`,
 		}
 		defer c.Close() //nolint:errcheck
 		c.SetIdleTimeout(scpTimeout)
+		defer c.CloseOnDone(ctx)()
 
 		switch direction {
 		case scpDirDownload:
@@ -287,6 +292,7 @@ func runVisorSCP(transport string, peerPK cipher.PubKey, direction scpDirection,
 		dir = visorapi.VisorSCPDownload
 	}
 	req := visorapi.VisorSCPRequest{
+		ID:         rand.Text(),
 		RemotePK:   peerPK,
 		Port:       scpPort,
 		Direction:  dir,
@@ -307,7 +313,9 @@ func runVisorSCP(transport string, peerPK cipher.PubKey, direction scpDirection,
 	if err != nil {
 		return fmt.Errorf("VisorSCP RPC client: %w: %w", errVisorUnreachable, err)
 	}
-	if err := rc.VisorSCP(req); err != nil {
+	ctx, cancel := cmdutil.SignalContext(cmd.Context(), nil)
+	defer cancel()
+	if err := visorSCPInterruptible(ctx, rc, req); err != nil {
 		return fmt.Errorf("VisorSCP (%s): %w", transport, err)
 	}
 	switch direction {
@@ -317,6 +325,43 @@ func runVisorSCP(transport string, peerPK cipher.PubKey, direction scpDirection,
 		cmdutil.Eprintf("uploaded %s -> %s:%s (via visor %s)\n", abs, peerPK, remotePath, transport)
 	}
 	return nil
+}
+
+// scpCancelWait is how long an interrupted copy may take to end in the visor.
+const scpCancelWait = 5 * time.Second
+
+// visorSCPCaller is the part of the visor RPC client a copy uses.
+type visorSCPCaller interface {
+	VisorSCP(req visorapi.VisorSCPRequest) error
+	VisorSCPCancel(id string) error
+}
+
+// visorSCPInterruptible runs the copy in the visor and, when ctx ends first,
+// tells the visor to stop it.
+func visorSCPInterruptible(ctx context.Context, rc visorSCPCaller, req visorapi.VisorSCPRequest) error {
+	done := make(chan error, 1)
+	go func() { done <- rc.VisorSCP(req) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	canceled := make(chan error, 1)
+	go func() { canceled <- rc.VisorSCPCancel(req.ID) }()
+	timeout := time.After(scpCancelWait)
+	for {
+		select {
+		case err := <-done:
+			return err
+		case err := <-canceled:
+			if err != nil {
+				return fmt.Errorf("the visor did not stop the copy and may still be copying: %w", err)
+			}
+			canceled = nil
+		case <-timeout:
+			return errors.New("the visor did not confirm that the copy stopped")
+		}
+	}
 }
 
 type scpDirection int

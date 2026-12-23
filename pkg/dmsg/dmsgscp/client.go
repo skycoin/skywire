@@ -80,6 +80,13 @@ func NewClient(conn net.Conn, remote cipher.PubKey) *Client {
 	}
 }
 
+// CloseOnDone closes the stream when ctx ends, which makes a running Upload
+// or Download fail. The returned func ends the watch, as context.AfterFunc's.
+func (c *Client) CloseOnDone(ctx context.Context) (stop func() bool) {
+	conn := c.conn
+	return context.AfterFunc(ctx, func() { _ = conn.Close() }) //nolint:errcheck
+}
+
 // Close releases the underlying stream.
 func (c *Client) Close() error {
 	if c.conn == nil {

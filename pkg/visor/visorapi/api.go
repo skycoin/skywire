@@ -447,6 +447,7 @@ type Dmsg interface {
 	DmsgHTTP(req DmsgHTTPRequest) (*DmsgHTTPResponse, error)
 	SkynetHTTP(req SkynetHTTPRequest) (*SkynetHTTPResponse, error)
 	VisorSCP(req VisorSCPRequest) error
+	VisorSCPCancel(id string) error
 	VisorCat(req VisorCatRequest) (*VisorCatResponse, error)
 	DmsgConnectAll() (*DmsgConnectAllResult, error)
 	SetDmsgSessionsCount(count int) (*DmsgConnectAllResult, error)
@@ -1078,6 +1079,9 @@ const (
 // Operators running the CLI as the same user as the visor process
 // see the obvious "this is my $HOME" behavior.
 type VisorSCPRequest struct {
+	// ID names the transfer for VisorSCPCancel. Empty means it cannot be
+	// canceled.
+	ID string `json:"id,omitempty"`
 	// RemotePK is the peer's visor PK. The peer must have a dmsgscp
 	// host bound and the caller's PK on the host's whitelist.
 	RemotePK cipher.PubKey `json:"remote_pk"`
