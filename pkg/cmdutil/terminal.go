@@ -21,3 +21,7 @@ func terminalOf(w io.Writer) (color bool, cols int) {
 	}
 	return os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb", cols
 }
+
+// StderrTerminal says whether the calling command's standard error (Stderr) is
+// a terminal, and how wide it is, 0 when it does not say.
+func StderrTerminal() (terminalFound bool, cols int) { return terminal(Stderr()) }
