@@ -1416,6 +1416,7 @@
     <string name="chat_address_placeholder">Clé publique, skychat://… ou lien d’invitation</string>
     <string name="chat_allow_notifications">Autoriser les notifications</string>
     <string name="chat_already_in_book">Cette clé est déjà dans votre carnet d’adresses.</string>
+    <string name="chat_own_key">C’est votre propre clé, elle ne peut pas être un contact.</string>
     <string name="chat_approval">Approuver d’abord les nouveaux contacts</string>
     <string name="chat_approval_sub">Les messages des personnes que vous n’avez ni enregistrées ni contactées attendent dans Demandes jusqu’à ce que vous les acceptiez. Leurs appels ne sonnent pas et y apparaissent comme manqués.</string>
     <string name="chat_approval_needed">approbation requise</string>
@@ -2028,6 +2029,11 @@
     <string name="ptywl_source_transitive">Hypervisor d\'un hypervisor connecté</string>
     <string name="help_ptywl_title">À propos de l\'accès pty</string>
     <string name="help_ptywl_body">Les visors listés ici peuvent ouvrir un terminal sur le visor de ce téléphone et parcourir ses fichiers comme dossier distant. C\'est la même liste que skywire cli pty whitelist.\n\nAucune autre clé n\'est autorisée, pas même celle de la gestion à distance, sauf si vous l\'ajoutez ici.</string>
+    <string name="ptywl_files_title">Accès aux fichiers</string>
+    <string name="ptywl_files_granted">Accordé. Les visors autorisés peuvent parcourir et lire les fichiers de ce téléphone.</string>
+    <string name="ptywl_files_denied">Non accordé. Les visors autorisés ne peuvent pas lire les fichiers de ce téléphone, et monter son stockage affiche permission refusée ou des dossiers vides.</string>
+    <string name="ptywl_files_action">Autoriser l\'accès aux fichiers</string>
+    <string name="ptywl_files_no_settings">Ce téléphone n\'a pas d\'écran pour l\'accès aux fichiers. Autorisez-le pour Skywire dans les paramètres du système.</string>
     <string name="chat_day_today">Aujourd’hui</string>
     <string name="chat_day_yesterday">Hier</string>
 </resources>

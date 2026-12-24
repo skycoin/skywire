@@ -1378,6 +1378,7 @@
     <string name="chat_address_placeholder">Public key, skychat://… or invite link</string>
     <string name="chat_allow_notifications">Allow notifications</string>
     <string name="chat_already_in_book">This key is already in your address book.</string>
+    <string name="chat_own_key">This is your own key, so it cannot be a contact.</string>
     <string name="chat_approval">Approve new contacts first</string>
     <string name="chat_approval_sub">Messages from people you have not saved or written to wait under Requests until you accept them. Their calls do not ring, and show there as missed.</string>
     <string name="chat_approval_needed">approval needed</string>
@@ -1992,6 +1993,11 @@
     <string name="ptywl_source_transitive">Hypervisor of a connected hypervisor</string>
     <string name="help_ptywl_title">About pty access</string>
     <string name="help_ptywl_body">The visors listed here may open a shell on this phone\'s visor and browse its files as a remote folder. It is the same list as skywire cli pty whitelist.\n\nNo other key is allowed, and a remote management key is not either unless you add it here.</string>
+    <string name="ptywl_files_title">File access</string>
+    <string name="ptywl_files_granted">Granted. Allowed visors can browse and read this phone\'s files.</string>
+    <string name="ptywl_files_denied">Not granted. Allowed visors cannot read this phone\'s files, and mounting its storage shows permission denied or empty folders.</string>
+    <string name="ptywl_files_action">Allow file access</string>
+    <string name="ptywl_files_no_settings">This phone has no screen for file access. Allow it for Skywire in the system settings.</string>
     <string name="chat_day_today">Today</string>
     <string name="chat_day_yesterday">Yesterday</string>
 </resources>
