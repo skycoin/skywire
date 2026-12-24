@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -842,8 +843,7 @@ const subscriberStaleThreshold = 100 * time.Second
 // session into the 10-fail backoff schedule for no real reason. 15s
 // is comfortable headroom while still small enough that per-peer
 // stalls don't dominate the reconnect loop's wall time across a
-// group of N=10 members (worst case N*15s = 150s, still inside
-// subscriberStaleThreshold's reconnect cadence).
+// group, as peers are tried at the same time (tryReconnectPeers).
 const reconnectAttemptTimeout = 15 * time.Second
 
 // Backoff transition thresholds. After this many consecutive
@@ -1198,81 +1198,54 @@ func (m *Manager) tryReconnect(ctx context.Context, sess *Session, id string) {
 	m.reconnectRecordFailure(id, err)
 }
 
-// tryReconnectPeers runs one ReconnectPeer attempt per stale peer
-// in sequence. Each attempt is bounded by reconnectAttemptTimeout so
-// a single wedged peer can't block the others. Treats per-peer
-// success and failure independently: clears session-wide failure
-// state only when at least one peer reconnected successfully,
-// because that's positive evidence the session as a whole is
-// recovering; records a failure otherwise so the per-group backoff
-// schedule engages and we don't churn on a wedged group.
+// tryReconnectPeers runs one ReconnectPeer attempt per stale peer, all at the
+// same time as Session.Connect does. In sequence, one online peer waited
+// reconnectAttemptTimeout for every offline member ahead of it, which held its
+// messages back for minutes in a room with many members away.
 //
-// Why sequential rather than parallel: each peer Connect can pull a
-// CXO node mutex (#2599 fixed the publisher-side mutex; the
-// subscriber side still serializes per node), and parallel attempts
-// would just queue up behind each other anyway. Sequential keeps
-// the log output readable and the worst-case wall time at
-// N × reconnectAttemptTimeout, which is acceptable for typical
-// group sizes (≤ 10 members).
+// Each peer's failures are counted on their own. The session's failure state is
+// cleared once any peer reconnects, since the session is then recovering.
 func (m *Manager) tryReconnectPeers(ctx context.Context, sess *Session, id string, peers []cipher.PubKey) {
 	now := time.Now().UTC()
-	successes := 0
-	skipped := 0
+	var (
+		attempts  sync.WaitGroup
+		recovered atomic.Bool
+	)
 	for _, pk := range peers {
 		if ctx.Err() != nil {
-			return
+			break
 		}
-		// Per-peer backoff gate: a single wedged peer in 5min/30min
-		// backoff doesn't lock out the other stale peers' attempts.
-		// Pre-T2b this gate lived at the session level above the
-		// whole tryReconnectPeers call, so any one peer accumulating
-		// reconnectBackoffFailures1 failures suppressed reconnects
-		// for every peer in the session for the entire backoff
-		// window. Per-peer state fixes that.
 		if !m.peerReconnectShouldAttempt(id, pk, now) {
-			skipped++
 			m.log.WithField("id", id).WithField("peer", pk.String()).
 				Debug("group: reconnect: peer in backoff window, skipping this tick")
 			continue
 		}
-		m.log.WithField("id", id).WithField("peer", pk.String()).
-			Debug("group: reconnect: attempting peer subscribe")
-		// Per-peer deadline threaded as a context — Session.ReconnectPeer
-		// honors it via the same goroutine+select pattern as
-		// Session.Connect. Cancelable, no orphan goroutine pile-up.
-		timeoutCtx, cancel := context.WithTimeout(ctx, reconnectAttemptTimeout)
-		err := sess.ReconnectPeer(timeoutCtx, pk)
-		cancel()
-		if err == nil {
-			successes++
+		attempts.Go(func() {
+			m.log.WithField("id", id).WithField("peer", pk.String()).
+				Debug("group: reconnect: attempting peer subscribe")
+			attemptCtx, cancel := context.WithTimeout(ctx, reconnectAttemptTimeout)
+			defer cancel()
+			if err := sess.ReconnectPeer(attemptCtx, pk); err != nil {
+				m.peerReconnectRecordFailure(id, pk, err)
+				return
+			}
+			recovered.Store(true)
 			m.peerReconnectClear(id, pk)
 			m.log.WithField("id", id).WithField("peer", pk.String()).
 				Info("group: reconnect: peer subscribe restored")
-			continue
-		}
-		m.peerReconnectRecordFailure(id, pk, err)
+		})
 	}
-	// Session-level state still tracks "at least one peer reconnect
-	// succeeded this tick" so the SetStatus(Active) promotion fires
-	// when the session as a whole is recovering. We clear the
-	// session-level reconnectState entry on any success to keep
-	// parity with the legacy session-level backoff path used by
-	// tryReconnect (full Connect) — that entry continues to gate
-	// THAT path even if all per-peer attempts are skipped.
-	if successes > 0 {
-		m.reconnectMu.Lock()
-		delete(m.reconnectState, id)
-		m.reconnectMu.Unlock()
-		if sErr := m.store.SetStatusUnlessTerminal(id, StatusActive); sErr != nil {
-			m.log.WithError(sErr).WithField("id", id).
-				Warn("group: reconnect: SetStatus active failed")
-		}
+	attempts.Wait()
+	if !recovered.Load() {
+		return
 	}
-	// No session-level reconnectRecordFailure on the per-peer path:
-	// per-peer failures are recorded against their own entries
-	// inside the loop. The session-level backoff schedule is reserved
-	// for tryReconnect (full Connect failure) and tryReconnectLegacySub.
-	_ = skipped // tracked in log lines, no further bookkeeping
+	m.reconnectMu.Lock()
+	delete(m.reconnectState, id)
+	m.reconnectMu.Unlock()
+	if err := m.store.SetStatusUnlessTerminal(id, StatusActive); err != nil {
+		m.log.WithError(err).WithField("id", id).
+			Warn("group: reconnect: SetStatus active failed")
+	}
 }
 
 // tryReconnectLegacySub runs one ReconnectLegacySub attempt for the

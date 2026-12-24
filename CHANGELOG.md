@@ -10,6 +10,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - `cli scp` shows the progress in the terminal of the app too, on one line on a narrow screen, and `-i` asks before a download replaces a file
 - The visor in the full Android app sends a device id in its survey, as Skywire Mobile does, so it can earn rewards
+- A chat group reconnects to all silent members at the same time, so members who are offline no longer delay the messages of others by minutes
 
 ## 1.3.136
 
