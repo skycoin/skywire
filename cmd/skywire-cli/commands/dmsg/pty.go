@@ -180,7 +180,10 @@ var ptyListCmd = &cobra.Command{
 var ptyStartCmd = &cobra.Command{
 	Use:   "start <pk>",
 	Short: "Start dmsgpty session",
-	Args:  cobra.MaximumNArgs(1),
+	Long: `Start an interactive shell on a remote visor, given by its public key or by
+name. A name is a contact (skywire cli contacts) or the hostname of a visor
+attached to your hypervisor.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := ptyRemoteUserCheck(ptyStartRemoteUser); err != nil {
 			return err
@@ -189,6 +192,7 @@ var ptyStartCmd = &cobra.Command{
 		ctx, cancel := cmdutil.SignalContext(context.Background(), nil)
 		defer cancel()
 
+		clirpc.Addr = ptyRpcAddr
 		useVisorKey := resolveVisorKeyBorrow(cmd, ptyVisorKey, ptyViaVisor)
 
 		// Normalize the target. A tcp://<pk>@host:port positional or the
@@ -198,7 +202,12 @@ var ptyStartCmd = &cobra.Command{
 		transportChanged := cmd.Flags().Changed("transport")
 		targetScheme := ""
 		if via == "" && len(args) >= 1 {
-			scheme, rest := internal.SplitTargetScheme(args[0])
+			target, err := clirpc.VisorTargetKeyed(cmd.Flags(), args[0])
+			if err != nil {
+				return err
+			}
+			args = append([]string{target}, args[1:]...)
+			scheme, rest := internal.SplitTargetScheme(target)
 			targetScheme = scheme
 			switch scheme {
 			case internal.TransportTCP:
@@ -328,6 +337,8 @@ Target grammar — in addition to the bare <pk>:
   dmsg://<pk>              select dmsg    (== --transport dmsg)
   skynet://<pk>            select skynet  (== --transport skynet)
   tcp://<pk>@host:port     select direct-TCP (command follows the target)
+A name works in place of <pk>: a contact (skywire cli contacts) or the hostname
+of a visor attached to your hypervisor, e.g. skywire cli pty exec prod02 -- uptime
 A target scheme that disagrees with an explicit --transport errors.`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -372,7 +383,12 @@ A target scheme that disagrees with an explicit --transport errors.`,
 		via := ptyVia
 		targetScheme := ""
 		if via == "" && len(args) >= 1 {
-			scheme, rest := internal.SplitTargetScheme(args[0])
+			target, err := clirpc.VisorTargetKeyed(cmd.Flags(), args[0])
+			if err != nil {
+				return err
+			}
+			args = append([]string{target}, args[1:]...)
+			scheme, rest := internal.SplitTargetScheme(target)
 			targetScheme = scheme
 			switch scheme {
 			case internal.TransportTCP:

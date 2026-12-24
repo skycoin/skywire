@@ -40,6 +40,7 @@ import (
 	"github.com/spf13/cobra"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
+	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -95,7 +96,9 @@ var mountCmd = &cobra.Command{
 	Use:   "mount <pk>[@<host>:<port>] <mountpoint>",
 	Short: "Mount a peer visor's filesystem over the sftp subsystem",
 	Long: `mount requests the peer's dmsgpty sftp subsystem and exposes the
-remote filesystem at <mountpoint> via FUSE. Three transport modes,
+remote filesystem at <mountpoint> via FUSE. A name works in place of <pk>: a
+contact (skywire cli contacts) or the hostname of a visor attached to your
+hypervisor. Three transport modes,
 selected by the target shape and the --standalone flag:
 
   via-visor (default)   target is a bare <pk>. The LOCAL visor opens a
@@ -143,7 +146,11 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 			return fmt.Errorf("ptyfs: --remote-user %q is not a valid user name", mountRemoteUser)
 		}
 		mountpoint := args[1]
-		eff, rest, err := mountTransportResolve(args[0], cmd.Flags().Changed("transport"))
+		target, err := clirpc.VisorTargetKeyed(cmd.Flags(), args[0])
+		if err != nil {
+			return err
+		}
+		eff, rest, err := mountTransportResolve(target, cmd.Flags().Changed("transport"))
 		if err != nil {
 			return err
 		}

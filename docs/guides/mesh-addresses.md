@@ -80,6 +80,18 @@ skywire cli contacts add myhomeserver --key <pk> --service jellyfin=8096
 
 Contact names stay on your visor. Other visors do not know them.
 
+The `skywire cli pty`, `skywire cli scp` and `skywire cli cat` commands take a
+contact name too, and also the hostname of a visor attached to your hypervisor:
+
+```
+skywire cli scp ./photo.jpg myhomeserver:photo.jpg
+skywire cli pty exec myhomeserver -- uptime
+```
+
+The other visor must allow your key, as it does without a name. When several
+visors share the name, the command stops and lists their keys. Give each of them
+a contact name of its own.
+
 ## Choosing the path
 
 Two prefixes pin how a connection travels. Most people never need them.
