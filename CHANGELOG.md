@@ -9,6 +9,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 ## Unreleased
 
 - `cli scp` shows the progress in the terminal of the app too, on one line on a narrow screen, and `-i` asks before a download replaces a file
+- The visor in the full Android app sends a device id in its survey, as Skywire Mobile does, so it can earn rewards
 
 ## 1.3.136
 
