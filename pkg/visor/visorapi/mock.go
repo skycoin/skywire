@@ -2086,3 +2086,8 @@ func (mc *mockRPCClient) SetSingleRewardAddress(_ string) (string, error) {
 func (mc *mockRPCClient) HVSetSingleRewardAddress(_ cipher.PubKey, _ string) (string, error) {
 	return "", fmt.Errorf("not supported in mock")
 }
+
+// HVVisorHostnames implements API.
+func (mc *mockRPCClient) HVVisorHostnames() ([]VisorHostname, error) {
+	return nil, fmt.Errorf("not supported in mock")
+}

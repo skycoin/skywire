@@ -2887,3 +2887,10 @@ func (rc *rpcClient) DmsgAsyncSetSettings(kv map[string]string) error {
 func (rc *rpcClient) HVForgetVisor(pk cipher.PubKey) error {
 	return rc.Call("HVForgetVisor", &pk, &struct{}{})
 }
+
+// HVVisorHostnames lists the hostnames of the visors attached to the hypervisor.
+func (rc *rpcClient) HVVisorHostnames() ([]VisorHostname, error) {
+	var out []VisorHostname
+	err := rc.Call("HVVisorHostnames", &struct{}{}, &out)
+	return out, err
+}

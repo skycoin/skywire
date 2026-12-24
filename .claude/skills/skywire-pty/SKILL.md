@@ -8,6 +8,7 @@ description: The skywire pty subsystem. Remote command execution, interactive sh
 Key addressed remote access over the dmsgpty subsystem. It is noise authenticated and gated by the remote visor's dmsgpty whitelist. Commands run as the remote visor's user unless its `pty.key_access` says otherwise. Everything is under `skywire cli pty`. Use `--help` for the flags. `skywire cli scp` is the scp and `pty fs mount` is the sshfs.
 
 ## Commands
+- `<pk>` may be a name: a contact, or the hostname of a visor attached to the hypervisor. A name shared by several visors is refused with their keys.
 - `pty exec <pk> -- <cmd...>` runs one command with no TTY. Stdout and stderr come back, and the remote exit code is returned. The host caps output at 16 MiB and runtime at 5 minutes. Use `-t` or `--timeout`, `-e KEY=VAL` for environment. For pipelines use `-- /bin/sh -c '<script>'`.
 - `pty start <pk>` is an interactive shell over dmsg and needs a TTY.
 - `pty shell <pk>@<host>:<port> [-- <cmd>]` is a shell or exec over direct TCP to a `pty host` listener.

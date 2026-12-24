@@ -104,6 +104,9 @@ Examples:
   echo hello | skywire cli cat <pk>:1234
   skywire cli cat <pk>:1234 < payload.bin > response.bin
 
+The visor may also be given by name: a contact (skywire cli contacts) or the
+hostname of a visor attached to your hypervisor.
+
 Transport selection (--transport):
   - auto    (default) the local visor's VisorCat RPC tries skynet
             first and uses dmsg when no skynet route comes up within
@@ -134,7 +137,11 @@ dmsg path; the VisorCat RPC uses the visor's own PK.`,
 				}
 			}
 
-			peerPK, port, err := splitPKPort(args[0])
+			target, err := catTargetKeyed(args[0], visorKeyLookup(cmd.Flags()))
+			if err != nil {
+				return err
+			}
+			peerPK, port, err := splitPKPort(target)
 			if err != nil {
 				return err
 			}

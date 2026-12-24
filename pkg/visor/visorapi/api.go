@@ -147,6 +147,7 @@ type Hypervisors interface {
 	HVListVisors() ([]HVVisorEntry, error)
 	HVListDirectVisors() ([]HVVisorEntry, error)
 	HVListVisorsTree() (*HVVisorTree, error)
+	HVVisorHostnames() ([]VisorHostname, error)
 	HVVisorSummary(pk cipher.PubKey) (*Summary, error)
 	HVForgetVisor(pk cipher.PubKey) error
 	HVStartApp(pk cipher.PubKey, appName string) error

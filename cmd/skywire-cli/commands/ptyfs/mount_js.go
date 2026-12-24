@@ -28,6 +28,7 @@ import (
 	"github.com/spf13/cobra"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
+	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -61,7 +62,11 @@ mounts it now and after every page reload. List or remove saved mounts with
 	Args:         cobra.ExactArgs(2),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		eff, rest, err := mountTransportResolve(args[0], cmd.Flags().Changed("transport"))
+		target, err := clirpc.VisorTargetKeyed(cmd.Flags(), args[0])
+		if err != nil {
+			return err
+		}
+		eff, rest, err := mountTransportResolve(target, cmd.Flags().Changed("transport"))
 		if err != nil {
 			return err
 		}

@@ -90,12 +90,15 @@ func scpCmdBuild(short string) *cobra.Command {
 		Use:   "scp <src> <dst>",
 		Short: short,
 		Long: `scp — copy a single file between this machine and a remote
-visor's dmsgscp Host. Exactly one of <src>/<dst> must carry a
-` + "`PK:path`" + ` prefix (66-char hex public key + colon + path).
+visor. Exactly one of <src>/<dst> must start with the visor, as
+` + "`<pk>:path`" + ` or ` + "`<name>:path`" + `. A name is a contact (skywire cli contacts)
+or the hostname of a visor attached to your hypervisor. Write ./ before a
+local file name that has a colon.
 
 Examples:
   skywire cli scp ./local.bin <pk>:remote.bin       (upload)
   skywire cli scp <pk>:remote.bin ./local.bin       (download)
+  skywire cli scp ./local.bin prod02:remote.bin     (by name)
 
 The remote path is interpreted relative to the host's configured
 rootDir — absolute paths and ` + "`..`" + ` are rejected by the wire
@@ -154,8 +157,12 @@ interrupted download leaves no partial file.`,
 			// PK (e.g. skynet://<pk>:remote.bin). Strip it before classify;
 			// the scheme selects the transport (subject to --transport
 			// precedence). A bare <pk>:path is untouched.
-			srcScheme, srcRest := internal.SplitTargetScheme(args[0])
-			dstScheme, dstRest := internal.SplitTargetScheme(args[1])
+			src, dst, err := scpArgsKeyed(args[0], args[1], visorKeyLookup(cmd.Flags()))
+			if err != nil {
+				return err
+			}
+			srcScheme, srcRest := internal.SplitTargetScheme(src)
+			dstScheme, dstRest := internal.SplitTargetScheme(dst)
 
 			direction, peerPK, remotePath, localPath, err := classifyArgs(srcRest, dstRest)
 			if err != nil {
@@ -426,7 +433,7 @@ func classifyArgs(src, dst string) (scpDirection, cipher.PubKey, string, string,
 			errors.New("scp: only one of <src>/<dst> may carry a PK: prefix")
 	case !srcHasPK && !dstHasPK:
 		return 0, cipher.PubKey{}, "", "",
-			errors.New("scp: exactly one of <src>/<dst> must carry a PK: prefix")
+			errors.New("scp: exactly one of <src>/<dst> must start with a visor, as <pk>:path or <name>:path")
 	case srcHasPK:
 		// PK on src = download.
 		return scpDirDownload, srcPK, srcPath, dst, nil

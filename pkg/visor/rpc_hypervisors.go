@@ -434,3 +434,10 @@ func (r *RPC) HVForgetVisor(in *cipher.PubKey, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "HVForgetVisor", in)(nil, &err)
 	return r.visor.HVForgetVisor(*in)
 }
+
+// HVVisorHostnames lists the hostnames of the visors attached to this hypervisor.
+func (r *RPC) HVVisorHostnames(_ *struct{}, out *[]visorapi.VisorHostname) (err error) {
+	defer rpcutil.LogCall(r.log, "HVVisorHostnames", nil)(out, &err)
+	*out, err = r.visor.HVVisorHostnames()
+	return err
+}

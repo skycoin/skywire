@@ -1577,3 +1577,7 @@ func (proxyDefaultAPI) AlertsPushAdd(sub alerts.PushSubscription) (alerts.PushSu
 func (proxyDefaultAPI) AlertsPushRemove(_ string) (int, error) {
 	return 0, ErrProxyNotSupported
 }
+
+func (proxyDefaultAPI) HVVisorHostnames() ([]visorapi.VisorHostname, error) {
+	return nil, ErrProxyNotSupported
+}

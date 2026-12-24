@@ -108,3 +108,9 @@ type HVVisorTreeNode struct {
 type HVVisorTree struct {
 	Sections []HVVisorTreeNode `json:"sections"`
 }
+
+// VisorHostname is the machine name an attached visor reports.
+type VisorHostname struct {
+	PK       cipher.PubKey `json:"pk"`
+	Hostname string        `json:"hostname"`
+}

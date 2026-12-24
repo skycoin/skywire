@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
+	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/pty"
@@ -130,7 +131,10 @@ ssh-shaped alias over that path.`,
 		if sshStandalone {
 			return fmt.Errorf("pty shell: --standalone not supported (this command is direct-TCP only); for a via-visor path use `cli pty exec` / `cli pty start`")
 		}
-		dest := args[0]
+		dest, err := clirpc.VisorTargetKeyed(cmd.Flags(), args[0])
+		if err != nil {
+			return err
+		}
 
 		// A tcp:// scheme on the destination is stripped and accepted;
 		// dmsg:// / skynet:// are rejected — pty shell is direct-TCP

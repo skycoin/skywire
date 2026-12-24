@@ -5,6 +5,7 @@ import (
 	"net/rpc"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,4 +100,42 @@ func TestForgetVisorOverRPC(t *testing.T) {
 
 	require.NoError(t, api.HVForgetVisor(b))
 	require.Empty(t, hv.offlineKnownEntries(nil))
+}
+
+// hostnameAPI is an attached visor that only answers Summary.
+type hostnameAPI struct {
+	visorapi.API
+	pk      cipher.PubKey
+	queries atomic.Int32
+}
+
+func (a *hostnameAPI) Summary() (*visorapi.Summary, error) {
+	a.queries.Add(1)
+	return knownVisorSummary(knownVisor{PK: a.pk, Hostname: "fresh"}), nil
+}
+
+func TestVisorHostnamesOverRPC(t *testing.T) {
+	hv := newKnownTestHV(t.TempDir())
+	hv.enabled = true
+	self, _ := cipher.GenerateKeyPair()
+	offline, _ := cipher.GenerateKeyPair()
+	fresh, _ := cipher.GenerateKeyPair()
+	for pk, hostname := range map[cipher.PubKey]string{self: "me", offline: "prod02"} {
+		hv.summaryCache[pk] = cachedSummary{sum: knownVisorSummary(knownVisor{PK: pk, Hostname: hostname}), seenAt: time.Now()}
+	}
+	attached := &hostnameAPI{pk: fresh}
+	hv.remoteVisors[fresh] = Conn{API: attached}
+	v := &Visor{conf: &visorconfig.V1{Common: &visorconfig.Common{PK: self}}, hvInstance: hv}
+
+	srv := rpc.NewServer()
+	require.NoError(t, srv.RegisterName(visorapi.RPCPrefix, &RPC{visor: v, log: logging.New()}))
+	sc, cc := net.Pipe()
+	go srv.ServeConn(sc)
+	api := visorapi.NewRPCClient(nil, cc, visorapi.RPCPrefix, 30*time.Second)
+	for range 2 {
+		got, err := api.HVVisorHostnames()
+		require.NoError(t, err)
+		require.ElementsMatch(t, []visorapi.VisorHostname{{PK: offline, Hostname: "prod02"}, {PK: fresh, Hostname: "fresh"}}, got)
+	}
+	require.EqualValues(t, 1, attached.queries.Load(), "a visor with a known hostname is not asked again")
 }
