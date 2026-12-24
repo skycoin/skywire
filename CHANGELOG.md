@@ -8,10 +8,21 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
-- `cli scp` shows the progress in the terminal of the app too, on one line on a narrow screen, and `-i` asks before a download replaces a file
-- The visor in the full Android app sends a device id in its survey, as Skywire Mobile does, so it can earn rewards
-- A chat group reconnects to all silent members at the same time, so members who are offline no longer delay the messages of others by minutes
-- `cli pty`, `cli scp` and `cli cat` take a name in place of a public key: a contact, or the hostname of a visor attached to your hypervisor. A name that fits several visors is refused with a list of their keys
+## 1.3.137
+
+`skywire cli pty`, `skywire cli scp` and `skywire cli cat` take a name in
+place of a public key. A name is a contact, or the hostname of a visor
+attached to your hypervisor. A name that fits several visors is refused with
+a list of their keys (#6778).
+
+`scp` shows its progress in the terminal of the Android app too, and `-i`
+asks before a download replaces a file (#6775).
+
+A chat group reconnects to all silent members at the same time. Members who
+are offline no longer delay the messages of others by minutes (#6777).
+
+The visor in the full Android app sends a device id in its survey, as
+Skywire Mobile does. A phone without one could not earn rewards (#6776).
 
 ## 1.3.136
 
