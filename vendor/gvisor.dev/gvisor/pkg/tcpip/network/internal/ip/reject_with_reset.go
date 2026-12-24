@@ -195,7 +195,12 @@ func RejectWithTCPReset(pkt *stack.PacketBuffer, netProto tcpip.NetworkProtocolN
 		//  else the TCP header was not parsed and the len should be 0.
 		transportHdr := pkt.TransportHeader().Slice()
 		if len(transportHdr) >= header.TCPMinimumSize {
-			return header.TCP(transportHdr)
+			// The parser keeps the minimum header when DataOffset is invalid.
+			hdr := header.TCP(transportHdr)
+			if hdrLen := int(hdr.DataOffset()); hdrLen < header.TCPMinimumSize || hdrLen > len(transportHdr) {
+				return nil
+			}
+			return hdr
 		}
 		if len(transportHdr) != 0 {
 			return nil

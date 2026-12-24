@@ -66,7 +66,7 @@ import (
 //	// Clean up the object.
 //	[...]
 type Gate struct {
-	userCount int32
+	userCount atomic.Int32
 	closingG  uintptr
 }
 
@@ -77,7 +77,7 @@ const preparingG = 1
 //
 // This function is thread-safe.
 func (g *Gate) Enter() bool {
-	if atomic.AddInt32(&g.userCount, 1) > 0 {
+	if g.userCount.Add(1) > 0 {
 		return true
 	}
 	g.leaveAfterFailedEnter()
@@ -90,7 +90,7 @@ func (g *Gate) Enter() bool {
 //
 //go:noinline
 func (g *Gate) leaveAfterFailedEnter() {
-	if atomic.AddInt32(&g.userCount, -1) == math.MinInt32 {
+	if g.userCount.Add(-1) == math.MinInt32 {
 		g.leaveClosed()
 	}
 }
@@ -101,7 +101,7 @@ func (g *Gate) leaveAfterFailedEnter() {
 //
 // This function is thread-safe.
 func (g *Gate) Leave() {
-	if atomic.AddInt32(&g.userCount, -1) == math.MinInt32 {
+	if g.userCount.Add(-1) == math.MinInt32 {
 		g.leaveClosed()
 	}
 }
@@ -121,12 +121,12 @@ func (g *Gate) leaveClosed() {
 //
 // Only one goroutine can call this function.
 func (g *Gate) Close() {
-	if atomic.LoadInt32(&g.userCount) == math.MinInt32 {
+	if g.userCount.Load() == math.MinInt32 {
 		// The gate is already closed, with no goroutines inside. For legacy
 		// reasons, we have to allow Close to be called again in this case.
 		return
 	}
-	if v := atomic.AddInt32(&g.userCount, math.MinInt32); v == math.MinInt32 {
+	if v := g.userCount.Add(math.MinInt32); v == math.MinInt32 {
 		// userCount was already 0.
 		return
 	} else if v >= 0 {
@@ -136,7 +136,7 @@ func (g *Gate) Close() {
 	if cG := atomic.SwapUintptr(&g.closingG, preparingG); cG != 0 {
 		panic(fmt.Sprintf("invalid sync.Gate.closingG during Close: %#x", cG))
 	}
-	if atomic.LoadInt32(&g.userCount) == math.MinInt32 {
+	if g.userCount.Load() == math.MinInt32 {
 		// The last call to Leave arrived while we were setting up closingG.
 		return
 	}

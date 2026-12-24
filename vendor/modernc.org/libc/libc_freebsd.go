@@ -1255,6 +1255,7 @@ func Xabort(t *TLS) {
 	if __ccgo_strace {
 		trc("t=%v, (%v:)", t, origin(2))
 	}
+	t.abortUnwound(signal.SIGABRT)
 	if dmesgs {
 		dmesg("%v:", origin(1))
 	}
@@ -1266,6 +1267,23 @@ func Xabort(t *TLS) {
 	(*signal.Sigaction)(unsafe.Pointer(p)).F__sigaction_u.F__sa_handler = signal.SIG_DFL
 	Xsigaction(t, signal.SIGABRT, p, 0)
 	Xfree(t, p)
+	// The process must die by SIGABRT with nothing on stderr: SQLite's
+	// writecrash.test wants Tcl's exec to report "child killed: ...".
+	// Xsigaction records SIG_DFL for os/signal only, the Go runtime's handler
+	// stays installed in the kernel, catches the signal, prints a goroutine
+	// dump and only then dies. So reset SIGABRT in the kernel, unblock it in
+	// this thread and send it to this thread with thr_kill, as the Go
+	// runtime's raise does. The kernel then terminates the process before
+	// thr_kill returns. The kill and the panic are fallbacks.
+	runtime.LockOSThread()
+	var sa signal.Sigaction // SIG_DFL
+	unix.Syscall(unix.SYS_SIGACTION, signal.SIGABRT, uintptr(unsafe.Pointer(&sa)), 0)
+	var set signal.Sigset_t
+	set.F__bits[0] = 1 << (signal.SIGABRT - 1)
+	unix.Syscall(unix.SYS_SIGPROCMASK, signal.SIG_UNBLOCK, uintptr(unsafe.Pointer(&set)), 0)
+	var tid long
+	unix.Syscall(unix.SYS_THR_SELF, uintptr(unsafe.Pointer(&tid)), 0, 0)
+	unix.Syscall(unix.SYS_THR_KILL, uintptr(tid), signal.SIGABRT, 0)
 	unix.Kill(unix.Getpid(), unix.Signal(signal.SIGABRT))
 	panic(todo("unrechable"))
 }

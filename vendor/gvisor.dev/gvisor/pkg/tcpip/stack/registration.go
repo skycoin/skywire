@@ -413,6 +413,10 @@ type GroupAddressableEndpoint interface {
 
 	// IsInGroup returns true if the endpoint is a member of the specified group.
 	IsInGroup(group netip.Addr) bool
+
+	// JoinedGroups returns the groups the endpoint is a member of, each
+	// mapped to the number of times it was joined.
+	JoinedGroups() map[netip.Addr]uint64
 }
 
 // PrimaryEndpointBehavior is an enumeration of an AddressEndpoint's primary
@@ -1304,6 +1308,33 @@ type InjectableLinkEndpoint interface {
 	//
 	// dest is used by endpoints with multiple raw destinations.
 	InjectOutbound(dest netip.Addr, packet *buffer.View) tcpip.Error
+}
+
+// PausableLinkEndpoint is a LinkEndpoint that can stop and restart its
+// background packet-processing workers, if it has any.
+//
+// Implementations must ensure that:
+//   - Pause blocks until the workers that the endpoint owns, and the workers
+//     of a pausable endpoint that it wraps, have exited. No inbound packet is
+//     delivered after Pause returns, until Resume is called on this endpoint
+//     or on an endpoint that shares its workers.
+//   - Pause and Resume are both idempotent, because more than one NIC can
+//     share the workers of an endpoint (both ends of a veth pair, or a
+//     wrapper endpoint and the endpoint that it wraps). One Resume undoes all
+//     earlier Pause calls.
+//
+// Callers must not call Pause and Resume concurrently on endpoints that share
+// workers. Callers of Pause must not hold a lock that inbound packet delivery
+// can acquire.
+type PausableLinkEndpoint interface {
+	LinkEndpoint
+
+	// Pause stops background packet processing on the endpoint and waits for
+	// the workers to exit.
+	Pause()
+
+	// Resume resumes background packet processing on the endpoint.
+	Resume()
 }
 
 // DADResult is a marker interface for the result of a duplicate address

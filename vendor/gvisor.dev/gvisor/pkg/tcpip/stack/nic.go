@@ -57,8 +57,7 @@ type nic struct {
 	maxMTU uint32
 
 	// multicast indicates whether the interface reports multicast support.
-	// It is immutable.
-	multicast bool
+	multicast atomicbitops.Bool
 
 	stats sharedStats
 
@@ -227,7 +226,7 @@ func newNIC(stack *Stack, id tcpip.NICID, ep LinkEndpoint, opts NICOptions) *nic
 		kind:                             opts.Kind,
 		minMTU:                           opts.MinMTU,
 		maxMTU:                           opts.MaxMTU,
-		multicast:                        opts.Multicast,
+		multicast:                        atomicbitops.FromBool(opts.Multicast),
 		adminDown:                        atomicbitops.FromBool(opts.Disabled),
 	}
 	nic.setName(opts.Name)
@@ -906,7 +905,7 @@ func (n *nic) DeliverNetworkPacket(protocol tcpip.NetworkProtocolNumber, pkt *Pa
 		return
 	}
 
-	pkt.RXChecksumValidated = n.NetworkLinkEndpoint.Capabilities()&CapabilityRXChecksumOffload != 0
+	pkt.RXChecksumValidated = pkt.RXChecksumValidated || n.NetworkLinkEndpoint.Capabilities()&CapabilityRXChecksumOffload != 0
 
 	if n.deliverLinkPackets {
 		n.DeliverLinkPacket(protocol, pkt)

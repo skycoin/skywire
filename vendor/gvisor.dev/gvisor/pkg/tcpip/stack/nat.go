@@ -286,12 +286,15 @@ type PortOrIdentRange struct {
 //
 // Returns whether the NAT was configured or not.
 func (cn *conn) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Addr, natType NATType, changePort, changeAddress bool) bool {
-	lastPortOrIdentU32 := uint32(portsOrIdents.Start) + portsOrIdents.Size - 1
-	if lastPortOrIdentU32 > math.MaxUint16 {
-		log.Warningf("got lastPortOrIdent = %d, want <= MaxUint16(=%d); portsOrIdents=%#v", lastPortOrIdentU32, math.MaxUint16, portsOrIdents)
-		return false
+	var lastPortOrIdent uint16
+	if changePort {
+		lastPortOrIdentU32 := uint32(portsOrIdents.Start) + portsOrIdents.Size - 1
+		if lastPortOrIdentU32 > math.MaxUint16 {
+			log.Warningf("got lastPortOrIdent = %d, want <= MaxUint16(=%d); portsOrIdents=%#v", lastPortOrIdentU32, math.MaxUint16, portsOrIdents)
+			return false
+		}
+		lastPortOrIdent = uint16(lastPortOrIdentU32)
 	}
-	lastPortOrIdent := uint16(lastPortOrIdentU32)
 
 	cn.mu.Lock()
 	defer cn.mu.Unlock()
@@ -326,15 +329,16 @@ func (cn *conn) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Ad
 	}
 
 	// Everything below here is port-fiddling.
-	// TODO: b/486197011 - Handle reply tuple collisions when changePort
-	// is false. Check for tuple uniqueness or find a unique tuple.
-	// Ref: net/netfilter/nf_nat_core.c:nf_nat_l4proto_unique_tuple.
 	if !changePort {
-		return true
+		if natType == DNAT {
+			return true
+		}
+		portsOrIdents = defaultPortOrIdentRange(cn.reply.tupleID.transProto, *portOrIdent)
 	}
 
-	// Does the current port/ident fit in the range?
-	if portsOrIdents.Start <= *portOrIdent && *portOrIdent <= lastPortOrIdent {
+	// Does the current port/ident fit in the range? A rule without a port
+	// range keeps any port/ident.
+	if !changePort || (portsOrIdents.Start <= *portOrIdent && *portOrIdent <= lastPortOrIdent) {
 		// Yes, is the current reply tuple unique?
 		//
 		// Or, does the reply tuple refer to the same connection as the current one that
@@ -397,6 +401,23 @@ func (cn *conn) ConfigureNAT(portsOrIdents PortOrIdentRange, natAddress netip.Ad
 	// better (e.g. remove the connection and drop the packet).
 }
 
+// defaultPortOrIdentRange returns the range of ports or idents that NAT maps
+// portOrIdent into when the rule specifies no range.
+//
+// Ref: net/netfilter/nf_nat_core.c:nf_nat_l4proto_unique_tuple()
+func defaultPortOrIdentRange(transProto tcpip.TransportProtocolNumber, portOrIdent uint16) PortOrIdentRange {
+	switch {
+	case transProto == header.ICMPv4ProtocolNumber || transProto == header.ICMPv6ProtocolNumber:
+		return PortOrIdentRange{Start: 0, Size: math.MaxUint16 + 1}
+	case portOrIdent < 512:
+		return PortOrIdentRange{Start: 1, Size: 511}
+	case portOrIdent < 1024:
+		return PortOrIdentRange{Start: 600, Size: 1024 - 600}
+	default:
+		return PortOrIdentRange{Start: 1024, Size: math.MaxUint16 - 1023}
+	}
+}
+
 // IPTPerformNAT performs NAT on the packet and updates the connection.
 // Used by IPTables.
 func IPTPerformNAT(pkt *PacketBuffer, hook Hook, r *Route, portsOrIdents PortOrIdentRange, natAddress netip.Addr, dnat, changePort, changeAddress bool) {
@@ -451,7 +472,7 @@ func IPTMaybePerformNoopNAT(pkt *PacketBuffer, hook Hook, r *Route, dnat bool) {
 	// simply perform source port remapping to ensure that source ports for
 	// locally generated traffic do not clash with ports used by existing NAT
 	// bindings.
-	_, _ = snatAction(pkt, hook, r, 0, netip.Addr{}, true /* changePort */, false /* changeAddress */)
+	_, _ = snatAction(pkt, hook, r, 0, netip.Addr{}, false /* changePort */, false /* changeAddress */)
 }
 
 // NFTApplyNAT applies NAT to the packet and updates the connection.
@@ -522,7 +543,7 @@ func (cn *conn) IsNATApplied(natType NATType) bool {
 
 // ConfigureNoopNAT configures the connection for no-op NAT.
 // Similar to the func `IPTMaybePerformNoopNAT` except that this one only configures NO-OP NAT and is independent of IPTables.
-func (cn *conn) ConfigureNoopNAT(pkt *PacketBuffer, natType NATType) bool {
+func (cn *conn) ConfigureNoopNAT(natType NATType) bool {
 	cn.mu.Lock()
 	var manip *manipType
 	if natType == DNAT {
@@ -549,22 +570,7 @@ func (cn *conn) ConfigureNoopNAT(pkt *PacketBuffer, natType NATType) bool {
 	// locally generated traffic do not clash with ports used by existing NAT
 	// bindings.
 
-	portsOrIdents := PortOrIdentRange{Start: 0, Size: math.MaxUint16 + 1}
-
-	// However, we need to extract the port from packet.
-	var port uint16
-	switch pkt.TransportProtocolNumber {
-	case header.UDPProtocolNumber:
-		port = header.UDP(pkt.TransportHeader().Slice()).SourcePort()
-	case header.TCPProtocolNumber:
-		port = header.TCP(pkt.TransportHeader().Slice()).SourcePort()
-	}
-
-	if port != 0 {
-		portsOrIdents = targetPortRangeForTCPAndUDP(port)
-	}
-
-	return cn.ConfigureNAT(portsOrIdents, netip.Addr{}, natType, true /* changePort */, false /* changeAddress */)
+	return cn.ConfigureNAT(PortOrIdentRange{}, netip.Addr{}, natType, false /* changePort */, false /* changeAddress */)
 }
 
 // configureMasquerade configures the connection for masquerade to the primary

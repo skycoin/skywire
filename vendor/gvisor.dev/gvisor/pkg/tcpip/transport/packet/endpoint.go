@@ -219,7 +219,7 @@ func (ep *endpoint) Read(dst io.Writer, opts tcpip.ReadOptions) (tcpip.ReadResul
 		res.LinkPacketInfo = packet.packetInfo
 	}
 
-	n, err := packet.data.Data().ReadTo(dst, opts.Peek)
+	n, err := packet.data.Data().ReadTo(dst, true /* peek */)
 	if n == 0 && err != nil {
 		return res, &tcpip.ErrBadBuffer{}
 	}
@@ -476,6 +476,11 @@ func (ep *endpoint) GetSockOpt(opt tcpip.GettableSocketOption) tcpip.Error {
 // GetSockOptInt implements tcpip.Endpoint.GetSockOptInt.
 func (ep *endpoint) GetSockOptInt(opt tcpip.SockOptInt) (int, tcpip.Error) {
 	switch opt {
+	case tcpip.PacketMMapReserveOption:
+		ep.packetMmapMu.RLock()
+		defer ep.packetMmapMu.RUnlock()
+		return ep.packetMMapReserve, nil
+
 	case tcpip.ReceiveQueueSizeOption:
 		v := 0
 		ep.rcvMu.Lock()

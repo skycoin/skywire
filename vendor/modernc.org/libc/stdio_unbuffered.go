@@ -185,8 +185,10 @@ func fseeko(t *TLS, stream uintptr, offset types.Off_t, whence int32) int32 {
 	if whence == stdio.SEEK_CUR {
 		offset -= types.Off_t(f.pushedBack()) // Relative to the bytes pushed back.
 	}
+	// A failed seek, such as ESPIPE on a pipe, sets errno and leaves the error
+	// indicator alone, as in the system libcs and musl. SQLite's readfile seeks
+	// a FIFO to its end, rewinds it, reads it and then checks ferror.
 	if n := Xlseek(t, f.fd(), offset, whence); n < 0 {
-		f.setErr()
 		return -1
 	}
 
@@ -199,8 +201,7 @@ func fseeko(t *TLS, stream uintptr, offset types.Off_t, whence int32) int32 {
 func ftello(t *TLS, stream uintptr) types.Off_t {
 	f := file(stream)
 	n := Xlseek(t, f.fd(), 0, stdio.SEEK_CUR)
-	if n < 0 {
-		f.setErr()
+	if n < 0 { // Like fseeko, without setting the error indicator.
 		return -1
 	}
 

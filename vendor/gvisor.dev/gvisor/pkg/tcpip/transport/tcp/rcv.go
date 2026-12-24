@@ -54,11 +54,6 @@ type receiver struct {
 	// +checklocks:ep.mu
 	rcvWnd seqnum.Size
 
-	// rcvWUP is the RcvNxt value at the last window update sent.
-	//
-	// +checklocks:ep.mu
-	rcvWUP seqnum.Value
-
 	// prevBufUsed is the number of bytes buffered when the receive window
 	// was last advertised.
 	//
@@ -112,7 +107,6 @@ func newReceiver(ep *Endpoint, irs seqnum.Value, rcvWnd seqnum.Size, rcvWndScale
 			RcvWndScale: rcvWndScale,
 		},
 		rcvWnd:           rcvWnd,
-		rcvWUP:           irs + 1,
 		lastRcvdAckTime:  now,
 		delayedACK:       ep.protocol.delayedACKEnabled(),
 		quickAcks:        maxQuickAcks,
@@ -147,6 +141,19 @@ func (r *receiver) shouldDelayAck() bool {
 //
 // +checklocks:r.ep.mu
 func (r *receiver) ackAfterRead() {
+	// Small segments can close the window while free space stays above the
+	// threshold that triggers a window update, so reopen it here.
+	if r.rcvWnd == 0 {
+		r.ep.rcvQueueMu.Lock()
+		rcvBufSize := int(r.ep.ops.GetReceiveBufferSize())
+		newWnd := r.ep.selectWindowLocked(rcvBufSize)
+		crossed, above := r.ep.windowCrossedACKThresholdLocked(int(newWnd), rcvBufSize)
+		r.ep.rcvQueueMu.Unlock()
+		if crossed && above && newWnd>>r.RcvWndScale != 0 {
+			r.ep.snd.sendAck()
+			return
+		}
+	}
 	if r.RcvNxt == r.ep.snd.MaxSentAck {
 		return
 	}
@@ -205,22 +212,21 @@ func (r *receiver) measureRcvMSS(s *segment) {
 //
 // +checklocks:r.ep.mu
 func (r *receiver) acceptable(segSeq seqnum.Value, segLen seqnum.Size) bool {
-	return header.Acceptable(segSeq, segLen, r.RcvNxt, r.RcvNxt.Add(r.rcvWnd))
+	return header.Acceptable(segSeq, segLen, r.RcvNxt, r.RcvAcc)
 }
 
-// currentWindow returns the available space in the window that was advertised
-// last to our peer.
+// currentWindow returns the available space in the window advertised to our
+// peer.
 //
 // +checklocks:r.ep.mu
 func (r *receiver) currentWindow() (curWnd seqnum.Size) {
-	endOfWnd := r.rcvWUP.Add(r.rcvWnd)
-	if endOfWnd.LessThan(r.RcvNxt) {
+	if r.RcvAcc.LessThan(r.RcvNxt) {
 		// return 0 if r.RcvNxt is past the end of the previously advertised window.
 		// This can happen because we accept a large segment completely even if
 		// accepting it causes it to partially exceed the advertised window.
 		return 0
 	}
-	return r.RcvNxt.Size(endOfWnd)
+	return r.RcvNxt.Size(r.RcvAcc)
 }
 
 // getSendParams returns the parameters needed by the sender when building
@@ -278,22 +284,20 @@ func (r *receiver) getSendParams() (RcvNxt seqnum.Value, rcvWnd seqnum.Size) {
 		r.ep.rcvQueueMu.Unlock()
 	}
 
-	r.rcvWUP = r.RcvNxt
 	r.prevBufUsed = bufUsed
 	scaledWnd := min(newWnd>>r.RcvWndScale, math.MaxUint16)
-	// Rounding down must not retract space offered to data already in flight.
-	// Linux's tcp_select_window() likewise rounds a retained window up.
-	if scaledWnd<<r.RcvWndScale < curWnd {
-		scaledWnd++
-	}
 	if scaledWnd == 0 {
 		// Increment a metric if we are advertising an actual zero window.
 		r.ep.stats.ReceiveErrors.ZeroRcvWindowState.Increment()
 	}
 
-	// Remember the window as the peer decodes it.
+	// Remember the window as the peer decodes it. Rounding down may retract
+	// the right edge, so keep accepting up to the furthest edge advertised
+	// (RFC 7323 section 2.4).
 	r.rcvWnd = scaledWnd << r.RcvWndScale
-	r.RcvAcc = r.RcvNxt.Add(r.rcvWnd)
+	if edge := r.RcvNxt.Add(r.rcvWnd); r.RcvAcc.LessThan(edge) {
+		r.RcvAcc = edge
+	}
 	return r.RcvNxt, scaledWnd
 }
 

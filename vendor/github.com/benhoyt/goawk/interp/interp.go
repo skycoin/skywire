@@ -65,7 +65,7 @@ type returnValue struct {
 }
 
 func (r returnValue) Error() string {
-	return "<return " + r.Value.str("%.6g") + ">"
+	return "<return " + r.Value.str() + ">"
 }
 
 type interp struct {
@@ -84,7 +84,7 @@ type interp struct {
 	noExec        bool
 	noFileWrites  bool
 	noFileReads   bool
-	shellCommand  []string
+	exec          ExecFunc
 	csvOutput     *bufio.Writer
 	noArgVars     bool
 	splitBuffer   []byte
@@ -156,7 +156,8 @@ type interp struct {
 	randSeed          float64
 	exitStatus        int
 	regexCache        map[string]*regexp.Regexp
-	formatCache       map[string]cachedFormat
+	formatCache       map[string]*printfFormat
+	formatBuf         []byte // reused by interp.format
 	csvJoinFieldsBuf  bytes.Buffer
 	chars             bool
 	newlineOutputCRLF bool
@@ -260,8 +261,18 @@ type Config struct {
 	NoFileReads  bool
 
 	// Exec args used to run system shell. Typically, this will
-	// be {"/bin/sh", "-c"}
+	// be {"/bin/sh", "-c"}. Not used if Exec is set.
 	ShellCommand []string
+
+	// Exec, if set, runs the shell command line for system(), "cmd"|getline
+	// and print|"cmd". The default runs ShellCommand using os/exec.
+	//
+	// For system(), Exec runs before the program continues. For the two
+	// pipe forms, Exec runs in its own goroutine, with stdin or stdout
+	// connected to the program by a pipe. Its stdout and stderr are safe to
+	// write to while the program also writes to them. If the program closes
+	// the pipe first, the command's reads or writes on it fail.
+	Exec ExecFunc
 
 	// List of name-value pairs to be assigned to the ENVIRON special
 	// array, for example []string{"USER", "bob", "HOME", "/home/bob"}.
@@ -348,6 +359,16 @@ type Config struct {
 	FileSystem fs.FS
 }
 
+// ExecFunc is the type of function for [Config.Exec]. It should run the shell
+// cmdline with the given stdin, stdout, and stderr, and should return when
+// ctx is done.
+//
+// It returns the exit status of the command, which system() and close()
+// return (use 256 plus the signal number for a command killed by a signal). A
+// non-nil error means the command could not run: GoAWK prints the error, and
+// the status is -1.
+type ExecFunc func(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
+
 // WriteFS is an interface extension for an [fs.FS] assigned to [Config.FileSystem].
 // If the filesystem implements WriteFS, output redirection is allowed: print >"f"
 // uses Create and print >>"f" uses Append.
@@ -421,6 +442,7 @@ func ExecProgram(program *parser.Program, config *Config) (int, error) {
 func newInterp(program *parser.Program) *interp {
 	p := &interp{
 		program:   program,
+		ctx:       context.Background(),
 		functions: program.Compiled.Functions,
 		nums:      program.Compiled.Nums,
 		strs:      program.Compiled.Strs,
@@ -446,7 +468,7 @@ func newInterp(program *parser.Program) *interp {
 
 	// Initialize defaults
 	p.regexCache = make(map[string]*regexp.Regexp, 10)
-	p.formatCache = make(map[string]cachedFormat, 10)
+	p.formatCache = make(map[string]*printfFormat, 10)
 	p.randSeed = 1.0
 	seed := math.Float64bits(p.randSeed)
 	p.random = rand.New(rand.NewSource(int64(seed)))
@@ -568,11 +590,14 @@ func (p *interp) setExecuteConfig(config *Config) error {
 		}
 	}
 
-	// Set up system shell command
-	if len(config.ShellCommand) != 0 {
-		p.shellCommand = config.ShellCommand
-	} else {
-		p.shellCommand = defaultShellCommand
+	// Set up the shell command runner
+	switch {
+	case config.Exec != nil:
+		p.exec = config.Exec
+	case len(config.ShellCommand) != 0:
+		p.exec = shellExec(config.ShellCommand)
+	default:
+		p.exec = shellExec(defaultShellCommand)
 	}
 
 	// Set up I/O structures
@@ -639,11 +664,12 @@ func validCSVSeparator(r rune) bool {
 	return r != 0 && r != '"' && r != '\r' && r != '\n' && utf8.ValidRune(r) && r != utf8.RuneError
 }
 
-func (p *interp) executeAll() (int, error) {
-	defer p.closeAll()
+func (p *interp) executeAll() (status int, err error) {
+	// If the program is already failing, that error is the one to report.
+	defer func() { p.closeAll(err != nil) }()
 
 	// Execute the program: BEGIN, then pattern/actions, then END
-	err := p.execute(p.program.Compiled.Begin)
+	err = p.execute(p.program.Compiled.Begin)
 	if err != nil && err != errExit {
 		if p.checkCtx {
 			ctxErr := p.checkContextNow()
@@ -903,13 +929,10 @@ func (p *interp) setSpecial(index int, v value) error {
 		p.outputRecordSep = p.toString(v)
 	case ast.V_RS:
 		p.recordSep = p.toString(v)
-		switch { // compare to interp.newScanner
+		switch { // compare to recordSplitter.scan
 		case len(p.recordSep) <= 1:
-			// Simple cases use specialized splitters, not regex. However, we still update
-			// recordSepRegex in case an active regexSplitter is still using it.
-			sep := regexp.QuoteMeta(p.recordSep)
-			p.recordSepRegex = regexp.MustCompile(sep)
-			p.recordSepRegex.Longest() // other awks use leftmost-longest matching
+			// Simple cases use specialized splitters, not regex
+			p.recordSepRegex = nil
 		case utf8.RuneCountInString(p.recordSep) == 1:
 			// Multi-byte unicode char falls back to regex splitter
 			sep := regexp.QuoteMeta(p.recordSep) // not strictly necessary as no multi-byte chars are regex meta chars
@@ -1087,18 +1110,29 @@ func (p *interp) toOutputString(v value) string {
 
 // Convert a number to a string using the given CONVFMT or OFMT value.
 func (p *interp) numToString(n float64, f numFormat) string {
-	if !f.isFloat && needsNumFormat(n) {
-		if f.hasStr {
-			// Converting a number with a CONVFMT that has an %s conversion
-			// would recurse forever, as %s converts using CONVFMT. Gawk and
-			// mawk produce an empty string here, so do the same.
-			return ""
-		}
-		// A format such as "%d" or "%c" that needs the number converted to
-		// something other than a float: hand it to sprintf.
-		return p.formatNum(f, num(n))
+	if !needsNumFormat(n) {
+		return numToStr(n)
 	}
-	return numToStr(n, f.goFormat)
+	switch {
+	case f.parsed == nil && f.format == defaultNumFormat.format:
+		return numToStr(n)
+	case f.parsed == nil:
+		// Format is invalid or needs more than one argument. Other AWKs
+		// raise an error here; we use the format as a literal string, which
+		// is what Gawk does for an invalid conversion.
+		return f.format
+	case f.hasStr:
+		// Converting a number with a CONVFMT that has an %s conversion
+		// would recurse forever, as %s converts using CONVFMT. Gawk and
+		// mawk produce an empty string here, so do the same.
+		return ""
+	}
+	args := [1]value{num(n)}
+	s, err := p.format(f.parsed, args[:])
+	if err != nil {
+		return f.format
+	}
+	return s
 }
 
 // Compile regex string (or fetch from regex cache)

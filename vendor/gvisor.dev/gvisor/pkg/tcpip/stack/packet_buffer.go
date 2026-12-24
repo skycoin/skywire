@@ -489,6 +489,7 @@ func (pk *PacketBuffer) DeepCopyForForwarding(reservedHeaderBytes int) *PacketBu
 	newPk.tuple = pk.tuple
 	newPk.Mark = pk.Mark
 	newPk.InputNICID = pk.InputNICID
+	newPk.GROSegmentSize = pk.GROSegmentSize
 
 	return newPk
 }
@@ -539,7 +540,7 @@ func (pk *PacketBuffer) ConfigureNoopNAT(natType NATType) bool {
 	if !pk.IsConnTrackConfigured() {
 		return false
 	}
-	return pk.tuple.conn.ConfigureNoopNAT(pk, natType)
+	return pk.tuple.conn.ConfigureNoopNAT(natType)
 }
 
 // ConfigureNAT configures NAT for the packet.

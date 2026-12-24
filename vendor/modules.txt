@@ -12,11 +12,11 @@ gioui.org/shader/gio
 github.com/0magnet/afero
 github.com/0magnet/afero/internal/common
 github.com/0magnet/afero/mem
-# github.com/0magnet/ansifilter-go v0.0.1-0.20261209192623-4f6fb10146aa
+# github.com/0magnet/ansifilter-go v0.0.1-0.20261223124019-e3275ab21f68
 ## explicit; go 1.24
 github.com/0magnet/ansifilter-go/ansifilter
-# github.com/0magnet/audioprism-go v0.0.1-0.20261013224747-ec31c7141340
-## explicit; go 1.26.2
+# github.com/0magnet/audioprism-go v0.0.1-0.20261222125355-bf667350e208
+## explicit; go 1.26.10
 github.com/0magnet/audioprism-go/pkg/spectrogram
 # github.com/0magnet/bbolt v1.5.1-0.20261213113410-23493f068377
 ## explicit; go 1.26.0
@@ -38,11 +38,11 @@ github.com/0magnet/calvin
 # github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 ## explicit; go 1.26.0
 github.com/0magnet/cosmos-go
-# github.com/0magnet/desk v0.0.3-0.20261209192150-55a63b741eb7
+# github.com/0magnet/desk v0.0.3-0.20261223123826-3f026e486151
 ## explicit; go 1.26.6
 github.com/0magnet/desk
 github.com/0magnet/desk/dom
-# github.com/0magnet/desk/panes v0.0.1-0.20261209192150-55a63b741eb7
+# github.com/0magnet/desk/panes v0.0.1-0.20261223123826-3f026e486151
 ## explicit; go 1.27.0
 github.com/0magnet/desk/panes/files
 # github.com/0magnet/dtls/v3 v3.1.17
@@ -133,7 +133,7 @@ github.com/0magnet/gobrpc/gobimpl
 # github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 ## explicit; go 1.25.0
 github.com/0magnet/golang-ipc
-# github.com/0magnet/got v0.0.1-0.20261209190709-0f92b08433b4
+# github.com/0magnet/got v0.0.1-0.20261216012200-5ac51085531e
 ## explicit; go 1.26.0
 github.com/0magnet/got
 # github.com/0magnet/gotop/v4 v4.2.1-0.20261013215112-c72a4dc29a54
@@ -168,10 +168,10 @@ github.com/0magnet/osnotify
 # github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494
 ## explicit; go 1.25
 github.com/0magnet/plot-go
-# github.com/0magnet/progkit v0.0.0-20261212210543-5236a45b5439
+# github.com/0magnet/progkit v0.0.0-20261223123647-0dc35c0ea8b2
 ## explicit; go 1.27.0
 github.com/0magnet/progkit
-# github.com/0magnet/progterm v0.0.0-20261222043812-96f2916f0dbf
+# github.com/0magnet/progterm v0.0.0-20261223123657-12e40f62d34c
 ## explicit; go 1.27.1
 github.com/0magnet/progterm/gioterm
 github.com/0magnet/progterm/glterm
@@ -187,13 +187,16 @@ github.com/0magnet/router7/pkg/teelogger
 # github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 ## explicit; go 1.25.0
 github.com/0magnet/spheregraph
-# github.com/0magnet/termanim v0.0.1-0.20261209192248-b58a2cc06936
+# github.com/0magnet/termanim v0.0.1-0.20261223123756-89fbeecfad17
 ## explicit; go 1.26.0
 github.com/0magnet/termanim/canvas
 github.com/0magnet/termanim/matrix
 github.com/0magnet/termanim/matrix/backdrop
 github.com/0magnet/termanim/matrix/backdrop/cobrarain
 github.com/0magnet/termanim/matrix/loop
+# github.com/0magnet/u-root v0.16.1-0.20261223200536-a9545dcd90f3
+## explicit; go 1.27.0
+github.com/0magnet/u-root/pkg/ls
 # github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0
 ## explicit; go 1.24.0
 github.com/0magnet/webrtc/v4
@@ -202,7 +205,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261221131710-d912aa53ccca
+# github.com/0magnet/websh v0.0.1-0.20261223201728-7a203cdb00ee
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -214,17 +217,17 @@ github.com/0magnet/websh/shell/sed
 github.com/0magnet/websh/term
 github.com/0magnet/websh/web
 github.com/0magnet/websh/widget
-# github.com/0magnet/wfdrive v0.3.3-0.20261209190814-051c1d8e16b9
+# github.com/0magnet/wfdrive v0.3.3-0.20261218112901-eedbe62e9826
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261221131509-2b2d039446c3
+# github.com/0magnet/winbox-go v0.0.1-0.20261223123002-b48d9e8e1d80
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
 github.com/0magnet/winbox-go/wm
 # github.com/0magnet/wisp v0.0.0-20261218113009-f9381cd5a19e
 ## explicit; go 1.26.4
 github.com/0magnet/wisp
-# github.com/0magnet/xterm-go v0.0.1-0.20261222043653-22ecc3bc25e8
+# github.com/0magnet/xterm-go v0.0.1-0.20261222043803-6fa4fe1f35f3
 ## explicit; go 1.24
 github.com/0magnet/xterm-go
 github.com/0magnet/xterm-go/vt
@@ -248,8 +251,8 @@ github.com/BurntSushi/toml/internal
 # github.com/DiSiqueira/GoTree v1.0.0
 ## explicit
 github.com/DiSiqueira/GoTree
-# github.com/MichaelMure/go-term-markdown v0.1.4
-## explicit; go 1.12
+# github.com/MichaelMure/go-term-markdown v0.2.0
+## explicit; go 1.26.0
 github.com/MichaelMure/go-term-markdown
 github.com/MichaelMure/go-term-markdown/html
 # github.com/MichaelMure/go-term-text v0.3.1
@@ -312,7 +315,7 @@ github.com/anatol/smart.go
 # github.com/armon/go-socks5 v0.0.0-20160902184237-e75332964ef5
 ## explicit
 github.com/armon/go-socks5
-# github.com/benhoyt/goawk v1.33.0
+# github.com/benhoyt/goawk v1.34.0
 ## explicit; go 1.20
 github.com/benhoyt/goawk/internal/ast
 github.com/benhoyt/goawk/internal/compiler
@@ -323,7 +326,7 @@ github.com/benhoyt/goawk/parser
 # github.com/beorn7/perks v1.0.1
 ## explicit; go 1.11
 github.com/beorn7/perks/quantile
-# github.com/bitfield/script v0.25.2
+# github.com/bitfield/script v0.25.3
 ## explicit; go 1.25.0
 github.com/bitfield/script
 # github.com/blang/semver v3.5.1+incompatible
@@ -441,7 +444,7 @@ github.com/eliukblau/pixterm/pkg/ansimage
 # github.com/emersion/go-vcard v0.1.0
 ## explicit; go 1.13
 github.com/emersion/go-vcard
-# github.com/emmansun/gmsm v0.45.5
+# github.com/emmansun/gmsm v0.45.6
 ## explicit; go 1.26.0
 github.com/emmansun/gmsm/internal/alias
 github.com/emmansun/gmsm/internal/byteorder
@@ -462,7 +465,7 @@ github.com/flynn/noise
 ## explicit; go 1.23
 github.com/fsnotify/fsnotify
 github.com/fsnotify/fsnotify/internal
-# github.com/gabriel-vasile/mimetype v1.4.16
+# github.com/gabriel-vasile/mimetype v1.4.17
 ## explicit; go 1.24
 github.com/gabriel-vasile/mimetype
 github.com/gabriel-vasile/mimetype/internal/cdf
@@ -562,7 +565,7 @@ github.com/go-text/typesetting/internal/unicodedata
 github.com/go-text/typesetting/language
 github.com/go-text/typesetting/segmenter
 github.com/go-text/typesetting/shaping
-# github.com/go-viper/mapstructure/v2 v2.5.0
+# github.com/go-viper/mapstructure/v2 v2.6.0
 ## explicit; go 1.18
 github.com/go-viper/mapstructure/v2
 github.com/go-viper/mapstructure/v2/internal/errors
@@ -576,7 +579,7 @@ github.com/godbus/dbus/v5/prop
 github.com/golang/freetype
 github.com/golang/freetype/raster
 github.com/golang/freetype/truetype
-# github.com/gomarkdown/markdown v0.0.0-20261212190629-88835f076b9d
+# github.com/gomarkdown/markdown v0.0.0-20261222184205-63c6cba2a643
 ## explicit; go 1.22
 github.com/gomarkdown/markdown
 github.com/gomarkdown/markdown/ast
@@ -720,8 +723,8 @@ github.com/klauspost/compress/zstd/internal/xxhash
 ## explicit; go 1.24.0
 github.com/klauspost/cpuid/v2
 github.com/klauspost/cpuid/v2/topology
-# github.com/klauspost/reedsolomon v1.14.2
-## explicit; go 1.24
+# github.com/klauspost/reedsolomon v1.15.0
+## explicit; go 1.25
 github.com/klauspost/reedsolomon
 # github.com/kr/fs v0.1.0
 ## explicit
@@ -743,7 +746,7 @@ github.com/kyokomi/emoji/v2
 ## explicit; go 1.24.0
 github.com/leodido/go-urn
 github.com/leodido/go-urn/scim/schema
-# github.com/lucasb-eyer/go-colorful v1.4.1
+# github.com/lucasb-eyer/go-colorful v1.5.0
 ## explicit; go 1.12
 github.com/lucasb-eyer/go-colorful
 # github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0
@@ -768,7 +771,7 @@ github.com/mattn/go-colorable
 # github.com/mattn/go-isatty v0.0.24
 ## explicit; go 1.20
 github.com/mattn/go-isatty
-# github.com/mattn/go-runewidth v0.0.33
+# github.com/mattn/go-runewidth v0.0.34
 ## explicit; go 1.23
 github.com/mattn/go-runewidth
 # github.com/mdlayher/netlink v1.11.2
@@ -809,7 +812,7 @@ github.com/modern-go/reflect2
 # github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822
 ## explicit
 github.com/munnerz/goautoneg
-# github.com/ncruces/go-strftime v1.2.1
+# github.com/ncruces/go-strftime v1.2.2
 ## explicit; go 1.24
 github.com/ncruces/go-strftime
 # github.com/nsf/termbox-go v1.1.2
@@ -824,17 +827,17 @@ github.com/opencontainers/go-digest
 ## explicit; go 1.18
 github.com/opencontainers/image-spec/specs-go
 github.com/opencontainers/image-spec/specs-go/v1
-# github.com/oschwald/geoip2-golang/v2 v2.5.0
+# github.com/oschwald/geoip2-golang/v2 v2.6.1
 ## explicit; go 1.26.0
 github.com/oschwald/geoip2-golang/v2
-# github.com/oschwald/maxminddb-golang/v2 v2.10.0
+# github.com/oschwald/maxminddb-golang/v2 v2.10.1
 ## explicit; go 1.26.0
 github.com/oschwald/maxminddb-golang/v2
 github.com/oschwald/maxminddb-golang/v2/internal/decoder
 github.com/oschwald/maxminddb-golang/v2/internal/maxminddbtag
 github.com/oschwald/maxminddb-golang/v2/internal/mmdberrors
 github.com/oschwald/maxminddb-golang/v2/mmdbdata
-# github.com/pandatix/go-abnf v0.5.5
+# github.com/pandatix/go-abnf v0.6.0
 ## explicit; go 1.26.0
 github.com/pandatix/go-abnf
 # github.com/pelletier/go-toml/v2 v2.4.3
@@ -971,7 +974,7 @@ github.com/prometheus/client_golang/prometheus/promhttp/internal
 # github.com/prometheus/client_model v0.6.3
 ## explicit; go 1.23
 github.com/prometheus/client_model/go
-# github.com/prometheus/common v0.74.0
+# github.com/prometheus/common v0.75.0
 ## explicit; go 1.26.0
 github.com/prometheus/common/expfmt
 github.com/prometheus/common/model
@@ -980,13 +983,13 @@ github.com/prometheus/common/model
 github.com/prometheus/procfs
 github.com/prometheus/procfs/internal/fs
 github.com/prometheus/procfs/internal/parsers
-# github.com/puzpuzpuz/xsync/v4 v4.5.2-0.20261206141700-e5bf9830ab46
+# github.com/puzpuzpuz/xsync/v4 v4.5.2
 ## explicit; go 1.24
 github.com/puzpuzpuz/xsync/v4
 # github.com/quic-go/qpack v0.6.0
 ## explicit; go 1.24
 github.com/quic-go/qpack
-# github.com/quic-go/quic-go v0.66.0
+# github.com/quic-go/quic-go v0.67.0
 ## explicit; go 1.26.0
 github.com/quic-go/quic-go
 github.com/quic-go/quic-go/http3
@@ -1220,7 +1223,7 @@ github.com/skycoin/skycoin-cx-agents/cxtetrismatch-go
 github.com/skycoin/skycoin-cx-agents/jsoncodec-go
 github.com/skycoin/skycoin-cx-agents/modelbackend-go
 github.com/skycoin/skycoin-cx-agents/modelstub-go
-# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261222212309-a00da9ddae74
+# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261223011448-e56fb3542f10
 ## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable
 github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath
@@ -1236,7 +1239,7 @@ github.com/songgao/water
 github.com/spf13/afero
 github.com/spf13/afero/internal/common
 github.com/spf13/afero/mem
-# github.com/spf13/cast v1.10.0
+# github.com/spf13/cast v1.11.0
 ## explicit; go 1.21.0
 github.com/spf13/cast
 github.com/spf13/cast/internal
@@ -1254,7 +1257,7 @@ github.com/spf13/viper/internal/encoding/json
 github.com/spf13/viper/internal/encoding/toml
 github.com/spf13/viper/internal/encoding/yaml
 github.com/spf13/viper/internal/features
-# github.com/stretchr/objx v0.8.0
+# github.com/stretchr/objx v0.9.0
 ## explicit; go 1.25
 github.com/stretchr/objx
 # github.com/stretchr/testify v1.12.1
@@ -1331,7 +1334,7 @@ github.com/thesyncim/gopus/internal/silk
 github.com/thesyncim/gopus/internal/util
 github.com/thesyncim/gopus/multistream
 github.com/thesyncim/gopus/types
-# github.com/tidwall/pretty v1.3.1
+# github.com/tidwall/pretty v1.3.2
 ## explicit; go 1.16
 github.com/tidwall/pretty
 # github.com/tklauser/go-sysconf v0.4.0
@@ -1343,9 +1346,6 @@ github.com/tklauser/numcpus
 # github.com/toqueteos/webbrowser v1.2.1
 ## explicit; go 1.12
 github.com/toqueteos/webbrowser
-# github.com/u-root/u-root v0.16.1-0.20261202061034-b65ce18830e6
-## explicit; go 1.27.0
-github.com/u-root/u-root/pkg/ls
 # github.com/valyala/fastrand v1.1.0
 ## explicit
 github.com/valyala/fastrand
@@ -1365,7 +1365,7 @@ github.com/wlynxg/anet
 # github.com/xtaci/smux v1.5.63
 ## explicit; go 1.24.0
 github.com/xtaci/smux
-# github.com/xtaci/xlib-go v1.0.7
+# github.com/xtaci/xlib-go v1.0.9
 ## explicit; go 1.24.0
 github.com/xtaci/xlib-go/net/errors
 github.com/xtaci/xlib-go/net/netio/batch
@@ -1378,7 +1378,7 @@ github.com/xtaci/xlib-go/sync
 # github.com/xxxserxxx/lingo/v2 v2.0.1
 ## explicit; go 1.16
 github.com/xxxserxxx/lingo/v2
-# github.com/yuin/goldmark v1.8.7
+# github.com/yuin/goldmark v1.8.8
 ## explicit; go 1.22
 github.com/yuin/goldmark
 github.com/yuin/goldmark/ast
@@ -1446,7 +1446,7 @@ go.opentelemetry.io/otel/trace
 go.opentelemetry.io/otel/trace/embedded
 go.opentelemetry.io/otel/trace/internal/telemetry
 go.opentelemetry.io/otel/trace/noop
-# go.starlark.net v0.0.0-20261204002516-d911e04ae551
+# go.starlark.net v0.0.0-20261221180255-43101ead1d42
 ## explicit; go 1.25.0
 go.starlark.net/internal/compile
 go.starlark.net/internal/spell
@@ -1485,10 +1485,10 @@ golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
 golang.org/x/crypto/tea
 golang.org/x/crypto/twofish
 golang.org/x/crypto/xtea
-# golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f
+# golang.org/x/exp v0.0.0-20261221221335-b60be12c2001
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
-# golang.org/x/exp/shiny v0.0.0-20261218190411-d2ce13eaf1d9
+# golang.org/x/exp/shiny v0.0.0-20261221221335-b60be12c2001
 ## explicit; go 1.26.0
 golang.org/x/exp/shiny/iconvg
 golang.org/x/exp/shiny/iconvg/internal/gradient
@@ -1591,8 +1591,8 @@ golang.org/x/text/unicode/norm
 # golang.org/x/time v0.16.0
 ## explicit; go 1.26.0
 golang.org/x/time/rate
-# golang.org/x/xerrors v0.0.0-20220517211312-f3a8303e98df
-## explicit; go 1.17
+# golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da
+## explicit; go 1.18
 golang.org/x/xerrors
 golang.org/x/xerrors/internal
 # golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2
@@ -1604,7 +1604,7 @@ golang.zx2c4.com/wireguard/conn
 golang.zx2c4.com/wireguard/conn/winrio
 golang.zx2c4.com/wireguard/rwcancel
 golang.zx2c4.com/wireguard/tun
-# google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
+# google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5
 ## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/rpc/status
 # google.golang.org/grpc v1.86.0
@@ -1720,7 +1720,7 @@ gopkg.in/telebot.v3
 gopkg.in/yaml.v3
 # gotest.tools/v3 v3.5.2
 ## explicit; go 1.17
-# gvisor.dev/gvisor v0.0.0-20261212202516-2571c16bec5a
+# gvisor.dev/gvisor v0.0.0-20261223221435-44ba0031a35d
 ## explicit; go 1.27.4
 gvisor.dev/gvisor/pkg/atomicbitops
 gvisor.dev/gvisor/pkg/bits
@@ -1772,7 +1772,7 @@ howett.net/plist
 lukechampine.com/blake3
 lukechampine.com/blake3/bao
 lukechampine.com/blake3/guts
-# modernc.org/libc v1.83.2
+# modernc.org/libc v1.83.4
 ## explicit; go 1.26.0
 modernc.org/libc
 modernc.org/libc/errno

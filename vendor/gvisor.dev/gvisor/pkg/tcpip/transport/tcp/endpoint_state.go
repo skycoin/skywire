@@ -180,16 +180,16 @@ func (e *Endpoint) closeEndpointAtRestore() {
 //
 // +checklocksexclude:e.segmentQueue.mu
 // +checklocksexclude:e.pendingProcessingMu
-func (e *Endpoint) Restore(s *stack.Stack) {
+func (e *Endpoint) Restore(_ *stack.Stack) {
 	if !e.EndpointState().closed() {
-		e.keepalive.timer.init(s.Clock(), timerHandler(e, e.keepaliveTimerExpired))
+		e.keepalive.timer.init(e, e.keepaliveTimerExpired)
 	}
 	if snd := e.snd; snd != nil {
-		snd.resendTimer.init(s.Clock(), timerHandler(e, e.snd.retransmitTimerExpired))
-		snd.reorderTimer.init(s.Clock(), timerHandler(e, e.snd.rc.reorderTimerExpired))
-		snd.probeTimer.init(s.Clock(), timerHandler(e, e.snd.probeTimerExpired))
-		snd.corkTimer.init(s.Clock(), timerHandler(e, e.snd.corkTimerExpired))
-		snd.ackTimer.init(s.Clock(), timerHandler(e, e.snd.ackTimerExpired))
+		snd.resendTimer.init(e, e.snd.retransmitTimerExpired)
+		snd.reorderTimer.init(e, e.snd.rc.reorderTimerExpired)
+		snd.probeTimer.init(e, e.snd.probeTimerExpired)
+		snd.corkTimer.init(e, e.snd.corkTimerExpired)
+		snd.ackTimer.init(e, e.snd.ackTimerExpired)
 	}
 	e.ops.InitHandler(e, e.stack, GetTCPSendBufferLimits, GetTCPReceiveBufferLimits)
 	e.segmentQueue.thaw()
@@ -285,6 +285,18 @@ func (e *Endpoint) Restore(s *stack.Stack) {
 		} else if e.snd.SndUna != e.snd.SndNxt {
 			e.snd.resendTimer.enable(e.snd.RTO)
 		}
+		if e.snd.resendTimer.enabled() {
+			// The sender waits on the peer's ACKs, and ACKs that arrived
+			// after save are lost. A probe makes the peer reply with its
+			// current ACK and window, so the sender does not wait for the
+			// timer, which would resend data that the peer may already
+			// have and reset the congestion window. A peer in this stack
+			// drops segments until its own restore, so the probe is sent
+			// once all endpoints are restored.
+			e.protocol.mu.Lock()
+			e.protocol.restoreProbes = append(e.protocol.restoreProbes, e)
+			e.protocol.mu.Unlock()
+		}
 		e.rcv.delayedACK = e.protocol.delayedACKEnabled()
 		if e.rcv.RcvNxt != e.snd.MaxSentAck {
 			// Rearm the timer for an ACK that was delayed at save.
@@ -303,7 +315,7 @@ func (e *Endpoint) Restore(s *stack.Stack) {
 			e.setEndpointState(StateListen)
 			// Initialize the listening context.
 			rcvWnd := seqnum.Size(e.receiveBufferAvailable())
-			e.listenCtx = newListenContext(e.stack, e.protocol, e, rcvWnd, e.ops.GetV6Only(), e.NetProto)
+			e.listenCtx = newListenContext(e.stack, e.protocol, rcvWnd, e.ops.GetV6Only(), e.NetProto)
 			e.UnlockUser()
 			e.requeueOnRestore()
 			listenLoading.Done()
@@ -383,6 +395,19 @@ func (e *Endpoint) Restore(s *stack.Stack) {
 // +checklocksexclude:e.segmentQueue.mu
 func (e *Endpoint) Resume() {
 	e.segmentQueue.thaw()
+}
+
+// sendRestoreProbe sends an ACK probe to the peer if the endpoint is still
+// connected, has a route, and still waits on its peer. The retransmission timer
+// covers a probe that fails to send.
+//
+// +checklocksexclude:e.mu
+func (e *Endpoint) sendRestoreProbe() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.EndpointState().connected() && e.route != nil && e.snd.resendTimer.enabled() {
+		e.snd.sendAckProbe()
+	}
 }
 
 // requeueOnRestore re-adds the endpoint to its processor's run-queue if it has

@@ -1,6 +1,6 @@
 // Copyright 2015, Klaus Post, see LICENSE for details
 
-//go:build nopshufb && !noasm
+//go:build nopshufb && !noasm && !nogen
 
 package reedsolomon
 
@@ -17,20 +17,32 @@ func sliceXor(in, out []byte, o *options) {
 	if o.useSSE2 {
 		if len(in) >= bigSwitchover {
 			if o.useAVX2 {
-				avx2XorSlice_64(in, out)
 				done := (len(in) >> 6) << 6
+				if raceEnabled {
+					raceReadSlice(in[:done])
+					raceWriteSlice(out[:done])
+				}
+				avx2XorSlice_64(in, out)
 				in = in[done:]
 				out = out[done:]
 			} else {
-				sSE2XorSlice_64(in, out)
 				done := (len(in) >> 6) << 6
+				if raceEnabled {
+					raceReadSlice(in[:done])
+					raceWriteSlice(out[:done])
+				}
+				sSE2XorSlice_64(in, out)
 				in = in[done:]
 				out = out[done:]
 			}
 		}
 		if len(in) >= 16 {
-			sSE2XorSlice(in, out)
 			done := (len(in) >> 4) << 4
+			if raceEnabled {
+				raceReadSlice(in[:done])
+				raceWriteSlice(out[:done])
+			}
+			sSE2XorSlice(in, out)
 			in = in[done:]
 			out = out[done:]
 		}
@@ -210,4 +222,33 @@ func ifftDIT48Dst(dst, work [][]byte, dist int, log_m01, log_m23, log_m02 ffe8, 
 		return
 	}
 	ifftDIT4DstRef8(dst, work, dist, log_m01, log_m23, log_m02, o)
+}
+
+func chMulSlice(dst, src []byte, t *chTwiddle, _ *options) {
+	chMulRef(dst, src, t)
+}
+
+func chMulAddSlice(dst, src []byte, t *chTwiddle, _ *options) {
+	chMulAddRef(dst, src, t)
+}
+
+func chFFT2(s *chSlab, row, half int, t *chTwiddle, _ *options) {
+	chFFT2Ref(s, row, half, t)
+}
+
+func chIFFT2(s *chSlab, row, half int, t *chTwiddle, _ *options) {
+	chIFFT2Ref(s, row, half, t)
+}
+
+func chFFT4(s *chSlab, row, q int, a, b, c *chTwiddle, _ *options) {
+	chFFT4Ref(s, row, q, a, b, c)
+}
+
+func chIFFT4(s *chSlab, row, q int, a, b, c *chTwiddle, _ *options) {
+	chIFFT4Ref(s, row, q, a, b, c)
+}
+
+// chFusedFor returns nil: there are no fused cheetah kernels for this build.
+func chFusedFor(*options) *chFusedTable {
+	return nil
 }

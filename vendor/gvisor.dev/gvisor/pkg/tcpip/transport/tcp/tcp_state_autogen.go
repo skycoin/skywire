@@ -472,6 +472,7 @@ func (e *Endpoint) StateFields() []string {
 		"boundBindToDevice",
 		"boundPortFlags",
 		"boundDest",
+		"fixedBindPort",
 		"boundAddr",
 		"boundNetProtos",
 		"effectiveNetProtos",
@@ -540,41 +541,42 @@ func (e *Endpoint) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(23, &e.boundBindToDevice)
 	stateSinkObject.Save(24, &e.boundPortFlags)
 	stateSinkObject.Save(25, &e.boundDest)
-	stateSinkObject.Save(26, &e.boundAddr)
-	stateSinkObject.Save(27, &e.boundNetProtos)
-	stateSinkObject.Save(28, &e.effectiveNetProtos)
-	stateSinkObject.Save(29, &e.recentTSTime)
-	stateSinkObject.Save(30, &e.shutdownFlags)
-	stateSinkObject.Save(31, &e.tcpRecovery)
-	stateSinkObject.Save(32, &e.sack)
-	stateSinkObject.SaveUint32(33, &e.delay)
-	stateSinkObject.Save(34, &e.scoreboard)
-	stateSinkObject.Save(35, &e.segmentQueue)
-	stateSinkObject.SaveUint16(36, &e.userMSS)
-	stateSinkObject.SaveUint8(37, &e.maxSynRetries)
-	stateSinkObject.SaveUint32(38, &e.windowClamp)
-	stateSinkObject.Save(39, &e.sndQueueInfo)
-	stateSinkObject.Save(40, &e.cc)
-	stateSinkObject.SaveBool(41, &e.ccSetBySockOpt)
-	stateSinkObject.Save(42, &e.keepalive)
-	stateSinkObject.Save(43, &e.userTimeout)
-	stateSinkObject.Save(44, &e.deferAccept)
-	stateSinkObject.Save(45, &e.acceptQueue)
-	stateSinkObject.Save(46, &e.rcv)
-	stateSinkObject.Save(47, &e.snd)
-	stateSinkObject.Save(48, &e.connectingAddress)
-	stateSinkObject.SaveUint16(49, &e.amss)
-	stateSinkObject.SaveUint8(50, &e.sendTOS)
-	stateSinkObject.Save(51, &e.gso)
-	stateSinkObject.Save(52, &e.stats)
-	stateSinkObject.Save(53, &e.tcpLingerTimeout)
-	stateSinkObject.SaveBool(54, &e.closed)
-	stateSinkObject.SaveUint32(55, &e.txHash)
-	stateSinkObject.Save(56, &e.owner)
-	stateSinkObject.Save(57, &e.ops)
-	stateSinkObject.Save(58, &e.lastOutOfWindowAckTime)
-	stateSinkObject.Save(59, &e.pmtud)
-	stateSinkObject.SaveBool(60, &e.terminateAtRestore)
+	stateSinkObject.SaveBool(26, &e.fixedBindPort)
+	stateSinkObject.Save(27, &e.boundAddr)
+	stateSinkObject.Save(28, &e.boundNetProtos)
+	stateSinkObject.Save(29, &e.effectiveNetProtos)
+	stateSinkObject.Save(30, &e.recentTSTime)
+	stateSinkObject.Save(31, &e.shutdownFlags)
+	stateSinkObject.Save(32, &e.tcpRecovery)
+	stateSinkObject.Save(33, &e.sack)
+	stateSinkObject.SaveUint32(34, &e.delay)
+	stateSinkObject.Save(35, &e.scoreboard)
+	stateSinkObject.Save(36, &e.segmentQueue)
+	stateSinkObject.SaveUint16(37, &e.userMSS)
+	stateSinkObject.SaveUint8(38, &e.maxSynRetries)
+	stateSinkObject.SaveUint32(39, &e.windowClamp)
+	stateSinkObject.Save(40, &e.sndQueueInfo)
+	stateSinkObject.Save(41, &e.cc)
+	stateSinkObject.SaveBool(42, &e.ccSetBySockOpt)
+	stateSinkObject.Save(43, &e.keepalive)
+	stateSinkObject.Save(44, &e.userTimeout)
+	stateSinkObject.Save(45, &e.deferAccept)
+	stateSinkObject.Save(46, &e.acceptQueue)
+	stateSinkObject.Save(47, &e.rcv)
+	stateSinkObject.Save(48, &e.snd)
+	stateSinkObject.Save(49, &e.connectingAddress)
+	stateSinkObject.SaveUint16(50, &e.amss)
+	stateSinkObject.SaveUint8(51, &e.sendTOS)
+	stateSinkObject.Save(52, &e.gso)
+	stateSinkObject.Save(53, &e.stats)
+	stateSinkObject.Save(54, &e.tcpLingerTimeout)
+	stateSinkObject.SaveBool(55, &e.closed)
+	stateSinkObject.SaveUint32(56, &e.txHash)
+	stateSinkObject.Save(57, &e.owner)
+	stateSinkObject.Save(58, &e.ops)
+	stateSinkObject.Save(59, &e.lastOutOfWindowAckTime)
+	stateSinkObject.Save(60, &e.pmtud)
+	stateSinkObject.SaveBool(61, &e.terminateAtRestore)
 	stateSinkObject.SaveValue(13, stateValue)
 }
 
@@ -605,41 +607,42 @@ func (e *Endpoint) StateLoad(ctx context.Context, stateSourceObject state.Source
 	stateSourceObject.Load(23, &e.boundBindToDevice)
 	stateSourceObject.Load(24, &e.boundPortFlags)
 	stateSourceObject.Load(25, &e.boundDest)
-	stateSourceObject.Load(26, &e.boundAddr)
-	stateSourceObject.Load(27, &e.boundNetProtos)
-	stateSourceObject.Load(28, &e.effectiveNetProtos)
-	stateSourceObject.Load(29, &e.recentTSTime)
-	stateSourceObject.Load(30, &e.shutdownFlags)
-	stateSourceObject.Load(31, &e.tcpRecovery)
-	stateSourceObject.Load(32, &e.sack)
-	stateSourceObject.LoadUint32(33, &e.delay)
-	stateSourceObject.Load(34, &e.scoreboard)
-	stateSourceObject.LoadWait(35, &e.segmentQueue)
-	stateSourceObject.LoadUint16(36, &e.userMSS)
-	stateSourceObject.LoadUint8(37, &e.maxSynRetries)
-	stateSourceObject.LoadUint32(38, &e.windowClamp)
-	stateSourceObject.Load(39, &e.sndQueueInfo)
-	stateSourceObject.Load(40, &e.cc)
-	stateSourceObject.LoadBool(41, &e.ccSetBySockOpt)
-	stateSourceObject.Load(42, &e.keepalive)
-	stateSourceObject.Load(43, &e.userTimeout)
-	stateSourceObject.Load(44, &e.deferAccept)
-	stateSourceObject.Load(45, &e.acceptQueue)
-	stateSourceObject.LoadWait(46, &e.rcv)
-	stateSourceObject.LoadWait(47, &e.snd)
-	stateSourceObject.Load(48, &e.connectingAddress)
-	stateSourceObject.LoadUint16(49, &e.amss)
-	stateSourceObject.LoadUint8(50, &e.sendTOS)
-	stateSourceObject.Load(51, &e.gso)
-	stateSourceObject.Load(52, &e.stats)
-	stateSourceObject.Load(53, &e.tcpLingerTimeout)
-	stateSourceObject.LoadBool(54, &e.closed)
-	stateSourceObject.LoadUint32(55, &e.txHash)
-	stateSourceObject.Load(56, &e.owner)
-	stateSourceObject.Load(57, &e.ops)
-	stateSourceObject.Load(58, &e.lastOutOfWindowAckTime)
-	stateSourceObject.Load(59, &e.pmtud)
-	stateSourceObject.LoadBool(60, &e.terminateAtRestore)
+	stateSourceObject.LoadBool(26, &e.fixedBindPort)
+	stateSourceObject.Load(27, &e.boundAddr)
+	stateSourceObject.Load(28, &e.boundNetProtos)
+	stateSourceObject.Load(29, &e.effectiveNetProtos)
+	stateSourceObject.Load(30, &e.recentTSTime)
+	stateSourceObject.Load(31, &e.shutdownFlags)
+	stateSourceObject.Load(32, &e.tcpRecovery)
+	stateSourceObject.Load(33, &e.sack)
+	stateSourceObject.LoadUint32(34, &e.delay)
+	stateSourceObject.Load(35, &e.scoreboard)
+	stateSourceObject.LoadWait(36, &e.segmentQueue)
+	stateSourceObject.LoadUint16(37, &e.userMSS)
+	stateSourceObject.LoadUint8(38, &e.maxSynRetries)
+	stateSourceObject.LoadUint32(39, &e.windowClamp)
+	stateSourceObject.Load(40, &e.sndQueueInfo)
+	stateSourceObject.Load(41, &e.cc)
+	stateSourceObject.LoadBool(42, &e.ccSetBySockOpt)
+	stateSourceObject.Load(43, &e.keepalive)
+	stateSourceObject.Load(44, &e.userTimeout)
+	stateSourceObject.Load(45, &e.deferAccept)
+	stateSourceObject.Load(46, &e.acceptQueue)
+	stateSourceObject.LoadWait(47, &e.rcv)
+	stateSourceObject.LoadWait(48, &e.snd)
+	stateSourceObject.Load(49, &e.connectingAddress)
+	stateSourceObject.LoadUint16(50, &e.amss)
+	stateSourceObject.LoadUint8(51, &e.sendTOS)
+	stateSourceObject.Load(52, &e.gso)
+	stateSourceObject.Load(53, &e.stats)
+	stateSourceObject.Load(54, &e.tcpLingerTimeout)
+	stateSourceObject.LoadBool(55, &e.closed)
+	stateSourceObject.LoadUint32(56, &e.txHash)
+	stateSourceObject.Load(57, &e.owner)
+	stateSourceObject.Load(58, &e.ops)
+	stateSourceObject.Load(59, &e.lastOutOfWindowAckTime)
+	stateSourceObject.Load(60, &e.pmtud)
+	stateSourceObject.LoadBool(61, &e.terminateAtRestore)
 	stateSourceObject.LoadValueTo(13, (*EndpointState)(nil), e)
 	stateSourceObject.AfterLoadTo(e)
 }
@@ -826,7 +829,6 @@ func (r *receiver) StateFields() []string {
 		"TCPReceiverState",
 		"ep",
 		"rcvWnd",
-		"rcvWUP",
 		"prevBufUsed",
 		"closed",
 		"pendingRcvdSegments",
@@ -849,18 +851,17 @@ func (r *receiver) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(0, &r.TCPReceiverState)
 	stateSinkObject.Save(1, &r.ep)
 	stateSinkObject.Save(2, &r.rcvWnd)
-	stateSinkObject.Save(3, &r.rcvWUP)
-	stateSinkObject.SaveInt(4, &r.prevBufUsed)
-	stateSinkObject.SaveBool(5, &r.closed)
-	stateSinkObject.Save(6, &r.pendingRcvdSegments)
-	stateSinkObject.Save(7, &r.lastRcvdAckTime)
-	stateSinkObject.SaveBool(8, &r.delayedACK)
-	stateSinkObject.SaveInt(9, &r.quickAcks)
-	stateSinkObject.SaveInt(10, &r.rcvMSS)
-	stateSinkObject.SaveInt(11, &r.lastSegSize)
-	stateSinkObject.SaveUint8(12, (*uint8)(&r.ackFlags))
-	stateSinkObject.SaveBool(13, &r.pingpong)
-	stateSinkObject.Save(14, &r.responseDeadline)
+	stateSinkObject.SaveInt(3, &r.prevBufUsed)
+	stateSinkObject.SaveBool(4, &r.closed)
+	stateSinkObject.Save(5, &r.pendingRcvdSegments)
+	stateSinkObject.Save(6, &r.lastRcvdAckTime)
+	stateSinkObject.SaveBool(7, &r.delayedACK)
+	stateSinkObject.SaveInt(8, &r.quickAcks)
+	stateSinkObject.SaveInt(9, &r.rcvMSS)
+	stateSinkObject.SaveInt(10, &r.lastSegSize)
+	stateSinkObject.SaveUint8(11, (*uint8)(&r.ackFlags))
+	stateSinkObject.SaveBool(12, &r.pingpong)
+	stateSinkObject.Save(13, &r.responseDeadline)
 }
 
 func (r *receiver) afterLoad(context.Context) {}
@@ -870,18 +871,17 @@ func (r *receiver) StateLoad(ctx context.Context, stateSourceObject state.Source
 	stateSourceObject.Load(0, &r.TCPReceiverState)
 	stateSourceObject.Load(1, &r.ep)
 	stateSourceObject.Load(2, &r.rcvWnd)
-	stateSourceObject.Load(3, &r.rcvWUP)
-	stateSourceObject.LoadInt(4, &r.prevBufUsed)
-	stateSourceObject.LoadBool(5, &r.closed)
-	stateSourceObject.Load(6, &r.pendingRcvdSegments)
-	stateSourceObject.Load(7, &r.lastRcvdAckTime)
-	stateSourceObject.LoadBool(8, &r.delayedACK)
-	stateSourceObject.LoadInt(9, &r.quickAcks)
-	stateSourceObject.LoadInt(10, &r.rcvMSS)
-	stateSourceObject.LoadInt(11, &r.lastSegSize)
-	stateSourceObject.LoadUint8(12, (*uint8)(&r.ackFlags))
-	stateSourceObject.LoadBool(13, &r.pingpong)
-	stateSourceObject.Load(14, &r.responseDeadline)
+	stateSourceObject.LoadInt(3, &r.prevBufUsed)
+	stateSourceObject.LoadBool(4, &r.closed)
+	stateSourceObject.Load(5, &r.pendingRcvdSegments)
+	stateSourceObject.Load(6, &r.lastRcvdAckTime)
+	stateSourceObject.LoadBool(7, &r.delayedACK)
+	stateSourceObject.LoadInt(8, &r.quickAcks)
+	stateSourceObject.LoadInt(9, &r.rcvMSS)
+	stateSourceObject.LoadInt(10, &r.lastSegSize)
+	stateSourceObject.LoadUint8(11, (*uint8)(&r.ackFlags))
+	stateSourceObject.LoadBool(12, &r.pingpong)
+	stateSourceObject.Load(13, &r.responseDeadline)
 }
 
 func (r *renoState) StateTypeName() string {
@@ -1133,7 +1133,6 @@ func (s *sender) StateFields() []string {
 		"minRTO",
 		"maxRTO",
 		"maxRetries",
-		"gso",
 		"state",
 		"cc",
 		"rc",
@@ -1162,13 +1161,12 @@ func (s *sender) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(11, &s.minRTO)
 	stateSinkObject.Save(12, &s.maxRTO)
 	stateSinkObject.SaveUint32(13, &s.maxRetries)
-	stateSinkObject.SaveBool(14, &s.gso)
-	stateSinkObject.Save(15, &s.state)
-	stateSinkObject.Save(16, &s.cc)
-	stateSinkObject.Save(17, &s.rc)
-	stateSinkObject.SaveBool(18, &s.spuriousRecovery)
-	stateSinkObject.SaveUint32(19, &s.retransmitTS)
-	stateSinkObject.SaveBool(20, &s.startCork)
+	stateSinkObject.Save(14, &s.state)
+	stateSinkObject.Save(15, &s.cc)
+	stateSinkObject.Save(16, &s.rc)
+	stateSinkObject.SaveBool(17, &s.spuriousRecovery)
+	stateSinkObject.SaveUint32(18, &s.retransmitTS)
+	stateSinkObject.SaveBool(19, &s.startCork)
 }
 
 func (s *sender) afterLoad(context.Context) {}
@@ -1189,13 +1187,12 @@ func (s *sender) StateLoad(ctx context.Context, stateSourceObject state.Source) 
 	stateSourceObject.Load(11, &s.minRTO)
 	stateSourceObject.Load(12, &s.maxRTO)
 	stateSourceObject.LoadUint32(13, &s.maxRetries)
-	stateSourceObject.LoadBool(14, &s.gso)
-	stateSourceObject.Load(15, &s.state)
-	stateSourceObject.Load(16, &s.cc)
-	stateSourceObject.Load(17, &s.rc)
-	stateSourceObject.LoadBool(18, &s.spuriousRecovery)
-	stateSourceObject.LoadUint32(19, &s.retransmitTS)
-	stateSourceObject.LoadBool(20, &s.startCork)
+	stateSourceObject.Load(14, &s.state)
+	stateSourceObject.Load(15, &s.cc)
+	stateSourceObject.Load(16, &s.rc)
+	stateSourceObject.LoadBool(17, &s.spuriousRecovery)
+	stateSourceObject.LoadUint32(18, &s.retransmitTS)
+	stateSourceObject.LoadBool(19, &s.startCork)
 }
 
 func (wl *protectedWriteList) StateTypeName() string {
@@ -1612,6 +1609,7 @@ func (r *RcvBufAutoTuneParams) StateFields() []string {
 		"RTTMeasureSeqNumber",
 		"RTTMeasureTime",
 		"Disabled",
+		"UserDisabled",
 	}
 }
 
@@ -1629,6 +1627,7 @@ func (r *RcvBufAutoTuneParams) StateSave(stateSinkObject state.Sink) {
 	stateSinkObject.Save(6, &r.RTTMeasureSeqNumber)
 	stateSinkObject.Save(7, &r.RTTMeasureTime)
 	stateSinkObject.SaveBool(8, &r.Disabled)
+	stateSinkObject.SaveBool(9, &r.UserDisabled)
 }
 
 func (r *RcvBufAutoTuneParams) afterLoad(context.Context) {}
@@ -1644,6 +1643,7 @@ func (r *RcvBufAutoTuneParams) StateLoad(ctx context.Context, stateSourceObject 
 	stateSourceObject.Load(6, &r.RTTMeasureSeqNumber)
 	stateSourceObject.Load(7, &r.RTTMeasureTime)
 	stateSourceObject.LoadBool(8, &r.Disabled)
+	stateSourceObject.LoadBool(9, &r.UserDisabled)
 }
 
 func (t *TCPRcvBufState) StateTypeName() string {

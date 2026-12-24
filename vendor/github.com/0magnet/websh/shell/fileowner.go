@@ -5,7 +5,7 @@ package shell
 import (
 	"math"
 
-	"github.com/u-root/u-root/pkg/ls"
+	"github.com/0magnet/u-root/pkg/ls"
 )
 
 // fileOwnerUnknown reports whether fi has no owner, which u-root marks with

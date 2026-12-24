@@ -44,6 +44,9 @@ and reaches the ports of the tab in the browser visor (#6771). In Termux
 without root, `pty fs mount` and SkyDNS say that Android does not allow them
 there and name what works instead (#6763).
 
+The Go dependencies are up to date, with quic-go 0.67 for the QUIC and
+WebTransport connections (#6773).
+
 ## 1.3.135
 
 Operators: a forwarded port whose dmsg switch was turned off, or a

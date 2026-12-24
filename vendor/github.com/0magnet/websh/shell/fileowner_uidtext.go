@@ -2,7 +2,7 @@
 
 package shell
 
-import "github.com/u-root/u-root/pkg/ls"
+import "github.com/0magnet/u-root/pkg/ls"
 
 // fileOwnerUnknown is false here, where u-root names the owner as text and
 // has no mark for a file without one.

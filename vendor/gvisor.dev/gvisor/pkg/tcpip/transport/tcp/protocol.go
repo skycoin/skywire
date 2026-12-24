@@ -23,7 +23,9 @@ import (
 	"strings"
 	"time"
 
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/gomaxprocs"
+	"gvisor.dev/gvisor/pkg/sync"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/header/parse"
@@ -49,8 +51,13 @@ const (
 	// for an endpoint.
 	DefaultReceiveBufferSize = 1 << 20 // 1MB
 
-	// MaxBufferSize is the largest size a receive/send buffer can grow to.
+	// MaxBufferSize is the largest size a send buffer can grow to.
 	MaxBufferSize = 4 << 20 // 4MB
+
+	// MaxReceiveBufferSize is the largest size a receive buffer can grow to.
+	// Linux 6.16 and later use the same default net.ipv4.tcp_rmem[2] on hosts
+	// with enough memory.
+	MaxReceiveBufferSize = 32 << 20 // 32MB
 
 	// DefaultTCPLingerTimeout is the amount of time that sockets linger in
 	// FIN_WAIT_2 state before being marked closed.
@@ -128,6 +135,19 @@ type protocol struct {
 	synRetries uint8
 
 	dispatcher dispatcher
+
+	// restoreProbes are the restored endpoints that probe their peers once
+	// the processors start.
+	// +checklocks:mu
+	restoreProbes []*Endpoint `state:"nosave"`
+
+	// restoreProbesWG waits for the goroutine that sends restoreProbes.
+	restoreProbesWG sync.WaitGroup `state:"nosave"`
+
+	// restoreProbesStop is set to stop the goroutine that sends
+	// restoreProbes. The retransmission timer covers the probes that it
+	// does not send.
+	restoreProbesStop atomicbitops.Bool `state:"nosave"`
 
 	// probe, if not nil, will be invoked any time an endpoint receives a
 	// TCP segment.
@@ -549,16 +569,21 @@ func (p *protocol) SendBufferSize() tcpip.TCPSendBufferSizeRangeOption {
 
 // Close implements stack.TransportProtocol.Close.
 func (p *protocol) Close() {
+	p.restoreProbesStop.Store(true)
 	p.dispatcher.close()
 }
 
 // Wait implements stack.TransportProtocol.Wait.
 func (p *protocol) Wait() {
+	p.restoreProbesWG.Wait()
 	p.dispatcher.wait()
 }
 
 // Pause implements stack.TransportProtocol.Pause.
 func (p *protocol) Pause() {
+	p.restoreProbesStop.Store(true)
+	p.restoreProbesWG.Wait()
+	p.restoreProbesStop.Store(false)
 	p.dispatcher.pause()
 }
 
@@ -570,6 +595,25 @@ func (p *protocol) Resume() {
 // Restore implements stack.TransportProtocol.Restore.
 func (p *protocol) Restore() {
 	p.dispatcher.start()
+	p.mu.Lock()
+	eps := p.restoreProbes
+	p.restoreProbes = nil
+	p.mu.Unlock()
+	if len(eps) == 0 {
+		return
+	}
+	// Restore returns before the probes are sent, so that they do not add
+	// to the restore time.
+	p.restoreProbesWG.Add(1)
+	go func() {
+		defer p.restoreProbesWG.Done()
+		for _, e := range eps {
+			if p.restoreProbesStop.Load() {
+				return
+			}
+			e.sendRestoreProbe()
+		}
+	}()
 }
 
 // Parse implements stack.TransportProtocol.Parse.
@@ -622,7 +666,7 @@ func newProtocol(s *stack.Stack, cc string, probe TCPProbeFunc) stack.TransportP
 		recvBufferSize: tcpip.TCPReceiveBufferSizeRangeOption{
 			Min:     MinBufferSize,
 			Default: DefaultReceiveBufferSize,
-			Max:     MaxBufferSize,
+			Max:     MaxReceiveBufferSize,
 		},
 		sackEnabled:                true,
 		congestionControl:          cc,

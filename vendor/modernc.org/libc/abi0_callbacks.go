@@ -42,6 +42,7 @@ const (
 	abi0SigP_I                  // int f(void*)
 	abi0SigPPS_S                // ssize_t f(void*, char*, size_t)
 	abi0SigPPI_I                // int f(void*, off_t*, int)
+	abi0SigPLI_L                // int64_t f(void*, int64_t, int): funopen's seekfn
 )
 
 type abi0Key struct {
@@ -89,6 +90,8 @@ func abi0Callback(entry uintptr, sig abi0Sig) (r uintptr) {
 		f = func(tls *TLS, a, b uintptr, c uint64) int64 { return abi0CallPPS_S(tls, a, b, c, entry) }
 	case abi0SigPPI_I:
 		f = func(tls *TLS, a, b uintptr, c int32) int32 { return abi0CallPPI_I(tls, a, b, c, entry) }
+	case abi0SigPLI_L:
+		f = func(tls *TLS, a uintptr, b int64, c int32) int64 { return abi0CallPLI_L(tls, a, b, c, entry) }
 	default:
 		panic(todo("", sig))
 	}
@@ -145,3 +148,6 @@ func abi0CallPPS_S(tls *TLS, a, b uintptr, c uint64, entry uintptr) (r int64)
 
 //go:noescape
 func abi0CallPPI_I(tls *TLS, a, b uintptr, c int32, entry uintptr) (r int32)
+
+//go:noescape
+func abi0CallPLI_L(tls *TLS, a uintptr, b int64, c int32, entry uintptr) (r int64)
