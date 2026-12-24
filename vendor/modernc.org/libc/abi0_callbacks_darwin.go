@@ -41,13 +41,27 @@ func abi0Handler(h uintptr, sig abi0Sig) uintptr {
 // The hand-written Y functions, see abi0_callbacks.go. Each TEXT stub in
 // abi0_callbacks_darwin_arm64.s calls the lowercase Go function of the same
 // name, which converts the C function pointers and calls X. darwin has no
-// at_quick_exit, _pthread_cleanup_push or fopencookie.
+// _pthread_cleanup_push or fopencookie; funopen is its form of fopencookie.
 
 //go:noescape
 func Yatexit(tls *TLS, function uintptr) (r int32)
 
 func yatexit(tls *TLS, f uintptr) int32 {
 	return Xatexit(tls, abi0Callback(f, abi0SigV))
+}
+
+//go:noescape
+func Yat_quick_exit(tls *TLS, function uintptr) (r int32)
+
+func yat_quick_exit(tls *TLS, f uintptr) int32 {
+	return Xat_quick_exit(tls, abi0Callback(f, abi0SigV))
+}
+
+//go:noescape
+func Yfunopen(tls *TLS, cookie, readfn, writefn, seekfn, closefn uintptr) (r uintptr)
+
+func yfunopen(tls *TLS, cookie, readfn, writefn, seekfn, closefn uintptr) uintptr {
+	return Xfunopen(tls, cookie, abi0Callback(readfn, abi0SigPPI_I), abi0Callback(writefn, abi0SigPPI_I), abi0Callback(seekfn, abi0SigPLI_L), abi0Callback(closefn, abi0SigP_I))
 }
 
 //go:noescape

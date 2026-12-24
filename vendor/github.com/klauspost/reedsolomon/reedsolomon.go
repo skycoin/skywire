@@ -102,7 +102,9 @@ type Encoder interface {
 	// New parity shards will in shards[DataShards:]
 	// Update is very useful if DataShards much larger than ParityShards and changed data shards is few.
 	// It will be faster than Encode and will not need read all data shards to encode.
-	// Note that the data shards in shards will *not* be updated.
+	// Update does not write the new data into shards; replace those data shards yourself afterwards.
+	// Old data shards that have a replacement in newDatashards may be overwritten with
+	// unspecified content, so do not rely on their old data after the call.
 	Update(shards [][]byte, newDatashards [][]byte) error
 
 	// Split a data slice into the number of shards given to the encoder,
@@ -129,6 +131,7 @@ type Encoder interface {
 	// You must supply the exact output size you want.
 	// If there are to few shards given, ErrTooFewShards will be returned.
 	// If the total data size is less than outSize, ErrShortData will be returned.
+	// If outSize is negative, ErrInvalidInput will be returned.
 	Join(dst io.Writer, shards [][]byte, outSize int) error
 }
 
@@ -446,7 +449,7 @@ func buildXorMatrix(dataShards, totalShards int) (matrix, error) {
 // restrictions for a total larger than 256:
 //
 //   - Shard sizes must be multiple of 64
-//   - The methods Join/Split/Update/EncodeIdx are not supported
+//   - The methods Update/EncodeIdx are not supported, unless [WithCheetah] is used
 //
 // If no options are supplied, default options are used.
 func New(dataShards, parityShards int, opts ...Option) (Encoder, error) {
@@ -468,6 +471,9 @@ func New(dataShards, parityShards int, opts ...Option) (Encoder, error) {
 		return nil, ErrMaxShardNum
 	}
 	switch {
+	// Without parity shards every codec is a passthrough; the classic one handles that.
+	case o.withLeopard == leopardCheetah && parityShards > 0:
+		return newCheetah(dataShards, parityShards, o)
 	case o.withLeopard == leopardGF16 && parityShards > 0 || totShards > 256:
 		return newFF16(dataShards, parityShards, o)
 	case o.withLeopard == leopardAlways && parityShards > 0:
@@ -536,7 +542,7 @@ func New(dataShards, parityShards int, opts ...Option) (Encoder, error) {
 		} else {
 			divide += dataShards
 		}
-		if parityShards > codeGenMaxInputs {
+		if parityShards > codeGenMaxOutputs {
 			divide += codeGenMaxOutputs
 		} else {
 			divide += parityShards
@@ -787,7 +793,7 @@ func (r *reedSolomon) EncodeIdx(dataShard []byte, idx int, parity [][]byte) erro
 	return nil
 }
 
-// ErrInvalidInput is returned if invalid input parameter of Update.
+// ErrInvalidInput is returned if an invalid input parameter is provided.
 var ErrInvalidInput = errors.New("invalid input")
 
 func (r *reedSolomon) Update(shards [][]byte, newDatashards [][]byte) error {
@@ -950,48 +956,52 @@ func (r *reedSolomon) codeSomeShards(matrixRows, inputs, outputs [][]byte, byteC
 		}
 		r.putTmpSlice(m)
 		end = len(inputs[0])
-	} else if galMulGen, galMulGenXor, ok := r.hasCodeGen(byteCount, codeGenMaxInputs, codeGenMaxOutputs); len(inputs)+len(outputs) > codeGenMinShards && ok {
-		var gfni [codeGenMaxInputs * codeGenMaxOutputs]uint64
-		end = len(inputs[0])
-		inIdx := 0
-		m := r.getTmpSlice()
-		defer r.putTmpSlice(m)
-		ins := inputs
-		for len(ins) > 0 {
-			inPer := ins
-			if len(inPer) > codeGenMaxInputs {
-				inPer = inPer[:codeGenMaxInputs]
-			}
-			outs := outputs
-			outIdx := 0
-			for len(outs) > 0 {
-				outPer := outs
-				if len(outPer) > codeGenMaxOutputs {
-					outPer = outPer[:codeGenMaxOutputs]
+	} else if len(inputs)+len(outputs) > codeGenMinShards {
+		galMulGFNI, galMulGFNIXor, useGFNI := r.canGFNI(byteCount, codeGenMaxInputs, codeGenMaxOutputs)
+		galMulGen, galMulGenXor, useCodeGen := r.hasCodeGen(byteCount, codeGenMaxInputs, codeGenMaxOutputs)
+		if useGFNI || useCodeGen {
+			var gfni [codeGenMaxInputs * codeGenMaxOutputs]uint64
+			end = len(inputs[0])
+			inIdx := 0
+			m := r.getTmpSlice()
+			defer r.putTmpSlice(m)
+			ins := inputs
+			for len(ins) > 0 {
+				inPer := ins
+				if len(inPer) > codeGenMaxInputs {
+					inPer = inPer[:codeGenMaxInputs]
 				}
-				if useGFNI {
-					m := genGFNIMatrix(matrixRows[outIdx:], len(inPer), inIdx, len(outPer), gfni[:])
-					if inIdx == 0 && clear {
-						start = (*galMulGFNI)(m, inPer, outPer, 0, byteCount)
-					} else {
-						start = (*galMulGFNIXor)(m, inPer, outPer, 0, byteCount)
+				outs := outputs
+				outIdx := 0
+				for len(outs) > 0 {
+					outPer := outs
+					if len(outPer) > codeGenMaxOutputs {
+						outPer = outPer[:codeGenMaxOutputs]
 					}
-				} else {
-					m = genCodeGenMatrix(matrixRows[outIdx:], len(inPer), inIdx, len(outPer), r.o.vectorLength, m)
-					if inIdx == 0 && clear {
-						start = (*galMulGen)(m, inPer, outPer, 0, byteCount)
+					if useGFNI {
+						m := genGFNIMatrix(matrixRows[outIdx:], len(inPer), inIdx, len(outPer), gfni[:])
+						if inIdx == 0 && clear {
+							start = (*galMulGFNI)(m, inPer, outPer, 0, byteCount)
+						} else {
+							start = (*galMulGFNIXor)(m, inPer, outPer, 0, byteCount)
+						}
 					} else {
-						start = (*galMulGenXor)(m, inPer, outPer, 0, byteCount)
+						m = genCodeGenMatrix(matrixRows[outIdx:], len(inPer), inIdx, len(outPer), r.o.vectorLength, m)
+						if inIdx == 0 && clear {
+							start = (*galMulGen)(m, inPer, outPer, 0, byteCount)
+						} else {
+							start = (*galMulGenXor)(m, inPer, outPer, 0, byteCount)
+						}
 					}
+					outIdx += len(outPer)
+					outs = outs[len(outPer):]
 				}
-				outIdx += len(outPer)
-				outs = outs[len(outPer):]
+				inIdx += len(inPer)
+				ins = ins[len(inPer):]
 			}
-			inIdx += len(inPer)
-			ins = ins[len(inPer):]
-		}
-		if start >= end {
-			return
+			if start >= end {
+				return
+			}
 		}
 	}
 	for start < len(inputs[0]) {
@@ -1923,44 +1933,9 @@ var ErrReconstructRequired = errors.New("reconstruction required as one or more 
 // If there are to few shards given, ErrTooFewShards will be returned.
 // If the total data size is less than outSize, ErrShortData will be returned.
 // If one or more required data shards are nil, ErrReconstructRequired will be returned.
+// If outSize is negative, ErrInvalidInput will be returned.
 func (r *reedSolomon) Join(dst io.Writer, shards [][]byte, outSize int) error {
-	// Do we have enough shards?
-	if len(shards) < r.dataShards {
-		return ErrTooFewShards
-	}
-	shards = shards[:r.dataShards]
-
-	// Do we have enough data?
-	size := 0
-	for _, shard := range shards {
-		if shard == nil {
-			return ErrReconstructRequired
-		}
-		size += len(shard)
-
-		// Do we have enough data already?
-		if size >= outSize {
-			break
-		}
-	}
-	if size < outSize {
-		return ErrShortData
-	}
-
-	// Copy data to dst
-	write := outSize
-	for _, shard := range shards {
-		if write < len(shard) {
-			_, err := dst.Write(shard[:write])
-			return err
-		}
-		n, err := dst.Write(shard)
-		if err != nil {
-			return err
-		}
-		write -= n
-	}
-	return nil
+	return joinDataShards(dst, shards, outSize, r.dataShards)
 }
 
 type indexer interface {

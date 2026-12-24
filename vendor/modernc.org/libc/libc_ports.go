@@ -202,6 +202,37 @@ var (
 	fileLocks     = map[uintptr]*fileLock{}
 )
 
+// ReleaseFileLocks releases the stdio FILE locks that the C thread of tls
+// still holds after a panic unwound its frames, typically a fault in C code
+// recovered under debug.SetPanicOnFault. A FILE locked by flockfile or
+// ftrylockfile when the panic struck stays locked otherwise, and every later
+// flockfile of it by another thread waits forever.
+//
+// It releases the flockfile and ftrylockfile locks of tls, whatever their
+// count, and wakes the C threads waiting for them. FILEs locked by other TLSs
+// are left alone. The stdio functions take no lock that outlives them: on
+// darwin each holds the FILE's own lock while it runs and releases it as the
+// panic unwinds it, and the other ports do not lock FILEs in stdio functions.
+//
+// Call it on the goroutine that owns tls, after the panic is recovered and
+// before tls.Close.
+func (tls *TLS) ReleaseFileLocks() {
+	fileLocksMu.Lock()
+
+	defer fileLocksMu.Unlock()
+
+	released := false
+	for f, l := range fileLocks {
+		if l.owner == tls {
+			delete(fileLocks, f)
+			released = true
+		}
+	}
+	if released {
+		fileLocksCond.Broadcast()
+	}
+}
+
 // tryLockFile takes the flockfile lock of f for t and reports whether it did.
 // fileLocksMu must be held.
 func tryLockFile(t *TLS, f uintptr) bool {

@@ -55,6 +55,10 @@ type TLS struct {
 	stackHeaderBalance int32
 
 	allocaSeq uintptr // numbers the alloca regions, see TLSCheckpoint
+
+	atExit      []uintptr // atexit handlers, see SetExitUnwind
+	atQuickExit []uintptr // at_quick_exit handlers, see SetExitUnwind
+	exitUnwind  bool
 }
 
 var errno0 int32 // Temp errno for NewTLS

@@ -28,6 +28,7 @@ import (
 	"modernc.org/libc/errno"
 	"modernc.org/libc/fcntl"
 	"modernc.org/libc/limits"
+	"modernc.org/libc/signal"
 	"modernc.org/libc/stdio"
 	"modernc.org/libc/sys/stat"
 	"modernc.org/libc/sys/types"
@@ -1940,6 +1941,7 @@ func Xabort(t *TLS) {
 	if __ccgo_strace {
 		trc("t=%v, (%v:)", t, origin(2))
 	}
+	t.abortUnwound(signal.SIGABRT)
 	if dmesgs {
 		dmesg("%v:\n%s", origin(1), debug.Stack())
 	}

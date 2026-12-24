@@ -122,3 +122,21 @@ TEXT ·abi0CallPPI_I(SB),$40-44
 	MOVL 32(SP), AX
 	MOVL AX, r+40(FP)
 	RET
+
+// func abi0CallPLI_L(tls *TLS, a uintptr, b int64, c int32, entry uintptr) (r int64)
+TEXT ·abi0CallPLI_L(SB),$40-48
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVQ tls+0(FP), AX
+	MOVQ AX, 0(SP)
+	MOVQ a+8(FP), AX
+	MOVQ AX, 8(SP)
+	MOVQ b+16(FP), AX
+	MOVQ AX, 16(SP)
+	MOVL c+24(FP), AX
+	MOVL AX, 24(SP)
+	MOVQ entry+32(FP), AX
+	CALL AX
+	MOVQ 32(SP), AX
+	MOVQ AX, r+40(FP)
+	RET

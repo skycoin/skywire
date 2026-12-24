@@ -317,35 +317,14 @@ func dnatAction(pkt *PacketBuffer, hook Hook, r *Route, port uint16, address net
 	return natAction(pkt, hook, r, PortOrIdentRange{Start: port, Size: 1}, address, true /* dnat */, changePort, changeAddress)
 }
 
-func targetPortRangeForTCPAndUDP(originalSrcPort uint16) PortOrIdentRange {
-	// As per iptables(8),
-	//
-	//   If no port range is specified, then source ports below 512 will be
-	//   mapped to other ports below 512: those between 512 and 1023 inclusive
-	//   will be mapped to ports below 1024, and other ports will be mapped to
-	//   1024 or above.
-	switch {
-	case originalSrcPort < 512:
-		return PortOrIdentRange{Start: 1, Size: 511}
-	case originalSrcPort < 1024:
-		return PortOrIdentRange{Start: 1, Size: 1023}
-	default:
-		return PortOrIdentRange{Start: 1024, Size: math.MaxUint16 - 1023}
-	}
-}
-
 func snatAction(pkt *PacketBuffer, hook Hook, r *Route, port uint16, address netip.Addr, changePort, changeAddress bool) (RuleVerdict, int) {
+	// Without a port, ConfigureNAT uses the default range.
+	if port == 0 {
+		changePort = false
+	}
 	portsOrIdents := PortOrIdentRange{Start: port, Size: 1}
 
 	switch pkt.TransportProtocolNumber {
-	case header.UDPProtocolNumber:
-		if port == 0 {
-			portsOrIdents = targetPortRangeForTCPAndUDP(header.UDP(pkt.TransportHeader().Slice()).SourcePort())
-		}
-	case header.TCPProtocolNumber:
-		if port == 0 {
-			portsOrIdents = targetPortRangeForTCPAndUDP(header.TCP(pkt.TransportHeader().Slice()).SourcePort())
-		}
 	case header.ICMPv4ProtocolNumber, header.ICMPv6ProtocolNumber:
 		// Allow NAT-ing to any 16-bit value for ICMP's Ident field to match Linux
 		// behaviour.
@@ -435,7 +414,7 @@ func (mt *MasqueradeTarget) Action(pkt *PacketBuffer, hook Hook, r *Route, addre
 	if mt.Ports.Size != 0 {
 		return natAction(pkt, hook, r, mt.Ports, address, false /* dnat */, true /* changePort */, true /* changeAddress */)
 	}
-	return snatAction(pkt, hook, r, 0 /* port */, address, true /* changePort */, true /* changeAddress */)
+	return snatAction(pkt, hook, r, 0 /* port */, address, false /* changePort */, true /* changeAddress */)
 }
 
 // CTTarget is a no-op implementation of the CT (conntrack) target used in the

@@ -34,7 +34,7 @@ type SeqCount struct {
 	// if a writer critical section is active, and a read from data protected
 	// by this SeqCount is atomic iff epoch is the same even value before and
 	// after the read.
-	epoch uint32
+	epoch atomic.Uint32
 }
 
 // SeqCountEpoch tracks writer critical sections in a SeqCount.
@@ -59,7 +59,7 @@ type SeqCountEpoch uint32
 // using this pattern. Most users of SeqCount will need to use the
 // SeqAtomicLoad function template in seqatomic.go.
 func (s *SeqCount) BeginRead() SeqCountEpoch {
-	if epoch := atomic.LoadUint32(&s.epoch); epoch&1 == 0 {
+	if epoch := s.epoch.Load(); epoch&1 == 0 {
 		return SeqCountEpoch(epoch)
 	}
 	return s.beginReadSlow()
@@ -74,7 +74,7 @@ func (s *SeqCount) beginReadSlow() SeqCountEpoch {
 		} else {
 			goyield()
 		}
-		if epoch := atomic.LoadUint32(&s.epoch); epoch&1 == 0 {
+		if epoch := s.epoch.Load(); epoch&1 == 0 {
 			return SeqCountEpoch(epoch)
 		}
 	}
@@ -89,7 +89,7 @@ func (s *SeqCount) beginReadSlow() SeqCountEpoch {
 // call to ReadOk is implicitly the end of the reader critical section.
 func (s *SeqCount) ReadOk(epoch SeqCountEpoch) bool {
 	MemoryFenceReads()
-	return atomic.LoadUint32(&s.epoch) == uint32(epoch)
+	return s.epoch.Load() == uint32(epoch)
 }
 
 // BeginWrite indicates the beginning of a writer critical section.
@@ -97,7 +97,7 @@ func (s *SeqCount) ReadOk(epoch SeqCountEpoch) bool {
 // SeqCount does not support concurrent writer critical sections; clients with
 // concurrent writers must synchronize them using e.g. sync.Mutex.
 func (s *SeqCount) BeginWrite() {
-	if epoch := atomic.AddUint32(&s.epoch, 1); epoch&1 == 0 {
+	if epoch := s.epoch.Add(1); epoch&1 == 0 {
 		panic("SeqCount.BeginWrite during writer critical section")
 	}
 }
@@ -108,13 +108,13 @@ func (s *SeqCount) BeginWrite() {
 // critical section and returns true. Otherwise it does nothing and returns
 // false.
 func (s *SeqCount) BeginWriteOk(epoch SeqCountEpoch) bool {
-	return atomic.CompareAndSwapUint32(&s.epoch, uint32(epoch), uint32(epoch)+1)
+	return s.epoch.CompareAndSwap(uint32(epoch), uint32(epoch)+1)
 }
 
 // EndWrite ends the effect of a preceding BeginWrite or successful
 // BeginWriteOk.
 func (s *SeqCount) EndWrite() {
-	if epoch := atomic.AddUint32(&s.epoch, 1); epoch&1 != 0 {
+	if epoch := s.epoch.Add(1); epoch&1 != 0 {
 		panic("SeqCount.EndWrite outside writer critical section")
 	}
 }

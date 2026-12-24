@@ -123,11 +123,16 @@ func Xsignal(t *TLS, signum int32, handler uintptr) uintptr { //TODO use sigacti
 }
 
 // void rewind(FILE *stream);
+//
+// rewind is (void)fseek(stream, 0, SEEK_SET), except that it also clears the
+// error indicator (C11 7.21.9.2), even when the seek fails, as on a pipe. The
+// BSD libcs and musl do the same.
 func Xrewind(t *TLS, stream uintptr) {
 	if __ccgo_strace {
 		trc("t=%v stream=%v, (%v:)", t, stream, origin(2))
 	}
 	Xfseek(t, stream, 0, stdio.SEEK_SET)
+	Xclearerr(t, stream)
 }
 
 // int putchar(int c);

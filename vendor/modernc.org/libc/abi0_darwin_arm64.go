@@ -21,13 +21,18 @@ var _ unsafe.Pointer
 //
 //	X__sync_add_and_fetch: generic function
 //	X__sync_sub_and_fetch: generic function
+//	Xat_quick_exit: Y is hand-written
 //	Xatexit: Y is hand-written
 //	Xcopyfile: unsupported type []interface{}
+//	Xfunopen: Y is hand-written
 //	Xpthread_atfork: Y is hand-written
 //	Xpthread_create: Y is hand-written
 //	Xpthread_key_create: Y is hand-written
 //	Xsigaction: Y is hand-written
 //	Xsignal: Y is hand-written
+
+//go:noescape
+func Y_Exit(t *TLS, status int32)
 
 //go:noescape
 func Y_IO_putc(t *TLS, c int32, fp uintptr) (_3 int32)
@@ -570,6 +575,15 @@ func Y__builtin_roundf(t *TLS, x float32) (_2 float32)
 func Y__builtin_scalbn(t *TLS, x float64, n int32) (_3 float64)
 
 //go:noescape
+func Y__builtin_signbit(t *TLS, x float64) (_2 int32)
+
+//go:noescape
+func Y__builtin_signbitf(t *TLS, x float64) (_2 int32)
+
+//go:noescape
+func Y__builtin_signbitl(t *TLS, x float64) (_2 int32)
+
+//go:noescape
 func Y__builtin_snprintf(t *TLS, str uintptr, size types.Size_t, format, args uintptr) (_4 int32)
 
 //go:noescape
@@ -1041,7 +1055,7 @@ func Y__uflow(tls *TLS, f uintptr) (_2 int32)
 func Y__wcwidth(tls *TLS, _c int32) (_2 int32)
 
 //go:noescape
-func Y_exit(_ *TLS, status int32)
+func Y_exit(t *TLS, status int32)
 
 //go:noescape
 func Y_longjmp(t *TLS, env uintptr, val int32)
@@ -1411,6 +1425,9 @@ func Yfpathconf(t *TLS, fd int32, name int32) (_3 long)
 func Yfprintf(t *TLS, stream, format, args uintptr) (_2 int32)
 
 //go:noescape
+func Yfpurge(t *TLS, stream uintptr) (_2 int32)
+
+//go:noescape
 func Yfputc(t *TLS, c int32, stream uintptr) (_3 int32)
 
 //go:noescape
@@ -1583,6 +1600,15 @@ func Ygetlogin_r(t *TLS, buf uintptr, bufsize types.Size_t) (_3 int32)
 func Ygetnameinfo(tls *TLS, sa1 uintptr, sl socklen_t, node uintptr, nodelen socklen_t, serv uintptr, servlen socklen_t, flags int32) (_8 int32)
 
 //go:noescape
+func Ygetopt(t *TLS, argc int32, argv, optstring uintptr) (_3 int32)
+
+//go:noescape
+func Ygetopt_long(t *TLS, argc int32, argv, optstring, longopts, longindex uintptr) (_3 int32)
+
+//go:noescape
+func Ygetopt_long_only(t *TLS, argc int32, argv, optstring, longopts, longindex uintptr) (_3 int32)
+
+//go:noescape
 func Ygetpeername(t *TLS, sockfd int32, addr uintptr, addrlen uintptr) (_4 int32)
 
 //go:noescape
@@ -1653,6 +1679,9 @@ func Yhypotf(t *TLS, x, y float32) (_2 float32)
 
 //go:noescape
 func Yilogb(t *TLS, x float64) (_2 int32)
+
+//go:noescape
+func Yinet_aton(t *TLS, cp, inp uintptr) (_2 int32)
 
 //go:noescape
 func Yinet_ntoa(t *TLS, in1 in.In_addr) (_2 uintptr)
@@ -1766,6 +1795,9 @@ func Ylabs(t *TLS, j long) (_2 long)
 func Ylchmod(t *TLS, path uintptr, mode types.Mode_t) (_3 int32)
 
 //go:noescape
+func Ylchown(t *TLS, pathname uintptr, owner types.Uid_t, group types.Gid_t) (_4 int32)
+
+//go:noescape
 func Yldexp(t *TLS, x float64, exp int32) (_3 float64)
 
 //go:noescape
@@ -1790,10 +1822,10 @@ func Yllabs(tls *TLS, a int64) (_2 int64)
 func Ylocaleconv(tls *TLS) (_1 uintptr)
 
 //go:noescape
-func Ylocaltime(_ *TLS, timep uintptr) (_2 uintptr)
+func Ylocaltime(t *TLS, timep uintptr) (_2 uintptr)
 
 //go:noescape
-func Ylocaltime_r(_ *TLS, timep, result uintptr) (_2 uintptr)
+func Ylocaltime_r(t *TLS, timep, result uintptr) (_2 uintptr)
 
 //go:noescape
 func Ylog(t *TLS, x float64) (_2 float64)
@@ -2148,6 +2180,9 @@ func __ccgo_abiInternal_qsort_3(tls *TLS, dest, abi0CodePtr uintptr) {
 }
 
 //go:noescape
+func Yquick_exit(t *TLS, status int32)
+
+//go:noescape
 func Yraise(t *TLS, sig int32) (_2 int32)
 
 //go:noescape
@@ -2214,7 +2249,7 @@ func Yrenameat(t *TLS, olddirfd int32, oldpath uintptr, newdirfd int32, newpath 
 func Yrewind(t *TLS, stream uintptr)
 
 //go:noescape
-func Yrewinddir(tls *TLS, f uintptr)
+func Yrewinddir(t *TLS, dir uintptr)
 
 //go:noescape
 func Yrindex(t *TLS, s uintptr, c int32) (_3 uintptr)
@@ -2244,6 +2279,9 @@ func Yscalbnl(tls *TLS, x float64, n int32) (_3 float64)
 func Ysched_yield(t *TLS) (_1 int32)
 
 //go:noescape
+func Yseekdir(t *TLS, dir uintptr, loc long)
+
+//go:noescape
 func Yselect(t *TLS, nfds int32, readfds, writefds, exceptfds, timeout uintptr) (_3 int32)
 
 //go:noescape
@@ -2253,7 +2291,7 @@ func Ysend(t *TLS, sockfd int32, buf uintptr, len types.Size_t, flags int32) (_5
 func Ysendmsg(t *TLS, sockfd int32, msg uintptr, flags int32) (_4 types.Ssize_t)
 
 //go:noescape
-func Ysendto(t *TLS, sockfd int32, buf uintptr, len types.Size_t, flags int32, src_addr uintptr, addrlen socklen_t) (_7 types.Ssize_t)
+func Ysendto(t *TLS, sockfd int32, buf uintptr, len types.Size_t, flags int32, dest_addr uintptr, addrlen socklen_t) (_7 types.Ssize_t)
 
 //go:noescape
 func Ysetattrlist(t *TLS, path, attrList, attrBuf uintptr, attrBufSize types.Size_t, options uint32) (_4 int32)
@@ -2503,6 +2541,9 @@ func Ytcsendbreak(t *TLS, fd, duration int32) (_2 int32)
 
 //go:noescape
 func Ytcsetattr(t *TLS, fd, optional_actions int32, termios_p uintptr) (_3 int32)
+
+//go:noescape
+func Ytelldir(t *TLS, dir uintptr) (_2 long)
 
 //go:noescape
 func Ytgamma(t *TLS, x float64) (_2 float64)

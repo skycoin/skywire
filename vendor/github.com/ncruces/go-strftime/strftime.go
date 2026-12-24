@@ -65,14 +65,15 @@ func AppendFormat(dst []byte, fmt string, t time.Time) []byte {
 		case 'S':
 			dst = appendInt2(dst, t.Second(), flag)
 			return nil
-		case 'L':
-			dst = append(dst, t.Format(".000")[1:]...)
-			return nil
-		case 'f':
-			dst = append(dst, t.Format(".000000")[1:]...)
-			return nil
-		case 'N':
-			dst = append(dst, t.Format(".000000000")[1:]...)
+		case 'L', 'f', 'N':
+			ns := t.Nanosecond()
+			dst = appendInt3(dst, ns/1_000_000)
+			if spec != 'L' {
+				dst = appendInt3(dst, ns/1_000%1_000)
+			}
+			if spec == 'N' {
+				dst = appendInt3(dst, ns%1_000)
+			}
 			return nil
 		case 'y':
 			dst = t.AppendFormat(dst, "06")
@@ -366,6 +367,11 @@ func appendInt2(dst []byte, i int, flag byte) []byte {
 		dst = append(dst, flag)
 	}
 	return appendInt1(dst, i)
+}
+
+func appendInt3(dst []byte, i int) []byte {
+	dst = appendInt1(dst, i/100)
+	return appendInt2(dst, i%100, 0)
 }
 
 const smallsString = "" +

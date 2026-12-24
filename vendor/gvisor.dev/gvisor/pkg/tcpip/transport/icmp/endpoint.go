@@ -240,7 +240,7 @@ func (e *endpoint) Read(dst io.Writer, opts tcpip.ReadOptions) (tcpip.ReadResult
 		res.RemoteAddr = p.senderAddress
 	}
 
-	n, err := p.data.Data().ReadTo(dst, opts.Peek)
+	n, err := p.data.Data().ReadTo(dst, true /* peek */)
 	if n == 0 && err != nil {
 		return res, &tcpip.ErrBadBuffer{}
 	}

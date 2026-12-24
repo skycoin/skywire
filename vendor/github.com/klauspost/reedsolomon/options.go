@@ -23,6 +23,7 @@ type options struct {
 	useSSSE3,
 	useSSE2,
 	useNEON,
+	useSHA3,
 	useSVE bool
 	vectorLength int
 	skip2B       bool
@@ -35,6 +36,7 @@ type options struct {
 	forcedInversionCache bool
 	customMatrix         [][]byte
 	withLeopard          leopardMode
+	cheetahEngine        CheetahEngine
 	workAlloc            WorkAllocator
 
 	// stream options
@@ -57,9 +59,14 @@ var defaultOptions = options{
 	useAvx512GFNI: cpuid.CPU.Supports(cpuid.AVX512F, cpuid.GFNI, cpuid.AVX512DQ),
 	useAvxGNFI:    cpuid.CPU.Supports(cpuid.AVX, cpuid.GFNI),
 	useNEON:       cpuid.CPU.Supports(cpuid.ASIMD),
+	useSHA3:       cpuid.CPU.Supports(cpuid.ASIMD, cpuid.SHA3),
 	useSVE:        cpuid.CPU.Supports(cpuid.SVE),
 	vectorLength:  32, // default vector length is 32 bytes (256 bits) for AVX2 code gen
 }
+
+// sveVectorLength is the SVE vector length in bytes if the SVE kernels can run on this CPU,
+// and 0 otherwise. The init function of galois_arm64.go sets it.
+var sveVectorLength int
 
 // leopardMode controls the use of leopard GF in encoding and decoding.
 type leopardMode int
@@ -73,6 +80,21 @@ const (
 	// leopardAlways uses 8-bit leopard for shards less than or equal to 256,
 	// 16-bit leopard otherwise.
 	leopardAlways
+	// leopardCheetah uses the Cheetah-RS engine in options.cheetahEngine.
+	leopardCheetah
+)
+
+// CheetahEngine selects a Cheetah-RS engine for [WithCheetah].
+// Each engine has its own wire format.
+type CheetahEngine uint8
+
+const (
+	// CheetahNone disables Cheetah-RS.
+	CheetahNone CheetahEngine = iota
+
+	// CheetahTowerLCH is the Tower-LCH engine (CHEETAH_ENGINE_TOWER_LCH): Reed-Solomon over
+	// GF(2^16) built as a tower over GF(2^8), up to 65536 shards in total.
+	CheetahTowerLCH
 )
 
 func init() {
@@ -234,6 +256,7 @@ func WithNEON(enabled bool) Option {
 	return func(o *options) {
 		o.useNEON = enabled && defaultOptions.useNEON
 		if !o.useNEON {
+			o.useSHA3 = false
 			o.useSVE = false
 			o.vectorLength = 32
 		}
@@ -242,13 +265,14 @@ func WithNEON(enabled bool) Option {
 
 // WithSVE allows to enable/disable SVE instructions.
 // If not set, SVE will be turned on or off automatically based on CPU ID information.
+// With 128-bit SVE vectors, NEON runs unless SVE is enabled here, because NEON is faster.
 // Enabling has no effect if the CPU does not support it.
 func WithSVE(enabled bool) Option {
 	return func(o *options) {
-		o.useSVE = enabled && defaultOptions.useSVE
+		o.useSVE = enabled && sveVectorLength > 0
 		// SVE uses the hardware vector length, everything else wants 32 byte tables.
 		if o.useSVE {
-			o.vectorLength = defaultOptions.vectorLength
+			o.vectorLength = sveVectorLength
 		} else {
 			o.vectorLength = 32
 		}
@@ -306,6 +330,7 @@ func WithFastOneParityMatrix() Option {
 // It can be used for interoperability with libraries which generate
 // the matrix differently or to implement more complex coding schemes like LRC
 // (locally reconstructible codes).
+// Combined with [WithCheetah], [New] returns [ErrInvalidInput].
 func WithCustomMatrix(customMatrix [][]byte) Option {
 	return func(o *options) {
 		o.customMatrix = customMatrix
@@ -341,11 +366,35 @@ func WithLeopardGF(enabled bool) Option {
 	}
 }
 
-// WithWorkAllocator sets an external allocator for the leopard encoder's
+// WithCheetah uses a Cheetah-RS (https://github.com/catid/cheetah) engine for all shard
+// counts. Output is bit-compatible with cheetah when the same engine is selected there
+// explicitly; cheetah's automatic engine selection is not wire-stable.
+//
+// Shard sizes must be a multiple of 64 bytes. Encoding and reconstruction use
+// multiple goroutines, limited by [WithMaxGoroutines] and [WithMinSplitSize].
+// DecodeIdx and streaming are not supported.
+//
+// Of WithCheetah, [WithLeopardGF16] and [WithLeopardGF], the last one given applies.
+// CheetahNone reverts to the default codec selection. [WithCustomMatrix], [WithCauchyMatrix],
+// [WithJerasureMatrix] and [WithPAR1Matrix] select other codes: with them [New] returns
+// [ErrInvalidInput]. A single Cheetah parity shard is the XOR of the data shards, as with
+// [WithFastOneParityMatrix].
+func WithCheetah(engine CheetahEngine) Option {
+	return func(o *options) {
+		if engine == CheetahNone {
+			o.withLeopard = leopardAsNeeded
+		} else {
+			o.withLeopard = leopardCheetah
+		}
+		o.cheetahEngine = engine
+	}
+}
+
+// WithWorkAllocator sets an external allocator for the leopard and cheetah encoders'
 // temporary work buffers. When provided, the encoder calls [WorkAllocator.Get]
 // and [WorkAllocator.Put] instead of using its internal sync.Pool.
 //
-// This has no effect on non-leopard encoders.
+// This has no effect on the classic encoders.
 func WithWorkAllocator(alloc WorkAllocator) Option {
 	return func(o *options) {
 		o.workAlloc = alloc
@@ -376,6 +425,9 @@ func (o *options) cpuOptions() string {
 		res = append(res, "ARM+SVE")
 	} else if o.useNEON {
 		res = append(res, "ARM+NEON")
+	}
+	if o.useSHA3 {
+		res = append(res, "ARM+SHA3")
 	}
 	if len(res) == 0 {
 		return "pure Go"

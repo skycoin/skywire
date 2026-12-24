@@ -945,7 +945,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			err = stream.Close()
 			code = stream.ExitCode()
 		}
-		if err != nil {
+		if err != nil && !p.ctxCanceled() {
 			p.printErrorf("error closing %q: %v\n", name, err)
 		}
 		p.replaceTop(num(float64(code)))
@@ -980,13 +980,18 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			p.push(num(0))
 		}
 
-	case compiler.BuiltinGsub:
+	case compiler.BuiltinGsub, compiler.BuiltinSub:
 		regex, repl, in := p.peekPeekPop()
-		out, n, err := p.sub(p.toString(regex), p.toString(repl), p.toString(in), true)
+		global := builtinOp == compiler.BuiltinGsub
+		out, n, err := p.sub(p.toString(regex), p.toString(repl), p.toString(in), global)
 		if err != nil {
 			return err
 		}
-		p.replaceTwo(num(float64(n)), str(out))
+		// Preserve the original value and its type when nothing matched.
+		if n > 0 {
+			in = str(out)
+		}
+		p.replaceTwo(num(float64(n)), in)
 
 	case compiler.BuiltinIndex:
 		sValue, substr := p.peekPop()
@@ -1070,14 +1075,6 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		p.random.Seed(int64(math.Float64bits(p.randSeed)))
 		p.replaceTop(num(prevSeed))
 
-	case compiler.BuiltinSub:
-		regex, repl, in := p.peekPeekPop()
-		out, n, err := p.sub(p.toString(regex), p.toString(repl), p.toString(in), false)
-		if err != nil {
-			return err
-		}
-		p.replaceTwo(num(float64(n)), str(out))
-
 	case compiler.BuiltinSubstr:
 		sValue, posValue := p.peekPop()
 		s := p.toString(sValue)
@@ -1114,24 +1111,14 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			return newError("can't call system() due to NoExec")
 		}
 		cmdline := p.toString(p.peekTop())
-		cmd := p.execShell(cmdline)
-		cmd.Stdin = p.stdin
-		cmd.Stdout = p.output
-		cmd.Stderr = p.errorOutput
 		_ = p.flushAll() // ensure synchronization
-		err := cmd.Start()
+		exitCode, err := p.exec(p.ctx, cmdline, p.stdin, p.output, p.errorOutput)
 		if err != nil {
-			// Could not start the shell so skip waiting on it.
-			p.printErrorf("%v\n", err)
-			p.replaceTop(num(-1.0))
-			return nil
-		}
-		exitCode, err := waitExitCode(cmd)
-		if err != nil {
-			if p.checkCtx && p.ctx.Err() != nil {
+			if p.ctxCanceled() {
 				return p.ctx.Err()
 			}
 			p.printErrorf("%v\n", err)
+			exitCode = -1
 		}
 		p.replaceTop(num(float64(exitCode)))
 

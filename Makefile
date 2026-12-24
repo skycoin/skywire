@@ -688,6 +688,8 @@ dep: tidy ## Sorts dependencies
 
 update-deps: ## Update all dependencies to latest versions (use 'make update-deps push-deps' to also commit and push)
 	${OPTS} go get -v -u ./...
+	@# -u moves gvisor to master, which only Bazel builds. See "Using go get" in its README.
+	${OPTS} go get -v gvisor.dev/gvisor@go
 	${OPTS} go mod tidy -v
 	${OPTS} go mod vendor -v
 	@echo "Dependencies updated. Run 'make push-deps' to commit and push changes."

@@ -249,11 +249,11 @@ func (b IPv6) TryParseTransportProtocol() (tcpip.TransportProtocolNumber, bool) 
 			}
 			currHdrLen = 8
 		case IPv6HopByHopOptionsExtHdrIdentifier, IPv6RoutingExtHdrIdentifier, IPv6DestinationOptionsExtHdrIdentifier:
-			currHdrLen = int(data[1]+1) * 8
+			currHdrLen = (int(data[1]) + 1) * 8
 		case IPv6AuthenticationExtHdrIdentifier:
 			// Authentication extension header length calculation is different from
 			// other extension headers.
-			currHdrLen = int(data[1]+2) * 4
+			currHdrLen = (int(data[1]) + 2) * 4
 		default:
 			// IPv6NoNextHeaderIdentifier or any unknown extension header.
 			return maybeProto, false

@@ -334,7 +334,7 @@ func (e *endpoint) Read(dst io.Writer, opts tcpip.ReadOptions) (tcpip.ReadResult
 		res.ReceivedExperimentOption = expOptVal
 	}
 
-	n, err := p.pkt.Data().ReadTo(dst, opts.Peek)
+	n, err := p.pkt.Data().ReadTo(dst, true /* peek */)
 	if n == 0 && err != nil {
 		return res, &tcpip.ErrBadBuffer{}
 	}
@@ -1033,8 +1033,7 @@ func (e *endpoint) HandlePacket(id stack.TransportEndpointID, pkt *stack.PacketB
 			Addr: id.Local.Addr(),
 			Port: hdr.DestinationPort(),
 		},
-		// We need to clone the packet because ReadTo modifies the write index of
-		// the underlying buffer. Clone does not copy the data, just the metadata.
+		// Give the receive queue its own views while sharing the packet data.
 		pkt: pkt.Clone(),
 	}
 	e.rcvList.PushBack(packet)
