@@ -470,7 +470,7 @@ jobs:
         run: make check-netview-wasm
 
   # Build lane for the android payload: cmd/skywire-mobile with tags
-  # mobile,withoutsystray (GOOS=android GOARCH=arm64, pure-Go), then the size
+  # mobile,withoutsystray,nogen (GOOS=android GOARCH=arm64, pure-Go), then the size
   # budget — so the lite variant can't silently rot or regain stripped assets.
   # fetch-depth/tags mirror the linux job: `git describe` needs them so the
   # stamped $(BUILDINFO) version isn't a bare short SHA.
