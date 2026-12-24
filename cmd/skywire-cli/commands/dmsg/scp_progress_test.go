@@ -28,7 +28,7 @@ func TestSCPProgressLine(t *testing.T) {
 func TestSCPProgressShow(t *testing.T) {
 	var calls atomic.Int64
 	var out strings.Builder
-	stop := scpProgressShow(&out, time.Millisecond, func() (int64, int64, error) {
+	stop := scpProgressShow(&out, 20, time.Millisecond, func() (int64, int64, error) {
 		switch n := calls.Add(1); n {
 		case 1:
 			return 0, 0, errors.New("no running transfer")
@@ -41,5 +41,8 @@ func TestSCPProgressShow(t *testing.T) {
 	require.Eventually(t, func() bool { return calls.Load() > 5 }, 5*time.Second, time.Millisecond)
 	stop()
 	require.True(t, strings.HasPrefix(out.String(), "\r  0% of "), out.String())
-	require.True(t, strings.HasSuffix(out.String(), strings.Repeat(" ", scpProgressWidth)+"\r"))
+	require.True(t, strings.HasSuffix(out.String(), strings.Repeat(" ", 20)+"\r"))
+	for _, line := range strings.Split(out.String(), "\r") {
+		require.LessOrEqual(t, len(line), 20)
+	}
 }

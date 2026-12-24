@@ -42,6 +42,7 @@ var (
 	scpTransport  string
 	scpStandalone bool
 	scpVisorKey   bool
+	scpAsk        bool
 )
 
 // scpTransportAuto is the default for --transport: try the local
@@ -63,6 +64,8 @@ func scpFlagsAdd(scpCmd *cobra.Command) {
 		"no-progress (idle) timeout: the transfer aborts only after this long with ZERO bytes moving — a progressing transfer of any size never times out (the payload is not capped by total duration)")
 	scpCmd.Flags().StringVar(&scpTransport, "transport", scpTransportAuto,
 		"transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet | tcp (not supported yet)")
+	scpCmd.Flags().BoolVarP(&scpAsk, "interactive", "i", false,
+		"ask before a download replaces a file")
 	scpCmd.Flags().BoolVar(&scpStandalone, "standalone", false,
 		"force the standalone-dmsg client path (skip the visor RPC); needs --sk for a stable identity")
 	scpCmd.Flags().BoolVar(&scpVisorKey, "visor-key", true,
@@ -130,6 +133,8 @@ standalone dmsg path; the VisorSCP RPC uses the visor's own PK.
 
 In a terminal, the percent, speed and time left show while it copies.
 
+A copy replaces a file of the same name. With -i a download asks first.
+
 Ctrl-C stops the copy, also when the visor does the copying. An
 interrupted download leaves no partial file.`,
 		Args:                  cobra.ExactArgs(2),
@@ -155,6 +160,16 @@ interrupted download leaves no partial file.`,
 			direction, peerPK, remotePath, localPath, err := classifyArgs(srcRest, dstRest)
 			if err != nil {
 				return err
+			}
+			if scpAsk {
+				replace, err := scpReplaceAsk(direction, localPath)
+				if err != nil {
+					return err
+				}
+				if !replace {
+					cmdutil.Eprintln("not copied")
+					return nil
+				}
 			}
 
 			// The transport scheme lives on the PK-bearing side.

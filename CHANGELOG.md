@@ -8,6 +8,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+- `cli scp` shows the progress in the terminal of the app too, on one line on a narrow screen, and `-i` asks before a download replaces a file
+
 ## 1.3.136
 
 `skywire cli scp` and `skywire cli cat` are the new names of `cli dmsg scp`

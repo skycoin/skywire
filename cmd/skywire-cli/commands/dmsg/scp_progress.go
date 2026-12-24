@@ -4,10 +4,9 @@ package clidmsg
 import (
 	"fmt"
 	"io"
-	"os"
 	"time"
 
-	"golang.org/x/term"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
 const (
@@ -20,13 +19,19 @@ const (
 // scpProgressStart shows the progress of a copy on stderr when that is a
 // terminal. The returned func ends it and clears the line.
 func scpProgressStart(progress func() (copied, size int64, err error)) (stop func()) {
-	if !term.IsTerminal(int(os.Stderr.Fd())) { //nolint:gosec
+	terminalFound, cols := cmdutil.StderrTerminal()
+	if !terminalFound {
 		return func() {}
 	}
-	return scpProgressShow(os.Stderr, scpProgressInterval, progress)
+	width := scpProgressWidth
+	if cols > 0 {
+		// A line as wide as the terminal would wrap, and \r would not clear it.
+		width = min(width, cols-1)
+	}
+	return scpProgressShow(cmdutil.Stderr(), width, scpProgressInterval, progress)
 }
 
-func scpProgressShow(w io.Writer, interval time.Duration, progress func() (copied, size int64, err error)) (stop func()) {
+func scpProgressShow(w io.Writer, width int, interval time.Duration, progress func() (copied, size int64, err error)) (stop func()) {
 	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -38,7 +43,7 @@ func scpProgressShow(w io.Writer, interval time.Duration, progress func() (copie
 			select {
 			case <-quit:
 				if shown {
-					fmt.Fprintf(w, "\r%*s\r", scpProgressWidth, "") //nolint:errcheck
+					fmt.Fprintf(w, "\r%*s\r", width, "") //nolint:errcheck
 				}
 				return
 			case <-tick.C:
@@ -56,7 +61,7 @@ func scpProgressShow(w io.Writer, interval time.Duration, progress func() (copie
 			if n := len(samples) - 1; n > 0 {
 				speed = float64(copied-samples[0]) / (time.Duration(n) * interval).Seconds()
 			}
-			fmt.Fprintf(w, "\r%-*s", scpProgressWidth, scpProgressLine(copied, size, speed)) //nolint:errcheck
+			fmt.Fprintf(w, "\r%-*.*s", width, width, scpProgressLine(copied, size, speed)) //nolint:errcheck
 			shown = true
 		}
 	}()
