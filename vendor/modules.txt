@@ -205,7 +205,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261225023008-8f9712f47c4d
+# github.com/0magnet/websh v0.0.1-0.20261225155731-931b435ecf4c
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -220,7 +220,7 @@ github.com/0magnet/websh/widget
 # github.com/0magnet/wfdrive v0.3.3-0.20261218112901-eedbe62e9826
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261224123945-d304e6cfedd3
+# github.com/0magnet/winbox-go v0.0.1-0.20261225122444-75912f7c076f
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
 github.com/0magnet/winbox-go/wm

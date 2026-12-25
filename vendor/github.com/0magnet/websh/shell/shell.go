@@ -8,7 +8,6 @@ import (
 	"context"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	slashpath "path"
 	"strings"
@@ -79,7 +78,7 @@ type Shell struct {
 	// the shell's environment, so an embedder can honor a proxy the page
 	// itself cannot reach (ALL_PROXY to a SOCKS server on bottle's vnet, say).
 	// Nil uses http.DefaultClient: the browser's fetch on js/wasm.
-	HTTPClient func(rawURL string, env expand.Environ) *http.Client
+	HTTPClient DownloadClient
 
 	// source is whose output the terminal is showing now: "page" (this
 	// program's own), "local" (a program launched from the filesystem) or

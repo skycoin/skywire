@@ -1,9 +1,9 @@
-//go:build !(js && wasm)
+//go:build !(js && wasm) || noinstall
 
 package shell
 
-// appletsRegisterPlatform adds nothing off a page: install and uninstall
-// keep programs in a browser's program store.
+// appletsRegisterPlatform adds nothing off a page or without install: programs
+// are kept in a browser's program store.
 func appletsRegisterPlatform() {}
 
 // platformSetup has nothing to do off a page, where no package is mounted.

@@ -17,7 +17,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,7 +25,6 @@ import (
 	"github.com/0magnet/afero"
 	xterm "github.com/0magnet/xterm-go"
 	"github.com/0magnet/xterm-go/vt"
-	"mvdan.cc/sh/v3/expand"
 
 	"github.com/0magnet/websh/shell"
 )
@@ -108,7 +106,7 @@ type Options struct {
 
 	// HTTPClient gives the client a download (install) uses, see
 	// shell.Shell.HTTPClient.
-	HTTPClient func(rawURL string, env expand.Environ) *http.Client
+	HTTPClient shell.DownloadClient
 
 	// OnExit runs when the shell exits — the `exit` builtin, or anything
 	// else that makes the interpreter report an exiting shell — on the

@@ -11,6 +11,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 The Terminal tab of the visor stays above the on-screen keyboard of a phone. Only
 the terminal in its own window did so before.
 
+The web terminal follows new output again. After Enter it could stop a line or two
+above the newest one until the next key.
+
 ## 1.3.138
 
 A remote port connected to a local one, under Reverse Proxy in the UI, is open
