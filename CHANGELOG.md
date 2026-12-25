@@ -16,7 +16,7 @@ an empty key before (#6785).
 
 On Windows, the Info tab of the visor offers a newer release. Update now
 downloads the installer, checks it against the signed checksums, installs it
-and starts Skywire again.
+and starts Skywire again (#6787).
 
 ## 1.3.137
 
