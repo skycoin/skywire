@@ -1406,6 +1406,11 @@ func handleDmsgPingConn(log *logging.Logger, conn net.Conn) {
 			return
 		}
 
+		if size.Size > pingSizeMax {
+			log.Warnf("Refused a ping of %d bytes", size.Size)
+			return
+		}
+
 		// Ack the size message
 		_, err = conn.Write([]byte("ok"))
 		if err != nil {

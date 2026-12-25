@@ -16,6 +16,9 @@ func TestURLCommandsRunOnlyNamed(t *testing.T) {
 		{"?commands=update", "apt update && apt upgrade\n"},
 		{"?commands=skywire%20cli%20gotop%20--local", "skywire cli gotop --local"},
 		{"?commands=update,rm%20-rf%20x", "apt update && apt upgrade && rm -rf x"},
+		{"?commands=ls%0A", ""},
+		{"?commands=ls%0D", ""},
+		{"?commands=update,ls%0A", ""},
 	}
 	for _, tc := range cases {
 		if got := urlCommands(httptest.NewRequest("GET", "/pty"+tc.query, nil), named); got != tc.want {

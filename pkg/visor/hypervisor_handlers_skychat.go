@@ -55,6 +55,7 @@ var skychatRemoteRequestHeaders = []string{"Accept", "Content-Type", "Last-Event
 // where the visor lets only its configured hypervisors through.
 func (hv *Hypervisor) skychatProxyHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		httputil.PeerContentHeaders(w.Header())
 		pk, err := pkFromParam(r)
 		if err != nil {
 			httputil.WriteJSON(w, r, http.StatusBadRequest, err)

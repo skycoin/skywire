@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sync"
 	"time"
 
@@ -197,7 +198,19 @@ func backfillStartSlot(now, prev time.Time, prevSeen int64) int64 {
 	return curSlot
 }
 
+// visorVersionPattern covers release, git describe and pseudo versions.
+var visorVersionPattern = regexp.MustCompile(`^[0-9A-Za-z.+_-]{0,64}$`)
+
+// visorVersionValid reports whether a version a visor sent about itself may be
+// stored. Web pages show it.
+func visorVersionValid(version string) bool {
+	return visorVersionPattern.MatchString(version)
+}
+
 func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, version string) error {
+	if !visorVersionValid(version) {
+		version = ""
+	}
 	now := time.Now().UTC()
 	date := now.Format("2006-01-02")
 	pkHex := pk.Hex()

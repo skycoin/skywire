@@ -37,6 +37,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skychat/group"
 	"github.com/skycoin/skywire/pkg/skychat/history"
@@ -960,6 +961,7 @@ func downloadFileHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
+	httputil.PeerContentHeaders(w.Header())
 	name := strings.TrimPrefix(r.URL.Path, "/files/")
 	name = safeFileName(name, "")
 	if name == "" {
@@ -976,6 +978,9 @@ func downloadFileHandler(w http.ResponseWriter, r *http.Request) {
 	// re-sniffing, so this wins for audio/video the host's mime table misses.
 	if ct := mediaContentType(name); ct != "" {
 		w.Header().Set("Content-Type", ct)
+	}
+	if fileOpensAsDocument(name) {
+		w.Header().Set("Content-Disposition", "attachment")
 	}
 	// name is a sanitized base name (safeFileName strips separators + traversal),
 	// so the join stays rooted in the downloads dir.
@@ -1021,6 +1026,16 @@ func downloadFileHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "attachment is encrypted for a group key this visor does not hold", http.StatusForbidden)
 		return
 	}
+}
+
+// fileOpensAsDocument reports whether a browser would open the file as a page
+// of its own, which the sandbox then breaks, so it is downloaded.
+func fileOpensAsDocument(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".htm", ".html", ".xhtml", ".shtml", ".svg", ".xml", ".pdf":
+		return true
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

@@ -1115,6 +1115,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			if hv.c.EnableAuth {
 				r.Use(hv.users.Authorize)
 			}
+			r.Use(hv.csrfGuard)
 			r.Post("/", hv.visor.serveBrowseStream)
 		})
 
