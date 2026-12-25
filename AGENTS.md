@@ -31,6 +31,7 @@ before it leaves the machine.
 ## Comments
 
 Omit redundant comments. Where a comment is needed, keep it to two lines.
+Say why, not what. A longer reason belongs in the commit message.
 
 Where a comment records a specific requirement, cite the source, including the
 section number, page number or URL.
@@ -141,6 +142,10 @@ methods instead. `scripts/guard/iface-allowlist.txt` only shrinks.
 `make check-inits` fails on a `func init()` outside package main. Call an
 explicit setup function from main instead. `scripts/guard/init-allowlist.txt`
 only shrinks.
+
+`make check-comments` fails when a file gets more comment lines over the two line
+limit than `scripts/guard/comments-allowlist.txt` gives it. After shortening
+comments, run `go run ./scripts/guard -update comments` to lower the counts.
 
 `make format` fixes import order and formatting. `make lint` needs
 `make install-linters` first.

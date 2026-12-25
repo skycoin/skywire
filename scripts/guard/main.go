@@ -1,7 +1,7 @@
 // Command guard checks the Naming, interface and init rules of AGENTS.md.
 // Existing violations are listed in an allowlist that may only shrink.
 //
-//	go run ./scripts/guard names|ifaces|inits
+//	go run ./scripts/guard names|ifaces|inits|comments
 package main
 
 import (
@@ -52,11 +52,19 @@ var guards = map[string]guard{
 func main() {
 	dir := flag.String("dir", "scripts/guard", "directory holding the allowlists")
 	list := flag.Bool("list", false, "print the current violations instead of checking")
+	update := flag.Bool("update", false, "comments only, lower the counts in the allowlist")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: guard [-dir d] [-list] names|ifaces|inits")
+		fmt.Fprintln(os.Stderr, "usage: guard [-dir d] [-list] [-update] names|ifaces|inits|comments")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if flag.NArg() == 1 && flag.Arg(0) == "comments" {
+		if err := commentsCheck(*dir, *list, *update); err != nil {
+			fmt.Fprintln(os.Stderr, "guard:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	g, ok := guards[flag.Arg(0)]
 	if flag.NArg() != 1 || !ok {
 		flag.Usage()
@@ -106,13 +114,24 @@ func main() {
 // scanRepo runs scan over every Go file git would commit, skipping tests,
 // generated code, vendor, node_modules, testdata and dot directories.
 func scanRepo(scan func(*ast.File, *token.FileSet, string) []finding) (map[string]string, error) {
+	seen := map[string]string{}
+	err := scanFiles(skipFile, func(f *ast.File, fset *token.FileSet, file string) {
+		for _, fd := range scan(f, fset, file) {
+			seen[fd.key] = fd.why
+		}
+	})
+	return seen, err
+}
+
+// scanFiles parses every Go file git would commit, except generated code and
+// the files skip names.
+func scanFiles(skip func(string) bool, scan func(*ast.File, *token.FileSet, string)) error {
 	out, err := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.go").Output()
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w", err)
+		return fmt.Errorf("git ls-files: %w", err)
 	}
-	seen := map[string]string{}
 	for _, file := range strings.Split(string(out), "\x00") {
-		if skipFile(file) {
+		if skip(file) {
 			continue
 		}
 		src, err := os.ReadFile(file) //nolint:gosec // paths come from git ls-files
@@ -120,25 +139,27 @@ func scanRepo(scan func(*ast.File, *token.FileSet, string) []finding) (map[strin
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, file, src, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if ast.IsGenerated(f) {
 			continue
 		}
-		for _, fd := range scan(f, fset, file) {
-			seen[fd.key] = fd.why
-		}
+		scan(f, fset, file)
 	}
-	return seen, nil
+	return nil
 }
 
 func skipFile(file string) bool {
-	if file == "" || strings.HasSuffix(file, "_test.go") {
+	return strings.HasSuffix(file, "_test.go") || skipVendored(file)
+}
+
+func skipVendored(file string) bool {
+	if file == "" {
 		return true
 	}
 	for _, d := range strings.Split(path.Dir(file), "/") {
