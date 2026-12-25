@@ -8,8 +8,8 @@
 // The structure deliberately mirrors pkg/dmsg/dmsgpty/host.go — same
 // accept loop, same temporary-error retry, same close hooks. The
 // big difference is the dispatch: dmsgpty multiplexes RPC endpoints
-// over a single yamux-ish mux on each stream; dmsgscp uses each
-// stream for a single file transfer end-to-end.
+// over a single yamux-ish mux on each stream; a dmsgscp stream carries
+// one request after another until the caller closes it.
 package dmsgscp
 
 import (
@@ -21,9 +21,11 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -215,11 +217,10 @@ func (h *Host) authorize(log logging.FieldLogger, rPK cipher.PubKey) bool {
 	return true
 }
 
-// serve handles one accepted stream end-to-end. It reads the role
-// line, dispatches to serveSource (host reads file, sends to client)
-// or serveSink (host receives file from client), and tears the
-// stream down on exit. Any unexpected I/O failure is logged at debug
-// — the client side will surface its own error.
+// serve handles one accepted stream end-to-end. It answers one role
+// line after another until the client closes the stream, so a folder
+// is copied over one connection. Any unexpected I/O failure is logged
+// at debug — the client side will surface its own error.
 func (h *Host) serve(ctx context.Context, log logging.FieldLogger, conn net.Conn) {
 	defer func() {
 		if err := conn.Close(); err != nil {
@@ -228,30 +229,90 @@ func (h *Host) serve(ctx context.Context, log logging.FieldLogger, conn net.Conn
 	}()
 
 	r := bufio.NewReader(conn)
-	line, err := readRoleLine(r)
+	line, err := lineRead(r)
 	if err != nil {
 		log.WithError(err).Debug("dmsgscp: failed to read role line.")
 		_ = WriteFatal(conn, "malformed role line") //nolint:errcheck
 		return
 	}
+	for h.serveRole(ctx, log, conn, r, line) {
+		_ = conn.SetReadDeadline(time.Now().Add(DefaultIdleTimeout)) //nolint:errcheck // a failure shows on the read
+		if line, err = lineRead(r); err != nil {
+			return // the client is done
+		}
+		_ = conn.SetReadDeadline(time.Time{}) //nolint:errcheck
+	}
+}
 
+// serveRole answers one role line. It reports whether the stream is at the
+// start of a request again.
+func (h *Host) serveRole(ctx context.Context, log logging.FieldLogger, conn net.Conn, r *bufio.Reader, line string) bool {
 	role, rawPath, err := parseRoleLine(line)
 	if err != nil {
 		log.WithError(err).WithField("line", line).Warn("dmsgscp: bad role line.")
 		_ = WriteFatal(conn, err.Error()) //nolint:errcheck
-		return
+		return false
 	}
 
 	switch role {
 	case RoleSource:
-		h.serveSource(ctx, log, conn, r, rawPath)
+		return h.serveSource(ctx, log, conn, r, rawPath)
 	case RoleSink:
-		h.serveSink(ctx, log, conn, r, rawPath)
+		return h.serveSink(ctx, log, conn, r, rawPath)
+	case RoleList, RoleTree:
+		return h.serveList(log, conn, rawPath, role == RoleTree)
+	case RoleMkdir:
+		return h.serveMkdir(conn, rawPath)
+	case RoleGet:
+		return h.serveGet(log, conn, rawPath)
+	case RolePut:
+		return h.servePut(log, conn, r, rawPath)
 	default:
 		// Already filtered by parseRoleLine, but keep the switch
 		// total so a future addition gets caught.
-		_ = WriteFatal(conn, "unknown role") //nolint:errcheck
+		_ = WriteFatal(conn, roleUnknownText) //nolint:errcheck
+		return false
 	}
+}
+
+// serveList answers a LIST or TREE request: an ack, a line for each path and
+// the end line.
+func (h *Host) serveList(log logging.FieldLogger, conn net.Conn, pattern string, recursive bool) bool {
+	pattern, err := wirePathClean(pattern)
+	if err != nil {
+		return WriteFatal(conn, "bad path: "+err.Error()) == nil
+	}
+	fsys := os.DirFS(h.rootDir)
+	tops, err := patternPaths(fsys, pattern)
+	if errors.Is(err, fs.ErrNotExist) {
+		return WriteFatal(conn, notFoundText) == nil
+	}
+	if err != nil {
+		return WriteFatal(conn, "list: "+err.Error()) == nil
+	}
+	if err := WriteAck(conn); err != nil {
+		return false
+	}
+	w := bufio.NewWriter(conn)
+	for _, top := range tops {
+		if err := entriesWalk(fsys, top, recursive, func(e Entry) error { return entryWrite(w, e) }); err != nil {
+			log.WithError(err).Debug("dmsgscp: list failed.")
+			return false
+		}
+	}
+	fmt.Fprintf(w, "%c\n", listEnd) //nolint:errcheck // Flush returns it
+	return w.Flush() == nil
+}
+
+func (h *Host) serveMkdir(conn net.Conn, name string) bool {
+	safePath, err := ResolveSafePath(h.rootDir, name)
+	if err != nil {
+		return WriteFatal(conn, "bad path: "+err.Error()) == nil
+	}
+	if err := os.MkdirAll(safePath, 0700); err != nil {
+		return WriteFatal(conn, "mkdir: "+err.Error()) == nil
+	}
+	return WriteAck(conn) == nil
 }
 
 // serveSource handles a SOURCE request — the host plays the role of
@@ -265,61 +326,59 @@ func (h *Host) serve(ctx context.Context, log logging.FieldLogger, conn net.Conn
 //  6. host reads ack \x00
 //
 // Any failure path writes a fatal-prefix line so the client gets a
-// human-readable reason, then returns.
-func (h *Host) serveSource(_ context.Context, log logging.FieldLogger, conn net.Conn, r *bufio.Reader, name string) {
+// human-readable reason. It reports whether the stream is still in step.
+func (h *Host) serveSource(_ context.Context, log logging.FieldLogger, conn net.Conn, r *bufio.Reader, name string) bool {
 	safePath, err := ResolveSafePath(h.rootDir, name)
 	if err != nil {
 		log.WithError(err).WithField("name", name).Warn("dmsgscp: path resolution failed.")
-		_ = WriteFatal(conn, "bad path: "+err.Error()) //nolint:errcheck
-		return
+		return WriteFatal(conn, "bad path: "+err.Error()) == nil
 	}
 
 	info, err := os.Stat(safePath)
 	if err != nil {
 		log.WithError(err).Debug("dmsgscp: stat failed.")
-		_ = WriteFatal(conn, "stat: "+err.Error()) //nolint:errcheck
-		return
+		return WriteFatal(conn, "stat: "+err.Error()) == nil
 	}
 	if info.IsDir() {
-		_ = WriteFatal(conn, "directory transfers not supported") //nolint:errcheck
-		return
+		return WriteFatal(conn, "it is a folder, use -r to copy it") == nil
 	}
 
 	f, err := os.Open(safePath) //nolint:gosec // path validated by ResolveSafePath
 	if err != nil {
-		_ = WriteFatal(conn, "open: "+err.Error()) //nolint:errcheck
-		return
+		return WriteFatal(conn, "open: "+err.Error()) == nil
 	}
 	defer f.Close() //nolint:errcheck
 
 	if err := WriteFileHeader(conn, info.Mode(), info.Size(), filepath.Base(name)); err != nil {
 		log.WithError(err).Debug("dmsgscp: WriteFileHeader failed.")
-		return
+		return false
 	}
 
 	if msg, err := ReadAck(r); err != nil {
 		log.WithError(err).WithField("msg", string(msg)).Debug("dmsgscp: peer did not ack header.")
-		return
+		var fatal *FatalError
+		return errors.As(err, &fatal) // it cannot write the file, and can ask for the next
 	}
 
 	// io.CopyN exactly the claimed size — guards against runaway
 	// writes if Stat lied between the header write and the read.
 	if _, err := copyNIdle(conn, f, info.Size(), conn, DefaultIdleTimeout); err != nil {
 		log.WithError(err).Debug("dmsgscp: payload copy failed.")
-		return
+		return false
 	}
 
 	if err := WriteAck(conn); err != nil {
 		log.WithError(err).Debug("dmsgscp: final ack write failed.")
-		return
+		return false
 	}
 
 	if msg, err := ReadAck(r); err != nil {
 		log.WithError(err).WithField("msg", string(msg)).Debug("dmsgscp: peer did not ack payload.")
-		return
+		return false
 	}
 
 	log.WithField("path", safePath).WithField("bytes", info.Size()).Info("dmsgscp: SOURCE complete.")
+	return true
 }
 
 // serveSink handles a SINK request — the host plays the role of the
@@ -333,49 +392,49 @@ func (h *Host) serveSource(_ context.Context, log logging.FieldLogger, conn net.
 //  6. peer writes ack \x00
 //  7. host writes ack \x00
 //
-// The `<name>` in the C-record is treated as the basename only — the
-// destination directory comes from the SINK path. This matches the
-// rcp/scp convention: the caller specifies the destination on dial.
-func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Conn, r *bufio.Reader, name string) {
+// The destination comes from the SINK path. When that is a folder, the file
+// goes into it under the `<name>` of the C-record.
+func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Conn, r *bufio.Reader, name string) bool {
 	safePath, err := ResolveSafePath(h.rootDir, name)
 	if err != nil {
 		log.WithError(err).WithField("name", name).Warn("dmsgscp: path resolution failed.")
-		_ = WriteFatal(conn, "bad path: "+err.Error()) //nolint:errcheck
-		return
+		return WriteFatal(conn, "bad path: "+err.Error()) == nil
 	}
 
 	// Ensure the parent dir exists so a SINK request can place files
 	// in arbitrary depth under rootDir without the operator having
 	// to pre-create the tree.
 	if err := os.MkdirAll(filepath.Dir(safePath), 0700); err != nil {
-		_ = WriteFatal(conn, "mkdir: "+err.Error()) //nolint:errcheck
-		return
+		return WriteFatal(conn, "mkdir: "+err.Error()) == nil
 	}
 
 	// Tell the peer we're ready to read the C-record.
 	if err := WriteAck(conn); err != nil {
 		log.WithError(err).Debug("dmsgscp: ready-ack write failed.")
-		return
+		return false
 	}
 
 	hdr, err := ReadHeader(r)
 	if err != nil {
 		log.WithError(err).Debug("dmsgscp: ReadHeader failed.")
 		_ = WriteFatal(conn, "bad header: "+err.Error()) //nolint:errcheck
-		return
+		return false
 	}
 	if hdr.Type == RecordDirStart || hdr.Type == RecordDirEnd {
 		_ = WriteFatal(conn, ErrDirNotSupported.Error()) //nolint:errcheck
-		return
+		return false
 	}
 	if hdr.Type != RecordFile {
 		_ = WriteFatal(conn, "unexpected record type") //nolint:errcheck
-		return
+		return false
 	}
 
-	if err := WriteAck(conn); err != nil {
-		log.WithError(err).Debug("dmsgscp: header-ack write failed.")
-		return
+	// A client before 1.3.139 sends the last name of the SINK path here, and
+	// did not mean a file of the folder's own name in the folder.
+	if info, err := os.Stat(safePath); err == nil && info.IsDir() && hdr.Name != filepath.Base(safePath) {
+		if safePath, err = ResolveSafePath(h.rootDir, path.Join(name, path.Base(hdr.Name))); err != nil {
+			return WriteFatal(conn, "bad path: "+err.Error()) == nil
+		}
 	}
 
 	// Open the destination O_TRUNC so a repeat upload overwrites
@@ -388,8 +447,7 @@ func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Co
 	}
 	f, err := os.OpenFile(safePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode) //nolint:gosec // path validated
 	if err != nil {
-		_ = WriteFatal(conn, "open: "+err.Error()) //nolint:errcheck
-		return
+		return WriteFatal(conn, "open: "+err.Error()) == nil
 	}
 	// Close hooks here matter — io.CopyN below can fail mid-write
 	// and we want the partial file to be removed rather than left
@@ -405,45 +463,35 @@ func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Co
 		}
 	}
 
+	// Only now, so a client learns why its file cannot be written.
+	if err := WriteAck(conn); err != nil {
+		log.WithError(err).Debug("dmsgscp: header-ack write failed.")
+		cleanup(false)
+		return false
+	}
+
 	if _, err := copyNIdle(f, r, hdr.Size, conn, DefaultIdleTimeout); err != nil {
 		log.WithError(err).Debug("dmsgscp: payload copy failed.")
 		cleanup(false)
-		return
+		return false
 	}
 
 	// Read the sender's trailing payload ack.
 	if msg, err := ReadAck(r); err != nil {
 		log.WithError(err).WithField("msg", string(msg)).Debug("dmsgscp: peer did not send trailing ack.")
 		cleanup(false)
-		return
+		return false
 	}
 
 	if err := WriteAck(conn); err != nil {
 		log.WithError(err).Debug("dmsgscp: final ack write failed.")
 		cleanup(false)
-		return
+		return false
 	}
 
 	cleanup(true)
 	log.WithField("path", safePath).WithField("bytes", hdr.Size).Info("dmsgscp: SINK complete.")
-}
-
-// readRoleLine reads the first line from a freshly-dialed stream.
-// We use a bounded line length: a malicious peer could otherwise
-// stall the accept loop by trickling header bytes forever. The
-// 4 KiB default bufio buffer is more than enough — a role line is
-// `SOURCE ` plus a path bounded by MaxNameLen.
-func readRoleLine(r *bufio.Reader) (string, error) {
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return "", err
-	}
-	if len(line) > MaxHeaderLen {
-		return "", ErrHeaderTooLong
-	}
-	// Strip trailing \r\n / \n robustly.
-	line = strings.TrimRight(line, "\r\n")
-	return line, nil
+	return true
 }
 
 // parseRoleLine splits `<ROLE> <path>` and returns the canonical
@@ -457,8 +505,10 @@ func parseRoleLine(line string) (role, path string, err error) {
 	}
 	role = parts[0]
 	path = parts[1]
-	if role != RoleSource && role != RoleSink {
-		return "", "", fmt.Errorf("unknown role %q", role)
+	switch role {
+	case RoleSource, RoleSink, RoleList, RoleTree, RoleMkdir, RoleGet, RolePut:
+	default:
+		return "", "", fmt.Errorf(roleUnknownText+" %q", role)
 	}
 	if path == "" {
 		return "", "", errors.New("empty path")

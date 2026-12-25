@@ -32,12 +32,12 @@ func TestScpArgsKeyed(t *testing.T) {
 		{hex + ":f", "other:f", hex + ":f", "other:f"},
 		{"f", "g", "f", "g"},
 	} {
-		src, dst, err := scpArgsKeyed(c.src, c.dst, lookup)
+		src, dst, err := scpArgsKeyed([]string{c.src}, c.dst, lookup)
 		require.NoError(t, err, c)
-		require.Equal(t, []string{c.wantSrc, c.wantDst}, []string{src, dst})
+		require.Equal(t, []string{c.wantSrc, c.wantDst}, []string{src[0], dst})
 	}
 	for _, args := range [][2]string{{"prod02:f", "My Server:f"}, {"nobody:f", "f"}} {
-		_, _, err := scpArgsKeyed(args[0], args[1], lookup)
+		_, _, err := scpArgsKeyed(args[:1], args[1], lookup)
 		require.Error(t, err, args)
 	}
 }

@@ -85,7 +85,10 @@ real work.
 ```
 skywire dmsg curl dmsg://<pk>:80/health          # HTTP over dmsg
 skywire cli cat <pk>:<port>                      # netcat over the mesh
-skywire cli scp <pk>:/remote/file ./local        # file copy (dmsgscp host, port 23)
+skywire cli scp <pk>:remote/file ./local         # file copy (dmsgscp host, port 23)
+skywire cli scp a.txt b.txt <pk>:notes           # several files into a folder
+skywire cli scp '<pk>:logs/*.log' .              # wildcard, quoted for the other side
+skywire cli scp -r ./photos <pk>:                # folder with all that is in it
 skywire cli dmsg iperf <pk>:<port> -d 10s        # throughput measurement
 skywire cli dmsg probe <pk> --ports 22,80,136    # listener reachability sweep
 ```

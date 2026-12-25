@@ -45,6 +45,20 @@ const (
 	// RoleSink is sent by a client requesting an upload — the host
 	// plays the "sink" role (reads payload from wire, writes to disk).
 	RoleSink = "SINK"
+	// RoleList asks what a path or a pattern with wildcards names.
+	RoleList = "LIST"
+	// RoleTree is RoleList with all that is in the folders.
+	RoleTree = "TREE"
+	// RoleMkdir makes a folder.
+	RoleMkdir = "MKDIR"
+	// RoleGet and RolePut copy a file without waiting, see batch.go.
+	RoleGet = "GET"
+	RolePut = "PUT"
+
+	// roleUnknownText starts the answer to a role the host does not have.
+	roleUnknownText = "unknown role"
+	// notFoundText starts the answer to a list of a path that is not there.
+	notFoundText = "no such file or folder"
 )
 
 // Safety caps. Apply to the header parser only — there is no
@@ -61,4 +75,9 @@ const (
 	// MaxHeaderLen caps the entire header line (`C<mode> <size> <name>\n`).
 	// 1 KiB is well above MaxNameLen + the fixed fields.
 	MaxHeaderLen = 1024
+	// MaxPathLen caps a path relative to the served folder. A host before
+	// 1.3.139 takes MaxNameLen at most.
+	MaxPathLen = 4096
+	// MaxLineLen caps a role line and a list entry.
+	MaxLineLen = MaxPathLen + 64
 )

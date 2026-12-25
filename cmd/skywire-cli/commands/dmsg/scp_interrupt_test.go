@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 type visorSCPFake struct {
@@ -16,7 +14,7 @@ type visorSCPFake struct {
 	gotID     string
 }
 
-func (f *visorSCPFake) VisorSCP(visorapi.VisorSCPRequest) error {
+func (f *visorSCPFake) VisorSCP() error {
 	<-f.stopped
 	return errors.New("transfer canceled")
 }
@@ -34,13 +32,13 @@ func TestVisorSCPInterruptible(t *testing.T) {
 	cancel()
 
 	f := &visorSCPFake{stopped: make(chan struct{})}
-	err := visorSCPInterruptible(ctx, f, visorapi.VisorSCPRequest{ID: "a"})
+	err := visorSCPInterruptible(ctx, "a", f.VisorSCP, f.VisorSCPCancel)
 	require.ErrorContains(t, err, "transfer canceled")
 	require.Equal(t, "a", f.gotID)
 
 	// A visor without VisorSCPCancel keeps copying, and the user is told.
 	f = &visorSCPFake{stopped: make(chan struct{}), cancelErr: errors.New("can't find method")}
 	defer close(f.stopped)
-	err = visorSCPInterruptible(ctx, f, visorapi.VisorSCPRequest{ID: "b"})
+	err = visorSCPInterruptible(ctx, "b", f.VisorSCP, f.VisorSCPCancel)
 	require.ErrorContains(t, err, "may still be copying")
 }

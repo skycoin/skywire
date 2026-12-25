@@ -127,6 +127,17 @@ func (r *RPC) VisorSCPProgress(id *string, out *visorapi.VisorSCPTransferred) (e
 	return nil
 }
 
+// VisorSCPTree copies several files, folders or what a wildcard names.
+func (r *RPC) VisorSCPTree(req *visorapi.VisorSCPTreeRequest, out *visorapi.VisorSCPTreeResult) (err error) {
+	defer rpcutil.LogCall(r.log, "VisorSCPTree", req)(out, &err)
+	res, err := r.visor.VisorSCPTree(*req)
+	if err != nil {
+		return err
+	}
+	*out = *res
+	return nil
+}
+
 // VisorCat opens or accepts a peer stream over the chosen transport
 // and bridges it to a 127.0.0.1 loopback the CLI dials to splice
 // stdio. See api_visor_cat.go.

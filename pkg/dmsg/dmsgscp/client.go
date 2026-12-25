@@ -3,10 +3,8 @@
 // Download / Upload methods that drive the same wire framing the
 // Host serves.
 //
-// A Client is single-use by design: each transfer establishes a
-// fresh dmsg stream, runs the framing end-to-end, and closes. This
-// keeps the failure model simple — half-finished transfers can't
-// pollute a long-lived stream — and matches how the CLI invokes it.
+// A Client does one transfer after another, as far as the host allows: one
+// before 1.3.139 closes the stream after the first. Tree handles both.
 package dmsgscp
 
 import (
@@ -18,7 +16,9 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -26,7 +26,9 @@ import (
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// Client is a single-transfer dmsgscp client. Build one via Dial
+var errClientClosed = errors.New("dmsgscp: client closed")
+
+// Client is a dmsgscp client. Build one via Dial
 // (dmsg path) or NewClient (any net.Conn, e.g. a skynet stream
 // dialed inside the visor process where appnet is available).
 //
@@ -41,8 +43,10 @@ type Client struct {
 	// idle is the no-progress deadline applied to the payload copy (see
 	// copyNIdle): the transfer aborts only after this long with zero bytes
 	// moving, never on total duration. Defaults to DefaultIdleTimeout.
-	idle         time.Duration
-	copied, size atomic.Int64
+	idle time.Duration
+	// copied counts over all transfers, size is of the running one.
+	copied *atomic.Int64
+	size   atomic.Int64
 }
 
 // SetIdleTimeout overrides the payload copy's no-progress deadline. A value
@@ -80,6 +84,7 @@ func NewClient(conn net.Conn, remote cipher.PubKey) *Client {
 		reader: bufio.NewReader(conn),
 		remote: remote,
 		idle:   DefaultIdleTimeout,
+		copied: new(atomic.Int64),
 	}
 }
 
@@ -101,42 +106,26 @@ func (c *Client) Close() error {
 }
 
 // Download pulls a file from the remote host's rootDir at
-// remotePath and writes it to localPath. Existing files at
-// localPath are overwritten.
+// remotePath and writes it to localPath, or into localPath when that
+// is a folder. Existing files at localPath are overwritten.
 func (c *Client) Download(remotePath, localPath string) error {
 	if c.conn == nil {
-		return errors.New("dmsgscp: client closed")
+		return errClientClosed
 	}
+	localPath = DownloadPath(remotePath, localPath)
 
 	// Step 1: send role line.
-	if _, err := fmt.Fprintf(c.conn, "%s %s\n", RoleSource, remotePath); err != nil {
-		return fmt.Errorf("dmsgscp: write role line: %w", err)
+	if err := c.roleWrite(RoleSource, remotePath); err != nil {
+		return err
 	}
 
-	// Step 2: read the C-record from the host. A host that cannot serve
-	// the path answers with a fatal line instead, such as a missing file.
-	if b, err := c.reader.Peek(1); err == nil && (b[0] == FatalPrefix || b[0] == WarnPrefix) {
-		if _, err := ReadAck(c.reader); err != nil {
-			return err
-		}
-	}
-	hdr, err := ReadHeader(c.reader)
+	// Step 2: read the C-record from the host.
+	hdr, err := c.headerRead()
 	if err != nil {
-		return fmt.Errorf("dmsgscp: read header: %w", err)
-	}
-	if hdr.Type == RecordDirStart || hdr.Type == RecordDirEnd {
-		return ErrDirNotSupported
-	}
-	if hdr.Type != RecordFile {
-		return fmt.Errorf("dmsgscp: unexpected record type %c", hdr.Type)
+		return err
 	}
 
-	// Step 3: ack the header.
-	if err := WriteAck(c.conn); err != nil {
-		return fmt.Errorf("dmsgscp: ack header: %w", err)
-	}
-
-	// Step 4: open destination, then read exactly Size bytes.
+	// Step 3: open the destination and ack the header.
 	// Mode comes from the wire, masked to 0700 (umask-style) — same
 	// hardening as the host's SINK path.
 	mode := hdr.Mode & 0700
@@ -147,12 +136,12 @@ func (c *Client) Download(remotePath, localPath string) error {
 	// an arbitrary path without pre-creating.
 	if dir := filepath.Dir(localPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0700); err != nil {
-			return fmt.Errorf("dmsgscp: mkdir parent: %w", err)
+			return c.fileRefuse(fmt.Errorf("dmsgscp: mkdir parent: %w", err))
 		}
 	}
 	f, err := os.OpenFile(localPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode) //nolint:gosec
 	if err != nil {
-		return fmt.Errorf("dmsgscp: open local file: %w", err)
+		return c.fileRefuse(fmt.Errorf("dmsgscp: open local file: %w", err))
 	}
 
 	cleanup := func(success bool) error {
@@ -165,6 +154,12 @@ func (c *Client) Download(remotePath, localPath string) error {
 		return closeErr
 	}
 
+	if err := WriteAck(c.conn); err != nil {
+		_ = cleanup(false) //nolint:errcheck
+		return fmt.Errorf("dmsgscp: ack header: %w", err)
+	}
+
+	// Step 4: read exactly Size bytes.
 	if _, err := c.copyPayload(f, c.reader, hdr.Size); err != nil {
 		_ = cleanup(false) //nolint:errcheck
 		return fmt.Errorf("dmsgscp: read payload: %w", err)
@@ -188,25 +183,64 @@ func (c *Client) Download(remotePath, localPath string) error {
 	return cleanup(true)
 }
 
-// Upload pushes localPath to the remote host at remotePath.
+// fileRefuse tells the host, which waits for the ack of its header, that the
+// file cannot be written.
+func (c *Client) fileRefuse(err error) error {
+	if werr := WriteFatal(c.conn, err.Error()); werr != nil {
+		return werr
+	}
+	return &LocalError{err}
+}
+
+// DownloadPath is where Download writes: localPath, or the file's own name in
+// it when it is a folder.
+func DownloadPath(remotePath, localPath string) string {
+	info, err := os.Stat(localPath)
+	if err == nil && info.IsDir() || err != nil && folderNamed(filepath.ToSlash(localPath)) {
+		return filepath.Join(localPath, path.Base(remotePath))
+	}
+	return localPath
+}
+
+// UploadPath is remotePath, or the file's own name in it when it can only name
+// a folder: it is empty, a dot or ends with a slash.
+func UploadPath(localPath, remotePath string) string {
+	if folderNamed(remotePath) {
+		return path.Join(remotePath, filepath.Base(localPath))
+	}
+	return remotePath
+}
+
+func folderNamed(p string) bool {
+	return p == "" || p == "." || strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.")
+}
+
+// Upload pushes localPath to the remote host at remotePath, or into
+// remotePath when that is a folder.
 // remotePath is interpreted relative to the host's rootDir; the
-// basename of remotePath becomes the C-record's name.
+// basename of localPath becomes the C-record's name.
 func (c *Client) Upload(localPath, remotePath string) error {
 	if c.conn == nil {
-		return errors.New("dmsgscp: client closed")
+		return errClientClosed
 	}
+	remotePath = UploadPath(localPath, remotePath)
 
-	info, err := os.Stat(localPath)
+	f, err := os.Open(localPath) //nolint:gosec // path supplied by local caller
 	if err != nil {
-		return fmt.Errorf("dmsgscp: stat local: %w", err)
+		return &LocalError{fmt.Errorf("dmsgscp: open local file: %w", err)}
+	}
+	defer f.Close() //nolint:errcheck
+	info, err := f.Stat()
+	if err != nil {
+		return &LocalError{fmt.Errorf("dmsgscp: stat local: %w", err)}
 	}
 	if info.IsDir() {
-		return errors.New("dmsgscp: directory upload not supported in v1")
+		return &LocalError{fmt.Errorf("%s is a folder, use -r to copy it", localPath)}
 	}
 
 	// Step 1: send role line.
-	if _, err := fmt.Fprintf(c.conn, "%s %s\n", RoleSink, remotePath); err != nil {
-		return fmt.Errorf("dmsgscp: write role line: %w", err)
+	if err := c.roleWrite(RoleSink, remotePath); err != nil {
+		return err
 	}
 
 	// Step 2: wait for the host's ready ack.
@@ -217,9 +251,9 @@ func (c *Client) Upload(localPath, remotePath string) error {
 		return fmt.Errorf("dmsgscp: ready ack: %w", err)
 	}
 
-	// Step 3: send C-record. Basename only — the destination
-	// directory came from the role line.
-	base := filepath.Base(remotePath)
+	// Step 3: send C-record. The host uses the name only when the path of
+	// the role line is a folder.
+	base := filepath.Base(localPath)
 	if err := WriteFileHeader(c.conn, info.Mode(), info.Size(), base); err != nil {
 		return fmt.Errorf("dmsgscp: write header: %w", err)
 	}
@@ -233,12 +267,6 @@ func (c *Client) Upload(localPath, remotePath string) error {
 	}
 
 	// Step 5: stream the payload.
-	f, err := os.Open(localPath) //nolint:gosec // path supplied by local caller
-	if err != nil {
-		return fmt.Errorf("dmsgscp: open local file: %w", err)
-	}
-	defer f.Close() //nolint:errcheck
-
 	if _, err := c.copyPayload(c.conn, f, info.Size()); err != nil {
 		return fmt.Errorf("dmsgscp: write payload: %w", err)
 	}
@@ -267,7 +295,7 @@ func (c *Client) Progress() (copied, size int64) {
 
 func (c *Client) copyPayload(dst io.Writer, src io.Reader, size int64) (int64, error) {
 	c.size.Store(size)
-	return copyNIdle(copiedCounter{dst, &c.copied}, src, size, c.conn, c.idle)
+	return copyNIdle(copiedCounter{dst, c.copied}, src, size, c.conn, c.idle)
 }
 
 // copiedCounter adds the bytes written to w to n.

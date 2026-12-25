@@ -3733,6 +3733,16 @@ func registerVisorRPC(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC) error {
 			return rpcReply, rpcRcvr.VisorSCPProgress(rpcArg, rpcReply)
 		}, nil
 	})
+	rpcSrv.HandleCall(rpcName+".VisorSCPTree", func(rpcDec *gob.Decoder) (rpc.CallFunc, error) {
+		rpcArg := new(visorapi.VisorSCPTreeRequest)
+		if err := rpcDec.Decode(rpcArg); err != nil {
+			return nil, err
+		}
+		return func() (any, error) {
+			rpcReply := new(visorapi.VisorSCPTreeResult)
+			return rpcReply, rpcRcvr.VisorSCPTree(rpcArg, rpcReply)
+		}, nil
+	})
 	rpcSrv.HandleCall(rpcName+".VoiceActive", func(rpcDec *gob.Decoder) (rpc.CallFunc, error) {
 		rpcArg := new(struct{})
 		if err := rpcDec.Decode(rpcArg); err != nil {
@@ -3952,7 +3962,7 @@ func registerTPSRPCGateway(rpcSrv *rpc.Server, rpcName string, rpcRcvr *TPSRPCGa
 }
 
 // registerVisorRPCRestricted registers each net/rpc method of *RPC as a reflection-free handler.
-// It omits AddApp, AddHypervisor, AddPtyWhitelist, ApproveHypervisor, ClearSkychatPassword, DeleteRewardAddress, DisableHypervisor, DisableHypervisorUI, DmsgPtyExec, DoCustomSetting, EnableHypervisor, EnableHypervisorUI, GetRuntimeConfig, HVAddApp, HVSetRewardAddress, HVSetSingleRewardAddress, NewPairCode, PtyWhitelistEdit, RegisterApp, RemoveAllHypervisors, RemoveHypervisor, SetAppArgs, SetAppEnv, SetAppEnvBatch, SetAppEnvFull, SetConfigFields, SetHypervisorAuth, SetHypervisorPassword, SetHypervisorPasswordForce, SetRewardAddress, SetRuntimeConfig, SetSingleRewardAddress, SetSkychatPassword, SetSkyenv, VisorSCP, VisorSCPCancel, VisorSCPProgress.
+// It omits AddApp, AddHypervisor, AddPtyWhitelist, ApproveHypervisor, ClearSkychatPassword, DeleteRewardAddress, DisableHypervisor, DisableHypervisorUI, DmsgPtyExec, DoCustomSetting, EnableHypervisor, EnableHypervisorUI, GetRuntimeConfig, HVAddApp, HVSetRewardAddress, HVSetSingleRewardAddress, NewPairCode, PtyWhitelistEdit, RegisterApp, RemoveAllHypervisors, RemoveHypervisor, SetAppArgs, SetAppEnv, SetAppEnvBatch, SetAppEnvFull, SetConfigFields, SetHypervisorAuth, SetHypervisorPassword, SetHypervisorPasswordForce, SetRewardAddress, SetRuntimeConfig, SetSingleRewardAddress, SetSkychatPassword, SetSkyenv, VisorSCP, VisorSCPCancel, VisorSCPProgress, VisorSCPTree.
 func registerVisorRPCRestricted(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC) error {
 	rpcSrv.HandleCall(rpcName+".ARSelfInfo", func(rpcDec *gob.Decoder) (rpc.CallFunc, error) {
 		rpcArg := new(struct{})

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgscp"
 )
 
 func TestSCPProgressLine(t *testing.T) {
@@ -28,14 +30,14 @@ func TestSCPProgressLine(t *testing.T) {
 func TestSCPProgressShow(t *testing.T) {
 	var calls atomic.Int64
 	var out strings.Builder
-	stop := scpProgressShow(&out, 20, time.Millisecond, func() (int64, int64, error) {
+	stop := scpProgressShow(&out, 20, time.Millisecond, func() (dmsgscp.TreeProgress, error) {
 		switch n := calls.Add(1); n {
 		case 1:
-			return 0, 0, errors.New("no running transfer")
+			return dmsgscp.TreeProgress{}, errors.New("no running transfer")
 		case 2:
-			return 0, 0, nil
+			return dmsgscp.TreeProgress{}, nil
 		default:
-			return min(n, 1000), 1000, nil
+			return dmsgscp.TreeProgress{Copied: min(n, 1000), Size: 1000}, nil
 		}
 	})
 	require.Eventually(t, func() bool { return calls.Load() > 5 }, 5*time.Second, time.Millisecond)
