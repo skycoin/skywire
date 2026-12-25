@@ -7,10 +7,10 @@
 package pty
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 )
 
@@ -57,10 +57,14 @@ func mergeEnv(base, override []string) []string {
 	return append(out, override...)
 }
 
-// ptyResizeLoop has no local terminal to track; block until canceled.
-func ptyResizeLoop(ctx context.Context, _ *PtyClient) error {
-	<-ctx.Done()
-	return ctx.Err()
+// terminalSize is the size the shell running this instance exports, or nil.
+func terminalSize(...any) *WinSize {
+	cols, _ := strconv.ParseUint(os.Getenv("COLUMNS"), 10, 16) //nolint:errcheck // 0 is not known
+	rows, _ := strconv.ParseUint(os.Getenv("LINES"), 10, 16)   //nolint:errcheck // as above
+	if cols == 0 || rows == 0 {
+		return nil
+	}
+	return terminalSizeOf(uint16(cols), uint16(rows))
 }
 
 // prepareStdin: stdin is not a terminal in wasm; nothing to set raw.

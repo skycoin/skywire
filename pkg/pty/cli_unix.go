@@ -4,69 +4,79 @@
 package pty
 
 import (
-	"context"
-	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
-	"github.com/creack/pty"
 	"golang.org/x/term"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
-// ptyResizeLoop informs the remote of changes to the local CLI terminal window size.
-func ptyResizeLoop(ctx context.Context, ptyC *PtyClient) error {
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, syscall.SIGWINCH)
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ch:
-			winSize, err := getPtySize(os.Stdin)
-			if err != nil {
-				return fmt.Errorf("failed to obtain window size: %v", err)
-			}
-			ws, err := NewWinSize(winSize)
-			if err != nil {
-				return fmt.Errorf("failed to convert pty size to WinSize: %v", err)
-			}
-			if err := ptyC.SetPtySize(ws); err != nil {
-				return fmt.Errorf("failed to set remote window size: %v", err)
-			}
-		}
+// fileControl runs fn on f's descriptor. Unlike f.Fd it leaves a tab's terminal
+// non-blocking, which its shell needs to end a read.
+func fileControl(f *os.File, fn func(fd int)) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		fn(int(f.Fd()))
+		return nil
 	}
+	return conn.Control(func(fd uintptr) { fn(int(fd)) })
 }
 
-// getPtySize obtains the size of the local terminal.
-func getPtySize(t *os.File) (*pty.Winsize, error) {
-	return pty.GetsizeFull(t)
+// terminalSize is the size of the first of streams that is a terminal, or nil.
+func terminalSize(streams ...any) (size *WinSize) {
+	for _, s := range streams {
+		f, ok := s.(*os.File)
+		if !ok {
+			continue
+		}
+		_ = fileControl(f, func(fd int) { //nolint:errcheck // a closed file has no size
+			cols, rows, err := term.GetSize(fd)
+			if err == nil && cols > 0 && rows > 0 {
+				size = terminalSizeOf(uint16(cols), uint16(rows)) //nolint:gosec // the kernel holds them as uint16
+			}
+		})
+		if size != nil {
+			return size
+		}
+	}
+	return nil
 }
 
 // prepareStdin sets stdin to raw mode and provides a function to restore the original state.
-// An in-process run, as in the phone app's shell, has no tty to set: its host
-// terminal already hands each key over unchanged.
+// An in-process run whose input is no terminal has none to set: its host
+// already hands each key over unchanged.
 func (cli *CLI) prepareStdin() (restore func(), err error) {
 	stdin, ok := cmdutil.Stdin().(*os.File)
-	if !ok || !term.IsTerminal(int(stdin.Fd())) {
+	if !ok {
 		return func() {}, nil
 	}
 	var oldState *term.State
-	if oldState, err = term.MakeRaw(int(stdin.Fd())); err != nil { //nolint
+	if cerr := fileControl(stdin, func(fd int) {
+		if term.IsTerminal(fd) {
+			oldState, err = term.MakeRaw(fd)
+		}
+	}); cerr != nil {
+		err = cerr
+	}
+	if err != nil {
 		cli.Log.
 			WithError(err).
 			Warn("Failed to set stdin to raw mode.")
-		return
+		return nil, err
 	}
-	restore = func() {
+	if oldState == nil {
+		return func() {}, nil
+	}
+	return func() {
 		// Attempt to restore state.
-		if err = term.Restore(int(stdin.Fd()), oldState); err != nil { //nolint
+		var rerr error
+		if cerr := fileControl(stdin, func(fd int) { rerr = term.Restore(fd, oldState) }); cerr != nil {
+			rerr = cerr
+		}
+		if rerr != nil {
 			cli.Log.
-				WithError(err).
+				WithError(rerr).
 				Error("Failed to restore original stdin state.")
 		}
-	}
-	return
+	}, nil
 }

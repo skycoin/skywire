@@ -118,7 +118,7 @@ func NewProxyGateway(ptyC *PtyClient) PtyGateway {
 
 // Start starts the remote pty.
 func (g *ProxiedPtyGateway) Start(req *CommandReq, _ *struct{}) error {
-	return g.ptyC.Start(req.Name, req.Env, req.Arg...)
+	return g.ptyC.StartWithSize(req.Name, req.Arg, req.Size, req.Env)
 }
 
 // Stop stops the remote pty.

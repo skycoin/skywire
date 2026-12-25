@@ -4,40 +4,16 @@
 package pty
 
 import (
-	"context"
-	"sync"
-	"time"
-
 	"github.com/ActiveState/termtest/conpty"
 )
 
-// ptyResizeLoop informs the remote of changes to the local CLI terminal window size.
-func ptyResizeLoop(ctx context.Context, ptyC *PtyClient) error {
-	t := time.NewTicker(1 * time.Second)
-	mu := sync.RWMutex{}
-	var initialSize *WinSize
-	for {
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return nil
-		case <-t.C:
-			mu.Lock()
-			size, err := getSize()
-			if err == nil {
-				if initialSize == nil {
-					initialSize = size
-				} else if initialSize.X != size.X || initialSize.Y != size.Y {
-					initialSize = size
-					if err = ptyC.SetPtySize(initialSize); err != nil {
-						mu.Unlock()
-						return err
-					}
-				}
-			}
-			mu.Unlock()
-		}
+// terminalSize is the size of the process's console, or nil.
+func terminalSize(...any) *WinSize {
+	size, err := getSize()
+	if err != nil || size.X == 0 || size.Y == 0 {
+		return nil
 	}
+	return terminalSizeOf(size.X, size.Y)
 }
 
 func (cli *CLI) prepareStdin() (restore func(), err error) {
