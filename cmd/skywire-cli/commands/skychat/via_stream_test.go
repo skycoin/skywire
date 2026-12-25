@@ -46,7 +46,7 @@ func (f *fakeGroupInbox) GroupPoll(since time.Time) ([]visorapi.GroupMessage, er
 
 func (f *fakeGroupInbox) GroupWait(since time.Time, _ time.Duration) ([]visorapi.GroupMessage, error) {
 	if f.noWait {
-		return nil, errors.New("gobrpc: can't find method app-visor.GroupWait")
+		return nil, errors.New("gobrpc: can't find service app-visor")
 	}
 	f.mu.Lock()
 	f.waits = append(f.waits, since)

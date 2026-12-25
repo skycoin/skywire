@@ -205,7 +205,7 @@ type rpcTunnelOldAPI struct {
 }
 
 func (rpcTunnelOldAPI) RPCTunnelOpen(cipher.PubKey) (uint64, error) {
-	return 0, errors.New("gobrpc: can't find method app-visor.RPCTunnelOpen")
+	return 0, errors.New("gobrpc: can't find service app-visor")
 }
 
 func TestRPCTunnelOldVisor(t *testing.T) {

@@ -3,9 +3,9 @@ package visorapi
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/util/rpcutil"
 )
 
 // ErrSingleRewardUnsupported is returned when the visor, or the hypervisor
@@ -14,7 +14,7 @@ var ErrSingleRewardUnsupported = errors.New("this visor's build cannot set a sin
 	"Update the visor (and its hypervisor), or set an account xpub")
 
 func singleRewardErr(err error) error {
-	if err != nil && strings.Contains(err.Error(), "can't find method") {
+	if rpcutil.MethodMissing(err) {
 		return ErrSingleRewardUnsupported
 	}
 	return err

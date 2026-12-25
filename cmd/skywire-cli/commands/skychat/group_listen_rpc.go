@@ -4,13 +4,13 @@ package cliskychat
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/util/rpcutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -75,7 +75,7 @@ func groupInboxFollow(ctx context.Context, dial func() (groupInbox, error), sinc
 				msgs, err = inbox.GroupPoll(arrived)
 			default:
 				msgs, err = inbox.GroupWait(arrived, wait)
-				if err != nil && strings.Contains(err.Error(), "GroupWait") {
+				if rpcutil.MethodMissing(err) {
 					poll, err = true, nil
 					continue
 				}

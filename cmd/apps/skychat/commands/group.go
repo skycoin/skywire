@@ -29,6 +29,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/address"
 	"github.com/skycoin/skywire/pkg/skychat/group"
 	"github.com/skycoin/skywire/pkg/skychat/xfer"
+	"github.com/skycoin/skywire/pkg/util/rpcutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -300,7 +301,7 @@ func runGroupMessages(ctx context.Context, interval time.Duration) {
 			}
 			return e
 		})
-		if wait && err != nil && strings.Contains(err.Error(), "can't find method") {
+		if wait && rpcutil.MethodMissing(err) {
 			appLog("Group: visor has no GroupWait, polling every %s", interval)
 			wait = false
 			continue

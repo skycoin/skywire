@@ -293,7 +293,7 @@ func (v *Visor) rpcTunnelDial(pk cipher.PubKey) (io.ReadWriteCloser, error) {
 	}
 	id, err := tunnelAPI.RPCTunnelOpen(pk)
 	if err != nil {
-		if strings.Contains(err.Error(), "RPCTunnelOpen") {
+		if rpcutil.MethodMissing(err) {
 			return nil, fmt.Errorf("visor %s is too old for hv:// tunnels, update it or use --via dmsg://: %w", pk, err)
 		}
 		return nil, err

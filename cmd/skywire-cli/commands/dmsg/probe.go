@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/util/rpcutil"
 
 	"github.com/spf13/cobra"
 
@@ -225,7 +226,7 @@ func rpcProbeOne(rpcClient interface {
 		return reachable, "", err
 	}
 	reachable, reason, err := rpcClient.DmsgProbeReason(pk, port)
-	if err != nil && strings.Contains(err.Error(), "can't find method") {
+	if rpcutil.MethodMissing(err) {
 		// Visor predates DmsgProbeReason — fall back to the boolean probe.
 		reachable, err = rpcClient.DmsgProbe(pk, port)
 		return reachable, "", err
