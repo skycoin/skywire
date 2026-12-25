@@ -2,7 +2,8 @@
 //
 // Package winupdate updates a Skywire installed from the Windows installer.
 // It finds a newer release, downloads its installer, checks it against the
-// signed checksums of that release and starts it.
+// signed checksums of that release and starts it. On other systems it only
+// finds the newer release, see NoticeNew.
 package winupdate
 
 import (
@@ -94,6 +95,10 @@ type Updater struct {
 	Start       func(dir string) error // runs the installer kept in dir
 	VisorStop   func()                 // stops the visor after Start
 
+	// NoticeSystem, when set, is the GOOS to find newer releases for, without
+	// installing them. Arch, Dir, Start and VisorStop are not used then.
+	NoticeSystem string
+
 	mu      sync.Mutex
 	status  Status
 	found   installer
@@ -131,7 +136,7 @@ func (u *Updater) Check(ctx context.Context) Status {
 	if u.status.Step != StepNone {
 		return u.status
 	}
-	if first {
+	if first && u.NoticeSystem == "" {
 		u.status.Err = u.lastFailure()
 	}
 	if err != nil {
@@ -153,7 +158,7 @@ func (u *Updater) Install() error {
 	if u.status.Step != StepNone {
 		return ErrRunning
 	}
-	if u.found.release == "" {
+	if u.found.name == "" {
 		return ErrNoNewRelease
 	}
 	u.status.Step, u.status.Err, u.status.Received, u.status.Size = StepDownloading, "", 0, 0
@@ -196,6 +201,9 @@ func (u *Updater) newest(ctx context.Context) (installer, error) {
 	}
 	if _, err := releasesig.Verify(checksums, signature, u.Trusted); err != nil {
 		return installer{}, err
+	}
+	if u.NoticeSystem != "" {
+		return releaseOf(string(checksums), u.NoticeSystem)
 	}
 	return installerOf(string(checksums), u.Arch)
 }

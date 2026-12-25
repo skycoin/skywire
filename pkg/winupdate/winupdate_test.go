@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,4 +126,18 @@ func TestReleaseNewer(t *testing.T) {
 	} {
 		require.Equal(t, c.newer, releaseNewer(c.release, c.version), "%s over %s", c.release, c.version)
 	}
+}
+
+func TestCheckNotice(t *testing.T) {
+	checksums := testChecksums() + strings.Repeat("0", 64) + "  dist/skywire-v1.3.138-darwin-arm64.pkg\n"
+	u := updaterFor(t, checksums, testInstaller)
+	u.NoticeSystem, u.Dir = "linux", ""
+	require.Equal(t, Status{Newest: "v1.3.138"}, u.Check(context.Background()))
+	require.ErrorIs(t, u.Install(), ErrNoNewRelease, "a notice installs nothing")
+
+	u = updaterFor(t, checksums, testInstaller)
+	u.NoticeSystem = "darwin"
+	s := u.Check(context.Background())
+	require.Empty(t, s.Newest)
+	require.Contains(t, s.CheckErr, "no archive for darwin")
 }

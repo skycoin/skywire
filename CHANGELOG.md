@@ -19,6 +19,9 @@ directions. A copy to an existing folder goes into it. Downloading folders and
 wildcards needs this version on the other visor too. Ctrl-C also stops the copy
 when the output of the command goes to another program.
 
+On Linux and macOS, the Info tab of the visor names a newer release and links to its
+notes. It has no button to install it.
+
 ## 1.3.138
 
 A remote port connected to a local one, under Reverse Proxy in the UI, is open

@@ -12,6 +12,13 @@ type Update struct {
 	Installing  bool
 	CheckErr    string
 	Err         string
+	// NoticeOnly names the release without a button to install it.
+	NoticeOnly bool
+}
+
+// ReleaseURL is the page of the release with its notes and downloads.
+func (u Update) ReleaseURL() string {
+	return "https://github.com/skycoin/skywire/releases/tag/" + u.Version
 }
 
 // UpdateLoad is the place of the update box until the check is done.
@@ -40,7 +47,11 @@ templ UpdateBox(u Update) {
 			if u.Version != "" {
 				<span class="alert warn">
 					{ T(ctx, "ui2.update.available", "version", u.Version) }
-					<button class="btn primary" hx-post={ VisorURL(u.PK, "info/update") } hx-confirm={ T(ctx, "ui2.update.confirm", "version", u.Version) } hx-target="#info-update" hx-swap="outerHTML"><span class="mi">system_update_alt</span>{ T(ctx, "ui2.update.install") }</button>
+					if u.NoticeOnly {
+						<a href={ templ.URL(u.ReleaseURL()) } target="_blank" rel="noreferrer noopener">{ T(ctx, "ui2.update.notes") }</a>
+					} else {
+						<button class="btn primary" hx-post={ VisorURL(u.PK, "info/update") } hx-confirm={ T(ctx, "ui2.update.confirm", "version", u.Version) } hx-target="#info-update" hx-swap="outerHTML"><span class="mi">system_update_alt</span>{ T(ctx, "ui2.update.install") }</button>
+					}
 				</span>
 			}
 		</div>

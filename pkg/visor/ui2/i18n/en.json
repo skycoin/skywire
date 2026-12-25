@@ -2138,6 +2138,7 @@
     "update": {
       "available": "Skywire {{ version }} is available.",
       "install": "Update now",
+      "notes": "What is new",
       "confirm": "Skywire {{ version }} will be downloaded and installed. The visor stops for a few minutes and then starts again. Continue?",
       "downloading": "Downloading Skywire {{ version }}: {{ percent }}%",
       "installing": "Installing Skywire {{ version }}. The visor stops now and starts again when the update is done.",
