@@ -125,12 +125,12 @@ github.com/0magnet/u-root v0.16.1-0.20261223200536-a9545dcd90f3 h1:HNj6jOTaOPwhd
 github.com/0magnet/u-root v0.16.1-0.20261223200536-a9545dcd90f3/go.mod h1:FZYrtihg4FRUt3cOUex0T34tqXu/ZVEVG4Oi8cySh4E=
 github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0 h1:rcRSmH20taHFULjp7onXGTXf+NBlBMIKNpofLDIGrcE=
 github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0/go.mod h1:b7u8Ctr9SF5vzt63malNunn8a010CUyWygKhKPMYS38=
-github.com/0magnet/websh v0.0.1-0.20261223201728-7a203cdb00ee h1:RuYOXoqAAo07YoerpYAiXZjcCL+uCpPjC/ggNWuOjL0=
-github.com/0magnet/websh v0.0.1-0.20261223201728-7a203cdb00ee/go.mod h1:Bz1606JgKjdl8JNSX834BIHkxCyZSKmARjpFANs4EH4=
+github.com/0magnet/websh v0.0.1-0.20261225023008-8f9712f47c4d h1:Q0g4v5mODvHKGQGysp1QfQDtulGzbcBG7rXv0w6Xay8=
+github.com/0magnet/websh v0.0.1-0.20261225023008-8f9712f47c4d/go.mod h1:1J8HopyjbNlB6tCwID09ofG/kdxaBb85acIo5OuYDdc=
 github.com/0magnet/wfdrive v0.3.3-0.20261218112901-eedbe62e9826 h1:WjPE27TAOI/ygznKfaRK49TmE7syjz89pqcqm02bNms=
 github.com/0magnet/wfdrive v0.3.3-0.20261218112901-eedbe62e9826/go.mod h1:EzwgUfHBTqCJlZyqUWorNFkMMhyFYdWuBTwxHfUXl/Q=
-github.com/0magnet/winbox-go v0.0.1-0.20261223123002-b48d9e8e1d80 h1:OpCUnUAa0r3vEujL1nDxCjEQmIiCd1Mz7DeTOgYNId0=
-github.com/0magnet/winbox-go v0.0.1-0.20261223123002-b48d9e8e1d80/go.mod h1:uS344BNX1O+Q584I39btush42PpbwgKrP2NA/yfUX3A=
+github.com/0magnet/winbox-go v0.0.1-0.20261224123945-d304e6cfedd3 h1:P4K/rCEGQAOXfmsOIQB98KtNi4KcLfkFXPRmM+hNbZU=
+github.com/0magnet/winbox-go v0.0.1-0.20261224123945-d304e6cfedd3/go.mod h1:uS344BNX1O+Q584I39btush42PpbwgKrP2NA/yfUX3A=
 github.com/0magnet/wisp v0.0.0-20261218113009-f9381cd5a19e h1:Yfjg8HZBm2UsGCLj2dhmPrmXEZDU8BIkxq6x9Icc3TI=
 github.com/0magnet/wisp v0.0.0-20261218113009-f9381cd5a19e/go.mod h1:iyErhYtKfZcdFDtnz+bTudl9bb9dWn1aJyWebzOqDC8=
 github.com/0magnet/xterm-go v0.0.1-0.20261222043803-6fa4fe1f35f3 h1:rYWWyNnzpY5vmZRrV1EHS2097AysJtxkFoQUk3RljOE=

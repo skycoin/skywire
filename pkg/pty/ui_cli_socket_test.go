@@ -70,6 +70,29 @@ func TestUIOverCLISocket(t *testing.T) {
 	typeAndExpect(ctx, t, ws, 0)
 }
 
+// TestUIBannerFollowsBrowserSize checks that the banner waits for the size the
+// browser sends, and is stacked on a narrow one.
+func TestUIBannerFollowsBrowserSize(t *testing.T) {
+	env := dmsgtest.NewEnv(t, dmsgtest.DefaultTimeout)
+	require.NoError(t, env.Startup(dmsgtest.DefaultTimeout, 1, 1, &dmsg.Config{MinSessions: 1}))
+	t.Cleanup(env.Shutdown)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	srv := httptest.NewServer(NewUI(NetUIDialer("unix", serveCLI(ctx, t, env.AllClients()[0])), DefaultUIConfig()).Handler(nil))
+	defer srv.Close()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	require.NoError(t, err)
+	defer ws.CloseNow() //nolint:errcheck
+	require.NoError(t, ws.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":40,"rows":30}`)))
+	var out strings.Builder
+	for !strings.Contains(out.String(), "UI-SID") {
+		_, b, err := ws.Read(ctx)
+		require.NoError(t, err)
+		out.Write(b)
+	}
+	require.Contains(t, out.String(), strings.Split(bannerStacked, "\n")[1]+"\n")
+}
+
 // TestUIOverDmsgHTTPServer serves the terminal as a visor's log server does,
 // from an http.Server on a dmsg listener. net/http times out a read when it
 // hijacks the connection, which once left the dmsg stream unreadable.
