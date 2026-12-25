@@ -121,3 +121,34 @@ func ResolverNames(list []Contact) (names map[string]NamedVisor, problems []stri
 	slices.Sort(problems)
 	return names, problems
 }
+
+// LabelProblem says why a contact gets no resolver name.
+type LabelProblem string
+
+// The problems, in the order they are checked.
+const (
+	LabelEmpty       LabelProblem = "empty"
+	LabelReserved    LabelProblem = "reserved"
+	LabelSeveralKeys LabelProblem = "keys"
+	LabelTaken       LabelProblem = "taken"
+)
+
+// LabelFor is the resolver name c gets beside the contacts in list, by the rules
+// of [ResolverNames]. With LabelTaken, other is the contact with the same label.
+func LabelFor(list []Contact, c Contact) (label string, problem LabelProblem, other string) {
+	label = Label(c.Name)
+	switch {
+	case label == "":
+		return "", LabelEmpty, ""
+	case ReservedLabel(label):
+		return label, LabelReserved, ""
+	case len(c.Keys) > 1:
+		return label, LabelSeveralKeys, ""
+	}
+	for _, o := range list {
+		if o.UID != c.UID && len(o.Keys) == 1 && Label(o.Name) == label {
+			return label, LabelTaken, o.Name
+		}
+	}
+	return label, "", ""
+}

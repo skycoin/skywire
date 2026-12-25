@@ -26,7 +26,7 @@ func (l List) Shown() []contacts.Contact {
 	}
 	var out []contacts.Contact
 	for _, c := range l.All {
-		fields := append([]string{c.Name}, c.Mail...)
+		fields := append([]string{c.Name, contacts.Label(c.Name)}, c.Mail...)
 		fields = append(fields, c.Groups...)
 		for _, k := range c.Keys {
 			fields = append(fields, k.Hex(), k.DNSLabel())
@@ -134,4 +134,17 @@ func (f Form) url(rest string) string { return contactsURL(f.PK, rest) }
 
 func contactsURL(pk, rest string) string {
 	return "visors/" + pk + "/contacts" + rest
+}
+
+// WebAddress is the name a contact has in browser addresses, or why it has none.
+type WebAddress struct {
+	Label   string
+	Problem contacts.LabelProblem
+	Other   string // the contact with the same label
+}
+
+// WebAddressOf is c's web address beside the contacts in all.
+func WebAddressOf(all []contacts.Contact, c contacts.Contact) WebAddress {
+	label, problem, other := contacts.LabelFor(all, c)
+	return WebAddress{Label: label, Problem: problem, Other: other}
 }

@@ -120,6 +120,21 @@ func TestUI2Contacts(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	require.Contains(t, body, "Alice B")
 
+	// The address made from the name is shown in the list and while typing.
+	require.Contains(t, body, "alice-b.skynet")
+	for query, want := range map[string]string{
+		"name=My+Server&keys=":          "my-server.skynet",
+		"name=alice.b&keys=":            "Alice B would also be alice-b.skynet",
+		"name=Alice+b&uid=" + alice.UID: ">alice-b.skynet<",
+		"name=status":                   "built-in name",
+		"name=x&keys=a%0Ab":             "several keys",
+		"name=%21":                      "no letter",
+	} {
+		code, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/address?"+query, "", ""))
+		require.Equal(t, http.StatusOK, code)
+		require.Contains(t, body, want, query)
+	}
+
 	// Saving the form used to drop the contact's services.
 	edit.Set("services", "jellyfin=8096")
 	code, body = ui2Do(t, ui2Req(t, http.MethodPost, base, form, edit.Encode()))

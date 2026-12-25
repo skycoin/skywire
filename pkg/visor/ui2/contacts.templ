@@ -67,7 +67,14 @@ templ Rows(l List) {
 
 templ contactRow(l List, c contacts.Contact) {
 	<tr class="row" hx-get={ l.url("/" + c.UID + "/edit") } hx-target="#panel" tabindex="0">
-		<td class="name" data-label={ T(ctx, "contacts.name") }>{ c.Name }</td>
+		<td class="name" data-label={ T(ctx, "contacts.name") }>
+			{ c.Name }
+			if len(c.Keys) > 0 {
+				<div class="small contact-address">
+					@webAddress(WebAddressOf(l.All, c))
+				</div>
+			}
+		</td>
 		<td class="mono small keys" data-label={ T(ctx, "contacts.keys") }>
 			for _, k := range c.Keys {
 				<div class="contact-key">
@@ -86,12 +93,45 @@ templ contactRow(l List, c contacts.Contact) {
 	</tr>
 }
 
+// WebAddressView is the line under the name field while it is typed. An empty
+// name gets no line.
+templ WebAddressView(name string, a WebAddress) {
+	if strings.TrimSpace(name) != "" {
+		@webAddress(a)
+	}
+}
+
+templ webAddress(a WebAddress) {
+	switch a.Problem {
+		case "":
+			<span class="dim" title={ T(ctx, "contacts.web-address-help") }>{ T(ctx, "contacts.web-address") }</span>
+			<span class="mono">{ a.Label + ".skynet" }</span>
+		case contacts.LabelTaken:
+			<span class="warn-text">{ T(ctx, "contacts.web-address-taken", "address", a.Label+".skynet", "name", a.Other) }</span>
+		case contacts.LabelReserved:
+			<span class="warn-text">{ T(ctx, "contacts.web-address-reserved", "address", a.Label+".skynet") }</span>
+		case contacts.LabelSeveralKeys:
+			<span class="warn-text">{ T(ctx, "contacts.web-address-keys") }</span>
+		default:
+			<span class="warn-text">{ T(ctx, "contacts.web-address-empty") }</span>
+	}
+}
+
 // FormView is the panel in edit mode.
 templ FormView(f Form) {
 	<form class="form" hx-post={ f.url("") } hx-target="#panel">
 		@ErrorBox(f.Err)
 		<input type="hidden" name="uid" value={ f.UID }/>
 		<label>{ T(ctx, "contacts.name") }<input name="name" value={ f.Name } required autofocus/></label>
+		<div
+			class="small contact-address"
+			aria-live="polite"
+			hx-get={ f.url("/address") }
+			hx-trigger="load, input delay:200ms from:closest form"
+			hx-include="closest form"
+			hx-params="uid,name,keys"
+			hx-target="this"
+		></div>
 		<label>{ T(ctx, "contacts.keys") } <span class="dim">{ T(ctx, "contacts.one-per-line") }</span><textarea class="mono" name="keys" rows="3">{ f.Keys }</textarea></label>
 		<label>{ T(ctx, "contacts.mail") } <span class="dim">{ T(ctx, "contacts.one-per-line") }</span><textarea class="mono" name="mail" rows="2">{ f.Mail }</textarea></label>
 		<label>{ T(ctx, "contacts.payments") } <span class="dim">{ T(ctx, "contacts.payments-help") }</span><textarea class="mono" name="payments" rows="2" placeholder="skycoin:2jBbGx...">{ f.Payments }</textarea></label>

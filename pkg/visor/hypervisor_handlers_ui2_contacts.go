@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/contacts"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
@@ -19,6 +21,7 @@ func (hv *Hypervisor) ui2ContactsRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/contacts/panel", hv.ui2Contacts(true))
 	r.Get("/visors/{pk}/contacts/rows", hv.ui2ContactRows())
 	r.Get("/visors/{pk}/contacts/new", hv.ui2ContactForm())
+	r.Get("/visors/{pk}/contacts/address", hv.ui2ContactAddress())
 	r.Get("/visors/{pk}/contacts/{uid}/edit", hv.ui2ContactForm())
 	r.Post("/visors/{pk}/contacts", hv.ui2ContactSave())
 	r.Post("/visors/{pk}/contacts/import", hv.ui2ContactsImport())
@@ -155,5 +158,20 @@ func (hv *Hypervisor) ui2ContactsImport() http.HandlerFunc {
 			toast = ui2.Toast(hv.ui2ErrorText(r, err), true)
 		}
 		hv.render(w, r, ui2.ListView(l), ui2.Count(len(l.All), true), toast)
+	})
+}
+
+// ui2ContactAddress shows the web address of the contact being typed.
+func (hv *Hypervisor) ui2ContactAddress() http.HandlerFunc {
+	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		q := r.URL.Query()
+		c := contacts.Contact{
+			UID:  q.Get("uid"),
+			Name: q.Get("name"),
+			// Only the count matters, a key may be half typed.
+			Keys: make([]cipher.PubKey, len(strings.Fields(q.Get("keys")))),
+		}
+		l := ui2List(ctx, r.PathValue("pk"), "")
+		hv.render(w, r, ui2.WebAddressView(c.Name, ui2.WebAddressOf(l.All, c)))
 	})
 }
