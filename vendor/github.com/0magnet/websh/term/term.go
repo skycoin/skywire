@@ -93,7 +93,7 @@ var pageTmpl = template.Must(template.New("term").Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="websh-host" content="{{.Host}}">
 <meta name="websh-run" content="{{.Run}}">
 <title>{{.Title}}</title>
@@ -106,6 +106,20 @@ html, body { margin: 0; height: 100%; background: #000; }
 <div id="terminal"></div>
 <script src="?asset=wasm_exec.js"></script>
 <script>
+// The on-screen keyboard covers the page instead of resizing it, so the
+// terminal is fitted to the part above it. A pinch zoom gets the full page.
+const view = window.visualViewport;
+function terminalFit() {
+  const style = document.getElementById("terminal").style;
+  const zoomed = view.scale > 1.01;
+  style.top = zoomed ? "" : view.offsetTop + "px";
+  style.height = zoomed ? "" : view.height + "px";
+  style.bottom = zoomed ? "" : "auto";
+}
+if (view) {
+  view.addEventListener("resize", terminalFit);
+  view.addEventListener("scroll", terminalFit);
+}
 const go = new Go();
 WebAssembly.instantiateStreaming(fetch("?asset=term.wasm"), go.importObject)
   .then(r => go.run(r.instance))

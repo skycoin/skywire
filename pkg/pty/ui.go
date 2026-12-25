@@ -67,20 +67,54 @@ func (ui *UI) SetLogger(log logging.FieldLogger) {
 	ui.log = log
 }
 
-func (ui *UI) writeBanner(w io.Writer, uiAddr string, sID int32) error {
-	// ANSI Shadow font (https://patorjk.com/software/taag/?f=ANSI%20Shadow).
-	// No enclosing box around the header values — the PTY-HOST (66-char
-	// PK) and UI-URL (PK embedded in the URL) overflow any reasonable
-	// fixed-width box. Drop the box; print the header values flush-left
-	// with a blank-line gap above and below.
-	format := `
+// bannerWideCols is the width of bannerWide.
+const bannerWideCols = 68
+
+// bannerSizeWait is how long the banner waits for the browser to send its size.
+const bannerSizeWait = time.Second
+
+const bannerWide = `
 ███████╗██╗  ██╗██╗   ██╗██████╗ ████████╗██╗   ██╗     ██╗   ██╗██╗
 ██╔════╝██║ ██╔╝╚██╗ ██╔╝██╔══██╗╚══██╔══╝╚██╗ ██╔╝     ██║   ██║██║
 ███████╗█████╔╝  ╚████╔╝ ██████╔╝   ██║    ╚████╔╝█████╗██║   ██║██║
 ╚════██║██╔═██╗   ╚██╔╝  ██╔═══╝    ██║     ╚██╔╝ ╚════╝██║   ██║██║
 ███████║██║  ██╗   ██║   ██║        ██║      ██║        ╚██████╔╝██║
 ╚══════╝╚═╝  ╚═╝   ╚═╝   ╚═╝        ╚═╝      ╚═╝         ╚═════╝ ╚═╝
+`
 
+// bannerStacked is bannerWide in three parts, for a phone screen.
+const bannerStacked = `
+███████╗██╗  ██╗██╗   ██╗
+██╔════╝██║ ██╔╝╚██╗ ██╔╝
+███████╗█████╔╝  ╚████╔╝
+╚════██║██╔═██╗   ╚██╔╝
+███████║██║  ██╗   ██║
+╚══════╝╚═╝  ╚═╝   ╚═╝
+██████╗ ████████╗██╗   ██╗
+██╔══██╗╚══██╔══╝╚██╗ ██╔╝
+██████╔╝   ██║    ╚████╔╝
+██╔═══╝    ██║     ╚██╔╝
+██║        ██║      ██║
+╚═╝        ╚═╝      ╚═╝
+██╗   ██╗██╗
+██║   ██║██║
+██║   ██║██║
+██║   ██║██║
+╚██████╔╝██║
+ ╚═════╝ ╚═╝
+`
+
+func (ui *UI) writeBanner(w io.Writer, uiAddr string, sID int32, cols int) error {
+	// ANSI Shadow font (https://patorjk.com/software/taag/?f=ANSI%20Shadow).
+	// No enclosing box around the header values — the PTY-HOST (66-char
+	// PK) and UI-URL (PK embedded in the URL) overflow any reasonable
+	// fixed-width box. Drop the box; print the header values flush-left
+	// with a blank-line gap above and below.
+	title := bannerWide
+	if cols > 0 && cols < bannerWideCols {
+		title = bannerStacked
+	}
+	format := title + `
   PTY-HOST  %s
   UI-URL    %s
   UI-SID    %d
@@ -199,18 +233,6 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			log.WithField("session", reqSID).Debug("Reattached to persistent pty session.")
 		}
 
-		// The banner + startup commands belong to a fresh session only — on a
-		// reattach the replayed ring already carries the prior screen, and
-		// re-running the commands would double-execute them.
-		if !reattached {
-			uiAddr := fmt.Sprintf("(%s) %s%s", r.Proto, r.Host, r.URL.Path)
-			if err := ui.writeBanner(wsConn, uiAddr, sID); err != nil {
-				err := fmt.Errorf("failed to write banner: %w", err)
-				writeWSError(log, wsConn, err)
-				return
-			}
-		}
-
 		// Keepalive: send a websocket PING every 10s. The browser's ws library
 		// auto-pongs, so this keeps BOTH directions warm (NAT/proxies silently
 		// drop idle conns) AND detects a dead peer — Ping errors when no pong
@@ -236,17 +258,6 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 				}
 			}
 		}()
-
-		// urlCommands joins any ?commands= query into one bash chain.
-		// Skip the write entirely when there's nothing to send — a
-		// bare "\n" gets interpreted by the pty as Enter and the
-		// shell re-renders the prompt, producing a doubled-prompt
-		// on every fresh session.
-		if !reattached {
-			if cmdStr := urlCommands(r, customCommands); cmdStr != "" {
-				ptyC.Write([]byte(cmdStr)) //nolint
-			}
-		}
 
 		// Create WebSocket reader that handles resize messages
 		wsReader := newWSReader(ws, ptyC, log, r)
@@ -286,13 +297,6 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			}
 		}()
 
-		go func() {
-			// Buffer PTY output and flush periodically to reduce WebSocket message count
-			bw := newBufferedWSWriter(wsConn, 16*time.Millisecond)
-			defer bw.Close()         //nolint:errcheck
-			_, _ = io.Copy(bw, ptyC) //nolint:errcheck
-			closeDone()
-		}()
 		// Keystrokes reach the pty through one writer, in order. Writes in
 		// flight at once could be reordered: the host serves RPC calls
 		// concurrently. What arrives during a write goes in the next, so a
@@ -339,6 +343,44 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 					return
 				}
 			}
+		}()
+
+		// The banner + startup commands belong to a fresh session only — on a
+		// reattach the replayed ring already carries the prior screen, and
+		// re-running the commands would double-execute them.
+		if !reattached {
+			// The browser sends its size first, which decides the banner that fits.
+			cols := 0
+			select {
+			case cols = <-wsReader.sized:
+			case <-done:
+			case <-time.After(bannerSizeWait):
+			}
+			uiAddr := fmt.Sprintf("(%s) %s%s", r.Proto, r.Host, r.URL.Path)
+			if err := ui.writeBanner(wsConn, uiAddr, sID, cols); err != nil {
+				err := fmt.Errorf("failed to write banner: %w", err)
+				writeWSError(log, wsConn, err)
+				return
+			}
+		}
+
+		// urlCommands joins any ?commands= query into one bash chain.
+		// Skip the write entirely when there's nothing to send — a
+		// bare "\n" gets interpreted by the pty as Enter and the
+		// shell re-renders the prompt, producing a doubled-prompt
+		// on every fresh session.
+		if !reattached {
+			if cmdStr := urlCommands(r, customCommands); cmdStr != "" {
+				ptyC.Write([]byte(cmdStr)) //nolint
+			}
+		}
+
+		go func() {
+			// Buffer PTY output and flush periodically to reduce WebSocket message count
+			bw := newBufferedWSWriter(wsConn, 16*time.Millisecond)
+			defer bw.Close()         //nolint:errcheck
+			_, _ = io.Copy(bw, ptyC) //nolint:errcheck
+			closeDone()
 		}()
 		<-done
 
@@ -502,15 +544,17 @@ type wsReader struct {
 	ctx    *http.Request
 	closed bool
 	mu     sync.Mutex
-	buf    []byte // buffered remainder from previous read
+	buf    []byte   // buffered remainder from previous read
+	sized  chan int // the columns of the first resize message
 }
 
 func newWSReader(ws *uiSocket, ptyC *PtyClient, log logging.FieldLogger, r *http.Request) *wsReader {
 	return &wsReader{
-		ws:   ws,
-		ptyC: ptyC,
-		log:  log,
-		ctx:  r,
+		ws:    ws,
+		ptyC:  ptyC,
+		log:   log,
+		ctx:   r,
+		sized: make(chan int, 1),
 	}
 }
 
@@ -544,6 +588,10 @@ func (wr *wsReader) Read(p []byte) (int, error) {
 			if err := stdjson.Unmarshal(data, &msg); err == nil && msg.Type == "resize" {
 				// Handle resize (with bounds checking for uint16)
 				if msg.Cols > 0 && msg.Rows > 0 && msg.Cols <= 0xFFFF && msg.Rows <= 0xFFFF {
+					select {
+					case wr.sized <- msg.Cols:
+					default:
+					}
 					size := &WinSize{
 						Cols: uint16(msg.Cols), //nolint:gosec // bounds checked above
 						Rows: uint16(msg.Rows), //nolint:gosec // bounds checked above
