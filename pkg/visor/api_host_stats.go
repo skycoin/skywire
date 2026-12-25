@@ -17,7 +17,6 @@
 package visor
 
 import (
-	"fmt"
 	"os"
 	"runtime"
 	"time"
@@ -144,20 +143,6 @@ func (v *Visor) HostStats() (*visorapi.HostStatsInfo, error) {
 	}
 
 	return out, nil
-}
-
-// formatHostStatsErrors keeps a placeholder for future error
-// aggregation. Currently we swallow per-subsystem errors silently
-// because partial data is more useful than a total failure on a
-// quirky system; if something is consistently zero in the UI, that's
-// a flag for the user to investigate the host.
-//
-//nolint:unused
-func formatHostStatsErrors(errs []error) error {
-	if len(errs) == 0 {
-		return nil
-	}
-	return fmt.Errorf("host stats: %d subsystem errors (first: %w)", len(errs), errs[0])
 }
 
 // secondsAgo helps the UI render uptime cleanly when StartTimeMS is

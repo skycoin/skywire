@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/kr/pretty"
 	"github.com/skycoin/skycoin/src/cipher"
 )
 
@@ -344,8 +343,6 @@ func TestRefs_Init(t *testing.T) {
 		})
 
 	}
-
-	_ = pretty.Print
 
 }
 

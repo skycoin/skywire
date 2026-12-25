@@ -309,7 +309,7 @@ cmd/skywire-cli/commands/rewards/runday.go 7
 cmd/skywire-cli/commands/rewards/send.go 3
 cmd/skywire-cli/commands/rewards/services.go 2
 cmd/skywire-cli/commands/rewards/tpdlocal.go 3
-cmd/skywire-cli/commands/rewards/transports.go 35
+cmd/skywire-cli/commands/rewards/transports.go 32
 cmd/skywire-cli/commands/rg/rg.go 8
 cmd/skywire-cli/commands/root.go 26
 cmd/skywire-cli/commands/route/calc.go 78
@@ -634,7 +634,7 @@ pkg/app/launcher/registry.go 27
 pkg/app/launcher/registry_test.go 2
 pkg/app/listener.go 3
 pkg/btcgateway/gateway.go 13
-pkg/buildinfo/buildinfo.go 23
+pkg/buildinfo/buildinfo.go 17
 pkg/buildinfo/buildinfo_js.go 5
 pkg/buildinfo/buildinfo_native.go 2
 pkg/buildinfo/buildinfo_test.go 1
@@ -672,7 +672,7 @@ pkg/cmdutil/service_flags.go 4
 pkg/cmdutil/signal_context.go 1
 pkg/cmdutil/signal_js.go 9
 pkg/cmdutil/signal_platform_native.go 1
-pkg/cmdutil/skyenv.go 20
+pkg/cmdutil/skyenv.go 18
 pkg/cmdutil/skyenv_parse.go 77
 pkg/cmdutil/skyenv_test.go 8
 pkg/cmdutil/stdio.go 6
@@ -734,7 +734,7 @@ pkg/cxo/node/idle_probe_test.go 1
 pkg/cxo/node/log/log.go 51
 pkg/cxo/node/msg/msg.go 22
 pkg/cxo/node/msg/msg_test.go 1
-pkg/cxo/node/node.go 166
+pkg/cxo/node/node.go 165
 pkg/cxo/node/object_body_cache.go 3
 pkg/cxo/node/rejoin_stuck_test.go 1
 pkg/cxo/node/rpc.go 11
@@ -813,7 +813,7 @@ pkg/cxo/treestore/leak_subscriber_repro_test.go 25
 pkg/cxo/treestore/memtree_test.go 1
 pkg/cxo/treestore/path.go 20
 pkg/cxo/treestore/path_test.go 7
-pkg/cxo/treestore/peersub_reattach_test.go 122
+pkg/cxo/treestore/peersub_reattach_test.go 117
 pkg/cxo/treestore/publish_state_test.go 2
 pkg/cxo/treestore/publisher.go 449
 pkg/cxo/treestore/publisher_batch_rollback_desync_test.go 49
@@ -894,7 +894,7 @@ pkg/deployment/rewards/server/payout.go 5
 pkg/deployment/rewards/server/scheduler.go 10
 pkg/deployment/rewards/server/scheduler_test.go 1
 pkg/deployment/rewards/server/seo.go 30
-pkg/deployment/rewards/server/server.go 87
+pkg/deployment/rewards/server/server.go 84
 pkg/deployment/rewards/server/stats.go 68
 pkg/deployment/rewards/server/stats_tui.go 61
 pkg/deployment/rewards/server/stats_tui_arch.go 42
@@ -1684,7 +1684,7 @@ pkg/router/routersettings/shape.go 8
 pkg/router/routersettings/shape_test.go 1
 pkg/router/routersettings/stringknob.go 9
 pkg/router/rpc_gateway.go 7
-pkg/router/rsn_oracle_routes.go 132
+pkg/router/rsn_oracle_routes.go 130
 pkg/router/rule_ingress_test.go 2
 pkg/router/sack.go 141
 pkg/router/sack_leg_basis_test.go 12
@@ -1819,7 +1819,7 @@ pkg/services/tpd/tpd_test.go 8
 pkg/services/tps/tps.go 11
 pkg/services/tps/tps_test.go 4
 pkg/services/visor/visor.go 16
-pkg/serviceuptime/api.go 5
+pkg/serviceuptime/api.go 4
 pkg/serviceuptime/bitmap.go 8
 pkg/serviceuptime/recorder.go 30
 pkg/serviceuptime/recorder_test.go 13
@@ -2047,7 +2047,7 @@ pkg/skynetweb/stats.go 4
 pkg/skynetweb/status_scoping_test.go 1
 pkg/skyquic/flowcontrol.go 26
 pkg/skyquic/identity.go 25
-pkg/skyquic/webtransport.go 26
+pkg/skyquic/webtransport.go 25
 pkg/skyroute/pool.go 41
 pkg/skysocks/accept_stats.go 16
 pkg/skysocks/chunk_plan.go 49
@@ -2348,7 +2348,7 @@ pkg/visor/api_config_mirror_autoconfig_test.go 6
 pkg/visor/api_config_mirror_test.go 1
 pkg/visor/api_dmsg.go 48
 pkg/visor/api_fetch_cxo.go 34
-pkg/visor/api_host_stats.go 20
+pkg/visor/api_host_stats.go 16
 pkg/visor/api_hypervisors.go 25
 pkg/visor/api_local_transport_stats.go 13
 pkg/visor/api_local_uptime_stats.go 14
@@ -2356,7 +2356,7 @@ pkg/visor/api_mux_controls.go 27
 pkg/visor/api_network.go 87
 pkg/visor/api_network_skynet_test.go 1
 pkg/visor/api_network_test.go 4
-pkg/visor/api_network_view.go 25
+pkg/visor/api_network_view.go 23
 pkg/visor/api_ping.go 71
 pkg/visor/api_ping_test.go 17
 pkg/visor/api_proxies.go 44
@@ -2754,7 +2754,7 @@ pkg/visor/visor_reload_test.go 1
 pkg/visor/visor_run_reload_test.go 4
 pkg/visor/visorapi/api.go 234
 pkg/visor/visorapi/args.go 93
-pkg/visor/visorapi/client.go 76
+pkg/visor/visorapi/client.go 63
 pkg/visor/visorapi/client_timeout_test.go 7
 pkg/visor/visorapi/cxo.go 20
 pkg/visor/visorapi/doc.go 6
@@ -2834,7 +2834,7 @@ pkg/visor/wasmserve_lot.go 1
 pkg/visor/wasmserve_lot_test.go 1
 pkg/vpn/client.go 23
 pkg/vpn/client_config.go 8
-pkg/vpn/client_embed.go 15
+pkg/vpn/client_embed.go 13
 pkg/vpn/client_reconnect_test.go 1
 pkg/vpn/direct_routes_test.go 3
 pkg/vpn/env.go 16

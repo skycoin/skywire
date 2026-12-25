@@ -102,9 +102,6 @@ func SetLegProbeBytes(v int64) bool { return setInt(routersettings.LegProbeBytes
 // outclassed-leg gate judges on.
 func LegDelivAlpha() float64 { return routersettings.LegDelivAlpha.Ratio() }
 
-// SetLegDelivAlpha installs that weight. Only a value in (0,1] is accepted.
-func SetLegDelivAlpha(v float64) bool { return setRatio(routersettings.LegDelivAlpha, v) }
-
 // ---------------------------------------------------------------------------
 // Dead-route exclusion.
 

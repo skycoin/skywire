@@ -156,27 +156,6 @@ type cxdsRCs struct { //nolint:unused
 	volume uint32 // stat
 }
 
-func (c *Container) getHashRCs() (cr *cxdsRCs, err error) { //nolint:unused
-	cr = new(cxdsRCs)
-	cr.hr = make(map[cipher.SHA256]rcs)
-
-	err = c.db.CXDS().Iterate(
-		func(hash cipher.SHA256, rc uint32, val []byte) (err error) {
-
-			cr.amount++                   // stat
-			cr.volume += uint32(len(val)) //nolint:gosec // stat
-
-			cr.hr[hash] = rcs{rc: rc}
-			return
-		})
-
-	if err != nil {
-		return
-	}
-
-	return
-}
-
 func (c *Container) getPack(reg *registry.Registry) (pack *Pack) {
 	pack = new(Pack)
 
@@ -185,54 +164,6 @@ func (c *Container) getPack(reg *registry.Registry) (pack *Pack) {
 	pack.c = c
 
 	return
-}
-
-func (c *Container) initRoot(cr *cxdsRCs, rootHash cipher.SHA256) (err error) { //nolint:unused
-
-	var val []byte
-	if val, _, err = c.Get(rootHash, 0); err != nil {
-		return err
-	}
-
-	var r *registry.Root
-	if r, err = registry.DecodeRoot(val); err != nil {
-		return err
-	}
-
-	if val, _, err = c.Get(cipher.SHA256(r.Reg), 0); err != nil {
-		return err
-	}
-
-	var reg *registry.Registry
-	if reg, err = registry.DecodeRegistry(val); err != nil {
-		return err
-	}
-
-	var pack = c.getPack(reg)
-
-	err = r.Walk(pack,
-		func(
-			hash cipher.SHA256,
-			_ int,
-		) (
-			deepper bool,
-			err error,
-		) {
-
-			var rc, ok = cr.hr[hash]
-			if ok == false { //nolint:staticcheck
-				err = data.ErrNotFound
-				return
-			}
-			rc.cc++
-			deepper = rc.cc == 1 // go deepper for first look
-			cr.hr[hash] = rc
-			return
-
-		})
-
-	return err
-
 }
 
 func (c *Container) checkSize() (err error) {
@@ -396,8 +327,4 @@ func (c *Container) Close() (err error) {
 
 func fatal(args ...any) {
 	log.Fatalln(args...)
-}
-
-func fatalf(format string, args ...any) { //nolint:unused
-	log.Fatalf(format, args...)
 }

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -45,42 +44,6 @@ func GetServers(ctx context.Context, dmsgDisc string, dmsgServerType string, log
 			return []*disc.Entry{}
 		case <-ticker.C:
 			continue
-		}
-	}
-}
-
-// UpdateServers is used to update the servers in the direct client.
-func UpdateServers(ctx context.Context, dClient disc.APIClient, dmsgDisc string, dmsgC *dmsg.Client, dmsgServerType string, log *logging.Logger) (entries []*disc.Entry) {
-	dmsgclient := disc.NewHTTP(dmsgDisc, &http.Client{Timeout: 30 * time.Second}, log)
-	ticker := time.NewTicker(time.Minute * 10)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return entries
-		case <-ticker.C:
-			servers, err := dmsgclient.AllServers(ctx)
-			if err != nil {
-				log.WithError(err).Error("Error getting dmsg-servers.")
-				break
-			}
-			log.Debugf("Servers found : %v.", len(servers))
-			if dmsgServerType != "" {
-				var filteredServers []*disc.Entry
-				for _, server := range servers {
-					if server.Server != nil && server.Server.ServerType == dmsgServerType {
-						filteredServers = append(filteredServers, server)
-					}
-				}
-				servers = filteredServers
-			}
-			for _, server := range servers {
-				dClient.PostEntry(ctx, server) //nolint
-				err := dmsgC.EnsureSession(ctx, server)
-				if err != nil {
-					log.WithField("remote_pk", server.Static).WithError(err).Warn("Failed to establish session.")
-				}
-			}
 		}
 	}
 }

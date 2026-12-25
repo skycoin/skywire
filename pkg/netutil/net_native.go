@@ -10,9 +10,7 @@ package netutil
 
 import (
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"slices"
 	"strings"
 )
@@ -188,22 +186,6 @@ func PolicyPermitsIP(ip net.IP) bool {
 		}
 	}
 	return pol.Permits("", ip)
-}
-
-// LocalProtocol check a condition to use dmsghttp or direct url
-func LocalProtocol() bool {
-	resp, err := http.Get("https://ipinfo.io/country")
-	if err != nil {
-		return false
-	}
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return false
-	}
-	if string(respBody)[:2] == "CN" {
-		return true
-	}
-	return false
 }
 
 // RouteSourceIPs returns the local addresses the kernel would send internet

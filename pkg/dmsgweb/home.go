@@ -99,11 +99,6 @@ func isHomeHost(host, suffix string) bool {
 // home.dmsg page + alias directory as the socks5 resolving proxy.
 func HomeHost(host, suffix string) bool { return isHomeHost(host, suffix) }
 
-// RenderHomePage exports renderHomePage (the self-contained alias directory).
-func RenderHomePage(aliases map[string]cipher.PubKey, suffix string, localPK cipher.PubKey) []byte {
-	return renderHomePage(aliases, suffix, localPK, nil)
-}
-
 // RenderHomePageWith is RenderHomePage with the visor lists of its other tabs.
 func RenderHomePageWith(aliases map[string]cipher.PubKey, suffix string, localPK cipher.PubKey, lists *HomeLists) []byte {
 	return renderHomePage(aliases, suffix, localPK, lists)

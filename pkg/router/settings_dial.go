@@ -350,11 +350,6 @@ func SetSetupFillInflight(n int) bool { return setInt(routersettings.SetupFillIn
 // candidate path, so N dials in one fill take N distinct intermediates.
 func SetupPlanClaimTTL() time.Duration { return routersettings.SetupPlanClaimTTL.Duration() }
 
-// SetSetupPlanClaimTTL installs that TTL. Non-positive is refused.
-func SetSetupPlanClaimTTL(d time.Duration) bool {
-	return setInt(routersettings.SetupPlanClaimTTL, int64(d))
-}
-
 // setupFirstHopFilterMaxDefault is how many held first hops a dial may exclude
 // as a HARD filter before first-hop diversity becomes a ranking term instead —
 // which by default never happens: the threshold is consulted only when
@@ -369,11 +364,6 @@ const setupFirstHopFilterMaxDefault = 8
 // diversity is a ranking term rather than a filter — under
 // pool.allow_duplicate_route only.
 func SetupFirstHopFilterMax() int { return routersettings.SetupFirstHopFilterMax.Int() }
-
-// SetSetupFirstHopFilterMax installs that threshold. Non-positive is refused.
-func SetSetupFirstHopFilterMax(n int) bool {
-	return setInt(routersettings.SetupFirstHopFilterMax, int64(n))
-}
 
 // SetupCircuitBreaker reports whether the route setup node's per-destination
 // circuit breaker may open. Off by default — see setupmetrics for why.

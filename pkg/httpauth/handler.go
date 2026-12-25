@@ -153,11 +153,6 @@ func PKFromCtx(ctx context.Context) cipher.PubKey {
 	return pk
 }
 
-// MakeLoadTestingMiddleware is the same as `MakeMiddleware` but omits auth checks to simplify load testing.
-func MakeLoadTestingMiddleware(store NonceStore) func(next http.Handler) http.Handler {
-	return makeMiddleware(store, false)
-}
-
 // NextNonceResponse represents a ServeHTTP response for json encoding
 type NextNonceResponse struct {
 	Edge      cipher.PubKey `json:"edge"`

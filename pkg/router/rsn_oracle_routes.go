@@ -258,25 +258,6 @@ func reconstructDstEntries(dst cipher.PubKey, resp *TransportQueryResponse) []*t
 	return out
 }
 
-// oracleDeliveryOracle is the reference DstTransportOracle: it asks the RSN
-// (over rsnRPC) to sign a transport-query and delivers it to the destination via
-// deliverer. Constructed by the visor once it has both the RSN RPC client and a
-// delivery transport wired.
-type oracleDeliveryOracle struct {
-	rsnRPC    *rpc.Client
-	deliverer TransportQueryDeliverer
-}
-
-// NewDstTransportOracle builds the reference DstTransportOracle from an RSN RPC
-// client and a query deliverer.
-func NewDstTransportOracle(rsnRPC *rpc.Client, deliverer TransportQueryDeliverer) DstTransportOracle {
-	return &oracleDeliveryOracle{rsnRPC: rsnRPC, deliverer: deliverer}
-}
-
-func (o *oracleDeliveryOracle) DstTransports(ctx context.Context, src, dst cipher.PubKey) ([]*transport.Entry, error) {
-	return fetchDstTransportsViaOracle(ctx, o.rsnRPC, o.deliverer, src, dst)
-}
-
 // oracle2HopRoutes is the router-side seam wired into fetchBestRoutes. When the
 // RSN-oracle path is enabled and an oracle is configured, it fetches the
 // destination's own transports, snapshots the source's own transports, computes

@@ -129,30 +129,6 @@ func SkyenvStringSlice(s, envfile string) []string {
 	return items
 }
 
-// SkyenvBoolSlice evaluates an array expression of "true"/"false"
-// tokens and returns a bool slice. Any non-"true" element parses as
-// false. An empty / unset variable returns [false] so callers that
-// index `result[0]` don't panic.
-func SkyenvBoolSlice(s, envfile string) []bool {
-	items, err := SkyenvSlice(s, envfile)
-	if err != nil {
-		return []bool{false}
-	}
-	result := make([]bool, 0, len(items))
-	for _, item := range items {
-		switch strings.ToLower(strings.TrimSpace(item)) {
-		case "true":
-			result = append(result, true)
-		default:
-			result = append(result, false)
-		}
-	}
-	if len(result) == 0 {
-		return []bool{false}
-	}
-	return result
-}
-
 // SkyenvUintSlice evaluates an array expression of base-10 unsigned
 // integers and returns a uint slice. Unparseable elements are
 // silently dropped.

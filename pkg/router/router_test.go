@@ -2,7 +2,6 @@
 package router
 
 import (
-	"fmt"
 	"os"
 	"testing"
 
@@ -33,16 +32,6 @@ type TestEnv struct {
 	TpMngrs     []*transport.Manager
 
 	teardown func()
-}
-
-func (e *TestEnv) GenRouterConfig(i int) *Config {
-	return &Config{
-		Logger:           logging.MustGetLogger(fmt.Sprintf("router_%d", i)),
-		PubKey:           e.TpMngrConfs[i].PubKey,
-		SecKey:           e.TpMngrConfs[i].SecKey,
-		TransportManager: e.TpMngrs[i],
-		SetupNodes:       nil, // not needed for this test
-	}
 }
 
 func (e *TestEnv) Teardown() {
