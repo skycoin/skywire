@@ -94,7 +94,7 @@ func TestConnectRawTCPSkynetReadsReadyByte(t *testing.T) {
 	}
 
 	v := &Visor{log: logging.MustGetLogger("connect_raw_tcp_skynet_test")}
-	id, err := v.connectRawTCPSkynet(remotePK, 5009, localPort)
+	id, err := v.ConnectRawTCP("skynet", remotePK, 5009, localPort)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

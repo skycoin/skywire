@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"sync"
 
@@ -60,7 +61,7 @@ func GetRawTCPForwardConn(id uuid.UUID) *RawTCPForwardConn {
 func GetAllRawTCPForwardConns() map[uuid.UUID]*RawTCPForwardConn {
 	rawTCPForwardConnsMu.Lock()
 	defer rawTCPForwardConnsMu.Unlock()
-	return rawTCPForwardConns
+	return maps.Clone(rawTCPForwardConns)
 }
 
 // RemoveRawTCPForwardConn removes a RawTCPForwardConn by ID

@@ -236,30 +236,44 @@ func (v *Visor) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort
 		return uuid.UUID{}, fmt.Errorf(":%v local port already in use", localPort)
 	}
 
-	switch network {
-	case "", "skynet":
-		return v.connectRawTCPSkynet(remotePK, remotePort, localPort)
-	case "dmsg":
-		return v.connectRawTCPDmsg(remotePK, remotePort, localPort)
-	default:
-		return uuid.UUID{}, fmt.Errorf("unsupported network %q (expected \"skynet\" or \"dmsg\")", network)
+	if network == "" {
+		network = "skynet"
 	}
-}
-
-func (v *Visor) connectRawTCPSkynet(remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error) {
-	dial := func() (net.Conn, error) { return v.rawTCPSkynetDial(remotePK, remotePort) }
-	// The first dial checks the server accepts the port before the listener opens.
+	dial, err := v.rawTCPDialer(network, remotePK, remotePort)
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	// The first dial checks the remote accepts the port before the listener opens.
 	first, err := dial()
 	if err != nil {
 		return uuid.UUID{}, err
 	}
-	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, "skynet", first, dial, remotePort, localPort)
+	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, network, first, dial, remotePort, localPort)
 	if err != nil {
 		_ = first.Close() //nolint:errcheck
 		return uuid.UUID{}, err
 	}
 	forwardConn.Serve()
+	saved := rawTCPForward{Network: network, RemotePK: remotePK, RemotePort: remotePort, LocalPort: localPort}
+	if err := v.rawTCPForwards.add(saved); err != nil {
+		v.log.WithError(err).Warn("Failed to save the forward, it will be gone after a restart")
+	}
 	return forwardConn.ID, nil
+}
+
+// rawTCPDialer opens connections to remotePort of remotePK over network.
+func (v *Visor) rawTCPDialer(network string, remotePK cipher.PubKey, remotePort int) (appnet.RawTCPForwardDialFunc, error) {
+	switch network {
+	case "skynet":
+		return func() (net.Conn, error) { return v.rawTCPSkynetDial(remotePK, remotePort) }, nil
+	case "dmsg":
+		if remotePort < 1 || remotePort > 65535 {
+			return nil, fmt.Errorf("invalid remote dmsg port %d", remotePort)
+		}
+		return func() (net.Conn, error) { return v.rawTCPDmsgDial(remotePK, uint16(remotePort)) }, nil //nolint:gosec // checked above
+	default:
+		return nil, fmt.Errorf("unsupported network %q (expected \"skynet\" or \"dmsg\")", network)
+	}
 }
 
 // rawTCPSkynetDial dials the remote sky-forwarding server and runs the port
@@ -319,33 +333,17 @@ func (v *Visor) rawTCPSkynetDial(remotePK cipher.PubKey, remotePort int) (net.Co
 	return remoteConn, nil
 }
 
-func (v *Visor) connectRawTCPDmsg(remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error) {
+func (v *Visor) rawTCPDmsgDial(remotePK cipher.PubKey, remotePort uint16) (net.Conn, error) {
 	if v.dmsgC == nil {
-		return uuid.UUID{}, errors.New("dmsg client not available")
+		return nil, errors.New("dmsg client not available")
 	}
-	if remotePort < 1 || remotePort > 65535 {
-		return uuid.UUID{}, fmt.Errorf("invalid remote dmsg port %d", remotePort)
-	}
-	dial := func() (net.Conn, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		stream, err := v.dmsgC.DialStream(ctx, dmsg.Addr{PK: remotePK, Port: uint16(remotePort)}) //nolint:gosec
-		if err != nil {
-			return nil, fmt.Errorf("dial dmsg stream: %w", err)
-		}
-		return stream, nil
-	}
-	first, err := dial()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stream, err := v.dmsgC.DialStream(ctx, dmsg.Addr{PK: remotePK, Port: remotePort})
 	if err != nil {
-		return uuid.UUID{}, err
+		return nil, fmt.Errorf("dial dmsg stream: %w", err)
 	}
-	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, "dmsg", first, dial, remotePort, localPort)
-	if err != nil {
-		_ = first.Close() //nolint:errcheck
-		return uuid.UUID{}, err
-	}
-	forwardConn.Serve()
-	return forwardConn.ID, nil
+	return stream, nil
 }
 
 // DisconnectRawTCP implements API.
@@ -353,6 +351,9 @@ func (v *Visor) DisconnectRawTCP(id uuid.UUID) error {
 	forwardConn := appnet.GetRawTCPForwardConn(id)
 	if forwardConn == nil {
 		return fmt.Errorf("raw TCP forward connection not found: %s", id)
+	}
+	if err := v.rawTCPForwards.remove(forwardConn.LocalPort); err != nil {
+		v.log.WithError(err).Warn("Failed to forget the saved forward, it will be back after a restart")
 	}
 	return forwardConn.Close()
 }
