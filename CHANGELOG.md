@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+The Terminal tab of the visor stays above the on-screen keyboard of a phone. Only
+the terminal in its own window did so before.
+
 ## 1.3.138
 
 A remote port connected to a local one, under Reverse Proxy in the UI, is open

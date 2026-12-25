@@ -7,7 +7,7 @@ import "github.com/skycoin/skywire/pkg/visor/visorapi"
 templ TerminalPage(pk string, wl PtyWhitelist, mounts PtyFsMounts) {
 	@VisorLayout(pk, "terminal") {
 		@islandHead(T(ctx, "node.tabs.terminal"), T(ctx, "terminal.help"), "pty/"+pk, T(ctx, "terminal.open-fullscreen"))
-		<iframe class="island" src={ "pty/" + pk } title={ T(ctx, "node.tabs.terminal") } allowfullscreen></iframe>
+		<iframe class="island" src={ "pty/" + pk } title={ T(ctx, "node.tabs.terminal") } data-keyboard-fit allowfullscreen></iframe>
 		@PtyWhitelistSection(wl)
 		@PtyFsMountsSection(mounts)
 	}
