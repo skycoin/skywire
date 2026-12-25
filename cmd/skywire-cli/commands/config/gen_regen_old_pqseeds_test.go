@@ -22,7 +22,7 @@ func configCmdRun(t *testing.T, args ...string) {
 
 // oldPQSeeds is the pq_seeds block develop builds of the removed PQ binding
 // wrote into a config.
-const oldPQSeeds = `{"mlkem768_seed":"aa11","mldsa65_seed":"bb22","recovery_digest":"cc33","recovery_algorithm":"slh-dsa-shake-128s","recovery_seed":"dd44"}`
+const oldPQSeeds = `{"mlkem768_seed":"aa11","mldsa65_seed":"bb22","recovery_digest":"cc33","recovery_algorithm":"slh-dsa-shake-128s","recovery_seed":"old-recovery-seed"}`
 
 func oldPQSeedsAdd(t *testing.T, path string) {
 	t.Helper()
@@ -64,6 +64,6 @@ func TestRegenKeepsOldPQSeeds(t *testing.T) {
 	configCmdRun(t, "update", "-i", path, "-o", path, "--log-level", "debug")
 	oldPQSeedsRequire(t, path, "config update")
 	require.Contains(t, logged.String(), "Updated file")
-	require.NotContains(t, logged.String(), "dd44")
+	require.NotContains(t, logged.String(), "old-recovery-seed")
 	require.NotContains(t, logged.String(), "pq_seeds")
 }
