@@ -351,3 +351,23 @@ func requireRefused(t *testing.T, written []byte, streamID uint64) {
 	require.Equal(t, streamID, fin.streamID)
 	require.Equal(t, byte(VStreamFlagFin), fin.flags)
 }
+
+// TestVStreamSynSenderMatchesTransport checks that a plain SYN is accepted only
+// from the transport's own peer.
+func TestVStreamSynSenderMatchesTransport(t *testing.T) {
+	tm := newTestManager(t)
+	peer := mustPK(t)
+	mt, mem := servingTransport(t, tm, peer, types.STCPR)
+	mux := NewVStreamMux(tm, routing.VisorRPCPacket, logging.MustGetLogger("test"))
+	defer mux.Close() //nolint:errcheck
+
+	mux.HandlePacket(buildVStreamPacket(routing.VisorRPCPacket, 7, mustPK(t), VStreamFlagSyn, nil), mt)
+	require.Empty(t, mux.incoming)
+	require.Empty(t, mux.streams)
+	require.NotEmpty(t, mem.written, "the refusal is answered with a FIN")
+
+	mux.HandlePacket(buildVStreamPacket(routing.VisorRPCPacket, 9, peer, VStreamFlagSyn, nil), mt)
+	s, err := mux.Accept()
+	require.NoError(t, err)
+	require.Equal(t, peer, s.RemotePK())
+}
