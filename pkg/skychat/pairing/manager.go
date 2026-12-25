@@ -124,11 +124,17 @@ func (m *Manager) SetMessageHandler(h MessageHandler) {
 	}
 }
 
+// ErrOwnKey is returned for a pairing of a visor with itself.
+var ErrOwnKey = errors.New("this is your own public key, pair with the key of another visor")
+
 // Add creates a new pending pair, persists its record, brings up the
 // Pair (publisher only — Connect is the caller's choice), and
 // returns it. Returns the existing Pair if one is already live for
 // peerPK.
 func (m *Manager) Add(peerPK cipher.PubKey) (*Pair, error) {
+	if peerPK == m.myPK {
+		return nil, ErrOwnKey
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
