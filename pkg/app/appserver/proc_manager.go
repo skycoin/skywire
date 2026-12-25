@@ -528,14 +528,14 @@ func (m *procManager) Wait(name string) error {
 			err = fmt.Errorf("failed to run app executable %s: %w", name, err)
 		}
 
-		if _, err := m.pop(name); err != nil { //nolint:errcheck
+		if err := m.popProc(name, p); err != nil {
 			m.log.Debugf("Remove app <%v>: %v", name, err)
 		}
 
 		return err
 	}
 
-	_, err = m.pop(name) //nolint:errcheck
+	err = m.popProc(name, p)
 
 	return err
 }
@@ -693,6 +693,35 @@ func (m *procManager) pop(name string) (*Proc, error) {
 	delete(m.procs, name)
 
 	return p, nil
+}
+
+// procEnded records the error of p and stops it, unless a later run of the app
+// holds its name by now. The end of an old run must not reach the new one.
+func (m *procManager) procEnded(p *Proc) {
+	m.mx.Lock()
+	current, ok := m.procs[p.appName]
+	if ok && current != p {
+		m.mx.Unlock()
+		return
+	}
+	m.errors[p.appName] = p.Error()
+	delete(m.procs, p.appName)
+	m.mx.Unlock()
+	if ok {
+		_ = p.Stop() //nolint:errcheck
+	}
+}
+
+// popProc removes the app name while p is its current run, not when a later run
+// holds it.
+func (m *procManager) popProc(name string, p *Proc) error {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+	if m.procs[name] != p {
+		return ErrNoSuchApp
+	}
+	delete(m.procs, name)
+	return nil
 }
 
 // get returns application from the manager instance.

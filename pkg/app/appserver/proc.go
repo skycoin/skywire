@@ -294,8 +294,7 @@ func (p *Proc) startInProcess() error {
 		defer func() {
 			appcommon.UnregisterInProcessConn(p.conf.ProcKey)
 			appcommon.UnregisterInProcessLogger(p.conf.ProcKey)
-			_ = p.m.SetError(p.appName, p.err) //nolint:errcheck
-			_ = p.m.Stop(p.appName)            //nolint:errcheck
+			p.ended()
 		}()
 
 		pm, ok := p.m.(*procManager)
@@ -387,6 +386,16 @@ func (p *Proc) startInProcess() error {
 	}()
 
 	return nil
+}
+
+// ended tells the manager that this run of the app is over.
+func (p *Proc) ended() {
+	if pm, ok := p.m.(*procManager); ok {
+		pm.procEnded(p)
+		return
+	}
+	_ = p.m.SetError(p.appName, p.Error()) //nolint:errcheck
+	_ = p.m.Stop(p.appName)                //nolint:errcheck
 }
 
 // runFuncStopGrace bounds how long Stop waits for an in-process app's RunFunc
