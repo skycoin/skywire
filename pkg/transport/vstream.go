@@ -476,6 +476,12 @@ func (m *VStreamMux) HandlePacket(p routing.Packet, mt *ManagedTransport) {
 
 	switch {
 	case flags&VStreamFlagSyn != 0:
+		// Only a relayed SYN, which is signed, may name another sender.
+		if remotePK != mt.Remote() {
+			m.log.WithField("remote", mt.Remote().String()).Warn("vstream: sender key is not the transport's peer; refusing")
+			m.refuseRelaySyn(mt, streamID)
+			return
+		}
 		stream := &VStream{
 			id:       streamID,
 			remotePK: remotePK,
