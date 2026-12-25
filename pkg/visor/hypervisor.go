@@ -104,6 +104,7 @@ type Hypervisor struct {
 	mu           *sync.RWMutex
 	vsMu         *sync.RWMutex
 	selfConn     Conn
+	updater      hostUpdater // nil where the visor cannot update itself
 	logger       *logging.Logger
 	tpvizServer  *tpviz.Server
 	lanDmsg      *LANDmsgServer // embedded LAN DMSG server (nil if disabled)
@@ -210,6 +211,7 @@ func NewHypervisor(config visorconfig.HypervisorConfig, visor *Visor, dmsgC *dms
 		logger:       mLogger.PackageLogger("hypervisor"),
 		summaryCache: make(map[cipher.PubKey]cachedSummary),
 	}
+	hv.updater = hv.hostUpdaterNew()
 	hv.loadKnownVisors()
 
 	// tpviz is constructed whenever a hypervisor has a local visor — the

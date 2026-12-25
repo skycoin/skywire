@@ -14,6 +14,10 @@ again after a restart of the visor. Disconnect forgets it (#6784).
 The Call button under New message in skychat calls the key typed there. It sent
 an empty key before (#6785).
 
+On Windows, the Info tab of the visor offers a newer release. Update now
+downloads the installer, checks it against the signed checksums, installs it
+and starts Skywire again.
+
 ## 1.3.137
 
 `skywire cli pty`, `skywire cli scp` and `skywire cli cat` take a name in

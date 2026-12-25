@@ -1,0 +1,48 @@
+package ui2
+
+import "strconv"
+
+// Update is the update box of the info tab: the newer release, if any, and
+// how far a started update is.
+type Update struct {
+	PK          string
+	Version     string // the newer release
+	Percent     int
+	Downloading bool
+	Installing  bool
+	CheckErr    string
+	Err         string
+}
+
+// UpdateLoad is the place of the update box until the check is done.
+templ UpdateLoad(pk string) {
+	<div id="info-update" hx-get={ VisorURL(pk, "info/update") } hx-trigger="load" hx-swap="outerHTML" data-quiet></div>
+}
+
+// UpdateBox offers the newer release, or shows the running update.
+templ UpdateBox(u Update) {
+	if u.Downloading || u.Installing {
+		<div id="info-update" class="alerts" hx-get={ VisorURL(u.PK, "info/update?started=1") } hx-trigger="every 2s" hx-swap="outerHTML" data-quiet>
+			if u.Installing {
+				<span class="alert warn">{ T(ctx, "ui2.update.installing", "version", u.Version) }</span>
+			} else {
+				<span class="alert">{ T(ctx, "ui2.update.downloading", "version", u.Version, "percent", strconv.Itoa(u.Percent)) }</span>
+			}
+		</div>
+	} else {
+		<div id="info-update" class="alerts">
+			if u.Err != "" {
+				<span class="alert warn">{ T(ctx, "ui2.update.failed", "error", u.Err) }</span>
+			}
+			if u.CheckErr != "" {
+				<span class="alert">{ T(ctx, "ui2.update.check-failed", "error", u.CheckErr) }</span>
+			}
+			if u.Version != "" {
+				<span class="alert warn">
+					{ T(ctx, "ui2.update.available", "version", u.Version) }
+					<button class="btn primary" hx-post={ VisorURL(u.PK, "info/update") } hx-confirm={ T(ctx, "ui2.update.confirm", "version", u.Version) } hx-target="#info-update" hx-swap="outerHTML"><span class="mi">system_update_alt</span>{ T(ctx, "ui2.update.install") }</button>
+				</span>
+			}
+		</div>
+	}
+}

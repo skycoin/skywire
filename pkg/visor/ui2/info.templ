@@ -10,6 +10,9 @@ import (
 // router settings and runtime config, and the restart and turn off actions.
 templ InfoPage(i Info) {
 	@VisorLayout(i.PK, "info") {
+		if i.Updates {
+			@UpdateLoad(i.PK)
+		}
 		@InfoLive(i)
 		<div class="bar">
 			<button class="btn" hx-post={ VisorURL(i.PK, "info/restart") } hx-confirm={ T(ctx, "palette.restart-confirmation", "name", i.PK) } hx-swap="none"><span class="mi">replay</span>{ T(ctx, "palette.actions.restart") }</button>

@@ -99,7 +99,7 @@ function ui2EmbedHref(href) {
 		if (msg) toast(failed(msg), true);
 		else toast((document.body.getAttribute('data-request-failed') || '{{ status }}').replace('{{ status }}', x.status), true);
 	});
-	document.addEventListener('htmx:sendError', function () { toast(document.body.getAttribute('data-unreachable'), true); });
+	document.addEventListener('htmx:sendError', function (e) { if (!e.target.closest('[data-quiet]')) toast(document.body.getAttribute('data-unreachable'), true); });
 
 	// Capture phase, so a click on a key copies it instead of opening the row.
 	document.addEventListener('click', function (e) {
