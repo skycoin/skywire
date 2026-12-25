@@ -8,6 +8,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+**Important security fixes. Please update now.** Details follow in a later release.
+
+Web pages, SVG images and PDFs received in skychat are downloaded and no longer
+open in the browser.
+
 The Terminal tab of the visor stays above the on-screen keyboard of a phone. Only
 the terminal in its own window did so before.
 

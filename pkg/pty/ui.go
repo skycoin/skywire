@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -521,6 +522,10 @@ func urlCommands(r *http.Request, customCommands map[string][]string) string {
 		return ""
 	}
 	line := strings.Join(commands, " && ")
+	// A newline in the query would press Enter for the person.
+	if !named && strings.ContainsFunc(line, unicode.IsControl) {
+		return ""
+	}
 	if named {
 		line += "\n"
 	}

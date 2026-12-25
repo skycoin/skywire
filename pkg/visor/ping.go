@@ -53,6 +53,9 @@ type PingMsg struct {
 	Data      []byte
 }
 
+// pingSizeMax is the largest ping a peer may ask this visor to hold in memory.
+const pingSizeMax = 16 << 20
+
 // PingSizeMsg contains the size of the PingMsg to be sent
 type PingSizeMsg struct {
 	Size     int  `json:"size"`

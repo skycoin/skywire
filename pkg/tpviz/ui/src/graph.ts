@@ -33,7 +33,8 @@ export function processUptimeData(): void {
             S.offlineVisors.add(entry.pk);
         }
         if (entry.version) {
-            S.visorVersions[entry.pk] = entry.version;
+            // A visor names its own version, and the page shows it as HTML.
+            S.visorVersions[entry.pk] = String(entry.version).replace(/[^0-9A-Za-z.+_-]/g, '');
         }
     });
 }
