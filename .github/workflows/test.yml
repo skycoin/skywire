@@ -31,6 +31,7 @@ jobs:
   linux:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -101,6 +102,7 @@ jobs:
   emu:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -123,6 +125,7 @@ jobs:
   e2e:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -196,6 +199,7 @@ jobs:
   darwin:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -255,6 +259,7 @@ jobs:
   windows:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -329,6 +334,7 @@ jobs:
   e2e-darwin:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -358,6 +364,7 @@ jobs:
   e2e-windows:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -405,6 +412,7 @@ jobs:
   e2e-wasm:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -426,6 +434,7 @@ jobs:
   linux-32bit:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -447,6 +456,7 @@ jobs:
   wasm:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -477,6 +487,7 @@ jobs:
   android:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -503,6 +514,7 @@ jobs:
   wasm-tinygo:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -538,6 +550,7 @@ jobs:
   redis-store:
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == '0magnet/skywire') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     services:
       redis:
         image: redis:7
