@@ -1380,7 +1380,6 @@ pkg/pty/dialer_test.go 15
 pkg/pty/exec_builtin_js.go 1
 pkg/pty/exec_gateway.go 46
 pkg/pty/exec_http.go 172
-pkg/pty/exec_http_client.go 19
 pkg/pty/exec_http_test.go 36
 pkg/pty/exec_pool.go 32
 pkg/pty/exec_pool_test.go 4

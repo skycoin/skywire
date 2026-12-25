@@ -1,13 +1,7 @@
-// Package pty pkg/pty/exec_http_client.go c3-vis-pty
-// Client half of the streaming exec subsystem. See exec_http.go for why it is
-// HTTP and what the framed body looks like.
-//
-// This does not use pkg/dmsg/dmsghttp's HTTPTransport. That transport dials
-// its own dmsg stream and pools it, which skips the dmsgpty mux handshake
-// (and therefore the whitelist gate) and would keep a finished exec stream in
-// an idle pool for a subsystem that is one-command-per-conn. What is wanted
-// here is one HTTP exchange over a conn somebody else already authorized, and
-// that is exactly http.Request.Write + http.ReadResponse.
+//go:build !windows
+
+// Package pty pkg/pty/exec_http_client_test.go c3-vis-pty
+// Client half of the streaming exec subsystem, for its tests. See exec_http.go.
 package pty
 
 import (
@@ -24,14 +18,11 @@ import (
 	"strings"
 )
 
-// execStreamHostHeader is the Host: value. The peer is addressed by the dmsg
-// stream itself, so the name is a constant placeholder — but it has to be
-// present and syntactically valid or http.Request.Write refuses.
+// execStreamHostHeader is a placeholder that http.Request.Write requires.
 const execStreamHostHeader = "dmsgpty"
 
-// ExecStreamResult is what the caller gets once the command has ended. It
-// carries the same facts CommandExecResult does, minus the output — that
-// already went to the writers as it arrived.
+// ExecStreamResult is CommandExecResult without the output, which already went
+// to the writers.
 type ExecStreamResult struct {
 	ExitCode   int
 	TimedOut   bool
@@ -39,12 +30,8 @@ type ExecStreamResult struct {
 	Err        string
 }
 
-// runExecStream drives one HTTP exchange over an already-dispatched conn:
-// POST the request, demultiplex the framed body into stdout/stderr as it
-// arrives, then read the trailers.
-//
-// The writers are called from this goroutine only, so a caller passing
-// os.Stdout and os.Stderr needs no locking of its own.
+// runExecStream sends one request over a dispatched conn, splits the framed body
+// into stdout and stderr as it arrives, then reads the trailers.
 func runExecStream(ctx context.Context, conn io.ReadWriter, req ExecStreamReq, stdout, stderr io.Writer) (*ExecStreamResult, error) {
 	b, err := json.Marshal(req)
 	if err != nil {
@@ -70,9 +57,7 @@ func runExecStream(ctx context.Context, conn io.ReadWriter, req ExecStreamReq, s
 	defer func() { _ = resp.Body.Close() }() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
-		// Every pre-stream rejection lands here with a readable reason. The
-		// status line is written before the handler can block on anything,
-		// so a refused request can never leave this side waiting.
+		// Every refusal before the stream lands here with a readable reason.
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096)) //nolint:errcheck
 		return nil, fmt.Errorf("exec-stream: host refused: %s: %s",
 			resp.Status, strings.TrimSpace(string(msg)))
@@ -135,16 +120,12 @@ func demuxExecStream(body io.Reader, stdout, stderr io.Writer) error {
 	}
 }
 
-// execStreamTrailer turns the response trailers into a result. Trailers are
-// only populated once the body has been read to EOF, which demuxExecStream
-// has just done.
+// execStreamTrailer turns the trailers into a result. They are only there once
+// the body has been read to EOF.
 func execStreamTrailer(resp *http.Response) (*ExecStreamResult, error) {
 	code := resp.Trailer.Get(trailerExitCode)
 	if code == "" {
-		// The body ended but the exit status never arrived: the host died,
-		// the visor restarted, or the transport dropped between the last
-		// chunk and the trailer block. Say that, rather than reporting an
-		// exit code that was never received.
+		// The host or the connection died before the exit status came.
 		return nil, errors.New("exec-stream: stream ended before the command reported an exit code")
 	}
 	exit, err := strconv.Atoi(code)
@@ -162,10 +143,8 @@ func execStreamTrailer(resp *http.Response) (*ExecStreamResult, error) {
 	return res, nil
 }
 
-// openExecStreamSubsystem performs the dmsgpty mux handshake. An "invalid
-// request" response means the remote host has no ExecStreamURI registration —
-// an older binary — which is worth naming plainly so operators do not chase
-// it as a transport fault.
+// openExecStreamSubsystem performs the dmsgpty mux handshake. "invalid request"
+// means the host is too old to have ExecStreamURI.
 func openExecStreamSubsystem(conn net.Conn) error {
 	if err := writeRequest(conn, ExecStreamURI); err != nil {
 		return err
