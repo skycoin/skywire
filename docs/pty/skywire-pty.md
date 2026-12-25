@@ -167,6 +167,9 @@ skywire cli pty fs mount <pk> ~/mnt/peer --remote-user alice
 skywire cli pty exec <pk> --remote-user alice -- id
 ```
 
+`skywire cli rsync` asks for a user as `alice@<pk>:path`. The Files tab of the
+visor's web page has the field "Work as another user" for it.
+
 The remote allows it only when its `pty.key_access` entry for the client's
 key lists that user, as `user` or in `users`:
 

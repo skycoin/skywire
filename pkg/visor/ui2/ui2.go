@@ -100,6 +100,8 @@ type Page struct {
 	// Wasm is whether the hypervisor runs in a browser tab, which has no
 	// host for the host-only tabs.
 	Wasm bool
+	// Files is whether this build has the Files tab.
+	Files bool
 	// Refresh is how often, in seconds, the visor list polls.
 	Refresh int
 	// Skychat is the chat page the skychat app serves on its own address,

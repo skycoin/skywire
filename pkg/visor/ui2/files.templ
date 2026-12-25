@@ -1,0 +1,111 @@
+package ui2
+
+import "strconv"
+
+// FilesPage is the Files tab.
+templ FilesPage(f Files) {
+	@VisorLayout(f.PK, "files") {
+		<div class="head">
+			<h1>{ T(ctx, "files.title") }</h1>
+		</div>
+		<p class="small dim">{ T(ctx, "files.help") }</p>
+		@FilesSection(f)
+	}
+}
+
+// FilesSection is what every change of the tab swaps.
+templ FilesSection(f Files) {
+	<div id="files">
+		if f.Root {
+			<p class="alert warn files-root"><span class="mi">warning</span> <b>{ T(ctx, "files.root-title") }</b> { T(ctx, "files.root-warning") }</p>
+		}
+		<form method="get" action={ templ.URL(f.url("")) }>
+			<div class="bar">
+				<input class="files-path mono" name="path" value={ f.Path } autocomplete="off" spellcheck="false" autocapitalize="off" aria-label={ T(ctx, "files.path") }/>
+				<button class="btn" type="submit">{ T(ctx, "files.open") }</button>
+			</div>
+			<details class="small" open?={ f.Root || f.User != "" }>
+				<summary>{ T(ctx, "files.user") }</summary>
+				<div class="bar">
+					<input class="files-name" name="user" value={ f.User } autocomplete="off" spellcheck="false" autocapitalize="off" placeholder={ T(ctx, "files.user-default") } aria-label={ T(ctx, "files.user") }/>
+					<button class="btn sm" type="submit">{ T(ctx, "files.user-use") }</button>
+				</div>
+				<p class="dim">{ T(ctx, "files.user-help") }</p>
+			</details>
+		</form>
+		@ErrorBox(f.Err)
+		if f.Err == "" {
+			<nav class="files-steps" aria-label={ T(ctx, "files.path") }>
+				for _, step := range f.steps() {
+					<a class="btn sm mono" href={ templ.URL(f.at(step.Path)) }>{ step.Name }</a>
+				}
+			</nav>
+			<div class="bar">
+				<form class="inline" hx-post={ f.url("/upload") } hx-encoding="multipart/form-data" hx-trigger="change from:find input[type=file]" hx-target="#files" hx-swap="outerHTML" data-files-upload>
+					<input type="hidden" name="path" value={ f.Path }/>
+					<input type="hidden" name="user" value={ f.User }/>
+					<label class="check small"><input type="checkbox" name="replace" value="1"/> { T(ctx, "files.replace") }</label>
+					<label class="btn primary"><span class="mi">file_upload</span>{ T(ctx, "files.upload") }<input type="file" name="file" multiple hidden/></label>
+					<progress max="1" value="0" hidden aria-label={ T(ctx, "files.upload") }></progress>
+				</form>
+				<a class="btn" href={ templ.URL(f.download(f.Path)) } download><span class="mi">file_download</span>{ T(ctx, "files.download-folder") }</a>
+				<span class="spacer"></span>
+				<form class="inline" hx-post={ f.url("/mkdir") } hx-target="#files" hx-swap="outerHTML">
+					<input type="hidden" name="path" value={ f.Path }/>
+					<input type="hidden" name="user" value={ f.User }/>
+					<input class="files-name" name="name" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "files.new-folder") } aria-label={ T(ctx, "files.new-folder") }/>
+					<button class="btn" type="submit">{ T(ctx, "files.make") }</button>
+				</form>
+			</div>
+			if len(f.Entries) == 0 {
+				<p class="dim">{ T(ctx, "files.empty") }</p>
+			} else {
+				<table class="list files-list">
+					<thead><tr><th>{ T(ctx, "files.name") }</th><th>{ T(ctx, "files.size") }</th><th>{ T(ctx, "files.modified") }</th><th></th></tr></thead>
+					<tbody>
+						for _, e := range f.Entries {
+							@filesRow(f, e)
+						}
+					</tbody>
+				</table>
+			}
+			if f.Left > 0 {
+				<p class="small dim">{ T(ctx, "files.left", "count", strconv.Itoa(f.Left)) }</p>
+			}
+		}
+	</div>
+}
+
+templ filesRow(f Files, e FilesEntry) {
+	<tr>
+		<td class="name" data-label={ T(ctx, "files.name") }>
+			if e.Name == f.Rename {
+				<form class="inline" hx-post={ f.url("/rename") } hx-target="#files" hx-swap="outerHTML">
+					<input type="hidden" name="path" value={ f.Path }/>
+					<input type="hidden" name="user" value={ f.User }/>
+					<input type="hidden" name="name" value={ e.Name }/>
+					<input class="files-name" name="to" value={ e.Name } required autofocus autocomplete="off" spellcheck="false" aria-label={ T(ctx, "files.rename") }/>
+					<button class="btn primary sm" type="submit">{ T(ctx, "common.save") }</button>
+					<button class="btn sm" type="button" hx-post={ f.url("/list") } hx-vals={ f.values("") } hx-target="#files" hx-swap="outerHTML">{ T(ctx, "common.cancel") }</button>
+				</form>
+			} else {
+				<span class={ "mi", templ.KV("dim", !e.Folder) }>{ e.icon() }</span>
+				if e.Folder {
+					<a href={ templ.URL(f.at(e.Path)) }>{ e.Name }</a>
+				} else {
+					<a href={ templ.URL(f.download(e.Path)) } download>{ e.Name }</a>
+				}
+				if e.Link {
+					<span class="badge off">{ T(ctx, "files.link") }</span>
+				}
+			}
+		</td>
+		<td class="small" data-label={ T(ctx, "files.size") }>{ e.size() }</td>
+		<td class="small" data-label={ T(ctx, "files.modified") } title={ e.Mode }>{ e.Modified.Format("2006-01-02 15:04") }</td>
+		<td class="actions">
+			<a class="icon-btn sm" href={ templ.URL(f.download(e.Path)) } download title={ T(ctx, "files.download") } aria-label={ T(ctx, "files.download") }><span class="mi">file_download</span></a>
+			<button class="icon-btn sm" type="button" hx-post={ f.url("/rename-open") } hx-vals={ f.values(e.Name) } hx-target="#files" hx-swap="outerHTML" title={ T(ctx, "files.rename") } aria-label={ T(ctx, "files.rename") }><span class="mi">edit</span></button>
+			<button class="icon-btn sm" type="button" hx-post={ f.url("/delete") } hx-vals={ f.values(e.Name) } hx-confirm={ filesDeleteQuestion(ctx, e) } hx-target="#files" hx-swap="outerHTML" title={ T(ctx, "files.delete") } aria-label={ T(ctx, "files.delete") }><span class="mi">delete</span></button>
+		</td>
+	</tr>
+}

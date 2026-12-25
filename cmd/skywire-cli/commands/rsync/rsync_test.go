@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/0magnet/rsync/rsyncclient"
@@ -68,6 +69,9 @@ func fileRequire(t *testing.T, content string, name ...string) {
 }
 
 func TestUploadAndDownload(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	here := t.TempDir()
@@ -94,6 +98,9 @@ func TestUploadAndDownload(t *testing.T) {
 }
 
 func TestServerRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
 	outside := t.TempDir()
 	root := filepath.Join(outside, "root")
 	here := t.TempDir()

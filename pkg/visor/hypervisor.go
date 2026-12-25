@@ -98,6 +98,7 @@ type Hypervisor struct {
 	visor *Visor
 	// ptyFsFiles are the pty fs documents the app has open.
 	ptyFsFiles   ptyFsOpenFiles
+	fileSessions fileSessions           // of the Files tab
 	remoteVisors map[cipher.PubKey]Conn // connected remote visors to hypervisor
 	dmsgC        *dmsg.Client
 	users        *usermanager.UserManager

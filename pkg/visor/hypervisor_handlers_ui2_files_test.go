@@ -1,0 +1,174 @@
+//go:build !mobile
+
+// Package visor pkg/visor/hypervisor_handlers_ui2_files_test.go c3-vis-core
+package visor
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"testing/iotest"
+
+	"github.com/pkg/sftp"
+	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/pty"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+)
+
+func filesTestClient(t *testing.T) *sftp.Client {
+	t.Helper()
+	served, conn := net.Pipe()
+	go func() { _ = pty.NewHost(nil, nil).SftpServeOwn(context.Background(), served, "") }() //nolint:errcheck
+	client, err := sftp.NewClientPipe(conn, conn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() }) //nolint:errcheck
+	return client
+}
+
+func TestUI2FilesApply(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
+	client, dir := filesTestClient(t), filepath.ToSlash(t.TempDir())
+	outside := filepath.Join(t.TempDir(), "kept")
+	require.NoError(t, os.WriteFile(outside, []byte("kept"), 0o600))
+
+	require.NoError(t, ui2FilesApply(client, "mkdir", dir, "new ", ""))
+	require.ErrorIs(t, ui2FilesApply(client, "mkdir", dir, "new", ""), errUI2FilesTaken)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "new", "a"), []byte("a"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Dir(outside), filepath.Join(dir, "new", "link")))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "b"), []byte("b"), 0o600))
+
+	require.ErrorIs(t, ui2FilesApply(client, "rename", dir, "new", "b"), errUI2FilesTaken)
+	require.NoError(t, ui2FilesApply(client, "rename", dir, "new", "old"))
+	for _, name := range []string{"", ".", "..", "../x", "a/b"} {
+		require.ErrorIs(t, ui2FilesApply(client, "delete", dir, name, ""), errUI2FilesName, name)
+		require.ErrorIs(t, ui2FilesApply(client, "rename", dir, "b", name), errUI2FilesName, name)
+	}
+	require.ErrorIs(t, ui2FilesApply(client, "delete", "relative", "b", ""), errUI2FilesName)
+
+	// A link in a deleted folder goes, and what it leads to stays.
+	require.NoError(t, ui2FilesApply(client, "delete", dir, "old", ""))
+	require.NoDirExists(t, filepath.Join(dir, "old"))
+	require.FileExists(t, outside)
+}
+
+func TestUI2FilesWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
+	client, dir := filesTestClient(t), filepath.ToSlash(t.TempDir())
+	at := filepath.Join(dir, "a")
+	content := func() string {
+		b, err := os.ReadFile(at) //nolint:gosec // a test file
+		require.NoError(t, err)
+		return string(b)
+	}
+	large := strings.Repeat("x", 300_000)
+	require.NoError(t, ui2FilesWrite(client, dir, "a", false, strings.NewReader(large)))
+	require.Equal(t, large, content())
+	require.NoError(t, os.Chmod(at, 0o640)) //nolint:gosec
+	require.ErrorIs(t, ui2FilesWrite(client, dir, "a", false, strings.NewReader("two")), errUI2FilesTaken)
+
+	// An upload that breaks off leaves the file as it was, and nothing beside it.
+	broken := io.MultiReader(strings.NewReader("half"), iotest.ErrReader(errors.New("cut off")))
+	require.ErrorContains(t, ui2FilesWrite(client, dir, "a", true, broken), "cut off")
+	require.Equal(t, large, content())
+	found, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+
+	require.NoError(t, ui2FilesWrite(client, dir, "a", true, strings.NewReader("two")))
+	require.Equal(t, "two", content())
+	stat, err := os.Stat(at)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o640), stat.Mode().Perm())
+	require.ErrorIs(t, ui2FilesWrite(client, dir, "../a", true, strings.NewReader("")), errUI2FilesName)
+}
+
+// TestUI2FilesPages goes through the routes of a hypervisor for its own visor.
+func TestUI2FilesPages(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
+	pk, sk := cipher.GenerateKeyPair()
+	hv := &Hypervisor{c: visorconfig.HypervisorConfig{PK: pk, SK: sk}, logger: logging.MustGetLogger("test"), mu: new(sync.RWMutex)}
+	hv.selfConn.Addr.PK = pk
+	hv.visor = &Visor{dmsgPty: pty.NewHost(nil, nil)}
+	token, err := newCSRFToken()
+	require.NoError(t, err)
+	dir := filepath.ToSlash(t.TempDir())
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sub", "<b>.txt"), []byte("content"), 0o600))
+
+	serve := func(f http.HandlerFunc, r *http.Request, op string) *httptest.ResponseRecorder {
+		r.SetPathValue("pk", pk.Hex())
+		r.SetPathValue("op", op)
+		r.Header.Set(CSRFHeaderName, token)
+		w := httptest.NewRecorder()
+		f(w, r)
+		return w
+	}
+	query := func(at string) string { return "/?" + url.Values{"path": {at}}.Encode() }
+	post := func(op, name string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"path": {dir}, "name": {name}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return serve(hv.ui2FilesEdit(), r, op)
+	}
+
+	page := post("list", "").Body.String()
+	require.Contains(t, page, "sub")
+	require.Contains(t, post("mkdir", "made").Body.String(), "Folder created.")
+	require.Contains(t, post("rename-open", "made").Body.String(), `name="to" value="made"`)
+	require.Contains(t, post("delete", "made").Body.String(), "Deleted.")
+	require.Equal(t, http.StatusNotFound, post("other", "made").Code)
+	require.Len(t, hv.fileSessions.open, 1)
+
+	w := serve(hv.ui2FilesDownload, httptest.NewRequest(http.MethodGet, query(dir+"/sub/<b>.txt"), nil), "")
+	require.Equal(t, "content", w.Body.String())
+	require.Contains(t, w.Header().Get("Content-Disposition"), "attachment")
+	require.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+
+	w = serve(hv.ui2FilesDownload, httptest.NewRequest(http.MethodGet, query(dir+"/sub"), nil), "")
+	archive, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	require.NoError(t, err)
+	var names []string
+	for _, file := range archive.File {
+		names = append(names, file.Name)
+	}
+	require.Equal(t, []string{"sub/", "sub/<b>.txt"}, names)
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	require.NoError(t, form.WriteField("path", dir))
+	for _, name := range []string{"one", "two"} {
+		part, err := form.CreateFormFile("file", name)
+		require.NoError(t, err)
+		_, err = part.Write([]byte(name))
+		require.NoError(t, err)
+	}
+	require.NoError(t, form.Close())
+	r := httptest.NewRequest(http.MethodPost, "/", &body)
+	r.Header.Set("Content-Type", form.FormDataContentType())
+	require.Contains(t, serve(hv.ui2FilesUpload, r, "").Body.String(), "2 uploaded.")
+	require.FileExists(t, filepath.Join(dir, "two"))
+
+	require.Contains(t, post("list", "").Body.String(), "two")
+	require.NotContains(t, page, "<b>.txt")
+}

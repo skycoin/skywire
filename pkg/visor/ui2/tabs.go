@@ -34,6 +34,7 @@ var VisorTabs = []Tab{
 	{"vpn", "node.tabs.vpn", "vpn_lock", ""},
 	{"resources", "node.tabs.resources", "memory", ""},
 	{"terminal", "node.tabs.terminal", "code", ""},
+	{"files", "node.tabs.files", "folder", ""},
 	{"wallet", "node.tabs.wallet", "account_balance_wallet", ""},
 	{"logs", "node.tabs.logs", "description", ""},
 	{"settings", "node.tabs.settings", "tune", ""},
@@ -53,16 +54,18 @@ var tabHostBridge = Tab{"host-bridge", "node.tabs.host-bridge", "settings_ethern
 // VisorTabsShown is the tab row of the page's hypervisor. One in a browser
 // tab drops the host-only tabs and adds the host bridge.
 func VisorTabsShown(ctx context.Context) []Tab {
-	if !From(ctx).Wasm {
-		return VisorTabs
-	}
+	page := From(ctx)
 	tabs := make([]Tab, 0, len(VisorTabs)+1)
 	for _, t := range VisorTabs {
-		if !tabsWasmHidden[t.Seg] {
-			tabs = append(tabs, t)
+		if page.Wasm && tabsWasmHidden[t.Seg] || t.Seg == "files" && !page.Files {
+			continue
 		}
+		tabs = append(tabs, t)
 	}
-	return append(tabs, tabHostBridge)
+	if page.Wasm {
+		tabs = append(tabs, tabHostBridge)
+	}
+	return tabs
 }
 
 // URL is where the tab leads for visor pk, relative to the page's <base>.
