@@ -2135,6 +2135,15 @@
     }
   },
   "ui2": {
+    "update": {
+      "available": "Skywire {{ version }} is available.",
+      "install": "Update now",
+      "confirm": "Skywire {{ version }} will be downloaded and installed. The visor stops for a few minutes and then starts again. Continue?",
+      "downloading": "Downloading Skywire {{ version }}: {{ percent }}%",
+      "installing": "Installing Skywire {{ version }}. The visor stops now and starts again when the update is done.",
+      "failed": "The last update failed: {{ error }}",
+      "check-failed": "Could not check for a new version: {{ error }}"
+    },
     "theme": "Theme",
     "username": "Username",
     "login": "Log in",

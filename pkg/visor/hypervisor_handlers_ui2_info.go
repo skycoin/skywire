@@ -24,6 +24,8 @@ func (hv *Hypervisor) ui2InfoRoutes(r *httputil.Router) {
 	r.Put("/visors/{pk}/info/config", hv.ui2ConfigSave())
 	r.Post("/visors/{pk}/info/restart", hv.ui2Restart())
 	r.Post("/visors/{pk}/info/shutdown", hv.ui2Shutdown())
+	r.Get("/visors/{pk}/info/update", hv.ui2Update())
+	r.Post("/visors/{pk}/info/update", hv.ui2UpdateInstall())
 }
 
 // ui2Summary is the visor's summary as getVisorSummary answers it.
@@ -56,7 +58,7 @@ const errUI2NoSummary = ui2Err("the visor sent no summary")
 // ui2Info serves the info tab, or with live set only its polled part.
 func (hv *Hypervisor) ui2Info(live bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		i := ui2.Info{PK: r.PathValue("pk")}
+		i := ui2.Info{PK: r.PathValue("pk"), Updates: hv.updaterFor(r) != nil}
 		s, err := hv.ui2Summary(ctx)
 		if err != nil {
 			i.Err = err.Error()

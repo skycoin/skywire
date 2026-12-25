@@ -271,3 +271,22 @@ verify it against those checksums before installing.
 This is deliberately not a tagged semver release — the rolling tag and
 `prerelease=true` keep it out of the packaging/versioning flow (AUR/apt/MSI),
 which key off real `vX.Y.Z` tags.
+
+---
+
+## Windows
+
+A Skywire installed with the `.msi` updates from its own UI, and only when the
+user asks for it. The **Info** tab of the local visor reads the newest release
+from GitHub when it is opened, at most once an hour. When it is newer than the
+running version, the tab shows **Update now**.
+
+The visor downloads `checksums.txt` and its signature, checks the signature
+against the release keys built into the binary, then downloads the installer
+and compares its hash with the signed one. The installer is kept in
+`C:\Program Files\Skywire\update`, where only administrators can write.
+
+The visor then stops, `update\install.cmd` runs the installer without windows,
+and Skywire starts again. The config and the keys stay as they are. If the
+installer fails, the Info tab shows its code after the restart, and the full
+log is in `update\install.log`.

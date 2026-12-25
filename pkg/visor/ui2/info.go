@@ -22,6 +22,7 @@ type Info struct {
 	Ports     []KV
 	Router    *visorapi.RouterSettings
 	RouterErr string
+	Updates   bool // the update box is shown
 }
 
 // Alert is one line of the overview's attention list.

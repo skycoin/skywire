@@ -2135,6 +2135,15 @@
     }
   },
   "ui2": {
+    "update": {
+      "available": "Skywire {{ version }} 已发布。",
+      "install": "立即更新",
+      "confirm": "将下载并安装 Skywire {{ version }}。visor 会停止几分钟，然后重新启动。是否继续？",
+      "downloading": "正在下载 Skywire {{ version }}：{{ percent }}%",
+      "installing": "正在安装 Skywire {{ version }}。visor 现在停止，更新完成后会重新启动。",
+      "failed": "上次更新失败：{{ error }}",
+      "check-failed": "无法检查新版本：{{ error }}"
+    },
     "theme": "主题",
     "username": "用户名",
     "login": "登录",

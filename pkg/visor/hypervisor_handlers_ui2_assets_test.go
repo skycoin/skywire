@@ -75,6 +75,17 @@ func TestUI2AssetsWithoutAngular(t *testing.T) {
 // over a mock visor.
 func newUI2WithoutAngular(t *testing.T) (http.Handler, cipher.PubKey) {
 	t.Helper()
+	hv := newUI2Hypervisor(t)
+	r := httputil.NewRouter()
+	hv.ui2Routes(r)
+	r.Handle("/wallet/{rest...}", hv.walletHandler())
+	r.Handle("/{rest...}", hv.uiHandler())
+	return r, hv.c.PK
+}
+
+// newUI2Hypervisor is a hypervisor whose own visor is a mock.
+func newUI2Hypervisor(t *testing.T) *Hypervisor {
+	t.Helper()
 	// Some pages read the hypervisor's own visor directly, so it needs a
 	// config and the parts of a Visor that Summary reads.
 	common, err := visorconfig.NewCommon(nil, "", nil)
@@ -101,11 +112,7 @@ func newUI2WithoutAngular(t *testing.T) (http.Handler, cipher.PubKey) {
 		logger:   logging.MustGetLogger("test"),
 	}
 	hv.visor.wasmModuleOnce.Do(func() {})
-	r := httputil.NewRouter()
-	hv.ui2Routes(r)
-	r.Handle("/wallet/{rest...}", hv.walletHandler())
-	r.Handle("/{rest...}", hv.uiHandler())
-	return r, pk
+	return hv
 }
 
 // walletPagesAssetsCheck renders a built-in wallet page and fetches every
