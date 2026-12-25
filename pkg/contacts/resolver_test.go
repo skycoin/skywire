@@ -84,3 +84,37 @@ func TestReservedLabel(t *testing.T) {
 		require.False(t, ReservedLabel(l), l)
 	}
 }
+
+// LabelFor must agree with ResolverNames for every contact with a key.
+func TestLabelFor(t *testing.T) {
+	var keys []cipher.PubKey
+	for range 2 {
+		pk, _ := cipher.GenerateKeyPair()
+		keys = append(keys, pk)
+	}
+	list := []Contact{
+		{UID: "1", Name: "My Server", Keys: keys[:1]},
+		{UID: "2", Name: "my-server", Keys: keys[1:]},
+		{UID: "3", Name: "Status", Keys: keys[:1]},
+		{UID: "4", Name: "!!!", Keys: keys[:1]},
+		{UID: "5", Name: "Two", Keys: keys},
+		{UID: "6", Name: "two", Keys: keys[:1]},
+	}
+	names, _ := ResolverNames(list)
+	want := []LabelProblem{LabelTaken, LabelTaken, LabelReserved, LabelEmpty, LabelSeveralKeys, ""}
+	for i, c := range list {
+		label, problem, other := LabelFor(list, c)
+		require.Equal(t, want[i], problem, c.Name)
+		require.Equal(t, Label(c.Name), label)
+		require.Equal(t, problem == LabelTaken, other != "", c.Name)
+		if problem == "" {
+			require.Equal(t, c.Name, names[label].Name)
+		}
+	}
+	require.Len(t, names, 1)
+
+	// A new contact is checked while it is typed, before it has a key.
+	_, problem, other := LabelFor(list, Contact{Name: "MY SERVER"})
+	require.Equal(t, LabelTaken, problem)
+	require.Equal(t, "My Server", other)
+}
