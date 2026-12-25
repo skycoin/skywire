@@ -353,3 +353,19 @@ func TestResumeSkipsRevokedAndAlreadyLive(t *testing.T) {
 		t.Errorf("second Resume restored %d pairs, want 0 — already-live pairs must be skipped", again)
 	}
 }
+
+func TestAdd_RefusesOwnKey(t *testing.T) {
+	dir := t.TempDir()
+	st, err := OpenStore(filepath.Join(dir, "pairs.db"), testStoreSK())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() }) //nolint:errcheck
+	pk, sk := cipher.GenerateKeyPair()
+	m, err := NewManager(ManagerConfig{Store: st, DmsgC: new(dmsg.Client), DataDir: dir, MyPK: pk, MySK: sk})
+	require.NoError(t, err)
+
+	_, err = m.Add(pk)
+	require.ErrorIs(t, err, ErrOwnKey)
+	records, err := st.List()
+	require.NoError(t, err)
+	require.Empty(t, records, "a refused pairing leaves no record")
+}
