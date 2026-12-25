@@ -3010,3 +3010,33 @@ document.addEventListener('DOMContentLoaded', function () {
 		kept = {};
 	});
 })();
+
+(function () {
+	// The on-screen keyboard covers the page and a frame is not told, so the
+	// frame being typed in is fitted between the top bar and the keyboard.
+	var view = window.visualViewport, fitted, until = 0;
+	if (!view) return;
+	function frameFit() {
+		var frame = document.activeElement;
+		var covered = document.documentElement.clientHeight - view.height > 120 && view.scale < 1.01;
+		if (!covered || !frame || !frame.matches('iframe[data-keyboard-fit]')) {
+			if (fitted) fitted.style.height = fitted.style.minHeight = '';
+			fitted = null;
+			return;
+		}
+		fitted = frame;
+		var bar = document.querySelector('header.top'), top = (bar ? bar.offsetHeight : 0) + 4;
+		frame.style.minHeight = '0';
+		frame.style.height = Math.max(view.height - top - 4, 120) + 'px';
+		window.scrollBy(0, frame.getBoundingClientRect().top - view.offsetTop - top);
+	}
+	view.addEventListener('resize', function () {
+		until = Date.now() + 2000;
+		frameFit();
+	});
+	// Chrome scrolls the page by itself up to a second after the keyboard.
+	window.addEventListener('scroll', function () {
+		if (fitted && Date.now() < until) frameFit();
+	});
+	window.addEventListener('blur', function () { setTimeout(frameFit, 0); });
+})();
