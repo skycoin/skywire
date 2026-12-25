@@ -290,3 +290,9 @@ The visor then stops, `update\install.cmd` runs the installer without windows,
 and Skywire starts again. The config and the keys stay as they are. If the
 installer fails, the Info tab shows its code after the restart, and the full
 log is in `update\install.log`.
+
+## Linux and macOS
+
+The **Info** tab of the local visor makes the same check when it is opened and
+names a newer release, with a link to its notes. It installs nothing. Update
+with the package manager or one of the mechanisms above.

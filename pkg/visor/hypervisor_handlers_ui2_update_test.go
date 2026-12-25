@@ -63,6 +63,13 @@ func TestUI2Update(t *testing.T) {
 	require.Contains(t, body, "Skywire v1.3.138 is available.")
 	require.Contains(t, body, `hx-post="visors/`+pk.Hex()+`/info/update"`)
 
+	stub.state.NoticeOnly = true
+	_, body = get("/update")
+	require.Contains(t, body, "Skywire v1.3.138 is available.")
+	require.Contains(t, body, `href="https://github.com/skycoin/skywire/releases/tag/v1.3.138"`)
+	require.NotContains(t, body, "<button")
+	stub.state.NoticeOnly = false
+
 	stub.err = errors.New("no space left")
 	_, body = ui2Do(t, ui2Req(t, http.MethodPost, page+"/update", "", ""))
 	require.Contains(t, body, "no space left")
