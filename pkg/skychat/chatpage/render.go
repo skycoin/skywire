@@ -89,6 +89,7 @@ var errorKeys = []struct {
 	key string
 }{
 	{errUnknownAction, "ui2.errors.unknown-action"},
+	{errCallOwnKey, "ui2.chat.call-own-key"},
 	{errNothingChosen, "ui2.errors.nothing-chosen"},
 	{errNothingToForward, "ui2.errors.nothing-to-forward"},
 	{ui2.ErrBadReplyReference, "ui2.errors.bad-reply"},

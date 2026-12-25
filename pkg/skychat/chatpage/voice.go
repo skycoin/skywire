@@ -2,6 +2,7 @@
 package chatpage
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -24,6 +25,8 @@ var VoiceRoutes = []Route{
 // voiceDisabledText is the text of pkg/visor ErrVoiceDisabled, which an RPC
 // hop turns into a plain error.
 const voiceDisabledText = "voice: disabled (no dmsg)"
+
+var errCallOwnKey = errors.New("this is your own public key, call the key of another visor")
 
 // voiceFrom reads the strip's state carried by a request.
 func voiceFrom(r *http.Request, pk string) ui2.Voice {
@@ -104,7 +107,11 @@ func (s *Server) Voice(w http.ResponseWriter, r *http.Request, op string, t Targ
 		}
 		var pk cipher.PubKey
 		if pk, _, err = pkFieldParse(peer); err == nil {
-			_, err = api.VoiceDial(pk)
+			if pk.Hex() == t.PK {
+				err = errCallOwnKey
+			} else {
+				_, err = api.VoiceDial(pk)
+			}
 		}
 	case "answer":
 		err = api.VoiceAnswer(id)
@@ -117,7 +124,7 @@ func (s *Server) Voice(w http.ResponseWriter, r *http.Request, op string, t Targ
 	}
 	v = VoiceState(api, v)
 	if err != nil && !v.Off {
-		v.Err = err.Error()
+		v.Err = s.errorText(r, err)
 	}
 	s.render(w, r, ui2.ChatVoice(v))
 }

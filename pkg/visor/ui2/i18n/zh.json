@@ -2589,6 +2589,7 @@
       "record-stop": "停止并发送",
       "record-off": "此浏览器无法在这里录制。录制需要 https 或 localhost 以及麦克风。",
       "bad-key": "这不是公钥。",
+      "call-own-key": "这是您自己的公钥。请输入另一个节点的公钥来通话。",
       "key-length": "公钥应有 66 个十六进制字符，这个有 {{ count }} 个。",
       "key-not-hex": "公钥只能包含十六进制字符（0-9 和 a-f），这个包含“{{ char }}”。",
       "pairs-off": "配对需要在启用了配对（--pair-enable）的访问节点中运行 skychat。",
