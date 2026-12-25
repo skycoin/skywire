@@ -1078,3 +1078,13 @@ main:has(.rtree) { max-width: 1600px; }
   .tg-side-head .icon-btn { width: 34px; }
   .tg-conn { margin: 0 4px; }
 }
+
+/* The Files tab. */
+.files-root { display: block; }
+.bar .files-path { flex: 1 1 200px; width: auto; min-width: 0; }
+.bar .files-name, td .files-name { flex: 0 1 220px; width: 220px; }
+.files-root .mi { vertical-align: middle; color: rgb(var(--amber)); }
+.files-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.files-list td.name { overflow-wrap: anywhere; }
+.files-list td.name .mi { vertical-align: middle; font-size: 18px; margin-right: 6px; }
+.files-list td.actions { white-space: nowrap; text-align: right; }

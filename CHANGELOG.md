@@ -24,6 +24,11 @@ changed. With `--delete` it removes what the source no longer has. It is also an
 ordinary rsync, on one machine, over ssh or with an rsync server. The visor on the
 other side needs this version too.
 
+The visor has a Files tab. It lists the files of the computer the visor runs on, with
+upload, download, new folder, rename and delete, and downloads a folder as a zip file.
+It works with every visor that lets the dashboard use its terminal. A visor that runs
+as root shows a warning, and can work as another user instead.
+
 On Linux and macOS, the Info tab of the visor names a newer release and links to its
 notes. It has no button to install it.
 

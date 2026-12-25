@@ -1,0 +1,420 @@
+//go:build !mobile
+
+// Package visor pkg/visor/hypervisor_handlers_ui2_files.go c3-vis-core
+package visor
+
+// The Files tab lists the files of a visor, with upload, download, new
+// folder, rename and delete, over the sftp of its pty.
+
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/pkg/sftp"
+
+	"github.com/skycoin/skywire/pkg/httputil"
+	"github.com/skycoin/skywire/pkg/visor/ui2"
+)
+
+// ui2FilesIncluded shows the tab.
+const ui2FilesIncluded = true
+
+// ui2FilesShownMax bounds the rows of one page.
+const ui2FilesShownMax = 2000
+
+func (hv *Hypervisor) ui2FilesRoutes(r *httputil.Router) {
+	r.Get("/visors/{pk}/files", hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		hv.render(w, r, ui2.FilesPage(hv.ui2FilesOf(r, ctx, r.URL.Query().Get("path"), r.URL.Query().Get("user"))))
+	}))
+	r.Get("/visors/{pk}/files/download", hv.ui2FilesDownload)
+	r.Post("/visors/{pk}/files/upload", hv.ui2FilesUpload)
+	r.Post("/visors/{pk}/files/{op}", hv.ui2FilesEdit())
+}
+
+func ui2FilesKey(ctx *httpCtx, user string) fileSessionKey {
+	return fileSessionKey{pk: ctx.Addr.PK, user: strings.TrimSpace(user)}
+}
+
+func (hv *Hypervisor) ui2FilesUse(ctx *httpCtx, user string, f func(*fileSession) error) error {
+	if ctx.rec != nil {
+		return errUI2FilesAsleep
+	}
+	key := ui2FilesKey(ctx, user)
+	return hv.fileSessions.Use(key, func() (*fileSession, error) { return hv.fileSessionOpen(key) }, f)
+}
+
+// ui2FilesOf reads the folder at dir. An empty dir is where the visor runs.
+func (hv *Hypervisor) ui2FilesOf(r *http.Request, ctx *httpCtx, dir, user string) ui2.Files {
+	page := ui2.Files{PK: r.PathValue("pk"), User: strings.TrimSpace(user), Path: dir}
+	err := hv.ui2FilesUse(ctx, user, func(session *fileSession) error {
+		page.Root = session.root
+		full, err := session.RealPath(ui2FilesPathOr(dir, "."))
+		if err != nil {
+			return err
+		}
+		page.Path = full
+		found, err := session.ReadDirContext(r.Context(), full)
+		if err != nil {
+			return err
+		}
+		page.Entries, page.Left = ui2FilesEntriesOf(session.Client, full, found)
+		return nil
+	})
+	page.Err = hv.ui2ErrorText(r, err)
+	return page
+}
+
+func ui2FilesPathOr(dir, fallback string) string {
+	if dir == "" {
+		return fallback
+	}
+	return dir
+}
+
+// ui2FilesEntriesOf sorts folders first and says how many it left out.
+func ui2FilesEntriesOf(client *sftp.Client, dir string, found []fs.FileInfo) ([]ui2.FilesEntry, int) {
+	entries := make([]ui2.FilesEntry, len(found))
+	for i, file := range found {
+		entries[i] = ui2.FilesEntry{
+			Name: file.Name(), Path: path.Join(dir, file.Name()), Folder: file.IsDir(), Link: file.Mode()&fs.ModeSymlink != 0,
+			Size: uint64(max(file.Size(), 0)), Modified: file.ModTime(), Mode: file.Mode().String(), //nolint:gosec
+		}
+	}
+	slices.SortFunc(entries, func(a, b ui2.FilesEntry) int {
+		if a.Folder != b.Folder {
+			if a.Folder {
+				return -1
+			}
+			return 1
+		}
+		if order := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	shown := entries[:min(len(entries), ui2FilesShownMax)]
+	// A link is a folder when it leads to one.
+	var wait sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	for i := range shown {
+		if !shown[i].Link {
+			continue
+		}
+		wait.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wait.Done() }()
+			if target, err := client.Stat(shown[i].Path); err == nil {
+				shown[i].Folder = target.IsDir()
+			}
+		}()
+	}
+	wait.Wait()
+	return shown, len(entries) - len(shown)
+}
+
+// ui2FilesEdit makes, renames and deletes, and answers with the folder.
+func (hv *Hypervisor) ui2FilesEdit() http.HandlerFunc {
+	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		if err := r.ParseForm(); err != nil {
+			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
+			return
+		}
+		op, dir, user := r.PathValue("op"), r.PostForm.Get("path"), r.PostForm.Get("user")
+		name, to := r.PostForm.Get("name"), strings.TrimSpace(r.PostForm.Get("to"))
+		done := map[string]string{"mkdir": "files.made", "rename": "files.renamed", "delete": "files.deleted", "rename-open": "", "list": ""}
+		toast, known := done[op]
+		if !known {
+			http.NotFound(w, r)
+			return
+		}
+		var err error
+		if toast != "" {
+			err = hv.ui2FilesUse(ctx, user, func(session *fileSession) error {
+				return ui2FilesApply(session.Client, op, dir, name, to)
+			})
+		}
+		page := hv.ui2FilesOf(r, ctx, dir, user)
+		if op == "rename-open" || op == "rename" && err != nil {
+			page.Rename = name
+		}
+		switch {
+		case err != nil:
+			hv.render(w, r, ui2.FilesSection(page), ui2.Toast(hv.ui2ErrorText(r, err), true))
+		case toast != "":
+			hv.render(w, r, ui2.FilesSection(page), ui2.Toast(hv.ui2T(r, toast), false))
+		default:
+			hv.render(w, r, ui2.FilesSection(page))
+		}
+	})
+}
+
+func ui2FilesApply(client *sftp.Client, op, dir, name, to string) error {
+	if !path.IsAbs(dir) {
+		return errUI2FilesName
+	}
+	if op == "mkdir" {
+		name = strings.TrimSpace(name)
+	}
+	if !ui2FilesNameValid(name) {
+		return errUI2FilesName
+	}
+	at := path.Join(dir, name)
+	switch op {
+	case "mkdir":
+		if _, err := client.Lstat(at); err == nil {
+			return errUI2FilesTaken
+		}
+		return client.Mkdir(at)
+	case "rename":
+		if !ui2FilesNameValid(to) {
+			return errUI2FilesName
+		}
+		if to == name {
+			return nil
+		}
+		if _, err := client.Lstat(path.Join(dir, to)); err == nil {
+			return errUI2FilesTaken
+		}
+		return client.Rename(at, path.Join(dir, to))
+	case "delete":
+		return client.RemoveAll(at)
+	}
+	return errUI2UnknownAction
+}
+
+// ui2FilesNameValid reports whether name is one part of a path.
+func ui2FilesNameValid(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
+}
+
+// ui2FilesTransfer opens a session of its own, so that a long copy neither
+// ends with the page's session nor slows it down.
+func (hv *Hypervisor) ui2FilesTransfer(w http.ResponseWriter, r *http.Request, user string) (*fileSession, bool) {
+	ctx, ok := hv.ui2VisorCtx(w, r)
+	if !ok {
+		return nil, false
+	}
+	err := error(errUI2FilesAsleep)
+	if ctx.rec == nil {
+		var session *fileSession
+		if session, err = hv.fileSessionOpen(ui2FilesKey(ctx, user)); err == nil {
+			context.AfterFunc(r.Context(), func() { _ = session.Close() }) //nolint:errcheck
+			return session, true
+		}
+	}
+	http.Error(w, hv.ui2ErrorText(r, err), http.StatusBadGateway)
+	return nil, false
+}
+
+// ui2FilesDownload sends a file as it is and a folder as a zip file.
+func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
+	session, ok := hv.ui2FilesTransfer(w, r, r.URL.Query().Get("user"))
+	if !ok {
+		return
+	}
+	defer session.Close() //nolint:errcheck
+	from := path.Clean(r.URL.Query().Get("path"))
+	stat, err := session.Stat(from)
+	if err != nil || !path.IsAbs(from) {
+		http.Error(w, hv.ui2ErrorText(r, errors.Join(err)), http.StatusNotFound)
+		return
+	}
+	name := path.Base(from)
+	if name == "/" {
+		name = "files"
+	}
+	header := w.Header()
+	header.Set("Cache-Control", "no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Content-Type", "application/octet-stream")
+	if stat.IsDir() {
+		header.Set("Content-Type", "application/zip")
+		header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
+		if err := ui2FilesZip(w, session.Client, from, name); err != nil {
+			hv.logger.WithError(err).Info("A folder was not sent completely.")
+			panic(http.ErrAbortHandler) // the browser then shows a failed download
+		}
+		return
+	}
+	if !stat.Mode().IsRegular() {
+		http.Error(w, hv.ui2T(r, "files.not-a-file"), http.StatusBadRequest)
+		return
+	}
+	file, err := session.Open(from)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	defer file.Close() //nolint:errcheck
+	header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	// Files in /proc have content and the size 0.
+	if size := stat.Size(); size > 0 {
+		header.Set("Content-Length", strconv.FormatInt(size, 10))
+		_, err = io.Copy(w, io.LimitReader(file, size))
+	} else {
+		_, err = io.Copy(w, file)
+	}
+	if err != nil {
+		hv.logger.WithError(err).Info("A file was not sent completely.")
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// ui2FilesZip writes the folder from, without following links. What cannot be
+// read is left out and named in a file of its own.
+func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string) error {
+	archive := zip.NewWriter(w)
+	var unread []string
+	for walk := client.Walk(from); walk.Step(); {
+		at, stat := walk.Path(), walk.Stat()
+		if walk.Err() != nil {
+			unread = append(unread, at+": "+walk.Err().Error())
+			continue
+		}
+		if !stat.IsDir() && !stat.Mode().IsRegular() {
+			continue
+		}
+		header := &zip.FileHeader{Name: path.Join(name, strings.TrimPrefix(at, from)), Method: zip.Deflate, Modified: stat.ModTime()}
+		header.SetMode(stat.Mode())
+		if stat.IsDir() {
+			header.Name += "/"
+			if _, err := archive.CreateHeader(header); err != nil {
+				return err
+			}
+			continue
+		}
+		file, err := client.Open(at)
+		if err != nil {
+			unread = append(unread, at+": "+err.Error())
+			continue
+		}
+		entry, err := archive.CreateHeader(header)
+		if err == nil {
+			_, err = io.Copy(entry, file)
+		}
+		_ = file.Close() //nolint:errcheck
+		if err != nil {
+			return err
+		}
+	}
+	if len(unread) > 0 {
+		entry, err := archive.Create(path.Join(name, "NOT-INCLUDED.txt"))
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(entry, strings.Join(unread, "\n")+"\n"); err != nil {
+			return err
+		}
+	}
+	return archive.Close()
+}
+
+// ui2FilesUpload writes the files of the form as they arrive. The fields
+// path, user and replace come before them.
+func (hv *Hypervisor) ui2FilesUpload(w http.ResponseWriter, r *http.Request) {
+	form, err := r.MultipartReader()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ctx, ok := hv.ui2VisorCtx(w, r)
+	if !ok {
+		return
+	}
+	fields := map[string]string{}
+	written, err := hv.ui2FilesReceive(ctx, r, form, fields)
+	page := hv.ui2FilesOf(r, ctx, fields["path"], fields["user"])
+	switch {
+	case err != nil:
+		hv.render(w, r, ui2.FilesSection(page), ui2.Toast(hv.ui2ErrorText(r, err), true))
+	case written == 0:
+		hv.render(w, r, ui2.FilesSection(page), ui2.Toast(hv.ui2ErrorText(r, errUI2NothingChosen), true))
+	default:
+		hv.render(w, r, ui2.FilesSection(page), ui2.Toast(hv.ui2T(r, "files.uploaded", "count", strconv.Itoa(written)), false))
+	}
+}
+
+func (hv *Hypervisor) ui2FilesReceive(ctx *httpCtx, r *http.Request, form *multipart.Reader, fields map[string]string) (int, error) {
+	if ctx.rec != nil {
+		return 0, errUI2FilesAsleep
+	}
+	var session *fileSession
+	written := 0
+	for {
+		part, err := form.NextPart()
+		if errors.Is(err, io.EOF) {
+			return written, nil
+		}
+		if err != nil {
+			return written, err
+		}
+		if part.FileName() == "" {
+			if part.FormName() != "file" {
+				value, err := io.ReadAll(io.LimitReader(part, 8<<10))
+				if err != nil {
+					return written, err
+				}
+				fields[part.FormName()] = string(value)
+			}
+			continue
+		}
+		if session == nil {
+			if session, err = hv.fileSessionOpen(ui2FilesKey(ctx, fields["user"])); err != nil {
+				return written, err
+			}
+			defer session.Close()                                          //nolint:errcheck
+			context.AfterFunc(r.Context(), func() { _ = session.Close() }) //nolint:errcheck
+		}
+		if err := ui2FilesWrite(session.Client, fields["path"], part.FileName(), fields["replace"] != "", part); err != nil {
+			return written, err
+		}
+		written++
+	}
+}
+
+// ui2FilesWrite writes to a file beside the final one and renames it, so that
+// an upload that is cut off leaves an existing file as it was.
+func ui2FilesWrite(client *sftp.Client, dir, name string, replace bool, content io.Reader) error {
+	if !path.IsAbs(dir) || !ui2FilesNameValid(name) {
+		return errUI2FilesName
+	}
+	at := path.Join(dir, name)
+	existing, err := client.Lstat(at)
+	if err == nil && (!replace || !existing.Mode().IsRegular()) {
+		return errUI2FilesTaken
+	}
+	partial := path.Join(dir, "."+name+".skywire-part")
+	file, err := client.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	if err != nil {
+		return err
+	}
+	_, err = file.ReadFrom(content)
+	err = errors.Join(err, file.Close())
+	if err == nil && existing != nil {
+		err = client.Chmod(partial, existing.Mode().Perm())
+	}
+	if err == nil && existing != nil {
+		if err = client.PosixRename(partial, at); err != nil {
+			err = errors.Join(client.Remove(at), client.Rename(partial, at))
+		}
+	} else if err == nil {
+		err = client.Rename(partial, at)
+	}
+	if err != nil {
+		_ = client.Remove(partial) //nolint:errcheck
+	}
+	return err
+}

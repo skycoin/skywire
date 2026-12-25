@@ -77,6 +77,15 @@ function ui2EmbedHref(href) {
 		if (e.detail.verb !== 'get' && token) e.detail.headers['X-CSRF-Token'] = token;
 	});
 
+	// The upload of the Files tab shows how far it is.
+	document.addEventListener('htmx:xhr:progress', function (e) {
+		var bar = e.target.matches && e.target.matches('[data-files-upload]') && e.target.querySelector('progress');
+		if (!bar || !e.detail.lengthComputable) return;
+		bar.hidden = false;
+		bar.max = e.detail.total;
+		bar.value = e.detail.loaded;
+	});
+
 	document.addEventListener('htmx:oobAfterSwap', function (e) {
 		if (e.detail.target && e.detail.target.id === 'toast') arm();
 	});

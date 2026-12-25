@@ -72,6 +72,7 @@ func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 		hv.ui2MailRoutes(r)
 		hv.ui2ChatRoutes(r)
 		hv.ui2TerminalRoutes(r)
+		hv.ui2FilesRoutes(r)
 		hv.ui2WalletRoutes(r)
 		hv.ui2InfoRoutes(r)
 		hv.ui2UptimeRoutes(r)
@@ -207,7 +208,7 @@ func (hv *Hypervisor) ui2Auth(next http.Handler) http.Handler {
 // ui2Ctx is the request context with the page settings the templates read.
 func (hv *Hypervisor) ui2Ctx(r *http.Request) context.Context {
 	p := ui2.Page{Base: ui2.BaseFor(r.URL.Path), HVPK: hv.c.PK.Hex(), TPViz: hv.tpvizServer != nil,
-		Embed: ui2EmbedRequested(r), Wasm: ui2HypervisorWasm}
+		Embed: ui2EmbedRequested(r), Wasm: ui2HypervisorWasm, Files: ui2FilesIncluded}
 	if hv.visor != nil {
 		p.CallPK = p.HVPK
 	}
@@ -304,6 +305,10 @@ const (
 	errUI2NothingToForward = ui2Err("nothing to forward")
 	errUI2NoAppChosen      = ui2Err("no app chosen")
 	errUI2PtyFsMountNoDir  = ui2Err("pty fs mount needs a dir")
+	errUI2FilesNotServed   = ui2Err("this visor does not serve its files")
+	errUI2FilesName        = ui2Err("that is not a name for a file or folder")
+	errUI2FilesTaken       = ui2Err("something with that name is already there")
+	errUI2FilesAsleep      = ui2Err("the visor is not connected")
 )
 
 // ui2ErrorKeys are the translation keys of the errors the ui2 handlers make.
@@ -318,6 +323,10 @@ var ui2ErrorKeys = []struct {
 	{errUI2NothingToForward, "ui2.errors.nothing-to-forward"},
 	{errUI2NoAppChosen, "ui2.errors.no-app-chosen"},
 	{errUI2PtyFsMountNoDir, "ui2.errors.pty-fs-mount-no-dir"},
+	{errUI2FilesNotServed, "files.not-served"},
+	{errUI2FilesName, "files.bad-name"},
+	{errUI2FilesTaken, "files.taken"},
+	{errUI2FilesAsleep, "files.asleep"},
 	{visorapi.ErrPtyFsMountDirTaken, "ui2.errors.pty-fs-mount-dir-taken"},
 	{ui2.ErrBadReplyReference, "ui2.errors.bad-reply"},
 }

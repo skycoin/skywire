@@ -19,7 +19,9 @@ func renderPage(t *testing.T, p Page, render func(context.Context, *strings.Buil
 // TestVisorTabsMoreMenu checks the More menu a tab row overflows into: a
 // menu button with its aria state and one hidden item for every tab.
 func TestVisorTabsMoreMenu(t *testing.T) {
-	out := renderEN(t, VisorLayout("pk", "chat"))
+	render := func(ctx context.Context, b *strings.Builder) error { return VisorLayout("pk", "chat").Render(ctx, b) }
+	require.NotContains(t, renderPage(t, Page{}, render), `data-tab="files"`)
+	out := renderPage(t, Page{Files: true}, render)
 	require.Contains(t, out, `<div class="tab-more" data-tab-more hidden>`)
 	require.Contains(t, out, `aria-haspopup="menu" aria-expanded="false" aria-controls="tab-more-menu"`)
 	require.Contains(t, out, `id="tab-more-menu" role="menu" aria-label="More pages" hidden`)
