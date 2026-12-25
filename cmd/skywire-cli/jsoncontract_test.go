@@ -52,6 +52,7 @@ var streamingCommands = map[string]string{
 	"commands/hv/probe.go":                          "streams CDP events as they arrive, unbounded",
 	"commands/hv/bidi.go":                           "streams BiDi events as they arrive, and hv drive is a control server, not a command that returns a value",
 	"commands/dmsg/curl.go":                         "writes the fetched body, which is the point",
+	"commands/rsync/rsync.go":                       "prints what rsync prints; scripts read that format, chosen with rsync's own flags",
 	"commands/dmsg/iperf.go":                        "a throughput meter; prints intervals as they elapse",
 	"commands/dmsg/probe.go":                        "prints per-port progress while probing",
 	"commands/got/got.go":                           "an HTTP client; writes the response body",
