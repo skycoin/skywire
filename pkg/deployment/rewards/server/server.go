@@ -1849,15 +1849,6 @@ func buildRouter() http.Handler {
 	return logRequests(httputil.Recoverer(r1))
 }
 
-// BuildHandler builds and returns the reward system's HTTP handler
-// without starting any servers. The visor can mount this handler on
-// its own port 80 router for integrated DMSG/skynet access.
-//
-// Call SetConfig before BuildHandler to configure the reward system.
-func BuildHandler() http.Handler {
-	return buildRouter()
-}
-
 // serveStandalone starts HTTP and DMSG listeners. Called by the CLI command.
 func serveStandalone(h http.Handler, bindAddr string) {
 	log := logging.MustGetLogger("dmsghttp")

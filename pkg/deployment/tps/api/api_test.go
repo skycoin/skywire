@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-playground/validator/v10"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -24,7 +23,7 @@ import (
 )
 
 func testAPI() *API {
-	return &API{validator: validator.New(), logger: logging.MustGetLogger("tps_test")}
+	return &API{logger: logging.MustGetLogger("tps_test")}
 }
 
 // decodeErr extracts the {"error": ...} body written by the error helpers.
@@ -60,6 +59,7 @@ func TestAddTransport_Rejects(t *testing.T) {
 	}{
 		{"malformed json", `{`, ""},
 		{"missing to", fmt.Sprintf(`{"from":"%s","type":"stcpr"}`, pkA.Hex()), ""},
+		{"missing from", fmt.Sprintf(`{"to":"%s","type":"stcpr"}`, pkA.Hex()), "from, to and type are required"},
 		{"missing type", fmt.Sprintf(`{"from":"%s","to":"%s"}`, pkA.Hex(), pkB.Hex()), ""},
 		{"unknown field", fmt.Sprintf(`{"from":"%s","to":"%s","type":"stcpr","x":1}`, pkA.Hex(), pkB.Hex()), ""},
 		// from == to must be rejected BEFORE any dmsg dial (regression guard for

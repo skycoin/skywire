@@ -277,26 +277,6 @@ func (vm *reattachVisor) rcvCountFrom(peer cipher.PubKey) int {
 	return len(vm.rcv[peer])
 }
 
-// rcvBodiesFrom returns a snapshot copy of every body vm has observed
-// from peer. Returns a fresh slice so the caller can compare without
-// holding rcvMu.
-//
-// compare received-body content (vs the current Test*'s count-only
-// assertions); dropping here would force the next test to re-add it.
-//
-//nolint:unused // retained for follow-up reattach scenarios that
-func (vm *reattachVisor) rcvBodiesFrom(peer cipher.PubKey) [][]byte {
-	vm.rcvMu.Lock()
-	defer vm.rcvMu.Unlock()
-	out := make([][]byte, len(vm.rcv[peer]))
-	for i, b := range vm.rcv[peer] {
-		c := make([]byte, len(b))
-		copy(c, b)
-		out[i] = c
-	}
-	return out
-}
-
 // TestPeerSubMissesPreAttachPublish is the foundational scenario:
 // publisher publishes a leaf BEFORE any subscriber has attached.
 // Subscriber attaches afterwards. With today's Subscriber.Connect

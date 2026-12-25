@@ -27,16 +27,6 @@ func NewClientEmbedded(cfg ClientConfig) *Client {
 	return c
 }
 
-// TunReady reports whether the tunnel device exists — it flips once the
-// server handshake assigned an address and the TUN (on js, the netstack) came
-// up, which is the earliest NetstackDial can succeed. Embedders poll it to
-// learn when a launched session is usable.
-func (c *Client) TunReady() bool {
-	c.tunMu.Lock()
-	defer c.tunMu.Unlock()
-	return c.tunCreated
-}
-
 // ServeConn runs a single VPN session over an already-dialed connection to
 // the vpn-server. It blocks until the session ends (server close, conn
 // failure, or Close). The TUN persists across calls so an embedder may

@@ -5,8 +5,6 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/go-playground/validator/v10"
-
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/deployment/tps/config"
@@ -23,9 +21,8 @@ import (
 // It implements a net/http.Handler.
 type API struct {
 	http.Handler
-	dmsgC     *dmsg.Client
-	logger    *logging.Logger
-	validator *validator.Validate
+	dmsgC  *dmsg.Client
+	logger *logging.Logger
 }
 
 // New constructs a new API instance.
@@ -33,8 +30,7 @@ func New(log *logging.Logger, conf config.Config) *API {
 	if log == nil {
 		log = logging.NewMasterLogger().PackageLogger("transport_setup")
 	}
-	v := validator.New()
-	api := &API{logger: log, validator: v}
+	api := &API{logger: log}
 	api.dmsgC = setupDmsgC(conf, log)
 
 	r := httputil.NewRouter()

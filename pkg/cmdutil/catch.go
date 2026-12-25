@@ -3,10 +3,7 @@ package cmdutil
 
 import (
 	"fmt"
-	"os"
 	"strings"
-
-	"github.com/skycoin/skywire/pkg/logging"
 )
 
 // Catch panics on any non-nil error.
@@ -23,16 +20,6 @@ func CatchWithMsg(msg string, v ...any) {
 			}
 			msg = strings.TrimSuffix(strings.TrimSpace(msg), ":")
 			panic(fmt.Errorf("%s: %v", msg, err))
-		}
-	}
-}
-
-// CatchWithLog calls Fatal() on any non-nil error.
-func CatchWithLog(log logging.FieldLogger, msg string, v ...any) {
-	for _, val := range v {
-		if err, ok := val.(error); ok && err != nil {
-			log.WithError(err).Fatal(msg)
-			os.Exit(1)
 		}
 	}
 }

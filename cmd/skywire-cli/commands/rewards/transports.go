@@ -616,19 +616,6 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 	return out, confirmed, nil
 }
 
-// minUint64 is the receiver-side anti-inflation cap previously used in
-// fetchTransportBandwidthFromTPD's both-reported branch. Retained so
-// the restore on v1.3.63 minimum is a single-line diff at the call
-// site. Marked unused-ok until then.
-//
-//nolint:unused
-func minUint64(a, b uint64) uint64 {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // formatBytes converts bytes to a human-readable string
 func formatBytes(b uint64) string {
 	const unit = 1024

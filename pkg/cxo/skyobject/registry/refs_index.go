@@ -12,13 +12,6 @@ func (r refsIndex) addElementToIndex(re *refsElement) {
 	r[re.Hash] = append(r[re.Hash], re)
 }
 
-// delete all elements from the index by given hash
-func (r refsIndex) delFromIndex(hash cipher.SHA256) (res []*refsElement) { //nolint:unused
-	res = r[hash]
-	delete(r, hash)
-	return
-}
-
 // delete a particular element from the index
 func (r refsIndex) delElementFromIndex(re *refsElement) {
 

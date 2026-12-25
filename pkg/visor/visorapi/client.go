@@ -105,35 +105,6 @@ func NewRPCClient(log logging.FieldLogger, conn io.ReadWriteCloser, prefix strin
 	}
 }
 
-// NewProxyRPCClient wraps a local rpc.Client connection so that
-// every Call against the returned API is transparently routed to a
-// remote visor via the local visor's TransportRPCCall method.
-//
-// Use case: `skywire cli visor info --rpc skynet://<pk>` — the CLI
-// dials the LOCAL visor as usual, but every typed method (Summary,
-// Health, Overview, ...) gets dispatched on the remote visor
-// identified by remotePK. Auth: the local visor's PK must be in
-// the remote's hypervisor or dmsgpty whitelist (TransportRPCServer
-// enforces this on the receiving side).
-//
-// Limitation: methods with structured Go args (AddTransport,
-// SetMinHops, etc.) don't currently survive the TransportRPCCall
-// JSON-bytes wire format. No-arg query methods (the bulk of what
-// the CLI does) work directly.
-func NewProxyRPCClient(log logging.FieldLogger, conn io.ReadWriteCloser, prefix string, timeout time.Duration, remotePK cipher.PubKey) API {
-	if log == nil {
-		log = logging.MustGetLogger("visor_rpc_client_proxy")
-	}
-	return &rpcClient{
-		log:         log,
-		timeout:     timeout,
-		conn:        conn,
-		client:      rpc.NewClient(conn),
-		prefix:      prefix,
-		proxyTarget: &remotePK,
-	}
-}
-
 // Close closes the RPC client connection.
 func (rc *rpcClient) Close() error {
 	if rc.client != nil {

@@ -22,9 +22,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-
-	"github.com/skycoin/skywire/pkg/cipher"
-	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
 // execStreamHostHeader is the Host: value. The peer is addressed by the dmsg
@@ -177,47 +174,4 @@ func openExecStreamSubsystem(conn net.Conn) error {
 		return fmt.Errorf("remote dmsgpty-host has no exec-stream subsystem (older binary?): %w", err)
 	}
 	return nil
-}
-
-// ExecStreamDmsg runs a command on rPK over the dmsg overlay, streaming its
-// output to stdout/stderr as it is produced.
-func ExecStreamDmsg(
-	ctx context.Context,
-	dmsgC *dmsg.Client,
-	rPK cipher.PubKey,
-	rPort uint16,
-	req ExecStreamReq,
-	stdout, stderr io.Writer,
-) (*ExecStreamResult, error) {
-	stream, err := dmsgC.DialStream(ctx, dmsg.Addr{PK: rPK, Port: rPort})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = stream.Close() }() //nolint:errcheck
-	if err := openExecStreamSubsystem(stream); err != nil {
-		return nil, err
-	}
-	return runExecStream(ctx, stream, req, stdout, stderr)
-}
-
-// ExecStreamTCP is the direct-TCP equivalent, for hosts reachable on
-// Dmsgpty.SshListen without going over the overlay.
-func ExecStreamTCP(
-	ctx context.Context,
-	addr string,
-	localPK cipher.PubKey,
-	localSK cipher.SecKey,
-	rPK cipher.PubKey,
-	req ExecStreamReq,
-	stdout, stderr io.Writer,
-) (*ExecStreamResult, error) {
-	conn, err := dialNoiseTCP(ctx, addr, localPK, localSK, rPK)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = conn.Close() }() //nolint:errcheck
-	if err := openExecStreamSubsystem(conn); err != nil {
-		return nil, err
-	}
-	return runExecStream(ctx, conn, req, stdout, stderr)
 }

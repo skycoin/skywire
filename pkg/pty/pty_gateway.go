@@ -48,11 +48,6 @@ type LocalPtyGateway struct {
 	runAs *runAs
 }
 
-// NewPtyGateway creates a new gateway to a local pty.
-func NewPtyGateway(ses *Pty) PtyGateway {
-	return &LocalPtyGateway{ses: ses}
-}
-
 // Stop stops the local pty.
 func (g *LocalPtyGateway) Stop(_, _ *struct{}) error {
 	return g.ses.Stop()
@@ -109,11 +104,6 @@ func (g *ProxiedPtyGateway) SetPtySize(size *WinSize, _ *struct{}) error {
 // ProxiedPtyGateway is an RPC gateway for a remote pty.
 type ProxiedPtyGateway struct {
 	ptyC *PtyClient
-}
-
-// NewProxyGateway creates a new pty-proxy gateway
-func NewProxyGateway(ptyC *PtyClient) PtyGateway {
-	return &ProxiedPtyGateway{ptyC: ptyC}
 }
 
 // Start starts the remote pty.

@@ -20,10 +20,6 @@ func (logger *MasterLogger) Slog() *slog.Logger {
 	return slog.New(&Handler{e: logger.entry()})
 }
 
-// NewSlog returns a *slog.Logger for module on the master logger, the slog
-// counterpart of MustGetLogger.
-func NewSlog(module string) *slog.Logger { return MustGetLogger(module).Slog() }
-
 // Handler is a slog.Handler that renders records exactly as the rest of the
 // logger's entries are rendered and fires the same hooks.
 type Handler struct {

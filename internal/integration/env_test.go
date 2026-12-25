@@ -6,7 +6,6 @@
 package integration_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -372,16 +371,6 @@ func (env *TestEnv) VisorPK(visor string) (string, error) {
 	return env.ExecJSONReturnString(cmd)
 }
 
-func (env *TestEnv) VisorHVPK(visor string) ([]string, error) {
-	cmd := fmt.Sprintf("/release/skywire cli visor --rpc %v:3435 hvpk --json", visor)
-	return env.ExecJSONReturnSlice(cmd)
-}
-
-func (env *TestEnv) VisorCHVPK(visor string) ([]string, error) {
-	cmd := fmt.Sprintf("/release/skywire cli visor --rpc %v:3435 chvpk --json", visor)
-	return env.ExecJSONReturnSlice(cmd)
-}
-
 func (env *TestEnv) VisorRouteLsRules(visor string) ([]RouteRule, error) {
 	var rules []RouteRule
 	cmd := fmt.Sprintf("/release/skywire cli route --rpc %v:3435 --json", visor)
@@ -392,55 +381,6 @@ func (env *TestEnv) VisorRouteLsRules(visor string) ([]RouteRule, error) {
 		return []RouteRule{}, nil
 	}
 	return rules, nil
-}
-
-func (env *TestEnv) VisorRouteRule(visor string, routeID routing.RouteID) (*RouteRule, error) {
-	var rules []RouteRule
-	cmd := fmt.Sprintf("/release/skywire cli route --rpc %v:3435 rule %v --json", visor, routeID)
-	if err := env.ExecJSON(cmd, &rules); err != nil {
-		return nil, err
-	}
-	return &rules[0], nil
-}
-
-func (env *TestEnv) VisorRouteAddAppRule(visor, routeID, localPK, localPort, remotePK, remotePort string) (*RouteKey, error) {
-	cmd := fmt.Sprintf("/release/skywire cli route --rpc %v:3435 add-rule app %v %v %v %v %v --json", visor, routeID, localPK, localPort, remotePK, remotePort)
-	return env.visorRouteAddRule(cmd)
-}
-
-func (env *TestEnv) VisorRouteAddFwdRule(visor, routeID, nextRouteID, nextTpID, localPK, localPort, remotePK, remotePort string) (*RouteKey, error) {
-	cmd := fmt.Sprintf("/release/skywire cli route --rpc %v:3435 add-rule fwd %v %v %v %v %v %v %v --json", visor, routeID, nextRouteID, nextTpID, localPK, localPort, remotePK, remotePort)
-	return env.visorRouteAddRule(cmd)
-}
-
-func (env *TestEnv) VisorRouteAddIntFwdRule(visor, routeID, nextRouteID, nextTpID string) (*RouteKey, error) {
-	cmd := fmt.Sprintf("/release/skywire cli route --rpc %v:3435 add-rule intfwd %v %v %v --json", visor, routeID, nextRouteID, nextTpID)
-	return env.visorRouteAddRule(cmd)
-}
-
-func (env *TestEnv) visorRouteAddRule(cmd string) (*RouteKey, error) {
-	var key RouteKey
-	if err := env.ExecJSON(cmd, &key); err != nil {
-		return nil, err
-	}
-	return &key, nil
-}
-
-func (env *TestEnv) VisorRouteRmRule(visor string, routeID routing.RouteID) (string, error) {
-	cmd := fmt.Sprintf("/release/skywire cli route --rpc %v:3435 rm-rule %v --json", visor, routeID)
-	return env.ExecJSONReturnString(cmd)
-}
-
-// Halt/Start require container lifecycle management; tested via TestEnv_ContainerRestart.
-func (env *TestEnv) VisorHalt(visor string) (string, error) {
-	cmd := fmt.Sprintf("/release/skywire cli visor --rpc %v:3435 halt --json", visor)
-	return env.ExecJSONReturnString(cmd)
-}
-
-// Halt/Start require container lifecycle management; tested via TestEnv_ContainerRestart.
-func (env *TestEnv) VisorStart(visor string) (string, error) {
-	cmd := fmt.Sprintf("/release/skywire cli visor --rpc %v:3435 start --json", visor)
-	return env.ExecJSONReturnString(cmd)
 }
 
 func (env *TestEnv) VisorTpType(visor string) ([]tptypes.Type, error) {
@@ -1201,16 +1141,6 @@ func (env *TestEnv) AddDefaultTransports(routerVisor string, skychatNodes []stri
 	return env
 }
 
-func (env *TestEnv) AddTransports(routerVisor string, visors []string, tpType tptypes.Type) *TestEnv {
-	for _, v := range visors {
-		if _, err := env.VisorTpAdd(v, env.visorPKs[routerVisor], tpType); err != nil {
-			panic(err)
-		}
-	}
-
-	return env
-}
-
 // RemoveAllTransports removes all transports from the specified visors.
 // This should be called before restarting visors to clean up stale TPD entries.
 func (env *TestEnv) RemoveAllTransports(visors ...string) error {
@@ -1706,120 +1636,6 @@ func getTailLines(s string, n int) string {
 		return s
 	}
 	return strings.Join(lines[len(lines)-n:], "\n")
-}
-
-// WaitForVisorLog waits for a specific log line to appear in visor logs
-func (env *TestEnv) WaitForVisorLog(visor, pattern string, timeout time.Duration) error {
-	env.logger.Infof("[WAIT] Waiting for '%s' in %s logs (timeout: %v)", pattern, visor, timeout)
-
-	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-
-	for time.Now().Before(deadline) {
-		<-ticker.C
-		// Get recent logs from the container
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		opts := container.LogsOptions{
-			ShowStdout: true,
-			ShowStderr: true,
-			Tail:       "100",
-		}
-
-		c, ok := env.containers[visor]
-		if !ok {
-			cancel()
-			return fmt.Errorf("container %s not found", visor)
-		}
-
-		logs, err := env.cli.ContainerLogs(ctx, c.ID, opts)
-		cancel()
-		if err != nil {
-			continue
-		}
-
-		scanner := bufio.NewScanner(logs)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.Contains(line, pattern) {
-				env.logger.Infof("[WAIT] ✓ Found: %s", line)
-				logs.Close() //nolint:errcheck,gosec
-				return nil
-			}
-		}
-		logs.Close() //nolint:errcheck,gosec
-	}
-
-	return fmt.Errorf("timeout waiting for '%s' in %s logs", pattern, visor)
-}
-
-// DumpVisorLogs dumps recent visor logs to test output
-func (env *TestEnv) DumpVisorLogs(t *testing.T, visor string, tail int) {
-	t.Logf("=== %s LOGS (last %d lines) ===", visor, tail)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	c, ok := env.containers[visor]
-	if !ok {
-		t.Logf("Container %s not found", visor)
-		return
-	}
-
-	opts := container.LogsOptions{
-		ShowStdout: true,
-		ShowStderr: true,
-		Tail:       fmt.Sprintf("%d", tail),
-	}
-
-	logs, err := env.cli.ContainerLogs(ctx, c.ID, opts)
-	if err != nil {
-		t.Logf("Failed to get logs: %v", err)
-		return
-	}
-	defer func() { logs.Close() }() //nolint:errcheck,gosec
-
-	scanner := bufio.NewScanner(logs)
-	for scanner.Scan() {
-		t.Logf("  %s", scanner.Text())
-	}
-	t.Log("=== END LOGS ===")
-}
-
-// StreamVisorLogs streams visor logs to test output in real-time
-func (env *TestEnv) StreamVisorLogs(t *testing.T, visor string, done <-chan struct{}) {
-	ctx := context.Background()
-
-	c, ok := env.containers[visor]
-	if !ok {
-		t.Logf("Container %s not found", visor)
-		return
-	}
-
-	opts := container.LogsOptions{
-		ShowStdout: true,
-		ShowStderr: true,
-		Follow:     true,
-	}
-
-	logs, err := env.cli.ContainerLogs(ctx, c.ID, opts)
-	if err != nil {
-		t.Logf("Failed to stream logs: %v", err)
-		return
-	}
-
-	go func() {
-		defer logs.Close() //nolint:errcheck,gosec
-		scanner := bufio.NewScanner(logs)
-		for scanner.Scan() {
-			select {
-			case <-done:
-				return
-			default:
-				t.Logf("[%s] %s", visor, scanner.Text())
-			}
-		}
-	}()
 }
 
 // TPDEntry represents a transport entry from transport discovery

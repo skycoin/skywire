@@ -51,11 +51,6 @@ func PrintFatalRPCError(cmdFlags *pflag.FlagSet, err error) {
 	PrintFatalError(cmdFlags, rpcError(err))
 }
 
-// PrintRPCError prints nonfatal RPC errors for skywire-cli commands packages
-func PrintRPCError(cmdFlags *pflag.FlagSet, err error) {
-	PrintError(cmdFlags, rpcError(err))
-}
-
 // rpcError keeps a refusal the visor sent as it is, and explains any other
 // failure as the visor being unreachable or too old for the call.
 func rpcError(err error) error {

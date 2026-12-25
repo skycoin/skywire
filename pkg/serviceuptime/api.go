@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"time"
-
-	"github.com/skycoin/skywire/pkg/httputil"
 )
 
 // CurrentSessionHandler serves GET /uptime/now → JSON SessionRecord.
@@ -87,24 +85,6 @@ func DatesHandler(store *Store) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, dates)
 	}
-}
-
-// RegisterRoutes mounts all /uptime/* routes on r. TPD, AR, RF and UT
-// call this from their api.New constructor.
-func RegisterRoutes(r *httputil.Router, recorder *Recorder) {
-	r.Get("/uptime/now", CurrentSessionHandler(recorder))
-	r.Get("/uptime/sessions", SessionsHandler(recorder.Store()))
-	r.Get("/uptime/timeline", TimelineHandler(recorder.Store()))
-	r.Get("/uptime/dates", DatesHandler(recorder.Store()))
-}
-
-// RegisterReadOnlyRoutes mounts the read endpoints minus /uptime/now,
-// for callers with a Store but no live Recorder (e.g. an inspector
-// tool reading a copied bbolt file).
-func RegisterReadOnlyRoutes(r *httputil.Router, store *Store) {
-	r.Get("/uptime/sessions", SessionsHandler(store))
-	r.Get("/uptime/timeline", TimelineHandler(store))
-	r.Get("/uptime/dates", DatesHandler(store))
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

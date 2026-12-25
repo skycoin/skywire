@@ -10,12 +10,6 @@ import (
 
 const testFileName = "test.db.go.ignore"
 
-func testShouldNotPanic(t *testing.T) { //nolint:unused
-	if pc := recover(); pc != nil {
-		t.Error("unexpected panic:", pc)
-	}
-}
-
 func testDriveDS(t *testing.T) (ds data.CXDS) {
 	var err error
 	if ds, err = NewDriveCXDS(testFileName); err != nil {

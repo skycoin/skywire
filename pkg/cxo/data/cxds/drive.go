@@ -745,12 +745,6 @@ func (d *driveCXDS) Close() (err error) {
 	return d.b.Close() //nolint:errcheck,gosec
 }
 
-func copySlice(in []byte) (got []byte) { //nolint:unused
-	got = make([]byte, len(in))
-	copy(got, in)
-	return
-}
-
 // RunBatch opens one writable bbolt tx and exposes a CXDS view scoped
 // to it. Every Set/Get/Inc/Del invoked on the scoped handle runs
 // inside that single tx, so the cost of opening + committing the tx

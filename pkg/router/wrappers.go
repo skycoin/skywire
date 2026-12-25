@@ -92,12 +92,6 @@ func NewSetupNodeDialer() RouteGroupDialer {
 	return &setupNodeDialer{}
 }
 
-// NewSetupNodeDialerWithEmbedded returns a dialer that uses the embedded setup-node
-// when available, falling back to remote setup-nodes.
-func NewSetupNodeDialerWithEmbedded(embedded EmbeddedSetupNode) RouteGroupDialer {
-	return &setupNodeDialer{embeddedSetup: embedded}
-}
-
 // NewSetupNodeDialerFull returns a dialer with all capabilities:
 // embedded RSN, transport relay, DMSG fallback, and source-driven cascade.
 //

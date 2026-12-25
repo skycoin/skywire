@@ -3,6 +3,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -15,15 +16,15 @@ import (
 
 // TransportRequest specifies a transport between two nodes and its type
 type TransportRequest struct {
-	From cipher.PubKey `json:"from" validate:"required"`
-	To   cipher.PubKey `json:"to" validate:"required"`
-	Type string        `json:"type" validate:"required"`
+	From cipher.PubKey `json:"from"`
+	To   cipher.PubKey `json:"to"`
+	Type string        `json:"type"`
 }
 
 // UUIDRequest combines target visor and UUID of a transport there
 type UUIDRequest struct {
-	From cipher.PubKey `json:"from" validate:"required"`
-	ID   uuid.UUID     `json:"id" validate:"required"`
+	From cipher.PubKey `json:"from"`
+	ID   uuid.UUID     `json:"id"`
 }
 
 func (api *API) getTransportRequest(r *http.Request) (TransportRequest, error) {
@@ -33,8 +34,10 @@ func (api *API) getTransportRequest(r *http.Request) (TransportRequest, error) {
 	if err := decoder.Decode(&req); err != nil {
 		return TransportRequest{}, err
 	}
-	err := api.validator.Struct(&req)
-	return req, err
+	if req.From.Null() || req.To.Null() || req.Type == "" {
+		return TransportRequest{}, errors.New("from, to and type are required")
+	}
+	return req, nil
 }
 
 func (api *API) getUUIDRequest(r *http.Request) (UUIDRequest, error) {
@@ -44,8 +47,10 @@ func (api *API) getUUIDRequest(r *http.Request) (UUIDRequest, error) {
 	if err := decoder.Decode(&req); err != nil {
 		return UUIDRequest{}, err
 	}
-	err := api.validator.Struct(&req)
-	return req, err
+	if req.From.Null() || req.ID == uuid.Nil {
+		return UUIDRequest{}, errors.New("from and id are required")
+	}
+	return req, nil
 }
 
 func (api *API) addTransport(w http.ResponseWriter, r *http.Request) {

@@ -62,17 +62,6 @@ func NewWebTransportCertificate() (tls.Certificate, [32]byte, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}, sha256.Sum256(der), nil
 }
 
-// WebTransportTLSConfig builds a server *tls.Config for the WebTransport (HTTP/3)
-// listener presenting the given cert. No client certificate is requested — the
-// browser cannot present one; client PK auth is done in the dmsg Noise handshake.
-func WebTransportTLSConfig(cert tls.Certificate) *tls.Config {
-	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS13,
-		NextProtos:   []string{WebTransportNextProto},
-	}
-}
-
 // webTransportCertRotateEvery is how often a RotatingWebTransportCert moves on
 // to its next certificate: half the validity, so the one being served is never
 // close to expiring, and the next one — made a full period before it is served

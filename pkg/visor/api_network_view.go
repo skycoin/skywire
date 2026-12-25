@@ -11,7 +11,6 @@
 package visor
 
 import (
-	"fmt"
 	"sync"
 	"time"
 
@@ -93,13 +92,4 @@ func (v *Visor) networkViewFetch(service, path string) ([]byte, error) {
 		}
 	}
 	return v.FetchServiceData(service, path)
-}
-
-// formatNetworkViewError is a placeholder for richer error
-// reporting if multiple subsystems fail. Unused for now — callers
-// just see "service unreachable" via FetchServiceData.
-//
-//nolint:unused
-func formatNetworkViewError(err error) error {
-	return fmt.Errorf("network view aggregation failed: %w", err)
 }

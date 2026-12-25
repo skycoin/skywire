@@ -372,16 +372,6 @@ func (n *Node) TCP() (tcp *TCP) {
 	return n.tcp
 }
 
-// don't create TCP in background
-// returning nil, if the TCP doesn't
-// exist
-func (n *Node) getUDP() (u *UDP) { //nolint:unused
-	n.mx.Lock()
-	defer n.mx.Unlock()
-
-	return n.udp
-}
-
 // UDP returns UDP transport of the Node
 func (n *Node) UDP() (tcp *UDP) {
 
