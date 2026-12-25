@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
-## Unreleased
+## 1.3.138
 
 A remote port connected to a local one, under Reverse Proxy in the UI, is open
 again after a restart of the visor. Disconnect forgets it (#6784).
@@ -17,6 +17,19 @@ an empty key before (#6785).
 On Windows, the Info tab of the visor offers a newer release. Update now
 downloads the installer, checks it against the signed checksums, installs it
 and starts Skywire again (#6787).
+
+The contacts page shows the web address made from each contact's name, such as
+my-server.skynet, and says why a contact has none (#6780).
+
+Pairing refuses the visor's own key. Entering it left a request that waited for
+itself (#6781).
+
+The web terminal fits the part of a phone screen above the keyboard, so the
+prompt and the row of extra keys stay visible (#6782).
+
+`skywire cli pty start` sends the size of the terminal, so long commands wrap in
+the right place in the Android app. After it ends it no longer takes the first
+key of the next command (#6783).
 
 ## 1.3.137
 
