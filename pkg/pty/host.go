@@ -57,6 +57,8 @@ type Host struct {
 	keyAccess   map[cipher.PubKey]KeyAccess
 	// sftpChildArgv serves files as a key's user, see sftp_child.go.
 	sftpChildArgv []string
+	// rsyncChildArgv serves rsync, see rsync_subsystem.go.
+	rsyncChildArgv []string
 }
 
 // NewHost creates a new pty.Host with a given dmsg.Client and
@@ -463,6 +465,8 @@ func dmsgEndpoints(h *Host) (mux hostMux) {
 	mux.Handle(PtyURI, handlePty(h))                                    //nolint:errcheck,gosec
 	mux.HandleConn(SftpURI, handleSftp(h))                              //nolint:errcheck,gosec
 	mux.HandleConn(ExecStreamURI, handleExecStream(h))                  //nolint:errcheck,gosec
+	mux.HandleConn(RsyncURI, handleRsync(h))                            //nolint:errcheck,gosec
+	mux.HandleConn(RsyncURI+uriUserInfix+"*", handleRsync(h))           //nolint:errcheck,gosec
 	mux.Handle(PtyURI+uriUserInfix+"*", handlePty(h))                   //nolint:errcheck,gosec
 	mux.HandleConn(SftpURI+uriUserInfix+"*", handleSftp(h))             //nolint:errcheck,gosec
 	mux.HandleConn(ExecStreamURI+uriUserInfix+"*", handleExecStream(h)) //nolint:errcheck,gosec

@@ -19,6 +19,11 @@ directions. A copy to an existing folder goes into it. Downloading folders and
 wildcards needs this version on the other visor too. Ctrl-C also stops the copy
 when the output of the command goes to another program.
 
+`skywire cli rsync` copies files and folders to or from a visor and sends only what
+changed. With `--delete` it removes what the source no longer has. It is also an
+ordinary rsync, on one machine, over ssh or with an rsync server. The visor on the
+other side needs this version too.
+
 On Linux and macOS, the Info tab of the visor names a newer release and links to its
 notes. It has no button to install it.
 

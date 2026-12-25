@@ -3,6 +3,7 @@ package visor
 
 import (
 	"os"
+	"runtime"
 
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -25,6 +26,16 @@ func ptySftpChildCommand() []string {
 		return nil
 	}
 	return []string{exe, "cli", "pty", "sftp-server"}
+}
+
+// ptyRsyncChildCommand is the command that serves rsync, or nil where this
+// binary cannot start itself, as in the Android apps.
+func ptyRsyncChildCommand() []string {
+	exe, err := os.Executable()
+	if err != nil || runtime.GOOS == "android" {
+		return nil
+	}
+	return []string{exe, "cli", "pty", "rsync-server"}
 }
 
 // setPtyKeyAccessLive checks entries, saves them and gives them to the

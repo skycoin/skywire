@@ -81,8 +81,9 @@ func (h *Host) keyAccessAdmit(ctx context.Context, uri *url.URL) error {
 	_, err := h.keyRunAs(pk, subsystemURIUser(uri))
 	if err != nil {
 		h.log().WithField("remote_pk", pk.String()).WithError(err).Info("Refused a pty request by pty.key_access.")
+		return err
 	}
-	return err
+	return h.rsyncAdmit(uri)
 }
 
 func remoteUserRefusal(requested string) error {

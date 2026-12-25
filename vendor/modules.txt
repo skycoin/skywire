@@ -184,6 +184,28 @@ github.com/0magnet/realorigin
 github.com/0magnet/router7/pkg/dhcp4d
 github.com/0magnet/router7/pkg/dns
 github.com/0magnet/router7/pkg/teelogger
+# github.com/0magnet/rsync v0.3.13-0.20261225192243-f953880922c9
+## explicit; go 1.27.0
+github.com/0magnet/rsync
+github.com/0magnet/rsync/internal/anonssh
+github.com/0magnet/rsync/internal/filter
+github.com/0magnet/rsync/internal/log
+github.com/0magnet/rsync/internal/maincmd
+github.com/0magnet/rsync/internal/progress
+github.com/0magnet/rsync/internal/receiver
+github.com/0magnet/rsync/internal/restrict
+github.com/0magnet/rsync/internal/rsyncchecksum
+github.com/0magnet/rsync/internal/rsynccommon
+github.com/0magnet/rsync/internal/rsyncdconfig
+github.com/0magnet/rsync/internal/rsyncopts
+github.com/0magnet/rsync/internal/rsyncos
+github.com/0magnet/rsync/internal/rsyncstats
+github.com/0magnet/rsync/internal/rsyncwire
+github.com/0magnet/rsync/internal/sender
+github.com/0magnet/rsync/internal/version
+github.com/0magnet/rsync/rsyncclient
+github.com/0magnet/rsync/rsynccmd
+github.com/0magnet/rsync/rsyncd
 # github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 ## explicit; go 1.25.0
 github.com/0magnet/spheregraph
@@ -372,6 +394,9 @@ github.com/containerd/errdefs
 ## explicit; go 1.22
 github.com/containerd/errdefs/pkg/errhttp
 github.com/containerd/errdefs/pkg/internal/cause
+# github.com/coreos/go-systemd v0.0.0-20191104093116-d3cd4ed1dbcf
+## explicit
+github.com/coreos/go-systemd/activation
 # github.com/creack/pty v1.1.24
 ## explicit; go 1.18
 github.com/creack/pty
@@ -614,6 +639,12 @@ github.com/google/nftables/xt
 # github.com/google/renameio v1.0.1
 ## explicit; go 1.13
 github.com/google/renameio
+# github.com/google/renameio/v2 v2.0.2
+## explicit; go 1.25
+github.com/google/renameio/v2
+# github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510
+## explicit; go 1.13
+github.com/google/shlex
 # github.com/google/uuid v1.6.0
 ## explicit
 github.com/google/uuid
@@ -742,6 +773,11 @@ github.com/krolaw/dhcp4/conn
 # github.com/kyokomi/emoji/v2 v2.2.14
 ## explicit; go 1.21
 github.com/kyokomi/emoji/v2
+# github.com/landlock-lsm/go-landlock v0.10.1
+## explicit; go 1.24.0
+github.com/landlock-lsm/go-landlock/landlock
+github.com/landlock-lsm/go-landlock/landlock/internal
+github.com/landlock-lsm/go-landlock/landlock/syscall
 # github.com/leodido/go-urn v1.5.0
 ## explicit; go 1.24.0
 github.com/leodido/go-urn
@@ -794,6 +830,9 @@ github.com/miekg/dns
 # github.com/mitchellh/go-wordwrap v1.0.1
 ## explicit; go 1.14
 github.com/mitchellh/go-wordwrap
+# github.com/mmcloughlin/md4 v0.1.2
+## explicit; go 1.17
+github.com/mmcloughlin/md4
 # github.com/moby/docker-image-spec v1.3.1
 ## explicit; go 1.18
 github.com/moby/docker-image-spec/specs-go/v1
@@ -1767,6 +1806,9 @@ gvisor.dev/gvisor/pkg/waiter
 # howett.net/plist v1.0.2-0.20250314012144-ee69052608d9
 ## explicit; go 1.12
 howett.net/plist
+# kernel.org/pub/linux/libs/security/libcap/psx v1.2.78
+## explicit; go 1.11
+kernel.org/pub/linux/libs/security/libcap/psx
 # lukechampine.com/blake3 v1.5.3
 ## explicit; go 1.23
 lukechampine.com/blake3

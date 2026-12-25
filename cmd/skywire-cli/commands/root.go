@@ -32,6 +32,7 @@ import (
 	clirg "github.com/skycoin/skywire/cmd/skywire-cli/commands/rg"
 	cliroute "github.com/skycoin/skywire/cmd/skywire-cli/commands/route"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
+	clirsync "github.com/skycoin/skywire/cmd/skywire-cli/commands/rsync"
 	clisd "github.com/skycoin/skywire/cmd/skywire-cli/commands/sd"
 	cliserve "github.com/skycoin/skywire/cmd/skywire-cli/commands/serve"
 	cliskychat "github.com/skycoin/skywire/cmd/skywire-cli/commands/skychat"
@@ -103,6 +104,7 @@ func init() {
 	clidmsg.RootCmd.GroupID = groupNet
 	clidmsg.ScpCmd.GroupID = groupNet
 	clidmsg.CatCmd.GroupID = groupNet
+	clirsync.RootCmd.GroupID = groupNet
 
 	clisd.RootCmd.GroupID = groupDiscovery
 	climdisc.RootCmd.GroupID = groupDiscovery
@@ -130,6 +132,7 @@ func init() {
 		clidmsg.RootCmd,
 		clidmsg.ScpCmd,
 		clidmsg.CatCmd,
+		clirsync.RootCmd,
 		clihv.RootCmd,
 		cligotop.RootCmd,
 		clivisor.RootCmd,

@@ -18,6 +18,7 @@ import (
 
 	clidmsg "github.com/skycoin/skywire/cmd/skywire-cli/commands/dmsg"
 	cliptyfs "github.com/skycoin/skywire/cmd/skywire-cli/commands/ptyfs"
+	clirsync "github.com/skycoin/skywire/cmd/skywire-cli/commands/rsync"
 	clissh "github.com/skycoin/skywire/cmd/skywire-cli/commands/ssh"
 	clisshd "github.com/skycoin/skywire/cmd/skywire-cli/commands/sshd"
 )
@@ -59,6 +60,7 @@ func init() {
 	clissh.RootCmd.Use = "shell <pk>@<host>[:<port>] [-- <command> [args...]]"
 	cliptyfs.RootCmd.Use = "fs"
 	sftpServerSetup()
+	clirsync.ServerSetup()
 
 	RootCmd.AddCommand(
 		clisshd.RootCmd,
@@ -66,6 +68,7 @@ func init() {
 		cliptyfs.RootCmd,
 		whitelistCmd,
 		sftpServerCmd,
+		clirsync.ServerCmd,
 	)
 
 	// Fold the dmsg-overlay pty commands (exec/start/list/ui/url) in too:

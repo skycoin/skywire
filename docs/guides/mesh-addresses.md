@@ -80,7 +80,7 @@ skywire cli contacts add myhomeserver --key <pk> --service jellyfin=8096
 
 Contact names stay on your visor. Other visors do not know them.
 
-The `skywire cli pty`, `skywire cli scp` and `skywire cli cat` commands take a
+The `skywire cli pty`, `scp`, `rsync` and `cat` commands take a
 contact name too, and also the hostname of a visor attached to your hypervisor:
 
 ```
