@@ -312,6 +312,8 @@ type Visor struct {
 
 	// Rich port forwarding with metadata, whitelist, landing page integration
 	forwardedPorts *ForwardedPorts
+	// rawTCPForwards is the saved remote ports mapped to local ones.
+	rawTCPForwards *rawTCPForwardsSaved
 	forwardPeers   forwardPeers
 	// forwardAccess writes who visits the forwarded ports and sites.
 	forwardAccess *accesslog.Log
@@ -962,6 +964,11 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 		setForceColor(conf)
 	}
 
+	rawTCPForwards, err := rawTCPForwardsLoad(filepath.Join(conf.LocalPath, "raw_tcp_forwards.json"))
+	if err != nil {
+		conf.MasterLogger().PackageLogger("visor").WithError(err).Warn("Failed to read the saved forwards to remote ports")
+	}
+
 	v := &Visor{
 		log:                       conf.MasterLogger().PackageLogger("visor"),
 		conf:                      conf,
@@ -982,6 +989,7 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 			mu:    new(sync.RWMutex),
 		},
 		forwardedPorts:   NewForwardedPorts(filepath.Join(conf.LocalPath, "forwarded_ports.json")),
+		rawTCPForwards:   rawTCPForwards,
 		dmsgServersCache: NewDmsgServersCache(filepath.Join(conf.LocalPath, "dmsg_servers.json")),
 		dmsgFwdListeners: make(map[int]context.CancelFunc),
 		udpClientBridges: make(map[int]*UDPBridge),
