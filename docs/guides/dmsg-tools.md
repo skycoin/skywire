@@ -89,6 +89,7 @@ skywire cli scp <pk>:remote/file ./local         # file copy (dmsgscp host, port
 skywire cli scp a.txt b.txt <pk>:notes           # several files into a folder
 skywire cli scp '<pk>:logs/*.log' .              # wildcard, quoted for the other side
 skywire cli scp -r ./photos <pk>:                # folder with all that is in it
+skywire cli rsync -a --delete ./photos/ <pk>:photos/  # only what changed (pty host, port 22)
 skywire cli dmsg iperf <pk>:<port> -d 10s        # throughput measurement
 skywire cli dmsg probe <pk> --ports 22,80,136    # listener reachability sweep
 ```

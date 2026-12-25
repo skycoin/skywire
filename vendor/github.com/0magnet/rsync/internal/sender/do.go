@@ -1,0 +1,94 @@
+package sender
+
+import (
+	"fmt"
+	"sort"
+
+	"github.com/0magnet/rsync/internal/filter"
+	"github.com/0magnet/rsync/internal/rsyncopts"
+	"github.com/0magnet/rsync/internal/rsyncstats"
+	"github.com/0magnet/rsync/internal/rsyncwire"
+)
+
+// rsync/main.c:handle_stats
+func (st *Transfer) handleStats(crd *rsyncwire.CountingReader, cwr *rsyncwire.CountingWriter, fileList *fileList) error {
+	if !st.Opts.Server() || !st.Opts.Sender() {
+		return nil
+	}
+
+	// send statistics:
+	// total bytes read (from network connection)
+	if err := st.Conn.WriteInt64(crd.BytesRead); err != nil {
+		return err
+	}
+	// total bytes written (to network connection)
+	if err := st.Conn.WriteInt64(cwr.BytesWritten); err != nil {
+		return err
+	}
+	// total size of files
+	if err := st.Conn.WriteInt64(fileList.TotalSize); err != nil {
+		return err
+	}
+	return nil
+}
+
+// rsync/main.c:client_run am_sender
+func (st *Transfer) Do(crd *rsyncwire.CountingReader, cwr *rsyncwire.CountingWriter, modPath string, paths []string, exclusionList *filter.List) (*rsyncstats.TransferStats, error) {
+	if exclusionList == nil {
+		exclusionList = &filter.List{}
+	}
+
+	// “Update exchange” as per
+	// https://github.com/kristapsdz/openrsync/blob/master/rsync.5
+
+	// send file list
+	if st.Opts.DebugGTE(rsyncopts.DEBUG_FLIST, 1) {
+		st.Logger.Printf("SendFileList(modPath=%q, paths=%q)", modPath, paths)
+	}
+	fileList, err := st.SendFileList(modPath, paths, exclusionList)
+	if err != nil {
+		return nil, err
+	}
+	defer fileList.Close()
+
+	if st.Opts.DebugGTE(rsyncopts.DEBUG_FLIST, 3) {
+		st.Logger.Printf("file list sent")
+	}
+
+	// Sort the file list. The client sorts, so we need to sort, too (in the
+	// same way!), otherwise our indices do not match what the client will
+	// request.
+	sort.Slice(fileList.Files, func(i, j int) bool {
+		return fileList.Files[i].Wpath < fileList.Files[j].Wpath
+	})
+
+	if err := st.SendFiles(fileList); err != nil {
+		return nil, err
+	}
+
+	if err := st.handleStats(crd, cwr, fileList); err != nil {
+		return nil, err
+	}
+
+	if st.Opts.DebugGTE(rsyncopts.DEBUG_PROTO, 1) {
+		st.Logger.Printf("reading final int32")
+	}
+
+	finish, err := st.Conn.ReadInt32()
+	if err != nil {
+		return nil, err
+	}
+	if finish != -1 {
+		return nil, fmt.Errorf("protocol error: expected final -1, got %d", finish)
+	}
+
+	stats := &rsyncstats.TransferStats{
+		Read:    crd.BytesRead,
+		Written: cwr.BytesWritten,
+		Size:    fileList.TotalSize,
+	}
+	if st.unread > 0 {
+		return stats, fmt.Errorf("%d items could not be read, see the messages above", st.unread)
+	}
+	return stats, nil
+}

@@ -962,6 +962,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	host.SetPersistentSessions(conf.PersistentSessions, 0)
 	// An invalid entry refuses its key everything until it is fixed.
 	host.SftpChildCommandSet(ptySftpChildCommand())
+	host.RsyncChildCommandSet(ptyRsyncChildCommand())
 	if err := host.KeyAccessSet(ptyKeyAccessOf(conf.KeyAccess)); err != nil {
 		log.WithError(err).Error("pty.key_access has an invalid entry; that key is refused.")
 	}
