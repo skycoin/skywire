@@ -853,7 +853,7 @@ running v1.3.98-103-g960cf0872.
 
 ## Dependency Graph
 
-This reflects skywire v1.3.98-103-g960cf0872 (commit `960cf0872`) on 2026-10-04.
+This reflects skywire v1.3.138-11-g788bc5138 (commit `788bc5138`) on 2026-12-25.
 
 [goda](https://github.com/loov/goda) drew the graph with this command.
 
@@ -865,7 +865,7 @@ go run github.com/loov/goda@latest graph github.com/skycoin/skywire/... | dot -T
 
 ## Lines of Code
 
-This reflects skywire v1.3.98-103-g960cf0872 (commit `960cf0872`) on 2026-10-04.
+This reflects skywire v1.3.138-11-g788bc5138 (commit `788bc5138`) on 2026-12-25.
 
 [gocloc](https://github.com/hhatto/gocloc) counted the lines with this command, which leaves out `vendor/`, `node_modules/` and `.git/`.
 
@@ -877,30 +877,29 @@ gocloc --not-match-d='(vendor|node_modules|\.git)' .
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-Go                            3151          72929         143399         471893
-JSON                           764             96              0         433006
-Markdown                       827          14860             42          54059
-TypeScript                     184           4549           7732          28000
-HTML                           104           2084           3897          25356
-Kotlin                         160           2560           6930          24703
-JavaScript                      36            954           6338          13099
-Sass                            91           1350            458           7486
-Bourne Shell                    37            281           2650           5166
-Plain Text                      21            152              0           2781
-XML                             21            239            452           2431
-BASH                            48            448           1032           2261
-YAML                            10             39            292           1196
-Makefile                         4            187            167            850
+Go                            4359          87518         160555         663662
+JSON                           753              0              0         420131
+Markdown                       938          15934             42          60325
+Kotlin                         288           4574           8938          45397
+JavaScript                      24            724           2421          15473
+XML                             25            315            617           7658
+TypeScript                      28           1125           1019           7261
+HTML                            11            657            742           5710
+Bourne Shell                    39            295           2676           5286
+Plain Text                      42            198              0           3963
+BASH                            46            446           1051           2151
+YAML                            10             38            292           1100
+CSS                              2             55             62            974
+Makefile                         4            189            177            846
 Protocol Buffers                 1             76            506            402
 Starlark                        28             73            546            376
 Nix                              3             38            160            245
-Batch                            3             32              0            181
-WiX                              2             36             49            156
+Batch                            4             32              2            189
+WiX                              2             36             51            156
 PowerShell                       1             11              0             91
-TOML                             1              2             15             52
-CSS                              4              4              4             31
+TOML                             1              2             17             57
 -------------------------------------------------------------------------------
-TOTAL                         5501         101000         174669        1073821
+TOTAL                         6609         112336         179874        1241453
 -------------------------------------------------------------------------------
 ```
 
