@@ -179,6 +179,8 @@ func (cli *CLI) prepareConn() (net.Conn, error) {
 
 // servePty serves a pty connection via the dmsgpty-host.
 func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args []string) error {
+	// The end of the calling command ends the session.
+	defer context.AfterFunc(ctx, func() { _ = ptyC.Close() })() //nolint:errcheck
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -192,14 +194,15 @@ func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args 
 	// Capture essential environment variables from the client to pass to the remote PTY
 	env := cli.captureEnv()
 
-	if err := ptyC.Start(cmd, env, args...); err != nil {
+	streams := []any{stdout, stdin, cmdutil.Stderr()}
+	size := terminalSize(streams...)
+	if err := ptyC.StartWithSize(cmd, args, size, env); err != nil {
 		return fmt.Errorf("failed to start command on pty: %w", err)
 	}
 
 	// Window resize loop.
 	go func() {
-		defer cancel()
-		if err := ptyResizeLoop(ctx, ptyC); err != nil {
+		if err := ptyResizeLoop(ctx, ptyC, size, streams); err != nil {
 			cli.Log.
 				WithError(err).
 				Warn("Window resize loop closed with error.")
@@ -227,10 +230,22 @@ func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args 
 		}
 	}()
 
-	// Write loop.
+	// Write loop. It is stopped before the command returns, or it would take keys
+	// typed at whatever runs next on this terminal.
+	inputEnded := make(chan struct{})
 	go func() {
-		defer cancel()
-		_, _ = io.Copy(ptyC, stdin) //nolint:errcheck
+		defer close(inputEnded)
+		inputCopy(ctx, ptyC, stdin)
+	}()
+	defer func() {
+		cancel()
+		_ = ptyC.Close() //nolint:errcheck
+		if _, terminal := stdin.(*os.File); terminal && inputStops {
+			select {
+			case <-inputEnded:
+			case <-time.After(time.Second): // a terminal that cannot be polled
+			}
+		}
 	}()
 
 	EioPtyErr := os.PathError{
@@ -247,6 +262,37 @@ func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args 
 	}
 
 	return nil
+}
+
+// ptyResizeInterval is how often the local terminal is asked for its size. A tab
+// of the app gets no SIGWINCH, and Windows has none.
+const ptyResizeInterval = 250 * time.Millisecond
+
+// ptyResizeLoop tells the remote when the local terminal is no longer of size.
+func ptyResizeLoop(ctx context.Context, ptyC *PtyClient, size *WinSize, streams []any) error {
+	tick := time.NewTicker(ptyResizeInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+		now := terminalSize(streams...)
+		if now == nil || (size != nil && *now == *size) {
+			continue
+		}
+		if err := ptyC.SetPtySize(now); err != nil {
+			return fmt.Errorf("failed to set remote window size: %w", err)
+		}
+		size = now
+	}
+}
+
+// terminalSizeOf is a terminal of cols by rows. X and Y repeat them, as a
+// Windows host reads those.
+func terminalSizeOf(cols, rows uint16) *WinSize {
+	return &WinSize{Cols: cols, Rows: rows, X: cols, Y: rows}
 }
 
 // captureEnv captures essential environment variables from the client to pass to the remote PTY.
