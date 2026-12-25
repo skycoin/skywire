@@ -450,6 +450,7 @@ type Dmsg interface {
 	VisorSCP(req VisorSCPRequest) error
 	VisorSCPCancel(id string) error
 	VisorSCPProgress(id string) (*VisorSCPTransferred, error)
+	VisorSCPTree(req VisorSCPTreeRequest) (*VisorSCPTreeResult, error)
 	VisorCat(req VisorCatRequest) (*VisorCatResponse, error)
 	DmsgConnectAll() (*DmsgConnectAllResult, error)
 	SetDmsgSessionsCount(count int) (*DmsgConnectAllResult, error)
@@ -1108,11 +1109,46 @@ type VisorSCPRequest struct {
 	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
-// VisorSCPTransferred is how far a running VisorSCP transfer is.
+// VisorSCPTransferred is how far a running VisorSCP or VisorSCPTree transfer
+// is.
 type VisorSCPTransferred struct {
 	Copied int64 `json:"copied"`
-	// Size is the file size, and 0 until the payload starts.
+	// Size is the size of all files, and 0 until the payload starts.
 	Size int64 `json:"size"`
+	// File is the running file of a VisorSCPTree, the FileNumber-th of Files.
+	File       string `json:"file,omitempty"`
+	FileNumber int    `json:"file_number,omitempty"`
+	Files      int    `json:"files,omitempty"`
+}
+
+// VisorSCPTreeRequest is a VisorSCPRequest for several files, folders and
+// wildcards.
+type VisorSCPTreeRequest struct {
+	// ID, RemotePK, Port, Direction, Transport and Timeout are as in
+	// VisorSCPRequest. Timeout is for each connection and for a stall.
+	ID        string        `json:"id,omitempty"`
+	RemotePK  cipher.PubKey `json:"remote_pk"`
+	Port      uint16        `json:"port"`
+	Direction string        `json:"direction"`
+	Transport string        `json:"transport,omitempty"`
+	Timeout   time.Duration `json:"timeout,omitempty"`
+	// Sources are paths or wildcard patterns on the side that is copied from.
+	Sources []string `json:"sources"`
+	// Destination is the name of the copy, or the folder to copy into when it
+	// exists as one, ends with a slash, or there is more than one thing to copy.
+	Destination string `json:"destination"`
+	// Recursive copies folders.
+	Recursive bool `json:"recursive,omitempty"`
+}
+
+// VisorSCPTreeResult is what a VisorSCPTree did.
+type VisorSCPTreeResult struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// Skipped names links to folders, devices and the like.
+	Skipped []string `json:"skipped,omitempty"`
+	// Failed says for each path that was not copied why.
+	Failed []string `json:"failed,omitempty"`
 }
 
 // VisorCatMode enumerates the two cat operation modes.

@@ -92,7 +92,7 @@ real work (proxy/vpn/route demos).
 |---|---|---|
 | `dmsg curl <dmsg-url>` | HTTP-over-dmsg fetch | via visor by default; `--sk` = standalone client; `--wt`+`--disc` = WebTransport-only; `-d/-o/-r/-t/-w/-a`; `-v`+`--verbose-level` |
 | `skywire cli cat <pk>:<port>` (also `dmsg cat`) / `cat listen <port>` | splice stdio with a peer | `--transport auto\|dmsg\|skynet`; `-t` timeout; `--routes` (skynet mux); `-s` sk; listen needs a visor (dmsgscp whitelist) |
-| `skywire cli scp <src> <dst>` (also `dmsg scp`) | copy a file to/from a remote dmsgscp host | one arg carries `PK:path`; scheme-aware (`skynet://<pk>:f`); `--transport auto\|dmsg\|skynet` (tcp not supported); `--standalone`; `--visor-key`; `-p` port; `-t` timeout; `-s` sk |
+| `skywire cli scp <src>... <dst>` (also `dmsg scp`) | copy files and folders to/from a remote dmsgscp host | the sources or `<dst>` carry `PK:path`; `-r` folders; quoted remote wildcards (wildcard and folder downloads need 1.3.139+ on the remote); scheme-aware (`skynet://<pk>:f`); `--transport auto\|dmsg\|skynet` (tcp not supported); `--standalone`; `--visor-key`; `-p` port; `-t` timeout; `-s` sk |
 | `dmsg iperf <pk>:<port>` / `iperf listen <port>` | throughput / RTT measurement | `-d` duration, `-i` interval, `--block-kb`, `--rtt`+`--rtt-rate` (peer needs `listen --echo`); standalone-dmsg only |
 | `dmsg chat` | interactive 1:1 TUI over dmsg | `-s` sk, `-t` recipient pk, `-p` listen port (9001); needs a TTY |
 | `dmsg probe <pk> <port>` | reachability (full noise handshake) | see below |

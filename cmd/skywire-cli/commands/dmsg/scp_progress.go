@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgscp"
 )
 
 const (
@@ -18,7 +19,7 @@ const (
 
 // scpProgressStart shows the progress of a copy on stderr when that is a
 // terminal. The returned func ends it and clears the line.
-func scpProgressStart(progress func() (copied, size int64, err error)) (stop func()) {
+func scpProgressStart(progress func() (dmsgscp.TreeProgress, error)) (stop func()) {
 	terminalFound, cols := cmdutil.StderrTerminal()
 	if !terminalFound {
 		return func() {}
@@ -31,7 +32,7 @@ func scpProgressStart(progress func() (copied, size int64, err error)) (stop fun
 	return scpProgressShow(cmdutil.Stderr(), width, scpProgressInterval, progress)
 }
 
-func scpProgressShow(w io.Writer, width int, interval time.Duration, progress func() (copied, size int64, err error)) (stop func()) {
+func scpProgressShow(w io.Writer, width int, interval time.Duration, progress func() (dmsgscp.TreeProgress, error)) (stop func()) {
 	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -48,11 +49,12 @@ func scpProgressShow(w io.Writer, width int, interval time.Duration, progress fu
 				return
 			case <-tick.C:
 			}
-			copied, size, err := progress()
-			if err != nil || size == 0 {
+			p, err := progress()
+			if err != nil || p.Size == 0 {
 				// Not copying yet, or a visor too old to tell.
 				continue
 			}
+			copied, size := p.Copied, p.Size
 			samples = append(samples, copied)
 			if len(samples) > scpProgressSamples+1 {
 				samples = samples[1:]
@@ -61,7 +63,11 @@ func scpProgressShow(w io.Writer, width int, interval time.Duration, progress fu
 			if n := len(samples) - 1; n > 0 {
 				speed = float64(copied-samples[0]) / (time.Duration(n) * interval).Seconds()
 			}
-			fmt.Fprintf(w, "\r%-*.*s", width, width, scpProgressLine(copied, size, speed)) //nolint:errcheck
+			line := scpProgressLine(copied, size, speed)
+			if p.Files > 1 {
+				line = fmt.Sprintf("%d/%d ", p.FileNumber, p.Files) + line
+			}
+			fmt.Fprintf(w, "\r%-*.*s", width, width, line) //nolint:errcheck
 			shown = true
 		}
 	}()

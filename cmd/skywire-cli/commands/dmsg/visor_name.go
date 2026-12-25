@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 
 	"github.com/spf13/pflag"
 
@@ -31,18 +32,23 @@ func scpVisorNamed(arg string) (name, path string, ok bool) {
 	return m[1], m[2], true
 }
 
-// scpArgsKeyed replaces a visor name in src or dst with the visor's key. When
-// one of them holds a key already, the other is a local path.
-func scpArgsKeyed(src, dst string, visorKey func(name string) (cipher.PubKey, error)) (string, string, error) {
-	for _, arg := range []string{src, dst} {
+// scpArgsKeyed replaces the visor name in the sources or in dst with the
+// visor's key. When one side holds a key already, the other is local.
+func scpArgsKeyed(sources []string, dst string, visorKey func(name string) (cipher.PubKey, error)) ([]string, string, error) {
+	argKeyed := func(arg string) bool {
 		_, rest := internal.SplitTargetScheme(arg)
-		if _, _, keyed := splitPKPath(rest); keyed {
-			return src, dst, nil
-		}
+		_, _, ok := splitPKPath(rest)
+		return ok
 	}
-	srcName, srcPath, srcNamed := scpVisorNamed(src)
-	dstName, dstPath, dstNamed := scpVisorNamed(dst)
-	keyed := func(arg, name, path string) (string, error) {
+	argNamed := func(arg string) bool {
+		_, _, ok := scpVisorNamed(arg)
+		return ok
+	}
+	argKey := func(arg string) (string, error) {
+		name, path, ok := scpVisorNamed(arg)
+		if !ok || argKeyed(arg) {
+			return arg, nil
+		}
 		pk, err := visorKey(name)
 		if err != nil {
 			return "", err
@@ -52,16 +58,26 @@ func scpArgsKeyed(src, dst string, visorKey func(name string) (cipher.PubKey, er
 		}
 		return pk.Hex() + ":" + path, nil
 	}
-	var err error
-	switch {
-	case srcNamed && dstNamed:
-		return "", "", errors.New("scp: only one of <src>/<dst> may name a visor; write ./ before a local file name with a colon")
-	case srcNamed:
-		src, err = keyed(src, srcName, srcPath)
-	case dstNamed:
-		dst, err = keyed(dst, dstName, dstPath)
+	if argKeyed(dst) {
+		return sources, dst, nil
 	}
-	return src, dst, err
+	if !slices.ContainsFunc(sources, argKeyed) {
+		if argNamed(dst) && slices.ContainsFunc(sources, argNamed) {
+			return nil, "", errors.New("scp: only one side may name a visor; write ./ before a local file name with a colon")
+		}
+		if argNamed(dst) {
+			dst, err := argKey(dst)
+			return sources, dst, err
+		}
+	}
+	keyed := make([]string, len(sources))
+	for i, src := range sources {
+		var err error
+		if keyed[i], err = argKey(src); err != nil {
+			return nil, "", err
+		}
+	}
+	return keyed, dst, nil
 }
 
 // catTargetKeyed replaces the name in <name>:<port> with the visor's key.

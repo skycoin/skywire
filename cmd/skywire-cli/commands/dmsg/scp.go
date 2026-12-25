@@ -43,6 +43,7 @@ var (
 	scpStandalone bool
 	scpVisorKey   bool
 	scpAsk        bool
+	scpRecursive  bool
 )
 
 // scpTransportAuto is the default for --transport: try the local
@@ -64,6 +65,8 @@ func scpFlagsAdd(scpCmd *cobra.Command) {
 		"no-progress (idle) timeout: the transfer aborts only after this long with ZERO bytes moving — a progressing transfer of any size never times out (the payload is not capped by total duration)")
 	scpCmd.Flags().StringVar(&scpTransport, "transport", scpTransportAuto,
 		"transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet | tcp (not supported yet)")
+	scpCmd.Flags().BoolVarP(&scpRecursive, "recursive", "r", false,
+		"copy folders with all that is in them")
 	scpCmd.Flags().BoolVarP(&scpAsk, "interactive", "i", false,
 		"ask before a download replaces a file")
 	scpCmd.Flags().BoolVar(&scpStandalone, "standalone", false,
@@ -81,16 +84,16 @@ func scpFlagsAdd(scpCmd *cobra.Command) {
 
 // ScpCmd is `skywire cli scp`. scpDmsgCmd is its older name, `skywire cli dmsg scp`.
 var (
-	ScpCmd     = scpCmdBuild("Copy a file between this host and a remote visor")
-	scpDmsgCmd = scpCmdBuild("Copy a file to or from a visor (same as `cli scp`)")
+	ScpCmd     = scpCmdBuild("Copy files and folders between this host and a remote visor")
+	scpDmsgCmd = scpCmdBuild("Copy files to or from a visor (same as `cli scp`)")
 )
 
 func scpCmdBuild(short string) *cobra.Command {
 	return &cobra.Command{
-		Use:   "scp <src> <dst>",
+		Use:   "scp <src>... <dst>",
 		Short: short,
-		Long: `scp — copy a single file between this machine and a remote
-visor. Exactly one of <src>/<dst> must start with the visor, as
+		Long: `scp — copy files and folders between this machine and a remote
+visor. Either the sources or <dst> must start with the visor, as
 ` + "`<pk>:path`" + ` or ` + "`<name>:path`" + `. A name is a contact (skywire cli contacts)
 or the hostname of a visor attached to your hypervisor. Write ./ before a
 local file name that has a colon.
@@ -99,6 +102,18 @@ Examples:
   skywire cli scp ./local.bin <pk>:remote.bin       (upload)
   skywire cli scp <pk>:remote.bin ./local.bin       (download)
   skywire cli scp ./local.bin prod02:remote.bin     (by name)
+  skywire cli scp a.txt b.txt prod02:notes          (several files)
+  skywire cli scp 'prod02:logs/*.log' .             (wildcard)
+  skywire cli scp -r ./photos prod02:               (folder)
+
+<dst> is the name of the copy. It is a folder to copy into when it exists as
+one, ends with a slash, or there is more than one thing to copy, and is made
+when it is missing. A source that ends with /. means what is in the folder.
+
+Put quotes around a remote wildcard, so your own shell leaves it alone. As in a
+shell, * does not match names that start with a dot. -r leaves out links to
+folders and names them. Remote wildcards and remote folders need 1.3.139 or
+newer on the other visor.
 
 The remote path is interpreted relative to the host's configured
 rootDir — absolute paths and ` + "`..`" + ` are rejected by the wire
@@ -136,11 +151,12 @@ standalone dmsg path; the VisorSCP RPC uses the visor's own PK.
 
 In a terminal, the percent, speed and time left show while it copies.
 
-A copy replaces a file of the same name. With -i a download asks first.
+A copy replaces a file of the same name. With -i the download of a single file
+asks first.
 
 Ctrl-C stops the copy, also when the visor does the copying. An
 interrupted download leaves no partial file.`,
-		Args:                  cobra.ExactArgs(2),
+		Args:                  cobra.MinimumNArgs(2),
 		SilenceErrors:         true,
 		SilenceUsage:          true,
 		DisableSuggestions:    true,
@@ -157,16 +173,27 @@ interrupted download leaves no partial file.`,
 			// PK (e.g. skynet://<pk>:remote.bin). Strip it before classify;
 			// the scheme selects the transport (subject to --transport
 			// precedence). A bare <pk>:path is untouched.
-			src, dst, err := scpArgsKeyed(args[0], args[1], visorKeyLookup(cmd.Flags()))
+			last := len(args) - 1
+			sources, dst, err := scpArgsKeyed(args[:last], args[last], visorKeyLookup(cmd.Flags()))
 			if err != nil {
 				return err
 			}
-			srcScheme, srcRest := internal.SplitTargetScheme(src)
-			dstScheme, dstRest := internal.SplitTargetScheme(dst)
-
-			direction, peerPK, remotePath, localPath, err := classifyArgs(srcRest, dstRest)
+			asked, err := scpCopyParse(sources, dst)
 			if err != nil {
 				return err
+			}
+			tree := asked.treeNeeded(scpRecursive)
+			direction, peerPK := asked.direction, asked.peerPK
+			var localPath, remotePath string // of a single file
+			if direction == scpDirDownload {
+				remotePath = asked.sources[0]
+				localPath = dmsgscp.DownloadPath(remotePath, asked.dst)
+			} else {
+				localPath = asked.sources[0]
+				remotePath = dmsgscp.UploadPath(localPath, asked.dst)
+			}
+			if scpAsk && tree {
+				return errors.New("scp: --interactive works for a single file only")
 			}
 			if scpAsk {
 				replace, err := scpReplaceAsk(direction, localPath)
@@ -179,12 +206,7 @@ interrupted download leaves no partial file.`,
 				}
 			}
 
-			// The transport scheme lives on the PK-bearing side.
-			targetScheme := dstScheme
-			if direction == scpDirDownload {
-				targetScheme = srcScheme
-			}
-			eff, err := internal.ResolveTransport(scpTransport, cmd.Flags().Changed("transport"), targetScheme)
+			eff, err := internal.ResolveTransport(scpTransport, cmd.Flags().Changed("transport"), asked.scheme)
 			if err != nil {
 				return fmt.Errorf("scp: %w", err)
 			}
@@ -221,6 +243,9 @@ interrupted download leaves no partial file.`,
 				if scpStandalone {
 					return fmt.Errorf("scp: --standalone is dmsg-only; skynet requires the local visor")
 				}
+				if tree {
+					return scpTreeVisor(cmd, visorapi.VisorSCPTransportSkynet, asked)
+				}
 				return runVisorSCP(visorapi.VisorSCPTransportSkynet, peerPK, direction, localPath, remotePath, cmd)
 			}
 
@@ -230,7 +255,12 @@ interrupted download leaves no partial file.`,
 			// standalone dmsg when --rpc is unreachable (typical for an
 			// operator running the CLI on a host without a local visor).
 			if eff == scpTransportAuto && !scpStandalone {
-				err := runVisorSCP(visorapi.VisorSCPTransportAuto, peerPK, direction, localPath, remotePath, cmd)
+				var err error
+				if tree {
+					err = scpTreeVisor(cmd, visorapi.VisorSCPTransportAuto, asked)
+				} else {
+					err = runVisorSCP(visorapi.VisorSCPTransportAuto, peerPK, direction, localPath, remotePath, cmd)
+				}
 				if visorLacksAuto(err) {
 					err = runVisorSCP(visorapi.VisorSCPTransportDmsg, peerPK, direction, localPath, remotePath, cmd)
 				}
@@ -267,6 +297,10 @@ interrupted download leaves no partial file.`,
 			}
 			defer closeDmsg()
 
+			if tree {
+				return scpTreeStandalone(ctx, dmsgC, asked)
+			}
+
 			dialCtx, dialCancel := context.WithTimeout(ctx, scpTimeout)
 			c, err := dmsgscp.Dial(dialCtx, dmsgC, peerPK, scpPort)
 			dialCancel()
@@ -276,9 +310,9 @@ interrupted download leaves no partial file.`,
 			defer c.Close() //nolint:errcheck
 			c.SetIdleTimeout(scpTimeout)
 			defer c.CloseOnDone(ctx)()
-			stopProgress := scpProgressStart(func() (int64, int64, error) {
+			stopProgress := scpProgressStart(func() (dmsgscp.TreeProgress, error) {
 				copied, size := c.Progress()
-				return copied, size, nil
+				return dmsgscp.TreeProgress{Copied: copied, Size: size}, nil
 			})
 
 			switch direction {
@@ -341,30 +375,7 @@ func runVisorSCP(transport string, peerPK cipher.PubKey, direction scpDirection,
 		Transport:  transport,
 		Timeout:    scpTimeout,
 	}
-	// Drop the default 30s RPC call timeout — the scp transfer's
-	// own --timeout (req.Timeout above) bounds the visor-side work,
-	// and a multi-hundred-MB transfer routinely exceeds 30s.
-	// clirpc.Timeout is a package-global; saving + restoring keeps
-	// other CLI subcommands using the default in the same process.
-	prevTimeout := clirpc.Timeout
-	clirpc.Timeout = 0
-	defer func() { clirpc.Timeout = prevTimeout }()
-	rc, err := clirpc.Client(cmd.Flags())
-	if err != nil {
-		return fmt.Errorf("VisorSCP RPC client: %w: %w", errVisorUnreachable, err)
-	}
-	ctx, cancel := cmdutil.SignalContext(cmd.Context(), nil)
-	defer cancel()
-	stopProgress := scpProgressStart(func() (int64, int64, error) {
-		p, err := rc.VisorSCPProgress(req.ID)
-		if err != nil {
-			return 0, 0, err
-		}
-		return p.Copied, p.Size, nil
-	})
-	err = visorSCPInterruptible(ctx, rc, req)
-	stopProgress()
-	if err != nil {
+	if err := visorSCPRun(cmd, req.ID, func(rc visorapi.API) error { return rc.VisorSCP(req) }); err != nil {
 		return fmt.Errorf("VisorSCP (%s): %w", transport, err)
 	}
 	switch direction {
@@ -379,24 +390,18 @@ func runVisorSCP(transport string, peerPK cipher.PubKey, direction scpDirection,
 // scpCancelWait is how long an interrupted copy may take to end in the visor.
 const scpCancelWait = 5 * time.Second
 
-// visorSCPCaller is the part of the visor RPC client a copy uses.
-type visorSCPCaller interface {
-	VisorSCP(req visorapi.VisorSCPRequest) error
-	VisorSCPCancel(id string) error
-}
-
-// visorSCPInterruptible runs the copy in the visor and, when ctx ends first,
+// visorSCPInterruptible runs the copy id in the visor and, when ctx ends first,
 // tells the visor to stop it.
-func visorSCPInterruptible(ctx context.Context, rc visorSCPCaller, req visorapi.VisorSCPRequest) error {
+func visorSCPInterruptible(ctx context.Context, id string, run func() error, stop func(id string) error) error {
 	done := make(chan error, 1)
-	go func() { done <- rc.VisorSCP(req) }()
+	go func() { done <- run() }()
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
 	}
 	canceled := make(chan error, 1)
-	go func() { canceled <- rc.VisorSCPCancel(req.ID) }()
+	go func() { canceled <- stop(id) }()
 	timeout := time.After(scpCancelWait)
 	for {
 		select {

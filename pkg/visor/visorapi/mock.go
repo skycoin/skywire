@@ -1312,6 +1312,11 @@ func (mc *mockRPCClient) VisorSCPProgress(_ string) (*VisorSCPTransferred, error
 	return &VisorSCPTransferred{}, nil
 }
 
+// VisorSCPTree implements API.
+func (mc *mockRPCClient) VisorSCPTree(_ VisorSCPTreeRequest) (*VisorSCPTreeResult, error) {
+	return &VisorSCPTreeResult{}, nil
+}
+
 // VisorSCPCancel implements API.
 func (mc *mockRPCClient) VisorSCPCancel(_ string) error {
 	return nil

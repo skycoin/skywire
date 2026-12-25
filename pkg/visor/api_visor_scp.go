@@ -25,6 +25,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgscp"
 	"github.com/skycoin/skywire/pkg/routing"
+	"github.com/skycoin/skywire/pkg/skynet"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -52,12 +53,6 @@ var errVisorSCPCanceled = errors.New("VisorSCP: transfer canceled")
 //   - Protocol: the dmsgscp.Client surface returns the same
 //     fmt.Errorf-wrapped sentinels the standalone client does.
 func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
-	if req.RemotePK.Null() {
-		return errors.New("VisorSCP: remote_pk required")
-	}
-	if req.Port == 0 {
-		req.Port = dmsgscp.DefaultPort
-	}
 	if req.LocalPath == "" {
 		return errors.New("VisorSCP: local_path required")
 	}
@@ -70,49 +65,120 @@ func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
 		return fmt.Errorf("VisorSCP: bad direction %q (want %q or %q)",
 			req.Direction, visorapi.VisorSCPUpload, visorapi.VisorSCPDownload)
 	}
-	transport := req.Transport
-	if transport == "" {
-		transport = visorapi.VisorSCPTransportDmsg
+	dialer, err := v.scpDialerFor(req.RemotePK, req.Port, req.Transport, req.Timeout)
+	if err != nil {
+		return err
 	}
-	timeout := req.Timeout
-	if timeout <= 0 {
-		timeout = visorSCPDefaultTimeout
-	}
-	transferCtx, transferCancel := context.WithCancel(context.Background())
-	defer transferCancel()
-	transfer := &scpTransfer{cancel: transferCancel}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	transfer := &scpTransfer{cancel: cancel}
 	forget, err := v.scpTransfers.add(req.ID, transfer)
 	if err != nil {
 		return err
 	}
 	defer forget()
-	ctx, cancel := context.WithTimeout(transferCtx, timeout)
-	defer cancel()
-
-	var conn net.Conn
-	switch transport {
-	case visorapi.VisorSCPTransportDmsg:
-		conn, err = v.dialSCPDmsg(ctx, req.RemotePK, req.Port)
-	case visorapi.VisorSCPTransportSkynet:
-		conn, err = v.dialSCPSkynet(ctx, req.RemotePK, req.Port)
-	case visorapi.VisorSCPTransportAuto:
-		var used string
-		conn, used, err = dialSkynetFirst(ctx, "scp", req.RemotePK, req.Port, v.dialSCPSkynet, v.dialSCPDmsg)
-		if err == nil {
-			v.log.WithField("remote", req.RemotePK.String()).Infof("VisorSCP: %s over %s", req.Direction, used)
-		}
-	default:
-		return fmt.Errorf("VisorSCP: bad transport %q (want %q, %q or %q)",
-			transport, visorapi.VisorSCPTransportDmsg, visorapi.VisorSCPTransportSkynet, visorapi.VisorSCPTransportAuto)
-	}
+	conn, err := dialer.dial(ctx)
 	if err != nil {
-		if transferCtx.Err() != nil {
+		if ctx.Err() != nil {
 			return errVisorSCPCanceled
 		}
-		return fmt.Errorf("VisorSCP: dial %s %s:%d: %w",
-			transport, req.RemotePK, req.Port, err)
+		return err
 	}
-	return scpTransferRun(transferCtx, transfer, conn, req, timeout)
+	return scpTransferRun(ctx, transfer, conn, req, dialer.timeout)
+}
+
+// VisorSCPTree copies several files, folders or what a wildcard names. See
+// dmsgscp.Tree.
+func (v *Visor) VisorSCPTree(req visorapi.VisorSCPTreeRequest) (*visorapi.VisorSCPTreeResult, error) {
+	if len(req.Sources) == 0 {
+		return nil, errors.New("VisorSCPTree: sources required")
+	}
+	dialer, err := v.scpDialerFor(req.RemotePK, req.Port, req.Transport, req.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tree := &dmsgscp.Tree{Dial: dialer.dial, Remote: req.RemotePK, Idle: dialer.timeout, Recursive: req.Recursive}
+	forget, err := v.scpTransfers.add(req.ID, &scpTransfer{cancel: cancel, tree: tree})
+	if err != nil {
+		return nil, err
+	}
+	defer forget()
+	var res dmsgscp.TreeResult
+	switch req.Direction {
+	case visorapi.VisorSCPUpload:
+		res, err = tree.Upload(ctx, req.Sources, req.Destination)
+	case visorapi.VisorSCPDownload:
+		res, err = tree.Download(ctx, req.Sources, req.Destination)
+	default:
+		return nil, fmt.Errorf("VisorSCPTree: bad direction %q", req.Direction)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errVisorSCPCanceled
+		}
+		return nil, err
+	}
+	out := visorapi.VisorSCPTreeResult(res)
+	return &out, nil
+}
+
+// scpDialer connects to the scp host of one peer.
+type scpDialer struct {
+	v         *Visor
+	pk        cipher.PubKey
+	port      uint16
+	transport string
+	timeout   time.Duration
+}
+
+func (v *Visor) scpDialerFor(pk cipher.PubKey, port uint16, transport string, timeout time.Duration) (*scpDialer, error) {
+	if pk.Null() {
+		return nil, errors.New("VisorSCP: remote_pk required")
+	}
+	switch transport {
+	case "":
+		transport = visorapi.VisorSCPTransportDmsg
+	case visorapi.VisorSCPTransportDmsg, visorapi.VisorSCPTransportSkynet, visorapi.VisorSCPTransportAuto:
+	default:
+		return nil, fmt.Errorf("VisorSCP: bad transport %q (want %q, %q or %q)",
+			transport, visorapi.VisorSCPTransportDmsg, visorapi.VisorSCPTransportSkynet, visorapi.VisorSCPTransportAuto)
+	}
+	if port == 0 {
+		port = dmsgscp.DefaultPort
+	}
+	if timeout <= 0 {
+		timeout = visorSCPDefaultTimeout
+	}
+	return &scpDialer{v: v, pk: pk, port: port, transport: transport, timeout: timeout}, nil
+}
+
+// dial connects. With auto, later calls stay on the transport of the first.
+func (d *scpDialer) dial(ctx context.Context) (conn net.Conn, err error) {
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	switch d.transport {
+	case visorapi.VisorSCPTransportDmsg:
+		conn, err = d.v.dialSCPDmsg(ctx, d.pk, d.port)
+	case visorapi.VisorSCPTransportSkynet:
+		conn, err = d.v.dialSCPSkynet(ctx, d.pk, d.port)
+	default:
+		var used string
+		conn, used, err = dialSkynetFirst(ctx, "scp", d.pk, d.port, d.v.dialSCPSkynet, d.v.dialSCPDmsg)
+		if err == nil {
+			d.v.log.WithField("remote", d.pk.String()).Infof("VisorSCP: over %s", used)
+			d.transport = visorapi.VisorSCPTransportDmsg
+			if used == skynet.TransportSkynet {
+				d.transport = visorapi.VisorSCPTransportSkynet
+			}
+			return conn, nil
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("VisorSCP: dial %s %s:%d: %w", d.transport, d.pk, d.port, err)
+	}
+	return conn, nil
 }
 
 // scpTransfer is one running VisorSCP transfer.
@@ -120,6 +186,8 @@ type scpTransfer struct {
 	cancel context.CancelFunc
 	// client is nil until the peer is connected.
 	client atomic.Pointer[dmsgscp.Client]
+	// tree is set for VisorSCPTree, and client is not used then.
+	tree *dmsgscp.Tree
 }
 
 // scpTransfers holds the running VisorSCP transfers by ID.
@@ -149,7 +217,7 @@ func (s *scpTransfers) add(id string, t *scpTransfer) (func(), error) {
 	}, nil
 }
 
-// VisorSCPCancel stops the transfer VisorSCP runs under id. VisorSCP then
+// VisorSCPCancel stops the transfer VisorSCP or VisorSCPTree runs under id. It then
 // returns an error to its own caller, and a partial download is removed.
 func (v *Visor) VisorSCPCancel(id string) error {
 	v.scpTransfers.mu.Lock()
@@ -171,7 +239,9 @@ func (v *Visor) VisorSCPProgress(id string) (*visorapi.VisorSCPTransferred, erro
 		return nil, fmt.Errorf("VisorSCPProgress: no running transfer %q", id)
 	}
 	var out visorapi.VisorSCPTransferred
-	if c := t.client.Load(); c != nil {
+	if t.tree != nil {
+		out = visorapi.VisorSCPTransferred(t.tree.Progress())
+	} else if c := t.client.Load(); c != nil {
 		out.Copied, out.Size = c.Progress()
 	}
 	return &out, nil

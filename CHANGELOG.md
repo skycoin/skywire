@@ -14,6 +14,11 @@ the terminal in its own window did so before.
 The web terminal follows new output again. After Enter it could stop a line or two
 above the newest one until the next key.
 
+`skywire cli scp` copies several files, wildcards and, with `-r`, folders, in both
+directions. A copy to an existing folder goes into it. Downloading folders and
+wildcards needs this version on the other visor too. Ctrl-C also stops the copy
+when the output of the command goes to another program.
+
 ## 1.3.138
 
 A remote port connected to a local one, under Reverse Proxy in the UI, is open

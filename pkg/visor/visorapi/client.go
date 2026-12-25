@@ -1659,6 +1659,12 @@ func (rc *rpcClient) VisorSCPProgress(id string) (*VisorSCPTransferred, error) {
 	return &out, rc.Call("VisorSCPProgress", &id, &out)
 }
 
+// VisorSCPTree copies several files, folders or what a wildcard names.
+func (rc *rpcClient) VisorSCPTree(req VisorSCPTreeRequest) (*VisorSCPTreeResult, error) {
+	var out VisorSCPTreeResult
+	return &out, rc.Call("VisorSCPTree", &req, &out)
+}
+
 // VisorCat asks the visor to open or accept a peer stream over the
 // chosen transport and bridge it to a 127.0.0.1 loopback the CLI
 // can dial. See api_visor_cat.go for the splice contract.

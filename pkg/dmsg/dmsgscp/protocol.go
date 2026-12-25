@@ -9,8 +9,11 @@
 //
 //	C<octal-mode> <size> <name>\n  - file record (followed by `size`
 //	                                 bytes of payload + ack)
-//	D<octal-mode> 0 <dirname>\n    - start of recursion (v1 rejects)
-//	E\n                            - end of recursion (v1 rejects)
+//	D<octal-mode> 0 <dirname>\n    - start of recursion (rejected)
+//	E\n                            - end of recursion (rejected)
+//
+// Folders are copied file by file: list.go names the files, and each is a
+// transfer of its own.
 //
 // Path safety: the parser rejects any `..` component, absolute
 // paths, embedded NUL/newline, and names beyond MaxNameLen — these
@@ -192,6 +195,23 @@ func validateName(name string) error {
 	if len(name) > MaxNameLen {
 		return ErrNameTooLong
 	}
+	return validatePath(name)
+}
+
+// validatePath applies the rules of validateName to a path, where only each
+// name in it is limited to MaxNameLen.
+func validatePath(name string) error {
+	if name == "" {
+		return ErrEmptyName
+	}
+	if len(name) > MaxPathLen {
+		return ErrNameTooLong
+	}
+	for _, p := range strings.Split(name, "/") {
+		if len(p) > MaxNameLen {
+			return ErrNameTooLong
+		}
+	}
 	// NUL and newline aren't legal in unix filenames anyway and
 	// would let a peer smuggle extra header lines or terminate
 	// strings early in C-string-based downstream code.
@@ -314,7 +334,7 @@ func WriteWarn(w io.Writer, msg string) error {
 //
 // Returns the cleaned absolute path or ErrPathTraversal.
 func ResolveSafePath(rootDir, name string) (string, error) {
-	if err := validateName(name); err != nil {
+	if err := validatePath(name); err != nil {
 		return "", err
 	}
 	absRoot, err := filepath.Abs(rootDir)
@@ -336,6 +356,24 @@ func ResolveSafePath(rootDir, name string) (string, error) {
 		return "", ErrPathTraversal
 	}
 	return cleaned, nil
+}
+
+// lineRead reads a line of at most MaxLineLen bytes, without its end.
+func lineRead(r *bufio.Reader) (string, error) {
+	var line []byte
+	for {
+		part, err := r.ReadSlice('\n')
+		if len(line)+len(part) > MaxLineLen {
+			return "", ErrHeaderTooLong
+		}
+		line = append(line, part...)
+		if err == nil {
+			return string(trimTrailingNewline(line)), nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return "", err
+		}
+	}
 }
 
 // trimTrailingNewline strips a single trailing \n and an optional
