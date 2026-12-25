@@ -145,7 +145,7 @@ func (t *Tree) Download(ctx context.Context, sources []string, localDst string) 
 		}
 		return nil
 	}
-	return res, t.run(ctx, items, &res, treeCopy{
+	err = t.run(ctx, items, &res, treeCopy{
 		single: func(c *Client, it treeItem) error {
 			if it.entry.Kind == EntryFolder {
 				return folderMake(it.to)
@@ -163,6 +163,7 @@ func (t *Tree) Download(ctx context.Context, sources []string, localDst string) 
 			return c.getRequest(it.from, it.to)
 		},
 	})
+	return res, err
 }
 
 // Upload copies what the local sources name to remoteDst, which means the same
@@ -232,7 +233,7 @@ func (t *Tree) Upload(ctx context.Context, sources []string, remoteDst string) (
 	for _, it := range items {
 		filled[path.Dir(it.to)] = true
 	}
-	return res, t.run(ctx, items, &res, treeCopy{
+	err = t.run(ctx, items, &res, treeCopy{
 		single: func(c *Client, it treeItem) error {
 			if it.entry.Kind != EntryFolder {
 				return c.Upload(it.from, it.to)
@@ -250,6 +251,7 @@ func (t *Tree) Upload(ctx context.Context, sources []string, remoteDst string) (
 			return c.putRequest(it.from, it.to)
 		},
 	})
+	return res, err
 }
 
 // folderInside reports whether source means the inside of a folder.
