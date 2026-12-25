@@ -66,6 +66,15 @@ func (v Voice) pollURL() string {
 	return v.url("?" + q.Encode())
 }
 
+// pollTrigger is when the strip asks again. An error stays long enough to read.
+func (v Voice) pollTrigger() string {
+	every := "2s"
+	if v.Err != "" && v.Call == "" && len(v.Dialing) == 0 {
+		every = "10s"
+	}
+	return "every " + every + " [document.visibilityState === 'visible']"
+}
+
 func (v Voice) url(rest string) string { return VisorURL(v.PK, "chat/voice") + rest }
 
 // levelsURL is the JSON route the meter polls while a call is up.

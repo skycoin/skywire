@@ -7,7 +7,7 @@ templ ChatVoice(v Voice) {
 	if v.Off {
 		<div id="chat-voice" hidden></div>
 	} else {
-		<div id="chat-voice" class="chat-voice" hx-get={ v.pollURL() } hx-trigger="every 2s [document.visibilityState === 'visible']" hx-swap="outerHTML">
+		<div id="chat-voice" class="chat-voice" hx-get={ v.pollURL() } hx-trigger={ v.pollTrigger() } hx-swap="outerHTML">
 			@ErrorBox(v.Err)
 			for _, c := range v.Incoming {
 				<div class="voice-row ring">
@@ -54,7 +54,7 @@ templ ChatVoice(v Voice) {
 					if v.Peer != "" {
 						<button class="btn sm" type="button" hx-post={ v.url("/call") } hx-vals={ jsonVals(v.vals(nil)) } hx-target="#chat-voice" hx-swap="outerHTML" title={ T(ctx, "skychat.voice.call-tip") }><span class="mi">call</span>{ T(ctx, "skychat.voice.call") }</button>
 					} else {
-						<button class="btn sm" type="button" hx-post={ v.url("/call") } hx-vals={ jsonVals(v.vals(nil)) } hx-include="#chat-form [name=to]" hx-target="#chat-voice" hx-swap="outerHTML" title={ T(ctx, "skychat.voice.call-tip") }><span class="mi">call</span>{ T(ctx, "skychat.voice.call") }</button>
+						<button class="btn sm" type="button" hx-post={ v.url("/call") } hx-vals={ jsonVals(v.vals(nil)) } hx-include="#chat-to" hx-target="#chat-voice" hx-swap="outerHTML" title={ T(ctx, "skychat.voice.call-tip") }><span class="mi">call</span>{ T(ctx, "skychat.voice.call") }</button>
 					}
 				</div>
 			}

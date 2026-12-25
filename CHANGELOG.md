@@ -11,6 +11,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 A remote port connected to a local one, under Reverse Proxy in the UI, is open
 again after a restart of the visor. Disconnect forgets it (#6784).
 
+The Call button under New message in skychat calls the key typed there. It sent
+an empty key before (#6785).
+
 ## 1.3.137
 
 `skywire cli pty`, `skywire cli scp` and `skywire cli cat` take a name in
