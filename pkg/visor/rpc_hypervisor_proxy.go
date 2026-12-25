@@ -8,7 +8,6 @@ package visor
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/transport"
+	"github.com/skycoin/skywire/pkg/util/rpcutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -542,7 +542,7 @@ func (v *Visor) HVListVisorsTree() (*visorapi.HVVisorTree, error) {
 //     hypervisor module never initialized (no config section).
 //  2. "hypervisor not enabled" — module initialized but the runtime
 //     toggle is off (operator disabled via `cli visor hv disable`).
-//  3. "rpc: can't find method app-visor.HVListDirectVisors" — remote
+//  3. rpcutil.MethodMissing — remote
 //     is on a pre-#2633 binary that predates the new RPC method.
 //     Functionally indistinguishable from "not a hypervisor" until
 //     they update. Without this match, every plain visor in a
@@ -556,12 +556,7 @@ func isNotHypervisorErr(err error) bool {
 	if s == "hypervisor not running" || s == "hypervisor not enabled" {
 		return true
 	}
-	// "rpc: can't find method app-visor.HVListDirectVisors" — pre-#2633
-	// binary. The net/rpc layer formats unknown methods this way; match
-	// the suffix so any service-name prefix change in the future stays
-	// covered.
-	return strings.Contains(s, "can't find method HVListDirectVisors") ||
-		strings.HasSuffix(s, ".HVListDirectVisors")
+	return rpcutil.MethodMissing(err)
 }
 
 // HVVisorSummary returns detailed info about a specific remote visor.
