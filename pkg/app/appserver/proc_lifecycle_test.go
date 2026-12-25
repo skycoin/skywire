@@ -80,3 +80,31 @@ func TestRPCGateway_Setters(t *testing.T) {
 	require.NoError(t, gw.SetAppPort(routing.Port(42), nil))
 	require.Equal(t, routing.Port(42), p.GetAppPort())
 }
+
+// The end of an old run comes after a restart has put a new run under the
+// same name. It must leave the new run and its error alone.
+func TestProcManager_OldRunEndKeepsNewRun(t *testing.T) {
+	m := newManager(t)
+	defer func() { _ = m.Close() }() //nolint
+
+	oldRun := &Proc{appName: "app", m: m, err: "old error"}
+	newRun := &Proc{appName: "app", m: m}
+	m.procs["app"] = newRun
+
+	oldRun.ended()
+	require.ErrorIs(t, m.popProc("app", oldRun), ErrNoSuchApp)
+
+	current, ok := m.ProcByName("app")
+	require.True(t, ok)
+	require.Same(t, newRun, current)
+	_, ok = m.ErrorByName("app")
+	require.False(t, ok)
+
+	newRun.SetError("new error")
+	newRun.ended()
+	_, ok = m.ProcByName("app") //nolint
+	require.False(t, ok)
+	appErr, ok := m.ErrorByName("app")
+	require.True(t, ok)
+	require.Equal(t, "new error", appErr)
+}

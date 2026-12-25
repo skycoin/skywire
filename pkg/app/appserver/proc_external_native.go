@@ -151,10 +151,7 @@ func (p *Proc) startExternal() error {
 			close(waitErrCh)
 		}()
 
-		defer func() {
-			_ = p.m.SetError(p.appName, p.err) //nolint:errcheck
-			_ = p.m.Stop(p.appName)            //nolint:errcheck
-		}()
+		defer p.ended()
 
 		select {
 		case _, ok := <-p.connCh:
