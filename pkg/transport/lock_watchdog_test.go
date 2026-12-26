@@ -9,9 +9,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestLockProbe_DetectsHeldLock: while a writer holds tm.mx, lockProbe reports
-// stuck; once released it reports free. This is the primitive the watchdog
-// keys off to turn a silent transport-manager wedge into a loud log.
+// TestLockProbe_DetectsHeldLock checks that lockProbe reports stuck while a writer holds
+// tm.mx and free after release.
 func TestLockProbe_DetectsHeldLock(t *testing.T) {
 	tm := &Manager{}
 
@@ -42,11 +41,8 @@ func TestLockProbe_DetectsHeldLock(t *testing.T) {
 	}
 }
 
-// TestWalkTransports_CallbackRunsUnlocked is the regression for the wedge:
-// WalkTransports must NOT hold tm.mx while running the caller's callback, so a
-// callback that touches the manager (or panics, or blocks) can't freeze it.
-// The callback here acquires the write lock — which would deadlock instantly
-// if WalkTransports still held the read lock.
+// TestWalkTransports_CallbackRunsUnlocked checks that the callback runs without tm.mx, by
+// taking the write lock inside it.
 func TestWalkTransports_CallbackRunsUnlocked(t *testing.T) {
 	tm := &Manager{tps: map[uuid.UUID]*ManagedTransport{}}
 	// Two entries so the snapshot loop iterates more than once.
@@ -70,9 +66,8 @@ func TestWalkTransports_CallbackRunsUnlocked(t *testing.T) {
 	}
 }
 
-// TestWalkTransports_PanicDoesNotLeakLock: a callback panic must not leave
-// tm.mx read-locked. After a recovered panic, a writer must still be able to
-// acquire the lock promptly.
+// TestWalkTransports_PanicDoesNotLeakLock checks that a callback panic leaves tm.mx free for
+// a writer.
 func TestWalkTransports_PanicDoesNotLeakLock(t *testing.T) {
 	tm := &Manager{tps: map[uuid.UUID]*ManagedTransport{}}
 	tm.tps[uuid.New()] = &ManagedTransport{}

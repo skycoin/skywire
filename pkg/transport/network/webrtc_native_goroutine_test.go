@@ -21,12 +21,8 @@ func stacksContain(needle string) bool {
 	}
 }
 
-// TestPeerConnectionSpawnsNoMDNSOrInterceptorGoroutines pins the two savings in
-// newWebRTCAPI. Both were paid silently: pion defaults an unset mDNS mode to
-// QueryOnly, and NewAPI registers the DEFAULT interceptors unless an interceptor
-// registry is supplied — passing only WithMediaEngine does not suppress them.
-// Together they were 8,816 goroutines (49%) on a host visor with 460 live
-// PeerConnections, so a regression here is expensive and invisible.
+// Pins that newWebRTCAPI disables mDNS and default interceptors, which pion otherwise adds
+// silently at a large goroutine cost.
 func TestPeerConnectionSpawnsNoMDNSOrInterceptorGoroutines(t *testing.T) {
 	api := newWebRTCAPI(nil)
 	pc, err := api.NewPeerConnection(webrtcConfig(nil))

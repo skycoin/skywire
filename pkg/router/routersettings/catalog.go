@@ -1,9 +1,7 @@
 // Package routersettings pkg/router/routersettings/catalog.go c2-net-routing
 //
-// The knob catalog. Every DEFAULT here is the constant pkg/router compiled
-// with; pkg/router's TestCatalogDefaultsMatchConstants asserts each pair, so
-// the two cannot drift. Names are lowercase dotted and grouped by the
-// machinery they steer, matching `proxy settings`.
+// The knob catalog. Defaults match pkg/router constants
+// (TestCatalogDefaultsMatchConstants). Names are lowercase dotted.
 package routersettings
 
 import "time"
@@ -12,12 +10,8 @@ import "time"
 //
 //nolint:gochecknoglobals // the catalog IS package state, by design
 var (
-	// Latency-band admission (route_group.go). An ACTIVE leg more than
-	// BandDemoteRatio off the active-set median latency is demoted to warm
-	// standby; it is re-admitted only inside the tighter BandAdmitRatio, and the
-	// gap between the two is the hysteresis that stops a band-edge leg flapping.
-	// The *Tight pair is the same hysteresis in capacity (aggregation) mode,
-	// where the arrivals must stay near-in-order for the no-skip frontier.
+	// Latency band: demote past BandDemoteRatio of median, re-admit inside BandAdmitRatio for
+	// hysteresis. The *Tight pair is for capacity mode.
 	BandDemoteRatio      = RegisterRatio("band.demote_ratio", 3.0, 1.0, "how far off the active-set median latency an active leg may sit before it is demoted to warm standby")
 	BandAdmitRatio       = RegisterRatio("band.admit_ratio", 2.5, 1.0, "how close to the median a warm-standby leg must measure before it is re-admitted (the hysteresis half of band.demote_ratio)")
 	BandDemoteRatioTight = RegisterRatio("band.demote_ratio_tight", 2.0, 1.0, "band.demote_ratio while the mux is in capacity (aggregation) mode")
@@ -39,11 +33,8 @@ var (
 	LegSplitOnRelease         = RegisterBool("leg.split_on_release", true, "hand a released pool leg back to the pool as its own standby route group (leg split) instead of closing its transport")
 	LegHopsMatch              = RegisterBool("leg.hops_match", true, "an automatically added mux leg must have the same forward hop count as the group's first leg, so a packet-level group never stripes a direct transport alongside a multi-hop chain (off: any length)")
 
-	// Idle suspension of the service loops that cannot act on a quiet or
-	// single-leg group (service_gate.go). The three loops it parks tick at 10,
-	// 10 and 2 Hz, so a standby pool of dozens of groups spends most of the
-	// visor's idle CPU proving there is nothing to do. 0 disables suspension
-	// and restores the unconditional tickers.
+	// Suspend service loops on quiet or single-leg groups to save idle CPU (service_gate.go).
+	// 0 disables.
 	MuxIdleSuspendGrace = RegisterZeroable("mux.idle_suspend_grace", KindDuration, int64(2*time.Second), "how long after the last send before a group's traffic-gated service loops may park; 0 keeps them ticking always")
 
 	// The outclassed-leg gate (route_mux.go ruleProbeOnlyLegsLocked).
@@ -69,18 +60,15 @@ var (
 	ReorderTimeout       = RegisterMin("reorder.timeout", KindDuration, int64(1500*time.Millisecond), int64(50*time.Millisecond), "how long a frontier gap may stay open before it counts as a stall (it is never skipped)")
 	ReorderStallInterval = RegisterMin("reorder.stall_interval", KindDuration, int64(500*time.Millisecond), int64(20*time.Millisecond), "how often the receive side checks for a stuck frontier gap and SACKs it")
 
-	// Per-leg send window (route_mux.go). ecf.window_margin multiplies the
-	// SACK-proven delivery-per-RTT; the result is clamped between the floor and
-	// the ceiling, and send.window_refresh_interval paces its growth.
+	// Per-leg send window: SACK-proven delivery per RTT times the margin, clamped between floor
+	// and ceiling.
 	EcfMaxWindowBytes = RegisterMin("ecf.max_window_bytes", KindBytes, 8*1024*1024, 4096, "per-leg send window ceiling")
 	EcfMinWindowBytes = RegisterMin("ecf.min_window_bytes", KindBytes, 128*1024, 1024, "per-leg send window floor")
 	EcfWindowMargin   = RegisterRatio("ecf.window_margin", 2.0, 0, "multiplier on proven delivery-per-RTT that sets a leg's send window")
 	SendWindowWaitMax = RegisterMin("send.window_wait_max", KindDuration, int64(250*time.Millisecond), int64(time.Millisecond), "how long a writer parks when every ready leg is at its window before sending anyway")
 	SendWindowPoll    = RegisterMin("send.window_poll", KindDuration, int64(20*time.Millisecond), int64(time.Millisecond), "how often a parked writer re-checks, in case a wake-up was coalesced")
-	// SendWindowRefreshInterval was excluded from the first live set because it
-	// becomes a route group's ticker when the group is built. serviceKnobLoop
-	// re-reads it each tick and resets the ticker on a change, so it is live now;
-	// the 10 ms floor is what keeps a mistyped value from spinning the loop.
+	// SendWindowRefreshInterval drives a live ticker, and the 10 ms floor stops a mistyped value
+	// spinning the loop.
 	SendWindowRefreshInterval = RegisterMin("send.window_refresh_interval", KindDuration, int64(100*time.Millisecond), int64(10*time.Millisecond), "how often each leg's send window is recomputed; a window can double per refresh, so this paces the ramp")
 
 	// SACK feedback cadence (route_mux.go, route_group.go).
@@ -138,92 +126,49 @@ var (
 	UnidirFlipCooldownTicks = RegisterMin("unidir.flip_cooldown_ticks", KindCount, 3, 1, "ticks to hold after a flip before another")
 	UnidirFlipMinGoodput    = RegisterMin("unidir.flip_min_goodput", KindBytes, 8192, 1, "bytes/sec floor under which the flip controller ignores the asymmetry as idle noise")
 
-	// FORWARD fan-out under load (unidir.go). The forward direction is confined
-	// to ONE leg — that is what keeps an interactive session on the lowest-latency
-	// leg — until a sustained upload proves one leg is not enough: the confined
-	// leg sits at its send window for unidir.fanout_engage without a break AND a
-	// sibling leg is close enough in latency to carry the overflow without
-	// stalling the peer's no-skip reorder frontier. The fan-out is released after
-	// unidir.fanout_release without such a stretch, so the direction goes back to
-	// the one leg as soon as the load subsides.
+	// Forward fan-out under load (unidir.go): engage after the confined leg stays full and a
+	// sibling is close in latency, release when load ends.
 	UnidirFanoutEngage  = RegisterMin("unidir.fanout_engage", KindDuration, int64(300*time.Millisecond), int64(50*time.Millisecond), "how long a FORWARD upload must keep filling its confined leg's send window before the upload fans out over its sibling legs")
 	UnidirFanoutRelease = RegisterMin("unidir.fanout_release", KindDuration, int64(2*time.Second), int64(100*time.Millisecond), "how long without a full FORWARD send window before the fan-out is released and the upload returns to its single leg")
 	UnidirFanoutMaxSkew = RegisterRatio("unidir.fanout_max_skew", 2.0, 1.0, "the most a sibling leg's latency may exceed the confined FORWARD leg's before it is too skewed to carry upload overflow")
 
-	// The sole-leg black-hole reaping's unidirectional exemption (unidir.go
-	// soleLegBlackHoleExempt). A directional group's sole ACTIVE leg carries
-	// only one direction, so it is judged by the GROUP's aggregate receive
-	// instead of its own.
+	// A directional group's sole leg is judged by the group's aggregate receive
+	// (soleLegBlackHoleExempt).
 	UnidirSoleBlackHoleExemptRecvFloor = RegisterMin("unidir.sole_blackhole_exempt_recv_floor", KindBytes, 16*1024, 1, "per-tick GROUP recv above which a directional group's sole active leg is exempt from the sole-leg black-hole reaping")
 
-	// The standby-POOL arbiter (pool_arbiter.go). A pooled tunnel is a stream
-	// reserve AND a mux leg for whichever active tunnel is loaded; these three
-	// bound how fast it may be spent and how long a spent one is held.
+	// Standby pool arbiter (pool_arbiter.go): bounds how fast pooled tunnels are spent as legs
+	// and how long held.
 	PoolLegInterval = RegisterMin("pool.leg_interval", KindDuration, int64(5*time.Second), int64(time.Second), "the least time between two legs one active tunnel takes from the standby pool")
 	PoolLegRelease  = RegisterMin("pool.leg_release", KindDuration, int64(30*time.Second), int64(time.Second), "how long an active tunnel must show no load before a leg it took from the standby pool is released")
 	PoolMinStandby  = RegisterMin("pool.min_standby", KindCount, 2, 0, "how many tunnels the standby pool must keep; the arbiter never takes a leg that would leave fewer")
-	// PoolActiveWidth is what makes the pool's packet-level half happen by
-	// DEFAULT: a role-reporting app dials its tunnels with one leg, and the
-	// arbiter used to read that dial-time width and stay out for good, so the
-	// standby pool was a stream reserve only. An ACTIVE tunnel now targets at
-	// least this many legs under load; mux.app_width for the app overrides it.
+	// PoolActiveWidth is the least legs an active tunnel of a role-reporting app targets under
+	// load. mux.app_width overrides.
 	PoolActiveWidth = RegisterMin("pool.active_width", KindCount, 2, 1, "legs an active tunnel of a role-reporting app targets under load, taking the extra ones from the standby pool; mux.app_width for the app overrides it")
-	// MuxShape is the SESSION-level shape target: k tunnels holding n_1..n_k
-	// legs, where a session is one (app, exit) pair. "4x1" is pure stream
-	// level (four tunnels, no packet striping), "1x4" pure packet level, and
-	// "auto" — the default — is today's behavior restated as a shape: one
-	// tunnel per tunnel the app holds, each at pool.active_width legs. An
-	// explicit value derives the widths instead, so pool.active_width and
-	// mux.app_width follow from n.
-	//
-	// The pool arbiter converges a session toward an explicit shape one move
-	// per tick (shapeStep, mux_shape_converge.go) and stands down under auto.
+	// MuxShape is the session target, k tunnels of n legs ("4x1", "1x4"). "auto" is one tunnel
+	// each at pool.active_width (mux_shape_converge.go).
 	MuxShape = RegisterString("mux.shape", ShapeAuto,
 		"target multiplexing SHAPE of a session (one app, one exit): auto = as many tunnels as the app holds, each at pool.active_width legs; <k>x<n> = k tunnels of n legs (2x2, 4x1, 1x4); a comma list gives each tunnel its own leg count (2,1,1). An explicit shape is converged toward one move per tick; visor state reports it as shape_target",
 		ValidateShape)
-	// MuxShapeHold freezes the CONVERGER without changing the target: while it
-	// is set shapeStep declines every move and the session keeps the shape it
-	// has. It is the router-side mirror of the app's own holds — the visor sets
-	// it for an app whose pool.freeze or tunnel.freeze_active is on
-	// (pkg/visor/api_app_settings.go) — so an operator who froze the app's
-	// tunnel set does not get the router moving it underneath them
+	// MuxShapeHold stops the converger without changing the target, set for frozen apps
 	// (docs/design/mux-shape-axis.md I8).
 	MuxShapeHold = RegisterBool("mux.shape_hold", false,
 		"hold the shape converger still: no compose, decompose, promote or park toward mux.shape while set; the visor sets it for an app whose pool.freeze or tunnel.freeze_active is on")
-	// ShapeRetryBackoff is how long the converger leaves a CHAIN alone after a
-	// re-home or a split of it went unacknowledged. Without it the converger
-	// retried the same dead leg every arbiter tick, and because a split
-	// quiesces its leg for the whole leg.rehome_ack_timeout first, the tunnel
-	// stopped striping over that chain for five seconds out of every five —
-	// measured live as a 30 MB download taking 527 s. The backoff DOUBLES per
-	// unanswered move, up to twenty times this base.
+	// ShapeRetryBackoff leaves a chain alone after an unacked re-home or split, doubling to 20x,
+	// since retrying stalls striping.
 	ShapeRetryBackoff = RegisterMin("shape.retry_backoff", KindDuration, int64(30*time.Second), int64(time.Second),
 		"how long the shape converger leaves a chain alone after a re-home or split of it went unacknowledged; doubles per failure up to 20x this")
-	// PoolComposeIdle is what makes the fail-over INSTANT. Packet-level
-	// multiplexing exists for privacy and for surviving a leg cut, not for
-	// throughput — and a second leg that is only taken once the load latches
-	// cannot carry a cut that happens before it. So an active tunnel is
-	// composed at its width all the time, idle included; the slight throughput
-	// cost of striping over an idle second chain is accepted.
+	// PoolComposeIdle keeps active tunnels composed even when idle, so a leg cut has a spare
+	// already in place.
 	PoolComposeIdle = RegisterBool("pool.compose_idle", true, "keep an active tunnel of a role-reporting app at pool.active_width legs even when idle, so a leg cut fails over instantly; false = take extra legs only under load")
-	// PoolLoadMinBps is the arbiter's load FLOOR. Its reverse-heavy episode
-	// used to latch on ANY byte delta at all, so a tunnel's keepalives and the
-	// mux's own control frames read as "carrying continuously" and an active
-	// tunnel took a leg every pool.leg_interval for the whole run (rig
-	// 2026-09-22: 37 leg_added / 13 leg_removed on a 2-tunnel compose set).
-	// A rate below this is a heartbeat, not a transfer.
+	// PoolLoadMinBps is the arbiter's load floor, so keepalives and control frames do not count
+	// as load.
 	PoolLoadMinBps = RegisterMin("pool.load_min_bps", KindCount, 262144, 0, "the least sustained wire rate, in bytes per second, that counts as load for the standby-pool arbiter")
-	// PoolAllowDuplicateRoute lifts the distinct-route rule: by default a
-	// pooled tunnel whose whole hop path a tunnel of the same app to the same
-	// exit already holds is not offered as a leg plan — a second route ID over
-	// the same chain aggregates nothing and the exit pays for both.
+	// PoolAllowDuplicateRoute offers a pooled tunnel as a leg even if the same app already holds
+	// its whole path.
 	PoolAllowDuplicateRoute = RegisterBool("pool.allow_duplicate_route", false, "offer a pooled tunnel as a leg plan even when a sibling tunnel already holds the same hop path")
 
-	// The pool-sourced leg plan's candidate filter (pool_legs.go
-	// standbyPoolPlans). Applied to each standby sibling's route before it can
-	// become an aux-leg plan; a plan failing any of the three is skipped, not
-	// ranked. All three default to "admit everything", so an unset visor's
-	// plan selection is unchanged.
+	// Filters on standby routes before they become aux-leg plans (pool_legs.go). Defaults admit
+	// everything.
 	PoolPlanSeedCap = RegisterMin("pool.plan_seed_cap", KindCount, 16, 1, "how many standby siblings' routes are offered to the warm-route pool in one seed")
 	PoolMaxHops     = RegisterZeroable("pool.max_hops", KindCount, 0, "ceiling on a pool leg plan's hop count; a longer route is skipped (0 = any)")
 	PoolTpTypes     = RegisterList("pool.tp_types", "transport types a pool leg plan's FIRST HOP must have, e.g. stcpr,sudph (comma-separated; empty = any type)")
@@ -237,13 +182,8 @@ var (
 	ForwardSwitchMargin  = RegisterRatioRange("forward.switch_margin", 0.2, 0, 1, "how much lower a challenger leg must measure before the forward direction moves to it")
 	ForwardSwitchSamples = RegisterMin("forward.switch_samples", KindCount, 2, 1, "consecutive refreshes a challenger must clear forward.switch_margin for")
 
-	// The TRANSIT write path (router_forward.go). A packet this visor only
-	// relays used to be written to the next hop SYNCHRONOUSLY from the single
-	// inbound packet loop, with a context that never cancels, so one peer that
-	// stopped draining froze every route group on the visor for up to
-	// managed_transport writeTimeout (1 minute). The write is now handed to a
-	// bounded per-transport queue with one writer goroutine, and the write
-	// itself carries forward.write_timeout as its deadline.
+	// Transit write path (router_forward.go): per-transport queue and writer, each write bounded
+	// by forward.write_timeout.
 	ForwardWriteTimeout    = RegisterMin("forward.write_timeout", KindDuration, int64(2*time.Second), int64(50*time.Millisecond), "how long ONE transit (forward/intermediary) write may take before the frame is dropped; it is also the deadline charged to the underlying conn, so it caps how long a wedged peer can hold the transport write lock")
 	ForwardQueueDepth      = RegisterMin("forward.queue_depth", KindCount, 1024, 1, "frames the per-next-hop transit queue holds before a further frame is dropped as forward_drop_queue_full (read when a transport first forwards; a change applies to queues created after it)")
 	ForwardQueueBytes      = RegisterZeroable("forward.queue_bytes", KindBytes, 0, "second bound on the same queue, in BYTES rather than frames; 0 is off, which is the shipped behavior. forward.queue_depth alone is a frame count, so a peer that stops draining a bulk transfer can hold depth × max frame size — set this to cap what one wedged transit peer may cost a visor's heap")
@@ -254,10 +194,7 @@ var (
 	DeadRouteHold    = RegisterMin("route.dead_hold", KindDuration, int64(60*time.Second), int64(time.Second), "how long a route that died young is kept out of the next diversify search")
 	DeadRouteHoldMax = RegisterMin("route.dead_hold_max", KindDuration, int64(8*time.Minute), int64(time.Second), "ceiling on the doubling applied to that window on each repeat death")
 
-	// Dial-time route ranking and candidate supply (router_dial.go,
-	// dial_tunnel_legs.go, warm_route_pool.go, dead_route_cache.go). These are
-	// read while a dial is CHOOSING a route, not while a group is sending — the
-	// `route settings dial` view prints this section on its own.
+	// Dial-time route ranking and candidate knobs, shown by `route settings dial`.
 	DialUnknownLatencyCostMs = RegisterScale("dial.unknown_latency_cost_ms", 1000.0, "what a hop with NO latency measurement costs a candidate's score, in ms; 0 drops the penalty")
 	DialUnknownHopPenaltyMs  = RegisterScale("dial.unknown_hop_penalty_ms", 150.0, "what ONE unmeasured hop costs a partially measured path, in ms; 0 drops the penalty")
 	DialTypePriorScale       = RegisterScale("dial.type_prior_scale", 1.0, "multiplier on the transport-TYPE ranking prior (the class penalty a hop carries until its link has a throughput measurement); 0 ranks on RTT alone")
@@ -273,39 +210,29 @@ var (
 	WarmPlanTTL              = RegisterMin("warm.plan_ttl", KindDuration, int64(30*time.Second), int64(time.Second), "staleness bound on a cached disjoint route plan in the warm pool")
 	WarmPlanBucketCap        = RegisterMin("warm.plan_bucket_cap", KindCount, 64, 1, "how many distinct disjoint plans the warm pool holds per exit")
 
-	// Batched route setup (setup_batch_client.go, setup_batch.go, oracle_plan_cache.go).
-	// A multi-route dial to one exit — a standby-pool fill, --tunnels N, the mux
-	// leg self-heal — collects its siblings for setup.batch_window and sends them
-	// as ONE request the setup node coalesces per hop. The batch form is used only
-	// when the node advertised CapBatchRouteSetup; these knobs shape it, they do
-	// not gate it.
+	// Batched route setup to one exit, used only if the node advertised CapBatchRouteSetup.
+	// These knobs shape it, not gate it.
 	SetupBatchWindow       = RegisterMin("setup.batch_window", KindDuration, int64(40*time.Millisecond), int64(time.Millisecond), "how long a route setup waits to collect sibling dials to the same exit before sending them as one batched request")
 	SetupBatchMax          = RegisterMin("setup.batch_max", KindCount, 16, 1, "most routes carried in one batched setup request; 1 disables batching and sends singles")
 	SetupFillInflight      = RegisterMin("setup.fill_inflight", KindCount, 8, 1, "how many standby-pool tunnel dials run concurrently, which is also how many routes a fill can offer one batch")
 	SetupPlanClaimTTL      = RegisterMin("setup.plan_claim_ttl", KindDuration, int64(20*time.Second), int64(time.Second), "how long a concurrent dial holds its claim on an oracle candidate path, so N dials in one fill take N DISTINCT intermediates")
 	SetupFirstHopFilterMax = RegisterMin("setup.first_hop_filter_max", KindCount, 8, 1, "held first hops beyond which first-hop diversity may stop being a filter and become a ranking term, so a deep pool can still grow over a reused first hop with a distinct intermediate; ONLY consulted when pool.allow_duplicate_route is on — by default a pool with no free first hop settles instead of sharing one")
 
-	// The per-destination route-setup circuit breaker (setupmetrics/stats.go).
-	// OFF by default: the breaker is a lockout held by the route setup node,
-	// which cannot see that the SOURCE visor already has live route groups to
-	// the destination it is refusing. The four parameters below are what it
-	// runs with when an operator turns it back on.
+	// Per-destination setup circuit breaker (setupmetrics/stats.go), off by default since the
+	// setup node cannot see the source's live groups.
 	SetupCircuitBreaker         = RegisterBool("setup.circuit_breaker", false, "open a per-destination lockout at the route setup node after setup.circuit_fail_threshold consecutive failures; OFF by default because the node cannot see the source visor's live route groups to that destination, so one misattributed burst locks out a reachable exit. Failures are classified and counted either way")
 	SetupCircuitFailThreshold   = RegisterMin("setup.circuit_fail_threshold", KindCount, 3, 1, "consecutive setup failures attributed to one destination, inside setup.circuit_fail_window, that trip its breaker OPEN")
 	SetupCircuitOpenDuration    = RegisterMin("setup.circuit_open_duration", KindDuration, int64(5*time.Minute), int64(time.Second), "how long a tripped breaker refuses every setup to that destination before it admits one half-open probe")
 	SetupCircuitMaxOpenDuration = RegisterMin("setup.circuit_max_open_duration", KindDuration, int64(30*time.Minute), int64(time.Second), "total time in the open/half-open cycle after which a breaker is force-closed, so a destination that is actually alive cannot be locked out forever")
 	SetupCircuitFailWindow      = RegisterMin("setup.circuit_fail_window", KindDuration, int64(5*time.Minute), int64(time.Second), "how close together those failures must fall to count as consecutive; a slower trickle resets the counter instead of tripping the breaker")
 
-	// Mux event history (mux_events.go). The per-group ring is what keeps a
-	// chatty group from evicting another group's history: `mux info` reads the
-	// group's OWN ring, not the shared one.
+	// Mux event history (mux_events.go). Per-group rings stop a chatty group evicting others.
 	MuxEventRingSize     = RegisterMin("mux.event_ring_size", KindCount, 256, 8, "how many mux events the router's shared ring keeps")
 	MuxEventRingPerGroup = RegisterMin("mux.event_ring_per_group", KindCount, 64, 8, "how many of its own events each route group keeps, so a chatty group cannot evict another's history")
 	MuxEventsPerGroup    = RegisterMin("mux.events_per_group", KindCount, 8, 1, "how many of a group's own events ride along in its mux info snapshot")
 
-	// Negotiated capabilities. Each is advertised on NEW route groups only: a
-	// group already running keeps the capabilities it was born with, so turning
-	// one off never breaks a live session.
+	// Capabilities are advertised on new route groups only, so turning one off never breaks a
+	// live session.
 	MuxPerFrameNoise = RegisterBool("mux.per_frame_noise", true, "advertise CapPerFrameNoise (the inverse multiplexer's per-frame AEAD) on NEW route groups")
 	MuxSACK          = RegisterBool("mux.sack", true, "advertise CapSACK (selective-acknowledgement retransmit) on NEW route groups")
 	MuxHOLRetx       = RegisterBool("mux.hol_retx", true, "advertise CapHOLRetx (proactive head-of-line retransmit) on NEW route groups")

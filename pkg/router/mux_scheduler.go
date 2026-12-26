@@ -7,58 +7,15 @@ import (
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 )
 
-// This file holds two additional completion-time predictive mux schedulers that
-// reason over the SAME per-leg estimator snapshot ECF maintains (ecfLegState:
-// mean/baseline RTT, jitter, send rate, BDP cwnd and the selector-tracked
-// in-flight byte estimate — all refreshed by the mux's rebuildWeights ECF branch
-// from the continuously-sampled legCounters EWMAs). Both are pure dispatch-side
-// decisions: they change only which leg the next DATA frame rides, add no wire
-// field, need no peer coordination, and fall back to the schedule when no
-// estimator state exists yet (cold start).
-//
-//   - OTIAS (Out-of-order Transmission for In-order Arrival, Yang et al.):
-//     assign each segment to the leg whose ESTIMATED ARRIVAL time is soonest —
-//     queueing delay (current backlog draining at the leg's rate) plus one-way
-//     propagation (≈RTT/2). Because the chosen leg is charged the frame's bytes,
-//     its next estimate rises, so a run of segments fans out across legs by
-//     arrival time; OTIAS will deliberately hand a LATER segment to a slower but
-//     idle leg once the fast leg's queue would make it arrive later. The reorder
-//     buffer restores stream order, so out-of-order transmission yields in-order
-//     arrival.
-//
-//   - STMS (Slide Together Multipath Scheduler, Shi et al., USENIX ATC 2018):
-//     keep the HEAD of the stream on the fast leg — fill the fast leg's send
-//     window first, so earlier data always rides the fast path — and only once
-//     that window is full place the following (later) data on a slower leg,
-//     picking the slow leg by soonest arrival so the pieces "slide together" and
-//     converge in order at the receiver. The distinction from ECF is the
-//     hold-back: ECF, when the fast leg is saturated, may DECLINE the slow leg
-//     (hold the frame on the fast leg if the fast leg would drain before the
-//     slow leg delivers even one frame — refusing to seed a reorder gap). STMS
-//     does not decline; once a leg is in the active set STMS commits later data
-//     to it and lets the reorder buffer absorb the gap. Its per-leg send window
-//     is the BDP cwnd, adapted as the in-flight estimate drains at the leg's
-//     send rate (the ack-progress proxy the mux already uses — skywire has no
-//     per-leg ACK attribution on the wire, so both schedulers, like ECF, drain
-//     against rate rather than a per-leg ack signal).
+// OTIAS (Yang et al.) and STMS (Shi et al., USENIX ATC 2018) mux schedulers over ECF's
+// per-leg estimates, with no wire change. STMS, unlike ECF, never holds back a slow leg.
 
-// schedDefaultRttMs is the fallback one-way/queueing RTT (ms) used by the
-// arrival estimator when a leg has no RTT sample yet, so a cold leg still gets a
-// finite arrival estimate instead of sorting to the front or the back
-// arbitrarily.
+// schedDefaultRttMs is the RTT (ms) assumed for a leg with no sample, so its arrival
+// estimate is finite.
 const schedDefaultRttMs = 100.0
 
-// legArrivalMs estimates, in milliseconds, when a frame handed to leg l right
-// now would be DELIVERED to the receiver: the time to drain the leg's current
-// in-flight backlog at its send rate (queueing delay) plus one-way propagation
-// (≈ RTT/2). This is the shared OTIAS/STMS estimator, built entirely from the
-// ecfLegState fields the mux already refreshes from legCounters.
-//
-// A leg with no rate sample yet (cold) is charged a nominal drain rate derived
-// from the same bounded cold-probe budget ECF uses (ecfColdBootstrapBytes over
-// one baseline RTT), so its queueing term still grows as it is charged and cold
-// start fans out across the ready legs instead of dumping the whole stream on
-// the single lowest-RTT leg until the first rate refresh.
+// legArrivalMs estimates ms until delivery, backlog drain plus RTT/2. A leg with no rate
+// uses the cold-probe budget, so cold start still fans out.
 func legArrivalMs(l ecfLegState) float64 {
 	rtt := l.rttMs
 	if rtt <= 0 {
@@ -75,11 +32,8 @@ func legArrivalMs(l ecfLegState) float64 {
 	return queueMs + rtt/2.0
 }
 
-// otiasPick returns the ready leg with the earliest estimated arrival time, or
-// -1 when no leg is ready (caller falls back to the schedule). Ties break toward
-// the lower-index (primary/fast) leg so a cold flow's first frames ride the fast
-// leg deterministically. Charging the chosen leg's in-flight bytes (done by the
-// caller) is what makes successive picks fan out by arrival time.
+// otiasPick returns the ready leg with the earliest arrival, or -1. Ties go to the lower
+// index. The caller must charge the leg's in-flight bytes.
 func otiasPick(legs []ecfLegState) int {
 	best := -1
 	bestArr := math.MaxFloat64
@@ -96,18 +50,8 @@ func otiasPick(legs []ecfLegState) int {
 	return best
 }
 
-// stmsPick implements the Slide-Together placement: the head of the stream rides
-// the fast leg while that leg's send window (BDP cwnd) has room; once the fast
-// leg's window is full, the following data is committed to a slower leg — chosen
-// by soonest arrival among ready legs that still have window room — so the
-// pieces converge in order. Returns -1 when no leg is ready.
-//
-// The contrast with ecfPick is deliberate and is the whole point of STMS: where
-// ECF, on a saturated fast leg, runs the hold-back predicate and may return the
-// fast leg anyway (declining to seed the slow leg), STMS unconditionally spills
-// to the best slow leg with capacity. It only falls back to the fast leg when NO
-// slow leg has window room (every leg saturated) — then the frame queues on the
-// fast leg's reliable transport rather than being held by the scheduler.
+// stmsPick uses the fast leg while its window has room, then the soonest slow leg with room,
+// else the fast leg. It returns -1 if none is ready.
 func stmsPick(legs []ecfLegState) int {
 	// Fast leg = lowest-RTT ready leg; unknown-RTT legs are worst candidates.
 	fast := -1

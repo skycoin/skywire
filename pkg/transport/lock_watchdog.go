@@ -6,13 +6,8 @@ import (
 	"time"
 )
 
-// Lock-watchdog tunables. The probe tries to acquire tm.mx (read side) on a
-// timer; if it cannot within lockStallThreshold the manager's lock is stuck,
-// so the watchdog logs LOUDLY with a full goroutine dump (the holder's stack)
-// and keeps warning until the lock frees. This turns the transport-manager
-// wedge — one goroutine leaking tm.mx and freezing the whole management
-// surface — from a SILENT hang into an actionable ERROR log, the same
-// loud-not-silent principle applied to other deadlock classes in this tree.
+// Lock watchdog tunables. If tm.mx cannot be read-locked within lockStallThreshold, it logs
+// loudly with a goroutine dump until the lock frees.
 const (
 	lockWatchdogInterval = 30 * time.Second
 	lockStallThreshold   = 20 * time.Second
@@ -45,11 +40,8 @@ func (tm *Manager) serveLockWatchdog(done <-chan struct{}) {
 	}
 }
 
-// lockProbe reports whether tm.mx could NOT be read-acquired within timeout.
-// It never blocks the caller past timeout: the acquire runs in a throwaway
-// goroutine (which stays parked on the lock if it is genuinely stuck — one
-// leaked goroutine is an acceptable price for the diagnostic, and it unparks
-// and exits the moment the lock frees).
+// lockProbe reports whether tm.mx could not be read-locked within timeout. A stuck probe
+// leaks one goroutine until the lock frees.
 func (tm *Manager) lockProbe(timeout time.Duration) (stuck bool, waited time.Duration) {
 	got := make(chan struct{})
 	start := time.Now()
@@ -66,9 +58,8 @@ func (tm *Manager) lockProbe(timeout time.Duration) (stuck bool, waited time.Dur
 	}
 }
 
-// goroutineDump returns all current goroutine stacks (like SIGQUIT), bounded
-// so a hub visor with thousands of goroutines can't produce an unbounded log
-// line. The holder of the stuck lock is in here — that is the whole point.
+// goroutineDump returns all goroutine stacks, bounded in size. The stuck lock's holder is in
+// it.
 func goroutineDump() []byte {
 	buf := make([]byte, 1<<20) // 1 MiB cap
 	n := runtime.Stack(buf, true)

@@ -101,9 +101,8 @@ func (c *genericClient) reRegister(name string, bind func() error, trigger <-cha
 	}
 }
 
-// listenWithFallback calls listen on *port, moving to the next port while the
-// port is taken, until it succeeds or the client closes. Port 0 lets the OS
-// choose.
+// listenWithFallback listens on *port, trying the next while taken, until success or close.
+// Port 0 lets the OS choose.
 func listenWithFallback[L any](c *genericClient, port *int, listen func(addr string) (L, error)) (L, error) {
 	for {
 		addr := ""

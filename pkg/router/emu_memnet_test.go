@@ -15,9 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/loadtest"
 )
 
-// memNet is the stream bench's network: listeners and dials that never touch
-// a socket, so a cell can run in a synctest bubble on a fake clock. A real
-// loopback socket is not something a bubble can wait on.
+// memNet is a socketless network, so a bench cell can run in a synctest bubble.
 type memNet struct {
 	mu sync.Mutex
 	ls map[string]*memListener
@@ -101,10 +99,8 @@ const (
 	sinkPort = 18080
 )
 
-// benchCell runs one bench cell as a subtest. By default the cell runs in a
-// synctest bubble, so its timings are those of the emulated links alone and
-// do not depend on how busy the machine is. EMUSTREAM_REALTIME=1 runs it on
-// the wall clock instead, for measurements that should include CPU cost.
+// benchCell runs a cell in a synctest bubble so machine load does not affect timing.
+// EMUSTREAM_REALTIME=1 uses the wall clock, to include CPU cost.
 func benchCell(t *testing.T, name string, f func(t *testing.T)) {
 	t.Run(name, func(t *testing.T) {
 		run := func(t *testing.T) {

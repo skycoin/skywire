@@ -20,9 +20,8 @@ const CheckpointLevels = 4
 // edges that sample a little apart on a busy link still share one.
 const CheckpointRecent = 8
 
-// Checkpoint is the digest of a connection's byte stream from its start up to
-// Offset. Both ends of a reliable connection see the same stream, so equal
-// checkpoints from the two edges prove those bytes passed between them.
+// Checkpoint is the digest of a stream from its start up to Offset. Equal checkpoints from
+// both edges prove the bytes passed between them.
 type Checkpoint struct {
 	Offset uint64
 	Digest uint64

@@ -39,9 +39,8 @@ func (a *API) SetServerHealthClient(c *http.Client) {
 	a.srvHealth.Store(&serverHealth{client: c, prev: map[cipher.PubKey]httputil.DmsgServerHealth{}})
 }
 
-// collect adds each server's connections now, and what it relayed since the
-// last call, to v. A server that does not answer, or runs a version without
-// the figures, is marked with chartSrvOK 0.
+// collect adds each server's connections and bytes relayed since the last call to v, and
+// sets chartSrvOK 0 for one that does not answer or lacks the figures.
 func (h *serverHealth) collect(ctx context.Context, pks []cipher.PubKey, v map[string]float64) {
 	ctx, cancel := context.WithTimeout(ctx, serverHealthTimeout)
 	defer cancel()

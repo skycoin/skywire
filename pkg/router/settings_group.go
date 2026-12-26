@@ -1,18 +1,7 @@
 // Package router pkg/router/settings_group.go c2-net-routing
 //
-// Per-route-group resolution of the knob catalog.
-//
-// `route settings --app <name> k=v` sets an override map for the route groups
-// a given app owns, so a subject client and its paired reference client can run
-// different values on one visor. The app name is the one the visor already
-// knows: the tag saveRouteGroupRules attaches from the appserver proc's dial
-// options (RouteGroup.SetAppName).
-//
-// Resolution happens ONCE when the group is built, again when the app tag
-// arrives, and thereafter only when the catalog version moves — the group's
-// send-window service loop calls refreshKnobs on its tick, which is the change
-// notification. A read on the data path is one atomic pointer load; nothing
-// resolves per packet.
+// Per-group knob resolution for app overrides, redone only on tag or catalog change, never
+// per packet.
 package router
 
 import (
@@ -21,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 )
 
-// knobs returns the resolved knob view for this route group's owning app.
-// Nil-safe, and a nil view reads the visor-wide values, so a group built before
-// its holder was attached still behaves.
+// knobs returns the group's resolved view. Nil-safe, and a nil view reads visor-wide
+// values.
 func (rg *RouteGroup) knobs() *routersettings.View {
 	if rg == nil {
 		return nil
@@ -56,9 +44,7 @@ func (m *routeMux) knobs() *routersettings.View {
 	return m.knobHolder.View()
 }
 
-// The per-group read helpers. Each is one atomic pointer load plus a slice
-// index, which is why a use site on the send path can read a knob directly
-// instead of caching it.
+// Each helper is one atomic load and an index, cheap enough for the send path.
 
 // knRatio reads a KindRatio knob through this group's view.
 func (rg *RouteGroup) knRatio(k *routersettings.Knob) float64 { return rg.knobs().Ratio(k) }

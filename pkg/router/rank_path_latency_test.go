@@ -17,9 +17,7 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// rankCandTailMs is the latency every hop AFTER the first carries in these
-// fixtures, so a candidate is measured end to end and the first hop is what
-// varies. Tests that need an unknown remainder build the path by hand.
+// rankCandTailMs is the latency of every hop after the first, so only the first varies.
 const rankCandTailMs = 10
 
 // rankCandPath builds a one-intermediate forward candidate leaving over tpID,
@@ -43,11 +41,8 @@ func firstTpIDs(paths [][]routing.Hop) []uuid.UUID {
 	return out
 }
 
-// TestRankByPathLatency_OrdersUnusedFirstHops is the unit proof of the
-// campaign's criterion: of the routes whose first hop no sibling tunnel holds,
-// the extra tunnel must take the FASTEST, not merely the first the route-finder
-// happened to return. The live rig's numbers are used verbatim — Sydney 470ms
-// was what an unranked diversify dial took while Atlanta 39ms sat free.
+// TestRankByPathLatency_OrdersUnusedFirstHops checks the extra tunnel takes the fastest
+// route with a free first hop, not the finder's first.
 func TestRankByPathLatency_OrdersUnusedFirstHops(t *testing.T) {
 	sydney, atlanta, amsterdam, unmeasured := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	lat := map[uuid.UUID]float64{sydney: 470, atlanta: 39, amsterdam: 148}
@@ -76,10 +71,8 @@ func TestRankByPathLatency_OrdersUnusedFirstHops(t *testing.T) {
 		trail)
 }
 
-// TestRankByPathLatency_UsedFirstHopExcluded proves the ranking composes
-// with (and never undoes) the sibling exclusion: filterDisjointFirstHop drops
-// the first hop an existing group already holds, and the survivors are what
-// gets ranked — a used hop can never be chosen however fast it is.
+// TestRankByPathLatency_UsedFirstHopExcluded checks a sibling's first hop is never chosen,
+// however fast it is.
 func TestRankByPathLatency_UsedFirstHopExcluded(t *testing.T) {
 	used, atlanta, sydney := uuid.New(), uuid.New(), uuid.New()
 	lat := map[uuid.UUID]float64{used: 1, atlanta: 39, sydney: 470}
@@ -95,9 +88,8 @@ func TestRankByPathLatency_UsedFirstHopExcluded(t *testing.T) {
 	require.NotContains(t, firstTpIDs(ranked), used, "an already-used first hop is never a candidate")
 }
 
-// TestRankByPathLatency_TieBreaks: equal (or absent) latency falls back to
-// fewer hops, then to the route-finder's own order — the ranking must never
-// shuffle candidates it has no evidence about.
+// TestRankByPathLatency_TieBreaks checks equal or absent latency falls back to fewer hops,
+// then the finder's order.
 func TestRankByPathLatency_TieBreaks(t *testing.T) {
 	long, short, a, b := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	latencyFor := func(id uuid.UUID) float64 {
@@ -118,9 +110,8 @@ func TestRankByPathLatency_TieBreaks(t *testing.T) {
 		"equal latency prefers fewer hops; unmeasured keeps the input order, last")
 }
 
-// TestFirstHopLatencyMs_FallsBackToRouteFinderHop: when this visor has no
-// sample of its own for the first hop, the per-hop Latency the route-finder
-// attached to the candidate still ranks it. 0 means unmeasured everywhere.
+// TestFirstHopLatencyMs_FallsBackToRouteFinderHop checks the finder's per-hop latency is
+// used without a local sample. 0 means unmeasured.
 func TestFirstHopLatencyMs_FallsBackToRouteFinderHop(t *testing.T) {
 	id := uuid.New()
 	path := rankCandPath(id, 2)
@@ -134,9 +125,8 @@ func TestFirstHopLatencyMs_FallsBackToRouteFinderHop(t *testing.T) {
 	require.Equal(t, float64(0), firstHopLatencyMs(nil, nil))
 }
 
-// TestNotePathRanking_RecordsTheTrail: the chosen route and the ranking
-// that produced it land on the dial's decision trail (MuxEventDialDecision), so
-// a bench run can attribute a tunnel's throughput to the hop it took.
+// TestNotePathRanking_RecordsTheTrail checks the route and ranking are recorded as a
+// MuxEventDialDecision.
 func TestNotePathRanking_RecordsTheTrail(t *testing.T) {
 	fast, slow := uuid.New(), uuid.New()
 	lat := map[uuid.UUID]float64{fast: 39, slow: 470}
@@ -155,21 +145,15 @@ func TestNotePathRanking_RecordsTheTrail(t *testing.T) {
 	require.Equal(t, fast, notePathRanking(nil, [][]routing.Hop{rankCandPath(slow, 2), rankCandPath(fast, 2)}, latencyFor, nil)[0][0].TpID)
 }
 
-// mkLocalLat builds one of the source's own transports to peer with a measured
-// first-hop latency (ms) — the same field ManagedTransport.GetLatency() and a
-// leg snapshot's latency_ms report.
+// mkLocalLat builds a source transport to peer with a measured first-hop latency in ms.
 func mkLocalLat(src, peer cipher.PubKey, tpType tptypes.Type, latencyMs float64) oracleLocalTp {
 	tp := mkLocal(src, peer, tpType)
 	tp.latencyMs = latencyMs
 	return tp
 }
 
-// TestComputeDisjoint2HopRoutes_RanksByPathLatency is the oracle-side proof.
-// The RSN oracle — not the route-finder — is the candidate selection that wins a
-// diversify dial on a fleet where every first hop is stcpr: its old ranking tied
-// on transport-type preference and broke the tie on intermediate-PK STRING, an
-// arbitrary order that put a 470ms first hop ahead of a 39ms one. Measured
-// first-hop latency is now the primary key, unmeasured last.
+// TestComputeDisjoint2HopRoutes_RanksByPathLatency checks the RSN oracle ranks by measured
+// first-hop latency first, unmeasured last.
 func TestComputeDisjoint2HopRoutes_RanksByPathLatency(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	dst, _ := cipher.GenerateKeyPair()
@@ -214,9 +198,8 @@ func TestComputeDisjoint2HopRoutes_RanksByPathLatency(t *testing.T) {
 	require.Equal(t, atlanta, best[0].Intermediate)
 }
 
-// TestComputeDisjoint2HopRoutes_ExcludedFirstHopThenRanked: the sibling
-// exclusion still removes a used first hop, and the ranking orders what is left
-// — the oracle honors both, in that order.
+// TestComputeDisjoint2HopRoutes_ExcludedFirstHopThenRanked checks the oracle excludes a
+// used first hop, then ranks the rest.
 func TestComputeDisjoint2HopRoutes_ExcludedFirstHopThenRanked(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	dst, _ := cipher.GenerateKeyPair()
@@ -244,9 +227,8 @@ func TestComputeDisjoint2HopRoutes_ExcludedFirstHopThenRanked(t *testing.T) {
 	require.Equal(t, sydney, legs[1].Intermediate)
 }
 
-// TestComputeDisjoint2HopRoutes_TypePreferenceStaysTheTiebreak: with no latency
-// signal at all the oracle keeps its old order — transport-type preference, then
-// intermediate PK. The ranking only decides what latency can decide.
+// TestComputeDisjoint2HopRoutes_TypePreferenceStaysTheTiebreak checks that without latency
+// the order is transport type, then intermediate PK.
 func TestComputeDisjoint2HopRoutes_TypePreferenceStaysTheTiebreak(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	dst, _ := cipher.GenerateKeyPair()
@@ -268,9 +250,8 @@ func TestComputeDisjoint2HopRoutes_TypePreferenceStaysTheTiebreak(t *testing.T) 
 		"unmeasured everywhere: stcpr still outranks sudph")
 }
 
-// directCand builds a 1-hop direct candidate to dst over tpID with a measured
-// latency. All of a host's direct transports (stcpr/squicr/sudph) share the
-// same remote peer, which is what makes them twins.
+// directCand builds a 1-hop candidate to dst over tpID. Direct transports to one host share
+// the remote peer, which makes them twins.
 func directCand(src, dst cipher.PubKey, tpID uuid.UUID, latencyMs float64) []routing.Hop {
 	return []routing.Hop{{TpID: tpID, From: src, To: dst, Latency: latencyMs}}
 }
@@ -283,13 +264,8 @@ func viaCand(src, mid, dst cipher.PubKey, tpID uuid.UUID, latencyMs float64) []r
 	}
 }
 
-// TestFreeFirstHops_DirectTwinsExcludedByPeer is the fix for the 2026-09-17
-// smoke: tunnel 1 was the DIRECT route to the exit over the stcpr transport, and
-// the diversify dial — excluding only that transport ID — took the squicr twin
-// to the same host (same NIC, same path), so the pair split one link (50 MB up
-// 2.57 MB/s, down 5.64 on a 29/21 split). Excluding the first-hop PEER takes
-// every direct transport to the exit out of the running, leaving the
-// intermediates, and the ranking then picks the fastest of those.
+// TestFreeFirstHops_DirectTwinsExcludedByPeer checks excluding the first-hop peer removes
+// every direct twin, so a sibling does not share the link.
 func TestFreeFirstHops_DirectTwinsExcludedByPeer(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	exit, _ := cipher.GenerateKeyPair()
@@ -322,10 +298,7 @@ func TestFreeFirstHops_DirectTwinsExcludedByPeer(t *testing.T) {
 	require.Equal(t, viaA, chosen[0].TpID, "the sibling must take the fastest intermediate, not a direct twin")
 	require.Equal(t, atlanta, chosen[0].To)
 
-	// Regression guard: the transport-ID exclusion ALONE — the old behavior —
-	// left both twins in the running, which is how the live dial came to pick
-	// one of them (the hook race won with a direct route before the
-	// intermediates were ever candidates).
+	// Excluding by transport ID alone leaves both twins in the running.
 	idOnly := filterDisjointFirstHop(cands, opts.ExcludeTransportIDs)
 	require.Len(t, idOnly, 4)
 	require.Equal(t, squicr, rankByPathLatency(
@@ -333,13 +306,8 @@ func TestFreeFirstHops_DirectTwinsExcludedByPeer(t *testing.T) {
 		"with only the twins to choose from, the old filter had nothing better to offer")
 }
 
-// TestFreeFirstHops_SiblingViaIntermediate: when tunnel 1 already goes via A,
-// the sibling takes the next-best remaining candidate — here intermediate B.
-// Note what this does NOT assert: the direct route is not ruled out as a
-// sibling of a via-A tunnel (their first hops are genuinely different links);
-// it simply loses on measured latency. Only a sibling that already LEAVES over
-// the exit's own peer takes every direct transport out of the running, which is
-// TestFreeFirstHops_DirectTwinsExcludedByPeer.
+// TestFreeFirstHops_SiblingViaIntermediate checks a sibling of a via-A tunnel takes B. The
+// direct route is not ruled out, it only loses on latency.
 func TestFreeFirstHops_SiblingViaIntermediate(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	exit, _ := cipher.GenerateKeyPair()
@@ -369,10 +337,8 @@ func TestFreeFirstHops_SiblingViaIntermediate(t *testing.T) {
 	require.Len(t, onlyDirect, 1, "the direct route stays available when nothing leaves over it")
 }
 
-// TestFreeFirstHops_HookRaceDeclinesDirectTwin: the hook race's direct route is
-// admitted only through the same test. With a direct tunnel already up, every
-// direct candidate is excluded, so the race concedes and waits for the ranked
-// oracle / finder candidates instead of winning instantly with a twin.
+// TestFreeFirstHops_HookRaceDeclinesDirectTwin checks the hook race cannot win with a twin
+// when a direct tunnel is up.
 func TestFreeFirstHops_HookRaceDeclinesDirectTwin(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	exit, _ := cipher.GenerateKeyPair()
@@ -401,10 +367,8 @@ func TestFreeFirstHops_HookRaceDeclinesDirectTwin(t *testing.T) {
 	require.Len(t, r.freeFirstHops(directs, lone), 3)
 }
 
-// TestFreeFirstHops_ExcludedByRemoteIP: the same host reached under a second PK
-// is caught by the remote-IP list. Without a transport manager the IP of a
-// candidate cannot be resolved, so the PK list is what applies here; this pins
-// that an empty exclusion set never filters anything.
+// TestFreeFirstHops_ExcludedByRemoteIP checks the PK list applies without a transport
+// manager, and an empty exclusion set filters nothing.
 func TestFreeFirstHops_ExcludedByRemoteIP(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	exit, _ := cipher.GenerateKeyPair()
@@ -419,9 +383,8 @@ func TestFreeFirstHops_ExcludedByRemoteIP(t *testing.T) {
 		"an IP exclusion cannot judge a hop whose transport this visor does not hold")
 }
 
-// fakeProber answers a probe after delay with latencyMs, or fails when
-// latencyMs is 0 — a stand-in for ManagedTransport.ProbeLatency (one ping, wait
-// for the pong) with no link behind it.
+// fakeProber stands in for ManagedTransport.ProbeLatency. It answers after delay, and
+// latencyMs 0 means failure.
 type fakeProber struct {
 	latencyMs float64
 	delay     time.Duration
@@ -443,12 +406,8 @@ func (f *fakeProber) ProbeLatency(ctx context.Context) (float64, error) {
 	return f.latencyMs, nil
 }
 
-// TestProbeFirstHopLatencies_RanksIdleTransports is the fix for the 2026-09-17
-// smoke: every candidate intermediate was IDLE, so the periodic transport ping
-// had never sampled it, the TPD and route-finder fallbacks were empty too, and
-// the trail read "50cdb857=unmeasured, f1012467=unmeasured, …" — the tie fell
-// back to the finder's order and picked the 470ms hop again. Probing the
-// unmeasured first hops on demand turns that into a real ranking.
+// TestProbeFirstHopLatencies_RanksIdleTransports checks idle, never-pinged first hops are
+// probed on demand so they can be ranked.
 func TestProbeFirstHopLatencies_RanksIdleTransports(t *testing.T) {
 	atlanta, amsterdam, sydney, dead := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	provers := map[uuid.UUID]*fakeProber{
@@ -490,9 +449,8 @@ func TestProbeFirstHopLatencies_RanksIdleTransports(t *testing.T) {
 		opts.dialNotes[0])
 }
 
-// TestProbeFirstHopLatencies_SkipsMeasuredAndUnheldHops: a first hop that
-// already has a sample costs no round trip, and a hop this visor does not hold
-// (probe returns nil) is never probed at all.
+// TestProbeFirstHopLatencies_SkipsMeasuredAndUnheldHops checks measured hops and hops this
+// visor does not hold are not probed.
 func TestProbeFirstHopLatencies_SkipsMeasuredAndUnheldHops(t *testing.T) {
 	measured, idle, remote := uuid.New(), uuid.New(), uuid.New()
 	measuredProber := &fakeProber{latencyMs: 1}
@@ -527,9 +485,8 @@ func TestProbeFirstHopLatencies_SkipsMeasuredAndUnheldHops(t *testing.T) {
 	require.Equal(t, float64(0), lat(remote))
 }
 
-// TestProbeFirstHopLatencies_BoundedByTimeout: a probe that does not answer
-// inside the cap never delays the dial past it, and its candidate stays
-// unmeasured (sorting last) rather than failing the dial.
+// TestProbeFirstHopLatencies_BoundedByTimeout checks a silent probe never delays the dial
+// past the cap or fails it.
 func TestProbeFirstHopLatencies_BoundedByTimeout(t *testing.T) {
 	slow, quick := uuid.New(), uuid.New()
 	probe := func(id uuid.UUID) latencyProber {
@@ -551,23 +508,15 @@ func TestProbeFirstHopLatencies_BoundedByTimeout(t *testing.T) {
 		"a first hop that did not answer the probe still sorts last")
 }
 
-// mkDstEntryLat is mkDstEntry with the destination-side hop's own measured
-// latency (transport.Entry.Latency, latency_ms) — the intermediate→exit number
-// the whole-path ranking needs. Every caller ranks over a homogeneous stcpr
-// band at the same tail latency, so both are fixed here rather than passed in.
+// mkDstEntryLat is mkDstEntry with the exit-side hop's own latency, fixed like the tail.
 func mkDstEntryLat(dst, peer cipher.PubKey) *transport.Entry {
 	e := mkDstEntry(dst, peer, tptypes.STCPR)
 	e.Latency = rankCandTailMs
 	return e
 }
 
-// TestRankByPathLatency_WholePathNotFirstHop is the 2026-09-18 fix. Ranking on
-// the FIRST HOP alone put a 1ms LAN neighbor at the top of a list of ~25
-// candidates — a peer on our own uplink whose own hop to the exit was unknown —
-// and the tunnel delivered 3.85 MB/s on 50 MB down (2.46 on 10 MB), worse than
-// the 470ms intermediate the ranking was introduced to avoid. A candidate is
-// ranked by what it costs END TO END; one whose remainder is unknown pays the
-// unknown-hop penalty for it (see TestRankByPathLatency_UnknownPathRanksByTp).
+// TestRankByPathLatency_WholePathNotFirstHop checks candidates rank by end-to-end cost, so
+// a fast LAN first hop with an unknown remainder pays a penalty.
 func TestRankByPathLatency_WholePathNotFirstHop(t *testing.T) {
 	a, b, c, d, e := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 
@@ -605,11 +554,8 @@ func TestRankByPathLatency_WholePathNotFirstHop(t *testing.T) {
 	require.False(t, ok, "a path with an unmeasured hop has no total")
 }
 
-// TestFilterLANFirstHops_ExcludesNeighbours: a first hop on our own LAN is not
-// diversity — it shares our uplink — so it is dropped before ranking and named
-// on the dial trail. Reuses the #4253 same-LAN check (and its
-// routing.exclude_same_lan_hops switch), so turning that off restores the old
-// behavior here too.
+// TestFilterLANFirstHops_ExcludesNeighbours checks a same-LAN first hop is dropped, unless
+// routing.exclude_same_lan_hops is off (#4253).
 func TestFilterLANFirstHops_ExcludesNeighbours(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	exit, _ := cipher.GenerateKeyPair()
@@ -646,15 +592,8 @@ func TestFilterLANFirstHops_ExcludesNeighbours(t *testing.T) {
 	require.Contains(t, opts.dialNotes[1], "ranked by carrier class then path latency: "+viaA.String()[:8]+"=39+10ms")
 }
 
-// TestRankByPathLatency_UnknownPathRanksByTp is the 2026-09-17 fix
-// (bench/2026-09-16/a6a42506f-smoke, the diversify dial_decision trail). A
-// candidate whose end-to-end sample was missing or stale — another client on
-// this visor was holding that route — rendered as "33ms+unknown" and sorted
-// with the unmeasured, losing the dial to a 131+1ms path although it had
-// measured 8.23 MB/s against the winner's 3.03 minutes earlier. A path whose
-// first hop IS measured now ranks by the hops it knows plus a bounded penalty
-// per unknown hop: fast-but-unknown beats known-slow, known-fast still wins,
-// and a candidate with nothing measured at all still sorts last.
+// TestRankByPathLatency_UnknownPathRanksByTp checks a measured first hop ranks by known
+// hops plus a bounded penalty per unknown one.
 func TestRankByPathLatency_UnknownPathRanksByTp(t *testing.T) {
 	mk := func(id uuid.UUID, hop1, hop2 float64) []routing.Hop {
 		p := rankCandPath(id, 2)

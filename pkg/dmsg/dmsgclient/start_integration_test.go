@@ -1,9 +1,5 @@
-// Package dmsgclient pkg/dmsg/dmsgclient/start_integration_test.go integration tests for the
-// direct-client Start* paths, driven against a real (localhost) dmsg server.
-// These cover the connect-and-Ready paths that the pure unit tests can't
-// reach. The HTTP-discovery paths (StartDmsg / StartDmsgWithSyntheticDiscovery)
-// still need a live dmsg-discovery HTTP service and are left to nil-logger
-// coverage in the unit test file.
+// Package dmsgclient integration tests for the direct-client Start* paths against a localhost
+// dmsg server. The HTTP-discovery paths need a live service and are not covered here.
 package dmsgclient
 
 import (
@@ -24,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// startTestDmsgServer brings up a single in-memory dmsg server on a localhost
-// listener and returns a disc.Entry pointing at it. The server is torn down
-// via t.Cleanup.
+// startTestDmsgServer starts an in-memory dmsg server on localhost and returns its entry. It
+// is torn down via t.Cleanup.
 func startTestDmsgServer(t *testing.T) *disc.Entry {
 	t.Helper()
 

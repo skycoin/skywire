@@ -2,11 +2,8 @@
 
 // Package network pkg/transport/network/ws_tinygo.go c2-net-transport
 //
-// TinyGo WS-transport: the SERVE side. A browser (or any TinyGo target) cannot
-// run the WebSocket HTTP server a WS transport listener needs, so Start fails
-// closed on all TinyGo builds. The DIAL side is target-specific: ws_browser.go
-// (tinygo && js && wasm) dials the browser-native WebSocket; ws_tinygo_nows.go
-// (other TinyGo targets) stubs it.
+// TinyGo WS serve side, where Start fails closed. Dialing is in ws_browser.go, and
+// ws_tinygo_nows.go stubs it elsewhere.
 package network
 
 import (

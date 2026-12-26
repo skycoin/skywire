@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// pathHops builds a forward hop chain visiting the given ordered visor PKs
-// (src, i1, i2, ..., dst). Each hop's transport ID is left zero — the mux
-// invariant helpers under test key on PKs only.
+// pathHops builds a forward hop chain over the PKs, with transport IDs left zero since only
+// PKs matter here.
 func pathHops(pks ...cipher.PubKey) []routing.Hop {
 	if len(pks) < 2 {
 		return nil

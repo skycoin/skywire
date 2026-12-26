@@ -17,9 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 )
 
-// TestWebRTCListenerBoundsAnswers opens many signaling streams whose answers
-// never finish. The listener must run at most maxConcurrentWebRTCAnswers of
-// them at once, since each answer is a whole PeerConnection.
+// TestWebRTCListenerBoundsAnswers checks that at most maxConcurrentWebRTCAnswers unfinished
+// answers run at once.
 func TestWebRTCListenerBoundsAnswers(t *testing.T) {
 	env := dmsgtest.NewEnv(t, dmsgtest.DefaultTimeout)
 	require.NoError(t, env.Startup(dmsgtest.DefaultTimeout, 1, 2, nil))

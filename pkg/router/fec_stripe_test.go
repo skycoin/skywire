@@ -6,9 +6,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// TestFECStripeCap pins the FEC-block striping cap: no leg exceeds fecDefaultRDefault
-// frames of a K-frame block (so a fully-stalled leg stays within FEC's R-erasure
-// recovery), it never fails a send, and it is inert when FEC is off.
+// TestFECStripeCap checks no leg exceeds fecDefaultRDefault frames per block, sends never
+// fail, and it is inert with FEC off.
 func TestFECStripeCap(t *testing.T) {
 	m := &routeMux{
 		fecEnabled: true,

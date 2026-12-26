@@ -1,18 +1,7 @@
 // Package router pkg/router/cascade_relay.go c2-net-routing
 //
-// RSN relay: allows visors to reach the Route Setup Node through
-// transport neighbors that have a direct "setup"-labeled transport
-// to the RSN. The relay uses route ID 0 CascadeSetup/CascadeAck
-// packets, piggybacking on the existing cascade infrastructure.
-//
-// The relay mechanism works as follows:
-// 1. Visor discovers RSN relay peers (cached from previous RSN responses)
-// 2. Visor checks if it transports any relay peer
-// 3. If yes, sends the setup RPC request to that peer on route ID 0
-// 4. The relay peer forwards to the RSN over its "setup" transport
-// 5. Response flows back the same path
-//
-// This is Phase 2 of the cascade protocol spec.
+// RSN relay lets visors reach the Route Setup Node through a transport neighbor that has a
+// "setup" transport to it, using route ID 0 cascade packets.
 package router
 
 import (

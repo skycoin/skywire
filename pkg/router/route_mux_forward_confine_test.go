@@ -13,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// fwdConfineRig builds the live legs-2 shape: ONE directional route group whose
-// initiator (the forward/upload sender) has two MULTIHOP legs and no direct leg
-// at all — leg 0 the 166 ms leg via the NL intermediary, leg 1 the 44 ms leg via
-// the US one, the two legs and latencies of the 2026-09-16 mux-legs-2 set.
+// fwdConfineRig builds one directional group with two multihop legs and no direct leg,
+// 166 ms (leg 0) and 44 ms (leg 1).
 func fwdConfineRig(t *testing.T) (*routeMux, []*transport.ManagedTransport, []routing.Rule) {
 	t.Helper()
 	log := logging.MustGetLogger("forward-confine-test")
@@ -49,9 +47,8 @@ func fwdConfineRig(t *testing.T) (*routeMux, []*transport.ManagedTransport, []ro
 	return m, tps, fwd
 }
 
-// setFwdWindows gives both legs an ECF window: the fast leg a SMALL one (it
-// saturates almost at once under a 10 MB upload) and the slow leg a large one,
-// so a scheduler free to spill has every reason to.
+// setFwdWindows gives the fast leg a small ECF window and the slow leg a large one, so a
+// scheduler free to spill would.
 func setFwdWindows(m *routeMux, fastWindow, slowWindow float64) {
 	m.tpSelector.SetECFState([]ecfLegState{
 		{rttMs: 166, rttMinMs: 166, rateBps: 1 << 20, cwndBytes: slowWindow, ready: true},
@@ -59,17 +56,8 @@ func setFwdWindows(m *routeMux, fastWindow, slowWindow float64) {
 	})
 }
 
-// TestForwardConfinedLegWaitsInsteadOfSpilling is criterion 5's exit gate: 10 MB
-// of forward frames over a 44 ms and a 166 ms leg, with the 44 ms leg's send
-// window small enough to fill within the first few frames. Every frame must
-// still leave on the 44 ms leg, the writer must PARK for the window (the
-// send_window_waits counter moves), and the 166 ms leg must carry nothing.
-//
-// Before this change the frames went to whichever leg the ECF scheduler had
-// room on. Live that is mux-legs-2 row 7 — 79 % of a 10 MB upload on the 166 ms
-// leg, 21 % on the 44 ms one — and every such row collapsed (x0.68 at 10 MB,
-// x0.24 at 50 MB), because the peer's no-skip reorder frontier waits out the
-// 122 ms of skew between the two legs.
+// TestForwardConfinedLegWaitsInsteadOfSpilling checks forward frames stay on the 44 ms leg
+// and the writer parks for its window, with none on the 166 ms leg.
 func TestForwardConfinedLegWaitsInsteadOfSpilling(t *testing.T) {
 	m, tps, fwd := fwdConfineRig(t)
 	setFwdWindows(m, 128*1024, 8*1024*1024)
@@ -108,9 +96,8 @@ func TestForwardConfinedLegWaitsInsteadOfSpilling(t *testing.T) {
 	}
 }
 
-// TestForwardSpillKnobRestoresOldBehaviour proves --forward-spill is live: with
-// it on, a full window on the confined leg hands the frame to another leg, which
-// is what the code did before.
+// TestForwardSpillKnobRestoresOldBehaviour checks that with --forward-spill a full window
+// hands the frame to another leg.
 func TestForwardSpillKnobRestoresOldBehaviour(t *testing.T) {
 	m, tps, fwd := fwdConfineRig(t)
 	setFwdWindows(m, 64*1024, 8*1024*1024)
@@ -137,9 +124,8 @@ func TestForwardSpillKnobRestoresOldBehaviour(t *testing.T) {
 	}
 }
 
-// TestForwardConfinementHysteresis: measurement noise that momentarily inverts
-// the leg order by 10 % must not move the forward direction, and a SUSTAINED
-// 30 % inversion must move it exactly once, with a forward_rehomed event.
+// TestForwardConfinementHysteresis checks a brief 10% inversion does not move the forward
+// leg and a sustained 30% one moves it once.
 func TestForwardConfinementHysteresis(t *testing.T) {
 	m, tps, fwd := fwdConfineRig(t)
 	type rehome struct {
@@ -211,9 +197,8 @@ func TestForwardConfinementHysteresis(t *testing.T) {
 	}
 }
 
-// TestForwardRehomesWhenConfinedLegParks: a confined leg that is parked to warm
-// standby (or dies) is not something to wait on — the direction re-confines to
-// the next lowest-latency live leg, and says so.
+// TestForwardRehomesWhenConfinedLegParks checks a parked confined leg moves the direction
+// to the next fastest leg and reports it.
 func TestForwardRehomesWhenConfinedLegParks(t *testing.T) {
 	m, tps, fwd := fwdConfineRig(t)
 	var reasons []string
@@ -243,9 +228,8 @@ func TestForwardRehomesWhenConfinedLegParks(t *testing.T) {
 	}
 }
 
-// TestReverseFanoutUnchangedByForwardConfinement: the ACCEPTOR (the exit, which
-// sends the download) is not confined by any of this — its fan-out across the
-// reverse legs is the whole point of the mux and must be untouched.
+// TestReverseFanoutUnchangedByForwardConfinement checks the acceptor's download still fans
+// out across reverse legs.
 func TestReverseFanoutUnchangedByForwardConfinement(t *testing.T) {
 	log := logging.MustGetLogger("reverse-fanout-test")
 	dst := pkFromHex(t, "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36")

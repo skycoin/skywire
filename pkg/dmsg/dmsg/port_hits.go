@@ -14,11 +14,8 @@ import (
 // grow it without limit. On overflow the least-recently-seen entry is evicted.
 const defaultPortHitCap = 256
 
-// PortHit summarizes inbound stream requests from a peer to a local port that
-// had NO listener (dmsg error 306, ErrReqNoListener) — i.e. someone tried to
-// reach a port this client isn't serving. Useful for spotting would-be
-// connectors (e.g. managed visors hitting a disabled hypervisor port),
-// misconfigured peers, or port scans.
+// PortHit summarizes inbound requests to a port with no listener (error 306), to spot
+// misconfigured peers or port scans.
 type PortHit struct {
 	SrcPK     cipher.PubKey `json:"src_pk"`
 	DstPort   uint16        `json:"dst_port"`
@@ -26,11 +23,8 @@ type PortHit struct {
 	FirstSeen time.Time     `json:"first_seen"`
 	LastSeen  time.Time     `json:"last_seen"`
 
-	// seq is a monotonic recency counter, bumped on every record. It gives a
-	// deterministic most-recent-first ordering (and eviction) independent of
-	// the wall clock — two hits recorded within the same coarse-clock tick
-	// (common on Windows' ~15ms timer) would otherwise share a LastSeen and
-	// sort arbitrarily. Unexported so it stays out of the JSON.
+	// seq orders hits by recency, since coarse clocks (Windows, ~15ms) give equal LastSeen.
+	// Unexported to stay out of the JSON.
 	seq uint64
 }
 
@@ -92,9 +86,7 @@ func (t *portHitTracker) evictOldestLocked() {
 	}
 }
 
-// snapshot returns the current hits most-recent-first. Ordering is by the
-// monotonic seq counter (not LastSeen) so it's deterministic even when several
-// hits share a coarse-clock LastSeen. Nil-safe.
+// snapshot returns hits most recent first, ordered by seq. Nil-safe.
 func (t *portHitTracker) snapshot() []PortHit {
 	if t == nil {
 		return nil

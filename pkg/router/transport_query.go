@@ -1,23 +1,7 @@
 // Package router pkg/router/transport_query.go c2-net-routing
 //
-// RSN-oracle transport-list query protocol (phase-1).
-//
-// A source visor S that wants to build a SINGLE-INTERMEDIATE (2-hop) route
-// S->I->D needs only two transport sets: its OWN (known locally) and the
-// destination D's OWN. The intermediate set is their overlap in peer PKs. D's
-// transports are authoritative and fresh from D itself, so a 2-hop route can be
-// computed WITHOUT the transport-discovery service (TPD) — TPD is only needed
-// for routes with >=2 intermediates.
-//
-// This file defines the query the source carries to the destination, reusing
-// the cascade RSN-signature primitive (cipher.Sign/Verify against a per-visor
-// trusted-RSN allowlist): the setup node (RSN) signs a query CAPABILITY
-// targeting D, and D honors the query only if the RSN is on its trust list and
-// the signature verifies for D's own PK — exactly the authorization model
-// CascadeSetup.Verify already enforces (see cascade.go). The query is a
-// one-shot control-plane message, so it marshals as JSON (the compact-entry
-// response already carries json tags); the cascade's hand-rolled binary form is
-// reserved for the per-hop data-plane-adjacent path.
+// RSN-signed transport-list query, so a 2-hop route needs only the source's and the
+// destination's transports, not TPD. The destination checks the RSN as the cascade does.
 package router
 
 import (
@@ -30,25 +14,19 @@ import (
 )
 
 var (
-	// ErrTransportQueryUntrustedRSN is returned when the query's RSN public key
-	// is not on the responding visor's trusted-RSN allowlist. Mirrors
-	// routing.ErrCascadeUntrustedRSN for the query path.
+	// ErrTransportQueryUntrustedRSN is returned when the query's RSN is not on the responder's
+	// trusted list.
 	ErrTransportQueryUntrustedRSN = errors.New("transport-query: RSN public key not trusted")
 	// ErrTransportQuerySigInvalid is returned when the RSN signature does not
 	// verify against the responding visor's own PK.
 	ErrTransportQuerySigInvalid = errors.New("transport-query: RSN signature verification failed")
-	// ErrTransportQueryWrongTarget is returned when the query's TargetPK is not
-	// the responding visor's own PK (a query signed for a different destination
-	// must not be answered by this one).
+	// ErrTransportQueryWrongTarget is returned when the query's TargetPK is not the responder's
+	// own PK.
 	ErrTransportQueryWrongTarget = errors.New("transport-query: target PK mismatch")
 )
 
-// TransportQuery is an RSN-signed capability that authorizes the requester S to
-// learn destination D's transport list. The RSN signs (RSNPK, TargetPK,
-// RequesterPK, Nonce); D verifies the signature against its OWN PK and its
-// trusted-RSN allowlist before responding. The signature binds the query to a
-// single destination and requester, so it cannot be replayed against another
-// visor or claimed by another requester.
+// TransportQuery is an RSN-signed capability for requester S to learn D's transport list.
+// The signature binds one destination and requester, so it cannot be reused.
 type TransportQuery struct {
 	RSNPK       cipher.PubKey `json:"rsn_pk"`       // RSN that authorized this query
 	TargetPK    cipher.PubKey `json:"target_pk"`    // destination D whose transports are requested
@@ -57,9 +35,8 @@ type TransportQuery struct {
 	RSNSig      cipher.Sig    `json:"rsn_sig"`      // RSN signature over SignablePayload
 }
 
-// SignablePayload returns the bytes signed/verified for this query: the RSN,
-// target and requester PKs plus the nonce. The layout mirrors
-// CascadeSetup.SignablePayload so the same cipher.Sign/Verify discipline applies.
+// SignablePayload returns the signed bytes (RSN, target and requester PKs, nonce), laid out
+// like CascadeSetup.SignablePayload.
 func (q *TransportQuery) SignablePayload() []byte {
 	// RSNPK(33) + TargetPK(33) + RequesterPK(33) + Nonce(8)
 	buf := make([]byte, 33+33+33+8)
@@ -86,9 +63,7 @@ func (q *TransportQuery) Sign(rsnSK cipher.SecKey) error {
 	return nil
 }
 
-// Verify checks the query against the responding visor's own PK and its
-// trusted-RSN allowlist. It enforces, in order: (1) TargetPK is us, (2) the RSN
-// is trusted, (3) the signature verifies. Same authorization model as
+// Verify checks that TargetPK is us, the RSN is trusted and the signature verifies, as in
 // CascadeHandler.handleSetup.
 func (q *TransportQuery) Verify(localPK cipher.PubKey, trustedRSNs map[cipher.PubKey]struct{}) error {
 	if q.TargetPK != localPK {
@@ -116,10 +91,8 @@ func UnmarshalTransportQuery(data []byte) (*TransportQuery, error) {
 	return q, nil
 }
 
-// TransportQueryResponse carries destination D's OWN transport list in the
-// compact wire form (remote edge + type; see transport.CompactEntry). The
-// requester reconstructs full entries with transport.EntryFromCompact(TargetPK,
-// entry) — the reporter being D itself.
+// TransportQueryResponse is D's own transport list in compact form. The requester rebuilds
+// entries with transport.EntryFromCompact(TargetPK, entry).
 type TransportQueryResponse struct {
 	TargetPK cipher.PubKey            `json:"target_pk"`
 	Entries  []transport.CompactEntry `json:"entries"`
@@ -137,17 +110,8 @@ func UnmarshalTransportQueryResponse(data []byte) (*TransportQueryResponse, erro
 	return r, nil
 }
 
-// BuildTransportQueryResponse is the DESTINATION-side (D) handler. Given a
-// signed query, the responding visor's PK, its trusted-RSN allowlist and its
-// transport manager, it verifies the RSN authorization and returns D's own live
-// data-plane transports in compact form.
-//
-// It applies the same exclusions the local route calculation uses: closed /
-// black-holed transports and LabelSetup (RSN control-plane) transports are
-// never advertised as route-able edges. The response is built by walking D's
-// transports and compacting each relative to D's own PK, so every entry
-// reconstructs (via EntryFromCompact) to the canonical Entry both endpoints
-// agree on.
+// BuildTransportQueryResponse verifies the query and returns D's live transports in compact
+// form, excluding closed, black-holed and LabelSetup ones.
 func BuildTransportQueryResponse(
 	q *TransportQuery,
 	localPK cipher.PubKey,

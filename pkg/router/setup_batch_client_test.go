@@ -138,9 +138,8 @@ func TestSetupBatcher_SplitsAtBatchMax(t *testing.T) {
 	require.Equal(t, 6, total, "every dial was sent exactly once")
 }
 
-// Dials to DIFFERENT exits never share a request: the coalescing is only a
-// saving because the source and destination are common, and a mixed batch is
-// refused by BidirectionalRouteBatch.Check.
+// Dials to different exits must not share a request, which BidirectionalRouteBatch.Check
+// refuses.
 func TestSetupBatcher_NeverMixesDestinations(t *testing.T) {
 	t.Cleanup(rs.Reset)
 	require.True(t, SetSetupBatchWindow(150*time.Millisecond))
@@ -175,9 +174,7 @@ func TestSetupBatcher_NeverMixesDestinations(t *testing.T) {
 	}
 }
 
-// An un-upgraded setup node makes the WHOLE group fall back — every member gets
-// errBatchUnsupported and runs its own single request, which is today's
-// behavior.
+// An old setup node must make every member fall back with errBatchUnsupported.
 func TestSetupBatcher_CapabilityFallback(t *testing.T) {
 	t.Cleanup(rs.Reset)
 	require.True(t, SetSetupBatchWindow(100*time.Millisecond))

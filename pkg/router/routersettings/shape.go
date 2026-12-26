@@ -1,10 +1,7 @@
 // Package routersettings pkg/router/routersettings/shape.go c2-net-routing
 //
-// The mux.shape value grammar: auto | <k>x<n> | n1,n2,… — k tunnels holding
-// n_1..n_k legs (docs/design/mux-shape-axis.md). It lives beside the knob
-// rather than in pkg/router because the catalog validates a value before
-// pkg/router ever sees it; pkg/router/mux_shape.go wraps what ParseShapeSpec
-// returns in its Shape type, so the grammar has exactly one definition.
+// The mux.shape grammar (docs/design/mux-shape-axis.md). It lives here because the catalog
+// validates it, so it has one definition.
 package routersettings
 
 import (
@@ -14,9 +11,8 @@ import (
 	"strings"
 )
 
-// ShapeAuto is the mux.shape value that leaves the shape to the router — the
-// default, and today's behavior restated: as many tunnels as the app holds,
-// each at pool.active_width legs.
+// ShapeAuto leaves the shape to the router, as many tunnels as the app holds, each at
+// pool.active_width legs.
 const ShapeAuto = "auto"
 
 // ValidateShape is the mux.shape knob's validator: ShapeAuto, or an explicit
@@ -29,10 +25,8 @@ func ValidateShape(raw string) error {
 	return err
 }
 
-// ParseShapeSpec reads an EXPLICIT shape — "<k>x<n>", or a comma list giving
-// each tunnel its own leg count — into the per-tunnel leg counts it names.
-// Every count must be at least one: a tunnel with no leg is not a tunnel.
-// ShapeAuto is not an explicit shape and is refused here.
+// ParseShapeSpec reads "<k>x<n>" or a comma list into per-tunnel leg counts, each at least
+// one. ShapeAuto is refused.
 func ParseShapeSpec(raw string) ([]int, error) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" {
@@ -68,9 +62,8 @@ func ParseShapeSpec(raw string) ([]int, error) {
 	return legs, nil
 }
 
-// FormatShapeSpec renders per-tunnel leg counts the way ParseShapeSpec takes
-// them back: "<k>x<n>" when every tunnel is the same width, the comma list
-// otherwise. The empty shape (no active tunnel) renders empty.
+// FormatShapeSpec renders leg counts in the form ParseShapeSpec reads. The empty shape
+// renders empty.
 func FormatShapeSpec(legs []int) string {
 	if len(legs) == 0 {
 		return ""

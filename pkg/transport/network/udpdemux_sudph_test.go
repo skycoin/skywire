@@ -12,12 +12,8 @@ import (
 	"github.com/AudriusButkevicius/pfilter"
 )
 
-// TestUDPDemux_KCPRealTraffic validates the demux against REAL sudph traffic: a
-// kcp-go listener runs over a pfilter wrapping the demux's sudph virtual conn (the
-// exact stack sudph.listen() builds), a kcp-go dialer connects to the shared
-// socket's address, and the demux must classify+route the actual KCP packets. The
-// risk this de-risks is pfilter operating over a demuxConn rather than a real UDP
-// socket. Full session + echo round-trips.
+// TestUDPDemux_KCPRealTraffic checks real KCP through pfilter over a demuxConn, as
+// sudph.listen() builds it, with echo round-trips.
 func TestUDPDemux_KCPRealTraffic(t *testing.T) {
 	master, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {

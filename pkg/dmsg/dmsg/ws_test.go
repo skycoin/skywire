@@ -15,15 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestWebSocketSession exercises the full dmsg-over-WebSocket path end to end:
-// a server that listens ONLY over WebSocket (no TCP/QUIC), two clients that
-// dial it over WS (PreferWS), and a stream bridged between them through the
-// server. This proves the Noise handshake + yamux mux + server bridge all run
-// unchanged over a websocket.NetConn — i.e. WS is a drop-in transport.
-//
-// The server's discovery entry is posted with an empty TCP Address and only an
-// AddressWS, so there is no TCP fallback: a client reaching a session here MUST
-// have done so over WebSocket.
+// TestWebSocketSession runs dmsg over WebSocket end to end with a WS-only server and a
+// bridged stream.
 func TestWebSocketSession(t *testing.T) {
 	dc := disc.NewMock(0)
 	const maxSessions = 10
@@ -40,9 +33,7 @@ func TestWebSocketSession(t *testing.T) {
 	chSrv := make(chan error, 1)
 	go func() { chSrv <- srv.ServeWS(lisWS, wsURL) }()
 
-	// Manually publish the server's discovery entry advertising only the WS
-	// endpoint (empty Address ⇒ no TCP fallback). ServeWS does not run the
-	// self-registration loop (that lives in Serve), so we post it here.
+	// Post a WS-only entry by hand, since ServeWS does not self-register.
 	srvEntry := disc.NewServerEntry(pkSrv, 0, "", maxSessions)
 	srvEntry.Server.AddressWS = wsURL
 	require.NoError(t, srvEntry.Sign(skSrv))

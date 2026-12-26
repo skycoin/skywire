@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// upgradeDiscovery backs the registering-fallback discovery with an
-// HTTP-over-dmsg client (net/http and a dmsghttp transport over the client's own
-// sessions). See seeded.go for the rationale. seedServers is unused.
+// upgradeDiscovery backs the fallback discovery with net/http over dmsghttp on the client's
+// own sessions. seedServers is unused.
 func upgradeDiscovery(ctx context.Context, log *logging.Logger, dmsgC *dmsg.Client, dClient disc.APIClient, seedServers []*disc.Entry, discDmsgAddr string) error { //nolint:unparam
 	_ = seedServers
 	dmsgHTTP := &http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgC)}

@@ -25,12 +25,8 @@ func testSession(pk cipher.PubKey) *SessionCommon {
 	return &SessionCommon{rPK: pk}
 }
 
-// TestSetSession_NewestWins is the regression guard for the dmsg multihop
-// failure: a reconnecting session for a PK that already has one must REPLACE
-// the stale predecessor (newest-session-wins), not be rejected. Keeping the
-// stale session left the visor "connected" to a server that could no longer
-// bridge an inbound stream — dialers hung for HandshakeTimeout and route
-// setup failed with "dmsg error 202".
+// TestSetSession_NewestWins checks that a reconnect replaces the old session, since a stale
+// one cannot bridge streams and route setup fails with error 202.
 func TestSetSession_NewestWins(t *testing.T) {
 	c := newTestEntity()
 	pk, _ := cipher.GenerateKeyPair()
@@ -54,10 +50,8 @@ func TestSetSession_NewestWins(t *testing.T) {
 	require.Same(t, s2, got)
 }
 
-// TestDelSession_IdentityChecked guards the other half of newest-session-wins:
-// when an evicted stale session's serve goroutine unwinds and calls
-// delSession, it must NOT delete the live replacement that already took its
-// map slot. Only an identity match (or a nil session) may delete.
+// TestDelSession_IdentityChecked checks that an evicted session's delSession cannot delete
+// its replacement.
 func TestDelSession_IdentityChecked(t *testing.T) {
 	c := newTestEntity()
 	pk, _ := cipher.GenerateKeyPair()

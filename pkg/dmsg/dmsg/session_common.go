@@ -29,49 +29,28 @@ type SessionCommon struct {
 	rPK    cipher.PubKey // remote pk
 	peer   atomic.Bool   // true if this session is with a peer server
 
-	// filing, when set, holds an accepted session out of the session map until
-	// its first stream shows whether it is a peer link or a client. See
-	// Server.fileSession.
+	// filing, when set, keeps an accepted session out of the map until its first stream shows
+	// peer or client (Server.fileSession).
 	filing *sessionFiling
 
-	// carrier records how this session's byte pipe was dialed — one of
-	// CarrierTCP / CarrierWS / CarrierWT / CarrierQUIC (empty for accepted
-	// server-side sessions). It lets a browser client that bootstrapped over
-	// wss converge to WebTransport: see Client.UpgradeBrowserSessions.
+	// carrier is how the session was dialed (empty when accepted), so a wss bootstrap can
+	// converge to WebTransport.
 	carrier string
 
-	// carrierAddr is the endpoint the carrier actually dialed: host:port for
-	// tcp/quic, the ws(s):// URL for ws, the https:// URL for WebTransport.
-	// Empty for accepted (server-side) sessions. Together with carrier it
-	// tells you the exact protocol a client used to reach its dmsg server
-	// (and, for ws, whether it was plain ws:// or secured wss://).
+	// carrierAddr is the endpoint the carrier dialed (URL for ws and wt), empty when accepted.
+	// It tells ws from wss.
 	carrierAddr string
 
-	// wtCapable records whether this session's server advertises a WebTransport
-	// endpoint (AddressWT) in discovery. Only WT-capable servers should have their
-	// bootstrap wss session dropped by UpgradeBrowserSessions — dropping a wss to a
-	// server that can't do WT just re-dials wss on the next tick (churn).
+	// wtCapable marks a server advertising WebTransport. Only then may its wss be dropped, else
+	// it just re-dials wss.
 	wtCapable bool
 
-	// relayInbound marks a server-role session a CLIENT accepted through
-	// Client.AcceptRelaySession: the attached peer's requests are relayed over
-	// this client's own server sessions, so every bridge from it is charged to
-	// the relay slots (see bridgeStream). Never set on server entities.
+	// relayInbound marks a session a client accepted via AcceptRelaySession, so its bridges use
+	// relay slots. Never set on servers.
 	relayInbound bool
 
-	// relayLocal narrows relayInbound to an attach this HOST made: the unix
-	// socket, the loopback listener, or the in-process pipe. Those are the
-	// operator's own services running under their own keys beside the visor —
-	// the resolving proxy under a survey-whitelist key is the motivating one —
-	// and they are gated by the socket's file mode and allowed_keys, not by the
-	// relay budget.
-	//
-	// The budget bounds OTHER PEOPLE's traffic. Charging a host's own service
-	// against it conflated the two, with two visible consequences: a visor that
-	// set a negative relay_max_streams to refuse relaying silently black-holed
-	// its OWN resolver, and at the default cap that resolver competed with
-	// strangers for the same slots and was held to the same per-peer quarter
-	// share.
+	// relayLocal marks an attach this host made (socket, loopback, pipe). It is not charged to
+	// the relay budget, which bounds others' traffic.
 	relayLocal bool
 
 	netConn net.Conn // underlying net.Conn (TCP connection to the dmsg server)
@@ -83,42 +62,25 @@ type SessionCommon struct {
 	rMx sync.Mutex
 	wMx sync.Mutex
 
-	// lastPingNs stores the last measured round-trip latency in nanoseconds.
-	// Updated by background ping goroutine; read by DialStream for sorting.
-	// A value of 0 means no measurement yet (treated as max latency for sorting).
+	// lastPingNs is the last round-trip in ns, used for dial sorting. 0 means unmeasured.
 	lastPingNs atomic.Int64
 
-	// pingFails is the consecutive liveness-ping failure count the client's
-	// ping loop is at for this session (pingDeadThreshold closes it). For
-	// `visor state`.
+	// pingFails is the consecutive ping failure count, shown in `visor state`.
 	pingFails atomic.Int32
 
-	// lastReadNs is when a stream on this session last READ bytes, as unix
-	// nanoseconds, or 0 for never. atomic.Int64 rather than a bare int64
-	// because it carries its own alignment guarantee — this repo ships armv7,
-	// where a misaligned 64-bit atomic panics at runtime.
-	//
-	// It is the answer to "is this server still relaying to us", asked by
-	// something a relayed byte already proves. See ReadSince.
+	// lastReadNs is when a stream last read bytes (0 never), used by ReadSince. atomic.Int64
+	// guarantees the alignment armv7 needs.
 	lastReadNs atomic.Int64
 
-	// reaped is set by the client's idle-session reaper just before it closes
-	// this session. The serve goroutine's exit path reads it so a deliberate
-	// trim is not mistaken for a dropped server. Without it the exit path
-	// reported the close on errCh and noted the server as lost, and the Serve
-	// loop's prefer-the-server-we-just-lost re-dial (#4086) dialed it straight
-	// back: one reap and one re-dial of the same server every minute, with the
-	// session count never actually falling.
+	// reaped is set by the idle reaper before closing, so the exit path does not re-dial the
+	// trimmed server.
 	reaped atomic.Bool
 
 	log logging.FieldLogger
 }
 
-// SessionManager holds the active multiplexer for a session. Exactly one of
-// yamux / smux / quic is non-nil. yamux and smux multiplex streams over a
-// single reliable conn (TCP); quic is a QUIC connection whose native streams
-// ARE the dmsg streams (no separate mux) and which also carries an unreliable
-// datagram channel — #2607 dmsg-over-QUIC.
+// SessionManager holds exactly one of yamux, smux or quic. QUIC streams are the dmsg streams
+// and it also carries datagrams (#2607).
 type SessionManager struct {
 	mutx  sync.RWMutex
 	yamux *yamux.Session
@@ -127,10 +89,8 @@ type SessionManager struct {
 	addr  net.Addr
 }
 
-// NumStreams reports the number of open mux streams on this session. Returns -1
-// when the count is unavailable — a quic session's native streams aren't cheaply
-// countable, and a not-yet-established manager has no mux — which the idle-session
-// reaper treats as "busy" so it never reaps a session it can't measure.
+// NumStreams returns the open mux streams, or -1 if unknown (quic, no mux), which the reaper
+// treats as busy.
 func (sm *SessionManager) NumStreams() int {
 	sm.mutx.RLock()
 	defer sm.mutx.RUnlock()
@@ -188,18 +148,8 @@ func (sc *SessionCommon) GetEncNonce() uint64 {
 	return sc.ns.GetEncNonce()
 }
 
-// NonceValues returns the session's decryption and encryption nonces together,
-// and whether they could be read at all.
-//
-// `ns` is only assigned once a handshake completes, so a session can be
-// reachable through the entity's session map — GetSessions returns a snapshot —
-// while having no noise state yet, or after being torn down. Callers that
-// merely observe sessions (the server's throughput metrics) must be able to
-// tell "no reading available" apart from "the nonce is 0": treating the second
-// as the first made a counter appear to run backwards, which the throughput
-// calculation reads as a uint64 overflow and turns into an enormous bogus
-// delta. Reading them separately would also let a session be torn down between
-// the two calls; this takes both under their locks in one go.
+// NonceValues returns both nonces under lock, with ok false when unreadable, so callers do
+// not mistake that for nonce 0 and underflow.
 func (sc *SessionCommon) NonceValues() (dec, enc uint64, ok bool) {
 	if sc == nil {
 		return 0, 0, false
@@ -256,9 +206,8 @@ func (sc *SessionCommon) initServer(entity *EntityCommon, conn net.Conn) error {
 		return err
 	}
 	if early := rw.Unread(); len(early) > 0 {
-		// The initiator already sent session frames behind its final
-		// handshake message (a peering server announces itself immediately);
-		// keep them for the multiplexer instead of tearing the session down.
+		// Keep frames sent behind the final handshake message for the mux, such as a peer's
+		// announcement.
 		conn = &prefixedConn{Conn: conn, r: io.MultiReader(bytes.NewReader(early), conn)}
 	}
 
@@ -283,11 +232,8 @@ func (sc *SessionCommon) SupportsDatagrams() bool {
 	return sc.sm.quic != nil
 }
 
-// WriteDatagram sends an unreliable datagram over the session's QUIC connection
-// (RFC 9221) — UDP-over-dmsg. Returns ErrDatagramsUnsupported on non-QUIC
-// sessions. Datagrams ride the same PK-bound-TLS-encrypted QUIC connection as
-// the session's streams; this gives dmsg a genuine datagram channel that the
-// reliable yamux/smux mux cannot.
+// WriteDatagram sends an unreliable QUIC datagram (RFC 9221). It returns
+// ErrDatagramsUnsupported on other sessions.
 func (sc *SessionCommon) WriteDatagram(b []byte) error {
 	sc.sm.mutx.RLock()
 	qc := sc.sm.quic
@@ -316,10 +262,7 @@ func (sc *SessionCommon) ReadDatagram(ctx context.Context) ([]byte, error) {
 // writeEncryptedGob encrypts with noise and prefixed with uint16 (2 additional bytes).
 func (sc *SessionCommon) writeObject(w io.Writer, obj SignedObject) error {
 	sc.wMx.Lock()
-	// QUIC sessions (sc.ns == nil) skip the per-object Noise encryption: the
-	// QUIC stream is already TLS-encrypted (PK-bound), and the object stays
-	// signed so dmsg-level authentication is unchanged. Other sessions keep
-	// the Noise layer.
+	// QUIC skips per-object Noise since TLS already encrypts, and objects stay signed.
 	var p []byte
 	if sc.ns == nil {
 		p = append([]byte(nil), obj...)
@@ -372,10 +315,8 @@ func (sc *SessionCommon) LocalPK() cipher.PubKey { return sc.entity.pk }
 // RemotePK returns the remote public key of the session.
 func (sc *SessionCommon) RemotePK() cipher.PubKey { return sc.rPK }
 
-// Carrier reports how this client session's byte pipe to the dmsg server was
-// dialed: one of CarrierTCP / CarrierWS / CarrierWT / CarrierQUIC. It is empty
-// for accepted (server-side) sessions. Use Protocol for a human-readable label
-// that also distinguishes ws from wss.
+// Carrier returns how this session was dialed, empty when accepted. Protocol also tells ws
+// from wss.
 func (sc *SessionCommon) Carrier() string { return sc.carrier }
 
 // CarrierAddr reports the endpoint this session's carrier dialed. Empty for
@@ -392,19 +333,13 @@ func (sc *SessionCommon) LocalTCPAddr() net.Addr { return sc.netConn.LocalAddr()
 // RemoteTCPAddr returns the remote address of the underlying TCP connection.
 func (sc *SessionCommon) RemoteTCPAddr() net.Addr { return sc.netConn.RemoteAddr() }
 
-// pingMarker is a 2-byte zero-length prefix that cannot occur in normal
-// session traffic (valid SignedObjects always have length > 0). Used to
-// implement ping over smux streams.
+// pingMarker is a zero-length prefix that real traffic never has, used to ping over streams.
 var pingMarker = []byte{0x00, 0x00}
 
 // Ping obtains the round trip latency of the session.
 func (sc *SessionCommon) Ping() (time.Duration, error) {
-	// Snapshot the mux under the lock, then release it BEFORE the blocking
-	// round-trip. Holding RLock across the up-to-sessionPingTimeout (18s)
-	// round-trip stalled every sm.mutx.Lock() writer — Close / ForceReconnect
-	// blocked up to 18s behind a single in-flight ping. Operating on the
-	// snapshot is safe: if the session is closed concurrently, OpenStream /
-	// Write / Read on the snapshotted mux just error out and the ping fails.
+	// Release the lock before the round-trip, or Close and ForceReconnect block up to 18s. A
+	// concurrent close just fails the ping.
 	sc.sm.mutx.RLock()
 	yamuxSes := sc.sm.yamux
 	smuxSes := sc.sm.smux
@@ -421,13 +356,8 @@ func (sc *SessionCommon) Ping() (time.Duration, error) {
 	return 0, fmt.Errorf("no mux session available for ping")
 }
 
-// minMeasuredRTT is the least round trip a successful ping reports.
-//
-// Zero is LastPing's "never measured", and a clock coarser than the round trip
-// really does measure zero: Windows' monotonic clock against a loopback or LAN
-// echo returned 0s (TestQUICSessionPing, windows lane), so a session that had
-// just answered looked like one that never had. One microsecond is below any
-// network round trip, so it changes no real measurement.
+// minMeasuredRTT floors a successful ping, since 0 means never measured and coarse clocks
+// can read 0.
 const minMeasuredRTT = time.Microsecond
 
 func measuredRTT(rtt time.Duration, err error) (time.Duration, error) {
@@ -437,36 +367,8 @@ func measuredRTT(rtt time.Duration, err error) (time.Duration, error) {
 	return rtt, err
 }
 
-// yamuxPing implements ping over yamux the same way smuxPing does for smux:
-// open a temporary stream, write the ping marker, and wait for the echo.
-//
-// Why NOT yamux.Session.Ping(): that is a yamux *control-frame* keepalive —
-// it round-trips at the mux-control layer over the existing TCP connection
-// and proves only that the client<->server link is alive. It does NOT
-// exercise the server's stream-forwarding path, so it cannot detect a
-// "zombie" session where the control link is healthy but the dmsg server can
-// no longer relay streams to/from us (observed in production: a dial-target
-// service — e.g. a route setup-node behind a Docker bridge — kept advertising
-// 8 "delegated servers" on which 0/8 stream-dials succeeded, while
-// yamux.Ping() reported all 8 alive, so pingSessionsLoop never marked them
-// dead and the node stayed unreachable until a manual restart). Opening a real
-// stream and round-tripping the ping marker through the server's serveStream
-// echo (which handles yamux and smux streams identically) exposes exactly that
-// mismatch, so the existing pingDeadThreshold logic can close + redial the
-// dead session. The smux path already worked this way; this brings yamux to
-// parity.
-// sessionPingTimeout bounds the liveness-ping round-trip. It must distinguish
-// a DEAD session from a merely SLOW one: the ping opens a real stream and
-// round-trips a marker through the server's serveStream path, so under load
-// (or Docker's bridged-network latency) a live session's echo can take several
-// seconds. The old 5s was low enough that, during a fleet reconnect storm or
-// cold-start, live sessions false-positive as dead (pingDeadThreshold=2 → ~2
-// failed pings → session killed → re-dial), manufacturing MORE reconnect churn
-// — which floods the dmsg-server accept queues. 18s sits well above worst-case
-// loaded round-trips yet well under the 60s ping interval, so a genuinely dead
-// session is still caught within ~2 cycles. Slow sessions are already
-// deprioritized for dials via RTT-based selection, so there's no benefit to
-// culling them — only the harm of an extra noise handshake.
+// sessionPingTimeout is long enough that loaded live sessions are not killed. The ping opens
+// a real stream, as yamux.Ping misses zombie sessions.
 const sessionPingTimeout = 18 * time.Second
 
 func (sc *SessionCommon) yamuxPing(yamuxSes *yamux.Session) (time.Duration, error) {
@@ -515,16 +417,8 @@ func (sc *SessionCommon) smuxPing(smuxSes *smux.Session) (time.Duration, error) 
 	return time.Since(start), nil
 }
 
-// quicPing implements ping over a QUIC session. A QUIC connection has no
-// separate mux — its native streams ARE the dmsg streams — so the ping opens a
-// bidirectional stream, writes the marker and waits for the echo, exactly as
-// the yamux and smux paths do. ServerSession.serveStream is mux-agnostic and
-// already answers the marker on a QUIC stream, so no server change is needed.
-//
-// Without this branch Ping() fell through to "no mux session available for
-// ping" for every QUIC session: the liveness ping failed 100% of the time, and
-// two consecutive failures made pingSessionsLoop close a perfectly healthy
-// session and re-dial it, once every couple of minutes, for every QUIC server.
+// quicPing opens a stream and round-trips the marker, or every QUIC session fails ping and is
+// closed.
 func (sc *SessionCommon) quicPing(quicSes quicConn) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sessionPingTimeout)
 	defer cancel()
@@ -550,9 +444,7 @@ func (sc *SessionCommon) quicPing(quicSes quicConn) (time.Duration, error) {
 	return time.Since(start), nil
 }
 
-// LastPing returns the last measured round-trip latency.
-// Returns 0 if no measurement has been taken yet.
-// PingFails is the consecutive liveness-ping failure count for this session.
+// PingFails returns the consecutive ping failure count of this session.
 func (sc *SessionCommon) PingFails() int { return int(sc.pingFails.Load()) }
 
 // markRead records that a stream on this session just read bytes. Called from
@@ -564,16 +456,8 @@ func (sc *SessionCommon) markRead() {
 	sc.lastReadNs.Store(time.Now().UnixNano())
 }
 
-// ReadSince reports whether any stream on this session has read bytes since t.
-//
-// Those bytes came through the dmsg server, which is the very thing the
-// liveness ping goes and asks about — so this is the same evidence, produced
-// by real traffic instead of by a probe, and it cannot be wrong in the
-// direction that matters: data does not arrive through a server that has
-// stopped relaying for us.
-//
-// False means "no evidence", not "dead". An idle session reads nothing and is
-// exactly the case the ping exists for.
+// ReadSince reports whether any stream read bytes since t, proof the server relays. False
+// only means no evidence.
 func (sc *SessionCommon) ReadSince(t time.Time) bool {
 	if sc == nil {
 		return false

@@ -31,9 +31,7 @@ func speak(t *testing.T, addr string, open []byte) {
 	}()
 }
 
-// wantOn accepts on the listener the protocol is supposed to land on and checks
-// the sniffed opening bytes were replayed intact. A connection routed anywhere
-// else shows up here as an accept timeout.
+// wantOn checks that the connection reaches lis with its sniffed bytes replayed.
 func wantOn(t *testing.T, lis net.Listener, open []byte, what string) {
 	t.Helper()
 	c, err := acceptWithTimeout(t, lis)
@@ -46,9 +44,8 @@ func wantOn(t *testing.T, lis net.Listener, open []byte, what string) {
 	require.Equal(t, open, buf, "%s: the sniffed bytes must be replayed intact", what)
 }
 
-// dmsgFrame is what a dmsg session opens with: a 2-byte big-endian length
-// followed by the noise handshake message. It has no fixed prefix, which is why
-// dmsg takes the catch-all and stcpr is the one matched positively.
+// dmsgFrame is a dmsg session opening, a 2-byte big-endian length and the noise message, with
+// no fixed prefix.
 func dmsgFrame(n int) []byte {
 	b := make([]byte, 2+n)
 	binary.BigEndian.PutUint16(b, uint16(n)) //nolint:gosec // test sizes are small
@@ -58,9 +55,7 @@ func dmsgFrame(n int) []byte {
 	return b
 }
 
-// With the dmsg branch installed each protocol reaches its own listener: stcpr
-// by its literal handshake message, WS by the HTTP method, dmsg by everything
-// else.
+// With the dmsg branch, stcpr, WS and dmsg each reach their own listener.
 func TestTCPDemux_RoutesDmsgAlongsideStcprAndWS(t *testing.T) {
 	master, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -107,9 +102,7 @@ func TestTCPDemux_WithoutDmsgKeepsStcprCatchAll(t *testing.T) {
 	wantOn(t, d.STCPR(), other, "an unrecognized opener with dmsg not sharing")
 }
 
-// The shared listener is handed out only when the factory asked for it, and it
-// reports the master port, so a server that advertises what its listener
-// resolves to advertises the shared transport port.
+// The shared listener is given only when asked for, and reports the master port.
 func TestClientFactory_DmsgSharedListener(t *testing.T) {
 	var off ClientFactory
 	require.NoError(t, off.EnableDefaultTCPDemux(0))
@@ -125,18 +118,8 @@ func TestClientFactory_DmsgSharedListener(t *testing.T) {
 		"the dmsg branch listens on the same port as stcpr")
 }
 
-// TestClientFactory_DmsgWSHandlerSurvivesAValueCopy is the regression for the
-// folded dmsg server's /dmsg path answering 404 on every host.
-//
-// A ClientFactory travels BY VALUE: visorcore.TransportManagerDeps.Factory and
-// transport.NewManager both take one, so the factory the WS client is built
-// from is a copy of the one the visor keeps a pointer to and later calls
-// SetDmsgWSHandler on. With the handler held as a bare atomic.Value the copy
-// got its own, the WS listener read that empty one forever, and the advertised
-// wss://<label>/dmsg URL resolved to a 404 — while every part looked wired.
-//
-// go vet's copylocks cannot see this: atomic.Value carries no noCopy. So the
-// invariant is asserted here instead.
+// TestClientFactory_DmsgWSHandlerSurvivesAValueCopy checks that factory copies share the WS
+// handler, which go vet cannot catch for atomic.Value.
 func TestClientFactory_DmsgWSHandlerSurvivesAValueCopy(t *testing.T) {
 	f := ClientFactory{ShareTCPWithDmsgServer: true}
 	require.NoError(t, f.EnableDefaultTCPDemux(0))

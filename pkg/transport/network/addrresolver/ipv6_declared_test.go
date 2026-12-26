@@ -1,8 +1,4 @@
-// Package addrresolver — pkg/transport/network/addrresolver/ipv6_declared_test.go
-//
-// Coverage for #1525 Phase 2c on the client side: the LocalAddresses
-// schema add (PublicIPv6) and the httpClient.clientPublicIPv6 plumbing
-// that populates the field on outbound BindSTCPR payloads.
+// Package addrresolver tests of PublicIPv6 in LocalAddresses and clientPublicIPv6 (#1525).
 package addrresolver
 
 import (
@@ -12,12 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestLocalAddresses_PublicIPv6_OmitemptyBackwardCompat verifies that
-// a LocalAddresses with empty PublicIPv6 marshals WITHOUT the field
-// (omitempty elides it). Pre-Phase-2c AR servers won't see the new
-// key in the JSON, preserving their existing parse path. Pre-Phase-2c
-// visors don't populate the field, so empty-after-marshal is the
-// production-default for older deployments.
+// TestLocalAddresses_PublicIPv6_OmitemptyBackwardCompat checks that an empty PublicIPv6 is
+// omitted, so older AR servers see no new key.
 func TestLocalAddresses_PublicIPv6_OmitemptyBackwardCompat(t *testing.T) {
 	la := LocalAddresses{
 		Port:      "8080",
@@ -33,9 +25,8 @@ func TestLocalAddresses_PublicIPv6_OmitemptyBackwardCompat(t *testing.T) {
 	assert.Contains(t, string(b), `"public_ip":"203.0.113.5"`)
 }
 
-// TestLocalAddresses_PublicIPv6_RoundTrip verifies marshal/unmarshal
-// preserves a populated v6 declaration. Pins the wire format the AR
-// bind handler depends on.
+// TestLocalAddresses_PublicIPv6_RoundTrip pins the wire format the AR bind handler depends
+// on.
 func TestLocalAddresses_PublicIPv6_RoundTrip(t *testing.T) {
 	la := LocalAddresses{
 		Port:       "8080",
@@ -56,10 +47,8 @@ func TestLocalAddresses_PublicIPv6_RoundTrip(t *testing.T) {
 	assert.Equal(t, la.PublicIPv6, out.PublicIPv6)
 }
 
-// TestHTTPClient_ClientPublicIPv6_FieldOnly verifies the constructor
-// captures clientPublicIPv6 onto the struct (and that LocalPublicIP /
-// existing v4 accessor stays unchanged). Doesn't exercise the network;
-// the actual BindSTCPR payload population is integration-tested live.
+// TestHTTPClient_ClientPublicIPv6_FieldOnly checks that the constructor stores
+// clientPublicIPv6 and leaves v4 unchanged, without the network.
 func TestHTTPClient_ClientPublicIPv6_FieldOnly(t *testing.T) {
 	c := &httpClient{
 		clientPublicIP:   "203.0.113.5",

@@ -16,22 +16,12 @@ var (
 	// that is currently running.
 	ErrAlreadyServing = errors.New("already serving")
 
-	// HandshakeXK is the XK handshake pattern.
-	// 		legend: s(static) e(ephemeral)
-	//	<- s
-	//	...
-	//	-> e, es
-	//	<- e, ee
-	//	-> s, se
+	// HandshakeXK is the XK pattern, `<- s ... -> e, es <- e, ee -> s, se` (s static,
+	// e ephemeral).
 	HandshakeXK = noise.HandshakeXK
 
-	// HandshakeKK is the KK handshake pattern.
-	// 		legend: s(static) e(ephemeral)
-	//	-> s
-	//	<- s
-	//	...
-	//	-> e, es, ss
-	//	<- e, ee, se
+	// HandshakeKK is the KK pattern, `-> s <- s ... -> e, es, ss <- e, ee, se` (s static,
+	// e ephemeral).
 	HandshakeKK = noise.HandshakeKK
 
 	// AcceptHandshakeTimeout determines how long a noise hs should take.

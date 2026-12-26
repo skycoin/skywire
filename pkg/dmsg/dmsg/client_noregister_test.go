@@ -26,14 +26,7 @@ func (w *countingWriter) PostEntry(_ context.Context, _ *disc.Entry) error {
 	return nil
 }
 
-// TestNoRegisterSuppressesPublish is the point of the flag: a client told not
-// to register must make no publish attempt at all.
-//
-// The behavior it replaces was expressible only by passing a discovery whose
-// writes silently succeed without publishing (direct.NewClient's PutEntry
-// returns nil), which left the client believing it had registered — the reason
-// this needed to become explicit rather than a property of the injected
-// discovery.
+// TestNoRegisterSuppressesPublish checks that a NoRegister client makes no publish attempt.
 func TestNoRegisterSuppressesPublish(t *testing.T) {
 	w := &countingWriter{}
 	c := &EntityCommon{}

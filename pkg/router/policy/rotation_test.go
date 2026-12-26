@@ -6,9 +6,7 @@ import (
 	"time"
 )
 
-// TestEvaluator_OnTick_StarlarkParsing verifies that a Starlark
-// on_tick implementation returning a struct round-trips into a
-// RotationAction with the right fields populated.
+// TestEvaluator_OnTick_StarlarkParsing checks an on_tick struct becomes a RotationAction.
 func TestEvaluator_OnTick_StarlarkParsing(t *testing.T) {
 	script := `
 def decide_route(ctx, candidates):
@@ -52,11 +50,8 @@ def on_tick(ctx, legs):
 	}
 }
 
-// TestEvaluator_OnTick_ByteThresholdAndHops verifies the leg fields
-// added for byte- and hop-aware rotation (sent_bytes / recv_bytes /
-// hops) round-trip into on_tick: a script can drop a leg once it has
-// carried a byte threshold and build an exclude_hops set from that
-// leg's intermediate chain.
+// TestEvaluator_OnTick_ByteThresholdAndHops checks sent_bytes, recv_bytes and hops reach
+// on_tick.
 func TestEvaluator_OnTick_ByteThresholdAndHops(t *testing.T) {
 	const hopPK = "030000000000000000000000000000000000000000000000000000000000000000"
 	script := `
@@ -98,9 +93,7 @@ def on_tick(ctx, legs):
 	}
 }
 
-// TestEvaluator_OnTick_NoFunction returns the zero-value action
-// when the script doesn't define on_tick (the common case for
-// non-rotating policies).
+// TestEvaluator_OnTick_NoFunction checks a script without on_tick gives a zero action.
 func TestEvaluator_OnTick_NoFunction(t *testing.T) {
 	script := `
 def decide_route(ctx, candidates):
@@ -146,9 +139,8 @@ def on_tick(ctx, legs):
 	}
 }
 
-// TestEvaluator_OnTick_RespectsContextCancel returns zero-action
-// when the context is already canceled, without firing the
-// script.
+// TestEvaluator_OnTick_RespectsContextCancel checks a canceled context gives a zero action
+// without running the script.
 func TestEvaluator_OnTick_RespectsContextCancel(t *testing.T) {
 	script := `
 def decide_route(ctx, candidates):
@@ -174,9 +166,7 @@ def on_tick(ctx, legs):
 	}
 }
 
-// Sanity: OnTick on the unmodified Engine path returns within
-// the script's max-steps budget. Sized to fail fast if a malformed
-// loop appears in a rotation policy.
+// A runaway loop in on_tick must hit the step ceiling.
 func TestEvaluator_OnTick_StepCeiling(t *testing.T) {
 	script := `
 def decide_route(ctx, candidates):

@@ -15,10 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// announceFailHook counts "Failed to announce as peer." warnings — the
-// symptom of the mutual-peer flap.
-// It also records, per server, the two writes that set its peer session: its
-// own dial connecting, and the other side's announcement being accepted.
+// announceFailHook counts "Failed to announce as peer." warnings, and records each server's
+// own dial and accepted announcement.
 type announceFailHook struct {
 	n       atomic.Int64
 	mu      sync.Mutex
@@ -52,14 +50,8 @@ func (h *announceFailHook) bothWrites(mod string) bool {
 	return len(h.settled[mod]) == 2
 }
 
-// Two servers that each list the other as a peer must end up with a live,
-// acknowledged peer session in BOTH directions, with every announcement
-// accepted. Before the fix, the accepting side pre-marked the dialer as a
-// peer and then skipped its announcement, which fell through to the
-// StreamRequest parser, failed and closed the session; the dialer redialed
-// at once and the pair flapped (the old code still converged eventually
-// once one side's dial happened to land on a non-flapping window, which is
-// why the announce-failure count — not just eventual presence — is asserted).
+// TestPeerServers_MutualConfigAnnounceAccepted checks mutual peers keep sessions both ways
+// with no announce failures, which signal flapping.
 func TestPeerServers_MutualConfigAnnounceAccepted(t *testing.T) {
 	dc := disc.NewMock(0)
 	type srv struct {
@@ -103,9 +95,7 @@ func TestPeerServers_MutualConfigAnnounceAccepted(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return hasPeer(srvA, b.pk) && hasPeer(srvB, a.pk) },
 		15*time.Second, 100*time.Millisecond, "both sides must hold a peer session")
-	// Each side sets its entry twice, once for its own dial and once for the
-	// other's announcement, and the later write wins. Take the snapshot after
-	// both, so that only a real close-and-redial can change it.
+	// Snapshot after both writes, since only a close and redial can then change it.
 	require.Eventually(t, func() bool { return hook.bothWrites("peer-a") && hook.bothWrites("peer-b") },
 		15*time.Second, 50*time.Millisecond, "each side must both dial and accept the other")
 

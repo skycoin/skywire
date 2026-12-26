@@ -1,14 +1,7 @@
 // Package dmsgscp pkg/dmsg/dmsgscp/batch.go c3-net-dmsg
 //
-// SOURCE and SINK wait for the other side three times a file, which is most of
-// the time of a small one. GET and PUT do not wait, so a client sends many of
-// them at once and reads the answers in the same order.
-//
-//	GET <path>\n                         answer: C-record and payload
-//	PUT <octal-mode> <size> <path>\n and payload   answer: ack
-//
-// Either is answered with a fatal line instead when the host refuses, and the
-// next request follows. The payload of a refused PUT is dropped.
+// GET and PUT do not wait per file, so clients send many and read answers in order. Refusals
+// get a fatal line and a refused PUT's payload is dropped.
 package dmsgscp
 
 import (

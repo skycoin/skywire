@@ -21,9 +21,8 @@ type acceptResult struct {
 	err  error
 }
 
-// startResponder spins up a TCP listener that runs Accept on the first inbound
-// connection using the supplied server identity. It returns the listener (for
-// its address and cleanup) and a channel delivering the Accept result.
+// startResponder listens on TCP, runs Accept on the first connection and returns the listener
+// and a result channel.
 func startResponder(t *testing.T, sPK cipher.PubKey, sSK cipher.SecKey) (net.Listener, <-chan acceptResult) {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -42,9 +41,7 @@ func startResponder(t *testing.T, sPK cipher.PubKey, sSK cipher.SecKey) (net.Lis
 	return lis, resCh
 }
 
-// TestDialAccept_RoundTrip verifies the full initiator/responder handshake and
-// that plaintext flows in both directions over the encrypted conn, with the
-// peer public keys correctly surfaced on each side.
+// TestDialAccept_RoundTrip checks the handshake, both data directions and the peer keys.
 func TestDialAccept_RoundTrip(t *testing.T) {
 	sPK, sSK := cipher.GenerateKeyPair()
 	cPK, cSK := cipher.GenerateKeyPair()
@@ -139,9 +136,8 @@ func TestDial_CanceledContext(t *testing.T) {
 	assert.Nil(t, conn)
 }
 
-// TestDial_HandshakeMismatch pins the wrong responder PK on the initiator. The
-// XK handshake must fail and Dial must close the underlying conn and report a
-// handshake error.
+// TestDial_HandshakeMismatch checks that a wrong responder PK makes Dial fail and close the
+// conn.
 func TestDial_HandshakeMismatch(t *testing.T) {
 	sPK, sSK := cipher.GenerateKeyPair()
 	cPK, cSK := cipher.GenerateKeyPair()

@@ -64,9 +64,8 @@ func entryPublish(ctx context.Context, t *testing.T, dc disc.APIClient, pk ciphe
 	return dc.PutEntry(ctx, sk, entry)
 }
 
-// A visor seeds its own key into the direct client, so its entry reads came
-// from that seed, always sequence 0, and every update after the first was
-// rejected once as out of sequence before the retry.
+// A visor seeds its own key, so reading its entry from the seed always gave sequence 0 and
+// later updates were rejected as out of sequence.
 func TestRegisteringFallback_SequenceOfOwnEntry(t *testing.T) {
 	ctx := context.Background()
 	log := logging.MustGetLogger("test")

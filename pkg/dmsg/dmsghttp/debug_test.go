@@ -43,9 +43,7 @@ func TestDebugMux_PprofEndpoints(t *testing.T) {
 }
 
 func TestWhitelistMiddleware_EmptyWhitelistDeniesAll(t *testing.T) {
-	// Empty whitelist must fail closed — pprof can pin CPU and
-	// expose process internals, so a misconfigured (or unconfigured)
-	// services file should never silently expose it.
+	// An empty whitelist must fail closed, as pprof can pin CPU and expose process internals.
 	innerCalled := false
 	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		innerCalled = true
@@ -136,10 +134,7 @@ func TestServeDebug_Integration(t *testing.T) {
 	<-dmsgC.Ready()
 	defer dmsgC.Close() //nolint:errcheck
 
-	// Generate the fetch client's keypair up front so we can whitelist it
-	// before ServeDebug starts. WhitelistMiddleware fails closed on an
-	// empty whitelist, so the fetch client must be in the allow list for
-	// the integration check below to receive a 200.
+	// Whitelist the fetch client's key before ServeDebug starts, or it cannot get a 200.
 	fetchPK, fetchSK := cipher.GenerateKeyPair()
 
 	// Serve debug on the client

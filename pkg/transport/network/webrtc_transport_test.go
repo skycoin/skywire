@@ -1,16 +1,7 @@
 //go:build !tinygo && !(js && wasm)
 
-// Package network pkg/transport/network/webrtc_transport_test.go transport-level end-to-end test for
-// the WEBRTC (webrtc) skywire transport. Unlike webrtc_native_test.go (which
-// drives only the raw pion carrier over a net.Pipe standing in for signaling)
-// this exercises the full webrtcClient path: dmsg signaling stream (dialSignaling
-// → webrtcSignalPort) → SDP offer/answer + ICE over dmsg → direct DataChannel →
-// initTransport (Noise + yamux) → a real encrypted skywire transport with mutual
-// PK auth. It is the WEBRTC analog of TestWS_DialAcceptEndToEnd / TestStcp_
-// DialAcceptEndToEnd, and mirrors what the Docker e2e test does over live visors.
-//
-// ICE uses host candidates only (no STUN/iceURLs): the two peers share one host,
-// exactly as in the carrier test.
+// Package network end-to-end test of the full webrtcClient path, from dmsg signaling to an
+// encrypted transport, with host candidates only.
 package network
 
 import (
@@ -28,11 +19,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestWebRTC_DialAcceptEndToEnd establishes a real WebRTC transport between two
-// visors: the answerer listens for signaling on its dmsg webrtcSignalPort, the
-// offerer dials, and the two negotiate a direct DataChannel over dmsg-carried
-// signaling. A byte round-trips both ways over the encrypted transport, proving
-// the whole webrtcClient surface (Dial/serve/webrtcListener + signaling) works.
+// TestWebRTC_DialAcceptEndToEnd dials a real WebRTC transport between two visors and
+// round-trips a byte both ways.
 func TestWebRTC_DialAcceptEndToEnd(t *testing.T) {
 	// In-process dmsg fabric (2 servers, 2 clients) to carry WebRTC signaling.
 	env := dmsgtest.NewEnv(t, dmsgtest.DefaultTimeout)

@@ -69,12 +69,8 @@ func TestSetAddr(t *testing.T) {
 	assert.Equal(t, pk, gotPK)
 }
 
-// TestMemoryTableConcurrentAccess is the regression for the race that
-// previously blocked parallel autoconnect dialing: the wasm-visor's WS dial
-// table (a memoryTable) is written by concurrent dial goroutines while other
-// goroutines read it. Run under `-race`, this fails if the table's maps are
-// touched without the guarding mutex. It asserts no crash/race, not a specific
-// final state (interleaving is nondeterministic).
+// TestMemoryTableConcurrentAccess checks concurrent reads and writes of the table. Run it
+// with `-race`.
 func TestMemoryTableConcurrentAccess(t *testing.T) {
 	mt := NewTable(map[cipher.PubKey]string{})
 

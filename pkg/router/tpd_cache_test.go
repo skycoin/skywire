@@ -1,6 +1,4 @@
-// pkg/router/tpd_cache_test.go — verifies the whole-dataset TTL
-// snapshot cache that keeps buildHopLookups / calculateLocalRoutes
-// from re-pulling (or per-ID hammering) the transport-discovery set.
+// Tests for the TTL snapshot cache of transport discovery used by route calculation.
 
 package router
 
@@ -51,9 +49,8 @@ func entry(id uuid.UUID, latency float64) *transport.Entry {
 	return &transport.Entry{ID: id, Latency: latency}
 }
 
-// TestTPDSnapshotCache_ReusesWithinTTL: repeated snapshot() calls
-// within the TTL trigger exactly ONE fetch — the canonical fix for the
-// per-ID 429 storm.
+// TestTPDSnapshotCache_ReusesWithinTTL checks that repeated calls within the TTL fetch once,
+// which avoids the per-ID 429 storm.
 func TestTPDSnapshotCache_ReusesWithinTTL(t *testing.T) {
 	clk := newFakeClock()
 	c := newTestCache(clk)
@@ -74,9 +71,8 @@ func TestTPDSnapshotCache_ReusesWithinTTL(t *testing.T) {
 	assert.Equal(t, 1, calls, "20 lookups within TTL must collapse to a single fetch")
 }
 
-// countingFetch returns a fetch that records its calls atomically (a
-// refresh runs on its own goroutine) and hands out snapshots whose one
-// entry carries the call number as its latency.
+// countingFetch returns a fetch that counts calls atomically, since a refresh runs on its
+// own goroutine. Each snapshot's latency is the call number.
 func countingFetch(calls *atomic.Int32) func(context.Context) ([]*transport.Entry, error) {
 	return func(context.Context) ([]*transport.Entry, error) {
 		n := calls.Add(1)
@@ -92,9 +88,8 @@ func latencyOf(s *tpdSnapshot) float64 {
 	return 0
 }
 
-// TestTPDSnapshotCache_RefreshAfterTTL: once the TTL elapses the next
-// call is served the old snapshot at once, and a background refresh
-// replaces it.
+// TestTPDSnapshotCache_RefreshAfterTTL checks that after the TTL the old snapshot is served
+// at once and a background refresh replaces it.
 func TestTPDSnapshotCache_RefreshAfterTTL(t *testing.T) {
 	clk := newFakeClock()
 	c := newTestCache(clk)
@@ -123,9 +118,8 @@ func TestTPDSnapshotCache_RefreshAfterTTL(t *testing.T) {
 	assert.Equal(t, int32(2), calls.Load(), "one refresh, however many callers saw it stale")
 }
 
-// TestTPDSnapshotCache_StaleRefreshNeverBlocksTheCaller is the reason for
-// the background refresh: a fetch that hangs (a slow TPD over dmsg in a
-// browser tab) must not spend a dial's budget when a snapshot exists.
+// TestTPDSnapshotCache_StaleRefreshNeverBlocksTheCaller checks that a hanging fetch does not
+// spend a dial's budget when a snapshot exists.
 func TestTPDSnapshotCache_StaleRefreshNeverBlocksTheCaller(t *testing.T) {
 	clk := newFakeClock()
 	c := newTestCache(clk)
@@ -149,9 +143,8 @@ func TestTPDSnapshotCache_StaleRefreshNeverBlocksTheCaller(t *testing.T) {
 	assert.Less(t, time.Since(start), time.Second)
 }
 
-// TestTPDSnapshotCache_StaleOnRefreshError: a refresh failure after a
-// prior success keeps serving the stale snapshot rather than dropping to
-// nil — a transient TPD blip must not break routing.
+// TestTPDSnapshotCache_StaleOnRefreshError checks that a failed refresh keeps serving the
+// stale snapshot.
 func TestTPDSnapshotCache_StaleOnRefreshError(t *testing.T) {
 	clk := newFakeClock()
 	c := newTestCache(clk)
@@ -235,18 +228,15 @@ func TestTPDSnapshotCache_ConcurrentReads(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	// The double-checked lock means at most a small number of racing
-	// cold fetches; once one wins, the rest hit the cache. Assert it's
-	// not "one per goroutine".
+	// Racing cold fetches are few because of the double-checked lock, so assert it is not one
+	// per goroutine.
 	mu.Lock()
 	defer mu.Unlock()
 	assert.LessOrEqual(t, calls, 3, "concurrent cold fetches should be deduped to ~1")
 }
 
-// TestTPDSnapshotCache_VersionKeyedInvalidation: when a version probe is
-// supplied (the CXO path), the cache serves until the reported timestamp
-// advances — and does NOT refetch on the wall-clock TTL while the version
-// is unchanged. An advanced version refreshes once, in the background.
+// TestTPDSnapshotCache_VersionKeyedInvalidation checks that with a version probe the cache
+// refreshes only when the timestamp advances, not on the TTL.
 func TestTPDSnapshotCache_VersionKeyedInvalidation(t *testing.T) {
 	clk := newFakeClock()
 	c := newTestCache(clk)
@@ -300,9 +290,8 @@ func TestTPDSnapshotCache_VersionFallsBackToTTL(t *testing.T) {
 		"past TTL: refreshed, since version can't drive invalidation")
 }
 
-// TestDeriveTransportLookups: byEdge excludes setup-labeled transports,
-// sorts each edge list by type preference, and the per-TpID metric maps
-// carry only non-zero values.
+// TestDeriveTransportLookups checks that byEdge excludes setup transports and sorts by type,
+// and that metric maps hold only non-zero values.
 func TestDeriveTransportLookups(t *testing.T) {
 	pkA := cipher.PubKey{0xA}
 	pkB := cipher.PubKey{0xB}
@@ -334,12 +323,8 @@ func TestDeriveTransportLookups(t *testing.T) {
 	assert.Equal(t, string(tptypes.STCPR), typ[setupID])
 }
 
-// BenchmarkDeriveTransportLookups measures the per-call cost that
-// calculateLocalRoutes used to pay on EVERY dial (it rebuilt these four
-// maps inline from the whole ~16k-entry transport set). The fix builds
-// them once per CXO snapshot instead; this benchmark quantifies the work
-// removed from the hot path — allocs/op × call-frequency is what pegged
-// the single js/wasm thread in mallocgc/GC on the NAT'd wasm visor.
+// BenchmarkDeriveTransportLookups measures the cost of building the lookups over the whole
+// set, which is why they are built once per snapshot and not per dial.
 func BenchmarkDeriveTransportLookups(b *testing.B) {
 	// ~980 visors, ~16k transports — the live network's shape.
 	const nodes, tps = 980, 16000

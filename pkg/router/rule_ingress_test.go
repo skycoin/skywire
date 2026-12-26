@@ -42,10 +42,8 @@ func malformedRules() map[string]routing.Rule {
 	}
 }
 
-// AddEdgeRules and AddIntermediaryRules answer a malformed rule with a
-// failure, never reach the router with it, and never panic. Each is driven
-// over a real RPC connection, so the rules cross the same gob decode a setup
-// node's request does.
+// Malformed rules must fail without reaching the router or panicking, over a real RPC gob
+// decode.
 func TestRPCGateway_RejectsMalformedRules(t *testing.T) {
 	for name, bad := range malformedRules() {
 		t.Run(name, func(t *testing.T) {

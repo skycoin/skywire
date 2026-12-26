@@ -31,14 +31,8 @@ func directRouteAllowed(baseMinHops uint16, opts *DialOptions) bool {
 	return baseMinHops == 1 && !opts.AnyMinHopsConstraint()
 }
 
-// DialRoutes dials to a given visor of 'rPK'.
-// 'lPort'/'rPort' specifies the local/remote ports respectively.
-// A nil 'opts' input results in a value of '1' for all DialOptions fields.
-// A single call to DialRoutes should perform the following:
-// - Find routes via RouteFinder (in one call).
-// - Setup routes via SetupNode (in one call).
-// - Save to routing.Table and internal RouteGroup map.
-// - Return RouteGroup if successful.
+// DialRoutes dials rPK from lPort to rPort, finding and setting up routes and returning a
+// RouteGroup. nil opts means all 1.
 func (r *router) DialRoutes(
 	ctx context.Context,
 	rPK cipher.PubKey,
@@ -46,12 +40,8 @@ func (r *router) DialRoutes(
 	opts *DialOptions,
 ) (net.Conn, error) {
 
-	// DialRoutes may be called with nil opts — api_skynet.ConnectRawTCP passes
-	// nil, and while the early path guards with `opts != nil`, the post-setup
-	// success path dereferences it unconditionally (opts.Distribution in
-	// applyDistribution, opts.AppName in the leg-change-hook wiring). Normalize
-	// to a zero-value DialOptions so a successful skynet dial can't nil-deref
-	// and crash the visor.
+	// Callers like api_skynet.ConnectRawTCP pass nil opts, which the success path dereferences,
+	// so normalize it.
 	if opts == nil {
 		opts = &DialOptions{}
 	}
@@ -69,13 +59,8 @@ func (r *router) DialRoutes(
 		return r.adoptLegReserve(ctx, log, rPK, lPort, rPort, opts)
 	}
 
-	// Operator-programmable routing policy hook (RFC #2882).
-	// When configured, the hook adjusts opts.MuxRoutes /
-	// opts.MinHops before route setup, and can refuse the dial
-	// entirely via Fallback="drop". A nil hook short-circuits
-	// the entire block so policy-free deployments pay zero cost.
-	// dialPolicyHook also returns nil for a --direct dial, which is
-	// policy-free by definition (see its doc).
+	// Routing policy hook (RFC #2882) may adjust knobs or refuse the dial. nil costs nothing,
+	// and --direct dials skip policy.
 	if opts != nil && opts.EnsureDirectTransport {
 		log.Debug("--direct dial: bypassing routing policy (policy-free 1-hop direct leg)")
 	}
@@ -95,10 +80,7 @@ func (r *router) DialRoutes(
 			CLIOverrides: buildCLIOverrides(opts),
 		}
 		if adj, hookErr := hook.BeforeDial(ctx, info); hookErr != nil {
-			// Failure to evaluate the policy is non-fatal — the
-			// hook's own failure-mode wiring decides whether to
-			// return a "drop" adjustment or fall back to defaults.
-			// Here we just log it and proceed without adjustment.
+			// A policy error is non-fatal. The hook's failure mode decides whether to drop.
 			log.WithError(hookErr).Debug("policy hook errored; proceeding without adjustment")
 		} else if err := applyAdjustment(opts, adj); err != nil {
 			log.WithField("policy_decision", "drop").Info("Dial refused by routing policy.")
@@ -120,33 +102,17 @@ func (r *router) DialRoutes(
 	lPK := r.conf.PubKey
 	forwardDesc := routing.NewRouteDescriptor(lPK, rPK, lPort, rPort)
 
-	// Multi-leg tunnels at dial time. An app tunnel asks for a single-route
-	// group and has its legs added afterwards; when the operator has set a
-	// dial-time tunnel width, dial the legs with it instead (see
-	// applyDialTunnelLegs). Off by default, so nothing changes until asked.
+	// Dial the tunnel's legs now if a dial-time tunnel width is set. Off by default.
 	if legs := applyDialTunnelLegs(opts); legs > 0 {
 		opts.note("dial-time tunnel legs: %d", legs)
 		log.WithField("tunnel_legs", legs).Debug("Dialing tunnel with its legs.")
 	}
 
-	// Multi-tunnel bandwidth aggregation (docs/mux_aggregation_rfc.md step 3).
-	// When the caller opts in (skysocks-client's extra tunnels), diverge this
-	// tunnel from the ones already established to the SAME exit: exclude the
-	// first-hop transports + intermediates that this visor's live route groups
-	// to (rPK, rPort) already occupy, so the new tunnel leaves over a different
-	// first-hop transport and the two tunnels' throughputs SUM. Bounded to
-	// tunnel 2..N — the exclusions are added ONLY when a sibling route group to
-	// this dst already exists (count > 0), so a first/lone dial is untouched.
-	// Additive to any excludes the caller already set (e.g. the mux's own);
-	// the route-finder / local calc treat these as soft preferences and fall
-	// back to a shared path when no disjoint transport is free.
+	// Exclude first hops of sibling tunnels to this exit so throughput sums
+	// (docs/mux_aggregation_rfc.md step 3). Soft, and a lone dial is untouched.
 	if opts.DiversifyTransports {
-		// The route groups that already exist are only half the picture: a pool
-		// fill runs setup.fill_inflight dials at once, and a dial that has not
-		// finished has no route group for the scan above to find. Its claimed
-		// first hop counts all the same (#5125) — without this the startup burst
-		// put eight tunnels on one direct transport inside a second, each of
-		// them correctly reporting "no sibling group yet".
+		// Unfinished dials have no route group yet, so also exclude their claimed first hops
+		// (#5125).
 		if exIDs, exPeers, exIPs := r.inFlightFirstHopExclusions(rPK, rPort); len(exIDs) > 0 {
 			opts.ExcludeTransportIDs = append(opts.ExcludeTransportIDs, exIDs...)
 			opts.ExcludeFirstHopPeers = append(opts.ExcludeFirstHopPeers, exPeers...)
@@ -173,51 +139,19 @@ func (r *router) DialRoutes(
 		}
 	}
 
-	// check if transport exist, then skip minhop value and consider it equal 0.
-	// Per-call opts.MinHops > 1 suppresses this downgrade: the caller has
-	// explicitly demanded a multi-hop path, and silently routing through the
-	// direct transport when one happens to exist would defeat the constraint
-	// (this was the symptom of `mux-bw --min-hops 2` riding direct stcpr
-	// instead of going via intermediates).
-	// baseMinHops is a LOCAL effective min-hops for this dial. We must NOT
-	// mutate the shared r.conf.MinHops here: DialRoutes runs concurrently per
-	// app dial, so writing the field both races other in-flight dials and —
-	// because the old restore only ran on the success path while 7 early
-	// `return nil, err` sit between mutation and restore — would permanently
-	// pin the visor-global MinHops to 1 after the first failed dial, silently
-	// disabling the operator's min-hops policy for every subsequent dial.
+	// baseMinHops is local. Never write r.conf.MinHops, since dials run concurrently and error
+	// returns would leave it stuck at 1.
 	baseMinHops := r.conf.MinHops
-	// Suppress the direct-tp downgrade when ANY min-hops constraint is
-	// set (symmetric or per-direction). Even if only ReverseMinHops > 1,
-	// downgrading globally to 1 would defeat that constraint for the
-	// reverse direction's route-finder query below.
-	// --direct: ensure a direct transport to the destination exists, creating
-	// one on demand if none is open. This is the self-healing half of the
-	// `--direct` foot-gun fix — when the direct transport drops (peer restart,
-	// etc.) the next dial recreates it instead of silently riding a flaky
-	// multihop route (the route-finder only returns a 1-hop route when a live
-	// direct transport is already known to TPD). After this, isTpdExist(rPK) is
-	// true → baseMinHops downgrades to 1, and UseExistingTpOnly (set alongside
-	// EnsureDirectTransport) bypasses the route-finder → a 1-hop direct dial.
-	// Creation order is the host-aware direct-type preference
-	// (EnsureBestTransport): every direct type this visor can actually create,
-	// in the configured preference order, with the DMSG relay as the loud last
-	// resort. The previous hardcoded stcpr→sudph→dmsg list never tried the
-	// browser carriers at all — on a wasm visor (no raw TCP/UDP clients) both
-	// direct attempts failed instantly and --direct minted a dmsg RELAY
-	// transport when a webrtc/ws/wt one was there for the making.
+	// --direct creates a direct transport if none is open, using the preference order with dmsg
+	// last. Any min-hops constraint suppresses the downgrade.
 	if opts != nil && opts.EnsureDirectTransport && !r.isTpdExist(rPK) {
 		if err := r.tm.EnsureBestTransport(ctx, rPK); err != nil {
 			log.WithError(err).WithField("remote", rPK).
 				Debug("--direct: could not create a direct transport on demand")
 		}
 	}
-	// The downgrade applies only when NOTHING asks for more than one hop —
-	// and "nothing" includes the visor-global setting, not just the per-dial
-	// overrides. opts.MinHops == 0 means "inherit Config.MinHops", so reading
-	// the zero as "no constraint" handed an operator who set min_hops=3 a
-	// one-hop route the moment a direct transport happened to exist, without
-	// a word. On the VPN that is the privacy control silently not applying.
+	// Downgrade only if nothing asks for more than one hop, including the global setting, or
+	// the VPN privacy control is silently ignored.
 	if r.isTpdExist(rPK) && r.EffectiveMinHops(opts) <= 1 {
 		baseMinHops = 1
 	}
@@ -228,9 +162,7 @@ func (r *router) DialRoutes(
 	// Only run route setup hooks (which may create new transports) if UseExistingTpOnly is false
 	// on both the router level and the dial options level
 	useExistingOnly := routerExistingTpOnly || (opts != nil && opts.UseExistingTpOnly)
-	// hookDone, when non-nil, signals completion of a BACKGROUND transport-
-	// creation hook (the race path). The fetch loop waits on it only if it can't
-	// find a route over existing transports (see the fetch-error branch below).
+	// hookDone signals a background transport-creation hook finished.
 	var hookDone chan struct{}
 	if wantsDirectTransport(baseMinHops, opts) && !useExistingOnly {
 		r.routeSetupHookMu.Lock()
@@ -245,15 +177,8 @@ func (r *router) DialRoutes(
 					}
 				}
 			} else {
-				// RACE (thread 1): the transport-creation hook can block ~20s
-				// (STCPR→SUDPH→DMSG dial attempts) before we ever query the
-				// route-finder. Run it in the BACKGROUND and route over EXISTING
-				// transports meanwhile — whichever lands first wins. The hook still
-				// creates the direct transport regardless (it self-manages its own
-				// context, so it's NOT canceled when this dial returns): it's ready
-				// for the next dial / a later upgrade. The fetch loop waits on
-				// hookDone only when no existing route is found, so a cold peer
-				// still gets connectivity via the freshly-created transport.
+				// The hook can block ~20s, so run it in the background and route over existing transports.
+				// It is not canceled when this dial returns.
 				hookDone = make(chan struct{})
 				go func() {
 					defer close(hookDone)
@@ -269,56 +194,26 @@ func (r *router) DialRoutes(
 		log.Debug("UseExistingTpOnly is set, skipping transport creation hooks")
 	}
 
-	// Retry route setup with fresh routes if it fails due to stale TPD data.
-	// Route-finder may return routes with non-existent transports (TPD sync
-	// issues), so we query for fresh routes on each retry instead of retrying
-	// the same bad route.
-	//
-	// With --local-route enabled, fetchBestRoutes runs calculateLocalRoutes
-	// instead — that's deterministic over the local transport graph, so a
-	// retry against the same graph state would just burn CPU rebuilding the
-	// transport cache (~1s, 1.5k entries) for the same answer. Fail fast in
-	// that mode, and don't emit the "Route finder failed" wording either,
-	// since no route-finder query was ever made.
+	// Retry with fresh routes, since finder results can be stale. Local routing is
+	// deterministic, so fail fast there.
 	forceLocal := r.forceLocalRoutes.Load()
-	// maxRetries bounds how many candidate routes the fallback loop below
-	// walks before giving up. On each setup failure we exclude the failing
-	// intermediate and re-fetch a fresh route (a different intermediate), so
-	// a higher bound = more of the candidate set tried before the dial fails.
-	// Multihop setups over flaky intermediates need several tries to land a
-	// healthy path; combined with the tightened handshake/cascade timeouts
-	// (fast per-attempt failure) this stays well within a reasonable dial
-	// budget while greatly improving multihop establishment odds.
+	// maxRetries bounds the candidate routes tried. Each failure excludes an intermediate and
+	// re-fetches.
 	const maxRetries = 6
 	maxFetchAttempts := maxRetries
 	if forceLocal {
 		maxFetchAttempts = 1
 	}
 
-	// Fast-fail when this visor holds ZERO transports and no background
-	// transport-creation is pending (hookDone == nil). The route-finder
-	// needs a local first-hop transport to return any route, so querying it
-	// 6× here is pure waste + log spam ("Route finder failed ... transport
-	// not found"). A browser/wasm visor with no transports yet hits this via
-	// app route setup. We must NOT short-circuit when hookDone != nil: that's
-	// the cold-start race where a background hook is creating the FIRST
-	// transport for a cold peer, and the loop below waits on it once.
+	// With zero transports and no background hook, the finder cannot return anything, so fail
+	// fast. With a hook pending, wait.
 	if hookDone == nil && r.tm != nil && r.tm.TransportCount() == 0 {
 		log.Debug("No local transports and no pending transport creation; skipping route finder")
-		// Naming min-hops when it is the reason there is no transport to
-		// begin with. The hook that creates one on demand runs only at
-		// baseMinHops == 1 (see above), so a visor holding none — a phone
-		// that has just started, most of all — cannot dial at 2 or more:
-		// route setup is skipped here, before the route finder is ever
-		// asked, and "no transports available" on its own reads as a
-		// network fault rather than a consequence of the chosen setting.
+		// Name min-hops when it explains the lack of transports. The on-demand hook runs only at
+		// baseMinHops 1.
 		if baseMinHops > 1 {
-			// Naming public autoconnect because it is the lever, not a
-			// detail: it is what fills the transport table with public
-			// visors, and those are the intermediates a multi-hop route is
-			// made of. Dialing once at one hop only builds a transport to
-			// the exit — enough to get past this check, not enough to route
-			// THROUGH anything, so the finder would then return nothing.
+			// Mention public autoconnect, since it provides the intermediates multihop needs. One
+			// 1-hop dial would not.
 			return nil, fmt.Errorf("no transports available and none created for a multi-hop dial "+
 				"(min_hops=%d): this visor holds no transport to route through — "+
 				"enable autoconnect to public visors so it builds some, or lower the setting",
@@ -327,17 +222,12 @@ func (r *router) DialRoutes(
 		return nil, fmt.Errorf("no transports available; route setup skipped")
 	}
 
-	// escalateToLegacy is flipped on when a cascade-installed route fails its
-	// data-plane handshake (the fingerprint of a destination that doesn't trust
-	// cascade-installed routes — a mixed-cascade fleet). Once set, subsequent
-	// attempts dial through the classic trusted-setup-node path the destination
-	// DOES accept. See WithForceLegacyRouteSetup.
+	// Set after a cascade route fails its handshake, so later attempts use the setup-node path
+	// (WithForceLegacyRouteSetup).
 	escalateToLegacy := false
 
-	// First hops this dial has CLAIMED against concurrent sibling dials, held
-	// until the dial returns — by then its route group is registered and
-	// siblingRouteGroupExclusions reports the same hop on its own. See
-	// dial_first_hop_holds.go (#5125).
+	// First hops claimed against sibling dials until this returns, by when the group is
+	// registered (dial_first_hop_holds.go, #5125).
 	var claimReleases []func()
 	claimLosses := 0
 	defer func() {
@@ -347,17 +237,8 @@ func (r *router) DialRoutes(
 	}()
 
 	for attempt := 1; attempt <= maxRetries; attempt++ {
-		// PARALLEL candidate route-group setup — the steady-connection fix.
-		// When configured (K>1) and this isn't the cold-start transport-
-		// creation race (hookDone==nil), local-route mode, or an operator
-		// route-selecting policy, fetch the top-K candidates in ONE finder
-		// query and race their setup concurrently. The FIRST candidate to
-		// complete its reciprocal handshake WINS and is returned immediately
-		// as the working base — a dead/non-forwarding candidate loses the race
-		// instead of burning the full handshake await and blocking the dial.
-		// On total race failure we exclude the raced intermediates (already
-		// marked suspect) and fall through to the sequential path this same
-		// attempt, which carries the local-calc fallback.
+		// Race setup of the top-K candidates, first handshake wins. Not on cold start, local mode
+		// or route-selecting policy. Total failure falls through to sequential.
 		if K := r.effectiveParallelK(opts); K > 1 && hookDone == nil && !forceLocal && !r.hasRouteSelectingHook() {
 			keepAlive := DefaultRouteKeepAlive
 			if opts != nil && opts.KeepAlive > 0 {
@@ -396,19 +277,11 @@ func (r *router) DialRoutes(
 					return nrg, nil
 				}
 				onLoser := func(c routing.BidirectionalRoute) {
-					// Penalize the losing/failed candidate's intermediates so the
-					// NEXT dial front-loads known-good hops. Armed here for EVERY
-					// failure mode (reservation, handshake-timeout, ctx-deadline),
-					// which is the arming gap #4063 alone had.
+					// Mark failed candidates' intermediates suspect, for every failure mode (#4063).
 					r.suspects.armAll(intermediatePKsOfPath(c.Forward, lPK, rPK))
 				}
-				// The raced candidates are set up CONCURRENTLY, so this dial is
-				// occupying every one of their first hops for the length of the
-				// race. Claim them, and drop any a sibling dial already holds —
-				// racing over a hop another in-flight tunnel is claiming is the
-				// same collision the sequential gate refuses (#5125). Released
-				// as soon as the race ends: the winner's route group is
-				// registered by then, so the exclusion scan sees it for itself.
+				// Claim all raced first hops and drop any a sibling dial holds (#5125). Released when the
+				// race ends.
 				var raceReleases []func()
 				releaseRaced := func() {
 					for _, release := range raceReleases {
@@ -432,10 +305,7 @@ func (r *router) DialRoutes(
 					}
 					candidates = free
 				}
-				// An empty list here means the claim filter above took every
-				// candidate; the sequential path below re-picks with those hops
-				// excluded, which is what it is for (and nothing was claimed in
-				// that case, so there is nothing to release here).
+				// Empty means all were claimed by others. The sequential path below re-picks.
 				if len(candidates) > 0 {
 					nrg, rules, winIdx, rerr := r.raceCandidateSetup(ctx, log, candidates, dial, handshake, onLoser)
 					releaseRaced()
@@ -446,9 +316,7 @@ func (r *router) DialRoutes(
 					if ctx.Err() != nil {
 						return nil, ctx.Err()
 					}
-					// Every raced candidate failed. Exclude their intermediates and
-					// fall through to the sequential path (fresh finder query +
-					// local-calc fallback) this same attempt.
+					// All raced candidates failed. Exclude their intermediates and fall through to sequential.
 					for _, c := range candidates {
 						for _, ipk := range intermediatePKsOfPath(c.Forward, lPK, rPK) {
 							opts = appendExcludeIntermediate(opts, ipk)
@@ -465,18 +333,8 @@ func (r *router) DialRoutes(
 		var forwardPath, reversePath []routing.Hop
 		var err error
 		if hookDone != nil {
-			// RACE the background direct-transport creation against the
-			// route-finder. At cold start (visor restart) the finder query blocks
-			// on its full HTTP-over-dmsg timeout (RouteFinderTimeout, ~10s while the
-			// dmsg path to the finder is still warming) AND can only ever return a
-			// MULTIHOP path — a direct 1-hop route requires the transport already be
-			// in TPD, which it isn't yet. Meanwhile the background hook is building
-			// exactly that direct transport (ready in a few seconds). So run the
-			// finder in a goroutine and take whichever lands first: if the direct
-			// transport comes up, use it immediately via the cheap in-memory
-			// directRoute probe (no TPD bulk fetch, no multihop calc) and abandon
-			// the finder; otherwise fall back to the finder's (multihop) result.
-			// This is consumed at most once — later attempts use the sync path.
+			// At cold start the finder can block ~10s and only return multihop, so race it against the
+			// new direct transport. Consumed once.
 			fetchCtx, cancelFetch := context.WithCancel(ctx)
 			type fetchRes struct {
 				fwd, rev []routing.Hop
@@ -498,23 +356,12 @@ func (r *router) DialRoutes(
 			select {
 			case <-hookDone:
 				hookDone = nil // consume the race signal once
-				// A diversify dial's direct route must not leave over a transport a
-				// sibling tunnel already holds: this race is won instantly when the
-				// direct transport already exists, and it handed every extra tunnel
-				// the same first hop with none of the filtered paths ever consulted
-				// (the dial_decision trail ended at the seeded exclusion). Take the
-				// finder's filtered result instead.
+				// A diversify dial's direct route must not reuse a sibling's transport, so filter it.
 				f, rv, ok := r.directRoute(lPK, rPK)
 				ok = ok && directRouteAllowed(baseMinHops, opts)
 				if ok && opts.DiversifyTransports && r.firstHopExcluded(f, opts) {
-					// Every direct transport to this exit is a TWIN of the one
-					// the sibling tunnel holds — same peer, same host, same
-					// path — so once a direct tunnel exists none of them is a
-					// free first hop and this race must not win with one. Only
-					// a genuinely free direct transport (a different peer, which
-					// for a 1-hop route to rPK cannot happen) is taken here;
-					// otherwise wait for the ranked oracle / finder candidates,
-					// which are the intermediates.
+					// Direct transports to the same exit twin the sibling's, so take one only if truly free,
+					// else wait for intermediates.
 					if free := r.freeFirstHops(r.directRoutes(lPK, rPK), opts); len(free) > 0 {
 						f = r.rankFreeFirstHops(ctx, opts, free, nil)[0]
 						rv = reverseHops(f)
@@ -548,19 +395,11 @@ func (r *router) DialRoutes(
 			forwardPath, reversePath, err = r.fetchBestRoutes(ctx, log, lPK, rPK, opts, baseMinHops)
 		}
 		if errors.Is(err, ErrNoDisjointFirstHop) {
-			// Settled, not transient: retrying re-runs the same exhausted
-			// candidate list against the same topology. Surface it at once so
-			// the caller can stop growing its pool.
+			// Settled, not transient, so surface it at once for the caller to stop growing its pool.
 			return nil, err
 		}
 		if err != nil {
-			// RACE fallback: no route over existing transports (yet). If the
-			// background transport-creation hook is still running, wait for it
-			// ONCE — the direct transport it creates yields a 1-hop route on the
-			// next fetch. This is the cold-peer half of the race: when the shaped
-			// network has no usable route, we still get connectivity via the new
-			// transport, bounded by the dial ctx. A warm peer never reaches here
-			// (its fetch succeeded), so it never blocks on the hook.
+			// Cold peer: wait once for the background hook's direct transport, bounded by the dial ctx.
 			if hookDone != nil {
 				log.Debug("No route over existing transports; waiting for background transport creation")
 				select {
@@ -581,22 +420,14 @@ func (r *router) DialRoutes(
 			return nil, fmt.Errorf("route finder: %w", err)
 		}
 
-		// Last gate for RequireDisjointFirstHop. fetchBestRoutes reports
-		// exhaustion from its own candidate list, but a route can also reach
-		// here from the direct-transport hook race, the K-candidate race or a
-		// local calc. Checking the path we are ABOUT to set up covers every one
-		// of them, and costs a set lookup on a dial that is already seconds long.
+		// Last RequireDisjointFirstHop gate, covering routes from the races and local calc.
 		if opts != nil && opts.DiversifyTransports && opts.RequireDisjointFirstHop && r.firstHopExcluded(forwardPath, opts) {
 			opts.note("required disjoint first hop: picked route shares %s; settling", forwardPath[0].TpID.String()[:8])
 			return nil, noDisjointFirstHopErr(rPK, 1)
 		}
 
-		// CLAIM the first hop before setting the route up. The gate above tests
-		// against a snapshot taken when this dial started; a sibling dial that
-		// started at the same instant read the same empty snapshot and may be
-		// about to set up over this very transport. The claim is the one place
-		// where the test and the reservation happen together, so exactly one of
-		// the two wins it and the other re-picks (#5125).
+		// Claim the first hop before setup, since a concurrent sibling saw the same snapshot and
+		// only one may win (#5125).
 		if opts != nil && opts.DiversifyTransports && len(forwardPath) > 0 {
 			release, claimed := r.claimFirstHop(rPK, rPort, forwardPath)
 			if !claimed {
@@ -628,11 +459,8 @@ func (r *router) DialRoutes(
 			Reverse:   reversePath,
 		}
 
-		// Bound this single setup attempt so a setup-node / cascade RPC that
-		// accepts but never replies can't wedge the whole dial (and the app in
-		// "starting"). On timeout we fall through to the retry-with-exclude loop
-		// below, which re-fetches a fresh route and tries again. See
-		// routeSetupDialTimeout and setupAttemptTimeout.
+		// Bound this attempt so an RPC that never replies cannot wedge the dial
+		// (see setupAttemptTimeout).
 		setupCtx := ctx
 		if escalateToLegacy {
 			setupCtx = WithForceLegacyRouteSetup(ctx)
@@ -641,33 +469,12 @@ func (r *router) DialRoutes(
 		rules, connectedNode, err := r.dialRouteGroup(dialCtx, log, req)
 		cancelDial()
 		if err != nil {
-			// If the PARENT context (the overall dial deadline) is done, stop
-			// retrying and surface it — the per-attempt timeout above only bounds
-			// one attempt, this bounds the whole dial so the caller's Dial RPC
-			// returns and the app's --reconnect loop can re-try from scratch.
+			// Stop retrying once the parent dial deadline is done, so the app's --reconnect can restart.
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			// On dial failure, attribute to the intermediate that broke
-			// id_reservation and exclude it from the NEXT fetchBestRoutes
-			// pick. The router.DialError carries the PK that failed.
-			// Source / destination PKs are excluded from the exclude-set
-			// (the dst can't be subbed out, and src failures are local).
-			// This composes with #2750's per-intermediate breaker: the
-			// intermediate's breaker counter ticks on this failure too,
-			// so repeated failures eventually short-circuit it via
-			// AllowIntermediate.
-			//
-			// We exclude only the SINGLE intermediate identified by the
-			// DialError's PK per attempt — not the entire failed path.
-			// id_reservation hops sequentially and fails fast on the
-			// first unreachable peer, so the DialError's PK pinpoints
-			// the actual blocker. Excluding the rest of the path's
-			// intermediates would over-narrow the route-finder's
-			// candidate set on multi-hop paths where ALL intermediates
-			// except one might be healthy. If the next pick happens to
-			// reuse one of those still-healthy intermediates, that's a
-			// feature: cheap path through a known-good node.
+			// Exclude only the intermediate the DialError names, not the whole path, to keep healthy
+			// candidates (#2750 breaker also counts it).
 			if failedPK, ok := extractFailedIntermediatePK(err, lPK, rPK); ok {
 				opts = appendExcludeIntermediate(opts, failedPK)
 				log.WithError(err).Warnf("Route setup failed on intermediate %s (attempt %d/%d); excluding from next route-finder pick",
@@ -713,12 +520,8 @@ func (r *router) DialRoutes(
 		hsStart := time.Now()
 		nrg, err := r.saveRouteGroupRules(ctx, rules, nsConf, appName, role, datagram)
 		if err != nil {
-			// Remember the ROUTE, not just its intermediates. The per-dial
-			// opts exclusions below die with this DialOptions, so the next
-			// dial — a standby-pool fill runs a dozen back to back — ranked
-			// the same just-died route first all over again. This group never
-			// carried a byte: it burned handshakeAwaitTimeout (10s) and closed.
-			// See dead_route_cache.go.
+			// Remember the dead route itself, since opts exclusions die with this dial
+			// (dead_route_cache.go).
 			r.deadRoutes.mark(forwardPath, time.Since(hsStart), time.Now())
 			// Clean up saved rules on failure
 			r.rt.DelRules([]routing.RouteID{rules.Forward.KeyRouteID(), rules.Reverse.KeyRouteID()})
@@ -726,34 +529,11 @@ func (r *router) DialRoutes(
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			// The dialer (cascade or DMSG) returned SUCCESS — routing rules
-			// were installed on every hop — yet saveRouteGroupRules failed:
-			// the route's reverse handshake never completed, so the data
-			// plane is dead. This is the dominant multihop failure mode: an
-			// intermediate that ACKs rule-install (so the source-driven
-			// cascade reports success and the dialer never falls back to the
-			// legacy setup-node path) but does not actually forward packets.
-			//
-			// Because the cascade already "succeeded", neither the dialer's
-			// own cascade->DMSG fallback nor the old ErrNoSuitableTransport
-			// branch fired here, so a single bad intermediate failed the
-			// whole dial. Treat a dead route like any other retryable route
-			// failure: exclude THIS route's intermediates and re-fetch a
-			// fresh route through different ones. Walking candidate
-			// intermediates is what turns probabilistic multihop setup into
-			// reliable setup. Direct routes (no intermediates) that aren't a
-			// stale-TPD error still fail fast — retrying the same direct path
-			// to a down peer would only burn the budget.
+			// Setup succeeded but the handshake failed, so an intermediate is not forwarding. Exclude
+			// this route's hops and retry. Direct routes fail fast.
 			deadInter := intermediatePKsOfPath(forwardPath, lPK, rPK)
-			// A cascade-installed route that fails its handshake is ALSO the
-			// fingerprint of a destination that does not trust cascade route
-			// setup (rules ACKed over transports, but the destination — running
-			// classic-only setup — rejects the cascade initiator so the
-			// reciprocal route-group handshake never completes). Escalate the
-			// next attempt to the classic trusted-setup-node path the
-			// destination accepts. Worth a retry even for a direct/no-hop route,
-			// since this changes WHO installs the rules (an RSN the destination
-			// trusts), not which intermediates are used.
+			// A failed handshake may mean the destination rejects cascade setup, so escalate to the
+			// setup-node path, even for direct routes.
 			firstLegacyEscalation := false
 			if !escalateToLegacy {
 				escalateToLegacy = true
@@ -781,13 +561,8 @@ func (r *router) DialRoutes(
 	return nil, fmt.Errorf("failed to establish route after %d attempts", maxRetries)
 }
 
-// finishDial wires the post-setup machinery onto a freshly-established route
-// group (the never-dropped working base) and returns it as a net.Conn: stores
-// the forward hops, starts the service loops, grows any requested mux legs on
-// top (best-effort, in the background — they never unseat the base), applies
-// the per-dial distribution policy, and installs the leg-change / rotation /
-// self-heal hooks. Shared by the sequential setup path and the parallel race
-// winner so both converge to identical post-setup behavior.
+// finishDial wires loops, background mux legs, distribution and hooks onto a new group.
+// Sequential and race setup share it.
 func (r *router) finishDial(
 	log *logging.Logger,
 	nrg *NoiseRouteGroup,
@@ -814,17 +589,11 @@ func (r *router) finishDial(
 		nrg.rg.noteMuxEvent(MuxEvent{Event: MuxEventDialDecision, By: MuxByLocal, LegIndex: 0,
 			Reason: strings.Join(opts.dialNotes, "; ") + "; first hop " + first})
 	}
-	// Record the PRIMARY leg's far-end transport (reversePath[0].TpID) — the one
-	// the destination's route group registers for this leg. It is what every aux
-	// mux leg planned later must avoid re-using on its own reverse path, since
-	// the destination refuses a second leg over a transport already in its group.
+	// Record the primary's far-end transport (reversePath[0].TpID) so later aux legs avoid it.
 	nrg.rg.recordLegRoute(forwardPath, reversePath)
 
-	// A group whose handshake completed can still die seconds later without
-	// ever carrying a byte (the peer closes it, or the exit-side app is not
-	// there). That is the same evidence as a handshake timeout, so record it
-	// the same way — and clear the memory the moment the route proves itself
-	// by moving payload. See dead_route_cache.go.
+	// A route dying without carrying a byte counts as dead too, and payload clears it
+	// (dead_route_cache.go).
 	if r.deadRoutes != nil && len(forwardPath) > 0 {
 		route := append([]routing.Hop(nil), forwardPath...)
 		nrg.rg.SetCloseObserver(func(age time.Duration, carried uint64) {
@@ -840,14 +609,7 @@ func (r *router) finishDial(
 
 	log.Debugf("Created new routes to %s on port %d", rPK, lPort)
 
-	// Wire the post-setup leg-change hook (RFC #2882 phase 6).
-	// The dial-side DialHook may also implement LegChangeHook;
-	// when it does, the route group fires on_leg_change
-	// callbacks whenever its leg set mutates after this point
-	// (additional aux legs from appendRouteToGroup, or
-	// transport-close pruning). This just installs a callback; wire
-	// it before spawning the async leg establishment so legs that
-	// come up in the background already fire the hook.
+	// Wire on_leg_change (RFC #2882 phase 6) before spawning async legs so they fire it.
 	if lch, ok := r.effectiveDialHook(rPort).(LegChangeHook); ok && lch != nil {
 		nrg.rg.SetLegChangeHook(lch, DialInfo{
 			AppName: opts.AppName,
@@ -857,12 +619,7 @@ func (r *router) finishDial(
 		})
 	}
 
-	// Add-leg callback for any multiplexed dial. It closes over the
-	// dial context + forwardDesc so a replacement leg matches the
-	// original dial shape (same peer, ports, min-hops, app). Used by
-	// BOTH the route group's self-healing (restore the degree in the
-	// background when a leg dies) AND the periodic rotation hook
-	// (policy on_tick / bandwidth-spreading, RFC #2882).
+	// Add-leg callback closing over the dial shape, used by self-heal and rotation (RFC #2882).
 	muxTarget := 1
 	if opts != nil {
 		if eff := opts.EffectiveMuxRoutes(true); eff > muxTarget {
@@ -872,34 +629,14 @@ func (r *router) finishDial(
 			muxTarget = eff
 		}
 	}
-	// A same-LAN destination is best reached over its single direct transport
-	// (ms-latency). Growing a warm-standby mux to it forces the aux legs through
-	// REMOTE 2-hop intermediates (same-LAN peers are excluded as intermediates),
-	// adding latency + rotation churn for zero path diversity — the failure that
-	// muxed a 3ms LAN forward across a 11.5s multi-hop leg. f77b928c fixed only
-	// the direct-dial hook; this stops the warm-standby GROWTH too. Keep it direct.
+	// A same-LAN destination is best on its one direct link. Aux legs would add remote hops.
 	if muxTarget > 1 && r.isSameLANDest(forwardDesc.DstPK()) {
 		r.logger.WithField("dst", forwardDesc.DstPK().String()).
 			Debug("same-LAN destination: forcing direct (no warm-standby mux)")
 		muxTarget = 1
 	}
-	// A control-plane destination port (dmsgpty, RPC, setup-node, hypervisor,
-	// transport-setup, CXO telemetry, …) carries small request/response control
-	// traffic, never bulk data — so the bandwidth-spreading warm-standby mux is
-	// pure cost: it grows a large pool of multi-hop aux legs whose setup-node
-	// dials churn (context deadline exceeded), and a multi-round-trip control
-	// handshake (e.g. dmsgpty noise-XK) times out over the churning legs while a
-	// single 1-hop request would have completed. Observed live as a 32-leg mux on
-	// the pty port (22) that never carried a byte. Keep control channels direct;
-	// this is the port-keyed complement to the --direct / same-LAN no-mux gates.
-	// A STANDBY tunnel is single-leg from BIRTH. The role is seeded onto the
-	// group in saveRouteGroupRules, so this gate — unlike the arbiter's, which
-	// only ever sees an established group — is reached with the label already
-	// in hand: a pooled tunnel never wires SetSelfHeal at the visor width and
-	// never runs establishMuxRoutes, which is where its second leg came from
-	// (rig 2026-09-22, 33 leg_added on 30 standby groups, zero pool_leg_taken).
-	// policyTarget is the width the dial asked for before a standby role
-	// clamped it. A pooled tunnel the shape later promotes is wired to it then.
+	// No mux for control ports or standby tunnels, which get one leg from birth. policyTarget
+	// keeps the width for a later promotion.
 	policyTarget := muxTarget
 	if clamped := nrg.rg.dialMuxTarget(muxTarget); clamped != muxTarget {
 		r.logger.WithField("dst", forwardDesc.DstPK().String()).
@@ -915,9 +652,7 @@ func (r *router) finishDial(
 		policyTarget = 1
 	}
 	if policyTarget > 1 {
-		// Capture everything the async establishment needs into locals so the
-		// goroutine never races the dial return: a COPY of opts, the route
-		// descriptor, the route group, and the primary transport id.
+		// Copy into locals so the goroutine does not race the dial return.
 		optsCopy := *opts
 		fwdDescCopy := forwardDesc
 		nrgCapture := nrg
@@ -932,30 +667,18 @@ func (r *router) finishDial(
 		}
 		wire(muxTarget)
 
-		// SLOW part: establishing the foreground mux legs plans each aux
-		// leg through the route-finder, which can block for tens of seconds
-		// when the RF times out. Run it in the background so Dial returns as
-		// soon as the primary route + route group are up — the app serves on
-		// the primary immediately and the mux legs fill in behind it. Use a
-		// fresh background context: the dial's ctx may be canceled once Dial
-		// returns, which would abort the establishment mid-flight.
+		// Set up mux legs in the background since the finder can block. Use a fresh context, as the
+		// dial ctx may be canceled on return.
 		go func() {
 			bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 
 			r.establishMuxRoutes(bgCtx, nrgCapture, &optsCopy, fwdDescCopy, primaryTpID)
 
-			// Apply per-dial distribution policy AFTER establishMuxRoutes so
-			// the selector's rebuild sees every leg, not just the primary.
-			// (appendForwardLeg also rebuilds weights on each add, so weights
-			// refresh as legs come up regardless; this preserves the ordering
-			// to be safe.) No-op when Distribution.Mode is DistributionUnset.
+			// Apply distribution after establishMuxRoutes so the selector sees every leg.
 			nrgCapture.rg.applyDistribution(optsCopy.Distribution)
 
-			// Top up an initial shortfall: establishMuxRoutes sets up aux
-			// legs best-effort, so a flaky intermediate can leave the group
-			// below the requested degree. Heal it now (same mechanism as
-			// runtime leg death). Runs after the callbacks were wired above.
+			// Heal any initial shortfall, after the callbacks are wired.
 			nrgCapture.rg.maybeSelfHeal()
 		}()
 	} else {
@@ -970,9 +693,8 @@ func (r *router) finishDial(
 	return nrg
 }
 
-// muxPolicyWiring returns the function that wires a multiplexed group's
-// self-heal and policy tick at a given width. Self-heal and the tick share one
-// add-leg callback, which keeps a replacement leg in the original dial's shape.
+// muxPolicyWiring returns the function wiring self-heal and policy tick at a width. They
+// share one add-leg callback to keep the dial shape.
 func (r *router) muxPolicyWiring(nrg *NoiseRouteGroup, opts *DialOptions, fwdDesc routing.RouteDescriptor, rPort routing.Port) func(target int) {
 	excludePKsOf := func(excludeHops []string) []cipher.PubKey {
 		pks := make([]cipher.PubKey, 0, len(excludeHops))
@@ -1089,11 +811,8 @@ func (r *router) setupPingRoute(
 	return nrg, nil
 }
 
-// PingRoute dials to a given visor of 'rPK' to establish a ping route.
-// Uses the same route-finding and setup machinery as DialRoutes but
-// without route setup hooks (transport creation). This tests the routing
-// infrastructure directly.
-// If opts.TransportID is set, uses that specific transport directly (skips route calculation).
+// PingRoute dials rPK for a ping route like DialRoutes but without transport hooks.
+// opts.TransportID skips route calculation.
 func (r *router) PingRoute(
 	ctx context.Context,
 	rPK cipher.PubKey,
@@ -1116,14 +835,8 @@ func (r *router) PingRoute(
 	lPK := r.conf.PubKey
 	forwardDesc := routing.NewRouteDescriptor(lPK, rPK, lPort, rPort)
 
-	// Operator-programmable routing policy. PingRoute is the
-	// natural entry point operators use to test mux behavior
-	// (`cli visor ping mux-bw --routes N --min-hops 2`); a
-	// policy that wants to verify its distribution descriptor
-	// applies on every multi-leg setup needs to see those dials
-	// too. Same shape as DialRoutes' hook block, minus the
-	// post-mux applyDistribution call — setupPingRoute handles
-	// distribution + leg-change hook wiring downstream.
+	// Apply routing policy to pings too, since operators test mux with them. setupPingRoute
+	// handles distribution.
 	if hook := r.effectiveDialHook(rPort); hook != nil {
 		appName := ""
 		if opts != nil {
@@ -1169,14 +882,9 @@ func (r *router) PingRoute(
 		return r.setupPingRoute(ctx, forwardDesc, forwardPath, reversePath, rPK, opts)
 	}
 
-	// Same fail-fast logic for ping: with --local-route on, the
-	// fetch is deterministic so 3× the same calc just wastes ~3s
-	// of cache rebuilds. The "Ping route finder failed" wording is
-	// equally misleading when no route finder was queried.
+	// Local routing is deterministic, so fail fast instead of retrying.
 	pingForceLocal := r.forceLocalRoutes.Load()
-	// Match DialRoutes: walk up to 6 candidate intermediates (excluding the
-	// dead route's hops each time) before giving up, so a flaky intermediate
-	// that ACKs install but won't forward doesn't fail the whole probe.
+	// Like DialRoutes, try up to 6 intermediates so one that will not forward does not fail it.
 	const maxRetries = 6
 	pingMaxFetch := maxRetries
 	if pingForceLocal {
@@ -1202,20 +910,13 @@ func (r *router) PingRoute(
 		conn, err := r.setupPingRoute(ctx, forwardDesc, forwardPath, reversePath, rPK, opts)
 		if err != nil {
 			lastErr = err
-			// Same retry-with-exclude pattern as DialRoutes — see the
-			// note there for the composition with #2750's per-intermediate
-			// breaker. The intermediate identified here gets added to
-			// opts.ExcludeIntermediatePKs so fetchBestRoutes' next
-			// pickDisjointPath call avoids it.
+			// Exclude the failed intermediate and retry, as in DialRoutes (#2750).
 			if failedPK, ok := extractFailedIntermediatePK(err, lPK, rPK); ok {
 				opts = appendExcludeIntermediate(opts, failedPK)
 				log.WithError(err).Warnf("Ping route setup failed on intermediate %s (attempt %d/%d); excluding from next route-finder pick",
 					failedPK, attempt, maxRetries)
 			} else {
-				// Handshake/data-plane failure: the error names the dst, not
-				// the intermediate that ACKed install but won't forward. Exclude
-				// the whole dead route's intermediates so the retry diverges —
-				// same rationale as DialRoutes' saveRouteGroupRules retry.
+				// A handshake failure does not name the bad hop, so exclude all the route's intermediates.
 				for _, ipk := range intermediatePKsOfPath(forwardPath, lPK, rPK) {
 					opts = appendExcludeIntermediate(opts, ipk)
 				}
@@ -1233,19 +934,8 @@ func (r *router) PingRoute(
 	return nil, fmt.Errorf("failed to establish ping route after %d attempts: %w", maxRetries, lastErr)
 }
 
-// baseMinHops is the per-dial base min-hops to use when opts carries no
-// per-call / per-direction override. The caller (DialRoutes) computes it as a
-// LOCAL value — applying the direct-transport downgrade there rather than
-// mutating the shared r.conf.MinHops, which used to race across concurrent
-// dials and permanently lose the constraint on any early-return error path.
-// noRouteErr says which constraint could not be met, wrapping ErrNoRouteFound
-// so existing errors.Is checks still hold.
-//
-// "no route founds" on its own is what a user is left with after setting
-// min_hops to 2 or 3 and watching the VPN refuse to connect: it does not say
-// that the hop count is what failed, so the setting is the last thing they
-// suspect. The number they chose belongs in the message, because it is the
-// one thing they can change.
+// noRouteErr wraps ErrNoRouteFound naming the min-hops that could not be met, since that is
+// the setting the user can change.
 func noRouteErr(fwdMinHops, revMinHops uint16, dst cipher.PubKey) error {
 	minHops := max(revMinHops, fwdMinHops)
 	if minHops <= 1 {
@@ -1262,52 +952,19 @@ func noRouteErr(fwdMinHops, revMinHops uint16, dst cipher.PubKey) error {
 		ErrNoRouteFound, dst, minHops, plural, minHops, intermediates, plural)
 }
 
-// ErrNoDisjointFirstHop is returned to a dial that set
-// DialOptions.RequireDisjointFirstHop when the ranked candidate list is
-// exhausted: every route this visor can offer to the destination leaves over a
-// first-hop transport / peer / IP that a sibling route group to the same
-// destination already holds.
-//
-// It is a SETTLED answer, not a transient failure — the topology is what it is
-// — so the caller must treat it as "stop dialing", never as "retry". The
-// skysocks standby pool stops filling on it and re-arms only when a tunnel dies
-// or the transport set changes; a retry loop against it is exactly the
-// setup-node storm of #4325.
+// ErrNoDisjointFirstHop means every route's first hop is held by a sibling group. It is
+// settled, so never retry, or setup nodes get stormed (#4325).
 var ErrNoDisjointFirstHop = errors.New("no disjoint first-hop route is free")
 
-// noDisjointFirstHopErr wraps ErrNoDisjointFirstHop with the numbers a reader
-// needs: how many candidates were considered and which destination they were
-// to. Kept separate from the sentinel so errors.Is still matches.
+// noDisjointFirstHopErr wraps ErrNoDisjointFirstHop with the destination and candidate
+// count. errors.Is still matches.
 func noDisjointFirstHopErr(dst cipher.PubKey, considered int) error {
 	return fmt.Errorf("%w: all %d candidate route(s) to %s leave over a first hop a sibling route group already holds",
 		ErrNoDisjointFirstHop, considered, dst)
 }
 
-// Carrier classes for the diversify ranking, best first. The FIRST HOP's
-// carrier decides a candidate's class, and the class outranks latency
-// outright.
-//
-// Latency alone is the wrong key, measured on the rig 2026-09-17 (campaign21,
-// mux-tunnels-2-up2): on a fresh start the ranked sibling dial took a SUDPH
-// hop to a fleet peer as the second active tunnel and the pool then filled
-// five of six standby slots with more sudph fleet hops, because their
-// first-hop latencies beat the rig's stcpr intermediates. Three trials of two
-// concurrent 50 MB uploads gave 8.6 + 0.5 MB/s against references of
-// 10.1 + 8.8: the sudph tunnel carries about half a megabyte a second however
-// fast it answers a ping. A hole-punched UDP flow through two NATs is not the
-// same kind of link as a resolved TCP or QUIC connection, and latency does not
-// say so.
-//
-// swtr and swsr are direct too: WebTransport is QUIC, and the WebSocket
-// transport TCP, to a resolved public endpoint — the same kind of link as
-// squicr and stcpr, and the direct links a browser visor has. Classed below
-// webrtc, a browser visor took every free webrtc first hop ahead of them as
-// soon as it could make webrtc transports (2026-10-01).
-//
-// This is an ORDERING, not a filter: a sudph or webrtc route is still dialed
-// and still held in the standby pool, and the promoter can still switch one in
-// on measurement. It only stops such a route being taken FIRST while a direct
-// one is free.
+// Carrier classes for diversify ranking, best first, outranking latency since sudph carries
+// little. Ordering only. swtr and swsr count as direct.
 const (
 	carrierClassDirect = 0 // stcpr / squicr / stcp / swtr / swsr: a resolved TCP or QUIC link this visor dials
 	carrierClassHole   = 1 // sudph: UDP hole-punched through both NATs
@@ -1315,23 +972,15 @@ const (
 	carrierClassOther  = 3 // dmsg (relayed), and anything unknown
 )
 
-// baseRouteCandidates mirrors the route-finder's historical default
-// route count — request at least this many so non-mux dials keep their
-// latency-rank choice. muxRouteHeadroom is the extra routes requested
-// on top of the mux degree so the disjoint-path pick can still reach
-// the target count when some returned candidates share intermediates.
+// baseRouteCandidates is the minimum routes requested, and muxRouteHeadroom the extra over
+// mux degree so disjoint picks can reach it.
 const (
 	baseRouteCandidates = 3
 	muxRouteHeadroom    = 2
 )
 
-// controlPlanePorts is the set of reserved skywire service ports that carry
-// small control / telemetry traffic (never bulk data). A route group whose
-// destination lands on one of these must not grow a bandwidth-spreading
-// warm-standby mux (see the gate in dialRoutesFwd). Mirrors the reserved
-// service ports in pkg/skyenv; app data ports (skysocks 3, skysocks-client 13,
-// vpn 43/44, the port-59 forward pool, skychat 1, dynamic ports) are absent so
-// they keep their mux.
+// controlPlanePorts are reserved control/telemetry ports whose groups never grow a mux.
+// App data ports are absent so they keep it.
 var controlPlanePorts = map[uint16]struct{}{
 	skyenv.DmsgCtrlPort:                  {}, // 7
 	skyenv.DmsgPingPort:                  {}, // 8
@@ -1347,30 +996,15 @@ var controlPlanePorts = map[uint16]struct{}{
 	skyenv.DmsgAwaitSetupPort:            {}, // 136
 }
 
-// isControlPlanePort reports whether p is a reserved control/telemetry service
-// port (not bulk data) — such route groups stay single-route (no warm-standby
-// mux). See controlPlanePorts.
+// isControlPlanePort reports whether p is a control port, whose groups stay single-route
+// (controlPlanePorts).
 func isControlPlanePort(p routing.Port) bool {
 	_, ok := controlPlanePorts[uint16(p)]
 	return ok
 }
 
-// effectiveDialHook returns the routing-policy DialHook to apply for a dial to
-// rPort, or nil when rPort is a control-plane port. Control/telemetry channels
-// (pty, dmsgctrl, setup, hypervisor RPC, transport-setup, …) must never run the
-// operator's routing policy at all: its per-dial evaluation, warm-standby
-// reserve, and reshape/rotation churn destabilize their small noise-XK
-// handshakes — the pty (port 22) 32-leg mux that "never carried a byte" and the
-// ~seconds-of-reshape that time out a request a single 1-hop route would have
-// completed. These channels always take a plain base route. This is the
-// policy-application complement to the muxTarget>1 no-mux gate in dialRoutesFwd:
-// that keeps an already-policied route from GROWING a mux; this keeps the policy
-// from evaluating/managing (BeforeDial/LegChange/Rotation) the route in the
-// first place, regardless of which policy (adaptive or a custom preset) is set.
-//
-// The control-plane exemption is the DEFAULT but not mandatory: setting
-// Config.PolicyOnControlPorts opts the policy back in for these ports too, for
-// an operator who deliberately wants a policy tuned for control traffic.
+// effectiveDialHook returns the DialHook for rPort, nil for control ports whose handshakes
+// it destabilizes, unless Config.PolicyOnControlPorts.
 func (r *router) effectiveDialHook(rPort routing.Port) DialHook {
 	if r.conf.DialHook == nil {
 		return nil
@@ -1381,15 +1015,8 @@ func (r *router) effectiveDialHook(rPort routing.Port) DialHook {
 	return r.conf.DialHook
 }
 
-// dialPolicyHook returns the routing-policy hook that should adjust THIS dial, or
-// nil to skip policy entirely. It layers a --direct exemption over
-// effectiveDialHook: a dial with EnsureDirectTransport asked for a single,
-// stable, 1-hop direct leg (no route-finder, no setup node, no adaptive mux), so
-// it is policy-free by definition. Without this, effectiveDialHook still returns
-// the GLOBAL default hook even after the per-app policy override was cleared, and
-// that hook re-imposes the adaptive mux (e.g. policy_mux=513) — sending the router
-// off to chase RSN-oracle / route-finder aux legs alongside the direct primary,
-// which is exactly what --direct exists to avoid.
+// dialPolicyHook is effectiveDialHook but nil for --direct dials, so the global policy
+// cannot re-impose a mux on them.
 func (r *router) dialPolicyHook(opts *DialOptions, rPort routing.Port) DialHook {
 	if opts != nil && opts.EnsureDirectTransport {
 		return nil
@@ -1397,15 +1024,8 @@ func (r *router) dialPolicyHook(opts *DialOptions, rPort routing.Port) DialHook 
 	return r.effectiveDialHook(rPort)
 }
 
-// setupAttemptTimeout sizes one route-setup attempt from the time the dial
-// has left. A single attempt allowed the whole budget leaves the retry
-// loop nothing: callers commonly bound the entire dial by 30 s — the
-// dmsg-over-skynet session dial, the mailbox relay — which is exactly
-// routeSetupDialTimeout, so one setup that hung (a relay through a
-// neighbor that accepted and went quiet) failed the dial with no second
-// candidate tried. Each attempt gets half of what is left, at least
-// routeSetupAttemptFloor (or whatever remains, if less) and at most
-// routeSetupDialTimeout; a dial with no deadline keeps the full bound.
+// setupAttemptTimeout gives an attempt half the remaining time, between
+// routeSetupAttemptFloor and routeSetupDialTimeout, so a hung setup leaves retries.
 func setupAttemptTimeout(ctx context.Context) time.Duration {
 	deadline, ok := ctx.Deadline()
 	if !ok {

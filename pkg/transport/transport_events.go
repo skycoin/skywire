@@ -11,12 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TransportEvent is one entry in the manager's bounded history of transport
-// opens and closes, with the reason a close happened. It exists because the
-// question "why did that transport go away" had no answer: the visor log
-// ring holds a few minutes, and a transport that was there at one reading of
-// `tp ls` and gone at the next left nothing behind. `visor state --select
-// diag` carries the last TransportEventRingSize of these.
+// TransportEvent is one open or close in the manager's bounded history, with the close
+// reason. `visor state --select diag` shows them.
 type TransportEvent struct {
 	At        time.Time     `json:"at"`
 	Event     string        `json:"event"` // "open" or "close"
@@ -25,26 +21,18 @@ type TransportEvent struct {
 	Remote    cipher.PubKey `json:"remote"`
 	Label     Label         `json:"label"`
 	Initiator bool          `json:"initiator"`
-	// Reason is set on a close: what decided it, in the words of the code that
-	// did ("read: EOF", "no pong for 3 consecutive pings", "deleted by
-	// request", …). Empty on an open.
+	// Reason says what decided a close, such as "read: EOF". Empty on an open.
 	Reason string `json:"reason,omitempty"`
 	// AgeS is how long the transport had been open when it closed.
 	AgeS float64 `json:"age_s,omitempty"`
 }
 
-// TransportEventRingSize is how many events the manager keeps. A public visor
-// is a magnet for autoconnect: on one exit visor 256 entries spanned under
-// three minutes (130 stcpr opens, 55 squicr, 41 sudph, 28 webrtc, 2 dmsg),
-// so the one close that was being chased had already rolled out of the ring
-// by the time anyone read it. 2048 entries cost a few hundred KiB and buy
-// roughly half an hour on that same visor.
+// TransportEventRingSize is the events kept. It is large because public visors churn through
+// hundreds in minutes.
 const TransportEventRingSize = 2048
 
-// TransportLastCloseMax is how many transports the manager remembers the last
-// close of. The ring answers "what has been happening"; this answers "why did
-// transport X die", and it has to survive any amount of open churn — opens
-// never evict a close here, only closes of 1024 other transports do.
+// TransportLastCloseMax is how many transports' last close is remembered. Open churn never
+// evicts these.
 const TransportLastCloseMax = 1024
 
 type tpEventRing struct {
@@ -83,10 +71,8 @@ func (r *tpEventRing) snapshot() []TransportEvent {
 	return out
 }
 
-// tpLastCloseMap is the last close event per transport id, bounded at
-// TransportLastCloseMax and evicting the transport whose close was recorded
-// longest ago. Re-closing a transport already in the map overwrites its entry
-// and leaves its position, so a flapping transport cannot push the rest out.
+// tpLastCloseMap holds each transport's last close, evicting the oldest. A repeat close keeps
+// its position, so flapping cannot push others out.
 type tpLastCloseMap struct {
 	mu sync.Mutex
 	m  map[uuid.UUID]TransportEvent
@@ -128,11 +114,8 @@ func (tm *Manager) Events() []TransportEvent {
 	return tm.events.snapshot()
 }
 
-// LastCloses returns the last close event of each of the last
-// TransportLastCloseMax transports that closed, keyed by transport id. Unlike
-// Events it is not flooded out by open churn: on a public visor every peer's
-// autoconnect keeps opening transports, and the one close being chased was
-// gone from the ring minutes later.
+// LastCloses returns the last close per transport id, up to TransportLastCloseMax, unaffected
+// by open churn.
 func (tm *Manager) LastCloses() map[uuid.UUID]TransportEvent {
 	return tm.lastCloses.snapshot()
 }
@@ -158,9 +141,8 @@ func (tm *Manager) track(mt *ManagedTransport) {
 		}
 		tm.events.add(ev)
 		tm.lastCloses.add(ev)
-		// Both close paths (closeWith and closeWithoutDeregister) come through
-		// here exactly once, guarded by mt.done — so this is the one place that
-		// can tell everything riding the transport that it is gone.
+		// Both close paths pass here once, guarded by mt.done, so tell everything on the transport it
+		// is gone.
 		tm.fireTransportClosed(mt.Entry.ID)
 	}
 }

@@ -17,19 +17,8 @@ func StartDmsg(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk ci
 	return StartDmsgWithSetup(ctx, log, pk, sk, dClient, config, nil)
 }
 
-// StartDmsgWithSetup builds the dmsg client, runs beforeServe (if non-nil) to
-// FINISH configuring it — installing the final discovery client and/or the
-// HTTP-over-dmsg transport — and only THEN serves and waits for Ready.
-//
-// Running setup BEFORE Serve is load-bearing, not cosmetic: the client's entry-
-// update (registration) loop starts during Serve, so a discovery client or
-// transport installed AFTER Serve misses the first registration tick and the
-// client can sit unregistered for minutes / forever. This is the shared
-// register-before-serve invariant — the native visor wires dmsg exactly this way
-// (pkg/visor/init_dmsg.go: NewClient(disc) → set transport → Serve), and the
-// seeded/edge path (dmsgclient.StartDmsgSeeded) regressed precisely by violating
-// it (serve-with-bare-client, upgrade-after) until #3277. Both now funnel through
-// here so they cannot drift on it again.
+// StartDmsgWithSetup runs beforeServe before serving, then waits for Ready. A discovery
+// client or transport set after Serve misses registration (see #3277).
 func StartDmsgWithSetup(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk cipher.SecKey,
 	dClient disc.APIClient, config *dmsg.Config, beforeServe func(*dmsg.Client) error) (dmsgDC *dmsg.Client, stop func(), err error) {
 

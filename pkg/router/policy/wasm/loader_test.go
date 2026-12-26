@@ -12,13 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy"
 )
 
-// findExampleWASM locates the app-mux.wasm artifact. It first honors
-// SKYWIRE_APPMUX_WASM (set by the CI `test-wasm-policy` lane, which
-// rebuilds the fixture from source with TinyGo so the test exercises a
-// FRESH build rather than the possibly-stale committed blob). Failing
-// that it walks up from the test's runtime directory looking for the
-// committed docs/examples/routing-policies/wasm/app-mux/app-mux.wasm.
-// Returns "" when not found (caller t.Skip's).
+// findExampleWASM locates app-mux.wasm, preferring SKYWIRE_APPMUX_WASM (a fresh CI build),
+// and returns "" if not found.
 func findExampleWASM() string {
 	if p := os.Getenv("SKYWIRE_APPMUX_WASM"); p != "" {
 		if _, err := os.Stat(p); err == nil { //nolint
@@ -80,10 +75,7 @@ func TestWasmEvaluator_DecidesByApp(t *testing.T) {
 }
 
 func TestWasmEvaluator_MissingDecideRouteErrors(t *testing.T) {
-	// A WASM module without decide_route should be rejected at
-	// NewEvaluator time. We don't have a real such module handy,
-	// but constructing the evaluator with a minimal bytes blob
-	// exercises the parse-error path.
+	// Invalid bytes exercise the parse-error path of NewEvaluator.
 	_, err := NewEvaluator("invalid.wasm", []byte("not a wasm module"))
 	if err == nil {
 		t.Errorf("expected error for non-wasm bytes, got nil")

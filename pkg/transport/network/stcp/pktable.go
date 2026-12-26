@@ -24,10 +24,7 @@ type PKTable interface {
 }
 
 type memoryTable struct {
-	// mu guards entries/reverse: SetAddr is called at runtime from the
-	// autoconnect dialer, which now dials targets CONCURRENTLY — without this
-	// two dials writing different entries would race on the maps (the reason
-	// parallel autoconnect dialing was previously avoided).
+	// mu guards entries and reverse, as concurrent autoconnect dials call SetAddr.
 	mu      sync.RWMutex
 	entries map[cipher.PubKey]string
 	reverse map[string]cipher.PubKey
@@ -36,9 +33,7 @@ type memoryTable struct {
 // NewTable instantiates a memory implementation of PKTable.
 func NewTable(entries map[cipher.PubKey]string) PKTable {
 	if entries == nil {
-		// A nil entries map would panic on the first SetAddr ("assignment to
-		// entry in nil map"); callers pass nil for an empty, dial-time-populated
-		// table (e.g. the wasm-visor's WS table).
+		// Make the map, as callers pass nil and the first SetAddr would panic.
 		entries = make(map[cipher.PubKey]string)
 	}
 	reverse := make(map[string]cipher.PubKey, len(entries))

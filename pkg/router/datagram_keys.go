@@ -1,12 +1,7 @@
 // Package router pkg/router/datagram_keys.go c2-net-routing
-// faithful-UDP per-datagram AEAD master key from a route's Noise
-// session. Stage 4b of #2607.
 //
-// The datagram sibling of a route has no handshake of its own. Both
-// peers export a shared secret from the reliable route's finished Noise
-// session (noise.Noise.ExportKey, keyed by the transport keys) under
-// the label below. NewDatagramCipher then expands that master, per
-// direction, into the ChaCha20-Poly1305 subkeys.
+// Datagram AEAD master key (#2607). A datagram route has no handshake, so both peers export
+// it from the reliable route's Noise session (ExportKey).
 package router
 
 import "github.com/skycoin/skywire/pkg/dmsg/noise"

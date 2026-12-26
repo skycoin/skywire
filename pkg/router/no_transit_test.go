@@ -61,10 +61,7 @@ func TestRPCGateway_NoTransitStillAcceptsEdgeRules(t *testing.T) {
 	r.AssertCalled(t, "IntroduceRules", edge)
 }
 
-// The cascade path reaches a transit hop over the wire, so the same refusal
-// applies there. A cascade handler is refusing when noTransit is set and the
-// install is not an edge install; ProcessLocalOrigin (this visor's own rules
-// as the SOURCE of its own route) shares processInstall and must keep working.
+// Cascade must refuse transit installs but still allow edges and ProcessLocalOrigin.
 func TestCascadeHandler_RefusesTransitButNotEdges(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	dst, _ := cipher.GenerateKeyPair()

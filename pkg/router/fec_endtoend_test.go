@@ -18,11 +18,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// pipeLeg is a one-way A→B mux leg for the end-to-end FEC harness. Each packet
-// written by the sender route group is forwarded to the receiver's handlePacket
-// after a per-leg latency, serialized through a single goroutine so the leg
-// models a finite bandwidth (one packet per `latency`). recvBytes counts the
-// bytes carried — the per-leg telemetry the aggregation discipline requires.
+// pipeLeg is a one-way test mux leg that serializes packets with a fixed latency and counts
+// the bytes carried.
 type pipeLeg struct {
 	closed   chan struct{}
 	pk1, pk2 cipher.PubKey
@@ -97,9 +94,8 @@ func (p *pipeLeg) LocalRawAddr() net.Addr           { return &net.TCPAddr{} }
 func (p *pipeLeg) RemoteRawAddr() net.Addr          { return &net.TCPAddr{} }
 func (p *pipeLeg) Network() types.Type              { return "test" }
 
-// fecE2ESetup builds a sender route group A whose N legs pipe to a receiver route
-// group B (both with FEC set to `fec`). legLatencies[i] is leg i's per-packet
-// delay. Returns A, B, the per-leg pipes (for byte accounting), and a cleanup.
+// fecE2ESetup builds sender A and receiver B joined by piped legs, with legLatencies[i] the
+// per-packet delay of leg i.
 func fecE2ESetup(t *testing.T, fec bool, legLatencies []time.Duration) (*RouteGroup, *RouteGroup, []*pipeLeg, func()) {
 	t.Helper()
 	l := logging.NewMasterLogger()
@@ -171,10 +167,7 @@ func fecE2ESetup(t *testing.T, fec bool, legLatencies []time.Duration) (*RouteGr
 	}
 
 	cleanup := func() {
-		// Close only the pipes (stops the leg goroutines). rgA/rgB.Close() is
-		// skipped: this harness never starts the route-group service loops, and
-		// Close's teardown handshake would otherwise block on timeouts we don't
-		// need in-test.
+		// Close only the pipes. The service loops never started, so rg Close would just time out.
 		for _, p := range pipes {
 			p.Close() //nolint:errcheck,gosec // see the comment above: teardown is deliberately skipped here
 		}
@@ -182,13 +175,8 @@ func fecE2ESetup(t *testing.T, fec bool, legLatencies []time.Duration) (*RouteGr
 	return rgA, rgB, pipes, cleanup
 }
 
-// TestFECMuxEndToEndThroughput is the controlled two-node run: a sender route
-// group stripes a completed bulk transfer across a HETEROGENEOUS leg set (3 fast
-// + 1 slow) to a receiver route group over real piped transports, and we measure
-// wall-clock completion with FEC on vs off, plus a single-fast-leg baseline. It
-// asserts mux+FEC completes well before mux/no-FEC (the slow leg no longer drags
-// the no-skip reorder frontier) AND at or below the single-leg time (aggregation
-// across the fast legs is preserved). Per-leg carried bytes are reported.
+// TestFECMuxEndToEndThroughput checks that over 3 fast legs and 1 slow, mux with FEC beats
+// mux without and is no slower than one fast leg.
 func TestFECMuxEndToEndThroughput(t *testing.T) {
 	const (
 		nFrames   = 48 // 6 full K=8 blocks — no partial tail, isolates the core path
@@ -262,13 +250,7 @@ func TestFECMuxEndToEndThroughput(t *testing.T) {
 		return elapsed, perLeg
 	}
 
-	// Best-of-N: these are sub-100ms wall-clock measurements over simulated
-	// millisecond legs, so a single GC pause or scheduler hiccup on a loaded
-	// CI runner can inflate one run 3x (observed: a lone withFEC sample at
-	// 163ms against a ~50ms norm) and break the ratio assertions below. Taking
-	// the minimum across a few attempts rejects that transient noise while
-	// still measuring the real pipeline cost — standard practice for a timing
-	// microbenchmark.
+	// Take the best of several runs, since one GC pause on a loaded runner can triple a sample.
 	best := func(fec bool, lats []time.Duration) (time.Duration, []int64) {
 		var bt time.Duration
 		var bl []int64
@@ -280,11 +262,8 @@ func TestFECMuxEndToEndThroughput(t *testing.T) {
 		}
 		return bt, bl
 	}
-	// Whole-comparative retry: best-of-N rejects a lone inflated sample, but a
-	// CPU-starved CI runner can inflate an entire round (observed: 202ms vs
-	// 185ms against a ~50ms norm — both sides degenerate, and the comparison
-	// stops measuring the mechanism). Re-run the full trio until a round shows
-	// the expected shape; a REAL regression (FEC inert) fails every round.
+	// A starved runner can inflate a whole round, so rerun all three. A real regression fails
+	// every round.
 	var noFEC, withFEC, singleT time.Duration
 	var noLegs, fecLegs []int64
 	shapeOK := false
@@ -297,23 +276,8 @@ func TestFECMuxEndToEndThroughput(t *testing.T) {
 			break
 		}
 	}
-	// The comparison is only meaningful while the simulated leg LATENCIES
-	// (1/15ms) dominate the wall clock. A compute-starved CI runner puts the
-	// CPU cost of the pipeline — FEC's parity math above all — far above
-	// those latencies and can even INVERT the relationship (observed: FEC
-	// 215ms vs no-FEC 183ms against a ~30ms local FEC norm); failing there
-	// asserts nothing about FEC. Discriminate starvation from a REAL FEC
-	// regression with a calibration no assertion depends on: the FEC path
-	// over four homogeneous FAST legs is pure pipeline+parity cost (~2x the
-	// slow leg locally) and is NOT inflated by FEC failing to do its job —
-	// only by the machine. If that calibration blows past 8x the slow leg,
-	// skip with the numbers; otherwise the strict assertions below stand.
-	// On CI only: if no round produced that shape, skip instead of failing.
-	// Runner-side calibration heuristics were tried and could not separate
-	// "starved machine" from "regression" (an encode-only calibration misses
-	// the decode/reorder pressure the slow leg exercises), so the honest gate
-	// is: CI gets a best-effort attempt with the numbers logged; a LOCAL run
-	// always enforces the strict assertions below.
+	// On CI only, skip if no round showed the expected shape, since CPU starvation cannot be
+	// told from regression. A local run always enforces the assertions.
 	if !shapeOK && os.Getenv("CI") != "" {
 		t.Skipf("CI runner never produced the latency-dominated shape across retries "+
 			"(nofec=%v fec=%v single=%v; local norm has fec well under both) — skipping comparative assertions",
@@ -326,10 +290,7 @@ func TestFECMuxEndToEndThroughput(t *testing.T) {
 	t.Logf("  single-leg : %v", singleT.Round(time.Millisecond))
 
 	require.Less(t, withFEC, noFEC, "FEC must remove the slow-leg HoL drag (complete before no-FEC)")
-	// 3× single-leg, not 1.5×: FEC's parity compute is CPU-bound, and a
-	// loaded 2-core CI runner reliably lands ~3× the fast-leg time while
-	// still comfortably beating the no-FEC slow-leg drag (the property this
-	// test guards). The tight local norm stays visible in the t.Logf above.
+	// 3x single-leg, since FEC parity is CPU bound and a 2-core runner lands near 3x.
 	require.LessOrEqual(t, withFEC, singleT*3,
 		"mux+FEC must aggregate across the fast legs (bounded by ~3x single-leg time), got fec=%v single=%v", withFEC, singleT)
 }

@@ -12,17 +12,11 @@ import (
 	"go.starlark.net/syntax"
 )
 
-// DefaultTimeout is the per-call timeout enforced via a step
-// counter on the Starlark thread. Generous enough that real
-// policies won't hit it; tight enough that a buggy policy never
-// blocks a dial. Operator-configurable via Evaluator.WithTimeout.
+// DefaultTimeout is the per-call policy timeout, so a buggy policy never blocks a dial.
+// Change it with WithTimeout.
 const DefaultTimeout = 50 * time.Millisecond
 
-// DefaultMaxSteps is the per-call execution-step ceiling, the
-// hard counterpart to DefaultTimeout. Starlark's interpreter
-// increments a counter on every fundamental operation; we cap
-// it so that even a tight loop terminates. 100k steps comfortably
-// covers a non-pathological policy on ARM.
+// DefaultMaxSteps caps Starlark steps per call, so even a tight loop terminates.
 const DefaultMaxSteps = 100_000
 
 // FailureMode dictates what the evaluator returns when a script
@@ -33,16 +27,11 @@ const (
 	// FailureFallback returns RouteSpec{Fallback: ""} (use visor
 	// built-in default) and logs the violation. Production default.
 	FailureFallback FailureMode = iota
-	// FailureDrop returns the original error so the caller can
-	// fail the dial loudly. For operators who want to notice when
-	// their policy is broken.
+	// FailureDrop returns the error so the dial fails loudly.
 	FailureDrop
 )
 
-// Clock is the time source the datetime stdlib reads from. The
-// production evaluator uses systemClock; tests inject a
-// deterministic clock so they can assert "what does the policy
-// decide at 5pm on a Friday" without manipulating system time.
+// Clock is the datetime module's time source, injectable in tests.
 type Clock interface {
 	Now() time.Time
 }
@@ -55,9 +44,7 @@ func (systemClock) Now() time.Time { return time.Now() }
 // callers use this; tests use a fake.
 func NewSystemClock() Clock { return systemClock{} }
 
-// Evaluator holds a parsed Starlark policy and applies it to
-// dial contexts. Safe for concurrent Decide calls — the parsed
-// program is immutable; each Decide creates a fresh thread.
+// Evaluator applies a parsed Starlark policy to dials. Decide is safe for concurrent use.
 type Evaluator struct {
 	source      string // for error messages
 	program     *starlark.Program
@@ -68,10 +55,8 @@ type Evaluator struct {
 	provider    Provider
 	logger      func(format string, args ...any)
 
-	// globals holds the result of executing the script's
-	// top-level statements once. The decide_route function lives
-	// here. Cached at NewEvaluator time and frozen, so concurrent
-	// Decide calls can read it without locking.
+	// globals is the frozen result of running the script once, holding decide_route, so reads
+	// need no lock.
 	globals starlark.StringDict
 }
 
@@ -99,11 +84,8 @@ func WithClock(c Clock) Option {
 	return func(e *Evaluator) { e.clock = c }
 }
 
-// WithProvider injects the data source the stdlib (geo,
-// transports, peers) reads from. When unset, the Evaluator uses
-// NopProvider — every Geo lookup returns "??", every Latency 0,
-// etc. Tests use FakeProvider; production wires the visor's
-// actual geoip / transport-tracker / hypervisor-list state.
+// WithProvider sets the data source for geo, transports and peers. The default NopProvider
+// returns "??" and 0.
 func WithProvider(p Provider) Option {
 	return func(e *Evaluator) { e.provider = p }
 }
@@ -114,14 +96,8 @@ func WithLogger(f func(format string, args ...any)) Option {
 	return func(e *Evaluator) { e.logger = f }
 }
 
-// NewEvaluator parses the supplied Starlark source and returns an
-// Evaluator ready for Decide calls. The source's top-level is
-// executed once at construction time; the decide_route function
-// must be defined there.
-//
-// Returns an error if the source fails to parse or top-level
-// execution panics. A nil error guarantees that decide_route
-// exists with the expected signature.
+// NewEvaluator parses src and runs its top level once. A nil error guarantees decide_route
+// exists with the right signature.
 func NewEvaluator(name, src string, opts ...Option) (*Evaluator, error) {
 	e := &Evaluator{
 		source:      name,
@@ -136,9 +112,7 @@ func NewEvaluator(name, src string, opts ...Option) (*Evaluator, error) {
 		opt(e)
 	}
 
-	// Parse + compile once. Each Decide reuses the program. Use
-	// FileOptions explicitly so the linter doesn't flag the
-	// legacy SourceProgram which carries global-state side effects.
+	// Compile once. FileOptions avoids the legacy SourceProgram and its global side effects.
 	fileOpts := syntax.LegacyFileOptions()
 	_, program, err := starlark.SourceProgramOptions(fileOpts, name, src, e.preDeclared().Has)
 	if err != nil {
@@ -171,25 +145,8 @@ func NewEvaluator(name, src string, opts ...Option) (*Evaluator, error) {
 	return e, nil
 }
 
-// Decide applies the policy to one dial. Always returns a usable
-// RouteSpec; on script failure the result is the configured
-// fallback (and the failure is logged).
-//
-// Execution is bounded by the Evaluator's MaxSteps — the
-// Starlark interpreter increments a counter per fundamental
-// operation and aborts if it exceeds the cap. With the default
-// 100k step cap, even a tight loop terminates inside a
-// millisecond on commodity hardware, so we don't need a
-// goroutine-based wall-clock timeout (which had a race: the
-// cancel-watch goroutine could fire Cancel before starlark.Call
-// even started executing, surfacing as a spurious "computation
-// canceled" error on scripts that actually take microseconds).
-//
-// ctx is checked once at entry — if the caller's dial ctx is
-// already canceled, we short-circuit to the fallback without
-// attempting evaluation. We don't propagate ctx cancellation
-// mid-script because the step cap already gives us a tight
-// upper bound on execution time.
+// Decide always returns a usable RouteSpec, the fallback on failure. The step cap bounds
+// runtime, so ctx is checked only at entry.
 func (e *Evaluator) Decide(ctx context.Context, rctx RoutingContext, candidates []Candidate) (RouteSpec, error) {
 	if err := ctx.Err(); err != nil {
 		// Caller's ctx already done — nothing to do.
@@ -242,14 +199,8 @@ func (e *Evaluator) Decide(ctx context.Context, rctx RoutingContext, candidates 
 	return spec, nil
 }
 
-// OnLegChange invokes the script's optional `on_leg_change(ctx,
-// legs, change)` function. Returns the empty RouteSpec when the
-// script doesn't define the function (the common case for scripts
-// that don't care about post-setup leg events) — the route group
-// treats that as "no distribution update."
-//
-// Same step ceiling as Decide; failures are non-fatal (logged,
-// then return empty spec).
+// OnLegChange runs the optional on_leg_change. An absent function or a failure gives an
+// empty spec.
 func (e *Evaluator) OnLegChange(ctx context.Context, rctx RoutingContext, legs []LegInfo, change LegChange) (RouteSpec, error) {
 	fn, ok := e.globals["on_leg_change"]
 	if !ok {
@@ -300,11 +251,7 @@ func (e *Evaluator) OnLegChange(ctx context.Context, rctx RoutingContext, legs [
 	return spec, nil
 }
 
-// OnTick invokes the script's optional `on_tick(ctx, legs)`
-// function. Returns the zero-value RotationAction when the script
-// doesn't define on_tick — the router treats that as "no
-// rotation this tick." Same step ceiling as Decide; failures are
-// non-fatal (logged, then return zero action).
+// OnTick runs the optional on_tick. An absent function or a failure gives a zero action.
 func (e *Evaluator) OnTick(ctx context.Context, rctx RoutingContext, legs []LegInfo) (RotationAction, error) {
 	fn, ok := e.globals["on_tick"]
 	if !ok {
@@ -354,10 +301,7 @@ func (e *Evaluator) OnTick(ctx context.Context, rctx RoutingContext, legs []LegI
 	return action, nil
 }
 
-// LegInfo and LegChange mirror the router package's types so
-// scripts can reason about them without the policy package
-// pulling in the router. The bridge layer converts between the
-// two when the hook fires.
+// LegInfo and LegChange mirror the router types, so this package need not import them here.
 type LegInfo struct {
 	Index       int
 	Kind        string
@@ -367,13 +311,10 @@ type LegInfo struct {
 	// Standby mirrors router.LegInfo.Standby: true when the leg is a
 	// warm standby (rules kept alive, not selected for sending).
 	Standby bool
-	// Direct mirrors router.LegInfo.Direct: true when the leg is the
-	// forward-only DIRECT (1-hop) leg of a unidirectional route group, so a
-	// download-sizing controller keeps it out of the reverse-active budget.
+	// Direct mirrors router.LegInfo.Direct, the one-hop forward-only leg, kept out of the
+	// reverse-active budget.
 	Direct bool
-	// Flipped mirrors router.LegInfo.Flipped: the route group's current
-	// unidirectional flip state (same on every leg). A leg carries the download
-	// direction when Direct == Flipped.
+	// Flipped mirrors router.LegInfo.Flipped. A leg carries download when Direct == Flipped.
 	Flipped     bool
 	SentBytes   uint64
 	RecvBytes   uint64

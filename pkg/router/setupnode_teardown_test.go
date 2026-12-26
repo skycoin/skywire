@@ -16,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// delRulesRecorder is a mock router RPCGateway that records the KeyRouteIDs it
-// is asked to install (AddIntermediaryRules) and the RouteIDs it is asked to
-// delete (DelRules), so a test can assert that a setup teardown removes exactly
-// what it installed — i.e. leaves no orphan rules and over-deletes nothing.
+// delRulesRecorder is a mock gateway that records installed and deleted RouteIDs, to check
+// that teardown removes exactly what was installed.
 type delRulesRecorder struct {
 	mu      sync.Mutex
 	added   []routing.RouteID
@@ -56,10 +54,8 @@ func newRecorderReserver(t *testing.T, n int) (IDReserver, RulesMap, map[cipher.
 	return newMockReserver(t, gateways), randRulesMap(pks), recorders
 }
 
-// TestInstalledRulesTeardownDeletesEverythingInstalled verifies the
-// orphan-rule fix: rules recorded by BroadcastIntermediaryRules are torn down
-// exactly by installedRules.teardown — every installed rule is deleted, and no
-// rule that was not installed is deleted.
+// TestInstalledRulesTeardownDeletesEverythingInstalled checks that teardown deletes every
+// installed rule and nothing else.
 func TestInstalledRulesTeardownDeletesEverythingInstalled(t *testing.T) {
 	rtIDR, rules, recorders := newRecorderReserver(t, 3)
 	installed := newInstalledRules()
@@ -77,9 +73,8 @@ func TestInstalledRulesTeardownDeletesEverythingInstalled(t *testing.T) {
 	}
 }
 
-// TestInstalledRulesNoTeardownOnSuccess is the negative control: the success
-// path records the installed set but never calls teardown, so nothing is
-// deleted.
+// TestInstalledRulesNoTeardownOnSuccess is the negative control. The success path never
+// calls teardown, so nothing is deleted.
 func TestInstalledRulesNoTeardownOnSuccess(t *testing.T) {
 	rtIDR, rules, recorders := newRecorderReserver(t, 2)
 	installed := newInstalledRules()

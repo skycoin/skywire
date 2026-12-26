@@ -1,9 +1,7 @@
 // Package router pkg/router/mux_control_frame_test.go c2-net-routing
 //
-// The in-band leg control frame (mux_control_frame.go): it round-trips with
-// per-frame AEAD on and off, and it lives OUTSIDE the data sequence space —
-// a control frame neither advances the reorder frontier nor makes the next
-// data frame look like a gap.
+// Tests the in-band control frame round trip with AEAD on and off, outside the data seq
+// space.
 package router
 
 import (
@@ -17,9 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// ctrlTestMux is a mux wired the way a live one is for the frame paths this
-// file exercises: AEAD sealed/opened by a KK pair when perFrame is set, plain
-// (CRC-stamped) otherwise.
+// ctrlTestMux is a mux pair with KK AEAD when perFrame, else CRC-stamped.
 func ctrlTestMux(t *testing.T, perFrame bool) (send, recv *routeMux) {
 	t.Helper()
 	log := logging.NewMasterLogger().PackageLogger("ctrl-frame-test")
@@ -34,10 +30,8 @@ func ctrlTestMux(t *testing.T, perFrame bool) (send, recv *routeMux) {
 	return send, recv
 }
 
-// TestMuxControlFrameRoundTrip is the wire gate: the same nonce, ports and
-// flags come back out, sealed or CRC-stamped, and the frame is carried by an
-// ordinary DataPacket — the whole point, since that is the only thing every
-// relay forwards without knowing what it is.
+// TestMuxControlFrameRoundTrip checks nonce, ports and flags survive inside an ordinary
+// DataPacket.
 func TestMuxControlFrameRoundTrip(t *testing.T) {
 	for _, perFrame := range []bool{false, true} {
 		name := "crc"
@@ -81,9 +75,8 @@ func TestMuxControlFrameRoundTrip(t *testing.T) {
 	}
 }
 
-// TestMuxControlFrameSequencesAreDistinct is the invariant the reorder engine
-// depends on: control frames come from their own counter, so they never consume
-// a data sequence and never repeat an AEAD nonce.
+// TestMuxControlFrameSequencesAreDistinct checks control frames never consume a data seq or
+// repeat a nonce.
 func TestMuxControlFrameSequencesAreDistinct(t *testing.T) {
 	send, _ := ctrlTestMux(t, true)
 	seen := make(map[uint32]bool)
@@ -100,10 +93,8 @@ func TestMuxControlFrameSequencesAreDistinct(t *testing.T) {
 	require.Equal(t, uint32(0), send.writeSeqValue(), "control frames must not advance the data sequence")
 }
 
-// TestMuxControlFrameDoesNotEnterTheReorderSpace is the receive-side half: a
-// control frame handed to a route group is dispatched to the re-home handler
-// and never reaches the reorder buffer, so the frontier stays where it was and
-// the data frames around it deliver in order with no gap and no drop.
+// TestMuxControlFrameDoesNotEnterTheReorderSpace checks the frontier is unmoved and data
+// around the frame delivers with no gap.
 func TestMuxControlFrameDoesNotEnterTheReorderSpace(t *testing.T) {
 	rg := createRouteGroup(DefaultRouteGroupConfig())
 	defer func() {

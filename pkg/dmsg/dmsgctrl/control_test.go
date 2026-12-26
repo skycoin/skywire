@@ -20,9 +20,7 @@ func TestControl_Ping(t *testing.T) {
 	ctrlB := ControlStream(connB)
 
 	defer func() {
-		// Close in order: B first (the responder side), then A.
-		// This avoids EOF races where A's close kills the pipe
-		// while B's serve goroutine is mid-read.
+		// Close B (the responder) before A, or A's close kills the pipe while B is mid-read.
 		_ = ctrlB.Close() //nolint:errcheck
 		_ = ctrlA.Close() //nolint:errcheck
 	}()

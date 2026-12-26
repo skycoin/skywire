@@ -1,16 +1,7 @@
 // Package router pkg/router/mux_shape_converge_test.go c2-net-routing
 //
-// The converger's invariants, and the two CONSERVATION claims the shape axis
-// rests on (docs/design/mux-shape-axis.md steps 3 and 4):
-//
-//   - a leg RELEASED because the load went away is handed back to the pool as
-//     a standby group, not closed, so the chain budget survives the episode;
-//   - a tunnel DEMOTED to standby decomposes first and parks second, so a
-//     demotion never destroys a chain either.
-//
-// Plus the one claim that protects everybody who never touches the knob:
-// under mux.shape=auto the converger stands down entirely and the arbiter
-// makes exactly the moves it made before this file existed.
+// Tests that the converger conserves chains on release and demotion, and stands down under
+// mux.shape=auto.
 package router
 
 import (
@@ -50,9 +41,8 @@ func wideEmuTunnel(t *testing.T, take, standby int) ([]*emuRig, *RouteGroup) {
 	return rigs, active[0]
 }
 
-// TestChainCountConservedAcrossTakeAndRelease is step 3's gate. The release
-// above the idle width picks its legs newest-first; whichever it picks, the
-// chain must come back as a standby group and the transport must live.
+// TestChainCountConservedAcrossTakeAndRelease checks a released chain becomes a standby
+// group with its transport alive.
 func TestChainCountConservedAcrossTakeAndRelease(t *testing.T) {
 	rigs, g := wideEmuTunnel(t, 2, 4)
 	budget, tps := shapeChainBudget(rigs)
@@ -97,9 +87,8 @@ func TestShedLegsForStandbyReturnsChainsToThePool(t *testing.T) {
 	}
 }
 
-// TestParkOfAWideTunnelConservesChains is the same claim through the
-// CONVERGER: asked for fewer tunnels, it decomposes the victim to one leg
-// before it parks it (I6), one move at a time (I5).
+// TestParkOfAWideTunnelConservesChains checks the converger decomposes to one leg before
+// parking (I6), one move at a time (I5).
 func TestParkOfAWideTunnelConservesChains(t *testing.T) {
 	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
 	rigs := shapeEmuRig(t, 2, 6)
@@ -150,9 +139,8 @@ func TestShapeStepMakesOneMovePerTick(t *testing.T) {
 	require.Equal(t, "2,1", after, "and exactly one: one leg of one tunnel went back to the pool")
 }
 
-// TestShapeStepNeverBreaksMinStandby is I1: the pool's reserve outranks the
-// target. With pool.min_standby at the number of tunnels the pool holds, no
-// chain may leave it, so a shape that needs one is DECLINED, not forced.
+// TestShapeStepNeverBreaksMinStandby checks I1, that a move breaking pool.min_standby is
+// declined.
 func TestShapeStepNeverBreaksMinStandby(t *testing.T) {
 	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
 	rigs := shapeEmuRig(t, 1, 2)
@@ -167,18 +155,14 @@ func TestShapeStepNeverBreaksMinStandby(t *testing.T) {
 	require.Equal(t, "1x1", shapeOf(rigs))
 }
 
-// TestShapeStepStandsDownUnderAuto is the promise the default rests on: with
-// mux.shape=auto the converger declines the session outright, so
-// poolArbiterRound runs exactly the arbiter TestComposeIdleReachesActiveWidth-
-// WithNoLoad pins and the composed widths are identical either way.
+// TestShapeStepStandsDownUnderAuto checks that under auto composed widths match the plain
+// arbiter's.
 func TestShapeStepStandsDownUnderAuto(t *testing.T) {
 	const app = "skysocks-client-shape-auto-test"
 	require.Equal(t, routersettings.ShapeAuto, routersettings.Resolve(app).Text(routersettings.MuxShape),
 		"auto is the compiled default; this test is about the untouched visor")
 
-	// Two identical rigs. One is driven through poolArbiterRound (the caller
-	// that now consults the converger first), the other through
-	// poolArbiterStep (today's code path, untouched by this PR).
+	// Two identical rigs, one through poolArbiterRound and one through poolArbiterStep.
 	round := newComposeRig(t, app, 4)
 	step := newComposeRig(t, app, 4)
 
@@ -204,10 +188,8 @@ func TestShapeStepStandsDownUnderAuto(t *testing.T) {
 	}
 }
 
-// TestShapeStepHoldsUnderShapeHold is I8. The app's own freezes (pool.freeze,
-// tunnel.freeze_active) live in the app PROCESS and cannot be read from here;
-// the visor mirrors them into mux.shape_hold, and this is what that buys: the
-// target still reads back, and not one move is made toward it.
+// TestShapeStepHoldsUnderShapeHold checks I8, that under mux.shape_hold the target reads
+// back and nothing moves.
 func TestShapeStepHoldsUnderShapeHold(t *testing.T) {
 	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
 	rigs := shapeEmuRig(t, 2, 6)
@@ -227,10 +209,8 @@ func TestShapeStepHoldsUnderShapeHold(t *testing.T) {
 	require.NotEqual(t, before, shapeOf(rigs), "the move the hold was deferring")
 }
 
-// TestShapeStepNeverPromotesALegReserve: a group a leg split built carries no
-// app session, so the app could never put a stream on it. A shape that wants
-// another tunnel promotes one of the app's own standby groups, and declines
-// when the pool holds only reserves.
+// TestShapeStepNeverPromotesALegReserve checks that a split-off group, which has no app
+// session, is never promoted.
 func TestShapeStepNeverPromotesALegReserve(t *testing.T) {
 	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
 	rigs := shapeEmuRig(t, 1, 6)

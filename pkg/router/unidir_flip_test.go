@@ -67,10 +67,8 @@ func TestFlipStep(t *testing.T) {
 	}
 }
 
-// TestForwardFanoutStep drives the forward fan-out latch with a synthetic
-// clock: an episode of full send windows engages it after the engage interval
-// and survives the gaps a rate-limited leg leaves, and only a whole release
-// interval with nothing written puts the direction back on its one leg.
+// TestForwardFanoutStep drives the fan-out latch with a synthetic clock. It engages after
+// the engage interval and releases only after a full idle release interval.
 func TestForwardFanoutStep(t *testing.T) {
 	const (
 		engage  = 300 * time.Millisecond

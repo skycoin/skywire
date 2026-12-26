@@ -1,8 +1,5 @@
-// Package network pkg/transport/network/quic_conn_test.go in-process
-// integration test of a real QUIC connection secured by the skywire-PK-
-// bound TLS identity (option A). Proves the transport core — quic.Dial /
-// quic.Listen + mutual PK authentication over a stream — works end to end
-// before the address-resolver / transport-framework wiring.
+// Package network integration test of a real in-process QUIC connection with skywire-PK-bound
+// TLS.
 package network
 
 import (
@@ -27,9 +24,8 @@ func quicTestUDP(t *testing.T) *net.UDPConn {
 	return c
 }
 
-// TestQUICConnMutualPKAuth dials a real QUIC connection where the client
-// pins the server's skywire PK and the server learns the client's — both
-// via the option-A TLS binding — then round-trips bytes on a stream.
+// TestQUICConnMutualPKAuth checks that both sides authenticate by PK and bytes round-trip on
+// a stream.
 func TestQUICConnMutualPKAuth(t *testing.T) {
 	srvPK, srvSK := cipher.GenerateKeyPair()
 	cliPK, cliSK := cipher.GenerateKeyPair()
@@ -101,9 +97,7 @@ func TestQUICConnMutualPKAuth(t *testing.T) {
 	mu.Unlock()
 }
 
-// TestQUICDatagramRoundTrip proves the RFC 9221 datagram channel works over a
-// real QUIC connection through the quicStreamConn wrapper — this is what makes
-// faithful-UDP wire-real (no head-of-line blocking, unreliable delivery).
+// TestQUICDatagramRoundTrip checks datagrams over a real connection via quicStreamConn.
 func TestQUICDatagramRoundTrip(t *testing.T) {
 	srvPK, srvSK := cipher.GenerateKeyPair()
 	cliPK, cliSK := cipher.GenerateKeyPair()

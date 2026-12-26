@@ -50,12 +50,7 @@ func TestDmsgAdapters_EndToEnd(t *testing.T) {
 		}
 	}()
 
-	// A dials B. Retry the first dial: both dmsg clients are Ready() (each
-	// holds MinSessions sessions and a published entry), but the shared dmsg
-	// servers can still be finishing their side of B's session registration,
-	// so the very first forward occasionally 202s ("cannot connect to
-	// delegated server"). Production dmsg dials retry for the same reason;
-	// this settles the in-memory test env deterministically.
+	// Retry the first dial, as servers may still be registering B's session and return 202.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	var dialed Transport

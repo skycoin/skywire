@@ -11,10 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// directClient represents a client that doesnot communicates with a dmsg-discovery,
-// instead directly gets the dmsg-server info via the user or is hardcoded,
-// all the data is stored in memory and
-// it implements disc.APIClient
+// directClient is an in-memory disc.APIClient that gets dmsg server info from the user or
+// hardcoded values instead of from dmsg discovery.
 type directClient struct {
 	entries map[cipher.PubKey]*disc.Entry
 	mx      sync.RWMutex

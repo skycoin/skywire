@@ -2,10 +2,8 @@
 
 // Package network pkg/transport/network/ws_native.go c2-net-transport
 //
-// Native WS-transport carrier: dial via coder/websocket, and accept by running
-// a WebSocket HTTP server fronted as a net.Listener so the shared
-// acceptTransports loop can drain it. A browser visor has neither (it can't run
-// a server, and coder/websocket pulls net/http) — see ws_tinygo.go.
+// Native WS carrier, dialing with coder/websocket and accepting through an HTTP server
+// exposed as a net.Listener.
 package network
 
 import (
@@ -23,11 +21,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// resolveWSURLViaAR resolves a peer's WS endpoint from the address resolver when
-// there is no explicit table entry (a native `tp add -t ws`). WS shares the
-// stcpr cmux TCP port, so the peer's stcpr AR record (host:port) IS its WS
-// endpoint — wrap it as ws://host:port/. ok=false when there is no AR client or
-// no stcpr record for the peer.
+// resolveWSURLViaAR returns ws://host:port/ from the peer's stcpr AR record, as WS shares
+// that port. ok is false without a client or record.
 func (c *wsClient) resolveWSURLViaAR(ctx context.Context, rPK cipher.PubKey) (string, bool) {
 	ar, _ := c.ar.(addrresolver.APIClient)
 	if ar == nil {
@@ -37,9 +32,7 @@ func (c *wsClient) resolveWSURLViaAR(ctx context.Context, rPK cipher.PubKey) (st
 	if err != nil {
 		return "", false
 	}
-	// RemoteAddr may be a bare host with the port carried separately in
-	// VisorData.Port (same shape the stcpr dialer handles via canonicalAddr) —
-	// "ws://"+RemoteAddr would otherwise drop the port and dial 80/443.
+	// The port may be separate in VisorData.Port, and omitting it would dial 80 or 443.
 	addr := canonicalAddr(vd.RemoteAddr, vd.Port)
 	if addr == "" {
 		return "", false
@@ -87,12 +80,8 @@ func (c *wsClient) serve() {
 	c.acceptTransports(lis)
 }
 
-// ServeHTTP lets a foreign HTTP server take WS transport handshakes for this
-// visor — the hypervisor UI port mounts it at /tp/ws so a desk it serves can
-// open a transport at the one address it already knows (no address-resolver
-// lookup, nothing published). The socket is then exactly what the WS listener
-// would have accepted on the transport port: same Noise handshake, same peer
-// verification, same transport. Requests before the listener is up wait for it.
+// ServeHTTP takes WS transport handshakes from a foreign server, such as the hypervisor UI at
+// /tp/ws. Requests wait for the listener.
 func (c *wsClient) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	select {
 	case <-c.listenStarted:
@@ -121,10 +110,8 @@ type wsListener struct {
 	srv    *http.Server
 	once   sync.Once
 	dmsgWS *atomic.Value
-	// dmsgWS, when set, answers the dmsg-over-WebSocket path on this same
-	// branch. Set late: the WS transport's listener comes up during transport
-	// init, the co-resident dmsg server only later, so the mux consults this at
-	// request time rather than capturing a handler at construction.
+	// dmsgWS answers the dmsg-over-WebSocket path. The dmsg server comes up later, so it is read
+	// at request time.
 }
 
 func newWSListener(addr string) (*wsListener, error) {
@@ -135,9 +122,7 @@ func newWSListener(addr string) (*wsListener, error) {
 	return newWSListenerOver(tcpLis, nil), nil
 }
 
-// newWSListenerOver runs the WebSocket HTTP server over an already-bound TCP
-// listener (e.g. the HTTP virtual listener of a unified transport_port demux),
-// rather than binding its own.
+// newWSListenerOver runs the WebSocket HTTP server over an already bound TCP listener.
 func newWSListenerOver(tcpLis net.Listener, dmsgWS *atomic.Value) *wsListener {
 	l := &wsListener{
 		addr:   tcpLis.Addr(),
@@ -147,9 +132,7 @@ func newWSListenerOver(tcpLis net.Listener, dmsgWS *atomic.Value) *wsListener {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", l.handle)
-	// The dmsg path is registered unconditionally and resolved at request time:
-	// a visor with no co-resident dmsg server answers 404 here, exactly as it
-	// did when this branch was the WS transport's alone.
+	// Always register /dmsg and resolve at request time. Without a dmsg server it answers 404.
 	mux.HandleFunc("/dmsg", func(w http.ResponseWriter, r *http.Request) {
 		if l.dmsgWS == nil {
 			http.NotFound(w, r)
@@ -171,14 +154,8 @@ func (l *wsListener) handle(w http.ResponseWriter, r *http.Request) { l.accept(w
 // accept upgrades r to a WebSocket and delivers it from Accept. attached marks
 // a conn that came through a hypervisor's /tp/ws.
 func (l *wsListener) accept(w http.ResponseWriter, r *http.Request, attached bool) {
-	// InsecureSkipVerify disables coder/websocket's same-origin (CSRF) check.
-	// A browser (wasm) visor ALWAYS sends an Origin header (its page origin),
-	// which never matches this visor's Host, so the default check 403s every
-	// browser-originated WS dial — the whole point of the WS carrier. The check
-	// is meaningless here anyway: the WS connection carries a skywire transport
-	// authenticated end-to-end by the Noise handshake (remote-PK verification),
-	// and there is no cookie / ambient session to protect against CSRF. A forged
-	// Origin buys nothing without the peer's keys.
+	// InsecureSkipVerify disables the origin check, which would 403 browser visors. Noise
+	// authenticates peers and there is no cookie to protect.
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return

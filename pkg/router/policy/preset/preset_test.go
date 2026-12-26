@@ -60,12 +60,8 @@ func TestDecide_GeoAvoid(t *testing.T) {
 	}
 }
 
-// TestDecide_Adaptive covers the transport-diversity refinement folded into the
-// adaptive composite default: it seeds the most transport-diverse forward route
-// when real kind metadata is present, but falls back to the router's pick (nil
-// Chosen) with no candidates or only empty/unknown kinds — the wasm/NopProvider
-// no-regression path. The seed shape (mux/rotation/distribution) and MinHops=0
-// are unchanged, and non-client apps stay on the empty spec.
+// TestDecide_Adaptive checks it seeds the most diverse route when kinds are known, else
+// leaves the router's pick.
 func TestDecide_Adaptive(t *testing.T) {
 	diverse := []Candidate{
 		{Hops: []string{"a"}, EstLatencyMs: 10, TransportKinds: []string{"stcpr"}},
@@ -73,9 +69,7 @@ func TestDecide_Adaptive(t *testing.T) {
 		{Hops: []string{"c"}, EstLatencyMs: 30, TransportKinds: []string{"sudph"}},
 	}
 
-	// Real metadata present → pick the max-distinct-kinds candidate (b), and keep
-	// the symmetric bidirectional seed shape otherwise (mux=active+standby,
-	// rotation=20, auto, MinHops=0 inherited).
+	// With metadata, pick candidate b and keep the symmetric seed shape.
 	got := Decide("adaptive", Context{App: "skysocks-client"}, diverse)
 	if got.Chosen == nil || got.Chosen.Hops[0] != "b" {
 		t.Fatalf("adaptive should seed the most transport-diverse route (b); got %+v", got.Chosen)
@@ -116,34 +110,24 @@ func TestDecide_Adaptive(t *testing.T) {
 		t.Errorf("adaptive for chat should be a single lean route; got %+v", got)
 	}
 
-	// App-agnostic: an unknown / custom-named session still gets the adaptive
-	// bidirectional mux (not the empty spec) — the fix must apply to EVERY app that
-	// dials a route group, not a hardcoded allowlist.
+	// A custom-named app must still get the adaptive mux.
 	if got := Decide("adaptive", Context{App: "some-custom-app"}, nil); got.Mux != AdaptRevActive()+AdaptStandbyMax() || got.ForwardMux != 0 || got.ReverseMux != 0 {
 		t.Errorf("adaptive must apply to any non-chat app; got %+v", got)
 	}
 }
 
-// TestEngine_OnTick_AdaptiveHoldsWarmStandby asserts the adaptive default
-// PROACTIVELY parks the surplus reverse legs as warm standby (down to the
-// steady active target) instead of waiting for an idle signal, and never parks
-// leg 0 (the primary / forward leg the router refuses to demote). The decide
-// seeds AdaptRevActive()+AdaptStandbyMax() reverse legs; the router brings them up
-// active; the first ticks must demote the newest surplus legs to standby.
+// TestEngine_OnTick_AdaptiveHoldsWarmStandby checks surplus legs are parked at once, never
+// leg 0.
 func TestEngine_OnTick_AdaptiveHoldsWarmStandby(t *testing.T) {
 	e := New()
-	// AdaptRevActive()+AdaptStandbyMax() legs all active (as the router first
-	// establishes them — every leg is born active). Steady active target =
-	// AdaptRevActive().
+	// All legs start active, and the steady target is AdaptRevActive().
 	total := AdaptRevActive() + AdaptStandbyMax()
 	legs := make([]LegInfo, total)
 	for i := range legs {
 		legs[i] = LegInfo{Index: i, TransportID: string(rune('a' + i)), Kind: "stcpr", LatencyMs: 40, Alive: true}
 	}
 
-	// ONE tick parks the WHOLE surplus (total-AdaptRevActive() legs) at once — the
-	// bulk fast-converge that stops a wide uncapped mux from lingering as a
-	// head-of-line-stalling active set. Leg 0 (primary) is never parked.
+	// One tick parks the whole surplus, never leg 0.
 	act := e.OnTick("adaptive", legs)
 	wantParked := total - AdaptRevActive()
 	if len(act.DemoteToStandby) != wantParked {
@@ -175,15 +159,11 @@ func TestEngine_OnTick_AdaptiveHoldsWarmStandby(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveParksSlowestFirst verifies the bulk proactive park
-// sheds the HIGHEST-latency active legs first, so the set kept active is always
-// the fastest desiredActive legs (never a slow leg while a faster one is parked).
+// TestEngine_OnTick_AdaptiveParksSlowestFirst checks the highest-latency legs are parked
+// first.
 func TestEngine_OnTick_AdaptiveParksSlowestFirst(t *testing.T) {
 	e := New()
-	// Hold the active target at 3 so the park leaves a >1 active set whose
-	// membership we can check. Legs 0..5 active; distinct latencies. Leg 0 is
-	// always kept; of the rest the two fastest must be kept, the three slowest
-	// parked.
+	// Target 3 leaves an active set to check, leg 0 plus the two fastest.
 	e.adaptTarget = 3
 	lat := []int{50, 500, 20, 300, 10, 400} // idx -> latency
 	legs := make([]LegInfo, len(lat))
@@ -227,12 +207,8 @@ func TestLegLowThroughput(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveEvictsLowThroughputLeg drives a loaded group where
-// one active leg (never leg 0) delivers a fraction of what its peers do — a
-// webrtc-style low-bandwidth path — and asserts the tick evicts it from the
-// active mux (park or hot-swap) after the health hysteresis, so it stops
-// dragging the no-skip reorder buffer. Latencies are equal so the ONLY signal
-// is throughput.
+// TestEngine_OnTick_AdaptiveEvictsLowThroughputLeg checks a low-throughput leg is evicted
+// after the hysteresis, with equal latencies.
 func TestEngine_OnTick_AdaptiveEvictsLowThroughputLeg(t *testing.T) {
 	e := New()
 	e.adaptTarget = 4 // keep 4 active so nothing is parked for being surplus
@@ -270,11 +246,8 @@ func TestEngine_OnTick_AdaptiveEvictsLowThroughputLeg(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveSwapsBadPrimary asserts that a SUSTAINED gross-
-// outlier primary (leg 0) — the one leg every other rule exempts — is swapped
-// out via DropLegs:[0] once a healthy active alternative exists, so a bad
-// primary (e.g. a webrtc-second-hop leg dragging at >ceiling latency) can't ride
-// forever. The drop lets the router promote a healthy aux into the primary slot.
+// TestEngine_OnTick_AdaptiveSwapsBadPrimary checks a sustained outlier leg 0 is dropped when
+// a healthy alternative exists.
 func TestEngine_OnTick_AdaptiveSwapsBadPrimary(t *testing.T) {
 	e := New()
 	e.adaptTarget = 4 // 4 active, no surplus to park (isolates the primary swap)
@@ -321,12 +294,8 @@ func TestEngine_OnTick_AdaptiveSwapsBadPrimary(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveCapsActiveUnderLoad asserts the active set is capped
-// at AdaptCap() even when the group reads SATURATED. During the uncap fill, legs
-// are born active and route-setup traffic keeps the group saturated — the park
-// must still cap active at AdaptCap() (parking the slowest excess) so the reorder
-// buffer never spans more than AdaptCap() legs; only born-active excess is shed,
-// never below AdaptCap() under load.
+// TestEngine_OnTick_AdaptiveCapsActiveUnderLoad checks active legs are capped at AdaptCap()
+// even when saturated.
 func TestEngine_OnTick_AdaptiveCapsActiveUnderLoad(t *testing.T) {
 	// Pin the runtime-tunable cap to 8 so this test exercises the capping logic
 	// deterministically regardless of the shipped default (which is now 60).
@@ -385,18 +354,8 @@ func TestDecide_TimeOfDay(t *testing.T) {
 	}
 }
 
-// seedSaturatedAdaptive puts an Engine into a deterministically SATURATED view
-// with its steady active target at `target`, so a single OnTick exercises the
-// saturation-growth path without a multi-tick warmup. The two active legs t0/t1
-// carry half of `peak` in fresh RecvBytes each (prevRecv seeded to 0), so the
-// tick recomputes throughputEWMA==peak → saturated. Same-package test reaches
-// the unexported controller state directly.
-// seedSaturatedAdaptive puts an Engine into a deterministically SATURATED view
-// with its steady active target at `target` and the sustained-saturation streak
-// already met, so a single OnTick exercises the saturation-growth path without a
-// multi-tick warmup. The active leg t0 carries `peak` fresh RecvBytes
-// (prevRecv==0) so the tick recomputes throughputEWMA==peak → saturated.
-// Same-package test reaches the unexported controller state directly.
+// seedSaturatedAdaptive builds a saturated Engine at target with the streak met, so one
+// OnTick exercises growth.
 func seedSaturatedAdaptive(target int) *Engine {
 	const peak = 1_000_000.0
 	e := New()
@@ -418,16 +377,10 @@ func standbyLeg(idx int, tid string) LegInfo {
 	return LegInfo{Index: idx, TransportID: tid, Kind: "stcpr", LatencyMs: 40, Alive: true, Standby: true}
 }
 
-// TestEngine_OnTick_AdaptiveStandbyFloor asserts the always-on warm-standby
-// floor: under sustained saturation the reserve is never drained below
-// adaptStandbyMin (load grows the ACTIVE width with a fresh leg instead), yet
-// surplus standby ABOVE the floor is still usable for load, and an active-leg
-// DROP is covered by an instant promote plus a re-establish that restores the
-// floor.
+// TestEngine_OnTick_AdaptiveStandbyFloor checks load never drains standby below
+// adaptStandbyMin and a dropped leg is replaced.
 func TestEngine_OnTick_AdaptiveStandbyFloor(t *testing.T) {
-	// (A) At the floor + sustained saturation → grow with a FRESH leg, never
-	// drain the last warm spare. Active legs == the download floor (2) + one
-	// standby at the reserve floor.
+	// (A) At the floor under saturation, grow with a fresh leg, not the last spare.
 	e := seedSaturatedAdaptive(2)
 	atFloor := []LegInfo{
 		activeLeg(0, "t0", 1_000_000),
@@ -465,9 +418,7 @@ func TestEngine_OnTick_AdaptiveStandbyFloor(t *testing.T) {
 		t.Errorf("an active-leg drop must promote a spare AND re-establish one (restore the floor); got %+v", got)
 	}
 
-	// (D) Sustained saturation, modeled end-to-end: the standby reserve must never
-	// fall below adaptStandbyMin across many heavy-load ticks, and the active
-	// width must grow.
+	// (D) Over many heavy ticks standby stays at the floor or above and active grows.
 	eng := New()
 	active, standby := AdaptRevActive(), AdaptStandbyMax()
 	var recv uint64
@@ -516,30 +467,13 @@ func TestEngine_OnTick_AdaptiveStandbyFloor(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveReverseFloor is the regression guard for the
-// unidirectional download-collapse bug: with only the DIRECT (upload) leg active
-// and every download-carrying leg parked on warm standby, the exit had ZERO
-// active download legs and fell back to sending the whole download over standby
-// legs (over-subscribing them → reorder wedge → route-group collapse). The
-// adaptive tick must keep a floor of AdaptRevActive() ACTIVE legs of the CURRENT
-// download-direction class (Direct == Flipped), and the OTHER (upload) class's
-// leg must NOT satisfy that floor.
-//
-// It is flip-aware: "reverse/download" is the current send-side assignment, not
-// an intrinsic leg property. The SAME topology (direct leg active, multihop legs
-// on standby) must behave oppositely under the two flip states:
-//   - UNFLIPPED: the download rides the MULTIHOP legs, so the active direct leg
-//     is upload-only and the floor is UNMET → promote a multihop (download)
-//     standby.
-//   - FLIPPED: the download rides the DIRECT leg, so the active direct leg
-//     already satisfies the floor → NO promotion (stable).
+// TestEngine_OnTick_AdaptiveReverseFloor checks a floor of active download-class legs
+// (Direct == Flipped), in both flip states.
 func TestEngine_OnTick_AdaptiveReverseFloor(t *testing.T) {
 	SetAdaptRevActive(1)
 	SetAdaptCap(8)
 
-	// directLeg / multihopStandby build a unidirectional group's two leg classes
-	// at the given flip state. leg 0 is the 1-hop DIRECT leg (always active, never
-	// parked); the spares are multihop download-capable legs held on warm standby.
+	// Leg 0 is the direct leg and the spares are multihop standbys.
 	directLeg := func(flipped bool) LegInfo {
 		return LegInfo{Index: 0, TransportID: "d0", Kind: "stcpr", LatencyMs: 40, Alive: true, Direct: true, Flipped: flipped}
 	}
@@ -555,9 +489,7 @@ func TestEngine_OnTick_AdaptiveReverseFloor(t *testing.T) {
 			multihopStandby(2, "m1", false),
 		}
 		got := e.OnTick("adaptive", legs)
-		// The lone active leg is the DIRECT (upload) leg — it must NOT satisfy the
-		// download floor, so exactly one download-class standby is promoted (drop
-		// recovery also re-establishes a spare to keep the reserve full).
+		// The active direct leg is upload-only, so one download standby is promoted.
 		if len(got.PromoteFromStandby) != 1 {
 			t.Fatalf("unflipped: expected one download-leg promotion to the floor; got %+v", got)
 		}
@@ -570,9 +502,7 @@ func TestEngine_OnTick_AdaptiveReverseFloor(t *testing.T) {
 	})
 
 	t.Run("unflipped direct leg alone does NOT satisfy the reverse floor", func(t *testing.T) {
-		// Isolate the accounting: if the direct leg were (wrongly) counted toward
-		// the download budget, desiredActive would be 1 and the single active leg
-		// would satisfy it → no promotion. Assert a promotion DOES happen.
+		// A promotion proves the direct leg is not counted toward the download budget.
 		e := New()
 		legs := []LegInfo{directLeg(false), multihopStandby(1, "m0", false)}
 		if got := e.OnTick("adaptive", legs); len(got.PromoteFromStandby) == 0 && !got.AddLeg {
@@ -595,15 +525,10 @@ func TestEngine_OnTick_AdaptiveReverseFloor(t *testing.T) {
 	})
 }
 
-// TestEngine_OnTick_AdaptiveEvictsGrossOutlier asserts the health gate: a
-// gross-latency-outlier active leg is kept OUT of the active mux (evicted after
-// the hysteresis window), while a leg merely slower-than-median is NOT evicted
-// (only GROSS outliers, so the set doesn't churn on normal variance). Leg 0 is
-// never evicted.
+// TestEngine_OnTick_AdaptiveEvictsGrossOutlier checks only gross latency outliers are
+// evicted, never leg 0.
 func TestEngine_OnTick_AdaptiveEvictsGrossOutlier(t *testing.T) {
-	// Two active legs at the target (leg 0 healthy, leg 1 a 2000ms gross outlier)
-	// plus a healthy warm spare. Target 2 so the set is at steady width (no
-	// grow/park), isolating the health decision.
+	// Target 2 keeps a steady width, to isolate the health decision.
 	e := New()
 	e.adaptTarget = 2
 	legs := []LegInfo{
@@ -632,16 +557,10 @@ func TestEngine_OnTick_AdaptiveEvictsGrossOutlier(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveStableUnderSteady asserts anti-churn: under steady
-// (sustained-bulk) conditions the active set does NOT flap every tick — the
-// hysteresis + cooldown rate-limit reshapes, and the set CONVERGES to a stable
-// width and then stops reshaping (a long tail of no-ops). This is the fix for
-// the observed "active set churns constantly, disrupting in-flight flows."
+// TestEngine_OnTick_AdaptiveStableUnderSteady checks the active set converges under steady
+// load and stops reshaping.
 func TestEngine_OnTick_AdaptiveStableUnderSteady(t *testing.T) {
-	// Pin the runtime-tunable widths to the values this test's convergence/churn
-	// assertions were written against (cap 8, floor 1), independent of the shipped
-	// defaults (now 60 / 4). Set the cap first so the low floor is not clamped, and
-	// restore in reverse.
+	// Pin cap 8 and floor 1. Set the cap first so the floor is not clamped.
 	restoreCap := AdaptCap()
 	SetAdaptCap(8)
 	defer SetAdaptCap(restoreCap)
@@ -726,12 +645,8 @@ func TestEngine_OnTick_RotatingBWParksFragile(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_LedbatBacksOffOnQueuingDelay drives the ledbat scavenger
-// with three active legs where leg 2's delay climbs far above its base (min)
-// delay while legs 0 and 1 stay near theirs. Once leg 2's smoothed queuing delay
-// exceeds the target, the controller must BACK OFF by parking the highest-delay
-// non-primary active leg (leg 2) to warm standby — yielding capacity — and never
-// tear a leg down or touch leg 0.
+// TestEngine_OnTick_LedbatBacksOffOnQueuingDelay checks the queuing leg is parked, never
+// torn down, and leg 0 untouched.
 func TestEngine_OnTick_LedbatBacksOffOnQueuingDelay(t *testing.T) {
 	e := New()
 	// Legs 0,1 hold a steady ~40ms; leg 2 starts at its base 40ms then spikes to
@@ -770,10 +685,8 @@ func TestEngine_OnTick_LedbatBacksOffOnQueuingDelay(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_LedbatNeverParksBelowFloor asserts the yield floor: even when
-// the sole non-primary active leg is congesting, ledbat shrinks only to a single
-// active leg (leg 0) and then holds — it never parks leg 0, so the flow always
-// keeps one leg making progress.
+// TestEngine_OnTick_LedbatNeverParksBelowFloor checks ledbat shrinks to leg 0 and no
+// further.
 func TestEngine_OnTick_LedbatNeverParksBelowFloor(t *testing.T) {
 	e := New()
 	legs := func(lat1 int, oneStandby bool) []LegInfo {
@@ -805,10 +718,8 @@ func TestEngine_OnTick_LedbatNeverParksBelowFloor(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_LedbatGrowsWhenNoQueuing asserts the grow rule: with a parked
-// reserve leg and every active leg reading near its base (no self-induced
-// queuing), the controller re-promotes a parked leg — up to the ledbatMux cap —
-// drawing only on the reserve (no fresh dial).
+// TestEngine_OnTick_LedbatGrowsWhenNoQueuing checks a parked leg is re-promoted, up to
+// ledbatMux, with no new dial.
 func TestEngine_OnTick_LedbatGrowsWhenNoQueuing(t *testing.T) {
 	e := New()
 	// Leg 0 active near base, legs 1 and 2 parked. No queuing anywhere.
@@ -829,9 +740,8 @@ func TestEngine_OnTick_LedbatGrowsWhenNoQueuing(t *testing.T) {
 	}
 }
 
-// TestDecide_Coupled pins the coupled preset's decide shape: a modest symmetric
-// mux over the multi-hop overlay with best-leg (auto) byte weighting for target
-// apps, a single lean route for chat, defaults for everything else.
+// TestDecide_Coupled checks a modest auto-weighted mux, single route for chat and defaults
+// otherwise.
 func TestDecide_Coupled(t *testing.T) {
 	if got := Decide("coupled", Context{App: "skysocks-client"}, nil); !reflect.DeepEqual(
 		got, Spec{Mux: 4, MinHops: 2, RotationIntervalSeconds: 20, Distribution: "auto"}) {
@@ -845,10 +755,8 @@ func TestDecide_Coupled(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_CoupledShedsWorstOnLoss drives the coupled controller with a
-// clean 4-wide active set, then makes one leg's retransmits rise, and asserts the
-// COUPLED DECREASE: the worst (lossy) leg is shed to standby — a lone demote,
-// concentrating traffic on the good legs.
+// TestEngine_OnTick_CoupledShedsWorstOnLoss checks rising retransmits demote only the lossy
+// leg.
 func TestEngine_OnTick_CoupledShedsWorstOnLoss(t *testing.T) {
 	e := New()
 	base := func(retrans2 uint64) []LegInfo {
@@ -874,9 +782,8 @@ func TestEngine_OnTick_CoupledShedsWorstOnLoss(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_CoupledCautiousPromoteWhenClean asserts the COUPLED INCREASE:
-// a loss-free active set below the ceiling with a warm spare promotes AT MOST one
-// leg (LIA's cautious coupled increase).
+// TestEngine_OnTick_CoupledCautiousPromoteWhenClean checks at most one spare is promoted
+// when loss-free.
 func TestEngine_OnTick_CoupledCautiousPromoteWhenClean(t *testing.T) {
 	e := New()
 	legs := []LegInfo{
@@ -894,11 +801,8 @@ func TestEngine_OnTick_CoupledCautiousPromoteWhenClean(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_CoupledNoGrowUnderLoss is the coupling property: even with a
-// warm spare available and the active set below the ceiling, rising loss on an
-// active leg FORBIDS growth — the controller sheds the lossy leg instead of
-// promoting. (The loss baseline is seeded white-box so the rise reads on the very
-// first tick, without an intervening clean tick consuming the spare.)
+// TestEngine_OnTick_CoupledNoGrowUnderLoss checks loss forbids growth even with a spare. The
+// loss baseline is seeded.
 func TestEngine_OnTick_CoupledNoGrowUnderLoss(t *testing.T) {
 	e := New()
 	e.coupledPrevRetransmits["t1"] = 0
@@ -917,14 +821,8 @@ func TestEngine_OnTick_CoupledNoGrowUnderLoss(t *testing.T) {
 	}
 }
 
-// --- adaptive BIDIRECTIONAL sizing (forward/upload widening) ---
-//
-// These exercise the SentBytes-driven forward controller added alongside the
-// existing RecvBytes-driven reverse controller. adaptiveSim is a faithful
-// mini-router: it feeds the engine a leg snapshot, applies the returned
-// RotationAction to the leg set (append on AddLeg/AddForwardLeg, flip Standby on
-// promote/demote, remove on drop), then advances the cumulative byte counters
-// for the next tick — so the engine sees leg growth react to its own actions.
+// Forward widening tests. adaptiveSim applies the engine's actions to the legs and advances
+// byte counters.
 type adaptiveSim struct {
 	e           *Engine
 	legs        []LegInfo
@@ -1011,15 +909,10 @@ func (s *adaptiveSim) step() RotationAction { //nolint:unparam // test helper: r
 	return act
 }
 
-// TestEngine_OnTick_AdaptiveForwardWidensOnUpload asserts an upload-heavy flow
-// (growing SentBytes, flat RecvBytes) widens the FORWARD mux via AddForwardLeg
-// while the reverse controller stays completely lean (no AddLeg, reverse target
-// unchanged at AdaptRevActive()).
+// TestEngine_OnTick_AdaptiveForwardWidensOnUpload checks upload widens with AddForwardLeg
+// only.
 func TestEngine_OnTick_AdaptiveForwardWidensOnUpload(t *testing.T) {
-	// Pin the widths to the values this test asserts against (cap 8, floor 1),
-	// independent of the shipped defaults (now 60 / 4). Pin BEFORE newAdaptiveSim
-	// so New() seeds adaptTarget from the pinned floor. Set cap first, restore in
-	// reverse.
+	// Pin cap 8 and floor 1 before newAdaptiveSim, since New() seeds adaptTarget from the floor.
 	restoreCap := AdaptCap()
 	SetAdaptCap(8)
 	defer SetAdaptCap(restoreCap)
@@ -1048,10 +941,8 @@ func TestEngine_OnTick_AdaptiveForwardWidensOnUpload(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveReverseWidensOnDownload is the REGRESSION guard: a
-// download-heavy flow (growing RecvBytes, flat SentBytes) must still widen the
-// reverse set via AddLeg exactly as before, and must NOT trip the new forward
-// controller (no AddForwardLeg; forward target stays at adaptFwdActive).
+// TestEngine_OnTick_AdaptiveReverseWidensOnDownload checks download widens with AddLeg and
+// never AddForwardLeg.
 func TestEngine_OnTick_AdaptiveReverseWidensOnDownload(t *testing.T) {
 	s := newAdaptiveSim(0, 1_000_000) // zero upload, heavy download
 	for range 20 {
@@ -1071,14 +962,10 @@ func TestEngine_OnTick_AdaptiveReverseWidensOnDownload(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveForwardCollapsesOnIdle asserts a forward-widened
-// flow collapses back to the lean single forward leg once the upload goes idle
-// (forward target returns to adaptFwdActive and the active set shrinks).
+// TestEngine_OnTick_AdaptiveForwardCollapsesOnIdle checks an idle upload returns to one
+// forward leg.
 func TestEngine_OnTick_AdaptiveForwardCollapsesOnIdle(t *testing.T) {
-	// Pin the widths to the values this test asserts against (cap 8, floor 1) so
-	// the idle steady state collapses to a SINGLE active leg, independent of the
-	// shipped defaults (now 60 / 4). Pin BEFORE newAdaptiveSim. Set cap first,
-	// restore in reverse.
+	// Pin cap 8 and floor 1 before newAdaptiveSim, so idle collapses to one active leg.
 	restoreCap := AdaptCap()
 	SetAdaptCap(8)
 	defer SetAdaptCap(restoreCap)
@@ -1110,11 +997,8 @@ func TestEngine_OnTick_AdaptiveForwardCollapsesOnIdle(t *testing.T) {
 	}
 }
 
-// TestEngine_OnTick_AdaptiveShedsExcessStandby is the fix for the runtime
-// warm-standby retune: lowering AdaptStandbyMax at runtime must actually SHRINK
-// an already-over-full reserve, not merely stop it from growing. A group parked
-// at the old (larger) pool size, then retuned to a smaller max, must drop the
-// surplus standby legs SLOWEST-first in one converging tick and then go quiet.
+// TestEngine_OnTick_AdaptiveShedsExcessStandby checks lowering AdaptStandbyMax drops the
+// slowest surplus standbys in one tick.
 func TestEngine_OnTick_AdaptiveShedsExcessStandby(t *testing.T) {
 	// Snapshot and restore the process-global tunables (other tests read them).
 	origStandby, origCap, origRev := AdaptStandbyMax(), AdaptCap(), AdaptRevActive()
@@ -1165,9 +1049,7 @@ func TestEngine_OnTick_AdaptiveShedsExcessStandby(t *testing.T) {
 		}
 	}
 
-	// Reflect the drop (as the route group would) and tick again: the reserve is
-	// now AT the configured size, so the shed rule must be a no-op (converge, not
-	// churn). Drop-recovery/park don't fire at 1 active + 4 standby either.
+	// With the drop applied the reserve is at size, so the next tick must do nothing.
 	remain := legs[:1]
 	for i := 1; i <= 4; i++ {
 		remain = append(remain, legs[i])

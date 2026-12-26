@@ -74,9 +74,7 @@ func TestRateLimitSerializes(t *testing.T) {
 	}
 }
 
-// TestQueueBlocksWriter proves a full egress queue applies backpressure
-// rather than growing without bound — the socket-buffer behavior a real slow
-// leg has, and what makes a leg's queueing delay finite.
+// TestQueueBlocksWriter checks that a full egress queue applies backpressure.
 func TestQueueBlocksWriter(t *testing.T) {
 	a, b := NewPair(PairConfig{Name: "queue", AtoB: LinkConfig{RateBps: 256 * 1024, QueueBytes: 64 * 1024}})
 	defer a.Close() //nolint:errcheck
@@ -182,12 +180,8 @@ func TestCutBlackHoles(t *testing.T) {
 	}
 }
 
-// TestPairPreservesOrderWithoutImpairment is the regression for the reordering
-// that made pkg/router's TestTransitWriteStillRelaysInOrder fail on CI's linux
-// and windows lanes: a direction with nothing configured must deliver frames in
-// the order they were written. Delivery was one already-expired time.AfterFunc
-// per frame, so the runtime pushed them into the peer's inbox in whatever order
-// it liked — 20 of 20 rounds reordered before the fix.
+// TestPairPreservesOrderWithoutImpairment checks that an unconfigured direction delivers
+// frames in write order.
 func TestPairPreservesOrderWithoutImpairment(t *testing.T) {
 	const rounds, frames = 20, 64
 	for round := range rounds {

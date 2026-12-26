@@ -1,16 +1,7 @@
 // Package network pkg/transport/network/ws.go c2-net-transport
 //
-// WS is a first-class skywire transport type: a direct visor-to-visor link over
-// a WebSocket, with the peer's wss:// endpoint resolved from a PK table (like
-// stcp, but over WebSocket instead of raw TCP). It is distinct from the dmsg
-// WebSocket carrier, which reaches a dmsg server rather than a peer visor.
-//
-// A browser visor can DIAL this transport (the browser's WebSocket API) but
-// cannot accept it (no listening socket) — so server-visors run the WS listener
-// (ws_native.go) while the dial side is build-tagged: coder/websocket on native,
-// the browser-native WebSocket under TinyGo/js (ws_tinygo.go). The accepted /
-// dialed WebSocket is adapted to a net.Conn and flows through the SAME
-// genericClient initTransport (Noise + yamux) path as every other carrier.
+// WS is a direct visor-to-visor WebSocket transport, distinct from the dmsg WebSocket
+// carrier. Browsers can dial it but not accept it.
 package network
 
 import (
@@ -28,27 +19,19 @@ import (
 // wsClient is the WS-transport implementation of Client. table maps a peer PK to
 // its wss:// (or ws://) URL.
 type wsClient struct {
-	// dmsgWS routes the dmsg-over-WebSocket path on the shared transport port.
-	// An *atomic.Value holding an http.Handler, typed loosely for the same reason
-	// sharedListener is a net.Listener: this file is untagged and must not pull
-	// net/http into the TinyGo graph. Only ws_native.go loads it.
+	// dmsgWS holds the dmsg-over-WebSocket http.Handler, loosely typed to keep net/http out of
+	// TinyGo. Only ws_native.go loads it.
 	dmsgWS *atomic.Value
 	*genericClient
 	table stcp.PKTable
-	// sharedListener, when set, is the TCP listener the WS HTTP server serves over
-	// instead of binding its own — the HTTP virtual listener of a unified
-	// transport_port socket (see tcpDemux, !tinygo). net.Listener so this stays in
-	// the untagged file; only ws_native.go (the server) consumes it.
+	// sharedListener, if set, is the unified port's HTTP virtual listener for the WS server,
+	// untagged as net.Listener.
 	sharedListener net.Listener
-	// ar is the address-resolver client (addrresolver.APIClient), typed `any` to
-	// keep addrresolver out of the TinyGo graph (mirrors ClientFactory.ARClient).
-	// On native it lets WS dial a peer with no explicit table entry: WS rides the
-	// stcpr cmux port, so resolveWSURLViaAR resolves the peer's stcpr address and
-	// forms ws://host:port/. nil on the browser (which dials from the table only).
+	// ar is the addrresolver.APIClient, `any` for TinyGo. Native uses it to dial peers not in the
+	// table via their stcpr address. Nil in browsers.
 	ar any
-	// wsLis is the running *wsListener (native only; `any` for the same reason
-	// as ar), so ServeHTTP can hand it handshakes that arrive on a foreign HTTP
-	// server — the hypervisor UI port mounting this client at /tp/ws.
+	// wsLis is the running *wsListener (native only), so ServeHTTP can pass it handshakes from a
+	// foreign HTTP server.
 	wsLis any
 }
 
@@ -61,20 +44,15 @@ func newWS(generic *genericClient, table stcp.PKTable) Client {
 // ErrWSEntryNotFound is returned when the requested PK has no WS URL in the table.
 var ErrWSEntryNotFound = errors.New("ws: entry not found in PK table")
 
-// Dial implements Client: resolve the peer's WS URL, dial it (build-tagged
-// carrier: coder/websocket on native, browser WebSocket on TinyGo/js), and wrap
-// the resulting net.Conn in a skywire transport.
+// Dial implements Client. It resolves the peer's WS URL, dials it and wraps the conn in a
+// skywire transport.
 func (c *wsClient) Dial(ctx context.Context, rPK cipher.PubKey, rPort uint16) (Transport, error) {
 	if c.isClosed() {
 		return nil, io.ErrClosedPipe
 	}
 
-	// Endpoint resolution order:
-	//  1. explicit table entry (the browser autoconnect sets the ws:// URL here),
-	//  2. address-resolver fallback (native): WS rides the stcpr cmux port, so we
-	//     resolve the peer's stcpr address and form ws://host:port/.
-	// c.table is a nil interface on a native visor (it starts the WS client only
-	// to ACCEPT), so guard it — calling a method on it would panic the visor.
+	// Resolve from the table first, then AR. Guard the table, which is nil on native visors and
+	// would panic.
 	var url string
 	var ok bool
 	if c.table != nil {

@@ -172,67 +172,33 @@ func (c *Client) String() string {
 
 // Server contains parameters for Server instances.
 type Server struct {
-	// Address is the DMSG Server's reachable endpoint ("host:port").
-	// Historically an IPv4 or IPv6 address could go in this field
-	// either-or; with the dual-stack-within-record design (see #1525)
-	// Address now canonically carries the IPv4 endpoint and
-	// AddressV6 carries the IPv6 counterpart. Servers listening on
-	// only one family leave the other blank; servers listening on
-	// both populate both. Dialers prefer v6 with v4 fallback per
-	// RFC 8305.
+	// Address is the server's IPv4 "host:port", with IPv6 in AddressV6. Either may be blank.
+	// Dialers prefer v6 with v4 fallback (RFC 8305).
 	Address string `json:"address"`
 
-	// AddressV6 is the optional IPv6 ("[host]:port") endpoint for
-	// dual-stack DMSG servers. Empty when the server is v4-only.
-	// Backward-compat: older servers omit this field; older clients
-	// ignore it; either side absent the field falls through to
-	// Address as today.
+	// AddressV6 is the optional IPv6 "[host]:port" endpoint of a dual-stack server, empty when
+	// v4 only.
 	AddressV6 string `json:"address_v6,omitempty"`
 
-	// AddressUDP / AddressUDPV6 are the optional QUIC (UDP) endpoints a
-	// server also listens on (#2607 dmsg-over-QUIC). A QUIC-speaking server
-	// populates these alongside the TCP Address(es) and advertises
-	// Entry.Protocol="quic"; QUIC-capable clients dial these for a session
-	// with native QUIC stream multiplexing + an unreliable datagram channel,
-	// while clients/servers that don't know QUIC ignore the fields and use
-	// the TCP Address as today. Fully backward-compatible (omitempty +
-	// dual-listen). The UDP port may share the TCP port number.
+	// AddressUDP and AddressUDPV6 are optional QUIC endpoints (#2607), advertised with
+	// Entry.Protocol="quic". Others ignore them and use TCP.
 	AddressUDP   string `json:"address_udp,omitempty"`
 	AddressUDPV6 string `json:"address_udp_v6,omitempty"`
 
-	// AddressWS is the optional WebSocket endpoint a server also listens on
-	// (dmsg-over-WebSocket). It carries a full ws:// or wss:// URL including
-	// path (e.g. "wss://dmsg1.skywire.skycoin.com/dmsg"). A WS connection is
-	// a net.Conn, so the session runs the SAME Noise+yamux stack as the TCP
-	// Address — WS is purely a browser-reachable / CDN-frontable / restrictive-
-	// network transport, orthogonal to Protocol (which still selects the mux).
-	// The primary consumer is a dmsg client compiled to js/wasm, which cannot
-	// open a raw TCP or UDP socket and so can only reach the mesh over WS.
-	// Backward-compatible: omitempty + older clients/servers ignore it.
+	// AddressWS is the optional full ws:// or wss:// URL with path, for dmsg-over-WebSocket. It
+	// runs the same Noise+yamux stack, and js/wasm clients can only use it.
 	AddressWS string `json:"address_ws,omitempty"`
 
-	// AddressWT is the optional WebTransport (HTTP/3-over-QUIC) endpoint a server
-	// also listens on (dmsg-over-WebTransport). It carries a full https:// URL
-	// including path (e.g. "https://1.2.3.4:8443/dmsg"). Like AddressWS it is a
-	// net.Conn-style single stream carrying the SAME Noise+yamux stack — the
-	// session is identical, only the underlying transport differs. WebTransport's
-	// value over WS is that a browser can reach it by BARE IP with no CA-issued
-	// certificate: the browser pins CertHashWT (below) in its WebTransport
-	// serverCertificateHashes constructor. Backward-compatible: omitempty + older
-	// clients/servers ignore it.
+	// AddressWT is the optional https:// WebTransport URL. Unlike WS, a browser can reach it by
+	// bare IP without a CA by pinning CertHashWT.
 	AddressWT string `json:"address_wt,omitempty"`
 
-	// CertHashWT is the lowercase-hex SHA-256 of the DER of the self-signed ECDSA
-	// certificate served on AddressWT. It is the value a browser pins in the
-	// WebTransport serverCertificateHashes option to reach AddressWT with no CA.
-	// The server rotates its cert (<=14-day validity, browser-enforced) and
-	// re-advertises this hash. Empty unless AddressWT is set.
+	// CertHashWT is the lowercase hex SHA-256 of AddressWT's self-signed cert, which browsers
+	// pin. It rotates within 14 days and is empty without AddressWT.
 	CertHashWT string `json:"cert_hash_wt,omitempty"`
 
-	// CertHashWTNext is the hash of the certificate the server will serve
-	// after its next rotation. A browser pins both, so it keeps connecting
-	// across the rotation without looking the server up again. Empty from
-	// older servers and when AddressWT is unset.
+	// CertHashWTNext is the hash of the next certificate, so a browser pinning both survives a
+	// rotation. Empty from older servers and without AddressWT.
 	CertHashWTNext string `json:"cert_hash_wt_next,omitempty"`
 
 	// AvailableSessions is the number of available sessions that the server can currently accept.
@@ -286,12 +252,8 @@ func NewServerEntry(pk cipher.PubKey, seq uint64, addr string, availableSessions
 	}
 }
 
-// VerifySignature and Sign live in entry_native.go (//go:build !js)
-// because their implementations call json.Marshal on the Entry to
-// produce the signed payload. encoding/json drags reflect runtime
-// helpers TinyGo's stdlib can't link; signing isn't reachable from
-// the install-page WASM either way, so the build-tag split is a
-// pure WASM-bundle reduction with no functional cost.
+// VerifySignature and Sign are in entry_native.go (//go:build !js) to keep encoding/json
+// out of the WASM bundle, which never signs.
 
 // Validate checks if entry is valid.
 func (e *Entry) Validate(validateTimestamp bool) error {

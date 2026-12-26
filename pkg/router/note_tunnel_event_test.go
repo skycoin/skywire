@@ -6,9 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The app names a tunnel by the local port it dialed from; the router fills in
-// the route behind it. This is the whole seam, and the event it writes is what
-// `visor state --select diag` shows after a failover.
+// The app names a tunnel by its local port and the router records the event with its route.
 func TestNoteTunnelEvent_RecordsOnTheGroupAndRelabelsIt(t *testing.T) {
 	r := newLegTestRouter(t)
 	rg, desc := r.setupInitializingPrimary(t)
@@ -72,9 +70,7 @@ func TestNoteTunnelEvent_UnknownPortAndEmptyEvent(t *testing.T) {
 	require.Empty(t, r.MuxEvents(), "nothing was recorded")
 }
 
-// The role strings the skysocks client sends. Duplicated as local constants
-// rather than imported: pkg/skysocks imports pkg/router, so the dependency
-// cannot run the other way.
+// The skysocks client's role strings, copied since pkg/skysocks imports pkg/router.
 const (
 	TunnelRoleActiveLabel  = "active"
 	TunnelRoleStandbyLabel = "standby"

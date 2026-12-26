@@ -1,24 +1,7 @@
 // Package preset pkg/router/policy/preset/preset.go c2-net-routing
-// is the SINGLE SOURCE OF TRUTH for the built-in routing-policy
-// presets' decide/tick logic, as pure Go with no wasm ABI, no
-// wazero, and no starlark. It carries the preset input/output
-// types as plain Go structs and the per-preset decide functions
-// plus the name dispatch (Decide) and the stateful tick engine
-// (Engine.OnTick).
 //
-// The TinyGo wasm bundle
-// (docs/examples/routing-policies/wasm/bundle/main.go) is a thin
-// JSON/pointer shim over this package; the compiled bundle.wasm is
-// what the native visor runs via wazero. parity_test.go in
-// pkg/router/policy/wasm/presets checks that bundle.wasm and this
-// package agree on every decision. A TinyGo visor build has no
-// wasm engine and calls this package directly instead.
-//
-// The types here intentionally mirror the flat wire structs in
-// pkg/router/policy/wasm/abi.go field-for-field, but as clean Go
-// structs with no json tags and no dependency on the policy
-// package (which pulls in starlark and cannot compile under
-// TinyGo). Callers convert their own types to/from these.
+// The one source of the built-in presets' logic, in pure Go so TinyGo can use it. The wasm
+// bundle wraps it, and parity_test.go checks they agree.
 package preset
 
 import "strings"
@@ -32,10 +15,8 @@ type Candidate struct {
 	TransportKinds []string
 }
 
-// Context mirrors policy.RoutingContext / RoutingContextWire: the
-// per-dial context a decide function reads. NowUnixNano is a
-// unix-nanosecond timestamp (not time.Time) so the wasm guest and
-// the native path share one integer-arithmetic clock.
+// Context mirrors policy.RoutingContext. NowUnixNano is an integer so wasm and native share
+// one clock.
 type Context struct {
 	App               string
 	PeerPK            string
@@ -56,22 +37,11 @@ type LegInfo struct {
 	LatencyMs   int
 	Alive       bool
 	Standby     bool
-	// Direct is true when this leg is the DIRECT (forward-only) leg of a
-	// UNIDIRECTIONAL route group — its transport goes straight to a route-group
-	// endpoint (1 hop) and it carries only the forward/upload direction, not the
-	// reverse/download. The adaptive tick keeps it OUT of the reverse-active
-	// budget so a download always maintains its own active reverse legs. Always
-	// false for a non-directional (symmetric) group, where every leg carries both
-	// directions.
+	// Direct is the one-hop forward-only leg of a unidirectional group, kept out of the
+	// reverse-active budget.
 	Direct bool
-	// Flipped is the route group's current unidirectional flip state (the same
-	// value on every leg of a group). "Reverse/download" is not an intrinsic leg
-	// property — it is the current SEND-SIDE direction assignment, which the flip
-	// controller can swap. A leg carries the DOWNLOAD direction when
-	// Direct == Flipped: unflipped (default) the download rides the MULTIHOP legs
-	// (!Direct); flipped it rides the DIRECT leg. The adaptive tick maintains its
-	// active-download floor on the download-direction class, whichever way the
-	// flip currently sits. Always false for a non-directional group.
+	// Flipped is the group's flip state. A leg carries download when Direct == Flipped. Always
+	// false for a symmetric group.
 	Flipped     bool
 	SentBytes   uint64
 	RecvBytes   uint64
@@ -79,9 +49,7 @@ type LegInfo struct {
 	Hops        []string
 }
 
-// Spec mirrors policy.RouteSpec / RouteSpecWire: the shape a
-// decide function returns. A zero Spec means "use the visor
-// default."
+// Spec mirrors policy.RouteSpec. A zero Spec means the visor default.
 type Spec struct {
 	Chosen                  *Candidate
 	ReverseChosen           *Candidate
@@ -96,26 +64,19 @@ type Spec struct {
 	RotationIntervalSeconds int
 }
 
-// RotationAction mirrors policy.RotationAction / RotationActionWire:
-// the at-most-one structural change a tick returns. The zero value
-// is "no-op this tick."
+// RotationAction mirrors policy.RotationAction, at most one change per tick. Zero is no-op.
 type RotationAction struct {
 	DropLegs           []int
 	AddLeg             bool
 	ExcludeHops        []string
 	DemoteToStandby    []int
 	PromoteFromStandby []int
-	// AddForwardLeg requests one more FORWARD-ONLY aux leg (the router appends
-	// it addFwd=true / addRev=false) — extra upstream send capacity that does
-	// NOT enlarge the reverse/download set. The adaptive preset emits this on
-	// sustained upload saturation, the forward-direction mirror of AddLeg.
+	// AddForwardLeg requests one more forward-only leg, on sustained upload saturation.
 	AddForwardLeg bool
 }
 
-// Decide dispatches to the named preset's decide logic. The name
-// is the preset selected by config ("preset:<name>"); unknown or
-// empty falls back to app-mux so a bare bundle still does something
-// sensible — identical to the wasm bundle's default case.
+// Decide dispatches to the named preset. Unknown or empty falls back to app-mux, as in the
+// wasm bundle.
 func Decide(name string, ctx Context, cands []Candidate) Spec {
 	switch name {
 	case "rotating-bw":
@@ -147,9 +108,7 @@ func Decide(name string, ctx Context, cands []Candidate) Spec {
 	}
 }
 
-// decideAppMux is the verbatim app-mux preset logic: per-app static mux
-// + min_hops; latency-sensitive apps stay single-route, bandwidth apps
-// get parallel legs.
+// decideAppMux is static mux and min_hops per app, single route for latency-sensitive apps.
 func decideAppMux(ctx Context) Spec {
 	switch ctx.App {
 	case "vpn-client":
@@ -163,52 +122,31 @@ func decideAppMux(ctx Context) Spec {
 	}
 }
 
-// targetMux is the mux size the rotating-bw policy aims to maintain.
-// Kept in sync with the Mux value returned from decideRotatingBW so
-// on_tick can reason about "are we at target?"
+// targetMux is rotating-bw's mux size. Keep it equal to the Mux from decideRotatingBW.
 const targetMux = 4
 
-// decideRotatingBW is the rotating-bw (privacy) preset: targetMux active legs
-// over multi-hop with byte load spread EQUALLY across them (traffic-analysis
-// resistance — no single relay sees a large fraction of the flow), plus one
-// extra warm-standby leg so on_tick can rotate the active set every 90s
-// WITHOUT a tear-and-rebuild dip (see tickRotatingBW).
+// decideRotatingBW is the privacy preset, targetMux multi-hop legs with equal spread and one
+// warm spare to rotate in every 90s.
 func decideRotatingBW(ctx Context) Spec {
-	// rotating-bw is OPT-IN per app (proxy/vpn/skynet start --routing-policy, or
-	// visor app arg routing-policy). Apply it to WHATEVER app/session it is
-	// active for — do NOT gate on the built-in binary names. A named proxy
-	// session dials under its SESSION name (e.g. "g8"), not "skysocks-client",
-	// so the old `switch ctx.App { case "skysocks-client", ... }` silently made
-	// the policy a NO-OP for every custom-named session (empty spec → no mux, no
-	// min_hops, no rotation — the reason the rotation never fired live). Only
-	// skip genuinely latency-sensitive apps, where a multi-hop mux is the wrong
-	// shape.
+	// Do not gate on built-in app names, since a named session dials under its own name. Only
+	// skip latency-sensitive apps.
 	switch ctx.App {
 	case "skychat", "skychat-client":
 		return Spec{Mux: 1}
 	}
-	// min_hops=2 already says "no direct transport" (direct is 0 intermediates);
-	// the visor treats min_hops>=2 as an implicit avoid_direct so the dial flows
-	// to the overlay path where rotation can act. Without it the mux/distribution
-	// is silently dropped by the direct-dial fast path.
+	// min_hops>=2 also avoids the direct fast path, which would drop the mux.
 	return Spec{
 		// targetMux active + 1 warm standby (see tickRotatingBW).
 		Mux:                     targetMux + 1,
 		MinHops:                 2,
 		RotationIntervalSeconds: 90,
-		// Equal (round-robin) byte spread across the active legs — the privacy
-		// property. "auto"/latency-weighting pins bytes to the fastest leg,
-		// defeating the spread; the policy sets this to override the muxMode
-		// default.
+		// Round-robin spreads bytes equally for privacy. "auto" would pin them to the fastest leg.
 		Distribution: "round-robin",
 	}
 }
 
-// decideLatencyAdaptive is the latency-adaptive preset's decide logic: a
-// symmetric 4-wide multi-hop mux (plus one warm reserve) for bandwidth/proxy
-// apps, re-evaluated every 30s so on_tick can evict the slowest leg;
-// Distribution "auto" lets the host weight bytes toward the faster legs.
-// Non-target apps get the empty spec (defaults).
+// decideLatencyAdaptive is a 4-wide mux with one spare, re-evaluated every 30s to evict the
+// slowest leg. Other apps get defaults.
 func decideLatencyAdaptive(ctx Context) Spec {
 	switch ctx.App {
 	case "vpn-client", "skysocks-client", "skynet-client":
@@ -222,9 +160,7 @@ func decideLatencyAdaptive(ctx Context) Spec {
 	return Spec{}
 }
 
-// decideElasticMux is the elastic-mux preset's decide logic. It starts
-// deliberately MODEST — a 2-way mux over multi-hop — and lets the on_tick
-// AIMD controller grow or shrink the leg count to match observed load.
+// decideElasticMux starts with 2 legs and lets the on_tick AIMD controller resize.
 func decideElasticMux(ctx Context) Spec {
 	switch ctx.App {
 	case "vpn-client", "skysocks-client", "skynet-client":
@@ -238,9 +174,7 @@ func decideElasticMux(ctx Context) Spec {
 	return Spec{}
 }
 
-// decideProbeAndPrune is the probe-and-prune preset's decide logic. It holds a
-// steady 3-way mux over multi-hop as the "established" set that on_tick
-// continuously refines.
+// decideProbeAndPrune holds a 3-way multi-hop mux that on_tick refines.
 func decideProbeAndPrune(ctx Context) Spec {
 	switch ctx.App {
 	case "vpn-client", "skysocks-client", "skynet-client":
@@ -254,18 +188,8 @@ func decideProbeAndPrune(ctx Context) Spec {
 	return Spec{}
 }
 
-// decideCoupled is the EXPERIMENTAL "coupled" preset's decide logic — a
-// multipath policy inspired by MPTCP's coupled congestion control (LIA/OLIA).
-// It provisions a modest symmetric mux (coupledMux legs) over the multi-hop
-// overlay and asks the host to weight bytes toward the best legs (Distribution
-// "auto" = inverse-latency), NOT spread them equally across a lossy path. The
-// on_tick controller (tickCoupled) then "couples" the aggregate: it grows the
-// active set CAUTIOUSLY — at most one promote per tick, and only when NO active
-// leg shows rising loss (LIA's coupled increase) — and sheds the WORST leg
-// (highest loss, latency-tiebroken) the moment congestion appears, so total
-// aggressiveness stays bounded and traffic concentrates on the good legs.
-// Latency-sensitive chat stays a single lean route; non-target apps inherit the
-// visor default.
+// decideCoupled is experimental, after MPTCP LIA/OLIA. A modest mux that grows one leg per
+// tick without loss and sheds the worst on congestion.
 func decideCoupled(ctx Context) Spec {
 	switch ctx.App {
 	case "skychat", "skychat-client":
@@ -275,76 +199,17 @@ func decideCoupled(ctx Context) Spec {
 			Mux:                     coupledMux,
 			MinHops:                 2,
 			RotationIntervalSeconds: 20,
-			// Weight bytes toward the lowest-latency/lowest-loss legs (the
-			// "coupled" bias) rather than round-robin's equal spread across a
-			// congested leg.
+			// Weight bytes toward the best legs, not round-robin onto a congested one.
 			Distribution: "auto",
 		}
 	}
 	return Spec{}
 }
 
-// decideAdaptive is the COMPOSITE "adaptive" preset's decide logic. The config
-// generator does not wire it; an operator opts in with --policy preset:adaptive.
-//
-// It is deliberately APP-AGNOSTIC: every overlay app — vpn-client,
-// skysocks-client, skynet-client, the resolving-proxy / skynet-browser chain,
-// and any future skynet consumer that dials a route group — gets the adaptive
-// asymmetric mux. The one exception is latency-sensitive chat, which stays a
-// single lean route (same idiom as the rotating-bw / app-mux presets). The
-// behavior keys on traffic SHAPE (latency-sensitive vs. throughput), never on a
-// hardcoded allowlist of built-in binary names, so a custom-named proxy/vpn
-// session ("g8", …) is covered too — the reason the old three-name switch made
-// the policy a silent no-op for renamed sessions.
-//
-// Shape — SYMMETRIC BIDIRECTIONAL setup, asymmetric USAGE (a send-side decision):
-//   - Mux=adaptRevActive+adaptStandbyMax: every leg is established FULL-DUPLEX
-//     (forward AND reverse rules), so every leg enters the route group's tps[]
-//     and is visible to both tickAdaptive and the disjoint-exclude set. This
-//     replaced the old ForwardMux=1 / ReverseMux=N asymmetry, whose reverse-only
-//     legs (addFwd=false) never entered tps: intermediatesOfRouteGroup (which
-//     derives the exclude set from tps) could not see their intermediates, so
-//     the next aux leg reused one and the destination refused the duplicate
-//     exit-facing transport (failure code 1) — the standby pool never filled and
-//     the group collapsed to LEGS 1. Reverse-only legs were also invisible to
-//     tickAdaptive, so its whole park/promote machine was inert. Full-duplex
-//     setup fixes both.
-//   - The forward-lean / reverse-wide asymmetry is now applied at SEND time, not
-//     baked into the rule setup: tickAdaptive keeps the STEADY active width at
-//     AdaptRevActive (2 by default; parking the rest as an always-on full-duplex
-//     warm-standby reserve), so an interactive / idle flow rides a few healthy
-//     legs. The active set WIDENS only under SUSTAINED bulk load (promoting warm
-//     spares, dip-free) and shrinks back when load ends. Because the standby legs
-//     are full-duplex, that widening is available in EITHER direction and can
-//     flip on demand (upload-saturation grows the forward width via rule 4b)
-//     WITHOUT a rule rebuild. tickAdaptive also keeps gross-latency-outlier /
-//     dead legs OUT of the active set and rate-limits reshapes (hysteresis +
-//     cooldown) so the active set stays stable under real long-lived connections.
-//
-// No MinHops here on purpose: min-hops is a privacy constraint the operator
-// owns; leaving it 0 means "inherit" so adaptive optimizes within the
-// operator's chosen floor. The reverse aux legs still come out disjoint and
-// multi-hop because establishMuxRoutes excludes the primary's (direct)
-// transport and picks distinct-intermediate paths for the spares.
-//
-// The one path refinement: when real transport-kind metadata is present,
-// adaptive seeds the most transport-diverse forward candidate as the initial
-// route (identical selection to decideTransportDiverse — max distinct
-// TransportKinds, ties broken by lower EstLatencyMs). This only ever REFINES
-// which single route the mux seeds from; sizing/evict/probe/warm-standby stay
-// tickAdaptive's job.
-//
-// Graceful degradation is load-bearing: with no candidates, or when every
-// candidate has empty/unknown TransportKinds (the wasm guest / NopProvider
-// path leaves Kind ""), Chosen stays nil and the router picks the path exactly
-// as before — so this can never break the wasm or no-provider path.
+// decideAdaptive is the opt-in preset for every app but chat. Legs are set up full-duplex so
+// they enter tps[], and asymmetry is applied at send time.
 func decideAdaptive(ctx Context, cands []Candidate) Spec {
-	// Per-policy / config surface: apply any adaptive-width tunables carried in
-	// cli_overrides ("adapt_cap" / "adapt_rev_active" / "adapt_standby_max") to
-	// the runtime atomics before sizing, so an operator can set different widths
-	// per routing policy without recompiling — the same knobs the mux-control RPC
-	// drives (see ApplyOverrideTunables). Read exactly like the other presets'
-	// cli_overrides (geo-avoid's avoid_geo, trust-tiered's trusted_pks).
+	// Apply adaptive width overrides from cli_overrides before sizing.
 	ApplyOverrideTunables(ctx.CLIOverrides)
 	switch ctx.App {
 	case "skychat", "skychat-client":
@@ -352,16 +217,10 @@ func decideAdaptive(ctx Context, cands []Candidate) Spec {
 		return Spec{Mux: 1}
 	}
 	spec := Spec{
-		// Symmetric Mux => establishMuxRoutes builds every leg FULL-DUPLEX
-		// (fwdCount == revCount). See the Shape note above for why bidirectional
-		// setup replaced the old ForwardMux=1 / ReverseMux=N asymmetry.
+		// Symmetric Mux makes every leg full-duplex.
 		Mux:                     AdaptRevActive() + AdaptStandbyMax(),
 		RotationIntervalSeconds: 20,
-		// Goodput-weighted thin spread: each active leg's share tracks its
-		// recently-measured throughput, with a cold-leg floor so a fresh leg
-		// ramps in (see rebuildWeights). Live-tunable to auto/equal via the
-		// mux-control RPC. This is the aggregation default — a slow leg carries
-		// little and can't stall the reorder frontier.
+		// Weight by measured throughput with a cold-leg floor, so a slow leg cannot stall reorder.
 		Distribution: "capacity",
 	}
 	if anyKnownTransportKind(cands) {
@@ -370,10 +229,8 @@ func decideAdaptive(ctx Context, cands []Candidate) Spec {
 	return spec
 }
 
-// anyKnownTransportKind reports whether any candidate carries a non-empty
-// transport kind — the signal that real kind metadata is available. When it is
-// false (no candidates, or the wasm/NopProvider path where every kind is ""),
-// diversity-based refinement is skipped so the caller keeps its default.
+// anyKnownTransportKind reports whether real kind metadata exists. Without it skip diversity
+// refinement.
 func anyKnownTransportKind(cands []Candidate) bool {
 	for i := range cands {
 		for _, k := range cands[i].TransportKinds {
@@ -385,10 +242,8 @@ func anyKnownTransportKind(cands []Candidate) bool {
 	return false
 }
 
-// mostTransportDiverse returns the forward candidate whose hops span the MOST
-// distinct transport kinds (ties broken by lower EstLatencyMs), or nil when no
-// candidates are offered. Shared by the transport-diverse preset and the
-// adaptive composite so both rank routes identically.
+// mostTransportDiverse returns the candidate with the most distinct transport kinds, ties to
+// lower latency, or nil if none.
 func mostTransportDiverse(cands []Candidate) *Candidate {
 	var best *Candidate
 	bestDiversity := -1
@@ -406,23 +261,11 @@ func mostTransportDiverse(cands []Candidate) *Candidate {
 	return best
 }
 
-// ledbatMux is the small symmetric mux the ledbat preset provisions and the
-// hard CAP its on_tick controller may grow the active set back up to. It is
-// deliberately lean: ledbat is a background / scavenger policy, so it holds few
-// legs and yields (shrinks toward one) the moment it detects it is queuing.
+// ledbatMux is the ledbat preset's mux size and hard cap, lean because it is a scavenger.
 const ledbatMux = 3
 
-// decideLedbat is the EXPERIMENTAL ledbat preset's decide logic — a delay-based,
-// background/scavenger multipath policy inspired by LEDBAT congestion control
-// (RFC 6817). It provisions a small symmetric mux (ledbatMux legs) over
-// multi-hop with "auto" (latency-weighted) byte distribution, re-evaluated every
-// 20s so on_tick can shrink or grow the active set from the measured queuing
-// delay. Latency-sensitive chat stays a single lean route (same idiom as the
-// other presets). The scavenger behavior itself lives in tickLedbat: it starts
-// at the small provisioned width and BACKS OFF toward a single leg whenever a
-// leg's smoothed delay rises meaningfully above its own base (min) delay —
-// yielding capacity to other traffic — and grows back up to ledbatMux only while
-// every active leg reads near its base (no self-induced queuing).
+// decideLedbat is experimental, after LEDBAT (RFC 6817). A small mux that tickLedbat shrinks
+// when queuing delay rises.
 func decideLedbat(ctx Context) Spec {
 	switch ctx.App {
 	case "skychat", "skychat-client":
@@ -450,10 +293,8 @@ func splitSet(s string) map[string]bool {
 	return out
 }
 
-// decideGeoAvoid picks the lowest-latency forward candidate whose hops transit
-// NONE of the blocked countries in cli_overrides["avoid_geo"] (comma-separated
-// ISO country codes). If no candidate is clean (or none are offered) it returns
-// the empty spec, deferring to the router rather than forcing a violating path.
+// decideGeoAvoid picks the fastest candidate avoiding cli_overrides["avoid_geo"] countries.
+// If none is clean it defers to the router.
 func decideGeoAvoid(ctx Context, cands []Candidate) Spec {
 	blocked := splitSet(ctx.CLIOverrides["avoid_geo"])
 	if len(blocked) == 0 || len(cands) == 0 {
@@ -486,9 +327,7 @@ func candidateTransitsBlockedGeo(c Candidate, blocked map[string]bool) bool {
 	return false
 }
 
-// decideTransportDiverse picks the forward candidate whose hops span the MOST
-// distinct transport types (ties broken by lower latency). Empty spec when no
-// candidates are offered.
+// decideTransportDiverse picks the candidate with the most distinct transport types.
 func decideTransportDiverse(_ Context, cands []Candidate) Spec {
 	best := mostTransportDiverse(cands)
 	if best == nil {
@@ -507,10 +346,8 @@ func distinctCount(xs []string) int {
 	return len(seen)
 }
 
-// decideTrustTiered prefers routes that transit ONLY trusted intermediaries
-// (cli_overrides["trusted_pks"], comma-separated hop PKs). Tiered: a
-// fully-trusted candidate wins outright (lowest latency among them); else it
-// falls back to the candidate with the MOST trusted hops.
+// decideTrustTiered takes the fastest fully trusted candidate (cli_overrides["trusted_pks"]),
+// else the one with most trusted hops.
 func decideTrustTiered(ctx Context, cands []Candidate) Spec {
 	trusted := splitSet(ctx.CLIOverrides["trusted_pks"])
 	if len(trusted) == 0 || len(cands) == 0 {
@@ -551,11 +388,8 @@ func trustedHopCount(c Candidate, trusted map[string]bool) int {
 	return n
 }
 
-// decideTimeOfDay switches the route SHAPE by wall-clock hour (UTC), derived
-// from ctx.NowUnixNano. During the configured business-hours window
-// (cli_overrides["business_hours"] = "START-END", default "9-17") it returns a
-// lean single-route shape; outside it, a wide privacy mux with byte-spread and
-// rotation.
+// decideTimeOfDay gives a single route in cli_overrides["business_hours"] (UTC, default
+// "9-17") and a wide rotating mux outside it.
 func decideTimeOfDay(ctx Context) Spec {
 	startH, endH := parseHourRange(ctx.CLIOverrides["business_hours"], 9, 17)
 	if inHourRange(hourOfDayUTC(ctx.NowUnixNano), startH, endH) {
@@ -631,9 +465,8 @@ func medianSorted(s []float64) float64 {
 	return (s[n/2-1] + s[n/2]) / 2
 }
 
-// reliableMuxKind reports whether a transport type is reliable enough to ANCHOR
-// a mux active set. stcpr/sudph/squicr/stcp are direct, well-behaved for
-// sustained multiplexed throughput; webrtc/ws/wt/dmsg are not.
+// reliableMuxKind reports whether a transport type can anchor a mux, true for stcpr, sudph,
+// squicr and stcp.
 func reliableMuxKind(kind string) bool {
 	switch kind {
 	case "stcpr", "sudph", "squicr", "stcp":

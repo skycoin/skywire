@@ -1,7 +1,5 @@
-// Package dmsgscp pkg/dmsg/dmsgscp/protocol_test.go unit coverage
-// for the wire-protocol parser/writer + path-traversal guard.
-// Integration tests (real dmsg.Client end-to-end) are intentionally
-// skipped — those run live against peer visors.
+// Package dmsgscp unit tests for the parser, writer and traversal guard. End to end tests
+// run live against peer visors.
 package dmsgscp
 
 import (
@@ -120,17 +118,11 @@ func TestReadHeaderMalformed(t *testing.T) {
 }
 
 func TestReadHeaderTooLong(t *testing.T) {
-	// Construct a header line longer than MaxHeaderLen so the cap
-	// check fires before allocation. The default bufio.Reader
-	// buffer is 4096 — we want a single line that's longer than
-	// MaxHeaderLen but still fits in the buffer so ReadSlice
-	// returns it successfully and our length check rejects it.
+	// Use a line over MaxHeaderLen that still fits the 4096 byte buffer, so our check rejects it.
 	name := strings.Repeat("x", MaxHeaderLen) // way over MaxNameLen but exercises the line-length check
 	in := "C0644 1 " + name + "\n"
 	_, err := ReadHeader(bufio.NewReader(strings.NewReader(in)))
-	// Either the name-length check or the header-length check fires.
-	// Both are valid rejections — the important thing is that we
-	// don't silently accept an overlong line.
+	// Either the name or the header length check may reject it.
 	if err == nil {
 		t.Fatal("expected error for overlong header, got nil")
 	}
@@ -175,10 +167,7 @@ func TestInvalidNameChars(t *testing.T) {
 		"file\rname",
 	}
 	for _, name := range cases {
-		// Drop newline cases that would prematurely terminate the
-		// header line on the parser side — those manifest as
-		// ErrShortHeader via the split. Test validateName directly
-		// for those.
+		// Newlines end the header line early, so validateName is tested directly for those.
 		if strings.ContainsAny(name, "\n\r") {
 			if err := validateName(name); !errors.Is(err, ErrInvalidName) {
 				t.Errorf("validateName(%q) = %v, want ErrInvalidName", name, err)
@@ -301,17 +290,9 @@ func TestResolveSafePath(t *testing.T) {
 		}
 	})
 	t.Run("sibling-prefix-rejected", func(t *testing.T) {
-		// Build a sibling directory that shares the rootDir prefix
-		// as a string but is NOT under rootDir on the filesystem.
-		// /tmp/rootXXX  vs  /tmp/rootXXX-evil.
+		// A sibling directory sharing rootDir's string prefix but not under it.
 		sibling := root + "-evil"
-		// We don't need to create it — ResolveSafePath is
-		// purely path-string-based. But we should ensure that
-		// constructing a name that would land in "sibling" via
-		// joining is rejected. With our validator, that's
-		// impossible (no `..` allowed), so this test is a
-		// belt-and-suspenders check that joining a normal name
-		// can't escape via clever string manipulation.
+		// `..` is already rejected, so this only checks that a normal name cannot escape.
 		_, err := ResolveSafePath(root, "foo")
 		if err != nil {
 			t.Errorf("unexpected error for normal name: %v", err)

@@ -1,22 +1,7 @@
 // Package router pkg/router/cascade_source.go c2-net-routing
 //
-// Source-driven cascade orchestration.
-//
-// In the source-driven design the RSN is a pure dmsg-reachable SIGNING
-// ORACLE: it signs the per-hop reserve/install cascades but never dials hops
-// and is never on the data path. The SOURCE (the requesting visor) drives
-// the cascade down its OWN transports:
-//
-//  1. Source -> RSN (RPC): CascadeSignReserve -> signed reserve cascade bytes
-//     + session IDs for forward and reverse.
-//  2. Source injects the reserve cascades into Forward[0].TpID / Reverse[0].TpID
-//     via its own CascadeBuilder.SendCascade and collects the reserved
-//     route-ID ACKs.
-//  3. Source -> RSN (RPC): CascadeSignInstall (route + session IDs + collected
-//     route IDs) -> signed install cascade bytes + the initiating EdgeRules.
-//     The RSN recomputes the rules deterministically; it does not trust
-//     source-supplied rules.
-//  4. Source injects the install cascades via SendCascade. Done.
+// Source-driven cascade. The RSN only signs and never dials hops. The source drives reserve
+// then install down its own transports.
 package router
 
 import (
@@ -31,9 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// errCascadeSignUnimplemented signals that the RSN does not implement the
-// CascadeSign* RPCs (an un-upgraded setup node). Callers fall back to the
-// legacy DMSG @136 path.
+// errCascadeSignUnimplemented means the RSN lacks the CascadeSign* RPCs, so callers fall back
+// to the DMSG @136 path.
 var errCascadeSignUnimplemented = fmt.Errorf("cascade: RSN does not implement source-driven cascade")
 
 // isUnimplementedRPC reports whether err is net/rpc's "can't find method"
@@ -46,13 +30,8 @@ func isUnimplementedRPC(err error) bool {
 		strings.Contains(err.Error(), "can't find service")
 }
 
-// runSourceCascade performs the full source-driven cascade against the RSN
-// reachable via rpcC, using srcCB (the source's send-only CascadeBuilder) to
-// inject the signed cascades down this visor's own transports.
-//
-// On success it returns the initiating EdgeRules. If the RSN does not
-// implement the CascadeSign* RPCs it returns errCascadeSignUnimplemented so
-// the caller can fall back to the legacy DMSG path.
+// runSourceCascade runs the source-driven cascade and returns the initiating EdgeRules, or
+// errCascadeSignUnimplemented so the caller can fall back to DMSG.
 func runSourceCascade(
 	ctx context.Context,
 	log logging.FieldLogger,
@@ -81,10 +60,8 @@ func runSourceCascade(
 	}
 	signedReserve := time.Now()
 
-	// --- Phase 1 (cont): consume our own (outermost) layer locally, which
-	// reserves our route IDs and relays the inner payload down our own
-	// transport to the first hop, collecting the cascade ACK. The forward and
-	// reverse cascades are independent, so they travel at the same time.
+	// Consume our own outermost layer locally and relay the rest. The forward and reverse
+	// cascades are independent, so they run concurrently.
 	fwdAck, revAck, err := originBoth(originProc, reserveReply.FwdReserveBytes, reserveReply.RevReserveBytes, "reserve")
 	if err != nil {
 		return routing.EdgeRules{}, err

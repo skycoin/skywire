@@ -1,7 +1,5 @@
-// Package dmsgclient pkg/dmsg/dmsgclient/dmsgclient_test.go unit tests for flag parsing,
-// the caching/fallback discovery-client wrappers, and the fallback HTTP
-// round tripper. The dmsg-server-backed Start* paths are integration
-// territory and are not exercised here.
+// Package dmsgclient unit tests for flags, discovery wrappers and the fallback round
+// tripper.
 package dmsgclient
 
 import (
@@ -238,9 +236,7 @@ func TestFallbackDiscClient_Delegation(t *testing.T) {
 	_, _ = f.AllClientsByServer(ctx)  //nolint:errcheck
 	_, _ = f.ClientsByServer(ctx, pk) //nolint:errcheck
 
-	// Writes/reads that the direct client owns. PutEntry is intentionally
-	// routed to the direct client too: services using this wrapper run as
-	// direct dmsg clients and must not self-register in dmsg-discovery.
+	// PutEntry goes to the direct client too, as services must not self-register.
 	require.Equal(t, 1, direct.count("PostEntry"))
 	require.Equal(t, 1, direct.count("PutEntry"))
 	require.Equal(t, 1, direct.count("DelEntry"))
@@ -257,9 +253,7 @@ func TestFallbackDiscClient_Delegation(t *testing.T) {
 	require.Equal(t, 0, httpC.count("PutEntry"))
 }
 
-// ---- Start* paths: only the early-return branches that never construct a
-// dmsg client (and therefore never start Serve / block on Close). The full
-// connect paths are network/integration territory — see note at top.
+// Only early-return Start* paths, which never build a dmsg client.
 
 func TestStart_NilLogger(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
@@ -293,9 +287,7 @@ func TestStartDmsgDirectWithServers_EarlyErrors(t *testing.T) {
 
 func TestStartDmsgDirect_NoNetwork(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
-	// A non-empty, non-pk destination fails the pk parse inside
-	// StartDmsgDirectWithServers before any client is built or dialed.
-	// (If no Prod servers are configured it errors even earlier.)
+	// A non-PK destination fails to parse before any client is built.
 	_, _, err := StartDmsgDirect(context.Background(), testLog(), pk, sk, "", 1, "not-a-pk")
 	require.Error(t, err)
 }

@@ -7,10 +7,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestTransportCreateGate exercises the transport-creation policy predicate that
-// saveTransportInternal enforces: NoDirectTransports blocks direct p2p types but
-// exempts dmsg, and TransportCreateDeny blocks exactly the listed types
-// (including dmsg), alias-aware.
+// TestTransportCreateGate checks that NoDirectTransports blocks direct types except dmsg and
+// that TransportCreateDeny blocks listed types, by alias too.
 func TestTransportCreateGate(t *testing.T) {
 	directTypes := []types.Type{types.STCPR, types.SUDPH, types.STCP, types.QUIC, types.WS, types.WT, types.WEBRTC}
 

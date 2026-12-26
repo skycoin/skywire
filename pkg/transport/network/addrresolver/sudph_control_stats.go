@@ -1,7 +1,7 @@
 // Package addrresolver pkg/transport/network/addrresolver/sudph_control_stats.go c2-net-transport
 //
-// Counts of this visor's sudph control sessions with the address resolver,
-// and why each one ended, for `visor state --select diag`.
+// Counts of sudph control sessions with AR and why each ended, for `visor state --select
+// diag`.
 package addrresolver
 
 import (

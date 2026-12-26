@@ -14,9 +14,8 @@ func (stubDialHook) BeforeDial(_ context.Context, _ DialInfo) (DialAdjustment, e
 	return DialAdjustment{}, nil
 }
 
-// TestEffectiveDialHook: control-plane ports bypass the policy by default, opt
-// back in via PolicyOnControlPorts; data ports always get the hook; a nil hook
-// is always nil.
+// TestEffectiveDialHook checks control ports bypass the policy unless PolicyOnControlPorts,
+// data ports get the hook, and a nil hook stays nil.
 func TestEffectiveDialHook(t *testing.T) {
 	hook := stubDialHook{}
 	cases := []struct {
@@ -43,10 +42,8 @@ func TestEffectiveDialHook(t *testing.T) {
 	}
 }
 
-// TestDialPolicyHookDirectBypass: a --direct dial (EnsureDirectTransport) is
-// policy-free — dialPolicyHook returns nil even on a data port with a hook
-// configured, so the global adaptive policy can't re-impose its mux. Non-direct
-// dials still get the hook exactly as effectiveDialHook decides.
+// TestDialPolicyHookDirectBypass checks that a --direct dial gets no hook, so the adaptive
+// policy cannot re-impose its mux.
 func TestDialPolicyHookDirectBypass(t *testing.T) {
 	hook := stubDialHook{}
 	r := &router{conf: &Config{DialHook: hook}}

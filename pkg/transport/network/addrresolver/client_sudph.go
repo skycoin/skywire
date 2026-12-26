@@ -1,12 +1,7 @@
 // Package addrresolver pkg/transport/network/addrresolver/client_sudph.go c2-net-transport
 //
-// SUDPH (UDP hole-punching) is the only part of the AR client that pulls in
-// github.com/AudriusButkevicius/pfilter (and, transitively, quic-go) and
-// xtaci/kcp-go. A browser visor can neither open a UDP socket nor run SUDPH,
-// so these methods — and the pfilter-typed BindSUDPH — are build-tagged out of
-// the js/wasm build. The rest of the AR client (bind/resolve over HTTP-over-
-// dmsg, used to look up stcpr/quic/wt peers) stays platform-neutral in
-// client.go. Callers that need SUDPH type-assert the APIClient to SUDPHBinder.
+// SUDPH pulls in pfilter, quic-go and kcp-go, which browsers cannot use, so it is excluded
+// from js/wasm. Callers type-assert to SUDPHBinder.
 package addrresolver
 
 import (
@@ -23,9 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network/packetfilter"
 )
 
-// SUDPHBinder is APIClient plus the SUDPH bind entrypoint. The SUDPH transport
-// (pkg/transport/network/sudph.go, itself !tinygo) type-asserts the resolver to
-// this interface so the pfilter-typed method stays off the browser APIClient.
+// SUDPHBinder is APIClient plus BindSUDPH, which keeps the pfilter type off the browser
+// APIClient.
 type SUDPHBinder interface {
 	APIClient
 	BindSUDPH(filter *pfilter.PacketFilter, handshake Handshake) (<-chan RemoteVisor, error)
@@ -58,14 +52,10 @@ func (c *httpClient) BindSUDPH(filter *pfilter.PacketFilter, hs Handshake) (<-ch
 	c.sudphArConnMu.Unlock()
 	c.sudphLocalAddr = localAddresses
 
-	// addrCh is the long-lived channel returned to the caller. It survives
-	// individual arConn instances; reconnects do not close it. It is closed
-	// exactly once, on shutdown, by serveSUDPHReconnect's defer.
+	// addrCh survives reconnects and is closed only on shutdown, by serveSUDPHReconnect.
 	addrCh := make(chan RemoteVisor, addrChSize)
 
-	// Single delBindSUDPH goroutine for the lifetime of the client. It
-	// blocks until c.closed fires, then writes the unbind packet on
-	// whichever arConn is current at that moment.
+	// One delBindSUDPH goroutine for the client's life sends the unbind packet on close.
 	c.delBindSudphWg.Add(1)
 	go c.delBindSUDPHLoop()
 
@@ -74,18 +64,8 @@ func (c *httpClient) BindSUDPH(filter *pfilter.PacketFilter, hs Handshake) (<-ch
 	return addrCh, nil
 }
 
-// connectSUDPH establishes a fresh KCP+handshake session with the AR's UDP
-// listener and posts the initial register payload. Called once on initial
-// BindSUDPH and again on every reconnect attempt.
-//
-// A fresh per-connection packet-filter conn (c.sudphConn) is built on every
-// call. kcp client sockets close their underlying conn on Close (see
-// xtaci/kcp-go sess.go: a session with no listener closes s.conn), so the
-// prior c.sudphConn is already dead by reconnect time and reusing it fails
-// every attempt with "use of closed network connection". The local UDP port
-// is the SHARED listener's — filter.NewConn does not allocate a new port — so
-// it stays stable across rebuilds anyway, both for AR's record of our public
-// address and for remote visors that received our (PK, port) tuple via Resolve.
+// connectSUDPH opens a new KCP session with AR and registers. It builds a new filter conn
+// each time, as kcp closes the old one. The local UDP port is unchanged.
 func (c *httpClient) connectSUDPH(filter *pfilter.PacketFilter, hs Handshake) (net.Conn, LocalAddresses, error) {
 	if c.remoteUDPAddr == "" {
 		// dmsg-only AR with no udp_address in /health. Surface a clear
@@ -97,9 +77,7 @@ func (c *httpClient) connectSUDPH(filter *pfilter.PacketFilter, hs Handshake) (n
 		return nil, LocalAddresses{}, err
 	}
 
-	// Drop any prior (kcp-closed) conn and build a fresh one. The defensive
-	// Close is a no-op when kcp already closed it and guards against leaking a
-	// filter conn on the rare path where it is still open.
+	// Replace any prior conn. Close is normally a no-op but avoids a leak.
 	if c.sudphConn != nil {
 		_ = c.sudphConn.Close() //nolint:errcheck,gosec
 	}
@@ -139,23 +117,15 @@ func (c *httpClient) connectSUDPH(filter *pfilter.PacketFilter, hs Handshake) (n
 		return nil, LocalAddresses{}, err
 	}
 
-	// Mirror the SUDPH registration onto the CXO AR-bind feed (when a
-	// publisher installed a hook). Wire name matches types.SUDPH. The AR's
-	// CXO ingest treats SUDPH as keepalive-only (it cannot reproduce the
-	// UDP-observed NAT-mapped address), so this refreshes the store TTL
-	// without a fresh dmsg/Noise handshake on every re-registration.
+	// Mirror to the CXO feed. AR treats SUDPH there as keepalive only, as it cannot see the NAT
+	// mapped address, so this just refreshes the TTL.
 	c.fireBindPublishHook("sudph", localAddresses)
 
 	return arConn, localAddresses, nil
 }
 
-// serveSUDPHReconnect runs the per-connection loops (heartbeat / re-register /
-// read-and-forward) over arConn and reconnects with backoff when the
-// connection dies. The supplied addrCh is held across reconnects so callers
-// see a single channel that survives transient AR outages, network blips,
-// or KCP session resets. Without this loop, any of those events would
-// silently exit the per-connection goroutines, leaving the visor unreachable
-// via SUDPH until it was restarted.
+// serveSUDPHReconnect runs the loops and reconnects with backoff, keeping addrCh, or the
+// visor would stay unreachable via SUDPH until restart.
 func (c *httpClient) serveSUDPHReconnect(filter *pfilter.PacketFilter, hs Handshake, arConn net.Conn, addrCh chan<- RemoteVisor) {
 	defer close(addrCh)
 

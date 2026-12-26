@@ -1,11 +1,7 @@
 // Package dmsgasync pkg/dmsg/dmsgasync/dmsgasync.go c1-net-dmsg
 //
-// Store and forward for offline dmsg keys. A recipient chooses inbox hosts,
-// signs a Record naming them and registers with each. A sender that cannot
-// reach the recipient deposits a payload on one of its hosts, and the
-// recipient fetches it when it comes back. The host applies the recipient's
-// sender Policy to the sender key the dmsg stream authenticates.
-// See docs/design/dmsg-async.md.
+// Store and forward for offline dmsg keys through inbox hosts the recipient chooses. See
+// docs/design/dmsg-async.md.
 package dmsgasync
 
 import (

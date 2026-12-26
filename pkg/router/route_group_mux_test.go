@@ -108,9 +108,8 @@ func createMuxRouteGroup(t *testing.T, nTransports int) (*RouteGroup, []*transpo
 	rg.mu.Lock()
 	setTestLegs(rg, mts, fwds, rvss)
 	rg.mux.rebuildWeights(tpLegs(mts))
-	// These helpers model already-established legs, so mark every leg
-	// ready for selection. In live operation an aux leg becomes ready
-	// only after inbound traffic proves the peer registered its rule.
+	// These legs count as established, so mark every leg ready. Live, an aux leg is ready only
+	// after inbound traffic proves the peer registered its rule.
 	rg.mux.growLegs(len(mts))
 	for i := range mts {
 		rg.mux.markLegReady(i)
@@ -120,9 +119,8 @@ func createMuxRouteGroup(t *testing.T, nTransports int) (*RouteGroup, []*transpo
 	return rg, mts, conns
 }
 
-// closeManagedTransport closes a ManagedTransport by first closing the
-// underlying connection (which causes future writes to fail) and then
-// triggering the ManagedTransport's close (which sets IsClosed=true).
+// closeManagedTransport closes the underlying connection so writes fail, then closes the
+// ManagedTransport so IsClosed is true.
 func closeManagedTransport(mt *transport.ManagedTransport, conn *workingTransport) {
 	conn.Close() //nolint:errcheck,gosec
 	mt.CloseForTest()
@@ -190,10 +188,8 @@ func TestPrunePreservesLastTransport(t *testing.T) {
 	require.Equal(t, 1, remaining, "should not prune the last transport")
 }
 
-// TestMuxSelectTransportSkipsNotReadyLeg verifies that an aux leg that has
-// not yet been confirmed ready is never selected for sending, so the first
-// writes can't be steered onto a route the peer hasn't registered (the
-// mux>=2 "0 bytes / close code 0" bug). The primary leg (0) is always ready.
+// TestMuxSelectTransportSkipsNotReadyLeg checks an unconfirmed aux leg is never selected,
+// so first writes do not go to a route the peer has not registered.
 func TestMuxSelectTransportSkipsNotReadyLeg(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 2)
 
@@ -261,9 +257,8 @@ func TestMuxSelectTransportFailsAllDead(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoSuitableTransport)
 }
 
-// TestConsecutiveWriteFailuresOnlyOnTotalFailure verifies that the
-// consecutiveWriteFailures counter only increments when ALL mux
-// transports fail keepalive, not when just one fails.
+// TestConsecutiveWriteFailuresOnlyOnTotalFailure checks the counter rises only when all mux
+// transports fail keepalive.
 func TestConsecutiveWriteFailuresOnlyOnTotalFailure(t *testing.T) {
 	rg, mts, conns := createMuxRouteGroup(t, 2)
 
@@ -280,10 +275,8 @@ func TestConsecutiveWriteFailuresOnlyOnTotalFailure(t *testing.T) {
 	require.Equal(t, int32(1), rg.consecutiveWriteFailures.Load())
 }
 
-// TestRouteMuxRemoveLegs verifies removeLegs compacts legs[] and ready[] in
-// lockstep so readiness/accounting stay attached to the right leg after a
-// middle leg is removed (the bug: ready[] was never shrunk → wrong-leg
-// readiness, the mux>=2 hang).
+// TestRouteMuxRemoveLegs checks removeLegs compacts legs[] and ready[] together, so
+// readiness and accounting stay on the right leg.
 func TestRouteMuxRemoveLegs(t *testing.T) {
 	m := &routeMux{}
 	m.growLegs(5) // ready = [T,F,F,F,F]
@@ -305,9 +298,8 @@ func TestRouteMuxRemoveLegs(t *testing.T) {
 	require.True(t, m.legReadyAt(1), "former leg 2 (ready) must read ready at its new index")
 }
 
-// TestRouteMuxRemoveLegsPromotesPrimary covers the pruneDeadTransports
-// dead-primary case: removing leg 0 promotes the next leg, which must be
-// re-marked always-ready.
+// TestRouteMuxRemoveLegsPromotesPrimary checks removing a dead leg 0 promotes the next leg
+// and marks it always ready.
 func TestRouteMuxRemoveLegsPromotesPrimary(t *testing.T) {
 	m := &routeMux{}
 	m.growLegs(3)     // ready = [T,F,F]
@@ -319,14 +311,8 @@ func TestRouteMuxRemoveLegsPromotesPrimary(t *testing.T) {
 	require.True(t, ready[1], "former leg 2 keeps its ready bit")
 }
 
-// TestRemoveMuxRouteByTransportRemovesPrimary proves the router-level guard
-// against removing the primary leg (index 0) is gone: removing the tps[0]
-// transport re-homes the primary onto a surviving leg — the ping/SACK/latency
-// probes read rg.legs[0].tp LIVE, so the promoted leg transparently takes over, the
-// same way pruneDeadTransports/pruneLegByConsumeRule already re-home index 0.
-// This is the primitive that lets exact route pinning, live direct<->multihop
-// route switching and single-leg pinning reach the operator's exact leg-set
-// with no un-prunable auto primary left behind.
+// TestRemoveMuxRouteByTransportRemovesPrimary checks leg 0 can be removed and a survivor
+// takes over, since probes read rg.legs[0].tp live.
 func TestRemoveMuxRouteByTransportRemovesPrimary(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 3)
 	r := &router{
@@ -372,9 +358,8 @@ func TestRouteMuxRemoveLegsEmpty(t *testing.T) {
 	require.Len(t, m.legs, 2)
 }
 
-// TestPruneLivenessDeadLegs verifies a leg flagged black-holing (by transport
-// ID) is removed from the mux while the others survive — and the transport is
-// not closed (liveness prune drops the leg, not the shared transport).
+// TestPruneLivenessDeadLegs checks a black-holing leg is removed, others survive, and the
+// shared transport is not closed.
 func TestPruneLivenessDeadLegs(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 3)
 	deadID := mts[1].Entry.ID
@@ -390,9 +375,8 @@ func TestPruneLivenessDeadLegs(t *testing.T) {
 	require.False(t, mts[1].Closed(), "liveness prune must NOT close the (shared) transport")
 }
 
-// TestPruneLivenessPreservesLastLeg verifies the prune never drops below one
-// leg even if every leg is flagged dead (so a false positive can't cause an
-// outage — at worst a self-heal re-dial).
+// TestPruneLivenessPreservesLastLeg checks the prune keeps one leg even if all are flagged
+// dead, so a false positive cannot cause an outage.
 func TestPruneLivenessPreservesLastLeg(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 2)
 
@@ -403,9 +387,8 @@ func TestPruneLivenessPreservesLastLeg(t *testing.T) {
 	require.Equal(t, 1, len(rg.legs), "must always keep at least one leg")
 }
 
-// TestLegLivenessPrunesSilentLegs verifies the probe loop prunes legs that
-// never echo after legPongMissThresholdDefault cycles (here the mock transports never
-// echo, so all legs are silent and the group collapses to the last leg).
+// TestLegLivenessPrunesSilentLegs checks legs that never echo are pruned after
+// legPongMissThresholdDefault cycles, down to the last leg.
 func TestLegLivenessPrunesSilentLegs(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 3)
 
@@ -443,22 +426,15 @@ func TestLegLivenessKeepsEchoingLeg(t *testing.T) {
 	require.GreaterOrEqual(t, len(rg.legs), 1)
 }
 
-// TestMuxStatsReportsFullMultihopLegChain verifies that a mux leg whose full
-// forward route was recorded (SetForwardHops for the primary, recordLegRoute for
-// aux legs — the two paths the dial-side establishment sites feed) reports EVERY
-// hop in MuxStats().Legs[i].Hops, ending at the true destination — not just the
-// leg's first-hop transport remote (the first INTERMEDIATE, which the pre-fix
-// tp.Remote() fallback mislabeled as the exit). It also asserts an unrecorded
-// leg surfaces no hops, so the fix (recording at every establishment site) is
-// what turns a single mislabeled node into the full chain.
+// TestMuxStatsReportsFullMultihopLegChain checks a recorded leg reports every hop to the
+// destination, not just the first intermediate, and an unrecorded leg reports none.
 func TestMuxStatsReportsFullMultihopLegChain(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 3)
 	src := rg.desc.SrcPK()
 	dst := rg.desc.DstPK()
 
-	// Leg 0 (primary): a 2-hop forward path src -> mid0 -> dst, recorded the
-	// way finishDial does via SetForwardHops. Its first-hop TpID must be the
-	// leg's transport ID so MuxStats' legHopsFor lookup resolves it.
+	// Leg 0 has a 2-hop path set via SetForwardHops as finishDial does. Its first TpID must be
+	// the leg's transport ID so legHopsFor finds it.
 	mid0, _ := cipher.GenerateKeyPair()
 	rg.SetForwardHops([]routing.Hop{
 		{TpID: mts[0].Entry.ID, From: src, To: mid0},

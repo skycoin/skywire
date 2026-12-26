@@ -31,20 +31,13 @@ type apiClient struct {
 	client *httpauthclient.Client
 	key    cipher.PubKey
 	sec    cipher.SecKey
-	// batchDeleteUnsupported is set once a TPD is found to lack the
-	// /transports/delete-batch endpoint (404), so DeleteTransports goes straight to
-	// the sequential fallback instead of re-probing the batch endpoint on every
-	// flush (each re-probe is a wasted round-trip that 404s again). An old deployed
-	// TPD would otherwise be hit with a doomed batch POST before every fallback.
+	// batchDeleteUnsupported is set once TPD 404s the batch delete endpoint, so later deletes go
+	// straight to the sequential fallback.
 	batchDeleteUnsupported atomic.Bool
 }
 
-// NewHTTP creates a new client setting a public key to the client to be used for auth.
-// When keys are set, the client will sign request before submitting.
-// The signature information is transmitted in the header using:
-// * SW-Public: The specified public key
-// * SW-Nonce:  The nonce for that public key
-// * SW-Sig:    The signature of the payload + the nonce
+// NewHTTP creates a client that, when keys are set, signs requests with SW-Public, SW-Nonce
+// and SW-Sig headers.
 func NewHTTP(addr string, key cipher.PubKey, sec cipher.SecKey, httpC *http.Client, clientPublicIP string, mLogger *logging.MasterLogger) (transport.DiscoveryClient, error) {
 	client, err := httpauthclient.NewClient(context.Background(), addr, key, sec, httpC, clientPublicIP, mLogger)
 	if err != nil {
@@ -94,11 +87,8 @@ func (c *apiClient) Delete(ctx context.Context, path string) (*http.Response, er
 	return c.client.Do(req.WithContext(ctx))
 }
 
-// RegisterTransports registers new Transports via the v2 endpoint.
-// New callers should prefer RegisterTransportsV3 — it wire-matches the
-// DHT value format (no per-entry sigs) and is substantially smaller
-// on the wire for visors with many transports. This path is kept so
-// older TPDs without /v3/transports/ still receive registrations.
+// RegisterTransports registers via v2, kept for TPDs without /v3/transports/. Prefer the
+// smaller RegisterTransportsV3.
 func (c *apiClient) RegisterTransports(ctx context.Context, entries ...*transport.SignedEntry) error {
 	if len(entries) == 0 {
 		return nil
@@ -118,14 +108,8 @@ func (c *apiClient) RegisterTransports(ctx context.Context, entries ...*transpor
 	return httputil.ErrorFromResp(resp)
 }
 
-// RegisterTransportsV3 registers transports using the DHT-aligned wire
-// format: []*transport.Entry (no per-entry signatures) authenticated
-// by the request-level SW-Sig only. Version is sent via the
-// SW-Visor-Version header rather than inside SignedEntry.
-//
-// Falls back to RegisterTransports (v2) if the TPD returns 404 — lets
-// new clients interoperate with TPDs built before the v3 endpoint
-// existed. Non-404 errors propagate unchanged.
+// RegisterTransportsV3 registers unsigned entries under the request SW-Sig, with
+// SW-Visor-Version. It falls back to v2 only on 404.
 func (c *apiClient) RegisterTransportsV3(ctx context.Context, version string, entries ...*transport.Entry) error {
 	if len(entries) == 0 {
 		return nil
@@ -291,10 +275,8 @@ func (c *apiClient) GetAllTransportsStats(ctx context.Context) (*transport.Netwo
 	return &stats, nil
 }
 
-// GetAllTransportsPerKeyStats returns transport counts per public key.
-// Format: {"pk1": {"total": 15, "stcpr": 1, "sudph": 14}, ...}
-// This is useful for finding well-connected visors as fallback when service discovery is empty.
-// Supports fallback to old array format: [{"pk":"...", "total":N, "by_type":{...}}, ...]
+// GetAllTransportsPerKeyStats returns transport counts per PK, a fallback when service
+// discovery is empty. The old array format is accepted.
 func (c *apiClient) GetAllTransportsPerKeyStats(ctx context.Context) (transport.PerKeyStats, error) {
 	resp, err := c.Get(ctx, "/all-transports/per-key-stats")
 	if err != nil {

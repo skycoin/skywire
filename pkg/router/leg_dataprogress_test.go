@@ -7,10 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestSelectDataStalledLegs exercises the fast data-progress prune decision: a
-// leg delivering a trickle (< 1/16 of the fastest active leg) while the receiver
-// is stuck on a reorder gap is black-holing its share and gets pruned, without
-// ever dropping the last active leg, and standby legs are never touched.
+// TestSelectDataStalledLegs checks that a trickling leg during a reorder gap is pruned,
+// never the last active leg and never a standby.
 func TestSelectDataStalledLegs(t *testing.T) {
 	fast := uuid.New()
 	slowA := uuid.New()
@@ -47,9 +45,8 @@ func TestSelectDataStalledLegs(t *testing.T) {
 	})
 
 	t.Run("no prune when gap not stuck and leader is slow", func(t *testing.T) {
-		// Leader moved only 16000B over the window (< legBlackHoleMinTopBytesDefault), so
-		// the frontier-healthy black-hole path does not judge — the whole group is
-		// merely slow, not one leg black-holing a fast one.
+		// The leader moved under legBlackHoleMinTopBytesDefault, so the black-hole path does not
+		// judge.
 		legs := []legRecvDelta{
 			{id: fast, delta: 16000},
 			{id: slowA, delta: 0},
@@ -60,9 +57,8 @@ func TestSelectDataStalledLegs(t *testing.T) {
 	})
 
 	t.Run("prunes a pure black-hole with a fast leader even when gap not stuck", func(t *testing.T) {
-		// Leader moved 2MB over the window; slowA delivered < 1/64 of it while
-		// still counting as active — a normal-latency goodput black-hole the
-		// latency band would miss. Shed it without waiting for a frontier stall.
+		// slowA is under 1/64 of a 2MB leader while still active, so it is shed with no frontier
+		// stall.
 		legs := []legRecvDelta{
 			{id: fast, delta: 2 * 1024 * 1024},
 			{id: slowA, delta: 500},

@@ -17,19 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestQUICSession exercises the full dmsg-over-QUIC path end to end after the
-// QUIC code was extracted behind the quicConn/quicStream interfaces
-// (quic_native.go). A server listens ONLY over QUIC (no TCP/WS), two clients
-// dial it over QUIC, a stream is bridged A→B through the server and a payload
-// round-trips, and an unreliable datagram round-trips over the QUIC session.
-// This covers dialSessionQUIC, makeClientSessionQUIC, ServeQUIC,
-// handleQUICConn, makeServerSessionQUIC, the quicConnWrap/quicStreamWrap
-// adapters, OpenStreamSync/AcceptStream, and WriteDatagram/ReadDatagram — i.e.
-// the whole extracted surface.
-//
-// The server's discovery entry advertises only AddressUDP + Protocol "quic"
-// (empty TCP Address), so a client reaching a session here MUST have done so
-// over QUIC.
+// TestQUICSession runs dmsg-over-QUIC end to end with a QUIC-only server: two clients, a
+// bridged stream and a datagram.
 func TestQUICSession(t *testing.T) {
 	dc := disc.NewMock(0)
 	const maxSessions = 10
@@ -46,9 +35,8 @@ func TestQUICSession(t *testing.T) {
 	chSrv := make(chan error, 1)
 	go func() { chSrv <- srv.ServeQUIC(udpConn, udpAddr) }()
 
-	// Publish the server's discovery entry advertising only the QUIC endpoint
-	// (empty TCP Address ⇒ no TCP fallback) with Protocol "quic" so the dial
-	// switch takes the QUIC branch. ServeQUIC does not run self-registration.
+	// Advertise only QUIC (empty TCP address) so the dial must use it. ServeQUIC does not
+	// self-register.
 	srvEntry := disc.NewServerEntry(pkSrv, 0, "", maxSessions)
 	srvEntry.Server.Address = ""
 	srvEntry.Server.AddressUDP = udpAddr
@@ -110,21 +98,16 @@ func TestQUICSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, payload, got, "payload mismatch over QUIC-bridged stream")
 
-	// Note: a live client↔client datagram round-trip isn't asserted here — dmsg
-	// datagrams are session-level (client↔server, RFC 9221) and the server
-	// doesn't echo/forward them, so there's no end-to-end path to check. The
-	// SupportsDatagrams() assertions above already prove the quicConn datagram
-	// interface is wired on a real QUIC session.
+	// Client-to-client datagrams are not asserted, since they are session level and the server
+	// does not forward them.
 
 	require.NoError(t, clientA.Close())
 	require.NoError(t, clientB.Close())
 	require.NoError(t, srv.Close())
 }
 
-// TestQUICSession_ManyOpenStreams holds more streams open to one QUIC client
-// than quic-go allows by default (100). With that default the server's relay
-// to the client waited forever for a free stream, and a folded server collected
-// one goroutine per request (80k live on prod01).
+// TestQUICSession_ManyOpenStreams holds more than quic-go's default 100 streams, which
+// blocked the server's relay and leaked goroutines.
 func TestQUICSession_ManyOpenStreams(t *testing.T) {
 	dc := disc.NewMock(0)
 	pkSrv, skSrv := GenKeyPair(t, "server")

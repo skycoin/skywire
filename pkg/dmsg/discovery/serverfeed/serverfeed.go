@@ -1,13 +1,7 @@
 // Package serverfeed pkg/dmsg/discovery/serverfeed/serverfeed.go c2-net-discovery
 //
-// Package serverfeed reads the dmsg servers dmsg discovery publishes on its
-// clients-by-server CXO feed, for the visor's server cache, the dmsg servers'
-// peer discovery and TPD's marking of dmsg server visors.
-//
-// Registered servers are leaves at clients-by-server/servers/<pk>, each the
-// server's signed entry, version-framed and gzipped. Every server with at
-// least one delegated client has a batch leaf at clients-by-server/<pk>; one
-// of those with no registered entry is a server a hypervisor runs for its LAN.
+// Reads dmsg servers from discovery's clients-by-server CXO feed. A batch leaf with no
+// registered entry is a hypervisor's LAN server.
 package serverfeed
 
 import (
@@ -55,9 +49,8 @@ func Decode(body []byte) *disc.Entry {
 	return e
 }
 
-// Servers returns the registered servers in mgr's snapshot of the feed. ok is
-// false when there is no snapshot yet or it has no server leaves, as from a
-// dmsg discovery older than the server leaves; the caller then asks over HTTP.
+// Servers returns the feed's registered servers. ok is false with no snapshot or server
+// leaves, as with older discovery, so ask over HTTP.
 func Servers(mgr *cxosub.Manager) (servers []*disc.Entry, ok bool) {
 	if mgr == nil || mgr.LastSync(cxosub.FeedDMSGDClientsByServer).IsZero() {
 		return nil, false

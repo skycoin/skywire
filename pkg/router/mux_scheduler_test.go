@@ -7,9 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// schedLeg builds an ecfLegState with the fields the OTIAS/STMS estimators read
-// (rate is what makes their arrival/queue terms non-degenerate, unlike the ECF
-// table which drives most cases off cwnd/inflight alone).
+// schedLeg builds an ecfLegState with the fields OTIAS and STMS read, including rate.
 func schedLeg(rttMs, rateBps, cwndBytes, inflightBytes float64, ready bool) ecfLegState {
 	return ecfLegState{
 		rttMs:         rttMs,
@@ -20,9 +18,7 @@ func schedLeg(rttMs, rateBps, cwndBytes, inflightBytes float64, ready bool) ecfL
 	}
 }
 
-// TestOTIASPick_InOrderSoonestLeg is the core OTIAS assertion: it picks the leg
-// with the earliest ESTIMATED ARRIVAL, which is NOT always the lowest-RTT leg —
-// a fast leg carrying a big backlog can arrive later than a slower idle leg.
+// TestOTIASPick checks the earliest-arrival leg wins, which is not always the lowest RTT.
 func TestOTIASPick(t *testing.T) {
 	tests := []struct {
 		name string
@@ -46,10 +42,7 @@ func TestOTIASPick(t *testing.T) {
 			want: 0,
 		},
 		{
-			// Fast leg has a large backlog it drains slowly (1 MB @ 1 MB/s =
-			// 1000ms queue + 5ms one-way = ~1005ms). The slow-RTT leg is idle
-			// (arrival ~50ms). OTIAS must pick the slower-RTT leg because the
-			// segment ARRIVES sooner there — the whole point of the scheduler.
+			// A 1 MB backlog at 1 MB/s makes the fast leg arrive after the idle slow leg.
 			name: "backlogged fast leg loses to idle slow leg on arrival time",
 			legs: []ecfLegState{
 				schedLeg(10, 1e6, 1e6, 1e6, true), // arrival ~1005ms
@@ -76,11 +69,8 @@ func TestOTIASPick(t *testing.T) {
 	}
 }
 
-// TestOTIASPick_FansOutUnderCharge proves the out-of-order-for-in-order behavior
-// end-to-end: with a fast and a slow leg both idle, OTIAS front-loads the fast
-// leg, but as that leg's charged in-flight backlog grows its estimated arrival
-// rises past the idle slow leg's and OTIAS diverts later segments to the slow
-// leg. So both legs carry data — it does not dump the whole stream on one leg.
+// TestSelectOTIAS_FansOut checks that as the fast leg's backlog grows later segments go to
+// the slow leg.
 func TestSelectOTIAS_FansOut(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeOTIAS)
@@ -102,9 +92,8 @@ func TestSelectOTIAS_FansOut(t *testing.T) {
 	assert.Greater(t, counts[0], counts[1], "fast leg still carries the larger share")
 }
 
-// TestSTMSPick_EarlierDataOnFastLeg is the core STMS assertion: while the fast
-// leg's send window has room, every frame rides it (earlier data on the fast
-// path). Once the fast window is full, later data slides onto a slower leg.
+// TestSTMSPick checks data rides the fast leg while its window has room, then slides to a
+// slower leg.
 func TestSTMSPick(t *testing.T) {
 	tests := []struct {
 		name string
@@ -165,10 +154,7 @@ func TestSTMSPick(t *testing.T) {
 	}
 }
 
-// TestSTMS_vs_ECF_HoldbackDistinction pins the defining behavioral difference:
-// on identical legs where ECF's hold-back predicate DECLINES the slow leg (the
-// fast leg drains its backlog before the slow leg delivers one frame, so ECF
-// holds on the fast leg), STMS instead commits the later data to the slow leg.
+// TestSTMS_vs_ECF_HoldbackDistinction checks STMS uses the slow leg where ECF declines it.
 func TestSTMS_vs_ECF_HoldbackDistinction(t *testing.T) {
 	// Canonical ECF hold case (from TestECFPick): fast 10ms cwnd 10000 backlog
 	// 20000 (n=3, n*rttF=30) vs slow 100ms idle -> 30 < 100 so ECF holds on 0.
@@ -180,9 +166,8 @@ func TestSTMS_vs_ECF_HoldbackDistinction(t *testing.T) {
 	assert.Equal(t, 1, stmsPick(legs), "STMS slides later data onto the slow leg (no hold-back decline)")
 }
 
-// TestSelectSTMS_Integration drives STMS through the selector: the fast leg with
-// window room wins every frame until it saturates, then frames spill to the slow
-// leg. Also confirms in-flight is charged to the chosen leg.
+// TestSelectSTMS_Integration checks spill to the slow leg after saturation and that
+// in-flight is charged to the chosen leg.
 func TestSelectSTMS_Integration(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeSTMS)

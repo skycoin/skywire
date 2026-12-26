@@ -2,9 +2,7 @@
 
 // Package network pkg/transport/network/wt_browser_resolve_tinygo.go c2-net-transport
 //
-// TinyGo browser build: no address-resolver client (addrresolver is !tinygo and
-// pulls quic-go), so WT dials come only from the table the page's autoconnect
-// populates with the AR-resolved endpoint + cert hash.
+// TinyGo browser build has no AR client, so WT dials come only from the table.
 package network
 
 import (

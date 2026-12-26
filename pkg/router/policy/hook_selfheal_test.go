@@ -28,11 +28,8 @@ func (selfHealEngine) Source() string                { return "<fake>" }
 func (selfHealEngine) Close() error                  { return nil }
 func (e selfHealEngine) SelfHealTarget() (int, bool) { return e.target, e.ok }
 
-// TestHookSelfHealTarget_ForwardsFromEngine is the regression for the
-// wasm-preset self-heal storm: the production RotationHook is *policy.Hook, so it
-// MUST satisfy router.SelfHealTargeter and forward the engine's live target —
-// otherwise the route group's per-tick re-cap is skipped and the pool storms
-// back toward its dial-time degree (513) regardless of `cli proxy mux standby`.
+// TestHookSelfHealTarget_ForwardsFromEngine checks *policy.Hook forwards the engine's live
+// target, or the pool storms back to its dial-time degree.
 func TestHookSelfHealTarget_ForwardsFromEngine(t *testing.T) {
 	h := NewHook(selfHealEngine{target: 41, ok: true})
 
@@ -43,9 +40,8 @@ func TestHookSelfHealTarget_ForwardsFromEngine(t *testing.T) {
 	}
 }
 
-// TestHookSelfHealTarget_NoTarget: engines that report no target (non-adaptive
-// preset) or don't implement the optional interface, and a nil-engine hook, all
-// leave the dial-time target in place (ok=false).
+// TestHookSelfHealTarget_NoTarget checks engines without a target, and a nil engine, give
+// ok=false.
 func TestHookSelfHealTarget_NoTarget(t *testing.T) {
 	if _, ok := NewHook(selfHealEngine{ok: false}).SelfHealTarget(); ok {
 		t.Fatal("engine reporting ok=false should yield ok=false")

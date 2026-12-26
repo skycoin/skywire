@@ -179,9 +179,8 @@ func TestSACKTrackerDSACK(t *testing.T) {
 	}
 }
 
-// TestSACKPacketDSACKRoundTrip covers the wire format: a DSACK SACK round-trips,
-// a plain SACK reports no DSACK, and an old-format reader still reads the bitmap
-// unchanged from a DSACK-bearing packet (backward compatibility).
+// TestSACKPacketDSACKRoundTrip checks the DSACK wire format, including that an old reader
+// still reads the bitmap.
 func TestSACKPacketDSACKRoundTrip(t *testing.T) {
 	words := []uint64{0b1011, 0x00000000000000FF}
 	lastContig := uint32(4242)
@@ -217,12 +216,8 @@ func TestSACKPacketDSACKRoundTrip(t *testing.T) {
 	}
 }
 
-// TestDSACKSamplesAckDelay proves a DSACK feeds the ORIGINAL frame's whole
-// send→ack delay into the ack-delay estimate. ProcessSACK cannot sample a
-// retransmitted entry (Karn), so under a spurious-retransmit storm — every frame
-// re-sent before its ack — the estimate that would lift the threshold had no
-// samples left and the storm sustained itself; the duplicate report is the one
-// unambiguous witness that the original merely arrived late.
+// TestDSACKSamplesAckDelay checks a DSACK feeds the original frame's delay into the
+// estimate, which ProcessSACK cannot (Karn).
 func TestDSACKSamplesAckDelay(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("tlp-test")
 	m := newRouteMux(log, true)
@@ -248,12 +243,8 @@ func TestDSACKSamplesAckDelay(t *testing.T) {
 	}
 }
 
-// TestPerLegThresholdSparesSlowLegHoles proves a hole is judged against the
-// delay of the leg it rode: with the group-wide threshold at its floor and the
-// slow leg's own send→ack delay measured at seconds, a frame outstanding on
-// the slow leg for less than that delay is NOT retransmitted, while the same
-// age on the fast leg is — the storm's mechanism (26801 of 29360 retransmits
-// on a three-leg group from this path) removed.
+// TestPerLegThresholdSparesSlowLegHoles checks a hole is judged by the delay of its own
+// leg, so the slow leg is not retransmitted early.
 func TestPerLegThresholdSparesSlowLegHoles(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("tlp-test")
 	m := newRouteMux(log, true)
@@ -290,12 +281,8 @@ func TestPerLegThresholdSparesSlowLegHoles(t *testing.T) {
 	}
 }
 
-// TestRefreshWindowsAndSACKNoLockInversion drives the window refresh (leg
-// table lock, then the retx buffer for acked bytes) against the SACK handler
-// (retx buffer lock, then the leg table for the per-leg threshold) from two
-// goroutines. Taken in opposite orders the two froze a three-leg session
-// mid-upload (live 2026-09-16: the refresh parked on the buffer, the SACK
-// handler on the leg table, every RPC that touched the group behind them).
+// TestRefreshWindowsAndSACKNoLockInversion runs window refresh against the SACK handler to
+// catch a deadlock between the leg table and retx buffer locks.
 func TestRefreshWindowsAndSACKNoLockInversion(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("tlp-test")
 	m := newRouteMux(log, true)

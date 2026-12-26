@@ -9,13 +9,8 @@ import (
 // Must be a multiple of 64 for the bitmap implementation.
 const NonceWindowSize = 1024
 
-// NonceWindow tracks nonces using a sliding window to prevent replay attacks
-// without unbounded memory growth. It stores the highest nonce seen and a
-// bitmap of the last NonceWindowSize nonces. Nonces older than the window
-// are assumed to be replays.
-//
-// This replaces the unbounded NonceMap which grew forever on long-lived
-// sessions (e.g., setup-node handling thousands of streams).
+// NonceWindow prevents replay in bounded memory with the highest nonce and a bitmap of the
+// last NonceWindowSize. Older nonces count as replays.
 type NonceWindow struct {
 	maxNonce uint64
 	bitmap   [NonceWindowSize / 64]uint64

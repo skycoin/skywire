@@ -12,9 +12,7 @@ import (
 // DH(sk, pk) on it is the cached static-static step.
 func staticDH(sk, pk []byte) Secp256k1 { return Secp256k1{staticSK: sk, peerStatic: pk} }
 
-// mustDH runs the static-static DH and fails the test/benchmark on error. Every call site
-// here uses valid secp256k1 inputs, so an error is a real bug, not an expected
-// path. Takes testing.TB so tests and benchmarks share it.
+// mustDH runs the static-static DH and fails on error, since all inputs here are valid.
 func mustDH(tb testing.TB, sk, pk []byte) []byte {
 	tb.Helper()
 	out, err := staticDH(sk, pk).DH(sk, pk)
@@ -24,11 +22,8 @@ func mustDH(tb testing.TB, sk, pk []byte) []byte {
 	return out
 }
 
-// TestDHCacheConsistency verifies the cache returns the same bytes
-// as a fresh compute for the same (sk, pk) inputs, and that
-// different (sk, pk) pairs produce different outputs. Existing
-// noise-handshake tests cover the integration; this is a unit
-// check on the cache layer alone.
+// TestDHCacheConsistency checks that the cache returns the same bytes as a fresh compute and
+// that different (sk, pk) pairs differ.
 func TestDHCacheConsistency(t *testing.T) {
 	resetDHCache()
 
@@ -41,19 +36,14 @@ func TestDHCacheConsistency(t *testing.T) {
 		t.Fatalf("cache hit returned different bytes: %x vs %x", first, second)
 	}
 
-	// DH(sk1, pk2) == DH(sk2, pk1) by the commutative property of
-	// Diffie-Hellman, so we use a *third* unrelated keypair to
-	// generate a cache-lookup key with a guaranteed-different DH
-	// output.
+	// DH(sk1, pk2) equals DH(sk2, pk1), so use a third keypair to get a different output.
 	pk3, _ := secp256k1.GenerateKeyPair()
 	other := mustDH(t, sk1, pk3)
 	if bytes.Equal(first, other) {
 		t.Fatalf("unrelated (sk,pk) pairs produced the same DH output: %x", first)
 	}
 
-	// Confirm a new compute with the same inputs but the cache
-	// cleared still matches the cached value (cache is a no-op
-	// optimization, not a divergence source).
+	// A compute with the cache cleared must still match the cached value.
 	resetDHCache()
 	fresh := mustDH(t, sk1, pk2)
 	if !bytes.Equal(first, fresh) {
@@ -93,10 +83,7 @@ func resetDHCache() {
 	dhCacheEvictions.Store(0)
 }
 
-// TestDHCacheStats validates the hits / misses / evictions counters
-// exposed via GetCacheStats. Each unique (sk, pk) input is a miss
-// on first call and a hit on subsequent calls; overflowing the
-// cap triggers an eviction per overflow insertion.
+// TestDHCacheStats checks the hit, miss and eviction counters.
 func TestDHCacheStats(t *testing.T) {
 	resetDHCache()
 	pk1, sk1 := secp256k1.GenerateKeyPair()
@@ -148,10 +135,7 @@ func dhCacheSize() int {
 	return len(dhCache)
 }
 
-// BenchmarkDHCacheHit measures the cost of a cached lookup (the
-// hot-path expected outcome for the ss DH step on repeat
-// handshakes). Compare against BenchmarkDHCacheMiss to see the
-// raw secp256k1 ECDH cost we're skipping.
+// BenchmarkDHCacheHit measures a cached lookup, to compare with BenchmarkDHCacheMiss.
 func BenchmarkDHCacheHit(b *testing.B) {
 	resetDHCache()
 	pk, sk := secp256k1.GenerateKeyPair()
@@ -163,10 +147,7 @@ func BenchmarkDHCacheHit(b *testing.B) {
 	}
 }
 
-// BenchmarkDHCacheMiss measures the cost of an uncached compute
-// (fresh keypair on every iter so the cache never helps). This is
-// what every DH call cost before the cache, and what every
-// ephemeral-DH call still costs.
+// BenchmarkDHCacheMiss measures an uncached DH, which every ephemeral DH costs.
 func BenchmarkDHCacheMiss(b *testing.B) {
 	dh := Secp256k1{}
 	// Pre-generate so the keypair pool fill doesn't dominate the

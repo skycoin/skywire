@@ -2,12 +2,8 @@
 
 // Package network pkg/transport/network/wt_native.go c2-net-transport
 //
-// Native WT-transport carrier: dial via webtransport-go (pinning the server's
-// self-signed cert by SHA-256, the browser serverCertificateHashes model), and
-// accept by running a WebTransport (HTTP/3 over QUIC) server fronted as a
-// net.Listener so the shared acceptTransports loop can drain it. A browser visor
-// has neither (it can't run a server, and webtransport-go pulls quic-go) — see
-// wt_tinygo.go.
+// Native WT carrier over webtransport-go, pinning self-signed certs and accepting through an
+// HTTP/3 server exposed as a net.Listener.
 package network
 
 import (
@@ -32,14 +28,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// dialResolvedWT resolves rPK's WebTransport endpoint + pinned cert hash from the
-// address resolver (a native `tp add -t wt`, or autoconnect without a table
-// entry) and dials it. When the peer shares our NAT / public IP or is ourselves,
-// LAN addresses are tried FIRST so same-NAT WT doesn't depend on router
-// hairpinning (mirrors resolvedClient.dialVisor — WT had no such fallback, so two
-// visors behind one NAT could never WT to each other); then the public endpoint,
-// v6 before v4 when both are advertised. The WT bind stored endpoint + SHA-256
-// cert hash via BindWT, so /resolve/wt returns both.
+// dialResolvedWT dials rPK's AR record. Behind the same NAT, LAN addresses go first to avoid
+// hairpinning, then public v6 before v4.
 func (c *wtClient) dialResolvedWT(ctx context.Context, rPK cipher.PubKey) (net.Conn, error) {
 	ar, _ := c.ar.(addrresolver.APIClient)
 	if ar == nil {
@@ -104,9 +94,7 @@ func (c *wtClient) dialResolvedWT(ctx context.Context, rPK cipher.PubKey) (net.C
 // take to open its first (yamux-carrying) bidirectional stream.
 const wtAcceptTimeout = 30 * time.Second
 
-// wtStreamConn adapts a WebTransport bidirectional stream + its session
-// addresses into a net.Conn, so the stream flows through the shared transport
-// path (Noise + yamux) like any accepted/dialed conn.
+// wtStreamConn adapts a WebTransport stream to net.Conn for the shared transport path.
 type wtStreamConn struct {
 	*webtransport.Stream
 	local, remote net.Addr
@@ -115,12 +103,8 @@ type wtStreamConn struct {
 func (c wtStreamConn) LocalAddr() net.Addr  { return c.local }
 func (c wtStreamConn) RemoteAddr() net.Addr { return c.remote }
 
-// wtDial dials a peer visor's WebTransport endpoint at url, pinning its
-// self-signed server cert to any of certHashHex (lowercase SHA-256 hex: the
-// current hash and the next, so a rotation does not break it), opens one
-// bidirectional stream, and adapts it to a net.Conn. Standard CA verification is
-// disabled; the cert-hash pin is authoritative, exactly as the dmsg WT carrier
-// (and a browser's serverCertificateHashes) does it.
+// wtDial opens one stream to url, trusting only certs matching certHashHex (current and next,
+// for rotation), with no CA check.
 func wtDial(ctx context.Context, url string, certHashHex ...string) (net.Conn, error) {
 	pins, err := skyquic.PinnedHashes(certHashHex...)
 	if err != nil {
@@ -200,12 +184,8 @@ func (c *wtClient) serve() {
 	c.acceptTransports(lis)
 }
 
-// advertise publishes the WT endpoint at addr with cert's hash, keeps that
-// hash current as the certificate rotates, and registers both with the
-// address resolver so peers can discover the endpoint and pin the
-// self-signed cert (WT has no CA). Like stcpr/quic, the entry is kept alive
-// with a periodic re-register; a rotation re-registers at once, since a peer
-// pinning the old hash cannot connect until it learns the new one.
+// advertise publishes the endpoint and cert hash to AR, kept alive. A rotation re-registers
+// at once, or pinning peers cannot connect.
 func (c *wtClient) advertise(addr net.Addr, cert *skyquic.RotatingWebTransportCert, where string) {
 	url := fmt.Sprintf("https://%s%s", addr.String(), wtPath)
 	rotated := make(chan struct{}, 1)
@@ -230,9 +210,8 @@ func (c *wtClient) advertise(addr net.Addr, cert *skyquic.RotatingWebTransportCe
 	}
 }
 
-// registerWT binds the WT UDP port + cert hash to the address resolver, retrying
-// with backoff, then re-registers periodically to keep the entry alive, and
-// whenever the certificate rotates.
+// registerWT binds port and cert hash to AR with backoff, then re-registers periodically and
+// on cert rotation.
 func (c *wtClient) registerWT(ar addrresolver.APIClient, port string, cert *skyquic.RotatingWebTransportCert, rotated <-chan struct{}) {
 	bind := func() error {
 		h, next := cert.Hash(), cert.NextHash()
@@ -243,11 +222,8 @@ func (c *wtClient) registerWT(ar addrresolver.APIClient, port string, cert *skyq
 	}
 }
 
-// serveShared registers WT's "h3" ALPN handler on the shared QUIC multiplexer so
-// WebTransport rides the unified transport_port socket (alongside squicr) instead
-// of a dedicated UDP port — making WT reachable through the operator's single
-// port-forward. It returns a chan-backed listener fed by accepted WT streams; the
-// advertised/registered AR endpoint uses the master socket's port (transport_port).
+// serveShared serves WT on the unified transport_port via the "h3" ALPN, so one port forward
+// reaches it. AR gets that port.
 func (c *wtClient) serveShared(m *sharedQUICMux) (net.Listener, error) {
 	wt, err := sharedWebTransport(m)
 	if err != nil {
@@ -286,10 +262,8 @@ type sharedWT struct {
 // close stops the certificate rotation, when the socket closes.
 func (w *sharedWT) close() { w.cert.Close() }
 
-// sharedWebTransport returns m's WebTransport server, building it and
-// registering the "h3" ALPN on first use. The mux's listener performs the TLS
-// handshake (presenting this cert for "h3" via GetConfigForClient); each
-// accepted h3 conn is then served as one WebTransport connection.
+// sharedWebTransport returns m's WebTransport server, building it and registering "h3" on
+// first use.
 func sharedWebTransport(m *sharedQUICMux) (*sharedWT, error) {
 	m.wtOnce.Do(func() {
 		cert, err := skyquic.NewRotatingWebTransportCert()
@@ -337,11 +311,8 @@ func sharedWebTransport(m *sharedQUICMux) (*sharedWT, error) {
 	return m.wt.(*sharedWT), nil
 }
 
-// wtListener fronts a WebTransport (HTTP/3) server as a net.Listener: the first
-// bidirectional stream of each accepted WebTransport session is delivered as a
-// net.Conn from Accept(). The server presents a fresh self-signed cert; its
-// SHA-256 is what dialing peers pin. The certificate rotates before the
-// browser-enforced 14-day limit; see skyquic.RotatingWebTransportCert.
+// wtListener delivers each session's first stream from Accept(). Its self-signed cert rotates
+// before the browser's 14-day limit.
 type wtListener struct {
 	addr  net.Addr
 	cert  *skyquic.RotatingWebTransportCert
@@ -446,13 +417,8 @@ type dmsgWTServer interface {
 	ServeWTSession(*webtransport.Session)
 }
 
-// SetDmsgWTServer serves a folded dmsg server's WebTransport front on the
-// shared QUIC socket, at dmsg.WTPath beside the visor's own WT transport — the
-// way a browser reaches a dmsg server without a TLS certificate from a CA.
-// srv is typed `any`, as SetDmsgQUICServer's is. advertise is called with the
-// socket's local address and the current and next certificate hashes a
-// client pins, now and again whenever the certificate rotates. Reports false
-// when unified UDP is not enabled, so there is nothing to serve on.
+// SetDmsgWTServer serves a folded dmsg server's WebTransport at dmsg.WTPath. advertise also
+// gets each rotation. False without unified UDP.
 func (f *ClientFactory) SetDmsgWTServer(srv any, advertise func(addr net.Addr, certHash, nextCertHash [32]byte)) (bool, error) {
 	m, ok := f.sharedQUIC.(*sharedQUICMux)
 	if !ok || m == nil {

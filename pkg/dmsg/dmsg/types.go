@@ -29,46 +29,26 @@ var (
 	// This prevents blocking for minutes on unresponsive/overloaded servers.
 	DialTimeout = 10 * time.Second
 
-	// HandshakeTimeout defines the duration a stream handshake should take.
-	// On a healthy network the noise handshake completes in milliseconds.
-	// 5s is generous — anything longer means the destination is unreachable.
+	// HandshakeTimeout bounds a stream handshake. Longer means the destination is unreachable.
 	HandshakeTimeout = 5 * time.Second
 
-	// quicMaxIncomingStreams is how many streams a dmsg QUIC or WebTransport
-	// peer may hold open at once. quic-go's default is 100, far below what a
-	// busy visor holds over yamux.
+	// quicMaxIncomingStreams caps a peer's open streams, since quic-go's default 100 is too low
+	// for busy visors.
 	quicMaxIncomingStreams int64 = 1 << 14
 
-	// quicStreamOpenTimeout bounds the wait for a peer to allow one more QUIC
-	// stream. Unbounded, a server relaying to a peer at its limit kept one
-	// goroutine per request forever (80k on a folded server).
+	// quicStreamOpenTimeout bounds waiting for a free QUIC stream, or relaying to a peer at its
+	// limit leaks goroutines.
 	quicStreamOpenTimeout = DialTimeout
 
 	// quicStreamDrainTimeout bounds how long a closed QUIC stream waits for the
 	// peer's FIN before it stops reading.
 	quicStreamDrainTimeout = DialTimeout
 
-	// StreamIdleTimeout defines how long a stream can be idle (no reads)
-	// before it is considered stale and closed. This prevents streams stuck
-	// in waitRead from holding ephemeral ports indefinitely.
+	// StreamIdleTimeout closes streams idle of reads, so stuck ones do not hold ephemeral ports.
 	StreamIdleTimeout = 2 * time.Minute
 
-	// AcceptBufferSize is the buffer depth of each dmsg Listener's
-	// accept channel — how many newly-arrived (but not yet
-	// AcceptStream-drained) streams the listener can hold before it
-	// starts dropping with "Accept buffer full" + ErrAcceptChanMaxed.
-	//
-	// Sized for the largest plausible burst of inbound REQUEST
-	// frames between consumer drains. Production TPD's CXO
-	// subscriber listener (port 50) was empirically hitting steady-
-	// state ~16 drops/sec with a peer count in the few-hundreds
-	// range — small enough that the constant being 20 (the original
-	// value, intended for hobbyist visor accept rates) saturated
-	// within ~1s of a deploy-restart traffic spike and never
-	// recovered. Bumping to 256 absorbs ~16s of burst at that rate
-	// before drops start, and is still tiny in absolute memory
-	// terms (256 pointers ≈ 2 KiB per listener). Listeners that see
-	// less load (visor-side ports, etc.) pay the same trivial cost.
+	// AcceptBufferSize is each Listener's pending-stream buffer. 20 saturated under restart
+	// bursts, and drops give ErrAcceptChanMaxed.
 	AcceptBufferSize = 256
 )
 
@@ -78,27 +58,11 @@ func YamuxConfig() *yamux.Config {
 		AcceptBacklog:     512,
 		EnableKeepAlive:   true,
 		KeepAliveInterval: 30 * time.Second,
-		// ConnectionWriteTimeout is the max time ANY write (keepalive pings
-		// included) may block before yamux declares the whole session dead. At 10s
-		// it false-positived under cold-start congestion: when a dmsg-server relays
-		// for many clients at once, a client's keepalive write can back up past 10s,
-		// yamux tears the session down, every client re-dials, and the extra load
-		// makes the next write even slower — a churn feedback loop that leaves the
-		// discovery unreachable ("dmsg error 307/202") and visors unable to
-		// bootstrap. 45s tolerates the transient congestion; a genuinely dead
-		// connection is still reaped, just 35s later.
+		// 45s ConnectionWriteTimeout tolerates cold-start congestion, since 10s killed live
+		// sessions and caused churn.
 		ConnectionWriteTimeout: 45 * time.Second,
 		MaxStreamWindowSize:    256 * 1024,
-		// StreamOpenTimeout is how long OpenStream waits for the peer to ACK a new
-		// stream's SYN before failing with "i/o deadline reached". At 20s it
-		// false-positived under cold-start congestion on slow (2-core CI) hosts:
-		// the dmsg-server, busy relaying the initial registration burst for every
-		// service + visor at once, can't ACK/forward a stream SYN within 20s, so
-		// the client's DialStream fails, it re-dials the session (newest-wins
-		// closes the old one → "session shutdown"), and the churn keeps the mesh
-		// from settling inside the healthcheck window. 45s lets the SYN land once
-		// the burst drains; steady-state opens are sub-second so this only bites
-		// under congestion.
+		// 45s StreamOpenTimeout lets the SYN land after a cold-start burst, since 20s caused churn.
 		StreamOpenTimeout:  45 * time.Second,
 		StreamCloseTimeout: 30 * time.Second,
 		LogOutput:          io.Discard,
@@ -270,13 +234,7 @@ type StreamRequest struct {
 	SrcAddr   Addr
 	DstAddr   Addr
 	IPinfo    bool
-	// GeoInfo, when set, asks the destination dmsg-server to also
-	// populate the geo fields on StreamResponse using its own embedded
-	// MaxMind database. Only meaningful when IPinfo is also set, since
-	// the geo lookup runs on the same TCP source IP. Older
-	// dmsg-servers ignore this flag and return zero geo fields, so the
-	// client must be prepared to fall back to a local lookup when the
-	// response's geo fields are empty.
+	// GeoInfo asks the server to fill geo fields. It needs IPinfo, and older servers ignore it.
 	GeoInfo  bool
 	NoiseMsg []byte
 	// AcceptsServerRefusal says the dialer checks a refusal against the server's
@@ -325,12 +283,8 @@ type StreamResponse struct {
 	ReqHash  cipher.SHA256 // Hash of associated dial request.
 	Accepted bool          // Whether the request is accepted.
 	IP       net.IP        // IP address of the node.
-	// Geo fields are populated only when the request had both
-	// IPinfo=true and GeoInfo=true and the dmsg-server has a geo
-	// lookup function configured (cmd/dmsg/dmsg-server wires the
-	// embedded MaxMind DB; other dmsg.Server users may leave it
-	// unset, in which case these fields stay zero). The client
-	// falls back to a local lookup when GeoCountry is empty.
+	// Geo fields are set only with IPinfo, GeoInfo and a server lookup. Fall back to local when
+	// GeoCountry is empty.
 	GeoCountry string  // ISO country code
 	GeoRegion  string  // ISO region/subdivision code
 	GeoLat     float64 // latitude
@@ -392,16 +346,8 @@ func SignBytes(b []byte, sk cipher.SecKey) (cipher.Sig, error) {
 	return sig, nil
 }
 
-// PeerAnnounce is sent by a dialing dmsg server on its first stream
-// after connecting to another server, declaring "I am a server-peer;
-// you may forward client streams to me over this connection." It lets a
-// non-public server (not in the discovery, never dialed by anyone)
-// become reachable inbound: the accepting server, if it opts in, files
-// the announced session in its peer set, so streams destined for the
-// announcer's clients are forwarded back down the link the announcer
-// dialed out. Signed by the announcer's SK and bound to the noise-
-// authenticated session remote (Verify enforces SrcPK == session remote
-// PK), so it cannot be spoofed onto someone else's session.
+// PeerAnnounce is a dialing server's signed offer to forward client streams over this link,
+// bound to the session PK.
 type PeerAnnounce struct {
 	Timestamp int64
 	SrcPK     cipher.PubKey // the announcing server's PK
@@ -435,10 +381,8 @@ func (so SignedObject) ObtainPeerAnnounce() (PeerAnnounce, error) {
 	return a, err
 }
 
-// Verify checks the PeerAnnounce: SrcPK must be non-null, must equal the
-// session's noise-authenticated remote PK (so an announce can only claim
-// the PK that handshook this session — anti-spoof), and the signature
-// must be valid for SrcPK.
+// Verify requires a non-null SrcPK equal to the session's remote PK and a valid signature,
+// which prevents spoofing.
 func (a PeerAnnounce) Verify(remoteStatic cipher.PubKey) error {
 	if a.SrcPK.Null() {
 		return ErrReqInvalidSrcPK

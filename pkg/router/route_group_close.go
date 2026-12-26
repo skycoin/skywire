@@ -28,10 +28,8 @@ func (rg *RouteGroup) sendError(ctx context.Context, rule routing.Rule, tp *tran
 	return rg.writePacket(ctx, tp, packet, rule.KeyRouteID())
 }
 
-// Close closes a RouteGroup with the specified close `code`:
-// - Send Close packet for all ForwardRules with the code `code`.
-// - Delete all rules (ForwardRules and ConsumeRules) from routing table.
-// - Close all go channels.
+// Close sends a Close packet with code on all ForwardRules, deletes all forward and
+// consume rules from the routing table, and closes all Go channels.
 func (rg *RouteGroup) close(code routing.CloseCode) error {
 	if rg.isClosed() {
 		return nil
@@ -39,12 +37,8 @@ func (rg *RouteGroup) close(code routing.CloseCode) error {
 
 	rg.fireCloseObserver()
 
-	// Snapshot the legs under rg.mu and RELEASE it before the broadcast and the
-	// wait below. Both are slow (a dead transport takes the full
-	// closeRoutineTimeout, and the wait another one), and rg.mu is the lock the
-	// router's single packet-dispatch loop takes for EVERY route group's data
-	// packets — holding it across ~4s of close stalls the whole visor's intake.
-	// The snapshot is what the broadcast needs; nothing here mutates rg.legs.
+	// Snapshot the legs and release rg.mu before the slow broadcast and wait. The router's
+	// single dispatch loop takes rg.mu for data packets, so holding it stalls all intake.
 	rg.mu.Lock()
 	for i := range rg.legs {
 		if rg.legs[i].fwd == nil {
@@ -80,17 +74,8 @@ func (rg *RouteGroup) close(code routing.CloseCode) error {
 	}
 
 	if closeInitiator && anyLiveTransport(legs) && rg.lastRecv.Load() != 0 {
-		// if this visor initiated closing, we need to wait for close packets
-		// to come back, or to exit with a timeout if anything goes wrong in
-		// the network.
-		//
-		// Only while a leg can still carry the reply. When every transport
-		// under the group is closed the answer cannot arrive, and waiting
-		// closeRoutineTimeout for it keeps the app's reader and writer parked
-		// on a group that is already gone — the whole cost of the wait with
-		// none of its benefit.
-		// Likewise when the peer never sent anything on the group, as after a
-		// failed handshake: no answer is coming, and the dial is waiting to retry.
+		// As initiator, wait for the peer's close packets with a timeout, but only if a leg can
+		// still carry the reply and the peer ever sent something. Otherwise none is coming.
 		if err := rg.waitForCloseRouteGroup(closeRoutineTimeout); err != nil {
 			rg.logger.Errorf("Error during close route group: %v", err)
 		}
@@ -100,9 +85,8 @@ func (rg *RouteGroup) close(code routing.CloseCode) error {
 		rg.signalCloseDone()
 	}
 
-	// Re-read the rule set under rg.mu (rather than reusing the snapshot above):
-	// the lock was released for the broadcast and the wait, so a leg may have
-	// come or gone in between and every live rule must still be deleted.
+	// Re-read the rules under rg.mu, not the snapshot. The lock was released, so a leg may have
+	// come or gone and every live rule must still be deleted.
 	rg.mu.Lock()
 	rules := make([]routing.RouteID, 0, 2*len(rg.legs)+len(rg.rvsOnly))
 	for i := range rg.legs {
@@ -110,11 +94,8 @@ func (rg *RouteGroup) close(code routing.CloseCode) error {
 			rules = append(rules, r.KeyRouteID())
 		}
 	}
-	// Also delete the reverse/consume rules. Without this they linger in the
-	// routing table until the keep-alive GC reaps them, leaking N stale rules
-	// per close (N legs for a mux group) and opening the window where a packet
-	// resolves the orphaned consume rule but finds no route group
-	// (errRouteDescNotExist log-spam).
+	// Delete reverse/consume rules too. Otherwise they linger until the keep-alive GC, and a
+	// packet resolving one finds no route group (errRouteDescNotExist log spam).
 	for i := range rg.legs {
 		if r := rg.legs[i].rvs; r != nil {
 			rules = append(rules, r.KeyRouteID())
@@ -133,12 +114,8 @@ func (rg *RouteGroup) close(code routing.CloseCode) error {
 		rg.closedOnce.Do(func() { close(rg.closed) })
 	}
 	rg.once.Do(func() {
-		// Deliberately do NOT close(rg.readCh). readCh has multiple concurrent
-		// senders (handleDataPacket, one per mux leg), so closing it races with an
-		// in-flight send — a WARNING: DATA RACE under -race, and historically a
-		// "send on closed channel" panic. Closure is signaled ONLY via rg.closed /
-		// rg.remoteClosed: the sole reader (Read) and every sender select on those,
-		// so readCh is never closed and there is nothing to race.
+		// Do not close(rg.readCh). It has one sender per mux leg, so closing races with a send.
+		// Closure is signaled only via rg.closed and rg.remoteClosed.
 		rg.setRemoteClosed()
 	})
 
@@ -161,14 +138,10 @@ func (rg *RouteGroup) handleClosePacket(code routing.CloseCode) error {
 	return rg.close(code)
 }
 
-// broadcastClosePackets sends the error + close packet on every leg. It takes
-// the leg snapshot (a copy of rg.legs) rather than reading rg.legs,
-// because it must run WITHOUT rg.mu: a dead transport makes it take the full
-// closeRoutineTimeout, and rg.mu is the router's whole packet-dispatch lock.
+// broadcastClosePackets sends error and close packets on a copy of the legs. It must run
+// without rg.mu, since a dead transport can block it for closeRoutineTimeout.
 func (rg *RouteGroup) broadcastClosePackets(code routing.CloseCode, legs []groupLeg) {
-	// Use a timeout context to prevent blocking forever on dead transports.
-	// Without this, a dead transport causes writePacket to block indefinitely,
-	// deadlocking the GC goroutine.
+	// Use a timeout, or writePacket blocks forever on a dead transport and deadlocks the GC.
 	ctx, cancel := context.WithTimeout(context.Background(), closeRoutineTimeout)
 	defer cancel()
 
@@ -189,10 +162,8 @@ func (rg *RouteGroup) broadcastClosePackets(code routing.CloseCode, legs []group
 	}
 }
 
-// closeDone returns the channel the close initiator waits on, creating it on
-// first use. One channel for the group's lifetime: a repeat close finds it
-// already signaled and does not wait again, which is what a caller that is
-// only trying not to deadlock wants anyway.
+// closeDone returns the channel the close initiator waits on, created on first use.
+// It lasts the group's life, so a repeat close finds it signaled and does not wait.
 func (rg *RouteGroup) closeDone() chan struct{} {
 	rg.closeDoneMu.Lock()
 	defer rg.closeDoneMu.Unlock()
@@ -248,10 +219,8 @@ func chanClosed(ch chan struct{}) bool {
 	return false
 }
 
-// SetCloseObserver installs a one-shot callback fired when this group closes,
-// carrying the group's age and the total payload it received. The dialer uses
-// it to record a route that died young without ever moving a byte (see
-// dead_route_cache.go). Safe to call at most once per group; a nil fn clears it.
+// SetCloseObserver sets a one-shot callback run on close with the group's age and payload
+// bytes received. Call at most once per group. A nil fn clears it.
 func (rg *RouteGroup) SetCloseObserver(fn func(age time.Duration, carried uint64)) {
 	rg.closeObserverMu.Lock()
 	rg.closeObserver = fn

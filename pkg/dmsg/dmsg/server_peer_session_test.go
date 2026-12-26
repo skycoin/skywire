@@ -1,13 +1,5 @@
-// Package dmsg — pkg/dmsg/dmsg/server_peer_session_test.go
-//
-// Regression coverage for the peer-session map teardown in
-// maintainPeerConnection. The outbound peer loop's cleanup delete must
-// be identity-checked: if an inbound PeerAnnounce from the same PK
-// (addAcceptedPeerSession) replaced the outbound session in
-// peerSessions, the outbound goroutine unwinding later must NOT evict
-// that live successor. This mirrors the identity-checked deletes used
-// for the main session map (delSession) and the inbound-peer teardown
-// in handleSession.
+// Tests that the outbound peer loop's cleanup cannot evict an inbound session that replaced
+// it in peerSessions.
 package dmsg
 
 import (
@@ -18,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// peerCleanupDelete reproduces the exact map mutation performed by
-// maintainPeerConnection's cleanup block (server.go) so the
-// identity-check can be exercised without standing up a TCP peer link.
+// peerCleanupDelete repeats maintainPeerConnection's cleanup, so it can be tested without a
+// TCP link.
 func peerCleanupDelete(s *Server, pk cipher.PubKey, ses *SessionCommon) {
 	s.peerSessionsMx.Lock()
 	if s.peerSessions[pk] == ses {
@@ -29,9 +20,8 @@ func peerCleanupDelete(s *Server, pk cipher.PubKey, ses *SessionCommon) {
 	s.peerSessionsMx.Unlock()
 }
 
-// TestMaintainPeerConnection_CleanupIdentityChecked guards the
-// newest-wins teardown asymmetry: the outbound peer loop's cleanup must
-// not delete a session it no longer owns.
+// TestMaintainPeerConnection_CleanupIdentityChecked checks cleanup does not delete a session
+// it no longer owns.
 func TestMaintainPeerConnection_CleanupIdentityChecked(t *testing.T) {
 	s := newTestServer(t)
 	peerPK, _ := cipher.GenerateKeyPair()
@@ -42,9 +32,8 @@ func TestMaintainPeerConnection_CleanupIdentityChecked(t *testing.T) {
 	s.peerSessions[peerPK] = outbound
 	s.peerSessionsMx.Unlock()
 
-	// An inbound PeerAnnounce from the same PK replaces it (the
-	// reverse-path enabler for a non-public server). This is what
-	// addAcceptedPeerSession does to the map.
+	// An inbound PeerAnnounce from the same PK replaces the entry, as addAcceptedPeerSession
+	// does.
 	inbound := &SessionCommon{rPK: peerPK}
 	s.addAcceptedPeerSession(peerPK, inbound)
 
@@ -53,9 +42,7 @@ func TestMaintainPeerConnection_CleanupIdentityChecked(t *testing.T) {
 	s.peerSessionsMx.Unlock()
 	require.Same(t, inbound, cur, "inbound announce must take the map slot")
 
-	// The outbound goroutine now unwinds (its link closed) and runs its
-	// cleanup. Identity-checked: it must NOT evict the live inbound
-	// successor.
+	// The outbound cleanup must not evict the live inbound successor.
 	peerCleanupDelete(s, peerPK, outbound)
 
 	s.peerSessionsMx.Lock()
@@ -73,9 +60,8 @@ func TestMaintainPeerConnection_CleanupIdentityChecked(t *testing.T) {
 	require.False(t, ok, "owning session may delete its own entry")
 }
 
-// TestMaintainPeerConnection_CleanupNoSuccessor confirms the common
-// case still works: with no replacement, the outbound cleanup deletes
-// its own entry.
+// TestMaintainPeerConnection_CleanupNoSuccessor checks that with no replacement the cleanup
+// deletes its own entry.
 func TestMaintainPeerConnection_CleanupNoSuccessor(t *testing.T) {
 	s := newTestServer(t)
 	peerPK, _ := cipher.GenerateKeyPair()

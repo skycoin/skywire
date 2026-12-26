@@ -14,11 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyquic"
 )
 
-// TestQUICServerALPNs pins the ALPN contract of a dmsg-over-QUIC server: it
-// accepts the dmsg id (what clients offer now) and the transport id (what
-// clients built before the split still offer for dmsg), and refuses anything
-// else at the handshake. The refusal is what lets a client dialing a socket
-// with no dmsg server behind it fall back to TCP at once.
+// TestQUICServerALPNs checks that the server accepts the dmsg and old transport ALPNs and
+// refuses others, so clients fall back to TCP at once.
 func TestQUICServerALPNs(t *testing.T) {
 	dc := disc.NewMock(0)
 	pkSrv, skSrv := GenKeyPair(t, "server")

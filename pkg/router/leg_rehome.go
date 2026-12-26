@@ -1,25 +1,7 @@
 // Package router pkg/router/leg_rehome.go c2-net-routing
 //
-// Leg RE-HOME: an ACTIVE route group adopts the already-built route chain of a
-// STANDBY route group as one of its packet-level mux legs, in place, with no
-// setup-node dial.
-//
-// The chain's intermediate rules are pure routeID -> (routeID, transport)
-// switches and carry no descriptor (routing.IntermediaryForwardRule), so they
-// never learn the chain changed hands. What binds a chain to one route group is
-// its single ConsumeRule at each edge, whose descriptor selects the group
-// (router_packet.go: desc := rule.RouteDescriptor() -> r.rgsNs[desc]). Re-home
-// REWRITES that one rule at each edge — same key route ID, new descriptor — and
-// moves the leg object (its transport, its two rules, its recorded hops) into
-// the target group's mux. The standby group is then legless and closes.
-//
-// This is the incremental half of the shared-trunk end state in
-// docs/design/shared-warm-route-pool.md Phase 3: one chain still terminates in
-// one consume rule, it just changes owner, so no demux is needed at the exit.
-// It takes the capability bit that doc reserved — routing.CapLegRehome.
-//
-// See docs/design/leg-rehome.md for the packet, both sequences and the
-// in-flight-frame rules.
+// Leg re-home (CapLegRehome) moves a standby group's chain into an active group by rewriting
+// each edge's ConsumeRule, with no setup dial. See docs/design/leg-rehome.md.
 package router
 
 import (
@@ -38,27 +20,20 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// ErrRehomeUnsupported is returned when a chain cannot be re-homed in place:
-// the peer did not advertise CapLegRehome, or a group involved has no mux. The
-// caller's fallback is to spend the pooled tunnel the DIAL-based way — a
-// pool-sourced leg through the setup node, reusing the pool's route plan and
-// warm transport (see poolSourcedLegFallback).
+// ErrRehomeUnsupported means the chain cannot move in place (no CapLegRehome or no mux). The
+// caller falls back to poolSourcedLegFallback.
 var ErrRehomeUnsupported = errors.New("leg re-home unsupported (peer did not negotiate CapLegRehome)")
 
-// ErrRehomeNoAck is the exit not answering a re-home request in time or
-// refusing it: both groups are left intact, so the caller may fall back to
-// dialing the leg on the pool's plan instead of giving up on the take.
+// ErrRehomeNoAck means the exit refused or did not answer. Both groups are intact, so the
+// caller may dial the leg instead.
 var ErrRehomeNoAck = errors.New("re-home not acknowledged")
 
-// legRehomeAckTimeout bounds the wait for the exit's ack (leg.rehome_ack_timeout).
-// A re-home is two visors rewriting one rule each; if the ack does not come
-// back within a few route RTTs the request is abandoned and BOTH groups are
-// left exactly as they were — never half-moved.
+// legRehomeAckTimeout bounds the wait for the exit's ack. On timeout both groups are left
+// unchanged.
 func legRehomeAckTimeout() time.Duration { return routersettings.LegRehomeAckTimeout.Duration() }
 
-// legRehomeHost is the narrow view of the router a route group needs to service
-// an inbound re-home: the request arrives on THIS group's chain but names a
-// DIFFERENT group by descriptor, and only the router holds the descriptor map.
+// legRehomeHost is what a group needs from the router for an inbound re-home, since only the
+// router holds the descriptor map.
 type legRehomeHost interface {
 	rehomeGroupFor(desc routing.RouteDescriptor) *RouteGroup
 }
@@ -77,15 +52,11 @@ func (r *router) rehomeGroupFor(desc routing.RouteDescriptor) *RouteGroup {
 	return nil
 }
 
-// rehomeWaiters parks the initiator's in-flight re-home requests by nonce. It
-// is package-scoped rather than a router field because the key is a 64-bit
-// crypto-random nonce minted per request and dropped on completion — two
-// routers in one process cannot collide, and nothing survives the call.
+// rehomeWaiters holds in-flight requests by random 64-bit nonce, so a package-wide map
+// cannot collide between routers.
 var rehomeWaiters sync.Map // uint64 -> chan byte
 
-// rehomeLeg is one chain detached from a group and not yet attached to another:
-// its two edge rules, the first-hop transport it rides, and the forward path it
-// was dialed with (so the adopting group keeps reporting real hops for it).
+// rehomeLeg is a detached chain: its two edge rules, first-hop transport and forward path.
 type rehomeLeg struct {
 	fwd  routing.Rule
 	rvs  routing.Rule
@@ -93,13 +64,8 @@ type rehomeLeg struct {
 	hops []routing.Hop
 }
 
-// RehomeStandbyLeg moves the whole built chain of the STANDBY group `standby`
-// into the ACTIVE group `target` as one more mux leg, with no setup-node dial.
-// Implements the initiator half of docs/design/leg-rehome.md.
-//
-// On any refusal — an unsupported peer, a target that already holds the chain's
-// transport, a timeout — both groups are left untouched and an error is
-// returned; the caller then spends the pooled tunnel the dial-based way.
+// RehomeStandbyLeg moves the standby group's chain into target as a mux leg. On any refusal
+// or timeout both are left untouched. See docs/design/leg-rehome.md.
 func (r *router) RehomeStandbyLeg(target, standby routing.RouteDescriptor) error {
 	if target == standby {
 		return errors.New("a group cannot re-home its own chain")
@@ -115,9 +81,8 @@ func (r *router) RehomeStandbyLeg(target, standby routing.RouteDescriptor) error
 	return rehomeChain(nrgTarget.rg, nrgStandby.rg)
 }
 
-// rehomeChain is the initiator sequence on two live groups, with the router's
-// descriptor lookup already done. Split out so the emulated testbed can drive
-// the real sequence against two route groups without a router.
+// rehomeChain is the initiator sequence on two live groups, separate so the testbed can
+// drive it without a router.
 func rehomeChain(g, s *RouteGroup) error {
 	if g.farEndPK() != s.farEndPK() {
 		return fmt.Errorf("the two groups do not share a peer (%s vs %s)", g.farEndPK(), s.farEndPK())
@@ -126,9 +91,7 @@ func rehomeChain(g, s *RouteGroup) error {
 		return g.poolSourcedLegFallback(s)
 	}
 
-	// A standby tunnel is one chain. Moving a multi-leg group leg by leg is a
-	// different operation (and would leave the app's session alive on the rest),
-	// so it is refused rather than half-done.
+	// A standby tunnel is one chain. A multi-leg group is refused rather than half moved.
 	s.mu.Lock()
 	legs := len(s.legs)
 	var fwd routing.Rule
@@ -150,11 +113,8 @@ func rehomeChain(g, s *RouteGroup) error {
 	}
 	wait := legAckExpect(nonce)
 
-	// The request rides IN-BAND (mux_control_frame.go): a mux control frame
-	// inside a DataPacket, which every relay forwards by route ID whatever
-	// build it runs. The raw LegRehomePacket is only ever answered now, never
-	// sent — a relay that does not know the type drops it, which is what made
-	// every transited re-home time out.
+	// The request goes in-band in a DataPacket, since relays drop a LegRehomePacket type they do
+	// not know. The raw packet is now only answered.
 	chain := &rehomeLeg{fwd: fwd, tp: tp}
 	if err := s.writeLegControl(chain, nonce, g.desc.SrcPort(), g.desc.DstPort(), 0, legControlInBand); err != nil {
 		wait.cancel()
@@ -169,11 +129,7 @@ func rehomeChain(g, s *RouteGroup) error {
 	})
 	if !answered {
 		globalMuxCounters.legRehomesFailed.Add(1)
-		// Name the chain the request went out on, the FAR end it was addressed
-		// to and the first hop it left on. A re-home that is never acked is
-		// otherwise silent, and the one thing that tells the two live failure
-		// modes apart — an exit that refused vs a hop that never relayed the
-		// frame — is which visor is at each end of the chain.
+		// Log the far end and first hop, to tell a refusing exit from a hop that never relayed.
 		far := s.farEndPK()
 		s.logger.WithField("tp_id", tp.Entry.ID).
 			WithField("far_end", far.String()).
@@ -206,10 +162,7 @@ func rehomeFinish(g, s *RouteGroup, tp *transport.ManagedTransport, nonce uint64
 		return err
 	}
 
-	// Commit: sent through the TARGET group's rules, so it lands on the exit's
-	// rewritten consume rule and promotes the leg it parked in standby. Sealed
-	// by the target group's mux for the same reason — that is the group the
-	// chain belongs to at the exit by now.
+	// Commit goes through the target group's rules and mux, which own the chain at the exit now.
 	if err := g.writeLegControl(leg, nonce, g.desc.SrcPort(), g.desc.DstPort(),
 		routing.LegRehomeCommit, legControlInBand); err != nil {
 		g.logger.WithError(err).Warnf("Re-home: failed to send the commit for leg %d", idx)
@@ -220,9 +173,7 @@ func rehomeFinish(g, s *RouteGroup, tp *transport.ManagedTransport, nonce uint64
 			s.logger.WithError(err).Debug("Re-home: closing the consumed standby group")
 		}
 	}()
-	// The chain that moved, named the way the no-ack line names it, so a
-	// per-attempt audit does not have to reach for the counters: which
-	// transport it left on and whether that transport IS the far end.
+	// Name the moved chain's transport and whether it is direct, for per-attempt audit.
 	peer := g.farEndPK()
 	g.logger.WithField("first_hop", tp.Remote().String()).
 		WithField("direct", tp.Remote() == peer).
@@ -232,23 +183,16 @@ func rehomeFinish(g, s *RouteGroup, tp *transport.ManagedTransport, nonce uint64
 	return nil
 }
 
-// poolSourcedLegFallback is the call site for the DIAL-based way of spending a
-// pooled tunnel when its chain cannot be moved in place — an exit that never
-// negotiated CapLegRehome. The replacement is a leg dialed through the setup
-// node reusing the pool's route plan and its already-warm transport, which is
-// built separately; until it lands here, this reports that in-place re-home is
-// unavailable so a caller can branch on it rather than discovering a half-moved
-// chain.
+// poolSourcedLegFallback will dial a leg on the pool's plan when a chain cannot move in
+// place. Until built it only reports re-home as unavailable.
 func (rg *RouteGroup) poolSourcedLegFallback(standby *RouteGroup) error {
 	rg.logger.Debugf("Re-home unavailable for the chain of :%d; it has to be spent by dialing a pool-sourced leg",
 		standby.desc.DstPort())
 	return ErrRehomeUnsupported
 }
 
-// handleLegRehomePacket services every phase of a re-home on the group the
-// packet's chain currently belongs to. Never errors on a malformed or
-// unexpected packet: a re-home that cannot be carried out leaves both groups
-// untouched, which is the same outcome as dropping it.
+// handleLegRehomePacket handles every re-home phase. It never errors, since a bad packet
+// just leaves both groups untouched.
 func (rg *RouteGroup) handleLegRehomePacket(packet routing.Packet) error {
 	nonce, srcPort, dstPort, flags, ok := packet.LegRehomeFields()
 	if !ok {
@@ -260,10 +204,8 @@ func (rg *RouteGroup) handleLegRehomePacket(packet routing.Packet) error {
 	return nil
 }
 
-// dispatchLegControl is the phase switch both dialects share: the same fields,
-// the same state machine, the same counters, whether the message arrived as an
-// in-band mux control frame or as a raw LegRehomePacket. dialect says how any
-// answer must be sent back.
+// dispatchLegControl is the phase switch for both the in-band and raw dialects. dialect says
+// how to send the answer.
 func (rg *RouteGroup) dispatchLegControl(routeID routing.RouteID, nonce uint64,
 	srcPort, dstPort routing.Port, flags byte, dialect legControlDialect) {
 	switch {
@@ -285,20 +227,8 @@ func (rg *RouteGroup) dispatchLegControl(routeID routing.RouteID, nonce uint64,
 	}
 }
 
-// farEndPK is the OTHER end of this group's descriptor — the visor its chains
-// reach, never this one.
-//
-// The setup node hands EACH edge the descriptor that points AT that edge —
-// initEdge carries the REVERSED descriptor and respEdge the forward one
-// (setupnode.go) — so Dst is THIS visor on both sides, which is why LocalAddr
-// is desc.Dst() and RemoteAddr is desc.Src() (route_group.go). Branching on
-// initiator and returning Dst therefore printed the LOCAL visor's own public
-// key as the far end of every DIALED group, which is what the re-home and
-// split no-ack messages were reporting.
-//
-// Decided by comparing against the local key rather than by orientation, so a
-// descriptor built either way round still names the peer; a group with no
-// noise config (the emulated testbed) keeps the descriptor's Src.
+// farEndPK returns the peer's key. Compare with the local key, since each edge's descriptor
+// points at itself (Dst is local). Without noise config it uses Src.
 func (rg *RouteGroup) farEndPK() cipher.PubKey {
 	if local := rg.localPK; !local.Null() {
 		if rg.desc.SrcPK() != local {
@@ -330,9 +260,8 @@ func (rg *RouteGroup) acceptRehome(routeID routing.RouteID, nonce uint64, srcPor
 		leg, err = rg.detachLegForRehome(id, reason)
 	}
 	if err == nil {
-		// Adopted in STANDBY: this side is the bulk sender on a download, and it
-		// must not stripe onto the chain before the initiator has rewritten its
-		// own consume rule. The commit promotes it.
+		// Adopt in standby, so we do not stripe onto the chain before the initiator rewrites its
+		// rule. The commit promotes it.
 		_, err = target.adoptRehomedLeg(leg, reason, true)
 	}
 	if err != nil {
@@ -343,12 +272,8 @@ func (rg *RouteGroup) acceptRehome(routeID routing.RouteID, nonce uint64, srcPor
 		}
 		return
 	}
-	// The ack is sealed by THIS group, not by the target the chain has just
-	// joined here: the initiator has not rewritten its own consume rule yet, so
-	// when the ack lands the chain is still the standby group's there, and an
-	// in-band frame is opened with the per-frame key of the group that owns it
-	// at the receiver. It rides the chain either way — the rewrite leaves the
-	// next-hop route ID alone.
+	// This group seals the ack, not the target, since the initiator has not moved the chain yet
+	// and opens it with this group's key.
 	rg.replyRehomeOn(leg, nonce, srcPort, dstPort, routing.LegRehomeAck, dialect)
 	rg.noteTunnelConsumed(dstPort)
 	go func() {
@@ -358,9 +283,8 @@ func (rg *RouteGroup) acceptRehome(routeID routing.RouteID, nonce uint64, srcPor
 	}()
 }
 
-// commitRehomedLeg promotes a leg this group adopted in standby: the initiator
-// has rewritten its own consume rule, so the chain now carries this group's
-// sequence space in both directions.
+// commitRehomedLeg promotes a leg adopted in standby, once the initiator has rewritten its
+// consume rule.
 func (rg *RouteGroup) commitRehomedLeg(routeID routing.RouteID) {
 	if rg.mux == nil {
 		return
@@ -382,9 +306,8 @@ func (rg *RouteGroup) commitRehomedLeg(routeID routing.RouteID) {
 	rg.signalServiceWake()
 }
 
-// rehomeTarget resolves the group the initiator named. The ports are the
-// SENDER's, so they are mirrored onto this chain's own PK pair — which is what
-// confines a re-home to two groups already joining the same two visors.
+// rehomeTarget mirrors the sender's ports onto this chain's PK pair, so a re-home stays
+// between the same two visors.
 func (rg *RouteGroup) rehomeTarget(srcPort, dstPort routing.Port) (*RouteGroup, error) {
 	if rg.mux == nil || !rg.mux.legRehomeEnabled {
 		return nil, ErrRehomeUnsupported
@@ -409,9 +332,7 @@ func (rg *RouteGroup) rehomeTarget(srcPort, dstPort routing.Port) (*RouteGroup, 
 	return target, nil
 }
 
-// replyRehomeOn answers over a detached (or still-held) leg. The chain's
-// next-hop route ID toward the initiator is unchanged by the rewrite, so the
-// reply rides the same rule either way.
+// replyRehomeOn answers over a leg. The next-hop route ID is unchanged by the rewrite.
 func (rg *RouteGroup) replyRehomeOn(leg *rehomeLeg, nonce uint64, srcPort, dstPort routing.Port, flags byte,
 	dialect legControlDialect) {
 	if err := rg.writeLegControl(leg, nonce, srcPort, dstPort, flags, dialect); err != nil {
@@ -448,9 +369,8 @@ func (rg *RouteGroup) legChainByConsumeRule(routeID routing.RouteID) (uuid.UUID,
 	return rg.legs[idx].tp.Entry.ID, &rehomeLeg{fwd: rg.legs[idx].fwd, tp: rg.legs[idx].tp}
 }
 
-// detachLegForRehome takes the leg on transport id out of this group WITHOUT
-// deleting its rules — they are about to be rewritten and handed to another
-// group. The counterpart of pruneLegByConsumeRule, which deletes them.
+// detachLegForRehome removes the leg without deleting its rules, which are about to be
+// rewritten for another group.
 func (rg *RouteGroup) detachLegForRehome(id uuid.UUID, reason string) (*rehomeLeg, error) {
 	rg.mu.Lock()
 	idx := rg.legIndexLocked(id)
@@ -473,9 +393,8 @@ func (rg *RouteGroup) detachLegForRehome(id uuid.UUID, reason string) (*rehomeLe
 	return leg, nil
 }
 
-// adoptRehomedLeg rewrites a detached chain's two edge rules to this group's
-// descriptor, saves them (SaveRule replaces by key route ID, so the chain keeps
-// its reserved IDs at every hop), and appends the leg.
+// adoptRehomedLeg re-points both edge rules to this group's descriptor, saves them under the
+// same route IDs and appends the leg.
 func (rg *RouteGroup) adoptRehomedLeg(leg *rehomeLeg, reason string, standby bool) (int, error) {
 	if leg == nil {
 		return -1, errors.New("no leg to adopt")
@@ -521,10 +440,8 @@ func (rg *RouteGroup) adoptRehomedLeg(leg *rehomeLeg, reason string, standby boo
 	return idx, nil
 }
 
-// noteTunnelConsumed records that this group was SPENT, not lost: its chain
-// became a leg of the group on port `into`. The app that owns the tunnel reads
-// this to drop it from its pool without treating it as a death (which re-arms
-// the redial backoff and the pool fill — a storm for a tunnel nobody lost).
+// noteTunnelConsumed records that the chain moved to port into, so the app does not treat it
+// as a death and start a redial storm.
 func (rg *RouteGroup) noteTunnelConsumed(into routing.Port) {
 	rg.noteMuxEvent(MuxEvent{
 		Event: MuxEventTunnelConsumed, By: MuxByOperator, LegIndex: -1, Legs: 0,
@@ -532,10 +449,8 @@ func (rg *RouteGroup) noteTunnelConsumed(into routing.Port) {
 	})
 }
 
-// rehomeConsumeRule returns the chain's consume rule re-pointed at desc: the
-// SAME key route ID (the chain's reserved inbound ID is what must not change)
-// with a new descriptor, so the edge dispatch hands the chain's packets to the
-// adopting group.
+// rehomeConsumeRule returns the consume rule with desc and the same key route ID, which must
+// not change.
 func rehomeConsumeRule(old routing.Rule, desc routing.RouteDescriptor) (routing.Rule, error) {
 	if old == nil || old.Type() != routing.RuleReverse {
 		return nil, errors.New("re-home expects a consume (reverse) rule")
@@ -544,10 +459,8 @@ func rehomeConsumeRule(old routing.Rule, desc routing.RouteDescriptor) (routing.
 		desc.SrcPK(), desc.DstPK(), desc.SrcPort(), desc.DstPort()), nil
 }
 
-// rehomeForwardRule returns the chain's forward rule re-pointed at desc. Its
-// next-hop route ID and transport are the chain itself and are preserved
-// exactly; only the descriptor it reports changes, so `visor state` and the
-// rules table stop attributing the chain to the group that gave it up.
+// rehomeForwardRule returns the forward rule with desc, keeping next-hop ID and transport,
+// so the rules table shows the new owner.
 func rehomeForwardRule(old routing.Rule, desc routing.RouteDescriptor) (routing.Rule, error) {
 	if old == nil || old.Type() != routing.RuleForward {
 		return nil, errors.New("re-home expects a forward rule")

@@ -12,9 +12,8 @@ type cxoServersClient struct {
 	servers ServersFunc
 }
 
-// NewCXOServersClient fronts primary's AllServers with servers, such as a
-// subscription to dmsg discovery's feed. Everything else, and AllServers when
-// servers has no answer, goes to primary.
+// NewCXOServersClient answers AllServers from servers and uses primary for everything else,
+// including when servers has no answer.
 func NewCXOServersClient(primary APIClient, servers ServersFunc) APIClient {
 	if servers == nil {
 		return primary

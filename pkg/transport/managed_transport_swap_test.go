@@ -12,10 +12,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// A peer that re-dials lands on the same deterministic transport id, and
-// setTransport swaps the underlying conn under the live ManagedTransport. The
-// old conn's close surfaces in readLoop as a read error; it must NOT close the
-// transport (and with it the just-installed conn) — the loop reads on.
+// A re-dial swaps the conn under a live transport. The old conn's read error must not close
+// the transport.
 func TestReadLoopSurvivesConnSwap(t *testing.T) {
 	tm := newTestManager(t)
 	remote := mustPK(t)

@@ -11,9 +11,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// storeAged puts one frame in the retx buffer, tagged with the leg it rode and
-// aged by age. Mirrors what the send path records (retxBuffer.Store + the
-// sentAt stamp) without needing a live group.
+// storeAged puts a frame in the retx buffer with its leg and age, as the send path would.
 func storeAged(m *routeMux, seq uint32, tp uuid.UUID, age time.Duration) {
 	m.retxBuf.Store(seq, []byte("frame"), tp)
 	m.retxBuf.mu.Lock()
@@ -21,18 +19,13 @@ func storeAged(m *routeMux, seq uint32, tp uuid.UUID, age time.Duration) {
 	m.retxBuf.mu.Unlock()
 }
 
-// TestSACKDefersFrameYoungerThanItsLegBasis is the duplicate-bytes regression:
-// two legs at 30 ms and 150 ms end-to-end with an even stripe, and a SACK that
-// names BOTH legs' in-flight frames as missing. The 150 ms leg's frame is
-// younger than that leg's own delay basis × the reorder margin, so it is still
-// in ordinary flight there and must not be resent (it is counted as deferred);
-// the 30 ms leg's frame of the same age is genuinely overdue and is.
+// TestSACKDefersFrameYoungerThanItsLegBasis checks a slow leg's young frame is deferred
+// while the fast leg's is resent.
 func TestSACKDefersFrameYoungerThanItsLegBasis(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("sack-leg-basis-test")
 	m := newRouteMux(log, true)
-	// Both legs leave over a near first hop, so the group-wide basis reads fast
-	// for both (this is the measured shape: the near edge tells you nothing
-	// about the route). The group threshold lands on its 60 ms floor.
+	// Near first hops make the group basis read fast for both, so its threshold is the 60 ms
+	// floor.
 	setLegRTTs(m, []float64{30, 30})
 	fast, slow := uuid.New(), uuid.New()
 	m.setLegE2ERTT(fast, 30)
@@ -50,9 +43,8 @@ func TestSACKDefersFrameYoungerThanItsLegBasis(t *testing.T) {
 		"the slow leg's in-flight frame is counted as deferred, not retransmitted")
 }
 
-// TestSACKRetransmitsOncePastLegBasis is the other half: the same frame, once
-// it has aged past its own leg's basis, IS retransmitted — the deferral delays
-// loss recovery by the leg's own delay, it does not disable it.
+// TestSACKRetransmitsOncePastLegBasis checks deferral only delays recovery, and the frame
+// is resent once it ages.
 func TestSACKRetransmitsOncePastLegBasis(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("sack-leg-basis-test")
 	m := newRouteMux(log, true)
@@ -66,12 +58,8 @@ func TestSACKRetransmitsOncePastLegBasis(t *testing.T) {
 	require.Zero(t, m.retxDeferredYoung.Load())
 }
 
-// TestQueueDeepLegWaitsBasisPlusMargin pins the clamp that produced the storm:
-// a leg whose measured delay is past rackCeilDefault used to have its wait pulled back
-// to exactly one basis — the MEAN of its delay distribution — so every frame
-// slower than that mean was resent while in flight (the 14.6 MB-on-the-wire
-// 10 MB upload). The wait is now the basis PLUS the reorder margin in that
-// range too.
+// TestQueueDeepLegWaitsBasisPlusMargin checks a leg past rackCeilDefault waits basis plus
+// margin, not the mean.
 func TestQueueDeepLegWaitsBasisPlusMargin(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("sack-leg-basis-test")
 	m := newRouteMux(log, true)
@@ -89,9 +77,7 @@ func TestQueueDeepLegWaitsBasisPlusMargin(t *testing.T) {
 	require.Equal(t, uint64(1), m.retxDeferredYoung.Load())
 }
 
-// TestSingleLegGroupJudgedByGroupThreshold is the no-change case: with one leg
-// the leg's basis is the group basis, so the group threshold governs exactly as
-// before and nothing is ever deferred.
+// TestSingleLegGroupJudgedByGroupThreshold checks that with one leg nothing is deferred.
 func TestSingleLegGroupJudgedByGroupThreshold(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("sack-leg-basis-test")
 	m := newRouteMux(log, true)

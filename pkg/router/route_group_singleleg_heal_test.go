@@ -32,12 +32,8 @@ func TestSoleLegExcludeHops(t *testing.T) {
 	require.Equal(t, []string{mid.String()}, excl, "exclude the sole leg's intermediate, not the destination")
 }
 
-// TestLegLivenessSwapsSoleBlackHoledLeg is the regression for the terminal wedge:
-// a route group degraded to a SINGLE black-holing leg (classically a deceptively-
-// low-latency LAN short-circuit that self-heal's target<=1 bail never replaces)
-// must dial a disjoint replacement and swap the dead leg out — never sit at one
-// dead leg delivering zero forever. Before the fix legLivenessServiceFn returned
-// early for <2 legs, so the sole leg was never even probed.
+// TestLegLivenessSwapsSoleBlackHoledLeg checks a sole black-holing leg is probed and swapped
+// for a disjoint replacement.
 func TestLegLivenessSwapsSoleBlackHoledLeg(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 1)
 	deadID := mts[0].Entry.ID
@@ -80,9 +76,8 @@ func TestLegLivenessSwapsSoleBlackHoledLeg(t *testing.T) {
 		mu.Unlock()
 	}
 
-	// The sole leg never echoes; after legPongMissThresholdDefault cycles it is declared
-	// black-holing and the swap fires. Keep the replacement (once present) echoing
-	// so it is not itself re-declared dead.
+	// The sole leg never echoes, so the swap fires after the threshold. Keep the replacement
+	// echoing so it is not declared dead too.
 	for range legPongMissThresholdDefault + 3 {
 		mu.Lock()
 		r := replID
@@ -108,9 +103,8 @@ func TestLegLivenessSwapsSoleBlackHoledLeg(t *testing.T) {
 	require.Equal(t, []string{mid.String()}, gotExcl, "the replacement must exclude the dead leg's intermediate")
 }
 
-// TestLegLivenessSoleLegKeepsAliveWhenEchoing verifies the new single-leg probing
-// does NOT churn a healthy lone leg: a sole leg that keeps echoing is never
-// swapped, and no replacement is dialed.
+// TestLegLivenessSoleLegKeepsAliveWhenEchoing checks an echoing lone leg is never swapped
+// and no replacement is dialed.
 func TestLegLivenessSoleLegKeepsAliveWhenEchoing(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 1)
 	keep := mts[0].Entry.ID

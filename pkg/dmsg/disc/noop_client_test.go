@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestNewHTTP_EmptyAddress_NoOp verifies that an empty discovery address yields
-// a no-op client: server-list lookups return empty without error (so the dmsg
-// serve-loop doesn't spin on an invalid host), and entry lookups fail cleanly.
+// TestNewHTTP_EmptyAddress_NoOp checks that an empty address gives empty server lists and
+// failing entry lookups.
 func TestNewHTTP_EmptyAddress_NoOp(t *testing.T) {
 	c := NewHTTP("", nil, logging.MustGetLogger("disc-test"))
 	_, ok := c.(noDiscoveryClient)

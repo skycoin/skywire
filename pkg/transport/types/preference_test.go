@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// TestDefaultPreferenceOrder pins the built-in priority order and confirms QUIC
-// (previously absent → sorted below DMSG) now ranks above SUDPH, and every direct
-// type outranks DMSG.
+// TestDefaultPreferenceOrder pins the default order, with QUIC above SUDPH and every direct
+// type above DMSG.
 func TestDefaultPreferenceOrder(t *testing.T) {
 	SetPreferenceOrder(nil) // ensure the built-in default is active
 
@@ -98,9 +97,8 @@ func TestWSWTLegacyAlias(t *testing.T) {
 	}
 }
 
-// TestPreferredOrder covers the helper the transport-CREATION paths use to
-// decide which type to dial first: default order, a configured override
-// (the phone's "dmsg primary"), and non-mutation of the caller's slice.
+// TestPreferredOrder checks default order, a configured override and that the input is not
+// mutated.
 func TestPreferredOrder(t *testing.T) {
 	SetPreferenceOrder(nil)
 
@@ -121,9 +119,8 @@ func TestPreferredOrder(t *testing.T) {
 	}
 }
 
-// TestPreferenceOrderReadback confirms the getter answers the active order —
-// the default when none was set, and the override afterwards — since the
-// router-settings API reports it to callers as "what is in force".
+// TestPreferenceOrderReadback checks that the getter returns the active order, which the
+// router-settings API reports.
 func TestPreferenceOrderReadback(t *testing.T) {
 	SetPreferenceOrder(nil)
 	if got := PreferenceOrder(); len(got) != len(defaultPreference) || got[0] != STCPR {

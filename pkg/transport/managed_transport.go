@@ -26,15 +26,8 @@ import (
 )
 
 const (
-	// logWriteInterval is how often the per-transport in-memory log
-	// entry is flushed to the manager's LogStore. The log store is
-	// in-memory (a simple map) so the flush is cheap, but at 460+
-	// transports on a hub visor a 3-second per-transport tick
-	// dominates runtime-scheduler CPU even when traffic is idle —
-	// most ticks are no-ops because logMod() reports nothing changed.
-	// 15s gives the same effective freshness for the survey/RPC
-	// consumers that read these entries while cutting wakeup pressure
-	// 5x.
+	// logWriteInterval is how often a transport's log entry is flushed. A short tick dominated
+	// scheduler CPU on hubs with hundreds of transports.
 	logWriteInterval = time.Second * 15
 )
 
@@ -64,15 +57,12 @@ type ManagedTransportConfig struct {
 	// ConnReplaced is called before a new connection takes the place of one that
 	// was in use. It must not block.
 	ConnReplaced func(id uuid.UUID)
-	// Initiator records whether this visor originated the transport (dialed
-	// out) rather than accepting an inbound dial. Used only for reporting
-	// (outgoing vs incoming counts); the transport itself is bidirectional.
+	// Initiator records that this visor dialed the transport. It is only used for reporting.
 	Initiator bool
 }
 
-// ManagedTransport manages a direct line of communication between two visor nodes.
-// There is a single underlying transport between two edges.
-// Initial dialing can be requested by either edge of the transport.
+// ManagedTransport manages the single transport between two edges. Either edge may request the
+// initial dial.
 type ManagedTransport struct {
 	log *logging.Logger
 
@@ -102,18 +92,8 @@ type ManagedTransport struct {
 	// checkpoints the peer's can be matched against (stream_digest.go).
 	sendDig streamDigest
 	recvDig streamDigest
-	// writeSem serializes writers against each other on the underlying conn, so
-	// a packet reaches the wire as one frame. It is deliberately NOT
-	// transportMx: readPacket takes that one on every read, and holding it
-	// across an underlying write serialized every read behind every write.
-	// Never taken while transportMx is held.
-	//
-	// A channel rather than a sync.Mutex because the acquisition must be
-	// CANCELLABLE: the holder can be parked on a wedged conn for its whole
-	// write deadline, and a caller with a shorter deadline of its own (the
-	// transit writer's forward.write_timeout) must be able to give up on the
-	// queue instead of inheriting the holder's. Lazily made — &ManagedTransport{}
-	// literals exist in tests — via writeSlot.
+	// writeSem (via writeSlot) serializes writers. It is a cancellable channel apart from
+	// transportMx, which reads take, and is never taken while transportMx is held.
 	semOnce  sync.Once
 	writeSem chan struct{}
 
@@ -134,25 +114,20 @@ type ManagedTransport struct {
 
 	latencyStats LatencyStats
 	latencyMx    sync.RWMutex
-	// latencySeq counts accepted latency samples. ProbeLatency watches it to
-	// tell "the pong for MY ping landed" from "the record is still the stale one
-	// I read a moment ago", without threading per-ping in-flight state through
-	// handleTransportPong.
+	// latencySeq counts accepted latency samples, so ProbeLatency can tell its own pong from a
+	// stale record.
 	latencySeq atomic.Uint64
 
-	// Passive throughput estimate: the peak goodput this transport has been
-	// OBSERVED to carry (real traffic, no active probe → zero overhead). Guarded
-	// by throughputMx; last* hold the previous sample for the delta.
+	// Passive peak goodput observed, with no probing. throughputMx guards it, and last* hold the
+	// previous sample.
 	throughputBps     float64
 	throughputMx      sync.RWMutex
 	lastBwSampleNanos int64
 	lastBwSampleSent  uint64
 	lastBwSampleRecv  uint64
 
-	// Active packet-pair bandwidth probe (phase 2). bwProbeID is the last train
-	// we sent; bwLastProbeNanos gates re-probing. The bwRecv* fields track the
-	// train currently being RECEIVED (one at a time), guarded by bwRecvMx, to
-	// compute receive-side inter-arrival dispersion.
+	// Active packet-pair probe. bwProbeID is the last train sent, and bwRecv* (under bwRecvMx)
+	// track the one being received.
 	bwProbeID        atomic.Uint32
 	bwLastProbeNanos atomic.Int64
 	bwRecvMx         sync.Mutex
@@ -161,43 +136,20 @@ type ManagedTransport struct {
 	bwRecvLastNanos  int64
 	bwRecvCount      int
 
-	// pingReadyAtNanos is the Unix-nanos timestamp captured on the
-	// first tickPing call after the transport reaches the ready state
-	// (mt.transport != nil). Zero means not-yet-ready. Used by
-	// tickPing to schedule the one-time first ping and to gate the
-	// fallback grace period without needing a per-transport timer
-	// goroutine. atomic so the manager's central maintenance loop can
-	// touch it lock-free.
+	// pingReadyAtNanos is when tickPing first saw the transport ready (0 if not). It schedules
+	// the first ping and gates the fallback grace period.
 	pingReadyAtNanos atomic.Int64
 
-	// pongSeen is set true on the first transport pong ever received on
-	// this transport, ARMING the half-open-link detector. Until a peer
-	// has answered at least one ping we never close on missed pongs —
-	// older visors that don't implement transport ping/pong would
-	// otherwise be falsely reaped, severing working links to them.
+	// pongSeen arms half-open detection on the first pong. Peers without ping/pong must never be
+	// closed for missed pongs.
 	pongSeen atomic.Bool
 	pinging  atomic.Bool // a maintenance ping is on its way
-	// missedPongs counts pings sent with no intervening pong. Reset to 0
-	// on every pong received and whenever the underlying transport is
-	// (re)set. Once pongSeen is true and this reaches pongMissThreshold,
-	// the far end has gone silent (a half-open link the OS hasn't torn
-	// down) — the transport is closed + deregistered so it stops being
-	// re-registered and routed through. This is what makes a dead edge's
-	// transports actually expire from TPD instead of being kept alive by
-	// the still-live edge's re-registration.
+	// missedPongs counts unanswered pings, reset by a pong or a new conn. At pongMissThreshold
+	// with pongSeen, the transport is closed and deregistered.
 	missedPongs atomic.Int64
 
-	// lastRecvNanos is the time (UnixNano) the readLoop last received ANY packet
-	// (a pong, the peer's own ping, or route data). Stamped at Serve start and
-	// updated on every read. It is the liveness signal for the UNARMED case the
-	// pongSeen guard above skips: a live peer always sends its own 60s maintenance
-	// pings (so we receive *something*), while a peer that has gone away — e.g. a
-	// browser-visor tab that closed UNCLEANLY, leaving a half-open WS with no
-	// FIN/RST — sends nothing. A transport that never armed AND has received
-	// nothing for unarmedSilenceThreshold is a dead half-open link; close it.
-	// Without this, such transports accumulated on a hub visor (the PWA host that
-	// browser visors dial into) until the OS eventually tore the socket down —
-	// hundreds of them, driving the scheduler/timer load.
+	// lastRecvNanos is when readLoop last received any packet. It detects dead half-open links
+	// that never armed pongSeen.
 	lastRecvNanos atomic.Int64
 
 	// Used only by the readLoop goroutine in readPacket.
@@ -205,26 +157,14 @@ type ManagedTransport struct {
 	readDeadlineTp network.Transport
 	readDeadlineAt time.Time
 
-	// pingWriteFails counts consecutive transport-ping WRITES that
-	// errored (e.g. i/o timeout to a peer that vanished). Reset to 0 on
-	// any successful write and whenever the underlying transport is
-	// (re)set. This closes the reaper gap the two counters above miss:
-	// an ASYMMETRIC half-open link where the peer still sends us data
-	// (so the readLoop's read deadline never fires and lastRecvNanos
-	// stays fresh — unarmed-silence never triggers) but our writes to it
-	// fail. Because our pings never reach the peer, it never pongs, so
-	// pongSeen stays false and the missedPongs half-open detector never
-	// arms either. Such a transport cannot carry a route (writes fail)
-	// yet was never reaped — on a public hub these pile up in the
-	// thousands and get re-published to TPD every cycle. Once writes
-	// have failed pongMissThreshold consecutive ticks the link is closed.
+	// pingWriteFails counts consecutive failed ping writes, to close links that still receive but
+	// cannot send, which the other two checks miss.
 	pingWriteFails atomic.Int64
 	// pongPending is set while a pong waits for the write slot.
 	pongPending atomic.Bool
 
-	// malformedFrames counts received packets whose type byte is outside the
-	// known range: the peer's framing is off (a size field that did not match
-	// the bytes written). Logged with the header bytes; for `visor state`.
+	// malformedFrames counts packets with an unknown type byte, meaning the peer's framing is
+	// off. Shown in `visor state`.
 	malformedFrames atomic.Int64
 
 	// cascadeHandler handles cascade protocol packets (route ID 0).
@@ -242,10 +182,8 @@ type ManagedTransport struct {
 	visorRPCHandler func(p routing.Packet, mt *ManagedTransport)
 	// skynetFwdHandler handles skynet forward packets (route ID 0).
 	skynetFwdHandler func(p routing.Packet, mt *ManagedTransport)
-	// appDirectHandler handles direct skywire-network app dial packets
-	// (route ID 0). The mux at the other end is what lets app clients
-	// like skysocks-client / vpn-client reach app servers without going
-	// through a route-setup-mediated route group.
+	// appDirectHandler handles direct app dial packets (route ID 0), so app clients can reach
+	// servers without a route group.
 	appDirectHandler func(p routing.Packet, mt *ManagedTransport)
 }
 
@@ -303,27 +241,12 @@ func (mt *ManagedTransport) GetLatencyStats() LatencyStats {
 	return mt.latencyStats
 }
 
-// MaxReasonableRTTMs is the upper bound for an accepted latency sample.
-// handleTransportPong has no in-flight tracking, so a pong that finally
-// arrives ~30s after its ping (delayed packet, suspended host, NIC
-// queue stall) yields rttMs in the tens of seconds. Min/Avg shrug it
-// off but Max only ever grows, so a single bad sample pins the
-// transport's Max forever (or until the lat:<id> key TTLs out 35 days
-// later). Real intercontinental RTT plus heavy queueing is comfortably
-// under 5s; 30s is a generous floor for "obviously bogus".
-//
-// Exported so router-side latency producers (RouteGroup.MeasureLatency,
-// RouteGroup.handlePongPacket) can apply the same threshold.
+// MaxReasonableRTTMs bounds an accepted latency sample, since a very late pong would pin Max.
+// Router latency producers apply it too.
 const MaxReasonableRTTMs = 30_000.0
 
-// SetLatency sets the average inter-visor ping latency in milliseconds.
-// For backwards compatibility; prefer SetLatencyStats for full statistics.
-//
-// Samples outside (0, MaxReasonableRTTMs] are dropped:
-//   - rttMs <= 0 happens with ns-resolution timestamps on sub-µs loopback;
-//     a 0 there clobbers Avg and (via the `latencyMs < Min` branch) Min.
-//   - rttMs > MaxReasonableRTTMs happens when handleTransportPong receives
-//     a long-delayed pong; that 30+ second value would pin Max indefinitely.
+// SetLatency sets the average ping latency in ms, dropping samples outside (0,
+// MaxReasonableRTTMs]. Prefer SetLatencyStats.
 func (mt *ManagedTransport) SetLatency(latencyMs float64) {
 	if latencyMs <= 0 || latencyMs > MaxReasonableRTTMs {
 		return
@@ -340,27 +263,12 @@ func (mt *ManagedTransport) SetLatency(latencyMs float64) {
 	mt.latencySeq.Add(1)
 }
 
-// probeLatencyPoll is how often ProbeLatency re-reads the latency record while
-// waiting for its pong. Short enough that a LAN RTT is not rounded up into tens
-// of milliseconds of apparent latency, long enough to cost nothing.
+// probeLatencyPoll is how often ProbeLatency re-reads the record, short enough not to inflate
+// LAN RTTs.
 const probeLatencyPoll = 5 * time.Millisecond
 
-// ProbeLatency actively measures this transport's RTT: it sends one
-// transport-level ping and waits for the pong to land, bounded by ctx. It
-// returns the milliseconds the new sample recorded.
-//
-// Why it exists: the periodic ping (transportPingInterval) only samples a
-// transport that is READY, so a transport this visor holds but has never carried
-// traffic over can sit with no measurement at all — which is exactly the state a
-// multi-tunnel dial finds its candidate first hops in when it must choose one
-// (measured 2026-09-17: every candidate intermediate reported "unmeasured" at
-// dial time and the ranking had nothing to rank on). One round trip on demand
-// fills that gap.
-//
-// It returns the transport's existing sample immediately when it already has
-// one, so callers can probe a whole candidate set unconditionally. The error
-// path is "no measurement obtained" — ctx expired, or the transport is not
-// serving; callers treat that exactly as unmeasured, never as a dial failure.
+// ProbeLatency returns the RTT in ms, pinging once if there is no sample yet. An error means
+// unmeasured, never a dial failure.
 func (mt *ManagedTransport) ProbeLatency(ctx context.Context) (float64, error) {
 	if ms := mt.GetLatency(); ms > 0 {
 		return ms, nil
@@ -394,11 +302,8 @@ func (mt *ManagedTransport) ProbeLatency(ctx context.Context) (float64, error) {
 	}
 }
 
-// SetLatencyStats sets the full latency statistics. A snapshot with any
-// field outside (0, MaxReasonableRTTMs] is rejected wholesale: a partial
-// measurement (e.g. all five pings timed out except one that returned in
-// <1µs) would otherwise overwrite a previously good record with a zero
-// in min, and a stragglerpong on the upper end would pin Max forever.
+// SetLatencyStats sets the latency statistics, rejecting the whole snapshot if any field is
+// outside (0, MaxReasonableRTTMs].
 func (mt *ManagedTransport) SetLatencyStats(stats LatencyStats) {
 	if stats.Min <= 0 || stats.Max <= 0 || stats.Avg <= 0 {
 		return
@@ -423,17 +328,8 @@ func (mt *ManagedTransport) GetBandwidth() *BandwidthData {
 	}
 }
 
-// sampleThroughput folds the goodput achieved SINCE THE LAST SAMPLE into a
-// passive high-watermark capacity estimate. It only observes what real traffic
-// already did (cumulative byte counters) — it never sends anything — so it costs
-// zero bandwidth and never disrupts a live route. Idle intervals (no bytes) do
-// NOT lower the estimate: absence of traffic is not evidence of low capacity.
-// A transport carrying no traffic keeps its last observed peak.
-//
-// Capacity is a lower bound here: passive observation only sees what the traffic
-// used, so a lightly-loaded fast link reads low until it's exercised. The active
-// packet-pair probe (a later phase) fills that gap for idle transports; this
-// phase gives a free, always-correct "this transport HAS done at least X".
+// sampleThroughput folds goodput since the last sample into a peak estimate, a lower bound on
+// capacity. Idle intervals do not lower it, and it sends nothing.
 func (mt *ManagedTransport) sampleThroughput(nowNanos int64) {
 	bw := mt.GetBandwidth()
 
@@ -479,44 +375,20 @@ func (mt *ManagedTransport) GetThroughputBps() float64 {
 	return mt.throughputBps
 }
 
-// transportPingInterval is how often a transport-level ping is sent.
-// 60 seconds balances latency freshness against overhead (15 bytes per
-// ping/pong). Bumped from 30s after profiling identified per-transport
-// ticker wake-ups as the dominant scheduler cost on hub visors with
-// hundreds of automatic transports — see Manager.runTransportMaintenance
-// for the centralization that replaced the per-transport ping
-// goroutine.
+// transportPingInterval is the transport ping period. Longer than 30s because per-transport
+// wake-ups dominated scheduler cost on hubs.
 const transportPingInterval = 60 * time.Second
 
-// pongMissThreshold is the number of consecutive transport pings with no
-// intervening pong after which an ARMED (pongSeen) transport is treated as a
-// dead half-open link and closed. At transportPingInterval (60s) this is ~3
-// minutes of silence — long enough to ride out a brief blip or a momentarily
-// slow peer, short enough that dead edges drain from TPD promptly.
+// pongMissThreshold is the unanswered pings in a row after which an armed transport is closed
+// as a dead half-open link.
 const pongMissThreshold = 3
 
-// unarmedSilenceThreshold is how long a transport that has NEVER armed (no pong
-// ever seen) may receive NOTHING — no pong, no peer ping, no route data — before
-// it is treated as a dead half-open link and closed. This covers the case the
-// pongSeen guard intentionally skips. A live peer sends its own maintenance ping
-// every transportPingInterval (60s), so a healthy unarmed transport is never
-// silent this long; only a peer that has truly gone away (e.g. a browser-visor
-// tab closed without a clean TCP FIN) goes fully silent. Set well above the ping
-// interval so a merely-slow peer is never reaped.
+// unarmedSilenceThreshold closes a never-armed transport that receives nothing this long. It
+// is well above the ping interval so slow peers are safe.
 const unarmedSilenceThreshold = 5 * transportPingInterval // 5 min
 
-// Serve serves and manages the transport.
-//
-// Goroutine layout: the Serve goroutine runs readLoop itself, then waits
-// on the done channel until close fires. The
-// previous per-transport logLoop and pingLoop tickers have been
-// centralized into Manager.runTransportMaintenance — on a hub visor
-// with hundreds of automatic transports those two per-transport
-// goroutines (plus their tickers, each waking the Go scheduler every
-// 3s and 30s respectively) were the dominant runtime-scheduler cost
-// even on an otherwise idle visor. The central maintenance loop
-// walks all transports under one ticker apiece, dropping ~2*N
-// goroutines from steady state.
+// Serve runs readLoop and waits for close. Logging and pings are in
+// Manager.runTransportMaintenance, to avoid goroutines per transport.
 func (mt *ManagedTransport) Serve(readCh chan<- routing.Packet) {
 	mt.wg.Add(2)
 	mt.lastRecvNanos.Store(time.Now().UnixNano()) // baseline for the unarmed-silence reaper
@@ -537,11 +409,8 @@ func (mt *ManagedTransport) Serve(readCh chan<- routing.Packet) {
 		mt.wg.Done()
 	}()
 
-	// On a datagram-capable transport (QUIC), also drain the native datagram
-	// channel into the same readCh so faithful-UDP DatagramPackets the router
-	// dispatches arrive over real unreliable datagrams (no HOL blocking). The
-	// context is canceled when Serve returns (i.e. mt.done fires), unblocking
-	// the blocking ReadDatagram.
+	// On datagram transports (QUIC), also drain native datagrams into readCh until Serve returns
+	// and cancels the context.
 	mt.transportMx.Lock()
 	tp := mt.transport
 	mt.transportMx.Unlock()
@@ -559,11 +428,8 @@ func (mt *ManagedTransport) Serve(readCh chan<- routing.Packet) {
 	<-mt.done
 }
 
-// datagramReadLoop drains the transport's native datagram channel (QUIC) into
-// readCh. Each datagram is a routing.Packet (a faithful-UDP DatagramPacket,
-// end-to-end AEAD-sealed). Faithful-UDP semantics: if readCh is momentarily
-// full the datagram is dropped rather than blocking, matching what a real UDP
-// receiver would do under load.
+// datagramReadLoop moves native datagrams into readCh, dropping them when it is full, as a
+// UDP receiver would.
 func (mt *ManagedTransport) datagramReadLoop(ctx context.Context, dc network.DatagramConn, readCh chan<- routing.Packet) {
 	defer mt.wg.Done()
 	log := mt.log.WithField("src", "datagram_read_loop")
@@ -596,9 +462,8 @@ func (mt *ManagedTransport) datagramReadLoop(ctx context.Context, dc network.Dat
 // transport. The reader blocks once it is full.
 const dispatchQueueLen = 64
 
-// readLoop continuously reads packets from the underlying transport
-// and hands them, in order, to a dispatch goroutine that sends them to readCh.
-// This is a blocking call
+// readLoop reads packets and hands them in order to the dispatch goroutine for readCh. It
+// blocks.
 func (mt *ManagedTransport) readLoop(readCh chan<- routing.Packet) {
 	log := mt.log.WithField("src", "read_loop")
 	defer mt.wg.Done()
@@ -622,13 +487,8 @@ func (mt *ManagedTransport) readLoop(readCh chan<- routing.Packet) {
 	for {
 		p, tp, err := mt.readPacket()
 		if err != nil {
-			// The underlying conn can be swapped under a live transport: a peer
-			// that re-dials after a restart lands on the same deterministic
-			// tpID, and setTransport closes the old conn to install the new one.
-			// That close surfaces here as a read error on the OLD conn; treating
-			// it as fatal closed the whole transport, new conn included, so the
-			// peer saw its fresh transport reset moments after the handshake.
-			// If a different conn is installed now, keep reading from it.
+			// A re-dialing peer makes setTransport close the old conn, which errors here. If a new conn
+			// is installed, keep reading rather than close the transport (#4925).
 			if cur := mt.getTransport(); cur != nil && cur != tp {
 				log.WithError(err).Debug("Underlying conn replaced; reading from the new one")
 				mt.lastRecvNanos.Store(time.Now().UnixNano())
@@ -657,9 +517,8 @@ func (mt *ManagedTransport) readLoop(readCh chan<- routing.Packet) {
 	}
 }
 
-// dispatchLoop handles the packets readLoop queued, in the order read, and
-// sends the router's share to readCh. It closes drained when readLoop closes
-// queue or the transport closes.
+// dispatchLoop handles queued packets in order and sends the router's share to readCh. It
+// closes drained when the queue or transport closes.
 func (mt *ManagedTransport) dispatchLoop(queue <-chan routing.Packet, drained chan<- struct{}, readCh chan<- routing.Packet) {
 	log := mt.log.WithField("src", "read_loop")
 	defer mt.wg.Done()
@@ -687,30 +546,15 @@ func (mt *ManagedTransport) dispatchLoop(queue <-chan routing.Packet, drained ch
 	}
 }
 
-// tickPing is invoked once per transportPingInterval by the manager's
-// central maintenance goroutine. It encapsulates the state machine the
-// per-transport pingLoop used to run on its own goroutine:
-//
-//  1. Skip if the transport is not yet ready (mt.transport == nil).
-//  2. On the first tick that finds the transport ready, stamp
-//     pingReadyAtNanos atomically and fire the initial ping.
-//  3. Otherwise send the periodic ping.
-//  4. After the grace period elapses with no pong-derived latency,
-//     invoke the RSN latency fallback exactly once.
-//
-// Returns quickly on non-ready transports so the maintenance loop can
-// walk all transports cheaply each tick.
+// tickPing runs once per transportPingInterval from central maintenance. It pings ready
+// transports and runs the RSN latency fallback once after the grace period.
 func (mt *ManagedTransport) tickPing() {
 	if mt.getTransport() == nil {
 		return
 	}
 
-	// Half-open-link detection: if the peer has answered a ping before
-	// (pongSeen) but has since gone silent for pongMissThreshold
-	// consecutive pings, the far end is gone while our local socket
-	// still looks "open" (no RST). Close + deregister so the dead edge
-	// stops being re-registered and routed through. Guarded by pongSeen
-	// so peers that never implement transport ping/pong are untouched.
+	// Close an armed transport after pongMissThreshold missed pongs, as the far end is gone
+	// though the socket looks open. Peers without pong are untouched.
 	if mt.pongSeen.Load() && mt.missedPongs.Load() >= pongMissThreshold {
 		mt.log.WithField("missed_pongs", mt.missedPongs.Load()).
 			WithField("remote", mt.Remote()).
@@ -719,12 +563,8 @@ func (mt *ManagedTransport) tickPing() {
 		return
 	}
 
-	// Unarmed-silence reaping: a transport that never armed (no pong ever) AND has
-	// received NOTHING for unarmedSilenceThreshold is a dead half-open link — a
-	// live peer would have sent at least its own maintenance pings. This is the
-	// case the pongSeen guard above intentionally skips; without it, half-open
-	// transports (e.g. browser-visor tabs that closed without a clean TCP FIN)
-	// accumulated on a hub visor until the OS eventually tore the socket down.
+	// A never-armed transport that received nothing for unarmedSilenceThreshold is dead, as live
+	// peers send their own pings.
 	if !mt.pongSeen.Load() {
 		if last := mt.lastRecvNanos.Load(); last > 0 && time.Since(time.Unix(0, last)) > unarmedSilenceThreshold {
 			mt.log.WithField("silent_for", time.Since(time.Unix(0, last)).Truncate(time.Second).String()).
@@ -735,10 +575,7 @@ func (mt *ManagedTransport) tickPing() {
 		}
 	}
 
-	// First time observed ready — stamp + send first ping. CAS makes
-	// the stamp idempotent in case the maintenance loop ever overlaps
-	// with itself (a precaution; in the current design only one
-	// maintenance goroutine drives ticks).
+	// First time ready, stamp and ping. CAS keeps this idempotent if ticks ever overlap.
 	if mt.pingReadyAtNanos.CompareAndSwap(0, time.Now().UnixNano()) {
 		mt.sendTransportPing()
 		return
@@ -747,9 +584,7 @@ func (mt *ManagedTransport) tickPing() {
 	mt.sendTransportPing()
 }
 
-// sendTransportPing writes a transport-level ping packet. Bytes are
-// logged via logSent so they show up symmetrically with the pong
-// the peer's readPacket logs via logRecv.
+// sendTransportPing writes a ping packet and logs its bytes via logSent.
 func (mt *ManagedTransport) sendTransportPing() {
 	mt.transportMx.Lock()
 	tp := mt.transport
@@ -762,13 +597,8 @@ func (mt *ManagedTransport) sendTransportPing() {
 	n, err := mt.writeProbe(tp, p)
 	if err != nil {
 		mt.log.WithError(err).Debug("Failed to send transport ping")
-		// A persistently failing write means the link is dead in the
-		// send direction — it cannot carry a route even if the peer keeps
-		// dribbling data to us (which keeps the read deadline alive and,
-		// with no pong reaching us, leaves pongSeen false so neither the
-		// half-open nor the unarmed-silence reaper fires). Reap after
-		// pongMissThreshold consecutive failures, matching the missed-pong
-		// debounce. Reset happens on the first successful write below.
+		// Persistent write failures mean a dead send direction that the other reapers miss, so reap
+		// after pongMissThreshold in a row.
 		if mt.pingWriteFails.Add(1) >= pongMissThreshold {
 			mt.log.WithField("write_fails", mt.pingWriteFails.Load()).
 				WithField("remote", mt.Remote()).
@@ -785,9 +615,7 @@ func (mt *ManagedTransport) sendTransportPing() {
 	}
 }
 
-// handleTransportPing responds to a transport-level ping with a pong.
-// Pong bytes are logged via logSent for the same reason as
-// sendTransportPing.
+// handleTransportPing replies to a ping with a pong, logged via logSent.
 func (mt *ManagedTransport) handleTransportPing(p routing.Packet) {
 	payload := p.Payload()
 	if len(payload) < routing.TransportPingPayloadSize {
@@ -834,9 +662,7 @@ func (mt *ManagedTransport) handleTransportPong(p routing.Packet) {
 	if len(payload) < routing.TransportPingPayloadSize {
 		return
 	}
-	// A valid pong proves the far end is alive: arm the detector and
-	// reset the miss counter, regardless of the RTT-outlier filtering
-	// below (an outlier-RTT pong still proves liveness).
+	// Any valid pong proves liveness, even with an outlier RTT.
 	mt.pongSeen.Store(true)
 	mt.missedPongs.Store(0)
 	mt.pingWriteFails.Store(0)
@@ -846,10 +672,8 @@ func (mt *ManagedTransport) handleTransportPong(p routing.Packet) {
 		return // clock skew, corrupted timestamp, or sub-µs RTT we can't represent
 	}
 	if rttMs > MaxReasonableRTTMs {
-		// Pong arrived long after the ping — packet was delayed in a
-		// queue, the host was suspended, or the kernel held the
-		// timestamp. Accepting this would pin Max forever. SetLatency
-		// re-checks the same bound; mirrored here to avoid the log.
+		// A very late pong would pin Max. SetLatency checks the same bound, mirrored here to avoid
+		// the log.
 		mt.log.WithField("rtt_ms", fmt.Sprintf("%.0f", rttMs)).Trace("Dropping outlier transport pong RTT")
 		return
 	}
@@ -860,21 +684,15 @@ func (mt *ManagedTransport) handleTransportPong(p routing.Packet) {
 }
 
 const (
-	// transportBwProbeTrain is how many back-to-back packets a probe sends.
-	// Enough for a stable inter-arrival dispersion; the whole train is
-	// transportBwProbeTrain × TransportBwProbeSize ≈ 11 KB (not a saturating
-	// burst).
+	// transportBwProbeTrain is the packets per probe, about 11 KB in all, so not saturating.
 	transportBwProbeTrain = 8
 	// maxReasonableBps rejects absurd dispersion estimates (a sub-µs span over
 	// loopback/coalesced arrivals yields near-infinite bps). 10 Gbps in bytes.
 	maxReasonableBps = 1.25e9
 )
 
-// dispersionBps computes the bottleneck-bandwidth estimate (bytes/sec) from a
-// received packet-pair train: the bytes that arrived AFTER the first packet,
-// divided by the span between the first and last arrival (a single receiver
-// clock — no clock sync needed). Returns 0 when the train is too short or the
-// span is non-positive. Pure function → unit-testable.
+// dispersionBps estimates bytes/sec from a packet train, using the bytes after the first over
+// the first-to-last span. Returns 0 if the train or span is too small.
 func dispersionBps(count int, firstNanos, lastNanos int64, pktSize int) float64 { //nolint:unparam // pktSize is a param for test clarity + future variable-size probes
 	if count < 2 {
 		return 0
@@ -887,12 +705,8 @@ func dispersionBps(count int, firstNanos, lastNanos int64, pktSize int) float64 
 	return bytesAfterFirst / (float64(spanNs) / 1e9)
 }
 
-// sendBwProbe sends a short back-to-back packet-pair train so the PEER can
-// estimate this transport's bottleneck bandwidth from receive-side dispersion
-// and report it back (handleBwAck records it). It writes ~11 KB, NOT a
-// saturating burst; the caller (Manager.probeUnmeasuredTransports) gates it on
-// idle + never-measured + a global rate limit so it never disrupts a live route
-// or strains the fleet's bandwidth.
+// sendBwProbe sends a short packet train for the peer to estimate bandwidth. The caller must
+// gate it on idle, unmeasured and a global rate limit.
 func (mt *ManagedTransport) sendBwProbe() {
 	mt.transportMx.Lock()
 	tp := mt.transport
@@ -916,9 +730,8 @@ func (mt *ManagedTransport) sendBwProbe() {
 	}
 }
 
-// handleBwProbe records the receive time of one probe-train packet; on the last
-// packet of the train it computes the inter-arrival dispersion and replies with
-// a TransportBwAck carrying the estimate.
+// handleBwProbe records each probe packet's arrival and on the last one replies with a
+// TransportBwAck holding the estimate.
 func (mt *ManagedTransport) handleBwProbe(p routing.Packet) {
 	probeID, _, total, ok := p.BwProbeFields()
 	if !ok || total < 2 {
@@ -966,9 +779,7 @@ func (mt *ManagedTransport) handleBwProbe(p routing.Packet) {
 	}()
 }
 
-// handleBwAck folds the peer's dispersion estimate into the throughput
-// high-watermark. An ACTIVE probe measures capacity, so it can raise the
-// estimate above what passive traffic has yet shown.
+// handleBwAck folds the peer's estimate into the throughput high-watermark.
 func (mt *ManagedTransport) handleBwAck(p routing.Packet) {
 	probeID, estBps, ok := p.BwAckFields()
 	if !ok || probeID != mt.bwProbeID.Load() { // ignore stale / mismatched
@@ -993,9 +804,8 @@ func (mt *ManagedTransport) isServing() bool {
 	}
 }
 
-// Close implements io.Closer
-// It also waits for transport to stop serving before it returns.
-// It only returns an error if transport status update fails.
+// Close implements io.Closer and waits until serving stops. It errors only if the status
+// update fails.
 func (mt *ManagedTransport) Close() (err error) {
 	mt.closeWith("Close() called")
 	mt.wg.Wait()
@@ -1013,9 +823,7 @@ func (mt *ManagedTransport) Closed() bool {
 	}
 }
 
-// close underlying transport and queue deregistration from transport discovery.
-// If queueDeletion is set (manager-level batch deletion), the transport ID is
-// queued for deferred batch deletion instead of making an individual HTTP call.
+// close closes the transport and queues TPD deregistration, batched if queueDeletion is set.
 func (mt *ManagedTransport) close() { mt.closeWith("closed") }
 
 // closeWith is close with the reason recorded in the manager's transport event
@@ -1177,9 +985,7 @@ func (mt *ManagedTransport) dial(ctx context.Context) error {
 	return nil
 }
 
-/*
-	<<< UNDERLYING TRANSPORT>>>
-*/
+// <<< UNDERLYING TRANSPORT >>>
 
 func (mt *ManagedTransport) getTransport() network.Transport {
 	if !mt.isServing() {
@@ -1192,9 +998,8 @@ func (mt *ManagedTransport) getTransport() network.Transport {
 	return transport
 }
 
-// setTransport sets 'mt.transport' (the underlying transport).
-// If 'mt.transport' is already occupied, close the old one and use the new one.
-// This handles stale/zombie transports where one side thinks it exists but the other doesn't.
+// setTransport sets mt.transport, closing any old one, which handles zombie transports that
+// only one side still has.
 func (mt *ManagedTransport) setTransport(newTransport network.Transport) {
 	if mt.transport != nil {
 		mt.log.Debug("Underlying transport already exists, closing old transport to accept new one.")
@@ -1245,15 +1050,10 @@ func (mt *ManagedTransport) deleteFromDiscovery() error {
 	})
 }
 
-/*
-	<<< PACKET MANAGEMENT >>>
-*/
+// <<< PACKET MANAGEMENT >>>
 
-// writeTimeout bounds a single transport write so a half-open conn cannot
-// park a write goroutine (and its packet buffer) forever. The write side had
-// no deadline at all; this mirrors readPacket's readTimeout. It is the
-// CEILING, not the value: a caller whose context carries an earlier deadline
-// gets that one charged to the conn instead (see writeDeadline).
+// writeTimeout is the ceiling on one write, so a half-open conn cannot park it forever. An
+// earlier caller deadline wins (see writeDeadline).
 const writeTimeout = 1 * time.Minute
 
 // writeSlot is the one-writer-at-a-time semaphore, made on first use so a
@@ -1263,9 +1063,7 @@ func (mt *ManagedTransport) writeSlot() chan struct{} {
 	return mt.writeSem
 }
 
-// writeDeadline is the deadline to charge the underlying conn for one write:
-// the transport's own ceiling, or the caller's if it asked for less. Without
-// this a 2 s transit write could still hold the write slot for a minute.
+// writeDeadline is the earlier of the transport's ceiling and the caller's deadline.
 func writeDeadline(ctx context.Context) time.Time {
 	dl := time.Now().Add(writeTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
@@ -1284,12 +1082,8 @@ func (mt *ManagedTransport) WritePacket(ctx context.Context, packet routing.Pack
 
 	n, err := mt.writeTo(ctx, tp, packet)
 	if err != nil && ctx.Err() == nil {
-		// The underlying conn can be swapped under a live transport (#4925): a
-		// peer that re-dials after a restart lands on the same deterministic
-		// tpID and setTransport closes the old conn to install the new one. A
-		// write that lost that race failed on a conn this transport no longer
-		// uses — retry once on the one that is current now rather than take the
-		// fresh conn down with the old one's error.
+		// The conn may have been swapped by a re-dial (#4925), so retry once on the current one
+		// rather than close it over the old conn's error.
 		if cur := mt.getUnderlying(); cur != nil && cur != tp {
 			mt.log.WithError(err).Debug("Underlying conn replaced mid-write; retrying on the new one")
 			tp = cur
@@ -1314,9 +1108,8 @@ func (mt *ManagedTransport) WritePacket(ctx context.Context, packet routing.Pack
 	return nil
 }
 
-// getUnderlying returns mt.transport without the isServing() gate getTransport
-// applies, so a write can name the conn it is about to use (and the one it
-// used) even as the transport is shutting down.
+// getUnderlying returns mt.transport without the isServing() gate, so writes can name their
+// conn during shutdown.
 func (mt *ManagedTransport) getUnderlying() network.Transport {
 	mt.transportMx.Lock()
 	tp := mt.transport
@@ -1324,27 +1117,8 @@ func (mt *ManagedTransport) getUnderlying() network.Transport {
 	return tp
 }
 
-// writeTo writes packet to tp, holding writeSem — not transportMx — for the
-// underlying write.
-//
-// transportMx used to be held across the whole write, and readPacket takes
-// that same mutex on every read (through getTransport), so on a routed path
-// every read serialized behind every in-flight write on the transport. It also
-// happened to serialize writers against each other, which is a guarantee worth
-// keeping: a routing packet must reach the wire as one frame, not interleaved
-// with another writer's. writeSem keeps exactly that, and nothing else.
-//
-// A write whose ctx can end runs on writeLoop, so the caller can give up even
-// when the conn is wedged; tp is passed in so writeLoop never reads the shared
-// mt.transport field, which setTransport/close can mutate.
-//
-// Both the QUEUE and the write itself are bounded by ctx now. The deadline
-// used to be set only AFTER the slot was won, on the reasoning that waiting
-// for another writer should not be charged against this write — true, but it
-// meant a caller could sit behind a wedged holder for a full minute with
-// nothing it could do about it, which is how one stuck transit peer parked the
-// router's inbound loop. A caller that says how long it is willing to wait now
-// gets exactly that, and the waiting is where it gives up.
+// writeTo writes packet to tp under writeSem, not transportMx, so frames do not interleave
+// and reads are not blocked. ctx bounds both the queue wait and the write.
 func (mt *ManagedTransport) writeTo(ctx context.Context, tp network.Transport, packet routing.Packet) (int, error) {
 	// A context that cannot end leaves the caller nothing to give up on.
 	if ctx.Done() == nil {
@@ -1394,9 +1168,8 @@ func (mt *ManagedTransport) writeQueue() chan writeReq {
 // writerIdle is how long writeLoop waits for work before it exits.
 const writerIdle = 5 * time.Second
 
-// writeLoop runs queued writes so their callers can stop waiting on a wedged
-// conn. One goroutine per write would cost a thread per packet under TinyGo.
-// It exits when the transport closes or after writerIdle with nothing queued.
+// writeLoop runs queued writes so callers can give up on a wedged conn, without a goroutine
+// per write (a thread under TinyGo). It exits on close or after writerIdle.
 func (mt *ManagedTransport) writeLoop(q chan writeReq) {
 	idle := time.NewTicker(writerIdle)
 	defer idle.Stop()
@@ -1456,9 +1229,7 @@ func (mt *ManagedTransport) writeLocked(ctx context.Context, tp network.Transpor
 	return n, err
 }
 
-// datagramConnOf returns the transport's native datagram channel (QUIC) and
-// true when the underlying connection supports unreliable datagrams. Uses a
-// type assertion so reliable-only transports and mocks need no interface change.
+// datagramConnOf returns the native datagram channel (QUIC) if the conn supports it.
 func datagramConnOf(tp network.Transport) (network.DatagramConn, bool) {
 	dt, ok := tp.(interface {
 		Datagram() (network.DatagramConn, bool)
@@ -1469,13 +1240,8 @@ func datagramConnOf(tp network.Transport) (network.DatagramConn, bool) {
 	return dt.Datagram()
 }
 
-// WriteDatagram writes a (faithful-UDP) packet over the transport's native
-// datagram channel when available (QUIC RFC 9221) — no head-of-line blocking,
-// genuine loss tolerance. If the transport has no datagram channel, or the
-// datagram send fails (e.g. the payload exceeds the path MTU), it falls back
-// to the reliable stream so the packet is still delivered. The payload is
-// already end-to-end AEAD-sealed by the DatagramRouteGroup; QUIC's own TLS
-// adds hop-by-hop encryption to the datagram.
+// WriteDatagram sends over the native datagram channel (QUIC, RFC 9221), falling back to the
+// reliable stream if there is none or the send fails, e.g. over MTU.
 func (mt *ManagedTransport) WriteDatagram(ctx context.Context, packet routing.Packet) error {
 	tp := mt.getUnderlying()
 	if tp == nil {
@@ -1494,27 +1260,11 @@ func (mt *ManagedTransport) WriteDatagram(ctx context.Context, packet routing.Pa
 	return mt.WritePacket(ctx, packet)
 }
 
-// WriteRawPacket writes a pre-constructed packet to the transport.
-// Used by the cascade handler and VStreamMux to send route-ID-0
-// traffic (cascade RPC, DHT, VStream / sky_forward_conn direct
-// dials).
-//
-// Logs the payload bytes via logSent so bandwidth accounting
-// matches WritePacket's behavior. Without this, every direct-
-// dial byte sent by sky_forward_conn (skysocks-client / vpn-
-// client / skynet-client over a direct stcpr/sudph transport)
-// was invisible to the bandwidth counters — only inbound bytes
-// got counted via readPacket, producing the systematic
-// "sent>>recv" or "recv>>sent" asymmetry seen on per-transport
-// metrics for visors that use direct-dial heavily. The recv
-// counter has always counted all packets because readPacket
-// is the only inbound path.
+// WriteRawPacket writes a ready-made packet, for route-ID-0 traffic. It must log via logSent,
+// or direct-dial traffic is missed by bandwidth counters.
 func (mt *ManagedTransport) WriteRawPacket(packet routing.Packet) error {
-	// Capture the transport, then write WITHOUT holding transportMx: a wedged
-	// conn must not block here while holding the lock, which would freeze the
-	// whole transport — including its own close(), getTransport(), and every
-	// other method that needs the lock. WritePacket now takes the same route.
-	// writeSem keeps this frame from interleaving with a routed write's.
+	// Write without holding transportMx, so a wedged conn cannot freeze close() and other
+	// methods. writeSem stops frames interleaving.
 	tp := mt.getUnderlying()
 	if tp == nil {
 		return fmt.Errorf("write raw packet: transport not set up")
@@ -1541,9 +1291,8 @@ func (mt *ManagedTransport) WriteRawPacket(packet routing.Packet) error {
 	return nil
 }
 
-// WARNING: Not thread safe.
-// readPacket also returns the conn the packet was read from (or that failed),
-// so readLoop can tell a swapped-out conn's error from a real failure.
+// Not thread safe. readPacket also returns the conn read from, so readLoop can tell a
+// swapped-out conn's error from a real failure.
 func (mt *ManagedTransport) readPacket() (packet routing.Packet, tp network.Transport, err error) {
 	for {
 		if tp = mt.getTransport(); tp != nil {
@@ -1556,10 +1305,8 @@ func (mt *ManagedTransport) readPacket() (packet routing.Packet, tp network.Tran
 		}
 	}
 
-	// Set a read deadline to prevent blocking forever on a half-open TCP connection.
-	// Without this, a dead transport causes the readLoop goroutine to leak permanently.
-	// Refreshing it costs a timer or poller wakeup, so do that only once a quarter
-	// of it has passed, or when the conn under this transport changed.
+	// A read deadline stops readLoop leaking on half-open TCP. Refresh it only after a quarter
+	// has passed or the conn changed, as each refresh costs a wakeup.
 	const readTimeout = 3 * time.Minute
 	if now := time.Now(); tp != mt.readDeadlineTp || mt.readDeadlineAt.Sub(now) < readTimeout*3/4 {
 		mt.readDeadlineTp, mt.readDeadlineAt = tp, now.Add(readTimeout)
@@ -1593,9 +1340,7 @@ func (mt *ManagedTransport) readPacket() (packet routing.Packet, tp network.Tran
 	return packet, tp, nil
 }
 
-/*
-	<<< TRANSPORT LOGGING >>>
-*/
+// <<< TRANSPORT LOGGING >>>
 
 func (mt *ManagedTransport) logSent(b uint64) {
 	mt.logMx.Lock()
@@ -1645,13 +1390,8 @@ func (mt *ManagedTransport) Remote() cipher.PubKey { return mt.rPK }
 // Type returns the transport type.
 func (mt *ManagedTransport) Type() types.Type { return mt.client.Type() }
 
-// RemoteIP returns the host portion of the underlying transport's
-// remote raw address (e.g. "1.2.3.4" for an stcpr transport to
-// 1.2.3.4:5000). Returns "" when the transport isn't serving, or
-// the underlying type doesn't have an IP-shaped remote (notably
-// dmsg, which relays through a server rather than directly to the
-// peer). Used by the routing-policy provider's Geo() lookup so an
-// operator's policy can branch on `geo.country(pk) == "ID"`.
+// RemoteIP returns the remote host, or "" when not serving or not IP-based, such as dmsg.
+// Routing policy Geo() lookups use it.
 func (mt *ManagedTransport) RemoteIP() string {
 	tp := mt.getTransport()
 	if tp == nil {
@@ -1664,13 +1404,8 @@ func (mt *ManagedTransport) RemoteIP() string {
 	return hostOfRawAddr(addr.String())
 }
 
-// hostOfRawAddr is the host of a transport's raw remote address: "1.2.3.4" for
-// "1.2.3.4:5000". A browser carrier reports its DIAL URL as the address instead
-// — a tab's WebTransport or WebSocket conn is "https://1.2.3.4:36011/skywire" —
-// and SplitHostPort rejects that, so RemoteIP was "" for every transport a
-// browser visor has. Every same-host check keyed on it (sibling tunnels and mux
-// legs kept off one machine) was then off in a tab, which leaned on four
-// visors of one host as if they were independent relays and lost them together.
+// hostOfRawAddr returns the host of a raw remote address. Browser carriers report a dial URL,
+// which SplitHostPort rejects, breaking same-host checks.
 func hostOfRawAddr(s string) string {
 	// URL first: SplitHostPort splits "wss://host/path" at the scheme's colon
 	// and calls the host "wss".
@@ -1686,12 +1421,8 @@ func hostOfRawAddr(s string) string {
 	return ""
 }
 
-// ConnDetails returns the underlying network.Transport's curated,
-// secrets-free connection metadata (direct remote/local addr, dmsg
-// relay server PK, QUIC TLS identity, webrtc ICE candidate), or nil
-// when the transport isn't serving or its type exposes no details.
-// The visor's TransportSummary carries this onto `cli visor state` /
-// `cli tp`. No secret key is ever included.
+// ConnDetails returns secret-free connection metadata, or nil when not serving or
+// unsupported. It feeds `cli visor state` and `cli tp`.
 func (mt *ManagedTransport) ConnDetails() *network.ConnDetails {
 	tp := mt.getTransport()
 	if tp == nil {
@@ -1721,9 +1452,8 @@ func (mt *ManagedTransport) LastRecvAt() time.Time {
 	return time.Unix(0, ns)
 }
 
-// Handlers names the route-ID-0 packet handlers wired on this transport. A
-// transport missing one delivers that packet type to the router instead, where
-// it is dropped as unknown — the #4725 failure mode, visible here per transport.
+// Handlers names the route-ID-0 handlers wired here. Without one, its packets go to the
+// router and are dropped as unknown (#4725).
 func (mt *ManagedTransport) Handlers() []string {
 	var out []string
 	if mt.cascadeHandler != nil {

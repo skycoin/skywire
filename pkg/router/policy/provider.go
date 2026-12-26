@@ -1,68 +1,37 @@
 // Package policy pkg/router/policy/provider.go c2-net-routing
-// interface for the data the stdlib (geo, transports, peers)
-// surfaces to policy scripts. The Evaluator caches Provider
-// results per-visor-uptime so even a script that queries the
-// same data on every dial doesn't burn CPU.
 //
-// Production wires this to the visor's actual geoip / transport-
-// tracker / hypervisor-list state. Tests inject FakeProvider with
-// controlled return values to assert script semantics
-// deterministically.
+// The data interface behind the geo, transports and peers modules, wired to visor state in
+// production and faked in tests.
 package policy
 
 import (
 	"sync"
 )
 
-// Provider is the contract the Evaluator uses to surface visor
-// state to policy scripts. Methods are called per script
-// invocation (memoized — same PK queried twice during one Decide
-// returns the cached value), so they should be near-instant.
-// Implementations that need to hit a network or do I/O should
-// pre-cache before NewEvaluator returns.
+// Provider supplies visor state to scripts. Calls are memoized per Decide and must be quick,
+// so pre-cache any I/O.
 type Provider interface {
-	// Geo returns the ISO-3166 country code for a peer PK, or
-	// "??" when unknown. Operators use this for geographic
-	// routing filters ("only routes through ID").
+	// Geo returns the peer's ISO-3166 country code, or "??".
 	Geo(pk string) string
 
-	// Latency returns the most recent measured round-trip in
-	// milliseconds to this peer. Zero means "no recent
-	// measurement" — scripts should treat zero as unknown, not
-	// fast.
+	// Latency returns the recent RTT in ms. Zero means unknown, not fast.
 	Latency(pk string) int
 
-	// Kind returns the transport family of the most recent
-	// connection to this peer ("stcpr", "sudph", "dmsg"). Empty
-	// when unknown.
+	// Kind returns the transport type of the latest connection to pk, or "".
 	Kind(pk string) string
 
-	// Trusted reports whether the peer's PK is in the
-	// operator-configured trust list. Used by policies that want
-	// "trusted peers get direct routes, untrusted peers go
-	// through 2+ hops" style rules.
+	// Trusted reports whether pk is in the operator's trust list.
 	Trusted(pk string) bool
 
-	// Hypervisor reports whether the peer's PK is one of the
-	// visor's configured hypervisors. Policies typically want to
-	// dial hypervisors with minimum hops + maximum mux for low-
-	// latency control-plane traffic.
+	// Hypervisor reports whether pk is one of the visor's hypervisors.
 	Hypervisor(pk string) bool
 
-	// Connected reports whether the visor already holds a live
-	// transport to this peer (of any type). Policies use it to
-	// prefer routing over peers we're already connected to —
-	// reusing existing plumbing instead of paying the setup cost of
-	// a fresh transport (handshake + AR register + route-finder) on
-	// the dial hot path. False when the peer is only reachable
-	// through intermediates, or unknown.
+	// Connected reports whether a live transport to pk exists, which policies reuse to skip the
+	// cost of a new one.
 	Connected(pk string) bool
 }
 
-// NopProvider returns a Provider that knows nothing — Geo
-// returns "??", Latency 0, Kind "", Trusted/Hypervisor false.
-// Used as the default when no Provider is wired up, so policies
-// that don't depend on visor state still work.
+// NopProvider returns a Provider that knows nothing, the default.
 func NopProvider() Provider { return nopProvider{} }
 
 type nopProvider struct{}

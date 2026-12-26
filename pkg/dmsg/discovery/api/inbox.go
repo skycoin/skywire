@@ -13,8 +13,7 @@ import (
 )
 
 // getInbox returns a key's dmsg-async inbox record.
-// URI: /dmsg-discovery/inbox/{pk}
-// Method: GET
+// GET /dmsg-discovery/inbox/{pk}
 func (a *API) getInbox() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var pk cipher.PubKey
@@ -32,11 +31,8 @@ func (a *API) getInbox() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// setInbox stores a key's dmsg-async inbox record. The record's own signature
-// authorizes it, and it is kept until it expires. An older sequence number
-// than the stored record's is refused.
-// URI: /dmsg-discovery/inbox/{pk}
-// Method: POST
+// setInbox stores a signed inbox record until it expires and refuses older sequences.
+// POST /dmsg-discovery/inbox/{pk}
 func (a *API) setInbox() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var pk cipher.PubKey

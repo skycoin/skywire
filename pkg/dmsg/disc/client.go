@@ -1,10 +1,7 @@
 // Package disc pkg/dmsg/disc/client.go c1-net-dmsg
 //
-// HTTP-based APIClient. Build-tag-gated to keep net/http out of the
-// js/wasm build graph; the EntryReader/EntryWriter/APIClient
-// interfaces live in interface.go (no build tag) so consumers like
-// pkg/visor/visorconfig still see the type names under GOOS=js
-// without dragging net/http in. See interface.go for the rationale.
+// HTTP APIClient, build-tagged to keep net/http out of js/wasm. The interfaces are in
+// interface.go, which has no tag.
 package disc
 
 import (
@@ -31,14 +28,8 @@ type httpClient struct {
 	log       *logging.Logger
 }
 
-// NewHTTP constructs a new APIClient that communicates with discovery via http.
-//
-// Defense-in-depth: an empty address (the operator dropped/blanked the
-// discovery URL to force dmsg-only) must NOT build a host-less httpClient —
-// that turns every request into "GET /dmsg-discovery/...: invalid host address"
-// and spins the dmsg serve-loop retrier indefinitely. Return a no-op client
-// that reports "no servers" cleanly so callers fall back to seeded / dmsg
-// entries instead of hammering an invalid URL.
+// NewHTTP returns an HTTP discovery client. An empty address gives a no-op client, since a
+// host-less one would make the serve loop retry an invalid URL forever.
 func NewHTTP(address string, client *http.Client, log *logging.Logger) APIClient {
 	if address == "" {
 		if log != nil {
@@ -56,10 +47,8 @@ func NewHTTP(address string, client *http.Client, log *logging.Logger) APIClient
 	}
 }
 
-// noDiscoveryClient is the APIClient returned by NewHTTP when no discovery
-// address is configured. Server-list lookups return empty (no error) so the
-// dmsg client falls through to its seeded / config servers without retrying;
-// entry lookups return ErrNoAvailableServers; writes are no-ops.
+// noDiscoveryClient is used with no discovery address. Server lists are empty without error,
+// entry lookups return ErrNoAvailableServers and writes are no-ops.
 type noDiscoveryClient struct{}
 
 func (noDiscoveryClient) Entry(context.Context, cipher.PubKey) (*Entry, error) {
@@ -80,13 +69,8 @@ func (noDiscoveryClient) ClientsByServer(context.Context, cipher.PubKey) ([]*Ent
 	return nil, nil
 }
 
-// Entry retrieves an entry associated with the given public key.
-// do issues one discovery request, refusing the one request that cannot be
-// issued: a lookup against a dmsg-addressed discovery made from inside a dmsg
-// dial that is itself waiting on a lookup. See ErrCircularDiscovery.
-//
-// Every method funnels through here, so the guard covers the whole surface
-// rather than the one method a stack trace happened to name.
+// do issues one discovery request and refuses a circular lookup (see ErrCircularDiscovery).
+// Every method goes through it, so all are guarded.
 func (c *httpClient) do(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	if requestInFlight(ctx) && overDmsg(c.address) {
@@ -259,13 +243,8 @@ func (c *httpClient) PutEntry(ctx context.Context, sk cipher.SecKey, entry *Entr
 	sequence := entry.Sequence + 1
 	entry.Timestamp = time.Now().UnixNano()
 
-	// Bound the read-modify-write retry on sequence conflict. Each iteration is a
-	// POST plus (on conflict) a GET — and over dmsg each of those is a fresh
-	// stream with a full Noise handshake, expensive on the discovery. A tight,
-	// unbounded retry loop under contention (many peers racing the same entry, or
-	// a busy server re-registering on every session change) turns one update into
-	// a handshake storm that GC-thrashes the discovery. Cap the attempts and back
-	// off between them.
+	// Cap and back off conflict retries, since each POST and GET over dmsg costs a Noise
+	// handshake and unbounded retries storm the discovery.
 	backoff := putEntryConflictBaseBackoff
 	for attempt := 0; ; attempt++ {
 		entry.Sequence = sequence

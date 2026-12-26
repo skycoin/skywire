@@ -6,9 +6,8 @@ import (
 	"sync/atomic"
 )
 
-// DefaultTCPNotSentLowat is how many unsent bytes a TCP transport lets the
-// kernel hold (TCP_NOTSENT_LOWAT, tcp(7)). The rest waits in the transport's
-// own write queue, so a small write is not stuck behind seconds of bulk data.
+// DefaultTCPNotSentLowat caps unsent bytes in the kernel (TCP_NOTSENT_LOWAT, tcp(7)), so
+// small writes are not stuck behind bulk data.
 const DefaultTCPNotSentLowat = 128 << 10
 
 var tcpNotSentLowat atomic.Int64

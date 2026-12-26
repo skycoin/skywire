@@ -1,26 +1,7 @@
 // Package router pkg/router/router_mux_remote_leg_test.go c2-net-routing
 //
-// Regression coverage for the setup-node churn measured on sn1
-// (0324579f003e6b4048bae2def4365e634d8e0e3054a20fc7af49daf2a179658557): 80-88%
-// of its route-setup failures were one error, raised by the DESTINATION visor —
-// "failed to broadcast rules to destination router: failure code 1 (refusing to
-// append mux leg over transport <uuid> already in the group)".
-//
-// Mechanism: the setup node installs `respEdge.Forward` on the destination, and
-// GenerateRules keys fwdRules by each route's Hops[0].From — so the rule the
-// destination receives is the REVERSE route's first hop, and the destination's
-// route group registers exactly Reverse[0].TpID for that leg. Its
-// appendRouteToGroup then refuses any leg whose transport is already in the
-// group. Every initiator-side guard shipped so far (#4095/#4096) checks
-// Forward[0].TpID against the INITIATOR's transports, which cannot see this;
-// and because pickDisjointPath ranks forward and reverse INDEPENDENTLY and a
-// direct (0-intermediate) reverse gives ExcludeIntermediatePKs nothing to bite
-// on, the finder keeps pairing a disjoint forward with a reverse over the
-// destination's primary-leg transport.
-//
-// These tests pin the initiator-side state that makes the collision predictable
-// (RouteGroup.legRemoteTp / remoteLegTransportIDs) and the gate that stops the
-// doomed plan BEFORE the setup-node dial.
+// Tests the gate against legs whose reverse reuses a transport the destination already has,
+// which it refuses after a full setup-node round trip.
 package router
 
 import (
@@ -36,9 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// countingLegDialer is stubLegDialer plus a call counter: the point of the fix
-// is that a doomed leg never reaches the setup node at all, so "was Dial
-// called" is the assertion that matters, not just the returned error.
+// countingLegDialer counts Dial calls, since a doomed leg must never reach the setup node.
 type countingLegDialer struct {
 	rules routing.EdgeRules
 	calls int
@@ -49,11 +28,8 @@ func (d *countingLegDialer) Dial(_ context.Context, _ *logging.Logger, _ *dmsg.C
 	return d.rules, cipher.PubKey{}, nil
 }
 
-// TestRemoteLegTransportIDsMirrorsDestinationLegs pins the bookkeeping the gate
-// reads: remoteLegTransportIDs must report the far end's first-hop transport
-// for every LIVE leg, and must stop reporting one as soon as its leg is gone —
-// otherwise a pruned leg would permanently lock out a replacement over that
-// same far-end link.
+// TestRemoteLegTransportIDsMirrorsDestinationLegs checks it reports live legs' far-end
+// transports and drops pruned ones so they can be replaced.
 func TestRemoteLegTransportIDsMirrorsDestinationLegs(t *testing.T) {
 	r := newLegTestRouter(t)
 	rg, desc := r.setupInitializingPrimary(t)
@@ -108,13 +84,8 @@ func descOf(t *testing.T, r *router, rg *RouteGroup, desc routing.RouteDescripto
 	return desc
 }
 
-// TestAddMuxRouteByHopsRejectsCollidingReverseBeforeDial is the behavior change.
-// The planned leg has a perfectly good, disjoint FORWARD first hop — every
-// pre-existing guard passes it — but its reverse leaves the destination over
-// the transport the destination already holds the primary leg on. Before the
-// fix this was dialed through the setup node (route-ID reservation on every hop
-// plus intermediary rule installs) purely to be refused; now it is dropped
-// locally and the setup node is never contacted.
+// TestAddMuxRouteByHopsRejectsCollidingReverseBeforeDial checks a leg whose reverse uses the
+// destination's primary transport is dropped before any dial.
 func TestAddMuxRouteByHopsRejectsCollidingReverseBeforeDial(t *testing.T) {
 	r := newLegTestRouter(t)
 	rg, desc := r.setupInitializingPrimary(t)
@@ -148,9 +119,7 @@ func TestAddMuxRouteByHopsRejectsCollidingReverseBeforeDial(t *testing.T) {
 		{TpID: auxTpID, From: local, To: mid},
 		{TpID: uuid.New(), From: mid, To: peer},
 	}
-	// Reverse: the latency-cheapest 1-hop direct, which the finder picks
-	// independently of the forward. Its first hop is the destination's own
-	// direct transport — already carrying the primary leg over there.
+	// The cheapest 1-hop reverse, on the destination's primary-leg transport.
 	badRev := []routing.Hop{{TpID: primaryTpID, From: peer, To: local}}
 
 	err := r.AddMuxRouteByHops(desc, fwd, badRev)
@@ -172,10 +141,8 @@ func TestAddMuxRouteByHopsRejectsCollidingReverseBeforeDial(t *testing.T) {
 		"the committed leg claims its far-end transport so the NEXT leg diverges from it too")
 }
 
-// TestWarmRoutePoolSkipsPlanCollidingWithRemoteLeg covers the amplifier. The
-// shared plan cache dedupes buckets on the FORWARD first hop only, so a plan
-// whose reverse collides at the destination was re-served on every hit for its
-// whole TTL — one bad plan turning into a steady stream of refused setups.
+// TestWarmRoutePoolSkipsPlanCollidingWithRemoteLeg checks the plan cache, deduped on forward
+// first hop only, does not keep serving a colliding reverse.
 func TestWarmRoutePoolSkipsPlanCollidingWithRemoteLeg(t *testing.T) {
 	p := newWarmRoutePool(defaultWarmPlanTTL)
 	dst, _ := cipher.GenerateKeyPair()

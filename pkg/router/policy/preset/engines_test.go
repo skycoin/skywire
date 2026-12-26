@@ -2,10 +2,8 @@ package preset
 
 import "testing"
 
-// TestEnginesIsolateRouteGroups: two route groups of one app sharing a
-// transport must not share controller state. Before, one Engine served every
-// group, so group B's first tick read group A's byte counter for the shared
-// transport as its own baseline.
+// TestEnginesIsolateRouteGroups checks groups sharing a transport do not share controller
+// state.
 func TestEnginesIsolateRouteGroups(t *testing.T) {
 	var s Engines
 	a := s.For(GroupKey("02aa", 3, 49283))

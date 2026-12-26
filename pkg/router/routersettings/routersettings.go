@@ -1,24 +1,7 @@
 // Package routersettings pkg/router/routersettings/routersettings.go c2-net-routing
 //
-// A process-scoped registry of the router / mux tuning knobs, so every
-// dataplane constant the bench sweeps is settable and readable at runtime
-// through `skywire cli route settings` instead of a rebuild and a fleet
-// deploy. Every entry's DEFAULT is the constant pkg/router compiled with
-// (asserted by TestCatalogDefaultsMatchConstants), so a visor that never sets
-// one behaves byte for byte as it did.
-//
-// It is the pkg/skysocks/skysettings shape with two additions the router
-// needed:
-//
-//   - a per-APP override layer, so a subject client and its paired reference
-//     client can run different values on one visor. Overrides are resolved
-//     into an immutable View once per route group and re-resolved only when
-//     Version() moves — never per packet;
-//   - a Min floor per knob, so a cadence that becomes a live ticker (the
-//     send-window refresh) cannot be driven to a spin.
-//
-// The package is deliberately free of skywire imports: the CLI and the
-// cliout shape read the catalog from here without linking pkg/router.
+// Runtime registry of router and mux knobs for `route settings`, with per-app overrides and
+// Min floors. No skywire imports, so the CLI avoids pkg/router.
 package routersettings
 
 import (
@@ -34,9 +17,8 @@ import (
 	"time"
 )
 
-// Kind is how a knob's int64 payload is read and written. Everything fits in
-// an int64: bytes and counts directly, a duration as nanoseconds, a ratio as
-// the IEEE-754 bit pattern of its float64 and a bool as 0/1.
+// Kind says how a knob's int64 is read: bytes, counts, durations (ns), ratios (float bits)
+// or bools (0/1).
 type Kind string
 
 // The knob kinds.
@@ -45,19 +27,13 @@ const (
 	KindCount    Kind = "count"
 	KindDuration Kind = "duration"
 	KindRatio    Kind = "ratio"
-	// KindBool is a flag: 0 or 1, printed and parsed as false/true. It is the
-	// kind a DEFAULT-ON mechanism is turned OFF with, which is how a negotiated
-	// capability (per-frame noise, SACK, HoL retransmit) stops being advertised
-	// on NEW route groups without a flag gate or a rebuild.
+	// KindBool is a 0/1 flag, used to turn off default-on capabilities on new route groups.
 	KindBool Kind = "bool"
-	// KindList is a comma-separated list of tokens — a set of public keys, a
-	// set of transport types. Its payload is NOT an int64, so it travels beside
-	// the numeric map (see SetList/Strings) rather than inside it; a list knob
-	// is visor-wide only, with no per-app override.
+	// KindList is comma-separated tokens held outside the numeric map (SetList, Strings),
+	// visor-wide only.
 	KindList Kind = "list"
-	// KindString is a free-form TEXT value with a grammar of its own (mux.shape:
-	// auto | <k>x<n> | n1,n2,…), refused by the knob's Validate func rather than
-	// by a numeric floor. Its int64 payload is unused; see stringknob.go.
+	// KindString is free-form text checked by the knob's Validate. Its int64 is unused
+	// (stringknob.go).
 	KindString Kind = "string"
 )
 
@@ -68,14 +44,10 @@ type Def struct {
 	Kind Kind   `json:"kind"`
 	// Default is the constant pkg/router compiled with.
 	Default int64 `json:"-"`
-	// Min is the floor a value is refused below (payload units, so nanoseconds
-	// for a duration and float bits are NOT compared here — a ratio's floor is
-	// held in MinRatio). Zero means "the kind's own rule": positive.
+	// Min is the lowest accepted value in payload units (ratios use MinRatio). 0 means positive.
 	Min      int64   `json:"-"`
 	MinRatio float64 `json:"-"`
-	// MaxRatio, when non-zero, is the exclusive ceiling of a KindRatio knob —
-	// a fraction that must stay inside (min, max), such as a hysteresis margin
-	// that could never be cleared at 1.
+	// MaxRatio, if non-zero, is the exclusive ceiling of a ratio knob.
 	MaxRatio float64 `json:"-"`
 	// DefaultText is the compiled default of a KindString knob, and Validate
 	// its grammar — run on every set, and on the default at registration.
@@ -84,22 +56,17 @@ type Def struct {
 	Doc         string             `json:"doc,omitempty"`
 }
 
-// Knob is one registered setting. Callers hold the pointer (obtained once at
-// package init) and read it directly, so a use site on the send path costs one
-// atomic load and no map lookup.
+// Knob is one setting. Holders of the pointer read it with one atomic load.
 type Knob struct {
 	def    Def
 	idx    int
 	cur    atomic.Int64
 	set    atomic.Bool
 	zeroOK bool
-	// signed marks a count whose sentinel values run BELOW zero (dial.tunnel_legs
-	// uses -1 for "follow the visor's mux width"), so Min may itself be negative
-	// and the positive-only rule does not apply.
+	// signed marks a count with sentinels below zero (dial.tunnel_legs -1), so the positive
+	// rule does not apply.
 	signed bool
-	// list is the payload of a KindList knob: the tokens currently in force.
-	// nil and empty mean the same thing (the knob's default, which for every
-	// list knob is "no entries" — a filter that filters nothing).
+	// list is a KindList knob's tokens. nil and empty mean the default, no entries.
 	list atomic.Pointer[[]string]
 	// str is the payload of a KindString knob: the text currently in force.
 	// nil means the knob is unset and reads its def.DefaultText.
@@ -158,9 +125,7 @@ var (
 	views = map[string]*View{}
 )
 
-// Register adds a knob to the catalog and returns its handle. Panics on a
-// duplicate name: the catalog is built at init from package-level vars, so a
-// clash is a programming error, not a runtime condition.
+// Register adds a knob. It panics on a duplicate name, a programming error.
 func Register(name string, kind Kind, def int64, doc string) *Knob {
 	return register(Def{Name: name, Kind: kind, Default: def, Doc: doc})
 }
@@ -195,27 +160,21 @@ func RegisterZeroable(name string, kind Kind, def int64, doc string) *Knob {
 	return k
 }
 
-// RegisterSigned is Register for a count whose OFF or sentinel values run
-// BELOW zero — dial.tunnel_legs uses -1 for "follow the visor's mux width" —
-// with an explicit floor that may itself be negative.
+// RegisterSigned is Register for counts with sentinels below zero, with an explicit floor.
 func RegisterSigned(name string, kind Kind, def, min int64, doc string) *Knob {
 	k := register(Def{Name: name, Kind: kind, Default: def, Min: min, Doc: doc})
 	k.signed = true
 	return k
 }
 
-// RegisterScale adds a KindRatio knob that accepts 0 — a multiplier whose zero
-// means "drop this term from the score", not "unset". Negative is still
-// refused.
+// RegisterScale adds a ratio knob that accepts 0, meaning drop the term. Negatives refused.
 func RegisterScale(name string, def float64, doc string) *Knob {
 	k := register(Def{Name: name, Kind: KindRatio, Default: RatioBits(def), Doc: doc})
 	k.zeroOK = true
 	return k
 }
 
-// RegisterList adds a KindList knob. Its default is ALWAYS the empty list — a
-// candidate filter that admits everything — so an unset visor behaves as it
-// does today.
+// RegisterList adds a list knob, always defaulting to empty, which admits everything.
 func RegisterList(name string, doc string) *Knob {
 	return register(Def{Name: name, Kind: KindList, Doc: doc})
 }
@@ -256,9 +215,7 @@ func Lookup(name string) *Knob {
 // its View on a change notification compares it across ticks.
 func Version() uint64 { return version.Load() }
 
-// View is one app's resolved values: the global value of every knob with that
-// app's overrides folded in. Immutable — a change builds a new one — so a route
-// group can hold the pointer and read it without a lock.
+// View is one app's resolved values, immutable so route groups read it without locks.
 type View struct {
 	app  string
 	ver  uint64
@@ -309,9 +266,8 @@ func (v *View) Int(k *Knob) int { return int(v.raw(k)) }
 // Bool reads a KindBool knob through the view.
 func (v *View) Bool(k *Knob) bool { return v.raw(k) != 0 }
 
-// Resolve returns the immutable view for app ("" for the visor-wide values).
-// Cheap to call, but a caller on a data path should hold the pointer and
-// re-resolve only when Version() moves — that is what Holder does.
+// Resolve returns app's view ("" visor-wide). On data paths hold it and re-resolve only when
+// Version() moves.
 func Resolve(app string) *View {
 	mu.RLock()
 	if v, ok := views[app]; ok {
@@ -350,10 +306,8 @@ func Resolve(app string) *View {
 	return v
 }
 
-// Holder carries an app's resolved view for one route group. Reads are a plain
-// atomic pointer load; Refresh is what re-resolves, and is called once when the
-// group is built and again only on a change notification (the group's
-// send-window service tick), never per packet.
+// Holder carries one route group's view, refreshed only at build and on change, never per
+// packet.
 type Holder struct {
 	app atomic.Pointer[string]
 	v   atomic.Pointer[View]
@@ -366,9 +320,8 @@ func NewHolder(app string) *Holder {
 	return h
 }
 
-// SetApp re-points the holder at another app's values and resolves at once.
-// The route group learns its app name after it is built (SetAppName), so the
-// holder starts on the visor-wide view and moves when the tag arrives.
+// SetApp switches to another app's values at once, since the app name arrives after the
+// group is built.
 func (h *Holder) SetApp(app string) {
 	if h == nil {
 		return
@@ -386,9 +339,7 @@ func (h *Holder) View() *View {
 	return h.v.Load()
 }
 
-// Refresh re-resolves if the catalog moved since the view was built. Reports
-// whether anything was re-resolved, so a caller that resets a ticker on change
-// can act on it.
+// Refresh re-resolves if the catalog moved, reporting whether it did.
 func (h *Holder) Refresh() bool {
 	if h == nil {
 		return false
@@ -445,9 +396,7 @@ func Set(name, raw string) error {
 	return SetValue(name, v)
 }
 
-// SetList installs a KindList knob's tokens visor-wide, replacing whatever it
-// currently holds. An empty raw value clears it back to "no entries", the
-// default. List knobs have no per-app override.
+// SetList replaces a list knob's tokens visor-wide. Empty raw clears it.
 func SetList(name, raw string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -480,9 +429,7 @@ func splitCSV(raw string) []string {
 	return out
 }
 
-// SetApp parses raw and installs it as an override for route groups owned by
-// app. An empty app is the visor-wide set. List knobs refuse a non-empty app:
-// they have no per-app override.
+// SetApp installs raw as app's override ("" is visor-wide). List knobs refuse an app.
 func SetApp(app, name, raw string) error {
 	if app == "" {
 		return Set(name, raw)
@@ -686,10 +633,8 @@ func AppOverrides() map[string]map[string]string {
 	return out
 }
 
-// Apply installs a map of formatted values visor-wide, leaving knobs the map
-// does not name alone. Unknown names are reported rather than ignored: a typo
-// in `route settings` must not read as success. Applied in name order so a
-// partial failure is reproducible.
+// Apply sets the named values visor-wide in name order, reporting unknown names so typos
+// do not pass.
 func Apply(vals map[string]string) error { return applyTo("", vals) }
 
 // ApplyApp installs a map of formatted values as app's overrides.
@@ -733,9 +678,8 @@ func Names() []string {
 	return out
 }
 
-// Parse turns a human value into the knob's int64 payload. Bytes accept a
-// plain byte count or an IEC/SI suffix (8MiB, 64K); durations take Go syntax
-// (250ms, 5s); ratios a float; counts an integer; bools true/false.
+// Parse turns text into the int64 payload: bytes with IEC/SI suffix, Go durations, floats,
+// ints or bools.
 func Parse(name, raw string) (int64, error) {
 	k := Lookup(name)
 	if k == nil {
@@ -743,20 +687,14 @@ func Parse(name, raw string) (int64, error) {
 	}
 	raw = strings.TrimSpace(raw)
 	if k.def.Kind == KindString {
-		// A string knob's payload is not an int64 either. Parse runs the knob's
-		// OWN validator, so a caller that validates before applying (the CLI)
-		// reports the grammar error; the value itself goes in through SetText.
+		// Run the string knob's validator so callers report grammar errors. SetText stores it.
 		if _, err := validateText(k, raw); err != nil {
 			return 0, err
 		}
 		return 0, nil
 	}
 	if k.def.Kind == KindList {
-		// A list knob's payload is not an int64, and its default is the EMPTY
-		// list, so "" is a valid value here (the round-trip of every default
-		// is what makes `route settings --json` a restorable save). Parse
-		// exists for lists only so a caller that validates before applying
-		// (the CLI) does not choke on the kind; the tokens go through SetList.
+		// Empty is a valid list default. SetList installs the tokens, so just avoid choking here.
 		return 0, nil
 	}
 	if raw == "" {
@@ -797,9 +735,7 @@ func Parse(name, raw string) (int64, error) {
 		}
 		v = RatioBits(f)
 	case KindList, KindString:
-		// Neither payload is an int64; Parse exists here only so a caller that
-		// validates before applying (the CLI) does not choke on the kind. The
-		// actual value is installed by Set/SetList/SetText.
+		// Not an int64. Set, SetList or SetText installs the value.
 		return 0, nil
 	default:
 		return 0, fmt.Errorf("%s: unhandled kind %q", name, k.def.Kind)

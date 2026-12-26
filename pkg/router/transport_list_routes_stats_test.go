@@ -61,9 +61,8 @@ func TestListRoutes3HopCountsReasons(t *testing.T) {
 	require.Equal(t, int64(1), st.ListFetchFails)
 }
 
-// A 3-hop candidate whose route just died young gives way to the next one,
-// as the route finder's candidates do; with every candidate dead the dial
-// still gets one rather than failing.
+// TestListRoutes3HopSkipsDeadRoute checks that a just-died route gives way to the next, and
+// that the dial still gets one when all are dead.
 func TestListRoutes3HopSkipsDeadRoute(t *testing.T) {
 	src, _ := cipher.GenerateKeyPair()
 	a1, _ := cipher.GenerateKeyPair()

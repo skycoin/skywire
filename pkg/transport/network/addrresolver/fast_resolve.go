@@ -11,10 +11,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// FastResolve answers a lookup without asking the address resolver, from a
-// copy of its bindings the caller holds, or reports false to fall through to
-// GET /resolve. It is never asked for sudph: that resolve also has the address
-// resolver ask the peer to dial back, which no local copy can do.
+// FastResolve answers from a local copy of AR's bindings, or returns false to fall through.
+// Never used for sudph, where AR must ask the peer to dial back.
 type FastResolve func(ctx context.Context, tType string, pk cipher.PubKey) (VisorData, bool)
 
 // SetResolveFastPath installs fn in front of GET /resolve, or removes it with nil.
@@ -53,10 +51,8 @@ func sameHost(addr1, addr2 string) bool {
 	return h1 == h2
 }
 
-// notFoundFor is how long a peer with no binding of a type is answered "no
-// entry" without asking again. A dial to such a peer cannot work, and every
-// dial used to ask, so peers without a binding cost a request per attempt. A
-// peer that binds within the window is found when it passes.
+// notFoundFor is how long a peer with no binding of a type is answered "no entry" without
+// asking again.
 const notFoundFor = 2 * time.Minute
 
 type notFoundCache struct {

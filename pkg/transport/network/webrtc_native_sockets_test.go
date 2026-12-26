@@ -39,13 +39,8 @@ func newAcceptMux() {
 	iceAcceptMux.cur, iceAcceptMux.key = nil, ""
 }
 
-// TestWebRTCPeerConnectionsShareSockets dials several peers and checks that the
-// dials share one socket per local address instead of binding their own, and
-// that each conn reports the selected candidate's IP as its remote address.
-//
-// Each peer accepts on its own socket. A shared mux routes by remote address,
-// so live connections between one pair of sockets would take each other's
-// packets; skywire keeps one transport per peer, so it never opens those.
+// TestWebRTCPeerConnectionsShareSockets checks that dials share one socket per local address.
+// Each peer has its own socket, as the mux routes by remote.
 func TestWebRTCPeerConnectionsShareSockets(t *testing.T) {
 	const pairs = 8
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// TestMockStoreReadsBackAnEntryTheAPIChanged: the API verifies a server
-// entry and then sets its ServerType. The server must still read its entry
-// back, or it re-registers from scratch every cycle and never advertises
-// its WebSocket, QUIC or WebTransport address.
+// TestMockStoreReadsBackAnEntryTheAPIChanged checks that a server still reads its entry
+// after the API sets ServerType, else it never advertises its WS, QUIC or WT address.
 func TestMockStoreReadsBackAnEntryTheAPIChanged(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	e := disc.NewServerEntry(pk, 0, "127.0.0.1:8080", 10)

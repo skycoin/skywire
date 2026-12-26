@@ -13,9 +13,7 @@ import (
 type stcprClient struct {
 	*resolvedClient
 	port int
-	// sharedListener, when set, is the TCP listener stcpr accepts over instead of
-	// binding its own — the raw (non-HTTP) virtual listener of a unified
-	// transport_port socket (see tcpDemux). nil = bind a dedicated listener.
+	// sharedListener, if set, is the unified port's raw virtual listener for stcpr to accept on.
 	sharedListener net.Listener
 }
 
@@ -50,15 +48,7 @@ func (c *stcprClient) dial(ctx context.Context, addr string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	// TCP_NODELAY for interactive traffic. Without this, Nagle's
-	// algorithm batches small writes (e.g., per-keystroke pty bytes
-	// from the hypervisor UI's skypty terminal) with 40–200ms of
-	// delay each, manifesting as per-keystroke lag for operators
-	// using the web pty. Skywire's interactive paths (skypty, ssh
-	// app, remote shells, RPC calls with small request payloads)
-	// all benefit from disabling Nagle; bulk transfers don't lose
-	// anything meaningful (modern TCP segmentation handles
-	// throughput-side packaging at the kernel level).
+	// Set TCP_NODELAY, or Nagle adds 40-200ms per keystroke to interactive pty and RPC traffic.
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true) //nolint:errcheck
 		configureTCPLiveness(tcpConn)
@@ -79,9 +69,7 @@ func (c *stcprClient) Start() error {
 func (c *stcprClient) serve() {
 	var lis net.Listener
 	if c.sharedListener != nil {
-		// Unified transport port: accept over the shared TCP listener's raw
-		// (non-HTTP) virtual listener. The master listener lifecycle stays with the
-		// demux. The AR is still bound to the actual (shared) port below.
+		// Accept on the shared listener, which the demux owns. AR still binds the actual port below.
 		lis = c.sharedListener
 	} else {
 		var err error

@@ -1,30 +1,7 @@
 // Package router_test pkg/router/emu_stream_test.go c2-net-routing
 //
-// The mux campaign's bench cells, in process and deterministic.
-//
-// The live bench (bench/<date>/<commit>/run-*.sh) measures the real proxy over
-// the real mesh: minutes per row, a frozen rig, and references that swing 2x in
-// an hour. Most scheduler and planner questions do not need the mesh — they need
-// the REAL client, the REAL exit and the REAL route groups over links whose
-// delay, rate and loss are known constants. That is this file.
-//
-//	one tunnel = one emuRig (pkg/router/harness_emu_test.go)
-//	             A side  -> a tunnel of a real skysocks.Client
-//	             B side  -> served by a real skysocks.Server
-//	             the sink -> the real `proxy loadtest serve` handler (pkg/loadtest)
-//
-// Every cell prints one row in the live bench's shape — name, dir, size,
-// goodput B/s, ratio vs the reference, wire/goodput, hash_ok — plus the
-// per-tunnel/per-leg byte share the emulated links actually carried. Hashes are
-// hard asserts everywhere; ratios are REPORTED and only asserted where a live
-// criterion demands it (the spread cap, the post-cut time to first byte), so a
-// scheduler change shows up as a moved number rather than a flaky test.
-//
-//	go test ./pkg/router -run StreamBench -v
-//
-// Sizes and link shapes are env-overridable (see streamEnv below); the defaults
-// are picked so the whole suite runs in well under two minutes. It is named
-// StreamBench, not Emu, so `go test -run Emu` stays the fast scenario suite.
+// In-process mux bench over emulated links with a real skysocks client and server. Hashes
+// are hard asserts, ratios mostly only reported. go test ./pkg/router -run StreamBench -v
 package router_test
 
 import (
@@ -324,12 +301,8 @@ func socksConnect(proxyAddr, target string) (net.Conn, error) {
 	return c, nil
 }
 
-// readClock measures the LONGEST silence the reader saw after a mark — the
-// post-cut time to first byte the degrade row reports. The first byte after a
-// cut is usually already in flight, so timing only that one measures nothing;
-// what the cut costs is the gap between the last byte the dead tunnel had
-// buffered and the first byte the rescue delivers, and that is the widest gap
-// after the mark.
+// readClock records the longest read silence after a mark. That gap is the cost of a cut,
+// since the first byte after it is usually already in flight.
 type readClock struct {
 	mu      sync.Mutex
 	marked  bool
@@ -338,9 +311,8 @@ type readClock struct {
 	anyByte bool
 	n       atomic.Int64
 
-	// at and fire: fire runs once, from the reader, the moment the bytes read
-	// reach at. A watcher polling the count misses that moment when the rest of
-	// the object is already buffered and arrives at once.
+	// fire runs once, from the reader, when bytes read reach at. A polling watcher would miss
+	// that moment.
 	at    int64
 	fire  func()
 	fired bool
@@ -642,19 +614,8 @@ func TestStreamBench(t *testing.T) {
 		return active, pool, newProxy(t, cfg, active, pool, sinkPort)
 	}
 
-	// assertLegDiscipline is the emu bench's own gate for #5094/#5096: after
-	// everything a cell did, a STANDBY tunnel must still hold exactly one
-	// leg, and an ACTIVE tunnel must hold no more than the cell's configured
-	// width — whatever establishMuxRoutes, self-heal or the arbiter did in
-	// between must never have widened a pool tunnel.
-	// assertIntegrity is the bench's INTEGRITY gate, checked cell by cell against
-	// the counters as they stood after the previous cell (they are process-wide
-	// and cumulative). delivery_crc_failures moving means the mux handed the app
-	// bytes that are not what the sender wrote, in that order — the #4005 class of
-	// defect the external object hash used to be the only witness to.
-	// aead_failures moving means a frame failed its per-frame AEAD. Both must stay
-	// flat on every emulated cell, however lossy the legs are: loss and reordering
-	// are recovered by SACK/FEC/reorder, never by delivering wrong bytes.
+	// No cell may widen a standby tunnel (#5094/#5096), and delivery_crc_failures (#4005) and
+	// aead_failures must stay flat however lossy the legs are.
 	integrityBase := router.MuxCountersSnapshot()
 	assertIntegrity := func(t *testing.T) {
 		t.Helper()
@@ -782,25 +743,14 @@ func TestStreamBench(t *testing.T) {
 		}
 	})
 
-	// 5b. spread-cut — criterion 10 when a route LEAVES mid-object, the shape
-	// of the 2026-09-23 rig row 4 (bench/2026-09-23/e65f4df8c-smoke/
-	// mux-spread-3: a route dropped out, the slow standby that replaced it took
-	// 5.8 %, and one route carried 58 %). Three active routes and one slow,
-	// never-measured standby; tun2 is black-holed at the first byte, so it is
-	// snubbed rather than retired and drops out of the planner's candidates.
-	// Two routes cannot both stay under 0.4, so the cap holds only if the
-	// planner refills min_routes from the pool mid-object. The black hole also
-	// times the snub's abort: the object must not wait out rsProbeTimeout.
+	// spread-cut: tun2 of three active routes is black-holed at the first byte with one slow
+	// standby. The 0.4 cap holds only if the planner refills min_routes mid-object.
 	benchCell(t, "spread-cut", func(t *testing.T) {
 		skysettings.Apply(withKnobs(base, map[string]int64{ //nolint:errcheck
 			skysettings.SpreadMaxShare:  mustRatio(t, "0.4"),
 			skysettings.SpreadMinRoutes: 3,
-			// tun2 goes silent rather than away: it is SNUBBED (its socket
-			// stays open, so no guard and no sweep retires it) and sits out
-			// for the rest of the object — a route leaving mid-object.
-			// The bound stays above the router's 1.5 s reorder timeout: every
-			// leg here has loss, and at 1 s a live tunnel wedged behind one
-			// lost packet was snubbed too and then sat out the whole hold.
+			// tun2 is snubbed, not retired. The snub time stays above the 1.5s reorder timeout, or a
+			// live tunnel wedged by a lost packet gets snubbed too.
 			skysettings.TunnelSnubAfter: int64(3 * time.Second),
 			skysettings.TunnelSnubHold:  int64(time.Minute),
 		}))
@@ -821,9 +771,7 @@ func TestStreamBench(t *testing.T) {
 		pool[0].rig.SetRole("standby")
 		p := newProxy(t, cfg, active, pool, sinkPort)
 		all := append(append([]*tunnel{}, active...), pool...)
-		// The pool ceiling counts every held tunnel, active ones included;
-		// newProxy's len(standby) would let the pool-shrink pass retire pool0
-		// before the object starts, and the rig's pool is never that tight.
+		// The pool ceiling counts active tunnels, or pool-shrink would retire pool0.
 		p.client.SetStandbyPool(len(all))
 
 		clk := new(readClock)
@@ -851,37 +799,18 @@ func TestStreamBench(t *testing.T) {
 		if top > 0.4+slack {
 			t.Errorf("top route carried %.1f%% of the object, over the %.1f%% cap", 100*top, 100*(0.4+slack))
 		}
-		// The cell is paced by the slow route: the cap leaves it the 20 % the
-		// two fast routes cannot take, ~10 MB at 1 MB/s, after the 3 s snub —
-		// ~15 s. It ran 21-24 s when the planner weighed the fast routes as
-		// unmeasured probes and loaded the slow one to its cap instead.
+		// The slow route paces the cell, at about 15s for its 20% after the 3s snub.
 		if x.elapsed >= 20*time.Second {
 			t.Errorf("object took %v: the slow route carried more than the cap forces onto it", x.elapsed)
 		}
 		assertIntegrity(t)
 	})
 
-	// 6. standby-cut — 2 active + 4 standby; one active tunnel's legs are
-	// black-holed a quarter of the way into the download. The object must still
-	// arrive intact and the next byte must land inside two seconds.
+	// standby-cut: one active tunnel is black-holed at a quarter of the download. The object
+	// must arrive intact and the next byte within two seconds.
 	benchCell(t, "standby-cut", func(t *testing.T) {
-		// The cut is `skywire cli tp rm` on every leg of one active tunnel:
-		// the legs are black-holed AND their transports are taken away, so the
-		// route group closes and the tunnel dies the way a visor-side teardown
-		// kills it. That is the shape the live degrade row measures, and the
-		// one the client has a prompt answer for — the session's death re-issues
-		// its outstanding chunks on a live tunnel free of budget.
-		//
-		// A leg that is ONLY black-holed (rig.Leg(i).Cut alone, no transport
-		// removal) is a different and much slower case: the socket is still
-		// open, so recovery waits on tunnel.snub_after (20 s, sized for the
-		// live mesh's reorder wedges) or on the liveness path's hard-dead
-		// window. That case belongs in a cell of its own with the snub knobs
-		// swept, not in a bar that claims two seconds.
-		//
-		// The bar is what the cut costs, so these links lose nothing else. A
-		// tail loss anywhere in the rest of the object stalls the reader for a
-		// 2s PTO plus a round trip, and the widest gap would measure that.
+		// Cut and remove the transports, so the session dies at once. A black hole alone waits for
+		// snub_after. No other loss here, or a 2s PTO would be measured.
 		skysettings.Apply(base) //nolint:errcheck
 		lossPct := cfg.lossPct
 		cfg.lossPct = 0
@@ -912,23 +841,14 @@ func TestStreamBench(t *testing.T) {
 		}
 		assertLegDiscipline(t, 1, active, pool)
 
-		// #5094/#5096: after exactly this kind of cut, the live router's
-		// background establishMuxRoutes looks for a tunnel to widen. The
-		// harness has no Router.DialRoutes to launch that routine for real,
-		// so drive its own gate (dialMuxTarget) directly on a still-standby
-		// pool tunnel — the shape of the regression the rig run of
-		// 2026-09-22 hit (all 30 pooled tunnels grown to 2 legs before their
-		// role could clamp the dial).
+		// The harness has no DialRoutes, so drive dialMuxTarget on a standby tunnel directly, to
+		// check it is not widened (#5094/#5096).
 		pool[0].rig.SimulateEstablishMuxRoutesWiden(2) //nolint:errcheck // return checked via assertLegDiscipline below
 		assertLegDiscipline(t, 1, active, pool)
 	})
 
-	// 6b. leg-cut — compose 2x2 with two standby; the PRIMARY leg of tun0 is
-	// black-holed in both directions a quarter of the way in. tun0 keeps a
-	// healthy second leg, so nothing should notice beyond a short gap. Before
-	// sack.leg_silence the receiver's SACKs all rode the dead leg, tun0 froze,
-	// and the object waited ~28 s for the snub (the 2026-09-23 rig's 100 MB
-	// row stalled at 2 MiB the same way).
+	// leg-cut: tun0's primary leg is black-holed at a quarter. Its second leg must carry on, so
+	// SACKs must not stay on the dead leg (sack.leg_silence).
 	benchCell(t, "leg-cut", func(t *testing.T) {
 		skysettings.Apply(base) //nolint:errcheck
 		active, pool, p := build(t, 2, 2, 2, false)

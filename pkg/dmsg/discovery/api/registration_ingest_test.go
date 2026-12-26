@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/discovery/store"
 )
 
-// signedClientEntryAtSeq builds a signed client entry for a fixed key at the
-// given sequence — unlike the shared signedClientEntry helper, which mints a
-// fresh key each call, this lets a test iterate the SAME entry's sequence.
+// signedClientEntryAtSeq builds a signed entry for a fixed key, so a test can raise the
+// sequence of one entry.
 func signedClientEntryAtSeq(t *testing.T, pk cipher.PubKey, sk cipher.SecKey, seq uint64) *disc.Entry {
 	t.Helper()
 	e := disc.NewClientEntry(pk, seq, nil)
@@ -21,10 +20,8 @@ func signedClientEntryAtSeq(t *testing.T, pk cipher.PubKey, sk cipher.SecKey, se
 	return e
 }
 
-// TestIngestEntryFromCXO_InsertAndIdempotentUpdate covers the core
-// registration-over-CXO ingest contract: a fresh entry inserts, a strictly
-// newer sequence updates, and a stale-or-equal sequence is a silent no-op
-// (so dual-write with the HTTP path never conflicts).
+// TestIngestEntryFromCXO_InsertAndIdempotentUpdate checks insert, update on newer sequence
+// and silent no-op on stale or equal.
 func TestIngestEntryFromCXO_InsertAndIdempotentUpdate(t *testing.T) {
 	ctx := context.Background()
 	db := store.NewMock()
@@ -45,9 +42,7 @@ func TestIngestEntryFromCXO_InsertAndIdempotentUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), got.Sequence)
 
-	// 3. Re-ingesting the SAME sequence is an idempotent no-op (this is
-	//    exactly what happens when the HTTP PUT landed first): store stays
-	//    at seq 1, no error, no panic.
+	// Re-ingesting the same sequence, as after an HTTP PUT that landed first, is a no-op.
 	a.IngestEntryFromCXO(ctx, e1, pk)
 	got, err = db.Entry(ctx, pk)
 	require.NoError(t, err)
@@ -60,9 +55,8 @@ func TestIngestEntryFromCXO_InsertAndIdempotentUpdate(t *testing.T) {
 	require.Equal(t, uint64(1), got.Sequence)
 }
 
-// TestIngestEntryFromCXO_RejectsForeignAndServerEntries ensures a visor can
-// only publish its OWN client entry: a mismatched reporter PK or a server
-// entry is dropped without touching the store.
+// TestIngestEntryFromCXO_RejectsForeignAndServerEntries checks that a foreign reporter or
+// server entry is dropped.
 func TestIngestEntryFromCXO_RejectsForeignAndServerEntries(t *testing.T) {
 	ctx := context.Background()
 	db := store.NewMock()

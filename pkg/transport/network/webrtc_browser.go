@@ -2,22 +2,8 @@
 
 // Package network pkg/transport/network/webrtc_browser.go c2-net-transport
 //
-// Browser WebRTC carrier: dial/accept a direct DataChannel via the browser-native
-// RTCPeerConnection (syscall/js), signaling over the same dmsg-backed signalConn
-// the native pion carrier uses — so a browser visor and a native pion visor
-// interoperate (identical wire format). This ports the proven (since-retired)
-// cmd/dmsg-wasm webrtc_js.go logic to the network.Client interface.
-//
-// Used for ALL js/wasm builds (standard Go and TinyGo): pion's js backend looks up
-// `window.RTCPeerConnection`, which is absent in a Web Worker (no `window`), so the
-// wasm visor — whose Go runtime runs in a worker — can't use pion. This hand-rolled
-// carrier instead goes through newPeerConnection, which prefers a main-thread
-// RTCPeerConnection PROXY (globalThis.__skywireRTC, when the host page installs
-// one) when present, and falls back to a direct RTCPeerConnection on the page
-// main thread otherwise.
-//
-// Start + the dmsg signaling listener are shared (untagged, webrtc.go); this file
-// supplies the build-tagged webrtcDial (offerer) + webrtcAccept (answerer).
+// Browser WebRTC carrier over syscall/js, for all js/wasm builds, as pion needs `window`,
+// which workers lack. Wire format matches the native carrier.
 package network
 
 import (
@@ -79,15 +65,8 @@ func iceServersJS(iceURLs []string) js.Value {
 	return arr
 }
 
-// newPeerConnection constructs an RTCPeerConnection with the given iceServers.
-// Prefers the main-thread proxy (globalThis.__skywireRTC.newPC) when present — the
-// wasm-visor's Go runtime runs in a Web Worker with no RTCPeerConnection, so the
-// proxy forwards to a real one on the page main thread. Falls back to a direct
-// RTCPeerConnection when on the main thread (the in-page boot fallback) or under a
-// harness that exposes RTCPeerConnection to the worker.
-// Errors (not panics) when neither is available — a headless js runtime
-// (node) has no RTCPeerConnection at all, and a dial must fail cleanly so
-// the transport layer falls back to other network types.
+// newPeerConnection prefers the main-thread proxy (globalThis.__skywireRTC), else
+// RTCPeerConnection. With neither it errors so other types are tried.
 func newPeerConnection(iceServers js.Value) (js.Value, error) {
 	if b := js.Global().Get("__skywireRTC"); b.Truthy() {
 		return b.Call("newPC", iceServers), nil
@@ -100,12 +79,8 @@ func newPeerConnection(iceServers js.Value) (js.Value, error) {
 	if iceServers.Truthy() {
 		cfg.Set("iceServers", iceServers)
 	}
-	// syscall/js panics when a constructor throws — notably Chrome's hard cap
-	// on concurrent RTCPeerConnections ("Cannot create so many
-	// PeerConnections"), which hours of leaked failed attempts eventually
-	// hit. A dial/accept must FAIL, not take the whole Go runtime down with
-	// it (observed live: the desk visor died at ~5h uptime with exactly that
-	// panic, killing every listener in the instance).
+	// syscall/js panics when a constructor throws, such as at Chrome's PeerConnection cap, so
+	// recover rather than kill the runtime.
 	var pc js.Value
 	err := func() (err error) {
 		defer func() {
@@ -122,9 +97,8 @@ func newPeerConnection(iceServers js.Value) (js.Value, error) {
 	return pc, nil
 }
 
-// wireLocalCandidates forwards locally-gathered ICE candidates to the peer over
-// the signaling channel (trickle ICE). The returned func detaches and releases
-// the handler, which otherwise keeps sc and its dmsg stream in memory for good.
+// wireLocalCandidates trickles local ICE candidates to the peer. Call unwire, or the handler
+// keeps sc and its stream alive.
 func wireLocalCandidates(pc js.Value, sc *signalConn) (unwire func()) {
 	onCand := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		cand := args[0].Get("candidate")
@@ -152,10 +126,8 @@ func wireLocalCandidates(pc js.Value, sc *signalConn) (unwire func()) {
 	}
 }
 
-// pumpRemoteSignals reads signaling messages from sc and applies them to pc.
-// onOffer (answerer only) handles an inbound offer; for the offerer it is nil and
-// an "answer" sets the remote description. Candidates arriving before the remote
-// description is set are buffered (the trickle-ICE ordering fix).
+// pumpRemoteSignals applies signaling messages to pc (onOffer is nil for the offerer).
+// Candidates before the remote description are buffered.
 func pumpRemoteSignals(ctx context.Context, pc js.Value, sc *signalConn, onOffer func(sdp string) error) {
 	remoteSet := false
 	var queued []signalMsg
@@ -203,9 +175,8 @@ func pumpRemoteSignals(ctx context.Context, pc js.Value, sc *signalConn, onOffer
 	}
 }
 
-// webrtcDial is the OFFERER: create the peer connection + DataChannel, send the
-// offer over the signaling stream, apply the answer + remote candidates, and
-// return once the DataChannel is open.
+// webrtcDial is the offerer. It creates the DataChannel, exchanges offer and answer and
+// returns once the channel is open.
 func webrtcDial(ctx context.Context, signal io.ReadWriteCloser, iceURLs []string, announce func(string)) (net.Conn, error) {
 	sc := newSignalConn(signal, iceURLs, announce)
 	pc, err := newPeerConnection(iceServersJS(iceURLs))
@@ -214,9 +185,7 @@ func webrtcDial(ctx context.Context, signal io.ReadWriteCloser, iceURLs []string
 	}
 	dc := pc.Call("createDataChannel", "skywire", map[string]any{"ordered": true})
 	conn := newWebRTCConn(dc, pc, signal)
-	// Every failure below must release the peer connection: the page has a
-	// hard budget of concurrent RTCPeerConnections, and leaked failed dials
-	// spent it all over hours until construction itself started throwing.
+	// Every failure must release the peer connection, as the page has a hard budget of them.
 	established := false
 	defer func() {
 		if !established {
@@ -253,10 +222,7 @@ func webrtcAccept(ctx context.Context, signal io.ReadWriteCloser, iceURLs []stri
 	if err != nil {
 		return nil, err
 	}
-	// Same close-on-failure discipline as the dial side: an accept that never
-	// completes (offer never arrives, 30s ctx expiry, handshake error) must
-	// not leak its peer connection — these were the bulk of the page-budget
-	// bleed, one per failed inbound signaling attempt.
+	// An accept that never completes must release its peer connection too.
 	established := false
 	defer func() {
 		if !established {
@@ -308,9 +274,8 @@ func webrtcAccept(ctx context.Context, signal io.ReadWriteCloser, iceURLs []stri
 	}
 }
 
-// webRTCConn adapts an RTCDataChannel to net.Conn (binaryType=arraybuffer), using
-// the same buffer+notify+deadline pattern as the WebSocket/WebTransport browser
-// conns. Close tears down the DataChannel, peer connection, and signaling stream.
+// webRTCConn adapts an RTCDataChannel to net.Conn. Close tears down the channel, peer
+// connection and signaling stream.
 type webRTCConn struct {
 	dc     js.Value
 	pc     js.Value
@@ -331,10 +296,8 @@ type webRTCConn struct {
 	handlers []js.Func
 }
 
-// A DataChannel queues whatever it is handed. Without a bound the queue grew
-// to seconds of delay under load, and a browser closes the channel once it
-// passes its limit, so Write waits above dcHighWater until the queue drains
-// below dcLowWater.
+// Write waits above dcHighWater until the queue drains below dcLowWater, as an unbounded
+// queue adds delay and browsers close the channel.
 const (
 	dcHighWater = 1 << 20
 	dcLowWater  = 256 << 10
@@ -342,9 +305,8 @@ const (
 	dcReadHighWater = 16 << 20
 )
 
-// sendQueueFull reports whether the channel's queue is above dcHighWater.
-// A real channel reports bufferedAmount; the worker's proxy of the page's
-// channel reports bufferedHigh (exec-worker.js), since the page owns the count.
+// sendQueueFull reports a queue above dcHighWater. The worker's proxy channel reports
+// bufferedHigh instead (exec-worker.js).
 func (c *webRTCConn) sendQueueFull() bool {
 	if c.dc.Get("bufferedHigh").Truthy() {
 		return true

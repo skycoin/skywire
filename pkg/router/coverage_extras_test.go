@@ -2,10 +2,8 @@
 
 // Package router pkg/router/coverage_extras_test.go c2-net-routing
 //
-// Focused unit coverage for small, pure-logic helpers that had no direct
-// test: the ClientPool lifecycle ops, the cascade ackRegistry unregister
-// path, the RSNRelayCache, the idReserver query/return helpers, the
-// setup-node reordering helper, and the transport-query JSON codec.
+// Unit tests for small pure helpers: ClientPool, ackRegistry, RSNRelayCache, idReserver,
+// setup-node reordering and the transport-query codec.
 package router
 
 import (

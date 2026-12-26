@@ -159,10 +159,7 @@ func TestIdReserver_ReserveIDs(t *testing.T) {
 		}
 	})
 
-	// Calling .ReserveIDs should never hang indefinitely if we set context with timeout.
-	// We set this by providing a context.Context with a timeout.
-	// Hence, .ReserveIDs should return context.DeadlineExceeded when the timeout triggers.
-	// Any other errors, or further delays is considered a failure.
+	// ReserveIDs with a timed-out context must return context.DeadlineExceeded and not hang.
 	t.Run("no_hangs_with_ctx_timeout", func(t *testing.T) {
 		testCases := []testCase{
 			{
@@ -252,12 +249,8 @@ func (errReserveGateway) ReserveIDs(_ uint8, _ *[]routing.RouteID) error {
 	return errors.New("mock: reserve failed")
 }
 
-// TestIdReserver_ReserveIDs_NoSiblingCancelOnFailure is a regression test for the
-// route-setup "RST race": one hop's reservation failure must NOT cancel the
-// shared context, because that tore down the (pooled) DMSG streams of the other
-// in-flight hops mid-call, RST-ing healthy intermediates and failing the whole
-// route. Here hop A fails immediately while hop C is slow but healthy; C must
-// still reserve its ID rather than being canceled by A's failure.
+// TestIdReserver_ReserveIDs_NoSiblingCancelOnFailure checks that one hop failing does not
+// cancel a slow healthy hop's reservation.
 func TestIdReserver_ReserveIDs_NoSiblingCancelOnFailure(t *testing.T) {
 	pkA, _ := cipher.GenerateKeyPair() // fails fast
 	pkC, _ := cipher.GenerateKeyPair() // slow but healthy
@@ -299,9 +292,8 @@ func (shutdownGateway) ReserveIDs(_ uint8, _ *[]routing.RouteID) error {
 	return errors.New("connection is shut down")
 }
 
-// flakyReserveDialer serves a shutdownGateway on the FIRST dial to each pk and a
-// working mockGatewayForDialer on every subsequent dial — modeling a pooled
-// connection that is dead on first use but reachable on a fresh re-dial.
+// flakyReserveDialer serves a shut-down gateway on the first dial to each pk and a working
+// one after, like a stale pooled connection.
 type flakyReserveDialer struct {
 	t  *testing.T
 	mu sync.Mutex
@@ -332,11 +324,8 @@ func (d *flakyReserveDialer) Dial(_ context.Context, pk cipher.PubKey, _ uint16)
 	return connC, nil
 }
 
-// TestIdReserver_ReserveIDs_RetriesStalePooledConn covers the fix for the #1 live
-// route-setup failure (id_reservation, ~59% on a real RSN): a pooled connection
-// returning "connection is shut down" must be re-dialed fresh and the
-// reservation retried, instead of failing the whole route. Without the retry,
-// ReserveIDs returns that error directly.
+// TestIdReserver_ReserveIDs_RetriesStalePooledConn checks that "connection is shut down"
+// causes a fresh dial and retry.
 func TestIdReserver_ReserveIDs_RetriesStalePooledConn(t *testing.T) {
 	pkA, _ := cipher.GenerateKeyPair()
 	pkB, _ := cipher.GenerateKeyPair()
@@ -360,12 +349,8 @@ func TestIdReserver_ReserveIDs_RetriesStalePooledConn(t *testing.T) {
 	assert.GreaterOrEqual(t, d.n[pkB], 2, "hop B should have been re-dialed")
 }
 
-// TestIsReserveResetErr covers the Fix-#1 decision logic: a reserve call that
-// failed because its stream was reset/closed mid-flight (raw io.EOF from
-// net/rpc's reader, io.ErrUnexpectedEOF, or net.ErrClosed) must be treated as
-// retryable, not just the already-dead "connection is shut down" case. This is
-// the dominant mux aux-leg setup churn ("reserve routeID from <pk> failed: EOF")
-// that previously fell through un-retried.
+// TestIsReserveResetErr checks that io.EOF, io.ErrUnexpectedEOF and net.ErrClosed are
+// retryable too.
 func TestIsReserveResetErr(t *testing.T) {
 	cases := []struct {
 		name string

@@ -6,12 +6,8 @@ import (
 	"time"
 )
 
-// OS-level TCP liveness so a silently-dead peer (no RST/FIN — crash, power
-// loss, NAT/hole-punch decay) is detected by the kernel in ~Idle+Interval*Count
-// instead of relying on the ~3-minute app-level transport ping. Keepalive is
-// portable (Go >=1.23 maps SetKeepAliveConfig to the right per-OS setsockopt:
-// linux/darwin/windows/android); TCP_USER_TIMEOUT is linux/android only (see
-// tcp_usertimeout_*.go) and only additionally speeds failing a pending write.
+// Kernel TCP liveness detects silently dead peers faster than transport pings.
+// TCP_USER_TIMEOUT is linux/android only (tcp_usertimeout_*.go).
 const (
 	tcpKeepAliveIdle     = 15 * time.Second
 	tcpKeepAliveInterval = 5 * time.Second

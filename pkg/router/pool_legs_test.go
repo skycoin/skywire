@@ -1,19 +1,7 @@
 // Package router pkg/router/pool_legs_test.go c2-net-routing
 //
-// Coverage for POOL-SOURCED MUX LEGS (pool_legs.go): an active tunnel's extra
-// legs are built on the routes its own STANDBY sibling tunnels already hold,
-// seeded into the visor-level warm-route pool so the aux-leg dial never asks
-// the route finder.
-//
-// The four things that must hold, and each has a test below:
-//   - a standby sibling's plan is picked up, ranked, and lands in the cache
-//     carrying the label the dial-decision event prints;
-//   - a plan whose first hop the target group ALREADY holds is skipped — the
-//     binding-bottleneck rule from docs/design/shared-warm-route-pool.md;
-//   - ranking is by measured route latency, with the first-hop throughput
-//     prior as the tiebreak;
-//   - with no standby sibling nothing is seeded and the cache is untouched, so
-//     the dial path is byte-for-byte today's.
+// Tests pool-sourced legs (pool_legs.go): seeding, skipping held first hops, ranking, and
+// leaving the cache untouched without standbys.
 package router
 
 import (
@@ -36,12 +24,8 @@ const poolTestExitPort routing.Port = 3
 // a different tag is another app's tunnel, not this app's pool.
 const poolTestApp = "skysocks-client"
 
-// poolTunnel installs a single-leg route group modeling one of an app's
-// tunnels: registered in rgsNs under the RECEIVE-side descriptor (Src = the
-// exit, Dst = this visor) the router keys groups by, tagged with app + role,
-// and with its primary leg's forward route recorded so standbyPoolPlans can
-// read it. hops is that route; thrBps and latencyMS are the capacity prior on
-// its first hop and its measured end-to-end route latency.
+// poolTunnel installs a single-leg tunnel under its receive-side descriptor with app, role,
+// route, capacity prior and latency.
 func poolTunnel(t *testing.T, r *router, exit, local cipher.PubKey, dstPort routing.Port,
 	role string, hops []routing.Hop, latencyMS, thrBps float64) (*RouteGroup, routing.RouteDescriptor) {
 	t.Helper()
@@ -76,9 +60,7 @@ func poolTunnel(t *testing.T, r *router, exit, local cipher.PubKey, dstPort rout
 	return rg, desc
 }
 
-// poolRoute builds a 2-hop forward route local -> mid -> exit over tp1 then
-// tp2. Two hops because an aux mux leg is the multihop kind: a 1-hop plan would
-// be the direct transport the primary already rides.
+// poolRoute builds a 2-hop route, since an aux leg is multihop.
 func poolRoute(local, mid, exit cipher.PubKey, tp1, tp2 uuid.UUID) []routing.Hop {
 	return []routing.Hop{
 		{TpID: tp1, From: local, To: mid},
@@ -86,9 +68,7 @@ func poolRoute(local, mid, exit cipher.PubKey, tp1, tp2 uuid.UUID) []routing.Hop
 	}
 }
 
-// newPoolTestRouter is newLegTestRouter with a warm-route pool pinned to a long
-// TTL, so a retune of the live WarmPlanTTL knob elsewhere cannot make these
-// tests flaky (the same discipline warm_route_pool_test.go uses).
+// newPoolTestRouter pins the warm pool TTL long, so knob changes cannot make tests flaky.
 func newPoolTestRouter(t *testing.T) *router {
 	t.Helper()
 	r := newLegTestRouter(t)
@@ -96,11 +76,8 @@ func newPoolTestRouter(t *testing.T) *router {
 	return r
 }
 
-// TestPoolLegsSeedsStandbySiblingPlan is the core behavior: the active tunnel
-// has one leg and a standby sibling to the same exit holds a disjoint route.
-// Seeding must place that sibling's route in the pool under the exit key, and
-// the very next aux-leg lookup — the one addOneAuxLeg makes — must be served it
-// with the label naming which standby tunnel it came from.
+// TestPoolLegsSeedsStandbySiblingPlan checks a standby's route is served to the next aux-leg
+// lookup with its label.
 func TestPoolLegsSeedsStandbySiblingPlan(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()
@@ -127,10 +104,8 @@ func TestPoolLegsSeedsStandbySiblingPlan(t *testing.T) {
 		"the dial-decision event must name which standby tunnel the plan came from")
 }
 
-// TestPoolLegsSkipsFirstHopTheGroupAlreadyHolds is the binding-bottleneck rule.
-// The standby sibling is perfectly good but leaves this visor over the very
-// transport the active tunnel's existing leg rides; a second leg there is one
-// link's capacity wearing two route IDs, so the plan must never reach the cache.
+// TestPoolLegsSkipsFirstHopTheGroupAlreadyHolds checks a plan on a held first hop never
+// reaches the cache.
 func TestPoolLegsSkipsFirstHopTheGroupAlreadyHolds(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()
@@ -151,11 +126,8 @@ func TestPoolLegsSkipsFirstHopTheGroupAlreadyHolds(t *testing.T) {
 	require.Zero(t, r.warmRoutes.stats().Plans)
 }
 
-// TestPoolLegsRankByRouteLatencyThenThroughput pins the order the plans are
-// offered in: measured end-to-end route latency first (the number a routing
-// policy judges a leg by), the first hop's observed capacity as the tiebreak
-// between equal latencies, and an unmeasured plan last — 0 ms means "never
-// pinged", not "instant".
+// TestPoolLegsRankByRouteLatencyThenThroughput checks latency order, throughput tiebreak and
+// unmeasured last.
 func TestPoolLegsRankByRouteLatencyThenThroughput(t *testing.T) {
 	slow := poolLegPlan{port: 1, latencyMS: 200, throughputBps: 9e6}
 	fast := poolLegPlan{port: 2, latencyMS: 50, throughputBps: 1e6}
@@ -170,9 +142,8 @@ func TestPoolLegsRankByRouteLatencyThenThroughput(t *testing.T) {
 		"lowest latency first, fatter first hop breaking the tie, never-measured last")
 }
 
-// TestPoolLegsRankingReachesTheCache is the ranking test at the seam that
-// matters: with two eligible standby siblings the pool must serve the FASTER
-// one to the first aux leg and the slower one only to the second.
+// TestPoolLegsRankingReachesTheCache checks the faster standby is served to the first aux
+// leg.
 func TestPoolLegsRankingReachesTheCache(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()
@@ -208,11 +179,8 @@ func TestPoolLegsRankingReachesTheCache(t *testing.T) {
 	require.Equal(t, "pool plan from standby group :49171", source)
 }
 
-// TestPoolLegsNoStandbySiblingLeavesCacheUntouched is the degrade-to-today
-// case, and the reason the seed can be unconditional: an ACTIVE sibling and
-// another app's standby tunnel are both present, and neither is borrowable, so
-// nothing is seeded, the cache reports a clean miss, and the caller falls
-// through to the route-finder path it always used.
+// TestPoolLegsNoStandbySiblingLeavesCacheUntouched checks active and other-app tunnels seed
+// nothing.
 func TestPoolLegsNoStandbySiblingLeavesCacheUntouched(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()
@@ -238,9 +206,8 @@ func TestPoolLegsNoStandbySiblingLeavesCacheUntouched(t *testing.T) {
 	require.False(t, ok, "a clean miss is the signal to fall back to fetchBestRoutes, exactly as before")
 }
 
-// TestPoolLegsSkipsPlanBelowTheMinHopsFloor guards the pool's bucket key: the
-// bucket is keyed by (exit, min-hops), so a 1-hop direct standby route must not
-// be seeded into a min_hops=2 bucket where a multihop dial would be served it.
+// TestPoolLegsSkipsPlanBelowTheMinHopsFloor checks a 1-hop route is not seeded into a
+// min_hops=2 bucket.
 func TestPoolLegsSkipsPlanBelowTheMinHopsFloor(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()
@@ -260,10 +227,8 @@ func TestPoolLegsSkipsPlanBelowTheMinHopsFloor(t *testing.T) {
 	require.Equal(t, 1, r.seedPoolPlans(desc, 2))
 }
 
-// TestPoolLegsTunnelGroupByLocalPort pins the lookup both ingresses share: the
-// tunnel is named by the port the app dialed from, which on a group keyed
-// receive-side is the DESCRIPTOR'S DST PORT. Every tunnel of one app shares the
-// exit-side src port, so matching that first could never name a single tunnel.
+// TestPoolLegsTunnelGroupByLocalPort checks the tunnel is found by the descriptor's Dst
+// port.
 func TestPoolLegsTunnelGroupByLocalPort(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()

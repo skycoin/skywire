@@ -1,12 +1,7 @@
 // Package dmsgclient pkg/dmsg/dmsgclient/fallback_disc_test.go c1-net-dmsg
 //
-// Locks the fallbackDiscClient server-enumeration contract (the discovery half
-// of the wasm-visor 202-rendezvous fix): AllServers must PREFER the live
-// discovery — a seeded browser edge otherwise stays pinned to its 2 seed
-// servers forever and can never rendezvous with peers delegated elsewhere —
-// while AvailableServers stays on the direct (seed) client, because it is the
-// boot / session-maintenance path and must never block on a discovery that is
-// only reachable once dmsg is up.
+// Tests that AllServers prefers live discovery, so a seeded edge is not pinned to its seeds,
+// and that AvailableServers stays on the seed client because boot must never block on it.
 package dmsgclient
 
 import (
@@ -106,9 +101,8 @@ func TestFallbackDisc_AvailableServersStaysDirect(t *testing.T) {
 	require.Len(t, got, 2, "AvailableServers is the boot path — it must answer from the direct/seed client without touching the live discovery")
 }
 
-// A dmsg server folded into a visor registers BOTH halves under one key. The
-// seed knows only the server half; a client-entry lookup must reach the live
-// discovery instead of stopping at the seed with "not of client" (error 102).
+// A folded-in dmsg server registers both halves under one key. The seed knows only the server
+// half, so a client lookup must reach live discovery and not stop at "not of client" (102).
 func TestFallbackDisc_EntrySeededServerOnlyPrefersLiveDualEntry(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	srvPK, _ := cipher.GenerateKeyPair()

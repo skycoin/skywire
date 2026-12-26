@@ -16,33 +16,12 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-/*
-Default mode of operation is dmsghttp:
-* Start dmsg-direct client ; connect directly to a dmsg server
-* HTTP client is configured with a dmsg HTTP transport provided by the dmsg-direct client
-* HTTP client is used to make HTTP GET request to '/health' of dmsg discovery dmsg address
-* If the dmsg-discovery is unreachable via the configured http client:
-  - Shuffle dmsg servers
-  - Re-make dmsg direct clent
-  - Reconfigure HTTP client with dmsg HTTP transport provided by the dmsg-direct client
-  - Fetch '/health' from dmsg discovery dmsg address [<pk>:<port>]
-  - Repeat the previous 4 steps on error / until no error
-
-* Start dmsghttp client
-* Connect to dmsg client address (if specified)
-
-'-B' flag: use dmsg direct client
-* Start dmsg-direct client
-* Connect to dmsg client address (if specified)
-*/
+// By default the client uses dmsghttp through a direct client, trying other servers until
+// discovery answers. -B uses the direct client only.
 
 // InitDmsgWithFlags starts dmsg with flags from the flags package
 func InitDmsgWithFlags(ctx context.Context, dlog *logging.Logger, pk cipher.PubKey, sk cipher.SecKey, httpClient *http.Client, destination string) (dmsgC *dmsg.Client, stop func(), err error) {
-	// --attach short-circuits every server-dialing mode below: an attached
-	// client holds no server session for --srv to pin, no discovery to reach
-	// over --disc-addr, and no use for the --direct seed set. It is checked
-	// FIRST so a stale server flag in someone's unit file cannot quietly put
-	// the process back on the servers it was moved off.
+	// --attach is checked first, so a stale server flag cannot put the process back on servers.
 	if DmsgAttach != "" {
 		network, addr := AttachTarget(DmsgAttach)
 		c, stopFn, _, err := StartDmsgLocalRelay(ctx, dlog, pk, sk, network, addr)
@@ -59,22 +38,13 @@ func InitDmsgWithFlags(ctx context.Context, dlog *logging.Logger, pk cipher.PubK
 		return StartDmsgDirect(ctx, dlog, pk, sk, "", DmsgSessions, dmsg.ExtractPKFromDmsgAddr(destination))
 	}
 
-	// Default mode: a SINGLE dmsg client that reaches the dmsg-only discovery
-	// over its OWN sessions. This previously started N direct "bootstrap" clients
-	// (one per server) sharing pk/sk just to carry discovery HTTP, then a main
-	// client on top — all under one PK. A dmsg server allows one session per PK,
-	// so the bootstrap clients and the main client kicked each other off every
-	// shared server, producing a continuous reconnect storm. StartDmsgSelfHostedDisc
-	// folds them into one client; direct/hidden peers are still reachable via
-	// DialStream's existing dmsg-100 fallback over the same sessions.
+	// Use a single client for discovery too, since a server allows one session per PK and extra
+	// clients kick each other off.
 	return StartDmsgSelfHostedDisc(ctx, dlog, pk, sk, DmsgDiscAddr, DmsgSessions)
 }
 
-// clientConfig is the dmsg client config every helper in this package builds.
-// One constructor so the package globals reach the client in exactly one place —
-// NoRegister in particular, whose failure mode is silent: a tool that registers
-// when it should not still works, it just litters the discovery with an entry
-// nothing can dial.
+// clientConfig is the one client config builder, so globals such as NoRegister are never
+// silently missed.
 func clientConfig(dmsgSessions int) *dmsg.Config {
 	return &dmsg.Config{MinSessions: dmsgSessions, NoRegister: NoRegister}
 }

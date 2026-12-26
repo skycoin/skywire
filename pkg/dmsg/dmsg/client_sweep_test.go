@@ -5,20 +5,15 @@ import (
 	"testing"
 )
 
-// TestServerSweepIsOptIn pins the default. The sweep costs a full Noise
-// handshake per server in the deployment, so a plain context must never enable
-// it — otherwise one dead public key becomes a handshake storm against the
-// whole fleet, and the dial-failure backoff that exists to prevent exactly that
-// is defeated.
+// TestServerSweepIsOptIn checks a plain context never sweeps, or a dead PK would cause a
+// handshake storm.
 func TestServerSweepIsOptIn(t *testing.T) {
 	if serverSweepEnabled(context.Background()) {
 		t.Fatal("a plain context must not enable the server sweep")
 	}
 }
 
-// TestWithServerSweepEnables covers the opt-in and that it survives being
-// wrapped, which is how callers actually use it (WithServerSweep then
-// WithTimeout, or the reverse).
+// TestWithServerSweepEnables checks the opt-in survives wrapping with WithTimeout.
 func TestWithServerSweepEnables(t *testing.T) {
 	ctx := WithServerSweep(context.Background())
 	if !serverSweepEnabled(ctx) {
@@ -32,10 +27,8 @@ func TestWithServerSweepEnables(t *testing.T) {
 	}
 }
 
-// TestServerSweepKeyIsTyped guards the collision the typed key exists to
-// prevent: the package already carries string-keyed context values
-// ("dmsgServer", "socks5_proxy"), so a bare string key here could be set —
-// or cleared — by unrelated code that happens to use the same literal.
+// TestServerSweepKeyIsTyped checks that a string key with the same text cannot set the
+// sweep.
 func TestServerSweepKeyIsTyped(t *testing.T) {
 	ctx := context.WithValue(context.Background(), "serverSweep", true) //nolint:staticcheck,revive // deliberately the wrong key shape
 	if serverSweepEnabled(ctx) {

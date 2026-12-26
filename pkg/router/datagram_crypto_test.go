@@ -18,11 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// newTestPair builds an initiator+responder cipher pair sharing the
-// same master key + bind PK. The two ciphers each play one role on
-// each side: initiator's "outbound" matches responder's "inbound"
-// (same subkey via HKDF info "skywire-datagram-v1-init") and vice
-// versa.
+// newTestPair builds initiator and responder cipher pairs from one master key and bind PK,
+// each side's outbound matching the other's inbound.
 func newTestPair(t *testing.T, cfg *DatagramCipherConfig) (initiatorOut, responderIn, responderOut, initiatorIn *DatagramCipher) {
 	t.Helper()
 	var master [32]byte
@@ -110,9 +107,7 @@ func TestDatagramCipherReplayRejected(t *testing.T) {
 func TestDatagramCipherOutOfWindowRejected(t *testing.T) {
 	out, in, _, _ := newTestPair(t, nil)
 
-	// Send + receive enough datagrams to advance the window past
-	// where counter=0 was. replayWindowSize is 2048, so 3000 sends
-	// puts counter=0 well outside the trailing edge.
+	// 3000 sends put counter 0 well outside the 2048 replay window.
 	for range 3000 {
 		sealed, err := out.Seal(1, []byte("x"))
 		require.NoError(t, err)
@@ -120,17 +115,8 @@ func TestDatagramCipherOutOfWindowRejected(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// Now craft a sealed datagram with counter=0 (replay the very
-	// first message we sent). The replay window has long since
-	// slid past 0; even if we had its ciphertext it would fall
-	// outside the window and be rejected on precheck.
-	//
-	// We don't have the original ciphertext, but we can prove the
-	// rejection by hand-constructing a counter=0 prefix and showing
-	// it gets rejected without even attempting AEAD verify. We
-	// detect "outside window" indirectly: the function returns
-	// ErrAEADAuth (same opaque error as forge / auth fail), so we
-	// just confirm the negative.
+	// A hand-built counter=0 datagram must be rejected. It fails with the same ErrAEADAuth as a
+	// forgery.
 	var sealed [DatagramOverhead + 5]byte
 	// counter prefix all zeros (already is).
 	// ciphertext + tag is junk; precheck rejects before AEAD runs.
@@ -171,9 +157,7 @@ func TestDatagramCipherReorderedDeliveryAccepted(t *testing.T) {
 		sealed[i] = s
 	}
 
-	// Open in reverse — sliding window must accept each as fresh
-	// the first time. Faithful-UDP-over-skynet apps will see
-	// reordering and must not have their messages rejected for it.
+	// Open in reverse order, since the window must accept reordered datagrams.
 	for i := 9; i >= 0; i-- {
 		pt, err := in.Open(1, sealed[i])
 		require.NoError(t, err, "datagram %d failed", i)

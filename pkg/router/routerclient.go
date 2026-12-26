@@ -25,26 +25,18 @@ type Client struct {
 	log  logging.FieldLogger
 }
 
-// DialTimeout is the maximum time allowed for a single dial attempt to a remote visor.
-// Without this, dials to unreachable visors block indefinitely in DialStream.readResponse,
-// leaking goroutines. This caps the dial itself; the RPC deadline is set separately.
-// Keep this short to free ephemeral ports quickly under load.
+// DialTimeout caps one dial, or unreachable visors leak goroutines. Keep it short to free
+// ephemeral ports.
 const DialTimeout = 10 * time.Second
 
-// DialError identifies which remote PK failed to dial during route setup.
-// The setup-node metrics layer inspects this to avoid tripping the circuit
-// breaker on the destination when the failure was actually on the source
-// side: id_reservation calls MakeMap which dials every hop (source, dest,
-// intermediaries), and a flaky source visor would otherwise poison the
-// destination's breaker, blocking all requests to a healthy destination.
+// DialError names the PK that failed to dial, so a flaky source does not trip the
+// destination's circuit breaker.
 type DialError struct {
 	PK  cipher.PubKey
 	Err error
 }
 
-// Error returns the formatted dial error, preserving the legacy message
-// format ("dial <pk>@<port>: <inner>") so anything that still greps logs
-// keeps working.
+// Error keeps the legacy "dial <pk>@<port>: <inner>" format for log greps.
 func (e *DialError) Error() string {
 	return fmt.Sprintf("dial %v@%v: %v", e.PK, skyenv.DmsgAwaitSetupPort, e.Err)
 }
@@ -52,28 +44,16 @@ func (e *DialError) Error() string {
 // Unwrap exposes the inner error for errors.Is / errors.As.
 func (e *DialError) Unwrap() error { return e.Err }
 
-// DialFailedPK reports the remote PK that could not be dialed. The
-// setupmetrics collector probes for this via an anonymous interface to
-// stay free of a router import cycle.
+// DialFailedPK returns the undialable PK. setupmetrics probes for it by anonymous interface
+// to avoid an import cycle.
 func (e *DialError) DialFailedPK() cipher.PubKey { return e.PK }
 
-// errNoClientAvailable is the inner error of a ReserveError raised when the
-// id reserver never got a client for a hop (its dial lost the race or the
-// pool had nothing live for it).
+// errNoClientAvailable is the inner ReserveError when the id reserver got no client for a
+// hop.
 var errNoClientAvailable = errors.New("no client available")
 
-// ReserveError names the remote whose route-ID reservation failed. The
-// message is byte for byte what the id reserver used to format by hand, so
-// log greps and the setup node's own-view parser keep working; what is new
-// is that the PK is carried structurally, which is what lets the
-// setupmetrics collector attribute the failure to the hop that actually
-// failed instead of to the destination.
-//
-// Without this the whole error was an untyped fmt.Errorf: failedDialPK
-// found no PK, fell through to "blame the destination", and three
-// reservations that failed at some INTERMEDIATE tripped the destination's
-// breaker — observed live on 2026-09-18 against an exit the source visor
-// held 32 live route groups to.
+// ReserveError names the hop whose route-ID reservation failed, so the destination is not
+// blamed. The message format must not change.
 type ReserveError struct {
 	PK  cipher.PubKey
 	Err error
@@ -143,10 +123,8 @@ func (c *Client) AddIntermediaryRules(ctx context.Context, rules []routing.Rule)
 	return ok, err
 }
 
-// DelRules removes the routing rules identified by routeIDs from the remote
-// router. Used by CreateRouteGroup's partial-failure cleanup to tear down the
-// rules it installed on this hop before returning an error, instead of
-// orphaning them for the ~10-min keepalive GC.
+// DelRules removes remote rules, used to clean up after a partial failure instead of
+// waiting for keepalive GC.
 func (c *Client) DelRules(ctx context.Context, routeIDs []routing.RouteID) (ok bool, err error) {
 	const method = "DelRules"
 	err = c.call(ctx, method, routeIDs, &ok)
@@ -160,22 +138,11 @@ func (c *Client) ReserveIDs(ctx context.Context, n uint8) (rtIDs []routing.Route
 	return rtIDs, err
 }
 
-// rpcDeadline is the per-call deadline set on the underlying connection.
-// This prevents stuck RPC calls from holding ephemeral ports indefinitely.
-// It is reset before each call (not at creation time) so pooled connections
-// remain usable across their full idle TTL.
+// rpcDeadline bounds each call and is reset per call, so pooled conns survive idle.
 const rpcDeadline = 30 * time.Second
 
-// streamIdleTimeoutForPool is the read deadline set on the underlying
-// DMSG stream after an RPC call completes and the connection returns to
-// the pool. This must match dmsg.StreamIdleTimeout (2 min) so that the
-// rpc.Client.input() goroutine's Read eventually times out, triggering
-// Stream.Read()'s auto-release of the ephemeral porter port.
-//
-// Without this, call() was clearing BOTH deadlines via SetDeadline(zero),
-// leaving the stream with no read deadline — the input() goroutine would
-// block in Read forever, and the ephemeral port was never freed. Over ~4
-// hours of operation, this leaked all 16,384 ephemeral ports.
+// streamIdleTimeoutForPool is the pooled read deadline, matching dmsg.StreamIdleTimeout, or
+// ephemeral ports are never freed.
 const streamIdleTimeoutForPool = 2 * time.Minute
 
 func (c *Client) call(ctx context.Context, method string, args any, reply any) error {
@@ -192,19 +159,12 @@ func (c *Client) call(ctx context.Context, method string, args any, reply any) e
 	call := c.rpc.Go(RPCName+"."+method, args, reply, nil)
 	select {
 	case <-ctx.Done():
-		// Close the RPC client to release the underlying DMSG stream.
-		// Without this, the abandoned rpc.Go call keeps the stream alive
-		// with its smux buffers (~40MB per stream), causing memory leaks.
+		// Close the RPC client, or the abandoned call keeps the stream and ~40MB of buffers alive.
 		c.rpc.Close() //nolint:errcheck,gosec
 		return ctx.Err()
 	case <-call.Done:
-		// Clear the write deadline so the connection can idle in the pool.
-		// IMPORTANT: Restore the read deadline (StreamIdleTimeout = 2min)
-		// so the rpc.Client.input() goroutine's blocked Read will
-		// eventually time out and trigger Stream.Read()'s auto-release
-		// of the ephemeral porter port. Without this, the read blocks
-		// forever and the port is never freed — the root cause of
-		// ephemeral port exhaustion after ~4 hours of operation.
+		// Clear the write deadline but restore the read one, or the input goroutine blocks forever
+		// and the port leaks.
 		if c.conn != nil {
 			if conn, ok := c.conn.(interface {
 				SetReadDeadline(time.Time) error

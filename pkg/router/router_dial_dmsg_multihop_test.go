@@ -1,10 +1,7 @@
 // Package router pkg/router/router_dial_dmsg_multihop_test.go c2-net-routing —
-// pins the "no DMSG in multihop routes" invariant. DMSG transports
-// relay through an opaque dmsg server (potentially a chain of
-// servers via server-to-server forwarding), so a DMSG hop in a
-// multihop path makes the route unaccountable — traffic could
-// transit the same server multiple times with no way to detect it.
-// Single-hop DMSG dials stay allowed; both endpoints are explicit.
+//
+// Pins no DMSG in multihop routes, since opaque relay servers make traffic unaccountable.
+// Single-hop DMSG stays allowed.
 package router
 
 import (
@@ -121,9 +118,7 @@ func TestRejectDMSGMultihop_EmptyAndNilSafe(t *testing.T) {
 }
 
 func TestRejectDMSGMultihop_UnknownTypeTreatedAsAllowed(t *testing.T) {
-	// "Unknown" type (typeFor returns "") must not cause a multihop
-	// to be dropped — we can't prove it's bad, the handshake will
-	// fail loudly if it actually is.
+	// An unknown type must not drop a multihop, since we cannot prove it is bad.
 	tpA := uuid.New()
 	tpB := uuid.New()
 	src, _ := cipher.GenerateKeyPair()

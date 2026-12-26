@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// TestInboundSince covers the signal the visor's self-probe gates on: no evidence
-// before anything arrives, positive evidence after, and no false positive for a
-// window that closed before the arrival.
+// TestInboundSince checks no evidence before a stream arrives, evidence after, and none for
+// a window that closed earlier.
 func TestInboundSince(t *testing.T) {
 	var ec EntityCommon
 

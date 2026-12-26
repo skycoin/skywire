@@ -68,9 +68,8 @@ func (d mockDialer) Dial(_ context.Context, remote cipher.PubKey, _ uint16) (net
 	return conn, nil
 }
 
-// mockGatewayForDialer is the default mock router.RPCGateway for newMockDialer.
-// It reserves route IDs sequentially for each .ReserveIDs call.
-// If hangDuration is > 0, calling .ReserveIDS would hang for the given duration before returning.
+// mockGatewayForDialer is the default mock RPCGateway for newMockDialer. It reserves route
+// IDs in sequence and can hang for hangDuration first.
 type mockGatewayForDialer struct {
 	hangDuration time.Duration
 	nextID       atomic.Uint32
@@ -121,9 +120,8 @@ func newMockReserver(t *testing.T, gateways map[cipher.PubKey]any) IDReserver {
 	return rtIDR
 }
 
-// mockGatewayForReserver is the default mock router.RPCGateway for newMockReserver.
-// It pretends to successfully trigger .AddIntermediaryRules.
-// If handDuration is set, calling .ReserveIDs should hang for given duration before returning
+// mockGatewayForReserver is the default mock RPCGateway for newMockReserver. It accepts
+// AddIntermediaryRules, and ReserveIDs hangs for hangDuration if set.
 type mockGatewayForReserver struct {
 	hangDuration time.Duration
 }

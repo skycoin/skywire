@@ -16,20 +16,14 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestUnifiedQUICWTSessions covers the production UDP path (api.go →
-// ServeUnifiedQUIC): dmsg-over-QUIC and dmsg-over-WebTransport ALPN-demuxed on
-// ONE socket. The pre-existing QUIC/WT tests each exercise a dedicated
-// listener (ServeQUIC / ServeWebTransport), so a regression that broke one
-// ALPN branch of the SHARED listener — what every deployed server actually
-// runs — was invisible to the suite.
+// TestUnifiedQUICWTSessions covers QUIC and WT sharing one socket, the production path the
+// dedicated listener tests miss.
 func TestUnifiedQUICWTSessions(t *testing.T) {
 	dc := disc.NewMock(0)
 	const maxSessions = 10
 
 	pkSrv, skSrv := GenKeyPair(t, "server")
-	// A fast UpdateInterval matters: the FIRST self-registration posts only the
-	// TCP address — the optional endpoints (UDP/WS/WT) are merged in by the
-	// periodic read-modify-write refresh, which defaults to one minute.
+	// Short UpdateInterval, since optional endpoints are only added by the periodic refresh.
 	srv := NewServer(pkSrv, skSrv, dc, &ServerConfig{MaxSessions: maxSessions, UpdateInterval: 300 * time.Millisecond}, nil)
 	srv.SetLogger(logging.MustGetLogger("unified_server"))
 

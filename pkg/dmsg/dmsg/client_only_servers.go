@@ -11,9 +11,8 @@ import (
 // ErrServerNotListed is returned for a dial to a server outside Config.OnlyServers.
 var ErrServerNotListed = errors.New("dmsg server is not in the list of servers this client may use")
 
-// listedServer returns the entry to dial for entry. With Config.OnlyServers set
-// that is the listed one, so an address from the discovery is never dialed. A
-// relay reached over a skywire route opens no connection of its own and passes.
+// listedServer returns the listed entry under Config.OnlyServers, so discovery addresses are
+// never dialed. Skynet relays open no connection and pass.
 func (ce *Client) listedServer(entry *disc.Entry) (*disc.Entry, error) {
 	if ce.conf.OnlyServers == nil || entry == nil {
 		return entry, nil

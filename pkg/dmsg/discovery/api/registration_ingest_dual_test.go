@@ -21,9 +21,8 @@ func signedDualEntry(t *testing.T, pk cipher.PubKey, sk cipher.SecKey, seq uint6
 	return e
 }
 
-// An entry carrying both sections must be ingested, not dropped. Dropping it
-// forced a co-resident visor and dmsg server back onto the HTTP re-PUT that
-// registration-over-CXO exists to avoid, one Noise+PQ handshake per refresh.
+// TestIngestEntryFromCXO_AcceptsDualEntry checks that an entry with both sections is
+// ingested, so a co-resident visor and server need no HTTP re-PUT.
 func TestIngestEntryFromCXO_AcceptsDualEntry(t *testing.T) {
 	ctx := context.Background()
 	db := store.NewMock()

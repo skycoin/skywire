@@ -47,31 +47,12 @@ func (r *router) fetchBestRoutes(ctx context.Context, log *logging.Logger, src, 
 		return localFwd, localRev, localErr
 	}
 
-	// RSN-oracle 2-hop fast path. For a single-intermediate route the source
-	// computes the route locally from its own transports intersected with the
-	// destination's own transports (fetched authoritatively from the
-	// destination via an RSN-signed query) — no TPD / route-finder round-trip.
-	// Only attempted when an oracle is wired AND the min-hops constraint is
-	// 2-hop-satisfiable (a 2-hop route is exactly one intermediate; a
-	// min_hops>=3 request cannot be served this way and falls through). On any
-	// miss (no oracle, no shared intermediate, delivery error) it falls through
-	// to the route finder / TPD-backed path.
-	// A direct dial (--direct: EnsureDirectTransport, or UseExistingTpOnly) means
-	// "use the 1-hop direct transport, don't route around it". The RSN-oracle is
-	// a SEPARATE 2-hop path from the route-finder that --direct already bypasses,
-	// so without this guard an enabled oracle still overrode a --direct control
-	// forward with a 2-hop route (observed: a same-LAN :4443 forward routed
-	// US->AU->US at 2.3s instead of over its 3ms direct transport). Skip the
-	// oracle for a direct dial.
+	// Try the RSN-oracle 2-hop path first, without TPD or finder, if min-hops allows. Skip it for
+	// direct dials, or it overrides --direct.
 	directDial := opts != nil && (opts.EnsureDirectTransport || opts.UseExistingTpOnly)
 
-	// A one-hop route over a transport this visor already holds needs neither
-	// the route finder nor the oracle: either would only name that transport.
-	// Several callers pass the visor-wide floor as baseMinHops and the per-dial
-	// one in opts, so both must allow one hop. A
-	// diversify dial whose sibling already holds that transport falls through
-	// to find another first hop. With no live transport the dial falls through
-	// too, since EnsureDirectTransport may still be creating one (#4552).
+	// A held direct transport needs no finder or oracle. Otherwise, or on a taken first hop,
+	// fall through, as one may still be creating (#4552).
 	if src != dst && baseMinHops == 1 && opts.EffectiveMinHops(true) <= 1 && opts.EffectiveMinHops(false) <= 1 {
 		if hop, ok := r.directHop(src, dst); ok {
 			fwd := []routing.Hop{hop}
@@ -102,12 +83,8 @@ func (r *router) fetchBestRoutes(ctx context.Context, log *logging.Logger, src, 
 				r.routeSource.oracleAttempts.Add(1)
 			}
 			if oErr == nil {
-				// The oracle knows nothing of a diversify dial's first-hop
-				// exclusions, and it returns before the finder filter below: it
-				// handed every extra tunnel the same direct first hop its sibling
-				// held (the dial_decision trail showed the exclusion seeded and
-				// nothing after it). Keep its answer only when it leaves over a
-				// free transport; otherwise fall through to the filtered paths.
+				// The oracle ignores diversify exclusions, so keep its answer only if it leaves over a free
+				// transport.
 				if opts.DiversifyTransports && r.firstHopExcluded(oFwd, opts) {
 					opts.note("oracle: path leaves over an excluded first hop; falling through")
 				} else {
@@ -147,15 +124,8 @@ fetchRoutesAgain:
 		return nil, nil, fmt.Errorf("context canceled before route fetch: %w", err)
 	}
 
-	// Per-call MinHops override takes precedence over visor-global
-	// Config.MinHops. Set by callers like mux-bw that want to test
-	// a multi-hop path without bumping the visor's static config.
-	//
-	// Per-direction overrides (ForwardMinHops / ReverseMinHops) win
-	// over the symmetric MinHops when set. When the two directions
-	// differ we split into two route-finder queries — the rfclient
-	// applies one MinHops to all PathEdges in a single call, so
-	// asymmetric constraints can't be expressed in one round-trip.
+	// Per-call and per-direction MinHops override the global. Differing directions need two
+	// finder queries.
 	fwdEff := opts.EffectiveMinHops(true)
 	revEff := opts.EffectiveMinHops(false)
 	fwdMinHops := baseMinHops
@@ -167,18 +137,11 @@ fetchRoutesAgain:
 		revMinHops = uint16(revEff) //nolint:gosec // bounded by caller; CLI flag values are small
 	}
 
-	// Route count to request per edge: the route-finder defaults to 3
-	// routes, so a mux degree above that would be silently capped and
-	// starve the mux splitter of legs. Ask for the mux degree (+ small
-	// headroom for disjoint-pick overlap) so --forward-mux/--reverse-mux
-	// above 3 actually get enough disjoint routes. Zero mux → 0 →
-	// finder uses its default.
+	// Ask for the mux degree plus headroom, or the finder's default of 3 starves the mux.
 	fwdNum := findRouteNumFor(opts.EffectiveMuxRoutes(true), opts)
 	revNum := findRouteNumFor(opts.EffectiveMuxRoutes(false), opts)
 
-	// A destination this visor already holds a graph for (a hypervisor's
-	// attached visors) is routed locally first; the route finder is asked
-	// only when that yields nothing.
+	// For destinations whose graph we hold (attached visors), route locally first.
 	if r.conf.PreferLocalRouteTo != nil && r.conf.PreferLocalRouteTo(dst) {
 		localFwd, localRev, localErr := r.calculateLocalRoutes(ctx, log, src, dst, opts)
 		if localErr == nil {
@@ -192,9 +155,7 @@ fetchRoutesAgain:
 	r.routeSource.rfQueries.Add(1)
 	var paths map[routing.PathEdges][][]routing.Hop
 	if fwdMinHops == revMinHops {
-		// Common path: single query covers both directions. One count
-		// applies to all PathEdges in the call, so request the larger
-		// of the two directions' mux degrees.
+		// One query covers both directions, so request the larger mux degree.
 		num := max(revNum, fwdNum)
 		paths, err = r.conf.RouteFinder.FindRoutes(ctx, []routing.PathEdges{forward, backward},
 			&rfclient.RouteOptions{MinHops: fwdMinHops, MaxHops: r.conf.MaxHops, NumRoutes: num})
@@ -251,11 +212,7 @@ fetchRoutesAgain:
 	}
 
 	if err != nil {
-		// If the dial context was canceled, the finder error is just fallout from
-		// that cancellation (e.g. a faster path — a freshly-created direct
-		// transport — won the DialRoutes race and abandoned this query). Return
-		// immediately instead of misreporting a "route finder timed out" and
-		// burning a redundant local calc.
+		// A canceled context means the error is fallout, so return without a local calc.
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
@@ -279,37 +236,12 @@ fetchRoutesAgain:
 
 	log.Debugf("Found routes Forward: %s. Reverse %s", paths[forward], paths[backward])
 
-	// DisjointMux post-filter + latency ranking: iterate the route-
-	// finder's response and return the path whose intermediates don't
-	// overlap with opts.ExcludeIntermediatePKs AND whose total per-hop
-	// avg latency is lowest among acceptable candidates. The route-
-	// finder service doesn't sort by latency at query time today; the
-	// visor has the same TPD latency data available in-memory (own
-	// transports via tm.GetLatencyStats) + via TPD entries (already
-	// aggregated by pkg/deployment/tpd/cxoaggregator from the
-	// CXO telemetry feed). Building the lookup here puts the ranking
-	// in the dial hot path with no extra round-trip cost — local-
-	// transport latency is a constant-time map read; non-local hops
-	// fall back to GetTransport's cached entry. Pass-through when
-	// the route-finder returned a single candidate (lookup is built
-	// but never iterated).
-	// Single TPD walk: builds both the latency rank lookup and the
-	// type lookup the DMSG-multihop filter needs. Before merging,
-	// each was a separate GetTransportByID per ID — doubling the
-	// TPD query rate per dial and tripping the service's
-	// 30-req/min rate limit on heavier workloads.
+	// Filter by exclusions and rank by latency here, since the finder does not. One lookup pass
+	// serves rank and DMSG filter, sparing TPD's rate limit.
 	latencyFor, typeFor, throughputFor := r.buildHopLookups(ctx, paths[forward], paths[backward])
 
-	// Drop any multihop candidate that contains a DMSG hop. A DMSG
-	// transport relays through a dmsg server (possibly chained via
-	// server-to-server forwarding) that neither endpoint can
-	// observe — using one in a multihop route means traffic could
-	// transit the same dmsg server multiple times with no way to
-	// detect it. Single-hop DMSG paths survive (direct DMSG dials
-	// are fine). If every candidate in either direction was DMSG-
-	// multihop, the disjoint-path pick below will fail and we'll
-	// fall through to calculateLocalRoutes (which applies the same
-	// filter at BFS construction time).
+	// Drop multihop candidates with a DMSG hop, whose relay traffic cannot be observed.
+	// Single-hop DMSG stays.
 	if filtered := rejectDMSGMultihop(paths[forward], typeFor); len(filtered) != len(paths[forward]) {
 		log.Debugf("rejected %d DMSG-multihop forward candidate(s)", len(paths[forward])-len(filtered))
 		paths[forward] = filtered
@@ -319,11 +251,8 @@ fetchRoutesAgain:
 		paths[backward] = filtered
 	}
 
-	// Operator-configured hard exclusion (routing.route_exclude_transport_types):
-	// drop any candidate route that traverses an excluded transport type, so it
-	// never enters the mux leg pool. Unlike transportTypeCostMs (deprioritize), this
-	// removes the route entirely — the fix for flaky types (e.g. webrtc) that wedge
-	// the reorder frontier. Opt-in and empty by default.
+	// Operator's hard exclusion (routing.route_exclude_transport_types) removes excluded-type
+	// routes entirely. Empty by default.
 	if len(r.conf.ExcludeTransportTypes) > 0 {
 		if filtered := rejectExcludedTypes(paths[forward], typeFor, r.conf.ExcludeTransportTypes); len(filtered) != len(paths[forward]) {
 			log.Debugf("excluded %d forward candidate(s) by transport type %v", len(paths[forward])-len(filtered), r.conf.ExcludeTransportTypes)
@@ -335,23 +264,8 @@ fetchRoutesAgain:
 		}
 	}
 
-	// Multi-tunnel diversify (opts.DiversifyTransports): steer this extra
-	// tunnel's FIRST HOP off the transports its sibling tunnels to the same
-	// exit already occupy (opts.ExcludeTransportIDs, seeded by
-	// siblingRouteGroupExclusions). The route-finder ranks by latency and does
-	// NOT honor ExcludeTransportIDs, so without this every tunnel is handed the
-	// same preferred (usually the sole direct) first hop and they contend on one
-	// link instead of aggregating — the disjointness the RFC promises collapses.
-	// A direct (0-intermediate) sibling contributes NO ExcludeIntermediatePKs, so
-	// the intermediate-based pickDisjointPath below cannot break the tie on its
-	// own; the first-hop transport-ID is the only distinguishing signal.
-	//
-	// Preference, not a hard cut: restrict the forward candidates to those whose
-	// first-hop transport is not already claimed; if the finder offers none, try
-	// the local BFS (which can build a disjoint multi-hop path, and skips the
-	// excluded direct transport) before conceding. Only when nothing disjoint
-	// exists anywhere do we keep a shared first hop — a shared tunnel still beats
-	// no tunnel, just with limited aggregation, which we log.
+	// Diversify: keep candidates off siblings' first hops, else try local BFS. A shared path is
+	// the last resort and is logged.
 	if opts.DiversifyTransports && len(opts.ExcludeTransportIDs) > 0 {
 		if disjoint := r.freeFirstHops(paths[forward], opts); len(disjoint) > 0 {
 			if len(disjoint) != len(paths[forward]) {
@@ -359,12 +273,7 @@ fetchRoutesAgain:
 					len(disjoint), len(paths[forward]))
 			}
 			opts.note("finder: %d/%d candidate(s) leave over a free first hop", len(disjoint), len(paths[forward]))
-			// Order the free first hops by measured latency before the pick
-			// below: an unused first hop is not automatically a GOOD one (live
-			// 2026-09-16 this took a 470ms intermediate while a 39ms one was
-			// free). rankByPathLatency is an ordering, not a filter, and the
-			// downstream rank is stable, so it decides every tie the whole-path
-			// score cannot.
+			// Order free first hops by measured latency before picking, since unused is not good.
 			paths[forward] = r.rankFreeFirstHops(ctx, opts, disjoint, latencyFor)
 		} else {
 			localFwd, localRev, localErr := r.calculateLocalRoutes(ctx, log, src, dst, opts)
@@ -373,12 +282,7 @@ fetchRoutesAgain:
 				log.Debug("diversify: no disjoint first-hop from route finder; using local-calc disjoint path")
 				return localFwd, localRev, nil
 			}
-			// A caller GROWING a pool of sibling tunnels asked to be told when
-			// the topology is out of disjoint paths rather than handed a shared
-			// one (RequireDisjointFirstHop). This is that moment: the ranked
-			// candidate list is exhausted and the local calc had nothing free
-			// either. Report it as the settled answer it is, so the caller
-			// stops instead of re-dialing.
+			// With RequireDisjointFirstHop, report that no disjoint path is left so the caller stops.
 			if opts.RequireDisjointFirstHop {
 				opts.note("finder: none of %d disjoint and no local-calc path; disjoint required, settling", len(paths[forward]))
 				log.Debugf("diversify: no disjoint first hop to %s is free and one was required; the pool has settled", dst)
@@ -389,19 +293,8 @@ fetchRoutesAgain:
 		}
 	}
 
-	// Keep an aux mux leg's REVERSE off the far-end transports the destination's
-	// route group already has a leg on. The setup node installs the reverse
-	// route's first-hop ForwardRule on the destination, whose appendRouteToGroup
-	// refuses a duplicate transport — so a reverse candidate leaving over one of
-	// these is a route setup that is certain to fail. The forward and reverse
-	// directions are ranked independently below and a direct reverse carries no
-	// intermediates, so ExcludeIntermediatePKs cannot express this; only the
-	// far-end transport ID can.
-	//
-	// Preference, not a hard cut (same discipline as the forward diversify
-	// above): if no reverse candidate leaves over a free transport we keep the
-	// full set and let the caller's pre-dial gate decide, so no dial is ever
-	// starved of a route by this filter.
+	// Keep the reverse off transports the destination already has a leg on. Soft, and the
+	// pre-dial gate decides if none is free.
 	if len(opts.ExcludeRemoteTransportIDs) > 0 {
 		if disjoint := filterDisjointFirstHop(paths[backward], opts.ExcludeRemoteTransportIDs); len(disjoint) > 0 {
 			if len(disjoint) != len(paths[backward]) {
@@ -414,14 +307,8 @@ fetchRoutesAgain:
 		}
 	}
 
-	// Routing-policy candidate selection. When the configured
-	// DialHook also implements RouteSelectingHook, hand it the
-	// forward-direction candidates so the operator's script can
-	// filter / pick by geo / latency / transport-kind. The hook's
-	// Chosen index overrides the disjoint-path pick for the
-	// forward direction; the reverse direction still goes through
-	// the existing latency-ranked pick. Failure-safe — any error
-	// from the hook falls through to pickDisjointPath.
+	// A RouteSelectingHook may override the forward pick. Errors fall through to
+	// pickDisjointPath.
 	if sh, ok := r.conf.DialHook.(RouteSelectingHook); ok && sh != nil && len(paths[forward]) > 0 {
 		toHookCandidates := func(hopsList [][]routing.Hop, forward bool) []CandidateInfo {
 			out := make([]CandidateInfo, 0, len(hopsList))
@@ -462,9 +349,7 @@ fetchRoutesAgain:
 			if sel.Distribution.Mode != DistributionUnset {
 				opts.Distribution = sel.Distribution
 			}
-			// Pick forward and reverse independently — a policy
-			// can override one direction and leave the other to
-			// the router's default pick.
+			// Pick each direction separately, since a policy may override only one.
 			haveFwd := sel.Chosen >= 0 && sel.Chosen < len(paths[forward])
 			haveRev := sel.ReverseChosen >= 0 && sel.ReverseChosen < len(paths[backward])
 			if haveFwd || haveRev {
@@ -507,48 +392,14 @@ fetchRoutesAgain:
 	return fwdPath, revPath, nil
 }
 
-// pickDisjointPath returns the forward/reverse path pair whose
-// intermediate hops do not contain any PK in exclude AND whose
-// per-direction latency is lowest. Forward and reverse are RANKED
-// INDEPENDENTLY — the route-finder returns each direction as its own
-// candidate slice (PathEdges{forward, backward} at the FindRoutes call
-// site) and the data plane stores fwd / rvs as separate rule chains
-// (route_group.fwd / route_group.rvs), so there's no requirement that
-// the two paths share the same intermediates.
-//
-// Pre-#2782 this function paired by index (forward[i], reverse[i]),
-// which threw away the independent-direction signal: if forward had
-// a great candidate at index 2 but the best reverse was at index 0,
-// pairing-by-index would force forward[0] + reverse[0] (or whatever
-// matching pair scored lowest combined). Unpairing closes that gap.
-//
-// latencyFor is a per-TpID latency lookup (avg-ms; 0 = unknown). Hops
-// with unknown latency are treated as a high cost so paths with
-// measured signal outrank paths with no signal at all. Pass nil to
-// disable latency ranking (legacy first-acceptable behavior).
-//
-// When exclude is empty AND latencyFor is nil: returns paths[0] (the
-// pre-existing hot-path single-route behavior — back-compat for tests
-// and any caller that doesn't opt in to ranking).
-//
-// ok=false means every candidate in at least one direction touched
-// the exclude set — caller should fall back to local route calc or
-// surface ErrNoRouteFound.
-//
-// Rationale for asymmetric ranking (operator framing 2026-05-23):
-// most real workloads are bandwidth-asymmetric (HTTP GET = tiny
-// upstream + bulk downstream). Allowing forward and reverse to use
-// different intermediates means each direction can pick its best
-// available wire, not the best PAIR — which is strictly weaker when
-// the per-direction optimums sit at different indices.
+// pickDisjointPath picks forward and reverse independently, avoiding exclude, by lowest
+// latency (nil latencyFor takes the first). ok=false means none fits.
 func pickDisjointPath(forward, reverse [][]routing.Hop, exclude []cipher.PubKey, latencyFor func(uuid.UUID) float64, typeFor func(uuid.UUID) string, throughputFor func(uuid.UUID) float64) ([]routing.Hop, []routing.Hop, bool) {
 	if len(forward) == 0 || len(reverse) == 0 {
 		return nil, nil, false
 	}
 	if len(exclude) == 0 && latencyFor == nil && typeFor == nil && throughputFor == nil {
-		// Hot path: no constraint, no ranker. Preserve the original
-		// first-element behavior so back-compat single-route callers
-		// are unaffected (tests that don't pass a latencyFor).
+		// With no constraint and no ranker, take the first element.
 		return forward[0], reverse[0], true
 	}
 	excludeSet := make(map[cipher.PubKey]struct{}, len(exclude))
@@ -563,11 +414,8 @@ func pickDisjointPath(forward, reverse [][]routing.Hop, exclude []cipher.PubKey,
 	return fwdPath, revPath, true
 }
 
-// pickBestDirection returns the lowest-latency-scoring candidate from
-// a single direction's path slice that doesn't touch the exclude set.
-// When latencyFor is nil, returns the first acceptable candidate (the
-// legacy first-after-exclude behavior — preserved for callers that
-// don't opt into ranking, e.g. the existing tests).
+// pickBestDirection returns the lowest-latency path avoiding the exclude set, or the first
+// acceptable if latencyFor is nil.
 func pickBestDirection(paths [][]routing.Hop, excludeSet map[cipher.PubKey]struct{}, latencyFor func(uuid.UUID) float64, typeFor func(uuid.UUID) string, throughputFor func(uuid.UUID) float64) ([]routing.Hop, bool) {
 	bestIdx := -1
 	bestScore := 0.0
@@ -590,11 +438,8 @@ func pickBestDirection(paths [][]routing.Hop, excludeSet map[cipher.PubKey]struc
 	return paths[bestIdx], true
 }
 
-// firstHopCarrierClass classes a candidate by the carrier of its first hop —
-// the transport this visor owns and chose. Later hops are not classed: their
-// carriers are not this visor's decision, and the evidence is about the link
-// it dials. An unrecognized or underivable type is classed with the others,
-// which is where an unknown carrier belongs.
+// firstHopCarrierClass classes a path by its first hop's carrier, the only one this visor
+// chooses. Unknown types go with the others.
 func firstHopCarrierClass(path []routing.Hop) int {
 	if len(path) == 0 {
 		return carrierClassOther
@@ -612,43 +457,8 @@ func firstHopCarrierClass(path []routing.Hop) int {
 	}
 }
 
-// rankByPathLatency orders a diversify dial's admissible candidates (those whose
-// first hop is not already claimed by a sibling tunnel and is not a same-LAN
-// neighbor, i.e. the output of freeFirstHops) by their first hop's CARRIER
-// CLASS first (see carrierClassDirect — a resolved TCP/QUIC link beats a
-// hole-punched UDP one however good its ping) and then, within a class, by
-// their MEASURED END-TO-END latency — the sum of every hop's latency — lowest
-// first. A candidate whose FIRST hop is unmeasured sorts LAST: an unknown link is
-// not evidence of a good one. Ties break on
-// fewer hops, then on the input order (the sort is stable), so the route-finder's
-// own preference survives wherever the latency signal cannot separate candidates.
-//
-// The score is the WHOLE path, not just the first hop. A first hop this visor
-// can measure says nothing about where the route goes afterwards: ranking on it
-// alone picked a LAN neighbor whose own hop to the exit was unknown — 1ms to
-// the first hop, and 50 MB down measured 3.85 MB/s, 10 MB down 2.46, worse than
-// the 470ms intermediate the ranking was introduced to avoid (2026-09-18).
-//
-// A PARTIALLY measured path is still ranked, by the sum of the hops it does
-// know (at least its first hop) plus unknownHopPenaltyMs per unknown hop — it
-// is not dropped to the bottom. Sorting partial knowledge with the unmeasured
-// threw away the only intermediate worth having: on 2026-09-17
-// (bench/2026-09-16/a6a42506f-smoke)
-// a 33ms first hop whose path sample was stale — another client on this visor
-// held the route — ranked below a 131+1ms candidate and lost the dial, having
-// measured 8.23 MB/s against the winner's 3.03 minutes earlier. The penalty is
-// bounded so a fast tp with an unknown remainder can beat a slow known path but
-// never a comparable known one.
-//
-// Above all of it sits the operator's prefer list (route settings dial
-// --dial-prefer-pks): a candidate whose path touches a named peer is taken
-// first, and the ordering below then decides among those. The list is empty by
-// default, which makes the comparison fall straight through — an untouched
-// visor ranks exactly as it did.
-//
-// This is an ORDERING, not a filter: no candidate is ever dropped, so a dial is
-// never starved of a route by it. The downstream rankers sort stably, so this
-// order decides every tie they cannot.
+// rankByPathLatency orders by prefer list, carrier class, then whole-path latency, with
+// unknown hops penalized and unmeasured first hops last. Nothing is dropped.
 func rankByPathLatency(cands [][]routing.Hop, latencyFor func(uuid.UUID) float64) [][]routing.Hop {
 	if len(cands) < 2 {
 		return cands
@@ -672,12 +482,7 @@ func rankByPathLatency(cands [][]routing.Hop, latencyFor func(uuid.UUID) float64
 	}
 	sort.SliceStable(acc, func(i, j int) bool {
 		a, b := acc[i], acc[j]
-		// The operator's prefer list outranks everything the measurement can
-		// say. `route settings dial --dial-prefer-pks <pk,…>` is the answer to
-		// "auto-diversify cannot prefer the routes that won a set": a route
-		// through a named peer is taken first, and the rest of this ordering
-		// then decides among them. Empty list (the default) makes every
-		// candidate unpreferred, so the comparison falls straight through.
+		// The operator's --dial-prefer-pks list outranks measurement. Empty leaves all equal.
 		if a.prefer != b.prefer {
 			return a.prefer
 		}
@@ -699,13 +504,8 @@ func rankByPathLatency(cands [][]routing.Hop, latencyFor func(uuid.UUID) float64
 	return out
 }
 
-// firstHopLatencyMs returns the measured latency of a path's FIRST hop in
-// milliseconds, or 0 when it has no measurement at all. Sources in order: the
-// dial's own TpID→latency lookup (buildHopLookups: this visor's ping/pong
-// average for a transport it holds, else TPD's latency_ms for the entry), then
-// the per-hop Latency the route-finder attached to the candidate. Zero means
-// unmeasured everywhere — ManagedTransport.GetLatency and TransportEntry.Latency
-// are both "0 = never sampled", never a real reading.
+// firstHopLatencyMs returns the first hop's latency in ms from latencyFor then the finder,
+// 0 if unmeasured.
 func firstHopLatencyMs(path []routing.Hop, latencyFor func(uuid.UUID) float64) float64 {
 	if len(path) == 0 {
 		return 0
@@ -713,15 +513,8 @@ func firstHopLatencyMs(path []routing.Hop, latencyFor func(uuid.UUID) float64) f
 	return hopLatencyMs(path[0], latencyFor)
 }
 
-// hopLatencyMs returns ONE hop's latency in milliseconds, 0 when unmeasured.
-// Sources in order: the dial's TpID→latency lookup (buildHopLookups — this
-// visor's ping/pong average for a transport it holds, else the TPD entry's
-// latency_ms for the link, which is where an INTERMEDIATE→exit hop's number
-// comes from since this visor never touches that link), then the per-hop
-// Latency the route-finder attached to the candidate (routing.Hop.Latency, its
-// own per-edge TPD reading). Zero means unmeasured in every source —
-// ManagedTransport.GetLatency and transport.Entry.Latency are both "0 = never
-// sampled", never a real reading.
+// hopLatencyMs returns one hop's latency in ms from latencyFor then routing.Hop.Latency,
+// 0 if unmeasured.
 func hopLatencyMs(h routing.Hop, latencyFor func(uuid.UUID) float64) float64 {
 	if latencyFor != nil {
 		if ms := latencyFor(h.TpID); ms > 0 {
@@ -734,10 +527,8 @@ func hopLatencyMs(h routing.Hop, latencyFor func(uuid.UUID) float64) float64 {
 	return 0
 }
 
-// pathLatencyTotalMs sums EVERY hop's latency. ok is false when the path is
-// empty or any hop is unmeasured — a route whose second hop is unknown carries
-// no usable prediction of what it will deliver, however fast its first hop is,
-// so it must not outrank one that is known end to end.
+// pathLatencyTotalMs sums every hop's latency. ok is false if the path is empty or any hop
+// unmeasured.
 func pathLatencyTotalMs(path []routing.Hop, latencyFor func(uuid.UUID) float64) (float64, bool) {
 	if len(path) == 0 {
 		return 0, false
@@ -753,21 +544,12 @@ func pathLatencyTotalMs(path []routing.Hop, latencyFor func(uuid.UUID) float64) 
 	return total, true
 }
 
-// unknownHopPenaltyMs is what one unmeasured hop costs a partially-measured
-// path in pathLatencyPartialMs. It sits above a typical intra-continent hop and
-// below a bad one (the campaign fleet spans 39ms to 470ms), so a fast tp into an
-// unknown remainder outranks a known-slow path but never a known-comparable one.
-// Live-settable via DialUnknownHopPenaltyMs (settings_dial.go); this is its
-// default.
+// unknownHopPenaltyMs is one unmeasured hop's cost, between a typical and a bad hop. Set live
+// via DialUnknownHopPenaltyMs.
 const unknownHopPenaltyMs = dialUnknownHopPenaltyDefaultMs
 
-// pathLatencyPartialMs scores a path whose latency is known for some hops but
-// not all: the sum of the hops that ARE measured plus unknownHopPenaltyMs for
-// each that is not. ok is false when the path is empty or its FIRST hop is
-// unmeasured — that is the "unmeasured" candidate the on-demand probe exists
-// for, and it keeps sorting last. This is the fallback for a route whose
-// end-to-end sample is missing or stale (another client on this visor holding
-// it, say), which pathLatencyTotalMs alone reported as unrankable.
+// pathLatencyPartialMs sums known hops plus a penalty per unknown. ok is false if empty or
+// the first hop is unmeasured.
 func pathLatencyPartialMs(path []routing.Hop, latencyFor func(uuid.UUID) float64) (float64, bool) {
 	if firstHopLatencyMs(path, latencyFor) <= 0 {
 		return 0, false
@@ -784,15 +566,8 @@ func pathLatencyPartialMs(path []routing.Hop, latencyFor func(uuid.UUID) float64
 	return total, true
 }
 
-// pathLatencyTrail renders each candidate as its first-hop transport (8 chars,
-// as the rest of the decision trail names transports) and its PER-HOP latencies,
-// so `mux info`'s dial_decision shows exactly what the ranking knew:
-//
-//	"f1012467=134+10ms, fdab37dd=144+10ms, 0be8b6f0=1ms+unknown, 50cdb857=unmeasured"
-//
-// A hop whose number came from the on-demand probe is marked. "+unknown" is the
-// case the whole-path rule exists for: a fast first hop into an unknown
-// remainder, which sorts with the unmeasured rather than at the top.
+// pathLatencyTrail renders candidates' per-hop latencies for `mux info` dial_decision,
+// marking probed hops.
 func pathLatencyTrail(cands [][]routing.Hop, latencyFor func(uuid.UUID) float64, probed map[uuid.UUID]float64) string {
 	out := make([]string, 0, len(cands))
 	for _, p := range cands {
@@ -801,9 +576,7 @@ func pathLatencyTrail(cands [][]routing.Hop, latencyFor func(uuid.UUID) float64,
 			continue
 		}
 		name := p[0].TpID.String()[:8]
-		// Name the carrier when it is derivable, since it is now the ranking's
-		// FIRST key and a reading of the trail that cannot see it would look
-		// like a latency ordering gone wrong.
+		// Name the carrier, since it is the first ranking key.
 		if t := transport.TypeFromTransportID(p[0].TpID, p[0].From, p[0].To); t != "" {
 			name += "/" + string(t)
 		}
@@ -831,9 +604,7 @@ func pathLatencyTrail(cands [][]routing.Hop, latencyFor func(uuid.UUID) float64,
 			out = append(out, name+"="+strings.Join(parts, "+")+"ms")
 			continue
 		}
-		// Mixed: spell the unit on each known hop so "1ms+unknown" cannot be
-		// misread as a total, and say what the candidate was actually ranked on,
-		// since it is no longer sorted with the unmeasured.
+		// Spell each known hop's unit so "1ms+unknown" is not read as a total.
 		for i, s := range parts {
 			if s != "unknown" {
 				parts[i] = s + "ms"
@@ -848,35 +619,18 @@ func pathLatencyTrail(cands [][]routing.Hop, latencyFor func(uuid.UUID) float64,
 	return strings.Join(out, ", ")
 }
 
-// firstHopProbeTimeout bounds the on-demand first-hop latency probe. One round
-// trip to an intermediate is tens to hundreds of milliseconds (39ms to 470ms
-// across the campaign fleet), and every candidate is probed CONCURRENTLY, so
-// this is a ceiling on the whole probe, not a per-candidate cost. A dial is
-// never delayed longer than this, and anything still unmeasured when it expires
-// simply sorts last.
+// firstHopProbeTimeout bounds the whole concurrent first-hop probe. Unanswered ones sort
+// last.
 const firstHopProbeTimeout = 2 * time.Second
 
-// latencyProber is the transport-level active probe the diversify ranking uses:
-// one ping, wait for the pong, bounded by ctx. *transport.ManagedTransport
-// implements it; the interface exists so the ranking can be tested without a
-// live link.
+// latencyProber is one bounded ping, implemented by *transport.ManagedTransport and faked in
+// tests.
 type latencyProber interface {
 	ProbeLatency(ctx context.Context) (float64, error)
 }
 
-// probeFirstHopLatencies measures the candidates' first hops that have no
-// sample, all at once, bounded by timeout. known reports an already-known
-// latency for a TpID (0 = none); probe yields the prober for a TpID, or nil when
-// this visor does not hold that transport (an intermediate-to-exit hop, say).
-// Returns only the values the probe actually obtained, keyed by TpID.
-//
-// Why a dial probes at all: the periodic transport ping samples a transport only
-// once it is READY, so a first hop this visor holds but has never sent traffic
-// over reports nothing — which is the state every candidate intermediate was in
-// when a multi-tunnel dial had to choose one (2026-09-17: "50cdb857=unmeasured,
-// f1012467=unmeasured, …", and the tie fell to the finder's arbitrary order,
-// landing on the 470ms hop again). One round trip per candidate, in parallel,
-// turns that into a real ranking.
+// probeFirstHopLatencies pings unsampled held first hops in parallel within timeout, since
+// idle transports have no sample. Returns what it got.
 func probeFirstHopLatencies(
 	ctx context.Context,
 	cands [][]routing.Hop,
@@ -933,18 +687,8 @@ func probeFirstHopLatencies(
 	return out
 }
 
-// rankFreeFirstHops is THE candidate ordering for a diversify dial, shared by
-// every selection that can win one (the route-finder path, the K-candidate race,
-// the RSN oracle and the hook-race direct route) so they cannot disagree. It
-//
-//  1. drops same-LAN first hops (they share our uplink — see filterLANFirstHops)
-//     and names them on the trail;
-//  2. resolves per-hop latencies, including the INTERMEDIATE→exit hop, which only
-//     the TPD-backed lookup knows (buildHopLookups); callers that already built
-//     one pass it in, the others get one here;
-//  3. probes the first hops that still carry no measurement (bounded, parallel);
-//  4. ranks by END-TO-END path latency and records the ranking — marking probed
-//     hops — on the dial's decision trail.
+// rankFreeFirstHops is the one diversify ordering: drop LAN hops, resolve and probe
+// latencies, rank by path latency and record it.
 func (r *router) rankFreeFirstHops(ctx context.Context, opts *DialOptions, cands [][]routing.Hop, latencyFor func(uuid.UUID) float64) [][]routing.Hop {
 	cands, lanDropped := r.filterLANFirstHops(cands)
 	if len(lanDropped) > 0 {
@@ -955,10 +699,7 @@ func (r *router) rankFreeFirstHops(ctx context.Context, opts *DialOptions, cands
 		return cands
 	}
 	if latencyFor == nil {
-		// The oracle and the hook-race build no lookup of their own, and a
-		// candidate's SECOND hop (intermediate→exit) is a link this visor never
-		// touches, so without this it is unmeasurable and every 2-hop candidate
-		// would sort as unknown.
+		// Build a lookup if none was passed, or second hops are unmeasurable.
 		latencyFor, _, _ = r.buildHopLookups(ctx, cands, nil)
 	}
 	probed := probeFirstHopLatencies(ctx, cands, latencyFor, r.firstHopProber, firstHopProbeTimeout)
@@ -995,9 +736,8 @@ func mergeProbedLatency(latencyFor func(uuid.UUID) float64, probed map[uuid.UUID
 	}
 }
 
-// notePathRanking ranks cands by end-to-end path latency and records the ranking on the dial's decision
-// trail. probed names the values a live probe supplied, so the trail says which
-// numbers were measured on the spot.
+// notePathRanking ranks cands by path latency and records it on the dial trail. probed marks
+// live-measured values.
 func notePathRanking(opts *DialOptions, cands [][]routing.Hop, latencyFor func(uuid.UUID) float64, probed map[uuid.UUID]float64) [][]routing.Hop {
 	ranked := rankByPathLatency(cands, latencyFor)
 	if len(ranked) == 0 {
@@ -1008,17 +748,8 @@ func notePathRanking(opts *DialOptions, cands [][]routing.Hop, latencyFor func(u
 	return ranked
 }
 
-// transportTypeCostMs is a per-hop, latency-equivalent penalty that biases
-// route ranking toward high-THROUGHPUT transports. RTT alone can't do this: a
-// webrtc DTLS/SCTP datachannel has LOW ping/pong RTT but POOR throughput, so
-// without this term the ranker scores a webrtc hop as cheap as an stcpr one,
-// and disjoint mux legs pile onto the few webrtc-only intermediates (webrtc is
-// ~5% of network transports yet dominated the mux legs). The magnitudes are
-// ordered by the transport's throughput class — TCP (stcpr) and QUIC (squicr)
-// fast; UDP hole-punch (sudph) ok; SCTP-over-DTLS (webrtc) and relayed (dmsg)
-// slow — expressed in ms so they compose additively with the RTT score. It is a
-// bias, not a filter: a genuinely fast webrtc hop can still win on total score,
-// but all else equal a fast transport is preferred.
+// transportTypeCostMs is a latency-equivalent penalty favoring high-throughput types, since
+// webrtc has low RTT but poor throughput. A bias, not a filter.
 func transportTypeCostMs(tpType string) float64 {
 	switch tptypes.Type(tpType) {
 	case tptypes.STCPR, tptypes.QUIC, tptypes.QUICLegacy, tptypes.QUICLegacy2:
@@ -1038,17 +769,8 @@ func transportTypeCostMs(tpType string) float64 {
 	}
 }
 
-// transportCostMs is the per-hop throughput penalty used by route ranking. When
-// a MEASURED throughput estimate exists (throughputBps > 0, from the passive
-// observer / packet-pair probe) it is used DIRECTLY — a link measured fast
-// scores 0 regardless of type, a link measured slow is penalized regardless of
-// type — so ranking is by evidence, and a genuinely-fast webrtc link is kept
-// while a congested stcpr one is avoided. transportTypeCostMs is only the PRIOR,
-// used until a real measurement exists. Bytes/sec thresholds ≈ 40/10/2/0.4 Mbps.
-// Both terms are scaled by the live DialTypePriorScale / DialThroughputPriorScale
-// knobs (default 1.0 — the magnitudes below), so an operator can weaken the
-// prior toward pure RTT ranking (0 removes it) or sharpen it, on a running
-// visor. See settings_dial.go.
+// transportCostMs penalizes by measured throughput (bytes/s), else the type prior. Scaled
+// by live knobs (settings_dial.go).
 func transportCostMs(tpType string, throughputBps float64) float64 {
 	if throughputBps <= 0 {
 		return transportTypeCostMs(tpType) * DialTypePriorScale() // no measurement yet — type prior
@@ -1069,18 +791,8 @@ func transportCostMs(tpType string, throughputBps float64) float64 {
 	return band * DialThroughputPriorScale()
 }
 
-// pathLatencyScore returns the sum of per-hop avg-latency-ms across a
-// path, treating unknown latencies (latencyFor returning 0) as a high
-// cost so paths with measured latency outrank paths with no signal at
-// all. The penalty (unknownLatencyCostMs) is set above the practical
-// upper bound of healthy single-hop latency — currently 1000ms — so a
-// single unknown hop already loses to a known 500ms hop, but a path
-// composed entirely of unknown hops is still preferred over no path.
-//
-// typeFor adds the per-hop transport-type throughput penalty (see
-// transportTypeCostMs) so fast transports outrank slow ones at equal RTT. It
-// is nil-safe: a nil typeFor scores on RTT alone (back-compat for callers /
-// tests that don't thread transport type).
+// pathLatencyScore sums hop latency, with unknown at unknownLatencyCostMs (1000ms), plus
+// type cost if typeFor is set.
 func pathLatencyScore(path []routing.Hop, latencyFor func(uuid.UUID) float64, typeFor func(uuid.UUID) string, throughputFor func(uuid.UUID) float64) float64 {
 	unknownLatencyCostMs := DialUnknownLatencyCostMs()
 	var total float64
@@ -1094,9 +806,7 @@ func pathLatencyScore(path []routing.Hop, latencyFor func(uuid.UUID) float64, ty
 		} else {
 			total += ms
 		}
-		// Throughput penalty: MEASURED capacity when available, else the
-		// transport-type prior. Only applied when typeFor is threaded (the real
-		// dial path); nil typeFor scores on RTT alone (back-compat tests).
+		// Penalize by measured capacity, else type prior. A nil typeFor scores RTT only.
 		if typeFor != nil {
 			var tp float64
 			if throughputFor != nil {
@@ -1108,15 +818,8 @@ func pathLatencyScore(path []routing.Hop, latencyFor func(uuid.UUID) float64, ty
 	return total
 }
 
-// findRouteNum returns the per-edge route count to request from the
-// route-finder for a dial with the given effective mux degree. Zero
-// (mux off) returns 0, letting the finder apply its own default. A
-// positive mux degree returns mux+headroom, floored at the historical
-// default so we never request fewer candidates than before. The
-// finder clamps the value to its own ceiling.
-//
-// Both terms are live knobs (DialRouteCandidates / DialMuxRouteHeadroom, see
-// settings_dial.go); the constants above are their defaults.
+// findRouteNum returns routes to request per edge: 0 for mux off (finder default), else
+// mux+headroom, floored at the old default.
 func findRouteNum(mux int) uint16 {
 	if mux <= 0 {
 		return 0
@@ -1131,27 +834,8 @@ func findRouteNum(mux int) uint16 {
 	return uint16(n) //nolint:gosec // clamped to MaxUint16 above
 }
 
-// findRouteNumFor is findRouteNum with the DIAL in view, because a diversify
-// dial needs a different number than a mux dial does.
-//
-// findRouteNum sizes the request off the mux degree: how many legs this one
-// route group wants. A standby-pool fill asks for mux 1 and therefore for
-// dial.candidates = 3 routes — and it asks that same question thirty-two times
-// in a row while excluding what it already holds. The finder answers
-// rank-ordered, so those three are the same three every time: the pool re-sees
-// its own lowest-latency route, every candidate is refused as a held first hop,
-// and the fill settles far below a topology that has hundreds of distinct
-// intermediates to offer (measured 2026-09-18: 1,332 transports over 662
-// distinct peers, a pool of 32 tunnels over 4 transports).
-//
-// So a dial that is explicitly diversifying — the pool fill sets both
-// DiversifyTransports and RequireDisjointFirstHop — asks for a WINDOW instead
-// of a top-N: dial.diversify_candidates routes, defaulting to 20, which is
-// also the route finder's own per-request ceiling today. The mux-degree
-// calculation still applies and still wins when it asks for more — including
-// mux 0, where the window replaces the "let the finder pick its own default"
-// sentinel, because a dial that is diversifying needs alternatives whether or
-// not it is also muxing.
+// findRouteNumFor gives diversify dials a window (dial.diversify_candidates), since
+// asking for 3 returns the same taken routes every time.
 func findRouteNumFor(mux int, opts *DialOptions) uint16 {
 	n := findRouteNum(mux)
 	if opts == nil || !opts.DiversifyTransports || !opts.RequireDisjointFirstHop {

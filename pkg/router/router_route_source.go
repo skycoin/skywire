@@ -1,9 +1,7 @@
 // Package router pkg/router/router_route_source.go c2-net-routing
 //
-// Where multi-hop routes came from, for `visor state --select diag`: the
-// route finder, the local graph (a hypervisor's attached visors, #4750), or
-// the local fallback after a route-finder miss. Counted so the saving from a
-// local graph is visible in a snapshot rather than only in logs.
+// Counts where multihop routes came from (finder, local graph #4750, fallback) for
+// `visor state --select diag`.
 package router
 
 import "sync/atomic"
@@ -18,9 +16,8 @@ type RouteSourceStats struct {
 	// through the setup node; OracleRoutes is how many found a route.
 	OracleAttempts int64 `json:"oracle_attempts"`
 	OracleRoutes   int64 `json:"oracle_routes"`
-	// LocalAttached is routes built from the local graph before the route
-	// finder was asked (Config.PreferLocalRouteTo): each one is a route-finder
-	// query that did not happen.
+	// LocalAttached counts routes built from the local graph before asking the finder
+	// (Config.PreferLocalRouteTo).
 	LocalAttached int64 `json:"local_attached"`
 	// RouteFinderQueries is route-finder requests made (one per attempt).
 	RouteFinderQueries int64 `json:"route_finder_queries"`
@@ -32,10 +29,8 @@ type RouteSourceStats struct {
 	// DirectSetupFallbacks is one-hop routes the peer could not set up
 	// directly, sent to a setup node instead.
 	DirectSetupFallbacks int64 `json:"direct_setup_fallbacks"`
-	// ListAttempts is 3-hop calculations from other visors' own transport
-	// lists; ListRoutes is how many found a route. The ListNo* counters say
-	// why the rest did not: no usable first hop, no list from the destination,
-	// no list from any neighbor, or no path through the lists that came back.
+	// ListAttempts counts 3-hop calculations from other visors' transport lists, ListRoutes
+	// those that found one. ListNo* say why not.
 	ListAttempts       int64 `json:"list_attempts"`
 	ListRoutes         int64 `json:"list_routes"`
 	ListNoFirstHop     int64 `json:"list_no_first_hop"`

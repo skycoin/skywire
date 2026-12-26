@@ -27,9 +27,8 @@ func tcpOpt(t *testing.T, c *net.TCPConn, opt int) int {
 	return v
 }
 
-// TestTuneTCPConnThroughDemux checks that a stcpr connection accepted on the
-// shared transport port, which cmux wraps, gets the same tuning as a direct
-// one: TCP_NODELAY and the TCP_NOTSENT_LOWAT limit.
+// TestTuneTCPConnThroughDemux checks that cmux-wrapped stcpr conns get TCP_NODELAY and
+// TCP_NOTSENT_LOWAT like direct ones.
 func TestTuneTCPConnThroughDemux(t *testing.T) {
 	master, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

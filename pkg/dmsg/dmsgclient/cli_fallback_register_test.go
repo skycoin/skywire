@@ -35,9 +35,8 @@ func (r *recordingDisc) PutEntry(_ context.Context, _ cipher.SecKey, _ *disc.Ent
 func (r *recordingDisc) PostEntry(_ context.Context, _ *disc.Entry) error { r.posts++; return nil }
 func (r *recordingDisc) DelEntry(_ context.Context, _ *disc.Entry) error  { r.del++; return nil }
 
-// TestFallbackDiscClient_WriteRouting is the crux of the single-client
-// convergence: the registering variant must publish writes to HTTP discovery
-// (so the visor registers) while the service variant no-ops via direct.
+// TestFallbackDiscClient_WriteRouting checks the registering variant writes to HTTP
+// discovery and the service variant no-ops.
 func TestFallbackDiscClient_WriteRouting(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	pk, sk := cipher.GenerateKeyPair()
@@ -71,9 +70,8 @@ func TestFallbackDiscClient_WriteRouting(t *testing.T) {
 	})
 }
 
-// TestFallbackDiscClient_ReadDirectFirst confirms reads resolve direct-first in
-// BOTH variants — that's what keeps seeded service/dmsg-disc PKs off the
-// HTTP-over-dmsg round-trip that hot-loops.
+// TestFallbackDiscClient_ReadDirectFirst checks both variants read direct-first, which
+// avoids the HTTP-over-dmsg hot loop.
 func TestFallbackDiscClient_ReadDirectFirst(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	pk, _ := cipher.GenerateKeyPair()

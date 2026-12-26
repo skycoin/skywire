@@ -70,17 +70,14 @@ func receiveAndVerifyEntry(r io.Reader, expected *Entry, remotePK cipher.PubKey)
 	return &recvSE, nil
 }
 
-// SettlementHS represents a settlement handshake.
-// This is the handshake responsible for registering a transport to transport discovery.
-// It returns the label from the remote entry (useful for the responder to adopt the initiator's label).
+// SettlementHS is the handshake that registers a transport with discovery. It returns the
+// remote entry's label, which the responder may adopt.
 type SettlementHS func(ctx context.Context, dc DiscoveryClient, transport network.Transport, sk cipher.SecKey) (Label, error)
 
 // Do performs the settlement handshake.
 func (hs SettlementHS) Do(ctx context.Context, dc DiscoveryClient, transport network.Transport, sk cipher.SecKey) (Label, error) {
-	// Carry the result over a buffered channel rather than shared named
-	// return vars: on the ctx.Done() path this function returns while the
-	// hs goroutine may still be writing its result, so writing both to the
-	// same named returns would be a data race.
+	// Use a buffered channel, as the goroutine may still write after ctx.Done() returns and named
+	// returns would race.
 	type result struct {
 		label Label
 		err   error
@@ -98,10 +95,8 @@ func (hs SettlementHS) Do(ctx context.Context, dc DiscoveryClient, transport net
 	}
 }
 
-// MakeSettlementHS creates a settlement handshake.
-// `init` determines whether the local side is initiating or responding.
-// `label` is the transport label to include in the entry (propagated to the remote end).
-// The handshake logic only REGISTERS the transport, and does not update the status of the transport.
+// MakeSettlementHS creates a settlement handshake, initiating if `init`, sending label to the
+// remote. It only registers the transport and does not update its status.
 func MakeSettlementHS(init bool, log *logging.Logger, label Label) SettlementHS {
 	if !init {
 		return makeSettlementRespHS(nil)
@@ -145,9 +140,7 @@ func MakeSettlementHS(init bool, log *logging.Logger, label Label) SettlementHS 
 // makeSettlementRespHS is the responding side of the settlement handshake. A
 // non-nil gate can refuse the transport once the dialer's label is known.
 func makeSettlementRespHS(gate InboundGate) SettlementHS {
-	// NOTE: Registration with TPD is NOT done here. The transport manager's
-	// periodic re-registration loop handles batch registration of all transports,
-	// which avoids per-transport HTTP calls that hit TPD rate limits on public visors.
+	// No TPD registration here. The manager's periodic loop batches it to avoid TPD rate limits.
 	return func(ctx context.Context, _ DiscoveryClient, transport network.Transport, sk cipher.SecKey) (Label, error) {
 		// Use LabelUser for local comparison entry; compareEntries does not check label,
 		// so this is backward-compatible with older visors that always send LabelUser.

@@ -20,9 +20,8 @@ func dmsgDialer(c *dmsg.Client) Dialer {
 	}
 }
 
-// Over real dmsg: the recipient registers with a host, goes away, a sender
-// deposits, and the recipient fetches the message with the sender's key as
-// the stream authenticated it.
+// Over real dmsg, a sender deposits for an offline recipient, which later fetches the
+// message with the sender key the stream authenticated.
 func TestOverDmsg(t *testing.T) {
 	env := dmsgtest.NewEnv(t, 10*time.Second)
 	require.NoError(t, env.Startup(0, 1, 0, &dmsg.Config{MinSessions: 1}))

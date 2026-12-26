@@ -23,10 +23,8 @@ func dualEntity(t *testing.T, name string) (*EntityCommon, *discoveryEndpoint, d
 	return c, &discoveryEndpoint{Client: dc, PK: pk}, dc, pk
 }
 
-// A visor running the in-process dmsg server on its own key registers both
-// roles in ONE entry. Whichever half registers first, the second must be
-// ADDED to that entry rather than refused or replacing it, and the entry must
-// stay correctly signed.
+// TestDualEntry_ServerHalfAddedToExistingClientEntry checks that the server half is added to
+// a client entry and stays signed.
 func TestDualEntry_ServerHalfAddedToExistingClientEntry(t *testing.T) {
 	c, ep, dc, pk := dualEntity(t, "client-first")
 	ctx := context.Background()
@@ -53,10 +51,8 @@ func TestDualEntry_ServerHalfAddedToExistingClientEntry(t *testing.T) {
 	require.NoError(t, got.Validate(false))
 }
 
-// The reverse order: the server registered first, then the visor's client.
-// This is the direction that used to fail hardest — the client path replaced
-// the whole entry with a fresh sequence-0 one, which both dropped the server
-// half and was rejected because a new sequence must exceed the stored one.
+// TestDualEntry_ClientHalfAddedToExistingServerEntry checks the reverse order, where a fresh
+// sequence 0 entry would be rejected.
 func TestDualEntry_ClientHalfAddedToExistingServerEntry(t *testing.T) {
 	c, ep, dc, pk := dualEntity(t, "server-first")
 	ctx := context.Background()

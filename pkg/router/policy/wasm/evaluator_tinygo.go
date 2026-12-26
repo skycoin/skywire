@@ -2,10 +2,8 @@
 
 // Package wasm pkg/router/policy/wasm/evaluator_tinygo.go c2-net-routing
 //
-// The TinyGo build has no WASM engine, since wazero's compiler needs Go
-// assembly that TinyGo cannot link. The embedded presets are plain Go in
-// pkg/router/policy/preset, so this build calls them directly instead of
-// through the bundle. A module loaded from a file still cannot run.
+// TinyGo builds cannot link wazero, so they call the Go presets directly. File modules
+// cannot run.
 package wasm
 
 import (
@@ -55,9 +53,8 @@ func (systemClock) Now() time.Time { return time.Now() }
 // NewSystemClock returns the wall clock.
 func NewSystemClock() Clock { return systemClock{} }
 
-// NewEvaluator returns a native evaluator for the preset WithPreset names.
-// Without a preset name the caller wanted a compiled module, which this build
-// cannot run.
+// NewEvaluator returns a native evaluator for the WithPreset name. Without one it cannot run
+// a compiled module.
 func NewEvaluator(_ string, _ []byte, opts ...Option) (*Evaluator, error) {
 	e := &Evaluator{clock: systemClock{}}
 	for _, opt := range opts {

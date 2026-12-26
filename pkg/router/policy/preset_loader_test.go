@@ -10,9 +10,7 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy/presets"
 )
 
-// TestPresetLoader covers the "preset:<name>" config form: an embedded,
-// no-compile policy selectable by name (the mechanism behind the spread-bw /
-// benevolent-browsing preset).
+// TestPresetLoader covers the "preset:<name>" config form.
 func TestPresetLoader(t *testing.T) {
 	t.Run("registry exposes spread-bw", func(t *testing.T) {
 		assert.Contains(t, presets.Names(), "spread-bw")

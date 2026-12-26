@@ -1,21 +1,7 @@
 // Package network pkg/transport/network/udpdemux.go c2-net-transport
 //
-// udpDemux multiplexes ONE UDP socket across the UDP-based transport protocols
-// (QUIC, sudph/KCP, WebRTC/ICE), so a visor can listen for all of them on a
-// single `transport_port` instead of one port per type. See
-// docs/design/transport-port-unification.md.
-//
-// Each inbound datagram is classified by its wire signature (classifyUDP) and
-// routed to a per-protocol virtual net.PacketConn (demuxConn). The protocols'
-// own stacks — quic-go's Transport, xtaci/kcp-go, pion's ICE UDP-mux — each take
-// a net.PacketConn, so they consume a demuxConn unchanged. Classification is
-// applied to the FIRST datagram from a remote address; the result is then PINNED
-// per source (srcProto) so short-header QUIC and subsequent KCP packets — which
-// carry no distinguishing prefix — follow the same route.
-//
-// This component is intentionally standalone + unit-tested before being wired
-// into the transport managers; getting the classifier wrong would misroute live
-// traffic, so it is validated in isolation first.
+// udpDemux shares one UDP socket among QUIC, sudph and WebRTC. The first classified datagram
+// pins a source's protocol (docs/design/transport-port-unification.md).
 package network
 
 import (
@@ -58,21 +44,8 @@ const (
 	kcpCmdMax = 84
 )
 
-// classifyUDP returns the protocol of a datagram from its leading bytes:
-//
-//   - WebRTC: a STUN message (two high bits of byte 0 clear + magic cookie at
-//     4..8) or a DTLS record (content-type 20..63 in byte 0, DTLS version 0xfe**
-//     in byte 1). Both are unambiguous.
-//   - QUIC: a long-header packet (header-form + fixed bit set → 0xC0 mask) whose
-//     KCP-command slot (byte 4) is NOT a KCP command. New QUIC connections always
-//     start with a long header (Initial), whose byte 4 is the low version byte
-//     (0x01 for v1), never 81..84.
-//   - sudph (KCP): a packet whose command byte (offset 4) is 81..84. KCP carries
-//     no magic, so this is the most specific signal it has.
-//
-// Returns protoUnknown when nothing matches — the caller pins a source's protocol
-// from its first classifiable packet, so short-header QUIC / bare KCP follow-ups
-// don't need to re-classify.
+// classifyUDP returns STUN or DTLS as WebRTC, a QUIC long header without a KCP command at
+// byte 4 as QUIC, and command 81..84 as KCP.
 func classifyUDP(p []byte) udpProto {
 	if len(p) == 0 {
 		return protoUnknown
@@ -86,9 +59,7 @@ func classifyUDP(p []byte) udpProto {
 		return protoWebRTC
 	}
 	kcpCmd := len(p) >= 5 && p[4] >= kcpCmdMin && p[4] <= kcpCmdMax
-	// QUIC long header: header-form + fixed bit (0xC0), and not a KCP command in
-	// the byte-4 slot (a long-header QUIC Initial has a version byte there, not
-	// 81..84).
+	// A QUIC long header (0xC0) has a version byte at offset 4, never a KCP command (81..84).
 	if p[0]&0xC0 == 0xC0 && !kcpCmd {
 		return protoQUIC
 	}
@@ -113,9 +84,8 @@ const (
 	sourcesMax          = 65536
 )
 
-// udpDemux wraps one underlying net.PacketConn and fans inbound datagrams out to
-// a per-protocol virtual net.PacketConn. Writes from any virtual conn go to the
-// shared socket. Close on the demux closes the socket and all virtual conns.
+// udpDemux fans one net.PacketConn out to per-protocol virtual conns. Writes use the shared
+// socket, and Close closes everything.
 type udpDemux struct {
 	conn net.PacketConn
 
@@ -146,9 +116,7 @@ func newUDPDemux(conn net.PacketConn) *udpDemux {
 // Conn returns the virtual net.PacketConn carrying proto's traffic.
 func (d *udpDemux) Conn(proto udpProto) net.PacketConn { return d.conns[proto] }
 
-// route returns the protocol a datagram from src belongs to, pinning the source's
-// protocol on its first classifiable packet so later (unclassifiable) packets
-// from the same source follow the same route.
+// route returns src's protocol, pinned on its first classifiable packet.
 func (d *udpDemux) route(src net.Addr, p []byte) (udpProto, bool) {
 	key, now := src.String(), time.Now()
 	d.mu.Lock()
@@ -217,11 +185,8 @@ type packet struct {
 	data []byte
 }
 
-// demuxConn is a virtual net.PacketConn over the shared socket: ReadFrom drains
-// this protocol's inbound queue (deadline-aware, and a deadline change interrupts
-// a blocked read — quic-go/kcp-go rely on that); WriteTo writes straight to the
-// shared socket. Write deadlines delegate to the shared socket (UDP writes don't
-// block in practice).
+// demuxConn is a virtual PacketConn over the shared socket. A deadline change must interrupt
+// a blocked read, which quic-go and kcp-go rely on.
 type demuxConn struct {
 	d     *udpDemux
 	proto udpProto
@@ -250,10 +215,7 @@ func (c *demuxConn) ReadFrom(p []byte) (int, net.Addr, error) {
 		notify := c.notify
 		c.mu.Unlock()
 
-		// The timer belongs to THIS iteration, not to the call: a deadline
-		// change wakes the select via notify and loops without returning, so a
-		// deferred Stop would pile one live timer (and one defer record) per
-		// wakeup onto a frame that may never return. Stop it before looping.
+		// The timer is per iteration, so stop it before looping. A defer would pile up timers.
 		var timeout <-chan time.Time
 		var t *time.Timer
 		if !deadline.IsZero() {

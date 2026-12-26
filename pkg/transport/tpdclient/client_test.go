@@ -104,12 +104,7 @@ func TestRegisterTransportResponses(t *testing.T) {
 			func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) },
 			func(err error) { require.NoError(t, err) },
 		},
-		// This assertion documents observed behavior; root cause unclear.
-		//{
-		//	"StatusOK",
-		//	func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) },
-		//	func(err error) { require.Error(t, err) },
-		//},
+		// This case documents observed behavior (StatusOK still errors). The cause is unclear.
 		{
 			"StatusInternalServerError",
 			func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },

@@ -225,13 +225,8 @@ func writeFrame0(w io.Writer) error {
 func readFrame0(r io.Reader) error {
 	buf := make([]byte, len(Message))
 
-	// io.ReadFull, not a single r.Read: Message can arrive split across reads.
-	// A bare Read only ever returned all len(Message) bytes by luck of TCP
-	// delivering the initiator's single write in one segment. Once stcpr rides the
-	// stcpr+WS cmux (transport-port unification), the demux sniffs the first bytes
-	// to classify the protocol and replays them as a *separate* Read — so the first
-	// Read here yields 8 of 9 bytes and the old single-Read check spuriously failed
-	// ("not enough bytes read"), breaking every inbound stcpr handshake.
+	// Use io.ReadFull, as Message can arrive split, for example when cmux replays sniffed bytes
+	// on the shared transport port.
 	if _, err := io.ReadFull(r, buf); err != nil {
 		return err
 	}

@@ -2,10 +2,8 @@ package router
 
 import "testing"
 
-// TestReverseFloorRescue covers the pure reverse-floor decision: a park pass must
-// never strand reverse_active=0. When the demotions would zero the active
-// download set, the highest-goodput download leg is rescued (kept active); when a
-// download leg already survives, nothing is rescued.
+// TestReverseFloorRescue checks a park pass keeps the best download leg rather than leaving
+// reverse_active at 0.
 func TestReverseFloorRescue(t *testing.T) {
 	set := func(idxs ...int) map[int]bool {
 		m := make(map[int]bool, len(idxs))

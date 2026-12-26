@@ -93,9 +93,8 @@ func (t *Tree) Progress() TreeProgress {
 	return p
 }
 
-// Download copies what sources name on the host to localDst. That is the name
-// of the copy, or a folder to copy into when it exists as one, ends with a
-// separator, or there is more than one thing to copy.
+// Download copies the sources to localDst. It is a folder to copy into if it exists as one,
+// ends with a separator or there are several sources. Else it names the copy.
 func (t *Tree) Download(ctx context.Context, sources []string, localDst string) (TreeResult, error) {
 	defer t.close()
 	var res TreeResult

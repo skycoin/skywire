@@ -1,17 +1,7 @@
 // Package router pkg/router/scenarios_shape_emu_test.go c2-net-routing
 //
-// The SHAPE CONVERGER on the emulated testbed (docs/design/mux-shape-axis.md
-// steps 3-5). A session starts at 2x2 — two active tunnels of two legs each —
-// and is asked for a different shape along the stream-level/packet-level axis:
-//
-//	2x2 -> 4x1   pure stream level: four tunnels, no packet striping
-//	2x2 -> 1x4   pure packet level: one tunnel, four legs
-//	4x1 -> 2x2   and back again
-//
-// The claim every one of them makes is the same, and it is the whole point of
-// the axis: the move costs NOTHING. No transport is closed, none is dialed,
-// the chain budget C = Σ n_i + |pool| is the number it started at, and the
-// same download arrives intact either side of the change.
+// Shape converger gate (docs/design/mux-shape-axis.md). Changing shape must close and dial
+// no transport.
 package router
 
 import (
@@ -44,9 +34,8 @@ func (h *emuHost) allGroups() []*RouteGroup {
 	return out
 }
 
-// shapeEmuRig builds one shared-dispatch session: `actives` groups the app
-// marks active and `standby` pooled ones, every group over its own emulated
-// leg, all between the same two visors.
+// shapeEmuRig builds `actives` active and `standby` pooled groups, each on its own leg,
+// between two visors.
 func shapeEmuRig(t *testing.T, actives, standby int) []*emuRig {
 	t.Helper()
 	ml := logging.NewMasterLogger()
@@ -72,9 +61,7 @@ func shapeEmuRig(t *testing.T, actives, standby int) []*emuRig {
 	return rigs
 }
 
-// shapeSession0 buckets every group this end holds by the role the app stamped
-// on it, the way the router's own poolArbiterTick does each tick — so a group
-// a split CREATED or a promote re-labeled is in the right bucket next tick.
+// shapeSession0 buckets groups by app role each tick, as poolArbiterTick does.
 func shapeSession0(rigs []*emuRig) (active, pool []*RouteGroup) {
 	seen := map[routing.RouteDescriptor]bool{}
 	for _, r := range rigs {
@@ -94,9 +81,8 @@ func shapeSession0(rigs []*emuRig) (active, pool []*RouteGroup) {
 	return active, pool
 }
 
-// shapeChainBudget is C = Σ n_i + |pool| plus the set of transports holding it.
-// Conservation means BOTH come back unchanged: the same count and the same
-// transport IDs, so nothing was closed and nothing was dialed.
+// shapeChainBudget returns the chain count and transports, which a shape change must leave
+// the same.
 func shapeChainBudget(rigs []*emuRig) (int, map[uuid.UUID]struct{}) {
 	active, pool := shapeSession0(rigs)
 	tps := map[uuid.UUID]struct{}{}
@@ -135,9 +121,8 @@ func composeTo2x2(t *testing.T, rigs []*emuRig) {
 	require.Equal(t, "2x2", shapeOf(rigs), "the session must start at 2x2")
 }
 
-// driveShape sets mux.shape and runs the arbiter round the way the router's
-// own loop does — a synthetic clock past pool.leg_interval each tick, so the
-// converger's one-move-per-tick budget is the only thing pacing it.
+// driveShape sets mux.shape and ticks the arbiter with a synthetic clock past
+// pool.leg_interval.
 func driveShape(t *testing.T, rigs []*emuRig, spec, want string) int {
 	t.Helper()
 	require.NoError(t, routersettings.SetApp(shapeEmuApp, routersettings.MuxShape.Name(), spec))
@@ -188,14 +173,11 @@ func shapeCase(t *testing.T, spec, want string) {
 	carries(t, rigs[0], "after")
 }
 
-// TestEmuShapeConverges2x2To4x1 is the stream-level end of the axis: the two
-// wide tunnels give their second chain back and the pool supplies two more
-// tunnels, for four single-leg tunnels on the same four chains.
+// TestEmuShapeConverges2x2To4x1 checks the move to four single-leg tunnels on the same four
+// chains.
 func TestEmuShapeConverges2x2To4x1(t *testing.T) { shapeCase(t, "4x1", "4x1") }
 
-// TestEmuShapeConverges2x2To1x4 is the packet-level end: one tunnel is
-// decomposed and parked, and the survivor composes the freed chains into a
-// four-leg mux.
+// TestEmuShapeConverges2x2To1x4 checks the move to one tunnel with four legs.
 func TestEmuShapeConverges2x2To1x4(t *testing.T) { shapeCase(t, "1x4", "1x4") }
 
 // TestEmuShapeRoundTripsBackTo2x2 is the requirement in one line: the session
@@ -245,21 +227,12 @@ func rigForGroup(t *testing.T, rigs []*emuRig, rg *RouteGroup) *emuRig {
 	return nil
 }
 
-// TestEmuShapeBacksOffALegTheExitNeverAcks is the 2026-09-23 live stall, in a
-// test. One leg's split request is black-holed, so the exit never acks it. The
-// converger must:
-//
-//	a) leave that CHAIN alone for shape.retry_backoff instead of asking it
-//	   again every tick (which is what turned a 55 s download into 527 s: each
-//	   attempt quiesces the leg for the whole ack timeout),
-//	b) reach the target over the tunnel's OTHER leg,
-//	c) make no attempt at all while the tunnel is carrying, and
-//	d) record the deferral exactly once — one Info line, not one per tick.
+// TestEmuShapeBacksOffALegTheExitNeverAcks checks an unacked split backs off, uses the
+// other leg and logs once.
 func TestEmuShapeBacksOffALegTheExitNeverAcks(t *testing.T) {
 	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
-	// A short ack timeout so a dead split costs the tick 300ms and not 5s, and
-	// a backoff far longer than the whole drive below, so "it was not retried"
-	// is a fact about the ledger and not about how fast the test ran.
+	// Short ack timeout and a very long backoff, so no retry is proven by the ledger, not by
+	// timing.
 	require.NoError(t, routersettings.SetValue(routersettings.LegRehomeAckTimeout.Name(), int64(300*time.Millisecond)))
 	require.NoError(t, routersettings.SetValue(routersettings.ShapeRetryBackoff.Name(), int64(30*time.Minute)))
 	t.Cleanup(func() {
@@ -296,11 +269,8 @@ func TestEmuShapeBacksOffALegTheExitNeverAcks(t *testing.T) {
 	t.Cleanup(func() { shapeRetries.ok(pick.tp) })
 	rigForTp(t, rigs, pick.tp).Leg(0).CutUp()
 
-	// (c) While the tunnel is CARRYING, no attempt is made at all: splitLeg
-	// quiesces its leg before it tells the exit, so an attempt per tick is the
-	// tunnel dropping a chain out of its stripe set for the whole ack timeout,
-	// five seconds out of every five. The control is a transfer with no shape
-	// target set; the deferred one must not be dramatically slower.
+	// No split while carrying, since splitLeg quiesces its leg for the ack timeout. The control
+	// has no shape set.
 	control := time.Now()
 	carries(t, wideRig, "before")
 	controlFor := time.Since(control)

@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A stream between two clients of one server costs two signature checks, the
-// destination's on the request and the initiator's on the response. The server
-// relies on each session's handshake instead of checking them a second time.
+// TestServerSkipsSessionAuthenticatedSigChecks checks a stream costs only two signature
+// checks, one at each end.
 func TestServerSkipsSessionAuthenticatedSigChecks(t *testing.T) {
 	var checks atomic.Int64
 	orig := verifySig

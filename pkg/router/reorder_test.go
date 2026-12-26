@@ -75,12 +75,8 @@ func TestReorderBuffer_MaxGapDropsExcessNeverSkips(t *testing.T) {
 	assert.Equal(t, 0, rb.Pending())
 }
 
-// TestReorderLosslessBeyondOldMaxGap proves the reorder buffer no longer skips a
-// gap the moment it fills past the old maxGap=64: with reliable leg transports a
-// gap is latency skew, so the buffer must HOLD it (any skip corrupts the noise
-// stream riding the mux — the mux>1 wedge). Here 499 packets pile up behind a
-// single missing sequence; none may be delivered early, and when the missing
-// one finally arrives the whole run delivers in order with no hole.
+// TestReorderLosslessBeyondOldMaxGap checks 499 packets behind one gap are held, then
+// delivered in order.
 func TestReorderLosslessBeyondOldMaxGap(t *testing.T) {
 	rb := newReorderBuffer(reorderWindowDefault) // 2048
 
@@ -112,13 +108,8 @@ func TestReorderLosslessBeyondOldMaxGap(t *testing.T) {
 	}
 }
 
-// TestReorderNeverSkipsAcrossTimeout proves a frontier gap is NEVER delivered
-// past, no matter how long it stays open. The mux carries a noise-encrypted
-// (stateful AEAD) byte stream, and skipping a sequence permanently desyncs the
-// cipher — a hard 0-byte wedge, not "lossy but moving". So a stalled leg's gap
-// is HELD until the missing seq arrives (the sender's SACK retransmit refills it
-// contiguously from a live leg), which is what keeps mux>1 usable under a
-// black-holing leg. This is the inverse of the old time-based skip.
+// TestReorderNeverSkipsAcrossTimeout checks a gap is never delivered past, since skipping
+// desyncs the noise cipher.
 func TestReorderNeverSkipsAcrossTimeout(t *testing.T) {
 	old := reorderTimeoutDefault
 	reorderTimeoutDefault = 100 * time.Millisecond
@@ -162,13 +153,8 @@ func TestReorderNeverSkipsAcrossTimeout(t *testing.T) {
 	}
 }
 
-// TestReorderBuffer_NeverSkipsGap pins the reliability contract: the reorder
-// buffer NEVER delivers past a frontier gap on a time basis, no matter how long
-// the gap has been open. The RouteGroup is a reliable ordered stream (TCP/TLS
-// rides it), so skipping a sequence would leave a hole that corrupts the upper
-// protocol (the observed "bad record mac"). The gap is only ever closed by the
-// missing sequence actually arriving — recovery comes from SACK retransmit + the
-// leg-dataprogress prune, not from skipping.
+// TestReorderBuffer_NeverSkipsGap checks time never releases a gap, since a hole in the
+// ordered stream corrupts the upper protocol.
 func TestReorderBuffer_NeverSkipsGap(t *testing.T) {
 	orig := reorderTimeoutDefault
 	reorderTimeoutDefault = 20 * time.Millisecond

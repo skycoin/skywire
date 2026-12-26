@@ -14,16 +14,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestVStreamMux_TransportCloseClosesItsStreams is the regression for the
-// app_direct mux reporting dozens of live streams on a visor running no direct
-// app at all.
-//
-// A stream leaves m.streams only through VStream.Close: the local reader calls
-// it, or the peer's FIN does. A transport that goes away produces neither — the
-// peer cannot send a FIN over a dead link, and the local reader is parked in
-// Read on a queue nothing will ever write to again. So every stream that rode a
-// closed transport stayed registered for the life of the visor, holding its
-// 1024-frame queue, and its reader never saw EOF.
+// TestVStreamMux_TransportCloseClosesItsStreams checks that closing a transport closes its
+// streams, which get no FIN.
 func TestVStreamMux_TransportCloseClosesItsStreams(t *testing.T) {
 	tm := newTestManager(t)
 	mt, _ := servingTransport(t, tm, mustPK(t), types.STCPR)
@@ -75,9 +67,8 @@ func TestVStreamMux_TransportCloseSparesOtherTransports(t *testing.T) {
 	require.Equal(t, kept.id, infos[0].StreamID)
 }
 
-// The read-buffer occupancy is what says whether a slow direct session is the
-// path or the reader: deliver() blocks the whole transport's read loop once a
-// stream's queue fills, and gives the stream up after vstreamStallTimeout.
+// Read buffer occupancy shows whether a slow direct session is limited by the path or the
+// reader.
 func TestVStreamMux_ReadBufOccupancyIsReported(t *testing.T) {
 	tm := newTestManager(t)
 	mt, _ := servingTransport(t, tm, mustPK(t), types.STCPR)

@@ -36,14 +36,8 @@ func (d *countingDialer) Probe(_ context.Context, _ cipher.PubKey, _ uint16) boo
 func (d *countingDialer) Type() string                                            { return string(types.DMSG) }
 func (d *countingDialer) count() int32                                            { return d.dials.Load() }
 
-// TestClientPool_Get_DiscardsStalePooledConn is the regression test for the
-// setup-node id-reservation failures: Client.call() arms the stream read
-// deadline at streamIdleTimeoutForPool, after which the rpc.Client.input()
-// goroutine exits and the client is permanently shut down. The pool used to
-// hand such a corpse back (TTL > that horizon), failing the next reservation
-// with "connection is shut down" against a perfectly reachable visor — which
-// tripped the destination's circuit breaker. Get must now reuse only
-// connections idled below maxPooledReuseIdle and dial fresh past it.
+// TestClientPool_Get_DiscardsStalePooledConn checks that Get dials fresh past
+// maxPooledReuseIdle, since an older client is permanently shut down.
 func TestClientPool_Get_DiscardsStalePooledConn(t *testing.T) {
 	d := &countingDialer{}
 	pool := NewClientPool(d, DefaultPoolTTL)

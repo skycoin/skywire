@@ -6,9 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeSelfHealHook is a RotationHook that also implements SelfHealTargeter, so
-// the rotation loop can push a live self-heal target the way the adaptive preset
-// hook does. OnTick is a no-op (this test only exercises the target plumbing).
+// fakeSelfHealHook is a RotationHook and SelfHealTargeter that pushes a live self-heal
+// target. OnTick does nothing.
 type fakeSelfHealHook struct {
 	target int
 	ok     bool
@@ -17,12 +16,8 @@ type fakeSelfHealHook struct {
 func (f fakeSelfHealHook) OnTick(_ DialInfo, _ []LegInfo) RotationAction { return RotationAction{} }
 func (f fakeSelfHealHook) SelfHealTarget() (int, bool)                   { return f.target, f.ok }
 
-// TestRotationServiceFnTracksSelfHealTarget is the fix for the runtime standby
-// retune not reaching a RUNNING route group: the self-heal target is fixed at
-// dial time (SetSelfHeal), but an adaptive group's pool size is a live tunable.
-// The rotation loop must re-read it each tick (via SelfHealTargeter) so lowering
-// the reserve at runtime actually drops maybeSelfHeal's effective target instead
-// of leaving it dialing back toward the stale, larger dial-time value.
+// TestRotationServiceFnTracksSelfHealTarget checks the rotation loop re-reads the target
+// each tick, so lowering the reserve at runtime takes effect.
 func TestRotationServiceFnTracksSelfHealTarget(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 1)
 

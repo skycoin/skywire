@@ -8,20 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestStalledLegParkHonorsMirror pins the rule the data-progress park was
-// missing: the ACTIVE SET IS THE INITIATOR'S, and an acceptor that honors the
-// CapLegState mirror (honorsMirrorActiveSet) must not park a stalled leg of its
-// own accord — enforceBottleneckGroups and enforceLatencyBand already return
-// early on that condition, demoteStalledLegs did not.
-//
-// Measured shape (bench/2026-09-16/3535e671b-smoke/mux-compose-T2xL2): seven
-// leg_parked events, every one of them a by=peer CapLegState mirror, four of
-// them mid-set on rg49176's 201.8 ms leg — the EXIT (the acceptor) ran the
-// stalled-leg park and signaled it back, and row 9's 15 s blackout fell inside
-// one of those park windows.
-//
-// The acceptor must instead RECORD the stall (leg_stalled, with the gap age) and
-// keep the leg active; the initiator's own stalled-leg policy is unchanged.
+// TestStalledLegParkHonorsMirror checks that an acceptor honoring the initiator's active set
+// (CapLegState) records a stall but does not park the leg itself.
 func TestStalledLegParkHonorsMirror(t *testing.T) {
 	// driveStall runs one stuck-frontier data-progress pass on a two-leg group
 	// where leg 1 delivers nothing.

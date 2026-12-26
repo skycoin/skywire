@@ -1,30 +1,7 @@
 // Package router pkg/router/leg_adopt.go c2-net-routing
 //
-// Leg ADOPTION — the last move of the shape axis: a LEG RESERVE becomes a
-// stream-level tunnel again.
-//
-// A split (leg_split.go) hands a packet-level leg back to the pool as a
-// standalone group, and re-home (leg_rehome.go) can take it as a leg again. But
-// the reserve has no app session and no end-to-end handshake, so it could never
-// carry a stream: a chain that was ever split out stayed packet-level for good.
-// Adoption closes that loop. The dialing app asks for a new tunnel naming the
-// reserve (DialOptions.AdoptReservePort); both edges re-point the reserve's one
-// consume rule at the new tunnel's descriptor — the same one-rule rewrite as
-// re-home and split, on the same capability and the same leg control dialect,
-// with one more flag (routing.LegRehomeAdopt) — and the chain is then set up
-// EXACTLY like a freshly dialed route group from that point on:
-// saveRouteGroupRules runs the handshake (initiator here, responder at the
-// exit), the exit's copy goes through AcceptRoutes to whichever app listens on
-// the service port, and the dialing app gets its conn from DialRoutes.
-//
-// The descriptor is the dial's own, so the local port is the fresh one the
-// app's dial reserved — the reserve's local port is shared with the tunnel it
-// was split out of and could not be reused.
-//
-// An exit that never learned the flag reads the request as a re-home naming a
-// group it does not hold and refuses it; one that cannot be reached never
-// answers. Either way the reserve is left exactly as it was and the app dials
-// the way it always did.
+// Leg adoption turns a leg reserve back into a stream tunnel. Both edges re-point its
+// consume rule (routing.LegRehomeAdopt) and handshake it like a fresh dial.
 package router
 
 import (
@@ -40,28 +17,17 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// ErrAdoptUnsupported is returned when a leg reserve cannot be adopted in
-// place: there is no such reserve, it has no mux that negotiated
-// CapLegRehome, or it holds other than exactly one chain.
+// ErrAdoptUnsupported means there is no such reserve, no CapLegRehome, or not exactly one
+// chain.
 var ErrAdoptUnsupported = fmt.Errorf("%w: leg reserve adoption unavailable", ErrRehomeUnsupported)
 
-// legAdoptHost is the half of the router the EXIT needs to finish an adoption:
-// drop the reserve from the descriptor map and hand the re-pointed chain to the
-// accept path, as the setup node's rules would be.
+// legAdoptHost is what the exit needs from the router to finish an adoption.
 type legAdoptHost interface {
 	acceptAdoptedChain(reserve *RouteGroup, rules routing.EdgeRules)
 }
 
-// acceptAdoptedChain implements legAdoptHost. The rules are already saved.
-//
-// The responder handshake runs HERE, on its own goroutine, and only the
-// finished conn goes to AcceptRoutes (r.adopted). It must never ride r.accept:
-// the visor drains that queue with ONE serial loop (appnet serveRouteGroup)
-// that blocks up to handshakeAwaitTimeout on each item, so one adopted chain
-// whose initiator never handshakes (its ack was lost and it gave up) stalled
-// every route setup queued behind it past ITS initiator's timeout — and each of
-// those then stalled the next. On the rig that took an exit to zero route
-// groups for twenty minutes.
+// acceptAdoptedChain runs the responder handshake on its own goroutine and sends the conn to
+// r.adopted. Never use r.accept, whose serial loop one stalled handshake blocks.
 func (r *router) acceptAdoptedChain(reserve *RouteGroup, rules routing.EdgeRules) {
 	r.dropGroupIfHeld(reserve)
 	go func() {
@@ -98,9 +64,8 @@ func (r *router) dropGroupIfHeld(rg *RouteGroup) {
 	}
 }
 
-// legReserveFor finds the live leg reserve toward peer whose far-end port is
-// port — the name the proxy status snapshot gives it (Tunnel.RemotePort). A
-// named app only adopts its own reserves.
+// legReserveFor finds the live reserve toward peer with far-end port. A named app only gets
+// its own.
 func (r *router) legReserveFor(peer cipher.PubKey, port routing.Port, app string) *RouteGroup {
 	r.mx.Lock()
 	defer r.mx.Unlock()
@@ -124,9 +89,8 @@ func (rg *RouteGroup) farEndPort() routing.Port {
 	return rg.desc.DstPort()
 }
 
-// adoptDesc is the tunnel descriptor this reserve's chain becomes on THIS
-// side: the same two visors in the same orientation, with the far end on
-// farPort (the service) and this visor on localPort.
+// adoptDesc is the tunnel descriptor this reserve's chain takes on this side, with the far
+// end on farPort.
 func (rg *RouteGroup) adoptDesc(localPort, farPort routing.Port) routing.RouteDescriptor {
 	if rg.desc.SrcPK() == rg.farEndPK() {
 		return routing.NewRouteDescriptor(rg.desc.SrcPK(), rg.desc.DstPK(), farPort, localPort)
@@ -134,9 +98,7 @@ func (rg *RouteGroup) adoptDesc(localPort, farPort routing.Port) routing.RouteDe
 	return routing.NewRouteDescriptor(rg.desc.SrcPK(), rg.desc.DstPK(), localPort, farPort)
 }
 
-// adoptLegReserve is DialRoutes for opts.AdoptReservePort: the initiator half.
-// On success the reserve is gone and the returned conn is a route group on the
-// dial's own descriptor, handshaked and wired exactly like a dialed one.
+// adoptLegReserve is the initiator half of DialRoutes with opts.AdoptReservePort.
 func (r *router) adoptLegReserve(ctx context.Context, log *logging.Logger, rPK cipher.PubKey,
 	lPort, rPort routing.Port, opts *DialOptions) (net.Conn, error) {
 	reserve := r.legReserveFor(rPK, opts.AdoptReservePort, opts.AppName)
@@ -203,9 +165,8 @@ func adoptedEdgeRules(rt routing.Table, leg *rehomeLeg, desc routing.RouteDescri
 	return routing.EdgeRules{Desc: desc, Forward: fwd, Reverse: rvs}, nil
 }
 
-// requestAdopt asks the exit to take this reserve's chain as the tunnel desc
-// and, once it has, detaches the chain. On any failure the reserve is left
-// exactly as it was.
+// requestAdopt asks the exit to take the chain as desc and then detaches it. On failure the
+// reserve is unchanged.
 func (rg *RouteGroup) requestAdopt(desc routing.RouteDescriptor) (*rehomeLeg, error) {
 	fwd, tp, err := rg.adoptableChain()
 	if err != nil {
@@ -259,9 +220,8 @@ func (rg *RouteGroup) adoptableChain() (routing.Rule, *transport.ManagedTranspor
 	return rg.legs[0].fwd, rg.legs[0].tp, nil
 }
 
-// acceptAdopt is the exit half: the request arrived on this reserve's chain and
-// names the initiator's tunnel descriptor. Like acceptSplit it never errors — an
-// adoption that cannot be carried out is refused and the reserve stays.
+// acceptAdopt is the exit half. It never errors, so a failed adoption is refused and the
+// reserve stays.
 func (rg *RouteGroup) acceptAdopt(routeID routing.RouteID, nonce uint64, srcPort, dstPort routing.Port,
 	dialect legControlDialect) {
 	id, via := rg.legChainByConsumeRule(routeID)
@@ -301,9 +261,8 @@ func (rg *RouteGroup) acceptAdopt(routeID routing.RouteID, nonce uint64, srcPort
 	}()
 }
 
-// adoptAllowed reports whether this group may hand its chain over as the
-// tunnel desc: it must be a one-chain leg reserve with the capability, on a
-// host that can accept it, and nothing may already hold desc.
+// adoptAllowed checks for a one-chain reserve with the capability on a capable host, with
+// desc unused.
 func (rg *RouteGroup) adoptAllowed(via *rehomeLeg, desc routing.RouteDescriptor) (legAdoptHost, error) {
 	if _, _, err := rg.adoptableChain(); err != nil {
 		return nil, err
@@ -321,9 +280,8 @@ func (rg *RouteGroup) adoptAllowed(via *rehomeLeg, desc routing.RouteDescriptor)
 	return host, nil
 }
 
-// noteTunnelAdopted names why the emptied reserve closes. Not a
-// tunnel_consumed event: the reserve's local port is shared with the tunnel it
-// was split out of, and the app would read that as its own tunnel leaving.
+// noteTunnelAdopted names the close reason. It is not tunnel_consumed, since the app would
+// read that shared local port as its own tunnel leaving.
 func (rg *RouteGroup) noteTunnelAdopted(port routing.Port) {
 	rg.setCloseReason(fmt.Sprintf("leg reserve adopted: its chain is now tunnel :%d", port))
 }

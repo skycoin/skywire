@@ -14,20 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Concurrent EnsureAndObtainSession calls for one server must produce ONE
-// session, not one per caller.
-//
-// A dmsg server keeps a single session per client PK, and both ends install a
-// reconnect newest-session-wins, so every duplicate dial EVICTS the session the
-// previous caller was handed — at the server (which closes it remotely) and in
-// the client's own map. The callers that raced hold dead sessions, their streams
-// die, and the Serve loop re-dials a server it never lost.
-//
-// The pinned-rendezvous hostname in pkg/dmsgweb (<server-pk>.<dest-pk>.dmsg) is
-// how a user reaches this from a browser: one page opens several connections,
-// each one dials the named server, and a hostname anyone can type costs a live
-// session. Before the coalescing in dialSessionOnce, six concurrent callers got
-// six distinct sessions and five of them were dead on arrival.
+// TestEnsureAndObtainSession_CoalescesConcurrentDials checks one session per server, since a
+// server keeps one per PK and each duplicate dial evicts the last.
 func TestEnsureAndObtainSession_CoalescesConcurrentDials(t *testing.T) {
 	dc := disc.NewMock(0)
 	srvPK, srvSK := GenKeyPair(t, "dialflight-srv")

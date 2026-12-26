@@ -1,14 +1,7 @@
 // Package emu pkg/router/emu/netem.go c2-net-routing
 //
-// Package emu is an in-process network emulator for the router's multipath
-// legs. It provides a pair of connected endpoints that satisfy
-// network.Transport — what a transport.ManagedTransport wraps — with
-// per-direction one-way delay, jitter, loss, rate limiting, queueing,
-// reordering and a "cut" switch.
-//
-// It emulates the WIRE only. There are no transport handshakes, no
-// discovery, no NAT, no dmsg and no encryption: two endpoints are simply
-// handed to each other. See docs/design/emulated-testbed.md.
+// Package emu emulates the wire under mux legs with delay, jitter, loss, rate, queueing,
+// reordering and cut, and no handshakes or encryption. See docs/design/emulated-testbed.md.
 package emu
 
 import (
@@ -20,10 +13,8 @@ import (
 	"time"
 )
 
-// DefaultQueueBytes is the depth of a direction's egress queue when
-// LinkConfig.QueueBytes is left at zero. Queueing delay is
-// QueueBytes/RateBps, so this is what turns a rate limit into the
-// seconds-deep buffer a slow real leg actually has.
+// DefaultQueueBytes is the egress queue depth when QueueBytes is zero. Queueing delay is
+// QueueBytes/RateBps.
 const DefaultQueueBytes = 1 << 20
 
 // ErrCut is returned by a write to a link that is cut and configured to
@@ -38,19 +29,13 @@ type LinkConfig struct {
 	// Jitter is added to Delay as a uniform sample in [-Jitter, +Jitter]
 	// (clamped so the total delay is never negative).
 	Jitter time.Duration
-	// LossPct is the chance, in percent, that a frame is dropped. A lost
-	// frame still occupies the queue and the rate limiter: loss costs
-	// bandwidth, which is what makes wire/goodput move.
+	// LossPct is the drop chance in percent. A lost frame still uses queue and bandwidth.
 	LossPct float64
-	// RateBps is the link rate in bytes per second. Zero is unlimited.
-	// Frames are serialized: a frame's departure is the previous frame's
-	// departure plus len/RateBps, so a rate limit produces real queueing
-	// delay rather than a per-frame sleep.
+	// RateBps is the link rate in bytes per second, zero meaning unlimited. Frames are
+	// serialized, so it produces real queueing delay.
 	RateBps int64
-	// QueueBytes bounds the bytes in flight between enqueue and departure.
-	// A write that would exceed it BLOCKS (the backpressure a full socket
-	// buffer applies), honoring the write deadline. Zero means
-	// DefaultQueueBytes.
+	// QueueBytes bounds bytes in flight. A write beyond it blocks until the write deadline. Zero
+	// means DefaultQueueBytes.
 	QueueBytes int64
 	// ReorderPct is the chance, in percent, that a frame is delayed by an
 	// extra ReorderDelay, so it arrives after frames sent behind it.
@@ -58,9 +43,7 @@ type LinkConfig struct {
 	// ReorderDelay is how late a reordered frame is. Zero means Delay
 	// (one extra propagation time), which reorders past roughly one BDP.
 	ReorderDelay time.Duration
-	// Seed seeds this direction's PRNG. Two links with the same seed and
-	// the same frame sizes drop and reorder the same frames, which is what
-	// makes a loss scenario reproducible.
+	// Seed seeds this direction's PRNG, so loss and reordering are reproducible.
 	Seed int64
 }
 
@@ -131,17 +114,8 @@ type inflight struct {
 	lost bool
 }
 
-// inflightHeap orders frames by arrival instant, ties broken by send order.
-//
-// Delivery used to be one time.AfterFunc per frame. On a direction with no
-// delay and no jitter every one of those timers is already expired when it is
-// created, so N of them become runnable at once and the runtime ran their
-// callbacks — the pushes into the peer's inbox — in whatever order it liked:
-// a bare NewPair with no impairment configured at all reordered 64 back-to-back
-// frames in 20 runs out of 20, which is what made
-// TestTransitWriteStillRelaysInOrder fail on CI. One goroutine draining this
-// heap delivers in arrival order instead, so a direction reorders only when
-// ReorderPct, Jitter or a rate limit says it does.
+// inflightHeap orders frames by arrival time, then send order. One goroutine drains it,
+// because a timer per frame reorders frames even with no impairment.
 type inflightHeap []*inflight
 
 func (h inflightHeap) Len() int      { return len(h) }
@@ -175,9 +149,8 @@ func (l *link) schedule(f *inflight) {
 	}
 }
 
-// deliver is the direction's single delivery goroutine: it hands the peer's
-// inbox whichever in-flight frame is due next, and sleeps until the one after
-// that is due.
+// deliver is the direction's single delivery goroutine, handing frames to the peer as they
+// fall due.
 func (l *link) deliver() {
 	for {
 		l.mu.Lock()
@@ -233,9 +206,7 @@ func (l *link) land(f *inflight) {
 	l.dst.push(f.b)
 }
 
-// Cut makes the direction black-hole every frame — the one already in
-// flight included — without closing it. This is the "the leg went away but
-// the socket is still open" failure the live rig produces.
+// Cut black-holes every frame, including in-flight ones, without closing the direction.
 func (l *link) Cut() { l.cut.Store(true) }
 
 // Restore lifts a Cut.
@@ -340,9 +311,7 @@ func (l *link) send(b []byte, deadline time.Time) error {
 	}
 	departure := l.nextFree.Add(service)
 	l.nextFree = departure
-	// The send order is fixed here, under the same lock that orders
-	// departures, so it can break ties between frames that arrive in the
-	// same instant.
+	// Assign send order under the departure lock, to break arrival-time ties.
 	l.seq++
 	seq := l.seq
 	l.mu.Unlock()
@@ -368,9 +337,7 @@ func (l *link) send(b []byte, deadline time.Time) error {
 	return nil
 }
 
-// setCfg applies f to the direction's live configuration. Every knob is
-// settable while the link is running, so a scenario can change conditions
-// mid-transfer the way the live rig's conditions change under it.
+// setCfg changes the live configuration, so a scenario can alter conditions mid-transfer.
 func (l *link) setCfg(f func(*LinkConfig)) {
 	l.mu.Lock()
 	f(&l.cfg)

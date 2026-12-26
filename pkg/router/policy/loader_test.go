@@ -88,10 +88,8 @@ func TestLoader_InlineParseError(t *testing.T) {
 	}
 }
 
-// TestLoader_Watch_HotReload writes a file, points the loader at
-// it, starts the watcher, then rewrites the file with new
-// content. After a debounce window the loader must serve the new
-// content's RouteSpec without anyone calling reload() manually.
+// TestLoader_Watch_HotReload checks the watcher serves rewritten file content without a
+// manual reload().
 func TestLoader_Watch_HotReload(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.star")
@@ -148,10 +146,8 @@ func TestLoader_Watch_HotReload(t *testing.T) {
 	t.Fatal("loader did not reload within 2s of file change")
 }
 
-// TestLoader_Watch_BadReloadKeepsPrevious verifies that a syntax
-// error in a reloaded file doesn't take down the running policy.
-// The previous Evaluator stays active until the operator fixes
-// the file.
+// TestLoader_Watch_BadReloadKeepsPrevious checks a syntax error on reload keeps the old
+// policy running.
 func TestLoader_Watch_BadReloadKeepsPrevious(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.star")

@@ -120,9 +120,7 @@ func pkFromAddr(addr string) (pk cipher.PubKey) {
 	return
 }
 
-// testDialer mocks a snet dialer which should dial to a 'pk:port' address
-// To achieve this, we use a map that associates pks with a TCP addresses and dial via TCP.
-// Ports become irrelevant.
+// testDialer is a mock dialer mapping each PK to a TCP address, ignoring ports.
 type testDialer struct {
 	m        map[cipher.PubKey]string
 	failures map[cipher.PubKey]time.Duration

@@ -1,8 +1,6 @@
 // Package disc pkg/dmsg/disc/http_message.go c1-net-dmsg
 //
-// HTTP-response message types used by the discovery service's HTTP
-// API. Build-tag-gated alongside client.go to keep net/http out of
-// the WASM build graph (see interface.go for rationale).
+// HTTP response types of the discovery API, build-tagged to keep net/http out of WASM.
 package disc
 
 import (

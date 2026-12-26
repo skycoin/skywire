@@ -1,12 +1,5 @@
-// Package transport — pkg/transport/manager_accept_nolock_test.go: the
-// settlement handshake of an incoming transport must not run under tm.mx.
-//
-// Seen live on prod01 (2026-09-28): a peer opened a dmsg transport three times
-// in a row and never sent its settlement entry. acceptTransport held the
-// manager's write lock through each 20s handshake timeout, so for 59s every
-// other transport on the relay stopped being read ("readCh full for 30s") and
-// the lock watchdog fired. This test hands the manager one such silent dialer
-// and checks that a reader of the transport map is not stuck behind it.
+// Tests that the settlement handshake of an incoming transport does not run under tm.mx, so a
+// silent dialer cannot block others.
 package transport
 
 import (
@@ -50,9 +43,8 @@ func (l *oneShotListener) PK() cipher.PubKey   { return l.pk }
 func (l *oneShotListener) Port() uint16        { return 0 }
 func (l *oneShotListener) Network() types.Type { return l.nw }
 
-// TestAcceptHandshakeDoesNotHoldManagerLock: while the responder side of the
-// settlement handshake waits on a dialer that never sends its entry, other
-// callers must still get through tm.mx.
+// TestAcceptHandshakeDoesNotHoldManagerLock checks that others can take tm.mx while the
+// responder waits on a dialer that never sends its entry.
 func TestAcceptHandshakeDoesNotHoldManagerLock(t *testing.T) {
 	tm := newTestManager(t)
 	tm.Conf.LogStore = InMemoryTransportLogStore()

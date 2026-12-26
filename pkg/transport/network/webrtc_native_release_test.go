@@ -11,9 +11,7 @@ import (
 	"github.com/0magnet/webrtc/v4"
 )
 
-// newTestDCConn builds a dcConn over a real PeerConnection, which is what the
-// leak is about — the pc field has to be a live object for its teardown to be
-// observable.
+// newTestDCConn builds a dcConn over a real PeerConnection, so its teardown can be observed.
 func newTestDCConn(t *testing.T) (*dcConn, *webrtc.PeerConnection) {
 	t.Helper()
 	pc, err := newWebRTCAPI(nil).NewPeerConnection(webrtcConfig(nil))
@@ -44,17 +42,8 @@ func (r *idleRWC) Close() error {
 	return nil
 }
 
-// TestDCConnFailThenCloseReleasesPeerConnection is the regression guard for a
-// production leak: on two public visors ~1200 PeerConnections were alive
-// against ~110 webrtc transports, pinning both at 96% CPU, and the population
-// only ever grew.
-//
-// The sequence is the ordinary death of a WebRTC transport. The ICE path dies,
-// pion reports Failed, the OnConnectionStateChange handler calls fail() to
-// surface a read error, and the transport layer then tears the conn down with
-// Close. Close used to see closed==true — set by fail, which frees nothing —
-// and return before reaching pc.Close(), stranding the PeerConnection and its
-// ~13 ICE/DTLS/SCTP/SRTP goroutines until the process exited.
+// TestDCConnFailThenCloseReleasesPeerConnection checks that Close after fail() still closes
+// the PeerConnection, which else leaks with its goroutines.
 func TestDCConnFailThenCloseReleasesPeerConnection(t *testing.T) {
 	conn, pc := newTestDCConn(t)
 
@@ -86,11 +75,8 @@ func TestDCConnCloseReleasesPeerConnection(t *testing.T) {
 	}
 }
 
-// TestDCConnReleaseIsIdempotent pins that the teardown can be reached from
-// both triggers — Close and the terminal-state handler — without closing
-// anything twice. countingCloser stands in for the signaling stream, the one
-// resource where a double Close was already a known hazard (see
-// TestDCConnCloseDoesNotDoubleCloseSignal).
+// TestDCConnReleaseIsIdempotent checks that Close and the terminal state handler together
+// close nothing twice, the signaling stream included.
 func TestDCConnReleaseIsIdempotent(t *testing.T) {
 	pc, err := newWebRTCAPI(nil).NewPeerConnection(webrtcConfig(nil))
 	if err != nil {
@@ -112,10 +98,8 @@ func TestDCConnReleaseIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestDCConnFailStillSurfacesItsError pins that moving the teardown does not
-// cost the caller the reason. Read and Write answer from buffered state, so
-// closing raw underneath them must not replace the ICE failure with a generic
-// "closed".
+// TestDCConnFailStillSurfacesItsError checks that teardown does not replace the ICE failure
+// with a generic "closed".
 func TestDCConnFailStillSurfacesItsError(t *testing.T) {
 	conn, _ := newTestDCConn(t)
 

@@ -1,33 +1,7 @@
 // Package router pkg/router/oracle_plan_cache.go c2-net-routing
 //
-// ONE destination-transport query per fill, and N distinct paths out of it.
-//
-// The RSN-oracle already computes the whole candidate set: rsn_oracle_routes.go
-// intersects this visor's own live transports with the destination's own
-// transports (fetched authoritatively through an RSN-signed query) and ranks
-// every shared intermediate. On the campaign rig that intersection is 274
-// common intermediates — the local visor holds transports to 349 peers, the
-// exit to 576 — and computeDisjoint2HopRoutes returns all 274, best first.
-//
-// Then oracle2HopRoutes threw 273 of them away and returned legs[0], because
-// its caller wanted one route. So a standby-pool fill of eight tunnels paid
-// eight signed transport queries (a setup-node round trip plus a dmsg-direct
-// delivery to the exit, capped at 14 s each) to compute the same 274-element
-// set eight times — and, since a dial's exclusions come from SIBLING route
-// groups that do not exist yet when the dials are concurrent, every one of them
-// would have ranked the same intermediate first.
-//
-// This cache fixes both halves:
-//
-//   - legsFor is a singleflight with a TTL (warm.plan_ttl). N concurrent dials
-//     to one exit make ONE query; the rest wait on it and read the same set.
-//   - claim hands each caller the best candidate no sibling has taken, holding
-//     that claim for setup.plan_claim_ttl. N concurrent dials therefore take N
-//     DISTINCT intermediates without needing to see each other's route groups.
-//
-// A claim is advisory. It expires on its own, it is never a promise that the
-// dial succeeded, and a caller that finds every candidate claimed falls back to
-// the best one — the previous behavior, never worse.
+// One destination-transport query per fill, cached (warm.plan_ttl), with advisory claims
+// (setup.plan_claim_ttl) so concurrent dials take distinct intermediates.
 package router
 
 import (
@@ -45,10 +19,8 @@ import (
 type oraclePlanSet struct {
 	legs   []twoHopLeg
 	filled time.Time
-	// claims maps a leg's FIRST-HOP transport id to when it was claimed. The
-	// first hop is what must differ between sibling tunnels (a shared first hop
-	// is a shared bottleneck), and it is unique per leg because
-	// computeDisjoint2HopRoutes emits one leg per intermediate.
+	// claims maps a leg's first-hop transport ID, which sibling tunnels must not share, to its
+	// claim time.
 	claims map[uuid.UUID]time.Time
 }
 
@@ -57,9 +29,7 @@ type oraclePlanSet struct {
 type oraclePlanCache struct {
 	mu   sync.Mutex
 	sets map[batchKey]*oraclePlanSet
-	// firstHops is the number of distinct first hops in the last set fetched for
-	// each destination. Unlike sets it does not expire: it is a count reported
-	// to the app (routeBound), and a stale count is far better than none.
+	// firstHops is the distinct first hops in each destination's last set. It does not expire.
 	firstHops map[cipher.PubKey]int
 	// countedAt is when each destination's count was last fetched or a refresh
 	// of it was started, so one refresh runs per pool.bound_refresh.
@@ -88,14 +58,8 @@ func newOraclePlanCache() *oraclePlanCache {
 	}
 }
 
-// legsFor returns the ranked candidate set for (src, dst), issuing at most ONE
-// fetch across all concurrent callers and reusing it for warm.plan_ttl.
-//
-// fetch is the real work: the RSN-signed transport query to the destination
-// plus the local transport snapshot plus computeDisjoint2HopRoutes. It is
-// called with the ctx of whichever caller happened to arrive first; the others
-// wait on that call rather than issuing their own, and a waiter whose own ctx
-// expires first returns that error without disturbing the fetch.
+// legsFor returns the ranked set for (src, dst) with one fetch across concurrent callers,
+// run on the first caller's ctx.
 func (c *oraclePlanCache) legsFor(ctx context.Context, src, dst cipher.PubKey, fetch func(context.Context) ([]twoHopLeg, error)) ([]twoHopLeg, error) {
 	if c == nil {
 		return fetch(ctx)
@@ -103,9 +67,7 @@ func (c *oraclePlanCache) legsFor(ctx context.Context, src, dst cipher.PubKey, f
 	key := batchKey{src: src, dst: dst}
 	ttl := WarmPlanTTL()
 
-	// waited records that this caller already rode someone else's fetch, so the
-	// set it reads on the next turn of the loop is counted once — as `shared`,
-	// not also as a cache `hit`.
+	// waited counts this caller as shared, not also as a cache hit.
 	waited := false
 	for {
 		c.mu.Lock()
@@ -172,12 +134,8 @@ func (c *oraclePlanCache) forgetExpiredLocked(ttl time.Duration) {
 	}
 }
 
-// claim hands back the best candidate from legs that no concurrent sibling
-// holds, marking it claimed for setup.plan_claim_ttl. eligible filters the
-// caller's own exclusions (an excluded first hop, a dead route) and may be nil.
-//
-// ok=false means every eligible candidate is currently claimed; the caller
-// should use its own best pick, which is what it did before claims existed.
+// claim returns the best unclaimed eligible leg (eligible may be nil). ok=false means all are
+// claimed, so use your own best.
 func (c *oraclePlanCache) claim(src, dst cipher.PubKey, legs []twoHopLeg, eligible func(twoHopLeg) bool) (twoHopLeg, bool) {
 	if c == nil || len(legs) == 0 {
 		return twoHopLeg{}, false
@@ -280,9 +238,8 @@ func (c *oraclePlanCache) routeBound(dst cipher.PubKey) int {
 	return c.firstHops[dst]
 }
 
-// noteRouteBound records dst's route count taken before any dial's exclusions.
-// routeBound prefers it: a set fetched for a dial leaves out the routes that
-// dial's siblings hold, and a pool sized from that would retire tunnels.
+// noteRouteBound records dst's route count before dial exclusions, so the pool is not sized
+// too small.
 func (c *oraclePlanCache) noteRouteBound(dst cipher.PubKey, n int) {
 	if c == nil {
 		return
@@ -319,10 +276,8 @@ func (c *oraclePlanCache) refreshDue(dst cipher.PubKey, every time.Duration) boo
 	return true
 }
 
-// refreshRouteBound re-counts dst's disjoint routes in the background once the
-// count is pool.bound_refresh old. Only a dial used to count them, and a pool
-// that has settled makes no dials, so a transport gained after it settled was
-// never offered to it. A higher count re-arms the pool's fill.
+// refreshRouteBound recounts in the background after pool.bound_refresh, since a settled
+// pool never dials. A higher count re-arms the fill.
 func (r *router) refreshRouteBound(dst cipher.PubKey) {
 	oracle := r.dstTransportOracle()
 	if oracle == nil || r.tm == nil || !r.oraclePlans.refreshDue(dst, PoolBoundRefresh()) {
@@ -340,11 +295,8 @@ func (r *router) refreshRouteBound(dst cipher.PubKey) {
 	}()
 }
 
-// disjointRouteBound is how many routes from this visor to dst share no
-// intermediate and no first hop: the one-intermediate routes the oracle last
-// found, plus every live direct transport to dst. 0 until the oracle has been
-// asked about dst — a direct count alone would understate a well-connected
-// visor by two orders of magnitude, and the app reads 0 as "not yet known".
+// disjointRouteBound is the disjoint one-intermediate and direct routes to dst, or 0 (not
+// yet known) until the oracle was asked.
 func (r *router) disjointRouteBound(dst cipher.PubKey) int {
 	n := r.oraclePlans.routeBound(dst)
 	if n == 0 || r.tm == nil {

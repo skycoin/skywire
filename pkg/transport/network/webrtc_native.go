@@ -2,11 +2,8 @@
 
 // Package network pkg/transport/network/webrtc_native.go c2-net-transport
 //
-// Native WebRTC carrier via pion: dial (offerer) and accept (answerer) a direct
-// DataChannel, negotiated over a dmsg signaling stream, adapted to a net.Conn.
-// The browser carrier (TinyGo/js) speaks the SAME signaling wire format against
-// the browser-native RTCPeerConnection, so a native pion visor and a browser
-// visor interoperate.
+// Native WebRTC carrier via pion, signaled over dmsg. It interoperates with the browser
+// carrier.
 package network
 
 import (
@@ -26,39 +23,22 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// wrtcLog carries WebRTC signaling diagnostics. WebRTC negotiation is opaque
-// otherwise — a failed dial just times out — so log the signaling milestones +
-// the gathered/received ICE candidates. (Pion's On*StateChange callbacks have
-// different signatures on native vs the js/wasm build, so deeper ICE-state
-// logging can't live in this shared file.)
+// wrtcLog logs signaling milestones and ICE candidates, as a failed dial otherwise only times
+// out.
 var wrtcLog = logging.MustGetLogger("webrtc")
 
 // dcLabel is the DataChannel label both peers agree on (matches the browser).
 const dcLabel = "skywire"
 
-// dcReadBuf bounds a single SCTP message read off the detached DataChannel. pion
-// returns ErrShortBuffer if a message exceeds the buffer, so it must be at least
-// the largest frame the upper stack writes (Noise messages are <=64 KiB).
+// dcReadBuf bounds one SCTP message. pion returns ErrShortBuffer for larger ones, so it must
+// exceed the largest frame (64 KiB).
 const dcReadBuf = 96 * 1024
 
 // dcReadHighWater is how much unread data makes readPump wait for the reader.
 const dcReadHighWater = 4 << 20
 
-// sctpReceiveBufferBytes is the SCTP receive-window (a_rwnd) this carrier
-// advertises, raised from pion's 1 MiB default (pion/sctp initialRecvBufSize).
-// Throughput over a reliable stream is bounded by window / RTT (the
-// bandwidth-delay product): the advertised receiver-window credit caps how much
-// unacknowledged data may be in flight. The skywire mesh path has a high
-// end-to-end RTT (~0.5-1 s across relays), so the 1 MiB default throttles a
-// single DataChannel to ~1 MB/s regardless of the underlying link — and under a
-// full window SCTP flow-control simply stops advancing, which presents as a
-// silent mid-transfer stall (the same class of bug as the 256 KB yamux window,
-// #4211). 16 MiB gives 16 MB/s at 1 s RTT (128 Mbps), saturating a 100 Mbps card
-// with headroom; SCTP only holds up to a window's worth of actually-received-
-// but-unread data, so idle channels pay nothing. The advertised window governs
-// the peer's send rate INTO us, so this value speeds our downloads; the peer's
-// value speeds our uploads once the fleet redeploys. Fits uint32 (a_rwnd is a
-// 32-bit credit) with room to spare.
+// sctpReceiveBufferBytes raises the SCTP receive window from pion's 1 MiB, which capped
+// throughput to about 1 MB/s at high RTT and stalled transfers.
 const sctpReceiveBufferBytes = 16 * 1024 * 1024
 
 // newWebRTCAPI builds a pion API with detached DataChannels (so we get an
@@ -66,31 +46,14 @@ const sctpReceiveBufferBytes = 16 * 1024 * 1024
 func newWebRTCAPI(mux ice.UDPMux) *webrtc.API {
 	se := webrtc.SettingEngine{}
 	se.DetachDataChannels()
-	// A write waits until SCTP takes the previous one, as a TCP write waits on
-	// a full socket buffer. Without it writes never block, the queue grew to
-	// seconds of delay under load, and the write deadline had nothing to stop.
+	// Block writes until SCTP takes the previous one, or the queue grows without bound and the
+	// write deadline is useless.
 	se.EnableDataChannelBlockWrite(true)
 	// Raise the SCTP receive window off its 1 MiB default so a high-BDP mesh path
 	// isn't flow-control throttled/stalled — see sctpReceiveBufferBytes.
 	se.SetSCTPMaxReceiveBufferSize(sctpReceiveBufferBytes)
-	// mDNS is the single largest per-PeerConnection cost. pion/ice creates an
-	// mDNS Conn whenever the mode is anything but Disabled, and an unset mode
-	// defaults to QueryOnly (ice/agent.go setupMDNSConfig), so we were paying for
-	// it without ever asking: ~14 goroutines per PeerConnection (readLoop, v4/v6
-	// packet conns, sweepLoop, start.funcN). Measured on a host visor with 460
-	// live PeerConnections: 6,960 goroutines, 38% of the entire process.
-	//
-	// Skywire peers are addressed by public key and exchange ICE candidates over
-	// a dmsg signaling stream, so we never need to resolve a peer's ".local"
-	// name. Disabling also makes our own host candidates plain IPs, which is what
-	// a visor with a routable address wants anyway.
-	//
-	// TRADE-OFF: Disabled also DISCARDS remote mDNS candidates. Browsers obfuscate
-	// private host IPs as ".local", so a browser (wasm) visor on the SAME LAN as a
-	// native visor loses that direct path and must fall back to a STUN-derived
-	// srflx candidate. Loopback is unaffected (browsers do not obfuscate
-	// 127.0.0.1), so the local dev loop and the usual WAN case are untouched; the
-	// narrow same-LAN-browser case is not worth 38% of the process.
+	// Disable mDNS, about 14 goroutines per PeerConnection, as peers are found by key. This loses
+	// same-LAN browser ".local" candidates.
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	// Without these every PeerConnection bound a socket, and a reader, on each
 	// docker, veth and tunnel address. 46 transports held ~1000 UDP sockets.
@@ -99,19 +62,8 @@ func newWebRTCAPI(mux ice.UDPMux) *webrtc.API {
 	if mux != nil {
 		se.SetICEUDPMux(mux)
 	}
-	// Empty MediaEngine: skywire uses WebRTC for DATA CHANNELS ONLY, never audio/
-	// video, so registering no codecs keeps the negotiated SDP media-free.
-	//
-	// This alone does NOT stop pion's media goroutines, which is what the earlier
-	// version of this comment claimed. NewAPI only skips the DEFAULT interceptors
-	// when an interceptor registry is supplied — with just WithMediaEngine it
-	// still calls RegisterDefaultInterceptorsWithOptions (webrtc/api.go), so every
-	// PeerConnection kept spawning twcc + sender/receiver report loops: 1,856
-	// goroutines (10%) on the same host. An empty registry removes them.
-	//
-	// The SRTP/SRTCP sessions (another ~10%) are NOT reachable from here: pion
-	// calls startSRTP() unconditionally once DTLS connects (dtlstransport.go), so
-	// suppressing those needs an upstream change, not a local one.
+	// Data channels only, so no codecs. The empty interceptor registry is needed too, or pion
+	// adds defaults that spawn goroutines per PeerConnection.
 	return webrtc.NewAPI(
 		webrtc.WithSettingEngine(se),
 		webrtc.WithMediaEngine(&webrtc.MediaEngine{}),
@@ -148,10 +100,8 @@ func wireLocalCandidates(pc *webrtc.PeerConnection, sc *signalConn) {
 	})
 }
 
-// pumpRemoteSignals reads signaling messages from sc and applies them to pc.
-// onOffer (answerer only) handles an inbound offer; for the offerer it is nil and
-// an "answer" sets the remote description. ICE candidates that arrive before the
-// remote description is set are buffered (the trickle-ICE ordering fix).
+// pumpRemoteSignals applies signaling messages to pc (onOffer is nil for the offerer). Early
+// ICE candidates are buffered until the remote description is set.
 func pumpRemoteSignals(ctx context.Context, pc *webrtc.PeerConnection, sc *signalConn, onOffer func(sdp string) error) {
 	remoteSet := false
 	var queued []signalMsg
@@ -203,9 +153,8 @@ func pumpRemoteSignals(ctx context.Context, pc *webrtc.PeerConnection, sc *signa
 	}
 }
 
-// webrtcDial is the OFFERER: create the peer connection + DataChannel, send the
-// offer over sc, apply the answer + remote candidates, and return once the
-// DataChannel is open and detached to a net.Conn.
+// webrtcDial is the offerer. It exchanges offer, answer and candidates over sc and returns
+// once the channel is open and detached.
 func webrtcDial(ctx context.Context, signal io.ReadWriteCloser, iceURLs []string, announce func(string)) (net.Conn, error) {
 	sc := newSignalConn(signal, iceURLs, announce)
 	pc, err := newWebRTCAPI(iceDialMux.get()).NewPeerConnection(webrtcConfig(iceURLs))
@@ -306,11 +255,8 @@ func awaitConn(ctx context.Context, pc *webrtc.PeerConnection, connCh chan net.C
 	}
 }
 
-// dcConn adapts a detached pion DataChannel (datachannel.ReadWriteCloser, an
-// SCTP message stream) to a net.Conn. A pump goroutine drains messages into a
-// buffer; Read serves from it (deadline-aware); Write maps onto the channel.
-// Close tears down the DataChannel, the peer connection, and the dmsg signaling
-// stream together.
+// dcConn adapts a detached pion DataChannel to net.Conn. A pump goroutine buffers messages
+// for deadline-aware Read.
 type dcConn struct {
 	raw    datachannel.ReadWriteCloser
 	pc     *webrtc.PeerConnection
@@ -332,19 +278,8 @@ type dcConn struct {
 	relOnce sync.Once
 }
 
-// release tears down the DataChannel, the PeerConnection and the signaling
-// stream, at most once.
-//
-// Split out of Close, and guarded by its own Once rather than by closed,
-// because "this conn has ended" and "its resources are freed" are different
-// events with different triggers. fail() ends the conn for readers — it is
-// called from pion's connection-state callback and owns nothing to free — and
-// a Close arriving afterwards used to see closed==true and return before ever
-// reaching pc.Close(). Since a dead ICE path is the ordinary way a WebRTC
-// transport ends, that quietly stranded a whole PeerConnection (ICE agent,
-// DTLS, SCTP and SRTP goroutines, ~13 each) on every failure, for the life of
-// the process. Measured on two public visors: ~1200 PeerConnections against
-// ~110 live webrtc transports, 96% CPU, growing monotonically with uptime.
+// release frees the DataChannel, PeerConnection and signaling once. It has its own Once, as
+// fail() ends the conn without freeing and Close must still free.
 func (c *dcConn) release() {
 	c.relOnce.Do(func() {
 		c.raw.Close() //nolint:errcheck,gosec
@@ -358,24 +293,13 @@ func (c *dcConn) release() {
 func newDCConn(raw datachannel.ReadWriteCloser, pc *webrtc.PeerConnection, signal io.Closer) *dcConn {
 	c := &dcConn{raw: raw, pc: pc, signal: signal, notify: make(chan struct{})}
 	c.readRoom.L = &c.mu
-	// Surface a dead path promptly. pion's ICE agent already runs consent-freshness
-	// keepalive (a STUN binding every ~2 s, "disconnected" after ~5 s of silence,
-	// "failed" after ~25 s more) — but that liveness verdict was never wired to the
-	// net.Conn, so a DataChannel whose path had died left dcConn.Read blocked on
-	// raw.Read indefinitely (a SILENT stall the mux's route-group liveness could not
-	// evict). Fail the conn as soon as the PeerConnection reaches Failed or Closed so
-	// the stall trips a read error immediately, without adding a redundant app-level
-	// ping on top of ICE's. (A flow-control stall — the BDP trap Lever 1 addresses —
-	// keeps packets flowing, so ICE stays Connected; that path is handled by the
-	// larger receive window and by write-deadline forwarding below.)
+	// Fail the conn when the PeerConnection is Failed or Closed, or Read blocks forever on a dead
+	// path.
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
 			c.fail(fmt.Errorf("webrtc: peer connection %s", s))
-			// Free it here too, rather than waiting for a Close that may never
-			// arrive: Failed and Closed are terminal, so there is nothing left
-			// to wait for and nobody else is guaranteed to come. On its own
-			// goroutine because this runs on pion's callback path, and calling
-			// pc.Close() from inside a pion state-change handler can deadlock.
+			// Release here too, as Close may never come. Use a goroutine, since pc.Close() inside a pion
+			// callback can deadlock.
 			go c.release()
 		}
 	})
@@ -533,9 +457,8 @@ func (c *dcConn) Close() error {
 	return nil
 }
 
-// LocalAddr and RemoteAddr are the selected ICE candidate pair, so that
-// same-network checks see the peer's IP as they do for TCP. Before a pair is
-// selected they are the opaque webrtcAddr.
+// LocalAddr and RemoteAddr are the selected ICE pair, for same-network checks, or webrtcAddr
+// before selection.
 func (c *dcConn) LocalAddr() net.Addr {
 	if p := c.selectedPair(); p != nil && p.Local != nil {
 		return candidateUDPAddr(p.Local)
@@ -610,14 +533,8 @@ func (c *dcConn) SetReadDeadline(t time.Time) error {
 	return nil
 }
 
-// SetWriteDeadline forwards to the underlying SCTP stream when it supports
-// deadlines (pion's detached DataChannel is a datachannel.ReadWriteCloserDeadliner).
-// Writes otherwise block in raw.Write with no bound, so a wedged channel — the
-// receiver stalled and the SCTP send window exhausted — hangs the writer forever
-// and the upper stack's own write timeout can never trip. Honoring the deadline
-// lets a stall surface as a write timeout at the caller's chosen deadline. Reads
-// keep their dcConn-layer deadline (the readPump owns raw.Read), so only the write
-// side is forwarded here.
+// SetWriteDeadline forwards to SCTP, or a stalled channel blocks writers forever. Read
+// deadlines stay in dcConn.
 func (c *dcConn) SetWriteDeadline(t time.Time) error {
 	if d, ok := c.raw.(datachannel.ReadWriteCloserDeadliner); ok {
 		return d.SetWriteDeadline(t)
@@ -639,21 +556,8 @@ func (dcTimeout) Error() string   { return "webrtc: i/o timeout" }
 func (dcTimeout) Timeout() bool   { return true }
 func (dcTimeout) Temporary() bool { return true }
 
-// releaseSignaling closes the dmsg signaling stream now that the DataChannel is
-// open, rather than holding it for the transport's whole lifetime.
-//
-// Signaling exists only to carry the SDP offer/answer and trickle ICE
-// candidates. Once the DataChannel opens, ICE has selected a candidate pair and
-// the SCTP association is up, and nothing reads the stream any more: its reader,
-// pumpRemoteSignals, is bound to the DIAL context and has already returned.
-// Measured on a host visor: 4 pumpRemoteSignals goroutines against 35 webrtc
-// transports — 31 streams open, unread, each holding a reserved dmsg port, a
-// third of that visor's total.
-//
-// Safe against a peer that still writes candidates: the sender ignores write
-// errors (wireLocalCandidates) and its own pumpRemoteSignals simply returns on a
-// read error. Nothing that worked before stops working — an ICE restart was
-// already impossible, because the reader was gone.
+// releaseSignaling closes the signaling stream once the DataChannel is open, or each
+// transport holds an unread stream and dmsg port.
 func releaseSignaling(signal io.Closer) {
 	if signal != nil {
 		signal.Close() //nolint:errcheck,gosec

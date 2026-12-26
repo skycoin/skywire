@@ -1,47 +1,7 @@
 // Package api pkg/dmsg/discovery/api/cxo_publisher.go c3-net-discovery
 //
-// CXO publisher for dmsg-discovery's "clients by server" view.
-//
-// The hypervisor's network visualizer needs to know "which clients
-// are currently delegated to each dmsg server" — the same view
-// AllClientsByServer / ClientsByServer expose over HTTP. This
-// publisher mirrors that as a TreeStore feed.
-//
-// # Wire shape: one presence leaf per server
-//
-// Each dmsg server with at least one delegated client has one leaf:
-//
-//	clients-by-server/<server-pk>        // FrameGzip(v2, empty)
-//
-// The leaf only says the server has clients; TPD uses that to mark the
-// servers hypervisors run for their LAN. It is written when a server gains
-// its first client and deleted when it loses its last, so client churn
-// does not touch the feed. Version 1 carried every client's entry, and
-// each change resent its server's whole list to every visor holding the
-// feed, 1.4 TB a day out of prod01. Who is delegated to which server is
-// on HTTP (GET /dmsg-discovery/servers/clients and /entry/{pk}).
-//
-// # Interop
-//
-// Readers of the version 1 lists (tpviz and the hypervisor's visualizer)
-// skip a version 2 leaf, find no entries
-// and fall back to HTTP. Server entries (servers/<pk>, serverfeed) and
-// leaf paths are unchanged, so the server list and TPD's roles still read
-// from the feed.
-//
-// Server entries are ignored by this publisher — a server PK is the
-// path-prefix bucket, not a member of the view.
-//
-// HTTP-path decoupling: the HTTP register / deregister handlers
-// call PublishSetEntry / PublishDelEntry inline. Internally those
-// route every mutation through a single buffered-channel worker
-// (mirrors SD's pattern) so the HTTP goroutine never blocks on the
-// treestore.Publisher mutex — which under load is contended by
-// subscriber I/O and can stall register throughput long enough to
-// time out visor heartbeats. The per-server client state map is owned
-// by that single worker goroutine, so its mutations need no lock.
-// Overflow drops are counted; CXO data quality degrades gracefully,
-// HTTP stays fast.
+// CXO publisher with one presence leaf per server that has clients. A single worker owns
+// the state so HTTP never blocks, and overflow drops are counted.
 package api
 
 import (
@@ -59,67 +19,34 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// clientsByServerPresenceVersion frames the per-server leaf, which now only
-// marks that the server has delegated clients. Version 1 carried every
-// client's entry, and every client's churn resent its server's whole list
-// to every subscriber (1.4 TB a day out of prod01). Version 1 readers skip
-// this leaf and ask over HTTP.
+// clientsByServerPresenceVersion frames the presence leaf. Version 1 listed every client and
+// cost 1.4 TB a day, so its readers skip version 2 and use HTTP.
 const clientsByServerPresenceVersion = 2
 
 // presenceLeaf is the body of every per-server leaf.
 var presenceLeaf = cxoutils.FrameGzip(clientsByServerPresenceVersion, nil)
 
-// clientsByServerCXOBatchWindow coalesces the publisher's tree mutations before
-// it re-encodes + publishes the clients-by-server tree.
-//
-// Why override the treestore default (1s): publishIfDirty clones AND re-encodes
-// the ENTIRE in-memory tree per publish (cloneMemNode / encodeNode / delRoot —
-// O(tree size), independent of how many leaves changed). The clients-by-server
-// tree spans every delegated (server, client) pair across the whole network, so
-// at the 1s default, under the steady register + heartbeat churn there is always
-// something dirty and the full tree is re-cloned+encoded every second. That made
-// dmsg-discovery GC-bound at ~2.8 cores (observed 2026-06-22: 286% CPU, ~55% in
-// scanObject/sweep, ~1.5 TB cumulative alloc under cxo clone/encode).
-//
-// A larger window does NOT make any single publish more expensive (the encode
-// cost is the tree's CURRENT size, not the mutation count since last publish) —
-// it just publishes less often. This feed only drives the hypervisor's network
-// visualizer, where 30s staleness is imperceptible, so a coarse window cuts the
-// whole-tree re-encode frequency ~30x for no meaningful loss. (TPD's CXO
-// publishers run 60s; this sits between that and the old 1s.)
+// clientsByServerCXOBatchWindow spaces publishes, since each re-encodes the whole tree and
+// 1s made discovery GC-bound. The visualizer tolerates 30s.
 const clientsByServerCXOBatchWindow = 30 * time.Second
 
 // clientsByServerKeepRoots keeps about five minutes of Roots, so a subscriber
 // whose fill outlasts one publish can still fetch the objects it needs.
 const clientsByServerKeepRoots = 10
 
-// clientsByServerFlushWindow coalesces the per-server LEAF re-encode (sort +
-// concat + gzip in encodeClientsBatch) the way BatchWindow coalesces the
-// whole-tree publish. Without it, flushServers re-gzipped an affected server's
-// entire client leaf on EVERY materially-changed entry — so under fleet
-// session/delegated-server churn dmsg-discovery burned ~1.6 cores almost entirely
-// in flate (53% of CPU, observed 2026-08-29), re-encoding leaves whose bytes the
-// treestore's content-addressed Put then coalesced away unpublished. Marking the
-// affected servers dirty and re-encoding each at most once per this window
-// collapses the redundant gzips; the encode still reflects the latest state at
-// flush time, so correctness is unchanged. Kept well under BatchWindow so a
-// server's leaf is current in the tree before the 30s publish captures it.
+// clientsByServerFlushWindow limits each server leaf to one re-gzip per window, to stop a
+// flate CPU storm. Keep it well under the batch window.
 const clientsByServerFlushWindow = 3 * time.Second
 
 // clientsByServerReconcileEvery is how often expired clients leave the feed.
 const clientsByServerReconcileEvery = 10 * time.Minute
 
-// publishQueueDepth bounds in-flight publish operations. Sized for
-// DMSG-D's expected mutation rate (every client refresh emits one
-// SetEntry that fans out to its DelegatedServers list) with
-// headroom for a restart thundering herd. Overflow is dropped;
-// HTTP path never blocks.
+// publishQueueDepth bounds queued publishes, with headroom for a restart herd. Overflow is
+// dropped so HTTP never blocks.
 const publishQueueDepth = 4096
 
-// ClientsByServerCXOPublisher mirrors dmsg-discovery's clients-by-
-// server view into a CXO TreeStore feed. Started automatically at
-// DMSG-D startup whenever DMSG is enabled; the API calls into it
-// via SetClientsByServerCXOPublisher.
+// ClientsByServerCXOPublisher mirrors the clients-by-server view into a CXO feed. It starts
+// when DMSG is on and is fed via SetClientsByServerCXOPublisher.
 type ClientsByServerCXOPublisher struct {
 	pub *treestore.Publisher
 	log *logging.Logger
@@ -137,9 +64,8 @@ type ClientsByServerCXOPublisher struct {
 	// servers is the content key each server leaf was last written for. Worker-only.
 	servers map[cipher.PubKey]string
 
-	// pendingDirty is the set of servers whose leaf needs re-encoding, drained
-	// on the flush ticker (clientsByServerFlushWindow) instead of per-mutation so
-	// bursty churn re-gzips each server at most once per window. Worker-only.
+	// pendingDirty is the servers whose leaf needs re-encoding at the next flush. Only the
+	// worker may touch it.
 	pendingDirty map[cipher.PubKey]struct{}
 
 	// present is the set of servers whose presence leaf is published. Worker-only.
@@ -149,13 +75,8 @@ type ClientsByServerCXOPublisher struct {
 	lastError error
 }
 
-// StartClientsByServerCXOPublisher constructs the publisher backed by
-// the given dmsg client and DMSG-D secret key. The publisher's
-// allowlist is open — the underlying HTTP routes are public reads,
-// so the CXO mirror inherits that. Returns nil + error if the
-// publisher can't be created (no dmsg client, listener bind failure,
-// etc.); callers log and continue without it (HTTP path stays the
-// source of truth).
+// StartClientsByServerCXOPublisher builds an open-allowlist publisher, like the public HTTP
+// routes. On error callers continue without it.
 func StartClientsByServerCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey, logger logging.FieldLogger) (*ClientsByServerCXOPublisher, error) {
 	log := logging.MustGetLogger("dmsgd-cxo-clients-pub")
 
@@ -191,11 +112,8 @@ func StartClientsByServerCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey, logg
 	return p, nil
 }
 
-// run drains the publish queue serially. Single worker preserves
-// happens-before order between mutations for the same path. When
-// the underlying treestore mutex is contended by subscriber I/O the
-// worker slows down and callers see drops at submit time — but the
-// HTTP goroutine never blocks on the mutex.
+// run drains the queue with one worker, which keeps mutations in order. A slow treestore
+// causes drops at submit, never a blocked HTTP goroutine.
 func (p *ClientsByServerCXOPublisher) run() {
 	defer p.wg.Done()
 	ticker := time.NewTicker(clientsByServerFlushWindow)
@@ -213,11 +131,8 @@ func (p *ClientsByServerCXOPublisher) run() {
 	}
 }
 
-// flushDirty re-encodes + Puts the leaves of every server accumulated in
-// pendingDirty since the last flush, then clears the set. Worker-only; called on
-// the flush ticker (and once more on close). Coalescing the encode here instead
-// of per-mutation is what removes the redundant gzip storm (see
-// clientsByServerFlushWindow).
+// flushDirty re-encodes and Puts the leaves of pendingDirty servers. Only the worker may
+// call it, on the flush ticker and at close.
 func (p *ClientsByServerCXOPublisher) flushDirty() {
 	if len(p.pendingDirty) == 0 {
 		return
@@ -235,9 +150,7 @@ func (p *ClientsByServerCXOPublisher) markDirty(dirty map[cipher.PubKey]struct{}
 	}
 }
 
-// submit enqueues a publish operation. Non-blocking: drops on
-// overflow and bumps the counter so the operator can spot a
-// sustained backlog via LastError + structured logs.
+// submit enqueues a publish without blocking, and counts drops on overflow.
 func (p *ClientsByServerCXOPublisher) submit(fn func()) {
 	select {
 	case p.events <- fn:
@@ -262,9 +175,7 @@ func (p *ClientsByServerCXOPublisher) Dropped() uint64 {
 	return p.dropped.Load()
 }
 
-// Close stops the worker goroutine and the underlying publisher.
-// Pending events at the moment of Close are discarded. Safe to
-// call multiple times.
+// Close stops the worker and publisher, discarding pending events. Safe to call many times.
 func (p *ClientsByServerCXOPublisher) Close() error {
 	if p == nil || p.pub == nil {
 		return nil
@@ -279,16 +190,8 @@ func (p *ClientsByServerCXOPublisher) Close() error {
 	return p.pub.Close()
 }
 
-// PublishSetEntry mirrors a set/update of a client entry. Updates the
-// worker's per-server client state — adding the client to every server
-// in the new DelegatedServers list, removing it from any server it left
-// (compared to old) — and re-encodes each affected server's batched
-// leaf. Does nothing for server entries (they're path buckets here, not
-// members) or for client entries with empty DelegatedServers (the client
-// is absent from every server's leaf, which is exactly a deregistration).
-// Non-blocking: the diff and JSON encode of the entry happen on the
-// caller's goroutine; the state mutation + per-server re-encode/Put runs
-// on the worker.
+// PublishSetEntry updates each affected server's client set from old and new
+// DelegatedServers. It ignores server entries and does not block.
 func (p *ClientsByServerCXOPublisher) PublishSetEntry(oldEntry, newEntry *disc.Entry) {
 	if p == nil || p.pub == nil || newEntry == nil || newEntry.Client == nil {
 		return
@@ -300,16 +203,8 @@ func (p *ClientsByServerCXOPublisher) PublishSetEntry(oldEntry, newEntry *disc.E
 		oldServers = pkSet(oldEntry.Client.DelegatedServers)
 	}
 
-	// Heartbeat short-circuit. clients-by-server subscribers consume
-	// (server, client) membership; Sequence/Timestamp/Signature bumps
-	// on otherwise-unchanged entries don't change that view. Under
-	// prod heartbeat load (~160 POST /entry/ per second observed
-	// 2026-05-19) re-publishing every refresh pegged dmsg-discovery
-	// at one full CPU core (13537 cpu-sec over 13309 wall-sec since
-	// startup, with 89% of inuse heap under
-	// Refs.AppendValues -> encoder.Serialize). Skipping when the
-	// materially-visible content is unchanged keeps the leaf set
-	// stable while removing the dominant publish work.
+	// Skip heartbeats with unchanged membership, since republishing every refresh pegged a CPU
+	// core.
 	if oldEntry != nil && entryContentEqual(oldEntry, newEntry) {
 		return
 	}
@@ -333,12 +228,8 @@ func (p *ClientsByServerCXOPublisher) PublishSetEntry(oldEntry, newEntry *disc.E
 	})
 }
 
-// PublishDelEntry mirrors a full client-entry delete: removes the client
-// from every server it was delegated to and re-encodes those servers'
-// batched leaves. oldEntry is the entry being deleted (caller fetches it
-// from store before the DelEntry call). The client's absence from a
-// server's leaf IS the deregistration signal — there is no tombstone
-// leaf (see the package docstring). Non-blocking.
+// PublishDelEntry removes a deleted client from its servers, with no tombstone leaf. The
+// caller must read oldEntry before DelEntry. Non-blocking.
 func (p *ClientsByServerCXOPublisher) PublishDelEntry(oldEntry *disc.Entry) {
 	if p == nil || p.pub == nil || oldEntry == nil || oldEntry.Client == nil {
 		return
@@ -418,9 +309,8 @@ func (p *ClientsByServerCXOPublisher) stateDel(serverPK, clientPK cipher.PubKey)
 	}
 }
 
-// flushServers Puts the presence leaf for each dirty server that has gained
-// its first delegated client, and Deletes it (dropping the server from state)
-// when the server has none left. Worker-only.
+// flushServers Puts a server's presence leaf on its first client and Deletes it when none
+// are left. Only the worker may call it.
 func (p *ClientsByServerCXOPublisher) flushServers(dirty map[cipher.PubKey]struct{}) {
 	for srv := range dirty {
 		clients := p.state[srv]
@@ -477,11 +367,8 @@ func pkSet(pks []cipher.PubKey) map[cipher.PubKey]struct{} {
 	return out
 }
 
-// entryContentEqual reports whether two entries are identical from
-// the clients-by-server view's perspective. Deliberately excludes
-// Sequence, Timestamp, and Signature because those bump on every
-// heartbeat re-signature without changing the delegated-server
-// membership that subscribers consume.
+// entryContentEqual compares entries for this view, ignoring Sequence, Timestamp and
+// Signature, which change on every heartbeat.
 func entryContentEqual(a, b *disc.Entry) bool {
 	if a == nil || b == nil {
 		return false

@@ -1,24 +1,7 @@
 // Package dmsg pkg/dmsg/dmsg/browser_edge_test.go c1-net-dmsg
 //
-// Headless "browser edge" regression suite (Tier A of the wasm-visor test
-// plan): a wss-only dmsg client — the browser/wasm-visor profile
-// (Carriers=[ws], no raw TCP) — exercised against real in-process dmsg
-// servers, NO browser involved. Locks the on-demand rendezvous model the wasm
-// visor depends on:
-//
-//   - a peer is reached by opening an on-demand session to one of THAT peer's
-//     delegated servers over a carrier the client can actually dial;
-//   - a server the client CANNOT dial (tcp-only) fails cleanly and the dial
-//     moves on to the peer's next server — never a futile raw-TCP fallback
-//     (the #3634 regression: gating every TCP/QUIC fallback on hasCarrier);
-//   - ConnectToAllServers reports per-server results with capability-honest
-//     errors (the #3632 "connect to all servers" surface).
-//
-// The capability invariant asserted throughout: a Carriers=[ws] client NEVER
-// holds a session whose carrier is anything but ws — even when a server
-// advertises a perfectly reachable TCP endpoint (in these tests the TCP
-// listeners are real and dialable, which is exactly what made the old
-// Address!="" fallback a capability violation rather than a dead dial).
+// Headless tests for a wss-only (browser) client against real servers. It must never hold a
+// non-ws session, even when a server has a reachable TCP endpoint (#3634, #3632).
 package dmsg
 
 import (
@@ -42,11 +25,8 @@ type testServer struct {
 	entry *disc.Entry
 }
 
-// startTestServer stands up a dmsg server on a loopback listener and posts its
-// discovery entry. withWS serves the unified TCP+WS single port (ServeWithWS)
-// and advertises AddressWS; otherwise it is a plain TCP-only server (no
-// AddressWS in the entry — undialable for a wss-only client BY CONTRACT, even
-// though the TCP listener itself is live and reachable).
+// startTestServer runs a loopback dmsg server and posts its entry. withWS serves TCP and WS
+// on one port, else it is TCP only and undialable for a wss-only client.
 func startTestServer(t *testing.T, dc disc.APIClient, name string, withWS bool) *testServer {
 	t.Helper()
 	const maxSessions = 10
@@ -83,11 +63,8 @@ func startTestServer(t *testing.T, dc disc.APIClient, name string, withWS bool) 
 	return &testServer{pk: pk, srv: srv, entry: entry}
 }
 
-// newPinnedClient builds a client with the given carriers, pre-establishes
-// sessions to exactly the given servers (EnsureSession before Serve, so the
-// maintenance loop sees MinSessions satisfied and dials nothing else), then
-// runs Serve so the client publishes its entry (delegated servers = pinned
-// set) and accepts streams.
+// newPinnedClient connects to exactly the given servers before Serve, so nothing else is
+// dialed, then publishes its entry and accepts streams.
 func newPinnedClient(t *testing.T, dc disc.APIClient, name string, carriers []string, pin ...*testServer) *Client {
 	t.Helper()
 	conf := DefaultConfig()
@@ -149,10 +126,8 @@ func echoOnce(t *testing.T, st *Stream, lis *Listener) {
 	require.Equal(t, payload, got)
 }
 
-// TestBrowserEdge_RendezvousOverWS: a wss-only client bootstrapped to server
-// S1 reaches a peer delegated ONLY to server S2 by opening an on-demand WS
-// session to S2 — the exact reachability model a browser visor lives on (it
-// never "connects to all servers"; it rendezvouses per peer).
+// TestBrowserEdge_RendezvousOverWS checks that a wss-only client on S1 reaches a peer on S2
+// by opening an on-demand WS session to S2.
 func TestBrowserEdge_RendezvousOverWS(t *testing.T) {
 	dc := disc.NewMock(0)
 	s1 := startTestServer(t, dc, "srv1-ws", true)
@@ -176,13 +151,8 @@ func TestBrowserEdge_RendezvousOverWS(t *testing.T) {
 	_ = s1
 }
 
-// TestBrowserEdge_NeverFallsBackToTCP (regression #3634): the peer's FIRST
-// delegated server is tcp-only (live, dialable TCP — but no wss). The
-// wss-only edge must fail that server cleanly and rendezvous via the peer's
-// second (unified) server, ending with ws-only sessions. Before the fix, the
-// carrier fallback dialed the tcp-only server's real TCP endpoint and
-// SUCCEEDED — a capability violation that in a real browser turned into a
-// futile `dial tcp` dead-end (dmsg error 202).
+// TestBrowserEdge_NeverFallsBackToTCP checks that a tcp-only first server fails cleanly and
+// the peer's second server is used (#3634).
 func TestBrowserEdge_NeverFallsBackToTCP(t *testing.T) {
 	dc := disc.NewMock(0)
 	sTCP := startTestServer(t, dc, "srv-tcponly", false)
@@ -197,12 +167,8 @@ func TestBrowserEdge_NeverFallsBackToTCP(t *testing.T) {
 	require.NoError(t, err)
 	defer lis.Close() //nolint:errcheck
 
-	// Pin the peer's delegated-server ORDER: tcp-only first, so the edge's
-	// rendezvous deterministically attempts the undialable server before the
-	// dialable one. Wait only for the peer's entry to EXIST (the client's
-	// initial publish may list just the first pinned session; its refresh
-	// interval is long), then overwrite it with the explicit two-server order —
-	// the manual entry is the source of truth for the dial under test.
+	// Overwrite the peer's entry with tcp-only listed first, so the undialable server is always
+	// tried first. Wait only for the entry to exist.
 	require.Eventually(t, func() bool {
 		e, err := dc.Entry(context.Background(), peer.LocalPK())
 		return err == nil && e.Client != nil && len(e.Client.DelegatedServers) >= 1
@@ -226,12 +192,8 @@ func TestBrowserEdge_NeverFallsBackToTCP(t *testing.T) {
 	require.True(t, onWS, "edge should have rendezvoused via the unified (ws) server")
 }
 
-// TestBrowserEdge_TCPOnlyPeerUnreachableCleanly: a peer delegated ONLY to a
-// tcp-only server is honestly unreachable for a wss-only edge — the dial
-// errors (rather than sneaking a TCP session) and the edge's session set stays
-// ws-only. This is the "surface a clear error so deployment problems are
-// visible" half of the fix: masking it as TCP kept 3 broken wss fronts hidden
-// in production.
+// TestBrowserEdge_TCPOnlyPeerUnreachableCleanly checks that a tcp-only peer gives an error,
+// with only ws sessions, so deployment problems stay visible.
 func TestBrowserEdge_TCPOnlyPeerUnreachableCleanly(t *testing.T) {
 	dc := disc.NewMock(0)
 	sTCP := startTestServer(t, dc, "srv-tcponly2", false)
@@ -261,10 +223,8 @@ func TestBrowserEdge_TCPOnlyPeerUnreachableCleanly(t *testing.T) {
 	require.False(t, onTCPOnly)
 }
 
-// TestBrowserEdge_ConnectToAllServers (#3632 surface): the one-shot
-// maximize-connectivity action honors the carrier contract per server — ws
-// servers connect over ws, the tcp-only server FAILS with a clear error
-// instead of silently connecting over a carrier the client doesn't have.
+// TestBrowserEdge_ConnectToAllServers checks that ws servers connect and the tcp-only one
+// fails with a clear error (#3632).
 func TestBrowserEdge_ConnectToAllServers(t *testing.T) {
 	dc := disc.NewMock(0)
 	s1 := startTestServer(t, dc, "ca-srv1-ws", true)

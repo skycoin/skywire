@@ -32,9 +32,8 @@ func kkPair(t *testing.T) (nI, nR *Noise, pkI, pkR cipher.PubKey, msg1, msg2 []b
 	return nI, nR, pkI, pkR, msg1, msg2
 }
 
-// observerHandshakeHash replays the Noise MixHash chain from public data only
-// (Noise spec section 5.2 and 7): protocol name, empty prologue, both static
-// keys, and the two handshake messages as seen on the wire.
+// observerHandshakeHash replays the MixHash chain from public data only (Noise spec sections
+// 5.2 and 7).
 func observerHandshakeHash(pkI, pkR cipher.PubKey, msg1, msg2 []byte) []byte {
 	h := sha256.Sum256([]byte("Noise_KK_Secp256k1_ChaChaPoly_SHA256"))
 	mix := func(b []byte) { h = sha256.Sum256(append(h[:], b...)) }

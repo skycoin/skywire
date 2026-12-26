@@ -1,26 +1,19 @@
 // Package dmsgscp pkg/dmsg/dmsgscp/const.go c3-net-dmsg
-// scp-over-dmsg utility — wire-protocol framing bytes, default
-// dmsg port, and the configurable safety caps the host enforces on
-// every transfer.
+//
+// scp over dmsg wire constants, default port and the host's safety caps.
 package dmsgscp
 
-// Dmsg-port constants. We pick port 23 deliberately — adjacent to
-// dmsgpty's port 22 — so the two services occupy a contiguous,
-// easily-recognized pair on every visor that runs them.
+// Dmsg port constants. Port 23 is chosen to sit next to dmsgpty's port 22.
 const (
 	// DefaultPort is the default dmsg port the dmsgscp Host listens
 	// on. Operators may override via config.
 	DefaultPort = uint16(23)
 )
 
-// Wire-protocol framing bytes. The protocol is a stripped-down
-// re-implementation of OpenSSH's scp wire format (the "rcp" subset)
-// — a single ack byte after every header and every payload, and an
-// error prefix for warnings vs fatal aborts.
+// Wire framing bytes, a subset of OpenSSH's scp format with an ack after every header and
+// payload and an error prefix.
 const (
-	// AckByte is the single-byte acknowledgement the receiver sends
-	// after a valid header or completed payload. Zero by design so a
-	// raw read of \x00 from the peer means "go ahead".
+	// AckByte acknowledges a valid header or completed payload.
 	AckByte byte = 0x00
 	// WarnPrefix marks a non-fatal warning line — sender or receiver
 	// may continue after consuming the line.
@@ -30,17 +23,10 @@ const (
 	FatalPrefix byte = 0x02
 )
 
-// Role markers — the first line written on a freshly-dialed stream
-// tells the Host whether the caller wants to pull (SOURCE) or push
-// (SINK). SSH's classic role flag (`-f` / `-t` on the remote scp
-// binary) doesn't map cleanly to a non-shell daemon, so we use an
-// explicit line. The format is `<ROLE> <path>\n` with ROLE in
-// `SOURCE` or `SINK` and `path` a relative path under the host's
-// rootDir.
+// Role markers on the first line, `<ROLE> <path>\n`, say whether the caller pulls (SOURCE) or
+// pushes (SINK). The path is relative to the host's rootDir.
 const (
-	// RoleSource is sent by a client requesting a download — the
-	// host plays the "source" role (reads file from disk, writes
-	// to wire).
+	// RoleSource requests a download, where the host reads the file and sends it.
 	RoleSource = "SOURCE"
 	// RoleSink is sent by a client requesting an upload — the host
 	// plays the "sink" role (reads payload from wire, writes to disk).
@@ -61,16 +47,9 @@ const (
 	notFoundText = "no such file or folder"
 )
 
-// Safety caps. Apply to the header parser only — there is no
-// per-transfer file-size cap. The protocol streams payloads of any
-// length the underlying transport accepts. MaxNameLen / MaxHeaderLen
-// guard against memory exhaustion from a malicious peer sending a
-// multi-megabyte header line; they have no effect on the payload.
+// Safety caps for the header parser only, against huge header lines. File size is not capped.
 const (
-	// MaxNameLen caps the basename portion of a `C` or `D` header.
-	// Long enough for any reasonable filename, short enough that a
-	// malicious peer can't exhaust memory with a multi-megabyte
-	// header line.
+	// MaxNameLen caps the basename in a `C` or `D` header.
 	MaxNameLen = 255
 	// MaxHeaderLen caps the entire header line (`C<mode> <size> <name>\n`).
 	// 1 KiB is well above MaxNameLen + the fixed fields.

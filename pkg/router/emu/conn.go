@@ -80,14 +80,8 @@ func (i *inbox) close() {
 	})
 }
 
-// Conn is one end of an emulated leg. It satisfies network.Transport, so
-// transport.NewManagedTransportForTest wraps it exactly as it wraps a real
-// stcpr or dmsg conn.
-//
-// It is MESSAGE oriented: one Write is one frame, one Read returns one whole
-// frame. The router writes exactly one routing.Packet per Write, so this
-// preserves packet boundaries — and it is what lets a direction reorder or
-// drop an individual packet, which a TCP-like leg never does.
+// Conn is one end of an emulated leg, a network.Transport. It is message oriented, so
+// individual packets can be reordered or dropped.
 type Conn struct {
 	name     string
 	lpk, rpk cipher.PubKey
@@ -175,9 +169,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Read returns one whole frame. A buffer too small for the frame is filled
-// and the remainder is returned by the following Read, so a byte-stream
-// reader still sees every byte in order.
+// Read returns one frame. A short buffer leaves the remainder for the next Read.
 func (c *Conn) Read(p []byte) (int, error) {
 	if len(c.cur) > 0 {
 		n := copy(p, c.cur)

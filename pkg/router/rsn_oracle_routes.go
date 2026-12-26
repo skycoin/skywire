@@ -1,20 +1,7 @@
 // Package router pkg/router/rsn_oracle_routes.go c2-net-routing
 //
-// RSN-oracle 2-hop route computation (phase-1).
-//
-// Given the source's OWN transports and the destination's OWN transports
-// (fetched authoritatively from the destination via the RSN-signed
-// transport-query, transport_query.go), the set of single-intermediate (2-hop)
-// routes S->I->D is the overlap of the two peer sets: an intermediate I is
-// usable iff S has a live transport S-I AND D has a transport I-D. No TPD
-// snapshot is consulted — the common route type becomes independent of the
-// transport-discovery service's global view.
-//
-// This is the S-side crux and is deliberately a pure function of its inputs
-// (computeDisjoint2HopRoutes) so it is unit-testable with mock transport sets.
-// The result is a disjoint set of legs (one per distinct intermediate PK) ready
-// to feed the existing mux establishment (establishMuxRoutes consumes
-// ForwardHops/ReverseHops per leg).
+// RSN-oracle 2-hop routes are computed from the source's and destination's own transports,
+// without the TPD view.
 package router
 
 import (
@@ -33,36 +20,25 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// errRSNOracleInert signals that the RSN-oracle 2-hop path is enabled by config
-// but no oracle is wired (SetDstTransportOracle was never called), so
-// fetchBestRoutes must fall through to its existing behavior.
+// errRSNOracleInert means no oracle is wired (SetDstTransportOracle), so fetchBestRoutes
+// falls through.
 var errRSNOracleInert = errors.New("rsn-oracle: no destination-transport oracle configured")
 
-// oracleQueryTimeout bounds a single RSN-oracle destination-transport query
-// (setup-node dial + RSN signature + dmsg-direct delivery to the destination).
-// Kept short so an unanswerable destination fails fast and the dial falls
-// through to the TPD route-finder — the safety valve that lets RSN-oracle be
-// ON by default. See oracle2HopRoutes.
+// oracleQueryTimeout bounds one destination query, short so an unanswerable peer falls
+// through to the TPD route finder.
 const oracleQueryTimeout = 14 * time.Second
 
-// oracleLocalTp is the minimal view of one of the source's own transports the
-// 2-hop computation needs: which peer it reaches and over which transport ID /
-// type. Callers build it from transport.Manager.WalkTransports.
+// oracleLocalTp is the view of one of the source's own transports that the 2-hop
+// computation needs.
 type oracleLocalTp struct {
 	id       uuid.UUID
 	remotePK cipher.PubKey
 	tpType   tptypes.Type
-	// latencyMs is this transport's measured inter-visor RTT in milliseconds —
-	// ManagedTransport.GetLatency(), the SAME field a route group's leg snapshot
-	// reports as latency_ms (route_group.go: leg.LatencyMS = tp.GetLatency()).
-	// 0 = never sampled, never a real reading. It is the oracle's first-hop
-	// ranking signal: without it the oracle broke ties on PK string, which on a
-	// fleet of same-type (stcpr) first hops is an arbitrary order.
+	// latencyMs is the measured RTT, as in the leg snapshot's latency_ms. 0 means never
+	// sampled. It ranks first hops.
 	latencyMs float64
-	// remoteIP is the transport's remote host where the underlying type exposes
-	// one ("" for dmsg and for a transport that isn't serving). Used only to
-	// exclude a first hop that reaches a host a sibling tunnel already leaves
-	// over under a different PK.
+	// remoteIP is the remote host ("" for dmsg or not serving), to skip a host a sibling tunnel
+	// already uses.
 	remoteIP string
 }
 
@@ -74,30 +50,8 @@ type twoHopLeg struct {
 	Reverse      []routing.Hop // dst -> I -> src
 }
 
-// computeDisjoint2HopRoutes computes the disjoint set of single-intermediate
-// routes from src to dst, using ONLY the source's own transports (localTps) and
-// the destination's own transports (dstEntries, as returned by the destination
-// and reconstructed with transport.EntryFromCompact). It never consults TPD.
-//
-// An intermediate I qualifies iff:
-//   - src has a live non-DMSG transport src-I (from localTps), and
-//   - dst has a non-DMSG transport I-dst (from dstEntries), and
-//   - I is neither src nor dst, and
-//   - I is not in opts.ExcludeIntermediatePKs, and
-//   - the src-I transport ID is not in opts.ExcludeTransportIDs.
-//
-// DMSG is excluded on both legs: a DMSG transport relays through an unobservable
-// dmsg server, so it must never be an intermediate hop (same rule as the local
-// BFS in calculateLocalRoutes). When src and dst each have several transports to
-// the same intermediate, the lowest TypePreference (most-preferred, e.g. stcpr
-// over webrtc) is chosen on each side.
-//
-// Legs are returned BEST FIRST — ranked by the first hop's measured latency
-// (rankByPathLatency, the same rule the route-finder and K-race diversify
-// paths apply), falling back to the transport-type preference cost and then the
-// intermediate-PK string for determinism — and capped at max (0 = uncapped).
-// Each leg has a distinct intermediate, so the returned set is disjoint in the
-// intermediate-PK sense — exactly what the mux splitter wants for parallel legs.
+// computeDisjoint2HopRoutes returns src-I-dst legs with distinct intermediates, best first,
+// max 0 uncapped. No DMSG.
 func computeDisjoint2HopRoutes(
 	src, dst cipher.PubKey,
 	localTps []oracleLocalTp,
@@ -122,14 +76,8 @@ func computeDisjoint2HopRoutes(
 	if len(intermediates) == 0 {
 		return nil, errors.New("rsn-oracle 2-hop: no shared intermediate between src and dst transports")
 	}
-	// Rank intermediates by transport QUALITY, best first, so the mux picks good
-	// legs before poor ones: each aux-leg dial takes intermediates in this order
-	// (excluding those already used), so a well-connected stcpr/squicr path is
-	// chosen ahead of a flaky webrtc one. The cost is the worse of the two hops'
-	// type preferences (lower TypePreference = more preferred: stcpr < squicr <
-	// sudph < stcp < webrtc); ties break on PK for determinism. Without this the
-	// PK-sorted order admitted webrtc first hops that spiked to multi-second
-	// latency and destabilized the group.
+	// Rank intermediates best first, since aux legs take them in order. The cost is the worse
+	// hop's type preference.
 	legCost := func(pk cipher.PubKey) int {
 		s := tptypes.TypePreference(srcByPeer[pk].tpType)
 		d := tptypes.TypePreference(dstByPeer[pk].tpType)
@@ -151,15 +99,9 @@ func computeDisjoint2HopRoutes(
 		s := srcByPeer[i]
 		d := dstByPeer[i]
 		fwd := []routing.Hop{
-			// Carry the first hop's measured latency on the Hop itself, the way
-			// the route-finder does (routing.Hop.Latency, ms). It is what makes
-			// the shared first-hop ranking below — and any caller that inspects
-			// the returned legs — see the same number as the leg snapshot.
+			// Carry the first hop's measured latency on the Hop, so later ranking sees it.
 			{TpID: s.id, From: src, To: i, Latency: s.latencyMs},
-			// The intermediate→exit hop. Its latency is whatever the destination's
-			// own entry carried (transport.Entry.Latency, latency_ms; 0 when the
-			// compact oracle response omitted it) — the dial's TPD-backed lookup
-			// fills it in rankFreeFirstHops when it is 0 here.
+			// Latency from the destination's own entry, 0 if omitted. rankFreeFirstHops fills it then.
 			{TpID: d.id, From: i, To: dst, Latency: d.latencyMs},
 		}
 		legs = append(legs, twoHopLeg{
@@ -169,14 +111,8 @@ func computeDisjoint2HopRoutes(
 		})
 	}
 
-	// FIRST-HOP LATENCY is the primary order, ahead of the type-preference cost
-	// above. Every intermediate on a homogeneous fleet shares one transport type
-	// (six stcpr first hops here), so legCost tied on all of them and the PK
-	// string decided — which is how a diversify tunnel ended up on a 470ms first
-	// hop while a 39ms one sat free (live 2026-09-16/17). rankByPathLatency
-	// is the SAME helper the route-finder and K-race diversify paths use, and it
-	// sorts stably, so the type-preference/PK order it inherits stays the
-	// tiebreak wherever latency cannot separate two legs.
+	// First-hop latency outranks type preference, which ties on a uniform fleet. The sort is
+	// stable.
 	legs = rankLegsByPathLatency(legs, nil)
 	if max > 0 && len(legs) > max {
 		legs = legs[:max]
@@ -184,11 +120,8 @@ func computeDisjoint2HopRoutes(
 	return legs, nil
 }
 
-// rankLegsByPathLatency orders 2-hop legs by the SAME first-hop rule the
-// route-finder paths use (rankByPathLatency): measured first-hop latency
-// lowest first, unmeasured last, ties keeping the input order. latencyFor is
-// the optional TpID lookup; the legs' own Hop.Latency is used when it returns
-// nothing, so a nil lookup still ranks legs built by computeDisjoint2HopRoutes.
+// rankLegsByPathLatency orders legs by measured first-hop latency, unmeasured last. A nil
+// latencyFor uses Hop.Latency.
 func rankLegsByPathLatency(legs []twoHopLeg, latencyFor func(uuid.UUID) float64) []twoHopLeg {
 	if len(legs) < 2 {
 		return legs
@@ -203,10 +136,8 @@ func rankLegsByPathLatency(legs []twoHopLeg, latencyFor func(uuid.UUID) float64)
 	return reorderLegsTo(legs, rankByPathLatency(fwds, latencyFor))
 }
 
-// reorderLegsTo puts legs into the order of ranked forward paths, matching on
-// the first hop's transport ID (unique per leg: one transport per intermediate).
-// Legs whose forward path is missing from ranked keep their relative order at
-// the end, so nothing is ever dropped.
+// reorderLegsTo orders legs like ranked, matched by first-hop transport ID. Unmatched legs
+// go last, none dropped.
 func reorderLegsTo(legs []twoHopLeg, ranked [][]routing.Hop) []twoHopLeg {
 	if len(legs) < 2 || len(ranked) == 0 {
 		return legs
@@ -243,10 +174,8 @@ func reorderLegsTo(legs []twoHopLeg, ranked [][]routing.Hop) []twoHopLeg {
 	return out
 }
 
-// reconstructDstEntries rebuilds full transport entries from a destination's
-// compact query response. The reporter is the destination itself (resp.TargetPK
-// / dst), so EntryFromCompact yields the canonical Entry (sorted edges,
-// recomputed ID) both endpoints agree on.
+// reconstructDstEntries rebuilds full transport entries from the destination's compact
+// response.
 func reconstructDstEntries(dst cipher.PubKey, resp *TransportQueryResponse) []*transport.Entry {
 	if resp == nil {
 		return nil
@@ -258,14 +187,8 @@ func reconstructDstEntries(dst cipher.PubKey, resp *TransportQueryResponse) []*t
 	return out
 }
 
-// oracle2HopRoutes is the router-side seam wired into fetchBestRoutes. When the
-// RSN-oracle path is enabled and an oracle is configured, it fetches the
-// destination's own transports, snapshots the source's own transports, computes
-// the disjoint 2-hop legs locally (honoring opts.ExcludeIntermediatePKs /
-// ExcludeTransportIDs so successive mux-leg calls advance to fresh
-// intermediates), and returns the FIRST leg's forward/reverse hops. Returns
-// errRSNOracleInert when no oracle is configured so the caller falls through to
-// existing behavior.
+// oracle2HopRoutes computes 2-hop legs for fetchBestRoutes and returns the first. With no
+// oracle it returns errRSNOracleInert.
 func (r *router) oracle2HopRoutes(ctx context.Context, log *logging.Logger, src, dst cipher.PubKey, opts *DialOptions) (fwd, rev []routing.Hop, err error) {
 	if log == nil {
 		log = r.logger
@@ -278,17 +201,8 @@ func (r *router) oracle2HopRoutes(ctx context.Context, log *logging.Logger, src,
 		return nil, nil, errors.New("rsn-oracle: transport manager not available")
 	}
 
-	// ONE query per fill. The candidate set is a property of (src, dst) and the
-	// two transport tables, not of the caller's per-dial exclusions, so N
-	// concurrent dials to one exit share a single signed transport query
-	// through the plan cache's singleflight and read the same ranked set for
-	// warm.plan_ttl. Before this, a standby-pool fill paid the full query — a
-	// setup-node round trip plus a dmsg-direct delivery to the exit — once per
-	// tunnel. See oracle_plan_cache.go.
-	//
-	// The per-dial exclusions are applied AFTER the shared computation, below:
-	// they filter and re-rank the cached set rather than changing what is
-	// fetched.
+	// One query per (src, dst), shared through the plan cache for warm.plan_ttl. Per-dial
+	// exclusions are applied afterwards.
 	legs, err := r.oraclePlans.legsFor(ctx, src, dst, func(fctx context.Context) ([]twoHopLeg, error) {
 		return r.fetchOraclePlan(fctx, oracle, src, dst, opts)
 	})
@@ -298,19 +212,13 @@ func (r *router) oracle2HopRoutes(ctx context.Context, log *logging.Logger, src,
 	if len(legs) == 0 {
 		return nil, nil, errors.New("rsn-oracle 2-hop: no shared intermediate between src and dst transports")
 	}
-	// Every candidate is a plan any group dialing this exit can use, so seed the
-	// shared warm pool with all of them: the aux-leg path (addOneAuxLeg) reads
-	// that pool and now finds a full set instead of whatever one earlier dial
-	// happened to store.
+	// Seed the warm pool with every candidate, so the aux-leg path (addOneAuxLeg) finds a full
+	// set.
 	for _, l := range legs {
 		r.warmRoutes.put(dst, 2, l.Forward, l.Reverse)
 	}
-	// For a diversify dial, re-rank through the SHARED entry point: it probes
-	// the first hops that carry no measurement (an idle transport this visor has
-	// never sent over reports nothing, which is what left every candidate
-	// "unmeasured" and handed the choice back to an arbitrary order) and records
-	// the ranking on the dial decision trail, so `mux info` shows why the extra
-	// tunnel took the first hop it took wherever the choice was made.
+	// For a diversify dial, re-rank through the shared entry point, which probes unmeasured
+	// first hops and logs for `mux info`.
 	if opts != nil && opts.DiversifyTransports {
 		fwds := make([][]routing.Hop, 0, len(legs))
 		for _, l := range legs {
@@ -319,16 +227,8 @@ func (r *router) oracle2HopRoutes(ctx context.Context, log *logging.Logger, src,
 		legs = reorderLegsTo(legs, r.rankFreeFirstHops(ctx, opts, fwds, nil))
 	}
 
-	// N DISTINCT paths for N concurrent dials. A dial's usual disjointness
-	// evidence is the SIBLING route groups it can see, which is exactly what a
-	// burst of concurrent dials does not have yet: eight pool-fill dials
-	// launched together each see zero siblings and each rank the same
-	// intermediate first. A claim is that missing evidence — the first caller
-	// takes the best candidate and holds it for setup.plan_claim_ttl, the second
-	// takes the next, and so on down the 274.
-	//
-	// It is advisory: when every eligible candidate is claimed the caller falls
-	// back to the best one, which is precisely the pre-claim behavior.
+	// Claim a distinct path per concurrent dial (held setup.plan_claim_ttl), since none sees
+	// siblings yet. Advisory only.
 	leg, claimed := r.oraclePlans.claim(src, dst, legs, func(l twoHopLeg) bool {
 		return !(opts != nil && opts.DiversifyTransports && r.firstHopExcluded(l.Forward, opts))
 	})
@@ -348,25 +248,14 @@ func (r *router) oracle2HopRoutes(ctx context.Context, log *logging.Logger, src,
 	return leg.Forward, leg.Reverse, nil
 }
 
-// TransportQueryDeliverer carries a signed transport-query to the destination
-// visor and returns its response. PHASE-1 delivery is dmsg-direct to D (the
-// mechanism `tp --remote` already uses to reach a remote visor); PHASE-2 is
-// carrying the query over transports via intermediates like the cascade itself.
-// The interface keeps computeDisjoint2HopRoutes' caller (fetchDstTransportsViaOracle)
-// independent of the transport used, so the delivery seam can be filled in
-// without touching the route computation.
+// TransportQueryDeliverer carries a signed transport query to the destination, dmsg-direct
+// in phase 1.
 type TransportQueryDeliverer interface {
 	DeliverTransportQuery(ctx context.Context, dst cipher.PubKey, q *TransportQuery) (*TransportQueryResponse, error)
 }
 
-// fetchDstTransportsViaOracle performs the source-side flow: ask the RSN (over
-// the existing setup RPC connection) to SIGN a transport-query targeting dst,
-// then deliver it to dst and reconstruct dst's transport entries from the
-// response. It never consults TPD.
-//
-// rsnRPC is the RPC client to the RSN (SetupClient.RPCClient). deliverer carries
-// the signed query to dst (see TransportQueryDeliverer). Returns the destination's
-// own transport entries.
+// fetchDstTransportsViaOracle has the RSN sign a query, delivers it to dst and returns
+// dst's transports. No TPD.
 func fetchDstTransportsViaOracle(
 	ctx context.Context,
 	rsnRPC *rpc.Client,
@@ -397,19 +286,10 @@ func fetchDstTransportsViaOracle(
 	return reconstructDstEntries(dst, resp), nil
 }
 
-// fetchOraclePlan is one oracle query: the destination's own transports, this
-// visor's live ones, and every disjoint 2-hop leg between them, best first.
-// A dial runs it through the plan cache, and so does the route-bound refresh.
+// fetchOraclePlan runs one oracle query and returns every disjoint 2-hop leg, best first.
 func (r *router) fetchOraclePlan(fctx context.Context, oracle DstTransportOracle, src, dst cipher.PubKey, opts *DialOptions) ([]twoHopLeg, error) {
-	// Bound the oracle query. It is a couple of dmsg round-trips (dial a
-	// setup node for the RSN signature, then deliver the query dmsg-direct
-	// to the destination), so a few seconds is ample for a real answer.
-	// Capping it short is what makes RSN-oracle safe as an ON-by-default: a
-	// destination that cannot answer — a peer on an older build without the
-	// transport-query listener, or one that is simply unreachable — fails
-	// FAST here and the dial falls through to the TPD-backed route-finder,
-	// instead of stalling on the dial's full (~90s) deadline. Inherit an
-	// even shorter caller deadline if one is already tighter.
+	// Bound the query short, so a destination that cannot answer falls through to the route
+	// finder, not the dial deadline.
 	qctx, cancel := context.WithTimeout(fctx, oracleQueryTimeout)
 	defer cancel()
 	dstEntries, qErr := oracle.DstTransports(qctx, src, dst)
@@ -437,20 +317,8 @@ func (r *router) fetchOraclePlan(fctx context.Context, oracle DstTransportOracle
 		return true
 	})
 
-	// Ask for EVERY leg, not just the first: the oracle is the candidate
-	// selection that actually wins a diversify dial's race on this rig, so
-	// it has to rank all of its free first hops rather than return whichever
-	// one the intermediate ordering happened to put first.
-	// computeDisjoint2HopRoutes returns them best-first. The cache keeps the
-	// whole set — with 274 shared intermediates on the rig, one query is
-	// enough to plan an entire pool.
-	//
-	// The exclusions handed in here are the FIRST caller's. They are a
-	// superset-safe input: everything they remove is something no dial to
-	// this exit may use at all (a dead route, a same-LAN peer), while the
-	// per-dial sibling exclusions are re-applied on the cached set below.
-	// The pool sizes itself from this set's count, so it is counted before the
-	// caller's exclusions: those leave out the routes its own tunnels hold.
+	// Ask for every leg, so all free first hops are ranked. The pool sizes from this count,
+	// before caller exclusions.
 	if all, err := computeDisjoint2HopRoutes(src, dst, localTps, dstEntries, nil, 0); err == nil {
 		r.oraclePlans.noteRouteBound(dst, distinctFirstHops(all))
 	}

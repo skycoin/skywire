@@ -6,9 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestPingSlotSpreadsTransports: a few hundred transports land in every slot
-// of the interval, none far above the average, and each one always lands in
-// the same slot so its own interval is kept.
+// TestPingSlotSpreadsTransports checks that transports spread evenly over slots and keep the
+// same slot.
 func TestPingSlotSpreadsTransports(t *testing.T) {
 	const n, slots = 400, 20
 	counts := make([]int, slots)

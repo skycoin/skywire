@@ -8,12 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestPruneLegByConsumeRule verifies the endpoint side of a remote leg-retire
-// (routing.CloseLegRetired): the leg whose consume rule the close arrived on is
-// dropped and its forward+consume rules reclaimed, while the route group and
-// its other legs stay live. This is the Phase 1a reclamation path — it lets a
-// rotated/retired mux leg free its rules immediately instead of waiting out the
-// idle-rule GC.
+// TestPruneLegByConsumeRule checks a retired leg (routing.CloseLegRetired) is dropped and
+// its rules reclaimed while the group and other legs stay live.
 func TestPruneLegByConsumeRule(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 3)
 
@@ -48,9 +44,8 @@ func TestPruneLegByConsumeRule(t *testing.T) {
 	require.NoError(t, err, "surviving leg's consume rule should remain")
 }
 
-// TestPruneLegByConsumeRuleLastLegFallsBack verifies that retiring the last
-// remaining leg is refused (returns false) so the caller falls back to a normal
-// whole-group close rather than leaving a legless route group.
+// TestPruneLegByConsumeRuleLastLegFallsBack checks retiring the last leg is refused, so the
+// caller closes the whole group.
 func TestPruneLegByConsumeRuleLastLegFallsBack(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 1)
 
@@ -64,9 +59,8 @@ func TestPruneLegByConsumeRuleLastLegFallsBack(t *testing.T) {
 	require.False(t, rg.isClosed())
 }
 
-// TestPruneLegByConsumeRuleUnknownRuleNoop verifies that a consume-rule ID that
-// isn't part of this group is a no-op (returns false, group untouched) — a
-// stray/duplicate close must not disturb live legs.
+// TestPruneLegByConsumeRuleUnknownRuleNoop checks an unknown consume-rule ID returns false
+// and leaves live legs untouched.
 func TestPruneLegByConsumeRuleUnknownRuleNoop(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 3)
 

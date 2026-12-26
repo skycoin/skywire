@@ -32,9 +32,8 @@ func newFakeConn(t *testing.T) (*webRTCConn, js.Value) {
 	return newWebRTCConn(dc, js.Undefined(), nil), dc
 }
 
-// TestWebRTCWriteWaitsForTheQueueToDrain is the regression the fix exists for.
-// Above the high-water mark a Write must not hand more to the channel, and it
-// must resume when the channel reports it drained.
+// TestWebRTCWriteWaitsForTheQueueToDrain checks that Write waits above the high-water mark
+// and resumes when drained.
 func TestWebRTCWriteWaitsForTheQueueToDrain(t *testing.T) {
 	c, dc := newFakeConn(t)
 

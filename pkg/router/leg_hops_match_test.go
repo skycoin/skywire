@@ -1,8 +1,6 @@
 // Package router pkg/router/leg_hops_match_test.go c2-net-routing
 //
-// leg.hops_match: a packet-level group only takes pool chains of its own
-// length. The rig of 2026-09-24 showed the failure it stops — a two-hop tunnel
-// that took a direct standby transport as its second leg.
+// Tests that leg.hops_match makes a group take only pool chains of its own length.
 package router
 
 import (
@@ -51,9 +49,8 @@ func TestPoolCandidatesMatchTheGroupsHopCount(t *testing.T) {
 	require.Len(t, poolCandidates(nil, pool, nil), 2)
 }
 
-// TestArbiterDialsAtTheGroupsLengthWhenThePoolHasNone: a direct tunnel whose
-// pool holds only two-hop chains takes none of them, and composes by dialing a
-// leg of its own length instead, once per pool.leg_interval.
+// TestArbiterDialsAtTheGroupsLengthWhenThePoolHasNone checks a direct tunnel dials a direct
+// leg when the pool holds only two-hop chains.
 func TestArbiterDialsAtTheGroupsLengthWhenThePoolHasNone(t *testing.T) {
 	rig := newComposeRig(t, "skysocks-client-hops-match-test", 0)
 	for i := range 3 {
@@ -86,10 +83,8 @@ func TestArbiterDialsAtTheGroupsLengthWhenThePoolHasNone(t *testing.T) {
 	require.Equal(t, 1, calls)
 }
 
-// TestArbiterDialsWhenThePoolIsEmpty: an active tunnel below its idle width
-// with no standby at all still dials a spare leg, once per pool.leg_interval.
-// Settling instead left the browser visor on one flaky relay for minutes
-// whenever its standby dials were failing.
+// TestArbiterDialsWhenThePoolIsEmpty checks that a tunnel below idle width with no standby
+// still dials a spare leg.
 func TestArbiterDialsWhenThePoolIsEmpty(t *testing.T) {
 	rig := newComposeRig(t, "skysocks-client-empty-pool-test", 0)
 	require.Empty(t, rig.pool)
@@ -111,10 +106,8 @@ func TestArbiterDialsWhenThePoolIsEmpty(t *testing.T) {
 	require.Equal(t, 1, calls, "the retry is paced by pool.leg_interval")
 }
 
-// TestArbiterDialsWhenThePoolCannotSpareAStandby: a pool smaller than
-// pool.min_standby + 1 keeps its standby, and the active tunnel still gets its
-// spare leg by dialing one. Live, a 2-hop tunnel whose leg was cut stayed on
-// one leg next to a one-tunnel pool.
+// TestArbiterDialsWhenThePoolCannotSpareAStandby checks a pool below pool.min_standby + 1
+// keeps its standby and the tunnel dials instead.
 func TestArbiterDialsWhenThePoolCannotSpareAStandby(t *testing.T) {
 	rig := newComposeRig(t, "skysocks-client-small-pool-test", 1)
 	require.Len(t, poolCandidates(rig.active, rig.pool, nil), 1)

@@ -18,9 +18,8 @@ func freeTCPPort(t *testing.T) int {
 	return port
 }
 
-// TestClientFactory_UnifiedTCP verifies the opt-in: off by default, a no-op for
-// port 0, and once enabled it exposes the stcpr + WS virtual listeners over one
-// TCP socket.
+// TestClientFactory_UnifiedTCP checks that it is off by default, a no-op for port 0, and
+// exposes stcpr and WS listeners when enabled.
 func TestClientFactory_UnifiedTCP(t *testing.T) {
 	f := &ClientFactory{}
 	if f.stcprSharedListener != nil || f.wsSharedListener != nil {

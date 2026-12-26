@@ -1,9 +1,9 @@
 //go:build js && wasm
 
 // Package dmsg pkg/dmsg/dmsg/wt_js_write_deadline_test.go c1-net-dmsg
-// covers the write half of wtConnJS deadlines. writer.write resolves only once
-// the peer drains, so a stalled peer parks the writing goroutine until the
-// deadline aborts the writer.
+//
+// covers wtConnJS write deadlines. writer.write resolves only once the peer drains, so the
+// deadline must abort the writer.
 package dmsg
 
 import (
@@ -14,9 +14,8 @@ import (
 	"time"
 )
 
-// stalledWriter is a WritableStreamDefaultWriter whose write never settles on its
-// own. abort rejects the pending write, which is what the Streams spec requires
-// (https://streams.spec.whatwg.org/#writablestreamdefaultwriter-abort).
+// stalledWriter is a writer whose write settles only when abort rejects it, as
+// https://streams.spec.whatwg.org/#writablestreamdefaultwriter-abort requires.
 const stalledWriter = `(() => {
 	let rejectPending = null;
 	let aborted = false;

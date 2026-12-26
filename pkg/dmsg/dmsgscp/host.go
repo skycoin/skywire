@@ -1,15 +1,7 @@
 // Package dmsgscp pkg/dmsg/dmsgscp/host.go c3-net-dmsg
-// scp-over-dmsg. Host accepts dmsg streams on its configured port,
-// authorizes the remote PK against an injected Whitelist, reads the
-// first line to discover the role the caller wants the host to play
-// (SOURCE = caller downloads, SINK = caller uploads), then drives
-// the framing accordingly.
 //
-// The structure deliberately mirrors pkg/dmsg/dmsgpty/host.go — same
-// accept loop, same temporary-error retry, same close hooks. The
-// big difference is the dispatch: dmsgpty multiplexes RPC endpoints
-// over a single yamux-ish mux on each stream; a dmsgscp stream carries
-// one request after another until the caller closes it.
+// scp over dmsg, host side. It authorizes the remote PK, reads the role line and serves one
+// request after another per stream. The accept loop mirrors pty/host.go.
 package dmsgscp
 
 import (
@@ -36,10 +28,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// Whitelist is an alias for pty.Whitelist so operators can pass
-// the same whitelist instance to both daemons without re-importing.
-// We deliberately don't define a new interface here — the contract
-// is identical and the indirection would just confuse callers.
+// Whitelist is an alias for pty.Whitelist, so one instance can serve both daemons.
 type Whitelist = pty.Whitelist
 
 // Host is the listening side of dmsgscp.
@@ -54,10 +43,8 @@ type Host struct {
 	connN atomic.Int32
 }
 
-// NewHost creates a new dmsgscp Host with the given dmsg client,
-// whitelist, and filesystem root. rootDir is created with 0700
-// permissions if it does not already exist — the directory is the
-// effective chroot for every served transfer.
+// NewHost creates a Host rooted at rootDir, creating it with 0700 if missing. Every transfer
+// is confined to it.
 func NewHost(dmsgC *dmsg.Client, wl Whitelist, rootDir string) (*Host, error) {
 	if dmsgC == nil {
 		return nil, errors.New("dmsgscp: nil dmsg client")
@@ -85,15 +72,8 @@ func NewHost(dmsgC *dmsg.Client, wl Whitelist, rootDir string) (*Host, error) {
 // RootDir returns the filesystem root the host serves from.
 func (h *Host) RootDir() string { return h.rootDir }
 
-// ListenAndServe binds the configured dmsg port and serves transfers
-// until ctx is canceled or the listener fails permanently. The
-// signature and accept-loop pattern intentionally mirror
-// pty.Host.ListenAndServe — see that function's comments for
-// the rationale on the temporary-error sleep and the close-pipe
-// classification.
-//
-// The accept loop body is shared with ServeListener so the same Host
-// can also accept on a skynet listener for dual-transport parity.
+// ListenAndServe serves the dmsg port until ctx is canceled or the listener fails for good,
+// in the same way as pty.Host.ListenAndServe.
 func (h *Host) ListenAndServe(ctx context.Context, port uint16) error {
 	lis, err := h.dmsgC.Listen(port)
 	if err != nil {
@@ -104,16 +84,8 @@ func (h *Host) ListenAndServe(ctx context.Context, port uint16) error {
 	return h.ServeListener(ctx, lis)
 }
 
-// ServeListener runs the accept loop against a caller-provided
-// listener. Used directly by the skynet-mirror goroutine in
-// initDmsgpty so the dmsgscp Host serves over BOTH dmsg and the
-// skywire router at the same port number. The listener is closed
-// when ctx is canceled.
-//
-// Authorization (whitelist check) happens per-stream and works
-// uniformly across listener types because remoteAddrToPK handles
-// dmsg.Addr plus both skynet shapes (appnet.Addr direct-transport +
-// routing.Addr route-group).
+// ServeListener runs the accept loop on lis, such as a skynet mirror, and closes it when ctx
+// is canceled. The whitelist is checked per stream.
 func (h *Host) ServeListener(ctx context.Context, lis net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -181,24 +153,8 @@ func (h *Host) ServeListener(ctx context.Context, lis net.Listener) error {
 	}
 }
 
-// remoteAddrToPK extracts a cipher.PubKey from an accepted conn's
-// RemoteAddr. Supports dmsg.Addr (dmsg listener) and, for the skynet
-// mirror, BOTH address shapes the SkywireNetworker's accepted conns
-// carry:
-//
-//   - appnet.Addr — the direct-transport accept path (a vstream over
-//     an existing direct transport to the peer).
-//   - routing.Addr — the route-group accept path (DialRoutes →
-//     NoiseRouteGroup, whose RemoteAddr resolves to the route
-//     descriptor's source).
-//
-// Recognizing routing.Addr is required for skynet parity: without it,
-// every route-group-backed scp conn (including self-dial, which has no
-// direct transport and always falls into DialRoutes) is silently
-// rejected here and closed, surfacing to the client as a bare EOF on
-// the ready-ack. This mirrors the dmsgpty extractor skywireConnPK in
-// pkg/visor/init_dmsg_skywire.go, which had the identical fix applied.
-// Unrecognized address types return ok=false; the caller logs + closes.
+// remoteAddrToPK gets the PK from dmsg.Addr, appnet.Addr or routing.Addr. Without the last,
+// route-group conns are rejected and the client sees EOF.
 func remoteAddrToPK(addr net.Addr) (cipher.PubKey, bool) {
 	switch a := addr.(type) {
 	case dmsg.Addr:
@@ -226,10 +182,8 @@ func (h *Host) authorize(log logging.FieldLogger, rPK cipher.PubKey) bool {
 	return true
 }
 
-// serve handles one accepted stream end-to-end. It answers one role
-// line after another until the client closes the stream, so a folder
-// is copied over one connection. Any unexpected I/O failure is logged
-// at debug — the client side will surface its own error.
+// serve answers role lines on one stream until the client closes it, so a folder goes over
+// one connection. I/O errors are logged at debug.
 func (h *Host) serve(ctx context.Context, log logging.FieldLogger, conn net.Conn) {
 	defer func() {
 		if err := conn.Close(); err != nil {
@@ -324,18 +278,8 @@ func (h *Host) serveMkdir(conn net.Conn, name string) bool {
 	return WriteAck(conn) == nil
 }
 
-// serveSource handles a SOURCE request — the host plays the role of
-// the file sender. The wire flow is:
-//
-//  1. peer dialed and sent  `SOURCE <path>\n`
-//  2. host writes `C<mode> <size> <name>\n`
-//  3. host reads ack \x00
-//  4. host writes <size> bytes
-//  5. host writes ack \x00
-//  6. host reads ack \x00
-//
-// Any failure path writes a fatal-prefix line so the client gets a
-// human-readable reason. It reports whether the stream is still in step.
+// serveSource sends a file as C header, ack, payload, ack. Failures write a fatal line. It
+// reports whether the stream is still in step.
 func (h *Host) serveSource(_ context.Context, log logging.FieldLogger, conn net.Conn, r *bufio.Reader, name string) bool {
 	safePath, err := ResolveSafePath(h.rootDir, name)
 	if err != nil {
@@ -390,19 +334,8 @@ func (h *Host) serveSource(_ context.Context, log logging.FieldLogger, conn net.
 	return true
 }
 
-// serveSink handles a SINK request — the host plays the role of the
-// file receiver. The wire flow is:
-//
-//  1. peer dialed and sent  `SINK <path>\n`
-//  2. host writes ack \x00 (ready)
-//  3. peer writes `C<mode> <size> <name>\n`
-//  4. host writes ack \x00
-//  5. peer writes <size> bytes
-//  6. peer writes ack \x00
-//  7. host writes ack \x00
-//
-// The destination comes from the SINK path. When that is a folder, the file
-// goes into it under the `<name>` of the C-record.
+// serveSink receives a file after a ready ack. The destination is the SINK path, or the
+// C-record name inside it when it is a folder.
 func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Conn, r *bufio.Reader, name string) bool {
 	safePath, err := ResolveSafePath(h.rootDir, name)
 	if err != nil {
@@ -410,9 +343,7 @@ func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Co
 		return WriteFatal(conn, "bad path: "+err.Error()) == nil
 	}
 
-	// Ensure the parent dir exists so a SINK request can place files
-	// in arbitrary depth under rootDir without the operator having
-	// to pre-create the tree.
+	// Create the parent dir, so SINK can place files at any depth under rootDir.
 	if err := os.MkdirAll(filepath.Dir(safePath), 0700); err != nil {
 		return WriteFatal(conn, "mkdir: "+err.Error()) == nil
 	}
@@ -446,9 +377,7 @@ func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Co
 		}
 	}
 
-	// Permissions come from the wire-supplied mode masked
-	// by 0700 (umask-style) so we never grant world access via a
-	// malicious upload.
+	// Mask the wire mode by 0700 so an upload never grants group or world access.
 	mode := hdr.Mode & 0700
 	if mode == 0 {
 		mode = 0600
@@ -488,9 +417,7 @@ func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Co
 	return true
 }
 
-// parseRoleLine splits `<ROLE> <path>` and returns the canonical
-// role + raw path. Returns a descriptive error suitable for sending
-// back over the wire on failure.
+// parseRoleLine splits `<ROLE> <path>`. Its error is suitable to send back over the wire.
 func parseRoleLine(line string) (role, path string, err error) {
 	// SplitN(2) so a path containing spaces survives.
 	parts := strings.SplitN(line, " ", 2)

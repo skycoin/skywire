@@ -16,9 +16,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// pushReads serves sudph and webrtc transports from a few shared workers
-// instead of a read goroutine each. It is on under TinyGo, where every
-// goroutine is a thread, and under the push tests.
+// pushReads serves sudph and webrtc from shared workers, not a read goroutine each. On under
+// TinyGo (goroutines are threads) and in push tests.
 var pushReads = runtime.Compiler == "tinygo" //nolint:gochecknoglobals
 
 func pushableType(t tptypes.Type) bool { return t == tptypes.SUDPH || t == tptypes.WEBRTC }

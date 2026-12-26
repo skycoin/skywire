@@ -10,11 +10,8 @@ import (
 	"time"
 )
 
-// TestWTCarrier_RoundTrip exercises the native WT carrier: the WebTransport-
-// server-as-net.Listener bridge (wtListener) accepts a cert-pinned webtransport-go
-// dial (wtDial) and the resulting net.Conn carries bytes both ways. This is the
-// carrier the WT transport type wraps in Noise+yamux via initTransport. The dial
-// pins the listener's self-signed cert by SHA-256 exactly as a browser would.
+// TestWTCarrier_RoundTrip checks that wtListener accepts a cert-pinned wtDial and bytes go
+// both ways.
 func TestWTCarrier_RoundTrip(t *testing.T) {
 	lis, err := newWTListener("127.0.0.1:0")
 	if err != nil {
@@ -41,10 +38,7 @@ func TestWTCarrier_RoundTrip(t *testing.T) {
 	}
 	defer cli.Close() //nolint:errcheck
 
-	// A WebTransport (QUIC) stream is not created on the wire until the client
-	// first writes, so the server's AcceptStream — and thus the listener's
-	// Accept — only completes after this write. (In real use, initTransport
-	// writes the Noise handshake immediately, which is what triggers it.)
+	// A QUIC stream is not created until the client writes, so Accept completes only after this.
 	if _, err := cli.Write([]byte("ping")); err != nil {
 		t.Fatalf("client write: %v", err)
 	}

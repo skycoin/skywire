@@ -1,9 +1,7 @@
 // Package transport pkg/transport/vstream_relay.go c2-net-transport
 //
-// Visor-as-relay for VStreamMux: a visor forwards a signed, PK-addressed
-// SYN to a third party it has a direct (non-dmsg) transport to, then
-// byte-splices the two legs — the skynet analog of the dmsg server's
-// forwardViaPeer/bridgeStream. Always on, bounded, not configurable off.
+// Visor-as-relay for VStreamMux, forwarding a signed SYN to a direct non-dmsg peer and
+// splicing the legs. Always on and bounded.
 package transport
 
 import (
@@ -22,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// relayKey identifies one leg of a bridged stream: the wire streamID on a
-// specific transport. Both directions are registered in VStreamMux.relays,
-// each pointing at its peer leg.
+// relayKey identifies one leg of a bridged stream. Both legs are in VStreamMux.relays,
+// pointing at each other.
 type relayKey struct {
 	tp       uuid.UUID
 	streamID uint64
@@ -94,9 +91,8 @@ func (m *VStreamMux) closeRelaysAfterFailure(in, out relayKey, cause error) {
 	}
 }
 
-// forwardRelayFrame emits a base-format DATA/FIN frame to the peer leg. The
-// senderPK field is set to this relay's local PK (it is ignored by the
-// receiver for DATA/FIN, which key on streamID alone).
+// forwardRelayFrame sends DATA or FIN to the peer leg. senderPK is ours, as receivers key on
+// streamID alone.
 func (m *VStreamMux) forwardRelayFrame(peer relayKey, flags byte, data []byte) error {
 	tp, err := m.tm.GetTransportByID(peer.tp)
 	if err != nil {
@@ -116,9 +112,8 @@ func (m *VStreamMux) forwardRelayFrame(peer relayKey, flags byte, data []byte) e
 	return nil
 }
 
-// handleRelaySyn processes an inbound SYN carrying the Relay flag: it verifies
-// the originator's signature, then either terminates locally (this visor is
-// the destination) or forwards to a directly-connected destination peer.
+// handleRelaySyn verifies a relay SYN, then terminates it here or forwards it to a directly
+// connected destination.
 func (m *VStreamMux) handleRelaySyn(mt *ManagedTransport, wireID uint64, senderPK cipher.PubKey, flags byte, payload []byte) {
 	if len(payload) < vstreamRelaySynHeaderSize {
 		m.log.Warn("vstream relay: short relay SYN; dropping")
@@ -130,9 +125,7 @@ func (m *VStreamMux) handleRelaySyn(mt *ManagedTransport, wireID uint64, senderP
 	var sig cipher.Sig
 	copy(sig[:], payload[83:vstreamRelaySynHeaderSize])
 
-	// The originator (senderPK) must have signed (originID||senderPK||dstPK),
-	// so a relay can't be tricked into forwarding a spoofed source and the
-	// destination can attribute the stream to the real origin.
+	// The originator must have signed (originID||senderPK||dstPK), so a source cannot be spoofed.
 	if err := cipher.VerifyPubKeySignedPayload(senderPK, sig, relaySigPayload(originID, senderPK, dstPK)); err != nil {
 		m.log.WithError(err).Warn("vstream relay: bad SYN signature; dropping")
 		return
@@ -163,9 +156,7 @@ func (m *VStreamMux) handleRelaySyn(mt *ManagedTransport, wireID uint64, senderP
 		return
 	}
 
-	// 1-hop guard: never re-forward an already-relayed SYN (mirrors dmsg's
-	// ss.isPeer). Combined with "forward only to a directly-connected dst",
-	// this bounds a relayed stream to a single relay hop.
+	// Never re-forward a relayed SYN, which limits relaying to one hop.
 	if flags&VStreamFlagRelayed != 0 {
 		m.log.Warn("vstream relay: refusing to re-forward already-relayed SYN (1-hop)")
 		m.refuseRelaySyn(mt, wireID)
@@ -188,9 +179,7 @@ func (m *VStreamMux) handleRelaySyn(mt *ManagedTransport, wireID uint64, senderP
 	outKey := relayKey{tp: outTp.Entry.ID, streamID: outID}
 	m.registerRelayLeg(inKey, outKey)
 
-	// Forward the SYN with the origin's PK + signature preserved and the
-	// Relayed flag set; streamID is remapped to a fresh local id (outID) so
-	// ids from different inbound transports can't collide on the outbound.
+	// Keep the origin's PK and signature, set Relayed and remap streamID so ids cannot collide.
 	if err := m.sendRelaySyn(outTp, outID, senderPK, dstPK, originID, sig, true); err != nil {
 		m.log.WithError(err).Warn("vstream relay: forward SYN failed")
 		m.teardownRelayLeg(inKey, outKey)
@@ -202,10 +191,8 @@ func (m *VStreamMux) handleRelaySyn(mt *ManagedTransport, wireID uint64, senderP
 		Debug("vstream relay: bridging stream")
 }
 
-// DialThroughRelay opens a virtual stream to dstPK via a relay visor
-// (relayPK) that this node has a direct transport to. The SYN is signed so
-// the relay and the destination can verify the origin, and the stream is
-// encrypted end to end with dstPK before it is returned.
+// DialThroughRelay opens a stream to dstPK via relayPK, with a signed SYN, and encrypts it
+// end to end before returning.
 func (m *VStreamMux) DialThroughRelay(relayPK, dstPK cipher.PubKey, appName string) (*VStream, error) {
 	relayTp := m.findDirectTransport(relayPK)
 	if relayTp == nil {
@@ -311,9 +298,8 @@ func (m *VStreamMux) refuseRelaySyn(mt *ManagedTransport, wireID uint64) {
 // the skynet handshake timeout the callers already apply.
 var relayE2ETimeout = 8 * time.Second
 
-// secure runs a Noise KK handshake with the ML-KEM hybrid over a relayed
-// stream, so the relay that splices it sees only ciphertext. Both static keys
-// are known: the origin signed the SYN, and it named the destination.
+// secure runs a Noise KK handshake with ML-KEM over a relayed stream, so the relay sees only
+// ciphertext.
 func (s *VStream) secure(initiator bool) error {
 	ns, err := noise.KKAndSecp256k1(noise.Config{
 		LocalPK:   s.mux.localPK(),
@@ -334,9 +320,8 @@ func (s *VStream) secure(initiator bool) error {
 	return nil
 }
 
-// rawVStream is a stream's unencrypted frames as a net.Conn, the carrier for
-// its Noise session. A deadline that has passed closes the stream, which is
-// how a timed-out handshake unblocks.
+// rawVStream is a stream's raw frames as a net.Conn for Noise. A passed deadline closes the
+// stream, unblocking the handshake.
 type rawVStream struct{ s *VStream }
 
 func (c rawVStream) Read(p []byte) (int, error)  { return c.s.readRaw(p) }

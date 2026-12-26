@@ -1,10 +1,4 @@
-// route_setup_fallback_test.go — covers the cascade -> classic (legacy)
-// setup-node fallback plumbing. When a cascade-installed route fails its
-// data-plane handshake (the fingerprint of a destination that does not trust
-// cascade route setup), DialRoutes flips WithForceLegacyRouteSetup on the dial
-// context for the remaining attempts so the RouteGroupDialer uses the classic
-// trusted-setup-node path the destination accepts. These tests lock the
-// context plumbing and the dialer's cascade-vs-classic decision.
+// Tests the cascade to classic setup-node fallback after a failed data-plane handshake.
 package router
 
 import (

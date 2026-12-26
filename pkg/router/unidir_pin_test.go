@@ -1,9 +1,7 @@
 // Package router pkg/router/unidir_pin_test.go c2-net-routing
 //
-// Tests for the MANUAL direction pin on the unidirectional mux: the operator
-// pins which leg class (direct vs multihop) carries each data direction, the
-// flip controller goes dormant while pinned, and the pin is coordinated with
-// the peer via routing.DirectionPacket.
+// Tests for the manual direction pin. The flip controller is dormant while pinned, and the
+// pin is sent to the peer in a routing.DirectionPacket.
 package router
 
 import (
@@ -13,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestDirectionPinHoldsAgainstFlipPressure proves a pin forces the mapping and
-// holds it against sustained flipStep pressure that would otherwise flip (or
-// revert) the controller — the controller is dormant while pinned.
+// TestDirectionPinHoldsAgainstFlipPressure checks that a pin holds the mapping against
+// sustained flipStep pressure.
 func TestDirectionPinHoldsAgainstFlipPressure(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("pin-test")
 	dst := pkFromHex(t, "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36")
@@ -60,9 +57,8 @@ func TestDirectionPinHoldsAgainstFlipPressure(t *testing.T) {
 	}
 }
 
-// TestDirectionPinReleaseResumesController proves mode auto hands control back:
-// the mapping stays where the pin put it, and the controller — with clean
-// hysteresis counters — re-flips only after its usual consecutive-tick vote.
+// TestDirectionPinReleaseResumesController checks that auto keeps the mapping and the
+// controller re-flips only after its usual consecutive-tick vote.
 func TestDirectionPinReleaseResumesController(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("pin-test")
 	dst := pkFromHex(t, "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36")
@@ -98,9 +94,8 @@ func TestDirectionPinReleaseResumesController(t *testing.T) {
 	}
 }
 
-// TestHandleDirectionPacketAppliesAndReleases proves the RECEIVER mirrors a
-// peer's pin (so its controller doesn't fight the sender's) and that mode auto
-// releases it. A non-directional group ignores the packet.
+// TestHandleDirectionPacketAppliesAndReleases checks that the receiver mirrors and releases
+// a peer's pin, and a non-directional group ignores it.
 func TestHandleDirectionPacketAppliesAndReleases(t *testing.T) {
 	rg, _ := createCapturingMuxRouteGroup(t)
 	rg.mux.setDirectional(true, rg.desc.DstPK(), rg.desc.SrcPK())
@@ -132,10 +127,8 @@ func TestHandleDirectionPacketAppliesAndReleases(t *testing.T) {
 	}
 }
 
-// TestSetDirectionPinWireAndGating proves SetDirectionPin errors on a
-// non-directional group (and on a garbage mode), applies the pin locally on a
-// directional one, and signals the peer with a DirectionPacket on the PRIMARY
-// leg (leg 0 — the one leg that is never standby).
+// TestSetDirectionPinWireAndGating checks errors on bad input, local apply, and a
+// DirectionPacket on leg 0, which is never standby.
 func TestSetDirectionPinWireAndGating(t *testing.T) {
 	// Non-directional: refused.
 	rgSym, _ := createCapturingMuxRouteGroup(t)

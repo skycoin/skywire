@@ -79,11 +79,8 @@ func (gw *TransportGateway) RemoveTransport(req UUIDRequest, res *BoolResponse) 
 	return nil
 }
 
-// GetTransports returns all transports of this node regardless of label
-// (skycoin, automatic, user). User-labeled transports are included so the
-// setup node's view of the visor matches the discovery/DHT view, but
-// RemoveTransport still rejects user-labeled transports so the setup
-// node cannot delete entries a local operator created manually.
+// GetTransports returns all transports, user-labeled included to match discovery. The setup
+// node still cannot remove those.
 func (gw *TransportGateway) GetTransports(_ struct{}, res *[]TransportResponse) error {
 	tps := gw.tm.GetTransportsByLabels(transport.LabelSkycoin, transport.LabelAutomatic, transport.LabelUser)
 	for _, tp := range tps {

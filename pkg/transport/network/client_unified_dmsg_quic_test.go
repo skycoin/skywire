@@ -19,10 +19,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyquic"
 )
 
-// TestSetDmsgQUICServer is the folded dmsg server's QUIC path: a dmsg client,
-// offering only the dmsg ALPN as real clients do, dials the visor's shared
-// transport socket — which squicr also listens on — and ends up with a dmsg
-// session on the server, authenticated by its client certificate.
+// TestSetDmsgQUICServer checks that a dmsg client dialing the shared transport socket gets a
+// session, authenticated by its client cert.
 func TestSetDmsgQUICServer(t *testing.T) {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)

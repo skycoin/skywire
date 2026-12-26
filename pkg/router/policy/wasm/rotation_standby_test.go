@@ -4,10 +4,8 @@ package wasm
 
 import "testing"
 
-// TestRotationFromWireCarriesStandby pins that a policy's on_tick can drive the
-// warm-standby primitive: the demote/promote leg lists survive the wasm wire →
-// policy.RotationAction conversion (which the router then applies via
-// setLegStandby, no teardown). See docs/warm_standby_legs_rfc.md.
+// TestRotationFromWireCarriesStandby checks demote and promote lists survive the wasm wire.
+// See docs/warm_standby_legs_rfc.md.
 func TestRotationFromWireCarriesStandby(t *testing.T) {
 	got := rotationFromWire(RotationActionWire{
 		DemoteToStandby:    []int{2},

@@ -21,43 +21,19 @@ import (
 
 var json = fastjson.JSON
 
-// Entry cache bounds. 2048 entries easily covers the hot-key working
-// set (dmsg servers + active visors) at ~200KB. 5s TTL is short enough
-// that changes to a visor's DelegatedServers list propagate promptly
-// yet long enough to absorb the repeated lookups that dominate read
-// traffic. Writes invalidate proactively so TTL is a ceiling on
-// staleness, not the normal case.
+// Entry cache bounds. 2048 entries cover the hot keys, and writes invalidate, so the 5s TTL
+// is only a ceiling on staleness.
 const (
 	entryCacheSize = 2048
 	entryCacheTTL  = 5 * time.Second
 )
 
-// serverEntryStaleAfter bounds how long a dmsg-server entry may go without
-// a server-side re-registration before the discovery stops offering it.
-//
-// A server re-registers at least every dmsg.DefaultUpdateInterval, so three
-// intervals is a comfortable margin over normal jitter. The bound exists
-// because key existence alone stopped being proof of liveness once one key
-// could hold both a Client and a Server section (#4787): a visor's client
-// half keeps the shared Redis key (and its TTL) alive — over HTTP, and over
-// the equal-sequence registration-over-CXO heartbeat, which rewrites the
-// STORED entry — long after the in-process dmsg server behind the Server
-// section has stopped listening. The entry then sits in discovery
-// advertising a reachable address and ~1200 free sessions, clients keep
-// picking it as a delegated server, and every dial to anything homed on it
-// fails with "cannot connect to delegated server" (dmsg error 202).
-// Observed in production: four folded visors whose dmsg listeners were down
-// stayed in the server set for 13-22 minutes with a frozen sequence,
-// which took the deployment services homed on them off the network.
-//
-// Staleness is judged on Entry.Timestamp, the registration instant. Only
-// the SERVER role is withdrawn: the key is left in place, so the visor
-// stays dialable as a client.
+// serverEntryStaleAfter withdraws the server role when unrefreshed, since a dual entry's
+// client half keeps the key alive (#4787). The key stays for client dials.
 const serverEntryStaleAfter = 3 * dmsg.DefaultUpdateInterval
 
-// serverEntryIsStale reports whether entry's registration is too old for it
-// to still be offered as a dmsg server. A zero timestamp (entries written
-// before timestamps were recorded) is never treated as stale.
+// serverEntryIsStale reports whether entry is too old to offer as a server. A zero
+// timestamp is never stale.
 func serverEntryIsStale(entry *disc.Entry, now time.Time) bool {
 	if entry == nil || entry.Server == nil || entry.Timestamp == 0 {
 		return false
@@ -65,19 +41,12 @@ func serverEntryIsStale(entry *disc.Entry, now time.Time) bool {
 	return now.Sub(entryRegisteredAt(entry.Timestamp)) > serverEntryStaleAfter
 }
 
-// secondsTimestampCeiling separates the two units Entry.Timestamp is written
-// in. Anything below it cannot be a nanosecond timestamp of a real date (1e12
-// ns is 16 minutes past the epoch) and is therefore seconds; anything above it
-// cannot be seconds (1e12 s is the year 33658).
+// secondsTimestampCeiling splits the two Timestamp units. Below it a value is seconds and
+// above it nanoseconds.
 const secondsTimestampCeiling = 1e12
 
-// entryRegisteredAt interprets Entry.Timestamp, which is written in two
-// different units in this codebase: disc.PutEntry stamps UnixNano (what every
-// production entry carries), while several entry constructors and tests use
-// Unix seconds. Guessing wrong by a factor of a billion is not a rounding
-// error — reading a seconds value as nanoseconds dates the entry to 1970, so
-// a live server would be judged stale and silently withdrawn from discovery
-// forever. Accept both rather than trusting one.
+// entryRegisteredAt reads Timestamp as UnixNano or Unix seconds, since a wrong guess dates
+// it to 1970 and withdraws a live server.
 func entryRegisteredAt(ts int64) time.Time {
 	if ts > 0 && ts < secondsTimestampCeiling {
 		return time.Unix(ts, 0)
@@ -150,25 +119,8 @@ func (r *redisStore) SetEntry(ctx context.Context, entry *disc.Entry, timeout ti
 		return disc.ErrUnexpected
 	}
 
-	// A server-ONLY entry expires fast: a dmsg server re-registers every
-	// update interval, so two of them is generous, and letting a dead one
-	// linger is how clients end up dialing a delegated server that is gone.
-	//
-	// A DUAL entry — one key carrying both halves, which is what folding a
-	// dmsg server into its visor produces (#4787) — must NOT take that TTL.
-	// It is the same Redis key, so the two-minute expiry applied to the
-	// visor's CLIENT registration too, dropping it from sixty minutes to
-	// two: a thirtyfold cut in how long that visor tolerates a gap in its
-	// own re-registration. Any hiccup longer than two minutes and it
-	// vanishes from discovery outright — not merely unavailable as a
-	// server, but unresolvable as a client, which is the harder failure and
-	// the one its peers feel.
-	//
-	// The short TTL is no longer what retires a dead server anyway. #4797
-	// judges server liveness from the registration timestamp and withdraws a
-	// stale one from the servers set whether or not its key still exists. So
-	// a dual entry keeping the client TTL loses nothing: its server half is
-	// still withdrawn promptly, and its client half survives a hiccup.
+	// Only server-only entries expire fast. A dual entry (#4787) keeps the client TTL, and
+	// #4797 withdraws its stale server half by timestamp.
 	if entry.Server != nil && entry.Client == nil {
 		timeout = dmsg.DefaultUpdateInterval * 2
 	}
@@ -177,16 +129,8 @@ func (r *redisStore) SetEntry(ctx context.Context, entry *disc.Entry, timeout ti
 		log.WithError(err).Errorf("Failed to set entry in redis")
 		return disc.ErrUnexpected
 	}
-	// Store the just-written entry in the cache. Previously this was
-	// cache.invalidate, which forced the next reader to round-trip
-	// Redis to refill the slot — pathological for hot PKs (dmsg-servers
-	// repost on every session count change at 5-15 Hz; their entry is
-	// also among the most-queried keys, so each post dropped the next
-	// hundred-or-so reads through to Redis). Since SetEntry has the
-	// canonical post-write value in hand and has just confirmed Redis
-	// accepted it, populating the cache directly is both correct and
-	// drastically more efficient. The cache TTL still bounds staleness
-	// for the case where a Redis-side TTL silently expires the key.
+	// Cache the written entry instead of invalidating, or hot keys like dmsg servers send many
+	// reads to Redis after every post.
 	r.cache.set(entry.Static, entry)
 
 	if entry.Server != nil {
@@ -351,14 +295,8 @@ func (r *redisStore) CountEntries(ctx context.Context) (int64, int64, error) {
 	return numberOfServers, numberOfClients, nil
 }
 
-// RemoveOldServerEntries implements Storer RemoveOldServerEntries for redisdb.
-//
-// Two things retire a server: its key is gone (expired via TTL), or its
-// registration has gone stale while the key lives on because the same key
-// also carries a Client section that keeps being refreshed (see
-// serverEntryStaleAfter). In both cases the PK leaves the "servers" set so
-// it is no longer selected as a delegated server. The key itself is left
-// alone — the visor behind it stays reachable as a client.
+// RemoveOldServerEntries drops servers from the "servers" set if the key expired or
+// registration is stale. The key is kept so the visor stays a client.
 func (r *redisStore) RemoveOldServerEntries(ctx context.Context) error {
 	servers, err := r.client.SMembers(ctx, "servers").Result()
 	if err != nil {
@@ -391,11 +329,8 @@ func (r *redisStore) RemoveOldServerEntries(ctx context.Context) error {
 	return nil
 }
 
-// RemoveStaleClientEntries scans the "clients" set and:
-// - removes members whose Redis key no longer exists (expired via TTL)
-// - applies defaultTTL to keys that have no expiration (pre-TTL legacy data)
-// This is called periodically from RunBackgroundTasks to clean up entries
-// that were written before the TTL feature was deployed.
+// RemoveStaleClientEntries drops "clients" members with no key and sets defaultTTL on keys
+// without expiry. RunBackgroundTasks calls it periodically.
 func (r *redisStore) RemoveStaleClientEntries(ctx context.Context, defaultTTL time.Duration) (removed, ttlSet int, err error) {
 	clients, err := r.client.SUnion(ctx, "clients", "visorClients").Result()
 	if err != nil {
@@ -474,9 +409,7 @@ func (r *redisStore) AllClientEntries(ctx context.Context) ([]*disc.Entry, error
 	return entries, nil
 }
 
-/*
-	<<< Integrated uptime tracking >>>
-*/
+// Integrated uptime tracking.
 
 const (
 	uptimeHistoryDays        = 7
@@ -633,13 +566,8 @@ func (r *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 func (r *redisStore) GetDailyTimeline(ctx context.Context, pkHex string, now time.Time) map[string]string {
 	timelines := make(map[string]string)
 
-	// Fetch every history day's timeline bitmap in ONE MGET, then read the bits
-	// locally, instead of uptimeHistoryDays × timelineSlots (288) individual
-	// GETBIT commands. Each timeline is a Redis string bitmap (written with
-	// SETBIT); GET/MGET returns the raw bytes and we extract the 288 bits in Go.
-	// For the full network (~1375 visors × 7 days) the old path issued ~2.7M
-	// GETBIT ops across ~9.6k pipeline round-trips and made GET /uptimes?v=v3
-	// hang past 60s; this collapses it to one MGET per visor.
+	// Read each day's bitmap in one MGET and extract bits in Go, since per-slot GETBIT made
+	// /uptimes?v=v3 hang past 60s.
 	keys := make([]string, uptimeHistoryDays)
 	dates := make([]string, uptimeHistoryDays)
 	for i := range uptimeHistoryDays {

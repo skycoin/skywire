@@ -1,25 +1,7 @@
 // Package dmsgscp pkg/dmsg/dmsgscp/protocol.go c3-net-dmsg
-// header parsing + serialization, plus the tiny ack helpers that
-// drive the framing. The protocol mirrors OpenSSH's scp on-wire
-// format — a single header line per record, a single ack byte after
-// every header and every payload, and an in-band error prefix
-// (\x01 warning, \x02 fatal) for human-readable failures.
 //
-// We only implement records the dmsgscp Host/Client actually use:
-//
-//	C<octal-mode> <size> <name>\n  - file record (followed by `size`
-//	                                 bytes of payload + ack)
-//	D<octal-mode> 0 <dirname>\n    - start of recursion (rejected)
-//	E\n                            - end of recursion (rejected)
-//
-// Folders are copied file by file: list.go names the files, and each is a
-// transfer of its own.
-//
-// Path safety: the parser rejects any `..` component, absolute
-// paths, embedded NUL/newline, and names beyond MaxNameLen — these
-// are all explicit traversal/DoS guards rather than passive checks.
-// Callers still resolve the final path against the host's rootDir
-// via ResolveSafePath before touching the filesystem.
+// Header parsing and ack helpers for an scp-like protocol. D and E records are rejected, and
+// callers must still run paths through ResolveSafePath.
 package dmsgscp
 
 import (
@@ -55,9 +37,7 @@ type Header struct {
 	Name string      // basename, validated against traversal
 }
 
-// Sentinel parser errors. Callers can use errors.Is to react to a
-// specific failure mode (e.g. send a fatal-prefix line on the wire
-// after ErrPathTraversal).
+// Sentinel parser errors, for use with errors.Is.
 var (
 	// ErrShortHeader signals a header line shorter than the minimum
 	// valid form (`C0 0 x`).
@@ -83,26 +63,13 @@ var (
 	ErrDirNotSupported = errors.New("dmsgscp: directory transfer not implemented in v1")
 )
 
-// ReadHeader reads one header record from r. It consumes up to (and
-// including) the trailing newline. ErrHeaderTooLong is returned if
-// the line would exceed MaxHeaderLen — the caller should treat that
-// as fatal and abort the stream.
-//
-// io.EOF is returned verbatim when the peer cleanly closes before
-// sending a header — callers distinguish "no more records" from a
-// malformed record by checking for io.EOF.
+// ReadHeader reads one header line. ErrHeaderTooLong should abort the stream, and io.EOF
+// means the peer closed cleanly with no more records.
 func ReadHeader(r *bufio.Reader) (Header, error) {
-	// ReadSlice rather than ReadString so we can enforce the cap
-	// before allocating a string. bufio.Reader.ReadSlice returns
-	// bufio.ErrBufferFull if the line exceeds the buffer; we size
-	// the buffer at the call site (NewReader uses 4 KiB default,
-	// well above MaxHeaderLen) so the cap path triggers via our
-	// own length check first.
+	// ReadSlice enforces the cap before a string is allocated.
 	line, err := r.ReadSlice('\n')
 	if err != nil {
-		// A line longer than the buffer surfaces as
-		// bufio.ErrBufferFull — translate to our cap error so
-		// callers get a consistent classification.
+		// Report an overflowing line as our cap error.
 		if errors.Is(err, bufio.ErrBufferFull) {
 			return Header{}, ErrHeaderTooLong
 		}
@@ -138,10 +105,7 @@ func ReadHeader(r *bufio.Reader) (Header, error) {
 // parseFileOrDir parses the body of a C or D record — the part
 // AFTER the leading type byte. Format: `<octal-mode> <size> <name>`.
 func parseFileOrDir(typ RecordType, body []byte) (Header, error) {
-	// SplitN(3) so a name containing spaces — which scp wire format
-	// does allow — survives intact. Real scp uses a single space
-	// between the fixed fields and the name; the name itself can
-	// contain spaces.
+	// SplitN(3) keeps names that contain spaces, which scp allows.
 	parts := strings.SplitN(string(body), " ", 3)
 	if len(parts) != 3 {
 		return Header{}, ErrShortHeader
@@ -176,18 +140,14 @@ func parseFileOrDir(typ RecordType, body []byte) (Header, error) {
 
 	return Header{
 		Type: typ,
-		// FileMode masks to the permission bits — we deliberately
-		// drop setuid/setgid/sticky from incoming records; the host
-		// applies an additional umask when creating the file.
+		// Drop setuid, setgid and sticky bits from incoming records.
 		Mode: os.FileMode(mode64) & os.ModePerm,
 		Size: size,
 		Name: name,
 	}, nil
 }
 
-// validateName enforces the path-safety rules on a header name.
-// Returns one of the sentinel errors so callers can switch on the
-// failure mode if needed.
+// validateName enforces the path safety rules on a header name and returns a sentinel error.
 func validateName(name string) error {
 	if name == "" {
 		return ErrEmptyName
@@ -212,15 +172,11 @@ func validatePath(name string) error {
 			return ErrNameTooLong
 		}
 	}
-	// NUL and newline aren't legal in unix filenames anyway and
-	// would let a peer smuggle extra header lines or terminate
-	// strings early in C-string-based downstream code.
+	// NUL and newline would let a peer add header lines or truncate strings downstream.
 	if strings.ContainsAny(name, "\x00\n\r") {
 		return ErrInvalidName
 	}
-	// Absolute paths and any `..` component must be rejected
-	// regardless of OS — the host serves a chroot-style rootDir
-	// and the wire format never describes paths above it.
+	// Reject absolute paths and `..` on every OS, as nothing above rootDir may be named.
 	if filepath.IsAbs(name) || strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) {
 		return ErrPathTraversal
 	}
@@ -260,16 +216,8 @@ func WriteAck(w io.Writer) error {
 	return err
 }
 
-// ReadAck reads a single byte from the peer and returns:
-//
-//	(nil, nil)              on a clean ack (\x00)
-//	(warnMsg, nil)          on a warning line (\x01 + msg + \n) — the
-//	                        caller may continue but should surface
-//	                        the message
-//	(fatalMsg, errFatal)    on a fatal line (\x02 + msg + \n) — the
-//	                        caller must abort
-//
-// On I/O error it returns (nil, err).
+// ReadAck reads one ack byte. A warning line returns its text with nil error, a fatal line an
+// error, and an I/O failure (nil, err).
 func ReadAck(r *bufio.Reader) ([]byte, error) {
 	b, err := r.ReadByte()
 	if err != nil {
@@ -279,10 +227,7 @@ func ReadAck(r *bufio.Reader) ([]byte, error) {
 	case AckByte:
 		return nil, nil
 	case WarnPrefix, FatalPrefix:
-		// Read the rest of the line (up to and including \n).
-		// ReadSlice is bounded by the buffer size; we accept any
-		// length here because the peer is reporting an error and
-		// truncating its message would obscure debugging.
+		// Accept a line of any length, as truncating the peer's error would hinder debugging.
 		line, lerr := r.ReadBytes('\n')
 		// Strip trailing newline for cleaner display.
 		line = trimTrailingNewline(line)
@@ -296,9 +241,7 @@ func ReadAck(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
-// FatalError wraps a fatal-prefix message from the peer. ReadAck
-// returns one as its error so callers using errors.As can extract
-// the original text.
+// FatalError wraps a fatal message from the peer, so errors.As can extract its text.
 type FatalError struct {
 	Msg string
 }
@@ -317,9 +260,7 @@ func WriteFatal(w io.Writer, msg string) error {
 	return err
 }
 
-// WriteWarn writes a warning-prefix error line to the peer.
-// Format: \x01<msg>\n. The peer is expected to surface this but
-// continue.
+// WriteWarn writes a warning line, \x01<msg>\n, after which the peer may continue.
 func WriteWarn(w io.Writer, msg string) error {
 	clean := strings.ReplaceAll(msg, "\n", " ")
 	clean = strings.ReplaceAll(clean, "\r", " ")
@@ -327,12 +268,8 @@ func WriteWarn(w io.Writer, msg string) error {
 	return err
 }
 
-// ResolveSafePath joins rootDir with a wire-provided name and
-// verifies the result stays under rootDir after symlink-unaware
-// cleaning. Callers must NOT pass the result to filepath.EvalSymlinks
-// before using it for I/O — the guard is purely structural.
-//
-// Returns the cleaned absolute path or ErrPathTraversal.
+// ResolveSafePath joins rootDir and name, or returns ErrPathTraversal. The check is purely
+// structural, so callers must not run EvalSymlinks on the result before I/O.
 func ResolveSafePath(rootDir, name string) (string, error) {
 	if err := validatePath(name); err != nil {
 		return "", err
@@ -343,11 +280,7 @@ func ResolveSafePath(rootDir, name string) (string, error) {
 	}
 	joined := filepath.Join(absRoot, name)
 	cleaned := filepath.Clean(joined)
-	// On case-insensitive filesystems this prefix check is still
-	// correct because filepath.Clean preserves the original case
-	// and absRoot derives from the same source. The trailing
-	// separator on absRoot prevents a "/root-evil" path from
-	// passing the HasPrefix("/root") check.
+	// The trailing separator stops "/root-evil" passing a "/root" prefix check.
 	rootWithSep := absRoot
 	if !strings.HasSuffix(rootWithSep, string(filepath.Separator)) {
 		rootWithSep += string(filepath.Separator)

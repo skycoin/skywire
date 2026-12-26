@@ -1,16 +1,7 @@
 // Package router pkg/router/cascade_ack_registry.go c2-net-routing
 //
-// ackRegistry is the shared correlation table that maps a cascade
-// sessionID to the goroutine waiting for that session's CascadeAck.
-//
-// It is shared between the CascadeHandler (which receives ACK packets off
-// the transport manager's single cascade-handler slot and dispatches them)
-// and any CascadeBuilder that injects cascades on the same visor. On the
-// SOURCE visor, the source-side CascadeBuilder sends reserve/install
-// cascades down the route's transports, but the ACKs come back on those
-// same transports and are delivered to the visor's one registered cascade
-// handler. Sharing this registry lets the handler hand those ACKs to the
-// waiting builder instead of needing a second handler slot.
+// ackRegistry maps a cascade sessionID to its waiter. The handler and builders share it,
+// because a visor has only one cascade handler slot to receive ACKs.
 package router
 
 import (

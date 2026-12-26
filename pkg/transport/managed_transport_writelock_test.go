@@ -32,10 +32,8 @@ func (t *gatedWriteTransport) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// WritePacket used to hold transportMx for the whole underlying write, and
-// readPacket takes that same mutex on every read (through getTransport), so on
-// a routed path every read serialized behind every in-flight write. A packet
-// arriving while a write is parked must still reach the router.
+// A packet arriving while a write is parked must still reach the router, so reads must not
+// wait on writes.
 func TestSlowWriteDoesNotBlockRead(t *testing.T) {
 	tm := newTestManager(t)
 	remote := mustPK(t)
@@ -57,9 +55,8 @@ func TestSlowWriteDoesNotBlockRead(t *testing.T) {
 	mt.setTransport(conn)
 	tm.InjectTransportForTest(mt)
 
-	// A write that will not finish until the gate is released. Started before
-	// Serve so the read loop reaches getTransport with the write in flight —
-	// exactly the ordering the old lock lost.
+	// The write is gated and started before Serve, so the read loop calls getTransport while it
+	// is in flight.
 	out, err := routing.MakeDataPacket(routing.RouteID(1), []byte("parked write"))
 	require.NoError(t, err)
 	wdone := make(chan error, 1)
@@ -151,15 +148,8 @@ func (t *interleaveCheckTransport) LocalRawAddr() net.Addr           { return &n
 func (t *interleaveCheckTransport) RemoteRawAddr() net.Addr          { return &net.TCPAddr{} }
 func (t *interleaveCheckTransport) Network() types.Type              { return types.STCPR }
 
-// The write slot's acquisition is ctx-aware, and a caller's deadline is
-// charged to the conn.
-//
-// The deadline used to be set only AFTER the slot was won ("time spent waiting
-// for another writer is not charged against this write"), and the wait itself
-// was a plain mutex, so a caller behind a writer parked on a wedged conn had
-// no way out short of that writer's own one-minute deadline. That is how a
-// single stuck transit peer parked the router's inbound packet loop on
-// 2026-09-18. A caller that says how long it will wait now gets exactly that.
+// Waiting for the write slot honors the caller's deadline, so a writer on a wedged conn
+// cannot stall others such as the router's inbound loop.
 func TestWriteWaiterGivesUpOnItsOwnDeadline(t *testing.T) {
 	tm := newTestManager(t)
 	remote := mustPK(t)
@@ -206,9 +196,7 @@ func TestWriteWaiterGivesUpOnItsOwnDeadline(t *testing.T) {
 	mt.close()
 }
 
-// A caller's deadline is the one charged to the conn when it is the shorter of
-// the two: writeDeadline never hands out more time than the caller asked for,
-// and never more than the transport's own ceiling.
+// writeDeadline takes the shorter of the caller's deadline and the transport ceiling.
 func TestWriteDeadlineTakesTheSmaller(t *testing.T) {
 	require.WithinDuration(t, time.Now().Add(writeTimeout), writeDeadline(context.Background()), time.Second)
 

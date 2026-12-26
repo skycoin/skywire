@@ -16,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A stream through a server whose clients reach it over QUIC survives a
-// response that takes longer than HandshakeTimeout. The server's bridge kept
-// the request-read deadline on QUIC legs, so a CPU profile requested over
-// dmsg was cut at 5 seconds.
+// TestBridgeOverQUICOutlivesHandshakeTimeout checks that a QUIC-bridged stream survives a
+// response slower than HandshakeTimeout, such as a CPU profile.
 func TestBridgeOverQUICOutlivesHandshakeTimeout(t *testing.T) {
 	dc := disc.NewMock(0)
 	pkSrv, skSrv := GenKeyPair(t, "idle_server")

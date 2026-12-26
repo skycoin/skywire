@@ -28,10 +28,8 @@ type Listener struct {
 	done     chan struct{}
 	once     sync.Once
 
-	// onInbound, when non-nil, is called each time a remote-initiated stream is
-	// successfully queued for Accept. It is the client's evidence that the dmsg
-	// server is still forwarding inbound streams to us — see
-	// EntityCommon.markInbound. Called with l.mx held, so it must not block.
+	// onInbound, when set, is called for each queued inbound stream (see markInbound). l.mx is
+	// held, so it must not block.
 	onInbound func()
 
 	// traffic is the owning client's per-port counters (traffic.go).
@@ -74,10 +72,8 @@ func (l *Listener) introduceStream(tp *Stream) error {
 
 	select {
 	case l.accept <- tp:
-		// A remote peer just reached us through the dmsg server, which is exactly
-		// what a self-probe dial sets out to prove — with a real remote instead of
-		// ourselves. Recording it lets the visor's self-probe stay quiet while
-		// there is live evidence of reachability.
+		// A real remote reached us through the server, so record it and the self-probe can stay
+		// quiet.
 		if l.onInbound != nil {
 			l.onInbound()
 		}

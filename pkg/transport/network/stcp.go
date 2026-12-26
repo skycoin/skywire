@@ -13,10 +13,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// STCPConfig is the wire-format type for Skywire-TCP configuration.
-// Aliased from pkg/transport/network/spec so existing callers
-// writing `network.STCPConfig{...}` keep compiling, while the
-// canonical (WASM-clean) definition lives in the spec leaf package.
+// STCPConfig is aliased from the WASM-clean leaf package spec, so existing callers still
+// compile.
 type STCPConfig = spec.STCPConfig
 
 type stcpClient struct {

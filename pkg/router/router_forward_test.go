@@ -1,7 +1,6 @@
 // Package router pkg/router/router_forward_test.go c2-net-routing
 //
-// The regression test for the all-paths blackout of 2026-09-18: a transit peer
-// that stops draining must cost its own frames and nothing else.
+// Regression test that a transit peer that stops draining costs only its own frames.
 package router
 
 import (
@@ -22,11 +21,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// wedgedLeg is an emulated transport whose peer never drains: one frame fits
-// in the egress queue and the link serves it at a byte per second, so every
-// following write parks until its deadline. That is the live shape — a peer
-// whose socket buffer is full — and NOT emu's Cut(), which accepts writes and
-// black-holes them (a cut link would never have stalled anything).
+// wedgedLeg is a transport whose peer never drains, so writes park. emu's Cut() would accept
+// and drop them instead.
 func wedgedLeg(t *testing.T, name string) (near network.Transport) {
 	t.Helper()
 	lpk, _ := cipher.GenerateKeyPair()
@@ -78,18 +74,8 @@ func injectTransport(t *testing.T, tm *transport.Manager, conn network.Transport
 	tm.InjectTransportForTest(mt)
 }
 
-// TestTransitWriteDoesNotBlockTheServeLoop is the reproduction.
-//
-// Live on 2026-09-18 the visor's single inbound packet loop sat in
-// managed_transport.writeTo for a TRANSIT peer (a stranger routing through
-// us) with a context that never cancels and a one-minute deadline, and every
-// transport on the visor logged "Dropping packet: readCh full for 30s" while
-// it did. handleTransportPacket IS that loop's body, so the assertion is
-// simply that it keeps returning: the packets for a second, healthy route are
-// delivered while the first route's next hop is wedged.
-//
-// Before the fix this test does not fail, it HANGS — the first transit frame
-// parks for the transport's whole write deadline.
+// TestTransitWriteDoesNotBlockTheServeLoop checks handleTransportPacket keeps returning while
+// one next hop is stuck. Without the fix it hangs.
 func TestTransitWriteDoesNotBlockTheServeLoop(t *testing.T) {
 	t.Cleanup(rs.Reset)
 	require.NoError(t, rs.Set(rs.ForwardWriteTimeout.Name(), "200ms"))
@@ -132,10 +118,7 @@ func TestTransitWriteDoesNotBlockTheServeLoop(t *testing.T) {
 	}
 	elapsed := time.Since(start)
 
-	// The whole interleaved run must cost far less than ONE old synchronous
-	// write to a wedged peer (writeTimeout, 1 minute) — and in practice less
-	// than one forward.write_timeout, since the loop never waits on the write
-	// at all.
+	// The run must take far less than one synchronous write to a stuck peer.
 	require.Less(t, elapsed, 5*time.Second,
 		"the serve loop was parked by a transit peer that stopped draining")
 	require.Equal(t, rounds, drainDatagrams(dg),
@@ -179,10 +162,7 @@ func drainDatagrams(dg *DatagramRouteGroup) int {
 // the write moved to a goroutine, it did not become lossy or unordered.
 func TestTransitWriteStillRelaysInOrder(t *testing.T) {
 	t.Cleanup(rs.Reset)
-	// The whole burst is pushed before anything is read, so the queue has to
-	// hold it: pin the depth the test needs rather than inherit whatever
-	// forward.queue_depth defaults to, or a later change to that default turns
-	// this into a flake that reports as reordering.
+	// Pin the queue depth, since the burst is pushed before anything is read.
 	require.NoError(t, rs.Set(rs.ForwardQueueDepth.Name(), "128"))
 	r, tm := newForwardTestRouter(t)
 	near, far := healthyLeg(t, "relay")
@@ -221,12 +201,8 @@ func TestTransitWriteStillRelaysInOrder(t *testing.T) {
 	require.Zero(t, stats[0].DropsQueueFull+stats[0].DropsWriteTimeout+stats[0].DropsWriteError)
 }
 
-// forward.queue_bytes is the second bound on the same queue. forward.queue_depth
-// counts frames, so on its own it lets one peer that stopped draining hold
-// depth × the largest frame it was relaying — 1024 × 64 KiB on the shipped
-// default, a quarter of a visor's memory limit for one stranger's route. The
-// byte bound is off by default; when it is set it must be what bites, well
-// before the frame count does.
+// forward.queue_bytes must bind before the frame count, or one stuck peer holds depth times
+// the largest frame.
 func TestForwardQueueBytesBoundsOneWedgedPeer(t *testing.T) {
 	t.Cleanup(rs.Reset)
 	require.NoError(t, rs.Set(rs.ForwardWriteTimeout.Name(), "200ms"))

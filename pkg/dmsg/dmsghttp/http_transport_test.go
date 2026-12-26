@@ -22,13 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestRewindBody pins the helper that the pooled-stream-failed retry
-// path relies on. http.NewRequest auto-sets req.GetBody for *bytes.Buffer
-// payloads (the form used by httpauth/AR clients), so a drained body
-// can be reset before the fresh-dial retry. The bug this guards against
-// is the AR re-registration warning "ContentLength=N with Body length 0":
-// the first req.Write to a stale pooled stream consumed the body, and
-// the retry sent zero bytes against the original ContentLength.
+// TestRewindBody checks that a drained body is reset before the fresh-dial retry, or the
+// retry sends zero bytes against the original ContentLength.
 func TestRewindBody(t *testing.T) {
 	t.Run("rewinds_drained_body", func(t *testing.T) {
 		const payload = `{"port":"30178","addresses":["10.0.0.1"]}`
@@ -66,15 +61,7 @@ func TestHTTPTransport_RoundTrip(t *testing.T) {
 		maxSessions = 10
 	)
 
-	// Ensure HTTP request/response works.
-	// Arrange:
-	// - A typical dmsg environment with a dmsg discovery and a number of dmsg servers.
-	// - There will be a dmsg client that hosts a http server with multiple endpoints.
-	// Act:
-	// - We create multiple dmsg clients that dial to the http server.
-	// Assert:
-	// - The http server receives all requests and the request data is of what is sent.
-	// - The http clients receives all responses, and the response data is of what is sent.
+	// Several clients call a dmsg HTTP server, and requests and responses must arrive intact.
 	t.Run("request_response", func(t *testing.T) {
 
 		// Arrange: constants and dmsg environment.
@@ -116,15 +103,10 @@ func TestHTTPTransport_RoundTrip(t *testing.T) {
 			Timeout:   30 * time.Second,
 		}
 
-		// Allow time for dmsg sessions to stabilize across all platforms.
-		// CI runners are slower; 200ms was insufficient for noise handshakes
-		// to complete across 5 servers × 4 clients.
+		// Let dmsg sessions settle. 200ms was too short for the noise handshakes on CI runners.
 		time.Sleep(2 * time.Second)
 
-		// Act: http clients send requests concurrently.
-		// - client1 sends "/index.html" requests.
-		// - client2 sends "/echo" requests.
-		// - client3 sends "/hash" requests.
+		// Send concurrent requests to /index.html, /echo and /hash.
 		for i := range nReqs {
 			go func() {
 				client1Results <- requestHTTP(&httpC1, http.MethodGet, "http://"+addr+endpointHTML, nil)
@@ -227,12 +209,8 @@ func newDmsgClient(t *testing.T, dc disc.APIClient, minSessions int, name string
 	return dmsgC
 }
 
-// TestHTTPTransport_TransparentGzip pins the "gzip gap" fix: because this
-// transport is a custom http.RoundTripper that bypasses net/http.Transport,
-// it must itself advertise Accept-Encoding: gzip on the caller's behalf and
-// transparently decompress the response — otherwise dmsg service callers
-// (TPD/AR/SD) receive uncompressed bodies even though the server can gzip,
-// driving dmsg-server write CPU + egress (Beta's post-#2980 residual).
+// TestHTTPTransport_TransparentGzip checks that this custom RoundTripper asks for gzip and
+// decompresses, since it bypasses net/http.Transport.
 func TestHTTPTransport_TransparentGzip(t *testing.T) {
 	logging.SetLevel(logging.WarnLevel)
 
@@ -329,11 +307,8 @@ func TestHTTPTransport_TransparentGzip(t *testing.T) {
 	})
 }
 
-// TestHTTPTransport_IdleStreamEvictedUnattended pins that a stream parked in
-// the keep-alive pool is released even when the transport never sees another
-// request. Eviction used to run only inside takeIdle, so a transport built for
-// one request and then dropped (the v1.3.93 self-probe did this every minute)
-// kept its stream reserved in the dmsg porter for the life of the process.
+// TestHTTPTransport_IdleStreamEvictedUnattended checks that a pooled stream is released with
+// no further request, or it stays reserved in the porter.
 func TestHTTPTransport_IdleStreamEvictedUnattended(t *testing.T) {
 	logging.SetLevel(logging.WarnLevel)
 	old := idleEvictDelay

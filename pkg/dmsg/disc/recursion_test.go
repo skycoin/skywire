@@ -11,10 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// loopTransport is a dmsg transport that needs a discovery entry before it can
-// dial — so it asks the same client that is waiting on it. This is the shape
-// of the real cycle, with the dmsg machinery replaced by the one thing about
-// it that matters: the dial performs a lookup.
+// loopTransport is a dmsg transport whose dial looks up an entry on the same client that is
+// waiting on it.
 type loopTransport struct {
 	client *httpClient
 	pk     cipher.PubKey
@@ -37,13 +35,8 @@ func (l *loopTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return nil, errors.New("unreachable")
 }
 
-// TestCircularLookupIsRefused: a dmsg-addressed discovery reached from inside
-// its own dial must fail, not recurse.
-//
-// The bug this guards produced "fatal error: stack overflow" about six seconds
-// into every visor start, on a config whose discovery URL sat in the plain
-// HTTP field instead of the dmsg one. A misconfigured address should cost an
-// error, not the process.
+// TestCircularLookupIsRefused checks that a dmsg-addressed discovery reached from its own
+// dial fails instead of recursing.
 func TestCircularLookupIsRefused(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	lt := &loopTransport{pk: pk, t: t}
@@ -66,10 +59,8 @@ func TestCircularLookupIsRefused(t *testing.T) {
 	}
 }
 
-// TestPlainHTTPNestedLookupIsAllowed: the escape from the cycle must stay
-// open. A nested lookup against a plain-HTTP discovery dials TCP, needs no
-// entry of its own, and is exactly how a dmsg dial gets the answer it is
-// stuck on — refusing it would break the fallback instead of the loop.
+// TestPlainHTTPNestedLookupIsAllowed checks that a nested plain-HTTP lookup is still
+// allowed, since it breaks the cycle.
 func TestPlainHTTPNestedLookupIsAllowed(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	reached := false

@@ -181,9 +181,8 @@ func TestPartitionLatencyBand(t *testing.T) {
 				{idx: 2, latMs: 456},                // slow — median(456) would keep it
 				{idx: 3, latMs: 809},                // slow
 			},
-			// median is 456; a median-anchored band would call 185 the outlier and
-			// keep {456,809}. The fast-cluster anchor (185) keeps {185,257} and
-			// parks {456,809} so the stripe set is homogeneous and doesn't HoL.
+			// Median 456 would call 185 the outlier. The fast-cluster anchor keeps {185,257} and parks
+			// {456,809} so the stripe set does not HoL.
 			manual: true, tight: true,
 			wantDemote: []int{2, 3}, wantPromote: nil,
 		},
@@ -195,9 +194,8 @@ func TestPartitionLatencyBand(t *testing.T) {
 				{idx: 2, latMs: 456, recvDelta: 1_000_000}, // out-of-band but DELIVERING → self-queuing latency, keep
 				{idx: 3, latMs: 809, recvDelta: 0},         // out-of-band AND not delivering → genuinely bad, park
 			},
-			// Without the gate the slow-skew fix parks {2,3}; with per-leg goodput,
-			// leg 2's high latency is its own queue (it's busy) so it stays, and only
-			// the idle-slow leg 3 is parked.
+			// With per-leg goodput, busy leg 2's latency is its own queue, so only idle slow leg 3 is
+			// parked. Without the gate {2,3} would be.
 			manual: true, tight: true,
 			wantDemote: []int{3}, wantPromote: nil,
 		},
@@ -237,9 +235,8 @@ func TestPartitionLatencyBand(t *testing.T) {
 // TestPartitionLatencyBandNeverDemotesBelowOne verifies that when several active
 // legs are all out-of-band, the guard still leaves at least one active leg.
 func TestPartitionLatencyBandNeverDemotesBelowOne(t *testing.T) {
-	// median of [4,150,150,300] = 150. Legs 1 (4ms, 37x fast) and 3 (300ms, 2x —
-	// within 3x, kept) — only leg 1 is a demote candidate here, so craft a case
-	// where two legs are out-of-band on the fast side.
+	// Median is 150. Only leg 1 (4ms) is out of band, since 300ms is 2x and within 3x. So
+	// build a case with two fast-side outliers.
 	legs := []bandLeg{
 		{idx: 0, latMs: 900, primary: true}, // primary protected
 		{idx: 1, latMs: 2},                  // fast artifact
@@ -251,10 +248,8 @@ func TestPartitionLatencyBandNeverDemotesBelowOne(t *testing.T) {
 	demote, _ := partitionLatencyBand(legs, true, false)
 	require.NotContains(t, demote, 0, "primary is never demoted")
 
-	// A cleaner below-one guard case: one real leg + three fast artifacts, median
-	// falls among the artifacts so the single real leg is the slow one (manual
-	// high-side demote) but must be kept because demoting it would leave the
-	// artifacts — guard keeps >=1 active regardless.
+	// One real leg among three fast artifacts is the slow one, but must be kept so at least
+	// one leg stays active.
 	legs2 := []bandLeg{
 		{idx: 0, latMs: 2, primary: true},
 		{idx: 1, latMs: 2},
@@ -381,10 +376,8 @@ func TestPickPrimaryReelection(t *testing.T) {
 	}
 }
 
-// TestEnforceLatencyBandParksArtifactLeg drives the full rg path: four active
-// legs where one is a 2ms LAN-short-circuit artifact beside a 150ms cluster. In
-// manual mode enforceLatencyBand must park the artifact into warm standby (so it
-// is never striped) while leaving the homogeneous cluster active.
+// TestEnforceLatencyBandParksArtifactLeg checks that in manual mode a 2ms artifact leg
+// beside a 150ms cluster is parked in standby and the cluster stays active.
 func TestEnforceLatencyBandParksArtifactLeg(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 4)
 
@@ -406,10 +399,8 @@ func TestEnforceLatencyBandParksArtifactLeg(t *testing.T) {
 		require.False(t, rg.mux.isLegStandby(i), "homogeneous cluster leg %d stays active", i)
 	}
 
-	// Idempotent: a second pass with the artifact now back in-band re-admits it —
-	// but only once the park's minimum hold has expired (see park_hysteresis.go).
-	// Without the hold the band re-admitted the leg on the very next tick, which
-	// is the measured 5s park/promote flap.
+	// A leg back in band is re-admitted only after the park's minimum hold (park_hysteresis.go),
+	// or it flaps every 5s.
 	rg.legLivenessMu.Lock()
 	rg.legE2ELatency[mts[3].Entry.ID] = 150
 	rg.legLivenessMu.Unlock()
@@ -426,12 +417,8 @@ func TestEnforceLatencyBandParksArtifactLeg(t *testing.T) {
 	require.False(t, rg.mux.isLegStandby(3), "leg back within band is re-admitted in manual mode once the hold expires")
 }
 
-// TestEnforceLatencyBandReelectsBadPrimary drives the full rg path when the
-// PRIMARY slot (index 0) is itself the out-of-band leg (a 2ms LAN artifact). The
-// primary is exempt from demotion, so the fix must instead re-elect a healthy
-// in-band active leg into slot 0 (make-before-break) and then park the displaced
-// old primary. Verifies the primary slot changes dynamically instead of anchoring
-// the active set off-band.
+// TestEnforceLatencyBandReelectsBadPrimary checks that an out-of-band primary is replaced
+// by an in-band active leg in slot 0, then parked.
 func TestEnforceLatencyBandReelectsBadPrimary(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 4)
 
@@ -470,10 +457,8 @@ func TestEnforceLatencyBandReelectsBadPrimary(t *testing.T) {
 	require.True(t, parkedOld, "the displaced 2ms artifact must be parked to warm standby after re-election")
 }
 
-// TestDemoteStalledLegsParksNotRemoves verifies the manual-mode data-progress
-// path parks a stalled leg to warm standby and KEEPS it in the group (so its
-// in-flight sequences keep draining the reorder frontier and the pinned set is
-// preserved), instead of removing it the way the adaptive prune does.
+// TestDemoteStalledLegsParksNotRemoves checks manual mode parks a stalled leg and keeps it
+// in the group, so its in-flight sequences still drain.
 func TestDemoteStalledLegsParksNotRemoves(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 4)
 	before := len(mts)

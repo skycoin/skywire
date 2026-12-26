@@ -22,9 +22,7 @@ func TestDeliveryCRCEndsTheStream(t *testing.T) {
 
 	before := MuxCountersSnapshot().DeliveryCRCFailures
 
-	// Corrupt one payload byte AFTER stamping — exactly what a reorder/flush or
-	// reassembly defect looks like to the receiver, and what per-frame AEAD (which
-	// runs earlier, on the wire bytes) cannot see.
+	// Corrupt a byte after stamping, like a reassembly defect that per-frame AEAD cannot see.
 	bad := stampDeliveryCRC(1, []byte("world"))
 	bad[0] ^= 0xff
 	delivered, _ = m.deliverData(nil, 1, bad)
@@ -37,9 +35,8 @@ func TestDeliveryCRCEndsTheStream(t *testing.T) {
 	require.Equal(t, 1, closes)
 }
 
-// TestDeliveryCRCBindsTheSequence checks the other half of the framing: the CRC
-// covers (seq ‖ payload), so an intact frame delivered at the WRONG position —
-// the #4005 class of bug — fails too.
+// TestDeliveryCRCBindsTheSequence checks that an intact frame at the wrong sequence fails
+// too (#4005).
 func TestDeliveryCRCBindsTheSequence(t *testing.T) {
 	frame := stampDeliveryCRC(7, []byte("payload"))
 	payload, ok := checkDeliveryCRC(7, frame)

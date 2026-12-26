@@ -16,14 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestQUICSessionPing asserts the liveness ping works on a dmsg-over-QUIC
-// session. SessionCommon.Ping only branched on yamux and smux, so a QUIC
-// session — whose native streams ARE the dmsg streams, with no separate mux —
-// fell through to "no mux session available for ping" every single time.
-// pingSessionsLoop closes a session after two consecutive failures, so every
-// healthy QUIC session was declared dead and re-dialed roughly every two
-// minutes. The server side always answered the ping marker (serveStream is
-// mux-agnostic); only the client's dispatch was missing.
+// TestQUICSessionPing checks ping works on QUIC sessions, else healthy ones are closed
+// after two failures.
 func TestQUICSessionPing(t *testing.T) {
 	dc := disc.NewMock(0)
 	const maxSessions = 10
@@ -78,10 +72,8 @@ func TestQUICSessionPing(t *testing.T) {
 	require.NoError(t, srv.Close())
 }
 
-// TestMeasuredRTTIsNeverZero pins why a successful ping cannot report 0s: 0 is
-// LastPing's "never measured". Windows' coarse monotonic clock measured a
-// loopback echo as exactly 0s, so this is checked here directly rather than
-// left to whichever runner happens to have that clock.
+// TestMeasuredRTTIsNeverZero checks a successful ping never reports 0s, which means never
+// measured. Windows' coarse clock can measure 0s.
 func TestMeasuredRTTIsNeverZero(t *testing.T) {
 	rtt, err := measuredRTT(0, nil)
 	require.NoError(t, err)

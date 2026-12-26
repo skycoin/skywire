@@ -14,10 +14,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// MakeTransportID generates uuid.UUID from pair of keys + type + public
-// Generated uuid is:
-// - always the same for a given pair
-// - GenTransportUUID(keyA,keyB) == GenTransportUUID(keyB, keyA)
+// MakeTransportID returns the same UUID for a pair of keys and type, whichever order the keys
+// are in.
 func MakeTransportID(keyA, keyB cipher.PubKey, netType types.Type) uuid.UUID {
 	tpType := string(netType)
 	keys := SortEdges(keyA, keyB)
@@ -62,19 +60,8 @@ func SortEdges(keyA, keyB cipher.PubKey) [2]cipher.PubKey {
 	return [2]cipher.PubKey{keyB, keyA}
 }
 
-// TypeFromTransportID determines the transport type by comparing the given
-// transport ID against computed IDs for known transport types. A TPID is a
-// one-way SHA-256 of (sorted keys ‖ type string) — the type is not stored in a
-// recoverable field — so the only way to recover it is to replay MakeTransportID
-// for each candidate type (with the endpoint keys) and match. Returns empty
-// string if no match is found.
-//
-// The candidate set is types.Known() (the canonical single source of truth, so
-// it never drifts as new transport types are added — the reason the old
-// hard-coded {STCPR,SUDPH,STCP,DMSG} list silently returned "" for squicr /
-// webrtc / swsr / swtr) plus the legacy pre-rename wire names, since a transport
-// an older visor registered under "quic"/"ws"/"wt" was hashed with that string
-// and so has a different TPID than its canonical-named equivalent.
+// TypeFromTransportID finds the type by replaying MakeTransportID over types.Known() and
+// legacy names, as TPIDs are hashes. Returns "" if none.
 func TypeFromTransportID(tpID uuid.UUID, keyA, keyB cipher.PubKey) types.Type {
 	for _, t := range types.Known() {
 		if MakeTransportID(keyA, keyB, t) == tpID {

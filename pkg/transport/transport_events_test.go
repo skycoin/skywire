@@ -51,9 +51,7 @@ func TestTransportEventRingIsBoundedAndOrdered(t *testing.T) {
 	require.Equal(t, fmt.Sprint(TransportEventRingSize+9), got[len(got)-1].Reason)
 }
 
-// A public visor's ring is flooded by autoconnect opens: the one close that
-// explains why a transport died must still be findable afterwards. 3000 opens
-// (more than the ring holds) must not evict the close from last_close.
+// A flood of opens must not evict the close that explains why a transport died.
 func TestLastCloseSurvivesOpenFlood(t *testing.T) {
 	tm := newTestManager(t)
 	remote, _ := cipher.GenerateKeyPair()
@@ -87,9 +85,7 @@ func TestLastCloseSurvivesOpenFlood(t *testing.T) {
 	require.GreaterOrEqual(t, got.AgeS, 0.0)
 }
 
-// The map is bounded and evicts the transport whose close is oldest; a
-// transport that keeps flapping updates its own entry instead of pushing the
-// rest out.
+// The map evicts the oldest close, and a flapping transport updates its own entry.
 func TestLastCloseMapIsBoundedAndKeepsRepeatClosesInPlace(t *testing.T) {
 	var c tpLastCloseMap
 	first := uuid.New()

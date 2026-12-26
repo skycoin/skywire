@@ -57,9 +57,7 @@ func TestEnv(t *testing.T) {
 		require.Len(t, env.AllClients(), 0)
 	})
 
-	// Ensure server entries are available and timeout when expected.
-	// - Start discovery with entry_timeout=1s and x servers and y clients with update_interval=250ms
-	// - Start as normal. Entries should show up in discovery, and stay there.
+	// Server entries must appear in discovery and stay there despite entry_timeout=1s.
 	t.Run("discovery_entry_timeout", func(t *testing.T) {
 		const (
 			updateInterval = time.Millisecond * 100

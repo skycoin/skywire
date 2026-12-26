@@ -11,18 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestIntroduceRules_AcceptSendDoesNotHoldMutex is a regression test for the
-// router-wide deadlock observed live on a loaded exit visor: IntroduceRules
-// handed a NEW route group off to AcceptRoutes with a send to r.accept made
-// WHILE HOLDING r.mx. When the accept buffer filled (a burst of route setups
-// with the app-accept loop mid-handshake), that send blocked with r.mx held —
-// and the only consumer, AcceptRoutes -> saveRouteGroupRules, needs r.mx to
-// drain the next item. Circular wait: the router wedged, every other
-// IntroduceRules / ActiveRouteStatuses / rules-GC piled up behind r.mx (~10k
-// goroutines, route setup failing fleet-wide with "context deadline exceeded").
-//
-// The invariant this test pins: while IntroduceRules is parked on a full accept
-// buffer, r.mx must remain free so the consumer can drain and unwedge it.
+// TestIntroduceRules_AcceptSendDoesNotHoldMutex checks r.mx stays free while IntroduceRules
+// blocks on a full accept buffer, or the router deadlocks.
 func TestIntroduceRules_AcceptSendDoesNotHoldMutex(t *testing.T) {
 	l := logging.NewMasterLogger()
 	r := &router{
@@ -50,9 +40,7 @@ func TestIntroduceRules_AcceptSendDoesNotHoldMutex(t *testing.T) {
 		close(introDone)
 	}()
 
-	// Let IntroduceRules progress past its brief bookkeeping section (three map
-	// lookups) and park on the blocking accept send. Microsecond-scale work, so
-	// 50ms is a wide margin.
+	// Let IntroduceRules reach the blocking send. 50ms is a wide margin.
 	time.Sleep(50 * time.Millisecond)
 
 	// IntroduceRules must still be blocked on the send (buffer is full) — this is

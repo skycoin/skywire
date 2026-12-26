@@ -141,10 +141,8 @@ func TestXKAndSecp256k1(t *testing.T) {
 	assert.Equal(t, []byte("baz"), decrypted)
 }
 
-// TestPQHybridHandshake drives a full KK handshake between two PQ-aware
-// instances and asserts the post-quantum hybrid was negotiated on BOTH ends
-// (not a silent classical fallback) and that the resulting hybrid keys agree —
-// proven by a successful bidirectional transport round trip.
+// TestPQHybridHandshake checks that a KK handshake negotiates PQ on both ends and that the
+// hybrid keys agree in both directions.
 func TestPQHybridHandshake(t *testing.T) {
 	pkI, skI := cipher.GenerateKeyPair()
 	pkR, skR := cipher.GenerateKeyPair()
@@ -176,9 +174,7 @@ func TestPQHybridHandshake(t *testing.T) {
 	require.Equal(t, "hybrid", string(pt))
 }
 
-// TestClassicalHandshakeRefused pins that post-quantum is required: a peer
-// that does not take part in the ML-KEM exchange, as pre-v1.3.80 code did or
-// as a MITM stripping the payload would, is refused in either role.
+// TestClassicalHandshakeRefused checks that a peer without ML-KEM is refused in either role.
 func TestClassicalHandshakeRefused(t *testing.T) {
 	pkI, skI := cipher.GenerateKeyPair()
 	pkR, skR := cipher.GenerateKeyPair()
@@ -211,11 +207,8 @@ func TestClassicalHandshakeRefused(t *testing.T) {
 	require.False(t, nR.PQActive())
 }
 
-// TestSealOpenWithNonce validates the per-frame AEAD primitive used by the mux
-// inverse-multiplexer: after a KK handshake, SealWithNonce/OpenWithNonce round-
-// trip in BOTH directions, decrypt correctly OUT OF ORDER (each frame carries
-// its own explicit nonce, so there is no stateful cipher to desync), never touch
-// the stream encNonce/decNonce counters, and reject a tampered frame.
+// TestSealOpenWithNonce checks SealWithNonce and OpenWithNonce in both directions, out of
+// order, without touching the stream nonces, and rejecting tampering.
 func TestSealOpenWithNonce(t *testing.T) {
 	pkI, skI := cipher.GenerateKeyPair()
 	pkR, skR := cipher.GenerateKeyPair()
@@ -279,11 +272,8 @@ func TestSealOpenWithNonce(t *testing.T) {
 	require.Equal(t, decN, nR.GetDecNonce(), "OpenWithNonce must not advance decNonce")
 }
 
-// TestWriterTurn validates the handshake-turn accessor used by the mux per-frame
-// integration to avoid calling MakeHandshakeMessage out of turn (the bug that
-// broke live per-frame route groups: a responder writing msg2 before reading
-// msg1). Initiator writes first (msg1) then reads; responder reads (msg1) then
-// writes (msg2); neither may write when it is not their turn.
+// TestWriterTurn checks that neither side may write out of turn, which would break the
+// per-frame mux handshake.
 func TestWriterTurn(t *testing.T) {
 	pkI, skI := cipher.GenerateKeyPair()
 	pkR, skR := cipher.GenerateKeyPair()

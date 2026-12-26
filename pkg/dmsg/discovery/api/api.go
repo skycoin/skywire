@@ -62,34 +62,19 @@ type API struct {
 	// chartsPage is set once StartCharts runs; until then / answers 404.
 	chartsPage atomic.Pointer[charts.Page]
 
-	// dhtMirror mirrors entries to the DHT under the visor's PK-derived
-	// target. The mirror signs with its own key but stores under the
-	// visor's target so DHT lookups by visor PK find the entry. Delete
-	// propagates DelEntry removals into the DHT so stale targets don't
-	// accumulate past their HTTP-discovery lifetime.
+	// dhtMirror mirrors entries to the DHT under the visor's PK-derived target, signed with its
+	// own key, and propagates deletes so stale targets do not pile up.
 	dhtMirror interface {
 		Mirror(subjectPK cipher.PubKey, entry any, seq uint64)
 		Delete(subjectPK cipher.PubKey)
 	}
 
-	// clientEntryTTL is the Redis expiration applied to client entries
-	// on POST /dmsg-discovery/entry. Clients refresh their entry every
-	// DefaultUpdateInterval*5 (5 minutes), so a TTL of 60 minutes
-	// (12× the refresh interval) gives ~2-3 missed refreshes of slack
-	// for brief network hiccups before Redis prunes the entry. This
-	// fixes the "stale delegated_servers" problem where crashed or
-	// network-dropped visors lingered in discovery forever, driving
-	// route setup failures on visors that tried to dial them. 0 means
-	// no expiration (the prior behavior).
+	// clientEntryTTL is the Redis expiry of client entries, so crashed visors do not linger
+	// with stale delegated_servers. 0 means no expiry.
 	clientEntryTTL time.Duration
 
-	// allClientsCache serves the `/dmsg-discovery/servers/clients` and
-	// `/dmsg-discovery/server/{pk}/clients` endpoints from a short-lived
-	// in-memory cache. Each call would otherwise do a full Redis
-	// SMEMBERS + MGET of every client entry on the network, which for a
-	// large deployment is O(N) work per request and crushes the
-	// discovery service under any meaningful polling load. We only do
-	// the expensive lookup at most once per allClientsCacheTTL.
+	// allClientsCache caches the servers/clients endpoints, since each miss is a full Redis
+	// read of every client entry, at most once per allClientsCacheTTL.
 	allClientsMu     sync.Mutex
 	allClientsCache  []*disc.Entry
 	allClientsAt     time.Time
@@ -102,29 +87,19 @@ type API struct {
 	byServerFor   []*disc.Entry
 	byServerCache map[string][]string
 
-	// cxoPublisher mirrors set/del entry events into a CXO TreeStore
-	// feed under clients-by-server/<server>/<client>/{entry,tombstone}.
-	// Started automatically whenever DMSG-D runs with a configured
-	// SecKey + dmsg-capable mode. Nil if the publisher failed to bind
-	// or DMSG isn't enabled; calling sites null-check via pub == nil
-	// so the HTTP path always works regardless.
+	// cxoPublisher mirrors entry changes into a CXO feed. It is nil if DMSG is off or binding
+	// failed, so callers must check and HTTP still works.
 	cxoPublisher *ClientsByServerCXOPublisher
 }
 
-// singleflight is a tiny in-place dedupe primitive. When a refresh is
-// already running, concurrent callers wait on the same channel instead
-// of each hitting Redis.
+// singleflight makes concurrent callers wait on one refresh instead of each hitting Redis.
 type singleflight struct {
 	mu   sync.Mutex
 	done chan struct{}
 }
 
-// allClientsCacheTTL is the freshness window for the cached response
-// of the servers/clients and server/{pk}/clients endpoints. 15s is
-// chosen to be shorter than the minimum client update interval
-// (DefaultUpdateInterval = 1 minute) so callers still see new clients
-// reasonably quickly, while keeping Redis load proportional to the
-// poll rate of the cache, not the request rate of the API.
+// allClientsCacheTTL is the freshness window of the clients cache. It is below the 1 minute
+// client update interval and keeps Redis load independent of request rate.
 const allClientsCacheTTL = 15 * time.Second
 
 // allClientsRefreshTimeout bounds one refresh of that response.
@@ -134,9 +109,8 @@ const allClientsRefreshTimeout = 30 * time.Second
 // 100 KiB, the largest a key list of all ~1150 visors (2026-10-05).
 const maxBodyBytes = 1 << 20
 
-// New returns a new API object, which can be started as a server.
-// clientEntryTTL is the Redis expiration applied to client entries;
-// 0 disables expiration (legacy behavior).
+// New returns a new API that can be served. clientEntryTTL is the client entry expiry, and
+// 0 disables it.
 func New(log logging.FieldLogger, db store.Storer, m metrics.Metrics, testMode, enableLoadTesting, enableMetrics bool, dmsgAddr, authPassphrase string, clientEntryTTL time.Duration) *API {
 	if log == nil {
 		log = logging.MustGetLogger("dmsg_disc")
@@ -162,11 +136,8 @@ func New(log logging.FieldLogger, db store.Storer, m metrics.Metrics, testMode, 
 		clientEntryTTL:              clientEntryTTL,
 	}
 
-	// Per-remote rate limiting FIRST, before RealIP — it keys on the
-	// noise-authenticated dmsg PK in RemoteAddr, which RealIP would overwrite
-	// from a (spoofable) X-Real-IP header. Caps any single client so a
-	// busy-looping dmsg client can't pin the service at 100% CPU. Skipped under
-	// load testing, which deliberately drives high request rates.
+	// Rate limit before RealIP, since it keys on the authenticated dmsg PK that RealIP would
+	// overwrite from a spoofable header. Skipped under load testing.
 	if !enableLoadTesting {
 		r.Use(newRemoteRateLimiter().middleware)
 	}
@@ -175,10 +146,8 @@ func New(log logging.FieldLogger, db store.Storer, m metrics.Metrics, testMode, 
 	r.Use(httputil.NewLogMiddleware(log))
 	r.Use(httputil.Recoverer)
 	r.Use(httputil.LimitBody(maxBodyBytes))
-	// gzip JSON responses on the wire — this router is also served over
-	// dmsg, where every byte is relayed.
-	// gzip only bodies over CompressMinBytes: single entries and health lines are
-	// smaller than the flate state that would compress them (httputil.CompressMin).
+	// gzip JSON, since dmsg relays every byte, but only bodies over CompressMinBytes, as small
+	// ones cost more in flate state than they save.
 	r.Use(httputil.CompressMin(httputil.CompressMinBytes, 5))
 	if enableMetrics {
 		r.Use(api.reqsInFlightCountMiddleware.Handle)
@@ -217,27 +186,14 @@ func (a *API) SetDHTMirror(m interface {
 	a.dhtMirror = m
 }
 
-// SetClientsByServerCXOPublisher installs the CXO publisher that
-// mirrors set/del entry events into a TreeStore feed at
-// clients-by-server/<server>/<client>/{entry,tombstone}. Pass nil to
-// disable. Wired by cmd/dmsg/dmsg-discovery after the publisher is
-// built; no-op until then.
+// SetClientsByServerCXOPublisher installs the CXO publisher for entry events. nil disables
+// it, and it is a no-op until set.
 func (a *API) SetClientsByServerCXOPublisher(p *ClientsByServerCXOPublisher) {
 	a.cxoPublisher = p
 }
 
-// WarmCXOFromStore pre-populates the CXO publisher's tree from the
-// current set of client entries in the store. Without this, the
-// publisher only Puts on register / heartbeat events — so right
-// after a dmsg-discovery restart the publisher's tree is empty
-// until the first event lands, and any subscriber that connects in
-// the post-restart gap times out at firstSyncTimeout (10s) with
-// "timeout waiting for Root".
-//
-// Mirrors the existing BackfillDHTMirror pattern: walk AllClientEntries
-// and replay each as a fresh SetEntry (oldEntry=nil so the heartbeat
-// skip in PublishSetEntry doesn't elide the Put). Best-effort —
-// per-entry errors don't abort the warm.
+// WarmCXOFromStore fills the CXO tree from the store after a restart, so early subscribers
+// do not time out. Best effort, with oldEntry=nil so nothing is skipped.
 func (a *API) WarmCXOFromStore(ctx context.Context, log logging.FieldLogger) {
 	if a == nil || a.cxoPublisher == nil {
 		return
@@ -261,9 +217,8 @@ func (a *API) WarmCXOFromStore(ctx context.Context, log logging.FieldLogger) {
 	log.WithField("entries", warmed).Info("CXO warm: pre-populated publisher tree from store")
 }
 
-// BackfillDHTMirror iterates all existing entries in the store and
-// mirrors them to the DHT. This ensures the DHT has the full dataset
-// on startup, not just entries updated since the last restart.
+// BackfillDHTMirror mirrors all stored entries to the DHT, so it has the full set at
+// startup.
 func (a *API) BackfillDHTMirror(ctx context.Context, log logging.FieldLogger) {
 	if a.dhtMirror == nil {
 		return
@@ -296,9 +251,8 @@ func (a *API) log(r *http.Request) logging.FieldLogger {
 	return httputil.GetLogger(r)
 }
 
-// logServerRegistration emits the dmsg-server registration line. reason names
-// what made this registration worth a line, so a grep can separate a restart
-// from a key collision without diffing sequences by eye.
+// logServerRegistration logs a dmsg server registration with reason, so restarts and key
+// collisions can be told apart.
 func (a *API) logServerRegistration(r *http.Request, entry *disc.Entry, prevSeq uint64, reason string) {
 	a.log(r).WithField("server_pk", entry.Static).
 		WithField("address", entry.Server.Address).
@@ -343,9 +297,8 @@ func (a *API) AllServers(ctx context.Context, _ logging.FieldLogger) (entries []
 	return entries, err
 }
 
-// getEntry returns the entry associated with the given public key
-// URI: /dmsg-discovery/entry/:pk
-// Method: GET
+// getEntry returns the entry for a public key.
+// GET /dmsg-discovery/entry/:pk
 func (a *API) getEntry() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		staticPK := cipher.PubKey{}
@@ -367,9 +320,8 @@ func (a *API) getEntry() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// allEntries returns all client entries connected to dmsg
-// URI: /dmsg-discovery/entries
-// Method: GET
+// allEntries returns all client entries connected to dmsg.
+// GET /dmsg-discovery/entries
 func (a *API) allEntries() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries, err := a.db.AllEntries(r.Context())
@@ -381,10 +333,8 @@ func (a *API) allEntries() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// batchEntries returns entries for a list of specific PKs.
-// URI: /dmsg-discovery/entries/batch
-// Method: POST
-// Body: JSON array of PK hex strings
+// batchEntries returns entries for the PKs in a JSON array of hex strings.
+// POST /dmsg-discovery/entries/batch
 func (a *API) batchEntries() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var pks []string
@@ -419,9 +369,8 @@ func (a *API) batchEntries() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// allVisorEntries returns all visor client entries connected to dmsg
-// URI: /dmsg-discovery/visorEntries
-// Method: GET
+// allVisorEntries returns all visor client entries connected to dmsg.
+// GET /dmsg-discovery/visorEntries
 func (a *API) allVisorEntries() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries, err := a.db.AllVisorEntries(r.Context())
@@ -433,9 +382,8 @@ func (a *API) allVisorEntries() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// deregisterEntry deletes the client entry associated with the PK requested by the network monitor
-// URI: /dmsg-discovery/deregister/:pk
-// Method: DELETE
+// deregisterEntry deletes a client entry at the network monitor's request.
+// DELETE /dmsg-discovery/deregister/:pk
 func (a *API) deregisterEntry() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		log.Info("Deregistration process started.")
@@ -471,14 +419,8 @@ func (a *API) deregisterEntry() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// setEntry adds a new entry associated with the given public key
-// or updates a previous one if signed by the same instance that
-// created the previous one
-// URI: /dmsg-discovery/entry/[?timeout={true|false}]
-// Method: POST
-// Args:
-//
-//	json serialized entry object
+// setEntry adds or updates an entry, which must be signed by the same instance that made it.
+// POST /dmsg-discovery/entry/[?timeout={true|false}] with the serialized entry.
 func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
@@ -487,10 +429,8 @@ func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 
-		// Default client entry TTL comes from the API config. This
-		// prunes stale entries from visors that crashed or lost
-		// network without cleanly updating their delegated_servers.
-		// 0 means no expiration.
+		// The configured client TTL prunes visors that died without updating delegated_servers. 0
+		// means no expiry.
 		entryTimeout := a.clientEntryTTL
 
 		// Legacy override: older (pre-v0.5.0) visors sent ?timeout=true
@@ -533,21 +473,8 @@ func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 		// If there was a previous entry we check the new one is a valid iteration
 		oldEntry, err := a.db.Entry(r.Context(), entry.Static)
 
-		// Log SERVER registrations (not the high-volume client heartbeats —
-		// servers are a handful) with the registering PK, sequence jump,
-		// advertised address, and source. This makes a colliding or runaway
-		// server entry identifiable from the discovery logs: two different
-		// `src` for one `server_pk`, or a sequence climbing far faster than the
-		// ~1/min heartbeat, points straight at the offender. Placed before the
-		// iteration check so rejected (out-of-sequence) attempts are logged too.
-		//
-		// Only when something actually changed. A healthy server re-registers
-		// about once a minute and the entry is identical bar a sequence that
-		// stepped by exactly one — nine servers logging that at Info was ~78
-		// lines per two minutes saying nothing. A first registration, a
-		// sequence that did not step by one (a restart, an out-of-order
-		// attempt, or two processes sharing a key), or a moved address are all
-		// news and still logged.
+		// Log server registrations only on a change (first, sequence not +1, or new address), so a
+		// colliding key shows up. It is before the iteration check to log rejects.
 		if entry.Server != nil {
 			var prevSeq uint64
 			var prevAddr string
@@ -580,10 +507,7 @@ func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 				a.dhtMirror.Mirror(entry.Static, entry, entry.Sequence)
 			}
 
-			// CXO mirror — best-effort, no-op if the publisher
-			// failed to start (no DMSG). Server entries are ignored
-			// at this layer (the publisher only emits
-			// clients-by-server leaves).
+			// Best-effort CXO mirror. The publisher ignores server entries.
 			a.cxoPublisher.PublishSetEntry(nil, entry)
 
 			// Record heartbeat for uptime tracking on new client entries.
@@ -629,12 +553,8 @@ func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// delEntry deletes the entry associated with the given public key
-// URI: /dmsg-discovery/entry
-// Method: DELETE
-// Args:
-//
-//	json serialized entry object
+// delEntry deletes the entry for a public key.
+// DELETE /dmsg-discovery/entry with the serialized entry.
 func (a *API) delEntry() func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close() //nolint:errcheck
@@ -667,10 +587,8 @@ func (a *API) delEntry() func(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Capture the existing entry BEFORE deleting it so the CXO
-		// publisher knows which (server, client) pairs to tombstone.
-		// Best-effort: a fetch failure here just means we publish no
-		// CXO tombstones; the HTTP delete still proceeds.
+		// Read the entry before deleting it so CXO knows what to tombstone. A fetch failure only
+		// skips the tombstones.
 		var preDelEntry *disc.Entry
 		if a.cxoPublisher != nil {
 			if existing, ferr := a.db.Entry(r.Context(), entry.Static); ferr == nil {
@@ -699,9 +617,8 @@ func (a *API) delEntry() func(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// getAvailableServers returns all available server entries as an array of json codified entry objects
-// URI: /dmsg-discovery/available_servers
-// Method: GET
+// getAvailableServers returns all available server entries as JSON.
+// GET /dmsg-discovery/available_servers
 func (a *API) getAvailableServers() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries, err := a.db.AvailableServers(r.Context(), maxGetAvailableServersResult)
@@ -723,9 +640,8 @@ func (a *API) getAvailableServers() http.HandlerFunc {
 	}
 }
 
-// getAllServers returns all servers entries as an array of json codified entry objects
-// URI: /dmsg-discovery/all_servers
-// Method: GET
+// getAllServers returns all server entries as JSON.
+// GET /dmsg-discovery/all_servers
 func (a *API) getAllServers() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries, err := a.db.AllServers(r.Context())
@@ -747,12 +663,8 @@ func (a *API) getAllServers() http.HandlerFunc {
 	}
 }
 
-// getCachedAllClientEntries returns the cached result of
-// store.AllClientEntries, refreshing at most once per allClientsCacheTTL.
-// Concurrent callers that arrive while a refresh is in flight wait on
-// the same inflight fetch instead of each dispatching their own Redis
-// MGET — this is the primary defense against the thundering herd that
-// pegs the discovery service at 100%+ CPU in production.
+// getCachedAllClientEntries refreshes at most once per allClientsCacheTTL, with concurrent
+// callers sharing one fetch to stop a thundering herd on Redis.
 func (a *API) getCachedAllClientEntries(ctx context.Context) ([]*disc.Entry, error) {
 	a.allClientsMu.Lock()
 	if time.Since(a.allClientsAt) < allClientsCacheTTL && a.allClientsCache != nil {
@@ -808,10 +720,8 @@ func (a *API) getCachedAllClientEntries(ctx context.Context) ([]*disc.Entry, err
 	return entries, err
 }
 
-// allClientsByServer returns all client PKs grouped by the server they are delegated to
-// URI: /dmsg-discovery/servers/clients
-// Method: GET
-// Response: { "server_pk": ["client_pk1", "client_pk2", ...], ... }
+// allClientsByServer returns client PKs grouped by delegated server.
+// GET /dmsg-discovery/servers/clients
 func (a *API) allClientsByServer() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries, err := a.getCachedAllClientEntries(r.Context())
@@ -824,10 +734,8 @@ func (a *API) allClientsByServer() http.HandlerFunc {
 	}
 }
 
-// clientsByServer returns all client PKs delegated to a specific server
-// URI: /dmsg-discovery/server/{pk}/clients
-// Method: GET
-// Response: ["client_pk1", "client_pk2", ...]
+// clientsByServer returns the client PKs delegated to one server.
+// GET /dmsg-discovery/server/{pk}/clients
 func (a *API) clientsByServer() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		serverPK := cipher.PubKey{}
@@ -974,9 +882,8 @@ func (a *API) updateInternalState(ctx context.Context, logger logging.FieldLogge
 		return
 	}
 
-	// Clean up stale client entries: remove "clients" set members whose
-	// Redis keys have expired, and apply the configured TTL to legacy
-	// entries that were written before the TTL feature was deployed.
+	// Drop "clients" set members whose keys expired, and give the TTL to entries written before
+	// the TTL existed.
 	if a.clientEntryTTL > 0 {
 		removed, ttlSet, err := a.db.RemoveStaleClientEntries(ctx, a.clientEntryTTL)
 		if err != nil {

@@ -8,9 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSpreadBWLegHealth exercises the spread-bw preset's on_tick resilience:
-// it sheds the single worst (lossy/slow) leg per tick and replaces it, never
-// drops the last live leg, and surfaces the new per-leg retransmit signal.
+// TestSpreadBWLegHealth checks spread-bw replaces the worst leg each tick and never drops
+// the last live one.
 func TestSpreadBWLegHealth(t *testing.T) {
 	load := func(t *testing.T) *Loader {
 		l, err := NewLoader("preset:spread-bw")

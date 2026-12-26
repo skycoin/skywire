@@ -20,19 +20,8 @@ const (
 	port2 = 11
 )
 
-// bufferedPipe returns an in-memory net.Conn pair that, unlike a raw net.Pipe,
-// does not require every byte of a Write to be consumed before the Write
-// returns. Each direction is pumped by an io.Copy goroutine whose 32KB read
-// buffer swallows a whole frame at once, so the writer is released immediately.
-//
-// A raw net.Pipe deadlocks this handshake on ~6% of runs: json.Encoder emits a
-// frame plus a trailing '\n' (e.g. frame1 is 65 bytes), but the peer's
-// json.Decoder parses the value and stops after the 64 JSON bytes, never
-// reading the newline. On an unbuffered net.Pipe the responder's Write then
-// blocks forever on that one byte while the initiator advances to write the
-// next frame — both sides wedge until the deadline. Real transports (TCP, QUIC,
-// dmsg streams) are buffered, so the stray newline is harmless there; this
-// helper restores that property for the test.
+// bufferedPipe returns a buffered in-memory conn pair. A raw net.Pipe deadlocks, as
+// json.Decoder never reads the newline json.Encoder writes.
 func bufferedPipe() (net.Conn, net.Conn) {
 	x, p1 := net.Pipe()
 	y, p2 := net.Pipe()
@@ -101,11 +90,7 @@ func TestHandshake(t *testing.T) {
 	}
 }
 
-// chunkedReader returns its payload in fixed-size chunks, one per Read, to
-// emulate cmux's sniff-replay: the demux peeks the first bytes to classify the
-// protocol, then replays them as a separate Read from the live remainder. This
-// is also just legal io.Reader behavior — a Read may return fewer bytes than
-// asked even when more are available.
+// chunkedReader returns one fixed-size chunk per Read, as cmux's sniff replay can.
 type chunkedReader struct {
 	data  []byte
 	chunk int
@@ -121,11 +106,8 @@ func (c *chunkedReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// TestReadFrame0Chunked guards the stcpr+WS cmux regression: frame0 (Message)
-// arriving split across reads — e.g. cmux replays the first 8 sniffed bytes,
-// then the 9th comes live — must still parse. The old single-Read check failed
-// with "not enough bytes read", breaking every inbound stcpr handshake on a
-// cmux-equipped (transport-port-unified) visor.
+// TestReadFrame0Chunked checks that frame0 split across reads still parses, as it does on
+// cmux visors.
 func TestReadFrame0Chunked(t *testing.T) {
 	for _, chunk := range []int{1, 8, len(Message), len(Message) + 5} {
 		r := &chunkedReader{data: []byte(Message), chunk: chunk}

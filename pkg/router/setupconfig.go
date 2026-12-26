@@ -23,14 +23,12 @@ type SetupConfig struct {
 	LogLevel           string           `json:"log_level"`
 	LogHookLevel       string           `json:"log_hook_level,omitempty"` // most verbose level kept for /debug/log, info when empty
 
-	// Cascade configures the cascade route setup protocol.
-	// When set, the RSN attempts to install routing rules via transport-level
-	// cascade (route ID 0) before falling back to DMSG-based setup.
+	// Cascade, when set, makes the RSN try installing rules by transport-level cascade (route ID
+	// 0) before falling back to DMSG setup.
 	Cascade *CascadeConfig `json:"cascade,omitempty"`
 
-	// Transport configures the RSN's own transport manager.
-	// When set, the RSN creates STCPR transports with label "setup" and
-	// uses them for cascade route setup.
+	// Transport, when set, makes the RSN create STCPR transports labeled "setup" and use them for
+	// cascade route setup.
 	Transport *SetupTransportConfig `json:"transport,omitempty"`
 }
 

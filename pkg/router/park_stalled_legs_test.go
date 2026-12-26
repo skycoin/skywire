@@ -2,13 +2,8 @@ package router
 
 import "testing"
 
-// TestParkStalledLegs pins the act-vs-park-vs-remove policy for data-stalled mux
-// legs. The critical case is adaptive mode under a STUCK frontier: parking (not
-// removing) avoids orphaning in-flight sequences, which is what turned a transient
-// HoL stall into the permanent N-leg → 1-leg → 0 B/s wedge. The other critical
-// case is a HEALTHY frontier with a pinned set: the legs are merely IDLE because
-// the peer did not stripe onto them, so nothing may be parked (a park there
-// mirrors to the peer and keeps the leg out of the following transfers).
+// TestParkStalledLegs checks adaptive mode parks rather than removes under a stuck frontier,
+// and parks nothing when the frontier is healthy.
 func TestParkStalledLegs(t *testing.T) {
 	cases := []struct {
 		name             string

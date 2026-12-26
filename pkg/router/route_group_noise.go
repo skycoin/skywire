@@ -9,18 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// perFrameNoiseCap returns CapPerFrameNoise when we want per-frame noise and the
-// group is encrypted (per-frame noise IS the encryption); 0 otherwise.
-// perFrameNoiseCap reports the CapPerFrameNoise bit iff this side wants per-frame
-// noise AND the handshake being sent is encrypted. It takes `encrypt` as an
-// argument rather than reading rg.encrypt because rg.encrypt is only set when a
-// handshake is RECEIVED (handlePacket) — on the INITIATOR's first send (from
-// saveRouteGroupRules, before it has received anything) rg.encrypt is still its
-// zero value (false). Gating on the field there would strip the cap + noise
-// message from the initiator's msg1, so the responder never sees per-frame
-// offered and the whole group silently falls back to stream noise. sendHandshake
-// already carries the correct encrypt value as its argument (initiator: always
-// true; responder: rg.encrypt, which is set by then).
+// perFrameNoiseCap returns CapPerFrameNoise if we want it and this handshake is encrypted,
+// else 0. It takes encrypt since rg.encrypt is unset on the initiator's first send.
 func (rg *RouteGroup) perFrameNoiseCap(encrypt bool) uint16 {
 	if rg.perFrameNoiseWant && encrypt {
 		return routing.CapPerFrameNoise
@@ -28,24 +18,15 @@ func (rg *RouteGroup) perFrameNoiseCap(encrypt bool) uint16 {
 	return 0
 }
 
-// nextPerFrameNoiseMsg returns the noise KK message to piggyback on THIS
-// handshake send, creating the session on first use. Idempotent across
-// retransmits: once produced, the same bytes are cached and returned so a resend
-// never advances the noise state machine. Initiator: first call builds ns and
-// produces msg1. Responder: ns was created + fed msg1 in handlePacket, so the
-// first call here produces msg2 and completes the responder cipher. Called with
-// rg.mu held.
+// nextPerFrameNoiseMsg returns the KK message for this handshake, cached so retransmits do
+// not advance the noise state. Called with rg.mu held.
 func (rg *RouteGroup) nextPerFrameNoiseMsg() ([]byte, error) {
 	if rg.perFrameNoiseMsg != nil {
 		return rg.perFrameNoiseMsg, nil
 	}
 	if rg.ns == nil {
-		// Only the KK INITIATOR opens the session here (it writes msg1 first).
-		// A responder must READ the initiator's msg1 before it can write msg2 —
-		// that happens in handlePacket, which creates the session. Until then a
-		// responder has nothing to piggyback, so return no message rather than
-		// call MakeHandshakeMessage out of turn (which the noise state machine
-		// rejects: "unexpected call to WriteMessage should be ReadMessage").
+		// A responder must read msg1 before writing msg2, which handlePacket does, so return none
+		// rather than write out of turn and have noise reject it.
 		if !rg.nsConf.Initiator {
 			return nil, nil
 		}
@@ -55,9 +36,7 @@ func (rg *RouteGroup) nextPerFrameNoiseMsg() ([]byte, error) {
 		}
 		rg.ns = ns
 	}
-	// Never write out of turn: only produce a message when the noise pattern says
-	// it is ours to write. A resend of an already-produced message returns the
-	// cached bytes above, so this only gates the FIRST production of each message.
+	// Write only on our turn in the noise pattern. Resends use the cache above.
 	if !rg.ns.WriterTurn() {
 		return nil, nil
 	}
@@ -72,11 +51,8 @@ func (rg *RouteGroup) nextPerFrameNoiseMsg() ([]byte, error) {
 	return msg, nil
 }
 
-// wirePerFrameNoise installs the per-frame seal/open onto the mux and marks the
-// group active, exactly once, the moment the noise transport cipher is ready.
-// The seal/open use the mux frame SEQUENCE as the AEAD nonce; the cipher's
-// Encrypt/Decrypt take an explicit nonce and are stateless (no per-call mutation),
-// so concurrent per-leg send/recv is safe. Called with rg.mu held.
+// wirePerFrameNoise installs seal/open on the mux once, using the frame sequence as the
+// AEAD nonce. They are stateless, so per-leg concurrency is safe. Called holding rg.mu.
 func (rg *RouteGroup) wirePerFrameNoise() {
 	rg.perFrameNoiseOnce.Do(func() {
 		ns := rg.ns
@@ -113,12 +89,8 @@ func (rg *RouteGroup) sendHandshake(encrypt bool) error {
 		}
 
 		rule := rg.legs[i].fwd
-		// CapFEC is advertised only when this group's config opts in (router
-		// Config.MuxFEC, visor config routing.mux_fec): FEC repair frames are a
-		// flat 25%+ wire overhead on every multi-leg group and the legs ride
-		// reliable transports whose gaps SACK recovery refills, so it is off by
-		// default. It still only ACTIVATES when the peer also advertises it, so an
-		// old or non-opted peer simply never negotiates it and is unaffected.
+		// CapFEC is advertised only if Config.MuxFEC (routing.mux_fec) opts in, since repair frames
+		// add 25%+ overhead. It activates only if the peer advertises it too.
 		caps := muxHandshakeCaps() | routing.CapLegState | routing.CapUniDir | routing.CapLegRehome
 		if DeliveryCRCAdvertised() {
 			caps |= routing.CapDeliveryCRC
@@ -130,21 +102,14 @@ func (rg *RouteGroup) sendHandshake(encrypt bool) error {
 		if pfn := rg.perFrameNoiseCap(encrypt); pfn != 0 {
 			msg, mErr := rg.nextPerFrameNoiseMsg()
 			if mErr != nil {
-				// Never silently drop to plaintext: if the per-frame noise
-				// message can't be produced, abort this handshake rather than
-				// advertise a capability we can't honor.
+				// Never fall back to plaintext. Abort rather than advertise a capability we cannot honor.
 				return fmt.Errorf("per-frame noise handshake message: %w", mErr)
 			}
 			if msg != nil {
 				packet = routing.MakeHandshakePacketWithNoise(rule.NextRouteID(), encrypt, caps|pfn, msg)
 			} else {
-				// No per-frame message to carry yet (responder that has not read
-				// the initiator's msg1). Send a plain handshake WITHOUT the
-				// CapPerFrameNoise bit this round — advertising it without a
-				// message would make the peer try to open a nil handshake. The
-				// responder emits msg2 (with the cap) from handlePacket once it
-				// has processed the forward handshake; the initiator retransmits
-				// until then.
+				// No noise message yet, so send without CapPerFrameNoise, or the peer would open a nil
+				// handshake. The responder sends msg2 from handlePacket, and the initiator retransmits.
 				packet = routing.MakeHandshakePacket(rule.NextRouteID(), encrypt, caps)
 			}
 		} else {

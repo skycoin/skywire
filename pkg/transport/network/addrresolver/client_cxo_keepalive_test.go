@@ -1,6 +1,5 @@
-// Package addrresolver pkg/transport/network/addrresolver/client_cxo_keepalive_test.go
-// an unchanged re-bind skips the HTTP POST while the CXO keepalive is healthy
-// on the epoch of the last accepted bind, and never on a timer.
+// Package addrresolver tests that an unchanged re-bind skips HTTP only while the CXO
+// keepalive is healthy on the same epoch, never on a timer.
 package addrresolver
 
 import (

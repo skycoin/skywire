@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// Every shape the grammar accepts must survive parse -> String -> parse
-// unchanged, and the canonical rendering of a uniform shape is "<k>x<n>": a
-// comma list of equal counts is the same shape written the long way.
+// Every accepted shape survives a parse and String round trip, and uniform shapes render as
+// "<k>x<n>".
 func TestParseShapeRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		raw, want string
@@ -54,10 +53,7 @@ func TestParseShapeRejectsZeroLegs(t *testing.T) {
 	}
 }
 
-// The measured shape counts ACTIVE tunnels and each one's ALIVE legs: a
-// standby TUNNEL is the pool rather than the shape, and a leg counts for as
-// long as its transport is open — including one the converger has quiesced for
-// a split's ack wait, which is a leg the tunnel still holds.
+// The shape counts active tunnels and their alive legs, including quiesced ones.
 func TestSessionShapeCountsTunnelsAndLegs(t *testing.T) {
 	src, _, err := cipher.GenerateDeterministicKeyPair([]byte("shape-src"))
 	require.NoError(t, err)
@@ -94,9 +90,7 @@ func TestSessionShapeCountsTunnelsAndLegs(t *testing.T) {
 	}
 	require.Equal(t, "3,1,1", sessionShape(infos).String())
 
-	// A leg the converger QUIESCED is still a leg: this is the 2026-09-23
-	// misreport, where a session holding 1,2,1,1 rendered as "4x1" because the
-	// leg waiting on a split ack was counted out from under it.
+	// A quiesced leg waiting on a split ack is still a leg.
 	quiesced := mk(tunnelRoleActive, true, true)
 	quiesced.Legs[1].Standby = true
 	infos = []MuxInfo{
@@ -111,11 +105,8 @@ func TestSessionShapeCountsTunnelsAndLegs(t *testing.T) {
 	require.Equal(t, "", sessionShape(nil).String())
 }
 
-// The header a 1,2,1,1 session renders — the second half of the 2026-09-23
-// misreport. `proxy mux info` read "shape=4x1(mux.shape)" while the converger
-// was still trying to split that second leg back out, because the two ends of
-// the fence counted legs differently. Every ACTIVE tunnel of the session must
-// carry the canonical "2,1,1,1", and the move history must come with it.
+// Every active tunnel of a 1,2,1,1 session with a quiesced leg must show "2,1,1,1" and the
+// move history.
 func TestApplySessionShapesRendersAQuiescedLeg(t *testing.T) {
 	src, _, err := cipher.GenerateDeterministicKeyPair([]byte("shape-src"))
 	require.NoError(t, err)
@@ -135,10 +126,7 @@ func TestApplySessionShapesRendersAQuiescedLeg(t *testing.T) {
 		return in
 	}
 
-	// The converger records a move under the app that DIALED the tunnel. The
-	// header has to find it under the same key — it used to look under
-	// KnobApp, which is empty unless that app has a `route settings --app`
-	// override of its own, so last= and moves[] never printed at all.
+	// Moves are recorded under the dialing app, so look them up by it and not KnobApp.
 	key := shapeSession{app: "skysocks-client", exit: exit}
 	shapeMoves.note(key, MuxShapeMove{Move: MuxEventPoolLegReleased, From: "2,2", To: "2,1,1", Reason: "shape 2x2 -> 4x1", At: time.Now()})
 	t.Cleanup(func() {
@@ -164,10 +152,7 @@ func TestApplySessionShapesRendersAQuiescedLeg(t *testing.T) {
 	}
 }
 
-// The shape fields land on every ACTIVE tunnel of a session and nowhere else;
-// sessions are keyed by (app, exit), so two apps — or one app to two exits —
-// are two shapes. "auto" reports the width the tunnels are being held at,
-// an explicit mux.shape value reports itself.
+// Shape fields appear only on active tunnels, per (app, exit), with auto or explicit source.
 func TestApplySessionShapesReportsTargetAndSource(t *testing.T) {
 	src, _, err := cipher.GenerateDeterministicKeyPair([]byte("shape-src"))
 	require.NoError(t, err)

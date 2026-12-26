@@ -12,24 +12,16 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// setRemoteForTest sets the unexported rPK field of a ManagedTransport so a test
-// can distinguish a DIRECT leg (remote == a route-group endpoint) from a MULTIHOP
-// leg (remote == an intermediary). The production API intentionally has no setter
-// for rPK; a router-package test reaches it via reflection rather than widening
-// the transport API for tests.
+// setRemoteForTest sets ManagedTransport's unexported rPK by reflection, so a test can make
+// direct and multihop legs without adding a setter to the transport API.
 func setRemoteForTest(tp *transport.ManagedTransport, pk cipher.PubKey) {
 	f := reflect.ValueOf(tp).Elem().FieldByName("rPK")
 	//nolint:gosec // G103: test-only reflection to set the unexported rPK field
 	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Set(reflect.ValueOf(pk))
 }
 
-// TestSelectByDirectionBoundsFanoutToActive is the regression guard for the exit
-// download fan-out bug: with CapUniDir the exit must send the download only on the
-// ACTIVE reverse (multihop) legs — the initiator-mirrored active set — not spray
-// every warm-standby reverse leg (which over-subscribes the no-skip reorder
-// frontier, amplifies retransmits, and wedges the group → collapse-to-0). It also
-// pins the Tier-2 guarantee: when NO active reverse leg exists, selection falls
-// back to a STANDBY reverse leg, never to the wrong-direction direct leg.
+// TestSelectByDirectionBoundsFanoutToActive checks the exit downloads only on active reverse
+// legs, and uses a standby reverse leg, never the direct one, when none is active.
 func TestSelectByDirectionBoundsFanoutToActive(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("unidir-fanout-test")
 	dst := pkFromHex(t, "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36") // an endpoint (the exit's peer)
@@ -118,13 +110,8 @@ func endpointsForTest(t *testing.T) (dst, src, hopA, hopB, hopC cipher.PubKey) {
 	return dst, src, hopA, hopB, hopC
 }
 
-// TestSelectByDirectionNeverDirectWhenNoReverseReady is the regression guard for
-// FAILURE 1 (the direct-leg download): with CapUniDir the exit must never hand a
-// download to the wrong-direction DIRECT leg while a reverse (multihop) leg
-// exists — even when NO reverse leg has passed the readiness gate. Before the
-// fix, selectByDirection returned ok=false when no reverse leg was "ready", and
-// selectTransport then fell through to the standby-aware path, which picked the
-// always-ready direct leg (leg 0) and corrupted the direction.
+// TestSelectByDirectionNeverDirectWhenNoReverseReady checks the exit never sends a download
+// on the direct leg while a reverse leg exists, even if none is ready.
 func TestSelectByDirectionNeverDirectWhenNoReverseReady(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("unidir-never-direct-test")
 	dst, src, hopA, hopB, hopC := endpointsForTest(t)
@@ -140,9 +127,8 @@ func TestSelectByDirectionNeverDirectWhenNoReverseReady(t *testing.T) {
 	fwd := make([]routing.Rule, 4)
 
 	m.growLegs(4)
-	// Only the direct leg is "ready" (leg 0 is ready from growLegs). NONE of the
-	// reverse legs have received inbound, so none are markLegReady'd — exactly the
-	// unidirectional case where the initiator uploads only on the direct leg.
+	// Only the direct leg is ready. No reverse leg has received inbound, as when the initiator
+	// uploads only on the direct leg.
 	if m.legReadyAt(1) || m.legReadyAt(2) || m.legReadyAt(3) {
 		t.Fatal("precondition: reverse legs must start not-ready")
 	}
@@ -163,12 +149,8 @@ func TestSelectByDirectionNeverDirectWhenNoReverseReady(t *testing.T) {
 	}
 }
 
-// TestSelectByDirectionPrefersActiveOverStandby is the regression guard for
-// FAILURE 2 (active reverse leg not preferred): the ACTIVE (initiator-mirrored)
-// reverse leg must win over ready STANDBY reverse legs even when the active leg
-// itself is NOT ready. Before the fix the readiness gate blocked Tier 1, and the
-// download sprayed onto the ready standby legs (the observed actRev=588K vs
-// stbyRev=61MB split) instead of confining to the one mirrored-active leg.
+// TestSelectByDirectionPrefersActiveOverStandby checks that a not-ready active reverse leg
+// wins over ready standby reverse legs.
 func TestSelectByDirectionPrefersActiveOverStandby(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("unidir-active-pref-test")
 	dst, src, hopA, hopB, hopC := endpointsForTest(t)
@@ -184,9 +166,7 @@ func TestSelectByDirectionPrefersActiveOverStandby(t *testing.T) {
 	fwd := make([]routing.Rule, 4)
 
 	m.growLegs(4)
-	// leg 1 is active but NEVER received inbound → not ready. legs 2,3 are the
-	// initiator-parked standby reserve, but they DID receive inbound so they are
-	// ready. The active leg must still win.
+	// Leg 1 is active but not ready, and standby legs 2 and 3 are ready. Leg 1 must still win.
 	m.setLegStandby(2, true)
 	m.setLegStandby(3, true)
 	m.markLegReady(2)
@@ -211,11 +191,8 @@ func TestSelectByDirectionPrefersActiveOverStandby(t *testing.T) {
 	}
 }
 
-// TestSelectByDirectionReverseSendableOnceEstablished pins the readiness fix: a
-// single directional reverse leg that has NOT received inbound (never
-// markLegReady'd) is still SENDABLE once the group is established, because its
-// rules are installed on both ends when the leg joins the group. Selection must
-// return it (ok=true) rather than falling through to the direct-capable path.
+// TestSelectByDirectionReverseSendableOnceEstablished checks that a reverse leg with no
+// inbound yet is sendable, since its rules were installed when it joined.
 func TestSelectByDirectionReverseSendableOnceEstablished(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("unidir-ready-fix-test")
 	dst, src, hopA, _, _ := endpointsForTest(t)

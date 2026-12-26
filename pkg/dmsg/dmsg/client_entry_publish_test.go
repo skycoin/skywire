@@ -14,14 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// selfEntryDisc answers Entry() for the client's own PK with an entry that
-// ALREADY lists delegated servers, and counts the writes it receives.
-//
-// This is the shape a visor actually sees: its disc client is a registering
-// fallback whose reads resolve direct-first, and the visor seeds its own PK
-// into that direct client, where direct.GetAllEntries synthesizes a self-entry
-// listing every configured server as delegated. The read therefore describes
-// local config, not what dmsg-discovery holds.
+// selfEntryDisc answers Entry() for the client's own PK with delegated servers already
+// listed, as a visor's direct-first disc client does.
 type selfEntryDisc struct {
 	disc.APIClient // unused methods panic if ever called
 
@@ -57,18 +51,8 @@ func (d *selfEntryDisc) writes() (posts, puts int) {
 	return d.posts, d.puts
 }
 
-// TestUpdateClientEntry_FirstPublishIsNotSkipped is the regression guard for a
-// fleet-wide registration stall: a client whose discovery READ already reports
-// the delegated servers it was about to publish must still publish, once,
-// because the read is not proof that the discovery ever received it.
-//
-// The failure it pins: with a single dmsg server, the synthetic self-entry the
-// direct client serves lists exactly the one server the live session is on, so
-// the read-modify-write found "no delta" on the very first publish and returned
-// without writing. The client then stayed absent from dmsg-discovery until the
-// periodic tick (5 min for clients) — long enough that every e2e test gated on
-// "visor appears in DMSG discovery" timed out, and long enough in production
-// that a rebooted visor was undialable for minutes.
+// TestUpdateClientEntry_FirstPublishIsNotSkipped checks that a client whose read already
+// matches still publishes once, since the read can be local synthesis.
 func TestUpdateClientEntry_FirstPublishIsNotSkipped(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	srvPK, _ := cipher.GenerateKeyPair()
@@ -82,9 +66,8 @@ func TestUpdateClientEntry_FirstPublishIsNotSkipped(t *testing.T) {
 	c.init(pk, sk, dc, logging.MustGetLogger("test"), time.Minute*5)
 	c.sessions[srvPK] = &SessionCommon{rPK: srvPK}
 
-	// Stand in for a publish that already landed, so the periodic timer is NOT
-	// due when the session lands. Without that the due-timer alone would force
-	// the write and hide the bug.
+	// Pretend a publish just landed, so the periodic timer cannot force the write and hide the
+	// bug.
 	c.recordUpdate()
 	_, due := c.updateIsDue()
 	require.False(t, due, "test setup: the first publish must race a not-due timer")
@@ -109,10 +92,8 @@ func TestUpdateClientEntry_FirstPublishIsNotSkipped(t *testing.T) {
 	require.Equal(t, 2, puts, "a changed server set must republish")
 }
 
-// TestUpdateClientEntry_NoSessionsDoesNotForcePublish keeps the first-publish
-// override narrow: it is for a client that has a delegated set to announce, not
-// for one whose update loop ticks before any session exists. Publishing an
-// empty delegated set would advertise an unreachable client.
+// TestUpdateClientEntry_NoSessionsDoesNotForcePublish checks that no first publish is forced
+// before a session exists, as an empty set is unreachable.
 func TestUpdateClientEntry_NoSessionsDoesNotForcePublish(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 

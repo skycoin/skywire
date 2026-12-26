@@ -27,9 +27,8 @@ const (
 	LabelAutomatic Label = "automatic"
 	// LabelSkycoin are transports created by skycoin system to improve network resiliency
 	LabelSkycoin Label = "skycoin"
-	// LabelSetup signifies a transport to a Route Setup Node.
-	// These transports carry only control-plane traffic and are excluded
-	// from data route path calculations by the route finder.
+	// LabelSetup marks a transport to a Route Setup Node. It carries only control traffic and the
+	// route finder excludes it from data paths.
 	LabelSetup Label = "setup"
 
 	// LabelSysFeed marks a local link to a service that takes its registrations
@@ -58,33 +57,20 @@ type Entry struct {
 	// Bandwidth is total bytes (sent + recv), not included in ToBinary/signatures
 	Bandwidth uint64 `json:"bandwidth,omitempty"`
 
-	// ThroughputBps is the PASSIVELY-observed peak goodput (sent+recv bytes/sec)
-	// this transport has achieved carrying real traffic — a lower-bound CAPACITY
-	// estimate, distinct from Latency (RTT, which is throughput-blind: a webrtc
-	// SCTP datachannel has low RTT but poor goodput). 0 until enough traffic has
-	// flowed to sample. Lets route ranking prefer transports MEASURED to be fast
-	// rather than guessing by type. Not part of ToBinary/signatures.
+	// ThroughputBps is the peak goodput passively observed, in bytes/sec, a lower bound on
+	// capacity and 0 until sampled. It is not part of ToBinary or signatures.
 	ThroughputBps float64 `json:"throughput_bps,omitempty"`
 }
 
-// CompactEntry is the space-optimized wire form of a transport in the
-// transports/list CXO discovery snapshot. The full Entry repeats the
-// reporter's own PK in Edges on EVERY row (a 66-hex-char PK duplicated
-// once per transport) and carries an ID that is a deterministic hash of
-// (edges, type). TPD already knows the reporter and can recompute the
-// ID, so the snapshot ships only the remote edge + type — ~62% smaller
-// on a real transport set. Reconstruct a full Entry with
-// EntryFromCompact(reporter, ce). Label is omitted for the common
-// LabelAutomatic case and reconstructed as such (lossless).
+// CompactEntry is the wire form in the transports/list CXO snapshot. It omits the reporter's
+// PK and the derivable ID. Rebuild it with EntryFromCompact.
 type CompactEntry struct {
 	Remote cipher.PubKey `json:"r"`
 	Type   types.Type    `json:"t"`
 	Label  Label         `json:"l,omitempty"` // omitted == LabelAutomatic
 }
 
-// ToCompact returns the compact form of e relative to local (the
-// reporting/publishing visor's PK): the remote edge + type, and the
-// label only when it isn't the default LabelAutomatic.
+// ToCompact returns e relative to local, with the label only when it is not LabelAutomatic.
 func (e *Entry) ToCompact(local cipher.PubKey) CompactEntry {
 	ce := CompactEntry{Remote: e.RemoteEdge(local), Type: e.Type}
 	if e.Label != LabelAutomatic {
@@ -93,10 +79,8 @@ func (e *Entry) ToCompact(local cipher.PubKey) CompactEntry {
 	return ce
 }
 
-// EntryFromCompact reconstructs the full Entry a publisher would have
-// sent, from a compact row and the reporter PK that published it. Edges
-// are canonicalized (sorted) and the ID recomputed by MakeEntry, exactly
-// matching the full-form Entry.
+// EntryFromCompact rebuilds the full Entry from a compact row and the reporter PK, with
+// sorted edges and a recomputed ID.
 func EntryFromCompact(reporter cipher.PubKey, ce CompactEntry) *Entry {
 	label := ce.Label
 	if label == "" {

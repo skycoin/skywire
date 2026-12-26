@@ -1,9 +1,5 @@
-// leg_rehome_far_end_test.go: farEndPK must name the PEER whichever way round
-// the group's descriptor was built. The setup node hands each edge the
-// descriptor that points AT that edge (setupnode.go initEdge/respEdge), so a
-// dialed group carries (peer -> local) and Dst is this visor — naming Dst on
-// the initiator printed the local visor's own key as the far end of every
-// re-home and split that went unanswered.
+// leg_rehome_far_end_test.go checks farEndPK names the peer whichever way the descriptor was
+// built.
 package router
 
 import (
@@ -59,9 +55,7 @@ func TestFarEndPKNamesThePeerInEitherOrientation(t *testing.T) {
 			want:      peerPK,
 		},
 		{
-			// No noise config (the emulated testbed builds groups directly):
-			// fall back to the descriptor's Src, which is the far end on every
-			// group the setup node built.
+			// With no noise config, fall back to the descriptor's Src.
 			name:      "no local key known falls back to the descriptor source",
 			desc:      routing.NewRouteDescriptor(peerPK, localPK, 3, 49153),
 			localPK:   cipher.PubKey{},

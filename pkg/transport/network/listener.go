@@ -13,9 +13,7 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// Listener represents a skywire network listener. It wraps net.Listener
-// with other skywire-specific data
-// Listener implements net.Listener
+// Listener wraps net.Listener with skywire-specific data.
 type Listener interface {
 	net.Listener
 	PK() cipher.PubKey

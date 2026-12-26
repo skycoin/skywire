@@ -20,9 +20,8 @@ import (
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// TestServerMesh_CrossServerDial verifies that a client connected to server A
-// can dial a client connected to server B when the two servers are peered.
-// Each client uses a separate filtered discovery so it only sees one server.
+// TestServerMesh_CrossServerDial checks dialing between clients on two peered servers. Each
+// client's filtered discovery sees only one server.
 func TestServerMesh_CrossServerDial(t *testing.T) {
 	const timeout = 30 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -195,16 +194,8 @@ func TestServerMesh_CrossServerDial(t *testing.T) {
 	srvWg.Wait()
 }
 
-// nonPublicReverseSetup stands up a public server S_pub and a non-public
-// server S_priv that dials S_pub and announces itself as a forwardable peer;
-// S_priv is NOT registered in the public discovery. Peer relaying is always
-// on, so reachability is instead governed by S_pub's AcceptedPeerPKs
-// allowlist: when allow is true the allowlist admits S_priv; when false it
-// lists a foreign PK, so S_priv's announcement is rejected. It then connects
-// client A (reachable only via S_priv) and client B (on S_pub) and attempts
-// B's dial of A — which can only succeed via the announced reverse-forward
-// path. Returns B's dial result so callers can assert both the allow (success)
-// and reject (failure) behavior.
+// nonPublicReverseSetup has unlisted S_priv announce itself to S_pub, admitted only if allow,
+// then returns the result of B on S_pub dialing A on S_priv.
 func nonPublicReverseSetup(t *testing.T, ctx context.Context, allow bool) (streamB *dmsg.Stream, accA func() (*dmsg.Stream, error), cleanup func(), dialErr error) {
 	t.Helper()
 
@@ -300,9 +291,8 @@ func nonPublicReverseSetup(t *testing.T, ctx context.Context, allow bool) (strea
 		t.Fatal("Client B not ready")
 	}
 
-	// B dials A — only possible via the announced reverse-forward path. The
-	// announcement can land well after the sleep above on a slow runner, so an
-	// allowed dial keeps retrying for 20s; a refused one needs only a few tries.
+	// The announcement can land late, so an allowed dial retries for 20s. A refused one needs
+	// only a few tries.
 	window := 6 * time.Second
 	if allow {
 		window = 20 * time.Second
@@ -331,11 +321,8 @@ func nonPublicReverseSetup(t *testing.T, ctx context.Context, allow bool) (strea
 	return streamB, accA, cleanup, dialErr
 }
 
-// TestNonPublicServer_ReverseDial verifies the inbound-peer-announcement
-// reverse path: a non-public server (NOT in the public discovery) dials a
-// public server and announces itself as a forwardable peer, after which a
-// client on the public server can dial a client reachable ONLY through the
-// non-public server, with full bidirectional transfer.
+// TestNonPublicServer_ReverseDial checks that a client on a public server can dial one
+// reachable only through a non-public server that announced itself.
 func TestNonPublicServer_ReverseDial(t *testing.T) {
 	const timeout = 40 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -347,13 +334,8 @@ func TestNonPublicServer_ReverseDial(t *testing.T) {
 	require.NoError(t, dialErr, "reverse dial must succeed when announcements are accepted")
 	require.NotNil(t, streamB)
 
-	// AcceptStream and the io.ReadFull calls below do NOT observe ctx: on a
-	// stalled reverse-forward path they block forever, hanging the whole test
-	// binary until go test's global watchdog kills the entire package with an
-	// undiagnosable "panic: test timed out" (seen intermittently on CI). Enforce
-	// this test's OWN 40s ctx on the accept + the data transfer so a stall fails
-	// fast, on THIS test, with a clear message — turning a package-wide hang into
-	// an isolated, diagnosable failure.
+	// AcceptStream and io.ReadFull ignore ctx, so enforce this test's deadline on them. A stall
+	// would otherwise hang the whole package until go test's watchdog.
 	deadline, deadlineSet := ctx.Deadline()
 	require.True(t, deadlineSet)
 
@@ -398,10 +380,8 @@ func TestNonPublicServer_ReverseDial(t *testing.T) {
 	t.Log("Non-public-server reverse-dial test passed.")
 }
 
-// TestNonPublicServer_ReverseDial_GateOff is the negative control: with an
-// AcceptedPeerPKs allowlist that does NOT include S_priv, the same reverse
-// dial must FAIL — proving it is the (always-on) announcement path, gated by
-// the allowlist, that makes the non-public server's clients reachable inbound.
+// TestNonPublicServer_ReverseDial_GateOff checks that the reverse dial fails when
+// AcceptedPeerPKs does not include S_priv.
 func TestNonPublicServer_ReverseDial_GateOff(t *testing.T) {
 	const timeout = 40 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)

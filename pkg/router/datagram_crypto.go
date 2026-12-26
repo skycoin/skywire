@@ -1,58 +1,7 @@
 // Package router pkg/router/datagram_crypto.go c2-net-routing
-// for DatagramRouteGroup. Stage 3 of #2607.
 //
-// Stream Noise (what RouteGroup uses) generates a continuous
-// keystream that desyncs on lost frames — every subsequent
-// decryption fails. UDP drops packets by design, so the datagram
-// path needs a cipher that survives loss: each datagram independently
-// encrypted, authenticated, replay-protected, AEAD-bound to its
-// route + receiver.
-//
-// Per-datagram AEAD model (matches WireGuard / IPsec ESP / DTLS 1.3
-// data-plane):
-//
-//   - Cipher: ChaCha20-Poly1305-IETF (RFC 7539). Same primitive the
-//     existing skywire crypto stack uses for Noise; reusing keeps
-//     the dependency surface flat. 256-bit key, 96-bit nonce,
-//     128-bit auth tag.
-//
-//   - Master key: derived from the Noise session master via HKDF-SHA256.
-//     One subkey per direction (initiator→responder vs the reverse)
-//     and per route within the session.
-//
-//   - Nonce: 96 bits, constructed as zero-padding(32) || counter(64).
-//     Counter is 64-bit, monotonic per-sender, starts at 0 at
-//     handshake. On the wire only the 8-byte counter portion is
-//     transmitted; the receiver reconstructs the full nonce from
-//     the implicit zero-padding. Saves 4 bytes/datagram vs sending
-//     the full 12-byte nonce. WireGuard precedent.
-//
-//   - AAD: routeID (4 bytes, big-endian) || destPK (33 bytes,
-//     compressed secp256k1). Binds the sealed datagram to (a) this
-//     route within the session and (b) this specific receiver.
-//     Cross-route substitution and cross-receiver replay both
-//     blocked even if an attacker captures ciphertext from a
-//     parallel route and tries to inject it elsewhere.
-//
-//   - Anti-replay: RFC 6479 sliding window, 2048-bit (32 × uint64
-//     bitmap). The counter IS the sequence — no redundant `seq` on
-//     the wire. The window's "have I seen this counter" check IS
-//     the replay-protection sequence check.
-//
-//   - Rekey: triggered on time (default 2 min since last rekey) or
-//     packet count (default 2^32 packets sent on this direction).
-//     Below the 2^60 ChaCha bound by many orders of magnitude;
-//     comfortable safety margin. Rekey resets the counter to 0
-//     on both sides under the new master.
-//
-// Wire format of one sealed datagram body (what goes inside a
-// DatagramPacket's payload):
-//
-//   [counter (8 bytes, big-endian uint64)] [ciphertext + 16-byte tag]
-//
-// Plaintext max = MaxDatagramPayload - 8 (counter) - 16 (tag) = 65511.
-// Exported via DatagramCipher.MaxPlaintext() so DatagramRouteGroup.MaxPayload
-// can return the right number to callers.
+// Per-datagram AEAD for DatagramRouteGroup (#2607), since stream Noise desyncs on loss.
+// ChaCha20-Poly1305 (RFC 7539), 8-byte counter nonce, RFC 6479 replay window.
 
 package router
 
@@ -81,31 +30,20 @@ const (
 	// DatagramTagSize is the Poly1305 authentication tag length.
 	DatagramTagSize = chacha20poly1305.Overhead
 
-	// DatagramOverhead is the total per-datagram wire overhead
-	// (counter prefix + auth tag). Plaintext + DatagramOverhead is
-	// what lands in a DatagramPacket's payload.
+	// DatagramOverhead is the per-datagram wire overhead, counter prefix plus auth tag.
 	DatagramOverhead = DatagramCounterSize + DatagramTagSize
 
-	// MaxDatagramPlaintext is the largest plaintext datagram body
-	// that fits in a single DatagramPacket after AEAD wrapping.
-	// Computed from MaxDatagramPayload (the routing-packet payload
-	// cap) minus DatagramOverhead.
+	// MaxDatagramPlaintext is the largest plaintext that fits one DatagramPacket after sealing.
 	MaxDatagramPlaintext = MaxDatagramPayload - DatagramOverhead
 
-	// DefaultRekeyTimeInterval is the time-based rekey trigger.
-	// WireGuard uses 2 minutes; matching that for operational
-	// familiarity.
+	// DefaultRekeyTimeInterval is the time-based rekey trigger, 2 minutes as in WireGuard.
 	DefaultRekeyTimeInterval = 2 * time.Minute
 
-	// DefaultRekeyPacketLimit is the packet-count rekey trigger.
-	// 2^32 = ~4.3B packets, well below the ChaCha 2^60 bound but
-	// generous compared to realistic workloads (a 100 Kpps stream
-	// for ~12 hours).
+	// DefaultRekeyPacketLimit is the packet-count rekey trigger, well below the ChaCha 2^60
+	// bound.
 	DefaultRekeyPacketLimit uint64 = 1 << 32
 
-	// replayWindowSize is the sliding-window length in bits. RFC
-	// 6479 recommends 1024+; WireGuard uses 2048. We match
-	// WireGuard.
+	// replayWindowSize is the replay window in bits, as in WireGuard. RFC 6479 recommends 1024+.
 	replayWindowSize = 2048
 
 	// replayWindowWords is the underlying bitmap length in uint64s.
@@ -114,16 +52,12 @@ const (
 
 // Errors surfaced by DatagramCipher operations.
 var (
-	// ErrCounterExhausted is returned by Seal when the per-direction
-	// counter has reached its rekey limit and no rekey has happened
-	// yet. The caller should trigger a rekey and retry.
+	// ErrCounterExhausted is returned by Seal at the rekey limit. The caller should rekey and
+	// retry.
 	ErrCounterExhausted = errors.New("datagram-crypto: counter exhausted, rekey required")
 
-	// ErrAEADAuth is returned by Open when the auth tag does not
-	// verify, the counter falls outside the replay window, or the
-	// counter was already seen. Indistinguishable to the caller by
-	// design — leaking which failure occurred would expose timing
-	// signal to an attacker probing the window.
+	// ErrAEADAuth covers bad tag, out-of-window and replayed counters. They are not told apart,
+	// so an attacker probing the window learns nothing.
 	ErrAEADAuth = errors.New("datagram-crypto: auth failure")
 
 	// ErrCiphertextTooShort is returned when the input to Open is
@@ -135,10 +69,7 @@ var (
 	ErrPlaintextTooLong = errors.New("datagram-crypto: plaintext exceeds MaxDatagramPlaintext")
 )
 
-// Role identifies which direction's subkey this cipher serves.
-// A DatagramRouteGroup holds two ciphers: one for outbound (seal
-// with the direction matching the local end's role at handshake)
-// and one for inbound (open with the peer's direction).
+// Role identifies which direction's subkey a cipher uses.
 type Role uint8
 
 const (
@@ -148,36 +79,25 @@ const (
 	RoleResponder
 )
 
-// DatagramCipher is the per-direction AEAD state. Two instances
-// per DatagramRouteGroup: one for sealing outbound, one for opening
-// inbound. They share the same Noise-derived master (Wire-level
-// rekey moves both ciphers atomically) but each tracks its own
-// counter (outbound) or replay window (inbound).
-//
-// Single-direction; thread-safe.
+// DatagramCipher is one direction's AEAD state, with a counter outbound or a replay window
+// inbound. It is thread-safe.
 type DatagramCipher struct {
 	role    Role
 	destPK  cipher.PubKey // for AAD binding on outbound; sender's PK on inbound
 	aead    atomic.Pointer[cipherEpoch]
 	rekeyMu sync.Mutex // serializes Rekey calls
 
-	// Outbound-only state. The atomic counter is the sender's
-	// next nonce; rekey resets it. Tracked separately from inbound
-	// so two-direction ciphers can share the cipherEpoch without
-	// stomping on each other.
+	// The sender's next nonce, reset by rekey. Outbound only.
 	outCounter atomic.Uint64 // atomic
 
-	// Inbound-only state. The sliding-window bitmap tracks which
-	// counters have been observed in the trailing replayWindowSize
-	// values up to top. Protected by inMu.
+	// Inbound replay window over the replayWindowSize counters up to top, guarded by inMu.
 	inMu     sync.Mutex
 	inWindow [replayWindowWords]uint64
 	inTop    uint64
 }
 
-// cipherEpoch bundles the AEAD instance with the time and packet-
-// count thresholds for the current rekey epoch. Replaced atomically
-// on Rekey so in-flight Seal/Open calls observe a consistent epoch.
+// cipherEpoch is the AEAD and rekey thresholds of one epoch, swapped atomically so in-flight
+// Seal and Open see a consistent one.
 type cipherEpoch struct {
 	aead interface { // chacha20poly1305.New returns this shape
 		Seal(dst, nonce, plaintext, additionalData []byte) []byte
@@ -188,11 +108,8 @@ type cipherEpoch struct {
 	packetLimit uint64
 }
 
-// NewDatagramCipher constructs an outbound-or-inbound cipher from a
-// 32-byte Noise master key, the route's role, the binding PK (the
-// destination PK on outbound; the sender's PK on inbound — both go
-// into AAD identically). Optional config overrides time/packet
-// rekey limits; zero values fall back to defaults.
+// NewDatagramCipher builds a cipher from a 32-byte master key, role and bind PK (destination
+// outbound, sender inbound, used in AAD). Zero cfg values mean defaults.
 func NewDatagramCipher(masterKey [32]byte, role Role, bindPK cipher.PubKey, cfg *DatagramCipherConfig) (*DatagramCipher, error) {
 	dc := &DatagramCipher{role: role, destPK: bindPK}
 	if err := dc.installEpoch(masterKey, cfg); err != nil {
@@ -209,9 +126,7 @@ type DatagramCipherConfig struct {
 }
 
 func (dc *DatagramCipher) installEpoch(masterKey [32]byte, cfg *DatagramCipherConfig) error {
-	// HKDF-SHA256 expansion: one direction-tagged subkey per role
-	// so initiator's outbound key ≠ responder's outbound key even
-	// from the same master.
+	// HKDF-SHA256 gives a subkey per role, so the two directions never share a key.
 	info := []byte("skywire-datagram-v1-init")
 	if dc.role == RoleResponder {
 		info = []byte("skywire-datagram-v1-resp")
@@ -253,20 +168,15 @@ func (dc *DatagramCipher) installEpoch(masterKey [32]byte, cfg *DatagramCipherCo
 	return nil
 }
 
-// Rekey replaces the AEAD epoch with one derived from a fresh
-// master key. The counter resets to 0; the replay window clears.
-// Both sides must perform the swap in lockstep (driven by the
-// outer route-setup machinery, not by this type).
+// Rekey installs a new epoch, resetting the counter and replay window. Both sides must swap
+// in lockstep, driven by the caller.
 func (dc *DatagramCipher) Rekey(masterKey [32]byte, cfg *DatagramCipherConfig) error {
 	dc.rekeyMu.Lock()
 	defer dc.rekeyMu.Unlock()
 	return dc.installEpoch(masterKey, cfg)
 }
 
-// NeedsRekey reports whether the current epoch has exceeded the
-// time-based or packet-count-based rekey trigger. The outer
-// scheduling layer polls this and initiates a Noise rekey when it
-// fires. Idempotent — calling does not change state.
+// NeedsRekey reports whether a time or packet trigger has fired. It does not change state.
 func (dc *DatagramCipher) NeedsRekey() bool {
 	ep := dc.aead.Load()
 	if ep == nil {
@@ -281,18 +191,13 @@ func (dc *DatagramCipher) NeedsRekey() bool {
 	return false
 }
 
-// MaxPlaintext returns the largest plaintext datagram body that
-// Seal will accept. Surfaced via DatagramRouteGroup.MaxPayload to
-// callers.
+// MaxPlaintext returns the largest plaintext Seal accepts.
 func (dc *DatagramCipher) MaxPlaintext() int {
 	return MaxDatagramPlaintext
 }
 
-// Seal AEAD-encrypts plaintext and prepends the 8-byte counter.
-// Output: [counter (8)] [ciphertext + 16-byte tag]. AAD is
-// constructed from routeID + dc.destPK. Returns ErrCounterExhausted
-// if the counter has reached the rekey limit — the caller should
-// trigger Rekey and retry.
+// Seal encrypts and returns [counter (8)][ciphertext+tag], with AAD from routeID and destPK.
+// It returns ErrCounterExhausted at the rekey limit.
 func (dc *DatagramCipher) Seal(routeID uint32, plaintext []byte) ([]byte, error) {
 	if len(plaintext) > MaxDatagramPlaintext {
 		return nil, ErrPlaintextTooLong
@@ -320,14 +225,8 @@ func (dc *DatagramCipher) Seal(routeID uint32, plaintext []byte) ([]byte, error)
 	return out, nil
 }
 
-// Open verifies and decrypts a sealed datagram body. Input format
-// matches Seal's output. Returns ErrAEADAuth on any of: tag mismatch,
-// counter outside the replay window, counter already observed.
-// Indistinguishable failure modes are intentional — leaking which
-// failed would expose timing signal to an attacker.
-//
-// On success the counter is recorded in the replay window so the
-// same datagram cannot be replayed within the window.
+// Open verifies and decrypts Seal's output and records the counter. Every failure is
+// ErrAEADAuth, to leak no timing signal.
 func (dc *DatagramCipher) Open(routeID uint32, sealed []byte) ([]byte, error) {
 	if len(sealed) < DatagramOverhead {
 		return nil, ErrCiphertextTooShort
@@ -340,10 +239,8 @@ func (dc *DatagramCipher) Open(routeID uint32, sealed []byte) ([]byte, error) {
 	counter := binary.BigEndian.Uint64(sealed[:DatagramCounterSize])
 	ct := sealed[DatagramCounterSize:]
 
-	// Pre-AEAD replay check: cheap reject for counters well outside
-	// the window. AEAD check follows; only commit the window
-	// update if auth succeeds (otherwise a forged packet could
-	// poison the window).
+	// Cheap replay check first. The window is committed only after auth, so a forged packet
+	// cannot poison it.
 	if !dc.replayPrecheck(counter) {
 		return nil, ErrAEADAuth
 	}
@@ -364,10 +261,8 @@ func (dc *DatagramCipher) Open(routeID uint32, sealed []byte) ([]byte, error) {
 	return pt, nil
 }
 
-// replayPrecheck returns false if the counter is definitely
-// outside the window (too old) or already observed. A true return
-// means the counter passes the cheap check; final commit happens
-// only after AEAD authentication succeeds.
+// replayPrecheck returns false for a too old or seen counter. Commit happens only after
+// authentication.
 func (dc *DatagramCipher) replayPrecheck(counter uint64) bool {
 	dc.inMu.Lock()
 	defer dc.inMu.Unlock()
@@ -382,10 +277,8 @@ func (dc *DatagramCipher) replayPrecheck(counter uint64) bool {
 	return true // ahead of inTop — always fresh
 }
 
-// replayCommit marks the counter as observed. Returns false if a
-// concurrent goroutine committed the same counter between
-// precheck and commit (effectively treats the race-loser as a
-// replay so we don't deliver the same datagram twice).
+// replayCommit marks the counter seen. It returns false if another goroutine got there
+// first, so a datagram is not delivered twice.
 func (dc *DatagramCipher) replayCommit(counter uint64) bool {
 	dc.inMu.Lock()
 	defer dc.inMu.Unlock()
@@ -443,9 +336,7 @@ func shiftLeft(w *[replayWindowWords]uint64, n uint) {
 	}
 }
 
-// makeAAD constructs the AEAD associated-data block for a sealed
-// datagram. routeID is big-endian uint32; destPK is the 33-byte
-// compressed secp256k1 PK exactly as it appears on the wire.
+// makeAAD builds the associated data, big-endian routeID then the 33-byte destPK.
 func makeAAD(routeID uint32, destPK cipher.PubKey) []byte {
 	out := make([]byte, 4+len(destPK))
 	binary.BigEndian.PutUint32(out, routeID)

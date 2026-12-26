@@ -1,10 +1,5 @@
-// Package transport — pkg/transport/manager_lan_test.go: white-box unit
-// tests for the network-topology helpers and the transport-list snapshot
-// paths of the Manager that need no live networking: the LAN/hairpin
-// classifiers (isSameLANEndpoint / sameIPv4Slash24 / hostIsIP), the
-// TransportRemoteAddrs / SameLANPeers surface, currentBareEntries'
-// closed/self-loop filtering, the CXO transport-list publisher
-// (publishTPDList, compact form), and the local delete paths.
+// White-box tests of the LAN classifiers, transport-list snapshot publishing and local delete
+// paths.
 package transport
 
 import (
@@ -158,9 +153,8 @@ func TestManagerPublishTPDList(t *testing.T) {
 	require.Empty(t, got.Compact)
 }
 
-// registerInOwnDisc records mt.Entry in the transport's own discovery mock so
-// the close()/deleteFromDiscovery path succeeds on the first try instead of
-// retrying against an empty mock (which backs off for ~30s).
+// registerInOwnDisc records mt.Entry in its discovery mock, or deletion retries an empty mock
+// and backs off about 30s.
 func registerInOwnDisc(t *testing.T, mt *ManagedTransport) {
 	t.Helper()
 	require.NoError(t, mt.dc.RegisterTransportsV3(context.Background(), "v3", &mt.Entry))
@@ -201,9 +195,8 @@ func TestManagerTpIDFromPK(t *testing.T) {
 		tm.tpIDFromPK(remote, types.STCPR))
 }
 
-// SameNetwork, the reward-side test: a private endpoint, our own public IP, or
-// one of our interface addresses — but not a neighbor in the same /24, which
-// routing's SameLANPeers does count.
+// SameNetwork, used by rewards, accepts a private endpoint, our public IP or interface
+// addresses, but not a /24 neighbor as SameLANPeers does.
 func TestManagedTransportSameNetwork(t *testing.T) {
 	at := func(ip string, typ types.Type) *ManagedTransport {
 		mt := NewManagedTransportForTest(&memTransport{nw: typ, remoteIP: net.ParseIP(ip)})
@@ -231,9 +224,8 @@ func TestManagedTransportSameNetwork(t *testing.T) {
 	require.True(t, at("10.0.0.2", types.STCPR).SameNetwork(nil, nil), "a private endpoint needs no public IP to judge")
 }
 
-// TestManagerPublishTPDListHosted: the transport list carries the local links
-// to hosted services, which TPD reads back as entries this visor is an edge
-// of, and the shutdown publish withdraws them with the rest.
+// TestManagerPublishTPDListHosted checks that the list carries local links to hosted services
+// and that shutdown withdraws them.
 func TestManagerPublishTPDListHosted(t *testing.T) {
 	tm := newTestManager(t)
 	self := tm.Conf.PubKey

@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// legControlRouter wires a mux'd route group into a bare router, the way the
-// existing mux-ops tests do, so the per-leg controls can be exercised without a
-// setup node.
+// legControlRouter wires a mux route group into a bare router to test per-leg controls
+// without a setup node.
 func legControlRouter(t *testing.T, legs int) (*router, *RouteGroup, []*transport.ManagedTransport) {
 	t.Helper()
 	rg, mts, _ := createMuxRouteGroup(t, legs)
@@ -112,9 +111,7 @@ func TestMuxWeightsForReadsWithoutChanging(t *testing.T) {
 	require.Equal(t, WeightModeECF, rg.mux.tpSelector.Mode(), "a read must not change the mode")
 }
 
-// The forward-only add goes through the SAME validation chokepoint as the
-// full-duplex one — the asymmetry is only in which rules are kept — so the
-// gates that protect the mux invariants protect it too.
+// Forward-only add goes through the same validation as full-duplex.
 func TestAddMuxRouteByHopsForwardSharesTheGates(t *testing.T) {
 	r, rg, _ := legControlRouter(t, 2)
 

@@ -23,27 +23,16 @@ func (r *router) SetMinHop(minhop uint16) {
 	r.logger.Infof("SetMinHop: %v", minhop)
 }
 
-// MinHops is the visor-global minimum hop count. Read under the same lock
-// [SetMinHop] writes it with: the API can change it while dials are in
-// flight, and every dial reads it to decide whether a direct transport is
-// allowed at all.
+// MinHops is the visor-global minimum hop count, read under SetMinHop's lock since the API
+// can change it during dials.
 func (r *router) MinHops() uint16 {
 	r.minHopsMu.RLock()
 	defer r.minHopsMu.RUnlock()
 	return r.conf.MinHops
 }
 
-// EffectiveMinHops is the min-hops constraint a dial must satisfy: the
-// strictest of the per-dial overrides and the visor-global setting.
-//
-// This is the one place that resolves the two, and it exists because they
-// were being conflated. DialOptions.MinHops == 0 means "inherit
-// Config.MinHops" (see its doc), but three call sites read the zero as "no
-// constraint" and let a direct transport through — the direct-transport
-// downgrade in DialRoutes, the appnet direct shortcut, and the local-BFS
-// fallback. An operator who set min_hops=3 and happened to have a direct
-// transport to the destination therefore got one hop and no warning, which
-// on the VPN is the privacy setting quietly not applying.
+// EffectiveMinHops is the strictest of per-dial and global min-hops. A per-dial 0 means
+// inherit, not "no constraint".
 func (r *router) EffectiveMinHops(opts *DialOptions) uint16 {
 	effective := r.MinHops()
 	if opts == nil {
@@ -88,16 +77,14 @@ func (r *router) SetMuxMode(mode WeightMode) {
 	r.logger.Infof("SetMuxMode: %v", mode)
 }
 
-// ResponderBulkSpread reports whether a mux-enabled responder route group
-// should be put into the capacity bulk-spread distribution for the downloads
-// it serves. Default true; see router_serve.go.
+// ResponderBulkSpread reports whether a mux responder spreads downloads by capacity.
+// Default true (router_serve.go).
 func (r *router) ResponderBulkSpread() bool {
 	return r.responderBulkSpread.Load()
 }
 
-// SetResponderBulkSpread toggles responder-side capacity bulk-spread at
-// runtime. Existing route groups are unaffected until they re-establish; an
-// operator `proxy mux mode <x>` still overrides live groups via SetMuxMode.
+// SetResponderBulkSpread toggles bulk-spread for new groups. SetMuxMode still overrides
+// live ones.
 func (r *router) SetResponderBulkSpread(on bool) {
 	r.responderBulkSpread.Store(on)
 	r.logger.Infof("SetResponderBulkSpread: %v", on)
@@ -140,12 +127,8 @@ func (r *router) Close() error {
 }
 
 func (r *router) isTpdExist(rPK cipher.PubKey) bool {
-	// A transport only counts for the direct-route downgrade if it is still
-	// OPEN. Previously this checked existence only; a closed/stale transport
-	// would still downgrade MinHops to 1, so the route-finder would hand back a
-	// 1-hop route over a dead direct transport that then fails setup. That is
-	// the stale-direct path that made `cli route trace` (default min-hops 1)
-	// report a direct route the live dial path would skip.
+	// Count only open transports, or a stale direct one downgrades MinHops to 1 and yields a
+	// route that fails setup.
 	for _, netType := range []types.Type{types.STCPR, types.SUDPH, types.DMSG} {
 		if tp, err := r.tm.GetTransport(rPK, netType); err == nil && !tp.Closed() {
 			return true
@@ -154,10 +137,8 @@ func (r *router) isTpdExist(rPK cipher.PubKey) bool {
 	return false
 }
 
-// DialHook returns the routing-policy hook installed via
-// Config.DialHook (nil when no policy is configured). Exposed
-// on the Router interface so the visor can wire the same hook
-// into non-router dial paths like VStreamMux's direct dial.
+// DialHook returns Config.DialHook (nil without policy), so non-router dial paths can use
+// it.
 func (r *router) DialHook() DialHook {
 	return r.conf.DialHook
 }

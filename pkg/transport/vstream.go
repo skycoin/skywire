@@ -1,28 +1,7 @@
 // Package transport pkg/transport/vstream.go c2-net-transport
 //
-// VStream provides virtual bidirectional streams over route ID 0 transport
-// packets. Used by the cascade RPC relay and DHT transport layer to multiplex
-// multiple logical connections over a single managed transport.
-//
-// Wire format per packet: [streamID:8][senderPK:33][flags:1][data...]
-// Flags: 0x00=data, 0x01=SYN (new stream), 0x02=FIN (close)
-//
-// A visor also acts as a dmsg-server-style RELAY over its skynet transports:
-// a SYN carrying the Relay flag names a third-party destination PK and is
-// signed by the originator. If the destination is not this visor and a direct
-// transport to it exists, the SYN is forwarded (byte-spliced) to that peer —
-// PK-addressed forwarding with no route, mirroring the dmsg server's
-// forwardViaPeer/bridgeStream. Relaying is always on and bounded (1-hop guard
-// via the Relayed flag + a concurrent-relay cap); it is not configurable off.
-// See pkg/transport/vstream_relay.go and docs/design/dmsg-bootstrap-floor.md.
-//
-// Relay SYN wire format:
-//
-//	[streamID:8][senderPK:33][flags:1][dstPK:33][originID:8][sig:65]
-//
-// where sig = sign_senderSK(originID || senderPK || dstPK). originID is the
-// originator's own stream id, preserved end-to-end (the relay remaps streamID
-// but not originID) so the signature verifies at the destination.
+// VStream multiplexes streams over route ID 0 packets, and relays signed SYNs one hop, always
+// on and bounded (docs/design/dmsg-bootstrap-floor.md).
 package transport
 
 import (
@@ -70,38 +49,27 @@ const (
 	DefaultMaxRelayedVStreams = 4096
 )
 
-// VStreamMux multiplexes virtual streams over route ID 0 packets.
-// Multiple instances can coexist (one per packet type, e.g., DHTPacket
-// for DHT, CascadeSetupPacket for RSN relay).
+// VStreamMux multiplexes virtual streams over route ID 0 packets, one instance per packet
+// type.
 type VStreamMux struct {
 	log        *logging.Logger
 	tm         *Manager
 	packetType routing.PacketType // which route-ID-0 packet type to use
 
-	// streams is keyed by (transport, wire stream id): ids are only unique
-	// per peer pair, and both ends allocate them. Local ids take the parity
-	// nextIDFor derives from the two PKs, so a stream this side opened can
-	// never collide with one the peer opened on the same transport.
+	// streams is keyed by (transport, stream id), as ids are unique only per peer pair. nextIDFor
+	// parity keeps the two sides apart.
 	streams   map[streamKey]*VStream
 	streamsMu sync.Mutex
 	streamID  atomic.Uint64
 
-	// Counters for `visor state` (see Stats).
-	//
-	// The TYPED atomics, not int64 + atomic.AddInt64: a bare 64-bit field is
-	// only 4-byte aligned inside a struct on 32-bit ARM and 386, and a 64-bit
-	// atomic on a 4-aligned address panics the process with "unaligned 64-bit
-	// atomic operation". atomic.Int64/Uint64 embed the runtime's align64 marker,
-	// so the compiler places them correctly on every GOARCH.
+	// Counters for `visor state` (see Stats). Use typed atomics, as bare int64 fields panic on
+	// 32-bit when 4-aligned.
 	framesUnknownStream atomic.Int64 // DATA/FIN for a stream id we do not have
 	stalledStreams      atomic.Int64 // streams closed because the reader never drained
 	acceptDropped       atomic.Int64 // SYNs closed because Accept was not called in time
 
-	// relays holds active relay legs keyed by (inbound transport, wire
-	// streamID). Each direction of a bridged stream is registered pointing
-	// at its peer leg, so a DATA/FIN frame arriving on either transport is
-	// spliced to the other. relayCount is the live count (atomic), bounded
-	// by maxRelays.
+	// relays maps each leg (transport, stream id) to its peer leg for splicing. relayCount is
+	// bounded by maxRelays.
 	relays     map[relayKey]relayKey
 	relaysMu   sync.Mutex
 	relayCount atomic.Int64
@@ -113,10 +81,8 @@ type VStreamMux struct {
 	done     chan struct{}
 	once     sync.Once
 
-	// Routing-policy hook for direct dials. Set via
-	// SetDirectDialHook; nil = no policy check. Read on every
-	// Dial; the RWMutex covers the swap (hook itself must be
-	// thread-safe).
+	// Policy hook for direct dials, set by SetDirectDialHook, nil for none. The mutex covers the
+	// swap, and the hook must be thread-safe.
 	directDialHookMu sync.RWMutex
 	directDialHook   DirectDialHookFn
 }
@@ -134,28 +100,16 @@ func NewVStreamMux(tm *Manager, packetType routing.PacketType, log *logging.Logg
 		incoming:       make(chan *VStream, 32),
 		done:           make(chan struct{}),
 	}
-	// A stream is removed from m.streams only by VStream.Close — called by the
-	// local reader, or by the peer's FIN. A transport that goes away sends
-	// neither: the peer cannot FIN over a dead link, and the local reader is
-	// parked in Read on a queue that will never receive again. So without this
-	// every stream that rode a closed transport stayed registered for the life
-	// of the visor, holding its 1024-frame queue and never handing its reader
-	// an EOF. Transports are ephemeral and churn constantly, which is why the
-	// app_direct mux accumulated dozens of "live" streams on a visor running
-	// no direct app at all.
+	// A dead transport sends no FIN, so close its streams on transport close, or they stay
+	// registered forever.
 	if tm != nil {
 		tm.OnTransportClosed(m.CloseStreamsOnTransport)
 	}
 	return m
 }
 
-// CloseStreamsOnTransport closes every stream and relay leg riding tpID,
-// returning how many streams it closed. Registered with the transport manager
-// by NewVStreamMux and fired once per transport close.
-//
-// The streams are closed WITHOUT a FIN: the transport they would go out on is
-// the one that just died. That also keeps this callable from the manager's
-// close path — sending would re-enter the manager to look the transport up.
+// CloseStreamsOnTransport closes streams and relay legs on tpID without a FIN, which would
+// re-enter the manager. Returns the count.
 func (m *VStreamMux) CloseStreamsOnTransport(tpID uuid.UUID) int {
 	m.streamsMu.Lock()
 	var dead []*VStream
@@ -210,13 +164,8 @@ const (
 // waits for a full queue to drain before it gives the stream up.
 var vstreamStallTimeout = 30 * time.Second
 
-// nextIDFor allocates a wire stream id for a stream this side opens to
-// remotePK. Both ends of a transport allocate ids, and the map is keyed per
-// transport, so the two allocators must not overlap: the side with the larger
-// PK uses odd ids, the other even. Before this both used a plain counter and,
-// with both sides freshly started, a tab's relay session and its host's RPC
-// dial to the tab got the same id — frames crossed streams and yamux died
-// with "invalid protocol version".
+// nextIDFor allocates a stream id. The larger PK uses odd ids and the other even, so the two
+// ends never collide.
 func (m *VStreamMux) nextIDFor(remotePK cipher.PubKey) uint64 {
 	id := m.streamID.Add(1) << 1
 	local := m.localPK()
@@ -226,12 +175,8 @@ func (m *VStreamMux) nextIDFor(remotePK cipher.PubKey) uint64 {
 	return id
 }
 
-// deliver queues one inbound DATA frame for the stream's reader, blocking the
-// transport's read loop (back-pressure) while the queue is full. A VStream
-// carries yamux/Noise sessions that assume a reliable ordered byte stream, so
-// a frame must never be dropped: that corrupts the session instead of closing
-// it. A reader that drains nothing for vstreamStallTimeout is dead — close the
-// stream so the peer sees EOF and the read loop is freed.
+// deliver queues a DATA frame, blocking the read loop when full, as frames must not be
+// dropped. A reader stalled for vstreamStallTimeout is closed.
 func (m *VStreamMux) deliver(stream *VStream, buf []byte) {
 	stream.recvBytes.Add(int64(len(buf)))
 	select {
@@ -262,9 +207,8 @@ func (m *VStreamMux) deliver(stream *VStream, buf []byte) {
 	}
 }
 
-// offerIncoming hands an inbound stream to Accept, waiting up to
-// vstreamAcceptTimeout for the accept loop; a mux nobody accepts from closes
-// the stream (counted) instead of leaking it.
+// offerIncoming hands a stream to Accept, closing it if not taken within
+// vstreamAcceptTimeout.
 func (m *VStreamMux) offerIncoming(stream *VStream, what string) {
 	t := time.NewTimer(vstreamAcceptTimeout)
 	defer t.Stop()
@@ -283,32 +227,12 @@ func (m *VStreamMux) localPK() cipher.PubKey {
 	return m.tm.Local()
 }
 
-// DirectDialHookFn is the policy hook fired before a VStreamMux
-// direct dial. Returns a non-nil error to refuse the dial (the
-// error surfaces as the Dial return). Pass through a non-error
-// nil return to allow. nil hook = no policy check.
-//
-// appName is the originating app's name (skysocks-client,
-// vpn-client, etc.) when the caller supplied one — empty when
-// not threaded (older code paths). The routing-policy bridge
-// uses it to look up per-app policy rules so a script can
-// branch on ctx.app for direct dials just as it does for
-// overlay dials.
-//
-// relayHop is true when remotePK is the relay of DialThroughRelay
-// rather than the destination, so the stream is not a direct path.
-//
-// Lives as a func type rather than an interface so the transport
-// package doesn't take a dependency on the router/policy package
-// — the visor wires this with a closure that bridges into the
-// existing routing-policy stack.
+// DirectDialHookFn can refuse a direct dial by returning an error. appName may be empty.
+// relayHop means remotePK is a relay, not the destination.
 type DirectDialHookFn func(remotePK cipher.PubKey, transportKind, appName string, relayHop bool) error
 
-// SetDirectDialHook attaches a hook fired before every Dial.
-// Returning an error from the hook causes Dial to fail with that
-// error — useful for vpn-killswitch-style policies that want to
-// refuse direct dials over the wrong transport kind. Goroutine-
-// safe; the hook itself must be thread-safe.
+// SetDirectDialHook sets a hook run before every Dial, whose error fails it. The hook must be
+// thread-safe.
 func (m *VStreamMux) SetDirectDialHook(hook DirectDialHookFn) {
 	m.directDialHookMu.Lock()
 	m.directDialHook = hook
@@ -321,23 +245,11 @@ func (m *VStreamMux) loadDirectDialHook() DirectDialHookFn {
 	return m.directDialHook
 }
 
-// Dial opens a virtual stream to a remote PK over an existing
-// transport. appName is the originating app's name; pass "" when
-// not known. The hook receives appName so per-app policies can
-// branch correctly on the direct-dial path.
+// Dial opens a virtual stream to remotePK over an existing transport. appName feeds per-app
+// policy, "" if unknown.
 func (m *VStreamMux) Dial(remotePK cipher.PubKey, appName string) (*VStream, error) {
-	// Find a non-DMSG transport to this peer. DMSG transports use their
-	// own stream multiplexing and don't support route ID 0 packets.
-	//
-	// Pick the MOST PREFERRED one rather than whichever the walk yields
-	// first. This used to stop at the first match, so when a peer had
-	// several transports the one carrying every direct session was decided
-	// by map iteration order: a visor holding both stcpr and webrtc to an
-	// exit ran its proxy over webrtc — seventh in the default preference,
-	// and the worst of the two — while the stcpr sat unused. types
-	// .TypePreference reads the same order the router applies, which the
-	// visor sets from routing.transport_preference at init, so the direct
-	// path and the routed path now agree on what "best" means.
+	// Pick the most preferred non-DMSG transport, as dmsg has no route ID 0. Taking the first
+	// found let map order decide.
 	var targetTp *ManagedTransport
 	bestRank := math.MaxInt
 	m.tm.WalkTransports(func(tp *ManagedTransport) bool {
@@ -353,10 +265,7 @@ func (m *VStreamMux) Dial(remotePK cipher.PubKey, appName string) (*VStream, err
 		return nil, fmt.Errorf("vstream: no non-DMSG transport to %s", remotePK.String())
 	}
 
-	// Routing-policy hook: give the operator's script a chance to
-	// refuse the direct dial (e.g. vpn-killswitch refusing
-	// sudph-only on a busy uplink). Hook errors are propagated as
-	// the Dial error.
+	// Let the routing policy refuse the direct dial.
 	if hook := m.loadDirectDialHook(); hook != nil {
 		if err := hook(remotePK, string(targetTp.Type()), appName, false); err != nil {
 			m.log.WithField("remote", remotePK.String()).
@@ -381,13 +290,8 @@ func (m *VStreamMux) EnsureLocalTransport(ctx context.Context, remotePK cipher.P
 	return m.tm.EnsureLocalTransport(ctx, remotePK)
 }
 
-// DialByTransportID opens a virtual stream to remotePK pinned to a
-// specific transport (looked up by ID). Use this when the caller
-// has a specific transport in mind — e.g. ping-tree measuring the
-// latency of *that exact* transport rather than "any direct
-// transport to the peer." Same DMSG-exclusion + closed-transport
-// rules as Dial; returns an error when no matching transport
-// exists or the matching one isn't currently usable.
+// DialByTransportID opens a stream to remotePK on that one transport, with Dial's DMSG and
+// closed rules.
 func (m *VStreamMux) DialByTransportID(remotePK cipher.PubKey, tpID uuid.UUID) (*VStream, error) {
 	var targetTp *ManagedTransport
 	m.tm.WalkTransports(func(tp *ManagedTransport) bool {
@@ -414,10 +318,7 @@ func (m *VStreamMux) DialOnTransport(tp *ManagedTransport) (*VStream, error) {
 	return m.DialOnTransportAs(tp, "")
 }
 
-// DialOnTransportAs is DialOnTransport, recording which app the stream
-// belongs to so StreamInfo can report it. Dial and DialByTransportID carry
-// the caller's app name here; DialOnTransport keeps the unattributed form
-// for internal users (setup-RPC, ping-tree) that are not an app.
+// DialOnTransportAs is DialOnTransport that records the app for StreamInfo.
 func (m *VStreamMux) DialOnTransportAs(tp *ManagedTransport, appName string) (*VStream, error) {
 	id := m.nextIDFor(tp.Remote())
 	stream := &VStream{
@@ -457,9 +358,7 @@ func (m *VStreamMux) HandlePacket(p routing.Packet, mt *ManagedTransport) {
 	flags := payload[41]
 	data := payload[VStreamHeaderSize:]
 
-	// Established relay leg? Splice DATA/FIN straight through to the paired
-	// leg on the other transport. Checked before local handling; a relayed
-	// stream is never a local endpoint on this node.
+	// Splice DATA and FIN to the paired relay leg first, as relayed streams are never local.
 	inKey := relayKey{tp: mt.Entry.ID, streamID: streamID}
 	if peer, ok := m.lookupRelayLeg(inKey); ok {
 		if flags&VStreamFlagFin != 0 {
@@ -543,10 +442,7 @@ func (m *VStreamMux) Accept() (*VStream, error) {
 func (m *VStreamMux) Close() error {
 	m.once.Do(func() {
 		close(m.done)
-		// Snapshot the streams under the lock, then close them WITHOUT
-		// holding it: VStream.Close re-acquires streamsMu (to delete
-		// itself from the map), so closing while holding the lock here
-		// self-deadlocks on the non-reentrant mutex.
+		// Close without holding the lock, as VStream.Close takes it and would self-deadlock.
 		m.streamsMu.Lock()
 		streams := make([]*VStream, 0, len(m.streams))
 		for _, s := range m.streams {
@@ -563,17 +459,11 @@ func (m *VStreamMux) Close() error {
 // VStream is a virtual bidirectional connection over route ID 0 packets.
 type VStream struct {
 	id uint64
-	// appName attributes this stream to the app that opened it, so a
-	// direct (0-hop) session is reportable. Without it a proxy taking the
-	// AppDirectMux shortcut is invisible to every status surface: they all
-	// render route groups, and the shortcut deliberately builds none.
+	// appName is the opening app, or direct 0-hop sessions would be invisible to status surfaces.
 	appName  string
 	openedAt time.Time
-	// sentBytes/recvBytes are this stream's payload counters, the direct
-	// path's answer to a route group's per-leg totals.
-	// Typed atomics: see the note on VStreamMux's counters — a bare int64 here
-	// lands at offset 36 behind id+appName+openedAt on a 32-bit build, and the
-	// first Write panics the visor.
+	// sentBytes and recvBytes are payload counters. Use typed atomics, as bare int64 panics on
+	// 32-bit here.
 	sentBytes atomic.Int64
 	recvBytes atomic.Int64
 	remotePK  cipher.PubKey
@@ -612,11 +502,7 @@ func (s *VStream) readRaw(p []byte) (int, error) {
 		select {
 		case <-s.rq.ready:
 		case <-s.closed:
-			// A peer's FIN closes the stream the moment it arrives, but every
-			// frame the peer wrote before it has already been queued — frames
-			// are delivered in order, and deliver blocks until each is. Hand
-			// those over before the EOF, or a request answered and hung up on
-			// reads as a bare EOF.
+			// Deliver frames queued before the FIN before returning EOF.
 			if data, ok := s.rq.pop(); ok {
 				return s.take(p, data), nil
 			}
@@ -635,18 +521,12 @@ func (s *VStream) take(p, data []byte) int {
 	return n
 }
 
-// vstreamMaxData is the most payload one DATA frame carries: the transport
-// packet size field is 16 bits and the frame header takes VStreamHeaderSize
-// of it.
+// vstreamMaxData is the most payload per DATA frame, as the packet size field is 16 bits and
+// includes the header.
 const vstreamMaxData = math.MaxUint16 - VStreamHeaderSize
 
-// Write implements io.Writer, segmenting p into frames of at most
-// vstreamMaxData bytes. Before this the whole of p went into ONE packet whose
-// 16-bit size field silently truncated (uint16(len)), so a yamux frame or RPC
-// reply over 64 KiB was written in full but declared short — the receiver
-// parsed the excess as packet headers ("unknown packet type: Unknown(112)"
-// with ASCII payload bytes as the type) and the session on top died with
-// "invalid protocol version".
+// Write splits p into frames of at most vstreamMaxData, as a larger one truncates the 16-bit
+// size and corrupts the session.
 func (s *VStream) Write(p []byte) (int, error) {
 	if s.e2e != nil {
 		return s.e2e.Write(p)
@@ -697,9 +577,7 @@ func (m *VStreamMux) forget(s *VStream) {
 	}
 }
 
-// closeSilently is Close without the FIN, for when the transport the FIN would
-// ride is the thing that went away. It shares Close's sync.Once, so a stream
-// closed either way is closed exactly once and the reader gets its EOF.
+// closeSilently is Close without the FIN, for a dead transport. It shares Close's sync.Once.
 func (s *VStream) closeSilently() {
 	if s == nil {
 		return
@@ -765,12 +643,8 @@ type VStreamMuxStats struct {
 	// ReadBufCap is the per-stream inbound frame queue's capacity; every
 	// stream on the mux has the same one (vstreamReadBuf).
 	ReadBufCap int `json:"read_buf_cap"`
-	// ReadBufMaxLen is the deepest queue across the live streams right now.
-	// A queue that sits near ReadBufCap is the reader — not the network —
-	// setting the pace: deliver() blocks the transport's read loop once it
-	// fills, and after vstreamStallTimeout it gives the stream up
-	// (StalledStreams). Sustained depth on a download is the signal that the
-	// receive chain, not the path, is the bottleneck.
+	// ReadBufMaxLen is the deepest live queue. Near ReadBufCap the reader, not the network,
+	// limits throughput.
 	ReadBufMaxLen int `json:"read_buf_max_len"`
 	// ReadBufNearFull counts streams whose queue is at least 90% full.
 	ReadBufNearFull int `json:"read_buf_near_full"`
@@ -783,9 +657,8 @@ const (
 	readBufNearFullDen = 10
 )
 
-// Stats snapshots the mux counters. FramesUnknownStream climbing on a healthy
-// link means frames are arriving for streams this side does not have: the
-// peer's transport lost a handler (see Manager.applyHandlers) or ids collided.
+// Stats snapshots the counters. Rising FramesUnknownStream means a lost handler (see
+// applyHandlers) or id collisions.
 func (m *VStreamMux) Stats() VStreamMuxStats {
 	m.streamsMu.Lock()
 	n := len(m.streams)
@@ -813,15 +686,8 @@ func (m *VStreamMux) Stats() VStreamMuxStats {
 	}
 }
 
-// VStreamInfo describes one live direct (0-hop) stream: which app opened it,
-// which peer it reaches, and over which transport.
-//
-// This is the direct path's counterpart to a route group's MuxInfo. A dial that
-// takes the AppDirectMux shortcut builds no route group by design, so every
-// surface that reports "the route" — `proxy status`, `proxy tree`, the
-// status.skysocks page — had nothing to show for a working session and said
-// "(no active route group)". The path is perfectly well defined; it just was
-// not being described.
+// VStreamInfo describes a live direct (0-hop) stream, the counterpart of MuxInfo for dials
+// that build no route group.
 type VStreamInfo struct {
 	AppName   string        `json:"app_name,omitempty"`
 	RemotePK  cipher.PubKey `json:"remote_pk"`
@@ -830,11 +696,8 @@ type VStreamInfo struct {
 	SentBytes uint64        `json:"sent_bytes"`
 	RecvBytes uint64        `json:"recv_bytes"`
 	UptimeMS  int64         `json:"uptime_ms"`
-	// ReadBufLen/ReadBufCap are this stream's inbound frame queue: how many
-	// frames the transport read loop has handed over that the reader has not
-	// taken yet, out of vstreamReadBuf. Len near Cap means the reader is the
-	// bottleneck — deliver() is back-pressuring the whole transport's read
-	// loop, and at vstreamStallTimeout the stream is given up.
+	// ReadBufLen and ReadBufCap are the inbound frame queue. Near Cap, the reader back-pressures
+	// the whole transport.
 	ReadBufLen int `json:"read_buf_len"`
 	ReadBufCap int `json:"read_buf_cap"`
 }
@@ -880,9 +743,8 @@ func (m *VStreamMux) StreamInfo(appName string) []VStreamInfo {
 	return out
 }
 
-// nonNegativeCount converts a monotonic counter to uint64. The counters only
-// ever increase, so the clamp never fires; it is here so the conversion is
-// provably safe rather than assumed, and so callers need no cast of their own.
+// nonNegativeCount converts a counter to uint64. The clamp never fires but makes it provably
+// safe.
 func nonNegativeCount(n int64) uint64 {
 	if n < 0 {
 		return 0
@@ -890,9 +752,8 @@ func nonNegativeCount(n int64) uint64 {
 	return uint64(n)
 }
 
-// Direct reports whether the stream arrived over a transport to its own remote
-// peer. A relayed stream arrives over the relay's transport, which splices its
-// bytes between two legs, and is encrypted end to end by its own Noise session.
+// Direct reports whether the stream came over its own peer's transport. Relayed ones use the
+// relay's and are noise encrypted end to end.
 func (s *VStream) Direct() bool {
 	if s.mux == nil || s.mux.tm == nil {
 		return false

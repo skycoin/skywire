@@ -12,9 +12,7 @@ import (
 // A valid 66-char hex public key for testing.
 const testPK = "024ec47420176680816e0406250e7156465e4531f5b26057c9f6297bb0303558c7"
 
-// ---------------------------------------------------------------------------
 // URL.Fill tests
-// ---------------------------------------------------------------------------
 
 func TestURL_Fill_Valid(t *testing.T) {
 	tests := []struct {

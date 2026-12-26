@@ -1,9 +1,7 @@
 // Package router pkg/router/sbd_trial.go c2-net-routing
 //
-// The route group's half of "a shared-bottleneck park is a trial": the pending
-// trials, the verified-independent pair suppression, and the unpark a failed
-// trial performs. The decision arithmetic and the constants live in
-// bottleneck.go next to the detector whose ruling they qualify.
+// A shared-bottleneck park is a trial. This holds pending trials, pair suppression and
+// unpark (math in bottleneck.go).
 package router
 
 import (
@@ -17,28 +15,22 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// sbdTrial is one standing park trial: when the park landed, which active leg
-// the parked leg was judged redundant against, and the group's aggregate
-// delivered-bytes rate (B/s) over the interval BEFORE the park — the bar the
-// post-park rate is measured against.
+// sbdTrial is one standing park trial, with the keeper leg and the pre-park goodput (B/s)
+// to beat.
 type sbdTrial struct {
 	keeper   uuid.UUID
 	at       time.Time
 	baseRate float64
 }
 
-// sbdSuppression is one pair's verified-independent window: until when no SBD
-// ruling may merge the two legs, and the span that window was granted for (kept
-// so the next failure doubles it).
+// sbdSuppression is how long a verified-independent pair may not be merged. The span
+// doubles on each failure.
 type sbdSuppression struct {
 	until time.Time
 	span  time.Duration
 }
 
-// beginSBDTrial records that leg parked (transport ID) was just parked as
-// redundant against keeper, with baseRate the aggregate goodput measured over
-// the interval before the park. A leg already under trial keeps its ORIGINAL
-// reading: re-recording it would move the bar to the already-degraded rate and
+// beginSBDTrial records a park trial. A leg already on trial keeps its first baseRate, or
 // the trial could never fail.
 func (rg *RouteGroup) beginSBDTrial(parked, keeper uuid.UUID, baseRate float64) {
 	if parked == uuid.Nil {
@@ -55,22 +47,8 @@ func (rg *RouteGroup) beginSBDTrial(parked, keeper uuid.UUID, baseRate float64) 
 	rg.sbdTrials[parked] = sbdTrial{keeper: keeper, at: time.Now(), baseRate: baseRate}
 }
 
-// sbdSendDeltas returns each leg's SACK-acknowledged bytes since the previous
-// call — the SEND path's delivered-bytes deltas for one data-progress tick,
-// which sbdAggRate turns into the rate every shared-bottleneck decision is
-// weighed against.
-//
-// The send path is the side the detector's delay samples come from (a frame's
-// own send→ack round trip, see bottleneck.go), so it is the side its evidence
-// floor has to be measured on. Reading the RECEIVE deltas instead compares a
-// ruling with the opposite end of the transfer: a download is sent by the exit,
-// which receives almost nothing, so the exit's own rulings looked idle for the
-// whole transfer and the client's looked busy on samples it never took.
-//
-// A leg seen for the first time yields no delta (there is no baseline to
-// difference), and a counter that did not move yields none either. The cumulative
-// reads are taken BEFORE sbdTrialMu, which must not be held while another lock is
-// taken.
+// sbdSendDeltas returns each leg's SACK-acked bytes since the last call, the send side like
+// the delay samples.
 func (rg *RouteGroup) sbdSendDeltas(tps []*transport.ManagedTransport) map[uuid.UUID]uint64 {
 	out := make(map[uuid.UUID]uint64, len(tps))
 	if rg.mux == nil || rg.mux.retxBuf == nil {
@@ -119,16 +97,8 @@ func sbdLegID(tps []*transport.ManagedTransport, i int) uuid.UUID {
 	return tps[i].Entry.ID
 }
 
-// sbdRulingDue reports whether an OBSERVATIONAL shared-bottleneck ruling (the
-// sbd_demote-off path, which records the verdict and changes nothing) may be
-// recorded for this pair of legs now, and stamps the pair when it may.
-//
-// The detector rules on every data-progress tick, and a ruling that acts on
-// nothing is the same sentence every 5 s: the T2xL2 compose set recorded 118
-// sbd_ruling events in 670 s, which buries the rest of the mux event ring. One
-// per pair per SBDBackoff window — the same window a refuted park earns — keeps
-// the diagnosis and drops the repetition. A pair with an unknown leg (the keeper
-// was pruned mid-tick) is never suppressed: there is nothing to key on.
+// sbdRulingDue limits observation-only rulings to one per pair per SBDBackoff window, and
+// stamps the pair.
 func (rg *RouteGroup) sbdRulingDue(a, b uuid.UUID) bool {
 	if a == uuid.Nil || b == uuid.Nil {
 		return true
@@ -147,11 +117,8 @@ func (rg *RouteGroup) sbdRulingDue(a, b uuid.UUID) bool {
 	return true
 }
 
-// noteSBDIndependent opens (or re-opens, doubled) the verified-independent
-// window for a pair whose park trial just failed, and returns the span granted.
-// The previous span is remembered across expiry on purpose: a pair the detector
-// keeps misjudging earns a longer exemption each time, exactly like the
-// dead-route exclusion window.
+// noteSBDIndependent exempts a pair whose park failed, doubling the previous span even
+// after expiry.
 func (rg *RouteGroup) noteSBDIndependent(a, b uuid.UUID) time.Duration {
 	key := sbdPair(a, b)
 	rg.sbdTrialMu.Lock()
@@ -174,23 +141,8 @@ type sbdTrialVerdict struct {
 	failed bool
 }
 
-// evaluateSBDTrials reads the verdict on every park trial that has run for at
-// least SBDTrialWindow, given rate — the group's SEND-path delivered-bytes rate
-// (B/s) over the tick just sampled, measured with the parked legs OUT.
-// A trial whose rate fell by more than SBDTrialLoss UNPARKS its leg and marks
-// the pair verified-independent; any other trial simply ends and the park
-// stands. Trials for legs that are gone are dropped.
-//
-// A tick BELOW sbdMinEvidenceRate returns no verdict at all: the trial arbitrates
-// a rate, and a tick that carried nothing measures nothing. Two of the four
-// compose-set parks on 2026-09-17 were refuted on such a tick — trial rate 2 B/s,
-// between two bench rows — which is a statement about the gap between rows, not
-// about the legs. The trial stays OPEN until the group is carrying something
-// again, which is also what keeps a park from standing unarbitrated.
-//
-// Called at the top of enforceBottleneckGroups, before the detector rules again,
-// so a leg the evidence just vindicated is active (and its pair suppressed)
-// before this tick's grouping is computed.
+// evaluateSBDTrials unparks legs whose goodput fell over SBDTrialLoss. Idle ticks give no
+// verdict. Run before ruling.
 func (rg *RouteGroup) evaluateSBDTrials(rate float64, tps []*transport.ManagedTransport) {
 	if rg.mux == nil {
 		return
@@ -213,9 +165,7 @@ func (rg *RouteGroup) evaluateSBDTrials(rate float64, tps []*transport.ManagedTr
 			continue
 		}
 		if rate < floor {
-			// NO VERDICT ON AN IDLE TICK — the same floor the ruling itself had to
-			// clear, applied to the measurement that arbitrates it. The trial stays
-			// OPEN rather than ending either way.
+			// An idle tick gives no verdict, so the trial stays open.
 			continue
 		}
 		if now.Sub(tr.at) < window {
@@ -239,13 +189,8 @@ func (rg *RouteGroup) evaluateSBDTrials(rate float64, tps []*transport.ManagedTr
 			rg.logger.Debugf("shared-bottleneck: park of leg %d stands — send-path goodput %.0f→%.0f B/s over the %v trial, no capacity was lost",
 				v.leg, v.base, rate, window)
 		default:
-			// The suppression is recorded BEFORE the unpark and regardless of whether
-			// the leg is still standby: the measurement refuted the RULING, which is
-			// a fact about the pair, not about who happens to hold the leg. On the
-			// live rig the peer mirrored a promote immediately after the first park,
-			// so the leg was already active when the verdict came in — the old code
-			// skipped the whole block, dropped the suppression, and the detector
-			// re-parked on the very next tick.
+			// Record suppression first even if the leg is already active, or the next tick re-parks the
+			// pair.
 			span := rg.noteSBDIndependent(v.tpID, v.keeper)
 			dropPct := 0.0
 			if v.base > 0 {
@@ -260,18 +205,8 @@ func (rg *RouteGroup) evaluateSBDTrials(rate float64, tps []*transport.ManagedTr
 	}
 }
 
-// undoRefutedPark records a refuted park as a mux event and, if the leg is still
-// parked, puts it back in the active set. The event is emitted either way: the
-// refutation is what the pair's suppression window rests on, and a leg some other
-// controller (or a peer's mirrored promote) already re-admitted needs no unpark,
-// only the record.
-//
-// The unpark deliberately bypasses promoteLegAdaptive: its legParkMinHold gate
-// exists to stop two controllers trading a leg inside one tick, not to hold a
-// park the measurement just refuted — so the park record is cleared and the leg
-// goes straight back into the active set, mirrored to the peer so the bulk
-// SENDER stripes over it again (a download is exit-sent, and both ends run this
-// code).
+// undoRefutedPark logs a refuted park and unparks the leg, bypassing legParkMinHold, and
+// mirrors it to the peer.
 func (rg *RouteGroup) undoRefutedPark(v sbdTrialVerdict, tps []*transport.ManagedTransport, reason, promoted string) {
 	var tp *transport.ManagedTransport
 	if v.leg < len(tps) {

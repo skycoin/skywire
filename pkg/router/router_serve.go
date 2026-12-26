@@ -18,31 +18,16 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network"
 )
 
-// errRouteGroupInitializing is returned by saveRouteGroupRules when a route
-// group for the same descriptor is already being wrapped with noise (present in
-// rgsRaw). It is a typed sentinel so AcceptRoutes can tell this benign
-// "the leg belongs to a group that already exists" case apart from a real
-// failure and skip deleting the leg's rules (#80 Fix B). Deleting them here is
-// exactly what black-holes an aux mux leg that raced the primary's setup.
+// errRouteGroupInitializing marks a leg whose group is still being wrapped, so AcceptRoutes
+// keeps its rules (#80).
 var errRouteGroupInitializing = errors.New("noise route group already being initialized")
 
-// perFrameNoiseEnabled advertises CapPerFrameNoise (the mux inverse-
-// multiplexer's per-frame AEAD) on every handshake. It is DEFAULT ON: per-frame
-// noise is capability-NEGOTIATED, so it activates only between two edges that
-// both run a build with this on — an un-upgraded peer never advertises the bit
-// and the group transparently falls back to the stream-noise (EncryptConn) wrap.
-// So as the fleet updates, new↔new route groups gain single-stream aggregation
-// with no operator action while old peers are unaffected. It is route-group
-// scoped (not the dmsg RPC control plane), so a regression degrades skynet/proxy
-// route groups but leaves dmsg access intact. See
-// docs/inverse_mux_per_frame_noise_rfc.md.
+// perFrameNoiseEnabledDefault is on, since it activates only if both ends advertise it
+// (docs/inverse_mux_per_frame_noise_rfc.md).
 const perFrameNoiseEnabledDefault = true
 
-// AcceptRoutes should block until we receive an AddRules packet from SetupNode
-// that contains ConsumeRule(s) or ForwardRule(s).
-// Then the following should happen:
-// - Save to routing.Table and internal RouteGroup map.
-// - Return the RoutingGroup.
+// AcceptRoutes blocks for a setup node AddRules, saves the rules and returns the
+// RoutingGroup.
 func (r *router) AcceptRoutes(ctx context.Context) (net.Conn, error) {
 	for {
 		select {
@@ -99,17 +84,11 @@ func (r *router) acceptOne(ctx context.Context, rules routing.EdgeRules) (net.Co
 		Initiator: false,
 	}
 
-	// IntroduceRules / accepted-route path: no app context to thread.
-	// Accept-side datagram intent comes from the local serving port
-	// being registered as faithful-UDP-capable (RegisterDatagramPort).
+	// Accept side wants datagram mode if the local port is registered (RegisterDatagramPort).
 	datagram := r.isDatagramPort(rules.Desc.DstPort())
 	nrg, err := r.saveRouteGroupRules(ctx, rules, nsConf, "", "", datagram)
 	if err != nil {
-		// A route group for this descriptor is already initializing: these rules
-		// belong to an additional (aux) mux leg the existing group should adopt,
-		// not to a failed new group. Deleting them would black-hole the leg —
-		// exactly the #80 collapse. With Fix A the leg is buffered and drained on
-		// registration, so leave its rules in place and don't treat this as fatal.
+		// These rules belong to an aux leg of an initializing group, so keep them (#80).
 		if errors.Is(err, errRouteGroupInitializing) {
 			r.logger.WithError(err).Debugf("Aux leg for initializing route group %s; leaving rules for adoption", &rules.Desc)
 			return nil, err
@@ -138,11 +117,8 @@ func (r *router) Serve(ctx context.Context) error {
 	ch.SetNoTransit(r.conf.NoTransit)
 	ch.transitPaused = &r.transitPaused
 
-	// Source-driven cascade: the visor's route-group dialer owns a send-only
-	// CascadeBuilder that injects RSN-signed cascades down this visor's own
-	// transports. ACKs for those sends arrive on this single registered
-	// cascade handler, so share the dialer's ack registry into it and into
-	// the builder so the handler can deliver ACKs to in-flight sends.
+	// The cascade handler receives ACKs, so share the dialer's ack registry with it and the
+	// builder.
 	if r.conf != nil {
 		if sp, ok := r.conf.RouteGroupDialer.(cascadeSourceProvider); ok {
 			if reg := sp.CascadeAckRegistry(); reg != nil {
@@ -150,10 +126,8 @@ func (r *router) Serve(ctx context.Context) error {
 				r.logger.Debug("Cascade handler sharing source-driven ack registry")
 			}
 		}
-		// Wire the handler in as the dialer's source-origin processor so the
-		// source consumes the outermost (source-addressed) cascade layer
-		// itself — reserving its own route IDs and relaying inward — instead
-		// of shipping it to the first hop (which would reject the signature).
+		// The source consumes the outermost cascade layer itself, since the first hop would reject
+		// its signature.
 		if os, ok := r.conf.RouteGroupDialer.(cascadeOriginSetter); ok {
 			os.SetCascadeOrigin(ch)
 			r.logger.Debug("Cascade handler wired as source-origin processor")
@@ -178,11 +152,8 @@ func (r *router) Serve(ctx context.Context) error {
 	return nil
 }
 
-// serveTransportManager is the visor's SINGLE inbound packet loop: it reads
-// from every transport and dispatches to every route group. Nothing it calls
-// may block on one route group — a route group's handler is reached through
-// RouteGroup.handlePacket, which only queues onto that group's own intake
-// worker (see route_group.go serveIntake).
+// serveTransportManager is the visor's single inbound loop. Nothing it calls may block on
+// one route group.
 func (r *router) serveTransportManager(ctx context.Context) {
 	for {
 		// Check context before blocking on ReadPacket
@@ -210,9 +181,7 @@ func (r *router) serveTransportManager(ctx context.Context) {
 				return
 			}
 
-			// Rule-not-found / route-descriptor-does-not-exist fire per-packet
-			// for stale or torn-down routes and are normal during teardown, so
-			// demote them to DEBUG; keep genuinely unexpected frame errors at WARN.
+			// Missing-rule errors are normal in teardown, so log them at debug, others at warn.
 			if errors.Is(err, routing.ErrRuleNotFound) || errors.Is(err, errRouteDescNotExist) {
 				r.intake.noteStale()
 				r.logger.WithError(err).Debug("Dropped transport frame for stale route")
@@ -227,10 +196,8 @@ func (r *router) serveTransportManager(ctx context.Context) {
 // request before it is closed.
 const setupProbeWait = 2 * time.Second
 
-// refuseSetup closes a setup connection from a key that is neither a setup
-// node nor a direct peer, without serving it. The visor's self probe and a
-// managed visor probing its hypervisor open this port and close it unwritten,
-// so only a connection that sends a request is reported as untrusted.
+// refuseSetup closes a setup conn from an untrusted key, reporting only ones that send a
+// request, since self and hypervisor probes send none.
 func (r *router) refuseSetup(conn net.Conn, remotePK cipher.PubKey) {
 	probe := setupConnProbe(conn, setupProbeWait)
 	closeErr := conn.Close()
@@ -297,15 +264,8 @@ func (r *router) serveSetup() {
 	}
 }
 
-// nolint: gocyclo
-//
-// awaitHandshakeAck blocks until the peer's reciprocal setup handshake closes
-// processed, or ctx expires (returning ctx.Err()). When retransmit is non-nil
-// and interval > 0 (the initiator), it re-invokes retransmit every interval so
-// a single lost setup-handshake packet on the multi-hop route recovers within
-// the interval instead of eating the whole handshake-await timeout and dropping
-// a live dial. The responder passes retransmit == nil: it has nothing to
-// re-send until the forward handshake arrives (whereupon processed closes).
+// awaitHandshakeAck waits for processed or ctx, calling retransmit every interval if set,
+// to recover one lost handshake packet.
 //
 //gocyclo:ignore
 func awaitHandshakeAck(ctx context.Context, processed <-chan struct{}, retransmit func(), interval time.Duration) error {
@@ -327,16 +287,8 @@ func awaitHandshakeAck(ctx context.Context, processed <-chan struct{}, retransmi
 	}
 }
 
-// saveRouteGroupRules builds the route group for one dial's (or one accepted
-// request's) edge rules. role is the DIALING app's tunnel label from
-// DialOptions.TunnelRole, empty on the accept side — it is seeded onto the
-// group HERE, at creation, because everything that decides how wide the group
-// may grow runs before the dial returns: the mux width, SetSelfHeal and the
-// background establishMuxRoutes all read the group a moment after this call,
-// and finishDial's own SetTunnelRole lands after all of them. A pooled tunnel
-// whose label arrived only at that point had already been grown to the visor
-// width (rig 2026-09-22: 30 standby groups holding 2 legs each, 33 leg_added,
-// zero pool_leg_taken — dial-time widening, not the arbiter).
+// saveRouteGroupRules builds the group for one dial or accept. role is seeded at creation,
+// or the mux widens before it is known.
 func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRules, nsConf noise.Config, appName, role string, datagram bool) (*NoiseRouteGroup, error) {
 	// Check context before starting
 	if ctx.Err() != nil {
@@ -350,10 +302,8 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	}
 	log.Debugf("Saving route group rules with desc: %s", &rules.Desc)
 
-	// When route group is wrapped with noise, it's put into `nrgs`. but before that,
-	// in the process of wrapping we still need to use this route group to handle
-	// handshake packets. so we keep these not-yet wrapped rgs in the `rgsRaw`
-	// until they get wrapped with noise
+	// Groups not yet wrapped with noise stay in rgsRaw, since wrapping needs them for handshake
+	// packets.
 
 	r.mx.Lock()
 
@@ -381,19 +331,12 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	rg.muxEvents = &r.muxEvents
 	rg.rehomeHost = r
 	rg.SetAppName(appName)
-	// Seed the role before anyone can widen the group. SetTunnelRole is a
-	// no-op for the empty role, so the accept side and every non-tunnel dial
-	// are unchanged; a dial that DID carry a role also registers its app as
-	// role-reporting here, so a sibling dial that is still in flight is
-	// treated as a role in flight rather than as a group the pool rules skip.
+	// Seed the role before anyone widens the group. It is a no-op when empty.
 	rg.SetTunnelRole(role)
 	rg.initiator = nsConf.Initiator
 	rg.localPK = nsConf.LocalPK
-	// Per-frame noise (inverse-mux): hand the RG the same KK keys EncryptConn
-	// would use, and opt in per the env gate so the whole fleet isn't flipped at
-	// once. When both edges advertise CapPerFrameNoise the RG runs noise per mux
-	// frame and EncryptConn is bypassed (see below); otherwise it falls back to
-	// the stream-noise wrap unchanged.
+	// Give the group the KK keys for per-frame noise, used if both advertise CapPerFrameNoise,
+	// else stream noise.
 	rg.nsConf = nsConf
 	rg.perFrameNoiseWant = PerFrameNoiseEnabled()
 	initiatorWord := "accepted from the setup node"
@@ -407,10 +350,7 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	r.rgsRaw[rules.Desc] = rg
 	r.mx.Unlock()
 
-	// Re-dispatch any frames that arrived for this descriptor during the
-	// rule-save -> registration window (the receive-side setup race). They were
-	// parked instead of dropped; deliver them now that the route group exists so
-	// a handshake frame that raced registration still completes the handshake.
+	// Deliver frames parked before registration, so a racing handshake completes.
 	for _, pp := range r.pending.take(rules.Desc) {
 		if err := rg.handlePacket(pp.pkt); err != nil {
 			log.WithError(err).Debug("Failed to re-dispatch parked packet after route group registration")
@@ -437,13 +377,8 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	hsCtx, hsCancel := context.WithTimeout(ctx, handshakeAwaitTimeout)
 	defer hsCancel()
 
-	// The initiator re-sends its handshake on handshakeRetransmitInterval while
-	// waiting for the reciprocal handshake: the setup handshake is a single
-	// unreliable packet over the multi-hop route with no ARQ (the mux reorder/SACK
-	// layer does not exist yet), so a single lost handshake packet would otherwise
-	// eat the whole handshakeAwaitTimeout and drop a live dial. The responder
-	// passes no retransmit — it has nothing to re-send until it has received the
-	// forward handshake (after which it re-acks from handlePacket on any duplicate).
+	// Only the initiator retransmits its handshake, since one lost packet would eat the whole
+	// timeout.
 	var retransmit func()
 	if nsConf.Initiator {
 		retransmit = func() {
@@ -466,25 +401,8 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 			r.mx.Unlock()
 			return nil, ctx.Err()
 		}
-		// Remote never sent its reciprocal handshake. Historically this
-		// branch silently downgraded encrypt=false on the assumption that
-		// the remote was an old visor without handshake support — but
-		// every supported visor does the handshake now, so what this
-		// silence actually masks is "remote app isn't there / transport
-		// is one-way / whitelist denied". The route group then runs in a
-		// half-open state (rules saved on both sides per the setup-node
-		// but no real peer), and the operator sees a 'running' app that
-		// silently black-holes for ~90s before the keep-alive gives up.
-		//
-		// Hard-fail loudly so the dial returns a real error to the caller
-		// and the operator can see "remote not responding" instead of a
-		// phantom success.
-		// Enrich the failure with this side's full rule linkage so an initiator
-		// timeout and the peer's wrap-failure log can be compared to detect a
-		// reverse-leg route-ID mismatch. Both rules are rendered via the
-		// panic-safe Rule.String() (keyRtID/nxtRtID/nxtTpID per rule type);
-		// calling NextRouteID()/NextTransportID() directly panics on a Consume
-		// (reverse) rule.
+		// Fail loudly, not downgrade, or the app looks running but black-holes. Log rules via
+		// Rule.String(), since NextRouteID panics on Consume.
 		log.WithField("timeout", handshakeAwaitTimeout).
 			WithField("fwd_rule", rules.Forward.String()).
 			WithField("rev_rule", rules.Reverse.String()).
@@ -517,20 +435,8 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 			return nil, fmt.Errorf("sendHandshake (%s): %w", &rules.Desc, err)
 		}
 
-		// Responder-side download policy. This visor is the BULK SENDER for
-		// this route group: it serves the initiator's downloads over the
-		// reverse legs. The initiator's forward policy (interactive — narrow
-		// to one low-latency leg) never runs here; historically the responder
-		// had NO policy at all and fell back to the visor-wide muxMode (auto,
-		// latency-weighted), so a multi-leg download piled onto the single
-		// fastest leg and never aggregated bandwidth. Put a mux-enabled
-		// responder into the capacity bulk-spread profile so the download
-		// fills every leg toward its throughput. The keep-alive loop's
-		// periodic rebuildWeights keeps the capacity schedule fresh, so this
-		// is dynamic without a rotation goroutine. An operator `proxy mux
-		// mode <x>` (SetMuxMode) still propagates to and overrides this group
-		// live. (Layer 2 will let the initiator signal a specific reverse
-		// preset; until then capacity is the bulk default.)
+		// The responder is the bulk sender, so give a mux group capacity bulk-spread. SetMuxMode
+		// still overrides it.
 		if rg.mux != nil && r.ResponderBulkSpread() {
 			rg.applyDistribution(DistributionConfig{Mode: DistributionCapacity})
 		}
@@ -548,24 +454,15 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	}
 
 	if rg.encrypt && rg.perFrameNoiseActive {
-		// Per-frame noise negotiated: the mux already seals/opens every DATA frame
-		// under its sequence-nonce, so the RouteGroup hands the app plaintext
-		// directly — no stream-noise wrap. (Both edges agreed via CapPerFrameNoise;
-		// if only one wanted it, perFrameNoiseActive is false and we fall through
-		// to the stream wrap below.)
+		// With per-frame noise the mux already seals frames, so skip the stream-noise wrap.
 		nrg = &NoiseRouteGroup{rg: rg, Conn: rg}
 		log.Debugf("Per-frame noise route group ready (%s): EncryptConn bypassed", &rules.Desc)
 	} else if rg.encrypt {
 		// wrapping rg with noise
 		wrappedRG, err := network.EncryptConn(nsConf, rg)
 		if err != nil {
-			// Rule linkage to pair with the initiator's "Remote handshake not
-			// received" log. Both rules are rendered via the panic-safe
-			// Rule.String() (it prints keyRtID/nxtRtID/nxtTpID per rule type);
-			// calling type-specific accessors like NextRouteID()/NextTransportID()
-			// directly panics on a Consume (reverse) rule. A "no data captured"
-			// wrap-failure usually means the initiator already timed out and never
-			// sent the noise first message.
+			// Log rules via Rule.String(), since type accessors panic on Consume rules. "No data
+			// captured" usually means the initiator timed out.
 			log.WithError(err).
 				WithField("fwd_rule", rules.Forward.String()).
 				WithField("rev_rule", rules.Reverse.String()).
@@ -598,18 +495,10 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	delete(r.rgsRaw, rules.Desc)
 	r.mx.Unlock()
 
-	// Drain any aux mux legs that arrived (via IntroduceRules) while this group
-	// was still initializing in rgsRaw (#80). They were buffered instead of being
-	// pushed to r.accept — where AcceptRoutes' second saveRouteGroupRules would
-	// have deleted their rules or blocked the whole handshake-await, collapsing
-	// the group. On the initiator this is a no-op: the initiator dials its own aux
-	// legs and never receives them via IntroduceRules.
+	// Drain aux legs buffered while the group was initializing (#80). No-op on the initiator.
 	r.drainPendingLegs(nrg, rules.Desc)
 
-	// Faithful-UDP (#2607): when this end intends datagram mode for the
-	// route, build a DatagramRouteGroup sibling over the same rules +
-	// transport, keyed off a secret exported from the reliable session.
-	// Best-effort and additive — never affects the reliable route.
+	// Build the faithful-UDP sibling from the reliable session's secret (#2607). Best-effort.
 	if datagram {
 		r.buildDatagramSibling(rules, nsConf, nrg.Conn, tp)
 	}

@@ -38,10 +38,8 @@ func (rg *RouteGroup) sendSACK() error {
 		return nil
 	}
 	lastContig, words := rg.mux.generateSACK()
-	// Attach a DSACK (duplicate-SACK) when the receiver saw a repeated sequence,
-	// so the sender can widen its RACK reorder window (it retransmitted too
-	// eagerly). Backward compatible: a peer without the field reads only the
-	// bitmap. No duplicate pending → a plain SACK, unchanged from before.
+	// Attach a DSACK if a duplicate sequence arrived, so the sender widens its RACK window.
+	// Peers without the field just read the bitmap.
 	var packet routing.Packet
 	if dsackSeq, ok := rg.mux.takeDSACK(); ok {
 		packet = routing.MakeSACKPacketWithDSACK(rule.NextRouteID(), lastContig, words, dsackSeq)
@@ -53,9 +51,8 @@ func (rg *RouteGroup) sendSACK() error {
 		rg.mux.sackSendErrors.Add(1)
 		return err
 	}
-	// Receiver-side feedback accounting: a wedged frontier with sacks_sent
-	// climbing and the peer's retx_sent flat means our SACKs are not reaching
-	// the sender (or are reaching it with nothing left to resend).
+	// Count sent SACKs. If this climbs while the peer's retx_sent is flat, our SACKs are not
+	// reaching it or it has nothing left to resend.
 	rg.mux.sacksSent.Add(1)
 	rg.mux.lastSACKSentNano.Store(time.Now().UnixNano())
 	return nil
@@ -71,25 +68,18 @@ func (rg *RouteGroup) handleSACKPacket(packet routing.Packet) error {
 	words := packet.SACKWords()
 	dsackSeq, dsack := packet.SACKDSACK()
 
-	// Sender-side feedback accounting, recorded BEFORE any retransmit decision:
-	// "did the peer's SACK even arrive" is the first fork of a wedge diagnosis,
-	// and it must be answerable when the answer is "yes, but there was nothing
-	// to resend" (the early return below).
+	// Count received SACKs before any retransmit decision, to diagnose wedges even when there
+	// is nothing to resend.
 	rg.mux.sacksRecv.Add(1)
 	rg.mux.lastSACKRecvNano.Store(time.Now().UnixNano())
 
-	// Normal reactive retransmit: holes overdue past the RACK threshold. Also
-	// advances the ack-progress edge (resets the TLP probe budget) and adapts the
-	// reorder factor from the DSACK signal (widen on a duplicate, decay otherwise).
+	// Reactive retransmit of holes past the RACK threshold. It also resets the TLP probe budget
+	// and adapts the reorder factor from DSACK.
 	retxSeqs := rg.mux.onSACKReceived(lastContig, words, dsackSeq, dsack)
 	rg.mux.retxReqSACK.Add(uint64(len(retxSeqs)))
 
-	// Proactive HoL retransmit (CapHOLRetx): the frontier-blocking seq (and the
-	// next few contiguous holes) retransmitted NOW on the fastest leg, bypassing
-	// retxMinAge, per-seq rate-limited to one nudge per fast-leg RTT. No-op (nil)
-	// when HoL retx was not negotiated, so a peer without CapHOLRetx keeps the
-	// reactive-only path above. Merged with retxSeqs and de-duplicated so the same
-	// frontier seq is never sent twice for one SACK.
+	// CapHOLRetx resends the frontier holes now on the fastest leg, one per fast-leg RTT, and
+	// merges them with retxSeqs so none is sent twice. Nil if not negotiated.
 	if rg.mux.holRetxEnabled {
 		rg.mu.Lock()
 		fastMs := rg.mux.fastestLegLatency(rg.legs)
@@ -110,10 +100,8 @@ func (rg *RouteGroup) handleSACKPacket(packet routing.Packet) error {
 	return rg.resendSeqs(retxSeqs)
 }
 
-// mergeSeqs returns the union of two seq lists, de-duplicated, so a proactive
-// HoL retransmit and a reactive SACK retransmit that name the same seq in one
-// SACK resend it only once. Order is not significant to resendSeqs (each seq is
-// selected onto the fastest leg independently), so a simple set union suffices.
+// mergeSeqs returns the de-duplicated union of two seq lists, so one SACK resends each seq
+// once. Order does not matter.
 func mergeSeqs(a, b []uint32) []uint32 {
 	if len(a) == 0 {
 		return b
@@ -138,34 +126,20 @@ func mergeSeqs(a, b []uint32) []uint32 {
 	return out
 }
 
-// resendSeqs retransmits the given held sequences on the FASTEST live,
-// non-standby leg, mirroring the SACK-driven retransmit path exactly (same wire
-// format via MakeSequencedDataPacket + the same per-leg sent/retransmit
-// accounting). Fastest-leg selection heals a head-of-line-blocking gap on a fast
-// path rather than re-sending it down the slow leg that stalled it — see
-// routeMux.selectFastestTransport. Sequences no longer in the retx buffer are
-// skipped (already acknowledged and purged). Returns the transport-selection
-// error when no active leg is available so the caller decides whether that is
-// fatal (SACK path) or a safe no-op (demote flush — leg 0 is never standby).
-//
-// Shared by handleSACKPacket (receiver asked for these) and the demote-time
-// forced retx flush (rotationServiceFn self-issues the whole in-flight window).
+// resendSeqs resends held sequences on the fastest non-standby leg, skipping purged ones.
+// It returns the transport selection error when no leg is available.
 func (rg *RouteGroup) resendSeqs(seqs []uint32) error {
 	for _, seq := range seqs {
 		data := rg.mux.getRetxPayload(seq)
 		if data == nil {
-			// The buffer no longer holds this sequence, so nothing we do can
-			// refill the receiver's gap with it. Counted (retx_skipped_missing)
-			// because a wedge where the receiver keeps naming a seq and this keeps
-			// climbing is a DIFFERENT failure from one where the SACKs never
-			// arrive — and from the sender the two look identical otherwise.
+			// The sequence is no longer buffered, so the gap cannot be filled. Count it
+			// (retx_skipped_missing) to tell this wedge from one where SACKs never arrive.
 			rg.mux.retxSkippedMissing.Add(1)
 			continue
 		}
 
-		// Every leg this sequence already went out on failed to deliver it, so
-		// the retry takes a ready leg it has not been on. Avoiding only the last
-		// one let two dead legs take turns while a live leg stayed unused.
+		// Pick a ready leg this sequence has not tried. Avoiding only the last one let two dead
+		// legs take turns while a live one sat unused.
 		tried := rg.mux.retxBuf.TriedTps(seq)
 
 		rg.mu.Lock()
@@ -206,10 +180,8 @@ func (rg *RouteGroup) resendSeqs(seqs []uint32) error {
 	return nil
 }
 
-// scheduleDelayedAck arms the one-shot delayed-ack timer; a no-op while one
-// is already outstanding, so bulk in-order traffic costs at most one extra
-// SACK per delayedAckDelay. The fire path re-checks the shared SACK rate
-// limit, so a gap-SACK that went out meanwhile suppresses it.
+// scheduleDelayedAck arms a one-shot ack timer, a no-op while one is pending. On firing it
+// rechecks the SACK rate limit, so a gap SACK sent meanwhile suppresses it.
 func (rg *RouteGroup) scheduleDelayedAck() {
 	if !rg.delayedAckArmed.CompareAndSwap(0, 1) {
 		return
@@ -225,8 +197,6 @@ func (rg *RouteGroup) scheduleDelayedAck() {
 	})
 }
 
-// delayedAckDelay is how long after clean in-order delivery the one-shot
-// delayed ack fires (see the scheduleDelayedAck call site). Long enough to
-// coalesce a burst into one SACK, short against every sender timer it must
-// beat (TLP's PTO, the RACK threshold).
+// delayedAckDelayDefault is the delay before the one-shot ack. Long enough to coalesce a
+// burst, short against TLP's PTO and the RACK threshold.
 const delayedAckDelayDefault = 100 * time.Millisecond

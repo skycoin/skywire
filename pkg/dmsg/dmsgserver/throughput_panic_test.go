@@ -11,13 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A session reaches the server's session map before its noise handshake has
-// installed any state, and stays reachable through the snapshot GetSessions
-// returns after it is torn down. Reading its nonces used to dereference that
-// missing state and panic — on the once-a-minute metrics goroutine, where
-// nothing could recover it. The process exited, systemd restarted it, and every
-// session on the server dropped; one production server logged 3317 restarts,
-// about one every 80 seconds.
+// Sessions with no noise state, before handshake or after teardown, can be in the snapshot.
+// Reading their nonces must not panic the metrics goroutine.
 func TestCalculateThroughputSkipsSessionWithNoNoiseState(t *testing.T) {
 	// The zero SessionCommon is exactly the shape that crashed: reachable, with
 	// no noise state behind it.
@@ -33,9 +28,7 @@ func TestCalculateThroughputSkipsSessionWithNoNoiseState(t *testing.T) {
 		map[*dmsg.SessionCommon]uint64{},
 	)
 
-	// Skipped, not recorded as zero: recording zero would make the counter look
-	// like it ran backwards on the next tick, which the delta arithmetic reads
-	// as a uint64 overflow and turns into an enormous bogus throughput figure.
+	// Such a session must be skipped, as a zero would look like a counter running backwards.
 	if _, ok := dec[&bare]; ok {
 		t.Error("a session with no noise state was recorded in the dec values")
 	}

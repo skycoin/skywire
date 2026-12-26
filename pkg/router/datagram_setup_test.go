@@ -1,9 +1,5 @@
-// Package router pkg/router/datagram_setup_test.go integration test
-// for the route-setup-side datagram sibling (#2607 stage-4b). Verifies
-// the receive path end to end WITH crypto: a datagram sealed by an
-// initiator-side cipher (same master key, derived from the shared
-// session key export) flows through the responder's handleTransportPacket
-// and is decrypted by the in-cipher that buildDatagramSibling installed.
+// Package router test that a sealed datagram passes handleTransportPacket and is opened by
+// the sibling's cipher (#2607).
 package router
 
 import (
@@ -42,9 +38,7 @@ func TestBuildDatagramSiblingReceivePathWithCrypto(t *testing.T) {
 	require.NoError(t, r.rt.SaveRule(consume))
 	desc := consume.RouteDescriptor()
 
-	// Build the responder's datagram sibling exactly as saveRouteGroupRules
-	// would on the accept side: Initiator=false, keyed off the shared
-	// session key via a fake encrypted conn.
+	// Build the responder's sibling as the accept side would, Initiator=false.
 	session := fakeSessionConn{key: [32]byte{1, 2, 3}}
 	nsConf := noise.Config{LocalPK: respPK, LocalSK: respSK, RemotePK: initPK, Initiator: false}
 	rules := routing.EdgeRules{Desc: desc, Forward: consume, Reverse: consume}
@@ -54,10 +48,7 @@ func TestBuildDatagramSiblingReceivePathWithCrypto(t *testing.T) {
 	require.True(t, ok, "buildDatagramSibling must register a datagram route group")
 	require.NotNil(t, dg)
 
-	// Initiator side: derive the SAME master key from the SAME session,
-	// seal a payload with the initiator-direction cipher bound to the
-	// receiver (responder) PK — mirroring what the initiator's
-	// DatagramRouteGroup.WriteTo does.
+	// Seal as the initiator's WriteTo would, with the same master key bound to the responder.
 	master, err := deriveDatagramMasterKey(session)
 	require.NoError(t, err)
 	initOut, err := NewDatagramCipher(master, RoleInitiator, respPK, nil)
@@ -82,10 +73,8 @@ func TestBuildDatagramSiblingReceivePathWithCrypto(t *testing.T) {
 	assert.Zero(t, dg.AEADAuthFailures(), "no auth failures for a correctly-sealed datagram")
 }
 
-// TestBuildDatagramSiblingSkipsUnencrypted verifies a route whose conn
-// exposes no session key export (unencrypted/legacy) gets NO sibling —
-// the datagram AEAD has no key to derive, so it must skip rather than
-// register a keyless group.
+// TestBuildDatagramSiblingSkipsUnencrypted checks that a conn without key export gets no
+// sibling.
 func TestBuildDatagramSiblingSkipsUnencrypted(t *testing.T) {
 	r := newDispatchTestRouter()
 	r.datagramPorts = make(map[routing.Port]struct{})
@@ -119,10 +108,8 @@ func TestDatagramPortRegistry(t *testing.T) {
 	assert.False(t, r.isDatagramPort(80))
 }
 
-// TestBuildDatagramSiblingAcceptSideOffers verifies that an accept-side
-// sibling (Initiator=false) is handed to AcceptDatagram with the right
-// local port, while a dial-side sibling (Initiator=true) is NOT offered
-// (the dialer keeps it via DialRoutesDatagram).
+// TestBuildDatagramSiblingAcceptSideOffers checks that only the accept-side sibling reaches
+// AcceptDatagram, with the right port.
 func TestBuildDatagramSiblingAcceptSideOffers(t *testing.T) {
 	r := newDispatchTestRouter()
 

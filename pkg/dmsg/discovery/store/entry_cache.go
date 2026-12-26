@@ -9,18 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// entryCache is a small in-process TTL cache in front of Redis for
-// GET /dmsg-discovery/entry/{pk} lookups. At production load a handful
-// of popular PKs (dmsg servers, active visors) account for most of
-// dmsg-discovery's read traffic; a short-TTL positive cache absorbs
-// those without adding staleness relative to the visor entry refresh
-// cadence (~30s). Writes (SetEntry/DelEntry) invalidate the cached
-// key so updates are immediately visible.
-//
-// The cache is positive-only: misses are NOT cached. Visor code has a
-// separate fix that seeds synthetic entries for direct-client service
-// PKs, so the 404 storm they previously caused is eliminated at the
-// source, not papered over here.
+// entryCache is a short TTL cache in front of Redis for entry lookups. Writes invalidate
+// it, and misses are not cached.
 type entryCache struct {
 	mu    sync.RWMutex
 	items map[cipher.PubKey]entryCacheItem
@@ -52,11 +42,8 @@ func (c *entryCache) get(pk cipher.PubKey) (*disc.Entry, bool) {
 	return it.entry, true
 }
 
-// set stores the entry with the cache's TTL. When the map is at
-// capacity we drop any expired items we find in a single scan; if none
-// are expired we evict one arbitrary entry to make room. This keeps
-// the operation bounded and avoids pulling in a full LRU dependency
-// for what is effectively a TTL-bounded hot-key cache.
+// set stores the entry. At capacity it drops expired items, else one arbitrary entry, which
+// avoids a full LRU.
 func (c *entryCache) set(pk cipher.PubKey, entry *disc.Entry) {
 	if entry == nil {
 		return

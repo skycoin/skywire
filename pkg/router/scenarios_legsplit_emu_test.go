@@ -1,13 +1,7 @@
 // Package router pkg/router/scenarios_legsplit_emu_test.go c2-net-routing
 //
-// The LEG SPLIT gate, on the emulated testbed: the reverse of a re-home. An
-// active group holding a chain it took from the standby pool gives it back —
-// the leg leaves the group and becomes a standalone standby group on the same
-// transport, with no close and no dial — and can then be taken again.
-//
-// The rigs share one routing table and one dispatcher per end (emuShared), so
-// a frame reaches whichever group owns its consume rule at the moment it
-// lands. That is what makes the rewrite real rather than bookkeeping.
+// Leg split gate, returning a leg to the standby pool with no dial. Shared dispatch makes
+// rule rewrites real.
 package router
 
 import (
@@ -31,10 +25,8 @@ func legTpID(t *testing.T, rg *RouteGroup, idx int) uuid.UUID {
 	return rg.legs[idx].tp.Entry.ID
 }
 
-// TestEmuSplitReleasedLegBackIntoTheStandbyPool is the gate: the pool arbiter's
-// release must hand the chain BACK to the pool as a standby group of its own —
-// same transport, same route IDs, re-keyed consume rule at each edge — and that
-// group must be a valid pool candidate again, re-homable forward with no dial.
+// TestEmuSplitReleasedLegBackIntoTheStandbyPool checks a released leg is again a usable
+// standby group.
 func TestEmuSplitReleasedLegBackIntoTheStandbyPool(t *testing.T) {
 	gLeg := symmetric("active-2MBs-120ms", 2*emuMB, 120*time.Millisecond, 2*emuMB)
 	sLeg := symmetric("standby-2MBs-150ms", 2*emuMB, 150*time.Millisecond, 2*emuMB)
@@ -82,9 +74,8 @@ func TestEmuSplitReleasedLegBackIntoTheStandbyPool(t *testing.T) {
 	require.True(t, y.HashOK, "the group must carry over the re-taken chain: got %d/%d", y.Got, y.Bytes)
 }
 
-// TestEmuReleasedLegClosesWithoutTheCapability is the fallback: against a peer
-// that never negotiated CapLegRehome the release must close the transport
-// exactly as it did before splits existed, never leave the leg in limbo.
+// TestEmuReleasedLegClosesWithoutTheCapability checks that without CapLegRehome a release
+// closes the transport.
 func TestEmuReleasedLegClosesWithoutTheCapability(t *testing.T) {
 	rig := newEmuRig(t, emuOpts{Legs: []emuLegSpec{
 		symmetric("leg-a", 2*emuMB, 120*time.Millisecond, 2*emuMB),
@@ -99,10 +90,8 @@ func TestEmuReleasedLegClosesWithoutTheCapability(t *testing.T) {
 		"the released leg must be pruned")
 }
 
-// TestEmuReleasedLegClosesWhenTheExitNeverAcks is the other half of the
-// fallback: the capability is negotiated but the request never gets an answer
-// (a fleet intermediate that drops the frame, a wedged exit). The split must
-// time out, leave the leg where it was, and the release must then close it.
+// TestEmuReleasedLegClosesWhenTheExitNeverAcks checks an unanswered split times out, then
+// the release closes it.
 func TestEmuReleasedLegClosesWhenTheExitNeverAcks(t *testing.T) {
 	require.NoError(t, routersettings.SetValue(routersettings.LegRehomeAckTimeout.Name(), int64(300*time.Millisecond)))
 	t.Cleanup(func() {

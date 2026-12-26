@@ -15,11 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestServeWithWS_RawAndWSOnOnePort proves the protocol-unification: a single
-// server listener serves BOTH raw-dmsg (TCP) and dmsg-over-WebSocket. A TCP
-// client and a WS client both connect to the SAME server on the SAME port (the
-// entry advertises Address + AddressWS pointing at it), and a stream bridges from
-// the TCP client to the WS client through the unified server.
+// TestServeWithWS_RawAndWSOnOnePort checks TCP and WS clients share one listener and a
+// stream bridges between them.
 func TestServeWithWS_RawAndWSOnOnePort(t *testing.T) {
 	dc := disc.NewMock(0)
 	const maxSessions = 10
@@ -33,15 +30,8 @@ func TestServeWithWS_RawAndWSOnOnePort(t *testing.T) {
 	tcpAddr := lis.Addr().String()
 	wsURL := "ws://" + tcpAddr + wsPath
 
-	// Publish the server entry advertising BOTH Address (TCP) and AddressWS — the
-	// SAME host:port — so a raw-TCP client and a WS client both target this one
-	// listener. Post it BEFORE starting ServeWithWS: ServeWithWS's own Serve
-	// self-registration also creates the seq-0 server entry, so racing a manual
-	// post against it made one side lose the discovery sequence check ("sequence
-	// field of new entry is not sequence of old entry + 1"). Posting first makes
-	// the self-registration a no-delta no-op (it reads back this exact entry —
-	// same Address + AddressWS via setAdvertisedWSAddr), so the unification under
-	// test (the cmux demux) is exercised deterministically without the flake.
+	// Post the entry before ServeWithWS, or its self-registration races for sequence 0 and
+	// flakes.
 	srvEntry := disc.NewServerEntry(pkSrv, 0, tcpAddr, maxSessions)
 	srvEntry.Server.AddressWS = wsURL
 	require.NoError(t, srvEntry.Sign(skSrv))
@@ -64,12 +54,7 @@ func TestServeWithWS_RawAndWSOnOnePort(t *testing.T) {
 	clientB.SetLogger(logging.MustGetLogger("ws_client"))
 	go clientB.Serve(context.Background())
 
-	// Both clients must hold a session to THIS unified server at the same time.
-	// Poll the specific per-server session (not just SessionCount): on a cold start
-	// a freshly-connected session can drop and re-dial ("yamux ping: read: EOF"),
-	// so a one-shot Session(pkSrv) check taken right after SessionCount>0 flakes —
-	// the session it counted may already be mid-reconnect. Retrying the exact check
-	// absorbs that churn.
+	// Poll the per-server session, since a fresh one can drop and re-dial.
 	require.Eventually(t, func() bool {
 		_, okA := clientA.Session(pkSrv)
 		_, okB := clientB.Session(pkSrv)
@@ -82,10 +67,8 @@ func TestServeWithWS_RawAndWSOnOnePort(t *testing.T) {
 	require.NoError(t, err)
 	defer lisB.Close() //nolint:errcheck
 
-	// DialStream reads pkB's discovery entry to pick a delegated server. Right
-	// after connecting, pkB may not have published that entry yet ("dmsg error 103
-	// - client entry in discovery has no delegated servers"), so retry until it has
-	// propagated. Also absorbs a mid-test session re-dial.
+	// Retry the dial, since pkB's entry may not have delegated servers yet (error 103) or the
+	// session may re-dial.
 	var connA *Stream
 	require.Eventually(t, func() bool {
 		var derr error

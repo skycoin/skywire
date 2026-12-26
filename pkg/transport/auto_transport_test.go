@@ -9,11 +9,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestPreferredDirectOrder verifies the "auto" transport-creation order used by
-// EnsureBestTransport / the route-setup hooks: the global preference order,
-// filtered to the DIRECT types this visor can create, with DMSG always excluded
-// (it is the last-resort relay handled separately). This is the crux of keeping
-// the data plane peer-to-peer instead of over-using dmsg.
+// TestPreferredDirectOrder checks the "auto" order is the global preference limited to direct
+// types the visor can create, never DMSG, which is the last-resort relay.
 func TestPreferredDirectOrder(t *testing.T) {
 	tests := []struct {
 		name string

@@ -11,18 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// TestConfinedForwardTakesLowestLatencyLeg is the regression guard for the
-// direction.sh finding of 2026-09-16: on mux-legs-2 — ONE route group with two
-// operator-pinned TWO-HOP legs and no direct leg at all — the forward direction
-// rode the 141 ms leg in 7 of 10 rows on every build, because the CapUniDir
-// no-direct-leg fall-through confined the upload to leg 0, the leg that
-// happened to be pinned first. Sets that DID have a direct leg took it
-// correctly, so the bug was invisible everywhere else.
-//
-// The confinement must stay (spraying the upload over every forward leg
-// over-subscribes the no-skip reorder frontier), but it must land on the leg
-// with the lowest MEASURED END-TO-END latency once the samples exist, and must
-// keep confining to leg 0 while they do not.
+// TestConfinedForwardTakesLowestLatencyLeg checks that with no direct leg the forward leg
+// is the lowest measured latency, leg 0 until samples exist.
 func TestConfinedForwardTakesLowestLatencyLeg(t *testing.T) {
 	log := logging.MustGetLogger("forward-leg-test")
 	dst := pkFromHex(t, "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36")
@@ -102,11 +92,8 @@ func TestConfinedForwardTakesLowestLatencyLeg(t *testing.T) {
 		t.Errorf("a %%6-faster challenger flipped the confinement; got legs=%v", seen)
 	}
 
-	// And a leg that is decisively faster does take it — but only after
-	// forwardSwitchSamplesDefault CONSECUTIVE samples clear the margin. One sample is
-	// not a decision: on the live legs-2 set a single loaded sample from the
-	// incumbent produced 6 forward flips in ten rows, and every flip split the
-	// upload across a 44 ms and a 166 ms leg.
+	// A faster leg takes over only after forwardSwitchSamplesDefault consecutive samples clear
+	// the margin, since each flip splits the upload.
 	m.SetLegLatencyFn(func(id uuid.UUID) float64 {
 		if id == slow.Entry.ID {
 			return 10
@@ -123,10 +110,8 @@ func TestConfinedForwardTakesLowestLatencyLeg(t *testing.T) {
 	}
 }
 
-// TestConfinedForwardKeepsDirectLeg pins the other half: when the group DOES
-// have a direct leg, the forward direction still takes it — the confinement
-// fall-through this change touches is never reached, so a lower-latency
-// multihop leg must not steal the upload from the direct one.
+// TestConfinedForwardKeepsDirectLeg checks a direct leg keeps the forward direction over a
+// faster multihop leg.
 func TestConfinedForwardKeepsDirectLeg(t *testing.T) {
 	log := logging.MustGetLogger("forward-leg-direct-test")
 	dst := pkFromHex(t, "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36")

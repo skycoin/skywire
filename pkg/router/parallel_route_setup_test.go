@@ -1,14 +1,5 @@
-// parallel_route_setup_test.go — unit tests for the PARALLEL candidate
-// route-group setup (the steady-connection fix). These cover the pure /
-// injectable pieces so the race logic is verified without standing up real
-// transports or a peer visor:
-//
-//   - raceCandidateSetup: winner selection (first handshake to complete wins),
-//     handshake-failure fall-through to the next reserved candidate, loser
-//     penalty arming, all-fail, and K=1 single-candidate (sequential-equivalent).
-//   - suspectHopCache: arm / isSuspect / TTL eviction / suspectCount.
-//   - effectiveParallelK: opts override, config default, clamping.
-//   - rankCandidatePaths: suspect deprioritization + disjoint preference.
+// parallel_route_setup_test.go unit tests the race, suspectHopCache, effectiveParallelK and
+// rankCandidatePaths without real transports.
 package router
 
 import (

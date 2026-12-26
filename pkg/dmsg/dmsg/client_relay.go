@@ -1,20 +1,7 @@
 // Package dmsg pkg/dmsg/dmsg/client_relay.go c1-net-dmsg
 //
-// A dmsg client as a RELAY (#4484 stage 3): a peer that cannot, or should not,
-// hold its own dmsg server sessions attaches to this client over a skywire
-// route (the skynet carrier, see CarrierSkynet) and this client carries the
-// peer's stream requests over its own server sessions with the existing
-// forwardRequest/bridgeStream path. No discovery registration, no TCP
-// listener, no server peering: the relay is a server-role session on the
-// shared EntityCommon, nothing more.
-//
-// What the relay sees is the signed StreamRequest envelope — enough to route
-// it. What it cannot see is the stream: the Noise KK handshake inside the
-// request runs between the attached peer and the destination, so the relay
-// (and the server after it) only copy ciphertext. The server accepts the
-// forwarded request because its signature verifies against the peer's own key
-// (ServerConfig.AcceptRelayedRequests), and charges it to relay slots. The
-// destination sees the attached peer's key, not the relay's.
+// A dmsg client as a relay (#4484 stage 3): peers attach over skynet and it forwards their
+// requests. It only copies ciphertext, and the destination sees the peer's key.
 package dmsg
 
 import (
@@ -31,37 +18,20 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg/metrics"
 )
 
-// DefaultClientMaxRelayedStreams is the relay-slot cap a visor gives its dmsg
-// client when it runs the relay acceptor.
-//
-// It was 256, sized for a desk's worth of streams from a handful of attached
-// peers. That is the wrong order of magnitude for a hub: a visor co-resident
-// with a dmsg server is what visors attach to when they stop holding their own
-// server sessions, and one core dmsg server carries several hundred client
-// connections today (771 on a production server, 2026-09-10). A hub fronting a
-// few hundred of those, each with a few concurrent streams, exhausts 256 long
-// before it runs out of anything real, and the failure is a refused stream that
-// looks like an unreachable service.
-//
-// Any visor with transports can be nominated as a relay by a peer, and a visor
-// co-resident with a dmsg server is doing a server's job outright, so this now
-// matches DefaultMaxRelayedStreams: what the server beside it would allow.
-// Bound it per visor with dmsg.relay_max_streams.
+// DefaultClientMaxRelayedStreams is a visor's relay-slot cap, matching the server's. Bound
+// it per visor with dmsg.relay_max_streams.
 const DefaultClientMaxRelayedStreams = DefaultMaxRelayedStreams
 
-// relayEntryLookupTimeout bounds the discovery lookup the relay makes to
-// order its forward candidates by the destination's delegated servers. The
-// lookup rides the relay's own sessions; a miss just falls back to
-// latency order over every session.
+// relayEntryLookupTimeout bounds the lookup that orders forward candidates. On a miss,
+// latency order over all sessions is used.
 const relayEntryLookupTimeout = 3 * time.Second
 
 // ErrRelayPeerNotAllowed is returned by AcceptRelaySession when the allow
 // callback refuses the handshaken peer.
 var ErrRelayPeerNotAllowed = errors.New("dmsg: relay peer not allowed")
 
-// SetSessionDialer installs (or, with nil, removes) the dialer used for
-// carriers this client cannot dial natively. See Config.SessionDialer. Safe
-// to call before Serve; takes effect for every subsequent session dial.
+// SetSessionDialer sets or removes (nil) the dialer for non-native carriers. Safe before
+// Serve and applies to later dials.
 func (ce *Client) SetSessionDialer(d SessionDialer) {
 	ce.convMx.Lock()
 	ce.conf.SessionDialer = d
@@ -74,27 +44,14 @@ func (ce *Client) sessionDialer() SessionDialer {
 	return ce.conf.SessionDialer
 }
 
-// AcceptRelaySession runs one REMOTE peer's relay session over conn until the
-// peer hangs up, ctx is canceled, or the client closes; it blocks for the
-// session's lifetime, so callers run it in the accept loop's goroutine. The
-// client answers the peer's Noise XK handshake as the server side, learns the
-// peer's key from it, and asks allow (if non-nil) whether to keep the peer;
-// then it serves the yamux session the way a dmsg server serves a client:
-// each stream request is bridged to another peer attached here, or forwarded
-// over one of this client's own server sessions, charged to
-// Config.MaxRelayedStreams. Newest-session-wins per peer key, like servers.
-//
-// conn is closed on every return.
+// AcceptRelaySession serves a remote peer's relay session until it ends, so run it in the
+// accept goroutine. allow may reject, and conn is closed on every return.
 func (ce *Client) AcceptRelaySession(ctx context.Context, conn net.Conn, allow func(cipher.PubKey) bool) error {
 	return ce.acceptRelaySession(ctx, conn, allow, false)
 }
 
-// AcceptLocalRelaySession is AcceptRelaySession for an attach this HOST made —
-// the unix socket, the loopback listener, or the in-process pipe. Its streams
-// are not charged to the relay budget: that budget bounds what this visor
-// carries for OTHER PEOPLE, and a service the operator runs beside the visor
-// under its own key is not other people. The socket's file mode and
-// allowed_keys are that path's gate.
+// AcceptLocalRelaySession is for attaches this host made. Their streams are not charged to
+// the relay budget, and socket mode and allowed_keys gate them.
 func (ce *Client) AcceptLocalRelaySession(ctx context.Context, conn net.Conn, allow func(cipher.PubKey) bool) error {
 	return ce.acceptRelaySession(ctx, conn, allow, true)
 }
@@ -181,9 +138,8 @@ func (ce *Client) RelayedStreams() int {
 	return int(ce.relayedStreams.Load())
 }
 
-// MaxRelayedStreams is the relay-slot cap RelayedStreams is charged against
-// (Config.MaxRelayedStreams, i.e. dmsg.relay_max_streams). Zero or less means
-// this client refuses to relay at all. Set once at construction.
+// MaxRelayedStreams is the relay-slot cap (dmsg.relay_max_streams). Zero or less refuses to
+// relay. Set once at construction.
 func (ce *Client) MaxRelayedStreams() int {
 	return ce.maxRelayedStreams
 }
@@ -205,23 +161,11 @@ func (ce *Client) closeRelaySessions() {
 	}
 }
 
-// relayForwardSessions orders this client's server sessions for forwarding a
-// relayed request to dst: sessions to dst's delegated servers first (by
-// latency), then every other session (by latency) — the same order DialStream
-// uses for its own dials. Sessions that are themselves relay attachments
-// (skynet carrier) are skipped: a relay does not chain through a relay.
+// relayForwardSessions orders server sessions for dst, its delegated servers first, then by
+// latency. Skynet attachments are skipped, so relays do not chain.
 func (ce *Client) relayForwardSessions(dst cipher.PubKey) []*SessionCommon {
-	// Terminal leg first: a relay attachment whose remote IS dst delivers
-	// straight there, and nothing beats the destination itself. It has to be
-	// added explicitly because sortedMeshSessions drops skynet-carrier sessions
-	// — correctly, since for this client's OWN dials they are DialStream's
-	// phase 0 rather than a mesh path, and that helper is shared with it.
-	//
-	// This is the one case that is not chaining: the next hop is the
-	// destination, so the far end can only deliver locally or fail. Without it
-	// an attached guest's reach is "peers already attached to this relay"
-	// rather than "peers this relay can reach over skynet" — on a live hub, 2
-	// versus 504.
+	// If dst itself is attached over skynet, deliver straight there. It must be added here
+	// because sortedMeshSessions drops skynet sessions.
 	if ses, ok := ce.session(dst); ok && ses.carrier == CarrierSkynet {
 		return append([]*SessionCommon{ses}, ce.relayForwardMesh(dst)...)
 	}
@@ -239,11 +183,8 @@ func (ce *Client) relayForwardMesh(dst cipher.PubKey) []*SessionCommon {
 	}
 	ordered := append(ce.sortedDelegatedSessions(delegated), ce.sortedMeshSessions(delegated)...)
 	out := make([]*SessionCommon, 0, len(ordered))
-	// The server that last reached dst — from this client's own dials or an
-	// earlier forward — goes first. The deployment services have no client
-	// entry, so without it every relayed request walked the mesh in latency
-	// order and burned a handshake timeout on each server that did not hold
-	// the service.
+	// Try the server that last reached dst first, since deployment services have no entry and
+	// each wrong server costs a handshake timeout.
 	if cached, ok := ce.getCachedRoute(dst); ok && !ce.relayForwardFailed(dst, cached) {
 		if ses, ok := ce.session(cached); ok && ses.carrier != CarrierSkynet {
 			out = append(out, ses)
@@ -265,33 +206,20 @@ func (ce *Client) relayForwardMesh(dst cipher.PubKey) []*SessionCommon {
 	return append(out, failed...)
 }
 
-// relayFailureBackoff is how long a nominated relay that refused or failed a
-// session dial is left alone before the serve loop tries it again. It is the
-// capability negotiation for relays: a peer without a relay acceptor, or one
-// that will not admit us, simply fails the dial, and we stop asking for a while.
+// relayFailureBackoff is how long a refusing or failing relay is left alone. A failed dial
+// serves as capability negotiation.
 const relayFailureBackoff = 5 * time.Minute
 
-// relayProbation is how long a fresh relay session must survive before its
-// loss counts as an ordinary disconnect rather than a refusal: an acceptor
-// that will not admit us can only say so after the Noise handshake has
-// proven our key, by closing the conn.
+// relayProbation is how long a relay session must last to count as a disconnect. Refusal can
+// only come after the Noise handshake, by closing.
 const relayProbation = 10 * time.Second
 
 // errRelayNominated is the sentinel the serve loop is woken with when new
 // relay candidates arrive while it is parked waiting for a session to fail.
 var errRelayNominated = errors.New("dmsg: relay candidates changed")
 
-// SetRelayPeers nominates the peers this client should hold a dmsg session
-// through as RELAYS, at the given dmsg port, replacing any earlier nomination.
-// The visor calls it as its transports change: a nominee is a peer it has a
-// live skywire transport to and a reason to trust with its dmsg traffic (a
-// hypervisor, a pinned persistent peer). The serve loop dials nominees FIRST
-// and treats "no relay session while nominees exist" as one session short, so
-// a client already at MinSessions still attaches; a nominee that refuses is
-// backed off for relayFailureBackoff. Stream dials prefer a relay session
-// (see DialStream). Passing an empty set withdraws every nomination; existing
-// relay sessions are left to close on their own.
-// It reports whether the nomination changed.
+// SetRelayPeers replaces the relay nominees at port. The serve loop dials them first and
+// dials prefer them. An empty set withdraws. It reports a change.
 func (ce *Client) SetRelayPeers(pks []cipher.PubKey, port uint16) bool {
 	ce.relayMx.Lock()
 	changed := len(pks) != len(ce.relayPeers) || port != ce.relayPort
@@ -311,10 +239,8 @@ func (ce *Client) SetRelayPeers(pks []cipher.PubKey, port uint16) bool {
 		ce.relayGen++
 	}
 	ce.relayMx.Unlock()
-	// An unchanged set still wakes the loop while a nominee is pending: a
-	// dialable nominee with no session, i.e. one whose failure backoff has
-	// lapsed. Nothing else re-runs the pass when a backoff expires — the loop
-	// is parked on errCh — so the visor's periodic re-nomination is the retry.
+	// Wake the loop for an unchanged set while a nominee is pending, since nothing else reruns
+	// the pass when its backoff expires.
 	if !changed && !ce.relayPending() {
 		return false
 	}
@@ -392,15 +318,12 @@ func (ce *Client) isRelayPeer(pk cipher.PubKey) bool {
 	return ok
 }
 
-// relayTimeoutRetry is the backoff after a nominee dial that merely timed out:
-// at boot the skynet dial races the router's own cold start (setup node,
-// route finder), so a timeout says nothing about the nominee. Refusals and
-// other errors get relayFailureBackoff.
+// relayTimeoutRetry is the backoff after a timeout, which at boot says nothing about the
+// nominee. Refusals get relayFailureBackoff.
 const relayTimeoutRetry = 30 * time.Second
 
-// relayBackoffFor picks the backoff a failed nominee dial earns. A dial that
-// found nothing listening, such as a local relay socket while its visor
-// restarts, is retried as soon as a timeout is.
+// relayBackoffFor picks a failed nominee's backoff. Nothing listening, as during a visor
+// restart, retries as soon as a timeout does.
 func relayBackoffFor(err error) time.Duration {
 	var nerr net.Error
 	var opErr *net.OpError
@@ -433,14 +356,11 @@ func (ce *Client) hasRelaySession() bool {
 	return false
 }
 
-// sessionsSatisfied is the serve loop's "enough sessions" test: MinSessions
-// met, and — when relays are nominated and dialable — at least one relay
-// session held. Only meaningful when MinSessions != 0.
+// sessionsSatisfied means MinSessions is met plus a relay session when nominees are
+// dialable. Only meaningful when MinSessions != 0.
 func (ce *Client) sessionsSatisfied() bool {
 	if ce.relayOnly && ce.hasRelaySession() {
-		// Relay-only client on a relay: the relay is the session. Holding
-		// MinSessions servers besides it would only republish what the relay
-		// already carries (#4484 stage 4: exactly one session).
+		// A relay-only client on a relay needs nothing else (#4484 stage 4).
 		return true
 	}
 	if ce.SessionCount() < ce.MinSessions() {
@@ -452,9 +372,8 @@ func (ce *Client) sessionsSatisfied() bool {
 	return true
 }
 
-// sortedRelaySessions returns the sessions riding the skynet carrier, by
-// latency. DialStream tries these before any server session: a relay is the
-// path the visor chose for this client's dmsg traffic.
+// sortedRelaySessions returns skynet sessions by latency. DialStream tries them before any
+// server session.
 func (ce *Client) sortedRelaySessions() []ClientSession {
 	var out []ClientSession
 	for _, ses := range ce.allClientSessions(ce.porter) {
@@ -478,9 +397,8 @@ func (ce *Client) relayBackedOff(pk cipher.PubKey) bool {
 // relayed forward is demoted to the end of the relay's forwarding order.
 const relayForwardFailureTTL = 2 * time.Minute
 
-// relayDialSkipTTL is how long a dialer leaves the relay out of the ladder for
-// a destination the relay just failed to reach, so the server phases are not
-// delayed by a relay attempt that will fail the same way.
+// relayDialSkipTTL is how long the relay is skipped for a destination it just failed, so
+// server phases are not delayed.
 const relayDialSkipTTL = time.Minute
 
 type dstPeer struct{ dst, peer cipher.PubKey }
@@ -584,10 +502,8 @@ func (ce *Client) hasServerSession() bool {
 	return false
 }
 
-// RelayRefused reports how many stream requests this client has turned away
-// with ErrRelayCapacityReached since start — either the global budget or one
-// peer's share of it was full. Surfaced in `visor state` so a hub at its cap
-// is diagnosable from the hub rather than inferred from the peers it refused.
+// RelayRefused counts requests refused with ErrRelayCapacityReached, shown in `visor state`
+// to diagnose a full hub.
 func (ce *Client) RelayRefused() int {
 	return int(ce.relayRefused.Load())
 }

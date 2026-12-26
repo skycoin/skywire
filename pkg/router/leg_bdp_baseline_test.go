@@ -7,22 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSendWindowFollowsFeedbackDelayOverFirstHopBaseline pins the two halves
-// of the window computation apart.
-//
-// The window must FOLLOW the live feedback delay — cwnd = delivered x
-// max(first-hop baseline, send→ack delay) x margin. Sized over the first hop
-// alone it starves a long path: measured live 2026-09-17, a 470 ms leg
-// clamped to a first-hop multiple collapsed to the 128 KiB floor, a 50 MB
-// upload running at 0.23 MB/s with wire/goodput 1.00 (no loss — the starved
-// window shrank the delivery that sizes it).
-//
-// The BASELINE it is anchored to must nevertheless stay the first hop, which
-// no queue of ours can inflate. #4970 put the combined end-to-end value on
-// ecfRttMinMs, and since the send→ack EWMA has no time decay the queue one
-// transfer built became the next one's baseline: five consecutive 50 MB
-// uploads over one leg fell 3.90 → 3.05 → 2.80 → 1.59 → 0.62 MB/s at zero
-// loss with the leg's delay reading ratcheting to 13435 ms.
+// TestSendWindowFollowsFeedbackDelayOverFirstHopBaseline checks cwnd follows send-to-ack
+// delay while its baseline stays the first hop, which our own queue cannot inflate.
 func TestSendWindowFollowsFeedbackDelayOverFirstHopBaseline(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 1)
 	m := rg.mux
@@ -32,9 +18,8 @@ func TestSendWindowFollowsFeedbackDelayOverFirstHopBaseline(t *testing.T) {
 	const delivPerSec = 1 << 20 // a constant 1 MiB/s of SACK-proven delivery
 	var acked uint64
 
-	// step advances one second of delivery at the given send→ack delay and
-	// returns the window the refresh proved together with the feedback delay
-	// the estimator held when it did (the EWMA lags each raw sample).
+	// step advances one second of delivery at adMs and returns the window and feedback delay.
+	// The EWMA lags each sample.
 	step := func(adMs float64) (cwnd, fb float64) {
 		t.Helper()
 		if adMs > 0 {
@@ -84,9 +69,8 @@ func TestSendWindowFollowsFeedbackDelayOverFirstHopBaseline(t *testing.T) {
 	require.Greater(t, ecfStatesOf(m)[0].rttMs, 500.0,
 		"ecfRttMs stays on the end-to-end feedback delay")
 
-	// After ackDelayStale of quiet the estimate expires with the transfer, so
-	// the next one is sized on the 40 ms first hop again rather than inheriting
-	// the 3000 ms queue. (Aged by hand; the rule is the same.)
+	// After ackDelayStale of quiet the estimate expires, so sizing returns to the 40ms first
+	// hop. Aged by hand here.
 	m.ackDelayByTpMu.Lock()
 	m.ackDelayByTp[tpID].lastNano = time.Now().Add(-ackDelayStale - time.Second).UnixNano()
 	m.ackDelayByTpMu.Unlock()
@@ -97,11 +81,8 @@ func TestSendWindowFollowsFeedbackDelayOverFirstHopBaseline(t *testing.T) {
 		"once the ack-delay estimate expires the window is sized on the first hop again")
 }
 
-// TestAckDelayEstimateExpiresWhenIdle covers the expiry rule on its own: the
-// per-leg estimate has no time decay, so without it the queue one transfer
-// built was still the loss threshold and the window's feedback delay when the
-// next one started. The next sample must seed the estimate whole rather than
-// EWMA down from the stale value.
+// TestAckDelayEstimateExpiresWhenIdle checks that after idle the next sample seeds the
+// estimate whole and does not average with the stale value.
 func TestAckDelayEstimateExpiresWhenIdle(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 1)
 	m := rg.mux

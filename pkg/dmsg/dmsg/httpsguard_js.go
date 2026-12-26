@@ -8,9 +8,7 @@ import (
 	"syscall/js"
 )
 
-// pageHTTPS reports whether the wasm page was served over HTTPS. From an HTTPS
-// origin the browser forbids opening a plain ws:// WebSocket (mixed content), so
-// such a dial throws "Failed to construct 'WebSocket'" and floods the console.
+// pageHTTPS reports whether the wasm page is HTTPS, where the browser forbids ws://.
 func pageHTTPS() bool {
 	loc := js.Global().Get("location")
 	if !loc.Truthy() {
@@ -19,11 +17,8 @@ func pageHTTPS() bool {
 	return loc.Get("protocol").String() == "https:"
 }
 
-// insecureWSBlocked reports whether dialing url would be blocked by the browser
-// as mixed content: a plain ws:// endpoint from an HTTPS page. wss:// is always
-// allowed. We check this BEFORE constructing the WebSocket so the dmsg client
-// skips such a server with a clean Go error instead of a thrown browser
-// exception — the served wasm-visor needs a wss:// seed (or WebTransport).
+// insecureWSBlocked reports whether url is ws:// on an HTTPS page. Check before constructing
+// the WebSocket, to get a Go error, not a browser throw.
 func insecureWSBlocked(url string) bool {
 	return pageHTTPS() && strings.HasPrefix(strings.ToLower(strings.TrimSpace(url)), "ws://")
 }

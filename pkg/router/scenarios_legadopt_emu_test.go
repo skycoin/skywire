@@ -1,11 +1,7 @@
 // Package router pkg/router/scenarios_legadopt_emu_test.go c2-net-routing
 //
-// The LEG ADOPTION gate: a leg split out of an active tunnel (a leg reserve)
-// becomes a stream-level tunnel again. Unlike the other shape-axis scenarios
-// this one runs two REAL routers over emulated links, because what adoption has
-// to prove is the part the emulated hosts skip: the chain goes through
-// saveRouteGroupRules at both ends — the noise handshake, the accept path — and
-// comes out as an ordinary net.Conn on each side.
+// Leg adoption gate on two real routers, since the noise handshake and accept path must run
+// for real.
 package router
 
 import (
@@ -208,10 +204,8 @@ func echo(t *testing.T, from, to net.Conn, msg []byte) {
 	require.True(t, bytes.Equal(msg, got), "the payload must arrive intact")
 }
 
-// TestAdoptLegReserveAsTunnel is the gate: the reserve's chain becomes a new
-// tunnel on the dial's own descriptor, handshaked end to end and carrying data
-// both ways, the reserve is gone at both edges, and the tunnel it was split out
-// of never notices.
+// TestAdoptLegReserveAsTunnel checks a reserve chain becomes a working tunnel and the
+// source tunnel is unaffected.
 func TestAdoptLegReserveAsTunnel(t *testing.T) {
 	rig := newAdoptRig(t)
 	tpID := legTpID(t, rig.reserveA, 0)
@@ -285,10 +279,8 @@ func (r *router) liveGroups() int {
 	return n
 }
 
-// TestAdoptLegReserveNoAckLeavesItIntact is the fallback: an exit that never
-// answers (a cut chain, an old build dropping the frame) must leave both the
-// reserve and the tunnel exactly as they were, and the dial must fail so the app
-// dials the usual way.
+// TestAdoptLegReserveNoAckLeavesItIntact checks no ack fails the dial and leaves reserve
+// and tunnel unchanged.
 func TestAdoptLegReserveNoAckLeavesItIntact(t *testing.T) {
 	require.NoError(t, routersettings.SetValue(routersettings.LegRehomeAckTimeout.Name(), int64(300*time.Millisecond)))
 	t.Cleanup(func() {
@@ -327,13 +319,8 @@ func TestAdoptRequiresALegReserve(t *testing.T) {
 	require.ErrorIs(t, err, ErrAdoptUnsupported)
 }
 
-// TestAdoptedChainNeverBlocksOrdinaryAccepts is the rig regression of
-// 2026-09-24: an exit that adopted a chain whose initiator then never
-// handshaked (it had given up waiting for the ack) queued it on the SAME serial
-// accept loop as every ordinary route setup, which blocked on it for the full
-// handshake timeout — long enough for the next setup's initiator to give up
-// too, and so on: zero route groups at the exit for twenty minutes. An ordinary
-// route queued behind such an adoption must still be accepted at once.
+// TestAdoptedChainNeverBlocksOrdinaryAccepts checks a never-handshaking adoption does not
+// block the accept loop.
 func TestAdoptedChainNeverBlocksOrdinaryAccepts(t *testing.T) {
 	rig := newAdoptRig(t)
 	reserveB := rig.b.anyLegReserve()

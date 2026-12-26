@@ -15,13 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// TestSelfDial verifies that a dmsg client can Dial its own PK and send
-// data through the resulting stream. Historically this has been broken
-// because the server-side bridge reuses the same yamux session for both
-// halves of the bridge — this test pins the expected behavior.
-//
-// Uses 3 servers / MinSessions=3 to exercise the multi-delegated-server
-// case that production visors see, not just the trivial 1-server setup.
+// TestSelfDial checks that a client can dial its own PK and send data, with 3 delegated
+// servers as in production. The bridge reuses one yamux session for both halves.
 func TestSelfDial(t *testing.T) {
 	const timeout = 30 * time.Second
 

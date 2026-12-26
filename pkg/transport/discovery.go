@@ -15,11 +15,8 @@ import (
 // DiscoveryClient performs Transport discovery operations.
 type DiscoveryClient interface {
 	RegisterTransports(ctx context.Context, entries ...*SignedEntry) error
-	// RegisterTransportsV3 registers transports using the DHT-aligned wire
-	// format: bare entries with no per-entry signatures (auth is the
-	// outer SW-Sig request signature). Version travels in a header.
-	// Implementations should fall back to RegisterTransports when the
-	// TPD returns 404 so new clients interoperate with older servers.
+	// RegisterTransportsV3 registers unsigned entries, authenticated by the request signature.
+	// Fall back to RegisterTransports on 404 for older servers.
 	RegisterTransportsV3(ctx context.Context, version string, entries ...*Entry) error
 	GetTransportByID(ctx context.Context, id uuid.UUID) (*Entry, error)
 	GetTransportsByEdge(ctx context.Context, pk cipher.PubKey) ([]*Entry, error)

@@ -1,11 +1,7 @@
 // Package setupmetrics pkg/router/setupmetrics/stats.go c2-net-routing
-// requests. Complements victoria_metrics.go (which publishes Prometheus
-// gauges for external scrape) with a structured snapshot the visor can
-// expose over RPC and the CLI can pretty-print for quick triage.
 //
-// The collector is safe for concurrent use. It categorizes each failure
-// into a small set of well-known reasons so operators can answer "which
-// part of the setup path is broken?" without correlating raw log lines.
+// requests. It complements victoria_metrics.go with a snapshot for RPC and CLI, sorting
+// failures into a few reasons. The collector is safe for concurrent use.
 package setupmetrics
 
 import (
@@ -24,15 +20,12 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// FailureReason is a short stable identifier for why a route setup
-// attempt failed. Keep values lowercase-snake so they render cleanly in
-// JSON / CLI tables.
+// FailureReason is a short stable identifier for why a route setup failed. Keep values
+// lowercase snake so they render cleanly in JSON and CLI tables.
 type FailureReason string
 
-// Failure reason categories. The set intentionally stays small so
-// operators can reason about them; unknown / unclassified failures fall
-// through to ReasonUnknown and the raw error message is still captured
-// in the RecentFailures ring buffer for investigation.
+// Failure reason categories, kept few on purpose. Unclassified failures are ReasonUnknown and
+// keep the raw error in the RecentFailures ring.
 const (
 	ReasonInvalidRoute            FailureReason = "invalid_route"            // BidirectionalRoute.Check failed
 	ReasonRuleGeneration          FailureReason = "rule_generation"          // GenerateRules returned ErrNoKey etc.
@@ -72,10 +65,8 @@ type LatencyStats struct {
 	P99   int64  `json:"p99_ms"`
 }
 
-// DestStat is a per-destination counter used to surface "hot" visors
-// (targets of many requests) and "troublesome" visors (high failure
-// rate). Circuit state is the CircuitState (closed/open/half_open)
-// as of the last update.
+// DestStat is a per-destination counter that surfaces busy and failing visors. Its circuit
+// state is as of the last update.
 type DestStat struct {
 	PK      string `json:"pk"`
 	Total   uint64 `json:"total"`
@@ -83,9 +74,8 @@ type DestStat struct {
 	Circuit string `json:"circuit,omitempty"`
 }
 
-// CircuitState is the per-destination breaker state. "closed" = normal,
-// "open" = fast-fail new setups, "half_open" = allow one probe to test
-// recovery.
+// CircuitState is the per-destination breaker state. "closed" is normal, "open" fails new
+// setups fast, and "half_open" allows one probe.
 type CircuitState string
 
 const (
@@ -97,12 +87,8 @@ const (
 	CircuitHalfOpen CircuitState = "half_open"
 )
 
-// BreakerState is the JSON view of one circuit breaker that is not
-// closed. Snapshot only emits non-closed entries, so an empty
-// "breakers" object means route setup is short-circuiting nobody —
-// and a lingering half_open entry with probe_in_flight=true is
-// immediately visible to an operator instead of only showing up as
-// "probe in flight" strings in the caller's error.
+// BreakerState is the JSON view of a breaker that is not closed. Snapshot omits closed ones,
+// so a stuck half-open probe is visible to an operator.
 type BreakerState struct {
 	State            CircuitState `json:"state"`
 	OpenedAt         time.Time    `json:"opened_at"`
@@ -110,69 +96,28 @@ type BreakerState struct {
 	ProbeInFlight    bool         `json:"probe_in_flight"`
 }
 
-// Circuit breaker defaults. These are what the setup.circuit_* knobs in
-// the router settings catalog ship with; the live values are read through
-// the accessors below, so an operator can retune the breaker — or turn it
-// back on — without a restart.
+// Circuit breaker defaults for the setup.circuit_* router settings. Live values are read
+// through the accessors below, so they can change without a restart.
 const (
-	// CircuitBreakerEnabledDefault is OFF.
-	//
-	// The breaker is a per-destination lockout owned by whichever route
-	// setup node served the request, and that node cannot see what the
-	// SOURCE visor already has: on 2026-09-18 a visor holding 32 live
-	// route groups to one exit was refused every further setup to it for
-	// minutes, and a fresh proxy start got 0 route groups for 180s. The
-	// deployment RSN's own counters at the time read 481 failures of
-	// which 457 were circuit_open — the breaker's refusals, not route
-	// setups that were tried and failed, and they had evicted the real
-	// failures out of the diagnostic ring. A setup that is attempted and
-	// fails costs one id-reservation timeout; a breaker that opens on a
-	// misattributed failure costs every caller of that destination. Off
-	// is the safer default.
+	// CircuitBreakerEnabledDefault is off, because one setup node cannot see what the source
+	// already has and a wrongly blamed failure locks every caller out of that destination.
 	CircuitBreakerEnabledDefault = false
-	// CircuitFailureThresholdDefault is the number of consecutive
-	// failures to a destination that trips the breaker to OPEN.
-	//
-	// Lowered from 5 → 3 after the 1.3.59-era observation that
-	// dmsg-error-202 (intermediate's stale dmsg session) consistently
-	// produces 3+ failures back-to-back; tolerating 5 wastes the next
-	// two setup attempts on doomed routes. With the open duration
-	// tuned to dmsg-session-refresh cadence (below), tripping earlier
-	// is the right balance.
+	// CircuitFailureThresholdDefault is the consecutive failures that open the breaker. It is 3
+	// because a stale intermediate dmsg session (error 202) fails repeatedly.
 	CircuitFailureThresholdDefault = 3
-	// CircuitOpenDurationDefault is how long the breaker stays OPEN
-	// before transitioning to HALF_OPEN to allow a probe setup.
-	//
-	// Bumped from 60s → 5min to align with dmsg's own session-refresh
-	// cadence (~5min). dmsg-error-202 means a visor is registered in
-	// dmsg-disc but its actual delegated-server session is stale; the
-	// session re-publishes itself on a ~5min cycle, so retrying inside
-	// that window is doomed to hit the same stale state. 60s let
-	// half-open probes burn through the same failure on every cycle.
+	// CircuitOpenDurationDefault is how long the breaker stays open before a probe. It matches
+	// dmsg's ~5 minute session refresh, so earlier retries would hit the same stale state.
 	CircuitOpenDurationDefault = 5 * time.Minute
-	// CircuitMaxOpenDurationDefault is the maximum time a breaker can
-	// stay in the open/half_open cycle before being force-reset to
-	// closed. This prevents permanent lockout when the RSN's own DMSG
-	// sessions are stale but the destination is actually alive — fresh
-	// traffic will establish new DMSG paths.
-	//
-	// Bumped from 10min → 30min in concert with the longer open
-	// duration; with 5min between half-open probes, 10min is only two
-	// retry windows which is tight for a genuinely-down peer waiting
-	// to come back. 30min gives ~6 half-open probes before force-reset.
+	// CircuitMaxOpenDurationDefault force-closes a breaker after this long, so stale RSN dmsg
+	// sessions cannot lock out a live destination. It allows about 6 probes.
 	CircuitMaxOpenDurationDefault = 30 * time.Minute
-	// CircuitFailureWindowDefault bounds how long consecutive failures
-	// must occur within to count toward the threshold. Failures older
-	// than this window are considered stale and the consecutive counter
-	// is reset on the next record.
+	// CircuitFailureWindowDefault is the window consecutive failures must fall within. Older
+	// failures reset the counter.
 	CircuitFailureWindowDefault = 5 * time.Minute
 )
 
-// circuitEnabled reports whether the per-destination breaker may open at
-// all. When it is off, failures are still classified, counted and kept in
-// the failure ring — only the lockout is gone: no breaker ever opens, no
-// caller is ever refused with "circuit open", and the half-open probe slot
-// is never taken.
+// circuitEnabled reports whether breakers may open. When off, failures are still counted but
+// no caller is refused and no probe slot is taken.
 func circuitEnabled() bool { return routersettings.SetupCircuitBreaker.Bool() }
 
 // circuitFailureThreshold is the live setup.circuit_fail_threshold.
@@ -189,9 +134,8 @@ func circuitMaxOpenDuration() time.Duration {
 // circuitFailureWindow is the live setup.circuit_fail_window.
 func circuitFailureWindow() time.Duration { return routersettings.SetupCircuitFailWindow.Duration() }
 
-// circuitBreaker tracks per-destination consecutive-failure state
-// separately from DestStat counters so the breaker's view isn't
-// perturbed by Reset().
+// circuitBreaker tracks per-destination consecutive failures apart from DestStat, so
+// Reset() does not disturb the breaker's view.
 type circuitBreaker struct {
 	consecutiveFails int
 	firstFailAt      time.Time
@@ -201,10 +145,8 @@ type circuitBreaker struct {
 	probeInFlight    bool      // a single half-open probe is in flight; gate concurrent probes
 }
 
-// StatsSnapshot is the public, JSON-friendly view exposed over RPC/CLI.
-// Every field is a point-in-time copy — the underlying collector holds
-// its own mutex during Snapshot so the struct is safe to marshal and
-// return.
+// StatsSnapshot is the JSON view exposed over RPC and CLI. It is a point-in-time copy made
+// under the collector's mutex, so it is safe to marshal.
 type StatsSnapshot struct {
 	// Version is the build of the setup node that answered.
 	Version   string    `json:"version,omitempty"`
@@ -226,9 +168,8 @@ type StatsSnapshot struct {
 	// RouteLengthHist maps hop count → number of successful setups.
 	RouteLengthHist map[int]uint64 `json:"route_length_hist"`
 
-	// RequestsByKind / RoutesByKind split the request count by the setup PATH
-	// it took — single, batch, cascade_sign (see kinds.go). Aggregate, so both
-	// are part of the PUBLIC view: they name no visor.
+	// RequestsByKind and RoutesByKind split counts by setup path (see kinds.go). They name no
+	// visor, so both are public.
 	RequestsByKind map[SetupKind]uint64 `json:"requests_by_kind"`
 	RoutesByKind   map[SetupKind]uint64 `json:"routes_by_kind"`
 
@@ -246,19 +187,16 @@ type StatsSnapshot struct {
 	// Most recent N failures, newest first.
 	RecentFailures []FailureEvent `json:"recent_failures"`
 
-	// Breakers holds every circuit breaker that is not closed, keyed
-	// by PK — destinations and intermediates alike. Omitted when all
-	// breakers are closed.
+	// Breakers holds every non-closed breaker keyed by PK, destinations and intermediates alike.
+	// It is omitted when all are closed.
 	Breakers map[string]BreakerState `json:"breakers,omitempty"`
 
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 	LastFailureAt *time.Time `json:"last_failure_at,omitempty"`
 }
 
-// Collector is a thread-safe aggregator of route-setup attempt metadata.
-// It implements Metrics so it can be wired anywhere the existing
-// Victoria Metrics struct is used (the two are independent — wiring the
-// Collector does not remove Prometheus output).
+// Collector is a thread-safe aggregator of route-setup attempts. It implements Metrics and
+// does not replace the Prometheus output.
 type Collector struct {
 	mu sync.Mutex
 
@@ -278,22 +216,17 @@ type Collector struct {
 
 	routeLenHist map[int]uint64
 
-	// Per-destination counters. Capped at destCapacity entries; when
-	// full, an LRU-ish eviction would be nice but this is diagnostic
-	// data so we settle for "remember first N destinations seen" and
-	// reset the whole map when it fills. In practice visor workloads
-	// have a fairly small working set of destinations.
+	// Per-destination counters, capped at destCapacity. The whole map is reset when it fills,
+	// since this is only diagnostic data.
 	dests        map[string]*DestStat
 	destCapacity int
 
-	// Per-(source, destination) counters, so a non-whitelisted caller can be
-	// served its OWN rows instead of an empty table (own_view.go). Shares
-	// destCapacity; cleared with dests by Reset.
+	// Per-(source, destination) counters for a caller's own rows (own_view.go). Shares
+	// destCapacity, and Reset clears it with dests.
 	pairs map[string]*DestStat
 
-	// Per-destination circuit breaker state. Shares the dests cap —
-	// when a new destination is added to dests we also add a breaker
-	// entry; Reset() clears both maps atomically.
+	// Per-destination breaker state. It shares the dests cap, and Reset() clears both maps
+	// together.
 	breakers map[string]*circuitBreaker
 
 	// Ring buffer of recent failures. Oldest at index failureRingIdx,
@@ -356,18 +289,8 @@ func NewCollector(cfg CollectorConfig) *Collector {
 	}
 }
 
-// ProbeHolder records which PKs a single request was admitted through
-// as the half-open probe, so finish() can resolve every one of them
-// when that request ends. Admission and resolution MUST be symmetric:
-// a probe left in flight past the end of the request that took it
-// locks the breaker's half-open slot until circuitMaxOpenDuration
-// force-resets it (30 minutes of refusing everybody), which is exactly
-// the failure observed live on 2026-09-16 for an intermediate that was
-// perfectly reachable.
-//
-// The zero value is ready to use. Create one per request, pass it to
-// every Allow* call that request makes, and hand the same holder to
-// RecordRouteContextProbes.
+// ProbeHolder records the half-open probes one request took so finish() releases them all.
+// Use one per request for every Allow* call and RecordRouteContextProbes.
 type ProbeHolder struct {
 	mu  sync.Mutex
 	pks []string
@@ -399,45 +322,14 @@ func (p *ProbeHolder) take() []string {
 	return pks
 }
 
-// AllowDestination reports whether a new route setup to dst should
-// proceed. Returns (true, "") when the breaker is closed or
-// half-open, (false, reason) when it is open. Call this from the
-// request handler BEFORE doing any dial work — rejecting early is
-// the whole point.
-//
-// The half-open transition is driven here: when we find an open
-// breaker that has been open for circuitOpenDuration, we flip it to
-// half-open and allow the current probe through. A subsequent success
-// will close the breaker (via finish); a failure re-opens it and
-// resets the per-cycle timer.
-//
-// held records the probe against the calling request; pass the same
-// *ProbeHolder that was given to RecordRouteContextProbes so finish()
-// can release the slot however the request ends. A nil holder is
-// accepted for callers that only inspect the breaker and never run a
-// request through finish() (tests, diagnostics) — such a caller never
-// takes the probe slot.
-//
-// AllowIntermediate is the per-intermediate sibling — see below.
+// AllowDestination reports whether setup to dst may proceed, and starts the half-open probe.
+// Call before dialing. Pass the request's ProbeHolder, or nil to inspect without probing.
 func (c *Collector) AllowDestination(dstPK cipher.PubKey, held *ProbeHolder) (bool, string) {
 	return c.allowPK(dstPK, held)
 }
 
-// AllowIntermediate reports whether a route candidate whose path
-// traverses interPK should be allowed to proceed. Intermediate
-// breakers are populated by id_reservation failures attributed to
-// the intermediate (see the default branch in finish()). Callers
-// that have already computed a candidate route's intermediates
-// (typically the route-setup-node, or a router that wants to
-// pre-filter route-finder output) can call this for each hop and
-// reject the route early if any intermediate's breaker is open —
-// avoiding a ~10s id-reservation timeout per known-bad hop.
-//
-// Uses the same allowPK helper as AllowDestination; intermediate
-// breakers live in the same map as destination breakers (keyed by
-// PK string), which keeps the bookkeeping uniform — including the
-// half-open probe slot, which is why held matters here just as much
-// as it does for the destination.
+// AllowIntermediate reports whether a path through interPK may proceed, to avoid a ~10s
+// id-reservation timeout on a known-bad hop. held matters as in AllowDestination.
 func (c *Collector) AllowIntermediate(interPK cipher.PubKey, held *ProbeHolder) (bool, string) {
 	return c.allowPK(interPK, held)
 }
@@ -449,9 +341,8 @@ func (c *Collector) allowPK(pubKey cipher.PubKey, held *ProbeHolder) (bool, stri
 	if pk == "" {
 		return true, ""
 	}
-	// setup.circuit_breaker off: nobody is ever refused and no probe slot
-	// is taken, so every caller reaches the dial path and finds out for
-	// itself. Failures are still classified and counted below.
+	// With setup.circuit_breaker off nobody is refused and no probe slot is taken. Failures
+	// are still classified and counted below.
 	if !circuitEnabled() {
 		return true, ""
 	}
@@ -462,9 +353,8 @@ func (c *Collector) allowPK(pubKey cipher.PubKey, held *ProbeHolder) (bool, stri
 	if !ok || br.state == CircuitClosed {
 		return true, ""
 	}
-	// Force-reset after circuitMaxOpenDuration — the destination may
-	// be alive but the RSN's own DMSG sessions are stale. Letting
-	// fresh traffic through will establish new DMSG paths.
+	// Force-reset after circuitMaxOpenDuration, since the destination may be alive while the
+	// RSN's dmsg sessions are stale. Fresh traffic opens new paths.
 	if !br.firstOpenedAt.IsZero() && time.Since(br.firstOpenedAt) >= circuitMaxOpenDuration() {
 		br.state = CircuitClosed
 		br.openedAt = time.Time{}
@@ -481,9 +371,8 @@ func (c *Collector) allowPK(pubKey cipher.PubKey, held *ProbeHolder) (bool, stri
 		if time.Since(br.openedAt) < circuitOpenDuration() {
 			return false, "circuit open: " + pk + " unreachable"
 		}
-		// Time's up — transition to half-open and let THIS caller be the
-		// single probe. An observer (nil holder) is allowed through but
-		// does not consume the probe slot, since nothing will release it.
+		// Move to half-open and let this caller probe. An observer (nil holder) passes without
+		// taking the probe slot, since nothing would release it.
 		if held == nil {
 			return true, ""
 		}
@@ -495,13 +384,8 @@ func (c *Collector) allowPK(pubKey cipher.PubKey, held *ProbeHolder) (bool, stri
 		}
 		return true, ""
 	}
-	// Already HalfOpen: admit only ONE probe at a time. Concurrent callers are
-	// rejected until finish() resolves the probe (Closed on success / Open on
-	// failure / released back to Open when the request died for a reason that
-	// says nothing about this PK — all three clear probeInFlight). Without
-	// this, every caller arriving during the half-open window stampedes the
-	// recovering destination — a thundering herd against exactly the node that
-	// just came back, which can re-trip the breaker it was meant to test.
+	// Half-open admits one probe at a time, so waiting callers do not stampede a recovering
+	// destination. finish() clears probeInFlight.
 	if br.probeInFlight {
 		return false, "circuit half-open: probe in flight for " + pk
 	}
@@ -513,11 +397,8 @@ func (c *Collector) allowPK(pubKey cipher.PubKey, held *ProbeHolder) (bool, stri
 	return true, ""
 }
 
-// RecordRequest satisfies setupmetrics.Metrics — it bumps the active
-// request counter up-front and decrements it when the deferred closure
-// runs. Per-request success/failure counts are deliberately kept in
-// RecordRoute so the two don't double-count when both are called (which
-// is what the standalone setup node does today).
+// RecordRequest counts active requests. Success and failure are counted only in RecordRoute
+// so calling both does not double count.
 func (c *Collector) RecordRequest() func(*routing.EdgeRules, *error) {
 	c.mu.Lock()
 	c.active++
@@ -531,33 +412,19 @@ func (c *Collector) RecordRequest() func(*routing.EdgeRules, *error) {
 	}
 }
 
-// RecordRoute satisfies setupmetrics.Metrics. When the collector is
-// wired through the normal path this records the attempt under its
-// "unknown" labels — callers who want richer data should use
-// RecordRouteContext instead.
+// RecordRoute records under "unknown" labels. Use RecordRouteContext for richer data.
 func (c *Collector) RecordRoute() func(*error) {
 	return c.RecordRouteContext(context.Background(), cipher.PubKey{}, cipher.PubKey{}, 0)
 }
 
-// RecordRouteContext is the richer variant of RecordRoute that captures
-// enough context to fill a FailureEvent. Call it once per route attempt
-// at the top of the setup handler and defer the returned closure.
-//
-//	defer collector.RecordRouteContext(ctx, src, dst, hopCount)(&err)
+// RecordRouteContext is RecordRoute with context for a FailureEvent. Call it at the top of
+// the setup handler and defer the returned closure.
 func (c *Collector) RecordRouteContext(ctx context.Context, srcPK, dstPK cipher.PubKey, hopCount int) func(*error) {
 	return c.RecordRouteContextProbes(ctx, srcPK, dstPK, hopCount, nil)
 }
 
-// RecordRouteContextProbes is RecordRouteContext plus the half-open
-// probe bookkeeping: held is the same *ProbeHolder the request passes
-// to AllowDestination / AllowIntermediate, and every probe it holds is
-// resolved when the returned closure runs. Callers that consult the
-// breakers MUST use this variant — a probe taken by a request that
-// never releases it blocks the breaker's only recovery slot until the
-// 30-minute force-reset.
-//
-//	var probes setupmetrics.ProbeHolder
-//	defer collector.RecordRouteContextProbes(ctx, src, dst, hopCount, &probes)(&err)
+// RecordRouteContextProbes also releases the probes in held. Callers that consult breakers
+// must use it, or a probe blocks recovery until the 30-minute force-reset.
 func (c *Collector) RecordRouteContextProbes(ctx context.Context, srcPK, dstPK cipher.PubKey, hopCount int, held *ProbeHolder) func(*error) {
 	start := time.Now()
 	return func(errp *error) {
@@ -605,10 +472,8 @@ func (c *Collector) finish(ctx context.Context, srcPK, dstPK cipher.PubKey, hopC
 		if pairStat != nil {
 			pairStat.Total++
 		}
-		// Any success closes an open/half-open breaker and resets
-		// the consecutive failure counter — for the destination and
-		// for every intermediate this request probed, since the route
-		// that just succeeded ran through all of them.
+		// Success closes and resets the breakers of the destination and every probed
+		// intermediate, since the route ran through them.
 		c.recordCircuitSuccessLocked(dstStr)
 		c.resolveProbesLocked(probes, "", true)
 		// Record latency and hop count for successful attempts.
@@ -631,53 +496,22 @@ func (c *Collector) finish(ctx context.Context, srcPK, dstPK cipher.PubKey, hopC
 	}
 	if destStat != nil {
 		destStat.Total++
-		// destStat.Failed is incremented below, but only when the
-		// failure is actually attributable to the destination —
-		// see the switch on failedPK.
+		// destStat.Failed is incremented below only when the failure can be attributed to the
+		// destination (see the switch on failedPK).
 	}
 
-	// Update the circuit breaker for this destination. Only id_reservation
-	// failures (dial-path failures) drive the breaker — other failure
-	// modes like rule_generation reflect local config problems that
-	// won't self-heal by waiting, so they shouldn't trip the breaker.
-	//
-	// Critically: id_reservation can fail because the SOURCE visor or
-	// an INTERMEDIATE visor is unreachable (MakeMap dials every hop —
-	// src, dst, intermediaries). A flaky source/intermediate visor
-	// would otherwise poison the destination's breaker, blocking all
-	// requests to a healthy destination just because some other visor
-	// in the path was unreachable. We extract the PK that actually
-	// failed to dial (from router.DialError) and only trip the
-	// destination's breaker when it matches the destination.
-	//
-	// Source-side failures are reclassified as source_unreachable.
-	// Intermediate-side failures are reclassified as
-	// intermediate_unreachable; the intermediate's own breaker is
-	// tripped so the next route-finder pick that traverses this
-	// intermediate can be short-circuited via AllowIntermediate.
-	// In both cases the destination's Failed counter is NOT
-	// incremented so the Top-Failed-Destinations table stops
-	// fingering innocent dsts.
-	//
-	// The mux-disjoint case (N routes through N different
-	// intermediates) is the motivating scenario: under the old
-	// behavior, even one bad intermediate per route would accumulate
-	// circuitFailureThreshold hits on the dst and lock all parallel
-	// attempts out — including ones through healthy intermediates.
+	// Only id_reservation failures drive breakers. MakeMap dials every hop, so blame the PK that
+	// failed to dial, so a bad source or intermediate does not lock out a healthy destination.
 	reason := classifyError(ctx, err)
 	blameDst := true
-	// blamedPK is the breaker this failure was actually recorded
-	// against, if any. Probes held on any OTHER PK are released
-	// un-penalized below: this request learned nothing about them.
+	// blamedPK is the breaker this failure was recorded against, if any. Probes on other PKs are
+	// released without penalty below.
 	var blamedPK string
 	if reason == ReasonIDReservation {
 		failedPK, ok := failedDialPK(err)
 		switch {
 		case !ok:
-			// Failed PK not identifiable (pre-DialError wrapping or a
-			// non-dial id_reservation failure such as the RPC call
-			// itself returning an error). Fall back to the legacy
-			// behavior of blaming the destination.
+			// The failed PK is unknown (no DialError or a failed RPC call), so blame the destination.
 			c.recordCircuitFailureLocked(dstStr)
 			blamedPK = dstStr
 		case failedPK == dstPK:
@@ -689,13 +523,8 @@ func (c *Collector) finish(ctx context.Context, srcPK, dstPK cipher.PubKey, hopC
 			reason = ReasonSourceUnreachable
 			blameDst = false
 		default:
-			// Intermediate hop failed. Do NOT blame the dst — a
-			// disjoint-mux scenario can have N parallel routes through
-			// N different intermediates, and one bad intermediate
-			// shouldn't lock the dst out for the other (N-1) good
-			// ones. Track failures against the intermediate's own
-			// breaker so future setups can short-circuit on a known-
-			// bad intermediate.
+			// An intermediate failed, so blame its own breaker and not the destination, which other
+			// parallel routes can still reach through other intermediates.
 			reason = ReasonIntermediateUnreachable
 			blameDst = false
 			c.touchDest(failedPK.String()) // ensure breaker entry exists
@@ -703,14 +532,8 @@ func (c *Collector) finish(ctx context.Context, srcPK, dstPK cipher.PubKey, hopC
 			blamedPK = failedPK.String()
 		}
 	}
-	// Release every probe this request held that was NOT the one we
-	// just blamed. The request failed for a reason that says nothing
-	// about those PKs (the destination was unreachable, biRt.Check
-	// rejected the route, rule generation failed, another hop's
-	// breaker short-circuited us), so they go back to Open with
-	// probeInFlight cleared and openedAt untouched — the next caller
-	// gets to be the probe instead of everybody being refused until
-	// the 30-minute force-reset.
+	// Release every held probe except the blamed one, since this failure says nothing about
+	// them. Otherwise they stay refused until the 30-minute force-reset.
 	c.resolveProbesLocked(probes, blamedPK, false)
 	if blameDst && destStat != nil {
 		destStat.Failed++
@@ -743,10 +566,8 @@ func (c *Collector) finish(ctx context.Context, srcPK, dstPK cipher.PubKey, hopC
 	}
 }
 
-// touchDest returns (creating if necessary) the DestStat entry for the
-// given destination PK. Returns nil if the destCapacity has been
-// reached and the key is new — the caller should treat that as "don't
-// track", not "error".
+// touchDest returns or creates the DestStat for pk. It returns nil for a new key at
+// destCapacity, which means do not track.
 func (c *Collector) touchDest(pk string) *DestStat {
 	if pk == "" {
 		return nil
@@ -763,17 +584,8 @@ func (c *Collector) touchDest(pk string) *DestStat {
 	return d
 }
 
-// resolveProbesLocked settles every half-open probe a finishing
-// request held. success closes the breakers (the route proved the PK
-// reachable); otherwise each probe except blamedPK — whose breaker the
-// failure path already updated — is released back to Open without a
-// penalty. Must be called with c.mu held.
-//
-// The invariant this enforces: probeInFlight is never true after the
-// request that set it has ended. AllowDestination / AllowIntermediate
-// admit exactly one probe per PK and finish() is the only place that
-// releases it, so the two have to cover every exit path of the
-// request, not just the dial-failed one.
+// resolveProbesLocked closes held probes on success, else releases all but blamedPK. It must
+// cover every exit path so probeInFlight never outlives its request. Needs c.mu.
 func (c *Collector) resolveProbesLocked(probes []string, blamedPK string, success bool) {
 	for _, pk := range probes {
 		if pk == "" || pk == blamedPK {
@@ -787,11 +599,8 @@ func (c *Collector) resolveProbesLocked(probes []string, blamedPK string, succes
 	}
 }
 
-// releaseProbeLocked returns a half-open breaker to Open with the
-// probe slot free and openedAt unchanged, so the next request through
-// this PK becomes the probe. Consecutive-failure state is left alone:
-// the request that held this probe failed for reasons unrelated to pk,
-// so it is not evidence against pk. Must be called with c.mu held.
+// releaseProbeLocked returns a half-open breaker to open with the probe slot free and
+// openedAt and failure count unchanged. Must be called with c.mu held.
 func (c *Collector) releaseProbeLocked(pk string) {
 	br, ok := c.breakers[pk]
 	if !ok || !br.probeInFlight {
@@ -815,9 +624,8 @@ func (c *Collector) recordCircuitFailureLocked(pk string) {
 	if pk == "" {
 		return
 	}
-	// setup.circuit_breaker off: no breaker ever opens. The failure is
-	// still classified, attributed and counted by the caller — only the
-	// lockout is gone.
+	// With setup.circuit_breaker off no breaker opens. The caller still classifies and counts
+	// the failure.
 	if !circuitEnabled() {
 		return
 	}
@@ -838,9 +646,8 @@ func (c *Collector) recordCircuitFailureLocked(pk string) {
 	}
 	br.consecutiveFails++
 
-	// Half-open → failure re-opens the breaker and resets the per-cycle timer.
-	// firstOpenedAt is NOT reset — it tracks the total time since the
-	// breaker first tripped so circuitMaxOpenDuration can force-close it.
+	// A half-open failure re-opens and restarts the cycle timer. firstOpenedAt is kept so
+	// circuitMaxOpenDuration can force-close.
 	if br.state == CircuitHalfOpen {
 		br.state = CircuitOpen
 		br.openedAt = now
@@ -884,11 +691,8 @@ func (c *Collector) recordCircuitSuccessLocked(pk string) {
 	}
 }
 
-// failedDialPK walks the error chain looking for a router.DialError
-// (matched via an anonymous interface to avoid importing router here,
-// which would create an import cycle). Returns the PK that could not
-// be dialed, or the zero value + false if no such error is in the
-// chain. See the comment in finish() for why the caller cares.
+// failedDialPK returns the PK that failed to dial from a router.DialError in the chain.
+// It matches by interface to avoid an import cycle with router.
 func failedDialPK(err error) (cipher.PubKey, bool) {
 	type dialFailed interface {
 		DialFailedPK() cipher.PubKey
@@ -902,17 +706,14 @@ func failedDialPK(err error) (cipher.PubKey, bool) {
 	return cipher.PubKey{}, false
 }
 
-// classifyError maps an error into one of the well-known FailureReason
-// values. Uses errors.Is for sentinel checks and substring matching on
-// the wrapped message for the rest (the existing setup-node error
-// strings are stable enough to match on).
+// classifyError maps an error to a FailureReason using errors.Is for sentinels and substring
+// matching on the setup node's error strings for the rest.
 func classifyError(ctx context.Context, err error) FailureReason {
 	if err == nil {
 		return ""
 	}
-	// Context errors first — a deadline or cancel often masks the
-	// "real" inner failure but for operators the most actionable
-	// signal is "the deadline ran out", not "the inner error was X".
+	// Check context errors first, since a deadline or cancel is the most useful signal for an
+	// operator even when it wraps another error.
 	if errors.Is(err, context.DeadlineExceeded) {
 		return ReasonContextDeadline
 	}
@@ -1102,9 +903,8 @@ func (c *Collector) topDestsLocked(n int) (byTotal, byFailed []DestStat) {
 	return byTotal, byFailed
 }
 
-// sortDestStats orders rows by total (or by failure count when byFailed) and
-// truncates to n, breaking ties on the key so the output is deterministic.
-// Shared by the whitelisted table and the caller-scoped one in own_view.go.
+// sortDestStats sorts by total or failures and truncates to n, breaking ties on the key for
+// deterministic output.
 func sortDestStats(rows []DestStat, byFailed bool, n int) []DestStat {
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i].Total, rows[j].Total
@@ -1125,9 +925,8 @@ func sortDestStats(rows []DestStat, byFailed bool, n int) []DestStat {
 	return rows
 }
 
-// breakerStatesLocked copies the non-closed breakers out for
-// Snapshot. Returns nil when every breaker is closed so the field
-// stays out of the JSON entirely.
+// breakerStatesLocked copies the non-closed breakers for Snapshot. It returns nil when all
+// are closed so the field is left out of the JSON.
 func (c *Collector) breakerStatesLocked() map[string]BreakerState {
 	var out map[string]BreakerState
 	for pk, br := range c.breakers {

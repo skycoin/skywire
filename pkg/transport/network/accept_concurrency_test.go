@@ -9,20 +9,8 @@ import (
 	"time"
 )
 
-// TestAcceptLoopIsNotBlockedByASilentPeer reproduces the starvation that made
-// inbound stcpr fail ~100% on a public visor.
-//
-// The accept loop used to run the handshake inline, so a peer that connected
-// and then said nothing owned the listener for handshake.Timeout (10s). Every
-// other dialer queued in the kernel backlog, timed out before it was ever
-// accepted, and was then accepted as an already-closed socket — "handshake
-// failed: EOF". Measured live: 125 accepted / 126 failed in an hour, and a
-// dial accepted 11.06s after connecting, 0.05s after the dialer gave up.
-//
-// The listener here stands in for the raw network listener a genericClient
-// serves. The assertion is only about ORDERING: a second connection must be
-// accepted while the first is still mid-handshake. It deliberately does not
-// wait out handshake.Timeout, so a regression fails fast instead of hanging.
+// TestAcceptLoopIsNotBlockedByASilentPeer checks that a second connection is accepted while
+// the first is still mid-handshake, which inbound stcpr needs.
 func TestAcceptLoopIsNotBlockedByASilentPeer(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -34,9 +22,7 @@ func TestAcceptLoopIsNotBlockedByASilentPeer(t *testing.T) {
 	blocked := make(chan struct{})
 	defer close(blocked)
 
-	// The shape of the fixed loop: accept, then hand off. If the handoff were
-	// inline (the bug), the first connection's block would stop the second
-	// from ever being accepted.
+	// Accept then hand off, as an inline handshake would block the next accept.
 	go func() {
 		for {
 			conn, err := lis.Accept()
@@ -76,10 +62,8 @@ func TestAcceptLoopIsNotBlockedByASilentPeer(t *testing.T) {
 	}
 }
 
-// TestHandshakeConcurrencyIsBounded. The handoff must not be an unbounded
-// goroutine spawn: a flood of peers that connect and never speak would
-// otherwise cost one goroutine each for handshake.Timeout, with nothing
-// limiting how many pile up.
+// TestHandshakeConcurrencyIsBounded checks that silent peers cannot pile up unlimited
+// handshake goroutines.
 func TestHandshakeConcurrencyIsBounded(t *testing.T) {
 	if maxConcurrentHandshakes <= 0 {
 		t.Fatal("maxConcurrentHandshakes must bound the in-flight handshakes")

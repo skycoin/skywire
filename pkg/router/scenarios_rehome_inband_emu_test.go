@@ -1,15 +1,7 @@
 // Package router pkg/router/scenarios_rehome_inband_emu_test.go c2-net-routing
 //
-// Re-home and split THROUGH AN OLD RELAY, on the emulated testbed.
-//
-// The fleet is heterogeneous: a relay only forwards routing.LegRehomePacket if
-// its build knows the type, and live, every re-home whose leg went through an
-// unpinned fleet relay timed out while the same request on a leg reaching the
-// exit directly was acked every time. This rig reproduces that hop — every
-// LegRehomePacket on the path is silently discarded, which is exactly what an
-// old relay does with it — and requires the whole sequence to work anyway,
-// because it now rides IN-BAND inside a DataPacket (mux_control_frame.go) and a
-// relay forwards one of those by route ID without looking at the payload.
+// Re-home and split must work through old relays that drop LegRehomePacket, by riding
+// inside DataPacket.
 package router
 
 import (
@@ -42,10 +34,8 @@ func oldRelayRigPair(t *testing.T, gLeg, sLeg emuLegSpec) (g, s *emuRig) {
 	return g, s
 }
 
-// TestEmuRehomeAndSplitThroughARelayThatDropsTheOldPacket is the gate this
-// whole change exists for: with every LegRehomePacket on the path discarded,
-// the forward re-home, the split back out and the re-take must all still
-// complete, and the group must carry data over the moved chain each time.
+// TestEmuRehomeAndSplitThroughARelayThatDropsTheOldPacket checks re-home, split and re-take
+// all still complete.
 func TestEmuRehomeAndSplitThroughARelayThatDropsTheOldPacket(t *testing.T) {
 	gLeg := symmetric("active-2MBs-120ms", 2*emuMB, 120*time.Millisecond, 2*emuMB)
 	sLeg := symmetric("standby-2MBs-150ms", 2*emuMB, 150*time.Millisecond, 2*emuMB)
@@ -57,9 +47,8 @@ func TestEmuRehomeAndSplitThroughARelayThatDropsTheOldPacket(t *testing.T) {
 	// premise of the scenario, asserted rather than assumed.
 	require.True(t, g.dropped(routing.LegRehomePacket))
 
-	// Every message of the sequence below must be counted as an in-band frame:
-	// that counter rising is the proof the chain moved on the one carrier a
-	// relay forwards blind, not on the type this path discards.
+	// Every message below must count as in-band, proving the chain moved on the carrier a relay
+	// forwards.
 	inBandBefore := globalMuxCounters.legControlsInBand.Load()
 
 	// FORWARD: the standby tunnel's chain becomes g's second leg, acked in-band.

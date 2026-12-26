@@ -1,20 +1,7 @@
 // Package router pkg/router/harness_emu_test.go c2-net-routing
 //
-// The emulated multipath testbed: two RouteGroups joined by N emulated legs,
-// each leg's two directions independently shaped (delay, jitter, loss, rate,
-// queue, reorder, cut) by pkg/router/emu. It runs the REAL send path
-// (RouteGroup.Write -> nextTransport -> selectTransport -> ManagedTransport)
-// and the REAL receive path (handlePacket -> serveIntake -> handleDataPacket
-// -> reorder/SACK/RACK/TLP), so scheduler placement, retransmit recovery,
-// probe-only rulings, park/promote and failover are all exercised — under
-// `go test`, with no root, no rig and no live deployment.
-//
-// The harness lives in package router because a leg is an entry of
-// rg.legs plus rg.mux state and neither is exported. pkg/router/emu holds
-// everything that does NOT need package internals: the wire itself and the
-// report format.
-//
-// See docs/design/emulated-testbed.md.
+// Emulated multipath testbed of two real RouteGroups joined by shaped legs, with no root or
+// deployment. See docs/design/emulated-testbed.md.
 package router
 
 import (
@@ -48,10 +35,8 @@ type emuLegSpec struct {
 	// Up shapes initiator->acceptor frames (the client's upload), Down
 	// shapes acceptor->initiator (the download).
 	Up, Down emu.LinkConfig
-	// LatencyMs is the FIRST-HOP RTT both ends' ManagedTransport reports —
-	// the ECF/BDP anchor. Set it to the real round trip of the emulated
-	// pipe (Up.Delay + Down.Delay) unless a scenario is about the two
-	// disagreeing.
+	// LatencyMs is the first-hop RTT both ends report, the ECF/BDP anchor. Normally set it to
+	// Up.Delay + Down.Delay.
 	LatencyMs float64
 	// Direct marks a one-hop leg: its transport's remote is the peer
 	// endpoint, not an intermediary. Only meaningful with Directional.
@@ -72,29 +57,22 @@ type emuOpts struct {
 	// LegRehome negotiates CapLegRehome (a standby group's whole chain can be
 	// adopted as one of this group's mux legs in place — leg_rehome.go).
 	LegRehome bool
-	// SrcPort/DstPort are the group's ports. Zero means the defaults (1/2).
-	// A SECOND rig between the same two ends needs its own pair, exactly as two
-	// tunnels of one app do.
+	// SrcPort and DstPort default to 1 and 2. A second rig between the same ends needs its own
+	// pair.
 	SrcPort, DstPort routing.Port
 	// RidBase offsets every route ID this rig reserves, so a second rig sharing
 	// an end's routing table does not collide with the first.
 	RidBase int
-	// Shared, when set, makes this rig use another rig's routing tables and
-	// register its groups with that rig's per-end dispatcher, so both rigs'
-	// chains are dispatched BY RULE at each end. That is what lets a chain move
-	// from one group to the other and keep being delivered (see emuHost).
+	// Shared makes this rig use another rig's tables and dispatch by rule, so a chain can move
+	// between their groups.
 	Shared *emuShared
-	// Liveness starts the leg-liveness and data-progress service loops, the
-	// ones that demote and prune a leg that stops carrying. Off by default:
-	// they take tens of seconds to rule, so only a failover scenario wants
-	// them.
+	// Liveness starts the leg liveness and data-progress loops. It is off by default because
+	// they take tens of seconds to rule.
 	Liveness bool
 	// ReadChBufSize overrides the route groups' read channel depth.
 	ReadChBufSize int
-	// DropTypes makes BOTH ends discard every packet of these types on arrival,
-	// the way an intermediate relay on an older build silently drops a packet
-	// type it never learned. Simulating it at the far end is equivalent for the
-	// control plane: the message never reaches the group it addresses.
+	// DropTypes makes both ends discard these packet types, like an older relay that does not
+	// know them.
 	DropTypes []routing.PacketType
 }
 
@@ -107,13 +85,8 @@ type emuEnd struct {
 	tps   []*transport.ManagedTransport
 }
 
-// emuHost is one visor's packet dispatch for a rig set: the routing table and
-// the descriptor→group map the real router keeps (router_packet.go
-// dispatchToRouteGroup). A single-rig scenario does not need it — every frame
-// on a leg belongs to that rig's only group — but a chain that is RE-HOMED from
-// one group to another stops being dispatchable by "which rig owns the conn",
-// which is exactly the property leg_rehome.go changes. Also serves as the
-// legRehomeHost the exit uses to resolve the target group.
+// emuHost is one visor's packet dispatch by rule, needed because a re-homed chain is no
+// longer found by its conn. It is also the exit's legRehomeHost.
 type emuHost struct {
 	mu     sync.Mutex
 	rt     routing.Table
@@ -166,12 +139,8 @@ func newEmuShared(ml *logging.MasterLogger) *emuShared {
 	}
 }
 
-// emuRig is a running two-endpoint emulated group.
-//
-//	newEmuRig(t, opts)            build and start both ends
-//	rig.Transfer(dir, n)          stream n bytes one way, return a Summary
-//	rig.Leg(i).CutDown()/Restore  black-hole a direction mid-transfer
-//	rig.Summary(name, dir, ...)   snapshot the counters into a report row
+// emuRig is a running two-endpoint emulated group, with Transfer, Leg cut and restore, and
+// Summary.
 type emuRig struct {
 	t    *testing.T
 	A    *emuEnd // initiator — the client, the upload sender
@@ -210,11 +179,8 @@ func (l *emuLeg) CutDown() { l.rig.B.conns[l.idx].Egress().Cut() }
 // Cut black-holes both directions — the whole leg goes away.
 func (l *emuLeg) Cut() { l.CutUp(); l.CutDown() }
 
-// RemoveTransport is `skywire cli tp rm` on this leg: the leg's transport is
-// closed at both ends and the transport manager's close hook fires, which is
-// what the router registers for (router.closeLegsOnTransport). Unlike Cut —
-// which black-holes a link whose socket is still open, the shape the liveness
-// probe exists for — this is a link the visor itself took away.
+// RemoveTransport is like `skywire cli tp rm`, closing both ends and firing the close hook.
+// Cut instead leaves the socket open.
 func (l *emuLeg) RemoveTransport() {
 	l.Cut()
 	l.rig.A.tps[l.idx].CloseForTest()
@@ -252,20 +218,11 @@ const (
 	emuRidBCon = 4000 // B's consume rules  (key) — A forwards to these
 )
 
-// newEmuRig builds both route groups, the emulated legs between them, and the
-// reader goroutines that feed each end's packet intake. Everything is torn
-// down by t.Cleanup.
+// newEmuRig builds both route groups, the legs and the packet readers, torn down by
+// t.Cleanup.
 func newEmuRig(t *testing.T, opts emuOpts) *emuRig {
 	t.Helper()
-	// The netem links pace every frame with its own timer: at 3 MB/s a frame's
-	// service time is a few hundred microseconds, so the emulation needs a timer
-	// that fires on that order. Go's Windows runtime does not have one — its
-	// timers are bounded by the system timer-interrupt period — and the measured
-	// result is an emulated link running ~25x under its configured rate: the
-	// windows lane's cut-busiest-leg row delivered 7.5 of 8 MB in 25 s (~300 KB/s
-	// against a 9 MB/s nominal), so the scenario's deadline and its 2 s
-	// resume-after-cut bar are measuring the runner's clock, not the scheduler.
-	// The linux and darwin lanes run the whole suite, race detector included.
+	// Skip on Windows, whose coarse timers run the emulated link far below its rate.
 	if runtime.GOOS == "windows" {
 		t.Skip("emulated-link pacing needs sub-millisecond timers; the windows runtime's are interrupt-period bound")
 	}
@@ -431,9 +388,7 @@ func (r *emuRig) wireEnd(e *emuEnd, fwd, rvs []routing.Rule, opts emuOpts, initi
 		m.setDirectional(initiator, dst, src)
 	}
 
-	// The loops a mux group runs that matter to the data plane. Keep-alive
-	// is left out (it only ages rules), and the liveness/prune loops are
-	// opt-in because they rule in tens of seconds.
+	// Only data-plane loops. Keep-alive is left out and liveness is opt-in.
 	handshakeSkip(rg)
 	go rg.servicePacketLoop("sack", rg.cfg.KeepAliveInterval/2, rg.sackServiceFn, nil)
 	go rg.serviceKnobLoop("tlp", routersettings.TLPCheckInterval, rg.tlpServiceFn)
@@ -475,9 +430,7 @@ func (r *emuRig) serveLeg(e *emuEnd, i int) {
 		if r.dropped(pkt.Type()) {
 			continue
 		}
-		// With a shared host, dispatch BY RULE — a re-homed chain's frames then
-		// reach whichever group now owns its consume rule, not the rig that
-		// happens to hold the conn.
+		// With a shared host, dispatch by rule so re-homed frames reach the owning group.
 		if e.host != nil {
 			e.host.dispatch(pkt)
 			continue
@@ -494,9 +447,7 @@ func (r *emuRig) Close() {
 			_ = r.A.conns[i].Close() //nolint:errcheck
 			_ = r.B.conns[i].Close() //nolint:errcheck
 		}
-		// Mark both ends remote-closed first: Close() then takes its fast
-		// path instead of broadcasting close packets into a dead wire and
-		// waiting closeRoutineTimeout twice per rig (4 s of every run).
+		// Mark both ends remote-closed first, or Close waits out timeouts on a dead wire.
 		r.A.rg.setRemoteClosed()
 		r.B.rg.setRemoteClosed()
 		_ = r.A.rg.Close() //nolint:errcheck
@@ -532,10 +483,8 @@ type emuTransfer struct {
 	progress atomic.Int64
 }
 
-// Transfer streams n bytes in dir and blocks until they are all received or
-// the deadline passes. The payload is a seeded pseudo-random stream with a
-// 4-byte offset stamped into every 64 bytes, so a mis-ordered or duplicated
-// delivery fails the hash AND says where.
+// Transfer streams n bytes in dir and waits for them or the deadline. Offset stamps in the
+// payload show where order broke.
 func (r *emuRig) Transfer(dir emuDir, n int64, timeout time.Duration) *emuTransfer {
 	r.t.Helper()
 	sender, receiver := r.B.rg, r.A.rg
@@ -726,9 +675,8 @@ func (r *emuRig) busiestSendLeg() int {
 	return best
 }
 
-// legBases renders one end's per-leg ECF readings — the delay basis the
-// outclassed-leg gate judges on and the goodput the peer's SACKs proved — so a
-// scenario can say WHY a ruling did or did not fire.
+// legBases renders one end's per-leg ECF delay and goodput readings, to explain why a ruling
+// fired or not.
 func (r *emuRig) legBases(e *emuEnd) string {
 	m := e.rg.mux
 	m.legMu.RLock()
@@ -761,9 +709,7 @@ func (r *emuRig) legSentBytes(e *emuEnd) []uint64 {
 	return out
 }
 
-// splitGroupPort implements legSplitHost. The rig's ports are small and fixed,
-// so a split-out group takes the lowest free one rather than the router's
-// random ephemeral — the port only has to be free, and this keeps a failure
+// splitGroupPort implements legSplitHost, taking the lowest free port so failures stay
 // readable.
 func (h *emuHost) splitGroupPort(base routing.RouteDescriptor) (routing.Port, error) {
 	h.mu.Lock()
@@ -787,9 +733,7 @@ func (h *emuHost) registerSplitGroup(rg *RouteGroup) error {
 	return nil
 }
 
-// singleLegGroupOn finds the group this end registered that holds exactly the
-// transport tpID — how a test names a group that did not exist when the rig was
-// built.
+// singleLegGroupOn finds the registered group holding exactly the transport tpID.
 func (h *emuHost) singleLegGroupOn(tpID uuid.UUID) *RouteGroup {
 	h.mu.Lock()
 	defer h.mu.Unlock()

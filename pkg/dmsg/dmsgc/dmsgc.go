@@ -1,9 +1,7 @@
 // Package dmsgc pkg/dmsg/dmsgc/dmsgc.go c2-net-dmsg
-// dmsg configuration surface: the wire-format types and their JSON
-// methods live in pkg/dmsg/dmsgc/spec (WASM-clean), and pkg/dmsg/dmsgc here
-// aliases them so existing callers keep working unchanged while
-// composing the dmsg.Client constructor and the LAN-priority
-// discovery wrapper that need the heavier transitive deps.
+//
+// dmsg configuration. Wire types live in the WASM-clean spec package and are aliased here,
+// beside the constructor that needs heavier deps.
 package dmsgc
 
 import (
@@ -22,15 +20,10 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Deployment is the wire-format type for one (dmsg-discovery,
-// transit-servers) pair. Aliased from pkg/dmsg/dmsgc/spec so existing
-// callers writing `dmsgc.Deployment{...}` keep compiling, while the
-// canonical definition lives in the WASM-clean spec package.
+// Deployment is one (dmsg-discovery, transit-servers) pair, aliased from dmsgc/spec.
 type Deployment = spec.Deployment
 
-// DmsgConfig is the wire-format type for the visor-side dmsg
-// subsystem configuration. Aliased from pkg/dmsg/dmsgc/spec; see
-// spec.DmsgConfig for the type doc and the JSON-polymorphism notes.
+// DmsgConfig is the visor's dmsg configuration, aliased from dmsgc/spec.
 type DmsgConfig = spec.DmsgConfig
 
 // DmsgServerConfig is the in-process dmsg server block (Dmsg.Server).
@@ -39,9 +32,8 @@ type DmsgServerConfig = spec.DmsgServerConfig
 // DmsgLocalRelayConfig is the local relay acceptor block (Dmsg.LocalRelay).
 type DmsgLocalRelayConfig = spec.DmsgLocalRelayConfig
 
-// lanPriorityDisc wraps a disc.APIClient to prepend LAN server entries
-// to discovery results. LAN servers are tried first, with automatic
-// fallback to public servers if the LAN server is unreachable.
+// lanPriorityDisc prepends LAN servers to discovery results, so public ones are the
+// fallback.
 type lanPriorityDisc struct {
 	disc.APIClient
 	lanEntries []*disc.Entry
@@ -69,19 +61,8 @@ func (d *lanPriorityDisc) AllServers(ctx context.Context) ([]*disc.Entry, error)
 	return slices.Concat(d.lanEntries, entries), nil
 }
 
-// New makes new dmsg client from configuration
-// New builds the visor's SINGLE dmsg client. directClient (when non-nil)
-// carries the preloaded static entries — every dmsg server + a synthetic
-// dmsg-disc entry + the visor's own — so this one client connects and reaches
-// dmsg-disc with no discovery round-trip, replacing the legacy second "direct"
-// client (dmsgDC) that shared this PK and self-evicted on the servers
-// (newest-session-wins). directOnly selects the mode: false (default) =
-// "discovery" (registering fallback: direct-first reads + the visor publishes
-// its entry to dmsg-disc over its own sessions); true = "direct-only" (static
-// direct resolution only, no dmsg-discovery, no registration — experimental).
-// The caller wires httpC.Transport = MakeHTTPTransport(ctx, dmsgC) AFTER this
-// returns, so discovery HTTP rides the client's own sessions (the empty
-// transport is never used before Serve).
+// New builds the visor's single dmsg client, as a second one on the same PK self-evicts.
+// Wire httpC.Transport after it returns.
 func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *DmsgConfig, httpC *http.Client, directClient disc.APIClient, directOnly bool, masterLogger *logging.MasterLogger) *dmsg.Client {
 	primary := conf.Primary()
 	dmsgConf := &dmsg.Config{
@@ -121,29 +102,18 @@ func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *Dms
 		deployments = []Deployment{{}}
 	}
 
-	// Prefer the plain-HTTP discovery URL; in dmsg-only deployments it is
-	// empty, so fall back to the dmsg:// URL — httpC's transport is dmsg-HTTP
-	// over this very client (wired by the caller post-construction), so the
-	// discovery lookups ride the client's own sessions.
+	// The plain-HTTP URL is empty in dmsg-only deployments, so use the dmsg:// URL, which httpC
+	// carries over this client.
 	discURL := deployments[0].Discovery
 	if discURL == "" {
 		discURL = deployments[0].DiscoveryDmsg
 	}
-	// liveHTTPDisc is the UNWRAPPED live discovery client (queries dmsg-disc
-	// over the client's own sessions). Carrier convergence resolves through it
-	// so it sees a server's CURRENT AddressWT/CertHashWT/AddressUDP — the
-	// primaryC below gets wrapped in a static-seed-first fallback (and the entry
-	// cache is pre-seeded with ws-only config servers), which shadow those
-	// rotating endpoints. See dmsgC.SetLiveDiscovery below.
+	// The unwrapped live client. Carrier convergence uses it, since the static seeds shadow a
+	// server's current AddressWT, CertHashWT and AddressUDP.
 	liveHTTPDisc := disc.NewHTTP(discURL, httpC, masterLogger.PackageLogger("dmsgC:disc"))
 	primaryC := liveHTTPDisc
-	// When the operator (or a hypervisor's auto-discovery push) has set
-	// HypervisorDiscovery, wrap the public discovery as the fallback
-	// behind it. The hypervisor's proxy serves locally-known PKs from
-	// its embedded dmsg server's session list and forwards everything
-	// else upstream — but if the hypervisor itself is unreachable, the
-	// fallback ensures lookups still hit public discovery directly
-	// instead of failing outright.
+	// Try HypervisorDiscovery first, with public discovery as the fallback if the hypervisor is
+	// unreachable.
 	if deployments[0].HypervisorDiscovery != "" {
 		hypC := disc.NewHTTP(deployments[0].HypervisorDiscovery, httpC, masterLogger.PackageLogger("dmsgC:disc:hypervisor"))
 		masterLogger.PackageLogger("dmsgC").
@@ -156,12 +126,8 @@ func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *Dms
 		primaryC = &lanPriorityDisc{APIClient: primaryC, lanEntries: primary.LANServers}
 	}
 
-	// Single-client convergence: resolve seeded direct entries (servers +
-	// dmsg-disc + services) STATICALLY (no HTTP-over-dmsg round-trip to the
-	// entry-less, root-of-trust dmsg-disc — that round-trip is what hot-loops),
-	// while still registering over the client's own sessions. This makes the
-	// ONE dmsgC subsume what the separate dmsgDC used to do, so no second
-	// same-PK client competes for the per-server session slot.
+	// Resolve seeded entries statically, since asking the entry-less dmsg-disc over dmsg
+	// hot-loops. Registration still uses this one client.
 	if directClient != nil {
 		if directOnly {
 			primaryC = directClient
@@ -177,17 +143,8 @@ func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *Dms
 	// shadow (see liveHTTPDisc above).
 	dmsgC.SetLiveDiscovery(liveHTTPDisc)
 
-	// Pre-seed the entry cache with every configured server (across
-	// all deployments + LAN servers). EnsureAndObtainSession resolves
-	// server entries from this cache before falling through to the
-	// disc client, which prevents a recursion that otherwise blows the
-	// goroutine stack on shutdown / disrupted-network paths: when
-	// ce.dc is the dmsgfirst wrapper, its primary is dmsghttp, and
-	// dmsghttp.RoundTrip → DialStream → EnsureAndObtainSession →
-	// getServerEntry → ce.dc.Entry → dmsghttp.RoundTrip … with
-	// nothing to break the loop. With these entries pre-seeded, any
-	// dial against a configured server short-circuits before the disc
-	// client is even consulted, so the loop never starts.
+	// Pre-seed the cache with all configured servers, or server lookups over dmsghttp recurse
+	// until the stack overflows.
 	seenSeeds := make(map[cipher.PubKey]struct{})
 	seedFn := func(srcLabel string, entries []*disc.Entry) {
 		for _, srv := range entries {
@@ -209,10 +166,8 @@ func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *Dms
 		seedFn(fmt.Sprintf("deployments[%d].servers", i), dep.Servers)
 	}
 	seedFn("primary.lan_servers", primary.LANServers)
-	// Attach extra deployments so the visor publishes its client entry
-	// to every configured discovery. Plain HTTP at construction time;
-	// the visor's init_dmsg path can swap these for dmsgfirst-wrapped
-	// clients once dmsgC has a usable session.
+	// Attach extra deployments so the entry is published to every discovery. init_dmsg can later
+	// swap in dmsgfirst clients.
 	for i := 1; i < len(deployments); i++ {
 		dmsgC.AddDiscovery(
 			disc.NewHTTP(cmp.Or(deployments[i].Discovery, deployments[i].DiscoveryDmsg), httpC, masterLogger.PackageLogger("dmsgC:disc")),
@@ -222,9 +177,8 @@ func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *Dms
 	return dmsgC
 }
 
-// relayMaxStreams resolves the relay-slot cap for this visor's dmsg client:
-// the configured dmsg.relay_max_streams, or the default when unset. A negative
-// value is passed through so a visor can refuse to relay entirely.
+// relayMaxStreams returns dmsg.relay_max_streams or the default. A negative value passes
+// through and refuses relaying.
 func relayMaxStreams(conf *spec.DmsgConfig) int {
 	if conf != nil && conf.RelayMaxStreams != 0 {
 		return conf.RelayMaxStreams

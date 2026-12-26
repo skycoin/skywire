@@ -54,9 +54,8 @@ func TestDeriveDatagramMasterKeyBeforeHandshake(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestDeriveDatagramMasterKeyFeedsCipherRoundTrip: masters derived on
-// each end of a real session feed NewDatagramCipher, and the initiator's
-// sealed datagram opens on the responder.
+// TestDeriveDatagramMasterKeyFeedsCipherRoundTrip checks that keys derived at each end of a
+// real session let the responder open the initiator's datagram.
 func TestDeriveDatagramMasterKeyFeedsCipherRoundTrip(t *testing.T) {
 	nI, nR, respPK := noiseSessionPair(t)
 	masterI, err := deriveDatagramMasterKey(nI)

@@ -124,11 +124,8 @@ func lastHopsByPeer(src, dst cipher.PubKey, dstEntries []*transport.Entry) map[c
 	return out
 }
 
-// compute3HopRoutes finds routes src -> A -> B -> dst from three signed
-// sources: src's own transports, each first-hop peer A's list (the A-B edge)
-// and dst's list (the B-dst edge). Excluded intermediates are skipped in
-// either middle position. Legs come best first: fewest, then most preferred
-// transport types, then lowest first-hop latency.
+// compute3HopRoutes finds src-A-B-dst routes from the signed lists of src, each A and dst,
+// skipping excluded hops. Best first by leg count, transport type, then latency.
 func compute3HopRoutes(
 	src, dst cipher.PubKey,
 	localTps []oracleLocalTp,
@@ -229,10 +226,8 @@ func (r *router) localRouteTps(src cipher.PubKey) []oracleLocalTp {
 	return out
 }
 
-// listRoutes3Hop builds a 3-hop route from the neighbors' and the
-// destination's own signed lists, read over transports. dst's list comes
-// from the fetcher, or from the destination oracle when dst cannot be
-// reached over a transport.
+// listRoutes3Hop builds a 3-hop route from signed lists read over transports. dst's list
+// comes from the fetcher, or the destination oracle if dst is unreachable that way.
 func (r *router) listRoutes3Hop(ctx context.Context, log *logging.Logger, src, dst cipher.PubKey, opts *DialOptions) (fwd, rev []routing.Hop, err error) {
 	f := r.transportListFetcher()
 	if f == nil {
@@ -312,9 +307,8 @@ func (r *router) listRoutes3HopFrom(ctx context.Context, log *logging.Logger, f 
 		r.routeSource.listNoPath.Add(1)
 		return nil, nil, err
 	}
-	// The same first-hop filter the route finder's candidates go through: a
-	// route that just died young, or a first hop a sibling tunnel holds, gives
-	// way to the next candidate.
+	// Apply the route finder's first-hop filter, so a just-died route or a sibling's first hop
+	// gives way to the next candidate.
 	cands := make([][]routing.Hop, len(legs))
 	for i, l := range legs {
 		cands[i] = l.Forward

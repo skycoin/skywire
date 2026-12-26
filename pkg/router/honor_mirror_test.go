@@ -2,10 +2,8 @@ package router
 
 import "testing"
 
-// TestHonorsMirrorActiveSet: only the ACCEPTOR (initiator==false) with leg-state
-// signaling negotiated defers its active set to the peer's mirror. This is what
-// stops the acceptor's latency-band / bottleneck controllers from re-admitting
-// legs the initiator parked (the wide-mux download over-subscription).
+// TestHonorsMirrorActiveSet checks only the acceptor with leg-state signaling defers its
+// active set to the peer, so it cannot re-admit parked legs.
 func TestHonorsMirrorActiveSet(t *testing.T) {
 	cases := []struct {
 		name       string

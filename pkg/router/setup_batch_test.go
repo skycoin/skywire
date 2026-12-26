@@ -16,9 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// countingGateway is mockRouterGateway with per-method call counts and a switch
-// to refuse intermediary rules — enough to assert both the coalescing (how many
-// times each hop was asked) and partial failure.
+// countingGateway is mockRouterGateway with call counts and a switch to refuse intermediary
+// rules.
 type countingGateway struct {
 	mu sync.Mutex
 
@@ -122,9 +121,7 @@ func batchFixture(t *testing.T, n int) (
 	return batch, gws, src, dst, inters
 }
 
-// The whole point of the batch: the peers COMMON to every route — the source
-// and the destination — are asked for route IDs once, not once per route, and
-// they are asked for the full count the batch needs in that one call.
+// Source and destination must be asked for route IDs once, for the batch's full count.
 func TestCreateRouteGroupBatch_CoalescesSharedHops(t *testing.T) {
 	const n = 8
 	batch, gws, src, dst, inters := batchFixture(t, n)
@@ -237,8 +234,7 @@ func TestCreateRouteGroupBatch_PartialFailure(t *testing.T) {
 	}
 	require.Equal(t, 1, failed, "exactly the member whose intermediate refused")
 
-	// The failed member's destination edge must not be left installed: only the
-	// three that survived get one, and whatever the failed member did install is
+	// Only survivors get a destination edge, and the failed member's installed rules are
 	// deleted.
 	require.Equal(t, n-1, snapshotOf(gws[dst]).edgeCalls,
 		"the refused member never reaches the destination edge install")

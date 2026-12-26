@@ -16,9 +16,8 @@ func (c *countingCloser) Close() error {
 	return nil
 }
 
-// TestReleaseSignalingClosesOnce pins that the signaling stream is closed when
-// handed off. The stream used to be retained for the transport's lifetime with
-// no reader, holding a reserved dmsg port each — 31 of a host visor's 94.
+// TestReleaseSignalingClosesOnce checks that the signaling stream is closed at handoff, so it
+// does not hold a dmsg port.
 func TestReleaseSignalingClosesOnce(t *testing.T) {
 	c := &countingCloser{}
 	releaseSignaling(c)
@@ -33,10 +32,8 @@ func TestReleaseSignalingNilSafe(t *testing.T) {
 	releaseSignaling(nil) // must not panic
 }
 
-// TestDCConnCloseDoesNotDoubleCloseSignal is the regression guard for the
-// handoff: newDCConn is now given a nil signal because releaseSignaling already
-// closed it. If a future change passes the live stream again, the transport
-// would close an already-closed dmsg stream on teardown.
+// TestDCConnCloseDoesNotDoubleCloseSignal guards that newDCConn gets a nil signal, as
+// releaseSignaling already closed it.
 func TestDCConnCloseDoesNotDoubleCloseSignal(t *testing.T) {
 	c := &countingCloser{}
 	releaseSignaling(c)

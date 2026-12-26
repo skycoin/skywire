@@ -1,14 +1,7 @@
 // Package router pkg/router/export_emu_test.go c2-net-routing
 //
-// The emulated testbed, exported to the package's EXTERNAL test package.
-//
-// The harness (harness_emu_test.go) has to live in package router — a leg is an
-// entry of rg.legs plus rg.mux state and neither is exported. But
-// the stream bench in emu_stream_test.go drives a real pkg/skysocks Client over
-// the same rig, and pkg/skysocks imports pkg/router, so that file can only be
-// compiled as package router_test. This is the seam: a handful of exported
-// wrappers around the harness, visible to router_test and to nothing else,
-// because a _test.go file is not part of the package's public API.
+// Exports the emulated testbed harness to package router_test, since emu_stream_test.go
+// drives pkg/skysocks, which imports pkg/router.
 package router
 
 import (
@@ -51,9 +44,8 @@ func (r *emuRig) Legs() int { return len(r.legs) }
 // LegName is leg i's label in a report row.
 func (r *emuRig) LegName(i int) string { return r.legs[i].Name }
 
-// DownWireBytes is what the ACCEPTOR put on leg i — the download direction,
-// retransmits included. It is the wire ground truth for a byte-share line: it
-// counts what the emulated link carried, not what a ledger says it planned.
+// DownWireBytes is what the acceptor actually put on leg i's emulated wire, retransmits
+// included.
 func (r *emuRig) DownWireBytes(i int) uint64 { return r.B.conns[i].Egress().Stats().SentBytes }
 
 // UpWireBytes is what the INITIATOR put on leg i — the upload direction.
@@ -84,16 +76,12 @@ func (r *emuRig) Role() string { return r.A.rg.TunnelRole() }
 // does at dial time, before anything can widen it (#5096).
 func (r *emuRig) SetRole(role string) { r.A.rg.SetTunnelRole(role) }
 
-// AliveLegs is how many of the client-side route group's legs are alive right
-// now — the LIVE pool width, as opposed to Legs (how many the rig was built
-// with).
+// AliveLegs is how many client-side legs are alive now, unlike Legs, which is how many were
+// built.
 func (r *emuRig) AliveLegs() int { return r.A.rg.aliveLegCount() }
 
-// SimulateEstablishMuxRoutesWiden reproduces, without a full Router.DialRoutes
-// pipeline, the one thing the background establishMuxRoutes does when its
-// gate is open: append another leg. dialMuxTarget IS that gate (#5094/#5096)
-// — it returns 1 whenever the group's role forbids widening past one leg.
-// Reports whether a leg was appended.
+// SimulateEstablishMuxRoutesWiden appends a leg if dialMuxTarget allows it, as
+// establishMuxRoutes would (#5094/#5096). It reports whether one was added.
 func (r *emuRig) SimulateEstablishMuxRoutesWiden(width int) bool {
 	rg := r.A.rg
 	if rg.dialMuxTarget(width) <= 1 {

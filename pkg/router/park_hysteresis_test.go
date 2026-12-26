@@ -11,11 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// parkFlapRig builds a 3-leg group in which the shared-bottleneck detector sees
-// legs 0 and 1 behind ONE pipe (identical OWD-variation signatures) while every
-// leg's end-to-end latency sits inside the same tight band. That is exactly the
-// live shape of the bench set mux-legs-3: the bottleneck controller wants leg 1
-// parked, the latency band sees nothing wrong with it.
+// parkFlapRig builds 3 legs where 0 and 1 look co-bottlenecked but all are in the latency
+// band.
 func parkFlapRig(t *testing.T) (*RouteGroup, []*transport.ManagedTransport) {
 	t.Helper()
 	rg, mts, _ := createMuxRouteGroup(t, 3)
@@ -51,13 +48,8 @@ func parkFlapRig(t *testing.T) (*RouteGroup, []*transport.ManagedTransport) {
 	return rg, mts
 }
 
-// loadedDeltas is one data-progress tick in which every leg is carrying real
-// traffic, so the group clears the shared-bottleneck evidence floor
-// (sbdMinEvidenceRateDefault) and the detector is allowed to rule. A ruling made below
-// that floor is withheld — see TestSBDNoParkWithoutTrafficToRuleOn. The bytes are
-// credited on the SEND path (SACK-acknowledged), which is the side the evidence
-// floor is measured on, and returned as the recv deltas the reverse-floor guard
-// reads.
+// loadedDeltas is a tick with traffic on every leg, above sbdMinEvidenceRateDefault, credited
+// on the send path so the detector may rule.
 func loadedDeltas(rg *RouteGroup, mts []*transport.ManagedTransport) map[uuid.UUID]uint64 {
 	ids := make([]uuid.UUID, 0, len(mts))
 	vals := make([]uint64, 0, len(mts))
@@ -79,17 +71,8 @@ func countEvents(rg *RouteGroup, kind string) int {
 	return n
 }
 
-// TestAdaptiveParkHoldStopsControllerFlap is the regression for the measured
-// 5s park/promote loop. enforceBottleneckGroups and enforceLatencyBand run in
-// the SAME data-progress tick: the first parks leg 1 as co-bottlenecked with the
-// primary, the second finds leg 1 perfectly in-band and (before the hold)
-// re-admitted it on the spot. The leg was then active for the next tick, parked
-// again, and the pair flapped it once every 5s — 14 leg_parked events for one
-// leg over 65s on the live 3-leg bench set, each mirrored to the peer and each
-// forcing the demote-time retransmit flush.
-//
-// With the hold the leg is parked ONCE and stays parked across every subsequent
-// tick inside legParkMinHoldDefault.
+// TestAdaptiveParkHoldStopsControllerFlap checks the leg is parked once and stays parked
+// within legParkMinHoldDefault.
 func TestAdaptiveParkHoldStopsControllerFlap(t *testing.T) {
 	rg, mts := parkFlapRig(t)
 
@@ -121,9 +104,8 @@ func TestAdaptiveParkHoldStopsControllerFlap(t *testing.T) {
 	require.False(t, rg.mux.isLegStandby(2), "a leg in its own bottleneck group stays active")
 }
 
-// TestAdaptiveParkHoldExpiresAndPromotes: once the hold expires and the reason
-// no longer holds (the leg is back in its own bottleneck group), the adaptive
-// promoter re-admits the leg and says so in the event log.
+// TestAdaptiveParkHoldExpiresAndPromotes checks re-admission and its event after the hold
+// expires.
 func TestAdaptiveParkHoldExpiresAndPromotes(t *testing.T) {
 	rg, mts := parkFlapRig(t)
 
@@ -153,9 +135,7 @@ func TestAdaptiveParkHoldExpiresAndPromotes(t *testing.T) {
 	require.True(t, held, "the re-park starts a new hold")
 }
 
-// TestOperatorPinOverridesParkHold: the hold damps the ADAPTIVE controllers only.
-// An operator pinning the leg (mux add / mux set → activatePinnedLeg) promotes it
-// immediately, hold or no hold.
+// TestOperatorPinOverridesParkHold checks an operator pin promotes at once despite the hold.
 func TestOperatorPinOverridesParkHold(t *testing.T) {
 	rg, mts := parkFlapRig(t)
 
@@ -172,9 +152,8 @@ func TestOperatorPinOverridesParkHold(t *testing.T) {
 	require.Equal(t, 1, countEvents(rg, MuxEventLegPromoted), "the operator promotion is recorded")
 }
 
-// TestPromoteLegAdaptiveIgnoresPrimaryAndUnknown covers the guards: the primary
-// is never promoted through this seam (it is never parked), and a transport
-// that is no leg of the group promotes nothing.
+// TestPromoteLegAdaptiveIgnoresPrimaryAndUnknown checks neither the primary nor an unknown
+// transport is promoted.
 func TestPromoteLegAdaptiveIgnoresPrimaryAndUnknown(t *testing.T) {
 	rg, mts := parkFlapRig(t)
 

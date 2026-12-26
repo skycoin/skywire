@@ -1,9 +1,6 @@
 // Package dmsgclient pkg/dmsg/dmsgclient/cli_fallback.go c1-net-dmsg
 //
-// net/http-using dmsg bootstrap helpers — excluded from TinyGo builds (net/http
-// is broken on the js target). The net/http-free fallbackDiscClient that these
-// helpers (and the TinyGo discovery-upgrade path) compose lives in
-// fallback_disc.go.
+// dmsg bootstrap helpers using net/http, so excluded from TinyGo builds.
 package dmsgclient
 
 import (
@@ -76,10 +73,8 @@ func StartDmsgWithSyntheticDiscovery(ctx context.Context, dlog *logging.Logger, 
 	}
 }
 
-// StartDmsgWithDirectClient starts dmsg with a fallback discovery client
-// This allows dialing any client including the discovery server which doesn't register itself
-// It uses direct client for known entries (servers, discovery, local client) and falls back
-// to HTTP discovery for unknown entries (arbitrary target clients)
+// StartDmsgWithDirectClient starts dmsg using the direct client for known entries and HTTP
+// discovery for unknown ones.
 func StartDmsgWithDirectClient(ctx context.Context, dlog *logging.Logger, pk cipher.PubKey, sk cipher.SecKey, dmsgSessions int) (dmsgC *dmsg.Client, stop func(), err error) {
 	if dlog == nil {
 		return nil, nil, fmt.Errorf("nil logger")
@@ -158,30 +153,14 @@ func StartDmsgWithDirectClient(ctx context.Context, dlog *logging.Logger, pk cip
 	}
 }
 
-// StartDmsgSelfHostedDisc starts a SINGLE dmsg client that reaches the
-// (dmsg-only) discovery over its OWN sessions — instead of the previous default
-// path, which spun up N separate "bootstrap" direct clients sharing this same
-// key just to carry discovery HTTP. A dmsg server permits one session per PK, so
-// those bootstrap clients and the main client kicked each other off every shared
-// server, producing a continuous reconnect/re-dial storm (observed on
-// dmsgweb-surveys at ~30 session events/sec).
-//
-// How it avoids the bootstrap clients: a direct disc client is preloaded with
-// every dmsg server entry plus a synthetic entry for the discovery server, so
-// this one client can connect to servers AND dial the discovery server without
-// any prior discovery lookup. Discovery HTTP (peer lookups) is then routed over
-// this client's own sessions via dmsghttp. PutEntry is a no-op through the
-// fallback wrapper, so the client doesn't register itself — it only dials out.
-// Reaching direct/hidden services still works through DialStream's existing
-// dmsg-100 fallback (dialViaConnectedServers over the same sessions).
+// StartDmsgSelfHostedDisc starts one client that reaches discovery over its own sessions, as
+// servers allow one session per PK. It does not register.
 func StartDmsgSelfHostedDisc(ctx context.Context, dlog *logging.Logger, pk cipher.PubKey, sk cipher.SecKey, dmsgDiscAddr string, dmsgSessions int) (dmsgC *dmsg.Client, stop func(), err error) {
 	if dlog == nil {
 		return nil, nil, fmt.Errorf("nil logger")
 	}
 
-	// Preload direct entries: every dmsg server (so AvailableServers works with
-	// no discovery round-trip) plus a synthetic entry for the discovery server
-	// (so we can dial it directly over dmsg).
+	// Preload every server and a synthetic discovery entry, so no prior lookup is needed.
 	var entries []*disc.Entry
 	var delegatedServers []cipher.PubKey
 	for i := range dmsg.Prod.DmsgServers {
@@ -198,9 +177,8 @@ func StartDmsgSelfHostedDisc(ctx context.Context, dlog *logging.Logger, pk ciphe
 			})
 		}
 	}
-	// Synthetic entry for our OWN client. Without it the client's start-up
-	// self-lookup misses the direct client and falls back to an HTTP-disc dial of
-	// the discovery server before any session can reach it — which stalls Ready.
+	// Seed our own entry, or the start-up self-lookup dials discovery before any session and
+	// stalls Ready.
 	entries = append(entries, &disc.Entry{
 		Version: "0.0.1",
 		Static:  pk,
@@ -208,18 +186,13 @@ func StartDmsgSelfHostedDisc(ctx context.Context, dlog *logging.Logger, pk ciphe
 	})
 	directClient := direct.NewClient(entries, dlog)
 
-	// dmsgSessions <= 0 means "connect to all servers" (e.g. `dmsg web -e 0`),
-	// not an error. MinSessions is the number of sessions the client must
-	// establish before Ready; capping it at the known server count keeps the
-	// client from blocking forever waiting for more sessions than exist.
+	// <= 0 means all servers. Cap at the known count, or Ready blocks forever.
 	if dmsgSessions <= 0 || dmsgSessions > len(dmsg.Prod.DmsgServers) {
 		dmsgSessions = len(dmsg.Prod.DmsgServers)
 	}
 
-	// HTTP discovery fallback (for looking up arbitrary regular peers) rides this
-	// client's own sessions. The transport is bound after the client is created;
-	// no request is issued before Serve starts below, so the empty Transport is
-	// never used.
+	// Discovery HTTP rides this client's sessions. The transport is bound before Serve, so the
+	// empty one is never used.
 	httpClient := &http.Client{}
 	httpDisc := disc.NewHTTP(dmsgDiscAddr, httpClient, dlog)
 	fallbackDisc := NewFallbackDiscClient(directClient, httpDisc, dlog)
@@ -325,9 +298,7 @@ func NewFallbackRoundTripper(ctx context.Context, clients []*dmsg.Client) http.R
 
 // RoundTrip tries each DMSG client in order until a successful response is received.
 func (f *FallbackRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Buffer the request body so it can be replayed on retry.
-	// Without this, the first failed transport consumes the body
-	// and subsequent transports receive an empty body.
+	// Buffer the body, or a failed transport consumes it and retries send it empty.
 	var bodyBytes []byte
 	if req.Body != nil {
 		var err error

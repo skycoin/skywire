@@ -14,11 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A visor that serves dmsg in process connects to another server under one key
-// twice, as a client and as its server's peer link. The other server must keep
-// both, and reach the client's ports through it. Filed under one key, each
-// replaced and closed the other, so the peer link lived 0s and the client's
-// ports answered "cannot connect to delegated server".
+// TestServer_FoldedKeyKeepsClientAndPeerLink checks that one key's client session and peer
+// link are both kept and the client's ports are reachable.
 func TestServer_FoldedKeyKeepsClientAndPeerLink(t *testing.T) {
 	dc := disc.NewMock(0)
 	ctx := context.Background()

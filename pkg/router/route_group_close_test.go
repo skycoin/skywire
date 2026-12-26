@@ -88,10 +88,8 @@ func createTestRouteGroupWithBlockingTransport(t *testing.T) (*RouteGroup, *bloc
 	return rg, conn
 }
 
-// TestRouteGroupCloseDeadTransport verifies that Close() on a route group
-// with a dead (blocking) transport completes within a bounded time instead
-// of deadlocking. Regression test for GC deadlock where broadcastClosePackets
-// blocked forever on context.Background(), holding rg.mu.
+// TestRouteGroupCloseDeadTransport checks that Close() with a blocking transport returns in
+// bounded time instead of deadlocking.
 func TestRouteGroupCloseDeadTransport(t *testing.T) {
 	rg, _ := createTestRouteGroupWithBlockingTransport(t)
 
@@ -117,9 +115,8 @@ func TestRouteGroupCloseNoGoroutineLeak(t *testing.T) {
 
 	time.Sleep(200 * time.Millisecond)
 
-	// closeDone() is closed when the close completes (or is force-completed on
-	// timeout). Read it through the accessor, not the field: the field is
-	// written by whichever goroutine initiates the close.
+	// Read closeDone() through the accessor, not the field, which the initiating goroutine
+	// writes. It is closed when the close completes or times out.
 	select {
 	case <-rg.closeDone():
 		// channel closed — no leak
@@ -128,9 +125,8 @@ func TestRouteGroupCloseNoGoroutineLeak(t *testing.T) {
 	}
 }
 
-// TestGCDoesNotDeadlockOnStuckClose simulates the GC calling Close() while
-// another Close() is already stuck on a dead transport. The second Close()
-// must complete within a bounded time.
+// TestGCDoesNotDeadlockOnStuckClose checks that a second Close(), as from the GC, finishes
+// in bounded time while another is stuck on a dead transport.
 func TestGCDoesNotDeadlockOnStuckClose(t *testing.T) {
 	rg, conn := createTestRouteGroupWithBlockingTransport(t)
 
@@ -158,9 +154,8 @@ func TestGCDoesNotDeadlockOnStuckClose(t *testing.T) {
 	wg.Wait()
 }
 
-// TestSendKeepAliveDeadTransport verifies that sendKeepAlive() doesn't block
-// forever when a transport is dead. Previously it used context.Background()
-// while holding rg.mu, causing the same deadlock pattern as broadcastClosePackets.
+// TestSendKeepAliveDeadTransport checks that sendKeepAlive() does not block forever on a
+// dead transport.
 func TestSendKeepAliveDeadTransport(t *testing.T) {
 	rg, _ := createTestRouteGroupWithBlockingTransport(t)
 
@@ -253,13 +248,8 @@ func TestConcurrentKeepAliveAndClose(t *testing.T) {
 	}
 }
 
-// TestRouteGroupCloseDoesNotHoldMuWhileBroadcasting proves Close() releases
-// rg.mu before the close broadcast and the wait for the peer's close packets.
-// It held the lock across both (~4s on a dead transport) while
-// serveTransportManager — a SINGLE loop dispatching EVERY transport's packets —
-// takes rg.mu for each data packet, so one closing group stalled the whole
-// visor's packet intake. Here a goroutine takes rg.mu while the close broadcast
-// is blocked on a dead transport; it must get it promptly.
+// TestRouteGroupCloseDoesNotHoldMuWhileBroadcasting checks Close() releases rg.mu before
+// the broadcast and wait, since the single dispatch loop takes it for every data packet.
 func TestRouteGroupCloseDoesNotHoldMuWhileBroadcasting(t *testing.T) {
 	rg, conn := createTestRouteGroupWithBlockingTransport(t)
 

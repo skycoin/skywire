@@ -8,10 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestCarrierConvergeBackoff covers the per-server backoff that keeps a browser on a
-// working wss instead of re-dialing an unreachable preferred endpoint every converge
-// tick. The helpers only touch carrierFailAt/Mx, so a zero-value Client is
-// enough.
+// TestCarrierConvergeBackoff covers the per-server backoff that stops re-dialing an
+// unreachable preferred endpoint. A zero-value Client suffices.
 func TestCarrierConvergeBackoff(t *testing.T) {
 	ce := &Client{}
 	pk, _ := cipher.GenerateKeyPair()

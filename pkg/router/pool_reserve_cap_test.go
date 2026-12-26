@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestSelfHealDegreeCapsPooledActiveTunnel checks that preset:adaptive's dial
-// width (active plus a 512 leg reserve) does not reach an active tunnel of an
-// app that keeps its own standby pool, while other apps keep the full width.
+// TestSelfHealDegreeCapsPooledActiveTunnel checks the 512 reserve does not reach an active
+// tunnel of a pooling app.
 func TestSelfHealDegreeCapsPooledActiveTunnel(t *testing.T) {
 	const app = "skysocks-client-reservecap-test"
 	r := newPoolTestRouter(t)

@@ -19,9 +19,8 @@ type RouteStatus struct {
 	LocalPort  routing.Port  `json:"local_port"`
 	RemotePort routing.Port  `json:"remote_port"`
 
-	// Initiator is true when this visor dialed the route (called
-	// router.DialRoutes). False when this visor accepted the route
-	// from a remote setup-node request.
+	// Initiator is true when this visor dialed the route (router.DialRoutes), false when it
+	// accepted it from a setup-node request.
 	Initiator bool `json:"initiator"`
 
 	// Status
@@ -38,9 +37,7 @@ type RouteStatus struct {
 	MuxEnabled bool             `json:"mux_enabled"`
 	Transports []RouteTransport `json:"transports"`
 
-	// Hops is the full forward path for this route group, populated from
-	// rg.forwardHops. Empty if the path wasn't recorded (older routes or
-	// the fallback reconstruction).
+	// Hops is the full forward path from rg.forwardHops. Empty if not recorded.
 	Hops []RouteHopInfo `json:"hops,omitempty"`
 }
 
@@ -56,9 +53,8 @@ type RouteTransport struct {
 	RvsRuleID routing.RouteID `json:"rvs_rule_id"`
 }
 
-// RoutingTableStats returns observability counters for this visor's routing
-// table (live rule count, route-ID high-water, per-type breakdown). On a relay
-// this is how the soak harness detects rule/reserved-ID leaks under churn.
+// RoutingTableStats returns routing table counters (live rules, route-ID high water, per
+// type), which the soak harness uses to detect leaks.
 func (r *router) RoutingTableStats() routing.RoutingTableStats {
 	return r.rt.Stats()
 }

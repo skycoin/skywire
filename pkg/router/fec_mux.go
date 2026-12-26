@@ -1,27 +1,7 @@
 // Package router pkg/router/fec_mux.go c2-net-routing — wiring the systematic Cauchy-RS erasure
-// core (fec.go, #4270) into the packet-mux striping / reorder data plane.
 //
-// The aggregation wall is head-of-line blocking: the no-skip reorder frontier
-// (reorder.go) cannot advance past a sequence number striped onto a slow leg,
-// so one ordered stream over heterogeneous-RTT legs is capped at the SLOW leg's
-// rate — retransmit recovery is likewise bound to that leg's RTT. Erasure coding
-// removes the wait: the sender groups K consecutive data frames into a block and
-// emits R repair frames; if a data frame is late/lost on a slow leg but ANY K of
-// the block's K+R symbols have arrived (repair frames ride the FAST legs), the
-// receiver RECONSTRUCTS the missing frame and the frontier advances at the fast
-// leg's rate instead of the slow one.
-//
-// Layering: FEC operates in the WIRE (post-seal) domain. On send the striper is
-// fed the on-wire frame payload AFTER per-frame seal (route_mux.wrapPayload); on
-// receive the reassembler is fed the on-wire payload BEFORE open
-// (route_mux.deliverData), and a reconstructed on-wire frame is passed through
-// the normal open() path before entering the reorder buffer. Because repair
-// symbols are linear combinations of already-sealed frames they reveal nothing
-// beyond the ciphertext, so no separate repair-frame nonce is needed and the code
-// works uniformly whether per-frame noise is on or off. This file is
-// transport-agnostic and driven entirely by (seq, wireBytes) and
-// (blockID, idx, symbol) tuples, so it is exhaustively unit-testable without the
-// live mesh (see fec_mux_test.go).
+// FEC in the packet mux (#4270), R repair frames per K data frames. It codes sealed wire
+// frames, so repairs reveal only ciphertext and need no nonce of their own.
 package router
 
 import (
@@ -31,28 +11,19 @@ import (
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 )
 
-// FEC block geometry. K data frames + R repair frames per block; recovers all K
-// from any K of the K+R. K=8/R=2 tolerates a full slow/dead leg's share of a
-// 4–8 leg group (~1 frame in 8 striped onto it) at a 25% repair overhead. These
-// are the defaults; the negotiated values could later be carried in the handshake.
+// FEC block geometry, any K of K+R recovers K. 8+2 covers about one slow or dead leg of 4-8
+// at 25% overhead.
 const (
 	fecDefaultKDefault = 8
 	fecDefaultRDefault = 2
 	fecLenPrefix       = 2 // uint16 BE frame length inside each symbol
-	// fecMaxSymLen caps a block's ADAPTIVE symbol length. A routing DataPacket
-	// payload is at most ~64 KiB, so this covers any on-wire mux frame; a frame
-	// that somehow exceeded it is excluded from coding (stored empty) rather than
-	// silently corrupting the block. Symbol length is NOT fixed: each block sizes
-	// its symbols to max(frame len)+fecLenPrefix, so repair overhead stays at the
-	// design R/K ratio for any frame size — a fixed pad would bloat small-frame
-	// repair and, worse, corrupt frames larger than the pad (they would code as a
-	// zero symbol and reconstruct to an empty frame).
+	// fecMaxSymLen caps the per-block symbol length, sized to the longest frame plus prefix. A
+	// larger frame is stored empty rather than corrupting the block.
 	fecMaxSymLen = 65535
 )
 
-// fecRepairFrame is one repair symbol ready to be scheduled onto a leg. blockID
-// and idx place it in the block slot (K+idx); symLen is the block's adaptive
-// symbol length, which the receiver needs to size the block for decoding.
+// fecRepairFrame is one repair symbol for slot K+idx. symLen is what the receiver needs to
+// size the block.
 type fecRepairFrame struct {
 	blockID uint32
 	idx     uint8
@@ -89,10 +60,8 @@ func desymbolize(sym []byte) []byte {
 
 // --- sender: fecStriper ---
 
-// fecStriper accumulates K consecutive data-frame plaintexts (keyed by their mux
-// seq) into a block and, on block completion, emits R repair frames. It assumes
-// the seqs it is fed are contiguous and monotonic (as writeSeq produces); block
-// B owns seqs [B*K, B*K+K-1] with in-block index seq%K. Safe for concurrent Add.
+// fecStriper groups data frames into blocks by seq and emits repairs. Seqs must be
+// contiguous. It is safe for concurrent Add.
 type fecStriper struct {
 	mu     sync.Mutex
 	k, r   int
@@ -110,12 +79,8 @@ func newFECStriper(k, r int) *fecStriper {
 	return &fecStriper{k: k, r: r, frames: make([][]byte, k)}
 }
 
-// Add feeds one on-wire data frame (identified by its mux seq). When the frame
-// completes a block it sizes the block's erasure symbols to the LONGEST frame in
-// the block (+ length prefix), encodes, and returns the R repair frames to
-// schedule; otherwise nil. Frames are stored raw and symbolized only at block
-// completion so the symbol length is exactly what the block needs — never a fixed
-// pad. A frame beyond fecMaxSymLen (never happens on the wire) is stored empty.
+// Add feeds one data frame and returns the R repairs when its block completes, else nil.
+// Symbols are sized to the block's longest frame.
 func (s *fecStriper) Add(seq uint32, frame []byte) []fecRepairFrame {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -182,10 +147,8 @@ func (s *fecStriper) reset(nextBlock uint32) {
 
 // --- receiver: fecReassembler ---
 
-// fecBlockState holds the RAW frames + repair symbols received for one block
-// until it is fully delivered or evicted. Data frames are stored at their natural
-// size and symbolized to the block's adaptive symLen only at decode time; symLen
-// is learned from the first repair frame (all repairs for a block carry it).
+// fecBlockState holds one block's raw frames and repairs. symLen is learned from the first
+// repair and data is symbolized only at decode.
 type fecBlockState struct {
 	rawData       [][]byte // K slots of raw received frame bytes; nil = absent
 	repair        [][]byte // R slots of repair symbols (symLen bytes); nil = absent
@@ -195,11 +158,8 @@ type fecBlockState struct {
 	symLen        int      // block's adaptive symbol length (0 until a repair arrives)
 }
 
-// fecReassembler retains recently-received frames per block so that when the
-// reorder frontier stalls on a missing seq it can reconstruct it from ≥K of the
-// block's K+R symbols. It keeps a bounded window of blocks (fecWindowBlocks);
-// blocks older than the window are evicted (their data was either delivered or
-// is permanently lost, past FEC's help). Safe for concurrent use.
+// fecReassembler keeps a bounded window of recent blocks to rebuild a missing seq from any K
+// symbols. It is safe for concurrent use.
 type fecReassembler struct {
 	mu     sync.Mutex
 	k, r   int
@@ -266,9 +226,8 @@ func (f *fecReassembler) evict() {
 	}
 }
 
-// RecordData stores a received data frame's raw bytes at its seq (copied). It is
-// symbolized to the block's adaptive symLen only at decode time, so the receiver
-// need not know symLen until a repair frame arrives.
+// RecordData copies a received data frame's raw bytes at its seq. symLen need not be known
+// yet.
 func (f *fecReassembler) RecordData(seq uint32, frame []byte) {
 	blk := seq / uint32(f.k)      //nolint:gosec
 	idx := int(seq % uint32(f.k)) //nolint:gosec
@@ -303,12 +262,8 @@ func (f *fecReassembler) RecordRepair(blk uint32, idx uint8, symLen int, symbol 
 	}
 }
 
-// Reconstruct attempts to recover the on-wire bytes for a missing seq. It
-// succeeds only when the seq's block holds ≥K of its K+R symbols, a repair has
-// set the block's symLen, and the seq's own data slot is absent. Returns
-// (frame, true) on success. It is idempotent and side-effect-free on the block
-// state (symbolizes/decodes from COPIES), so each missing frontier frame in a
-// multi-erasure block reconstructs correctly and independently.
+// Reconstruct rebuilds a missing seq when its block has K symbols and a repair. It works on
+// copies and leaves the block unchanged.
 func (f *fecReassembler) Reconstruct(seq uint32) ([]byte, bool) {
 	blk := seq / uint32(f.k)      //nolint:gosec
 	idx := int(seq % uint32(f.k)) //nolint:gosec
@@ -319,12 +274,8 @@ func (f *fecReassembler) Reconstruct(seq uint32) ([]byte, bool) {
 		return nil, false
 	}
 	symLen := bs.symLen
-	// Build recv/present of exactly K+R symLen-sized symbols. Data frames are
-	// symbolized (length-prefixed + padded) to symLen here; repair symbols are
-	// copied. COPIES are essential: Decode/gfSolve solves in place and MUTATES the
-	// rhs vectors, which would corrupt the block's retained symbols and make a
-	// subsequent sibling reconstruction decode from garbage (the multi-erasure
-	// corruption the end-to-end test exposed).
+	// Copy the symbols, since Decode solves in place and would corrupt them for a later sibling
+	// reconstruction.
 	recv := make([][]byte, f.k+f.r)
 	present := make([]bool, f.k+f.r)
 	for i := 0; i < f.k; i++ {
@@ -357,17 +308,14 @@ func (f *fecReassembler) Reconstruct(seq uint32) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	// Do NOT cache decoded siblings back as present — that would strand an
-	// uncached sibling (a later Reconstruct short-circuits on present) and leave
-	// the frontier stalled. Each missing frontier frame decodes independently.
+	// Do not mark decoded siblings present, or a later Reconstruct would skip them.
 	return desymbolize(data[idx]), true
 }
 
 // --- routeMux integration (see route_mux.go fec* fields) ---
 
-// fecInit constructs the striper + reassembler with the default block geometry.
-// Called once at handshake when CapFEC is negotiated. On bad dims it disables
-// FEC rather than leaving half-built state.
+// fecInit builds the striper and reassembler when CapFEC is negotiated. Bad dimensions
+// disable FEC.
 func (m *routeMux) fecInit() {
 	m.fecStriper = newFECStriper(m.knInt(routersettings.FECK), m.knInt(routersettings.FECR))
 	m.fecReassembler = newFECReassembler(m.knInt(routersettings.FECK), m.knInt(routersettings.FECR))
@@ -384,11 +332,8 @@ func (m *routeMux) fecOnSend(seq uint32, wire []byte) {
 	if !m.fecEnabled || m.fecStriper == nil {
 		return
 	}
-	// FEC only helps a MULTI-leg group — repair rescues a straggler striped onto a
-	// slow leg. On a single active leg there is no head-of-line wall to remove, so
-	// coding would be pure ~R/K bandwidth overhead for zero benefit (the common
-	// mux=1 proxy). Skip it; when a second leg is added mid-stream the striper
-	// resumes on the next frame and self-realigns on the block boundary.
+	// With one active leg FEC is pure overhead, so skip it. The striper realigns when a second
+	// leg joins.
 	if m.activeLegCount() < 2 {
 		return
 	}
@@ -401,9 +346,8 @@ func (m *routeMux) fecOnSend(seq uint32, wire []byte) {
 	m.fecRepairMu.Unlock()
 }
 
-// fecStripeActive reports whether the FEC-block striping cap applies: FEC is
-// negotiated and the group has >=2 active legs (a single-leg group can't spread and
-// FEC is skipped there anyway, so the cap would be a pointless no-op).
+// fecStripeActive reports whether the per-leg block cap applies, with FEC on and at least 2
+// active legs.
 func (m *routeMux) fecStripeActive() bool {
 	return m.fecEnabled && m.fecStriper != nil && m.activeLegCount() >= 2
 }
@@ -417,12 +361,8 @@ func (m *routeMux) fecStripeSyncLocked(block uint32) {
 	}
 }
 
-// fecStripeReassign returns an alternative leg when the raw-selected idx already
-// holds fecDefaultR frames of the CURRENT FEC block (seq/fecDefaultK). Spreading
-// the block so no leg exceeds R frames keeps a fully-stalled leg within FEC's
-// R-erasure recovery. ok=false keeps the original pick — when the cap is inactive,
-// idx still has room, or every alive-ready leg is already block-full (never fail a
-// send for the cap; an over-stripe just falls back to SACK-retransmit as before).
+// fecStripeReassign picks another leg when idx already holds R frames of this block, so a
+// stalled leg stays recoverable. ok=false keeps idx and never fails a send.
 func (m *routeMux) fecStripeReassign(legs []groupLeg, idx int) (int, bool) {
 	if !m.fecStripeActive() || idx < 0 || idx >= len(legs) {
 		return idx, false
@@ -434,9 +374,7 @@ func (m *routeMux) fecStripeReassign(legs []groupLeg, idx int) (int, bool) {
 	if m.fecStripeUsed[idx] < m.knInt(routersettings.FECR) {
 		return idx, false // the raw pick still has room this block
 	}
-	// idx is full for this block — search round-robin from just past it for an
-	// alive-ready leg with room, so successive blocks fan across the leg set
-	// instead of always collapsing onto leg 0.
+	// idx is full, so search round-robin past it, to spread blocks over the legs.
 	n := len(legs)
 	for off := 1; off <= n; off++ {
 		j := (idx + off) % n
@@ -454,9 +392,7 @@ func (m *routeMux) fecStripeReassign(legs []groupLeg, idx int) (int, bool) {
 	return idx, false // every alive-ready leg is block-full; keep the pick
 }
 
-// fecStripeUse records that a data frame was committed to leg idx in the current
-// FEC block, so subsequent picks in the same block honor the per-leg R cap. Inert
-// unless the cap is active.
+// fecStripeUse records a data frame committed to leg idx in this block, for the per-leg cap.
 func (m *routeMux) fecStripeUse(idx int) {
 	if !m.fecStripeActive() || idx < 0 {
 		return
@@ -480,9 +416,8 @@ func (m *routeMux) fecDrainRepairs() []fecRepairFrame {
 	return q
 }
 
-// fecOnRecvData records an on-wire (pre-open) data-frame payload into the
-// reassembler so a sibling in its block can be reconstructed later. Called from
-// deliverData BEFORE open.
+// fecOnRecvData records a pre-open data payload for later reconstruction. deliverData calls
+// it before open.
 func (m *routeMux) fecOnRecvData(seq uint32, wire []byte) {
 	if !m.fecEnabled || m.fecReassembler == nil {
 		return
@@ -490,9 +425,8 @@ func (m *routeMux) fecOnRecvData(seq uint32, wire []byte) {
 	m.fecReassembler.RecordData(seq, wire)
 }
 
-// fecOnRecvRepair records a repair symbol and returns any plaintext frames the
-// reorder frontier can now deliver in order (reconstructed + opened). Called from
-// the RepairPacket handler.
+// fecOnRecvRepair records a repair symbol and returns any plaintext frames now deliverable
+// in order.
 func (m *routeMux) fecOnRecvRepair(blockID uint32, idx uint8, symLen int, symbol []byte) [][]byte {
 	if !m.fecEnabled || m.fecReassembler == nil || m.reorderBuf == nil {
 		return nil
@@ -506,13 +440,8 @@ func (m *routeMux) fecOnRecvRepair(blockID uint32, idx uint8, symLen int, symbol
 	return delivered
 }
 
-// fecTryAdvance reconstructs consecutive gap-blocked frontier frames from the
-// reassembler and inserts them (after open) so the reorder frontier advances
-// without waiting for the slow leg. Returns the plaintext frames newly delivered
-// in order, to be handed to the app exactly like deliverData's return. A
-// reconstructed frame that fails to open is not delivered (a real frame or a
-// retransmit will fill the gap). Double-reconstruction across concurrent callers
-// is harmless: Insert of an already-delivered seq is a discarded no-op.
+// fecTryAdvance rebuilds frontier gaps and returns the newly deliverable plaintext frames.
+// One that fails to open is left for a retransmit.
 func (m *routeMux) fecTryAdvance() [][]byte {
 	if !m.fecEnabled || m.fecReassembler == nil || m.reorderBuf == nil {
 		return nil

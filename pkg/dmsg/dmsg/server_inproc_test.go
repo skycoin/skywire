@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Clients in the same process as a server that serves in-process hold their
-// sessions with it over a pipe, and streams relay between them as usual. Once
-// the server closes, clients dial it over the network again.
+// TestServeInProcess checks same-process clients use a pipe and dial over the network once
+// the server closes.
 func TestServeInProcess(t *testing.T) {
 	dc := disc.NewMock(0)
 	srvPK, srvSK := GenKeyPair(t, "inproc-server")

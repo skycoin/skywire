@@ -30,10 +30,8 @@ func TestHandleTransportClosedPrunesTheLeg(t *testing.T) {
 	require.False(t, rg.isClosed(), "a group with surviving legs stays open")
 }
 
-// TestHandleTransportClosedClosesTheSoleLegGroup: a one-leg group has nowhere
-// to put the next byte once its transport is gone, so it closes instead of
-// waiting for something above to time out. Every tunnel in the standby pool is
-// a one-leg group, and this close is what the pool fails over on.
+// TestHandleTransportClosedClosesTheSoleLegGroup checks that a one-leg group closes when
+// its transport is gone, which the standby pool fails over on.
 func TestHandleTransportClosedClosesTheSoleLegGroup(t *testing.T) {
 	rg, mts, conns := createMuxRouteGroup(t, 1)
 	dead := mts[0].Entry.ID
@@ -45,9 +43,8 @@ func TestHandleTransportClosedClosesTheSoleLegGroup(t *testing.T) {
 		"the group outlived the only transport it had")
 }
 
-// TestHandleTransportClosedIgnoresAnotherGroupsTransport keeps the hook from
-// touching groups that never rode the transport — it is fired for every close
-// on the visor, and most of them are nothing to do with any given group.
+// TestHandleTransportClosedIgnoresAnotherGroupsTransport checks that the hook leaves groups
+// that never used the transport alone.
 func TestHandleTransportClosedIgnoresAnotherGroupsTransport(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 2)
 	require.Equal(t, 0, rg.handleTransportClosed(uuid.New()))
@@ -56,9 +53,8 @@ func TestHandleTransportClosedIgnoresAnotherGroupsTransport(t *testing.T) {
 	require.Len(t, rg.legs, 2)
 }
 
-// TestRouterCloseLegsOnTransportReachesEveryGroup: the router's hook is what
-// the transport manager calls, and it must reach both the noise-wrapped groups
-// and the raw ones still finishing their handshake.
+// TestRouterCloseLegsOnTransportReachesEveryGroup checks that the hook reaches noise-wrapped
+// groups and raw ones still in handshake.
 func TestRouterCloseLegsOnTransportReachesEveryGroup(t *testing.T) {
 	ns, nsMts, nsConns := createMuxRouteGroup(t, 3)
 	raw, rawMts, rawConns := createMuxRouteGroup(t, 3)
@@ -87,10 +83,8 @@ func TestRouterCloseLegsOnTransportReachesEveryGroup(t *testing.T) {
 	raw.mu.Unlock()
 }
 
-// TestCloseLegsOnTransportDoesNotRuleInline is the deadlock guard: the hook
-// fires from inside ManagedTransport.WritePacket's own close path, and
-// sendKeepAlive writes with rg.mu held, so the hook must never take rg.mu on
-// the caller's goroutine.
+// TestCloseLegsOnTransportDoesNotRuleInline guards against deadlock. The hook can fire while
+// rg.mu is held, so it must not take rg.mu on the caller's goroutine.
 func TestCloseLegsOnTransportDoesNotRuleInline(t *testing.T) {
 	rg, mts, conns := createMuxRouteGroup(t, 2)
 	r := &router{

@@ -1,19 +1,7 @@
 // Package api pkg/dmsg/discovery/api/ratelimit.go c3-net-discovery
 //
-// Per-client request rate limiting for the discovery HTTP API. This is the
-// server-side counterpart to the client-side serve-loop floor: it protects the
-// discovery service even from clients that DON'T have that fix, by capping how
-// many requests any single dmsg client can issue per second. The limits are set
-// far above any legitimate client's discovery usage; the only thing they stop
-// is a misbehaving client busy-looping its discover/dial loop and pinning the
-// service at 100% CPU with tens of thousands of requests a second.
-//
-// Keyed by the dmsg public key — the noise-authenticated transport identity in
-// RemoteAddr — NOT a request header, so a client can't evade the limit by
-// opening fresh streams (the PK is constant) or by spoofing X-Real-IP. The
-// middleware is registered BEFORE chi's RealIP middleware for exactly that
-// reason. Fail-open: anything that isn't a dmsg PK (clearnet IPs, which may sit
-// behind a shared proxy) passes through untouched.
+// Per-client rate limit keyed on the authenticated dmsg PK, so it must run before chi's
+// RealIP. It fails open for clearnet IPs, which may share a proxy.
 package api
 
 import (
@@ -26,10 +14,8 @@ import (
 )
 
 const (
-	// rlPerRemoteRPS / rlPerRemoteBurst bound a single client PK. 100/s
-	// sustained with a 200 burst dwarfs real usage (a healthy client queries
-	// discovery a handful of times a second; even a connect-to-all enumeration
-	// is a one-shot burst), while turning a >10k/s storm into a non-event.
+	// rlPerRemoteRPS and rlPerRemoteBurst limit one client PK, far above real usage but enough
+	// to stop a busy loop.
 	rlPerRemoteRPS   = 100
 	rlPerRemoteBurst = 200
 	// Stale limiters are swept so the map can't grow without bound across the

@@ -1,19 +1,7 @@
 // Package network pkg/transport/network/wt.go c2-net-transport
 //
-// WT is a first-class skywire transport type: a direct visor-to-visor link over
-// WebTransport (HTTP/3 over QUIC), with the peer's https:// endpoint and pinned
-// cert hash resolved from a table (like WS, but over WebTransport instead of a
-// WebSocket). It is distinct from the dmsg WebTransport carrier, which reaches a
-// dmsg server rather than a peer visor.
-//
-// The server presents a short-lived self-signed cert pinned by SHA-256 — no CA,
-// no domain (the dmsg WT cert-hash model). A browser visor can DIAL this
-// transport (the browser's WebTransport API + serverCertificateHashes) but
-// cannot accept it (no listening socket) — so server-visors run the WT listener
-// (wt_native.go) while the dial side is build-tagged: webtransport-go on native,
-// the browser-native WebTransport under TinyGo/js (wt_browser.go). The dialed /
-// accepted bidirectional stream is adapted to a net.Conn and flows through the
-// SAME genericClient initTransport (Noise + yamux) path as every other carrier.
+// WT is a direct visor-to-visor WebTransport transport with a self-signed cert pinned by
+// SHA-256. Browsers can dial it but not accept it.
 package network
 
 import (
@@ -27,14 +15,10 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// wtPath is the HTTP/3 path the WebTransport endpoint is served on; the
-// advertised URL includes it (e.g. "https://host:port/skywire"). Untagged so
-// both the native dial path and the browser AR-resolve dial path share it.
+// wtPath is the HTTP/3 path of the WebTransport endpoint, included in the advertised URL.
 const wtPath = "/skywire"
 
-// WTEntry is a peer's WebTransport dial target: the https:// endpoint URL and
-// the lowercase SHA-256 hex of the server's self-signed cert (pinned exactly as
-// a browser pins it via serverCertificateHashes).
+// WTEntry is a peer's WebTransport target, the https:// URL and the SHA-256 hex of its cert.
 type WTEntry struct {
 	URL      string
 	CertHash string
@@ -43,10 +27,7 @@ type WTEntry struct {
 	CertHashNext string
 }
 
-// WTTable maps a peer PK to its WebTransport dial target (URL + pinned cert
-// hash). It is the WT analog of stcp.PKTable, which carries only a bare address.
-// SetEntry allows entries to be added at runtime (e.g. learned from a peer or a
-// JS hook), mirroring stcp.PKTable.SetAddr.
+// WTTable maps a peer PK to its WebTransport target. SetEntry adds entries at runtime.
 type WTTable interface {
 	Entry(pk cipher.PubKey) (WTEntry, bool)
 	SetEntry(pk cipher.PubKey, e WTEntry)
@@ -86,11 +67,8 @@ type wtClient struct {
 	*genericClient
 	table WTTable
 
-	// ar is the address-resolver client (addrresolver.APIClient), typed `any` to
-	// keep addrresolver out of the TinyGo graph (mirrors wsClient.ar). On native
-	// the WT server registers its UDP port + self-signed cert hash with the AR
-	// (BindWT) so dialing peers can discover the endpoint AND pin the cert; the
-	// dial side resolves the same record. nil on the browser (table-only).
+	// ar is the addrresolver.APIClient, `any` for TinyGo. It registers and resolves the WT port
+	// and cert hash. Nil in browsers.
 	ar any
 
 	// advertised holds the WT listener's public dial info once Start has run
@@ -99,16 +77,13 @@ type wtClient struct {
 	advertisedURL      string
 	advertisedCertHash string // replaced when the certificate rotates
 
-	// sharedQUIC, when set, is the *sharedQUICMux the WT server registers its "h3"
-	// ALPN handler on, so WT serves over the unified transport_port socket instead
-	// of its own UDP port. `any` to keep this untagged file off the quic-go graph
-	// (the assertion + use live in wt_native.go); nil → dedicated WT socket.
+	// sharedQUIC, if set, is the *sharedQUICMux for serving WT on the unified port, `any` to stay
+	// off quic-go. Nil means its own socket.
 	sharedQUIC any
 }
 
-// AdvertisedWT returns the WT listener's dial URL and pinned cert hash after
-// Start has run, for advertising to peers (table/discovery). Both are empty
-// before Start or on non-serving (browser/TinyGo) builds.
+// AdvertisedWT returns the listener's URL and cert hash, empty before Start or on
+// non-serving builds.
 func (c *wtClient) AdvertisedWT() (url, certHash string) {
 	c.advMu.RLock()
 	defer c.advMu.RUnlock()
@@ -130,25 +105,19 @@ func newWT(generic *genericClient, table WTTable) Client {
 // ErrWTEntryNotFound is returned when the requested PK has no WT entry in the table.
 var ErrWTEntryNotFound = errors.New("wt: entry not found in table")
 
-// ErrServeDialOnly is the sentinel a network client's Start returns (wrapped)
-// when the build is dial-only and cannot serve (no listening socket). The
-// transport manager checks errors.Is(err, ErrServeDialOnly) to log this expected
-// condition at Debug rather than ERROR/Fatal — a browser/embedded WT client
-// dials peers but never accepts, which is by design, not a failure.
+// ErrServeDialOnly is returned by Start on dial-only builds. The manager logs it at Debug, as
+// it is expected.
 var ErrServeDialOnly = errors.New("transport network is dial-only on this build (serving unsupported)")
 
-// Dial implements Client: resolve the peer's WT endpoint + cert hash, dial it
-// (build-tagged carrier: webtransport-go on native, the browser WebTransport API
-// on TinyGo/js), and wrap the resulting net.Conn in a skywire transport.
+// Dial implements Client. It resolves the peer's WT endpoint and cert hash, dials and wraps a
+// skywire transport.
 func (c *wtClient) Dial(ctx context.Context, rPK cipher.PubKey, rPort uint16) (Transport, error) {
 	if c.isClosed() {
 		return nil, io.ErrClosedPipe
 	}
 
-	// Endpoint resolution order: an explicit table entry (browser autoconnect
-	// sets the URL+cert hash) dials that single endpoint; otherwise the native AR
-	// path (dialResolvedWT) resolves the peer's WT record and dials it LAN-first
-	// when same-NAT, falling back to the public endpoint.
+	// A table entry wins. Otherwise the AR path resolves the record, trying LAN first when behind
+	// the same NAT.
 	var conn net.Conn
 	var err error
 	if e, found := c.tableEntry(rPK); found {

@@ -13,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A folded visor reads its own entry back through this client before adding
-// its client half. When the live lookup fails, that edit must not land on the
-// unversioned seed, or every later read skips the discovery and the publish is
-// refused with "entry has no version" for the life of the process.
+// Editing our entry after a failed live lookup must not change the seed, or every publish is
+// refused with "entry has no version".
 func TestFallbackDisc_SelfSeedSurvivesEditAfterLiveFailure(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	log := logging.MustGetLogger("test")
@@ -37,9 +35,8 @@ func TestFallbackDisc_SelfSeedSurvivesEditAfterLiveFailure(t *testing.T) {
 	require.Equal(t, 2, live.entryHits, "the live discovery must be asked again")
 }
 
-// A config saved while the bug above was live keeps a self seed carrying both
-// halves and no version. A seed with a server half must still ask the live
-// discovery, or that saved seed shadows the discovery after every restart.
+// A saved versionless seed with both halves must still ask live discovery, or it shadows
+// discovery after every restart.
 func TestFallbackDisc_DualSeedPrefersLiveEntry(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	seed := &disc.Entry{

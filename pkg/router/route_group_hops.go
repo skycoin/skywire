@@ -9,9 +9,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// RouteHops returns the list of visor public keys that form the route path.
-// The first element is the first hop from the source, and the last element
-// is the destination visor.
+// RouteHops returns the route's visor public keys, first hop first and destination last.
 func (rg *RouteGroup) RouteHops() []cipher.PubKey {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
@@ -42,9 +40,8 @@ func (rg *RouteGroup) SetForwardHops(hops []routing.Hop) {
 	}
 }
 
-// recordLegRoute stores a leg's full forward route on the leg whose transport
-// is the route's first hop, and the far end's first-hop transport from rev.
-// An empty rev records the forward route only. A leg that is gone records nothing.
+// recordLegRoute stores the forward route on the leg of its first-hop transport, and the
+// far end's first-hop transport from rev if rev is not empty. A gone leg records nothing.
 func (rg *RouteGroup) recordLegRoute(fwd, rev []routing.Hop) {
 	if len(fwd) == 0 {
 		return
@@ -59,15 +56,8 @@ func (rg *RouteGroup) recordLegRoute(fwd, rev []routing.Hop) {
 	rg.mu.Unlock()
 }
 
-// remoteLegTransportIDs returns the far end's first-hop transport ID for every
-// LIVE leg of this group — the peer's own rg.legs set, as far as this side
-// recorded it. A planned aux leg whose Reverse[0].TpID is in this set is
-// guaranteed to be refused by the peer's appendRouteToGroup/appendRouteAsymmetric
-// duplicate-transport guard, so the planners drop it BEFORE the setup-node dial.
-//
-// It is read off the live legs, so a pruned leg stops excluding its remote
-// transport at once, and a later leg on the same local transport does not
-// inherit it. Callers must NOT hold rg.mu.
+// remoteLegTransportIDs returns the far end's first-hop transport IDs of live legs, which
+// the peer would refuse for a new aux leg. Callers must not hold rg.mu.
 func (rg *RouteGroup) remoteLegTransportIDs() []uuid.UUID {
 	if rg == nil {
 		return nil
@@ -155,8 +145,7 @@ func (rg *RouteGroup) legByConsumeRuleLocked(routeID routing.RouteID) int {
 }
 
 // appendRules adds a forward/reverse rule pair and its transport as a new leg.
-// reason names what asked for the leg ("route setup", "mux append", …); it is
-// what the leg_added mux event carries.
+// reason names who asked for it and goes into the leg_added mux event.
 func (rg *RouteGroup) appendRules(forward, reverse routing.Rule, tp *transport.ManagedTransport, reason string) {
 	rg.mu.Lock()
 
@@ -170,10 +159,7 @@ func (rg *RouteGroup) appendRules(forward, reverse routing.Rule, tp *transport.M
 	}
 	rg.syncMuxLegsLocked()
 	rg.noteLegEvent(MuxEventLegAdded, reason, MuxByLocal, newIdx, legs, tp, rg.legHopsLocked(tpEntryID(tp)))
-	// Initial single-leg rg's get their first leg via appendRules
-	// too, but the policy doesn't need on_leg_change to fire for
-	// that — the BeforeDial/SelectRoute knobs already handled it.
-	// Only fire on subsequent appends (mux growth).
+	// Fire only for appended legs. BeforeDial and SelectRoute already covered the first leg.
 	hookSet := rg.legChangeHook != nil && newIdx > 0
 	rg.mu.Unlock()
 
@@ -185,17 +171,8 @@ func (rg *RouteGroup) appendRules(forward, reverse routing.Rule, tp *transport.M
 	}
 }
 
-// appendForwardLeg adds a forward leg (rule + transport) WITHOUT a
-// matching reverse rule. Used by asymmetric mux setups where the
-// ForwardMuxRoutes count exceeds ReverseMuxRoutes — e.g. a workload
-// with bulk upstream but tiny downstream. The reverse-direction
-// rule from the same setup-node call is discarded by the caller
-// (router.appendRouteAsymmetric) so it doesn't leak in the routing
-// table.
-//
-// Mirrors appendRules but holds a nil in the leg's rvs field. Mux weight
-// + per-leg counter bookkeeping treats
-// this as a new forward leg.
+// appendForwardLeg adds a forward leg without a reverse rule, for asymmetric mux. The
+// caller discards the reverse rule (router.appendRouteAsymmetric) so it does not leak.
 func (rg *RouteGroup) appendForwardLeg(forward routing.Rule, tp *transport.ManagedTransport, reason string) {
 	rg.mu.Lock()
 
@@ -220,16 +197,8 @@ func (rg *RouteGroup) appendForwardLeg(forward routing.Rule, tp *transport.Manag
 	}
 }
 
-// appendReverseLeg adds a reverse rule WITHOUT a paired forward
-// rule + transport. Used by asymmetric mux setups where
-// ReverseMuxRoutes exceeds ForwardMuxRoutes — the operator's
-// canonical bandwidth-asymmetric case (1 forward + N reverse for
-// download-heavy workloads).
-//
-// The rule is kept in rvsOnly, apart from the legs, so it shifts no leg; the read
-// path is by route-id lookup (not slice-indexed) so this works without further
-// data-plane changes. The mux gets no record for it, since its records
-// are one per leg.
+// appendReverseLeg adds a reverse rule with no forward leg, for asymmetric mux. It is kept
+// in rvsOnly so no leg shifts, and the mux keeps no record of it.
 func (rg *RouteGroup) appendReverseLeg(reverse routing.Rule) {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
@@ -243,9 +212,7 @@ type RouteHopInfo struct {
 	From   string `json:"from"`    // Source public key (full, never truncated)
 	To     string `json:"to"`      // Destination public key (full, never truncated)
 	TpType string `json:"tp_type"` // Transport type (stcpr, sudph, dmsg)
-	// LatencyMS is this hop's transport RTT in ms, when known. The first
-	// hop is owned locally (tp.GetLatency). For a single-intermediate leg
-	// the far hop is derived (route RTT − first-hop RTT). Deeper hops are
-	// 0 here until sourced from TPD / the setup node's per-transport data.
+	// LatencyMS is the hop's transport RTT in ms. The first is measured locally, a single far
+	// hop is derived from route RTT, and deeper hops are 0.
 	LatencyMS float64 `json:"latency_ms,omitempty"`
 }

@@ -1,14 +1,7 @@
 // Package router pkg/router/scenarios_emu_test.go c2-net-routing
 //
-// Scenarios: each one reproduces a finding from the live mux campaign against
-// the emulated testbed and asserts the behavior the fix is supposed to give.
-// Every scenario prints the same summary block, so an emulated row and a
-// bench row can be read side by side.
-//
-// Adding one: take the leg shapes from the bench row that produced the finding
-// (the carrier rows give per-leg rates, the mux events give the delay bases),
-// scale rates and transfer size down until the run is a couple of seconds, and
-// assert the PROPERTY — never the absolute number.
+// Emulated-testbed reproductions of live mux campaign findings. Assert properties, never
+// absolute numbers.
 package router
 
 import (
@@ -28,10 +21,8 @@ const (
 	emuMB = 1 << 20
 )
 
-// emuTimeout bounds one transfer. Every scenario here is designed to finish
-// in a couple of seconds on a developer box; the timeout only turns a wedge
-// into a failed assertion instead of a hung test binary. EMU_TIMEOUT_S raises
-// it for a slower runner (CI reached 3.0 of 8.4 MB in 25 s on 2026-09-22).
+// emuTimeout bounds one transfer, so a wedge fails instead of hanging. EMU_TIMEOUT_S raises
+// it for slow runners.
 var emuTimeout = emuTimeoutFromEnv(25 * time.Second)
 
 // emuTimeoutFromEnv reads EMU_TIMEOUT_S as a float number of seconds, or
@@ -66,19 +57,8 @@ func symmetric(name string, rateBps int64, rtt time.Duration, queue int64) emuLe
 	return emuLegSpec{Name: name, Up: lc, Down: lc, LatencyMs: float64(rtt) / float64(time.Millisecond)}
 }
 
-// TestEmuDeadLegShareIsBounded is scenario (a) at a scale that fits the fast
-// suite: a 7 MB/s leg beside one running at 60 KB/s with ~1 s of queueing —
-// the 2026-09-18 composition collapse
-// (bench/2026-09-18/1008cc8e5/mux-compose-T2xL2), where the unweighted reverse
-// round-robin put 0.5-2.2 MB of every 10 MB download on the slow leg and the
-// five trials took 8.3-37.4 s.
-//
-// What holds today: the stream completes intact, the recovery costs almost
-// nothing on the wire, and the slow leg's byte share is small. What does NOT
-// hold is the RATE — see TestEmuDeadLegDoesNotDragTheGroup (build tag
-// emulong) and docs/design/emulated-testbed.md. The goodput ratio and both
-// legs' delay bases are logged here so the numbers move visibly when the
-// outclassed-leg gate is fixed.
+// TestEmuDeadLegShareIsBounded checks a dead-slow leg carries little. The group rate is
+// still bad (emulong tag).
 func TestEmuDeadLegShareIsBounded(t *testing.T) {
 	const bytes = 8 * emuMB
 	good := symmetric("good-7MBs-45ms", 7*emuMB, 45*time.Millisecond, 2*emuMB)
@@ -108,10 +88,8 @@ func TestEmuDeadLegShareIsBounded(t *testing.T) {
 	}
 }
 
-// TestEmuHealthySkewStillAggregates is scenario (b): the first live run of the
-// probe-only gate (bench/2026-09-18/9f4848dfa-smoke) cut a HEALTHY 166 ms leg
-// beside a 44 ms one five times and the set fell to x0.854. A pair like this
-// must aggregate, and neither leg may be ruled probe-only.
+// TestEmuHealthySkewStillAggregates checks a healthy skewed pair aggregates and neither leg
+// is probe-only.
 func TestEmuHealthySkewStillAggregates(t *testing.T) {
 	const bytes = 16 * emuMB
 	fast := symmetric("fast-44ms", 3*emuMB, 44*time.Millisecond, 2*emuMB)
@@ -140,11 +118,8 @@ func TestEmuHealthySkewStillAggregates(t *testing.T) {
 	}
 }
 
-// TestEmuLossBurstKeepsHashesAndBoundsWire is scenario (c): 3 % loss on one of
-// two legs. The stream must still reassemble byte for byte, and the recovery
-// must cost bounded overhead rather than a retransmit storm (the live
-// wire/goodput 1.5 rows with hash failures that the rackCeil clamp and the
-// per-SACK re-selection were for).
+// TestEmuLossBurstKeepsHashesAndBoundsWire checks 3 % loss keeps the stream intact without
+// a retransmit storm.
 func TestEmuLossBurstKeepsHashesAndBoundsWire(t *testing.T) {
 	const bytes = 4 * emuMB
 	clean := symmetric("clean", 3*emuMB, 60*time.Millisecond, 2*emuMB)
@@ -165,11 +140,8 @@ func TestEmuLossBurstKeepsHashesAndBoundsWire(t *testing.T) {
 	}
 }
 
-// TestEmuCutOfBusiestLegCompletes is scenario (d): the busiest leg black-holes
-// mid-transfer (a live leg dying without its socket closing). The transfer
-// must finish on the survivors, the stream must resume inside a couple of
-// seconds, and nothing may rebuild the group — failover comes from the legs
-// already there.
+// TestEmuCutOfBusiestLegCompletes checks a black-holed busiest leg fails over without
+// rebuilding the group.
 func TestEmuCutOfBusiestLegCompletes(t *testing.T) {
 	const bytes = 8 * emuMB
 	legs := []emuLegSpec{
@@ -222,13 +194,8 @@ func TestEmuCutOfBusiestLegCompletes(t *testing.T) {
 	}
 }
 
-// TestEmuBothWayCutOfALegCompletes is scenario (d) with the PRIMARY leg
-// black-holed in BOTH directions — a first hop that stops answering, not one
-// that stops sending. The receiver's SACKs ride the primary, so they are lost
-// with its frames and nothing reports the loss: before sack.leg_silence the
-// group froze at the byte the cut landed on, CRC-clean, until the transfer
-// timed out (the 2026-09-23 rig's 100 MB row stalled at 2 MiB the same way).
-// Two legs, so the survivor must carry everything, in both directions.
+// TestEmuBothWayCutOfALegCompletes black-holes the primary both ways. SACKs ride it, so
+// sack.leg_silence must act.
 func TestEmuBothWayCutOfALegCompletes(t *testing.T) {
 	for _, dir := range []emuDir{emuDown, emuUp} {
 		t.Run(string(dir), func(t *testing.T) {
@@ -266,9 +233,8 @@ func TestEmuBothWayCutOfALegCompletes(t *testing.T) {
 			if !s.HashOK {
 				t.Errorf("the transfer did not survive a both-way cut of the primary: got %d/%d bytes", s.Got, s.Bytes)
 			}
-			// sack.leg_silence (500 ms) plus a SACK round: ~0.65 s in most
-			// runs, ~2 s in a minority (an unexplained second mode). What
-			// this guards is the transfer resuming at all.
+			// Usually about 0.65 s, sometimes about 2 s for unknown reasons. This only guards that it
+			// resumes.
 			if ttfb > 3*time.Second {
 				t.Errorf("the stream resumed %v after the cut, past the 3 s bar", ttfb)
 			}
@@ -279,10 +245,8 @@ func TestEmuBothWayCutOfALegCompletes(t *testing.T) {
 	}
 }
 
-// TestEmuFlappingLegDoesNotWedge is scenario (e): three legs, one cut and
-// restored every 500 ms for the whole transfer. The no-skip reorder frontier
-// must keep advancing — a flapping leg is the shape that wedged the group at
-// collapse-to-0 before the liveness teardown fix.
+// TestEmuFlappingLegDoesNotWedge checks a flapping leg does not stall the no-skip reorder
+// frontier.
 func TestEmuFlappingLegDoesNotWedge(t *testing.T) {
 	const bytes = 6 * emuMB
 	legs := []emuLegSpec{
@@ -323,11 +287,8 @@ func TestEmuFlappingLegDoesNotWedge(t *testing.T) {
 	}
 }
 
-// TestEmuUploadConfinementHoldsOnLowestLatencyLeg is scenario (f): with
-// CapUniDir the client-sent direction rides ONE leg, and with no direct leg in
-// the group that leg is the lowest-latency one. The live failure this guards
-// is the 79 %/21 % split across a 44 ms and a 166 ms leg when the flip
-// controller moved the forward direction onto the multihop class.
+// TestEmuUploadConfinementHoldsOnLowestLatencyLeg checks that with CapUniDir and no direct
+// leg, upload stays on it.
 func TestEmuUploadConfinementHoldsOnLowestLatencyLeg(t *testing.T) {
 	const bytes = 4 * emuMB
 	legs := []emuLegSpec{
@@ -353,11 +314,8 @@ func TestEmuUploadConfinementHoldsOnLowestLatencyLeg(t *testing.T) {
 	}
 }
 
-// TestEmuTransportRemovedUnderLegCompletes is the bench's standby cut in the
-// testbed: the transport under the busiest leg is REMOVED (`skywire cli tp rm`
-// → transport.Manager.DeleteTransport → ManagedTransport close → the router's
-// close hook), not merely black-holed. The leg must be gone from the group at
-// the close, not at a timeout, and the stream must resume inside the 2 s bar.
+// TestEmuTransportRemovedUnderLegCompletes checks a removed transport drops its leg at once
+// and resumes within 2 s.
 func TestEmuTransportRemovedUnderLegCompletes(t *testing.T) {
 	const bytes = 8 * emuMB
 	legs := []emuLegSpec{
@@ -383,9 +341,7 @@ func TestEmuTransportRemovedUnderLegCompletes(t *testing.T) {
 		at := time.Now()
 		rig.Leg(idx).RemoveTransport()
 
-		// Both clocks run together, off one loop: time to leg death (the
-		// sending end no longer counts the removed transport as a leg it may
-		// schedule on) and time to the first byte that lands after the removal.
+		// One loop times both leg death and the first byte after the removal.
 		death, ttfb := emuTimeout, emuTimeout
 		for time.Since(at) < emuTimeout {
 			if death == emuTimeout && rig.LegsOn(false) < legsBefore {
@@ -422,11 +378,8 @@ func TestEmuTransportRemovedUnderLegCompletes(t *testing.T) {
 	}
 }
 
-// TestEmuTransportRemovedUnderSoleLegErrorsAtOnce is the single-leg tunnel the
-// standby pool actually runs: every tunnel in the pool is a one-leg group, so
-// the removed transport takes the whole group with it. The reader must be
-// handed its error at the close — that error IS the failover trigger, and the
-// pool promotes a standby in the same tick it arrives.
+// TestEmuTransportRemovedUnderSoleLegErrorsAtOnce checks the reader errors at once, which
+// triggers pool failover.
 func TestEmuTransportRemovedUnderSoleLegErrorsAtOnce(t *testing.T) {
 	rig := newEmuRig(t, emuOpts{Legs: []emuLegSpec{
 		symmetric("only", 3*emuMB, 50*time.Millisecond, 2*emuMB),
@@ -459,11 +412,8 @@ func TestEmuTransportRemovedUnderSoleLegErrorsAtOnce(t *testing.T) {
 	}
 }
 
-// emuHopLeg builds a 2-HOP leg: same shape both ways, and a transport whose
-// remote is an intermediary rather than the peer. Two of these and no direct
-// leg is the legs-2 shape of the live rig, and the shape CapUniDir's
-// direction→leg-class mapping cannot act on at all, because both classes are
-// then "multihop".
+// emuHopLeg builds a 2-hop leg. Two with no direct leg are both multihop, so CapUniDir
+// cannot pick by class.
 func emuHopLeg(name string, rateBps int64, rtt time.Duration, queue int64) emuLegSpec {
 	return symmetric(name, rateBps, rtt, queue)
 }
@@ -480,28 +430,14 @@ func emuFanoutEvents(s emu.Summary) []string {
 	return out
 }
 
-// emuFanoutPair is the leg pair both upload scenarios use: two comparable
-// 2-hop legs, no direct leg, a 1.25x latency skew well inside the default
-// unidir.fanout_max_skew.
+// emuFanoutPair is two 2-hop legs with 1.25x latency skew, inside unidir.fanout_max_skew.
 func emuFanoutPair() (fast, slow emuLegSpec) {
 	return emuHopLeg("hop-120ms", 3*emuMB, 120*time.Millisecond, 768*1024),
 		emuHopLeg("hop-150ms", 3*emuMB, 150*time.Millisecond, 768*1024)
 }
 
-// TestEmuUploadHeavyFansForwardOverTheLegs is the upload cell the live campaign
-// never won. With CapUniDir the client-sent direction rides ONE leg, which is
-// what keeps an interactive session on the low-latency leg — and which also
-// caps a bulk upload at that one leg's rate: bench/2026-09-18/898591982-smoke
-// measured x0.69 (10 MB) and x0.88 (50 MB) of one leg alone, with 100 % of
-// every upload row's forward bytes on a single leg. A sustained upload must
-// widen over the sibling instead of waiting on it, and say so in the events.
-//
-// The bar is 1.15x. It is not higher because the emulated rig's own ceiling is
-// not: the same 16 MB over the same pair in the DOWNLOAD direction — which has
-// always aggregated — measures x1.42, and the fan-out measures x1.35-1.52
-// across runs. The property under test is that the forward direction now
-// aggregates at all; how close to the ceiling it gets is the live rig's to say.
-// (GitHub's 2-vCPU runner measured x1.24 on 2026-09-23 against the old 1.25x bar.)
+// TestEmuUploadHeavyFansForwardOverTheLegs checks a sustained upload widens to both legs,
+// reaching 1.15x of one.
 func TestEmuUploadHeavyFansForwardOverTheLegs(t *testing.T) {
 	const bytes = 16 * emuMB
 	fast, slow := emuFanoutPair()
@@ -540,10 +476,8 @@ func TestEmuUploadHeavyFansForwardOverTheLegs(t *testing.T) {
 	}
 }
 
-// TestEmuUploadFanoutRevertsWhenIdle is the other half of the trade the live
-// rig rejected in #5050: the widening must not outlive the load. Once the bulk
-// upload is over the forward direction goes back to its single lowest-latency
-// leg, so the next request does not ride the slower one.
+// TestEmuUploadFanoutRevertsWhenIdle checks upload returns to the lowest-latency leg once
+// the load ends (#5050).
 func TestEmuUploadFanoutRevertsWhenIdle(t *testing.T) {
 	fast, slow := emuFanoutPair()
 	rig := newEmuRig(t, emuOpts{Legs: []emuLegSpec{fast, slow}, Directional: true})
@@ -558,9 +492,7 @@ func TestEmuUploadFanoutRevertsWhenIdle(t *testing.T) {
 		t.Fatalf("the bulk upload never fanned out, so there is no revert to test")
 	}
 
-	// The load is gone: a small download, then the wait the latch is entitled
-	// to (unidir.fanout_release, 2 s by default, measured from the last frame
-	// the upload placed).
+	// A small download, then wait out unidir.fanout_release (2 s by default).
 	down := rig.Transfer(emuDown, 2*emuMB, emuTimeout)
 	if !down.HashOK {
 		t.Fatalf("the download did not complete intact: got %d/%d bytes", down.Got, down.Bytes)
@@ -595,25 +527,8 @@ func TestEmuUploadFanoutRevertsWhenIdle(t *testing.T) {
 	}
 }
 
-// TestEmuUploadFansOffAFullDirectLeg is the compose shape: the group HAS a
-// direct leg, which is the one the forward direction sits on by class, plus a
-// multihop sibling. A heavy upload must use both once the direct leg's window
-// is full — something the direction→leg-class mapping can never arrange,
-// because a flip only ever moves the direction from one single leg to another.
-//
-// The sibling is 70 ms against the direct leg's 40 ms, inside the default
-// unidir.fanout_max_skew of 2.0. A real compose tunnel's multihop leg often
-// measures 3-4x its direct leg and stays confined at that default: the band is
-// deliberately narrow, because #5050's unconditional widening across a 44 ms /
-// 166 ms pair measured x0.24 on the live rig. Where the default belongs is a
-// question for the rig, and unidir.fanout_max_skew is where it is asked.
-//
-// The gain here is small by design and the assertions say so: ECF keeps the
-// 40 ms leg primary and the sibling takes only what its window cannot hold, so
-// the multihop leg carries ~13 % and the transfer measures x1.05. What the
-// scenario proves is that the spill HAPPENS in a group that has a direct leg —
-// the case the direction→class mapping cannot reach at all — not that it wins
-// the same aggregation two comparable legs do.
+// TestEmuUploadFansOffAFullDirectLeg checks a full direct leg spills upload to a multihop
+// sibling. Gain is small.
 func TestEmuUploadFansOffAFullDirectLeg(t *testing.T) {
 	const bytes = 16 * emuMB
 	direct := symmetric("direct-40ms", 4*emuMB, 40*time.Millisecond, 768*1024)

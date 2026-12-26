@@ -7,9 +7,8 @@ import "sync"
 // backing array is dropped so an idle stream holds a few hundred bytes.
 const frameKeep = 16
 
-// frameQueue is a VStream's inbound frame queue, bounded at vstreamReadBuf
-// frames like the channel it replaces but grown only as frames wait. It has
-// one producer (the transport read loop) and one reader.
+// frameQueue is a VStream's inbound queue of at most vstreamReadBuf frames, grown on demand.
+// It has one producer and one reader.
 type frameQueue struct {
 	mu    sync.Mutex
 	q     [][]byte

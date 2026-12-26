@@ -1,7 +1,5 @@
-// Package api — cxo_publisher_batch_test.go proves the clients-by-server
-// publisher batches to ONE leaf per server (object count O(#servers), not
-// O(#pairs)) and that a batched leaf round-trips through the exported
-// version-framed encoding.
+// Tests that the publisher keeps one leaf per server and that the framed encoding
+// round-trips.
 package api
 
 import (
@@ -12,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 )
 
-// newTestPub builds a publisher with only the in-memory state map wired,
-// so stateSet and markDirty can be exercised without a live
-// treestore.Publisher (pub stays nil; these helpers never touch it).
+// newTestPub builds a publisher with only the state map, so stateSet and markDirty run
+// without a treestore.Publisher.
 func newTestPub() *ClientsByServerCXOPublisher {
 	return &ClientsByServerCXOPublisher{
 		state:        make(map[cipher.PubKey]map[cipher.PubKey]time.Time),
@@ -23,9 +20,8 @@ func newTestPub() *ClientsByServerCXOPublisher {
 	}
 }
 
-// TestBatchLeafCountIsPerServer feeds a large client population across a
-// small server set and asserts the number of batch leaves (== non-empty
-// servers in state) is bounded by #servers, NOT #(server,client) pairs.
+// TestBatchLeafCountIsPerServer checks that the leaf count is bounded by servers, not by
+// server-client pairs.
 func TestBatchLeafCountIsPerServer(t *testing.T) {
 	p := newTestPub()
 
@@ -81,10 +77,8 @@ func TestBatchDelEmptiesServer(t *testing.T) {
 	}
 }
 
-// TestMarkDirtyCoalesces proves the per-server re-encode is coalesced: repeated
-// markDirty of the same server accumulates a de-duplicated pending set (so the
-// flush ticker re-gzips each server at most once per window instead of per
-// mutation), and flushDirty on an empty set is a safe no-op.
+// TestMarkDirtyCoalesces checks that repeated markDirty dedupes and that flushing an empty
+// set is safe.
 func TestMarkDirtyCoalesces(t *testing.T) {
 	p := newTestPub()
 	var s1, s2, s3 cipher.PubKey

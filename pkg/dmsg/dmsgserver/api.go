@@ -76,17 +76,8 @@ func (a *ServerAPI) RunBackgroundTasks(ctx context.Context) {
 	}
 }
 
-// safely runs a periodic task so that a panic inside it cannot take the server
-// down with it. These tasks exist to publish metrics; nothing served depends on
-// them, and a server that stops reporting throughput is enormously preferable
-// to one that dies.
-//
-// This is not hypothetical. A nil noise state reached through the session
-// snapshot panicked in the throughput calculation, and because the panic
-// happened on this goroutine there was nothing to recover it: the process
-// exited, systemd restarted it, every session on the server dropped, and it
-// happened again a minute later. One production server logged 3317 restarts —
-// roughly one every 80 seconds — with the same stack each time.
+// safely recovers panics in periodic metrics tasks, so they cannot take the server down.
+// Nothing served depends on them.
 func (a *ServerAPI) safely(name string, fn func()) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -104,11 +95,8 @@ func (a *ServerAPI) SetDmsgServer(srv *dmsg.Server) {
 	a.sMu.Unlock()
 }
 
-// ListenAndServe runs dmsg Serve function alongside health endpoint. When wsURL
-// is non-empty the main TCP port ALSO serves dmsg-over-WebSocket (demuxed by
-// first bytes — raw Noise vs HTTP/1 upgrade), so one advertised ip:port carries
-// both protocols (see dmsg.Server.ServeWithWS and
-// docs/design/dmsg-server-protocol-unification.md). Empty wsURL = raw-dmsg only.
+// ListenAndServe runs dmsg Serve and the health endpoint. A non-empty wsURL also serves
+// dmsg-over-WebSocket on the main TCP port (docs/design/dmsg-server-protocol-unification.md).
 func (a *ServerAPI) ListenAndServe(lAddr, pAddr, httpAddr, wsURL, wtURL string) error {
 	errCh := make(chan error, 3)
 
@@ -126,28 +114,19 @@ func (a *ServerAPI) ListenAndServe(lAddr, pAddr, httpAddr, wsURL, wtURL string) 
 			serr = a.dmsgServer.Serve(l, address)
 		}
 		l.Close() //nolint:errcheck,gosec
-		// Label so a dead DATA PLANE is identifiable, and use %v so a clean
-		// (nil) stop still yields a non-nil signal — ANY stop of the dmsg
-		// protocol Serve must surface, not be silently absorbed.
+		// Label a dead data plane, and use %v so a clean stop still yields an error.
 		errCh <- fmt.Errorf("dmsg data-plane server stopped: %v", serr)
 	}(dmsgLis, pAddr, wsURL)
 
-	// dmsg-over-QUIC (#2607): also listen on UDP (same port number as TCP) so
-	// QUIC-capable clients get a session with native QUIC stream multiplexing +
-	// an unreliable datagram channel. Best-effort + additive — a QUIC bind
-	// failure leaves the TCP listener serving normally, and non-QUIC clients
-	// keep using the advertised TCP Address. QUIC clients discover this via the
-	// Server.AddressUDP + Protocol="quic" the entry now advertises.
+	// Also listen on UDP at the TCP port for dmsg-over-QUIC (#2607). Best effort, a bind failure
+	// leaves TCP serving.
 	if udpConn, uerr := net.ListenPacket("udp", lAddr); uerr != nil {
 		logging.MustGetLogger("dmsg_server").WithError(uerr).
 			Warn("dmsg-over-QUIC: failed to bind UDP listener; serving TCP only")
 	} else {
 		defer udpConn.Close() //nolint:errcheck
 		go func(udp net.PacketConn, advertised, wt string) {
-			// ServeUnifiedQUIC serves dmsg-over-QUIC AND (when wt != "")
-			// dmsg-over-WebTransport on this SAME UDP socket, ALPN-demuxed — so WT
-			// is default-on at zero extra port cost, reachable wherever dmsg-QUIC
-			// already is. wt == "" makes it QUIC-only (the prior behavior).
+			// Serves QUIC and, when wt is set, WebTransport on this same UDP socket, split by ALPN.
 			serr := a.dmsgServer.ServeUnifiedQUIC(udp, advertised, wt)
 			udp.Close() //nolint:errcheck,gosec
 			errCh <- fmt.Errorf("dmsg QUIC server stopped: %v", serr)
@@ -168,12 +147,8 @@ func (a *ServerAPI) ListenAndServe(lAddr, pAddr, httpAddr, wsURL, wtURL string) 
 		//Addr:              lis,
 		Handler: a.router,
 	}
-	// Run the HTTP health server in the BACKGROUND too. Previously srv.Serve
-	// blocked here in the foreground, so if the dmsg data-plane Serve died
-	// first its error sat unread in errCh while this kept serving — the HTTP
-	// /health endpoint reported healthy while the protocol listener was dead
-	// (the "looks healthy but can't relay" mask). Now whichever Serve dies
-	// FIRST returns, so the caller (service Run) can restart/exit.
+	// Serve HTTP in the background so whichever server stops first returns. Otherwise /health
+	// reports healthy while the dmsg listener is dead.
 	go func() {
 		serr := srv.Serve(lis)
 		lis.Close() //nolint:errcheck,gosec
@@ -227,24 +202,8 @@ func (a *ServerAPI) updateAverageNumberOfPacketsPerMinute() {
 	}
 }
 
-// TODO (darkrengarius): reimplement efficiently
-/*// UpdateAverageNumberOfPacketsPerSecond is function which needs to called every second.
-func (a *ServerAPI) updateAverageNumberOfPacketsPerSecond() {
-	if a.dmsgServer != nil {
-		newDecValues, newEncValues, average := calculateThroughput(
-			a.dmsgServer.GetSessions(),
-			a.secondDecValues,
-			a.secondEncValues,
-		)
-
-		a.metrics.SetPacketsPerSecond(average)
-
-		a.sMu.Lock()
-		defer a.sMu.Unlock()
-		a.secondDecValues = newDecValues
-		a.secondEncValues = newEncValues
-	}
-}*/
+// TODO (darkrengarius): reimplement updateAverageNumberOfPacketsPerSecond efficiently, to be
+// called every second (old code is commented out).
 
 func calculateThroughput(
 	sessions map[cipher.PubKey]*dmsg.SessionCommon,
@@ -263,10 +222,8 @@ func calculateThroughput(
 	newDecValues := make(map[*dmsg.SessionCommon]uint64)
 	newEncValues := make(map[*dmsg.SessionCommon]uint64)
 	for _, session := range sessions {
-		// A session in the map may have no noise state — it is a snapshot, and
-		// a session can be mid-handshake or already torn down. Skip it rather
-		// than recording a zero, which the delta arithmetic below would read as
-		// a uint64 overflow and turn into an enormous bogus throughput figure.
+		// Skip sessions with no noise state. Recording zero would look like a uint64 overflow in the
+		// delta and report bogus throughput.
 		currentDecValue, currentEncValue, ok := session.NonceValues()
 		if !ok {
 			continue
@@ -315,12 +272,8 @@ func calculateThroughput(
 	return newDecValues, newEncValues, average
 }
 
-// optionalProxyHeader restores go-proxyproto's pre-v0.15 lenient default (USE):
-// honor a PROXY header when an upstream proxy sends one, but ALSO accept
-// connections that arrive without one (direct dmsg clients doing a Noise
-// handshake, health checks). v0.15 changed the zero-value default to REQUIRE,
-// which rejects every header-less connection with ErrNoProxyProtocol — that
-// silently broke the client-facing dmsg listener fleet-wide.
+// optionalProxyHeader accepts connections with or without a PROXY header. The library default
+// REQUIRE rejects direct dmsg clients and health checks.
 func optionalProxyHeader(proxyproto.ConnPolicyOptions) (proxyproto.Policy, error) {
 	return proxyproto.USE, nil
 }

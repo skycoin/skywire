@@ -1,9 +1,5 @@
-// Package router pkg/router/datagram_dispatch_test.go integration
-// tests for the router-side DatagramPacket dispatch wired in stage 4
-// of #2607. Unlike datagram_route_group_test.go (which calls Handle
-// directly), these drive a real DatagramPacket through
-// handleTransportPacket → GetRule → datagramRouteGroup → Handle, i.e.
-// the path a frame off a transport actually takes.
+// Package router tests of DatagramPacket dispatch (#2607) through handleTransportPacket, the
+// path a frame off a transport takes.
 package router
 
 import (
@@ -19,10 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// newDispatchTestRouter builds the minimal router needed to exercise
-// the consume-side datagram dispatch: a routing table and the
-// datagram route-group map. The forward/intermediary path needs a
-// transport manager and is covered separately.
+// newDispatchTestRouter builds a minimal router with a routing table and datagram group map,
+// for the consume side only.
 func newDispatchTestRouter() *router {
 	return &router{
 		logger:         logging.MustGetLogger("test_dg_dispatch"),
@@ -34,10 +28,8 @@ func newDispatchTestRouter() *router {
 	}
 }
 
-// TestDatagramDispatchDeliversToRegisteredGroup verifies the full
-// receive-side wiring: a DatagramPacket whose route ID maps to a
-// local consume rule is delivered to the DatagramRouteGroup
-// registered for that rule's descriptor.
+// TestDatagramDispatchDeliversToRegisteredGroup checks delivery to the group registered for
+// the consume rule's descriptor.
 func TestDatagramDispatchDeliversToRegisteredGroup(t *testing.T) {
 	r := newDispatchTestRouter()
 
@@ -71,10 +63,8 @@ func TestDatagramDispatchDeliversToRegisteredGroup(t *testing.T) {
 	assert.Equal(t, dg.RemoteAddr().String(), addr.String())
 }
 
-// TestDatagramDispatchDropsWhenNoGroup verifies that a DatagramPacket
-// for a known consume rule with NO registered group is dropped
-// silently (faithful-UDP loss tolerance) rather than erroring or
-// parking — the receive-side setup race must not buffer datagrams.
+// TestDatagramDispatchDropsWhenNoGroup checks that with no group the packet is dropped
+// silently and not buffered.
 func TestDatagramDispatchDropsWhenNoGroup(t *testing.T) {
 	r := newDispatchTestRouter()
 
@@ -90,10 +80,8 @@ func TestDatagramDispatchDropsWhenNoGroup(t *testing.T) {
 	require.NoError(t, r.handleTransportPacket(context.Background(), pkt))
 }
 
-// TestDatagramDispatchUnknownRouteErrors verifies that a
-// DatagramPacket for a route ID with no rule at all surfaces the
-// rule-lookup error (annotated with route ID + packet type), matching
-// the reliable dispatch's behavior.
+// TestDatagramDispatchUnknownRouteErrors checks that a route ID with no rule returns the
+// lookup error with route ID and packet type.
 func TestDatagramDispatchUnknownRouteErrors(t *testing.T) {
 	r := newDispatchTestRouter()
 	pkt, err := routing.MakeDatagramPacket(routing.RouteID(999), []byte("x"))
@@ -102,9 +90,8 @@ func TestDatagramDispatchUnknownRouteErrors(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestDatagramDispatchClosedGroupDeregisters verifies that delivering
-// to a closed group de-registers it (so subsequent datagrams take the
-// fast drop path) and does not surface an error.
+// TestDatagramDispatchClosedGroupDeregisters checks that delivery to a closed group removes
+// it without an error.
 func TestDatagramDispatchClosedGroupDeregisters(t *testing.T) {
 	r := newDispatchTestRouter()
 

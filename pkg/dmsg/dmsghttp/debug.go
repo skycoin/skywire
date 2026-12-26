@@ -14,14 +14,12 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// DefaultDebugPort is the dmsg port historically used for serving debug/pprof on
-// its own listener. Prefer WithDebug to fold the same endpoints onto the
-// service's main dmsg :80 handler (one port for /health + /metrics + /debug/*).
+// DefaultDebugPort is the old separate dmsg port for pprof. Prefer WithDebug, which serves
+// the same endpoints on the service's dmsg :80 handler.
 const DefaultDebugPort = uint16(81)
 
-// DebugMux returns an http.ServeMux with the standard pprof endpoints, plus
-// /debug/log serving logSource() when it is non-nil — the service's recent log
-// output from an in-memory ring buffer (no disk file, no -s flag).
+// DebugMux returns a mux with the pprof endpoints, plus /debug/log from the in-memory
+// logSource when it is non-nil.
 func DebugMux(logSource func() []byte) *http.ServeMux {
 	mux := http.NewServeMux()
 	registerPprof(mux)
@@ -34,11 +32,8 @@ func DebugMux(logSource func() []byte) *http.ServeMux {
 	return mux
 }
 
-// WithDebug returns a handler that serves the survey-gated debug endpoints
-// (/debug/pprof/* and, when logSource != nil, /debug/log) on the SAME listener
-// as next, delegating every other path to next. This consolidates pprof + logs
-// onto the service's main dmsg :80 instead of a separate debug port (matching
-// the visor's logserver). Only /debug/* is whitelist-gated; next is unchanged.
+// WithDebug serves /debug/* on next's listener and passes other paths to next. Only /debug/*
+// is whitelist gated.
 func WithDebug(next http.Handler, whitelistPKs []cipher.PubKey, logSource func() []byte) http.Handler {
 	debug := WhitelistMiddleware(whitelistPKs, DebugMux(logSource))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,18 +45,8 @@ func WithDebug(next http.Handler, whitelistPKs []cipher.PubKey, logSource func()
 	})
 }
 
-// RemoteIsWhitelisted reports whether the request's remote public key is in the
-// whitelist. When serving over dmsg, RemoteAddr is "<pk>:<port>".
-//
-// For a handler that serves a REDUCED response to non-whitelisted callers rather
-// than denying them — see the setup node's /stats, which is public in aggregate
-// and gated only for the per-destination detail. An empty whitelist, or a
-// RemoteAddr that will not parse, is not whitelisted: the caller then gets the
-// public view, never the privileged one.
-//
-// Deliberately not shared with WhitelistMiddleware below, which must keep
-// distinguishing an unparseable RemoteAddr (500) from a denied one (401). Here
-// both simply mean "not privileged".
+// RemoteIsWhitelisted reports whether the caller's key is whitelisted, for handlers that give
+// others a reduced view. An empty list or unparseable RemoteAddr means no.
 func RemoteIsWhitelisted(r *http.Request, whitelistedPKs []cipher.PubKey) bool {
 	if len(whitelistedPKs) == 0 || r == nil {
 		return false
@@ -78,16 +63,8 @@ func RemoteIsWhitelisted(r *http.Request, whitelistedPKs []cipher.PubKey) bool {
 	return false
 }
 
-// WhitelistMiddleware wraps an http.Handler with public-key-based access control.
-// When serving over dmsg, RemoteAddr is in the format "<pk>:<port>".
-//
-// An empty whitelist denies every request with 401. Pprof endpoints expose
-// process internals (heap, goroutine, cmdline) and let any allowed caller
-// pin CPU via /debug/pprof/profile, so fail-open on misconfiguration is
-// not acceptable. The stock production binary embeds a non-empty
-// deployment.Prod.SurveyWhitelist; only forks or SKYDEPLOY-overridden
-// services configs without a survey_whitelist field hit this path, and
-// for those denying access is the safe default.
+// WhitelistMiddleware restricts access by public key, with RemoteAddr as "<pk>:<port>". An
+// empty whitelist denies all with 401, since pprof must not fail open.
 func WhitelistMiddleware(whitelistedPKs []cipher.PubKey, next http.Handler) http.Handler {
 	allowed := make(map[string]struct{}, len(whitelistedPKs))
 	for _, pk := range whitelistedPKs {
@@ -111,15 +88,8 @@ func WhitelistMiddleware(whitelistedPKs []cipher.PubKey, next http.Handler) http
 	})
 }
 
-// ServeDebug serves pprof endpoints over dmsg on DefaultDebugPort, gated by the
-// provided whitelist public keys. It blocks until the context is canceled or
-// an error occurs.
-//
-// Deprecated: prefer WithDebug, which folds pprof + /debug/log onto the
-// service's main dmsg :80 handler instead of a separate :81 listener.
-//
-// An empty whitelist is logged at WARN and the middleware will reject every
-// request — see WhitelistMiddleware for rationale.
+// Deprecated: prefer WithDebug. ServeDebug serves pprof on DefaultDebugPort until ctx ends,
+// and an empty whitelist rejects every request.
 func ServeDebug(ctx context.Context, dmsgC *dmsg.Client, log *logging.Logger, whitelistPKs []cipher.PubKey) error {
 	if len(whitelistPKs) == 0 {
 		log.Warn("ServeDebug: empty whitelist — pprof endpoint will reject all requests (set survey_whitelist in services config to allow callers)")

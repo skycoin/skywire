@@ -62,9 +62,8 @@ func TestLocalRelayHelloRejects(t *testing.T) {
 	})
 }
 
-// newLocalRelayTestClient makes a client whose discovery lists NO servers —
-// the shape a standalone attached process runs with: nothing to register,
-// nowhere else to go, only the relay.
+// newLocalRelayTestClient makes a client whose discovery lists no servers, like a standalone
+// attached process.
 func newLocalRelayTestClient(t *testing.T, name string, relayOnly bool, maxRelayed int) (*Client, cipher.PubKey) {
 	t.Helper()
 	pk, sk := GenKeyPair(t, name)
@@ -79,10 +78,8 @@ func newLocalRelayTestClient(t *testing.T, name string, relayOnly bool, maxRelay
 	return c, pk
 }
 
-// TestAttachLocalRelay is the whole feature end to end over a real unix
-// socket: an acceptor client serving ServeLocalRelay, and a second client that
-// attaches to it with AttachLocalRelay and ends up holding exactly one
-// session — to the acceptor, on the skynet carrier — under its OWN key.
+// TestAttachLocalRelay checks over a real unix socket that the attached client holds one
+// skynet session under its own key.
 func TestAttachLocalRelay(t *testing.T) {
 	sock := shortSocketPath(t)
 	lis, err := net.Listen("unix", sock)
@@ -127,9 +124,7 @@ func TestAttachLocalRelay(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond)
 }
 
-// TestAttachLocalRelayRefused checks the allow callback is honored on the
-// local pipe exactly as it is on the skynet one: a key the acceptor refuses
-// gets its conn closed after the handshake, and never becomes a relay session.
+// TestAttachLocalRelayRefused checks that a refused key is closed after the handshake.
 func TestAttachLocalRelayRefused(t *testing.T) {
 	sock := shortSocketPath(t)
 	lis, err := net.Listen("unix", sock)
@@ -148,9 +143,7 @@ func TestAttachLocalRelayRefused(t *testing.T) {
 	attached, _ := newLocalRelayTestClient(t, "attached-client", true, 0)
 	defer attached.Close() //nolint:errcheck
 
-	// The probe still succeeds: the hello is written before the handshake, so
-	// the acceptor's identity is readable by anyone who can open the socket.
-	// Admission is decided later, on proof of key.
+	// The probe succeeds because the hello comes before admission.
 	gotPK, err := attached.AttachLocalRelay(ctx, "unix", sock)
 	require.NoError(t, err)
 	require.Equal(t, relayPK, gotPK)
@@ -176,9 +169,7 @@ func TestLocalRelayDialerWrongPeer(t *testing.T) {
 		_ = relay.ServeLocalRelay(ctx, lis, 70, nil) //nolint:errcheck
 	}()
 
-	// A socket that now fronts a different visor than the one nominated must
-	// fail loudly rather than hand the conn to a Noise handshake keyed to the
-	// wrong peer, which would hang until the handshake timeout.
+	// A socket fronting another visor must fail loudly, not hang in the handshake.
 	other, _ := cipher.GenerateKeyPair()
 	d := LocalRelayDialer{Network: "unix", Addr: sock}
 	_, err = d.SessionDialer()(ctx, CarrierSkynet, SkynetAddr(other, 70))
@@ -193,20 +184,8 @@ func TestLocalRelaySessionDialerRejectsOtherCarriers(t *testing.T) {
 	require.Contains(t, err.Error(), "unsupported carrier")
 }
 
-// TestAttachedClientRestsInsteadOfHuntingServers is the regression for the
-// serve loop treating a SUCCESSFUL attach as "nothing to connect to".
-//
-// relayEntries() lists nominees that still NEED a session, so an attached
-// client's list is empty precisely because its one nominee is connected; its
-// discovery is empty by design. The loop read both emptinesses together as a
-// failure and warned + backed off on a client that was up and serving. The
-// symptom in production was `dmsg web --attach` logging "No entries found"
-// every few seconds forever while it answered requests correctly.
-//
-// The assertion is behavioral rather than log-scraping: once ready, the client
-// must SETTLE — the same single relay session, still on the skynet carrier,
-// across several backoff intervals. A client stuck in the old path re-entered
-// discovery on every pass, so it could not be relied on to hold still.
+// TestAttachedClientRestsInsteadOfHuntingServers checks an attached client settles on its
+// one session, not treating success as nothing to connect.
 func TestAttachedClientRestsInsteadOfHuntingServers(t *testing.T) {
 	sock := shortSocketPath(t)
 	lis, err := net.Listen("unix", sock)
@@ -222,9 +201,7 @@ func TestAttachedClientRestsInsteadOfHuntingServers(t *testing.T) {
 	}()
 
 	attached, _ := newLocalRelayTestClient(t, "rest-client", true, 0)
-	// A logger private to this client: the package-level logger is shared with
-	// every other client in the test binary, and redirecting IT races with their
-	// serve goroutines.
+	// A private logger, since redirecting the shared one races with other clients.
 	logs := &syncBuffer{}
 	lr := logging.New()
 	lr.SetOutput(logs)
@@ -247,9 +224,7 @@ func TestAttachedClientRestsInsteadOfHuntingServers(t *testing.T) {
 	require.True(t, attached.sessionsSatisfied(),
 		"a relay-only client on its relay must be satisfied, else the loop hunts for servers")
 
-	// The symptom itself: a satisfied attached client must stop re-entering
-	// discovery. Each pass through the old path emitted this warning and grew
-	// the backoff; the fixed path blocks until a session drops.
+	// A satisfied client must stop re-entering discovery and wait for a session to drop.
 	time.Sleep(1500 * time.Millisecond)
 	require.Zero(t, strings.Count(logs.String(), "No entries found"),
 		"a serving attached client must not report \"No entries found\"")
@@ -275,20 +250,8 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// shortSocketPath returns a unix-socket path short enough to bind, and skips
-// the test where unix sockets are not available at all.
-//
-// A unix socket path is capped at about 103 bytes (sun_path), and t.TempDir()
-// builds its directory out of the TEST'S NAME. On Linux that is
-// /tmp/<TestName><digits>/001 and there is room to spare; on macOS the base is
-// /var/folders/<2>/<28>/T/ before the name is even added, so a long test name
-// pushes the total past the cap and bind fails with EINVAL — which reads as a
-// broken socket rather than a path-length problem. That is what happened to
-// TestAttachedClientRestsInsteadOfHuntingServers, whose only sin was a
-// descriptive name.
-//
-// os.MkdirTemp with a two-character prefix keeps the path short regardless of
-// how the test is named, so naming stays free.
+// shortSocketPath returns a path under the ~103 byte sun_path limit, which t.TempDir() can
+// exceed on macOS, and skips without unix sockets.
 func shortSocketPath(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {

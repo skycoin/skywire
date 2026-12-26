@@ -65,9 +65,8 @@ func bits(idxs ...uint32) uint64 {
 	return w
 }
 
-// TestFrontierMissingSeqs pins extraction of the head-of-line run from a SACK:
-// the stuck frontier (lastContiguous+1) plus contiguous holes behind it, stopping
-// at the first received seq, capped at max, and nil for an empty bitmap.
+// TestFrontierMissingSeqs checks extraction of the missing run from a SACK, capped at max
+// and nil for an empty bitmap.
 func TestFrontierMissingSeqs(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -100,9 +99,7 @@ func TestFrontierMissingSeqs(t *testing.T) {
 			last: 100, words: []uint64{0}, max: 4, want: []uint32{101, 102, 103, 104},
 		},
 		{
-			// hole run spans the 64-bit word boundary: word0 all unset (seqs 1..64),
-			// word1 bit0 unset (seq 65), word1 bit1 set (seq 66 received) ends the
-			// run. max is generous so the word boundary, not the cap, is what stops it.
+			// The hole run crosses the 64-bit word boundary and ends at seq 66, not at the cap.
 			name: "spans word boundary",
 			last: 0, words: []uint64{0, bits(1)}, max: 128, want: seqRange(1, 65),
 		},
@@ -117,9 +114,7 @@ func TestFrontierMissingSeqs(t *testing.T) {
 	}
 }
 
-// TestHolRetxTrackerDue pins the per-seq rate limit: first send always due, a
-// re-send inside the interval refused, a re-send past the interval allowed, and
-// distinct seqs tracked independently.
+// TestHolRetxTrackerDue checks the per-seq rate limit, with seqs tracked independently.
 func TestHolRetxTrackerDue(t *testing.T) {
 	tr := newHolRetxTracker()
 	base := time.Unix(0, 0)
@@ -209,10 +204,8 @@ func TestFastestLegLatency(t *testing.T) {
 	})
 }
 
-// TestProactiveRetxSeqs is the sender-side decision, including the
-// capability-gated fallback: with HoL retx OFF it is a clean no-op; with it ON
-// it returns held frontier seqs, skips seqs not in the retx buffer, and per-seq
-// rate-limits a re-nudge inside one interval.
+// TestProactiveRetxSeqs checks it is a no-op with HoL retx off, and otherwise returns only
+// held seqs, rate limited.
 func TestProactiveRetxSeqs(t *testing.T) {
 	newMux := func(holOn bool) *routeMux {
 		m := newRouteMux(nil, true) // sackEnabled true
@@ -223,9 +216,7 @@ func TestProactiveRetxSeqs(t *testing.T) {
 	// missing) and bit3 set (104 received) — frontier run is 101,102,103.
 	last := uint32(100)
 	words := []uint64{bits(3)}
-	// Probe one second after the entries are stored (Store stamps sentAt with
-	// the real clock): old enough that the age gate (holGapThreshold) sees a
-	// genuine stall, not a seq still inside its first fast-leg RTT.
+	// Probe a second after Store, so the age gate sees a real stall.
 	now := time.Now().Add(time.Second)
 
 	t.Run("capability off -> nil fallback", func(t *testing.T) {
@@ -283,10 +274,7 @@ func TestProactiveRetxSeqs(t *testing.T) {
 	t.Run("young seq not nudged (age gate)", func(t *testing.T) {
 		m := newMux(true)
 		m.retxBuf.Store(101, []byte("a"), uuid.Nil)
-		// Probed immediately after send (age ≈ 0 < one fast-leg RTT): the seq
-		// cannot have been acked yet on ANY leg, so a nudge would be spurious
-		// by construction — this is the ungated behavior that duplicated ~12%
-		// of a striped transfer onto the fast leg. Must be nil.
+		// Right after send no seq can be acked yet, so the result must be nil.
 		if got := m.proactiveRetxSeqs(last, words, 20, nil, time.Now()); got != nil {
 			t.Errorf("seq younger than the gap threshold must not be nudged, got %v", got)
 		}
@@ -305,12 +293,8 @@ func TestProactiveRetxSeqs(t *testing.T) {
 	})
 
 	t.Run("slow-leg seq judged by its own leg's RTT", func(t *testing.T) {
-		// The live 60ms/300ms failure mode: a seq striped onto the 300ms leg is
-		// in ordinary flight at 100ms of age. Judged by the fastest leg's RTT
-		// (60ms) it looked stalled and was duplicated onto the fast leg for
-		// every slow-leg frame (measured 30MB dup vs 11MB payload); judged by
-		// its OWN leg's RTT × the RACK margin (375ms) it is left alone, and
-		// only a genuinely overdue seq (age 500ms) is nudged.
+		// A seq on a 300ms leg is left alone at 100ms of age and nudged only when overdue at 500ms
+		// by its own leg's RTT.
 		m := newMux(true)
 		slowTp := uuid.New()
 		m.retxBuf.Store(101, []byte("a"), slowTp)

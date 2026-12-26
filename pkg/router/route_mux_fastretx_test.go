@@ -7,10 +7,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// TestSelectFastestTransportPicksLowestLatency pins the retransmit-path leg
-// pick: a HoL-blocking gap is healed on the LOWEST-latency live leg, regardless
-// of the group's normal distribution mode — so a slow leg that stalled the
-// stream never gets the retransmit that would keep it stalled.
+// TestSelectFastestTransportPicksLowestLatency checks retransmits use the lowest-latency
+// live leg in any distribution mode.
 func TestSelectFastestTransportPicksLowestLatency(t *testing.T) {
 	m := &routeMux{}
 	m.growLegs(3)

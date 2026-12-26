@@ -1,16 +1,7 @@
 // Package router pkg/router/scenarios_pool_arbiter_emu_test.go c2-net-routing
 //
-// The standby-pool ARBITER on the emulated testbed: one ACTIVE tunnel at mux
-// width 2 and six STANDBY tunnels to the same exit, all sharing one routing
-// table per end so a chain that changes hands is still followed by the data
-// plane.
-//
-// Two claims, which are the two halves of pool_arbiter.go:
-//
-//   - a standby tunnel stays SINGLE-LEG whatever the width says (the rig run
-//     that grew 64 legs to one exit is what this gate is for), and
-//   - an ACTIVE tunnel under upload load takes ONE leg from that pool and
-//     gives it back when the load is gone.
+// Pool arbiter gate (pool_arbiter.go). Standbys stay single-leg, and a loaded active tunnel
+// borrows one leg.
 package router
 
 import (
@@ -63,9 +54,7 @@ func TestEmuPoolArbiterTakesOneLegAndKeepsTheStandbyTunnelsSingleLeg(t *testing.
 	widened := 0
 	for _, s := range pool {
 		s.A.rg.SetTunnelRole(tunnelRoleStandby)
-		// Width 2 offered to a STANDBY tunnel, exactly as the visor-wide mux
-		// width offers it today. It must be refused: clamped to one leg, and
-		// the self-heal top-up must never call its add.
+		// Offer width 2 to a standby tunnel. It must be clamped to one leg with no self-heal add.
 		s.A.rg.SetSelfHeal(func([]string) { widened++ }, width)
 		require.Equal(t, 1, s.A.rg.muxWidthTarget(),
 			"a standby tunnel's width must be clamped to a single leg")
@@ -115,18 +104,13 @@ func TestEmuPoolArbiterTakesOneLegAndKeepsTheStandbyTunnelsSingleLeg(t *testing.
 	require.True(t, rehomeEventSeen(g.A.rg, MuxEventPoolLegTaken, "took standby tunnel"),
 		"the take must be recorded as pool_leg_taken with its source port")
 
-	// RELEASE: pool.compose_idle (the default) holds an ACTIVE tunnel at its
-	// width even with no load, so the give-back below is what the arbiter does
-	// with the knob OFF. The idle compose itself is pinned in
-	// pool_compose_idle_test.go.
+	// pool.compose_idle (default on) holds active width when idle, so turn it off to test
+	// release.
 	require.NoError(t, routersettings.Set("pool.compose_idle", "false"))
 	defer func() { require.NoError(t, routersettings.Set("pool.compose_idle", "true")) }()
 
-	// No load, past pool.leg_release. The future clock is the seam —
-	// the same comparison the router's loop makes, without a 30 s wait.
-	// The forward fan-out latch expires on the REAL clock, so the first ticks
-	// still read as loaded; the synthetic clock advances past pool.leg_release
-	// once the latch has dropped, which is exactly the router loop's sequence.
+	// A synthetic clock skips pool.leg_release. The fan-out latch uses the real clock, so early
+	// ticks read loaded.
 	future := time.Now()
 	for range 40 {
 		future = future.Add(10 * time.Second)

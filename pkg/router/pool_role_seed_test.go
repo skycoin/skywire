@@ -1,12 +1,6 @@
 // Package router pkg/router/pool_role_seed_test.go c2-net-routing
 //
-// The role has to be on the group BEFORE the dial decides how wide it may be.
-// The rig run of 2026-09-22 (bench/2026-09-22/63bb131cf-smoke, compose set at
-// visor mux width 2) ended with all 30 standby groups holding 2 legs, 33
-// leg_added and ZERO pool_leg_taken: the widening was dial-time, not the
-// arbiter's, because the group's own role field was written by finishDial —
-// after the mux width was read, after SetSelfHeal was wired, and after
-// establishMuxRoutes had been launched.
+// The role must be on the group before the dial reads the mux width or wires SetSelfHeal.
 package router
 
 import (
@@ -19,11 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestStandbySeededAtCreationNeverGetsASecondLeg is the gate: a tunnel dialed
-// with TunnelRole standby, under a visor mux width of 2, is single-leg through
-// every path that could widen it — the dial's own width (which is what gates
-// establishMuxRoutes and the SetSelfHeal wiring), the self-heal top-up, the
-// adaptive re-cap, and the arbiter.
+// TestStandbySeededAtCreationNeverGetsASecondLeg checks a standby stays single-leg through
+// every widening path.
 func TestStandbySeededAtCreationNeverGetsASecondLeg(t *testing.T) {
 	const width = 2
 	const app = "skysocks-client-roleseed-test"

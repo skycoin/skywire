@@ -35,10 +35,8 @@ func kkPair(t *testing.T) (*noise.Noise, *noise.Noise) {
 	return nI, nR
 }
 
-// TestPerFrameMuxDataPathRoundTrip exercises the full mux per-frame data path:
-// wrapPayload SEALS under the frame sequence, the wire packet carries the sealed
-// bytes, and deliverData OPENS + reorders back to the original plaintext — in
-// order AND out of order — and a tampered frame is dropped, never delivered.
+// TestPerFrameMuxDataPathRoundTrip checks seal, open and reorder per frame, and that a
+// tampered frame is dropped.
 func TestPerFrameMuxDataPathRoundTrip(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("perframe-test")
 	nI, nR := kkPair(t)
@@ -61,9 +59,7 @@ func TestPerFrameMuxDataPathRoundTrip(t *testing.T) {
 		packets[i] = pkt
 	}
 
-	// Deliver in a scrambled order (swap adjacent pairs, then a few long hops) to
-	// simulate cross-leg latency skew; the reorder buffer must still hand back the
-	// original plaintext in strict order.
+	// Scramble the order, and the reorder buffer must restore it.
 	order := make([]int, n)
 	for i := range order {
 		order[i] = i
@@ -96,14 +92,8 @@ func TestPerFrameMuxDataPathRoundTrip(t *testing.T) {
 	require.Empty(t, delivered, "frame that fails AEAD open must not be delivered")
 }
 
-// TestPerFrameNoiseCapUsesEncryptArgNotField is a regression test for the bug
-// where the INITIATOR stripped CapPerFrameNoise (and its KK msg1) from its very
-// first handshake: perFrameNoiseCap gated on the rg.encrypt FIELD, which is only
-// set when a handshake is RECEIVED, so on the initiator's first send (before it
-// has received anything) the field was still false and per-frame was never
-// offered — the group silently fell back to stream noise. The cap must be
-// derived from the encrypt ARGUMENT that sendHandshake carries, independent of
-// the not-yet-set field.
+// TestPerFrameNoiseCapUsesEncryptArgNotField checks the cap comes from the encrypt argument,
+// since rg.encrypt is unset on the initiator's first send.
 func TestPerFrameNoiseCapUsesEncryptArgNotField(t *testing.T) {
 	rg := &RouteGroup{perFrameNoiseWant: true}
 	// Field is false — exactly the initiator's state at first send.

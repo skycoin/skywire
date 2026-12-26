@@ -1,9 +1,5 @@
-// router_dial_require_disjoint_test.go: the exhaustion half of the diversify
-// dial. DialOptions.RequireDisjointFirstHop turns "prefer a free first hop"
-// into "fail if none is free", and ErrNoDisjointFirstHop is how a caller
-// growing a pool of sibling tunnels learns the topology has nothing left to
-// offer. These pin the sentinel's identity and the candidate-exhaustion
-// condition that raises it.
+// Tests ErrNoDisjointFirstHop and the candidate exhaustion that raises it under
+// RequireDisjointFirstHop.
 package router
 
 import (
@@ -67,9 +63,8 @@ func TestFreeFirstHops_OneFreeIsNotExhaustion(t *testing.T) {
 	}
 }
 
-// A first-hop PEER a sibling already leaves over is exhausted too, even when
-// its transport ID is different — one peer answers on stcpr, squicr and sudph
-// alike, and all three ride the same link.
+// A sibling's first-hop peer is taken even under another transport ID, since they share a
+// link.
 func TestFreeFirstHops_PeerTwinIsClaimed(t *testing.T) {
 	src, dst := mustPK(t), mustPK(t)
 	peer := mustPK(t)

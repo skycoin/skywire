@@ -1,8 +1,6 @@
 // Package disc pkg/dmsg/disc/testing.go c1-net-dmsg
 //
-// Mock APIClient for tests. Build-tag-gated because it imports
-// net/http (for status-code constants). See interface.go for the
-// rationale on splitting net/http-using code from the WASM build.
+// Mock APIClient for tests, build-tagged because it imports net/http (see interface.go).
 package disc
 
 import (

@@ -1,34 +1,7 @@
 // Package router pkg/router/parallel_route_setup.go c2-net-routing
 //
-// parallel_route_setup.go implements PARALLEL candidate route-group setup:
-// the steady-connection fix. Instead of the old one-candidate-at-a-time
-// retry loop — where every dead / non-forwarding candidate burned the full
-// handshakeAwaitTimeout (~10s) before the next was tried, so a run of bad
-// candidates could burn the whole ~90s dial ceiling and wedge the app in
-// "starting" — DialRoutes now sets up the top-K candidate routes CONCURRENTLY
-// and the FIRST to complete its reciprocal handshake WINS and becomes the
-// working route. Losing / failed candidates are canceled, torn down, and
-// their intermediate hops marked suspect for a short TTL so the NEXT dial
-// front-loads known-good hops.
-//
-// Data-model constraint (why the two phases below): incoming handshake / data
-// packets are demuxed to a route group by RouteDescriptor (see
-// dispatchToRouteGroup), and every candidate of one dial shares the SAME
-// descriptor (same src/dst/ports). The router therefore holds at most ONE raw
-// route group per descriptor (r.rgsRaw[desc]), so two candidates cannot run
-// their reciprocal handshakes concurrently — the second would collide on the
-// descriptor. The race is consequently two-phase:
-//
-//	phase 1 (CONCURRENT): dial/reserve route IDs across every candidate's hops.
-//	    This is where an unreachable intermediate fails id_reservation and loses
-//	    the race cheaply, instead of blocking the whole dial. This is the
-//	    dominant live failure mode (dead/non-forwarding intermediate).
-//	phase 2 (SERIAL, fastest-reservation-first): complete the reciprocal
-//	    handshake on reserved candidates; the FIRST to complete wins and is
-//	    returned immediately (it is the never-dropped working base — additional
-//	    mux legs grow on top later and must never unseat it). Because the
-//	    candidates are already reserved, walking to the next one on a handshake
-//	    failure costs no re-fetch and no re-reservation — unlike the old loop.
+// Races candidate routes. All share one descriptor, so reservations run concurrently but
+// handshakes run one at a time, and the first to complete wins.
 package router
 
 import (
@@ -44,12 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// suspectHopPenaltyMs is the per-suspect-intermediate cost added to a
-// candidate path's latency score when ranking, so a path through a hop that
-// just lost / failed a setup race sorts BELOW any clean path (2x the
-// unknown-latency cost). Soft, not a hard exclude: if every candidate touches
-// a suspect, the least-bad one is still tried — the goal is to converge to
-// SOME working route, never to wedge.
+// suspectHopPenaltyMs is the soft score penalty per suspect intermediate, so clean paths
+// rank first without excluding any.
 const suspectHopPenaltyMs = 2000.0
 
 // suspectCount returns how many INTERMEDIATE hops of a forward path are
@@ -67,9 +36,8 @@ func (c *suspectHopCache) suspectCount(path []routing.Hop, src, dst cipher.PubKe
 	return n
 }
 
-// effectiveParallelK resolves the number of candidates to race for a dial:
-// the per-call opts override if > 0, else the visor config, clamped to
-// [1, maxParallelRouteSetup]. 1 means strictly-sequential setup.
+// effectiveParallelK is the candidate count from opts or config, clamped to
+// [1, maxParallelRouteSetup].
 func (r *router) effectiveParallelK(opts *DialOptions) int {
 	k := 0
 	if opts != nil && opts.ParallelRouteSetup > 0 {
@@ -86,10 +54,8 @@ func (r *router) effectiveParallelK(opts *DialOptions) int {
 	return k
 }
 
-// hasRouteSelectingHook reports whether an operator routing policy explicitly
-// selects the route (RouteSelectingHook). When it does, the race is skipped:
-// the policy picks a specific candidate, so racing several would defeat the
-// operator's choice. The dial falls back to the sequential selecting path.
+// hasRouteSelectingHook reports a RouteSelectingHook. The race is then skipped, so the
+// policy's choice holds.
 func (r *router) hasRouteSelectingHook() bool {
 	if r.conf == nil || r.conf.DialHook == nil {
 		return false
@@ -109,25 +75,12 @@ type candidateOutcome struct {
 // dialFn reserves route IDs across one candidate's hops (phase 1, concurrent).
 type dialFn func(ctx context.Context, cand routing.BidirectionalRoute) (routing.EdgeRules, cipher.PubKey, error)
 
-// handshakeFn installs local rules and completes the reciprocal handshake for
-// one reserved candidate (phase 2, serial). On failure it must leave no local
-// rules/route-group behind.
+// handshakeFn installs rules and completes the handshake for one candidate. On failure it
+// must leave no local state.
 type handshakeFn func(ctx context.Context, cand routing.BidirectionalRoute, rules routing.EdgeRules) (*NoiseRouteGroup, error)
 
-// raceCandidateSetup runs the two-phase concurrent race described in the file
-// header. It returns the winning route group, its installed rules, and the
-// winning candidate index. onLoser is invoked for every candidate that fails
-// its reservation OR its handshake (used to arm the suspect penalty); it is
-// NOT invoked for the winner.
-//
-// Guarantees:
-//   - first candidate to complete its handshake wins and is returned at once;
-//   - remaining in-flight reservations are canceled via a child context, so no
-//     goroutine leaks (the result channel is buffered to len(candidates));
-//   - losers install no local rules (un-tried reservations are never saved;
-//     tried-but-failed handshakes clean up inside handshake). Orphaned REMOTE
-//     reservations expire via the remote visors' rule GC, exactly as failed
-//     candidates in the legacy sequential loop did.
+// raceCandidateSetup returns the first candidate to handshake and cancels the rest. onLoser
+// runs for each failure. Losers leave no local rules.
 func (r *router) raceCandidateSetup(
 	ctx context.Context,
 	log *logging.Logger,
@@ -164,9 +117,7 @@ func (r *router) raceCandidateSetup(
 			pending--
 			if out.err != nil {
 				lastErr = out.err
-				// A dead/unreachable reservation: penalize its intermediates
-				// so the next dial routes around them, then let a healthier
-				// candidate carry the race.
+				// Penalize a failed reservation's intermediates.
 				if onLoser != nil {
 					onLoser(candidates[out.idx])
 				}
@@ -204,19 +155,8 @@ func (r *router) raceCandidateSetup(
 	return nil, routing.EdgeRules{}, -1, lastErr
 }
 
-// fetchCandidateRoutes queries the route finder ONCE and extracts up to k
-// candidate bidirectional routes for the race, ranked by (suspect-penalized)
-// latency and preferring pairwise intermediate-disjoint candidates. It is a
-// best-effort helper: on a finder error, or when fewer than 2 candidates can
-// be assembled, it returns what it has (possibly nil) and the caller falls
-// back to the full sequential fetchBestRoutes path (which has the local-calc
-// fallback and retry machinery). It intentionally does NOT reimplement that
-// machinery — the sequential path remains the source of truth for the hard
-// cases.
-//
-// It respects opts.ExcludeIntermediatePKs (hard) and the visor min-hops /
-// per-direction / mux constraints exactly as fetchBestRoutes does, and applies
-// the same DMSG-multihop rejection.
+// fetchCandidateRoutes queries the finder once for up to k candidates, best effort. With
+// fewer than 2 the caller falls back to fetchBestRoutes.
 func (r *router) fetchCandidateRoutes(
 	ctx context.Context,
 	log *logging.Logger,
@@ -292,11 +232,7 @@ func (r *router) fetchCandidateRoutes(
 	fwdCands := rejectDMSGMultihop(paths[forward], typeFor)
 	revCands := rejectDMSGMultihop(paths[backward], typeFor)
 
-	// Drop candidates traversing an excluded transport type so they never seed
-	// the initial mux leg pool. The primary/aux dials filter in fetchBestRoutes;
-	// this K-candidate race is the other route-finder path and must match, or a
-	// flaky type (e.g. webrtc) leaks into the standby pool and wedges the reorder
-	// frontier. Opt-in, empty by default.
+	// Apply ExcludeTransportTypes as fetchBestRoutes does, or a flaky type leaks into the pool.
 	if len(r.conf.ExcludeTransportTypes) > 0 {
 		if filtered := rejectExcludedTypes(fwdCands, typeFor, r.conf.ExcludeTransportTypes); len(filtered) != len(fwdCands) {
 			log.Debugf("excluded %d forward candidate(s) by transport type %v", len(fwdCands)-len(filtered), r.conf.ExcludeTransportTypes)
@@ -308,16 +244,8 @@ func (r *router) fetchCandidateRoutes(
 		}
 	}
 
-	// Multi-tunnel diversify (opts.DiversifyTransports): keep this extra
-	// tunnel's FIRST HOP off the transports its sibling tunnels already hold
-	// (opts.ExcludeTransportIDs, seeded by siblingRouteGroupExclusions). The
-	// sequential path filters in fetchBestRoutes, but every tunnel dial with a
-	// mux count takes THIS race path, which handed each tunnel the same
-	// preferred direct first hop — measured live 2026-09-16: `--tunnels 3` put
-	// all three route groups on one stcpr transport. When nothing disjoint
-	// remains, report no route so the caller falls through to the sequential
-	// path and its local-calc disjoint fallback; a shared first hop is then its
-	// last resort, not this one's default.
+	// With DiversifyTransports keep off siblings' first hops. If none remain, return no route so
+	// the sequential disjoint fallback runs.
 	if opts.DiversifyTransports && len(opts.ExcludeTransportIDs) > 0 {
 		disjoint := r.freeFirstHops(fwdCands, opts)
 		if len(disjoint) == 0 {
@@ -329,11 +257,7 @@ func (r *router) fetchCandidateRoutes(
 			log.Debugf("diversify: %d/%d candidate(s) leave over a disjoint first-hop transport; racing those", len(disjoint), len(fwdCands))
 		}
 		opts.note("K-race: %d/%d candidate(s) disjoint", len(disjoint), len(fwdCands))
-		// Rank the free first hops by measured latency. rankCandidatePaths
-		// below sorts stably on the whole-path score, which an unknown
-		// intermediate→exit hop charges identically to every candidate — so
-		// without this the finder's arbitrary order decided which unused first
-		// hop the extra tunnel took.
+		// Rank free first hops by latency, or the finder's arbitrary order picks one.
 		fwdCands = r.rankFreeFirstHops(ctx, opts, disjoint, latencyFor)
 	}
 
@@ -343,9 +267,7 @@ func (r *router) fetchCandidateRoutes(
 		return nil, ErrNoRouteFound
 	}
 
-	// Zip forward[i] with reverse[i]; reuse the best reverse when the reverse
-	// direction returned fewer candidates. Each pair is a distinct candidate
-	// route group to race.
+	// Zip forward and reverse, reusing the best reverse when there are fewer.
 	n := len(fwdRanked)
 	out := make([]routing.BidirectionalRoute, 0, n)
 	for i := range n {
@@ -361,14 +283,8 @@ func (r *router) fetchCandidateRoutes(
 	return out, nil
 }
 
-// rankCandidatePaths filters, scores, and returns up to k candidate paths for
-// ONE direction. Endpoints for the direction are (from, to). Hard-excluded
-// intermediates (opts.ExcludeIntermediatePKs) are dropped. Remaining paths are
-// scored by summed per-hop latency PLUS a penalty per currently-suspect
-// intermediate, then the lowest-scoring are taken — preferring paths that are
-// pairwise intermediate-disjoint from those already chosen, and filling with
-// the next-best (possibly overlapping) paths if fewer than k disjoint ones
-// exist (more candidates => better odds of converging to a working route).
+// rankCandidatePaths returns up to k paths from one direction, scored by latency plus
+// suspect penalty, preferring disjoint intermediates.
 func (r *router) rankCandidatePaths(
 	paths [][]routing.Hop,
 	from, to cipher.PubKey,

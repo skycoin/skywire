@@ -42,9 +42,7 @@ func TestTransports_LatencyAndKind(t *testing.T) {
 		SetLatency("pk_fast", 20).
 		SetKind("pk_fast", "stcpr").
 		SetKind("pk_slow", "dmsg")
-	// A policy that bins peers by latency tier into different
-	// mux strategies. The "unknown latency" branch is the third
-	// case so the test pins all three explicit paths.
+	// Bins peers by latency tier, with unknown latency as the third path.
 	src := `
 def decide_route(ctx, candidates):
     ms = transports.latency(ctx.peer_pk)
@@ -172,9 +170,7 @@ def decide_route(ctx, candidates):
 	if len(captured) < 2 {
 		t.Fatalf("expected 2 log messages, got %d: %v", len(captured), captured)
 	}
-	// Two log entries: info + warn. Both go through logger with
-	// the source name and message embedded; we just check we
-	// captured both kinds.
+	// Both info and warn must reach the logger.
 	sawInfo, sawWarn := false, false
 	for _, m := range captured {
 		if strings.Contains(m, "info") {
@@ -193,11 +189,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestNopProvider_GeoReturnsUnknown(t *testing.T) {
-	// Sanity: without a Provider wired in, the stdlib functions
-	// still resolve and return sensible "unknown" defaults
-	// rather than panicking. Operators who write a policy that
-	// uses geo.country() on a freshly-installed visor (no geoip
-	// data yet) should see "??" and branch on that, not crash.
+	// Without a Provider the stdlib must return "unknown" defaults and not panic.
 	src := `
 def decide_route(ctx, candidates):
     return RouteSpec(fallback = geo.country(ctx.peer_pk))

@@ -79,10 +79,7 @@ func TestInitPProf_MemMode(t *testing.T) {
 	// Skip actual file creation in tests to avoid polluting test dirs
 }
 
-// TestCacheStatsHandler verifies the /debug/cache handler renders
-// the expected JSON shape. Counter values themselves come from
-// package-level state populated by real cipher / noise paths
-// (covered by their own tests); this just exercises the handler.
+// TestCacheStatsHandler checks the JSON shape of the /debug/cache handler.
 func TestCacheStatsHandler(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/debug/cache", nil)
@@ -121,9 +118,7 @@ func TestHitRate(t *testing.T) {
 	}
 }
 
-// TestInitPProf_HTTPMode_CacheEndpoint verifies the /debug/cache
-// endpoint is also reachable via the full pprof HTTP server (not
-// just direct handler invocation).
+// TestInitPProf_HTTPMode_CacheEndpoint checks /debug/cache through the full pprof server.
 func TestInitPProf_HTTPMode_CacheEndpoint(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	addr := getFreePort(t)

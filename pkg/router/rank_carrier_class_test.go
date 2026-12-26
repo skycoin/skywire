@@ -12,11 +12,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// carrierCandPath builds a two-hop forward candidate whose FIRST hop is a real
-// transport of the named type — the id has to be the derivable one, since that
-// is how the ranking learns a hop's carrier (transport.TypeFromTransportID).
-// The second hop is measured at rankCandTailMs so the candidate is known end to
-// end and only the first hop varies.
+// carrierCandPath builds a two-hop candidate whose first hop has a derivable ID of type t,
+// since ranking reads the carrier from the ID.
 func carrierCandPath(t tptypes.Type) []routing.Hop {
 	src, _ := cipher.GenerateKeyPair()
 	mid, _ := cipher.GenerateKeyPair()
@@ -27,13 +24,7 @@ func carrierCandPath(t tptypes.Type) []routing.Hop {
 	}
 }
 
-// A hole-punched UDP first hop does not outrank a resolved TCP one by being
-// faster to answer a ping. Measured on the rig 2026-09-17 (campaign21,
-// mux-tunnels-2-up2): the ranked sibling dial took a sudph fleet hop as the
-// second ACTIVE tunnel and the pool filled five of six standby slots with more
-// of them, because their first-hop latencies beat the rig's stcpr
-// intermediates — and two concurrent 50 MB uploads then measured 8.6 + 0.5
-// MB/s against references of 10.1 + 8.8, three trials of three.
+// A hole-punched UDP first hop must not outrank a TCP one just for a faster ping.
 func TestRankByPathLatency_CarrierClassBeatsLatency(t *testing.T) {
 	sudph := carrierCandPath(tptypes.SUDPH)
 	stcpr := carrierCandPath(tptypes.STCPR)
@@ -49,10 +40,8 @@ func TestRankByPathLatency_CarrierClassBeatsLatency(t *testing.T) {
 	require.Len(t, ranked, 2, "this is an ordering, not a filter: the sudph route is still dialable and still poolable")
 }
 
-// The whole order, and what it means: direct TCP/QUIC, then hole-punched UDP,
-// then webrtc, then dmsg and anything unrecognized. Latencies here are
-// deliberately the reverse of the wanted order, so only the class can explain
-// the answer.
+// The order is direct TCP/QUIC, hole-punched UDP, webrtc, then dmsg and unknown. Latencies
+// are reversed so only the class explains it.
 func TestRankByPathLatency_CarrierClassOrder(t *testing.T) {
 	dmsg := carrierCandPath(tptypes.DMSG)
 	webrtc := carrierCandPath(tptypes.WEBRTC)
@@ -71,10 +60,8 @@ func TestRankByPathLatency_CarrierClassOrder(t *testing.T) {
 		firstTpIDs(ranked))
 }
 
-// Within a class latency still decides, and an unmeasured candidate is last —
-// in its OWN class. A measured sudph route does not climb above an unmeasured
-// stcpr one: an unknown link is not evidence of a bad one, and the class is
-// what the live numbers were about.
+// Within a class latency decides and unmeasured is last. An unmeasured stcpr route still
+// ranks above a measured sudph one.
 func TestRankByPathLatency_LatencyAndUnmeasuredWithinAClass(t *testing.T) {
 	fast := carrierCandPath(tptypes.STCPR)
 	slow := carrierCandPath(tptypes.STCPR)
@@ -92,19 +79,14 @@ func TestRankByPathLatency_LatencyAndUnmeasuredWithinAClass(t *testing.T) {
 		firstTpIDs(ranked))
 }
 
-// A candidate whose carrier cannot be derived — every existing fixture, and any
-// transport id this visor did not build — classes with the others, so the
-// ranking degrades to the latency order it had before rather than to an
-// arbitrary one.
+// An underivable carrier classes with the others, so ranking falls back to latency order.
 func TestFirstHopCarrierClass_UnknownAndEmpty(t *testing.T) {
 	require.Equal(t, carrierClassOther, firstHopCarrierClass(nil))
 	require.Equal(t, carrierClassOther, firstHopCarrierClass(rankCandPath(uuid.New(), 2)))
 	require.Equal(t, carrierClassDirect, firstHopCarrierClass(carrierCandPath(tptypes.STCP)))
 }
 
-// swtr and swsr are resolved QUIC and TCP links, classed with stcpr and squicr:
-// a browser visor's webtransport first hop outranks a faster-answering webrtc
-// one, as a native visor's squicr does.
+// swtr and swsr are resolved QUIC and TCP links, classed with stcpr and squicr.
 func TestRankByPathLatency_BrowserCarriersAreDirect(t *testing.T) {
 	for _, typ := range []tptypes.Type{tptypes.WT, tptypes.WS} {
 		direct := carrierCandPath(typ)

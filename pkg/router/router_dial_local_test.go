@@ -78,9 +78,8 @@ func TestBuildHopLookups_BareHopsUseSnapshot(t *testing.T) {
 	require.Equal(t, 1e6, throughputFor(id))
 }
 
-// With dial.local_graph off the visor never fetches the whole graph: bare
-// route-finder hops go unranked and local calculation answers only with a
-// direct transport.
+// With dial.local_graph off the graph is never fetched and local calc gives only direct
+// routes.
 func TestLocalGraphOffFetchesNothing(t *testing.T) {
 	setLocalGraph(t, false)
 

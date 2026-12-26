@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// TestRegrownLegStartsWithCleanLiveness: a leg pruned for missed echoes and
-// re-grown over the same relay (transport IDs are deterministic per relay)
-// must not inherit the old miss tally, or the first probe prunes it again.
+// TestRegrownLegStartsWithCleanLiveness checks a regrown leg over the same relay does not
+// inherit the old miss tally, or the first probe prunes it again.
 func TestRegrownLegStartsWithCleanLiveness(t *testing.T) {
 	rig := newComposeRig(t, "skysocks-client-liveness-reset-test", 0)
 	g := rig.active

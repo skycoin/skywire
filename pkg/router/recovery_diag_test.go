@@ -1,11 +1,7 @@
 // Package router pkg/router/recovery_diag_test.go c2-net-routing
 //
-// Coverage for the loss-recovery diagnostics surfaced as the `recovery` object
-// in `visor state --select mux_route_groups` / `proxy mux info --json`: the
-// retx buffer's occupancy/range readout, and the two counters that separate the
-// otherwise-identical halves of a reorder wedge — "the peer's SACKs never
-// arrived" (sacks_recv flat) versus "they arrived naming a sequence we no
-// longer hold" (retx_skipped_missing climbing).
+// Tests the loss-recovery diagnostics (the recovery object of mux_route_groups), which tell
+// missing SACKs from SACKs for sequences no longer held.
 package router
 
 import (
@@ -17,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestRetxBufferStats pins the sender-side window readout: occupancy plus the
-// lowest and highest sequence still held. The range is what says whether a
-// receiver's stuck frontier is still retransmittable at all — a frontier below
-// RetxMinSeq can never be refilled, no matter how many SACKs ask for it.
+// TestRetxBufferStats checks occupancy and the lowest and highest held sequence. A stuck
+// frontier below RetxMinSeq can never be refilled.
 func TestRetxBufferStats(t *testing.T) {
 	rb := newRetxBuffer(16)
 
@@ -48,16 +42,13 @@ func TestRetxBufferStats(t *testing.T) {
 	require.EqualValues(t, 12, maxSeq)
 }
 
-// TestRecoveryCountersSkippedMissingAndSACKsRecv drives the two counters that
-// tell the halves of a reorder wedge apart, and checks they reach the MuxStats
-// `recovery` snapshot the CLI/visor-state views read.
+// TestRecoveryCountersSkippedMissingAndSACKsRecv checks both wedge counters reach the
+// MuxStats recovery snapshot.
 func TestRecoveryCountersSkippedMissingAndSACKsRecv(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 1)
 	rg.mux.sackEnabled = true
 
-	// Nothing is held in the retx buffer, so every sequence a SACK/TLP/flush
-	// asks for is unrefillable. resendSeqs must skip them (not error) and count
-	// each one — no transport is touched on this path.
+	// With an empty retx buffer, resendSeqs must skip and count each sequence, not error.
 	require.NoError(t, rg.resendSeqs([]uint32{41, 42, 43}))
 	require.EqualValues(t, 3, rg.mux.retxSkippedMissing.Load())
 
@@ -65,9 +56,7 @@ func TestRecoveryCountersSkippedMissingAndSACKsRecv(t *testing.T) {
 	rg.mux.retxBuf.Store(44, []byte("held"), uuid.Nil)
 	require.EqualValues(t, 3, rg.mux.retxSkippedMissing.Load())
 
-	// Inbound SACK feedback is counted before any retransmit decision, so
-	// "the peer is talking to us" stays answerable even when the SACK asks for
-	// nothing (the empty-retransmit early return).
+	// A SACK is counted before the retransmit decision, even if it asks for nothing.
 	require.EqualValues(t, 0, rg.mux.sacksRecv.Load())
 	require.NoError(t, rg.handleSACKPacket(routing.MakeSACKPacket(routing.RouteID(1), 40, nil)))
 	require.NoError(t, rg.handleSACKPacket(routing.MakeSACKPacket(routing.RouteID(1), 41, nil)))

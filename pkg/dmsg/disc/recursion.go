@@ -7,31 +7,12 @@ import (
 	"strings"
 )
 
-// ErrCircularDiscovery is returned when answering a discovery request would
-// require making one: the client is addressed over dmsg, and a dmsg dial is
-// already in progress on this call chain waiting for the very entry being
-// asked for.
-//
-// It is a real configuration outcome, not a theoretical one. A dmsg-addressed
-// discovery is reachable only because the dial that reaches it is short-cut by
-// a seeded entry for the discovery's own key. Put a `dmsg://` URL in a field
-// the code treats as plain HTTP, or lose the seed, and the short-cut is gone:
-// the lookup dials, the dial looks up, and nothing bounds it. Observed on an
-// Android visor whose config had `dmsg://…` under `dmsg.discovery` instead of
-// `dmsg.discovery_dmsg` — it died with "fatal error: stack overflow" about six
-// seconds into every start, restarting for as long as anyone left it running.
-//
-// Failing the lookup turns that into an error the caller can log, retry, or
-// surface. It cannot repair the configuration, and does not try to.
+// ErrCircularDiscovery is returned when a dmsg-addressed discovery is queried from inside
+// its own dial, which would otherwise recurse until stack overflow.
 var ErrCircularDiscovery = errors.New("dmsg disc: circular lookup — a dmsg-addressed discovery cannot be reached from inside its own dial")
 
-// inFlightKey marks a context chain on which a discovery request is already
-// running.
-//
-// A context value rather than anything goroutine-local because the chain
-// already carries one end to end: the request context reaches the dmsg
-// transport's RoundTrip, which hands it to DialStream, which hands it to the
-// entry lookup that closes the loop. Nothing in between needs to know.
+// inFlightKey marks a context chain with a discovery request running. The context already
+// travels through the dmsg RoundTrip and DialStream to the lookup.
 type inFlightKey struct{}
 
 // withRequestInFlight tags ctx as carrying a discovery request.
@@ -45,12 +26,8 @@ func requestInFlight(ctx context.Context) bool {
 	return ctx.Value(inFlightKey{}) != nil
 }
 
-// overDmsg reports whether this client's requests ride a dmsg transport, and
-// so whether a nested lookup through it would re-enter a dial in progress.
-//
-// Only these need refusing. A nested lookup against a plain-HTTP discovery is
-// the intended way OUT of the cycle — it dials TCP, needs no entry, and
-// answers the question the dmsg dial is stuck on.
+// overDmsg reports whether requests go over dmsg. Only these are refused, since a nested
+// plain-HTTP lookup is the way out of the cycle.
 func overDmsg(address string) bool {
 	return strings.HasPrefix(strings.ToLower(address), "dmsg://")
 }

@@ -36,28 +36,19 @@ const (
 	// UDPKeepHeartbeatMessage is used as a heartbeat packet to keep connection alive.
 	UDPKeepHeartbeatMessage = "heartbeat"
 	defaultUDPPort          = "30178"
-	// stcprBindPublicIPWait bounds how long BindSTCPR waits for the visor's
-	// asynchronously-determined public IP before binding without it. Sized to
-	// comfortably cover the dmsg LookupIPGeo (10s) + STUN (20s) fallback path;
-	// on timeout the bind proceeds and the re-registration loop carries the
-	// real IP once it lands.
+	// stcprBindPublicIPWait bounds BindSTCPR's wait for the async public IP, covering the dmsg
+	// and STUN lookups. On timeout the re-registration loop sends it later.
 	stcprBindPublicIPWait = 35 * time.Second
 	// UDPDelBindMessage is used as a deletebind packet on visor shutdown.
 	UDPDelBindMessage = "delBind"
-	// sudphReconnectInitialBackoff is the initial sleep before the first
-	// retry after a SUDPH connection to AR dies. Doubles on each failed
-	// attempt up to sudphReconnectMaxBackoff.
+	// sudphReconnectInitialBackoff is the first retry sleep after a SUDPH connection to AR dies.
+	// It doubles up to sudphReconnectMaxBackoff.
 	sudphReconnectInitialBackoff = 2 * time.Second
 	// sudphReconnectMaxBackoff caps the reconnect sleep so a long AR
 	// outage doesn't push the retry interval out indefinitely.
 	sudphReconnectMaxBackoff = 60 * time.Second
-	// sudphARReadTimeout bounds how long the SUDPH read loop waits for any
-	// inbound packet from the AR before treating the connection as dead.
-	// Over KCP-on-UDP a visor's writes keep "succeeding" even after the AR
-	// process is gone (e.g. a redeploy), so an inbound-silence deadline is
-	// the only reliable liveness signal. The AR echoes our 10s heartbeats,
-	// so a live AR resets this every interval; ~4 missed echoes trips it and
-	// drives a reconnect+re-register via serveSUDPHReconnect.
+	// sudphARReadTimeout treats a silent AR as dead, the only reliable signal over KCP where
+	// writes keep succeeding. It is about 4 missed heartbeat echoes.
 	sudphARReadTimeout = 40 * time.Second
 )
 
@@ -89,35 +80,22 @@ type Error struct {
 type APIClient interface {
 	BindSTCPR(ctx context.Context, port string) error
 	BindQUIC(ctx context.Context, port string) error
-	// BindWT registers this visor's WebTransport UDP port and the SHA-256 hex of
-	// its self-signed cert (the hash dialing peers pin). Mirrors BindQUIC + the
-	// cert hash.
+	// BindWT registers the WebTransport UDP port and the SHA-256 hex of the self-signed cert,
+	// which dialers pin.
 	BindWT(ctx context.Context, port, certHash, nextCertHash string) error
 	Resolve(ctx context.Context, netType string, pk cipher.PubKey) (VisorData, error)
 	Transports(ctx context.Context) (map[cipher.PubKey][]string, error)
 	TransportsType(ctx context.Context, tpType types.Type) (map[cipher.PubKey][]string, error)
 	Addresses(ctx context.Context) string
 	LocalPublicIP() string
-	// SetPublicIP records the visor's externally-reachable IPs once they have
-	// been determined asynchronously (so the control plane need not wait on
-	// the dmsg/STUN lookup). Passing empty strings signals "determination
-	// finished, none available" and unblocks any pending bind.
+	// SetPublicIP records the public IPs once determined. Empty strings mean none are available
+	// and unblock pending binds.
 	SetPublicIP(publicIP, publicIPv6 string)
 	Close() error
 }
 
-// VisorData stores visor data.
-//
-// RemoteAddr is the visor's reachable IPv4 endpoint ("host:port"),
-// observed by the AR server from the bind request's source socket
-// (or carried via the visor's declared PublicIP). RemoteAddrV6 is
-// the optional IPv6 counterpart, populated when the visor binds
-// over an IPv6 HTTP client. A dual-stack visor calls bind twice
-// (once per family) and the AR server merges into a single record;
-// peers Resolve once and the dialer picks a family (v6 first per
-// RFC 8305 with v4 fallback). Backward-compat: v4-only visors and
-// older AR servers emit/store an empty RemoteAddrV6 and the rest
-// of the pipeline behaves exactly as today.
+// VisorData stores visor data. RemoteAddr is the reachable IPv4 host:port and RemoteAddrV6
+// the optional IPv6 one, empty for v4-only visors or older ARs (#1525).
 type VisorData struct {
 	RemoteAddr   string `json:"remote_addr"`
 	RemoteAddrV6 string `json:"remote_addr_v6,omitempty"`
@@ -125,16 +103,8 @@ type VisorData struct {
 	LocalAddresses
 }
 
-// httpClient implements APIClient for address resolver API.
-//
-// httpClientV6 is the optional IPv6-family-forced HTTP transport
-// added in #1525 Phase 2b: when the operator's AR URL resolves to
-// both v4 and v6 (i.e. has both A and AAAA records), the visor
-// fires a SECONDARY BindSTCPR POST over this client so the AR
-// server captures the visor's v6 source via splitFamilyAddr and
-// stores RemoteAddrV6 alongside RemoteAddr. nil when the AR is
-// reached via dmsg, when v6 init failed, or when the caller didn't
-// supply a v6 client — preserves pre-#1525 v4-only behavior.
+// httpClient implements APIClient for the address resolver. httpClientV6, if non-nil, sends a
+// second bind so AR learns the v6 address (#1525).
 type httpClient struct {
 	// fastResolve, when set, answers lookups other than sudph before HTTP.
 	fastResolve atomic.Pointer[FastResolve]
@@ -158,38 +128,26 @@ type httpClient struct {
 	sudphArConnMu  sync.Mutex
 	sudphLocalAddr LocalAddresses
 	sudphStats     sudphControlCounters
-	// clientPublicIP / clientPublicIPv6 are the visor's externally-reachable
-	// IPs declared to the AR on bind. They may be determined asynchronously
-	// (see SetPublicIP) so the visor's control plane (RPC) need not wait on
-	// the slow dmsg/STUN public-IP lookup — guard every access with pubIPMu.
+	// clientPublicIP and clientPublicIPv6 are declared to AR on bind. They may arrive later, so
+	// guard every access with pubIPMu.
 	pubIPMu          sync.RWMutex
 	clientPublicIP   string
 	clientPublicIPv6 string
-	// ipReady is closed once the public IP has been determined (or determined
-	// to be unavailable) via SetPublicIP — or immediately at construction when
-	// a non-empty IP was supplied. The bind path waits on it (bounded) so
-	// registrations carry the public IP without blocking the control plane.
+	// ipReady closes once the public IP is known or unavailable, at once if supplied. The bind
+	// path waits on it, bounded.
 	ipReady        chan struct{}
 	ipReadyOnce    sync.Once
 	ready          chan struct{}
 	closed         chan struct{}
 	delBindSudphWg sync.WaitGroup
 
-	// bindPublishHook, when set via SetBindPublishHook, is invoked with the
-	// canonical transport-type wire name and the exact LocalAddresses payload
-	// on every successful Bind{STCPR,QUIC,WT} and SUDPH (re)registration. It
-	// lets the visor mirror its AR bindings onto a CXO feed
-	// (init_ar_bind_cxo.go) without this package depending on treestore/CXO.
-	// Guarded by bindHookMu; never blocks the bind path (the hook coalesces
-	// into the publisher's batch window).
+	// bindPublishHook gets each successful bind to mirror it to CXO (init_ar_bind_cxo.go).
+	// Guarded by bindHookMu, and never blocks the bind path.
 	bindHookMu      sync.RWMutex
 	bindPublishHook func(netType string, payload LocalAddresses)
 
-	// cxoHealthy, when set, reports whether the CXO AR-bind feed is keeping
-	// this visor's bindings alive, and the epoch of the AR's subscription.
-	// While healthy on the epoch of the last accepted bind, an unchanged
-	// re-bind skips HTTP. bound memoizes the last payload the AR accepted per
-	// transport type. Guarded by boundMu.
+	// cxoHealthy reports CXO bind feed health and AR's subscription epoch. An unchanged re-bind
+	// on that epoch skips HTTP. bound holds the last accepted payloads, under boundMu.
 	cxoHealthy func() (bool, uint64)
 	boundMu    sync.Mutex
 	bound      map[string]boundBind
@@ -202,19 +160,14 @@ type boundBind struct {
 	epoch uint64
 }
 
-// BindPublisher is the optional extension a caller type-asserts the APIClient
-// to in order to mirror AR bindings onto a side channel (the CXO AR-bind
-// feed). Only the httpClient implements it; keeping it off APIClient avoids
-// touching the mock and the TinyGo-facing client variants (mirrors how
-// SUDPHBinder is an optional extension).
+// BindPublisher is an optional extension to mirror AR bindings, kept off APIClient so mocks
+// and TinyGo clients need no change.
 type BindPublisher interface {
-	// SetBindPublishHook installs fn (or clears it with nil). fn is called
-	// with the canonical transport-type wire name ("stcpr", "sudph",
-	// "squicr", "swtr") and the LocalAddresses the visor just registered.
+	// SetBindPublishHook installs or clears fn, which gets the transport type wire name and the
+	// registered LocalAddresses.
 	SetBindPublishHook(fn func(netType string, payload LocalAddresses))
-	// SetCXOKeepaliveHealthyFunc installs fn (or clears it with nil). While fn
-	// reports healthy on the epoch of the last accepted bind, an unchanged
-	// re-bind skips the HTTP POST.
+	// SetCXOKeepaliveHealthyFunc installs or clears fn. While healthy on the last bind's epoch,
+	// an unchanged re-bind skips the POST.
 	SetCXOKeepaliveHealthyFunc(fn func() (healthy bool, epoch uint64))
 }
 
@@ -232,9 +185,8 @@ func (c *httpClient) SetCXOKeepaliveHealthyFunc(fn func() (healthy bool, epoch u
 	c.boundMu.Unlock()
 }
 
-// cxoKeepsBindAlive reports whether a re-bind of payload can skip the HTTP
-// POST: it is identical to the one the AR last accepted for netType, and the
-// CXO keepalive is healthy on the epoch that bind was made in.
+// cxoKeepsBindAlive reports whether an identical re-bind can skip the POST because the CXO
+// keepalive is healthy on the same epoch.
 func (c *httpClient) cxoKeepsBindAlive(netType string, payload LocalAddresses) bool {
 	c.boundMu.Lock()
 	health, last := c.cxoHealthy, c.bound[netType]
@@ -267,13 +219,11 @@ func (c *httpClient) noteBound(netType string, payload LocalAddresses) {
 	c.boundMu.Unlock()
 }
 
-// NetworkMover is implemented by clients that can refresh every registration
-// after the visor moves to another network. Kept off APIClient like
-// BindDisabler, so the mock and the browser clients need no change.
+// NetworkMover refreshes every registration after a network change. It is kept off APIClient
+// so mocks and browser clients need no change.
 type NetworkMover interface {
-	// NetworkMoved makes the next bind of every type reach the AR and drops
-	// the SUDPH session, whose reconnect sends a freshly built payload from
-	// the new network.
+	// NetworkMoved makes every next bind reach AR and drops the SUDPH session, which reconnects
+	// with a fresh payload.
 	NetworkMoved()
 }
 
@@ -311,19 +261,8 @@ func (c *httpClient) fireBindPublishHook(netType string, payload LocalAddresses)
 	}
 }
 
-// NewHTTP creates a new client setting a public key to the client to be used for auth.
-// When keys are set, the client will sign request before submitting.
-// The signature information is transmitted in the header using:
-// * SW-Public: The specified public key.
-// * SW-Nonce:  The nonce for that public key.
-// * SW-Sig:    The signature of the payload + the nonce.
-//
-// When remoteAddr uses the dmsg:// scheme the URL host is a public key,
-// not an IP, so it cannot be UDP-resolved for SUDPH. In that case the
-// UDP target is left empty here and resolved from the AR's /health
-// (udp_address field) once the auth client is ready. ARs that don't
-// publish udp_address simply leave SUDPH unavailable to dmsg-only
-// callers — the same behavior as before this change.
+// NewHTTP creates a client that signs requests (SW-Public, SW-Nonce, SW-Sig). With a dmsg://
+// AR the SUDPH UDP address comes from /health, if published.
 func NewHTTP(remoteAddr string, pk cipher.PubKey, sk cipher.SecKey, httpC, httpCV6 *http.Client, clientPublicIP, clientPublicIPv6 string, log *logging.Logger, mLog *logging.MasterLogger) (APIClient, error) {
 	remoteURL, err := url.Parse(remoteAddr)
 	if err != nil {
@@ -353,9 +292,8 @@ func NewHTTP(remoteAddr string, pk cipher.PubKey, sk cipher.SecKey, httpC, httpC
 		closed:           make(chan struct{}),
 	}
 
-	// When a public IP was supplied at construction the synchronous behavior
-	// is unchanged — mark it ready so the bind path never waits. Callers that
-	// defer the lookup pass "" here and call SetPublicIP once it's known.
+	// A public IP given at construction marks ready at once. Deferring callers pass "" and call
+	// SetPublicIP later.
 	if clientPublicIP != "" {
 		client.ipReadyOnce.Do(func() { close(client.ipReady) })
 	}
@@ -368,10 +306,7 @@ func NewHTTP(remoteAddr string, pk cipher.PubKey, sk cipher.SecKey, httpC, httpC
 }
 
 func (c *httpClient) initHTTPClient(httpC, httpCV6 *http.Client) {
-	// Snapshot the public IP once under the lock — it may be set concurrently
-	// by SetPublicIP. Empty is fine: the SW-PublicIP header is simply omitted
-	// until the next request that the AR observes the source IP for, and the
-	// bind POST body carries the IP independently once SetPublicIP fires.
+	// Read once under the lock, as SetPublicIP may run concurrently. Empty just omits the header.
 	pubIP := c.localPublicIPRaw()
 	httpAuthClient, err := httpauthclient.NewClient(context.Background(), c.remoteHTTPAddr, c.pk, c.sk, httpC, pubIP, c.mLog)
 	if err != nil {
@@ -407,12 +342,8 @@ func (c *httpClient) initHTTPClient(httpC, httpCV6 *http.Client) {
 	httpAuthClient.SetPublicIPFunc(c.localPublicIPRaw)
 	c.httpClient = httpAuthClient
 
-	// #1525 Phase 2b: initialize the optional v6-forced auth client.
-	// Best-effort, NO retry: a v6 init failure (no AAAA record on the
-	// AR, no v6 connectivity from the visor, AR not listening on v6)
-	// leaves httpClientV6 nil and the visor proceeds v4-only — same
-	// behavior as a pre-#1525 build. The retry+fatal contract from the
-	// primary client doesn't apply here: v6 is additive, not required.
+	// The v6 client is optional, so init it once with no retry. On failure we stay v4 only
+	// (#1525).
 	if httpCV6 != nil {
 		v6AuthClient, v6Err := httpauthclient.NewClient(context.Background(), c.remoteHTTPAddr, c.pk, c.sk, httpCV6, c.localPublicIPRaw(), c.mLog)
 		if v6Err != nil {
@@ -424,10 +355,8 @@ func (c *httpClient) initHTTPClient(httpC, httpCV6 *http.Client) {
 		}
 	}
 
-	// dmsg:// URL has no IP for SUDPH — pull AR's public UDP address
-	// from /health (set by --public-udp-address on the server). Best
-	// effort: a missing or unparseable value just leaves SUDPH unavailable
-	// for this AR, which is the pre-fix behavior.
+	// A dmsg:// URL has no IP, so take SUDPH's UDP address from /health. Without it SUDPH is
+	// unavailable for this AR.
 	if c.remoteHTTPURL != nil && c.remoteHTTPURL.Scheme == "dmsg" {
 		if udpAddr := c.fetchPublicUDPAddr(httpC); udpAddr != "" {
 			c.remoteUDPAddr = udpAddr
@@ -442,11 +371,8 @@ func (c *httpClient) initHTTPClient(httpC, httpCV6 *http.Client) {
 	close(c.ready)
 }
 
-// fetchPublicUDPAddr does an unauthenticated GET /health using the underlying
-// HTTP client (which carries the dmsghttp transport) and returns the UDP address
-// advertised by the AR. Transient transport errors are retried because visor
-// restarts can briefly race DMSG server reconnection. Valid responses are not
-// retried: an AR without udp_address intentionally does not support SUDPH.
+// fetchPublicUDPAddr reads AR's UDP address from /health, retrying only transport errors. A
+// valid reply without udp_address means no SUDPH.
 func (c *httpClient) fetchPublicUDPAddr(httpC *http.Client) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -562,37 +488,17 @@ type BindRequest struct {
 type LocalAddresses struct {
 	Port      string   `json:"port"`
 	Addresses []string `json:"addresses"`
-	// PublicIP is the visor's STUN- or dmsg-derived public IPv4 address,
-	// if known. AR uses this to override the observed source IP when the
-	// latter is non-public (e.g., a visor running on the same Docker host
-	// as AR reaches it via hairpin SNAT, so AR's UDP socket sees the
-	// docker bridge gateway IP — 172.x.y.z — instead of the visor's
-	// actual public IP). Old visors that don't set this field leave AR's
-	// behavior unchanged: AR falls back to the observed source IP, which
-	// is correct for any visor whose path to AR is not NAT'd into a
-	// private space. Empty string means "let AR decide."
-	//
-	// Historical note: pre-#1525 this field carried either v4 or v6
-	// indiscriminately. With Phase 2c, the convention is v4-only here;
-	// PublicIPv6 carries v6. AR still accepts v6 in this field for
-	// backward-compat with pre-Phase-2c visors.
+	// PublicIP is the public IPv4, which overrides a non-public source IP that AR observes. Empty
+	// lets AR decide. AR still accepts v6 here from old visors.
 	PublicIP string `json:"public_ip,omitempty"`
-	// PublicIPv6 is the visor's declared IPv6 public address. Added in
-	// #1525 Phase 2c so visors reaching AR via the dmsg-routed default
-	// path (where AR observes the dmsg-bridge's source, not the visor's
-	// own family) can still register their v6 endpoint. The AR populates
-	// VisorData.RemoteAddrV6 from this field when the observed remote
-	// source isn't v6. Empty when the visor is v4-only — preserves the
-	// pre-Phase-2c single-stack contract.
+	// PublicIPv6 is the declared public IPv6, for visors whose source AR cannot see, such as over
+	// dmsg. Empty when v4 only (#1525).
 	PublicIPv6 string `json:"public_ip_v6,omitempty"`
-	// CertHash is the lowercase SHA-256 hex of the visor's self-signed
-	// WebTransport certificate. WT has no CA; a dialing peer pins this hash. Only
-	// the WT bind sets it (it rides VisorData via the embedded LocalAddresses, so
-	// /resolve/wt returns it); empty for every other transport type.
+	// CertHash is the lowercase SHA-256 hex of the self-signed WebTransport cert, which dialers
+	// pin. Only the WT bind sets it.
 	CertHash string `json:"cert_hash,omitempty"`
-	// CertHashNext is the hash of the certificate the visor will serve after
-	// its next rotation. A peer pins both, so it keeps connecting across the
-	// rotation without looking the visor up again. Empty from older visors.
+	// CertHashNext is the next rotation's cert hash, pinned too so peers keep connecting. Empty
+	// from older visors.
 	CertHashNext string `json:"cert_hash_next,omitempty"`
 }
 
@@ -605,9 +511,8 @@ func (c *httpClient) Addresses(_ context.Context) string {
 	return ""
 }
 
-// LocalPublicIP returns the local visor's public IP address.
-// This can be used to detect when a remote visor shares the same public IP
-// (i.e., is behind the same NAT), allowing LAN addresses to be tried first.
+// LocalPublicIP returns our public IP, used to spot peers behind the same NAT and try LAN
+// addresses first.
 func (c *httpClient) LocalPublicIP() string {
 	ip := c.localPublicIPRaw()
 	if ip == "" {
@@ -635,11 +540,8 @@ func (c *httpClient) localPublicIPv6Raw() string {
 	return c.clientPublicIPv6
 }
 
-// SetPublicIP records the visor's externally-reachable IPs (determined
-// asynchronously by the visor after dmsg/STUN lookups) and unblocks any bind
-// waiting on awaitPublicIP. Safe to call once with empty strings to signal
-// "determination finished, none available" so binds don't wait the full
-// timeout. Idempotent for the ready signal.
+// SetPublicIP records the public IPs and unblocks binds in awaitPublicIP. Empty strings mean
+// none, so binds do not wait out the timeout.
 func (c *httpClient) SetPublicIP(publicIP, publicIPv6 string) {
 	c.pubIPMu.Lock()
 	c.clientPublicIP = publicIP
@@ -648,11 +550,8 @@ func (c *httpClient) SetPublicIP(publicIP, publicIPv6 string) {
 	c.ipReadyOnce.Do(func() { close(c.ipReady) })
 }
 
-// awaitPublicIP blocks until the public IP has been determined (SetPublicIP),
-// the client is closed, or the timeout elapses — whichever comes first. It is
-// called off the control-plane critical path (only by the bind goroutines), so
-// a bounded wait here lets the first registration carry the public IP without
-// the RPC ever waiting on dmsg/STUN.
+// awaitPublicIP blocks until the IP is known, the client closes or timeout. Only bind
+// goroutines call it, so RPC never waits.
 func (c *httpClient) awaitPublicIP(timeout time.Duration) {
 	select {
 	case <-c.ipReady:
@@ -661,13 +560,8 @@ func (c *httpClient) awaitPublicIP(timeout time.Duration) {
 	}
 }
 
-// BindSTCPR binds client PK to IP:port on address resolver.
-// BindQUIC registers this visor's QUIC UDP port with the address resolver
-// (mirrors BindSTCPR — an HTTP POST of the local addresses + port, stored
-// under the "quic" type for peers to Resolve). The declared port is the
-// visor's QUIC listen port; for publicly-reachable visors the AR's observed
-// source IP + this port are reachable. (NAT-mapped UDP discovery / hole
-// punching is a follow-up; this path targets reachable nodes first.)
+// BindQUIC registers the visor's QUIC UDP port with AR under "quic". It targets reachable
+// nodes, with no hole punching.
 func (c *httpClient) BindQUIC(ctx context.Context, port string) error {
 	if c.bindOff.Load() {
 		return nil
@@ -731,11 +625,8 @@ func (c *httpClient) BindQUIC(ctx context.Context, port string) error {
 	return nil
 }
 
-// BindWT registers this visor's WebTransport UDP port + self-signed cert hash
-// with the address resolver. Mirrors BindQUIC, plus the cert hash (CertHash):
-// WebTransport has no CA, so the dialing peer pins this SHA-256 to trust the
-// server cert. The hash rides VisorData via the embedded LocalAddresses, so
-// /resolve/wt returns it alongside the endpoint.
+// BindWT registers the WebTransport UDP port and cert hash, which dialers pin since WT has no
+// CA. /resolve/wt returns it.
 func (c *httpClient) BindWT(ctx context.Context, port, certHash, nextCertHash string) error {
 	if c.bindOff.Load() {
 		return nil
@@ -814,12 +705,8 @@ func (c *httpClient) BindSTCPR(ctx context.Context, port string) error {
 		log.Debug("Address resolver became ready, binding")
 	}
 
-	// The visor determines its public IP asynchronously so the RPC control
-	// plane never waits on dmsg/STUN. This bind runs in its own goroutine
-	// (off that critical path), so wait — bounded — for the IP to land. If it
-	// doesn't arrive in time we bind without it; the AR falls back to the
-	// observed source IP and the stcpr re-registration loop carries the real
-	// IP on the next pass once it's known.
+	// The public IP arrives asynchronously, so wait briefly. Otherwise AR uses the observed
+	// source IP until re-registration.
 	c.awaitPublicIP(stcprBindPublicIPWait)
 
 	addresses, err := netutil.LocalAddresses()
@@ -878,26 +765,15 @@ func (c *httpClient) BindSTCPR(ctx context.Context, port string) error {
 	c.noteBound("stcpr", localAddresses)
 	c.fireBindPublishHook("stcpr", localAddresses)
 
-	// #1525 Phase 2b: when v6 is available, fire a SECONDARY POST over
-	// the v6-forced auth client. The AR's bind handler captures the
-	// connecting socket's family via splitFamilyAddr (#2715 Phase 1)
-	// and stores RemoteAddrV6 alongside the v4 RemoteAddr we just
-	// wrote — both addresses end up in a single VisorData record for
-	// peers to Resolve. Best-effort: a v6 POST failure (e.g. AR
-	// momentarily unreachable over v6) is logged at debug and doesn't
-	// affect the v4 bind result. The 90s refresh cycle re-tries on the
-	// next tick. Pre-#1525 v4-only visors (httpClientV6 nil) skip this
-	// entirely.
+	// With v6, POST again over the v6 client so AR stores RemoteAddrV6. It is best effort
+	// (#1525).
 	c.postV6BindSTCPR(ctx, localAddresses, log)
 
 	return nil
 }
 
-// postV6BindSTCPR fires the secondary v6 BindSTCPR POST. No-op when
-// the v6 client is nil (AR v6-init failed or operator didn't configure
-// v6 — same code path as a pre-#1525 build). Errors are logged at
-// debug and discarded: the v4 bind's success is the primary outcome
-// and a v6 hiccup shouldn't surface as a startup-fatal error.
+// postV6BindSTCPR fires the v6 bind, a no-op with no v6 client. Errors are only logged at
+// debug.
 func (c *httpClient) postV6BindSTCPR(ctx context.Context, payload LocalAddresses, log *logging.Entry) {
 	if c.httpClientV6 == nil {
 		return
@@ -966,15 +842,8 @@ func (c *httpClient) delBindSTCPR(ctx context.Context) error {
 // Handshake type is used to decouple client from handshake and network packages
 type Handshake func(net.Conn) (net.Conn, error)
 
-// serveSUDPHConn runs the read / heartbeat / re-register loops on arConn
-// until any of them errors (connection dead) or the client is closed.
-// Returns once all three loops have exited.
-//
-// On the connection-dead path, the first loop to exit closes arConn so the
-// other two unblock quickly (read by EOF, write by broken-pipe). On the
-// clean-shutdown path (c.closed) we leave arConn open so delBindSUDPHLoop
-// can still write the unbind packet; Close() tears down the underlying
-// packet listener afterwards, which makes the read loop exit.
+// serveSUDPHConn runs the read, heartbeat and re-register loops until one fails or close. On
+// clean close arConn stays open so the unbind can be sent.
 func (c *httpClient) serveSUDPHConn(arConn net.Conn, addrCh chan<- RemoteVisor) {
 	var (
 		wg        sync.WaitGroup
@@ -1269,14 +1138,8 @@ type RemoteVisor struct {
 	Addr string
 }
 
-// readSUDPHIntoChan reads framed messages from arConn and forwards parsed
-// RemoteVisor entries onto out. Unlike the previous readSUDPHMessages it
-// does NOT close out — that channel is owned by serveSUDPHReconnect and
-// outlives individual arConn instances across reconnects.
-//
-// On c.closed, a watcher goroutine forces the blocked Read to return via
-// SetReadDeadline (a closed deadline is the only reliable way to interrupt
-// a blocked KCP/yamux Read mid-call without closing the underlying conn).
+// readSUDPHIntoChan forwards RemoteVisor entries to out, which it never closes. On close, a
+// read deadline unblocks Read without closing the conn.
 func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) error {
 	done := make(chan struct{})
 	defer close(done)
@@ -1297,12 +1160,8 @@ func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) 
 		default:
 		}
 
-		// Bound the read so a silently-dead AR connection (e.g. the AR
-		// process restarted/redeployed) is detected: KCP-on-UDP reads
-		// never EOF and our heartbeat writes keep "succeeding", so without
-		// this deadline the visor would block here forever, never
-		// reconnect, and leave a stale SUDPH entry in the AR. The AR
-		// echoes our heartbeats, so a live AR resets this every interval.
+		// A read deadline detects a restarted AR, since KCP never gets EOF and writes still succeed.
+		// AR echoes heartbeats, which reset it.
 		if err := arConn.SetReadDeadline(time.Now().Add(sudphARReadTimeout)); err != nil {
 			if !c.isClosed() {
 				c.log.Debugf("SUDPH set read deadline failed (will reconnect): %v", err)
@@ -1320,9 +1179,7 @@ func (c *httpClient) readSUDPHIntoChan(arConn net.Conn, out chan<- RemoteVisor) 
 			return err
 		}
 
-		// Echoed heartbeat from the AR: a liveness signal only (the
-		// successful read above already reset the deadline). Not a
-		// RemoteVisor payload, so skip before unmarshalling.
+		// A heartbeat echo only proves liveness, so skip it.
 		if string(buf[:n]) == UDPKeepHeartbeatMessage {
 			continue
 		}
@@ -1359,10 +1216,7 @@ func (c *httpClient) Close() error {
 		c.sudphConn = nil
 	}()
 
-	// Signal shutdown. delBindSUDPHLoop (if BindSUDPH was called) and the
-	// per-conn read/heartbeat/re-register loops watch this. delBindSudphWg
-	// has counter 1 if BindSUDPH ran, 0 otherwise — Wait returns
-	// immediately in the latter case.
+	// Signal shutdown to the SUDPH loops. delBindSudphWg is 0 if BindSUDPH never ran.
 	close(c.closed)
 	c.delBindSudphWg.Wait()
 
@@ -1434,12 +1288,8 @@ func (c *httpClient) sudphReRegisterLoop(w io.Writer, dead <-chan struct{}) erro
 	}
 }
 
-// delBindSUDPHLoop is the lifetime-of-client goroutine that sends the
-// unbind packet on shutdown. It blocks until c.closed fires, then writes
-// to whichever arConn is current at that moment (which may have been
-// rotated zero or more times by the reconnect loop). A write failure here
-// is non-fatal — if the conn is dead the entry will simply expire via
-// AR's TTL instead of being deleted explicitly.
+// delBindSUDPHLoop sends the unbind packet on close over the current arConn. A failure is
+// harmless, as AR's TTL expires the entry.
 func (c *httpClient) delBindSUDPHLoop() {
 	defer c.delBindSudphWg.Done()
 	<-c.closed

@@ -15,10 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// SetLegChangeHook attaches a leg-change callback to the route
-// group. Called once at construction time (from saveRouteGroupRules)
-// by the dialing side; accept-side route groups are unaffected
-// because they don't run policies.
+// SetLegChangeHook attaches a leg-change callback, set once by the dialing side from
+// saveRouteGroupRules. Accept-side groups run no policies.
 func (rg *RouteGroup) SetLegChangeHook(hook LegChangeHook, info DialInfo) {
 	rg.mu.Lock()
 	rg.legChangeHook = hook
@@ -26,30 +24,16 @@ func (rg *RouteGroup) SetLegChangeHook(hook LegChangeHook, info DialInfo) {
 	rg.mu.Unlock()
 }
 
-// SetRotation attaches the rotation hook + apply-add callback +
-// tick interval. Called once at construction time when the
-// policy's decide_route returned a non-zero
-// RotationIntervalSeconds. The actual rotation goroutine starts
-// via startOffServiceLoops; calling SetRotation after that point
-// is racy and unsupported.
-//
-// applyAdd is the router-side callback that dials one more aux
-// forward leg with the policy's ExcludeHops as the disjoint-
-// intermediate filter. It runs in the rotation goroutine's
-// own context so a slow setup-node dial doesn't block other
-// route groups' rotation. applyAddForward is the FORWARD-ONLY
-// analog (appendRouteAsymmetric addFwd=true/addRev=false), dialed
-// for a RotationAction.AddForwardLeg; nil disables forward widening.
+// SetRotation attaches the rotation hook, add callbacks and tick interval. Calling it
+// after startOffServiceLoops is racy. A nil applyAddForward disables forward widening.
 func (rg *RouteGroup) SetRotation(hook RotationHook, applyAdd, applyAddForward func(excludeHops []string), interval time.Duration) {
 	rg.mu.Lock()
 	rg.rotationHook = hook
 	rg.rotationApplyAdd = applyAdd
 	rg.rotationApplyAddForward = applyAddForward
 	rg.rotationInterval = interval
-	// A promoting rotation engine is wired: route new aux legs through the warm
-	// standby pool on add so the engine admits them one per tick, goodput-gated,
-	// instead of every dialed leg going hot at once. Propagate to the mux if it
-	// already exists; otherwise mux creation in handleHandshake applies it.
+	// With a promoting engine, new aux legs start in warm standby and are admitted one per
+	// tick. Set it on an existing mux, else handleHandshake applies it.
 	promoting := interval > 0 && hook != nil
 	rg.standbyNewLegs = promoting
 	if promoting && rg.mux != nil {
@@ -57,24 +41,15 @@ func (rg *RouteGroup) SetRotation(hook RotationHook, applyAdd, applyAddForward f
 		rg.mux.SetStandbyFillsFloor(true)
 	}
 	rg.mu.Unlock()
-	// Start the rotation goroutine now (startOffServiceLoops fired
-	// during initial setup before SetRotation was called, so the
-	// conditional in startOffServiceLoops saw zero values and didn't
-	// spawn this loop). Safe to call here because the loop checks
-	// the same close channels (rg.closed / rg.remoteClosed) that
-	// startOffServiceLoops' loops do — a Close() racing with
-	// SetRotation just terminates the loop immediately.
+	// startOffServiceLoops ran before SetRotation, so start the rotation loop here. It watches
+	// the same close channels, so a racing Close() just ends it.
 	if interval > 0 && hook != nil {
 		go rg.servicePacketLoop("rotation", interval, rg.rotationServiceFn, rg.rotateNow)
 	}
 }
 
-// SetSelfHeal wires the background degree-restoration callback for a
-// multiplexed route group. When a leg is pruned and the live degree drops
-// below target, the route group dials replacement aux legs (via applyAdd)
-// without blocking traffic — surviving legs carry the load meanwhile. target
-// is the requested mux degree (legs the group should maintain). A target of
-// 0 or 1 disables self-heal (a single-leg group has nothing to spread to).
+// SetSelfHeal sets the callback that redials aux legs when the live degree drops below
+// target. A target of 0 or 1 disables self-heal.
 func (rg *RouteGroup) SetSelfHeal(applyAdd func(excludeHops []string), target int) {
 	target = rg.selfHealDegree(target)
 	rg.mu.Lock()
@@ -83,10 +58,8 @@ func (rg *RouteGroup) SetSelfHeal(applyAdd func(excludeHops []string), target in
 	rg.mu.Unlock()
 }
 
-// selfHealDegree clamps a requested leg count to what this group may hold. A
-// standby tunnel holds one leg. An active tunnel of an app with its own standby
-// pool holds at most the adaptive active cap: the pool is its warm reserve, and
-// legs past the cap only add chains to the exit the adaptive tick never uses.
+// selfHealDegree clamps a leg count. A standby tunnel holds one leg, and an active tunnel
+// of an app with its own standby pool is capped at the adaptive active cap.
 func (rg *RouteGroup) selfHealDegree(target int) int {
 	if target > 1 && !rg.poolWideningAllowed() {
 		return 1
@@ -97,12 +70,8 @@ func (rg *RouteGroup) selfHealDegree(target int) int {
 	return target
 }
 
-// setSelfHealTarget updates ONLY the self-heal degree, leaving the applyAdd
-// callback in place. The rotation loop calls this each tick for an adaptive
-// group (see SelfHealTargeter) so a runtime mux retune — lowering the warm-
-// standby reserve or the active width over the mux-control RPC — re-caps the
-// live self-heal target instead of letting maybeSelfHeal keep re-dialing back
-// toward the (larger) dial-time value.
+// setSelfHealTarget updates only the self-heal degree. The rotation loop calls it each tick
+// so a runtime mux retune re-caps the target (see SelfHealTargeter).
 func (rg *RouteGroup) setSelfHealTarget(target int) {
 	target = rg.selfHealDegree(target)
 	rg.mu.Lock()
@@ -125,13 +94,8 @@ func (rg *RouteGroup) aliveLegCount() int {
 	return n
 }
 
-// signalRotate wakes the rotation loop to run its on_tick controller NOW, out of
-// band from the periodic interval — called on a leg death so drop-recovery
-// promotes a warm standby into the active set immediately instead of on the next
-// interval. Non-blocking (buffered-1 + default): a death during an in-progress
-// tick coalesces into a single extra run, and a nil channel (a route group built
-// without rotation) is a no-op. The selector's emergency standby fallback keeps
-// traffic flowing in the meantime; this restores a proper active set right after.
+// signalRotate runs the rotation on_tick now, after a leg death, so a standby is promoted
+// at once. Non-blocking, and a no-op without rotation.
 func (rg *RouteGroup) signalRotate() {
 	select {
 	case rg.rotateNow <- struct{}{}:
@@ -139,21 +103,8 @@ func (rg *RouteGroup) signalRotate() {
 	}
 }
 
-// maybeSelfHeal restores the multiplexed degree after a leg drop. If the live
-// leg count fell below target and no replacement is already in flight, it
-// dials replacement aux legs in the background until the degree is restored
-// (or a bounded number of attempts is exhausted, so a destination with no
-// remaining disjoint paths can't loop forever). Non-blocking: surviving legs
-// keep carrying traffic while replacements set up. healInFlight bounds this to
-// one concurrent heal so a flapping leg can't spawn a storm of setup dials.
-//
-// Must NOT be called while holding rg.mu.
-// healReplaceSoleLeg dials ONE replacement leg for a group whose sole active
-// route is black-holing (see the sole-leg reaping in legDataProgressServiceFn).
-// Unlike maybeSelfHeal it is NOT gated on target>1 — a --mux 1 client must be
-// able to escape a dead route — but it still adds only a single leg and is
-// bounded by healInFlight so a persistently-bad route can't spawn a dial storm.
-// Once the second leg is up the ordinary black-hole prune retires the dead one.
+// healReplaceSoleLeg dials one replacement for a black-holing sole route, even with
+// target 1. healInFlight bounds it, and the black-hole prune retires the old leg.
 func (rg *RouteGroup) healReplaceSoleLeg() {
 	rg.mu.Lock()
 	add := rg.selfHealAdd
@@ -171,13 +122,8 @@ func (rg *RouteGroup) healReplaceSoleLeg() {
 	add(nil) // one setup-node dial; appends one fresh leg on success
 }
 
-// topUpBelowTarget is the periodic retry behind maybeSelfHeal, run once per
-// leg-liveness tick. maybeSelfHeal fires only on a leg drop and settles after
-// selfHealNoProgressLimit fruitless adds, so a group whose replacement found no
-// path (the relays it could use had just dropped) stayed short a leg until the
-// next drop — measured in the browser visor as four minutes on one flaky leg
-// while autoconnect had long since brought fresh relays up. One add per tick,
-// never concurrent with a heal, keeps the retry from becoming a dial storm.
+// topUpBelowTarget retries one add per leg-liveness tick, never concurrent with a heal, so
+// a group that found no path earlier does not stay short until the next drop.
 func (rg *RouteGroup) topUpBelowTarget() {
 	rg.mu.Lock()
 	add := rg.selfHealAdd
@@ -208,10 +154,8 @@ func (rg *RouteGroup) maybeSelfHeal() {
 	add := rg.selfHealAdd
 	target := rg.selfHealTarget
 	rg.mu.Unlock()
-	// A STANDBY tunnel is single-leg by construction: widening one spends a
-	// second chain to the exit on a tunnel carrying nothing (pool_arbiter.go).
-	// The top-up is an ACTIVE-tunnel power; a group with no role at all is
-	// unaffected.
+	// A standby tunnel stays single-leg, since a second chain to the exit would carry nothing
+	// (pool_arbiter.go). A group with no role is unaffected.
 	if !rg.poolWideningAllowed() {
 		return
 	}
@@ -231,23 +175,8 @@ func (rg *RouteGroup) maybeSelfHeal() {
 	}
 	go func() {
 		defer rg.healInFlight.Store(false)
-		// Each add(nil) blocks ~one setup-node dial and, on success, appends one
-		// leg. Re-check the live count between attempts and stop as soon as the
-		// degree is restored or the group closes.
-		//
-		// NO-PROGRESS BACKOFF: with the standby pool uncapped (target ~513), the
-		// achievable degree is bounded by the destination's disjoint-intermediate
-		// set, which is usually far below target. Once the pool is filled to what
-		// the topology offers, every further add fails ("failure code 1: transport
-		// already in the group" / "setup-node dial: context deadline exceeded")
-		// and re-dialing target-more times would hammer the setup node for minutes
-		// (the observed storm). So compare the live count before/after each add:
-		// after selfHealNoProgressLimit consecutive adds that grow the degree by
-		// nothing, the disjoint set is exhausted for now — settle at the degree we
-		// have and stop. A later leg death (which frees an intermediate) or newly-
-		// online transports (which open fresh disjoint paths) re-trigger this and
-		// the pool grows again, so the target is never a hard cap — the fill just
-		// tracks the topology instead of storming past it.
+		// Add until the target is met, but stop after selfHealNoProgressLimit adds with no growth,
+		// since disjoint paths are exhausted and retries would hammer the setup node.
 		noProgress := 0
 		for attempt := 0; attempt < target+1; attempt++ {
 			before := rg.aliveLegCount()
@@ -277,17 +206,10 @@ func (rg *RouteGroup) maybeSelfHeal() {
 	}()
 }
 
-// snapshotLegs builds a []LegInfo from the current rg.legs. Caller
-// must hold rg.mu. Used by the leg-change fire path to give the
-// policy script a snapshot it can iterate.
+// snapshotLegs builds []LegInfo from rg.legs for the policy script. Caller holds rg.mu.
 func (rg *RouteGroup) snapshotLegs() []LegInfo {
-	// Intermediate-PK chain shared by all legs of this route group:
-	// the forward path's hop To-PKs minus the final destination. The
-	// primary leg (index 0) reflects the originally-calculated path;
-	// aux legs added by rotation use disjoint intermediates of their
-	// own, but the route group only records the primary forwardHops,
-	// so this is a best-effort hint the policy can use to build an
-	// ExcludeHops set. Empty for a direct (0-intermediate) route.
+	// Intermediates of the primary forward path, a best-effort ExcludeHops hint since aux legs'
+	// hops are not recorded. Empty for a direct route.
 	var sharedHops []string
 	if len(rg.forwardHops) > 1 {
 		sharedHops = make([]string, 0, len(rg.forwardHops)-1)
@@ -296,11 +218,8 @@ func (rg *RouteGroup) snapshotLegs() []LegInfo {
 		}
 	}
 
-	// The unidirectional flip state is a per-GROUP property (same for every leg);
-	// snapshot it once. It tells the download-sizing controller which leg class
-	// (direct vs multihop) currently carries the download, since a leg's send-side
-	// direction is an assignment the flip controller can swap. Zero (false) for a
-	// non-directional group.
+	// The flip state is per group. It says whether direct or multihop legs carry the download,
+	// since the flip controller can swap them. False for non-directional groups.
 	var flipped bool
 	if rg.mux != nil {
 		_, flipped = rg.mux.dirState()
@@ -314,10 +233,7 @@ func (rg *RouteGroup) snapshotLegs() []LegInfo {
 			l.Kind = string(tp.Entry.Type)
 			l.TransportID = tp.Entry.ID.String()
 			l.Alive = !tp.Closed()
-			// Prefer the measured END-TO-END per-leg latency (whole route) over
-			// the first-hop transport RTT — it is the leg-quality signal the
-			// policy's slowest-leg eviction should judge. Falls back to the
-			// transport RTT until the first liveness pong lands.
+			// Prefer end-to-end latency for eviction, falling back to transport RTT until the first pong.
 			if e2e := rg.legEndToEndLatencyMs(tp.Entry.ID); e2e > 0 {
 				l.LatencyMs = int(e2e)
 			} else if stats := tp.GetLatencyStats(); stats.Avg > 0 {
@@ -330,10 +246,8 @@ func (rg *RouteGroup) snapshotLegs() []LegInfo {
 			if rg.mux != nil {
 				l.Retransmits = rg.mux.retransmitsAt(i)
 				l.Standby = rg.mux.isLegStandby(i)
-				// Directional groups only: true for the forward-only DIRECT (1-hop)
-				// leg, false for the multihop reverse/download legs. Always false for
-				// a non-directional (symmetric) mux (dstPK/srcPK stay zero), so the
-				// reverse-active floor is a no-op there.
+				// True only for the direct 1-hop leg of a directional group. Always false for symmetric
+				// mux, so the reverse-active floor does nothing there.
 				l.Direct = rg.mux.legIsDirectTp(tp)
 				l.Flipped = flipped
 			}
@@ -341,9 +255,8 @@ func (rg *RouteGroup) snapshotLegs() []LegInfo {
 		}
 		legs = append(legs, l)
 	}
-	// Prune per-leg latency EWMA entries for transports no longer in the group
-	// (rotation retires transport IDs that never return), keeping the map
-	// bounded to the live legs. Caller holds rg.mu; rg.mu → legLivenessMu order.
+	// Drop latency EWMA entries for departed transports to bound the map. Caller holds rg.mu,
+	// and the lock order is rg.mu then legLivenessMu.
 	rg.legLivenessMu.Lock()
 	if len(rg.legE2ELatency) > len(rg.legs) {
 		live := make(map[uuid.UUID]struct{}, len(rg.legs))
@@ -365,23 +278,16 @@ func (rg *RouteGroup) snapshotLegs() []LegInfo {
 	return legs
 }
 
-// legEndToEndLatencyMs returns the EWMA-smoothed end-to-end round-trip latency
-// for the leg on transport tpID (0 if none measured yet). Takes legLivenessMu;
-// callers may hold rg.mu (the rg.mu → legLivenessMu order is respected).
+// legEndToEndLatencyMs returns the leg's EWMA end-to-end RTT in ms, 0 if none yet.
+// It takes legLivenessMu, so rg.mu may be held.
 func (rg *RouteGroup) legEndToEndLatencyMs(tpID uuid.UUID) float64 {
 	rg.legLivenessMu.Lock()
 	defer rg.legLivenessMu.Unlock()
 	return rg.legE2ELatency[tpID]
 }
 
-// legBandLatencyMs is the latency the latency-band logic reads for a leg: the
-// measured end-to-end EWMA when available, else the first-hop transport RTT as a
-// fallback (the SAME preference the mux-info/visor-state build uses, see the
-// LegInfo.LatencyMs assignment). Without the fallback, enforceLatencyBand read a
-// raw legE2ELatency of 0 for any leg whose liveness pong had not yet landed (aux
-// legs frequently) — so it dropped below bandMinLegs and never parked an
-// out-of-band leg, even though visor-state showed a populated latency via the
-// fallback. Returns 0 only when neither signal exists (leave the leg untouched).
+// legBandLatencyMs returns the end-to-end EWMA, else first-hop RTT, else 0, so legs without
+// a pong still count toward bandMinLegs.
 func (rg *RouteGroup) legBandLatencyMs(tp *transport.ManagedTransport) float64 {
 	if tp == nil {
 		return 0
@@ -395,18 +301,8 @@ func (rg *RouteGroup) legBandLatencyMs(tp *transport.ManagedTransport) float64 {
 	return 0
 }
 
-// legBandMinLatencyMs is the LOAD-ROBUST latency the latency band judges a leg
-// on: the minimum raw end-to-end sample over the last legRTTMinWindow. It
-// returns windowed=true only when the window actually holds a sample; otherwise
-// it falls back to legBandLatencyMs (the EWMA, else the first-hop RTT) so a leg
-// whose pongs have not landed yet is treated exactly as before.
-//
-// Queuing delay only ever ADDS to a path's latency, so the window minimum is the
-// leg's real latency with the load stripped out. The latest sample is not: on a
-// busy leg the in-band pong queues behind bulk data and reads 37 → 136 → 771 →
-// 955 → 435 ms within one transfer (measured live 2026-09-16), which put the leg
-// out of band and back in on alternate ticks — and with the 30s minimum park
-// hold (#4968) that is a park/promote every 30s for the whole transfer.
+// legBandMinLatencyMs returns the min sample over legRTTMinWindow, which excludes queuing
+// delay. With no sample it falls back to legBandLatencyMs and windowed is false.
 func (rg *RouteGroup) legBandMinLatencyMs(tp *transport.ManagedTransport) (ms float64, windowed bool) {
 	if tp == nil {
 		return 0, false
@@ -420,9 +316,7 @@ func (rg *RouteGroup) legBandMinLatencyMs(tp *transport.ManagedTransport) (ms fl
 	return rg.legBandLatencyMs(tp), false
 }
 
-// bandStatLabel renders the statistic a band decision was taken on, for the leg
-// event's reason string — so an operator reading the event can tell a park taken
-// on a windowed minimum from one taken on the fallback single sample.
+// bandStatLabel names the statistic a band decision used, for the leg event's reason.
 func bandStatLabel(ms float64, windowed bool) string {
 	if windowed {
 		return fmt.Sprintf("min-RTT %.0f ms over %s", ms, legRTTMinWindow)
@@ -430,13 +324,8 @@ func bandStatLabel(ms float64, windowed bool) string {
 	return fmt.Sprintf("%.0f ms", ms)
 }
 
-// fireLegChange calls the policy's OnLegChange hook (if any) and
-// applies the returned DistributionConfig. Must NOT be called
-// while holding rg.mu — applyDistribution acquires it.
-//
-// Called from leg-mutation paths: appendForwardLeg, appendRules
-// (added events), and the leg-prune path inside the read loop
-// (dropped events).
+// fireLegChange calls the OnLegChange hook and applies its DistributionConfig. Must not be
+// called holding rg.mu, since applyDistribution takes it.
 func (rg *RouteGroup) fireLegChange(event string, legIdx int) {
 	hook := rg.legChangeHook
 	info := rg.legChangeInfo
@@ -461,25 +350,15 @@ func (rg *RouteGroup) fireLegChange(event string, legIdx int) {
 	rg.applyDistribution(cfg)
 }
 
-// applyDistribution configures the route group's transport
-// selector from a DistributionConfig (typically supplied by a
-// routing-policy script via DialAdjustment.Distribution). No-op
-// when mux is unset or Mode is DistributionUnset.
-//
-// Idempotent — calling with the same config is cheap. Called
-// after establishMuxRoutes so the distribution applies to every
-// leg, including ones added by the mux loop.
+// applyDistribution sets the transport selector from a DistributionConfig. No-op without a
+// mux or if Mode is DistributionUnset, and idempotent.
 func (rg *RouteGroup) applyDistribution(cfg DistributionConfig) {
 	if cfg.Mode == DistributionUnset {
 		return
 	}
 	if rg.mux == nil || rg.mux.tpSelector == nil {
-		// Policy asked for a distribution but the route group is
-		// single-leg (peer didn't negotiate CapMux, or mux loop
-		// failed). Distribution is meaningless without multiple
-		// legs; log at debug so operators can correlate "I set
-		// a distribution and nothing happened" with the actual
-		// reason.
+		// A distribution means nothing on a single leg (no CapMux or failed mux loop). Log it so
+		// operators can find the reason.
 		if rg.logger != nil {
 			rg.logger.
 				WithField("distribution", cfg.Mode.String()).
@@ -492,12 +371,8 @@ func (rg *RouteGroup) applyDistribution(cfg DistributionConfig) {
 	case DistributionRoundRobin:
 		wm = WeightModeEqual
 	case DistributionAuto:
-		// "auto" now resolves to ECF (completion-aware) rather than the old
-		// latency-weighted schedule: latency-weighting over-assigns a low-latency
-		// but low-bandwidth leg, which lags and stalls the no-skip reorder
-		// frontier, collapsing the mux below single-leg rate. ECF only spills once
-		// the fast leg is saturated, so multi-leg is >= single-leg and aggregates
-		// as the fast leg fills. WeightModeAuto remains available for explicit use.
+		// "auto" means ECF. Latency weighting over-fills a low-bandwidth leg and stalls the no-skip
+		// reorder frontier. WeightModeAuto is still available explicitly.
 		wm = WeightModeECF
 	case DistributionWeighted:
 		wm = WeightModeExplicit
@@ -528,11 +403,7 @@ func (rg *RouteGroup) applyDistribution(cfg DistributionConfig) {
 	rg.mux.tpSelector.Rebuild(rg.legs)
 	legs := len(rg.legs)
 	rg.mu.Unlock()
-	// Weighted mode silently substitutes weight=1 for missing
-	// entries when len(weights) < legs and ignores trailing
-	// weights when len(weights) > legs. Surface the mismatch
-	// at warn so operators can correlate "my schedule isn't
-	// what I asked for" with a script/leg-count discrepancy.
+	// Weighted mode pads missing weights with 1 and ignores extras, so warn on a mismatch.
 	if rg.logger != nil && cfg.Mode == DistributionWeighted && len(cfg.Weights) != legs {
 		rg.logger.
 			WithField("weights_len", len(cfg.Weights)).
@@ -554,19 +425,8 @@ func (rg *RouteGroup) applyDistribution(cfg DistributionConfig) {
 	}
 }
 
-// nextTransport selects the next transport/rule pair. When mux is enabled and
-// multiple transports exist, uses latency-weighted selection. Falls back to
-// round-robin when latency data is unavailable, and to index 0 for single
-// transport (legacy behavior).
-//
-// payload is the upcoming packet's payload bytes (or nil for
-// control / retx paths). Used by payload-inspecting modes
-// (size-threshold, sticky:5tuple, latency-adaptive,
-// dscp-priority); other modes ignore it.
-//
-// Returns the picked leg's mux record, nil without a mux, so the caller can
-// credit the leg after the write even if its index has changed by then.
-// NOTE: not thread-safe, caller must hold rg.mu.
+// nextTransport picks a transport and rule (payload nil for control or retx) and returns
+// the leg's mux record, nil without mux. Not thread-safe, caller holds rg.mu.
 func (rg *RouteGroup) nextTransport(payload []byte) (*transport.ManagedTransport, routing.Rule, *muxLeg, error) {
 	if len(rg.legs) == 0 {
 		return nil, nil, nil, ErrNoTransports
@@ -595,17 +455,8 @@ func (rg *RouteGroup) muxLegLocked(idx int) *muxLeg {
 	return rg.mux.legAt(idx)
 }
 
-// nextFastestTransport is nextTransport's retransmit-path variant: it routes to
-// the lowest-latency live leg (see routeMux.selectFastestTransport) so a
-// head-of-line-blocking gap is healed on a fast leg, not re-sent down the slow
-// leg that stalled it. Single-leg groups behave identically to nextTransport.
-//
-// The one exception is a FORWARD-confined direction: its retransmits go back on
-// the confined leg, like its data. A retransmit that leaves on another leg is
-// the same split the confinement exists to stop — it puts the very sequence the
-// peer's no-skip frontier is waiting on behind a different leg's queue, and it
-// is why rows that looked confined on the data path still showed a fifth of
-// their bytes on the wrong leg.
+// nextFastestTransport picks the lowest-latency live leg for retransmits. A forward-confined
+// direction retransmits on its confined leg, or the peer's no-skip frontier waits.
 func (rg *RouteGroup) nextFastestTransport() (*transport.ManagedTransport, routing.Rule, *muxLeg, error) {
 	if len(rg.legs) == 0 {
 		return nil, nil, nil, ErrNoTransports
@@ -648,10 +499,8 @@ func (rg *RouteGroup) nextRetxTransport(avoid uuid.UUID) (*transport.ManagedTran
 	return tp, rule, rg.mux.legAt(idx), err
 }
 
-// nextRetxTransportUntried picks the leg for a resend of a sequence already
-// sent on the transports in tried (the latest last). It prefers a ready leg
-// the sequence has not been on. untried is false once every ready leg has
-// been tried, and the pick then only avoids the latest send. Caller holds rg.mu.
+// nextRetxTransportUntried prefers a ready leg not in tried (latest last). If all were
+// tried, untried is false and it avoids only the latest. Caller holds rg.mu.
 func (rg *RouteGroup) nextRetxTransportUntried(tried []uuid.UUID) (tp *transport.ManagedTransport, rule routing.Rule, leg *muxLeg, untried bool, err error) {
 	if len(tried) > 1 && rg.mux != nil && len(rg.legs) > 2 {
 		if directional, _, _, _ := rg.mux.dirConfig(); !directional || !rg.mux.forwardSender() {
@@ -668,16 +517,8 @@ func (rg *RouteGroup) nextRetxTransportUntried(tried []uuid.UUID) (tp *transport
 	return tp, rule, leg, len(tried) <= 1, err
 }
 
-// dropLegs removes the legs on the given transports from this group and fires
-// OnLegChange. It never drops the last alive leg.
-//
-// The transport is left open: other route groups may ride it, and closing
-// it would prune or close them too. The peer is told with CloseLegRetired so
-// it stops sending on the leg. A peer without CapLegState predates that
-// signal and would close the whole group, so for it the transport is closed.
-//
-// The caller names legs by transport ID, so a leg pruned since the decision
-// is skipped and no other leg is dropped in its place.
+// dropLegs removes legs by transport ID, never the last one, sending CloseLegRetired and
+// keeping the shared transport open. It closes it for peers without CapLegState.
 func (rg *RouteGroup) dropLegs(want []uuid.UUID) {
 	const reason = "policy rotation: on_tick asked to drop this leg"
 	rg.mu.Lock()
@@ -740,40 +581,14 @@ func (rg *RouteGroup) retireLegOnPeer(tp *transport.ManagedTransport, fwd routin
 	}()
 }
 
-// selectDataStalledLegs picks the ACTIVE legs to fast-prune: while the receiver
-// is stuck on a reorder gap (gapStuck) and the group as a whole is moving data,
-// any active leg delivering less than 1/16 of the FASTEST active leg's bytes is
-// black-holing its share (dropped to a trickle) rather than merely being a
-// slower path — the fragile (e.g. webrtc-under-load) leg that taxes the whole
-// mux via SACK retransmits. It never selects so many that fewer than one active
-// leg would remain. Pure (no rg state / locks) so it is unit-tested directly.
-// soleLegBlackHoled reports whether a group's ONLY active leg is a data
-// black-hole: a request was sent (cumulative sent past the floor) but no payload
-// ever came back (cumulative unique payload delivered is zero). Pure so it is
-// unit-tested directly; the caller applies the consecutive-interval hysteresis
-// and the dial.
+// soleLegBlackHoled reports a sole active leg that sent past the floor but got no payload
+// back. The caller applies the hysteresis and the dial.
 func soleLegBlackHoled(activeCnt int, sent, payload uint64) bool {
 	return activeCnt == 1 && sent > uint64(routersettings.LegSoleBlackHoleSentFloor.Bytes()) && payload == 0 //nolint:gosec
 }
 
-// stalledLegAction decides what happens to data-stalled legs.
-//
-// An IDLE leg is not a STALLED leg. This detector runs on the RECEIVE side and
-// judges a leg by the payload IT delivered, but the receiver does not choose
-// which leg carries what — the PEER does. A leg the peer simply did not stripe
-// onto reads exactly like a leg that swallowed its share, and the ONE signal
-// that separates them is the reorder frontier: a leg that dropped assigned
-// sequences leaves a gap the receiver is stuck on. So a PARK requires gapStuck.
-// Without a gap the group is losing nothing and a park is pure damage — it
-// mirrors to the peer over CapLegState and the peer's own resync then keeps the
-// leg out of the set for the traffic that follows.
-//
-// With the frontier STUCK the pre-existing behavior stands: park rather than
-// remove, because removing a leg the receiver is HoL-blocked behind orphans its
-// in-flight sequences (the retransmits land on a torn-down rule) and turns a
-// transient stall into a permanent wedge. Removal stays reserved for a genuine
-// goodput black-hole caught in ADAPTIVE mode with a HEALTHY frontier, where
-// there is no critical in-flight to orphan and churning the leg is the intent.
+// stalledLegAction parks only when gapStuck, since an idle leg looks stalled. It removes
+// only in adaptive mode with a healthy frontier, so no in-flight data is orphaned.
 func stalledLegAction(manual, gapStuck bool) legStallAction {
 	switch {
 	case gapStuck:
@@ -809,14 +624,8 @@ func selectDataStalledLegsWith(kn *routersettings.View, legs []legRecvDelta, gap
 	if agg == 0 || active < 2 || top == 0 {
 		return nil
 	}
-	// Pick the laggard threshold by how the group is doing:
-	//   - Frontier STUCK: the receiver is stalled on a missing seq, so shed any
-	//     leg well below the leader (< top/16) to recover the survivors' rate.
-	//   - Frontier HEALTHY: only shed a PURE goodput black-hole — a leg delivering
-	//     < 1/64 of a clearly-moving leader. It is dead weight (normal latency, so
-	//     the band demotion misses it) that still draws its round-robin share under
-	//     an even spread and burns retransmits; drop it without waiting for a full
-	//     stall. Gated on a substantial leader so top/64 is a real floor.
+	// With a stuck frontier, shed legs below top/16. With a healthy one, shed only below
+	// top/64 of a clearly moving leader, a pure black hole.
 	var threshold uint64
 	if gapStuck {
 		threshold = top / 16
@@ -840,20 +649,8 @@ func selectDataStalledLegsWith(kn *routersettings.View, legs []legRecvDelta, gap
 	return dead
 }
 
-// fastClusterAnchor returns the anchor latency of the FAST cluster in a sorted
-// (ascending) latency slice: the fastest latency whose band window
-// [anchor, demoteRatio*anchor] contains the most legs. The active stripe set is
-// held within [anchor, demoteRatio*anchor].
-//
-// Why not the median: with a small, slow-skewed active set (e.g. 185, 257, 456,
-// 809 ms) the median lands HIGH (456), so the slow legs look "in band" (<2x the
-// median) while the genuinely-fast 185 ms leg looks like the outlier — the band
-// then keeps the slow legs and HoL-throttles the aggregate BELOW a single fast
-// leg (the measured A1 failure). Anchoring on the fast cluster keeps {185, 257}
-// active and parks {456, 809}. Isolated LAN short-circuit artifacts (a 2 ms leg
-// beside a 250 ms cluster) are already kept out of the active set at mux-set time
-// (#4253); the fastest-window-on-tie rule here is chosen for the slow-skew case,
-// so a lone artifact anchors a 1-leg window and loses to the real cluster.
+// fastClusterAnchor returns the latency whose [anchor, demoteRatio*anchor] window holds the
+// most legs, fastest on ties. A median would favor slow-skewed sets.
 func fastClusterAnchor(known []float64, demoteRatio float64) float64 {
 	anchor, bestCount := 0.0, -1
 	for _, a := range known {
@@ -873,18 +670,8 @@ func fastClusterAnchor(known []float64, demoteRatio float64) float64 {
 	return anchor
 }
 
-// partitionLatencyBand decides which legs to demote to / promote from warm
-// standby so the ACTIVE stripe set stays within a tight latency band anchored on
-// the FAST cluster (see fastClusterAnchor). Striping across latency-disparate
-// legs opens a reorder gap the size of the difference (a 2ms LAN short-circuit
-// beside a 300ms route), HoL-capping or stalling the no-skip reorder buffer — the
-// multi-leg collapse. A leg outside [anchor, demoteRatio*anchor] — too slow
-// (high-side stall) OR faster than the fast cluster's floor (a LAN short-circuit
-// artifact) — is demoted to warm standby in every mode. Only re-PROMOTION stays
-// gated to manualMode: in adaptive mode the tick owns re-admission and its
-// 512-deep warm pool must not be dumped into the active set (demotion to standby
-// never dumps the pool, so it is safe to run always). Pure (no locks / rg state)
-// so it is unit-tested directly. Never demotes the primary or the last active leg.
+// partitionLatencyBand picks legs to demote outside the fast-cluster band, in all modes,
+// and promotes only in manualMode. Never demotes the primary or last active leg.
 func partitionLatencyBand(legs []bandLeg, manualMode, tight bool) (demote, promote []int) {
 	return partitionLatencyBandWith(nil, legs, manualMode, tight)
 }
@@ -913,20 +700,8 @@ func partitionLatencyBandWith(kn *routersettings.View, legs []bandLeg, manualMod
 	demoteHi := demoteRatio * anchor // slower than this → high-side stall demote
 	admitHi := admitRatio * anchor   // re-admit only within this tighter band
 
-	// GOODPUT GATE (BBR/bufferbloat): the leg latency above is measured by an
-	// IN-BAND liveness pong that shares the leg's FIFO send queue with bulk data,
-	// so UNDER LOAD it reads base_RTT + self-inflicted queuing delay — the BUSIEST
-	// leg reads the HIGHEST latency. Demoting an ACTIVE leg on that would shed the
-	// best-utilized leg. So an active leg is demoted on latency ONLY IF it is also
-	// LOW-goodput: a leg delivering its share is working (its high latency is its
-	// own queue), keep it; a leg out-of-band AND barely delivering is genuinely
-	// bad (idle-slow route, or HoL-stalling the frontier), park it. maxDelta is the
-	// best active leg's recent delivered bytes; the gate self-disables when the
-	// group is IDLE (maxDelta==0) — there the pong isn't queued behind data, so
-	// latency is meaningful and the plain latency band applies. This also makes the
-	// gate starvation-safe (BBR's application-limited rule): a leg the scheduler
-	// starved reads LOW idle latency (good route, idle), so it is in-band and never
-	// a demote candidate to begin with.
+	// Demote a slow active leg only if it also delivers little, since bulk data queues ahead of
+	// the pong. The gate is off when idle (maxDelta==0).
 	var maxDelta uint64
 	for _, l := range legs {
 		if !l.standby && l.recvDelta > maxDelta {
@@ -961,23 +736,8 @@ func partitionLatencyBandWith(kn *routersettings.View, legs []bandLeg, manualMod
 	return demote, promote
 }
 
-// pickPrimaryReelection decides whether the PRIMARY slot (leg 0) should be
-// re-elected onto a healthier leg. The primary is the always-ready, always-
-// selectable anchor, so it is exempt from band demotion (partitionLatencyBand
-// never demotes it) — but that means a primary that is itself a gross latency
-// outlier (a 2ms LAN short-circuit artifact, or a self-healed 14000ms leg that
-// landed at index 0) permanently anchors the active set off-band and wastes an
-// active slot. This picker names a replacement so the primary can CHANGE
-// dynamically instead of being protected in place: when leg 0 is outside the
-// fast-cluster band [anchor, demoteRatio*anchor] AND a non-primary ACTIVE leg
-// sits inside it, it returns that leg's index — the lowest-latency in-band active
-// candidate, which becomes the new primary via a make-before-break swap
-// (reelectPrimary). It returns ok=false unless a replacement exists, so the group
-// never gives up its anchor without one. Anchoring on the fast cluster (not the
-// median) matters here too: a slow-skewed set inflates the median so a genuinely-
-// fast primary looks in-band, or a slow primary looks in-band — the fast-cluster
-// anchor names the real fast leg to promote into the primary slot. Pure (no locks
-// / rg state) so it is unit-tested directly.
+// pickPrimaryReelection names the fastest in-band active leg to replace an out-of-band
+// primary (else ok=false), anchored on the fast cluster, not the median.
 func pickPrimaryReelection(legs []bandLeg, tight bool) (newPrimaryIdx int, ok bool) {
 	return pickPrimaryReelectionWith(nil, legs, tight)
 }
@@ -1032,16 +792,8 @@ func pickPrimaryReelectionWith(kn *routersettings.View, legs []bandLeg, tight bo
 	return bestIdx, true
 }
 
-// reelectPrimary swaps the leg at newIdx into the primary slot (index 0),
-// make-before-break: the parallel legs entries and the mux's per-leg
-// counters/readiness/standby markers are exchanged in lockstep so each rule and
-// counter stays attached to its own transport, and the route group — with the
-// noise/yamux session riding it — is never torn down. The chosen leg is already
-// active and carrying (pickPrimaryReelection selects only from the ready, in-band
-// active set), so index 0 has a live send leg the instant the swap returns and
-// the byte stream continues uninterrupted. The displaced old primary lands at
-// newIdx as an ordinary (now demotable) leg, to be parked by the band pass if it
-// is out of band. Caller must NOT hold rg.mu.
+// reelectPrimary swaps the leg at newIdx into slot 0 with its mux state, without tearing
+// down the session. Caller must not hold rg.mu.
 func (rg *RouteGroup) reelectPrimary(id uuid.UUID) {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
@@ -1062,35 +814,8 @@ func (rg *RouteGroup) reelectPrimary(id uuid.UUID) {
 		MuxByAdaptive, 0, len(rg.legs), rg.legs[0].tp, rg.legHopsLocked(tpEntryID(rg.legs[0].tp)))
 }
 
-// enforceBottleneckGroups detects SHARED-BOTTLENECK groups among the mux legs
-// from each leg's OWD-variation statistics (RFC 8382; see bottleneck.go), pushes
-// the grouping to the mux (so rebuildWeights counts each bottleneck as ONE unit
-// of capacity instead of N independent competing pipes), and parks redundant
-// co-bottlenecked ACTIVE legs to warm standby (admission prefers legs from
-// DISTINCT groups). Reuses samples already collected — the leg-liveness pong and
-// every SACK's per-leg send→ack delay (foldLegDelaySample) — so no new probe
-// traffic, and while data flows the windows fill in about a second rather than
-// the ~110s the pong cadence alone took to clear sbdMinSamples, which is most of
-// a transfer spent striping across a pipe that is not there. Runs on the
-// data-progress cadence (5s), just before the weight
-// rebuild and the latency band; the caller rebuilds the weights immediately after
-// so the parks and grouping take effect the same tick. Never parks the primary or
-// below one active leg per group (pickBottleneckDemotions guarantees this).
-//
-// This is the general-case complement to the same-LAN structural reject (#4253):
-// that check only catches a co-located INTERMEDIATE at leg-creation time; this
-// catches two disjoint routes that funnel through the same uplink, at runtime,
-// from their shared delay-variation signature.
-// foldLegDelaySample folds one per-SACK send→ack delay sample (ms) for one leg
-// into that leg's shared-bottleneck window — the same window, and the same
-// statistics, the liveness pong feeds (see bottleneck.go). It is the mux's
-// onLegDelaySample hook, already rate-limited there to one sample per leg per
-// SBDSampleInterval, so a bulk transfer's SACK rate cannot swamp the window.
-//
-// Both sources measure a round trip over the leg with its queueing included,
-// which is the delay VARIATION signature RFC 8382 clusters on; what the SACK
-// source adds is cadence. A leg with no window yet gets one, exactly as the pong
-// path does, so a leg that only ever carries data is grouped too.
+// foldLegDelaySample adds a SACK send-to-ack delay (ms) to the leg's shared-bottleneck
+// window (RFC 8382, bottleneck.go). The mux rate-limits it to one per SBDSampleInterval.
 func (rg *RouteGroup) foldLegDelaySample(tpID uuid.UUID, ms float64) {
 	if tpID == uuid.Nil || ms <= 0 || rg.isClosed() {
 		return
@@ -1129,18 +854,12 @@ func (rg *RouteGroup) enforceBottleneckGroups(recvDeltas map[uuid.UUID]uint64) {
 	}
 	rg.mu.Unlock()
 
-	// The evidence rate is measured on the SEND path — SACK-acknowledged bytes per
-	// tick — because that is the side the detector's delay samples come from. The
-	// recv-side deltas are the opposite end of a transfer: on a download the exit
-	// SENDS every byte and receives almost none, so judging its rulings by what it
-	// received read as an idle group through the whole 50 MB row, and the local end
-	// (which receives everything and sends almost nothing) would have ruled on
-	// samples it never took. Same quantity, same side, or no ruling.
+	// Use send-side SACKed bytes, as the delay samples come from that side. On a download the
+	// receive side would rule on samples it never took.
 	sendRate := sbdAggRate(rg.sbdSendDeltas(tpsCopy))
 
-	// Read the verdict on any park this controller is still holding as a TRIAL
-	// BEFORE ruling again: a leg the goodput evidence vindicates is back in the
-	// active set, and its pair exempt, by the time this tick's grouping runs.
+	// Judge any park still on trial before ruling again, so a vindicated leg is back and its
+	// pair exempt for this tick.
 	rg.evaluateSBDTrials(sendRate, tpsCopy)
 
 	if len(tpsCopy) < 2 {
@@ -1148,14 +867,8 @@ func (rg *RouteGroup) enforceBottleneckGroups(recvDeltas map[uuid.UUID]uint64) {
 		return
 	}
 
-	// NO TRAFFIC, NO RULING — and, since the grouping is itself a weight decision
-	// (see below), no grouping either. A shared bottleneck is a statement about a
-	// queue two legs are both waiting in, and an idle group has no queue: its legs
-	// co-vary only because neither is loaded. The floor is read HERE, before any
-	// correlation work, so a tick that carried nothing produces no clustering, no
-	// weight change and no event — the T2xL2 compose set recorded 118 sbd_ruling
-	// events in 670 s, one of them on a send path delivering 6 B/s against a
-	// 65536 B/s floor, because the floor used to gate only the demotion.
+	// No traffic means no queue, so no ruling and no grouping. The floor is checked first
+	// because grouping itself changes weights.
 	floor := float64(SBDMinEvidenceRate())
 	if sendRate < floor {
 		rg.mux.SetLegGroups(nil)
@@ -1175,9 +888,7 @@ func (rg *RouteGroup) enforceBottleneckGroups(recvDeltas map[uuid.UUID]uint64) {
 	}
 	rg.legLivenessMu.Unlock()
 
-	// Pairs a failed park trial already proved independent are vetoed out of the
-	// clustering for their backoff window, so the detector cannot re-park a leg
-	// the measurement just paid for.
+	// Veto pairs a failed park trial proved independent, for their backoff window.
 	groups := groupLegsBySBDExcept(stats, func(i, j int) bool {
 		if tpsCopy[i] == nil || tpsCopy[j] == nil {
 			return false
@@ -1185,15 +896,8 @@ func (rg *RouteGroup) enforceBottleneckGroups(recvDeltas map[uuid.UUID]uint64) {
 		return rg.sbdSuppressed(tpsCopy[i].Entry.ID, tpsCopy[j].Entry.ID)
 	})
 
-	// THE GROUPING IS A DE-FACTO PARK, so it goes to the mux only when demotion is
-	// on. rebuildWeights (route_mux.go) gives the group's AGGREGATE throughput to
-	// one representative leg and ZERO send weight to every other member, which
-	// takes a leg's traffic away exactly as setLegStandby would — without a park
-	// event, without a trial, and without anything that could undo it. That is how
-	// the T2xL2 compose set reached upload shares of 49175:100%,49176:0% with
-	// sbd_demote OFF: 2 tunnels x 2 legs became 2 x 1 and the set collapsed
-	// (uploads x0.06-0.12). With demotion off the detector is purely
-	// OBSERVATIONAL: it records the ruling and changes nothing.
+	// Grouping gives all weight to one leg per group, which is in effect a park, so send it to
+	// the mux only when demotion is on.
 	if SBDDemote() {
 		rg.setLegGroupsFor(shown, groups)
 	} else {
@@ -1223,13 +927,8 @@ func (rg *RouteGroup) enforceBottleneckGroups(recvDeltas map[uuid.UUID]uint64) {
 		return
 	}
 
-	// DEMOTION IS OFF BY DEFAULT (sbdDemoteDefault): the ruling is recorded, with
-	// the numbers behind it, and NOTHING else happens — no leg is taken away and,
-	// per the SetLegGroups branch above, no weight moves. The record is rate
-	// limited to one ruling per leg PAIR per SBDBackoff window: the detector rules
-	// on every 5 s tick of a transfer, and an unlimited record is 118 identical
-	// events in 670 s (the T2xL2 compose set) rather than a diagnosis.
-	// Turning demotion on is `route settings --sbd-demote true` on BOTH ends.
+	// Demotion is off by default, so only record, once per leg pair per SBDBackoff window.
+	// Enable with `route settings --sbd-demote true` on both ends.
 	if !SBDDemote() {
 		for _, idx := range demote {
 			var tp *transport.ManagedTransport
@@ -1247,15 +946,8 @@ func (rg *RouteGroup) enforceBottleneckGroups(recvDeltas map[uuid.UUID]uint64) {
 		return
 	}
 
-	// The evidence floor was cleared at the top of this tick (nothing below it gets
-	// this far), so the park below is always decided on a group that was actually
-	// carrying sbdMinEvidenceRate. That is what makes it arbitrable: a park decided
-	// at idle compares against a pre-park rate of zero, which can never fall, and
-	// stands for the whole transfer — the measured defect in
-	// bench/2026-09-16/0251e5da4-smoke/mux-legs-2, where parks at 01:06:30.615 and
-	// 01:06:35.615 landed before row 1 moved a byte and all 15 rows after them ran
-	// single-leg at x0.81 (50 MB) and x0.68 (10 MB) against the paired reference,
-	// where the same route pair with parking off gave x1.13.
+	// The evidence floor was met above, so this park is judged against a real pre-park rate.
+	// A park decided at idle could never be reverted.
 	for _, shownIdx := range demote {
 		id := shown[shownIdx]
 		idx, tp, ok := rg.setLegStandbyByID(id, true)
@@ -1276,16 +968,8 @@ func (rg *RouteGroup) enforceBottleneckGroups(recvDeltas map[uuid.UUID]uint64) {
 	}
 }
 
-// enforceLatencyBand keeps the mux's active stripe set within a tight latency
-// band (see partitionLatencyBand). Runs on the data-progress cadence so it holds
-// even in a manual (non-adaptive) preset, where nothing else manages the active
-// set. Reads each leg's MINIMUM end-to-end latency over the last
-// legRTTMinWindow (legBandMinLatencyMs — the latest sample is queue-inflated
-// under load and made this controller flap), decides demotions/promotions,
-// and applies them via the mux's send-side standby marker — a demoted leg gets
-// zero scheduler weight and is never striped, so it can no longer open a reorder
-// gap, while its rules stay installed (a warm standby, promotable again if it
-// returns to the band).
+// enforceLatencyBand demotes or promotes legs by their min end-to-end latency. A demoted
+// leg gets no send weight but keeps its rules as a warm standby.
 func (rg *RouteGroup) enforceLatencyBand(recvDeltas map[uuid.UUID]uint64) {
 	if rg.isClosed() || rg.mux == nil {
 		return
@@ -1295,22 +979,14 @@ func (rg *RouteGroup) enforceLatencyBand(recvDeltas map[uuid.UUID]uint64) {
 	}
 	rg.mu.Lock()
 	manual := !rg.standbyNewLegs
-	// In capacity (aggregation) mode the active legs stripe a single ordered
-	// stream, so the arrivals must stay near-in-order for the no-skip reorder
-	// frontier to advance; a tighter latency band keeps the held active set
-	// homogeneous and stops the frontier-stall → prune → collapse spiral. In
-	// ECF/failover mode the wider band is fine (only one leg carries data).
+	// Capacity mode stripes one ordered stream, so it needs a tighter band or the no-skip
+	// frontier stalls. ECF and failover use the wider one.
 	tight := rg.mux.distributionMode() == WeightModeCapacity
 	legs, shown := rg.bandLegsLocked(recvDeltas)
 	rg.mu.Unlock()
 
-	// If the primary slot itself is a gross latency outlier, re-elect a healthier
-	// active leg into it (make-before-break) BEFORE the band pass. The primary is
-	// exempt from demotion, so without this a bad leg that lands at index 0 (a
-	// LAN-artifact or a self-healed multi-second leg) anchors the active set off-
-	// band forever. After the swap the leg indices have changed, so rebuild the
-	// list; the displaced old primary is now an ordinary leg the band pass can
-	// park.
+	// Re-elect an outlier primary before the band pass, since the primary is never demoted.
+	// The swap changes leg indices, so rebuild the list.
 	if newPrimary, ok := pickPrimaryReelectionWith(rg.knobs(), legs, tight); ok {
 		rg.reelectPrimary(shown[newPrimary])
 		rg.mu.Lock()
@@ -1354,10 +1030,7 @@ func (rg *RouteGroup) enforceLatencyBand(recvDeltas map[uuid.UUID]uint64) {
 		rg.sendLegStateByID(id, true)
 	}
 	for _, id := range promote {
-		// Through the hysteresis seam: a leg another controller just parked (say
-		// as co-bottlenecked) is still perfectly in-band, so without the hold the
-		// band re-admits it microseconds after the park and the two controllers
-		// flap the leg once per tick.
+		// Promote through the hysteresis, or a leg another controller just parked flaps each tick.
 		if !rg.promoteLegAdaptive(id, fmt.Sprintf("latency band: %s back within the active set's band", statOf[id])) {
 			continue
 		}
@@ -1394,24 +1067,8 @@ func (rg *RouteGroup) bandLegsLocked(recvDeltas map[uuid.UUID]uint64) ([]bandLeg
 	return legs, rg.legIDsLocked()
 }
 
-// keepReverseFloor filters a park-controller's demote list so it never strands
-// the DOWNLOAD floor — at least one active reverse (download-class) leg must
-// survive. The homogeneity controllers (shared-bottleneck, latency-band) are
-// direction-BLIND: they keep the primary (the DIRECT/upload leg when directional)
-// and one leg per bottleneck group, but nothing guarantees a surviving
-// download-class leg. Parking every download leg leaves reverse_active=0, so the
-// bulk sender (the exit, on a download) has no mirrored active set to confine to
-// (CapLegState) and sprays download across warm-standby legs — over-subscribing
-// the no-skip reorder frontier until it wedges and the group collapses (measured:
-// ~99% of a download riding standby legs, ~55x over-subscription).
-//
-// When the demotions would zero the active download set this keeps the
-// highest-goodput download leg active (floor = 1, the adaptRevActive default;
-// higher floors are the preset tick's DemoteToStandby budget, which pkg/router
-// cannot read without an import cycle). Download-class is flip-aware
-// (Direct == flipped). Non-directional groups have no forward/reverse split and
-// are returned unchanged. Stalled-leg parking (leg-dataprogress) is deliberately
-// NOT guarded — a dead sole reverse leg must still be parked/pruned.
+// keepReverseFloor keeps the best download leg out of demote, or the peer sprays onto
+// standby legs and wedges. Flip-aware. Stalled-leg parking is deliberately unguarded.
 func (rg *RouteGroup) keepReverseFloor(demote []uuid.UUID, recvDeltas map[uuid.UUID]uint64) []uuid.UUID {
 	if len(demote) == 0 || rg.mux == nil {
 		return demote
@@ -1458,12 +1115,8 @@ func (rg *RouteGroup) keepReverseFloor(demote []uuid.UUID, recvDeltas map[uuid.U
 	return out
 }
 
-// reverseFloorRescue is the pure decision behind keepReverseFloor: given the
-// currently-active download-class legs (activeDL) and which leg indices a park
-// pass wants to demote (demoteSet), it returns the index of the best-goodput leg
-// to KEEP active so the pass never strands reverse_active=0 — or -1 when at least
-// one active download leg already survives the demotions (floor already met) or
-// none of them is being demoted (nothing to rescue).
+// reverseFloorRescue returns the index of the best-goodput download leg to keep active,
+// or -1 if one already survives or none is being demoted.
 func reverseFloorRescue(activeDL []legGoodput, demoteSet map[int]bool) int {
 	survivors := 0
 	bestIdx, bestGP := -1, uint64(0)
@@ -1482,38 +1135,16 @@ func reverseFloorRescue(activeDL []legGoodput, demoteSet map[int]bool) int {
 	return bestIdx
 }
 
-// pruneLivenessDeadLegs drops the given black-holing legs (by transport ID) from
-// the mux WITHOUT closing their (possibly shared) transports, deletes their
-// local rules, compacts the mux, then triggers self-heal. It never drops below
-// one leg, so a false positive at worst causes a self-heal re-dial — never an
-// outage. Mirrors pruneDeadTransports' removal, selecting by liveness instead
-// of tp.IsClosed().
-// demoteStalledLegs parks the given legs (by transport ID) to WARM STANDBY
-// instead of removing them — the manual-mode counterpart to pruneLivenessDeadLegs.
-// A standby leg keeps its rules installed and its transport up and still RECEIVES
-// (standby is a send-side exclusion only), so any sequences the sender already
-// assigned to it keep arriving and draining the no-skip reorder frontier — no
-// orphaned gap, no wedge. The primary anchor (index 0) is never parked (a group
-// must always have a selectable send leg); if the primary itself is the stalled
-// one, enforceLatencyBand's re-election moves a healthy leg into slot 0 on the
-// next cadence. The parked legs stay in the group, re-promotable by the band pass
-// once their goodput recovers, so a manually-pinned set is preserved across a
-// transient stall instead of being torn down.
+// demoteStalledLegs parks legs to warm standby (manual mode). They still receive, so
+// assigned sequences drain. The primary is never parked.
 func (rg *RouteGroup) demoteStalledLegs(deadIDs []uuid.UUID) {
 	deadSet := make(map[uuid.UUID]struct{}, len(deadIDs))
 	for _, id := range deadIDs {
 		deadSet[id] = struct{}{}
 	}
 	if rg.honorsMirrorActiveSet() {
-		// ACCEPTOR: the active set is the initiator's mirror, not ours to size —
-		// the same rule enforceBottleneckGroups and enforceLatencyBand already
-		// obey. Parking here is worse than re-admitting, because the park is
-		// mirrored BACK over CapLegState (sendLegStateByID below) and the initiator
-		// adopts it: measured on a composed 2x2 run, seven leg_parked events all
-		// arrived as by=peer mirrors, four of them mid-set on one 201.8 ms leg,
-		// and a 15 s all-paths blackout sat inside one such park window. Report
-		// the stall so it stays attributable from `visor state`, and leave the
-		// decision to the initiator, whose own stalled-leg policy is unchanged.
+		// The acceptor mirrors the initiator's active set. A park here would be echoed back and
+		// override it, so only report the stall.
 		rg.reportStalledLegs(deadSet)
 		return
 	}
@@ -1543,10 +1174,8 @@ func (rg *RouteGroup) demoteStalledLegs(deadIDs []uuid.UUID) {
 	}
 }
 
-// reportStalledLegs records the stall WITHOUT acting on it: one MuxEventLegStalled
-// per stalled leg, naming the leg and the reorder gap age. Used by the side that
-// honors the peer's mirrored active set (the acceptor), where a local park would
-// be signaled back to the initiator and override the set the initiator owns.
+// reportStalledLegs records a MuxEventLegStalled per stalled leg without acting, for the
+// side that honors the peer's active set.
 func (rg *RouteGroup) reportStalledLegs(deadSet map[uuid.UUID]struct{}) {
 	if rg.mux == nil {
 		return
@@ -1580,14 +1209,8 @@ func (rg *RouteGroup) pruneLivenessDeadLegs(deadIDs []uuid.UUID) {
 		"liveness-dead")
 }
 
-// pruneDeadLegs drops every leg whose transport id is in deadIDs, deletes that
-// leg's rules, and reports how many legs went. reason is recorded on the
-// leg_removed event and hookEvent names the leg-change hook's event.
-//
-// The LAST leg is never dropped here: a group with no legs has nowhere to put
-// the next byte, so an empty group is an outage rather than a repair. Callers
-// that know the leg is gone for good (a transport the visor itself removed —
-// see handleTransportClosed) close the group instead.
+// pruneDeadLegs drops legs by transport ID and their rules, returning the count. It never
+// drops the last leg. Callers that know it is gone close the group instead.
 func (rg *RouteGroup) pruneDeadLegs(deadIDs []uuid.UUID, reason, hookEvent string) int {
 	peerIDs := rg.peerFirstHopsOf(deadIDs)
 	n := rg.removeLegsByID(deadIDs, reason, hookEvent)
@@ -1660,20 +1283,13 @@ func (rg *RouteGroup) removeLegsByID(deadIDs []uuid.UUID, reason, hookEvent stri
 	for _, idx := range droppedIdx {
 		rg.fireLegChange(hookEvent, idx)
 	}
-	// The pruned legs' in-flight sequences are stranded: their transport is
-	// gone or black-holing, so no SACK round-trip will ever be answered on them,
-	// and they can age out of the bounded retx buffer before the receiver asks.
-	// Resend them on a surviving leg now (a relay dropping mid-download).
+	// Pruned legs get no more SACKs, so resend their in-flight data on a surviving leg now.
 	rg.resendHeldOn(deadIDs, "prune")
 	return len(droppedIdx)
 }
 
-// soleLegExcludeHopsLocked returns the intermediate PKs of the route group's
-// recorded (primary) forward path, so a replacement dial can be steered onto a
-// disjoint route. Best-effort: the rg only records the primary forwardHops, so
-// for an aux-only survivor this is a hint, not an exact exclusion — combined with
-// addOneAuxForwardLeg's own avoid-already-used-intermediates planning it is
-// enough to keep the finder off the black-holing path. Caller holds rg.mu.
+// soleLegExcludeHopsLocked returns the primary path's intermediates to steer a replacement
+// dial off them, a best-effort hint. Caller holds rg.mu.
 func (rg *RouteGroup) soleLegExcludeHopsLocked() []string {
 	if len(rg.forwardHops) <= 1 {
 		return nil
@@ -1685,15 +1301,8 @@ func (rg *RouteGroup) soleLegExcludeHopsLocked() []string {
 	return excl
 }
 
-// healSoleBlackHoledLeg replaces a single black-holing leg WITHOUT ever dropping
-// to zero legs. It dials one replacement aux leg via a disjoint path (excluding
-// the current leg's intermediates so the finder cannot re-pick the same
-// black-holing route — classically a deceptively-low-latency LAN short-circuit),
-// and prunes the dead leg only once the replacement is live. maybeSelfHeal cannot
-// do this: it bails when selfHealTarget<=1 (the low-latency-direct / single-route
-// case), which is exactly when a lone leg has no failover and most needs
-// replacing. If no disjoint replacement is available the dead leg is kept (still
-// one leg, not an outage) and a later cycle retries.
+// healSoleBlackHoledLeg dials a disjoint replacement and prunes the dead leg only once it
+// is live, since maybeSelfHeal skips target<=1. Otherwise it retries later.
 func (rg *RouteGroup) healSoleBlackHoledLeg(deadID uuid.UUID) {
 	rg.mu.Lock()
 	add := rg.selfHealAdd
@@ -1721,11 +1330,8 @@ func (rg *RouteGroup) healSoleBlackHoledLeg(deadID uuid.UUID) {
 	}()
 }
 
-// pruneDeadTransports removes closed transports from the mux.
-// Cleans up the corresponding forward/reverse rules from the routing table.
-// Must be called with rg.mu held. Returns the original indexes
-// of legs that were pruned, so the caller can fire OnLegChange
-// events for them after releasing the lock.
+// pruneDeadTransports removes closed transports and their rules. Caller holds rg.mu.
+// It returns the original leg indexes so the caller can fire OnLegChange after unlocking.
 func (rg *RouteGroup) pruneDeadTransports() []int {
 	if len(rg.legs) <= 1 {
 		return nil // Don't prune the last transport
@@ -1773,9 +1379,7 @@ func (rg *RouteGroup) pruneDeadTransports() []int {
 
 	rg.legs = alive
 
-	// Compact the per-leg counter/readiness arrays in lockstep so they stay
-	// aligned with the pruned legs. droppedIdx are the original
-	// pre-compaction indices.
+	// Compact the per-leg arrays with the legs, using the pre-compaction indices.
 	if rg.mux != nil {
 		rg.compactMuxLocked(droppedIdx...)
 	}
@@ -1784,16 +1388,8 @@ func (rg *RouteGroup) pruneDeadTransports() []int {
 	return droppedIdx
 }
 
-// pruneLegByConsumeRule handles a remote peer retiring ONE consume rule of this
-// group (routing.CloseLegRetired) WITHOUT closing the route group. A leg's
-// consume rule takes its leg with it: the leg's forward+consume rules are
-// reclaimed and it leaves the mux. A reverse-only rule is no leg, so it is
-// deleted and nothing else changes. Returns true if the rule was retired;
-// false if it is on the group's last leg (or wasn't found), in which case the
-// caller falls back to a normal whole-group close. Mirrors pruneDeadTransports'
-// slice/rule bookkeeping; tolerates pruning index 0 exactly as the
-// dead-transport path does (the mux selector is rebuilt and legs[0]-hardcoded
-// probes re-target the new primary leg).
+// pruneLegByConsumeRule retires one consume rule (routing.CloseLegRetired) and its leg.
+// False means last leg or not found, so the caller closes the whole group.
 func (rg *RouteGroup) pruneLegByConsumeRule(routeID routing.RouteID) bool {
 	rg.mu.Lock()
 	for j, rv := range rg.rvsOnly {
@@ -1840,12 +1436,8 @@ func (rg *RouteGroup) pruneLegByConsumeRule(routeID routing.RouteID) bool {
 	return true
 }
 
-// selfHealNoProgressLimit is how many consecutive self-heal dials may fail to
-// grow the live leg count before the heal concludes the destination's disjoint-
-// intermediate set is exhausted for now and stops (instead of hammering the
-// setup node for the full uncapped target). A later leg death or newly-online
-// transport re-triggers the heal (topUpBelowTarget retries one leg per
-// leg-liveness tick), so this is a backoff, not a cap.
+// selfHealNoProgressLimit is how many fruitless dials in a row stop a heal. It is a
+// backoff, not a cap, since topUpBelowTarget and later events retry.
 const selfHealNoProgressLimit = 4
 
 // legRecvDelta is one active-or-standby leg's rg-scoped recv progress over a
@@ -1860,18 +1452,12 @@ type legRecvDelta struct {
 // legs selectDataStalledLegs flagged.
 type legStallAction int
 
-// bandLeg is one leg's latency-band inputs: its index, measured end-to-end
-// latency (ms; <=0 == not yet measured), whether it is currently a warm standby,
-// whether it is the primary (index 0, never demoted), and its recent delivered
-// goodput (recvDelta, bytes over the last data-progress interval) used to gate
-// latency demotion (see the goodput-gate note in partitionLatencyBand).
+// bandLeg is one leg's latency-band input. latMs <=0 means unmeasured, index 0 is never
+// demoted, and recvDelta is recent delivered bytes for the goodput gate.
 type bandLeg struct {
 	idx   int
 	latMs float64
-	// windowed is true when latMs is the leg's min-RTT over legRTTMinWindow
-	// rather than the fallback single EWMA/first-hop sample. Diagnostic only —
-	// the partition math treats both alike — but it is what the leg event's
-	// reason names, so an operator can tell the two apart.
+	// windowed means latMs is the min over legRTTMinWindow, not one sample. Diagnostic only.
 	windowed  bool
 	standby   bool
 	primary   bool
@@ -1885,12 +1471,8 @@ type legGoodput struct {
 	gp  uint64
 }
 
-// resendHeldOn resends the in-flight sequences last sent over any of tps onto
-// a leg that is still carrying — the recovery for legs that just stopped:
-// demoted to standby, dropped by the policy, or pruned because their
-// transport closed. Only those legs' sequences are resent; everything riding
-// a live leg heals through the normal SACK path. A no-op without a mux, or
-// with nothing held.
+// resendHeldOn resends in-flight data last sent on tps over a carrying leg, after legs are
+// demoted, dropped or pruned. No-op without a mux.
 func (rg *RouteGroup) resendHeldOn(tps []uuid.UUID, why string) {
 	if rg.mux == nil || len(tps) == 0 {
 		return
@@ -1905,13 +1487,8 @@ func (rg *RouteGroup) resendHeldOn(tps []uuid.UUID, why string) {
 	}
 }
 
-// resetLegLiveness forgets the pong-miss tally of the leg on transport id.
-// The tally is keyed by first-hop transport, and transport IDs are
-// deterministic per relay, so a leg pruned for missed echoes and re-grown over
-// the same relay before the next liveness tick inherited the full count and
-// was pruned again on its first probe — the browser visor churned one leg
-// every few seconds that way. A new leg starts with a clean slate. Caller may
-// hold rg.mu (the rg.mu → legLivenessMu order is respected).
+// resetLegLiveness clears the leg's miss tally. Transport IDs repeat per relay, so a
+// regrown leg would be pruned at once. rg.mu may be held.
 func (rg *RouteGroup) resetLegLiveness(id uuid.UUID) {
 	if id == uuid.Nil {
 		return

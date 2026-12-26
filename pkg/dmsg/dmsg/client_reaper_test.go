@@ -14,10 +14,8 @@ func mkPK(t *testing.T) cipher.PubKey {
 	return pk
 }
 
-// TestPickIdleSessionsToReap covers the idle-session reaper's decision policy:
-// only streamless sessions that stayed idle for >= idleChecksToReap consecutive
-// checks are reaped, never below the MinSessions floor, and busy/unknown sessions
-// are kept. The idleStreak map is advanced across calls.
+// TestPickIdleSessionsToReap checks that only long-idle sessions are reaped, never below
+// MinSessions, and busy or unknown ones are kept.
 func TestPickIdleSessionsToReap(t *testing.T) {
 	const min = 2
 	const thresh = 2
@@ -33,9 +31,8 @@ func TestPickIdleSessionsToReap(t *testing.T) {
 	require.Equal(t, 1, streak[b])
 	require.Equal(t, 0, streak[c], "busy session streak stays 0")
 
-	// Second call: idle streaks reach 2 (== thresh). 3 sessions, floor 2 →
-	// surplus 1 → exactly ONE idle session reaped (the busy one is never a
-	// candidate, and the floor is respected).
+	// On the second call streaks reach the threshold, and with a floor of 2 exactly one idle
+	// session is reaped.
 	reap := pickIdleSessionsToReap(streams, streak, min, thresh)
 	require.Len(t, reap, 1, "reap only the surplus above MinSessions")
 	require.NotEqual(t, c, reap[0], "never reap a busy session")
@@ -70,10 +67,8 @@ func TestPickIdleSessionsToReap(t *testing.T) {
 	require.False(t, stillThere, "streak pruned for a session no longer present")
 }
 
-// TestReapedSessionFlag pins the marker the reaper sets before closing a
-// session. The serve goroutine's exit path reads it to skip the errCh wake and
-// the lost-server note that would otherwise re-dial the server just trimmed —
-// observed live as one reap and one re-dial of the same server every minute.
+// TestReapedSessionFlag checks the reaper's mark, which stops the exit path re-dialing the
+// trimmed server.
 func TestReapedSessionFlag(t *testing.T) {
 	var nilSes *SessionCommon
 	require.False(t, nilSes.wasReaped(), "a nil session is never reaped")

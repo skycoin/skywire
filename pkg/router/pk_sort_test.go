@@ -1,6 +1,5 @@
-// pkg/router/pk_sort_test.go — pkLess must order public keys identically to the
-// pk.String() comparator it replaces on the route-BFS sort hot paths, at a
-// fraction of the allocation.
+// pkg/router/pk_sort_test.go checks pkLess orders like the pk.String() comparator, with less
+// allocation.
 
 package router
 
@@ -22,9 +21,8 @@ func randPubKeysSeeded(rng *rand.Rand, n int) []cipher.PubKey {
 	return pks
 }
 
-// TestPkLessMatchesStringOrder: for every pair, pkLess agrees with the
-// pk.String() (Hex) comparison it replaces — hex preserves byte order, so a
-// byte-sorted slice equals a String-sorted slice.
+// TestPkLessMatchesStringOrder checks pkLess agrees with the pk.String() (Hex) comparison
+// for every pair.
 func TestPkLessMatchesStringOrder(t *testing.T) {
 	rng := rand.New(rand.NewSource(0xBEEF)) //nolint:gosec // reproducible fixture
 	pks := randPubKeysSeeded(rng, 500)

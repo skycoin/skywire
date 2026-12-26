@@ -1,10 +1,7 @@
 // Package network pkg/transport/network/client_unified_udp.go c2-net-transport
 //
-// The unified transport port (UDP side): bind ONE master UDP socket and route the
-// UDP transport types (QUIC + sudph) over it via a udpDemux, so they share a
-// single listening port instead of binding one each. See
-// docs/design/transport-port-unification.md. Opt-in: only active when the visor
-// configures transport_port (EnableUnifiedUDP is a no-op for port 0).
+// The unified transport port, UDP side. One socket carries QUIC and sudph, only when
+// transport_port is set (docs/design/transport-port-unification.md).
 package network
 
 import (
@@ -18,11 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyquic"
 )
 
-// EnableUnifiedUDP binds the master UDP socket on port and prepares the demux.
-// Call once, before MakeClient. port 0 is a no-op (per-type binding stays). The
-// quic/sudph clients created afterwards listen over the demux's per-protocol
-// virtual conn (see makeResolvedClient). The master socket lifecycle is owned
-// here — close it with CloseUnifiedUDP.
+// EnableUnifiedUDP binds the master UDP socket (port 0 is a no-op). Call once before
+// MakeClient, and close with CloseUnifiedUDP.
 func (f *ClientFactory) EnableUnifiedUDP(port int) error {
 	if port == 0 {
 		return nil
@@ -38,10 +32,7 @@ func (f *ClientFactory) EnableUnifiedUDP(port int) error {
 	}
 	d := newUDPDemux(conn)
 	f.udpDemux = d
-	// Build the shared QUIC multiplexer over the demux's QUIC virtual conn so
-	// squicr + WebTransport ride ONE quic.Transport on this master socket (by
-	// ALPN) instead of binding a port each. The listener starts lazily when the
-	// first QUIC-based client registers.
+	// One QUIC mux lets squicr and WebTransport share this socket by ALPN. It listens lazily.
 	var log *logging.Logger
 	if f.MLogger != nil {
 		log = f.MLogger.PackageLogger("shared_quic")
@@ -59,12 +50,8 @@ type dmsgQUICServer interface {
 	ServeQUICConn(*quic.Conn)
 }
 
-// SetDmsgQUICServer registers the dmsg ALPN on the shared QUIC socket and hands
-// its connections to srv, so a dmsg server folded into this visor serves
-// dmsg-over-QUIC on the transport port. Without it that port belongs to squicr
-// and WT alone, and a dmsg client's QUIC dial is refused at the handshake. srv
-// is typed `any`, as SetDmsgWSHandler's handler is. Returns the socket's local
-// address, or nil when unified UDP is not enabled.
+// SetDmsgQUICServer serves a folded dmsg server's QUIC on the transport port, which else
+// refuses dmsg. Returns the local address, or nil without unified UDP.
 func (f *ClientFactory) SetDmsgQUICServer(srv any) (net.Addr, error) {
 	m, ok := f.sharedQUIC.(*sharedQUICMux)
 	if !ok || m == nil {
@@ -105,11 +92,8 @@ func (f *ClientFactory) sharedUDPConn(proto udpProto) net.PacketConn {
 	return nil
 }
 
-// sharedUDPConnFor returns the shared demux conn for proto only when the type
-// rides the master port — i.e. its per-type port is 0. A non-zero per-type port
-// (e.g. quic_port / sudph_port) breaks that type out onto its own socket even
-// when transport_port is set, so an operator can pin one type to a dedicated port
-// while the rest share. Returns nil → per-type binding.
+// sharedUDPConnFor returns the shared conn for proto when its per-type port is 0, else nil,
+// so one type can be pinned to its own port.
 func (f *ClientFactory) sharedUDPConnFor(proto udpProto, perTypePort int) net.PacketConn {
 	if perTypePort != 0 {
 		return nil

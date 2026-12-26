@@ -1,16 +1,7 @@
 // Package router pkg/router/scenarios_rehome_emu_test.go c2-net-routing
 //
-// The leg re-home gate, on the emulated testbed: two route groups between the
-// SAME two ends — an active one and a standby one, exactly the shape the proxy's
-// standby pool holds — and the standby's whole built chain moved into the active
-// group as a second mux leg, in place, with no dial. The download over the
-// active group must then aggregate over both chains.
-//
-// Both rigs share one routing table and one dispatcher per end (emuShared), so
-// a frame reaches whichever group owns its consume rule at the moment it lands.
-// That is the only harness property re-home needs and the reason it is here
-// rather than in a unit test: the rewrite is only real if the data plane
-// follows it.
+// Leg re-home gate, moving a standby chain into the active group with no dial. Shared
+// dispatch makes it real.
 package router
 
 import (
@@ -27,15 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// sbdOffForEmu turns shared-bottleneck detection off for one emulated re-home
-// scenario. Every emulated leg is a pipe inside ONE process, so all of them
-// genuinely do share a bottleneck: the detector is not wrong, it parks the leg
-// the scenario has just re-homed ("shared-bottleneck: parking leg 1 to warm
-// standby on TRIAL"), leg 0 then carries 100% and the aggregation assertion
-// measures the parking heuristic instead of the re-home. Whether the ruling
-// lands inside a transfer is pure runner timing — it fired on the darwin lane
-// for #5152 and #5154 and never locally — which is exactly the dependence a
-// gate must not have. sbd.enabled off stops the sampling as well as the ruling.
+// sbdOffForEmu disables shared-bottleneck detection, since emulated legs truly share one
+// and get parked.
 func sbdOffForEmu(t *testing.T) {
 	t.Helper()
 	prev := SBDEnabled()
@@ -62,10 +46,8 @@ func rehomeRigPair(t *testing.T, gLeg, sLeg emuLegSpec, rehome bool) (g, s *emuR
 	return g, s
 }
 
-// TestEmuRehomeStandbyChainIntoActiveGroup is the gate: a standby tunnel's
-// chain adopted by the active group must turn into real aggregation — the same
-// download over the same group, at better than 1.5x the rate its single leg
-// gives — and the standby group must be gone, not left half-alive.
+// TestEmuRehomeStandbyChainIntoActiveGroup checks adoption gives over 1.5x rate and removes
+// the standby group.
 func TestEmuRehomeStandbyChainIntoActiveGroup(t *testing.T) {
 	const bytes = 8 * emuMB
 	gLeg := symmetric("active-2MBs-120ms", 2*emuMB, 120*time.Millisecond, 2*emuMB)
@@ -77,9 +59,7 @@ func TestEmuRehomeStandbyChainIntoActiveGroup(t *testing.T) {
 	require.Equal(t, 1, gaLegs, "the active group starts with one leg")
 	require.Equal(t, 1, gbLegs)
 
-	// PAIRED bar: the same download, over the same group, on the same run —
-	// the active group's own leg before the adoption. A separate baseline rig
-	// measures the runner's load as much as the scheduler; this does not.
+	// Paired baseline on the same group and run, so runner load does not skew the ratio.
 	before := g.Transfer(emuDown, bytes, emuTimeout)
 	require.True(t, before.HashOK, "the single-leg reference must complete: got %d/%d", before.Got, before.Bytes)
 	beforeBps := float64(before.Got) / before.Elapsed.Seconds()
@@ -96,19 +76,11 @@ func TestEmuRehomeStandbyChainIntoActiveGroup(t *testing.T) {
 		return a == 0 && b == 0 && s.A.rg.isClosed() && s.B.rg.isClosed()
 	}, 5*time.Second, 20*time.Millisecond, "the consumed standby group must close on both ends")
 
-	// The adopted chain joins with no ECF delay basis and no proven goodput of
-	// its own in THIS group, so the first transfer after an adoption pays the
-	// same cold-start ramp a freshly dialed leg pays. Warm it, then measure —
-	// the campaign's persistent-connection method, and the claim under test is
-	// about the steady state, not the ramp.
+	// The adopted chain starts cold, so warm it first. The claim is about steady state.
 	warm := g.Transfer(emuDown, 2*emuMB, emuTimeout)
 	require.True(t, warm.HashOK, "the warm-up over the re-homed pair must complete: got %d/%d", warm.Got, warm.Bytes)
 
-	// Two attempts, best ratio wins: one 8 MB transfer is a single sample, and
-	// a CI runner that deschedules the sender mid-transfer costs the pair the
-	// margin (1.35x seen locally on one run in five) without saying anything
-	// about the adoption. A second sample makes the claim about the scheduler
-	// and not about the runner; both have to miss before the gate fails.
+	// Best of two attempts, since one transfer is noisy on a CI runner.
 	var (
 		x     *emuTransfer
 		got   float64
@@ -140,9 +112,8 @@ func TestEmuRehomeStandbyChainIntoActiveGroup(t *testing.T) {
 		"the standby tunnel must be recorded as consumed, not as a death")
 }
 
-// TestEmuRehomeRefusedWithoutTheCapability is the fallback: a peer that never
-// negotiated CapLegRehome must leave BOTH groups exactly as they were, so the
-// caller can spend the pooled tunnel the dial-based way instead.
+// TestEmuRehomeRefusedWithoutTheCapability checks that without CapLegRehome both groups
+// stay unchanged.
 func TestEmuRehomeRefusedWithoutTheCapability(t *testing.T) {
 	gLeg := symmetric("active-2MBs-120ms", 2*emuMB, 120*time.Millisecond, 2*emuMB)
 	sLeg := symmetric("standby-2MBs-150ms", 2*emuMB, 150*time.Millisecond, 2*emuMB)
@@ -194,18 +165,8 @@ func rehomeEventSeen(rg *RouteGroup, kind, want string) bool {
 	return false
 }
 
-// TestLegRehomeSurvivesAnIntermediate is the live regression of 2026-09-23: on
-// the fleet rig the initiator's leg_rehomes_sent climbed to 15 while the exit's
-// leg_rehomes_received stayed 0, and every re-home fell back to dialing a fresh
-// chain. The emu rigs above never caught it because their dispatcher hands a
-// frame straight to the group that owns its consume rule — the real path first
-// crosses the ROUTER's packet-type gate, at every fleet intermediate and at the
-// far edge, and that gate had no case for a LegRehomePacket. So the request was
-// dropped as ErrUnknownPacketType on hop one and never reached any handler.
-//
-// The assertion is the intermediate's job and nothing more: a re-home frame
-// arriving on a forward rule leaves on the next hop's transport, re-stamped with
-// the next route ID and with its nonce, ports and phase flags intact.
+// TestLegRehomeSurvivesAnIntermediate checks a hop relays a re-home frame, re-stamped, with
+// its fields intact.
 func TestLegRehomeSurvivesAnIntermediate(t *testing.T) {
 	r, tm := newForwardTestRouter(t)
 	near, far := healthyLeg(t, "rehome-transit")
@@ -241,14 +202,8 @@ func TestLegRehomeSurvivesAnIntermediate(t *testing.T) {
 	}
 }
 
-// TestLegRehomeRelayIsCounted is the observability half of the 2026-09-23 live
-// failure: an initiator whose re-home is never acked cannot tell an exit that
-// refused from a hop that never relayed the frame. A transited hop now counts
-// what it relays, split frames apart from re-home frames, so the two are
-// distinguishable from `visor state --select mux` on the first hop.
-//
-// The rule installed here is routing.IntermediaryForwardRule — the type a live
-// fleet relay actually holds for a mux leg's chain.
+// TestLegRehomeRelayIsCounted checks a transit hop counts relayed re-home and split frames
+// separately.
 func TestLegRehomeRelayIsCounted(t *testing.T) {
 	r, tm := newForwardTestRouter(t)
 	near, far := healthyLeg(t, "rehome-relay-counted")

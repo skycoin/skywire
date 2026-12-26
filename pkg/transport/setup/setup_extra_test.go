@@ -1,8 +1,5 @@
-// Package setup — pkg/transport/setup/setup_extra_test.go: covers the
-// no-network success branches of the transport-setup RPC gateway that the
-// original suite left to the integration tests — removing a skycoin-labeled
-// transport and listing a populated transport set — using the manager's
-// test-injection seam so no dialing occurs.
+// Package setup tests of removing a skycoin transport and listing a populated set, without
+// dialing.
 package setup
 
 import (

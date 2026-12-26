@@ -1,10 +1,9 @@
 //go:build js && wasm
 
 // Package dmsg pkg/dmsg/dmsg/jsaddr_js.go c1-net-dmsg
-// shared by the browser WebSocket (ws_js_tinygo.go, tinygo only) and WebTransport
-// (wt_js_tinygo.go, all js/wasm) carrier adapters. Lives in a js&&wasm file so
-// std-Go js/wasm — which uses coder/websocket for the dmsg WS session but still
-// needs the browser-native WT dial — gets them too.
+//
+// Shared by the browser WebSocket and WebTransport adapters. It is js&&wasm so that std Go
+// builds, which also dial WT natively, get it too.
 package dmsg
 
 // wsAddr is the net.Addr for a browser WebSocket / WebTransport connection.

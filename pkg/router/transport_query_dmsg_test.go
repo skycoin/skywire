@@ -13,10 +13,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// servePipe registers rcvr under transportQueryRPCName on one end of an
-// in-memory pipe (the same net/rpc server + gob codec the dmsg listener uses)
-// and returns a gobrpc client bound to the other end — exercising the full
-// serialize → RPC → deserialize path without needing a real dmsg transport.
+// servePipe serves rcvr over an in-memory pipe with the listener's gob RPC and returns a
+// client, testing serialization without a dmsg transport.
 func servePipe(t *testing.T, rcvr any) *gobrpc.Client {
 	t.Helper()
 	srvConn, cliConn := net.Pipe()

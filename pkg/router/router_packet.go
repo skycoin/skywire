@@ -20,11 +20,8 @@ var (
 	errMalformedClosePacket = errors.New("close packet has empty payload")
 )
 
-// closeCodeFromPacket safely extracts the close code from a ClosePacket. A
-// remote peer fully controls the on-wire payload length (managedTransport reads
-// exactly the declared size), so a malformed/zero-length close payload must not
-// be indexed blindly — doing so panics the router read loop, which has no
-// recover and would take down all routing on the visor.
+// closeCodeFromPacket extracts the close code safely. A peer controls payload length, and
+// a panic here would take down all routing.
 func closeCodeFromPacket(packet routing.Packet) (routing.CloseCode, error) {
 	payload := packet.Payload()
 	if len(payload) == 0 {
@@ -53,43 +50,26 @@ func (r *router) handleTransportPacket(ctx context.Context, packet routing.Packe
 	case routing.SACKPacket:
 		return r.handleSACKRouterPacket(ctx, packet)
 	case routing.RepairPacket:
-		// FEC repair symbol (#4270): same route-ID-driven path as data/ping —
-		// forwarded when this visor is an intermediary, else delivered to the
-		// destination route group (handleRepairPacket). Without this case the
-		// router dropped every repair packet as ErrUnknownPacketType, so FEC
-		// repair never reached the receiver on ANY route (direct or multihop).
+		// FEC repair symbol (#4270): routed like data, or repair never reaches the receiver.
 		return r.dispatchToRouteGroup(ctx, packet)
 	case routing.LegStatePacket:
-		// Mux leg active/standby signal (CapLegState): same route-ID-driven path as
-		// data/repair — forwarded when this visor is an intermediary, else delivered
-		// to the destination route group, which mirrors the leg's state on its send
-		// side. Without this case an intermediary/destination drops it as
-		// ErrUnknownPacketType (the RepairPacket #4297 failure mode).
+		// CapLegState signal: routed like data, or intermediaries drop it as unknown (#4297).
 		return r.dispatchToRouteGroup(ctx, packet)
 	case routing.DatagramPacket:
 		return r.handleDatagramPacket(ctx, packet)
 	case routing.DirectionPacket:
-		// Manual direction pin (CapUniDir): route-ID-driven like LegState — the
-		// destination route group applies it (handleDirectionPacket). Without
-		// this case the router dropped every pin as ErrUnknownPacketType.
+		// CapUniDir direction pin, routed by route ID to handleDirectionPacket.
 		return r.dispatchToRouteGroup(ctx, packet)
 	case routing.LegRehomePacket:
-		// Leg re-home request/ack/commit (CapLegRehome): route-ID-driven like
-		// LegState — forwarded when this visor is an intermediary, else delivered
-		// to the group that currently owns the chain's consume rule, which
-		// services every phase (handleLegRehomePacket). Without this case the
-		// request died at the first hop AND at the far edge's own router as
-		// ErrUnknownPacketType, so the initiator's leg_rehomes_sent climbed while
-		// the peer's leg_rehomes_received stayed 0 and every re-home fell back to
-		// dialing a fresh chain (the RepairPacket #4297 failure mode).
+		// CapLegRehome frames are routed by route ID, or each hop drops them and every re-home
+		// dials a fresh chain (#4297).
 		return r.dispatchToRouteGroup(ctx, packet)
 	case routing.TransportPingPacket, routing.TransportPongPacket,
 		routing.CascadeSetupPacket, routing.CascadeAckPacket, routing.DHTPacket,
 		routing.SetupRPCPacket, routing.VisorRPCPacket, routing.SkynetForwardPacket,
 		routing.AppDirectPacket, routing.TransportBwProbePacket, routing.TransportBwAckPacket:
-		// These are intercepted in ManagedTransport.readLoop when the transport
-		// has the matching handler. Reaching the router means the transport has
-		// none (see Manager.applyHandlers) — name the type so that is visible.
+		// ManagedTransport.readLoop intercepts these. Reaching here means it has no handler, so
+		// count the type.
 		r.intake.noteControl(packet.Type())
 		r.logger.WithField("type", packet.Type().String()).
 			Warn("Control-plane packet reached router (should be handled at transport layer)")
@@ -100,12 +80,8 @@ func (r *router) handleTransportPacket(ctx context.Context, packet routing.Packe
 	}
 }
 
-// noteLegRehomeDrop records that a leg re-home / leg split control frame did
-// not get any further, with the route ID it was stamped with and the type of
-// the rule that was (or was not) found for it. A re-home that dies in transit
-// is otherwise perfectly silent: the initiator only ever sees "no ack", and
-// every hop between the two edges keeps no trace at all — which is why the
-// live failure of 2026-09-23 could not be placed on a hop.
+// noteLegRehomeDrop records where a re-home or split frame stopped, since the initiator
+// otherwise only sees "no ack".
 func (r *router) noteLegRehomeDrop(packet routing.Packet, rule routing.Rule, reason string) {
 	if r.logger == nil || packet.Type() != routing.LegRehomePacket {
 		return
@@ -125,17 +101,13 @@ func (r *router) noteLegRehomeDrop(packet routing.Packet, rule routing.Rule, rea
 		Debugf("Dropped a leg re-home frame: %s", reason)
 }
 
-// dispatchToRouteGroup is the common handler for packets that follow the pattern:
-// get rule → forward if intermediary → look up route group → handle packet.
-// Used by ping, pong, error, and similar packet types.
+// dispatchToRouteGroup handles rule lookup, forwarding or delivery for ping, pong, error
+// and similar packets.
 func (r *router) dispatchToRouteGroup(ctx context.Context, packet routing.Packet) error {
 	rule, err := r.GetRule(packet.RouteID())
 	if err != nil {
 		r.noteLegRehomeDrop(packet, nil, "no rule for its route ID at this hop")
-		// Surface the offending route ID + packet type. A bare "rule not
-		// found" is useless for diagnosing multihop setup failures where a
-		// handshake/data frame arrives stamped with a route ID this visor
-		// never installed a rule for (e.g. a mis-stitched reverse chain).
+		// Include route ID and packet type, or multihop setup failures cannot be diagnosed.
 		return fmt.Errorf("%w (routeID=%d, pktType=%s)", err, packet.RouteID(), packet.Type())
 	}
 
@@ -163,10 +135,8 @@ func (r *router) dispatchToRouteGroup(ctx context.Context, packet routing.Packet
 		return rg.handlePacket(packet)
 	}
 
-	// The rule resolved but no route group is registered yet: this frame
-	// arrived in the rule-save -> route-group-register window (the receive-side
-	// setup race). Park it and re-dispatch on registration instead of dropping
-	// it, which would otherwise stall the noise handshake. See router_pending.go.
+	// The group is not registered yet, so park the frame or the noise handshake stalls
+	// (router_pending.go).
 	if r.pending.park(desc, packet, time.Now()) {
 		return nil
 	}
@@ -174,19 +144,13 @@ func (r *router) dispatchToRouteGroup(ctx context.Context, packet routing.Packet
 	return errRouteDescNotExist
 }
 
-// handleDataHandshakePacket handles data and handshake packets.
-// Same logic as dispatchToRouteGroup but kept separate for the
-// distinct code path in handleTransportPacket.
+// handleDataHandshakePacket is dispatchToRouteGroup for data and handshake packets.
 func (r *router) handleDataHandshakePacket(ctx context.Context, packet routing.Packet) error {
 	return r.dispatchToRouteGroup(ctx, packet)
 }
 
-// handleDatagramPacket dispatches a faithful-UDP DatagramPacket (#2607). It
-// mirrors dispatchToRouteGroup but routes to the datagram route-group map and,
-// critically, does NOT park frames for an as-yet-unregistered descriptor: a
-// datagram is loss-tolerant by definition, so a frame that races route-group
-// registration is simply dropped rather than buffered. An intermediary rule
-// forwards the datagram to the next hop unchanged.
+// handleDatagramPacket routes a faithful-UDP packet (#2607). Unlike
+// dispatchToRouteGroup it never parks, since datagrams tolerate loss.
 func (r *router) handleDatagramPacket(ctx context.Context, packet routing.Packet) error {
 	rule, err := r.GetRule(packet.RouteID())
 	if err != nil {
@@ -230,10 +194,7 @@ func (r *router) handleClosePacket(ctx context.Context, packet routing.Packet) e
 	}
 
 	if t := rule.Type(); t == routing.RuleIntermediary {
-		// Intermediary: reclaim this hop's rule and forward the close onward.
-		// Identical for CloseRequested and CloseLegRetired — a transited relay
-		// tears down the leg's rule either way, which is exactly the reclamation
-		// CloseLegRetired exists to trigger without waiting out the idle GC.
+		// Intermediary: reclaim this hop's rule and forward the close, for both close codes.
 		defer func() {
 			r.rt.DelRules([]routing.RouteID{routeID})
 		}()
@@ -259,12 +220,7 @@ func (r *router) handleClosePacket(ctx context.Context, packet routing.Packet) e
 		return err
 	}
 
-	// CloseLegRetired: a remote peer retired ONE leg of a mux group. Prune only
-	// the leg whose consume rule this is and keep the group (and its other legs)
-	// live. pruneLegByConsumeRule itself reclaims the leg's forward+consume
-	// rules, so we do NOT run the whole-group DelRules / removeNoiseRouteGroup
-	// teardown here. If it returns false (this was the group's last leg) fall
-	// through to a normal full close.
+	// CloseLegRetired prunes only this leg. If it was the last, fall through to a full close.
 	if closeCode == routing.CloseLegRetired {
 		if nrg.pruneLegByConsumeRule(routeID) {
 			return nil
@@ -395,37 +351,24 @@ func (r *router) forwardPacket(ctx context.Context, packet routing.Packet, rule 
 	case routing.DirectionPacket:
 		p = packet.WithRouteID(rule.NextRouteID())
 	case routing.DatagramPacket:
-		// Faithful-UDP relay (#2607): re-stamp the next-hop route ID and pass
-		// the opaque (AEAD-sealed) payload through unchanged — intermediaries
-		// never decrypt, the seal is end-to-end.
+		// Faithful-UDP relay (#2607): re-stamp the route ID and pass the sealed payload through.
 		var err error
 		p, err = routing.MakeDatagramPacket(rule.NextRouteID(), packet.Payload())
 		if err != nil {
 			return err
 		}
 	case routing.RepairPacket:
-		// FEC repair symbol (#4270): re-stamp the next-hop route ID and pass the
-		// block coordinates + symbol through unchanged. Without this an
-		// intermediate hits the default and DROPS the repair, so FEC delivered
-		// zero benefit (and pure overhead) on every MULTIHOP mux leg — the repair
-		// was emitted by the sender but never survived the first relay.
+		// FEC repair (#4270): re-stamp and pass through, or multihop legs lose every repair.
 		var err error
 		p, err = routing.MakeRepairPacket(rule.NextRouteID(), packet.RepairBlockID(), packet.RepairIndex(), packet.RepairSymLen(), packet.RepairSymbol())
 		if err != nil {
 			return err
 		}
 	case routing.LegStatePacket:
-		// Mux leg active/standby signal (CapLegState): re-stamp the next-hop route
-		// ID and pass the one state byte through. Without this an intermediate hits
-		// the default and DROPS the signal, so a multihop leg's parking never
-		// reaches the far sender (the RepairPacket #4297 failure mode).
+		// CapLegState: re-stamp and pass the state byte through (#4297).
 		p = routing.MakeLegStatePacket(rule.NextRouteID(), packet.LegStateStandby())
 	case routing.LegRehomePacket:
-		// Leg re-home control frame (CapLegRehome): re-stamp the next-hop route
-		// ID and pass the nonce, the initiator's port pair and the phase flags
-		// through unchanged — an intermediate never interprets a re-home, it only
-		// has to relay it. Without this every re-home request died on the first
-		// fleet hop, so the feature only ever worked on a single-hop chain.
+		// Leg re-home: re-stamp and pass nonce, ports and flags through uninterpreted.
 		nonce, srcPort, dstPort, flags, ok := packet.LegRehomeFields()
 		if !ok {
 			r.noteLegRehomeDrop(packet, rule, "malformed payload")
@@ -447,12 +390,8 @@ func (r *router) forwardPacket(ctx context.Context, packet routing.Packet, rule 
 		return err
 	}
 
-	// Hand the frame to this next hop's own queue and return. Writing it here
-	// would put the visor's SINGLE inbound packet loop on one peer's conn (see
-	// router_forward.go and the contract in router_serve.go): a transit peer
-	// that stopped draining froze every route group on the visor for up to a
-	// minute. The rule's activity is refreshed by the writer, once the frame is
-	// actually on the wire.
+	// Queue for the next hop. Writing here would block the single inbound loop
+	// (router_forward.go).
 	r.forwardWrite(tp, p, rule.KeyRouteID())
 
 	return nil

@@ -73,18 +73,14 @@ func (s *networkStats) RemoteThroughput() int64 {
 	return s.remoteThroughputAt(time.Now().UTC())
 }
 
-// remoteThroughputAt is RemoteThroughput with the sampling instant injected, so
-// the zero-width and backwards-clock windows can be tested deterministically
-// instead of racing the real clock.
+// remoteThroughputAt is RemoteThroughput with the time injected, for testing zero and
+// backwards windows.
 func (s *networkStats) remoteThroughputAt(now time.Time) int64 {
 
 	s.bandwidthReceivedRecStartMu.Lock()
 	timePassed := now.Sub(s.bandwidthReceivedRecStart)
-	// Only open a new sampling window when this one had measurable width. Two
-	// calls inside a single clock tick — routine on Windows, whose timer
-	// granularity is coarse — would otherwise both divide by zero AND discard
-	// the bytes counted so far. Leaving the start time and the accumulator
-	// alone lets the next call measure the wider window instead.
+	// Keep the window open when no time passed, as with coarse Windows timers, or the bytes are
+	// lost.
 	if timePassed > 0 {
 		s.bandwidthReceivedRecStart = now
 	}
@@ -97,11 +93,8 @@ func (s *networkStats) remoteThroughputAt(now time.Time) int64 {
 	bandwidth := s.bandwidthReceived.Swap(0)
 	throughput := float64(bandwidth) / timePassed.Seconds()
 
-	// Go leaves float64->int64 UNDEFINED for NaN and for values outside int64's
-	// range; on amd64 it yields math.MinInt64. A zero-width window therefore used
-	// to report a large NEGATIVE throughput, and this value does not stay local:
-	// it is written into the ping packet sent to the peer (MakePingPacket), so
-	// the garbage propagated into the remote's view of the leg.
+	// float64 to int64 of NaN or out of range is undefined, and this value is sent to the peer
+	// in ping packets.
 	if math.IsNaN(throughput) || throughput <= 0 {
 		return 0
 	}

@@ -6,37 +6,19 @@ import (
 	"time"
 )
 
-// reorderTimeout is how long a frontier gap may stay open before it counts as a
-// stall. It does NOT release the gap: see Insert, which never skips a missing
-// sequence, because the mux carries a stateful-AEAD noise stream and delivering
-// past a hole desyncs the cipher permanently. It drives the diagnostics and
-// leg-prune paths, and the timer-based SACK (RouteGroup.reorderStallServiceFn)
-// that asks the sender to retransmit the stuck sequence on a live leg, filling
-// the gap IN ORDER. Comfortably larger than any realistic inter-leg latency skew,
-// so ordinary reordering never reads as a stall. A var (not const) so tests can
-// shrink it.
+// reorderTimeout is how long a gap stays open before it counts as a stall and prompts a
+// SACK. It never releases the gap, since skipping would desync the noise stream.
 var reorderTimeoutDefault = 1500 * time.Millisecond
 
-// reorderBuffer holds out-of-order packets and delivers them in sequence order.
-// When mux mode distributes packets across multiple transports, they may arrive
-// out of order. This buffer re-sequences them before passing to the noise layer.
+// reorderBuffer re-sequences packets from several transports before the noise layer.
 type reorderBuffer struct {
 	mu      sync.Mutex
 	nextSeq uint32            // next expected sequence number
 	buf     map[uint32][]byte // out-of-order packets: seq -> payload
-	// gapSince is when the current frontier gap opened (buffer went non-empty
-	// while waiting for nextSeq). Zero when the buffer is empty / fully caught
-	// up. Read by the stall paths that reorderTimeout feeds; it never releases
-	// the gap itself.
+	// gapSince is when the current gap opened, zero when caught up. It never releases the gap.
 	gapSince time.Time
-	// maxGap is the emergency cap: the most out-of-order packets held before
-	// further ones are DROPPED. Dropping the arrival, not skipping the gap, is
-	// the whole point — skipping would corrupt the noise stream (see Insert),
-	// whereas a dropped seq is simply re-requested by SACK and retransmitted.
-	// Because the leg transports are reliable/ordered, a gap is latency skew
-	// (the missing seq is in flight and will arrive), so this cap is sized (see
-	// reorderWindow) to the aggregate BDP and is only reached on a genuine
-	// mid-stream leg death.
+	// maxGap caps held out-of-order packets. Past it arrivals are dropped and re-requested by
+	// SACK, since skipping the gap would corrupt the noise stream.
 	maxGap int
 }
 
@@ -47,22 +29,15 @@ func newReorderBuffer(maxGap int) *reorderBuffer {
 	}
 }
 
-// Insert adds a packet with the given sequence number. Returns payloads ready
-// for in-order delivery. Common case (in-order arrival) requires no allocation.
-// Callers that must know whether the packet was DROPPED at maxGap (rather than
-// buffered) use InsertOrDrop.
+// Insert adds a packet and returns the payloads now ready in order. Use InsertOrDrop to
+// learn whether it was dropped at maxGap.
 func (rb *reorderBuffer) Insert(seq uint32, data []byte) [][]byte {
 	delivered, _ := rb.InsertOrDrop(seq, data)
 	return delivered
 }
 
-// InsertOrDrop is Insert, plus whether this packet was DROPPED because the
-// buffer was already at maxGap. The distinction matters to the SACK path: a
-// dropped seq must NOT be recorded as received, or the next SACK sets its bit,
-// the sender purges it from its retransmit buffer, and the no-skip frontier
-// wedges on a sequence nobody can ever resend. dropped is false for a
-// duplicate/late packet (seq < nextSeq), which is discarded because it has
-// already been delivered, not because the buffer is full.
+// InsertOrDrop is Insert plus whether the buffer was full. A dropped seq must not be SACKed
+// as received, or the sender purges it and the stream wedges.
 func (rb *reorderBuffer) InsertOrDrop(seq uint32, data []byte) (delivered [][]byte, dropped bool) {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
@@ -74,15 +49,8 @@ func (rb *reorderBuffer) InsertOrDrop(seq uint32, data []byte) (delivered [][]by
 
 	// Buffer out-of-order packet
 	if seq != rb.nextSeq {
-		// Emergency OOM backstop: if the buffer is already at capacity, DROP this
-		// out-of-order packet rather than skip the gap (delivering past the missing
-		// seq corrupts the reliable stream — the bad-record-mac failure). The buffer
-		// stays bounded at maxGap; the dropped seq is re-requested by SACK and
-		// retransmitted, and the real recovery is the leg-dataprogress prune removing
-		// the dead leg so its seqs retransmit on a live one and the frontier drains
-		// IN ORDER. If the gap never fills, keepalive/liveness closes the group
-		// cleanly — a stall, never corruption. maxGap (reorderWindow) is sized to the
-		// aggregate BDP so this is only reached on a genuine mid-stream leg death.
+		// At capacity, drop this packet and never skip the gap, which would corrupt the stream.
+		// SACK re-requests it.
 		if len(rb.buf) >= rb.maxGap {
 			return nil, true
 		}
@@ -97,30 +65,8 @@ func (rb *reorderBuffer) InsertOrDrop(seq uint32, data []byte) (delivered [][]by
 			rb.gapSince = time.Now()
 		}
 
-		// NO time-based skip. The mux carries the route group's NOISE-encrypted
-		// byte stream (router_serve.go wraps the RouteGroup with network.EncryptConn
-		// before the app sees it), and noise is a stateful AEAD: delivering PAST a
-		// missing sequence permanently desyncs the cipher — every later frame then
-		// fails its MAC and yields zero plaintext, turning a transient stall into a
-		// PERMANENT 0-byte wedge. The old time-based flushAll() "released" the gap
-		// to keep the stream "moving (lossy)", but on a noise stream lossy == dead:
-		// it manufactured the exact hard stall it meant to avoid, which is why an
-		// N-leg mux with one black-holing (e.g. webrtc-under-load) leg carried ~0
-		// goodput. Instead HOLD the gap: the receiver's SACK keeps reporting the
-		// missing seq and the sender retransmits it CONTIGUOUSLY from its retx
-		// buffer over a live leg, so the buffer drains in order with the cipher
-		// intact. A leg that stays dead is removed by leg-liveness pruning, after
-		// which its unacked seqs are retransmitted on the survivors. reorderTimeout
-		// is retained as the stall threshold for the diagnostics/prune path and to
-		// drive a timer-based SACK (RouteGroup.reorderStallServiceFn) that asks the
-		// sender to RETRANSMIT the stuck sequence on a live leg — filling the gap IN
-		// ORDER. There is deliberately NO time-based SKIP here: the RouteGroup is a
-		// reliable, ordered net.Conn (a TCP/TLS stream rides it), so delivering PAST
-		// a missing sequence leaves a HOLE in the byte stream and the upper protocol
-		// dies ("bad record mac"). Per-frame noise makes each FRAME independently
-		// decryptable, but the reassembled STREAM must still be gapless — so a gap is
-		// only ever closed by the missing seq actually arriving (skew or retransmit),
-		// never by skipping it.
+		// Never skip a gap by time. A hole desyncs the stateful noise AEAD and corrupts the stream,
+		// so it closes only when the missing seq arrives.
 
 		return nil, false
 	}
@@ -139,9 +85,7 @@ func (rb *reorderBuffer) InsertOrDrop(seq uint32, data []byte) (delivered [][]by
 		rb.nextSeq++
 	}
 
-	// Frontier advanced. If nothing remains buffered the gap is fully closed;
-	// otherwise a new frontier gap (the next missing seq) is now open, so time
-	// it from here.
+	// The frontier advanced, so clear the gap or time the new one from now.
 	if len(rb.buf) == 0 {
 		rb.gapSince = time.Time{}
 	} else {
@@ -151,10 +95,8 @@ func (rb *reorderBuffer) InsertOrDrop(seq uint32, data []byte) (delivered [][]by
 	return delivered, false
 }
 
-// GapAge reports how long the current frontier gap has been open, or 0 if the
-// buffer is contiguous (no gap). The route group's fast data-progress prune uses
-// it to tell a genuinely stuck receiver (a gap held while SACK retransmits) from
-// ordinary latency-skew interleave.
+// GapAge is how long the current gap has been open, or 0. The data-progress prune uses it
+// to tell a stuck receiver from latency skew.
 func (rb *reorderBuffer) GapAge() time.Duration {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()

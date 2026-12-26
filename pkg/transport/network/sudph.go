@@ -38,16 +38,13 @@ type sudphClient struct {
 	packetListener  net.PacketConn
 	sudphVisorsConn net.PacketConn
 	port            int
-	// sharedConn, when set, is the UDP socket sudph listens over instead of
-	// binding its own — the sudph virtual conn of a unified transport_port socket
-	// (see udpDemux). nil = bind a dedicated socket (default / per-type-port).
-	// sudph's internal pfilter still wraps it exactly as it wraps a real socket.
+	// sharedConn, if set, is the unified port's sudph virtual conn, wrapped by pfilter like a
+	// real socket.
 	sharedConn net.PacketConn
 }
 
-// makeSudphClient is the build-tagged SUDPH constructor used by MakeClient. The
-// TinyGo build (sudph_tinygo.go) returns an unsupported error so the browser
-// graph never pulls kcp-go/pfilter (which transitively import quic-go).
+// makeSudphClient is the build-tagged SUDPH constructor. TinyGo returns unsupported, so
+// browsers never pull in kcp-go or pfilter.
 func makeSudphClient(resolved *resolvedClient, port int) (Client, error) { //nolint:unparam // error is for build-tag parity with the tinygo stub
 	return newSudph(resolved, port), nil
 }
@@ -82,9 +79,7 @@ func (c *sudphClient) serve() {
 func (c *sudphClient) listen() (net.Listener, error) {
 	var packetListener net.PacketConn
 	if c.sharedConn != nil {
-		// Unified transport port: filter over the shared socket's sudph demux conn
-		// instead of binding our own. The master socket lifecycle stays with the
-		// demux; pfilter wraps the virtual conn exactly as it would a real socket.
+		// Filter over the shared socket's sudph demux conn. The demux owns the socket.
 		packetListener = c.sharedConn
 	} else {
 		var err error
@@ -100,9 +95,7 @@ func (c *sudphClient) listen() (net.Listener, error) {
 	c.sudphVisorsConn = c.filter.NewConn(visorsConnPriority, nil)
 	c.filter.Start()
 	c.log.Debug("Binding")
-	// BindSUDPH lives on the SUDPHBinder extension (not the base APIClient) so
-	// the pfilter-typed method stays out of the browser build; every real AR
-	// client implements it on native.
+	// BindSUDPH is on the SUDPHBinder extension, which keeps pfilter out of browser builds.
 	var addrCh <-chan addrresolver.RemoteVisor
 	var err error
 	bound := c.bindUntilBound("sudph", func() error {
@@ -133,11 +126,8 @@ func (c *sudphClient) makeBindHandshake() func(in net.Conn) (net.Conn, error) {
 	}
 }
 
-// acceptAddresses will read visor addresses from addrCh and send holepunch
-// packets to them
-// Basically each address coming from addrCh is a dial request from some remote
-// visor to us. Dialing visor contacts address resolver and gives the address to
-// it, address resolver in turn sends us this address.
+// acceptAddresses hole-punches to each address from addrCh, which AR sends when a remote
+// visor wants to dial us.
 func (c *sudphClient) acceptAddresses(conn net.PacketConn, addrCh <-chan addrresolver.RemoteVisor) {
 	// Cache resolved LAN addresses to avoid repeated Resolve calls which may
 	// trigger additional notifications from the address resolver
@@ -212,24 +202,8 @@ func (c *sudphClient) acceptAddresses(conn net.PacketConn, addrCh <-chan addrres
 	}
 }
 
-// Dial implements interface
-//
-// SUDPH dialing requires a working PacketFilter, which listen() sets up
-// in the goroutine spawned by Start(). If listen() failed (most
-// commonly because BindSUDPH found no UDP target on the address
-// resolver — a DMSG-only AR with no published udp_address), it nils
-// out c.filter and returns. The client stays attached to the network
-// manager and remains dialable. Without the guard below the next dial
-// panics on c.filter.NewConn (nil deref) and crashes the visor
-// process. Production stack:
-//
-//	pfilter.(*PacketFilter).NewConn(0x0, …)  sudph.go:dial
-//	(*sudphClient).dial → dialWithTimeout → resolvedClient.dialVisor
-//	→ ManagedTransport.Dial → saveTransportInternal goroutine
-//
-// Returning a clean error here lets the transport manager log
-// "SUDPH unavailable" and move on instead of taking the whole visor
-// down.
+// Dial implements the interface. If listen() failed, such as with no AR UDP address, c.filter
+// is nil, so return an error rather than panic.
 func (c *sudphClient) Dial(ctx context.Context, rPK cipher.PubKey, rPort uint16) (Transport, error) {
 	if c.isClosed() {
 		return nil, io.ErrClosedPipe
@@ -293,9 +267,7 @@ func (c *sudphClient) dialWithTimeout(ctx context.Context, addr string) (net.Con
 // return the connection
 func (c *sudphClient) dial(remoteAddr string) (net.Conn, error) {
 	if c.filter == nil {
-		// Listen() failed earlier and cleared c.filter. Dial() should
-		// have caught this, but a Close() on a parallel path could
-		// race. Bail safely instead of nil-deref'ing.
+		// A parallel Close could have cleared c.filter, so bail instead of nil-deref.
 		return nil, fmt.Errorf("SUDPH packet filter not initialized")
 	}
 
@@ -329,9 +301,7 @@ func (c *sudphClient) Close() error {
 	// First call parent Close to stop acceptTransports loop and close KCP listener
 	err := c.resolvedClient.Close()
 
-	// Close the underlying UDP packet connection to stop PacketFilter loop
-	// This must be done before closing sudphVisorsConn to prevent the filter
-	// from trying to write to a closed connection
+	// Close the packet conn before sudphVisorsConn, or the filter may write to a closed conn.
 	if c.packetListener != nil {
 		if closeErr := c.packetListener.Close(); closeErr != nil {
 			c.log.WithError(closeErr).Warn("Failed to close packet listener")

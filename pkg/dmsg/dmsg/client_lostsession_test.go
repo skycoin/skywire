@@ -6,15 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestLostSessionBudget covers the bookkeeping behind preferring a re-dial of
-// the server whose session just dropped over moving to a different one. A
-// client that reconnects to the SAME server keeps its delegated-server set
-// unchanged, so no discovery entry update is published; every rotation to a
-// different server forces one, which at fleet scale is the bulk of the
-// discovery's entry-update load (#4086).
-//
-// The budget is what keeps that preference from pinning a client to a server
-// that is genuinely gone.
+// TestLostSessionBudget covers re-dialing a lost server, which avoids an entry update
+// (#4086), with a budget so a dead server is dropped.
 func TestLostSessionBudget(t *testing.T) {
 	ce := &Client{}
 	srv := mkPK(t)
@@ -38,10 +31,8 @@ func TestLostSessionBudget(t *testing.T) {
 	require.Empty(t, ce.lostSession)
 }
 
-// TestLostSessionRenoteKeepsBudget ensures a flapping server cannot refresh its
-// own retry budget. noteLostSession is called on every drop; if it reset the
-// attempt count, a server that accepts a session and immediately drops it would
-// be re-dialed indefinitely.
+// TestLostSessionRenoteKeepsBudget checks that a flapping server cannot reset its retry
+// budget on each drop.
 func TestLostSessionRenoteKeepsBudget(t *testing.T) {
 	ce := &Client{}
 	srv := mkPK(t)

@@ -67,9 +67,7 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
-// TestAppMuxDecides loads the embedded bundle with the app-mux preset
-// stamped and asserts it decides mux=4/min_hops=2 for vpn-client —
-// proving the combined module dispatches the app-mux logic correctly.
+// TestAppMuxDecides checks the bundle's app-mux gives mux=4 and min_hops=2 to vpn-client.
 func TestAppMuxDecides(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("app-mux", Bundle(),
 		policywasm.WithPreset("app-mux"))
@@ -91,11 +89,8 @@ func TestAppMuxDecides(t *testing.T) {
 	}
 }
 
-// TestRotatingBWDecides loads the embedded bundle with the rotating-bw
-// preset stamped and asserts a skysocks-client dial gets the mux=4
-// multi-hop rotation spec — proving name dispatch selects the
-// rotating-bw logic (distinct from app-mux, which leaves skysocks-client
-// at defaults).
+// TestRotatingBWDecides checks name dispatch gives skysocks-client the mux=4 multi-hop
+// rotation spec.
 func TestRotatingBWDecides(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
 		policywasm.WithPreset("rotating-bw"))
@@ -127,12 +122,8 @@ func TestRotatingBWDecides(t *testing.T) {
 	}
 }
 
-// TestRotatingBWAppliesToCustomSession proves rotating-bw applies to a
-// custom-named app/session (e.g. `proxy start --name g8`, which dials under
-// ctx.App="g8"), not only the built-in binary names. The old app-name switch
-// returned an empty spec for any custom session — so the policy silently never
-// applied (no mux, no rotation). Any non-latency-sensitive app must get the
-// full rotation spec.
+// TestRotatingBWAppliesToCustomSession checks a custom-named session also gets the rotation
+// spec.
 func TestRotatingBWAppliesToCustomSession(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
 		policywasm.WithPreset("rotating-bw"))
@@ -157,11 +148,8 @@ func TestRotatingBWAppliesToCustomSession(t *testing.T) {
 	}
 }
 
-// TestRotatingBWRotatesWarmSwap proves the rotation is a warm hot-swap
-// (promote the standby + demote the oldest active) and NOT the old
-// drop+add tear-and-rebuild — the fix that stops higher-mux rotation from
-// killing the stream. Feeds 4 active legs + 1 warm standby and asserts the
-// action promotes the spare, demotes the oldest active, and drops nothing.
+// TestRotatingBWRotatesWarmSwap checks rotation promotes the spare and demotes the oldest,
+// dropping nothing.
 func TestRotatingBWRotatesWarmSwap(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
 		policywasm.WithPreset("rotating-bw"))
@@ -197,10 +185,8 @@ func TestRotatingBWRotatesWarmSwap(t *testing.T) {
 	}
 }
 
-// TestRotatingBWParksWebRTC proves the type-aware standby management: when the
-// active set is over target and contains a fragile webrtc leg (alongside a
-// reliable anchor), on_tick PARKS the webrtc leg on standby (never drops it) and
-// leaves the reliable leg active — so a webrtc drop can't collapse the group.
+// TestRotatingBWParksWebRTC checks a fragile webrtc leg is parked, not dropped, and the
+// reliable one stays active.
 func TestRotatingBWParksWebRTC(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
 		policywasm.WithPreset("rotating-bw"))
@@ -234,12 +220,8 @@ func TestRotatingBWParksWebRTC(t *testing.T) {
 	}
 }
 
-// TestLatencyAdaptiveDecides loads the embedded bundle with the
-// latency-adaptive preset stamped and asserts a skysocks-client dial gets
-// the asymmetric spec: a single lean upstream leg (forward_mux=1) paired
-// with a 4-way multi-hop downstream fan-out (reverse_mux=4,
-// reverse_min_hops=2) that re-evaluates every 30s — proving name dispatch
-// selects the latency-adaptive logic.
+// TestLatencyAdaptiveDecides checks forward_mux=1, reverse_mux=4 and reverse_min_hops=2,
+// re-evaluated every 30s.
 func TestLatencyAdaptiveDecides(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("latency-adaptive", Bundle(),
 		policywasm.WithPreset("latency-adaptive"))
@@ -253,9 +235,7 @@ func TestLatencyAdaptiveDecides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
-	// targetMux(4) active + 1 warm standby reserve = 5 legs provisioned, so
-	// evicting the slowest leg is a no-dip hot-swap (promote spare, demote
-	// outlier) rather than a cold drop+add.
+	// Four active plus one warm standby is 5 legs, so eviction is a hot swap.
 	if spec.Mux != 5 {
 		t.Errorf("Mux = %d, want 5 (targetMux 4 active + 1 warm standby)", spec.Mux)
 	}
@@ -267,11 +247,7 @@ func TestLatencyAdaptiveDecides(t *testing.T) {
 	}
 }
 
-// TestElasticMuxDecides loads the embedded bundle with the elastic-mux
-// preset stamped and asserts a skysocks-client dial gets the modest seed
-// spec (mux=2/min_hops=2, re-evaluated every 20s) that on_tick's AIMD
-// controller then grows or shrinks — proving name dispatch selects the
-// elastic-mux logic.
+// TestElasticMuxDecides checks the seed spec mux=2, min_hops=2, every 20s.
 func TestElasticMuxDecides(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("elastic-mux", Bundle(),
 		policywasm.WithPreset("elastic-mux"))
@@ -296,11 +272,7 @@ func TestElasticMuxDecides(t *testing.T) {
 	}
 }
 
-// TestProbeAndPruneDecides loads the embedded bundle with the
-// probe-and-prune preset stamped and asserts a skysocks-client dial gets
-// the steady 3-way established spec (mux=3/min_hops=2, re-evaluated every
-// 30s) that on_tick's explore/exploit state machine refines — proving name
-// dispatch selects the probe-and-prune logic.
+// TestProbeAndPruneDecides checks the spec mux=3, min_hops=2, every 30s.
 func TestProbeAndPruneDecides(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("probe-and-prune", Bundle(),
 		policywasm.WithPreset("probe-and-prune"))
@@ -325,11 +297,7 @@ func TestProbeAndPruneDecides(t *testing.T) {
 	}
 }
 
-// TestAdaptiveDecides loads the embedded bundle with the composite adaptive
-// preset stamped and asserts a skysocks-client dial gets the converged middle
-// spec (mux=3/min_hops=2, re-evaluated every 20s) that tickAdaptive then
-// steers along all three performance dimensions — proving name dispatch
-// selects the adaptive logic.
+// TestAdaptiveDecides checks name dispatch selects the adaptive spec.
 func TestAdaptiveDecides(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("adaptive", Bundle(),
 		policywasm.WithPreset("adaptive"))
@@ -343,15 +311,8 @@ func TestAdaptiveDecides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
-	// adaptive is SYMMETRIC BIDIRECTIONAL by default: every leg is full-duplex,
-	// so ALL legs enter the route group's tps[] (visible to tickAdaptive and the
-	// disjoint-exclude set) and on_tick parks the surplus as warm standby for
-	// dip-free promotion. The forward-lean / reverse-wide split is applied at SEND
-	// time, not baked into asymmetric rule setup. Per-direction ForwardMux/
-	// ReverseMux stay 0 (symmetric Mux drives it). Mux = adaptRevActive(2, the
-	// #4376 active download-leg floor) + adaptStandbyMax(512, true uncap
-	// 2026-08-26) = 514; these literals mirror the native defaults in
-	// pkg/router/policy/preset/tick.go — keep them in sync.
+	// Mux is 2 active plus 512 standby, full-duplex. Keep these literals in sync with
+	// preset/tick.go.
 	if spec.Mux != 514 {
 		t.Errorf("Mux = %d, want 514 (2 active + 512 warm standby, full-duplex)", spec.Mux)
 	}
@@ -361,9 +322,7 @@ func TestAdaptiveDecides(t *testing.T) {
 	if spec.ReverseMux != 0 {
 		t.Errorf("ReverseMux = %d, want 0 (symmetric Mux drives adaptive)", spec.ReverseMux)
 	}
-	// adaptive deliberately does NOT set MinHops: min-hops is the operator's
-	// privacy constraint (session/config), not the performance policy's to
-	// impose. 0 means "inherit the operator's floor" via EffectiveMinHops.
+	// MinHops stays 0, since it is the operator's privacy choice.
 	if spec.MinHops != 0 {
 		t.Errorf("MinHops = %d, want 0 (inherit operator floor)", spec.MinHops)
 	}
@@ -372,15 +331,8 @@ func TestAdaptiveDecides(t *testing.T) {
 	}
 }
 
-// TestAdaptiveParksToSingleActiveLeg drives the composite adaptive preset's
-// on_tick through the WASM bundle with three over-provisioned active legs and no
-// load, and asserts it PARKS the surplus (newest first, never leg 0) down to
-// the steady active floor — TWO legs since #4376 (an active download floor so
-// a download always has a second live leg to lean on), the rest becoming the
-// warm-standby reserve. This exercises the gate-5 warm-standby primitive
-// through the wasm ABI end to end; the detailed health/anti-churn arbitration
-// is unit-tested natively in the preset package and cross-checked for wazero
-// parity in parity_test.go.
+// TestAdaptiveParksToSingleActiveLeg checks through wasm that surplus legs are parked,
+// newest first and never leg 0, down to two.
 func TestAdaptiveParksToSingleActiveLeg(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("adaptive", Bundle(),
 		policywasm.WithPreset("adaptive"))
@@ -428,12 +380,8 @@ func TestAdaptiveParksToSingleActiveLeg(t *testing.T) {
 	}
 }
 
-// TestLatencyAdaptiveTrimsReserveToStandby drives latency-adaptive with all 5
-// provisioned legs active (no outlier) and asserts it PARKS the oldest as a warm
-// standby to reach the 4-wide active target — evict-by-demote, never a teardown.
-// That parked leg is the reserve the hot-swap eviction later draws on. Exercises
-// the shared classifyLegs/shedActive no-dip helpers the modernized performance
-// presets (latency-adaptive / elastic-mux / probe-and-prune) all use.
+// TestLatencyAdaptiveTrimsReserveToStandby checks 5 active legs trim to 4 by parking the
+// oldest.
 func TestLatencyAdaptiveTrimsReserveToStandby(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("latency-adaptive", Bundle(),
 		policywasm.WithPreset("latency-adaptive"))
@@ -467,12 +415,8 @@ func TestLatencyAdaptiveTrimsReserveToStandby(t *testing.T) {
 	}
 }
 
-// TestLatencyAdaptiveEvictsByHotSwap drives latency-adaptive at the 4-wide
-// active target with one >=1.5x-median latency outlier plus a warm standby, and
-// asserts a NO-DIP hot-swap: promote the spare AND demote the outlier in one
-// action, no DropLegs, no AddLeg. This is the modernization's core claim —
-// the slowest leg is swapped out for a warm one with no width dip and no
-// re-dial, replacing the old cold drop+add.
+// TestLatencyAdaptiveEvictsByHotSwap checks an outlier is demoted and the spare promoted in
+// one action, with no drop or add.
 func TestLatencyAdaptiveEvictsByHotSwap(t *testing.T) {
 	l, err := policywasm.NewLoaderBytes("latency-adaptive", Bundle(),
 		policywasm.WithPreset("latency-adaptive"))
@@ -509,13 +453,8 @@ func TestLatencyAdaptiveEvictsByHotSwap(t *testing.T) {
 	}
 }
 
-// --- conditional presets (constraint over route metadata) ------------------
-//
-// These load the recompiled bundle and prove — through the wazero runtime, not
-// just the native Go logic — that each conditional preset dispatches by name
-// and its decision HONORS ITS CONSTRAINT over synthetic candidates. Constraint-
-// honoring is a deterministic property of the decision, so these need no live
-// mesh (gate-4 for the conditional presets, minus the throughput numbers).
+// Conditional presets, checked through wazero to honor their constraint over synthetic
+// candidates.
 
 // TestGeoAvoidHonorsConstraint: with avoid_geo=US, the chosen route must not
 // transit a US hop even though the US candidate is the fastest.

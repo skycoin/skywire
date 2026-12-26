@@ -1,15 +1,7 @@
 // Package presets pkg/router/policy/presets/presets.go c2-net-routing
-// embedded in the skywire binary, selectable by name without writing or
-// compiling a policy file. A config value of the form "preset:<name>" resolves
-// to one of these (see pkg/router/policy/loader.go), so a remote visor runs the
-// exact same tested policy by name — no fetching or compiling source on the
-// target.
 //
-// Each *.star file in this directory is a preset; the preset name is the
-// filename without the ".star" suffix. Adding a preset is just dropping a file
-// here. Starlark presets need no build step (interpreted at load); precompiled
-// TinyGo .wasm presets can be added alongside in a follow-up via a parallel
-// registry keyed the same way.
+// Embedded Starlark presets selected as "preset:<name>". Each *.star file here is one, named
+// by its filename.
 package presets
 
 import (

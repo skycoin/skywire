@@ -32,11 +32,8 @@ func TestRouteGroup_RemoteAddr(t *testing.T) {
 	require.NoError(t, rg.Close())
 }
 
-// Data that already arrived must be readable even once the remote has closed:
-// a peer that writes and immediately hangs up is ordinary (a final frame
-// followed by Close), and dropping its payload turns a completed exchange into
-// an EOF error. Both signals are ready here, so a select that treats them as
-// equals would fail this roughly half the time.
+// Data that arrived must stay readable after remote close, since peers write then hang up.
+// Both are ready, so an unordered select would fail half the time.
 func TestRouteGroup_ReadDrainsBeforeRemoteClose(t *testing.T) {
 	rg := createRouteGroup(DefaultRouteGroupConfig())
 	t.Cleanup(func() { _ = rg.Close() }) //nolint:errcheck

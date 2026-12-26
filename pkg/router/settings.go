@@ -1,22 +1,7 @@
 // Package router pkg/router/settings.go c2-net-routing
 //
-// Runtime-settable router knobs, so `skywire cli route settings` can move the
-// dataplane on a running visor instead of a rebuild and a fleet deploy.
-//
-// The values live in pkg/router/routersettings — one catalog entry per knob,
-// each seeded with the constant this package compiled with, so a visor that
-// never sets one behaves byte for byte as it did. This file is the bridge: the
-// named accessors the rest of the package and pkg/visor call, plus the
-// per-route-group resolution of an app's overrides.
-//
-// Two shapes of read:
-//
-//   - a package-level accessor (DeadRouteHold, SBDMinSamples, …) reads the
-//     visor-wide value. Used where there is no route group in hand;
-//   - a *routersettings.View read through rg.knobs() / m.knobs() carries the
-//     owning app's overrides. The view is resolved ONCE when the group is built
-//     and re-resolved only when the catalog version moves (the group's
-//     send-window service tick notices), never per packet.
+// Bridge to the runtime knobs in routersettings. Read the visor-wide value or a group's View
+// with app overrides.
 package router
 
 import (
@@ -71,16 +56,12 @@ func SetLegParkMinHold(d time.Duration) bool {
 // ---------------------------------------------------------------------------
 // The outclassed-leg gate.
 
-// LegStarveRatio is the one ratio the outclassed-leg ruling uses at both ends:
-// a leg is cut to a probe per window only when its delay basis exceeds the best
-// ready leg's by more than this AND its proven delivery rate is under 1/this of
-// that leg's — so a leg that is slow but productive keeps its share. At or below
-// 1 the gate is off.
+// LegStarveRatio cuts a leg to probes if its delay is this much over the best and delivery
+// this much under. <=1 off.
 func LegStarveRatio() float64 { return routersettings.LegStarveRatio.Ratio() }
 
-// SetLegStarveRatio installs that ratio. Only a finite value above 1 is
-// accepted — at or below 1 every leg would outclass every other, including
-// itself; use a very large ratio to disable the gate instead.
+// SetLegStarveRatio accepts only finite values above 1. Use a very large ratio to disable
+// the gate.
 func SetLegStarveRatio(v float64) bool {
 	if v <= 1 {
 		return false
@@ -92,14 +73,11 @@ func SetLegStarveRatio(v float64) bool {
 // (the window being its own delay basis, floored at leg.probe_min_window).
 func LegProbeBytes() int64 { return routersettings.LegProbeBytes.Bytes() }
 
-// SetLegProbeBytes installs that budget. Non-positive is refused: a budget of
-// zero would silence the leg completely, and the point of the probe is that the
-// leg keeps being measured so the ruling can lift.
+// SetLegProbeBytes refuses non-positive, since the leg must keep being measured for the
+// ruling to lift.
 func SetLegProbeBytes(v int64) bool { return setInt(routersettings.LegProbeBytes, v) }
 
-// LegDelivAlpha is the weight the newest sample carries in a leg's
-// SACK-proven delivery EWMA — the reading the goodput half of the
-// outclassed-leg gate judges on.
+// LegDelivAlpha is the newest sample's weight in a leg's SACK-proven delivery EWMA.
 func LegDelivAlpha() float64 { return routersettings.LegDelivAlpha.Ratio() }
 
 // ---------------------------------------------------------------------------
@@ -123,9 +101,8 @@ func SetDeadRouteHoldMax(d time.Duration) bool {
 // ---------------------------------------------------------------------------
 // Shared-bottleneck detection.
 
-// SBDEnabled reports whether shared-bottleneck detection runs at all. Off stops
-// the sampling as well as the rulings — the explicit switch the rig used to
-// fake with an unreachable sbd.min_samples.
+// SBDEnabled reports whether shared-bottleneck detection runs. Off stops sampling and
+// rulings.
 func SBDEnabled() bool { return routersettings.SBDEnabled.Bool() }
 
 // SetSBDEnabled turns shared-bottleneck detection on or off. Always accepted.
@@ -209,10 +186,8 @@ func SetForwardSwitchMargin(v float64) bool {
 // clear the margin for before the direction moves.
 func ForwardSwitchSamples() int { return routersettings.ForwardSwitchSamples.Int() }
 
-// ---------------------------------------------------------------------------
-// Negotiated capabilities. Each is read when a route group is BUILT, so a group
-// already running keeps what it was born with and turning one off never breaks
-// a live session.
+// Negotiated capabilities are read when a group is built, so turning one off never breaks a
+// live session.
 
 // PerFrameNoiseEnabled reports whether CapPerFrameNoise is advertised on new
 // route groups.
@@ -221,23 +196,18 @@ func PerFrameNoiseEnabled() bool { return routersettings.MuxPerFrameNoise.Bool()
 // SACKAdvertised reports whether CapSACK is advertised on new route groups.
 func SACKAdvertised() bool { return routersettings.MuxSACK.Bool() }
 
-// HOLRetxAdvertised reports whether CapHOLRetx is advertised on new route
-// groups. Implies SACK: the mechanism reuses the SACK feedback, so it is never
-// advertised on its own.
+// HOLRetxAdvertised reports whether CapHOLRetx is advertised. It implies SACK, whose
+// feedback it reuses.
 func HOLRetxAdvertised() bool {
 	return routersettings.MuxHOLRetx.Bool() && routersettings.MuxSACK.Bool()
 }
 
-// DeliveryCRCAdvertised reports whether CapDeliveryCRC is advertised on new
-// route groups. It gates OUR sender side: with the knob off we never stamp a
-// frame, and because the peer only strips when we advertised too, the two ends
-// can never disagree about whether the 4-byte trailer is present.
+// DeliveryCRCAdvertised gates CapDeliveryCRC. The peer strips the trailer only if we
+// advertised too.
 func DeliveryCRCAdvertised() bool { return routersettings.MuxDeliveryCRC.Bool() }
 
-// SetMuxFEC turns FEC advertisement on mux route groups on or off for route
-// groups created from now on. Live in the sense the rest of this file is not:
-// FEC is negotiated when a group is built, so a group already running keeps the
-// setting it was born with.
+// SetMuxFEC toggles FEC advertisement for new route groups only, since it is negotiated at
+// build.
 func (r *router) SetMuxFEC(on bool) {
 	r.muxFEC.Store(on)
 	setBool(routersettings.FECEnabled, on)
@@ -246,9 +216,7 @@ func (r *router) SetMuxFEC(on bool) {
 // GetMuxFEC reports whether new mux route groups advertise FEC.
 func (r *router) GetMuxFEC() bool { return r.muxFEC.Load() }
 
-// ---------------------------------------------------------------------------
-// Setter helpers. Each keeps the old bool-returning contract of the per-knob
-// setters pkg/visor calls: false means the value was refused.
+// Setters return false when the value is refused, as pkg/visor expects.
 
 func setInt(k *routersettings.Knob, v int64) bool {
 	return routersettings.SetValue(k.Name(), v) == nil
@@ -267,13 +235,8 @@ func setBool(k *routersettings.Knob, v bool) {
 
 // ---------------------------------------------------------------------------
 
-// muxHandshakeCaps is the mux capability set this visor advertises: the full
-// mask, minus anything its toggle has turned off. SACK and HoL retransmit drop
-// out when their knob is off, and HoL is never sent without SACK because it
-// reuses the SACK wire message.
-//
-// It is read when a handshake packet is BUILT, so a group already running keeps
-// what it negotiated: turning a capability off degrades new groups only.
+// muxHandshakeCaps is the advertised capability mask minus disabled knobs. HoL needs SACK.
+// New groups only.
 func muxHandshakeCaps() uint16 {
 	caps := routing.CapMux | routing.CapSACK | routing.CapHOLRetx
 	if !SACKAdvertised() {
