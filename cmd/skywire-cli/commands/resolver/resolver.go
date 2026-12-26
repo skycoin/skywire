@@ -129,9 +129,7 @@ different flags update the upstream.`,
 
 		// Bind host (written to the config). Empty leaves the resolver on
 		// loopback. A LAN IP or 0.0.0.0 makes the resolver reachable from the
-		// LAN and survives a restart (the visor re-reads proxy_addr) — but not
-		// a config regen, which rebuilds the json from skywire.conf. See
-		// (*Visor).SetEmbeddedProxyBind.
+		// LAN. See (*Visor).SetEmbeddedProxyBind.
 		if resolverBind != "" {
 			if wantDmsg {
 				if err := rpcClient.SetEmbeddedProxyBind("dmsg", resolverBind); err != nil {

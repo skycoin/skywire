@@ -1144,6 +1144,15 @@ var genFlags *pflag.FlagSet
 //
 // Structural/versioned fields (Binary, Port) always come from the freshly-built
 // defaults. No-op when not regenerating or when the old config had no apps.
+// externalSkysocksArgs adds "serve" to the args of an older config, which has
+// "app skysocks". That is a group of commands now and starts nothing.
+func externalSkysocksArgs(args []string) []string {
+	if len(args) < 2 || args[0] != "app" || args[1] != skyenv.SkysocksName || (len(args) > 2 && args[2] == "serve") {
+		return args
+	}
+	return slices.Concat(args[:2], []string{"serve"}, args[2:])
+}
+
 func mergeExistingApps(log *logging.Logger) {
 	if !regenerate || oldConfCache == nil {
 		return
@@ -1208,7 +1217,7 @@ func mergeExistingApps(log *logging.Logger) {
 		}
 		conf.Launcher.Apps[i].AutoStart = prev.AutoStart
 		if len(prev.Args) > 0 {
-			conf.Launcher.Apps[i].Args = prev.Args
+			conf.Launcher.Apps[i].Args = externalSkysocksArgs(prev.Args)
 			// A value set in skywire.conf wins over the kept args, or it could never
 			// reach a config that already has them.
 			if name == skyenv.SkycoinWebName && skycoinWebElectrum != "" {
@@ -2373,7 +2382,7 @@ func configureApps(log *logging.Logger) {
 				Binary:        "skywire",
 				AutoStart:     proxyServerEnable,
 				Port:          routing.Port(skyenv.SkysocksPort),
-				Args:          []string{"app", "skysocks"},
+				Args:          []string{"app", "skysocks", "serve"},
 				RestartPolicy: string(appcommon.RestartOnFailure),
 			},
 			{

@@ -38,7 +38,7 @@ A second exit is a second skysocks-client instance on its own port:
 
   skywire cli visor app add skysocks-client-2 skysocks-client
   skywire cli visor app args skysocks-client-2 "app skysocks-client --addr 127.0.0.1:1081"
-  skywire cli visor app pk skysocks-client-2 <exit-pk>
+  skywire cli visor app arg pk skysocks-client-2 <exit-pk>
   skywire cli visor app start skysocks-client-2
   skywire cli resolver route add example.com 127.0.0.1:1081
   skywire cli resolver route add lan.example direct

@@ -66,13 +66,12 @@ var setSessionsCmd = &cobra.Command{
 	Short: "Write dmsg.sessions_count to config and connect-all immediately",
 	Long: `Updates the dmsg.sessions_count at runtime and in the config file.
 
-The live DMSG client's MinSessions is updated immediately,
-skywire-config.json is written (survives restart), and a connect-all
-is triggered to reach the new target right away.
+The live DMSG client's MinSessions is updated immediately, and a
+connect-all is triggered to reach the new target right away.
 
-It does not survive a config regen: 'skywire autoconfig' rebuilds the
-json from /etc/skywire.conf. Set MINDMSGSESS there to make the value
-durable on an autoconfig-managed host.
+The visor saves the change to its config, so it survives a restart.
+When that config was made from skywire.conf, the visor saves it there
+too, so a later 'skywire autoconfig' run keeps it.
 
 A value of 0 means "connect to all available servers and keep
 reconnecting to any that drop" — recommended for RSN / TPS visors.`,

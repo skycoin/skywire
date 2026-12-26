@@ -2,7 +2,7 @@
 //
 // `cli log file <pk>` — stream a single visor's /visor.log over
 // dmsghttp. Requires the remote visor to have been started with
-// -s/--save-log; without that flag, the endpoint returns 404 and
+// -s/--storelog; without that flag, the endpoint returns 404 and
 // this command surfaces a clear hint.
 //
 // Filtering flags translate to URL query params that the remote
@@ -51,7 +51,7 @@ var singleFileCmd = &cobra.Command{
 	Use:   "file <pk>",
 	Short: "Stream a single visor's /visor.log to stdout",
 	Long: `Stream /visor.log from one visor over dmsghttp. Visor must have been
-started with -s/--save-log; without that flag the file doesn't exist
+started with -s/--storelog; without that flag the file doesn't exist
 and the endpoint returns 404.
 
 Filtering flags translate to URL query params applied server-side, so

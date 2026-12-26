@@ -36,7 +36,7 @@ var summaryLive bool
 func init() {
 	RootCmd.AddCommand(pkCmd)
 	pkCmd.Flags().StringVarP(&path, "input", "i", "", "path of input config file.")
-	pkCmd.Flags().BoolVarP(&pkg, "pkg", "p", false, "read from "+fmt.Sprintf("%v", visorconfig.PackageConfig()))
+	pkCmd.Flags().BoolVarP(&pkg, "pkg", "p", false, "read from the config of the installed package")
 	pkCmd.AddCommand(pkDNSLabelCmd)
 	summaryCmd.Flags().BoolVarP(&summaryLive, "live", "L", false, "live-refresh mode (TUI, 1s tick); shows Time Online incrementing and uptime graphs updating in place")
 	RootCmd.AddCommand(summaryCmd)

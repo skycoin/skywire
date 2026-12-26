@@ -53,6 +53,6 @@ the config. The new value takes effect on the next visor restart.
 		err = rpcClient.SetIsPublic(public)
 		internal.Catch(cmd.Flags(), err)
 		internal.PrintOutput(cmd.Flags(), map[string]bool{"is_public": public},
-			fmt.Sprintf("is_public set to %t (effective on next restart)\n", public))
+			fmt.Sprintf("is_public set to %t\n", public))
 	},
 }

@@ -23,8 +23,9 @@ var minHopsCmd = &cobra.Command{
 	Long: `Set the routing.min_hops value on the running visor.
 
 This affects all subsequent route calculations without restarting.
-The change is not persisted to the config file — use SKYENV or
-config update to make it permanent.`,
+The visor saves the change to its config, so it survives a restart.
+When that config was made from skywire.conf, the visor saves it there
+too, so a later 'skywire autoconfig' run keeps it.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		n, err := strconv.ParseUint(args[0], 10, 16)
