@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
-## Unreleased
+## 1.3.141
 
 ### Fixed
 
@@ -14,7 +14,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 - A client that has just connected is reachable through peer servers after a second, not half a minute. (#6823)
 - Closing a visor no longer waits for an address resolver that never answers. (#6821)
 - Parallel dials no longer race on the setup nodes, and a failed leg split leaves nothing open. (#6822)
-- Windows: apps start again after an update with the update button. (#6828)
+- Windows: apps start again after an update with the update button. If they show as stopped after the update to 1.3.140, close Skywire and start it from its shortcut. (#6828)
+- The page warns about stopped apps only after they had two minutes to start. (#6826)
 
 ## 1.3.140
 
