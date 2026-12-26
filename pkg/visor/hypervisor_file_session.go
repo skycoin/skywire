@@ -4,9 +4,11 @@
 package visor
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,13 +99,25 @@ func (hv *Hypervisor) fileSessionOpen(key fileSessionKey) (*fileSession, error) 
 		return nil, err
 	}
 	session := &fileSession{Client: client}
-	// On Linux this folder belongs to the user who asks for it.
-	if process, err := client.Stat("/proc/self"); err == nil {
-		if stat, ok := process.Sys().(*sftp.FileStat); ok {
-			session.root = stat.UID == 0
-		}
+	// The owner of /proc/self is no help: sftp on Android leaves owners out,
+	// which reads as 0.
+	if status, err := client.Open("/proc/self/status"); err == nil {
+		session.root = processStatusRoot(status)
+		_ = status.Close() //nolint:errcheck
 	}
 	return session, nil
+}
+
+// processStatusRoot reports whether the effective user in a /proc status file is root.
+// https://man7.org/linux/man-pages/man5/proc_pid_status.5.html
+func processStatusRoot(status io.Reader) bool {
+	lines := bufio.NewScanner(status)
+	for lines.Scan() {
+		if fields := strings.Fields(lines.Text()); len(fields) > 2 && fields[0] == "Uid:" {
+			return fields[2] == "0"
+		}
+	}
+	return false
 }
 
 func (hv *Hypervisor) fileSessionDial(key fileSessionKey) (io.ReadWriteCloser, error) {

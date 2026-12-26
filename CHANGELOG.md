@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+### Fixed
+
+- Files tab: an Android visor is no longer said to run as root. (#6831)
+
 ## 1.3.141
 
 ### Fixed
