@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // Packet defines generic packet recognized by all skywire visors.
@@ -790,6 +791,13 @@ func makeSACKPacket(id RouteID, lastContiguousSeq uint32, words []uint64, dsackS
 	}
 
 	return packet
+}
+
+// WithRouteID returns a copy of p for the next hop, with all else unchanged.
+func (p Packet) WithRouteID(id RouteID) Packet {
+	next := slices.Clone(p)
+	binary.BigEndian.PutUint32(next[PacketRouteIDOffset:], uint32(id))
+	return next
 }
 
 // SACKLastContiguousSeq extracts the last contiguous sequence number from a SACK packet.

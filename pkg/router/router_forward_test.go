@@ -266,3 +266,30 @@ func TestForwardQueueBytesBoundsOneWedgedPeer(t *testing.T) {
 		require.Less(t, q.Queue, 512, "the frame count was never the bound that bit")
 	}
 }
+
+// TestTransitKeepsControlPacketsWhole relays the packets whose payload a relay
+// does not rebuild field by field.
+func TestTransitKeepsControlPacketsWhole(t *testing.T) {
+	r, tm := newForwardTestRouter(t)
+	near, far := healthyLeg(t, "relay")
+	tpID := uuid.New()
+	injectTransport(t, tm, near, tpID)
+	const key, next = routing.RouteID(7), routing.RouteID(8)
+	require.NoError(t, r.rt.SaveRule(routing.IntermediaryForwardRule(time.Hour, key, next, tpID)))
+
+	buf := make([]byte, 1024)
+	for _, sent := range []routing.Packet{
+		routing.MakeDirectionPacket(key, routing.DirectionPinFlipped),
+		routing.MakeSACKPacketWithDSACK(key, 5, []uint64{6}, 4),
+	} {
+		require.NoError(t, r.handleTransportPacket(context.Background(), sent))
+		require.NoError(t, far.SetReadDeadline(time.Now().Add(5*time.Second)))
+		n, err := far.Read(buf)
+		require.NoError(t, err)
+		got := routing.Packet(buf[:n])
+		require.Equal(t, sent.Type(), got.Type())
+		require.Equal(t, next, got.RouteID())
+		require.Equal(t, key, sent.RouteID(), "the received packet stays as it was")
+		require.Equal(t, sent.Payload(), got.Payload())
+	}
+}

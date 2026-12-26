@@ -472,3 +472,19 @@ func TestSelectorSingleLegNeverSaturated(t *testing.T) {
 		t.Fatal("the lone leg is still saturated for selection purposes")
 	}
 }
+
+// TestTransportSelector_ExplicitWeightsBounds covers a leg without a weight and
+// a weight so small that it would ask for a billion slots.
+func TestTransportSelector_ExplicitWeightsBounds(t *testing.T) {
+	ts := newTransportSelector()
+	ts.SetMode(WeightModeExplicit)
+	tps := []*transport.ManagedTransport{mockTP(0), mockTP(0)}
+
+	ts.SetExplicitWeights([]float64{0.2, 0})
+	ts.Rebuild(tpLegs(tps))
+	assert.Len(t, ts.schedule, 2, "a zero weight is a minimum share")
+
+	ts.SetExplicitWeights([]float64{1, 1e-9})
+	ts.Rebuild(tpLegs(tps))
+	assert.Len(t, ts.schedule, explicitWeightRatioMax+1)
+}

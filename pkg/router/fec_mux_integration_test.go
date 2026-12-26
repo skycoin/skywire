@@ -118,6 +118,12 @@ func TestFECMuxWiredInertWhenDisabled(t *testing.T) {
 // carry empty payloads and are filtered from the app stream (asserted here by
 // collecting only non-empty deliveries).
 func TestFECMuxTailFlushProtectsPartialBlock(t *testing.T) {
+	for _, deliveryCRC := range []bool{false, true} {
+		t.Run(fmt.Sprintf("delivery CRC %v", deliveryCRC), func(t *testing.T) { runFECTailFlush(t, deliveryCRC) })
+	}
+}
+
+func runFECTailFlush(t *testing.T, deliveryCRC bool) {
 	log := logging.NewMasterLogger().PackageLogger("fec-tailflush-test")
 	nI, nR := kkPair(t)
 
@@ -131,6 +137,8 @@ func TestFECMuxTailFlushProtectsPartialBlock(t *testing.T) {
 	recv.open = func(seq uint32, ct []byte) ([]byte, error) { return nR.OpenWithNonce(uint64(seq), ct) }
 	recv.fecEnabled = true
 	recv.fecInit()
+
+	send.deliveryCRC, recv.deliveryCRC = deliveryCRC, deliveryCRC
 
 	const routeID = routing.RouteID(11)
 	const k = fecDefaultKDefault

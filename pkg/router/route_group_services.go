@@ -31,6 +31,9 @@ func (rg *RouteGroup) fecFlushServiceFn(_ time.Duration) {
 	if rg.mux == nil || !rg.mux.fecEnabled || rg.mux.fecStriper == nil {
 		return
 	}
+	if rg.mux.activeLegCount() < 2 {
+		return // no coding on one leg, so padding would never fill the block
+	}
 	lastSent := time.Unix(0, rg.lastSent.Load())
 	if !fecShouldFlush(time.Now(), lastSent, fecDefaultIdleFlush, rg.mux.fecStriper.hasPartialBlock()) {
 		return
@@ -784,14 +787,15 @@ func (rg *RouteGroup) serviceKnobLoopGated(name string, k *routersettings.Knob, 
 		case <-wakeCh:
 			// Woken from dormancy; the gate is re-evaluated at the top.
 		}
-		if rg.refreshKnobs() {
-			if next := rg.knDur(k); next > 0 && next != interval {
-				interval = next
-				if !parked {
-					ticker.Reset(interval)
-				}
-				rg.logger.Debugf("%s loop cadence moved to %s (%s)", name, interval, k.Name())
+		// The result says only whether this call saw the change first. The other
+		// loops of the group have to move too.
+		rg.refreshKnobs()
+		if next := rg.knDur(k); next > 0 && next != interval {
+			interval = next
+			if !parked {
+				ticker.Reset(interval)
 			}
+			rg.logger.Debugf("%s loop cadence moved to %s (%s)", name, interval, k.Name())
 		}
 	}
 }
