@@ -53,6 +53,11 @@ func (c *Conn) deltaSupported() bool {
 func (c *Conn) handleRqDelta(seq uint32, rq *msg.RqDelta) {
 	defer c.await.Done()
 
+	if err := c.readPermit(rq.Feed); err != nil {
+		c.sendErr(seq, err)
+		return
+	}
+
 	var wait time.Duration
 	switch last, err := c.n.c.LastRootSeq(rq.Feed, rq.Nonce); {
 	case err == data.ErrNoSuchFeed:

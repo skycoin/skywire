@@ -321,8 +321,7 @@ func (r *Refs) elementByIndex(
 
 	// else, take a look at branches
 
-	var br *refsNode
-	for _, br = range rn.branches {
+	for _, br := range rn.branches {
 
 		if err = r.loadNodeIfNeed(pack, br, depth-1); err != nil {
 			return el, err
@@ -333,10 +332,11 @@ func (r *Refs) elementByIndex(
 			continue       // and skip the branch
 		}
 
-		break // the branch that contains the needle has been found
+		// the branch that contains the needle has been found
+		return r.elementByIndex(pack, br, i, depth-1)
 	}
 
-	return r.elementByIndex(pack, br, i, depth-1)
+	return nil, ErrInvalidRefs // the length is over what the branches hold
 }
 
 //

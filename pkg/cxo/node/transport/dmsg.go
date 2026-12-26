@@ -103,7 +103,7 @@ func (f *DMSGFactory) Connect(ctx context.Context, remotePK cipher.PubKey) (*Con
 	if err != nil {
 		return nil, fmt.Errorf("dmsg dial %v: %w", addr, err)
 	}
-	return newConnection(conn, false), nil
+	return newConnection(conn, false).remotePKSet(remotePK), nil
 }
 
 // Close stops the factory and closes the listener.
@@ -140,6 +140,9 @@ func (f *DMSGFactory) acceptLoop(lis net.Listener) {
 			return
 		}
 		c := newConnection(conn, false)
+		if addr, ok := conn.RemoteAddr().(dmsg.Addr); ok {
+			c.remotePKSet(addr.PK)
+		}
 		cb := f.AcceptedCallback
 		if cb == nil {
 			if sem != nil {

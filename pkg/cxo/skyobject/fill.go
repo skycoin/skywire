@@ -73,7 +73,7 @@ func (f *Filler) get(
 	}
 
 	if err != data.ErrNotFound {
-		fatal("DB failure:", err) // fatality
+		return nil, 0, err
 	}
 
 	err = nil // clear if it's data.ErrNotFound
@@ -86,7 +86,7 @@ func (f *Filler) get(
 
 	// requset the object using the rq channel
 	if f.requset(key) == false { //nolint:staticcheck
-		return val, rc, err
+		return val, rc, ErrTerminated
 	}
 
 	select {
@@ -398,6 +398,12 @@ func (f *Filler) Run() (err error) {
 	select {
 	case err = <-f.errq:
 	case <-done:
+		// A Close from outside also ends the goroutines, with objects missing.
+		select {
+		case <-f.closeq:
+			return ErrTerminated
+		default:
+		}
 		f.r.Full = true // full!
 		if _, err = f.c.AddRoot(f.r); err == nil {
 			if f.verify {
@@ -452,7 +458,7 @@ func (f *Filler) getHeld(key cipher.SHA256) (val []byte, rc int, err error) {
 		return val, 1, nil
 	}
 	if err != data.ErrNotFound {
-		fatal("DB failure:", err)
+		return nil, 0, err
 	}
 	if val, rc, err = f.get(key, 1); err == nil && val != nil {
 		rc = 1

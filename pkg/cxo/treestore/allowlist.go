@@ -43,13 +43,22 @@ var errSubscribeRejected = errors.New("subscribe rejected")
 // the node is constructed.
 func subscribeHook(allow *allowState) func(*node.Conn, skycipher.PubKey) error {
 	return func(c *node.Conn, _ skycipher.PubKey) error {
-		pk := cipher.PubKey(c.PeerID())
+		pk := subscriberKey(c)
 		if !allow.permits(pk) {
 			allow.recordDenied(pk)
 			return errSubscribeRejected
 		}
 		return nil
 	}
+}
+
+// subscriberKey is the key the allowlist is checked against. PeerID is only what
+// the peer says, so it counts just for a transport that proves nothing.
+func subscriberKey(c *node.Conn) cipher.PubKey {
+	if pk := c.PeerKeyProven(); pk != (skycipher.PubKey{}) {
+		return cipher.PubKey(pk)
+	}
+	return cipher.PubKey(c.PeerID())
 }
 
 // DeniedSub records a would-be subscriber the allowlist has turned away:

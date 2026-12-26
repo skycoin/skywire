@@ -74,6 +74,8 @@ func (n *nodeFeed) receivedRoot(cr connRoot) {
 			n.hs[torm].evict() // wait
 			delete(n.hs, torm) // remove
 
+		} else {
+			n.ho = append(n.ho, cr.r.Nonce)
 		}
 
 		nh = newNodeHead(n)

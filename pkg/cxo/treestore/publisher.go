@@ -797,10 +797,20 @@ func countTree(n *memNode) (leaves, nodes int) {
 // slice closes the gate to all subscribers — useful for staging a
 // feed before authorizing peers.
 //
-// Existing subscribers keep their connections; the change applies
-// to subsequent subscribe attempts.
+// A subscriber that is no longer listed loses its subscription at once.
 func (p *Publisher) SetAllowlist(pks []cipher.PubKey) {
 	p.allow.replace(pks)
+	if pks == nil || p.cxoNode == nil {
+		return
+	}
+	// Not on this goroutine: the caller may be a callback of the node.
+	go func() {
+		for _, c := range p.cxoNode.ConnectionsOfFeed(skycipher.PubKey(p.pk)) {
+			if !p.allow.permits(subscriberKey(c)) {
+				c.Unsubscribe(skycipher.PubKey(p.pk))
+			}
+		}
+	}()
 }
 
 // Allowlist returns a snapshot of the current allowed PKs. nil means

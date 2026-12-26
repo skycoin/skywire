@@ -7,6 +7,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/skycoin/skycoin/src/cipher"
+
 	"github.com/skycoin/skywire/pkg/cxo/node/msg"
 )
 
@@ -18,6 +20,15 @@ func (c *Conn) handshake() error {
 	} else {
 		return c.performHandshake()
 	}
+}
+
+// errPeerIDTaken refuses a peer that states the identity of a connected node
+// which has proven that identity, when this one has not.
+var errPeerIDTaken = errors.New("the node id belongs to another connection")
+
+// peerProvedID reports whether the transport has authenticated id for the peer.
+func (c *Conn) peerProvedID(id cipher.PubKey) bool {
+	return c.PeerKeyProven() == id
 }
 
 func (c *Conn) performHandshake() error {
@@ -69,6 +80,9 @@ func (c *Conn) performHandshake() error {
 		// the new conn is the source of truth and the old will tear
 		// itself down via Close → receiveMsg unblock → removeConn.
 		if existing, ok := c.n.hasPeer(x.NodeID); ok {
+			if existing.peerProvedID(x.NodeID) && !c.peerProvedID(x.NodeID) {
+				return errPeerIDTaken
+			}
 			c.n.evictStalePeer(existing, x.NodeID)
 		}
 		c.peerID = x.NodeID
@@ -135,6 +149,9 @@ func (c *Conn) acceptHandshake() (err error) {
 	// the new conn is the source of truth and the old will tear
 	// itself down via Close → receiveMsg unblock → removeConn.
 	if existing, ok := c.n.hasPeer(syn.NodeID); ok {
+		if existing.peerProvedID(syn.NodeID) && !c.peerProvedID(syn.NodeID) {
+			return errPeerIDTaken
+		}
 		c.n.evictStalePeer(existing, syn.NodeID)
 	}
 

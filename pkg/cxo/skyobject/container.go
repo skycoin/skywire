@@ -2,7 +2,6 @@
 package skyobject
 
 import (
-	"log"
 	"path/filepath"
 	"sync"
 
@@ -323,8 +322,4 @@ func (c *Container) Close() (err error) {
 
 	return
 
-}
-
-func fatal(args ...any) {
-	log.Fatalln(args...)
 }

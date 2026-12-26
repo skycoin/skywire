@@ -24,8 +24,11 @@ type Conn struct {
 
 	n *Node // back reference
 
-	peerID   cipher.PubKey // peer's pubkey
+	peerID   cipher.PubKey // the public key the peer states for its node
 	incoming bool          // is incoming or not
+
+	// feedPermitted is a feed the peer passed the subscribe callback for.
+	feedPermitted atomic.Pointer[cipher.PubKey]
 
 	initErr error
 	initq   chan struct{}
@@ -249,6 +252,34 @@ func (c *Conn) decodeRaw(raw []byte) (seq, rseq uint32, m msg.Msg, err error) {
 // for internals and unique
 func (c *Conn) PeerID() (id cipher.PubKey) {
 	return c.peerID
+}
+
+// PeerKeyProven returns the key the transport has authenticated, which is what
+// access is decided on. It is blank for a transport without one.
+func (c *Conn) PeerKeyProven() cipher.PubKey {
+	return cipher.PubKey(c.RemotePK())
+}
+
+// readPermit reports whether the peer may read feed, by the same callback that
+// admits subscribers. An object names no feed, so a permitted feed is kept for it.
+func (c *Conn) readPermit(feed cipher.PubKey) error {
+	if c.n.config.OnSubscribeRemote == nil {
+		return nil
+	}
+	if err := c.n.onSubscribeRemote(c, feed); err != nil {
+		return err
+	}
+	c.feedPermitted.Store(&feed)
+	return nil
+}
+
+// readPermitObject reports whether the peer may read objects of this node.
+func (c *Conn) readPermitObject() bool {
+	if c.n.config.OnSubscribeRemote == nil {
+		return true
+	}
+	feed := c.feedPermitted.Load()
+	return feed != nil && c.n.onSubscribeRemote(c, *feed) == nil
 }
 
 // Incoming returns true if this Conn is
@@ -729,7 +760,10 @@ func (c *Conn) receiveMsg() error {
 
 		// Handle message.
 		if rq, ok := c.isResponse(rseq); ok == true { //nolint:staticcheck
-			rq <- msg
+			select {
+			case rq <- msg:
+			default: // a second reply to one request
+			}
 			continue
 		}
 		if err := c.handle(seq, msg); err != nil {
@@ -947,14 +981,12 @@ func (c *Conn) handleSub(seq uint32, sub *msg.Sub) (_ error) {
 	// one message send. Repeating it on duplicate subscribes is the
 	// minimum-surface fix that doesn't require new message types or
 	// subscriber-side recovery logic.
-	if c.n.fs.hasConnFeed(c, sub.Feed) == true { //nolint:staticcheck
+	reject := c.readPermit(sub.Feed)
+	if reject == nil && c.n.fs.hasConnFeed(c, sub.Feed) {
 		c.sendOk(seq)            // already subscribed
 		c.sendLastRoot(sub.Feed) // push current Root anyway
 		return nil
 	}
-
-	// callback
-	var reject = c.n.onSubscribeRemote(c, sub.Feed)
 
 	// reject subscription by callback
 	if reject != nil {
@@ -1071,6 +1103,10 @@ func (c *Conn) handleRqObject(seq uint32, rq *msg.RqObject) {
 		return
 	}
 	c.n.objectRequests.Add(1)
+	if !c.readPermitObject() {
+		c.sendMsg(c.nextSeq(), seq, &msg.Err{}) //nolint:errcheck,gosec
+		return
+	}
 
 	var (
 		gc = make(chan skyobject.Object, 1)
@@ -1119,6 +1155,10 @@ func (c *Conn) handleRqPreview(seq uint32, rqp *msg.RqPreview) (_ error) {
 	c.n.Debugf(MsgReceivePin, "[%s] handleRqPreview %s", c.String(),
 		rqp.Feed.Hex())
 
+	if err := c.readPermit(rqp.Feed); err != nil {
+		c.sendErr(seq, err)
+		return nil
+	}
 	var r, err = c.n.c.LastRoot(rqp.Feed, c.n.c.ActiveHead(rqp.Feed))
 
 	if err != nil {

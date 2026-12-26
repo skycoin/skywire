@@ -9,6 +9,7 @@
 package cxoaggregate
 
 import (
+	"errors"
 	"hash/fnv"
 	"slices"
 	"strings"
@@ -207,6 +208,9 @@ func RegistrationLeaves(pack registry.Pack, n *treestore.TreeNode) map[string][]
 	for i := range count {
 		var entry treestore.TreeEntry
 		if _, err := n.Children.ValueByIndex(pack, i, &entry); err != nil {
+			if errors.Is(err, registry.ErrInvalidRefs) {
+				break // the length is wrong, there is no further child
+			}
 			continue
 		}
 		if len(entry.Leaf) == 0 || !sysfeed.Registration(entry.Name) {
