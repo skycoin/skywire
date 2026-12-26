@@ -140,6 +140,7 @@ func dialWebTransportJS(ctx context.Context, url string, certHashHex ...string) 
 	}
 	streamV, err := awaitJS(wt.Call("createBidirectionalStream"))
 	if err != nil {
+		wt.Call("close")
 		return nil, fmt.Errorf("open stream: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -167,6 +168,8 @@ type wtConnJS struct {
 	reader js.Value
 	writer js.Value
 	addr   wsAddr
+
+	released sync.Once // the browser's object was told to close
 
 	mu        sync.Mutex
 	buf       []byte
@@ -314,6 +317,7 @@ func (c *wtConnJS) armWriteDeadline(deadline time.Time) (stop func(), timedOut f
 }
 
 func (c *wtConnJS) Close() error {
+	defer c.released.Do(func() { c.wt.Call("close") })
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -325,7 +329,6 @@ func (c *wtConnJS) Close() error {
 	}
 	c.wake()
 	c.mu.Unlock()
-	c.wt.Call("close")
 	return nil
 }
 

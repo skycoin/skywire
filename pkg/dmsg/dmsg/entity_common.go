@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,8 @@ type discoveryEndpoint struct {
 	AdvertisedAddr   string
 	AdvertisedAddrV6 string
 	PK               cipher.PubKey
+	// publishFailed is set while this endpoint lacks the entry last published.
+	publishFailed atomic.Bool
 }
 
 // EntityCommon contains the common fields and methods for server and client entities.
@@ -200,9 +203,9 @@ type EntityCommon struct {
 	relayRefused atomic.Int64
 
 	// peerMiss holds destinations that every peer recently reported absent,
-	// until the recorded instant (see peerMissTTL). forwardViaPeer refuses
+	// for a growing pause (see peerMissRecord). forwardViaPeer refuses
 	// them at once instead of opening a stream on every peer again.
-	peerMiss   map[cipher.PubKey]time.Time
+	peerMiss   map[cipher.PubKey]peerMissRecord
 	peerMissMx sync.Mutex
 
 	// acceptRelayedRequests admits a stream request over a CLIENT session
@@ -309,18 +312,15 @@ func (c *EntityCommon) addDiscovery(client disc.APIClient, advertisedAddr, adver
 }
 
 // setDiscoveryClients replaces the disc.APIClient on each existing
-// endpoint, in-place. The lengths must match, otherwise the call is a
-// no-op. Used to upgrade plain HTTP clients to dmsgfirst-wrapped
+// endpoint, in-place. Clients beyond the endpoints held are ignored: the
+// embedded setup nodes use only the first deployment. Used to upgrade plain HTTP clients to dmsgfirst-wrapped
 // clients once an outbound dmsg.Client is ready, without reordering
 // or losing per-discovery advertised addresses / PKs.
 func (c *EntityCommon) setDiscoveryClients(clients []disc.APIClient) {
 	c.discoveriesMx.Lock()
 	defer c.discoveriesMx.Unlock()
-	if len(clients) != len(c.discoveries) {
-		return
-	}
 	for i, cl := range clients {
-		if cl != nil {
+		if cl != nil && i < len(c.discoveries) {
 			c.discoveries[i].Client = cl
 		}
 	}
@@ -338,6 +338,21 @@ func (c *EntityCommon) setDiscoveryClients(clients []disc.APIClient) {
 	c.lastPushedSrvPKs = nil
 	c.pushedSrvPKsMx.Unlock()
 	c.nudgeEntryUpdate()
+}
+
+// primaryDiscovery returns the client of the first discovery.
+func (c *EntityCommon) primaryDiscovery() disc.APIClient {
+	c.discoveriesMx.RLock()
+	defer c.discoveriesMx.RUnlock()
+	return c.dc
+}
+
+// extraDiscoveriesDue reports whether the discoveries after the first need their
+// periodic update. The CXO feed keeps the entry alive only on the first one.
+func (c *EntityCommon) extraDiscoveriesDue() bool {
+	c.discoveriesMx.RLock()
+	defer c.discoveriesMx.RUnlock()
+	return len(c.discoveries) > 1 && !c.updatedWithin(c.updateInterval)
 }
 
 // snapshotDiscoveries returns a copy of the discovery list, safe for
@@ -1084,7 +1099,9 @@ func (c *EntityCommon) updateClientEntry(ctx context.Context, done chan struct{}
 		}
 		return nil
 	}
-	if _, due := c.updateIsDue(); !due && lastPushed != nil && cipher.SamePubKeys(srvPKs, lastPushed) {
+	extrasDue := c.extraDiscoveriesDue()
+	failedBefore := slices.ContainsFunc(endpoints, func(ep *discoveryEndpoint) bool { return ep.publishFailed.Load() })
+	if _, due := c.updateIsDue(); !due && !extrasDue && !failedBefore && lastPushed != nil && cipher.SamePubKeys(srvPKs, lastPushed) {
 		return nil
 	}
 
@@ -1130,7 +1147,9 @@ func (c *EntityCommon) updateClientEntry(ctx context.Context, done chan struct{}
 
 	var publishedEntry *disc.Entry
 	for i, ep := range endpoints {
-		entry, updateErr := c.updateClientEntryOnEndpoint(ctx, ep, clientType, srvPKs, mustPublish)
+		must := mustPublish || ep.publishFailed.Load() || (i > 0 && extrasDue)
+		entry, updateErr := c.updateClientEntryOnEndpoint(ctx, ep, clientType, srvPKs, must)
+		ep.publishFailed.Store(updateErr != nil)
 		if updateErr != nil {
 			if firstErr == nil {
 				firstErr = updateErr
@@ -1382,7 +1401,7 @@ func (c *EntityCommon) updateClientEntryLoop(ctx context.Context, done chan stru
 			// to avoid. Beyond the cap we fall back to the periodic cadence,
 			// which still republishes — just once per updateInterval.
 			if consecutiveFailures == 0 || consecutiveFailures > entryUpdateMaxFastRetries {
-				if _, due := c.updateIsDue(); !due {
+				if _, due := c.updateIsDue(); !due && !c.extraDiscoveriesDue() {
 					// Re-evaluate every base updateInterval: while CXO keeps
 					// the entry alive nothing is ever due, and the moment the
 					// feed turns unhealthy or changes epoch the next tick

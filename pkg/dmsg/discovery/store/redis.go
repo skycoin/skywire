@@ -397,7 +397,7 @@ func (r *redisStore) RemoveOldServerEntries(ctx context.Context) error {
 // This is called periodically from RunBackgroundTasks to clean up entries
 // that were written before the TTL feature was deployed.
 func (r *redisStore) RemoveStaleClientEntries(ctx context.Context, defaultTTL time.Duration) (removed, ttlSet int, err error) {
-	clients, err := r.client.SMembers(ctx, "clients").Result()
+	clients, err := r.client.SUnion(ctx, "clients", "visorClients").Result()
 	if err != nil {
 		return 0, 0, err
 	}
@@ -409,7 +409,8 @@ func (r *redisStore) RemoveStaleClientEntries(ctx context.Context, defaultTTL ti
 		switch {
 		case ttl == -2:
 			// Key does not exist — remove from set.
-			r.client.SRem(ctx, "clients", pk) //nolint:errcheck
+			r.client.SRem(ctx, "clients", pk)      //nolint:errcheck
+			r.client.SRem(ctx, "visorClients", pk) //nolint:errcheck
 			removed++
 		case ttl == -1 && defaultTTL > 0:
 			// Key exists but has no expiration — set one.

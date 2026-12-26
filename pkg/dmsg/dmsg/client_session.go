@@ -369,18 +369,5 @@ func (cs *ClientSession) handshakeResponder(dStr *Stream) error {
 	if err != nil {
 		return err
 	}
-	if err := dStr.writeResponse(req.raw.Hash()); err != nil {
-		return err
-	}
-
-	// Set idle timeout — refreshed on each successful read.
-	if err := dStr.readIdleArm(StreamIdleTimeout); err != nil {
-		return err
-	}
-	// Clear the write deadline so writes are not affected.
-	if err := dStr.SetWriteDeadline(time.Time{}); err != nil {
-		return err
-	}
-
-	return nil
+	return dStr.writeResponse(req.raw.Hash())
 }

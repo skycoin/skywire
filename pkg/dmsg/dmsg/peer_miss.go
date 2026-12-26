@@ -7,44 +7,47 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// peerMissTTL is how long a destination that no peer holds is refused without
-// asking the peers again. Offline peers are redialed by every visor that names
-// them (a hypervisor, a WebRTC signaling peer), and a server otherwise opens
-// a stream on each of its peers for each of those requests. A client that
-// connects to a peer inside the window is reachable once it passes, or at once
-// through its own delegated servers.
-const peerMissTTL = 30 * time.Second
+// A destination that no peer holds is refused for a while without asking the peers
+// again. The pause starts short, as the client may just be connecting, and doubles.
+const (
+	peerMissPauseMin = time.Second
+	peerMissPauseMax = 30 * time.Second
+)
 
-// peerMissCap bounds the cache. Expired entries are pruned when it fills; if
-// every entry is still live, new misses are not recorded.
+// peerMissCap bounds the cache. When it is full of live entries, new misses are
+// not recorded.
 const peerMissCap = 8192
 
-// peerMissed reports whether every peer reported dst absent within peerMissTTL.
+// peerMissRecord is the pause that one destination is in, or was in last.
+type peerMissRecord struct {
+	until time.Time
+	pause time.Duration
+}
+
+// lapsed reports whether the misses are too old to lengthen the next pause.
+func (r peerMissRecord) lapsed(now time.Time) bool {
+	return now.After(r.until.Add(peerMissPauseMax))
+}
+
+// peerMissed reports whether every peer recently reported dst absent.
 func (c *EntityCommon) peerMissed(dst cipher.PubKey) bool {
 	c.peerMissMx.Lock()
 	defer c.peerMissMx.Unlock()
-	until, ok := c.peerMiss[dst]
-	if !ok {
-		return false
-	}
-	if time.Now().After(until) {
-		delete(c.peerMiss, dst)
-		return false
-	}
-	return true
+	return time.Now().Before(c.peerMiss[dst].until)
 }
 
-// notePeerMiss records that every peer reported dst absent.
+// notePeerMiss records that every peer asked for dst reported it absent.
 func (c *EntityCommon) notePeerMiss(dst cipher.PubKey) {
 	now := time.Now()
 	c.peerMissMx.Lock()
 	defer c.peerMissMx.Unlock()
 	if c.peerMiss == nil {
-		c.peerMiss = make(map[cipher.PubKey]time.Time)
+		c.peerMiss = make(map[cipher.PubKey]peerMissRecord)
 	}
-	if _, ok := c.peerMiss[dst]; !ok && len(c.peerMiss) >= peerMissCap {
-		for pk, until := range c.peerMiss {
-			if now.After(until) {
+	last, ok := c.peerMiss[dst]
+	if !ok && len(c.peerMiss) >= peerMissCap {
+		for pk, record := range c.peerMiss {
+			if record.lapsed(now) {
 				delete(c.peerMiss, pk)
 			}
 		}
@@ -52,7 +55,11 @@ func (c *EntityCommon) notePeerMiss(dst cipher.PubKey) {
 			return
 		}
 	}
-	c.peerMiss[dst] = now.Add(peerMissTTL)
+	pause := peerMissPauseMin
+	if ok && !last.lapsed(now) {
+		pause = min(2*last.pause, peerMissPauseMax)
+	}
+	c.peerMiss[dst] = peerMissRecord{until: now.Add(pause), pause: pause}
 }
 
 // clearPeerMiss forgets dst after a peer carried a request to it.

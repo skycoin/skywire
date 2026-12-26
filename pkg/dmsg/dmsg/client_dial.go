@@ -296,7 +296,7 @@ func (ce *Client) getClientEntryCached(ctx context.Context, clientPK cipher.PubK
 		ce.setCachedEntry(clientPK, entry)
 		return entry, nil
 	}
-	entry, err := getClientEntry(ctx, ce.dc, clientPK)
+	entry, err := getClientEntry(ctx, ce.primaryDiscovery(), clientPK)
 	if err != nil {
 		ce.LookupHTTPMisses.Add(1)
 		// Stale-if-error: see entryStaleMaxAge.
@@ -701,7 +701,7 @@ func (ce *Client) AllStreams() (out []*Stream) {
 // AllEntries returns all the entries registered in discovery
 func (ce *Client) AllEntries(ctx context.Context) (entries []string, err error) {
 	err = netutil.NewDefaultRetrier(ce.log).Do(ctx, func() error {
-		entries, err = ce.dc.AllEntries(ctx)
+		entries, err = ce.primaryDiscovery().AllEntries(ctx)
 		return err
 	})
 	return entries, err
@@ -710,7 +710,7 @@ func (ce *Client) AllEntries(ctx context.Context) (entries []string, err error) 
 // AllVisorEntries returns all the entries registered in discovery that are visor
 func (ce *Client) AllVisorEntries(ctx context.Context) (entries []string, err error) {
 	err = netutil.NewDefaultRetrier(ce.log).Do(ctx, func() error {
-		entries, err = ce.dc.AllEntries(ctx)
+		entries, err = ce.primaryDiscovery().AllEntries(ctx)
 		return err
 	})
 	return entries, err

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/0magnet/yamux"
+
 	"github.com/skycoin/skywire/pkg/cipher"
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
@@ -158,13 +160,22 @@ func (t *HTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// a fresh dial. We never retry idempotent requests beyond a single
 	// pooled-then-fresh attempt because the test/production cost of
 	// multi-retry is higher than just paying a fresh handshake.
-	if ps := t.takeIdle(hostAddr); ps != nil {
+	// A body that cannot be sent twice goes on a fresh stream at once.
+	rewindable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	var ps *pooledStream
+	if rewindable {
+		ps = t.takeIdle(hostAddr)
+	}
+	if ps != nil {
 		resp, err := t.do(ps, req, requestedGzip)
 		if err == nil {
 			return resp, nil
 		}
 		ps.discard()
 		t.untrack(ps)
+		if !requestRepeatable(req, err) {
+			return nil, err
+		}
 		// req.Write on the dead pooled stream consumed req.Body. Without
 		// rewinding it the fresh-dial attempt below would send 0 body
 		// bytes against the original ContentLength, producing
@@ -190,7 +201,7 @@ func (t *HTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	ps := &pooledStream{s: stream, br: bufio.NewReader(stream), host: hostAddr}
+	ps = &pooledStream{s: stream, br: bufio.NewReader(stream), host: hostAddr}
 	t.track(ps)
 	resp, err := t.do(ps, req, requestedGzip)
 	if err != nil {
@@ -199,6 +210,20 @@ func (t *HTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return resp, nil
+}
+
+// requestRepeatable reports whether a request that failed on a pooled stream may be
+// sent again. A server that had already closed the stream never saw the request.
+func requestRepeatable(req *http.Request, err error) bool {
+	if req.Context().Err() != nil {
+		return false
+	}
+	switch req.Method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) || errors.Is(err, yamux.ErrStreamClosed) || errors.Is(err, yamux.ErrSessionShutdown)
 }
 
 // rewindBody resets req.Body to a fresh reader using req.GetBody, so a
@@ -233,23 +258,17 @@ func rewindBody(req *http.Request) error {
 // stream's own deadlines were the only bound.
 func (t *HTTPTransport) do(ps *pooledStream, req *http.Request, requestedGzip bool) (*http.Response, error) {
 	ctx := req.Context()
-	writeReadDone := make(chan struct{})
-	if ctx.Done() != nil {
-		go func() {
-			select {
-			case <-ctx.Done():
-				_ = ps.s.Close() //nolint:errcheck,gosec
-			case <-writeReadDone:
-			}
-		}()
-	}
+	// The watch lasts until the body is closed, so a body read ends with ctx too.
+	unwatch := context.AfterFunc(ctx, func() {
+		_ = ps.s.Close() //nolint:errcheck,gosec
+	})
 	if err := req.Write(ps.s); err != nil {
-		close(writeReadDone)
+		unwatch()
 		return nil, err
 	}
 	resp, err := http.ReadResponse(ps.br, req)
-	close(writeReadDone)
 	if err != nil {
+		unwatch()
 		return nil, err
 	}
 	// When we asked for gzip on the caller's behalf, decompress
@@ -273,6 +292,7 @@ func (t *HTTPTransport) do(ps *pooledStream, req *http.Request, requestedGzip bo
 		// HTTP/1.1 servers signal "no keep-alive" via Connection: close;
 		// honor it by not returning the stream to the pool.
 		keepAlive: !req.Close && !resp.Close && resp.ProtoAtLeast(1, 1),
+		unwatch:   unwatch,
 	}
 	return resp, nil
 }
@@ -419,6 +439,7 @@ type pooledBody struct {
 	ps        *pooledStream
 	t         *HTTPTransport
 	keepAlive bool
+	unwatch   func() bool // false when the request's context has ended the stream
 
 	mu     sync.Mutex
 	closed bool
@@ -437,6 +458,9 @@ func (b *pooledBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// bodyDrainMax is how much of an unread body is worth reading to keep the stream.
+const bodyDrainMax = 256 << 10
+
 // Close finalizes the body. If keep-alive is in effect and the body
 // was fully drained without I/O error, the underlying stream returns
 // to the idle pool. Otherwise it is closed.
@@ -454,10 +478,14 @@ func (b *pooledBody) Close() error {
 	// clean slate. If the caller didn't fully read the body, draining
 	// could block — bound it.
 	if !failed {
-		_, drainErr := io.Copy(io.Discard, b.ReadCloser)
-		if drainErr != nil {
+		drained, drainErr := io.CopyN(io.Discard, b.ReadCloser, bodyDrainMax)
+		if drained == bodyDrainMax || !errors.Is(drainErr, io.EOF) {
 			failed = true
+			b.ps.discard() // or closing the body below would read all of the rest
 		}
+	}
+	if !b.unwatch() {
+		failed = true
 	}
 
 	closeErr := b.ReadCloser.Close()

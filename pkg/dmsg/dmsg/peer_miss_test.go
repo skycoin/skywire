@@ -26,19 +26,18 @@ func TestPeerMissCache(t *testing.T) {
 	c.clearPeerMiss(dst)
 	require.False(t, c.peerMissed(dst))
 
-	// An expired entry no longer refuses and is dropped.
+	// An expired entry no longer refuses.
 	c.notePeerMiss(dst)
-	c.peerMiss[dst] = time.Now().Add(-time.Second)
+	c.peerMiss[dst] = peerMissRecord{until: time.Now().Add(-time.Minute)}
 	require.False(t, c.peerMissed(dst))
-	require.NotContains(t, c.peerMiss, dst)
 }
 
 func TestPeerMissCacheBounded(t *testing.T) {
 	var c EntityCommon
-	c.peerMiss = make(map[cipher.PubKey]time.Time, peerMissCap)
+	c.peerMiss = make(map[cipher.PubKey]peerMissRecord, peerMissCap)
 	for range peerMissCap {
 		pk, _ := cipher.GenerateKeyPair()
-		c.peerMiss[pk] = time.Now().Add(time.Minute)
+		c.peerMiss[pk] = peerMissRecord{until: time.Now().Add(time.Minute)}
 	}
 	extra, _ := cipher.GenerateKeyPair()
 	c.notePeerMiss(extra)
@@ -46,7 +45,7 @@ func TestPeerMissCacheBounded(t *testing.T) {
 
 	// Once entries expire, a new miss prunes them and is recorded.
 	for pk := range c.peerMiss {
-		c.peerMiss[pk] = time.Now().Add(-time.Second)
+		c.peerMiss[pk] = peerMissRecord{until: time.Now().Add(-time.Minute)}
 	}
 	c.notePeerMiss(extra)
 	require.True(t, c.peerMissed(extra))
