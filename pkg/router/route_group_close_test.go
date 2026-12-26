@@ -312,3 +312,13 @@ func TestRouteGroupCloseSkipsWaitWhenPeerNeverAnswered(t *testing.T) {
 		t.Fatal("close not marked done")
 	}
 }
+
+// TestRemoteCloseDoesNotWaitForNetwork handles a close packet on a group whose
+// transport is stuck. The packet loop of the whole visor makes this call.
+func TestRemoteCloseDoesNotWaitForNetwork(t *testing.T) {
+	rg, _ := createTestRouteGroupWithBlockingTransport(t)
+	start := time.Now()
+	require.NoError(t, rg.handleClosePacket(routing.CloseRequested))
+	require.Less(t, time.Since(start), closeRoutineTimeout/4)
+	require.True(t, rg.isRemoteClosed())
+}

@@ -232,7 +232,7 @@ fetchRoutesAgain:
 		return nil, nil, err
 	}
 	// simple retries condition
-	if retries == 0 {
+	if err != nil && retries == 0 {
 		// Try local route calculation as fallback before giving up
 		log.Info("Route finder exhausted retries, attempting local route calculation...")
 		localFwd, localRev, localErr := r.calculateLocalRoutes(ctx, log, src, dst, opts)

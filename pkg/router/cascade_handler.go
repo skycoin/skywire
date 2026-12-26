@@ -20,6 +20,7 @@ import (
 
 // CascadeHandler processes cascade protocol messages arriving on any transport.
 type CascadeHandler struct {
+	setups      atomic.Int32 // setups being handled now
 	log         *logging.Logger
 	localPK     cipher.PubKey
 	trustedRSNs map[cipher.PubKey]struct{}
@@ -97,12 +98,25 @@ func (ch *CascadeHandler) AckRegistry() *ackRegistry {
 	return ch.acks
 }
 
+// cascadeSetupsMax bounds the setups handled at once.
+const cascadeSetupsMax = 256
+
 // HandlePacket is the callback registered with the transport manager.
 // It dispatches cascade packets to the appropriate handler.
 func (ch *CascadeHandler) HandlePacket(p routing.Packet, sourceTp *transport.ManagedTransport) {
 	switch p.Type() {
 	case routing.CascadeSetupPacket:
-		ch.handleSetup(p, sourceTp)
+		// A relayed setup waits for the next hop, and this runs on the read loop
+		// of sourceTp, which may be what brings the answer.
+		if ch.setups.Add(1) > cascadeSetupsMax {
+			ch.setups.Add(-1)
+			ch.log.Warn("Cascade: too many setups at once, dropping one")
+			return
+		}
+		go func() {
+			defer ch.setups.Add(-1)
+			ch.handleSetup(p, sourceTp)
+		}()
 	case routing.CascadeAckPacket:
 		ch.handleAck(p)
 	}

@@ -3,6 +3,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -314,6 +315,7 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 		setupMux := transport.NewVStreamMux(sn.cascade.tm, routing.SetupRPCPacket, log)
 		sn.cascade.tm.SetSetupRPCHandler(setupMux.HandlePacket)
 
+		context.AfterFunc(ctx, func() { setupMux.Close() }) //nolint:errcheck,gosec
 		go func() {
 			defer setupMux.Close() //nolint:errcheck,gosec
 			for {
@@ -353,7 +355,14 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 					continue
 				}
 				go func() {
+					// A virtual stream has no deadlines, so its end is the only way
+					// to free the slot of a peer that sends nothing.
+					stopClose := context.AfterFunc(handlerCtx, func() { stream.Close() }) //nolint:errcheck,gosec
 					defer func() {
+						if r := recover(); r != nil {
+							logging.LogRecovered(log, "setup RPC stream handler", r)
+						}
+						stopClose()
 						handlerCancel()
 						stream.Close() //nolint:errcheck,gosec
 						<-sem
@@ -374,7 +383,15 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			if errors.Is(err, dmsg.ErrEntityClosed) {
+				return err
+			}
 			log.WithError(err).Warn("Failed to accept dmsg stream, continuing...")
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(setupAcceptErrorPause):
+			}
 			continue
 		}
 
@@ -428,6 +445,9 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 		}()
 	}
 }
+
+// setupAcceptErrorPause keeps an accept that fails at once from using a core.
+const setupAcceptErrorPause = 100 * time.Millisecond
 
 // ErrCircuitOpen is returned by CreateRouteGroup when the per-
 // destination circuit breaker has short-circuited a setup attempt. It
