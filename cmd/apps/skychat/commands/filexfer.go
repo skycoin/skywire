@@ -166,6 +166,10 @@ func acceptInbound(from cipher.PubKey, offer xfer.Offer) (io.WriteCloser, bool) 
 		appLog("skychat: declining file %q from blocked %s", offer.Name, from)
 		return nil, false
 	}
+	if offer.ID == "" || fileIDForPath(offer.ID) != offer.ID {
+		appLog("skychat: declining a file with a malformed id from %s", from)
+		return nil, false
+	}
 	accept := false
 	switch {
 	case offer.Group != "":
@@ -259,7 +263,7 @@ func safeFileName(name, id string) string {
 	}
 	name = strings.TrimLeft(name, ".")
 	if name == "" || strings.Contains(name, "..") {
-		name = "file-" + id
+		name = "file-" + fileIDForPath(id)
 	}
 	return name
 }
@@ -272,7 +276,7 @@ func safeFileName(name, id string) string {
 // received file or another send. Always safeFileName-idempotent (a hex id + a
 // separator-free extension), so /files/ and /thumb/ resolve it unchanged.
 func sentCopyName(offer xfer.Offer) string {
-	return offer.ID + filepath.Ext(offer.Name)
+	return fileIDForPath(offer.ID) + filepath.Ext(offer.Name)
 }
 
 // copyFile copies src to dst (created/truncated).
@@ -896,24 +900,19 @@ func resolveUploadOrPath(r *http.Request) (path string, cleanup func(), name str
 	if r.MultipartForm != nil {
 		if f, hdr, ferr := r.FormFile("file"); ferr == nil {
 			defer func() { _ = f.Close() }() //nolint:errcheck
-			tmp, terr := os.CreateTemp("", "skychat-upload-*")
+			// A directory of its own keeps the original name for the offer without
+			// touching a file of that name in the shared temp directory.
+			dir, terr := os.MkdirTemp("", "skychat-upload-*")
 			if terr != nil {
-				return "", nil, "", fmt.Errorf("temp file: %w", terr)
+				return "", nil, "", fmt.Errorf("temp directory: %w", terr)
 			}
-			if _, cerr := io.Copy(tmp, f); cerr != nil {
-				_ = tmp.Close()           //nolint:errcheck
-				_ = os.Remove(tmp.Name()) //nolint:errcheck
+			remove := func() { _ = os.RemoveAll(dir) } //nolint:errcheck
+			tmpPath := filepath.Join(dir, safeFileName(hdr.Filename, "upload"))
+			if cerr := uploadSave(tmpPath, f); cerr != nil {
+				remove()
 				return "", nil, "", fmt.Errorf("save upload: %w", cerr)
 			}
-			_ = tmp.Close() //nolint:errcheck
-			tmpPath := tmp.Name()
-			// Preserve the original name for the offer by renaming into place.
-			named := filepath.Join(filepath.Dir(tmpPath), safeFileName(hdr.Filename, filepath.Base(tmpPath)))
-			if rerr := os.Rename(tmpPath, named); rerr == nil { //nolint
-				tmpPath = named
-			}
-			cleanupPath := tmpPath
-			return tmpPath, func() { _ = os.Remove(cleanupPath) }, hdr.Filename, nil //nolint:errcheck,gosec
+			return tmpPath, remove, hdr.Filename, nil
 		}
 	}
 	p := strings.TrimSpace(r.FormValue("path"))
@@ -921,6 +920,18 @@ func resolveUploadOrPath(r *http.Request) (path string, cleanup func(), name str
 		return "", nil, "", fmt.Errorf("no file: attach a multipart 'file' or set 'path'")
 	}
 	return p, nil, filepath.Base(p), nil
+}
+
+func uploadSave(path string, src io.Reader) error {
+	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // in a fresh temp directory
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close() //nolint:errcheck
+		return err
+	}
+	return dst.Close()
 }
 
 // mediaContentType maps a media file extension to its MIME type, or "" for

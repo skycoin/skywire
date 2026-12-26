@@ -457,7 +457,7 @@ func TestAcceptInbound_SanitizesHostileName(t *testing.T) {
 	}
 	for _, name := range hostile {
 		t.Run(name, func(t *testing.T) {
-			offer := xfer.Offer{ID: "ai-evil-" + safeFileName(name, "x"), Name: name, Size: 1}
+			offer := xfer.Offer{ID: "4e1d00c0ffee0002", Name: name, Size: 1}
 			w, ok := acceptInbound(from, offer)
 			if !ok {
 				t.Fatalf("expected the transfer to be accepted (then sanitized), got declined")
