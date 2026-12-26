@@ -373,9 +373,9 @@ func SetInternalAppEnv(key ProcKey, envs []string) {
 		if !ok {
 			continue
 		}
-		// A var the process had before any app, like the HOME the launcher
-		// passes on, stays the process's: unsetting it at exit would lose it.
-		if _, owned := internalAppEnvOwners[k]; !owned {
+		// A var the process had before any app, like HOME, stays as it is. Not so
+		// PROC_CONFIG: an inherited one belongs to the visor that started this one.
+		if _, owned := internalAppEnvOwners[k]; !owned && k != EnvProcConfig {
 			if _, set := os.LookupEnv(k); set {
 				continue
 			}
@@ -383,6 +383,18 @@ func SetInternalAppEnv(key ProcKey, envs []string) {
 		_ = os.Setenv(k, v) //nolint:errcheck
 		internalAppEnvOwners[k] = key
 	}
+}
+
+// EnvironWithoutInternalApps is the environment for a program that outlives the
+// visor: without the vars that were set for its internal apps.
+func EnvironWithoutInternalApps() []string {
+	internalAppEnvOwnersMu.Lock()
+	defer internalAppEnvOwnersMu.Unlock()
+	return slices.DeleteFunc(os.Environ(), func(env string) bool {
+		k, _, _ := strings.Cut(env, "=")
+		_, owned := internalAppEnvOwners[k]
+		return owned || k == EnvProcConfig
+	})
 }
 
 // UnsetInternalAppEnv removes an exiting internal app's env vars under the

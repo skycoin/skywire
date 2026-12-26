@@ -64,3 +64,30 @@ func TestUnsetInternalAppEnvKeepsProcessVars(t *testing.T) {
 	_, set := os.LookupEnv("SKYWIRE_TEST_APPVAR")
 	require.False(t, set)
 }
+
+// A visor started by another visor, as after a Windows update, inherits its
+// PROC_CONFIG. An app that read it would never answer the new visor.
+func TestSetInternalAppEnvReplacesInheritedProcConfig(t *testing.T) {
+	old := ProcConfig{AppName: "old", ProcKey: ProcKey{6}}
+	t.Setenv(EnvProcConfig, string(old.encodeJSON()))
+	conf := ProcConfig{AppName: "new", ProcKey: ProcKey{7}}
+
+	read := AcquireInternalAppStart(conf.ProcKey)
+	SetInternalAppEnv(conf.ProcKey, conf.Envs())
+	got, err := ProcConfigFromEnv()
+	ReleaseInternalAppStart(conf.ProcKey)
+	require.NoError(t, err)
+	require.Equal(t, conf.ProcKey, got.ProcKey)
+	select {
+	case <-read:
+	default:
+		t.Fatal("the start still waits for the app to read its config")
+	}
+
+	t.Setenv("SKYWIRE_TEST_KEPT", "1")
+	for _, env := range EnvironWithoutInternalApps() {
+		require.NotContains(t, env, EnvProcConfig+"=")
+	}
+	require.Contains(t, EnvironWithoutInternalApps(), "SKYWIRE_TEST_KEPT=1")
+	UnsetInternalAppEnv(conf.ProcKey, conf.Envs())
+}

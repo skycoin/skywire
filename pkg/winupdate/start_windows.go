@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/skycoin/skywire/pkg/app/appcommon"
 	"github.com/skycoin/skywire/pkg/releasesig"
 )
 
@@ -69,6 +70,7 @@ func scriptStart(dir string) error {
 	}
 	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "install.cmd") //nolint:gosec
 	cmd.Dir = dir
+	cmd.Env = appcommon.EnvironWithoutInternalApps()
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | syscall.CREATE_NEW_PROCESS_GROUP}
 	if err := cmd.Start(); err != nil {
 		return err
