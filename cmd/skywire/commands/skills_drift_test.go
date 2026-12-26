@@ -113,7 +113,7 @@ func checkSkillSegment(skill, seg string) []string {
 			if implicit {
 				return nil // prose that merely starts with a command word
 			}
-			if cmd.HasSubCommands() && cmd.Args == nil {
+			if cmd.HasSubCommands() && cmd.Args == nil && !strings.Contains(cmd.Use, w) {
 				problems = append(problems, "skill "+skill+": `"+seg+"` names no command, "+
 					"`"+cmd.CommandPath()+"` has no subcommand \""+w+"\"")
 			}

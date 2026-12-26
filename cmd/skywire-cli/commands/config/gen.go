@@ -2787,6 +2787,11 @@ func configureResolvingProxies(log *logging.Logger) {
 			Addr:   skyenv.SkymailBridgeAddr,
 			Mode:   "b",
 		}
+		// skywire.conf only has the switch, so a regen keeps the other settings.
+		if regenerate && oldConfCache != nil && oldConfCache.SkymailBridge != nil {
+			*conf.SkymailBridge = *oldConfCache.SkymailBridge
+			conf.SkymailBridge.Enable = true
+		}
 	}
 	configureExtraResolvers(log)
 	configureBrowseOrigin()

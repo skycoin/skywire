@@ -49,12 +49,6 @@ type liveConfigField struct {
 // setters here, as `config set` and its help read it.
 var liveConfigFieldTable = []liveConfigField{
 	{
-		Path: "is_public",
-		Desc: "advertise this visor in service discovery (same path as `cli tp public`)",
-		apply: func(v *Visor, _ string, nv reflect.Value) error {
-			return v.SetIsPublic(nv.Bool())
-		},
-	}, {
 		Path: "log_level",
 		Desc: "visor log level (trace|debug|info|warn|error|fatal|panic|none)",
 		apply: func(v *Visor, _ string, nv reflect.Value) error {
@@ -221,7 +215,7 @@ var liveConfigFieldTable = []liveConfigField{
 		},
 	}, {
 		Path: "routing.min_hops",
-		Desc: "minimum intermediate hops per route",
+		Desc: "minimum hops per route (1 allows a direct route, 2 puts one visor in between)",
 		apply: func(v *Visor, _ string, nv reflect.Value) error {
 			return v.SetMinHops(uint16(nv.Uint())) //nolint:gosec
 		},

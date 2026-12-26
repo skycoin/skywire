@@ -54,7 +54,7 @@ http://status.skywire lists each skysocks-client instance and its route.`,
 }
 
 var routeAddCmd = &cobra.Command{
-	Use:   "add <domain> <socks5-addr|direct>",
+	Use:   "add <domain> <socks5-addr|direct|none>",
 	Short: "Send a domain and its subdomains to an upstream",
 	Args:  cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {

@@ -49,7 +49,7 @@ func init() {
 	upCmd.Flags().BoolVar(&resolverDmsgOnly, "dmsg-only", false, "only enable the .dmsg resolver")
 	upCmd.Flags().BoolVar(&resolverSkynetOnly, "skynet-only", false, "only enable the .skynet resolver")
 	upCmd.Flags().StringVar(&resolverUpstream, "upstream", "", "upstream SOCKS5 for non-matching traffic (e.g. 127.0.0.1:1080)")
-	upCmd.Flags().StringVar(&resolverBind, "bind", "", "SOCKS5 bind host, written to the config (e.g. 0.0.0.0 or a LAN IP to serve the LAN; empty = loopback). A config regen resets it — set DMSGWEBADDR/SKYNETWEBADDR in skywire.conf on an autoconfig-managed host")
+	upCmd.Flags().StringVar(&resolverBind, "bind", "", "SOCKS5 bind host, written to the config (e.g. 0.0.0.0 or a LAN IP to serve the LAN; empty = loopback). Also saved as DMSGWEBADDR/SKYNETWEBADDR when the config was made from skywire.conf")
 	upCmd.Flags().BoolVar(&resolverNoChain, "no-chain", false, "skip the dmsgweb→skynetweb auto-chain even when both resolvers are up")
 	upCmd.MarkFlagsMutuallyExclusive("dmsg-only", "skynet-only")
 
