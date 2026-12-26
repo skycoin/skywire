@@ -8,6 +8,8 @@
 package cxoaggregate
 
 import (
+	"errors"
+
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 
@@ -25,6 +27,9 @@ func LeafByName(pack registry.Pack, n *treestore.TreeNode, name string) ([]byte,
 	for i := range count {
 		var entry treestore.TreeEntry
 		if _, err := n.Children.ValueByIndex(pack, i, &entry); err != nil {
+			if errors.Is(err, registry.ErrInvalidRefs) {
+				break // the length is wrong, there is no further child
+			}
 			continue
 		}
 		if entry.Name == name && len(entry.Leaf) > 0 {
@@ -134,6 +139,9 @@ func ChildByName(pack registry.Pack, n *treestore.TreeNode, name string) (leaf [
 	for i := range count {
 		var entry treestore.TreeEntry
 		if _, err := n.Children.ValueByIndex(pack, i, &entry); err != nil {
+			if errors.Is(err, registry.ErrInvalidRefs) {
+				break // the length is wrong, there is no further child
+			}
 			continue // this child's index object wasn't fetched; skip it
 		}
 		if entry.Name != name {

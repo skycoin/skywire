@@ -52,13 +52,64 @@ func DecodeRegistry(b []byte) (r *Registry, err error) {
 	r = newRegistry()
 
 	for _, re := range res {
-		s, err = decodeSchema(re.Schema)
+		if s, err = decodeSchema(re.Schema, 0); err != nil {
+			return nil, err
+		}
 		r.reg[re.Name] = s
 		r.srf[s.Reference()] = s
 	}
 
-	r.finialize()
-	return
+	// The registry comes from a peer, so a bad one is an error and not a panic.
+	if err = r.finialize(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Limits on the schemas of a registry: how deep they nest, and how many schemas
+// one of them holds with everything below it repeated, as its encoding does.
+const (
+	schemaMaxDepth  = 64
+	schemaMaxWeight = 1 << 14
+)
+
+// schemaCheck refuses a schema that is too large, or that contains itself without
+// a reference in between. weights holds the results, 0 for one being looked at.
+func schemaCheck(s Schema, weights map[Schema]int, depth int) (weight int, err error) {
+	if s.Referential() {
+		return 1, nil
+	}
+	if w, ok := weights[s]; ok {
+		if w == 0 {
+			return 0, fmt.Errorf("schema %q contains itself", s.Name())
+		}
+		return w, nil
+	}
+	if depth > schemaMaxDepth {
+		return 0, ErrInvalidEncodedSchema
+	}
+	weights[s] = 0
+	parts := make([]Schema, 0, len(s.Fields()))
+	switch s.Kind() {
+	case reflect.Array, reflect.Slice:
+		parts = append(parts, s.Elem())
+	case reflect.Struct:
+		for _, f := range s.Fields() {
+			parts = append(parts, f.Schema())
+		}
+	}
+	weight = 1
+	for _, part := range parts {
+		w, err := schemaCheck(part, weights, depth+1)
+		if err != nil {
+			return 0, err
+		}
+		if weight += w; weight > schemaMaxWeight {
+			return 0, ErrInvalidEncodedSchema
+		}
+	}
+	weights[s] = weight
+	return weight, nil
 }
 
 // NewRegistry creates filled up Registry using provided
@@ -78,7 +129,9 @@ func NewRegistry(cl func(t *Reg)) (r *Registry) {
 	r.nt = make(map[string]reflect.Type)
 
 	r.register(reg)
-	r.finialize()
+	if err := r.finialize(); err != nil {
+		panic(err)
+	}
 
 	return
 }
@@ -150,27 +203,26 @@ func (r *Registry) register(reg *Reg) {
 
 // set proper references for schemas that has references to
 // another schemas, such as arrays, slices and structs
-func (r *Registry) fillSchema(s Schema, filled map[Schema]struct{}) {
+func (r *Registry) fillSchema(s Schema, filled map[Schema]struct{}) (err error) {
 	if _, ok := filled[s]; ok {
-		return // already
+		return nil // already
 	}
 	filled[s] = struct{}{} // filling
-	var err error
 	if s.Referential() {
 		switch s.ReferenceType() {
 		case ReferenceTypeSingle, ReferenceTypeSlice:
 			x := s.(*referenceSchema)
 			x.elem, err = r.schemaByName(x.elem.Name())
 			if err != nil {
-				panic(err)
+				return err
 			}
-			r.fillSchema(x.elem, filled)
+			return r.fillSchema(x.elem, filled)
 		case ReferenceTypeDynamic:
 			// do nothing
 		default:
-			panic("invalid reference: " + s.String())
+			return ErrInvalidEncodedSchema
 		}
-		return
+		return nil
 	}
 	switch s.Kind() {
 	case reflect.Array:
@@ -178,32 +230,35 @@ func (r *Registry) fillSchema(s Schema, filled map[Schema]struct{}) {
 		if s.Elem().Registered() {
 			x.elem, err = r.schemaByName(s.Elem().Name())
 			if err != nil {
-				panic(err)
+				return err
 			}
 		}
-		r.fillSchema(x.elem, filled)
+		return r.fillSchema(x.elem, filled)
 	case reflect.Slice:
 		x := s.(*sliceSchema)
 		if s.Elem().Registered() {
 			x.elem, err = r.schemaByName(s.Elem().Name())
 			if err != nil {
-				panic(err)
+				return err
 			}
 		}
-		r.fillSchema(x.elem, filled)
+		return r.fillSchema(x.elem, filled)
 	case reflect.Struct:
 		for i, f := range s.Fields() {
 			x := f.(*field)
 			if fs := f.Schema(); fs.Registered() {
 				x.schema, err = r.schemaByName(fs.Name())
 				if err != nil {
-					panic(err)
+					return err
 				}
 			}
-			r.fillSchema(x.schema, filled)
+			if err = r.fillSchema(x.schema, filled); err != nil {
+				return err
+			}
 			s.(*structSchema).fields[i] = x
 		}
 	}
+	return nil
 }
 
 func (r *Registry) schemaByName(name string) (s Schema, err error) {
@@ -214,10 +269,19 @@ func (r *Registry) schemaByName(name string) (s Schema, err error) {
 	return
 }
 
-func (r *Registry) finialize() {
+func (r *Registry) finialize() error {
 	filled := make(map[Schema]struct{})
 	for _, sch := range r.reg {
-		r.fillSchema(sch, filled)
+		if err := r.fillSchema(sch, filled); err != nil {
+			return err
+		}
+	}
+
+	weights := make(map[Schema]int)
+	for _, sch := range r.reg {
+		if _, err := schemaCheck(sch, weights, 0); err != nil {
+			return err
+		}
 	}
 
 	// fill up map by SchemaRef
@@ -227,6 +291,7 @@ func (r *Registry) finialize() {
 
 	encoded := r.Encode()
 	r.ref = RegistryRef(cipher.SumSHA256(encoded))
+	return nil
 }
 
 // TagSchemaName returns schema name from given reflect.StructTag.
@@ -272,7 +337,10 @@ func typeOf(i any) reflect.Type {
 
 // decode schema
 
-func decodeSchema(b []byte) (s Schema, err error) {
+func decodeSchema(b []byte, depth int) (s Schema, err error) {
+	if depth > schemaMaxDepth {
+		return nil, ErrInvalidEncodedSchema
+	}
 	// type encodedSchema struct {
 	// 	ReferenceType uint32
 	// 	Kind   uint32
@@ -300,7 +368,7 @@ func decodeSchema(b []byte) (s Schema, err error) {
 			kind: kindFromWire(x.Kind),
 			typ:  ReferenceType(x.ReferenceType)}
 		if rs.typ != ReferenceTypeDynamic {
-			if rs.elem, err = decodeSchema(x.Elem); err != nil {
+			if rs.elem, err = decodeSchema(x.Elem, depth+1); err != nil {
 				return s, err
 			}
 		}
@@ -321,7 +389,7 @@ func decodeSchema(b []byte) (s Schema, err error) {
 	case reflect.Slice:
 		ss := sliceSchema{
 			schema: sc}
-		if ss.elem, err = decodeSchema(x.Elem); err != nil {
+		if ss.elem, err = decodeSchema(x.Elem, depth+1); err != nil {
 			return s, err
 		}
 		s = &ss
@@ -329,7 +397,7 @@ func decodeSchema(b []byte) (s Schema, err error) {
 		as := arraySchema{
 			schema: sc,
 			length: int(x.Len)}
-		if as.elem, err = decodeSchema(x.Elem); err != nil {
+		if as.elem, err = decodeSchema(x.Elem, depth+1); err != nil {
 			return s, err
 		}
 		s = &as
@@ -338,7 +406,7 @@ func decodeSchema(b []byte) (s Schema, err error) {
 			schema: sc}
 		var f Field
 		for _, ef := range x.Fields {
-			if f, err = decodeField(ef); err != nil {
+			if f, err = decodeField(ef, depth+1); err != nil {
 				return s, err
 			}
 			ss.fields = append(ss.fields, f)
@@ -351,7 +419,7 @@ func decodeSchema(b []byte) (s Schema, err error) {
 	return s, err
 }
 
-func decodeField(b []byte) (f Field, err error) {
+func decodeField(b []byte, depth int) (f Field, err error) {
 	var ef encodedField
 	if _, err = encoder.DeserializeRaw(b, &ef); err != nil {
 		return
@@ -359,7 +427,7 @@ func decodeField(b []byte) (f Field, err error) {
 	ff := field{}
 	ff.name = ef.Name
 	ff.tag = ef.Tag
-	if ff.schema, err = decodeSchema(ef.Schema); err != nil {
+	if ff.schema, err = decodeSchema(ef.Schema, depth); err != nil {
 		return
 	}
 	f = &ff

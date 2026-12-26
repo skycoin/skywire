@@ -31,6 +31,10 @@ func schemaArraySliceSize(el Schema, l, shift int, p []byte) (n int,
 	n += shift
 
 	if s := fixedSize(el.Kind()); s > 0 {
+		// l comes from the peer, so compare before the multiplication can overflow
+		if l < 0 || l > (len(p)-shift)/s {
+			return n, ErrInvalidSchemaOrData
+		}
 		n += l * s
 	} else {
 		var m int
@@ -41,6 +45,9 @@ func schemaArraySliceSize(el Schema, l, shift int, p []byte) (n int,
 			}
 			if m, err = el.Size(p[n:]); err != nil {
 				return
+			}
+			if m == 0 {
+				return // no element takes any space, whatever l says
 			}
 			n += m
 		}

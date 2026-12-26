@@ -980,6 +980,9 @@ func (a *Aggregator) walkAndDispatch(pack registry.Pack, n *treestore.TreeNode, 
 	for i := range count {
 		var entry treestore.TreeEntry
 		if _, err := n.Children.ValueByIndex(pack, i, &entry); err != nil {
+			if errors.Is(err, registry.ErrInvalidRefs) {
+				break // the length is wrong, there is no further child
+			}
 			continue
 		}
 		fullPath := entry.Name

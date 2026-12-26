@@ -477,7 +477,7 @@ func (d *driveCXDS) setInTx(
 
 	if len(got) == 0 {
 		d.addAll(len(val))
-		return d.incr(o, key[:], val, 0, 1)
+		return d.incr(o, key[:], val, 0, inc)
 	}
 
 	return d.incr(o, key[:], got[4:], getRefsCount(got), inc)

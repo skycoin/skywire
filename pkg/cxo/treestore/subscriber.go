@@ -217,6 +217,7 @@ type Subscriber struct {
 	cleanupDone  chan struct{}
 
 	closed   bool
+	closing  atomic.Bool // closed, readable by callbacks without closeMu
 	closeMu  sync.Mutex
 	closeErr error
 }
@@ -401,14 +402,18 @@ func NewSubscriberOnNode(cxoNode *node.Node, feedPK cipher.PubKey, conf SubConfi
 	// node.go onRootFilled at the same instant).
 	var prev func(*node.Node, *registry.Root)
 	prev = cxoNode.SwapOnRootFilled(func(n *node.Node, r *registry.Root) {
-		s.handleRootFilled(r)
+		if !s.closing.Load() {
+			s.handleRootFilled(r)
+		}
 		if prev != nil {
 			prev(n, r)
 		}
 	})
 	var prevFB func(*node.Node, *registry.Root, error)
 	prevFB = cxoNode.SwapOnFillingBreaks(func(n *node.Node, r *registry.Root, err error) {
-		s.handleFillingBreaks(r, err)
+		if !s.closing.Load() {
+			s.handleFillingBreaks(r, err)
+		}
 		if prevFB != nil {
 			prevFB(n, r, err)
 		}
@@ -878,6 +883,7 @@ func (s *Subscriber) Close() error {
 		return s.closeErr
 	}
 	s.closed = true
+	s.closing.Store(true)
 	// Stop the reconnect watchdog before tearing down the node so a
 	// concurrent reconnect attempt doesn't observe a half-closed
 	// node mid-Connect. Idempotent — channel may already be nil if
@@ -1323,6 +1329,9 @@ func walkTreeBestEffort(pack registry.Pack, node *TreeNode, basePath string, out
 	for i := range n {
 		var entry TreeEntry
 		if err := entryAt(pack, node, i, &entry); err != nil {
+			if errors.Is(err, registry.ErrInvalidRefs) {
+				break // the length is wrong, there is no further child
+			}
 			continue // this child's index object wasn't fetched; skip it
 		}
 		fullPath := entry.Name

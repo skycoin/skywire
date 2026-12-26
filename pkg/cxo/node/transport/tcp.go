@@ -76,7 +76,7 @@ func (f *TCPFactory) Connect(address string) (*Connection, error) {
 		_ = raw.Close() //nolint:errcheck,gosec
 		return nil, err
 	}
-	return newConnection(nc, true), nil
+	return newConnection(nc, true).remotePKSet(nc.RemotePK()), nil
 }
 
 // Close stops the factory and closes the listener.
@@ -133,7 +133,7 @@ func (f *TCPFactory) acceptLoop(ln net.Listener) {
 				conn.Close() //nolint:errcheck,gosec
 				return
 			}
-			cb(newConnection(nc, true))
+			cb(newConnection(nc, true).remotePKSet(nc.RemotePK()))
 		}()
 	}
 }

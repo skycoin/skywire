@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/skycoin/skywire/pkg/cipher"
 )
 
 // Frame is one outbound message split into a small per-message Head (the
@@ -52,6 +54,8 @@ type Connection struct {
 	conn net.Conn
 	tcp  bool
 
+	remotePK cipher.PubKey // see RemotePK
+
 	mu          sync.RWMutex
 	closed      bool
 	interrupted bool
@@ -75,6 +79,15 @@ func newConnection(conn net.Conn, tcp bool) *Connection {
 		space: make(chan struct{}, 1),
 		done:  make(chan struct{}),
 	}
+}
+
+// RemotePK returns the public key the transport has authenticated for the peer,
+// blank when it has none. For a dialed connection it is the key that was dialed.
+func (c *Connection) RemotePK() cipher.PubKey { return c.remotePK }
+
+func (c *Connection) remotePKSet(pk cipher.PubKey) *Connection {
+	c.remotePK = pk
+	return c
 }
 
 // GetRemoteAddr returns the remote address of the connection.
