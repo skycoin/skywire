@@ -93,7 +93,7 @@ var ErrClosed = errors.New("datagram-route-group: closed")
 //     delivered to the next ReadFrom caller.
 //   - WriteTo wraps the payload in a DatagramPacket (Stage 3 will
 //     also AEAD-seal it), picks a transport, and writes it.
-//   - Close releases the readCh and marks the group dead. Idempotent.
+//   - Close marks the group dead. Idempotent.
 type DatagramRouteGroup struct {
 	lastSent                 atomic.Int64
 	closeFlag                atomic.Int32 // atomic; 1 once Close has run
@@ -313,10 +313,7 @@ func (dg *DatagramRouteGroup) WriteTo(data []byte, addr net.Addr) (int, error) {
 // the Stage 5 app-API layer).
 func (dg *DatagramRouteGroup) ReadFrom(p []byte) (int, net.Addr, error) {
 	select {
-	case data, ok := <-dg.readCh:
-		if !ok {
-			return 0, dg.RemoteAddr(), io.EOF
-		}
+	case data := <-dg.readCh:
 		n := copy(p, data)
 		return n, dg.RemoteAddr(), nil
 	case <-dg.readDeadline.Wait():
@@ -384,23 +381,12 @@ func (dg *DatagramRouteGroup) Handle(packet routing.Packet) error {
 	}
 }
 
-// Close releases the readCh and marks the group dead. Idempotent.
-// In-flight ReadFrom unblocks with ErrClosed; subsequent WriteTo
-// also returns ErrClosed.
+// Close marks the group dead and ends reads and writes with ErrClosed.
+// readCh stays open, because a Handle on the packet loop may be sending on it.
 func (dg *DatagramRouteGroup) Close() error {
 	dg.once.Do(func() {
 		dg.closeFlag.Store(1)
 		close(dg.closed)
-		// Drain readCh non-blockingly so any in-flight Handle that
-		// raced the close doesn't leak.
-		go func() {
-			for range dg.readCh {
-			}
-		}()
-		// Closing readCh lets the drain goroutine exit. Order
-		// matters: close after signaling dg.closed so any select
-		// observers see the closed signal first.
-		close(dg.readCh)
 	})
 	return nil
 }

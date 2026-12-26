@@ -1396,7 +1396,7 @@ pkg/router/datagram_crypto_test.go 14
 pkg/router/datagram_dispatch_test.go 13
 pkg/router/datagram_keys.go 6
 pkg/router/datagram_keys_test.go 1
-pkg/router/datagram_route_group.go 121
+pkg/router/datagram_route_group.go 119
 pkg/router/datagram_route_group_test.go 28
 pkg/router/datagram_setup.go 54
 pkg/router/datagram_setup_test.go 11

@@ -30,6 +30,8 @@ const (
 var (
 	// ErrPayloadTooBig is returned when passed payload is too big (more than math.MaxUint16).
 	ErrPayloadTooBig = errors.New("packet size exceeded")
+	// ErrPayloadTooShort is returned for a packet that lacks fields of its type.
+	ErrPayloadTooShort = errors.New("packet payload too short")
 )
 
 // PacketType represents packet purpose.
@@ -928,6 +930,28 @@ func MakeCascadeAckPacket(payload []byte) (Packet, error) {
 	binary.BigEndian.PutUint16(packet[PacketPayloadSizeOffset:], uint16(len(payload))) //nolint:gosec
 	copy(packet[PacketPayloadOffset:], payload)
 	return packet, nil
+}
+
+// ValidatePayloadSize refuses a packet too short for the fixed fields of its
+// type. The sender picks the size, and the field accessors index unchecked.
+func (p Packet) ValidatePayloadSize() error {
+	required := 0
+	switch p.Type() {
+	case ClosePacket, HandshakePacket:
+		required = 1
+	case PingPacket:
+		required = 16
+	case PongPacket:
+		required = 8
+	case SACKPacket:
+		required = SACKMinPayloadSize
+	case RepairPacket:
+		required = FECRepairHdr
+	}
+	if size := len(p.Payload()); size < required {
+		return fmt.Errorf("%w: %s has %d bytes, needs %d", ErrPayloadTooShort, p.Type(), size, required)
+	}
+	return nil
 }
 
 // Type returns Packet's type.
