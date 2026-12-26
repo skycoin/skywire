@@ -19,7 +19,6 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/disc/metrics"
 	"github.com/skycoin/skywire/pkg/dmsg/discovery/store"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/fastjson"
 	"github.com/skycoin/skywire/pkg/httpauth"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -487,15 +486,9 @@ func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if entry.Server != nil && !a.testMode {
-			if ok, err := isLoopbackAddr(entry.Server.Address); ok {
-				if err != nil {
-					a.log(r).Warningf("failed to parse hostname and port: %s", err)
-				}
-
-				a.handleError(w, r, disc.ErrValidationServerAddress)
-				return
-			}
+		if !a.serverAddressAllowed(entry.Server) {
+			a.handleError(w, r, disc.ErrValidationServerAddress)
+			return
 		}
 
 		validateTimestamp := !a.enableLoadTesting
@@ -516,13 +509,7 @@ func (a *API) setEntry() func(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if entry.Server != nil {
-			if entry.Server.ServerType == a.authPassphrase || a.OfficialServers[entry.Static.Hex()] {
-				entry.Server.ServerType = dmsg.DefaultOfficialDmsgServerType
-			} else {
-				entry.Server.ServerType = dmsg.DefaultCommunityDmsgServerType
-			}
-		}
+		a.assignServerType(entry)
 
 		// Recover previous entry. If key not found we insert with sequence 0
 		// If there was a previous entry we check the new one is a valid iteration
@@ -655,6 +642,11 @@ func (a *API) delEntry() func(w http.ResponseWriter, r *http.Request) {
 				a.handleError(w, r, disc.ErrUnauthorized)
 				return
 			}
+		}
+
+		if err := a.authorizeDelete(r, entry); err != nil {
+			a.handleError(w, r, err)
+			return
 		}
 
 		// Capture the existing entry BEFORE deleting it so the CXO

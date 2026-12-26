@@ -88,7 +88,7 @@ func WithAuth(store NonceStore, original http.Handler, shouldVerifyAuth bool) ht
 		// identity to the noise-authenticated RemoteAddr closes that. Plain-HTTP
 		// requests still run the full SW-Nonce + signature verification below.
 		if shouldVerifyAuth {
-			if pk, ok := dmsgRemotePK(r); ok {
+			if pk, ok := RemotePK(r); ok {
 				httputil.LogEntrySetField(r, LogAuthKey, pk)
 				//nolint:staticcheck
 				original.ServeHTTP(w, r.WithContext(context.WithValue(

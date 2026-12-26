@@ -68,6 +68,12 @@ func (a *API) IngestEntryFromCXO(ctx context.Context, entry *disc.Entry, reporte
 		return
 	}
 
+	if !a.serverAddressAllowed(entry.Server) {
+		log.WithField("reporter", reporter).Debug("registration-cxo: server address refused")
+		return
+	}
+	a.assignServerType(entry)
+
 	old, err := a.db.Entry(ctx, entry.Static)
 	if err == disc.ErrKeyNotFound {
 		if e := a.db.SetEntry(ctx, entry, a.clientEntryTTL); e != nil {
