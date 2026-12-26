@@ -106,8 +106,9 @@ built-in deployment settings and fetches nothing. In the json this is
 
 ### How routes are built — `min_hops`, multiplexing, rotation
 
-- **`min_hops`** (visor-wide): `0` turns routing off, so this visor sets up no
-  routes and apps that need one cannot connect. `1` allows a direct 1-hop
+- **`min_hops`** (visor-wide): `0` turns routing off. Apps then connect only
+  over a direct transport, or over dmsg where they can use it, so it is not a
+  privacy setting. `1` allows a direct 1-hop
   route when a transport exists. `2` or more **forces every route through at
   least N-1 visors in between**, so with `2` no route is direct and with `3` no
   visor in between touches both ends.

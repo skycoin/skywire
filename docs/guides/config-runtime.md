@@ -33,8 +33,9 @@ may drop that change. `--restart` halts the visor after a change that needs it,
 so that the service manager starts it again. `skywire cli config set --help`
 lists the fields that apply live.
 
-`routing.min_hops=0` turns routing off. The visor then sets up no routes, so
-apps that need one cannot connect. Use `1` for no minimum.
+`routing.min_hops=0` turns routing off. Apps on this visor then get no routes.
+They still connect over a direct transport, or over dmsg where they can use it.
+Use `1` for no minimum.
 
 `visor skyenv` shows and edits `/etc/skywire.conf`, the file a config is
 generated from. Settings are named by their `skywire autoconfig` flag:
