@@ -35,6 +35,9 @@ type Alert struct {
 // before the overview calls them a problem, as the Angular overview does.
 const healthGrace = 600
 
+// appStartGrace is how many seconds after the visor the apps may still be starting.
+const appStartGrace = 120
+
 // HealthClass names a health value: ok, bad, or still waiting.
 func HealthClass(s string) string {
 	switch s {
@@ -171,7 +174,7 @@ func (i Info) Alerts(ctx context.Context) []Alert {
 		case a.AutoStart && a.Status != appserver.AppStatusRunning && a.Status != appserver.AppStatusStarting:
 			if why := strings.TrimSpace(a.DetailedStatus); why != "" {
 				out = append(out, Alert{true, T(ctx, "node.overview.alert-app-stopped-why", "app", a.Name, "why", why)})
-			} else {
+			} else if i.Sum.Uptime >= appStartGrace {
 				out = append(out, Alert{true, T(ctx, "node.overview.alert-app-stopped", "app", a.Name)})
 			}
 		}
