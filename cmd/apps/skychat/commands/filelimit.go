@@ -224,6 +224,14 @@ func fileQuotaReserve(dir, path string, size int64) bool {
 	return true
 }
 
+// fileQuotaReserved reports whether a transfer is writing to path.
+func fileQuotaReserved(path string) bool {
+	fileQuota.Lock()
+	defer fileQuota.Unlock()
+	_, ok := fileQuota.inflight[path]
+	return ok
+}
+
 func fileQuotaRelease(path string) {
 	fileQuota.Lock()
 	delete(fileQuota.inflight, path)

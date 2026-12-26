@@ -206,6 +206,7 @@ type Pair struct {
 	handler MessageHandler
 
 	connect connectLoop
+	closed  atomic.Bool
 
 	log *logging.Logger
 }
@@ -336,7 +337,7 @@ func Open(cfg Config) (*Pair, error) {
 // static key), which for a conversation is the normal case. A timer
 // would only add value for pairs where one side never speaks.
 func (p *Pair) maybeAnnounce(now time.Time) {
-	if p.pub == nil {
+	if p.closed.Load() {
 		return
 	}
 	if p.ratchet.rotationDue(now) {
@@ -382,7 +383,7 @@ func (p *Pair) maybeAnnounce(now time.Time) {
 // tree. Best-effort: a publisher that isn't ready yet gets retried by the
 // announce loop, and until then the pair keeps working on the legacy key.
 func (p *Pair) publishRatchet() bool {
-	if p.pub == nil {
+	if p.closed.Load() {
 		return false
 	}
 	a, err := p.ratchet.announce(p.cfg.MySK, time.Now().UTC())
@@ -444,7 +445,7 @@ func (p *Pair) EpochID() (EpochID, bool) {
 // Returns ErrPairClosed if Close has already torn down the
 // subscriber. Pre-fix this nil-deref'd on p.sub.Connect.
 func (p *Pair) Connect(ctx context.Context) error {
-	if p.sub == nil {
+	if p.closed.Load() {
 		return ErrPairClosed
 	}
 	if err := p.sub.Connect(ctx, p.cfg.PeerPK); err != nil {
@@ -519,7 +520,7 @@ func (p *Pair) SendDelete(id string) error {
 // outbox feed, returning the record's own MsgID. Shared by SendID and
 // SendDelete so both go through the same announce/seal/put sequence.
 func (p *Pair) publish(msg Message) (string, error) {
-	if p.pub == nil {
+	if p.closed.Load() {
 		return "", ErrPairClosed
 	}
 	now := time.Now().UTC()
@@ -565,18 +566,18 @@ func (p *Pair) publish(msg Message) (string, error) {
 // CXO node, owned by the publisher). Idempotent.
 func (p *Pair) Close() error {
 	p.connect.stop()
+	if !p.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	// The fields stay set, since a send may be under way.
 	var firstErr error
 	if p.sub != nil {
-		if err := p.sub.Close(); err != nil {
-			firstErr = err
-		}
-		p.sub = nil
+		firstErr = p.sub.Close()
 	}
 	if p.pub != nil {
 		if err := p.pub.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		p.pub = nil
 	}
 	return firstErr
 }

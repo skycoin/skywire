@@ -33,6 +33,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skychat/message"
 )
@@ -43,6 +44,7 @@ type memRelayListener struct {
 	ch     chan net.Conn
 	closed chan struct{}
 	once   sync.Once
+	dialer cipher.PubKey
 }
 
 func newMemRelayListener() *memRelayListener {
@@ -52,7 +54,7 @@ func newMemRelayListener() *memRelayListener {
 func (l *memRelayListener) dial() (net.Conn, error) {
 	a, b := net.Pipe()
 	select {
-	case l.ch <- b:
+	case l.ch <- fakeAddrConn{Conn: b, addr: dmsg.Addr{PK: l.dialer, Port: 1}}:
 		return a, nil
 	case <-l.closed:
 		return nil, net.ErrClosed
@@ -130,10 +132,12 @@ func driveRelay(t *testing.T, s *Session, rawBody []byte) (ack RelayAck, gotAck 
 	defer func() { _ = memberEnd.Close() }() //nolint:errcheck
 	defer func() { _ = ownerEnd.Close() }()  //nolint:errcheck
 
+	var rm RelayMessage
+	_ = json.Unmarshal(rawBody, &rm) //nolint:errcheck // some bodies are not one
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.handleRelay(ownerEnd)
+		s.handleRelay(fakeAddrConn{Conn: ownerEnd, addr: dmsg.Addr{PK: rm.SenderPK, Port: 1}})
 	}()
 
 	if err := message.WriteFrame(memberEnd, rawBody); err != nil {
@@ -433,7 +437,7 @@ func TestRelayRoundTrip(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.handleRelay(ownerEnd)
+		s.handleRelay(fakeAddrConn{Conn: ownerEnd, addr: dmsg.Addr{PK: member, Port: 1}})
 	}()
 
 	ts := time.Now().UTC()
@@ -476,6 +480,7 @@ func TestAcceptRelayOn_ServesThenExitsOnClose(t *testing.T) {
 	defer s.relayCancel()
 
 	lis := newMemRelayListener()
+	lis.dialer = member
 	s.relayWG.Add(1)
 	go s.acceptRelayOn(lis, "test")
 
@@ -601,5 +606,28 @@ func TestDialSkynetRelay_NoNetworkerErrors(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("failed in %v — the no-networker check should short-circuit before the dial timeout", elapsed)
+	}
+}
+
+// TestHandleRelay_RejectsAnotherKey: knowing a member's key is not being it.
+func TestHandleRelay_RejectsAnotherKey(t *testing.T) {
+	member, stranger := mustPK(t), mustPK(t)
+	s := newRelaySession(t, []cipher.PubKey{member, stranger})
+	memberEnd, ownerEnd := net.Pipe()
+	defer memberEnd.Close() //nolint:errcheck
+	defer ownerEnd.Close()  //nolint:errcheck
+	shown := make(chan Message, 1)
+	s.handler = func(_ string, _ cipher.PubKey, m Message) { shown <- m }
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.handleRelay(fakeAddrConn{Conn: ownerEnd, addr: dmsg.Addr{PK: stranger, Port: 1}})
+	}()
+	if err := message.WriteFrame(memberEnd, mustJSON(t, RelayMessage{SenderPK: member, Text: "hi", TS: time.Now().UTC()})); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if len(shown) != 0 {
+		t.Fatal("a post in another member's name was shown")
 	}
 }

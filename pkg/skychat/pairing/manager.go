@@ -145,6 +145,12 @@ func (m *Manager) Add(peerPK cipher.PubKey) (*Pair, error) {
 		Status:        StatusPending,
 		EstablishedAt: time.Now().UTC(),
 	}
+	// A pair removed earlier keeps its epochs and generation: the peer goes on
+	// sealing with them, and ignores a generation it has already passed.
+	old, removed, err := m.store.Get(peerPK)
+	if err == nil && removed {
+		rec.Ratchet = old.Ratchet
+	}
 	if err := m.store.Put(rec); err != nil {
 		return nil, fmt.Errorf("pairing: Add: persist: %w", err)
 	}
@@ -155,7 +161,11 @@ func (m *Manager) Add(peerPK cipher.PubKey) (*Pair, error) {
 		// by a stale entry. Best-effort: a delete failure here
 		// would only mean the next start sees a stale record and
 		// can heal via Resume.
-		_ = m.store.Delete(peerPK) //nolint:errcheck
+		if removed {
+			_ = m.store.Put(old) //nolint:errcheck
+		} else {
+			_ = m.store.Delete(peerPK) //nolint:errcheck
+		}
 		return nil, err
 	}
 	m.pairs[peerPK] = p

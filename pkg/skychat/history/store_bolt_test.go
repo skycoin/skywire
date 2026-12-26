@@ -282,3 +282,23 @@ func TestBoltStore_Persists(t *testing.T) {
 		t.Errorf("reopened store lost data: %+v", msgs)
 	}
 }
+
+// TestBoltStore_CapCountsPagesInUse: the file does not shrink, so a store that was
+// full has to take messages again after a chat is deleted.
+func TestBoltStore_CapCountsPagesInUse(t *testing.T) {
+	s := newTestStore(t, Limits{TotalCapBytes: 512 << 10})
+	text := strings.Repeat("x", 4000)
+	var err error
+	for i := 0; i < 1000 && err == nil; i++ {
+		err = s.Append(Message{Peer: "a", ID: fmt.Sprint(i), Text: text, Timestamp: time.Unix(int64(i+1), 0)})
+	}
+	if !errors.Is(err, ErrStorageFull) {
+		t.Fatalf("got %v, want ErrStorageFull", err)
+	}
+	if _, err := s.DeletePeer("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(Message{Peer: "b", Text: "hi", Timestamp: time.Now()}); err != nil {
+		t.Fatalf("after deleting everything: %v", err)
+	}
+}

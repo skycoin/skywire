@@ -486,9 +486,6 @@ func (m *Manager) SendToGroup(ctx context.Context, id, text string) error {
 	}
 	// Federated send: every member — owner OR member — publishes to
 	// their OWN feed. Other members observe directly via peerSubs.
-	// The relay-to-owner path (sess.SubmitToOwner) is retained as a
-	// fallback only when the local visor's publisher isn't healthy
-	// at send time; for steady-state groups every Send is direct.
 	//
 	// Pre-federated v1 routed every member message through the owner
 	// as a single-point-of-failure relay. The session-level
@@ -496,22 +493,11 @@ func (m *Manager) SendToGroup(ctx context.Context, id, text string) error {
 	// already in place before this change — the only behavioral
 	// difference is the manager's role dispatch here.
 	if err := sess.Send(text); err != nil {
-		// Fallback for the case where this visor's publisher isn't
-		// healthy enough to publish (e.g. CXO node mid-bootstrap).
-		// Only meaningful for member-role sessions — owner role has
-		// nowhere to fall back to.
-		// A moderation refusal is final: the relay would only be refused
-		// again, or worse, report success for a message nobody shows.
-		if sess.cfg.Record.Role == RoleMember && !errors.Is(err, ErrPostNotPermitted) {
-			if relayErr := sess.SubmitToOwner(ctx, text); relayErr == nil {
-				m.kickReconnect(ctx, id)
-				_ = m.store.MarkMessage(id, time.Now().UTC()) //nolint:errcheck
-				return nil
-			}
-		}
+		// No fallback over the owner: a message it signs for somebody else is
+		// dropped by every other member, so it must not be reported as sent.
 		return err
 	}
-	_ = ctx //nolint:staticcheck // ctx kept in signature for the relay-fallback branch
+	_ = ctx //nolint:staticcheck // part of the signature callers use
 
 	_ = m.store.MarkMessage(id, time.Now().UTC()) //nolint:errcheck
 	return nil
@@ -1432,32 +1418,6 @@ func applyBackoffTransition(st *reconnectState) string {
 		st.nextAttempt = time.Now().UTC().Add(reconnectBackoffInterval1)
 	}
 	return ""
-}
-
-// kickReconnect is the opportunistic-retry hook: when a member-side
-// SendToGroup succeeds via the relay listener, that proves the owner
-// is reachable — so it's likely a good moment to retry the failed
-// subscriber Connect too. Called outside of any session lock to avoid
-// contending with the regular reconnect tick.
-//
-// Distinct from runReconnectLoop's 30s cadence: this fires
-// immediately on a successful send, often before the next tick would,
-// shortening the typical recovery from <30s to <1s when the failure
-// was a transient transport hiccup.
-func (m *Manager) kickReconnect(ctx context.Context, id string) {
-	m.mu.RLock()
-	sess, ok := m.sessions[id]
-	m.mu.RUnlock()
-	if !ok || sess == nil || sess.sub == nil {
-		return
-	}
-	if sess.SubscriberAlive() {
-		return
-	}
-	// Best-effort: don't block the SendToGroup caller. The retry
-	// runs in its own goroutine and surfaces results through the
-	// usual reconnect logs.
-	go m.tryReconnect(ctx, sess, id)
 }
 
 // ReplayHistory pumps the last resumeReplayMessageCap messages of one

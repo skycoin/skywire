@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -147,7 +148,8 @@ func TestPairOpen_Validation(t *testing.T) {
 // Connect used to nil-deref on it. A closed pair must report ErrPairClosed so
 // the reconnect machinery can tell "torn down" from "peer unreachable".
 func TestPairConnect_AfterCloseReturnsSentinel(t *testing.T) {
-	p := &Pair{} // sub == nil, the post-Close shape
+	p := &Pair{}
+	p.closed.Store(true)
 	err := p.Connect(context.Background())
 	if err != ErrPairClosed { //nolint:errorlint // sentinel is returned verbatim
 		t.Errorf("Connect on a closed pair = %v, want ErrPairClosed", err)
@@ -388,4 +390,29 @@ func TestRemoveRevokedDeletesRecord(t *testing.T) {
 	_, found, err = st.Get(peer)
 	require.NoError(t, err)
 	require.False(t, found)
+}
+
+// TestAddAfterRemoveKeepsRatchet: the peer still seals with the old epochs, and
+// ignores a new announcement of a generation it has passed.
+func TestAddAfterRemoveKeepsRatchet(t *testing.T) {
+	st := newTestStore(t)
+	pk, sk := cipher.GenerateKeyPair()
+	dc := dmsg.NewClient(pk, sk, disc.NewMock(0), dmsg.DefaultConfig())
+	t.Cleanup(func() { _ = dc.Close() }) //nolint:errcheck
+	m, err := NewManager(ManagerConfig{Store: st, DmsgC: dc, DataDir: t.TempDir(), MyPK: pk, MySK: sk})
+	require.NoError(t, err)
+	peer, _ := cipher.GenerateKeyPair()
+
+	p, err := m.Add(peer)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, p.ratchet.rotate(time.Now()))
+	p.saveRatchet()
+	require.NoError(t, m.Remove(peer))
+	_, err = p.SendID("late")
+	require.ErrorIs(t, err, ErrPairClosed)
+
+	p, err = m.Add(peer)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, p.ratchet.generation())
+	require.NoError(t, m.Remove(peer))
 }

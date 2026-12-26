@@ -123,6 +123,7 @@ func findFileByID(fileID, fileName string) (string, bool) {
 	candidates := []string{
 		filepath.Join(dir, sentCopyName(xfer.Offer{ID: fileID, Name: fileName})),
 		filepath.Join(dir, fileIDForPath(fileID)+strings.ToLower(filepath.Ext(fileName))),
+		filepath.Join(dir, receivedCopyName(fileName, fileID)),
 		filepath.Join(dir, safeFileName(fileName, fileID)),
 	}
 	return fileFirstHeld(candidates...)

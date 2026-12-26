@@ -709,23 +709,6 @@ func TestManagerClose_ClearsSessions(t *testing.T) {
 	}
 }
 
-// --- kickReconnect ----------------------------------------------------------
-
-// TestKickReconnect_NoOpCases — SendToGroup calls this on every send, so the
-// cheap guards matter: an unknown group, a session with no legacy subscriber,
-// and a healthy subscriber must all return without spawning a reconnect.
-func TestKickReconnect_NoOpCases(t *testing.T) {
-	me, sk := cipher.GenerateKeyPair()
-	m := newStateTestManager(t, me)
-
-	m.kickReconnect(t.Context(), "unknown") // no session
-
-	id := uuid.NewString()
-	sess := newRosterSession(t, me, sk, Record{ID: id, OwnerPK: me, Role: RoleOwner})
-	installSession(m, id, sess) // sess.sub is nil (owner role)
-	m.kickReconnect(t.Context(), id)
-}
-
 // --- defaultPortAlloc -------------------------------------------------------
 
 func TestDefaultPortAlloc_InRange(t *testing.T) {

@@ -487,11 +487,13 @@ func TestAcceptInbound_DeclinesWhenDestinationUnwritable(t *testing.T) {
 	establishPeer(t, from)
 
 	offer := xfer.Offer{ID: "ai-nowrite-1", Name: "blocked.txt", Size: 4}
-	blocker := filepath.Join(dir, safeFileName(offer.Name, offer.ID))
-	if err := os.Mkdir(blocker, 0o750); err != nil {
-		t.Fatalf("staging a directory at the destination: %v", err)
+	for _, name := range []string{safeFileName(offer.Name, offer.ID), receivedCopyName(offer.Name, offer.ID)} {
+		blocker := filepath.Join(dir, name)
+		if err := os.Mkdir(blocker, 0o750); err != nil {
+			t.Fatalf("staging a directory at the destination: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Remove(blocker) }) //nolint:errcheck
 	}
-	t.Cleanup(func() { _ = os.Remove(blocker) }) //nolint:errcheck
 
 	w, ok := acceptInbound(from, offer)
 	if ok || w != nil {
