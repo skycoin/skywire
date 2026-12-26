@@ -41,10 +41,8 @@ func patterned(n int) []byte {
 	return p
 }
 
-// A write larger than one routing packet can carry (uint16 payload length) must
-// be split into consecutive frames, not rejected. net/rpc hands a >64 KiB gob
-// reply to Write in one call once per-frame noise bypasses the stream-noise
-// chunking, and the rejection stalled hypervisor RPC over skynet (#4484).
+// A write over the uint16 packet limit must be split, not rejected, or net/rpc replies over
+// 64 KiB stall hypervisor RPC over skynet (#4484).
 func TestRouteGroupWriteSegmentsOversizedPayload(t *testing.T) {
 	rg, conns := createCapturingMuxRouteGroup(t)
 	t.Cleanup(func() {
@@ -106,9 +104,8 @@ func TestRouteGroupWriteSegmentsUnderPerFrameSeal(t *testing.T) {
 	require.Equal(t, payload, got)
 }
 
-// An oversized frame must be refused before a sequence number is taken: a seq
-// with no frame behind it is a hole the peer's no-skip reorder buffer waits on
-// forever.
+// Refuse an oversized frame before taking a sequence number, or the peer waits forever on
+// the hole.
 func TestWrapPayloadOversizedDoesNotConsumeSeq(t *testing.T) {
 	m := newRouteMux(logging.MustGetLogger("wrap-oversize"), true)
 	m.growLegs(1)

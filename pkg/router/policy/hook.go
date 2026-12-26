@@ -1,10 +1,6 @@
 // Package policy pkg/router/policy/hook.go c2-net-routing
-// a Loader (the operator's Starlark policy file) into a
-// router.DialHook the router can invoke per dial.
 //
-// Living in the policy package keeps the router package free of
-// the Starlark machinery; pkg/router only depends on the small
-// DialHook interface in dial_hook.go.
+// Adapts a Loader into router.DialHook, keeping pkg/router free of Starlark.
 package policy
 
 import (
@@ -14,16 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router"
 )
 
-// Hook adapts one default Loader plus optional per-app Loaders to
-// the router.DialHook interface. Pass to router.Config.DialHook to
-// plug a routing policy into the dial path.
-//
-// Per-app loaders take precedence over the default; an app with a
-// configured RoutingPolicy gets its own evaluator, every other app
-// falls through to the visor-wide default. An app whose per-app
-// loader is registered but inactive still uses that loader (which
-// returns a no-op spec) rather than escaping to the default — the
-// per-app policy is the operator's intent for that app.
+// Hook is a router.DialHook over a default and per-app loaders. A registered per-app loader
+// wins even when inactive.
 type Hook struct {
 	loader   Engine
 	provider Provider // used for HopsGeo enrichment during SelectRoute
@@ -36,28 +24,19 @@ type Hook struct {
 // HookOption configures a Hook at construction.
 type HookOption func(*Hook)
 
-// WithHookProvider supplies the Provider used to enrich per-route
-// candidate metadata (HopsGeo, TransportKinds) before the script's
-// decide_route function sees the candidates slice. Without this the
-// hook's SelectRoute still works, but every HopsGeo entry is "??"
-// and TransportKinds is empty — geographic / transport-kind filters
-// in the script would match nothing.
+// WithHookProvider supplies candidate metadata. Without it HopsGeo is "??" and
+// TransportKinds empty, so such filters match nothing.
 func WithHookProvider(p Provider) HookOption {
 	return func(h *Hook) { h.provider = p }
 }
 
-// WithHookLogger supplies the log function the hook uses for
-// non-fatal events (e.g. malformed distribution descriptor that
-// can be safely ignored). Default is a no-op so silent operation
-// stays the default in tests.
+// WithHookLogger sets the log function for non-fatal events. The default is a no-op.
 func WithHookLogger(f func(format string, args ...any)) HookOption {
 	return func(h *Hook) { h.logger = f }
 }
 
-// NewHook wraps an Engine (e.g. the Starlark Loader or the WASM
-// Loader from pkg/router/policy/wasm) as a DialHook. Passing nil
-// is legal — the hook becomes a no-op until RegisterApp adds a
-// per-app engine.
+// NewHook wraps a Starlark or WASM Engine as a DialHook. A nil engine is a no-op until
+// RegisterApp adds one.
 func NewHook(l Engine, opts ...HookOption) *Hook {
 	h := &Hook{loader: l, logger: func(string, ...any) {}}
 	for _, opt := range opts {
@@ -66,25 +45,20 @@ func NewHook(l Engine, opts ...HookOption) *Hook {
 	return h
 }
 
-// HookSnapshot is a point-in-time copy of the Hook's engine
-// state, for observability — hypervisor UI, `cli visor routing-
-// policies`, etc. Safe to serialize as JSON.
+// HookSnapshot is a JSON-safe copy of the Hook's engine state.
 type HookSnapshot struct {
 	Default *EngineSnapshot
 	PerApp  map[string]*EngineSnapshot
 }
 
-// EngineSnapshot describes one Engine instance: the source
-// identifier (file path or "<inline>" / "<noop>") and whether
-// it's actively serving (evaluator loaded).
+// EngineSnapshot is one engine's source (path, "<inline>" or "<noop>") and whether it is
+// active.
 type EngineSnapshot struct {
 	Source string
 	Active bool
 }
 
-// Snapshot returns the Hook's current engine state. Takes the
-// RLock for the duration so it's safe to call concurrently with
-// the dial path and with SetDefault / RegisterApp.
+// Snapshot returns the current engine state, safe to call concurrently.
 func (h *Hook) Snapshot() HookSnapshot {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -110,9 +84,7 @@ func (h *Hook) Snapshot() HookSnapshot {
 	return out
 }
 
-// SetDefault swaps the visor-wide (default) Engine. Returns the
-// previous engine for caller-side cleanup. Same concurrency
-// rules as RegisterApp.
+// SetDefault swaps the default engine and returns the old one for cleanup.
 func (h *Hook) SetDefault(l Engine) Engine {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -121,16 +93,8 @@ func (h *Hook) SetDefault(l Engine) Engine {
 	return prev
 }
 
-// RegisterApp attaches a per-app Engine that overrides the
-// default for dials originating from the named app. Safe to
-// call concurrently with the dial path: writes are serialized
-// by h.mu and the read path in loaderFor takes an RLock.
-//
-// Returns the previously-registered Engine (or nil) so the
-// caller can Close it if it owns the lifecycle. Runtime swaps
-// (e.g. `cli visor app start --routing-policy <path>`) should
-// Close the previous engine after a successful swap to release
-// the wazero runtime / fsnotify watcher.
+// RegisterApp sets a per-app engine and returns the old one. Close it after a swap, to
+// release the wazero runtime and watcher.
 func (h *Hook) RegisterApp(appName string, l Engine) Engine {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -146,9 +110,7 @@ func (h *Hook) RegisterApp(appName string, l Engine) Engine {
 	return prev
 }
 
-// loaderFor returns the per-app engine if one is registered for
-// info.AppName, else the default. Hot path on every dial — uses
-// an RLock so concurrent dials don't serialize on byApp lookups.
+// loaderFor returns the app's engine or the default, under an RLock.
 func (h *Hook) loaderFor(appName string) Engine {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -160,19 +122,8 @@ func (h *Hook) loaderFor(appName string) Engine {
 	return h.loader
 }
 
-// BeforeDial implements router.DialHook. Constructs a
-// RoutingContext from the per-dial DialInfo, invokes the loader,
-// projects the returned RouteSpec into a DialAdjustment the
-// router can consume.
-//
-// The loader's failure-mode wiring (Fallback vs. Drop) determines
-// what the policy script's failure looks like to the router:
-//   - FailureFallback (default): a broken script returns an empty
-//     RouteSpec → empty DialAdjustment → router proceeds with the
-//     caller's original opts. No error surfaced.
-//   - FailureDrop: errors propagate up here as a real error; the
-//     router sees an error from BeforeDial and logs it but still
-//     proceeds (failure-safe at the router layer too).
+// BeforeDial implements router.DialHook. A broken script gives an empty adjustment or, with
+// FailureDrop, an error the router logs and ignores.
 func (h *Hook) BeforeDial(ctx context.Context, info router.DialInfo) (router.DialAdjustment, error) {
 	loader := h.loaderFor(info.AppName)
 	if loader == nil || !loader.Active() {
@@ -190,19 +141,8 @@ func (h *Hook) BeforeDial(ctx context.Context, info router.DialInfo) (router.Dia
 	if err != nil {
 		return router.DialAdjustment{}, err
 	}
-	// AvoidDirect means "this dial wants a route-group OVERLAY, not the
-	// bare direct-transport short-circuit." Two independent reasons:
-	//
-	//  1. MinHops >= 2 (any direction) — the direct path is 0 intermediates
-	//     / 1 hop, so a multi-hop floor can't be met by it. Without this the
-	//     direct short-circuit silently let traffic through a policy that
-	//     seemingly enforced multi-hop.
-	//  2. A mux OVERLAY (Mux/ForwardMux/ReverseMux > 1) — a single direct
-	//     transport is one conn; the aux mux legs can only be built on the
-	//     route-group path. Crucially this holds at min_hops=1: min_hops is a
-	//     FLOOR ("direct is permitted"), never a ceiling that DISABLES the
-	//     mux. The direct route still serves as the route group's 1-hop
-	//     forward leg (the floor) with the mux legs layered on top.
+	// AvoidDirect needs an overlay, either for MinHops >= 2 or for a mux above 1, since a direct
+	// transport is one conn even at min_hops=1.
 	avoidDirect := spec.MinHops >= 2 ||
 		spec.ForwardMinHops >= 2 ||
 		spec.ReverseMinHops >= 2 ||
@@ -220,10 +160,7 @@ func (h *Hook) BeforeDial(ctx context.Context, info router.DialInfo) (router.Dia
 		RotationIntervalSeconds: spec.RotationIntervalSeconds,
 		AvoidDirect:             avoidDirect,
 	}
-	// Distribution descriptor parse — failure is non-fatal
-	// (script keeps the rest of the adjustment; distribution
-	// falls back to the visor-wide default). Empty Distribution
-	// parses to DistributionUnset, which applyAdjustment skips.
+	// A bad distribution descriptor keeps the rest of the adjustment.
 	if dist, perr := ParseDistribution(spec.Distribution); perr != nil {
 		h.logger("policy %s: invalid distribution %q: %v", info.AppName, spec.Distribution, perr)
 	} else {
@@ -232,19 +169,8 @@ func (h *Hook) BeforeDial(ctx context.Context, info router.DialInfo) (router.Dia
 	return adj, nil
 }
 
-// SelectRoute implements router.RouteSelectingHook. Enriches the
-// router's bare CandidateInfo list with HopsGeo and TransportKinds
-// (via the Hook's Provider), passes the enriched candidates to the
-// script's decide_route function, and translates the returned
-// RouteSpec.Chosen back into an index for the router.
-//
-// Index translation: the script's Chosen is a *Candidate; we match
-// it back to the input candidates by Hops equality. Hops is the
-// stable key because it's the only field the script can't fabricate
-// (provider-derived fields are read-only inside Starlark).
-//
-// "drop" Fallback maps to RouteSelection.Drop. An empty Chosen
-// with no drop signal maps to Chosen=-1 (defer to router's pick).
+// SelectRoute implements router.RouteSelectingHook. The script's Chosen is matched back by
+// Hops, which it cannot fabricate. Empty means -1.
 func (h *Hook) SelectRoute(ctx context.Context, info router.DialInfo, forward, reverse []router.CandidateInfo) (router.RouteSelection, error) {
 	loader := h.loaderFor(info.AppName)
 	if loader == nil || !loader.Active() || len(forward) == 0 {
@@ -294,12 +220,7 @@ func (h *Hook) SelectRoute(ctx context.Context, info router.DialInfo, forward, r
 	if spec.Fallback == "drop" {
 		return router.RouteSelection{Drop: true, Chosen: -1, ReverseChosen: -1}, nil
 	}
-	// Distribution descriptor — parsed from SelectRoute so the
-	// script can branch on the chosen candidate's properties
-	// (transport_kinds, hops_geo, est_latency_ms). When the
-	// descriptor is empty or fails to parse, the SelectRoute-side
-	// override is left unset and DialOptions.Distribution (set
-	// from BeforeDial) stays in effect.
+	// An empty or bad descriptor leaves BeforeDial's distribution in effect.
 	var dist router.DistributionConfig
 	if d, perr := ParseDistribution(spec.Distribution); perr != nil {
 		h.logger("policy %s: invalid distribution in SelectRoute %q: %v",
@@ -322,10 +243,7 @@ func (h *Hook) SelectRoute(ctx context.Context, info router.DialInfo, forward, r
 	}, nil
 }
 
-// matchCandidate finds the index of want in pool by Hops equality.
-// Returns -1 if no match — the script returned a fabricated
-// candidate that doesn't correspond to any input, in which case we
-// defer to the router's built-in pick.
+// matchCandidate finds want in pool by Hops, or -1 for a fabricated candidate.
 func matchCandidate(pool []Candidate, want Candidate) int {
 	for i, c := range pool {
 		if hopsEqual(c.Hops, want.Hops) {
@@ -347,18 +265,8 @@ func hopsEqual(a, b []string) bool {
 	return true
 }
 
-// OnTick fires the policy's optional on_tick hook for periodic
-// rotation. The router calls this from the per-RouteGroup
-// rotation goroutine (cadence comes from
-// RouteSpec.RotationIntervalSeconds set at dial time). Returns
-// the zero-value action when no engine is registered, no engine
-// is active, or the engine's on_tick is undefined — the router
-// treats that as "no rotation this tick."
-//
-// Errors from the engine fall through to a zero-value action +
-// the logger, matching the failure-safe pattern used elsewhere
-// in the Hook. A misbehaving rotation script can't cause the
-// route group to drop legs unexpectedly.
+// OnTick runs the engine's on_tick. Errors give a zero action, so a bad script cannot drop
+// legs.
 func (h *Hook) OnTick(info router.DialInfo, legs []router.LegInfo) router.RotationAction {
 	loader := h.loaderFor(info.AppName)
 	if loader == nil || !loader.Active() {
@@ -402,17 +310,8 @@ func (h *Hook) OnTick(info router.DialInfo, legs []router.LegInfo) router.Rotati
 	}
 }
 
-// SelfHealTarget implements the optional router.SelfHealTargeter by delegating
-// to the default engine when it exposes a live self-heal degree. The adaptive
-// wasm preset does (its pool size = AdaptRevActive()+AdaptStandbyMax(), both
-// runtime-tunable over the mux-control RPC); every other engine returns
-// ok=false, leaving the route group's fixed dial-time target in place.
-//
-// Without this the production RotationHook (a *policy.Hook wrapping the wasm
-// Loader) did NOT satisfy router.SelfHealTargeter, so the route group's per-tick
-// re-cap was skipped on every preset:* visor and the self-heal kept storming
-// toward its dial-time degree (513) regardless of `cli proxy mux standby`.
-// presethook.Hook implemented this for the native path only.
+// SelfHealTarget implements router.SelfHealTargeter from the default engine. Without it
+// preset visors keep the dial-time self-heal degree.
 func (h *Hook) SelfHealTarget() (int, bool) {
 	loader := h.loaderFor("")
 	if loader == nil {
@@ -424,17 +323,8 @@ func (h *Hook) SelfHealTarget() (int, bool) {
 	return 0, false
 }
 
-// OnLegChange implements router.LegChangeHook. Called by the
-// route group whenever its leg set mutates. Translates the
-// router-side LegInfo / LegChange to the policy-side equivalents,
-// invokes the script's optional on_leg_change function, and
-// projects any returned distribution descriptor into a
-// DistributionConfig for the route group to apply.
-//
-// Returns the zero DistributionConfig (Mode == DistributionUnset)
-// when the script doesn't define on_leg_change, when the loader
-// is inactive, or when the parse fails — the route group treats
-// that as "leave distribution unchanged."
+// OnLegChange implements router.LegChangeHook. DistributionUnset leaves the distribution
+// unchanged.
 func (h *Hook) OnLegChange(info router.DialInfo, legs []router.LegInfo, change router.LegChange) router.DistributionConfig {
 	loader := h.loaderFor(info.AppName)
 	if loader == nil || !loader.Active() {

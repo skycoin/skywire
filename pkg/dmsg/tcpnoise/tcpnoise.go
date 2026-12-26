@@ -1,20 +1,7 @@
 // Package tcpnoise pkg/dmsg/tcpnoise/tcpnoise.go c1-net-dmsg
-// pkg/dmsg/dmsgpty so apps other than dmsgpty (skychat first, then
-// app skynet / app skysocks etc. per #2706) can build TCP-direct
-// transports on the same primitive without dragging in a dmsgpty
-// dependency.
 //
-// The handshake is XK (one-side static, mutual auth via static
-// public keys). Initiator pins the responder's PK before dial;
-// responder learns the initiator's PK from the handshake. The
-// resulting net.Conn surfaces decrypted bytes via Read/Write —
-// callers see plaintext frames and don't touch the noise layer.
-//
-// Threat model: same as dmsgpty's --via tcp path. Endpoint
-// confidentiality + integrity rely on the operator's PK pinning
-// (--whitelist on accept side, explicit PK in the dial URL on
-// initiator side). No discovery; both sides agree out-of-band on
-// host:port and the remote PK.
+// TCP-direct XK noise connections for apps, without a dmsgpty dependency (#2706). There is no
+// discovery, and security relies on pinning the peer PK.
 package tcpnoise
 
 import (
@@ -30,20 +17,11 @@ import (
 // DialTimeout bounds the underlying TCP dial.
 const DialTimeout = 10 * time.Second
 
-// HandshakeTimeout bounds the noise XK handshake. Generous because
-// the first noise round-trip can stall on TCP fast-open quirks +
-// app-cold-start latency; once the handshake completes per-stream
-// timeouts at the application layer take over.
+// HandshakeTimeout bounds the XK handshake. It is generous for slow first round trips.
 const HandshakeTimeout = 10 * time.Second
 
-// Dial opens a TCP connection to addr, runs an XK noise handshake
-// pinning rPK as the responder, and returns the noise-wrapped
-// net.Conn ready for application framing.
-//
-// localPK / localSK is the initiator's identity. Standard skywire
-// convention: use the visor's SK so the PK matches what peers see
-// over dmsg / skynet (allowlists keep working). Ephemeral keypairs
-// also work for one-off use but will fail PK-pinned remotes.
+// Dial connects to addr and runs XK, pinning rPK. Use the visor's SK so allowlists match, as
+// ephemeral keys fail against PK-pinned remotes.
 func Dial(
 	ctx context.Context,
 	addr string,
@@ -75,14 +53,8 @@ func Dial(
 	return &Conn{Conn: conn, rw: rw, rPK: rPK}, nil
 }
 
-// Accept runs the responder side of the XK handshake on raw — a
-// connection already accepted from a net.Listener. Returns the
-// noise-wrapped conn AND the remote PK learned during the
-// handshake. The caller is expected to consult a whitelist on the
-// returned PK before serving any application traffic over the conn.
-//
-// On handshake failure, the raw conn is closed and an error is
-// returned. The caller should NOT use raw afterwards.
+// Accept runs the XK responder and returns the conn and remote PK, which the caller should
+// whitelist before serving. On failure raw is closed.
 func Accept(
 	raw net.Conn,
 	localPK cipher.PubKey,
@@ -106,11 +78,8 @@ func Accept(
 	return &Conn{Conn: raw, rw: rw, rPK: rPK}, rPK, nil
 }
 
-// Conn is a net.Conn adapter over a noise.ReadWriter. The embedded
-// net.Conn supplies LocalAddr / Close / Set*Deadline; Read / Write
-// override to go through the noise framing for confidentiality +
-// integrity. rPK is the peer's static PK pinned during the
-// handshake — exposed via RemotePK for app-side whitelist / logging.
+// Conn is a net.Conn whose Read and Write go through noise.ReadWriter. rPK is the peer's
+// static key from the handshake.
 type Conn struct {
 	net.Conn // for LocalAddr / Close / Set*Deadline
 	rw       *noise.ReadWriter
@@ -123,8 +92,5 @@ func (c *Conn) Read(p []byte) (int, error) { return c.rw.Read(p) }
 // Write seals plaintext bytes via the noise layer.
 func (c *Conn) Write(p []byte) (int, error) { return c.rw.Write(p) }
 
-// RemotePK is the peer's static public key learned via the
-// handshake (responder side) or pinned at dial time (initiator
-// side). Callers use this to authorize the peer against a
-// whitelist before serving application traffic.
+// RemotePK is the peer's static key, for authorizing it before serving traffic.
 func (c *Conn) RemotePK() cipher.PubKey { return c.rPK }

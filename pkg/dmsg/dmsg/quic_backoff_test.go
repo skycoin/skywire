@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestQUICShortSessionsBackOffToTCP pins the fallback that was missing when
-// every QUIC dmsg session died 30 s after its handshake: two young deaths in
-// a row put the server on TCP for quicBackoff; a session that lived clears
-// the count; the backoff expires.
+// TestQUICShortSessionsBackOffToTCP checks that two young QUIC deaths switch to TCP for
+// quicBackoff, and a lived session clears the count.
 func TestQUICShortSessionsBackOffToTCP(t *testing.T) {
 	ce := &Client{}
 	ce.log = logging.MustGetLogger("quic_backoff_test")
@@ -40,10 +38,8 @@ func TestQUICShortSessionsBackOffToTCP(t *testing.T) {
 	require.False(t, ce.quicBackedOff(third), "an expired backoff is over")
 }
 
-// TestCanDialTCPTreatsEmptyCarriersAsDefault pins the fallback predicate: the
-// native default (no carrier list) may fall back to TCP, an explicit list may
-// only if it names tcp. hasCarrier(nil, tcp) alone said no, which left every
-// default-configured client unable to leave a failed QUIC dial.
+// TestCanDialTCPTreatsEmptyCarriersAsDefault checks that an empty list may fall back to
+// TCP, an explicit one only if it names tcp.
 func TestCanDialTCPTreatsEmptyCarriersAsDefault(t *testing.T) {
 	ce := &Client{}
 	ce.conf = &Config{}

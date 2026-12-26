@@ -83,9 +83,7 @@ func (c *Control) serve() {
 	}
 }
 
-// Ping sends a ping and blocks until a pong is received from remote.
-// Context can be specified for early cancellation.
-// Would also return early if Control stops serving.
+// Ping sends a ping and blocks until the pong arrives, ctx ends or Control stops serving.
 func (c *Control) Ping(ctx context.Context) (time.Duration, error) {
 	start := time.Now()
 

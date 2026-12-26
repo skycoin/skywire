@@ -131,10 +131,8 @@ func TestWritePacketContextCancellation(t *testing.T) {
 // TestReadLoopDropsPacketOnFullChannel verifies that the readLoop
 // doesn't block forever when the readCh consumer stops reading.
 func TestReadLoopDropsPacketOnFullChannel(t *testing.T) {
-	// This is a design-level test: we verify that readLoop has a
-	// timeout on the readCh send so it doesn't stall forever.
-	// The actual timeout is 30s which is too long for a unit test,
-	// so we just verify the readLoop exits cleanly when done is closed.
+	// The readCh send timeout is too long to test, so only check that readLoop exits when done is
+	// closed.
 
 	conn := newHangingTransport()
 	mt := NewManagedTransportForTest(conn)
@@ -184,9 +182,7 @@ func TestSetLatencyDropsNonPositive(t *testing.T) {
 		"a valid sample after rejected ones must still update")
 }
 
-// SetLatencyStats must reject any partial-zero snapshot — otherwise a
-// MeasureLatency result with min=0 (e.g. a sub-µs ping included in
-// `measurements`) would replace a previously-good record.
+// SetLatencyStats must reject partial-zero snapshots, or min=0 would replace a good record.
 func TestSetLatencyStatsDropsPartialZero(t *testing.T) {
 	mt := &ManagedTransport{}
 	good := LatencyStats{Min: 10, Max: 30, Avg: 20}
@@ -209,11 +205,7 @@ func TestSetLatencyStatsDropsPartialZero(t *testing.T) {
 	require.Equal(t, better, mt.GetLatencyStats())
 }
 
-// A pong arriving long after its ping (delayed packet, suspended host)
-// produces an outlier RTT that would pin Max indefinitely. The
-// upper-bound guard must drop such samples without disturbing the
-// running stats. Live evidence: production transports observed with
-// min/avg ~190ms and max ~35,000ms after a single straggler.
+// A very late pong would pin Max, so the upper bound must drop it without disturbing stats.
 func TestSetLatencyDropsOutliers(t *testing.T) {
 	mt := &ManagedTransport{}
 	mt.SetLatency(15.5)
@@ -235,9 +227,7 @@ func TestSetLatencyDropsOutliers(t *testing.T) {
 		"sample exactly at the bound was rejected")
 }
 
-// SetLatencyStats must reject the entire snapshot when any field
-// exceeds the bound — better to keep the previous good record than
-// allow a 35s max to land alongside otherwise-fine min/avg values.
+// SetLatencyStats must reject the whole snapshot if any field exceeds the bound.
 func TestSetLatencyStatsDropsOutliers(t *testing.T) {
 	mt := &ManagedTransport{}
 	good := LatencyStats{Min: 100, Max: 250, Avg: 180}

@@ -9,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// The global relay budget is one counter, so without a per-peer share the
-// first peer to open every slot starves every other peer on the hub — and the
-// victims see refused streams that look like unreachable services rather than
-// a busy relay.
+// TestRelaySlotPerPeerShare checks that one peer cannot take every slot and starve the
+// others.
 func TestRelaySlotPerPeerShare(t *testing.T) {
 	c := &EntityCommon{maxRelayedStreams: 8} // share = 8/4 = 2
 	a, _ := cipher.GenerateKeyPair()

@@ -1,27 +1,7 @@
 // Package router pkg/router/setup_batch_client.go c2-net-routing
 //
-// The INITIATOR side of batched route setup: collect the sibling dials a
-// multi-route request produces and send them to the setup node as one message.
-//
-// Why a coalescer and not a "DialRoutesBatch" entry point. Every multi-route
-// dial this visor makes already fans out into concurrent single dials — the
-// standby-pool fill, `--tunnels N`, the mux leg self-heal, a diversify dial's
-// K-race. They arrive at setupNodeDialer.Dial within milliseconds of each
-// other, each carrying its own BidirectionalRoute to the SAME exit. Collecting
-// them here batches every one of those callers without any of them knowing
-// about batching, and without touching DialRoutes' 650 lines of route-group
-// construction, handshake and rule bookkeeping.
-//
-// The window is paid by the FIRST dial of a burst and by nobody else: a lone
-// dial waits setup.batch_window (40 ms by default) against a setup round trip
-// whose measured p50 is 0.6-2.1 s. A burst of eight pays it once, for all eight.
-//
-// Negotiation, not a flag. The leader asks the setup node for its capability
-// list once per connection; a node that does not advertise CapBatchRouteSetup
-// (or that predates the Capabilities RPC entirely, answering "can't find
-// method") makes the whole group fall back to today's concurrent single
-// requests. Nothing has to be configured on either side, and a mixed fleet of
-// setup nodes works.
+// Initiator side of batched setup, coalescing concurrent dials to one exit. Without
+// CapBatchRouteSetup, singles.
 package router
 
 import (
@@ -38,21 +18,16 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// errBatchUnsupported means no reachable setup node advertised
-// CapBatchRouteSetup, so the group must fall back to single requests. It is a
-// routing decision, never surfaced to the caller of DialRoutes.
+// errBatchUnsupported means no setup node can batch, so send single requests. DialRoutes
+// callers never see it.
 var errBatchUnsupported = errors.New("setup node does not support batched route setup")
 
-// batchSendDeadline bounds one batched request end to end. It is generous: a
-// batch is up to setup.batch_max routes' worth of hop dialing and rule
-// installing on the setup node, and the node's own per-request deadline (30 s,
-// scaled by batch size) is the tighter bound in practice. This exists so a
-// wedged connection cannot hold a group's waiters forever.
+// batchSendDeadline bounds a batched request, so a wedged connection cannot hold waiters
+// forever.
 const batchSendDeadline = 120 * time.Second
 
-// batchKey groups dials that may share one request: same source, same exit.
-// Mixing either is refused by BidirectionalRouteBatch.Check, and the per-hop
-// coalescing is only a saving because both are common to every member.
+// batchKey groups dials by source and exit, since BidirectionalRouteBatch.Check refuses a
+// mix.
 type batchKey struct {
 	src cipher.PubKey
 	dst cipher.PubKey
@@ -83,9 +58,7 @@ type batchGroup struct {
 	live   int // members still waiting on a sent group, guarded by setupBatcher.mu
 }
 
-// batchSender issues one batched request and returns a result per member, in
-// member order. It returns errBatchUnsupported when the reachable setup node
-// cannot take a batch.
+// batchSender sends one batch and returns results in member order, or errBatchUnsupported.
 type batchSender func(ctx context.Context, log *logging.Logger, dmsgC *dmsg.Client,
 	setupNodes []cipher.PubKey, reqs []routing.BidirectionalRoute) ([]batchOutcome, error)
 
@@ -126,10 +99,8 @@ func (b *setupBatcher) stats() batcherStats {
 	return batcherStats{Batched: b.batched, Singles: b.singles, Fallback: b.fallback}
 }
 
-// dial parks req in the group for its (src, dst) and returns that member's
-// answer once the group has been sent. Returns errBatchUnsupported when the
-// group's request could not be made in batched form at all, which the caller
-// answers by running its own single dial.
+// dial parks req in its (src, dst) group and returns its result. On errBatchUnsupported,
+// dial singly.
 func (b *setupBatcher) dial(
 	ctx context.Context,
 	log *logging.Logger,
@@ -280,9 +251,8 @@ func (b *setupBatcher) send(
 	}
 }
 
-// sendBatchOverSetupClient is the reference batchSender: connect to a setup
-// node over DMSG, confirm it advertises CapBatchRouteSetup, send the batch and
-// map the per-route results back into member order.
+// sendBatchOverSetupClient is the reference batchSender, over DMSG after checking
+// CapBatchRouteSetup.
 func sendBatchOverSetupClient(
 	ctx context.Context,
 	log *logging.Logger,

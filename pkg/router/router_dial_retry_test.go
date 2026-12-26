@@ -1,13 +1,5 @@
-// router_dial_retry_test.go — unit tests for the dial-failure retry
-// helpers added to compose with #2746 (ExcludeIntermediatePKs) and
-// #2750 (per-intermediate breaker). When the setup-node returns a
-// DialError on a multi-hop attempt, DialRoutes / PingRoute extract
-// the failed intermediate's PK and add it to opts.ExcludeIntermediatePKs
-// so the next fetchBestRoutes iteration picks a different candidate
-// from the route-finder's slice. The helpers below are pure, so
-// covering them in isolation lets the integration retry loop stay
-// simple — caller doesn't have to re-derive the "is it src/dst"
-// check or worry about idempotency.
+// Unit tests for the dial-failure retry helpers that exclude a failed intermediate
+// (#2746, #2750).
 
 package router
 
@@ -43,11 +35,7 @@ func TestExtractFailedIntermediatePK_NonDialError(t *testing.T) {
 }
 
 func TestExtractFailedIntermediatePK_DialErrorAtSrc(t *testing.T) {
-	// If the dial failure was the source visor itself (e.g. a local
-	// dmsg-session hiccup), we MUST NOT exclude src from the next
-	// candidate — there's nothing to substitute. Same for dst (the
-	// hypothesis test would be vacuous; the operator demanded the
-	// route TO this specific dst).
+	// A failure at src or dst must not be excluded, since neither can be substituted.
 	src := mustPK(t)
 	dst := mustPK(t)
 	for _, who := range []struct {
@@ -86,9 +74,7 @@ func TestExtractFailedIntermediatePK_DialErrorAtIntermediate(t *testing.T) {
 }
 
 func TestExtractFailedIntermediatePK_WrappedDialError(t *testing.T) {
-	// Real error chain from the setup-node: DialError wrapped a few
-	// layers deep inside fmt.Errorf("...: %w", err). Walker must find
-	// the DialError via errors.As regardless of depth.
+	// The DialError may be wrapped several deep, so errors.As must find it.
 	src := mustPK(t)
 	dst := mustPK(t)
 	intermediate := mustPK(t)
@@ -131,9 +117,7 @@ func TestAppendExcludeIntermediate_AppendsNew(t *testing.T) {
 }
 
 func TestAppendExcludeIntermediate_Idempotent(t *testing.T) {
-	// Same intermediate failing twice within a retry cycle (transient
-	// flake during the burst): the dedup ensures the exclude list
-	// doesn't grow unbounded across retries.
+	// The same intermediate failing twice must not grow the exclude list.
 	pk := mustPK(t)
 	opts := &DialOptions{ExcludeIntermediatePKs: []cipher.PubKey{pk}}
 	opts = appendExcludeIntermediate(opts, pk)

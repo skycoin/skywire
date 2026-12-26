@@ -15,15 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// MuxEvent is one entry in the router's bounded history of route-group and
-// mux-leg changes, with the reason each one happened. It exists because the
-// question "who took that leg away" had no answer: a pinned two-hop proxy
-// session's `proxy mux info` went from one leg to none mid-measurement while
-// its first-hop transport stayed open, and neither `visor state` nor
-// diag.transport_events (#4919) recorded anything — the visor log ring is the
-// only other witness and it holds minutes. `visor state --select diag` carries
-// the last MuxEventRingSize of these, and `proxy mux info --json` carries each
-// group's most recent few next to its legs.
+// MuxEvent is one entry in the router's bounded history of group and leg changes with their
+// reasons, shown by `visor state --select diag` and `proxy mux info`.
 type MuxEvent struct {
 	At    time.Time `json:"at"`
 	Event string    `json:"event"`
@@ -47,9 +40,7 @@ type MuxEvent struct {
 	// Hops is the leg's full forward path when the route group recorded one
 	// (recordLegRoute); nil for a leg whose path was never stored.
 	Hops []RouteHopInfo `json:"hops,omitempty"`
-	// Reason is what decided this event, in the words of the code that did
-	// ("operator: mux rm", "transport closed", "liveness: no echo for 3
-	// probes", "peer retired the leg", …).
+	// Reason is what decided the event, in the deciding code's words.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -61,112 +52,55 @@ const (
 	MuxEventLegRemoved   = "leg_removed"
 	MuxEventLegDropped   = "leg_dropped"
 	MuxEventLegParked    = "leg_parked"
-	// MuxEventLegPromoted is a warm-standby leg entering the active stripe set —
-	// the operator pinned it (mux add / mux set) or the policy tick promoted it.
-	// The counterpart of MuxEventLegParked, so churn is countable in both
-	// directions.
+	// MuxEventLegPromoted is a warm standby leg becoming active, the counterpart of
+	// MuxEventLegParked.
 	MuxEventLegPromoted = "leg_promoted"
-	// MuxEventParkTrialFailed is a shared-bottleneck park that GOODPUT refuted:
-	// the group's aggregate delivered-bytes rate fell by more than the trial
-	// limit with the leg parked, so the legs were carrying independent capacity
-	// after all. Its Reason names both rates (before → after, B/s) and the
-	// exemption the pair earned, so a bench run can count wrong SBD rulings and
-	// see what each cost. Always followed by the leg_promoted of the unpark.
+	// MuxEventParkTrialFailed is a shared-bottleneck park that goodput refuted. Reason has both
+	// rates and the exemption, and leg_promoted follows.
 	MuxEventParkTrialFailed = "park_trial_failed"
-	// MuxEventSBDRuling is a shared-bottleneck ruling the detector MADE and did
-	// not act on: with demotion off (the default, see sbdDemoteDefault) a leg the
-	// detector judges redundant is recorded and kept. Its Reason names the leg,
-	// the active leg it was judged against, the pair's summary statistics and the
-	// send-path rate behind the reading — everything a bench run needs to score
-	// the detector against what the transfer actually did, without letting it take
-	// a leg away to find out.
+	// MuxEventSBDRuling is a shared-bottleneck ruling not acted on because demotion is off
+	// (sbdDemoteDefault). Reason has the statistics and rate.
 	MuxEventSBDRuling = "sbd_ruling"
-	// MuxEventLegStalled is a leg the data-progress detector found stalled
-	// behind an open reorder gap on a side that does NOT own the active set —
-	// an ACCEPTOR honoring the initiator's CapLegState mirror. The observation
-	// is still worth recording (it names the leg and the gap age), but the park
-	// belongs to the initiator, so no park follows and nothing is mirrored back.
+	// MuxEventLegStalled is a stalled leg seen by the side that does not own the active set, so
+	// it does not park it.
 	MuxEventLegStalled    = "leg_stalled"
 	MuxEventLegAddFailed  = "leg_add_failed"
 	MuxEventPrimaryRehome = "primary_rehomed"
-	// MuxEventForwardRehomed is the FORWARD direction (client → exit: uploads and
-	// requests) moving to a different leg. It rides ONE leg — the direct leg, or
-	// else the lowest-latency one — so every move is a decision worth a line: its
-	// Reason says whether the leg it held went away (dead, parked to standby, or
-	// outclassed by a direct leg that joined) or a challenger measured far enough
-	// below it for long enough (--forward-switch-margin, two consecutive samples).
-	// A run full of these is the flapping the margin exists to stop.
+	// MuxEventForwardRehomed is the forward direction moving to another leg. Many of these mean
+	// flapping, which --forward-switch-margin limits.
 	MuxEventForwardRehomed = "forward_rehomed"
-	// MuxEventForwardFanout / ...Confined bracket the FORWARD direction's
-	// load-triggered fan-out: the leg it is confined to sat at its send window
-	// for unidir.fanout_engage without a break and a sibling within
-	// unidir.fanout_max_skew took the overflow, and later the load subsided and
-	// the direction went back to the one leg. An upload that never raises one is
-	// an upload that fitted on a single leg — the confinement working, not the
-	// aggregation missing.
+	// MuxEventForwardFanout and ...Confined bracket the forward direction's load-triggered
+	// fan-out over sibling legs (unidir.fanout_engage).
 	MuxEventForwardFanout   = "forward_fanout"
 	MuxEventForwardConfined = "forward_confined"
-	// MuxEventReorderWedge / ...Cleared bracket a RECEIVE-side reorder wedge:
-	// the frontier held past reorderTimeout because the sender's retransmit
-	// never refilled the missing sequence, and then it advanced again. Whole-
-	// group events (LegIndex -1) whose Reason names the stuck seq, how long it
-	// stayed stuck and how many packets were dammed behind it — so the wedge
-	// outlives the visor log ring and is readable from `visor state`.
+	// MuxEventReorderWedge and ...Cleared bracket a receive frontier stuck past reorderTimeout.
+	// They are group events (LegIndex -1).
 	MuxEventReorderWedge        = "reorder_wedge"
 	MuxEventReorderWedgeCleared = "reorder_wedge_cleared"
-	// MuxEventDialDecision is recorded once per group this visor dialed with
-	// DiversifyTransports set: its Reason is the route-choice trail (sibling
-	// exclusions, candidate filtering, the chosen first hop), so a tunnel that
-	// shares a first hop with its siblings says why, from `visor state`.
+	// MuxEventDialDecision records a DiversifyTransports dial's route-choice trail, once per
+	// group.
 	MuxEventDialDecision = "dial_decision"
 
-	// MuxEventPoolLegTaken / ...Released bracket the standby-pool arbiter's dual
-	// use of a pooled tunnel (pool_arbiter.go): a LOADED active tunnel took a
-	// pooled chain as one more packet-level mux leg, and gave it back when the
-	// load was gone. The Reason names the load signal and the standby tunnel's
-	// own port, so a leg that is not the group's own dial says where it is from.
+	// MuxEventPoolLegTaken and ...Released bracket a loaded tunnel borrowing a pooled chain as a
+	// mux leg (pool_arbiter.go).
 	MuxEventPoolLegTaken    = "pool_leg_taken"
 	MuxEventPoolLegReleased = "pool_leg_released"
 
-	// The TUNNEL-level counterparts of the leg events above, decided by the
-	// APP that holds the tunnels (the skysocks standby pool) and reported into
-	// this ring through NoteTunnelEvent. A tunnel is a whole route group, so
-	// these are group events (LegIndex 0, stamped with the group's first hop)
-	// rather than leg events.
-	//
-	// MuxEventTunnelPromoted is a standby tunnel entering the active set —
-	// after an active tunnel died, or because the promoter judged it better.
-	// MuxEventTunnelParked is its counterpart, an active tunnel going back to
-	// standby, so churn is countable in both directions. MuxEventTunnelRetired
-	// is the death that starts a failover: the app saw no pong and no bytes on
-	// the tunnel for its hard-dead window and closed the session.
+	// Tunnel events come from the app via NoteTunnelEvent (LegIndex 0). Promoted and parked move
+	// a tunnel between sets, and retired starts a failover.
 	MuxEventTunnelPromoted = "tunnel_promoted"
 	MuxEventTunnelParked   = "tunnel_parked"
 	MuxEventTunnelRetired  = "tunnel_retired"
-	// MuxEventTunnelConsumed is a standby tunnel SPENT rather than lost: its
-	// whole built chain was re-homed into an active group as one more mux leg
-	// (leg_rehome.go), so the tunnel's own route group closed on purpose. The
-	// distinction matters to the app: a death re-arms the redial backoff and the
-	// pool fill, and doing that for a tunnel nobody lost is a redial storm. The
-	// Reason names the group the chain went to.
+	// MuxEventTunnelConsumed is a standby tunnel re-homed into an active group, not lost, so the
+	// app must not redial.
 	MuxEventTunnelConsumed = "tunnel_consumed"
-	// MuxEventTunnelSnubbed / ...Unsnubbed bracket a QUEUE-AWARE no-progress
-	// sit-out, borrowed from bittorrent: a tunnel holding outstanding chunks
-	// that has delivered no byte and no ack for its snub bound is snubbed, its
-	// outstanding work re-issued elsewhere, and it is re-tried with ONE chunk
-	// after the hold. The Reason names the silence and the bound.
+	// MuxEventTunnelSnubbed and ...Unsnubbed bracket the sit-out of a tunnel with outstanding
+	// chunks and no progress. It is retried with one chunk.
 	MuxEventTunnelSnubbed   = "tunnel_snubbed"
 	MuxEventTunnelUnsnubbed = "tunnel_unsnubbed"
 
-	// MuxEventLegProbeOnly / ...LegFullShare bracket the OUTCLASSED-LEG gate: a
-	// leg whose delay basis exceeds the group's best active leg's by more than
-	// --leg-starve-ratio while delivering under 1/that of its goodput is cut to
-	// --leg-probe-bytes per window instead of the
-	// proportional share the round-robin schedule would give it, and restored
-	// when its basis comes back. Neither is a park — the leg keeps its rules and
-	// its probe — so they are recorded apart from leg_parked/leg_promoted. Their
-	// Reason names both bases and the ratio, which is what a bench run scores the
-	// gate by.
+	// MuxEventLegProbeOnly and ...LegFullShare mark a leg cut to probes or restored
+	// (--leg-starve-ratio). It is not a park.
 	MuxEventLegProbeOnly = "leg_probe_only"
 	MuxEventLegFullShare = "leg_full_share"
 )
@@ -178,21 +112,15 @@ const (
 	MuxByOperator = "operator"
 	MuxByAdaptive = "adaptive"
 	MuxByPolicy   = "policy"
-	// MuxByPeer is a state change this side did not decide: the REMOTE end parked
-	// or promoted the leg and signaled it over CapLegState, and we mirrored it.
-	// Distinct from MuxByRemote (which marks a remote-initiated group/leg
-	// teardown) so a leg that is standby purely because the peer says so is
-	// attributable from `visor state` — it was previously adopted silently, which
-	// is how a leg stayed parked for five minutes with zero park events logged.
+	// MuxByPeer marks a park or promotion the remote decided over CapLegState, unlike
+	// MuxByRemote, which is a remote teardown.
 	MuxByPeer = "peer"
 )
 
 // MuxEventRingSize is how many mux events the router keeps.
 const MuxEventRingSizeDefault = 256
 
-// muxEventsPerGroup is how many of a group's own events ride along in its
-// MuxStats snapshot (`proxy mux info --json`) — enough to show the churn next
-// to the legs without turning a per-second poll into a log dump.
+// muxEventsPerGroup is how many of a group's events go in its MuxStats snapshot.
 const muxEventsPerGroupDefault = 8
 
 type muxEventRing struct {
@@ -200,10 +128,8 @@ type muxEventRing struct {
 	buf  []MuxEvent
 	next int
 	full bool
-	// perGroup marks a ring owned by ONE route group rather than the router.
-	// It sizes itself from mux.event_ring_per_group, and it is the ring a
-	// group's own mux info reads — so a chatty group evicts only its own
-	// history, never another group's.
+	// perGroup marks a ring owned by one group, sized by mux.event_ring_per_group, so a chatty
+	// group evicts only its own history.
 	perGroup bool
 }
 
@@ -261,10 +187,8 @@ func (r *router) MuxEvents() []MuxEvent {
 	return r.muxEvents.snapshot()
 }
 
-// noteMuxEvent stamps e with this route group's identity and records it on the
-// router's ring. Nil-safe (a route group built outside a router — tests, the
-// setup node — simply records nothing) and takes NO locks, so it is callable
-// with or without rg.mu held.
+// noteMuxEvent stamps e with the group's identity and records it. It is nil-safe and takes
+// no locks, so rg.mu may be held or not.
 func (rg *RouteGroup) noteMuxEvent(e MuxEvent) {
 	if rg == nil || rg.muxEvents == nil {
 		return
@@ -280,15 +204,12 @@ func (rg *RouteGroup) noteMuxEvent(e MuxEvent) {
 		SrcPort: rg.desc.SrcPort(),
 	}
 	rg.muxEvents.add(e)
-	// …and on the group's OWN ring, which is what its mux info reads: a
-	// chatty sibling filling the shared ring can no longer evict this group's
-	// history out from under `proxy mux info`.
+	// Also add to the group's own ring, which its mux info reads.
 	rg.ownEvents.add(e)
 }
 
-// noteLegEvent is noteMuxEvent for a leg-scoped event: it fills the first-hop
-// transport fields from tp (which may be nil for a leg whose transport is
-// already gone) and the leg's recorded forward path from hops.
+// noteLegEvent is noteMuxEvent for a leg, filling transport fields from tp (may be nil) and
+// the path from hops.
 func (rg *RouteGroup) noteLegEvent(kind, reason, by string, idx, legs int, tp *transport.ManagedTransport, hops []routing.Hop) {
 	e := MuxEvent{Event: kind, Reason: reason, By: by, LegIndex: idx, Legs: legs, Hops: hopInfos(hops)}
 	if tp != nil {
@@ -299,10 +220,8 @@ func (rg *RouteGroup) noteLegEvent(kind, reason, by string, idx, legs int, tp *t
 	rg.noteMuxEvent(e)
 }
 
-// noteForwardRehome records the FORWARD direction moving to a different leg
-// (MuxEventForwardRehomed). Wired into the mux as SetForwardRehomeFn, so it is
-// called from the send path with rg.mu HELD — noteMuxEvent takes no locks, and
-// nothing here does either.
+// noteForwardRehome records the forward direction changing leg. It runs from the send path
+// with rg.mu held, so it must take no locks.
 func (rg *RouteGroup) noteForwardRehome(prev, next int, tp *transport.ManagedTransport, legs int, reason string) {
 	if prev == next {
 		return
@@ -310,12 +229,8 @@ func (rg *RouteGroup) noteForwardRehome(prev, next int, tp *transport.ManagedTra
 	rg.noteLegEvent(MuxEventForwardRehomed, reason, MuxByAdaptive, next, legs, tp, nil)
 }
 
-// noteForwardFanout records the FORWARD direction fanning out over its sibling
-// legs under load, or returning to its single leg (MuxEventForwardFanout /
-// MuxEventForwardConfined). Wired into the mux as SetForwardFanoutFn, which is
-// called both from the writer (no locks held) and from the send path (rg.mu
-// held) — noteMuxEvent takes no locks, and legCount would, so the leg count is
-// read from the event's own leg index only.
+// noteForwardFanout records fan-out on or off. It is called with or without rg.mu held, so
+// it must not call legCount.
 func (rg *RouteGroup) noteForwardFanout(on bool, idx int, reason string) {
 	kind := MuxEventForwardConfined
 	if on {
@@ -327,10 +242,8 @@ func (rg *RouteGroup) noteForwardFanout(on bool, idx int, reason string) {
 	rg.noteMuxEvent(MuxEvent{Event: kind, Reason: reason, By: MuxByAdaptive, LegIndex: idx})
 }
 
-// noteLegProbeRuling records a leg being cut to a probe per window, or restored
-// to a full share (see routeMux.ruleProbeOnlyLegsLocked). Wired into the mux as
-// SetLegProbeRulingFn, so it is called from the window-refresh service with the
-// mux's legMu DROPPED and rg.mu not held — noteMuxEvent takes no locks.
+// noteLegProbeRuling records a leg cut to probes or restored. It is called with neither
+// legMu nor rg.mu held.
 func (rg *RouteGroup) noteLegProbeRuling(idx, legs int, tp *transport.ManagedTransport, probeOnly bool, reason string) {
 	kind := MuxEventLegFullShare
 	if probeOnly {
@@ -339,14 +252,8 @@ func (rg *RouteGroup) noteLegProbeRuling(idx, legs int, tp *transport.ManagedTra
 	rg.noteLegEvent(kind, reason, MuxByAdaptive, idx, legs, tp, nil)
 }
 
-// noteTunnelEvent records an app-decided TUNNEL event (promoted / parked /
-// retired) on this route group. The app knows which of its tunnels is which
-// but nothing about routes, so the group fills in what it alone knows: the
-// first-hop transport the tunnel leaves over and that leg's forward path. This
-// is what makes a promote readable from `visor state --select diag` — "which
-// route took over" is the whole question a failover raises.
-//
-// Takes rg.mu to read the leg set; callers must NOT hold it.
+// noteTunnelEvent records an app-decided tunnel event, adding the first-hop transport and
+// path. It takes rg.mu, so callers must not hold it.
 func (rg *RouteGroup) noteTunnelEvent(kind, reason string) {
 	if rg == nil {
 		return
@@ -385,11 +292,8 @@ func tpEntryID(tp *transport.ManagedTransport) uuid.UUID {
 	return tp.Entry.ID
 }
 
-// setCloseReason records why the NEXT close of this route group happens, for
-// the group_closed mux event. The close paths that know more than the close
-// code (rule expiry, the keepalive write-failure collapse) call this just
-// before Close(); close() consumes it. Has its own mutex so it is callable
-// with or without rg.mu held.
+// setCloseReason sets the group_closed event's reason, to call just before Close(). It has
+// its own mutex, so rg.mu may be held or not.
 func (rg *RouteGroup) setCloseReason(reason string) {
 	if rg == nil {
 		return
@@ -435,13 +339,8 @@ func (rg *RouteGroup) legCount() int {
 	return len(rg.legs)
 }
 
-// activatePinnedLeg promotes the leg riding tpID out of warm standby and
-// mirrors the state to the peer. An operator-pinned leg (mux add / mux set) is
-// meant to carry traffic now: aux legs otherwise enter warm standby whenever a
-// rotation hook is wired (SetRotation), and with no policy engine behind that
-// hook nothing ever promotes them — the second leg of a two-leg pinned set sat
-// parked for every row of a bench, the latency band needing three legs to act.
-// No-op for the primary, an unknown transport, or a leg already active.
+// activatePinnedLeg promotes an operator-pinned leg out of standby and tells the peer, as
+// nothing else may. No-op for primary, unknown or active legs.
 func (rg *RouteGroup) activatePinnedLeg(tpID uuid.UUID) {
 	// Unconditional: the leg's standby slot may not exist yet (the slice grows
 	// lazily, see setLegStandby), so "not standby" here does not mean active.
@@ -449,18 +348,14 @@ func (rg *RouteGroup) activatePinnedLeg(tpID uuid.UUID) {
 	if !ok {
 		return
 	}
-	// The OPERATOR overrides an adaptive park outright: pinning or re-widening a
-	// leg is an explicit instruction, never something legParkMinHold may gate.
-	// Dropping the record also means the next adaptive park starts a fresh hold.
+	// An operator's pin overrides an adaptive park, so legParkMinHold does not apply.
 	rg.clearAdaptivePark(tpID)
 	rg.sendLegStateByID(tpID, false)
 	rg.noteLegEvent(MuxEventLegPromoted, "operator: pinned leg active", MuxByOperator, idx, rg.legCount(), tp, nil)
 }
 
-// size is the ring's capacity from the live catalog: the shared router ring
-// reads mux.event_ring_size, a per-GROUP ring mux.event_ring_per_group. The
-// per-group ring is why a chatty group can no longer evict another group's
-// history — `mux info` reads the group's own ring, not the shared one.
+// size is the ring's capacity, mux.event_ring_size for the router ring or
+// mux.event_ring_per_group for a group ring.
 func (r *muxEventRing) size() int {
 	if r.perGroup {
 		return routersettings.MuxEventRingPerGroup.Int()

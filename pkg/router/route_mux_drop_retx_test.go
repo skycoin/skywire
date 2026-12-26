@@ -14,13 +14,8 @@ func (h dropHook) OnTick(_ DialInfo, _ []LegInfo) RotationAction {
 	return RotationAction{DropLegs: h.drop}
 }
 
-// TestMuxDropFlushesInFlightSeqs: a policy drop of an ACTIVE leg strands its
-// in-flight, unACKed sequences exactly as a demote does, and the receiver's
-// no-skip reorder holds that gap open. If the sequences age out of the bounded
-// retx buffer before a SACK round-trip asks for them the gap can never be
-// filled and the stream wedges. So the drop must resend them onto a surviving
-// leg at once — and only them; sequences riding the surviving leg heal
-// through the normal SACK path.
+// TestMuxDropFlushesInFlightSeqs checks a policy drop resends only the dropped leg's
+// unacked sequences on a survivor, or the no-skip reorder wedges.
 func TestMuxDropFlushesInFlightSeqs(t *testing.T) {
 	rg, conns := createCapturingMuxRouteGroup(t)
 	leg0ID := rg.legs[0].tp.Entry.ID
@@ -67,10 +62,8 @@ func TestMuxDropFlushesInFlightSeqs(t *testing.T) {
 	}
 }
 
-// TestMuxPruneFlushesInFlightSeqs: a leg pruned because its transport closed
-// (a relay going away) or stopped echoing strands its in-flight sequences the
-// same way a policy drop does. They must be resent on a surviving leg at the
-// prune, not left to age out of the retx buffer before a SACK asks for them.
+// TestMuxPruneFlushesInFlightSeqs checks a pruned leg's in-flight sequences are resent on a
+// surviving leg at the prune.
 func TestMuxPruneFlushesInFlightSeqs(t *testing.T) {
 	rg, conns := createCapturingMuxRouteGroup(t)
 	leg1ID := rg.legs[1].tp.Entry.ID

@@ -12,13 +12,8 @@ import (
 	policywasm "github.com/skycoin/skywire/pkg/router/policy/wasm"
 )
 
-// TestTickPerRouteGroup_Wazero: one app's policy module is ticked by every
-// route group the app holds. Two groups sharing a transport_id — group A
-// with a bad primary, group B healthy — must each get the controller their own history
-// calls for. The committed bundle must key its state by the route group the
-// host names (ctx.local_port) and so agree with per-group native Engines; a
-// single shared Engine, the old behavior, decides differently on the same
-// sequence, which is what makes this a regression test for the sharing.
+// TestTickPerRouteGroup_Wazero checks the bundle keys state per group (ctx.local_port) and
+// matches per-group native Engines.
 func TestTickPerRouteGroup_Wazero(t *testing.T) {
 	pair := func(tid0 string, lat0 int, tid1 string, lat1 int) []policy.LegInfo {
 		return []policy.LegInfo{
@@ -34,10 +29,8 @@ func TestTickPerRouteGroup_Wazero(t *testing.T) {
 		legs []policy.LegInfo
 	}
 	var steps []step
-	// Group A: a primary far over the latency ceiling beside a healthy leg —
-	// per group it swaps the primary out after adaptHysteresis ticks. Group B:
-	// healthy. Under one shared Engine, B's ticks reset A's bad-primary streak
-	// and the swap never comes.
+	// Group A has a bad primary to swap out and B is healthy. A shared Engine would let B reset
+	// A's streak.
 	for range 6 {
 		steps = append(steps, step{ctxA, pair("a0", 3000, "a1", 40)}, step{ctxB, pair("b0", 40, "b1", 45)})
 	}

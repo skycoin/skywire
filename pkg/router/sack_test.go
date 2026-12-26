@@ -43,9 +43,7 @@ func TestSACKTracker_GapDetection(t *testing.T) {
 
 	last, words := st.GenerateSACK()
 	assert.Equal(t, uint32(0), last) // last contiguous is 0
-	// bit 0 = seq 1 (missing) = 0
-	// bit 1 = seq 2 (received) = 1
-	// bit 2 = seq 3 (received) = 1
+	// Bit 0 is seq 1 (missing), bits 1 and 2 are seqs 2 and 3 (received).
 	assert.Equal(t, uint64(0b110), word0(words))
 }
 
@@ -77,10 +75,8 @@ func TestSACKTracker_AdvanceContiguous(t *testing.T) {
 	assert.Equal(t, uint64(0), word0(words))
 }
 
-// TestSACKTracker_FullWindowBitmap proves the SACK covers the whole outstanding
-// window, not just the first 64 sequences: with a gap at seq 1 and everything up
-// to seq 200 received, the bitmap must span >64 sequences (multiple words) and
-// mark those high sequences received. This is what lets the sender purge them.
+// TestSACKTracker_FullWindowBitmap checks the bitmap spans past 64 seqs, so the sender can
+// purge them.
 func TestSACKTracker_FullWindowBitmap(t *testing.T) {
 	st := newSACKTracker()
 	st.RecordReceived(0)
@@ -130,12 +126,8 @@ func TestRetxBuffer_RetransmitList(t *testing.T) {
 	assert.NotContains(t, retx, uint32(6))
 }
 
-// TestRetxBuffer_RetxBackoffSuppressesDuplicates is the retransmit-storm
-// regression: SACKs arrive every ~25ms, so an overdue hole must be handed out
-// ONCE and then suppressed until its per-entry backoff (threshold, then
-// doubling) elapses — not re-selected by every subsequent SACK for as long as
-// the ack takes to come back. Without the suppression a single hole on a path
-// with seconds of queueing delay is retransmitted hundreds of times.
+// TestRetxBuffer_RetxBackoffSuppressesDuplicates checks an overdue hole is handed out once
+// until its backoff elapses.
 func TestRetxBuffer_RetxBackoffSuppressesDuplicates(t *testing.T) {
 	rb := newRetxBuffer(128)
 	rb.Store(3, []byte{3}, uuid.Nil)
@@ -178,9 +170,8 @@ func TestRetxBuffer_RetxBackoffSuppressesDuplicates(t *testing.T) {
 	assert.Nil(t, rb.Get(3))
 }
 
-// TestRetxBuffer_CapacityEvictsLowest verifies the full-buffer path now evicts
-// the lowest (oldest, already force-flushed on the receiver) sequence and keeps
-// the newest, instead of silently refusing to store the newest packet.
+// TestRetxBuffer_CapacityEvictsLowest checks a full buffer evicts the lowest seq and stores
+// the newest.
 func TestRetxBuffer_CapacityEvictsLowest(t *testing.T) {
 	rb := newRetxBuffer(3)
 	assert.True(t, rb.Store(0, []byte("a"), uuid.Nil))
@@ -199,12 +190,8 @@ func TestRetxBuffer_Get(t *testing.T) {
 	assert.Nil(t, rb.Get(99))
 }
 
-// TestRetxBuffer_NoFillBehindPersistentGap is the #86 regression: a frontier gap
-// at seq 1 persists while the sender keeps sending. The full-window SACK must
-// purge every received-above-the-gap sequence so the buffer holds only the hole
-// plus the not-yet-reported tail — never the whole unackable backlog that used
-// to fill it and wedge the stream. (The old 64-bit SACK could only ack seqs
-// 1..64, leaving 65.. stuck in the buffer forever.)
+// TestRetxBuffer_NoFillBehindPersistentGap checks a lasting gap does not fill the buffer
+// (#86).
 func TestRetxBuffer_NoFillBehindPersistentGap(t *testing.T) {
 	const sent = 3000
 	rb := newRetxBuffer(4096) // large so this isolates purge behavior, not eviction
@@ -256,9 +243,7 @@ func TestSACKPacket_EmptyAndTrim(t *testing.T) {
 	assert.Equal(t, []uint64{0b101}, p2.SACKWords())
 }
 
-// TestRackThreshold verifies the RACK retransmit threshold is derived from the
-// live active-leg RTTs (not the fixed 750ms), tolerates the slowest leg, and is
-// floored/capped. A fast path recovers loss far sooner than the old constant.
+// TestRackThreshold checks the threshold follows live leg RTTs, within floor and cap.
 func TestRackThreshold(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("rack-test")
 	m := newRouteMux(log, true)
@@ -268,9 +253,7 @@ func TestRackThreshold(t *testing.T) {
 		t.Fatalf("no-RTT threshold = %v, want %v", got, rackDefaultNoRTTDefault)
 	}
 
-	// Give it 4 active legs with a heterogeneous RTT spread; the threshold must
-	// track the SLOWEST active leg × factor (a frame on any leg should arrive
-	// within the slow leg's RTT + margin), well under the old fixed 750ms.
+	// With uneven RTTs the threshold must track the slowest active leg.
 	m.growLegs(4)
 	rtts := []float64{205, 260, 311, 441}
 	m.legMu.Lock()
@@ -297,12 +280,8 @@ func TestRackThreshold(t *testing.T) {
 	}
 }
 
-// TestRackThresholdTracksAckDelay pins the bufferbloat guard: when the measured
-// send→ack delay (the queue) dwarfs the idle-ping RTT, the threshold must be
-// built on the ack delay — a saturated leg holds seconds of in-flight data
-// while its ping RTT reads wire-level, and a threshold under the real feedback
-// delay declares every queued frame lost (measured live: 899 spurious
-// retransmits across a ~1250-frame upload).
+// TestRackThresholdTracksAckDelay checks that when queueing dwarfs ping RTT the threshold
+// uses the ack delay.
 func TestRackThresholdTracksAckDelay(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("rack-ackdelay-test")
 	m := newRouteMux(log, true)
@@ -353,10 +332,8 @@ func TestRackThresholdTracksAckDelay(t *testing.T) {
 	}
 }
 
-// TestRetxBufferPerTransportAccounting proves the buffer attributes held and
-// acknowledged bytes to the transport each entry last rode — the leg's real
-// in-flight (what the per-leg send window bounds) and its delivered total
-// (what the window is sized from) — across store, re-tag, eviction and purge.
+// TestRetxBufferPerTransportAccounting checks held and acked bytes follow each entry's last
+// transport.
 func TestRetxBufferPerTransportAccounting(t *testing.T) {
 	a, b := uuid.New(), uuid.New()
 	rb := newRetxBuffer(3)

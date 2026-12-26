@@ -103,59 +103,8 @@ func TestStream(t *testing.T) {
 		require.NoError(t, lis.Close())
 	})
 
-	// TODO: The Timeout portions of these tests sometimes fail for currently unknown reasons.
-	// TODO: We need to look into whether nettest.TestConn is even suitable for dmsg.Stream.
-	// TODO: If so, we need to see how to fix the behavior.
-	//t.Run("TestConn", func(t *testing.T) {
-	//	const rounds = 3
-	//	listeners := make([]net.Listener, 0, rounds*2)
-	//
-	//	for port := uint16(1); port <= rounds; port++ {
-	//		lis1, makePipe1 := makePiper(clientA, clientB, port)
-	//		listeners = append(listeners, lis1)
-	//		nettest.TestConn(t, makePipe1)
-	//
-	//		lis2, makePipe2 := makePiper(clientB, clientA, port)
-	//		listeners = append(listeners, lis2)
-	//		nettest.TestConn(t, makePipe2)
-	//	}
-	//
-	//	// Closing logic.
-	//	for _, lis := range listeners {
-	//		require.NoError(t, lis.Close())
-	//	}
-	//})
-	//
-	//t.Run("TestConn concurrent", func(t *testing.T) {
-	//	const rounds = 10
-	//	listeners := make([]net.Listener, 0, rounds*2)
-	//
-	//	wg := new(sync.WaitGroup)
-	//	wg.Add(rounds * 2)
-	//
-	//	for port := uint16(1); port <= rounds; port++ {
-	//		lis1, makePipe1 := makePiper(clientA, clientB, port)
-	//		listeners = append(listeners, lis1)
-	//		go func(makePipe1 nettest.MakePipe) {
-	//			nettest.TestConn(t, makePipe1)
-	//			wg.Done()
-	//		}(makePipe1)
-	//
-	//		lis2, makePipe2 := makePiper(clientB, clientA, port)
-	//		listeners = append(listeners, lis2)
-	//		go func(makePipe2 nettest.MakePipe) {
-	//			nettest.TestConn(t, makePipe2)
-	//			wg.Done()
-	//		}(makePipe2)
-	//	}
-	//
-	//	wg.Wait()
-	//
-	//	// Closing logic.
-	//	for _, lis := range listeners {
-	//		require.NoError(t, lis.Close())
-	//	}
-	//})
+	// TODO: the timeouts in these nettest.TestConn tests sometimes fail. Check whether
+	// nettest.TestConn suits dmsg.Stream and fix it.
 
 	t.Run("test_concurrent_dialing", func(t *testing.T) {
 		const port = 8080
@@ -301,10 +250,7 @@ func TestLookupIP(t *testing.T) {
 		go func() { chSrvB <- srvB.Serve(lisSrvB, "") }() //nolint:errcheck
 		<-srvB.Ready()
 
-		// Explicitly connect the client to server B. Retry because the
-		// server's discovery entry may not be posted yet even though
-		// Ready() has fired (Ready = accepting connections, not
-		// registered in discovery).
+		// Retry, since Ready() means accepting, not yet listed in discovery.
 		require.Eventually(t, func() bool {
 			_, err = dmsgC.EnsureAndObtainSession(context.Background(), pkSrvB)
 			return err == nil
@@ -342,10 +288,8 @@ func GenKeyPair(t *testing.T, seed string) (cipher.PubKey, cipher.SecKey) {
 	return pk, sk
 }
 
-// TestInvalidPublicKeyNoPanic tests that the server doesn't crash when receiving
-// a connection with an invalid public key during the noise handshake.
-// This is a regression test for a 2+ year old bug where invalid public keys
-// would cause the server to panic and crash.
+// TestInvalidPublicKeyNoPanic checks that an invalid public key in the noise handshake does
+// not crash the server.
 func TestInvalidPublicKeyNoPanic(t *testing.T) {
 	// Prepare mock discovery.
 	dc := disc.NewMock(0)
@@ -376,9 +320,7 @@ func TestInvalidPublicKeyNoPanic(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = conn.Close() }() //nolint:errcheck
 
-		// Send invalid noise handshake data (contains invalid public key)
-		// In a real noise handshake, the public key would be embedded in the message
-		// We send malformed data that will trigger invalid public key error
+		// Malformed bytes that trigger the invalid public key error.
 		invalidData := make([]byte, 100)
 		// Write some invalid data that looks like a handshake but has invalid key
 		copy(invalidData, []byte{0x00, 0x32}) // frame length prefix (50 bytes)

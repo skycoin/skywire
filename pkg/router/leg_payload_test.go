@@ -7,10 +7,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestLegPayloadAttribution verifies per-leg payloadBytes credits each sequence's
-// unique payload to the leg it FIRST arrived on, and a retransmit of an
-// already-seen seq on another leg is NOT double-counted — so the per-leg sum
-// equals the unique-payload total (the confound-free per-direction basis).
+// TestLegPayloadAttribution checks payloadBytes credits each seq to its first leg only, so
+// retransmits are not counted twice.
 func TestLegPayloadAttribution(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("legpayload-test")
 	m := newRouteMux(log, true)

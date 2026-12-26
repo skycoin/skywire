@@ -36,12 +36,8 @@ func newClosedRG(t *testing.T, rt routing.Table) *RouteGroup {
 	return rg
 }
 
-// TestRulesGC_SweepsSelfClosedRouteGroups is a regression test for the rgsNs
-// map leak: a route group that closes ITSELF (e.g. the keep-alive
-// maxConsecutiveWriteFailures path) deletes its own rules from the routing
-// table, so CollectGarbage never returns them and removeRouteGroupOfRule never
-// pops the map entry. Before the sweep, the orphaned entry lived forever and
-// accumulated under setup/teardown/failure churn. rulesGC must now drop it.
+// TestRulesGC_SweepsSelfClosedRouteGroups checks rulesGC drops the map entry of a group that
+// closed itself.
 func TestRulesGC_SweepsSelfClosedRouteGroups(t *testing.T) {
 	r := newSweepTestRouter(t)
 

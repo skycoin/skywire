@@ -6,9 +6,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestSampleThroughputHighWatermark pins the passive throughput estimator: it
-// tracks the peak observed goodput, and — critically — an IDLE or SLOW interval
-// never lowers it (absence of traffic is not evidence of low capacity).
+// TestSampleThroughputHighWatermark checks that the estimator tracks the peak and idle or
+// slow intervals never lower it.
 func TestSampleThroughputHighWatermark(t *testing.T) {
 	mt := NewManagedTransportForTest(nil)
 	const s = int64(1_000_000_000) // 1 second in ns

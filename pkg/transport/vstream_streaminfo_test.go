@@ -11,15 +11,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestVStreamMux_StreamInfoAttributesTheApp is the regression for a working
-// proxy reporting no route at all.
-//
-// A dial eligible for the AppDirectMux shortcut builds NO route group, so every
-// surface that describes "the route" (proxy status, proxy tree, the
-// status.skysocks page) had nothing to render and said "(no active route
-// group)" — on a session that was passing traffic to the right exit. The path
-// was always well defined; the app name that makes it reportable was dropped at
-// the Dial → DialOnTransport boundary.
+// TestVStreamMux_StreamInfoAttributesTheApp checks that a direct dial keeps the app name, as
+// it builds no route group to report.
 func TestVStreamMux_StreamInfoAttributesTheApp(t *testing.T) {
 	tm := newTestManager(t)
 	mt, _ := servingTransport(t, tm, mustPK(t), types.STCPR)
@@ -79,14 +72,8 @@ func TestVStreamMux_StreamInfoLeavesInternalStreamsUnattributed(t *testing.T) {
 	require.Empty(t, mux.StreamInfo("skysocks-client"))
 }
 
-// TestVStreamMux_DialPicksThePreferredTransport: with several transports to a
-// peer, the direct path must take the most preferred one.
-//
-// Dial used to stop at the first transport WalkTransports yielded, so which one
-// carried every direct session was decided by map iteration order. Observed
-// live: a visor holding both stcpr and webrtc to an exit ran its proxy over
-// webrtc — seventh in the default preference order, and much the worse of the
-// two — while the stcpr sat idle.
+// TestVStreamMux_DialPicksThePreferredTransport checks that Dial takes the most preferred
+// transport, not the first in map order.
 func TestVStreamMux_DialPicksThePreferredTransport(t *testing.T) {
 	tm := newTestManager(t)
 	remote := mustPK(t)

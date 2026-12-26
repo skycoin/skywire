@@ -1,24 +1,9 @@
 //go:build !tinygo
 
 // Package wasm pkg/router/policy/wasm/evaluator.go c2-net-routing
-// backed Evaluator that satisfies the same shape as the
-// Starlark Evaluator. The router-side Loader can plug either in.
 //
-// The guest module must export:
-//   - alloc(size: i32) → ptr: i32      // host-driven malloc
-//   - free(ptr: i32, size: i32)        // host-driven free
-//   - decide_route(in_ptr: i32, in_len: i32) → packed: i64
-//     (packed = ptr | len<<32)
-//
-// Optional:
-//   - on_leg_change(in_ptr: i32, in_len: i32) → packed: i64
-//
-// Modules are stateless across decide_route calls — the host
-// instantiates one module per script load (with hot-reload
-// re-instantiating cleanly) and calls Decide concurrently.
-// Wazero modules are NOT goroutine-safe; we serialize calls
-// via a sync.Mutex. This is acceptable because the WASM call
-// is sub-µs for typical TinyGo policies.
+// WASM Evaluator. Guests export alloc, free and decide_route (returning ptr | len<<32),
+// optionally on_leg_change. Calls are serialized by a mutex.
 package wasm
 
 import (
@@ -38,14 +23,7 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy/preset"
 )
 
-// wasmPtr narrows a wazero alloc/return result (uint64) to the uint32
-// WASM32 linear-memory pointer it always is in practice. wazero runs
-// guests in a 32-bit address space, so alloc can only ever hand back a
-// value that fits in uint32 — but gosec (G115) can't know that, and a
-// bare uint32(v) conversion reads as a potential silent truncation.
-// The explicit MaxUint32 guard makes the safety provable to the linter
-// and turns the impossible-in-practice overflow into a loud failure
-// instead of a wrapped pointer.
+// wasmPtr narrows a wazero result to a WASM32 pointer with a range check (gosec G115).
 func wasmPtr(v uint64) (uint32, bool) {
 	if v > math.MaxUint32 {
 		return 0, false
@@ -69,9 +47,7 @@ type Evaluator struct {
 	clock    Clock
 	maxSteps int64
 	logger   func(format string, args ...any)
-	// preset, when non-empty, is stamped into the decide/tick/leg
-	// input wire so a combined bundle module can dispatch by name.
-	// Empty for a plain single-preset module.
+	// preset, if set, is stamped into input wires for bundle dispatch.
 	preset string
 
 	mu           sync.Mutex
@@ -103,9 +79,8 @@ func WithClock(c Clock) Option {
 	return func(e *Evaluator) { e.clock = c }
 }
 
-// WithPreset stamps the given preset name into every decide/tick/leg
-// input wire so the combined bundle module can dispatch by name. Leave
-// unset (empty) for a plain single-preset @file.wasm module.
+// WithPreset sets the preset name for the bundle module. Leave unset for single-preset
+// modules.
 func WithPreset(name string) Option {
 	return func(e *Evaluator) { e.preset = name }
 }
@@ -117,9 +92,7 @@ func (systemClock) Now() time.Time { return time.Now() }
 // NewSystemClock returns a Clock backed by time.Now.
 func NewSystemClock() Clock { return systemClock{} }
 
-// NewEvaluator compiles the supplied WASM module bytes and
-// returns a ready-to-use Evaluator. On parse / instantiation
-// failure returns an error.
+// NewEvaluator compiles the WASM module into a ready Evaluator.
 func NewEvaluator(name string, wasmBytes []byte, opts ...Option) (*Evaluator, error) {
 	ctx := context.Background()
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCloseOnContextDone(true))
@@ -140,10 +113,7 @@ func NewEvaluator(name string, wasmBytes []byte, opts ...Option) (*Evaluator, er
 		opt(e)
 	}
 
-	// WASI imports required by TinyGo's wasi target — without
-	// this, the guest module fails to instantiate because
-	// TinyGo's runtime expects `wasi_snapshot_preview1` to be
-	// available.
+	// TinyGo's wasi target needs wasi_snapshot_preview1 to instantiate.
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		_ = rt.Close(ctx) //nolint:errcheck
 		return nil, fmt.Errorf("wasm: instantiate wasi: %w", err)
@@ -163,12 +133,8 @@ func NewEvaluator(name string, wasmBytes []byte, opts ...Option) (*Evaluator, er
 	}
 	e.compiled = compiled
 
-	// Suppress automatic _start so TinyGo's main() doesn't call
-	// proc_exit and close the module before we get to call the
-	// guest's policy exports. The guest's main() runs as part of
-	// _start invocation; setting StartFunctions to nothing means
-	// the module stays "alive" for subsequent calls into
-	// decide_route / on_leg_change / alloc.
+	// No automatic _start, since TinyGo's main would proc_exit and close the module before the
+	// exports are called.
 	instance, err := rt.InstantiateModule(ctx, compiled,
 		wazero.NewModuleConfig().
 			WithName(name).
@@ -177,10 +143,7 @@ func NewEvaluator(name string, wasmBytes []byte, opts ...Option) (*Evaluator, er
 		_ = rt.Close(ctx) //nolint:errcheck
 		return nil, fmt.Errorf("wasm: instantiate %s: %w", name, err)
 	}
-	// TinyGo modules need _initialize (the "reactor" entry
-	// point) to set up globals + the heap. _start runs main()
-	// then exits; _initialize runs initializers without main().
-	// Both are guarded behind WithStartFunctions() above.
+	// _initialize sets up globals and heap without running main().
 	if initFn := instance.ExportedFunction("_initialize"); initFn != nil {
 		if _, err := initFn.Call(ctx); err != nil {
 			_ = rt.Close(ctx) //nolint:errcheck
@@ -204,9 +167,7 @@ func NewEvaluator(name string, wasmBytes []byte, opts ...Option) (*Evaluator, er
 	return e, nil
 }
 
-// Close releases the wazero runtime + compiled module. Safe to
-// call concurrently with Decide; calls after Close return an
-// error from the next Decide.
+// Close releases the runtime and module. It is safe alongside Decide, and later calls fail.
 func (e *Evaluator) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -226,14 +187,8 @@ func (e *Evaluator) Decide(ctx context.Context, rctx policy.RoutingContext, cand
 	if rctx.Now.IsZero() {
 		rctx.Now = e.clock.Now()
 	}
-	// Per-policy config surface: apply any adaptive-width tunables the policy
-	// carries in cli_overrides to the HOST atomics BEFORE stamping the wire, so
-	// (a) the values reach the sandboxed guest via the wire below, and (b) they
-	// persist in the host atomics for subsequent on_tick stamps of this route
-	// group — keeping decide and tick consistent on the native-wazero path. The
-	// guest also applies them (decideAdaptive), but only the host stamp governs
-	// the tick wire, so applying here is what makes config-set widths stick across
-	// ticks. No-op for presets that don't carry these keys.
+	// Apply overrides to the host atomics before stamping the wire, so they persist into later
+	// on_tick calls.
 	preset.ApplyOverrideTunables(rctx.CLIOverrides)
 	input := DecideInputWire{
 		Ctx:        wireFromCtx(rctx),
@@ -248,11 +203,8 @@ func (e *Evaluator) Decide(ctx context.Context, rctx policy.RoutingContext, cand
 	return specFromWire(out), nil
 }
 
-// OnTick invokes the optional on_tick export with the current
-// leg snapshot. Returns the zero-value RotationAction (no-op)
-// when the module doesn't export on_tick. Errors fall through
-// as zero-action so a misbehaving guest can't drop legs
-// unexpectedly.
+// OnTick calls the optional on_tick export. Absence or error gives a zero action, so a bad
+// guest cannot drop legs.
 func (e *Evaluator) OnTick(ctx context.Context, rctx policy.RoutingContext, legs []policy.LegInfo) (policy.RotationAction, error) {
 	if e.exportTick == nil {
 		return policy.RotationAction{}, nil
@@ -276,9 +228,7 @@ func (e *Evaluator) OnTick(ctx context.Context, rctx policy.RoutingContext, legs
 	return rotationFromWire(wire), nil
 }
 
-// callRotation is the OnTick variant of call: same marshal-call-
-// unmarshal flow but decodes RotationActionWire instead of
-// RouteSpecWire.
+// callRotation is call for on_tick, decoding RotationActionWire.
 func (e *Evaluator) callRotation(ctx context.Context, fn api.Function, name string, input any) (RotationActionWire, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -355,9 +305,7 @@ func (e *Evaluator) OnLegChange(ctx context.Context, rctx policy.RoutingContext,
 	return e.callExport(ctx, e.exportLeg, "on_leg_change", input)
 }
 
-// call is the shared host-to-guest invocation: marshal input to
-// JSON, alloc a guest buffer, write into it, call the function,
-// read the returned packed (ptr|len), unmarshal the JSON
+// call marshals input to JSON into a guest buffer, calls fn and decodes the returned
 // RouteSpec.
 func (e *Evaluator) call(ctx context.Context, fn api.Function, name string, input any) (RouteSpecWire, error) {
 	e.mu.Lock()
@@ -412,33 +360,16 @@ func (e *Evaluator) callExport(ctx context.Context, fn api.Function, name string
 	return specFromWire(wire), nil
 }
 
-// stampTunables copies the host's current runtime-tunable adaptive mux widths
-// (the preset package atomics the mux-control RPC and cli_overrides drive) into
-// the input-wire fields, so the sandboxed guest — which cannot see a host-side
-// setter — applies them before dispatch. Passed by pointer so one helper serves
-// the decide / tick / leg-change envelopes without depending on their concrete
-// types. These are always positive (the setters clamp to >= 1), so the
-// `,omitempty` fields are only ever omitted when a value is genuinely unset,
-// never spuriously.
+// stampTunables copies the host's adaptive widths into the input wire, since the guest
+// cannot see host setters. They are always >= 1.
 func stampTunables(cap, revActive, standbyMax *int) {
 	*cap = preset.AdaptCap()
 	*revActive = preset.AdaptRevActive()
 	*standbyMax = preset.AdaptStandbyMax()
 }
 
-// SelfHealTarget reports the adaptive preset's live pool size — the steady
-// active width plus the warm-standby reserve (AdaptRevActive()+AdaptStandbyMax(),
-// the same figure decideAdaptive requests at dial). Both are runtime atomics
-// retuned over the mux-control RPC (cli proxy mux width / standby), so reporting
-// the current sum lets a running route group re-cap its self-heal when an
-// operator lowers the reserve — instead of storming back toward the dial-time
-// value. Non-adaptive presets keep their fixed dial-time target (ok=false).
-//
-// This mirrors presethook.Hook.SelfHealTarget for the NATIVE preset path. The
-// production hook on a preset:* visor is policy.Hook wrapping the wasm Loader,
-// NOT presethook.Hook, so without this (and the Loader/Hook forwarders) the
-// runtime re-cap never fired on wasm-preset visors and the pool storming toward
-// the dial-time 513 ignored `mux standby`.
+// SelfHealTarget is the adaptive preset's live pool size, active plus standby, so lowering
+// it re-caps self-heal. ok=false for other presets.
 func (e *Evaluator) SelfHealTarget() (int, bool) {
 	if e.preset == "adaptive" {
 		return preset.AdaptRevActive() + preset.AdaptStandbyMax(), true

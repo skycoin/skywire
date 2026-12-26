@@ -42,9 +42,8 @@ func TestAddressFilterClaimIncoming(t *testing.T) {
 	f.Outgoing(nil, addr)
 }
 
-// TestKCPConversationFilterOutgoingLearnsID verifies Outgoing records the
-// conversation id from a valid KCP packet so matching incoming packets are
-// later claimed.
+// TestKCPConversationFilterOutgoingLearnsID checks that Outgoing records the conversation id
+// so matching incoming packets are claimed.
 func TestKCPConversationFilterOutgoingLearnsID(t *testing.T) {
 	mLog := logging.NewMasterLogger()
 	f := NewKCPConversationFilter(mLog)

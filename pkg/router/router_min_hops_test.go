@@ -1,18 +1,7 @@
 // Package router pkg/router/router_min_hops_test.go c2-net-routing — the visor-global
-// min-hops setting is part of every dial's constraint, not a default that a
-// caller passing no options overrides.
 //
-// Reported from mobile as the VPN refusing to connect at min_hops 2 and 3
-// while 1 worked. Investigating it turned up the opposite defect underneath:
-// the setting was being bypassed. DialOptions.MinHops == 0 means "inherit
-// Config.MinHops" (see its doc), but three sites read that zero as "no
-// constraint" — the direct-transport downgrade in DialRoutes, appnet's direct
-// shortcut, and the local-BFS fallback. A VPN client, which passes no per-dial
-// options at all, therefore got a single direct hop whenever a direct
-// transport happened to exist, with min_hops set to 3 and nothing said.
-//
-// EffectiveMinHops is the one resolver those sites now share, so these cases
-// are what "the operator's setting applies" means in one place.
+// Tests that the global min-hops applies to every dial. A per-dial 0 means inherit, as
+// resolved by EffectiveMinHops.
 package router
 
 import (
@@ -57,9 +46,7 @@ func TestRouter_EffectiveMinHops(t *testing.T) {
 	}
 }
 
-// The gate the direct-transport downgrade and appnet's shortcut both ask.
-// Stated as its own case because it is the whole bug: with a global of 2 or
-// more and no per-dial options, "is a direct hop acceptable" must be no.
+// With a global of 2+ and no per-dial options, a direct hop must not be acceptable.
 func TestRouter_GlobalMinHopsForbidsDirect(t *testing.T) {
 	for _, global := range []uint16{2, 3, 4} {
 		r := &router{conf: &Config{MinHops: global}}
@@ -91,9 +78,7 @@ func TestRouter_SetMinHopIsReadBack(t *testing.T) {
 	}
 }
 
-// The message a user gets when the hop count is what failed. "no route founds"
-// alone never mentions hops, so the setting they chose is the last thing they
-// think to change.
+// The no-route error must name the hop count that failed.
 func TestNoRouteErr_NamesTheConstraint(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 

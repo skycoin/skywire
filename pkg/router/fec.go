@@ -1,18 +1,7 @@
 // Package router pkg/router/fec.go c2-net-routing — forward-error-correction primitive for the
-// mux data plane (skycoin/skywire #4270). Aggregating one ordered stream across
-// heterogeneous-RTT legs is head-of-line-bound: the no-skip reorder frontier
-// waits for whatever frames were striped onto a slow leg. Retransmit recovery is
-// coupled to that slow leg's RTT. Erasure coding removes the wait: the receiver
-// reconstructs a missing/late data symbol from REPAIR symbols that arrived on the
-// FAST legs, so recovery delay is independent of the slow leg (the escape route
-// (c) from the in-order-stream wall; see the research survey in memory).
 //
-// This file is the coding core only — a systematic Cauchy-Reed-Solomon block
-// erasure code over GF(2^8): K data symbols are transmitted unchanged (systematic
-// → zero decode cost when nothing is lost) plus R repair symbols; the receiver
-// recovers ALL K data symbols from ANY K of the K+R (MDS). Integration into the
-// mux striping / reorder buffer is a separate step; keeping the code standalone
-// makes it exhaustively unit-testable without the live mesh.
+// Mux data plane FEC core (#4270), a systematic Cauchy Reed-Solomon code over GF(2^8), so a
+// frame late on a slow leg is rebuilt from repairs on fast legs.
 package router
 
 import "errors"
@@ -55,21 +44,15 @@ func gfInv(a byte) byte {
 
 // --- systematic Cauchy-Reed-Solomon block coder ---
 
-// fecBlockCoder encodes K data symbols into R repair symbols and decodes any K of
-// the K+R back to the original data. Symbols are equal-length byte slices; the
-// caller pads/chunks the stream to symLen. Immutable after construction; safe for
-// concurrent Encode/Decode.
+// fecBlockCoder encodes K data symbols into R repairs and decodes from any K. Symbols are
+// equal length. It is immutable and safe for concurrent use.
 type fecBlockCoder struct {
 	k, r, symLen int
 	cauchy       [][]byte // R x K generator rows for the repair symbols
 }
 
-// newFECBlockCoder builds a coder for k data + r repair symbols of symLen bytes.
-// The R×K generator is a Cauchy matrix cauchy[i][j] = 1 / (x_i XOR y_j) with
-// x_i = i and y_j = R+j (all distinct in GF(2^8)), which — stacked under the K×K
-// identity for the systematic data rows — makes EVERY K-row subset invertible, so
-// any K received symbols recover the data (the MDS property). Requires
-// k+r <= 256. Returns nil for invalid dimensions.
+// newFECBlockCoder builds a coder with a Cauchy generator, so any K symbols recover the
+// data. It needs k+r <= 256 and returns nil for invalid sizes.
 func newFECBlockCoder(k, r, symLen int) *fecBlockCoder {
 	if k <= 0 || r < 0 || symLen <= 0 || k+r > 256 {
 		return nil
@@ -116,10 +99,8 @@ func (c *fecBlockCoder) Encode(data [][]byte) ([][]byte, error) {
 	return repair, nil
 }
 
-// Decode recovers all K data symbols. recv has K+R slots (indices 0..K-1 are the
-// data symbols, K..K+R-1 the repair symbols); present[i] reports whether slot i
-// arrived. Requires at least K present slots. Present data slots are returned
-// as-is (systematic); missing ones are reconstructed from the repair rows.
+// Decode recovers all K data symbols from K+R slots, with present marking arrivals. It needs
+// at least K present.
 func (c *fecBlockCoder) Decode(recv [][]byte, present []bool) ([][]byte, error) {
 	n := c.k + c.r
 	if len(recv) != n || len(present) != n {
@@ -175,10 +156,8 @@ func (c *fecBlockCoder) Decode(recv [][]byte, present []bool) ([][]byte, error) 
 	return out, nil
 }
 
-// gfSolve solves a[K][K] * x = b (b is K symbol-vectors of symLen bytes) in place
-// by Gauss-Jordan elimination over GF(2^8); on return b holds x. The matrix is a
-// K-subset of the MDS generator so it is always invertible; a zero pivot with no
-// swap available therefore signals a caller/logic error.
+// gfSolve solves a*x = b over GF(2^8) in place, leaving x in b. The matrix is always
+// invertible, so a zero pivot is a logic error.
 func gfSolve(a [][]byte, b [][]byte, symLen int) error {
 	k := len(a)
 	for col := range k {

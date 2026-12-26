@@ -46,9 +46,8 @@ type InboundGate func(remote cipher.PubKey, netType types.Type, label Label) boo
 // ErrInboundRefused is returned when an inbound gate turns a transport away.
 var ErrInboundRefused = errors.New("inbound transport refused")
 
-// SetInboundGate sets the check a new inbound transport must pass during the
-// settlement handshake. Reconnects of an existing transport are not checked.
-// A nil gate takes everything.
+// SetInboundGate sets the settlement check for new inbound transports, not reconnects. A nil
+// gate accepts everything.
 func (tm *Manager) SetInboundGate(gate InboundGate) {
 	if gate == nil {
 		tm.inboundGate.Store(nil)

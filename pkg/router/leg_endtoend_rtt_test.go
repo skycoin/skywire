@@ -9,19 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestRefreshLegWindowsUsesEndToEndFeedbackDelay reproduces the measured live
-// defect: two pinned legs whose FIRST-HOP latencies differ by 9.5x (10 ms via
-// Amsterdam, 95 ms via Atlanta from the Frankfurt exit) but whose real
-// send→ack feedback delay is ~170 ms on BOTH.
-//
-// On the first-hop basis ECF's hold-back rule (n*rttF < hyst*(rttS+d)) needed
-// n >= 95/10 = 9.5 — nine and a half frames queued on the fast leg — before it
-// would spill a single frame to the second leg, which is the measured 41.5/9.5
-// MB split of a 50 MB download. On the end-to-end basis both legs read 170 ms,
-// so the second frame spills.
-//
-// RACK's threshold is checked on the same rig: it must never presume loss
-// inside one real feedback delay (rackReorderFactorDefault x 170 ms).
+// TestRefreshLegWindowsUsesEndToEndFeedbackDelay checks ECF and RACK use send-to-ack delay,
+// since first-hop latency can differ widely between legs with equal real delay.
 func TestRefreshLegWindowsUsesEndToEndFeedbackDelay(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 2)
 
@@ -65,9 +54,7 @@ func TestRefreshLegWindowsUsesEndToEndFeedbackDelay(t *testing.T) {
 	legs[0].inflightBytes = 0
 	require.Equal(t, 0, ecfPick(legs, false, nil), "an unsaturated fast leg keeps the frame")
 
-	// RACK must not presume loss inside one real feedback delay on either leg.
-	// rackReorderFactorDefault x 170 ms = 212.5 ms; the threshold is computed in whole
-	// milliseconds, so the bound is the floor of that.
+	// RACK must not presume loss within one real feedback delay, floored to whole milliseconds.
 	wantRack := time.Duration(math.Floor(rackReorderFactorDefault*170)) * time.Millisecond
 	for _, tp := range mts {
 		require.GreaterOrEqual(t, rg.mux.rackThresholdFor(tp.Entry.ID), wantRack,
@@ -84,14 +71,8 @@ func ecfStatesOf(m *routeMux) []ecfLegState {
 	return out
 }
 
-// TestLatencyBandJudgesOnWindowedMinRTT covers the second half: the band must
-// judge a leg on its MINIMUM end-to-end RTT over the last legRTTMinWindow, not
-// on the latest (queue-inflated) sample.
-//
-// Leg 3 swings 40 / 900 / 40 / 800 ms — the live signature of an in-band
-// liveness pong queued behind bulk data. Its min over the window is 40 ms,
-// level with the other three legs, so it must NOT be parked. A leg whose
-// samples are ALL >= 800 ms has no small sample to hide behind and is parked.
+// TestLatencyBandJudgesOnWindowedMinRTT checks the band uses each leg's windowed minimum
+// RTT, so queue spikes do not park a leg and a truly slow one is parked.
 func TestLatencyBandJudgesOnWindowedMinRTT(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 4)
 

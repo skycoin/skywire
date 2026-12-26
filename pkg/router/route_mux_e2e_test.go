@@ -10,13 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// These tests exercise the mux data-plane reassembly logic (routeMux +
-// reorderBuffer + SACK/retx) in isolation — the "stream-reassembly across legs"
-// layer that stalls live at routes>=2. They are the deterministic debugging aid
-// for that layer: a sender routeMux wraps a byte stream into sequenced packets,
-// those packets are handed to a receiver routeMux's deliverData in various
-// arrival orders (in-order, interleaved-across-legs, with loss), and we assert
-// the receiver reassembles the ORIGINAL ordered stream with no gaps.
+// These tests run mux reassembly (routeMux, reorder buffer, SACK/retx) alone, checking the
+// receiver rebuilds the original stream under reordering and loss.
 
 func newTestMux(t *testing.T) *routeMux {
 	t.Helper()
@@ -56,9 +51,7 @@ func TestMux_InOrderDelivery(t *testing.T) {
 	}
 }
 
-// TestMux_InterleavedLegs simulates two legs delivering packets out of order
-// (the whole point of mux): odd seqs "arrive" on leg B slightly after even seqs
-// on leg A. The reorder buffer must still reassemble the original order.
+// TestMux_InterleavedLegs checks two legs arriving out of order reassemble in order.
 func TestMux_InterleavedLegs(t *testing.T) {
 	send := newTestMux(t)
 	recv := newTestMux(t)
@@ -106,11 +99,8 @@ func TestMux_InterleavedLegs(t *testing.T) {
 	}
 }
 
-// TestMux_RecoversLostPacketViaRetx models the reliability contract: one packet
-// is "lost" in transit, the receiver's SACK reports the gap, and the sender
-// retransmits the lost payload from its retx buffer. After the retransmit the
-// receiver must deliver the full ordered stream. If this fails, the SACK/retx
-// recovery loop is broken — which is the live routes>=2 stall.
+// TestMux_RecoversLostPacketViaRetx checks a lost packet is SACKed, resent from the retx
+// buffer and the full stream delivered.
 func TestMux_RecoversLostPacketViaRetx(t *testing.T) {
 	send := newTestMux(t)
 	recv := newTestMux(t)
@@ -165,11 +155,7 @@ func TestMux_RecoversLostPacketViaRetx(t *testing.T) {
 	}
 }
 
-// --- send-driving tests (using the createMuxRouteGroup harness) -------------
-// These exercise the SEND path (RouteGroup.Write -> nextTransport ->
-// selectTransport -> rg.write) with 2 legs, reproducing the live scenario
-// where an aux leg starts NOT ready. The send must never stall: it must fall
-// back to the always-ready primary leg 0.
+// Send path with 2 legs where an aux leg is not ready. Sends must fall back to leg 0.
 
 func TestMux_SendDrivingWithUnreadyAuxLeg(t *testing.T) {
 	rg, _, conns := createMuxRouteGroup(t, 2)

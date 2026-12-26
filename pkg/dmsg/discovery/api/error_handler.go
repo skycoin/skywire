@@ -57,17 +57,8 @@ func (a *API) handleError(w http.ResponseWriter, r *http.Request, e error) {
 	httputil.WriteJSON(w, r, code, disc.HTTPMessage{Code: code, Message: msg})
 }
 
-// logAPIError records a rejected request at a level that matches whose fault
-// it is.
-//
-// A 4xx is the remote peer's mistake and the response already tells it so;
-// the discovery has nothing to act on. Logging those at warn let any peer
-// fill this service's log at warn just by re-posting a stale entry — the 422
-// "sequence field of new entry is not sequence of old entry" alone ran at ~88
-// per two minutes in production, drowning the warnings that do mean something
-// is wrong here. A 5xx is this service's own failure and stays at warn. A 404
-// is the ordinary answer to a lookup for a key that was never registered, so
-// it stays unlogged.
+// logAPIError logs 5xx at warn and other rejections lower, since 4xx are the peer's fault.
+// 404s are not logged.
 func logAPIError(log logging.FieldLogger, code int, e error) {
 	switch {
 	case code == http.StatusNotFound:

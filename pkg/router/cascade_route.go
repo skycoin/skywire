@@ -1,8 +1,7 @@
 // Package router pkg/router/cascade_route.go c2-net-routing
 //
-// createRouteGroupCascade implements the two-phase cascade protocol
-// for route setup: reserve IDs from each hop, then install rules.
-// Falls back to DMSG-based setup on failure.
+// Two-phase cascade route setup (reserve IDs, then install rules), with DMSG setup as
+// fallback.
 package router
 
 import (
@@ -16,15 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// createRouteGroupCascade implements the cascade route setup protocol.
-// It performs two phases:
-//  1. Reserve: cascade reserve messages along forward and reverse paths,
-//     collecting route IDs from each hop.
-//  2. Install: compute routing rules using the reserved IDs, then cascade
-//     install messages to install rules on each hop.
-//
-// The cascade messages flow over the route's own transports using route ID 0,
-// eliminating the need for DMSG connections to each hop.
+// createRouteGroupCascade reserves route IDs from each hop, then installs rules, over the
+// route's own transports on route ID 0.
 func createRouteGroupCascade(
 	ctx context.Context,
 	log logging.FieldLogger,
@@ -35,9 +27,7 @@ func createRouteGroupCascade(
 
 	fwdRt, revRt := biRt.ForwardAndReverse()
 
-	// Both cascades are injected source-first; the reverse path is re-oriented
-	// to start at the source (see signReserveCascades for the rationale). Each
-	// cascade reserves its own path's per-node count.
+	// Both cascades are injected source-first, so the reverse path is re-oriented.
 	if len(biRt.Forward) == 0 {
 		return routing.EdgeRules{}, fmt.Errorf("cascade: no forward hops")
 	}
@@ -138,14 +128,8 @@ func createRouteGroupCascade(
 	return initEdge, nil
 }
 
-// signReserveCascades builds and signs the forward and reverse reserve
-// cascades for a bidirectional route WITHOUT sending them. This is the
-// RSN-side half of phase 1: the RSN is a pure signing oracle and never
-// dials hops. The returned bytes are injected by the SOURCE over its own
-// transports.
-//
-// cb must be an RSN-side CascadeBuilder (constructed with the RSN's
-// rsnPK/rsnSK) so each per-hop layer is signed with the RSN's key.
+// signReserveCascades builds and signs both reserve cascades without sending them. The RSN
+// never dials hops, the source injects them. cb must hold the RSN key.
 func signReserveCascades(cb *CascadeBuilder, biRt routing.BidirectionalRoute) (
 	fwdSessionID uint64, fwdReserveBytes []byte,
 	revSessionID uint64, revReserveBytes []byte,
@@ -158,14 +142,8 @@ func signReserveCascades(cb *CascadeBuilder, biRt routing.BidirectionalRoute) (
 		return 0, nil, 0, nil, fmt.Errorf("cascade: no reverse hops")
 	}
 
-	// Each cascade is injected by the SOURCE over its own transports, so both
-	// must be oriented source-first. The forward path already starts at the
-	// source; the reverse path (dst->src) is re-oriented to start at the source
-	// (src->...->dst over the same bidirectional transports). Each cascade
-	// reserves its OWN path's per-node count (one per appearance); the two sum
-	// to the legacy combined rec[pk] that GenerateRules pops (once per
-	// direction) — and keeps newCascadeIDReserver's one-ID-per-PK assumption
-	// valid.
+	// Both paths are oriented source-first and each reserves only its own count, which
+	// newCascadeIDReserver's one ID per PK depends on.
 	fwdSessionID, fwdReserveBytes, err = buildReserveWithCounts(cb, biRt.Forward, singlePathReserveCount(biRt.Forward))
 	if err != nil {
 		return 0, nil, 0, nil, fmt.Errorf("cascade: build fwd reserve: %w", err)
@@ -180,15 +158,8 @@ func signReserveCascades(cb *CascadeBuilder, biRt routing.BidirectionalRoute) (
 	return fwdSessionID, fwdReserveBytes, revSessionID, revReserveBytes, nil
 }
 
-// signInstallCascades reconstructs the IDReserver from the route-IDs that
-// the SOURCE collected during the reserve phase, recomputes the routing
-// rules DETERMINISTICALLY from the route (rules are never trusted from the
-// source), then builds and signs the forward and reverse install cascades
-// WITHOUT sending them. This is the RSN-side half of phase 2.
-//
-// It returns the install bytes (for the source to inject over its own
-// transports) plus the initiating-edge EdgeRules that the source installs
-// locally and returns to the dialer.
+// signInstallCascades signs both install cascades from the source's collected route IDs.
+// Rules are recomputed from the route and never trusted from the source.
 func signInstallCascades(
 	cb *CascadeBuilder,
 	biRt routing.BidirectionalRoute,
@@ -197,12 +168,7 @@ func signInstallCascades(
 ) (fwdInstallBytes, revInstallBytes []byte, initEdge routing.EdgeRules, err error) {
 	fwdRt, revRt := biRt.ForwardAndReverse()
 
-	// The reverse cascade was injected source-first (see signReserveCascades),
-	// so its ACK route IDs arrive in source->...->dst order. Reconstruct the
-	// IDReserver against the SAME re-oriented reverse path so each ACK ID maps
-	// back to the visor that actually reserved it. The rules are recomputed
-	// below from this deterministic reserver — we do NOT trust source-supplied
-	// rules.
+	// The ACK IDs arrive source-first, so the reserver is rebuilt on the same re-oriented path.
 	revInject := reverseHopsFromSource(biRt.Reverse)
 	idR, err := newCascadeIDReserver(biRt.Forward, revInject, fwdRouteIDs, revRouteIDs)
 	if err != nil {
@@ -229,10 +195,7 @@ func signInstallCascades(
 
 	rulesPerPK := collectRulesPerPK(fwdRules, revRules, interRules, initEdge, respEdge)
 
-	// The forward cascade terminates at the responding destination — stamp its
-	// EdgeRules descriptor so it creates a route group (IntroduceRules). The
-	// reverse cascade terminates at the destination too but the route group is
-	// already introduced by the forward terminal, so no edge marking there.
+	// Only the forward terminal introduces the route group, so only it gets the edge descriptor.
 	fwdInstallBytes, err = cb.BuildInstallMessage(biRt.Forward, fwdSessionID, rulesPerPK, respEdge.Desc)
 	if err != nil {
 		return nil, nil, routing.EdgeRules{}, fmt.Errorf("cascade: build fwd install: %w", err)
@@ -245,13 +208,8 @@ func signInstallCascades(
 	return fwdInstallBytes, revInstallBytes, initEdge, nil
 }
 
-// singlePathReserveCount counts how many route IDs each visor must reserve for a
-// SINGLE path traversal: one per appearance (the path's source + every hop's To).
-// The forward and (re-oriented) reverse cascades each reserve independently, so
-// the per-PK total across both equals the legacy NewIDReserver's combined count
-// — which is exactly what GenerateRules pops (once per direction). Reserving the
-// COMBINED count in each cascade (as the old computeReserveCount did) over-
-// reserved and misaligned newCascadeIDReserver's one-ID-per-PK distribution.
+// singlePathReserveCount counts IDs per visor for one path, one per appearance. Counting both
+// paths here over-reserves and misaligns newCascadeIDReserver.
 func singlePathReserveCount(hops []routing.Hop) map[cipher.PubKey]uint8 {
 	counts := make(map[cipher.PubKey]uint8)
 	if len(hops) == 0 {
@@ -264,12 +222,8 @@ func singlePathReserveCount(hops []routing.Hop) map[cipher.PubKey]uint8 {
 	return counts
 }
 
-// reverseHopsFromSource re-orients a path so the route's SOURCE — which sits at
-// the END of the reverse path (dst->src) — can inject the cascade over its own
-// transports. It reverses hop order and swaps each hop's From/To, preserving
-// transport IDs (transports are bidirectional), so the result starts at the
-// source and traverses the same physical transports outward.
-// e.g. reverse path [C->B, B->A] becomes [A->B, B->C].
+// reverseHopsFromSource reverses the hops and swaps From and To, so the source at the end of
+// the reverse path can inject the cascade.
 func reverseHopsFromSource(hops []routing.Hop) []routing.Hop {
 	out := make([]routing.Hop, 0, len(hops))
 	for _, hop := range slices.Backward(hops) {

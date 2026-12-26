@@ -14,10 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A guest attached in-process holds exactly one session — to its host, over an
-// in-memory pipe — and the host sees the GUEST's own key. That identity is the
-// whole point: the resolving proxy answers under a key the survey whitelist
-// knows, while the host pays for dmsg once.
+// TestAttachInProcess checks the guest holds one session and the host sees the guest's own
+// key.
 func TestAttachInProcess(t *testing.T) {
 	host, hostPK := newLocalRelayTestClient(t, "inproc-host", false, DefaultClientMaxRelayedStreams)
 	defer host.Close() //nolint:errcheck
@@ -84,19 +82,8 @@ func TestAttachInProcessRejects(t *testing.T) {
 	})
 }
 
-// TestInProcessGuestNotChargedRelayBudget covers the case the refuse-and-fall-
-// back path does not: a guest attached to its OWN host has nowhere to fall back
-// TO.
-//
-// MaxRelayedStreams bounds what a visor carries for other people. Every attach
-// path set relayInbound identically, so a host's own in-process service — the
-// resolving proxy under a key the deployment already knows — was charged
-// against that budget too. A remote peer refused by a full or opted-out relay
-// falls back to its own server sessions (TestSkynetRelay_RefusedFallsBack...).
-// A RelayOnly+NoRegister guest holds exactly one session, to its host, and has
-// no server sessions and no discovery to fall back to: refusing it is fatal,
-// not slow. So a visor that set a cap of zero to relay for nobody silently
-// broke its own resolver.
+// TestInProcessGuestNotChargedRelayBudget checks that a zero cap does not refuse the host's
+// own guest, which has nowhere to fall back.
 func TestInProcessGuestNotChargedRelayBudget(t *testing.T) {
 	hostPK, hostSK := cipher.GenerateKeyPair()
 	// Zero cap: this host relays for nobody. Its OWN guest must still work.
@@ -122,9 +109,7 @@ func TestInProcessGuestNotChargedRelayBudget(t *testing.T) {
 		t.Fatal("guest never attached to its host")
 	}
 
-	// The host's view of the attach: present, and marked local so the budget
-	// The host stores the session after the guest's handshake completes, so the
-	// guest being Ready does not yet mean the host has registered it.
+	// The guest can be Ready before the host has stored the session.
 	var ses *SessionCommon
 	require.Eventually(t, func() bool {
 		var ok bool

@@ -1,12 +1,7 @@
 // Package dmsg pkg/dmsg/dmsg/quic_native.go c1-net-dmsg
 //
-// All quic-go-dependent code for dmsg-over-QUIC (#2607) lives here, behind the
-// //go:build !tinygo tag, because quic-go does not compile under TinyGo. The
-// session core (session_common.go / stream.go / server_session.go / …) refers
-// to QUIC only through the quicConn / quicStream interfaces (quic_iface.go); the
-// concrete *quic.Conn / *quic.Stream adapters, the QUIC session constructors,
-// and the client dial + server listen paths are all here. See
-// docs/design/tinygo-dmsg-client.md.
+// All quic-go code for dmsg-over-QUIC (#2607) lives here, tagged !tinygo. The core uses
+// only the interfaces in quic_iface.go.
 package dmsg
 
 import (
@@ -29,10 +24,7 @@ import (
 
 // --- quic-go → quicConn/quicStream adapters ---
 
-// quicConnWrap adapts *quic.Conn to the quicConn interface. SendDatagram and
-// ReceiveDatagram are promoted from the embedded *quic.Conn; OpenStreamSync /
-// AcceptStream / CloseWithError are shadowed to drop the quic-go types from
-// their signatures.
+// quicConnWrap adapts *quic.Conn to quicConn, shadowing methods to hide quic-go types.
 type quicConnWrap struct{ *quic.Conn }
 
 func (c quicConnWrap) OpenStreamSync(ctx context.Context) (quicStream, error) {
@@ -58,9 +50,7 @@ func (c quicConnWrap) CloseWithError(code uint64, msg string) error {
 	return c.Conn.CloseWithError(quic.ApplicationErrorCode(code), msg)
 }
 
-// quicStreamWrap adapts *quic.Stream to the quicStream interface. Read / Write /
-// Close / SetReadDeadline / SetWriteDeadline (muxStreamConn) are promoted from
-// the embedded *quic.Stream.
+// quicStreamWrap adapts *quic.Stream to quicStream.
 type quicStreamWrap struct{ *quic.Stream }
 
 func (s quicStreamWrap) quicStreamID() uint32 { return uint32(s.Stream.StreamID()) } //nolint:gosec // id for logging only
@@ -81,10 +71,8 @@ func (s quicStreamWrap) drain() {
 	s.Stream.CancelRead(0)
 }
 
-// quicAddrConn adapts a *quic.Conn to net.Conn for the addr-only accessors
-// (LocalTCPAddr/RemoteTCPAddr/SrcConn) on a QUIC session. The session never
-// reads/writes it directly — QUIC data flows over QUIC streams — so Read/Write
-// are inert stubs.
+// quicAddrConn adapts *quic.Conn to net.Conn for address accessors only, so Read and Write
+// are inert.
 type quicAddrConn struct{ qc *quic.Conn }
 
 func (c quicAddrConn) Read([]byte) (int, error)         { return 0, io.EOF }
@@ -96,11 +84,8 @@ func (c quicAddrConn) SetDeadline(time.Time) error      { return nil }
 func (c quicAddrConn) SetReadDeadline(time.Time) error  { return nil }
 func (c quicAddrConn) SetWriteDeadline(time.Time) error { return nil }
 
-// initQUIC sets up a session (client or server) over a QUIC connection — no
-// Noise handshake. The PK-bound QUIC TLS (pkg/skyquic, option A) already
-// authenticated the peer's skywire PK and encrypts the client↔server hop;
-// dmsg streams ARE QUIC streams. rPK is the peer PK: the dialer knows it up
-// front; the server learns it from the verified QUIC TLS certificate.
+// initQUIC sets up a QUIC session with no Noise, since the PK-bound TLS (pkg/skyquic)
+// authenticates rPK and dmsg streams are QUIC streams.
 func (sc *SessionCommon) initQUIC(entity *EntityCommon, qc *quic.Conn, rPK cipher.PubKey) {
 	sc.entity = entity
 	sc.rPK = rPK
@@ -112,9 +97,8 @@ func (sc *SessionCommon) initQUIC(entity *EntityCommon, qc *quic.Conn, rPK ciphe
 	sc.log = entity.log.WithField("session", rPK)
 }
 
-// makeClientSessionQUIC builds a client session over an already-handshaked QUIC
-// connection (#2607). No Noise handshake — initQUIC just records the conn; the
-// QUIC TLS already authenticated rPK and encrypts the hop.
+// makeClientSessionQUIC builds a client session over a handshaked QUIC connection, with no
+// Noise (#2607).
 func makeClientSessionQUIC(entity *EntityCommon, porter *netutil.Porter, qc *quic.Conn, rPK cipher.PubKey) ClientSession {
 	var cSes ClientSession
 	cSes.SessionCommon = new(SessionCommon)
@@ -123,9 +107,8 @@ func makeClientSessionQUIC(entity *EntityCommon, porter *netutil.Porter, qc *qui
 	return cSes
 }
 
-// makeServerSessionQUIC builds a server session over an already-handshaked QUIC
-// connection (#2607). No Noise handshake — the QUIC TLS authenticated rPK
-// (learned from the peer's certificate) and encrypts the hop.
+// makeServerSessionQUIC builds a server session over a handshaked QUIC connection, rPK
+// taken from the peer's certificate (#2607).
 func makeServerSessionQUIC(m metrics.Metrics, entity *EntityCommon, qc *quic.Conn, rPK cipher.PubKey) *ServerSession {
 	var sSes ServerSession
 	sSes.SessionCommon = new(SessionCommon)
@@ -134,11 +117,8 @@ func makeServerSessionQUIC(m metrics.Metrics, entity *EntityCommon, qc *quic.Con
 	return &sSes
 }
 
-// dialSessionQUIC dials a dmsg server's QUIC endpoint (Server.AddressUDP). The
-// PK-bound QUIC TLS (pkg/skyquic, option A) authenticates the server's skywire
-// PK and encrypts the hop; the session runs over native QUIC streams with no
-// Noise handshake. EnableDatagrams so the session can later expose an unreliable
-// datagram channel.
+// dialSessionQUIC dials Server.AddressUDP with PK-bound TLS and no Noise, enabling
+// datagrams.
 func (ce *Client) dialSessionQUIC(ctx context.Context, entry *disc.Entry) (ClientSession, error) {
 	udpAddr, err := net.ResolveUDPAddr("udp", entry.Server.AddressUDP)
 	if err != nil {
@@ -154,10 +134,8 @@ func (ce *Client) dialSessionQUIC(ctx context.Context, entry *disc.Entry) (Clien
 		return ClientSession{}, fmt.Errorf("quic: identity cert: %w", err)
 	}
 	rPK := entry.Static
-	// Offer ONLY the dmsg ALPN: a transport-port socket with no dmsg server
-	// behind it then refuses the handshake here, and the caller falls back to
-	// TCP, instead of a transport acceptor holding the session 30 s and
-	// closing it (see skyquic.DmsgNextProto).
+	// Offer only the dmsg ALPN, so a socket with no dmsg server refuses at once and we fall back
+	// to TCP (skyquic.DmsgNextProto).
 	tlsConf := skyquic.TLSConfigALPN(cert, &rPK, nil, skyquic.DmsgNextProto) // pin the server PK
 	qc, err := quic.Dial(ctx, udpConn, udpAddr, tlsConf, &quic.Config{
 		// Receive windows: quic-go's 768 KB default connection window caps ONE
@@ -179,20 +157,15 @@ func (ce *Client) dialSessionQUIC(ctx context.Context, entry *disc.Entry) (Clien
 	return makeClientSessionQUIC(&ce.EntityCommon, ce.porter, qc, rPK), nil
 }
 
-// ServeQUIC starts a QUIC listener for dmsg-over-QUIC (#2607) on the given UDP
-// socket and advertises advertisedUDPAddr in discovery (Server.AddressUDP +
-// Protocol "quic"). It runs alongside the TCP Serve: QUIC-capable clients dial
-// QUIC for native stream multiplexing + a datagram channel, everyone else stays
-// on TCP. Blocks until the listener errors or the server closes.
+// ServeQUIC serves dmsg-over-QUIC on udpConn and advertises it, alongside TCP (#2607). It
+// blocks until the listener errors or the server closes.
 func (s *Server) ServeQUIC(udpConn net.PacketConn, advertisedUDPAddr string) error {
 	cert, err := skyquic.NewCertificate(s.pk, s.sk)
 	if err != nil {
 		return fmt.Errorf("dmsg-quic: identity cert: %w", err)
 	}
-	// Server-side: accept any valid skywire PK; the peer PK is learned from
-	// the verified client certificate (see quicPeerPK).
-	// Accept the dmsg ALPN and, for clients built before it existed, the
-	// transport ALPN they still offer.
+	// Accept any skywire PK, learned from the client cert. Also accept the transport ALPN for
+	// older clients.
 	tlsConf := skyquic.TLSConfigALPN(cert, nil, nil, skyquic.DmsgNextProto, skyquic.NextProto)
 	lis, err := quic.Listen(udpConn, tlsConf, &quic.Config{
 		// Receive windows: quic-go's 768 KB default connection window caps ONE
@@ -223,10 +196,8 @@ func (s *Server) ServeQUIC(udpConn net.PacketConn, advertisedUDPAddr string) err
 	}
 }
 
-// QUICTLSConfig is the server tls.Config for dmsg-over-QUIC connections that
-// another listener accepts on this server's behalf — a visor's shared QUIC
-// socket, which owns the transport port and dispatches by ALPN. Only the dmsg
-// ALPN: the transport ALPN older clients also offer belongs to squicr there.
+// QUICTLSConfig is for another listener (a visor's shared socket) accepting on our behalf.
+// Only the dmsg ALPN, since the transport ALPN is squicr's there.
 func (s *Server) QUICTLSConfig() (*tls.Config, error) {
 	cert, err := skyquic.NewCertificate(s.pk, s.sk)
 	if err != nil {
@@ -235,10 +206,8 @@ func (s *Server) QUICTLSConfig() (*tls.Config, error) {
 	return skyquic.TLSConfigALPN(cert, nil, nil, skyquic.DmsgNextProto), nil
 }
 
-// ServeQUICConn serves one QUIC connection accepted by another listener (see
-// QUICTLSConfig) as a dmsg session. That listener may hand the connection over
-// before the handshake completes, and the peer's PK comes from its client
-// certificate, so wait for it first.
+// ServeQUICConn serves a QUIC connection accepted elsewhere, first waiting for the handshake
+// to get the peer's PK from its certificate.
 func (s *Server) ServeQUICConn(qc *quic.Conn) {
 	select {
 	case <-qc.HandshakeComplete():
@@ -271,9 +240,8 @@ func quicPeerPK(qc *quic.Conn) (cipher.PubKey, error) {
 	return skyquic.VerifyCert(raw)
 }
 
-// handleQUICConn serves an accepted QUIC connection as a dmsg server session —
-// the QUIC-stream analog of handleSession (no Noise; the QUIC TLS already
-// authenticated the peer PK + encrypts the hop).
+// handleQUICConn serves an accepted QUIC connection as a server session. TLS already
+// authenticated the peer.
 func (s *Server) handleQUICConn(qc *quic.Conn) {
 	defer func() {
 		if r := recover(); r != nil {

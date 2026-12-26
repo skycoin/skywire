@@ -13,22 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// TestServer_CloseDuringSessionSetup is a regression test for a shutdown
-// deadlock: Server.Close()'s s.wg.Wait() would hang forever when an inbound
-// session was still mid-setup at the moment Close fired.
-//
-// handleSession spawns an awaitDone guard goroutine that closes the session
-// when s.done fires — but SessionCommon.Close only closes a stream mux that is
-// already installed. A Close that lands during the setup window (after the
-// guard is spawned, before the yamux/smux is set) ran that guard as a no-op and
-// left the session to Serve()/AcceptStream forever, so its wg-tracked
-// handleSession goroutine never returned and Close() blocked in wg.Wait(). The
-// crash surfaced when two peered servers were Closed in sequence (the mesh
-// continually re-dials peer sessions, so one is usually mid-setup).
-//
-// The fix re-checks isClosed(s.done) after the mux is installed and closes the
-// session so Serve returns immediately. Without that fix this test times out at
-// the select below; with it, Close() returns promptly.
+// TestServer_CloseDuringSessionSetup is a regression test for Close hanging in wg.Wait when
+// it lands while an inbound session is still being set up.
 func TestServer_CloseDuringSessionSetup(t *testing.T) {
 	dc := disc.NewMock(0)
 
@@ -44,10 +30,8 @@ func TestServer_CloseDuringSessionSetup(t *testing.T) {
 	var once sync.Once
 	testHookHandleSessionPreMux = func(s *Server) {
 		once.Do(func() {
-			// Deterministically reproduce the race: start Close() concurrently,
-			// wait until it has signaled shutdown (s.done), and give the
-			// awaitDone guard a moment to observe s.done and run its (no-op)
-			// session Close — all BEFORE this session installs its mux.
+			// Reproduce the race by closing and letting the guard run its no-op Close before the mux is
+			// installed.
 			go func() {
 				_ = srv.Close() //nolint
 				close(closeReturned)

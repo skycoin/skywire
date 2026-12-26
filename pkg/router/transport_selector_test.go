@@ -214,9 +214,7 @@ func TestTransportSelector_Sticky5Tuple_DeterministicByFlow(t *testing.T) {
 	tps := []*transport.ManagedTransport{mockTP(0), mockTP(0), mockTP(0), mockTP(0)}
 	ts.Rebuild(tpLegs(tps))
 
-	// Construct a minimal IPv4 packet: 20-byte header + 4 bytes
-	// TCP/UDP header (src + dst port). Same 5-tuple → same leg
-	// every call.
+	// A minimal IPv4 packet with ports. The same 5-tuple must pick the same leg every time.
 	pkt := make([]byte, 24)
 	pkt[0] = 0x45 // version=4, IHL=5
 	pkt[9] = 0x06 // protocol=TCP
@@ -343,9 +341,8 @@ func TestTransportSelector_DSCPPriority_NonIPv4FallsToRR(t *testing.T) {
 	}
 }
 
-// TestTransportSelector_CapacityBootstrap: with no throughput samples yet
-// (bootstrap), capacity mode degenerates to equal round-robin so every leg
-// is exercised and its capacity discovered.
+// TestTransportSelector_CapacityBootstrap checks that with no samples capacity mode is equal
+// round-robin, so every leg gets measured.
 func TestTransportSelector_CapacityBootstrap(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeCapacity)
@@ -360,10 +357,8 @@ func TestTransportSelector_CapacityBootstrap(t *testing.T) {
 	assert.Equal(t, 50, counts[1])
 }
 
-// TestTransportSelector_CapacityWeighted: once throughput is measured, the
-// schedule biases toward the fatter leg — UNLIKE latency-weighting, this is
-// driven by bytes carried, not RTT. leg0 moved 700, leg1 100: leg0 gets
-// 1+round(7*700/700)=8 slots, leg1 gets 1+round(7*100/700)=2.
+// TestTransportSelector_CapacityWeighted checks that bytes carried, not RTT, set the weights.
+// 700 and 100 bytes give 8 and 2 slots.
 func TestTransportSelector_CapacityWeighted(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeCapacity)
@@ -380,9 +375,8 @@ func TestTransportSelector_CapacityWeighted(t *testing.T) {
 	assert.Positive(t, counts[1])
 }
 
-// TestTransportSelector_CapacityFloor: a leg with zero recent throughput
-// still gets a floor slot so it keeps carrying (and keeps being measured) —
-// it must never be starved to zero the way pure proportional weighting would.
+// TestTransportSelector_CapacityFloor checks that a leg with no recent throughput still gets
+// a slot.
 func TestTransportSelector_CapacityFloor(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeCapacity)
@@ -398,9 +392,8 @@ func TestTransportSelector_CapacityFloor(t *testing.T) {
 	assert.Greater(t, counts[0], counts[1])
 }
 
-// TestSelectorRealInflightSaturation proves the mux-fed in-flight replaces the
-// rate-drain estimate: with every ready leg holding a full window the selector
-// reports saturation (the writer parks), and a SACK-freed leg clears it.
+// TestSelectorRealInflightSaturation checks that real in-flight bytes replace rate drain, so
+// full windows report saturation until a SACK frees a leg.
 func TestSelectorRealInflightSaturation(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeECF)
@@ -431,9 +424,8 @@ func TestSelectorRealInflightSaturation(t *testing.T) {
 	}
 }
 
-// TestSelectorSaturatedSkip proves the weighted modes honor the window too: a
-// leg at its window reads as saturated and FirstUnsaturated names a leg with
-// room, or -1 when none has any.
+// TestSelectorSaturatedSkip checks that weighted modes honor the window and FirstUnsaturated
+// returns a leg with room or -1.
 func TestSelectorSaturatedSkip(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeCapacity)
@@ -454,9 +446,8 @@ func TestSelectorSaturatedSkip(t *testing.T) {
 	}
 }
 
-// TestSelectorSingleLegNeverSaturated proves a group with one ready leg never
-// parks its writer: a lone leg has nowhere to shed to, so its window is
-// diagnostic only and the transport's own backpressure bounds it.
+// TestSelectorSingleLegNeverSaturated checks that one ready leg never parks the writer, as
+// the transport's backpressure already bounds it.
 func TestSelectorSingleLegNeverSaturated(t *testing.T) {
 	ts := newTransportSelector()
 	ts.SetMode(WeightModeECF)

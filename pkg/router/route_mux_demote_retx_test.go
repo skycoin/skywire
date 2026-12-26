@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// capturingTransport is a workingTransport that records every packet written to
-// it, so a test can assert WHICH leg a retransmit went out on and for which
-// sequences. Writes still succeed immediately (no real peer).
+// capturingTransport is a workingTransport that records every written packet, to check
+// which leg a retransmit used.
 type capturingTransport struct {
 	*workingTransport
 	mu      sync.Mutex
@@ -51,9 +50,8 @@ func (t *capturingTransport) dataSeqs() []uint32 {
 	return out
 }
 
-// createCapturingMuxRouteGroup mirrors createMuxRouteGroup but enables SACK/retx
-// (so wrapPayload populates the retx buffer) and uses capturing transports so
-// the test can observe retransmitted packets per leg.
+// createCapturingMuxRouteGroup is createMuxRouteGroup with SACK/retx on and capturing
+// transports.
 func createCapturingMuxRouteGroup(t *testing.T) (*RouteGroup, []*capturingTransport) {
 	t.Helper()
 	const nTransports = 2
@@ -110,27 +108,12 @@ func (h demoteHook) OnTick(_ DialInfo, _ []LegInfo) RotationAction {
 	return RotationAction{DemoteToStandby: h.demote}
 }
 
-// TestMuxDemoteFlushesInFlightSeqs is the wire-correctness proof for the Gate-5
-// no-dip hot-swap. A leg carrying unACKed, in-flight sequences is demoted to
-// warm standby. Those sequences must not be stranded: the demote path must
-// proactively re-send the demoted leg's outstanding sequences onto an ACTIVE,
-// non-standby leg immediately (a self-issued SACK recovery), so the peer's
-// no-skip reorder gap fills without waiting for a SACK round-trip that can lose
-// the race with the bounded retx buffer's aging (#86 / the live "17MB -> 0 at
-// first demote" stall).
-//
-// The flush is NARROWED to the demoted leg's sequences (plus unknown-leg
-// entries): sequences riding still-active legs heal through the normal SACK
-// path, and re-sending them too duplicated the entire in-flight window on
-// every demote (measured live: 33.8MB of duplicates against 14.7MB of payload
-// on one leg of a 20MB transfer). The activeSeqs sent on leg 0 below prove the
-// narrowing: they are held, but must NOT be flushed when leg 1 demotes.
+// TestMuxDemoteFlushesInFlightSeqs checks a demoted leg's unacked sequences are resent on an
+// active leg at once, and only those.
 func TestMuxDemoteFlushesInFlightSeqs(t *testing.T) {
 	rg, conns := createCapturingMuxRouteGroup(t)
 
-	// Tags are TRANSPORT UUIDs (stable across slice compaction), never leg
-	// indices — an index tag went stale the moment pruneDeadTransports
-	// compacted legs and the flush then missed genuinely stranded sequences.
+	// Tags are transport UUIDs, stable across compaction. Leg index tags went stale.
 	leg0ID := rg.legs[0].tp.Entry.ID
 	leg1ID := rg.legs[1].tp.Entry.ID
 
@@ -173,9 +156,7 @@ func TestMuxDemoteFlushesInFlightSeqs(t *testing.T) {
 		t.Errorf("demoted leg 1 carried %d resent DataPackets, want 0 (%v)", len(got), got)
 	}
 
-	// The active leg (0) must have received a resend of every DEMOTED-leg
-	// sequence, ascending (lowest gap first) — and none of the leg-0 sequences
-	// (they are not stranded; re-sending them is the measured duplicate storm).
+	// Leg 0 must get every demoted-leg sequence, ascending, and none of its own.
 	got := conns[0].dataSeqs()
 	if len(got) != len(want) {
 		t.Fatalf("active leg 0 resent %d seqs, want %d (%v)", len(got), len(want), got)
@@ -191,9 +172,8 @@ func TestMuxDemoteFlushesInFlightSeqs(t *testing.T) {
 	}
 }
 
-// TestMuxDemoteFlushNoActiveLegIsSafe: demoting when there is no other active
-// leg to resend on must be a safe no-op, not a panic or a wedge. (In practice
-// leg 0 is never standby, so this is a defensive guard.)
+// TestMuxDemoteFlushNoActiveLegIsSafe checks demoting with no other active leg is a no-op,
+// not a panic or wedge.
 func TestMuxDemoteFlushNoActiveLegIsSafe(t *testing.T) {
 	rg, conns := createCapturingMuxRouteGroup(t)
 

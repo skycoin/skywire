@@ -34,12 +34,8 @@ type Env struct {
 	cWg sync.WaitGroup // waits for (*dmsg.Client).Serve() to return
 }
 
-// NewEnv creates a new dmsg environment.
-// The inputs 't' and 'timeout' are optional.
-// If 't' is specified, some log messages are displayed via 't.Log()'.
-// If 'timeout' is not '0', starting entities (such as servers and clients) must complete in the given duration,
-//
-//	otherwise it will fail.
+// NewEnv creates a dmsg environment. t and timeout are optional. A non-zero timeout fails
+// startup of servers and clients that takes longer.
 func NewEnv(t *testing.T, timeout time.Duration) *Env {
 	return &Env{
 		t:       t,
@@ -124,10 +120,8 @@ func (env *Env) newServer(ctx context.Context, updateInterval time.Duration) (*d
 	case <-srv.Ready():
 	}
 
-	// Serve no longer gates Accept on the entry-publish loop (the cold-start
-	// fix in dmsg.Server.Serve), so Ready() now means "accepting", not
-	// "registered". Tests built on this helper expect the server discoverable
-	// on return, so wait for its entry to land in discovery.
+	// Ready() only means accepting, and tests expect the server to be discoverable, so wait for
+	// its entry in discovery.
 	for {
 		if _, eerr := env.d.Entry(ctx, srv.LocalPK()); eerr == nil {
 			return srv, nil

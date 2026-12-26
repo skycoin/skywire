@@ -10,24 +10,11 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// Receive-side setup-race mitigation.
-//
-// AcceptRoutes / DialRoutes save the routing rules BEFORE saveRouteGroupRules
-// registers the route group, so a handshake or ping frame for a freshly
-// installed route can arrive in that window: the frame's routing rule resolves,
-// but no route group exists yet, so dispatchToRouteGroup would return
-// errRouteDescNotExist and DROP it. Dropping the noise handshake's first frame
-// stalls the handshake — the initiator then times out at handshakeAwaitTimeout
-// and futilely retries through a different intermediate, which on a loaded node
-// turns a sub-second multihop setup into a multi-second or timed-out one (the
-// rare, intermediate-agnostic, busy-node-concentrated failures).
-//
-// Instead of dropping, we park such frames briefly and re-dispatch them the
-// moment the route group registers.
+// Frames arriving between rule save and route group registration are parked and re-sent,
+// since dropping the first noise handshake frame stalls the dial.
 const (
 	// pendingPacketTTL must exceed the registration window but stay well under
-	// handshakeAwaitTimeout (see router.go) so a parked handshake frame is
-	// re-delivered while the initiator is still waiting.
+	// handshakeAwaitTimeout.
 	pendingPacketTTL     = 2 * time.Second
 	pendingSweepInterval = time.Second
 	// Memory bounds: a flood of frames for descriptors that never register
@@ -41,9 +28,7 @@ type pendingPacket struct {
 	deadline time.Time
 }
 
-// pendingPackets buffers transport frames whose routing rule exists but whose
-// route group has not registered yet (the receive-side setup race). It is safe
-// for concurrent use.
+// pendingPackets buffers frames whose route group is not registered yet. Concurrency-safe.
 type pendingPackets struct {
 	mu     sync.Mutex
 	byDesc map[routing.RouteDescriptor][]pendingPacket
@@ -56,9 +41,7 @@ func newPendingPackets() *pendingPackets {
 	return &pendingPackets{byDesc: make(map[routing.RouteDescriptor][]pendingPacket), parked: make(chan struct{}, 1)}
 }
 
-// park stores pkt for desc until the route group registers (take) or the TTL
-// expires (sweep). Returns false when the buffer is full, in which case the
-// caller should fall back to dropping the frame.
+// park stores pkt for desc until take or TTL expiry. False means full, so drop the frame.
 func (p *pendingPackets) park(desc routing.RouteDescriptor, pkt routing.Packet, now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -112,10 +95,7 @@ func (p *pendingPackets) sweep(now time.Time) int {
 	return dropped
 }
 
-// runSweep periodically drops expired parked packets until ctx is done, and
-// sleeps while nothing is parked. Parked
-// frames are normally taken within milliseconds (on route-group registration);
-// the sweep only reclaims frames for descriptors that never register.
+// runSweep drops expired parked packets until ctx is done, sleeping while empty.
 func (p *pendingPackets) runSweep(ctx context.Context, log *logging.Logger) {
 	for {
 		if p.empty() {

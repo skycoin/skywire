@@ -1,16 +1,7 @@
 // Package router pkg/router/transport_query_dmsg.go c2-net-routing
 //
-// dmsg-direct (phase-1) delivery for the RSN-oracle transport-list query.
-//
-// A source visor S carries an RSN-signed TransportQuery to destination D over
-// the always-available dmsg relay — the same way `tp --remote` / the setup
-// client reach a remote visor's RPC over dmsg (see setupclient.go). D listens on
-// skyenv.DmsgTransportQueryPort, verifies the RSN signature against its
-// trusted-RSN allowlist, and returns its own transport list.
-//
-// Both halves are served over gob RPC to match the existing setup-node path
-// (a gobrpc server and client), so no new codec is
-// introduced. The visor wires both halves at startup (init_router.go).
+// Delivers the RSN-signed transport query over dmsg to DmsgTransportQueryPort. It uses gob
+// RPC like the setup-node path, and init_router.go wires both halves.
 package router
 
 import (
@@ -31,10 +22,8 @@ import (
 // under; the deliverer calls transportQueryRPCName+".Query".
 const transportQueryRPCName = "TransportQueryRPCGateway"
 
-// TransportQueryRPCGateway is the DESTINATION-side (D) RPC gateway that answers
-// RSN-oracle transport-list queries. It verifies the RSN signature against the
-// visor's trusted-RSN allowlist (via TrustedRSNs) and returns D's own transports
-// in compact form.
+// TransportQueryRPCGateway is the destination's RPC gateway. It checks the RSN signature
+// against TrustedRSNs and returns its own transports in compact form.
 type TransportQueryRPCGateway struct {
 	LocalPK cipher.PubKey
 	// TrustedRSNs returns the current trusted-RSN public keys (typically
@@ -44,9 +33,8 @@ type TransportQueryRPCGateway struct {
 	Log         *logging.Logger
 }
 
-// Query is the net/rpc method D exposes. It verifies the signed query and
-// returns D's transport list. Errors (untrusted RSN, bad signature, wrong
-// target) propagate to the requester as RPC errors.
+// Query verifies the signed query and returns this visor's transport list. Verification
+// errors reach the requester as RPC errors.
 func (g *TransportQueryRPCGateway) Query(q *TransportQuery, reply *TransportQueryResponse) error {
 	if q == nil {
 		return errors.New("transport-query: nil query")
@@ -74,11 +62,8 @@ func (g *TransportQueryRPCGateway) Query(q *TransportQuery, reply *TransportQuer
 	return nil
 }
 
-// ServeTransportQueryListener listens on skyenv.DmsgTransportQueryPort and serves
-// the gateway to any visor that dials it. Blocks until ctx is canceled or the
-// listener fails. The caller starts it in a goroutine (see the visor init
-// wiring). Only invoked when the RSN-oracle path is enabled — a default visor
-// opens no listener here.
+// ServeTransportQueryListener serves the gateway until ctx ends or the listener fails, so
+// run it in a goroutine. It is only used when the RSN-oracle path is enabled.
 func ServeTransportQueryListener(ctx context.Context, dmsgC *dmsg.Client, gw *TransportQueryRPCGateway, log *logging.Logger) error {
 	if dmsgC == nil {
 		return errors.New("transport-query: nil dmsg client")
@@ -152,10 +137,8 @@ func (d *dmsgTransportQueryDeliverer) DeliverTransportQuery(ctx context.Context,
 	return &reply, nil
 }
 
-// dmsgRSNOracle is the composed DstTransportOracle used by the visor: per call it
-// opens a fresh setup-node RPC connection (RSN connections are per-request, like
-// the cascade path in wrappers.go), asks the RSN to sign a transport-query, and
-// delivers it to the destination over dmsg.
+// dmsgRSNOracle is the visor's DstTransportOracle. Each call opens a new RSN connection,
+// gets a signed query and delivers it to the destination over dmsg.
 type dmsgRSNOracle struct {
 	dmsgC      *dmsg.Client
 	setupNodes []cipher.PubKey
@@ -163,10 +146,8 @@ type dmsgRSNOracle struct {
 	log        *logging.Logger
 }
 
-// NewDmsgRSNOracle builds the production DstTransportOracle: RSN signs over dmsg,
-// query delivered to the destination over dmsg. setupNodes is the trusted-RSN
-// list (conf.EffectiveRouteSetupNodes). Returns nil when no setup nodes are
-// configured, so the caller can leave the oracle unset (path stays inert).
+// NewDmsgRSNOracle builds the production DstTransportOracle over dmsg, trusting setupNodes.
+// It returns nil with no setup nodes, leaving the path inert.
 func NewDmsgRSNOracle(dmsgC *dmsg.Client, setupNodes []cipher.PubKey, log *logging.Logger) DstTransportOracle {
 	if dmsgC == nil || len(setupNodes) == 0 {
 		return nil

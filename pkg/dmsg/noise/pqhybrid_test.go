@@ -9,10 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestPQHybridAgreement is the end-to-end happy path: initiator and responder
-// independently derive the same ML-KEM shared secret, and feeding it through the
-// combiner with a shared classical key + transcript yields the same final key on
-// both ends.
+// TestPQHybridAgreement checks that both ends derive the same ML-KEM secret and final key.
 func TestPQHybridAgreement(t *testing.T) {
 	ini, err := newPQInitiator()
 	require.NoError(t, err)
@@ -49,9 +46,8 @@ func TestPQWireSizes(t *testing.T) {
 	assert.Len(t, ss, pqSharedKeySize, "shared secret must be 32 B")
 }
 
-// TestCombineMixesBothInputs is the hybrid-security property: the final key must
-// change if EITHER the classical key, the PQ secret, or the transcript changes —
-// i.e. neither secret alone determines the output.
+// TestCombineMixesBothInputs checks that changing the classical key, the PQ secret or the
+// transcript changes the output.
 func TestCombineMixesBothInputs(t *testing.T) {
 	classical := bytes.Repeat([]byte{0xA1}, 32)
 	pq := bytes.Repeat([]byte{0xB2}, pqSharedKeySize)
@@ -96,10 +92,8 @@ func TestPQRejectsBadSizes(t *testing.T) {
 	require.Error(t, err, "wrong PQ-secret size must be rejected")
 }
 
-// TestPQTamperedCiphertextDiverges documents ML-KEM implicit rejection: a
-// tampered (correctly-sized) ciphertext decapsulates to a DIFFERENT secret
-// rather than erroring, so the hybrid key won't match and the handshake fails at
-// the AEAD tag — the intended IND-CCA2 behavior.
+// TestPQTamperedCiphertextDiverges checks ML-KEM implicit rejection, where a tampered
+// ciphertext decapsulates to a different secret without an error.
 func TestPQTamperedCiphertextDiverges(t *testing.T) {
 	ini, err := newPQInitiator()
 	require.NoError(t, err)

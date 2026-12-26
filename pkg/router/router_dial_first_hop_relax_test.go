@@ -1,13 +1,5 @@
-// router_dial_first_hop_relax_test.go: the RELAXED half of the first-hop
-// admission test. Under pool.allow_duplicate_route, past setup.first_hop_filter_max
-// held first hops, freeFirstHops stops refusing a reused first hop and starts
-// offering it — on the stated condition that the reused hop still leads somewhere
-// new. These pin both halves of that condition, and the DEFAULT above them: with
-// the knob off, a reused first hop is never offered at all.
-//
-// The live failure these describe (campaign rig, 2026-09-18): a 32-tunnel
-// standby pool reporting "32 first-hop peer(s)" while running over 4 distinct
-// transports, 29 tunnels sharing one 1-hop direct route to the exit.
+// Tests freeFirstHops relaxing under pool.allow_duplicate_route past
+// setup.first_hop_filter_max, only for new paths, and never by default.
 package router
 
 import (
@@ -21,19 +13,14 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// allowDuplicateRoute opts this test into sharing a first hop. The relaxation
-// below exists only under that knob — by DEFAULT a pool that finds no free
-// first hop settles rather than putting a second tunnel on a held transport.
+// allowDuplicateRoute opts the test into sharing a first hop, which is off by default.
 func allowDuplicateRoute(t *testing.T) {
 	t.Helper()
 	setBool(routersettings.PoolAllowDuplicateRoute, true)
 	t.Cleanup(func() { setBool(routersettings.PoolAllowDuplicateRoute, false) })
 }
 
-// The user's rule, as a test: two tunnels to one exit never share a first-hop
-// transport. With pool.allow_duplicate_route off — the default — a candidate
-// that reuses a held first hop is refused however deep the pool is and however
-// fresh its intermediate, so the fill settles instead of doubling up.
+// By default a reused first hop is refused however deep the pool or new the intermediate.
 func TestFreeFirstHops_DefaultNeverOffersAReusedFirstHop(t *testing.T) {
 	src, dst := mustPK(t), mustPK(t)
 	reusedHop, freshMid := mustPK(t), mustPK(t)
@@ -61,10 +48,8 @@ func TestFreeFirstHops_DefaultNeverOffersAReusedFirstHop(t *testing.T) {
 		"the pre-setup gate agrees, so the dial settles with ErrNoDisjointFirstHop")
 }
 
-// The window defect. The free first hop existed all along — it was candidate 21
-// of a list the dial asked 20 routes for, so the filter saw only held hops and
-// relaxed. freeFirstHops must find it when it is in the list, and the window a
-// diversify dial requests must be wide enough to contain it.
+// A free first hop beyond 20 candidates must be found, so the diversify window must be wide
+// enough.
 func TestFreeFirstHops_FindsAFreeHopBeyondTheOldTwentyCandidateWindow(t *testing.T) {
 	src, dst := mustPK(t), mustPK(t)
 
@@ -104,10 +89,7 @@ func TestFreeFirstHops_FindsAFreeHopBeyondTheOldTwentyCandidateWindow(t *testing
 		"a diversify dial must ask for more routes than the pool is deep")
 }
 
-// The exclusion lists carry one entry per sibling route group per transport, so
-// a pool collapsed onto a single first hop repeats that hop once per tunnel.
-// Counting entries would let those duplicates vouch for a diversity that does
-// not exist.
+// Exclusion lists repeat a hop once per tunnel, so count distinct hops, not entries.
 func TestDistinctPKs_CountsHopsNotEntries(t *testing.T) {
 	a, b := mustPK(t), mustPK(t)
 
@@ -116,10 +98,7 @@ func TestDistinctPKs_CountsHopsNotEntries(t *testing.T) {
 	require.Equal(t, 2, distinctPKs([]cipher.PubKey{a, b, a, b, a}))
 }
 
-// The collapse regression. One held first hop repeated 29 times must NOT unlatch
-// a filter whose threshold is 8: the pool holds one hop, not twenty-nine, and
-// the candidate over it stays refused so the fill settles instead of cloning its
-// own route to the ceiling.
+// One held hop repeated 29 times must not unlatch a filter with threshold 8.
 func TestFreeFirstHops_DuplicateHoldsDoNotUnlatchTheFilter(t *testing.T) {
 	src, dst := mustPK(t), mustPK(t)
 
@@ -146,9 +125,8 @@ func TestFreeFirstHops_DuplicateHoldsDoNotUnlatchTheFilter(t *testing.T) {
 		"the pre-setup gate must agree, so the dial raises ErrNoDisjointFirstHop")
 }
 
-// Past the threshold on genuinely distinct hops, a 1-hop DIRECT candidate over a
-// held first hop is still refused: it has no intermediate, so reusing its first
-// hop reuses the whole path. This is the candidate that filled the live pool.
+// Past the threshold a direct candidate over a held hop is still refused, as it is the same
+// path.
 func TestFreeFirstHops_RelaxedStillRefusesTheDirectClone(t *testing.T) {
 	allowDuplicateRoute(t)
 
@@ -172,9 +150,7 @@ func TestFreeFirstHops_RelaxedStillRefusesTheDirectClone(t *testing.T) {
 		"a direct route adds no intermediate: reusing its first hop reuses the path")
 }
 
-// The case the relaxation exists for: a reused first hop that reaches the exit
-// through an intermediate no sibling holds is a genuinely different path, and
-// must be offered.
+// A reused first hop with an intermediate no sibling holds is a new path and must be offered.
 func TestFreeFirstHops_RelaxedOffersAReusedHopWithANewIntermediate(t *testing.T) {
 	allowDuplicateRoute(t)
 

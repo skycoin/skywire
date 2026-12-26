@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// flakyPutDisc fails the first failPuts PutEntry calls and succeeds after,
-// counting every attempt. Reads always answer, so the publish gets as far as
-// the write.
+// flakyPutDisc fails the first failPuts PutEntry calls and counts attempts. Reads always
+// answer.
 type flakyPutDisc struct {
 	disc.APIClient // unused methods panic if ever called
 
@@ -49,24 +48,8 @@ func (d *flakyPutDisc) attemptCount() int {
 	return d.attempts
 }
 
-// TestUpdateClientEntryLoop_RetriesAfterFailedPublish pins the retry ladder in
-// updateClientEntryLoop against the due-gate that used to swallow it.
-//
-// The gate was added with the CXO keepalive stretch (#3829) and sits in front
-// of the exponential backoff added by #3168. A failed publish does not advance
-// lastUpdate, so when the 1 s backoff timer fired the entry was still "not
-// due", the gate reset the timer to the full updateInterval and dropped the
-// retry on the floor — silently, since that branch logs nothing.
-//
-// The consequence in the field: a client that lost the dmsg-HTTP cold-start
-// race on its first publish stayed in discovery with an EMPTY delegated-server
-// list, and so unresolvable by anyone looking it up, until the whole interval
-// elapsed — 30 minutes once the CXO keepalive reports healthy. It is what put
-// e2e's "visor did not appear in DMSG discovery with delegated servers within
-// 2m0s" on the board, and it is the same wedge shape as #3157/#3168.
-//
-// updateInterval is an hour here, so the periodic tick can never fire: every
-// attempt after the first is necessarily the backoff doing its job.
+// TestUpdateClientEntryLoop_RetriesAfterFailedPublish checks that the backoff retry is not
+// dropped by the due gate (#3829, #3168). The 1h interval cannot fire.
 func TestUpdateClientEntryLoop_RetriesAfterFailedPublish(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	srvPK, _ := cipher.GenerateKeyPair()
@@ -95,9 +78,7 @@ func TestUpdateClientEntryLoop_RetriesAfterFailedPublish(t *testing.T) {
 	// A session change nudges the loop into its first attempt, which fails.
 	c.nudgeEntryUpdate()
 
-	// Backoff is 1 s then 2 s, so the third attempt — the one that succeeds —
-	// lands about 4 s in counting the 1 s debounce. Without the fix the count
-	// stops at 1 and the loop sleeps for the full hour.
+	// With 1s and 2s backoff plus the 1s debounce, the third attempt succeeds about 4s in.
 	require.Eventually(t, func() bool {
 		return dc.attemptCount() >= 3
 	}, 20*time.Second, 100*time.Millisecond,
@@ -111,12 +92,8 @@ func TestUpdateClientEntryLoop_RetriesAfterFailedPublish(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond, "successful publish did not record the delegated set")
 }
 
-// TestInitilizeClientEntryDoesNotRecordUpdate pins the other half: the initial
-// type/protocol POST runs before any session exists, so the entry it writes
-// carries no delegated servers at all. Stamping lastUpdate for it told the
-// update loop the registration was current and pushed the first real publish a
-// whole updateInterval away — the amplifier that turned one lost cold-start
-// race into a 30-minute outage.
+// TestInitilizeClientEntryDoesNotRecordUpdate checks that the initial post, with no
+// delegated servers, does not set lastUpdate and delay the real publish.
 func TestInitilizeClientEntryDoesNotRecordUpdate(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 
@@ -131,9 +108,8 @@ func TestInitilizeClientEntryDoesNotRecordUpdate(t *testing.T) {
 	require.True(t, due, "the initial post published no delegated servers; it must not count as a registration")
 }
 
-// TestUpdateClientEntryLoop_RetriesFailedFirstPublish covers the first-session
-// publish, which runs before the loop starts. When it fails the loop must retry
-// on the backoff ladder, not wait a whole updateInterval with nothing published.
+// TestUpdateClientEntryLoop_RetriesFailedFirstPublish checks that a failed pre-loop publish
+// is retried on backoff, not after a whole updateInterval.
 func TestUpdateClientEntryLoop_RetriesFailedFirstPublish(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	srvPK, _ := cipher.GenerateKeyPair()

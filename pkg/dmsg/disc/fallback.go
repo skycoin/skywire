@@ -1,18 +1,7 @@
 // Package disc pkg/dmsg/disc/fallback.go c1-net-dmsg
 //
-// Build-tag-gated off the WASM path because it imports pkg/logging
-// (which wraps logrus, which transitively pulls encoding/json).
-// FallbackClient is constructed only from pkg/dmsg/dmsgc at visor
-// runtime; the WASM install-page graph doesn't reach it.
-//
-// FallbackClient wraps two APIClients (primary + fallback) and tries
-// the primary first; on error it transparently retries the same call
-// against the fallback. Used by the visor's dmsg layer when an
-// operator points the visor at a hypervisor-hosted dmsg-discovery
-// proxy as primary, with the canonical public discovery as the
-// safety-net fallback. Means visors stay reachable for lookups even
-// when the hypervisor itself is offline, while still benefiting from
-// the proxy's local-relay shortcut when it is online.
+// FallbackClient tries a primary APIClient, such as a hypervisor discovery proxy, then a
+// fallback. Build-tagged off WASM because it imports pkg/logging.
 package disc
 
 import (
@@ -30,9 +19,8 @@ type FallbackClient struct {
 	log      *logging.Logger
 }
 
-// NewFallbackClient returns an APIClient that tries `primary` first
-// and falls back to `fallback` whenever primary returns a non-nil
-// error. Both clients must be non-nil.
+// NewFallbackClient returns a client that uses fallback whenever primary errors. Both must
+// be non-nil.
 func NewFallbackClient(primary, fallback APIClient, log *logging.Logger) APIClient {
 	return &FallbackClient{primary: primary, fallback: fallback, log: log}
 }
@@ -55,9 +43,8 @@ func (f *FallbackClient) Entry(ctx context.Context, pk cipher.PubKey) (*Entry, e
 	return f.fallback.Entry(ctx, pk)
 }
 
-// PostEntry tries primary, falls back on error. Both clients receive
-// the entry on success — the primary's success short-circuits the
-// fallback so we don't double-write in the common case.
+// PostEntry tries primary and falls back on error. Success on primary skips the fallback to
+// avoid writing twice.
 func (f *FallbackClient) PostEntry(ctx context.Context, entry *Entry) error {
 	if err := f.primary.PostEntry(ctx, entry); err == nil {
 		return nil

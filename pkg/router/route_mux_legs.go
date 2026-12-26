@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy/preset"
 )
 
-// addLegLocked adds the record of a new last leg. Leg 0 is ready and never
-// standby. An aux leg starts not-ready, and standby when standbyNewLegs is set.
-// With standbyFillsFloor set, a leg the active set needs to reach the adaptive
-// floor is born active instead: a leg replacing a lost one waited parked for
-// the next policy tick while the group ran on its last active leg.
+// addLegLocked records a new last leg. Aux legs start not ready, standby if standbyNewLegs,
+// unless standbyFillsFloor needs them for the adaptive floor.
 func (m *routeMux) addLegLocked(id uuid.UUID) {
 	aux := len(m.legs) > 0
 	standby := aux && m.standbyNewLegs
@@ -63,19 +60,16 @@ func (m *routeMux) legAt(idx int) *muxLeg {
 	return l
 }
 
-// SetStandbyNewLegs controls whether newly-grown aux legs enter warm standby on
-// add (see the standbyNewLegs field). Called by the route group when a promoting
-// rotation engine is wired, before aux legs are appended. Idempotent.
+// SetStandbyNewLegs makes new aux legs start in warm standby. Called before aux legs are
+// appended when a promoting rotation engine is wired.
 func (m *routeMux) SetStandbyNewLegs(v bool) {
 	m.legMu.Lock()
 	m.standbyNewLegs = v
 	m.legMu.Unlock()
 }
 
-// SetStandbyFillsFloor makes new legs that the active set needs to reach the
-// adaptive floor skip standby (see addLegLocked). Only the initiator, which
-// owns the active set, sets it. An acceptor keeps every new leg standby until
-// the initiator's mirror activates it.
+// SetStandbyFillsFloor makes legs needed for the adaptive floor skip standby. Only the
+// initiator sets it, since the acceptor follows its mirror.
 func (m *routeMux) SetStandbyFillsFloor(v bool) {
 	m.legMu.Lock()
 	m.standbyFillsFloor = v
@@ -205,11 +199,8 @@ func (m *routeMux) setLegStandby(idx int, standby bool) {
 	m.signalWindow()
 }
 
-// parkAllAuxStandby marks every aux leg (index > 0) as warm standby. Used by the
-// acceptor when leg-state signaling is negotiated so its active set starts EMPTY
-// and is filled only by the initiator's mirror promotes — the acceptor must never
-// send the bulk direction across a leg the initiator hasn't activated. Leg 0 (the
-// primary) is left active.
+// parkAllAuxStandby parks every leg but 0. The acceptor uses it so it never sends bulk on
+// a leg the initiator has not activated.
 func (m *routeMux) parkAllAuxStandby() {
 	m.legMu.Lock()
 	for i := 1; i < len(m.legs); i++ {
@@ -257,12 +248,8 @@ func (m *routeMux) isLegStandby(idx int) bool {
 	return idx < len(m.legs) && m.legs[idx].standby
 }
 
-// snapshotLegs returns a stable copy of the current per-leg counters and, as a
-// side effect, samples each leg's goodput RATE (bytes/sec EWMA) over the window
-// since the previous snapshot. The byte/packet counters are point-in-time
-// atomic loads; the rate is maintained under legMu (a write lock) so concurrent
-// observers don't corrupt the per-leg sample state. Called at telemetry/UI
-// cadence (the status page's ~1s push, CLI mux-info), never on the data path.
+// snapshotLegs copies per-leg counters and samples goodput rates under the legMu write lock.
+// Called at UI cadence, never on the data path.
 func (m *routeMux) snapshotLegs() []LegStats {
 	now := time.Now().UnixNano()
 	m.legMu.Lock()
@@ -290,12 +277,8 @@ func (m *routeMux) snapshotLegs() []LegStats {
 	return out
 }
 
-// sampleGoodput updates leg c's per-direction goodput EWMAs from the sent and
-// recv byte counters observed at wall-clock now (UnixNano). Caller holds legMu
-// for writing. The first observation only seeds the baseline (no rate emitted).
-// To keep the metric stable when several observers interleave, samples closer
-// together than goodputMinSampleNano are skipped and the stored rates are left
-// unchanged.
+// sampleGoodput updates leg c's goodput EWMAs, skipping samples closer than
+// goodputMinSampleNano. Caller holds legMu for writing.
 func (m *routeMux) sampleGoodput(c *legCounters, sent, recv uint64, now int64) {
 	if c.lastRateNano == 0 {
 		c.lastRateSentBytes = sent

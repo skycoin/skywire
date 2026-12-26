@@ -9,10 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Every knob must round-trip: Format then Parse is the identity, a set is
-// readable back, and Reset restores the compiled default. This is what makes
-// the `route settings --json` map a restorable save of the whole surface —
-// bench/lib-settings.sh feeds it straight back.
+// Every knob must round-trip, so the `route settings --json` map is restorable
+// (bench/lib-settings.sh feeds it back).
 func TestEveryKnobRoundTrips(t *testing.T) {
 	t.Cleanup(Reset)
 	for _, e := range Snapshot() {
@@ -62,9 +60,8 @@ func bumpedValue(t *testing.T, k *Knob) string {
 		// The default is the empty list; any tokens differ from it.
 		return "aa,bb"
 	case KindString:
-		// A string knob's legal values are its own grammar's, so there is no
-		// generic bump: mux.shape is the only one, and "2x2" differs from its
-		// "auto" default. A second string knob lands here and says so.
+		// A string knob has its own grammar, so there is no generic bump. A new one needs its own
+		// value here.
 		require.Equal(t, "mux.shape", d.Name, "a new string knob needs its own bumped value here")
 		return "2x2"
 	}
@@ -86,9 +83,7 @@ func TestFloorsAreRefused(t *testing.T) {
 	require.Error(t, Set("no.such.knob", "1"))
 }
 
-// A per-app override applies only to that app's view; every other app and the
-// visor-wide view keep the global value. Resolution is by VIEW, so a route
-// group reads its app's value with one pointer load.
+// A per-app override applies only to that app's view. Others keep the global value.
 func TestPerAppOverrideResolution(t *testing.T) {
 	t.Cleanup(Reset)
 	require.NoError(t, Set(LegStarveRatio.Name(), "4"))
@@ -139,9 +134,8 @@ func TestHolderRefreshesOnlyOnChange(t *testing.T) {
 	require.Equal(t, RackFloor.Duration(), h.View().Duration(RackFloor))
 }
 
-// The persistence maps encode only what was explicitly SET and decode back to
-// the same live values — a knob left alone keeps following the binary's own
-// default, including one a later release changes.
+// Persistence maps hold only knobs explicitly set, so the rest keep following the binary's
+// default.
 func TestPersistenceMapEncodeDecode(t *testing.T) {
 	t.Cleanup(Reset)
 	require.Empty(t, Overrides(), "an untouched visor persists nothing")

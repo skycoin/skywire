@@ -19,15 +19,8 @@ import (
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// dialStreamEventually dials addr, retrying until the stream opens or the
-// deadline hits. A freshly-Serve'd client's discovery entry can still be
-// propagating when a peer dials it, which surfaces transiently as
-// "dmsg error 100 - entry is not found in discovery" / "dmsg error 202 -
-// cannot connect to delegated server" (the target's delegated-server set isn't
-// resolvable yet). This registration-propagation race is timing-dependent and
-// flakes the one-shot dials on slow runners (notably the macOS CI lane); the
-// reconnect path in TestSessionReconnect already polls for the same reason.
-// Fails the test if the dial never succeeds.
+// dialStreamEventually retries the dial until it succeeds or times out, because a new
+// client's discovery entry may still be propagating (errors 100 and 202).
 func dialStreamEventually(t *testing.T, ctx context.Context, c *dmsg.Client, addr dmsg.Addr) *dmsg.Stream {
 	t.Helper()
 	var stream *dmsg.Stream
@@ -360,10 +353,7 @@ func TestSessionReconnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	// Verify streams work before closing a server. Poll the initial dial, same
-	// as the reconnect dial below: clientB's discovery entry can still be
-	// propagating when clientA dials, transiently yielding "dmsg error 202 -
-	// cannot connect to delegated server" on slow runners (the macOS CI lane).
+	// Poll the first dial too, as clientB's entry may still be propagating on slow runners.
 	stream1 := dialStreamEventually(t, ctx, clientA, dmsg.Addr{PK: clientB.LocalPK(), Port: port})
 
 	conn1, err := lisB.AcceptStream()
@@ -390,9 +380,7 @@ func TestSessionReconnect(t *testing.T) {
 	err = servers[0].Close()
 	require.NoError(t, err)
 
-	// Wait for both clients to detect the dead session and reconnect
-	// via the remaining server. On slow CI runners the 2-second sleep
-	// was insufficient; polling for actual readiness is robust.
+	// Poll until both clients have reconnected through the other server, as CI runners are slow.
 	var stream2 *dmsg.Stream
 	require.Eventually(t, func() bool {
 		var dialErr error

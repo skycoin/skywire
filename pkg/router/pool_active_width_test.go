@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestActiveTunnelTargetsPoolActiveWidthByDefault pins the default that makes
-// the standby pool's packet-level half happen: a role-reporting app dials one
-// leg per tunnel, and the arbiter must still see a width to fill on the ACTIVE
-// one, while a standby or role-less group keeps its dial-time width.
+// TestActiveTunnelTargetsPoolActiveWidthByDefault checks only an active tunnel gets the pool
+// width, others keep their dial-time width.
 func TestActiveTunnelTargetsPoolActiveWidthByDefault(t *testing.T) {
 	const app = "skysocks-client-active-width-test"
 	r := newPoolTestRouter(t)

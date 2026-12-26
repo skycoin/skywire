@@ -38,30 +38,15 @@ func (r *router) rulesGC() {
 	r.sweepClosedRouteGroups()
 }
 
-// sweepClosedRouteGroups removes route-group map entries whose underlying
-// RouteGroup has already closed itself.
-//
-// Most teardowns are reaped via removeRouteGroupOfRule (the rules expire,
-// CollectGarbage returns them, the rg is popped). But a route group that
-// closes ITSELF — the keep-alive failure path (maxConsecutiveWriteFailures →
-// rg.Close), a self-heal/rotation-induced close, or a close whose rules it
-// already deleted in RouteGroup.close — leaves an orphaned entry in rgsNs/
-// rgsRaw: the rg deleted its own rules from the routing table, so
-// CollectGarbage never returns them and removeRouteGroupOfRule is never
-// invoked for that descriptor. Under sustained setup/teardown/failure churn
-// these orphaned entries accumulate without bound (each is also walked by
-// SetMuxMode / ActiveRouteStatuses / RouteGroupMuxInfoForApp, so the leak
-// also slows those scans). This additive sweep drops them; it changes no
-// routing semantics — only already-closed groups are removed.
+// sweepClosedRouteGroups removes map entries of groups that closed themselves, which GC
+// never reaps since their rules are already deleted.
 func (r *router) sweepClosedRouteGroups() {
 	r.mx.Lock()
 	defer r.mx.Unlock()
 	for desc, nrg := range r.rgsNs {
 		if nrg == nil || nrg.isClosed() {
 			delete(r.rgsNs, desc)
-			// Couple the faithful-UDP sibling's lifetime to the reliable
-			// route (#2607): when the reliable group is reaped, reap its
-			// datagram sibling too. dg.Close is independent of r.mx.
+			// Reap the datagram sibling with its reliable group (#2607). dg.Close does not need r.mx.
 			if dg := r.rgsDatagrams[desc]; dg != nil {
 				delete(r.rgsDatagrams, desc)
 				dg.Close() //nolint:errcheck,gosec // idempotent, always returns nil
@@ -88,9 +73,7 @@ func (r *router) removeRouteGroupOfRule(rule routing.Rule) {
 		WithField("rule_type", rule.Type().String()).
 		WithField("rule_keyRtID", rule.KeyRouteID())
 
-	// we need to process only consume rules, cause we don't
-	// really care about the other ones, other rules removal
-	// doesn't affect our work here
+	// Only consume rules matter here.
 	if rule.Type() != routing.RuleReverse {
 		log.Debug("Nothing to be done")
 		return

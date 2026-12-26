@@ -9,13 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDialFailBackoff covers the per-destination dial-failure backoff state
-// machine: no backoff before a failure, fast-fail with the recorded error
-// inside the window, doubling per repeat up to the cap, and a full reset on
-// success. This is the guard against a persistently unreachable destination
-// costing every periodic caller the full dial ladder (existing-session stream
-// attempts plus new-session noise handshakes) every tick — measured as a
-// wedged wasm visor pegging ~92% of a browser core for 44 minutes.
+// TestDialFailBackoff checks no backoff before a failure, fast-fail inside the window,
+// doubling to the cap and reset on success.
 func TestDialFailBackoff(t *testing.T) {
 	ce := &Client{}
 	dst := mkPK(t)

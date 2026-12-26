@@ -121,10 +121,7 @@ func TestCollector_LatencyPercentiles(t *testing.T) {
 	c := NewCollector(CollectorConfig{LatencyRingSize: 100})
 	dst, _ := cipher.GenerateKeyPair()
 
-	// Manually stuff the ring (shortcut around real timing) by calling
-	// finish() with synthesized durations. Easiest: spin through
-	// RecordRouteContext with short sleeps. Use finish directly via
-	// exported API to keep the test deterministic.
+	// Calls finish() through the exported API with short sleeps to keep the test deterministic.
 	for i := 1; i <= 100; i++ {
 		// Each attempt pretends to take (i * 1ms) by overriding start.
 		start := time.Now().Add(-time.Duration(i) * time.Millisecond)
@@ -222,10 +219,8 @@ func TestCollector_CircuitBreaker(t *testing.T) {
 	}
 }
 
-// dialErrStub is a test double that mimics router.DialError's
-// DialFailedPK() interface without importing router (which would be a
-// cycle). The collector matches DialError via an anonymous interface,
-// so anything implementing that interface is treated the same way.
+// dialErrStub mimics router.DialError's DialFailedPK() without importing router, which would
+// be a cycle. The collector matches it by interface.
 type dialErrStub struct {
 	pk  cipher.PubKey
 	msg string
@@ -235,13 +230,8 @@ func (d *dialErrStub) Error() string               { return d.msg }
 func (d *dialErrStub) DialFailedPK() cipher.PubKey { return d.pk }
 func (d *dialErrStub) Unwrap() error               { return nil }
 
-// TestCollector_CircuitBreaker_SourceUnreachable verifies that when
-// the id_reservation failure was caused by the SOURCE visor being
-// unreachable (not the destination), the destination's circuit
-// breaker is NOT tripped and the failure is reclassified as
-// source_unreachable. Regression test for the production pathology
-// where popular public visors were blocked for hours because flaky
-// source visors kept tripping their circuit breaker.
+// TestCollector_CircuitBreaker_SourceUnreachable checks that a source dial failure does not
+// trip the destination's breaker and is reclassified as source_unreachable.
 func TestCollector_CircuitBreaker_SourceUnreachable(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -269,9 +259,8 @@ func TestCollector_CircuitBreaker_SourceUnreachable(t *testing.T) {
 	}
 }
 
-// TestCollector_CircuitBreaker_DestinationUnreachable verifies the
-// opposite: when the failed dial PK matches the destination, the
-// breaker DOES trip.
+// TestCollector_CircuitBreaker_DestinationUnreachable checks that the breaker trips when the
+// failed dial PK is the destination.
 func TestCollector_CircuitBreaker_DestinationUnreachable(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -294,14 +283,8 @@ func TestCollector_CircuitBreaker_DestinationUnreachable(t *testing.T) {
 	}
 }
 
-// TestCollector_CircuitBreaker_IntermediateUnreachable verifies that
-// when the failed dial PK was an intermediate hop (neither src nor
-// dst), the destination's breaker stays closed and the
-// intermediate's own breaker accumulates instead. Regression test
-// for the disjoint-mux pathology: N parallel routes through N
-// different intermediates would accumulate dst breaker hits per bad
-// intermediate, locking out all attempts even via healthy
-// intermediates.
+// TestCollector_CircuitBreaker_IntermediateUnreachable checks that an intermediate dial
+// failure counts against that hop's breaker and leaves the destination's closed.
 func TestCollector_CircuitBreaker_IntermediateUnreachable(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -339,11 +322,8 @@ func TestCollector_CircuitBreaker_IntermediateUnreachable(t *testing.T) {
 	}
 }
 
-// TestCollector_CircuitBreaker_IntermediateBreakerNotPoisoningDst
-// asserts the asymmetry: an intermediate breaker tripping leaves the
-// dst breaker closed, so routes through OTHER intermediates can
-// still set up. Without this property the disjoint-mux fanout would
-// be useless under any rate of intermediate flakiness.
+// TestCollector_CircuitBreaker_IntermediateBreakerNotPoisoningDst checks that a tripped
+// intermediate leaves the destination usable through other intermediates.
 func TestCollector_CircuitBreaker_IntermediateBreakerNotPoisoningDst(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -371,10 +351,8 @@ func TestCollector_CircuitBreaker_IntermediateBreakerNotPoisoningDst(t *testing.
 	}
 }
 
-// TestCollector_CircuitBreakerOnlyIDReservation verifies that other
-// failure reasons do not trip the breaker — only dial-path failures
-// should, because the others are local config / rule problems that
-// waiting does not fix.
+// TestCollector_CircuitBreakerOnlyIDReservation checks that only dial-path failures trip the
+// breaker, since waiting does not fix config or rule problems.
 func TestCollector_CircuitBreakerOnlyIDReservation(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -416,19 +394,8 @@ func TestCollector_Reset(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------
-// Half-open probe accounting.
-//
-// A breaker's half-open state admits exactly ONE probe request. The
-// request that took the slot has to release it, whatever happens to
-// that request — otherwise the breaker refuses every later caller with
-// "probe in flight" until circuitMaxOpenDuration() force-resets it 30
-// minutes later. That is the live 2026-09-16 failure these tests pin:
-// an intermediate admitted as a probe via AllowIntermediate was never
-// resolved by finish(), because finish() only ever touched the
-// destination's breaker (on success) or the PK that failed to dial (on
-// failure).
-// ---------------------------------------------------------------------
+// Half-open probe accounting. A half-open breaker admits one probe, and that request must
+// release it however it ends, or every later caller is refused for 30 minutes.
 
 // dialFailure builds the id_reservation error shape finish() parses,
 // with pk as the hop that could not be dialed.
@@ -447,9 +414,8 @@ func tripBreakerVia(t *testing.T, c *Collector, srcPK, dstPK, pk cipher.PubKey) 
 	}
 }
 
-// agePastOpenWindow backdates pk's breaker so the next caller is
-// admitted as the half-open probe, without making the test sleep for
-// circuitOpenDuration() (5 minutes).
+// agePastOpenWindow backdates pk's breaker so the next caller becomes the half-open probe
+// without sleeping for circuitOpenDuration().
 func agePastOpenWindow(t *testing.T, c *Collector, pk cipher.PubKey) {
 	t.Helper()
 	c.mu.Lock()
@@ -469,10 +435,8 @@ func breakerOf(t *testing.T, c *Collector, pk cipher.PubKey) (BreakerState, bool
 	return bs, ok
 }
 
-// TestCollector_HalfOpenProbe_IntermediateClosedOnSuccess: an
-// intermediate admitted as the half-open probe must have its breaker
-// CLOSED when the request succeeds — the route that just came up ran
-// through that hop, which is the proof the probe was testing for.
+// TestCollector_HalfOpenProbe_IntermediateClosedOnSuccess checks that a probed intermediate
+// breaker closes when the request succeeds.
 func TestCollector_HalfOpenProbe_IntermediateClosedOnSuccess(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -507,13 +471,8 @@ func TestCollector_HalfOpenProbe_IntermediateClosedOnSuccess(t *testing.T) {
 	}
 }
 
-// TestCollector_HalfOpenProbe_IntermediateReleasedOnDstFailure: the
-// request that holds an intermediate's probe fails because the
-// DESTINATION could not be dialed. That says nothing about the
-// intermediate, so its probe slot must be released — breaker back to
-// open, probe_in_flight false, next caller admitted as the new probe.
-// Before the fix probeInFlight stayed true and every later route
-// through this hop was refused for 30 minutes.
+// TestCollector_HalfOpenProbe_IntermediateReleasedOnDstFailure checks that an intermediate's
+// probe is released when the destination dial fails.
 func TestCollector_HalfOpenProbe_IntermediateReleasedOnDstFailure(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -552,12 +511,8 @@ func TestCollector_HalfOpenProbe_IntermediateReleasedOnDstFailure(t *testing.T) 
 	}
 }
 
-// TestCollector_HalfOpenProbe_DestinationReleasedOnNonDialFailure:
-// same hole on the destination side. A destination probe whose request
-// dies for a non-id_reservation reason (rule generation, an invalid
-// route, another hop's breaker short-circuiting the setup) never
-// reached the dial path, so the probe must be released rather than
-// left in flight.
+// TestCollector_HalfOpenProbe_DestinationReleasedOnNonDialFailure checks that a destination
+// probe is released when the request fails before or outside the dial path.
 func TestCollector_HalfOpenProbe_DestinationReleasedOnNonDialFailure(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -599,9 +554,8 @@ func TestCollector_HalfOpenProbe_DestinationReleasedOnNonDialFailure(t *testing.
 	}
 }
 
-// TestCollector_SnapshotBreakers_OnlyNonClosed: the /stats view lists
-// exactly the breakers that are refusing traffic, so an operator can
-// see a stuck probe without correlating error strings.
+// TestCollector_SnapshotBreakers_OnlyNonClosed checks that /stats lists only breakers that
+// are refusing traffic.
 func TestCollector_SnapshotBreakers_OnlyNonClosed(t *testing.T) {
 	enableCircuitBreaker(t)
 	c := NewCollector(CollectorConfig{})
@@ -631,9 +585,8 @@ func TestCollector_SnapshotBreakers_OnlyNonClosed(t *testing.T) {
 	}
 }
 
-// enableCircuitBreaker turns setup.circuit_breaker on for one test and puts
-// the catalog back afterwards. The breaker ships OFF, so every test that
-// asserts a lockout has to ask for one.
+// enableCircuitBreaker turns setup.circuit_breaker on for one test and restores the catalog.
+// The breaker ships off, so lockout tests must ask for it.
 func enableCircuitBreaker(t *testing.T) {
 	t.Helper()
 	if err := routersettings.Set(routersettings.SetupCircuitBreaker.Name(), "true"); err != nil {
@@ -642,11 +595,8 @@ func enableCircuitBreaker(t *testing.T) {
 	t.Cleanup(routersettings.Reset)
 }
 
-// The shipped default is OFF: a destination can fail any number of times in a
-// row and still never be locked out. This is the 2026-09-18 incident — a visor
-// holding 32 live route groups to one exit was refused every further setup to
-// it because three failures the setup node blamed on that exit had tripped its
-// breaker. Counting keeps working; only the lockout is gone.
+// TestCollector_CircuitBreakerOffByDefault checks that by default a destination is never
+// locked out, while failures are still counted.
 func TestCollector_CircuitBreakerOffByDefault(t *testing.T) {
 	t.Cleanup(routersettings.Reset)
 	if routersettings.SetupCircuitBreaker.Bool() {
@@ -684,9 +634,8 @@ func TestCollector_CircuitBreakerOffByDefault(t *testing.T) {
 	}
 }
 
-// …and turning the knob back on restores exactly the old trip: the same burst
-// opens the breaker at setup.circuit_fail_threshold and the next caller is
-// refused.
+// TestCollector_CircuitBreakerKnobRestoresTrip checks that turning the setting on opens the
+// breaker at setup.circuit_fail_threshold.
 func TestCollector_CircuitBreakerKnobRestoresTrip(t *testing.T) {
 	enableCircuitBreaker(t)
 
@@ -716,10 +665,8 @@ func TestCollector_CircuitBreakerKnobRestoresTrip(t *testing.T) {
 	}
 }
 
-// wantCount converts a knob-backed threshold to the uint64 the snapshot's
-// failure counters use. setup.circuit_fail_threshold is registered with a floor
-// of 1 so the value is never negative, but the conversion needs an explicit
-// guard to be provably in range.
+// wantCount converts a setting threshold to uint64. It has a floor of 1, but the conversion
+// needs an explicit guard to be provably in range.
 func wantCount(n int) uint64 {
 	if n < 0 {
 		return 0

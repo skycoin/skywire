@@ -31,9 +31,8 @@ type SetupClient struct {
 	rpc           *rpc.Client
 	connectedNode cipher.PubKey // The setup node that successfully connected
 
-	// caps is the setup node's advertised capability list, read once per
-	// connection by Capabilities. capsRead distinguishes "not asked yet" from
-	// "asked, and the node advertises nothing" (an un-upgraded node).
+	// caps is the node's advertised capability list, read once per connection. capsRead tells
+	// "not asked yet" from a node that advertises nothing.
 	capsMu   sync.Mutex
 	caps     []string
 	capsRead bool
@@ -64,9 +63,8 @@ func (c *SetupClient) ConnectedNode() cipher.PubKey {
 	return c.connectedNode
 }
 
-// RPCClient returns the underlying net/rpc client so the source-driven
-// cascade orchestrator can issue the CascadeSign* RPCs over the same DMSG
-// connection used for the legacy DialRouteGroup path.
+// RPCClient returns the underlying net/rpc client so the cascade orchestrator can call
+// CascadeSign* over the same DMSG connection.
 func (c *SetupClient) RPCClient() *rpc.Client {
 	return c.rpc
 }
@@ -152,10 +150,8 @@ func (c *SetupClient) FetchRelayPeers(ctx context.Context) ([]cipher.PubKey, err
 	return resp.Peers, nil
 }
 
-// SignTransportQuery asks the RSN to sign a transport-query capability
-// targeting dst on behalf of src (see the RSN-oracle 2-hop route path). The
-// signed query is carried by the source to dst, which verifies it against its
-// trusted-RSN allowlist before returning its transport list.
+// SignTransportQuery asks the RSN to sign a transport query for dst on behalf of src. The
+// source carries it to dst, which checks its trusted RSNs before answering.
 func (c *SetupClient) SignTransportQuery(ctx context.Context, src, dst cipher.PubKey) (*TransportQuery, error) {
 	var resp SignTransportQueryReply
 	if err := c.call(ctx, rpcName+".SignTransportQuery",
@@ -165,14 +161,8 @@ func (c *SetupClient) SignTransportQuery(ctx context.Context, src, dst cipher.Pu
 	return resp.Query, nil
 }
 
-// Capabilities asks the setup node which request shapes it understands, and
-// caches the answer for the life of this client (one client is one connection,
-// and a node's capabilities do not change under a live connection).
-//
-// A setup node that predates the Capabilities RPC answers with net/rpc's
-// "can't find method"; that is not an error here, it is the answer — an empty
-// capability list, meaning only the original DialRouteGroup. This is what lets
-// the batched form ship without a flag on either side.
+// Capabilities returns the node's request shapes, cached for the client's life. A node that
+// lacks the RPC is not an error and yields an empty list.
 func (c *SetupClient) Capabilities(ctx context.Context) ([]string, error) {
 	c.capsMu.Lock()
 	defer c.capsMu.Unlock()
@@ -193,12 +183,8 @@ func (c *SetupClient) Capabilities(ctx context.Context) ([]string, error) {
 	return c.caps, nil
 }
 
-// DialRouteGroupBatch sets up every route in the batch in ONE request. Only
-// call it when Capabilities advertised CapBatchRouteSetup.
-//
-// A nil error does NOT mean every route installed: the reply carries a result
-// per route and partial success is the normal outcome of a batch whose members
-// leave over different intermediates.
+// DialRouteGroupBatch sets up all routes in one request, only if CapBatchRouteSetup was
+// advertised. A nil error does not mean every route installed, so check each result.
 func (c *SetupClient) DialRouteGroupBatch(ctx context.Context, batch routing.BidirectionalRouteBatch) (routing.BidirectionalRouteBatchReply, error) {
 	var resp routing.BidirectionalRouteBatchReply
 	err := c.call(ctx, rpcName+".DialRouteGroupBatch", &batch, &resp)

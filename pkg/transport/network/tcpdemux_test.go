@@ -12,11 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network/handshake"
 )
 
-// TestTCPDemux_RoutesByPrefix validates the TCP demux against real connections: a
-// connection beginning with an HTTP/1 request line (a WebSocket upgrade) is routed
-// to the WS listener, and a connection beginning with raw non-HTTP bytes (a
-// skywire stcpr handshake) is routed to the stcpr listener — and the peeked bytes
-// are replayed so each protocol reads from the start.
+// TestTCPDemux_RoutesByPrefix checks that HTTP goes to WS and other bytes to stcpr, with the
+// peeked bytes replayed.
 func TestTCPDemux_RoutesByPrefix(t *testing.T) {
 	master, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

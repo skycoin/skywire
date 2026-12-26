@@ -1,8 +1,4 @@
-// router_dial_disjoint_test.go: unit tests for the disjoint-mux
-// helpers added 2026-05-20. The mux-loop accumulator + the
-// fetchBestRoutes post-filter both depend on these primitives;
-// keeping them coverable in isolation lets the integration tests
-// stay focused on dialer-level behavior.
+// Unit tests for the disjoint-mux helpers behind the mux loop and fetchBestRoutes filter.
 package router
 
 import (
@@ -154,9 +150,7 @@ func TestPickDisjointPath_ReverseAlsoFiltered(t *testing.T) {
 	midR := mustPK(t)
 	dst := mustPK(t)
 
-	// Asymmetric path: forward via midF, reverse via midR.
-	// If midR is excluded, the pair must be rejected even though
-	// forward is clean.
+	// Forward via midF, reverse via midR. Excluding midR must reject the pair.
 	fwd := [][]routing.Hop{
 		{hop(src, midF), hop(midF, dst)},
 	}
@@ -233,9 +227,7 @@ func TestPathLatencyScore_KnownAndUnknown(t *testing.T) {
 		t.Errorf("known-only: want 80.0, got %.1f", score)
 	}
 
-	// One hop unknown (latency 0): unknown penalty applied.
-	// Penalty constant (1000ms) ensures known-good paths outrank
-	// any path with an unknown hop unless the known path is also slow.
+	// One unknown hop (latency 0) gets a 1000ms penalty so known-good paths outrank it.
 	lat2 := map[uuid.UUID]float64{h1.TpID: 50}
 	score2 := pathLatencyScore([]routing.Hop{h1, h2}, func(id uuid.UUID) float64 { return lat2[id] }, nil, nil)
 	if score2 != 1050.0 {
@@ -249,10 +241,7 @@ func TestPickDisjointPath_LatencyRanking(t *testing.T) {
 	midSlow := mustPK(t)
 	dst := mustPK(t)
 
-	// Two acceptable candidates (no exclude). First is via the slow
-	// intermediate, second is via the fast one. Pre-latency-rank
-	// behavior would return the first. New behavior should return
-	// the SECOND (lower total latency).
+	// Both pass the filter, the slow one first. Latency rank must pick the second.
 	hSlow := hop(src, midSlow)
 	hSlowToDst := hop(midSlow, dst)
 	hFast := hop(src, midFast)
@@ -290,9 +279,7 @@ func TestPickDisjointPath_LatencyRanking(t *testing.T) {
 }
 
 func TestPickDisjointPath_LatencyRankingWithExclude(t *testing.T) {
-	// Three candidates: [excluded, slow-but-acceptable, fast-but-acceptable].
-	// Ranker must skip the excluded one AND prefer fast over slow
-	// among the remaining acceptable candidates.
+	// The ranker must skip the excluded candidate and prefer fast over slow.
 	src := mustPK(t)
 	midBad := mustPK(t)
 	midSlow := mustPK(t)
@@ -329,9 +316,7 @@ func TestPickDisjointPath_LatencyRankingWithExclude(t *testing.T) {
 }
 
 func TestPickDisjointPath_NoLatencyRankerLegacyBehavior(t *testing.T) {
-	// When latencyFor is nil AND exclude is non-empty, the function
-	// should return the first acceptable candidate — preserving the
-	// pre-latency-rank semantics for callers that don't opt in.
+	// With nil latencyFor, the first acceptable candidate is returned.
 	src := mustPK(t)
 	mid1 := mustPK(t)
 	mid2 := mustPK(t)
@@ -346,9 +331,7 @@ func TestPickDisjointPath_NoLatencyRankerLegacyBehavior(t *testing.T) {
 		{hop(dst, mid2), hop(mid2, src)},
 	}
 
-	// Non-empty exclude (just to make the function iterate), but no
-	// ranker. Result should be the first-after-exclude — here, mid1
-	// is not excluded so [0] passes.
+	// The exclude set only makes the function iterate. mid1 is not in it, so [0] passes.
 	f, _, ok := pickDisjointPath(fwd, rev, []cipher.PubKey{mustPK(t)}, nil, nil, nil)
 	if !ok {
 		t.Fatal("expected ok=true")
@@ -359,13 +342,8 @@ func TestPickDisjointPath_NoLatencyRankerLegacyBehavior(t *testing.T) {
 }
 
 func TestPickDisjointPath_AsymmetricForwardReverse(t *testing.T) {
-	// Forward and reverse should be ranked INDEPENDENTLY. Constructed
-	// case: fwd[0] is slow, fwd[1] is fast; rev[0] is fast, rev[1] is
-	// slow. Pre-unpair behavior would have paired (fwd[i], rev[i]) and
-	// picked whichever index minimized the SUM — here either pair has
-	// the same sum (slow+fast), so paired-by-index would have returned
-	// the first one. Post-unpair: picks fwd[1] AND rev[0], which is
-	// the strictly-better choice (fast in both directions).
+	// Directions are ranked independently, so pick fwd[1] and rev[0] even though index-paired
+	// sums tie.
 	src := mustPK(t)
 	midFastFwd := mustPK(t)
 	midSlowFwd := mustPK(t)
@@ -411,11 +389,7 @@ func TestPickDisjointPath_AsymmetricForwardReverse(t *testing.T) {
 }
 
 func TestPickDisjointPath_AsymmetricExcludeIntersection(t *testing.T) {
-	// Exclude check applies per-direction. If midX is excluded:
-	//   - any forward path passing through midX is rejected
-	//   - any reverse path passing through midX is rejected independently
-	// So a path pair where forward[i] is acceptable but every reverse[j]
-	// touches the exclude set should yield ok=false.
+	// Exclude applies per direction, so if every reverse path touches it, ok is false.
 	src := mustPK(t)
 	mid := mustPK(t)
 	dst := mustPK(t)
@@ -436,10 +410,8 @@ func TestPickDisjointPath_AsymmetricExcludeIntersection(t *testing.T) {
 	}
 }
 
-// TestTransportTypeCostBiasesRanking pins that the per-type throughput penalty
-// makes an equal-RTT path over a slow transport (webrtc) score WORSE than one
-// over a fast transport (stcpr) — so disjoint mux legs stop piling onto the few
-// webrtc-only intermediates when a fast alternative exists.
+// TestTransportTypeCostBiasesRanking checks a slow type (webrtc) scores worse than stcpr at
+// equal RTT.
 func TestTransportTypeCostBiasesRanking(t *testing.T) {
 	// stcpr is free; webrtc carries a throughput penalty.
 	if transportTypeCostMs("stcpr") != 0 {
@@ -472,10 +444,8 @@ func TestTransportTypeCostBiasesRanking(t *testing.T) {
 	}
 }
 
-// TestTransportCostMsMeasuredOverridesType pins phase 3: a MEASURED throughput
-// decides the cost regardless of transport type — a measured-fast webrtc scores
-// 0 (kept), a measured-slow stcpr scores worst (avoided), and with no
-// measurement the type prior applies.
+// TestTransportCostMsMeasuredOverridesType checks measured throughput decides cost whatever
+// the type, with the type prior otherwise.
 func TestTransportCostMsMeasuredOverridesType(t *testing.T) {
 	// No measurement → type prior.
 	if transportCostMs("stcpr", 0) != transportTypeCostMs("stcpr") {
@@ -504,11 +474,8 @@ func hopVia(tpID uuid.UUID, from, to cipher.PubKey) routing.Hop {
 	return routing.Hop{TpID: tpID, From: from, To: to}
 }
 
-// TestFilterDisjointFirstHop is the core of the multi-tunnel diversify fix:
-// N tunnels to one exit must each request a first-hop transport a sibling
-// tunnel does not already hold. The route-finder ignores ExcludeTransportIDs,
-// so filterDisjointFirstHop is what actually drops the shared-first-hop
-// candidates from the finder response.
+// TestFilterDisjointFirstHop checks candidates sharing a sibling's first hop are dropped,
+// since the finder ignores ExcludeTransportIDs.
 func TestFilterDisjointFirstHop(t *testing.T) {
 	src := mustPK(t)
 	mid := mustPK(t)
@@ -544,10 +511,8 @@ func TestFilterDisjointFirstHop(t *testing.T) {
 	})
 
 	t.Run("all shared -> empty (caller falls back)", func(t *testing.T) {
-		// N tunnels, one direct transport: every finder candidate leaves over
-		// the same shared first hop. The filter returns empty so the dialer
-		// can try local-calc / concede to a shared path rather than pretending
-		// disjointness exists.
+		// Every candidate shares the one first hop, so the filter returns empty for the dialer to
+		// concede.
 		in := [][]routing.Hop{directShared, directShared}
 		got := filterDisjointFirstHop(in, []uuid.UUID{shared})
 		if len(got) != 0 {

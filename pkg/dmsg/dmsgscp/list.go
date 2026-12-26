@@ -201,9 +201,8 @@ func entryTop(pattern, p string, recursive bool) (string, bool) {
 	return top, top == pattern || patternShows(pattern, top)
 }
 
-// List asks the host what a path or pattern names, with all that is in the
-// folders when recursive. A host that does not know the request gives
-// ErrPeerTooOld.
+// List asks the host what a path or pattern names, including folder contents when recursive.
+// An older host gives ErrPeerTooOld.
 func (c *Client) List(pattern string, recursive bool) ([]Entry, error) {
 	if c.conn == nil {
 		return nil, errClientClosed

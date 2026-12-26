@@ -22,12 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// A route between two visors with a transport between them needs no setup
-// node. The source reserves its own route IDs, asks the destination for its
-// two over the destination's setup port, and installs the destination's edge
-// rules there itself. The destination accepts that only from a peer it has a
-// transport with, only for a route from that peer to itself over such a
-// transport, and nothing that would make it a transit hop.
+// A one-hop route needs no setup node. The destination accepts edge rules only from a
+// transport peer, for a route from that peer to itself, never as transit.
 
 // maxDirectSetupIDs bounds the route IDs one direct setup may reserve; a
 // one-hop route needs two on each side.
@@ -222,9 +218,8 @@ func (r *router) dialRouteGroup(ctx context.Context, log *logging.Logger, req ro
 	return r.conf.RouteGroupDialer.Dial(ctx, log, r.dmsgC, r.setupNodesOrdered(), req)
 }
 
-// setupDirect builds a one-hop route with its destination, as a setup node
-// would: two route IDs from each side, the rules from GenerateRules, and the
-// destination's edge installed on it. It returns this visor's edge.
+// setupDirect builds a one-hop route, installs the destination's edge there and returns this
+// visor's edge.
 func (r *router) setupDirect(ctx context.Context, dmsgC *dmsg.Client, req routing.BidirectionalRoute) (routing.EdgeRules, error) {
 	if err := req.Check(); err != nil {
 		return routing.EdgeRules{}, err

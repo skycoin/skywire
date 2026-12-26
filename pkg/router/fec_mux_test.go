@@ -7,10 +7,8 @@ import (
 	"testing"
 )
 
-// TestFECMuxRoundTripReconstruct: the core mechanism. A block of K data frames
-// is striped; the receiver gets K-1 data frames (one "stuck on a slow leg") plus
-// one repair frame that arrived on a fast leg. The missing frame must be
-// reconstructed byte-identical — the frontier need never wait for the slow leg.
+// TestFECMuxRoundTripReconstruct checks that K-1 data frames plus one repair rebuild the
+// missing frame byte for byte.
 func TestFECMuxRoundTripReconstruct(t *testing.T) {
 	const k, r = 8, 2
 	st := newFECStriper(k, r)
@@ -57,10 +55,8 @@ func TestFECMuxRoundTripReconstruct(t *testing.T) {
 	}
 }
 
-// TestFECMuxUpToRErasures: any combination of up to R missing DATA frames is
-// recoverable once R repair frames are present; R+1 missing with only R repair
-// is not (MDS boundary). Also exercises variable-length payloads through the
-// length-prefixed symbol format.
+// TestFECMuxUpToRErasures checks up to R missing data frames recover and R+1 do not, with
+// variable-length payloads.
 func TestFECMuxUpToRErasures(t *testing.T) {
 	const k, r = 6, 3
 	st := newFECStriper(k, r)
@@ -101,12 +97,8 @@ func TestFECMuxUpToRErasures(t *testing.T) {
 		}
 	}
 
-	// Multi-erasure on ONE reassembler: every dropped sibling must reconstruct
-	// INDEPENDENTLY and correctly from the same block. Reconstruct deliberately
-	// does NOT cache decoded siblings back as present (that stranded uncached
-	// siblings and corrupted the block via Decode's in-place mutation — the
-	// multi-erasure bug the end-to-end test exposed), so a second Reconstruct on
-	// the same block re-decodes from the pristine received symbols and succeeds.
+	// Every dropped sibling must rebuild independently from one reassembler, so a second
+	// Reconstruct must still work.
 	reMulti := newFECReassembler(k, r)
 	for seq := range k {
 		if !drop[seq] {
@@ -163,17 +155,8 @@ func (l *legModel) enqueue() float64 {
 	return float64(l.queued) * l.perFrameTime
 }
 
-// TestFECMuxHoLRemoval is the throughput proof. It models a heterogeneous leg set
-// (fast legs + one slow leg) delivering ONE FEC block, and computes the time at
-// which the reorder frontier can deliver all K data frames in three regimes:
-//
-//	single    — all K frames sent sequentially on ONE fast leg (single-route baseline)
-//	mux/noFEC — K frames striped across all legs; frontier needs EVERY data frame,
-//	            so it is HoL-capped at the slow leg's arrival (the wall)
-//	mux/FEC   — K data + R repair; frontier needs any K of K+R symbols, so it
-//	            completes at the K-th earliest arrival (fast-leg bound)
-//
-// It asserts mux/FEC < mux/noFEC (removes HoL) AND mux/FEC < single (aggregates).
+// TestFECMuxHoLRemoval models one block and checks mux with FEC finishes before both mux
+// without it and a single fast leg.
 func TestFECMuxHoLRemoval(t *testing.T) {
 	const (
 		k, r     = 8, 2

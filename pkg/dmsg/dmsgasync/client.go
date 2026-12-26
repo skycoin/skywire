@@ -134,9 +134,8 @@ func DepositAny(ctx context.Context, dial Dialer, rec Record, port uint16, ref s
 // on the host for a later fetch.
 type Handler func(Message) error
 
-// Fetch takes what waits for the dialer on host for ports, hands each message
-// to handle and acks the ones it took. It repeats while the host has more and
-// reports how many were handled.
+// Fetch passes the dialer's waiting messages on host for ports to handle, acks those taken,
+// repeats while more wait and returns the count handled.
 func Fetch(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16, handle Handler) (int, error) {
 	total, after := 0, ""
 	for {
@@ -150,9 +149,8 @@ func Fetch(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16,
 	}
 }
 
-// List returns one batch of what waits for the dialer on host for ports,
-// oldest first, without removing it, and whether more wait. Ack removes what
-// the caller took.
+// List returns one batch of the dialer's waiting messages, oldest first, and whether more
+// wait. It removes nothing, so call Ack.
 func List(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16) ([]Message, bool, error) {
 	return listAfter(ctx, dial, host, ports, "")
 }

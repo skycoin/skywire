@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestTopUpBelowTargetRetriesOneLeg pins the periodic retry behind self-heal:
-// an active group short of its target dials exactly one replacement per call,
-// never while a heal is already dialing, and not at all once it is at target.
+// TestTopUpBelowTargetRetriesOneLeg checks a short group dials one replacement per call,
+// none while a heal runs or at target.
 func TestTopUpBelowTargetRetriesOneLeg(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()

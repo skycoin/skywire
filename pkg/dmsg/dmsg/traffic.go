@@ -50,9 +50,7 @@ type PortTraffic struct {
 	Out     uint64
 }
 
-// CountTraffic starts counting the streams this client accepts on each of its
-// listening ports, and the bytes they carry. For services, which serve every
-// API and feed on a port of their own.
+// CountTraffic counts accepted streams and bytes per listening port, for services.
 func (ce *Client) CountTraffic() { ce.traffic.on.Store(true) }
 
 // Traffic returns the per-port totals since CountTraffic, by port.

@@ -2,21 +2,8 @@
 
 // Package dmsg pkg/dmsg/dmsg/serve_unified_quic_wt.go c1-net-dmsg
 //
-// ServeUnifiedQUIC serves BOTH dmsg-over-QUIC and dmsg-over-WebTransport on ONE
-// UDP socket, ALPN-demuxed on a shared quic.Transport. This is what makes
-// WebTransport DEFAULT-ON for a dmsg server at zero extra port cost — reachable
-// wherever dmsg-over-QUIC already is (same UDP port) — instead of requiring a
-// separately-bound WTAddress. It mirrors how WS cmuxes the TCP port and how the
-// visor's WT shares its unified transport_port QUIC socket.
-//
-// A quic.Transport permits exactly ONE listener (transport.go: t.server != nil →
-// errListenerAlreadySet), so dmsg-QUIC and WT CANNOT each call Listen*/ListenEarly
-// on it — that was the original bug (the WT ListenEarly always failed with
-// "already listening", so no server ever advertised WT). Instead we take a SINGLE
-// ListenEarly whose tls.Config.GetConfigForClient returns the dmsg identity cert
-// (skywire ALPN, mutual-TLS PK binding) or the WebTransport cert ("h3", no client
-// cert — browsers present none) depending on the ClientHello's offered ALPNs; the
-// accept loop then dispatches each connection by its negotiated ALPN.
+// Serves dmsg-over-QUIC and WebTransport on one UDP socket, demuxed by ALPN, since a
+// quic.Transport allows only one listener.
 package dmsg
 
 import (
@@ -35,12 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyquic"
 )
 
-// ServeUnifiedQUIC serves dmsg-over-QUIC and (when advertisedWTURL is non-empty)
-// dmsg-over-WebTransport on the same udpConn via ONE ALPN-demuxing listener:
-// skywire's QUIC ALPN → native dmsg QUIC sessions (handleQUICConn); "h3" →
-// WebTransport (handleWTSession). WT setup is best-effort — a cert/build failure
-// logs and the server keeps serving QUIC. advertisedWTURL empty makes this behave
-// exactly like ServeQUIC (QUIC only).
+// ServeUnifiedQUIC serves QUIC and, if advertisedWTURL is set, WT on udpConn. WT setup is
+// best effort.
 func (s *Server) ServeUnifiedQUIC(udpConn net.PacketConn, advertisedUDPAddr, advertisedWTURL string) error {
 	identCert, err := skyquic.NewCertificate(s.pk, s.sk)
 	if err != nil {
@@ -65,10 +48,7 @@ func (s *Server) ServeUnifiedQUIC(udpConn net.PacketConn, advertisedUDPAddr, adv
 		KeepAlivePeriod:                25 * time.Second,
 	}
 
-	// Try to co-host WebTransport on the SAME listener, ALPN-demuxed. Because a
-	// quic.Transport allows only one listener, dmsg-QUIC and WT share a single
-	// ListenEarly: GetConfigForClient picks the identity cert (skywire ALPN) or the
-	// WT cert ("h3") per handshake. Best-effort: on WT setup failure, serve QUIC only.
+	// Add WT on the same listener by picking the cert per ALPN. If setup fails, serve QUIC only.
 	tlsConf := identTLS
 	var wtSrv *webtransport.Server
 	var wtCert *skyquic.RotatingWebTransportCert
@@ -97,10 +77,8 @@ func (s *Server) ServeUnifiedQUIC(udpConn net.PacketConn, advertisedUDPAddr, adv
 		}
 	}
 
-	// Regular Listen (not ListenEarly): Accept returns fully-handshaken connections,
-	// so NegotiatedProtocol is set for the ALPN dispatch below and dmsg-QUIC's
-	// mutual-TLS handshake completes normally. WebTransport rides 1-RTT here (no
-	// 0-RTT) via ServeQUICConn, which is fine for a dmsg server.
+	// Use Listen, not ListenEarly, so Accept returns handshaken connections with the ALPN set
+	// and mutual TLS completes.
 	lis, err := tr.Listen(tlsConf, quicConf)
 	if err != nil {
 		return fmt.Errorf("dmsg-quic: listen: %w", err)
@@ -137,10 +115,8 @@ func (s *Server) ServeUnifiedQUIC(udpConn net.PacketConn, advertisedUDPAddr, adv
 	}
 }
 
-// buildWTServer constructs the WebTransport (HTTP/3) server and the rotating
-// certificate whose hash (serverCertificateHashes) is advertised for it. It does NOT listen — the
-// caller feeds it "h3"-ALPN connections demuxed off the shared QUIC listener via
-// ServeQUICConn. Returns an error only on cert generation failure.
+// buildWTServer builds the WT server and rotating cert without listening. The caller feeds
+// it "h3" connections via ServeQUICConn.
 func (s *Server) buildWTServer() (*webtransport.Server, *skyquic.RotatingWebTransportCert, error) {
 	wtCert, err := skyquic.NewRotatingWebTransportCert()
 	if err != nil {

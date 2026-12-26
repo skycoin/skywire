@@ -17,9 +17,8 @@ func (jsonCodec) Unmarshal(b []byte, v any) error         { return stdjson.Unmar
 func (jsonCodec) NewDecoder(r io.Reader) *stdjson.Decoder { return stdjson.NewDecoder(r) }
 func (jsonCodec) NewEncoder(w io.Writer) *stdjson.Encoder { return stdjson.NewEncoder(w) }
 
-// signedPayload is the byte form of v that an Entry signature covers. It does
-// not escape <, > and &, so it matches the jsoniter.ConfigFastest bytes that
-// Go builds signed before they moved to encoding/json.
+// signedPayload is the bytes an Entry signature covers. It does not escape <, > and &, to
+// match what older builds signed with jsoniter.ConfigFastest.
 func signedPayload(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := stdjson.NewEncoder(&buf)

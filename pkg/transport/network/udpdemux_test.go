@@ -76,10 +76,8 @@ func TestUDPDemux_RoutesBySignature(t *testing.T) {
 
 	srvAddr := srv.LocalAddr()
 
-	// Send one packet of each protocol from distinct source ports (so the
-	// per-source pinning keys don't collide). UDP writes are non-blocking and the
-	// demux's per-conn queue is buffered, so a synchronous send-then-read works:
-	// the demux read loop drains the wire and routes into the protocol's queue.
+	// Send from distinct source ports so pinning keys do not collide. The queues are buffered, so
+	// send-then-read works.
 	send := func(pkt []byte) {
 		c, err := net.ListenPacket("udp", "127.0.0.1:0")
 		if err != nil {

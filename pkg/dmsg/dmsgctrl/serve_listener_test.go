@@ -93,9 +93,7 @@ func TestServeListener_FullChannelDropsControl(t *testing.T) {
 		t.Fatal("timed out waiting for first control")
 	}
 
-	// Dial a second connection — this should be dropped since the channel is
-	// still full (we already consumed the first, but let's fill it again).
-	// First, fill the channel again by dialing one more.
+	// Fill the channel again, so that a further connection is dropped.
 	conn2, err := net.Dial("tcp", l.Addr().String())
 	require.NoError(t, err)
 

@@ -19,18 +19,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyquic"
 )
 
-// TestWebTransportSession exercises the full dmsg-over-WebTransport path end to
-// end: a server that listens ONLY over WebTransport (no TCP/QUIC/WS), two
-// clients that dial it over WT (PreferWT) verifying the server's self-signed
-// cert by pinned hash, and a stream bridged between them through the server.
-// This proves the Noise handshake + yamux mux + server bridge all run unchanged
-// over a single WebTransport bidirectional stream — i.e. WT is a drop-in
-// transport, and the cert-hash pinning (the browser serverCertificateHashes
-// model) authenticates the server with no CA.
-//
-// The server's discovery entry carries an empty TCP Address and only an
-// AddressWT + CertHashWT, so there is no TCP fallback: a client reaching a
-// session here MUST have done so over WebTransport.
+// TestWebTransportSession runs dmsg over WebTransport end to end with a WT-only server, so
+// there is no TCP fallback.
 func TestWebTransportSession(t *testing.T) {
 	dc := disc.NewMock(0)
 	const maxSessions = 10
@@ -56,10 +46,7 @@ func TestWebTransportSession(t *testing.T) {
 	chSrv := make(chan error, 1)
 	go func() { chSrv <- srv.ServeWebTransport(udpConn, wtURL, cert) }()
 
-	// Manually publish the server's discovery entry advertising only the WT
-	// endpoint + cert hash (empty Address ⇒ no TCP fallback). ServeWebTransport
-	// does not run the self-registration loop (that lives in Serve), so we post
-	// it here.
+	// Post a WT-only entry by hand, since ServeWebTransport does not self-register.
 	srvEntry := disc.NewServerEntry(pkSrv, 0, "", maxSessions)
 	srvEntry.Server.AddressWT = wtURL
 	srvEntry.Server.CertHashWT = hex.EncodeToString(certHash[:])
@@ -122,10 +109,8 @@ func TestWebTransportSession(t *testing.T) {
 	require.NoError(t, srv.Close())
 }
 
-// TestWebTransportCertHashMismatch verifies that a client which pins the WRONG
-// cert hash is rejected at the TLS layer — the server-authentication guarantee
-// that lets a browser safely dial a CA-free self-signed dmsg WebTransport
-// endpoint.
+// TestWebTransportCertHashMismatch checks that a client pinning the wrong cert hash is
+// rejected by TLS.
 func TestWebTransportCertHashMismatch(t *testing.T) {
 	dc := disc.NewMock(0)
 	const maxSessions = 10

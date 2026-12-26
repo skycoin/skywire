@@ -1,9 +1,5 @@
-// Package setup pkg/transport/setup/setup_test.go unit tests for the transport-setup RPC
-// gateway and listener. The gateway delegates to a *transport.Manager; the
-// success paths (saving/listing/removing real transports) require a live
-// transport network and are exercised by the integration suite. Here we
-// cover the no-network branches: the unknown-network/not-found error paths,
-// the empty listing, and the listener's connect-failure path.
+// Package setup unit tests of the gateway's no-network branches and listener. Success paths
+// are left to the integration suite.
 package setup
 
 import (
@@ -61,10 +57,8 @@ func TestTransportGateway_RemoveTransport_NotFound(t *testing.T) {
 func TestTransportGateway_RemoveTransport_IncorrectType(t *testing.T) {
 	gw, tm := newTestGateway(t)
 
-	// A user-labeled transport must NOT be removable via the setup RPC — this
-	// is the security control that stops a setup node deleting transports a
-	// local operator created manually. ErrIncorrectType is returned before any
-	// deletion happens.
+	// A setup node must not remove user-labeled transports, so ErrIncorrectType returns before
+	// any deletion.
 	id := uuid.New()
 	mt := transport.NewManagedTransportForTest(nil)
 	mt.Entry = transport.Entry{ID: id, Label: transport.LabelUser}

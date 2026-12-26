@@ -9,15 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestRelaySlotCap covers the always-on relay's stream-capacity bound:
-// tryAcquireRelaySlot admits up to maxRelayedStreams concurrent slots and
-// refuses beyond that, releaseRelaySlot frees a slot for reuse, and an
-// unconfigured cap (client entities) refuses to relay at all.
-//
-// Each acquire uses a DISTINCT peer, because the global budget is also shared
-// per-peer now (relayPeerShareDivisor): one peer filling the whole cap is the
-// starvation this test would otherwise be asserting is fine. The per-peer
-// half is covered in relay_share_test.go.
+// TestRelaySlotCap checks the global slot cap, release and refusal when unconfigured. Each
+// acquire uses a distinct peer (see relay_share_test.go).
 func TestRelaySlotCap(t *testing.T) {
 	peer := func() cipher.PubKey { pk, _ := cipher.GenerateKeyPair(); return pk }
 

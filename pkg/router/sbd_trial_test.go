@@ -1,10 +1,6 @@
 // Package router pkg/router/sbd_trial_test.go c2-net-routing
 //
-// Coverage for the goodput arbitration of a shared-bottleneck park. The live
-// case this pins: two legs over distinct intermediates and distinct first hops
-// that the detector ruled co-bottlenecked, costing 50 MB downloads 9.30 MB/s
-// (x1.13 paired) → 6.80 MB/s (x0.86) when the park landed. Goodput says the
-// ruling was wrong; the trial is what lets the code say so too.
+// Tests that a shared-bottleneck park is judged by goodput.
 package router
 
 import (
@@ -17,9 +13,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// sbdTrialRig is a two-leg group whose legs share a delay-variation signature —
-// so the detector parks leg 1 on the first ruling — with the trial window pulled
-// to a nanosecond so the verdict is ripe on the next tick without a sleep.
+// sbdTrialRig is a two-leg group that parks leg 1 at once, with a 1 ns trial window.
 func sbdTrialRig(t *testing.T) (*RouteGroup, []uuid.UUID) {
 	t.Helper()
 	rg, mts, _ := createMuxRouteGroup(t, 2)
@@ -55,9 +49,7 @@ func deltas(ids []uuid.UUID, vals ...uint64) map[uuid.UUID]uint64 {
 	return out
 }
 
-// sbdDemoteOn turns shared-bottleneck DEMOTION on for the duration of one test.
-// It is OFF by default (sbdDemoteDefault), so every test about what a park DOES
-// has to ask for it; the tests about what a ruling does without it must not.
+// sbdDemoteOn enables demotion for one test, since it is off by default (sbdDemoteDefault).
 func sbdDemoteOn(t *testing.T) {
 	t.Helper()
 	prev := SBDDemote()
@@ -65,11 +57,8 @@ func sbdDemoteOn(t *testing.T) {
 	t.Cleanup(func() { SetSBDDemote(prev) })
 }
 
-// creditSendPath makes the group's SEND path look like it delivered vals[i]
-// SACK-acknowledged bytes on leg i over the tick about to run — the quantity
-// sbdSendDeltas differences and every shared-bottleneck decision is weighed
-// against. It rewrites the previous reading too, so one call is a complete tick
-// however many came before it.
+// creditSendPath makes leg i appear to have had vals[i] bytes SACK-acked this tick, as
+// sbdSendDeltas reads.
 func creditSendPath(rg *RouteGroup, ids []uuid.UUID, vals ...uint64) {
 	rb := rg.mux.retxBuf
 	if rb == nil {
@@ -99,18 +88,8 @@ func creditSendPath(rg *RouteGroup, ids []uuid.UUID, vals ...uint64) {
 	}
 }
 
-// ripenSBDTrials back-dates every trial opened by an EARLIER tick so this one
-// reads its verdict, whatever the clock's resolution is.
-//
-// evaluateSBDTrials holds a trial until now.Sub(tr.at) >= SBDTrialWindow, and a
-// rig that wants the verdict on the next tick sets that window to 1 ns. Two
-// time.Now() readings inside one tick are only guaranteed to differ where the
-// monotonic clock ticks finer than the work between them: Go reads it on Windows
-// from KUSER_SHARED_DATA at the timer-interrupt period (~0.5-15.6 ms), so the
-// difference was 0, no trial was ever ripe, and every case here that turns on a
-// verdict failed on the windows lane while passing on linux and darwin. A trial
-// opened by THIS tick is unaffected — evaluateSBDTrials runs at the top of
-// enforceBottleneckGroups, before the ruling that opens one.
+// ripenSBDTrials back-dates open trials, since coarse Windows clocks leave a 1 ns window
+// never ripe.
 func ripenSBDTrials(rg *RouteGroup) {
 	rg.sbdTrialMu.Lock()
 	defer rg.sbdTrialMu.Unlock()
@@ -128,12 +107,8 @@ func sbdTick(rg *RouteGroup, ids []uuid.UUID, vals ...uint64) {
 	rg.enforceBottleneckGroups(deltas(ids, vals...))
 }
 
-// TestSBDParkTrialUndoneWhenGoodputDrops is the live regression: the park stands
-// only as long as the group keeps delivering. Here the two legs were carrying
-// independent capacity, so parking one costs the group a third of its aggregate
-// rate (the measured 9.30 → 6.80 MB/s, in the same proportion) — the trial fails,
-// the leg is unparked inside the trial window, and the pair is exempt from
-// further shared-bottleneck rulings for the backoff window.
+// TestSBDParkTrialUndoneWhenGoodputDrops checks a park that costs goodput is undone and the
+// pair exempted.
 func TestSBDParkTrialUndoneWhenGoodputDrops(t *testing.T) {
 	rg, ids := sbdTrialRig(t)
 
@@ -159,9 +134,7 @@ func TestSBDParkTrialUndoneWhenGoodputDrops(t *testing.T) {
 	require.Equal(t, 2*sbdBackoffDefault, rg.noteSBDIndependent(ids[0], ids[1]), "a repeat failure doubles the exemption")
 }
 
-// TestSBDParkStandsWhenGoodputHolds is the other half: when the legs really were
-// one pipe, parking the redundant one costs the group nothing, so the trial ends
-// quietly and the park stays — the detector keeps everything it was worth.
+// TestSBDParkStandsWhenGoodputHolds checks a park that costs nothing stays.
 func TestSBDParkStandsWhenGoodputHolds(t *testing.T) {
 	rg, ids := sbdTrialRig(t)
 
@@ -182,9 +155,8 @@ func TestSBDParkStandsWhenGoodputHolds(t *testing.T) {
 	require.False(t, sbdTrialFailed(0, 0, SBDTrialLoss()), "an idle trial cannot fail")
 }
 
-// TestSBDTrialKnobs: the three terms of the trial are live route settings whose
-// defaults are the constants the package compiled with, and each refuses a value
-// that would make the trial meaningless.
+// TestSBDTrialKnobs checks the trial settings are live, default to the constants and refuse
+// meaningless values.
 func TestSBDTrialKnobs(t *testing.T) {
 	require.Equal(t, sbdTrialWindowDefault, SBDTrialWindow())
 	require.Equal(t, sbdTrialLossDefault, SBDTrialLoss())
@@ -209,13 +181,8 @@ func TestSBDTrialKnobs(t *testing.T) {
 	require.False(t, SetSBDBackoff(-time.Second), "non-positive is refused")
 }
 
-// TestSBDNoParkWithoutTrafficToRuleOn is the live regression for the idle park:
-// on mux-legs-2 the detector parked at 01:06:30.615 and re-parked at 01:06:35.615
-// with the group carrying nothing, and because a trial cannot fail against a
-// pre-park rate of zero the park was permanent — all 15 rows that followed ran
-// single-leg, 50 MB at x0.81 and 10 MB at x0.68 where the same route pair with
-// parking off gave x1.13. No traffic, no ruling: below the evidence floor the
-// demotion is withheld, and the same group carrying real bytes still parks.
+// TestSBDNoParkWithoutTrafficToRuleOn checks an idle group is not parked, since that trial
+// could never fail.
 func TestSBDNoParkWithoutTrafficToRuleOn(t *testing.T) {
 	rg, ids := sbdTrialRig(t)
 
@@ -244,12 +211,8 @@ func TestSBDNoParkWithoutTrafficToRuleOn(t *testing.T) {
 	require.Equal(t, 1, countEvents(rg, MuxEventLegParked))
 }
 
-// TestSBDRefutedParkIsRememberedAfterMirroredPromote is the second half of the
-// live defect: the peer mirrors a promote of its own right after a park, so by
-// the time the verdict came in the leg was no longer standby — the old code took
-// that as "nothing to undo", skipped noteSBDIndependent with it, and the detector
-// re-parked the pair on the very next tick. The refutation is a fact about the
-// PAIR, so it is recorded either way and only the unpark is skipped.
+// TestSBDRefutedParkIsRememberedAfterMirroredPromote checks suppression is recorded even if
+// already promoted.
 func TestSBDRefutedParkIsRememberedAfterMirroredPromote(t *testing.T) {
 	rg, ids := sbdTrialRig(t)
 
@@ -274,11 +237,7 @@ func TestSBDRefutedParkIsRememberedAfterMirroredPromote(t *testing.T) {
 	require.Equal(t, 1, countEvents(rg, MuxEventLegParked), "no re-park inside the backoff")
 }
 
-// TestSBDTrialHasNoVerdictOnAnIdleTick is the other half of the evidence floor:
-// two of the four compose-set parks on 2026-09-17 were "refuted" on a tick that
-// carried 2 B/s — the gap between two bench rows — which says nothing about the
-// legs. A trial reads no verdict below the floor: it stays OPEN until the group
-// is carrying something again, and is then arbitrated properly.
+// TestSBDTrialHasNoVerdictOnAnIdleTick checks a trial stays open below the evidence floor.
 func TestSBDTrialHasNoVerdictOnAnIdleTick(t *testing.T) {
 	rg, ids := sbdTrialRig(t)
 
@@ -323,9 +282,8 @@ func sbdCorrelatedRig(t *testing.T) (*RouteGroup, []*transport.ManagedTransport,
 	return rg, mts, []uuid.UUID{mts[0].Entry.ID, mts[1].Entry.ID}
 }
 
-// sbdLegWeights runs one capacity-mode weight rebuild over legs that have each
-// moved the same bytes, and returns the per-leg send weights the scheduler would
-// use. Equal input bytes make the answer a pure statement about the grouping.
+// sbdLegWeights rebuilds capacity weights over equal-byte legs, so only grouping affects
+// them.
 func sbdLegWeights(rg *RouteGroup, mts []*transport.ManagedTransport) []float64 {
 	rg.mux.tpSelector.SetMode(WeightModeCapacity)
 	for i := range mts {
@@ -335,12 +293,8 @@ func sbdLegWeights(rg *RouteGroup, mts []*transport.ManagedTransport) []float64 
 	return append([]float64(nil), rg.mux.tpSelector.capacityWeights...)
 }
 
-// TestSBDRulingIsRecordedNotActedOnByDefault is what ships: with sbd_demote off
-// (the default) the detector still rules, but nothing at all changes — the leg
-// stays in the active set, the grouping never reaches the mux, and the ruling is
-// recorded as an sbd_ruling mux event carrying the numbers behind it. The rig
-// measured the detector 0-for-8, so this is the difference between a diagnosis
-// and a demotion.
+// TestSBDRulingIsRecordedNotActedOnByDefault checks that with sbd_demote off a ruling only
+// logs sbd_ruling.
 func TestSBDRulingIsRecordedNotActedOnByDefault(t *testing.T) {
 	rg, _, ids := sbdCorrelatedRig(t)
 
@@ -367,13 +321,8 @@ func TestSBDRulingIsRecordedNotActedOnByDefault(t *testing.T) {
 	require.Zero(t, n, "a ruling that parked nothing opens no trial")
 }
 
-// TestSBDRulingWithDemoteOffTouchesNoWeights is the mux-compose-T2xL2 regression.
-// With sbd_demote OFF the detector handed its grouping to the mux anyway, and
-// rebuildWeights gives every non-representative member of a group ZERO send
-// weight — so the "observational" detector silently emptied a leg. The live set
-// ran 118 sbd_ruling events in 670 s and its upload shares degenerated to
-// 49175:100%,49176:0%: two tunnels of two legs became two of one, uploads x0.06 -
-// x0.12 against the paired reference. Off means off: both legs keep their weight.
+// TestSBDRulingWithDemoteOffTouchesNoWeights checks demote off keeps every leg's send
+// weight.
 func TestSBDRulingWithDemoteOffTouchesNoWeights(t *testing.T) {
 	rg, mts, ids := sbdCorrelatedRig(t)
 
@@ -388,9 +337,7 @@ func TestSBDRulingWithDemoteOffTouchesNoWeights(t *testing.T) {
 	require.InDelta(t, 1000, w[1], 1e-9, "the leg the ruling named keeps its send weight — this is the defect")
 }
 
-// TestSBDRulingIsRateLimitedPerPair: a ruling that acts on nothing is a diagnosis,
-// and one per 5s tick for the length of a transfer is noise (118 events in 670 s
-// on the live set). The same pair is recorded at most once per SBDBackoff window.
+// TestSBDRulingIsRateLimitedPerPair checks one ruling per pair per SBDBackoff window.
 func TestSBDRulingIsRateLimitedPerPair(t *testing.T) {
 	rg, _, ids := sbdCorrelatedRig(t)
 
@@ -411,10 +358,8 @@ func TestSBDRulingIsRateLimitedPerPair(t *testing.T) {
 	require.Equal(t, 2, countEvents(rg, MuxEventSBDRuling), "a new backoff window records the pair again")
 }
 
-// TestSBDNoRulingOrGroupingBelowTheEvidenceFloor: the floor gates the whole
-// detector, not just the demotion. One of the 118 live rulings read "send-path
-// delivered 6 B/s (evidence floor 65536 B/s)" — a statement about the gap between
-// two bench rows. Below the floor there is no ruling, no grouping and no event.
+// TestSBDNoRulingOrGroupingBelowTheEvidenceFloor checks an idle tick gives no ruling,
+// grouping or event.
 func TestSBDNoRulingOrGroupingBelowTheEvidenceFloor(t *testing.T) {
 	rg, mts, ids := sbdCorrelatedRig(t)
 
@@ -429,9 +374,8 @@ func TestSBDNoRulingOrGroupingBelowTheEvidenceFloor(t *testing.T) {
 	require.InDelta(t, 1000, w[1], 1e-9, "weights are untouched below the floor")
 }
 
-// TestSBDGroupingReachesTheMuxWhenDemotionIsOn: the operator-enabled path is
-// unchanged — the grouping is applied, so rebuildWeights counts the shared
-// bottleneck as ONE unit of capacity and the parked member carries nothing.
+// TestSBDGroupingReachesTheMuxWhenDemotionIsOn checks a shared pair counts as one capacity
+// unit.
 func TestSBDGroupingReachesTheMuxWhenDemotionIsOn(t *testing.T) {
 	rg, mts, ids := sbdCorrelatedRig(t)
 	sbdDemoteOn(t)
@@ -464,9 +408,7 @@ func TestSBDDemoteKnob(t *testing.T) {
 	require.False(t, SBDDemote())
 }
 
-// TestSBDMinEvidenceRateKnob: the floor is a live route setting whose default is
-// the constant the package compiled with, and zero — the value that let an idle
-// park stand for a whole transfer — is refused.
+// TestSBDMinEvidenceRateKnob checks the floor is a live setting and zero is refused.
 func TestSBDMinEvidenceRateKnob(t *testing.T) {
 	require.Equal(t, int64(sbdMinEvidenceRateDefault), SBDMinEvidenceRate())
 	require.Equal(t, int64(64<<10), SBDMinEvidenceRate(), "the documented default is 64 KiB/s")

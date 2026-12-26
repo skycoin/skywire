@@ -1,15 +1,9 @@
 //go:build tinygo && js && wasm
 
 // Package dmsg pkg/dmsg/dmsg/ws_js_tinygo.go c1-net-dmsg
-// the TinyGo browser target.
 //
-// coder/websocket (used by ws.go on every other target) pulls net/http through
-// its Dial signature (*http.Response), and net/http is broken on the TinyGo js
-// target. So here we dial the browser's native WebSocket directly via syscall/js
-// and adapt it to a net.Conn — which then flows through the SAME
-// makeClientSession + yamux path as coder/websocket's NetConn does elsewhere.
-// No new session semantics, no new crypto; just a different way to obtain the
-// byte pipe.
+// the TinyGo browser target. It dials the native WebSocket via syscall/js, since
+// coder/websocket pulls in net/http, which is broken there.
 package dmsg
 
 import (
@@ -27,9 +21,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// dialSessionWS dials the dmsg server's WebSocket endpoint (Server.AddressWS)
-// using the browser WebSocket API and builds a yamux+Noise client session over
-// it — the TinyGo-browser analog of ws.go's coder/websocket dial path.
+// dialSessionWS dials Server.AddressWS with the browser WebSocket API, the TinyGo version of
+// ws.go's path.
 func (ce *Client) dialSessionWS(ctx context.Context, entry *disc.Entry) (ClientSession, error) {
 	if insecureWSBlocked(entry.Server.AddressWS) {
 		return ClientSession{}, fmt.Errorf("ws(js): refusing insecure %q from an https page (browser blocks mixed content) — use a wss:// dmsg server", entry.Server.AddressWS)
@@ -56,11 +49,8 @@ func (ce *Client) dialSessionWS(ctx context.Context, entry *disc.Entry) (ClientS
 // wsAddr / wsTimeoutError moved to jsaddr_js.go (js && wasm) so the WT browser
 // dial (wt_js_tinygo.go, all js/wasm) can share them on std-Go wasm too.
 
-// wsConnJS adapts a browser WebSocket (binaryType=arraybuffer) to a net.Conn.
-// Inbound frames are buffered by the message event handler; Read drains the
-// buffer and blocks (respecting the read deadline) when it is empty. Write maps
-// straight onto WebSocket.send. The connection is dialed already-open, so a send
-// never races the CONNECTING state.
+// wsConnJS adapts a browser WebSocket to net.Conn, buffering inbound frames. It is dialed
+// open, so send never races CONNECTING.
 type wsConnJS struct {
 	ws   js.Value
 	addr wsAddr
@@ -72,9 +62,7 @@ type wsConnJS struct {
 	closeErr  error
 	rDeadline time.Time
 
-	// handlers are retained for the conn's lifetime; releasing them while the
-	// browser may still deliver a trailing close/error event would panic, so we
-	// intentionally do not Release (bounded leak: a handful per session).
+	// handlers are never released, since a late browser event would panic. The leak is bounded.
 	handlers []js.Func
 }
 
@@ -255,11 +243,8 @@ func (c *wsConnJS) SetWriteDeadline(time.Time) error { return nil }
 // SetDeadline sets the read deadline (write has none).
 func (c *wsConnJS) SetDeadline(t time.Time) error { return c.SetReadDeadline(t) }
 
-// DialWebSocketJS dials a browser-native WebSocket to url and returns it as a
-// net.Conn. It is the TinyGo/js WebSocket dialer, exported so the WS transport
-// carrier (pkg/transport/network) can reuse the same tested net.Conn adapter a
-// browser visor uses to reach a dmsg server — here to reach a peer visor's WS
-// transport endpoint.
+// DialWebSocketJS dials a browser WebSocket as a net.Conn, exported for the WS transport
+// carrier.
 func DialWebSocketJS(ctx context.Context, url string) (net.Conn, error) {
 	return dialWebSocketJS(ctx, url)
 }

@@ -7,9 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A leg whose transport fails under a write must not fail the app's write while
-// another leg is up. Live, a cut squicr leg closed the exit's skysocks session
-// and every stream on the tunnel with it.
+// A leg's transport failing under a write must not fail the app's write while another leg
+// is up.
 func TestRouteGroupWriteSurvivesALegFailingUnderIt(t *testing.T) {
 	rg, conns := createCapturingMuxRouteGroup(t)
 	t.Cleanup(func() {
@@ -52,9 +51,8 @@ func TestRouteGroupWriteFailsWhenNoOtherLegIsUp(t *testing.T) {
 	require.Error(t, err)
 }
 
-// The read loop can prune the dead leg between the leg pick and the failed
-// write. The frame must still go out on the one leg left. Live, the exit closed
-// its session with one healthy leg remaining.
+// The read loop can prune the dead leg between the pick and the failed write. The frame
+// must still go out on the remaining leg.
 func TestRouteGroupWriteSurvivesALegPrunedBeforeItsWriteFails(t *testing.T) {
 	rg, conns := createCapturingMuxRouteGroup(t)
 	t.Cleanup(func() {

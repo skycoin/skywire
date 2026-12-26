@@ -24,10 +24,8 @@ func TestNewEntry(t *testing.T) {
 	assert.NotNil(t, entryBA.ID)
 }
 
-// TestCompactEntryRoundTrip verifies the compact discovery form
-// reconstructs a byte-identical full Entry from (reporter, remote, type)
-// regardless of which edge the reporter is, and that the default
-// LabelAutomatic is elided-and-restored losslessly.
+// TestCompactEntryRoundTrip checks that the compact form rebuilds an identical Entry from
+// either edge, keeping the default label.
 func TestCompactEntryRoundTrip(t *testing.T) {
 	reporter, _ := cipher.GenerateKeyPair()
 	remote, _ := cipher.GenerateKeyPair()
@@ -51,9 +49,7 @@ func TestCompactEntryRoundTrip(t *testing.T) {
 		assert.Equal(t, label, got.Label, "label restored (label=%s)", label)
 	}
 
-	// Reconstruction is independent of which edge sorts first: build the
-	// compact row from the perspective of BOTH edges and confirm the same
-	// canonical entry comes back.
+	// Build the compact row from both edges, as sort order must not matter.
 	full := transport.MakeEntry(reporter, remote, "squicr", transport.LabelAutomatic)
 	fromReporter := transport.EntryFromCompact(reporter, full.ToCompact(reporter))
 	fromRemote := transport.EntryFromCompact(remote, full.ToCompact(remote))

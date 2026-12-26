@@ -239,9 +239,8 @@ func (h *Host) record(pk cipher.PubKey, now time.Time) reply {
 	return reply{OK: true, Record: &rec}
 }
 
-// active returns pk's registration while it is unexpired. Accepts is checked
-// at registration only: a managed visor that goes offline is exactly the
-// key the host must keep holding for.
+// active returns pk's unexpired registration. Accepts is checked only at registration, so an
+// offline managed visor is still held for.
 func (h *Host) active(pk cipher.PubKey, now time.Time) (registration, bool) {
 	h.mu.RLock()
 	reg, ok := h.regs[pk]

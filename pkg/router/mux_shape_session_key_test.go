@@ -1,8 +1,5 @@
-// mux_shape_session_key_test.go: a session is keyed by the app and the FAR END
-// of the route group, never by Desc.Dst — which is the LOCAL visor on both
-// edges. Keying on Dst put every tunnel an app held, to ANY exit, in one
-// session, so one app dialing two exits converged and reported as a single
-// wider session instead of two shapes.
+// mux_shape_session_key_test.go checks sessions are keyed by app and far end, never
+// Desc.Dst, which is local on both edges.
 package router
 
 import (
@@ -53,9 +50,7 @@ func TestSessionKeyNamesTheFarEnd(t *testing.T) {
 	}))
 }
 
-// One app, TWO exits: two sessions, two shapes, two move histories. With the
-// key taken from Desc.Dst — this visor on both groups — all four tunnels
-// landed in one session and every one of them reported "2,2,1,1".
+// One app with two exits must give two sessions, shapes and move histories.
 func TestApplySessionShapesSeparatesTwoExitsOfOneApp(t *testing.T) {
 	local, _, err := cipher.GenerateDeterministicKeyPair([]byte("two-exit-local"))
 	require.NoError(t, err)

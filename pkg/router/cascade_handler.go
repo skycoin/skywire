@@ -1,8 +1,7 @@
 // Package router pkg/router/cascade_handler.go c2-net-routing
 //
-// CascadeHandler processes cascade protocol messages on a visor.
-// It handles CascadeSetupPacket and CascadeAckPacket arriving on
-// route ID 0 of any transport.
+// CascadeHandler processes CascadeSetup and CascadeAck packets on route ID 0 of any
+// transport.
 package router
 
 import (
@@ -27,25 +26,19 @@ type CascadeHandler struct {
 	rt          routing.Table // for ReserveKeys and SaveRule
 	tm          *transport.Manager
 
-	// introduceRules creates/joins a route group from edge rules and notifies
-	// the launcher (router.IntroduceRules). Called when an Install-phase hop is
-	// marked as the responding destination edge (msg.IsEdge()). nil in contexts
-	// without a router (e.g. the RSN, tests) — those fall back to SaveRule.
+	// introduceRules creates or joins a route group for an edge install. It is nil without a
+	// router (RSN, tests), which fall back to SaveRule.
 	introduceRules func(routing.EdgeRules) error
 
-	// acks tracks in-flight relay operations (and, on the source visor,
-	// source-driven sends) awaiting an ACK. Shared with the source-side
-	// CascadeBuilder so its injected cascades' ACKs are delivered here.
+	// acks tracks relays and source sends awaiting an ACK. It is shared with the source-side
+	// CascadeBuilder.
 	acks *ackRegistry
 
 	// defaultTimeout is the per-hop timeout for waiting for a cascade ACK.
 	defaultTimeout time.Duration
 
-	// noTransit refuses cascade installs that would make this visor a transit
-	// hop (routing.no_transit). Cascade reaches a transit hop over the wire,
-	// so the guard belongs on that path only: ProcessLocalOrigin shares
-	// processInstall to lay THIS visor's own rules as the source of its own
-	// route, and refusing there would stop it originating routes at all.
+	// noTransit (routing.no_transit) refuses installs that make this visor a transit hop. Only
+	// the wire path checks it, or the visor could not originate its own routes.
 	noTransit bool
 	// transitPaused refuses them too while it reads true (metered mode).
 	transitPaused *atomic.Bool
@@ -55,18 +48,15 @@ type CascadeHandler struct {
 // visor an intermediate hop on another visor's route.
 func (ch *CascadeHandler) SetNoTransit(v bool) { ch.noTransit = v }
 
-// refusesTransit reports whether this install, arriving over the wire, would
-// make this visor a transit hop it has been configured not to be. An EDGE
-// install means the route ENDS here, which no_transit does not forbid.
+// refusesTransit reports whether a wire install would make this visor a forbidden transit
+// hop. An edge install ends here and is allowed.
 func (ch *CascadeHandler) refusesTransit(msg *routing.CascadeSetup) bool {
 	paused := ch.transitPaused != nil && ch.transitPaused.Load()
 	return (ch.noTransit || paused) && !msg.Edge()
 }
 
-// NewCascadeHandler creates a new cascade handler. introduceRules is the
-// router's IntroduceRules (creates a route group + notifies the launcher) and
-// may be nil where no router is available (RSN, tests) — edge installs then
-// fall back to plain rule saving.
+// NewCascadeHandler creates a cascade handler. introduceRules may be nil (RSN, tests), and
+// edge installs then only save rules.
 func NewCascadeHandler(
 	log *logging.Logger,
 	localPK cipher.PubKey,
@@ -91,9 +81,7 @@ func NewCascadeHandler(
 	}
 }
 
-// AckRegistry returns the handler's shared ack registry. The source-side
-// CascadeBuilder is constructed against this registry so ACKs arriving on
-// the visor's single registered cascade handler reach the builder's sends.
+// AckRegistry returns the shared ack registry, for building the source-side CascadeBuilder.
 func (ch *CascadeHandler) AckRegistry() *ackRegistry {
 	return ch.acks
 }
@@ -163,10 +151,8 @@ func (ch *CascadeHandler) handleReserve(msg *routing.CascadeSetup, sourceTp *tra
 	ch.sendAck(sourceTp, ack)
 }
 
-// processReserve reserves this hop's route IDs and, for non-terminal hops,
-// relays the inner payload to the next hop and prepends our IDs to the
-// downstream ACK. It returns the ACK to send upstream. Shared by the wire path
-// (handleReserve) and the source-origin path (ProcessLocalOrigin).
+// processReserve reserves this hop's route IDs, relays onward and prepends them to the
+// downstream ACK. The wire and source-origin paths share it.
 func (ch *CascadeHandler) processReserve(msg *routing.CascadeSetup) (*routing.CascadeAck, error) {
 	// Reserve local route IDs.
 	ids, err := ch.rt.ReserveKeys(int(msg.ReserveN))
@@ -195,9 +181,7 @@ func (ch *CascadeHandler) processReserve(msg *routing.CascadeSetup) (*routing.Ca
 }
 
 func (ch *CascadeHandler) handleInstall(msg *routing.CascadeSetup, sourceTp *transport.ManagedTransport) {
-	// A non-edge install arriving over the wire is another visor asking this
-	// one to forward for it. That is precisely transit. An edge install (this
-	// visor is the route's responding destination) is not, and still applies.
+	// A non-edge install from the wire is transit. An edge install is not.
 	if ch.refusesTransit(msg) {
 		ch.log.Debug("Refusing cascade install: this visor does not transit routes.")
 		ch.sendErrorAck(sourceTp, msg.SessionID, msg.Phase, "visor does not transit routes")
@@ -212,9 +196,8 @@ func (ch *CascadeHandler) handleInstall(msg *routing.CascadeSetup, sourceTp *tra
 	ch.sendAck(sourceTp, ack)
 }
 
-// processInstall saves this hop's rules and, for non-terminal hops, relays the
-// inner payload to the next hop and returns the downstream ACK. Shared by the
-// wire path (handleInstall) and the source-origin path (ProcessLocalOrigin).
+// processInstall saves this hop's rules, relays onward and returns the downstream ACK. The
+// wire and source-origin paths share it.
 func (ch *CascadeHandler) processInstall(msg *routing.CascadeSetup) (*routing.CascadeAck, error) {
 	// Deserialize and install rules.
 	rules, err := routing.DeserializeRules(msg.RuleData)
@@ -223,10 +206,8 @@ func (ch *CascadeHandler) processInstall(msg *routing.CascadeSetup) (*routing.Ca
 	}
 
 	if msg.Edge() && ch.introduceRules != nil {
-		// Responding destination edge: create a route group (and notify the
-		// launcher) rather than only installing forwarding rules — the
-		// cascade equivalent of the legacy AddEdgeRules RPC. RuleData carries
-		// [Forward, Reverse] (respEdge order); SerializeRules round-trips them.
+		// A responding edge creates a route group, like the AddEdgeRules RPC. RuleData is
+		// [Forward, Reverse].
 		if len(rules) != 2 {
 			return nil, fmt.Errorf("cascade edge install: expected 2 rules, got %d", len(rules))
 		}
@@ -261,18 +242,8 @@ func (ch *CascadeHandler) processInstall(msg *routing.CascadeSetup) (*routing.Ca
 	return downstreamAck, nil
 }
 
-// ProcessLocalOrigin processes a cascade layer addressed to THIS visor as the
-// route's origin (source). Unlike handleSetup, the origin has no upstream
-// transport to ACK back on: it verifies the RSN signature against our own PK,
-// performs the reserve/install locally, relays the inner payload to the first
-// hop over our own transport, and RETURNS the collected ACK to the caller
-// (runSourceCascade) instead of writing it to a sourceTp.
-//
-// This is the crux of source-driven cascade: the RSN builds the nested cascade
-// with the source as the OUTERMOST layer (signed for the source's PK). The
-// source must consume that layer itself — shipping it verbatim to the first hop
-// made the hop reject it ("RSN signature verification failed"), since it was
-// signed for the source's PK, not the hop's.
+// ProcessLocalOrigin consumes the outermost layer signed for this source visor, relays the
+// rest and returns the ACK. Sending it to the first hop fails signature verification.
 func (ch *CascadeHandler) ProcessLocalOrigin(payload []byte) (*routing.CascadeAck, error) {
 	msg, err := routing.UnmarshalCascadeSetup(payload)
 	if err != nil {

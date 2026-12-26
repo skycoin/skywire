@@ -117,10 +117,8 @@ func (rw *ReadWriter) Read(p []byte) (int, error) {
 	}
 }
 
-// processReadError processes error before returning.
-// * Ensure error implements net.Error
-// * If error is not a timeout, save error in state so further reads will fail.
-// A timeout is never saved: net.Conn lets a read follow a reset deadline.
+// processReadError makes err a net.Error and saves non-timeout errors so later reads fail.
+// Timeouts are not saved, as net.Conn allows reading after a deadline reset.
 func (rw *ReadWriter) processReadError(err error) error {
 	if nErr, ok := err.(net.Error); ok {
 		if !nErr.Timeout() {
@@ -359,12 +357,8 @@ func isTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-// Unread returns a copy of the bytes the handshake reader has buffered past
-// the final handshake message. In an XK handshake the initiator may start
-// writing session frames the moment it has sent its last message, so those
-// frames can land in the responder's read buffer together with that message.
-// They are valid post-handshake data and must be handed to the session
-// transport, not discarded.
+// Unread returns bytes buffered past the last handshake message. An XK initiator may send
+// frames with it, so they must go to the session transport.
 func (rw *ReadWriter) Unread() []byte {
 	n := rw.rawInput.Buffered()
 	if n == 0 {

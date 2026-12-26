@@ -16,12 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestWebRTCCarrier_RoundTrip exercises the native pion WebRTC carrier end to
-// end: an offerer (webrtcDial) and an answerer (webrtcAccept) negotiate a direct
-// DataChannel over an in-memory signaling pipe (standing in for the dmsg stream),
-// then the resulting net.Conns carry bytes both ways. This is the carrier the
-// WEBRTC transport type wraps in Noise+yamux via initTransport. ICE uses host
-// (loopback) candidates only — no STUN needed for two peers on one host.
+// TestWebRTCCarrier_RoundTrip checks the pion carrier both ways over an in-memory signaling
+// pipe, with loopback candidates only.
 func TestWebRTCCarrier_RoundTrip(t *testing.T) {
 	sigA, sigB := net.Pipe()
 
@@ -70,12 +66,8 @@ func TestWebRTCCarrier_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestWebRTCCarrier_LargePayload round-trips a payload many times the old 1 MiB
-// SCTP receive window over the real carrier, exercising the enlarged-window data
-// path for bulk transfer. This is a correctness/liveness check, NOT a throughput
-// claim: on loopback the RTT is ~0, so it cannot demonstrate the BDP speedup —
-// that needs two live peers across a high-RTT mesh path (see the const comment on
-// sctpReceiveBufferBytes).
+// TestWebRTCCarrier_LargePayload checks liveness with a payload far over 1 MiB, not
+// throughput, as loopback RTT is about 0.
 func TestWebRTCCarrier_LargePayload(t *testing.T) {
 	sigA, sigB := net.Pipe()
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -123,9 +115,8 @@ func TestWebRTCCarrier_LargePayload(t *testing.T) {
 	}
 }
 
-// fakeDeadlineDC is a datachannel.ReadWriteCloserDeadliner stand-in that records
-// the last write deadline set on it, so the dcConn deadline-forwarding can be
-// tested without a live PeerConnection.
+// fakeDeadlineDC records the last write deadline, to test forwarding without a
+// PeerConnection.
 type fakeDeadlineDC struct {
 	wDeadline time.Time
 	rDeadline time.Time
@@ -139,9 +130,8 @@ func (f *fakeDeadlineDC) Close() error                                   { retur
 func (f *fakeDeadlineDC) SetReadDeadline(t time.Time) error              { f.rDeadline = t; return nil }
 func (f *fakeDeadlineDC) SetWriteDeadline(t time.Time) error             { f.wDeadline = t; return nil }
 
-// TestDCConn_SetWriteDeadlineForwards proves SetWriteDeadline reaches the
-// underlying SCTP stream (a deadliner). Without this, writes block in raw.Write
-// unbounded and a wedged channel can never trip the caller's write timeout.
+// TestDCConn_SetWriteDeadlineForwards checks that SetWriteDeadline reaches the SCTP stream,
+// or wedged writes never time out.
 func TestDCConn_SetWriteDeadlineForwards(t *testing.T) {
 	fake := &fakeDeadlineDC{}
 	c := &dcConn{raw: fake, notify: make(chan struct{})}
@@ -166,10 +156,7 @@ func TestDCConn_SetWriteDeadlineForwards(t *testing.T) {
 	}
 }
 
-// TestDCConn_FailSurfacesOnRead proves the effect the OnConnectionStateChange
-// handler relies on: once fail() runs (which the handler calls when the
-// PeerConnection reaches Failed/Closed), a blocked Read returns that error
-// promptly instead of hanging — this is what surfaces a silently-dead channel.
+// TestDCConn_FailSurfacesOnRead checks that fail() unblocks Read with its error.
 func TestDCConn_FailSurfacesOnRead(t *testing.T) {
 	c := &dcConn{raw: &fakeDeadlineDC{}, notify: make(chan struct{})}
 

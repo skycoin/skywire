@@ -12,9 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// A leg that is added and then goes away must leave both events behind, each
-// naming the reason — the whole point of the ring (a live proxy session lost
-// its only leg with no record of who removed it or why).
+// A leg added and then removed must leave both events, each naming its reason.
 func TestMuxEventsRecordLegAddAndRemoveWithReasons(t *testing.T) {
 	r := newLegTestRouter(t)
 	rg, _ := r.setupInitializingPrimary(t)

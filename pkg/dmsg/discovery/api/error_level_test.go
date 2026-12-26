@@ -20,9 +20,8 @@ func (h *levelHook) Fire(e *logging.Entry) error {
 	return nil
 }
 
-// Rejecting a peer's bad request is not a warning about this service. A remote
-// peer re-posting a stale entry could otherwise fill the discovery's log at
-// Warn — the 422 below was measured at ~88 per two minutes in production.
+// TestLogAPIErrorLevelByStatus checks that a peer's bad request is not logged as a warning,
+// so stale re-posts cannot fill the log.
 func TestLogAPIErrorLevelByStatus(t *testing.T) {
 	l := logging.New()
 	l.SetOutput(io.Discard)

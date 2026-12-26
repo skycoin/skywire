@@ -62,9 +62,8 @@ func TestIsPeerMiss(t *testing.T) {
 	require.False(t, isPeerMiss(errors.New("dial refused")))
 }
 
-// A server asked for a destination that neither it nor its peer holds records
-// the miss, and a later request for it is refused without asking the peer.
-// A destination the peer does hold is forwarded and leaves no miss behind.
+// TestForwardViaPeerRecordsMiss checks that a destination no peer holds is refused later
+// without asking, and a held one leaves no miss.
 func TestForwardViaPeerRecordsMiss(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

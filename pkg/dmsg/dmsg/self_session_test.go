@@ -14,13 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestSelfSession_SameKeyClientReachesOwnServer validates the load-bearing
-// assumption behind the dmsg-server transit-client loopback fix: a dmsg CLIENT
-// whose keypair is IDENTICAL to a co-located dmsg SERVER can still form a normal
-// session with that server (the Noise-XK handshake with initiator==responder
-// static key is valid, and the accept path has no self-PK guard), AND that
-// server can relay an inbound stream from a THIRD client to the same-key client's
-// listener — i.e. "reach the server → reach its co-located direct client".
+// TestSelfSession_SameKeyClientReachesOwnServer checks a client with the server's own key
+// can session with it and receive relayed streams.
 func TestSelfSession_SameKeyClientReachesOwnServer(t *testing.T) {
 	dc := disc.NewMock(0)
 
@@ -33,26 +28,16 @@ func TestSelfSession_SameKeyClientReachesOwnServer(t *testing.T) {
 	require.NoError(t, err)
 	addr := lis.Addr().String()
 
-	// Post the entry BEFORE serving. Serve publishes the server's own entry
-	// from a background goroutine, so posting afterwards is a race for
-	// sequence 0: whichever lands second is rejected with "sequence field of
-	// new entry is not sequence of old entry + 1", and the one wrapped in
-	// require.NoError here is the test's. It failed that way on CI while
-	// passing 25 consecutive local runs — a window narrow enough to look like
-	// nothing until a loaded runner widens it.
-	//
-	// Ordered this way the test seeds an empty discovery, and the server's
-	// own loop then updates that entry through the normal fetch-and-increment
-	// path instead of colliding with it.
+	// Post the entry before serving, or the server's own publish races for sequence 0 and one is
+	// rejected.
 	srvEntry := disc.NewServerEntry(pk, 0, addr, 10)
 	require.NoError(t, srvEntry.Sign(sk))
 	require.NoError(t, dc.PostEntry(context.Background(), srvEntry))
 
 	go func() { _ = srv.Serve(lis, addr) }() //nolint:errcheck
 
-	// The transit client shares the server's keypair. It must NOT register (in
-	// production it's a direct client) — MinSessions:0 = connect to all known
-	// servers, and it resolves the server entry above from the shared mock.
+	// The transit client shares the server's key and does not register. MinSessions 0 connects
+	// to all known servers.
 	transit := NewClient(pk, sk, dc, &Config{MinSessions: 0})
 	transit.SetLogger(logging.MustGetLogger("self_transit"))
 	go transit.Serve(context.Background()) //nolint:errcheck
@@ -69,9 +54,8 @@ func TestSelfSession_SameKeyClientReachesOwnServer(t *testing.T) {
 	require.NoError(t, err)
 	defer lisT.Close() //nolint:errcheck
 
-	// A third client reaches the transit client THROUGH the shared server. It
-	// seeds the transit PK as a client delegated to the server (mirrors how the
-	// deployment services are reached: seeded, no discovery lookup).
+	// A third client reaches the transit client through the server, with a seeded entry as for
+	// deployment services.
 	pkC, skC := GenKeyPair(t, "third")
 	third := NewClient(pkC, skC, dc, DefaultConfig())
 	third.SetLogger(logging.MustGetLogger("third"))

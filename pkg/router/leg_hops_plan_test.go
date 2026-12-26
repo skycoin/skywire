@@ -22,9 +22,8 @@ func threeHopRoute(local, exit cipher.PubKey) []routing.Hop {
 	}
 }
 
-// TestLegForwardMinHopsRaisesToGroupLength checks that an added leg of a 3-hop
-// group is planned at 3 hops even when the visor floor is 2, and that a floor
-// already at or above the group's length is left alone.
+// TestLegForwardMinHopsRaisesToGroupLength checks an added leg is planned at the group's hop
+// length even with a lower visor floor, and a higher floor stays.
 func TestLegForwardMinHopsRaisesToGroupLength(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()

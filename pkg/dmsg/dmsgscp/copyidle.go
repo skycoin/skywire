@@ -7,23 +7,12 @@ import (
 	"time"
 )
 
-// DefaultIdleTimeout is the no-progress deadline used when a caller does not
-// supply one: a transfer aborts only after this long with zero bytes moving. It
-// bounds a genuine stall without capping the total duration of a healthy
-// transfer of any size.
+// DefaultIdleTimeout aborts a transfer after this long with no bytes moving. It does not cap
+// the total duration.
 const DefaultIdleTimeout = 60 * time.Second
 
-// copyNIdle copies exactly n bytes from src to dst, arming an IDLE (no-progress)
-// deadline on conn before every chunk. The deadline is pushed forward to
-// now+idle on each iteration, so a transfer that keeps moving bytes never times
-// out — regardless of total size or how slow the link is — while a genuine stall
-// (nothing read or written for `idle`) aborts within that window instead of
-// hanging until the underlying conn happens to error, or being cut off by a
-// coarse whole-transfer cap that also kills healthy long transfers.
-//
-// idle <= 0 disables the deadline (unbounded, the old behavior). The deadline is
-// cleared on return so a following control frame (e.g. the final ack) is not
-// bounded by a stale deadline.
+// copyNIdle copies n bytes, pushing conn's deadline forward before each chunk so only a stall
+// aborts. idle <= 0 disables it, and the deadline is cleared on return.
 func copyNIdle(dst io.Writer, src io.Reader, n int64, conn net.Conn, idle time.Duration) (int64, error) {
 	const chunk = 64 * 1024
 	buf := make([]byte, chunk)

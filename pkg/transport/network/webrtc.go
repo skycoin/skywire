@@ -1,22 +1,7 @@
 // Package network pkg/transport/network/webrtc.go c2-net-transport
 //
-// WEBRTC is a first-class skywire transport type: a direct visor-to-visor link
-// over a WebRTC DataChannel (DTLS+SCTP, NAT-traversed via ICE). Unlike WS/WT
-// (which dial a single listening endpoint), WebRTC is genuinely peer-to-peer —
-// the payload rides a direct encrypted pipe between the two leaves, no relay.
-//
-// WebRTC needs a signaling side-channel to exchange the SDP offer/answer and ICE
-// candidates BEFORE the direct pipe exists. dmsg is that channel: the dialing
-// visor opens a dmsg stream to the peer's signaling port (webrtcSignalPort) and
-// the two run the offer/answer/ICE handshake over it (signalConn — 4-byte
-// length-prefixed JSON, the SAME wire format the browser carrier uses, so a
-// native pion visor and a browser visor interoperate). Once the DataChannel
-// opens it is adapted to a net.Conn and flows through the SAME genericClient
-// initTransport (Noise + yamux) path as every other carrier.
-//
-// The carrier is build-tagged: webrtc_native.go (pion) on native; the browser
-// (TinyGo/js) dials the browser-native RTCPeerConnection. Both can dial AND
-// accept (WebRTC is symmetric), unlike WS/WT where a browser can only dial.
+// WEBRTC is a direct peer-to-peer DataChannel transport, signaled over dmsg with a format
+// shared by native and browser carriers. Both can dial and accept.
 package network
 
 import (
@@ -37,18 +22,12 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// webrtcSignalPort is the dmsg port the WebRTC signaling listener accepts on.
-// Sourced from the central skyenv registry — it used to hardcode 47 here, which
-// collided with DmsgTransportSetupPort (47) and left webrtc dead fleet-wide
-// (the listener couldn't bind; offers hit the transport-setup listener). Native
-// and browser carriers share this constant so they interoperate.
+// webrtcSignalPort is the dmsg signaling port, from skyenv to avoid port collisions and
+// shared by native and browser carriers.
 const webrtcSignalPort = skyenv.DmsgWebRTCSignalPort
 
-// ErrWebRTCUnavailable is the sentinel MakeClient returns when the runtime has
-// no way to construct a peer connection (see WebRTCAvailable). It is expected,
-// not a failure: the transport manager simply leaves WEBRTC out of its known
-// networks, and every caller that picks candidate transport types from the
-// manager stops offering it.
+// ErrWebRTCUnavailable is returned by MakeClient when no peer connection can be made. It is
+// expected, and WEBRTC is just left out.
 var ErrWebRTCUnavailable = errors.New("webrtc: no peer connection available in this runtime")
 
 // signalMsg is one signaling message exchanged over the dmsg signaling stream.
@@ -61,11 +40,8 @@ type signalMsg struct {
 	SDPMLine  int    `json:"sdpMLineIndex,omitempty"`
 }
 
-// signalConn frames signalMsgs as 4-byte big-endian length-prefixed JSON over an
-// io.ReadWriteCloser (a dmsg stream in production, a net.Pipe in tests). send is
-// safe for concurrent use: ICE candidates (from the OnICECandidate callback) and
-// the offer/answer (from the pump) are sent from different goroutines, so the
-// header+body pair must be written atomically.
+// signalConn frames signalMsgs as 4-byte big-endian length-prefixed JSON. send is safe for
+// concurrent use, as two goroutines send.
 type signalConn struct {
 	rwc      io.ReadWriteCloser
 	announce func(addr string)
@@ -149,9 +125,8 @@ func peerAddrs(m signalMsg) []string {
 	return addrs
 }
 
-// candidateAddr is the host:port of an ICE candidate, RFC 8839 section 5.1:
-// "candidate:<foundation> <component> <transport> <priority> <address> <port> typ ...".
-// mDNS names and local addresses are left out, as they never take the default route.
+// candidateAddr returns an ICE candidate's host:port (RFC 8839 section 5.1), skipping mDNS
+// and local addresses.
 func candidateAddr(c string) (string, bool) {
 	f := strings.Fields(c)
 	if len(f) < 6 || !strings.HasPrefix(f[0], "candidate:") {
@@ -189,9 +164,8 @@ func iceServerAddr(u string) (string, bool) {
 // the IP carriers do for the address they dial.
 func (c *webrtcClient) announcePeer(addr string) { c.announceDial(types.WEBRTC, addr) }
 
-// webrtcClient is the WEBRTC-transport implementation of Client. It signals over
-// the dmsg client (dialing/accepting webrtcSignalPort) and negotiates a direct
-// DataChannel per peer.
+// webrtcClient is the WEBRTC Client. It signals over dmsg and negotiates a DataChannel per
+// peer.
 type webrtcClient struct {
 	*genericClient
 	dmsgC   *dmsg.Client
@@ -208,9 +182,8 @@ func newWebRTC(generic *genericClient, dmsgC *dmsg.Client, iceURLs []string) Cli
 // over (signaling rides dmsg).
 var ErrWebRTCNoDmsg = errors.New("webrtc: no dmsg client for signaling")
 
-// Dial implements Client: open a dmsg signaling stream to the peer, run the
-// offerer handshake (build-tagged: pion on native, the browser RTCPeerConnection
-// under TinyGo/js), and wrap the negotiated DataChannel in a skywire transport.
+// Dial implements Client by signaling over dmsg, offering a DataChannel and wrapping it in a
+// skywire transport.
 func (c *webrtcClient) Dial(ctx context.Context, rPK cipher.PubKey, rPort uint16) (Transport, error) {
 	if c.isClosed() {
 		return nil, io.ErrClosedPipe
@@ -239,20 +212,15 @@ func (c *webrtcClient) Dial(ctx context.Context, rPK cipher.PubKey, rPort uint16
 	return tp, nil
 }
 
-// webrtcSignalDialAttempts / webrtcSignalDialRetryDelay bound the retry of the
-// dmsg signaling dial. A fresh-peer dmsg session is racy: the first DialStream
-// can return ErrCannotConnectToDelegated ("dmsg error 202") before a session to
-// the peer's delegated server is warm, then succeed moments later. Observed
-// browser→native: the WebRTC transport failed on the first dial and succeeded on
-// a manual retry every time.
+// webrtcSignalDialAttempts and webrtcSignalDialRetryDelay bound signaling dial retries, as a
+// fresh dmsg session can return error 202 at first.
 const (
 	webrtcSignalDialAttempts   = 4
 	webrtcSignalDialRetryDelay = 400 * time.Millisecond
 )
 
-// dialSignaling opens the dmsg signaling stream to rPK's WebRTC port, retrying
-// only the transient dmsg-202 (ErrCannotConnectToDelegated); any other error
-// fails fast. Honors ctx cancellation between attempts.
+// dialSignaling opens the signaling stream, retrying only dmsg error 202
+// (ErrCannotConnectToDelegated). It honors ctx.
 func (c *webrtcClient) dialSignaling(ctx context.Context, rPK cipher.PubKey) (*dmsg.Stream, error) {
 	var lastErr error
 	for attempt := 1; attempt <= webrtcSignalDialAttempts; attempt++ {
@@ -276,12 +244,8 @@ func (c *webrtcClient) dialSignaling(ctx context.Context, rPK cipher.PubKey) (*d
 	return nil, fmt.Errorf("webrtc: dial signaling: %w", lastErr)
 }
 
-// Start implements Client: accept inbound WebRTC transports. It listens for
-// signaling streams on the dmsg client's webrtcSignalPort; each one runs the
-// answerer handshake (build-tagged: pion on native, the browser RTCPeerConnection
-// under TinyGo/js) and the negotiated DataChannel net.Conn is delivered to the
-// shared acceptTransports loop via webrtcListener. WebRTC is symmetric, so unlike
-// WS/WT a browser visor can accept as well as dial.
+// Start implements Client, answering signaling streams and passing DataChannels to
+// acceptTransports. Browsers can accept too.
 func (c *webrtcClient) Start() error {
 	if c.connListener != nil {
 		return ErrAlreadyListening
@@ -302,9 +266,7 @@ func (c *webrtcClient) serve() {
 	c.acceptTransports(lis)
 }
 
-// webrtcListener fronts the dmsg signaling listener as a net.Listener: each
-// accepted signaling stream is answered and its DataChannel net.Conn delivered
-// from Accept().
+// webrtcListener fronts the signaling listener as a net.Listener returning DataChannel conns.
 type webrtcListener struct {
 	dmsgLis  *dmsg.Listener
 	iceURLs  []string
@@ -315,9 +277,8 @@ type webrtcListener struct {
 	once     sync.Once
 }
 
-// maxConcurrentWebRTCAnswers caps the signaling streams answered at once,
-// counting an answered conn until Accept takes it. Each one is a whole
-// PeerConnection, and a browser holds only a few hundred in total.
+// maxConcurrentWebRTCAnswers caps answers in progress or not yet accepted. Each is a
+// PeerConnection, and browsers hold few.
 const maxConcurrentWebRTCAnswers = 16
 
 // webrtcAnswer is the answerer the listener runs per signaling stream.

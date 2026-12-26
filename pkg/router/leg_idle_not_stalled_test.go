@@ -19,18 +19,8 @@ func openStuckGap(rg *RouteGroup, age time.Duration) {
 	rb.mu.Unlock()
 }
 
-// TestIdleLegIsNotStalledLeg drives the RECEIVE-side data-progress detector with
-// the live shape that produced the defect: a pinned two-leg set where the PEER
-// stripes an upload onto one leg only, so the other delivers ~nothing.
-//
-// Measured on a 10 MB upload to a DE exit: the exit saw 9537 / 17 / 16 B on the
-// idle leg over three consecutive samples and parked it with "reorder gap age 0s,
-// stuck=false". That park mirrored back over CapLegState, and the five 50 MB
-// downloads that followed ran on ONE leg (50.0-50.4 MB vs 1 byte).
-//
-// With the frontier HEALTHY there is no evidence the leg lost anything, so it
-// must not be parked and must not post an event. With the frontier STUCK the
-// pre-existing park (#4964) still fires.
+// TestIdleLegIsNotStalledLeg checks that a leg the peer sends nothing on is not parked while
+// the frontier is healthy, and is when stuck.
 func TestIdleLegIsNotStalledLeg(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 2)
 	rg.muxEvents = &muxEventRing{}
@@ -61,12 +51,8 @@ func TestIdleLegIsNotStalledLeg(t *testing.T) {
 	require.Equal(t, 1, countEvents(rg, MuxEventLegParked), "the stuck-frontier park posts its event")
 }
 
-// TestPeerLegStateIsAnEvent covers the second half of the defect: the peer's
-// CapLegState park was adopted silently, so a leg that sat parked for five
-// minutes left 11 mux events and ZERO parks in the log — the one-leg downloads
-// were unattributable. Every adopted transition must post an event with by=peer,
-// and only a real transition (the peer re-broadcasts its whole set every
-// legStateResyncIntervalDefault).
+// TestPeerLegStateIsAnEvent checks each real transition adopted from the peer's CapLegState
+// posts an event with by=peer.
 func TestPeerLegStateIsAnEvent(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 2)
 	rg.muxEvents = &muxEventRing{}

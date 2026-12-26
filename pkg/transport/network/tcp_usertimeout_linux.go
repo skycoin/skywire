@@ -10,10 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// setTCPUserTimeout sets TCP_USER_TIMEOUT so a write to a silently-dead peer
-// errors in ~d instead of after minutes of kernel retransmits. Linux/Android
-// only (Android runs the Linux kernel; note GOOS=android != linux in Go, hence
-// the explicit build tag).
+// setTCPUserTimeout sets TCP_USER_TIMEOUT so writes to a dead peer fail in about d. GOOS
+// android is not linux, hence the build tag.
 func setTCPUserTimeout(c *net.TCPConn, d time.Duration) error {
 	rc, err := c.SyscallConn()
 	if err != nil {

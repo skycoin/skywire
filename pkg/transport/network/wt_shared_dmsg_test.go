@@ -61,9 +61,8 @@ func sharedSocket(t *testing.T) (*sharedQUICMux, net.Addr) {
 	return mux, conn.LocalAddr()
 }
 
-// TestSetDmsgWTServer: a folded dmsg server's WebTransport front and the
-// visor's own WT transport share the socket's one "h3" server, each on its own
-// path, under one certificate — so a session reaches the right one by path.
+// TestSetDmsgWTServer checks that the dmsg and visor WT fronts share one "h3" server and
+// cert, told apart by path.
 func TestSetDmsgWTServer(t *testing.T) {
 	mux, sockAddr := sharedSocket(t)
 
@@ -102,11 +101,8 @@ func TestSetDmsgWTServer(t *testing.T) {
 	}
 }
 
-// TestSharedWTCertRotation: when the certificate rotates, the new hashes are
-// advertised, new connections get the new certificate, and a connection made
-// before the rotation carries on undisturbed. A client that pinned the
-// [current, next] pair it learned BEFORE the rotation still connects after it,
-// with no fresh lookup; one that pinned only the old certificate is refused.
+// TestSharedWTCertRotation checks that rotation keeps open connections and clients pinning
+// current and next, and refuses old-only pins.
 func TestSharedWTCertRotation(t *testing.T) {
 	mux, _ := sharedSocket(t)
 	f := &ClientFactory{sharedQUIC: mux}

@@ -6,10 +6,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy/preset"
 )
 
-// TestMuxStandbyLegNotSelected pins the warm-standby leg semantics: a leg put
-// on standby is never reported selectable (legReadyAt=false), while its rules
-// stay in place; clearing the flag promotes it back instantly. The primary leg
-// (0) can never be put on standby. See docs/warm_standby_legs_rfc.md.
+// TestMuxStandbyLegNotSelected checks a standby leg is not selectable until cleared and leg
+// 0 cannot be parked (docs/warm_standby_legs_rfc.md).
 func TestMuxStandbyLegNotSelected(t *testing.T) {
 	m := &routeMux{}
 	m.growLegs(3)
@@ -54,9 +52,7 @@ func TestMuxStandbyLegNotSelected(t *testing.T) {
 	}
 }
 
-// TestMuxStandbyCompactedOnLegRemoval pins the lockstep invariant: when a leg
-// is removed the standby[] slice stays aligned with the remaining legs, so a
-// standby flag never attaches to the wrong leg after compaction.
+// TestMuxStandbyCompactedOnLegRemoval checks standby[] stays aligned with legs after removal.
 func TestMuxStandbyCompactedOnLegRemoval(t *testing.T) {
 	m := &routeMux{}
 	m.growLegs(4)
@@ -83,12 +79,8 @@ func TestMuxStandbyCompactedOnLegRemoval(t *testing.T) {
 	}
 }
 
-// TestMuxStandbyNewLegsOnAdd pins the standby-on-add behavior: with
-// SetStandbyNewLegs(true) (a promoting rotation engine wired), every NEWLY-grown
-// aux leg enters warm standby so the engine promotes them one per tick,
-// goodput-gated, instead of every dialed leg going hot the instant it becomes
-// ready — the flood that churned the group into collapse. The primary leg (0) is
-// always active. With the default (false) new legs stay active-on-add.
+// TestMuxStandbyNewLegsOnAdd checks that with SetStandbyNewLegs new aux legs start standby,
+// else active. Leg 0 is always active.
 func TestMuxStandbyNewLegsOnAdd(t *testing.T) {
 	// Default: new legs active-on-add (no regression for non-adaptive groups).
 	def := &routeMux{}
@@ -99,9 +91,7 @@ func TestMuxStandbyNewLegsOnAdd(t *testing.T) {
 		}
 	}
 
-	// Promoting engine wired on the initiator: aux legs up to the adaptive floor are
-	// born active, so a group that lost a leg gets its replacement at once; the
-	// rest enter standby on add. The primary stays active.
+	// On the initiator, aux legs up to the adaptive floor are born active and the rest standby.
 	m := &routeMux{}
 	m.SetStandbyNewLegs(true)
 	m.SetStandbyFillsFloor(true)
@@ -127,9 +117,8 @@ func TestMuxStandbyNewLegsOnAdd(t *testing.T) {
 	}
 }
 
-// TestMuxStandbyNewLegsAcceptorKeepsStandby checks that an acceptor, which
-// never sets standbyFillsFloor, still births every aux leg standby until the
-// initiator's mirror activates it.
+// TestMuxStandbyNewLegsAcceptorKeepsStandby checks an acceptor births every aux leg standby
+// until the initiator's mirror activates it.
 func TestMuxStandbyNewLegsAcceptorKeepsStandby(t *testing.T) {
 	m := &routeMux{}
 	m.SetStandbyNewLegs(true)

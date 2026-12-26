@@ -19,9 +19,7 @@ func frameN(i int) []byte {
 	return b
 }
 
-// deliver still back-pressures at vstreamReadBuf frames: the next frame
-// waits for the reader instead of being dropped, and every frame reaches the
-// reader in order.
+// deliver must back-pressure at vstreamReadBuf frames, delivering every frame in order.
 func TestVStreamQueueBackPressure(t *testing.T) {
 	tm := newTestManager(t)
 	mt, _ := servingTransport(t, tm, mustPK(t), types.STCPR)

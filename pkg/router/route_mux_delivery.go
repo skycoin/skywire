@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// perFrameSealOverhead is the AEAD tag the per-frame seal appends to every mux
-// frame. Both noise cipher suites in use (AES-GCM, ChaCha20-Poly1305) carry a
-// 16-byte tag.
+// perFrameSealOverhead is the 16-byte AEAD tag appended to each frame (AES-GCM and
+// ChaCha20-Poly1305).
 const perFrameSealOverhead = 16
 
 // frameOverhead is what a sequenced data frame spends on top of the application
@@ -28,17 +27,11 @@ func (m *routeMux) frameOverhead() int {
 	return overhead
 }
 
-// wrapPayload creates a sequenced data packet and optionally stores it for
-// retransmission, tagged with the TRANSPORT UUID of the leg it is about to be
-// sent on (uuid.Nil = unknown) so the demote-time flush can target only the
-// stranded leg's sequences. The tag is the transport identity, not the leg
-// index — indices shift on slice compaction.
-// Returns the packet and the sequence number used.
+// wrapPayload builds a sequenced packet, stores it for retransmit tagged with the
+// transport UUID (uuid.Nil if unknown), and returns it with its sequence.
 func (m *routeMux) wrapPayload(routeID routing.RouteID, data []byte, tpID uuid.UUID) (routing.Packet, uint32, error) {
-	// Reject an oversized frame BEFORE taking a sequence number. A seq consumed by
-	// a frame that never goes out is a permanent hole: the receiver's no-skip
-	// reorder buffer waits on it forever. RouteGroup.Write segments to
-	// maxWritePayload so this is a guard, not a path.
+	// Reject oversized frames before taking a seq, or the hole stalls the peer forever. Write
+	// already segments, so this is only a guard.
 	if len(data)+m.frameOverhead() > math.MaxUint16 {
 		return nil, 0, routing.ErrPayloadTooBig
 	}
@@ -46,17 +39,13 @@ func (m *routeMux) wrapPayload(routeID routing.RouteID, data []byte, tpID uuid.U
 		return nil, 0, errDataSeqSpent
 	}
 	seq := m.writeSeq.Add(1) - 1
-	// Delivery check: stamp the CRC32C of (seq ‖ payload) BEFORE the seal, so the
-	// trailer rides inside the ciphertext and a retransmit or FEC reconstruction
-	// of this seq reproduces identical bytes. The receiver verifies it when this
-	// frame is DELIVERED in order (see deliverData / delivery_crc.go).
+	// Stamp the CRC32C of (seq || payload) before sealing, so retransmits and FEC rebuilds
+	// reproduce identical bytes (delivery_crc.go).
 	if m.deliveryCRC {
 		data = stampDeliveryCRC(seq, data)
 	}
-	// Per-frame AEAD: seal the app payload under seq as the nonce. The sealed
-	// bytes are what go on the wire AND into the retx buffer, so a SACK
-	// retransmit resends the identical sealed frame (same seq ⇒ same nonce ⇒
-	// same ciphertext), and the receiver opens it independently, out of order.
+	// Seal under seq as nonce and store the sealed bytes, so a retransmit sends identical
+	// ciphertext and the receiver opens frames out of order.
 	if m.seal != nil {
 		data = m.seal(seq, data)
 	}
@@ -70,9 +59,7 @@ func (m *routeMux) wrapPayload(routeID routing.RouteID, data []byte, tpID uuid.U
 		m.retxBuf.Store(seq, data, tpID) //nolint:errcheck
 	}
 
-	// FEC: feed the on-wire (post-seal) payload to the striper. A completed block
-	// queues R repair frames for the send loop (RouteGroup.write) to schedule on a
-	// fast leg. Inert unless CapFEC was negotiated.
+	// Feed the sealed payload to the FEC striper. RouteGroup.write sends queued repair frames.
 	m.fecOnSend(seq, data)
 
 	// Stamp the TLP idle timer: new data just went out, so the tail-loss probe
@@ -82,31 +69,18 @@ func (m *routeMux) wrapPayload(routeID routing.RouteID, data []byte, tpID uuid.U
 	return packet, seq, nil
 }
 
-// deliverData inserts a received sequenced packet into the reorder buffer
-// and returns any payloads that are now deliverable in order.
-// Also tracks the sequence for SACK generation.
-//
-// leg is the record of the leg the frame arrived on, nil to skip attribution. A
-// seq seen for the first time credits its payload, and a repeat its duplicate.
+// deliverData inserts a packet in the reorder buffer and returns payloads now in order.
+// A nil leg skips payload and duplicate attribution.
 func (m *routeMux) deliverData(leg *muxLeg, seq uint32, data []byte) (delivered [][]byte, gapDetected bool) {
-	// FEC: record the on-wire (pre-open) payload so a sibling in this block can be
-	// reconstructed if it is late/lost on a slow leg. Inert unless CapFEC
-	// negotiated. Must run BEFORE open — reconstruction reproduces the on-wire
-	// frame, which is then opened via the same path below.
+	// Record the sealed payload for FEC before opening, since reconstruction reproduces it.
 	m.fecOnRecvData(seq, data)
 
-	// Per-frame AEAD: open the frame under its sequence-nonce before it enters
-	// the reorder buffer. A frame that fails to open (tamper, or a stale
-	// duplicate whose seq the peer reused after a rekey) is dropped, exactly as
-	// a corrupt packet would be — never delivered. SACK/reorder then treat it as
-	// not-yet-received and it is retransmitted if genuinely missing.
+	// Open before reorder. A frame that fails (tamper, or stale seq after rekey) is dropped and
+	// retransmitted if missing.
 	if m.open != nil {
 		pt, err := m.open(seq, data)
 		if err != nil {
-			// Count the AEAD failure router-wide. DatagramRouteGroup has had its
-			// own tally since per-frame noise landed; this is the same event on
-			// the STREAM route group path, so `visor state --select mux` reports
-			// per-frame authentication failures for every kind of group.
+			// Count AEAD failures router-wide so `visor state --select mux` shows them for all groups.
 			noteAEADFailure()
 			if m.logger != nil {
 				m.logger.WithError(err).Tracef("per-frame open failed for seq %d; dropping", seq)
@@ -116,12 +90,8 @@ func (m *routeMux) deliverData(leg *muxLeg, seq uint32, data []byte) (delivered 
 		data = pt
 	}
 
-	// Attribute UNIQUE payload to the arrival leg: credit this leg only the FIRST
-	// time a seq arrives, so a retransmit of a seq already seen on another leg is
-	// not double-counted and the per-leg payloadBytes sum equals the transfer
-	// size. Already-delivered is seq < reorderBuf.NextSeq (no seq-0 ambiguity);
-	// already-buffered-out-of-order is the received set. Checked BEFORE
-	// RecordReceived/Insert record this seq.
+	// Credit payload to the first arrival leg only, checked before RecordReceived, so per-leg
+	// totals equal the transfer size.
 	if leg != nil {
 		created := true
 		if m.reorderBuf != nil && seq < m.reorderBuf.NextSeq() {
@@ -136,15 +106,8 @@ func (m *routeMux) deliverData(leg *muxLeg, seq uint32, data []byte) (delivered 
 		}
 	}
 
-	// Insert FIRST, then track for SACK generation — and only if the packet was
-	// actually buffered. At maxGap the reorder buffer DROPS the packet; recording
-	// it as received (the old order) made the next SACK set its bit, the sender
-	// purged it from the retransmit buffer, and the no-skip frontier then wedged
-	// forever on a sequence nobody could resend. A dropped seq stays unrecorded,
-	// so the SACK reports it missing and the sender retransmits it.
-	// The reorder buffer only ever releases a CONTIGUOUS run from its frontier,
-	// so the first frame it delivers below carries the frontier sequence read
-	// here and frame i carries startSeq+i — the binding the delivery CRC checks.
+	// Insert first and record only if buffered, or a dropped packet gets SACKed and never
+	// resent. Delivered frames run contiguously from startSeq, which the CRC relies on.
 	startSeq := m.reorderBuf.NextSeq()
 
 	var dropped bool
@@ -171,10 +134,8 @@ func (m *routeMux) deliverData(leg *muxLeg, seq uint32, data []byte) (delivered 
 		m.sackTracker.AdvanceContiguous(m.reorderBuf.NextSeq())
 	}
 
-	// FEC: if the frontier is now gap-blocked but this frame completed a block's
-	// K-of-(K+R) quorum, reconstruct the stuck frontier frame(s) and append them
-	// to the delivered run so they reach the app in order — no wait on the slow
-	// leg. Inert unless CapFEC negotiated.
+	// If this frame completed a FEC quorum, rebuild the stuck frontier frames now and append
+	// them in order.
 	if m.fecEnabled {
 		if extra := m.fecTryAdvance(); len(extra) > 0 {
 			delivered = append(delivered, extra...)
@@ -190,9 +151,8 @@ func (m *routeMux) deliverData(leg *muxLeg, seq uint32, data []byte) (delivered 
 	return delivered, gapDetected
 }
 
-// verifyDelivered checks and strips the delivery CRC of an in-order run whose
-// first frame carries startSeq. A mismatch ends the stream: nothing from that
-// frame on is delivered, and onDeliveryCorrupt closes the group.
+// verifyDelivered checks and strips CRCs of a run starting at startSeq. A mismatch delivers
+// nothing further and onDeliveryCorrupt closes the group.
 func (m *routeMux) verifyDelivered(startSeq uint32, delivered [][]byte) [][]byte {
 	if m.deliveryCorrupt.Load() {
 		return nil
@@ -226,9 +186,8 @@ func (m *routeMux) gapAge() time.Duration {
 	return m.reorderBuf.GapAge()
 }
 
-// reorderPending reports how many packets are currently buffered out-of-order
-// on the receive side (0 when the stream is contiguous). A climbing value while
-// a gap stays open is the head-of-line-blocking signal for a stalled leg.
+// reorderPending returns how many packets are buffered out of order. A climbing value with
+// an open gap means a stalled leg.
 func (m *routeMux) reorderPending() int {
 	if m.reorderBuf == nil {
 		return 0
@@ -236,9 +195,8 @@ func (m *routeMux) reorderPending() int {
 	return m.reorderBuf.Pending()
 }
 
-// reorderNextSeq returns the sequence number the receive-side reorder buffer is
-// waiting on (the frontier). When a gap is stuck this is the missing seq whose
-// leg has stalled — the key datum for diagnosing a reorder wedge.
+// reorderNextSeq returns the sequence the reorder buffer waits on, the missing one when a
+// gap is stuck.
 func (m *routeMux) reorderNextSeq() uint32 {
 	if m.reorderBuf == nil {
 		return 0

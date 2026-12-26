@@ -7,11 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDataProgressSkipsLegWithoutBaseline checks that a leg that joined since
-// the last data-progress sample is not pruned as a black hole on its first
-// pass. It has no baseline, so its zero delta measured nothing. Under adaptive
-// a re-homed pool chain was pruned this way every few seconds, split back out
-// and re-homed again. A leg that still delivers nothing a pass later is pruned.
+// TestDataProgressSkipsLegWithoutBaseline checks a newly joined leg is not pruned on its
+// first pass, and is pruned if still silent a pass later.
 func TestDataProgressSkipsLegWithoutBaseline(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 3)
 	rg.standbyNewLegs = true // a promoting engine: black holes are pruned, not parked

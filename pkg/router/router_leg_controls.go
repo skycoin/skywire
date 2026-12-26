@@ -1,20 +1,7 @@
 // Package router pkg/router/router_leg_controls.go c2-net-routing
 //
-// Per-LEG operator controls on a live route group, and the negotiated view of
-// the group they act on.
-//
-// Two of these existed in the data plane with no way to reach them:
-// WeightModeExplicit / SetExplicitWeights (transport_selector.go) had no caller
-// outside the routing-policy distribution, and a FORWARD-ONLY leg
-// (appendRouteAsymmetric addFwd=true/addRev=false) could only be produced by a
-// preset's rotation hook. Both are operator decisions — "put 70% of the send on
-// this leg", "this leg is upload capacity only" — so both get an RPC here and a
-// CLI verb in `skywire cli proxy mux`.
-//
-// These are OPTIONAL router capabilities: pkg/visor reaches them by asserting
-// this interface on its router rather than widening the Router interface, so a
-// router build without them (tinygo source-only) simply reports the control as
-// unavailable instead of failing to compile.
+// Per-leg operator controls, as optional capabilities pkg/visor reaches by type assertion,
+// so builds without them still compile.
 package router
 
 import (
@@ -27,18 +14,14 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// LegWeight is one leg's explicit send weight: the first-hop transport that
-// identifies the leg, and the fraction of the send schedule it is to carry.
-// Weights are normalized by the selector, so {2,1} and {0.667,0.333} are the
-// same instruction.
+// LegWeight is a leg's first-hop transport and its share of sends. The selector normalizes,
+// so {2,1} equals {0.667,0.333}.
 type LegWeight struct {
 	TransportID string  `json:"transport_id"`
 	Weight      float64 `json:"weight"`
 }
 
-// MuxWeightsView is the weights state of one route group after (or without) a
-// change: the scheduler mode in force and, when it is the explicit one, the
-// per-leg weights it is spreading by.
+// MuxWeightsView is a group's scheduler mode and, if explicit, its per-leg weights.
 type MuxWeightsView struct {
 	DstPort uint16      `json:"dst_port"`
 	SrcPort uint16      `json:"src_port"`
@@ -46,16 +29,8 @@ type MuxWeightsView struct {
 	Weights []LegWeight `json:"weights,omitempty"`
 }
 
-// MuxNegotiated is the per-group view of what the two ends actually agreed on
-// and what the sender is applying — the answer to "which caps are in effect on
-// THIS group, and with which window".
-//
-// The capability flags are negotiated on the wire (both ends must advertise);
-// the window and margin values are this end's live router settings, which is
-// what the send side is actually clamping to. Reporting them per group rather
-// than only as visor-wide settings is the point: a sweep that moves
-// --ecf-max-window mid-campaign otherwise leaves no record on the group it
-// changed.
+// MuxNegotiated shows per group the caps both ends agreed and this end's live window
+// settings, so a mid-run change is visible.
 type MuxNegotiated struct {
 	DstPort uint16 `json:"dst_port"`
 	SrcPort uint16 `json:"src_port"`
@@ -93,10 +68,8 @@ type MuxLegController interface {
 	MuxWeightsFor(desc routing.RouteDescriptor) (MuxWeightsView, error)
 	AddMuxRouteByHopsForward(desc routing.RouteDescriptor, fwd, rev []routing.Hop) error
 	MuxNegotiatedForApp(appName string) []MuxNegotiated
-	// RehomeStandbyLeg moves a STANDBY group's whole built chain into the
-	// target group as one more mux leg, in place, with no setup-node dial.
-	// Returns ErrRehomeUnsupported when the peer did not negotiate
-	// CapLegRehome. See leg_rehome.go.
+	// RehomeStandbyLeg moves a standby group's chain into the target as a leg, with no
+	// setup-node dial. ErrRehomeUnsupported without CapLegRehome.
 	RehomeStandbyLeg(target, standby routing.RouteDescriptor) error
 }
 
@@ -116,20 +89,8 @@ func (r *router) lookupRouteGroup(desc routing.RouteDescriptor) (*NoiseRouteGrou
 	return nrg, nil
 }
 
-// SetMuxExplicitWeights pins this group's send spread to operator-supplied
-// per-leg weights, keyed by each leg's FIRST-HOP transport (the id `mux info`
-// prints, and the one `mux rm` takes). It installs WeightModeExplicit and
-// rebuilds the schedule, so it takes effect on the next frame.
-//
-// Every named transport must be a leg of this group — a typo would otherwise
-// silently weight nothing. A leg the caller did not name is given weight 0: the
-// operator's list IS the spread, not a patch onto the current one. All-zero is
-// refused, since it would leave the scheduler with nothing to pick.
-//
-// Weight 0 is a MINIMUM share, not zero traffic: the selector's explicit-mode
-// schedule keeps one slot for every live leg so none is fully starved and each
-// stays measured (see Rebuild). To take a leg out of the send set entirely,
-// remove it (`proxy mux rm`) or let the adaptive engine park it in standby.
+// SetMuxExplicitWeights pins the send spread by first-hop transport. Unnamed legs get 0, a
+// minimum share. Unknown legs and all-zero are refused.
 func (r *router) SetMuxExplicitWeights(desc routing.RouteDescriptor, weights map[uuid.UUID]float64) (MuxWeightsView, error) {
 	nrg, err := r.lookupRouteGroup(desc)
 	if err != nil {
@@ -184,10 +145,7 @@ func (r *router) SetMuxExplicitWeights(desc routing.RouteDescriptor, weights map
 	return r.MuxWeightsFor(desc)
 }
 
-// ClearMuxExplicitWeights releases an explicit pin and returns the group to
-// ECF, the mux default every group is built with (see newRouteMux). It does not
-// erase the stored weights — re-pinning with `mux weights` reinstalls them —
-// it only stops the scheduler consulting them.
+// ClearMuxExplicitWeights returns the group to ECF. Stored weights are kept for re-pinning.
 func (r *router) ClearMuxExplicitWeights(desc routing.RouteDescriptor) (MuxWeightsView, error) {
 	nrg, err := r.lookupRouteGroup(desc)
 	if err != nil {
@@ -242,16 +200,8 @@ func legWeightsOf(rg *RouteGroup) []LegWeight {
 	return out
 }
 
-// AddMuxRouteByHopsForward adds a FORWARD-ONLY leg over the caller-supplied
-// route: the same validation and setup as AddMuxRouteByHops, but the reverse
-// rule is dropped instead of installed, so the leg adds upstream send capacity
-// without enlarging the download set.
-//
-// This is the operator's version of what the adaptive preset's AddForwardLeg
-// does under sustained upload saturation. To CLEAR the pin, remove the leg
-// (`proxy mux rm <tp-id>`) and re-add it without --forward-only: a leg's
-// direction is decided by the rules installed for it, so there is nothing to
-// toggle in place.
+// AddMuxRouteByHopsForward adds a forward-only leg, upload capacity with no reverse rule.
+// To undo, remove the leg and re-add it.
 func (r *router) AddMuxRouteByHopsForward(desc routing.RouteDescriptor, fwd, rev []routing.Hop) error {
 	return r.addMuxRouteByHops(desc, fwd, rev, false)
 }

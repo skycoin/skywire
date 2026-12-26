@@ -1,8 +1,7 @@
 // Package router pkg/router/cascade_builder.go c2-net-routing
 //
-// CascadeBuilder constructs nested cascade messages for the RSN.
-// It builds the Russian-doll structure from last hop to first, signs
-// each layer for its target visor, and sends the cascade to the first hop.
+// CascadeBuilder builds nested cascade messages from last hop to first, each layer signed
+// for its target visor.
 package router
 
 import (
@@ -21,25 +20,16 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// CascadeBuilder constructs and sends cascade messages.
-//
-// It serves two roles depending on how it is constructed:
-//
-//   - RSN-side (NewCascadeBuilder): holds the RSN's rsnPK/rsnSK and SIGNS
-//     each per-hop cascade layer. The RSN-side builder is a pure signing
-//     oracle — it builds bytes and never sends them itself.
-//   - Source-side (NewSourceCascadeBuilder): holds a zero rsnSK and never
-//     signs; it only INJECTS pre-signed cascade bytes (received from the
-//     RSN over RPC) into the source's own transports and collects ACKs.
+// CascadeBuilder builds cascade messages. The RSN-side one signs and never sends. The
+// source-side one holds no key and only injects pre-signed bytes and collects ACKs.
 type CascadeBuilder struct {
 	log   *logging.Logger
 	rsnPK cipher.PubKey
 	rsnSK cipher.SecKey
 	tm    *transport.Manager
 
-	// acks correlates sessionIDs to waiting senders. On the source visor
-	// it is shared with the CascadeHandler so ACKs arriving on the single
-	// registered cascade handler are delivered to this builder.
+	// acks maps sessionIDs to waiting senders. On the source it is shared with the
+	// CascadeHandler, which receives the ACKs.
 	acks *ackRegistry
 
 	sessionCounter uint64
@@ -67,13 +57,8 @@ func NewCascadeBuilder(
 	}
 }
 
-// NewSourceCascadeBuilder creates a send-only builder for the SOURCE visor.
-//
-// It carries no RSN secret key (it never signs) and shares the ack registry
-// with the visor's CascadeHandler so that ACKs arriving on the visor's
-// single registered cascade handler are routed back to in-flight sends. The
-// source-side builder injects pre-signed cascade bytes — produced by the RSN
-// via the CascadeSign* RPCs — into the source's own transports.
+// NewSourceCascadeBuilder creates a send-only builder for the source visor, with no RSN key,
+// sharing the ack registry with its CascadeHandler.
 func NewSourceCascadeBuilder(
 	log *logging.Logger,
 	tm *transport.Manager,
@@ -106,9 +91,8 @@ func (cb *CascadeBuilder) nextSessionID() uint64 {
 	return cb.sessionCounter
 }
 
-// BuildReserveMessage constructs a nested reserve cascade from last hop to first.
-// hops is the route's hop list: [{From:A, To:C, TpID:tp1}, {From:C, To:D, TpID:tp2}, ...].
-// The target visors are: hops[0].From (source), hops[i].From (intermediaries), hops[last].To (destination).
+// BuildReserveMessage builds a nested reserve cascade. Targets are hops[0].From, each
+// intermediary and the destination.
 func (cb *CascadeBuilder) BuildReserveMessage(hops []routing.Hop, reserveN uint8) (uint64, []byte, error) {
 	if len(hops) == 0 {
 		return 0, nil, fmt.Errorf("cascade: no hops")
@@ -158,12 +142,8 @@ func (cb *CascadeBuilder) BuildReserveMessage(hops []routing.Hop, reserveN uint8
 	return sessionID, innerPayload, nil
 }
 
-// BuildInstallMessage constructs a nested install cascade from last hop to first.
-// rulesPerHop maps each visor PK to the rules that should be installed on it.
-// edgeDesc, when non-zero, is stamped onto the TERMINAL hop's layer (the
-// responding destination) so that hop calls router.IntroduceRules — creating a
-// route group — instead of only installing forwarding rules. Pass the zero
-// RouteDescriptor for a path whose terminal must not introduce a route group.
+// BuildInstallMessage builds a nested install cascade. A non-zero edgeDesc marks the terminal
+// hop to create a route group, so pass zero when it must not.
 func (cb *CascadeBuilder) BuildInstallMessage(
 	hops []routing.Hop,
 	sessionID uint64,
@@ -271,9 +251,7 @@ func (cb *CascadeBuilder) HandleAck(p routing.Packet, _ *transport.ManagedTransp
 	cb.acks.dispatch(ack.SessionID, p)
 }
 
-// AckRegistry returns the builder's ack registry so a CascadeHandler on the
-// same visor can share it (the source visor has one registered cascade
-// handler that must deliver ACKs to this builder's in-flight sends).
+// AckRegistry returns the ack registry, for the visor's CascadeHandler to share.
 func (cb *CascadeBuilder) AckRegistry() *ackRegistry {
 	return cb.acks
 }

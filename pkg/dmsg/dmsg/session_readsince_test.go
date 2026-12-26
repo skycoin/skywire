@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestSessionReadSince covers the marker the ping reaper now consults: no
-// evidence before anything is read, positive evidence after, and no false
-// positive for a window that closed before the read.
+// TestSessionReadSince checks no evidence before a read, evidence after, and none for a
+// window closed before it.
 func TestSessionReadSince(t *testing.T) {
 	var sc SessionCommon
 
@@ -46,13 +45,8 @@ func TestSessionReadSince(t *testing.T) {
 	nilSC.markRead()
 }
 
-// TestDecideReap pins the rule that a failing ping no longer closes a session
-// that is still carrying traffic.
-//
-// The bug it guards: the reaper closed on the ping alone, so a session with a
-// live voice call on it — fifty packets a second each way, proof the server
-// was relaying — was torn down because a separate, newly opened probe stream
-// had missed twice. The call ended 17ms later, and nothing said why.
+// TestDecideReap checks that failing pings do not close a session that is still carrying
+// traffic.
 func TestDecideReap(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -75,14 +69,8 @@ func TestDecideReap(t *testing.T) {
 	}
 }
 
-// TestSortSessionsPutsFailingServersLast is the consequence of decideReap:
-// a session that is no longer closed for failing its pings must instead stop
-// being the one new dials pick.
-//
-// Latency alone gets this backwards. LastPing holds the last SUCCESSFUL
-// round-trip, so a server that has stopped answering keeps whatever fast
-// number it last posted and sorts ahead of healthy ones — which is how a new
-// call would be relayed through the sickest server available.
+// TestSortSessionsPutsFailingServersLast checks failing sessions sort last, since LastPing
+// keeps their old fast value.
 func TestSortSessionsPutsFailingServersLast(t *testing.T) {
 	newSession := func(name string, lastPing time.Duration, fails int32) ClientSession {
 		sc := &SessionCommon{}
@@ -107,17 +95,14 @@ func TestSortSessionsPutsFailingServersLast(t *testing.T) {
 	for _, ses := range sessions {
 		got = append(got, nameOfPK(t, ses.RemotePK()))
 	}
-	// Healthy ones by latency, one-miss among them on its 5ms and not
-	// demoted for the single miss, and the failing one last despite being the
-	// fastest number in the list.
+	// Healthy ones by latency, a single miss not demoted, and the failing one last despite the
+	// fastest number.
 	want := []string{"one-miss", "fast-healthy", "slow-healthy", "unmeasured-healthy", "fast-failing"}
 	require.Equal(t, want, got,
 		"a session failing its pings must sort last, and a single miss must not demote one")
 }
 
-// pkNamed / nameOfPK give the sort test readable identities: the sort only
-// moves whole sessions, so any stable per-session marker will do, and the
-// remote PK is the one already on the session.
+// pkNamed and nameOfPK give test sessions readable identities through their remote PK.
 var sortTestKeys = map[string]cipher.PubKey{}
 
 func pkNamed(t *testing.T, name string) cipher.PubKey {
@@ -140,10 +125,8 @@ func nameOfPK(t *testing.T, pk cipher.PubKey) string {
 	return pk.String()
 }
 
-// TestStreamReadMarksSession is the other half: the rule above is only worth
-// anything if real traffic actually reaches the marker. A dmsg stream that
-// reads bytes must record it on the session that carried them, or the reaper
-// sees an idle session and closes it under a live call.
+// TestStreamReadMarksSession checks that a stream read marks its session, or the reaper
+// closes it under a live call.
 func TestStreamReadMarksSession(t *testing.T) {
 	dc := disc.NewMock(0)
 

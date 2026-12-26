@@ -1,11 +1,5 @@
-// Package router pkg/router/datagram_route_group_test.go unit
-// tests for the DatagramRouteGroup type. Stage 2 of #2607.
-//
-// These tests exercise the type in isolation — Handle is called
-// directly with crafted DatagramPackets rather than going through
-// a real router dispatch path. That's deliberate: Stage 2's scope
-// is the type itself; Stage 4 wires it into the router and forwarded-
-// ports plumbing where end-to-end integration tests will live.
+// Package router unit tests for DatagramRouteGroup alone (#2607), calling Handle directly
+// with crafted packets.
 
 package router
 
@@ -23,9 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// newTestDatagramGroup builds a DatagramRouteGroup with a minimal
-// descriptor and no rules. AddRule + a stub transport are wired by
-// individual tests as needed.
+// newTestDatagramGroup builds a DatagramRouteGroup with a minimal descriptor and no rules.
 func newTestDatagramGroup(t *testing.T) *DatagramRouteGroup {
 	t.Helper()
 	srcPK, _ := cipher.GenerateKeyPair()
@@ -58,11 +50,7 @@ func TestDatagramRouteGroupHandleRejectsNonDatagramPacket(t *testing.T) {
 	dg := newTestDatagramGroup(t)
 	defer dg.Close() //nolint:errcheck
 
-	// A DataPacket masquerading as datagram — Handle must reject
-	// rather than silently feed it into readCh. A buggy router-
-	// side dispatch that misroutes a DataPacket to a datagram
-	// group would otherwise corrupt the consumer's view of the
-	// stream.
+	// Handle must reject a misrouted DataPacket, not feed it into readCh.
 	pkt, err := routing.MakeDataPacket(routing.RouteID(1), []byte("not a datagram"))
 	require.NoError(t, err)
 
@@ -71,9 +59,7 @@ func TestDatagramRouteGroupHandleRejectsNonDatagramPacket(t *testing.T) {
 }
 
 func TestDatagramRouteGroupReadFromBlocksUntilDeadline(t *testing.T) {
-	// synctest: the fake clock makes the 50ms deadline elapse with zero real
-	// wall-clock wait AND deterministically — so the timing assertion can be
-	// exact (== 50ms) instead of the fuzzy ">= 40ms" the real clock forced.
+	// synctest's fake clock makes the 50ms deadline exact and instant.
 	synctest.Test(t, func(t *testing.T) {
 		dg := newTestDatagramGroup(t)
 		defer dg.Close() //nolint:errcheck
@@ -96,10 +82,7 @@ func TestDatagramRouteGroupReadFromBlocksUntilDeadline(t *testing.T) {
 }
 
 func TestDatagramRouteGroupCloseUnblocksReadFrom(t *testing.T) {
-	// synctest: run in an isolated bubble with a fake clock so the goroutine
-	// coordination is deterministic — synctest.Wait() blocks until every
-	// bubbled goroutine is durably blocked, replacing the racy 20ms sleep
-	// ("hope it's in ReadFrom by now") and the arbitrary 1s safety timeout.
+	// synctest.Wait blocks until every bubbled goroutine is blocked, so no sleep is needed.
 	synctest.Test(t, func(t *testing.T) {
 		dg := newTestDatagramGroup(t)
 
@@ -115,9 +98,7 @@ func TestDatagramRouteGroupCloseUnblocksReadFrom(t *testing.T) {
 
 		require.NoError(t, dg.Close())
 
-		// Close must unblock ReadFrom. Wait for the goroutine to finish; if Close
-		// failed to unblock it, it stays blocked and the non-blocking read below
-		// fails deterministically — no wall-clock timeout needed.
+		// Close must unblock ReadFrom, or the non-blocking read below fails.
 		synctest.Wait()
 		select {
 		case err := <-done:
@@ -162,9 +143,7 @@ func TestDatagramRouteGroupWriteToWrongAddrRejected(t *testing.T) {
 	dg := newTestDatagramGroup(t)
 	defer dg.Close() //nolint:errcheck
 
-	// A different remote — pooled PacketConn callers that target
-	// the wrong group should be caught rather than silently
-	// routing elsewhere.
+	// A write to a different remote must be refused, not routed elsewhere.
 	otherPK, _ := cipher.GenerateKeyPair()
 	wrongDesc := routing.NewRouteDescriptor(otherPK, otherPK, 9, 9)
 	wrongAddr := wrongDesc.Src()
@@ -178,9 +157,7 @@ func TestDatagramRouteGroupInboundDroppedWhenReadChFull(t *testing.T) {
 	dg := newTestDatagramGroup(t)
 	defer dg.Close() //nolint:errcheck
 
-	// readCh size = ReadChBufSize from DefaultRouteGroupConfig.
-	// Fill it without ever calling ReadFrom; the next Handle
-	// should atomically bump inboundDropped.
+	// Fill readCh without reading, so the next Handle bumps inboundDropped.
 	capacity := cap(dg.readCh)
 	for range capacity {
 		pkt, err := routing.MakeDatagramPacket(routing.RouteID(1), []byte("x"))
@@ -224,29 +201,19 @@ func TestDatagramRouteGroupIsAlive(t *testing.T) {
 func TestDatagramRouteGroupSatisfiesPacketConn(t *testing.T) {
 	dg := newTestDatagramGroup(t)
 	defer dg.Close() //nolint:errcheck
-	// The compile-time assertion in datagram_route_group.go also
-	// enforces this, but the test makes the surface visible in
-	// `go test` output.
+	// Also asserted in datagram_route_group.go, repeated to show in go test output.
 	var _ net.PacketConn = dg
 	var _ Group = dg
 }
 
 func TestDatagramRouteGroupWithCiphersRoundTrip(t *testing.T) {
-	// End-to-end test for the Stage 3 integration: install ciphers,
-	// craft a "sealed" inbound datagram with the correct counter +
-	// AEAD wrapping (matching what a peer would have sent), feed
-	// through Handle, and assert the plaintext lands on ReadFrom.
-	//
-	// Doesn't go through a real router/transport — that's Stage 4's
-	// scope. The point here is to prove the seal/open plumbing on
-	// DatagramRouteGroup is wired correctly.
+	// Checks the seal and open wiring on DatagramRouteGroup, feeding a sealed datagram through
+	// Handle to ReadFrom without a router.
 
 	dg := newTestDatagramGroup(t)
 	defer dg.Close() //nolint:errcheck
 
-	// Build a pair of ciphers — peer-side (sealer) and local-side
-	// (opener). Same master + bindPK; the bindPK is the local end's
-	// PK since Open will look it up in AAD.
+	// Sealer and opener share the master and bindPK, which is the local end's PK.
 	out, in, _, _ := newTestPair(t, nil)
 	dg.SetCiphers(out, in)
 
@@ -254,11 +221,7 @@ func TestDatagramRouteGroupWithCiphersRoundTrip(t *testing.T) {
 	assert.Equal(t, MaxDatagramPlaintext, dg.MaxPayload(),
 		"with cipher installed, MaxPayload should subtract AEAD overhead")
 
-	// Simulate an inbound datagram: peer sealed plaintext over
-	// route 1 with the matching out-cipher. We replay the seal here
-	// because the bindPK in our test ciphers happens to be the
-	// same; in production the peer's outbound matches our inbound
-	// via the role pairing in newTestPair.
+	// The peer's outbound cipher matches our inbound one by the role pairing in newTestPair.
 	plaintext := []byte("inbound-datagram-via-cipher")
 	sealed, err := out.Seal(1, plaintext)
 	require.NoError(t, err)
@@ -291,9 +254,7 @@ func TestDatagramRouteGroupHandleAEADFailureDropsSilently(t *testing.T) {
 	pkt, err := routing.MakeDatagramPacket(routing.RouteID(1), forged)
 	require.NoError(t, err)
 
-	// Handle must return nil (no error surfaced — leaking the
-	// failure to the sender would expose timing signal). The
-	// AEADAuthFailures counter must increment.
+	// Handle returns nil, since surfacing the failure would leak timing. The counter must rise.
 	require.NoError(t, dg.Handle(pkt))
 	assert.Equal(t, uint64(1), dg.AEADAuthFailures(),
 		"forged datagram should bump aeadAuthFailures")

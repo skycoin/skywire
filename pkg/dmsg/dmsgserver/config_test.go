@@ -61,9 +61,8 @@ func TestDefaultConfigPath(t *testing.T) {
 	assert.Equal(t, "config.json", dmsgserver.DefaultConfigPath)
 }
 
-// TestWSTLS_OffByDefault locks the safety contract for the built-in autocert wss
-// listener: it is opt-in (ws_tls_address empty unless explicitly set), so every
-// existing dmsg server is unaffected, and the JSON tags round-trip.
+// TestWSTLS_OffByDefault checks that the autocert wss listener is opt-in and that its JSON
+// tags round-trip.
 func TestWSTLS_OffByDefault(t *testing.T) {
 	var c dmsgserver.Config
 	dmsgserver.GenerateDefaultConfig(&c)
@@ -91,9 +90,8 @@ func TestWSTLS_OffByDefault(t *testing.T) {
 	}
 }
 
-// TestGeneratedConfigRoundTripHasDiscoveryDmsg writes a config the way
-// config gen does, reads it back as start does, and checks that the
-// deployment it registers with carries a dmsg discovery key.
+// TestGeneratedConfigRoundTripHasDiscoveryDmsg checks that a generated config, read back,
+// registers with a dmsg discovery key.
 func TestGeneratedConfigRoundTripHasDiscoveryDmsg(t *testing.T) {
 	var gen dmsgserver.Config
 	dmsgserver.GenerateDefaultConfig(&gen)

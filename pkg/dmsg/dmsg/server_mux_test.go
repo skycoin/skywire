@@ -13,9 +13,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// stuckEntries is a discovery whose lookups of any key but the server's
-// never return — as a lookup of a client with no entry (a browser, a direct
-// client) can take as long as the discovery likes.
+// stuckEntries is a discovery whose lookups of any key but the server's never return.
 type stuckEntries struct {
 	disc.APIClient
 	server cipher.PubKey

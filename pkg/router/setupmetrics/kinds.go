@@ -1,20 +1,7 @@
 // Package setupmetrics pkg/router/setupmetrics/kinds.go c2-net-routing
 //
-// Which SETUP PATH each request took, and what batching bought.
-//
-// A route can reach a setup node three ways today and the /stats snapshot could
-// not tell them apart: the legacy single DialRouteGroup (what production runs —
-// routing.enable_cascade_route_setup defaults off), the batched
-// DialRouteGroupBatch added alongside it, and the source-driven cascade, where
-// the node only SIGNS and the source injects the cascade down its own
-// transports. "total_requests 54" said nothing about which of the three, so an
-// operator could not see whether a deployed client had negotiated the batch
-// form at all.
-//
-// RequestsByKind answers that, RoutesPerBatch shows the batch sizes actually
-// arriving, and PerHopRPCsSaved is the concrete coalescing win: the per-hop RPCs
-// the batched path did NOT issue because one id reservation and one intermediary
-// install covered several routes.
+// Counts which setup path (single, batch, cascade sign) each request took, the batch sizes,
+// and the per-hop RPCs that batching saved.
 package setupmetrics
 
 import "maps"
@@ -31,16 +18,13 @@ const (
 	// SetupKindBatch is one DialRouteGroupBatch carrying N routes to one
 	// destination, with the per-hop work coalesced.
 	SetupKindBatch SetupKind = "batch"
-	// SetupKindCascadeSign is the source-driven cascade: the node signs the
-	// reserve/install cascades and the SOURCE injects them down its own
-	// transports. Counted once per signing request pair.
+	// SetupKindCascadeSign is the source-driven cascade, where the node only signs and the source
+	// injects. It is counted once per signing request pair.
 	SetupKindCascadeSign SetupKind = "cascade_sign"
 )
 
-// BatchStats is the batched-path summary in a StatsSnapshot. It is present even
-// when no batch has arrived (all zeroes), so an operator can tell "no client
-// has negotiated the batch form" from "this field does not exist on this
-// build".
+// BatchStats is the batched-path summary. It is present with zeroes even without batches, so
+// "no client negotiated batching" differs from an older build.
 type BatchStats struct {
 	// Batches is how many batched requests were handled.
 	Batches uint64 `json:"batches"`
@@ -52,15 +36,13 @@ type BatchStats struct {
 	// RoutesPerBatch is a histogram of batch sizes: routes-in-the-batch →
 	// number of batches of that size.
 	RoutesPerBatch map[int]uint64 `json:"routes_per_batch"`
-	// PerHopRPCsSaved is the running total of per-hop RPCs the coalescing
-	// removed — the id-reservation and intermediary-install calls the batch
-	// did NOT have to issue because one call covered several routes.
+	// PerHopRPCsSaved totals the id-reservation and intermediary-install RPCs that batching
+	// avoided because one call covered several routes.
 	PerHopRPCsSaved uint64 `json:"per_hop_rpcs_saved"`
 }
 
-// RecordSetupKind counts one request against a setup path. routes is how many
-// routes the request carried (1 for single and cascade-sign), which is what
-// makes "requests by kind" comparable with "routes by kind".
+// RecordSetupKind counts one request against a setup path. routes is the number of routes
+// it carried (1 for single and cascade sign).
 func (c *Collector) RecordSetupKind(kind SetupKind, routes int) {
 	if routes <= 0 {
 		routes = 1

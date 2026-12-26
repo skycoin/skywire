@@ -29,32 +29,12 @@ type entryCacheEntry struct {
 	fetchedAt time.Time
 }
 
-// entryCacheTTL bounds how long a resolved discovery entry is reused
-// before a fresh lookup. It MUST stay comfortably larger than the
-// callers that re-resolve the same peers on a fixed cadence — most
-// notably the dmsg-tracker (skyenv.DmsgTrackerUpdateInterval, 30s),
-// which re-establishes trackers for the same handful of peers every
-// cycle. When this TTL equalled that interval, every tracker cycle
-// landed just after expiry → cache miss → a burst of concurrent
-// dmsg-discovery dials for the same ~10 peers → contention →
-// canceled/timed-out dials → "cannot connect to delegated server"
-// (202) → HTTP fallback. Sizing the TTL to span many tracker cycles
-// collapses those repeat lookups into one disc hit per peer per TTL,
-// which is what lets the DMSG-primary path stay on dmsg instead of
-// falling back to HTTP. Peer entries are stable (they change only on
-// a dmsg-server reconnect), and a stale entry self-heals: DialStream's
-// mesh phase reaches the peer via any shared server regardless of the
-// cached delegated-server list.
+// entryCacheTTL is how long a discovery entry is reused. Keep it well above the 30s tracker
+// cycle, or every cycle misses and bursts discovery dials (error 202).
 const entryCacheTTL = 5 * time.Minute
 
-// entryStaleMaxAge is how old a cached client entry may be and still be
-// used when a fresh lookup FAILS. Past entryCacheTTL an entry is looked up
-// again; if that lookup cannot reach discovery (it is itself a dmsg dial,
-// and a browser tab that shares no server with discovery must open a new
-// WebSocket session to one — which can hang), the entry that worked a few
-// minutes ago is a far better answer than none: peer entries change only
-// on a dmsg-server reconnect, and a wrong one fails the dial exactly as the
-// failed lookup would have.
+// entryStaleMaxAge bounds using an old entry when a fresh lookup fails. Peer entries change
+// only on a server reconnect, so a stale one is better than none.
 const entryStaleMaxAge = time.Hour
 
 // SessionDialCallback is triggered BEFORE a session is dialed to.
@@ -84,71 +64,35 @@ type Config struct {
 	MinSessions    int
 	UpdateInterval time.Duration // Duration between discovery entry updates.
 
-	// NoRegister disables publishing this client's own discovery entry.
-	//
-	// Registration and resolution are independent axes. Not registering does
-	// NOT make a client undialable — anyone who knows (or is seeded with) the
-	// servers it sits on can still reach it; it is only unresolvable by lookup.
-	// Set it for a read-only consumer with a fixed set of destinations, or for a
-	// deployment running without a discovery at all.
-	//
-	// The alternative it replaces was handing the client a discovery whose
-	// writes silently succeed without publishing (direct.NewClient), which left
-	// the client believing it had registered.
+	// NoRegister stops publishing this client's entry. It stays dialable by anyone who knows its
+	// servers, for read-only or discovery-less use.
 	NoRegister bool
-	// RelayOnly makes a relay session (SetRelayPeers, the skynet carrier) the
-	// only session this client holds while one is attached: the serve loop is
-	// satisfied by it, the idle reaper trims server sessions to it, and with no
-	// server session there is nothing to publish — the discovery entry is
-	// deleted. With no relay attached the client behaves as any other: it holds
-	// MinSessions server sessions and publishes an entry naming them. A browser
-	// visor sets it: attached to its host it rides the relay; off the host's
-	// LAN it falls back to servers over wss and is reachable over dmsg.
+	// RelayOnly keeps only the relay session while one is attached and deletes the discovery
+	// entry. Without a relay the client behaves normally.
 	RelayOnly            bool
 	Callbacks            *ClientCallbacks
 	ClientType           string
 	ConnectedServersType string
 	Protocol             string
 
-	// OnlyServers, when not nil, is the complete list of dmsg servers this
-	// client dials, at the addresses given here. The discovery is not asked for
-	// servers, and a destination delegated elsewhere is reached through these.
+	// OnlyServers, when not nil, is the complete list of servers dialed, at these addresses.
+	// The discovery is not asked for servers.
 	OnlyServers []*disc.Entry
 
-	// Carriers is the ordered preference of dmsg CARRIERS — how this client
-	// reaches a dmsg server — by name: "tcp", "ws", "wt", "quic". The first
-	// listed carrier the server advertises is dialed (falling back to TCP on dial
-	// failure). The carrier is transparent above the session: every dmsg stream is
-	// the same Noise+yamux regardless, so this only affects how bytes reach the
-	// rendezvous server. Empty (the native default) = QUIC when the server
-	// advertises it, else TCP — raw sockets are strictly better for native
-	// clients. It exists for restrictive networks (e.g. only 443/HTTPS egress →
-	// ["wt"] or ["ws"]) and is set to ["ws"] in the js/wasm build, which has no
-	// raw socket. Unknown names are ignored.
+	// Carriers is the preferred order of "tcp", "ws", "wt", "quic" for reaching servers. Empty
+	// means QUIC if advertised, else TCP. js/wasm uses ["ws"].
 	Carriers []string
 
-	// SkipSelfServer, when true, makes the serve loop skip any discovered
-	// server entry whose PK equals this client's own PK. It exists for the
-	// visor that runs a dmsg SERVER in-process under the same PK: without
-	// this the client would try to open a transit session to itself. Default
-	// false — the standalone dmsg-server's transit client relies on reaching
-	// its own PK (see self_session_test.go), so only the co-resident-server
-	// visor sets it.
+	// SkipSelfServer skips a server with this client's own PK, for a visor with an in-process
+	// server. The standalone server's transit client needs its own PK, so default false.
 	SkipSelfServer bool
 
-	// SessionDialer dials the byte pipe to a server whose advertised address
-	// names a carrier this client has no native dial for — today the skynet
-	// carrier: a "skynet://<pk>:<port>" address is a dmsg relay run by a visor
-	// (see Client.AcceptRelaySession) reached over a skywire route. The conn it
-	// returns is wrapped in the same Noise+yamux session as every other
-	// carrier; the pipe is invisible above it. nil leaves such servers
-	// undialable (the seeded entry is skipped with an error, like a browser
-	// meeting a tcp-only server).
+	// SessionDialer dials carriers with no native dial, today "skynet://<pk>:<port>" relays
+	// (see Client.AcceptRelaySession). nil leaves them undialable.
 	SessionDialer SessionDialer
 
-	// MaxRelayedStreams bounds the concurrent streams this client relays for
-	// sessions accepted through AcceptRelaySession. 0 (the default) refuses
-	// every relayed stream: a client is not a relay unless configured as one.
+	// MaxRelayedStreams bounds streams relayed for AcceptRelaySession sessions. 0 refuses all,
+	// so a client is not a relay unless configured.
 	MaxRelayedStreams int
 }
 
@@ -159,25 +103,21 @@ const (
 	CarrierWT   = "wt"
 	CarrierQUIC = "quic"
 
-	// CarrierSkynet is the skynet carrier: the session rides a skywire route to
-	// a visor acting as a dmsg relay (not a discovery-registered server). It is
-	// selected by the server entry's address, never by Config.Carriers, and
-	// dialed through Config.SessionDialer.
+	// CarrierSkynet runs the session over a skywire route to a relay visor. The entry address
+	// selects it, never Config.Carriers, and Config.SessionDialer dials it.
 	CarrierSkynet = "skynet"
 )
 
-// SessionDialer dials the byte pipe for a session over a carrier the client
-// cannot dial natively (Config.SessionDialer). network is the carrier name
-// (CarrierSkynet) and addr the server entry's advertised address.
+// SessionDialer dials a session over a non-native carrier. network is the carrier name and
+// addr the server entry's address.
 type SessionDialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // SkynetScheme prefixes the advertised address of a dmsg relay reachable over a
 // skywire route: "skynet://<relay pk>:<dmsg port>". See SkynetAddr.
 const SkynetScheme = "skynet://"
 
-// SkynetAddr renders the advertised address of a dmsg relay listening on the
-// given dmsg port of the visor pk. A server entry carrying it is dialed over the
-// skynet carrier.
+// SkynetAddr renders the address of a dmsg relay on the given port of visor pk, dialed over
+// the skynet carrier.
 func SkynetAddr(pk cipher.PubKey, port uint16) string {
 	return SkynetScheme + pk.String() + ":" + strconv.Itoa(int(port))
 }
@@ -208,23 +148,8 @@ func (c *Config) Ensure() {
 		c.Callbacks = new(ClientCallbacks)
 	}
 	c.Callbacks.ensure()
-	// A client that leaves UpdateInterval unset gets the CLIENT default, not
-	// EntityCommon.init's zero-value fallback. That fallback is
-	// DefaultUpdateInterval (1 min), which is the SERVER's cadence — a server
-	// republishes often because its AvailableSessions changes with every
-	// client connect/disconnect. A client's entry only carries its delegated
-	// servers, which on a settled client never change, so it is meant to
-	// refresh five times more slowly (DefaultConfig, below).
-	//
-	// Almost nobody constructs a client through DefaultConfig: eleven of the
-	// fifteen call sites in this repo build a Config literal with just
-	// MinSessions and were therefore republishing every 60s instead of every
-	// 5m. That is a signed GET+PUT to dmsg-discovery over a fresh dmsg stream
-	// per tick — the periodic update is never short-circuited, since the
-	// SamePubKeys guard in updateClientEntry only suppresses nudge-driven
-	// updates and the due timer always makes `due` true. Defaulting here
-	// rather than in each caller is what keeps the next literal from
-	// reintroducing it.
+	// Default UpdateInterval to the client cadence, since the 1 minute fallback is the server's
+	// and most callers build a Config literal.
 	if c.UpdateInterval == 0 {
 		c.UpdateInterval = DefaultUpdateInterval * 5
 	}
@@ -271,70 +196,41 @@ type Client struct {
 	entryCache   map[cipher.PubKey]entryCacheEntry
 	entryCacheMx sync.RWMutex
 
-	// dialFail backs off repeated DialStream failures per DESTINATION. When a
-	// destination is persistently unreachable (its delegated server refuses —
-	// dmsg error 202), every periodic caller (discovery updates, trackers)
-	// otherwise re-pays the full dial ladder each tick — up to 16 existing-
-	// session stream attempts plus 2 brand-new noise handshakes — which pegged
-	// a browser core at ~92% (measured: ~12.6 goroutines/s created for 44
-	// minutes straight in a wasm visor whose dmsgd path had wedged). Within
-	// the backoff window DialStream fast-fails with the recorded error; any
-	// success clears the state. Lazily initialized.
+	// dialFail backs off failing destinations, since repeating the full dial ladder pegged a
+	// browser CPU. Success clears it, and Port 0 means every port.
 	dialFail   map[Addr]*dialFailState // Port 0 stands for every port
 	dialFailMx sync.Mutex
 
-	// carrierFailAt records, per dmsg-server PK, the time of the last carrier
-	// convergence re-dial that landed on a less-preferred carrier or failed
-	// (see ConvergeCarriers). A server whose preferred endpoint is unreachable
-	// (e.g. a UDP-blocked WT/QUIC H3 listener) would otherwise be re-dialed
-	// every converge tick; backing off keeps the session on its working carrier
-	// instead of thrashing. Lazily initialized.
+	// carrierFailAt is when a server's carrier convergence last failed, to back off re-dialing
+	// an unreachable preferred endpoint.
 	carrierFailAt map[cipher.PubKey]time.Time
-	// carrierLastErr records, per server PK, the reason the last convergence
-	// attempt didn't reach the preferred carrier (surfaced by SessionCarriers /
-	// the `dmsg converge` CLI for diagnostics). Guarded by carrierFailMx.
+	// carrierLastErr is why convergence last failed per server, shown by SessionCarriers.
+	// Guarded by carrierFailMx.
 	carrierLastErr map[cipher.PubKey]string
 	carrierFailMx  sync.Mutex
 
-	// lostSession records dmsg-server PKs whose session just dropped, with the
-	// number of re-dial attempts spent on each. When the Serve loop wakes on
-	// errCh it re-dials the server it just lost BEFORE advancing to an arbitrary
-	// next candidate. Reconnecting to the same server leaves
-	// Client.DelegatedServers unchanged, so updateClientEntry's SamePubKeys
-	// check short-circuits and no discovery write happens; moving to a different
-	// server forces a PutEntry. At fleet scale that difference is the bulk of
-	// the discovery's entry-update load (#4086). Bounded by
-	// lostSessionMaxRetries so a genuinely dead server is abandoned rather than
-	// retried forever. Lazily initialized.
+	// lostSession counts re-dials of dropped servers. Re-dialing the same one avoids a discovery
+	// write (#4086), bounded by lostSessionMaxRetries.
 	lostSession   map[cipher.PubKey]int
 	lostSessionMx sync.Mutex
 
-	// dialFlight coalesces concurrent session establishment per dmsg-server
-	// PK: at most ONE dial to a given server is in flight, and everyone else
-	// waiting on it gets that dial's result. See dialSessionOnce for why a
-	// duplicate dial is destructive rather than merely wasteful. Lazily
-	// initialized; guarded by dialFlightMx.
+	// dialFlight allows one session dial per server, shared by all waiters (see
+	// dialSessionOnce). Guarded by dialFlightMx.
 	dialFlight   map[cipher.PubKey]*sessionDialFlight
 	dialFlightMx sync.Mutex
 
-	// carrier convergence controls: convMx guards a runtime override of the
-	// ordered carrier preference (nil = Config.Carriers) and a live-only
-	// discovery client used to read a server's CURRENT WT/QUIC endpoints
-	// (AddressWT/CertHashWT/AddressUDP). The default disc client (ce.dc) is a
-	// static-seed-first fallback that shadows those rotating fields, so
-	// convergence must resolve through a live lookup — set via SetLiveDiscovery.
+	// convMx guards a runtime carrier override and the live discovery client, needed because
+	// the default client's static seed shadows the rotating WT/QUIC fields.
 	convMx           sync.RWMutex
 	carriersOverride []string
-	// quicStrikes counts consecutive QUIC sessions to a server that died young;
-	// at quicShortSessionStrikes the server goes into quicBadUntil and is dialed
-	// over TCP until the deadline. Guarded by convMx. See noteQUICShortSession.
+	// quicStrikes counts young QUIC session deaths per server. At the limit TCP is used until
+	// quicBadUntil. Guarded by convMx.
 	quicStrikes  map[cipher.PubKey]int
 	quicBadUntil map[cipher.PubKey]time.Time
 	liveDisc     disc.APIClient
 
-	// entryResolvers are consulted before the discovery, in the order added by
-	// AddEntryResolver. See EntryResolver for what belongs here and why it is a
-	// per-deployment choice rather than a default.
+	// entryResolvers are consulted before the discovery, in AddEntryResolver order (see
+	// EntryResolver).
 	entryResolvers []EntryResolver
 
 	// Lookup counters for diagnostics.
@@ -344,10 +240,8 @@ type Client struct {
 	LookupHTTPMisses   atomic.Int64 // HTTP discovery returned not found
 	LookupStaleHits    atomic.Int64 // a failed lookup answered from an expired cached entry
 
-	// pinnedFailures counts consecutive failed Serve-loop passes
-	// while in pinned mode (--dmsg-server / ctx.Value("dmsgServer")
-	// set). The visor polls PinnedFailureCount() during startup to
-	// decide when to abort. Resets to zero on successful session.
+	// pinnedFailures counts consecutive failed Serve passes when pinned with "dmsgServer". The
+	// visor polls it to decide when to abort.
 	pinnedFailures atomic.Int64
 
 	errCh chan error
@@ -356,29 +250,17 @@ type Client struct {
 	wg    sync.WaitGroup // tracks background goroutines for clean shutdown
 	sesMx sync.Mutex
 
-	// closed gates new session-serving goroutines once Close has begun.
-	// Protected by EntityCommon.sessionsMx — set true at the start of
-	// Close's critical section and checked in dialSession before
-	// wg.Add(1). Without this gate, a dialSession running concurrently
-	// with Close can race wg.Add against wg.Wait (the race detector
-	// flags this in TestEnv): Close.wg.Wait returns with the counter
-	// at zero just as dialSession is about to wg.Add(1), leaving a
-	// serve-goroutine un-waited-on. Holding sessionsMx around both
-	// the closed-set in Close and the closed-check + Add in
-	// dialSession provides the happens-before edge.
+	// closed stops new session goroutines once Close starts, so wg.Add cannot race wg.Wait.
+	// Guarded by sessionsMx on both sides.
 	closed bool
 
-	// relaySessions are the server-role sessions this client accepted through
-	// AcceptRelaySession, keyed by the attached peer's PK. Kept apart from
-	// sessions (which are this client's sessions TO servers) so nothing that
-	// walks sessions — entry publishing, dial phases, pings, the reaper —
-	// mistakes an attached peer for a server. Guarded by relaySessionsMx.
+	// relaySessions are accepted relay sessions by peer PK, kept apart from sessions so nothing
+	// treats them as servers. Guarded by relaySessionsMx.
 	relaySessions   map[cipher.PubKey]*SessionCommon
 	relaySessionsMx sync.Mutex
 
-	// relayPeers are the peers the visor nominated as relays (SetRelayPeers),
-	// relayPort the dmsg port their acceptors listen on, relayFailAt the
-	// per-nominee backoff after a failed dial. Guarded by relayMx.
+	// relayPeers are the nominated relays, with their port and per-nominee backoff. Guarded by
+	// relayMx.
 	relayPeers      map[cipher.PubKey]struct{}
 	relayPort       uint16
 	relayFailAt     map[cipher.PubKey]time.Time
@@ -388,22 +270,14 @@ type Client struct {
 	relayMx         sync.Mutex
 }
 
-// AddDiscovery registers an additional dmsg-discovery this client
-// should publish its entry to. discPK, when set, identifies the
-// discovery's own dmsg-server PK so the client can detect inbound
-// sessions originated by this discovery (currently unused on the
-// client side; reserved for symmetry with Server).
-//
-// Safe to call before or after Serve. Subsequent updateClientEntry
-// iterations pick up the new endpoint automatically.
+// AddDiscovery adds another discovery to publish the entry to. discPK is unused on the
+// client side. Safe before or after Serve.
 func (c *Client) AddDiscovery(client disc.APIClient, discPK cipher.PubKey) {
 	c.addDiscovery(client, "", "", discPK)
 }
 
-// SetDiscoveryClients replaces the underlying disc.APIClient on each
-// configured discovery endpoint, preserving PKs. Surplus clients are ignored.
-// Used to upgrade plain HTTP clients to dmsgfirst-wrapped clients
-// once an outbound dmsg.Client is available.
+// SetDiscoveryClients replaces each endpoint's API client, keeping PKs, for example to wrap
+// HTTP with dmsgfirst. Surplus clients are ignored.
 func (c *Client) SetDiscoveryClients(clients []disc.APIClient) {
 	c.setDiscoveryClients(clients)
 }
@@ -437,10 +311,8 @@ func NewClient(pk cipher.PubKey, sk cipher.SecKey, dc disc.APIClient, conf *Conf
 	c.EntityCommon.noRegister = conf.NoRegister
 	c.EntityCommon.relayOnly = conf.RelayOnly
 	c.EntityCommon.maxRelayedStreams = conf.MaxRelayedStreams
-	// Relay acceptor hooks (see client_relay.go): a request arriving over an
-	// accepted relay session is forwarded over this client's own server
-	// sessions, and a destination that is itself attached to this relay is
-	// reached directly.
+	// Relay acceptor hooks (client_relay.go) forward a relayed request over server sessions, or
+	// reach an attached peer directly.
 	c.relaySessions = make(map[cipher.PubKey]*SessionCommon)
 	c.EntityCommon.relaySessionLookup = c.relaySession
 	c.EntityCommon.forwardSessionsFunc = c.relayForwardSessions
@@ -449,12 +321,8 @@ func NewClient(pk cipher.PubKey, sk cipher.SecKey, dc disc.APIClient, conf *Conf
 
 	// Init callback: on set session.
 	c.EntityCommon.setSessionCallback = func(ctx context.Context) error {
-		// The first session must update discovery before declaring
-		// Ready so other modules can immediately dial through us; see
-		// the wave of dmsghttp transport tests that fail with
-		// "client entry in discovery has no delegated servers" if
-		// Ready fires pre-publish. Subsequent sessions use the
-		// debounced nudge path.
+		// The first session publishes to discovery before Ready, so others can dial us at once.
+		// Later sessions use the debounced nudge.
 		select {
 		case <-c.ready:
 			// Already ready — nudge the update loop.
@@ -462,38 +330,8 @@ func NewClient(pk cipher.PubKey, sk cipher.SecKey, dc disc.APIClient, conf *Conf
 			return nil
 		default:
 		}
-		// First-session path runs the publish on its OWN goroutine,
-		// then waits up to entryUpdateAttemptTimeout for it to finish.
-		// The publish bounds itself with the same per-attempt timeout
-		// the entry loop uses (#3168). If it completes within the
-		// window we close c.ready on its result; if the wait expires
-		// we close c.ready anyway so the rest of the visor doesn't
-		// deadlock on us, and the publish goroutine continues to
-		// completion in the background (its own ctx will fire and
-		// unblock the dmsg-HTTP stream via the transport's ctx
-		// watcher). The updateClientEntryLoop handles further retries
-		// with exponential backoff.
-		//
-		// Originally this called updateClientEntry SYNCHRONOUSLY here
-		// with the unbounded session-dial ctx and closed c.ready only
-		// on success. That blocked the session-add path forever if
-		// the publish stalled — a dmsg-only deployment service
-		// (#3157, #3168) whose only established session couldn't
-		// reach the discovery PK saw the dmsg-HTTP transport get a
-		// stream via DialStream phase 3, then req.Write/ReadResponse
-		// hung on the stream's own deadlines (write: none, read:
-		// StreamIdleTimeout = 2 min). The cascade:
-		//   - first setSessionCallback blocks → dialSession never
-		//     returns → Serve loop's EnsureSession chain freezes;
-		//   - subsequent session callbacks (ready never closed) re-
-		//     enter this default branch and block on
-		//     httpClient.updateMux which the first call holds;
-		//   - updateClientEntryLoop's runUpdate (with the #3168 30 s
-		//     attempt timeout) ALSO blocks on updateMux because mutex
-		//     acquisition does not honor context — so the loop's
-		//     retry never fires either.
-		// The result was a wedged service that logged "Updating
-		// entry" once at startup and then went silent for hours.
+		// Publish on its own goroutine and close ready when it finishes or times out, since a
+		// stalled synchronous publish wedged session setup and every retry (#3168).
 		publishCtx, publishCancel := context.WithTimeout(ctx, entryUpdateAttemptTimeout)
 		publishDone := make(chan error, 1)
 		go func() {
@@ -555,9 +393,8 @@ func (ce *Client) Serve(ctx context.Context) {
 	porterReapLoopOnce := new(sync.Once)
 	reapLoopOnce := new(sync.Once)
 
-	// A NoRegister client never posts an entry. A RelayOnly client posts one
-	// only while it holds server sessions (initilizeClientEntry checks), and
-	// deletes the stale one it left behind once it rides its relay.
+	// A NoRegister client never posts. A RelayOnly one posts only while it has server sessions
+	// and deletes the stale entry once on its relay.
 	needInitialPost := !ce.noRegister
 	staleEntryChecked := false
 
@@ -576,12 +413,8 @@ serve:
 		pinned := ctx.Value("dmsgServer") != nil
 		pinnedAddr, _ := ctx.Value("dmsgServerAddr").(string)
 		if pinned && pinnedAddr != "" {
-			// pk@host:port form: skip discovery entirely. We have
-			// everything dialSession needs (PK + TCP address) right
-			// here, so don't burn an HTTP round-trip on dmsg-discovery
-			// — that may be unreachable in the bootstrap scenarios
-			// this mode exists for. A bad PK falls through to "No
-			// entries found" and gets counted as a pinned failure.
+			// pk@host:port skips discovery, which may be unreachable during bootstrap. A bad PK counts
+			// as a pinned failure.
 			if dmsgServer, ok := ctx.Value("dmsgServer").(string); ok {
 				var pk cipher.PubKey
 				if err := pk.Set(dmsgServer); err != nil {
@@ -608,11 +441,8 @@ serve:
 				continue
 			}
 
-			// Strict pinning: keep only the requested server. If it's
-			// not in discovery (typo, not registered, etc.), drop to
-			// empty entries so the outer loop hits the "No entries
-			// found" retry path instead of silently connecting to a
-			// different server.
+			// Strict pinning keeps only the requested server, so a missing one retries instead of
+			// connecting elsewhere.
 			matched := false
 			if dmsgServer, ok := ctx.Value("dmsgServer").(string); ok {
 				for ind, entry := range entries {
@@ -639,13 +469,8 @@ serve:
 				continue
 			}
 		} else {
-			// MinSessions == 0 means "connect to all servers". Use AllServers,
-			// not AvailableServers: a server at/near capacity stops advertising
-			// availability (drops out of available_servers) but still accepts
-			// sessions, and a connect-all client must keep a session to EVERY
-			// server so it can always rendezvous with a peer delegated to one
-			// that has stopped advertising. MinSessions > 0 keeps the
-			// availability-filtered list (only connect where there's room).
+			// MinSessions 0 uses AllServers, since a full server drops out of available_servers but
+			// must still be joined for rendezvous.
 			entries, err = ce.discoverServers(cancellabelCtx, ce.MinSessions() == 0)
 			if err != nil {
 				ce.log.WithError(err).Warn("Failed to discover dmsg servers.")
@@ -656,22 +481,15 @@ serve:
 				continue
 			}
 		}
-		// Relay nominees (SetRelayPeers) are dialed FIRST: the visor chose them
-		// for this client's dmsg traffic. They count as entries so a client with
-		// no reachable server still attaches through its relay.
+		// Dial relay nominees first. They count as entries so a client with no reachable server
+		// can still attach.
 		var relays []*disc.Entry
 		if !pinned {
 			relays = ce.relayEntries()
 		}
 		if len(entries) == 0 && !pinned {
-			// Fallback for dmsg-only deployments and fleet cold-starts:
-			// when the disc.APIClient yields no entries (because the HTTP
-			// discovery URL is empty -> no-op client, or because no
-			// server has registered yet), use the server entries that
-			// were pre-seeded into the entry cache from config. The
-			// pinned paths above are deliberate fail-fast and must not
-			// be silently routed to a different server, so the fallback
-			// applies only to the unpinned default path.
+			// With no discovery results, fall back to the seeded servers. Pinned paths must fail fast
+			// and are not rerouted.
 			if seeded := ce.seededServerEntries(); len(seeded) > 0 {
 				ce.log.WithField("count", len(seeded)).
 					Debug("No entries from discovery; falling back to seeded servers from config.")
@@ -679,21 +497,8 @@ serve:
 			}
 		}
 		if len(entries) == 0 && len(relays) == 0 {
-			// Nothing to dial can mean two opposite things, and the loop used
-			// to assume the bad one. relayEntries() lists nominees that still
-			// NEED a session — it skips any nominee already connected — so an
-			// ATTACHED client's list goes empty at the exact moment its attach
-			// SUCCEEDS. With no servers in discovery either (an attached client
-			// carries an empty direct discovery by design), this read as
-			// "nothing to connect to" and warned + backed off, forever, while
-			// the relay session was up and carrying traffic. Observed live: a
-			// `dmsg web --attach` serving correctly logged "No entries found"
-			// eleven times in ten minutes.
-			//
-			// A satisfied client rests the same way it does when it DOES have
-			// entries (the select further down): block until a session drops,
-			// then re-enter and redial. That path is unreachable from here only
-			// because it sits inside the per-entry loop.
+			// A satisfied client can have nothing to dial, since connected nominees are skipped, so
+			// rest here instead of warning and backing off.
 			if ce.MinSessions() != 0 && ce.sessionsSatisfied() {
 				select {
 				case <-ce.done:
@@ -713,24 +518,8 @@ serve:
 			ce.serveWait()
 			continue
 		}
-		// Order the servers by CAPACITY-WEIGHTED random selection. Each server
-		// advertises AvailableSessions (its session capacity); we bias it earlier
-		// in the list proportionally to that capacity, so clients spread across
-		// servers in proportion to how much load each can take.
-		//
-		// A plain uniform shuffle (the previous behavior) sent every server an
-		// equal share of clients regardless of capacity. With ~1100 clients and
-		// server capacities varying from ~30 to ~2000, the low-capacity hosts
-		// (small fd-limit VPSes) received far more clients than they could accept
-		// and rejected the overflow with EOF, while high-capacity servers sat
-		// underused — a chronic imbalance that made low-capacity servers (and any
-		// client/service delegated only to them) intermittently unreachable.
-		//
-		// The per-item random key (Efraimidis-Spirakis A-Res: key = u^(1/w))
-		// keeps the ordering randomized within the weighting, so simultaneously
-		// starting clients still don't stampede the same server. A missing/zero
-		// AvailableSessions falls back to weight 1 (uniform), matching the old
-		// behavior for discoveries that don't populate the field.
+		// Order servers by random selection weighted by AvailableSessions (Efraimidis-Spirakis), so
+		// small servers are not overloaded. Zero weighs 1.
 		type weightedEntry struct {
 			entry *disc.Entry
 			key   float64
@@ -785,16 +574,12 @@ serve:
 				continue serve
 			}
 			if ce.relayBackedOff(entry.Static) {
-				// A relay (nominee or seeded skynet entry) backed off after this
-				// pass's list was built — a refusal only shows after the
-				// handshake: do not re-dial it now.
+				// A relay backed off after this list was built must not be re-dialed now.
 				continue
 			}
 
-			// A visor running its own dmsg server in-process (same PK) must
-			// not open a transit session to itself. Conditional: the
-			// standalone server's transit client DOES reach its own PK, so
-			// this is gated on SkipSelfServer (default false).
+			// A visor with an in-process server must not session to itself. Gated on SkipSelfServer
+			// because the standalone server's transit client does.
 			if ce.conf.SkipSelfServer && entry.Static == ce.pk {
 				continue
 			}
@@ -822,17 +607,12 @@ serve:
 						return
 					}
 					if errors.Is(err, errRelayNominated) {
-						// New nominees: rebuild the candidate list with them in
-						// front. Walking on to the next server here would dial
-						// every remaining server (sessionsSatisfied stays false
-						// until a relay session exists) and never the relay.
+						// Restart with new nominees first, else every remaining server would be dialed and never
+						// the relay.
 						continue serve
 					}
-					// Prefer re-dialing the server we just lost. Reconnecting to
-					// the SAME server leaves Client.DelegatedServers unchanged, so
-					// no discovery entry update is triggered; advancing to the next
-					// candidate changes the set and forces a PutEntry (#4086). Fall
-					// through to the next candidate only when the re-dial fails.
+					// Re-dial the lost server first, since keeping DelegatedServers unchanged avoids a
+					// discovery PutEntry (#4086).
 					if ce.redialLostSession(cancellabelCtx) {
 						continue
 					}
@@ -876,27 +656,8 @@ serve:
 				if pinned {
 					ce.pinnedFailures.Store(0)
 				}
-				// Start the background loops the moment a session
-				// exists. Pre-fix they were started AFTER the inner
-				// for-loop iterated every seed entry — fine when
-				// EnsureSession returned quickly, but the dial path
-				// runs setSessionCallback synchronously and that
-				// callback's first-session publish blocks for up to
-				// entryUpdateAttemptTimeout (#3172). During that 30 s
-				// window Phase 3 of the publish's own DialStream
-				// recursively dials extra sessions, pushing
-				// SessionCount past MinSessions. When EnsureSession
-				// finally returns, the next iteration of THIS for
-				// loop trips the
-				//   if MinSessions != 0 && SessionCount() >= MinSessions
-				// guard and parks on <-errCh — for the rest of the
-				// process's life if sessions are stable. The for loop
-				// then never completes its iteration and the lines
-				// below (updateClientEntryLoop start) never run, so
-				// the entry-publish retry loop never starts and the
-				// service stays unregistered until the very first
-				// session dies. Idempotent via sync.Once so duplicate
-				// triggers across entries are a no-op.
+				// Start the loops at the first session, since the for loop may park on errCh once enough
+				// sessions exist, so later code never runs.
 				updateEntryLoopOnce.Do(func() { go ce.updateClientEntryLoop(cancellabelCtx, ce.done, ce.conf.ClientType) })
 				pingLoopOnce.Do(func() { go ce.pingSessionsLoop(cancellabelCtx) })
 				porterReapLoopOnce.Do(func() { go ce.porterReapLoop(cancellabelCtx) })
@@ -907,10 +668,8 @@ serve:
 			}
 		}
 
-		// Defensive: also start loops post-iteration in case the
-		// inner for-loop drained without hitting the success branch
-		// (everything failed, then the loop fell through to the
-		// outer-select retry path). sync.Once makes this safe.
+		// Also start the loops after the for loop, in case every entry failed. sync.Once makes this
+		// safe.
 		updateEntryLoopOnce.Do(func() { go ce.updateClientEntryLoop(cancellabelCtx, ce.done, ce.conf.ClientType) })
 		pingLoopOnce.Do(func() { go ce.pingSessionsLoop(cancellabelCtx) })
 		porterReapLoopOnce.Do(func() { go ce.porterReapLoop(cancellabelCtx) })
@@ -942,12 +701,8 @@ func (ce *Client) Ready() <-chan struct{} {
 	return ce.ready
 }
 
-// PinnedFailureCount returns the number of consecutive failed
-// Serve-loop passes while the client is pinned to a single dmsg
-// server via the "dmsgServer" context value. Reset to 0 whenever a
-// session is successfully established. Callers (the visor's startup
-// path) use this to bound how long the visor waits for a pinned
-// server before aborting startup.
+// PinnedFailureCount returns consecutive failed passes while pinned by "dmsgServer",
+// reset on success. Startup uses it to bound the wait.
 func (ce *Client) PinnedFailureCount() int64 {
 	return ce.pinnedFailures.Load()
 }
@@ -989,9 +744,7 @@ func (ce *Client) Close() error {
 		ce.sesMx.Unlock()
 
 		ce.sessionsMx.Lock()
-		// Mark closed before iterating so any concurrent dialSession
-		// blocking on sessionsMx sees the closed flag and bails out
-		// without doing wg.Add(1) (see Client.closed for the race).
+		// Mark closed first so a concurrent dialSession bails without wg.Add (see Client.closed).
 		ce.closed = true
 		for _, dSes := range ce.sessions {
 			ce.log.
@@ -1004,9 +757,7 @@ func (ce *Client) Close() error {
 		ce.closeRelaySessions()
 		ce.porter.CloseAll(ce.log)
 		ce.wg.Wait()
-		// Use a short timeout for discovery cleanup — if the discovery
-		// server is accessed over dmsg (which we just closed), this
-		// request would hang forever with context.Background().
+		// Short timeout, since discovery over the just-closed dmsg would otherwise hang forever.
 		delCtx, delCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err = ce.EntityCommon.delEntry(delCtx)
 		delCancel()
@@ -1039,43 +790,25 @@ func (ce *Client) PorterCount() int {
 	return ce.porter.Count()
 }
 
-// ResetPorter frees all ephemeral port reservations, recovering from
-// port exhaustion. Well-known ports (listeners) are preserved.
-// Returns the number of ports freed.
+// ResetPorter frees all ephemeral ports, keeping listeners, to recover from exhaustion. It
+// returns the number freed.
 func (ce *Client) ResetPorter() int {
 	return ce.porter.ResetEphemeral()
 }
 
-// PorterDiag returns detailed diagnostic information about ephemeral
-// port reservations. This helps identify what is holding ports when
-// the porter approaches exhaustion.
+// PorterDiag reports what holds ephemeral ports, for diagnosing exhaustion.
 func (ce *Client) PorterDiag() netutil.EphemeralDiagResult {
 	return ce.porter.EphemeralDiag()
 }
 
-// SweepStalePorterEntries closes and frees ephemeral port entries older
-// than maxAge. Returns the number of entries swept. This is a safety net
-// for streams that leak through the normal cleanup paths.
+// SweepStalePorterEntries frees ephemeral ports older than maxAge and returns the count, as
+// a safety net for leaked streams.
 func (ce *Client) SweepStalePorterEntries(maxAge time.Duration) int {
 	return ce.porter.SweepStaleEphemeral(maxAge)
 }
 
-// ForceReconnect closes every active server session. The reconnect loop
-// (15 s cadence) and delSession → nudgeEntryUpdate path together will
-// re-dial fresh sessions and refresh the discovery entry's
-// delegated_servers list.
-//
-// This exists as a recovery hook for the visor's self-probe: when a
-// visor's own listeners become unreachable through its existing
-// sessions (typically a one-sided view — server has the session, we
-// don't, or vice versa), nothing in steady-state detects it because
-// our side thinks the session is fine. Closing and re-dialing clears
-// the staleness.
-//
-// Returns the number of sessions that were torn down. Safe to call
-// concurrently with normal operation; in-flight streams on the closed
-// sessions will fail and the caller is expected to retry on a fresh
-// session.
+// ForceReconnect closes all server sessions so they are re-dialed and the entry refreshed,
+// for one-sided sessions. In-flight streams fail. Returns the count.
 func (ce *Client) ForceReconnect() int {
 	sessions := ce.allClientSessions(ce.porter)
 	for _, ses := range sessions {
@@ -1095,16 +828,8 @@ type ConnectToAllServersResult struct {
 	Failed           map[cipher.PubKey]string // server PK → error text for any that could not be connected
 }
 
-// ConnectToAllServers enumerates every server entry in dmsg discovery and
-// ensures the client has an active session to each one. Useful as a
-// one-shot "maximize connectivity now" action for visors that run
-// route/transport setup nodes and need to reach arbitrary destinations
-// without bouncing through phase-3 new-session dials.
-//
-// The client's configured MinSessions is NOT mutated — once a session
-// dies, the normal reconnect behavior applies. Use SetSessionsCount
-// (or restart the client with sessions_count: 0) if you want the
-// "keep sessions to all servers" behavior to persist.
+// ConnectToAllServers opens a session to every server in discovery once. It does not change
+// MinSessions, so dropped sessions reconnect as usual.
 func (ce *Client) ConnectToAllServers(ctx context.Context) (ConnectToAllServersResult, error) {
 	result := ConnectToAllServersResult{Failed: make(map[cipher.PubKey]string)}
 
@@ -1142,9 +867,7 @@ func (ce *Client) ConnectToAllServers(ctx context.Context) (ConnectToAllServersR
 	return result, nil
 }
 
-// ConnectedServers obtains the addresses of the dmsg servers the client is
-// connected to, leaving out relay sessions (CarrierSkynet).
-//
+// ConnectedServers returns the addresses of connected servers, without relay sessions.
 // Deprecated: we can now obtain the remote TCP address of a session from the ClientSession struct directly.
 func (ce *Client) ConnectedServers() []string {
 	sessions := ce.allClientSessions(ce.porter)
@@ -1287,19 +1010,8 @@ func (ce *Client) getStaleEntry(pk cipher.PubKey, maxAge time.Duration) (*disc.E
 	return cached.entry, true
 }
 
-// setCachedEntry stores a discovery entry in the cache. Refuses to
-// overwrite a permanent entry — those are seeded by SeedEntryCache
-// for deployment service PKs (dmsg-discovery itself, address-resolver,
-// etc.). Without this guard, a fresh-fetch refresh would clobber the
-// seed's far-future timestamp with time.Now(), the entry would expire
-// 30 seconds later (entryCacheTTL), and the next DialStream lookup
-// for one of those PKs would recurse — disc.Entry fall-through goes
-// through the dmsgfirst-wrapped client whose primary path calls
-// DialStream(dmsgdiscPK), which cache-misses and asks disc.Entry
-// again. Stack overflow within seconds.
-//
-// Permanent is detected by a fetchedAt > now+50years; SeedEntryCache
-// uses now+100years so the threshold gives plenty of headroom.
+// setCachedEntry never overwrites a permanent (seeded) entry, since it would expire and
+// DialStream's lookup would then recurse until stack overflow.
 func (ce *Client) setCachedEntry(pk cipher.PubKey, entry *disc.Entry) {
 	const permanentThreshold = 50 * 365 * 24 * time.Hour
 	ce.entryCacheMx.Lock()
@@ -1310,23 +1022,11 @@ func (ce *Client) setCachedEntry(pk cipher.PubKey, entry *disc.Entry) {
 	ce.entryCache[pk] = entryCacheEntry{entry: entry, fetchedAt: time.Now()}
 }
 
-// resolveServerEntry returns the discovery entry for the given dmsg
-// server PK, consulting the local entryCache first and only falling
-// through to the disc.APIClient (potentially a dmsgfirst-wrapped client
-// whose primary path dials over DMSG and would land back here) on a
-// cache miss. Configured bootstrap servers are pre-seeded by
-// dmsgc.New, so the common dial-session path never reaches the fall-
-// through and the dmsgfirst recursion never has a chance to run.
-//
-// The returned entry is validated to be a server entry — a client
-// entry would mean someone passed a non-server PK as srvPK, which is
-// a programming error in the caller and we want to surface it the
-// same way the bare disc lookup did.
+// resolveServerEntry returns a server entry from entryCache, else discovery, which avoids
+// dmsgfirst recursion for seeded servers. A client entry is an error.
 
-// lostSessionMaxRetries bounds how many times the Serve loop re-dials a server
-// whose session dropped before giving up and taking the next candidate. Two
-// attempts covers a server restart or a transient carrier hiccup without
-// pinning the client to a host that is genuinely gone.
+// lostSessionMaxRetries bounds re-dials of a dropped server. Two covers a restart or
+// carrier hiccup.
 const lostSessionMaxRetries = 2
 
 // noteLostSession marks a dmsg server as recently dropped so the Serve loop
@@ -1364,10 +1064,8 @@ func (ce *Client) clearLostSession(pk cipher.PubKey) {
 	delete(ce.lostSession, pk)
 }
 
-// redialLostSession re-establishes a session with a server whose session
-// recently dropped, and reports whether one was restored. A restored session
-// keeps the client's delegated-server set identical, which is what avoids the
-// discovery entry update (#4086).
+// redialLostSession reconnects a dropped server and reports success. It keeps the delegated
+// set, so no entry update is needed (#4086).
 func (ce *Client) redialLostSession(ctx context.Context) bool {
 	pk, ok := ce.takeLostSession()
 	if !ok {
@@ -1401,14 +1099,8 @@ func (ce *Client) resolveServerEntry(ctx context.Context, srvPK cipher.PubKey) (
 	return getServerEntry(ctx, ce.primaryDiscovery(), srvPK)
 }
 
-// SeedEntryCache injects a client entry into the discovery cache so that
-// DialStream can find the destination without querying the HTTP discovery.
-// This is used for deployment services that run as direct DMSG clients
-// (they don't register in the public discovery). The caller should set
-// entry.Client.DelegatedServers to all known DMSG server PKs so that
-// DialStream can try each connected server.
-//
-// Seeded entries never expire (timestamp set far in the future).
+// SeedEntryCache adds a never-expiring client entry, for direct-client deployment services.
+// Set DelegatedServers to all known servers.
 func (ce *Client) SeedEntryCache(pk cipher.PubKey, entry *disc.Entry) {
 	ce.entryCacheMx.Lock()
 	ce.entryCache[pk] = entryCacheEntry{
@@ -1418,18 +1110,8 @@ func (ce *Client) SeedEntryCache(pk cipher.PubKey, entry *disc.Entry) {
 	ce.entryCacheMx.Unlock()
 }
 
-// seededServerEntries returns all server-type discovery entries that have
-// been permanently seeded into the entry cache (via SeedEntryCache, typically
-// from the dmsgc config's `servers` list). Used by the main Serve loop as
-// a fallback when the disc.APIClient cannot supply discovery results — e.g.
-// in dmsg-only deployments where the HTTP discovery URL is empty and the
-// no-op discovery client returns nil for AvailableServers/AllServers,
-// or during a fleet-wide cold-start when no servers have registered yet
-// but the configured embedded set is known.
-//
-// Permanent is detected by a fetchedAt > now+50years; SeedEntryCache uses
-// now+100years so the threshold gives plenty of headroom. The returned
-// slice is safe to iterate without holding the lock.
+// seededServerEntries returns the permanently seeded server entries, the fallback when
+// discovery gives none. Permanent means fetchedAt > now+50 years.
 func (ce *Client) seededServerEntries() []*disc.Entry {
 	const permanentThreshold = 50 * 365 * 24 * time.Hour
 	ce.entryCacheMx.RLock()
@@ -1446,36 +1128,19 @@ func (ce *Client) seededServerEntries() []*disc.Entry {
 	return out
 }
 
-// DiscEntry looks up a PK in dmsg-discovery and returns the entry if it
-// exists as a client with at least one delegated server. Returns an error
-// if the PK is not found, is a server entry, or has no delegated servers.
-// This is a lightweight check that does NOT dial — useful to pre-filter
-// before expensive dial attempts.
+// DiscEntry returns a client entry with delegated servers, else an error. It does not dial,
+// so it is a cheap pre-filter.
 func (ce *Client) DiscEntry(ctx context.Context, pk cipher.PubKey) (*disc.Entry, error) {
 	return getClientEntry(ctx, ce.primaryDiscovery(), pk)
 }
 
-// Probe checks whether a remote dmsg client is reachable by performing a
-// lightweight DialStream to the specified port and immediately closing.
-// On the remote side, the stream is accepted and the noise handshake
-// completes — confirming end-to-end DMSG reachability. The remote's
-// application-level handler (e.g. router.serveSetup on port 136) will
-// typically close the stream quickly (untrusted PK), but that's fine:
-// the dial success is all we need.
-//
-// This is useful as a pre-flight check before expensive operations like
-// route setup: if Probe fails, the destination is unreachable and there
-// is no point attempting a full route setup that will time out.
+// Probe reports whether pk answers a dial on port, then closes. Use it before costly work
+// like route setup.
 func (ce *Client) Probe(ctx context.Context, pk cipher.PubKey, port uint16) bool {
 	return ce.ProbeErr(ctx, pk, port) == nil
 }
 
-// ProbeErr is Probe with the reason kept. Probe answers only "reachable or
-// not", which makes an unreachable result undiagnosable: the caller cannot
-// tell a destination with no listener on that port from one whose dmsg
-// server stopped listening from a dial that ran out of budget. Every one of
-// those reads as a bare "no" in `skywire cli dmsg probe`'s output, whose
-// ERROR column was consequently always empty.
+// ProbeErr is Probe but returns the reason, so failures can be diagnosed.
 func (ce *Client) ProbeErr(ctx context.Context, pk cipher.PubKey, port uint16) error {
 	stream, err := ce.DialStream(ctx, Addr{PK: pk, Port: port})
 	if err != nil {
@@ -1485,12 +1150,7 @@ func (ce *Client) ProbeErr(ctx context.Context, pk cipher.PubKey, port uint16) e
 	return nil
 }
 
-// ProbeViaServer is like Probe but forces the stream through a specific
-// dmsg server (serverPK), so it tests reachability of pk:port VIA that
-// server rather than via whichever delegated/shared server DialStream
-// would otherwise pick. Useful for per-server reachability diagnosis
-// ("is pk reachable through server X but not server Y?"). It ensures a
-// session to serverPK first, then dials the target through that session.
+// ProbeViaServer is Probe forced through serverPK, to diagnose per-server reachability.
 func (ce *Client) ProbeViaServer(ctx context.Context, pk cipher.PubKey, port uint16, serverPK cipher.PubKey) bool {
 	if _, err := ce.EnsureAndObtainSession(ctx, serverPK); err != nil {
 		return false
@@ -1507,10 +1167,8 @@ func (ce *Client) ProbeViaServer(ctx context.Context, pk cipher.PubKey, port uin
 	return true
 }
 
-// reconnectLoop periodically discovers all available servers and attempts to
-// connect to any that don't have an active session. This ensures services using
-// MinSessions=0 (connect to all) maintain sessions to all servers, even if some
-// were unavailable during initial startup.
+// reconnectLoop periodically connects to servers with no session, so MinSessions 0 clients
+// keep sessions to all of them.
 func (ce *Client) reconnectLoop(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -1559,34 +1217,16 @@ func (ce *Client) reconnectMissing(ctx context.Context) {
 	}
 }
 
-// pingSessionsLoop periodically pings all sessions. Serves two jobs:
-//
-//  1. Latency measurement for server-selection in DialStream's
-//     sortedDelegatedSessions / sortedMeshSessions.
-//  2. Dead-session detection: yamux's own keepalive covers TCP-level
-//     liveness but does NOT detect the case where our side of the
-//     session is healthy but the dmsg server has torn down its view
-//     (e.g. after a server restart or a forwarding-table hiccup).
-//     An application-level ping round-trips through the session and
-//     exposes this mismatch; 2 consecutive failures close the session
-//     so the reconnect loop picks a fresh server and delSession's
-//     nudge refreshes the discovery entry.
-//
-// Cadence: 60 s (down from 1 h, which was latency-only and useless
-// for deadness detection). With ~6 sessions per visor the traffic is
-// 6 round-trips/min — negligible.
+// pingSessionsLoop pings sessions every 60s for latency and dead-session detection, since
+// yamux keepalive misses a server that dropped its view. Two failures close.
 func (ce *Client) pingSessionsLoop(ctx context.Context) {
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 
-	// Per-session consecutive-failure counter. Keyed on the session's
-	// SessionCommon pointer so reconnects (which create a fresh
-	// SessionCommon) reset it naturally.
+	// Keyed on the SessionCommon pointer, so a reconnect resets the count.
 	fails := make(map[*SessionCommon]int)
 
-	// lastTick is the start of the window each session's traffic is judged
-	// over: a session that has read bytes since then is relaying, whatever
-	// its ping says.
+	// lastTick starts the window in which a session that read bytes counts as relaying.
 	lastTick := time.Now()
 	// Do an initial ping immediately.
 	ce.pingSessions(fails, lastTick)
@@ -1605,18 +1245,12 @@ func (ce *Client) pingSessionsLoop(ctx context.Context) {
 	}
 }
 
-// pingDeadThreshold is the consecutive-ping-failure count at which we
-// give up on a session and close it. Set to 2 so a single transient
-// hiccup (packet loss, brief server blip) does not kill the session.
+// pingDeadThreshold is the consecutive ping failures that close a session. 2 tolerates one
+// hiccup.
 const pingDeadThreshold = 2
 
-// RelayedSince reports whether ANY of this client's sessions has read bytes
-// since t.
-//
-// The client-wide version of SessionCommon.ReadSince, for a caller deciding
-// whether to tear every session down — the visor's self-probe does, and a
-// visor with traffic moving is not the unreachable visor that recovery is
-// for. See decideReap for the same rule applied per session.
+// RelayedSince reports whether any session has read bytes since t. The visor's self-probe
+// uses it so live traffic is not torn down.
 func (ce *Client) RelayedSince(t time.Time) bool {
 	ce.sessionsMx.Lock()
 	defer ce.sessionsMx.Unlock()
@@ -1643,22 +1277,8 @@ const (
 	reapClose
 )
 
-// decideReap applies the rule, kept apart from the loop so it can be stated
-// once and tested directly.
-//
-// relayingSince is whether any stream on the session has READ bytes since the
-// last tick, and it is the half that was missing. The ping and the traffic
-// answer different questions: the ping opens a NEW stream through the server
-// and waits for the echo, so failing it means new streams are not getting
-// through, while bytes arriving on the streams already open mean the server
-// is relaying right now. The second is the stronger evidence — it is the
-// server doing the thing rather than being asked whether it would — and the
-// loop used to ignore it and close the session anyway, taking every stream on
-// it down. A voice call that had run for a quarter of an hour at fifty
-// packets a second each way died seventeen milliseconds after that close.
-//
-// An idle session reads nothing, so the genuinely dead session this was
-// written for still reaps exactly as before.
+// decideReap keeps a session with failing pings while relayingSince is true, since bytes
+// arriving prove the server relays. Idle dead sessions still reap.
 func decideReap(consecutiveFails int, relayingSince bool) reapDecision {
 	if consecutiveFails < pingDeadThreshold {
 		return reapWait
@@ -1689,10 +1309,7 @@ func (ce *Client) pingSessions(fails map[*SessionCommon]int, since time.Time) {
 				Debug("Session ping failed")
 			switch decideReap(fails[key], key.ReadSince(since)) {
 			case reapKeep:
-				// Once, on the crossing. The condition can hold for as long
-				// as the server cares to refuse new streams, and a warning a
-				// minute about a session that is working is noise; the count
-				// stays visible in `visor state` either way.
+				// Warn only once at the crossing, to avoid a warning a minute about a working session.
 				entry := ce.log.WithField("server", ses.RemotePK()).
 					WithField("consecutive_fails", fails[key])
 				if fails[key] == pingDeadThreshold {
@@ -1725,15 +1342,8 @@ func (ce *Client) pingSessions(fails map[*SessionCommon]int, since time.Time) {
 	}
 }
 
-// porterReapLoop periodically walks the porter and frees ephemeral port
-// entries for streams whose owning ClientSession is no longer in the
-// client's sessions map. This is defense-in-depth against port leaks:
-// ClientSession.Close() reaps on session death, but if a session stays
-// alive for hours while individual streams leak (because
-// rpc.Client.input() detects EOF but doesn't call codec.Close() on the
-// remote end, so some caller paths don't explicitly free the port),
-// nothing cleans them up. The reaper bounds the leak at the reap
-// interval regardless of root cause.
+// porterReapLoop frees ephemeral ports of streams whose session is gone, to bound leaks
+// while sessions stay alive.
 func (ce *Client) porterReapLoop(ctx context.Context) {
 	const interval = 60 * time.Second
 	ticker := time.NewTicker(interval)
@@ -1750,21 +1360,15 @@ func (ce *Client) porterReapLoop(ctx context.Context) {
 	}
 }
 
-// reapIdleSessionsLoop periodically closes sessions that are streamless and
-// beyond MinSessions, so on-demand rendezvous sessions (opened by the dial path
-// to reach a peer delegated to a server this client wasn't connected to, then
-// kept alive forever by pingSessionsLoop) don't accumulate — the session count
-// settles toward the configured minimum instead of drifting toward "all servers".
-// Disabled when MinSessions == 0 (connect-to-all), where every session is
-// intentional and reconnectLoop actively re-dials.
+// reapIdleSessionsLoop closes streamless sessions beyond MinSessions, so on-demand ones do
+// not pile up. Disabled when MinSessions is 0.
 func (ce *Client) reapIdleSessionsLoop(ctx context.Context) {
 	if ce.MinSessions() <= 0 {
 		return
 	}
 	const interval = 60 * time.Second
-	// A session must read as streamless for this many consecutive checks before
-	// it's reaped, so a brief gap between requests (or a transient ping stream)
-	// doesn't cull an in-use session.
+	// idleChecksToReap is the consecutive streamless checks before reaping, so a brief gap does
+	// not cull a session.
 	const idleChecksToReap = 2
 	idleStreak := make(map[cipher.PubKey]int)
 	ticker := time.NewTicker(interval)
@@ -1781,18 +1385,16 @@ func (ce *Client) reapIdleSessionsLoop(ctx context.Context) {
 	}
 }
 
-// reapExcessIdleSessions snapshots the live sessions and their stream counts,
-// asks pickIdleSessionsToReap which to close, and closes them. Closing a session
-// unwinds its serve goroutine, which calls delSession to drop it from the map.
+// reapExcessIdleSessions closes the sessions pickIdleSessionsToReap chooses. Their serve
+// goroutines then call delSession.
 func (ce *Client) reapExcessIdleSessions(idleStreak map[cipher.PubKey]int, idleChecksToReap int) {
 	min := ce.MinSessions()
 	if min <= 0 {
 		return
 	}
 	if ce.relayOnly && ce.hasRelaySession() {
-		// A relay-only client with a relay attached keeps no server-session
-		// floor: the relay carries its dmsg; servers are dialed on demand and
-		// reaped when idle. The relay session itself is never idle (see below).
+		// A relay-only client with an attached relay keeps no server-session floor. The relay
+		// session is never idle.
 		min = 1
 	}
 	ce.sessionsMx.Lock()
@@ -1820,14 +1422,8 @@ func (ce *Client) reapExcessIdleSessions(idleStreak map[cipher.PubKey]int, idleC
 	}
 }
 
-// pickIdleSessionsToReap decides which sessions to close given each session's
-// open-stream count (0 = idle; a negative "unknown" count — e.g. quic — is
-// treated as busy). It advances the per-session idle streak, prunes streaks for
-// sessions that have vanished, and returns up to (total - min) sessions that have
-// read as streamless for at least idleChecksToReap consecutive calls — so it
-// never takes the count below the MinSessions floor and never reaps an in-use
-// session. Pure over its inputs (it mutates idleStreak) so the policy is unit
-// testable without real sessions.
+// pickIdleSessionsToReap returns up to total-min sessions idle for idleChecksToReap checks,
+// treating negative counts as busy. It mutates idleStreak.
 func pickIdleSessionsToReap(streams, idleStreak map[cipher.PubKey]int, min, idleChecksToReap int) []cipher.PubKey {
 	total := len(streams)
 	var reap []cipher.PubKey
@@ -1853,19 +1449,15 @@ func pickIdleSessionsToReap(streams, idleStreak map[cipher.PubKey]int, min, idle
 	if len(reap) > surplus {
 		reap = reap[:surplus]
 	}
-	// A reaped server starts over: if a later DialStream re-dials it, the new
-	// session gets the full idle grace rather than inheriting a streak that
-	// would reap it on its first check.
+	// Reset a reaped server's streak, so a re-dialed session gets the full grace.
 	for _, pk := range reap {
 		delete(idleStreak, pk)
 	}
 	return reap
 }
 
-// reapOrphanPorts walks the porter and calls the close function for any
-// ephemeral-port stream whose owning session is no longer live (not in
-// the client's sessions map under the same PK). Safe to call concurrently
-// with normal operation — makePortFreer uses sync.Once.
+// reapOrphanPorts closes ephemeral streams whose session is no longer live. Safe to run
+// concurrently.
 func (ce *Client) reapOrphanPorts() {
 	// Snapshot the live session set.
 	live := make(map[cipher.PubKey]*SessionCommon)
@@ -1880,9 +1472,7 @@ func (ce *Client) reapOrphanPorts() {
 			return true
 		}
 		pk := s.ses.RemotePK()
-		// If no session exists for this remote PK, or the live session
-		// is a different SessionCommon pointer (session was replaced),
-		// reap the stream.
+		// Reap if there is no session for this PK or it was replaced.
 		if sc, ok := live[pk]; !ok || sc != s.ses.SessionCommon {
 			toFree = append(toFree, s)
 		}
@@ -1909,9 +1499,8 @@ func (ce *Client) reapOrphanPorts() {
 // is in force.
 var ErrDialPaused = errors.New("dmsg: dialing server sessions is paused")
 
-// SetDialPaused stops the client dialing server sessions while p is true,
-// from the serve loop and for a stream alike. Sessions already up stay up
-// and are not redialed when they drop. False resumes dialing.
+// SetDialPaused stops dialing server sessions while p is true. Existing sessions stay, but
+// are not redialed if they drop.
 func (ce *Client) SetDialPaused(p bool) {
 	ce.dialPaused.Store(p)
 }

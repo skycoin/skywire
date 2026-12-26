@@ -48,10 +48,8 @@ func newResolverTestClient(t *testing.T) *Client {
 	return c
 }
 
-// TestEntryResolverAnswersBeforeDiscovery is the seam: an injected resolver
-// that can answer must satisfy resolution with no discovery involvement. This
-// is what lets a CXO-backed resolver live outside pkg/dmsg — pkg/cxo imports
-// pkg/dmsg/dmsg, so the dependency can only run this way.
+// TestEntryResolverAnswersBeforeDiscovery checks that an injected resolver resolves with no
+// discovery, which lets a CXO resolver live outside pkg/dmsg.
 func TestEntryResolverAnswersBeforeDiscovery(t *testing.T) {
 	c := newResolverTestClient(t)
 	peer, _ := cipher.GenerateKeyPair()
@@ -77,9 +75,8 @@ func TestEntryResolverAnswersBeforeDiscovery(t *testing.T) {
 	}
 }
 
-// TestEntryResolverOrderAndFallThrough pins that resolvers are tried in the
-// order added and that one which cannot answer is skipped rather than failing
-// the resolution.
+// TestEntryResolverOrderAndFallThrough checks resolvers run in order and one that cannot
+// answer is skipped.
 func TestEntryResolverOrderAndFallThrough(t *testing.T) {
 	c := newResolverTestClient(t)
 	peer, _ := cipher.GenerateKeyPair()
@@ -98,9 +95,8 @@ func TestEntryResolverOrderAndFallThrough(t *testing.T) {
 	}
 }
 
-// TestEntryResolverServerOnlyEntryIsSkipped guards the shape check: an entry
-// with no Client section names no delegated servers, so it cannot drive a dial
-// and must not be treated as a hit.
+// TestEntryResolverServerOnlyEntryIsSkipped checks that an entry with no Client section is
+// not a hit, since it cannot drive a dial.
 func TestEntryResolverServerOnlyEntryIsSkipped(t *testing.T) {
 	c := newResolverTestClient(t)
 	peer, _ := cipher.GenerateKeyPair()
@@ -113,10 +109,8 @@ func TestEntryResolverServerOnlyEntryIsSkipped(t *testing.T) {
 	}
 }
 
-// TestEntryResolverTimeoutDoesNotStallDial is the safety property. A resolver
-// is on the dial path; one that is cold, syncing or wedged must degrade to the
-// discovery lookup rather than hold the dial open. Without the bound, adding a
-// CXO-backed resolver would make every dial wait on a feed sync.
+// TestEntryResolverTimeoutDoesNotStallDial checks that a wedged resolver falls back to
+// discovery instead of holding the dial.
 func TestEntryResolverTimeoutDoesNotStallDial(t *testing.T) {
 	c := newResolverTestClient(t)
 	peer, _ := cipher.GenerateKeyPair()
@@ -156,10 +150,8 @@ func TestNoResolversIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestExpiredEntryAnswersAFailedLookup: past its TTL an entry is looked up
-// again, and when that lookup fails (discovery unreachable — for a browser
-// tab it is itself a dmsg dial that can hang), the expired entry is used
-// rather than failing every dial to that peer.
+// TestExpiredEntryAnswersAFailedLookup checks that an expired entry is used when the fresh
+// lookup fails.
 func TestExpiredEntryAnswersAFailedLookup(t *testing.T) {
 	c := newResolverTestClient(t)
 	c.dc = disc.NewMock(0) // knows no entries: every lookup fails

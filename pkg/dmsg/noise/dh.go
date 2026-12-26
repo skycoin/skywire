@@ -14,22 +14,8 @@ import (
 	secp256k1 "github.com/skycoin/skycoin/src/cipher/secp256k1-go"
 )
 
-// keypairPool holds pre-generated ephemeral keypairs for noise handshakes.
-// secp256k1 key generation is expensive (EC multiply + validation), so we
-// generate them in the background and serve them from a buffered channel.
-//
-// We use secp256k1.GenerateKeyPair() directly instead of cipher.GenerateKeyPair()
-// to skip the DebugLevel1 validation (CheckSecKey + MustPubKeyFromSecKey) which
-// doubles the cost by doing an extra EC recovery. The raw secp256k1 generator
-// already validates internally.
-//
-// Multiple generator goroutines fill the pool in parallel to keep up with
-// burst demand (thundering herd after deployment restart).
-//
-// keypairPoolSize and keypairGenerators are build-tagged — see
-// dh_pool_native.go and dh_pool_js.go. "In parallel" is only true off the
-// browser: js/wasm is GOMAXPROCS=1, so extra generators there take turns with
-// the boot path rather than adding throughput.
+// keypairPool holds ephemeral handshake keypairs generated in the background, using secp256k1
+// directly to skip cipher's costly extra validation.
 var keypairPool = func() chan noise.DHKey {
 	ch := make(chan noise.DHKey, keypairPoolSize)
 	for range keypairGenerators {
@@ -42,12 +28,8 @@ var keypairPool = func() chan noise.DHKey {
 	return ch
 }()
 
-// generateDHKey wraps secp256k1.GenerateKeyPair, retrying on the rare panic it
-// raises from its internal self-test ("IMPOSSIBLE4: pubkey failed" and friends
-// in skycoin's pure-Go EC arithmetic) for certain random secret keys. The panic
-// is non-deterministic and key-specific — observed on Windows — and would
-// otherwise crash the whole process from this background goroutine. A fresh key
-// on the next iteration succeeds, so recover and retry instead of dying.
+// generateDHKey retries the rare panic from secp256k1's self-test on certain random keys,
+// seen on Windows, which would otherwise crash the process.
 func generateDHKey() noise.DHKey {
 	for {
 		if key, ok := tryGenerateDHKey(); ok {
@@ -66,10 +48,8 @@ func tryGenerateDHKey() (key noise.DHKey, ok bool) {
 	return noise.DHKey{Private: sec, Public: pub}, true
 }
 
-// Secp256k1 implements `noise.DHFunc`. The zero value computes every DH.
-// Built with the handshake's own static secret key and the peer's static
-// public key (see New), it caches the one DH that repeats between the same
-// two peers: static-static.
+// Secp256k1 implements `noise.DHFunc`. The zero value computes every DH. One built by New
+// caches the static-static DH.
 type Secp256k1 struct {
 	staticSK   []byte
 	peerStatic []byte
@@ -80,18 +60,11 @@ func (Secp256k1) GenerateKeypair(_ io.Reader) (noise.DHKey, error) {
 	return <-keypairPool, nil
 }
 
-// dhCache memoizes the static-static DH (the KK pattern's ss) by (sk, pk),
-// so repeated stream handshakes between the same two peers don't redo it.
-// The other DHs of a handshake involve a fresh ephemeral key and never
-// repeat; they skip the cache. When they were cached too (at ~500 DH/s on
-// the address resolver) they cycled the whole cache every few seconds and
-// evicted the ss entries before a peer came back. Forward secrecy comes from
-// the ephemeral DHs, which are never cached.
+// dhCache memoizes only the static-static DH by (sk, pk). Ephemeral DHs never repeat, would
+// evict those entries and provide forward secrecy.
 const dhCacheMax = 4096 // ~ (65 + 33) * 4096 ≈ 400 KB worst case
 
-// dhCacheKey packs pk (33 bytes, compressed secp256k1) || sk
-// (32 bytes) into a fixed-size array so the map key has no
-// allocation overhead and direct == comparison works.
+// dhCacheKey packs the 33 byte pk and 32 byte sk into a comparable array.
 type dhCacheKey [65]byte
 
 var (
@@ -136,9 +109,7 @@ func (d Secp256k1) DH(sk, pk []byte) ([]byte, error) {
 	copy(entry[:], out)
 	dhCacheMu.Lock()
 	if len(dhCache) >= dhCacheMax {
-		// Bounded random eviction — Go map iteration order is
-		// randomized, so dropping the first element we see is a
-		// cheap O(1) approximation of LRU.
+		// Evict a random entry, using Go's random map order as a cheap approximation of LRU.
 		for k0 := range dhCache {
 			delete(dhCache, k0)
 			break
@@ -150,11 +121,8 @@ func (d Secp256k1) DH(sk, pk []byte) ([]byte, error) {
 	return out, nil
 }
 
-// ecdh is cipher.ECDH without its extra public key check:
-// secp256k1.ECDH validates both keys itself (and must: an off-curve peer
-// point would otherwise be multiplied), so the one in cipher.ECDH repeated
-// a point decompression, ~12% of each DH. The output is the same,
-// SHA256 of the shared point, padded to DHLen.
+// ecdh is cipher.ECDH without its extra pubkey check. secp256k1.ECDH validates the keys
+// itself, which it must against off-curve points.
 func ecdh(sk, pk []byte) ([]byte, error) {
 	if len(sk) != 32 || len(pk) != 33 {
 		return nil, fmt.Errorf("noise DH: bad key length (sk %d, pk %d)", len(sk), len(pk))
@@ -171,10 +139,7 @@ func ecdh(sk, pk []byte) ([]byte, error) {
 	return out, nil
 }
 
-// CacheStats is a snapshot of the noise DH cache counters. Hits/Misses
-// are counted on every call to (Secp256k1).DH; Evictions is incremented
-// each time a single entry is dropped to make room (one per eviction,
-// not per overflowed insertion).
+// CacheStats is a snapshot of the DH cache counters. Evictions counts each dropped entry.
 type CacheStats struct {
 	Hits      uint64
 	Misses    uint64

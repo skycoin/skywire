@@ -1,15 +1,7 @@
 // Package router pkg/router/pool_compose_idle_test.go c2-net-routing
 //
-// pool.compose_idle: an ACTIVE tunnel of a role-reporting app is held at
-// pool.active_width legs whether or not it is carrying anything. The mux is
-// here for privacy and for surviving a cut leg, and a spare that only appears
-// once the load latch fires cannot carry a cut that happens before it.
-//
-// Three claims, one test each:
-//   - an IDLE active tunnel reaches pool.active_width, and stays single-leg
-//     with the knob off;
-//   - a CUT leg on a composed tunnel is refilled on the next tick;
-//   - the composed legs are never released, however long the tunnel is idle.
+// Tests pool.compose_idle: an idle active tunnel reaches the width, a cut leg is refilled
+// and composed legs are never released.
 package router
 
 import (
@@ -59,9 +51,7 @@ func newComposeRig(t *testing.T, app string, standby int) *composeRig {
 	return rig
 }
 
-// grow stands in for GrowMuxFromPool: the fleet's exits do not ack a re-home,
-// so "dialed on the pool's plan" is the path that actually runs, and it ends
-// with one more leg appended to the active group.
+// grow stands in for GrowMuxFromPool, the path used when exits do not ack a re-home.
 func (rig *composeRig) grow(t *testing.T) func(*RouteGroup) error {
 	t.Helper()
 	return func(s *RouteGroup) error {
@@ -101,9 +91,8 @@ func (rig *composeRig) closeLeg(t *testing.T, tpID uuid.UUID) {
 	t.Fatalf("leg %s is not on the active group", tpID)
 }
 
-// TestComposeIdleReachesActiveWidthWithNoLoad is the default: an idle active
-// tunnel composes to pool.active_width, and with pool.compose_idle off it
-// stays on the single leg it dialed.
+// TestComposeIdleReachesActiveWidthWithNoLoad checks an idle tunnel composes to
+// pool.active_width, and not with the knob off.
 func TestComposeIdleReachesActiveWidthWithNoLoad(t *testing.T) {
 	rig := newComposeRig(t, "skysocks-client-compose-idle-test", 4)
 	width := rig.active.mux.knInt(routersettings.PoolActiveWidth)
@@ -116,9 +105,7 @@ func TestComposeIdleReachesActiveWidthWithNoLoad(t *testing.T) {
 	}
 	require.Equal(t, width, rig.active.aliveLegCount(),
 		"an IDLE active tunnel must be composed at pool.active_width so a cut leg fails over instantly")
-	// The leg's provenance is what `skywire cli proxy mux info` and
-	// `visor state --select mux` print for it (LegInfo.Source), so an
-	// idle-composed leg is listed exactly like one taken under load.
+	// The leg's provenance (LegInfo.Source) shows as for a leg taken under load.
 	require.Contains(t, rig.active.poolLegSource(rig.grownTps[0]), "dialed on the pool's plan",
 		"an idle-composed leg must name its standby source for `mux info` and `visor state`")
 
@@ -163,9 +150,7 @@ func TestComposeIdleRefillsACutLeg(t *testing.T) {
 	require.Equal(t, width, rig.active.aliveLegCount(), "the arbiter must refill a cut leg to the idle width")
 	require.Equal(t, grown+1, rig.composeGrowN, "exactly one replacement was dialed, not a storm")
 
-	// The self-heal top-up is the other refill path, and it must stay out of
-	// this one: the tunnel was dialed with one leg, so its selfHealTarget is 1
-	// and maybeSelfHeal returns before dialing anything.
+	// Self-heal must stay out, since selfHealTarget is 1.
 	healed := 0
 	rig.active.SetSelfHeal(func([]string) { healed++ }, 1)
 	rig.active.maybeSelfHeal()
@@ -196,9 +181,7 @@ func TestComposeIdleNeverReleasesTheComposedWidth(t *testing.T) {
 		"the composed leg keeps its provenance: it was never released back to the pool")
 }
 
-// twoActiveRig is one (app, exit) session with TWO active tunnels sharing one
-// standby pool — the shape the fleet runs with pool.compose_idle on, and the
-// one the per-group first-hop rule was blind to.
+// twoActiveRig is one session with two active tunnels sharing a standby pool.
 type twoActiveRig struct {
 	r            *router
 	active, pool []*RouteGroup
@@ -230,10 +213,8 @@ func newTwoActiveRig(t *testing.T, app string, actives, standby int) *twoActiveR
 	return rig
 }
 
-// grow models the fallback that actually runs against the fleet — the leg is
-// dialed on the POOLED tunnel's own plan, so it lands on that tunnel's first
-// hop — and fails the test if the exclusion list handed to the dial still
-// names a hop a sibling active tunnel holds.
+// grow dials on the pooled tunnel's first hop and fails the test if the exclusions name a
+// hop a sibling active tunnel holds.
 func (rig *twoActiveRig) grow(t *testing.T) func(g, s *RouteGroup, exclude []uuid.UUID) error {
 	t.Helper()
 	return func(g, s *RouteGroup, exclude []uuid.UUID) error {
@@ -274,14 +255,8 @@ func firstHops(g *RouteGroup) map[uuid.UUID]struct{} {
 	return held
 }
 
-// TestPoolArbiterNeverPutsTwoActiveTunnelsOnOneFirstHop is the fail-over rule
-// one level out from the per-group one: with pool.compose_idle on, BOTH active
-// tunnels of an app compose in the same tick, and until the held set was
-// shared they were offered the same best standby and both took its first hop
-// (rig 2026-09-23: both tunnels on transport 08e154d4). One transport dying
-// then cut a leg in both, which is the failure the composed width exists to
-// survive. pool.allow_duplicate_route is the opt-out, and keeps the old
-// behavior exactly.
+// TestPoolArbiterNeverPutsTwoActiveTunnelsOnOneFirstHop checks two active tunnels take
+// different first hops, unless pool.allow_duplicate_route.
 func TestPoolArbiterNeverPutsTwoActiveTunnelsOnOneFirstHop(t *testing.T) {
 	rig := newTwoActiveRig(t, "skysocks-client-two-active-test", 2, 5)
 	width := rig.active[0].mux.knInt(routersettings.PoolActiveWidth)

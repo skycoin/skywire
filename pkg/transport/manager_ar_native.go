@@ -15,10 +15,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// ARClient returns the address resolver client used by this transport manager.
-// arClient is stored as `any` (see Manager.arClient) to keep addrresolver — and
-// its net/http dependency — out of the TinyGo graph; this native getter recovers
-// the concrete type so existing callers are unchanged.
+// ARClient returns the address resolver client. arClient is `any` to keep addrresolver and
+// net/http out of the TinyGo graph.
 func (tm *Manager) ARClient() addrresolver.APIClient {
 	c, _ := tm.arClient.(addrresolver.APIClient)
 	return c
@@ -28,28 +26,22 @@ func (tm *Manager) ARClient() addrresolver.APIClient {
 // visor's local network.
 var ErrNotLocal = errors.New("peer is not on the local network")
 
-// Bounds on EnsureLocalTransport. A LAN peer answers in well under a second,
-// and a peer it cannot reach must cost a sender little before it takes its
-// usual network.
+// Bounds on EnsureLocalTransport, so an unreachable peer costs a sender little before it uses
+// its usual network.
 const (
 	localResolveTimeout = 5 * time.Second
 	localDialTimeout    = 8 * time.Second
 )
 
-// How long a peer that failed EnsureLocalTransport is answered ErrNotLocal
-// without asking again. One behind the same public IP that did not answer
-// costs a dial timeout, as phones behind a carrier NAT do, so it waits longer.
+// How long a failed peer gets ErrNotLocal without retrying. One behind the same public IP
+// that did not answer costs a dial timeout, so it waits longer.
 const (
 	notLocalBackoff    = time.Minute
 	unreachableBackoff = 10 * time.Minute
 )
 
-// EnsureLocalTransport makes sure a transport other than dmsg reaches remote
-// when remote is on this visor's local network: the address resolver sees it
-// behind the same public IP, or it advertises an address on one of our
-// subnets, which still holds when a VPN gives one side another public IP.
-// stcpr and squicr dial its LAN address first. A peer elsewhere gets
-// ErrNotLocal and nothing is created.
+// EnsureLocalTransport makes a non-dmsg transport to a peer on our LAN (same public IP or
+// subnet). Otherwise it returns ErrNotLocal and creates nothing.
 func (tm *Manager) EnsureLocalTransport(ctx context.Context, remote cipher.PubKey) error {
 	if tm.hasDirectTransport(remote) {
 		return nil

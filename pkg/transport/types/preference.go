@@ -7,23 +7,8 @@ import (
 	"sync/atomic"
 )
 
-// defaultPreference is the built-in priority order:
-//
-//	STCPR > QUIC > SUDPH > STCP > WT > WS > WEBRTC > DMSG
-//
-// STCPR (plain TCP via the address resolver) connects through the widest set of
-// networks, so it stays the reliable baseline. QUIC slots above SUDPH: both are
-// UDP, but QUIC is encrypted with modern congestion control and gives datagrams,
-// whereas SUDPH is raw KCP over hole-punching. The browser-oriented carriers sit
-// just above DMSG, and within that group the DIRECT ones outrank the relayed one:
-// WT (WebTransport/QUIC, browser-dialable to a reachable endpoint) then WS
-// (WebSocket, insecure-page-only) are true point-to-point links, so they must be
-// preferred over WEBRTC — which reaches ANY visor but only via NAT-traversal
-// (ICE) with dmsg-carried signaling, i.e. heavier and last-direct-resort. A
-// browser edge should therefore make WEBRTC only to peers no direct carrier can
-// reach, matching the public-autoconnect's WT-first/WebRTC-fallback design. DMSG
-// is last: a dmsg server is an opaque intermediary not visible to path planning.
-// Unknown types sort after everything listed.
+// defaultPreference is STCPR, QUIC, SUDPH, STCP, WT, WS, WEBRTC, DMSG. Direct browser
+// carriers precede WEBRTC, DMSG (relay) is last, unknown after.
 var defaultPreference = []Type{STCPR, QUIC, SUDPH, STCP, WT, WS, WEBRTC, DMSG}
 
 // preferenceOrder is the active order, settable via SetPreferenceOrder.
@@ -45,11 +30,8 @@ func TypePreference(t Type) int {
 	return len(*order)
 }
 
-// PreferenceOrder returns the active order — the one SetPreferenceOrder
-// installed, or the built-in default when none was. The result is a copy;
-// mutating it does not affect the active order. Callers surfacing the
-// setting (the router-settings API, a UI) use this rather than assuming
-// the default.
+// PreferenceOrder returns a copy of the active order, which callers should use rather than
+// assume the default.
 func PreferenceOrder() []Type {
 	order := preferenceOrder.Load()
 	if order == nil {
@@ -58,12 +40,8 @@ func PreferenceOrder() []Type {
 	return append([]Type(nil), (*order)...)
 }
 
-// PreferredOrder returns candidates sorted by TypePreference, most-preferred
-// first, without modifying the input. It is the single way to answer "which
-// of these types do we try first" — whether picking between transports that
-// already exist or deciding which one to create — so one configured order
-// governs every such decision. Types absent from the active order keep their
-// relative position at the end (the sort is stable).
+// PreferredOrder returns candidates sorted by preference without changing the input. All type
+// choices use it. Unlisted types stay last.
 func PreferredOrder(candidates ...Type) []Type {
 	out := make([]Type, len(candidates))
 	copy(out, candidates)
@@ -73,9 +51,7 @@ func PreferredOrder(candidates ...Type) []Type {
 	return out
 }
 
-// SetPreferenceOrder overrides the active transport-type preference order.
-// Pass nil or an empty slice to revert to the built-in default. Unknown
-// or unspecified types implicitly sort after listed types.
+// SetPreferenceOrder overrides the preference order. Nil or empty restores the default.
 func SetPreferenceOrder(order []Type) {
 	if len(order) == 0 {
 		preferenceOrder.Store(nil)
@@ -86,9 +62,7 @@ func SetPreferenceOrder(order []Type) {
 	preferenceOrder.Store(&cp)
 }
 
-// ParsePreferenceOrder parses a slice of strings (e.g. from config) into
-// a slice of Type. Unknown strings are skipped silently — callers can
-// detect this by comparing input/output lengths.
+// ParsePreferenceOrder parses strings into Types, silently skipping unknown ones.
 func ParsePreferenceOrder(s []string) []Type {
 	known := map[string]Type{
 		string(STCPR):       STCPR,
@@ -113,9 +87,8 @@ func ParsePreferenceOrder(s []string) []Type {
 	return out
 }
 
-// DefaultPreferenceOrder returns a copy of the built-in order, for a caller
-// that wants to restore it explicitly (an empty slice does not survive gob
-// RPC, which delivers it as nil = "leave unchanged").
+// DefaultPreferenceOrder returns a copy of the default, to restore it over gob RPC, where an
+// empty slice means unchanged.
 func DefaultPreferenceOrder() []Type {
 	return append([]Type(nil), defaultPreference...)
 }

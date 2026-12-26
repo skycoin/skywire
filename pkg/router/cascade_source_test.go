@@ -43,9 +43,8 @@ func rsnBuilder(t *testing.T) (*CascadeBuilder, cipher.PubKey) {
 	return cb, rsnPK
 }
 
-// verifyReserveChain walks a nested reserve cascade and asserts each layer is
-// signed by the RSN for its target visor PK. targets is the ordered list of
-// visor PKs the cascade addresses: [hops[0].From, hops[0].To, hops[1].To, ...].
+// verifyReserveChain checks each nested layer is signed by the RSN for its target, in the
+// order hops[0].From, hops[0].To, hops[1].To and so on.
 func verifyReserveChain(t *testing.T, payload []byte, rsnPK cipher.PubKey, targets []cipher.PubKey) {
 	t.Helper()
 	for i, target := range targets {
@@ -105,9 +104,7 @@ func TestSignInstallCascades_RulesAndEdge(t *testing.T) {
 	fwdSession, _, revSession, _, err := signReserveCascades(cb, biRt)
 	require.NoError(t, err)
 
-	// Simulate route IDs collected from each hop. computeReserveCount gives
-	// each of A, B, C two IDs across both paths; provide enough per path.
-	// Forward path PKs in order: A, B, C ; reverse path PKs: C, B, A.
+	// Simulated route IDs per hop. Path PKs are A, B, C forward and C, B, A reverse.
 	fwdIDs := []routing.RouteID{10, 11, 12}
 	revIDs := []routing.RouteID{20, 21, 22}
 
@@ -183,9 +180,8 @@ func TestAckRegistry_Dispatch(t *testing.T) {
 	assert.False(t, reg.dispatch(999, pkt), "unknown session should not dispatch")
 }
 
-// TestSourceBuilderSharesHandlerRegistry verifies a source-side builder and a
-// cascade handler can share one ack registry (the source visor has a single
-// registered handler that must deliver ACKs to the builder's sends).
+// TestSourceBuilderSharesHandlerRegistry checks that a source builder and a handler can
+// share one ack registry.
 func TestSourceBuilderSharesHandlerRegistry(t *testing.T) {
 	localPK, _ := cipher.GenerateKeyPair()
 	ch := NewCascadeHandler(logging.MustGetLogger("test_handler"), localPK, nil, nil, nil, nil)
@@ -209,12 +205,8 @@ func TestSourceBuilderSharesHandlerRegistry(t *testing.T) {
 	}
 }
 
-// TestReserveCascade_OutermostLayerAddressesSource is the regression test for
-// the source-driven cascade signature bug: the RSN builds the nested reserve
-// cascade with the SOURCE (hops[0].From) as the OUTERMOST layer. Shipping that
-// layer verbatim to the first hop made the hop reject it with "RSN signature
-// verification failed" — because it is signed for the source's PK, not the
-// hop's. The source must consume its own layer (ProcessLocalOrigin).
+// TestReserveCascade_OutermostLayerAddressesSource checks that the outermost layer is signed
+// for the source, which must consume it (ProcessLocalOrigin) and not send it on.
 func TestReserveCascade_OutermostLayerAddressesSource(t *testing.T) {
 	cb, _ := rsnBuilder(t)
 	biRt, pkA, pkB, _ := buildTestBiRoute(t)
@@ -229,9 +221,8 @@ func TestReserveCascade_OutermostLayerAddressesSource(t *testing.T) {
 		"outermost layer must NOT verify for the first hop (pkB) — the bug that 0/N'd source-driven setup")
 }
 
-// TestProcessLocalOrigin_TerminalReserve verifies the source consumes a layer
-// addressed to itself: it passes the trusted-RSN + own-PK signature checks and
-// reserves its own route IDs. (Terminal layer => no relay, so no tm needed.)
+// TestProcessLocalOrigin_TerminalReserve checks that the source consumes a layer addressed
+// to itself and reserves its IDs. A terminal layer needs no tm.
 func TestProcessLocalOrigin_TerminalReserve(t *testing.T) {
 	rsnPK, rsnSK := cipher.GenerateKeyPair()
 	srcPK, _ := cipher.GenerateKeyPair()
@@ -286,11 +277,8 @@ func TestProcessLocalOrigin_Rejections(t *testing.T) {
 	require.ErrorIs(t, err, routing.ErrCascadeSigInvalid)
 }
 
-// simulateReserveCascade walks a nested reserve cascade the way the real hops
-// would: each layer is verified against its target PK in source-first order,
-// the target "reserves" ReserveN fresh route IDs, and the ACK accumulates those
-// IDs source-first (each hop prepends its own, which equals appending in target
-// order). Returns the collected IDs.
+// simulateReserveCascade walks a reserve cascade as real hops would, verifying each layer
+// source-first, and returns the reserved IDs.
 func simulateReserveCascade(t *testing.T, payload []byte, targets []cipher.PubKey, nextID *routing.RouteID) []routing.RouteID {
 	t.Helper()
 	var acc []routing.RouteID
@@ -328,17 +316,8 @@ func assertInstallSourceFirst(t *testing.T, payload []byte, targets []cipher.Pub
 	}
 }
 
-// TestSourceCascade_BothDirectionsSourceFirst_EndToEnd is the deterministic
-// regression test for the source-driven cascade bugs found 2026-06-04:
-//   - the reverse cascade was built dst-first (signed for the destination), so
-//     the source could not consume its outermost layer ("rev reserve: RSN
-//     signature verification failed");
-//   - each cascade reserved the COMBINED per-PK count while newCascadeIDReserver
-//     consumed one ID per PK, misaligning route IDs when count>1.
-//
-// It drives the real RSN-side build/sign/ID-reserve/rule-generation path and
-// asserts BOTH cascades are source-first and the install signing — which runs
-// newCascadeIDReserver + GenerateRules — succeeds (i.e. the IDs line up).
+// TestSourceCascade_BothDirectionsSourceFirst_EndToEnd checks that both cascades are
+// source-first and that install signing finds the route IDs lined up.
 func TestSourceCascade_BothDirectionsSourceFirst_EndToEnd(t *testing.T) {
 	cb, _ := rsnBuilder(t)
 	biRt, pkA, pkB, pkC := buildTestBiRoute(t) // forward A -> B -> C
@@ -373,13 +352,8 @@ func TestSourceCascade_BothDirectionsSourceFirst_EndToEnd(t *testing.T) {
 	assertInstallSourceFirst(t, revInst, srcFirst)
 }
 
-// TestInstallCascade_EdgeMarkedOnDestinationOnly verifies the route-group fix:
-// the forward install cascade stamps EdgeDesc (= the forward route descriptor)
-// onto the TERMINAL hop only — the responding destination — so that hop calls
-// IntroduceRules (creates a route group); intermediaries and the reverse
-// cascade carry no edge marking. Without this, the destination only installs
-// forwarding rules, never creates a route group, and the source's noise
-// handshake over the route times out.
+// TestInstallCascade_EdgeMarkedOnDestinationOnly checks only the destination gets EdgeDesc.
+// Without it no route group exists and the noise handshake times out.
 func TestInstallCascade_EdgeMarkedOnDestinationOnly(t *testing.T) {
 	cb, _ := rsnBuilder(t)
 	biRt, pkA, pkB, pkC := buildTestBiRoute(t) // A -> B -> C

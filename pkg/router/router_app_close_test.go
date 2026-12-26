@@ -14,9 +14,8 @@ import (
 // faces; the groups are distinguished by their local port alone.
 const appTaggedRGRemotePort routing.Port = 3
 
-// newAppTaggedRG builds an established route group tagged with appName and
-// registers nothing — the caller decides which map it goes in. Every group in
-// this test faces the same remote port; only lPort distinguishes them.
+// newAppTaggedRG builds an established app-tagged group but registers it nowhere. Only
+// lPort distinguishes the test's groups.
 func newAppTaggedRG(t *testing.T, rt routing.Table, appName string, lPort routing.Port) *RouteGroup {
 	t.Helper()
 	pk1, _ := cipher.GenerateKeyPair()
@@ -27,16 +26,8 @@ func newAppTaggedRG(t *testing.T, rt routing.Table, appName string, lPort routin
 	return rg
 }
 
-// TestCloseRouteGroupsForApp_ClosesEveryGroupTheAppDialed is the regression
-// test for route groups outliving their app: two tunnels dialed for one app
-// (what `--tunnels 2` produces — sibling groups, same app tag, different
-// descriptors) must BOTH close and leave the registry when the app stops.
-//
-// Before this, the only reapers were the app conn's own Close (which never
-// fires for a group the app never took delivery of) and the rules GC (which
-// never collects rules a live keep-alive loop keeps refreshing), so the group
-// lived on: listed by `proxy mux info` for a stopped app, and counted by
-// `proxy start --route`'s reconcile check.
+// TestCloseRouteGroupsForApp_ClosesEveryGroupTheAppDialed checks both of an app's tunnels
+// close and leave the registry when it stops.
 func TestCloseRouteGroupsForApp_ClosesEveryGroupTheAppDialed(t *testing.T) {
 	r := newSweepTestRouter(t)
 
@@ -71,9 +62,8 @@ func TestCloseRouteGroupsForApp_ClosesEveryGroupTheAppDialed(t *testing.T) {
 	require.False(t, other.isClosed(), "another app's group must stay open")
 }
 
-// TestCloseRouteGroupsForApp_UntaggedAndUnknownApps checks the guards: an
-// empty app name closes nothing (it would otherwise match every untagged
-// group), and an app with no groups is a no-op.
+// TestCloseRouteGroupsForApp_UntaggedAndUnknownApps checks an empty app name closes nothing
+// and an app with no groups is a no-op.
 func TestCloseRouteGroupsForApp_UntaggedAndUnknownApps(t *testing.T) {
 	r := newSweepTestRouter(t)
 

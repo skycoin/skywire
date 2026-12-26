@@ -1,11 +1,7 @@
 // Package api pkg/dmsg/discovery/api/registration_ingest.go c3-net-discovery
 //
-// Registration-over-CXO ingest: the server side of the fan-in path where
-// visors publish their own signed discovery entry as a CXO feed instead
-// of re-PUTting it over HTTP on a timer (each PUT a fresh Noise + PQ
-// handshake — the load that dominates dmsg-discovery CPU). The CXO
-// aggregator (pkg/dmsg/discovery/regcxo) calls IngestEntryFromCXO for
-// each entry it replicates.
+// Server side of registration over CXO, where visors publish their signed entry as a feed
+// instead of repeated HTTP PUTs. pkg/dmsg/discovery/regcxo feeds it.
 package api
 
 import (
@@ -15,43 +11,19 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// IngestEntryFromCXO applies a client discovery entry received over the
-// registration-over-CXO feed. reporter is the feed's publisher PK (the
-// visor); it MUST equal entry.Static since a visor may only publish its
-// own entry.
-//
-// It mirrors the validation and side effects of the HTTP setEntry handler
-// (Validate, VerifySignature, sequence-iteration guard, SetEntry, DHT
-// mirror, clients-by-server CXO publish, heartbeat) with ONE difference:
-// a stale-or-equal sequence is a silent idempotent no-op rather than an
-// error. During the migration a visor dual-writes the same entry over
-// HTTP and CXO, so whichever path lands first wins and the other simply
-// finds the store already at that sequence. Keep this in sync with
-// (*API).setEntry — deliberately duplicated (not refactored out of the
-// hot HTTP path) to keep this additive, opt-in path from touching
-// production registration behavior.
+// IngestEntryFromCXO applies a CXO entry, requiring reporter to equal entry.Static. A stale
+// sequence is a silent no-op. Keep it in sync with (*API).setEntry.
 func (a *API) IngestEntryFromCXO(ctx context.Context, entry *disc.Entry, reporter cipher.PubKey) {
 	if entry == nil {
 		return
 	}
-	// This path carries CLIENT registration, so an entry with no client half
-	// has nothing to register here.
-	//
-	// A server half alongside it IS accepted. A visor running the in-process
-	// dmsg server on its own key has one entry carrying both sections, and
-	// rejecting it would force that visor back onto the HTTP re-PUT this
-	// whole path exists to avoid — a fresh Noise+PQ handshake per refresh,
-	// which is what dominated dmsg-discovery CPU. It grants nothing new:
-	// entry.Static == reporter is enforced below, so a visor can only ever
-	// publish its OWN key, and the HTTP path already accepts a server entry
-	// from that same key under the same signature check.
+	// Only client registration is carried here. A dual entry with a server half is accepted, as
+	// it is the visor's own key and rejecting it forces HTTP re-PUTs.
 	if entry.Client == nil {
 		log.WithField("reporter", reporter).Debug("registration-cxo: ignoring entry with no client section")
 		return
 	}
-	// A visor may only publish its OWN entry: the feed PK (reporter) signs
-	// the Root and entry.Static is what the entry signature covers.
-	// Requiring them equal stops a visor from registering another PK.
+	// A visor may only publish its own entry, so the feed PK must equal entry.Static.
 	if entry.Static != reporter {
 		log.WithField("reporter", reporter).WithField("entry_pk", entry.Static).
 			Warn("registration-cxo: entry.Static != feed PK; dropping")
@@ -91,13 +63,8 @@ func (a *API) IngestEntryFromCXO(ctx context.Context, entry *disc.Entry, reporte
 	if entry.Sequence < old.Sequence {
 		return
 	}
-	// Equal sequence = the feed's periodic no-change heartbeat. The content
-	// didn't change, so there's nothing to re-mirror, but this is precisely
-	// the signal that replaces the HTTP keepalive re-PUT: refresh the stored
-	// entry's TTL (and the uptime heartbeat) off the STORED entry so the
-	// visor's registration stays alive without a Noise+PQ handshake. Refresh
-	// off `old`, not the incoming entry, so an equal-sequence body we can't
-	// distinguish from the canonical one can never overwrite it.
+	// An equal sequence is the keepalive, so refresh the TTL from the stored entry. The
+	// incoming body must never overwrite it.
 	if entry.Sequence == old.Sequence {
 		if e := a.db.SetEntry(ctx, old, a.clientEntryTTL); e != nil {
 			log.WithError(e).WithField("reporter", reporter).Debug("registration-cxo: TTL refresh failed")
@@ -121,9 +88,8 @@ func (a *API) IngestEntryFromCXO(ctx context.Context, entry *disc.Entry, reporte
 		Debug("registration-cxo: entry ingested")
 }
 
-// afterEntrySetFromCXO fans the post-store side effects that setEntry runs
-// inline: DHT mirror, clients-by-server CXO fan-out, and the uptime
-// heartbeat. All are best-effort and nil-safe.
+// afterEntrySetFromCXO runs setEntry's side effects (DHT mirror, CXO fan-out, uptime), all
+// best-effort and nil-safe.
 func (a *API) afterEntrySetFromCXO(ctx context.Context, old, entry *disc.Entry) {
 	if a.dhtMirror != nil {
 		a.dhtMirror.Mirror(entry.Static, entry, entry.Sequence)

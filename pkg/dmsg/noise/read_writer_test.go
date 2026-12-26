@@ -238,9 +238,8 @@ func (c *timeoutOnceConn) Read(b []byte) (int, error) {
 	return c.Conn.Read(b)
 }
 
-// TestReadWriterTimeoutIsNotFatal checks a read that times out leaves the
-// stream readable, as net.Conn requires. net/http times out a read on purpose
-// when it hijacks a connection, so a stuck timeout broke websockets over dmsg.
+// TestReadWriterTimeoutIsNotFatal checks that a timed out read leaves the stream readable.
+// net/http relies on this when hijacking, as websockets over dmsg need.
 func TestReadWriterTimeoutIsNotFatal(t *testing.T) {
 	pkI, skI := cipher.GenerateKeyPair()
 	pkR, skR := cipher.GenerateKeyPair()

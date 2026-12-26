@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyquic"
 )
 
-// TestSharedQUICMuxRefusesDmsgALPN pins the other half of the ALPN split: a
-// transport-port socket with only squicr registered refuses a dmsg client at
-// the handshake instead of accepting it and holding the session for 30 s
-// waiting for a stream. The refusal is what makes the client fall back to TCP.
+// TestSharedQUICMuxRefusesDmsgALPN checks that a squicr-only socket refuses dmsg at the
+// handshake, so the client falls back to TCP.
 func TestSharedQUICMuxRefusesDmsgALPN(t *testing.T) {
 	m := &sharedQUICMux{tlsByAL: map[string]*tls.Config{quicALPN: {}}, handler: map[string]func(*quic.Conn){}}
 	_, err := m.getConfigForClient(&tls.ClientHelloInfo{SupportedProtos: []string{skyquic.DmsgNextProto}})

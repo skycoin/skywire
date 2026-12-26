@@ -1,24 +1,7 @@
 // Package regcxo pkg/dmsg/discovery/regcxo/aggregator.go c3-net-dmsg
 //
-// Registration-over-CXO aggregator — the dmsg-discovery side of the
-// fan-in path. Visors that opt into registration_cxo publish their own
-// signed disc.Entry as a single-leaf CXO feed and AnnounceTo this
-// service; the aggregator owns one CXO Node listening on
-// DmsgDMSGDRegistrationCXOPort, subscribes to each visor's feed on
-// connect, and on every filled Root reads the "entry" leaf and hands the
-// entry to the Sink (the discovery API's IngestEntryFromCXO).
-//
-// This moves client-entry registration off the timer-driven HTTP PUT —
-// each a fresh dmsg stream with a full Noise + post-quantum handshake,
-// the load that dominates dmsg-discovery CPU — onto a persistent CXO
-// connection kept warm by the treestore heartbeat. HTTP PUT remains the
-// fallback, so ingest is idempotent (see Sink.IngestEntryFromCXO).
-//
-// The node, the connect-driven subscribe loop, the grace-gated
-// orphan-feed reclaim and the service-identity binding all live in
-// pkg/cxo/cxoaggregate, shared with the AR and TPD aggregators. What is
-// left here is only what is specific to this feed: a single "entry"
-// leaf carrying a disc.Entry.
+// Discovery side of registration over CXO. It reads each visor's "entry" leaf into the Sink.
+// HTTP PUT stays as fallback, so ingest is idempotent.
 package regcxo
 
 import (
@@ -51,12 +34,8 @@ type Sink interface {
 	IngestEntryFromCXO(ctx context.Context, entry *disc.Entry, reporter cipher.PubKey)
 }
 
-// Config tunes the aggregator loops. Zero values get sane defaults.
-//
-// The service SecKey is deliberately NOT here — it is a required
-// argument to New. As an optional field it was omitted, node.NewNode
-// minted a random keypair, and every gated visor refused the subscribe
-// (#4569).
+// Config tunes the aggregator loops, with defaults for zeros. The SecKey is a required
+// argument to New, since omitting it got every subscribe refused (#4569).
 type Config struct {
 	ReconcileInterval time.Duration
 	CleanupInterval   time.Duration
@@ -77,13 +56,8 @@ type Aggregator struct {
 	log  *logging.Logger
 }
 
-// New constructs an Aggregator: a CXO Node with DMSG enabled on
-// DmsgDMSGDRegistrationCXOPort so remote visors can dial in, wired to
-// forward each filled Root's entry leaf to sink.
-//
-// sk is dmsg-discovery's service secret key. It binds the CXO node
-// identity so the aggregator's handshake PK is the PK gated visors
-// allowlist.
+// New builds a CXO node on DmsgDMSGDRegistrationCXOPort that sends entries to sink. sk is
+// the service key, whose PK visors allowlist.
 func New(dmsgC *dmsg.Client, sk cipher.SecKey, sink Sink, conf Config) (*Aggregator, error) {
 	if conf.Logger == nil {
 		conf.Logger = logging.MustGetLogger("dmsgd-registration-cxo")
@@ -123,10 +97,8 @@ func (a *Aggregator) Close() error { return a.core.Close() }
 // service PK.
 func (a *Aggregator) FeedPK() cipher.PubKey { return a.core.FeedPK() }
 
-// handleRootFilled reads the "entry" leaf from a filled Root and forwards
-// the decoded disc.Entry to the Sink. r.Pub is the visor whose feed
-// produced this Root — the reporter PK the ingest checks against
-// entry.Static.
+// handleRootFilled decodes the "entry" leaf and passes it to the Sink. r.Pub is the
+// reporter PK checked against entry.Static.
 func (a *Aggregator) handleRootFilled(r *registry.Root) {
 	if r == nil || len(r.Refs) == 0 {
 		return
@@ -149,9 +121,8 @@ func (a *Aggregator) handleRootFilled(r *registry.Root) {
 	consume(a.sink, a.log, reporter, cxoaggregate.PackLeaves(pack, &rootNode))
 }
 
-// NewFeedConsumer returns the consumer that ingests entries a visor carries on
-// its system feed, for a dmsg discovery in the same process as the transport
-// discovery (see cxoaggregate.RegisterFeedConsumer).
+// NewFeedConsumer ingests entries from a visor's system feed, for discovery in the same
+// process as TPD (see cxoaggregate.RegisterFeedConsumer).
 func NewFeedConsumer(sink Sink, log *logging.Logger) cxoaggregate.FeedConsumer {
 	return cxoaggregate.FeedConsumer{
 		Service: sysfeed.DmsgDiscovery,

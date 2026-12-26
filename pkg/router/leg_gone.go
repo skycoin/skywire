@@ -1,17 +1,7 @@
 // Package router pkg/router/leg_gone.go c2-net-routing
 //
-// Telling the peer that a leg died.
-//
-// A leg that dies past its first hop on one side looks healthy on the other:
-// that end's own transport is up, and its liveness probe needs three missed
-// echoes at leg.liveness_interval (90 s or more by default) to rule. Until then
-// it keeps striping data and retransmits into the dead path. A download that
-// lost its active leg measured about 50 KB/s for over a minute while the
-// sender still listed the dead leg as alive.
-//
-// The side that prunes the leg knows at once, so it says so on every surviving
-// leg. The notice names the dead leg by the peer's own first-hop transport,
-// the hop of the leg's route that touches the peer.
+// Tells the peer a leg died, since a death past its first hop takes the other end 90s or
+// more to detect. It names the dead leg by the peer's own first-hop transport.
 package router
 
 import (

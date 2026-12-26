@@ -34,41 +34,23 @@ type ServerConfig struct {
 	AuthPassphrase string
 	Peers          []PeerEntry
 
-	// Version, when non-empty, is advertised as this server's discovery
-	// entry Version (disc.Entry.Version) in place of the vestigial "0.0.1"
-	// protocol constant — nothing checks the entry version for protocol
-	// compatibility (only that it is non-empty), so the field is free to
-	// carry the server's real build version, which then shows in the
-	// discovery /all_servers listing and `skywire cli mdisc servers`. The
-	// caller (pkg/services/dmsgsrv) sets it to buildinfo.Version(), keeping
-	// pkg/dmsg decoupled from skywire's buildinfo. Empty preserves "0.0.1".
+	// Version, when set, is advertised as the entry Version instead of "0.0.1", normally the
+	// build version. Nothing checks it.
 	Version string
 
-	// AcceptedPeerPKs optionally restricts which servers may announce
-	// themselves as forwardable peers over an inbound link. Empty (the
-	// default) accepts any announcer — every dmsg server is a relay
-	// surface. Peer relaying is always on and cannot be disabled; this
-	// allowlist only narrows *who* may be filed as a peer.
+	// AcceptedPeerPKs limits who may announce as a peer. Empty accepts any, and peer relaying
+	// cannot be disabled.
 	AcceptedPeerPKs []cipher.PubKey
 
-	// MaxPeerLinks bounds the number of concurrent peer sessions (inbound
-	// announced + configured outbound) so an always-open relay surface
-	// can't accumulate unbounded peer links. Zero uses DefaultMaxPeerLinks.
+	// MaxPeerLinks bounds concurrent peer sessions, inbound and outbound. Zero uses
+	// DefaultMaxPeerLinks.
 	MaxPeerLinks int
-	// MaxRelayedStreams bounds the number of concurrent streams this
-	// server relays on behalf of a peer (either direction of a peer
-	// bridge), so relaying for others can't be turned into an amplifier.
-	// Zero uses DefaultMaxRelayedStreams. Local client↔client bridging on
-	// this same server is unaffected — only peer-relayed streams count.
+	// MaxRelayedStreams bounds peer-relayed streams. Zero uses DefaultMaxRelayedStreams. Local
+	// bridging does not count.
 	MaxRelayedStreams int
 
-	// AcceptRelayedRequests lets a CLIENT session carry stream requests whose
-	// source key is not the session's own: a visor forwarding a request on
-	// another key's behalf over its own session (#4484 stage 3, dmsg over
-	// skynet through a host). The request is still signed by, and verified
-	// against, its source key, so the relaying session cannot impersonate
-	// anyone; what it spends is this server's relay capacity, charged like a
-	// peer bridge. Peer sessions carry foreign sources regardless.
+	// AcceptRelayedRequests lets a client session carry another key's signed requests (#4484
+	// stage 3), charged to relay capacity.
 	AcceptRelayedRequests bool
 }
 
@@ -96,15 +78,8 @@ type Server struct {
 	once sync.Once
 	wg   sync.WaitGroup
 
-	// Public TCP address which the dmsg server advertises itself as.
-	// This should only be set once. Once set, addrDone closes.
-	//
-	// addr is the IPv4 endpoint (legacy single-stack contract); addrV6
-	// is the optional IPv6 endpoint, set independently via
-	// SetAdvertisedAddrV6 before Serve when the operator wants the
-	// server discoverable over both families. Empty addrV6 keeps the
-	// pre-#1525 single-stack behavior — disc.Server.AddressV6 stays
-	// empty and v4-only clients see no change.
+	// addr is the advertised TCP address, set once (addrDone then closes). addrV6 is optional,
+	// set before Serve (#1525).
 	addr     string
 	addrV6   string
 	addrDone chan struct{}
@@ -119,27 +94,18 @@ type Server struct {
 	peerSessions   map[cipher.PubKey]*SessionCommon
 	peerSessionsMx sync.Mutex
 
-	// Inbound peer-announcement support. Peer relaying is always on; a
-	// server always announces on its outbound peer links and always
-	// honors inbound announcements, bounded by maxPeerLinks and the
-	// optional acceptedPeerPKs allowlist.
+	// Peer relaying is always on. Announcements are bounded by maxPeerLinks and
+	// acceptedPeerPKs.
 	acceptedPeerPKs map[cipher.PubKey]struct{} // allowlist; empty = accept any
 	maxPeerLinks    int
 }
 
-// GeoLookupFunc returns geolocation data for the given IP. Returns
-// zero values when the IP is non-public or the lookup fails — the
-// caller passes the zero values straight through into the response
-// and the dmsg client falls back to a local lookup on its end.
+// GeoLookupFunc returns geo data for ip, zero values if non-public or failed, and the
+// client then looks it up locally.
 type GeoLookupFunc func(ip net.IP) (country, region string, lat, lon float64)
 
-// SetGeoLookup registers an IP-to-geo lookup function. The function
-// is called by the IP-info stream handler when the request has
-// GeoInfo=true, so dmsg clients can get their public IP and its
-// geolocation in one round-trip. Pass nil to disable. cmd/dmsg/dmsg-
-// server wires the embedded MaxMind DB; pkg/dmsg/dmsg deliberately
-// does not import pkg/geoip to avoid pulling the 62MB embedded DB
-// into every dmsg-using binary.
+// SetGeoLookup sets the lookup for GeoInfo requests, nil to disable. pkg/geoip is not
+// imported here to avoid its 62MB database.
 func (s *Server) SetGeoLookup(fn GeoLookupFunc) {
 	s.geoLookup = fn
 }
@@ -189,11 +155,7 @@ func NewServer(pk cipher.PubKey, sk cipher.SecKey, dc disc.APIClient, conf *Serv
 		return sessions
 	}
 
-	// Peer relaying is always on: a server always announces itself as a
-	// forwardable peer over its outbound links, and always promotes an
-	// accepted inbound announcement into peerSessions. Bounded by
-	// maxPeerLinks (link count) and the optional acceptedPeerPKs
-	// allowlist; there is no on/off toggle.
+	// Peer relaying is always on, bounded by maxPeerLinks and acceptedPeerPKs.
 	s.maxPeerLinks = conf.MaxPeerLinks
 	if s.maxPeerLinks <= 0 {
 		s.maxPeerLinks = DefaultMaxPeerLinks
@@ -227,10 +189,8 @@ func NewServer(pk cipher.PubKey, sk cipher.SecKey, dc disc.APIClient, conf *Serv
 	return s
 }
 
-// PeerServer reports whether pk is a known peer SERVER rather than a client.
-// Exported so a co-resident visor can separate the two when it reports what
-// its in-process server is holding: a server-to-server link counted as a
-// client makes the server look busier than it is.
+// PeerServer reports whether pk is a peer server, not a client, so a visor can count them
+// apart.
 func (s *Server) PeerServer(pk cipher.PubKey) bool { return s.isPeerPK(pk) }
 
 // GetSessions returns underlying sessions map.
@@ -298,23 +258,8 @@ func (s *Server) Serve(lis net.Listener, addr string) error {
 		log.WithError(lis.Close()).Info("Stopping server...")
 	}()
 
-	// Publish this server's discovery entry in the BACKGROUND. startUpdateEntryLoop
-	// blocks on a Retrier that registers over dmsg-HTTP, which needs an upstream
-	// dmsg session — which at cold-start needs THIS server (and its peers) to be
-	// accepting first. Gating Accept on it is a circular, fleet-wide cold-start
-	// trap: every dmsg-server blocks on a registration that can only succeed once
-	// servers are already accepting, so nobody is ever first. Start Accept
-	// immediately; registration completes on its own once dmsg-disc dials in (it
-	// connects to its configured server set — see dmsgdisc.connectConfiguredServers)
-	// and a session exists. Same shape as the buildTransitDmsg cold-start fix one
-	// layer up — accepting before being registered is safe: the listener only
-	// needs the bound socket, and configured/embedded peers reach us without a
-	// discovery entry.
-	// wg-track this goroutine (and the periodic loop it spawns) so Close's
-	// s.wg.Wait() joins them BEFORE delEntry. Otherwise a still-draining
-	// updateServerEntry (PutEntry) can land AFTER delEntry, leaving a zombie
-	// discovery entry that advertises a now-dead server — the exact
-	// "advertised but unreachable" shape that starves route setup.
+	// Publish in the background, since registration needs servers already accepting. wg-track it
+	// so Close joins before delEntry.
 	s.wg.Go(func() {
 		if err := s.startUpdateEntryLoop(ctx); err != nil {
 			s.log.WithError(err).Error("server entry-publish loop exited")
@@ -344,10 +289,7 @@ func (s *Server) Serve(lis net.Listener, addr string) error {
 			}
 			return err
 		}
-		// TCP_NODELAY on accepted visor sessions — symmetric with the
-		// dial-side fix in client_sessions.go. Without matching it
-		// here, response packets from server to visor would still
-		// Nagle-batch even if the visor's outbound side was clean.
+		// TCP_NODELAY on accepted sessions too, or replies are Nagle-batched.
 		if tcpConn, ok := conn.(*net.TCPConn); ok {
 			setTCPNoDelay(tcpConn)
 		}
@@ -374,19 +316,14 @@ func (s *Server) Serve(lis net.Listener, addr string) error {
 
 func (s *Server) startUpdateEntryLoop(ctx context.Context) error {
 	err := netutil.NewDefaultRetrier(s.log).Do(ctx, func() error {
-		// updateServerEntry takes sessionsMx internally only for the
-		// session-count snapshot; do NOT hold it across this call —
-		// see the comment in EntityCommon.updateServerEntry.
+		// Do not hold sessionsMx across this call (see EntityCommon.updateServerEntry).
 		return s.updateServerEntry(ctx, s.AdvertisedAddr(), s.AdvertisedAddrV6(), s.maxSessions, s.authPassphrase)
 	})
 	if err != nil {
 		return err
 	}
 
-	// wg-track the periodic update loop too. The Add happens while the parent
-	// (the wg-tracked goroutine in Serve) is still running, so the count never
-	// reaches zero between the handoff — Close's Wait joins this loop before
-	// delEntry, so a periodic PutEntry can't resurrect a just-deleted entry.
+	// wg-track the loop too, added while the parent runs, so Close joins it before delEntry.
 	s.wg.Go(func() {
 		s.updateServerEntryLoop(ctx, s.AdvertisedAddr(), s.AdvertisedAddrV6(), s.maxSessions, s.authPassphrase)
 	})
@@ -400,48 +337,25 @@ func (s *Server) AdvertisedAddr() string {
 	return s.addr
 }
 
-// AdvertisedAddrV6 returns the optional IPv6 TCP address the dmsg server
-// is advertised as. Empty when the server hasn't been configured for
-// IPv6 (the default — preserves the pre-#1525 single-stack contract).
-// Does NOT block on addrDone: v6 advertisement is independent of the
-// primary v4 advertisement and may legitimately remain empty.
+// AdvertisedAddrV6 returns the optional IPv6 address, possibly empty. It does not block on
+// addrDone.
 func (s *Server) AdvertisedAddrV6() string {
 	return s.addrV6
 }
 
-// AddDiscovery registers an additional dmsg-discovery this server
-// should publish its entry to. advertisedAddr, when non-empty,
-// overrides the server's default AdvertisedAddr() for THIS discovery
-// only — useful for advertising a LAN address to a local discovery
-// and a public address to an internet discovery. discPK, when set,
-// lets the server recognize an inbound DMSG session originated by
-// this discovery and trigger an immediate registration push.
-//
-// Safe to call before or after Serve. Subsequent updateServerEntry
-// iterations pick up the new endpoint automatically.
+// AddDiscovery adds a discovery, optionally with its own address and PK. Safe before or
+// after Serve.
 func (s *Server) AddDiscovery(client disc.APIClient, advertisedAddr string, discPK cipher.PubKey) {
 	s.addDiscovery(client, advertisedAddr, "", discPK)
 }
 
-// AddDiscoveryDualStack is the dual-stack variant of AddDiscovery —
-// adds an additional v6 endpoint advertised to this discovery alongside
-// advertisedAddr. Empty advertisedAddrV6 is equivalent to calling
-// AddDiscovery (v4-only for this endpoint). Use this when the same
-// server should expose distinct {v4, v6} addresses to a particular
-// discovery (e.g. LAN-v6 to a local discovery while still v4-public
-// elsewhere).
+// AddDiscoveryDualStack is AddDiscovery with an IPv6 address, where empty means v4 only.
 func (s *Server) AddDiscoveryDualStack(client disc.APIClient, advertisedAddr, advertisedAddrV6 string, discPK cipher.PubKey) {
 	s.addDiscovery(client, advertisedAddr, advertisedAddrV6, discPK)
 }
 
-// SetDiscoveryClients replaces the underlying disc.APIClient on each
-// configured discovery endpoint, preserving advertised addresses and
-// PKs. The lengths must match the current endpoint count, otherwise
-// the call is a no-op. Used to upgrade plain HTTP clients to
-// dmsgfirst-wrapped clients once the server's outbound dmsg.Client is
-// available — registration then prefers DMSG over HTTP, which keeps
-// the server reachable from local discoveries when the public internet
-// is unavailable.
+// SetDiscoveryClients swaps endpoint clients, keeping addresses and PKs. It is a no-op
+// unless the lengths match.
 func (s *Server) SetDiscoveryClients(clients []disc.APIClient) {
 	s.setDiscoveryClients(clients)
 }
@@ -460,12 +374,7 @@ func (s *Server) SetAdvertisedAddr(lis net.Listener, addr *string) {
 	close(s.addrDone)
 }
 
-// SetAdvertisedAddrV6 sets the optional IPv6 advertised address. Must
-// be called BEFORE Serve so the first updateServerEntry tick already
-// carries the v6 endpoint. Empty addr is a no-op (leaves the server
-// IPv4-only). Independent of SetAdvertisedAddr — they can be called in
-// either order, and the absence of a v6 SetAdvertisedAddrV6 call is
-// the default "no v6 advertisement" behavior for backward compat.
+// SetAdvertisedAddrV6 sets the optional IPv6 address. Call before Serve. Empty is a no-op.
 func (s *Server) SetAdvertisedAddrV6(addr string) {
 	s.addrV6 = addr
 }
@@ -597,10 +506,7 @@ func (s *Server) maintainPeerConnection(ctx context.Context, peer PeerEntry) {
 			}
 			continue
 		}
-		// TCP_NODELAY on the server↔server peer link. Same rationale
-		// as the visor↔server side: small interactive payloads
-		// routed across the dmsg mesh shouldn't pay 40–200ms of
-		// Nagle batching at each hop.
+		// TCP_NODELAY on the peer link too, so each mesh hop is not Nagle-delayed.
 		if tcpConn, ok := conn.(*net.TCPConn); ok {
 			setTCPNoDelay(tcpConn)
 		}
@@ -644,22 +550,15 @@ func (s *Server) maintainPeerConnection(ctx context.Context, peer PeerEntry) {
 		log.Info("Connected to peer server.")
 		connectedAt := time.Now()
 
-		// Announce ourselves as a forwardable peer over this outbound
-		// link so we (and, for a non-public server, our clients) become
-		// reachable inbound: the remote files this session in its peer
-		// set and forwards client streams back down it. Always on.
+		// Announce as a forwardable peer so the remote can push client streams back down this link.
 		if aErr := s.sendPeerAnnounce(ses); aErr != nil {
 			log.WithError(aErr).Warn("Failed to announce as peer.")
 		} else {
 			log.Info("Announced as forwardable peer.")
 		}
 
-		// Serve the outbound peer session so forwarded streams arriving
-		// on it (the reverse path: the remote pushing a client stream
-		// back down this link to one of our local clients) are accepted
-		// and bridged. Without this the outbound link is send-only and
-		// the reverse path cannot be received. Serve returns when the
-		// session closes, which then triggers a reconnect.
+		// Serve the outbound peer session so reverse-path streams are accepted. It returns on close,
+		// which triggers a reconnect.
 		srvSes := ServerSession{SessionCommon: ses, m: s.m}
 		serveDone := make(chan struct{})
 		go func() {
@@ -674,21 +573,15 @@ func (s *Server) maintainPeerConnection(ctx context.Context, peer PeerEntry) {
 		case <-serveDone:
 		}
 
-		// Clean up. Identity-checked delete: an inbound PeerAnnounce from
-		// the same PK (addAcceptedPeerSession) may have replaced our
-		// outbound session in the map. Deleting by PK alone would then
-		// evict that live successor — matching the identity-checked
-		// deletes used everywhere else (handleSession, delSession).
+		// Delete by identity, since an inbound announce may have replaced this session.
 		s.peerSessionsMx.Lock()
 		if s.peerSessions[peer.PK] == ses {
 			delete(s.peerSessions, peer.PK)
 		}
 		s.peerSessionsMx.Unlock()
 		ses.Close() //nolint:errcheck,gosec
-		// Pace the redial. A session that lived a while earned an immediate
-		// retry at the base delay; one that died young (the remote closed it
-		// right after the handshake) backs off, so a broken pair costs a
-		// handshake a minute rather than several a second.
+		// Back off the redial if the session died young, so a broken pair does not handshake several
+		// times a second.
 		if time.Since(connectedAt) >= peerSessionHealthyAfter {
 			bo = 5 * time.Second
 		}
@@ -707,9 +600,7 @@ func (s *Server) maintainPeerConnection(ctx context.Context, peer PeerEntry) {
 	}
 }
 
-// peerSessionHealthyAfter is how long a peer session must have lived for its
-// close to be treated as ordinary (redial at the base delay) rather than as a
-// rejection worth backing off from.
+// peerSessionHealthyAfter is the lifetime above which a close is ordinary, not a rejection.
 const peerSessionHealthyAfter = 30 * time.Second
 
 // isPeerPK returns true if the given PK is a known peer server.
@@ -734,14 +625,8 @@ func (s *Server) isStaticPeer(pk cipher.PubKey) bool {
 // waits for its first stream before it is filed as before.
 const sessionFilingWait = 5 * time.Second
 
-// fileSession puts an accepted session in the session map. A session from a
-// key that also runs a dmsg server is held back until its first stream shows
-// what it is. A visor serving dmsg in process connects under one key both as
-// a client and as that server's peer link, and filing both under the key made
-// each replace and close the other, so neither stayed up. A peer link
-// announces itself and is kept only as a peer. A request from the session's
-// own key is a client and stops being treated as a peer. Anything else, or no
-// stream within sessionFilingWait, is filed as it always was.
+// fileSession holds back sessions from a key that also runs a server until the first stream
+// shows client or peer, so they do not replace each other.
 func (s *Server) fileSession(ctx context.Context, dSes *SessionCommon) {
 	if !dSes.peer.Load() || s.isStaticPeer(dSes.RemotePK()) {
 		s.setSession(ctx, dSes)
@@ -770,10 +655,8 @@ func (s *Server) fileSession(ctx context.Context, dSes *SessionCommon) {
 	})
 }
 
-// sendPeerAnnounce opens a stream on the given (outbound) peer session,
-// sends a signed PeerAnnounce, and waits for the remote's ack. Sent on
-// every outbound peer link (peer relaying is always on), so the server —
-// and a non-public server's clients — become reachable inbound.
+// sendPeerAnnounce sends a signed PeerAnnounce on an outbound peer session and awaits the
+// ack.
 func (s *Server) sendPeerAnnounce(ses *SessionCommon) error {
 	ann := &PeerAnnounce{Timestamp: time.Now().UnixNano(), SrcPK: s.pk}
 	obj, err := MakeSignedPeerAnnounce(ann, s.sk)
@@ -804,12 +687,8 @@ func (s *Server) sendPeerAnnounce(ses *SessionCommon) error {
 	return nil
 }
 
-// addAcceptedPeerSession files an announced inbound session as a
-// forwardable peer: marks it peer, records the PK in peerPKs (so a
-// reconnect classifies consistently), and inserts it into peerSessions
-// so forwardViaPeer routes client streams down it. The reverse-path
-// enabler for non-public servers; called via the promoteToPeerFunc hook
-// from serveStream when an inbound announcement is accepted.
+// addAcceptedPeerSession files an announced inbound session in peerSessions, so
+// forwardViaPeer can use it.
 func (s *Server) addAcceptedPeerSession(remotePK cipher.PubKey, ses *SessionCommon) {
 	s.peerSessionsMx.Lock()
 	ses.peer.Store(true)
@@ -820,16 +699,10 @@ func (s *Server) addAcceptedPeerSession(remotePK cipher.PubKey, ses *SessionComm
 		Info("Accepted inbound peer announcement; session is now forwardable.")
 }
 
-// ServeQUIC, quicPeerPK and handleQUICConn (the server-side dmsg-over-QUIC
-// listener + handlers) live in quic_native.go (//go:build !tinygo) — they pull
-// in quic-go, which does not compile under TinyGo. A TinyGo build is a client,
-// not a server, so they are simply absent there.
+// The server-side QUIC code is in quic_native.go (!tinygo). TinyGo builds are clients only.
 
-// testHookHandleSessionPreMux is a test-only seam: when non-nil it is invoked
-// inside handleSession after the awaitDone shutdown-guard goroutine is spawned
-// but BEFORE the stream mux is installed — exactly the shutdown-during-setup
-// race window closed by the isClosed(s.done) re-check after setSession. Always
-// nil in production; set only by TestServer_CloseDuringSessionSetup.
+// testHookHandleSessionPreMux is a test seam in the shutdown-during-setup window. Nil in
+// production.
 var testHookHandleSessionPreMux func(*Server)
 
 func (s *Server) handleSession(conn net.Conn) {
@@ -893,17 +766,8 @@ func (s *Server) handleSession(conn net.Conn) {
 	// (replacing and closing any stale predecessor), so always serve it.
 	s.fileSession(ctx, dSes.SessionCommon)
 
-	// Shutdown-race guard. The awaitDone goroutine spawned above closes this
-	// session when s.done fires — but SessionCommon.Close only closes a stream
-	// mux that is already installed. If Close() fired DURING setup (between that
-	// goroutine spawning and the yamux/smux being set a few lines up), it ran
-	// dSes.Close() as a no-op and exited, leaving this session unguarded:
-	// dSes.Serve would then block on AcceptStream forever and hang Close()'s
-	// s.wg.Wait() — the deadlock seen when two peered servers are closed in
-	// sequence, since the mesh continually re-dials peer sessions. Now that the
-	// mux exists, re-check and close so Serve returns immediately. (A close that
-	// races in AFTER this check is still handled by the awaitDone goroutine,
-	// which by then is guarding a fully-installed session.)
+	// If Close ran during setup, the guard's Close was a no-op, so re-check now that the mux
+	// exists, or Close's wg.Wait hangs.
 	if isClosed(s.done) {
 		_ = dSes.Close() //nolint:errcheck,gosec
 	}
@@ -911,12 +775,7 @@ func (s *Server) handleSession(conn net.Conn) {
 	dSes.Serve()
 	dSes.settleFiling(notFiled)
 
-	// If this inbound session was promoted to a forwardable peer (an
-	// accepted PeerAnnounce from a non-public server), drop it from the
-	// peer set on close — identity-checked so a fresh reconnect that
-	// already replaced us is not evicted. A statically-configured peer's
-	// inbound session is peer too but is NOT in peerSessions (only the
-	// outbound dial is), so the identity check makes this a no-op there.
+	// Drop a promoted peer session on close, by identity so a reconnect is not evicted.
 	if dSes.peer.Load() {
 		s.peerSessionsMx.Lock()
 		if s.peerSessions[dSes.RemotePK()] == dSes.SessionCommon {
@@ -925,10 +784,7 @@ func (s *Server) handleSession(conn net.Conn) {
 		s.peerSessionsMx.Unlock()
 	}
 
-	// Identity-checked: only remove the map entry if it is still THIS
-	// session. setSession may have already replaced us with a fresh
-	// reconnect (newest-session-wins); deleting by PK alone would evict
-	// that live successor.
+	// Delete by identity, so a newer reconnect is not evicted.
 	s.delSession(ctx, dSes.RemotePK(), dSes.SessionCommon)
 	cancel()
 }

@@ -1,14 +1,5 @@
-// Package regcxo — identity_test.go: the regression guard for #4569.
-//
-// No visor was registering over CXO because this aggregator's CXO node
-// was built from a bare config, so node.NewNode minted a RANDOM keypair
-// and every gated visor refused the subscribe — it allowlists
-// dmsg-discovery's configured PK and saw an unknown one — observed live
-// as a denied subscriber PK matching nothing the visor allowlisted.
-//
-// The key is now a required argument to New, so the omission cannot
-// recur; this asserts the constructed aggregator really does present
-// dmsg-discovery's PK.
+// Regression test for #4569, where a random node key made every gated visor refuse the
+// subscribe.
 package regcxo
 
 import (
@@ -30,9 +21,8 @@ type nopSink struct{}
 
 func (nopSink) IngestEntryFromCXO(_ context.Context, _ *disc.Entry, _ cipher.PubKey) {}
 
-// TestAggregatorPresentsServiceIdentity: the aggregator's CXO node must
-// advertise dmsg-discovery's own PK on every handshake, because that is
-// the PK gated visors allowlist for this feed.
+// TestAggregatorPresentsServiceIdentity checks that the node presents dmsg discovery's PK,
+// which visors allowlist.
 func TestAggregatorPresentsServiceIdentity(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 

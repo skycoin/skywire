@@ -1,7 +1,5 @@
-// dial_first_hop_holds_test.go: two standby-pool fills dialing at the same
-// instant must not land on the same first-hop transport (#5125). The exclusion
-// scan only sees route groups that already exist, so a dial still in flight is
-// invisible to it — the claim registry is what makes it visible.
+// dial_first_hop_holds_test.go checks that concurrent pool dials do not land on one
+// first-hop transport (#5125).
 package router
 
 import (
@@ -50,9 +48,7 @@ func TestClaimFirstHop_ParallelDialsCannotShareAFirstHop(t *testing.T) {
 		"eight simultaneous pool fills, one first-hop transport: exactly one tunnel may take it")
 }
 
-// A claim is reported as an exclusion, so a sibling dial's first-hop admission
-// test refuses the claimed hop exactly as if a live route group held it — and
-// stops refusing it once the dial that claimed it returns.
+// A claim is reported as an exclusion until the claiming dial returns.
 func TestInFlightFirstHopExclusions_FeedTheAdmissionTest(t *testing.T) {
 	exit := mustPK(t)
 	const rPort = routing.Port(3)
@@ -117,11 +113,8 @@ func TestClaimFirstHop_EmptyPath(t *testing.T) {
 	release()
 }
 
-// The window the claim registry alone does NOT close (#5133): a sibling dial
-// that started later, finished, registered its route group and RELEASED its
-// claim is invisible to both halves of the check — it is not in the hold map
-// any more, and it was not in the exclusion snapshot the slow dial took before
-// the sibling existed. The claim must therefore consult the live groups too.
+// A sibling that registered and released after the snapshot is only visible among live
+// groups, so claim must check them (#5133).
 func TestClaimFirstHop_RefusesAHopALiveSiblingAlreadyHolds(t *testing.T) {
 	lPK, _ := cipher.GenerateKeyPair()
 	exit, _ := cipher.GenerateKeyPair()
@@ -154,9 +147,7 @@ func TestClaimFirstHop_RefusesAHopALiveSiblingAlreadyHolds(t *testing.T) {
 	require.True(t, ok, "diversifying onto a free transport must still succeed")
 }
 
-// A dial that loses a claim used to exclude only the hop it lost, so it kept
-// re-picking hops other siblings had taken since its snapshot and then
-// reported the pool as settled. The refresh must pick up every current hold.
+// A dial that loses a claim must pick up every current hold, not just the one it lost.
 func TestExcludeHeldFirstHops_RefreshesFromEveryHold(t *testing.T) {
 	lPK, _ := cipher.GenerateKeyPair()
 	exit, _ := cipher.GenerateKeyPair()

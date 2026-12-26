@@ -1,7 +1,6 @@
 // Package policy pkg/router/policy/hook_test.go c2-net-routing — pins the
-// Loader → DialHook adapter. Tests the loader-side semantics
-// (script defines decide_route returning mux/min_hops/fallback)
-// translate cleanly into the router-facing DialAdjustment shape.
+//
+// Tests that decide_route results translate into DialAdjustment.
 package policy
 
 import (
@@ -111,10 +110,7 @@ func TestHook_NoopLoader_ReturnsEmptyAdjustment(t *testing.T) {
 }
 
 func TestHook_SelectRoute_PicksByGeo(t *testing.T) {
-	// Indonesia-Friday-style filter, distilled: pick whichever
-	// candidate route includes a hop in country "ID". Three input
-	// candidates with different geo footprints; only candidate 1
-	// touches ID.
+	// Pick the candidate with a hop in country "ID", which only candidate 1 has.
 	src := `
 def decide_route(ctx, candidates):
     for c in candidates:
@@ -159,9 +155,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestHook_SelectRoute_NoMatchDefers(t *testing.T) {
-	// Script returns an empty RouteSpec when nothing matches —
-	// hook surfaces Chosen=-1 so the router falls back to its
-	// built-in disjoint-path pick.
+	// Nothing matches, so the hook must give Chosen=-1.
 	src := `
 def decide_route(ctx, candidates):
     for c in candidates:
@@ -192,11 +186,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestHook_DropMode_ErrorPropagates(t *testing.T) {
-	// Script that always errors. With FailureDrop, the loader
-	// propagates the error; the hook surfaces it as a non-nil
-	// error from BeforeDial. Router-side, that's logged and
-	// the dial proceeds with unchanged opts (the router's own
-	// failure-safety; see init_router.go).
+	// With FailureDrop a failing script surfaces as a BeforeDial error.
 	src := `
 def decide_route(ctx, candidates):
     return 1 / 0
@@ -307,9 +297,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestHook_SelectRoute_DistributionPropagates(t *testing.T) {
-	// Script picks a candidate and ALSO returns distribution
-	// based on its properties — the previously-impossible
-	// dynamic-distribution case.
+	// The script picks a candidate and returns a distribution based on it.
 	src := `
 def decide_route(ctx, candidates):
     if not candidates:
@@ -518,9 +506,7 @@ def on_leg_change(ctx, legs, change):
 }
 
 func TestHook_OnLegChange_ScriptWithoutFnReturnsUnset(t *testing.T) {
-	// Most scripts don't define on_leg_change — the hook should
-	// return the zero DistributionConfig so the route group
-	// leaves its distribution unchanged.
+	// Without on_leg_change the hook must return the zero DistributionConfig.
 	src := `
 def decide_route(ctx, candidates):
     return RouteSpec()
@@ -605,9 +591,7 @@ def on_leg_change(ctx, legs, change):
 }
 
 func TestHook_BeforeDial_FallbackDirect(t *testing.T) {
-	// Script asks for fallback="direct"; the router-side
-	// applyAdjustment translates that into
-	// UseExistingTpOnly=true + MinHops=1 + zeroed mux.
+	// fallback="direct" becomes UseExistingTpOnly, MinHops=1 and no mux.
 	src := `
 def decide_route(ctx, candidates):
     return RouteSpec(fallback="direct")
@@ -677,9 +661,7 @@ func TestApplyAdjustment_FallbackDirect(t *testing.T) {
 }
 
 func TestHook_BeforeDial_DirectDialCtxFields(t *testing.T) {
-	// Script reads ctx.is_direct_dial + ctx.transport_kind and
-	// branches: refuse vpn-client direct dials over dmsg, allow
-	// everything else.
+	// Refuse vpn-client direct dials over dmsg, using ctx.is_direct_dial and ctx.transport_kind.
 	src := `
 def decide_route(ctx, candidates):
     if ctx.is_direct_dial and ctx.app == "vpn-client" and ctx.transport_kind == "dmsg":
@@ -740,10 +722,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestHook_OnTick_RoundTripsToRouterRotationAction(t *testing.T) {
-	// Policy returns a rotation cadence in decide_route + a
-	// rotation action in on_tick that drops two legs and adds
-	// one. Confirms the wire conversion through the Hook into
-	// router.RotationAction with all fields populated.
+	// Checks a rotation cadence and on_tick action convert fully through the Hook.
 	src := `
 def decide_route(ctx, candidates):
     return RouteSpec(mux=4, rotation_interval_seconds=15)
@@ -766,9 +745,7 @@ def on_tick(ctx, legs):
 	pk[0] = 0x02
 	info := router.DialInfo{AppName: "vpn-client", PeerPK: pk}
 
-	// Confirm BeforeDial surfaces RotationIntervalSeconds on the
-	// adjustment (the router uses this to bring up the rotation
-	// loop).
+	// BeforeDial must surface RotationIntervalSeconds, which starts the rotation loop.
 	adj, err := h.BeforeDial(context.Background(), info)
 	if err != nil {
 		t.Fatalf("BeforeDial: %v", err)
@@ -800,9 +777,7 @@ def on_tick(ctx, legs):
 }
 
 func TestHook_OnTick_ScriptWithoutFnReturnsZero(t *testing.T) {
-	// Common case: policies that set rotation_interval_seconds
-	// without defining on_tick. The Hook should return the zero-
-	// value action so the route group doesn't try to mutate.
+	// A rotation interval without on_tick must give a zero action.
 	src := `
 def decide_route(ctx, candidates):
     return RouteSpec(mux=2, rotation_interval_seconds=60)
@@ -865,10 +840,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestHook_BeforeDial_AvoidDirectFalseWhenNoSignal(t *testing.T) {
-	// No signal = no mux overlay and min_hops<=1. A mux>1 overlay
-	// (even at min_hops=1) DOES imply AvoidDirect — aux legs must be
-	// disjoint from the direct transport — so it is NOT a no-signal
-	// case; see TestHook_BeforeDial_AvoidDirectImpliedByMux.
+	// No signal means no mux overlay and min_hops <= 1.
 	src := `
 def decide_route(ctx, candidates):
     return RouteSpec(mux=1, min_hops=1)
@@ -892,11 +864,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestHook_BeforeDial_AvoidDirectImpliedByMux(t *testing.T) {
-	// A mux overlay (mux/forward_mux/reverse_mux > 1) implies
-	// AvoidDirect even at min_hops=1: the overlay's aux legs must be
-	// disjoint from the single direct transport, or they are not a
-	// route-group overlay at all. min_hops governs hop count, not
-	// whether an overlay is wanted.
+	// A mux overlay implies AvoidDirect even at min_hops=1.
 	cases := []struct {
 		name string
 		src  string

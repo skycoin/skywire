@@ -10,34 +10,13 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// Responder-side mux-leg setup-race mitigation (#80).
-//
-// A route group is registered under rgsNs only AFTER its 10s-bounded setup
-// handshake completes; while it is initializing it lives under rgsRaw and its
-// rg.mux is not yet set (the responder creates the mux lazily when the primary
-// forward handshake lands). An additional (aux) mux leg for the SAME descriptor
-// arrives independently via AddEdgeRules -> IntroduceRules. If that aux leg
-// lands in the initialization window it can neither be appended (mux may be nil)
-// nor treated as a new group (it shares the primary's descriptor) — the old code
-// pushed it to r.accept, where AcceptRoutes' second saveRouteGroupRules either
-// deleted the leg's freshly-installed rules or blocked the whole handshake-await
-// timeout, collapsing the group back toward a single leg.
-//
-// Instead of dropping or misrouting such a leg, we buffer it here and drain it
-// through appendRouteToGroup the moment the primary registers into rgsNs. This
-// mirrors the transport-frame parking in router_pending.go, one level up: that
-// parks a packet whose route group has not registered; this parks a whole leg
-// whose route group has not registered.
+// An aux leg arriving while the primary is still in rgsRaw is buffered and appended on
+// registration, or the mux collapses (#80).
 const (
-	// pendingLegTTL must outlast the responder's full handshake-await window
-	// (handshakeAwaitTimeout, router.go) so a leg buffered at the very start of
-	// the initialization window is still deliverable when the primary registers.
-	// A group that never registers (its handshake failed) has its raw entry
-	// deleted; the buffered leg is then reclaimed by the sweep at this TTL.
+	// pendingLegTTL must outlast handshakeAwaitTimeout so an early leg is still there when the
+	// primary registers.
 	pendingLegTTL = handshakeAwaitTimeout + 2*time.Second
-	// Memory bounds: aux legs for descriptors that never register must not grow
-	// the buffer without limit. A single group tops out well under this per-desc
-	// cap (mux legs are capped far lower); the cap only guards against churn.
+	// maxPendingLegsPerDesc bounds memory for descriptors that never register.
 	maxPendingLegsPerDesc = 32
 	maxPendingLegsTotal   = 2048
 )
@@ -61,9 +40,8 @@ func newPendingLegs() *pendingLegs {
 	return &pendingLegs{byDesc: make(map[routing.RouteDescriptor][]pendingLeg), parked: make(chan struct{}, 1)}
 }
 
-// park stores an aux leg's rules for desc until the route group registers
-// (take) or the TTL expires (sweep). Returns false when the buffer is full, in
-// which case the caller reports the append failure to the setup node.
+// park buffers a leg's rules until take or TTL. False means full, so the setup node is told
+// it failed.
 func (p *pendingLegs) park(desc routing.RouteDescriptor, rules routing.EdgeRules, now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -117,10 +95,7 @@ func (p *pendingLegs) sweep(now time.Time) int {
 	return dropped
 }
 
-// runSweep periodically drops expired buffered legs until ctx is done, and
-// sleeps while nothing is buffered. Buffered
-// legs are normally taken within the setup window (on route-group registration);
-// the sweep only reclaims legs for descriptors that never register.
+// runSweep drops expired buffered legs until ctx is done, sleeping while empty.
 func (p *pendingLegs) runSweep(ctx context.Context, log *logging.Logger) {
 	for {
 		if p.empty() {

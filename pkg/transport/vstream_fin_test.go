@@ -8,15 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestVStreamReadDrainsBeforeEOF: whatever the peer wrote before closing is
-// read before the EOF.
-//
-// A FIN closes the stream as it arrives, with the frames written ahead of it
-// already queued. Read used to wait on both at once, and select picks at
-// random between ready cases — so a peer that answered a request and hung up
-// lost its answer about half the time. That is how a ringback tone request
-// over a direct skynet conn came back as a bare EOF. Repeated because one
-// lucky pick would pass the broken version.
+// TestVStreamReadDrainsBeforeEOF checks that data written before a FIN is read before EOF. It
+// repeats, as a random select could pass once.
 func TestVStreamReadDrainsBeforeEOF(t *testing.T) {
 	for i := range 200 {
 		s := &VStream{rq: newFrameQueue(), closed: make(chan struct{})}

@@ -8,13 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// DmsgConfig's codec is hand-written, so a visor-wide field carrying a json
-// tag is NOT automatically (de)serialized — it has to be listed. direct_only
-// and relay_max_streams were not, and were silently dropped both ways.
-//
-// relay_max_streams is the bound on how many streams this visor relays for
-// others, i.e. the only configured limit on relay amplification. A knob that
-// reads back as unset no matter what the operator wrote is worse than no knob.
+// DmsgConfig's codec is hand-written, so unlisted fields are silently dropped, including the
+// relay limit relay_max_streams.
 func TestDmsgConfigKeepsVisorWideKeys(t *testing.T) {
 	const raw = `{"discovery":"http://dmsgd","sessions_count":2,` +
 		`"direct_only":true,"relay_max_streams":64}`

@@ -7,14 +7,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestReorderDropIsNotSACKed proves the receiver never acknowledges a packet its
-// reorder buffer THREW AWAY. deliverData used to call RecordReceived BEFORE
-// Insert, so a packet dropped at maxGap was still marked received: the next SACK
-// set its bit, the sender purged it from the retransmit buffer, and the no-skip
-// frontier then waited forever on a sequence nobody could ever resend — a
-// permanent 0 B/s wedge with no event and no counter. Insert now reports the
-// drop, RecordReceived runs only on a successful insert, and the drop is
-// counted.
+// TestReorderDropIsNotSACKed checks a packet dropped at maxGap is not acknowledged, which
+// would wedge the stream for good.
 func TestReorderDropIsNotSACKed(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("reorder-drop-test")
 	m := newRouteMux(log, true)
@@ -65,11 +59,8 @@ func TestReorderDropIsNotSACKed(t *testing.T) {
 	}
 }
 
-// TestSACKTrackerReceivedCapped proves the out-of-order set is bounded. It is
-// pruned only by AdvanceContiguous, which cannot run while the frontier is
-// stuck, so without a cap a wedge added one map entry per arriving sequence for
-// its whole duration — unbounded memory per stalled transfer. Above the cap the
-// sequence is refused (not recorded, so not SACKed), matching Insert's drop.
+// TestSACKTrackerReceivedCapped checks the out-of-order set is bounded while the frontier
+// is stuck, and refused sequences are not SACKed.
 func TestSACKTrackerReceivedCapped(t *testing.T) {
 	st := newSACKTracker()
 	st.maxReceived = 8

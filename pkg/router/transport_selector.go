@@ -19,143 +19,67 @@ const (
 	WeightModeAuto WeightMode = iota
 	// WeightModeEqual distributes packets equally across all transports (round-robin).
 	WeightModeEqual
-	// WeightModeExplicit uses operator-supplied fractional
-	// weights stored in explicitWeights. Normalized into an
-	// integer schedule at Rebuild time. Set via the routing-
-	// policy DSL's `distribution="weighted: f1, f2, ..."`.
+	// WeightModeExplicit uses the operator's fractional weights, normalized into a schedule at
+	// Rebuild. Set by the policy DSL's distribution="weighted: f1, f2, ...".
 	WeightModeExplicit
-	// WeightModeSizeThreshold routes packets by payload size,
-	// not by a pre-built schedule: > sizeThreshold goes to leg
-	// 0, smaller packets RR across the rest. The Select()
-	// fallback path returns 0 for callers that don't supply a
-	// size (handshake / control packets); SelectForSize is the
-	// primary entry point.
+	// WeightModeSizeThreshold sends packets over sizeThreshold on leg 0 and smaller ones round
+	// robin on the rest. Use SelectForSize, since Select() returns leg 0.
 	WeightModeSizeThreshold
-	// WeightModeSticky5Tuple hashes the IPv4 5-tuple of the
-	// payload (src/dst IP + src/dst port + protocol) and picks
-	// a leg by hash % live-leg-count. Same flow → same leg
-	// always, deterministic. SelectForPayload is the entry
-	// point; non-IPv4 payloads fall back to a payload-prefix
-	// FNV hash.
+	// WeightModeSticky5Tuple hashes the IPv4 5-tuple so a flow stays on one leg. Use
+	// SelectForPayload. Non-IPv4 payloads hash their prefix.
 	WeightModeSticky5Tuple
-	// WeightModeLatencyAdaptive picks the live leg with the
-	// lowest current GetLatency() per packet. Differs from
-	// WeightModeAuto (latency-weighted schedule, rebuilt
-	// periodically): adaptive evaluates per-packet, so a leg
-	// whose RTT spikes mid-session loses traffic immediately.
-	// Cost is one linear scan over the leg array per packet
-	// (small constant for typical mux counts).
+	// WeightModeLatencyAdaptive picks the live leg with the lowest GetLatency() per packet, so a
+	// leg whose RTT spikes loses traffic at once. It scans all legs each time.
 	WeightModeLatencyAdaptive
-	// WeightModeDSCPPriority reads the IPv4 DSCP (upper 6 bits
-	// of payload[1]) and routes packets >= threshold to leg 0,
-	// others round-robin across the rest. Non-IPv4 payloads
-	// fall back to round-robin.
+	// WeightModeDSCPPriority sends packets with IPv4 DSCP >= threshold on leg 0 and round-robins
+	// the rest. Non-IPv4 payloads round-robin.
 	WeightModeDSCPPriority
-	// WeightModeCapacity weights each leg by its recently-measured
-	// throughput (capacityWeights, set by the mux from per-leg
-	// byte deltas), with a per-leg exploration floor so every live
-	// leg keeps a share. Bootstraps as equal round-robin until the
-	// mux has throughput samples. Contrast WeightModeAuto, which
-	// weights by inverse LATENCY and so starves a fat-but-slow leg;
-	// capacity fills each leg toward its bandwidth — the mode that
-	// actually aggregates throughput across a disjoint mux.
+	// WeightModeCapacity weights legs by measured throughput with a floor per live leg, unlike
+	// Auto's inverse latency, which starves fat slow legs. Starts as equal round-robin.
 	WeightModeCapacity
-	// WeightModeECF is a PREDICTIVE hold-back scheduler adapted from ECF
-	// (Earliest Completion First, Lim et al., CoNEXT 2017). Capacity/auto
-	// weighting keeps assigning a share of in-order frames to slower legs; in
-	// a reorder buffer that must deliver strictly in order, every frame on a
-	// slow leg is a head-of-line stall, so goodput/latency-proportional
-	// spraying does NOT aggregate under path heterogeneity (~25% of ideal in
-	// the MPTCP/MP-QUIC literature). ECF instead sends on the fastest leg
-	// while it has send capacity, and spills onto a slower leg ONLY when the
-	// slow leg would deliver its frame sooner than the fast leg can drain its
-	// own backlog — otherwise it holds the frame on the fast leg. skywire has
-	// no TCP cwnd, so the cwnd/"has capacity" test is adapted to a per-leg
-	// bandwidth-delay-product (rate*RTT) and a selector-maintained in-flight
-	// byte estimate; see ecfPick and SelectECF. This is the aggregation mode
-	// that stops a heterogeneous mux from HoL-stalling on its slow legs.
+	// WeightModeECF (Lim et al., CoNEXT 2017) spills to a slower leg only if it would deliver
+	// sooner than the fast leg drains, using a rate*RTT window since there is no cwnd.
 	WeightModeECF
-	// WeightModeOTIAS is the Out-of-order Transmission for In-order Arrival
-	// scheduler (Yang et al.). It reasons over the SAME per-leg estimator
-	// snapshot as ECF (ecfLegState), but instead of ECF's fast-leg-with-hold-back
-	// rule it assigns each segment to the leg whose ESTIMATED ARRIVAL is soonest:
-	// queueing delay (current backlog / send rate) + one-way propagation (RTT/2).
-	// Charging the chosen leg makes successive picks fan out by arrival time, so
-	// OTIAS deliberately hands a later segment to a slower-but-idle leg once the
-	// fast leg's queue would make it arrive later. See otiasPick / SelectOTIAS.
+	// WeightModeOTIAS (Yang et al.) assigns each segment to the leg with the soonest estimated
+	// arrival, queueing delay plus RTT/2.
 	WeightModeOTIAS
-	// WeightModeSTMS is the Slide Together Multipath Scheduler (Shi et al.,
-	// USENIX ATC 2018). It keeps the head of the stream on the fast leg — filling
-	// that leg's BDP send window first so EARLIER data always rides the fast path
-	// — and only once the fast window is full places the following (later) data
-	// on the soonest-arriving slower leg, so the pieces converge in order. Unlike
-	// ECF, STMS does not decline a slow leg once it is in the active set (ECF's
-	// hold-back predicate); it commits later data to it and lets the reorder
-	// buffer absorb the gap. See stmsPick / SelectSTMS.
+	// WeightModeSTMS (Shi et al., USENIX ATC 2018) fills the fast leg's window with earlier
+	// data and puts later data on slower legs for the reorder buffer to absorb.
 	WeightModeSTMS
 )
 
 // ECF (WeightModeECF) tuning constants. Starting values — expect a live-tuning
 // pass. See ecfPick for how each is used.
 const (
-	// ecfBeta is the ECF hysteresis constant. Once the scheduler decides to
-	// hold a frame on the fast leg (waiting latched), it inflates the slow
-	// leg's delivery estimate by (1+ecfBeta) on the next pick, so a marginal
-	// leg does not flap in and out of the spill set packet-to-packet.
+	// ecfBeta is the ECF hysteresis. After holding on the fast leg, the slow leg's estimate is
+	// inflated by (1+ecfBeta) so a marginal leg does not flap.
 	ecfBetaDefault = 0.25
-	// ecfDefaultFrameBytes is the in-flight increment charged to a leg for a
-	// frame whose size the caller did not supply (control/handshake frames
-	// never reach the ECF pick, so this is only a defensive fallback).
+	// ecfDefaultFrameBytes is the in-flight charge for a frame of unknown size. It is only a
+	// defensive fallback.
 	ecfDefaultFrameBytesDefault = 1024
-	// ecfRttAlpha / ecfJitterAlpha weight the newest sample in the per-leg
-	// mean-RTT and jitter (sigma) EWMAs the mux maintains for ECF (see
-	// route_mux.go rebuildWeights). Jitter is the ECF sigma margin.
+	// ecfRttAlpha and ecfJitterAlpha weight the newest sample in the per-leg RTT and jitter
+	// EWMAs (see route_mux.go rebuildWeights).
 	ecfRttAlphaDefault    = 0.3
 	ecfJitterAlphaDefault = 0.3
-	// ecfColdBootstrapBytes bounds how much a leg of unknown capacity (no rate
-	// sample yet, cwndBytes==0) may carry before ecfSaturated forces a spill.
-	// Without it a cold leg is "unlimited", so at download start — when every
-	// leg is cold — ECF returns the single lowest-RTT leg for every frame and
-	// dumps the whole stream on it until the first ~5s rate refresh; that leg
-	// then congests and stalls the global reorder frontier. A bounded probe
-	// budget makes cold start fan out across the ready legs (measuring each)
-	// instead of hammering one. ~1 BDP of a 250ms/2Mbps leg.
+	// ecfColdBootstrapBytes caps what an unmeasured leg may carry before it counts as
+	// saturated, so cold start spreads over legs instead of stalling one.
 	ecfColdBootstrapBytesDefault = 64 * 1024
-	// ecfCongestRttFactor marks a leg saturated (shed load off it) once its
-	// current mean RTT has ballooned past this multiple of its own baseline
-	// (minimum observed) RTT — the queue-buildup signature of a bandwidth-
-	// congested leg. Guards against the BDP trap: cwnd = rate*RTT grows with
-	// RTT, so an inflating RTT would otherwise raise a stalling leg's apparent
-	// capacity and make ECF feed it more, not less.
+	// ecfCongestRttFactor marks a leg saturated once mean RTT exceeds this multiple of its
+	// minimum, since a growing RTT would otherwise raise its apparent capacity.
 	ecfCongestRttFactorDefault = 4.0
-	// ecfRttMinCreep is the per-refresh fraction of the (mean-baseline) RTT gap
-	// by which a leg's baseline RTT creeps upward when no lower sample is seen.
-	// Keeps the baseline a true floor against transient congestion while still
-	// tracking a leg whose genuine latency has risen for good. Applied on the
-	// ~5s rebuildWeights cadence, so ~0.02 ≈ a minutes-scale adaptation.
+	// ecfRttMinCreep is the per-refresh (~5s) fraction by which baseline RTT rises toward the
+	// mean, so it tracks a lasting latency rise.
 	ecfRttMinCreepDefault = 0.02
 )
 
-// ecfLegState is the per-leg snapshot the ECF scheduler reasons over — one
-// entry per leg index (parallel to the route group's legs). The rate/RTT/
-// jitter/ready fields are refreshed by the mux via SetECFState on the
-// rebuildWeights cadence; inflightBytes is maintained by the selector itself
-// between refreshes (incremented per selected frame, drained by rate over
-// wall-clock), so it survives a refresh (SetECFState carries it forward).
+// ecfLegState is the per-leg ECF snapshot, indexed like the legs. SetECFState refreshes
+// it, while the selector maintains inflightBytes across refreshes.
 type ecfLegState struct {
-	// rttMs is the leg's mean END-TO-END feedback delay in ms: an EWMA of
-	// max(tp.GetLatency(), the leg's measured send→ack delay). The first-hop
-	// transport RTT alone understates a multi-hop leg — ECF's hold-back rule
-	// races the two legs on this number, so a near-edge-only basis held the
-	// whole stream on one leg until ~9 frames were queued. 0 = unknown
-	// (deprioritized in the fast-leg pick).
+	// rttMs is the end-to-end feedback delay in ms, an EWMA of max(transport RTT, send-to-ack
+	// delay), since first-hop RTT understates multi-hop legs. 0 means unknown.
 	rttMs float64
-	// rttMinMs is the leg's baseline (minimum observed) RTT in ms over the SAME
-	// end-to-end basis as rttMs — the uncongested latency. Used two ways: as
-	// the stable BDP latency for
-	// cwndBytes (so congestion can't inflate a stalling leg's capacity) and,
-	// against the live rttMs, as the congestion signal in ecfSaturated. 0 =
-	// unknown (no congestion check, cwnd falls back to the live RTT).
+	// rttMinMs is the minimum observed end-to-end RTT in ms, used for cwndBytes and as the
+	// congestion signal. 0 means unknown.
 	rttMinMs float64
 	// jitterMs is the ECF sigma: an EWMA of |sample-mean| RTT deviation, used
 	// as the inter-leg jitter margin `d` in the hold-back predicate.
@@ -163,32 +87,23 @@ type ecfLegState struct {
 	// rateBps is the leg's recent send goodput in bytes/sec (from the mux's
 	// per-leg sent-byte delta over the refresh window); 0 = unknown.
 	rateBps float64
-	// cwndBytes is the ECF cwnd substitute: the leg's bandwidth-delay product
-	// (rateBps * rttMs/1000) — the bytes it can hold in flight in one RTT.
-	// 0 when rate or RTT is unknown, which ecfSaturated treats as "unlimited"
-	// so a cold leg is used (and thus measured) rather than assumed full.
+	// cwndBytes is the bandwidth-delay product (rateBps * rttMs/1000). 0 means unknown and is
+	// treated as unlimited, so a cold leg gets used and measured.
 	cwndBytes float64
-	// ready is true when the leg may be selected for sending (alive, its rule
-	// confirmed, not a warm standby). selectTransport re-validates readiness
-	// after the pick, so this is an optimization, not the safety gate.
+	// ready means the leg may be selected. selectTransport re-checks readiness after the pick,
+	// so this is not the safety gate.
 	ready bool
 	// inflightBytes is the selector's estimate of bytes sent-but-not-yet-
 	// delivered on this leg. NOT set by SetECFState — carried across refreshes.
 	inflightBytes float64
-	// delivBps is what the peer's SACKs PROVE this leg delivered, in bytes/sec,
-	// EWMA-smoothed over the refresh window — the productivity half of the
-	// outclassed-leg gate. Distinct from rateBps, which counts what we handed
-	// the transport (a bloated leg's queue reads as capacity there). delivKnown
-	// says the leg has acknowledged at least once, so a delivBps of 0 means
-	// "delivering nothing", not "not measured yet"; a leg without it is never
-	// ruled outclassed. Neither is read by the schedulers.
+	// delivBps is SACK-proven delivery in bytes/sec, unlike rateBps. delivKnown means it has
+	// acked once, so 0 means nothing delivered. The schedulers do not read them.
 	delivBps   float64
 	delivKnown bool
 }
 
-// transportSelector implements weighted transport selection based on latency.
-// Faster transports (lower latency) get proportionally more packets.
-// Falls back to equal-weight round-robin when latency data is unavailable.
+// transportSelector picks transports weighted by latency, so faster ones get more packets.
+// Without latency data it uses equal round-robin.
 type transportSelector struct {
 	mu       sync.RWMutex
 	schedule []int // pre-computed selection sequence of transport indices
@@ -200,38 +115,24 @@ type transportSelector struct {
 	explicitWeights []float64
 	sizeThreshold   int
 	dscpThreshold   int
-	// smallLegSchedule holds the round-robin schedule across the
-	// non-leg-0 transports used by WeightModeSizeThreshold,
-	// WeightModeDSCPPriority, and as the fallback for size-aware
-	// modes when the packet is at or under the threshold. Built
-	// at Rebuild time so per-packet selection stays lock-free.
+	// smallLegSchedule is the round-robin over non-leg-0 transports for the size and DSCP modes.
+	// It is built at Rebuild so selection stays lock-free.
 	smallLegSchedule []int
 	smallLegCounter  atomic.Uint32
-	// liveLegs holds the indexes of currently-serving transports,
-	// used by WeightModeSticky5Tuple (hash %% len) and
-	// WeightModeLatencyAdaptive (linear scan). Built at Rebuild
-	// time.
+	// liveLegs holds the indexes of serving transports for Sticky5Tuple and LatencyAdaptive.
+	// Built at Rebuild time.
 	liveLegs []int
-	// liveTps holds pointers to the same transports as liveLegs,
-	// for adaptive's GetLatency lookups — avoids reaching back
-	// through the route group's legs under a lock per packet.
+	// liveTps holds the transports of liveLegs for latency lookups without taking the route
+	// group's lock per packet.
 	liveTps []*transport.ManagedTransport
-	// capacityWeights holds per-leg recent throughput (bytes moved
-	// since the last rebuild), one entry per leg index, used by
-	// WeightModeCapacity. Set by the mux via SetCapacityWeights
-	// before each Rebuild. Empty / all-zero → equal bootstrap.
+	// capacityWeights is per-leg bytes moved since the last rebuild, for WeightModeCapacity. All
+	// zero means an equal bootstrap.
 	capacityWeights []float64
-	// ecfLegs holds the per-leg ECF state used by WeightModeECF, one entry
-	// per leg index. Refreshed by the mux via SetECFState; the inflightBytes
-	// field is maintained by SelectECF between refreshes. All ECF state is
-	// guarded by ts.mu — SelectECF takes the write lock because it mutates
-	// inflightBytes (per-packet picks are already serialized per route group
-	// by the caller's rg.mu, so the lock is uncontended except vs the ~5s
-	// SetECFState refresh).
+	// ecfLegs holds per-leg ECF state, guarded by ts.mu. SelectECF takes the write lock because
+	// it changes inflightBytes.
 	ecfLegs []ecfLegState
-	// ecfWaiting latches ECF's hold-back hysteresis (the `waiting` state in
-	// the paper): true after a pick chose to hold on the fast leg, so the
-	// next pick inflates the slow-leg delivery estimate by (1+ecfBeta).
+	// ecfWaiting latches ECF's hold-back (the paper's `waiting`), so the next pick inflates the
+	// slow leg's estimate by (1+ecfBeta).
 	ecfWaiting bool
 	// ecfLastNano is the wall-clock (UnixNano) of the previous SelectECF call,
 	// used to drain each leg's inflightBytes by its rate over the elapsed gap.
@@ -245,30 +146,24 @@ func newTransportSelector() *transportSelector {
 	return &transportSelector{mode: WeightModeAuto}
 }
 
-// SetExplicitWeights stores operator-supplied fractional weights
-// used by WeightModeExplicit. Caller must call Rebuild afterwards
-// for them to take effect. Passing a non-empty slice does NOT
-// implicitly switch mode — call SetMode(WeightModeExplicit)
-// explicitly when the operator's intent is to use them.
+// SetExplicitWeights stores operator weights. Call Rebuild afterwards. It does not switch
+// mode, so call SetMode(WeightModeExplicit) too.
 func (ts *transportSelector) SetExplicitWeights(w []float64) {
 	ts.mu.Lock()
 	ts.explicitWeights = append([]float64(nil), w...)
 	ts.mu.Unlock()
 }
 
-// SetCapacityWeights stores per-leg recent-throughput weights used
-// by WeightModeCapacity. Caller (the mux) recomputes these from
-// per-leg byte deltas and calls Rebuild afterwards. A copy is kept
-// so the caller may reuse its slice.
+// SetCapacityWeights stores a copy of the per-leg throughput weights for
+// WeightModeCapacity. Call Rebuild afterwards.
 func (ts *transportSelector) SetCapacityWeights(w []float64) {
 	ts.mu.Lock()
 	ts.capacityWeights = append([]float64(nil), w...)
 	ts.mu.Unlock()
 }
 
-// SetSizeThreshold stores the payload-size boundary used by
-// WeightModeSizeThreshold. Caller must call Rebuild afterwards
-// (or SetMode + Rebuild) for it to take effect.
+// SetSizeThreshold sets the size boundary for WeightModeSizeThreshold. Call Rebuild
+// afterwards for it to take effect.
 func (ts *transportSelector) SetSizeThreshold(n int) {
 	ts.mu.Lock()
 	ts.sizeThreshold = n
@@ -299,9 +194,8 @@ func (ts *transportSelector) Mode() WeightMode {
 	return ts.mode
 }
 
-// String renders the weight mode as the same lowercase token the routing-
-// policy DSL's DistributionMode uses, so an operator reading `visor state`
-// sees exactly the value they would set via a policy's `distribution=`.
+// String renders the mode as the policy DSL's distribution token, so `visor state` shows
+// what an operator would set.
 func (m WeightMode) String() string {
 	switch m {
 	case WeightModeAuto:
@@ -330,21 +224,14 @@ func (m WeightMode) String() string {
 	return "unknown"
 }
 
-// isPredictive reports whether the mode is one of the completion-time predictive
-// schedulers (ECF/OTIAS/STMS). They all reason over the per-leg ecfLegState
-// snapshot the mux refreshes via SetECFState (RTT/jitter/rate/BDP + the
-// selector-tracked in-flight estimate) rather than a precomputed schedule, so
-// the mux builds that snapshot and the selector mirrors the live legs for the
-// same set of modes.
+// isPredictive reports whether the mode is ECF, OTIAS or STMS, which all use the per-leg
+// ecfLegState snapshot instead of a schedule.
 func (m WeightMode) isPredictive() bool {
 	return m == WeightModeECF || m == WeightModeOTIAS || m == WeightModeSTMS
 }
 
-// SetECFState stores the per-leg ECF state used by WeightModeECF. Caller (the
-// mux) recomputes rate/RTT/jitter/ready each refresh and calls Rebuild
-// afterwards. The selector-maintained inflightBytes estimate is carried
-// forward per leg index across refreshes so a refresh does not reset the
-// in-flight accounting. A copy is kept so the caller may reuse its slice.
+// SetECFState stores a copy of per-leg ECF state, keeping inflightBytes per leg index
+// across refreshes. Call Rebuild afterwards.
 func (ts *transportSelector) SetECFState(states []ecfLegState) {
 	ts.mu.Lock()
 	ns := make([]ecfLegState, len(states))
@@ -358,9 +245,8 @@ func (ts *transportSelector) SetECFState(states []ecfLegState) {
 	ts.mu.Unlock()
 }
 
-// Rebuild recomputes the selection schedule from the current transport latencies.
-// Called periodically (e.g., every keep-alive cycle) and when transports change.
-// legs must not be modified concurrently (caller holds RouteGroup.mu or equivalent).
+// Rebuild recomputes the schedule from current latencies. The caller must keep legs from
+// being modified concurrently (RouteGroup.mu or equivalent).
 func (ts *transportSelector) Rebuild(legs []groupLeg) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -392,16 +278,8 @@ func (ts *transportSelector) Rebuild(legs []groupLeg) {
 		return
 	}
 
-	// Capacity mode: weight each live leg by its recently-measured
-	// throughput (capacityWeights), with a floor of 1 slot per live leg
-	// so no leg is starved (and so keeps being measured). Until there IS
-	// throughput to weigh by (bootstrap, or a fully-quiet flow) this
-	// deliberately falls through to the latency-weighted Auto schedule
-	// below rather than spraying equally — an equal bootstrap would put
-	// 1/N of the very first packets down a slow aux leg and head-of-line
-	// stall a heterogeneous mux before any capacity is known. Latency-
-	// weighting is the safe cold-start; once bytes flow, the per-leg
-	// deltas arrive and the schedule shifts to true capacity weighting.
+	// Capacity mode weights live legs by throughput with a floor of 1. With no samples yet it
+	// falls through to Auto, since an equal start stalls behind slow legs.
 	if ts.mode == WeightModeCapacity {
 		type liveLeg struct {
 			idx int
@@ -423,15 +301,10 @@ func (ts *transportSelector) Rebuild(legs []groupLeg) {
 			}
 			live = append(live, liveLeg{idx: i, w: w})
 		}
-		// maxW == 0 → no throughput samples yet: fall through to Auto
-		// (latency-weighted) for a safe cold-start. len(live)==0 can't
-		// happen here (n>1 and closed legs are skipped, but at least one
-		// is live in a real rebuild); guard anyway.
+		// maxW 0 means no samples yet, so fall through to Auto. The len(live) check is a guard.
 		if len(live) > 0 && maxW > 0 {
-			// capacityBias caps how many extra slots the fattest leg
-			// gets over the 1-slot floor. 7 → up to 8:1, enough to
-			// steer bulk toward capacity without ever fully starving a
-			// thin leg (its floor of 1 keeps it live and measured).
+			// capacityBias caps the fattest leg's extra slots at 7 (up to 8:1) without starving a thin
+			// leg.
 			const capacityBias = 7
 			schedule := make([]int, 0, len(live)*(capacityBias+1))
 			for _, l := range live {
@@ -446,13 +319,8 @@ func (ts *transportSelector) Rebuild(legs []groupLeg) {
 		// else fall through to Auto (latency-weighted) cold-start.
 	}
 
-	// Explicit mode: operator-supplied fractional weights, one
-	// per leg. Normalize to integer multiples by dividing each by
-	// the smallest positive weight (clamped to 1 for the leg to
-	// appear at all), then build the schedule the same way Auto
-	// does. Rounding (not truncation) so 0.3/0.1 normalizes to 3
-	// instead of 2 — float-precision loss on division would
-	// otherwise distort the operator's stated ratios.
+	// Explicit mode divides weights by the smallest positive one. Rounding, not truncating,
+	// makes 0.3/0.1 give 3 despite float error.
 	if ts.mode == WeightModeExplicit {
 		if len(ts.explicitWeights) == 0 {
 			// Misconfigured — fall back to equal.
@@ -500,12 +368,8 @@ func (ts *transportSelector) Rebuild(legs []groupLeg) {
 		return
 	}
 
-	// SizeThreshold mode: keep the primary schedule as just leg
-	// 0 (the wide-pipe leg for large packets), and build a
-	// separate round-robin over the remaining legs for small
-	// packets. SelectForSize picks between them at write time;
-	// Select() without a size returns leg 0 (the safer choice
-	// for control packets whose layer doesn't know their size).
+	// SizeThreshold keeps leg 0 as primary and round-robins the rest for small packets.
+	// Select() without a size returns leg 0, the safer choice for control packets.
 	if ts.mode == WeightModeSizeThreshold {
 		ts.schedule = []int{0}
 		smallSched := make([]int, 0, n-1)
@@ -526,9 +390,7 @@ func (ts *transportSelector) Rebuild(legs []groupLeg) {
 		return
 	}
 
-	// DSCPPriority: same primary/small split as SizeThreshold,
-	// but the gating predicate at write time reads the IP DSCP
-	// instead of the payload length.
+	// DSCPPriority uses the same split as SizeThreshold but gates on the IP DSCP at write time.
 	if ts.mode == WeightModeDSCPPriority {
 		ts.schedule = []int{0}
 		smallSched := make([]int, 0, n-1)
@@ -548,15 +410,8 @@ func (ts *transportSelector) Rebuild(legs []groupLeg) {
 		return
 	}
 
-	// Sticky5Tuple and LatencyAdaptive: build the live-leg
-	// arrays. Sticky hashes mod len; adaptive scans for lowest
-	// GetLatency. The primary schedule is also populated so a
-	// caller using Select() (no payload) still gets a reasonable
-	// leg.
-	// The predictive schedulers (ECF/OTIAS/STMS) also build the live-leg arrays:
-	// they reason over ecfLegs (set separately via SetECFState) but the mirrored
-	// schedule is the Select() fallback for control/handshake frames that carry
-	// no payload, and for the cold-start bootstrap before any estimator state.
+	// Build live-leg arrays for sticky, adaptive and predictive modes. The primary schedule is
+	// also set as the Select() fallback for control frames and cold start.
 	if ts.mode == WeightModeSticky5Tuple || ts.mode == WeightModeLatencyAdaptive || ts.mode.isPredictive() {
 		live := make([]int, 0, n)
 		liveTps := make([]*transport.ManagedTransport, 0, n)
@@ -675,15 +530,8 @@ func (ts *transportSelector) Len() int {
 	return len(ts.schedule)
 }
 
-// SelectForSize returns the leg index for a packet of the given
-// payload size. Only meaningful for WeightModeSizeThreshold —
-// other modes ignore the size argument and fall back to Select().
-//
-// Decision: payloads strictly greater than sizeThreshold go to
-// leg 0 (the wide pipe — first leg the route-finder returned,
-// ranked by latency). Payloads at or below the threshold
-// round-robin across the remaining legs via smallLegSchedule.
-// Single-leg routes always return 0.
+// SelectForSize sends payloads over sizeThreshold on leg 0 and others round-robin on the
+// rest. Other modes fall back to Select().
 func (ts *transportSelector) SelectForSize(size int) int {
 	ts.mu.RLock()
 	mode := ts.mode
@@ -704,19 +552,8 @@ func (ts *transportSelector) SelectForSize(size int) int {
 	return smallSched[idx%uint32(len(smallSched))] //nolint:gosec
 }
 
-// SelectForPayload returns the leg index for a packet whose
-// payload is `p`. Used by modes that inspect packet contents:
-//   - WeightModeSticky5Tuple: hash the IPv4 5-tuple, mod live
-//     leg count. Same flow always picks the same leg.
-//   - WeightModeDSCPPriority: read DSCP byte; >= threshold → leg
-//     0, else round-robin across the rest.
-//   - WeightModeLatencyAdaptive: ignore p, scan live legs for
-//     lowest GetLatency.
-//
-// Other modes ignore p and fall back to SelectForSize(len(p)) or
-// Select(). Callers that don't have payload bytes (handshake,
-// retx) should pass nil — the selector treats nil as "no
-// information" and reverts to the schedule-based pick.
+// SelectForPayload picks a leg from payload contents in the sticky, DSCP and adaptive
+// modes. Pass nil if there are no bytes, which uses the schedule.
 func (ts *transportSelector) SelectForPayload(p []byte) int {
 	ts.mu.RLock()
 	mode := ts.mode
@@ -756,23 +593,15 @@ func (ts *transportSelector) SelectForPayload(p []byte) int {
 	return ts.Select()
 }
 
-// fiveTupleHash returns an FNV-1a 32-bit hash over the IPv4
-// 5-tuple bytes when p is a valid IPv4 packet (version nibble
-// == 4, length >= 24). Falls back to hashing the first 24 bytes
-// of the payload when it isn't IPv4 — still deterministic, just
-// without flow semantics. Empty payloads hash to 0.
+// fiveTupleHash is an FNV-1a hash of the IPv4 5-tuple, or of the first 24 bytes for other
+// payloads. Empty payloads hash to 0.
 func fiveTupleHash(p []byte) uint32 {
 	const fnvOffset = 2166136261
 	const fnvPrime = 16777619
 	h := uint32(fnvOffset)
 	if len(p) >= 24 && p[0]>>4 == 4 {
-		// IPv4: src IP (12-15), dst IP (16-19), src port (20-21),
-		// dst port (22-23), protocol (9). Hash that exact slice.
-		// Order is fixed so packets in either direction of the
-		// same flow hash equally (we hash src-then-dst; same
-		// flow's reverse direction has src/dst swapped and hashes
-		// differently — operator should accept that as "leg per
-		// half-flow," matching the typical TCP behavior).
+		// Hashes IPs, ports and protocol in fixed order. The reverse direction hashes differently,
+		// so each half of a flow gets its own leg.
 		for _, b := range p[12:24] {
 			h ^= uint32(b)
 			h *= fnvPrime
@@ -790,10 +619,8 @@ func fiveTupleHash(p []byte) uint32 {
 	return h
 }
 
-// isIPv4DSCPGE reports whether p is an IPv4 packet whose DSCP
-// (upper 6 bits of the ToS byte at offset 1) is >= threshold.
-// Non-IPv4 or short payloads return false (caller treats as
-// "below threshold").
+// isIPv4DSCPGE reports whether p is IPv4 with DSCP >= threshold. Short or non-IPv4
+// payloads return false.
 func isIPv4DSCPGE(p []byte, threshold int) bool {
 	if len(p) < 2 || p[0]>>4 != 4 {
 		return false
@@ -802,16 +629,8 @@ func isIPv4DSCPGE(p []byte, threshold int) bool {
 	return dscp >= threshold
 }
 
-// SelectECF returns the leg index for the next DATA frame of the given size
-// under the ECF predictive hold-back scheduler (WeightModeECF). It drains each
-// leg's in-flight estimate for the time elapsed since the previous pick, runs
-// the ecfPick decision, and charges the chosen leg with this frame's size.
-// Takes the write lock because it mutates per-leg inflight state; per-packet
-// picks for a given route group are already serialized by the caller's rg.mu,
-// so the only contention is against the periodic SetECFState refresh.
-//
-// Falls back to the schedule-based pick (mirrored live legs) when there is no
-// ECF state yet (bootstrap) or no leg is ready.
+// SelectECF drains in-flight estimates, runs ecfPick and charges the chosen leg. It falls
+// back to the schedule with no ECF state or no ready leg.
 func (ts *transportSelector) SelectECF(size int) int {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -829,14 +648,8 @@ func (ts *transportSelector) SelectECF(size int) int {
 	return idx
 }
 
-// SelectOTIAS returns the leg index for the next DATA frame under the OTIAS
-// scheduler (WeightModeOTIAS): the ready leg whose estimated ARRIVAL time is
-// soonest (queueing + one-way delay), computed from the same ecfLegState the
-// mux refreshes. Drains the in-flight estimate for the elapsed gap, runs
-// otiasPick, and charges the chosen leg. Falls back to the schedule when there
-// is no estimator state yet or no leg is ready. Takes the write lock because it
-// mutates in-flight state (per-route-group picks are already serialized by the
-// caller's rg.mu, so it only contends with the periodic SetECFState refresh).
+// SelectOTIAS picks the ready leg with the soonest estimated arrival and charges it. It
+// falls back to the schedule with no state or no ready leg.
 func (ts *transportSelector) SelectOTIAS(size int) int {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -854,12 +667,8 @@ func (ts *transportSelector) SelectOTIAS(size int) int {
 	return idx
 }
 
-// SelectSTMS returns the leg index for the next DATA frame under the STMS
-// scheduler (WeightModeSTMS): the fast leg while its BDP send window has room
-// (head of the stream on the fast path), else the soonest-arriving slower leg
-// with window room (later data slides onto the slow path to converge in order).
-// Same drain/charge accounting as SelectECF/SelectOTIAS; falls back to the
-// schedule when there is no estimator state yet or no leg is ready.
+// SelectSTMS picks the fast leg while its window has room, else the soonest-arriving slower
+// leg with room. It falls back to the schedule with no state or ready leg.
 func (ts *transportSelector) SelectSTMS(size int) int {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -877,11 +686,8 @@ func (ts *transportSelector) SelectSTMS(size int) int {
 	return idx
 }
 
-// drainInflightLocked drains each leg's in-flight byte estimate by rate*elapsed
-// since the previous predictive pick, then stamps the clock. Shared by the
-// ECF/OTIAS/STMS schedulers: skywire has no per-leg ACK attribution, so a frame
-// put on a reliable leg is modeled as clearing at that leg's send rate (it is
-// delivered ~RTT later). Caller holds ts.mu.
+// drainInflightLocked drains each leg's in-flight estimate by rate*elapsed, as there is no
+// per-leg ACK attribution. Caller holds ts.mu.
 func (ts *transportSelector) drainInflightLocked() {
 	now := time.Now().UnixNano()
 	if ts.realInflight {
@@ -904,9 +710,8 @@ func (ts *transportSelector) drainInflightLocked() {
 	ts.ecfLastNano = now
 }
 
-// chargeInflightLocked adds this frame's bytes to leg idx's in-flight estimate
-// (the amount later picks reason about draining). A non-positive size is charged
-// the defensive default. Caller holds ts.mu.
+// chargeInflightLocked adds the frame to leg idx's in-flight estimate, using the default
+// for a non-positive size. Caller holds ts.mu.
 func (ts *transportSelector) chargeInflightLocked(idx, size int) {
 	if size <= 0 {
 		size = int(routersettings.EcfDefaultFrameBytes.Bytes())
@@ -924,28 +729,8 @@ func (ts *transportSelector) scheduleIndexLocked() int {
 	return ts.schedule[idx%uint32(len(ts.schedule))] //nolint:gosec
 }
 
-// ecfPick is the pure ECF (Earliest Completion First) decision, in FILTER form.
-// Given per-leg state and the latched `waiting` hysteresis flag, it returns the
-// leg index to send the next frame on, or -1 when no leg is ready (caller falls
-// back to the schedule). waitOut, if non-nil, receives the updated `waiting`
-// latch.
-//
-// Adaptation of ECF to skywire's no-cwnd model (every substitution called out):
-//   - "xf has send capacity now"  →  inflightBytes < cwndBytes (ecfSaturated).
-//   - CWND_f (bytes/RTT)          →  cwndBytes, the leg's bandwidth-delay
-//     product rate*RTT. Unknown capacity (cold leg) is treated as unlimited so
-//     the leg is used and thus measured, never assumed full.
-//   - k (backlog not yet drained) →  inflightBytes on the fast leg xf.
-//   - sigma_f / sigma_s (RTT σ)   →  per-leg jitterMs (EWMA of |sample-mean|).
-//
-// The governing rule is the paper's: if the fast leg can drain its whole
-// backlog before the slow leg delivers even one frame, do not use the slow leg.
-// This is the FILTER variant — where full ECF would return NO-LEG and idle
-// briefly waiting for xf, this instead returns xf (send on the fast leg now).
-// The frame then queues on xf's reliable transport rather than being held by
-// the scheduler, which keeps the send path non-blocking. The full wait/idle
-// variant is a follow-up (it needs the send path to handle a "hold this frame"
-// return without dropping or busy-spinning).
+// ecfPick is ECF in filter form. It returns a leg or -1 if none is ready, and where full
+// ECF would idle it sends on the fast leg so the send path never blocks.
 func ecfPick(legs []ecfLegState, waiting bool, waitOut *bool) int {
 	setWait := func(v bool) {
 		if waitOut != nil {
@@ -968,9 +753,7 @@ func ecfPick(legs []ecfLegState, waiting bool, waitOut *bool) int {
 		return -1
 	}
 
-	// Fast leg still has send capacity (or unknown capacity → cold start):
-	// send on it. This is ECF's first branch and the common case — as long as
-	// the fastest leg is not saturated, nothing spills to a slower leg.
+	// While the fast leg has capacity or unknown capacity, send on it.
 	if !ecfSaturated(legs[xf]) {
 		setWait(false)
 		return xf
@@ -992,15 +775,11 @@ func ecfPick(legs []ecfLegState, waiting bool, waitOut *bool) int {
 		return xf
 	}
 
-	// ECF hold-back predicate. n = how many xf-RTTs to drain the fast leg's
-	// backlog; if xf clears that backlog before xs delivers even one frame
-	// (its RTT plus the jitter margin d), hold on xf instead of spilling.
+	// ECF hold-back: if the fast leg clears its backlog before the slow leg delivers one frame
+	// (RTT plus jitter margin), hold on the fast leg.
 	rttF, rttS := legs[xf].rttMs, legs[xs].rttMs
-	// n = how many fast-leg RTTs to drain its current backlog. The drain
-	// denominator is the fast leg's cwnd; for a cold leg (cwnd unknown) fall
-	// back to the same bounded probe budget ecfSaturated uses, so the backlog
-	// registers in the hold-back decision instead of n being pinned at 1 (which
-	// would hold every cold-start frame on the single fastest leg).
+	// A cold fast leg drains against the probe budget, so its backlog counts and every
+	// cold-start frame is not held on it.
 	drain := legs[xf].cwndBytes
 	if drain <= 0 {
 		drain = float64(routersettings.EcfColdBootstrapBytes.Bytes())
@@ -1027,32 +806,23 @@ func ecfPick(legs []ecfLegState, waiting bool, waitOut *bool) int {
 	return xs
 }
 
-// ecfSaturated reports whether a leg is carrying a full bandwidth-delay product
-// of un-delivered bytes (no send capacity right now). A leg whose capacity is
-// unknown (no rate/RTT sample yet) is never saturated, so a cold leg is used
-// and measured instead of being assumed full.
+// ecfSaturated reports whether a leg has a full window of undelivered bytes. An unmeasured
+// leg is bounded only by the probe budget below, so it gets measured.
 func ecfSaturated(l ecfLegState) bool {
-	// Congestion shed: a leg whose live RTT has ballooned well past its own
-	// uncongested baseline is queue-building — treat it as full so ECF spills
-	// to a healthier leg. This must come before the cwnd check: cwnd grows
-	// with RTT, so without this a congesting leg's rising RTT would raise its
-	// apparent capacity and ECF would feed it more, stalling the reorder
-	// frontier (the observed HoL collapse).
+	// A leg with RTT far above its baseline is queueing, so treat it as full. This must come
+	// before the cwnd check, since cwnd grows with RTT.
 	if l.rttMinMs > 0 && l.rttMs > routersettings.EcfCongestRttFactor.Ratio()*l.rttMinMs {
 		return true
 	}
 	if l.cwndBytes <= 0 {
-		// Unmeasured leg: allow only a bounded probe budget so cold start fans
-		// out across the ready legs instead of dumping the whole stream on the
-		// single lowest-RTT leg until the first rate refresh.
+		// An unmeasured leg gets only a probe budget, so cold start spreads across ready legs.
 		return l.inflightBytes >= float64(routersettings.EcfColdBootstrapBytes.Bytes())
 	}
 	return l.inflightBytes >= l.cwndBytes
 }
 
-// ecfBetterRTT reports whether leg a is a better (lower-RTT) fast-leg candidate
-// than leg b. A leg with unknown RTT (0) is the worst candidate — it only wins
-// when the incumbent is also unknown, which the caller's index order breaks.
+// ecfBetterRTT reports whether a is a lower-RTT fast-leg candidate than b. Unknown RTT (0)
+// ranks worst.
 func ecfBetterRTT(a, b ecfLegState) bool {
 	if a.rttMs <= 0 {
 		return false
@@ -1063,11 +833,8 @@ func ecfBetterRTT(a, b ecfLegState) bool {
 	return a.rttMs < b.rttMs
 }
 
-// pickLowestLatency returns the live-leg index with the smallest
-// GetLatency() value. Legs reporting 0 (unknown) are deprioritized
-// — they only win when no leg has a measurement. Linear scan;
-// fine for the small mux counts skywire actually uses (typically
-// 2-4).
+// pickLowestLatency returns the live leg with the smallest latency. Unknown (0) wins only
+// when no leg has a measurement.
 func pickLowestLatency(live []int, liveTps []*transport.ManagedTransport) int {
 	if len(live) == 0 {
 		return 0
@@ -1090,10 +857,8 @@ func pickLowestLatency(live []int, liveTps []*transport.ManagedTransport) int {
 	return bestIdx
 }
 
-// SetInflight replaces each leg's in-flight estimate with the REAL bytes still
-// unacknowledged on it (from the sender's retx buffer, attributed per
-// transport). Slots beyond the given slice keep their estimate. Once called,
-// the rate-drain model is bypassed: the truth is refreshed before every pick.
+// SetInflight sets real unacked bytes per leg from the retx buffer. Once called, the
+// rate-drain model is bypassed and this must run before every pick.
 func (ts *transportSelector) SetInflight(bytes []int64) {
 	ts.mu.Lock()
 	ts.realInflight = true
@@ -1105,12 +870,8 @@ func (ts *transportSelector) SetInflight(bytes []int64) {
 	ts.mu.Unlock()
 }
 
-// AllReadySaturated reports whether every ready leg is at its in-flight
-// window (no leg has send capacity now). False when fewer than two legs are
-// ready or the mode is not predictive: a lone leg has nowhere to shed to, and
-// parking its writer only adds latency on top of the transport's own
-// backpressure (measured: single-leg tunnels lost a third of their upload
-// rate to parks). A caller never waits on a mode without windows.
+// AllReadySaturated reports whether every ready leg is at its window. It is false for one
+// ready leg or non-predictive modes, since parking a lone leg only costs throughput.
 func (ts *transportSelector) AllReadySaturated() bool {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -1168,9 +929,8 @@ func (ts *transportSelector) FirstUnsaturated() int {
 	return -1
 }
 
-// ExplicitWeights returns a copy of the operator-supplied fractional weights
-// installed by SetExplicitWeights, for reporting them back (`proxy mux weights`
-// with no assignment, and the negotiated view). Nil when none were set.
+// ExplicitWeights returns a copy of the operator weights for reporting, or nil if none were
+// set.
 func (ts *transportSelector) ExplicitWeights() []float64 {
 	ts.mu.RLock()
 	defer ts.mu.RUnlock()

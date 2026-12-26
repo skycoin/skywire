@@ -58,10 +58,8 @@ func (c *genericClient) socks() Sockets {
 // port again.
 const listenRetryWait = time.Second
 
-// nextListenPort is the port to try after a failed listen on port. A port in
-// use or not allowed moves on to the next one. Any other error, such as a
-// host bridge that is away, waits and tries the same port again, rather than
-// running through every port at once.
+// nextListenPort picks the port after a failed listen. Taken or forbidden moves on, while
+// other errors wait and retry the same port.
 func nextListenPort(err error, port int) int {
 	if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES) ||
 		strings.Contains(err.Error(), "address already in use") || strings.Contains(err.Error(), "permission denied") {

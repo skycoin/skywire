@@ -78,10 +78,8 @@ func buildRelaySynWithSig(streamID uint64, senderPK, dstPK cipher.PubKey, origin
 	return pkt
 }
 
-// TestVStreamRelayForward covers the relay's forward path: a signed relay SYN
-// from A destined for B is bridged to B (origin PK + signature preserved,
-// Relayed flag set, streamID remapped), DATA is spliced in both directions
-// with correct id remapping, and FIN tears the leg down.
+// TestVStreamRelayForward checks forwarding of a relay SYN, DATA both ways with id remapping,
+// and FIN teardown.
 func TestVStreamRelayForward(t *testing.T) {
 	tmR := newTestManager(t)
 	apk, ask := cipher.GenerateKeyPair()
@@ -164,9 +162,8 @@ func TestVStreamRelayRejects(t *testing.T) {
 	requireRefused(t, memRA.written, 3)
 }
 
-// TestVStreamRelayTerminatesLocally covers a relay SYN whose destination is
-// this visor: the stream is held back until the origin's Noise handshake,
-// so an origin that never sends one is dropped and never accepted.
+// TestVStreamRelayTerminatesLocally checks that a relay SYN for us is not accepted until the
+// origin's Noise handshake.
 func TestVStreamRelayTerminatesLocally(t *testing.T) {
 	shortRelayHandshake(t)
 	tmR := newTestManager(t)
@@ -196,9 +193,8 @@ func TestVStreamRelayTerminatesLocally(t *testing.T) {
 	requireRefused(t, frames[len(frames)-1], 5)
 }
 
-// TestVStreamDialThroughRelay covers the originator side: it emits a valid
-// signed relay SYN (Relay set, Relayed unset) over the relay transport, and
-// fails when no Noise handshake comes back.
+// TestVStreamDialThroughRelay checks the signed SYN sent, and failure when no handshake comes
+// back.
 func TestVStreamDialThroughRelay(t *testing.T) {
 	shortRelayHandshake(t)
 	tmA := newTestManager(t)
@@ -218,9 +214,8 @@ func TestVStreamDialThroughRelay(t *testing.T) {
 	require.NoError(t, cipher.VerifyPubKeySignedPayload(tmA.Conf.PubKey, syn.sig, relaySigPayload(syn.originID, tmA.Conf.PubKey, bpk)))
 }
 
-// TestVStreamRelayIsEndToEnd runs origin A through relay R to destination B
-// over linked transports. Data arrives intact both ways, B attributes the
-// stream to A, and nothing R forwards carries the plaintext.
+// TestVStreamRelayIsEndToEnd checks that data crosses a relay intact, attributed to the
+// origin, with no plaintext forwarded.
 func TestVStreamRelayIsEndToEnd(t *testing.T) {
 	tmA, tmR, tmB := newTestManager(t), newTestManager(t), newTestManager(t)
 	log := logging.MustGetLogger("relay-e2e-test")

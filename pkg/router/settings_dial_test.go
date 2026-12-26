@@ -240,9 +240,7 @@ func TestDeadRouteYoungAgeIsLive(t *testing.T) {
 	require.True(t, c.mark(path, deadRouteYoungAge+time.Second, now), "the widened window now counts it")
 }
 
-// The dial-time knobs are entries in the SAME catalog as the live-group ones:
-// settable by catalog key, reset by the catalog's reset, and so carried by the
-// one persistence map rather than a second mechanism.
+// Dial-time knobs must be in the same catalog, so they share reset and persistence.
 func TestDialKnobsAreCatalogEntries(t *testing.T) {
 	restoreDialKnobs(t)
 	t.Cleanup(rs.Reset)
@@ -272,9 +270,7 @@ func TestDialKnobsAreCatalogEntries(t *testing.T) {
 	require.Equal(t, defaultWarmPlanTTL, WarmPlanTTL())
 }
 
-// dial.tunnel_legs is per-app scopeable: a dial knows whose tunnel it is, so a
-// subject client and its paired reference can be dialed at different widths on
-// one visor.
+// dial.tunnel_legs is per-app, so two clients on one visor can dial different widths.
 func TestDialTunnelLegsPerApp(t *testing.T) {
 	restoreDialKnobs(t)
 	t.Cleanup(rs.Reset)

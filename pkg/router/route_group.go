@@ -29,127 +29,58 @@ const (
 	defaultRouteGroupKeepAliveInterval = DefaultRouteKeepAlive / 2
 	defaultReadChBufSize               = 1024
 	closeRoutineTimeout                = 2 * time.Second
-	// intakeChBufSize is the depth of a route group's own inbound intake
-	// queue — the buffer between the router's single transport read loop and
-	// this group's handler (see serveIntake). It is a constant rather than a
-	// `route settings` knob for the reason settings.go states: the channel is
-	// made once when the group is built, so changing it live would mean
-	// reaching into every running group, which is a locking change and not a
-	// knob.
+	// intakeChBufSize is the depth of a group's intake queue (see serveIntake). It is not a
+	// knob, since resizing live channels would need new locking.
 	intakeChBufSize = 1024
-	// intakeWarnInterval rate-limits the "intake queue full" warning to one
-	// per route group per interval. A stalled app overflows the queue at line
-	// rate, and a per-packet warning is itself a way to wedge a visor.
+	// intakeWarnInterval limits the queue-full warning per group, since per-packet warnings can
+	// wedge a visor.
 	intakeWarnInterval = 10 * time.Second
 	// maxConsecutiveWriteFailures is the number of consecutive transport write failures
 	// before the RouteGroup closes itself to stop spamming logs.
 	maxConsecutiveWriteFailures = 5
 
-	// legLivenessInterval is how often each multiplexed leg is probed
-	// end-to-end. pruneDeadTransports only sees a dead LOCAL (first-hop)
-	// transport; a transport dying BEYOND the first hop leaves the local tp
-	// open, so the leg silently black-holes. This probe sends a Ping down each
-	// leg that the destination echoes (Pong) — purely source-side, no wire or
-	// remote-version change (every visor already echoes pings).
+	// legLivenessInterval is how often each leg is pinged end to end, which catches failures
+	// past the first hop. Every visor already echoes pings.
 	legLivenessIntervalDefault = 30 * time.Second
-	// legPongMissThreshold is the number of consecutive liveness probes with no
-	// echo after which a leg is treated as black-holing and dropped (mirrors
-	// transport-level pongMissThreshold). The leg is removed from the mux but
-	// its (possibly shared) transport is NOT closed, so a false positive simply
-	// triggers a self-heal re-dial — never an outage, and never the last leg.
+	// legPongMissThreshold is the missed probes before a leg is dropped. Its shared transport
+	// stays open, and the last leg is never dropped.
 	legPongMissThresholdDefault = 3
-	// legDataProgressInterval is how often the fast data-progress prune samples
-	// each leg's rg-scoped RecvBytes. Much tighter than legLivenessInterval so a
-	// leg that black-holes bulk DATA (while still echoing the tiny liveness ping)
-	// is caught in seconds, not the ~90s the pong-miss path takes — the
-	// difference between a mux that limps at the fragile leg's retransmit tax and
-	// one that sheds the leg and runs at the reliable legs' rate.
+	// legDataProgressInterval is how often per-leg RecvBytes is sampled, to catch a leg that
+	// loses bulk data but still answers pings.
 	legDataProgressIntervalDefault = 5 * time.Second
-	// legDataStallGapAge is how long a reorder frontier gap must stay open before
-	// the data-progress prune's STALLED path acts. Long enough that ordinary
-	// latency-skew interleave (which closes in well under a second) never trips
-	// it; short enough to react quickly once a leg genuinely stops delivering its
-	// share.
+	// legDataStallGapAge is how long a gap must stay open before the stalled-leg prune acts.
+	// It is long enough to ignore latency skew.
 	legDataStallGapAgeDefault = 3 * time.Second
-	// legBlackHoleMinTopBytes gates the frontier-HEALTHY black-hole prune: even
-	// when the reorder frontier is not stuck, a leg delivering essentially nothing
-	// (< 1/64 of the leader) while a clearly-moving leader carries the group is a
-	// goodput black-hole — normal latency, ~zero delivery — that the latency-band
-	// demotion never catches. Under an even/round-robin spread it still draws its
-	// share of frames, stalling the frontier and burning retransmits, so it is
-	// shed without waiting for a full stall. The leader must have moved at least
-	// this much over one legDataProgressInterval so top/64 is a meaningful floor
-	// and a merely-slow or idle group is never judged (~128KB over 5s ≈ 25KB/s).
+	// legBlackHoleMinTopBytes is what the best leg must move per interval before a leg under
+	// 1/64 of it is pruned as a black hole, even with no stall.
 	legBlackHoleMinTopBytesDefault = 128 * 1024
-	// soleBlackHole* gate the sole-leg black-hole reaping (see soleLegBlackHoled).
-	// A group down to one active leg whose route has SENT more than
-	// soleBlackHoleSentFloor (a real request went out) but DELIVERED no payload at
-	// all, held for soleBlackHoleTicks consecutive data-progress intervals, is a
-	// dead route the two ordinary prunes cannot see — dial a replacement. The
-	// judgment is on the leg's PayloadBytes (unique in-order payload), not its raw
-	// RecvBytes: the raw count includes the handshake, liveness pongs and SACKs,
-	// which a black-holed route still receives, so it used to be held against a
-	// 16 KiB floor — and a working route carrying a light session (a proxy client
-	// whose responses are a few hundred bytes) never cleared that floor and was
-	// replaced every 15 s, tearing down the session it was serving. The sent
-	// floor rejects an idle group that never requested anything; the tick count
-	// (≥15s at a 5s cadence) rejects a merely-slow origin. Both counters are
-	// CUMULATIVE, so a route that ever delivered payload is never flagged — this
-	// targets dead-from-establishment routes.
+	// soleBlackHole* reap a sole leg that sent over soleBlackHoleSentFloor but delivered no
+	// payload for soleBlackHoleTicks. Counters are cumulative.
 	soleBlackHoleSentFloorDefault = 256
 	soleBlackHoleTicksDefault     = 3
-	// reorderStallInterval is how often the receive side checks for a reorder
-	// frontier gap stuck past reorderTimeout and, if so, emits a SACK to prompt
-	// the sender to retransmit the missing seq IN ORDER (see
-	// RouteGroup.reorderStallServiceFn). Shorter than reorderTimeout (1.5s) so a
-	// stalled gap is nudged within ~one reorderTimeout of going silent.
+	// reorderStallInterval is how often to check for a gap past reorderTimeout and SACK it.
+	// Keep it shorter than reorderTimeout.
 	reorderStallIntervalDefault = 500 * time.Millisecond
 
-	// legStateResyncInterval is how often the active-set side re-asserts its
-	// COMPLETE leg standby/active set to the peer (CapLegState). The park/promote
-	// signals are otherwise purely EVENT-driven, so a single dropped LegStatePacket
-	// (loss, a multihop re-stamp miss, or a park that raced the leg's handshake)
-	// desyncs the two ends permanently — the accept side (all-active) then keeps
-	// striping its send traffic across legs this side has parked (the wide-mux
-	// download over-subscription; measured the peer holding 33 active legs while
-	// this side had ~8). A periodic full resync lets any lost event self-correct.
+	// legStateResyncInterval is how often the full active set is re-sent (CapLegState), so one
+	// lost signal cannot desync the ends for good.
 	legStateResyncIntervalDefault = 7 * time.Second
 
-	// bandDemoteRatio: an ACTIVE leg whose end-to-end latency is more than this
-	// factor off the active-set median (either tail) is demoted to warm standby
-	// so the mux never STRIPES across latency-disparate legs. Striping a 2ms LAN
-	// short-circuit beside a 300ms route opens a reorder gap the size of the
-	// difference on every interleave, HoL-capping (or, if the fast leg
-	// black-holes, stalling) the no-skip reorder buffer — the multi-leg
-	// collapse-to-~0 measured against a healthy single-leg reference. 3.0 matches
-	// the adaptive engine's own high-side outlier multiplier so the two never
-	// fight over the same leg.
+	// bandDemoteRatio demotes an active leg this far off median latency, on either side. It
+	// matches the adaptive engine's outlier multiplier.
 	bandDemoteRatioDefault = 3.0
-	// bandAdmitRatio: a warm-standby leg is re-admitted to the active set only
-	// once it is within this tighter factor of the median. The gap between admit
-	// and demote is hysteresis — it stops a leg hovering at the band edge from
-	// flip-flopping active/standby every interval.
+	// bandAdmitRatio re-admits a standby leg within this factor of the median. It is tighter
+	// than the demote ratio to stop flapping.
 	bandAdmitRatioDefault = 2.5
-	// bandDemoteRatioTight / bandAdmitRatioTight are the SAME hysteresis pair but
-	// tighter, used when the mux is in capacity (aggregation) mode. Aggregating a
-	// single stream across M active legs requires the arrivals to be near-in-order
-	// so the no-skip reorder frontier does not stall; a 3x active-band spread
-	// stalls it, the data-progress prune then sheds the laggards, and the active
-	// set collapses toward one leg (the observed capacity-mode collapse from 4
-	// active to 1). A ~2x active band keeps the stripe set homogeneous enough that
-	// the frontier holds and the prune never fires, so the multi-active set is
-	// HELD. Failover mode (1 active + standbys) is unaffected — it never stripes.
+	// bandDemoteRatioTight and bandAdmitRatioTight are the pair for capacity mode, where a wide
+	// latency spread stalls the no-skip reorder frontier.
 	bandDemoteRatioTightDefault = 2.0
 	bandAdmitRatioTightDefault  = 1.6
-	// goodputGateFrac: an active leg delivering at least this fraction of the
-	// best active leg's recent goodput is spared from latency demotion (its high
-	// measured latency is self-inflicted queuing, not a bad route — BBR/bufferbloat
-	// principle). 0.15 matches the capacity scheduler's cold-leg floor share.
+	// goodputGateFrac spares a leg from latency demotion if it delivers this share of the best,
+	// since its latency is then its own queuing.
 	goodputGateFracDefault = 0.15
-	// bandMinLegs: latency-band admission only runs with at least this many legs
-	// carrying a measured latency. Below it the median is not a meaningful cluster
-	// anchor, and the 1-2 leg pathologies are already handled by the sole-leg
-	// black-hole heal and the data-progress prune.
+	// bandMinLegs is the measured legs needed before the latency band runs, so the median
+	// means something.
 	bandMinLegsDefault = 3
 )
 
@@ -194,10 +125,8 @@ func DefaultRouteGroupConfig() *RouteGroupConfig {
 	}
 }
 
-// RouteGroup should implement 'io.ReadWriteCloser'.
-// It implements 'net.Conn'.
-// groupLeg is one leg of a route group: a transport, the forward rule sent on it
-// and the consume rule read from it. See docs/design/mux-leg-model.md.
+// groupLeg is one leg of a route group, a transport with its forward and consume rules.
+// See docs/design/mux-leg-model.md.
 type groupLeg struct {
 	tp  *transport.ManagedTransport
 	fwd routing.Rule
@@ -222,10 +151,8 @@ func legTransports(legs []groupLeg) []*transport.ManagedTransport {
 type RouteGroup struct {
 	lastSent atomic.Int64
 
-	// lastRecv is the arrival time of the most recent inbound packet. It exists
-	// for the service-loop gate (service_gate.go): a group being downloaded to
-	// sends almost nothing, so without a receive term it would read as idle and
-	// the gated loops would park and unpark once per arriving packet.
+	// lastRecv is the last inbound packet time, so a downloading group is not read as idle by
+	// the service gate (service_gate.go).
 	lastRecv atomic.Int64
 
 	// consecutiveWriteFailures tracks repeated transport write errors.
@@ -241,33 +168,20 @@ type RouteGroup struct {
 	logger *logging.Logger
 	desc   routing.RouteDescriptor // describes the route group
 	rt     routing.Table
-	// appName is the originating app's name for the dialing side
-	// (skysocks-client, vpn-client, etc.). Empty for accept-side
-	// rg's where the app context isn't available locally. Set via
-	// SetAppName from saveRouteGroupRules. Used for app-scoped mux
-	// info lookups since the descriptor's SrcPort is ephemeral and
-	// doesn't resolve through procManager.AppByPort.
+	// appName is the dialing app, empty on the accept side. Mux info looks groups up by it,
+	// since the SrcPort is ephemeral.
 	appName string
-	// knobHolder carries this group's resolved router knobs — the visor-wide
-	// catalog with the owning app's `route settings --app <name>` overrides
-	// folded in. Resolved when the group is built, again when appName arrives,
-	// and thereafter only when the catalog version moves (settings_group.go).
+	// knobHolder holds this group's router knobs, the visor catalog plus the app's overrides
+	// (settings_group.go).
 	knobHolder *routersettings.Holder
-	// tunnelRole is the DIALING app's own label for this route group:
-	// "active" (it carries streams) or "standby" (held open, measured, ready
-	// to take over). Empty for every route group that is not one of a
-	// multi-tunnel app's tunnels, and empty on the accept side — the exit has
-	// no idea which of a peer's tunnels are in standby. Set via
-	// SetTunnelRole from finishDial, read back in MuxStats.
+	// tunnelRole is the dialing app's label, "active" or "standby". It is empty on the accept
+	// side and for groups that are not tunnels.
 	tunnelRole string
 	// promoteWiring wires the policy tick and self-heal of a tunnel dialed
 	// as a pooled standby, run once when the shape promotes it to active.
 	promoteWiring func()
-	// legReserve marks a group a leg split built (leg_split.go): a chain handed
-	// back to the pool with no app session and no end-to-end handshake of its
-	// own. It may be taken again as a LEG, never promoted to a tunnel: only
-	// the app that dialed a group can put streams on it. Set before the group
-	// is registered and never changed.
+	// legReserve marks a group built by a leg split. It may be taken as a leg but never
+	// promoted to a tunnel. Set before registration and never changed.
 	legReserve bool
 
 	handshakeProcessed chan struct{}
@@ -276,15 +190,8 @@ type RouteGroup struct {
 	handshakeProcessedOnce sync.Once
 	encrypt                bool
 
-	// Per-frame noise (inverse-mux). perFrameNoiseWant advertises CapPerFrameNoise
-	// in our handshake (gated by SKYWIRE_PERFRAME_NOISE so it stays opt-in during
-	// rollout). nsConf carries the KK keys (local SK/PK + peer PK), copied from the
-	// same noise.Config that EncryptConn would use. ns is the per-frame session;
-	// perFrameNoiseMsg caches our outgoing KK message so a handshake RETRANSMIT
-	// resends identical bytes instead of re-advancing the noise state machine.
-	// perFrameNoiseActive flips true once ns's transport cipher is ready and the
-	// mux seal/open are wired; from then on EncryptConn is bypassed. Guarded by rg.mu
-	// (set inside handshake processing / sendHandshake, both under mu).
+	// Per-frame noise state, guarded by rg.mu. perFrameNoiseMsg is cached so a handshake
+	// retransmit does not advance the noise state again.
 	perFrameNoiseWant   bool
 	nsConf              noise.Config
 	ns                  *noise.Noise
@@ -296,20 +203,12 @@ type RouteGroup struct {
 	// This is the full multi-hop route, not just local transports.
 	forwardHops []routing.Hop
 
-	// initiator is true when this visor dialed the remote end (called
-	// router.DialRoutes); false when this visor accepted the route via
-	// AcceptRoutes / saveRouteGroupRules from a setup-node request.
-	// Set once at construction in saveRouteGroupRules from nsConf.Initiator
-	// and never mutated afterwards.
+	// initiator is true if this visor dialed the remote end. It is never changed after
+	// construction.
 	initiator bool
 
-	// localPK is this visor's own public key, copied from the noise config in
-	// saveRouteGroupRules. The descriptor alone cannot say which end is local:
-	// the setup node hands EACH edge the descriptor that points at that edge
-	// (setupnode.go initEdge/respEdge), so Dst is this visor on both sides.
-	// farEndPK needs the local key to name the peer without guessing from
-	// initiator. Null on a group built without a noise config (the emulated
-	// testbed), where farEndPK falls back to the descriptor's Src.
+	// localPK is this visor's key, since both ends see themselves as the descriptor's Dst. It
+	// is null without a noise config.
 	localPK cipher.PubKey
 
 	// legs holds one entry per leg, index 0 the primary. Guarded by mu.
@@ -317,27 +216,14 @@ type RouteGroup struct {
 	// rvsOnly holds consume rules that pair with no leg. Guarded by mu.
 	rvsOnly []routing.Rule
 
-	// 'readCh' reads in incoming packets of this route group.
-	// - Router should serve call '(*transport.Manager).ReadPacket' in a loop,
-	//      and push to the appropriate '(RouteGroup).readCh'.
+	// readCh holds incoming packets the Router reads with ReadPacket and pushes here.
 	readCh  chan []byte  // push reads from Router
 	readBuf bytes.Buffer // for read overflow
 
-	// inCh is this group's INBOUND INTAKE QUEUE. The router has one goroutine
-	// reading every transport (serveTransportManager), so anything that blocks
-	// in a route group's handler blocks EVERY group on the visor: a group whose
-	// app stopped reading used to park the shared loop for up to 30 s per packet
-	// on readCh, and all route groups — on every first hop — stopped receiving
-	// at once for a minute at a time. The shared loop now only enqueues here
-	// (never blocking) and one worker per group (serveIntake) runs the
-	// synchronous handler, so a stuck group stalls only itself.
-	//
-	// One queue and one worker, so per-group packet order is preserved. Close
-	// packets deliberately bypass it (see handlePacket).
+	// inCh is the inbound queue, so a stuck group cannot block the router's one read loop.
+	// One worker keeps packet order. Close packets bypass it.
 	inCh chan routing.Packet
-	// intakeDrops counts packets dropped because inCh was full, and
-	// intakeWarnAt is the last time that was warned about (unix nanos), for the
-	// rate limit. Both are surfaced in `visor state --select diag`.
+	// intakeDrops counts drops on a full inCh, and intakeWarnAt rate-limits the warning.
 	intakeDrops  atomic.Uint64
 	intakeWarnAt atomic.Int64
 
@@ -346,11 +232,8 @@ type RouteGroup struct {
 
 	networkStats *networkStats
 
-	// createdAt is when this group was constructed, and closeObserver (if the
-	// dialer installed one) is called once from close() with the group's age
-	// and the payload it carried. It is how the router learns that a route it
-	// just dialed died young without ever moving a byte — see
-	// dead_route_cache.go. Both are written once at setup and read at close.
+	// createdAt and closeObserver let the router learn of routes that died young with no data
+	// (dead_route_cache.go). Both are written once at setup.
 	createdAt       time.Time
 	closeObserverMu sync.Mutex
 	closeObserver   func(age time.Duration, carried uint64)
@@ -360,24 +243,14 @@ type RouteGroup struct {
 	remoteClosedOnce sync.Once
 	remoteClosed     chan struct{}
 	closed           chan struct{}
-	// rotateNow signals the rotation service loop to run its on_tick controller
-	// IMMEDIATELY, out of band from the periodic interval — fired on a leg death
-	// so a warm standby is promoted the instant an active leg is lost, instead of
-	// waiting up to a full rotation interval. Buffered (1) and sent non-blocking,
-	// so a death during an in-progress tick just coalesces into one extra run.
+	// rotateNow runs on_tick at once after a leg death. It is buffered and sent non-blocking,
+	// so repeats coalesce.
 	rotateNow chan struct{}
-	// used to wait for all the `Close` packets to run through the loop and come back.
-	// Atomic counter + channel instead of sync.WaitGroup to avoid
-	// "WaitGroup reused before previous Wait returned" panics.
+	// closeDonePending counts outstanding close acks. A counter and channel avoid WaitGroup
+	// reuse panics.
 	closeDonePending atomic.Int32 // atomic counter of outstanding close acks
-	// closeDoneCh is closed when closeDonePending reaches 0. It is reached
-	// from three goroutines — both Close() callers and the packet loop
-	// handling the peer's close replies — so it is created and closed through
-	// closeDone()/signalCloseDone() and never touched directly: it used to be
-	// assigned unlocked in close() and read unlocked in
-	// waitForCloseRouteGroup, which the race detector caught on CI's windows
-	// lane (and which two concurrent Close() calls could also turn into a
-	// close of a closed channel).
+	// closeDoneCh closes when closeDonePending reaches 0. Three goroutines reach it, so use
+	// only closeDone() and signalCloseDone().
 	closeDoneMu   sync.Mutex
 	closeDoneOnce sync.Once
 	closeDoneCh   chan struct{}
@@ -395,55 +268,31 @@ type RouteGroup struct {
 	// Encapsulates sequencing, reordering, SACK, and transport selection.
 	mux *routeMux
 
-	// rehomeHost is the router this group is registered with, as the narrow
-	// interface leg re-home needs: a re-home arriving on THIS group's chain
-	// names a DIFFERENT group by descriptor, and only the router can resolve
-	// one. Nil for a group built outside the router (tests, datagram setup),
-	// which simply refuses every re-home. See leg_rehome.go.
+	// rehomeHost is the router, needed to resolve another group for a leg re-home. Nil outside
+	// a router, which refuses every re-home (leg_rehome.go).
 	rehomeHost legRehomeHost
 
-	// legChangeHook, when non-nil, fires from the leg-mutation
-	// paths (appendForwardLeg / appendRules / leg-prune on
-	// transport close). Returning a non-Unset DistributionConfig
-	// causes the route group to re-apply distribution against the
-	// new leg set. See pkg/router/dial_hook.go LegChangeHook for
-	// the contract.
+	// legChangeHook fires when legs change, and a non-Unset DistributionConfig is re-applied.
+	// See LegChangeHook in dial_hook.go.
 	legChangeHook LegChangeHook
-	// legChangeInfo is the DialInfo the hook receives. Set once
-	// at route group construction time when the dialing visor
-	// configures the hook; unset on accept-side rg's (the
-	// hook is only meaningful on the dialing side).
+	// legChangeInfo is the DialInfo given to the hook. It is unset on accept-side groups.
 	legChangeInfo DialInfo
 
-	// rotationHook, when non-nil, fires periodically at
-	// rotationInterval from the rotation servicePacketLoop —
-	// returning a RotationAction the route group applies (drop
-	// listed legs, optionally request an aux leg via
-	// rotationApplyAdd). Zero interval = no rotation goroutine.
-	// See pkg/router/dial_hook.go RotationHook.
+	// rotationHook fires every rotationInterval and its RotationAction is applied. A zero
+	// interval starts no goroutine (dial_hook.go).
 	rotationHook     RotationHook
 	rotationApplyAdd func(excludeHops []string)
-	// rotationApplyAddForward dials one FORWARD-ONLY aux leg
-	// (appendRouteAsymmetric addFwd=true/addRev=false) for a
-	// RotationAction.AddForwardLeg — extra upstream send capacity that leaves
-	// the reverse/download set untouched. Nil disables forward widening.
+	// rotationApplyAddForward dials a forward-only aux leg, leaving downloads untouched.
+	// Nil disables forward widening.
 	rotationApplyAddForward func(excludeHops []string)
 	rotationInterval        time.Duration
 
-	// standbyNewLegs mirrors onto the mux (SetStandbyNewLegs) so newly-grown
-	// aux legs enter warm standby on add and the rotation engine promotes them
-	// one per tick, goodput-gated, instead of every dialed leg going hot at
-	// once and churning the group. Set true when SetRotation wires a promoting
-	// engine. See routeMux.standbyNewLegs.
+	// standbyNewLegs makes new aux legs start in warm standby, so rotation promotes them one at
+	// a time. Set when SetRotation wires a promoting engine.
 	standbyNewLegs bool
 
-	// selfHealAdd restores the multiplexed degree in the background when a
-	// leg dies. pruneDeadTransports drops the dead leg (surviving legs
-	// immediately carry its share via the selector), then maybeSelfHeal
-	// dials replacement aux legs up to selfHealTarget — without blocking
-	// traffic. Wired for EVERY mux dial, not just policy-rotation ones, so
-	// a plain `--routes N` group self-heals too. healInFlight guards against
-	// piling up concurrent heals while a replacement is still dialing.
+	// selfHealAdd dials replacements for dead legs up to selfHealTarget without blocking
+	// traffic. healInFlight stops overlapping heals.
 	selfHealAdd    func(excludeHops []string)
 	selfHealTarget int
 	healInFlight   atomic.Bool
@@ -451,9 +300,7 @@ type RouteGroup struct {
 	// the arbiter's last tick. See poolOwnsRefill.
 	poolStandbys atomic.Int32
 
-	// The standby-pool arbiter's per-group state (pool_arbiter.go): the legs
-	// this group took from the pool, when the last one was taken, and the load
-	// episode marks the release is measured from. All guarded by rg.mu.
+	// The pool arbiter's state for this group (pool_arbiter.go), guarded by rg.mu.
 	poolTaken     []poolTakenLeg
 	poolLastTake  time.Time
 	poolLoadAt    time.Time
@@ -471,24 +318,13 @@ type RouteGroup struct {
 	// on legs this end did not select for it (see downloadMisplacedBytes).
 	dirMisplacedTicks int
 
-	// Per-leg end-to-end liveness (issue #2). Keyed by leg transport ID so the
-	// state survives index shifts from prune/append. legPongSeen records
-	// whether the echo for a leg's probe came back since the last tick;
-	// legMissed counts consecutive missed ticks; inflightPings maps a probe's
-	// send-timestamp (the verbatim-echoed correlator) back to the leg it
-	// tested. Guarded by legLivenessMu (NEVER held while taking rg.mu).
+	// Per-leg liveness state keyed by transport ID, so it survives index shifts. Never hold
+	// legLivenessMu while taking rg.mu.
 	legLivenessMu sync.Mutex
 	legPongSeen   map[uuid.UUID]bool
 
-	// reorderWedge* track the reorder-stall service's WARN throttling: ticks since
-	// the current wedge started (0 = not wedged) and the gap age at the last log,
-	// so a sustained wedge logs ~once per reorderTimeout instead of every tick.
-	// Written only from the single reorder-stall service goroutine, but read from
-	// the telemetry path (MuxStats), so the counters the `recovery` view exposes
-	// are atomic: reorderWedgeTicks is the CURRENT wedge's tick count,
-	// reorderWedgeStartNano when it began, reorderWedgeSeq the frontier seq it is
-	// stuck on, reorderWedges how many wedges have cleared, and
-	// reorderWedgeLongestMs the longest one seen on this group.
+	// reorderWedge* throttle stall warnings. Only the stall goroutine writes them, and MuxStats
+	// reads the exposed counters, so those are atomic.
 	soleBHTicks           int
 	reorderWedgeTicks     atomic.Int64
 	reorderWedgeStartNano atomic.Int64
@@ -502,84 +338,53 @@ type RouteGroup struct {
 	delayedAckArmed atomic.Int32
 	legMissed       map[uuid.UUID]int
 	inflightPings   map[int64]uuid.UUID
-	// legE2ELatency is the EWMA-smoothed END-TO-END round-trip latency per leg,
-	// keyed by transport ID (survives index shifts), folded from the
-	// leg-liveness pong. This is the leg's TRUE route latency (all hops), unlike
-	// tp.GetLatency() which is only the first-hop transport RTT — so a policy
-	// evicting the "slowest leg" and the fastest-leg retransmit picker judge the
-	// whole path, not just the near edge. Guarded by legLivenessMu.
+	// legE2ELatency is the smoothed end-to-end RTT per leg, unlike tp.GetLatency() which is the
+	// first hop only. Guarded by legLivenessMu.
 	legE2ELatency map[uuid.UUID]float64
-	// legOWD holds each leg's moving window of RAW end-to-end round-trip samples
-	// (ms), keyed by transport ID (survives index shifts), folded from the same
-	// leg-liveness pong as legE2ELatency but BEFORE the EWMA — the OWD-variation
-	// series RFC 8382 shared-bottleneck detection needs (see bottleneck.go). No new
-	// probe traffic: it reuses the pong the liveness loop already sends. Guarded by
-	// legLivenessMu.
+	// legOWD holds raw RTT samples per leg for RFC 8382 shared-bottleneck detection
+	// (bottleneck.go). Guarded by legLivenessMu.
 	legOWD map[uuid.UUID]*sbdWindow
-	// legRTTWin holds each leg's TIME-bounded window of raw end-to-end round-trip
-	// samples (ms), keyed by transport ID, folded from the same leg-liveness pong
-	// as legE2ELatency. Its minimum is the load-robust latency statistic the
-	// latency band judges on — the latest sample (and the EWMA over it) is
-	// queue-inflated under load and made the band flap. Guarded by legLivenessMu.
+	// legRTTWin holds a time window of raw RTTs per leg. The band uses the minimum, which load
+	// does not inflate. Guarded by legLivenessMu.
 	legRTTWin map[uuid.UUID]*legRTTWindow
 	// sbdTrialMu guards sbdTrials, sbdIndependent and sbdRuledAt. Leaf lock: NEVER
 	// held while taking rg.mu, legLivenessMu or adaptiveParkMu.
 	sbdTrialMu sync.Mutex
-	// sbdTrials holds, per PARKED leg transport ID, the standing shared-bottleneck
-	// park trial: a park is provisional until the group's aggregate goodput is
-	// re-read with the leg out (see sbd_trial.go).
+	// sbdTrials holds provisional shared-bottleneck parks, judged by group goodput with the leg
+	// out (sbd_trial.go).
 	sbdTrials map[uuid.UUID]sbdTrial
-	// sbdAckedPrev holds, per leg transport ID, the cumulative SACK-acknowledged
-	// byte count read at the previous data-progress tick — the baseline the
-	// SEND-path delivered rate is differenced from (sbdSendDeltas). Guarded by
-	// sbdTrialMu.
+	// sbdAckedPrev is each leg's SACKed byte count at the last tick, for send rate deltas.
+	// Guarded by sbdTrialMu.
 	sbdAckedPrev map[uuid.UUID]uint64
 	// sbdIndependent holds, per leg PAIR, the verified-independent window a failed
 	// park trial opened: while it runs, no SBD ruling may merge those two legs.
 	sbdIndependent map[sbdPairKey]sbdSuppression
-	// sbdRuledAt holds, per leg PAIR, when an OBSERVATIONAL shared-bottleneck
-	// ruling was last recorded for it (sbd_demote off). The detector rules on
-	// every data-progress tick, so without this the record is one event every 5 s
-	// for the whole transfer. Guarded by sbdTrialMu.
+	// sbdRuledAt is when each leg pair last got an observe-only ruling, to avoid an event every
+	// tick. Guarded by sbdTrialMu.
 	sbdRuledAt map[sbdPairKey]time.Time
 	// adaptiveParkMu guards adaptiveParks. Leaf lock: NEVER held while taking
 	// rg.mu or legLivenessMu.
 	adaptiveParkMu sync.Mutex
-	// adaptiveParks holds, per leg transport ID (survives index shifts), the
-	// standing ADAPTIVE park: when a controller parked that leg and the reason it
-	// named. It is the hysteresis state that stops the shared-bottleneck and
-	// latency-band controllers — which share one data-progress tick — from
-	// trading the same leg back and forth every 5s. See park_hysteresis.go.
+	// adaptiveParks records who parked each leg and why, so two controllers do not trade it
+	// back and forth (park_hysteresis.go).
 	adaptiveParks map[uuid.UUID]adaptivePark
 	// peerParkMu guards peerParkedLegs. Leaf lock: NEVER held while taking rg.mu.
 	peerParkMu sync.Mutex
-	// peerParkedLegs holds the legs, by transport ID, standby because the PEER said
-	// so (a mirrored CapLegState park), not because a controller here decided it.
-	// The leg-state resync re-broadcasts this side's OWN active/standby set to
-	// repair a dropped signal; re-asserting a park the peer originated instead
-	// pins the leg down from both ends, which is how a peer-mirrored park survived
-	// five downloads. Written by handleLegStatePacket, read by the resync, and
-	// dropped when the leg leaves the group.
+	// peerParkedLegs are legs standby because the peer said so. The resync must not re-assert
+	// them, or both ends pin the leg down.
 	peerParkedLegs map[uuid.UUID]struct{}
-	// legRecvSnap is each leg's last-sampled rg-scoped RecvBytes, keyed by
-	// transport ID (survives index shifts), for the fast data-progress prune:
-	// an ACTIVE leg whose recv is flat across an interval while the group keeps
-	// receiving AND a reorder gap stays open is black-holing DATA (a leg that
-	// still echoes the tiny liveness ping, so pong-miss liveness never catches
-	// it). Guarded by legLivenessMu.
+	// legRecvSnap is each leg's last RecvBytes, for the data-progress prune of legs that lose
+	// data but still answer pings. Guarded by legLivenessMu.
 	legRecvSnap map[uuid.UUID]uint64
-	// closeReason is why the next close of this group happens, when the caller
-	// knows more than the close code does (see setCloseReason). Its own mutex:
-	// the close paths reach it both with and without rg.mu held.
+	// closeReason is a more precise reason for the next close (setCloseReason). It has its own
+	// mutex, as closes happen with and without rg.mu.
 	closeReasonMu sync.Mutex
 	closeReason   string
-	// muxEvents is the router's shared bounded history of leg/group changes
-	// (see mux_events.go). Set by the router that owns this group; nil for a
-	// route group built outside one, in which case nothing is recorded.
+	// muxEvents is the router's shared history of leg and group changes (mux_events.go). Nil
+	// records nothing.
 	muxEvents *muxEventRing
-	// ownEvents is this group's private event ring, sized by
-	// mux.event_ring_per_group. MuxInfo reads it rather than filtering the
-	// router-wide ring, so one busy group cannot evict another's history.
+	// ownEvents is this group's own event ring (mux.event_ring_per_group), so a busy group
+	// cannot evict its history.
 	ownEvents muxEventRing
 }
 
@@ -626,24 +431,14 @@ func NewRouteGroup(cfg *RouteGroupConfig, rt routing.Table, desc routing.RouteDe
 		ownEvents:  muxEventRing{perGroup: true},
 	}
 
-	// The intake worker starts with the group: a handshake or data packet can
-	// arrive before anything else is wired (the initiator blocks on
-	// handshakeProcessed, which only the worker can close). It exits on
-	// rg.closed / rg.remoteClosed, and every abandoned-group path — a failed
-	// handshake send, a handshake timeout, a canceled dial, the router GC —
-	// calls Close(), which ends in setRemoteClosed(), so it cannot leak on a
-	// group that never completes its handshake.
+	// Start the intake worker now, since only it can close handshakeProcessed. Every abandoned
+	// path calls Close(), so it cannot leak.
 	go rg.serveIntake()
 
 	return rg
 }
 
-// SetAppName attaches app_name=<n> as a logrus field on the route
-// group's logger AND records it on the rg for later lookups (mux
-// info by app, etc.). Used by the router-side rg saver so 'cli
-// proxy start --verbose' can scope rg-internal events to the
-// originating app's session.
-// No-op when name is empty.
+// SetAppName records the app name on the group and its logger. An empty name is a no-op.
 func (rg *RouteGroup) SetAppName(name string) {
 	if name == "" {
 		return
@@ -659,18 +454,14 @@ func (rg *RouteGroup) AppName() string {
 	return rg.appName
 }
 
-// SetTunnelRole records the dialing app's label for this route group —
-// "active" or "standby". No-op when role is empty, so a route group that is
-// not one of a multi-tunnel app's tunnels keeps an empty role and the field is
-// simply absent from its JSON. Guarded by rg.mu because MuxStats reads it from
-// whichever goroutine is serving `visor state`.
+// SetTunnelRole records "active" or "standby", and ignores an empty role. rg.mu guards it
+// because MuxStats reads it.
 func (rg *RouteGroup) SetTunnelRole(role string) {
 	if role == "" {
 		return
 	}
-	// The app labels its tunnels, so from here on one of its groups with NO
-	// label is a role that has not arrived yet rather than a group the pool
-	// rules do not cover (pool_arbiter.go).
+	// This app labels tunnels, so an unlabeled group of it is one whose role has not arrived
+	// (pool_arbiter.go).
 	noteRoleReportingApp(rg.AppName())
 	rg.mu.Lock()
 	prev := rg.tunnelRole
@@ -685,9 +476,7 @@ func (rg *RouteGroup) SetTunnelRole(role string) {
 	if wire != nil {
 		wire()
 	}
-	// DEMOTION to standby: whatever width this group held as an active tunnel,
-	// a pooled one holds a single leg. Give the extras back now rather than
-	// leaving them parked on the exit (pool_arbiter.go).
+	// On demotion to standby, give back the extra legs now (pool_arbiter.go).
 	if role == tunnelRoleStandby && prev != tunnelRoleStandby {
 		rg.shedLegsForStandby()
 	}
@@ -715,9 +504,7 @@ func (rg *RouteGroup) TunnelRole() string {
 	return rg.tunnelRole
 }
 
-// Read reads the next packet payload of a RouteGroup.
-// The Router, via transport.Manager, is responsible for reading incoming packets and pushing it
-// to the appropriate RouteGroup via (*RouteGroup).readCh.
+// Read returns the next packet payload, which the Router pushes to readCh.
 func (rg *RouteGroup) Read(p []byte) (n int, err error) {
 	if rg.isClosed() {
 		return 0, io.ErrClosedPipe
@@ -734,17 +521,8 @@ func (rg *RouteGroup) Read(p []byte) (n int, err error) {
 	return rg.read(p)
 }
 
-// Write writes payload to a RouteGroup, splitting it into as many data frames as
-// the wire format needs. A routing packet's payload length is a uint16, so one
-// frame carries at most maxWritePayload bytes of application data. Before
-// per-frame noise the stream-noise wrapper (EncryptConn) sliced every write into
-// ≤4 KiB frames, so this path never saw a large payload; with per-frame noise the
-// group receives the application's raw writes (net/rpc hands a >64 KiB gob reply
-// down in a single call), and a payload over the frame limit has to be segmented
-// here rather than rejected — the rejection burned a sequence number, and the
-// peer's no-skip reorder buffer then waited on that hole forever (#4484 stage 2:
-// hypervisor RPC over skynet stalled after the first 4 KiB of a Summary reply).
-// Each segment goes through leg selection on its own, so a mux stripes them.
+// Write splits the payload into frames of at most maxWritePayload bytes, each with its own
+// leg selection. An oversize frame would leave a sequence hole at the peer.
 func (rg *RouteGroup) Write(p []byte) (n int, err error) {
 	if rg.isClosed() {
 		return 0, io.ErrClosedPipe
@@ -758,15 +536,12 @@ func (rg *RouteGroup) Write(p []byte) (n int, err error) {
 		return 0, nil
 	}
 
-	// Release the traffic-gated service loops BEFORE the send-window park
-	// below, so send-window is refreshing by the time a writer could block on
-	// it. One relaxed atomic load when nothing is parked.
+	// Wake the service loops before the send-window wait, so the window is being refreshed.
 	rg.signalServiceWake()
 
 	for n < len(p) {
-		// Per-leg send window: park while every ready leg is at its window so a
-		// slow leg is never fed seconds deep (test plan §3.1); bounded, so the
-		// write always makes progress.
+		// Wait while every ready leg is at its send window, so a slow leg is not overfilled. The
+		// wait is bounded.
 		if rg.mux != nil {
 			rg.mu.Lock()
 			legsSnap := append([]groupLeg(nil), rg.legs...)
@@ -793,10 +568,7 @@ func (rg *RouteGroup) Write(p []byte) (n int, err error) {
 	return n, nil
 }
 
-// maxWritePayload is the most application bytes one data frame of this group
-// can carry: the uint16 packet payload limit less the mux frame's own overhead
-// (sequence number, and the AEAD tag under per-frame noise). Called with rg.mu
-// held (mux.seal is wired under it).
+// maxWritePayload is the uint16 packet limit less mux overhead. Call it with rg.mu held.
 func (rg *RouteGroup) maxWritePayload() int {
 	if rg.mux == nil {
 		return math.MaxUint16
@@ -811,24 +583,16 @@ func (rg *RouteGroup) Close() error {
 	}
 
 	if rg.isRemoteClosed() {
-		// remote already closed, everything is cleaned up,
-		// we just need to close signal channel at this point.
-		// Guard with closedOnce: two concurrent Close() callers (e.g. an
-		// app-level Close and the GC's removeRouteGroupOfRule->Close) can both
-		// pass the isClosed() gate in the window before the channel is closed,
-		// and a bare close() here would panic with "close of closed channel".
+		// Remote is closed, so only signal. closedOnce stops concurrent Close() calls from closing
+		// the channel twice.
 		rg.closedOnce.Do(func() { close(rg.closed) })
 		return nil
 	}
 
 	rg.closeInitiated.Store(1)
 
-	// rg.mu is deliberately NOT held across this call: close() broadcasts close
-	// packets (2s ctx) and then waits up to closeRoutineTimeout for the peer's
-	// replies, and serveTransportManager is a SINGLE loop that dispatches every
-	// transport's packets through rg.mu — a data packet for the closing group
-	// would block on it and stall the whole visor's packet intake for ~4s
-	// (the #4217 deadlock class). close() takes rg.mu itself, only to snapshot.
+	// Do not hold rg.mu here. close() waits for peer replies, and the single packet loop would
+	// block on the lock and stall the whole visor (#4217).
 	return rg.close(routing.CloseRequested)
 }
 
@@ -922,13 +686,8 @@ func (rg *RouteGroup) read(p []byte) (int, error) {
 	}
 	rg.mu.Unlock()
 
-	// Data already delivered outranks a remote close. Without this, a peer that
-	// writes and immediately closes races itself: both remoteClosed and readCh
-	// are ready, Go picks a ready case at random, and half the time the reader
-	// gets EOF while the bytes sit unread in readCh — a stream must surface
-	// buffered data first and report EOF only once it's drained. (Cost the
-	// skychat file transfer its final receipt frame, turning a delivered file
-	// into a reported failure.)
+	// Return buffered data before reporting a remote close, since select picks ready cases at
+	// random.
 	select {
 	case data, ok := <-rg.readCh:
 		return rg.readData(data, ok, p)
@@ -941,10 +700,7 @@ func (rg *RouteGroup) read(p []byte) (int, error) {
 	case <-rg.closed:
 		return 0, io.ErrClosedPipe
 	case <-rg.remoteClosed:
-		// readCh is never closed (see close()), so a remote-initiated close is
-		// observed here rather than via a closed readCh returning ok==false. One
-		// last non-blocking check for the same reason as above: the close signal
-		// may have won a race against data that is already here.
+		// readCh is never closed, so check once more for data that lost the race with the close.
 		select {
 		case data, ok := <-rg.readCh:
 			return rg.readData(data, ok, p)
@@ -959,9 +715,7 @@ func (rg *RouteGroup) read(p []byte) (int, error) {
 // readData buffers one delivery from readCh into p.
 func (rg *RouteGroup) readData(data []byte, ok bool, p []byte) (int, error) {
 	if !ok || len(data) == 0 {
-		// route group got closed or empty data received. Behavior on the empty
-		// data is equivalent to the behavior of `read()` unix syscall as described here:
-		// https://www.ibm.com/support/knowledgecenter/en/SSLTBW_2.4.0/com.ibm.zos.v2r4.bpxbd00/rtrea.htm
+		// Closed or empty data returns EOF, like the unix read() syscall.
 		return 0, io.EOF
 	}
 
@@ -1029,11 +783,8 @@ func (rg *RouteGroup) write(data []byte, tp *transport.ManagedTransport, rule ro
 	return len(data), nil
 }
 
-// flushFECRepairs drains any queued FEC repair frames and sends each on the
-// FASTEST live leg (the same rationale as retransmits: a repair rescues a
-// slow-leg straggler, so it must not itself ride the slow leg). Best-effort — a
-// repair that fails to send just leaves the receiver on the reorder+SACK
-// fallback for that block. Runs in its own goroutine off the data path.
+// flushFECRepairs sends queued FEC repair frames on the fastest live leg, best effort, in
+// its own goroutine.
 func (rg *RouteGroup) flushFECRepairs() {
 	if rg.mux == nil || !rg.mux.fecEnabled {
 		return
@@ -1081,10 +832,8 @@ func (rg *RouteGroup) writePaddingFrame() error {
 	return err
 }
 
-// resendOnAnotherLeg sends a frame whose leg failed under it again on another
-// live leg, from the retx buffer, so one dead leg does not fail the app's write.
-// Directional confinement is not honored here, since the confined leg may be
-// the one that failed.
+// resendOnAnotherLeg resends a frame whose leg failed, so the write does not fail. It
+// ignores directional confinement, as that leg may be the failed one.
 func (rg *RouteGroup) resendOnAnotherLeg(failed *transport.ManagedTransport, seq uint32) bool {
 	if rg.mux == nil || !rg.mux.sackEnabled || failed == nil || rg.isClosed() {
 		return false
@@ -1162,17 +911,8 @@ func (rg *RouteGroup) Initiator() bool {
 	return rg.initiator
 }
 
-// honorsMirrorActiveSet reports whether this side must DEFER its active/standby
-// set to the peer's mirror (CapLegState) rather than run its own promote/demote
-// controllers. The initiator owns the active-set decision and mirrors park/promote
-// to the acceptor (see the unidir/mirror comments on routeMux); the ACCEPTOR must
-// honor that mirror. When leg-state signaling is negotiated, the acceptor's own
-// homogeneity controllers (enforceLatencyBand / enforceBottleneckGroups) must NOT
-// run — otherwise they re-admit legs the initiator parked and the bulk sender
-// sprays its send traffic across them (the wide-mux download over-subscription:
-// measured the acceptor holding ~33 active legs while the initiator had ~8, so
-// ~99% of a download rode legs the initiator had parked). With signaling off,
-// both ends keep their local behavior (no mirror to honor).
+// honorsMirrorActiveSet reports whether to follow the peer's active set (CapLegState), so
+// the acceptor does not re-admit legs the initiator parked.
 func (rg *RouteGroup) honorsMirrorActiveSet() bool {
 	return rg.mux != nil && rg.mux.legStateEnabled && !rg.initiator
 }

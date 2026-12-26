@@ -10,10 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCopyNIdle_ProgressNeverTimesOut: a transfer whose TOTAL duration far
-// exceeds the idle timeout completes anyway, because bytes keep moving with
-// each gap under the idle window. This is the property the old fixed
-// whole-transfer cap lacked.
+// TestCopyNIdle_ProgressNeverTimesOut checks that a transfer longer than the idle timeout
+// completes while bytes keep moving.
 func TestCopyNIdle_ProgressNeverTimesOut(t *testing.T) {
 	c1, c2 := net.Pipe()
 	defer c1.Close() //nolint:errcheck
@@ -23,10 +21,7 @@ func TestCopyNIdle_ProgressNeverTimesOut(t *testing.T) {
 	const chunks = 15
 	total := chunks * len(chunk)
 
-	// Gap and idle window are kept a full order of magnitude apart (50ms vs
-	// 500ms) so ordinary CI scheduling jitter — which on a loaded Windows
-	// runner once stretched a nominal 15ms gap past a 60ms window and tripped
-	// a spurious "read pipe: i/o timeout" — cannot cross the idle deadline.
+	// Keep the gap ten times below the idle window, so CI jitter on Windows cannot trip it.
 	const gap = 50 * time.Millisecond
 	go func() {
 		for i := 0; i < chunks; i++ {
@@ -46,9 +41,8 @@ func TestCopyNIdle_ProgressNeverTimesOut(t *testing.T) {
 	require.Equal(t, total, buf.Len())
 }
 
-// TestCopyNIdle_StallAbortsFast: a stalled transfer (no bytes moving) aborts
-// within a small multiple of the idle window — not never, and not after a
-// coarse whole-transfer cap.
+// TestCopyNIdle_StallAbortsFast checks that a stalled transfer aborts within a small multiple
+// of the idle window.
 func TestCopyNIdle_StallAbortsFast(t *testing.T) {
 	c1, c2 := net.Pipe()
 	defer c1.Close() //nolint:errcheck

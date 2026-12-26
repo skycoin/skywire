@@ -5,9 +5,7 @@ import (
 	"time"
 )
 
-// TestFECHasPartialBlock: hasPartialBlock is true exactly while a block is
-// mid-fill (1..K-1 frames), false on an empty block and false once Add completes
-// a block (Add resets filled to 0).
+// TestFECHasPartialBlock checks hasPartialBlock is true only while a block is mid-fill.
 func TestFECHasPartialBlock(t *testing.T) {
 	const k, r = 8, 2
 	s := newFECStriper(k, r)

@@ -20,9 +20,7 @@ import (
 
 const encryptHSTimout = 5 * time.Second
 
-// Transport represents a network connection between two visors in skywire network
-// This transport wraps raw network connection and is ready to use for sending data.
-// It also provides skywire-specific methods on top of net.Conn
+// Transport is a connection between two visors, a net.Conn with skywire-specific methods.
 type Transport interface {
 	net.Conn
 	// LocalPK returns local public key of transport
@@ -49,13 +47,8 @@ type Transport interface {
 	Network() types.Type
 }
 
-// DatagramConn is implemented by transport connections that carry unreliable
-// datagrams natively over the wire (currently QUIC, RFC 9221). When a
-// transport's underlying conn supports it, the router sends faithful-UDP
-// DatagramPackets over this channel instead of the reliable stream —
-// realizing genuine UDP semantics (no head-of-line blocking, loss tolerance).
-// Reliable-only transports (TCP/KCP/dmsg) don't implement it, and the router
-// transparently falls back to the reliable stream.
+// DatagramConn carries native unreliable datagrams (QUIC, RFC 9221). Without it the router
+// uses the reliable stream.
 type DatagramConn interface {
 	WriteDatagram(b []byte) error
 	ReadDatagram(ctx context.Context) ([]byte, error)
@@ -66,23 +59,16 @@ type transport struct {
 	lAddr, rAddr  dmsg.Addr
 	freePort      func()
 	transportType types.Type
-	// dgram is the underlying conn's native datagram channel, captured in
-	// encrypt() before the noise wrapper (stream-only) replaces c.Conn. Nil
-	// for reliable-only transports.
+	// dgram is the native datagram channel, captured before the stream-only noise wrapper
+	// replaces c.Conn. Nil for reliable-only transports.
 	dgram DatagramConn
-	// rawConn is the underlying pre-noise net.Conn, captured at handshake time
-	// (before encrypt() replaces c.Conn with the stream-only noise wrapper).
-	// Retained solely so ConnDetails can reach concrete conn types (the QUIC
-	// connection's TLS identity, the webrtc ICE candidate) that are no longer
-	// reachable through the noise wrapper. Read-only for observability.
+	// rawConn is the pre-noise conn, kept only so ConnDetails can reach concrete types such as
+	// QUIC or webrtc.
 	rawConn net.Conn
 }
 
-// Datagram returns the transport's native datagram channel and true when the
-// underlying connection supports unreliable datagrams (QUIC); otherwise
-// (nil, false). The concrete method (not on the Transport interface) is
-// consumed via a type assertion in pkg/transport so reliable-only transports
-// and mocks need no changes.
+// Datagram returns the native datagram channel if supported. pkg/transport type-asserts it,
+// so it is not on the Transport interface.
 func (c *transport) Datagram() (DatagramConn, bool) {
 	return c.dgram, c.dgram != nil
 }
@@ -93,10 +79,8 @@ func DoHandshake(rawConn net.Conn, hs handshake.Handshake, netType types.Type, l
 	return DoHandshakeWithTimeout(rawConn, hs, netType, handshake.Timeout, log)
 }
 
-// DoHandshakeWithTimeout is the same as DoHandshake but lets the caller pick
-// a per-call handshake deadline. Useful for public-facing listeners (e.g. the
-// address-resolver's SUDPH accept loop) that need a tighter timeout than the
-// 10-second default to resist scanner / broken-client accumulation.
+// DoHandshakeWithTimeout is DoHandshake with a caller-chosen deadline, for public listeners
+// that need one shorter than 10s.
 func DoHandshakeWithTimeout(rawConn net.Conn, hs handshake.Handshake, netType types.Type, timeout time.Duration, log *logging.Logger) (Transport, error) {
 	return doHandshake(rawConn, hs, netType, timeout, log)
 }
@@ -116,11 +100,8 @@ func doHandshake(rawConn net.Conn, hs handshake.Handshake, netType types.Type, t
 }
 
 func (c *transport) encrypt(lPK cipher.PubKey, lSK cipher.SecKey, initator bool) error {
-	// Capture a native datagram channel (QUIC) before the noise wrapper
-	// replaces c.Conn — the wrapper is stream-only and can't carry datagrams.
-	// The captured channel rides the raw QUIC connection (its own TLS gives
-	// hop-by-hop encryption; the payload is already end-to-end AEAD-sealed by
-	// the DatagramRouteGroup).
+	// Capture the QUIC datagram channel before the stream-only noise wrapper replaces c.Conn.
+	// Payloads are already end-to-end sealed.
 	if dc, ok := c.Conn.(DatagramConn); ok {
 		c.dgram = dc
 	}
@@ -247,13 +228,8 @@ func (c *transport) RemotePort() uint16 { return c.rAddr.Port }
 // Network returns network of transport
 func (c *transport) Network() types.Type { return c.transportType }
 
-// ConnDetails implements ConnDetailer. Reports the curated, secrets-free
-// connection metadata for this transport: the raw remote/local addresses
-// (the direct TCP peer for stcp/stcpr, the hole-punched UDP endpoint for
-// sudph, the QUIC/ICE peer for squicr/webrtc), whether the type is
-// address-resolver-backed, and — for conns whose concrete type carries
-// more (the QUIC TLS identity, the webrtc candidate) — whatever the
-// pre-noise rawConn contributes via rawConnDetails.
+// ConnDetails implements ConnDetailer with addresses, the AR-backed flag and whatever rawConn
+// adds.
 func (c *transport) ConnDetails() ConnDetails {
 	d := ConnDetails{ARBackedType: arBackedType(c.transportType)}
 	if a := c.RemoteRawAddr(); a != nil {

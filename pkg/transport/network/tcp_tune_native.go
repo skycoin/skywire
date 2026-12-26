@@ -9,10 +9,8 @@ import (
 	"github.com/soheilhy/cmux"
 )
 
-// tuneTCPConn applies TCP_NODELAY, keepalive and TCP_NOTSENT_LOWAT tuning to a
-// raw TCP transport connection (no-op for non-TCP conns). Split behind a build
-// tag: TinyGo's net.TCPConn lacks SetNoDelay / SetKeepAliveConfig, and a browser
-// has no raw TCP carriers anyway, so tcp_tune_tinygo.go stubs this to a no-op.
+// tuneTCPConn sets TCP_NODELAY, keepalive and TCP_NOTSENT_LOWAT, a no-op for non-TCP. TinyGo
+// lacks these, so tcp_tune_tinygo.go stubs it.
 func tuneTCPConn(conn net.Conn) {
 	if tcpConn, ok := unwrapTCPConn(conn); ok {
 		_ = tcpConn.SetNoDelay(true) //nolint:errcheck
@@ -21,9 +19,8 @@ func tuneTCPConn(conn net.Conn) {
 	}
 }
 
-// unwrapTCPConn finds the TCP connection under conn. A connection accepted on
-// the shared transport port arrives wrapped by cmux, and asserting
-// *net.TCPConn on it left those transports without any of this tuning.
+// unwrapTCPConn finds the TCP conn under conn, since cmux wraps those on the shared port and
+// they would miss tuning.
 func unwrapTCPConn(conn net.Conn) (*net.TCPConn, bool) {
 	if mc, ok := conn.(*cmux.MuxConn); ok {
 		conn = mc.Conn

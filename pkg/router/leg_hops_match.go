@@ -1,15 +1,7 @@
 // Package router pkg/router/leg_hops_match.go c2-net-routing
 //
-// One hop length per packet-level group (leg.hops_match).
-//
-// A packet-level group stripes every frame across its legs, so its legs should
-// be interchangeable: a direct transport to the exit next to a two-hop chain
-// reorders against it on every frame, fails over to a path with a different
-// shape, and hands the direct leg's observer the exit relationship the chain
-// was built to hide. Every path that adds a leg on its own — the pool arbiter,
-// the shape converger, the pool plan, the route-finder grow, the dial-time and
-// rotation aux legs — asks legHopsMatch first. An operator's explicit
-// `mux add` is not gated.
+// leg.hops_match keeps one hop length per packet-level group, to limit reordering and hide
+// the exit relationship. Automatic leg adds check legHopsMatch, `mux add` does not.
 package router
 
 import (
@@ -23,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// legHopsTarget is the forward hop count every automatically added leg of rg
-// must have: the length of the group's first live leg. 0 means no constraint —
-// the knob is off, or the first leg's route was never recorded.
+// legHopsTarget is the hop count automatically added legs must have, that of the first live
+// leg. 0 means no constraint.
 func (rg *RouteGroup) legHopsTarget() int {
 	if rg == nil || !rg.knBool(routersettings.LegHopsMatch) {
 		return 0
@@ -48,12 +39,8 @@ func (rg *RouteGroup) legHopsMatch(fwd []routing.Hop) bool {
 // plan, no route, no other direct transport. It is not a take.
 var errNoLegGrown = errors.New("no leg grown")
 
-// growAtHopLength is the arbiter's take when the pool has nothing takeable
-// (empty, first hops held, or chains of another length): dial a leg of g's
-// own length instead (another direct transport for a direct group, a
-// route-finder chain of the same length otherwise). A try is paced by
-// pool.leg_interval whether or not it lands, so a group with no such leg to be
-// had asks once per interval, not once per tick.
+// growAtHopLength dials a leg of g's own length when the pool has none takeable, at most
+// once per pool.leg_interval.
 func (rg *RouteGroup) growAtHopLength(now time.Time, reason string, grow func(*RouteGroup) error) {
 	hops := rg.legHopsTarget()
 	if grow == nil || hops == 0 {

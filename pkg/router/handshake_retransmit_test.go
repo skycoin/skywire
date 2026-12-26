@@ -95,9 +95,7 @@ func TestAwaitHandshakeAck_ResponderNoRetransmit(t *testing.T) {
 	require.NoError(t, awaitHandshakeAck(ctx, processed, nil, 0))
 }
 
-// When the peer never acks, the wait returns the context error (the caller then
-// hard-fails the dial) — but only after retransmitting several times, proving a
-// lost handshake would have been given multiple chances to recover.
+// With no ack, the wait retransmits several times and then returns the context error.
 func TestAwaitHandshakeAck_TimeoutAfterRetransmits(t *testing.T) {
 	var calls atomic.Int32
 	retransmit := func() { calls.Add(1) }
@@ -109,9 +107,7 @@ func TestAwaitHandshakeAck_TimeoutAfterRetransmits(t *testing.T) {
 	require.GreaterOrEqual(t, int(calls.Load()), 2, "handshake must be retransmitted multiple times before failing")
 }
 
-// End-to-end at the route-group level: an initiator that never receives the
-// reciprocal handshake keeps re-sending the real handshake packet over its
-// transport (more than the single legacy shot) until the deadline.
+// An initiator with no reciprocal handshake keeps re-sending it until the deadline.
 func TestRouteGroup_InitiatorRetransmitsHandshake(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 1)
 	t.Cleanup(func() {
@@ -140,9 +136,7 @@ func TestRouteGroup_InitiatorRetransmitsHandshake(t *testing.T) {
 	require.GreaterOrEqual(t, conn.writeCount(), 2, "initiator should retransmit the handshake packet repeatedly")
 }
 
-// A duplicate forward handshake at the responder (the initiator retransmitting
-// because its reverse ack was lost) must trigger a re-ack: the responder
-// re-sends its handshake so the initiator's retransmit loop can complete.
+// A duplicate forward handshake means the ack was lost, so the responder must re-ack.
 func TestRouteGroup_ResponderReAcksDuplicateHandshake(t *testing.T) {
 	rg, _, _ := createMuxRouteGroup(t, 1)
 	t.Cleanup(func() {
@@ -162,10 +156,8 @@ func TestRouteGroup_ResponderReAcksDuplicateHandshake(t *testing.T) {
 
 	hs := routing.MakeHandshakePacket(rid, true, routing.CapMux|routing.CapSACK)
 
-	// First handshake: processed closes, responder does NOT re-ack from here
-	// (its saveRouteGroupRules would send the initial reverse handshake).
-	// handlePacket queues onto the group's intake worker (see serveIntake), so
-	// the effect lands on the worker rather than in this call.
+	// The first handshake is not re-acked here. handlePacket only queues it for the intake
+	// worker.
 	require.NoError(t, rg.handlePacket(hs))
 	select {
 	case <-rg.handshakeProcessed:

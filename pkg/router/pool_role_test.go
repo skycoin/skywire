@@ -1,16 +1,7 @@
 // Package router pkg/router/pool_role_test.go c2-net-routing
 //
-// The three gates the rig run of 2026-09-22 asked for (bench/2026-09-22,
-// compose set T2xL2: 32 groups, 37 leg_added, 13 leg_removed, compose 50 MB up
-// at 0.26x and the exit +100 MiB of RSS):
-//
-//   - a group of a ROLE-REPORTING app whose role has not landed yet is not
-//     widened by anything — the pool's own tunnels were born role-less and the
-//     self-heal top-up grew them before the label arrived;
-//   - a tunnel's KEEPALIVE traffic is not load, so the arbiter's reverse-heavy
-//     episode cannot latch on the pool's audition pings and spend a tunnel
-//     every pool.leg_interval for the whole session;
-//   - two pooled tunnels that hold the SAME hop path offer ONE plan, not two.
+// Tests that unlabeled groups are not widened, keepalives are not load, and tunnels on one
+// hop path offer one plan.
 package router
 
 import (
@@ -25,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestRoleLessGroupOfARoleReportingAppIsNotWidened is gate one. The app has
-// labeled at least one tunnel, so "no role" on another of its groups means
-// the label is in flight — and a group in that state must not be widened by
-// the self-heal top-up, by SetSelfHeal's width, or by the arbiter.
+// TestRoleLessGroupOfARoleReportingAppIsNotWidened checks a group awaiting its label is not
+// widened.
 func TestRoleLessGroupOfARoleReportingAppIsNotWidened(t *testing.T) {
 	const app = "skysocks-client-rolefix-test"
 	r := newPoolTestRouter(t)
@@ -73,9 +62,7 @@ func TestRoleLessGroupOfARoleReportingAppIsNotWidened(t *testing.T) {
 	require.True(t, unlabelled.poolWideningAllowed(), "an active tunnel widens once its label lands")
 }
 
-// TestPoolLoadSignalIgnoresKeepaliveTraffic is gate two, and the fix for the 37
-// takes. The old signal latched on ANY byte delta, so a group that was only
-// keeping itself alive read as "carrying continuously" forever.
+// TestPoolLoadSignalIgnoresKeepaliveTraffic checks keepalive bytes do not count as load.
 func TestPoolLoadSignalIgnoresKeepaliveTraffic(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()
@@ -117,10 +104,8 @@ func TestPoolLoadSignalIgnoresKeepaliveTraffic(t *testing.T) {
 	require.True(t, sustained, "a sustained transfer at pool.load_min_bps must latch the episode")
 }
 
-// TestDistinctRoutePlansKeepsOneTunnelPerRoute is gate three: two pooled
-// tunnels holding the same hop path are one route, and only the better-ranked
-// of them is offered — unless pool.allow_duplicate_route says otherwise, and
-// then the plan names what it duplicates.
+// TestDistinctRoutePlansKeepsOneTunnelPerRoute checks only the best of two same-path tunnels
+// is offered, unless duplicates are allowed.
 func TestDistinctRoutePlansKeepsOneTunnelPerRoute(t *testing.T) {
 	local, _ := cipher.GenerateKeyPair()
 	mid, _ := cipher.GenerateKeyPair()

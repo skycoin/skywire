@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 )
 
-// TestEnsureLocalTransportLeavesOtherPeersAlone: a peer the address resolver
-// does not see behind this visor's public IP gets ErrNotLocal and no
-// transport, and it is not looked up again at once.
+// TestEnsureLocalTransportLeavesOtherPeersAlone checks that a non-local peer gets ErrNotLocal
+// and no transport, and is not looked up again at once.
 func TestEnsureLocalTransportLeavesOtherPeersAlone(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	ar := addrresolver.NewMockAPIClient(t)

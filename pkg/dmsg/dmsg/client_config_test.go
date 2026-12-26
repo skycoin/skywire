@@ -6,16 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A client Config built as a literal — which is how almost every call site in
-// the tree builds one — must still come out of Ensure with the CLIENT
-// republish cadence, not EntityCommon.init's zero-value fallback.
-//
-// This is a regression guard with real history: eleven of the fifteen client
-// call sites set only MinSessions, so they inherited DefaultUpdateInterval
-// (1 min, the SERVER's cadence) and re-published their discovery entry five
-// times more often than intended — a signed GET+PUT to dmsg-discovery over a
-// fresh dmsg stream, every minute, on every visor in the fleet. Nothing
-// asserted the interval, which is exactly why it went unnoticed.
+// TestConfigEnsureDefaultsUpdateIntervalForLiterals checks that a literal Config gets the
+// client cadence, not the server's 1 minute fallback.
 func TestConfigEnsureDefaultsUpdateIntervalForLiterals(t *testing.T) {
 	conf := &Config{MinSessions: 1}
 	conf.Ensure()

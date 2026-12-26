@@ -1,6 +1,4 @@
-// Package dmsgc pkg/dmsg/dmsgc/new_test.go unit tests for the New constructor,
-// exercising the discovery-wrapping branches (hypervisor proxy, LAN
-// priority, direct/direct-only, multi-deployment seeding).
+// Package dmsgc tests for New and its discovery-wrapping branches.
 package dmsgc
 
 import (
@@ -87,9 +85,8 @@ func TestNew_DirectOnly(t *testing.T) {
 }
 
 func TestNew_MultiDeployment(t *testing.T) {
-	// Two deployments: the second is attached via AddDiscovery, and
-	// each deployment's servers are seeded (with one duplicate PK shared
-	// to exercise the dedup path).
+	// The second deployment goes through AddDiscovery, and one shared duplicate PK exercises
+	// dedup.
 	shared := serverEntry("5.5.5.5:8080")
 	conf := &DmsgConfig{
 		Deployments: []Deployment{

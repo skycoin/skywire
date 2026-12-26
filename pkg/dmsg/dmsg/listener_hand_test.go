@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// TestListenerHand: a connection handed to a listener comes out of Accept with
-// the listener's address and the caller's, and the process-wide lookup finds
-// the listener until it closes.
+// TestListenerHand checks a handed connection comes out of Accept with both addresses, and
+// the lookup finds the listener until it closes.
 func TestListenerHand(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	c := NewClient(pk, sk, disc.NewMock(0), nil)

@@ -9,26 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 )
 
-// RACK-TLP (RFC 8985) completes the mux's loss recovery beyond the RTT-derived
-// retransmit threshold (rackThreshold, route_mux.go) with two pieces:
-//
-//   - Tail-Loss Probe (TLP): the SACK path only recovers a hole once a LATER
-//     sequence arrives to expose it. If the TAIL of a burst is lost there is no
-//     later sequence — the receiver's bitmap simply ends at the last seq it got,
-//     the sender treats the missing tail as still-in-flight, and the stream stalls
-//     until the retx buffer ages the entry out. TLP fixes this: after the sender
-//     goes idle for a probe timeout (PTO ≈ 2×maxLegRTT) with unacked data
-//     outstanding, it re-sends the tail sequence as a probe. That probe either
-//     fills the loss or draws a SACK that finally reports the gap, so normal
-//     recovery proceeds — turning a multi-hundred-ms stall into one PTO.
-//
-//   - DSACK reorder-window adaptation: when the receiver reports a DUPLICATE
-//     (a DSACK — see sackTracker), the sender learns it retransmitted a sequence
-//     that was merely reordered on a slower leg, not lost. It widens the reorder
-//     factor (rackFactor) so rackThreshold waits longer before the next
-//     retransmit; clean acks decay it back toward the static baseline. This is the
-//     closed loop that keeps the anti-spurious-retransmit threshold matched to the
-//     path's real reordering instead of a fixed guess.
+// RACK-TLP (RFC 8985) for the mux. A tail-loss probe recovers a lost tail, and DSACK widens
+// the reorder window so reordered frames are not retransmitted.
 
 // DSACK reorder-factor adaptation bounds (milli-units: factor ×1000). The
 // baseline is rack.reorder_factor itself — see (*routeMux).rackFactorMin.
@@ -47,9 +29,8 @@ const (
 	tlpCheckIntervalDefault = 100 * time.Millisecond // service-loop cadence (idle check; sends only when a probe is due)
 )
 
-// rackFactor returns the current DSACK-adapted reorder factor (slow-leg RTT is
-// multiplied by this in rackThreshold). Falls back to the static baseline if the
-// adaptive value was never initialized.
+// rackFactor returns the DSACK-adapted multiplier of slow-leg RTT used by rackThreshold.
+// It falls back to the static baseline if never set.
 func (m *routeMux) rackFactor() float64 {
 	v := m.rackFactorMilli.Load()
 	if v <= 0 {
@@ -58,9 +39,8 @@ func (m *routeMux) rackFactor() float64 {
 	return float64(v) / 1000
 }
 
-// growRackFactor widens the reorder factor after a DSACK (the receiver saw a
-// duplicate ⇒ our retransmit was spurious ⇒ be more reorder-tolerant). Bounded at
-// rackFactorMax. Concurrency-safe (CAS loop).
+// growRackFactor widens the reorder factor after a DSACK, up to rackFactorMax.
+// It is safe for concurrent use.
 func (m *routeMux) growRackFactor(dsackSeq uint32) {
 	for {
 		cur := m.rackFactorMilli.Load()
@@ -80,10 +60,8 @@ func (m *routeMux) growRackFactor(dsackSeq uint32) {
 	}
 }
 
-// decayRackFactor narrows the reorder factor one step toward the baseline on a
-// clean SACK (no duplicate reported), so a transient reordering episode widens the
-// window and then relaxes once the path settles. Never drops below the baseline.
-// Concurrency-safe (CAS loop).
+// decayRackFactor moves the reorder factor one step toward the baseline on a clean SACK.
+// It is safe for concurrent use.
 func (m *routeMux) decayRackFactor() {
 	for {
 		cur := m.rackFactorMilli.Load()
@@ -100,10 +78,8 @@ func (m *routeMux) decayRackFactor() {
 	}
 }
 
-// onSACKReceived is the sender-side SACK entry point: it advances the ack-progress
-// edge (resetting the TLP probe budget when the contiguous point moves), adapts
-// the reorder factor from the DSACK signal, and returns the sequences to
-// retransmit. Replaces a bare processSACK call so all three effects stay in step.
+// onSACKReceived handles a SACK on the sender side and returns sequences to retransmit.
+// It also resets the TLP probe budget on progress and adapts the reorder factor.
 func (m *routeMux) onSACKReceived(lastContig uint32, words []uint64, dsackSeq uint32, dsack bool) []uint32 {
 	if !m.sackEnabled || m.retxBuf == nil {
 		return nil
@@ -117,14 +93,8 @@ func (m *routeMux) onSACKReceived(lastContig uint32, words []uint64, dsackSeq ui
 		m.tlpProbeCount.Store(0)
 	}
 	if dsack {
-		// The duplicate proves the ORIGINAL arrived after we had already
-		// retransmitted it, so its whole send→ack delay is a real delivery-delay
-		// sample — the one ProcessSACK cannot take (Karn: a retransmitted entry's
-		// ack is ambiguous there). Without it a storm sustains itself: once the
-		// threshold undershoots the loaded delay every frame is re-sent before its
-		// ack, the never-retransmitted sample set empties, and the estimate that
-		// would lift the threshold never moves (measured live 2026-09-16: 37207
-		// retransmits for 20304 frames on a three-leg group).
+		// A DSACK gives the true delay of a retransmitted frame, which Karn's rule otherwise drops.
+		// Without it a spurious-retransmit storm starves the estimate and sustains itself.
 		if sentAt, tpID, ok := m.retxBuf.SentInfo(dsackSeq); ok {
 			d := time.Since(sentAt)
 			m.recordAckDelay(d)
@@ -145,9 +115,8 @@ func (m *routeMux) onSACKReceived(lastContig uint32, words []uint64, dsackSeq ui
 	return retx
 }
 
-// ptoInterval is the tail-loss probe timeout: how long the sender stays idle with
-// unacked data before it probes. Derived from the slowest active leg's RTT (a
-// frame should have been acked within one RTT + margin), floored/capped.
+// ptoInterval is the idle time with unacked data before a tail-loss probe. It follows the
+// slowest active leg's RTT, with a floor and cap.
 func (m *routeMux) ptoInterval() time.Duration {
 	maxRtt := m.maxActiveLegRTTms()
 	if maxRtt <= 0 {
@@ -166,11 +135,8 @@ func (m *routeMux) ptoInterval() time.Duration {
 // tlpStartBackoffShiftMax caps the wait between probes of sequence 0 at 32 PTOs.
 const tlpStartBackoffShiftMax = 5
 
-// tlpProbeSeq reports the tail sequence to probe now, or (0,false) if no probe is
-// due. A probe is due when SACK is on, unacked data is outstanding, the sender has
-// been idle at least a PTO, and the per-stall probe budget isn't exhausted. It
-// increments the probe counter as a side effect, so each due check yields exactly
-// one probe; the counter is reset by onSACKReceived when the ack frontier moves.
+// tlpProbeSeq returns the tail sequence to probe, or false if none is due. It counts the
+// probe as a side effect, and onSACKReceived resets the count.
 func (m *routeMux) tlpProbeSeq(now time.Time) (uint32, bool) {
 	if !m.sackEnabled || m.retxBuf == nil {
 		return 0, false

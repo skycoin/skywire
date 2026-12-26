@@ -1,20 +1,7 @@
 // Package router pkg/router/dial_first_hop_holds.go c2-net-routing
 //
-// Package router — in-flight first-hop reservations for diversify dials.
-//
-// siblingRouteGroupExclusions answers "which first hops are taken?" from the
-// route groups that already EXIST. That is blind to the dials still in flight,
-// and a standby-pool fill is exactly the workload that runs several at once
-// (setup.fill_inflight = 8, tunnel.audition_parallel = 3): at startup eight
-// tunnels dialed inside one second each saw an empty exclusion set and each
-// picked the same lowest-latency direct transport, so the pool came up eight
-// deep on ONE first hop (#5125).
-//
-// A dial therefore CLAIMS its first hop — transport, peer and remote IP — for
-// the duration of the setup, and a sibling dial to the same exit treats the
-// claim exactly like a first hop a live route group holds. The claim is
-// released when the dial returns, by which time its route group is registered
-// and siblingRouteGroupExclusions can see it for itself.
+// Package router in-flight first-hop claims, so concurrent diversify dials to one exit do
+// not all pick the same first hop (#5125).
 package router
 
 import (
@@ -29,11 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// dialFirstHopHold is one in-flight dial's claim on a first hop: the transport
-// it leaves over, the peer that transport reaches and (where the transport
-// exposes one) that peer's remote IP, so the same host behind a second public
-// key is caught as well. The three fields mirror what
-// siblingRouteGroupExclusions reports for an established group.
+// dialFirstHopHold is one in-flight dial's claim on a transport, its peer and the peer's IP,
+// which catches one host behind two public keys.
 type dialFirstHopHold struct {
 	tpID uuid.UUID
 	peer cipher.PubKey
@@ -43,9 +27,7 @@ type dialFirstHopHold struct {
 	from cipher.PubKey
 }
 
-// dialFirstHopHolds is the per-router registry of those claims, keyed by
-// destination (exit PK + port) so tunnels to different exits never contend.
-// The zero value is ready to use.
+// dialFirstHopHolds holds the claims keyed by exit PK and port. The zero value is ready.
 type dialFirstHopHolds struct {
 	mu     sync.Mutex
 	held   map[string]map[uint64]dialFirstHopHold
@@ -76,14 +58,8 @@ func (h *dialFirstHopHolds) exclusions(dst string) (ids []uuid.UUID, peers []cip
 	return ids, peers, ips
 }
 
-// claim reserves hold for dst unless another in-flight dial to the same exit
-// already holds its transport, its peer or its remote IP. The test and the
-// insert happen under one lock, which is the whole point: two dials that both
-// read an empty exclusion set and both chose the same transport cannot both win
-// here, so the loser re-picks instead of laying a second tunnel on that hop.
-//
-// Returns the release func and whether the claim took. The release func is safe
-// to call more than once.
+// claim reserves hold for dst unless another dial holds its transport, peer or IP, testing
+// and inserting under one lock. The release func is safe to call twice.
 func (h *dialFirstHopHolds) claim(dst string, hold dialFirstHopHold) (func(), bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -124,33 +100,14 @@ func (h *dialFirstHopHolds) claim(dst string, hold dialFirstHopHold) (func(), bo
 	}, true
 }
 
-// inFlightFirstHopExclusions is the router-level read: the first hops dials to
-// (rPK, rPort) are currently setting up over. Fed into a diversify dial's
-// DialOptions alongside the live route groups' own first hops, so every path
-// that consults them — freeFirstHops, firstHopExcluded, the K-candidate race,
-// the RSN oracle and the finder's disjoint filter — honors them without
-// knowing they exist.
+// inFlightFirstHopExclusions returns the first hops of dials now setting up to (rPK, rPort),
+// to feed into a diversify dial's DialOptions.
 func (r *router) inFlightFirstHopExclusions(rPK cipher.PubKey, rPort routing.Port) (ids []uuid.UUID, peers []cipher.PubKey, ips []string) {
 	return r.firstHopHolds.exclusions(dialDstKey(rPK, rPort))
 }
 
-// siblingHoldsFirstHop reports whether a route group that is ALREADY LIVE to
-// (rPK, rPort) occupies hold's transport, its peer or its remote IP.
-//
-// A dial gathers its sibling exclusions once, before the retry loop
-// (router_dial.go: the opts.DiversifyTransports block), so that set is a
-// snapshot of the instant the dial started. The claim registry covers the
-// siblings that were in flight at that instant — but a sibling that STARTED
-// later, finished, registered its route group and released its claim is in
-// neither: not in the stale snapshot, and no longer in the hold map. A dial
-// whose route fetch is slow, or that re-picks after a failed setup, then walks
-// straight onto that sibling's first hop. That is the remaining window, and it
-// is why a 24-group pool fill came up with exactly one duplicate pair.
-//
-// Checking the live groups HERE, at the same point the claim is taken, closes
-// it: a sibling is either still dialing (hold map) or already registered (this
-// scan), and its claim is released only after its group is registered, so the
-// union of the two is complete at every instant.
+// siblingHoldsFirstHop checks live route groups at claim time, since a sibling may register
+// and release its claim after this dial took its exclusion snapshot (#5133).
 func (r *router) siblingHoldsFirstHop(rPK cipher.PubKey, rPort routing.Port, hold dialFirstHopHold) bool {
 	ids, _, peers, ips, count := r.siblingRouteGroupExclusions(hold.from, rPK, rPort)
 	if count == 0 {
@@ -173,9 +130,8 @@ func (r *router) siblingHoldsFirstHop(rPK cipher.PubKey, rPort routing.Port, hol
 	return false
 }
 
-// claimFirstHop reserves the first hop of hops for a dial to (rPK, rPort).
-// A path with no hops claims nothing and succeeds, so a caller need not special
-// case it.
+// claimFirstHop reserves the first hop of hops for a dial. An empty path claims nothing and
+// succeeds.
 func (r *router) claimFirstHop(rPK cipher.PubKey, rPort routing.Port, hops []routing.Hop) (func(), bool) {
 	if len(hops) == 0 {
 		return func() {}, true
@@ -186,9 +142,7 @@ func (r *router) claimFirstHop(rPK cipher.PubKey, rPort routing.Port, hops []rou
 			hold.ip = tp.RemoteIP()
 		}
 	}
-	// Live siblings first: they are the half the caller's snapshot can have
-	// gone stale on. A dial that has already registered its group holds its
-	// first hop just as firmly as one still in flight.
+	// Check live groups first, since the caller's snapshot may be stale.
 	if r.siblingHoldsFirstHop(rPK, rPort, hold) {
 		return nil, false
 	}

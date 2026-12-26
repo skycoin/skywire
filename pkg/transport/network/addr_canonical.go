@@ -3,10 +3,8 @@ package network
 
 import "net"
 
-// canonicalAddr returns "" when raw is empty (lets the caller branch
-// on "v6 unavailable"), otherwise appends port when raw is bare-host.
-// Mirrors the inline check the pre-#1525 dialer did so the v4/v6
-// branches stay symmetric.
+// canonicalAddr returns "" for an empty raw, which callers read as no v6, and appends port to
+// a bare host.
 func canonicalAddr(raw, port string) string {
 	if raw == "" {
 		return ""

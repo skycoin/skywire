@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestQUICListenerBoundsPendingConns opens QUIC conns that never open a
-// stream. Each accepted one holds its slot for quicStreamAcceptTimeout, so the
-// listener must take exactly its cap off quic-go once every dial has settled.
+// TestQUICListenerBoundsPendingConns checks that conns that never open a stream stop being
+// accepted at the cap.
 func TestQUICListenerBoundsPendingConns(t *testing.T) {
 	const pending, dials = 4, 12 // dials stay within quic-go's accept queue
 

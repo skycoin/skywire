@@ -1,8 +1,5 @@
-// Package handshake — pkg/transport/network/handshake/handshake_extra_test.go:
-// unit tests for the handshake error wrapper (Error / IsHandshakeError),
-// the port-checker adapter (MakeF2PortChecker), and the responder-side
-// rejection path (a failing CheckF2 makes the responder write frame3 with
-// the error and both sides surface a wrapped handshake Error).
+// Package handshake tests of the error wrapper, the port checker adapter and the responder
+// rejection path.
 package handshake
 
 import (
@@ -43,10 +40,8 @@ func TestMakeF2PortChecker(t *testing.T) {
 	require.Error(t, checker(Frame2{DstAddr: dmsg.Addr{Port: 0}}))
 }
 
-// TestResponderRejection drives a full initiator/responder exchange where the
-// responder's CheckF2 rejects the frame. The responder writes frame3 carrying
-// the error; the initiator surfaces "handshake rejected", and both errors are
-// wrapped as handshake Errors by the middleware.
+// TestResponderRejection checks that a failing CheckF2 sends the error in frame3 and both
+// sides get a handshake Error.
 func TestResponderRejection(t *testing.T) {
 	initPK, initSK, err := cipher.GenerateDeterministicKeyPair([]byte("reject-init"))
 	require.NoError(t, err)

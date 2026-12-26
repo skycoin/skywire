@@ -1,6 +1,5 @@
-// Package dmsg pkg/dmsg/dmsg/cxo_keepalive_test.go while a registration-over-
-// CXO feed is healthy on the epoch of the last update, the periodic client
-// re-registration is never due; a new epoch or an unhealthy feed makes it due.
+// Tests that a healthy CXO feed on the same epoch suppresses the periodic re-registration,
+// and a new epoch or unhealthy feed makes it due.
 package dmsg
 
 import (

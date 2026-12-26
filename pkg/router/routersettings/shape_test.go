@@ -7,9 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The mux.shape knob takes auto, <k>x<n> and a comma list, and refuses
-// anything else — a refused value leaves the live one alone, so a typo in
-// `route settings` cannot blank the shape target.
+// A refused mux.shape value must leave the live one alone, so a typo cannot blank the
+// target.
 func TestShapeKnobRejectsGarbage(t *testing.T) {
 	t.Cleanup(Reset)
 	require.Equal(t, ShapeAuto, MuxShape.Text(), "the compiled default is auto")

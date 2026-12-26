@@ -43,10 +43,8 @@ func TestServerEntryIsStale(t *testing.T) {
 	}
 }
 
-// Entry.Timestamp is written in two units in this codebase — disc.PutEntry
-// stamps UnixNano, several constructors and tests use Unix seconds. Reading a
-// seconds value as nanoseconds dates the entry to 1970, which would withdraw a
-// live server from discovery permanently.
+// TestServerEntryStaleAcceptsBothTimestampUnits checks ns and seconds timestamps, since
+// misreading seconds would withdraw a live server.
 func TestServerEntryStaleAcceptsBothTimestampUnits(t *testing.T) {
 	now := time.Now()
 	srv := func(ts int64) *disc.Entry {
@@ -72,10 +70,8 @@ func TestServerEntryStaleAcceptsBothTimestampUnits(t *testing.T) {
 	})
 }
 
-// Folding a dmsg server into its visor puts both halves on ONE Redis key, so
-// the server's short TTL silently became the visor's CLIENT registration TTL
-// too — sixty minutes down to two. This pins the rule that only a server-ONLY
-// entry takes the short expiry.
+// TestDualEntryKeepsTheClientTTL checks that only a server-only entry gets the short TTL,
+// since a dual entry shares one Redis key with the visor.
 func TestDualEntryKeepsTheClientTTL(t *testing.T) {
 	short := func(e *disc.Entry) bool { return e.Server != nil && e.Client == nil }
 

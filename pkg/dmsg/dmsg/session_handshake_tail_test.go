@@ -16,11 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// holdLastConn passes the first write straight through and holds every later
-// write until Flush, so the initiator's final handshake message and the
-// session bytes behind it leave in ONE TCP write — the coalescing that a
-// peering server produces in the wild when it announces itself right after
-// the handshake.
+// holdLastConn holds writes after the first until Flush, so the final handshake message and
+// session bytes leave in one TCP write.
 type holdLastConn struct {
 	net.Conn
 	mu     sync.Mutex
@@ -46,9 +43,8 @@ func (c *holdLastConn) Flush() error {
 	return err
 }
 
-// The responder must keep session bytes that arrive behind the initiator's
-// last handshake message instead of failing with "extra bytes received
-// during session handshake" (dmsg error 203) and dropping the connection.
+// TestServerSession_KeepsBytesBehindHandshake checks early session bytes are kept, not
+// rejected with error 203.
 func TestServerSession_KeepsBytesBehindHandshake(t *testing.T) {
 	sPK, sSK := GenKeyPair(t, "server")
 	cPK, cSK := GenKeyPair(t, "client")

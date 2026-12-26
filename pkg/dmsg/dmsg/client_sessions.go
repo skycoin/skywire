@@ -18,31 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// EnsureAndObtainSession attempts to obtain a session.
-// If the session does not exist, we will attempt to establish one.
-// It returns an error if the session does not exist AND cannot be established.
-//
-// sesMx is released across the discovery lookup (getServerEntry) because
-// ce.dc may be a dmsgfirst-wrapped client whose primary path dials over
-// DMSG itself — DialStream → phase 3 → EnsureAndObtainSession on the
-// same goroutine, which would re-acquire sesMx and self-deadlock on a
-// non-reentrant mutex. It is released across the dial too, for the same
-// reason; what serializes concurrent dials to one server is not sesMx but
-// dialSessionOnce, which is where the reason they must be serialized is
-// written down.
-//
-// We also resolve the server entry from the local entryCache first when
-// possible. If we go to ce.dc here, the dmsgfirst wrapper's primary
-// path is dmsghttp — which is itself a DialStream that lands back in
-// EnsureAndObtainSession to set up its session, calls getServerEntry,
-// and recurses into the same disc.Entry call until the goroutine stack
-// blows up. The cache short-circuit removes that loop entirely for any
-// server PK we already know about (configured servers are pre-seeded by
-// dmsgc.New, so the common case never makes a network lookup; runtime-
-// learned servers fall through to the slower disc-client path which
-// only recurses if we genuinely don't have the entry yet — and even
-// then, the recursion bottoms out as soon as one configured server's
-// session is dialed and seeds itself).
+// EnsureAndObtainSession returns or dials a session. sesMx is not held over lookup or dial,
+// and entryCache is used first, to avoid deadlock and recursion.
 func (ce *Client) EnsureAndObtainSession(ctx context.Context, srvPK cipher.PubKey) (ClientSession, error) {
 	ce.sesMx.Lock()
 	if dSes, ok := ce.clientSession(ce.porter, srvPK); ok {
@@ -57,22 +34,14 @@ func (ce *Client) EnsureAndObtainSession(ctx context.Context, srvPK cipher.PubKe
 	}
 
 	ce.sesMx.Lock()
-	// Re-check after re-locking — another goroutine may have raced
-	// us to establish a session for the same server PK while we
-	// were doing the discovery lookup. Use it instead of dialing
-	// a duplicate.
+	// Re-check after re-locking, since another goroutine may have connected during the lookup.
 	if dSes, ok := ce.clientSession(ce.porter, srvPK); ok {
 		ce.sesMx.Unlock()
 		return dSes, nil
 	}
 	ce.sesMx.Unlock()
-	// Dial WITHOUT holding sesMx. With single-client self-hosted discovery
-	// (the client's own dmsg-HTTP transport carries discovery lookups),
-	// dialSession's session-serve / entry-registration path can re-enter
-	// EnsureAndObtainSession through this same client. Holding sesMx here
-	// would re-lock this non-reentrant mutex on the same goroutine and
-	// deadlock the whole dmsg client — a fatal, fleet-wide wedge.
-	// dialSessionOnce coalesces racing callers so the dial happens once.
+	// Dial without sesMx, since self-hosted discovery can re-enter here and deadlock.
+	// dialSessionOnce coalesces racing callers.
 	return ce.dialSessionOnce(ctx, srvEntry)
 }
 
@@ -84,39 +53,12 @@ type sessionDialFlight struct {
 	err  error
 }
 
-// sessionDialFlightWait bounds how long a caller waits on someone else's dial
-// before dialing itself. A dial is bounded by DialTimeout plus the handshake,
-// so reaching this means the leader is stuck somewhere unforeseen; dialing
-// anyway is exactly today's behavior, which is a far better degradation than
-// blocking a caller forever.
+// sessionDialFlightWait bounds waiting on another caller's dial, after which a caller dials
+// itself instead of blocking forever.
 var sessionDialFlightWait = DialTimeout + 2*HandshakeTimeout
 
-// dialSessionOnce establishes a session to entry.Static, coalescing concurrent
-// callers so that exactly one dial per server is ever in flight.
-//
-// A duplicate dial is not merely wasted work, it is DESTRUCTIVE at both ends. A
-// dmsg server keeps one session per client PK, so the second session evicts the
-// first at the server (setSession, newest-session-wins) and the first dies with
-// a remote close; the client's own finishDialedSession then does the same to its
-// map, closing the predecessor it just handed to another caller. Both ends of a
-// live session — and every stream on it — are lost, and the Serve loop re-dials
-// the server it never lost.
-//
-// Nothing serialized these before: EnsureAndObtainSession re-checks the session
-// map and then dials WITHOUT holding sesMx (it must not hold it: the dial path
-// can re-enter session establishment through a self-hosted discovery and would
-// self-deadlock on a non-reentrant mutex), so N callers arriving together for a
-// server with no session all miss the check and all dial. The pinned-rendezvous
-// hostname in pkg/dmsgweb — <server-pk>.<dest-pk>.dmsg — is the way a user
-// reaches that: a browser opens several connections for one page and each one
-// dials the named server.
-//
-// The flight covers only the dial, never the discovery lookup that precedes it,
-// so the re-entrancy the sesMx comment warns about cannot land inside it:
-// dialSession does no lookups, and the entry-registration callback that can
-// re-enter runs AFTER the session is in the map, where the cache check
-// short-circuits. The bounded wait below is there in case that reasoning is
-// ever wrong: a caller degrades to today's duplicate dial rather than wedging.
+// dialSessionOnce allows one dial per server, since a duplicate evicts the first at both
+// ends. It covers only the dial, not the lookup.
 func (ce *Client) dialSessionOnce(ctx context.Context, entry *disc.Entry) (ClientSession, error) {
 	srvPK := entry.Static
 
@@ -150,9 +92,7 @@ func (ce *Client) dialSessionOnce(ctx context.Context, entry *disc.Entry) (Clien
 
 	fl.ses, fl.err = ce.dialSession(ctx, entry)
 
-	// Publish the result BEFORE dropping the flight, so a caller that grabs
-	// this flight in the instant between the two takes the finished result
-	// instead of becoming a second leader and dialing a duplicate.
+	// Publish the result before dropping the flight, so no second leader dials a duplicate.
 	close(fl.done)
 	ce.dialFlightMx.Lock()
 	if ce.dialFlight[srvPK] == fl {
@@ -174,40 +114,20 @@ func (ce *Client) EnsureSession(ctx context.Context, entry *disc.Entry) error {
 		return nil
 	}
 	ce.sesMx.Unlock()
-	// Work on a shallow copy: callers can share one configured *disc.Entry
-	// across concurrent EnsureSession calls (dmsg-disc's connectConfiguredServers
-	// + updateServers both iterate the same preloaded server slice), so
-	// mutating entry.Protocol in place is a data race against those readers.
-	// The shallow copy shares the read-only Server pointer, which is fine.
+	// Copy the entry, since callers share it and changing Protocol in place would race.
 	e := *entry
-	// Override the entry's Protocol only when this client explicitly configures
-	// one. Unconditionally assigning conf.Protocol (usually "") erased the
-	// server's advertised "quic", so every EnsureSession-path dial silently
-	// downgraded to TCP — pickCarrier never saw the QUIC endpoint.
+	// Override Protocol only when configured, or an empty value erases "quic" and every dial
+	// downgrades to TCP.
 	if ce.conf.Protocol != "" {
 		e.Protocol = ce.conf.Protocol
 	}
-	// Dial WITHOUT holding sesMx — same re-entrancy hazard as
-	// EnsureAndObtainSession: the dial path can re-enter session
-	// establishment via the self-hosted transport, which would
-	// self-deadlock on the non-reentrant sesMx. Coalesced, so the Serve
-	// loop's dial and a caller's dial to the same server are one dial and
-	// not two sessions that evict each other.
+	// Dial without sesMx, which the dial path can re-enter, and coalesce so two dials do not
+	// evict each other.
 	_, err := ce.dialSessionOnce(ctx, &e)
 	return err
 }
 
-// It is expected that the session is created and served before the context cancels, otherwise an error will be returned.
-// NOTE: This should not be called directly as it may lead to session duplicates.
-// Only `ensureSession` or `EnsureAndObtainSession` should call this function.
-// pickCarrier chooses the dmsg carrier (network + dial address) for a server
-// entry from an ordered carrier preference. The first listed carrier the server
-// advertises wins. Empty list or no match falls back to the default: QUIC when
-// the server advertises a QUIC endpoint (Protocol "quic" + AddressUDP), else the
-// legacy TCP path. Unknown carrier names are skipped. Pure — unit-tested.
-// hasCarrier reports whether c is in the client's ordered carrier preference.
-// rankOfCarrier returns the index of c in the ordered preference (lower =
-// more preferred), or -1 if c is not listed.
+// rankOfCarrier returns c's index in the preference (lower is better), or -1 if not listed.
 func rankOfCarrier(carriers []string, c string) int {
 	for i, x := range carriers {
 		if x == c {
@@ -217,12 +137,8 @@ func rankOfCarrier(carriers []string, c string) int {
 	return -1
 }
 
-// canDialTCP reports whether this client may dial a server's TCP endpoint: an
-// explicit carrier list must name tcp, and an EMPTY list is the native default,
-// which has always meant "QUIC when advertised, else TCP". The fallback
-// branches below used hasCarrier alone, and hasCarrier(nil, tcp) is false, so a
-// client on the default could never fall back from a failed QUIC or WT dial —
-// it just failed the server and moved on.
+// canDialTCP reports whether TCP is allowed: listed, or the list is empty. hasCarrier alone
+// is false for an empty list, which blocked fallback.
 func (ce *Client) canDialTCP() bool {
 	return len(ce.conf.Carriers) == 0 || hasCarrier(ce.conf.Carriers, CarrierTCP)
 }
@@ -231,9 +147,8 @@ func hasCarrier(carriers []string, c string) bool {
 	return slices.Contains(carriers, c)
 }
 
-// prefersWTOverWS reports whether the carrier preference lists WebTransport
-// ahead of WebSocket — the browser-bootstrap case where a wss session should
-// be dropped once a WT session exists. Native clients (no WT, or WS-less) → false.
+// prefersWTOverWS reports whether WebTransport is listed before WebSocket, as in browsers
+// that drop wss once WT is up.
 func prefersWTOverWS(carriers []string) bool {
 	wt, ws := -1, -1
 	for i, c := range carriers {
@@ -255,17 +170,13 @@ func prefersWTOverWS(carriers []string) bool {
 const (
 	carrierConvergeResolveTimeout = 10 * time.Second
 	carrierConvergeDialTimeout    = 8 * time.Second
-	// carrierConvergeBackoff is how long to leave a session on its current
-	// carrier after a converge re-dial landed on a less-preferred one (or
-	// failed) — long enough that an unreachable preferred endpoint doesn't
-	// churn, short enough that a transiently-down one recovers.
+	// carrierConvergeBackoff is how long a failed or worse converge re-dial is not retried, to
+	// avoid churn.
 	carrierConvergeBackoff = 5 * time.Minute
 )
 
-// SessionCarrier summarizes one live dmsg-server session's carrier, for the
-// convergence CLI/RPC. Preferred is the most-preferred carrier the server
-// currently advertises per the client's ordered Carriers preference (empty if
-// no preference is set or none is advertised).
+// SessionCarrier describes a session's carrier for the convergence CLI. Preferred is the
+// best advertised carrier, or empty.
 type SessionCarrier struct {
 	ServerPK  cipher.PubKey `json:"server_pk"`
 	Carrier   string        `json:"carrier"`
@@ -302,10 +213,8 @@ func (ce *Client) effectiveCarriers() []string {
 	return ce.conf.Carriers
 }
 
-// SetLiveDiscovery installs a live-only discovery client used by carrier
-// convergence to read a server's CURRENT WT/QUIC endpoints. The client's
-// default disc (ce.dc) is a static-seed-first fallback that shadows those
-// rotating fields, so convergence would otherwise never see them.
+// SetLiveDiscovery sets a live-only client for convergence, since the static seed in ce.dc
+// shadows rotating WT/QUIC endpoints.
 func (ce *Client) SetLiveDiscovery(dc disc.APIClient) {
 	ce.convMx.Lock()
 	ce.liveDisc = dc
@@ -353,23 +262,8 @@ func (ce *Client) SessionCarriers() []SessionCarrier {
 	return out
 }
 
-// ConvergeCarriers re-dials each live server session that isn't already on the
-// most-preferred carrier that server advertises (per the client's ordered
-// Carriers preference), converging it. dialSession is newest-session-wins, so a
-// successful re-dial atomically REPLACES the session (the session count never
-// grows). A re-dial that lands on a LESS-preferred carrier (e.g. an unreachable
-// WT/QUIC endpoint that falls back to ws/tcp) backs the server off so it doesn't
-// thrash on a timer.
-//
-// It resolves each server through the live-only discovery client (see
-// SetLiveDiscovery) so it sees the server's current AddressWT/CertHashWT/
-// AddressUDP, which the default static-seed-first disc client shadows.
-//
-// No-op when no carrier preference is set (empty Carriers = native default,
-// already optimal). Safe to call on a timer or on demand. Returns the number of
-// sessions re-dialed onto a MORE-preferred carrier this call.
-// (probeCarrierErr is gone: converge now dials the wanted carrier directly
-// via dialSessionOn, so the dial error itself carries the failure reason.)
+// ConvergeCarriers re-dials sessions onto each server's best preferred carrier, using live
+// discovery and backing off failures. It returns the number upgraded.
 
 func (ce *Client) ConvergeCarriers() int {
 	carriers := ce.effectiveCarriers()
@@ -412,26 +306,15 @@ func (ce *Client) ConvergeCarriers() int {
 		if want == "" || want == s.carrier {
 			continue // no advertised preferred carrier, or already on it
 		}
-		// Converge UP the preference only. Both the target and the current
-		// carrier must be listed, and the target must rank strictly higher
-		// (lower index). If the current carrier isn't in the preference at all,
-		// leave it — the operator's preference doesn't cover it, so we must
-		// never downgrade (e.g. carriers=[wt,ws] must not move a quic session
-		// to ws).
+		// Only upgrade, when both carriers are listed and the target ranks higher. Never downgrade
+		// an unlisted current carrier.
 		wantRank := rankOfCarrier(carriers, want)
 		curRank := rankOfCarrier(carriers, s.carrier)
 		if wantRank < 0 || curRank < 0 || wantRank >= curRank {
 			continue
 		}
-		// Dial the WANTED carrier only (dialSessionOn — no fallback). Using
-		// the fallback-capable dialSession here was a session-churn machine:
-		// newest-session-wins registers the dial result BEFORE this code can
-		// judge it, so a WT attempt that fell back to wss REPLACED (and
-		// closed) the healthy wss session with its own twin — every converge
-		// tick, for every server whose preferred carrier was unreachable.
-		// Live symptom: constant "Session stopped … session shutdown" +
-		// re-dials, session counts ballooning past sessions_count, and
-		// transports starving as their signaling sessions flapped.
+		// Use dialSessionOn with no fallback, or a failed WT attempt replaces the healthy wss
+		// session with a twin every tick.
 		dctx, dcancel := context.WithTimeout(context.Background(), carrierConvergeDialTimeout)
 		_, derr := ce.dialSessionOn(dctx, entry, want)
 		dcancel()
@@ -448,9 +331,8 @@ func (ce *Client) ConvergeCarriers() int {
 	return converged
 }
 
-// UpgradeBrowserSessions is the browser's wss→WebTransport convergence, kept
-// under its original name for the wasm converge ticker. It is now a thin
-// wrapper over ConvergeCarriers, gated on the browser's WT-over-WS preference.
+// UpgradeBrowserSessions converges the browser from wss to WebTransport, gated on its
+// WT-over-WS preference.
 func (ce *Client) UpgradeBrowserSessions() int {
 	if !prefersWTOverWS(ce.effectiveCarriers()) {
 		return 0
@@ -519,12 +401,8 @@ func pickCarrier(carriers []string, entry *disc.Entry) (network, addr string) {
 			return CarrierTCP, entry.Server.Address
 		}
 	}
-	// No configured carrier matched the server's advertised endpoints. Fall back
-	// to a default ONLY to a carrier this client can actually dial. Empty Carriers
-	// means "native default" (the historical QUIC-then-TCP behavior); a wss-only
-	// browser client (Carriers=[WT,WS]) can dial neither raw QUIC nor TCP, so it
-	// gets no carrier ("") and the caller surfaces a clear unreachable error
-	// instead of a futile `dial tcp`/`dial udp`.
+	// With no matching carrier, fall back only if dialable. An empty list is the native default,
+	// and a browser gets "" for a clear error.
 	nativeDefault := len(carriers) == 0
 	if entry.Protocol == "quic" && entry.Server.AddressUDP != "" && (nativeDefault || hasCarrier(carriers, CarrierQUIC)) {
 		return CarrierQUIC, entry.Server.AddressUDP
@@ -535,13 +413,8 @@ func pickCarrier(carriers []string, entry *disc.Entry) (network, addr string) {
 	return "", ""
 }
 
-// ProtocolLabel renders a human-readable label for the protocol a client used
-// to reach a dmsg server, given the carrier it dialed and that carrier's
-// endpoint address. Every dmsg carrier is Noise-encrypted end to end above the
-// byte pipe; the label names the underlying transport, and for the WebSocket
-// carrier it distinguishes plain ws:// from TLS-secured wss:// by the endpoint
-// scheme. An empty carrier (an accepted, server-side session) renders as
-// "accepted".
+// ProtocolLabel labels the carrier used to reach a server, telling wss from ws by address.
+// An empty carrier is "accepted".
 func ProtocolLabel(carrier, addr string) string {
 	switch carrier {
 	case CarrierTCP:
@@ -594,10 +467,8 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 		return ClientSession{}, err
 	}
 
-	// Pick the carrier from the client's ordered Carriers preference: the first
-	// listed carrier the server advertises wins; empty/no-match falls back to the
-	// default (QUIC when advertised, else TCP). The chosen carrier is dialed below
-	// with a TCP fallback on failure.
+	// The first advertised carrier in the preference wins, else QUIC then TCP, with TCP fallback
+	// on dial failure.
 	network, dialAddr := pickCarrier(ce.conf.Carriers, entry)
 	if network == CarrierQUIC && ce.quicBackedOff(entry.Static) && entry.Server.Address != "" &&
 		ce.canDialTCP() {
@@ -605,10 +476,7 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 		network, dialAddr = CarrierTCP, entry.Server.Address
 	}
 	if network == "" {
-		// The server advertises no endpoint this client can dial (e.g. a browser,
-		// which can only do wss/WebTransport, reaching a server whose entry carries
-		// no AddressWS). Surface a clear error so the rendezvous tries another of
-		// the peer's delegated servers rather than a futile raw dial.
+		// No dialable endpoint, so return a clear error and let rendezvous try another server.
 		return ClientSession{}, fmt.Errorf("dmsg: no carrier for server %s dialable by this client (carriers=%v)", entry.Static, ce.conf.Carriers)
 	}
 	var dSes ClientSession
@@ -626,12 +494,8 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 
 	if network == "wt" {
 		if dSes, err = ce.dialSessionWT(ctx, entry); err != nil {
-			// WT dial failed. Prefer a WS fallback when this client allows WS and
-			// the server advertises it — a browser (which prefers WT) has no TCP
-			// fallback, so without this a single broken WT listener would strand it
-			// even though the server also offers WS. Else fall back to TCP (native
-			// tooling on a network that permits it). The ws/tcp blocks below run
-			// when network is reassigned here.
+			// On WT failure prefer WS if allowed and advertised, since a browser has no TCP, else TCP.
+			// The blocks below handle the new network.
 			switch {
 			case hasCarrier(ce.conf.Carriers, CarrierWS) && entry.Server.AddressWS != "":
 				ce.log.WithError(err).Debugf("WT dial to %s failed, falling back to WS", entry.Static)
@@ -649,13 +513,8 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 	}
 	if network == "ws" {
 		if dSes, err = ce.dialSessionWS(ctx, entry); err != nil {
-			// WS dial failed. Fall back to the server's TCP endpoint only when this
-			// client is actually configured to dial TCP. Gating on Address=="" was
-			// wrong: it assumed the js/wasm build never has a TCP address, but
-			// DISCOVERY-resolved server entries DO carry one — so a browser
-			// (Carriers=[WT,WS], no TCP) would fall back to a raw `dial tcp` it can
-			// never satisfy ("connection refused"), instead of surfacing the WS
-			// error so the rendezvous moves on to another of the peer's servers.
+			// Fall back to TCP only if this client can dial it. Browsers also see TCP addresses in
+			// discovery entries.
 			if entry.Server.Address == "" || !ce.canDialTCP() {
 				return ClientSession{}, err
 			}
@@ -668,10 +527,7 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 	}
 	if network == "quic" {
 		if dSes, err = ce.dialSessionQUIC(ctx, entry); err != nil {
-			// QUIC dial failed (e.g. UDP blocked by a firewall). Fall back to
-			// the server's TCP endpoint, which a QUIC-advertising server also
-			// listens on (dual-listen). Only if this client can actually dial TCP
-			// (a browser can't) and the server has a TCP address.
+			// QUIC failed, perhaps UDP is blocked, so fall back to TCP if this client can dial it.
 			if entry.Server.Address == "" || !ce.canDialTCP() {
 				return ClientSession{}, err
 			}
@@ -702,15 +558,7 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 				return ClientSession{}, fmt.Errorf("failed to dial: %w", err)
 			}
 		}
-		// TCP_NODELAY on the visor→dmsg-server TCP socket. The dmsg
-		// session carries all dmsg streams (skypty traffic, dmsg-HTTP,
-		// visor-RPC over dmsg, skychat, etc.). Without this, Nagle's
-		// algorithm batches small writes — per-keystroke pty bytes
-		// from the hypervisor UI's skypty hit 40–200ms of delay each,
-		// felt as lag on every key press. dmsg streams demux many
-		// logical flows onto one TCP conn; the demux-side throughput
-		// gains of Nagle aren't material for skywire's mix, and the
-		// interactive-latency loss is severe.
+		// Set TCP_NODELAY, or Nagle delays small writes such as pty keystrokes by 40-200ms.
 		if tcpConn, ok := conn.(*net.TCPConn); ok {
 			setTCPNoDelay(tcpConn)
 		}
@@ -758,12 +606,8 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 	return ce.finishDialedSession(ctx, dSes, network, dialAddr, entry)
 }
 
-// dialSessionOn dials entry over EXACTLY the given carrier — no fallback —
-// and registers the session (newest-session-wins) only on success. The
-// carrier-converge path needs this: dialSession's fallbacks would replace a
-// healthy session with a same-carrier twin (newest-wins closes the original)
-// whenever the preferred carrier was unreachable, churning every session the
-// converge ticker touched.
+// dialSessionOn dials exactly one carrier and registers only on success, so convergence
+// cannot replace a healthy session with a fallback twin.
 func (ce *Client) dialSessionOn(ctx context.Context, entry *disc.Entry, carrier string) (ClientSession, error) {
 	if ce.dialPaused.Load() {
 		return ClientSession{}, ErrDialPaused
@@ -804,36 +648,15 @@ func (ce *Client) dialSessionOn(ctx context.Context, entry *disc.Entry, carrier 
 	return ce.finishDialedSession(ctx, dSes, carrier, dialAddr, entry)
 }
 
-// finishDialedSession is dialSession's registration tail, shared with
-// dialSessionOn: stamp the carrier fields, install newest-session-wins under
-// sessionsMx, and start the serve goroutine.
+// finishDialedSession records the carrier, installs the session (newest wins) under
+// sessionsMx and starts serving.
 func (ce *Client) finishDialedSession(ctx context.Context, dSes ClientSession, network, dialAddr string, entry *disc.Entry) (ClientSession, error) {
-	// Atomically: refuse-if-closed, replace-stale, store, and wg.Add(1)
-	// under sessionsMx — pairs with Close which sets ce.closed under the
-	// same lock before wg.Wait. The Add must happen-before any subsequent
-	// Wait or sync.WaitGroup races (TestEnv race: Add at 159 vs Wait at
-	// client.go:510). The setSessionCallback is invoked outside the lock
-	// to match the previous setSession semantics.
-	//
-	// Newest-session-wins: if a session for this server PK already exists
-	// it is almost certainly a stale half-dead session (the link died
-	// without a clean close, so its serve loop is still parked in
-	// AcceptStream and never freed the map slot). The old code REJECTED the
-	// reconnect and kept the corpse — the visor stayed "connected" to a
-	// server that could no longer carry an inbound bridged stream, so other
-	// visors dialing through it hung for HandshakeTimeout and multihop route
-	// setup starved on "dmsg error 202". Replace the predecessor and close
-	// it; its serve goroutine then unwinds and calls delSession, which is
-	// identity-checked so it cannot evict this live replacement.
-	// Record the carrier actually used (after any WT→WS / *→TCP fallback above)
-	// so Client.UpgradeBrowserSessions can later converge wss → WebTransport.
-	// carrierAddr is the endpoint that carrier dialed, so callers can tell the
-	// exact protocol used to reach this server (and ws:// from wss://).
+	// Check closed, replace and wg.Add under sessionsMx, pairing with Close. Newest wins, since
+	// the old session is likely half-dead. Keep the carrier used.
 	dSes.carrier = network
 	dSes.carrierAddr = dialAddr
-	// Whether this server can be upgraded wss → WT. Only these should have their
-	// bootstrap wss dropped by UpgradeBrowserSessions; a non-WT server's wss just
-	// re-dials wss on the next tick, churning the session (the 8/9-servers case).
+	// Only WT-capable servers may have their wss dropped by UpgradeBrowserSessions, else it just
+	// churns.
 	dSes.wtCapable = entry.Server.AddressWT != ""
 
 	ce.sessionsMx.Lock()
@@ -882,21 +705,13 @@ func (ce *Client) finishDialedSession(ctx context.Context, dSes ClientSession, n
 		ce.log.WithField("remote_pk", dSes.RemotePK()).Debug("Serving session.")
 		err := dSes.serve()
 		ce.logSessionEnd(dSes, started, err)
-		// Hold sesMx across the done-check AND the errCh send so it is atomic
-		// with Close()'s sesMx-guarded close(ce.errCh): either we send before
-		// errCh is closed, or we observe done closed and skip the send.
-		// Checking done unlocked (the prior code) raced Close -> send on a
-		// closed channel -> recovered panic + skipped delSession/disconnect.
+		// Hold sesMx over the done check and errCh send, so Close cannot close errCh in between.
 		ce.sesMx.Lock()
 		if isClosed(ce.done) {
 			ce.sesMx.Unlock()
 		} else if dSes.wasReaped() {
-			// The idle-session reaper closed this session on purpose. Neither
-			// wake the Serve loop nor note the server as lost: either re-dials
-			// it (redialLostSession, or the fall-through to EnsureSession after
-			// an errCh wake) and undoes the trim. The floor is intact by
-			// construction, since the reaper never takes the count below
-			// MinSessions.
+			// The reaper closed this session, so neither wake Serve nor mark it lost, else it is
+			// re-dialed.
 			ce.sesMx.Unlock()
 			ce.delSession(ctx, dSes.RemotePK(), dSes.SessionCommon)
 		} else {
@@ -912,18 +727,13 @@ func (ce *Client) finishDialedSession(ctx context.Context, dSes ClientSession, n
 					ce.noteQUICSessionOK(dSes.RemotePK())
 				}
 			}
-			// Identity-checked: a newer reconnect may have already
-			// replaced this session in the map (newest-session-wins);
-			// deleting by PK alone would evict that live successor.
+			// Delete by identity, so a newer reconnect is not evicted.
 			ce.delSession(ctx, dSes.RemotePK(), dSes.SessionCommon)
 			// Remember which server we just lost so the Serve loop re-dials
 			// THIS server before moving to a different one (#4086).
 			if dSes.carrier == CarrierSkynet {
-				// A relay session is re-derived from the nominee list, not re-dialed
-				// as a lost server (its entry is synthetic — a lookup would 404). One
-				// that died within its probation was refused after the handshake
-				// (the acceptor's allow check runs on the proven key): back the
-				// nominee off instead of re-dialing it on every loss.
+				// Relay entries are synthetic and never re-dialed as lost. One that dies within probation
+				// was refused, so back its nominee off.
 				if time.Since(started) < relayProbation {
 					ce.noteRelayFailure(dSes.RemotePK(), relayFailureBackoff)
 				}
@@ -939,23 +749,16 @@ func (ce *Client) finishDialedSession(ctx context.Context, dSes ClientSession, n
 	return dSes, nil
 }
 
-// dialSessionQUIC (the QUIC client dial) lives in quic_native.go (//go:build
-// !tinygo); the TinyGo build has a stub in quic_stub.go that errors so the dial
-// falls back to TCP/WS.
+// dialSessionQUIC is in quic_native.go. The TinyGo stub in quic_stub.go errors, so the dial
+// falls back to TCP or WS.
 
 // Session obtains an established session.
 func (ce *Client) Session(pk cipher.PubKey) (ClientSession, bool) {
 	return ce.clientSession(ce.porter, pk)
 }
 
-// quicShortSession is how long a QUIC session has to live to count as having
-// worked. One that ends sooner — the remote closed it as "no stream opened",
-// or it never carried a frame — was not a session at all. After
-// quicShortSessionStrikes of those in a row the server is dialed over TCP for
-// quicBackoff before QUIC is tried again. Without this the client redialed
-// QUIC to the same server every 30 s forever: the QUIC handshake itself had
-// succeeded, so the dial-failure fallback to TCP never fired, and nothing
-// else ever said "this carrier is not working here".
+// quicShortSession is the minimum lifetime of a working QUIC session. After
+// quicShortSessionStrikes short ones, TCP is used for quicBackoff.
 const (
 	quicShortSession        = 45 * time.Second
 	quicShortSessionStrikes = 2

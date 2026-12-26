@@ -1,17 +1,5 @@
-// router_dial_mux_minhops_test.go — pins the contract that
-// establishMuxRoutes carries the parent dial's MinHops into the
-// per-aux DialOptions. Pre-fix, mux aux routes constructed muxOpts
-// without MinHops, so for a `--routes N --min-hops 2` call the
-// primary route honored the constraint but routes 1..N-1 fell back
-// to r.conf.MinHops (typically 1) and the route-finder returned the
-// direct transport for them — defeating the disjoint-mux intent.
-//
-// This file unit-tests the construction shape directly: we don't
-// need to dial anything, just verify that the muxOpts a future call
-// would build carries MinHops + AppName correctly. A bigger
-// integration-test for "N aux routes via N different intermediates"
-// lives in the live skynet-port-fwd suite, which can't run in `go
-// test`.
+// Pins that establishMuxRoutes carries the parent's MinHops to aux dials, or they take the
+// direct transport.
 
 package router
 
@@ -19,18 +7,8 @@ import (
 	"testing"
 )
 
-// TestMuxOptsCarriesParentMinHops verifies the field-population
-// semantics for the muxOpts constructed inside establishMuxRoutes.
-// Pre-fix this test would catch MinHops=0 in the constructed
-// muxOpts when the parent passed MinHops=2; post-fix it should be
-// MinHops=2.
-//
-// We don't call establishMuxRoutes directly (it requires a running
-// router, transport manager, NoiseRouteGroup, etc.). Instead we
-// exercise the construction logic via a small local helper that
-// mirrors the in-loop muxOpts assignment. If someone refactors the
-// loop, this test stays meaningful because the helper has the same
-// shape.
+// TestMuxOptsCarriesParentMinHops checks muxOpts keeps the parent's MinHops, using a helper
+// mirroring the loop.
 func TestMuxOptsCarriesParentMinHops(t *testing.T) {
 	cases := []struct {
 		name           string
@@ -93,13 +71,8 @@ func TestMuxOptsCarriesParentMinHops(t *testing.T) {
 	}
 }
 
-// buildMuxOptsForTest mirrors the muxOpts construction inside
-// establishMuxRoutes. Kept in test-source for one reason: if the
-// loop's option list ever changes shape (new field, different
-// default), this helper has to be updated AS PART OF that change —
-// which forces the engineer to look at this test and confirm the
-// semantics. The slight duplication is the price of keeping the
-// test independent of router-internal state.
+// buildMuxOptsForTest mirrors establishMuxRoutes' muxOpts construction, so changes to it must
+// be made here too.
 func buildMuxOptsForTest(parent *DialOptions) *DialOptions {
 	parentMinHops := 0
 	parentAppName := ""

@@ -10,15 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// One route group whose app stopped reading must not stop the others. The
-// router has a single inbound loop for every transport and every route group
-// (serveTransportManager), so before the per-group intake worker a full readCh
-// parked that shared loop for up to 30 s per packet and EVERY group on the
-// visor — on every first hop — stopped receiving at once (55–66 s blackouts,
-// bench/2026-09-16/845dd383e-smoke/mux-tunnels-2.recovery.tsv).
-//
-// The loop is modeled faithfully: one goroutine dispatching to both groups in
-// turn, exactly as the router does.
+// A group whose app stopped reading must not stall others, since serveTransportManager has
+// one inbound loop for all. One goroutine dispatches to both, as the router does.
 func TestRouteGroupIntake_StalledGroupDoesNotStallOthers(t *testing.T) {
 	cfg := DefaultRouteGroupConfig()
 	cfg.ReadChBufSize = 1 // a tiny app queue: the stuck group fills it at once
@@ -35,9 +28,8 @@ func TestRouteGroupIntake_StalledGroupDoesNotStallOthers(t *testing.T) {
 	pkt, err := routing.MakeDataPacket(1, []byte("payload"))
 	require.NoError(t, err)
 
-	// The shared loop: nobody reads from `stuck`, so its worker parks on readCh
-	// after the first couple of packets. Feed enough to overflow its intake
-	// queue too, then hand one packet to the live group from the SAME loop.
+	// Nobody reads `stuck`, so feed enough to overflow its queue, then send one packet to the
+	// live group from the same loop.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

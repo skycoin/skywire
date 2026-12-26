@@ -65,9 +65,8 @@ func rule(t *testing.T, m *routeMux, tps []*transport.ManagedTransport, fast, sl
 	m.reportProbeRulings(tpLegs(tps), rulings)
 }
 
-// download runs n frames of frameBytes through the reverse-direction pick,
-// charging each to the leg that took it exactly as RouteGroup.write does, and
-// returns the bytes each leg carried.
+// download sends n reverse-direction frames, charging each to its leg as RouteGroup.write
+// does, and returns bytes per leg.
 func download(t *testing.T, m *routeMux, tps []*transport.ManagedTransport, fwd []routing.Rule, n, frameBytes int) map[int]uint64 {
 	t.Helper()
 	dst, src, _, _, _ := endpointsForTest(t)
@@ -84,15 +83,8 @@ func download(t *testing.T, m *routeMux, tps []*transport.ManagedTransport, fwd 
 	return carried
 }
 
-// TestOutclassedLegKeptToProbeBudget is the regression guard for the 2026-09-18
-// composition collapse (bench/2026-09-18/1008cc8e5/mux-compose-T2xL2): group
-// rg49220 paired a 7.4 MB/s leg with one running at ~60 KB/s, and because the
-// reverse direction's tier 1 is an unweighted round-robin the exit put 0.5-2.2
-// MB of every 10 MB download on the slow leg — the five trials took 8.3-37.4 s,
-// each one's duration the bytes placed there divided by its rate. The group's
-// own detector had the delay reading: "mean 755.9 vs 9291.3 ms over 8/8
-// samples", and the goodput reading is the carrier delta, ~60 KB/s against
-// ~7 MB/s. That leg fails BOTH halves of the ruling, so it is cut to a probe.
+// TestOutclassedLegKeptToProbeBudget checks a leg that fails both the delay and goodput
+// tests is cut to a probe, not fed by round-robin.
 func TestOutclassedLegKeptToProbeBudget(t *testing.T) {
 	m, tps, fwd := probeOnlyMux(t,
 		legReading{basisMs: 755.9, delivBps: 7_400_000},
@@ -121,14 +113,8 @@ func TestOutclassedLegKeptToProbeBudget(t *testing.T) {
 	}
 }
 
-// TestSlowButProductiveLegKeepsFullShare is the regression guard for the first
-// live run of the gate (bench/2026-09-18/9f4848dfa-smoke): on legs-2 the healthy
-// 166 ms leg beside the 44 ms one was cut five times — "322 ms against 53 ms",
-// "270 vs 43", "613 vs 86", "833 vs 122", "843 vs 125" — and the set fell to
-// x0.854 on a 50 MB download from x1.0-1.08 on develop. A delay basis is
-// window/rate, so OUR OWN queue inflates it: the same leg was delivering 27-65 %
-// of the bytes while reading 6-7x (carrier rows 11-13: 18.5/37.2, 10.7/39.4,
-// 33.7/18.0 MB). The goodput half of the ruling is what keeps it.
+// TestSlowButProductiveLegKeepsFullShare checks a high-delay leg still delivering its share
+// is not cut, since our own queue inflates its delay.
 func TestSlowButProductiveLegKeepsFullShare(t *testing.T) {
 	for _, c := range []struct {
 		name       string
@@ -156,9 +142,8 @@ func TestSlowButProductiveLegKeepsFullShare(t *testing.T) {
 	}
 }
 
-// TestColdLegIsNeverRuled pins the delivKnown guard: a leg that has not
-// acknowledged anything yet is unmeasured, not unproductive, and cutting it
-// would keep it that way.
+// TestColdLegIsNeverRuled pins the delivKnown guard. An unmeasured leg is not unproductive,
+// and cutting it would keep it that way.
 func TestColdLegIsNeverRuled(t *testing.T) {
 	m, _, _ := probeOnlyMux(t,
 		legReading{basisMs: 200, delivBps: 5_000_000},
@@ -182,10 +167,8 @@ func TestColdLegIsNeverRuled(t *testing.T) {
 	}
 }
 
-// TestProbeRulingIsReportedAndLifts proves the ruling is announced both ways and
-// that it lifts on its own — here on the GOODPUT half, the leg starting to
-// deliver again while its delay basis is still high, which is the case the
-// legs-2 regression was.
+// TestProbeRulingIsReportedAndLifts checks the ruling is reported both ways and lifts once
+// the leg delivers again despite high delay.
 func TestProbeRulingIsReportedAndLifts(t *testing.T) {
 	m, tps, _ := probeOnlyMux(t,
 		legReading{basisMs: 200, delivBps: 5_000_000},
@@ -244,9 +227,8 @@ func TestProbeGateOffWhenRatioDisabled(t *testing.T) {
 	}
 }
 
-// TestDelivEWMADecaysWhenSilent proves a leg that stops acknowledging decays
-// toward zero delivery rather than holding the rate it last proved — otherwise a
-// leg that stalls outright would keep looking productive and never be ruled.
+// TestDelivEWMADecaysWhenSilent checks a silent leg's delivery decays toward zero, or a
+// stalled leg would never be ruled.
 func TestDelivEWMADecaysWhenSilent(t *testing.T) {
 	v := foldDeliv(0, 4_000_000)
 	if v != 4_000_000 {

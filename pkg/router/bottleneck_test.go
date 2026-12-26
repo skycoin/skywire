@@ -1,10 +1,6 @@
 // Package router pkg/router/bottleneck_test.go c2-net-routing
 //
-// Unit coverage for shared-bottleneck detection (RFC 8382): the per-leg OWD
-// summary statistics, the similarity/grouping heuristic over synthetic sample
-// sets, the distinct-group admission picker, and rebuildWeights collapsing a
-// bottleneck group into one capacity unit. All exercised on pure functions or a
-// bare mux — no transports or network.
+// Unit tests for shared-bottleneck detection (RFC 8382), with no transports or network.
 package router
 
 import (
@@ -64,9 +60,8 @@ func TestComputeSBDStats_Oscillation(t *testing.T) {
 	assert.InDelta(t, 0.0, s.skew, 1e-9)
 }
 
-// TestGroupLegsBySBD_CorrelatedCluster is the core grouping test: two legs with a
-// SIMILAR delay-variation signature cluster into one group; a flat leg and a
-// high-oscillation leg (independent signatures) each stay separate.
+// TestGroupLegsBySBD_CorrelatedCluster checks that two similar legs cluster while a flat leg
+// and a high-oscillation leg stay separate.
 func TestGroupLegsBySBD_CorrelatedCluster(t *testing.T) {
 	legA := computeSBDStats([]float64{50, 52, 51, 90, 50, 53, 51, 88})         // base ~50, spikes
 	legB := computeSBDStats([]float64{48, 50, 49, 86, 49, 51, 50, 85})         // same signature, shifted
@@ -140,10 +135,8 @@ func TestPickBottleneckDemotions_SkipsStandbyAndSingletons(t *testing.T) {
 	assert.Empty(t, pickBottleneckDemotions(legs))
 }
 
-// TestRebuildWeightsCollapsesBottleneckGroup verifies rebuildWeights treats a
-// shared-bottleneck group as ONE unit of capacity: the group's representative
-// carries the aggregate throughput and the redundant member gets zero send weight,
-// so a 2-leg group does not out-weight an independent leg.
+// TestRebuildWeightsCollapsesBottleneckGroup checks that a group counts as one unit of
+// capacity, with all weight on its representative.
 func TestRebuildWeightsCollapsesBottleneckGroup(t *testing.T) {
 	m := newBareMux(false)
 	m.tpSelector.SetMode(WeightModeCapacity)

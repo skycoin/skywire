@@ -117,12 +117,8 @@ func (e Error) Wrap(err error) Error {
 	return e
 }
 
-// Is reports whether target is the same dmsg error, comparing the code
-// alone. Without it, wrapping (Error.Wrap, used by dialLadderErr to carry
-// the per-attempt cause behind a 202) would defeat every
-// errors.Is(err, dmsg.ErrX) check in the tree: Error is a comparable
-// struct, so the default equality also compares the wrapped `nxt` and a
-// wrapped error would no longer match its own sentinel.
+// Is compares only the code, so a wrapped dmsg error still matches its sentinel with
+// errors.Is.
 func (e Error) Is(target error) bool {
 	t, ok := target.(Error)
 	return ok && e.code == t.code

@@ -1,9 +1,7 @@
 // Package router pkg/router/sbd_per_sack_test.go c2-net-routing
 //
-// Coverage for the two halves of the mux-compose-T2xL2 finding: shared-bottleneck
-// detection folding a delay sample per SACK (so a verdict lands in seconds, not
-// the ~110s the 30s liveness pong needs to clear sbdMinSamplesDefault), and RACK judging
-// a frame by the delay of the leg it actually rode.
+// Tests per-SACK shared-bottleneck delay sampling and RACK judging a frame by its own leg's
+// delay.
 package router
 
 import (
@@ -16,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// sbdSACKRig is a two-leg group whose mux feeds its per-SACK delay samples into
-// the SBD windows, with the fold rate limiter effectively off (see sbdSACK) so a
-// test can deliver its samples without wall-clock sleeps.
+// sbdSACKRig is a two-leg group feeding per-SACK samples into SBD with the rate limiter
+// off.
 func sbdSACKRig(t *testing.T) (*RouteGroup, []uuid.UUID) {
 	t.Helper()
 	rg, mts, _ := createMuxRouteGroup(t, 2)
@@ -31,21 +28,8 @@ func sbdSACKRig(t *testing.T) (*RouteGroup, []uuid.UUID) {
 	return rg, []uuid.UUID{mts[0].Entry.ID, mts[1].Entry.ID}
 }
 
-// sbdSACK delivers one per-SACK delay sample (ms) down the real path —
-// recordAckDelayTp, its rate limiter, the onLegDelaySample hook — and guarantees
-// the fold.
-//
-// The limiter compares time.Now().UnixNano() deltas against SBDSampleInterval,
-// and a rig that wants every sample folded asks for an interval of 1 ns. That is
-// only ever true where the clock ticks finer than one loop iteration: Go reads
-// wall time on Windows from KUSER_SHARED_DATA at the timer-interrupt period
-// (~0.5-15.6 ms) and on darwin at ~1 us, so consecutive calls read the SAME
-// nanosecond, the delta is 0, and every sample after the first is dropped —
-// n stayed at 1, below sbd.min_samples, and the detector had nothing to rule on.
-// That is what made these cases fail on the windows and darwin lanes and pass on
-// linux. Clearing the fold stamp is the deterministic form of "the limiter is
-// off for this rig"; TestSBDSampleIntervalRateLimitsFolds still covers the
-// limiter itself, at its real interval.
+// sbdSACK delivers one delay sample (ms) and clears the fold stamp, since coarse clocks on
+// Windows and macOS drop it.
 func sbdSACK(rg *RouteGroup, tpID uuid.UUID, ms float64) {
 	rg.mux.ackDelayByTpMu.Lock()
 	rg.mux.sbdFoldNano = nil
@@ -53,16 +37,13 @@ func sbdSACK(rg *RouteGroup, tpID uuid.UUID, ms float64) {
 	rg.mux.recordAckDelayTp(tpID, time.Duration(ms*float64(time.Millisecond)))
 }
 
-// TestSBDRulesWithinAFewSACKs: two legs behind ONE uplink show the same
-// delay-variation signature in their SACK feedback, so the detector groups them
-// and parks the redundant one after a handful of SACKs — the same park reason as
-// the pong-fed path, reached in samples rather than in minutes.
+// TestSBDRulesWithinAFewSACKs checks two legs behind one uplink are grouped after a few
+// SACKs.
 func TestSBDRulesWithinAFewSACKs(t *testing.T) {
 	rg, ids := sbdSACKRig(t)
 
-	// Correlated: both legs queue behind the same buffer, so both oscillate
-	// between the same base and spike levels (different base delays on purpose —
-	// the CV test is scale-invariant, which is the point of RFC 8382's statistics).
+	// Correlated legs with different base delays, since the RFC 8382 statistics are
+	// scale-invariant.
 	leg0 := []float64{50, 62, 50, 62, 50, 62, 50, 62}
 	leg1 := []float64{80, 99, 80, 99, 80, 99, 80, 99}
 	sacks := 0
@@ -79,9 +60,7 @@ func TestSBDRulesWithinAFewSACKs(t *testing.T) {
 	require.Equal(t, 1, countEvents(rg, MuxEventLegParked), "the park must emit the same single leg_parked event")
 }
 
-// TestSBDDoesNotParkUncorrelatedLegs: two legs whose delay series have unrelated
-// shapes are NOT merged, so neither is parked — the conservative half of the rule
-// (never collapse a leg's capacity on a guess) survives the faster cadence.
+// TestSBDDoesNotParkUncorrelatedLegs checks unrelated delay series are not merged.
 func TestSBDDoesNotParkUncorrelatedLegs(t *testing.T) {
 	rg, ids := sbdSACKRig(t)
 
@@ -100,9 +79,7 @@ func TestSBDDoesNotParkUncorrelatedLegs(t *testing.T) {
 	require.Zero(t, countEvents(rg, MuxEventLegParked))
 }
 
-// TestSBDSampleIntervalRateLimitsFolds: a SACK burst must not overwrite a leg's
-// whole window with one queue state, so at the default interval only the first
-// of a back-to-back run is folded.
+// TestSBDSampleIntervalRateLimitsFolds checks a SACK burst folds only one sample per leg.
 func TestSBDSampleIntervalRateLimitsFolds(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 2)
 	rg.mux.onLegDelaySample = rg.foldLegDelaySample
@@ -118,9 +95,7 @@ func TestSBDSampleIntervalRateLimitsFolds(t *testing.T) {
 	require.Equal(t, 1, n, "a burst inside one SBDSampleInterval folds exactly one sample")
 }
 
-// TestSBDMinSamplesKnob: the sample floor is a live knob, and raising it past
-// what the legs have collected withholds the verdict (its today-default is the
-// constant the package compiled with).
+// TestSBDMinSamplesKnob checks raising the live sample floor withholds the verdict.
 func TestSBDMinSamplesKnob(t *testing.T) {
 	require.Equal(t, sbdMinSamplesDefault, SBDMinSamples())
 	prev := SBDMinSamples()
@@ -134,12 +109,8 @@ func TestSBDMinSamplesKnob(t *testing.T) {
 	require.False(t, SetSBDSampleInterval(0), "non-positive is refused")
 }
 
-// TestRackDoesNotJudgeSlowLegByFastLegDelay is the B regression: on the measured
-// composition the two pinned legs left over near first hops, so tp.GetLatency and
-// the ecfRttMs built on it read ~the fast leg for BOTH, and a leg whose ROUTE
-// measures 410 ms had its in-flight frames declared lost at 151 ms × 1.25. The
-// end-to-end pong latency is now the leg's own delay basis, so its frames wait
-// for its own delay and only the fast leg's hole is retransmitted.
+// TestRackDoesNotJudgeSlowLegByFastLegDelay checks a near first hop does not hide a slow
+// route's end-to-end delay.
 func TestRackDoesNotJudgeSlowLegByFastLegDelay(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("sbd-test")
 	m := newRouteMux(log, true)
@@ -167,9 +138,8 @@ func TestRackDoesNotJudgeSlowLegByFastLegDelay(t *testing.T) {
 	require.Equal(t, []uint32{8}, got, "only the fast leg's hole is overdue; the 410 ms leg's frame is in ordinary flight")
 }
 
-// TestLegLatencyByTpUsesEndToEnd: the proactive HoL path's per-leg overdueness
-// gate reads the same end-to-end basis, so a frame on a slow-routed leg is not
-// nudged onto the fastest leg one near-hop RTT into its ordinary flight.
+// TestLegLatencyByTpUsesEndToEnd checks the proactive HoL gate uses the same end-to-end
+// basis.
 func TestLegLatencyByTpUsesEndToEnd(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 2)
 	mts[0].SetLatency(20)
@@ -192,13 +162,8 @@ func legDelaySamples(rb *retxBuffer, lastContig uint32, words []uint64) map[uuid
 	return got
 }
 
-// TestSACKSamplesOnlyNewlyAckedFramesPerLeg is the sampling defect itself. A SACK
-// purges everything below its contiguous frontier, and the frames behind a stall
-// come out in one batch whose ages are all ~the age of the STALL — one number, on
-// both legs. Sampling that batch per leg fed the detector two views of the group's
-// own head-of-line coupling, which correlates whatever the network is doing (the
-// rig measured the detector 0-for-8 on it). Only the frame whose arrival moved the
-// frontier, and the bits the bitmap newly reports, are per-leg samples now.
+// TestSACKSamplesOnlyNewlyAckedFramesPerLeg checks frames purged behind a stall are not
+// per-leg samples.
 func TestSACKSamplesOnlyNewlyAckedFramesPerLeg(t *testing.T) {
 	rb := newRetxBuffer(64)
 	legA, legB := uuid.New(), uuid.New()
@@ -240,10 +205,8 @@ func TestSACKSamplesOnlyNewlyAckedFramesPerLeg(t *testing.T) {
 	require.InDelta(t, 320, got2[legB][0], 50)
 }
 
-// TestIndependentLegSeriesAreNotRuledShared is the consequence: fed two
-// INDEPENDENT round-trip series the detector leaves the legs alone, and fed the
-// SAME series (which is what the frontier-batch sampling manufactured) it rules
-// them one pipe. The old sampling could only ever produce the second case.
+// TestIndependentLegSeriesAreNotRuledShared checks independent series stay apart and equal
+// ones are grouped.
 func TestIndependentLegSeriesAreNotRuledShared(t *testing.T) {
 	independent := func(t *testing.T) *RouteGroup {
 		t.Helper()

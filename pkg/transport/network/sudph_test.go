@@ -1,8 +1,5 @@
-// Package network pkg/transport/network/sudph_test.go unit tests for the non-network slices of
-// the SUDPH client — Start/listen/serve guards and cleanup, the Dial/dial
-// availability guards, dialWithTimeout context handling, and Close. These
-// deliberately avoid real UDP hole-punching / kcp traffic, which is
-// integration territory.
+// Package network unit tests for the SUDPH client's guards, cleanup, timeouts and Close,
+// without real hole-punching.
 package network
 
 import (

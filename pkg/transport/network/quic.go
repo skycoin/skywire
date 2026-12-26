@@ -1,13 +1,7 @@
 // Package network pkg/transport/network/quic.go c2-net-transport
-// transport. Mirrors the sudph/stcpr structure (AR-resolved, UDP-based)
-// but rides quic-go instead of KCP: the connection is secured by the
-// skywire-PK-bound TLS identity (quic_identity.go, option A), one QUIC
-// stream carries one skywire transport, and the existing handshake +
-// noise layers run over the stream exactly as for the other types.
 //
-// QUIC gives reliable streams AND RFC 9221 unreliable datagrams over one
-// connection — the stream half is wired here; the datagram half (which
-// makes faithful-UDP wire-real) is the follow-on tp.WriteDatagram path.
+// QUIC transport over quic-go with a skywire-PK-bound TLS identity. One stream is one
+// transport, and handshake and noise run over it.
 package network
 
 import (
@@ -43,20 +37,15 @@ const quicErrNoStream quic.ApplicationErrorCode = 1
 
 type quicClient struct {
 	*resolvedClient
-	// table statically pins peer PK → UDP address ("host:port"), the QUIC analog
-	// of stcp's pk_table (transport.quic_table). Dial consults it before the
-	// address resolver, so a configured peer dials with no AR lookup — exactly
-	// like the WS/WT clients. nil/empty = AR-only (the default).
+	// table pins peer PK to a UDP host:port (transport.quic_table), consulted before AR. Nil
+	// means AR only.
 	table stcp.PKTable
 	port  int
-	// sharedConn, when set, is the UDP socket QUIC listens over instead of
-	// binding its own — the QUIC demux conn of a unified transport_port socket
-	// (see udpDemux). nil = bind a dedicated socket (the default / per-type-port
-	// behavior). The master socket's lifecycle is owned by the demux, not here.
+	// sharedConn, if set, is the unified port's QUIC demux conn to listen on. The demux owns the
+	// socket's lifecycle.
 	sharedConn net.PacketConn
-	// mux, when set (unified transport_port + ephemeral quic_port), is the shared
-	// QUIC multiplexer squicr registers its skywire-quic-1 ALPN handler on, so it
-	// coexists with WebTransport on ONE quic.Transport over the master socket.
+	// mux, if set, is the shared QUIC mux on which squicr registers its ALPN beside
+	// WebTransport.
 	mux      *sharedQUICMux
 	udpConn  net.PacketConn
 	listener *quic.Listener
@@ -64,9 +53,8 @@ type quicClient struct {
 	qconf    *quic.Config
 }
 
-// makeQuicClient is the build-tagged QUIC constructor used by MakeClient. On
-// non-TinyGo it builds a real quicClient; the TinyGo build (quic_tinygo.go)
-// returns an unsupported error so the browser graph never pulls quic-go.
+// makeQuicClient is the build-tagged QUIC constructor. TinyGo returns unsupported, so
+// browsers never pull in quic-go.
 func makeQuicClient(resolved *resolvedClient, port int) (Client, error) { //nolint:unparam // error is for build-tag parity with the tinygo stub
 	return newQuic(resolved, port), nil
 }
@@ -77,9 +65,7 @@ func newQuic(resolved *resolvedClient, port int) Client {
 	return client
 }
 
-// tableAddr looks up a statically-configured UDP address for rPK. The table is
-// a nil interface when unconfigured (AR-only), so guard it — calling a method on
-// a nil interface would panic the visor (same guard as the WS client).
+// tableAddr looks up rPK's static address. Guard the nil table, or calling it panics.
 func (c *quicClient) tableAddr(rPK cipher.PubKey) (string, bool) {
 	if c.table == nil {
 		return "", false
@@ -87,11 +73,8 @@ func (c *quicClient) tableAddr(rPK cipher.PubKey) (string, bool) {
 	return c.table.Addr(rPK)
 }
 
-// quicStreamConn adapts a single QUIC stream (+ its connection) to net.Conn.
-// quic.Stream provides Read/Write/Close/deadlines but not Local/RemoteAddr;
-// those come from the connection. Close tears down the whole QUIC connection
-// (and the per-dial UDP socket on the dial side) — one transport == one
-// connection in this v1 (stream multiplexing is a later optimization).
+// quicStreamConn adapts a QUIC stream and its connection to net.Conn. Close tears down the
+// whole connection, one per transport.
 type quicStreamConn struct {
 	*quic.Stream
 	conn    *quic.Conn
@@ -101,12 +84,8 @@ type quicStreamConn struct {
 func (c *quicStreamConn) LocalAddr() net.Addr  { return c.conn.LocalAddr() }
 func (c *quicStreamConn) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
 
-// WriteDatagram / ReadDatagram expose the QUIC connection's RFC 9221
-// unreliable datagram channel, making *quicStreamConn a DatagramConn. The
-// router sends faithful-UDP DatagramPackets over this channel (no head-of-line
-// blocking, genuine loss tolerance) instead of the reliable stream. These run
-// on the raw QUIC connection — below the noise stream wrapper — so the
-// transport layer captures the capability before wrapping (see transport.encrypt).
+// WriteDatagram and ReadDatagram make quicStreamConn a DatagramConn (RFC 9221). The channel
+// is below noise, so it is captured before wrapping.
 func (c *quicStreamConn) WriteDatagram(b []byte) error {
 	return c.conn.SendDatagram(b)
 }
@@ -118,11 +97,8 @@ func (c *quicStreamConn) ReadDatagram(ctx context.Context) ([]byte, error) {
 // compile-time assertion that *quicStreamConn provides the native datagram channel.
 var _ DatagramConn = (*quicStreamConn)(nil)
 
-// rawConnDetails contributes the squicr-specific connection metadata —
-// the remote peer's TLS certificate fingerprint (the skywire-PK-bound
-// QUIC identity) and the negotiated ALPN — to a ConnDetails. Called by
-// transport.ConnDetails via the pre-noise rawConn (this concrete type).
-// Reads only public certificate bytes; no secret is exposed.
+// rawConnDetails adds the peer's TLS cert fingerprint and ALPN to ConnDetails. Only public
+// data is read.
 func (c *quicStreamConn) rawConnDetails(d *ConnDetails) {
 	if c.conn == nil {
 		return
@@ -151,10 +127,8 @@ func (c *quicStreamConn) Close() error {
 	return err
 }
 
-// quicListener adapts a *quic.Listener to net.Listener. Each accepted QUIC
-// connection yields one bidirectional stream = one skywire transport. Stream
-// acceptance runs per-connection in a goroutine so a peer that connects but
-// never opens a stream can't stall the accept loop.
+// quicListener adapts a *quic.Listener to net.Listener. Streams are accepted per connection,
+// so a silent peer cannot stall the accept loop.
 type quicListener struct {
 	lis   *quic.Listener
 	conns chan net.Conn
@@ -166,9 +140,8 @@ type quicListener struct {
 	log      *logging.Logger
 }
 
-// maxPendingQUICConns caps the accepted QUIC conns waiting for their stream
-// or for Accept. Past it the loop stops accepting and quic-go's own accept
-// queue refuses further handshakes.
+// maxPendingQUICConns caps conns waiting for a stream or Accept. Past it quic-go's queue
+// refuses handshakes.
 const maxPendingQUICConns = 64
 
 func newQuicListener(lis *quic.Listener, log *logging.Logger) *quicListener {
@@ -252,9 +225,7 @@ func (c *quicClient) Dial(ctx context.Context, rPK cipher.PubKey, rPort uint16) 
 		return nil, io.ErrClosedPipe
 	}
 	c.log.Debugf("Dialing PK %v over QUIC", rPK)
-	// Endpoint resolution order: static PK table first (a manually-configured
-	// peer — the QUIC analog of stcp's pk_table), then the address resolver.
-	// Mirrors the WS/WT clients; a nil/empty table just falls through to the AR.
+	// Resolve from the static PK table first, then AR.
 	var conn net.Conn
 	var err error
 	if addr, ok := c.tableAddr(rPK); ok {
@@ -282,10 +253,8 @@ func (c *quicClient) dial(ctx context.Context, addr string, rPK cipher.PubKey) (
 		return nil, fmt.Errorf("resolve udp addr %q: %w", addr, err)
 	}
 	c.announceDial(types.QUIC, udpAddr.String())
-	// Dial from a fresh ephemeral UDP socket. (Reusing the listen socket
-	// for both roles needs quic.Transport routing — a later optimization;
-	// ephemeral dial sockets work for publicly-reachable peers, which is the
-	// v1 target. NAT hole-punching is a follow-up.)
+	// Dial from a fresh ephemeral UDP socket. It works for public peers, with no hole punching
+	// yet.
 	dialUDP, err := c.socks().ListenPacket("udp", "0.0.0.0:0")
 	if err != nil {
 		return nil, fmt.Errorf("bind quic dial socket: %w", err)
@@ -339,11 +308,8 @@ func (c *quicClient) serve() {
 	c.acceptTransports(lis)
 }
 
-// listenShared registers squicr's skywire-quic-1 ALPN handler on the shared QUIC
-// multiplexer (which owns the single quic.Transport on the master socket) and
-// returns a chan-backed listener fed by accepted squicr connections. WT shares
-// the same socket via its own "h3" ALPN registration. The advertised/registered
-// AR port is the master socket's port (= transport_port).
+// listenShared registers squicr's ALPN on the shared mux and returns a chan-backed listener.
+// The AR port is transport_port.
 func (c *quicClient) listenShared() (net.Listener, error) {
 	addr := c.sharedConn.LocalAddr()
 	// Leave c.udpConn nil: the master socket + quic.Transport are owned by the
@@ -379,9 +345,7 @@ func (c *quicClient) listen() (net.Listener, error) {
 	}
 	var udpConn net.PacketConn
 	if c.sharedConn != nil {
-		// Unified transport port: listen over the shared socket's QUIC demux conn.
-		// quic.Listen does not own the PacketConn, so the master socket lifecycle
-		// stays with the demux.
+		// Listen on the shared demux conn, whose lifecycle stays with the demux.
 		udpConn = c.sharedConn
 	} else {
 		var err error
@@ -408,9 +372,8 @@ func (c *quicClient) listen() (net.Listener, error) {
 	}
 	c.log.Debugf("Successfully bound quic to UDP port %s", localPort)
 
-	// Register the QUIC UDP port with the address resolver (best-effort,
-	// retrying — mirrors STCPR). Without AR, dialing-by-PK can't resolve us,
-	// but we still listen so direct-address dials / tests work.
+	// Register with AR in the background with retries. We listen even without it, for
+	// direct-address dials.
 	go c.bindAndReRegister(localPort)
 
 	return newQuicListener(qlis, c.log), nil

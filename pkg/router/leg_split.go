@@ -1,25 +1,7 @@
 // Package router pkg/router/leg_split.go c2-net-routing
 //
-// Leg SPLIT — the reverse of leg re-home (leg_rehome.go).
-//
-// Re-home moves a whole standby CHAIN into an active group as one more
-// packet-level mux leg. A split moves it back out: the leg leaves the group and
-// becomes a standalone STANDBY route group again, with its own ports and its
-// own consume rule at each edge, keeping the same transport and the same
-// reserved route IDs at every hop. Nothing is dialed, nothing is closed.
-//
-// It is the same rewrite in the other direction — one consume rule per edge
-// re-pointed at a different descriptor — so it rides the SAME packet type with
-// one more flag, routing.LegRehomeSplit, and the same capability bit
-// (routing.CapLegRehome). An exit that never negotiated it simply never acks,
-// and the caller falls back to retiring the leg (closeReleasedLeg).
-//
-// Why it matters: a route has to be able to change from stream level to packet
-// level and back trivially. Before this, the pool arbiter's release
-// (pool_arbiter.go releaseLegByTransport) CLOSED a leg it had taken from the
-// standby pool, so every load episode cost the app a fresh setup dial to refill
-// the pool. A split returns the chain to the pool intact, ready to be taken
-// again by re-home.
+// Leg split, the reverse of re-home, turns a mux leg back into a standby group without
+// dialing (routing.LegRehomeSplit, CapLegRehome), so the pool keeps the chain.
 package router
 
 import (
@@ -35,23 +17,16 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// ErrSplitUnsupported is returned when a leg cannot be split back out in
-// place: the peer did not negotiate CapLegRehome, the group has no mux, or the
-// group is not registered with a router that can hold the new standby group.
-// The caller's fallback is to retire the leg (closeReleasedLeg).
+// ErrSplitUnsupported means no CapLegRehome, no mux or no registering router. The caller
+// then retires the leg (closeReleasedLeg).
 var ErrSplitUnsupported = fmt.Errorf("%w: leg split unavailable", ErrRehomeUnsupported)
 
-// splitPortFirst is the bottom of the local port range a split-out standby
-// group is given. It is not a tunable: the range only has to avoid the
-// well-known app ports below it and be wide enough that a random pick collides
-// rarely, and every collision is retried against the router's own descriptor
-// map anyway (see splitGroupPort).
+// splitPortFirst is the bottom of the local port range for split-out groups, above app ports.
+// Collisions are retried in splitGroupPort.
 const splitPortFirst = 16384
 
-// legSplitHost is the half of the router a split needs on top of
-// legRehomeHost: a free local port for the group that is about to appear, and
-// the registration that makes it visible to the edge dispatch and to the pool
-// arbiter. A route group whose host does not implement it cannot split.
+// legSplitHost is what a split needs beyond legRehomeHost, a free local port and
+// registration. Without it a group cannot split.
 type legSplitHost interface {
 	// splitGroupPort reserves a local port no live group of this router is
 	// using with the same peer.
@@ -81,9 +56,8 @@ func (r *router) splitGroupPort(base routing.RouteDescriptor) (routing.Port, err
 	return 0, errors.New("no free local port for the split-out standby group")
 }
 
-// registerSplitGroup implements legSplitHost. The group is published unwrapped:
-// its chain is already established and it carries no application stream — it is
-// a chain the pool arbiter may take again, not a tunnel an app can dial.
+// registerSplitGroup publishes the group unwrapped, since it carries no app stream and is
+// not a dialable tunnel.
 func (r *router) registerSplitGroup(rg *RouteGroup) error {
 	if rg == nil {
 		return errors.New("no group to register")
@@ -109,12 +83,8 @@ func randomSplitPort() (routing.Port, error) {
 	return routing.Port(splitPortFirst + binary.BigEndian.Uint16(b[:])%(65535-splitPortFirst)), nil
 }
 
-// splitLeg is the initiator sequence: the leg on transport id leaves this group and
-// becomes a standalone standby group of the same app and the same peer.
-//
-// On any refusal — an unsupported peer, no ack, a host that cannot register the
-// new group — the leg is left exactly where it was and an error is returned;
-// the caller then retires the leg (closeReleasedLeg).
+// splitLeg is the initiator sequence turning the leg on id into a standby group. On any
+// refusal the leg stays and the caller retires it.
 func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error) {
 	if rg.mux == nil || !rg.mux.legRehomeEnabled {
 		return nil, ErrSplitUnsupported
@@ -146,10 +116,7 @@ func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error)
 		return nil, err
 	}
 
-	// Quiesce the leg before the exit is told: the scheduler must stop striping
-	// onto a chain whose consume rule is about to name another group. The
-	// release path this serves closed the transport outright, so anything still
-	// in flight is no worse off than it was.
+	// Stop striping onto the leg before telling the exit.
 	rg.setLegStandbyByID(id, true)
 
 	nonce, err := newRehomeNonce()
@@ -159,9 +126,7 @@ func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error)
 	}
 	wait := legAckExpect(nonce)
 
-	// IN-BAND, like the re-home request: a mux control frame inside a
-	// DataPacket, so a relay that never learned the LegRehomePacket type still
-	// forwards it.
+	// In-band like re-home, so relays that do not know LegRehomePacket still forward it.
 	chain := &rehomeLeg{fwd: fwd, tp: tp}
 	if err := rg.writeLegControl(chain, nonce, port, rg.desc.DstPort(), routing.LegRehomeSplit, legControlInBand); err != nil {
 		wait.cancel()
@@ -178,18 +143,15 @@ func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error)
 	if !answered {
 		rg.setLegStandbyByID(id, false)
 		globalMuxCounters.legSplitsFailed.Add(1)
-		// Same as the re-home timeout: name the FAR end the request was
-		// addressed to and the first hop it left on, so a silent split can be
-		// placed on a chain rather than on this visor.
+		// Name the far end and first hop, to place a silent split on a chain.
 		far := rg.farEndPK()
 		rg.logger.WithField("tp_id", tp.Entry.ID).
 			WithField("far_end", far.String()).
 			WithField("first_hop", tp.Remote().String()).
 			WithField("direct", tp.Remote() == far).
 			WithField("route_id", fwd.NextRouteID()).
-			// Info, not Debug: this is the line that names WHICH chain went
-			// unanswered, and it is what the shape converger's backoff and the
-			// arbiter's leg_release interval are each pacing — never per tick.
+			// Info, not Debug, since it names which chain went unanswered. Retries are paced, never per
+			// tick.
 			Infof("Split: no ack within %s; compare leg_controls_inband_received at the far end", legRehomeAckTimeout())
 		return nil, fmt.Errorf("%w: no split ack from %s (first hop %s) within %s; the leg is left where it was",
 			ErrRehomeNoAck, far, tp.Remote(), legRehomeAckTimeout())
@@ -226,10 +188,8 @@ func (rg *RouteGroup) splitFinish(host legSplitHost, id uuid.UUID, port routing.
 	return ns, nil
 }
 
-// adoptSplitLeg detaches the leg on transport id and hands it to a new standby
-// group on port, rolling the leg back into this group if the hand-off itself
-// fails. Shared by both edges: the exit runs exactly this once it has agreed
-// to the split.
+// adoptSplitLeg moves the leg on id to a new standby group on port, rolling back on failure.
+// Both edges use it.
 func (rg *RouteGroup) adoptSplitLeg(id uuid.UUID, srcPort, dstPort routing.Port, reason string) (*RouteGroup, error) {
 	leg, err := rg.detachLegForRehome(id, reason)
 	if err != nil {
@@ -250,13 +210,8 @@ func (rg *RouteGroup) adoptSplitLeg(id uuid.UUID, srcPort, dstPort routing.Port,
 	return ns, nil
 }
 
-// newSplitGroup builds the standalone standby group a split leg becomes: the
-// same app, the same peer, a fresh local port.
-//
-// The group never handshakes — its chain is already live — so the negotiation
-// that normally builds the mux (route_group.go) cannot run for it, and the
-// shape is inherited from the group it came out of instead. Both edges inherit
-// from their own copy of that same group, so the two ends still agree.
+// newSplitGroup builds the standby group a split leg becomes. It never handshakes, so it
+// inherits the mux shape from its parent on both edges.
 func (rg *RouteGroup) newSplitGroup(srcPort, dstPort routing.Port) *RouteGroup {
 	desc := routing.NewRouteDescriptor(rg.desc.SrcPK(), rg.desc.DstPK(), srcPort, dstPort)
 	ns := NewRouteGroup(rg.cfg, rg.rt, desc, nil)
@@ -266,9 +221,7 @@ func (rg *RouteGroup) newSplitGroup(srcPort, dstPort routing.Port) *RouteGroup {
 	ns.rehomeHost = rg.rehomeHost
 	ns.SetAppName(rg.AppName())
 	ns.legReserve = true
-	// A chain handed back to the pool is a STANDBY tunnel whatever the group it
-	// left was doing; on the accept side the role is empty and stays empty
-	// (SetTunnelRole ignores the empty role).
+	// A chain returned to the pool is a standby tunnel. An empty accept-side role stays empty.
 	if rg.TunnelRole() == tunnelRoleActive {
 		ns.SetTunnelRole(tunnelRoleStandby)
 	} else {
@@ -289,10 +242,8 @@ func (rg *RouteGroup) newSplitGroup(srcPort, dstPort routing.Port) *RouteGroup {
 	return ns
 }
 
-// acceptSplit is the exit half of a split: the request arrived on THIS group's
-// chain and names the ports the initiator has picked for the chain's new,
-// standalone group. Mirrors acceptRehome, and like it never errors — a split
-// that cannot be carried out is refused, and both ends keep what they have.
+// acceptSplit is the exit half of a split. Like acceptRehome it never errors, and a failed
+// split is refused.
 func (rg *RouteGroup) acceptSplit(routeID routing.RouteID, nonce uint64, srcPort, dstPort routing.Port,
 	dialect legControlDialect) {
 	globalMuxCounters.legSplitsReceived.Add(1)
@@ -324,18 +275,15 @@ func (rg *RouteGroup) acceptSplit(routeID routing.RouteID, nonce uint64, srcPort
 		}
 		return
 	}
-	// The chain now belongs to ns here, so the ack rides ITS leg — but it is
-	// sealed by THIS group, because the initiator has not moved its own end
-	// yet: when the ack lands there the chain is still this group's, and that
-	// is whose per-frame key opens it.
+	// The ack rides the new group's leg but is sealed by this group, since the initiator has not
+	// moved its end yet.
 	rg.replyRehomeOn(ns.firstLeg(), nonce, srcPort, dstPort,
 		routing.LegRehomeAck|routing.LegRehomeSplit, dialect)
 	rg.logger.Infof("Split the leg on %s out of :%d into standby group :%d (peer :%d)", id, rg.desc.DstPort(), ns.desc.SrcPort(), ns.desc.DstPort())
 }
 
-// splitAllowed reports whether this group may give a chain up: the mux must
-// have negotiated the capability, the host must be able to register the group
-// the chain becomes, and no group may already hold the mirrored descriptor.
+// splitAllowed checks the mux negotiated the capability, the host can register the group and
+// the mirrored descriptor is free.
 func (rg *RouteGroup) splitAllowed(srcPort, dstPort routing.Port) error {
 	if rg.mux == nil || !rg.mux.legRehomeEnabled {
 		return ErrSplitUnsupported

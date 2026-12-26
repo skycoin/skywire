@@ -5,15 +5,8 @@ import (
 	"context"
 )
 
-// quicConn / quicStream abstract the quic-go connection + stream that the
-// session core uses, so the concrete *quic.Conn / *quic.Stream — and all of
-// quic-go, which does NOT compile under TinyGo (it needs
-// crypto/tls.QUICEncryptionLevel) — live only in quic_native.go (//go:build
-// !tinygo). The core holds these interface types in SessionManager.quic and
-// Stream.qStr; under TinyGo those fields are always nil, every
-// `case sm.quic != nil` branch is dead, and a TinyGo dmsg client simply has no
-// QUIC transport (the dial falls back to TCP/WS). See
-// docs/design/tinygo-dmsg-client.md.
+// quicConn and quicStream hide quic-go, which TinyGo cannot compile. Under TinyGo these
+// fields are nil and dials fall back to TCP or WS.
 
 // quicConn is the subset of *quic.Conn the dmsg session core depends on.
 type quicConn interface {

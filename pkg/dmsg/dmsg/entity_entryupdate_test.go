@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestEntryUpdateSemSerializes covers the mutual exclusion that keeps two
-// concurrent publishes from interleaving their GET/PUT and having one rejected
-// 422 "not old + 1" (#4086).
+// TestEntryUpdateSemSerializes checks that two publishes cannot interleave GET and PUT, which
+// gets one rejected with 422 (#4086).
 func TestEntryUpdateSemSerializes(t *testing.T) {
 	sem := make(chan struct{}, 1)
 	sem <- struct{}{} // held by a publisher in flight
@@ -32,11 +31,8 @@ func TestEntryUpdateSemSerializes(t *testing.T) {
 	}
 }
 
-// TestEntryUpdateSemHonoursContext is the property that distinguishes this from
-// a sync.Mutex. #3157/#3168 wedged services precisely because mutex acquisition
-// ignores context: one stuck PUT held the lock and every other caller blocked
-// forever, their own per-attempt timeouts useless. A caller here must give up
-// when its context expires and retry on the next tick instead.
+// TestEntryUpdateSemHonoursContext checks that a waiter gives up when its context expires,
+// unlike a mutex (#3157, #3168).
 func TestEntryUpdateSemHonoursContext(t *testing.T) {
 	sem := make(chan struct{}, 1)
 	sem <- struct{}{} // a stuck publisher never releases
@@ -56,9 +52,8 @@ func TestEntryUpdateSemHonoursContext(t *testing.T) {
 	require.Less(t, time.Since(start), time.Second, "caller should give up with its context, not block")
 }
 
-// TestEntryUpdateSemInitialised guards the nil-channel case: a send on a nil
-// channel blocks forever, so init must create the semaphore and the acquire
-// site must tolerate a zero-value EntityCommon.
+// TestEntryUpdateSemInitialised checks init creates the semaphore, since sending on a nil
+// channel blocks forever.
 func TestEntryUpdateSemInitialised(t *testing.T) {
 	var c EntityCommon
 	require.Nil(t, c.entryUpdateSem, "zero value has no semaphore; acquire site must nil-check")

@@ -1,11 +1,7 @@
 // Package preset pkg/router/policy/preset/tick.go c2-net-routing
-// carries the stateful on_tick controllers for the adaptive
-// presets. In the wasm bundle these controllers keep their state
-// in package globals (one module instance per policy load); here
-// the same state lives on an Engine value so the native path gets
-// one independent controller per evaluator instance. A single
-// package-global Engine in the bundle shim reproduces the bundle's
-// original global-state behavior exactly.
+//
+// Stateful on_tick controllers for the adaptive presets, with state on an Engine value, so
+// each instance is independent.
 package preset
 
 import (
@@ -15,14 +11,8 @@ import (
 	"sync/atomic"
 )
 
-// Engine holds the per-transport_id smoothing state and probe/AIMD
-// bookkeeping the adaptive tick controllers accumulate across
-// ticks. Construct with New; each Engine is independent, so one
-// route group's controller state never smears onto another's.
-//
-// Engine is NOT safe for concurrent use — the router serializes
-// on_tick per route group, mirroring the single-threaded wazero
-// module the bundle compiles to.
+// Engine holds the smoothing and probe state of one route group's controllers. Not safe for
+// concurrent use, since the router serializes on_tick.
 type Engine struct {
 	// latency-adaptive
 	latAdaptEWMA map[string]float64
@@ -55,14 +45,8 @@ type Engine struct {
 	adaptSeeded         bool
 	adaptIdleCount      int
 	adaptTarget         int
-	// forward (upload / SentBytes) sizing — the exact mirror of the reverse
-	// (RecvBytes) machine above, driven by SentBytes deltas. adaptFwdTarget is
-	// the forward active width (seeded to adaptFwdActive); an upload-heavy flow
-	// widens it under sustained SENT saturation and collapses it back when the
-	// upload goes idle, using the SAME EWMA/peak/hysteresis/cooldown constants
-	// as the reverse side. When SentBytes never advances the whole forward
-	// machine stays dormant (adaptFwdSeeded never trips), so a download-only or
-	// idle flow behaves byte-identically to the reverse-only controller.
+	// Forward sizing from SentBytes, the mirror of the reverse machine. It stays dormant while
+	// SentBytes never advances.
 	adaptPrevSent          map[string]uint64
 	adaptFwdThroughputEWMA float64
 	adaptFwdPeak           float64
@@ -91,16 +75,8 @@ type Engine struct {
 	coupledCooldown        int                // ticks held steady after a grow/shed (anti-churn)
 }
 
-// New returns an Engine with initialized state maps and the
-// adaptive steady active target seeded to adaptRevActive (the reverse
-// active width decideAdaptive requests, minus its warm-standby reserve),
-// matching the bundle's package-global initializers.
-//
-// NOTE for the wasm bundle: call this at RUNTIME, not from a package-var
-// initializer (`var engine = preset.New()`). TinyGo's compile-time interp pass
-// partially evaluates such initializers and can leave the later map fields nil,
-// so the guest must construct its Engine lazily on first use (see the bundle's
-// engineOnce). The native path already constructs per route group at runtime.
+// New returns an initialized Engine. In the wasm bundle call it at runtime, since TinyGo's
+// interp pass can leave maps nil from a package-var initializer.
 func New() *Engine {
 	return &Engine{
 		latAdaptEWMA:    map[string]float64{},
@@ -132,10 +108,8 @@ func New() *Engine {
 	}
 }
 
-// OnTick dispatches to the named preset's tick controller. Presets
-// without tick logic (app-mux, the conditional presets, unknown)
-// return the zero RotationAction (no-op) — identical to the
-// bundle's on_tick default case.
+// OnTick dispatches to the preset's tick controller. Presets without one return a zero
+// action.
 func (e *Engine) OnTick(name string, legs []LegInfo) RotationAction {
 	switch name {
 	case "rotating-bw":
@@ -539,96 +513,16 @@ func (e *Engine) tickProbeAndPrune(legs []LegInfo) RotationAction {
 // --- adaptive (composite) ---
 
 const (
-	// adaptFwdActive is the STEADY lean forward (upstream / request) leg count: a
-	// single low-latency route, so an interactive / idle request path pays no mux
-	// head-of-line cost. Like the reverse side it is only a STEADY floor: the
-	// forward mux WIDENS under sustained UPLOAD (SentBytes) saturation — tickAdaptive
-	// grows adaptFwdTarget and emits AddForwardLeg (forward-only aux legs) — then
-	// collapses back to adaptFwdActive when the upload goes idle. adaptRevActive is
-	// the STEADY active reverse width — deliberately 1:
-	// an interactive / idle flow rides ONE good leg (leg 0) and is never
-	// scattered+reordered across high-variance legs. The reverse mux only WIDENS
-	// under sustained bulk load (tickAdaptive promotes warm spares), then shrinks
-	// back. adaptStandbyMax warm spares are established alongside and parked for
-	// instant promotion, so decideAdaptive requests a symmetric Mux =
-	// adaptRevActive + adaptStandbyMax (every leg full-duplex; forward-lean usage
-	// is a send-side decision), and adaptTarget seeds to adaptRevActive.
+	// adaptFwdActive is the steady forward leg count. It widens with AddForwardLeg under upload
+	// saturation and collapses when idle.
 	adaptFwdActive = 1
 	adaptAlpha     = 0.3
 	adaptPeakDecay = 0.98
-	// adaptStandbyMax is the warm-standby reserve the proactive park fills to.
-	// adaptStandbyMin is the HARD FLOOR load may NEVER drain below: under
-	// saturation the tick grows the active width with a FRESH leg rather than
-	// promoting the last warm spare, so at least adaptStandbyMin instant-promote
-	// legs are always parked and ready. This keeps warm standby a resilience
-	// reserve (covers an active-leg drop with zero re-establish dip) instead of
-	// load headroom that peak traffic empties to zero.
-	// adaptStandbyMax sizes the warm-standby pool to "ALL VIABLE routes", not an
-	// arbitrary number: the adaptive default pre-establishes a disjoint standby
-	// route on every existing transport that can reach the destination (a 2-hop
-	// leg src->I->dst reuses the ALREADY-UP src->I transport — no new first hop),
-	// so any of them can be promoted to carrying at a moment's notice for maximal
-	// resilience and instant, dip-free failover. This is a high SANITY CAP, not a
-	// target: establishMuxRoutes builds up to Mux (= adaptRevActive +
-	// adaptStandbyMax) best-effort and takes only as many as the topology's
-	// disjoint-intermediate set actually offers. The RSN-oracle transport-type
-	// ranking picks the best (stcpr/squicr) legs first and the health-gate keeps
-	// latency outliers OUT of the ACTIVE set.
-	//
-	// UNCAPPED 2026-08-26 (operator direction): establish the full disjoint
-	// standby pool the topology offers, not a tiny reserve — one warm-standby
-	// route on every intermediate that can reach the destination, so any can be
-	// promoted at a moment's notice. establishMuxRoutes builds up to Mux
-	// (= adaptRevActive + adaptStandbyMax) best-effort and self-limits to the
-	// disjoint-intermediate set the topology actually has; the RSN-oracle
-	// transport-type ranking picks stcpr/squicr first and the health-gate keeps
-	// latency outliers OUT of the ACTIVE set (adaptCap still caps active width).
-	//
-	// KNOWN RISKS to fix FORWARD as they're observed (MEASURED 2026-08-22 at 31):
-	//   (1) setup-node dial STORM — each standby leg is its own route-setup
-	//       handshake; at scale they fail "setup-node dial: context deadline
-	//       exceeded" and self-heal re-dials forever (the puzzle: the src->I
-	//       transport is UP, yet the route won't set up over it). Real fix =
-	//       pipeline/batch the cascade setup so N legs aren't N handshakes.
-	//   (2) wide-mux download STALL — a bulk transfer over a ~32-leg group timed
-	//       out instead of aggregating; the reorder/aggregation (reorder.go,
-	//       datagram_route_group.go) doesn't scale to many legs (#86 family).
-	// Both are being worked; the pool is uncapped deliberately to surface them.
-	//
-	// TRUE UNCAP 2026-08-26: raised 60 -> 512 so the standby pool is the full
-	// disjoint set the topology offers (a warm visor exposes ~480 disjoint
-	// intermediates to a busy exit), not an arbitrary ceiling. 512 sits above any
-	// realistic single-exit disjoint count, so the binding limit is the topology,
-	// discovered by the self-heal's no-progress backoff (route_group.go) — it
-	// fills to what actually establishes and stops, re-probing as new transports
-	// come online. Risk (1) above is contained two ways: establishMuxRoutes now
-	// caps its FOREGROUND initial dial (initialForegroundMux) so the dial returns
-	// fast on a lean mux, and the background self-heal fills the rest one leg at a
-	// time with the no-progress backoff — so uncapping the pool never becomes a
-	// dial storm at connect time.
-	//
-	// RUNTIME-TUNABLE 2026-08-29 (#4325): the pool size is no longer a compile-time
-	// constant but a runtime atomic (adaptStandbyMaxV, default 512) read via
-	// AdaptStandbyMax(), so an operator can retune the warm-standby reserve LIVE
-	// over the mux-control RPC (skywire cli proxy mux standby) or per policy via
-	// cli_overrides["adapt_standby_max"] — no rebuild. 512 stays the default.
+	// adaptStandbyMin is the warm spares load may never drain. The pool size above it,
+	// adaptStandbyMax, is runtime tunable and left large on purpose (#4325).
 	adaptStandbyMin = 1
-	// Health + anti-churn. A leg is a gross-outlier (kept OUT of the active mux,
-	// where the no-skip reorder buffer would head-of-line-stall on it) when its
-	// EWMA latency exceeds the absolute ceiling OR adaptOutlierMult x the active
-	// median. A signal must persist adaptHysteresis consecutive ticks before it
-	// reshapes the set, and adaptReshapeCooldown ticks of steadiness follow any
-	// reshape — so the active set does not add/drop/promote/park every tick
-	// (each reshape disrupts in-flight flows). adaptStallTicks catches a leg that
-	// is alive but passes no traffic while the group is loaded (a dead 0-byte
-	// leg) and evicts it too.
-	//
-	// The stall gate is throughput-graded, not just zero/non-zero: a leg whose
-	// EWMA recv-rate is below adaptThroughputOutlierFrac of the active-set MEDIAN
-	// recv-rate — a grossly-low-throughput leg, e.g. a webrtc data channel that
-	// carries a fraction of what the stcpr legs do — drags the no-skip reorder
-	// buffer exactly like a dead leg and is evicted the same way. Zero traffic is
-	// the frac=0 special case, so this strictly widens the old dead-leg gate.
+	// Health and anti-churn limits. A latency or low-throughput outlier must persist
+	// adaptHysteresis ticks, and a cooldown follows each reshape.
 	adaptLatCeilingMs          = 1500
 	adaptOutlierMult           = 3.0
 	adaptHysteresis            = 3
@@ -636,24 +530,8 @@ const (
 	adaptThroughputOutlierFrac = 0.25
 )
 
-// Runtime-tunable adaptive widths (see the const block above). Stored atomically
-// so an operator can retune the mux's active width LIVE over the mux-control RPC
-// (skywire cli proxy mux width / cap / standby) without a rebuild — the adaptive
-// engine reads them (via AdaptRevActive / AdaptCap / AdaptStandbyMax) every tick
-// on a per-route-group goroutine while the setter runs on the RPC goroutine.
-// Defaults: a floor of 2 active download legs (see init below), a
-// ceiling of 8 (reorder-safe active width), and a warm-standby reserve of 512
-// (held-warm, never reaped). These are DEFAULTS — all three are overridable at
-// runtime (the setters below, driven by the RPC) and per policy
-// (cli_overrides["adapt_cap"|"adapt_rev_active"|"adapt_standby_max"], applied via
-// ApplyOverrideTunables).
-//
-// These live in the preset package (compiled into BOTH the wasm bundle guest and
-// the native visor). The wasm guest runs in its OWN sandboxed linear memory, so a
-// host-side setter call never reaches it; the host instead stamps the current
-// values into the decide/tick input wire (see pkg/router/policy/wasm) and the
-// guest applies them here before dispatching — so the same three atomics govern
-// both paths and the RPC reaches a preset:* (wasm) visor too (#4325).
+// Adaptive widths, atomics since the RPC retunes them live. The wasm guest gets them through
+// the input wire (#4325).
 var (
 	adaptRevActiveV  atomic.Int64
 	adaptCapV        atomic.Int64
@@ -661,13 +539,8 @@ var (
 )
 
 func init() {
-	// Steady active-download floor of 2, not 1: a single active download leg
-	// over-subscribes the no-skip reorder frontier under sustained bulk load and
-	// wedges the transfer (measured live — 1-leg groups truncate at chunk0 and limp
-	// at ~57 KB/s while 2-leg groups run at multi-MB/s). Two legs give the frontier a
-	// second path to make progress on and keep a single leg-death from stranding the
-	// download on one over-subscribed leg. Still well within adaptCap (8) and FEC's
-	// R=2 erasure budget; the pool parks the rest warm.
+	// The download floor is 2, since one active leg over-subscribes the reorder frontier under
+	// bulk load and wedges the transfer.
 	adaptRevActiveV.Store(2)
 	adaptCapV.Store(8)
 	adaptStandbyMaxV.Store(512)
@@ -679,15 +552,10 @@ func AdaptRevActive() int { return int(adaptRevActiveV.Load()) }
 // AdaptCap returns the current hard ceiling on active mux width.
 func AdaptCap() int { return int(adaptCapV.Load()) }
 
-// AdaptStandbyMax returns the current warm-standby reserve pool size — the
-// number of full-duplex spare legs the adaptive default holds parked for
-// instant, dip-free promotion (decideAdaptive requests Mux = AdaptRevActive() +
-// AdaptStandbyMax()).
+// AdaptStandbyMax returns the warm standby pool size.
 func AdaptStandbyMax() int { return int(adaptStandbyMaxV.Load()) }
 
-// SetAdaptRevActive sets the steady active reverse width (the floor the engine
-// converges to when idle). Clamped to [1, AdaptCap()]. Takes effect on the next
-// tick of every adaptive route group.
+// SetAdaptRevActive sets the steady active reverse width, clamped to [1, AdaptCap()].
 func SetAdaptRevActive(n int) int {
 	if n < 1 {
 		n = 1
@@ -699,9 +567,8 @@ func SetAdaptRevActive(n int) int {
 	return n
 }
 
-// SetAdaptCap sets the hard ceiling on active mux width (the aggregation
-// ceiling). Clamped to [1, AdaptStandbyMax()]; pulls adaptRevActive down if it
-// would exceed the new cap. Takes effect on the next tick.
+// SetAdaptCap sets the active width ceiling, clamped to [1, AdaptStandbyMax()], pulling
+// adaptRevActive down if needed.
 func SetAdaptCap(n int) int {
 	if n < 1 {
 		n = 1
@@ -716,10 +583,8 @@ func SetAdaptCap(n int) int {
 	return n
 }
 
-// SetAdaptStandbyMax sets the warm-standby reserve pool size (the held-warm
-// spare-leg count decideAdaptive folds into the requested Mux). Clamped to >= 1;
-// pulls adaptCap (and, transitively, adaptRevActive) down if they would exceed
-// the new pool size. Takes effect on the next dial (Mux width) and tick.
+// SetAdaptStandbyMax sets the warm standby pool size (>= 1), pulling the cap and rev-active
+// down if needed.
 func SetAdaptStandbyMax(n int) int {
 	if n < 1 {
 		n = 1
@@ -731,20 +596,8 @@ func SetAdaptStandbyMax(n int) int {
 	return n
 }
 
-// ApplyOverrideTunables applies any of the three adaptive-width tunables carried
-// in a policy's cli_overrides map — "adapt_cap", "adapt_rev_active",
-// "adapt_standby_max" (decimal integer strings) — to the runtime atomics via the
-// clamping setters. Absent or unparseable keys are left untouched. This is the
-// per-policy / config surface counterpart to the mux-control RPC: an operator can
-// set different widths per routing policy without recompiling. Applied
-// standby-max first, then cap, then rev-active so the clamps compose the same way
-// regardless of which keys are present. Returns true if any value was applied.
-//
-// It mutates the process-global atomics (the same ones the RPC drives), so a
-// policy's configured widths take effect for every adaptive route group — matching
-// the global scope of the RPC knobs. The adaptive preset calls this from
-// decideAdaptive; the wasm host calls it before stamping the input wire so the
-// values reach the sandboxed guest and stay consistent across ticks.
+// ApplyOverrideTunables applies adapt_standby_max, adapt_cap then adapt_rev_active to the
+// process-global atomics. It reports whether any applied.
 func ApplyOverrideTunables(overrides map[string]string) bool {
 	if len(overrides) == 0 {
 		return false
@@ -765,10 +618,8 @@ func ApplyOverrideTunables(overrides map[string]string) bool {
 	return applied
 }
 
-// atoiPositive parses a decimal positive-integer string (no sign, no whitespace
-// beyond trimming) with only integer arithmetic so the wasm guest stays free of a
-// strconv dependency it doesn't otherwise need. Returns ok=false for empty or
-// non-numeric input, or a value < 1.
+// atoiPositive parses a positive integer without strconv, which the wasm guest does not
+// otherwise need.
 func atoiPositive(s string) (int, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -788,9 +639,7 @@ func atoiPositive(s string) (int, bool) {
 }
 
 func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
-	// Snapshot the runtime-tunable widths once per tick (lock-free atomic loads)
-	// so every read below sees a consistent value even if the mux-control RPC
-	// retunes them mid-tick, and so no scattered read site races the setter.
+	// Snapshot the widths once per tick, since the RPC can retune them mid-tick.
 	adaptCap := AdaptCap()
 	adaptRevActive := AdaptRevActive()
 	adaptStandbyMax := AdaptStandbyMax()
@@ -803,19 +652,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 	var rawTotal float64
 	var rawSent float64
 	aliveCount := 0
-	// nonDLActive counts the ACTIVE legs of a unidirectional group that do NOT
-	// currently carry the DOWNLOAD direction (alive, !Standby, Direct != Flipped).
-	// "Reverse/download" is not an intrinsic leg property — it is the current
-	// send-side direction ASSIGNMENT, which the flip controller can swap: a leg
-	// carries the download when Direct == Flipped (unflipped: the multihop legs;
-	// flipped: the direct leg). The other (upload/light) class must NOT count
-	// toward the download-active budget — that budget is maintained SEPARATELY on
-	// top of it, so the exit always keeps active download-class legs to send on
-	// whichever way the flip sits. Always 0 for a non-directional (symmetric)
-	// group and for the default unflipped case with a single direct upload leg it
-	// equals the direct-leg count — so every computation below is byte-identical
-	// to the old controller for symmetric groups and unchanged for the common
-	// unflipped download.
+	// nonDLActive counts active legs not carrying download (Direct != Flipped), kept out of the
+	// download budget. It is 0 for symmetric groups.
 	nonDLActive := 0
 	standbyCount := 0
 	newestAliveIdx := -1
@@ -860,9 +698,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 				d := float64(l.RecvBytes - prev)
 				rawTotal += d
 				movedRecv[tid] = true
-				// Per-leg recv-rate EWMA — the throughput signal the low-outlier
-				// stall gate ranks on. Smoothed like latency so one busy/quiet
-				// tick doesn't reclassify a leg.
+				// Smoothed per-leg recv rate, for the low-throughput gate.
 				if r, ok := e.adaptRecvRate[tid]; ok {
 					e.adaptRecvRate[tid] = adaptAlpha*d + (1-adaptAlpha)*r
 				} else {
@@ -927,11 +763,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		e.adaptIdleCount = 0
 	}
 
-	// Forward (upload) saturation/idle — the SentBytes mirror of the block
-	// above, using the SAME EWMA smoothing, peak decay, and 0.80/0.25
-	// saturated/idle thresholds. Stays fully dormant (fwdSaturated / fwdIdle
-	// both false, adaptFwdSeeded never set) while SentBytes is flat, so a
-	// download-only or idle flow evolves exactly as before.
+	// Forward saturation and idle from SentBytes. Dormant while SentBytes is flat.
 	fwdSaturated, fwdIdle := false, false
 	if !e.adaptFwdSeeded {
 		if rawSent > 0 {
@@ -956,9 +788,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		e.adaptFwdIdleCount = 0
 	}
 
-	// Anti-churn cooldown: after any reshape, hold the active set steady for a
-	// few ticks so a transient signal can't reshape the mux every tick (each
-	// reshape disrupts in-flight flows).
+	// Hold the set for a few ticks after a reshape, which disrupts in-flight flows.
 	if e.adaptCooldown > 0 {
 		e.adaptCooldown--
 	}
@@ -975,13 +805,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		e.adaptFwdSatTicks = 0
 	}
 
-	// Active-set latency median (EWMA) for gross-outlier classification, plus the
-	// per-active-leg health streaks. A leg (never leg 0) that reads a
-	// gross-latency-outlier, OR is alive-but-passes-no-traffic while the group is
-	// loaded (a dead 0-byte leg), for adaptHysteresis consecutive ticks is
-	// UNHEALTHY and must leave the active mux — where the no-skip reorder buffer
-	// would otherwise head-of-line-stall on it. Hysteresis keeps a single spike
-	// from churning the set.
+	// Find unhealthy legs (never leg 0), latency outliers or silent under load for
+	// adaptHysteresis ticks.
 	var activeSm []float64
 	var activeRates []float64
 	for _, l := range legs {
@@ -1000,9 +825,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		slices.Sort(activeSm)
 		activeMedian = medianSorted(activeSm)
 	}
-	// Active-set MEDIAN recv-rate — the throughput yardstick a leg is judged a
-	// low-outlier against. Only meaningful with ≥2 rate samples (a single active
-	// leg has no peer to be an outlier of).
+	// Active median recv rate, meaningful only with at least 2 samples.
 	activeMedianRate := 0.0
 	if len(activeRates) >= 2 {
 		slices.Sort(activeRates)
@@ -1044,15 +867,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		}
 	}
 
-	// Primary (leg 0) health. The rules above NEVER touch leg 0 — the group must
-	// always keep a selectable send leg — so a bad PRIMARY (a webrtc-second-hop
-	// leg dragging every download it anchors at 2x the latency / a fraction of
-	// the throughput of its peers) would otherwise ride forever, exempt from the
-	// throughput/latency eviction that shed the same drag on any other leg. Track
-	// whether leg 0 is a gross outlier AND a HEALTHY active alternative exists
-	// (so a swap lands on a better primary), with its own hysteresis streak so a
-	// transient spike never swaps the primary. Judged on the same live-latency +
-	// under-load-throughput signals as rule (2).
+	// Judge leg 0 too, which the rules above never touch, and act only when a healthy active
+	// alternative exists.
 	primaryBad := false
 	healthyAltExists := false
 	for _, l := range legs {
@@ -1073,17 +889,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		e.adaptPrimaryBad = 0
 	}
 
-	// healthyPromotable = the standby leg SAFE and BEST to bring into the active
-	// set: alive, not a known gross-latency-outlier, and — among those — the
-	// FASTEST by measured latency (lowest LatencyMs, which snapshotLegs sources
-	// from the live end-to-end route latency, not the stale first-hop transport
-	// sample). Growing onto the fastest reserve leg keeps the active mux the
-	// lowest-latency set, so a widening download never pulls a slow leg in ahead
-	// of a fast one. A standby whose latency is not yet measured (LatencyMs<=0)
-	// is a lower-priority fallback (lowest index) used only when no measured-
-	// healthy spare exists — an unknown leg is promoted optimistically and
-	// evicted later by rule (2) if its EWMA reveals it is bad. A bad standby
-	// stays parked (harmless keepalive) rather than stalling the active mux.
+	// healthyPromotable is the fastest healthy measured standby, else the lowest-index
+	// unmeasured one.
 	healthyPromotable := -1 // fastest measured-healthy standby
 	healthyPromLat := 0.0   // its latency (for the running min)
 	healthyUnknown := -1    // lowest-index healthy standby with no latency yet
@@ -1110,37 +917,11 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		healthyPromotable = healthyUnknown
 	}
 
-	// desiredActive is the combined active-leg width the group converges to:
-	// the download steady/grown target PLUS any extra forward legs the upload
-	// machine has grown (forwardExtra) PLUS the active non-download-class leg(s)
-	// of a unidirectional group (nonDLActive). Folding the forward growth into the
-	// convergence target is what stops the download-side park/drop-recovery rules
-	// from immediately tearing down a leg the forward machine just added.
-	//
-	// Adding nonDLActive is the ACTIVE-DOWNLOAD-FLOOR fix (unidirectional groups):
-	// the non-download-class leg (the direct leg unflipped; a multihop leg
-	// flipped) carries only the light/upload direction, so it satisfies NONE of
-	// the download-active budget. Without this, adaptTarget seeds to adaptRevActive
-	// (1) and the lone active upload leg makes aliveCount==1==desiredActive, so
-	// drop-recovery (1) never fires and NO download-class leg is ever promoted —
-	// the exit then has zero active download legs to send on and falls back onto
-	// warm-standby legs (over-subscribing them → reorder wedge → group collapse).
-	// Counting the non-download leg on TOP of the download target makes
-	// desiredActive == nonDLActive + adaptRevActive(download), so drop-recovery
-	// promotes a healthy download-class standby to the floor and holds it there —
-	// a floor, not churn (it bypasses the cooldown like every other capacity-
-	// restore path, and stops the instant the floor is met). nonDLActive is 0 for
-	// a symmetric group, so this is a no-op there and desiredActive ==
-	// adaptTarget + forwardExtra as before.
+	// desiredActive adds nonDLActive and forward growth to the download target. Without
+	// nonDLActive no download leg is ever promoted.
 	forwardExtra := e.adaptFwdTarget - adaptFwdActive
-	// Honor the steady active-download floor LIVE, every tick. adaptTarget seeds to
-	// adaptRevActive at init, but a runtime SetAdaptRevActive (proxy mux width) only
-	// reached it via the idle-shrink clamp — so a raised floor never took effect
-	// during an active download, and a target that had shrunk to a single leg stayed
-	// there. A lone active download leg over-subscribes the no-skip reorder frontier
-	// and wedges the transfer (measured: 1-leg groups truncate at chunk0 while 2-leg
-	// groups run at line rate), so clamping up to the floor here keeps drop-recovery
-	// restoring at least adaptRevActive download legs even under sustained load.
+	// Apply the download floor every tick, or a raised floor never takes effect under load and a
+	// lone leg wedges the transfer.
 	if e.adaptTarget < adaptRevActive {
 		e.adaptTarget = adaptRevActive
 	}
@@ -1157,10 +938,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{AddLeg: true}
 	}
 
-	// (1) Drop recovery (safety — bypasses the cooldown). An active leg died
-	// (active fell below the steady target): promote a HEALTHY warm spare
-	// INSTANTLY and re-establish a replacement to restore the floor — zero
-	// re-dial dip. Restoring lost capacity outranks every optimization.
+	// (1) Drop recovery, ignoring the cooldown. Promote a healthy spare and dial a replacement.
 	if aliveCount < desiredActive {
 		if healthyPromotable >= 0 {
 			return RotationAction{PromoteFromStandby: []int{healthyPromotable}, AddLeg: true}
@@ -1168,20 +946,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{AddLeg: true}
 	}
 
-	// (1b) Converge the warm-standby reserve DOWN after a runtime retune. The
-	// pool size (adaptStandbyMax) is a LIVE tunable — an operator lowering it over
-	// the mux-control RPC (skywire cli proxy mux standby / width) must actually
-	// shrink an already-over-full reserve, not just stop it growing. The park
-	// rules only ever ADD to standby (each gated on standbyCount < adaptStandbyMax),
-	// so without this a reserve parked at the old, larger size would sit forever
-	// and the re-capped self-heal would never draw it back down. Drop the surplus
-	// SLOWEST-first, so the spares we keep warm are the fastest ones. Standby legs
-	// carry no active traffic, so this is safe to run ahead of the anti-churn
-	// cooldown. This is a DELIBERATE one-shot convergence to the configured size,
-	// NOT per-tick reaping: it fires only while standbyCount genuinely exceeds the
-	// max and goes quiet the instant the pool is at size, so a steady-state group
-	// never churns here. Drop recovery (1) runs first, so a needed active slot is
-	// filled by PROMOTING an excess spare before any is dropped.
+	// (1b) Shed standby above adaptStandbyMax, slowest first, since parking only adds. It runs
+	// after drop recovery and ignores the cooldown.
 	if standbyCount > adaptStandbyMax {
 		type stbyLeg struct {
 			idx int
@@ -1215,10 +981,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		}
 	}
 
-	// (2) Evict a SUSTAINED-unhealthy active leg (the health gate — the fix for
-	// stuttering connections). Never leg 0, never the last active leg. Hot-swap a
-	// healthy spare in when one exists; else park the bad leg (drop only when the
-	// reserve is full, excluding its hops so self-heal re-dials a different path).
+	// (2) Evict a sustained unhealthy leg, never leg 0 or the last one. Swap in a spare, else
+	// park or drop it.
 	if unhealthyIdx > 0 && aliveCount > 1 {
 		e.adaptCooldown = adaptReshapeCooldown
 		delete(e.adaptUnhealthy, unhealthyTID)
@@ -1232,18 +996,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{DropLegs: []int{unhealthyIdx}, ExcludeHops: unhealthyHops}
 	}
 
-	// (2.5) Swap out a SUSTAINED-unhealthy PRIMARY (safety — bypasses the
-	// cooldown). Leg 0 can't be parked to standby (setLegStandby refuses idx 0 —
-	// the group must always have a send leg), so a gross-outlier primary escapes
-	// rule (2) entirely. DROP it instead: the router's rotation apply resends leg 0's in-flight
-	// window onto a surviving leg (rotationServiceFn), removeLegs compacts and
-	// promotes the next aux into the primary slot, and self-heal (fired by the
-	// drop) re-dials a replacement into the reserve — a hot-swap of the primary
-	// with the retx buffer rescued. Only fires with a healthy active alternative
-	// present (checked above) and >1 alive leg, so the group is never left on a
-	// worse or single primary; the hysteresis streak keeps a transient spike from
-	// swapping it. If the promoted aux is itself bad, the next tick swaps again
-	// (converging onto the healthy leg), each swap shedding a drag.
+	// (2.5) Leg 0 cannot be parked, so drop a sustained bad primary. The router resends its
+	// in-flight window and promotes the next leg.
 	if e.adaptPrimaryBad >= adaptHysteresis && aliveCount > 1 {
 		e.adaptPrimaryBad = 0
 		e.adaptCooldown = adaptReshapeCooldown
@@ -1255,49 +1009,14 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{}
 	}
 
-	// (3) Proactive park: converge the surplus down to the steady active target
-	// as warm standby, parking ALL surplus legs in ONE tick and SLOWEST-first.
-	// Establishes the reserve at dial (never leg 0; not under load) and is what
-	// makes an idle / interactive flow settle onto the fastest few legs.
-	//
-	// Two properties matter here, both driven by the live end-to-end route
-	// latency (snapshotLegs sources LegInfo.LatencyMs from legEndToEndLatencyMs,
-	// not the stale first-hop transport RTT):
-	//   - ALL surplus at once: with the mux uncapped (adaptStandbyMax, 60 when
-	//     this was measured) the router brings up ~60 legs ALL born active; a one-leg-per-tick park can
-	//     never catch up, leaving a 25-30-wide active mux whose no-skip reorder
-	//     buffer head-of-line-stalls on its slowest leg (measured: 335 B took
-	//     22 s over a 28-wide idle mux). Parking the whole surplus in one tick
-	//     collapses that to the lean target immediately.
-	//   - SLOWEST-first: the surplus we shed is the highest-latency active legs,
-	//     so the set we KEEP active is always the fastest desiredActive legs. A
-	//     slow leg never sits active while a faster leg is parked.
-	// Cooldown is set after a bulk park so the freshly-lean set settles before
-	// any optimization reshape; drop-recovery (1) and unhealthy-evict (2) still
-	// bypass it, so safety is preserved.
-	//
-	// PARK FLOOR — the active width we converge DOWN to this tick:
-	//   - idle (not saturated): desiredActive, the lean steady target, so an
-	//     interactive/idle flow settles onto the fastest few legs.
-	//   - under load (saturated): adaptCap — the MAXIMUM the saturation-growth
-	//     rule (4) would ever build. This is the fix for the uncap fill: legs are
-	//     born ACTIVE (self-heal filling the 512-deep reserve), and while the pool
-	//     fills, the route-setup/keepalive traffic reads as "saturated" — so a
-	//     park gated on !saturated stayed suppressed and aliveCount ballooned to
-	//     dozens of active legs (HoL-stalling the no-skip reorder buffer) even
-	//     though rule 4 would never grow the active set beyond adaptCap. So the
-	//     park ALWAYS caps active at adaptCap, and only trims below it (to
-	//     desiredActive) when genuinely idle. Under a real bulk download active is
-	//     already at adaptCap, so this only sheds born-active excess, never the
-	//     legs the download is using.
+	// (3) Park all surplus at once, slowest first. Legs are born active, so always cap at
+	// adaptCap and go down to desiredActive only when idle.
 	parkFloor := desiredActive
 	if (saturated || fwdSaturated) && parkFloor < adaptCap {
 		parkFloor = adaptCap
 	}
 	if aliveCount > parkFloor && standbyCount < adaptStandbyMax && newestAliveIdx > 0 {
-		// Rank active non-leg-0 legs by smoothed latency, slowest first. Use the
-		// EWMA where we have it, else the raw sample; an unmeasured leg sorts as
-		// slowest (parked first) so unknowns don't linger in the active set.
+		// Rank active legs except leg 0, slowest first, with unmeasured ones as slowest.
 		type actLeg struct {
 			idx int
 			lat float64
@@ -1336,15 +1055,9 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		}
 	}
 
-	// (4) Grow the active width ONLY on SUSTAINED bulk saturation (multi-tick),
-	// consuming surplus standby above the floor first, else a fresh leg — so the
-	// wide mux is reserved for real bulk load and never drains the reserve below
-	// adaptStandbyMin.
+	// (4) Grow only on sustained saturation, without draining standby below adaptStandbyMin.
 	if e.adaptSatTicks >= adaptHysteresis && aliveCount < adaptCap {
-		// Grow the DOWNLOAD target by one. Subtract forwardExtra AND nonDLActive
-		// so the width tracks only the download-class legs, excluding both the
-		// forward-grown aux legs and a unidirectional group's non-download (upload)
-		// leg(s) (both no-ops when absent).
+		// Grow the download target, counting only download-class legs.
 		e.adaptTarget = min(aliveCount-forwardExtra-nonDLActive+1, adaptCap)
 		e.adaptSatTicks = 0
 		e.adaptCooldown = adaptReshapeCooldown
@@ -1354,13 +1067,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{AddLeg: true}
 	}
 
-	// (4b) Grow the FORWARD width on SUSTAINED upload saturation — the exact
-	// mirror of (4), driven by SentBytes. Emits AddForwardLeg so the router
-	// appends the aux leg forward-only (appendRouteAsymmetric addFwd=true,
-	// addRev=false): the extra upstream send capacity is added WITHOUT enlarging
-	// the reverse/download set. Bounded by the same adaptCap as the reverse side.
-	// A fresh leg (not a warm-standby promote) is used because the standby pool
-	// is full-duplex — promoting one would also grow the reverse set.
+	// (4b) Grow forward on sustained upload saturation with a fresh forward-only leg, since a
+	// standby is full-duplex.
 	if e.adaptFwdSatTicks >= adaptHysteresis && aliveCount < adaptCap && desiredActive < adaptCap {
 		e.adaptFwdTarget++
 		if e.adaptFwdTarget > adaptCap {
@@ -1371,13 +1079,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{AddForwardLeg: true}
 	}
 
-	// (5) Shrink on SUSTAINED idle back toward the adaptRevActive steady target, so a
-	// finished bulk transfer releases its extra legs (parked to the reserve, or
-	// dropped once it is full). Never leg 0. The download-portion width
-	// (aliveCount-forwardExtra-nonDLActive) gates this so neither forward-grown
-	// legs nor a unidirectional group's non-download (upload) leg(s) are shrunk
-	// here (rule 5b owns the forward legs; the non-download leg is not a download
-	// leg to release).
+	// (5) On sustained idle shrink toward adaptRevActive, never leg 0, counting only
+	// download-class legs.
 	if e.adaptIdleCount >= adaptHysteresis && aliveCount-forwardExtra-nonDLActive > adaptRevActive && newestAliveIdx > 0 {
 		e.adaptIdleCount = 0
 		e.adaptTarget = max(aliveCount-forwardExtra-nonDLActive-1, adaptRevActive)
@@ -1388,10 +1091,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		return RotationAction{DropLegs: []int{newestAliveIdx}}
 	}
 
-	// (5b) Shrink the FORWARD width on SUSTAINED upload idle back toward the lean
-	// single forward leg — the mirror of (5), driven by SentBytes idle. Parks the
-	// newest leg to the reserve (or drops it once the reserve is full). Never
-	// leg 0.
+	// (5b) On sustained upload idle shrink the forward width, never leg 0.
 	if e.adaptFwdIdleCount >= adaptHysteresis && e.adaptFwdTarget > adaptFwdActive && aliveCount > adaptFwdActive && newestAliveIdx > 0 {
 		e.adaptFwdIdleCount = 0
 		e.adaptFwdTarget--
@@ -1408,11 +1108,7 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 	return RotationAction{}
 }
 
-// legUnhealthyLat reports whether a latency (ms) is a gross outlier — above the
-// absolute ceiling, or more than adaptOutlierMult times the active-set median.
-// A non-positive latency is "unknown" (not yet measured) and treated as healthy
-// (optimistic): an unknown leg promoted into the active set is evicted later if
-// its EWMA reveals it is bad, so unknowns never block bringing capacity up.
+// legUnhealthyLat reports a gross latency outlier. Unknown latency (<= 0) is healthy.
 func legUnhealthyLat(lat, median float64) bool {
 	if lat <= 0 {
 		return false
@@ -1426,13 +1122,8 @@ func legUnhealthyLat(lat, median float64) bool {
 	return false
 }
 
-// legLowThroughput reports whether an active leg's EWMA recv-rate is a gross
-// LOW outlier — below adaptThroughputOutlierFrac of the active-set median rate.
-// Such a leg is delivering a fraction of what its peers do (a low-bandwidth path
-// like a webrtc data channel), so it drags the no-skip reorder buffer and is
-// evicted from the active mux like a dead leg. Guards: an unknown median (0, too
-// few active legs to compare) or an unknown rate (leg not yet measured) is NOT
-// an outlier — throughput ranking needs a peer set and a sample to judge against.
+// legLowThroughput reports a recv rate below adaptThroughputOutlierFrac of the median. An
+// unknown rate or median is not an outlier.
 func legLowThroughput(rate, medianRate float64) bool {
 	if medianRate <= 0 {
 		return false
@@ -1443,41 +1134,17 @@ func legLowThroughput(rate, medianRate float64) bool {
 // --- ledbat (delay-based scavenger) ---
 
 const (
-	// ledbatAlpha is the EWMA smoothing factor for the per-leg delay signal —
-	// matched to the other controllers so a leg's smoothed delay reacts at the
-	// same rate everywhere.
+	// ledbatAlpha is the EWMA factor for per-leg delay, matching the other controllers.
 	ledbatAlpha = 0.3
-	// ledbatTargetMs is the LEDBAT queuing-delay target (RFC 6817 uses 100ms; a
-	// tighter 60ms here makes the scavenger yield sooner). When a leg's smoothed
-	// delay rises more than this above its own base (min) delay, the flow is
-	// judged to be queuing — i.e. causing congestion — and the controller backs
-	// off. While every active leg stays within the target of its base, there is
-	// no self-induced queuing and the controller may grow.
+	// ledbatTargetMs is the queuing delay above a leg's base that means congestion. RFC 6817
+	// uses 100ms, and 60ms yields sooner.
 	ledbatTargetMs = 60.0
-	// ledbatMinActive is the yield floor: the controller shrinks the active set
-	// toward this width under congestion but never below it, so the flow always
-	// keeps one leg making progress.
+	// ledbatMinActive is the yield floor the active set never shrinks below.
 	ledbatMinActive = 1
 )
 
-// tickLedbat is the ledbat preset's on_tick controller: a delay-based,
-// background/scavenger congestion response over the mux active set. It tracks
-// each leg's EWMA-smoothed delay and a per-leg base (running-min) delay, then
-// derives the queuing delay (smoothed - base):
-//
-//   - BACK OFF (yield): if ANY active leg's queuing delay exceeds ledbatTargetMs
-//     — the flow is causing congestion — demote the HIGHEST-queuing-delay active
-//     leg (never leg 0) to warm standby, shrinking the active set toward
-//     ledbatMinActive. Parked, not torn down, so it can be re-promoted for free
-//     when the congestion clears.
-//   - GROW: if every active leg reads within the target of its base (no
-//     self-induced queuing) and the active set is below ledbatMux, promote one
-//     warm standby leg back. Growth only ever draws on the parked reserve — the
-//     scavenger never dials fresh legs beyond its lean provisioned width.
-//
-// One arbitrated action per tick, like the other controllers. Pure integer/
-// float arithmetic and map state only (no time.Now / rand) so it is
-// deterministic and identical under wazero and native compilation.
+// tickLedbat parks the most queued leg (never leg 0) when delay exceeds target, else
+// promotes a standby up to ledbatMux. No time or rand.
 func (e *Engine) tickLedbat(legs []LegInfo) RotationAction {
 	for k := range e.ledbatSeen {
 		delete(e.ledbatSeen, k)
@@ -1522,9 +1189,7 @@ func (e *Engine) tickLedbat(legs []LegInfo) RotationAction {
 		return RotationAction{}
 	}
 
-	// Queuing delay across the active set. maxQ (including leg 0) decides whether
-	// the flow is congesting; worstIdx (excluding leg 0) is the demote target so
-	// the primary leg is never parked.
+	// maxQ includes leg 0, but worstIdx excludes it so the primary is never parked.
 	maxQ := 0.0
 	worstIdx := -1
 	worstQ := 0.0
@@ -1577,24 +1242,8 @@ const (
 	coupledCooldownTicks = 3
 )
 
-// tickCoupled is the coupled congestion controller. The two congestion signals
-// are per-leg: the RETRANSMIT delta since last tick (loss, packet-normalized by
-// the sent-bytes delta) and the EWMA-smoothed latency. It arbitrates at most one
-// structural change per tick, in priority order:
-//
-//	(0) no active legs        -> bring one up (promote a spare, else dial)
-//	(1) active < floor        -> restore the floor (recovery; bypasses cooldown)
-//	    cooldown active       -> hold steady (anti-churn)
-//	(2) any active leg's loss RISING -> COUPLED DECREASE: shed the WORST leg
-//	    (highest loss, latency-tiebroken; never leg 0, never below the floor),
-//	    concentrating traffic on the good legs instead of equal-spreading it
-//	    across a lossy one.
-//	(3) NO active leg showing rising loss AND active < ceiling -> COUPLED
-//	    INCREASE (LIA-cautious): promote AT MOST one warm spare.
-//
-// Because a shed fires the instant loss appears and a grow fires only when the
-// WHOLE active set is loss-free, aggregate aggressiveness stays bounded — the
-// "coupling" property. Deterministic (no time.Now/rand) for wasm parity.
+// tickCoupled makes one change per tick, shedding the worst leg when loss rises and growing
+// by one only when all are loss-free. Deterministic.
 func (e *Engine) tickCoupled(legs []LegInfo) RotationAction {
 	for k := range e.coupledSeen {
 		delete(e.coupledSeen, k)
@@ -1644,10 +1293,7 @@ func (e *Engine) tickCoupled(legs []LegInfo) RotationAction {
 		if retransDelta > 0 {
 			anyRisingLoss = true
 		}
-		// Loss ratio = retransmits / sent-segments this tick (a ~1KB segment unit;
-		// +1 avoids divide-by-zero when a leg sent nothing). Loss dominates the
-		// worst-leg score; smoothed latency breaks ties. Leg 0 (the primary) is
-		// never a shed candidate.
+		// Loss is retransmits per ~1KB segment sent, latency breaks ties and leg 0 is never shed.
 		sentSegs := sentDelta / 1024
 		lossRatio := float64(retransDelta) / float64(sentSegs+1)
 		score := lossRatio*1e6 + e.coupledLatEWMA[tid]

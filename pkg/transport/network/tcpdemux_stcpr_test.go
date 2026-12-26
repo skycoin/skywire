@@ -11,19 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network/handshake"
 )
 
-// TestDemuxRoutesShortSTCPRHelloPromptly. An stcpr initiator writes exactly the
-// 9-byte handshake.Message and then WAITS for the responder — that is the
-// protocol. The demux must route it on those 9 bytes alone.
-//
-// It did not. cmux.PrefixMatcher builds its patricia tree with maxDepth = max+1
-// and io.ReadFull's a buffer that size, so it wanted a tenth byte that the
-// protocol never sends, and blocked until the initiator's handshake timeout
-// closed the connection. On a visor whose in-process dmsg server shares the
-// transport port — the only shape that installs this branch — that meant no
-// inbound stcpr handshake could ever complete.
-//
-// Six seconds is far longer than routing needs and far shorter than the ten
-// the bug took, so a regression fails fast rather than hanging.
+// TestDemuxRoutesShortSTCPRHelloPromptly checks that the demux routes stcpr on its 9 bytes
+// alone, before the 10s handshake timeout.
 func TestDemuxRoutesShortSTCPRHelloPromptly(t *testing.T) {
 	master, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -69,9 +58,8 @@ func TestDemuxRoutesShortSTCPRHelloPromptly(t *testing.T) {
 	}
 }
 
-// TestSTCPRMatcherReadsExactlyTheHello. The matcher must not over-read: one
-// byte too many is the whole bug, and it is invisible from the outside because
-// the connection stalls rather than failing.
+// TestSTCPRMatcherReadsExactlyTheHello checks the matcher never over-reads, which would stall
+// the connection.
 func TestSTCPRMatcherReadsExactlyTheHello(t *testing.T) {
 	cl, sv := net.Pipe()
 	defer cl.Close() //nolint:errcheck

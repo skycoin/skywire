@@ -12,11 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// seedSiblingRG registers a live NoiseRouteGroup from this visor (lPK) to a
-// remote exit (rPK:rPort) that leaves over first-hop transport tpID toward
-// intermediate midPK. rgsNs is keyed by the RECEIVE-side descriptor, so
-// Src = remote peer / Dst = this visor — mirroring how DialRoutes' siblings
-// are actually stored (router_mux_ops.go treats desc.SrcPK() as the peer).
+// seedSiblingRG registers a live route group to rPK:rPort over tpID via midPK. rgsNs is
+// keyed by the receive-side descriptor, so Src is the remote and Dst this visor.
 func seedSiblingRG(t *testing.T, r *router, lPK, rPK, midPK cipher.PubKey, rPort, lPort routing.Port, tpID uuid.UUID) {
 	t.Helper()
 	desc := routing.NewRouteDescriptor(rPK, lPK, rPort, lPort)
@@ -47,11 +44,8 @@ func newExclusionTestRouter(t *testing.T, lPK cipher.PubKey) *router {
 	}
 }
 
-// TestSiblingRouteGroupExclusions_DiversifiesSecondTunnel proves the core of
-// disjoint-tunnel dial coordination (docs/mux_aggregation_rfc.md step 3): a
-// second dial to the SAME exit collects the first tunnel's first-hop transport
-// + intermediate, so the router excludes them and the tunnels land on
-// different first-hop transports (their throughputs then sum, not split).
+// TestSiblingRouteGroupExclusions_DiversifiesSecondTunnel checks that a second dial to an
+// exit excludes the first tunnel's transport and intermediate (mux_aggregation_rfc step 3).
 func TestSiblingRouteGroupExclusions_DiversifiesSecondTunnel(t *testing.T) {
 	lPK, _ := cipher.GenerateKeyPair()
 	rPK, _ := cipher.GenerateKeyPair()
@@ -73,9 +67,8 @@ func TestSiblingRouteGroupExclusions_DiversifiesSecondTunnel(t *testing.T) {
 	require.Equal(t, []cipher.PubKey{midPK}, peers, "tunnel 2 must exclude tunnel 1's first-hop PEER, so every transport to that peer is off-limits")
 }
 
-// TestSiblingRouteGroupExclusions_LoneDialUntouched proves the bounding: the
-// first tunnel to a dst (or any app that dials it once) finds no sibling, so
-// no exclusions are added and the dial is byte-identical to today.
+// TestSiblingRouteGroupExclusions_LoneDialUntouched checks that a dial with no sibling gets
+// no exclusions.
 func TestSiblingRouteGroupExclusions_LoneDialUntouched(t *testing.T) {
 	lPK, _ := cipher.GenerateKeyPair()
 	rPK, _ := cipher.GenerateKeyPair()

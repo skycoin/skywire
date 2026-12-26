@@ -8,11 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestResendTriesEveryLegBeforeRepeating checks that a sequence the receiver
-// keeps asking for is resent on every ready leg in turn. Avoiding only the leg
-// of the previous send let two fast legs that no longer delivered take turns,
-// so the live slow leg was never tried and the frontier wedged until the
-// sender's liveness prune removed the dead legs.
+// TestResendTriesEveryLegBeforeRepeating checks repeated resends try every ready leg, so
+// two dead fast legs cannot take turns and starve a live one.
 func TestResendTriesEveryLegBeforeRepeating(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 3)
 	rg.mux.sackEnabled = true

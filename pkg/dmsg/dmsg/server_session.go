@@ -101,10 +101,7 @@ func (ss *ServerSession) Serve() {
 				}()
 				err := ss.serveStream(log, sStr, ss.sm.addr)
 				ss.closeRefused(sStr, err)
-				// One line per stream, at its close, carrying the outcome and how
-				// long it lived. It used to be two ("Initiating stream." on open,
-				// "Stopped stream." on close), which at 8.8k streams a minute on a
-				// production server is 17.6k lines that say the same thing twice.
+				// One log line per stream at close, to keep busy servers' logs small.
 				log.WithError(err).WithField("took", time.Since(started)).
 					Debug("Stream closed.")
 			}(sStr)
@@ -136,10 +133,7 @@ func (ss *ServerSession) Serve() {
 				}()
 				err := ss.serveStream(log, qStr, ss.sm.addr)
 				ss.closeRefused(qStr, err)
-				// One line per stream, at its close, carrying the outcome and how
-				// long it lived. It used to be two ("Initiating stream." on open,
-				// "Stopped stream." on close), which at 8.8k streams a minute on a
-				// production server is 17.6k lines that say the same thing twice.
+				// One log line per stream at close, to keep busy servers' logs small.
 				log.WithError(err).WithField("took", time.Since(started)).
 					Debug("Stream closed.")
 			}(qStr)
@@ -148,13 +142,8 @@ func (ss *ServerSession) Serve() {
 		for {
 			yStr, err := ss.sm.yamux.AcceptStream()
 			if err != nil {
-				// yamux.AcceptStream has no transient errors — any error is the
-				// session's terminal shutdown error. For a QUIC-backed carrier
-				// (WebTransport) that is the underlying quic-go "Application error
-				// 0x0 (remote): session closed", NOT yamux.ErrSessionShutdown, and
-				// it can arrive before yamux.IsClosed() flips — so the old narrow
-				// check spun this loop forever ("Failed to accept yamux stream,
-				// continuing"). Stop the session on any accept error.
+				// Accept has no transient errors, and QUIC errors can precede IsClosed(), so stop on any
+				// error.
 				ss.log.WithError(err).Debug("Stopping session...")
 				return
 			}
@@ -180,10 +169,7 @@ func (ss *ServerSession) Serve() {
 				}()
 				err := ss.serveStream(log, yStr, ss.sm.addr)
 				ss.closeRefused(yStr, err)
-				// One line per stream, at its close, carrying the outcome and how
-				// long it lived. It used to be two ("Initiating stream." on open,
-				// "Stopped stream." on close), which at 8.8k streams a minute on a
-				// production server is 17.6k lines that say the same thing twice.
+				// One log line per stream at close, to keep busy servers' logs small.
 				log.WithError(err).WithField("took", time.Since(started)).
 					Debug("Stream closed.")
 			}(yStr)
@@ -191,11 +177,8 @@ func (ss *ServerSession) Serve() {
 	}
 }
 
-// closeRefused closes a stream whose request serveStream did not serve. A
-// relayed request gets no answer (see writeRefusal), so its only signal is
-// EOF. Without the close the dialer sat out the full HandshakeTimeout on a
-// stream nobody would ever write to. Closing after a served bridge is a no-op:
-// CopyReadWriteCloser has already closed both sides.
+// closeRefused closes an unserved stream, since a relayed request gets no reply and would
+// wait out HandshakeTimeout. It is a no-op after a bridge.
 func (ss *ServerSession) closeRefused(str io.Closer, err error) {
 	if err == nil {
 		return
@@ -221,27 +204,21 @@ func (ss *ServerSession) writeRefusal(w io.Writer, reqHash cipher.SHA256, err er
 // struct
 
 func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteCloser, addr net.Addr) (err error) {
-	// Set a deadline for the initial stream request read so a slow or
-	// malicious client cannot hold a goroutine and semaphore slot indefinitely.
-	// Asserted on SetReadDeadline (not net.Conn) so QUIC streams — which have
-	// the method but aren't full net.Conns — are covered too.
+	// Deadline on the first request read, so a slow client cannot hold a slot. Asserted on the
+	// method so QUIC streams are covered.
 	if conn, ok := yStr.(interface{ SetReadDeadline(time.Time) error }); ok {
 		if err := conn.SetReadDeadline(time.Now().Add(HandshakeTimeout)); err != nil {
 			return fmt.Errorf("set read deadline: %w", err)
 		}
 	}
 
-	// Check for ping marker: a 2-byte zero-length prefix [0x00, 0x00].
-	// This cannot occur in normal traffic since valid objects always have length > 0.
-	// Read the first 2 bytes to check before passing to readRequest.
+	// A 2-byte zero-length prefix is a ping, as real objects are never empty.
 	header := make([]byte, 2)
 	if _, err := io.ReadFull(yStr, header); err != nil {
 		return err
 	}
 	if header[0] == 0 && header[1] == 0 {
-		// Ping: echo back the marker and close the stream to flush the write.
-		// Without the explicit close, smux may buffer the response and the
-		// client's read times out waiting for data that never arrives.
+		// Echo and close, since smux may buffer the reply until then.
 		_, err := yStr.Write(pingMarker)
 		closeErr := yStr.Close()
 		if err != nil {
@@ -260,22 +237,8 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 		return err
 	}
 
-	// Inbound peer announcement: when this server opts in, a dialing
-	// server's first stream may carry a signed PeerAnnounce that promotes
-	// this session to a forwardable peer — the reverse-path enabler for a
-	// non-public server. Gob is lenient, so an ordinary StreamRequest also
-	// decodes as an announce (SrcPK null); only an object that Verifies
-	// against the session's noise-authenticated PK is treated as one,
-	// everything else falls through to the StreamRequest path.
-	//
-	// This runs whether or not the session is already marked peer. With
-	// mutual configs both sides dial and both pre-mark the other as a peer;
-	// before, an announce on an already-peer session was skipped here, fell
-	// through to the StreamRequest parser, failed and closed the session.
-	// The dialer saw EOF, logged "Peer session closed, will reconnect" and
-	// redialed at once, so every mutually configured server pair flapped
-	// several times a second (thousands of noise handshakes a minute
-	// fleet-wide, 2026-09-10). The announce is idempotent: (re)register, ack.
+	// Accept a signed PeerAnnounce that verifies against the session PK, even on a session
+	// already marked peer, or mutual peers flap.
 	if ss.entity.acceptPeerAnnouncements {
 		if ann, aErr := obj.ObtainPeerAnnounce(); aErr == nil && ann.Verify(ss.rPK) == nil {
 			ss.settleFiling(notFiled)
@@ -297,15 +260,10 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 		ss.m.RecordStream(metrics.DeltaFailed) // record failed stream
 		return err
 	}
-	// Timestamp validation: we pass 0 because concurrent streams from
-	// the same client can have timestamps that arrive out of order at
-	// the server. Strict monotonic enforcement would reject valid
-	// concurrent requests. The noise encryption layer already prevents
-	// replay at the session level via nonce tracking.
+	// Pass 0 for the timestamp, since concurrent streams arrive out of order. Noise nonces
+	// already stop replay.
 	relayed := req.SrcAddr.PK != ss.rPK
-	// Only the session's own dialer can check a refusal signed by this entity,
-	// and only if it asked. Anyone else reads EOF, as a relaying peer must.
-	// A stream the destination answered gets nothing more from this entity.
+	// Only the session's own dialer that asked can check our signed refusal. Others read EOF.
 	var answered bool
 	if !relayed && req.AcceptsServerRefusal {
 		defer func() {
@@ -324,13 +282,8 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 		ss.m.RecordStream(metrics.DeltaFailed) // record failed stream
 		return err
 	}
-	// A request whose source is not this session's remote key is RELAYED: a
-	// peer server has always carried its clients' requests this way, and a
-	// visor may now forward a request on another key's behalf over its own
-	// client session (#4484 stage 3). The signature verified above binds the
-	// envelope to the claimed source key, so the relaying session cannot
-	// impersonate anyone; what it spends is this server's relay capacity,
-	// charged in bridgeStream.
+	// A source differing from the session key is relayed (#4484 stage 3). The signature stops
+	// impersonation, and bridgeStream charges relay capacity.
 	if relayed {
 		ss.settleFiling(filedAsBefore)
 	} else {
@@ -375,12 +328,8 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 			IP:        ip,
 			Timestamp: time.Now().UnixNano(),
 		}
-		// Optional geo enrichment: when the client asked for geo and
-		// the server has a lookup function configured, fill the geo
-		// fields from the embedded MaxMind DB (wired by
-		// cmd/dmsg/dmsg-server). Lookup failures (private IP,
-		// unmappable IP, DB error) leave the fields zero — the
-		// client falls back to a local lookup in that case.
+		// Fill geo fields if asked and a lookup is set. A failure leaves them zero and the client
+		// looks up locally.
 		if req.GeoInfo && ss.entity.geoLookup != nil {
 			country, region, lat, lon := ss.entity.geoLookup(ip)
 			resp.GeoCountry = country
@@ -407,9 +356,7 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 	// Obtain next session (local client).
 	ss2, ok := ss.entity.serverSession(req.DstAddr.PK)
 	if !ok {
-		// Destination not connected locally. If this request came from a
-		// client (not a peer), try forwarding through peer servers (1-hop).
-		// If this request already came from a peer, do NOT forward further.
+		// Not local. Forward to peers only for client requests, never for peer ones (1-hop max).
 		if ss.peer.Load() {
 			ss.m.RecordStream(metrics.DeltaFailed)
 			return ErrReqNoNextSession
@@ -425,16 +372,11 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 	return err
 }
 
-// bridge forwards a request to a destination session and bridges the two
-// streams. It reports whether the destination answered, by accepting or with a
-// signed refusal. Until then yStr is untouched and the caller may try another
-// session. After it, yStr carries that answer and is spent.
+// bridge forwards the request to dst and reports whether it answered. If false, yStr is
+// untouched and another session may be tried.
 func (ss *ServerSession) bridge(log logging.FieldLogger, yStr io.ReadWriteCloser, dst ServerSession, req StreamRequest) (forwarded bool, err error) {
-	// A bridge where either side is a peer session, or whose request arrived
-	// over a client session on another key's behalf, is a *relayed* stream —
-	// this server carrying traffic for someone that is not its own client.
-	// Bound the concurrent count so an always-open relay can't be amplified. A
-	// plain local client↔client bridge is normal operation and is never gated.
+	// Bound relayed streams (peer or foreign source) so an open relay is not an amplifier.
+	// Local client bridges are not gated.
 	if !ss.relayLocal && (ss.peer.Load() || dst.peer.Load() || ss.relayInbound || req.SrcAddr.PK != ss.rPK) {
 		if !ss.entity.tryAcquireRelaySlot(ss.rPK) {
 			ss.m.RecordStream(metrics.DeltaFailed)
@@ -464,13 +406,7 @@ func (ss *ServerSession) bridge(log logging.FieldLogger, yStr io.ReadWriteCloser
 	}
 
 	if err := ss.writeObject(yStr, resp); err != nil {
-		// Original client disconnected (or stream broke) while we were
-		// forwarding. Close the peer-side yamux stream we just opened
-		// so its window buffers are released. Prior code omitted this
-		// close, leaking ~600KB of yamux state per failed forward and
-		// accumulating to ~340MB (85% of heap) on production dmsg
-		// servers over hours — the "dmsg-server-1 is using 1 GB of
-		// RAM" incident.
+		// The client is gone, so close the peer stream or its yamux buffers leak.
 		_ = yStr2.Close() //nolint:errcheck
 		ss.m.RecordStream(metrics.DeltaFailed)
 		return true, err
@@ -479,16 +415,10 @@ func (ss *ServerSession) bridge(log logging.FieldLogger, yStr io.ReadWriteCloser
 		logging.Trace(log, "Forwarded stream response.")
 	}
 
-	// Set an idle timeout on both sides of the bridge. If no data flows
-	// in either direction for this duration, both streams are closed.
-	// Without this, half-dead connections (client disconnected without
-	// sending FIN) cause goroutines to leak indefinitely — observed as
-	// 55K+ stuck goroutines in production dmsg servers.
+	// Idle timeout on both sides, or half-dead connections leak goroutines.
 	const streamIdleTimeout = 5 * time.Minute
 
-	// Wrap both streams with idle-timeout deadlines. Ownership of the
-	// underlying yamux streams passes to CopyReadWriteCloser, which
-	// closes both sides when either direction errors out.
+	// CopyReadWriteCloser owns both streams and closes them when either side errors.
 	lastMoved := new(atomic.Int64)
 	yStr = &idleTimeoutConn{rwc: yStr, timeout: streamIdleTimeout, lastMoved: lastMoved, read: &ss.entity.relay.up}
 	yStr2 = &idleTimeoutConn{rwc: yStr2, timeout: streamIdleTimeout, lastMoved: lastMoved, read: &ss.entity.relay.down}
@@ -583,14 +513,11 @@ func (c *idleTimeoutConn) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
-// forwardViaPeer tries to forward a stream request through peer server sessions.
-// This is only called for client-originated requests (not peer-originated, enforcing 1-hop max).
-// Like bridge, it reports whether the destination answered yStr.
+// forwardViaPeer tries peer sessions for client-originated requests only (1-hop max). It
+// reports whether the destination answered.
 func (ss *ServerSession) forwardViaPeer(log logging.FieldLogger, yStr io.ReadWriteCloser, req StreamRequest) (bool, error) {
 	dst := req.DstAddr.PK
-	// Every peer said "not here" moments ago: answer at once. An offline
-	// hypervisor or signaling peer is redialed by every visor that names it,
-	// and each such request otherwise costs one stream per peer.
+	// If every peer recently lacked dst, answer at once rather than open a stream per peer.
 	if ss.entity.peerMissed(dst) {
 		ss.m.RecordStream(metrics.DeltaFailed)
 		return false, ErrReqNoNextSession
@@ -637,11 +564,8 @@ func (ss *ServerSession) forwardViaPeer(log logging.FieldLogger, yStr io.ReadWri
 	return false, ErrReqNoNextSession
 }
 
-// isPeerMiss reports whether a peer's failure to forward means the
-// destination is not on that peer. A peer without the destination closes the
-// stream without a response, so the forwarder reads EOF. A signed refusal
-// (the destination answered), a timeout or a local capacity refusal is not a
-// miss and never feeds the peer-miss cache.
+// isPeerMiss reports whether the error (EOF) means the peer lacks the destination. Refusals,
+// timeouts and capacity errors are not misses.
 func isPeerMiss(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
@@ -658,18 +582,11 @@ func addrToIP(addr net.Addr) (net.IP, error) {
 }
 
 func (ss *ServerSession) forwardRequest(req StreamRequest) (mStr io.ReadWriteCloser, respObj SignedObject, err error) {
-	// On any error after the stream was opened, the deferred close
-	// reclaims the yamux stream. Named-return plus "return without
-	// arguments" so mStr stays set on error paths — the previous code
-	// returned `nil, nil, err` on write/read failure, which made the
-	// `mStr != nil` guard skip the close and leaked every such stream
-	// (main contributor to the ~340MB of accumulated newStream
-	// allocations in the dmsg-server heap).
+	// Keep mStr set on error paths (named return, bare return), or the deferred close is skipped
+	// and streams leak.
 	defer func() {
 		if err != nil && mStr != nil {
-			// Close FIRST, then log. The close used to be the log call's
-			// argument, so anything that skipped or removed the log line would
-			// silently stop reclaiming the stream.
+			// Close before logging, so removing the log line cannot stop reclaiming the stream.
 			cerr := mStr.Close()
 			if logging.TraceEnabled() {
 				logging.Trace(ss.log.WithError(cerr),
@@ -683,11 +600,7 @@ func (ss *ServerSession) forwardRequest(req StreamRequest) (mStr io.ReadWriteClo
 			return nil, nil, err
 		}
 	case ss.sm.quic != nil:
-		// Destination is a dmsg-over-QUIC session (#2607): open a native QUIC
-		// stream to forward over. Previously this fell into the yamux branch and
-		// dereferenced a nil *yamux.Session, panicking serveStream — server-side
-		// forwarding to a QUIC destination was never exercised (no QUIC roundtrip
-		// test). The quicStream satisfies io.ReadWriteCloser.
+		// For a QUIC destination (#2607) open a QUIC stream, or the yamux path dereferences nil.
 		var qStr quicStream
 		ctx, cancel := context.WithTimeout(context.Background(), quicStreamOpenTimeout)
 		qStr, err = ss.sm.quic.OpenStreamSync(ctx)
@@ -701,9 +614,7 @@ func (ss *ServerSession) forwardRequest(req StreamRequest) (mStr io.ReadWriteClo
 			return nil, nil, err
 		}
 	}
-	// Set a deadline for the forwarding handshake. If the destination visor
-	// accepts the stream but never responds, readObject blocks forever,
-	// leaking goroutines. Observed as 2K+ stuck goroutines per DMSG server.
+	// Deadline the forwarding handshake, or a silent destination leaks goroutines.
 	conn, ok := mStr.(interface{ SetDeadline(time.Time) error }) // a QUIC stream is no net.Conn
 	if ok {
 		conn.SetDeadline(time.Now().Add(HandshakeTimeout)) //nolint:errcheck,gosec
@@ -722,9 +633,8 @@ func (ss *ServerSession) forwardRequest(req StreamRequest) (mStr io.ReadWriteClo
 	if resp, err = respObj.ObtainStreamResponse(); err != nil {
 		return mStr, nil, err
 	}
-	// The response comes over the destination's own session, which its handshake
-	// authenticated, so only a response relayed by a peer needs the signature
-	// check here. The initiator checks it again either way.
+	// The destination's handshake already authenticated its session, so check the signature
+	// only for peer-relayed responses.
 	if err = resp.verifyOrigin(req, ss.rPK != req.DstAddr.PK); err != nil {
 		return mStr, nil, err
 	}

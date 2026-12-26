@@ -36,10 +36,8 @@ type Node struct {
 	cascade *CascadeBuilder // nil = cascade disabled (DMSG-only mode)
 }
 
-// DmsgClient returns the setup node's DMSG client.
-// This allows other components (e.g. DMSG HTTP health) to share the same
-// client instead of creating a second one with the same PK, which causes
-// "error 306 - no associated listener" when streams route to the wrong client.
+// DmsgClient returns the node's dmsg client so others can share it. A second client with the
+// same PK causes "error 306 - no associated listener".
 func (sn *Node) DmsgClient() *dmsg.Client {
 	return sn.dmsgC
 }
@@ -53,29 +51,8 @@ func NewNode(ctx context.Context, conf *SetupConfig) (*Node, error) {
 	type setupNodeKey struct{}
 	ctx = context.WithValue(ctx, setupNodeKey{}, true)
 
-	// Single dmsg client with self-hosted dmsg-discovery — matches the
-	// visor's post-#3136 bootstrap (pkg/visor/init_dmsg.go + pkg/dmsg/dmsgc/
-	// dmsgc.go) and the transport-setup service in
-	// pkg/deployment/tps/api/api.go. Plain-HTTP discovery
-	// (conf.Dmsg.Discovery) is no longer supported for deployment
-	// services; conf.Dmsg.DiscoveryDmsg is required.
-	//
-	// The seed-server set is conf.Dmsg.Servers plus the embedded servers of
-	// the deployment whose discovery this is, deduped by Static PK. A private
-	// deployment gets none of prod's servers. Same merge
-	// shape as dmsgsrv.buildTransitDmsg (pkg/services/dmsgsrv/
-	// dmsgsrv.go) so RSNs and dmsg-servers share the cold-start path.
-	//
-	// The previous code here spun a SECOND dmsg client via direct.StartDmsg
-	// just to back the dmsg-HTTP transport, sharing conf.PK with the
-	// main dmsgC. dmsg servers key sessions by client-PK with newest-
-	// session-wins eviction (#3035), so the two clients evicted each
-	// other on every shared server — the dual-client self-eviction storm
-	// Alpha eliminated for the visor in #3136/#3139. The collapsed
-	// pattern below uses ONE client whose http.Transport is itself,
-	// resolving discovery via a registering-fallback that reads direct-
-	// first (synthetic entries for the local PK + dmsg-service PKs) and
-	// writes via dmsg-HTTP routed through the same client's sessions.
+	// Use one dmsg client with dmsg-discovery, like the visor (#3136). A second client with the
+	// same PK would be evicted by servers, newest session wins (#3035).
 	servers := make([]*disc.Entry, 0, len(conf.Dmsg.Servers))
 	seenPK := map[cipher.PubKey]struct{}{}
 	addServer := func(e *disc.Entry) {
@@ -127,21 +104,8 @@ func NewNode(ctx context.Context, conf *SetupConfig) (*Node, error) {
 		pool:  NewClientPool(dialer, DefaultPoolTTL),
 	}
 
-	// Always create a sign-capable cascade builder so any setup node can act
-	// as a signing oracle for source-driven cascade setup out-of-the-box, with
-	// no per-RSN config. Signing (signReserveCascades/signInstallCascades, via
-	// BuildReserveMessage/BuildInstallMessage) only needs the RSN's identity
-	// (PK/SK) — never a transport manager — so tm stays nil here. A source
-	// visor running the source-driven cascade code can therefore ask ANY setup
-	// node to sign at the source's request; setup nodes that predate this code
-	// lack the CascadeSign* RPCs and the source transparently falls back to the
-	// legacy DMSG @136 dialing model.
-	//
-	// The transport manager — needed only by the experimental embedded-send
-	// path, where the RSN itself injects cascade messages down its own
-	// transports — is wired separately by InitCascade, which replaces this
-	// builder with a tm-backed one when both cascade config and a transport
-	// manager are present.
+	// Always build a sign-only cascade builder (tm nil) so any setup node can sign for
+	// source-driven setup. InitCascade replaces it with a transport-backed one.
 	node.cascade = NewCascadeBuilder(log, conf.PK, conf.SK, nil)
 	if conf.Cascade != nil {
 		conf.Cascade.SetCascadeDefaults()
@@ -152,16 +116,11 @@ func NewNode(ctx context.Context, conf *SetupConfig) (*Node, error) {
 	return node, nil
 }
 
-// dmsgServicePKsFromConf extracts the public keys embedded in the
-// setup-node's dmsg:// service URLs. These are added to the static
-// seed entries built from conf.Dmsg.Servers so the bootstrap dmsg
-// client can resolve them without HTTP discovery — same trick the
-// visor uses in dmsgServicePKs() (pkg/visor/init_dmsg.go).
+// dmsgServicePKsFromConf returns the PKs in the dmsg:// service URLs, seeded so the
+// bootstrap client resolves them without HTTP discovery.
 func dmsgServicePKsFromConf(conf *SetupConfig) cipher.PubKeys {
 	candidates := []string{conf.Dmsg.DiscoveryDmsg}
-	// TPD URL: dmsg-aware via scheme; AR URL: same. The setup-node's
-	// other discovery URLs are HTTP-only today, but adding their dmsg
-	// counterparts here is harmless and forward-compatible.
+	// TPD and AR URLs are dmsg-aware by scheme. Other URLs are HTTP only today.
 	if t := conf.TransportDiscovery; strings.HasPrefix(t, "dmsg://") {
 		candidates = append(candidates, t)
 	}
@@ -185,11 +144,8 @@ func dmsgServicePKsFromConf(conf *SetupConfig) cipher.PubKeys {
 	return pks
 }
 
-// InitCascade initializes the cascade builder with a transport manager.
-// Must be called after the RSN's transport manager is set up by the caller.
-// This separation exists because the transport manager requires deployment-
-// specific configuration (STCPR listen address, AR client, etc.) that the
-// RSN's core doesn't control.
+// InitCascade initializes the cascade builder with a transport manager. Call it after the
+// caller has set up that manager with its deployment-specific config.
 func (sn *Node) InitCascade(conf *SetupConfig, tm *transport.Manager) {
 	if conf.Cascade == nil || tm == nil {
 		return
@@ -203,9 +159,7 @@ func (sn *Node) InitCascade(conf *SetupConfig, tm *transport.Manager) {
 		if p.Type() == routing.CascadeAckPacket {
 			cb.HandleAck(p, mt)
 		}
-		// CascadeSetupPacket on RSN transports would be unexpected
-		// (RSN doesn't process setup messages from others), but log
-		// for debugging.
+		// The RSN does not handle setup messages from others, so log them for debugging.
 		if p.Type() == routing.CascadeSetupPacket {
 			log.Warn("Received unexpected CascadeSetupPacket on RSN transport")
 		}
@@ -233,16 +187,8 @@ func (sn *Node) Close() error {
 	return sn.dmsgC.Close()
 }
 
-// maxConcurrentHandlers bounds how many route setup requests the
-// setup-node processes simultaneously. Each handler dials ~2-6 remote
-// visors, and each dial reserves one ephemeral porter port (16 384
-// ports total). Without a cap, a burst of requests (e.g. after a
-// network restart when all visors reconnect at once) can exhaust the
-// ephemeral port space, causing a death spiral: new dials fail
-// immediately with "ephemeral port space exhausted", but in-flight
-// handlers hold their ports for up to handlerTimeout (70 s), so the
-// port space stays full. 512 concurrent handlers × ~6 ports ≈ 3 072
-// ports at peak, leaving ample headroom.
+// maxConcurrentHandlers caps simultaneous setups so bursts cannot exhaust the 16384
+// ephemeral ports, which handlers hold for up to 70s.
 const maxConcurrentHandlers = 512
 
 // Serve starts transport listening loop.
@@ -265,13 +211,8 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 		}
 	}()
 
-	// Porter watchdog: periodically sweep stale ephemeral port reservations
-	// and log usage. The embedded RSN (pkg/visor/embedded_route_setup.go) runs
-	// the same loop; without it here, the standalone setup-node container
-	// leaks reservations until the 16K ephemeral range saturates and every
-	// new dial fails with "ephemeral port space exhausted" (observed: ~13
-	// ports/min in prod, full exhaustion in ~20h). Sweep age matches the
-	// pool TTL — anything older than that should have been freed already.
+	// Sweep stale ephemeral port reservations, or they leak until every dial fails with
+	// "ephemeral port space exhausted". The sweep age matches the pool TTL.
 	const porterMaxAge = 5 * time.Minute
 	go func() {
 		ticker := time.NewTicker(60 * time.Second)
@@ -297,20 +238,14 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 		}
 	}()
 
-	// handlerTimeout is the hard deadline for an entire RPC handler goroutine.
-	// This covers the full lifecycle: dial to remote visors, reserve IDs,
-	// broadcast rules, and return response. It must be longer than the
-	// per-request timeout used in DialRouteGroup (which is `timeout`=30s)
-	// to allow for orderly context cancellation before the connection is
-	// forcibly closed.
+	// handlerTimeout is the hard deadline for a whole RPC handler. It must exceed the
+	// DialRouteGroup timeout so context cancellation happens before a forced close.
 	const handlerTimeout = 2*timeout + 10*time.Second // 70s
 
 	// Semaphore to limit concurrent handler goroutines.
 	sem := make(chan struct{}, maxConcurrentHandlers)
 
-	// Start transport-level RPC accept loop if cascade is enabled.
-	// Visors that have a direct "setup" transport (or relay through a neighbor)
-	// send SetupRPCPacket virtual streams instead of DMSG.
+	// With cascade on, accept SetupRPCPacket streams from visors over transports, not DMSG.
 	if sn.cascade != nil && sn.cascade.tm != nil {
 		setupMux := transport.NewVStreamMux(sn.cascade.tm, routing.SetupRPCPacket, log)
 		sn.cascade.tm.SetSetupRPCHandler(setupMux.HandlePacket)
@@ -395,10 +330,8 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 			continue
 		}
 
-		// Acquire a handler slot. If all slots are busy, block until one
-		// frees up or the context is canceled. This back-pressures the
-		// accept loop, which is safe — the DMSG listener buffers pending
-		// streams, and visors retry on timeout.
+		// Blocking for a handler slot back-pressures the accept loop. This is safe because the
+		// listener buffers streams and visors retry on timeout.
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -437,9 +370,7 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 				conn.Close() //nolint:errcheck,gosec,gosec
 				<-sem        // release the handler slot
 			}()
-			// Set a hard deadline on the connection itself as a backstop.
-			// If context cancellation fails to propagate (e.g., ServeConn blocks
-			// on a read), the OS will close the connection after this deadline.
+			// A hard connection deadline as a backstop in case cancellation does not propagate.
 			conn.SetDeadline(time.Now().Add(handlerTimeout)) //nolint:errcheck,gosec,gosec
 			rpcS.ServeConn(conn)
 		}()
@@ -449,36 +380,21 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 // setupAcceptErrorPause keeps an accept that fails at once from using a core.
 const setupAcceptErrorPause = 100 * time.Millisecond
 
-// ErrCircuitOpen is returned by CreateRouteGroup when the per-
-// destination circuit breaker has short-circuited a setup attempt. It
-// is distinct from a dial failure so callers and stats can tell the
-// difference between "this destination is known bad, skipping" and
-// "we tried and failed again".
+// ErrCircuitOpen is returned by CreateRouteGroup when the destination's breaker skips the
+// attempt. It is distinct from a dial failure for callers and stats.
 var ErrCircuitOpen = fmt.Errorf("route setup: destination circuit breaker open")
 
-// CreateRouteGroup creates a route group by communicating with routers used within the bidirectional route.
-// The following steps are taken:
-// * Check the validity of bi route input.
-// * Consult the per-destination circuit breaker; fast-fail if open.
-// * Route IDs are reserved from the routers.
-// * Intermediary rules are broadcasted to the intermediary routers.
-// * Edge rules are broadcasted to the responding router.
-// * Edge rules is returned (to the initiating router).
+// CreateRouteGroup validates the route, checks the breaker, reserves route IDs, sends rules
+// to intermediaries and the responder, and returns the initiator's edge rules.
 func CreateRouteGroup(ctx context.Context, dialer network.Dialer, pool *ClientPool, cascade *CascadeBuilder, biRt routing.BidirectionalRoute, metrics setupmetrics.Metrics) (resp routing.EdgeRules, err error) {
 	log := logging.MustGetLogger(fmt.Sprintf("request:%s->%s", biRt.Desc.SrcPK(), biRt.Desc.DstPK()))
 	log.Info("Processing request.")
-	// If the metrics implementation is a Collector, use the richer
-	// RecordRouteContext so the resulting StatsSnapshot includes src /
-	// dst / hop-count. Fall back to the legacy RecordRoute for the
-	// Victoria Metrics / Empty implementations which don't track per-
-	// request context.
+	// A Collector records src, dst and hop count. Other implementations use RecordRoute, which
+	// keeps no request context.
 	hopCount := len(biRt.Forward)
 	collector, haveCollector := metrics.(*setupmetrics.Collector)
-	// probes carries the half-open circuit-breaker slots this request is
-	// admitted through (destination and/or intermediates). The deferred
-	// closure below resolves every one of them however this request ends
-	// — success, dial failure, or a bail-out before any dial — so a probe
-	// can never outlive the request that took it.
+	// probes holds the half-open slots this request takes. The deferred closure releases every
+	// one however the request ends.
 	var probes setupmetrics.ProbeHolder
 	if haveCollector {
 		defer collector.RecordRouteContextProbes(ctx, biRt.Desc.SrcPK(), biRt.Desc.DstPK(), hopCount, &probes)(&err)
@@ -486,23 +402,15 @@ func CreateRouteGroup(ctx context.Context, dialer network.Dialer, pool *ClientPo
 		defer metrics.RecordRoute()(&err)
 	}
 
-	// Consult the per-destination circuit breaker. If the breaker is
-	// open we short-circuit the entire setup path — no dial work, no
-	// session usage, no concurrent-worker slot held for ~10s. This
-	// matters for destinations that have accumulated thousands of
-	// consecutive id_reservation failures (a dead visor still in
-	// discovery) because one breaker decision saves ~10s of work per
-	// attempt.
+	// An open destination breaker skips the whole setup, saving about 10s of work and a worker
+	// slot per attempt to a dead visor.
 	if haveCollector {
 		if ok, reason := collector.AllowDestination(biRt.Desc.DstPK(), &probes); !ok {
 			log.Debugf("circuit breaker: %s", reason)
 			return routing.EdgeRules{}, fmt.Errorf("%w: %s", ErrCircuitOpen, reason)
 		}
-		// Also short-circuit if any intermediate on the forward path
-		// has an open breaker. Skipping the last Forward hop's .To
-		// (that's the destination, already checked above). The
-		// pre-check saves the ~10s id_reservation timeout per known-
-		// bad intermediate, which is the whole point of breakers.
+		// Also skip if a forward intermediate has an open breaker. The last hop's To is the
+		// destination, already checked above.
 		for i, h := range biRt.Forward {
 			if i == len(biRt.Forward)-1 {
 				break
@@ -519,11 +427,8 @@ func CreateRouteGroup(ctx context.Context, dialer network.Dialer, pool *ClientPo
 		return routing.EdgeRules{}, err
 	}
 
-	// Try the embedded-send cascade path only when the builder has a transport
-	// manager — i.e. this RSN is configured to inject cascade messages down its
-	// own transports (the experimental embedded model). A sign-only builder
-	// (tm == nil) skips straight to DMSG here; its signing role is exercised
-	// separately via the CascadeSign* RPCs that a source visor drives.
+	// Use embedded-send cascade only when the RSN has a transport manager. A sign-only builder
+	// goes to DMSG, and its signing is used by the CascadeSign* RPCs.
 	if cascade != nil && cascade.tm != nil {
 		cascadeResp, cascadeErr := createRouteGroupCascade(ctx, log, cascade, biRt)
 		if cascadeErr == nil {
@@ -552,11 +457,8 @@ func CreateRouteGroup(ctx context.Context, dialer network.Dialer, pool *ClientPo
 		}
 	}()
 
-	// Track rules as they are installed on remote hops so a later failure can
-	// tear them down instead of orphaning them (each orphan pins its
-	// NextTransportID against teardown until the ~10-min keepalive GC). This
-	// defer is registered AFTER the rtIDR defer above, so by LIFO it runs
-	// FIRST — while the idReserver's per-PK clients are still live.
+	// Track installed rules so a later failure can remove them. This defer is registered after
+	// rtIDR's, so it runs first while the reserver clients are still live.
 	installed := newInstalledRules()
 	defer func() {
 		if err != nil {
@@ -627,10 +529,8 @@ func ReserveRouteIDs(ctx context.Context, log logging.FieldLogger, dialer networ
 	return idR, nil
 }
 
-// GenerateRules generates rules for given forward and reverse routes.
-// The outputs are as follows:
-// - maps that relate slices of forward, consume and intermediary routing rules to a given visor's public key.
-// - an error (if any).
+// GenerateRules maps the forward, consume and intermediary rules of the forward and reverse
+// routes to each visor's public key.
 func GenerateRules(idR IDReserver, routes []routing.Route) (fwdRules, revRules, interRules RulesMap, err error) {
 	fwdRules = make(RulesMap)
 	revRules = make(RulesMap)
@@ -686,10 +586,8 @@ func GenerateRules(idR IDReserver, routes []routing.Route) (fwdRules, revRules, 
 	return fwdRules, revRules, interRules, nil
 }
 
-// BroadcastIntermediaryRules broadcasts routing rules to the intermediary routers.
-// On each hop's successful install it records the installed RouteIDs into
-// `installed` (when non-nil) so a later setup failure can tear them down
-// instead of orphaning them.
+// BroadcastIntermediaryRules sends rules to intermediaries and records installed RouteIDs
+// in installed (if non-nil) so a failed setup can remove them.
 func BroadcastIntermediaryRules(ctx context.Context, log logging.FieldLogger, rtIDR IDReserver, interRules RulesMap, installed *installedRules) (err error) {
 	log.WithField("intermediary_routers", len(interRules)).Debug("Broadcasting intermediary rules...")
 	defer func() {
@@ -712,13 +610,8 @@ func BroadcastIntermediaryRules(ctx context.Context, log logging.FieldLogger, rt
 			return err
 		}
 		go func(pk cipher.PubKey, rules []routing.Rule) {
-			// Same RST-race fix as idReserver.ReserveIDs: do NOT cancel the
-			// shared ctx when one intermediary's AddIntermediaryRules fails —
-			// that propagated to every sibling goroutine, whose Client.call()
-			// closed the underlying pooled DMSG stream on ctx.Done(), RST-ing
-			// healthy intermediaries mid-broadcast and leaving a half-installed
-			// route. firstError below waits for all N and returns the first
-			// error; each call is bounded by its own per-call rpcDeadline.
+			// Do not cancel the shared ctx when one hop fails. Siblings would close their pooled
+			// streams and RST healthy hops. firstError waits for all and rpcDeadline bounds each.
 			ok, err := rtIDR.Client(pk).AddIntermediaryRules(ctx, rules)
 			if err == nil && ok && installed != nil {
 				installed.add(pk, rules...)
@@ -730,11 +623,8 @@ func BroadcastIntermediaryRules(ctx context.Context, log logging.FieldLogger, rt
 	return firstError(len(interRules), errCh)
 }
 
-// installedRules tracks, per remote hop PK, the RouteIDs that CreateRouteGroup
-// has successfully installed, so a later setup failure can tear them down
-// instead of orphaning them. The RouteID stored per rule is its KeyRouteID —
-// the key under which the installing router stores the rule and therefore the
-// exact ID its DelRules expects.
+// installedRules tracks the KeyRouteIDs installed per hop, the IDs DelRules expects, so a
+// failed setup can remove them.
 type installedRules struct {
 	mu sync.Mutex
 	m  map[cipher.PubKey][]routing.RouteID
@@ -755,12 +645,8 @@ func (ir *installedRules) add(pk cipher.PubKey, rules ...routing.Rule) {
 	}
 }
 
-// teardown best-effort deletes every tracked rule from its hop, reusing the
-// idReserver's live per-PK clients. It runs only on the error path. If the
-// inbound ctx is already done (the common trigger — setup failed on a
-// deadline), it derives a fresh bounded context so the teardown RPCs still get
-// sent: cleanup must not be skipped just because the request that necessitated
-// it timed out. Errors are logged, never returned — this is cleanup.
+// teardown deletes tracked rules on the error path, best effort. It uses a fresh context if
+// ctx is done, so cleanup still runs after a deadline.
 func (ir *installedRules) teardown(ctx context.Context, log logging.FieldLogger, rtIDR IDReserver) {
 	ir.mu.Lock()
 	snapshot := make(map[cipher.PubKey][]routing.RouteID, len(ir.m))

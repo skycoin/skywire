@@ -74,9 +74,8 @@ func oneHopRequest(src, dst cipher.PubKey, tpID uuid.UUID) routing.Bidirectional
 	}
 }
 
-// Two visors with a transport between them set up a one-hop route with no
-// setup node: the source gets its edge, and the destination installs its own
-// and hands the new group to AcceptRoutes.
+// Two visors with a transport set up a one-hop route without a setup node, and the
+// destination hands the group to AcceptRoutes.
 func TestDirectSetup_OneHopWithoutSetupNode(t *testing.T) {
 	aPK, _ := cipher.GenerateKeyPair()
 	bPK, _ := cipher.GenerateKeyPair()

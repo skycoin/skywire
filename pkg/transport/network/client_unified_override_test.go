@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// TestUnifiedPort_PerTypeOverride verifies that a type rides the master socket
-// only when its per-type port is 0; a non-zero per-type port breaks it out (the
-// shared conn/listener is withheld) even with the unified port enabled.
+// TestUnifiedPort_PerTypeOverride checks that a non-zero per-type port breaks that type off
+// the unified port.
 func TestUnifiedPort_PerTypeOverride(t *testing.T) {
 	f := &ClientFactory{}
 	if err := f.EnableUnifiedUDP(freeUDPPort(t)); err != nil {

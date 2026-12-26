@@ -21,12 +21,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestSharedQUICMux_ALPNDispatch is the core guarantee behind WT-on-transport_port:
-// two QUIC application protocols with DIFFERENT, incompatible server tls.Configs
-// (e.g. squicr's mutual-TLS vs WebTransport's no-client-auth) coexist on ONE
-// quic.Transport / UDP socket, each connection routed to the handler registered
-// for its negotiated ALPN. A regression here would silently break either squicr
-// or WT whenever they share transport_port.
+// TestSharedQUICMux_ALPNDispatch checks that two ALPNs with incompatible TLS configs share
+// one socket and reach their own handlers.
 func TestSharedQUICMux_ALPNDispatch(t *testing.T) {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -70,9 +66,8 @@ func TestSharedQUICMux_ALPNDispatch(t *testing.T) {
 	}
 }
 
-// TestSharedQUICMux_UnregisteredALPNRejected confirms a connection offering an
-// ALPN no client has registered is refused at the handshake (getConfigForClient
-// returns an error), rather than mis-dispatched.
+// TestSharedQUICMux_UnregisteredALPNRejected checks that an unregistered ALPN is refused at
+// the handshake.
 func TestSharedQUICMux_UnregisteredALPNRejected(t *testing.T) {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)

@@ -2,14 +2,8 @@
 
 // Package network pkg/transport/network/wt_browser_resolve.go c2-net-transport
 //
-// AR-resolved WT dial for the std-Go browser build. The full root binary under
-// js/wasm carries a working address-resolver client (dmsg-routed), so a browser
-// visor resolves a peer's WebTransport endpoint + pinned cert hash exactly the
-// way a native visor does — no pre-populated table required. This is what lets
-// the standard autoconnect's WT phase (and `tp add -t wt` in the in-tab CLI)
-// form swtr transports from a tab. The explicit table (wt_browser.go) still
-// wins when an entry is present. TinyGo keeps the table-only stub
-// (wt_browser_resolve_tinygo.go): addrresolver is !tinygo and pulls quic-go.
+// AR-resolved WT dial for the std-Go browser build, so a tab needs no table entry, which
+// still wins. TinyGo stays table only.
 package network
 
 import (
@@ -22,11 +16,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// dialResolvedWT resolves rPK's WT record from the address resolver and dials
-// it with the browser WebTransport API. Public endpoints only, v6 before v4
-// when both are advertised (the native path's LAN-first same-NAT handling is
-// not ported: a browser can dial a LAN https:// endpoint, but the same-NAT
-// detection rests on STUN state a browser visor doesn't have).
+// dialResolvedWT dials rPK's AR record from the browser, public endpoints only, v6 first.
+// There is no same-NAT handling without STUN.
 func (c *wtClient) dialResolvedWT(ctx context.Context, rPK cipher.PubKey) (net.Conn, error) {
 	ar, _ := c.ar.(addrresolver.APIClient)
 	if ar == nil {

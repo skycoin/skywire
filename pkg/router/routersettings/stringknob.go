@@ -1,11 +1,7 @@
 // Package routersettings pkg/router/routersettings/stringknob.go c2-net-routing
 //
-// The KindString half of the catalog: a knob whose value is TEXT with a
-// grammar of its own (mux.shape's "auto | <k>x<n> | n1,n2,…"), refused by the
-// knob's own validator rather than by a numeric floor. Its int64 payload is
-// unused, so the value lives in its own atomic pointer — the same shape the
-// KindList knobs already use — and its per-app overrides in appText, beside
-// the int64 appVals.
+// KindString knobs hold text checked by their own validator, stored outside the int64
+// payload and appVals.
 package routersettings
 
 import (
@@ -13,15 +9,13 @@ import (
 	"strings"
 )
 
-// appText holds the per-app overrides of the KindString knobs. Guarded by mu,
-// exactly like appVals; a string cannot live in appVals' int64 map.
+// appText holds per-app overrides of KindString knobs, guarded by mu like appVals.
 //
 //nolint:gochecknoglobals // the catalog IS package state, by design
 var appText = map[string]map[string]string{}
 
-// Text reads a KindString knob's live value; an unset knob reads its compiled
-// default. Nil-safe. (Not String(), so a *Knob does not become a Stringer and
-// start printing its value in place of itself in a log line.)
+// Text reads a KindString knob, nil-safe. Not named String, or a *Knob would print its
+// value in logs.
 func (k *Knob) Text() string {
 	if k == nil {
 		return ""
@@ -44,9 +38,8 @@ func (v *View) Text(k *Knob) string {
 	return v.texts[k.idx]
 }
 
-// RegisterString adds a KindString knob. validate is the knob's grammar and
-// runs on every set, including the compiled default at registration — a knob
-// whose own default is invalid is a programming error and panics here.
+// RegisterString adds a KindString knob. validate runs on every set, and an invalid default
+// panics.
 func RegisterString(name, def, doc string, validate func(string) error) *Knob {
 	if validate != nil {
 		if err := validate(def); err != nil {
@@ -56,8 +49,7 @@ func RegisterString(name, def, doc string, validate func(string) error) *Knob {
 	return register(Def{Name: name, Kind: KindString, DefaultText: def, Doc: doc, Validate: validate})
 }
 
-// SetText installs a KindString knob's value visor-wide once the knob's own
-// validator accepts it. An empty value restores the compiled default. A
+// SetText sets a KindString knob visor-wide if it validates. Empty restores the default, a
 // refused value changes nothing.
 func SetText(name, raw string) error {
 	k := Lookup(name)

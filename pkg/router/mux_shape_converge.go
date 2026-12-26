@@ -1,39 +1,7 @@
 // Package router pkg/router/mux_shape_converge.go c2-net-routing
 //
-// The shape CONVERGER — the half of docs/design/mux-shape-axis.md that moves.
-//
-// mux_shape.go measures a session's shape and reports the one mux.shape asks
-// for. This file closes the gap between them, one move per arbiter tick, using
-// only the four primitives that CONSERVE the session's chain budget
-// C = Σ n_i + |pool|:
-//
-//	standby -> leg     compose     leg_rehome.go rehomeChain (GrowMuxFromPool
-//	                               fallback for an exit without CapLegRehome)
-//	leg -> standby     decompose   leg_split.go splitLeg
-//	standby -> tunnel  promote     the role label flips to active
-//	tunnel -> standby  park        the role label flips to standby, AFTER the
-//	                               tunnel has been decomposed to one leg
-//
-// Nothing here dials and nothing here closes. A move that cannot be made is
-// DECLINED with the invariant that declined it, never forced.
-//
-// mux.shape=auto is not converged at all: auto IS today's arbiter, so
-// shapeStep hands the session straight back to poolArbiterStepExcluding and
-// the default behavior is bit-for-bit what develop does. Only an operator who
-// names a shape takes this path.
-//
-// A tunnel this file PROMOTES carries no yamux session of its own: that
-// session belongs to the dialing app. MuxInfo.ShapeTunnels publishes the
-// target k and the app's reconcileActiveSet (pkg/skysocks/client_live_ops.go)
-// follows it, promoting one of ITS standby tunnels per tunnel the shape asks
-// for, so the streams spread as wide as the shape says. The one case still out
-// of reach is a chain this file DECOMPOSED into a fresh standby group: the app
-// never dialed it, so it has no session to promote.
-//
-// Two holds stop the moves below. leg.split_on_release gates every decompose,
-// and mux.shape_hold gates the whole step — the visor sets it for an app whose
-// pool.freeze or tunnel.freeze_active is on (I8), which is how an app-process
-// freeze reaches a package that cannot read the app's knobs.
+// Moves a session toward mux.shape, one move per tick, without dialing or closing chains.
+// "auto" stays with the arbiter. See docs/design/mux-shape-axis.md.
 package router
 
 import (
@@ -64,11 +32,8 @@ const (
 	shapeVerdictMoved
 )
 
-// MuxShapeMove is the last shape move a session made, reported as
-// MuxInfo.LastMove. Move is one of the four mux event names
-// (pool_leg_taken / pool_leg_released / tunnel_promoted / tunnel_parked),
-// From and To are the shapes it moved between, and Reason is the sentence the
-// Info log carried.
+// MuxShapeMove is a session's last shape move, reported as MuxInfo.LastMove. Move is one of
+// four mux event names.
 type MuxShapeMove struct {
 	Move   string    `json:"move"`
 	From   string    `json:"from"`
@@ -77,10 +42,8 @@ type MuxShapeMove struct {
 	At     time.Time `json:"at"`
 }
 
-// shapeLedger is the per-session move history: the counters and the last move
-// MuxInfo reports. It is keyed by (app, exit) like the arbiter's own buckets,
-// and is the only state the converger keeps between ticks — every other input
-// is read off the route groups themselves.
+// shapeLedger is the move history per (app, exit) and the converger's only state between
+// ticks.
 type shapeLedger struct {
 	mu      sync.Mutex
 	entries map[shapeSession]*shapeLedgerEntry
@@ -142,21 +105,14 @@ func shapeSessionKey(active []*RouteGroup) shapeSession {
 	return shapeSession{}
 }
 
-// shapeStep is ONE convergence decision for ONE (app, exit) session: compare
-// the shape the session HAS with the one mux.shape asks for and make at most
-// one of the four moves toward it.
-//
-// grow is the arbiter's no-capability fallback for a compose and may be nil.
+// shapeStep makes at most one move toward mux.shape for one session. grow is the compose
+// fallback without the capability and may be nil.
 func shapeStep(active, pool []*RouteGroup, now time.Time,
 	grow func(g, standby *RouteGroup, exclude []uuid.UUID) error) shapeVerdict {
 	live := make([]*RouteGroup, 0, len(active))
 	for _, g := range active {
 		if g != nil && g.mux != nil && !g.isClosed() && g.TunnelRole() == tunnelRoleActive {
-			// The group's knob view is resolved lazily, on its own service
-			// loop's tick (settings_group.go). The arbiter tick is the other
-			// change notification, and it has to be one here: an operator who
-			// sets mux.shape wants the next tick to act on it, not the next
-			// send-window tick of whichever group happens to run first.
+			// Refresh knobs here, so a new mux.shape acts on the next tick.
 			g.refreshKnobs()
 			live = append(live, g)
 		}
@@ -169,15 +125,11 @@ func shapeStep(active, pool []*RouteGroup, now time.Time,
 		return shapeVerdictAuto
 	}
 	if live[0].knobs().Bool(routersettings.MuxShapeHold) {
-		// I8: the app has frozen its own tunnel set (pool.freeze /
-		// tunnel.freeze_active, mirrored here by the visor). The target still
-		// reads back from `visor state`; only the moves stop.
+		// I8, the app froze its tunnels, so only the moves stop.
 		live[0].logger.Debugf("Shape %s deferred; mux.shape_hold is set", target)
 		return shapeVerdictHeld
 	}
-	// The load marks are the arbiter's, and the arbiter no longer runs for
-	// this session. Keep sampling them: I7 ("never demote a tunnel that is
-	// carrying") reads them, and a stale mark would park a busy tunnel.
+	// Keep sampling the load marks, which I7 reads and the arbiter no longer updates here.
 	for _, g := range live {
 		_, _ = g.poolLoadSignal(now)
 	}
@@ -224,10 +176,8 @@ func (c *shapeConverge) widest() []*RouteGroup {
 	return out
 }
 
-// move picks and makes at most one move. The order is what keeps the pool from
-// being drained on the way: a session that needs MORE tunnels gives its
-// over-wide tunnels' legs back first, and only promotes once no tunnel is
-// carrying a leg the target does not want.
+// move makes at most one move. A session short of tunnels takes back extra legs before
+// promoting, so the pool is not drained.
 func (c *shapeConverge) move() bool {
 	from := c.current()
 	order := c.widest()
@@ -235,9 +185,7 @@ func (c *shapeConverge) move() bool {
 
 	switch {
 	case kCur > kTgt:
-		// Too many tunnels. The victim is the NARROWEST idle one: it is the
-		// cheapest to decompose down to its last leg, and I7 keeps a tunnel
-		// that is carrying out of it entirely.
+		// Too many tunnels. Take the narrowest idle one, never a carrying one (I7).
 		victim := c.parkVictim(order)
 		if victim == nil {
 			c.blocked(from, "no idle tunnel to park; every extra tunnel is carrying (I7)")
@@ -251,11 +199,8 @@ func (c *shapeConverge) move() bool {
 		return c.park(victim, from)
 
 	case kCur < kTgt:
-		// Too few tunnels. Free a chain from an over-wide tunnel before
-		// reaching into the pool — that keeps I1's reserve intact and is the
-		// move 2x2 -> 4x1 needs twice over anyway. EVERY over-wide tunnel is
-		// offered, not just the first: a tunnel whose splittable legs are all
-		// inside their retry backoff must not hold the whole session still.
+		// Too few tunnels. Free a chain from any over-wide tunnel before using the pool, to keep
+		// I1's reserve.
 		for _, g := range c.overWide(order) {
 			if c.decompose(g, from, "freeing a chain for the tunnel the target still wants") {
 				return true
@@ -264,10 +209,7 @@ func (c *shapeConverge) move() bool {
 		return c.promote(from)
 
 	default:
-		// Right number of tunnels, wrong widths. Fix the first mismatch in
-		// widest-first order that can actually be fixed — a declined move
-		// falls through to the next mismatch rather than ending the tick,
-		// so one un-splittable leg does not stall the rest of the session.
+		// Wrong widths. A declined move falls through to the next mismatch.
 		for i, g := range order {
 			have, want := g.aliveLegCount(), c.target.Legs[i]
 			switch {
@@ -285,9 +227,7 @@ func (c *shapeConverge) move() bool {
 	return false
 }
 
-// parkVictim is the tunnel a shrink of the active set gives up: the narrowest
-// one that is not carrying (I7). Ties go to the highest source port, so the
-// choice is stable across ticks.
+// parkVictim is the narrowest tunnel not carrying (I7), ties to the highest source port.
 func (c *shapeConverge) parkVictim(order []*RouteGroup) *RouteGroup {
 	var victim *RouteGroup
 	for _, g := range order {
@@ -382,20 +322,16 @@ func (c *shapeConverge) compose(g *RouteGroup, from Shape, why string) bool {
 	return true
 }
 
-// decompose splits g's last leg back out as a standby group of its own. A
-// shape move NEVER falls back to closing the transport the way the load-driven
-// release does (I4): a chain that cannot be handed back stays where it is.
+// decompose splits g's last leg into a standby group. It never closes the transport instead
+// (I4).
 func (c *shapeConverge) decompose(g *RouteGroup, from Shape, why string) bool {
 	if !g.splitOnRelease() { // the router-side operator hold, I8
 		c.blocked(from, "leg.split_on_release is off, and a shape move never closes a chain (I4)")
 		return false
 	}
 	if g.shapeBusy(c.now) {
-		// splitLeg QUIESCES the leg before it tells the exit and holds it
-		// there for leg.rehome_ack_timeout. On a tunnel that is carrying, that
-		// is the download stopping striping over a quarter of its chains for
-		// five seconds of every tick — the 2026-09-23 collapse. A loaded
-		// tunnel keeps the shape it has until its load episode ends.
+		// splitLeg quiesces the leg for leg.rehome_ack_timeout, so do not split a carrying tunnel
+		// (I7).
 		c.blocked(from, fmt.Sprintf("tunnel :%d is carrying and the split's ack wait would park one of its legs (I7)", g.desc.SrcPort()))
 		return false
 	}
@@ -413,11 +349,7 @@ func (c *shapeConverge) decompose(g *RouteGroup, from Shape, why string) bool {
 	ns, err := g.splitLeg(leg.tp, reason)
 	if err != nil {
 		if errors.Is(err, ErrRehomeNoAck) || errors.Is(err, ErrRehomeUnsupported) {
-			// Not a transient: the hop dropping the request will still be
-			// dropping it next tick. Remember the CHAIN, back off, and say so
-			// ONCE per backoff step at Info — the line an operator watching a
-			// shape that will not converge needs, and the only one they get
-			// until the backoff expires.
+			// The dropping hop will drop again, so back off this chain and log once per step.
 			step := shapeRetries.fail(leg.tp, c.now, g.knDur(routersettings.ShapeRetryBackoff))
 			g.logger.WithError(err).WithField("tp_id", leg.tp).
 				Infof("Shape %s -> %s deferred: the %s leg %d of tunnel :%d did not ack its split; not retrying that chain until %s (%v)",
@@ -473,10 +405,8 @@ func (c *shapeConverge) park(g *RouteGroup, from Shape) bool {
 	return true
 }
 
-// heldFirstHops is the set of first hops the session's ACTIVE tunnels hold,
-// excluding g's own when g is the one about to take a chain — poolCandidates
-// folds those in itself. pool.allow_duplicate_route opts a group back out of
-// the rule, exactly as the arbiter's round does.
+// heldFirstHops is the first hops of the active tunnels except g's. pool.allow_duplicate_route
+// opts g out.
 func (c *shapeConverge) heldFirstHops(g *RouteGroup) map[uuid.UUID]struct{} {
 	if g != nil && g.knBool(routersettings.PoolAllowDuplicateRoute) {
 		return nil
@@ -501,19 +431,12 @@ func (c *shapeConverge) done(move string, from Shape, reason string) {
 	}
 }
 
-// blocked logs a move the invariants refused. Debug, not Info: a session that
-// cannot converge says so once a tick for as long as it cannot, and the
-// operator asks `proxy mux info` for the standing answer.
-// shapeBlockedEvery bounds how often ONE unchanged deferral reason is
-// repeated. The converger ticks about twice a second, so a tunnel sitting out
-// its retry backoff logged the same sentence on every tick — 288 identical
-// lines in 3.5 minutes, measured — which buries the lines that say what
-// actually moved.
+// shapeBlockedEvery limits repeats of one unchanged deferral reason, since the converger
+// ticks about twice a second.
 const shapeBlockedEvery = 30 * time.Second
 
-// shapeBlockedSaid is when each distinct deferral reason was last logged. It is
-// package-scoped because a shapeConverge lives for exactly one tick: the state
-// that has to outlast the repetition cannot live on it.
+// shapeBlockedSaid records when each reason was last logged. It is package-wide because a
+// shapeConverge lives one tick.
 var shapeBlockedSaid sync.Map // string -> time.Time
 
 func (c *shapeConverge) blocked(from Shape, why string) {
@@ -539,9 +462,7 @@ func (c *shapeConverge) blocked(from Shape, why string) {
 	g.logger.Debugf("Shape %s -> %s deferred; %s", from, c.target, why)
 }
 
-// shapeBusy is the router's view of I7 — "this tunnel is carrying". The app
-// knows it exactly (yamux NumStreams); the router knows the load episode the
-// arbiter already maintains, which is the same signal the release waits out.
+// shapeBusy is the router's view of I7, carrying, from the arbiter's load episode.
 func (rg *RouteGroup) shapeBusy(now time.Time) bool {
 	if rg.mux == nil {
 		return false

@@ -34,10 +34,8 @@ type SetupRPCGateway struct {
 	Timeout time.Duration
 }
 
-// Setup-node capability names. A client sends a newer request shape only when
-// the node has advertised the matching capability, so an un-upgraded setup node
-// never receives a message it cannot decode and no flag has to be flipped on
-// either side (see Capabilities / HealthCheck).
+// Setup-node capability names. A client sends a newer request shape only when the node has
+// advertised it, so an old setup node never gets a message it cannot decode.
 const (
 	// CapBatchRouteSetup means DialRouteGroupBatch is implemented: N routes to
 	// one destination in one request, with the per-hop work coalesced.
@@ -68,25 +66,15 @@ type CapabilitiesReply struct {
 	Caps []string `json:"caps"`
 }
 
-// Capabilities is the handshake a client uses before sending a newer request
-// shape. A setup node that predates this method answers with net/rpc's
-// "can't find method" error, which the client reads as "no capabilities beyond
-// the original DialRouteGroup" — so the negotiation needs no version number and
-// no flag.
+// Capabilities is the handshake a client uses before sending a newer request shape. An old
+// setup node answers "can't find method", which the client reads as no capabilities.
 func (g *SetupRPCGateway) Capabilities(_ *CapabilitiesArgs, reply *CapabilitiesReply) error {
 	reply.Caps = g.setupCaps()
 	return nil
 }
 
-// DialRouteGroupBatch sets up every route in the batch in ONE request, with the
-// per-hop work coalesced: one id reservation per distinct hop covering every
-// route that traverses it, one intermediary-rule install per distinct hop
-// carrying that hop's rules for every route.
-//
-// Partial success is normal and is NOT an RPC error: a member whose intermediate
-// is unreachable comes back with a per-route Error while its siblings come back
-// installed. An error return means the batch as a whole was refused (malformed,
-// or oversized).
+// DialRouteGroupBatch sets up every route in the batch in one request. A failed route gets a
+// per-route Error, and an error return means the whole batch was refused.
 func (g *SetupRPCGateway) DialRouteGroupBatch(batch *routing.BidirectionalRouteBatch, reply *routing.BidirectionalRouteBatchReply) error {
 	log := logging.MustGetLogger("batch-request:" + g.ReqPK.String())
 	if batch == nil {
@@ -97,10 +85,8 @@ func (g *SetupRPCGateway) DialRouteGroupBatch(batch *routing.BidirectionalRouteB
 		return err
 	}
 
-	// The batch shares one deadline with its members: the whole point is that
-	// they run as one piece of work. Scale it with the batch size so a large
-	// batch is not judged by a single route's budget, capped so a client cannot
-	// pin a handler open by asking for MaxBatchRoutes.
+	// The batch shares one deadline with its members. It scales with the batch size, capped so
+	// a client cannot pin a handler open with MaxBatchRoutes.
 	timeout := g.Timeout
 	if n := len(batch.Routes); n > 1 {
 		timeout = time.Duration(n) * g.Timeout / 2
@@ -130,11 +116,8 @@ func (g *SetupRPCGateway) DialRouteGroup(route routing.BidirectionalRoute, rules
 	ctx, cancel := context.WithTimeout(g.Ctx, g.Timeout)
 	defer cancel()
 
-	// Note: We intentionally do NOT close g.Conn on deadline exceeded.
-	// The connection is managed by the RPC server in serveSetup() and closing it
-	// here causes a race condition that corrupts the router state, making all
-	// subsequent route setups fail with "read/write on closed pipe".
-	// Context cancellation will propagate naturally through CreateRouteGroup.
+	// Do not close g.Conn on deadline. serveSetup's RPC server owns it, and closing it here
+	// corrupts router state so all later setups fail with "read/write on closed pipe".
 
 	initRules, err := CreateRouteGroup(ctx, g.Dialer, g.Pool, g.Cascade, route, g.Metrics)
 	if err != nil {
@@ -152,10 +135,8 @@ type CascadeSignReserveArgs struct {
 	Route routing.BidirectionalRoute
 }
 
-// CascadeSignReserveReply carries the RSN-signed reserve cascades. The RSN
-// signs but does NOT send — the SOURCE injects these bytes into its own
-// transports (Forward[0].TpID / Reverse[0].TpID) and collects the reserved
-// route-ID ACKs.
+// CascadeSignReserveReply carries the RSN-signed reserve cascades. The source, not the RSN,
+// sends them over its own transports and collects the route ID ACKs.
 type CascadeSignReserveReply struct {
 	FwdSessionID    uint64
 	FwdReserveBytes []byte
@@ -163,10 +144,8 @@ type CascadeSignReserveReply struct {
 	RevReserveBytes []byte
 }
 
-// CascadeSignReserve is the RSN-side half of the cascade reserve phase. The
-// RSN is a pure signing oracle: it builds and signs the nested per-hop
-// reserve cascades for the bidirectional route and returns the bytes plus
-// the session IDs. It never dials hops or sends anything itself.
+// CascadeSignReserve builds and signs the per-hop reserve cascades for both directions and
+// returns them with the session IDs. It never dials hops or sends anything.
 func (g *SetupRPCGateway) CascadeSignReserve(args *CascadeSignReserveArgs, reply *CascadeSignReserveReply) error {
 	log := logging.MustGetLogger("cascade-sign-reserve:" + g.ReqPK.String())
 	if c, ok := g.Metrics.(*setupmetrics.Collector); ok {
@@ -193,10 +172,8 @@ func (g *SetupRPCGateway) CascadeSignReserve(args *CascadeSignReserveArgs, reply
 	return nil
 }
 
-// CascadeSignInstallArgs is the request for CascadeSignInstall. The source
-// supplies the route, the session IDs from the reserve phase, and the route
-// IDs it collected per hop. The RSN recomputes rules deterministically from
-// the route + IDs; it does NOT trust source-supplied rules.
+// CascadeSignInstallArgs is the CascadeSignInstall request. The RSN recomputes rules from
+// the route and collected route IDs and does not trust source-supplied rules.
 type CascadeSignInstallArgs struct {
 	Route        routing.BidirectionalRoute
 	FwdSessionID uint64
@@ -213,11 +190,8 @@ type CascadeSignInstallReply struct {
 	InitEdge        routing.EdgeRules
 }
 
-// CascadeSignInstall is the RSN-side half of the cascade install phase. It
-// reconstructs the IDReserver from the source-collected route IDs, recomputes
-// the routing rules deterministically (GenerateRules), and builds+signs the
-// nested per-hop install cascades. It returns the install bytes for the
-// source to inject, plus the initiating EdgeRules.
+// CascadeSignInstall recomputes the rules from the source-collected route IDs and returns the
+// signed install cascades for the source to inject, plus the initiating EdgeRules.
 func (g *SetupRPCGateway) CascadeSignInstall(args *CascadeSignInstallArgs, reply *CascadeSignInstallReply) error {
 	log := logging.MustGetLogger("cascade-sign-install:" + g.ReqPK.String())
 	if g.Cascade == nil {
@@ -251,20 +225,14 @@ type SignTransportQueryArgs struct {
 	TargetPK    cipher.PubKey // destination D whose transports are requested
 }
 
-// SignTransportQueryReply carries the RSN-signed query. The RSN is a pure
-// signing oracle here too: it signs the (RSN, target, requester, nonce) tuple
-// and returns it; it does not contact the destination. The SOURCE carries the
-// signed query to the destination (phase-1: dmsg-direct) and the destination
-// verifies it against its trusted-RSN allowlist before responding.
+// SignTransportQueryReply carries the RSN-signed query. The RSN does not contact the
+// destination. The source sends it there and the destination checks its trusted RSNs.
 type SignTransportQueryReply struct {
 	Query *TransportQuery
 }
 
-// SignTransportQuery is the RSN-side signing endpoint for the RSN-oracle 2-hop
-// route path. It mints a nonce, signs a TransportQuery targeting args.TargetPK
-// on behalf of args.RequesterPK, and returns it. Reuses the RSN keypair the
-// cascade builder already holds (g.Cascade.rsnPK / rsnSK), so the same
-// trusted-RSN authorization that gates cascade route setup gates the query.
+// SignTransportQuery signs a TransportQuery for args.TargetPK on behalf of args.RequesterPK.
+// It uses the cascade RSN keypair, so the same trusted-RSN authorization gates it.
 func (g *SetupRPCGateway) SignTransportQuery(args *SignTransportQueryArgs, reply *SignTransportQueryReply) error {
 	log := logging.MustGetLogger("sign-transport-query:" + g.ReqPK.String())
 	if g.Cascade == nil {
@@ -297,10 +265,8 @@ type RelayPeersReply struct {
 	Peers []cipher.PubKey `json:"peers"`
 }
 
-// RelayPeers returns the PKs of visors that have direct transports
-// to this RSN. Visors call this to populate their relay cache so
-// subsequent route setup requests can be relayed through these peers
-// instead of using DMSG.
+// RelayPeers returns visors with direct transports to this RSN, so callers can relay later
+// setup requests through them instead of using DMSG.
 func (g *SetupRPCGateway) RelayPeers(_ *RelayPeersArgs, reply *RelayPeersReply) error {
 	if g.Cascade == nil || g.Cascade.tm == nil {
 		reply.Peers = nil
@@ -323,9 +289,8 @@ type HealthCheckArgs struct{}
 // HealthCheckReply is returned by the HealthCheck RPC method.
 type HealthCheckReply struct {
 	Status string `json:"status"`
-	// Caps lists the request shapes this node understands, the same list the
-	// Capabilities RPC returns — carried here too so a health probe doubles as
-	// the negotiation for a client that is already making one.
+	// Caps lists the request shapes this node understands, as the Capabilities RPC does, so a
+	// health probe doubles as negotiation.
 	Caps    []string `json:"caps,omitempty"`
 	Version string   `json:"version,omitempty"`
 	Commit  string   `json:"commit,omitempty"`

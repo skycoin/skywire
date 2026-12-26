@@ -1,15 +1,7 @@
 // Package wasm pkg/router/policy/wasm/abi.go c2-net-routing
-// for the WASM-host ABI. Operators writing TinyGo / Go-WASM
-// policies get the same input shape (RoutingContext + candidates
-// list) and return the same RouteSpec; the host side serializes
-// to/from JSON across the linear-memory boundary.
 //
-// The shapes are intentionally NOT the policy package's
-// Candidate / RouteSpec / RoutingContext directly — those
-// types pull in deps (cipher / starlark / etc.) that don't
-// belong in the WASM-guest TinyGo build. The wire types here
-// are flat structs with primitives + slices that marshal
-// cleanly under encoding/json on both sides.
+// JSON wire types of the WASM policy ABI, flat structs so the TinyGo guest avoids the policy
+// package's dependencies.
 package wasm
 
 // LegInfoWire mirrors policy.LegInfo as a JSON wire type.
@@ -34,9 +26,7 @@ type LegChangeWire struct {
 	LegIndex int    `json:"leg_index"`
 }
 
-// CandidateWire mirrors policy.Candidate as a JSON wire type.
-// Kept in sync with the Starlark Candidate fields so a script
-// ported from .star to .wasm sees the same data.
+// CandidateWire mirrors policy.Candidate. Keep its fields in sync with Starlark's.
 type CandidateWire struct {
 	Hops           []string `json:"hops"`
 	HopsGeo        []string `json:"hops_geo"`
@@ -44,10 +34,7 @@ type CandidateWire struct {
 	TransportKinds []string `json:"transport_kinds"`
 }
 
-// RoutingContextWire mirrors policy.RoutingContext as a JSON
-// wire type. NowUnixNano is the unix-nano timestamp instead of
-// time.Time so the JSON round-trip is cheap and the guest can
-// reconstruct time.Time from time.Unix(0, NowUnixNano).
+// RoutingContextWire mirrors policy.RoutingContext, with time as NowUnixNano.
 type RoutingContextWire struct {
 	App               string            `json:"app"`
 	PeerPK            string            `json:"peer_pk"`
@@ -60,37 +47,21 @@ type RoutingContextWire struct {
 	ReverseCandidates []CandidateWire   `json:"reverse_candidates"`
 }
 
-// DecideInputWire is the JSON envelope the host passes into the
-// guest's decide_route export: the context + the forward
-// candidates list (separate from ctx.reverse_candidates so the
-// guest's function signature matches Starlark's
-// decide_route(ctx, candidates)).
+// DecideInputWire is the input of decide_route, the context and forward candidates.
 type DecideInputWire struct {
 	Ctx        RoutingContextWire `json:"ctx"`
 	Candidates []CandidateWire    `json:"candidates"`
-	// Preset names the active preset when this module is the
-	// combined bundle (pkg/router/policy/wasm/presets/bundle.wasm),
-	// so its decide_route can dispatch by name. Empty for a plain
-	// single-preset @file.wasm module — single-preset guests ignore
-	// the unknown field, so populating it is ABI-compatible.
+	// Preset names the active preset for the bundle to dispatch on. Single-preset modules ignore
+	// it.
 	Preset string `json:"preset,omitempty"`
-	// AdaptCap / AdaptRevActive / AdaptStandbyMax carry the host's
-	// current runtime-tunable adaptive mux widths into the sandboxed
-	// guest, which has its own linear memory and never sees a host-side
-	// setter call (the #4325 fix). The guest applies them via the
-	// preset setters before dispatch, so `cli proxy mux cap|width|standby`
-	// (and per-policy cli_overrides) actually retune a preset:* (wasm)
-	// visor. Zero (omitted) means "unset" — an old host or single-preset
-	// module leaves the guest on its compiled defaults, so this stays
-	// ABI-compatible.
+	// AdaptCap, AdaptRevActive and AdaptStandbyMax pass the host's widths into the guest
+	// (#4325). Zero means unset.
 	AdaptCap        int `json:"adapt_cap,omitempty"`
 	AdaptRevActive  int `json:"adapt_rev_active,omitempty"`
 	AdaptStandbyMax int `json:"adapt_standby_max,omitempty"`
 }
 
-// LegChangeInputWire is the JSON envelope the host passes into
-// the guest's on_leg_change export. Same ctx shape; the legs +
-// change carry the post-setup leg event.
+// LegChangeInputWire is the input of on_leg_change.
 type LegChangeInputWire struct {
 	Ctx    RoutingContextWire `json:"ctx"`
 	Legs   []LegInfoWire      `json:"legs"`
@@ -103,10 +74,7 @@ type LegChangeInputWire struct {
 	AdaptStandbyMax int `json:"adapt_standby_max,omitempty"`
 }
 
-// RouteSpecWire mirrors policy.RouteSpec as a JSON wire type.
-// Pointers are encoded as nil-or-struct; numeric zero defaults
-// match the policy.RouteSpec semantics (Mux=0 means "no
-// override", etc.).
+// RouteSpecWire mirrors policy.RouteSpec, with zero meaning no override.
 type RouteSpecWire struct {
 	Chosen                  *CandidateWire `json:"chosen,omitempty"`
 	ReverseChosen           *CandidateWire `json:"reverse_chosen,omitempty"`
@@ -121,9 +89,7 @@ type RouteSpecWire struct {
 	RotationIntervalSeconds int            `json:"rotation_interval_seconds,omitempty"`
 }
 
-// TickInputWire is the JSON envelope the host passes into the
-// guest's on_tick export. Same ctx shape as DecideInputWire; the
-// legs carry the current leg snapshot at tick time.
+// TickInputWire is the input of on_tick.
 type TickInputWire struct {
 	Ctx  RoutingContextWire `json:"ctx"`
 	Legs []LegInfoWire      `json:"legs"`
@@ -135,13 +101,8 @@ type TickInputWire struct {
 	AdaptStandbyMax int `json:"adapt_standby_max,omitempty"`
 }
 
-// RotationActionWire mirrors policy.RotationAction as a JSON wire
-// type. Returned by the guest's on_tick export. Zero-value
-// (no_drops + add_leg=false) is the "no-op this tick" signal.
-//
-// Indices in DropLegs reference the legs slice the host passed
-// in — they are not stable across ticks. Policies must re-read
-// the legs slice each tick.
+// RotationActionWire mirrors policy.RotationAction. DropLegs indices are not stable across
+// ticks.
 type RotationActionWire struct {
 	DropLegs           []int    `json:"drop_legs,omitempty"`
 	AddLeg             bool     `json:"add_leg,omitempty"`

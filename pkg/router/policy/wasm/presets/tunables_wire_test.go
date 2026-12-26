@@ -2,16 +2,8 @@
 
 package presets
 
-// tunables_wire_test.go proves the #4325 fix end-to-end: the runtime-tunable
-// adaptive mux widths (adaptCap / adaptRevActive / adaptStandbyMax) actually
-// REACH the sandboxed wazero guest and change its decide/tick output. Before the
-// fix the guest ran on its own baked-in constants and the mux-control RPC /
-// per-policy cli_overrides silently no-op'd on a preset:* (wasm) visor. The host
-// stamps the values into the decide/tick input wire; the guest applies them
-// before dispatch. These tests drive the REAL compiled bundle.wasm via wazero.
-//
-// Every test restores the process-global tunables to their defaults on exit so
-// it never leaks into the parity tests (which assume defaults).
+// tunables_wire_test.go checks host adaptive widths reach the wazero guest (#4325). Each
+// test restores the globals, which parity tests assume.
 
 import (
 	"context"
@@ -43,9 +35,7 @@ func newAdaptiveLoader(t *testing.T) *policywasm.Loader {
 	return l
 }
 
-// TestTunables_WireReachesGuest_Decide asserts the guest's decide Mux (which is
-// AdaptRevActive()+AdaptStandbyMax()) tracks the HOST atomics — set via the RPC
-// setters — proving the values crossed the wire into the sandboxed guest.
+// TestTunables_WireReachesGuest_Decide checks the guest's Mux follows the host setters.
 func TestTunables_WireReachesGuest_Decide(t *testing.T) {
 	defer restoreTunables()()
 
@@ -73,9 +63,8 @@ func TestTunables_WireReachesGuest_Decide(t *testing.T) {
 	}
 }
 
-// TestTunables_ConfigOverridesReachGuest_Decide asserts the per-policy config
-// surface (cli_overrides) reaches the guest too: a policy carrying
-// adapt_rev_active / adapt_standby_max in cli_overrides sizes the mux by them.
+// TestTunables_ConfigOverridesReachGuest_Decide checks cli_overrides widths size the mux in
+// the guest.
 func TestTunables_ConfigOverridesReachGuest_Decide(t *testing.T) {
 	defer restoreTunables()()
 
@@ -95,16 +84,12 @@ func TestTunables_ConfigOverridesReachGuest_Decide(t *testing.T) {
 	}
 }
 
-// TestTunables_CapReachesGuest_Tick asserts the active-width CEILING crosses the
-// wire: under sustained single-leg saturation the guest tick GROWS the active
-// set (AddLeg) at the default cap, but a cap pinned to 1 suppresses that grow —
-// so the cap the host set governs the guest's tick decision.
+// TestTunables_CapReachesGuest_Tick checks a host cap of 1 suppresses the guest's grow under
+// saturation.
 func TestTunables_CapReachesGuest_Tick(t *testing.T) {
 	defer restoreTunables()()
 
-	// A single active leg whose RecvBytes climbs every tick: seeds, then reads as
-	// sustained-saturated, so rule (4) grows the active width once the saturation
-	// streak clears hysteresis — provided aliveCount < adaptCap.
+	// One leg with climbing RecvBytes reads as saturated, so rule (4) grows below adaptCap.
 	steps := make([][]policy.LegInfo, 6)
 	for i := range steps {
 		steps[i] = []policy.LegInfo{{

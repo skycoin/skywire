@@ -12,10 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// One end loses a leg's transport while the other end's transport for that
-// leg stays up and silently drops what it sends. The end that lost it must
-// tell the other at once, so the other stops striping into the dead path
-// instead of waiting out three liveness probes.
+// The end that loses a leg's transport must tell the peer at once, or it stripes into a
+// dead path.
 func TestEmuLegGoneNoticePrunesThePeersLeg(t *testing.T) {
 	sbdOffForEmu(t)
 	g := newEmuRig(t, emuOpts{

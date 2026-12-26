@@ -1,7 +1,7 @@
 // Package policy pkg/router/policy/loader.go c2-net-routing
-// field value (`"@/etc/skywire/policies/global.star"` or an
-// inline string) into a live Evaluator, with file-watcher
-// hot-reload so editing the file doesn't require a visor restart.
+//
+// Turns the config field (a "@file" path or inline script) into an Evaluator, with hot
+// reload.
 package policy
 
 import (
@@ -18,23 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy/presets"
 )
 
-// Loader manages an Evaluator constructed from a config field.
-// It encapsulates two patterns:
-//
-//  1. Inline string — config field starts with anything other
-//     than "@". The string is the script. No file involved; no
-//     watching.
-//  2. File reference — config field starts with "@". The string
-//     after "@" is a path. The Loader reads the file, constructs
-//     the Evaluator, and (optionally) watches the file for
-//     changes; on change it re-loads and atomic-swaps the
-//     Evaluator.
-//
-// Engine is the surface the Hook needs from any policy backend.
-// Both the Starlark Loader (this package) and the WASM Loader
-// (pkg/router/policy/wasm) implement it, so the Hook can
-// dispatch to either without caring which backend the operator
-// chose.
+// Engine is what the Hook needs from a policy backend, implemented by both the Starlark and
+// WASM Loaders.
 type Engine interface {
 	Decide(ctx context.Context, rctx RoutingContext, candidates []Candidate) (RouteSpec, error)
 	OnLegChange(ctx context.Context, rctx RoutingContext, legs []LegInfo, change LegChange) (RouteSpec, error)
@@ -57,16 +42,8 @@ type Loader struct {
 	logger    func(format string, args ...any)
 }
 
-// NewLoader parses the supplied raw config-field value and
-// returns a Loader. If raw is "" or "none", the Loader runs in
-// no-op mode (every Decide returns the visor default). If raw
-// starts with "@", the suffix is treated as a file path; the
-// file's contents are loaded and watched. Otherwise raw is
-// treated as an inline script.
-//
-// Returns an error only on a load-time failure (file unreadable,
-// script unparseable). Runtime failures during Decide flow
-// through the Evaluator's FailureMode.
+// NewLoader takes "" or "none" (no-op), "@path" (loaded and watched) or an inline script.
+// Only load failures return an error.
 func NewLoader(raw string, opts ...Option) (*Loader, error) {
 	if raw == "" || raw == "none" {
 		return &Loader{source: "<noop>", opts: opts}, nil
@@ -74,13 +51,7 @@ func NewLoader(raw string, opts ...Option) (*Loader, error) {
 
 	l := &Loader{opts: opts, logger: func(string, ...any) {}}
 	for _, o := range opts {
-		// Capture logger if one was supplied (we'll reuse it for
-		// reload events). This is a bit of a hack — we materialize
-		// a temporary Evaluator to extract the logger config, but
-		// since the Option pattern doesn't let us read fields back
-		// out, simpler is to just rely on the user passing
-		// WithLogger explicitly if they want reload events
-		// logged.
+		// Reload events are logged only if the caller passes WithLogger.
 		_ = o
 	}
 
@@ -124,9 +95,7 @@ func NewLoader(raw string, opts ...Option) (*Loader, error) {
 	return l, nil
 }
 
-// reload reads the file (if file-backed) and atomically swaps in
-// a fresh Evaluator. On error the previous Evaluator stays
-// active.
+// reload reads the file and swaps in a new Evaluator, keeping the old one on error.
 func (l *Loader) reload() error {
 	if l.path == "" {
 		return nil
@@ -143,13 +112,8 @@ func (l *Loader) reload() error {
 	return nil
 }
 
-// Watch starts a goroutine that reloads the script when the file
-// changes. No-op for inline scripts. Returns immediately; the
-// goroutine runs until Close is called.
-//
-// On reload failure the watcher logs the error and keeps the
-// previous Evaluator active. This way a transient editor
-// (vi-style atomic-rename) doesn't break the running policy.
+// Watch reloads the file on change until Close, a no-op for inline scripts. A failed reload
+// keeps the old Evaluator.
 func (l *Loader) Watch(logger func(format string, args ...any)) error {
 	if l.path == "" {
 		return nil // inline — nothing to watch
@@ -161,9 +125,7 @@ func (l *Loader) Watch(logger func(format string, args ...any)) error {
 	if err != nil {
 		return fmt.Errorf("policy: watcher: %w", err)
 	}
-	// Watch the parent directory, not the file itself — editors
-	// often rename (vim's `*.swp` → `*` dance) which breaks
-	// single-file watchers.
+	// Watch the parent directory, since editors rename files and break single-file watches.
 	dir := filepath.Dir(l.path)
 	if err := w.Add(dir); err != nil {
 		_ = w.Close() //nolint:errcheck
@@ -177,9 +139,7 @@ func (l *Loader) Watch(logger func(format string, args ...any)) error {
 }
 
 func (l *Loader) watchLoop(ctx context.Context) {
-	// Debounce: editors save in bursts (write + chmod + rename).
-	// We coalesce events within a short window so we don't
-	// thrash on every byte.
+	// Debounce, since editors save in bursts.
 	var pending bool
 	debounce := time.NewTimer(0)
 	if !debounce.Stop() {
@@ -242,11 +202,7 @@ func (l *Loader) Close() error {
 	return nil
 }
 
-// Decide is the loader's transparent entry point. Forwards to
-// the currently-loaded Evaluator. If the loader is in noop mode
-// (empty config field), returns an empty RouteSpec without
-// invoking any script — the router treats this as "use built-in
-// default."
+// Decide forwards to the current Evaluator. In noop mode it returns an empty RouteSpec.
 func (l *Loader) Decide(ctx context.Context, rctx RoutingContext, candidates []Candidate) (RouteSpec, error) {
 	eval := l.current.Load()
 	if eval == nil {
@@ -265,9 +221,7 @@ func (l *Loader) OnLegChange(ctx context.Context, rctx RoutingContext, legs []Le
 	return eval.OnLegChange(ctx, rctx, legs, change)
 }
 
-// OnTick forwards to the active Evaluator's OnTick. Returns the
-// zero-value RotationAction when no evaluator is loaded — the
-// router treats that as "no rotation this tick."
+// OnTick forwards to the Evaluator, or returns a zero action when none is loaded.
 func (l *Loader) OnTick(ctx context.Context, rctx RoutingContext, legs []LegInfo) (RotationAction, error) {
 	eval := l.current.Load()
 	if eval == nil {
@@ -280,7 +234,5 @@ func (l *Loader) OnTick(ctx context.Context, rctx RoutingContext, legs []LegInfo
 // or "<inline>" or "<noop>"). Used by callers for logging.
 func (l *Loader) Source() string { return l.source }
 
-// Active reports whether the loader has an evaluator loaded
-// (i.e. not noop mode). Useful for the router to skip the call
-// path entirely when no policy is configured.
+// Active reports whether an evaluator is loaded.
 func (l *Loader) Active() bool { return l.current.Load() != nil }

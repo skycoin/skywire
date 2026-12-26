@@ -23,27 +23,21 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// tcpDialAnnouncer is the interface satisfied by *appevent.Broadcaster that the TCP carriers
-// (stcp/stcpr) use to emit TCPDial app-events. Declared as a local interface so
-// this file (and the dmsg/stcp carriers that compile under TinyGo) does not
-// import pkg/app/appevent — which pulls net/rpc, broken on the TinyGo target.
-// *appevent.Broadcaster satisfies it; the visor passes it through ClientFactory.EB.
+// tcpDialAnnouncer is met by *appevent.Broadcaster. It is local so TinyGo builds do not
+// import appevent, which pulls net/rpc.
 type tcpDialAnnouncer interface {
 	SendTCPDial(ctx context.Context, remoteNet, remoteAddr string)
 }
 
-// Client provides access to skywire network
-// It allows dialing remote visors using their public keys, as
-// well as listening to incoming transports from other visors
+// Client dials remote visors by public key and listens for incoming transports.
 type Client interface {
 	// Dial remote visor, that is listening on the given skywire port
 	Dial(ctx context.Context, remote cipher.PubKey, port uint16) (Transport, error)
 	// Start initializes the client and prepares it for listening. It is required
 	// to be called to start accepting transports
 	Start() error
-	// Listen on the given skywire port. This can be called multiple times
-	// for different ports for the same client. It requires Start to be called
-	// to start accepting transports
+	// Listen on the given skywire port, possibly several per client. Start must be called to
+	// accept.
 	Listen(port uint16) (Listener, error)
 	// LocalAddr returns the actual network address under which this client listens to
 	// new transports
@@ -72,76 +66,49 @@ type ClientFactory struct {
 	// WTTable maps a peer PK to its direct WebTransport endpoint + pinned cert
 	// hash for the WT transport type. A nil/absent table disables WT dialing.
 	WTTable WTTable
-	// QUICTable statically pins a peer PK → UDP address ("host:port") for the QUIC
-	// transport type (the QUIC analog of PKTable/stcp). Consulted before the
-	// address resolver; nil/absent = AR-only.
+	// QUICTable pins a peer PK to a UDP host:port for QUIC, consulted before AR. Nil means AR
+	// only.
 	QUICTable stcp.PKTable
 	// ICEURLs are the STUN/TURN URLs used for ICE by the WEBRTC transport type
 	// (skywire's own STUN, reused from sudph). Empty = host candidates only.
 	ICEURLs []string
-	// ARClient is the address-resolver client (addrresolver.APIClient). Typed as
-	// `any` so this file doesn't import addrresolver — which pulls net/http +
-	// packetfilter (→ quic-go), none of which compile on the TinyGo target. Only
-	// the AR-resolved carriers (stcpr/sudph/quic, all //go:build !tinygo) consume
-	// it, via a type-assert in makeResolvedClient (client_resolved.go). The visor
-	// passes a real addrresolver.APIClient; a nil/absent one is fine for a
-	// dmsg-only (e.g. browser) client.
+	// ARClient is the addrresolver.APIClient, typed `any` as addrresolver does not build on
+	// TinyGo. Nil is fine for a dmsg-only client.
 	ARClient any
 	EB       tcpDialAnnouncer
 	DmsgC    *dmsg.Client
 	MLogger  *logging.MasterLogger
-	// OnExternalSTCPR is called when an incoming STCPR connection is detected
-	// from an external (non-LAN) IP address. This validates that the visor is
+	// OnExternalSTCPR is called on an incoming STCPR from a non-LAN IP, which shows the visor is
 	// reachable from the internet.
 	OnExternalSTCPR func()
 
 	// Sockets opens the OS sockets of the carriers. Nil means the host's own.
 	Sockets Sockets
 
-	// udpDemux holds a *udpDemux (the unified transport_port shared UDP socket)
-	// when EnableUnifiedUDP has been called; nil otherwise → per-type UDP binding.
-	// Typed `any` because udpDemux is //go:build !tinygo (quic-go/kcp-go), and this
-	// struct is in the untagged file; the !tinygo client_unified_udp.go manages it.
+	// udpDemux holds the shared transport_port *udpDemux after EnableUnifiedUDP, else nil. `any`
+	// because the type is !tinygo.
 	udpDemux any
-	// sharedQUIC holds a *sharedQUICMux when EnableUnifiedUDP has been called: the
-	// single quic.Transport over the demux's QUIC conn that multiplexes squicr + WT
-	// (by ALPN) onto transport_port. `any` for the same tinygo-tag reason as
-	// udpDemux; consumed by the !tinygo quic/WT serve paths.
+	// sharedQUIC holds the *sharedQUICMux that serves squicr and WT on transport_port, `any` for
+	// the same reason as udpDemux.
 	sharedQUIC any
-	// tcpDemux holds a *tcpDemux (the unified transport_port shared TCP listener,
-	// cmux) when EnableUnifiedTCP has been called. `any` for the same reason as
-	// udpDemux; managed by the !tinygo client_unified_tcp.go.
+	// tcpDemux holds the shared transport_port *tcpDemux (cmux) after EnableUnifiedTCP, `any` as
+	// for udpDemux.
 	tcpDemux any
-	// stcprSharedListener / wsSharedListener are the tcpDemux's per-protocol
-	// virtual listeners, set by EnableUnifiedTCP. net.Listener (stdlib), so the
-	// WS case in MakeClient (untagged) can read wsSharedListener directly.
+	// stcprSharedListener and wsSharedListener are the tcpDemux's virtual listeners, set by
+	// EnableUnifiedTCP.
 	stcprSharedListener *leasedListener
 	wsSharedListener    *leasedListener
-	// dmsgWSHandler routes the dmsg-over-WebSocket path on the shared transport
-	// port. Held here rather than on the WS client because the client is built
-	// per MakeClient call while the co-resident dmsg server is wired once, later.
-	//
-	// It is a POINTER on purpose. A ClientFactory is passed around BY VALUE —
-	// visorcore.TransportManagerDeps.Factory and transport.NewManager both take
-	// one — so a bare atomic.Value here is copied, and the copy the WS client
-	// reads is not the one SetDmsgWSHandler writes to. The handler then never
-	// arrives and the /dmsg path 404s on every folded dmsg server. Sharing one
-	// allocation makes the copies agree. atomic.Value carries no noCopy, so go
-	// vet's copylocks cannot catch the mistake; this comment is the guard.
+	// dmsgWSHandler routes dmsg-over-WebSocket. It must be a pointer, as ClientFactory is copied
+	// by value and vet cannot catch that for atomic.Value.
 	dmsgWSHandler *atomic.Value
 	// dmsgSharedListener is the tcpDemux branch carrying dmsg sessions, set
 	// only when ShareTCPWithDmsgServer was true at bind time.
 	dmsgSharedListener net.Listener
-	// ShareTCPWithDmsgServer asks the TCP cmux for a dmsg branch, so a visor
-	// running the in-process dmsg server on its own key serves it on the same
-	// TCP port as stcpr and WS instead of binding a second one. Set it before
-	// EnableUnifiedTCP / EnableDefaultTCPDemux; the branch is not installed
-	// afterwards, because an unconsumed cmux branch stalls its connections.
+	// ShareTCPWithDmsgServer adds a dmsg branch to the TCP cmux. Set it before enabling the
+	// demux, as an unconsumed branch stalls its connections.
 	ShareTCPWithDmsgServer bool
-	// tcpDefaultDemux is true when the TCP cmux is the DEFAULT one bound on the
-	// stcpr port (EnableDefaultTCPDemux) rather than an explicit transport_port
-	// master. In that case stcpr always rides the cmux (the demux IS its port), so
-	// stcprSharedListenerFor ignores the per-type break-out check.
+	// tcpDefaultDemux means the cmux is the default one on the stcpr port, so stcpr always rides
+	// it.
 	tcpDefaultDemux bool
 }
 
@@ -184,26 +151,16 @@ func (f *ClientFactory) MakeClient(netType types.Type, port int) (Client, error)
 		wc := newWT(generic, f.WTTable)
 		wtc := wc.(*wtClient)
 		wtc.ar = f.ARClient // native: register/resolve WT endpoint+cert via AR
-		// WT is HTTP/3-over-QUIC and can't share squicr's QUIC server on one socket
-		// directly, but it CAN ride the SAME unified UDP socket via ALPN: when
-		// wt_port is 0 and a transport_port is configured, WT registers its "h3"
-		// handler on the shared QUIC mux (sharedQUICMux) so it serves on
-		// transport_port — reachable through the operator's single port-forward.
-		// A non-zero wt_port (or no unified socket) keeps WT on its own UDP port
-		// (f.ListenAddr is the TCP/STCP addr, never used for WT).
+		// With wt_port 0, WT shares transport_port's UDP socket with squicr by ALPN, so one port
+		// forward covers it. Otherwise it has its own port.
 		wtc.listenAddr = fmt.Sprintf(":%d", port)
 		if port == 0 {
 			wtc.sharedQUIC = f.sharedQUIC // nil unless EnableUnifiedUDP ran
 		}
 		return wc, nil
 	case types.WEBRTC:
-		// Capability probe, not a build tag: the same js/wasm binary HAS a peer
-		// connection on a page main thread (or through a host-installed
-		// __skywireRTC bridge) but has none in a plain Web Worker such as the
-		// desk's exec worker. Refusing the client there keeps
-		// WEBRTC out of tm.netClients, so IsKnownNetwork is false and
-		// public_autoconnect never queues dials that can only fail — instead of
-		// one "RTCPeerConnection unavailable in this runtime" per peer per cycle.
+		// Probe at runtime, as a plain Web Worker has no WebRTC. Refusing here stops autoconnect
+		// queueing dials that can only fail.
 		if !WebRTCAvailable() {
 			return nil, ErrWebRTCUnavailable
 		}
@@ -211,20 +168,12 @@ func (f *ClientFactory) MakeClient(netType types.Type, port int) (Client, error)
 	case types.DMSG:
 		return newDmsgClient(f.DmsgC), nil
 	}
-	// STCPR / SUDPH / QUIC all ride the address resolver + raw UDP/TCP — none of
-	// which exist on the TinyGo/browser target. makeResolvedClient is build-tagged
-	// (real on native in client_resolved.go; an unsupported-error stub under
-	// //go:build tinygo), so this file stays addrresolver-free.
+	// STCPR, SUDPH and QUIC need AR and raw UDP/TCP, so makeResolvedClient is a stub on TinyGo.
 	return f.makeResolvedClient(netType, generic, port)
 }
 
-// genericClient unites common logic for all clients
-// The main responsibility is handshaking over incoming
-// and outgoing raw network connections, obtaining remote information
-// from the handshake and wrapping raw connections with skywire
-// transport type.
-// Incoming transports also directed to appropriate listener using
-// skywire port, obtained from incoming transport handshake
+// genericClient holds the common client logic, handshaking raw connections into transports
+// and passing incoming ones to the listener for their skywire port.
 type genericClient struct {
 	lPK        cipher.PubKey
 	lSK        cipher.SecKey
@@ -249,9 +198,7 @@ type genericClient struct {
 	rebind chan struct{}
 }
 
-// initTransport will initialize skywire transport over opened raw connection to
-// the remote client
-// The process will perform handshake over raw connection
+// initTransport handshakes over a raw connection to create a skywire transport.
 func (c *genericClient) initTransport(ctx context.Context, conn net.Conn, rPK cipher.PubKey, rPort uint16) (*transport, error) {
 	lPort, freePort, err := c.porter.ReserveEphemeral(ctx)
 	if err != nil {
@@ -268,9 +215,8 @@ func (c *genericClient) initTransport(ctx context.Context, conn net.Conn, rPK ci
 	return c.wrapTransportWithin(timeout, conn, hs, true, freePort)
 }
 
-// acceptTransports continuously accepts incoming transports that come from given listener
-// these connections will be properly handshaked and passed to an appropriate skywire listener
-// using skywire port
+// acceptTransports accepts from lis, handshakes each and passes it to the listener for its
+// skywire port.
 func (c *genericClient) acceptTransports(lis net.Listener) {
 	c.mu.Lock()
 	c.connListener = lis
@@ -278,21 +224,8 @@ func (c *genericClient) acceptTransports(lis net.Listener) {
 	c.mu.Unlock()
 	c.log.Debugf("listening on addr: %v", c.connListener.Addr())
 
-	// One in-flight handshake must not hold the listener. This loop used to do
-	// Accept AND the handshake inline, so a single peer that connected and then
-	// said nothing owned the listener for the full handshake.Timeout (10s)
-	// while every other inbound connection waited its turn.
-	//
-	// That is a bad shape for any accepting server and a worse one here, where
-	// a public visor's dialers give up after the same 10s: a peer that waits
-	// out its turn is already gone by the time it is accepted, so the loop
-	// wakes to a closed socket, logs "handshake failed: EOF", and takes the
-	// next one. The failures feed the queue that causes them.
-	//
-	// The loop now only accepts, and hands each connection to a goroutine. The
-	// semaphore bounds concurrent handshakes: backpressure, not a queue, and at
-	// this width the listener stays responsive under any inbound rate a visor
-	// realistically sees.
+	// Handshake off the accept loop, or one silent peer blocks others until they give up. The
+	// semaphore bounds concurrency.
 	sem := make(chan struct{}, maxConcurrentHandshakes)
 	for {
 		conn, err := c.acceptConn()
@@ -325,10 +258,8 @@ func listenerClosed(err error) bool {
 		errors.Is(err, cmux.ErrListenerClosed) || errors.Is(err, cmux.ErrServerClosed)
 }
 
-// maxConcurrentHandshakes caps the handshakes running off the accept loop at
-// once. Each costs a goroutine and at most handshake.Timeout, so this bounds
-// the damage from a flood of peers that connect and never speak, while being
-// far above the inbound rate of a busy public visor.
+// maxConcurrentHandshakes bounds handshake goroutines against peers that connect and never
+// speak.
 const maxConcurrentHandshakes = 128
 
 // acceptConn takes the next raw connection off the listener. It does no
@@ -344,17 +275,13 @@ func (c *genericClient) acceptConn() (net.Conn, error) {
 	return conn, nil
 }
 
-// serveConn handshakes one accepted connection and introduces it to its
-// listener. Runs on its own goroutine; every error ends with the connection
-// closed, so a peer that never completes a handshake costs one goroutine for
-// at most handshake.Timeout and nothing else.
+// serveConn handshakes one accepted conn on its own goroutine and introduces it to its
+// listener, closing it on any error.
 func (c *genericClient) serveConn(conn net.Conn) {
 	if err := c.handleConn(conn); err != nil {
 		if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "encrypt connection to") {
-			// A dialer that hung up before handshaking: a port scanner, a
-			// service-discovery reachability probe, or — the case this whole
-			// change is about — a real peer that timed out waiting to be
-			// accepted. Debug, not warn: on a public visor it is constant.
+			// The dialer hung up before handshaking, such as a scanner or a timed-out peer. This is
+			// constant on public visors, so debug.
 			c.log.Debugf("Ignoring likely scanner/dummy connection: %v", err)
 			return
 		}
@@ -383,22 +310,10 @@ func (c *genericClient) wrapTransportWithin(timeout time.Duration, rawConn net.C
 	return transport, nil
 }
 
-// handleConn performs the handshake over one already-accepted raw connection,
-// wraps it in a network transport using the data from the handshake, and
-// delivers it to the appropriate listener — chosen by the skywire port the
-// incoming transport names.
-//
-// It is deliberately NOT called from the accept loop: it blocks for up to
-// handshake.Timeout, and doing that inline is what starved the listener.
+// handleConn handshakes a conn and delivers it to the listener for its port. It can block for
+// handshake.Timeout, so not on the accept loop.
 func (c *genericClient) handleConn(conn net.Conn) error {
-	// TCP_NODELAY on inbound TCP transports (stcpr/stcp) so the
-	// accepting end doesn't Nagle-batch responses to small
-	// interactive payloads (per-keystroke skypty bytes, small RPC
-	// replies). The dial side sets the same flag in stcpr.go /
-	// stcp.go; without matching it here, the lag re-appears on the
-	// reverse direction of any interactive stream. UDP-based
-	// sudph isn't affected (no Nagle); the type assertion is a
-	// no-op for non-TCP listeners.
+	// Set TCP_NODELAY on inbound TCP too, as the dial side does, or interactive streams lag.
 	tuneTCPConn(conn)
 	remoteAddr := conn.RemoteAddr()
 	c.log.Debugf("Accepted connection from %v", remoteAddr)
@@ -457,10 +372,7 @@ func (c *genericClient) checkListener(port uint16) error {
 	return err
 }
 
-// Listen starts listening on a specified port number. The port is a skywire port
-// and is not related to local OS ports. Underlying connection will most likely use
-// a different port number
-// Listen requires Serve to be called, which will accept connections to all skywire ports
+// Listen listens on a skywire port, not an OS port. Serve must be called to accept.
 func (c *genericClient) Listen(port uint16) (Listener, error) {
 	if c.isClosed() {
 		return nil, io.ErrClosedPipe
@@ -558,12 +470,8 @@ func isPrivateIP(ip net.IP) bool {
 	return false
 }
 
-// announceDial tells apps that route around their own tunnel (the VPN
-// client) that this visor is about to talk to addr directly. It comes
-// BEFORE the first packet: a direct route added after the dial would be
-// too late for the handshake itself, which would go into the tunnel.
-// Every IP carrier calls it, stcp/stcpr and sudph/quic/ws/wt alike; addr
-// may be host:port or a URL, the client reduces it to an IP.
+// announceDial tells apps such as the VPN client of a direct dial before the first packet, so
+// a direct route exists. addr may be host:port or a URL.
 func (c *genericClient) announceDial(netType types.Type, addr string) {
 	if c.eb == nil || addr == "" {
 		return

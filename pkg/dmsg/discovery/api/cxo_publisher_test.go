@@ -1,8 +1,5 @@
-// Package api — cxo_publisher_test.go covers the heartbeat
-// short-circuit on PublishSetEntry. Pins the equality semantics so a
-// future field added to disc.Entry has to be explicitly classified
-// as either materially-visible (include in the comparison + skip
-// expected) or heartbeat-only (exclude).
+// Tests the heartbeat skip in PublishSetEntry, so a new disc.Entry field must be classed as
+// visible or heartbeat-only.
 package api
 
 import (
@@ -118,9 +115,7 @@ func TestEntryContentEqual(t *testing.T) {
 		},
 		{
 			name: "Static PK changed",
-			// Defensive — caller-provided oldEntry/newEntry should
-			// share Static, but the helper must not silently treat
-			// distinct PKs as equal.
+			// Entries with distinct PKs must never compare equal.
 			a: baseClient,
 			b: func() *disc.Entry {
 				e := baseClient()

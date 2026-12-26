@@ -1,14 +1,5 @@
-// no_register_test.go: the outbound-only CLI tools must not publish a dmsg
-// discovery entry.
-//
-// An entry is an INBOUND-reachability advertisement — "these are the servers
-// you can reach me through". A tool that only dials out opens no dmsg listener,
-// so its entry names servers for a destination that accepts nothing: a write on
-// the discovery, a row in its store and a TTL to expire, for a keypair most of
-// these tools generate per run and discard seconds later.
-//
-// Registration and resolution are independent axes (see dmsg.Config.NoRegister):
-// suppressing the entry does not affect dialing, or resolving anyone else.
+// no_register_test.go tests that outbound-only CLI tools publish no dmsg discovery entry,
+// because they accept no inbound dials.
 package dmsgclient
 
 import (
@@ -20,10 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// Every helper in this package builds its client config through clientConfig,
-// so this is the one place the package global has to reach. The failure mode it
-// guards is silent — a tool that registers when it should not still works, it
-// just litters the discovery — so nothing else would catch a dropped field.
+// Every helper builds its config through clientConfig. A dropped NoRegister field would fail
+// silently, as the tool still works and only litters the discovery.
 func TestClientConfigCarriesNoRegister(t *testing.T) {
 	t.Cleanup(func() { NoRegister = false })
 
@@ -38,9 +27,8 @@ func TestClientConfigCarriesNoRegister(t *testing.T) {
 	require.Equal(t, 3, clientConfig(3).MinSessions, "session count still plumbs through")
 }
 
-// And the config the helpers build is honored by the client it is handed to —
-// Unpublished is what `visor state` reports and what the serve loop consults
-// before its initial post.
+// The client honors the helpers' config. Unpublished is what `visor state` reports and what
+// the serve loop checks before its first post.
 func TestNoRegisterSuppressesTheEntry(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 

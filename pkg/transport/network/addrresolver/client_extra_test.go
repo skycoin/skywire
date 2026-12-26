@@ -1,10 +1,5 @@
-// Package addrresolver — pkg/transport/network/addrresolver/client_extra_test.go:
-// exercises the HTTP-backed surface of the AR client (Resolve /
-// Transports / TransportsType / Delete / Close / fetchPublicUDPAddr) via
-// an httptest server, plus the pure helpers (Addresses / LocalPublicIP /
-// isReady / isClosed) and the SUDPH housekeeping loops driven against an
-// in-memory writer. The live UDP/KCP SUDPH path needs a real AR server
-// and is not covered here.
+// Package addrresolver tests of the HTTP surface, pure helpers and SUDPH housekeeping loops.
+// The live UDP/KCP path is not covered.
 package addrresolver
 
 import (
@@ -325,9 +320,7 @@ func TestBindSTCPRWithV6AndPublicIP(t *testing.T) {
 	defer srv.Close()
 
 	pk, sk := cipher.GenerateKeyPair()
-	// A non-nil v6 client makes initHTTPClient set httpClientV6, so
-	// BindSTCPR fires the secondary postV6BindSTCPR. clientPublicIP
-	// exercises the NAT public-IP injection branch.
+	// A non-nil v6 client fires postV6BindSTCPR, and clientPublicIP covers the NAT IP branch.
 	api, err := NewHTTP(srv.URL, pk, sk, &http.Client{}, &http.Client{}, "9.9.9.9:30178", "", logging.MustGetLogger("bind"), logging.NewMasterLogger())
 	require.NoError(t, err)
 	c := api.(*httpClient)

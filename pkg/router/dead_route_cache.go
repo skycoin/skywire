@@ -13,32 +13,11 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// A route group that dies almost immediately after it was dialed — the
-// reciprocal handshake never arrives and saveRouteGroupRules gives up at
-// handshakeAwaitTimeout (10s, router.go), or the peer closes the fresh group
-// before it ever carried a byte — is evidence about THAT route, not about the
-// dial. The ranker had no memory of it: every per-dial exclusion (opts
-// ExcludeIntermediates / ExcludeTransportIDs) is discarded with the DialOptions,
-// so a pool fill that dials N groups in a row re-picked the identical dead
-// first hop + intermediate every time. Observed live in
-// bench/2026-09-16/c302e1746-smoke/mux-standby-3: rg49187, rg49188 and rg49189
-// were each dialed over the same first hop and each closed at exactly 10.00s.
-//
-// deadRouteCache is that missing memory: a small, short-lived, router-scoped
-// set of routes that died young without carrying payload. It is deliberately
-// keyed on the first hop AND the rest of the path, not on the first hop alone —
-// excluding a whole transport would starve a visor whose only fast uplink is
-// that transport, while a different route over the same first hop is a genuinely
-// different experiment.
-//
-// Repeat deaths back off (doubling up to deadRouteMaxTTL) so a route that keeps
-// dying stops being retried every minute, and any route that does carry payload
-// clears its entry immediately.
+// deadRouteCache remembers routes that died young without payload, keyed on the whole path
+// so one fast uplink is not starved. Repeats back off and any payload clears the entry.
 const (
-	// deadRouteYoungAge is the "died right after dial" window. A group that
-	// lives longer than this and then closes is a normal teardown, not a dead
-	// route. Sized just above handshakeAwaitTimeout (10s) so the handshake
-	// timeout itself always lands inside it.
+	// deadRouteYoungAge is the "died right after dial" window, just above the 10s
+	// handshakeAwaitTimeout so that timeout always falls inside it.
 	deadRouteYoungAge = 12 * time.Second
 
 	// deadRouteTTL is the first exclusion window; deadRouteMaxTTL caps the
@@ -70,11 +49,8 @@ type deadRouteCache struct {
 	m   map[deadRouteKey]deadRouteEntry
 }
 
-// newDeadRouteCache builds the cache. A non-positive ttl or max means "follow
-// the live knob" (router.DeadRouteHold / DeadRouteHoldMax, whose defaults are
-// deadRouteTTL and deadRouteMaxTTL) — that is how the router builds it, so
-// `route settings --dead-route-hold` reaches a router already running. Tests
-// pass explicit values and are unaffected by the knob.
+// newDeadRouteCache builds the cache. A non-positive ttl or max follows the live
+// DeadRouteHold knobs, as the router does.
 func newDeadRouteCache(ttl, max time.Duration) *deadRouteCache {
 	return &deadRouteCache{ttl: ttl, max: max, m: make(map[deadRouteKey]deadRouteEntry)}
 }
@@ -108,10 +84,8 @@ func deadRouteKeyOf(path []routing.Hop) (deadRouteKey, bool) {
 	return deadRouteKey{firstTp: path[0].TpID, rest: h.Sum64()}, true
 }
 
-// mark records that the route died `age` after it was created. Deaths older
-// than DeadRouteYoungAge() are ignored — only a route that died YOUNG is
-// evidence. The window is re-read on every death, so `route settings dial
-// --dead-route-young-age` reaches a router already running.
+// mark records a route that died at the given age. Ages beyond DeadRouteYoungAge() are
+// ignored.
 func (c *deadRouteCache) mark(path []routing.Hop, age time.Duration, now time.Time) bool {
 	if c == nil || age > DeadRouteYoungAge() {
 		return false
@@ -179,11 +153,8 @@ func (c *deadRouteCache) pruneLocked(now time.Time) {
 	}
 }
 
-// filterDeadRoutes drops candidates whose route died right after a recent dial.
-// It NEVER returns an empty set: if every candidate is excluded the caller is
-// better served by retrying the least-bad one than by failing the dial with no
-// route at all, so the input is passed through unchanged (and said so in the
-// trail).
+// filterDeadRoutes drops recently dead routes. It never returns an empty set, and passes the
+// input through if all are excluded.
 func (r *router) filterDeadRoutes(cands [][]routing.Hop, opts *DialOptions) [][]routing.Hop {
 	if r == nil || r.deadRoutes == nil || len(cands) == 0 {
 		return cands

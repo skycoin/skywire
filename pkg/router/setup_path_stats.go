@@ -1,13 +1,7 @@
 // Package router pkg/router/setup_path_stats.go c2-net-routing
 //
-// Which setup path this visor's routes actually took, on the VISOR side.
-//
-// The setup node's /stats counts requests by kind, but a visor operator cannot
-// read the setup node's whitelisted view and, more to the point, the question
-// they are asking is about their own dials: did the batched form get used at
-// all, did the oracle query once per fill or once per route, and did the
-// concurrent dials of a fill end up on distinct intermediates. This is that,
-// under `visor state --select diag` as route_setup.
+// Visor-side counts of which setup path routes took, shown as route_setup in
+// `visor state --select diag`.
 package router
 
 import "sync/atomic"
@@ -24,16 +18,13 @@ type SetupPathStats struct {
 	// node did not advertise batch-route-setup.
 	Fallback uint64 `json:"fallback"`
 
-	// OracleQueries is how many signed destination-transport queries were
-	// actually issued, OracleShared how many dials rode one another's query,
-	// and OracleHits how many read a cached candidate set outright. A fill of
-	// N tunnels should show ONE query and N-1 shared/hit.
+	// OracleQueries counts queries sent, OracleShared dials sharing one, OracleHits cached
+	// reads.
 	OracleQueries uint64 `json:"oracle_queries"`
 	OracleShared  uint64 `json:"oracle_shared"`
 	OracleHits    uint64 `json:"oracle_hits"`
-	// OracleClaimed is how many dials were handed a candidate no sibling held;
-	// OracleCrowded how many found every candidate claimed and fell back to the
-	// best one. A healthy fill is all claimed.
+	// OracleClaimed counts dials given an unheld candidate, OracleCrowded those that fell back
+	// to the best.
 	OracleClaimed uint64 `json:"oracle_claimed"`
 	OracleCrowded uint64 `json:"oracle_crowded"`
 	// OracleExits / OracleLegs are the cache's current size: exits with a live
@@ -47,9 +38,8 @@ type SetupPathStats struct {
 	WarmMisses uint64 `json:"warm_misses"`
 	WarmStored uint64 `json:"warm_stored"`
 
-	// Cascade outcomes, split by whether the request reached the setup node
-	// over dmsg or over a transport. Legacy is a DialRouteGroup, where the
-	// setup node installs the rules on each hop itself.
+	// Cascade outcomes by dmsg or transport. Legacy is DialRouteGroup, where the setup node
+	// installs each hop.
 	CascadeOKDmsg          uint64 `json:"cascade_ok_dmsg"`
 	CascadeOKTransport     uint64 `json:"cascade_ok_transport"`
 	CascadeFailedDmsg      uint64 `json:"cascade_failed_dmsg"`

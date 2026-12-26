@@ -2,15 +2,8 @@
 
 package presets
 
-// parity_test.go is the gate-1 "byte-identical decisions" property extended to
-// the NATIVE-Go preset path. The compiled bundle.wasm (run here via wazero) and
-// the pure-Go pkg/router/policy/preset package are two compilations of ONE
-// source of truth; the wasm-visor cannot host wazero (wasm-in-wasm) and so runs
-// the native path instead. These tests assert the two agree — field-for-field
-// on every decide, and step-for-step over a multi-tick on_tick sequence (the
-// stateful controllers) — for representative inputs of every preset. If they
-// ever diverge, the bundle was rebuilt from a different revision of the preset
-// package than the one compiled into the visor, and this fails loudly.
+// parity_test.go checks bundle.wasm and the native preset package agree. A failure means the
+// bundle was built from a different revision.
 
 import (
 	"context"
@@ -27,9 +20,7 @@ import (
 // decide cases feed both paths the same clock.
 func unixNano(ns int64) time.Time { return time.Unix(0, ns).UTC() }
 
-// normSpec is the comparable projection of a route-spec, built from either the
-// wazero policy.RouteSpec or the native preset.Spec so the two can be compared
-// directly (slices normalized nil==empty via the candidate projection).
+// normSpec is a comparable form of a wazero or native route spec, with nil equal to empty.
 type normSpec struct {
 	Chosen, ReverseChosen          *normCand
 	Mux, ForwardMux, ReverseMux    int
@@ -218,11 +209,8 @@ func toPresetLegs(ls []policy.LegInfo) []preset.LegInfo {
 	return out
 }
 
-// TestTickParity_NativeMatchesWazero drives the SAME leg-snapshot sequence
-// through the wazero on_tick and the native Engine.OnTick and asserts each
-// step's RotationAction is identical — proving the stateful controllers
-// (EWMA smoothing, AIMD peak/idle counters, probe state machine) evolve
-// byte-identically across the two compilations.
+// TestTickParity_NativeMatchesWazero checks both give identical actions over the same leg
+// snapshots.
 func TestTickParity_NativeMatchesWazero(t *testing.T) {
 	leg := func(idx int, tid, kind string, lat int, alive, standby bool, recv uint64, hops ...string) policy.LegInfo {
 		return policy.LegInfo{Index: idx, TransportID: tid, Kind: kind, LatencyMs: lat, Alive: alive, Standby: standby, RecvBytes: recv, Hops: hops}
@@ -266,9 +254,7 @@ func TestTickParity_NativeMatchesWazero(t *testing.T) {
 		{leg(0, "a", "stcpr", 43, true, false, 30001), leg(1, "b", "stcpr", 980, true, false, 30001)},
 	}
 
-	// ledbat: leg 2's delay climbs above its base while legs 0,1 stay near theirs
-	// (the scavenger backs off and parks leg 2); a final recovered snapshot with
-	// parked spares exercises the re-grow path — every step must agree.
+	// ledbat, a rising delay parks leg 2 and a recovered snapshot exercises re-grow.
 	lb := [][]policy.LegInfo{
 		{leg(0, "a", "stcpr", 40, true, false, 0), leg(1, "b", "stcpr", 40, true, false, 0), leg(2, "c", "stcpr", 40, true, false, 0)},
 		{leg(0, "a", "stcpr", 40, true, false, 0), leg(1, "b", "stcpr", 40, true, false, 0), leg(2, "c", "stcpr", 300, true, false, 0)},
@@ -276,9 +262,7 @@ func TestTickParity_NativeMatchesWazero(t *testing.T) {
 		{leg(0, "a", "stcpr", 40, true, false, 0), leg(1, "b", "stcpr", 40, true, true, 0), leg(2, "c", "stcpr", 40, true, true, 0)},
 	}
 
-	// coupled: a clean 4-wide set, then rising loss on one leg (shed), a couple of
-	// cooldown ticks, then a clean below-ceiling set with a warm spare (cautious
-	// promote) — exercises both coupled-decrease and coupled-increase.
+	// coupled, loss sheds a leg and a later clean set promotes a spare.
 	rl := func(idx int, tid string, lat int, retrans uint64) policy.LegInfo {
 		return policy.LegInfo{Index: idx, TransportID: tid, Kind: "stcpr", LatencyMs: lat, Alive: true, Retransmits: retrans}
 	}
@@ -294,10 +278,7 @@ func TestTickParity_NativeMatchesWazero(t *testing.T) {
 		{rl(0, "a", 50, 0), rl(1, "b", 50, 0), rl(3, "d", 50, 0), sb(2, "c", 50)},
 	}
 
-	// adaptive UPLOAD-heavy: sustained SentBytes growth on the primary leg with
-	// flat RecvBytes drives the forward (upload) controller — exercises the new
-	// SentBytes path and its AddForwardLeg emission across the wire so native and
-	// wazero must agree step-for-step on the forward-direction sizing too.
+	// adaptive upload-heavy, exercising the SentBytes path and AddForwardLeg.
 	legS := func(idx int, tid string, sent uint64) policy.LegInfo {
 		return policy.LegInfo{Index: idx, TransportID: tid, Kind: "stcpr", LatencyMs: 40, Alive: true, SentBytes: sent}
 	}

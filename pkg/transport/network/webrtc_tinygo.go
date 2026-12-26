@@ -2,11 +2,8 @@
 
 // Package network pkg/transport/network/webrtc_tinygo.go c2-net-transport
 //
-// WebRTC carrier stub for TinyGo targets other than linux and the browser: there
-// is no RTCPeerConnection and pion doesn't compile here, so dial and accept fail
-// closed. The browser carrier lives in webrtc_browser.go; Start + the dmsg
-// signaling listener are shared (untagged) in webrtc.go and harmlessly produce a
-// listener whose answerer attempts error out on these targets.
+// WebRTC stub for TinyGo targets other than linux and browser, where pion does not compile.
+// Dial and accept fail closed.
 package network
 
 import (

@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestSortMuxInfosStable pins the deterministic ordering that keeps the status
-// tree / CLI mux-info rows from reshuffling: same PKs, distinct ports must come
-// back in ascending (dst_port, src_port) order regardless of input order.
+// TestSortMuxInfosStable checks rows sort by (dst_port, src_port) whatever the input order,
+// so status output does not reshuffle.
 func TestSortMuxInfosStable(t *testing.T) {
 	// All tunnels of one proxy share src/dst PK and differ only by port, so one
 	// valid keypair each is enough — the sort key that matters here is the port.

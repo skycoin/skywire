@@ -17,28 +17,8 @@ import (
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// TestColdStart_UnregisteredDiscReachableViaSharedServer reproduces the
-// dmsg-only cold-start registration path and proves the property the fleet
-// recovery depends on:
-//
-//	dmsg-discovery is NOT discoverable (it never registers itself), and a
-//	dmsg-server cannot dial a client. So the ONLY way a server can register
-//	itself over dmsg-HTTP is: disc dials OUT to the dmsg-server (the
-//	connectConfiguredServers fix), and the server's transit client reaches
-//	disc through that shared server via dialViaConnectedServers — with no
-//	discovery entry for disc anywhere.
-//
-// The test wires:
-//   - server S (real listener)
-//   - "disc": an unregistered client that dials S (stands in for
-//     connectConfiguredServers) and listens on its dmsg-HTTP port
-//   - "transit": a dmsg-server's transit client that dials S and must reach
-//     disc with NO disc entry in its discovery
-//
-// The positive assertion is that transit→disc succeeds purely via the shared
-// server. The negative control is that an unregistered PK NOT connected to any
-// shared server is unreachable — proving disc's outbound dial is the necessary
-// enabler.
+// TestColdStart_UnregisteredDiscReachableViaSharedServer checks that an unregistered disc
+// that dialed a server is reachable through it, which dmsg-only cold start needs.
 func TestColdStart_UnregisteredDiscReachableViaSharedServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
@@ -59,9 +39,7 @@ func TestColdStart_UnregisteredDiscReachableViaSharedServer(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("server S not ready")
 	}
-	// Registration is async — Serve no longer gates Accept on the
-	// entry-publish loop (the cold-start fix), so Ready() means "accepting",
-	// not "registered". Wait for the entry to land in discovery.
+	// Registration is async, so Ready() only means accepting. Wait for the entry in discovery.
 	var entryS *disc.Entry
 	require.Eventually(t, func() bool {
 		e, eerr := sharedDC.Entry(ctx, pkS)
@@ -72,9 +50,7 @@ func TestColdStart_UnregisteredDiscReachableViaSharedServer(t *testing.T) {
 		return true
 	}, 15*time.Second, 200*time.Millisecond, "server S must register in discovery")
 
-	// --- "disc": unregistered client that dials OUT to S ------------------
-	// Its discovery knows S (so it can connect to S), but disc never
-	// PostEntry's ITSELF anywhere — exactly like dmsg-discovery.
+	// "disc" dials out to S and never posts its own entry, like dmsg-discovery.
 	discDC := disc.NewMock(0)
 	require.NoError(t, discDC.PostEntry(ctx, entryS))
 	pkDisc, skDisc := cipher.GenerateKeyPair()
@@ -108,9 +84,7 @@ func TestColdStart_UnregisteredDiscReachableViaSharedServer(t *testing.T) {
 		}
 	}()
 
-	// --- "transit": a dmsg-server's transit client ------------------------
-	// Knows S (to connect to S) but has NO entry for disc. It must reach
-	// disc purely via the shared server.
+	// "transit" knows S but has no entry for disc, so it must reach disc through S.
 	transitDC := disc.NewMock(0)
 	require.NoError(t, transitDC.PostEntry(ctx, entryS))
 	pkT, skT := cipher.GenerateKeyPair()

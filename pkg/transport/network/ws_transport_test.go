@@ -1,11 +1,7 @@
 //go:build !tinygo && !(js && wasm)
 
-// Package network pkg/transport/network/ws_transport_test.go transport-level end-to-end tests for the
-// WS (swsr) skywire transport. Unlike ws_native_test.go (which exercises only the
-// raw WS carrier — wsDial/wsListener bytes) these drive the full wsClient path:
-// PK/AR endpoint resolution → wsDial → initTransport (Noise + yamux) → a real
-// encrypted skywire transport with mutual PK auth, mirroring
-// TestStcp_DialAcceptEndToEnd for stcp and TestQUICConnMutualPKAuth for QUIC.
+// Package network end-to-end tests of the full wsClient path to an encrypted transport with
+// mutual PK auth.
 package network
 
 import (
@@ -24,9 +20,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// wsRoundTrip drives a full WS transport: B dials A on skywire port 9, the
-// listener accepts, and a byte round-trips both ways over the encrypted transport.
-// It asserts mutual PK/port authentication was carried by the Noise handshake.
+// wsRoundTrip dials A from B on port 9 and round-trips a byte both ways, checking the
+// authenticated PKs and port.
 func wsRoundTrip(t *testing.T, clientB Client, lis Listener, pkA, pkB cipher.PubKey) {
 	t.Helper()
 
@@ -40,9 +35,7 @@ func wsRoundTrip(t *testing.T, clientB Client, lis Listener, pkA, pkB cipher.Pub
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// B dials A: Dial -> resolve ws:// URL -> wsDial -> initTransport ->
-	// doHandshake -> encrypt; A's accept loop runs the responder handshake and
-	// introduces the transport to the listener.
+	// B dials A, and A's accept loop runs the responder handshake.
 	dialed, err := clientB.Dial(ctx, pkA, 9)
 	require.NoError(t, err)
 	require.Equal(t, pkA, dialed.RemotePK())
@@ -71,17 +64,13 @@ func wsRoundTrip(t *testing.T, clientB Client, lis Listener, pkA, pkB cipher.Pub
 	require.NoError(t, err)
 	require.Equal(t, "yo", string(buf2[:n]))
 
-	// Close both ends. The WS close handshake (coder/websocket) can return a
-	// deadline error when both sides tear down at once — benign here (the data
-	// round-trip above already proved the transport), so we don't assert on it,
-	// matching the carrier test (ws_native_test.go).
+	// The WS close handshake may return a deadline error when both close at once, which is
+	// harmless.
 	dialed.Close()   //nolint:errcheck,gosec
 	accepted.Close() //nolint:errcheck,gosec
 }
 
-// TestWS_DialAcceptEndToEnd establishes a real WS transport between two visors
-// where the dialer resolves the listener's ws:// URL from an explicit WSTable
-// (the wss/pk_table path — the browser-autoconnect and static-peer analog).
+// TestWS_DialAcceptEndToEnd dials a WS transport with the URL taken from a WSTable.
 func TestWS_DialAcceptEndToEnd(t *testing.T) {
 	pkA, skA := keyPair(t)
 	pkB, skB := keyPair(t)
@@ -111,11 +100,8 @@ func TestWS_DialAcceptEndToEnd(t *testing.T) {
 	wsRoundTrip(t, clientB, lis, pkA, pkB)
 }
 
-// TestWS_ResolveViaAR establishes a WS transport where the dialer has NO table
-// entry and instead resolves the listener's endpoint from the address resolver —
-// the native production path (resolveWSURLViaAR): WS rides the stcpr cmux port, so
-// the peer's stcpr AR record IS its ws:// endpoint. This is the exact resolution
-// a native `tp add -t swsr <pk>` performs, and what the Docker e2e test exercises.
+// TestWS_ResolveViaAR dials with no table entry, resolving through AR as native `tp add -t
+// swsr` does.
 func TestWS_ResolveViaAR(t *testing.T) {
 	pkA, skA := keyPair(t)
 	pkB, skB := keyPair(t)

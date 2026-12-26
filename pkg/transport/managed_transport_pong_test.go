@@ -14,9 +14,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// okTransport is a mock network.Transport whose Write always succeeds (so
-// sendTransportPing counts a ping without erroring) and whose Read blocks —
-// modeling a half-open link where the local socket still looks alive.
+// okTransport is a mock whose Write succeeds and Read blocks, like a half-open link whose
+// socket looks alive.
 type okTransport struct{ pk1, pk2 cipher.PubKey }
 
 func (o *okTransport) Write(p []byte) (int, error)      { return len(p), nil }
@@ -35,20 +34,15 @@ func (o *okTransport) LocalRawAddr() net.Addr           { return &net.TCPAddr{} 
 func (o *okTransport) RemoteRawAddr() net.Addr          { return &net.TCPAddr{} }
 func (o *okTransport) Network() types.Type              { return "test" }
 
-// failWriteTransport models an asymmetric half-open link: writes always error
-// (the peer is unreachable in the send direction) while reads block (the local
-// socket still looks alive and the peer may keep sending). It reuses
-// okTransport for every method except Write.
+// failWriteTransport is okTransport with failing writes, an asymmetric half-open link.
 type failWriteTransport struct{ okTransport }
 
 func (o *failWriteTransport) Write([]byte) (int, error) { return 0, errors.New("i/o timeout") }
 
 func testPong() routing.Packet { return routing.MakeTransportPongPacket(time.Now().UnixNano()) }
 
-// TestManagedTransport_HalfOpenClosesAfterMissedPongs: a transport that has
-// answered a ping (armed) but then goes silent must be closed once
-// pongMissThreshold pings go unanswered — the fix that drains dead edges from
-// TPD (a closed transport is skipped by reRegisterTransports + deregistered).
+// TestManagedTransport_HalfOpenClosesAfterMissedPongs checks that an armed transport closes
+// after pongMissThreshold unanswered pings.
 func TestManagedTransport_HalfOpenClosesAfterMissedPongs(t *testing.T) {
 	mt := NewManagedTransportForTest(&okTransport{})
 	mt.handleTransportPong(testPong()) // arm: pongSeen=true, missedPongs=0
@@ -65,11 +59,8 @@ func TestManagedTransport_HalfOpenClosesAfterMissedPongs(t *testing.T) {
 	assert.True(t, closed, "armed transport with no pongs must close after pongMissThreshold pings")
 }
 
-// TestManagedTransport_NeverPongedButReceivingStaysOpen: a peer that never
-// answers a transport ping (e.g. an older visor without ping/pong support) but
-// is still RECEIVING traffic (its own maintenance pings / route data keep
-// lastRecv fresh) must NOT be reaped — the pong-miss detector is armed only by a
-// first pong, and the unarmed-silence reaper only fires on TOTAL silence.
+// TestManagedTransport_NeverPongedButReceivingStaysOpen checks that a peer without pong that
+// still sends traffic is not reaped.
 func TestManagedTransport_NeverPongedButReceivingStaysOpen(t *testing.T) {
 	mt := NewManagedTransportForTest(&okTransport{})
 	for range pongMissThreshold + 10 {
@@ -79,10 +70,8 @@ func TestManagedTransport_NeverPongedButReceivingStaysOpen(t *testing.T) {
 	assert.False(t, mt.Closed(), "a still-receiving peer that never pongs (old visor) must NOT be reaped")
 }
 
-// TestManagedTransport_UnarmedSilenceCloses: an unarmed transport (never ponged)
-// that has received NOTHING for unarmedSilenceThreshold is a dead half-open link
-// (a live peer would have sent at least its own maintenance pings) and must be
-// closed — the leak that piled transports on a hub visor.
+// TestManagedTransport_UnarmedSilenceCloses checks that a never-ponged transport silent for
+// unarmedSilenceThreshold is closed.
 func TestManagedTransport_UnarmedSilenceCloses(t *testing.T) {
 	mt := NewManagedTransportForTest(&okTransport{})
 	mt.lastRecvNanos.Store(time.Now().Add(-unarmedSilenceThreshold - time.Minute).UnixNano())
@@ -102,13 +91,8 @@ func TestManagedTransport_HealthyPeerStaysOpen(t *testing.T) {
 	assert.False(t, mt.Closed(), "a peer that keeps answering pings must stay open")
 }
 
-// TestManagedTransport_UnwritableClosesAfterFailedPings: a transport whose
-// writes persistently fail (peer unreachable in the send direction) must be
-// closed after pongMissThreshold consecutive ping-write failures — even though
-// it never armed (pongSeen stays false, so the missed-pong reaper is inert) and
-// keeps receiving (lastRecv fresh, so the unarmed-silence reaper never fires).
-// This is the receive-alive/write-dead half-open that otherwise leaked by the
-// thousands on public hubs and got re-published to TPD every cycle.
+// TestManagedTransport_UnwritableClosesAfterFailedPings checks that a receive-alive,
+// write-dead transport closes after pongMissThreshold failed pings.
 func TestManagedTransport_UnwritableClosesAfterFailedPings(t *testing.T) {
 	mt := NewManagedTransportForTest(&failWriteTransport{})
 	require.False(t, mt.pongSeen.Load(), "precondition: never armed")
@@ -125,9 +109,8 @@ func TestManagedTransport_UnwritableClosesAfterFailedPings(t *testing.T) {
 	assert.True(t, closed, "unwritable transport must close after pongMissThreshold failed ping writes")
 }
 
-// TestManagedTransport_TransientWriteFailureRecovers: a single write failure
-// followed by a success must NOT reap — pingWriteFails resets on any successful
-// write, so only a sustained unwritable link (pongMissThreshold in a row) closes.
+// TestManagedTransport_TransientWriteFailureRecovers checks that one failed write followed by
+// a success does not reap.
 func TestManagedTransport_TransientWriteFailureRecovers(t *testing.T) {
 	mt := NewManagedTransportForTest(&okTransport{})
 	// Simulate a couple of failures short of the threshold, then a success.

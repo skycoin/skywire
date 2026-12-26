@@ -5,9 +5,8 @@ import (
 	"time"
 )
 
-// The record methods credit the leg a packet rode. They take the leg's record,
-// not its index, because the caller runs after rg.mu is released and an index
-// may by then name another leg. All are lock-free and a nil leg is a no-op.
+// The record methods take the leg's record, not its index, since they run after rg.mu is
+// released. They are lock-free, and a nil leg is a no-op.
 
 // recordSent credits the leg with one sent packet of n bytes. The bytes also
 // charge the probe budget of a leg ruled probe-only.
@@ -61,15 +60,8 @@ func (l *muxLeg) recordRetransmit() {
 	}
 }
 
-// sackLeg picks the leg a receiver-side SACK rides. The primary (0), as it
-// always has — unless the primary has received nothing for `silence` while
-// another leg has received since; then the leg that received last. A SACK
-// pinned to the primary is lost whole when the primary is black-holed in both
-// directions: the sender hears no loss, its windows fill with frames nobody
-// will ever acknowledge, and the group delivers nothing more over a survivor
-// that is perfectly healthy (TestEmuBothWayCutOfALegCompletes; the 2026-09-23
-// rig's 100 MB row stalled at 2 MiB). A leg that is receiving is a leg whose
-// path answers, so its reverse direction is the best evidence available.
+// sackLeg returns leg 0, or the last-receiving leg if leg 0 has been silent for `silence`,
+// since a SACK sent into a black hole stalls the sender.
 func (m *routeMux) sackLeg(silence time.Duration, now int64) int {
 	m.legMu.RLock()
 	defer m.legMu.RUnlock()
@@ -106,10 +98,8 @@ func (m *routeMux) retransmitsAt(idx int) uint64 {
 	return 0
 }
 
-// retxStats exposes the sender-side retx buffer's occupancy and the sequence
-// range it still holds (0,0,0 when SACK/retx is not in play). The receiver
-// naming a stuck frontier seq is only half a wedge diagnosis; this says whether
-// the sender can still honor a retransmit request for it.
+// retxStats returns the retx buffer's size and sequence range (zeros without SACK), showing
+// whether a stuck frontier can still be retransmitted.
 func (m *routeMux) retxStats() (held int, minSeq, maxSeq uint32) {
 	if m.retxBuf == nil {
 		return 0, 0, 0

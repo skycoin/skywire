@@ -1,7 +1,5 @@
-// Package addrresolver — pkg/transport/network/addrresolver/client_bind_test.go:
-// exercises the QUIC / WT bind POST paths and the public-IP readiness signal
-// (SetPublicIP unblocking awaitPublicIP), all driven against an httptest AR
-// server. The live UDP SUDPH bind path needs a real AR and is not covered here.
+// Package addrresolver tests of the QUIC and WT bind POSTs and public IP readiness. The live
+// SUDPH bind needs a real AR and is not covered.
 package addrresolver
 
 import (

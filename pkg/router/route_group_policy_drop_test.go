@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestPolicyDropKeepsTransportOpen checks a policy drop removes the leg and its
-// rules from this group, leaves the transport, which other groups may ride,
-// and tells the peer to retire the leg.
+// TestPolicyDropKeepsTransportOpen checks a policy drop removes the leg and its rules,
+// keeps the shared transport, and tells the peer to retire the leg.
 func TestPolicyDropKeepsTransportOpen(t *testing.T) {
 	rg, mts, conns := createMuxRouteGroup(t, 3)
 	rg.mux.legStateEnabled = true

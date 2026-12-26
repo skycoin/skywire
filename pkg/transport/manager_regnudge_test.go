@@ -1,22 +1,5 @@
-// Package transport — pkg/transport/manager_regnudge_test.go: regression guard
-// for the outbound re-register nudge (#4122).
-//
-// The bug: a dial-only visor (a browser/wasm visor never accepts inbound
-// transports) never hit the transport manager's re-register NUDGE, which was
-// sent only from the transport-ACCEPT path. So after such a visor dialed OUT,
-// its CXO tp-list snapshot was published only on the 90s re-register ticker —
-// leaving it unroutable ("transport not found") for up to 90s, which for a
-// short-lived tab is effectively forever.
-//
-// The fix (manager.go, saveTransportInternal): after a successful OUTBOUND
-// transport save, send on tm.regNudge (non-blocking), symmetric with the accept
-// path. The re-register loop debounces ~5s and publishes the tp-list snapshot.
-//
-// This test asserts the user-visible OUTCOME rather than poking the unexported
-// channel directly: with a CXO leaf publisher installed, a successful outbound
-// SaveTransport causes the publisher's Put("tp-list", …) to fire PROMPTLY —
-// well inside the 90s ticker window. Before the fix, no publish would occur
-// until that 90s ticker; the generous 10s timeout below would then fail.
+// Guards the outbound re-register nudge (#4122), without which a dial-only visor stays
+// unroutable until the 90s ticker.
 package transport
 
 import (
@@ -34,11 +17,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// blockingTransport is a network.Transport whose Read blocks until Close, so a
-// transport installed by a successful SaveTransport stays "serving" for the
-// duration of the test instead of tearing down on an immediate EOF (which would
-// remove it from tm.tps and could itself trigger a deletion-path publish,
-// muddying the assertion). Its non-Read surface mirrors memTransport.
+// blockingTransport blocks Read until Close, so a saved transport keeps serving and no
+// deletion publish muddies the test.
 type blockingTransport struct {
 	done     chan struct{}
 	once     sync.Once
@@ -81,11 +61,8 @@ func (t *blockingTransport) RemoteRawAddr() net.Addr {
 }
 func (t *blockingTransport) Network() types.Type { return t.nw }
 
-// dialingClient is a network.Client whose Dial always succeeds, handing back the
-// same long-lived blockingTransport. It is enough to drive saveTransportInternal
-// through a real OUTBOUND save: with SaveTransportNoRegister the manager swaps in
-// a noop discovery client, which skips the settlement handshake — so a working
-// Dial is all that's needed for the outbound path (and its nudge) to run.
+// dialingClient always dials successfully. With SaveTransportNoRegister there is no
+// handshake, so this drives the whole outbound path.
 type dialingClient struct {
 	pk  cipher.PubKey
 	sk  cipher.SecKey
@@ -132,9 +109,8 @@ func (p *nudgeLeafPub) Put(path string, _ []byte) error {
 }
 func (p *nudgeLeafPub) Delete(string) error { return nil }
 
-// TestOutboundSaveNudgesReRegister is the #4122 regression guard: a successful
-// OUTBOUND SaveTransport must nudge the re-register loop so the tp-list snapshot
-// is published promptly, not only on the 90s ticker.
+// TestOutboundSaveNudgesReRegister checks that an outbound SaveTransport publishes the
+// tp-list promptly, not only on the 90s ticker (#4122).
 func TestOutboundSaveNudgesReRegister(t *testing.T) {
 	tm := newTestManager(t)
 	// saveTransportInternal builds the ManagedTransport with tm.Conf.LogStore;
@@ -157,12 +133,8 @@ func TestOutboundSaveNudgesReRegister(t *testing.T) {
 	pub := newNudgeLeafPub()
 	tm.SetTPDLeafPublisher(pub)
 
-	// Start the manager's background loops (runReRegisterTransports lives here).
-	// Teardown cancels the context (the loops select on ctx.Done) and closes the
-	// underlying transport to unblock the serving read loop. We deliberately do
-	// NOT call tm.Close(): it waits on the serve WaitGroup while holding tm.mx,
-	// which can wedge a unit test; canceling the context stops every loop and
-	// the leaked goroutines exit with the process.
+	// Start the background loops. Teardown cancels ctx and closes the transport, but skips
+	// tm.Close(), which can wedge as it waits while holding tm.mx.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {
 		cancel()
@@ -172,17 +144,14 @@ func TestOutboundSaveNudgesReRegister(t *testing.T) {
 	}()
 	tm.Serve(ctx)
 
-	// A dial-only visor: dial OUT to a peer. NoRegister keeps this a pure unit
-	// test (noop discovery → no settlement handshake, no live TPD) while still
-	// running the real saveTransportInternal outbound path — including the nudge.
+	// Dial out with NoRegister, which needs no live TPD but runs the real outbound path and its
+	// nudge.
 	remote := mustPK(t)
 	mTp, err := tm.SaveTransportNoRegister(ctx, remote, nw, LabelUser)
 	require.NoError(t, err)
 	require.NotNil(t, mTp)
 
-	// The re-register loop debounces ~5s before publishing. A tp-list Put well
-	// inside 10s proves the outbound nudge fired. Before #4122 the first publish
-	// would wait the full 90s ticker and this would time out.
+	// A tp-list Put within 10s proves the nudge fired, given the ~5s debounce (#4122).
 	select {
 	case <-pub.tpListCh:
 		// success: prompt snapshot publish triggered by the outbound nudge.

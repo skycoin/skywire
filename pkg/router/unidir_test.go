@@ -74,18 +74,15 @@ func TestLegIsDirect(t *testing.T) {
 	if legIsDirect(nil, dst, src) {
 		t.Fatal("nil tp should not be direct")
 	}
-	// legIsDirect's endpoint match is exercised live (it needs a real
-	// ManagedTransport); here we pin the endpoint-comparison contract: dst/src are
-	// the direct endpoints, any other remote is multihop. Verified via the pubkey
-	// identity used by legIsDirect.
+	// legIsDirect needs a real transport, so this only checks that dst and src are the direct
+	// endpoints and any other remote is multihop.
 	if dst == other || src == other {
 		t.Fatal("test endpoints must be distinct")
 	}
 }
 
-// TestSoleLegBlackHoleExempt: a directional group receiving on its reverse legs
-// exempts its sole light-direction leg from black-hole reaping; a non-directional
-// group, or a directional group with no group recv, is not exempt.
+// TestSoleLegBlackHoleExempt checks that only a directional group receiving on reverse legs
+// exempts its sole leg from black-hole reaping.
 func TestSoleLegBlackHoleExempt(t *testing.T) {
 	floor := uint64(routersettings.UnidirSoleBlackHoleExemptRecvFloor.Bytes()) //nolint:gosec
 	// directional + group receiving (aggDelta above floor) → exempt.

@@ -14,10 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// relayedTestEnv is one dmsg server with two ordinary clients on it: relay,
-// which will forward requests on a third key's behalf over its own session, and
-// dst, which listens on dstPort. src is a bare keypair that holds no session at
-// all — the identity a served desk tab or a service would have in stage 3.
+// relayedTestEnv is a server with a relay client and a destination. src is a keypair with no
+// session.
 type relayedTestEnv struct {
 	dc     disc.APIClient
 	srv    *Server
@@ -74,9 +72,8 @@ func newRelayedTestEnv(t *testing.T, conf *ServerConfig) *relayedTestEnv {
 	}
 }
 
-// relaySession is the relay's own session to the server, viewed the way the
-// server-side forwarding code views a session: this is exactly the wrap the
-// visor relay acceptor uses to forward with forwardRequest.
+// relaySession wraps the relay's session as the server-side forwarding code does, like the
+// visor relay acceptor.
 func (e *relayedTestEnv) relaySession(t *testing.T) ServerSession {
 	t.Helper()
 	ses, ok := e.relay.Session(e.srvPK)
@@ -125,9 +122,8 @@ func (e *relayedTestEnv) expectRejected(t *testing.T, obj SignedObject) {
 	require.Error(t, err, "a refused relayed request must not be answered")
 }
 
-// A stream request signed by a key that holds no session, forwarded over
-// another client's session, reaches its destination under the SOURCE key and
-// carries data end to end; the server counts it against its relay slots.
+// TestRelayedRequest_ForwardedOverClientSession checks a forwarded request arrives under the
+// source key and uses a relay slot.
 func TestRelayedRequest_ForwardedOverClientSession(t *testing.T) {
 	env := newRelayedTestEnv(t, &ServerConfig{
 		MaxSessions: 10, UpdateInterval: 0, AcceptRelayedRequests: true, MaxRelayedStreams: 1,
@@ -180,9 +176,8 @@ func TestRelayedRequest_ForwardedOverClientSession(t *testing.T) {
 	env.expectRejected(t, obj2)
 }
 
-// With acceptance off, a client session may only carry its own key's requests
-// (the pre-existing rule), and an IP request may never be relayed: the address
-// it would report is the relay's.
+// TestRelayedRequest_Refusals checks that with acceptance off foreign sources are refused,
+// and IP requests are never relayed.
 func TestRelayedRequest_Refusals(t *testing.T) {
 	strict := newRelayedTestEnv(t, &ServerConfig{MaxSessions: 10, UpdateInterval: 0})
 	_, obj, _ := strict.signedRequest(t, false)

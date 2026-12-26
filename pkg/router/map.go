@@ -12,21 +12,12 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network"
 )
 
-// MakeMapTimeout is the hard deadline for MakeMap to dial all visors concurrently.
-// This prevents indefinite blocking when multiple visors are unreachable, which was
-// the primary cause of goroutine accumulation in the setup-node (113+ stuck goroutines
-// observed in production pprof dumps).
+// MakeMapTimeout is MakeMap's hard deadline, so unreachable visors cannot pile up goroutines
+// in the setup node.
 const MakeMapTimeout = 60 * time.Second
 
-// dialHopAttempts bounds how many times a single hop's reservation dial is
-// tried before giving up. A dmsg-202 ("cannot connect to delegated server")
-// during route-id reservation is almost always transient: the hop is online and
-// reachable again within seconds — a dmsg server on the path briefly churned
-// (dropped/zombied a session). Each re-dial re-runs DialStream's own
-// multi-server selection, so after a short backoff it routes around the churn.
-// Without this, one transient blip on ONE hop fails the entire reservation and
-// trips the far more expensive whole-route-setup retry above it. Bounded by the
-// MakeMapTimeout ctx.
+// dialHopAttempts bounds dial tries per hop, since dmsg-202 during reservation is usually
+// transient. The MakeMapTimeout ctx also bounds it.
 const dialHopAttempts = 3
 
 // isRetryableDialErr reports whether a hop dial failed with a transient dmsg
@@ -43,10 +34,8 @@ func isRetryableDialErr(err error) bool {
 	return strings.Contains(err.Error(), "cannot connect to delegated server")
 }
 
-// dialHopWithRetry dials one hop, retrying on a transient dmsg-202 bridge
-// failure with a short linear backoff. It stops early on success, on a
-// non-retryable error, or when ctx is canceled (e.g. another hop failed
-// genuinely, or MakeMapTimeout fired).
+// dialHopWithRetry retries a hop on transient dmsg-202 with linear backoff, stopping on
+// other errors or canceled ctx.
 func dialHopWithRetry(ctx context.Context, pk cipher.PubKey, dial func(context.Context, cipher.PubKey) (*Client, error)) (*Client, error) {
 	var (
 		client *Client
@@ -78,11 +67,8 @@ type dialResult struct {
 	err    error
 }
 
-// MakeMap makes a Map of the router clients, where the key is the router's visor public key.
-// It creates these router clients by dialing to them concurrently.
-// A hard timeout of MakeMapTimeout is applied to prevent indefinite blocking when visors
-// are unreachable. The results channel is buffered so that goroutines completing after
-// cancellation do not leak waiting to send.
+// MakeMap dials all visors concurrently into a Map keyed by public key, bounded by
+// MakeMapTimeout.
 func MakeMap(ctx context.Context, dialer network.Dialer, pks []cipher.PubKey) (Map, error) {
 	if len(pks) == 0 {
 		return make(Map), nil
@@ -92,9 +78,7 @@ func MakeMap(ctx context.Context, dialer network.Dialer, pks []cipher.PubKey) (M
 	ctx, cancel := context.WithTimeout(ctx, MakeMapTimeout)
 	defer cancel()
 
-	// Buffered channel: goroutines that complete after cancellation can send without blocking,
-	// preventing goroutine leaks. Previously this was unbuffered, causing goroutines to block
-	// forever on send when the reader stopped consuming after the first error.
+	// Buffered, so goroutines finishing after cancellation do not leak.
 	results := make(chan dialResult, len(pks))
 
 	for _, pk := range pks {
@@ -138,9 +122,7 @@ func MakeMap(ctx context.Context, dialer network.Dialer, pks []cipher.PubKey) (M
 			if closeErrs := rcM.CloseAll(); len(closeErrs) > 0 {
 				log.WithError(closeErrs[0]).WithField("count", len(closeErrs)).Warn("MakeMap: errors closing clients after timeout")
 			}
-			// Spawn a cleanup goroutine to drain and close any late-arriving clients.
-			// Each goroutine will eventually complete (bounded by DialTimeout) and
-			// send to the buffered channel.
+			// Drain and close late clients in the background.
 			remaining := len(pks) - received
 			go drainResults(results, remaining)
 			return rcM, firstErr
@@ -155,9 +137,7 @@ func MakeMap(ctx context.Context, dialer network.Dialer, pks []cipher.PubKey) (M
 	return rcM, firstErr
 }
 
-// drainResults reads remaining dial results from a buffered channel and closes any
-// successfully dialed clients. This prevents goroutine leaks when MakeMap returns
-// early due to timeout or error.
+// drainResults closes any clients dialed after MakeMap has returned early.
 func drainResults(results <-chan dialResult, remaining int) {
 	for range remaining {
 		res := <-results
@@ -183,9 +163,8 @@ func (cm Map) CloseAll() (errs []error) {
 	return errs
 }
 
-// MakePooledMap is like MakeMap but borrows connections from a ClientPool
-// instead of dialing fresh ones. Clients that were successfully used should
-// be returned to the pool via ReturnToPool; broken ones via DiscardFromPool.
+// MakePooledMap is MakeMap using a ClientPool. Return good clients with ReturnToPool and
+// broken ones with DiscardFromPool.
 func MakePooledMap(ctx context.Context, pool *ClientPool, pks []cipher.PubKey) (Map, error) {
 	if len(pks) == 0 {
 		return make(Map), nil

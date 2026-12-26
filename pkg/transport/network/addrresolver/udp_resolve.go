@@ -11,13 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A sudph lookup can ride the UDP control connection a visor already holds to
-// the address resolver, instead of an HTTP request with its own handshake. The
-// resolver answers and asks the peer to dial back, as GET /resolve/sudph does.
-//
-// Neither message is acted on by a side that predates it: a resolver ignores a
-// control message that is not an address update (it has no port), and only a
-// visor that asked receives a reply.
+// A sudph lookup can use the existing UDP control connection to AR instead of HTTP. Older
+// sides ignore both messages.
 
 // UDPResolveRequest asks for a peer's sudph binding.
 type UDPResolveRequest struct {
@@ -59,9 +54,8 @@ func parseUDPResolveReply(b []byte) (UDPResolveReply, bool) {
 }
 
 const (
-	// udpResolveProbeWait is how long the first lookup on a control
-	// connection waits before taking the resolver for one that predates
-	// lookups over UDP, which never answers.
+	// udpResolveProbeWait is how long the first lookup waits before taking AR as too old, since
+	// old ones never answer.
 	udpResolveProbeWait = 2 * time.Second
 	// udpResolveWait bounds a lookup once the resolver has answered one.
 	udpResolveWait = 5 * time.Second
@@ -82,9 +76,8 @@ type udpResolver struct {
 	waiters map[uint32]chan UDPResolveReply
 }
 
-// resolveUDP looks pk up over the sudph control connection. handled is false
-// when there is no connection, the resolver does not answer lookups over it,
-// or the request could not be sent, and the caller then asks over HTTP.
+// resolveUDP looks pk up over the control connection. If handled is false, the caller asks
+// over HTTP.
 func (c *httpClient) resolveUDP(ctx context.Context, pk cipher.PubKey) (data VisorData, err error, handled bool) {
 	c.sudphArConnMu.Lock()
 	conn := c.sudphArConn

@@ -5,12 +5,8 @@ import (
 	"time"
 )
 
-// TestRemoteThroughputZeroWindow is the regression guard: sampling twice inside
-// one clock tick left timePassed == 0, and float64->int64 is undefined in Go for
-// the resulting Inf/NaN — on amd64 it yields math.MinInt64. That value is not
-// local; it goes into the ping packet sent to the peer, so a nonsense negative
-// throughput propagated into the remote's view of the leg. Windows CI hits this
-// deterministically because its timer granularity is coarse.
+// TestRemoteThroughputZeroWindow checks two samples in one clock tick do not yield a
+// negative throughput.
 func TestRemoteThroughputZeroWindow(t *testing.T) {
 	s := &networkStats{}
 	now := time.Now().UTC()
@@ -29,9 +25,8 @@ func TestRemoteThroughputZeroWindow(t *testing.T) {
 	}
 }
 
-// TestRemoteThroughputZeroWindowKeepsBytes pins that an unmeasurable sample does
-// not silently discard the bytes counted so far — the next real window must
-// still see them, or a fast poller would zero out the accumulator forever.
+// TestRemoteThroughputZeroWindowKeepsBytes checks an unmeasurable sample keeps the counted
+// bytes.
 func TestRemoteThroughputZeroWindowKeepsBytes(t *testing.T) {
 	s := &networkStats{}
 	start := time.Now().UTC()

@@ -1,9 +1,7 @@
 // Package router pkg/router/client_pool.go c2-net-routing
 //
-// ClientPool keeps reusable RPC connections to remote visors so the
-// route setup node doesn't pay a full DMSG noise handshake on every
-// route setup request. Connections are keyed by remote PK and evicted
-// after an idle TTL.
+// ClientPool reuses RPC connections to visors to skip a DMSG noise handshake per setup
+// request, keyed by PK and evicted after an idle TTL.
 package router
 
 import (
@@ -32,25 +30,12 @@ type poolEntry struct {
 	lastUsed time.Time
 }
 
-// maxPooledReuseIdle is the longest a pooled connection may have idled and
-// still be safely handed back for reuse. It sits just under
-// streamIdleTimeoutForPool — the read deadline Client.call() arms on the
-// underlying DMSG stream after every call. Once that deadline fires, the
-// rpc.Client.input() goroutine times out, exits, and shuts the client down
-// permanently; the next call on it returns "connection is shut down". Reusing
-// such a corpse is exactly what failed id-reservation against perfectly
-// reachable visors and wedged their destination circuit breakers on the live
-// setup nodes. The 15s margin leaves a freshly-dequeued connection time to
-// start its next call (which re-arms the deadline) before the old one fires.
+// maxPooledReuseIdle is the longest idle time before reuse. Past the stream read deadline
+// the rpc.Client is shut down for good, so it sits 15s under that.
 const maxPooledReuseIdle = streamIdleTimeoutForPool - 15*time.Second
 
-// DefaultPoolTTL is how long an idle connection stays in the pool before the
-// eviction loop reaps it. It MUST stay at or below maxPooledReuseIdle: a
-// connection that idles past the stream read deadline is already shut down, so
-// keeping it pooled only risks Get handing out a dead connection. The RSN's
-// hot destinations are hit every few seconds (lastUsed refreshed on Put) so
-// they never idle out; colder ones re-dial fresh, which is correct since their
-// pooled stream would have died anyway.
+// DefaultPoolTTL is how long an idle connection is pooled. It must not exceed
+// maxPooledReuseIdle, or Get could hand out a dead connection.
 const DefaultPoolTTL = maxPooledReuseIdle
 
 // NewClientPool creates a pool that reuses connections to remote visors.
@@ -69,9 +54,8 @@ func NewClientPool(dialer network.Dialer, ttl time.Duration) *ClientPool {
 	return p
 }
 
-// Get returns an existing pooled client or dials a new one. The
-// returned client is removed from the pool — the caller owns it and
-// must call Put when done (or Close if the connection is broken).
+// Get returns a pooled or new client and removes it from the pool. The caller owns it and
+// must Put it, or Close it if broken.
 func (p *ClientPool) Get(ctx context.Context, pk cipher.PubKey) (*Client, error) {
 	p.mu.Lock()
 	entry, ok := p.clients[pk]
@@ -81,13 +65,8 @@ func (p *ClientPool) Get(ctx context.Context, pk cipher.PubKey) (*Client, error)
 	p.mu.Unlock()
 
 	if ok {
-		// Only reuse a connection that cannot already be dead. Past
-		// maxPooledReuseIdle the stream read deadline has fired, the
-		// rpc.Client.input() goroutine has exited, and the next call would
-		// return "connection is shut down" — failing id-reservation against a
-		// reachable visor and tripping its destination circuit breaker. We
-		// can't cheaply probe an rpc.Client, but idle time is a reliable proxy
-		// for the deterministic shutdown horizon, so discard and dial fresh.
+		// An rpc.Client cannot be probed cheaply, and past this idle time it is already shut down,
+		// so discard it and dial fresh.
 		if time.Since(entry.lastUsed) < maxPooledReuseIdle {
 			return entry.client, nil
 		}
@@ -98,9 +77,7 @@ func (p *ClientPool) Get(ctx context.Context, pk cipher.PubKey) (*Client, error)
 	return NewClient(ctx, p.dialer, pk)
 }
 
-// Put returns a client to the pool for reuse. If the pool already has
-// a connection to this PK (race between concurrent requests to the
-// same destination), the older one is closed.
+// Put returns a client to the pool. An existing connection to the same PK is closed.
 func (p *ClientPool) Put(client *Client) {
 	if client == nil {
 		return

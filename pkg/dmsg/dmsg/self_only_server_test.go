@@ -12,10 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestSelfOnlyServer_ClientBeforeServer models a visor whose folded dmsg server
-// is the only server it knows. The visor's client starts first and fails to
-// dial while the server is down, then becomes ready through it once it serves,
-// and a second client reaches the visor's key through that one server.
+// TestSelfOnlyServer_ClientBeforeServer checks a visor whose own folded server is its only
+// one still becomes ready once it serves.
 func TestSelfOnlyServer_ClientBeforeServer(t *testing.T) {
 	dc := disc.NewMock(0)
 	pk, sk := GenKeyPair(t, "self-only")

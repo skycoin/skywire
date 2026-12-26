@@ -22,10 +22,8 @@ func deadRoutePath(tpID uuid.UUID, mid cipher.PubKey) []routing.Hop {
 	}
 }
 
-// The live regression (bench/2026-09-16/c302e1746-smoke/mux-standby-3): three
-// consecutive pool dials picked the SAME first hop + intermediate and each group
-// closed at exactly handshakeAwaitTimeout. The diversify filter must not hand
-// that route back on the next dial.
+// The diversify filter must not re-pick a route whose group just died at
+// handshakeAwaitTimeout.
 func TestDeadRouteExcludedFromDiversifyPick(t *testing.T) {
 	r := &router{deadRoutes: newDeadRouteCache(deadRouteTTLDefault, deadRouteMaxTTLDefault)}
 	mid, _ := cipher.GenerateKeyPair()

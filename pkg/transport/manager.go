@@ -38,10 +38,8 @@ const reconnectPhaseDelay = 10 * time.Second
 const reconnectRemoteTimeout = 3 * time.Second
 const transportReRegisterInterval = 90 * time.Second
 
-// PersistentTransports is the wire-format pinning entry. Aliased
-// from pkg/transport/spec so existing callers writing
-// `transport.PersistentTransports{...}` keep compiling, while the
-// canonical (WASM-clean) definition lives in the spec leaf package.
+// PersistentTransports is aliased from pkg/transport/spec, the WASM-clean leaf, so existing
+// callers still compile.
 type PersistentTransports = tspec.PersistentTransports
 
 // ManagerConfig configures a Manager.
@@ -53,34 +51,19 @@ type ManagerConfig struct {
 	PersistentTransportsCache []PersistentTransports
 	PTpsCacheMu               sync.RWMutex
 	Version                   string // Visor version for reporting to TPD
-	// ARTransportLimit is a static, config-only switch for AR registration:
-	//   >= 0 = register with the address resolver (default)
-	//   <  0 = never register
-	// It is deliberately NOT a runtime load-shed: a running visor must never
-	// deregister itself from AR because it hit some transport count — AR
-	// discoverability is what lets peers dial it, and dropping it silently
-	// breaks reachability. Runtime load-shedding is the public-visor SD drain
-	// (PublicVisorConfig.MaxTransports), which pauses SERVICE-DISCOVERY
-	// registration on a DISTINCT-PEER count and resumes when it drops — see
-	// pkg/app/appdisc PublicVisorUpdater.
+	// ARTransportLimit >= 0 registers with AR and < 0 never does. Never deregister on transport
+	// count, which breaks reachability. Load shedding is the SD drain.
 	ARTransportLimit int
-	// NoDirectTransports, when true, refuses to CREATE (dial out) any DIRECT
-	// peer-to-peer transport (stcpr/sudph/stcp/squicr/swsr/swtr/webrtc). DMSG — a
-	// relay through a dmsg server, not a direct p2p link — is still created, so
-	// the visor keeps its always-available baseline and can still reach peers
-	// over existing transports/routes. Gates only OUTBOUND creation; inbound
-	// (accepted) transports are unaffected.
+	// NoDirectTransports refuses to dial any direct transport. DMSG is still created and inbound
+	// transports are unaffected.
 	NoDirectTransports bool
-	// TransportCreateDeny is an advanced/testing per-type deny list: creating any
-	// type listed here is refused, INCLUDING dmsg (so a test can force a
-	// pure-direct or fully-offline visor). Applied on top of NoDirectTransports;
-	// stored normalized (aliases resolved). Empty (default) denies nothing.
+	// TransportCreateDeny refuses to create the listed types, including dmsg, on top of
+	// NoDirectTransports. For testing, stored normalized.
 	TransportCreateDeny []types.Type
 }
 
-// RouteChecker is called before tearing down an existing transport for re-creation.
-// It returns true if any active routing rule references the given transport ID,
-// meaning the transport is actively carrying route traffic and must not be torn down.
+// RouteChecker reports whether a routing rule uses the transport, which then must not be torn
+// down for re-creation.
 type RouteChecker func(tpID uuid.UUID) bool
 
 // Manager manages Transports.
@@ -107,16 +90,14 @@ type Manager struct {
 	// restrict narrows outbound creation live, on top of Conf; see
 	// SetCreateRestriction.
 	restrict atomic.Int32
-	// arClient is the address-resolver client (addrresolver.APIClient on native
-	// builds). Typed `any` so addrresolver — which pulls net/http — stays out of
-	// the TinyGo graph; recover it via the build-tagged ARClient() getter.
+	// arClient is an addrresolver.APIClient, typed `any` to keep net/http out of TinyGo. Get it
+	// with ARClient().
 	arClient any
 	// localMiss holds, per peer, until when EnsureLocalTransport answers
 	// ErrNotLocal without asking again.
 	localMiss sync.Map
-	// ebc is the app-event broadcaster (*appevent.Broadcaster on native builds).
-	// Typed `any` so appevent (net/rpc) stays out of the TinyGo graph; it is only
-	// stored and forwarded, never method-called here.
+	// ebc is the *appevent.Broadcaster on native builds, typed `any` to keep net/rpc out of
+	// TinyGo. It is only stored and forwarded.
 	ebc any
 
 	readCh    chan routing.Packet
@@ -137,11 +118,8 @@ type Manager struct {
 	routeChecker   RouteChecker
 	routeCheckerMu sync.RWMutex
 
-	// tpdLeafPub mirrors register / deregister to the visor's CXO
-	// stats publisher tree (the same tree that already carries
-	// transports/<uuid>/current and timeline leaves). Set lazily by
-	// the visor's stats init after the publisher is constructed; nil
-	// means "no CXO publish, HTTP path only." See SetTPDLeafPublisher.
+	// tpdLeafPub mirrors register and deregister into the CXO stats tree. Set by stats init, and
+	// nil means HTTP only. See SetTPDLeafPublisher.
 	tpdLeafPubMu sync.RWMutex
 	tpdLeafPub   TPDLeafPublisher
 
@@ -173,23 +151,18 @@ type Manager struct {
 	// skynetFwdHandler handles skynet forward packets (route ID 0).
 	skynetFwdHandler   func(p routing.Packet, mt *ManagedTransport)
 	skynetFwdHandlerMu sync.RWMutex
-	// appDirectHandler handles direct skywire-network app dial packets
-	// (route ID 0). Set by the visor at init when it brings up its
+	// appDirectHandler handles direct app dial packets (route ID 0). The visor sets it with its
 	// AppDirect VStreamMux.
 	appDirectHandler   func(p routing.Packet, mt *ManagedTransport)
 	appDirectHandlerMu sync.RWMutex
-	// tpCloseHooks are fired once, with the transport's id, when a transport
-	// closes. The VStream muxes register here so the streams that rode it are
-	// closed: nothing else ever tells them, and a stream on a dead transport
-	// gets neither the peer's FIN nor a local reader that can notice.
+	// tpCloseHooks fire once per closed transport. VStream muxes use them to close streams, which
+	// otherwise get no FIN or error.
 	tpCloseHooks   []func(uuid.UUID) int
 	tpCloseHooksMu sync.RWMutex
 }
 
-// OnTransportClosed registers fn to be called with a transport's id when that
-// transport closes, for either reason (closeWith or the manager shutting down).
-// Hooks are fired outside every manager lock, in registration order; fn must
-// not block. Registration is for the life of the manager.
+// OnTransportClosed registers fn for every transport close, for the manager's life. Hooks run
+// in order outside all locks, and fn must not block.
 func (tm *Manager) OnTransportClosed(fn func(uuid.UUID) int) {
 	if fn == nil {
 		return
@@ -199,9 +172,8 @@ func (tm *Manager) OnTransportClosed(fn func(uuid.UUID) int) {
 	tm.tpCloseHooksMu.Unlock()
 }
 
-// fireTransportClosed runs the close hooks for id. The slice is copied under
-// the lock and the hooks called without it, so a hook is free to call back
-// into the manager.
+// fireTransportClosed runs the close hooks outside the lock, so a hook may call back into the
+// manager.
 func (tm *Manager) fireTransportClosed(id uuid.UUID) {
 	tm.tpCloseHooksMu.RLock()
 	hooks := append([]func(uuid.UUID) int(nil), tm.tpCloseHooks...)
@@ -211,12 +183,8 @@ func (tm *Manager) fireTransportClosed(id uuid.UUID) {
 	}
 }
 
-// NewManager creates a Manager with the provided configuration and transport factories.
-// 'factories' should be ordered by preference.
-// arClient must be an addrresolver.APIClient (native builds); ebc an
-// *appevent.Broadcaster. Both are typed `any` to keep addrresolver (net/http)
-// and appevent (net/rpc) out of the TinyGo graph — concrete callers are
-// unaffected since a concrete value satisfies `any`.
+// NewManager creates a Manager, with factories in order of preference. arClient is an
+// addrresolver.APIClient and ebc an *appevent.Broadcaster, typed `any` for TinyGo.
 func NewManager(log *logging.Logger, arClient any, ebc any, config *ManagerConfig, factory network.ClientFactory) (*Manager, error) {
 	if log == nil {
 		log = logging.MustGetLogger("tp_manager")
@@ -245,13 +213,11 @@ func (tm *Manager) InitDmsgClient(ctx context.Context, dmsgC *dmsg.Client) {
 	tm.InitClient(ctx, types.DMSG, 0)
 }
 
-// Serve starts all network clients and starts accepting connections
-// from all those clients
-// Additionally, it runs cleanup and persistent reconnection routines
+// Serve starts all network clients, accepts their connections and runs cleanup and persistent
+// reconnection.
 func (tm *Manager) Serve(ctx context.Context) {
-	// for cleanup, reconnect, re-registration, deferred deletion, and
-	// transport-maintenance goroutines (the latter replaces what used
-	// to be 2 goroutines per ManagedTransport)
+	// Start the cleanup, reconnect, re-registration, deferred deletion and maintenance
+	// goroutines.
 	ctx = tm.contextUntilClose(ctx)
 	tm.wg.Go(func() { tm.runReconnectPersistent(ctx) })
 	tm.wg.Go(func() { tm.runReRegisterTransports(ctx) })
@@ -274,23 +240,8 @@ func (tm *Manager) contextUntilClose(ctx context.Context) context.Context {
 	return ctx
 }
 
-// runTransportMaintenance drives the periodic per-transport work
-// (LogStore flush + transport-level ping) from a single central
-// goroutine. Replaces the previous design where each ManagedTransport
-// ran its own logLoop and pingLoop goroutines plus tickers.
-//
-// On a hub visor with hundreds of automatic transports the old
-// per-transport tickers were the dominant cost in runtime-scheduler
-// CPU: 460 transports × (one 3s ticker + one 30s ticker) = ~150
-// scheduler wake-ups per second across the visor, the vast majority
-// for no-op work (logMod() reporting nothing changed). pprof captured
-// that as a 55% slice of total samples in runtime.mcall +
-// runtime.findRunnable + futex on a steady-state idle visor.
-//
-// Centralizing collapses those wake-ups to a few tickers regardless of
-// transport count, and drops ~2N goroutines from the steady-state count.
-// pingTicker fires every pingSlotTick and pings only the transports whose
-// slot is due, so the pings go out spread over their interval.
+// runTransportMaintenance does log flush and pings for all transports from one goroutine, as
+// per-transport tickers dominated CPU on hubs. Pings are spread by slot.
 func (tm *Manager) runTransportMaintenance(ctx context.Context) {
 
 	logTicker := time.NewTicker(logWriteInterval)
@@ -331,12 +282,8 @@ const (
 	bwProbeStaleness = 30 * time.Minute
 )
 
-// probeUnmeasuredTransports sends a packet-pair bandwidth probe to a bounded
-// number of transports that have NO throughput estimate yet (passive
-// observation never saw enough traffic) OR whose estimate is stale — never more
-// than maxBwProbesPerPass per pass. Actively-carrying transports already have a
-// passive estimate, so they are skipped: real traffic is the best probe and it
-// costs nothing.
+// probeUnmeasuredTransports probes up to maxBwProbesPerPass transports with no or stale
+// estimate. Busy ones are skipped, as real traffic measures them.
 func (tm *Manager) probeUnmeasuredTransports() {
 	tm.mx.RLock()
 	snapshot := make([]*ManagedTransport, 0, len(tm.tps))
@@ -368,11 +315,8 @@ func (tm *Manager) probeUnmeasuredTransports() {
 	}
 }
 
-// recordAllTransportLogs flushes every live transport's in-memory log
-// entry to the LogStore. The store is an in-memory map (see
-// init_transport.go's logS = transport.InMemoryTransportLogStore())
-// so each flush is a single mutex-protected write; iterating all
-// transports inline is cheap and avoids spawning per-flush goroutines.
+// recordAllTransportLogs flushes every live transport's log entry inline, which is cheap with
+// the in-memory store.
 func (tm *Manager) recordAllTransportLogs() {
 	tm.mx.RLock()
 	snapshot := make([]*ManagedTransport, 0, len(tm.tps))
@@ -390,9 +334,8 @@ func (tm *Manager) recordAllTransportLogs() {
 	}
 }
 
-// pingSlotTick is how often the maintenance loop pings the transports whose
-// turn it is. Each transport keeps its own transportPingInterval and, for
-// sudph, sudphKeepaliveInterval; its slot only places it within them.
+// pingSlotTick is how often the loop pings the transports whose slot is due. Slots only
+// spread them within their interval.
 const pingSlotTick = time.Second
 
 // pingSlot is the tick, out of slots, on which the transport with id is
@@ -403,15 +346,8 @@ func pingSlot(id uuid.UUID, slots int) int {
 	return int(h.Sum32() % uint32(slots)) //nolint:gosec // slots is a small positive constant
 }
 
-// pingDueTransports pings the transports whose slot comes up on tick: every
-// transport once per transportPingInterval, and a sudph one also once per
-// sudphKeepaliveInterval. Sweeping them all at once sent a burst of a few
-// hundred packets to as many addresses, and a home router with several
-// visors behind it showed that as latency spikes for everything else.
-//
-// Concurrency: tickPing's sendTransportPing path does a small Write on
-// the underlying transport (15-byte ping packet) that can in principle
-// block on a stalled remote, so at most pingFanoutWorkers run at once.
+// pingDueTransports pings due slots, avoiding bursts that cause latency spikes on home
+// routers. Writes can stall, so at most pingFanoutWorkers run at once.
 func (tm *Manager) pingDueTransports(tick int) {
 	const (
 		pingSlots  = int(transportPingInterval / pingSlotTick)
@@ -579,18 +515,10 @@ func (tm *Manager) flushDeletionQueue() {
 		return
 	}
 
-	// CXO-authoritative deregister: when the CXO leaf publisher is wired, publishing
-	// a tombstone (transports/<id>/tombstone) on our TreeStore feed IS the deregister
-	// signal — TPD's cxoaggregator dispatches it to DeregisterTransportFromCXO. That
-	// makes the HTTP DeleteTransports redundant, so skip it: an old deployed TPD with
-	// no /transports/delete-batch endpoint forces the per-ID sequential fallback,
-	// which hits the 30-req/min rate limit (429s) and diverges the local↔TPD views
-	// for no benefit. HTTP delete stays as the fallback ONLY when there is no CXO
-	// publisher (a TPD/visor pairing without CXO).
+	// With a CXO publisher the tombstone leaf is the deregister signal. Skip HTTP delete, which
+	// can hit TPD rate limits (429). HTTP is the fallback without CXO.
 	if tm.tpdLeafPublisher() != nil {
-		// Snapshot model: re-publish our full transport list; currentBareEntries
-		// already excludes the just-closed ids, so TPD reconciles them away
-		// (absence = deletion). No tombstone leaf, no HTTP delete.
+		// Re-publish the full list, which omits closed ids, so TPD removes them. No HTTP delete.
 		tm.Logger.Debugf("Deregistering %d transports via CXO transport-list snapshot", len(ids))
 		tm.publishTPDList(tm.currentBareEntries())
 		return
@@ -608,22 +536,15 @@ func (tm *Manager) flushDeletionQueue() {
 }
 
 func (tm *Manager) reRegisterTransports(ctx context.Context) {
-	// Bandwidth and latency are no longer carried in re-registration
-	// — visors publish those on their own CXO telemetry feed
-	// (pkg/cxo/treestore) and serve them via HTTP-over-DMSG. TPD
-	// becomes a pull-side aggregator. Re-registration is purely a
-	// liveness signal for the bare transport list now.
+	// Re-registration is only a liveness signal. Bandwidth and latency go over the visor's CXO
+	// telemetry feed.
 	tm.mx.RLock()
 	bareEntries := make([]*Entry, 0, len(tm.tps))
 	for _, tp := range tm.tps {
 		if tp.Closed() {
 			continue
 		}
-		// Skip self-loop transports. They are diagnostic-only — both
-		// edges are the same PK so they never appear in real routes.
-		// Publishing them to TPD or the DHT would mislead other
-		// visors' pathfinders into considering them legitimate
-		// network state.
+		// Skip self-loop transports. Publishing them would mislead other visors' pathfinders.
 		if tp.Entry.Edges[0] == tp.Entry.Edges[1] {
 			continue
 		}
@@ -631,16 +552,8 @@ func (tm *Manager) reRegisterTransports(ctx context.Context) {
 	}
 	tm.mx.RUnlock()
 
-	// CXO-authoritative registration (symmetry with the deregister flip in
-	// flushDeletionQueue): when the CXO leaf publisher is wired, publish the entry
-	// leaves on our TreeStore feed — TPD's cxoaggregator ingests them via
-	// RegisterTransportFromCXO — and skip the HTTP re-register. HTTP re-register
-	// stays as the fallback only when there is no CXO publisher.
-	//
-	// NOTE: this keeps the per-transport delta model (entry leaves + tombstones).
-	// The cleaner unification is a single snapshot leaf (publish the whole list; TPD
-	// reconciles, absence = deletion) — that removes the separate register/deregister
-	// paths and is self-healing. Tracked as a follow-up.
+	// With a CXO publisher, publish entry leaves and skip HTTP re-register, the fallback without
+	// CXO. TODO: unify into one snapshot leaf.
 	if tm.tpdLeafPublisher() != nil {
 		// Snapshot model: publish the full transport list as one leaf; TPD reconciles
 		// (register new + deregister absent). Replaces per-transport entry/tombstone.
@@ -649,11 +562,7 @@ func (tm *Manager) reRegisterTransports(ctx context.Context) {
 		return
 	}
 
-	// Empty publish IS still useful: when our last real transport
-	// goes away, downstream readers (DHT entries, TPD aggregator)
-	// otherwise keep serving the previous stale list under our PK
-	// indefinitely. Republishing the empty list with a fresh sequence
-	// cleans them up.
+	// Publish even when empty, or readers keep the previous stale list under our PK.
 	tm.Logger.Debugf("Re-registering %d transports with discovery (HTTP fallback; no CXO publisher)", len(bareEntries))
 	if err := tm.Conf.DiscoveryClient.RegisterTransportsV3(ctx, tm.Conf.Version, bareEntries...); err != nil {
 		tm.Logger.WithError(err).Warn("Failed to re-register transports with discovery")
@@ -669,22 +578,15 @@ func (tm *Manager) getPTpsCache() []PersistentTransports {
 	return tm.Conf.PersistentTransportsCache
 }
 
-// TPDLeafPublisher is the contract the transport manager uses to
-// mirror register / deregister events into a CXO publisher tree
-// consumed by TPD's aggregator. *treestore.Publisher already
-// satisfies this; declaring it as an interface keeps the transport
-// package free of a cxo/treestore dependency. Wired by
-// pkg/visor/init_stats.go after the publisher is built.
+// TPDLeafPublisher mirrors register and deregister into CXO. It is an interface so transport
+// does not depend on cxo/treestore, and init_stats.go wires it.
 type TPDLeafPublisher interface {
 	Put(path string, value []byte) error
 	Delete(path string) error
 }
 
-// SetTPDLeafPublisher installs (or clears, if nil) the CXO publisher
-// hook used to mirror transport register / deregister leaves to TPD.
-// Safe to call after Serve has started — the next register tick or
-// flushDeletionQueue picks it up. Calling with nil disables CXO
-// mirroring without affecting the HTTP register path.
+// SetTPDLeafPublisher sets or clears (nil) the CXO publisher. It is safe after Serve and does
+// not affect HTTP registration.
 func (tm *Manager) SetTPDLeafPublisher(p TPDLeafPublisher) {
 	tm.tpdLeafPubMu.Lock()
 	tm.tpdLeafPub = p
@@ -697,21 +599,12 @@ func (tm *Manager) tpdLeafPublisher() TPDLeafPublisher {
 	return tm.tpdLeafPub
 }
 
-// TPDLeafPublisherSet reports whether CXO mirroring is installed.
-//
-// When it is, this visor publishes its FULL transport list as one snapshot leaf
-// and TPD's aggregator reconciles against it — absence means deletion, and a
-// missed update self-heals on the next publish (see publishTPDList). That makes
-// the HTTP publish-then-verify reconciliation redundant in both directions: a
-// stale TPD entry disappears because it is not in the next snapshot, and a
-// dropped registration is re-asserted by it. Callers use this to skip that work
-// and keep it only for visors where CXO publishing is off or unavailable.
+// TPDLeafPublisherSet reports whether CXO mirroring is on. The full snapshot then
+// self-heals, so callers can skip HTTP verify and reconcile.
 func (tm *Manager) TPDLeafPublisherSet() bool { return tm.tpdLeafPublisher() != nil }
 
-// currentBareEntries returns this visor's live, non-self-loop transport entries —
-// the authoritative set it publishes to TPD. Closed transports are excluded even if
-// the manager's GC ticker hasn't removed them from tm.tps yet, so a just-torn-down
-// transport is absent from the snapshot immediately.
+// currentBareEntries returns live non-self-loop entries for TPD, excluding closed transports
+// even before GC removes them.
 func (tm *Manager) currentBareEntries() []*Entry {
 	tm.mx.RLock()
 	defer tm.mx.RUnlock()
@@ -730,30 +623,12 @@ func (tm *Manager) currentBareEntries() []*Entry {
 	return out
 }
 
-// tpdListPath is the CXO leaf path for the transport-list discovery snapshot.
-// It is a TOP-LEVEL leaf (a direct child of the feed Root), deliberately NOT
-// nested under "transports/" with the per-transport telemetry subtrees.
-//
-// Why top-level: TPD fills the entire Root before it can read any leaf, and the
-// announce conn is short-lived, so the fill routinely breaks partway (see the
-// aggregator's partial-fill recovery). CXO fills top-down, and the Root has only
-// a handful of top-level children ("transports", "tiers", "services", this) — so
-// this leaf's inline bytes live in the Root's first (single-page) child index,
-// fetched in the first round-trips and almost always present even in a truncated
-// fill. Under the old "transports/list" path it was one of hundreds of children
-// of the "transports" node and sorted LAST (uuids begin with a hex digit, "list"
-// with 'l'), so a large visor's fill broke long before reaching it and discovery
-// converged only slowly. TPD reads this path first and falls back to the legacy
-// "transports/list" for visors that predate this change.
+// tpdListPath is the list snapshot leaf. It is top-level so it lands early in TPD's often
+// partial Root fill. TPD falls back to "transports/list".
 const tpdListPath = "tp-list"
 
-// publishTPDList publishes this visor's full transport list as a single CXO snapshot
-// leaf (tpdListPath). TPD's cxoaggregator RECONCILES against it — registers every
-// entry and deregisters any of this visor's transports absent from the list — so a
-// removed transport needs no explicit tombstone (absence = deletion) and a missed
-// update self-heals on the next publish. This is the declarative unification of the
-// former per-transport entry (register) + tombstone (deregister) delta leaves; only
-// telemetry (transports/<id>/current, timeline) stays per-transport-addressed.
+// publishTPDList publishes the full list as one CXO leaf. TPD reconciles against it, so
+// absence means deletion and missed updates self-heal.
 func (tm *Manager) publishTPDList(entries []*Entry) {
 	pub := tm.tpdLeafPublisher()
 	if pub == nil {
@@ -765,12 +640,8 @@ func (tm *Manager) publishTPDList(entries []*Entry) {
 		// A nil list is the shutdown publish, which withdraws these too.
 		entries = append(entries[:len(entries):len(entries)], (*hosted)()...)
 	}
-	// Publish the COMPACT form: every entry's Edges repeats this visor's own
-	// PK (TPD knows it as the reporter) and carries a derivable transport ID,
-	// so the full form wastes ~62% of the leaf on redundancy. TPD reconstructs
-	// full entries via transport.EntryFromCompact(reporter, ce). A smaller
-	// leaf also fills in fewer CXO round-trips, which matters because the
-	// discovery leaf must land inside the announce conn's (short) lifetime.
+	// Publish the compact form, about 62% smaller, so it fills within the short announce conn.
+	// TPD rebuilds it with EntryFromCompact.
 	self := tm.Conf.PubKey
 	compact := make([]CompactEntry, 0, len(entries))
 	for _, e := range entries {
@@ -784,12 +655,8 @@ func (tm *Manager) publishTPDList(entries []*Entry) {
 		tm.Logger.WithError(err).Debug("Failed to marshal transport list leaf")
 		return
 	}
-	// CXO stores and propagates object bytes verbatim, so the leaf travels
-	// uncompressed unless the publisher compresses it — and this one is a
-	// JSON array of near-identical records, which gzip crushes. TPD's reader
-	// has been self-describing since #4105 (cxoutils.Gunzip magic-byte-detects
-	// and passes raw bodies through), so an aggregator that predates this
-	// still reads the feed and a visor that predates it still publishes raw.
+	// CXO sends bytes verbatim, so gzip here. Readers detect gzip and pass raw bodies through
+	// (#4105), so mixed versions work.
 	if err := pub.Put(tpdListPath, cxoutils.Gzip(body)); err != nil {
 		tm.Logger.WithError(err).Debug("Failed to publish transport list leaf to CXO")
 	}
@@ -806,13 +673,8 @@ func (tm *Manager) SetPTpsCache(pTps []PersistentTransports) {
 // SetCascadeHandler sets the handler for cascade protocol packets (route ID 0).
 // Called by the router to register its cascade handler.
 func (tm *Manager) SetCascadeHandler(h func(p routing.Packet, mt *ManagedTransport)) {
-	// Lock-ordering rule (all Set*Handler funcs): NEVER hold the handler
-	// mutex while taking tm.mx. acceptTransport does the reverse — it holds
-	// tm.mx (write) while reading the handlers under handlerMu.RLock — so a
-	// setter that held handlerMu across tm.mx.RLock deadlocked the whole
-	// manager the moment an inbound transport was being accepted while an
-	// init module installed its handler (AB-BA; live-caught: the visor's
-	// entire transport layer, RPC and hypervisor UI wedged from boot).
+	// All Set*Handler funcs must never hold a handler mutex while taking tm.mx, as
+	// acceptTransport locks in the reverse order and would deadlock.
 	tm.cascadeHandlerMu.Lock()
 	tm.cascadeHandler = h
 	tm.cascadeHandlerMu.Unlock()
@@ -866,9 +728,8 @@ func (tm *Manager) SetSkynetForwardHandler(h func(p routing.Packet, mt *ManagedT
 	tm.mx.RUnlock()
 }
 
-// SetAppDirectHandler sets the handler for direct skywire-network app dial
-// packets (route ID 0). Used by the visor to deliver inbound direct-dial
-// streams to the per-app server-side accept loop without route setup.
+// SetAppDirectHandler sets the route-ID-0 app dial handler, which delivers inbound direct
+// dials without route setup.
 func (tm *Manager) SetAppDirectHandler(h func(p routing.Packet, mt *ManagedTransport)) {
 	tm.appDirectHandlerMu.Lock()
 	tm.appDirectHandler = h
@@ -880,15 +741,8 @@ func (tm *Manager) SetAppDirectHandler(h func(p routing.Packet, mt *ManagedTrans
 	tm.mx.RUnlock()
 }
 
-// applyHandlers copies the manager's current route-ID-0 packet handlers onto
-// mTp. Call it once mTp is in tm.tps: the Set*Handler propagation walks that
-// map, so a transport that copied the handlers before its dial (which can
-// take up to ~20s) and was inserted afterwards kept nil/stale handlers for
-// life — every handler registered in between (init_services binds the skynet
-// and app-direct muxes while a persistent transport is still dialing) was
-// missed, and those packets fell through to the router as "unknown packet
-// type". Symptom: a browser tab whose only transport dropped every inbound
-// app-direct ack from its host.
+// applyHandlers copies the current handlers to mTp. Call it once mTp is in tm.tps, or
+// handlers set during its dial are missed and packets are dropped.
 func (tm *Manager) applyHandlers(mTp *ManagedTransport) {
 	tm.cascadeHandlerMu.RLock()
 	mTp.cascadeHandler = tm.cascadeHandler
@@ -922,9 +776,8 @@ func (tm *Manager) SetSetupRPCHandler(h func(p routing.Packet, mt *ManagedTransp
 	tm.mx.RUnlock()
 }
 
-// SetRouteChecker sets the callback used to determine if a transport has active routes.
-// When set, transport re-creation is blocked for transports that are currently
-// referenced by routing rules, protecting in-flight route traffic.
+// SetRouteChecker sets the check that blocks re-creating a transport which routing rules
+// reference.
 func (tm *Manager) SetRouteChecker(rc RouteChecker) {
 	tm.routeCheckerMu.Lock()
 	defer tm.routeCheckerMu.Unlock()
@@ -943,11 +796,8 @@ func (tm *Manager) hasActiveRoutes(tpID uuid.UUID) bool {
 	return rc(tpID)
 }
 
-// InitClient initilizes a network client.
-//
-// Safe to call again for a netType that already has one — ReinitiateModule
-// ("stcpr" et al, api_network.go) and the SUDPH retry in init_transport.go both
-// do. The previous client is closed before being replaced.
+// InitClient initializes a network client. It is safe to call again, and the previous client
+// is closed when replaced.
 func (tm *Manager) InitClient(ctx context.Context, netType types.Type, port int) {
 	client, err := tm.factory.MakeClient(netType, port)
 	if err != nil {
@@ -957,16 +807,13 @@ func (tm *Manager) InitClient(ctx context.Context, netType types.Type, port int)
 			tm.Logger.WithError(err).Infof("Not registering %s transport client in this runtime", netType)
 			return
 		}
-		// Do NOT install the result. MakeClient yields a nil client alongside
-		// its error, and storing that used to replace a perfectly good client
-		// with nothing — a failed re-init took down a working network type.
+		// Do not install the result, as MakeClient returns nil with an error and that would break a
+		// working client.
 		tm.Logger.WithError(err).Warnf("Cannot initialize %s transport client; keeping the existing one", netType)
 		return
 	}
 
-	// Swap under the lock, close outside it: a client's Close tears down its
-	// listener and waits on its serve goroutines, which is not work to do while
-	// holding the manager lock every dial and accept contends for.
+	// Swap under the lock and close outside it, as Close waits on serve goroutines.
 	tm.mx.Lock()
 	if tm.isClosing() {
 		tm.mx.Unlock()
@@ -979,11 +826,8 @@ func (tm *Manager) InitClient(ctx context.Context, netType types.Type, port int)
 	tm.netClients[netType] = client
 	tm.mx.Unlock()
 
-	// Without this the evicted client leaked. Its 90s AR re-registration loop
-	// exits only on the done channel that genericClient.Close closes, so an
-	// orphan kept POSTing /bind/<type> advertising the OLD port and fighting
-	// the live client for the address-resolver record, plus a leaked
-	// acceptTransports goroutine. Each re-init added another.
+	// Close the evicted client, or its AR re-registration loop keeps advertising the old port and
+	// its goroutines leak.
 	if prev != nil && prev != client {
 		if cerr := prev.Close(); cerr != nil {
 			tm.Logger.WithError(cerr).Debugf("Closing replaced %s transport client", netType)
@@ -997,10 +841,8 @@ func (tm *Manager) InitClient(ctx context.Context, netType types.Type, port int)
 	tm.readyOnce.Do(func() { close(tm.ready) })
 }
 
-// HTTPAcceptor returns the network client for netType as an http.Handler when
-// it can take transport handshakes arriving on a foreign HTTP server — the WS
-// client on native builds does (wsClient.ServeHTTP). The hypervisor UI port
-// mounts it so a desk it serves can open a transport at the address it knows.
+// HTTPAcceptor returns netType's client as an http.Handler if it can take handshakes from
+// another HTTP server, as native WS can. The hypervisor UI port mounts it.
 func (tm *Manager) HTTPAcceptor(netType types.Type) (http.Handler, bool) {
 	tm.mx.RLock()
 	c := tm.netClients[netType]
@@ -1143,13 +985,8 @@ func (tm *Manager) Networks() []types.Type {
 	return nets
 }
 
-// PreferredDirectCreateOrder returns this visor's DIRECT (non-relay) transport
-// types in global preference order (tptypes.PreferenceOrder — STCPR > QUIC >
-// SUDPH > STCP > WEBRTC > WS > WT), filtered to the network clients this manager
-// actually has initialized. It is the host-aware "auto" transport-creation order:
-// a native visor yields e.g. [stcpr, quic, sudph, stcp, webrtc, ws, wt]; a
-// browser visor (no raw TCP/UDP) yields [webrtc, ws, wt]. DMSG is excluded — it
-// is the relay, tried only as a last resort by EnsureBestTransport.
+// PreferredDirectCreateOrder returns this visor's initialized direct types in
+// tptypes.PreferenceOrder. DMSG is excluded as the last resort.
 func (tm *Manager) PreferredDirectCreateOrder() []types.Type {
 	tm.mx.RLock()
 	have := make(map[types.Type]bool, len(tm.netClients))
@@ -1162,9 +999,8 @@ func (tm *Manager) PreferredDirectCreateOrder() []types.Type {
 	return preferredDirectOrder(have)
 }
 
-// preferredDirectOrder is the pure filter behind PreferredDirectCreateOrder:
-// the global preference order kept to DIRECT types present in `have`, DMSG
-// excluded. Split out so it can be unit-tested without a live client set.
+// preferredDirectOrder filters the preference order to direct types in `have`. It is separate
+// for unit tests.
 func preferredDirectOrder(have map[types.Type]bool) []types.Type {
 	var out []types.Type
 	for _, t := range types.PreferenceOrder() {
@@ -1175,27 +1011,8 @@ func preferredDirectOrder(have map[types.Type]bool) []types.Type {
 	return out
 }
 
-// EnsureBestTransport makes a DIRECT transport to remote if none exists, trying
-// this visor's creatable direct types in preference order (PreferredDirectCreateOrder)
-// and falling back to the DMSG relay ONLY if every direct type fails. Idempotent:
-// returns nil immediately when a direct transport to remote already exists.
-//
-// This is the shared "no transport type specified" creation policy — the order
-// `tp add`, the route-setup hooks, and the proxy clients should all use — so the
-// data plane prefers a peer-to-peer transport (the best one each host can make)
-// and only uses the relayed dmsg transport when nothing direct is possible.
-//
-// Reaching the DMSG fallback is a RED FLAG, not a normal state: a dmsg data-plane
-// transport means every direct type failed for a peer that (usually) should have
-// been reachable p2p — a symptom worth investigating (webrtc/STUN misconfig, the
-// peer not accepting the type it advertises, AR/discovery staleness). Hence it
-// logs at WARN, and callers that must never relay app traffic (e.g. proxy exit
-// SELECTION, which can just pick a different, p2p-reachable exit) should prefer
-// skipping the peer over accepting a dmsg fallback.
-//
-// skip lists types the caller has already attempted (or wants excluded) — the
-// native route-setup hook passes STCPR/SUDPH, which it tries itself with AR- and
-// STUN-aware gating, so EnsureBestTransport only adds the remaining direct types.
+// EnsureBestTransport makes a direct transport to remote if none exists, using DMSG (logged
+// at WARN) only if all fail. Types in skip are not tried.
 func (tm *Manager) EnsureBestTransport(ctx context.Context, remote cipher.PubKey, skip ...types.Type) error {
 	skipSet := make(map[types.Type]bool, len(skip))
 	for _, t := range skip {
@@ -1208,21 +1025,13 @@ func (tm *Manager) EnsureBestTransport(ctx context.Context, remote cipher.PubKey
 			return nil
 		}
 	}
-	// Collect EVERY type's failure, not just the last one. The preference
-	// order is walked to the end, so keeping only lastErr reported whichever
-	// type happened to sort last and silently dropped the rest — an
-	// on-demand --direct dial where all five types failed identically at
-	// address resolution surfaced as "webrtc: dial signaling: ..." alone,
-	// which reads as a webrtc-specific problem and hides that stcpr, sudph,
-	// squicr and swtr died the same way one line earlier.
+	// Collect every type's failure, as the last one alone misleads about the cause.
 	var attemptErrs []error
 	for _, nt := range order {
 		if skipSet[nt] {
 			continue
 		}
-		// Bound EACH attempt so a slow/hanging type (e.g. SUDPH hole-punch under a
-		// symmetric NAT) can't consume the whole budget and starve later, cheaper
-		// types (webrtc/ws/wt) in the preference order.
+		// Bound each attempt so a hanging type cannot starve the later ones.
 		tctx, cancel := context.WithTimeout(ctx, autoTransportPerTypeTimeout)
 		_, err := tm.SaveTransport(tctx, remote, nt, LabelAutomatic)
 		cancel()
@@ -1235,12 +1044,8 @@ func (tm *Manager) EnsureBestTransport(ctx context.Context, remote cipher.PubKey
 		}
 		attemptErrs = append(attemptErrs, fmt.Errorf("%s: %w", nt, err))
 	}
-	// Last resort: the DMSG relay — loud, because it means no direct type worked.
-	// Callers can opt OUT by passing types.DMSG in `skip`. The js build opts out
-	// for everyone (DmsgRelayFallback): a browser can rarely make a direct
-	// transport to an arbitrary peer, so the fallback minted a NEW dmsg-type
-	// transport per on-demand dial. Those accumulate unbounded (each holds dmsg
-	// streams + goroutines) and wedge the single-threaded wasm runtime.
+	// Last resort DMSG relay, skippable with types.DMSG in `skip`. js disables it, as each dial
+	// left a dmsg transport that wedged the runtime.
 	if DmsgRelayFallback && !skipSet[types.DMSG] {
 		if _, err := tm.SaveTransport(ctx, remote, types.DMSG, LabelAutomatic); err == nil {
 			tm.Logger.Warnf("auto-transport: all direct types %v failed for %s — created a DMSG RELAY transport (relayed data plane; usually signals a p2p reachability problem)", order, remote)
@@ -1291,11 +1096,8 @@ func (tm *Manager) settleInbound(ctx context.Context, transport network.Transpor
 		return nil // rejected: the existing transport carries active routes
 	}
 
-	// The settlement handshake blocks on the remote for up to 20s. It runs
-	// OUTSIDE tm.mx: a dialer that connects and never sends its entry must not
-	// freeze the transport map for every other peer of this visor. Seen live on
-	// prod01 (2026-09-28): three such dialers back to back held the lock 59s,
-	// and every transport on the relay stopped reading for that long.
+	// The settlement handshake can block 20s, so run it outside tm.mx, or silent dialers freeze
+	// every peer.
 	var gate InboundGate
 	if g := tm.inboundGate.Load(); created && g != nil {
 		gate = *g
@@ -1329,17 +1131,14 @@ func (tm *Manager) settleInbound(ctx context.Context, transport network.Transpor
 	default: // nudge already pending
 	}
 
-	// NOTE: Do NOT measure latency on the accepting side.
-	// Only the initiating side measures latency to avoid race conditions where
-	// both visors try to set up ping routes simultaneously on the same port.
+	// Do not measure latency on the accepting side, or both visors may set up ping routes on the
+	// same port.
 
 	return nil
 }
 
-// prepareAccept finds or creates the managed transport an incoming connection
-// belongs to, under tm.mx. It returns (nil, false, nil) when the connection is
-// rejected because the existing transport carries active routes. The caller
-// runs the settlement handshake on the result without holding the lock.
+// prepareAccept finds or creates the transport for a conn under tm.mx. It returns (nil,
+// false, nil) if active routes reject it. Handshake without the lock.
 func (tm *Manager) prepareAccept(transport network.Transport) (*ManagedTransport, bool, error) {
 	tm.mx.Lock()
 	defer tm.mx.Unlock()
@@ -1385,11 +1184,8 @@ func (tm *Manager) prepareAccept(transport network.Transport) (*ManagedTransport
 
 		mTp.Start(tm.readCh, func() {
 			tm.mx.Lock()
-			// Identity-checked delete: a concurrent dial/accept to the same
-			// peer resolves to this same deterministic tpID and may have
-			// replaced us in the map. Only remove the entry if it's still us —
-			// otherwise we'd evict a live successor (route lookups would then
-			// fail on a transport whose conn is actually fine).
+			// Delete only if the entry is still us, or we would evict a live successor with the same
+			// tpID.
 			if cur, ok := tm.tps[mTp.Entry.ID]; ok && cur == mTp {
 				delete(tm.tps, mTp.Entry.ID)
 			}
@@ -1399,10 +1195,7 @@ func (tm *Manager) prepareAccept(transport network.Transport) (*ManagedTransport
 		tm.tps[tpID] = mTp
 		tm.track(mTp)
 	} else {
-		// Transport already exists. Before allowing Accept() to tear down the
-		// underlying connection (via setTransport), check whether any routing
-		// rule currently references this transport ID. If yes, tearing it down
-		// would break active routes, so we return the existing transport instead.
+		// If routes use the existing transport, return it rather than let setTransport break them.
 		if tm.hasActiveRoutes(tpID) {
 			tm.Logger.WithField("tp_id", tpID).
 				WithField("remote_pk", transport.RemotePK()).
@@ -1423,27 +1216,12 @@ var ErrNotFound = errors.New("transport not found")
 // ErrUnknownNetwork occurs on attempt to use an unknown network type.
 var ErrUnknownNetwork = errors.New("unknown network type")
 
-// ErrTransportCreateDisabled is returned when creating (dialing out) a transport
-// of a given type is forbidden by the manager's transport-creation policy
-// (NoDirectTransports / TransportCreateDeny). It gates only OUTBOUND creation;
-// inbound (accepted) transports and reachability over existing transports/routes
-// are unaffected.
+// ErrTransportCreateDisabled means policy forbids dialing this type. Inbound transports are
+// unaffected.
 var ErrTransportCreateDisabled = errors.New("transport creation disabled for this type by policy")
 
-// KnownNetwork returns true when netName is a known
-// network type that we are able to operate in.
-//
-// Wrapper around the lockless helper for external callers. Methods
-// that already hold tm.mx (read or write) MUST call
-// isKnownNetworkLocked directly — calling this exported wrapper
-// from inside a held read lock deadlocks against any pending
-// writer (Go's RWMutex prioritizes pending writers to prevent
-// writer starvation, so a recursive RLock attempt blocks when a
-// writer is waiting). Production case that bit us: GetTransport
-// previously called KnownNetwork from inside its own RLock; with
-// cleanupTransports or acceptTransport pending the write lock, the
-// recursive read attempt deadlocked, freezing every subsequent
-// transport operation including ServeRPCClient's redial attempts.
+// KnownNetwork reports a known network type. Callers holding tm.mx must use
+// isKnownNetworkLocked, as a recursive RLock deadlocks with a pending writer.
 func (tm *Manager) KnownNetwork(netName types.Type) bool {
 	tm.mx.RLock()
 	defer tm.mx.RUnlock()
@@ -1510,9 +1288,7 @@ func (tm *Manager) GetTransportsByLabels(labels ...Label) []*ManagedTransport {
 	return trs
 }
 
-// closeARClient closes the address-resolver client if one is set. arClient is
-// typed `any` (to keep addrresolver out of the TinyGo graph), so recover the
-// Close method via an interface assert; a nil or non-closer arClient is a no-op.
+// closeARClient closes arClient if it has a Close method, as it is typed `any`.
 func (tm *Manager) closeARClient() error {
 	if c, ok := tm.arClient.(interface{ Close() error }); ok {
 		return c.Close()
@@ -1554,12 +1330,8 @@ func (tm *Manager) SaveTransportWithOptions(ctx context.Context, remote cipher.P
 	}
 }
 
-// transportCreateDenied reports whether CREATING (dialing out) a transport of
-// netType is forbidden by the manager's transport-creation policy. dmsg is
-// exempt from NoDirectTransports (it is a relay, not direct p2p) but NOT from an
-// explicit TransportCreateDeny entry. Alias-aware via NormalizeType. This is the
-// single chokepoint that covers every creation path — autoconnect, the on-demand
-// route-setup hook, `tp add`, and `--direct` all funnel through saveTransportInternal.
+// transportCreateDenied is the single policy check for dialing netType. dmsg is exempt from
+// NoDirectTransports but not from TransportCreateDeny.
 func (tm *Manager) transportCreateDenied(netType types.Type) bool {
 	nt := types.NormalizeType(netType)
 	switch CreateRestriction(tm.restrict.Load()) {
@@ -1581,11 +1353,8 @@ func (tm *Manager) transportCreateDenied(netType types.Type) bool {
 	return false
 }
 
-// CanCreateTransport reports whether the manager is permitted to CREATE (dial
-// out) a transport of netType under the current transport-creation policy. It is
-// the exported, affirmative form of transportCreateDenied — callers that decide
-// what to dial (e.g. autoconnect phases) use it to skip types they'd only be
-// refused at the funnel, avoiding wasted dials and log noise.
+// CanCreateTransport reports whether policy allows dialing netType, so callers can skip types
+// that would be refused.
 func (tm *Manager) CanCreateTransport(netType types.Type) bool {
 	return !tm.transportCreateDenied(netType)
 }
@@ -1607,9 +1376,7 @@ func (tm *Manager) saveTransportInternal(ctx context.Context, remote cipher.PubK
 		tm.Logger.Debug("Found an old mTp from internal map.")
 		return oldMTp, nil
 	}
-	// A closed-but-not-yet-reaped transport (cleanupTransports polls on a 1s
-	// tick) must not be handed back as if it were live — the stale-conn trap.
-	// Fall through to create a fresh one.
+	// Do not return a closed, not yet reaped transport. Create a fresh one.
 
 	f, lead := tm.dials.join(tpID)
 	if !lead {
@@ -1638,9 +1405,7 @@ func (tm *Manager) dialAndSave(ctx context.Context, remote cipher.PubKey, netTyp
 		return nil, fmt.Errorf("client not found for the type %s", netType)
 	}
 
-	// Use no-op discovery client for self-transports or when NoRegister is requested
-	// Self-transports can't be used for routing (routes can't go through same key twice)
-	// so they shouldn't be registered in transport discovery
+	// Use a no-op discovery client for self-transports, which cannot route, and for NoRegister.
 	dc := tm.Conf.DiscoveryClient
 	if remote == client.PK() {
 		dc = NewNoopDiscoveryClient()
@@ -1682,11 +1447,8 @@ func (tm *Manager) dialAndSave(ctx context.Context, remote cipher.PubKey, netTyp
 		mTp.closeWithoutDeregister()
 		return nil, io.ErrClosedPipe
 	}
-	// The lock was released during the dial above (up to ~20s). A concurrent
-	// accept or dial to the same peer — same deterministic tpID — may have
-	// installed a live transport meanwhile. Don't clobber it: discard the one
-	// we just dialed (its TPD entry is shared with the survivor under the same
-	// tpID, so close WITHOUT deregistering) and return the winner.
+	// The dial ran unlocked, so another transport may have won. Discard ours without
+	// deregistering, as they share the TPD entry.
 	if existing, ok := tm.tps[tpID]; ok && !existing.Closed() {
 		tm.mx.Unlock()
 		mTp.closeWithoutDeregister()
@@ -1696,21 +1458,14 @@ func (tm *Manager) dialAndSave(ctx context.Context, remote cipher.PubKey, netTyp
 	tm.track(mTp)
 	tm.applyHandlers(mTp)
 	tm.mx.Unlock()
-	// Serve runs for the transport's lifetime, not the dial's; its internal
-	// datagram-read context correctly derives from Background (a short-lived
-	// dial ctx would kill the QUIC datagram loop prematurely). #2607.
+	// Serve outlives the dial, so it must not use the dial ctx, which would kill the QUIC
+	// datagram loop (#2607).
 	mTp.Start(tm.readCh, nil)
 
 	tm.Logger.Debugf("saved transport: remote(%s) type(%s) tpID(%s)", remote, netType, tpID)
 
-	// Nudge the re-registration loop to publish our transport list soon (same
-	// debounced batch the accept path uses). Without this, a DIAL-ONLY visor —
-	// e.g. a browser/wasm visor, which never accepts inbound transports and so
-	// never hits the accept-path nudge — only publishes its tp-list snapshot on
-	// the 90s re-register ticker. That leaves it unroutable (route-find →
-	// "transport not found") for up to 90s after it dials out, which for a
-	// short-lived tab means effectively never. Nudging here makes an outbound
-	// transport discoverable within the debounce window, symmetric with accept.
+	// Nudge re-registration, or a dial-only visor such as a browser stays unroutable until the
+	// 90s ticker.
 	select {
 	case tm.regNudge <- struct{}{}:
 	default: // nudge already pending
@@ -1722,20 +1477,8 @@ func (tm *Manager) dialAndSave(ctx context.Context, remote cipher.PubKey, netTyp
 	return mTp, nil
 }
 
-// TransportRemoteAddrs gets remote IPs for all non-DMSG transports (stcpr,
-// sudph, stcp, quic, …).
-//
-// Used only to seed the vpn-client's direct-route exemptions. Every one of
-// these peer IPs MUST bypass the tunnel: routing an established transport's
-// remote IP into the TUN severs that transport — and if the transport carries
-// the vpn's own path to the vpn-server, it severs the tunnel itself (the
-// client stops receiving the ServerHello → NO-CARRIER). Previously this
-// returned STCPR only, so a visor whose path to the server ran over sudph (or
-// any non-stcpr type) had that peer tunneled and the VPN silently failed.
-//
-// DMSG is deliberately excluded: it relays through dmsg servers and has no
-// single routable peer IP, and its servers are exempted separately via
-// DirectRoutesEnvConfig.DmsgServers.
+// TransportRemoteAddrs returns non-DMSG peer IPs for vpn-client exemptions. All must bypass
+// the tunnel, or it severs transports or itself.
 func (tm *Manager) TransportRemoteAddrs() []string {
 	var addrs []string
 
@@ -1746,20 +1489,13 @@ func (tm *Manager) TransportRemoteAddrs() []string {
 		if tp.Entry.Type == types.DMSG {
 			continue
 		}
-		// Use getTransport() (locks transportMx) rather than reading
-		// tp.transport directly: close() can nil it between the nil-check and
-		// the deref — a data race and a nil-deref crash.
+		// getTransport() locks, as close() can nil tp.transport between check and use.
 		netTp := tp.getTransport()
 		if netTp == nil {
 			continue
 		}
 		remoteRaw := netTp.RemoteRawAddr().String()
-		// Only emit addresses whose host is a routable IP. The vpn-client
-		// resolves each of these (vpn.ParseIP → net.LookupIP for non-IPs), so a
-		// non-IP raw address — e.g. webrtc's "webrtc-datachannel(<pk>)" — makes
-		// the client's whole startup fail "no such host". Those transports have
-		// no IP the tunnel could route anyway, so skipping them is correct as
-		// well as safe.
+		// Only emit IP hosts, as a non-IP address such as webrtc's makes vpn-client startup fail.
 		if remoteRaw != "" && hostIsIP(remoteRaw) {
 			addrs = append(addrs, remoteRaw)
 		}
@@ -1768,22 +1504,8 @@ func (tm *Manager) TransportRemoteAddrs() []string {
 	return addrs
 }
 
-// SameLANPeers returns the PKs of directly-connected non-DMSG peers whose
-// transport endpoint IP is on the same local network as this visor. Two cases
-// are treated as same-LAN:
-//   - the peer's endpoint is a private / RFC1918 (non-public) IP — a transport
-//     reached over a private address is by definition a LAN neighbor; and
-//   - the NAT-hairpin case: the peer's endpoint is a PUBLIC IP that matches the
-//     visor's own public IP (self) exactly, or shares its /24, or shares the /24
-//     of any local interface IP. Two visors behind one NAT that both registered
-//     their public IP reach each other by hairpinning off that IP.
-//
-// Such peers make poor routing INTERMEDIATES to a remote destination: routing
-// through them adds a hop but no path diversity (same first-mile link, same NAT
-// and failure domain) and can fold the path back onto the source's own network.
-// Callers feed the result into DialOptions.ExcludeIntermediatePKs. self may be
-// nil when the public IP is not yet known (STUN pending) — the private-IP and
-// local-interface /24 checks still apply.
+// SameLANPeers returns direct non-DMSG peers on our LAN (private IP, our public IP or a
+// shared /24), which make poor intermediates. self may be nil.
 func (tm *Manager) SameLANPeers(self net.IP) []cipher.PubKey {
 	localIPs, _ := netutil.LocalNetworkInterfaceIPs() //nolint:errcheck // best-effort; nil localIPs handled below
 
@@ -1814,17 +1536,8 @@ func (tm *Manager) SameLANPeers(self net.IP) []cipher.PubKey {
 	return out
 }
 
-// SameNetwork reports whether tp's peer is on this visor's own network: the
-// transport reaches it at a private address, or at this visor's own public IP
-// (self, nil when not yet known) or one of its interface addresses. Bytes on
-// such a transport move between two visors on one IP, which the reward system
-// does not pay for. dmsg transports never qualify: a dmsg peer's address is
-// deliberately unknown.
-//
-// Stricter than SameLANPeers, which also counts a shared /24 because for
-// routing a neighboring host is the same failure domain. Two visors in one
-// /24 can belong to different operators, so for rewards only the same IP
-// counts.
+// SameNetwork reports a peer at a private, own public or interface IP, which rewards do not
+// pay. Unlike SameLANPeers a /24 does not count, nor does dmsg.
 func (tp *ManagedTransport) SameNetwork(self net.IP, localIPs []net.IP) bool {
 	if tp.Entry.Type == types.DMSG {
 		return false
@@ -1910,9 +1623,7 @@ func (tm *Manager) DeleteTransport(id uuid.UUID) {
 		return
 	}
 
-	// Close transport asynchronously
-	// For individual deletions (RPC calls), we want to return quickly
-	// The reconciliation process will catch any TPD cleanup failures
+	// Close asynchronously so RPC deletes return quickly. Reconciliation catches TPD failures.
 	go tp.closeWith("deleted by request")
 }
 
@@ -1942,9 +1653,8 @@ func (tm *Manager) DeleteAllTransports() {
 		}(tp)
 	}
 
-	// Wait for all transports to close, with timeout
-	// This is critical for tests that restart - we need TPD cleanup to finish
-	// But can't wait forever if TPD is unreachable
+	// Wait for all transports to close so TPD cleanup finishes, with a timeout in case TPD is
+	// unreachable.
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
@@ -1972,9 +1682,7 @@ func (tm *Manager) ReadPacket() (routing.Packet, error) {
 	}
 }
 
-/*
-	STATE
-*/
+// STATE
 
 // Transport obtains a Transport via a given Transport ID.
 func (tm *Manager) Transport(id uuid.UUID) *ManagedTransport {
@@ -1984,16 +1692,8 @@ func (tm *Manager) Transport(id uuid.UUID) *ManagedTransport {
 	return tr
 }
 
-// WalkTransports ranges through all transports.
-//
-// The caller's walk callback is arbitrary code, so it runs OUTSIDE tm.mx over
-// a snapshot — the same pattern recordAllTransportLogs/pingAllTransports use.
-// Running it under RLock was a latent freeze: a callback that panicked (and
-// got recovered upstream — e.g. an HTTP handler's recovery middleware) leaked
-// the read lock, and a slow callback held it, blocking every transport writer
-// (acceptTransport, SaveTransport) and — via RWMutex writer-preference — every
-// subsequent reader. That is the transport-manager wedge: one stuck holder,
-// the whole management surface frozen with no log line.
+// WalkTransports runs walk over a snapshot outside tm.mx, so a slow or panicking callback
+// cannot wedge the manager.
 func (tm *Manager) WalkTransports(walk func(tp *ManagedTransport) bool) {
 	tm.mx.RLock()
 	snapshot := make([]*ManagedTransport, 0, len(tm.tps))
@@ -2037,13 +1737,8 @@ func (tm *Manager) Close() {
 		}
 	}
 
-	// Deregister all transports from TPD on shutdown. CXO-authoritative: publish an
-	// empty transport-list snapshot so TPD reconciles every one of our transports
-	// away (absence = deletion) — no HTTP DeleteTransports, which an old TPD
-	// rate-limits (429) on shutdown. tpdLeafPublisher() uses its own mutex, so this
-	// is safe under tm.mx. The publish is best-effort at process exit; anything that
-	// doesn't propagate is aged out by TPD's heartbeat timeout (same as a crash).
-	// Falls back to the HTTP batch delete only when there is no CXO publisher.
+	// On shutdown publish an empty CXO list so TPD drops our transports, with HTTP batch delete
+	// only when there is no CXO publisher.
 	if len(tpIDs) > 0 {
 		if tm.tpdLeafPublisher() != nil {
 			tm.publishTPDList(nil)
@@ -2091,23 +1786,14 @@ func (tm *Manager) tpIDFromPK(pk cipher.PubKey, netType types.Type) uuid.UUID {
 	return MakeTransportID(tm.Conf.PubKey, pk, netType)
 }
 
-// ReadQueue is the depth and capacity of the shared inbound packet queue every
-// transport's read loop feeds and the router drains. A full queue means the
-// router is not keeping up (a route group whose app stopped reading blocks it),
-// and every transport's read loop — pings and pongs included — stalls behind it.
+// ReadQueue returns depth and capacity of the shared inbound queue. When it is full, every
+// transport's read loop stalls, pings included.
 func (tm *Manager) ReadQueue() (depth, capacity int) {
 	return len(tm.readCh), cap(tm.readCh)
 }
 
-// sudphKeepaliveInterval is how often a sudph transport is pinged on top of
-// the transportPingInterval cadence every transport gets. sudph is KCP over a
-// hole-punched UDP flow with no keepalive of its own (the quic and tcp
-// carriers have one), so a NAT that rebinds the flow between two 60 s pings
-// kills it silently: kcp-go pins the source address of the first packet and
-// drops the rest, and the peer keys its session by the old address. Pinging
-// inside the shortest common UDP mapping lifetime (30 s) keeps the mapping
-// alive, and turns a dead flow into pong misses within a minute instead of
-// the 3-minute read deadline.
+// sudphKeepaliveInterval is the extra sudph ping period. KCP has no keepalive, so this stays
+// under the 30s UDP mapping lifetime or NAT rebinds kill the flow.
 const sudphKeepaliveInterval = 20 * time.Second
 
 // SetHostedEntries sets what returns the local links from this visor to the

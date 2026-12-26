@@ -1,13 +1,7 @@
 // Package wasm pkg/router/policy/wasm/loader.go c2-net-routing
-// loader for a WASM routing-policy module. Mirrors the shape of
-// pkg/router/policy.Loader (Decide / OnLegChange / Source /
-// IsActive / Close / Watch) so the router-side wiring code in
-// pkg/visor can pick either backend by file extension.
 //
-// Hot-reload: same fsnotify-based watcher pattern as the
-// Starlark loader. Reload failures keep the previous evaluator
-// active; a transient editor (vi-style atomic-rename) doesn't
-// break the running policy.
+// Loader for a WASM policy module, shaped like policy.Loader. A failed hot reload keeps the
+// previous evaluator.
 package wasm
 
 import (
@@ -37,10 +31,8 @@ type Loader struct {
 	logger    func(format string, args ...any)
 }
 
-// NewLoader parses raw as either a "@/path/to/policy.wasm" file
-// reference or an empty / "none" no-op signal. Inline byte-array
-// loading is not exposed via this constructor; use NewLoaderBytes
-// in tests if needed.
+// NewLoader takes "@/path/to/policy.wasm" or a no-op "" or "none". Use NewLoaderBytes for
+// inline bytes in tests.
 func NewLoader(raw string, opts ...Option) (*Loader, error) {
 	if raw == "" || raw == "none" {
 		return &Loader{source: "<noop>", opts: opts}, nil
@@ -200,10 +192,8 @@ func (l *Loader) OnLegChange(ctx context.Context, rctx policy.RoutingContext, le
 	return eval.OnLegChange(ctx, rctx, legs, change)
 }
 
-// SelfHealTarget forwards to the active Evaluator's SelfHealTarget so the route
-// group's runtime self-heal re-cap (route_group.go, via router.SelfHealTargeter)
-// reaches the adaptive mux tunables. Reports ok=false when no evaluator is
-// loaded or the preset is non-adaptive, leaving the dial-time target in place.
+// SelfHealTarget forwards to the Evaluator, so runtime re-cap works. ok=false with no
+// evaluator or a non-adaptive preset.
 func (l *Loader) SelfHealTarget() (int, bool) {
 	eval := l.current.Load()
 	if eval == nil {

@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// DialFailure is one outbound transport dial that failed. The events ring
-// only holds transports that opened, so a dial that never completed left
-// nothing behind but a debug log line.
+// DialFailure is a failed outbound dial, which the events ring of opened transports would not
+// record.
 type DialFailure struct {
 	At     time.Time     `json:"at"`
 	Type   string        `json:"type"`

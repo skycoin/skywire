@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// skynetDialer stands in for the visor's skywire route: each dial hands the
-// far end of a net.Pipe to relay.AcceptRelaySession, exactly as the visor's
-// relay listener does with an accepted skynet conn.
+// skynetDialer stands in for the visor's skywire route by handing a net.Pipe end to
+// AcceptRelaySession.
 func skynetDialer(t *testing.T, relay *Client, relayPK cipher.PubKey, allow func(cipher.PubKey) bool, dials *atomic.Int32) SessionDialer {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		require.Equal(t, CarrierSkynet, network)
@@ -29,9 +28,7 @@ func skynetDialer(t *testing.T, relay *Client, relayPK cipher.PubKey, allow func
 	}
 }
 
-// entryOnlyDisc resolves entries by key but lists no servers, so the client's
-// serve loop can only ever reach the relay it was seeded with — while its
-// DialStream fallback can still resolve a destination's delegated server.
+// entryOnlyDisc resolves entries but lists no servers, so only the seeded relay is dialed.
 type entryOnlyDisc struct{ disc.APIClient }
 
 func (entryOnlyDisc) AvailableServers(context.Context) ([]*disc.Entry, error) { return nil, nil }
@@ -87,9 +84,8 @@ func echoCheck(t *testing.T, a, b net.Conn) {
 	require.Equal(t, "over the relay", string(buf))
 }
 
-// A client seeded only with a relay at a skynet address forms exactly one
-// session — carrier "skynet" — and reaches a destination through the relay's
-// own server session under its OWN key, without ever touching a dmsg server.
+// TestSkynetRelay_DialerReachesDestinationUnderOwnKey checks one skynet session reaches a
+// destination under the client's own key.
 func TestSkynetRelay_DialerReachesDestinationUnderOwnKey(t *testing.T) {
 	env := newRelayedTestEnv(t, nil)
 	env.relay.maxRelayedStreams = 8
@@ -170,9 +166,8 @@ func TestSkynetRelay_AttachedPeersBridgeLocally(t *testing.T) {
 	echoCheck(t, str, s)
 }
 
-// A relay that refuses to carry a stream (no relay slots) closes it at once,
-// and the dialer falls back to a normal session with a dmsg server it CAN
-// resolve — well inside the handshake timeout it used to sit out.
+// TestSkynetRelay_RefusedFallsBackToServerSession checks a refused relay stream falls back
+// to a server session quickly.
 func TestSkynetRelay_RefusedFallsBackToServerSession(t *testing.T) {
 	env := newRelayedTestEnv(t, nil)
 	require.Equal(t, 0, env.relay.maxRelayedStreams, "an unconfigured client must not relay")

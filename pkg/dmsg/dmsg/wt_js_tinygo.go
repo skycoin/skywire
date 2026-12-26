@@ -1,19 +1,9 @@
 //go:build js && wasm
 
 // Package dmsg pkg/dmsg/dmsg/wt_js_tinygo.go c1-net-dmsg
-// for the TinyGo browser target.
 //
-// wt.go (the native WebTransport carrier) pulls quic-go + webtransport-go, which
-// don't compile under TinyGo. Here we dial the browser's native WebTransport API
-// directly via syscall/js and adapt one bidirectional stream to a net.Conn —
-// flowing through the SAME makeClientSession + yamux path as the WS/TCP carriers.
-//
-// WebTransport is the one browser-reachable carrier that needs NO CA: the
-// WebTransport constructor accepts a self-signed server cert pinned by SHA-256
-// via serverCertificateHashes. We pin Server.CertHashWT exactly as the native
-// path pins it in VerifyPeerCertificate — so a browser reaches a dmsg server by
-// bare IP, no domain, no Let's Encrypt. The client→server skywire PK is still
-// authenticated in the dmsg Noise handshake, identical to TCP/WS.
+// for TinyGo browsers. It uses the native WebTransport API via syscall/js, and the server is
+// pinned by cert hash, so no CA is needed.
 package dmsg
 
 import (
@@ -33,9 +23,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
-// dialSessionWT dials the dmsg server's WebTransport endpoint (Server.AddressWT)
-// via the browser WebTransport API and builds a yamux+Noise client session over
-// one bidirectional stream — the TinyGo-browser analog of wt.go's dialSessionWT.
+// dialSessionWT dials Server.AddressWT with the browser WebTransport API and builds a
+// yamux+Noise session over one stream.
 func (ce *Client) dialSessionWT(ctx context.Context, entry *disc.Entry) (ClientSession, error) {
 	conn, err := dialWebTransportJS(ctx, entry.Server.AddressWT, entry.Server.CertHashWT, entry.Server.CertHashWTNext)
 	if err != nil {
@@ -56,9 +45,8 @@ func (ce *Client) dialSessionWT(ctx context.Context, entry *disc.Entry) (ClientS
 	return dSes, nil
 }
 
-// awaitJS blocks until the JS promise p settles, returning its resolved value or
-// an error built from the rejection reason. It parks the goroutine (off the JS
-// event loop) until a then/catch callback fires.
+// awaitJS parks the goroutine until the promise p settles, returning its value or the
+// rejection as an error.
 func awaitJS(p js.Value) (js.Value, error) {
 	ch := make(chan struct{})
 	var res js.Value
@@ -86,10 +74,8 @@ func awaitJS(p js.Value) (js.Value, error) {
 	return res, rejErr
 }
 
-// dialWebTransportJS opens a browser WebTransport to url, pinning every hash in
-// certHashHex (the server's current certificate and the one after its next
-// rotation; the browser accepts either), awaits ready, opens one bidirectional
-// stream, and returns it as a net.Conn.
+// dialWebTransportJS opens a WebTransport to url pinning every hash in certHashHex (any may
+// match) and returns one bidirectional stream.
 func dialWebTransportJS(ctx context.Context, url string, certHashHex ...string) (*wtConnJS, error) {
 	ctor := js.Global().Get("WebTransport")
 	if !ctor.Truthy() {
@@ -159,10 +145,8 @@ func dialWebTransportJS(ctx context.Context, url string, certHashHex ...string) 
 	return c, nil
 }
 
-// wtConnJS adapts a WebTransport bidirectional stream (WHATWG readable/writable)
-// to a net.Conn. A pump goroutine drains the ReadableStream into a buffer; Read
-// serves from the buffer (deadline-aware); Write awaits writer.write so yamux
-// sees real backpressure. It reuses wsAddr / wsTimeoutError from ws_js_tinygo.go.
+// wtConnJS adapts a WebTransport stream to net.Conn. A pump goroutine buffers reads, and
+// Write awaits writer.write for backpressure.
 type wtConnJS struct {
 	wt     js.Value
 	reader js.Value
@@ -355,12 +339,8 @@ func (c *wtConnJS) SetDeadline(t time.Time) error {
 	return c.SetReadDeadline(t)
 }
 
-// DialWebTransportJS dials a browser-native WebTransport to url, pinning the
-// server cert to any of certHashHex (lowercase SHA-256 hex), and returns one
-// bidirectional stream as a net.Conn. It is the TinyGo/js WebTransport dialer,
-// exported so the WT transport carrier (pkg/transport/network) can reuse the same
-// tested cert-pinned net.Conn adapter a browser visor uses to reach a dmsg
-// server — here to reach a peer visor's WT transport endpoint.
+// DialWebTransportJS dials url pinning any of certHashHex (lowercase SHA-256 hex) and
+// returns one stream. Exported for the WT transport carrier.
 func DialWebTransportJS(ctx context.Context, url string, certHashHex ...string) (net.Conn, error) {
 	return dialWebTransportJS(ctx, url, certHashHex...)
 }

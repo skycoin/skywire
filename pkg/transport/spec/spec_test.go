@@ -1,11 +1,7 @@
 // Package spec pkg/transport/spec/spec_test.go c2-net-transport
 //
-// PersistentTransports is a pure schema type with no executable statements, so
-// there is no statement coverage to gain here. These tests guard its JSON wire
-// format: visorconfig.V1 embeds a []PersistentTransports, so its field names and
-// the hex/string encodings of PK and NetType are an on-disk config
-// compatibility contract. The tests fail loudly if a tag is renamed or an
-// encoding changes.
+// Guards the JSON tags and encodings of PersistentTransports, an on-disk config contract
+// through visorconfig.V1.
 package spec
 
 import (

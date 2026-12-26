@@ -1,12 +1,5 @@
-// pkg/router/local_route_bfs_test.go — equivalence + cost of the local-route
-// BFS rewrite.
-//
-// legacyLocalRouteBFS below is a verbatim copy of the search as it stood before
-// the parent-arena rewrite (per-node []routing.Hop, map-of-maps expansion set,
-// sort.SliceStable). It exists for two reasons: TestLocalRouteBFSMatchesLegacy
-// proves the new search returns the SAME path on randomized graphs, and
-// BenchmarkLocalRouteBFS measures the two side by side on identical input so
-// the before/after numbers come from one run.
+// pkg/router/local_route_bfs_test.go compares the BFS with a copy of the old search
+// (legacyLocalRouteBFS) for equal results and cost.
 
 // Package router pkg/router/local_route_bfs_test.go c2-net-routing
 package router
@@ -140,10 +133,8 @@ type bfsFixture struct {
 	graph    localBFSGraph
 }
 
-// newBFSFixture builds a random connected graph of `visors` nodes with roughly
-// `degree` transports each. When reachable is false, dst is an isolated visor
-// with no edges at all — the expensive "search finds nothing" case, which is
-// what a NAT'd visor dialing an unreachable destination actually runs.
+// newBFSFixture builds a random connected graph. With reachable false dst has no edges, the
+// expensive search-finds-nothing case.
 func newBFSFixture(seed int64, visors, degree int, reachable bool) bfsFixture {
 	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // deterministic fixture
 
@@ -206,10 +197,8 @@ func newBFSFixture(seed int64, visors, degree int, reachable bool) bfsFixture {
 	}
 }
 
-// TestLocalRouteBFSMatchesLegacy: the parent-arena search returns byte-identical
-// paths to the pre-rewrite one across randomized graphs, reachable and not, at
-// every hop bound. This is the correctness argument for the rewrite — the route
-// selected cannot change.
+// TestLocalRouteBFSMatchesLegacy checks identical paths to the old search on random graphs
+// at every hop bound.
 func TestLocalRouteBFSMatchesLegacy(t *testing.T) {
 	for _, degree := range []int{3, 12} {
 		for _, reachable := range []bool{true, false} {
@@ -279,10 +268,8 @@ func TestLocalRouteBFSNoLoops(t *testing.T) {
 	}
 }
 
-// BenchmarkLocalRouteBFS measures the search on a graph sized like the live TPD
-// dataset. The "unreachable" variants are the ones that matter: with no path to
-// dst the search exhausts the graph to maxHops, which is exactly the case a
-// NAT'd visor hits on every retry.
+// BenchmarkLocalRouteBFS uses a live-TPD-sized graph. The unreachable variants matter, since
+// the search then exhausts to maxHops.
 func BenchmarkLocalRouteBFS(b *testing.B) {
 	cases := []struct {
 		name      string
@@ -316,10 +303,7 @@ func BenchmarkLocalRouteBFS(b *testing.B) {
 	}
 }
 
-// BenchmarkLocalRouteMemo contrasts a memo hit with recomputing the search. This
-// is the other half of the fix: before, the memo was gated on a non-zero CXO
-// snapshot timestamp, so on the TTL path (and on any visor whose CXO feed never
-// primes) every call paid the full search below.
+// BenchmarkLocalRouteMemo compares a memo hit with recomputing the search.
 func BenchmarkLocalRouteMemo(b *testing.B) {
 	f := newBFSFixture(42, 1000, 4, true)
 	path, _, ok := localRouteBFS(f.src, f.dst, f.localTps, f.graph, nil, 2, 5)
@@ -371,11 +355,8 @@ func TestLocalRouteMemoCachesMisses(t *testing.T) {
 	assert.False(t, ok, "local-transport signature change must invalidate")
 }
 
-// TestLocalRouteMemoWorksWithoutCXOVersion is the regression for the CPU peg:
-// the memo keys on the snapshot cache's generation counter, which is set on the
-// TTL path too. Before, it keyed on tpdSnapshot.version — the zero time
-// whenever the discovery client reports no CXO sync timestamp — and
-// calculateLocalRoutes disabled the memo outright for a zero version.
+// TestLocalRouteMemoWorksWithoutCXOVersion checks the memo keys on the snapshot generation,
+// which is set even with no CXO timestamp.
 func TestLocalRouteMemoWorksWithoutCXOVersion(t *testing.T) {
 	c := newTPDSnapshotCache()
 	fetch := func(_ context.Context) ([]*transport.Entry, error) {
@@ -398,10 +379,8 @@ func TestLocalRouteMemoWorksWithoutCXOVersion(t *testing.T) {
 	assert.Equal(t, snap.gen, again.gen)
 }
 
-// TestLocalTpSignatureOrderIndependent is the second half of the memo
-// regression: WalkTransports hands back the transport set in randomized map
-// order, so a signature that depends on that order changes on nearly every
-// call and resets the memo even when nothing changed.
+// TestLocalTpSignatureOrderIndependent checks the signature ignores the random order of
+// WalkTransports.
 func TestLocalTpSignatureOrderIndependent(t *testing.T) {
 	tps := []localTpRef{
 		{id: uuid.MustParse("11111111-1111-1111-1111-111111111111")},

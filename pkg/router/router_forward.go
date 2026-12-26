@@ -1,27 +1,7 @@
 // Package router pkg/router/router_forward.go c2-net-routing
 //
-// The TRANSIT write path: what this visor does with a frame it only relays.
-//
-// forwardPacket used to end in a SYNCHRONOUS tp.WritePacket on the router's
-// single inbound packet loop, with the router's serve context — which never
-// cancels. managedTransport.writeTo takes the transport write lock and only
-// then sets a deadline of one minute, so ONE peer that stopped draining (a
-// stranger routing through us, whose frames are the cheapest thing on the
-// visor to drop) parked the loop that feeds EVERY route group. Measured live
-// on 2026-09-18: a ~30 s all-paths blackout on the local visor, every
-// transport logging "Dropping packet: readCh full for 30s (application not
-// reading)" while the goroutine dump showed the loop in writeTo for a transit
-// peer. The same class as #5018, which took the route-group READ side off this
-// loop with a per-group intake worker; this is the write side.
-//
-// So: the loop hands the frame to a bounded per-next-hop-transport queue and
-// returns. One writer goroutine per transport drains it — which also preserves
-// the ordering the shared write lock used to give — and each write carries
-// forward.write_timeout as its own deadline. When the peer does not drain, the
-// queue fills and frames are DROPPED with a counted, named reason
-// (forward_drop_queue_full / forward_drop_write_timeout), visible in
-// `visor state --select diag` as intake.forward_queues and, once per
-// forward.drop_event_window per transport, as a forward_drops mux event.
+// Transit write path. Each next-hop transport has a bounded queue and writer, so one stuck
+// peer drops its own frames, not stalls the inbound loop.
 package router
 
 import (
@@ -47,10 +27,8 @@ const (
 	forwardDropWriteError   = "forward_drop_write_error"
 )
 
-// MuxEventForwardDrops is recorded the first time a next-hop transport loses
-// transit frames inside a forward.drop_event_window — a whole-transport event
-// (LegIndex -1) naming the peer and the counters, so a wedged transit peer is
-// readable from `visor state` long after the log ring has rolled.
+// MuxEventForwardDrops is recorded once per forward.drop_event_window per next-hop
+// transport losing transit frames (LegIndex -1).
 const MuxEventForwardDrops = "forward_drops"
 
 // forwardTable holds one writer per next-hop transport. Zero value ready: a
@@ -68,9 +46,8 @@ type forwardFrame struct {
 	key routing.RouteID
 }
 
-// forwardWriter is one next-hop transport's queue and the goroutine draining
-// it. Counters are atomics so IntakeStats can read them without touching the
-// table lock the send path holds.
+// forwardWriter is one next-hop transport's queue and writer goroutine. Counters are atomic
+// so IntakeStats skips the table lock.
 type forwardWriter struct {
 	r      *router
 	tpID   uuid.UUID
@@ -86,13 +63,8 @@ type forwardWriter struct {
 	lastEventUnixNano atomic.Int64
 }
 
-// forwardWrite hands a relayed frame to its next hop's queue and returns. It
-// NEVER blocks: a full queue drops the frame, which is the whole point — the
-// alternative is parking the visor's only inbound packet loop on one peer.
-//
-// The dropped frame is not reported as a serve-loop error: that would log once
-// per packet for as long as the peer stays wedged. It is counted, and the
-// first drop in a window earns one mux event.
+// forwardWrite queues a relayed frame and never blocks. Drops are counted and not logged per
+// packet.
 func (r *router) forwardWrite(tp *transport.ManagedTransport, p routing.Packet, key routing.RouteID) {
 	w := r.forward.enqueue(r, tp, forwardFrame{tp: tp, p: p, key: key})
 	if w == nil {
@@ -102,10 +74,8 @@ func (r *router) forwardWrite(tp *transport.ManagedTransport, p routing.Packet, 
 	w.noteDrops(forwardDropQueueFull, fmt.Sprintf("%d frames queued and undrained", n))
 }
 
-// enqueue looks the writer up (creating it on first use) and makes ONE
-// non-blocking send, both under the table lock so a writer cannot retire
-// itself between the lookup and the send. Returns nil when the frame was
-// accepted, and the writer that refused it otherwise.
+// enqueue does a non-blocking send under the table lock so a writer cannot retire meanwhile.
+// It returns the refusing writer, nil on success.
 func (t *forwardTable) enqueue(r *router, tp *transport.ManagedTransport, f forwardFrame) *forwardWriter {
 	t.mu.Lock()
 	if t.m == nil {
@@ -125,10 +95,8 @@ func (t *forwardTable) enqueue(r *router, tp *transport.ManagedTransport, f forw
 		t.m[id] = w
 		go w.serve()
 	}
-	// forward.queue_depth counts FRAMES, so on its own it lets one wedged peer
-	// hold depth × the largest frame it was relaying. forward.queue_bytes is
-	// the same queue bounded by what it actually costs the heap; 0 (the
-	// shipped default) leaves the frame count as the only bound.
+	// forward.queue_bytes bounds heap use, since queue_depth counts frames. 0 (default) means
+	// no byte bound.
 	n := int64(len(f.p))
 	if max := routersettings.ForwardQueueBytes.Bytes(); max > 0 && w.queuedBytes.Load()+n > max {
 		t.mu.Unlock()
@@ -145,9 +113,7 @@ func (t *forwardTable) enqueue(r *router, tp *transport.ManagedTransport, f forw
 	}
 }
 
-// retireIfIdle drops the writer from the table when its queue is empty. Under
-// the same lock enqueue sends on, so no frame is ever left in a retired
-// writer's queue.
+// retireIfIdle removes an empty writer under enqueue's lock, so no frame is left in it.
 func (t *forwardTable) retireIfIdle(w *forwardWriter) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -209,10 +175,8 @@ func (w *forwardWriter) serve() {
 	}
 }
 
-// write puts one frame on the wire under its own deadline. forward.write_timeout
-// is what the transport charges the underlying conn (writeTo takes the smaller
-// of it and the transport's own minute), so a peer that has stopped draining
-// costs this one frame and this one goroutine's timeout — never the serve loop.
+// write sends one frame under forward.write_timeout, so a stuck peer costs only this
+// goroutine.
 func (w *forwardWriter) write(f forwardFrame) {
 	ctx, cancel := context.WithTimeout(context.Background(), routersettings.ForwardWriteTimeout.Duration())
 	err := f.tp.WritePacket(ctx, f.p)
@@ -230,17 +194,14 @@ func (w *forwardWriter) write(f forwardFrame) {
 		return
 	}
 	w.sent.Add(1)
-	// The rule's activity used to be refreshed on the serve loop right after
-	// the synchronous write; it is refreshed here for the same reason, once
-	// the frame is genuinely on the wire.
+	// Refresh rule activity once the frame is actually on the wire.
 	if err := w.r.UpdateRuleActivity(f.key); err != nil && w.r.logger != nil {
 		w.r.logger.Debugf("Failed to update activity for forwarded rule with route ID %d: %v", f.key, err)
 	}
 }
 
-// noteDrops records at most one forward_drops mux event per transport per
-// forward.drop_event_window. The counters carry the volume; the event carries
-// the fact, with a timestamp, into `visor state`.
+// noteDrops records at most one forward_drops event per transport per
+// forward.drop_event_window.
 func (w *forwardWriter) noteDrops(reason, detail string) {
 	window := routersettings.ForwardDropEventWindow.Duration()
 	now := time.Now()

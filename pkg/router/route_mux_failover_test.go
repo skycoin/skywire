@@ -2,12 +2,8 @@ package router
 
 import "testing"
 
-// TestMuxStandbySelectableForFailover pins the emergency-failover semantics: a
-// warm-standby leg is excluded from NORMAL selection (legReadyAt=false) but is
-// still usable as a LAST-RESORT failover target (legSelectableIgnoringStandby=
-// true) so the connection survives the instant every active leg is lost — the
-// warm reserve carries traffic with zero promote latency. An unconfirmed
-// (not-ready) leg is never a failover target; the primary (0) always is.
+// TestMuxStandbySelectableForFailover checks a standby leg is skipped normally but usable
+// when all active legs are lost. A not-ready leg never is.
 func TestMuxStandbySelectableForFailover(t *testing.T) {
 	m := &routeMux{}
 	m.growLegs(4)

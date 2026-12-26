@@ -1,10 +1,5 @@
-// Package metrics pkg/dmsg/dmsg/metrics/metrics_test.go unit tests for the Empty and
-// VictoriaMetrics implementations of the Metrics interface. The setters are
-// fire-and-forget, so the tests assert interface conformance, clean
-// construction, and that every code path (including each RecordSession /
-// RecordStream delta branch and the invalid-delta default) runs without
-// panicking. For VictoriaMetrics the wrapped gauges are read back to confirm
-// the active-session/stream counts move as expected.
+// Tests for the Empty and VictoriaMetrics Metrics, checking that no call panics and that the
+// Victoria gauges move as expected.
 package metrics
 
 import (
@@ -19,9 +14,8 @@ var (
 	_ Metrics = (*VictoriaMetrics)(nil)
 )
 
-// exercise calls every setter/recorder on the given Metrics so a panic in any
-// of them fails the test. Covers all three documented delta types plus an
-// out-of-range value that hits the default branch.
+// exercise calls every Metrics method, including an out-of-range delta, so a panic fails
+// the test.
 func exercise(m Metrics) {
 	m.SetClientsCount(7)
 	m.SetPacketsPerSecond(100)

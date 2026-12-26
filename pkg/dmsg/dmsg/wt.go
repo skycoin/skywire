@@ -2,27 +2,8 @@
 
 // Package dmsg pkg/dmsg/dmsg/wt.go c1-net-dmsg
 //
-// Build tag: WebTransport pulls in quic-go + webtransport-go, neither of which
-// compiles under TinyGo (quic-go needs crypto/tls.QUICEncryptionLevel). It is a
-// server-side + browser transport, so a TinyGo (IoT) dmsg client doesn't need
-// it; the //go:build !tinygo tag keeps it out of the TinyGo graph. See
-// docs/design/tinygo-dmsg-client.md.
-//
-// WebTransport (HTTP/3 over QUIC) is the one browser-reachable transport that
-// does NOT need a CA-issued TLS certificate: the browser's WebTransport
-// constructor accepts a self-signed cert via `serverCertificateHashes` (a pinned
-// SHA-256). So a dmsg server can present a short-lived self-signed ECDSA cert
-// (skyquic.NewWebTransportCertificate), publish its hash in discovery, and a
-// browser connects to it by bare IP — no Caddy, no domain, no Let's Encrypt.
-//
-// Unlike dmsg-over-QUIC (which authenticates BOTH peers via mutual PK-bound
-// TLS), a browser WebTransport client can't present a client certificate. So WT
-// authenticates only the SERVER (cert-hash pinning); the client→server skywire
-// PK is authenticated in the dmsg Noise handshake, exactly like the TCP/WS
-// paths. Accordingly a WT session here is used as a single bidirectional stream
-// carrying the EXISTING Noise+yamux session — the WS code path, over a different
-// transport. (WT's native stream multiplexing is intentionally not used; yamux
-// multiplexes inside the one WT stream, keeping one session implementation.)
+// WebTransport needs no CA, as browsers pin the cert hash. Only the server is authenticated
+// by TLS, so Noise runs inside one stream. Tagged !tinygo.
 package dmsg
 
 import (
@@ -44,9 +25,7 @@ import (
 
 const wtPath = WTPath
 
-// wtStreamConn adapts a WebTransport bidirectional stream + its session
-// addresses into a net.Conn, so the stream flows through the shared
-// handleSession path (Noise + yamux) like any accepted TCP/WS conn.
+// wtStreamConn adapts a WT stream to net.Conn so it uses the shared handleSession path.
 type wtStreamConn struct {
 	*webtransport.Stream
 	session       *webtransport.Session
@@ -66,13 +45,8 @@ func (c wtStreamConn) Close() error {
 func (c wtStreamConn) LocalAddr() net.Addr  { return c.local }
 func (c wtStreamConn) RemoteAddr() net.Addr { return c.remote }
 
-// ServeWebTransport serves dmsg over WebTransport on the given UDP socket and
-// advertises advertisedWTURL with cert's hash in discovery (Server.AddressWT +
-// CertHashWT). It runs alongside TCP/QUIC/WS Serve. cert is the short-lived
-// self-signed certificate a browser pins by its SHA-256 in its WebTransport
-// serverCertificateHashes constructor; it rotates before browsers stop
-// accepting it, and each new hash is advertised as it is made. Blocks until the
-// listener errors or the server closes.
+// ServeWebTransport serves WT on udpConn and advertises the URL and cert hash, updating it
+// as the cert rotates. It blocks until error or close.
 func (s *Server) ServeWebTransport(udpConn net.PacketConn, advertisedWTURL string, cert *skyquic.RotatingWebTransportCert) error {
 	mux := http.NewServeMux()
 	h3 := &http3.Server{
@@ -92,9 +66,7 @@ func (s *Server) ServeWebTransport(udpConn net.PacketConn, advertisedWTURL strin
 			RequireStreamCreditRelease:       true,
 		},
 	}
-	// Advertise the WebTransport SETTINGS (SETTINGS_WT_ENABLED etc.) in the H3
-	// SETTINGS frame so clients accept the CONNECT; without this the client
-	// rejects with "server didn't enable WebTransport".
+	// Advertise WT in H3 SETTINGS, or clients reject with "server didn't enable WebTransport".
 	webtransport.ConfigureHTTP3Server(h3)
 	wtSrv := &webtransport.Server{
 		H3:          h3,
@@ -144,16 +116,8 @@ func (s *Server) handleWTSession(sess *webtransport.Session) {
 	s.handleSession(conn)
 }
 
-// dialSessionWT dials a dmsg server's WebTransport endpoint (Server.AddressWT)
-// and builds a yamux+Noise client session over a single bidirectional WT
-// stream — the WebTransport analog of dialSessionWS. The server cert is
-// self-signed with NO CA, so it is verified by pinning Server.CertHashWT and
-// CertHashWTNext (the SHA-256 of the cert DER, lowercase hex; the server's
-// current certificate and the one after its next rotation) exactly as a
-// browser would via serverCertificateHashes; standard CA verification is
-// disabled. This native path is primarily for tests and non-browser WT clients
-// — the production browser client dials WT directly in JS over the same wire
-// protocol.
+// dialSessionWT dials Server.AddressWT, pinning CertHashWT or CertHashWTNext instead of CA
+// checks. Browsers dial in JS.
 func (ce *Client) dialSessionWT(ctx context.Context, entry *disc.Entry) (ClientSession, error) {
 	pins, err := skyquic.PinnedHashes(entry.Server.CertHashWT, entry.Server.CertHashWTNext)
 	if err != nil {
@@ -162,9 +126,7 @@ func (ce *Client) dialSessionWT(ctx context.Context, entry *disc.Entry) (ClientS
 	tlsConf := &tls.Config{
 		InsecureSkipVerify: true, //nolint:gosec // pinned by cert-hash below, browser serverCertificateHashes model
 		NextProtos:         []string{skyquic.WebTransportNextProto},
-		// Disable session resumption: a resumed session would skip
-		// VerifyPeerCertificate and thus the cert-hash pin (gosec G123). A fresh
-		// full handshake per dial is cheap here and keeps the pin authoritative.
+		// No session resumption, which would skip the cert-hash pin (gosec G123).
 		ClientSessionCache:     nil,
 		SessionTicketsDisabled: true,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
@@ -217,9 +179,8 @@ func (ce *Client) dialSessionWT(ctx context.Context, entry *disc.Entry) (ClientS
 	return dSes, nil
 }
 
-// ServeWTSession serves a WebTransport session that another HTTP/3 server
-// accepted on this server's behalf — a visor's shared transport socket, which
-// also serves the visor's own WebTransport transport on another path.
+// ServeWTSession serves a session another HTTP/3 server accepted, such as a visor's shared
+// socket.
 func (s *Server) ServeWTSession(sess *webtransport.Session) {
 	s.handleWTSession(sess)
 }

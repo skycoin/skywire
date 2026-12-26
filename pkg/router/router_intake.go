@@ -1,8 +1,6 @@
 // Package router pkg/router/router_intake.go c2-net-routing
 //
-// Intake diagnostics for `visor state`: what the router's single inbound
-// packet loop is doing with what the transports hand it. Counted here rather
-// than only logged so a stalled or misdelivered path shows up in a snapshot.
+// Intake diagnostics for `visor state`, so stalled or misdelivered paths show up.
 package router
 
 import (
@@ -17,9 +15,8 @@ import (
 
 // IntakeStats is the router's inbound-path view.
 type IntakeStats struct {
-	// UnknownPacketTypes counts packets dropped as ErrUnknownPacketType, by
-	// type name. Non-zero means a peer sends a type this build does not
-	// route, or a transport lost its route-ID-0 handler (#4725).
+	// UnknownPacketTypes counts ErrUnknownPacketType drops by type. Non-zero means an unrouted
+	// type or a lost route-ID-0 handler (#4725).
 	UnknownPacketTypes map[string]int64 `json:"unknown_packet_types,omitempty"`
 	// ControlPlaneToRouter counts route-ID-0 control packets that reached
 	// the router instead of being intercepted on the transport, by type.
@@ -31,21 +28,11 @@ type IntakeStats struct {
 	// initiator had stopped waiting. AcceptQueue is how many are queued now.
 	StaleSetupDrops uint64 `json:"stale_setup_drops"`
 	AcceptQueue     int    `json:"accept_queue"`
-	// RouteGroupQueues is the two inbound queues of every active route group:
-	// the app queue (queue/capacity) and the intake queue between the router's
-	// shared read loop and the group's own worker (intake_*).
-	//
-	// An app queue at capacity is an app that stopped reading. That used to
-	// block the shared loop — up to 30 s per packet, stalling every transport
-	// on the visor; now it backs up into that group's intake queue instead,
-	// and a climbing intake_drops is where the loss shows up. Non-zero
-	// intake_drops on one group and healthy transfers elsewhere is the
-	// expected shape of a single wedged app.
+	// RouteGroupQueues is each group's app and intake queues. A full app queue backs into
+	// intake, where drops show a stuck app.
 	RouteGroupQueues []RouteGroupQueue `json:"route_group_queues,omitempty"`
-	// ForwardQueues is the TRANSIT write side: one entry per next-hop
-	// transport this visor is relaying frames to. Non-zero drops name a peer
-	// that stopped draining; they used to be a visor-wide freeze instead
-	// (see router_forward.go).
+	// ForwardQueues is the transit write side per next-hop transport. Drops name a peer that
+	// stopped draining (router_forward.go).
 	ForwardQueues []ForwardQueue `json:"forward_queues,omitempty"`
 }
 
@@ -55,9 +42,8 @@ type RouteGroupQueue struct {
 	App      string `json:"app,omitempty"`
 	Queue    int    `json:"queue"`
 	Capacity int    `json:"capacity"`
-	// IntakeQueue/IntakeCapacity are the group's intake queue (see
-	// RouteGroup.inCh), and IntakeDrops counts packets the router dropped
-	// because it was full.
+	// IntakeQueue and IntakeCapacity are the group's intake queue (RouteGroup.inCh).
+	// IntakeDrops counts drops when full.
 	IntakeQueue    int    `json:"intake_queue"`
 	IntakeCapacity int    `json:"intake_capacity"`
 	IntakeDrops    uint64 `json:"intake_drops"`
@@ -104,9 +90,8 @@ func (c *intakeCounters) snapshot() (unknown, control map[string]int64, stale in
 	return unknown, control, c.stale
 }
 
-// IntakeStats snapshots the router's inbound-path counters and every active
-// route group's inbound queue depth. Reached through a type assertion from
-// the visor so the Router interface (and its mock) stay unchanged.
+// IntakeStats snapshots inbound counters and queue depths. The visor reaches it by type
+// assertion, leaving Router unchanged.
 func (r *router) IntakeStats() IntakeStats {
 	unknown, control, stale := r.intake.snapshot()
 	out := IntakeStats{StaleRouteDrops: stale, StaleSetupDrops: r.acceptStale.Load(), AcceptQueue: len(r.accept)}
@@ -151,12 +136,8 @@ func (rg *RouteGroup) readQueue() (int, int) {
 	return len(rg.readCh), cap(rg.readCh)
 }
 
-// ForwardQueue is one next-hop transport's transit write queue: what this
-// visor is relaying for other people's routes, and what it had to drop. A
-// climbing DropsQueueFull or DropsWriteTimeout on one transport with healthy
-// transfers elsewhere is the expected shape of a single wedged transit peer —
-// which is exactly what it must look like, since that peer used to take the
-// whole dataplane down with it.
+// ForwardQueue is one next-hop transport's transit queue and drops. Climbing drops mean a
+// stuck transit peer.
 type ForwardQueue struct {
 	TpID     uuid.UUID     `json:"tp_id"`
 	TpType   string        `json:"tp_type,omitempty"`

@@ -1,30 +1,7 @@
 // Package transport pkg/transport/deferred_discovery.go c2-net-transport
 //
-// DeferredDiscoveryClient lets a visor finish booting while the transport
-// discovery is unreachable.
-//
-// Constructing the real TPD client performs network I/O — an httpauth nonce
-// fetch — so it fails outright when the TPD cannot be reached. The visor used
-// to retry that construction, unbounded, on the boot path. The transport
-// module gates the visor's RPC server, its launcher (and therefore dmsgpty,
-// the hypervisor RPC and every app listener) and its router, so a visor that
-// could not reach the TPD never finished starting: alive, holding dmsg
-// sessions, answering nothing, and unmanageable for as long as the TPD stayed
-// away.
-//
-// That is a cascade, not just an outage. The deployment services are reached
-// over dmsg, so a visor co-located with them cannot register its transports
-// until they answer — and if the TPD is itself behind a visor that is stuck in
-// the same wait, neither ever proceeds. Observed in production: one host's
-// visor wedged, which took the transport discovery with it, and every visor
-// that restarted afterwards wedged the same way on the missing TPD, spreading
-// with the rollout.
-//
-// A visor's transports are useful before they are registered, and registration
-// is already retried on a timer, so the TPD is not a boot prerequisite. This
-// wrapper makes that explicit: boot proceeds with a client whose calls fail
-// cleanly until the real one connects in the background, after which every
-// call is forwarded to it.
+// DeferredDiscoveryClient lets a visor boot while TPD is unreachable. Blocking boot on TPD
+// can wedge visors that depend on each other, so it connects in the background.
 package transport
 
 import (
@@ -39,9 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// ErrDiscoveryNotReady is returned by a DeferredDiscoveryClient that has not
-// connected yet. It is deliberately distinct from a transport error: the call
-// did not fail on the wire, it never left.
+// ErrDiscoveryNotReady means the client has not connected, so the call never left.
 var ErrDiscoveryNotReady = errors.New("transport discovery not connected yet")
 
 // DiscoveryConnectFunc builds the real discovery client. It performs network
@@ -60,9 +35,8 @@ type DeferredDiscoveryClient struct {
 	once    sync.Once
 }
 
-// NewDeferredDiscoveryClient returns a client that is not connected yet and a
-// goroutine that keeps trying to connect until ctx ends. interval bounds how
-// often connection is attempted.
+// NewDeferredDiscoveryClient returns a client that connects in the background, retrying every
+// interval until ctx ends.
 func NewDeferredDiscoveryClient(ctx context.Context, log *logging.Logger, interval time.Duration, connect DiscoveryConnectFunc) *DeferredDiscoveryClient {
 	d := &DeferredDiscoveryClient{
 		log:     log,

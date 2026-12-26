@@ -15,11 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// Every catalog default must be the constant the use site used to read. The
-// catalog lives in its own package (so the CLI can parse values without linking
-// pkg/router), which means the two can drift — this is the assertion that stops
-// them. A visor that never calls `route settings` must behave byte for byte as
-// it did.
+// Every catalog default must match the pkg/router constant, since the separate packages can
+// drift.
 func TestCatalogDefaultsMatchConstants(t *testing.T) {
 	t.Cleanup(rs.Reset)
 
@@ -196,9 +193,8 @@ func TestCapabilityTogglesAtNegotiation(t *testing.T) {
 	require.Equal(t, base, muxHandshakeCaps(), "reset puts every capability back")
 }
 
-// A route group resolves its knobs against the app that owns it, and a group
-// with no app tag keeps the visor-wide values. The resolution happens on the
-// tag and on a change notification — never per packet.
+// A group resolves knobs against its owning app, only on tagging or change, never per
+// packet.
 func TestRouteGroupResolvesAppKnobs(t *testing.T) {
 	t.Cleanup(rs.Reset)
 	require.NoError(t, rs.Set(rs.LegStarveRatio.Name(), "4"))
@@ -254,9 +250,7 @@ func TestPerGroupEventRingIsNotEvictedBySiblings(t *testing.T) {
 	require.Equal(t, "the one event that matters", own[0].Reason)
 }
 
-// The four circuit-breaker parameters and the switch above them are live
-// knobs, not constants: a set moves what the collector reads on its next
-// call, with no restart and no route group rebuilt.
+// The circuit-breaker knobs are live, with no restart or group rebuild.
 func TestSetupCircuitKnobsAreLive(t *testing.T) {
 	t.Cleanup(rs.Reset)
 
@@ -291,10 +285,8 @@ func TestSetupCircuitKnobsAreLive(t *testing.T) {
 	}
 }
 
-// A reservation that failed at some hop now names that hop structurally, so
-// setupmetrics can charge the failure to it instead of to the destination —
-// while the message stays byte for byte what log greps and the setup node's
-// own-view parser already match on.
+// A reservation failure names the failed hop for setupmetrics, with the message unchanged
+// for log parsers.
 func TestReserveErrorNamesTheFailedHop(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	inner := errors.New("connection is shut down")

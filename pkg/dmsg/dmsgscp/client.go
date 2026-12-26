@@ -1,10 +1,7 @@
 // Package dmsgscp pkg/dmsg/dmsgscp/client.go c3-net-dmsg
-// scp-over-dmsg. A Client wraps a single dmsg.Stream and exposes
-// Download / Upload methods that drive the same wire framing the
-// Host serves.
 //
-// A Client does one transfer after another, as far as the host allows: one
-// before 1.3.139 closes the stream after the first. Tree handles both.
+// scp over dmsg, client side. Hosts before 1.3.139 close the stream after one transfer, and
+// Tree handles both kinds.
 package dmsgscp
 
 import (
@@ -27,21 +24,14 @@ import (
 
 var errClientClosed = errors.New("dmsgscp: client closed")
 
-// Client is a dmsgscp client. Build one via Dial
-// (dmsg path) or NewClient (any net.Conn, e.g. a skynet stream
-// dialed inside the visor process where appnet is available).
-//
-// The wire protocol is transport-agnostic; the Client holds a
-// `net.Conn` so any stream-shaped transport can plug in. The dmsg
-// Dial helper stays for callers that already have a `*dmsg.Client`
-// in hand and don't need to think about transports.
+// Client is a dmsgscp client over any net.Conn, such as dmsg or skynet. Build one with Dial
+// or NewClient.
 type Client struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	remote cipher.PubKey
-	// idle is the no-progress deadline applied to the payload copy (see
-	// copyNIdle): the transfer aborts only after this long with zero bytes
-	// moving, never on total duration. Defaults to DefaultIdleTimeout.
+	// idle is the no-progress deadline of the payload copy, not a limit on total duration. It
+	// defaults to DefaultIdleTimeout.
 	idle time.Duration
 	// copied counts over all transfers, size is of the running one.
 	copied *atomic.Int64
@@ -56,10 +46,8 @@ func (c *Client) SetIdleTimeout(d time.Duration) {
 	}
 }
 
-// Dial opens a dmsg.Stream to (rPK:port) and returns a Client
-// ready to drive Upload/Download. The caller must Close the
-// Client when done — Upload/Download don't close on success so the
-// caller can chain (in practice, every CLI path closes immediately).
+// Dial opens a dmsg stream to (rPK:port) and returns a Client. The caller must Close it, as
+// Upload and Download do not.
 func Dial(ctx context.Context, dmsgC *dmsg.Client, rPK cipher.PubKey, port uint16) (*Client, error) {
 	if dmsgC == nil {
 		return nil, errors.New("dmsgscp: nil dmsg client")
@@ -72,11 +60,8 @@ func Dial(ctx context.Context, dmsgC *dmsg.Client, rPK cipher.PubKey, port uint1
 	return NewClient(stream, rPK), nil
 }
 
-// NewClient wraps an already-dialed net.Conn into a dmsgscp Client.
-// Used by callers that opened the stream over a non-dmsg transport
-// (notably skynet via appnet.Dial, from inside the visor process).
-// The remote PK is informational — it appears in error messages but
-// the protocol itself doesn't depend on it.
+// NewClient wraps an already dialed net.Conn, such as a skynet stream. remote is used only in
+// error messages.
 func NewClient(conn net.Conn, remote cipher.PubKey) *Client {
 	return &Client{
 		conn:   conn,
@@ -104,9 +89,8 @@ func (c *Client) Close() error {
 	return err
 }
 
-// Download pulls a file from the remote host's rootDir at
-// remotePath and writes it to localPath, or into localPath when that
-// is a folder. Existing files at localPath are overwritten.
+// Download copies remotePath to localPath, or into it when that is a folder. Existing files
+// are overwritten.
 func (c *Client) Download(remotePath, localPath string) error {
 	if c.conn == nil {
 		return errClientClosed
@@ -124,9 +108,7 @@ func (c *Client) Download(remotePath, localPath string) error {
 		return err
 	}
 
-	// Step 3: open the destination and ack the header.
-	// Mode comes from the wire, masked to 0700 (umask-style) — same
-	// hardening as the host's SINK path.
+	// Open the destination and ack. The wire mode is masked to 0700, as in the host's SINK path.
 	mode := hdr.Mode & 0700
 	if mode == 0 {
 		mode = 0600
@@ -206,10 +188,8 @@ func folderNamed(p string) bool {
 	return p == "" || p == "." || strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.")
 }
 
-// Upload pushes localPath to the remote host at remotePath, or into
-// remotePath when that is a folder.
-// remotePath is interpreted relative to the host's rootDir; the
-// basename of localPath becomes the C-record's name.
+// Upload pushes localPath to remotePath, relative to the host's rootDir, or into it when that
+// is a folder.
 func (c *Client) Upload(localPath, remotePath string) error {
 	if c.conn == nil {
 		return errClientClosed

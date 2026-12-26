@@ -14,12 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestUDPDemux_QUICRealTraffic validates the demux against REAL quic-go traffic
-// (not synthetic packets): a quic-go listener runs over the demux's QUIC virtual
-// conn on a shared socket, a quic-go dialer connects to the shared socket's
-// address, and the demux must classify+route the actual QUIC handshake so the
-// session establishes and a stream carries bytes both ways. This is the de-risk
-// for wiring the demux under the production QUIC transport.
+// TestUDPDemux_QUICRealTraffic checks that real quic-go traffic is routed by the demux and a
+// stream carries bytes both ways.
 func TestUDPDemux_QUICRealTraffic(t *testing.T) {
 	srvPK, srvSK := cipher.GenerateKeyPair()
 	cliPK, cliSK := cipher.GenerateKeyPair()

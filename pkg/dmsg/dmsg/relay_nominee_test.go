@@ -15,10 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A client that already holds its MinSessions server sessions, then has a
-// relay nominated at runtime, attaches to the relay without being told about
-// any server address, keeps its server sessions, and dials destinations
-// through the relay first.
+// TestRelayNominee_AttachesAtRuntimeAndIsPreferred checks a runtime nominee attaches, server
+// sessions stay and dials use the relay first.
 func TestRelayNominee_AttachesAtRuntimeAndIsPreferred(t *testing.T) {
 	env := newRelayedTestEnv(t, nil)
 	env.relay.maxRelayedStreams = 8
@@ -123,11 +121,8 @@ func addServer(t *testing.T, dc disc.APIClient, name string) cipher.PubKey {
 	return pk
 }
 
-// A nomination must not fan the client out across the remaining servers. The
-// serve loop parks inside its per-server walk once MinSessions is met; woken
-// by a nomination it has to rebuild the candidate list with the relay in front
-// rather than carry on down the server list (where sessionsSatisfied stays
-// false until a relay session exists, so every server would be dialed).
+// TestRelayNominee_DoesNotFanOutAcrossServers checks that a nomination does not make the
+// loop dial every remaining server.
 func TestRelayNominee_DoesNotFanOutAcrossServers(t *testing.T) {
 	env := newRelayedTestEnv(t, nil)
 	relayPK := env.relay.LocalPK()
@@ -168,9 +163,8 @@ func (d hideEntryDisc) Entry(ctx context.Context, pk cipher.PubKey) (*disc.Entry
 	return d.APIClient.Entry(ctx, pk)
 }
 
-// With a relay attached, every stream goes through it first: a destination
-// without a discovery entry (which otherwise takes the connected-servers
-// fallback) and a destination with a cached server route alike.
+// TestRelayNominee_RelayGoesBeforeLookupAndCache checks streams use the relay before lookup
+// or cached route.
 func TestRelayNominee_RelayGoesBeforeLookupAndCache(t *testing.T) {
 	env := newRelayedTestEnv(t, nil)
 	env.relay.maxRelayedStreams = 8
@@ -347,13 +341,8 @@ func TestRelayNominee_DialSkipsRelayAfterItFails(t *testing.T) {
 	echoCheck(t, str, s)
 }
 
-// TestRelayNominee_RelayOnlyClientHoldsRelayOnly: a Config.RelayOnly client
-// (the browser visor) behaves as any client until a relay attaches — server
-// sessions, a published entry — then keeps no server-session floor: the
-// reaper trims idle server sessions down to the relay alone, the serve loop
-// does not re-dial them, and with nothing to name the entry is deleted (#4484
-// stages 4 and 7). A published client with the same MinSessions would redial
-// the server it just lost.
+// TestRelayNominee_RelayOnlyClientHoldsRelayOnly checks a RelayOnly client trims to the
+// relay and deletes its entry (#4484).
 func TestRelayNominee_RelayOnlyClientHoldsRelayOnly(t *testing.T) {
 	env := newRelayedTestEnv(t, nil)
 	env.relay.maxRelayedStreams = 8
@@ -394,23 +383,12 @@ func TestRelayNominee_RelayOnlyClientHoldsRelayOnly(t *testing.T) {
 	require.Error(t, err, "a relay-only client on its relay has no discovery entry")
 }
 
-// TestRelayForwardSessions_TerminalSkynetLegToDestination pins the one
-// exception to "a relay does not chain through a relay".
-//
-// Forwarding an attached guest's request over a session that is itself a relay
-// attachment chains relays: unbounded path, no loop prevention, far end free to
-// forward again. So skynet-carrier sessions are skipped — unless the session's
-// remote IS the destination, where the next hop is the end of the line and the
-// far end can only deliver locally or fail.
-//
-// Without the exception a guest's reach is "peers already attached to this
-// relay"; with it, "peers this relay can reach over skynet". On a live hub
-// those were 2 and 504.
+// TestRelayForwardSessions_TerminalSkynetLegToDestination checks that skynet sessions are
+// skipped unless the remote is the destination, avoiding chains.
 func TestRelayForwardSessions_TerminalSkynetLegToDestination(t *testing.T) {
 	env := newRelayedTestEnv(t, nil)
-	// The serve loop may redial and replace a session, which resets its
-	// carrier — so mark it immediately before each check rather than once up
-	// front, and re-fetch rather than holding a pointer across assertions.
+	// The serve loop may replace the session and reset its carrier, so mark it before each
+	// check.
 	asSkynet := func() {
 		ses, ok := env.relay.session(env.srvPK)
 		require.True(t, ok, "the relay holds a session to the destination's server")

@@ -11,9 +11,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A config with no dmsg / discovery / servers block falls back to the embedded
-// deployment, so a dmsg server needs no `config gen` step to track deployment
-// changes — the binary carries the current discovery + servers.
+// A config with no dmsg, discovery or servers block falls back to the embedded deployment.
 func TestNormalizedDeployments_EmbeddedFallback(t *testing.T) {
 	cfg := &Config{PublicAddress: "1.2.3.4:8081"}
 
@@ -38,10 +36,8 @@ func TestNormalizedDeployments_ExplicitAuthoritative(t *testing.T) {
 	assert.Empty(t, deps[0].Servers, "an explicit block carries only what it specifies")
 }
 
-// A deployment that specifies its discovery_dmsg but omits `servers` borrows the
-// embedded server set for the matching embedded deployment (by discovery PK),
-// while keeping its own per-deployment knobs like sessions_count. This lets an
-// operator drop the hand-maintained servers list yet stay strictly dmsg-only.
+// A deployment with discovery_dmsg but no servers borrows the matching embedded set and keeps
+// its own settings such as sessions_count.
 func TestNormalizedDeployments_EmptyServersBorrowsEmbedded(t *testing.T) {
 	cfg := &Config{Dmsg: DmsgConfig{Deployments: []Deployment{{
 		DiscoveryDmsg: deployment.Prod.DmsgDiscoveryDmsg,

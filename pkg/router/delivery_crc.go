@@ -1,24 +1,7 @@
 // Package router pkg/router/delivery_crc.go c2-net-routing
 //
-// Package router delivery_crc.go: the in-mux DELIVERY check (CapDeliveryCRC).
-//
-// Framing. When both edges negotiate CapDeliveryCRC, a sequenced DATA frame's
-// payload on the wire is
-//
-//	app_payload ‖ crc32c(seq_be32 ‖ app_payload)   (4 bytes, big-endian)
-//
-// The stamp is applied in wrapPayload BEFORE the per-frame AEAD seal, so the
-// trailer rides inside the ciphertext and a SACK retransmit or an FEC
-// reconstruction of the same sequence reproduces byte-identical frames. The
-// receiver verifies and strips the trailer in deliverData at DELIVERY time —
-// after reordering, on the in-order path — not on receipt.
-//
-// Why here and not at the wire: per-frame AEAD already authenticates ONE frame
-// as it arrives. What nothing checked before is that the bytes handed to the
-// application after reassembly are the bytes the sender wrote, in that order —
-// a reorder/flush defect (#4005) stayed invisible until an application hash
-// failed. Binding the CRC to the sequence number means a frame delivered at the
-// wrong position fails the check, not just a frame whose bytes were mangled.
+// Package router delivery_crc.go stamps crc32c(seq, payload) on data frames (CapDeliveryCRC)
+// and checks it after reordering, to catch wrong-order delivery that per-frame AEAD misses.
 package router
 
 import (
@@ -40,9 +23,8 @@ func deliveryCRC(seq uint32, payload []byte) uint32 {
 	return crc32.Update(crc32.Update(0, deliveryCRCTable, seqBuf[:]), deliveryCRCTable, payload)
 }
 
-// stampDeliveryCRC returns payload with its CRC32C trailer appended. It always
-// allocates rather than appending in place: the caller's buffer is the app's
-// write buffer, which it may reuse the moment Write returns.
+// stampDeliveryCRC returns payload plus CRC32C trailer. It always allocates, since the app
+// may reuse its write buffer once Write returns.
 func stampDeliveryCRC(seq uint32, payload []byte) []byte {
 	out := make([]byte, len(payload)+routing.DeliveryCRCSize)
 	copy(out, payload)
@@ -50,9 +32,8 @@ func stampDeliveryCRC(seq uint32, payload []byte) []byte {
 	return out
 }
 
-// checkDeliveryCRC strips the trailer from a stamped frame and reports whether
-// it matches. A frame too short to hold a trailer is a mismatch: under the
-// negotiated capability every data frame carries one.
+// checkDeliveryCRC strips the trailer and reports a match. A frame too short for a trailer
+// is a mismatch.
 func checkDeliveryCRC(seq uint32, frame []byte) ([]byte, bool) {
 	if len(frame) < routing.DeliveryCRCSize {
 		return nil, false

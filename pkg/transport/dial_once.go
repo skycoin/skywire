@@ -7,9 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// dialFlights lets one dial run per transport ID. Concurrent requests for the
-// same peer and type wait for it, instead of each opening a connection that
-// the two ends then disagree on and tear down.
+// dialFlights runs one dial per transport ID, so concurrent requests do not open connections
+// that the two ends disagree on and tear down.
 type dialFlights struct {
 	mu sync.Mutex
 	m  map[uuid.UUID]*dialFlight

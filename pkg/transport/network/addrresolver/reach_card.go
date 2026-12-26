@@ -17,10 +17,8 @@ const ReachPath = "/reach"
 // ErrReachCardSig is returned when a reach card is not signed by its owner.
 var ErrReachCardSig = errors.New("reach card: signature does not match its owner")
 
-// ReachCard is a visor's own answer to "how do I dial you", signed by it: the
-// records the address resolver would return for it, one per transport type.
-// Peers ask the visor for it directly, so the resolver is needed only to tell
-// the visor what to put in it.
+// ReachCard is a visor's signed answer to "how do I dial you", one AR record per transport
+// type, asked from the visor directly.
 type ReachCard struct {
 	PK cipher.PubKey `json:"pk"`
 	At int64         `json:"at"` // unix seconds when it was built

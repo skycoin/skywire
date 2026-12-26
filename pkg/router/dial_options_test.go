@@ -1,7 +1,6 @@
 // Package router pkg/router/dial_options_test.go c2-net-routing — unit tests for the
-// per-direction resolver helpers on DialOptions added for asymmetric
-// routing (operator framing: bandwidth-asymmetric workloads like HTTP
-// GET should be able to use direct upstream + multi-hop downstream).
+//
+// Tests the per-direction resolvers on DialOptions for asymmetric routing.
 package router
 
 import (
@@ -54,9 +53,7 @@ func TestDialOptions_EffectiveMuxRoutes(t *testing.T) {
 		// Canonical asymmetric download shape: fwd=1, rev=N.
 		{"asymmetric: fwd=1 rev=4 fwd", &DialOptions{ForwardMuxRoutes: 1, ReverseMuxRoutes: 4}, true, 1},
 		{"asymmetric: fwd=1 rev=4 rev", &DialOptions{ForwardMuxRoutes: 1, ReverseMuxRoutes: 4}, false, 4},
-		// EnsureDirectTransport (--direct) forces a single route regardless of any
-		// policy-set mux — the adaptive policy must not grow a warm-standby mux
-		// over a control-plane direct forward.
+		// --direct forces one route whatever mux the policy set.
 		{"direct overrides symmetric mux fwd", &DialOptions{MuxRoutes: 8, EnsureDirectTransport: true}, true, 1},
 		{"direct overrides symmetric mux rev", &DialOptions{MuxRoutes: 8, EnsureDirectTransport: true}, false, 1},
 		{"direct overrides per-direction mux", &DialOptions{ForwardMuxRoutes: 4, ReverseMuxRoutes: 8, EnsureDirectTransport: true}, false, 1},
@@ -83,9 +80,7 @@ func TestDialOptions_AnyMinHopsConstraint(t *testing.T) {
 		{"symmetric 2", &DialOptions{MinHops: 2}, true},
 		{"per-direction fwd 2", &DialOptions{ForwardMinHops: 2}, true},
 		{"per-direction rev 2", &DialOptions{ReverseMinHops: 2}, true},
-		// The asymmetric "1 forward + multi-hop reverse" canonical case:
-		// MinHops untouched, ReverseMinHops bumped above 1. The direct-
-		// transport downgrade in DialRoutes must NOT fire here.
+		// With only ReverseMinHops raised, DialRoutes must not downgrade to a direct transport.
 		{"asymmetric reverse-only", &DialOptions{ReverseMinHops: 2}, true},
 	}
 	for _, c := range cases {

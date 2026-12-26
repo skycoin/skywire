@@ -8,14 +8,10 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network"
 )
 
-// CloseForTest closes the ManagedTransport's done channel, marking it as closed.
-// This is for tests that need to simulate a closed transport without going
-// through the full close() path which requires a discovery client.
+// CloseForTest marks mt closed without the full close(), which needs a discovery client.
 func (mt *ManagedTransport) CloseForTest() { mt.markDone() }
 
-// InjectTransportForTest inserts mt into the manager's transport map keyed by
-// its Entry.ID. Test-only: it bypasses dialing/discovery so cross-package tests
-// can populate a Manager without a live network.
+// InjectTransportForTest adds mt to the manager without dialing, for tests only.
 func (tm *Manager) InjectTransportForTest(mt *ManagedTransport) {
 	tm.mx.Lock()
 	defer tm.mx.Unlock()
@@ -23,9 +19,8 @@ func (tm *Manager) InjectTransportForTest(mt *ManagedTransport) {
 	tm.track(mt)
 }
 
-// NewManagedTransportForTest creates a minimal ManagedTransport for testing.
-// Only the transport field and basic channels are initialized.
-// Uses a no-op queueDeletion to avoid nil pointer on close.
+// NewManagedTransportForTest creates a minimal ManagedTransport with a no-op queueDeletion to
+// avoid a nil pointer on close.
 func NewManagedTransportForTest(conn network.Transport) *ManagedTransport {
 	return &ManagedTransport{
 		log:           logging.MustGetLogger("tp:test"),

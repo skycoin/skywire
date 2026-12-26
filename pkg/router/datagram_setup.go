@@ -1,26 +1,7 @@
 // Package router pkg/router/datagram_setup.go c2-net-routing
-// construction of the faithful-UDP DatagramRouteGroup sibling. Stage
-// 4b of #2607.
 //
-// A datagram route is NOT a separate route. The reliable route is set
-// up exactly as usual (saveRouteGroupRules: rules + transport +
-// one-time Noise KK handshake → RouteGroup in rgsNs). When BOTH ends
-// locally intend datagram mode for the route, each additionally builds
-// a DatagramRouteGroup over the *same* forward/reverse rules and
-// transport, keyed off a secret exported from the reliable session, with no
-// second handshake. DataPackets then flow through the reliable group,
-// DatagramPackets through the sibling, dispatched by packet type
-// (router_packet.go).
-//
-// "Both ends locally intend it" (on-demand-by-local-intent, not a wire
-// negotiation):
-//   - dial side: DialOptions.Datagram (the DialPacket / forwarded-UDP
-//     dialer sets it);
-//   - accept side: RegisterDatagramPort marks the local serving port
-//     (a forwarded_ports.udp port, or a packet-mode app listener).
-//
-// If only one side intends it, that side's sibling exists but the peer
-// drops its DatagramPackets — no reliable traffic is affected.
+// A DatagramRouteGroup sibling shares the reliable route's rules, transport and keys (#2607).
+// Each end builds it from local intent only, so a one-sided sibling just drops datagrams.
 package router
 
 import (
@@ -35,13 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// DialRoutesDatagram implements Router. It dials a normal route with
-// opts.Datagram forced on — so saveRouteGroupRules builds a datagram
-// sibling alongside the reliable RouteGroup — then returns both the
-// reliable conn and the registered sibling. The caller MUST keep the
-// reliable conn alive for the sibling to function (the rules/transport
-// are shared; closing the reliable conn tears the route down and reaps
-// the sibling).
+// DialRoutesDatagram dials with Datagram forced on and returns the conn and sibling. Keep
+// the conn alive, since closing it tears down the route and the sibling.
 func (r *router) DialRoutesDatagram(ctx context.Context, rPK cipher.PubKey, lPort, rPort routing.Port, opts *DialOptions) (net.Conn, *DatagramRouteGroup, error) {
 	if opts == nil {
 		opts = DefaultDialOptions()
@@ -53,40 +29,29 @@ func (r *router) DialRoutesDatagram(ctx context.Context, rPK cipher.PubKey, lPor
 		return nil, nil, err
 	}
 
-	// The sibling is keyed by the same descriptor the initiator's route
-	// uses: NewRouteDescriptor(localPK, rPK, lPort, rPort) — see the dial
-	// path's forwardDesc.
+	// The sibling uses the same descriptor as the initiator's route (forwardDesc).
 	desc := routing.NewRouteDescriptor(r.conf.PubKey, rPK, lPort, rPort)
 	dg, ok := r.datagramRouteGroup(desc)
 	if !ok || dg == nil {
-		// Route came up reliably but the peer never registered datagram
-		// intent for rPort, so no sibling exists. Tear the route down — a
-		// datagram dial that can't carry datagrams is a failed dial.
+		// The peer registered no datagram intent for rPort, so the dial fails and is torn down.
 		conn.Close() //nolint:errcheck,gosec // tearing down on the error path
 		return nil, nil, fmt.Errorf("datagram: route to %s:%d established but peer registered no datagram sibling (is the remote port in datagram mode?)", rPK, rPort)
 	}
 	return conn, dg, nil
 }
 
-// acceptDatagramBuf bounds the accept-side datagram backlog. A datagram
-// sibling that can't be queued (consumer not draining) is dropped — its
-// route still exists, the consumer just missed the accept; nothing on
-// the live network depends on a particular sibling being accepted.
+// acceptDatagramBuf bounds the accept backlog. When full the accept notice is lost but the
+// route stays.
 const acceptDatagramBuf = 64
 
-// datagramAccept pairs an accepted (accept-side) datagram sibling with
-// the local port the route targets, so the consumer (the forwarded-UDP
-// server loop) knows which local service to bridge it to.
+// datagramAccept pairs an accept-side sibling with the local port it targets.
 type datagramAccept struct {
 	dg      *DatagramRouteGroup
 	dstPort routing.Port
 }
 
-// AcceptDatagram blocks until a new accept-side datagram sibling is
-// available (built by saveRouteGroupRules for an inbound route whose
-// local port had datagram intent), or ctx is done. Returns the sibling
-// and the local port it targets. The forwarded_ports.udp server loop
-// drains this and bridges each sibling to its local UDP service.
+// AcceptDatagram blocks for the next accept-side sibling and its local port, or until ctx is
+// done.
 func (r *router) AcceptDatagram(ctx context.Context) (*DatagramRouteGroup, routing.Port, error) {
 	select {
 	case <-ctx.Done():
@@ -98,9 +63,8 @@ func (r *router) AcceptDatagram(ctx context.Context) (*DatagramRouteGroup, routi
 	}
 }
 
-// offerAcceptDatagram non-blockingly hands an accept-side sibling to the
-// consumer. Dropped (with a log) if the backlog is full — the route is
-// unaffected, only this accept notification is lost.
+// offerAcceptDatagram hands a sibling to the consumer without blocking, dropping it with a
+// log if the backlog is full.
 func (r *router) offerAcceptDatagram(dg *DatagramRouteGroup, dstPort routing.Port) {
 	select {
 	case r.acceptDatagram <- datagramAccept{dg: dg, dstPort: dstPort}:
@@ -110,10 +74,7 @@ func (r *router) offerAcceptDatagram(dg *DatagramRouteGroup, dstPort routing.Por
 	}
 }
 
-// RegisterDatagramPort marks a local port as faithful-UDP-capable, so
-// the accept side builds a DatagramRouteGroup sibling for routes whose
-// local (destination) port is this one. Idempotent. Call when binding
-// a forwarded_ports.udp port or a packet-mode app listener; pair with
+// RegisterDatagramPort makes routes to this local port get a datagram sibling. Pair it with
 // UnregisterDatagramPort on teardown.
 func (r *router) RegisterDatagramPort(port routing.Port) {
 	r.mx.Lock()
@@ -136,12 +97,8 @@ func (r *router) isDatagramPort(port routing.Port) bool {
 	return ok
 }
 
-// closeDatagramSibling closes + de-registers the datagram route group for
-// desc, if one exists. The sibling's lifetime is coupled to the reliable
-// route's: it has no keep-alive of its own (a receive-only datagram group
-// never writes, so it can't detect a dead route), so it must be reaped
-// whenever the reliable route for the same descriptor is torn down — the
-// close-packet path and the GC. Safe to call when no sibling exists.
+// closeDatagramSibling removes the sibling for desc, if any. It cannot detect a dead route
+// itself, so every teardown of the reliable route must call this.
 func (r *router) closeDatagramSibling(desc routing.RouteDescriptor) {
 	r.mx.Lock()
 	dg, ok := r.rgsDatagrams[desc]
@@ -154,22 +111,12 @@ func (r *router) closeDatagramSibling(desc routing.RouteDescriptor) {
 	}
 }
 
-// buildDatagramSibling constructs + registers a DatagramRouteGroup over
-// the same rules/transport as the just-established reliable route,
-// keyed off a secret exported from the reliable session. Best-effort:
-// any failure (no session key because the route is unencrypted, key
-// derivation, cipher construction) logs and returns without a sibling —
-// the reliable route is unaffected, and a missing sibling just means
-// datagrams for this route are dropped (faithful-UDP loss tolerance).
-//
-// wrapped is the encrypted conn from network.EncryptConn (nrg.Conn on
-// the encrypt path). tp is the first-hop transport for the route.
+// buildDatagramSibling registers a sibling keyed from the reliable session, on a best-effort
+// basis. Failures only log. wrapped is the network.EncryptConn conn.
 func (r *router) buildDatagramSibling(rules routing.EdgeRules, nsConf noise.Config, wrapped net.Conn, tp *transport.ManagedTransport) {
 	session, ok := wrapped.(sessionKeyExporter)
 	if !ok {
-		// Unencrypted route (legacy/no-noise) — the datagram AEAD has
-		// no key to derive. Modern visors always encrypt, so this is a
-		// genuine skip, not a downgrade.
+		// An unencrypted route has no key to derive, so it gets no sibling.
 		r.logger.WithField("desc", rules.Desc.String()).
 			Warn("datagram sibling requested but route is not noise-encrypted; skipping")
 		return
@@ -181,10 +128,7 @@ func (r *router) buildDatagramSibling(rules routing.EdgeRules, nsConf noise.Conf
 		return
 	}
 
-	// Direction keying: my outbound cipher uses my role's subkey and
-	// binds AAD to the receiver (the remote); my inbound cipher uses
-	// the peer's role subkey and binds AAD to the receiver (me). See
-	// datagram_keys_test.go for the round-trip invariant.
+	// Each cipher uses the sender's role subkey and binds AAD to the receiver.
 	myRole, peerRole := RoleResponder, RoleInitiator
 	if nsConf.Initiator {
 		myRole, peerRole = RoleInitiator, RoleResponder
@@ -210,10 +154,7 @@ func (r *router) buildDatagramSibling(rules routing.EdgeRules, nsConf noise.Conf
 	r.logger.WithField("desc", rules.Desc.String()).
 		Debugf("datagram sibling registered (role=%d)", myRole)
 
-	// Accept side: hand the sibling to the consumer (the forwarded-UDP
-	// server loop) so it can bridge it to the local service. The dial
-	// side keeps the sibling for itself (returned by DialRoutesDatagram),
-	// so it is NOT offered here.
+	// Only the accept side offers the sibling. The dialer keeps its own.
 	if !nsConf.Initiator {
 		r.offerAcceptDatagram(dg, rules.Desc.DstPort())
 	}

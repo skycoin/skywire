@@ -15,24 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// cacheStatsHandler exposes the in-process cipher signature-verify
-// cache and noise DH cache counters as JSON. Mounted at
-// /debug/cache by startPProfHTTP. Sits beside the standard
-// /debug/pprof/* endpoints so operators can pull hit/miss/eviction
-// rates from the same pprof server without a separate listener.
-//
-// Output shape (hit_rate is misses>0 ? hits/(hits+misses) : 0):
-//
-//	{
-//	  "verify_cache": {
-//	    "hits": uint64, "misses": uint64, "evictions": uint64,
-//	    "size": int, "capacity": int, "hit_rate": float64
-//	  },
-//	  "dh_cache": {
-//	    "hits": uint64, "misses": uint64, "evictions": uint64,
-//	    "size": int, "capacity": int, "hit_rate": float64
-//	  }
-//	}
+// cacheStatsHandler serves the signature-verify and noise DH cache counters as JSON at
+// /debug/cache, beside the pprof endpoints.
 func cacheStatsHandler(w http.ResponseWriter, _ *http.Request) {
 	vs := cipher.GetVerifyCacheStats()
 	ds := noise.GetCacheStats()
@@ -66,10 +50,8 @@ func hitRate(hits, misses uint64) float64 {
 	return float64(hits) / float64(total)
 }
 
-// InitPProf starts profiling based on the given mode and address.
-// Supported modes: http, cpu, mem, mutex, block, trace.
-// If mode is empty, this is a no-op.
-// Returns a stop function that should be called on shutdown to finalize profiles.
+// InitPProf starts profiling in mode http, cpu, mem, mutex, block or trace (empty is a
+// no-op) and returns a stop function to call at shutdown.
 func InitPProf(log *logging.Logger, mode string, addr string) func() { //nolint:gocyclo
 	noop := func() {}
 
@@ -167,19 +149,15 @@ func InitPProf(log *logging.Logger, mode string, addr string) func() { //nolint:
 	return noop
 }
 
-// startPProfHTTP starts a pprof HTTP server on a dedicated OS thread.
-// Locking the goroutine to its own thread ensures the kernel scheduler
-// gives it CPU time even when the Go runtime is saturated with goroutines,
-// which is exactly when pprof is needed most.
+// startPProfHTTP serves pprof on a locked OS thread, so it gets CPU time even when
+// goroutines saturate the runtime.
 func startPProfHTTP(log *logging.Logger, addr string, traceOnly bool) {
 	// Reserve an extra OS thread for the pprof server so it doesn't
 	// compete with application goroutines for GOMAXPROCS slots.
 	runtime.GOMAXPROCS(runtime.GOMAXPROCS(0) + 1)
 
 	go func() {
-		// Pin this goroutine to a dedicated OS thread so the kernel
-		// scheduler guarantees it CPU time independent of Go's
-		// cooperative goroutine scheduler.
+		// Lock to an OS thread so the kernel schedules this apart from Go's scheduler.
 		runtime.LockOSThread()
 
 		mux := http.NewServeMux()

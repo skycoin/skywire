@@ -16,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestQUICSession_ClosedStreamsFreeTheirSlots dials and closes many more
-// streams than the QUIC stream limit, one after another. A closed stream must
-// give its slot back, or the session stops opening streams once the limit is
-// used up while the streams already open keep working.
+// TestQUICSession_ClosedStreamsFreeTheirSlots checks that closed streams free their slots,
+// or the session stops opening streams at the limit.
 func TestQUICSession_ClosedStreamsFreeTheirSlots(t *testing.T) {
 	prevMax, prevOpen := quicMaxIncomingStreams, quicStreamOpenTimeout
 	quicMaxIncomingStreams, quicStreamOpenTimeout = 20, 3*time.Second

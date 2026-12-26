@@ -14,10 +14,7 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestWSCarrier_RoundTrip exercises the native WS carrier: the WS-server-as-
-// net.Listener bridge (wsListener) accepts a coder/websocket dial (wsDial) and
-// the resulting net.Conn carries bytes both ways. This is the carrier the WS
-// transport type wraps in Noise+yamux via initTransport.
+// TestWSCarrier_RoundTrip checks that wsListener accepts a wsDial and bytes go both ways.
 func TestWSCarrier_RoundTrip(t *testing.T) {
 	lis, err := newWSListener("127.0.0.1:0")
 	if err != nil {
@@ -84,10 +81,8 @@ func readFull(c net.Conn, b []byte) error {
 	return err
 }
 
-// TestWSDialNilTableNoPanic guards the fleet-wide crash where a native visor —
-// which starts the WS client to ACCEPT but never populates a WSTable — panicked
-// on any `tp add -t ws` because wsClient.Dial called a method on the nil table
-// interface. Dial must return ErrWSEntryNotFound, not panic.
+// TestWSDialNilTableNoPanic checks that dialing with a nil WSTable returns
+// ErrWSEntryNotFound, not a panic.
 func TestWSDialNilTableNoPanic(t *testing.T) {
 	c := newWS(&genericClient{netType: types.WS}, nil)
 	_, err := c.Dial(context.Background(), cipher.PubKey{}, 0)

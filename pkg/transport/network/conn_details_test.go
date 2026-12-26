@@ -93,9 +93,8 @@ func TestTransportConnDetails_RawContributor(t *testing.T) {
 	assert.True(t, d.ARBackedType)
 }
 
-// TestTransportConnDetails_NoRawContributor ensures a transport whose
-// rawConn does not implement rawConnDetailer still reports base details
-// without panicking (the stcp/stcpr/sudph common case).
+// TestTransportConnDetails_NoRawContributor checks that a rawConn without rawConnDetailer
+// still gives base details without panic.
 func TestTransportConnDetails_NoRawContributor(t *testing.T) {
 	stub := connStub{local: addrStub{"127.0.0.1:1"}, remote: addrStub{"8.8.8.8:2"}}
 	tp := &transport{Conn: stub, rawConn: stub, transportType: types.STCP}

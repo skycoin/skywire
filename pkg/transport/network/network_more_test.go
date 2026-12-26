@@ -1,6 +1,5 @@
-// Package network pkg/transport/network/network_more_test.go unit tests for the transport
-// accessors, listener, generic client, address-resolver dial logic, and
-// the small helpers in this package.
+// Package network unit tests for the transport accessors, listener, generic client, AR dial
+// logic and small helpers.
 package network
 
 import (
@@ -405,9 +404,7 @@ func TestStcp_DialAcceptEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// B dials A: this drives Dial -> initTransport -> wrapTransport ->
-	// doHandshake -> encrypt, and on A's side the accept loop runs the
-	// responder handshake and introduces the transport to the listener.
+	// B dials A, driving the dial path and on A's side the accept loop and responder handshake.
 	dialed, err := clientB.Dial(ctx, pkA, 9)
 	require.NoError(t, err)
 	require.Equal(t, pkA, dialed.RemotePK())
@@ -643,9 +640,7 @@ func TestNewListenerExported(t *testing.T) {
 func TestAcceptTransport_Closed(t *testing.T) {
 	c := newTestGenericClient(t, types.STCP)
 	require.NoError(t, c.Close())
-	// The closed check moved with the accept: acceptConn now takes the
-	// connection and handleConn does the handshake, so that a slow handshake
-	// cannot hold the listener.
+	// acceptConn only accepts, and handleConn handshakes so a slow one cannot hold the listener.
 	_, err := c.acceptConn()
 	require.ErrorIs(t, err, io.ErrClosedPipe)
 }
@@ -666,9 +661,7 @@ func TestWrapTransport_HandshakeError(t *testing.T) {
 }
 
 func TestGetStunDetails_AllOffline(t *testing.T) {
-	// An unresolvable server address fails fast; GetStunDetails should
-	// log the failures and return a (zero-valued) StunDetails rather than
-	// panicking or blocking.
+	// An unresolvable server must fail fast with zero StunDetails, not panic or block.
 	log := testLog()
 	details := GetStunDetails([]string{"256.256.256.256:3478"}, log)
 	require.NotNil(t, details)
@@ -696,9 +689,8 @@ func TestDialVisor_LANFailsFallsBackToPublic(t *testing.T) {
 	require.Equal(t, []string{"192.168.1.2:5", "1.2.3.4:5"}, dialed)
 }
 
-// TestDialVisor_SameLANBehindVPN: the two public IPs differ, as a VPN on one
-// side makes them, so only a dial marked WithSameLAN tries the peer's address
-// on our subnet, and only that one of its LAN addresses.
+// TestDialVisor_SameLANBehindVPN checks that with differing public IPs only a WithSameLAN
+// dial tries the peer's address on our subnet, and no other LAN address.
 func TestDialVisor_SameLANBehindVPN(t *testing.T) {
 	lPK, _ := keyPair(t)
 	remote, _ := keyPair(t)

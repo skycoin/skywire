@@ -1,8 +1,6 @@
 // Package policy pkg/router/policy/evaluator_test.go c2-net-routing — end-to-end
-// tests pinning the operator-facing semantics: load a script,
-// inject a clock so the test asserts time-dependent decisions
-// deterministically, verify the returned RouteSpec matches what
-// the policy wrote.
+//
+// Tests the operator-facing policy semantics with an injected clock.
 package policy
 
 import (
@@ -13,16 +11,12 @@ import (
 	"time"
 )
 
-// fakeClock implements Clock with a value the test sets at
-// construction. The Now() value is fixed unless the test
-// explicitly updates the field.
+// fakeClock is a Clock with a fixed, test-set time.
 type fakeClock struct{ now time.Time }
 
 func (f *fakeClock) Now() time.Time { return f.now }
 
-// fridayAt is shorthand for "build a Friday at the given hour in
-// UTC." Used by the Indonesia-Friday tests so the assertion
-// reads as the operator would describe the scenario.
+// fridayAt returns a Friday at the given UTC hour.
 func fridayAt(hour int) time.Time {
 	// 2026-05-29 is a Friday.
 	return time.Date(2026, 5, 29, hour, 0, 0, 0, time.UTC)
@@ -33,9 +27,8 @@ func tuesdayAt(hour int) time.Time {
 	return time.Date(2026, 5, 26, hour, 0, 0, 0, time.UTC)
 }
 
-// indonesiaFridayPolicy is the RFC's headline example, condensed.
-// At Friday 5pm only routes through Indonesia survive; otherwise
-// the lowest-latency candidate wins.
+// indonesiaFridayPolicy is the RFC example, where at Friday 5pm only Indonesian routes
+// survive and otherwise lowest latency wins.
 const indonesiaFridayPolicy = `
 def decide_route(ctx, candidates):
     t = ctx.now()
@@ -52,9 +45,7 @@ def decide_route(ctx, candidates):
     return RouteSpec(chosen=chosen, mux=4 if ctx.app == "vpn-client" else 1)
 `
 
-// candidateThroughIDFastest et al describe the synthetic candidate
-// fixtures the tests reuse. Named for what the test asserts about
-// them so call sites read like prose.
+// Synthetic candidates, named for what the tests assert about them.
 var (
 	candidateThroughID = Candidate{
 		Hops:           []string{"pkA", "pkB"},
@@ -184,9 +175,7 @@ func TestLoadFailure_SyntaxError(t *testing.T) {
 }
 
 func TestRuntimeFailure_FallbackMode_ReturnsEmptySpec(t *testing.T) {
-	// A policy that divides by zero blows up at runtime; with
-	// the default fallback mode the evaluator returns a clean
-	// empty RouteSpec rather than propagating the error.
+	// A runtime error under the default fallback must give an empty RouteSpec, not an error.
 	src := `
 def decide_route(ctx, candidates):
     return 1 / 0
@@ -230,9 +219,7 @@ def decide_route(ctx, candidates):
 }
 
 func TestTimeout_InfiniteLoop_TerminatesAndFallsBack(t *testing.T) {
-	// A policy with a runaway loop hits the step ceiling and
-	// gets canceled. Asserts the evaluator returns within a
-	// bounded time rather than hanging the test goroutine.
+	// A runaway loop must hit the step ceiling and return.
 	src := `
 def decide_route(ctx, candidates):
     n = 0

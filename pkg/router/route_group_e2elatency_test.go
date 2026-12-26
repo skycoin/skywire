@@ -6,10 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestSnapshotLegsPrefersEndToEndLatency: when a leg has a measured end-to-end
-// latency (from the liveness pong), snapshotLegs reports THAT as LatencyMs — the
-// whole-route quality signal a policy's slowest-leg eviction should judge — and
-// falls back to the first-hop transport RTT only until the first pong lands.
+// TestSnapshotLegsPrefersEndToEndLatency checks LatencyMs is the end-to-end latency from
+// the liveness pong, falling back to transport RTT until the first pong.
 func TestSnapshotLegsPrefersEndToEndLatency(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 2)
 
@@ -37,9 +35,8 @@ func TestSnapshotLegsPrefersEndToEndLatency(t *testing.T) {
 	}
 }
 
-// TestLegE2ELatencyPrunedForDepartedTransport: snapshotLegs drops per-leg
-// latency entries for transport IDs no longer in the group, keeping the map
-// bounded across rotation.
+// TestLegE2ELatencyPrunedForDepartedTransport checks snapshotLegs drops latency entries for
+// transports no longer in the group, keeping the map bounded.
 func TestLegE2ELatencyPrunedForDepartedTransport(t *testing.T) {
 	rg, mts, _ := createMuxRouteGroup(t, 1)
 

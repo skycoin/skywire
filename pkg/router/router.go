@@ -27,12 +27,8 @@ import (
 //go:generate mockery --name Router --case underscore --inpackage
 
 const (
-	// DefaultRouteKeepAlive is the default expiration interval for routes.
-	// Routes are refreshed on every data transfer. This timeout only
-	// fires when no data has been sent for this long. Previously 24h,
-	// reduced to 10 minutes so idle routes (e.g. from the resolving
-	// proxy's one-shot HTTP requests) are cleaned up promptly instead
-	// of consuming routing table entries for a full day.
+	// DefaultRouteKeepAlive is how long an idle route lasts. Data transfer refreshes it, and it
+	// is short so idle routes do not fill the routing table.
 	DefaultRouteKeepAlive = 10 * time.Minute
 	// DefaultRulesGCInterval is the default duration for garbage collection of routing rules.
 	DefaultRulesGCInterval = 10 * time.Second
@@ -40,46 +36,16 @@ const (
 	// acceptConcurrency is how many accepted setups may await a handshake at once.
 	acceptConcurrency = 64
 
-	// handshakeAwaitTimeout bounds the dial-side wait for the remote's
-	// reciprocal route-group handshake. A handshake is a single small packet
-	// each way, so even a 3-hop high-latency route completes in ~1-2s
-	// (measured: 3-hop loaded p99 RTT ~1.1s). The route-finder ranks
-	// candidates by latency, NOT liveness, so a low-latency-but-dead
-	// intermediate is picked FIRST and burns this full timeout before the
-	// retry-with-exclude loop in DialRoutes can try another candidate — the
-	// dominant cost of slow multihop setup (measured 2-hop ~21s / 3-hop ~58s
-	// when attempt #1 hit a dead hop, vs ~3s when it hit a live one). 30s was
-	// ~20x and 12s ~10x the worst realistic RTT; 6s (~3-5x) keeps a safe
-	// margin while making each bad-first attempt cheaper, so more retries fit
-	// under the per-route setup-timeout — faster success AND fewer outright
-	// timeouts. A genuinely slow-but-alive route that trips this just costs
-	// one extra (now cheaper) retry. See DialRoutes.
-	// 10s (was 6s): a loaded exit — often a resource-constrained ARM board
-	// carrying 1000+ goroutines — can take longer than 6s to return its half of
-	// the route-group noise handshake, and a slower initiator (the single-threaded
-	// wasm visor) makes that worse; 6s spuriously failed dials to healthy-but-busy
-	// exits that a faster peer reaches fine. 10s stays well under the per-route
-	// setup budget while tolerating those.
+	// handshakeAwaitTimeout bounds the wait for the peer's handshake. A dead hop burns it
+	// all, yet loaded ARM exits and wasm visors need more than 6s.
 	handshakeAwaitTimeout = 10 * time.Second
 
-	// routeSetupDialTimeout bounds a SINGLE route-group setup attempt
-	// (reserve+install via the RouteGroupDialer — the source-driven cascade
-	// or the legacy setup-node RPC). Without it, a setup-node / cascade RPC
-	// that accepts the request but never replies (a hung dmsg session, an
-	// intermediate that churned mid-cascade, or a destination that silently
-	// dropped the setup conn) blocks the dial forever. That is the permanent
-	// "starting" wedge: the app-side Dial RPC — and the app's own retrier — are
-	// blocked inside that one unbounded call, so a transient route drop becomes
-	// a permanent stall with no route group, even with --reconnect. Bounding
-	// each attempt lets the DialRoutes retry loop advance to a fresh candidate
-	// and, on exhaustion, return an error so the app's reconnect loop re-tries.
-	// 30s comfortably covers a slow multi-hop cascade (reserve+install ACKs)
-	// while staying well under the per-dial ceiling.
+	// routeSetupDialTimeout bounds one setup attempt, or a setup RPC that never replies leaves
+	// the app stuck in "starting" even with --reconnect.
 	routeSetupDialTimeout = 30 * time.Second
 
-	// routeSetupAttemptFloor is the least one setup attempt is given when
-	// the dial's remaining budget is split (see setupAttemptTimeout): a
-	// healthy cascade takes 2-5 s, a slow multi-hop one more.
+	// routeSetupAttemptFloor is the least time one setup attempt gets (setupAttemptTimeout).
+	// A healthy cascade takes 2-5 s.
 	routeSetupAttemptFloor = 8 * time.Second
 
 	maxHops       = 1000
@@ -87,17 +53,8 @@ const (
 	retryInterval = 500 * time.Millisecond
 )
 
-// handshakeRetransmitInterval is how often the initiator re-sends its setup
-// handshake packet while waiting (up to handshakeAwaitTimeout) for the peer's
-// reciprocal handshake. The route-group setup handshake is a single unreliable
-// packet over the multi-hop route: unlike data frames it is not carried by the
-// mux reorder/SACK machinery (which is not built until the handshake completes),
-// so a single lost handshake packet on any hop has no ARQ to recover it and the
-// initiator would otherwise block for the entire handshakeAwaitTimeout and drop
-// an otherwise-live dial. Retransmitting on this interval recovers a lost
-// handshake in ~1s instead of failing at 10s. A slow-but-alive path is
-// unaffected: the reciprocal handshake closes handshakeProcessed and stops the
-// retransmits. Set to 0 to disable retransmission (legacy single-shot behavior).
+// handshakeRetransmitInterval resends the setup handshake while waiting, since it is one
+// packet with no ARQ. 0 disables resending.
 var handshakeRetransmitInterval = 1 * time.Second
 
 var (
@@ -107,22 +64,16 @@ var (
 	// ErrRemoteEmptyPK occurs when the specified remote public key is empty.
 	ErrRemoteEmptyPK = errors.New("empty remote public key")
 
-	// ErrDialPolicyDropped is returned by DialRoutes when the
-	// configured DialHook's BeforeDial returns Fallback="drop".
-	// Operators see this as the explicit signal that their
-	// routing policy refused this dial; it's distinct from any
-	// route-finder failure or transport error.
+	// ErrDialPolicyDropped is returned when the DialHook's BeforeDial returns Fallback="drop",
+	// meaning routing policy refused the dial.
 	ErrDialPolicyDropped = errors.New("dial refused by routing policy")
 
 	// ErrNoTransportFound is returned when not even one transport is found.
 	ErrNoTransportFound = errors.New("no transport found")
 )
 
-// RouteSetupHook is an alias for a function that takes remote public key
-// and a reference to transport manager in order to setup i.e:
-// 1. If a transport of any type to the remote already exists, continue with route creation over it.
-// 2. Otherwise, if the remote advertises stcpr or sudph, establish that transport and continue.
-// 3. Otherwise try the remaining direct types in preference order, and a dmsg transport last.
+// RouteSetupHook sets up a transport to the remote: reuse one, else stcpr or sudph, else
+// other direct types in preference order, dmsg last.
 type RouteSetupHook func(cipher.PubKey, *transport.Manager) error
 
 // Config configures Router.
@@ -133,110 +84,50 @@ type Config struct {
 	SecKey           cipher.SecKey
 	TransportManager *transport.Manager
 	RouteFinder      rfclient.Client
-	// PreferLocalRouteTo, when set and true for dst, tries the local route
-	// calculation (this visor's transports plus the transport-discovery
-	// snapshot, which includes any local graph source) before the route
-	// finder is asked. A hypervisor sets it for its attached visors.
+	// PreferLocalRouteTo, when true for dst, tries local route calculation before the route
+	// finder. A hypervisor sets it for its attached visors.
 	PreferLocalRouteTo func(dst cipher.PubKey) bool
 	RouteGroupDialer   RouteGroupDialer
 	SetupNodes         []cipher.PubKey
 	RulesGCInterval    time.Duration
 	MinHops            uint16
 	MaxHops            uint16
-	// ExcludeTransportTypes hard-excludes routes traversing any of these transport
-	// types from the candidate set (see visorconfig.Routing.RouteExcludeTransportTypes).
-	// Empty = nothing excluded. Lowercased type names.
+	// ExcludeTransportTypes drops routes using any of these lowercased types
+	// (visorconfig.Routing.RouteExcludeTransportTypes).
 	ExcludeTransportTypes []string
-	// NoTransit refuses every request to act as an intermediate hop on another
-	// visor's route (visorconfig.Routing.NoTransit). Routes that originate or
-	// terminate here are unaffected.
+	// NoTransit refuses being an intermediate hop (visorconfig.Routing.NoTransit). Routes that
+	// start or end here are unaffected.
 	NoTransit bool
-	// DisableRaceRouteSetup turns OFF the app-dial race (default: race ON).
-	// Normally, when a dial would create a direct transport to the peer
-	// (min-hops==1, not existing-tp-only), DialRoutes runs that transport
-	// creation in the BACKGROUND and concurrently tries to route over EXISTING
-	// transports — returning as soon as either lands, instead of blocking on the
-	// (~20s worst-case) transport dial first. Set true to restore the legacy
-	// synchronous behavior (create-transport-then-route) as a safety valve.
+	// DisableRaceRouteSetup makes DialRoutes create the direct transport before routing,
+	// instead of racing it against existing transports (the default).
 	DisableRaceRouteSetup bool
-	// ParallelRouteSetup is the number of candidate route groups whose
-	// reciprocal-handshake setup DialRoutes races CONCURRENTLY per dial
-	// attempt (top-K candidates the route-finder returned, ranked by
-	// latency/suspect-liveness). The FIRST candidate to complete its
-	// handshake WINS and immediately becomes the working route — the dial
-	// returns on it without waiting for a "better" one; the losers are
-	// canceled and torn down. This collapses establishment from "up to
-	// N×handshakeAwaitTimeout" (the old one-candidate-at-a-time retry loop,
-	// where every dead / non-forwarding candidate burned the full ~10s
-	// handshake await before the next was tried — up to the ~90s dial ceiling,
-	// leaving the app wedged in "starting") down to roughly one RTT. A dead-hop
-	// candidate simply loses the race instead of blocking the whole dial, so
-	// the app converges to a working route (single multihop at min_hops>=2,
-	// or direct at min_hops==1) instead of wedging.
-	//
-	// 1 = strictly-sequential behavior (a clean rollback switch). 0 (unset)
-	// is normalized to defaultParallelRouteSetup by SetDefaults; values above
-	// maxParallelRouteSetup are clamped. Losing / failed candidates' intermediate
-	// hops are marked suspect for a short TTL so the NEXT dial front-loads
-	// known-good hops (see suspectHopCache; composes with #4063).
+	// ParallelRouteSetup is how many top-K candidates race per dial, first handshake wins.
+	// 1 is sequential, 0 means default, clamped to maxParallelRouteSetup.
 	ParallelRouteSetup int
-	// AwaitSetupListener, if non-nil, is used instead of opening a fresh
-	// listener on DmsgAwaitSetupPort. This lets callers reserve the port
-	// earlier in init (before the transport manager is ready) so peers
-	// dialing it during the router-init window don't hit "request has no
-	// associated listener" warnings.
+	// AwaitSetupListener, if set, is used for DmsgAwaitSetupPort, so the port can be reserved
+	// early and early dials do not fail with no listener.
 	AwaitSetupListener *dmsg.Listener
-	// AppLookup, if set, resolves a routing.Port to the originating
-	// app name. Used to tag rg-scoped log entries with app_name=<n>
-	// so 'cli proxy start --verbose' can scope to a session. nil
-	// means no lookup is performed and entries are emitted untagged
-	// (the existing behavior).
+	// AppLookup resolves a port to an app name, to tag log entries with app_name. nil leaves
+	// them untagged.
 	AppLookup func(routing.Port) (string, bool)
 
-	// DialHook, when non-nil, is invoked before each DialRoutes
-	// to let an operator-supplied routing policy adjust the
-	// per-dial knobs (MuxRoutes, MinHops) or refuse the dial
-	// entirely. See pkg/router/dial_hook.go for the contract and
-	// pkg/router/policy/ for the Starlark-backed implementation
-	// the visor wires up when conf.Routing.PolicyPerDial is set.
-	//
-	// When nil (the default) DialRoutes behaves identically to
-	// its pre-integration shape — zero-cost when no policy is
-	// configured.
+	// DialHook, if set, lets routing policy adjust per-dial knobs or refuse the dial
+	// (dial_hook.go, pkg/router/policy/). nil costs nothing.
 	DialHook DialHook
 
-	// PolicyOnControlPorts opts the routing policy (DialHook) BACK IN for
-	// control-plane destination ports (pty, dmsgctrl, setup, hypervisor RPC,
-	// …). Default false: those small noise-XK control channels bypass the
-	// policy entirely and take a plain base route, because its per-dial
-	// evaluation + warm-standby/reshape churn destabilizes their handshakes
-	// (the pty 32-leg-mux footgun). Set true to let the operator's policy
-	// manage control-plane routes too (advanced; e.g. a policy purpose-built
-	// for them). See effectiveDialHook / controlPlanePorts.
+	// PolicyOnControlPorts opts control-plane ports back into routing policy, which by default
+	// they bypass because it destabilizes their handshakes.
 	PolicyOnControlPorts bool
 
 	// MuxFEC advertises CapFEC on mux route groups so repair frames are
 	// striped alongside data (off by default; see visorconfig Routing.MuxFEC).
 	MuxFEC bool
 
-	// ExcludeSameLANHops, when true (the default the visor wires from
-	// routing.exclude_same_lan_hops), makes route calculation drop candidate
-	// INTERMEDIATE hops that sit on this visor's own local network — a peer
-	// reached over a private/RFC1918 endpoint, or (the NAT-hairpin case) a peer
-	// reached at this visor's own public IP or its /24. Routing a remote-
-	// destination path through a same-LAN peer adds a hop but no path diversity
-	// (same first-mile link, NAT and failure domain) and can fold the path back
-	// onto the source network; for a mux it also starves genuinely-diverse aux
-	// legs because the same-LAN peer wins on latency and is re-picked every
-	// rotation. Same-LAN peers remain fully usable as direct dial DESTINATIONS —
-	// only their use as intermediates is suppressed. The exclusion is computed
-	// from live transports via TransportManager.SameLANPeers(SelfPublicIP()).
+	// ExcludeSameLANHops drops same-LAN peers as intermediates, since they add no path
+	// diversity. They stay usable as destinations.
 	ExcludeSameLANHops bool
-	// SelfPublicIP returns this visor's current public IP (from STUN), or nil
-	// when not yet known. Used only by the ExcludeSameLANHops filter to catch
-	// the NAT-hairpin case (a same-LAN peer reached at our own public IP). nil
-	// getter or nil result is fine — the private-IP and local-interface /24
-	// checks still apply.
+	// SelfPublicIP returns the STUN public IP or nil, used by ExcludeSameLANHops to catch the
+	// NAT-hairpin case.
 	SelfPublicIP func() net.IP
 }
 
@@ -282,215 +173,64 @@ type DialOptions struct {
 	ReverseHops           []routing.Hop // If set, use these hops for reverse path (skips route calculation)
 	MuxRoutes             int           // Number of parallel routes to establish (0 or 1 = single route, >1 = mux)
 	ExcludeTransportIDs   []uuid.UUID   // Transport IDs to exclude from route calculation (for mux)
-	// ExcludeRemoteTransportIDs is the DESTINATION-side analog of
-	// ExcludeTransportIDs: transport IDs the REVERSE path must not leave the
-	// destination over.
-	//
-	// Why it exists: the setup node hands the destination `respEdge.Forward`,
-	// which is the ForwardRule generated for the REVERSE route's first hop
-	// (setupnode.go GenerateRules — fwdRules is keyed by each route's
-	// Hops[0].From, and the reverse route starts at the destination). So the
-	// destination's route group registers one transport per leg, and that
-	// transport is exactly `Reverse[0].TpID` of the plan the initiator dialed.
-	// appendRouteToGroup then refuses any leg whose transport is already in
-	// that set ("refusing to append mux leg over transport %s already in the
-	// group"), because two legs over one link break the mux data plane (#3954).
-	//
-	// The forward and reverse paths are ranked INDEPENDENTLY (pickDisjointPath),
-	// and a 0-intermediate direct reverse carries no intermediates to exclude —
-	// so ExcludeIntermediatePKs cannot keep a new leg's reverse off the direct
-	// transport the destination is already using for the primary leg. Without
-	// this field every aux mux leg to such a destination is planned, dialed
-	// through the setup node (full ID reservation + intermediary rule install)
-	// and then refused: the churn measured on the live setup nodes.
-	//
-	// Populated by the aux-mux-leg planners from the group's live legs
-	// (RouteGroup.remoteLegTransportIDs). Unset for every non-mux dial, which
-	// is therefore byte-identical to before.
+	// ExcludeRemoteTransportIDs are transports the reverse path must not leave the destination
+	// over, since it refuses a second leg on one already in the group (#3954).
 	ExcludeRemoteTransportIDs []uuid.UUID
-	// ExcludeFirstHopPeers / ExcludeFirstHopIPs are the diversify dial's
-	// PEER-level first-hop exclusion: the remote visor PKs (and, where the
-	// underlying transport exposes one, the remote IPs) that a sibling tunnel to
-	// the same exit already leaves over.
-	//
-	// ExcludeTransportIDs alone is not enough, because one peer commonly answers
-	// on SEVERAL transports: this visor holds an stcpr, a squicr and a sudph
-	// transport to the same exit host. Excluding only the sibling's transport ID
-	// left the other two as "free first hops", and a diversify dial took the
-	// squicr twin — same host, same NIC, same physical path — so the two tunnels
-	// shared one link and split it instead of summing (measured 2026-09-17: 50 MB
-	// up 2.57 MB/s, down 5.64 on a 29/21 MB split, against 8.36-8.49 down on two
-	// genuinely disjoint routes). Excluding the PEER makes every transport to
-	// that peer unavailable, so the candidates are the other intermediates — the
-	// disjointness the RFC promises.
-	//
-	// The IP list catches the same host reached under a different PK. Like the
-	// transport-ID exclusion these are a soft preference: a dial that can find
-	// nothing else still falls back to a shared first hop rather than failing.
+	// ExcludeFirstHopPeers and IPs exclude a sibling tunnel's whole first-hop peer, since its
+	// other transports share the same link. Soft preference.
 	ExcludeFirstHopPeers []cipher.PubKey
 	ExcludeFirstHopIPs   []string
-	// Datagram, when true, asks the dial to build a faithful-UDP
-	// DatagramRouteGroup sibling over the established route (#2607).
-	// The route's reliable RouteGroup is still set up exactly as
-	// usual (and is what carries the one-time Noise handshake whose
-	// exported session key keys the datagram AEAD); the sibling is
-	// built alongside it once the handshake completes. The accept
-	// side opts in independently via RegisterDatagramPort — both ends
-	// must locally intend datagram mode for it to work.
+	// Datagram asks for a faithful-UDP DatagramRouteGroup beside the reliable one (#2607). The
+	// peer must also call RegisterDatagramPort.
 	Datagram bool
-	// MinHops, when > 0, is the per-call minimum hop count constraint.
-	// Overrides Config.MinHops for this dial only — needed by callers
-	// that want a non-direct path even when the visor's global
-	// min_hops is 1 (e.g. `cli visor ping mux-bw --min-hops 2`, which
-	// must force every dial through an intermediate to test the
-	// "mux via intermediates > direct" bandwidth hypothesis without
-	// requiring the operator to bump visor-global config).
-	//
-	// Setting MinHops >= 2 also suppresses the direct-transport
-	// fast path inside DialRoutes (the existing
-	// "if r.isTpdExist(rPK) { MinHops = 1 }" downgrade is skipped),
-	// since the caller has explicitly asked NOT to use direct.
-	//
-	// 0 = inherit Config.MinHops (legacy / single-route callers).
+	// MinHops overrides Config.MinHops for this dial when > 0. >= 2 also suppresses the direct
+	// transport shortcut. 0 inherits.
 	MinHops int
-	// ExcludeIntermediatePKs lists intermediate-visor PKs that route-
-	// finder paths must NOT contain. Source + destination are never
-	// excluded (they're endpoints, not intermediates). The mux loop
-	// populates this with the intermediates of routes already
-	// established so that subsequent routes are constructed through
-	// different intermediate paths — disjoint in the intermediate-PK
-	// set sense. Applied in both the HTTP route-finder path (post-
-	// filter response) and the local route-calc fallback (filter
-	// candidates).
-	//
-	// Disjoint-intermediate routing is AUTOMATIC for the mux loop
-	// (MuxRoutes > 1). Callers that want overlapping intermediates
-	// must dial with explicit ForwardHops/ReverseHops (which bypass
-	// the route-finder entirely). This field is also exposed so
-	// callers outside the mux loop can pre-populate exclusions if
-	// they have constraints to express.
+	// ExcludeIntermediatePKs are intermediates paths must not use (endpoints exempt). The mux
+	// loop fills it so routes are disjoint.
 	ExcludeIntermediatePKs []cipher.PubKey
 	ExcludeDMSG            bool // Exclude DMSG transports (for mux — DMSG is a relay, not suitable for multiplexing)
-	// DiversifyTransports opts this dial into visor-side auto-
-	// diversification for bandwidth aggregation (docs/mux_aggregation_rfc.md
-	// step 3). When set, DialRoutes looks up THIS visor's currently-live
-	// route groups to the SAME destination PK:port and seeds
-	// ExcludeTransportIDs / ExcludeIntermediatePKs with their first-hop
-	// transports + intermediates, so a new tunnel to an exit leaves over a
-	// DIFFERENT first-hop transport than the tunnels already established to
-	// it — their throughputs then SUM instead of splitting one link.
-	//
-	// It is bounded and safe by construction: the exclusions are added ONLY
-	// when >= 1 sibling route group to the exact same dst already exists (the
-	// skysocks multi-tunnel "tunnel 2..N" case). A lone dial (tunnel 1, or
-	// any app that dials a dst once) finds no sibling and is byte-identical
-	// to today. It reuses the mux's own disjoint machinery, but across route
-	// groups rather than across legs within one group. Set by the
-	// skysocks-client for its extra tunnels; unset everywhere else, so
-	// single-dials, control-plane forwards and same-LAN/direct dials are
-	// untouched. Falls back gracefully — if no disjoint transport is free the
-	// dial proceeds on a shared path (a shared tunnel beats no tunnel).
+	// DiversifyTransports excludes first hops of sibling groups to the same dst so throughput
+	// sums (docs/mux_aggregation_rfc.md step 3). Falls back to shared.
 	DiversifyTransports bool
-	// RequireDisjointFirstHop turns the diversify PREFERENCE above into a
-	// REQUIREMENT: rather than conceding a shared first hop when nothing
-	// disjoint is free, the dial fails with ErrNoDisjointFirstHop. Only
-	// meaningful together with DiversifyTransports (without siblings there is
-	// nothing to be disjoint from, and the dial proceeds as usual).
-	//
-	// It exists so a caller that is GROWING a pool of sibling tunnels can tell
-	// "the topology has more disjoint paths to offer" from "it has none left".
-	// The skysocks standby pool dials with it set and stops filling on the
-	// first ErrNoDisjointFirstHop — the tunnel-level twin of the mux's
-	// "no disjoint path available right now; settling at current degree".
-	// A shared extra tunnel aggregates nothing, so for that caller a shared
-	// path is not a lesser success but a wrong answer.
+	// RequireDisjointFirstHop fails with ErrNoDisjointFirstHop instead of sharing a first hop,
+	// so a pool knows to stop. Needs DiversifyTransports.
 	RequireDisjointFirstHop bool
-	// TunnelRole records what the DIALER intends this route group to be:
-	// "active" (it carries streams) or "standby" (it is held open, measured
-	// and ready to take over). Set by the skysocks client; empty everywhere
-	// else, and empty is the only value a non-tunnel route group ever has.
-	// Surfaced as MuxInfo.TunnelRole. It is the dialing end's own label — the
-	// accepting end (the exit) has no idea which of its peers' tunnels are in
-	// standby, so this field is always empty there.
+	// TunnelRole is the dialer's "active" or "standby" label (MuxInfo.TunnelRole), empty
+	// elsewhere and on the accepting end.
 	TunnelRole string
-	// AdoptReservePort, when set, turns the dial into an ADOPTION: instead of
-	// setting up a new route, DialRoutes takes the leg reserve (a split's
-	// standalone group, leg_split.go) toward the same peer whose far-end port
-	// is this one, re-points its chain at the dial's own descriptor and runs
-	// the ordinary handshake on it (leg_adopt.go). It fails — and the caller
-	// dials the usual way — when no such reserve exists or the peer does not
-	// answer. 0 = an ordinary dial.
+	// AdoptReservePort turns the dial into adopting the split reserve with that far-end port
+	// (leg_adopt.go). It fails if none answers. 0 is an ordinary dial.
 	AdoptReservePort routing.Port
 	// LocalOnly takes only the 0-hop direct path, over a transport to a peer
 	// on this visor's local network, made on demand. It never sets up a route.
 	LocalOnly bool
-	// dialNotes is the decision trail DialRoutes writes as it picks a route —
-	// sibling exclusions, candidate filtering, the first hop it settled on —
-	// which finishDial records on the group as a MuxEventDialDecision, so a
-	// tunnel that landed on a shared first hop says why in `visor state`.
+	// dialNotes is DialRoutes' decision trail, recorded by finishDial as MuxEventDialDecision
+	// for `visor state`.
 	dialNotes []string
-	// Distribution overrides the route group's per-packet
-	// distribution strategy when set (Mode != DistributionUnset).
-	// Populated either by a routing-policy script (see
-	// DialAdjustment.Distribution) or directly by a CLI caller
-	// constructing DialOptions. Zero-value means "use the
-	// router's visor-wide muxMode default."
+	// Distribution overrides the per-packet distribution when Mode is not DistributionUnset,
+	// set by policy or a CLI caller. Zero uses the visor default.
 	Distribution DistributionConfig
 	KeepAlive    time.Duration // Route keepalive (0 = DefaultRouteKeepAlive). Routes idle longer expire.
-	// ParallelRouteSetup, when > 0, overrides Config.ParallelRouteSetup
-	// for this dial only — the number of candidate route groups whose
-	// setup is raced concurrently (first to complete its handshake wins).
-	// 1 forces sequential setup for this dial; 0 inherits the visor
-	// config. See Config.ParallelRouteSetup.
+	// ParallelRouteSetup overrides Config.ParallelRouteSetup for this dial. 1 is sequential,
+	// 0 inherits.
 	ParallelRouteSetup int
-	// AppName is the originating app's name. Set by appnet's
-	// DialContextWithOptions when the caller threaded a context
-	// carrying it (RPCIngressGateway.Dial uses appnet.WithAppName).
-	// router-side: scopedLog prefers this over AppLookup-by-port,
-	// since DialRoutes is invoked with an ephemeral source port that
-	// isn't the app's registered SetAppPort value.
+	// AppName is the dialing app, set via appnet.WithAppName. scopedLog prefers it, since the
+	// source port is ephemeral.
 	AppName string
 
-	// ForwardMinHops / ReverseMinHops are per-direction overrides for
-	// MinHops. When > 0 they take precedence over the symmetric
-	// MinHops field for THAT direction only. Use case: bandwidth-
-	// asymmetric workloads (HTTP GET = tiny upstream, bulk downstream)
-	// where the user wants e.g. direct stcpr for the forward leg but
-	// multi-hop for the reverse-direction bulk payload.
-	//
-	// 0 (the default) means "inherit MinHops" — back-compat for
-	// callers that only care about symmetric routes.
-	//
-	// Resolution at use site (see resolveDirMinHops): if the per-
-	// direction override is > 0 it wins; else MinHops; else
-	// Config.MinHops; else the global default.
+	// ForwardMinHops and ReverseMinHops override MinHops for one direction when > 0, e.g. a
+	// direct uplink with multihop download.
 	ForwardMinHops int
 	ReverseMinHops int
 
-	// ForwardMuxRoutes / ReverseMuxRoutes are per-direction overrides
-	// for MuxRoutes. When > 1 they take precedence over the symmetric
-	// MuxRoutes field for THAT direction's route count.
-	//
-	// Use case: the operator's "direct upstream + multi-hop downstream"
-	// test — set ForwardMuxRoutes=1 and ReverseMuxRoutes=4 to open a
-	// single forward leg (the GET request rides one TCP socket) while
-	// the reverse direction aggregates the bulk payload across 4
-	// multi-hop legs. The data plane already supports forward rules and
-	// reverse rules being different counts (the read path is by route-id
-	// lookup, not slice index), so this is purely a setup-side change.
-	//
-	// 0 (the default) means "inherit MuxRoutes" for that direction.
-	// When the caller wants strictly N=1 on a side they should set it
-	// to 1 explicitly (not 0) since 0 still falls through to MuxRoutes.
+	// ForwardMuxRoutes and ReverseMuxRoutes override MuxRoutes per direction. 0 inherits, so set
+	// 1 for exactly one route.
 	ForwardMuxRoutes int
 	ReverseMuxRoutes int
 
-	// RotationIntervalSeconds, when > 0, instructs the route group
-	// to fire its rotation hook every N seconds after setup. The
-	// hook can drop legs and/or add new ones, enabling bandwidth-
-	// spreading policies that rotate across the eligible-peer set.
-	// Populated by the policy layer (DialAdjustment) from
-	// RouteSpec.RotationIntervalSeconds; zero = no rotation.
+	// RotationIntervalSeconds > 0 runs the rotation hook every N seconds to drop or add legs,
+	// from RouteSpec.RotationIntervalSeconds.
 	RotationIntervalSeconds int
 }
 
@@ -506,16 +246,8 @@ func DefaultDialOptions() *DialOptions {
 	}
 }
 
-// EffectiveMinHops returns the per-direction min-hops constraint:
-// forward=true → ForwardMinHops if > 0 else MinHops; forward=false →
-// ReverseMinHops if > 0 else MinHops. Callers (the route-finder query
-// site + the local-BFS fallback) read this once per direction to
-// support bandwidth-asymmetric workloads where forward (small uplink)
-// can use direct/short paths while reverse (bulk downlink) is forced
-// onto multi-hop.
-//
-// Returns 0 when opts is nil or both per-direction + symmetric fields
-// are 0 — preserves the caller's "inherit Config.MinHops" semantic.
+// EffectiveMinHops returns the per-direction min-hops, the override or else MinHops.
+// 0 means inherit Config.MinHops.
 func (o *DialOptions) EffectiveMinHops(forward bool) int {
 	if o == nil {
 		return 0
@@ -532,24 +264,13 @@ func (o *DialOptions) EffectiveMinHops(forward bool) int {
 	return o.MinHops
 }
 
-// EffectiveMuxRoutes returns the per-direction mux-route count:
-// forward=true → ForwardMuxRoutes if > 0 else MuxRoutes; forward=false →
-// ReverseMuxRoutes if > 0 else MuxRoutes. Callers (establishMuxRoutes,
-// the dial-shape logger) read this once per direction to support
-// asymmetric mux topologies — most commonly 1 forward + N reverse
-// for download-heavy workloads.
-//
-// Returns 0 when opts is nil or all relevant fields are 0; preserves
-// the "single route" default behavior.
+// EffectiveMuxRoutes returns the per-direction route count, the override or else MuxRoutes.
+// 0 means a single route.
 func (o *DialOptions) EffectiveMuxRoutes(forward bool) int {
 	if o == nil {
 		return 0
 	}
-	// A direct-transport-only dial (--direct / EnsureDirectTransport) is a 1-hop
-	// control-plane route by definition. The adaptive policy must NOT grow a
-	// warm-standby mux over it — that re-introduces exactly the multi-hop churn
-	// --direct exists to avoid (a control forward spread across rotating 2-hop
-	// legs). Force a single route regardless of any policy-set MuxRoutes.
+	// A --direct dial is a 1-hop control route, so force a single route whatever policy says.
 	if o.EnsureDirectTransport {
 		return 1
 	}
@@ -565,11 +286,8 @@ func (o *DialOptions) EffectiveMuxRoutes(forward bool) int {
 	return o.MuxRoutes
 }
 
-// AnyMinHopsConstraint reports whether the caller has set any min-hops
-// constraint (symmetric or per-direction). Used at the direct-tp
-// downgrade site in DialRoutes: if either direction wants multi-hop,
-// the "transport-exists → drop MinHops to 1" optimization should be
-// suppressed (mirroring the existing opts.MinHops > 1 check).
+// AnyMinHopsConstraint reports whether any min-hops is set, which suppresses the downgrade
+// to 1 when a direct transport exists.
 func (o *DialOptions) AnyMinHopsConstraint() bool {
 	if o == nil {
 		return false
@@ -582,42 +300,26 @@ func (o *DialOptions) AnyMinHopsConstraint() bool {
 type Router interface {
 	io.Closer
 
-	// DialRoutes dials to a given visor of 'rPK'.
-	// 'lPort'/'rPort' specifies the local/remote ports respectively.
-	// A nil 'opts' input results in a value of '1' for all DialOptions fields.
-	// A single call to DialRoutes should perform the following:
-	// - Find routes via RouteFinder (in one call).
-	// - Setup routes via SetupNode (in one call).
-	// - Save to routing.Table and internal RouteGroup map.
-	// - Return RouteGroup if successful.
+	// DialRoutes dials rPK from lPort to rPort, finding and setting up routes and returning a
+	// RouteGroup. nil opts means all 1.
 	DialRoutes(ctx context.Context, rPK cipher.PubKey, lPort, rPort routing.Port, opts *DialOptions) (net.Conn, error)
 	PingRoute(ctx context.Context, rPK cipher.PubKey, lPort, rPort routing.Port, opts *DialOptions) (net.Conn, error)
 
-	// DialRoutesDatagram dials a faithful-UDP (#2607) route. It performs a
-	// normal DialRoutes (forcing opts.Datagram=true so the reliable route's
-	// Noise handshake also keys a DatagramRouteGroup sibling), then returns
-	// both the reliable conn (which the caller must keep alive — closing it
-	// tears down the route and the sibling) and the datagram sibling. Errors
-	// if the peer did not also register datagram intent for the port (no
-	// sibling registered).
+	// DialRoutesDatagram dials a faithful-UDP route (#2607). Keep the reliable conn open, since
+	// closing it kills the sibling. Errors without peer datagram intent.
 	DialRoutesDatagram(ctx context.Context, rPK cipher.PubKey, lPort, rPort routing.Port, opts *DialOptions) (net.Conn, *DatagramRouteGroup, error)
 
-	// RegisterDatagramPort / UnregisterDatagramPort mark a local port as
-	// faithful-UDP-capable (#2607). The accept side builds a datagram
-	// sibling only for routes whose local port is registered.
+	// RegisterDatagramPort and UnregisterDatagramPort mark a local port for faithful UDP
+	// (#2607). Only registered ports get an accept-side sibling.
 	RegisterDatagramPort(port routing.Port)
 	UnregisterDatagramPort(port routing.Port)
 
-	// AcceptDatagram blocks until an accept-side datagram sibling is
-	// available (or ctx/visor is done), returning it and the local port
-	// it targets. Drained by the forwarded_ports.udp server loop.
+	// AcceptDatagram blocks for an accept-side datagram sibling and its local port. The
+	// forwarded_ports.udp server loop drains it.
 	AcceptDatagram(ctx context.Context) (*DatagramRouteGroup, routing.Port, error)
 
-	// AcceptRoutes should block until we receive an AddRules packet from SetupNode
-	// that contains ConsumeRule(s) or ForwardRule(s).
-	// Then the following should happen:
-	// - Save to routing.Table and internal RouteGroup map.
-	// - Return the RoutingGroup.
+	// AcceptRoutes blocks for a setup node AddRules, saves the rules and returns the
+	// RoutingGroup.
 	AcceptRoutes(context.Context) (net.Conn, error)
 	SaveRoutingRules(rules ...routing.Rule) error
 	ReserveKeys(n int) ([]routing.RouteID, error)
@@ -626,17 +328,13 @@ type Router interface {
 	SetupIsTrusted(cipher.PubKey) bool
 	SetMinHop(uint16)
 
-	// EffectiveMinHops resolves a dial's min-hops constraint from the
-	// per-dial options and the visor-global setting together. Exposed
-	// because callers OUTSIDE the router take dial shortcuts that bypass
-	// route setup — appnet's direct dial above all — and cannot honor the
-	// operator's constraint without being able to ask what it is.
+	// EffectiveMinHops resolves per-dial and global min-hops, so callers bypassing route setup
+	// (appnet's direct dial) can honor it.
 	EffectiveMinHops(opts *DialOptions) uint16
 	SetExistingTPOnly(bool)
 	SetForceLocalRoutes(bool)
-	// SetDstTransportOracle wires the RSN-oracle 2-hop route path's
-	// destination-transport oracle (see rsn_oracle_routes.go). nil leaves the
-	// path inert.
+	// SetDstTransportOracle wires the destination-transport oracle for RSN-oracle 2-hop routes
+	// (rsn_oracle_routes.go). nil disables it.
 	SetDstTransportOracle(DstTransportOracle)
 	SetMuxMode(WeightMode)
 	// SetMuxFEC / GetMuxFEC mirror Config.MuxFEC at runtime; the setting is
@@ -650,90 +348,49 @@ type Router interface {
 	RoutingTableStats() routing.RoutingTableStats
 	AddMuxRouteByHops(desc routing.RouteDescriptor, fwd, rev []routing.Hop) error
 	GrowMuxRoute(desc routing.RouteDescriptor, target, minHops int) (int, error)
-	// GrowMuxFromPool grows the tunnel route group this visor dialed from
-	// localPort by up to legs additional mux legs, taking the plans from the
-	// app's STANDBY tunnels to the same exit (already ranked, first-hop
-	// transport already up) and falling back to GrowMuxRoute's route-finder
-	// path for whatever the pool cannot cover. See pool_legs.go.
+	// GrowMuxFromPool adds up to legs mux legs from the app's standby tunnels, else via
+	// GrowMuxRoute's finder (pool_legs.go).
 	GrowMuxFromPool(localPort routing.Port, legs, minHops int) (int, error)
 	RemoveMuxRouteByTransport(desc routing.RouteDescriptor, tpID uuid.UUID) error
 
-	// SetMuxDirectionForApp applies a manual unidirectional direction pin
-	// (routing.DirectionAuto / DirectionPinDefault / DirectionPinFlipped) to
-	// EVERY active directional route group tagged with the named app (a proxy
-	// session can hold several concurrent rg's). Returns how many groups the
-	// pin was applied to; errors when the app has no active directional group.
+	// SetMuxDirectionForApp pins direction on every active directional group of the app,
+	// returning the count. Errors if none.
 	SetMuxDirectionForApp(appName string, mode byte) (int, error)
 
-	// RouteGroupHops returns the stored forward route hops for the route group
-	// matching the given descriptor (or its inversion). Returns nil if no
-	// matching route group is found.
+	// RouteGroupHops returns the forward hops of the group matching desc or its inversion, or
+	// nil.
 	RouteGroupHops(desc routing.RouteDescriptor) []RouteHopInfo
 
-	// DialHook returns the configured routing-policy hook (nil
-	// if none configured). Visor wiring uses this to bridge the
-	// policy into non-router dial paths like VStreamMux's direct
-	// dial — the policy script's BeforeDial fires there too with
-	// ctx.is_direct_dial=true.
+	// DialHook returns the routing-policy hook or nil, so non-router dials like VStreamMux can
+	// use it with ctx.is_direct_dial=true.
 	DialHook() DialHook
 
-	// RouteGroupMuxInfo returns a snapshot of per-leg mux state for
-	// the rg matching desc (or its inversion). Returns false when no
-	// matching active rg is found. Used by 'cli proxy mux-info' to
-	// surface per-leg bandwidth + latency for diagnostic purposes.
+	// RouteGroupMuxInfo returns per-leg mux state for the group matching desc or its inversion,
+	// false if none.
 	RouteGroupMuxInfo(desc routing.RouteDescriptor) (MuxInfo, bool)
 
-	// RouteGroupMuxInfoForApp returns mux snapshots for every active
-	// rg whose source port maps (via AppLookup) to the named app.
-	// One app may have multiple rg's at once (e.g. each SOCKS5
-	// client connection to skysocks-client gets its own rg). Returns
-	// an empty slice if no rg's are active for the app.
+	// RouteGroupMuxInfoForApp returns mux snapshots for every active group of the named app,
+	// empty if none.
 	RouteGroupMuxInfoForApp(appName string) []MuxInfo
 
-	// RouteGroupMuxInfoAll returns mux snapshots for EVERY active
-	// route group, regardless of the app it is tagged with. Powers the
-	// whole-runtime `cli visor state` view where the per-leg mux shape
-	// of all route groups (not just one app's) is wanted at once.
+	// RouteGroupMuxInfoAll returns mux snapshots for every active route group, for
+	// `cli visor state`.
 	RouteGroupMuxInfoAll() []MuxInfo
 
-	// CloseRouteGroupsForApp closes and de-registers every route group
-	// tagged with appName — the app's own tunnels plus the sibling groups
-	// a multi-tunnel dial (--tunnels N) created alongside them. Returns
-	// the number of groups closed. Called when the app stops, so a group
-	// the app will never read from again does not keep refreshing its
-	// rules by keep-alive and does not show up in `proxy mux info` (or
-	// the --route reconcile count) for a stopped app.
+	// CloseRouteGroupsForApp closes all of an app's groups when it stops, so they are not kept
+	// alive, and returns the count.
 	CloseRouteGroupsForApp(appName string) int
 
-	// MuxEvents returns the bounded history of route-group and mux-leg
-	// changes — each add, removal, park, re-home and group close with the
-	// reason the code gave and who initiated it. This is where to look when
-	// a leg that was in `proxy mux info` is gone: the visor log ring holds
-	// minutes, this holds the events.
+	// MuxEvents returns the bounded history of group and leg changes with reasons. It outlasts
+	// the visor log ring.
 	MuxEvents() []MuxEvent
 
-	// MuxCounters returns the whole-router cumulative counters (tunnel
-	// promotions, leg re-homes sent/received/acked/failed, forward fan-out
-	// engage/release) that the bounded MuxEvents ring above does not retain
-	// once it wraps.
+	// MuxCounters returns router-wide cumulative counters, which survive the MuxEvents ring
+	// wrapping.
 	MuxCounters() MuxCounters
 
-	// NoteTunnelEvent records an event the APP that holds a tunnel decided —
-	// a standby tunnel promoted into the active set, an active one parked, a
-	// dead one retired — on the route group dialed from localPort, and
-	// updates that group's TunnelRole when role is non-empty.
-	//
-	// It exists because the two halves of the answer live in different
-	// processes. Only the app knows which of its tunnels carries streams;
-	// only the router knows which transport and route the tunnel leaves over,
-	// and only the router owns the event ring `visor state --select diag`
-	// reads. The app names the tunnel by the local port it dialed from — the
-	// one identifier it is handed at dial time (DialResp.LocalPort) — and the
-	// router fills in the rest.
-	//
-	// Reports whether a route group with that local port was found. Both
-	// sides of the descriptor are tried, so it works for a group keyed by
-	// either the dialing or the mirrored descriptor.
+	// NoteTunnelEvent records an app's tunnel decision on the group dialed from localPort,
+	// setting TunnelRole if role is set. False if not found.
 	NoteTunnelEvent(localPort routing.Port, event, reason, role string) bool
 
 	// Routing table related methods
@@ -744,9 +401,8 @@ type Router interface {
 	DelRules([]routing.RouteID)
 }
 
-// Router implements visor.PacketRouter. It manages routing table by
-// communicating with setup nodes, forward packets according to local
-// rules and manages route groups for apps.
+// router implements visor.PacketRouter, managing the routing table via setup nodes,
+// forwarding packets and managing route groups.
 type router struct {
 	mx               sync.Mutex
 	setupNodesMx     sync.Mutex // guards conf.SetupNodes, whose order dials change
@@ -784,17 +440,12 @@ type router struct {
 	routeSetupHookMu sync.Mutex
 	routeSetupHooks  []RouteSetupHook // see RouteSetupHook description
 	existingTpOnly   atomic.Bool      // when true, don't create new transports for routing
-	// sameLANPeersFn overrides where the same-LAN peer set comes from. nil in
-	// production — sameLANExcludedPKs then asks the transport manager
-	// (Manager.SameLANPeers, the #4253 check). Present so the LAN-neighbor
-	// refusal can be exercised without standing up real transports.
+	// sameLANPeersFn overrides the same-LAN peer source for tests. nil uses
+	// Manager.SameLANPeers (#4253).
 	sameLANPeersFn   func() []cipher.PubKey
 	forceLocalRoutes atomic.Bool // when true, skip route finder and use local route calculation
-	// responderBulkSpread, when true (the default), puts a mux-enabled
-	// responder route group into the capacity bulk-spread distribution so the
-	// download it serves aggregates bandwidth across its legs instead of
-	// piling onto the single fastest leg (the auto/latency-weighted default).
-	// See router_serve.go. Runtime-settable via SetResponderBulkSpread.
+	// responderBulkSpread (default true) spreads a mux responder's downloads by capacity
+	// (router_serve.go), set via SetResponderBulkSpread.
 	responderBulkSpread atomic.Bool
 	// protects conf.MinHops, which SetMinHop changes at runtime while dials
 	// are reading it — see SetMinHop / MinHops.
@@ -807,10 +458,8 @@ type router struct {
 	deadRoutes        *deadRouteCache   // short-TTL exclusion of whole routes that died young without carrying payload (see dead_route_cache.go)
 	warmRoutes        *warmRoutePool    // visor-level shared cache of disjoint aux-leg PLANS to an exit, shared across route groups (see warm_route_pool.go / docs/design/shared-warm-route-pool.md)
 	oraclePlans       *oraclePlanCache  // singleflight + claim ledger over the RSN-oracle candidate sets, so N concurrent dials to one exit make ONE query and take N DISTINCT intermediates (see oracle_plan_cache.go)
-	// dstTpOracle fetches a destination visor's OWN transport list
-	// authoritatively from the destination (via an RSN-signed transport-query),
-	// for the RSN-oracle 2-hop route path (rsn_oracle_routes.go). nil by default
-	// → the oracle path is inert. Set via SetDstTransportOracle.
+	// dstTpOracle fetches the destination's own transports via an RSN-signed query
+	// (rsn_oracle_routes.go). nil disables it.
 	dstTpOracle   DstTransportOracle
 	dstTpOracleMu sync.Mutex
 
@@ -820,24 +469,14 @@ type router struct {
 	tpListMu      sync.Mutex
 }
 
-// DstTransportOracle fetches a destination visor's OWN transport list
-// authoritatively from the destination. It is the router-facing seam for the
-// RSN-oracle 2-hop route path: the router calls DstTransports(src, dst) and
-// computes the 2-hop route locally from the result. The visor implements it
-// (typically via fetchDstTransportsViaOracle / NewDmsgRSNOracle) since it owns
-// the RSN RPC connection and the S->D delivery transport; the router stays
-// decoupled from both. Declared here (unbuilt-tagged) so the Router interface
-// referencing it compiles on every target.
+// DstTransportOracle fetches a destination's own transport list, for RSN-oracle 2-hop
+// routes. The visor implements it. Declared untagged so Router compiles.
 type DstTransportOracle interface {
 	DstTransports(ctx context.Context, src, dst cipher.PubKey) ([]*transport.Entry, error)
 }
 
-// SetDstTransportOracle installs the oracle that fetches a destination's own
-// transport list, enabling the RSN-oracle 2-hop route path. Until this is
-// called the path stays inert (fetchBestRoutes falls through to its existing
-// route-finder / TPD behavior). The visor implements the oracle by
-// asking the RSN to sign a transport-query and delivering it to the destination
-// (fetchDstTransportsViaOracle is the reference building block).
+// SetDstTransportOracle installs the destination transport oracle. Until then
+// fetchBestRoutes uses route-finder and TPD only.
 func (r *router) SetDstTransportOracle(o DstTransportOracle) {
 	r.dstTpOracleMu.Lock()
 	r.dstTpOracle = o
@@ -851,12 +490,8 @@ func (r *router) dstTransportOracle() DstTransportOracle {
 	return r.dstTpOracle
 }
 
-// scopedLog returns a logger augmented with app_name=<n> when the
-// configured AppLookup resolves lPort to an app, otherwise the
-// router's bare logger. Callers use the returned logger for
-// rg-scoped entries so 'cli proxy start --verbose' can filter on
-// the field. Cheap on the no-lookup path (returns the bare logger
-// directly).
+// scopedLog returns a logger tagged with app_name if AppLookup resolves lPort, else the bare
+// logger.
 func (r *router) scopedLog(lPort routing.Port) *logging.Logger {
 	if r.conf == nil || r.conf.AppLookup == nil {
 		return r.logger
@@ -868,12 +503,8 @@ func (r *router) scopedLog(lPort routing.Port) *logging.Logger {
 	return r.logger.WithAppName(name)
 }
 
-// scopedLogForOpts returns a logger augmented with app_name=<n> when
-// opts carries an AppName (set via the appnet.WithAppName context
-// path), falling back to the port-based scopedLog. Used in DialRoutes
-// where the lPort is an ephemeral port that doesn't resolve via
-// AppLookup, but the caller has already threaded the canonical name
-// through DialOptions.
+// scopedLogForOpts tags with opts.AppName, else falls back to scopedLog. DialRoutes' lPort
+// is ephemeral and does not resolve.
 func (r *router) scopedLogForOpts(opts *DialOptions, lPort routing.Port) *logging.Logger {
 	if opts != nil && opts.AppName != "" {
 		return r.logger.WithAppName(opts.AppName)
@@ -934,9 +565,7 @@ func New(dmsgC *dmsg.Client, config *Config, routeSetupHooks []RouteSetupHook) (
 		oraclePlans:     newOraclePlanCache(),
 	}
 	r.muxFEC.Store(config.MuxFEC)
-	// Default a mux responder to capacity bulk-spread for the downloads it
-	// serves (see router_serve.go); operators can disable via
-	// SetResponderBulkSpread(false).
+	// Mux responders default to capacity bulk-spread for downloads (router_serve.go).
 	r.responderBulkSpread.Store(true)
 
 	// A transport that closes takes its legs with it, at the close rather than
@@ -988,7 +617,6 @@ func (o *DialOptions) note(format string, args ...any) {
 	o.dialNotes = append(o.dialNotes, fmt.Sprintf(format, args...))
 }
 
-// SetTransitPaused refuses (true) or allows again (false) acting as an
-// intermediate hop on another visor's route, on top of Config.NoTransit.
-// Routes that start or end here are not affected.
+// SetTransitPaused refuses or allows acting as an intermediate hop, on top of
+// Config.NoTransit.
 func (r *router) SetTransitPaused(p bool) { r.transitPaused.Store(p) }

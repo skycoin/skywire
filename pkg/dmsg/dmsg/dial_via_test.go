@@ -12,10 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestDialStreamVia_PinIsBindingWithoutARelay: a client that holds its own
-// server sessions asked for a specific rendezvous server. Nothing here knows
-// better than the caller, so an unresolvable pin must surface as the pin
-// failing — not quietly become an ordinary dial through some other server.
+// TestDialStreamVia_PinIsBindingWithoutARelay checks that an unresolvable pin fails instead
+// of dialing through another server.
 func TestDialStreamVia_PinIsBindingWithoutARelay(t *testing.T) {
 	c, _ := newLocalRelayTestClient(t, "pin-no-relay", false, 0)
 	defer c.Close() //nolint:errcheck
@@ -32,16 +30,8 @@ func TestDialStreamVia_PinIsBindingWithoutARelay(t *testing.T) {
 	require.Contains(t, err.Error(), pinned.String())
 }
 
-// TestDialStreamVia_RelayAttachedFallsThroughToTheRelay is the guest-404
-// regression. An attached client's discovery is empty by construction, so
-// EnsureAndObtainSession on the pinned server can only ever fail the entry
-// lookup — which made every pinned-rendezvous hostname
-// (<server-pk>.<dest-pk>.dmsg) unusable from a process attached to its visor,
-// including the survey resolving proxy.
-//
-// The pin says where the destination can be found; the relay already knows,
-// and reaches it. So the dial must succeed through the relay rather than fail
-// on a session the guest was never going to hold.
+// TestDialStreamVia_RelayAttachedFallsThroughToTheRelay checks that an attached client, with
+// empty discovery, still reaches a pinned destination via its relay.
 func TestDialStreamVia_RelayAttachedFallsThroughToTheRelay(t *testing.T) {
 	sock := shortSocketPath(t)
 	lis, err := net.Listen("unix", sock)

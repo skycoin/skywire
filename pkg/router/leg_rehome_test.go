@@ -1,8 +1,6 @@
 // Package router pkg/router/leg_rehome_test.go c2-net-routing
 //
-// Unit coverage for the two things a re-home does on its own: the rule rewrite
-// (same key route ID, new descriptor — the chain keeps every reserved ID it
-// holds at every hop) and the refusals that must leave both groups untouched.
+// Unit tests for the re-home rule rewrite and for refusals that leave both groups untouched.
 package router
 
 import (
@@ -17,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestRehomeConsumeRuleKeepsItsRouteID is the crux of leg re-home: the chain's
-// inbound route ID is what every hop's intermediary rule points at, so the
-// rewrite must change the DESCRIPTOR and nothing else.
+// TestRehomeConsumeRuleKeepsItsRouteID checks only the descriptor changes, since every hop
+// points at the inbound route ID.
 func TestRehomeConsumeRuleKeepsItsRouteID(t *testing.T) {
 	dst, src, _, _, _ := endpointsForTest(t)
 	old := routing.ConsumeRule(3*time.Minute, 4242, src, dst, 1, 2)
@@ -70,9 +67,8 @@ func TestRehomeNonceIsUnique(t *testing.T) {
 	}
 }
 
-// TestRehomeRefusedWhenPeerLacksTheBit is the fallback contract: without a
-// negotiated CapLegRehome the caller gets ErrRehomeUnsupported and can branch
-// to the dial-based pool-sourced leg instead.
+// TestRehomeRefusedWhenPeerLacksTheBit checks that without CapLegRehome the caller gets
+// ErrRehomeUnsupported.
 func TestRehomeRefusedWhenPeerLacksTheBit(t *testing.T) {
 	dst, src, _, _, _ := endpointsForTest(t)
 	g := newRehomeTestGroup(t, src, dst, 1, 2, true)

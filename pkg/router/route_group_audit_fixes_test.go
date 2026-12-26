@@ -12,10 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// makeRawClosePacket builds a ClosePacket with an arbitrary (possibly empty)
-// payload, bypassing routing.MakeClosePacket which always appends a code byte.
-// A remote peer fully controls the on-wire payload length, so this models the
-// hostile/corrupted input.
+// makeRawClosePacket builds a ClosePacket with any payload, even empty, as a hostile peer
+// can, which routing.MakeClosePacket cannot since it always appends a code byte.
 func makeRawClosePacket(id routing.RouteID, payload []byte) routing.Packet {
 	p := make(routing.Packet, routing.PacketHeaderSize+len(payload))
 	p[routing.PacketTypeOffset] = byte(routing.ClosePacket)
@@ -25,10 +23,8 @@ func makeRawClosePacket(id routing.RouteID, payload []byte) routing.Packet {
 	return p
 }
 
-// TestHandlePacket_EmptyClosePayload_NoPanic is a regression test: a peer can
-// send a ClosePacket with a zero-length payload; indexing Payload()[0] blindly
-// panicked the router read loop (no recover) and took down all routing. The
-// handler must now return an error instead.
+// TestHandlePacket_EmptyClosePayload_NoPanic checks an empty ClosePacket payload returns an
+// error. It used to panic the router read loop and take down all routing.
 func TestHandlePacket_EmptyClosePayload_NoPanic(t *testing.T) {
 	rg := createRouteGroup(DefaultRouteGroupConfig())
 
@@ -42,10 +38,8 @@ func TestHandlePacket_EmptyClosePayload_NoPanic(t *testing.T) {
 	require.ErrorIs(t, err, errMalformedClosePacket)
 }
 
-// TestClose_ConcurrentRemoteClosed_NoPanic is a regression test for the
-// double-close panic: when the remote already closed, two concurrent Close()
-// callers could both pass the isClosed() gate and both close(rg.closed) ->
-// "close of closed channel". closedOnce must serialize it.
+// TestClose_ConcurrentRemoteClosed_NoPanic checks that two concurrent Close() calls after a
+// remote close do not both close rg.closed and panic. closedOnce must serialize it.
 func TestClose_ConcurrentRemoteClosed_NoPanic(t *testing.T) {
 	rg := createRouteGroup(DefaultRouteGroupConfig())
 	rg.setRemoteClosed() // make the isRemoteClosed() early-return path fire
@@ -67,9 +61,8 @@ func TestClose_ConcurrentRemoteClosed_NoPanic(t *testing.T) {
 	assert.True(t, rg.isClosed(), "rg.closed must be closed after Close()")
 }
 
-// TestClose_DeletesReverseRules is a regression test: close() previously deleted
-// only forward rules, leaking the reverse/consume rules until the keep-alive GC
-// reaped them. Both must be removed from the routing table on Close().
+// TestClose_DeletesReverseRules checks that Close() removes the reverse/consume rules too,
+// not only forward rules, or they leak until the keep-alive GC reaps them.
 func TestClose_DeletesReverseRules(t *testing.T) {
 	rg, _ := createTestRouteGroupWithBlockingTransport(t) // sets matching fwd+tps
 

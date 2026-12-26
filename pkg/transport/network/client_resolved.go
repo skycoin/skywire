@@ -1,11 +1,7 @@
 // Package network pkg/transport/network/client_resolved.go c2-net-transport
 //
-// The address-resolver-backed carrier machinery (stcpr/sudph/quic), split out of
-// client.go behind //go:build !tinygo. It imports pkg/.../addrresolver (net/http
-// + packetfilter → quic-go) and operates raw UDP/TCP — none of which fit the
-// TinyGo/browser target, where only dmsg (and stcp, AR-free) carriers exist. The
-// TinyGo build gets makeResolvedClient as an unsupported-error stub in
-// client_tinygo.go.
+// Address resolver carriers (stcpr, sudph, quic), !tinygo only. TinyGo gets a
+// makeResolvedClient stub in client_tinygo.go.
 package network
 
 import (
@@ -21,17 +17,12 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// makeResolvedClient builds an address-resolver-backed carrier (STCPR/SUDPH/QUIC).
-// ClientFactory.ARClient is typed `any` to keep addrresolver out of the TinyGo
-// graph (see client.go); the type-assert here recovers the concrete client on
-// native. A nil AR yields a client whose dials fail at resolve time — fine,
-// because a dmsg-only deployment never asks for these carriers.
+// makeResolvedClient builds an STCPR, SUDPH or QUIC carrier. A nil AR makes dials fail at
+// resolve time, which dmsg-only deployments never reach.
 func (f *ClientFactory) makeResolvedClient(netType types.Type, generic *genericClient, port int) (Client, error) {
 	ar, _ := f.ARClient.(addrresolver.APIClient)
 	resolved := &resolvedClient{genericClient: generic, ar: ar}
-	// Unified transport port: a type rides the master socket only when its
-	// per-type port (the `port` arg) is 0; a non-zero per-type port breaks it out
-	// onto its own socket (see sharedUDPConnFor / stcprSharedListenerFor).
+	// A type rides the unified port only when its per-type port is 0.
 	switch netType {
 	case types.STCPR:
 		c := newStcpr(resolved, port)
@@ -67,9 +58,8 @@ func (f *ClientFactory) makeResolvedClient(netType types.Type, generic *genericC
 	return nil, fmt.Errorf("cannot initiate client, type %s not supported", netType)
 }
 
-// resolvedClient is a wrapper around genericClient,
-// for the types of transports that use address resolver service
-// to resolve addresses of remote visors
+// resolvedClient wraps genericClient for transport types that use AR to find remote
+// addresses.
 type resolvedClient struct {
 	*genericClient
 	ar addrresolver.APIClient
@@ -77,9 +67,7 @@ type resolvedClient struct {
 
 type dialFunc func(ctx context.Context, addr string) (net.Conn, error)
 
-// dialVisor uses address resovler to obtain network address of the target visor
-// and dials that visor address(es)
-// dial process is specific to transport type and is provided by the client
+// dialVisor gets the target's address from AR and dials it with the type-specific dial.
 func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial dialFunc) (net.Conn, error) {
 	visorData, err := c.ar.Resolve(ctx, string(c.netType), rPK)
 	if err != nil {
@@ -144,18 +132,8 @@ func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial 
 		}
 	}
 
-	// Happy Eyeballs (#1525 Phase 3): when AR has both a v6 and v4
-	// public address for the peer, try v6 first; fall back to v4 on
-	// any v6 failure (refused, timeout, unreachable). Sequential —
-	// no parallel race, no double-noise-handshake risk. The v6 attempt
-	// gets a bounded window (v6HeadStart) so a black-holed v6 route
-	// doesn't extend the overall dial materially beyond the v4 path's
-	// own connect time.
-	//
-	// Backward-compat: v6-only and v4-only peers are dispatched
-	// directly (no head-start cost). The pre-#1525 single-stack
-	// behavior — "RemoteAddrV6 is empty" — falls through the
-	// addrV6 == "" branch and dials RemoteAddr exactly like before.
+	// Try v6 first within v6HeadStart, then v4, sequentially to avoid a double noise handshake.
+	// Single-stack peers are dialed directly (#1525).
 	addrV4 := canonicalAddr(visorData.RemoteAddr, visorData.Port)
 	addrV6 := canonicalAddr(visorData.RemoteAddrV6, visorData.Port)
 	switch {
@@ -177,10 +155,7 @@ func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial 
 	}
 }
 
-// v6HeadStart bounds the v6 attempt in happyEyeballsDial. Modeled
-// on RFC 8305's 250ms head-start, widened to 1s to give a slow but
-// reachable v6 route a fair chance before falling back to v4. A
-// black-holed v6 route still bounds the extra latency to this much.
+// v6HeadStart bounds the v6 attempt, RFC 8305's 250ms widened to 1s for slow v6 routes.
 const v6HeadStart = time.Second
 
 // For sudph an attempt includes the hole punch and the handshake, so it gets
@@ -198,11 +173,8 @@ func (c *resolvedClient) withAttemptTimeout(ctx context.Context, timeout time.Du
 	return context.WithTimeout(ctx, timeout)
 }
 
-// happyEyeballsDial tries v6 first with a v6HeadStart-bounded sub-ctx,
-// falls back to v4 on any v6 failure. Sequential by design: one
-// socket + one noise handshake in flight at a time. Caller-supplied
-// ctx still bounds the overall dial; the v6 sub-ctx only narrows the
-// v6 attempt's deadline within ctx's window.
+// happyEyeballsDial tries v6 within window, then v4, one socket at a time. ctx still bounds
+// the whole dial.
 func happyEyeballsDial(ctx context.Context, addrV6, addrV4 string, window time.Duration, dial dialFunc, log *logging.Logger) (net.Conn, error) {
 	v6Ctx, cancel := context.WithTimeout(ctx, window)
 	conn, v6Err := dial(v6Ctx, addrV6)

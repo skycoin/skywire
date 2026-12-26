@@ -8,14 +8,8 @@ import (
 	"testing"
 )
 
-// TestLocalRelay_RoundTrip verifies the visor-wide local_relay block survives
-// Unmarshal → Marshal in the single-object shape and is omitted when unset.
-//
-// It is not a formality: DmsgConfig has a HAND-WRITTEN codec (spec_native.go),
-// and a `json` tag on the struct field alone buys nothing — a field the codec
-// does not name is dropped silently on read AND on write, which for an opt-in
-// security-relevant acceptor would read to the operator as "the feature does
-// not work" with nothing in the logs.
+// TestLocalRelay_RoundTrip checks local_relay survives the hand-written codec, which
+// silently drops fields it does not name.
 func TestLocalRelay_RoundTrip(t *testing.T) {
 	const raw = `{"discovery":"http://disc.example","local_relay":{"enabled":true,"socket":"/run/skywire/relay.sock","socket_mode":"0660","allowed_keys":["024ec47420176680816e0406250e7156465e4531f5b26057c9f6297bb0303558c7"]}}`
 
@@ -61,15 +55,8 @@ func TestLocalRelay_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestLocalRelayEnabledDefaultsOn pins the tri-state the *bool exists for.
-//
-// The acceptor used to be off unless switched on, and the switch defended
-// nothing: the socket is 0600 owned by the visor's user, and so is the config
-// holding its secret key, so anyone who can open the socket can already take
-// the key. What it did cost was a config edit and a restart on every host that
-// wanted to run a keyed service against its visor. An operator who genuinely
-// wants it off must still be able to say so, hence "unset" and "false" cannot
-// be the same value.
+// TestLocalRelayEnabledDefaultsOn checks that unset means on while an explicit false still
+// turns the relay off.
 func TestLocalRelayEnabledDefaultsOn(t *testing.T) {
 	enabled := func(c *DmsgLocalRelayConfig) bool {
 		// The visor's gate, verbatim (initLocalDmsgRelay).
@@ -93,9 +80,7 @@ func TestLocalRelayEnabledDefaultsOn(t *testing.T) {
 		})
 	}
 
-	// An explicit false must survive a JSON round trip — omitempty on a *bool
-	// omits nil, not false, and losing it would silently re-enable a relay an
-	// operator turned off.
+	// An explicit false must survive JSON, or a relay the operator turned off is re-enabled.
 	var c DmsgConfig
 	if err := json.Unmarshal([]byte(`{"local_relay":{"enabled":false}}`), &c); err != nil {
 		t.Fatalf("unmarshal: %v", err)

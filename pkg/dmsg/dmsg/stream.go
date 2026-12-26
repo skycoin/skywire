@@ -18,13 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Stream represents a dmsg connection between two dmsg clients.
-//
-// Exactly one of yStr / sStr / qStr is non-nil — the underlying mux stream that
-// carries this dmsg stream (yamux, smux, or a native QUIC stream for #2607
-// dmsg-over-QUIC). The end-to-end client↔client Noise (ns/nsConn) rides on top
-// of whichever it is, so client↔client confidentiality through the relay is
-// identical across transports.
+// Stream is a dmsg connection between two clients, over exactly one of yStr, sStr or qStr,
+// with end-to-end Noise on top.
 type Stream struct {
 	readIdleMx    sync.Mutex
 	readIdleUntil time.Time // zero once the application has set a deadline
@@ -48,9 +43,7 @@ type Stream struct {
 	census atomic.Pointer[censusEntry]
 }
 
-// muxStreamConn is the minimal interface the dmsg stream protocol needs from
-// the underlying mux stream — satisfied by *yamux.Stream, *smux.Stream, and
-// *quic.Stream alike.
+// muxStreamConn is what the stream protocol needs from a yamux, smux or QUIC stream.
 type muxStreamConn interface {
 	io.Reader
 	io.Writer
@@ -181,11 +174,8 @@ func (s *Stream) writeRequest(rAddr Addr) (req StreamRequest, err error) {
 	return req, err
 }
 
-// writeIPRequestWithGeo opens an IP-info stream request to the
-// destination dmsg-server. When geo is true, the request also asks
-// the server to populate the response's geo fields (the lookup runs
-// against the server's embedded MaxMind DB; older servers without
-// the hook return empty geo and the caller falls back locally).
+// writeIPRequestWithGeo opens an IP-info request, asking for geo if set. Older servers
+// return none.
 func (s *Stream) writeIPRequestWithGeo(rAddr Addr, geo bool) (req StreamRequest, err error) {
 	// Reserve stream in porter.
 	var lPort uint16
@@ -318,12 +308,8 @@ func (s *Stream) readResponse(req StreamRequest) error {
 	return s.ns.ProcessHandshakeMessage(resp.NoiseMsg)
 }
 
-// readIPGeoResponse reads the StreamResponse from an IP-info stream
-// request. The IP field is always populated on success; the geo
-// fields are populated only when the request had GeoInfo=true and
-// the server has a geo lookup hook configured. Older servers leave
-// the geo fields zero — callers must be prepared to fall back to a
-// local lookup.
+// readIPGeoResponse reads the IP-info response. Geo is zero from older servers, so fall back
+// to a local lookup.
 func (s *Stream) readIPGeoResponse(req StreamRequest) (StreamResponse, error) {
 	obj, err := s.ses.readObject(s.muxStream())
 	if err != nil {
@@ -353,9 +339,7 @@ func (s *Stream) prepareFields(init bool, lAddr, rAddr Addr) error {
 	s.lAddr = lAddr
 	s.rAddr = rAddr
 	s.ns = ns
-	// The end-to-end client↔client Noise wraps whichever mux stream carries
-	// this dmsg stream (yamux/smux/QUIC) — identical across transports, so the
-	// relay never sees client↔client plaintext regardless of dmsg-over-QUIC.
+	// End-to-end Noise wraps any mux stream, so a relay never sees plaintext.
 	s.nsConn = noise.NewReadWriter(s.muxStream(), s.ns)
 	censusTrack(s, init)
 	if init {
@@ -387,12 +371,8 @@ func (s *Stream) RawRemoteAddr() Addr {
 	return s.rAddr
 }
 
-// RemotePK returns the public key of the client at the other end.
-//
-// Established by the end-to-end client<->client Noise handshake, not asserted
-// by the peer, so a caller may use it to authenticate one. appnet's directConn
-// offers the same method, which lets a transport-agnostic consumer ask either
-// carrier who it is talking to.
+// RemotePK returns the peer's PK, proven by the end-to-end Noise handshake, so it can
+// authenticate.
 func (s *Stream) RemotePK() cipher.PubKey {
 	return s.rAddr.PK
 }
@@ -420,23 +400,8 @@ func (s *Stream) StreamID() uint32 {
 	}
 }
 
-// Read implements io.Reader.
-// It refreshes the idle timeout on each successful read so that active
-// streams are never killed, while stale streams stuck in waitRead with
-// no incoming data will time out and release their ephemeral port.
-//
-// On a terminal read error (EOF, remote close, deadline exceeded), we
-// call s.close (the porter freer) to release the ephemeral port
-// immediately, without waiting for the caller to call Close(). This is
-// necessary because rpc.Client.input() does not call codec.Close() when
-// the remote side closes the stream — it just marks the client as
-// shutdown — so the port would otherwise leak until the owning session
-// dies (which may be hours or days on a long-lived visor). Auto-releasing
-// on read error is safe because a dmsg stream is single-use: once Read
-// fails, the stream is dead and the caller must either close it or
-// discard it. Releasing the port is idempotent (sync.Once in makePortFreer),
-// and we keep the underlying yamux stream intact for the caller's Close()
-// to handle.
+// Read refreshes the idle timeout. A terminal error releases the ephemeral port at once,
+// since rpc.Client does not call Close.
 func (s *Stream) Read(b []byte) (int, error) {
 	n, err := s.nsConn.Read(b)
 	if n > 0 && s.traffic != nil {
@@ -445,10 +410,7 @@ func (s *Stream) Read(b []byte) (int, error) {
 	if n > 0 {
 		// Reset the read deadline on successful read to keep the stream alive.
 		s.readIdleArm(StreamIdleTimeout) //nolint:errcheck,gosec
-		// These bytes reached us through the session's dmsg server, which is
-		// the one fact its liveness ping goes looking for. Recording it here
-		// is what stops the ping reaper closing a session that is carrying a
-		// call. See SessionCommon.ReadSince.
+		// Record the read, so the ping reaper does not close a session carrying a call.
 		if s.ses != nil {
 			s.ses.markRead()
 		}
@@ -466,10 +428,7 @@ func (s *Stream) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Write implements io.Writer.
-// Like Read, a terminal write error means the stream is dead, so we
-// release the porter reservation immediately to prevent a leak when
-// the caller doesn't follow up with Close().
+// Write releases the porter reservation on a terminal error, in case Close never comes.
 func (s *Stream) Write(b []byte) (int, error) {
 	n, err := s.nsConn.Write(b)
 	if n > 0 && s.traffic != nil {

@@ -2,10 +2,8 @@ package preset
 
 import "testing"
 
-// TestAdaptTargetHonorsFloorLive verifies the floor is applied on every tick, not
-// only when idle: a runtime-raised steady width (SetAdaptRevActive / proxy mux
-// width) must pull an under-floor active set up EVEN under load, so a download can
-// never be stranded on a single over-subscribed leg.
+// TestAdaptTargetHonorsFloorLive checks a raised floor pulls up the active set on every
+// tick, even under load.
 func TestAdaptTargetHonorsFloorLive(t *testing.T) {
 	saved := AdaptRevActive()
 	defer SetAdaptRevActive(saved)

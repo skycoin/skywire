@@ -12,9 +12,8 @@ import (
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// A client counting its traffic reports, per listening port, the streams it
-// accepted and the bytes they carried each way. Ports it does not count, and
-// streams it dials, stay out.
+// A counting client reports accepted streams and bytes per listening port. Uncounted ports
+// and dialed streams are excluded.
 func TestCountTraffic(t *testing.T) {
 	env := NewEnv(t, 30*time.Second)
 	require.NoError(t, env.Startup(0, 1, 2, &dmsg.Config{MinSessions: 1}))

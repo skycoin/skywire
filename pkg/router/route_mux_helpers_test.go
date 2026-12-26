@@ -1,11 +1,6 @@
 // Package router pkg/router/route_mux_helpers_test.go c2-net-routing
 //
-// Unit coverage for the routeMux per-leg accounting and SACK/reorder
-// glue helpers (recordRecv/recordSent, snapshotLegs, gapAge,
-// shouldSendSACK, processSACK, generateSACK, getRetxPayload,
-// heldRetxSeqs, wrapPayload, deliverData). These are exercised directly
-// on a bare newRouteMux — no transports or network — so they are fast
-// and deterministic.
+// Tests for routeMux per-leg accounting and SACK/reorder helpers on a bare newRouteMux.
 package router
 
 import (
@@ -25,9 +20,8 @@ func newBareMux(sack bool) *routeMux {
 	return newRouteMux(logging.MustGetLogger("mux_helpers_test"), sack)
 }
 
-// TestMuxRecordCountersAndSnapshot exercises recordSent/recordRecv/
-// recordRetransmit accumulation and the snapshotLegs read path, plus the
-// bounds-checked out-of-range and negative-index defensive branches.
+// TestMuxRecordCountersAndSnapshot checks record counters and snapshotLegs, including
+// out-of-range and negative indexes.
 func TestMuxRecordCountersAndSnapshot(t *testing.T) {
 	m := newBareMux(false)
 	m.growLegs(2)
@@ -70,17 +64,8 @@ func TestMuxRecordCountersAndSnapshot(t *testing.T) {
 	assert.EqualValues(t, 0, snap[1].Retransmits)
 }
 
-// TestMuxGapAge proves a frontier gap opens on an out-of-order deliverData and
-// closes once it is filled.
-//
-// It asserts the gap is OPEN via reorderPending rather than via a positive
-// gapAge. gapAge is time.Since(gapSince) with gapSince set microseconds earlier
-// in the same call, so requiring it to exceed zero requires the clock to tick
-// between two adjacent statements — true on Linux, routinely false on Windows,
-// whose timer granularity is coarse ("0s is not greater than 0s"). Nothing in
-// production wants a positive age here: every caller compares gapAge against a
-// threshold (legDataStallGapAgeDefault, holGapThreshold), where a brand-new gap reading
-// 0 is correct and must not trip a stall.
+// TestMuxGapAge checks a gap opens and closes, using reorderPending, since gapAge can read
+// 0 on Windows's coarse clock.
 func TestMuxGapAge(t *testing.T) {
 	m := newBareMux(true)
 
@@ -109,9 +94,8 @@ func TestMuxGapAgeNilBuf(t *testing.T) {
 	require.Zero(t, m.gapAge())
 }
 
-// TestMuxShouldSendSACK verifies the rate-limit: the first call wins, an
-// immediate second call is throttled, and a call after the min interval wins
-// again.
+// TestMuxShouldSendSACK checks the rate limit: first wins, immediate second is throttled,
+// and it wins again after the interval.
 func TestMuxShouldSendSACK(t *testing.T) {
 	m := newBareMux(true)
 

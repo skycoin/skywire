@@ -1,24 +1,7 @@
 // Package network pkg/transport/network/client_unified_quic.go c2-net-transport
 //
-// sharedQUICMux multiplexes several QUIC-based application protocols onto ONE
-// quic.Transport over the unified transport_port UDP socket, so a visor accepts
-// skywire-QUIC ("squicr", ALPN skywire-quic-1) AND WebTransport ("swtr", ALPN
-// "h3") on a SINGLE forwardable UDP port instead of one socket each. Without
-// this, WebTransport bound its own ephemeral UDP port — reachable on a bare
-// public IP but NOT through a single port-forward (the operator forwards
-// transport_port, not WT's random port), so a NAT'd-but-forwarded public visor
-// was unreachable over WT (the carrier a browser visor depends on).
-//
-// quic-go permits only one listener per packet conn, so we run ONE ListenEarly
-// whose tls.Config.GetConfigForClient picks the per-ALPN server config (its own
-// cert + client-auth policy) from the ClientHello's offered ALPNs, and ONE
-// accept loop that hands each connection to the handler registered for its
-// negotiated ALPN. squicr needs mutual TLS (RequireAnyClientCert + a PK-bound
-// cert); WT needs none (a browser can't present a client cert) — incompatible
-// in a fixed tls.Config, but fine when GetConfigForClient returns a different
-// config per ALPN. Inbound WT (QUIC) and squicr (QUIC) packets are
-// indistinguishable at the udpDemux layer (both classify as protoQUIC); the
-// ALPN split here is what lets them coexist on that one demux conn.
+// sharedQUICMux serves squicr and WebTransport on the one transport_port UDP socket, so one
+// port forward works. One listener picks the TLS config by ALPN.
 package network
 
 import (
@@ -53,19 +36,15 @@ type sharedQUICMux struct {
 	lis     *quic.EarlyListener
 	closed  bool
 
-	// wt is the one HTTP/3 WebTransport server on this socket (a *sharedWT,
-	// built on first use; see wt_native.go). The visor's WT transport and a
-	// folded dmsg server both serve on it, on their own paths, because both
-	// need the "h3" ALPN and the socket has room for one handler per ALPN.
+	// wt is the one WebTransport server on this socket, built on first use. The visor's WT and a
+	// folded dmsg server share it, as both need "h3".
 	wtOnce sync.Once
 	wt     any
 	wtErr  error
 }
 
-// newSharedQUICMux prepares a multiplexer over conn (the udpDemux protoQUIC
-// virtual conn = the master transport_port socket). The single quic.Config
-// enables BOTH datagrams and stream-reset-partial-delivery: webtransport-go
-// requires both, and they are harmless for squicr (negotiated per-connection).
+// newSharedQUICMux prepares a mux over conn, enabling datagrams and stream-reset partial
+// delivery, which webtransport-go requires.
 func newSharedQUICMux(conn net.PacketConn, log *logging.Logger) *sharedQUICMux {
 	return &sharedQUICMux{
 		tr: &quic.Transport{Conn: conn},
@@ -88,11 +67,8 @@ func newSharedQUICMux(conn net.PacketConn, log *logging.Logger) *sharedQUICMux {
 	}
 }
 
-// register wires an ALPN's server tls.Config + connection handler, starting the
-// single shared listener on the first registration. Each QUIC-based serving
-// client (squicr, WT) calls this from its serve path; order doesn't matter — a
-// connection offering an ALPN whose client hasn't registered yet is rejected by
-// getConfigForClient and the dialer retries.
+// register wires an ALPN's TLS config and handler, starting the listener on the first. An
+// unregistered ALPN is rejected and the dialer retries.
 func (m *sharedQUICMux) register(alpn string, tlsConf *tls.Config, handle func(*quic.Conn)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -121,10 +97,8 @@ func (m *sharedQUICMux) startLocked() error {
 	return nil
 }
 
-// getConfigForClient returns the server config for the first offered ALPN that
-// has a registered handler, narrowed to that single ALPN so TLS negotiates it.
-// crypto/tls (via quic-go's tls.QUICServer) invokes this with the ClientHello,
-// whose SupportedProtos carries the offered ALPNs.
+// getConfigForClient returns the config for the first offered ALPN that has a handler,
+// narrowed to that ALPN.
 func (m *sharedQUICMux) getConfigForClient(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -182,10 +156,8 @@ func (m *sharedQUICMux) Close() error {
 	return err
 }
 
-// chanListener is a net.Listener whose connections are pushed in by a
-// sharedQUICMux ALPN handler (rather than pulled from a socket), so each
-// registered QUIC protocol exposes a standard net.Listener that
-// genericClient.acceptTransports consumes unchanged.
+// chanListener is a net.Listener fed by a mux ALPN handler, so acceptTransports works
+// unchanged.
 type chanListener struct {
 	addr  net.Addr
 	conns chan net.Conn

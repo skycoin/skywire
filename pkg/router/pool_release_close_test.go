@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestPoolReleaseKeepsTransportOpen checks the release that cannot split drops
-// the leg and its rules, leaves the transport other groups may ride, and tells
-// the peer to retire the leg.
+// TestPoolReleaseKeepsTransportOpen checks a non-split release drops the leg, keeps the
+// transport and tells the peer.
 func TestPoolReleaseKeepsTransportOpen(t *testing.T) {
 	rg, mts, conns := createMuxRouteGroup(t, 3)
 	rg.muxEvents = &muxEventRing{}

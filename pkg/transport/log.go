@@ -1,10 +1,7 @@
 // Package transport pkg/transport/log.go c2-net-transport
 //
-// Per-transport bandwidth counters that the manager exposes to the rest
-// of the visor. The store is in-memory only — historical (per-day)
-// bandwidth is served from pkg/visor/stats's bbolt-backed Tracker, not
-// from this store. See pkg/visor/stats/tracker.go for the daily rollups
-// fed into the visor's CXO publisher and the /stats HTTP endpoints.
+// Per-transport bandwidth counters, in memory only. Daily history is served by the bbolt
+// Tracker in pkg/visor/stats.
 package transport
 
 import (
@@ -32,9 +29,7 @@ type LogEntry struct {
 func MakeLogEntry(ls LogStore, tpID uuid.UUID, log *logging.Logger) *LogEntry {
 	oldLogEntry, err := ls.Entry(tpID)
 	if err != nil {
-		// A miss is the normal first-touch case (the store is in-memory, so
-		// every transport starts without prior byte counters); it is not a
-		// warning. Fresh counters are created below.
+		// A miss is normal on first use, as the store is in memory, so it is not a warning.
 		log.WithField("transport", tpID.String()).Debug("no prior transport log entry; starting fresh")
 	}
 	newEntry := NewLogEntry()
@@ -65,9 +60,8 @@ func (le *LogEntry) AddSent(n uint64) {
 	atomic.AddUint64(le.SentBytes, n)
 }
 
-// Reset resets LogEntry. Uses atomic stores rather than subtracting a
-// non-atomically-read current value, which could race with a concurrent
-// AddSent/AddRecv and under/over-shoot (or wrap uint64).
+// Reset resets LogEntry with atomic stores, as subtracting could race with AddSent or AddRecv
+// and wrap.
 func (le *LogEntry) Reset() {
 	atomic.StoreUint64(le.SentBytes, 0)
 	atomic.StoreUint64(le.RecvBytes, 0)
@@ -129,12 +123,8 @@ func (le *LogEntry) GobDecode(b []byte) error {
 	return nil
 }
 
-// LogStore stores transport log entries. The only implementation is
-// the in-memory store — historical persistence is the stats Tracker's
-// job (pkg/visor/stats), not this store's. The store exists so that a
-// transport that closes and re-opens within the same visor session
-// preserves its cumulative byte counters across the gap; nothing in
-// this package persists across visor restarts.
+// LogStore stores transport log entries so a re-opened transport keeps its byte counters.
+// Nothing persists across restarts, and history is the stats Tracker's job.
 type LogStore interface {
 	Entry(id uuid.UUID) (*LogEntry, error)
 	Record(id uuid.UUID, entry *LogEntry) error

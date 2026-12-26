@@ -1,10 +1,7 @@
 // Package spec pkg/transport/network/spec/spec_test.go c2-net-transport
 //
-// STCPConfig is a pure schema type with no executable statements, so there is no
-// statement coverage to gain here. These tests guard its JSON wire format:
-// STCPConfig is embedded in visorconfig.V1, so its field names and the hex
-// encoding of PKTable keys are an on-disk config compatibility contract. The
-// tests fail loudly if a tag is renamed or the pubkey-key encoding changes.
+// Guards STCPConfig's JSON tags and PKTable key encoding, an on-disk config compatibility
+// contract through visorconfig.V1.
 package spec
 
 import (

@@ -8,10 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestNewRouteMuxDefaultsToECF locks in that every mux defaults to the ECF
-// scheduler, which only spills onto a slower leg once the fast leg is saturated
-// — so multi-leg never over-assigns a slow leg and collapses below single-leg
-// rate (the old latency-weighted default's failure mode).
+// TestNewRouteMuxDefaultsToECF checks every mux defaults to ECF, which spills to a slow leg
+// only once the fast one is saturated.
 func TestNewRouteMuxDefaultsToECF(t *testing.T) {
 	m := newRouteMux(logging.NewMasterLogger().PackageLogger("mux"), true)
 	require.Equal(t, WeightModeECF, m.tpSelector.Mode())

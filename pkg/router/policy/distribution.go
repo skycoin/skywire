@@ -1,18 +1,7 @@
 // Package policy pkg/router/policy/distribution.go c2-net-routing
-// Starlark-emitted RouteSpec.Distribution descriptor into the
-// router-domain DistributionConfig the route group's selector
-// consumes. Keeps the parser in the policy package so pkg/router
-// stays free of the grammar (it just sees a populated struct).
 //
-// Vocabulary (RFC #2882 phase 5):
-//
-//	""                          → DistributionUnset (no override)
-//	"auto"                      → DistributionAuto (latency-weighted)
-//	"round-robin" / "equal"     → DistributionRoundRobin
-//	"weighted: f1, f2, ..., fN" → DistributionWeighted with N weights
-//	"size-threshold: N"         → DistributionSizeThreshold with N bytes
-//
-// Whitespace is tolerant; case is not (descriptors are lowercase).
+// Parses the RouteSpec.Distribution descriptor (RFC #2882) into router.DistributionConfig,
+// so pkg/router stays free of the grammar. Lowercase only.
 package policy
 
 import (
@@ -23,16 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router"
 )
 
-// ParseDistribution translates the script's descriptor into a
-// router.DistributionConfig. Empty / "auto" / "round-robin" /
-// "equal" map to the existing selector modes; "weighted:..." and
-// "size-threshold:..." carry their config fields.
-//
-// Returns DistributionConfig{} (Mode=DistributionUnset) for the
-// empty string so callers can branch on Mode and skip the
-// override when no policy was set. Any other parse failure
-// returns an error — the caller (the policy Hook) treats parse
-// errors as "no override, log it" rather than failing the dial.
+// ParseDistribution converts the descriptor. Empty gives DistributionUnset, and the Hook
+// treats a parse error as no override rather than failing the dial.
 func ParseDistribution(s string) (router.DistributionConfig, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -74,9 +55,7 @@ func ParseDistribution(s string) (router.DistributionConfig, error) {
 	return router.DistributionConfig{}, fmt.Errorf("malformed distribution descriptor %q", s)
 }
 
-// splitDescriptor pulls "name" and "body" out of "name: body".
-// Accepts whitespace around the colon. Returns ok=false when
-// there's no colon.
+// splitDescriptor splits "name: body" and returns ok=false without a colon.
 func splitDescriptor(s string) (name, body string, ok bool) {
 	before, after, ok := strings.Cut(s, ":")
 	if !ok {
@@ -85,15 +64,8 @@ func splitDescriptor(s string) (name, body string, ok bool) {
 	return strings.TrimSpace(before), strings.TrimSpace(after), true
 }
 
-// parseWeighted parses a comma-separated weight list.
-//
-//	"0.5, 0.3, 0.2" → [0.5, 0.3, 0.2]
-//	"3, 1"          → [3, 1]
-//
-// Weights must be non-negative; at least one must be positive.
-// Length matching against actual leg count is the route-side
-// responsibility — the parser stays oblivious because the leg
-// count isn't known at parse time.
+// parseWeighted parses comma-separated non-negative weights, at least one positive. The
+// route side matches them to the leg count.
 func parseWeighted(body string) (router.DistributionConfig, error) {
 	parts := strings.Split(body, ",")
 	weights := make([]float64, 0, len(parts))
@@ -127,9 +99,7 @@ func parseWeighted(body string) (router.DistributionConfig, error) {
 	}, nil
 }
 
-// parseSizeThreshold parses the byte threshold. Must be positive
-// — a zero threshold would push every packet to the wide-pipe
-// leg, which is what the operator gets with mux=1 anyway.
+// parseSizeThreshold parses the byte threshold, which must be positive.
 func parseSizeThreshold(body string) (router.DistributionConfig, error) {
 	t := strings.TrimSpace(body)
 	n, err := strconv.Atoi(t)
@@ -145,10 +115,7 @@ func parseSizeThreshold(body string) (router.DistributionConfig, error) {
 	}, nil
 }
 
-// parseSticky handles the sticky family. Today only "5tuple" is
-// supported (IPv4 src/dst IP + src/dst port + protocol). Other
-// qualifiers reserved for future verbs (e.g. "sticky:flow" for
-// app-level flow ID, "sticky:hash" for raw payload-prefix hash).
+// parseSticky handles the sticky family, where only "5tuple" is supported so far.
 func parseSticky(body string) (router.DistributionConfig, error) {
 	t := strings.TrimSpace(body)
 	switch t {
@@ -161,10 +128,7 @@ func parseSticky(body string) (router.DistributionConfig, error) {
 	}
 }
 
-// parseDSCPPriority parses the IPv4 DSCP threshold. Accepts
-// decimal ("46") or hex ("0x2e") values; must be in [1, 63].
-// Common values: 46 (EF — VoIP), 18 (AF21 — interactive),
-// 10 (AF11 — bulk-prio).
+// parseDSCPPriority parses an IPv4 DSCP threshold in decimal or hex, in [1, 63].
 func parseDSCPPriority(body string) (router.DistributionConfig, error) {
 	t := strings.TrimSpace(body)
 	if t == "" {

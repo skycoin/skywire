@@ -33,53 +33,36 @@ type setupNodeDialer struct {
 	tm            *transport.Manager    // for finding relay transports (may be nil)
 	setupRPCMux   *transport.VStreamMux // virtual stream mux for RSN RPC (may be nil)
 
-	// srcCascade is the SOURCE-side cascade builder used to inject RSN-signed
-	// reserve/install cascades down this visor's own transports. nil when no
-	// transport manager is available (e.g. NewSetupNodeDialer).
+	// srcCascade injects RSN-signed cascades down this visor's own transports. It is nil
+	// without a transport manager (e.g. NewSetupNodeDialer).
 	srcCascade *CascadeBuilder
 
-	// cascadeOrigin processes the outermost (source-addressed) cascade layer
-	// locally: it reserves this visor's own route IDs / saves its own rules and
-	// relays the inner payload to the first hop. Set by the router at Serve time
-	// (the visor's CascadeHandler implements it). nil until then.
+	// cascadeOrigin handles the outermost cascade layer locally and relays the rest to the
+	// first hop. The router sets it at Serve time, nil until then.
 	cascadeOrigin cascadeOriginProcessor
 
-	// batcher collects the concurrent sibling dials a multi-route request makes
-	// to one exit (a standby-pool fill, --tunnels N, the mux leg self-heal) and
-	// sends them as ONE batched setup request when the setup node advertises
-	// CapBatchRouteSetup. See setup_batch_client.go. nil disables batching, and
-	// nil is what the embedded-RSN dialer gets: an embedded setup node is a
-	// local call, so there is no per-request round trip to coalesce.
+	// batcher sends concurrent sibling dials to one exit as one setup request. nil disables it,
+	// as for the embedded RSN, which has no round trip to save.
 	batcher *setupBatcher
 
 	// cascade counts how route setups went, per path the request took.
 	cascade cascadeCounters
 }
 
-// SetCascadeOrigin wires the visor's CascadeHandler in as the source-origin
-// processor. Called by the router at Serve time via the cascadeOriginSetter
-// interface.
+// SetCascadeOrigin wires in the visor's CascadeHandler as origin processor. The router
+// calls it at Serve time.
 func (d *setupNodeDialer) SetCascadeOrigin(p cascadeOriginProcessor) {
 	d.cascadeOrigin = p
 }
 
-// cascadeEnabled reports whether this dial should use the source-driven
-// cascade. It requires a configured source-side builder AND origin processor
-// AND that the caller has not forced the classic setup-node path for this dial
-// (see WithForceLegacyRouteSetup — DialRoutes flips it on after a
-// cascade-installed route fails its data-plane handshake, the fingerprint of a
-// destination that doesn't trust cascade route setup).
+// cascadeEnabled reports whether this dial uses source-driven cascade. It needs a builder
+// and processor and no WithForceLegacyRouteSetup.
 func (d *setupNodeDialer) cascadeEnabled(ctx context.Context) bool {
 	return d.srcCascade != nil && d.cascadeOrigin != nil && !forceLegacyRouteSetup(ctx)
 }
 
-// CascadeAckRegistry exposes the source-side cascade builder's ack registry
-// so the router's CascadeHandler can share it. ACKs for source-driven
-// cascades arrive on the visor's single registered cascade handler and must
-// be delivered to the source builder's in-flight sends. Returns nil when no
-// source-side builder is configured.
-//
-// This is consumed by the router via the cascadeSourceProvider interface.
+// CascadeAckRegistry exposes the source builder's ack registry so the router's
+// CascadeHandler can deliver ACKs to it. It is nil without a builder.
 func (d *setupNodeDialer) CascadeAckRegistry() *ackRegistry {
 	if d.srcCascade == nil {
 		return nil
@@ -92,14 +75,8 @@ func NewSetupNodeDialer() RouteGroupDialer {
 	return &setupNodeDialer{}
 }
 
-// NewSetupNodeDialerFull returns a dialer with all capabilities:
-// embedded RSN, transport relay, DMSG fallback, and source-driven cascade.
-//
-// When forceLegacy is true the source-driven cascade is left nil, so every
-// dial uses the legacy path: the setup node dials each hop directly over dmsg
-// to reserve IDs and install rules. This is the default for now (the cascade
-// has a multihop data-plane bug); operators opt back into the cascade via
-// Routing.enable_cascade_route_setup once it is fixed.
+// NewSetupNodeDialerFull returns a dialer with embedded RSN, relay, DMSG and cascade.
+// forceLegacy (the default, a cascade multihop bug) leaves cascade nil.
 func NewSetupNodeDialerFull(embedded EmbeddedSetupNode, relayCache *RSNRelayCache, tm *transport.Manager, forceLegacy bool) RouteGroupDialer {
 	var mux *transport.VStreamMux
 	var srcCascade *CascadeBuilder
@@ -107,9 +84,8 @@ func NewSetupNodeDialerFull(embedded EmbeddedSetupNode, relayCache *RSNRelayCach
 		log := logging.MustGetLogger("setup_rpc_mux")
 		mux = transport.NewVStreamMux(tm, routing.SetupRPCPacket, log)
 		tm.SetSetupRPCHandler(mux.HandlePacket)
-		// Source-side cascade builder: send-only (zero rsnSK). Its ack
-		// registry is shared into the router's CascadeHandler at Serve time.
-		// Skipped entirely when the operator forces the legacy setup path.
+		// Source cascade builder is send-only (zero rsnSK) and its ack registry is shared with the
+		// router at Serve time.
 		if !forceLegacy {
 			srcCascade = NewSourceCascadeBuilder(logging.MustGetLogger("cascade_source"), tm, nil)
 		} else {
@@ -123,8 +99,7 @@ func NewSetupNodeDialerFull(embedded EmbeddedSetupNode, relayCache *RSNRelayCach
 		setupRPCMux:   mux,
 		srcCascade:    srcCascade,
 	}
-	// Batching only pays where there is a per-request round trip to coalesce.
-	// An embedded RSN answers in-process, so a dialer holding one keeps sending
+	// Batching only helps with a per-request round trip, so an embedded RSN keeps sending
 	// singles.
 	if embedded == nil {
 		d.batcher = newSetupBatcher()
@@ -141,18 +116,8 @@ func (d *setupNodeDialer) Dial(
 	setupNodes []cipher.PubKey,
 	req routing.BidirectionalRoute,
 ) (routing.EdgeRules, cipher.PubKey, error) {
-	// Batched setup first, when there is anything to batch with. The batcher
-	// parks this dial for setup.batch_window so the siblings a multi-route
-	// request makes to the same exit (pool fill, --tunnels N, leg self-heal)
-	// leave as ONE request the setup node coalesces per hop. A setup node that
-	// does not advertise the capability answers errBatchUnsupported for the
-	// whole group and every member falls through to the single path below —
-	// which is exactly today's behavior, concurrently.
-	//
-	// The source-driven cascade is skipped here for the same reason it is
-	// preferred below when enabled: the cascade's work is the SOURCE's, not the
-	// setup node's, so there is no per-hop RPC to coalesce. A visor running the
-	// cascade takes the single path.
+	// Try batched setup first, parking for setup.batch_window. An unsupporting node falls
+	// through to single requests. Cascade skips batching as it has no per-hop RPCs.
 	if d.batcher != nil && !d.cascadeEnabled(ctx) && dmsgC != nil {
 		rules, node, err := d.batcher.dial(ctx, log, dmsgC, setupNodes, req, sendBatchOverSetupClient)
 		switch {
@@ -163,10 +128,8 @@ func (d *setupNodeDialer) Dial(
 		case ctx.Err() != nil:
 			return routing.EdgeRules{}, cipher.PubKey{}, err
 		default:
-			// A batched request that failed for a real reason (one member's
-			// intermediate refused, the node timed out) still deserves the
-			// single-request retry the caller would have got before batching
-			// existed: the batch is an optimization, never a new failure mode.
+			// A failed batch still gets the single-request retry, so batching is never a new failure
+			// mode.
 			log.WithError(err).Debug("Batched route setup failed; retrying as a single request")
 		}
 	}
@@ -237,16 +200,8 @@ func (d *setupNodeDialer) Dial(
 		}
 	}
 
-	// Prefer the source-driven cascade over the DMSG connection: the RSN
-	// signs over DMSG, but the reserve/install cascades flow down OUR
-	// transports (not the RSN's). This avoids the RSN having to dial each
-	// hop over dmsg (the dmsg-202 failure mode for zombie sessions). Fall
-	// back to the legacy DMSG DialRouteGroup if the RSN is un-upgraded.
-	//
-	// forceLegacyRouteSetup (set by DialRoutes when a prior cascade attempt's
-	// route failed its data-plane handshake — the signature of a destination
-	// that doesn't trust cascade-installed routes) skips the cascade entirely
-	// so this dial goes through the classic setup node the destination trusts.
+	// Prefer the source cascade so the RSN need not dial hops over dmsg. It falls back to
+	// DialRouteGroup, and forceLegacyRouteSetup skips it.
 	if d.cascadeEnabled(ctx) {
 		rules, cascErr := runSourceCascade(ctx, log, client.RPCClient(), d.cascadeOrigin, req)
 		if cascErr == nil {
@@ -299,10 +254,8 @@ func (d *setupNodeDialer) dialViaTransport(
 	rpcC := rpc.NewClient(stream)
 	defer rpcC.Close() //nolint:errcheck
 
-	// Prefer the source-driven cascade: the RSN only signs, and we inject the
-	// cascades down our own transports. Fall back to the legacy DialRouteGroup
-	// RPC if the RSN doesn't implement the CascadeSign* methods, or when the
-	// caller forces the classic path (see WithForceLegacyRouteSetup).
+	// Prefer the source cascade. Fall back to DialRouteGroup if the RSN lacks CascadeSign* or
+	// the caller forces the classic path.
 	if d.cascadeEnabled(ctx) {
 		rules, cascErr := runSourceCascade(ctx, log, rpcC, d.cascadeOrigin, req)
 		if cascErr == nil {

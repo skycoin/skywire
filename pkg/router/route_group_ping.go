@@ -102,9 +102,8 @@ func (rg *RouteGroup) sendKeepAlive() error {
 	return nil
 }
 
-// MeasureLatency performs multiple ping/pong measurements and returns statistics.
-// It sends 'count' pings, waits for pongs, and calculates min/max/avg latency.
-// Returns the stats and any error. Partial results are returned if some pings fail.
+// MeasureLatency sends count pings and returns min, max and avg latency. Partial results
+// are returned if some pings fail.
 func (rg *RouteGroup) MeasureLatency(ctx context.Context, count int) (min, max, avg float64, err error) {
 	if count <= 0 {
 		count = 5 // Default to 5 measurements
@@ -136,13 +135,8 @@ func (rg *RouteGroup) MeasureLatency(ctx context.Context, count int) (min, max, 
 		// Wait for pong with timeout
 		select {
 		case latencyMs := <-pongCh:
-			// Drop samples outside (0, transport.MaxReasonableRTTMs]:
-			//   - 0 seeds min/max at 0, producing {min:0, max:X, avg:Y}
-			//     that downstream consumers reject or display oddly.
-			//   - Stale pongs from earlier rounds (or from the periodic
-			//     pingLoop) can land in this buffered channel after a
-			//     long delay and produce 30+ second readings that
-			//     would pin Max indefinitely on the underlying tp.
+			// Drop samples outside (0, transport.MaxReasonableRTTMs]. Zeros spoil min/max, and stale
+			// pongs of 30+ s would pin Max on the transport.
 			if latencyMs <= 0 {
 				rg.logger.Debugf("Ping %d/%d: dropped non-positive sample (%.6f ms)", i+1, count, latencyMs)
 				continue

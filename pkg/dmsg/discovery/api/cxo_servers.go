@@ -1,20 +1,7 @@
 // Package api pkg/dmsg/discovery/api/cxo_servers.go c3-net-discovery
 //
-// Registered dmsg servers on the clients-by-server feed, so visors keep their
-// server cache from the snapshot they already hold instead of asking for
-// all_servers over HTTP every few minutes.
-//
-// Each server is one leaf at clients-by-server/servers/<server-pk>: its signed
-// discovery entry, version-framed and gzipped. The path sits under the feed's
-// prefix because subscribers fetch only that prefix. Older readers ignore it:
-// they take clients-by-server/<pk> as a batch and a deeper path only when it
-// ends in /entry.
-//
-// A server re-signs its entry on every refresh and its free session count
-// moves with every client, so a leaf is rewritten only when something a
-// client dials by changes: its addresses, type, version or protocol. The
-// signed body stays valid; its timestamp and session count are as of that
-// change.
+// Registered dmsg servers as leaves at clients-by-server/servers/<pk>, rewritten only when
+// what a client dials by changes. It saves visors polling all_servers.
 package api
 
 import (

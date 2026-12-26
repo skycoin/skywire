@@ -1,15 +1,7 @@
 // Package router pkg/router/router_mux80_test.go c2-net-routing
 //
-// Regression tests for #80: on the RESPONDER, an aux (2nd..N) mux leg that
-// arrives (via AddEdgeRules -> IntroduceRules) while the primary route group is
-// still initializing (present in rgsRaw, not yet rgsNs) used to be pushed to
-// r.accept, where AcceptRoutes' second saveRouteGroupRules either DELETED the
-// leg's freshly-installed rules or blocked the whole handshake-await — either
-// way the leg black-holed and the mux collapsed back toward a single leg.
-//
-// Fix A buffers such a leg (pendingLegs) and drains it through appendRouteToGroup
-// the moment the group registers; Fix B stops AcceptRoutes deleting the leg's
-// rules for the duplicate-descriptor case.
+// Tests #80: an aux leg arriving while the responder's primary is in rgsRaw must be buffered
+// (pendingLegs) and its rules not deleted.
 package router
 
 import (
@@ -28,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network"
 )
 
-// newLegTestRouter builds a minimal responder-side router with a real transport
-// manager (so appendRouteToGroup can resolve injected aux-leg transports) and
-// the maps IntroduceRules / saveRouteGroupRules / AcceptRoutes touch.
+// newLegTestRouter builds a minimal responder router with a real transport manager and the
+// needed maps.
 func newLegTestRouter(t *testing.T) *router {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
@@ -71,9 +62,7 @@ const (
 	legTestDstPort routing.Port = 200
 )
 
-// setupInitializingPrimary installs a mux-enabled primary route group for a
-// fresh descriptor into rgsRaw ONLY — modeling the mid-handshake window before
-// the group registers into rgsNs. Returns the group and its descriptor.
+// setupInitializingPrimary puts a mux primary in rgsRaw only, the mid-handshake window.
 func (r *router) setupInitializingPrimary(t *testing.T) (*RouteGroup, routing.RouteDescriptor) {
 	t.Helper()
 	peer, local := legTestKeys()
@@ -118,9 +107,8 @@ func (r *router) makeAuxRules(t *testing.T, desc routing.RouteDescriptor, i int)
 	return routing.EdgeRules{Desc: desc, Forward: fwd, Reverse: rvs}
 }
 
-// registerPrimary runs the exact registration step saveRouteGroupRules performs
-// once the primary's handshake completes: move rgsRaw -> rgsNs, then drain any
-// aux legs buffered during the raw window.
+// registerPrimary moves rgsRaw to rgsNs and drains buffered legs, as saveRouteGroupRules
+// does.
 func (r *router) registerPrimary(rg *RouteGroup, desc routing.RouteDescriptor) {
 	nrg := &NoiseRouteGroup{rg: rg, Conn: rg}
 	r.mx.Lock()
@@ -136,11 +124,8 @@ func legCount(rg *RouteGroup) int {
 	return len(rg.legs)
 }
 
-// TestIntroduceRules_AuxLegDuringInitialization is the core Fix A regression:
-// an aux leg arriving while the primary is in rgsRaw must be buffered (not
-// dropped, not pushed to accept, rules not deleted) and appended once the group
-// registers. This assertion set FAILS on develop (the aux leg is pushed to
-// r.accept and never appended).
+// TestIntroduceRules_AuxLegDuringInitialization checks an early aux leg is buffered, not
+// accepted or deleted, and appended on registration.
 func TestIntroduceRules_AuxLegDuringInitialization(t *testing.T) {
 	r := newLegTestRouter(t)
 	rg, desc := r.setupInitializingPrimary(t)
@@ -171,10 +156,8 @@ func TestIntroduceRules_AuxLegDuringInitialization(t *testing.T) {
 	require.False(t, rg.isClosed(), "primary route group must not be closed")
 }
 
-// TestAcceptRoutes_DuplicateDescDoesNotDeleteLeg guards Fix B: if an aux leg for
-// an already-initializing descriptor reaches AcceptRoutes, the leg's rules must
-// survive (AcceptRoutes must not DelRules them). On develop AcceptRoutes deletes
-// them, black-holing the leg.
+// TestAcceptRoutes_DuplicateDescDoesNotDeleteLeg checks AcceptRoutes keeps the rules of a
+// leg for a descriptor still initializing.
 func TestAcceptRoutes_DuplicateDescDoesNotDeleteLeg(t *testing.T) {
 	r := newLegTestRouter(t)
 	_, desc := r.setupInitializingPrimary(t)
@@ -195,11 +178,8 @@ func TestAcceptRoutes_DuplicateDescDoesNotDeleteLeg(t *testing.T) {
 	require.NoError(t, errR, "reverse rule must survive the duplicate-descriptor accept")
 }
 
-// TestMuxSetup_ConcurrentLegsNoCollapse stands up N aux legs concurrently to the
-// same descriptor while the primary sits in rgsRaw, with registration racing the
-// arrivals after a deterministic delay (modeling the responder handshake-await
-// window). The group must converge to N legs, the primary rg must never be
-// closed or replaced, and its src port must be stable. Run under -race.
+// TestMuxSetup_ConcurrentLegsNoCollapse checks N concurrent aux legs converge without
+// replacing the primary group. Run with -race.
 func TestMuxSetup_ConcurrentLegsNoCollapse(t *testing.T) {
 	const nAux = 3
 	r := newLegTestRouter(t)

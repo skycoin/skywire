@@ -21,9 +21,7 @@ var ErrNoKey = errors.New("id reservoir has no key")
 
 //go:generate mockery --name IDReserver --case underscore --inpackage
 
-// IDReserver reserves route IDs from remote routers.
-// It takes in a slice of paths where each path is a slice of hops and each hop has src and dst public keys and also a
-// transport ID.
+// IDReserver reserves route IDs from the remote routers on a set of paths.
 type IDReserver interface {
 	io.Closer
 	fmt.Stringer
@@ -55,9 +53,8 @@ type idReserver struct {
 	mx     sync.Mutex
 }
 
-// NewIDReserver creates a new route ID reserver from a dialer and a slice of paths.
-// The exact number of route IDs to reserve from each router is determined from the slice of paths.
-// If pool is non-nil, connections are borrowed from the pool instead of dialed fresh.
+// NewIDReserver creates a reserver, taking the ID count per router from paths. A non-nil
+// pool lends connections instead of dialing.
 func NewIDReserver(ctx context.Context, dialer network.Dialer, pool *ClientPool, paths [][]routing.Hop) (IDReserver, error) {
 	var total int // the total number of route IDs we reserve from the routers
 
@@ -87,10 +84,7 @@ func NewIDReserver(ctx context.Context, dialer network.Dialer, pool *ClientPool,
 		clients, err = MakeMap(ctx, dialer, pks)
 	}
 	if err != nil {
-		// %w (not %v) preserves the underlying *router.DialError in the
-		// chain so the setupmetrics collector can identify which hop
-		// actually failed and avoid penalizing the destination for a
-		// source-side unreachability.
+		// %w keeps *router.DialError in the chain, so setupmetrics can tell which hop failed.
 		return nil, fmt.Errorf("a dial attempt failed with: %w", err)
 	}
 
@@ -105,26 +99,14 @@ func NewIDReserver(ctx context.Context, dialer network.Dialer, pool *ClientPool,
 	}, nil
 }
 
-// isPooledConnShutdown reports whether err is net/rpc's "connection is shut
-// down" — returned when a call is made on an already-closed rpc.Client, the
-// signature of a stale connection handed back by the pool.
+// isPooledConnShutdown reports net/rpc's "connection is shut down", the sign of a stale
+// pooled connection.
 func isPooledConnShutdown(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "connection is shut down")
 }
 
-// isReserveResetErr reports whether err is a reservation call that failed
-// because the underlying stream was reset/closed — either handed back already
-// dead (isPooledConnShutdown, net/rpc "connection is shut down") OR reset WHILE
-// the ReserveIDs call was in flight. In the mid-call case net/rpc terminates
-// the pending call with the raw read error (io.EOF / io.ErrUnexpectedEOF), and
-// a locally-closed conn surfaces as net.ErrClosed — none of which contain the
-// "connection is shut down" string, so without this they fell straight through
-// as an un-retried hard leg failure ("reserve routeID from <pk> failed: EOF").
-// This is the dominant multi-leg (mux) setup churn: the primary leg sets up
-// alone and succeeds, then the aux legs fan out as a concurrent burst over one
-// shared DMSG client and one of the in-flight reserve streams gets reset. All
-// of these are worth a single fresh-dial retry (a reachable hop succeeds; a
-// genuinely dead one still fails, bounded by the per-call rpcDeadline).
+// isReserveResetErr reports a reserve that failed on a dead or reset stream, including
+// io.EOF mid-call. These deserve one fresh-dial retry.
 func isReserveResetErr(err error) bool {
 	return isPooledConnShutdown(err) ||
 		errors.Is(err, io.EOF) ||
@@ -132,10 +114,7 @@ func isReserveResetErr(err error) bool {
 		errors.Is(err, net.ErrClosed)
 }
 
-// redial discards a dead client and dials a fresh one for pk, replacing it in
-// the client map so the later rule-install reuses the live connection. Returns
-// nil when no fresh connection can be established (caller surfaces the original
-// error). See ReserveIDs for why this is needed.
+// redial replaces a dead client for pk in the client map and returns nil if it cannot dial.
 func (idr *idReserver) redial(ctx context.Context, pk cipher.PubKey, dead *Client) *Client {
 	if dead != nil {
 		_ = dead.Close() //nolint:errcheck,gosec // never return a corpse to the pool
@@ -171,41 +150,19 @@ func (idr *idReserver) ReserveIDs(ctx context.Context) error {
 
 	for pk, n := range idr.rec {
 		go func(pk cipher.PubKey, n uint8) {
-			// Read under idr.mx: a sibling goroutine's redial() writes rcM[pk]
-			// under the same lock, so an unlocked read here is a data race on
-			// the shared map (different keys still touch the map's internals).
+			// Lock, since a sibling's redial writes rcM concurrently.
 			idr.mx.Lock()
 			client := idr.rcM.Client(pk)
 			idr.mx.Unlock()
 			if client == nil {
-				// NOTE: deliberately do NOT cancel the shared ctx on a single
-				// hop's failure. cancel() here propagated to every sibling
-				// goroutine still blocked in client.ReserveIDs(ctx); their
-				// Client.call() reacts to ctx.Done() by closing the underlying
-				// (pooled) DMSG stream — RST-ing perfectly healthy
-				// intermediates mid-reservation and turning one hop's blip into
-				// a whole-route setup failure (the "RST race" that made
-				// multi-hop / mux route setup fail at a high rate). Each hop is
-				// independently bounded by its own per-call rpcDeadline, and
-				// firstError below already waits for all N goroutines and
-				// returns the first error — so a genuinely dead hop still fails
-				// the route, without resetting the healthy hops.
+				// Do not cancel the shared ctx on one hop's failure. That closes the siblings' pooled DMSG
+				// streams mid-call. Each hop has its own rpcDeadline.
 				errCh <- &ReserveError{PK: pk, Err: errNoClientAvailable}
 				return
 			}
 			rtIDs, err := client.ReserveIDs(ctx, n)
 			if isReserveResetErr(err) {
-				// The reserve stream was dead-on-arrival ("connection is shut
-				// down" — ClientPool.Get's liveness check only discards conns
-				// idle past the read deadline, so a conn that died for any
-				// OTHER reason (intermediate restarted, dmsg session/transport
-				// dropped) is handed back as a corpse) OR was reset WHILE the
-				// call was in flight (raw io.EOF, the mux aux-leg burst case).
-				// Re-dial fresh ONCE and retry: a reachable hop succeeds on the
-				// retry, a genuinely-dead one still fails below. This was the
-				// dominant route-setup failure (id_reservation, ~59% on a live
-				// RSN) — a single bad/reset stream failed the whole reservation
-				// with no retry.
+				// The pooled stream was dead or reset mid-call, so dial fresh and retry once.
 				if fresh := idr.redial(ctx, pk, client); fresh != nil {
 					rtIDs, err = fresh.ReserveIDs(ctx, n)
 				}

@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestUnidirFanoutWarning checks that the "exit is not honoring the mirrored
-// active set" warning fires only when the exit had a better leg to use. A group
-// with only direct legs, and the acceptor of an upload, warned on every sample.
+// TestUnidirFanoutWarning checks that the mirrored-active-set warning fires only when the
+// exit had a better leg to use.
 func TestUnidirFanoutWarning(t *testing.T) {
 	const kb = uint64(1024)
 	tests := []struct {

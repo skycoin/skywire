@@ -35,9 +35,7 @@ func injectHopTpOfType(t *testing.T, r *router, remote cipher.PubKey, label tran
 	return id
 }
 
-// TestDirectHopFindsExistingTransport is the point of #4552: a --direct dial
-// over a transport this visor already holds must not need the route finder,
-// which would only hand back the very transport being held.
+// TestDirectHopFindsExistingTransport checks a held transport needs no route finder (#4552).
 func TestDirectHopFindsExistingTransport(t *testing.T) {
 	r := newLegTestRouter(t)
 	remote, _ := cipher.GenerateKeyPair()
@@ -67,9 +65,8 @@ func TestDirectHopSkipsSetupTransport(t *testing.T) {
 	}
 }
 
-// TestDirectHopNoTransportFallsThrough pins the fall-through: with no transport
-// to dst, directHop must report no route so the caller uses the route finder
-// rather than failing the dial.
+// TestDirectHopNoTransportFallsThrough checks directHop reports no route so the caller uses
+// the finder.
 func TestDirectHopNoTransportFallsThrough(t *testing.T) {
 	r := newLegTestRouter(t)
 	other, _ := cipher.GenerateKeyPair()
@@ -81,12 +78,8 @@ func TestDirectHopNoTransportFallsThrough(t *testing.T) {
 	}
 }
 
-// TestDirectHopPrefersTheBetterTransport pins the choice among several live
-// transports to the same peer. It used to be whichever the walk produced
-// first — map order — so a --direct proxy to an exit holding stcpr, squicr
-// and sudph landed on sudph one restart and stcpr the next (4 MB/s against
-// 1 Mbit/s with gaps, measured live on the same three transports). The
-// configured type preference decides, in every order of insertion.
+// TestDirectHopPrefersTheBetterTransport checks the type preference picks among several,
+// whatever the insertion order.
 func TestDirectHopPrefersTheBetterTransport(t *testing.T) {
 	for _, order := range [][]string{
 		{"sudph", "squicr", "stcpr"},

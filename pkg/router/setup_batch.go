@@ -1,41 +1,7 @@
 // Package router pkg/router/setup_batch.go c2-net-routing
 //
-// The setup-node side of the batched route-setup protocol
-// (routing/batch_route.go): install N routes to ONE destination with the
-// per-hop work coalesced.
-//
-// What coalescing actually removes. A single CreateRouteGroup for a 2-hop route
-// S->I->D does, per route:
-//
-//	3 dials / pool borrows (S, I, D)   -> one id-reservation RPC each
-//	1 AddIntermediaryRules RPC on I
-//	1 AddEdgeRules RPC on D
-//
-// Eight such routes to the same exit over eight different intermediates cost 8
-// setup requests and 8*5 = 40 router RPCs, of which 16 are the SAME two peers
-// (S and D) asked for route IDs eight times each.
-//
-// CreateRouteGroupBatch builds ONE IDReserver over every member's forward and
-// reverse hop lists. NewIDReserver already tallies "how many route IDs does
-// this PK owe" across all the paths it is given, so S and D are dialed once
-// and asked once — for all eight routes' worth of IDs in a single RPC. The
-// intermediary-rule broadcast is merged the same way: the rules of every member
-// that traverses a given hop go out in one AddIntermediaryRules call to that
-// hop, so a batch whose members SHARE an intermediate (the common shape once
-// the pool grows past the count of distinct first hops) collapses those too.
-//
-// The 8-route fill above becomes 1 setup request + 10 id reservations (S, D,
-// I1..I8) + 8 intermediary installs + 8 destination edge installs = 27 RPCs
-// against 48, and the two peers common to every route are dialed twice instead
-// of sixteen times.
-//
-// Partial success is the contract. A member whose intermediate is unreachable,
-// whose route fails Check, or whose destination edge install is refused comes
-// back with an Error string while its siblings come back installed — and only
-// that member's already-installed rules are torn down, from its own tracker.
-// The only all-or-nothing step is the shared id reservation: if the source or
-// the destination cannot be reached at all there is no batch to run, and every
-// member fails with that one error.
+// Setup-node side of batched route setup (routing/batch_route.go). It merges per-hop RPCs,
+// and members fail alone.
 package router
 
 import (
@@ -59,10 +25,8 @@ type batchMember struct {
 	initEdge routing.EdgeRules
 	respEdge routing.EdgeRules
 
-	// interByAddr is this member's OWN intermediary rules, keyed by the
-	// "pk:port" address they install on. The batch merges these across members
-	// into one call per address; this copy is what gets tracked for teardown
-	// and what attributes a per-hop failure back to the right members.
+	// interByAddr is this member's own intermediary rules by "pk:port", for teardown and failure
+	// attribution.
 	interByAddr map[string][]routing.Rule
 
 	// installed tracks only THIS member's successfully installed rules, so a
@@ -88,11 +52,8 @@ func (m *batchMember) result() routing.BatchRouteResult {
 	return routing.BatchRouteResult{ID: m.id, Rules: m.initEdge}
 }
 
-// BatchSavings is what one batch actually saved, for the setup node's /stats.
-// Coalesced is the number of per-hop RPCs this batch's shape would have cost as
-// N separate requests; Issued is what it cost as one. Both count the
-// id-reservation and intermediary-install RPCs — the two the batch merges — and
-// exclude the per-member destination edge install, which is not merged.
+// BatchSavings compares merged RPCs (ID reservation and intermediary install) with separate
+// requests.
 type BatchSavings struct {
 	Routes    int
 	Issued    int
@@ -107,13 +68,8 @@ func (s BatchSavings) Saved() int {
 	return s.Coalesced - s.Issued
 }
 
-// CreateRouteGroupBatch installs every route in the batch, coalescing the
-// per-hop work, and returns one result per member in request order.
-//
-// It never returns a short slice for a non-empty batch: a failure that kills the
-// whole batch (malformed batch, or a shared id reservation that could not be
-// made) is reported as that error on every member, so the caller always learns
-// the fate of every route it asked for.
+// CreateRouteGroupBatch installs all routes, one result per member in order, even if the
+// whole batch fails.
 func CreateRouteGroupBatch(
 	ctx context.Context,
 	dialer network.Dialer,
@@ -144,11 +100,8 @@ func CreateRouteGroupBatch(
 		collector.RecordSetupKind(setupmetrics.SetupKindBatch, len(members))
 	}
 
-	// Per-member admission: an invalid route or an open circuit breaker takes
-	// that member out of the batch without touching the rest. Every member that
-	// takes a recording closure has it resolved exactly once in the deferred
-	// sweep below — a probe an aborted batch left in flight would block its
-	// breaker's only recovery slot until the 30-minute force reset.
+	// Bad routes and open breakers drop alone. Recording closures must resolve once, or a
+	// breaker stays blocked.
 	admitted := make([]*batchMember, 0, len(members))
 	finishers := make([]func(*error), len(members))
 	for i, m := range members {
@@ -188,9 +141,7 @@ func CreateRouteGroupBatch(
 		return batchResults(members), savings
 	}
 
-	// One reserver over EVERY admitted member's forward and reverse hops: this
-	// is the coalescing. Each distinct PK is dialed once and asked once for
-	// the full count of route IDs the whole batch needs from it.
+	// One reserver over every member's hops, so each PK is dialed and asked once.
 	paths := make([][]routing.Hop, 0, 2*len(admitted))
 	for _, m := range admitted {
 		paths = append(paths, m.route.Forward, m.route.Reverse)
@@ -210,9 +161,7 @@ func CreateRouteGroupBatch(
 		return batchResults(members), savings
 	}
 	defer func() {
-		// Tear down only the members that failed; the ones that installed keep
-		// their rules. The reserver's per-PK clients are still live here, which
-		// is what the teardown reuses.
+		// Tear down only failed members, while the reserver's per-PK clients are still live.
 		for _, m := range admitted {
 			if m.err != "" {
 				m.installed.teardown(ctx, log, rtIDR)
@@ -225,9 +174,7 @@ func CreateRouteGroupBatch(
 		rtIDR.Close() //nolint:errcheck,gosec
 	}()
 
-	// Per-member rule generation off the SHARED reserver. Each member pops its
-	// own route-ID chain, so the members stay independent even though the
-	// reservation was one RPC per hop.
+	// Each member pops its own route-ID chain from the shared reserver.
 	interRules := make(RulesMap)
 	interOwners := make(map[string][]*batchMember)
 	live := make([]*batchMember, 0, len(admitted))
@@ -264,15 +211,10 @@ func CreateRouteGroupBatch(
 		savings.Coalesced += distinctHopCount(m.route) + len(m.interByAddr)
 	}
 
-	// One AddIntermediaryRules per DISTINCT hop, carrying every live member's
-	// rules for that hop. A hop that refuses fails only the members whose rules
-	// it was carrying.
+	// One AddIntermediaryRules per distinct hop. A refusal fails only the members it carried.
 	batchBroadcastIntermediary(ctx, log, rtIDR, interRules, interOwners)
 
-	// Destination edge rules stay per member — the destination installs one
-	// route group per route and there is no merged form of AddEdgeRules on a
-	// visor's router RPC. They do go out concurrently over the ONE pooled
-	// connection the shared reserver already holds to the destination.
+	// Destination edge rules have no merged form, so install per member, concurrently.
 	batchInstallDstEdges(ctx, rtIDR, live, dst)
 
 	ok := countInstalled(members)
@@ -287,9 +229,8 @@ func CreateRouteGroupBatch(
 	return batchResults(members), savings
 }
 
-// batchIntermediateBlocked reports whether any intermediate on the member's
-// forward path has an open breaker — the same pre-check CreateRouteGroup runs,
-// applied per member so one bad intermediate never costs the batch its siblings.
+// batchIntermediateBlocked reports an open breaker on the member's forward path, so it alone
+// drops out.
 func batchIntermediateBlocked(c *setupmetrics.Collector, probes *setupmetrics.ProbeHolder, route routing.BidirectionalRoute) (bool, string) {
 	for i, h := range route.Forward {
 		if i == len(route.Forward)-1 {
@@ -302,10 +243,8 @@ func batchIntermediateBlocked(c *setupmetrics.Collector, probes *setupmetrics.Pr
 	return false, ""
 }
 
-// batchBroadcastIntermediary issues ONE AddIntermediaryRules per distinct hop,
-// carrying every member's rules for that hop. Failures are attributed to the
-// members whose rules the call was carrying; successes are recorded on each
-// owner's own tracker so a later per-member failure tears down only its share.
+// batchBroadcastIntermediary sends one AddIntermediaryRules per hop, tracking success and
+// failure per member.
 func batchBroadcastIntermediary(
 	ctx context.Context,
 	log *logging.Logger,
@@ -329,9 +268,7 @@ func batchBroadcastIntermediary(
 		wg.Add(1)
 		go func(addr string, pk cipher.PubKey, rules []routing.Rule) {
 			defer wg.Done()
-			// The shared ctx is deliberately NOT canceled on one hop's
-			// failure: canceling closes the pooled DMSG streams of healthy
-			// siblings mid-broadcast (see BroadcastIntermediaryRules).
+			// Do not cancel the shared ctx on one failure, or healthy siblings' DMSG streams close.
 			ok, err := rtIDR.Client(pk).AddIntermediaryRules(ctx, rules)
 			mu.Lock()
 			defer mu.Unlock()
@@ -348,9 +285,8 @@ func batchBroadcastIntermediary(
 	log.WithField("intermediary_hops", len(interRules)).Debug("Batched intermediary rules broadcast")
 }
 
-// batchInstallDstEdges installs each live member's responding edge rules on the
-// destination, concurrently over the shared connection. A member that already
-// failed upstream is skipped.
+// batchInstallDstEdges installs each live member's edge rules on the destination,
+// concurrently.
 func batchInstallDstEdges(ctx context.Context, rtIDR IDReserver, live []*batchMember, dst cipher.PubKey) {
 	client := rtIDR.Client(dst)
 	if client == nil {

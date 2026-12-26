@@ -1,7 +1,5 @@
-// Package dmsg pkg/dmsg/dmsg/datagram_test.go tests the session datagram API
-// (#2607 dmsg-over-QUIC). The QUIC round-trip itself needs two live QUIC
-// sessions (covered by integration/live tests); here we assert the
-// non-QUIC contract.
+// Tests the non-QUIC contract of the session datagram API (#2607). Integration tests cover
+// the QUIC round-trip.
 package dmsg
 
 import (

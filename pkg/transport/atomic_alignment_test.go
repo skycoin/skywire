@@ -1,22 +1,5 @@
-// atomic_alignment_test.go: the counters touched by 64-bit atomics must be
-// sync/atomic types, not bare int64/uint64.
-//
-// On a 32-bit GOARCH (arm, 386, mips) an int64 field inside a struct is only
-// FOUR-byte aligned, while a 64-bit atomic operation needs eight. The mismatch
-// is not a compile error and not a vet finding — it is a runtime panic,
-// "unaligned 64-bit atomic operation", that takes the process down. Reported
-// from the fleet 2026-09-19: armhf visors crash-looping in VStream.Write, the
-// counter having landed at offset 36 behind id + appName + openedAt (time.Time
-// is 20 bytes on a 32-bit build, so it leaves the next field 4-aligned).
-//
-// atomic.Int64 / atomic.Uint64 embed the runtime's align64 marker, so the
-// compiler places them correctly on every GOARCH and the bug cannot recur by
-// field reordering. This test pins that choice: a counter quietly changed back
-// to a bare int64 fails here rather than on someone's board.
-//
-// The whole-suite version of this check is `make test-32bit`, which runs the
-// packages under GOARCH=386 — that is what found the three siblings of this bug
-// in pkg/router, pkg/dmsg/dmsg and pkg/logging.
+// 64-bit atomic counters must be sync/atomic types. A bare int64 may be 4-aligned on 32-bit
+// and panic at runtime. `make test-32bit` checks every package.
 package transport
 
 import (

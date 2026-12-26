@@ -1,7 +1,6 @@
 // Package dmsgclient pkg/dmsg/dmsgclient/flags.go c1-net-dmsg
 //
-// CLI flag wiring (cobra) — excluded from TinyGo builds. The TinyGo wasm HV
-// drives dmsg programmatically (StartDmsgSeeded), not via cobra flags.
+// CLI flag wiring (cobra), excluded from TinyGo builds. TinyGo wasm uses StartDmsgSeeded.
 package dmsgclient
 
 import (
@@ -36,37 +35,17 @@ var (
 	// Format: pk@ip:port (e.g., 02a2d4c3...@45.79.124.73:30082)
 	DmsgServerAddr string
 
-	// NoRegister suppresses this tool's own dmsg discovery entry.
-	//
-	// A discovery entry is an INBOUND-reachability advertisement: "these are
-	// the servers you can reach me through". A tool that only ever dials out —
-	// dmsgcurl fetching a URL, dmsgip asking for an address, the dmsgweb
-	// resolver, the dmsg-socks5 client half — opens no dmsg listener, so its
-	// entry names servers for a destination that accepts nothing. It is a write
-	// on the discovery, a row in its store and a TTL to expire, for an identity
-	// that is usually ephemeral (these tools generate a keypair per run) and
-	// gone in seconds.
-	//
-	// Not registering does NOT make a client undialable, and does not affect
-	// its ability to dial or resolve anyone else — see dmsg.Config.NoRegister,
-	// where registration and resolution are documented as independent axes.
-	//
-	// Binaries that DO accept inbound dmsg dials (dmsghttp, dmsgwebsrv,
-	// dmsg-socks5 serve) leave this false: their entry is the whole point.
+	// NoRegister suppresses the dmsg discovery entry of tools that only dial out. It does not
+	// affect dialing or resolving. Binaries that accept inbound dials leave it false.
 	NoRegister = false
 
-	// DmsgAttach is the local visor dmsg-relay acceptor to attach to instead
-	// of dialing dmsg servers: a unix socket path, or "tcp://host:port" for a
-	// loopback listener. The tool keeps its own key — that is the whole point
-	// — and holds no server sessions and no discovery entry while attached.
-	// See StartDmsgLocalRelay.
+	// DmsgAttach is the local visor relay acceptor to attach to instead of dialing dmsg servers,
+	// a unix socket path or "tcp://host:port" on loopback. The tool keeps its own key.
 	DmsgAttach string
 )
 
-// AttachTarget splits DmsgAttach into (network, address). A bare path is a
-// unix socket — the default and the one with a filesystem gate; "tcp://" opts
-// into the loopback listener, which the visor only serves when it has an
-// explicit key allowlist.
+// AttachTarget splits DmsgAttach into network and address. A bare path is a unix socket, and
+// the visor serves "tcp://" only when it has an explicit key allowlist.
 func AttachTarget(s string) (network, addr string) {
 	if rest, ok := strings.CutPrefix(s, "tcp://"); ok {
 		return "tcp", rest
@@ -74,13 +53,8 @@ func AttachTarget(s string) (network, addr string) {
 	return "unix", strings.TrimPrefix(s, "unix://")
 }
 
-// InitFlags is used to set command flags for the above variables.
-//
-// The plain-HTTP discovery flags (-Z/--http, -U/--disc-url) were removed: the
-// deployment is dmsg-only and the clearnet dmsg-discovery HTTP frontend is gone
-// (404), so connecting to discovery over http no longer works. Discovery is
-// reached over dmsg via -A/--disc-addr (dmsg://<pk>:<port>), which is the
-// default; -B/--direct uses the embedded server set with no discovery at all.
+// InitFlags sets the command flags for the above variables. Discovery is reached over dmsg
+// only, via -A, while -B uses the embedded server set with no discovery.
 func InitFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolVarP(&UseDC, "direct", "B", UseDC, "use dmsg-direct client & don't connect to DMSG Discovery")
 	cmd.Flags().StringVarP(&DmsgDiscAddr, "disc-addr", "A", DmsgDiscAddr, "DMSG Discovery dmsg address")

@@ -1,13 +1,7 @@
 // Package dmsg pkg/dmsg/dmsg/server_inproc.go c1-net-dmsg
 //
-// In-process sessions. A visor that runs a dmsg server and also hosts
-// services under their own keys has each service's dmsg client hold a session
-// with that server like any other client, over QUIC or TCP on loopback. Every
-// stream a remote visor opens to the service through this server then crosses
-// the loopback session as well, so the host pays the carrier's crypto and
-// syscalls twice. A server opted in with ServeInProcess is reached by clients
-// in the same process over an in-memory pipe instead. The session is otherwise
-// a normal one, with the same Noise handshake and stream mux.
+// In-process sessions. A server opted in with ServeInProcess is reached by same-process
+// clients over an in-memory pipe, avoiding loopback crypto and syscalls.
 package dmsg
 
 import (

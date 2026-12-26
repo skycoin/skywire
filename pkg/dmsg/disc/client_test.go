@@ -616,9 +616,7 @@ func TestValidateNilKeys(t *testing.T) {
 	assert.ErrorIs(t, err, disc.ErrValidationNilKeys)
 }
 
-// ===========================================================================
-// httpClient tests using httptest
-// ===========================================================================
+// httpClient tests using httptest.
 
 // helper: create a test server + httpClient pair
 func newTestHTTPClient(t *testing.T, handler http.Handler) disc.APIClient {

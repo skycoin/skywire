@@ -1,10 +1,4 @@
-// Package transport — pkg/transport/coverage_test.go: white-box unit
-// tests for the parts of the package that don't need a live network
-// stack: the discovery clients (mock + noop), Entry helpers, the
-// transport-type/id helpers, the settlement handshake (driven over a
-// net.Pipe pair of fake transports), the ManagedTransport getters /
-// ping-pong / log / close paths, and the Manager getters/setters
-// (built via NewManager, which performs no networking).
+// Package transport white-box unit tests for the parts that need no live network.
 package transport
 
 import (
@@ -27,9 +21,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// fakeClient is a minimal network.Client. Only PK/SK/Type carry real
-// values; the dial/listen surface returns errors since the unit tests
-// never drive a live connection through it.
+// fakeClient is a minimal network.Client. Only PK, SK and Type are real, and dial and listen
+// return errors.
 type fakeClient struct {
 	pk  cipher.PubKey
 	sk  cipher.SecKey
@@ -51,9 +44,8 @@ func (c *fakeClient) Type() types.Type             { return c.typ }
 
 // --- fake transports -------------------------------------------------
 
-// memTransport is a network.Transport whose writes are captured in a
-// buffer and whose reads are unused (returns EOF). Used to inspect what
-// a ManagedTransport writes (pings/pongs/packets) without a peer.
+// memTransport captures writes in a buffer and reads EOF, to inspect what a ManagedTransport
+// writes.
 type memTransport struct {
 	written  []byte
 	closed   bool
@@ -251,9 +243,7 @@ func TestTypeFromTransportID(t *testing.T) {
 		id := MakeTransportID(pkA, pkB, ty)
 		require.Equal(t, ty, TypeFromTransportID(id, pkA, pkB), "type %q must be recoverable from its TPID", ty)
 	}
-	// A transport registered under a legacy wire name resolves to its canonical
-	// type (its TPID differs from the canonical-named one, so this exercises the
-	// legacy-alias fallback).
+	// A legacy wire name resolves to its canonical type, though the TPID differs.
 	for _, legacy := range []types.Type{types.QUICLegacy, types.QUICLegacy2, types.WSLegacy, types.WTLegacy} {
 		id := MakeTransportID(pkA, pkB, legacy)
 		require.Equal(t, types.NormalizeType(legacy), TypeFromTransportID(id, pkA, pkB), "legacy %q must normalize", legacy)
@@ -308,9 +298,7 @@ func TestSettlementHandshake(t *testing.T) {
 }
 
 func TestSettlementHandshakeRejection(t *testing.T) {
-	// The initiator signs with a key that does NOT match its transport
-	// PK, so the responder's signature verification fails: it replies
-	// responseInvalidEntry and the initiator surfaces "invalid entry".
+	// The initiator signs with a key not matching its PK, so the responder rejects the entry.
 	pkA, _ := cipher.GenerateKeyPair()
 	pkB, skB := cipher.GenerateKeyPair()
 	_, wrongSK := cipher.GenerateKeyPair()
@@ -629,11 +617,8 @@ func TestManagerHandlerSetters(t *testing.T) {
 	require.NotNil(t, tm.tpdLeafPublisher())
 }
 
-// TestManagerApplyHandlers: a transport that is NOT yet in tm.tps when the
-// handlers are registered (the dial path: created, dialing for up to ~20s,
-// inserted afterwards) gets them from applyHandlers at insertion time. Before
-// the fix the dial path copied them before the dial and never again, so a
-// handler registered during the dial was missed for the transport's lifetime.
+// TestManagerApplyHandlers checks that a transport inserted after handlers were registered,
+// as on the dial path, still gets them.
 func TestManagerApplyHandlers(t *testing.T) {
 	tm := newTestManager(t)
 	mt := NewManagedTransportForTest(newMemTransport())
@@ -665,9 +650,8 @@ func TestManagerApplyHandlers(t *testing.T) {
 }
 
 func TestManagerARLimit(t *testing.T) {
-	// AR registration is a static, config-only switch: >= 0 registers, < 0 never
-	// registers. There is deliberately NO runtime transport-count deregister —
-	// runtime load-shedding is the public-visor SD drain, not AR.
+	// AR registration is config only, >= 0 registers and < 0 does not. Transport count never
+	// deregisters, as load shedding is the public-visor SD drain.
 	tm := newTestManager(t)
 	require.True(t, tm.ShouldRegisterAR()) // default 0 → register
 
@@ -868,12 +852,8 @@ func mustPK(t *testing.T) cipher.PubKey {
 	return pk
 }
 
-// TestVStreamIDsScopedPerTransport: wire stream ids are only unique per peer
-// pair, and both ends allocate them. Streams must be keyed by (transport, id)
-// so equal ids on two transports are two streams, and ids this side allocates
-// must not collide with ids the peer allocates on the same transport (parity
-// split by PK order). Before this fix a tab's relay session and its host's RPC
-// dial to the tab shared an id and yamux died with "invalid protocol version".
+// TestVStreamIDsScopedPerTransport checks that streams are keyed by (transport, id) and that
+// the two sides' ids cannot collide, being split by PK order.
 func TestVStreamIDsScopedPerTransport(t *testing.T) {
 	tm := newTestManager(t)
 	remoteA := mustPK(t)
@@ -915,10 +895,8 @@ func TestVStreamIDsScopedPerTransport(t *testing.T) {
 	require.Equal(t, int64(1), mux.Stats().FramesUnknownStream)
 }
 
-// TestVStreamWriteSegments: a Write larger than the 16-bit packet size field
-// must go out as several DATA frames, each declared exactly as long as it is,
-// and reassemble to the input. Before this fix it went out as ONE packet with a
-// truncated size field, and the receiver parsed the rest as garbage headers.
+// TestVStreamWriteSegments checks that a Write over the 16-bit packet size field is split
+// into DATA frames that reassemble to the input.
 func TestVStreamWriteSegments(t *testing.T) {
 	tm := newTestManager(t)
 	mt, mem := servingTransport(t, tm, mustPK(t), types.STCPR)

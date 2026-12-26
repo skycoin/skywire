@@ -17,11 +17,7 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// rigShapedSets builds the measured shape of the campaign rig: the local visor
-// holds transports to `local` peers, the exit to `remote`, and `shared` of those
-// peers are common to both. The counts are the live ones — 349 local, 576
-// remote, 274 shared — so the candidate-set computation is exercised at the size
-// it actually runs at, not on a toy.
+// rigShapedSets builds transport sets sized like the live campaign rig.
 func rigShapedSets(local, remote, shared int) (src, dst cipher.PubKey, localTps []oracleLocalTp, dstEntries []*transport.Entry) {
 	src, _ = cipher.GenerateKeyPair()
 	dst, _ = cipher.GenerateKeyPair()
@@ -31,9 +27,7 @@ func rigShapedSets(local, remote, shared int) (src, dst cipher.PubKey, localTps 
 		sharedPKs[i], _ = cipher.GenerateKeyPair()
 	}
 
-	// Local side: the shared peers plus local-only ones. Types spread the way
-	// the rig's own table does — mostly sudph, some stcpr/webrtc/squicr — so the
-	// type-preference tie-breaks are exercised.
+	// Mixed types, to exercise the type-preference tie-breaks.
 	types := []tptypes.Type{tptypes.SUDPH, tptypes.STCPR, tptypes.QUIC, tptypes.WEBRTC}
 	for i := range local {
 		var peer cipher.PubKey
@@ -248,9 +242,8 @@ func TestOraclePlanCache_ClaimRespectsEligibility(t *testing.T) {
 	require.False(t, ok, "the only eligible candidate is already claimed")
 }
 
-// TestRouteBoundCountsDistinctFirstHops: the count an auto-sized standby pool
-// follows is the number of distinct first hops in the last candidate set, and
-// it outlives the set's TTL.
+// TestRouteBoundCountsDistinctFirstHops checks the count of first hops and that it outlives
+// the set's TTL.
 func TestRouteBoundCountsDistinctFirstHops(t *testing.T) {
 	c := newOraclePlanCache()
 	src, _ := cipher.GenerateKeyPair()
