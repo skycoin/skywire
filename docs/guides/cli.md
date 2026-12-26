@@ -26,7 +26,7 @@ Three global flags turn any command's output into something scriptable:
 
 ```
 skywire cli visor info --json
-skywire cli visor info --jq '.overview.local_pk'
+skywire cli visor info --jq '.public_key'
 skywire cli tp --shape          # discover the fields before filtering
 ```
 
@@ -55,8 +55,9 @@ skywire cli visor state --jq '.transports'  # project what you need
 
 ## Driving a remote visor: `--via`
 
-Almost any `cli` command accepts `--via dmsg://<pk>` (or
-`skynet://<pk>`) to run against another visor's RPC — the full typed
+Almost any `cli` command accepts `--via dmsg://<pk>`, `skynet://<pk>` or
+`auto://<pk>` (skynet, then dmsg after 5 seconds) to run against another
+visor's RPC — the full typed
 API over the mesh, gated by the target's trust list. See
 [Controlling a Remote Visor from the CLI](remote-visor-cli.md) for the
 trust model and setup.
@@ -74,9 +75,9 @@ foreach` templates a shell command per target and runs them in
 parallel:
 
 ```
-# uptime of three visors, 4 at a time
+# version of three visors
 skywire cli util foreach <pk1>,<pk2>,<pk3> \
-    'skywire cli visor info --via dmsg://{pk} --jq .overview.local_pk'
+    'skywire cli visor info --via dmsg://{pk} --jq .visor_version'
 
 # targets from a file, structured results
 skywire cli util foreach @pks.txt 'skywire cli pty exec {pk} -- uptime' --json
@@ -93,8 +94,8 @@ NDJSON row per target with stdout/stderr/exit code/duration. Exit code
 local visor, no SOCKS proxy required:
 
 ```
-skywire cli got dmsg://<pk>/health -o -
-skywire cli got skynet://<pk>:8080/file.bin -o file.bin
+skywire cli got dl dmsg://<pk>/health -o -
+skywire cli got dl skynet://<pk>:8080/file.bin -o file.bin
 ```
 
 For browser access to the same address space, use the

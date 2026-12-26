@@ -90,6 +90,7 @@ skywire cli scp a.txt b.txt <pk>:notes           # several files into a folder
 skywire cli scp '<pk>:logs/*.log' .              # wildcard, quoted for the other side
 skywire cli scp -r ./photos <pk>:                # folder with all that is in it
 skywire cli rsync -a --delete ./photos/ <pk>:photos/  # only what changed (pty host, port 22)
+skywire cli dmsg iperf listen <port>             # on the peer, before the next line
 skywire cli dmsg iperf <pk>:<port> -d 10s        # throughput measurement
 skywire cli dmsg probe <pk> --ports 22,80,136    # listener reachability sweep
 ```
@@ -176,8 +177,9 @@ whether it shares the visor's node, and its connection and subscription
 counts.
 
 The e2e suite runs this shape: `visor-s` in `docker/docker-compose.yml`
-hosts the four services (`docker/integration/visorS.json`), and every
-other visor's config addresses them by its key.
+hosts these and the other deployment services
+(`docker/integration/visorS.json`), and every other visor's config
+addresses them by its key.
 
 ## Keeping the embedded server list fresh (maintainers)
 

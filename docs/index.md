@@ -1,106 +1,135 @@
 # Skywire documentation
 
-Skywire is a peer-to-peer privacy-focused networking suite developed
-by Skycoin. Visors are reachable over two encrypted networks — Skywire
-(direct routing) and DMSG (relay) — addressed by 33-byte public keys.
+Skywire is a peer-to-peer, privacy-focused networking suite developed by
+Skycoin. Visors are reachable over two encrypted networks, Skywire (direct
+routing) and DMSG (relay), and are addressed by 33-byte public keys.
 
-This site collects everything an operator or developer needs to run,
-extend, or understand a Skywire deployment.
+These pages hold what an operator or developer needs to run, extend, or
+understand Skywire. To install it, start with
+[Installing Skywire](guides/install.md).
 
-Everything ships in one binary. `skywire --help` is the top of the
-command tree:
+Everything ships in one binary. `skywire --help` is the top of the command
+tree:
 
-![skywire --help — the top-level command tree](img/skywire-help.png)
+![skywire --help, the top-level command tree](img/skywire-help.png)
 
-And `skywire --tui` opens an interactive browser of every command and
-its help text — any command can be run straight from it:
+`skywire --tui` opens an interactive browser of every command and its help
+text. Any command can be run straight from it:
 
-![skywire --tui — interactive command browser](img/skywire-tui.gif)
-
-The **[terminal](.)** that greets you on the front page of
-this site is the same binary compiled to WebAssembly, already running
-`skywire --help` in your browser — nothing to install. Minimize it to
-read this page; the **`>_ terminal`** pill (bottom right) surfaces it
-again, and it keeps running while you browse the docs.
+![skywire --tui, the interactive command browser](img/skywire-tui.gif)
 
 ## Where to start
 
-<div class="grid cards" markdown>
+- **[Terminal](https://skycoin.github.io/skywire/)**: try skywire without
+  installing anything. It is the same binary compiled to WebAssembly, behind a
+  terminal in the browser. Run `skywire autoconfig` in it to boot a real visor
+  in the tab. See [The browser visor](guides/browser-visor.md).
+- **[Guides](guides/README.md)**: install, configure and operate a visor. All
+  of them are listed below.
+- **[Command reference](skywire/README.md)**: every `skywire <subcommand>`
+  page with flags, usage and examples. Generated from the commands themselves.
+- **[Glossary](glossary.md)**: the terms used in these pages.
+- **[Specifications](https://skycoin.github.io/skywire/specs/)**: transports,
+  packets, routing, setup node, hypervisor architecture, address-resolver
+  privacy.
+- **[Rewards](https://skycoin.github.io/skywire/rewards/)**: eligibility rules
+  for the Skywire reward distribution.
+- **[Code graph](graph/index.md)**: the source as a three-dimensional map.
+  Every function and type is a node and every call an edge.
 
-- :material-console-line: **[Terminal](.)**
+## Guides
 
-    Try skywire without installing anything: the whole binary compiled
-    to WebAssembly behind a browser terminal — the one that greets you
-    on this page. Run `skywire autoconfig` in it to boot a real visor
-    in the tab, then open its hypervisor UI at `http://127.0.0.1:8001`
-    in the nested browser. Anything you start keeps running while you
-    read the docs — the **`>_ terminal`** pill brings it back from any
-    page.
+Setup:
 
-- :material-rocket-launch: **[Guides](guides/)**
+- [Installing Skywire](guides/install.md)
+- [Install command generator](guides/install-generator.md)
+- [Permissions](guides/permissions.md)
+- [Skywire configuration](guides/configuration.md)
+- [Config generation and SKYENV variables](guides/config-gen.md)
+- [Runtime configuration changes](guides/config-runtime.md)
+- [Running a visor in Docker](guides/docker.md)
+- [Running `skywire visor`](guides/visor.md)
+- [Running a public visor](guides/public-visor.md)
+- [The hypervisor](guides/hypervisor.md)
+- [Offline alerts](guides/visor-alerts.md)
+- [The browser visor](guides/browser-visor.md)
+- [Host bridge](guides/host-bridge.md)
+- [Network visualization UI](guides/network-visualizer.md)
+- [Set an account xpub as the reward address](guides/reward-xpub.md)
+- [Get a reward xpub from the wallet page](guides/reward-xpub-gui.md)
+- [Skycoin node and wallet](guides/skycoin-wallet.md)
 
-    Install, configure, and operate a visor. VPN, SOCKS5, SkyNet
-    port forwarding, manual routing, hypervisor UI.
+Using the network:
 
-- :material-console: **[Command Reference](skywire/)**
+- [VPN](guides/vpn.md)
+- [SOCKS5 proxy client](guides/socks5.md)
+- [SkyNet port forwarding](guides/skynet.md)
+- [Publish a site](guides/publish-a-site.md)
+- [Websites that know the visitor's public key](guides/skynet-website-auth.md)
+- [Mesh addresses](guides/mesh-addresses.md)
+- [The `.dmsg` / `.skynet` resolving proxy](guides/resolving-proxy.md)
+- [A `.dmsg` / `.skynet` gateway for your LAN](guides/dmsg-lan-gateway.md)
+- [LinuxOnTab over the browser visor](guides/linuxontab.md)
+- [Host CX programs on a visor](guides/cx-host.md)
+- [Email over skywire](guides/skymail-bridge.md)
+- [Standalone skychat](guides/standalone-skychat.md)
+- [Skychat channel for Claude Code](guides/skychat-claude-channel.md)
+- [Standalone dmsgpty-host](guides/standalone-dmsgpty-host.md)
 
-    Every `skywire <subcommand>` page with flags, usage, examples,
-    and live sample output. Generated from the cobra tree with
-    `make doc-gen`.
+Command line and network operations:
 
-- :material-book-open-page-variant: **[Specs](specs/)**
+- [Working with the CLI](guides/cli.md)
+- [Controlling a remote visor](guides/remote-visor-cli.md)
+- [Transports](guides/transports.md)
+- [Multipath routes and routing policies](guides/multipath.md)
+- [Manual routing](guides/manual-routing.md)
+- [Tuning for privacy or performance](guides/privacy-and-performance.md)
+- [DMSG tools and carriers](guides/dmsg-tools.md)
+- [Deployment services: health, pprof and logs](guides/deployment-health.md)
+- [Running your own deployment](guides/custom-deployment.md)
 
-    Protocol-level specifications: transports, packets, routing,
-    setup-node, hypervisor architecture, address-resolver privacy.
+Maintainers:
 
-- :material-trophy-outline: **[Rewards](rewards/)**
+- [Testing](guides/testing.md)
+- [Creating a release](guides/release.md)
 
-    Eligibility rules for the Skywire reward distribution.
+## Apps and packages
 
-- :material-graph-outline: **[Code Graph](graph/)**
+The [apps overview](apps-overview.md) lists the apps a visor hosts. These have
+pages of their own: [PTY](pty/README.md), [Skychat](skychat/README.md),
+[SkyNet](skynet/README.md), [SOCKS5 proxy](skysocks/README.md) and
+[VPN](vpn/README.md).
 
-    The source as a three-dimensional map — every function and type a
-    node, every call an edge. A way to see the shape of the codebase.
-
-</div>
-
-!!! note "Per-app and per-service docs"
-
-    The visor-hosted apps — **[PTY](pty/README.md)**,
-    **[Skychat](skychat/README.md)**, **[SkyNet](skynet/README.md)**,
-    **[SOCKS5 proxy](skysocks/README.md)**, and **[VPN](vpn/README.md)** —
-    now have full guides in the **Apps** section above. The deployment
-    services (transport-discovery, route-finder, service-discovery,
-    address-resolver, config-bootstrapper) still live alongside the source under
-    [`cmd/svc/`](https://github.com/skycoin/skywire/tree/develop/cmd/svc)
-    and will be integrated here in a follow-up.
+[Packaging](packaging/README.md) covers the Linux packages, automatic updates
+and release signatures. The source of the deployment services is under
+[`cmd/svc/`](https://github.com/skycoin/skywire/tree/develop/cmd/svc).
 
 ## Other resources
 
-- [Skycoin Blog](https://blog.skycoin.com) — release notes,
-  protocol updates, and ecosystem news
+- [Skycoin Blog](https://blog.skycoin.com): release notes, protocol updates
+  and news
 - [Source on GitHub](https://github.com/skycoin/skywire)
 - [Telegram](https://t.me/skywire)
-- [Skywire Wiki](https://github.com/skycoin/skywire/wiki) — operator
+- [Skywire Wiki](https://github.com/skycoin/skywire/wiki): operator
   walkthroughs, troubleshooting, package install guides
-- [skywire-deployment](https://github.com/skycoin/skywire-deployment) —
-  run your own deployment of the discovery / route-finder / uptime
-  services
+- [skywire-deployment](https://github.com/skycoin/skywire-deployment): the
+  deployment services as separate programs. To host a deployment in one visor,
+  see [Running your own deployment](guides/custom-deployment.md).
 
 ## Regenerating this site
 
-The command-reference subtree (`docs/skywire/`) is generated from the
-live cobra tree by the hidden `skywire doc` subcommand. Regenerate
-after CLI changes:
+`docs/skywire/` is generated from the commands by the hidden `skywire doc`
+subcommand. Regenerate it after a CLI change:
 
-```
+```bash
 make doc-gen
 ```
 
-The site itself builds via the `Docs` GitHub Actions workflow on every
-push to `develop`, deploying to the `gh-pages` branch. For local
-preview:
+The `Docs` GitHub Actions workflow builds the site on every push to `develop`
+and deploys it to the `gh-pages` branch. For a local preview at
+`http://127.0.0.1:8000`:
 
-```
+```bash
+make docs-install-deps   # once, installs mkdocs
 make docs-serve
 ```

@@ -6,42 +6,19 @@ compiled from source via `go install` / `go run`.
 For a tailored one-liner (platform, mirror, auto-update mechanism,
 config flags), use the [install command generator](install-generator.md).
 
-## `go install` or `go run` Skywire (go1.26+)
+## `go install` or `go run` Skywire (go1.27.5+)
 
-Skywire commands can be executed via `go run`:
-
-```
-$ go run github.com/skycoin/skywire@develop
-┌─┐┬┌─┬ ┬┬ ┬┬┬─┐┌─┐
-└─┐├┴┐└┬┘││││├┬┘├┤
-└─┘┴ ┴ ┴ └┴┘┴┴└─└─┘
-v1.3.94
-built with go1.27.1
-
-Available Commands:
-  app       skywire native applications
-  cli       Command Line Interface for skywire
-  cxo       CXO object distribution system
-  dmsg      DMSG services & utilities
-  skycoin   skycoin daemon & cli
-  svc       Skywire services
-  visor     Skywire Visor
-
-Flags:
-  -b, --bv          print runtime/debug.BuildInfo.Main.Version
-  -d, --info        print runtime/debug.BuildInfo
-      --jq string   filter JSON output through a jq/gojq expression (implies --json)
-      --json        print output as JSON
-      --shape       print the output schema skeleton (zero values, all fields) instead of data
-      --tui         browse commands and help interactively
-  -v, --version     version for skywire
-```
-
-The skywire visor can now (as of v1.3.32) run directly with `go run` when using the default in-process visor native applications configuration
+Skywire commands can be executed via `go run`. This prints the list of commands:
 
 ```
-go run github.com/skycoin/skywire@develop cli config gen -r #generate skywire-config.json, retaining any existing keys
-go run github.com/skycoin/skywire@develop visor #uses skywire-config.json by default
+go run github.com/skycoin/skywire@develop
+```
+
+The visor runs the same way:
+
+```
+go run github.com/skycoin/skywire@develop cli config gen -r   # generate skywire-config.json, retaining any existing keys
+go run github.com/skycoin/skywire@develop visor               # uses skywire-config.json by default
 ```
 
 By default the bundled apps (vpn, skysocks, skychat, …) run **in-process** —
@@ -182,10 +159,10 @@ args, and the visor runs it inside its own process:
 ```
 
 To launch an app as a **separate executable** instead, the entry adds a
-`"binary"` field and prepends `app <app-name>` to its args:
+`"binary"` field and prepends the `skywire` subcommand that runs the app to its args:
 
 ```json
-{ "name": "skysocks", "binary": "skywire", "args": ["app", "skysocks"], "auto_start": true, "port": 3 }
+{ "name": "skysocks", "binary": "skywire", "args": ["app", "skysocks", "serve"], "auto_start": true, "port": 3 }
 ```
 
 This requires the app binaries to be reachable. Install skywire:
