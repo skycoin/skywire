@@ -64,11 +64,12 @@ func do(api *API, method, target string, body []byte) *httptest.ResponseRecorder
 func TestDelEntry(t *testing.T) {
 	t.Run("deletes a signed entry", func(t *testing.T) {
 		db := newTestStore(t)
-		entry, pk := signedClientEntry(t)
+		pk, sk := cipher.GenerateKeyPair()
+		entry := signedClientEntryAtSeq(t, pk, sk, 1)
 		require.NoError(t, db.SetEntry(context.Background(), entry, 0))
 		api := newAPI(db)
 
-		rr := do(api, http.MethodDelete, "/dmsg-discovery/entry", []byte(toJSON(t, entry)))
+		rr := do(api, http.MethodDelete, "/dmsg-discovery/entry", []byte(toJSON(t, signedClientEntryAtSeq(t, pk, sk, 2))))
 		require.Equal(t, http.StatusOK, rr.Code)
 		var msg disc.HTTPMessage
 		require.NoError(t, json.NewDecoder(rr.Body).Decode(&msg))

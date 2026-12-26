@@ -39,7 +39,7 @@ func (wl Whitelist) Get(pk string) bool {
 // stream, which includes a stream a host visor hands over from skynet. A plain
 // HTTP request has no such key and is refused.
 func (wl Whitelist) Authorize(r *http.Request) (cipher.PubKey, int, error) {
-	pk, ok := dmsgRemotePK(r)
+	pk, ok := RemotePK(r)
 	if !ok {
 		return cipher.PubKey{}, http.StatusForbidden, ErrNotDmsg
 	}

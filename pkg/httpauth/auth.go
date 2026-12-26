@@ -110,11 +110,11 @@ func verifyAuth(store NonceStore, r *http.Request, auth *Auth) error {
 	return auth.Verify(payload)
 }
 
-// dmsgRemotePK returns the noise-authenticated peer public key when the request
+// RemotePK returns the noise-authenticated peer public key when the request
 // arrived over a DMSG HTTP transport — dmsghttp sets RemoteAddr to "<pk>:<port>"
 // (a regular HTTP connection uses "ip:port"), and that PK was proven by the
 // dmsg noise-KK handshake at the transport layer. ok=false for plain HTTP.
-func dmsgRemotePK(r *http.Request) (cipher.PubKey, bool) {
+func RemotePK(r *http.Request) (cipher.PubKey, bool) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr

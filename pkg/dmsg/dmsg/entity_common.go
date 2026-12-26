@@ -1440,11 +1440,22 @@ func (c *EntityCommon) delEntry(ctx context.Context) (err error) {
 			continue
 		}
 		c.log.WithField("entry", entry).Debug("Deleting entry.")
-		if delErr := ep.Client.DelEntry(ctx, entry); delErr != nil && firstErr == nil {
+		if delErr := c.delSignedEntry(ctx, ep.Client, entry); delErr != nil && firstErr == nil {
 			firstErr = delErr
 		}
 	}
 	return firstErr
+}
+
+// delSignedEntry deletes this entity's entry. It signs a new iteration, which
+// proves to the discovery that the request comes from the holder of the key.
+func (c *EntityCommon) delSignedEntry(ctx context.Context, client disc.APIClient, entry *disc.Entry) error {
+	entry.Sequence++
+	entry.Timestamp = time.Now().UnixNano()
+	if err := entry.Sign(c.sk); err != nil {
+		return err
+	}
+	return client.DelEntry(ctx, entry)
 }
 
 func getServerEntry(ctx context.Context, dc disc.APIClient, srvPK cipher.PubKey) (*disc.Entry, error) {
@@ -1570,14 +1581,7 @@ func (c *EntityCommon) deleteOwnEntry(ctx context.Context) {
 			cancel()
 			continue
 		}
-		entry.Sequence++
-		entry.Timestamp = time.Now().UnixNano()
-		if err := entry.Sign(c.sk); err != nil {
-			cancel()
-			c.log.WithError(err).Debug("Unpublished client: could not sign stale entry for deletion.")
-			continue
-		}
-		if err := ep.Client.DelEntry(callCtx, entry); err != nil {
+		if err := c.delSignedEntry(callCtx, ep.Client, entry); err != nil {
 			c.log.WithError(err).Debug("Unpublished client: stale discovery entry not deleted.")
 		} else {
 			c.log.Info("Unpublished client: deleted stale discovery entry.")
