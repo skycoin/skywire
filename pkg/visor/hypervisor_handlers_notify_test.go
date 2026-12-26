@@ -150,7 +150,7 @@ func TestNotifyStreamRouting(t *testing.T) {
 		// hv.visor is nil here, so reaching the handler means 503 — the point
 		// is that it is NOT 404, i.e. the route exists and dispatches.
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/notifications/stream", nil))
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/api/notifications/stream", nil))
 
 		if w.Code == http.StatusNotFound {
 			t.Fatal("route did not resolve: got 404")
@@ -164,7 +164,7 @@ func TestNotifyStreamRouting(t *testing.T) {
 		// A static /api/notifications edge is registered at the "/" level,
 		// beside the /api subrouter. Confirm that doesn't shadow the group.
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/ping", nil))
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/api/ping", nil))
 
 		if w.Code == http.StatusNotFound {
 			t.Error("/api/ping stopped resolving after adding the /api/notifications edge")
