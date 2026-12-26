@@ -34,6 +34,9 @@ func (rg *RouteGroup) sendSACK() error {
 		return nil
 	}
 
+	if !rg.mux.sackTracker.Ready() {
+		return nil
+	}
 	lastContig, words := rg.mux.generateSACK()
 	// Attach a DSACK (duplicate-SACK) when the receiver saw a repeated sequence,
 	// so the sender can widen its RACK reorder window (it retransmitted too
