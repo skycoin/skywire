@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +23,7 @@ import (
 	"github.com/elazarl/goproxy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	netproxy "golang.org/x/net/proxy"
 
 	"github.com/skycoin/skywire/pkg/app"
 	"github.com/skycoin/skywire/pkg/app/appnet"
@@ -654,16 +654,39 @@ func setAppStatus(appCl *app.Client, log logging.FieldLogger, status appserver.A
 	}
 }
 
+// socksDialer dials through the SOCKS5 listener at addr, on loopback when addr
+// names no host or every address.
+func socksDialer(addr string) (netproxy.ContextDialer, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	d, err := netproxy.SOCKS5("tcp", net.JoinHostPort(host, port), nil, netproxy.Direct)
+	if err != nil {
+		return nil, err
+	}
+	dialer, ok := d.(netproxy.ContextDialer)
+	if !ok {
+		return nil, errors.New("the SOCKS5 dialer takes no context")
+	}
+	return dialer, nil
+}
+
 func httpProxy(ctx context.Context, httpAddr, sockscAddr string, log logging.FieldLogger) {
 	proxy := goproxy.NewProxyHttpServer()
 
-	proxyURL, err := url.Parse(fmt.Sprintf("socks5://127.0.0.1%s", sockscAddr))
+	dialer, err := socksDialer(sockscAddr)
 	if err != nil {
 		log.WithError(err).Error("Failed to parse socks address")
 		return
 	}
-
-	proxy.Tr.Proxy = http.ProxyURL(proxyURL)
+	// Every connection has to take the proxy: CONNECT does not use Tr.Proxy, and
+	// an HTTPS_PROXY from the environment would divert it.
+	proxy.Tr = &http.Transport{DialContext: dialer.DialContext}
+	proxy.ConnectDial = nil
 
 	log.Infof("Serving http proxy %v", httpAddr)
 	httpProxySrv := &http.Server{

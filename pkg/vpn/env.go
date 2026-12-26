@@ -80,6 +80,7 @@ func AppEnvArgs(config DirectRoutesEnvConfig) map[string]string {
 		for k, v := range config.STCPTable {
 			envs[STCPKeyEnvPrefix+strconv.FormatInt(int64(itemIdx), 10)] = k.String()
 			envs[STCPValueEnvPrefix+k.String()] = v
+			itemIdx++
 		}
 	}
 

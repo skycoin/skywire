@@ -114,7 +114,9 @@ func (c *Client) SetupTUN(ifcName, ipCIDR, gateway string, mtu int) error {
 		c.logger().WithError(err).Error("Failed to setup system privileges for SetupTUN")
 		return err
 	}
-	if err := netctl.AddrAdd(ifcName, ipCIDR); err != nil {
+	// Replace, not add: the TUN is kept over a reconnect and may have the address.
+	if err := netctl.AddrReplace(ifcName, ipCIDR); err != nil {
+		c.releaseSysPrivileges()
 		return fmt.Errorf("error assigning IP: %w", err)
 	}
 	c.releaseSysPrivileges()
@@ -124,6 +126,7 @@ func (c *Client) SetupTUN(ifcName, ipCIDR, gateway string, mtu int) error {
 		return err
 	}
 	if err := netctl.SetMTU(ifcName, mtu); err != nil {
+		c.releaseSysPrivileges()
 		return fmt.Errorf("error setting MTU: %w", err)
 	}
 	c.releaseSysPrivileges()
@@ -138,6 +141,7 @@ func (c *Client) SetupTUN(ifcName, ipCIDR, gateway string, mtu int) error {
 		return err
 	}
 	if err := netctl.LinkUp(ifcName); err != nil {
+		c.releaseSysPrivileges()
 		return fmt.Errorf("error setting interface up: %w", err)
 	}
 	c.releaseSysPrivileges()

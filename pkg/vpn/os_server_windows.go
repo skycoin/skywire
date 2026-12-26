@@ -6,7 +6,6 @@ package vpn
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"strings"
 
 	"github.com/skycoin/skywire/pkg/logging"
@@ -30,7 +29,7 @@ import (
 // stop the server (the primary goal — accepting client sessions and serving TUN
 // traffic — must not be blocked by a NAT-plumbing hiccup, and this is the same
 // spirit as the macOS pf fallback). Secure mode (per-client LAN isolation) is not
-// implemented, so BlockIPToLocalNetwork fails closed rather than silently open.
+// implemented, so BlockTUNToLocalNetwork fails closed rather than silently open.
 
 const natName = "skywire-vpn"
 
@@ -113,13 +112,13 @@ func SetIPTablesForwardPolicy(_ string) error { return nil }
 // SetIPTablesForwardAcceptPolicy is a no-op on Windows.
 func SetIPTablesForwardAcceptPolicy() error { return nil }
 
-// BlockIPToLocalNetwork would isolate a secure-mode client from the LAN. Not yet
+// BlockTUNToLocalNetwork would isolate a secure-mode client from the LAN. Not yet
 // implemented on Windows — fail closed rather than silently leave the client
 // able to reach the server's LAN.
-func BlockIPToLocalNetwork(_, _ netip.Addr) error {
+func BlockTUNToLocalNetwork(string) error {
 	return errors.New("vpn-server secure mode (per-client LAN isolation) is not yet implemented on Windows")
 }
 
-// AllowIPToLocalNetwork is the cleanup counterpart to BlockIPToLocalNetwork; a
+// AllowTUNToLocalNetwork is the cleanup counterpart to BlockTUNToLocalNetwork; a
 // no-op on Windows since nothing was blocked.
-func AllowIPToLocalNetwork(_, _ netip.Addr) error { return nil }
+func AllowTUNToLocalNetwork(string) error { return nil }

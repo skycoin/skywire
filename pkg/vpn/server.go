@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/app"
 	"github.com/skycoin/skywire/pkg/app/appnet"
@@ -280,16 +281,16 @@ func (s *Server) serveConn(conn net.Conn) {
 		s.log.Infof("Whitelisted connection accepted from %s", remotePK.Hex())
 	}
 
-	tunIP, tunGateway, allowTrafficToLocalNet, err := s.shakeHands(conn)
-	if err != nil {
-		s.log.WithError(err).Errorf("Error negotiating with client %s", conn.RemoteAddr())
+	var cHello ClientHello
+	if err := ReadJSONWithTimeout(conn, &cHello, clientHelloTimeout); err != nil {
+		s.log.WithError(err).Errorf("Error reading hello of client %s", conn.RemoteAddr())
 		return
 	}
-	defer allowTrafficToLocalNet()
 
 	tun, err := newTUNDevice()
 	if err != nil {
 		s.log.WithError(err).Error("Error allocating TUN interface")
+		s.sendServerErrHello(conn, HandshakeStatusInternalError)
 		return
 	}
 	defer func() {
@@ -299,6 +300,13 @@ func (s *Server) serveConn(conn net.Conn) {
 	}()
 
 	s.log.Infof("Allocated TUN %s", tun.Name())
+
+	tunIP, tunGateway, allowTrafficToLocalNet, err := s.shakeHands(conn, cHello, tun.Name())
+	if err != nil {
+		s.log.WithError(err).Errorf("Error negotiating with client %s", conn.RemoteAddr())
+		return
+	}
+	defer allowTrafficToLocalNet()
 
 	if err := s.SetupTUN(tun.Name(), tunIP.String()+TUNNetmaskCIDR, tunGateway.String(), TUNMTU); err != nil {
 		s.log.WithError(err).Errorf("Error setting up TUN %s", tun.Name())
@@ -335,12 +343,11 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 }
 
-func (s *Server) shakeHands(conn net.Conn) (tunIP, tunGateway netip.Addr, unsecureVPN func(), err error) {
-	var cHello ClientHello
-	if err := ReadJSON(conn, &cHello); err != nil {
-		return netip.Addr{}, netip.Addr{}, nil, fmt.Errorf("error reading client hello: %w", err)
-	}
+// clientHelloTimeout bounds the wait for the first message of a client.
+const clientHelloTimeout = 30 * time.Second
 
+// shakeHands answers cHello for the session on the interface tunName.
+func (s *Server) shakeHands(conn net.Conn, cHello ClientHello, tunName string) (tunIP, tunGateway netip.Addr, unsecureVPN func(), err error) {
 	// default value
 	unsecureVPN = func() {}
 
@@ -381,14 +388,14 @@ func (s *Server) shakeHands(conn net.Conn) (tunIP, tunGateway netip.Addr, unsecu
 	cTUNGateway := netip.AddrFrom4([4]byte{subnetOctets[0], subnetOctets[1], subnetOctets[2], subnetOctets[3] + 3})
 
 	if s.cfg.Secure {
-		if err := BlockIPToLocalNetwork(cTUNIP, sTUNIP); err != nil { //nolint
+		if err := BlockTUNToLocalNetwork(tunName); err != nil {
 			s.sendServerErrHello(conn, HandshakeStatusInternalError)
 			return netip.Addr{}, netip.Addr{}, nil,
-				fmt.Errorf("error securing local network for IP %s: %w", cTUNIP, err)
+				fmt.Errorf("error securing local network for %s: %w", tunName, err)
 		}
 
 		unsecureVPN = func() {
-			if err := AllowIPToLocalNetwork(cTUNIP, sTUNIP); err != nil {
+			if err := AllowTUNToLocalNetwork(tunName); err != nil {
 				s.log.WithError(err).Error("Error allowing traffic to local network")
 			}
 		}

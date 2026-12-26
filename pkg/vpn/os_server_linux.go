@@ -6,7 +6,6 @@ package vpn
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"os/exec"
 	"strings"
 
@@ -25,8 +24,8 @@ const (
 	setIPTablesForwardPolicyCMDFmt = "iptables --policy FORWARD %s"
 	enableIPMasqueradingCMDFmt     = "iptables -t nat -A POSTROUTING -o %s -j MASQUERADE"
 	disableIPMasqueradingCMDFmt    = "iptables -t nat -D POSTROUTING -o %s -j MASQUERADE"
-	blockIPToLocalNetCMDFmt        = "iptables -I FORWARD -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -s %s -j DROP && iptables -I INPUT -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -s %s -j DROP"
-	allowIPToLocalNetCMDFmt        = "iptables -D FORWARD -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -s %s -j DROP && iptables -D INPUT -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -s %s -j DROP"
+	blockTUNToLocalNetCMDFmt       = "iptables -I FORWARD -i %s -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP && iptables -I INPUT -i %s -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP"
+	allowTUNToLocalNetCMDFmt       = "iptables -D FORWARD -i %s -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP && iptables -D INPUT -i %s -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP"
 )
 
 // GetIPTablesForwardPolicy gets current policy for iptables `forward` chain.
@@ -56,17 +55,16 @@ func SetIPTablesForwardAcceptPolicy() error {
 	return SetIPTablesForwardPolicy(policy)
 }
 
-// AllowIPToLocalNetwork allows all the packets coming from `source`
-// to private IP ranges.
-func AllowIPToLocalNetwork(src, _ netip.Addr) error {
-	cmd := fmt.Sprintf(allowIPToLocalNetCMDFmt, src, src)
+// AllowTUNToLocalNetwork removes the rules of BlockTUNToLocalNetwork.
+func AllowTUNToLocalNetwork(ifcName string) error {
+	cmd := fmt.Sprintf(allowTUNToLocalNetCMDFmt, ifcName, ifcName)
 	return osutil.RunElevated("sh", "-c", cmd)
 }
 
-// BlockIPToLocalNetwork blocks all the packets coming from `source`
-// to private IP ranges.
-func BlockIPToLocalNetwork(src, _ netip.Addr) error {
-	cmd := fmt.Sprintf(blockIPToLocalNetCMDFmt, src, src)
+// BlockTUNToLocalNetwork blocks what comes in on ifcName and goes to a private range.
+// It matches the interface, because a client picks its source address itself.
+func BlockTUNToLocalNetwork(ifcName string) error {
+	cmd := fmt.Sprintf(blockTUNToLocalNetCMDFmt, ifcName, ifcName)
 	return osutil.RunElevated("sh", "-c", cmd)
 }
 

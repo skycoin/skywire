@@ -48,12 +48,8 @@ func (g *IPGenerator) Next() (netip.Addr, error) {
 	g.mx.Lock()
 	defer g.mx.Unlock()
 
-	for i := g.currentRange + 1; i != g.currentRange; i++ {
-		if i >= len(g.ranges) {
-			i = 0
-		}
-
-		ip, err := g.ranges[i].next()
+	for i := range g.ranges {
+		ip, err := g.ranges[(g.currentRange+1+i)%len(g.ranges)].next()
 		if err != nil {
 			continue
 		}
