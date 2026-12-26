@@ -123,7 +123,7 @@ func (s *pageState) unread(ms []ui2.ChatMsg) []string {
 	}
 	var ids []string
 	for _, m := range ms {
-		if m.Outgoing || m.ID == "" || m.Deleted || s.read[m.ID] || time.Since(m.TS) > readWindow {
+		if m.Outgoing || m.ID == "" || m.Pair || m.Deleted || s.read[m.ID] || time.Since(m.TS) > readWindow {
 			continue
 		}
 		s.read[m.ID] = true

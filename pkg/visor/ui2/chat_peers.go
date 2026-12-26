@@ -37,6 +37,15 @@ type ChatPair struct {
 	LastMessageAt time.Time `json:"last_message_at"`
 }
 
+// chatPairNewsTrigger is when the count of pairing requests asks again.
+func chatPairNewsTrigger(load bool) string {
+	const again = "chat:pairs from:body, every 30s [document.visibilityState === 'visible']"
+	if load {
+		return "load, " + again
+	}
+	return again
+}
+
 // ChatPairInvite is a pairing a peer asked for, from GET /pair/invites.
 type ChatPairInvite struct {
 	Peer       string    `json:"peer_pk"`

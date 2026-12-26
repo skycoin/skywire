@@ -2,6 +2,7 @@
 package ui2
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,8 @@ type ChatMsg struct {
 	ReplyToPreview string `json:"reply_to_preview"`
 	Forwarded      bool   `json:"forwarded"`
 	ForwardFrom    string `json:"forward_from"`
+	// Pair is whether the message went over the CXO feed of a pairing.
+	Pair bool `json:"pair"`
 }
 
 // Body is the text, from whichever field skychat filled.
@@ -81,8 +84,10 @@ type Chat struct {
 
 	// Direct messages.
 	History bool
-	Peers   []string
-	Peer    string
+	// Pairs are the pairings that are not ended, by the peer's key.
+	Pairs map[string]ChatPair
+	Peers []string
+	Peer  string
 	// Compose is the new message view, where the recipient is typed.
 	Compose bool
 	Msgs    []ChatMsg
@@ -146,6 +151,7 @@ func ParseChatHistory(b []byte) ([]ChatMsg, error) {
 }
 
 // ChatOf picks the peers, newest conversation first, and peer's messages.
+// Paired peers without messages follow.
 func ChatOf(c Chat, ms []ChatMsg) Chat {
 	seen := map[string]bool{}
 	for i := len(ms) - 1; i >= 0; i-- {
@@ -164,8 +170,21 @@ func ChatOf(c Chat, ms []ChatMsg) Chat {
 		}
 	}
 	c.all = ms
+	var quiet []string
+	for p := range c.Pairs {
+		if !seen[p] && p != c.Peer {
+			quiet = append(quiet, p)
+		}
+	}
+	slices.SortFunc(quiet, func(a, b string) int {
+		return cmp.Or(c.Pairs[b].EstablishedAt.Compare(c.Pairs[a].EstablishedAt), strings.Compare(a, b))
+	})
+	c.Peers = append(c.Peers, quiet...)
 	return c
 }
+
+// Paired is whether the open chat can use the CXO feed of a pairing.
+func (c Chat) Paired() bool { return c.Pairs[c.Peer].Status == "active" }
 
 // QuoteOf is the start of the message a reply points to, or "".
 func (c Chat) QuoteOf(id string) string {
@@ -332,8 +351,10 @@ type ChatRow struct {
 	// visor, for the mention badge.
 	Mentioned []int64
 	Active    bool
-	Group     *visorapi.GroupInfo
-	Disabled  string // a room's pending or declined state
+	// Pair is the status of the pairing with this peer, or "".
+	Pair     string
+	Group    *visorapi.GroupInfo
+	Disabled string // a room's pending or declined state
 	// Kind is "dm" or "group", for the folder tabs.
 	Kind   string
 	Pinned bool
@@ -428,6 +449,16 @@ func (c Chat) PeerRows() []ChatRow {
 			if len(r.Inbound) > chatInboundMax {
 				r.Inbound = r.Inbound[1:]
 			}
+		}
+	}
+	for i := range rows {
+		pr, ok := c.Pairs[rows[i].ID]
+		if !ok {
+			continue
+		}
+		rows[i].Pair = pr.Status
+		if rows[i].Time.IsZero() {
+			rows[i].Time = pr.EstablishedAt
 		}
 	}
 	return rows
@@ -952,6 +983,13 @@ func GroupReplyBody(text, msgID, preview string) (string, error) {
 		return "", ErrBadReplyReference
 	}
 	b, err := json.Marshal(groupReplyEnvelope{Reply: &GroupReply{ToSender: sender, ToTS: ts, ToPreview: chatClip(preview, 120), Text: text}})
+	return string(b), err
+}
+
+// PairReplyBody is a reply over the feed of a pairing, whose messages have no
+// field for the message they answer.
+func PairReplyBody(text string, to ChatMsg, sender string) (string, error) {
+	b, err := json.Marshal(groupReplyEnvelope{Reply: &GroupReply{ToSender: sender, ToTS: to.TS.Format(time.RFC3339Nano), ToPreview: chatClip(to.Body(), 120), Text: text}})
 	return string(b), err
 }
 
