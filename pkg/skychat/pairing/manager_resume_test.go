@@ -369,3 +369,23 @@ func TestAdd_RefusesOwnKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, records, "a refused pairing leaves no record")
 }
+
+func TestRemoveRevokedDeletesRecord(t *testing.T) {
+	st := newTestStore(t)
+	pk, sk := cipher.GenerateKeyPair()
+	m, err := NewManager(ManagerConfig{Store: st, DmsgC: new(dmsg.Client), DataDir: t.TempDir(), MyPK: pk, MySK: sk})
+	require.NoError(t, err)
+	peer, _ := cipher.GenerateKeyPair()
+	require.NoError(t, st.Put(Record{PeerPK: peer, Status: StatusActive}))
+
+	require.NoError(t, m.Remove(peer))
+	rec, found, err := st.Get(peer)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, StatusRevoked, rec.Status)
+
+	require.NoError(t, m.Remove(peer))
+	_, found, err = st.Get(peer)
+	require.NoError(t, err)
+	require.False(t, found)
+}

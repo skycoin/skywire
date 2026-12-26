@@ -1036,6 +1036,8 @@
       "pairs-none": "Aún no hay emparejamientos.",
       "pair-remove": "Desemparejar",
       "pair-remove-confirm": "¿Desemparejar de este par? Podrás emparejar de nuevo más tarde.",
+      "pair-forget": "Quitar de la lista",
+      "pair-forget-confirm": "¿Quitar este emparejamiento de la lista?",
       "pair-pending": "esperando",
       "pair-active": "emparejado",
       "pair-revoked": "desemparejado",

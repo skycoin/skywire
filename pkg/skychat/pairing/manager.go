@@ -185,15 +185,23 @@ func (m *Manager) MarkActive(peerPK cipher.PubKey) error {
 	return m.store.SetStatus(peerPK, StatusActive)
 }
 
-// Remove tears down the pair, transitions its record to revoked, and
-// drops it from the live map. The record is kept (rather than
-// deleted) so the user can audit prior contacts; future tooling may
-// expose a hard-purge.
+// Remove closes the pair and keeps its record as revoked. Removing a revoked
+// pair again deletes the record.
 func (m *Manager) Remove(peerPK cipher.PubKey) error {
 	m.mu.Lock()
 	p := m.pairs[peerPK]
 	delete(m.pairs, peerPK)
 	m.mu.Unlock()
+
+	if p == nil {
+		rec, found, err := m.store.Get(peerPK)
+		if err != nil {
+			return fmt.Errorf("pairing: Remove: read record: %w", err)
+		}
+		if found && rec.Status == StatusRevoked {
+			return m.store.Delete(peerPK)
+		}
+	}
 
 	var firstErr error
 	if p != nil {

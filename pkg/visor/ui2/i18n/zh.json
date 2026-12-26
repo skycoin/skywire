@@ -2594,6 +2594,8 @@
       "pairs-none": "还没有配对。",
       "pair-remove": "取消配对",
       "pair-remove-confirm": "取消与此对端的配对？之后可以再次配对。",
+      "pair-forget": "从列表中移除",
+      "pair-forget-confirm": "从列表中移除此配对？",
       "pair-pending": "等待中",
       "pair-active": "已配对",
       "pair-revoked": "已取消",

@@ -55,7 +55,7 @@ templ ChatPairs(p ChatPanel) {
 						@chatName(p.NameOf(pr.Peer), pr.Peer, "tg-name")
 					</a>
 					<span class="badge">{ chatPairStatus(ctx, pr.Status) }</span>
-					<button class="icon-btn" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "remove", "peer": pr.Peer}) } hx-confirm={ T(ctx, "ui2.chat.pair-remove-confirm") } hx-target="#chat-panel-body" hx-swap="innerHTML" title={ T(ctx, "ui2.chat.pair-remove") } aria-label={ T(ctx, "ui2.chat.pair-remove") }><span class="mi">remove_circle_outline</span></button>
+					<button class="icon-btn" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "remove", "peer": pr.Peer}) } hx-confirm={ T(ctx, chatPairRemoveKey(pr.Status)+"-confirm") } hx-target="#chat-panel-body" hx-swap="innerHTML" title={ T(ctx, chatPairRemoveKey(pr.Status)) } aria-label={ T(ctx, chatPairRemoveKey(pr.Status)) }><span class="mi">{ chatPairRemoveIcon(pr.Status) }</span></button>
 				</div>
 			}
 		}
