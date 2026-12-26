@@ -65,12 +65,19 @@ func (rg *RouteGroup) close(code routing.CloseCode) error {
 		Reason: rg.takeCloseReason(fallback)})
 
 	if closeInitiator {
-		// will wait for close response from all the transports
-		rg.closeDonePending.Store(int32(len(legs))) //nolint:gosec
+		// The first answer ends the wait. It also takes the group off the router's
+		// map, so an answer on another leg would not get here.
+		rg.closeDonePending.Store(1)
 		rg.closeDone()
 	}
 
-	rg.broadcastClosePackets(code, legs)
+	if closeInitiator {
+		rg.broadcastClosePackets(code, legs)
+	} else {
+		// This runs on the packet loop of the whole visor, which must not wait
+		// for the network.
+		go rg.broadcastClosePackets(code, legs)
+	}
 
 	if closeInitiator && anyLiveTransport(legs) && rg.lastRecv.Load() != 0 {
 		// if this visor initiated closing, we need to wait for close packets
