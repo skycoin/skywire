@@ -133,7 +133,9 @@ func TestSudphDialTriesTheNextAddress(t *testing.T) {
 	_, port, err := net.SplitHostPort(srv.LocalAddr().String())
 	require.NoError(t, err)
 	silent, err := net.ListenPacket("udp", net.JoinHostPort("127.0.0.2", port))
-	require.NoError(t, err)
+	if err != nil {
+		t.Skipf("no second loopback address, as on macOS: %v", err)
+	}
 	defer silent.Close() //nolint:errcheck
 
 	server := newTestSudph(t, &addrresolver.MockAPIClient{})
