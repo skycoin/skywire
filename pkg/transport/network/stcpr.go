@@ -100,10 +100,12 @@ func (c *stcprClient) serve() {
 		return
 	}
 	bind := func() error { return c.ar.BindSTCPR(context.Background(), port) }
-	if !c.bindUntilBound("STCPR", bind) {
-		return
-	}
-	go c.reRegister("STCPR", bind, nil)
+	// Peers that know the address already do not have to wait for the resolver.
+	go func() {
+		if c.bindUntilBound("STCPR", bind) {
+			c.reRegister("STCPR", bind, nil)
+		}
+	}()
 
 	c.acceptTransports(lis)
 }

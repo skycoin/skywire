@@ -243,13 +243,16 @@ func readFrame0(r io.Reader) error {
 	return nil
 }
 
+// frameSizeMax bounds a frame, since the peer has not proved its key yet.
+const frameSizeMax = 16 << 10
+
 func writeFrame1(w io.Writer, nonce [NonceSize]byte) error {
 	return json.NewEncoder(w).Encode(Frame1{Nonce: nonce})
 }
 
 func readFrame1(r io.Reader) (Frame1, error) {
 	var f1 Frame1
-	err := json.NewDecoder(r).Decode(&f1)
+	err := json.NewDecoder(io.LimitReader(r, frameSizeMax)).Decode(&f1)
 
 	return f1, err
 }
@@ -260,7 +263,7 @@ func writeFrame2(w io.Writer, f2 Frame2) error {
 
 func readFrame2(r io.Reader) (Frame2, error) {
 	var f2 Frame2
-	err := json.NewDecoder(r).Decode(&f2)
+	err := json.NewDecoder(io.LimitReader(r, frameSizeMax)).Decode(&f2)
 
 	return f2, err
 }
@@ -277,7 +280,7 @@ func writeFrame3(w io.Writer, err error) error {
 
 func readFrame3(r io.Reader) (Frame3, error) {
 	var f3 Frame3
-	err := json.NewDecoder(r).Decode(&f3)
+	err := json.NewDecoder(io.LimitReader(r, frameSizeMax)).Decode(&f3)
 
 	return f3, err
 }

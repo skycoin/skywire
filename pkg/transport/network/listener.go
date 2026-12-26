@@ -26,7 +26,6 @@ type Listener interface {
 
 type listener struct {
 	lAddr    dmsg.Addr
-	mx       sync.Mutex
 	once     sync.Once
 	freePort func()
 	accept   chan *transport
@@ -58,24 +57,36 @@ func (l *listener) Accept() (net.Conn, error) {
 
 // AcceptTransport accepts a skywire transport and returns network.Transport
 func (l *listener) AcceptTransport() (Transport, error) {
-	c, ok := <-l.accept
-	if !ok {
+	select {
+	case <-l.done:
+		return nil, io.ErrClosedPipe
+	default:
+	}
+	select {
+	case c := <-l.accept:
+		return c, nil
+	case <-l.done:
 		return nil, io.ErrClosedPipe
 	}
+}
 
-	return c, nil
+// closeQueued closes the transports that nobody will accept any more.
+func (l *listener) closeQueued() {
+	for {
+		select {
+		case transport := <-l.accept:
+			transport.Close() //nolint:errcheck,gosec
+		default:
+			return
+		}
+	}
 }
 
 // Close implements net.Listener
 func (l *listener) Close() error {
 	l.once.Do(func() {
 		close(l.done)
-		l.mx.Lock()
-		close(l.accept)
-		l.mx.Unlock()
-		for transport := range l.accept {
-			transport.Close() //nolint: errcheck, gosec
-		}
+		l.closeQueued()
 		l.freePort()
 	})
 
@@ -108,6 +119,7 @@ func (l *listener) introduce(transport *transport) error {
 	// Check if listener is closed (without holding lock during blocking operations)
 	select {
 	case <-l.done:
+		transport.Close() //nolint:errcheck,gosec
 		return io.ErrClosedPipe
 	default:
 	}
@@ -119,6 +131,11 @@ func (l *listener) introduce(transport *transport) error {
 
 	select {
 	case l.accept <- transport:
+		select {
+		case <-l.done: // Close may have emptied the queue before this
+			l.closeQueued()
+		default:
+		}
 		return nil
 	case <-timeout.C:
 		// No one is consuming from this listener, close the transport to prevent leak
@@ -126,6 +143,7 @@ func (l *listener) introduce(transport *transport) error {
 		transport.Close() //nolint:errcheck,gosec
 		return io.ErrClosedPipe
 	case <-l.done:
+		transport.Close() //nolint:errcheck,gosec
 		return io.ErrClosedPipe
 	}
 }

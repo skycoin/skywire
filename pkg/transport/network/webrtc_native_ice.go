@@ -44,6 +44,7 @@ type sharedUDPMux struct {
 	mu     sync.Mutex
 	ufrags map[string]struct{}
 	stale  bool
+	ended  sync.Once
 }
 
 func (m *sharedUDPMux) GetConn(ufrag string, addr net.Addr) (net.PacketConn, error) {
@@ -63,14 +64,22 @@ func (m *sharedUDPMux) RemoveConnByUfrag(ufrag string) {
 	closeNow := m.stale && len(m.ufrags) == 0
 	m.mu.Unlock()
 	if closeNow {
-		m.UDPMux.Close() //nolint:errcheck,gosec
+		m.closeOnce()
 	}
+}
+
+func (m *sharedUDPMux) closeOnce() {
+	m.ended.Do(func() { m.UDPMux.Close() }) //nolint:errcheck,gosec
 }
 
 func (m *sharedUDPMux) retire() {
 	m.mu.Lock()
 	m.stale = true
+	unused := len(m.ufrags) == 0
 	m.mu.Unlock()
+	if unused {
+		m.closeOnce()
+	}
 }
 
 // iceMuxPool hands out the current shared mux, rebuilding it when the set of

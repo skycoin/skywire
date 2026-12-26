@@ -176,6 +176,7 @@ type ManagedTransport struct {
 	// older visors that don't implement transport ping/pong would
 	// otherwise be falsely reaped, severing working links to them.
 	pongSeen atomic.Bool
+	pinging  atomic.Bool // a maintenance ping is on its way
 	// missedPongs counts pings sent with no intervening pong. Reset to 0
 	// on every pong received and whenever the underlying transport is
 	// (re)set. Once pongSeen is true and this reaches pongMissThreshold,

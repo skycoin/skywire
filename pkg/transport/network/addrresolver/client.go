@@ -380,11 +380,23 @@ func (c *httpClient) initHTTPClient(httpC, httpCV6 *http.Client) {
 
 		retry := netutil.NewRetrier(c.log, 1*time.Second, 10*time.Second, 0, 1)
 
-		err := retry.Do(context.Background(), func() error {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-c.closed:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		err := retry.Do(ctx, func() error {
 			httpAuthClient, err = httpauthclient.NewClient(context.Background(), c.remoteHTTPAddr, c.pk, c.sk, httpC, c.localPublicIPRaw(), c.mLog)
 			return err
 		})
 
+		if c.isClosed() {
+			return
+		}
 		if err != nil {
 			// This should not happen as retrier is set to try indefinitely.
 			// If address resolver cannot be contacted indefinitely, 'c.ready' will be blocked indefinitely.
@@ -486,7 +498,9 @@ func (c *httpClient) fetchPublicUDPAddr(httpC *http.Client) string {
 
 // Get performs a new GET request.
 func (c *httpClient) Get(ctx context.Context, path string) (*http.Response, error) {
-	<-c.ready
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
 
 	addr := c.httpClient.Addr() + path
 
@@ -500,7 +514,9 @@ func (c *httpClient) Get(ctx context.Context, path string) (*http.Response, erro
 
 // Post performs a POST request.
 func (c *httpClient) Post(ctx context.Context, path string, payload any) (*http.Response, error) {
-	<-c.ready
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
 
 	body := bytes.NewBuffer(nil)
 	if err := json.NewEncoder(body).Encode(payload); err != nil {
@@ -519,7 +535,9 @@ func (c *httpClient) Post(ctx context.Context, path string, payload any) (*http.
 
 // Delete performs a DELETE request.
 func (c *httpClient) Delete(ctx context.Context, path string) (*http.Response, error) {
-	<-c.ready
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
 	var payload struct{}
 	body := bytes.NewBuffer(nil)
 	if err := json.NewEncoder(body).Encode(payload); err != nil {
@@ -580,7 +598,9 @@ type LocalAddresses struct {
 
 func (c *httpClient) Addresses(_ context.Context) string {
 	if c.sudphConn != nil {
-		return strings.Split(c.sudphConn.LocalAddr().String(), ":")[3]
+		if _, port, err := net.SplitHostPort(c.sudphConn.LocalAddr().String()); err == nil {
+			return port
+		}
 	}
 	return ""
 }
@@ -655,7 +675,9 @@ func (c *httpClient) BindQUIC(ctx context.Context, port string) error {
 	log := c.log.WithField("func", "httpClient.BindQUIC")
 	if !c.isReady() {
 		log.Debug("Address resolver is not ready yet, waiting...")
-		<-c.ready
+		if err := c.waitReady(ctx); err != nil {
+			return err
+		}
 		log.Debug("Address resolver became ready, binding")
 	}
 
@@ -721,7 +743,9 @@ func (c *httpClient) BindWT(ctx context.Context, port, certHash, nextCertHash st
 	log := c.log.WithField("func", "httpClient.BindWT")
 	if !c.isReady() {
 		log.Debug("Address resolver is not ready yet, waiting...")
-		<-c.ready
+		if err := c.waitReady(ctx); err != nil {
+			return err
+		}
 		log.Debug("Address resolver became ready, binding")
 	}
 
@@ -784,7 +808,9 @@ func (c *httpClient) BindSTCPR(ctx context.Context, port string) error {
 	log := c.log.WithField("func", "httpClient.BindSTCPR")
 	if !c.isReady() {
 		log.Debug("Address resolver is not ready yet, waiting...")
-		<-c.ready
+		if err := c.waitReady(ctx); err != nil {
+			return err
+		}
 		log.Debug("Address resolver became ready, binding")
 	}
 
@@ -914,9 +940,7 @@ func (c *httpClient) delBindSTCPR(ctx context.Context) error {
 	log := c.log.WithField("func", "httpClient.delBindSTCPR")
 	c.forgetBound("stcpr")
 	if !c.isReady() {
-		log.Debug("Address resolver is not ready yet, waiting...")
-		<-c.ready
-		log.Debug("Address resolver became ready, unbinding")
+		return nil // never reached, so nothing is bound there
 	}
 
 	log.Debugf("Deleting the binding pk: %v from Address resolver", c.pk.String())
@@ -1216,6 +1240,18 @@ func (c *httpClient) UDPAddress() string {
 		return ""
 	}
 	return c.remoteUDPAddr
+}
+
+// waitReady waits until the resolver has answered once.
+func (c *httpClient) waitReady(ctx context.Context) error {
+	select {
+	case <-c.ready:
+		return nil
+	case <-c.closed:
+		return net.ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (c *httpClient) isReady() bool {
