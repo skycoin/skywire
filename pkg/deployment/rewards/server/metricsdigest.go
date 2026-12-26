@@ -108,7 +108,7 @@ func buildMetricsDigest(tpd TransportDiscoveryLookup, log *logging.Logger) error
 		}
 		log.WithError(err).Warn("Could not build the metrics digest from transport discovery in this process; filling the feed")
 	}
-	return withMetricsFeed(metricsDigestFillWait, func(mgr *cxosub.Manager) error {
+	return withMetricsFeed(tpdDailyDays, metricsDigestFillWait, func(mgr *cxosub.Manager) error {
 		byDate, dates, newest, err := metricsDayBodies(mgr)
 		if err != nil {
 			return err

@@ -65,6 +65,12 @@ type splitterHolding interface {
 	SplitterHeld() Splitter
 }
 
+// splitterSkipping is a Splitter that can leave out what a struct refers to,
+// so a fill fetches only a part of the tree.
+type splitterSkipping interface {
+	StructSkipped(sch Schema, val []byte) bool
+}
+
 // splitterHeld returns the Splitter for the subtree of a held object, or nil
 // when s trusts a held subtree to be whole.
 func splitterHeld(s Splitter) Splitter {
@@ -303,6 +309,10 @@ func splitStruct(
 	sch Schema, // : schema of the struct
 	val []byte, // : encoded struct
 ) {
+
+	if sk, ok := s.(splitterSkipping); ok && sk.StructSkipped(sch, val) {
+		return
+	}
 
 	var (
 		shift, z int

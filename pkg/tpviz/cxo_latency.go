@@ -82,8 +82,8 @@ func (s *Server) tryCXOLatency() (*LatencyGraph, bool) {
 	if mgr == nil {
 		return nil, false
 	}
-	mgr.AcquireForTab(CXOTabNetworkVisualizer)
-	defer mgr.ReleaseForTab(CXOTabNetworkVisualizer)
+	mgr.AcquireForTab(CXOTabTransportMetrics)
+	defer mgr.ReleaseForTab(CXOTabTransportMetrics)
 
 	// best[pair] keeps the LOWEST observed RTT for a visor pair. Several
 	// transports commonly join the same two visors over different network

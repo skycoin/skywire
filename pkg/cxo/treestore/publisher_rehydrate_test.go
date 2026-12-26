@@ -243,7 +243,7 @@ func TestPublisherHydrateNextPublishContainsHistoricalLeaves(t *testing.T) {
 		t.Fatalf("decode rootNode: %v", err)
 	}
 	walked := make(map[string][]byte)
-	if err := walkTree(up, &rootNode, "", walked); err != nil {
+	if err := walkTree(up, &rootNode, "", walked, nil); err != nil {
 		t.Fatalf("walkTree: %v", err)
 	}
 

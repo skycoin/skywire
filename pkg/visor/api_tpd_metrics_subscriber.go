@@ -32,12 +32,9 @@ func (v *Visor) FetchTransportMetricsCXO(days int) ([]byte, time.Time, error) {
 	if mgr == nil {
 		return nil, time.Time{}, ErrTPDMetricsNotReady
 	}
-	// Pin the feed, since its first sync outlasts one call and releasing it would restart the
-	// sync from nothing every time.
-	mgr.Pin(FeedTPDMetrics)
-
-	// Also acquire the tab, since TabMetrics keeps FeedTPDUptime cached.
-	mgr.AcquireFor(TabMetrics)
+	// Only the days asked for are fetched. The manager holds the feed for a few minutes after
+	// the release, so a first sync that outlasts this call still completes.
+	mgr.AcquireMetricsFor(TabMetrics, days)
 	defer mgr.ReleaseFor(TabMetrics)
 
 	// Wait a bounded time for the first fill and read nothing before it, or a part-filled

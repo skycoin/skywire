@@ -27,6 +27,9 @@ type Container struct {
 	fillVerifyMx sync.Mutex
 	fillVerify   map[cipher.PubKey]struct{} // feeds to fill in full, see FillVerifyMark
 
+	fillSkipMx sync.Mutex
+	fillSkip   map[cipher.PubKey]FillSkip // subtrees not to fetch, see FillSkipSet
+
 	// human readable (used by node for debugging)
 	cxPath, idxPath string
 }

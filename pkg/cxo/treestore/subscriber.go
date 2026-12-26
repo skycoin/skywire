@@ -8,12 +8,8 @@
 // path→bytes cache. Callers register a callback to learn about
 // changes; Get and Walk read the cache directly.
 //
-// Today the subscriber receives the entire feed regardless of
-// declared prefixes (the prefix list is honored only at the local
-// API surface — callers Walk-ing or Get-ing under a prefix only see
-// matching entries, but unwanted subtrees are still pulled over the
-// wire). Filler-level prefix subscription is a follow-up CXO core
-// change tracked separately.
+// Prefixes only limit what callers see. SubConfig.SubtreeSkip keeps
+// subtrees from being fetched at all.
 package treestore
 
 import (
@@ -109,6 +105,7 @@ type Subscriber struct {
 	// never diff from the same base.
 	storedApplyMu sync.Mutex
 	prefixes      []string // declared filter; empty = match all
+	subtreeSkip   func(name string) bool
 	callback      UpdateCallback
 	onChange      func()
 	// filled is set once a whole Root has been filled and walked. fillErr is
@@ -244,6 +241,10 @@ type SubConfig struct {
 	// plain dmsg dial (cxotransport.DMSGFactory.Dial).
 	Dial func(ctx context.Context, addr dmsg.Addr) (net.Conn, error)
 
+	// SubtreeSkip names subtrees that are never fetched, by their own path
+	// segment. NewSubscriber and NewSubscriberTCP use it.
+	SubtreeSkip func(name string) bool
+
 	// StoreBacked keeps no copy of the feed in memory. Each Root is diffed
 	// against the last applied one in the store, and Get and Walk read the
 	// store. The node must keep at least two Roots of the feed.
@@ -292,6 +293,7 @@ func NewSubscriber(dmsgC *dmsg.Client, feedPK cipher.PubKey, conf SubConfig) (*S
 		log:                conf.Logger,
 		cxoNode:            cxoNode,
 		ownsNode:           true,
+		subtreeSkip:        conf.SubtreeSkip,
 		feedPK:             feedPK,
 		cache:              make(map[string][]byte),
 		rootObservedSignal: make(chan struct{}),
@@ -307,8 +309,26 @@ func NewSubscriber(dmsgC *dmsg.Client, feedPK cipher.PubKey, conf SubConfig) (*S
 	cxoNode.SwapOnFillingBreaks(func(_ *node.Node, r *registry.Root, err error) {
 		s.handleFillingBreaks(r, err)
 	})
+	s.subtreeSkipInstall()
 	s.startCleanup()
 	return s, nil
+}
+
+// subtreeSkipInstall makes the node's fills leave out the skipped subtrees.
+func (s *Subscriber) subtreeSkipInstall() {
+	if s.subtreeSkip == nil {
+		return
+	}
+	s.cxoNode.Container().FillSkipSet(skycipher.PubKey(s.feedPK), func(schemaName string, val []byte) bool {
+		if schemaName != treeEntrySchema {
+			return false
+		}
+		var entry TreeEntry
+		if _, err := encoder.DeserializeRawNoCopy(val, &entry); err != nil {
+			return false // the split reports the damage
+		}
+		return s.subtreeSkip(entry.Name)
+	})
 }
 
 // NewSubscriberTCP is the native-TCP analog of NewSubscriber: it
@@ -348,6 +368,7 @@ func NewSubscriberTCP(listenAddr string, feedPK cipher.PubKey, conf SubConfig) (
 		log:                conf.Logger,
 		cxoNode:            cxoNode,
 		ownsNode:           true,
+		subtreeSkip:        conf.SubtreeSkip,
 		feedPK:             feedPK,
 		cache:              make(map[string][]byte),
 		rootObservedSignal: make(chan struct{}),
@@ -359,6 +380,7 @@ func NewSubscriberTCP(listenAddr string, feedPK cipher.PubKey, conf SubConfig) (
 	cxoNode.SwapOnFillingBreaks(func(_ *node.Node, r *registry.Root, err error) {
 		s.handleFillingBreaks(r, err)
 	})
+	s.subtreeSkipInstall()
 	s.startCleanup()
 	return s, nil
 }
@@ -693,10 +715,7 @@ func (s *Subscriber) ConnectAndWaitForRootTCP(ctx context.Context, address strin
 // SetPrefixes restricts which paths surface via Get / Walk / the
 // OnUpdate callback. An empty slice (or nil) means "no filter".
 //
-// Filtering is currently subscriber-local — unwanted subtrees still
-// arrive over the wire. The API surface is in place so callers can
-// declare intent today and benefit transparently when Filler-level
-// pruning ships.
+// The whole feed still arrives. SubConfig.SubtreeSkip limits that.
 func (s *Subscriber) SetPrefixes(prefixes []string) {
 	cleaned := make([]string, 0, len(prefixes))
 	for _, p := range prefixes {
@@ -990,7 +1009,7 @@ func (s *Subscriber) handleRootFilled(r *registry.Root) {
 	}
 
 	snap := make(map[string][]byte)
-	if err := walkTree(pack, &rootNode, "", snap); err != nil {
+	if err := walkTree(pack, &rootNode, "", snap, s.subtreeSkip); err != nil {
 		s.log.WithError(err).WithField("feed", s.feedPK.Hex()).WithField("seq", r.Seq).
 			Warn("treestore-sub: walk tree failed")
 		s.setFillErr(fmt.Errorf("%w: Root %d: %w", ErrIncompleteRoot, r.Seq, err))
@@ -1354,8 +1373,9 @@ func walkTreeBestEffort(pack registry.Pack, node *TreeNode, basePath string, out
 }
 
 // walkTree recursively decodes TreeNode → TreeEntries → leaves,
-// populating out with full-path → value bytes.
-func walkTree(pack registry.Pack, node *TreeNode, basePath string, out map[string][]byte) error {
+// populating out with full-path → value bytes. A non-nil skip names the
+// subtrees the fill left out.
+func walkTree(pack registry.Pack, node *TreeNode, basePath string, out map[string][]byte, skip func(name string) bool) error {
 	n, err := node.Children.Len(pack)
 	if err != nil {
 		return err
@@ -1374,14 +1394,14 @@ func walkTree(pack registry.Pack, node *TreeNode, basePath string, out map[strin
 			continue
 		}
 		// Sub-tree: decode and recurse.
-		if entry.Sub.Hash == (skycipher.SHA256{}) {
+		if entry.Sub.Hash == (skycipher.SHA256{}) || (skip != nil && skip(entry.Name)) {
 			continue
 		}
 		var sub TreeNode
 		if err := entry.Sub.Value(pack, &sub); err != nil {
 			return err
 		}
-		if err := walkTree(pack, &sub, fullPath, out); err != nil {
+		if err := walkTree(pack, &sub, fullPath, out, skip); err != nil {
 			return err
 		}
 	}

@@ -30,6 +30,7 @@ const (
 	CXOTabNetworkVisualizer = 0
 	CXOTabUptime            = 2 // TPD uptime feed
 	CXOTabCLITransports     = 5 // TPD routing feed
+	CXOTabTransportMetrics  = 8 // TPD metrics feed, the newest day
 )
 
 // Feed identifiers used in calls to CXOSubMgr.Walk. Values match

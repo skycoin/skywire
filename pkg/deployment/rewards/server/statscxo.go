@@ -398,7 +398,7 @@ func cxoTransportMetrics(days int) ([]tpdstore.TransportMetric, statsSource, err
 	}
 	var recs []tpdstore.TransportMetric
 	var newest time.Time
-	err := withMetricsFeed(cxosub.FeedFirstSyncTimeout(cxosub.FeedTPDMetrics), func(mgr *cxosub.Manager) (err error) {
+	err := withMetricsFeed(days, cxosub.FeedFirstSyncTimeout(cxosub.FeedTPDMetrics), func(mgr *cxosub.Manager) (err error) {
 		recs, newest, err = readCXOTransportMetrics(mgr, days)
 		return err
 	})
@@ -412,10 +412,10 @@ func cxoTransportMetrics(days int) ([]tpdstore.TransportMetric, statsSource, err
 // read during a digest build does not hold the feed a second time.
 var metricsFeedMu sync.Mutex
 
-// withMetricsFeed fills the metrics feed on a manager of its own, runs fn on
+// withMetricsFeed fills the newest days of the metrics feed on a manager of its own, runs fn on
 // it and closes the manager, which drops the whole snapshot. A closed feed's
 // snapshot would otherwise stay referenced after its grace teardown.
-func withMetricsFeed(wait time.Duration, fn func(*cxosub.Manager) error) error {
+func withMetricsFeed(days int, wait time.Duration, fn func(*cxosub.Manager) error) error {
 	statsCXO.RLock()
 	newMgr := statsCXO.newMgr
 	statsCXO.RUnlock()
@@ -428,7 +428,7 @@ func withMetricsFeed(wait time.Duration, fn func(*cxosub.Manager) error) error {
 	defer metricsFeedMu.Unlock()
 	mgr := newMgr()
 	defer mgr.Close()
-	mgr.Pin(cxosub.FeedTPDMetrics)
+	mgr.AcquireMetricsFor(cxosub.TabTransportMetrics, days)
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	if !mgr.WaitForFirstSync(ctx, cxosub.FeedTPDMetrics, wait) {
