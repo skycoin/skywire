@@ -1,63 +1,55 @@
-# skywire-services
-Certain services that are required for Skywire to function.
+# Transport Discovery
 
-## Transport Discovery
-The Transport Discovery is a service that exposes a RESTFUL interface and interacts with a database on the back-end.
+The transport discovery holds the list of all transports between visors, with
+their bandwidth, latency and uptime.
 
-### Running:
+## Running
 
-Setup the database:
-```
-docker run -p6379:6379 -d redis
-```
-
-Run the tests:
-```
-go test ./pkg/deployment/tpd/... -race
-```
-
-Start the server:
-```
-go run cmd/transport-discovery/transport-discovery.go serve --redis 'redis://localhost:6379'
-```
-
-Send a request:
 ```bash
-curl http://localhost:9091/security/nonces/02aaeeedea55c1f216f863c0e750346fe2d0ac40b937a72d81b8460a7b136d8662 | jq
+docker run -p 6379:6379 -d redis
+skywire svc tpd --redis redis://localhost:6379
+curl http://localhost:9091/all-transports
+```
+
+It listens on `:9091`. Run the tests with:
+
+```bash
+go test ./pkg/deployment/tpd/... -race
 ```
 
 ## API endpoints
 
-### GET `/health`
-Gets the health info of the service. e.g.
-```
-{
-    "build_info": {
-        "version": "v1.0.1-267-ge1617c5b",
-        "commit": "e1617c5b0121182cfd2b610dc518e4753e56440e",
-        "date": "2022-10-25T11:01:52Z"
-    },
-    "started_at": "2022-10-25T11:10:45.152629597Z"
-}
-```
+These need a request signed by the visor (`SW-Public`, `SW-Nonce` and `SW-Sig`
+headers):
 
-### GET `/transports/id:{id}`
-    Gets info of a transport as per the given ID.
+| Method and path | Purpose |
+|---|---|
+| `GET /transports/id:{id}` | one transport |
+| `GET /transports/edge:{pk}` | transports of one visor |
+| `POST /transports/` | register transports |
+| `POST /v3/transports/` | register transports, without a signature per entry |
+| `DELETE /transports/id:{id}` | delete a transport |
+| `POST /transports/delete-batch` | delete several |
+| `GET /v4/update` | heartbeat of a visor |
 
-### GET `/transports/edge:{edge}`
-    Gets info of a transport as per the given edge.
+These are public:
 
-### POST `/transports/`
-    Adds transport to TPD.
+| Method and path | Purpose |
+|---|---|
+| `GET /all-transports` | all transports |
+| `GET /all-transports/stats` | numbers for the whole network |
+| `GET /all-transports/per-key-stats` | numbers for every visor |
+| `GET /v3/transports/edge:{pk}` | transports of one visor |
+| `POST /transports/edges` | transports of several visors |
+| `GET /transports/stats/{pk}` | numbers for one visor |
+| `GET /metric`, `/metric/visor/{pks}` | combined bandwidth and latency |
+| `GET /metrics`, `/metrics/{ids}`, `/metrics/visor/{pks}` | bandwidth and latency per transport |
+| `GET /metrics/uptime`, `/metrics/uptime/{ids}`, `/metrics/uptime/visor/{pks}` | transport uptime |
+| `GET /uptimes`, `/uptimes/transports` | uptime of visors and of transports |
+| `GET /versions`, `/versions/{pks}` | visor versions |
+| `GET /bandwidth/transport/{id}`, `/bandwidth/visor/{pk}` | older form of the bandwidth data |
+| `GET /security/nonces/{pk}` | nonce for the next signed request |
+| `GET /health` | build, start time and dmsg address |
 
-### DELETE `/transports/id:{id}`
-    Deletes the transport from the TPD.
-
-### GET `/all-transports`
-    Gets info of all transports.
-
-### POST `/statuses`
-    Depreciated.
-    
-### GET `/security/nonces/{pk}`
-    Gets the nonce for a particular PK. Used by the nonce store.
+`/` is a page with charts and `/graph` a drawing of the network.
+`DELETE /transports/deregister` is for whitelisted keys only.

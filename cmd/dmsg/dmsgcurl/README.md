@@ -1,17 +1,24 @@
-## DMSGCURL
-#### Usage
+# dmsg curl
+
+Fetch a URL over dmsg:
+
 ```
-$ skywire dmsg curl dmsg://{pk}:{port}/xxx
+skywire dmsg curl dmsg://{pk}:{port}/path
 ```
 
-#### Errors
-We trying to use same error's status code like what libcurl used as below:
-| ERROR CODE | SHORT DESCRIPTION | LONG DESCRIPTION |
+All flags are in the [command reference](../../../docs/skywire/dmsg/curl/README.md).
+
+## Exit codes
+
+The codes follow those of curl where one fits.
+
+| Code | Name | Meaning |
 |---|---|---|
-| 0 | OK | All fine. Proceed as usual. |
+| 0 | SUCCESS | All fine. |
+| 1 | FAILURE | An error occurred. |
 | 2 | FAILED_INIT | Very early initialization code failed. |
 | 3 | URL_MALFORMAT | The URL was not properly formatted. |
-| 4 | DMSG_INIT | Couldn't resolve dmsg initialziation. |
+| 4 | DMSG_INIT | Couldn't resolve dmsg initialization. |
 | 5 | COULDNT_RESOLVE_PROXY | Couldn't resolve proxy. The given proxy host could not be resolved. |
 | 6 | COULDNT_RESOLVE_HOST | Couldn't resolve host. The given remote host was not resolved. |
 | 22 | WRITE_INIT | An error occurred when creating output file. |

@@ -1,66 +1,44 @@
-# SkyNet Server
+# SkyNet server
 
-SkyNet server exposes local TCP ports over the Skywire network, enabling peer-to-peer port forwarding without transiting DMSG servers.
-
-## Overview
-
-The SkyNet server is a visor-native application that:
-- Exposes local TCP ports to other Skywire visors
-- Supports whitelist-based access control
-- Works over STCPR, SUDPH, or DMSG transports
-- Runs on the built-in visor forwarding port (57)
-
-## Usage
-
-The SkyNet server is controlled via `skywire cli skynet srv`:
-
-### Start a Server
+The `skynet` app exposes local TCP ports to other visors. A
+[SkyNet client](../skynet-client/README.md) on another visor forwards such a
+port to its own localhost.
 
 ```bash
-# Expose local port 8080
 skywire cli skynet srv start --ports 8080
-
-# With custom name
-skywire cli skynet srv start --ports 3000 --name my-server
-
-# With whitelist (restrict to specific public keys)
-skywire cli skynet srv start --ports 8080 --whitelist 02abc...,03def...
-```
-
-### Check Status
-
-```bash
+skywire cli skynet srv start --ports 8080 --whitelist <pk>,<pk>
 skywire cli skynet srv status
-```
-
-### Stop a Server
-
-```bash
-# By instance name (default: skynet-<first-port>)
 skywire cli skynet srv stop --name skynet-8080
 ```
 
-## Configuration
+The [user guide](../../../docs/guides/skynet.md) has the options and examples.
+For a port that stays exposed across restarts, `skywire cli serve add` is the
+simpler way.
 
-SkyNet servers can be configured in `skywire-config.json` under the apps section:
+## App flags
+
+The visor starts the app with these flags in `args`. They are not all the same
+as the flags of `skywire cli skynet srv start`.
+
+| Flag | Meaning |
+|---|---|
+| `--ports` | comma separated list of local ports to expose |
+| `--whitelist` | comma separated public keys that may connect, empty allows all |
+| `--no-dmsg` | serve over skynet routes only, not over dmsg |
+| `--rpc` | visor RPC address, default `localhost:3435` |
 
 ```json
 {
-  "name": "skynet",
+  "name": "skynet-8080",
+  "binary": "skynet",
   "args": ["--ports", "8080"],
-  "auto_start": false,
+  "auto_start": true,
   "port": 90
 }
 ```
 
-## How It Works
+## How it works
 
-1. The server registers with the visor's built-in forwarding service on port 57
-2. Remote clients connect via the skynet-client application
-3. Traffic is forwarded between the remote client and the local TCP port
-4. All communication is encrypted via Skywire's transport layer
-
-## See Also
-
-- [skynet-client](../skynet-client/README.md) - Client for connecting to SkyNet servers
-- [Skywire README](../../../README.md) - Main documentation
+The app registers each port with the visor over RPC and removes it again when
+it stops. The visor itself accepts the connections, on skynet port 57 and over
+dmsg, and checks the whitelist on both paths.

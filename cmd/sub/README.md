@@ -24,7 +24,7 @@ Reachable two ways:
 
   - As a standalone binary built from `cmd/sub/` — invoke `sub …`.
   - As a subcommand of the unified skywire binary — invoke
-    `skywire dmsg sub …`. Both share the same `cobra.Command`.
+    `skywire cli dmsg sub`. Both share the same `cobra.Command`.
 
 ## Wire format
 
@@ -44,13 +44,13 @@ reply on the same socket) work.
 
 ## Usage
 
-Two subcommands; deploy one of each (one per side of the bridge):
+The standalone binary takes the same arguments as `sub client` and `sub server`. Deploy one of each (one per side of the bridge):
 
 ### Client side (host with the UDP app)
 
 ```sh
 export SKYUDP_SK=<hex-secret-key>     # persistent identity
-sub client \
+skywire cli dmsg sub client \
   --listen      127.0.0.1:5353 \
   --peer        <peer-visor-pk-hex> \
   --remote-port 53
@@ -63,7 +63,7 @@ Then point the local app at `127.0.0.1:5353` (e.g. `dig
 
 ```sh
 export SKYUDP_SK=<hex-secret-key>
-sub server \
+skywire cli dmsg sub server \
   --dmsg-port 53 \
   --target    127.0.0.1:53
 ```
@@ -76,9 +76,9 @@ endpoint the unframed datagrams hit (e.g. a local DNS resolver).
 
 `SKYUDP_SK` env var, `--sk <hex>`, `--sk-file <path>`, or — if
 nothing is provided — an ephemeral keypair generated per launch.
-Use a persistent key in production so the server's allowlist
-(future work via a wrapping `cli serve whitelist`) remains stable
-across restarts.
+Use a persistent key when the peer has to know this side by its key. The
+bridge itself has no whitelist: anyone who can reach the server's dmsg port can
+use the target.
 
 ## When to reach for `sub` vs the alternatives
 

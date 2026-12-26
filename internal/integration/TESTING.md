@@ -1,6 +1,12 @@
 # Integration Test Architecture
 
-## Current Problems
+Status: this is the design note for the current structure of the VPN tests. The
+phases, the readiness checks (`WaitForVisorReady`, `WaitForVisorDmsgReady` and
+others in `env_test.go`) and the diagnostics (`diagnostics_test.go`) are built.
+The configuration file was not built. The [README](README.md) says how to run
+the tests.
+
+## Problems this solved
 
 1. **Each subtest restarts all containers** — 6 VPN subtests × ~45s setup = ~270s wasted
 2. **DMSG reconnection is non-deterministic** — stale discovery entries, slow server connections

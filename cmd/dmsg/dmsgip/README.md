@@ -1,23 +1,11 @@
+# dmsg ip
 
+Prints the public IP address of this machine, as a dmsg server sees it. No HTTP
+service is asked.
 
-
+```bash
+skywire dmsg ip
+skywire dmsg ip --srv <dmsg-server-pk>
 ```
 
-
-        ┌┬┐┌┬┐┌─┐┌─┐ ┬┌─┐
-         │││││└─┐│ ┬ │├─┘
-        ─┴┘┴ ┴└─┘└─┘ ┴┴
-DMSG ip utility
-
-Usage:
-  dmsgip 
-
-Flags:
-  -c, --dmsg-disc string   dmsg discovery url default:
-                           http://dmsgd.skywire.dev
-  -l, --loglvl string      [ debug | warn | error | fatal | panic | trace | info ] (default "fatal")
-  -s, --sk cipher.SecKey   a random key is generated if unspecified
- (default 0000000000000000000000000000000000000000000000000000000000000000)
-  -v, --version            version for dmsgip
-
-```
+All flags are in the [command reference](../../../docs/skywire/dmsg/ip/README.md).

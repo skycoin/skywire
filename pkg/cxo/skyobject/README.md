@@ -1,63 +1,19 @@
 skyobject
 =========
 
-[![GoDoc](https://godoc.org/github.com/skycoin/cxo/skyobject?status.svg)](https://godoc.org/github.com/skycoin/cxo/skyobject)
+Skyobject represents the tree of CX objects under a root object. It keeps the
+objects in a [CXDS](../data/cxds/README.md) and the roots in an
+[IdxDB](../data/idxdb/README.md).
 
-Skyobject represents CX objects tree.
+## Types
 
-See [wiki](https://godoc.org/github.com/skycoin/cxo/wiki/Skyobject)
+A schema can use these types, and types that are made of them:
 
-<!--
+- `int8`, `int16`, `int32`, `int64`
+- `uint8`, `uint16`, `uint32`, `uint64`
+- `float32`, `float64`
+- `string`
+- arrays and slices of them
+- structures that contain only them
 
----
-
-### Database representation
-
-Possible types are
-
-- Signed integer
-  - `int8`
-  - `int16`
-  - `int32`
-  - `int64`
-- Unsigned integer
-  - `uint8`
-  - `uint16`
-  - `uint32`
-  - `uint64`
-- Float
-  - `float32`
-  - `float64`
-- Also
-  - `string`
-
-...and all types like
-
-```go
-type Age uint32
-```
-
-- Fixed size arrays of this types
-- Slices of this types
-- Structures that contains only this types
-
-> Note: a structure can contains internal types that will not be used by CXO
-
-For examples:
-
-```go
-type Age uint32
-
-func (a Age) IsTooYoung() bool { return a < LegalAge }
-
-type Name string
-
-func (n Name) IsValid() bool { return len(n) > 0}
-
-type User struct {
-	Age uint32
-	Name
-}
-```
-
--->
+A structure can also have fields that CXO does not store.

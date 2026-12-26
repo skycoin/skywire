@@ -20,5 +20,5 @@ configuration, and the steps that trigger it.
 Skywire is developed on the `develop` branch and released frequently; fixes land
 there first and roll out to the network in subsequent releases. Before
 reporting, please confirm the issue against the latest `develop` or the most
-recent release, and include the version (from `skywire cli visor version`, or
+recent release, and include the version (from `skywire --version`, or
 the build info in the hypervisor UI) in your report.

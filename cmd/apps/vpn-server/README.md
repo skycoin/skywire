@@ -1,36 +1,34 @@
-# Skywire VPN server app
+# vpn-server
 
-`vpn-server` app implements VPN functionality over skywire net.
+`vpn-server` is the server of the Skywire VPN. All traffic of a
+[vpn-client](../vpn-client/README.md) leaves through it.
 
-Currently the server supports authentication with a passcode that is set in the configuration file.
-If none is provided, the server does not require authentication.
+```bash
+skywire cli vpn server start
+skywire cli vpn server start -w <pk>,<pk>
+skywire cli vpn server status
+skywire cli vpn server stop
+```
 
-NOTE: in contrast with the proxy apps, VPN server and client must be run on different machines because of the networking features.
+It runs on Linux only and needs root, because it creates a TUN interface and
+sets up NAT. Client and server must be on different machines.
 
-## Configuration
+There is no passcode. Access is decided by the public key of the client, and an
+empty whitelist accepts everyone.
 
-Additional arguments may be passed to the application via `args` array. These are:
-- `-passcode` - passcode to authenticate incoming connections. Optional, may be omitted.
+| Flag | Meaning |
+|---|---|
+| `--whitelist` | comma separated public keys that may connect |
+| `--netifc` | network interface for the outgoing traffic, found automatically when empty |
+| `--secure` | keep clients out of the server's local network, default true |
 
-Full config of the server should look like this:
-```json5
+```json
 {
-  "app": "vpn-server",
+  "name": "vpn-server",
+  "args": ["--whitelist", "<pk>,<pk>"],
   "auto_start": true,
-  "port": 44,
-  "args": [
-    "-passcode",
-    "1234"
-  ]
+  "port": 44
 }
 ```
 
-## Running app
-
-Compile app binary and start a visor:
-
-```sh
-$ go build -o ./build/apps/vpn-server ./cmd/apps/vpn-server
-$ cd ./build
-$ ./skywire-visor skywire-config.json
-```
+See [docs/vpn](../../../docs/vpn/README.md) for the user guide.
