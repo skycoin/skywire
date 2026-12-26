@@ -195,6 +195,6 @@ templ chatPresence(c Chat, pk string) {
 // chatRecord records a voice message, or a video one, in the browser. The
 // page script sends the recording as a file, as the attach button does.
 templ chatRecord() {
-	<button class="icon-btn tg-attach" type="button" data-record="audio" data-record-stop={ T(ctx, "ui2.chat.record-stop") } data-record-off={ T(ctx, "ui2.chat.record-off") } title={ T(ctx, "ui2.chat.record-voice") } aria-label={ T(ctx, "ui2.chat.record-voice") }><span class="mi">mic</span></button>
-	<button class="icon-btn tg-attach" type="button" data-record="video" data-record-stop={ T(ctx, "ui2.chat.record-stop") } data-record-off={ T(ctx, "ui2.chat.record-off") } title={ T(ctx, "ui2.chat.record-video") } aria-label={ T(ctx, "ui2.chat.record-video") }><span class="mi">videocam</span></button>
+	<button class="icon-btn tg-attach" type="button" data-record="audio" data-record-stop={ T(ctx, "ui2.chat.record-stop") } data-record-cancel={ T(ctx, "ui2.chat.record-cancel") } data-record-off={ T(ctx, "ui2.chat.record-off") } title={ T(ctx, "ui2.chat.record-voice") } aria-label={ T(ctx, "ui2.chat.record-voice") }><span class="mi">mic</span></button>
+	<button class="icon-btn tg-attach" type="button" data-record="video" data-record-stop={ T(ctx, "ui2.chat.record-stop") } data-record-cancel={ T(ctx, "ui2.chat.record-cancel") } data-record-off={ T(ctx, "ui2.chat.record-off") } title={ T(ctx, "ui2.chat.record-video") } aria-label={ T(ctx, "ui2.chat.record-video") }><span class="mi">videocam</span></button>
 }

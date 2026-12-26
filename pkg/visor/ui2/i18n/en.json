@@ -2649,7 +2649,19 @@
       "key-length": "A public key has 66 hex characters, this one has {{ count }}.",
       "key-not-hex": "A public key has only hex characters, 0-9 and a-f, and this one has \"{{ char }}\".",
       "pairs-off": "Pairing needs skychat running in a visor with pairing on (--pair-enable).",
-      "file-requested": "Asked the sender for the file."
+      "file-requested": "Asked the sender for the file.",
+      "saved": "Saved Messages",
+      "saved-help": "Notes to yourself, kept on this visor",
+      "save": "Save to Saved Messages",
+      "save-done": "Saved to Saved Messages.",
+      "record-cancel": "Discard the recording",
+      "rename-contact": "Rename contact",
+      "remove-contact": "Remove from contacts",
+      "remove-contact-confirm": "Remove this contact? The chat stays.",
+      "ban": "Ban from the room",
+      "unban": "Unban",
+      "ban-confirm": "Ban this member? They leave the room and cannot join it again until you unban them.",
+      "banned-title": "Banned"
     },
     "errors": {
       "visor-unavailable": "Visor unavailable.",

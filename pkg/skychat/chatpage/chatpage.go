@@ -153,7 +153,7 @@ func (s *Server) names(api Visor, pks []string) (map[string]string, map[string]b
 // direct fills the direct message view.
 func (s *Server) direct(api Visor, c ui2.Chat) ui2.Chat {
 	c.History = true
-	b, code, err := s.Host.SkychatCall(c.PK, http.MethodGet, "history", "limit=500", nil)
+	b, code, err := s.Host.SkychatCall(c.PK, http.MethodGet, "history", "limit=500&every_peer=1", nil)
 	var ms []ui2.ChatMsg
 	var gone UnavailableError
 	switch {
@@ -168,6 +168,9 @@ func (s *Server) direct(api Visor, c ui2.Chat) ui2.Chat {
 			c.Err = err.Error()
 		}
 	}
+	if c.Peer != "" && c.History {
+		ms = s.peerHistory(c, ms)
+	}
 	c.Pairs = s.pairsLive(c.PK)
 	c = ui2.ChatOf(c, ms)
 	c.Names, c.Contacts = s.names(api, c.Peers)
@@ -176,10 +179,43 @@ func (s *Server) direct(api Visor, c ui2.Chat) ui2.Chat {
 	return c
 }
 
+// peerHistory is ms with the open peer's own newest 500 messages, which busier chats
+// push out of the shared list.
+func (s *Server) peerHistory(c ui2.Chat, ms []ui2.ChatMsg) []ui2.ChatMsg {
+	b, _, err := s.Host.SkychatCall(c.PK, http.MethodGet, "history", "limit=500&peer="+c.Peer, nil)
+	if err != nil {
+		return ms
+	}
+	own, err := ui2.ParseChatHistory(b)
+	if err != nil {
+		return ms
+	}
+	all := make([]ui2.ChatMsg, 0, len(ms)+len(own))
+	for _, m := range ms {
+		if m.Peer != c.Peer {
+			all = append(all, m)
+		}
+	}
+	for _, m := range own {
+		if m.Peer == c.Peer {
+			all = append(all, m)
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].TS.Before(all[j].TS) })
+	return all
+}
+
+// savedNetwork is the /message network that stores a message without sending it.
+const savedNetwork = "local"
+
 // sendDirect sends text to the open peer over network, as a reply to the
 // message with id replyTo if that is set.
 func (s *Server) sendDirect(api Visor, c ui2.Chat, text, replyTo, network string) error {
+	if c.Saved() {
+		network = savedNetwork
+	}
 	switch network {
+	case savedNetwork:
 	case "skynet", "dmsg":
 	case "cxo":
 		if replyTo != "" {
@@ -370,6 +406,7 @@ func (s *Server) roomInfo(api Visor, c ui2.Chat, group string) ui2.Chat {
 
 // Serve runs the page action op for the chat t.
 func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Target) {
+	answerDeadline(w)
 	switch op {
 	case "avatar":
 		s.Avatar(w, r, t)
@@ -379,7 +416,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		return
 	}
 	api := t.Visor
-	c := ui2.Chat{PK: t.PK, Mode: r.FormValue("mode"), Peer: r.FormValue("peer"), Compose: r.FormValue("new") != "", ShowEnded: r.FormValue("ended") != ""}
+	c := ui2.Chat{PK: t.PK, Mode: r.FormValue("mode"), Peer: r.FormValue("peer"), Compose: r.FormValue("new") != "", ShowEnded: r.FormValue("ended") != "", SavedName: s.text(r, "ui2.chat.saved")}
 	var pk cipher.PubKey
 	group := r.FormValue("group")
 	switch op {
@@ -402,7 +439,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		// off on a remote visor's chat.
 		c.Voice = ui2.Voice{PK: c.PK, Peer: c.Peer, Off: true}
 		if t.Voice {
-			c.Voice = VoiceState(api, ui2.Voice{PK: c.PK, Peer: c.Peer, CanCall: c.Mode != "groups"})
+			c.Voice = VoiceState(api, ui2.Voice{PK: c.PK, Peer: c.Peer, CanCall: c.Mode != "groups" && !c.Saved()})
 		}
 		var pwErr error
 		c.PwSet, pwErr = api.SkychatPasswordIsSet()
@@ -447,7 +484,8 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		}
 		c = s.load(api, c, group)
 		if err != nil {
-			c.Err = s.errorText(r, err)
+			s.renderFailed(w, r, err, ui2.ChatLog(c))
+			return
 		}
 		s.render(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
 	case "glog":
@@ -473,7 +511,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		}
 		c = s.load(api, c, group)
 		if err != nil {
-			s.render(w, r, ui2.ChatRoomLog(c), ui2.Toast(s.errorText(r, err), true))
+			s.renderFailed(w, r, err, ui2.ChatRoomLog(c))
 			return
 		}
 		s.render(w, r, ui2.ChatRoomLog(c), ui2.ChatList(c, true))
@@ -486,6 +524,10 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		}
 		if err := s.forward(api, c.PK, kind, to, r.Form["text"]); err != nil {
 			s.render(w, r, ui2.Toast(s.errorText(r, err), true))
+			return
+		}
+		if r.FormValue("stay") != "" {
+			s.render(w, r, ui2.Toast(s.text(r, "ui2.chat.save-done"), false))
 			return
 		}
 		loc := ui2.VisorURL(c.PK, "chat") + "?mode=dm&peer=" + url.QueryEscape(to)
@@ -671,7 +713,11 @@ func (s *Server) forward(api Visor, visorPK, kind, to string, texts []string) er
 		if kind == "group" {
 			err = api.GroupSend(visorapi.GroupSendArgs{ID: to, Text: body})
 		} else {
-			_, _, err = s.Host.SkychatCall(visorPK, http.MethodPost, "message", "", map[string]any{"recipient": to, "message": body, "network": "auto", "receipts": true})
+			network := "auto"
+			if to == visorPK {
+				network = savedNetwork
+			}
+			_, _, err = s.Host.SkychatCall(visorPK, http.MethodPost, "message", "", map[string]any{"recipient": to, "message": body, "network": network, "receipts": true})
 		}
 		if err != nil {
 			return err
@@ -686,6 +732,10 @@ func moderate(api Visor, group string, pk cipher.PubKey, action string) error {
 	switch action {
 	case "remove":
 		_, err = api.GroupRemoveMember(group, pk)
+	case "ban":
+		_, err = api.GroupBanMember(group, pk)
+	case "unban":
+		_, err = api.GroupUnbanMember(group, pk)
 	case "mute":
 		_, err = api.GroupMuteMember(group, pk)
 	case "unmute":
@@ -866,10 +916,13 @@ func (s *Server) more(w http.ResponseWriter, r *http.Request, api Visor, c ui2.C
 			name = strings.TrimSpace(r.FormValue("name"))
 		}
 		pk, _, err := pkFieldParse(r.FormValue("peer"))
-		if err == nil && name == "" {
+		switch {
+		case err != nil:
+		case r.FormValue("action") == "remove":
+			err = contactRemove(api, pk)
+		case name == "":
 			err = errors.New(s.text(r, "ui2.chat.add-contact-prompt"))
-		}
-		if err == nil {
+		default:
 			err = contactName(api, pk, name)
 		}
 		if group != "" {

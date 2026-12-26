@@ -2649,7 +2649,19 @@
       "key-length": "公钥应有 66 个十六进制字符，这个有 {{ count }} 个。",
       "key-not-hex": "公钥只能包含十六进制字符（0-9 和 a-f），这个包含“{{ char }}”。",
       "pairs-off": "配对需要在启用了配对（--pair-enable）的访问节点中运行 skychat。",
-      "file-requested": "已请求发送者重新发送文件。"
+      "file-requested": "已请求发送者重新发送文件。",
+      "saved": "已保存的消息",
+      "saved-help": "写给自己的笔记，保存在此 visor 上",
+      "save": "保存到已保存的消息",
+      "save-done": "已存入已保存的消息。",
+      "record-cancel": "丢弃录音",
+      "rename-contact": "重命名联系人",
+      "remove-contact": "从联系人中移除",
+      "remove-contact-confirm": "移除此联系人？聊天会保留。",
+      "ban": "封禁并移出群组",
+      "unban": "解除封禁",
+      "ban-confirm": "封禁此成员？对方将离开群组，在你解除封禁前无法再次加入。",
+      "banned-title": "已封禁"
     },
     "errors": {
       "visor-unavailable": "节点不可用。",

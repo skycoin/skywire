@@ -33,6 +33,7 @@ var PeerRoutes = []Route{
 
 // Peers serves a PeerRoutes op for the chat t.
 func (s *Server) Peers(w http.ResponseWriter, r *http.Request, op string, t Target) {
+	answerDeadline(w)
 	switch op {
 	case "pairs":
 		if r.Method == http.MethodPost {
@@ -73,10 +74,10 @@ func (s *Server) skychatJSON(t Target, method, path, query string, body, v any) 
 	return code, json.Unmarshal(b, v)
 }
 
-// contactNames are the contact book names, for a panel to show.
-func (s *Server) contactNames(t Target) map[string]string {
+// contactBookNames are the names the contact book gives to keys.
+func contactBookNames(api Visor) map[string]string {
 	out := map[string]string{}
-	if all, err := t.Visor.ContactsList(); err == nil {
+	if all, err := api.ContactsList(); err == nil {
 		for _, c := range all {
 			for _, k := range c.Keys {
 				if c.Name != "" && c.Name != k.Hex() {
@@ -92,7 +93,7 @@ func (s *Server) contactNames(t Target) map[string]string {
 // skychat (cmd/apps/skychat/commands/pairing.go): the invites and the
 // control frames that answer them are its own.
 func (s *Server) pairs(r *http.Request, t Target) ui2.ChatPanel {
-	p := ui2.ChatPanel{PK: t.PK, Names: s.contactNames(t)}
+	p := ui2.ChatPanel{PK: t.PK, Names: contactBookNames(t.Visor)}
 	if r.Method == http.MethodPost {
 		_, peer, err := pkFieldParse(r.FormValue("peer"))
 		if err != nil {
@@ -175,6 +176,30 @@ func contactName(api Visor, pk cipher.PubKey, name string) error {
 	return err
 }
 
+// contactRemove takes pk off its contacts. One left with no key, mail or
+// payment address is deleted, as in contacts.Store.KeyForget.
+func contactRemove(api Visor, pk cipher.PubKey) error {
+	all, err := api.ContactsList()
+	if err != nil {
+		return err
+	}
+	for _, c := range all {
+		if !c.OwnsKey(pk) {
+			continue
+		}
+		c.Keys = slices.DeleteFunc(slices.Clone(c.Keys), func(k cipher.PubKey) bool { return k == pk })
+		if len(c.Keys)+len(c.Mail)+len(c.Payments) == 0 {
+			err = api.ContactsDelete(c.UID)
+		} else {
+			_, err = api.ContactsPut(c)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // pairingOff is why pairing is not there. Skychat serves /pair only with a
 // visor and --pair-enable (404 without), and refuses it while the visor RPC
 // is down (503).
@@ -187,7 +212,7 @@ func (s *Server) pairingOff(r *http.Request, code int, err error) string {
 
 // calls is skychat's call log.
 func (s *Server) calls(r *http.Request, t Target) ui2.ChatPanel {
-	p := ui2.ChatPanel{PK: t.PK, Names: s.contactNames(t)}
+	p := ui2.ChatPanel{PK: t.PK, Names: contactBookNames(t.Visor)}
 	if _, err := s.skychatJSON(t, http.MethodGet, "calls", "", nil, &p.Calls); err != nil {
 		p.Err = s.errorText(r, err)
 	}

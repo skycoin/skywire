@@ -939,10 +939,18 @@ document.addEventListener('DOMContentLoaded', function () {
 			if (Math.abs(ta.offsetHeight - h) > 2) ta.dragged = ta.offsetHeight;
 		});
 	});
+	document.addEventListener('htmx:beforeRequest', function (e) {
+		var el = e.detail.elt, ta = el && el.matches && el.matches('form[data-reset-on-ok]') && el.querySelector('textarea');
+		if (ta) ta.sent = ta.value;
+	});
 	document.addEventListener('htmx:afterRequest', function (e) {
 		var el = e.detail.elt;
 		if (!e.detail.successful || !el || !el.matches || !el.matches('form[data-reset-on-ok]')) return;
+		// A message that was not sent stays in the box, to send again.
+		if (e.detail.xhr && e.detail.xhr.getResponseHeader('X-Chat-Failed')) return;
 		var ta = el.querySelector('textarea');
+		// What was typed while a slow message went out stays.
+		if (ta && ta.sent !== undefined && ta.value !== ta.sent) return;
 		if (ta) { ta.value = ''; ta.dragged = 0; }
 		if (composing(el)) composeSet(el, false);
 		else if (ta) { grow(ta); ta.focus(); }
@@ -1186,6 +1194,13 @@ document.addEventListener('DOMContentLoaded', function () {
 			if (at) at.hidden = !(row.getAttribute('data-at') || '').split(' ').filter(Boolean).some(function (t) { return Number(t) > (seen[id] || 0); });
 		});
 		store(key, JSON.stringify(seen));
+		titleCount();
+	}
+	// titleCount puts the number of unread chats in the browser tab.
+	function titleCount() {
+		var n = Array.prototype.filter.call(document.querySelectorAll('#chat-list [data-conv]:not([data-muted])'), unreadRow).length;
+		var t = document.title.replace(/^\(\d+\) /, '');
+		document.title = n ? '(' + n + ') ' + t : t;
 	}
 	document.addEventListener('visibilitychange', function () { badges(); folders(); });
 
@@ -1648,6 +1663,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		switch (act) {
 		case 'copy': copyText(msgText(msg)); return;
 		case 'forward': fwdOpen([msgText(msg)]); return;
+		case 'save': post(root().getAttribute('data-chat-base') + '/forward', { kind: 'dm', to: root().getAttribute('data-chat-pk'), text: [msgText(msg)], stay: '1' }, null); return;
 		case 'select': selectStart(msg); return;
 		}
 		var own = msg.querySelector('[data-act="' + act + '"]');
@@ -1823,6 +1839,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (!f) return null;
 		var g = f.querySelector('input[name=group]'), to = f.querySelector('input[name=to][type=hidden]');
 		if (g && g.value) return ['group', g.value];
+		if (to && to.value === root().getAttribute('data-chat-pk')) return ['local', '1'];
 		if (to && to.value) return ['pk', to.value];
 		return null;
 	}
@@ -1918,9 +1935,12 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (d.channel === 'pair-invite') text = r.getAttribute('data-pair-' + d.event);
 		if (!text || d.dir === 'out' || from === r.getAttribute('data-chat-pk')) return;
 		if (d.channel && ['dm', 'group', 'pair', 'pair-invite'].indexOf(d.channel) < 0) return;
+		var id = d.group_id || from, row = document.querySelector('#chat-list [data-conv="' + CSS.escape(id) + '"]');
+		if (row && row.hasAttribute('data-muted')) return;
+		var name = row && row.querySelector('.tg-name');
 		try {
-			var n = new Notification(d.group_id || from, { body: String(text).slice(0, 140), tag: d.group_id || from });
-			n.onclick = function () { window.focus(); n.close(); };
+			var n = new Notification(name ? name.textContent.trim() : id, { body: String(text).slice(0, 140), tag: id });
+			n.onclick = function () { window.focus(); n.close(); if (row) location.href = row.href; };
 		} catch (_) { /* a browser without page notifications */ }
 	});
 })();
@@ -2106,6 +2126,14 @@ document.addEventListener('DOMContentLoaded', function () {
 		time.textContent = '0:00';
 		box.appendChild(cv);
 		box.appendChild(time);
+		var drop = document.createElement('button');
+		drop.type = 'button';
+		drop.className = 'icon-btn';
+		drop.title = r.btn.getAttribute('data-record-cancel') || '';
+		drop.setAttribute('aria-label', drop.title);
+		drop.innerHTML = '<span class="mi">delete</span>';
+		drop.onclick = function () { recStop(false); };
+		box.appendChild(drop);
 		row.insertBefore(box, row.querySelector('textarea'));
 		var ac = null, an = null, buf = null, levels = [], peak = 0, last = 0, started = Date.now(), raf = 0;
 		try {
@@ -2201,6 +2229,12 @@ document.addEventListener('DOMContentLoaded', function () {
 		if (rec && rec.btn === b) recStop(true);
 		else { recStop(false); recStart(b); }
 	});
+	window.addEventListener('keydown', function (e) {
+		if (!rec || e.key !== 'Escape') return;
+		e.preventDefault();
+		e.stopPropagation();
+		recStop(false);
+	}, true);
 	document.addEventListener('htmx:beforeSwap', function (e) {
 		if (rec && e.detail.target && e.detail.target.contains(rec.btn)) recStop(false);
 	});

@@ -108,6 +108,12 @@ func (visorless) GroupAddMember(string, cipher.PubKey) (visorapi.GroupInfo, erro
 func (visorless) GroupRemoveMember(string, cipher.PubKey) (visorapi.GroupInfo, error) {
 	return visorapi.GroupInfo{}, errVisorless
 }
+func (visorless) GroupBanMember(string, cipher.PubKey) (visorapi.GroupInfo, error) {
+	return visorapi.GroupInfo{}, errVisorless
+}
+func (visorless) GroupUnbanMember(string, cipher.PubKey) (visorapi.GroupInfo, error) {
+	return visorapi.GroupInfo{}, errVisorless
+}
 func (visorless) GroupMuteMember(string, cipher.PubKey) (visorapi.GroupInfo, error) {
 	return visorapi.GroupInfo{}, errVisorless
 }
@@ -168,7 +174,7 @@ func (visorless) ContactsList() ([]contacts.Contact, error) {
 	for hex, name := range contactNames() {
 		var pk cipher.PubKey
 		if pk.Set(hex) == nil && name != "" {
-			out = append(out, contacts.Contact{Name: name, Keys: []cipher.PubKey{pk}})
+			out = append(out, contacts.Contact{UID: hex, Name: name, Keys: []cipher.PubKey{pk}})
 		}
 	}
 	return out, nil
@@ -185,6 +191,15 @@ func (visorless) ContactsPut(c contacts.Contact) (*contacts.Contact, error) {
 	}
 	c.Name = name
 	return &c, nil
+}
+
+// ContactsDelete drops the nickname of the key uid.
+func (visorless) ContactsDelete(uid string) error {
+	if contactStore == nil {
+		return errVisorless
+	}
+	_, err := contactStore.Set(uid, "")
+	return err
 }
 
 func (visorless) SkychatPasswordIsSet() (bool, error)     { return false, errVisorless }
