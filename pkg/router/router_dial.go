@@ -483,10 +483,18 @@ func (r *router) DialRoutes(
 				err      error
 			}
 			resCh := make(chan fetchRes, 1)
+			// The fetch may be abandoned while it still writes to its options.
+			fetchOpts := *opts
+			fetchOpts.dialNotes = nil
 			go func() {
-				f, rv, e := r.fetchBestRoutes(fetchCtx, log, lPK, rPK, opts, baseMinHops)
+				f, rv, e := r.fetchBestRoutes(fetchCtx, log, lPK, rPK, &fetchOpts, baseMinHops)
 				resCh <- fetchRes{f, rv, e}
 			}()
+			adopt := func(res fetchRes) {
+				forwardPath, reversePath, err = res.fwd, res.rev, res.err
+				opts.Distribution = fetchOpts.Distribution
+				opts.dialNotes = append(opts.dialNotes, fetchOpts.dialNotes...)
+			}
 			select {
 			case <-hookDone:
 				hookDone = nil // consume the race signal once
@@ -526,12 +534,11 @@ func (r *router) DialRoutes(
 				} else {
 					// Hook finished but no direct transport (dst not directly
 					// reachable) — we genuinely need the finder's multihop route.
-					res := <-resCh
-					forwardPath, reversePath, err = res.fwd, res.rev, res.err
+					adopt(<-resCh)
 				}
 			case res := <-resCh:
 				// Finder (or a route over existing transports) returned first.
-				forwardPath, reversePath, err = res.fwd, res.rev, res.err
+				adopt(res)
 			case <-ctx.Done():
 				cancelFetch()
 				return nil, ctx.Err()
@@ -676,7 +683,7 @@ func (r *router) DialRoutes(
 
 		// Reorder setup nodes to prioritize the one that worked
 		if !connectedNode.Null() {
-			r.conf.SetupNodes = ReorderSetupNodes(r.conf.SetupNodes, connectedNode)
+			r.setupNodePromote(connectedNode)
 		}
 
 		if err := r.SaveRoutingRules(rules.Forward, rules.Reverse); err != nil {
@@ -1041,7 +1048,7 @@ func (r *router) setupPingRoute(
 
 	// Reorder setup nodes to prioritize the one that worked
 	if !connectedNode.Null() {
-		r.conf.SetupNodes = ReorderSetupNodes(r.conf.SetupNodes, connectedNode)
+		r.setupNodePromote(connectedNode)
 	}
 
 	if err := r.SaveRoutingRules(rules.Forward, rules.Reverse); err != nil {

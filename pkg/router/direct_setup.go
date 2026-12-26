@@ -219,7 +219,7 @@ func (r *router) dialRouteGroup(ctx context.Context, log *logging.Logger, req ro
 		}
 		log.WithError(err).WithField("remote", dst).Debug("Direct route setup failed; using a setup node")
 	}
-	return r.conf.RouteGroupDialer.Dial(ctx, log, r.dmsgC, r.conf.SetupNodes, req)
+	return r.conf.RouteGroupDialer.Dial(ctx, log, r.dmsgC, r.setupNodesOrdered(), req)
 }
 
 // setupDirect builds a one-hop route with its destination, as a setup node

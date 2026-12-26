@@ -214,6 +214,7 @@ func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error)
 	}
 	if err := host.registerSplitGroup(ns); err != nil {
 		globalMuxCounters.legSplitsFailed.Add(1)
+		go ns.Close() //nolint:errcheck // it owns the leg and nobody else knows it
 		return nil, fmt.Errorf("register the split-out standby group: %w", err)
 	}
 	return ns, nil
@@ -302,6 +303,9 @@ func (rg *RouteGroup) acceptSplit(routeID routing.RouteID, nonce uint64, srcPort
 	}
 	if err == nil {
 		err = rg.rehomeHost.(legSplitHost).registerSplitGroup(ns) //nolint:errcheck,forcetypeassert // splitAllowed proved the type
+		if err != nil {
+			go ns.Close() //nolint:errcheck // it owns the leg and nobody else knows it
+		}
 	}
 	if err != nil {
 		globalMuxCounters.legSplitsFailed.Add(1)

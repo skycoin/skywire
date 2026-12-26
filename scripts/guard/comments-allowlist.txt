@@ -1152,7 +1152,7 @@ pkg/dmsg/dmsg/server_ipv6_test.go 14
 pkg/dmsg/dmsg/server_mux_test.go 1
 pkg/dmsg/dmsg/server_peer_mutual_test.go 9
 pkg/dmsg/dmsg/server_peer_session_test.go 13
-pkg/dmsg/dmsg/server_session.go 78
+pkg/dmsg/dmsg/server_session.go 76
 pkg/dmsg/dmsg/server_sig_count_test.go 1
 pkg/dmsg/dmsg/session_common.go 111
 pkg/dmsg/dmsg/session_handshake_tail_test.go 4
@@ -1218,7 +1218,7 @@ pkg/dmsg/dmsgscp/client.go 20
 pkg/dmsg/dmsgscp/const.go 16
 pkg/dmsg/dmsgscp/copyidle.go 11
 pkg/dmsg/dmsgscp/copyidle_test.go 5
-pkg/dmsg/dmsgscp/host.go 72
+pkg/dmsg/dmsgscp/host.go 70
 pkg/dmsg/dmsgscp/list.go 1
 pkg/dmsg/dmsgscp/protocol.go 56
 pkg/dmsg/dmsgscp/protocol_test.go 14
@@ -1391,7 +1391,7 @@ pkg/router/client_pool.go 23
 pkg/router/client_pool_test.go 6
 pkg/router/control_port_mux_test.go 3
 pkg/router/coverage_extras_test.go 3
-pkg/router/datagram_crypto.go 102
+pkg/router/datagram_crypto.go 99
 pkg/router/datagram_crypto_test.go 14
 pkg/router/datagram_dispatch_test.go 13
 pkg/router/datagram_keys.go 6
@@ -2121,7 +2121,7 @@ pkg/transport/handshake.go 6
 pkg/transport/lock_watchdog.go 9
 pkg/transport/lock_watchdog_test.go 5
 pkg/transport/log.go 10
-pkg/transport/managed_transport.go 266
+pkg/transport/managed_transport.go 265
 pkg/transport/managed_transport_pong_test.go 16
 pkg/transport/managed_transport_push.go 1
 pkg/transport/managed_transport_swap_test.go 2
@@ -2184,7 +2184,7 @@ pkg/transport/network/stcp.go 2
 pkg/transport/network/stcp/pktable.go 3
 pkg/transport/network/stcp/pktable_test.go 4
 pkg/transport/network/stcpr.go 9
-pkg/transport/network/sudph.go 29
+pkg/transport/network/sudph.go 26
 pkg/transport/network/sudph_test.go 3
 pkg/transport/network/tcp_liveness.go 4
 pkg/transport/network/tcp_notsent.go 1

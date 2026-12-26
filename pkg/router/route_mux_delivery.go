@@ -42,6 +42,9 @@ func (m *routeMux) wrapPayload(routeID routing.RouteID, data []byte, tpID uuid.U
 	if len(data)+m.frameOverhead() > math.MaxUint16 {
 		return nil, 0, routing.ErrPayloadTooBig
 	}
+	if isMuxCtrlSeq(m.writeSeq.Load()) {
+		return nil, 0, errDataSeqSpent
+	}
 	seq := m.writeSeq.Add(1) - 1
 	// Delivery check: stamp the CRC32C of (seq ‖ payload) BEFORE the seal, so the
 	// trailer rides inside the ciphertext and a retransmit or FEC reconstruction

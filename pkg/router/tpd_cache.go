@@ -71,6 +71,8 @@ type tpdSnapshotCache struct {
 	clock func() time.Time // injectable for tests
 	// refreshing is set while a background rebuild runs.
 	refreshing atomic.Bool
+	// coldFill is held by the caller that fetches the first snapshot.
+	coldFill chan struct{}
 }
 
 // tpdSnapshot is one immutable view of the transport-discovery set.
@@ -172,8 +174,9 @@ func deriveTransportLookups(entries []*transport.Entry) (
 // newTPDSnapshotCache returns an empty cache with the default TTL.
 func newTPDSnapshotCache() *tpdSnapshotCache {
 	return &tpdSnapshotCache{
-		ttl:   defaultTPDSnapshotTTL,
-		clock: time.Now,
+		coldFill: make(chan struct{}, 1),
+		ttl:      defaultTPDSnapshotTTL,
+		clock:    time.Now,
 	}
 }
 
@@ -259,15 +262,24 @@ func (c *tpdSnapshotCache) snapshot(
 	}
 
 	// Cold: nothing to serve, so this caller waits, bounded by its ctx.
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.snap != nil { // another caller filled it while we waited
-		return c.snap, nil
+	select {
+	case c.coldFill <- struct{}{}:
+		defer func() { <-c.coldFill }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	c.mu.RLock()
+	cur = c.snap
+	c.mu.RUnlock()
+	if cur != nil { // another caller filled it while we waited
+		return cur, nil
 	}
 	entries, err := fetchAll(ctx)
 	if err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.snap = c.buildSnapshot(entries, ts)
 	return c.snap, nil
 }

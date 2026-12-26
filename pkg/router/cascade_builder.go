@@ -8,6 +8,7 @@ package router
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
@@ -82,9 +83,11 @@ func NewSourceCascadeBuilder(
 		acks = newAckRegistry()
 	}
 	return &CascadeBuilder{
-		log:            log,
-		tm:             tm,
-		acks:           acks,
+		log:  log,
+		tm:   tm,
+		acks: acks,
+		// A relay tells the sessions of different setup nodes apart by this number.
+		sessionCounter: rand.Uint64(), //nolint:gosec
 		reserveTimeout: 6 * time.Second,
 		installTimeout: 10 * time.Second,
 	}

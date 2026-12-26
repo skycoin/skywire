@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -748,6 +749,7 @@ type Router interface {
 // rules and manages route groups for apps.
 type router struct {
 	mx               sync.Mutex
+	setupNodesMx     sync.Mutex // guards conf.SetupNodes, whose order dials change
 	conf             *Config
 	logger           *logging.Logger
 	mLogger          *logging.MasterLogger
@@ -961,6 +963,20 @@ func (r *router) RegisterSetupHooks(rshooks ...RouteSetupHook) {
 	r.routeSetupHookMu.Lock()
 	r.routeSetupHooks = append(r.routeSetupHooks, rshooks...)
 	r.routeSetupHookMu.Unlock()
+}
+
+// setupNodesOrdered returns the setup nodes, the one that worked last first.
+func (r *router) setupNodesOrdered() []cipher.PubKey {
+	r.setupNodesMx.Lock()
+	defer r.setupNodesMx.Unlock()
+	return slices.Clone(r.conf.SetupNodes)
+}
+
+// setupNodePromote puts a setup node that worked at the front.
+func (r *router) setupNodePromote(node cipher.PubKey) {
+	r.setupNodesMx.Lock()
+	defer r.setupNodesMx.Unlock()
+	r.conf.SetupNodes = ReorderSetupNodes(slices.Clone(r.conf.SetupNodes), node)
 }
 
 // note appends one line to the dial's decision trail (MuxEventDialDecision).
