@@ -155,11 +155,7 @@ func (t *HTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Header.Set("Accept-Encoding", "gzip")
 	}
 
-	// Try one pooled stream first; if the write or response read fails
-	// (idle conn was closed by peer between requests), fall through to
-	// a fresh dial. We never retry idempotent requests beyond a single
-	// pooled-then-fresh attempt because the test/production cost of
-	// multi-retry is higher than just paying a fresh handshake.
+	// One pooled stream, then one fresh dial: the peer may have closed an idle stream.
 	// A body that cannot be sent twice goes on a fresh stream at once.
 	rewindable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 	var ps *pooledStream

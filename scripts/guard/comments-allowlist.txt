@@ -1209,7 +1209,7 @@ pkg/dmsg/dmsgcurl/url_test.go 1
 pkg/dmsg/dmsghttp/debug.go 30
 pkg/dmsg/dmsghttp/debug_test.go 3
 pkg/dmsg/dmsghttp/http.go 27
-pkg/dmsg/dmsghttp/http_transport.go 92
+pkg/dmsg/dmsghttp/http_transport.go 89
 pkg/dmsg/dmsghttp/http_transport_test.go 22
 pkg/dmsg/dmsghttp/recursion_guard.go 25
 pkg/dmsg/dmsgscp/batch.go 8
