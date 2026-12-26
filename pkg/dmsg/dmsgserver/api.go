@@ -142,6 +142,7 @@ func (a *ServerAPI) ListenAndServe(lAddr, pAddr, httpAddr, wsURL, wtURL string) 
 		logging.MustGetLogger("dmsg_server").WithError(uerr).
 			Warn("dmsg-over-QUIC: failed to bind UDP listener; serving TCP only")
 	} else {
+		defer udpConn.Close() //nolint:errcheck
 		go func(udp net.PacketConn, advertised, wt string) {
 			// ServeUnifiedQUIC serves dmsg-over-QUIC AND (when wt != "")
 			// dmsg-over-WebTransport on this SAME UDP socket, ALPN-demuxed — so WT

@@ -20,6 +20,7 @@ package dmsg
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"time"
 
@@ -490,6 +491,9 @@ func (ce *Client) noteRelayForwardFailure(dst, peer cipher.PubKey) {
 	ce.relayMx.Lock()
 	if ce.relayForwardBad == nil {
 		ce.relayForwardBad = make(map[dstPeer]time.Time)
+	}
+	if len(ce.relayForwardBad) >= failureRecordsMax {
+		maps.DeleteFunc(ce.relayForwardBad, func(_ dstPeer, until time.Time) bool { return time.Now().After(until) })
 	}
 	ce.relayForwardBad[dstPeer{dst, peer}] = time.Now().Add(relayForwardFailureTTL)
 	ce.relayMx.Unlock()

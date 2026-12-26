@@ -175,6 +175,7 @@ func (ce *Client) dialSessionQUIC(ctx context.Context, entry *disc.Entry) (Clien
 		udpConn.Close() //nolint:errcheck,gosec
 		return ClientSession{}, fmt.Errorf("quic: dial %s: %w", entry.Server.AddressUDP, err)
 	}
+	context.AfterFunc(qc.Context(), func() { udpConn.Close() }) //nolint:errcheck,gosec
 	return makeClientSessionQUIC(&ce.EntityCommon, ce.porter, qc, rPK), nil
 }
 

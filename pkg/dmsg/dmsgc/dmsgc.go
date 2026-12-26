@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/skycoin/skywire/pkg/app/appevent"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -54,7 +55,7 @@ func (d *lanPriorityDisc) AvailableServers(ctx context.Context) ([]*disc.Entry, 
 		}
 		return nil, err
 	}
-	return append(d.lanEntries, entries...), nil
+	return slices.Concat(d.lanEntries, entries), nil
 }
 
 func (d *lanPriorityDisc) AllServers(ctx context.Context) ([]*disc.Entry, error) {
@@ -65,7 +66,7 @@ func (d *lanPriorityDisc) AllServers(ctx context.Context) ([]*disc.Entry, error)
 		}
 		return nil, err
 	}
-	return append(d.lanEntries, entries...), nil
+	return slices.Concat(d.lanEntries, entries), nil
 }
 
 // New makes new dmsg client from configuration

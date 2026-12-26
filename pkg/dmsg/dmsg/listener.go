@@ -124,7 +124,9 @@ func (l *Listener) accepted(tp *Stream, ok bool) (*Stream, error) {
 		return nil, ErrEntityClosed
 	}
 	if ok, closeFn := l.porter.ReserveChild(tp.lAddr.Port, tp.rAddr.Port, tp); ok {
+		tp.closeMu.Lock()
 		tp.close = closeFn
+		tp.closeMu.Unlock()
 	}
 	tp.census.Load().set(0, "accepted")
 	return tp, nil

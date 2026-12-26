@@ -52,6 +52,8 @@ type Host struct {
 
 	mu   sync.RWMutex
 	regs map[cipher.PubKey]registration
+
+	saveMu sync.Mutex // one write of the registrations file at a time
 }
 
 // NewHost opens the store and loads the registrations a disk host kept.
@@ -311,6 +313,8 @@ func (h *Host) saveRegs() {
 	if h.store.dir == "" {
 		return
 	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
 	h.mu.RLock()
 	list := make([]registration, 0, len(h.regs))
 	for _, r := range h.regs {

@@ -130,6 +130,9 @@ func (ce *Client) dialSessionOnce(ctx context.Context, entry *disc.Entry) (Clien
 			if dSes, ok := ce.clientSession(ce.porter, srvPK); ok {
 				return dSes, nil
 			}
+			if ctx.Err() == nil && (errors.Is(fl.err, context.Canceled) || errors.Is(fl.err, context.DeadlineExceeded)) {
+				return ce.dialSessionOnce(ctx, entry) // the other caller gave up, not this one
+			}
 			return fl.ses, fl.err
 		case <-ctx.Done():
 			return ClientSession{}, ctx.Err()
@@ -687,7 +690,9 @@ func (ce *Client) dialSession(ctx context.Context, entry *disc.Entry) (cs Client
 			if err != nil {
 				return ClientSession{}, fmt.Errorf("failed to create SOCKS5 dialer: %w", err)
 			}
-			conn, err = socksDialer.Dial(network, dialAddr)
+			dialCtx, cancel := context.WithTimeout(ctx, DialTimeout)
+			conn, err = socksDialer.(proxy.ContextDialer).DialContext(dialCtx, network, dialAddr)
+			cancel()
 			if err != nil {
 				return ClientSession{}, fmt.Errorf("failed to dial through SOCKS5 proxy: %w", err)
 			}
