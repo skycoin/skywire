@@ -359,14 +359,6 @@ func initSkywireForwardConn(ctx context.Context, v *Visor, log *logging.Logger) 
 			}
 			log.Debug("Accepted sky forwarding conn")
 
-			v.pushCloseStack("sky_forwarding", func() error {
-				cancel()
-				if cErr := conn.Close(); cErr != nil {
-					log.WithError(cErr).Error("Error closing conn.")
-				}
-				return nil
-			})
-
 			log.Debug("Wrapping conn...")
 			wrappedConn, err := appnet.WrapConn(conn)
 			if err != nil {
@@ -570,6 +562,10 @@ type muxPeerConn struct {
 
 func (c *muxPeerConn) RemotePK() cipher.PubKey { return c.pk }
 
+// forwardRequestTimeout is how long a peer may stay silent before it names the
+// port it wants.
+var forwardRequestTimeout = 30 * time.Second
+
 func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 	// Send ready signal to synchronize with client after noise handshake
 	// This ensures the noise handshake is complete before data exchange
@@ -579,10 +575,14 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 	}
 	log.Debug("Sent ready signal to client")
 
+	// A timer, because a stream over a direct transport has no read deadline.
+	silent := time.AfterFunc(forwardRequestTimeout, func() { _ = remoteConn.Close() }) //nolint:errcheck
 	buf := make([]byte, 32*1024)
 	n, err := remoteConn.Read(buf)
+	silent.Stop()
 	if err != nil {
-		log.WithError(err).Error("Failed to read packet")
+		log.WithError(err).Debug("Failed to read packet")
+		_ = remoteConn.Close() //nolint:errcheck
 		return
 	}
 

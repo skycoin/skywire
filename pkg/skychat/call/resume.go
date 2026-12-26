@@ -115,7 +115,7 @@ func (m *Manager) handleResume(sig Sig, conn net.Conn) {
 		_ = conn.Close()                                                                                             //nolint:errcheck
 		return
 	}
-	if !isFromPeer(sess.Peer(), sig, conn) {
+	if !m.isFromPeer(sess.Peer(), sig, conn) {
 		_ = writeSig(conn, Sig{Type: SigDecline, CallID: sig.CallID, FromPK: m.cfg.LocalPK, Reason: "resume from the wrong peer"}) //nolint:errcheck
 		_ = conn.Close()                                                                                                           //nolint:errcheck
 		m.log.WithField("call", sig.CallID).Warn("voice: refused a resume that did not come from the call's peer")
@@ -151,20 +151,16 @@ type peerNamed interface {
 	RemotePK() cipher.PubKey
 }
 
-// isFromPeer checks that a resume — or a ringback tone request — really comes
-// from the party on the call.
-//
-// A resume attaches to a live call without ringing anyone, so it is worth more
-// care than an invite, which at least ends up in front of a human. Where the
-// carrier will say who it is talking to, that is what decides — it comes from
-// the Noise handshake and a peer cannot claim otherwise. Where it will not, the
-// check falls back to the asserted FromPK, which is the same footing every
-// invite has always stood on, narrowed by a resume being possible only for a
-// live call, only while its transport is down, and only with its 64 random bits
-// of id.
-func isFromPeer(peer cipher.PubKey, sig Sig, conn net.Conn) bool {
+// isFromPeer checks that an invite, a resume or a tone request comes from peer.
+// The connection's own key decides, and the claimed FromPK only without one.
+func (m *Manager) isFromPeer(peer cipher.PubKey, sig Sig, conn net.Conn) bool {
 	if pn, ok := conn.(peerNamed); ok {
 		return pn.RemotePK() == peer
+	}
+	if m.cfg.ConnPeer != nil {
+		if pk, ok := m.cfg.ConnPeer(conn); ok {
+			return pk == peer
+		}
 	}
 	return sig.FromPK == peer
 }

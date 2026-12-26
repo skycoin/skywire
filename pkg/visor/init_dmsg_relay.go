@@ -129,11 +129,8 @@ func (v *Visor) relayPeerAllowed(pk cipher.PubKey) bool {
 			return true
 		}
 	}
-	// Lock-free read of remoteVisors, as RemoteVisors/ManagedVisors do.
-	for _, conn := range v.remoteVisors {
-		if conn.Addr.PK == pk {
-			return true
-		}
+	if slices.Contains(v.remoteVisorKeys(), pk) {
+		return true
 	}
 	// A peer we hold a transport to may relay through us: a transport is
 	// mutual, and a tab served by this visor has exactly one — to us.

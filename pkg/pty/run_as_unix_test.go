@@ -64,7 +64,7 @@ func TestRunAsApplySetsCredentialAndEnv(t *testing.T) {
 	require.Equal(t, uint32(1235), cmd.SysProcAttr.Credential.Gid)
 	require.Equal(t, []uint32{1235, 27}, cmd.SysProcAttr.Credential.Groups)
 	require.Equal(t, home, cmd.Dir)
-	require.ElementsMatch(t, []string{"HOME=" + home, "USER=alice", "LOGNAME=alice", "PATH=/bin"}, cmd.Env)
+	require.ElementsMatch(t, []string{"HOME=" + home, "USER=alice", "LOGNAME=alice", "SHELL=/bin/sh", "PATH=/bin"}, cmd.Env)
 	var none *runAs
 	plain := exec.Command("/bin/true")
 	none.apply(plain)

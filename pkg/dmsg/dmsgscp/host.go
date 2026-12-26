@@ -48,6 +48,9 @@ type Host struct {
 	wl      Whitelist
 	rootDir string
 
+	// PeerSessions, when set before serving, can end a peer's transfers.
+	PeerSessions *pty.PeerSessions
+
 	connN atomic.Int32
 }
 
@@ -166,8 +169,14 @@ func (h *Host) ServeListener(ctx context.Context, lis net.Listener) error {
 		slog = slog.WithField("conn_id", h.connN.Add(1))
 		slog.Debug("dmsgscp: stream accepted.")
 		go func(s net.Conn, l logging.FieldLogger) {
+			defer h.connN.Add(-1)
+			defer h.PeerSessions.Add(rPK, func() { _ = s.Close() })() //nolint:errcheck
+			// Checked again, in case the key was removed since the accept.
+			if !h.authorize(l, rPK) {
+				_ = s.Close() //nolint:errcheck
+				return
+			}
 			h.serve(ctx, l, s)
-			h.connN.Add(-1)
 		}(conn, slog)
 	}
 }

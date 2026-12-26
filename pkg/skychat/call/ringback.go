@@ -224,7 +224,7 @@ func (m *Manager) handleTone(req Sig, conn net.Conn) {
 	}
 	// Checked before the request is counted, or anyone could spend the
 	// caller's allowance for it.
-	if !isFromPeer(caller, req, conn) {
+	if !m.isFromPeer(caller, req, conn) {
 		refuse("not the caller")
 		m.log.WithField("call", req.CallID).Warn("voice: refused a ringback tone request that did not come from the caller")
 		return

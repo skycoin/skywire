@@ -90,6 +90,7 @@ func initVoice(_ context.Context, v *Visor, log *logging.Logger) error {
 		Dial:       dial,
 		SignalPort: port,
 		Logger:     log,
+		ConnPeer:   func(conn net.Conn) (cipher.PubKey, bool) { return remotePK(conn.RemoteAddr()) },
 	}
 
 	// Opus is pure-Go (thesyncim/gopus — no cgo, no libopus, always available), so

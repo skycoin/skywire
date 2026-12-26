@@ -4,6 +4,7 @@
 package pty
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"syscall"
@@ -35,6 +36,11 @@ func (s *Pty) shellInProcessStart(name string, args []string, size *WinSize, env
 			return true, err
 		}
 	}
+	if err := flushOnSignalDisable(pts); err != nil {
+		_ = ptm.Close() //nolint:errcheck
+		_ = pts.Close() //nolint:errcheck
+		return true, err
+	}
 	sig := make(chan os.Signal, 4)
 	go func() {
 		shell(pts, sig, env)
@@ -42,6 +48,25 @@ func (s *Pty) shellInProcessStart(name string, args []string, size *WinSize, env
 	}()
 	s.pty, s.shellSignals = ptm, sig
 	return true, nil
+}
+
+// flushOnSignalDisable keeps the terminal from dropping pending output on
+// Ctrl+C. The shell may already have answered the key by then.
+func flushOnSignalDisable(tty *os.File) error {
+	conn, err := tty.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var termiosErr error
+	err = conn.Control(func(fd uintptr) {
+		var t *unix.Termios
+		if t, termiosErr = unix.IoctlGetTermios(int(fd), unix.TCGETS); termiosErr != nil { //nolint:gosec // a file descriptor fits
+			return
+		}
+		t.Lflag |= unix.NOFLSH
+		termiosErr = unix.IoctlSetTermios(int(fd), unix.TCSETS, t) //nolint:gosec // a file descriptor fits
+	})
+	return errors.Join(err, termiosErr)
 }
 
 // shellSignalSend sends the signal a typed interrupt or quit character raises

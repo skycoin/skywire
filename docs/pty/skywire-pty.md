@@ -126,7 +126,9 @@ skywire cli config set pty.key_access '[{"pk":"<pk>","root":"/srv/share"}]'
 For that key the visor serves `/srv/share` as `/` of its file mount, through
 Go's `os.Root`, so `..` and symlinks cannot leave the folder. Its shell
 (`pty start`, `pty shell`) and exec are refused, because a shell can leave
-any folder. The change applies to the next connection. Keys without an
+any folder. The web terminal, `scp` and control of the visor over the network
+are refused too, here and for every other key with an entry. The change
+applies at once and ends what the key has open. Keys without an
 entry keep full access. An entry whose root is not an absolute path is
 refused when it is set; if one reaches the config another way, the visor
 refuses that key everything until the entry is fixed. Under TinyGo,

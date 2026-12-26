@@ -53,6 +53,16 @@ Once the UI is on the LAN, another device can use the machine's mDNS name,
 `http://<hostname>.local:8000/`. That name comes from the OS (Avahi on Linux,
 Bonjour on macOS and Windows); the visor advertises nothing itself.
 
+Without a login the UI answers only to IP addresses and to names that public DNS
+does not serve, such as `localhost`, `<hostname>.local`, `.skynet` and `.dmsg`.
+This keeps a website from pointing its own name at the hypervisor. To use your
+own domain name, turn on the login and create an account, or list the name in
+the visor config:
+
+```json
+"hypervisor": { "allowed_hosts": ["hv.example.org"] }
+```
+
 [Offline alerts](visor-alerts.md) can email you when a visor this hypervisor
 manages goes offline.
 

@@ -83,6 +83,12 @@ func (v *Visor) AddPtyWhitelist(pks []cipher.PubKey) error {
 func (r *RPC) AddPtyWhitelist(in *visorapi.AddPtyWhitelistIn, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "AddPtyWhitelist", in)(nil, &err)
 
+	if r.link == nil || r.link.hvPK.Null() {
+		return errVouchNotHypervisor
+	}
+	if v, ok := r.visor.(*Visor); ok {
+		v.vouchedKeysAdd(r.link.hvPK, in.PKs)
+	}
 	return r.visor.AddPtyWhitelist(in.PKs)
 }
 
@@ -108,6 +114,7 @@ func (v *Visor) setPtyWhitelistLive(want []cipher.PubKey) error {
 			if err := v.ptyWhitelist.Remove(pk); err != nil {
 				return err
 			}
+			v.peerSessionsEnd(pk)
 		}
 	}
 	if v.peerWhitelist == nil {

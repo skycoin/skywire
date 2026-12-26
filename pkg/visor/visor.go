@@ -286,6 +286,11 @@ type Visor struct {
 	// Seeded from config; extended at runtime when a connected
 	// hypervisor pushes its own hypervisors. See peer_whitelist.go.
 	peerWhitelist pty.Whitelist
+	// vouchedKeys are the keys each connected hypervisor vouched for.
+	vouchedKeys   map[cipher.PubKey][]cipher.PubKey
+	vouchedKeysMu sync.Mutex
+	// peerSessions ends what a peer has open when its key is removed or limited.
+	peerSessions pty.PeerSessions
 	// ptyWhitelist is who may open a shell or use files here: peerWhitelist,
 	// or pty.whitelist alone on a phone. See newPtyWhitelist.
 	ptyWhitelist pty.Whitelist

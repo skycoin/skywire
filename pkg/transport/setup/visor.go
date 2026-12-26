@@ -50,6 +50,7 @@ func (ts *TransportListener) Serve(ctx context.Context) {
 	lis, err := ts.dmsgC.Listen(skyenv.DmsgTransportSetupPort)
 	if err != nil {
 		ts.log.WithError(err).Error("failed to listen")
+		return
 	}
 	go func() {
 		<-ctx.Done()

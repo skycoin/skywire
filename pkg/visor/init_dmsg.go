@@ -738,7 +738,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 			"update": visorconfig.UpdateCommand(),
 		})
 		// Gate /pty on the same live whitelist as the dmsgpty host.
-		lsAPI.SetPtyHandler(ptyHandler, v.ptyWhitelist)
+		lsAPI.SetPtyHandler(v.peerSessionHandler(ptyHandler), v.unlimitedOnly(v.ptyWhitelist))
 		logger.Info("Mounted /pty on logserver (gated by the pty whitelist)")
 	}
 
@@ -963,6 +963,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	// An invalid entry refuses its key everything until it is fixed.
 	host.SftpChildCommandSet(ptySftpChildCommand())
 	host.RsyncChildCommandSet(ptyRsyncChildCommand())
+	host.PeerSessionsSet(&v.peerSessions)
 	if err := host.KeyAccessSet(ptyKeyAccessOf(conf.KeyAccess)); err != nil {
 		log.WithError(err).Error("pty.key_access has an invalid entry; that key is refused.")
 	}
@@ -1017,6 +1018,8 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 			}
 			scpWL = ownWL
 		}
+		// scp has one folder and one user for all, so it cannot keep a key's limits.
+		scpWL = v.unlimitedOnly(scpWL)
 		// Share scp's whitelist with VisorCat so cat's listen-mode
 		// auth matches scp's. Runtime mutations via the dmsgpty
 		// whitelist gateway propagate without rebuilding because
@@ -1030,6 +1033,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 		if err != nil {
 			return fmt.Errorf("dmsgscp: build host: %w", err)
 		}
+		scpHost.PeerSessions = &v.peerSessions
 		scpPort := scpConf.DmsgPort
 		if scpPort == 0 {
 			scpPort = dmsgscp.DefaultPort
@@ -1079,6 +1083,13 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 		if err != nil {
 			err := fmt.Errorf("failed to start dmsgpty cli listener: %w", err)
 			return err
+		}
+		// Whoever can connect gets a shell without limits, whatever the umask is.
+		if conf.CLINet == "unix" {
+			if err := os.Chmod(conf.CLIAddr, 0o600); err != nil {
+				cliL.Close() //nolint:errcheck,gosec
+				return fmt.Errorf("failed to restrict the dmsgpty cli socket: %w", err)
+			}
 		}
 
 		serveCtx, cancel := context.WithCancel(context.Background()) //nolint:gosec // cancel is called in pushCloseStack
