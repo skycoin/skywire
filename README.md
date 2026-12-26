@@ -895,7 +895,7 @@ v1.3.98-103-g960cf0872, measured on 2026-10-04.
 
 ## Dependency Graph
 
-This reflects skywire v1.3.138-11-g788bc5138 (commit `788bc5138`) on 2026-12-25.
+This reflects the develop branch after v1.3.143, on 2026-12-26.
 
 [goda](https://github.com/loov/goda) drew the graph with this command.
 
@@ -907,7 +907,7 @@ go run github.com/loov/goda@latest graph github.com/skycoin/skywire/... | dot -T
 
 ## Lines of Code
 
-This reflects skywire v1.3.138-11-g788bc5138 (commit `788bc5138`) on 2026-12-25.
+This reflects the develop branch after v1.3.143, on 2026-12-26.
 
 [gocloc](https://github.com/hhatto/gocloc) counted the lines with this command, which leaves out `vendor/`, `node_modules/` and `.git/`.
 
@@ -919,29 +919,29 @@ gocloc --not-match-d='(vendor|node_modules|\.git)' .
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-Go                            4359          87518         160555         663662
-JSON                           753              0              0         420131
-Markdown                       938          15934             42          60325
+Go                            4425          88054         127299         670205
+JSON                           753              0              0         420226
+Markdown                      1001          16319              3          61643
 Kotlin                         288           4574           8938          45397
-JavaScript                      24            724           2421          15473
+JavaScript                      24            724           2426          15516
 XML                             25            315            617           7658
-TypeScript                      28           1125           1019           7261
-HTML                            11            657            742           5710
-Bourne Shell                    39            295           2676           5286
-Plain Text                      42            198              0           3963
+TypeScript                      28           1125           1020           7261
+Plain Text                      43            198              0           5851
+HTML                            11            657            743           5711
+Bourne Shell                    42            299           2684           5342
 BASH                            46            446           1051           2151
-YAML                            10             38            292           1100
-CSS                              2             55             62            974
-Makefile                         4            189            177            846
+YAML                            10             38            263           1100
+CSS                              2             55             62            976
+Makefile                         4            190            177            848
 Protocol Buffers                 1             76            506            402
 Starlark                        28             73            546            376
 Nix                              3             38            160            245
-Batch                            4             32              2            189
+Batch                            4             32              2            190
 WiX                              2             36             51            156
-PowerShell                       1             11              0             91
+PowerShell                       2             11              2            114
 TOML                             1              2             17             57
 -------------------------------------------------------------------------------
-TOTAL                         6609         112336         179874        1241453
+TOTAL                         6743         113262         146567        1251425
 -------------------------------------------------------------------------------
 ```
 

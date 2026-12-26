@@ -1128,6 +1128,15 @@ var oldConfCache *visorconfig.V1
 // genFlags is gen's flag set once it runs, for Changed checks outside the command.
 var genFlags *pflag.FlagSet
 
+// externalSkysocksArgs adds "serve" to the args of an older config, which has
+// "app skysocks". That is a group of commands now and starts nothing.
+func externalSkysocksArgs(args []string) []string {
+	if len(args) < 2 || args[0] != "app" || args[1] != skyenv.SkysocksName || (len(args) > 2 && args[2] == "serve") {
+		return args
+	}
+	return slices.Concat(args[:2], []string{"serve"}, args[2:])
+}
+
 // mergeExistingApps makes a regenerate non-destructive to the launcher apps.
 // Without it, `config gen -r` rebuilds the apps list from the current defaults,
 // which both adds newly-introduced apps AND silently drops any app the operator
@@ -1144,15 +1153,6 @@ var genFlags *pflag.FlagSet
 //
 // Structural/versioned fields (Binary, Port) always come from the freshly-built
 // defaults. No-op when not regenerating or when the old config had no apps.
-// externalSkysocksArgs adds "serve" to the args of an older config, which has
-// "app skysocks". That is a group of commands now and starts nothing.
-func externalSkysocksArgs(args []string) []string {
-	if len(args) < 2 || args[0] != "app" || args[1] != skyenv.SkysocksName || (len(args) > 2 && args[2] == "serve") {
-		return args
-	}
-	return slices.Concat(args[:2], []string{"serve"}, args[2:])
-}
-
 func mergeExistingApps(log *logging.Logger) {
 	if !regenerate || oldConfCache == nil {
 		return
