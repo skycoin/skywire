@@ -274,6 +274,14 @@ func (s *Stream) writeResponse(reqHash cipher.SHA256) error {
 		return err
 	}
 
+	// The deadlines are set before the application can hold the stream, so its own win.
+	if err := s.readIdleArm(StreamIdleTimeout); err != nil {
+		return err
+	}
+	if err := s.muxStream().SetWriteDeadline(time.Time{}); err != nil {
+		return err
+	}
+
 	s.census.Load().set(0, "queued")
 	// Push stream to listener.
 	return lis.introduceStream(s)

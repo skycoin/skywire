@@ -1086,7 +1086,7 @@ pkg/dmsg/dmsg/bridge_quic_idle_test.go 2
 pkg/dmsg/dmsg/browser_edge_test.go 41
 pkg/dmsg/dmsg/carrier_converge_test.go 2
 pkg/dmsg/dmsg/carrier_test.go 6
-pkg/dmsg/dmsg/client.go 401
+pkg/dmsg/dmsg/client.go 400
 pkg/dmsg/dmsg/client_config_test.go 8
 pkg/dmsg/dmsg/client_dial.go 215
 pkg/dmsg/dmsg/client_dialfail_test.go 5
@@ -1118,7 +1118,6 @@ pkg/dmsg/dmsg/listener.go 4
 pkg/dmsg/dmsg/listener_hand_test.go 1
 pkg/dmsg/dmsg/metrics/metrics_test.go 6
 pkg/dmsg/dmsg/metrics/victoria_metrics.go 4
-pkg/dmsg/dmsg/peer_miss.go 4
 pkg/dmsg/dmsg/peer_miss_test.go 1
 pkg/dmsg/dmsg/port_hits.go 7
 pkg/dmsg/dmsg/quic_alpn_test.go 3

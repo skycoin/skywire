@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+### Fixed
+
+- Servers and clients keep running through short faults: a passing accept error, a discovery that is away, a peer server that moves. (#6820, #6823)
+- A client that has just connected is reachable through peer servers after a second, not half a minute. (#6823)
+- Closing a visor no longer waits for an address resolver that never answers. (#6821)
+- Parallel dials no longer race on the setup nodes, and a failed leg split leaves nothing open. (#6822)
+
 ## 1.3.140
 
 **Important security fixes. Please update now.** Details follow in a later release.

@@ -49,7 +49,18 @@ const wtPath = WTPath
 // handleSession path (Noise + yamux) like any accepted TCP/WS conn.
 type wtStreamConn struct {
 	*webtransport.Stream
+	session       *webtransport.Session
 	local, remote net.Addr
+}
+
+// Close ends the whole session: it carries this one stream, and closing the
+// stream alone would leave the connection open.
+func (c wtStreamConn) Close() error {
+	err := c.Stream.Close()
+	if sErr := c.session.CloseWithError(0, ""); err == nil {
+		err = sErr
+	}
+	return err
 }
 
 func (c wtStreamConn) LocalAddr() net.Addr  { return c.local }
@@ -124,11 +135,12 @@ func (s *Server) handleWTSession(sess *webtransport.Session) {
 		sess.CloseWithError(0, "no stream") //nolint:errcheck,gosec
 		return
 	}
-	conn := wtStreamConn{Stream: str, local: sess.LocalAddr(), remote: sess.RemoteAddr()}
+	conn := wtStreamConn{Stream: str, session: sess, local: sess.LocalAddr(), remote: sess.RemoteAddr()}
 	if s.SessionCount() >= s.maxSessions {
 		s.log.WithField("max_sessions", s.maxSessions).
 			Debug("dmsg-wt: max sessions reached, still accepting for delegated listeners.")
 	}
+	defer conn.Close() //nolint:errcheck
 	s.handleSession(conn)
 }
 
@@ -189,7 +201,7 @@ func (ce *Client) dialSessionWT(ctx context.Context, entry *disc.Entry) (ClientS
 		sess.CloseWithError(0, "open stream") //nolint:errcheck,gosec
 		return ClientSession{}, fmt.Errorf("wt: open stream: %w", err)
 	}
-	conn := wtStreamConn{Stream: str, local: sess.LocalAddr(), remote: sess.RemoteAddr()}
+	conn := wtStreamConn{Stream: str, session: sess, local: sess.LocalAddr(), remote: sess.RemoteAddr()}
 
 	dSes, err := makeClientSession(&ce.EntityCommon, ce.porter, conn, entry.Static)
 	if err != nil {

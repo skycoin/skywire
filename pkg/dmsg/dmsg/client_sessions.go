@@ -321,7 +321,7 @@ func (ce *Client) liveServerEntry(ctx context.Context, pk cipher.PubKey) (*disc.
 	if live != nil {
 		return getServerEntry(ctx, live, pk)
 	}
-	return getServerEntry(ctx, ce.dc, pk)
+	return getServerEntry(ctx, ce.primaryDiscovery(), pk)
 }
 
 // SessionCarriers returns the carrier each live server session is using, plus

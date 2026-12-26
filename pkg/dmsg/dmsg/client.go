@@ -401,8 +401,7 @@ func (c *Client) AddDiscovery(client disc.APIClient, discPK cipher.PubKey) {
 }
 
 // SetDiscoveryClients replaces the underlying disc.APIClient on each
-// configured discovery endpoint, preserving PKs. The lengths must
-// match the current endpoint count, otherwise the call is a no-op.
+// configured discovery endpoint, preserving PKs. Surplus clients are ignored.
 // Used to upgrade plain HTTP clients to dmsgfirst-wrapped clients
 // once an outbound dmsg.Client is available.
 func (c *Client) SetDiscoveryClients(clients []disc.APIClient) {
@@ -959,9 +958,9 @@ func (ce *Client) discoverServers(ctx context.Context, all bool) (entries []*dis
 	}
 	err = netutil.NewDefaultRetrier(ce.log).Do(ctx, func() error {
 		if all {
-			entries, err = ce.dc.AllServers(ctx)
+			entries, err = ce.primaryDiscovery().AllServers(ctx)
 		} else {
-			entries, err = ce.dc.AvailableServers(ctx)
+			entries, err = ce.primaryDiscovery().AvailableServers(ctx)
 		}
 		return err
 	})
@@ -1399,7 +1398,7 @@ func (ce *Client) resolveServerEntry(ctx context.Context, srvPK cipher.PubKey) (
 	if entry, ok := ce.getCachedEntry(srvPK); ok && entry != nil && entry.Server != nil {
 		return entry, nil
 	}
-	return getServerEntry(ctx, ce.dc, srvPK)
+	return getServerEntry(ctx, ce.primaryDiscovery(), srvPK)
 }
 
 // SeedEntryCache injects a client entry into the discovery cache so that
@@ -1453,7 +1452,7 @@ func (ce *Client) seededServerEntries() []*disc.Entry {
 // This is a lightweight check that does NOT dial — useful to pre-filter
 // before expensive dial attempts.
 func (ce *Client) DiscEntry(ctx context.Context, pk cipher.PubKey) (*disc.Entry, error) {
-	return getClientEntry(ctx, ce.dc, pk)
+	return getClientEntry(ctx, ce.primaryDiscovery(), pk)
 }
 
 // Probe checks whether a remote dmsg client is reachable by performing a

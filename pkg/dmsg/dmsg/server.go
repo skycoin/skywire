@@ -494,8 +494,7 @@ func (s *Server) connectToPeers(ctx context.Context) {
 // discoverAndConnectPeers periodically queries discovery for all servers
 // and establishes peer connections to any that aren't already connected.
 func (s *Server) discoverAndConnectPeers(ctx context.Context) {
-	// activePeers tracks goroutines managing discovered peer connections.
-	activePeers := make(map[cipher.PubKey]context.CancelFunc)
+	activePeers := make(map[cipher.PubKey]discoveredPeer)
 
 	// Initial delay to let the server register itself first.
 	select {
@@ -508,52 +507,66 @@ func (s *Server) discoverAndConnectPeers(ctx context.Context) {
 	defer ticker.Stop()
 
 	for {
-		entries, err := s.dc.AllServers(ctx)
+		entries, err := s.primaryDiscovery().AllServers(ctx)
 		if err != nil {
 			s.log.WithError(err).Debug("Failed to discover peer servers.")
 		} else {
-			for _, entry := range entries {
-				pk := entry.Static
-				// Skip self and already-connected peers.
-				if pk == s.pk {
-					continue
-				}
-				if _, ok := activePeers[pk]; ok {
-					continue
-				}
-				// Skip if already a static peer (handled by connectToPeers).
-				s.peerSessionsMx.Lock()
-				_, alreadyPeer := s.peerPKs[pk]
-				if !alreadyPeer && entry.Server != nil && entry.Server.Address != "" {
-					s.peerPKs[pk] = struct{}{}
-				}
-				s.peerSessionsMx.Unlock()
-				if alreadyPeer {
-					continue
-				}
-				if entry.Server == nil || entry.Server.Address == "" {
-					continue
-				}
-
-				peerCtx, peerCancel := context.WithCancel(ctx) //nolint:gosec
-				activePeers[pk] = peerCancel
-
-				peer := PeerEntry{PK: pk, Addr: entry.Server.Address}
-				s.wg.Go(func() {
-					s.maintainPeerConnection(peerCtx, peer)
-				})
-			}
+			s.discoveredPeersRefresh(ctx, activePeers, entries)
 		}
 
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
 			// Cancel all discovered peer connections.
-			for _, cancel := range activePeers {
-				cancel()
+			for _, peer := range activePeers {
+				peer.cancel()
 			}
 			return
 		}
+	}
+}
+
+// discoveredPeer is a peer link that the discovery's server list started.
+type discoveredPeer struct {
+	addr   string
+	cancel context.CancelFunc
+}
+
+// discoveredPeersRefresh starts a link to each newly listed server. A peer that moved
+// or left is dropped, unless its link works: a discovery may lose entries for a while.
+func (s *Server) discoveredPeersRefresh(ctx context.Context, active map[cipher.PubKey]discoveredPeer, entries []*disc.Entry) {
+	listed := make(map[cipher.PubKey]string, len(entries))
+	for _, entry := range entries {
+		if entry.Static != s.pk && entry.Server != nil && entry.Server.Address != "" {
+			listed[entry.Static] = entry.Server.Address
+		}
+	}
+	for pk, peer := range active {
+		s.peerSessionsMx.Lock()
+		_, linked := s.peerSessions[pk]
+		stale := !linked && listed[pk] != peer.addr
+		if stale {
+			delete(s.peerPKs, pk)
+		}
+		s.peerSessionsMx.Unlock()
+		if stale {
+			peer.cancel()
+			delete(active, pk)
+		}
+	}
+	for pk, addr := range listed {
+		s.peerSessionsMx.Lock()
+		_, known := s.peerPKs[pk]
+		s.peerPKs[pk] = struct{}{}
+		s.peerSessionsMx.Unlock()
+		if known { // a configured peer, or one linked already
+			continue
+		}
+		peerCtx, peerCancel := context.WithCancel(ctx) //nolint:gosec
+		active[pk] = discoveredPeer{addr: addr, cancel: peerCancel}
+		s.wg.Go(func() {
+			s.maintainPeerConnection(peerCtx, PeerEntry{PK: pk, Addr: addr})
+		})
 	}
 }
 
@@ -600,6 +613,9 @@ func (s *Server) maintainPeerConnection(ctx context.Context, peer PeerEntry) {
 			case <-time.After(bo):
 			case <-ctx.Done():
 				return
+			}
+			if bo < time.Minute {
+				bo = time.Duration(float64(bo) * 1.5)
 			}
 			continue
 		}
