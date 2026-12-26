@@ -26,7 +26,7 @@ func TestReadLoopSurvivesConnSwap(t *testing.T) {
 		LS:       InMemoryTransportLogStore(),
 		RemotePK: remote,
 	})
-	old := newBlockingTransport(tm.Conf.PubKey, remote, types.STCPR)
+	old := newBlockingTransport(tm.Conf.PubKey, remote)
 	mt.setTransport(old)
 	tm.mx.Lock()
 	tm.tps[mt.Entry.ID] = mt

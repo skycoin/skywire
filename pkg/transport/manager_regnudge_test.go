@@ -46,8 +46,8 @@ type blockingTransport struct {
 	nw       types.Type
 }
 
-func newBlockingTransport(lpk, rpk cipher.PubKey, nw types.Type) *blockingTransport {
-	return &blockingTransport{done: make(chan struct{}), lpk: lpk, rpk: rpk, nw: nw}
+func newBlockingTransport(lpk, rpk cipher.PubKey) *blockingTransport {
+	return &blockingTransport{done: make(chan struct{}), lpk: lpk, rpk: rpk, nw: types.STCPR}
 }
 
 func (t *blockingTransport) Read([]byte) (int, error) {
@@ -146,7 +146,7 @@ func TestOutboundSaveNudgesReRegister(t *testing.T) {
 		pk:  tm.Conf.PubKey,
 		sk:  tm.Conf.SecKey,
 		typ: nw,
-		tp:  newBlockingTransport(tm.Conf.PubKey, mustPK(t), nw),
+		tp:  newBlockingTransport(tm.Conf.PubKey, mustPK(t)),
 	}
 	tm.mx.Lock()
 	tm.netClients[nw] = client

@@ -65,7 +65,7 @@ func TestAcceptHandshakeDoesNotHoldManagerLock(t *testing.T) {
 
 	// The dialer: its Read blocks forever, so receiveAndVerifyEntry never
 	// returns and the handshake runs to its 20s deadline (or ctx cancel).
-	silent := newBlockingTransport(tm.Conf.PubKey, mustPK(t), nw)
+	silent := newBlockingTransport(tm.Conf.PubKey, mustPK(t))
 	lis := &oneShotListener{ch: make(chan network.Transport, 1), pk: tm.Conf.PubKey, nw: nw}
 	lis.ch <- silent
 
