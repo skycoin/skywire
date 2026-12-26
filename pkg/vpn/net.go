@@ -3,6 +3,7 @@ package vpn
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -32,13 +33,8 @@ func WriteJSON(conn net.Conn, data any) error {
 		return fmt.Errorf("error marshaling data: %w", err)
 	}
 
-	for n, totalSent := 0, 0; totalSent < len(dataBytes); totalSent += n {
-		n, err = conn.Write(dataBytes[totalSent:])
-		if err != nil {
-			return fmt.Errorf("error sending data: %w", err)
-		}
-
-		totalSent += n
+	if _, err := conn.Write(dataBytes); err != nil {
+		return fmt.Errorf("error sending data: %w", err)
 	}
 
 	return nil
@@ -62,9 +58,12 @@ func ReadJSONWithTimeout(conn net.Conn, data any, timeout time.Duration) error {
 	return nil
 }
 
-// ReadJSON reads portion of data from the `conn` and unmarshals it into `data`.
+// ReadJSON reads one JSON message from the `conn` and unmarshals it into `data`.
 func ReadJSON(conn net.Conn, data any) error {
-	const bufSize = 1024
+	const (
+		bufSize = 1024
+		maxSize = 256 << 10
+	)
 
 	var dataBytes []byte
 	buf := make([]byte, bufSize)
@@ -76,8 +75,11 @@ func ReadJSON(conn net.Conn, data any) error {
 
 		dataBytes = append(dataBytes, buf[:n]...)
 
-		if n < 1024 {
+		if json.Valid(dataBytes) {
 			break
+		}
+		if len(dataBytes) > maxSize {
+			return errors.New("message is too long or is not JSON")
 		}
 	}
 

@@ -60,8 +60,8 @@ func (inc *subnetIPIncrementer) next() (netip.Addr, error) {
 					// need to check all of the IPs within the generated subnet.
 					// since we're excluding some of the IPs from generation, these
 					// may be within some of the generated ranges.
-					for i := o4; i < o4+inc.step; i++ {
-						generatedIP[3] = i
+					for i := uint8(0); i < inc.step; i++ {
+						generatedIP[3] = o4 + i
 
 						if _, ok := inc.reserved[generatedIP]; ok {
 							reserved = true

@@ -322,7 +322,9 @@ func (c *Client) ListenIPC(client *ipc.Client) {
 	for {
 		m, err := client.Read()
 		if err != nil {
+			// The library repeats a terminal error at once, so reading on would spin.
 			c.logger().WithError(err).Errorf("%s IPC received error", skyenv.VPNClientName)
+			return
 		}
 
 		if m != nil {
@@ -407,6 +409,7 @@ func (c *Client) setSysPrivileges() error { //nolint:unused
 
 		suid, err := setupClientSysPrivileges()
 		if err != nil {
+			c.suidMu.Unlock()
 			return err
 		}
 

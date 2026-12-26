@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -145,11 +146,10 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	}
 
 	var directIPsCh, nonDirectIPsCh = make(chan netip.Addr, 100), make(chan netip.Addr, 100)
-	// done channel signals event callbacks to stop sending to IP channels
+	// The IP channels stay open: an event callback may still be sending when this
+	// returns, and done is what releases it.
 	done := make(chan struct{})
 	defer close(done)
-	defer close(directIPsCh)
-	defer close(nonDirectIPsCh)
 
 	eventSub := appevent.NewSubscriber()
 	// Subscribed before app.NewClient, whose handshake tells the visor which
@@ -321,7 +321,13 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	}
 
 	go func() {
-		for ip := range directIPsCh {
+		for {
+			var ip netip.Addr
+			select {
+			case <-done:
+				return
+			case ip = <-directIPsCh:
+			}
 			if err := vpnClient.AddDirectRoute(ip); err != nil {
 				logger.WithError(err).WithField("ip", ip.String()).Warn("Failed to setup direct route")
 				setAppErr(appCl, logger, err)
@@ -330,7 +336,13 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	}()
 
 	go func() {
-		for ip := range nonDirectIPsCh {
+		for {
+			var ip netip.Addr
+			select {
+			case <-done:
+				return
+			case ip = <-nonDirectIPsCh:
+			}
 			if err := vpnClient.RemoveDirectRoute(ip); err != nil {
 				logger.WithError(err).WithField("ip", ip.String()).Warn("Failed to remove direct route")
 				setAppErr(appCl, logger, err)
@@ -393,6 +405,12 @@ func RunVPNClient(ctx context.Context, args []string) error {
 		}
 	case <-ctx.Done():
 		vpnClient.Close()
+		// Serve puts the routes and the DNS back on its way out.
+		select {
+		case <-serveCh: //nolint:errcheck // the stop was asked for
+		case <-time.After(10 * time.Second):
+			logger.Warn("The VPN client did not finish its cleanup in time")
+		}
 		return nil
 	}
 

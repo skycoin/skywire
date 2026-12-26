@@ -2006,6 +2006,10 @@ func statusCode(line string) int {
 	return n
 }
 
+// rsMaxObject is the largest object that is split. The size is the origin's claim,
+// and a chunk plan is built from it before any byte arrives.
+const rsMaxObject = 1 << 40
+
 // parseContentRangeTotal extracts the total size from "bytes start-end/total".
 func parseContentRangeTotal(cr string) (int64, bool) {
 	i := strings.LastIndex(cr, "/")
@@ -2013,7 +2017,7 @@ func parseContentRangeTotal(cr string) (int64, bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseInt(strings.TrimSpace(cr[i+1:]), 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || n > rsMaxObject {
 		return 0, false
 	}
 	return n, true

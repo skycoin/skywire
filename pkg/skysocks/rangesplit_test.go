@@ -27,11 +27,13 @@ func TestParseContentRangeTotal(t *testing.T) {
 		want int64
 		ok   bool
 	}{
-		"bytes 0-4095/87858592": {87858592, true},
-		"bytes 100-199/200":     {200, true},
-		"bytes 0-4095/*":        {0, false},
-		"":                      {0, false},
-		"garbage":               {0, false},
+		"bytes 0-4095/87858592":         {87858592, true},
+		"bytes 100-199/200":             {200, true},
+		"bytes 0-4095/*":                {0, false},
+		"":                              {0, false},
+		"garbage":                       {0, false},
+		"bytes 0-1/9223372036854775807": {0, false},
+		"bytes 0-1/1125899906842624":    {0, false},
 	}
 	for in, exp := range cases {
 		got, ok := parseContentRangeTotal(in)

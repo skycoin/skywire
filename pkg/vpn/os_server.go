@@ -5,7 +5,6 @@ package vpn
 
 import (
 	"errors"
-	"net/netip"
 
 	"github.com/skycoin/skywire/pkg/logging"
 )
@@ -29,15 +28,15 @@ func SetIPTablesForwardAcceptPolicy() error {
 	return errServerMethodsNotSupported
 }
 
-// AllowIPToLocalNetwork allows all the packets coming from `source`
+// AllowTUNToLocalNetwork allows all the packets coming from `source`
 // to private IP ranges.
-func AllowIPToLocalNetwork(_, _ netip.Addr) error {
+func AllowTUNToLocalNetwork(string) error {
 	return errServerMethodsNotSupported
 }
 
-// BlockIPToLocalNetwork blocks all the packets coming from `source`
+// BlockTUNToLocalNetwork blocks all the packets coming from `source`
 // to private IP ranges.
-func BlockIPToLocalNetwork(_, _ netip.Addr) error {
+func BlockTUNToLocalNetwork(string) error {
 	return errServerMethodsNotSupported
 }
 

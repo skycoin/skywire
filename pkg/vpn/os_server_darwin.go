@@ -6,7 +6,6 @@ package vpn
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -30,7 +29,7 @@ import (
 // for a dedicated exit node, and fully reverted on Close.
 //
 // Secure mode (per-client isolation from the LAN) is not implemented here yet, so
-// BlockIPToLocalNetwork returns an error rather than silently failing open.
+// BlockTUNToLocalNetwork returns an error rather than silently failing open.
 
 const (
 	sysctlIPv4Forwarding = "net.inet.ip.forwarding"
@@ -169,13 +168,13 @@ func SetIPTablesForwardPolicy(_ string) error { return nil }
 // SetIPTablesForwardAcceptPolicy is a no-op on macOS (see SetIPTablesForwardPolicy).
 func SetIPTablesForwardAcceptPolicy() error { return nil }
 
-// BlockIPToLocalNetwork would isolate a secure-mode client from the LAN. Not yet
+// BlockTUNToLocalNetwork would isolate a secure-mode client from the LAN. Not yet
 // implemented on macOS — return an error rather than silently failing open, so a
 // Secure server never runs unprotected.
-func BlockIPToLocalNetwork(_, _ netip.Addr) error {
+func BlockTUNToLocalNetwork(string) error {
 	return errors.New("vpn-server secure mode (per-client LAN isolation) is not yet implemented on macOS")
 }
 
-// AllowIPToLocalNetwork is the cleanup counterpart to BlockIPToLocalNetwork; a
+// AllowTUNToLocalNetwork is the cleanup counterpart to BlockTUNToLocalNetwork; a
 // no-op on macOS since nothing was blocked.
-func AllowIPToLocalNetwork(_, _ netip.Addr) error { return nil }
+func AllowTUNToLocalNetwork(string) error { return nil }
