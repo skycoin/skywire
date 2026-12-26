@@ -145,6 +145,14 @@ func deleteHandler(ctx context.Context) http.HandlerFunc {
 			http.Error(w, "missing id", http.StatusBadRequest)
 			return
 		}
+		if pairMessageSent(peer, body.ID) {
+			if err := pairMessageDelete(peer, body.ID); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if chatCtrl == nil {
 			http.Error(w, "chat controller not ready", http.StatusServiceUnavailable)
 			return

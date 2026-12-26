@@ -242,6 +242,7 @@ func withPairHandlerEnv(t *testing.T, fake visorapi.API) *capturingClient {
 	t.Cleanup(func() {
 		_ = chatCtrl.Close() //nolint:errcheck
 		cc.closeAll()
+		pairControlSends.Wait()
 		hub, pairEnable, chatCtrl = origHub, origEnable, origCtrl
 		clearPending()
 	})
@@ -378,6 +379,7 @@ func TestPairRootHandler_PostSucceedsWhenInviteUndeliverable(t *testing.T) {
 	if len(added) != 1 || added[0] != peer {
 		t.Errorf("PairAdd calls = %v, want the record kept for %s", added, peer.Hex())
 	}
+	pairControlSends.Wait()
 	if cc.dialCount() == 0 {
 		t.Error("expected at least one dial attempt for the invite")
 	}

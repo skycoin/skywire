@@ -50,6 +50,8 @@ const (
 	// schema-separate from 1:1 messages so a query like ListByPeer
 	// can't accidentally surface group traffic and vice versa.
 	groupsBucket = "groups"
+	// seenBucket holds a bucket per peer whose keys are the ids MarkSeen got.
+	seenBucket = "seen"
 )
 
 // NewBoltStore opens (or creates) a BoltDB file at path and returns a Store.
@@ -73,7 +75,10 @@ func NewBoltStore(path string, limits Limits) (*BoltStore, error) {
 		if _, e := tx.CreateBucketIfNotExists([]byte(messagesBucket)); e != nil {
 			return e
 		}
-		_, e := tx.CreateBucketIfNotExists([]byte(groupsBucket))
+		if _, e := tx.CreateBucketIfNotExists([]byte(groupsBucket)); e != nil {
+			return e
+		}
+		_, e := tx.CreateBucketIfNotExists([]byte(seenBucket))
 		return e
 	}); err != nil {
 		_ = db.Close() //nolint:errcheck
@@ -211,6 +216,29 @@ func (s *BoltStore) ListByPeer(peer string, limit int) ([]Message, error) {
 		return iterateForward(peerBkt, limit, &out)
 	})
 	return out, err
+}
+
+// MarkSeen implements Store.
+func (s *BoltStore) MarkSeen(peer, id string) (bool, error) {
+	if peer == "" || id == "" {
+		return false, ErrEmptyPeer
+	}
+	var before bool
+	err := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(seenBucket)).Bucket([]byte(peer))
+		before = b != nil && b.Get([]byte(id)) != nil
+		return nil
+	})
+	if before || err != nil {
+		return before, err
+	}
+	return false, s.db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.Bucket([]byte(seenBucket)).CreateBucketIfNotExists([]byte(peer))
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte(id), []byte{1})
+	})
 }
 
 // DeleteByID implements Store. Scans the peer bucket for the record carrying

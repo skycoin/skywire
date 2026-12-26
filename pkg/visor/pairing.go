@@ -4,7 +4,6 @@
 package visor
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -15,18 +14,14 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// pairConnectTimeout bounds the PairAdd dmsg dial, so an unreachable peer does not stall the
-// HTTP request. The subscriber reconnects on next Resume.
-const pairConnectTimeout = 15 * time.Second
-
 // ErrPairingDisabled is returned when the pairing manager did not start (no dmsg or store).
 var ErrPairingDisabled = errors.New("pairing: manager not initialized")
 
 // defaultInboxCap bounds the pair message ring so a slow consumer cannot grow it.
 const defaultInboxCap = 1024
 
-// PairAdd creates the pair, publisher and subscriber for peerPK. The peer must also call it,
-// and repeating it returns nil.
+// PairAdd creates the pair, publisher and subscriber for peerPK, and connects in the
+// background. The peer must also call it, and repeating it returns nil.
 func (v *Visor) PairAdd(peerPK cipher.PubKey) error {
 	mgr := v.pairManager()
 	if mgr == nil {
@@ -36,15 +31,7 @@ func (v *Visor) PairAdd(peerPK cipher.PubKey) error {
 	if err != nil {
 		return err
 	}
-	// The dial is bounded since PairAdd is an HTTP request from the chat app.
-	dctx, dcancel := context.WithTimeout(context.Background(), pairConnectTimeout)
-	defer dcancel()
-	if err := p.Connect(dctx); err != nil {
-		// A failed connect is not fatal, since Resume or a retry picks up the subscriber later.
-		v.log.WithError(err).
-			WithField("peer", peerPK.Hex()).
-			Debug("Pairing: subscriber Connect failed; pair record kept")
-	}
+	p.ConnectStart()
 	return nil
 }
 

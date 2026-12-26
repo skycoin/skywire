@@ -14,7 +14,6 @@
 package pairing
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -24,13 +23,6 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 )
-
-// resumeConnectTimeout bounds the dmsg dial when Resume re-attaches a
-// pair's subscriber to the peer's CXO publisher feed after a visor
-// restart. Matches pkg/visor's pairConnectTimeout intentionally —
-// resume-on-startup and operator-driven PairAdd have the same "single
-// unreachable peer shouldn't block forever" property.
-const resumeConnectTimeout = 15 * time.Second
 
 // Manager owns the persistent record set and live Pair instances.
 // Safe for concurrent use.
@@ -178,11 +170,16 @@ func (m *Manager) Get(peerPK cipher.PubKey) (*Pair, bool) {
 	return p, ok
 }
 
-// MarkActive transitions the record for peerPK from pending to
-// active. Called by the pairing handshake (PR-3) when the peer's
-// pair-ack arrives.
+// MarkActive records that peerPK accepted. The peer serves its feed only from
+// then on, so it also connects at once instead of waiting for the next try.
 func (m *Manager) MarkActive(peerPK cipher.PubKey) error {
-	return m.store.SetStatus(peerPK, StatusActive)
+	if err := m.store.SetStatus(peerPK, StatusActive); err != nil {
+		return err
+	}
+	if p, ok := m.Get(peerPK); ok {
+		p.ConnectStart()
+	}
+	return nil
 }
 
 // Remove closes the pair and keeps its record as revoked. Removing a revoked
@@ -247,31 +244,9 @@ func (m *Manager) Resume() (resumed int, err error) {
 		m.pairs[rec.PeerPK] = p
 		resumed++
 
-		// Reconnect the subscriber to the peer's CXO publisher feed.
-		// openPair builds the publisher + subscriber and registers
-		// the onUpdate callback, but does NOT dial peer — that's
-		// Pair.Connect's job, and prior to this fix Resume left
-		// every restored pair with a live publisher and a dead
-		// subscriber. The on-the-wire symptom (verified live with
-		// 3-agent skychat-pair-poll empty across multiple visor
-		// restarts on 2026-05-18): outbound pair-Sends work
-		// (publisher's local Put), inbound onUpdate never fires
-		// (subscriber never subscribed), and pair-poll inbox stays
-		// empty forever.
-		//
-		// Connect-failure here is intentionally non-fatal — it
-		// matches the visor's PairAdd semantics exactly (peer
-		// temporarily unreachable shouldn't block startup; the
-		// reconcile loops + future operator-driven retry will heal).
-		// Pending records still get a Connect attempt so the moment
-		// the peer accepts and starts publishing, we observe it.
-		dctx, dcancel := context.WithTimeout(context.Background(), resumeConnectTimeout)
-		if connErr := p.Connect(dctx); connErr != nil {
-			m.log.WithError(connErr).
-				WithField("peer", rec.PeerPK.Hex()).
-				Debug("pairing: Resume: subscriber Connect failed; pair record kept (will heal on next operator action)")
-		}
-		dcancel()
+		// openPair does not subscribe to the peer's feed. A pending pair
+		// connects too, so it sees the peer as soon as the peer accepts.
+		p.ConnectStart()
 	}
 	return resumed, nil
 }

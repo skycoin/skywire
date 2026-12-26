@@ -205,6 +205,8 @@ type Pair struct {
 
 	handler MessageHandler
 
+	connect connectLoop
+
 	log *logging.Logger
 }
 
@@ -562,6 +564,7 @@ func (p *Pair) publish(msg Message) (string, error) {
 // Close tears down the subscriber + publisher (and the underlying
 // CXO node, owned by the publisher). Idempotent.
 func (p *Pair) Close() error {
+	p.connect.stop()
 	var firstErr error
 	if p.sub != nil {
 		if err := p.sub.Close(); err != nil {
