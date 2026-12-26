@@ -17,10 +17,11 @@ import (
 )
 
 var (
-	skillSpan   = regexp.MustCompile("`([^`\n]+)`")
-	skillQuoted = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-	skillSplit  = regexp.MustCompile(`\s*(\|\||&&|\||;|>|<\(|\$\(|\))\s*`)
-	skillWord   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	skillSpan    = regexp.MustCompile("`([^`\n]+)`")
+	skillQuoted  = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	skillSplit   = regexp.MustCompile(`\s*(\|\||&&|\||;|>|<\(|\$\(|\))\s*`)
+	skillComment = regexp.MustCompile(`\s#.*`)
+	skillWord    = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
 // TestSkillsMatchCommandTree checks the agent skills in .claude/skills
@@ -79,7 +80,8 @@ func skillSegments(text string) []string {
 	}
 	var out []string
 	for _, s := range spans {
-		s = skillQuoted.ReplaceAllString(s, "ARG")
+		s = skillComment.ReplaceAllString(skillQuoted.ReplaceAllString(s, "ARG"), "")
+		s = strings.ReplaceAll(s, `\|`, "/") // a choice in a markdown table
 		for _, part := range skillSplit.Split(s, -1) {
 			part = strings.TrimPrefix(strings.TrimSpace(part), "$ ")
 			w := strings.Fields(part)
@@ -119,6 +121,9 @@ func checkSkillSegment(skill, seg string) []string {
 		}
 		cmd = next
 	}
+	if cmd.DisableFlagParsing {
+		return problems // it reads its arguments itself
+	}
 	for ; i < len(words); i++ {
 		w := words[i]
 		if !strings.HasPrefix(w, "-") || w == "-" || w == "--" {
@@ -128,7 +133,7 @@ func checkSkillSegment(skill, seg string) []string {
 		if k := strings.IndexAny(name, "=</"); k >= 0 {
 			name = name[:k]
 		}
-		if name == "" || name == "h" || name == "help" || strings.ContainsAny(name, "[]|.") {
+		if name == "" || name == "h" || name == "help" || strings.ContainsAny(name, "[]|.") || strings.Trim(name, "0123456789") == "" {
 			continue
 		}
 		if !skillHasFlag(cmd, strings.HasPrefix(w, "--"), name) {
