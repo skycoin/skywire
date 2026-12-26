@@ -762,6 +762,13 @@ func buildGenArgs(r resolvedConfig, hvArg string, edits []skyenvEdit) (args, pri
 	case "1":
 		// no hypervisor
 	case "":
+		// What skywire.conf says wins, off included.
+		if set := cmdutil.SkyenvString("${ISHYPERVISOR:-}", r.skyenvPath); set != "" {
+			flag := fmt.Sprintf("--ishv=%t", cmdutil.SkyenvBool("${ISHYPERVISOR:-false}", r.skyenvPath))
+			args = append(args, flag)
+			printableArgs = append(printableArgs, flag)
+			break
+		}
 		// New install? Default to enabling the local hypervisor.
 		// An EXISTING config keeps whatever it has: regen rewrites the
 		// whole file, so without re-asserting -i here a hypervisor that

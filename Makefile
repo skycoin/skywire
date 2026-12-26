@@ -425,7 +425,7 @@ android-sh-apk: ## Build the skywire app (skywire sh in a window, starting the v
 		-appid $(ANDROID_SH_APPID) -name skywire -o $(ANDROID_SH_APK) -shortcuts "visor-stop:Stop visor,visor-restart:Restart visor" \
 		$(if $(ANDROID_SH_CODE),-version $(ANDROID_SH_VERSION).$(ANDROID_SH_CODE)) \
 		$(if $(ANDROID_SH_KEYSTORE),-signkey $(ANDROID_SH_KEYSTORE)) \
-		. sh --window --tab "skywire autoconfig --ishv" --tab "skywire --help"
+		. sh --window --tab "skywire autoconfig" --tab "skywire --help"
 
 build-merged-windows: clean-windows
 	powershell '${OPTS} go build ${BUILD_OPTS} -o $(BUILD_PATH)skywire.exe .'

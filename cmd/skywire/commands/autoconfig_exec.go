@@ -107,6 +107,11 @@ func restartOrPrompt(r resolvedConfig) {
 		return
 	}
 
+	if runtime.GOOS == "darwin" {
+		launchdRestartOrPrompt(r)
+		return
+	}
+
 	// pty-safe path: the operator asked us NOT to restart. This is for
 	// updating over the visor's own dmsgpty, where a `systemctl restart
 	// skywire` would tear down the pty session (and this very process)
@@ -150,6 +155,36 @@ func restartOrPrompt(r resolvedConfig) {
 		startCmd += " --user"
 	}
 	msg2(fmt.Sprintf("Start the skywire service with:\n\t%s%s enable --now skywire%s", colorRed, startCmd, colorReset))
+}
+
+// The service of the macOS package, see scripts/mac_installer/package.
+const (
+	launchdService = "system/com.skycoin.skywire"
+	launchdPlist   = "/Library/LaunchDaemons/com.skycoin.skywire.plist"
+)
+
+// launchdRestartOrPrompt restarts the macOS service if it is loaded, and says how
+// to start skywire otherwise.
+func launchdRestartOrPrompt(r resolvedConfig) {
+	hint := func(text, command string) { msg2(text + ":\n\t" + colorRed + command + colorReset) }
+	restart := "sudo launchctl kickstart -k " + launchdService
+	if _, err := os.Stat(launchdPlist); err != nil || r.useUserUnit {
+		hint("Start skywire with", fmt.Sprintf("skywire visor -c %q", r.configPath))
+		return
+	}
+	if exec.Command("launchctl", "print", launchdService).Run() != nil {
+		hint("Start the skywire service with", "sudo launchctl enable "+launchdService+
+			" && sudo launchctl bootstrap system "+launchdPlist)
+		return
+	}
+	if r.noRestart {
+		hint("Config applied WITHOUT restarting skywire (--no-restart). Restart it as your LAST command", restart)
+		return
+	}
+	msg3("Restarting skywire service…")
+	if err := exec.Command("launchctl", "kickstart", "-k", launchdService).Run(); err != nil {
+		hint("The restart failed. Restart skywire with", restart)
+	}
 }
 
 // finishAutoconfig is a no-op on native builds — the service restart

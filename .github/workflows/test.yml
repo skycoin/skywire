@@ -357,6 +357,12 @@ jobs:
       - name: Run native client e2e (root for vpn TUN + pf)
         run: sudo env SKYWIRE_NATIVEE2E_BIN="$PWD/_nbin" ./nativee2e.test -test.v -test.timeout=25m
 
+      - name: Install, start and update the macOS package
+        run: |
+          go build -mod=vendor -o ./_nbin/skywire-all .
+          sh scripts/mac_installer/package/build.sh ./_nbin/skywire-all v0.0.1 skywire.pkg
+          sh scripts/mac_installer/package/test.sh skywire.pkg
+
   # Native client-side e2e on Windows: visor + hypervisor + skysocks-client +
   # vpn-client/vpn-server (WinTUN + WinNAT, os_server_windows.go). The runner is
   # admin, so TUN creation + NAT work; wintun.dll is provisioned next to the
@@ -405,6 +411,12 @@ jobs:
           $env:GO111MODULE='on'
           $env:SKYWIRE_NATIVEE2E_BIN = "$PWD/_nbin"
           go test -mod=vendor -tags client_e2e -v -timeout=25m ./internal/nativee2e/
+
+      - name: Run the installer's config script
+        shell: pwsh
+        run: |
+          go build -mod=vendor -o ./_nbin/skywire-all.exe .
+          ./scripts/win_installer/autoconfig-test.ps1 ./_nbin/skywire-all.exe
 
   # The js/wasm visor, the one a browser tab runs, under Node against the
   # native e2e deployment: it registers over a dmsg WebSocket session and a

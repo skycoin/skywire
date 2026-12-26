@@ -649,7 +649,7 @@ var genConfigCmd = &cobra.Command{
 			log.Fatal("Use of mutually exclusive flags: -u --user and -p --pkg")
 		}
 		//enable local hypervisor by default for user
-		if usrEnv {
+		if usrEnv && !cmd.Flags().Changed("ishv") {
 			hypervisor = true
 		}
 		// Browser visor defaults: the resolving-proxy chain + the proxy

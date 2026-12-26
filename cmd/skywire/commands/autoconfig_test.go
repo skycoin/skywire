@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -359,6 +360,26 @@ func TestHypervisorUIHost(t *testing.T) {
 		localHost, allInterfaces, loopback := hypervisorUIHost(c.addr)
 		if localHost != c.localHost || allInterfaces != c.allInterfaces || loopback != c.loopback {
 			t.Errorf("hypervisorUIHost(%q) = %q, %v, %v; want %q, %v, %v", c.addr, localHost, allInterfaces, loopback, c.localHost, c.allInterfaces, c.loopback)
+		}
+	}
+}
+
+// TestBuildGenArgs_HypervisorFromConf: skywire.conf decides on the hypervisor, and
+// without a setting there a new install gets it.
+func TestBuildGenArgs_HypervisorFromConf(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "skywire.conf")
+	for setting, want := range map[string]string{
+		"ISHYPERVISOR=false\n":  "--ishv=false",
+		"ISHYPERVISOR=true\n":   "--ishv=true",
+		"#ISHYPERVISOR=false\n": "-i",
+	} {
+		if err := os.WriteFile(conf, []byte(setting), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args, _ := buildGenArgs(resolvedConfig{skyenvPath: conf, usrEnv: true, configPath: filepath.Join(dir, "none.json")}, "", nil)
+		if !slices.Contains(args, want) {
+			t.Errorf("%q: args = %v, want %s", setting, args, want)
 		}
 	}
 }

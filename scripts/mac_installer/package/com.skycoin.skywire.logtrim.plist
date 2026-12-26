@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- launchd keeps visor.log open, so it cannot be rotated. It is emptied once it
+     is over 50 MB. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.skycoin.skywire.logtrim</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>f=/Library/Logs/Skywire/visor.log; if [ -f "$f" ] &amp;&amp; [ "$(stat -f %z "$f")" -gt 52428800 ]; then : &gt; "$f"; fi</string>
+	</array>
+	<key>StartInterval</key>
+	<integer>3600</integer>
+</dict>
+</plist>

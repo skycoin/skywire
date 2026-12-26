@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The macOS counterpart of init/skywire.service. Off until it is enabled. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.skycoin.skywire</string>
+	<key>Disabled</key>
+	<true/>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/skywire</string>
+		<string>visor</string>
+		<string>-p</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>20</integer>
+	<key>ExitTimeOut</key>
+	<integer>30</integer>
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>65536</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/Skywire/visor.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/Skywire/visor.log</string>
+</dict>
+</plist>
