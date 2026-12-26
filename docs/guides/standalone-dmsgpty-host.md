@@ -1,16 +1,15 @@
-# Standalone dmsgpty-host with TCP listening
+# Remote shell without a visor: the standalone pty host
 
-`skywire dmsg pty host` runs a dmsgpty server independently of
-`skywire visor`. The visor embeds its own dmsgpty Host (per
-`skywire-config.json` → `dmsgpty.dmsg_port`), but the standalone
-binary is useful when:
+`skywire dmsg pty host` gives a remote shell on a machine, addressed by public
+key, without running a visor there. A visor already has this built in (`pty` in
+its config), so use the standalone host when:
 
-- the operator wants pty access on a host that doesn't run a visor
-  (jump box, bastion, embedded device);
-- the visor's dmsgpty would compete with another visor process on
-  the same dmsg port;
-- the operator wants a TCP-only fallback (no DMSG dependency) for
-  emergency-recovery access when DMSG is unreachable.
+- the machine does not run a visor
+- the shell must stay up while the visor restarts
+- you want a direct TCP way in for when dmsg is not reachable
+
+[skywire-pty.md](../pty/skywire-pty.md) covers the pty of a visor, and
+[standalone-pty.md](../pty/standalone-pty.md) the other standalone commands.
 
 Three modes:
 
@@ -25,50 +24,43 @@ Three modes:
 
 ## Config
 
-`dmsgpty-host` is config-driven. Scaffold one:
+Write a config file with a new key:
 
 ```bash
-./skywire dmsg pty host confgen > ./dmsgpty-host-config.json
+skywire dmsg pty host confgen ./dmsgpty-host-config.json
 ```
 
-Key fields in the JSON:
+Then add the keys that may connect to `wl`:
 
 ```json
 {
-  "sk": "<32-byte hex>",
-  "dmsgdisc": "dmsg://022e607e...:80",
+  "sk": "<secret key, hex>",
+  "dmsgdisc": "dmsg://<discovery-pk>:80",
   "dmsgsessions": 1,
   "dmsgport": 22,
   "wl": ["<peer-pk-1>", "<peer-pk-2>"],
-  "cliaddr": "/tmp/dmsgpty.sock",
+  "cliaddr": "/tmp/pty.sock",
   "clinet": "unix"
 }
 ```
 
-- `wl` is the dmsgpty whitelist — empty rejects all incoming pty
-  requests. The host's own PK (derived from `sk`) is also
-  implicitly allowed.
-- `cliaddr`/`clinet` is the local control socket used by `skywire
-  dmsg pty cli` to drive the host (start/exec from the same host).
+- `wl` is the whitelist. An empty list rejects every request from another key.
+  The host's own key (derived from `sk`) is always allowed.
+- `cliaddr` and `clinet` are the local control socket. `skywire dmsg pty cli`
+  uses it to drive the host from the same machine.
 
-Most flags can also be passed on the CLI; `--confstdin` reads the
-config from stdin.
+Most fields also have a flag. `--confstdin` reads the config from stdin.
 
 ## DMSG + TCP listener
 
 ```bash
-./skywire dmsg pty host \
-  -c ./dmsgpty-host-config.json \
-  --dmsgport 22 \
-  --tcplisten :2022
+skywire dmsg pty host -c ./dmsgpty-host-config.json --dmsgport 22 --tcplisten :2022
 ```
 
-- `--dmsgport` — dmsg-side port (peers dial `dmsg pty cli exec
-  <host-pk>` and reach this).
-- `--tcplisten :2022` — TCP-direct entry point. noise-XK gated by
-  the same whitelist as the dmsg side. Mirrors the visor-embedded
-  `dmsgpty.SshListen` field. Exposed CLI-side as
-  `skywire cli pty host`.
+- `--dmsgport` is the dmsg port that peers dial.
+- `--tcplisten :2022` also accepts direct TCP connections. The handshake and
+  the whitelist are the same as on the dmsg side. A visor has the same entry
+  in its own config as `pty.ssh_listen`.
 
 ### Reaching the TCP listener from outside the LAN
 
@@ -94,18 +86,16 @@ from the public internet, port-forward to the host:
 Peers connect from another host with:
 
 ```bash
-./skywire cli pty shell tcp://<host-pk>@<host-public-ip>:2022
+skywire cli pty shell <host-pk>@<host-public-ip>:2022
 ```
 
-The client identity is the local visor's SK by default
-(`--visor-key`, on unless `--sk` pins one).
+The client uses the key of its local visor by default (`--visor-key`), or the
+one given with `--sk`. That key must be on the host's whitelist.
 
-Or send a one-shot pty exec:
+To run a single command:
 
 ```bash
-./skywire cli pty exec \
-  --via tcp://<host-pk>@<host-public-ip>:2022 \
-  -- hostname
+skywire cli pty shell <host-pk>@<host-public-ip>:2022 -- hostname
 ```
 
 ## TCP-only mode (no DMSG)
@@ -113,11 +103,7 @@ Or send a one-shot pty exec:
 For air-gapped or DMSG-unreachable hosts:
 
 ```bash
-./skywire dmsg pty host \
-  -c ./dmsgpty-host-config.json \
-  --no-dmsg \
-  --tcplisten :2022 \
-  --sk-from-visor /opt/skywire/skywire.json
+skywire dmsg pty host -c ./dmsgpty-host-config.json --no-dmsg --tcplisten :2022 --sk-from-visor /opt/skywire/skywire.json
 ```
 
 - `--no-dmsg` skips the dmsg.Client + dmsg listener. The host runs
@@ -130,18 +116,17 @@ For air-gapped or DMSG-unreachable hosts:
   socket-activation deployments — one connection per process,
   exits on session end.
 
-## Verifying it's listening
+## Check that it works
 
 ```bash
-# Local — confirm the cli socket is up
-ls -la /tmp/dmsgpty.sock
+# on the host: the local control socket is up
+ls -la /tmp/pty.sock
 
-# From a peer host — confirm TCP is reachable
+# from another machine: the TCP port answers
 nc -zv <host-public-ip> 2022
 
-# Full round-trip — open a session
-./skywire cli pty shell tcp://<host-pk>@<host-public-ip>:2022
-# (interactive shell on the dmsgpty-host's host)
+# from another machine: open a shell on the host
+skywire cli pty shell <host-pk>@<host-public-ip>:2022
 ```
 
 ## See also

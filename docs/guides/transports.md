@@ -2,10 +2,19 @@
 
 A **transport** is one peer-to-peer link between two visors. Routes
 are chains of transports; everything else in the routing layer builds
-on them. Types: `stcpr` (TCP), `sudph` (UDP hole-punched), `dmsg`
-(relayed — always establishable), `squicr` (QUIC), `webrtc`, and
-`stcp` (LAN). A transport is created by one edge dialing the other and
-is bidirectional once established.
+on them. A transport is created by one edge dialing the other and is
+bidirectional once established. Its type says how it travels:
+
+| Type | What it is |
+|---|---|
+| `stcpr` | TCP |
+| `squicr` | QUIC over UDP |
+| `sudph` | UDP with hole punching |
+| `stcp` | TCP to an address from a fixed table, for a LAN |
+| `swsr` | WebSocket |
+| `swtr` | WebTransport |
+| `webrtc` | WebRTC |
+| `dmsg` | relayed by a dmsg server |
 
 There are **three distinct sources of transport truth** — keep them
 straight when diagnosing:
@@ -52,7 +61,7 @@ skywire cli tp tree -k <src> -d <dst>   # map the paths between two keys
 skywire cli tp tpd-health          # the TPD service itself
 ```
 
-`tp ls --json` includes measured `throughput_bps` per transport.
+`skywire cli tp --json` includes measured `throughput_bps` per transport.
 
 ## Creating and removing
 
@@ -65,15 +74,16 @@ skywire cli tp id <pk1> <pk2> -t stcpr       # predict the deterministic UUID
 ```
 
 Transport IDs are deterministic from (PK pair, type), so re-adding the
-same pair+type is idempotent. `stcpr` is the most reliable direct
-type; `sudph`/`squicr` depend on the peer's NAT traversal working;
-`dmsg` always succeeds (it rides the relay servers).
+same pair+type is idempotent. `stcpr` and `squicr` need a peer whose port can
+be reached. `sudph` punches through most NATs. `dmsg` works without either,
+because it rides the relay servers.
 
 ### On a remote visor (Transport Setup Node)
 
-`skywire cli tps` asks a *target* visor to add/list/remove transports.
-The target must trust the requesting visor's transport-setup key
-(`transport_setup_nodes` whitelist), else the request is rejected.
+`skywire cli tps` asks a *target* visor to add, list or remove transports. Your
+visor signs the request with its own transport setup key, so `tps_sk` must be set
+in its config. The target must trust the matching public key. Its operator puts
+it in `TPSETUPPKS` in skywire.conf.
 
 ```
 skywire cli tps list -t <target-pk>                    # the target's transports

@@ -195,7 +195,8 @@ Each resolver serves a local status page in-process — no dial-out:
 `http://status.dmsg/` (from dmsgweb) and `http://status.skynet/` (from
 skynetweb) show the proxy's logs and live per-leg mux view. The skysocks
 client serves the analogous `http://status.skysocks/` on its own SOCKS5
-listener (`:1080`). Like `home.dmsg`, these exist only as seen through
+listener (`:1080`). `http://status.skywire/` works through any of them and lists
+every skysocks-client. Like `home.dmsg`, these exist only as seen through
 the proxy. Details: [proxy status pages &
 interstitial](../proxy-status-and-interstitial.md).
 
@@ -303,8 +304,9 @@ and `*.skynet`, so it cannot vouch for any other site.
    ```
 
 3. Trust it in each browser. `skywire cli resolver ca install` adds it to
-   the OS store, which Chromium-based browsers read through
-   `~/.pki/nssdb`. Firefox keeps a store per profile:
+   the system store, which Chromium-based browsers read through
+   `~/.pki/nssdb`. It works on Linux and needs root. `--print` shows the
+   commands without running them. Firefox keeps a store per profile:
 
    ```
    certutil -A -n "Skynet Resolver Local CA" -t "C,," -i ~/.skywire/resolver/ca.crt -d sql:<profile-dir>
@@ -329,9 +331,9 @@ addresses in `198.18.0.0/15`, routes that range to a tun, and bridges each
 connection to the named peer through the visor's resolver. Routes are reused
 across connections and a slow first dial gets the resolver's interstitial page.
 
-Only base32 names work, since a DNS label cannot hold a hex key. Aliases such
-as `rewards.dmsg`, `home.dmsg` and `skywire.dmsg` are answered by the proxy and
-do not resolve through SkyDNS.
+Use the base32 form of a key, since a DNS label cannot hold a hex key.
+[Contact names](#contact-names) and `home.dmsg` work too. The other short names,
+such as `rewards.dmsg` and `skywire.dmsg`, are answered only by the proxy.
 
 Setup on a Linux desktop:
 

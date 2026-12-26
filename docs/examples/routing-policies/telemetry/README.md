@@ -19,7 +19,7 @@ Two record shapes, all on one clock (the sample tick's timestamp):
 ```json
 {"ts":"2026-08-18T15:40:01.002Z","type":"sample","app":"skysocks-client",
  "rg":"<src>:3>...:44","legs":[
-   {"route_index":0,"intermediate_pk":"02ab..","transport_kind":"dmsg",
+   {"route_index":0,"intermediate_pk":"02ab..","transport_kind":"stcpr",
     "inst_send_bps":81234,"inst_recv_bps":512901,"rtt_ms":42,
     "retransmits":3,"gate_state":"active","alive":true}]}
 ```
@@ -36,7 +36,7 @@ Two record shapes, all on one clock (the sample tick's timestamp):
 
 ```json
 {"ts":"2026-08-18T15:40:11.010Z","type":"promoted","app":"skysocks-client",
- "rg":"<src>:3>...:44","route_index":3,"intermediate_pk":"02cd..","transport_kind":"dmsg"}
+ "rg":"<src>:3>...:44","route_index":3,"intermediate_pk":"02cd..","transport_kind":"stcpr"}
 ```
 
 Because events are polled, their resolution is the sample interval — a leg that
@@ -63,8 +63,7 @@ install the preset, drive steady load, sample per-leg telemetry to NDJSON.
 
 ```sh
 # adaptive, 5 min, forcing multi-hop so a mux group forms, load via the proxy:
-LOAD_URL=http://host/big.bin \
-  docs/examples/routing-policies/telemetry/run-rig.sh adaptive skysocks-client 300 2
+LOAD_URL=http://host/big.bin docs/examples/routing-policies/telemetry/run-rig.sh adaptive skysocks-client 300 2
 ```
 
 Args: `<preset> [app=skysocks-client] [duration_s=300] [min_hops=0]`. Set

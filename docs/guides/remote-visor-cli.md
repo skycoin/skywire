@@ -17,37 +17,31 @@ Two independent mechanisms exist, and they differ in direction:
 
 | | Direction | What you get | Target needs |
 |---|---|---|---|
-| **`--via` CLI bridge** | controller dials target | the full `skywire cli` surface against the target | controller's PK in the target's trust list, restart |
-| **Hypervisor attach** | target dials controller | web UI, `hv ls`, `hv tui` (apps, routing knobs, transports, logs) | controller's PK in the target's `hypervisors`, restart |
+| **`--via` CLI bridge** | controller dials target | the full `skywire cli` surface against the target | controller's PK in the target's `hypervisors` or `pty.whitelist` |
+| **Hypervisor attach** | target dials controller | web UI, `hv ls`, `hv tui` (apps, routing knobs, transports, logs) | controller's PK in the target's `hypervisors` |
 
-Listing a controller PK in `hypervisors` enables **both** — it puts
-the PK in the trust list *and* makes the target dial out to it.
+A PK in `hypervisors` enables **both**: the target trusts it and dials out to it.
 
 ## Who may control a visor
 
-A visor's management surfaces all consult one live whitelist
-(`pkg/visor/peer_whitelist.go`): the visor's **own PK**, every PK in
-the config's **`hypervisors`** list, and every PK in
-**`dmsgpty.whitelist`**. A PK on that list has *full* control —
-including a remote shell where dmsgpty is enabled. Only list keys you
-own.
+A visor accepts control from its **own PK**, from every PK in the
+config's **`hypervisors`** list, and from every PK in
+**`pty.whitelist`**. A PK on that list has *full* control, including a
+remote shell. Only list keys you own.
 
-Two consequences worth knowing before you troubleshoot:
+A key with limits in `pty.key_access` gets the shell within those limits and
+cannot control the visor.
 
-- **The inbound listeners only start when the boot config trusts
-  someone.** With no hypervisor or pty-whitelist PKs at startup the
-  visor logs `No hypervisor PKs or dmsgpty whitelist; dmsg visor-RPC
-  server disabled` and nothing listens. A visor nobody configured to
-  be managed is unreachable by construction.
-- **The whitelist and listeners are built at boot.** `skywire cli
-  visor hv add <pk>` connects out to the new hypervisor immediately
-  and writes the PK to the json, but *inbound* access for that PK (the
-  `--via` path below) starts on the target's next restart.
-- **A runtime-added PK does survive a package update.** The json is
-  regenerated from `/etc/skywire.conf` by `skywire autoconfig`, and on a
-  package install `hv add` mirrors the PK into `HYPERVISORPKS` there for
-  exactly that reason. Setting it in the .conf by hand is equivalent, not
-  required.
+Two things to know before you troubleshoot:
+
+- **The visor listens for commands over dmsg only if it trusted a key when it
+  started.** Without any hypervisor or whitelisted key it logs `No
+  hypervisor PKs or dmsgpty whitelist; dmsg visor-RPC server disabled`.
+  Restart it after adding the first key. Later keys work at once.
+- **A key added with `skywire cli visor hv add <pk>` stays.** It goes into the
+  config, and into `HYPERVISORPKS` in `/etc/skywire.conf` on a package
+  install, so an update keeps it. `hv rm` ends the access of that key and its
+  open sessions, unless the key is also in `pty.whitelist`.
 
 Trust is transitive upward: when a visor connects to its hypervisor,
 the hypervisor pushes its *own* hypervisors into the visor's live
@@ -56,36 +50,33 @@ the chain without being listed on each one.
 
 ## Set up
 
-**On the controller** — a normal visor. Note its PK:
+**On the controller**, a normal visor, get its PK:
 
 ```
 skywire cli visor pk
 ```
 
-Running a hypervisor (`config gen -i`, or `skywire cli visor hv
-enable`) is only needed for the web UI / `hv ls` / `hv tui` views.
-The `--via` CLI bridge works visor-to-visor without one — being
-*listed* by the target is enough.
+It needs to run a hypervisor only for the web UI, `hv ls` and `hv tui`.
+[hypervisor.md](hypervisor.md) shows how to turn that on. The `--via` commands
+work from any visor whose key the target lists.
 
-**On the target** — put the controller's PK in the config, then
-restart the visor:
+**On the target**, add the controller's PK:
 
 ```
-# at generation
-skywire cli config gen --hvpks <controller-pk> ...
-
-# or on an existing config file
-skywire cli config update hv --add-pks <controller-pk>
-
-# or on a running visor (persists; inbound access needs the restart)
 skywire cli visor hv add <controller-pk>
 ```
 
-`cli_addr` is not involved: it gates only the *local* TCP RPC
-listener, and the dmsg/transport surfaces start independently of it.
-(Builds older than the decoupling in `initCLI` did skip every RPC
-surface when `cli_addr` was blank — if a trusted, restarted target
-still refuses dials, check its binary age first.)
+The target connects to it at once and keeps it across restarts. If this is the
+first key the target trusts, restart the target, so that it starts to listen.
+
+To set it up before the visor runs, put the key in skywire.conf and run
+`skywire autoconfig`:
+
+```
+HYPERVISORPKS=('<controller-pk>')
+```
+
+`cli_addr` is not involved. It is the address of the *local* RPC only.
 
 ## Driving the target
 
@@ -112,6 +103,9 @@ when a direct path exists; prefer `dmsg://` for NAT-bound targets.
 answer over skynet within 5 seconds, the command goes over `dmsg://`.
 `dmsg://` and `skynet://` keep their meaning and never switch.
 
+`--via hv://<pk>` goes through your own hypervisor to a visor that is
+attached to it.
+
 ### The diagnosis session
 
 The shape that replaces poking at a device's GUI — one terminal
@@ -129,7 +123,7 @@ skywire cli --via dmsg://<pk> proxy start <server-pk> --min-hops 3
 transport, and router events arrive tagged with the app session, so a
 route-finder refusal or a dead intermediate shows up as itself rather
 than as a hung connect. `--module <regex>` and `--min-level` narrow
-it. `proxy start` / `vpn start` flags (`--min-hops`, `--mux`,
+it. The flags of `proxy start` (`--min-hops`, `--tunnels`,
 `--existing-tp`…) apply to the *target's* routing session, so a
 "fails at min_hops 3, works at 1" report reproduces exactly.
 
@@ -162,10 +156,9 @@ management → Grant access…**: paste the controlling visor's PK
 the core. The grant is one key, shown on the card, revocable in one
 tap; granting and revoking both apply on the next core start.
 
-That single grant is both directions at once. The phone dials the
-desktop hypervisor — it appears in `hv ls` / `hv tui` / the web UI —
-and admits the desktop on its dmsg RPC surfaces, so the full CLI
-works too:
+That single grant works in both directions. The phone dials the
+desktop hypervisor, so it appears in `hv ls` / `hv tui` / the web UI.
+It also accepts commands from the desktop over dmsg:
 
 ```
 skywire cli --via dmsg://<phone-pk> visor info
@@ -177,12 +170,12 @@ skywire cli --via dmsg://<phone-pk> proxy start <server-pk> --min-hops 3
 pocket. The phone's PK is on the app's identity screen and in the
 diagnostics export.
 
-Narrower than a desktop grant by construction: the phone runs no
-dmsgpty and pins dmsgscp off, so the granted key gets the typed API
-only — no remote shell, no file access. The app also re-pins
-`hypervisors` to exactly the granted key on every launch, so a key
-that arrived any other way (a hand-edited config, a persisted runtime
-`hv add`) does not outlive the setting.
+The phone grants less than a desktop visor. The key can read state and logs,
+start and stop apps, and change routing. It cannot change the phone's config,
+passwords or reward address. The grant gives no remote shell and no file
+access. The app has a separate **Pty access** screen for that. The app writes
+`hypervisors` again on every start with exactly the granted key, so a key added
+in any other way does not stay.
 
 Expect a phone visor to be reachable only while the app's core is
 running (foreground service); Android may still throttle the radio in
@@ -190,20 +183,19 @@ deep Doze, which shows up as dmsg session drops, not as auth errors.
 
 ## Troubleshooting
 
-- **Dial fails / times out on `--via dmsg://<pk>`** — the target's
-  listener is off (no trusted PKs at its last boot, or a binary old
-  enough that blank `cli_addr` disabled the dmsg surfaces too), you
-  typo'd the PK, or the target is offline in dmsg. Check the target's
-  boot log for `Dmsg visor-RPC server listening`.
-- **Connection accepted, then dropped immediately** — the connecting
-  visor's PK is not on the target's live whitelist (added at runtime
-  without a restart, or you are dialing from a different visor than
-  the one that was whitelisted).
-- **`bridge needs the local visor RPC at localhost:3435`** — `--via`
-  bridges through the *local* visor; start one.
-- **A visor is missing from `hv ls`** — the target dials out only if
-  the controller's PK was in its `hypervisors` at boot; `hv add` on
-  the target (or a restart after a config edit) fixes it.
+- **Dial fails or times out on `--via dmsg://<pk>`.** The PK is wrong, the
+  target is offline in dmsg, or its listener is off because it trusted no key
+  when it started. Look for `Dmsg visor-RPC server listening` in the log of
+  the target's last start.
+- **Connection accepted, then dropped at once.** The connecting visor's PK is
+  not on the target's whitelist, or it has limits in `pty.key_access`. Check
+  that you dial from the visor whose key you listed. On the target,
+  `skywire cli visor hv pair` lists the keys that tried over a direct
+  transport and can approve them.
+- **`bridge needs the local visor RPC at localhost:3435`.** `--via` goes
+  through the *local* visor. Start one.
+- **A visor is missing from `hv ls`.** The target does not have the
+  controller's PK in its `hypervisors`. Run `hv add` on the target.
 
 Related: [hypervisor.md](hypervisor.md) (hypervisor setup,
 `hv tui`), [config-runtime.md](config-runtime.md)

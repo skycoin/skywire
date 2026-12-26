@@ -1,25 +1,40 @@
-# Network visualization UI
+# Network map
 
-Skywire includes a network visualization and visor control interface that can run in two modes.
+`skywire cli tp viz` shows the visors of the network and the transports between
+them as a graph in the browser.
 
-**Visor-embedded mode** (recommended when visor is running):
+**From the running visor.** This also shows the routes and transports of your
+own visor and lets you start and stop its apps:
+
 ```
 skywire cli tp viz --visor
+skywire cli tp viz --status
+skywire cli tp viz --stop
 ```
-This starts the UI as part of the visor, with direct access to local transport and route data.
 
-**Standalone mode** (network visualization only):
+It runs until `--stop` or until the visor restarts.
+
+**On its own.** This shows only the public network data and runs until you
+press Ctrl-C:
+
 ```
 skywire cli tp viz
 ```
-This runs a standalone visualization server using transport discovery data.
 
-The web UI (default `localhost:8080`) provides:
+Open `http://127.0.0.1:8080`. In this mode `-a` and `-p` change the address and
+the port.
 
-* **Real-time network graph**: Visual representation of visors and their connections in the Skywire network
-* **Transport information**: View active transports with details on type (STCPR, SUDPH, DMSG), remote public keys, and connection status
-* **Geographic clustering**: Visors are grouped by country and IP subnet for easier network topology understanding
-* **Click-to-copy**: Easily copy public keys by clicking on nodes in the graph
-* **Visor control** (visor mode): Direct interface for managing the local visor
+What the page shows:
 
-Note: This is a separate UI from the hypervisor interface and caches transport data locally.
+- **Visors** as nodes. A node with more transports is larger. Green is online,
+  red is offline, yellow is not in the uptime data.
+- **Transports** as lines, colored by type: stcpr green, sudph blue, dmsg
+  yellow. Filters hide a type.
+- **Services** such as public proxies and VPN servers.
+- **Groups** by country or by shared IP address. On its own the page knows IP
+  groups only when `--survey-dir` names a folder with visor surveys.
+
+Click a node to see its transports. Click its key to copy it.
+
+The network data is cached under `/tmp` for 5 minutes. `--no-cache` turns that
+off. This page is separate from the [hypervisor](hypervisor.md) web UI.

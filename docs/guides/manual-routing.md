@@ -1,161 +1,154 @@
-# Manual Routing (Advanced)
+# Manual routing
 
-_Note: In most cases, routes are automatically created when applications
-connect. Manual routing is an advanced feature for specific use cases._
+You rarely need this page. An app that connects to another visor plans and sets
+up its own route. There are two reasons to step in:
 
-## Route Types
+- You want an app to use a path that you choose.
+- You want to look at or install single routing rules, to debug or test the
+  routing layer.
 
-1. **App/Consume Rule** — terminates at the local visor for app consumption.
-2. **Forward Rule** — forwards packets to the next hop in a multi-hop route.
-3. **Intermediary Forward Rule** — forwards without app-level routing info.
+## Choose the path for an app
 
-## Creating a Simple Direct Route
+Calculate a route, look at it, and start the app on it:
 
-First, list existing routes to find an available route ID:
-
-```bash
-skywire cli route ls
+```
+skywire cli route calc <server-pk> --count 1 --json > route.json
+skywire cli proxy start --pk <server-pk> --route route.json
 ```
 
-Create an app/consume rule from your visor to a remote visor:
+`--route` pins one tunnel to that path, so it cannot be combined with
+`--tunnels` above 1.
 
-```bash
-# Get your local public key
-LOCAL_PK=$(skywire cli visor pk)
+A session that is already running can get and lose paths. The group commands
+work for the VPN client too, with `-n vpn-client`:
 
-# Get destination visor public key (from service discovery)
-REMOTE_PK="02..." # VPN server, proxy server, or any visor
-
-# Create consume rule
-skywire cli route add a \
-  -i 1 \              # route ID (increment for each route)
-  -l $LOCAL_PK \      # local public key
-  -m 43 \             # local port (app-specific: 43=VPN client, 13=proxy client)
-  -p $REMOTE_PK \     # remote public key
-  -q 44               # remote port (44=VPN server, 3=proxy server)
+```
+skywire cli proxy mux info
+skywire cli proxy mux add --route route.json
+skywire cli proxy mux rm <transport-id>
 ```
 
-## Port Numbers by Application
+[multipath.md](multipath.md) covers these commands.
 
-Common app port mappings:
-- **1** — skychat
-- **3** — skysocks (proxy server)
-- **13** — skysocks-client (proxy client)
-- **43** — vpn-client
-- **44** — vpn-server
+## Find a path
 
-View app ports:
-```bash
-skywire cli visor app ls
+`route calc` works the path out on your machine from transport discovery data:
+
+```
+skywire cli route calc <dst-pk>
+skywire cli route calc <src-pk> <dst-pk> --count 5 --by-latency
 ```
 
-## Making Apps Use Your Manual Route
+`route find` asks the route finder service instead. With one key the source is
+your visor:
 
-**Important**: Apps will automatically use manually created routes if the
-route's local/remote PK and ports match the app's connection requirements.
-
-Example — VPN client using manual route:
-```bash
-# 1. Create route with local port 43, remote port 44
-skywire cli route add a -i 1 -l $LOCAL_PK -m 43 -p $VPN_SERVER_PK -q 44
-
-# 2. Start VPN client - it will automatically use route ID 1
-skywire cli vpn start $VPN_SERVER_PK
+```
+skywire cli route find <dst-pk>
+skywire cli route find <src-pk> <dst-pk> --min 2 --max 3
 ```
 
-The VPN client connects from port 43 → server port 44, matching the route rule, so it's used automatically.
+`route trace <pk>` pings each hop on the way to a visor.
 
-## Creating Multi-Hop Routes
+A route of N hops passes N-1 visors in between. `--min 2` asks for at least one.
 
-Multi-hop routes require coordination between visors. This example creates a 2-hop route: A → B → C.
+## Routing rules
 
-**On Visor A (source):**
-```bash
-# Create forward rule to visor B
-skywire cli route add c \
-  -i 1 \
-  -j 2 \              # next route ID (on visor B)
-  -k $TRANSPORT_ID \  # transport ID to visor B
-  -l $VISOR_A_PK \
-  -m 43 \
-  -p $VISOR_C_PK \    # final destination
-  -q 44
+A route is a chain of rules, one on each visor it passes. Each visor only knows
+its own rules. There are three types:
+
+| Command | Rule | Where it goes |
+|---|---|---|
+| `route add fwd` | forward | the visor where the route starts |
+| `route add intfwd` | intermediary forward | each visor in between |
+| `route add app` | consume | the visor where the route ends |
+
+List the rules of your visor, show one, and show the next free route ID:
+
+```
+skywire cli route
+skywire cli route -i <route-id>
+skywire cli route -n
 ```
 
-**On Visor B (intermediary):**
-```bash
-# Create intermediary forward rule to visor C
-skywire cli route add b \
-  -i 2 \
-  -j 3 \              # next route ID (on visor C)
-  -k $TRANSPORT_ID    # transport ID to visor C
+Remove one rule, or all of them:
+
 ```
-
-**On Visor C (destination):**
-```bash
-# Create consume rule
-skywire cli route add a \
-  -i 3 \
-  -l $VISOR_C_PK \
-  -m 44 \
-  -p $VISOR_A_PK \
-  -q 43
-```
-
-## Finding Transport IDs
-
-Get transport IDs for multi-hop routing:
-```bash
-# List all transports
-skywire cli tp ls
-
-# Find specific transport by remote public key
-skywire cli tp ls | grep $REMOTE_PK
-```
-
-## Route Finder (Automatic Multi-Hop Discovery)
-
-Query the route finder to discover available multi-hop paths:
-
-```bash
-# Find routes between two visors
-skywire cli route find $SOURCE_PK $DEST_PK
-
-# With custom hop limits
-skywire cli route find $SOURCE_PK $DEST_PK --min 2 --max 3
-
-# Find routes from local visor to destination (auto-detects local PK)
-skywire cli route find $DEST_PK
-```
-
-The route finder returns the optimal path, which you can then configure manually using the commands above.
-
-## Managing Routes
-
-List all routing rules:
-```bash
-skywire cli route ls
-```
-
-View specific route details:
-```bash
-skywire cli route ls -i <route-id>
-```
-
-Remove a routing rule:
-```bash
 skywire cli route rm <route-id>
+skywire cli route rm --all
 ```
 
-## Troubleshooting
+!!! warning "Rules do not steer apps"
+    An app that connects sets up its own route and does not look for a rule
+    with a matching key and port. Use the commands at the top of this page to
+    choose the path of an app. `route rm --all` also removes the rules of
+    running apps.
 
-**Routes not being used:**
-- Verify local/remote ports match app requirements (`skywire cli visor app ls`)
-- Check transports exist to the next hop (`skywire cli tp ls`)
-- Ensure route IDs are sequential and unique
-- Verify public keys are correct
+### Example: a rule chain over one visor in between
 
-**Multi-hop routes failing:**
-- Each intermediary must have the correct transport ID to the next hop
-- Route IDs must chain correctly across visors
-- Keep-alive duration may need adjustment for long routes (`--keep-alive 60s`)
+The chain goes from A over B to C. It uses the VPN client port 43 and the VPN
+server port 44. Each visor needs a transport to the next one. Get its ID there
+with:
+
+```
+skywire cli tp -p <next-pk>
+```
+
+The route IDs 1, 2 and 3 are examples. Use a free ID on each visor. The next
+route ID (`-j`) must be the ID of the rule on the next visor.
+
+On A, where the route starts:
+
+```
+skywire cli route add fwd -i 1 -j 2 -k <tpid-A-B> -l <pk-A> -m 43 -p <pk-C> -q 44
+```
+
+On B, in between:
+
+```
+skywire cli route add intfwd -i 2 -j 3 -k <tpid-B-C>
+```
+
+On C, where it ends:
+
+```
+skywire cli route add app -i 3 -l <pk-C> -m 44 -p <pk-A> -q 43
+```
+
+This is one direction. Traffic back from C to A needs a chain of its own.
+
+A rule expires after 10 minutes without traffic. Give `--keep-alive 1h` to
+`route add` for a longer time.
+
+| Flag | Meaning |
+|---|---|
+| `-i` | route ID on this visor |
+| `-j` | route ID on the next visor |
+| `-k` | ID of the transport to the next visor |
+| `-l`, `-m` | public key and port of this end |
+| `-p`, `-q` | public key and port of the other end |
+
+## App ports
+
+| Port | App |
+|---|---|
+| 1 | skychat |
+| 3 | skysocks, the proxy server |
+| 13 | skysocks-client |
+| 43 | vpn-client |
+| 44 | vpn-server |
+
+`skywire cli visor app ls` shows the apps of your visor and their ports.
+
+## When a rule chain does not work
+
+- Check that each transport is still there with `skywire cli tp`. A transport
+  that was closed and opened again between the same two visors with the same
+  type has the same ID.
+- Check that each `-j` is the ID of the rule on the next visor.
+- Check that the rules have not expired with `skywire cli route`.
+
+## Related
+
+- [multipath.md](multipath.md): several routes for one connection, and routing policies
+- [transports.md](transports.md): the links that routes are made of
+- [remote-visor-cli.md](remote-visor-cli.md): run these commands on another visor

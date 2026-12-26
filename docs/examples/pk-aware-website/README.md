@@ -3,8 +3,8 @@
 A skynet/dmsg-forwarded website that shows **different content per caller** by
 reading the authenticated public key the visor injects. Demonstrates the
 [skynet-website-auth](../../guides/skynet-website-auth.md) feature with the
-recommended **Option A** trust model (separate the skywire ingress from the
-clearnet ingress by *listener*, not source IP).
+recommended trust model: the skywire ingress and the clearnet ingress are
+separate *listeners*, not told apart by source IP.
 
 ## Pieces
 
@@ -24,7 +24,7 @@ skynet-only site you can point the visor straight at the backend.
 go run backend.go
 
 # 2. forward port 80 over skynet, injecting the caller PK, to the backend
-skywire cli serve 80 --inject-pk --proxy-addr 127.0.0.1:3000
+skywire cli serve add 80 --to 127.0.0.1:3000 --inject-pk
 ```
 
 Now from another machine with the resolving proxy configured
@@ -46,7 +46,7 @@ curl http://127.0.0.1:3000/        # X-Skywire-Remote-PK absent → "Anonymous"
 ```bash
 go run backend.go                       # 127.0.0.1:3000
 caddy run --config Caddyfile            # :80 public, 127.0.0.1:8080 skywire-only
-skywire cli serve 80 --inject-pk --preserve-host --proxy-addr 127.0.0.1:8080
+skywire cli serve add 80 --to 127.0.0.1:8080 --inject-pk --preserve-host
 ```
 
 - Clearnet visitors hit Caddy `:80` → header stripped → anonymous.

@@ -78,14 +78,13 @@ route those flags ask for.
 
 The server serves its ports over dmsg too unless it was started with
 `--dmsg=false`. Its `--whitelist` applies on both paths: a key that is not on
-it is refused over skynet and over dmsg alike. A server started before this
-version serves skynet only until it is started again.
+it is refused over skynet and over dmsg alike.
 
 `skywire cli skynet status` shows the paths each forward holds, such as
 `1 skynet route group(s), 2 dmsg connection(s)`. Every skynet connection of a
 forward rides one route group, so the route groups view lists that group, and
 status.skywire lists the dmsg connections beside it.
-
+`http://status.skywire/` lists the dmsg connections beside it.
 ## Example: Exposing a Web Server
 
 On the server visor:

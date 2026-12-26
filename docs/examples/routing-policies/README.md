@@ -19,13 +19,10 @@ supplies real candidates.
 
 ```bash
 # Preview what a policy would decide for a synthetic dial.
-skywire cli route policy test \
-  --script docs/examples/routing-policies/app-mux.star \
-  --dial '{"app":"vpn-client"}'
+skywire cli route policy test --script docs/examples/routing-policies/app-mux.star --dial '{"app":"vpn-client"}'
 
 # Install one as the visor-wide default.
-sudo install -m 0644 docs/examples/routing-policies/app-mux.star \
-  /etc/skywire/policies/
+sudo install -D -m 0644 docs/examples/routing-policies/app-mux.star /etc/skywire/policies/app-mux.star
 
 # In skywire.conf, then run `skywire autoconfig`:
 #   POLICYPERDIAL='@/etc/skywire/policies/app-mux.star'
@@ -42,7 +39,8 @@ sudo install -m 0644 docs/examples/routing-policies/app-mux.star \
 1. **`BeforeDial`** — fires *before* the route-finder runs. The
    `candidates` argument is **empty**. The router honors:
    - `mux` — number of parallel mux legs
-   - `min_hops` — minimum acceptable intermediate count
+   - `min_hops` — minimum number of hops; `2` means at least one
+     visor in between
    - `distribution` — per-packet distribution descriptor (baseline)
    - `fallback="drop"` — refuse the dial outright
 2. **`SelectRoute`** — fires *after* the route-finder returns
@@ -114,8 +112,26 @@ def on_leg_change(ctx, legs, change):
 ```
 
 See `rebalance-on-leg-change.star` for a worked example.
-Scripts that don't define `on_leg_change` get the static
-phase-5 behavior — the function is optional.
+The function is optional.
+
+### Changes over time (`on_tick`)
+
+A policy that returns `rotation_interval_seconds=N` from
+`decide_route` has its optional `on_tick(ctx, legs)` called every
+N seconds. It returns `Rotation(...)` to replace legs:
+
+```python
+def decide_route(ctx, candidates):
+    return RouteSpec(mux=3, rotation_interval_seconds=60)
+
+def on_tick(ctx, legs):
+    # replace the last leg
+    if len(legs) < 2:
+        return None
+    return Rotation(drop_legs=[legs[-1].index], add_leg=True)
+```
+
+`exclude_hops` lists the keys that the new leg must not pass.
 
 ### Knowing the leg count
 
@@ -135,12 +151,12 @@ def decide_route(ctx, candidates):
     return RouteSpec(chosen=candidates[0], distribution="weighted: " + weights)
 ```
 
-When `weighted: ...` weight count doesn't match the actual
+When the `weighted: ...` weight count doesn't match the actual
 established leg count, the router logs a warning and the selector
 substitutes weight=1 for missing entries (or ignores trailing
-ones). There's no callback when a leg drops or is added after
-setup — the selector adapts internally (skips nil/closed
-transports) but the script's distribution config is set once.
+ones). To react when a leg drops or is added after setup, define
+`on_leg_change`. Without it the selector skips dead legs and the
+distribution stays as it was set.
 
 The canonical pattern:
 
@@ -171,12 +187,13 @@ case explicitly.
 | `no-us-transit.star` | Refuse routes that pass through US intermediates. |
 | `rt-latency-budget.star` | Real-time apps need < 200ms; mux=2 BeforeDial, latency filter SelectRoute. |
 | `trusted-only.star` | Every intermediate must be on the operator's trust list. |
-| `hv-boost.star` | Peering with a hypervisor → mux=4 + min_hops=2 (forces multihop redundancy). |
+| `hv-boost.star` | Peering with a hypervisor → mux=4 + min_hops=2 (no direct route). |
 | `business-hours.star` | 9–17 weekdays: only SG/JP/ID; off-hours: anything. |
 | `vpn-killswitch.star` | VPN: opt into mux BeforeDial, refuse non-direct-IP legs SelectRoute. |
 | `friday-id.star` | RFC headline: Friday 17:00 → Indonesia-transit only. |
 | `friday-id-direct-fallback.star` | Same as friday-id but `fallback="direct"` when filter wipes candidates — graceful when peer has a direct transport. |
 | `asymmetric-stcpr-sudph.star` | Forward stcpr (TCP), reverse sudph (UDP); different mux/min-hops per direction. |
+| `direct-dial-killswitch.star` | VPN: refuse a dial over an existing dmsg transport, which skips route selection. |
 | `smoke-test.star` | Visible policy used for integration testing — logs every dial. |
 
 ## Layer 2 — per-packet distribution
@@ -185,13 +202,15 @@ The Starlark script emits a `distribution="..."` descriptor; the
 policy package parses it; the router's transport selector
 consumes it. Vocabulary:
 
-- `"auto"` — latency-weighted (default)
-- `"round-robin"` / `"equal"` — even round-robin across legs
-- `"weighted: f1, f2, ..."` — operator fractional weights
-- `"size-threshold: N"` — payload `> N` → leg 0; `≤ N` → RR across the rest
-- `"sticky:5tuple"` — same IPv4 flow → same leg (avoids TCP-over-overlay reordering)
-- `"latency-adaptive"` / `"latency-aware"` — per-packet lowest-RTT pick
-- `"dscp-priority: N"` — IPv4 DSCP `≥ N` → leg 0; rest → RR. Threshold `[1, 63]`; e.g. `46` for EF/VoIP, `18` for AF21
+- `"auto"`: latency-weighted
+- `"round-robin"` / `"equal"`: even round-robin across legs
+- `"weighted: f1, f2, ..."`: operator fractional weights
+- `"size-threshold: N"`: payload `> N` → leg 0; `≤ N` → RR across the rest
+- `"sticky:5tuple"`: same IPv4 flow → same leg (avoids TCP-over-overlay reordering)
+- `"latency-adaptive"` / `"latency-aware"`: per-packet lowest-RTT pick
+- `"dscp-priority: N"`: IPv4 DSCP `≥ N` → leg 0; rest → RR. Threshold `[1, 63]`; e.g. `46` for EF/VoIP, `18` for AF21
+- `"capacity"`, `"ecf"`, `"otias"`, `"stms"`: schedulers that weigh the legs by
+  measured capacity and delay. See [the RFC](../../routing_policy_rfc.md).
 
 Distribution only takes effect on **multi-leg** route groups (the
 peer must negotiate `CapMux` and the route-finder must surface
