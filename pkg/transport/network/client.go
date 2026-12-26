@@ -114,8 +114,8 @@ type ClientFactory struct {
 	// stcprSharedListener / wsSharedListener are the tcpDemux's per-protocol
 	// virtual listeners, set by EnableUnifiedTCP. net.Listener (stdlib), so the
 	// WS case in MakeClient (untagged) can read wsSharedListener directly.
-	stcprSharedListener net.Listener
-	wsSharedListener    net.Listener
+	stcprSharedListener *leasedListener
+	wsSharedListener    *leasedListener
 	// dmsgWSHandler routes the dmsg-over-WebSocket path on the shared transport
 	// port. Held here rather than on the WS client because the client is built
 	// per MakeClient call while the co-resident dmsg server is wired once, later.
@@ -175,7 +175,7 @@ func (f *ClientFactory) MakeClient(netType types.Type, port int) (Client, error)
 		wc := newWS(generic, f.WSTable)
 		wc.(*wsClient).ar = f.ARClient // native: resolve ws:// from the stcpr AR record
 		if f.wsSharedListener != nil { // unified transport port
-			wc.(*wsClient).sharedListener = f.wsSharedListener
+			wc.(*wsClient).sharedListener = f.wsSharedListener.lease()
 			wc.(*wsClient).dmsgWS = f.dmsgWSHandler
 		}
 		return wc, nil

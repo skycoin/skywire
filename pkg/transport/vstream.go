@@ -177,7 +177,15 @@ func (m *VStreamMux) CloseStreamsOnTransport(tpID uuid.UUID) int {
 	}
 	m.relaysMu.Unlock()
 	for _, ab := range legs {
-		m.teardownRelayLeg(ab[0], ab[1])
+		if !m.teardownRelayLeg(ab[0], ab[1]) {
+			continue
+		}
+		// A hook must not block, and this write can.
+		if left := ab[1]; left.tp != tpID {
+			go m.forwardRelayFrame(left, VStreamFlagFin, nil) //nolint:errcheck
+		} else if left := ab[0]; left.tp != tpID {
+			go m.forwardRelayFrame(left, VStreamFlagFin, nil) //nolint:errcheck
+		}
 	}
 
 	if len(dead) > 0 || len(legs) > 0 {
@@ -459,11 +467,15 @@ func (m *VStreamMux) HandlePacket(p routing.Packet, mt *ManagedTransport) {
 	inKey := relayKey{tp: mt.Entry.ID, streamID: streamID}
 	if peer, ok := m.lookupRelayLeg(inKey); ok {
 		if flags&VStreamFlagFin != 0 {
-			m.forwardRelayFrame(peer, VStreamFlagFin, nil)
 			m.teardownRelayLeg(inKey, peer)
+			m.forwardRelayFrame(peer, VStreamFlagFin, nil) //nolint:errcheck,gosec
 			return
 		}
-		m.forwardRelayFrame(peer, VStreamFlagData, data)
+		if err := m.forwardRelayFrame(peer, VStreamFlagData, data); err != nil && m.teardownRelayLeg(inKey, peer) {
+			// The stream has a hole now, so both ends have to learn that it is over.
+			m.forwardRelayFrame(peer, VStreamFlagFin, nil)  //nolint:errcheck,gosec
+			m.forwardRelayFrame(inKey, VStreamFlagFin, nil) //nolint:errcheck,gosec
+		}
 		return
 	}
 
@@ -674,12 +686,21 @@ func (s *VStream) Close() error {
 	s.once.Do(func() {
 		close(s.closed)
 		s.mux.streamsMu.Lock()
-		delete(s.mux.streams, streamKey{s.tpID, s.id})
+		s.mux.forget(s)
 		s.mux.streamsMu.Unlock()
 		// Best-effort FIN — don't block if transport is dead.
 		s.sendFlag(VStreamFlagFin, nil) //nolint:errcheck,gosec
 	})
 	return nil
+}
+
+// forget takes s off the map, unless a newer stream has its id already.
+// Caller holds streamsMu.
+func (m *VStreamMux) forget(s *VStream) {
+	key := streamKey{s.tpID, s.id}
+	if m.streams[key] == s {
+		delete(m.streams, key)
+	}
 }
 
 // closeSilently is Close without the FIN, for when the transport the FIN would
@@ -692,7 +713,7 @@ func (s *VStream) closeSilently() {
 	s.once.Do(func() {
 		close(s.closed)
 		s.mux.streamsMu.Lock()
-		delete(s.mux.streams, streamKey{s.tpID, s.id})
+		s.mux.forget(s)
 		s.mux.streamsMu.Unlock()
 	})
 }

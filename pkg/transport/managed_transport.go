@@ -61,6 +61,9 @@ type ManagedTransportConfig struct {
 	// QueueDeletion, when set, defers TPD deregistration to the manager's batch
 	// deletion loop instead of making an HTTP call per transport close.
 	QueueDeletion func(id uuid.UUID)
+	// ConnReplaced is called before a new connection takes the place of one that
+	// was in use. It must not block.
+	ConnReplaced func(id uuid.UUID)
 	// Initiator records whether this visor originated the transport (dialed
 	// out) rather than accepting an inbound dial. Used only for reporting
 	// (outgoing vs incoming counts); the transport itself is bidirectional.
@@ -121,9 +124,10 @@ type ManagedTransport struct {
 	writerRunning atomic.Bool
 	writePending  atomic.Int32
 
-	done     chan struct{}
-	doneOnce sync.Once
-	wg       sync.WaitGroup
+	done         chan struct{}
+	doneOnce     sync.Once
+	wg           sync.WaitGroup
+	connReplaced func(id uuid.UUID)
 
 	timeout       time.Duration
 	queueDeletion func(id uuid.UUID)
@@ -271,6 +275,7 @@ func NewManagedTransport(conf ManagedTransportConfig) *ManagedTransport {
 		done:          make(chan struct{}),
 		timeout:       conf.InactiveTimeout,
 		queueDeletion: conf.QueueDeletion,
+		connReplaced:  conf.ConnReplaced,
 		initiator:     conf.Initiator,
 	}
 	return mt
@@ -1190,6 +1195,10 @@ func (mt *ManagedTransport) setTransport(newTransport network.Transport) {
 			mt.log.WithError(err).Warn("Failed to close old transport.")
 		}
 		mt.transport = nil
+		// The peer numbers its streams from the start again after a restart.
+		if mt.connReplaced != nil {
+			mt.connReplaced(mt.Entry.ID)
+		}
 	}
 
 	// Fresh underlying connection — reset the half-open miss counter so a
