@@ -88,8 +88,10 @@ jobs:
           sched=""
           [ -n "${{ matrix.scheduler }}" ] && sched="-scheduler=${{ matrix.scheduler }}"
           mkdir -p "$RUNNER_TEMP/out"
+          # nonamespacing: rsync then starts a second process to give up root, as
+          # this TinyGo has no function to change the user of a running one.
           /usr/bin/time -v tinygo build -no-debug -interp-timeout=10s -stack-size=1MB -gc=boehm $sched \
-            -tags withoutsystray \
+            -tags "withoutsystray nonamespacing" \
             -ldflags "-X ${MODULE}/pkg/buildinfo.version=${RELEASE_TAG}-tinygo" \
             -o "$RUNNER_TEMP/out/skywire${{ matrix.ext }}" . 2> "$RUNNER_TEMP/time.txt" || { cat "$RUNNER_TEMP/time.txt"; exit 1; }
           grep -E "Elapsed|Maximum resident" "$RUNNER_TEMP/time.txt"
