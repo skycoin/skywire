@@ -1339,7 +1339,7 @@ func (a *visorAPIAdapter) Apps() ([]*tpviz.AppState, error) {
 			DetailedStatus: app.DetailedStatus,
 			AutoStart:      app.AutoStart,
 			Port:           uint16(app.Port),
-			Args:           app.Args,
+			Args:           appArgsShown(app.Args),
 		})
 	}
 	return result, nil

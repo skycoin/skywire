@@ -20,8 +20,10 @@ import (
 	"encoding/gob"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"sync"
 )
@@ -424,7 +426,7 @@ func (server *Server) ServeConn(conn io.ReadWriteCloser) {
 			wg.Add(1)
 			go func(req Request) {
 				defer wg.Done()
-				reply, err := call()
+				reply, err := callRecovered(req.ServiceMethod, call)
 				errmsg := ""
 				if err != nil {
 					errmsg = err.Error()
@@ -438,7 +440,7 @@ func (server *Server) ServeConn(conn io.ReadWriteCloser) {
 		// this method, it decodes its own arg from dec (synchronously, so the
 		// gob stream stays ordered) and returns the reply. No reflect involved.
 		if h := server.handler(req.ServiceMethod); h != nil {
-			reply, herr := h(dec)
+			reply, herr := callRecovered(req.ServiceMethod, func() (any, error) { return h(dec) })
 			errmsg := ""
 			if herr != nil {
 				errmsg = herr.Error()
@@ -480,18 +482,34 @@ func (server *Server) ServeConn(conn io.ReadWriteCloser) {
 		wg.Add(1)
 		go func(req Request, argv reflect.Value) {
 			defer wg.Done()
-			replyv := reflect.New(mtype.replyType.Elem())
-			rets := mtype.method.Func.Call([]reflect.Value{svc.rcvr, argv, replyv})
+			reply, err := callRecovered(req.ServiceMethod, func() (any, error) {
+				replyv := reflect.New(mtype.replyType.Elem())
+				rets := mtype.method.Func.Call([]reflect.Value{svc.rcvr, argv, replyv})
+				err, _ := rets[0].Interface().(error)
+				return replyv.Interface(), err
+			})
 			errmsg := ""
-			if ei := rets[0].Interface(); ei != nil {
-				errmsg = ei.(error).Error()
+			if err != nil {
+				errmsg = err.Error()
 			}
-			server.sendResponse(sending, enc, &req, replyv.Interface(), errmsg)
+			server.sendResponse(sending, enc, &req, reply, errmsg)
 		}(req, argv)
 	}
 
 	wg.Wait()
 	_ = conn.Close() //nolint:errcheck
+}
+
+// callRecovered turns a panic in a method into an error for its caller, so one
+// bad call does not end the program.
+func callRecovered(method string, call func() (any, error)) (reply any, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			log.Printf("gobrpc: panic in %s: %v\n%s", method, cause, debug.Stack())
+			reply, err = nil, errors.New("gobrpc: panic in "+method)
+		}
+	}()
+	return call()
 }
 
 type invalidReply struct{}

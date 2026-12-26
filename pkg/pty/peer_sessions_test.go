@@ -43,8 +43,8 @@ func TestHostEndsConnOfRemovedKey(t *testing.T) {
 	mux := dmsgEndpoints(host)
 	serve := func() net.Conn {
 		here, peer := net.Pipe()
-		go host.serveConn(withRemotePK(context.Background(), pk), host.log(), &mux, here)
 		require.NoError(t, peer.SetReadDeadline(time.Now().Add(5*time.Second)))
+		go host.serveConn(withRemotePK(context.Background(), pk), host.log(), &mux, here)
 		return peer
 	}
 	peer := serve()

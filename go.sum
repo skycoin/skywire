@@ -87,8 +87,8 @@ github.com/0magnet/gio v0.10.4-0.20261217162117-bc442ee43a8e h1:qSZ9c+M+MRTSTLu+
 github.com/0magnet/gio v0.10.4-0.20261217162117-bc442ee43a8e/go.mod h1:s6Jv+G7IJtoOBtTnLLxtwyECQne5UPUCgu194IcM9L4=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb h1:JAp38Yr7DXoyTVko9hDhBIJDpNZWRiVkp66vGLbYHCI=
 github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb/go.mod h1:ThqukkPy/kmN6c6cyboZYESC9qdJKfYgHTMVp0iW7T0=
-github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6 h1:as3QzkgUBqnB+OX3Veka0wK3A0Pmp1sOodK0CXUKhRE=
-github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6/go.mod h1:5joDnUjX144nn7nIcxUhRcTFl28mchWE+io9jRRWaLw=
+github.com/0magnet/gobrpc v0.0.1-0.20261226011236-2e894ab499a2 h1:VvKITBGtoIAVeOBZRV+dokoco5yKouh7qLr5gAHflTk=
+github.com/0magnet/gobrpc v0.0.1-0.20261226011236-2e894ab499a2/go.mod h1:5joDnUjX144nn7nIcxUhRcTFl28mchWE+io9jRRWaLw=
 github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204 h1:D0YpLSh4aRIThCwC31ulLS5nkOLjFByxDLA8jWvSTZ4=
 github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204/go.mod h1:gPwsOt0fgslUScuHXpWzt4vDmmEEXygLIAr7xBKk8X8=
 github.com/0magnet/got v0.0.1-0.20261216012200-5ac51085531e h1:FnV5K5qxPkKJ2Gm7lxyniCVu5lu82MspC5LPdtJB29I=

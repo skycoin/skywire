@@ -202,6 +202,6 @@ func (s *Server) handleLatency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 	json.NewEncoder(w).Encode(g) //nolint:errcheck,gosec // response already committed
 }

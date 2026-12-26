@@ -28,31 +28,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
-
-// topLevelSKRe matches the entire top-level "sk" line in a 2-space-indented
-// MarshalIndent(v.conf) rendering (top-level fields sit at exactly two spaces;
-// any nested "sk" is deeper-indented and left alone). Used to drop the secret
-// key from the runtime-config view — removing the line (rather than blanking to
-// "") keeps the JSON decodable, since an empty string is not a valid SecKey and
-// an absent one is simply Null.
-var topLevelSKRe = regexp.MustCompile(`(?m)^  "sk": "[0-9a-fA-F]*",?\n`)
-
-// redactTopLevelSK removes the visor's secret key from a marshaled config so it
-// never leaves the process via the runtime-config view. The PK is kept.
-// hostBridgeSecretRe matches the pairing secret line of host_bridge, its first
-// field, so dropping the line leaves valid JSON.
-var hostBridgeSecretRe = regexp.MustCompile(`(?m)^    "secret": "[0-9a-fA-F]*",\n`)
-
-// redactSecrets removes the visor's secret key and its host bridge pairing
-// secret from a marshaled config, so neither leaves the process via the
-// runtime-config view.
-func redactSecrets(b []byte) []byte {
-	return hostBridgeSecretRe.ReplaceAll(topLevelSKRe.ReplaceAll(b, nil), nil)
-}
 
 // SetRuntimeConfig validates and writes the visor's on-disk config.
 // The visor is NOT hot-reloaded; the operator must restart the
@@ -75,6 +53,22 @@ func (v *Visor) SetRuntimeConfig(rawJSON []byte) error {
 		return fmt.Errorf("invalid runtime config json: %w", err)
 	}
 
+	// The view hides the secrets, so put back the ones the editor left out.
+	running, err := json.Marshal(v.conf)
+	if err != nil {
+		return err
+	}
+	withSecrets, preservedSK, err := restoreSecrets(rawJSON, running)
+	if err != nil {
+		return err
+	}
+	if preservedSK {
+		newConf = visorconfig.V1{}
+		if err := json.Unmarshal(withSecrets, &newConf); err != nil {
+			return fmt.Errorf("invalid runtime config json: %w", err)
+		}
+	}
+
 	// Identity is NOT editable through the runtime-config view. The PK is derived
 	// from the SK, and the SK is redacted out of GetRuntimeConfig, so an honest
 	// edit round-trips with the same PK and a blank SK. Reject anything that would
@@ -88,18 +82,12 @@ func (v *Visor) SetRuntimeConfig(rawJSON []byte) error {
 	// case, since the SK is redacted). Re-marshal below so the real key — not the
 	// redacted blank — lands on disk. A deliberately-typed SK is honored but must
 	// still derive the current PK (checked next).
-	preservedSK := false
-	// The pairing secret is redacted the same way, so keep the running one.
-	if newConf.HostBridge != nil && newConf.HostBridge.Secret == "" && v.conf.HostBridge != nil && v.conf.HostBridge.Secret != "" {
-		newConf.HostBridge.Secret = v.conf.HostBridge.Secret
-		preservedSK = true
-	}
 	if newConf.SK.Null() && !v.conf.SK.Null() {
 		newConf.SK = v.conf.SK
-		if newConf.PK.Null() {
-			newConf.PK = v.conf.PK
-		}
 		preservedSK = true
+	}
+	if preservedSK && newConf.PK.Null() {
+		newConf.PK = v.conf.PK
 	}
 
 	// SK/PK consistency: whatever SK ends up configured must derive the current

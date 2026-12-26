@@ -702,6 +702,14 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("/api/apps/set-pk", s.handleAppSetPK)
 }
 
+// anyOriginAllow lets pages of any website read an answer of a public map. One
+// that shows a visor's own data stays with its own page.
+func (s *Server) anyOriginAllow(w http.ResponseWriter) {
+	if s.getVisorAPI() == nil {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+}
+
 func (s *Server) handleTransports(w http.ResponseWriter, r *http.Request) {
 	// When embedded in a visor, source the all-transports snapshot from the
 	// visor's dmsg/CXO-backed transport-discovery feed — never clearnet HTTP.
@@ -714,7 +722,7 @@ func (s *Server) handleTransports(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		s.anyOriginAllow(w)
 		w.Header().Set("X-Skywire-Source", "dmsg")
 		w.Write(data) //nolint:errcheck,gosec
 		return
@@ -725,7 +733,7 @@ func (s *Server) handleTransports(w http.ResponseWriter, r *http.Request) {
 	// through to the HTTP fetch below on a cache miss.
 	if body, ok := s.tryCXOTransports(); ok {
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		s.anyOriginAllow(w)
 		w.Header().Set("X-Skywire-Source", "cxo")
 		w.Write(body) //nolint:errcheck,gosec
 		return
@@ -741,13 +749,13 @@ func (s *Server) handleTransports(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 	w.Write([]byte(data)) //nolint:errcheck,gosec
 }
 
 func (s *Server) handleUptimes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	// CXO-first: the TPD publishes []VisorSummary on its uptime feed. When a CXO
 	// subscriber is wired (standalone reward server via SetCXOSubMgrFromDmsg, or
@@ -794,7 +802,7 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 			result, mErr := json.Marshal(services)
 			if mErr == nil {
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Access-Control-Allow-Origin", "*")
+				s.anyOriginAllow(w)
 				w.Header().Set("X-Skywire-Source", "cxo")
 				w.Write(result) //nolint:errcheck,gosec
 				return
@@ -807,7 +815,7 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 		data, err := s.getSDData()
 		if err == nil {
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Access-Control-Allow-Origin", "*")
+			s.anyOriginAllow(w)
 			w.Write([]byte(data)) //nolint:errcheck,gosec
 			return
 		}
@@ -862,14 +870,14 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 	w.Write(result) //nolint:errcheck,gosec
 }
 
 // handleIPGroups returns cached anonymized IP-based groupings of visors
 func (s *Server) handleIPGroups(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	s.ipGroupsMu.RLock()
 	cache := s.ipGroupsCache
@@ -1649,7 +1657,7 @@ func (s *Server) refreshVisorData() {
 // handleLocalVisor returns data about the local visor's transports and routes
 func (s *Server) handleLocalVisor(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	// Refresh data on each request (only when visor API is set via SetVisorAPI - embedded mode)
 	s.visorMu.RLock()
@@ -1737,7 +1745,7 @@ func (s *Server) handleLocalVisorWS(w http.ResponseWriter, r *http.Request) {
 // handleTPSStatus returns the status of the embedded Transport Setup Node.
 func (s *Server) handleTPSStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	s.tpsMu.RLock()
 	api := s.tpsAPI
@@ -1871,7 +1879,7 @@ func (s *Server) handleTPSRemoveTransport(w http.ResponseWriter, r *http.Request
 // This is not instant — it dials the visor via dmsg.
 func (s *Server) handleTPSRefreshTransports(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	s.tpsMu.RLock()
 	api := s.tpsAPI
@@ -2098,7 +2106,7 @@ func readFile(path string) (string, error) {
 // handleDMSGServers returns DMSG server data with geolocation
 func (s *Server) handleDMSGServers(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	data, err := s.getDMSGData()
 	if err != nil {
@@ -2114,7 +2122,7 @@ func (s *Server) handleDMSGServers(w http.ResponseWriter, r *http.Request) {
 // handleDMSGEntries returns DMSG entries count and list
 func (s *Server) handleDMSGEntries(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	data, err := s.getDMSGData()
 	if err != nil {
@@ -2145,7 +2153,7 @@ func (s *Server) handleDMSGServersClients(w http.ResponseWriter, _ *http.Request
 			result, mErr := json.Marshal(grouped)
 			if mErr == nil {
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Access-Control-Allow-Origin", "*")
+				s.anyOriginAllow(w)
 				w.Header().Set("X-Skywire-Source", "cxo")
 				w.Write(result) //nolint:errcheck,gosec
 				return
@@ -2164,14 +2172,14 @@ func (s *Server) handleDMSGServersClients(w http.ResponseWriter, _ *http.Request
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 	w.Write([]byte(body)) //nolint:errcheck,gosec
 }
 
 // handleDMSGHealth performs a health check on a remote visor via DMSG
 func (s *Server) handleDMSGHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	pk := r.URL.Query().Get("pk")
 	if pk == "" {
@@ -2210,7 +2218,7 @@ func (s *Server) handleDMSGHealth(w http.ResponseWriter, r *http.Request) {
 // Query params: pk (required), mode (route/dmsg, default: dmsg), tries (default: 3), size (KB, default: 2), local (bool, default: false)
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	pk := r.URL.Query().Get("pk")
 	if pk == "" {
@@ -2281,7 +2289,7 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 // handleApps returns the list of all apps and their status.
 func (s *Server) handleApps(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.anyOriginAllow(w)
 
 	s.visorMu.RLock()
 	visorAPI := s.visorAPI

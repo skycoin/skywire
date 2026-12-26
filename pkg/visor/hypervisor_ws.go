@@ -339,8 +339,14 @@ func (hv *Hypervisor) writeWS(ctx context.Context, c *websocket.Conn, mu *sync.M
 }
 
 // serveWSRequest replays one frame through the hypervisor's own router.
-func (hv *Hypervisor) serveWSRequest(ctx context.Context, up *http.Request, req wsRequest) wsResponse {
-	res := wsResponse{Type: "res", ID: req.ID}
+func (hv *Hypervisor) serveWSRequest(ctx context.Context, up *http.Request, req wsRequest) (res wsResponse) {
+	res = wsResponse{Type: "res", ID: req.ID}
+	// This runs outside the HTTP server, which would catch an aborted handler.
+	defer func() {
+		if recover() != nil {
+			res = wsResponse{Type: "res", ID: req.ID, Status: http.StatusInternalServerError, Body: "the request failed"}
+		}
+	}()
 
 	if !wsAllowedMethods[strings.ToUpper(req.Method)] {
 		res.Status, res.Body = http.StatusMethodNotAllowed, "method not allowed on this transport"

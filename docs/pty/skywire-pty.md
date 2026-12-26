@@ -120,7 +120,7 @@ shell, exec and the whole filesystem over `pty fs mount`. `pty.key_access`
 limits a key to file access inside one folder:
 
 ```
-skywire cli config set pty.key_access '[{"pk":"<pk>","root":"/srv/share"}]'
+skywire cli config set 'pty.key_access=[{"pk":"<pk>","root":"/srv/share"}]'
 ```
 
 For that key the visor serves `/srv/share` as `/` of its file mount, through
@@ -142,7 +142,7 @@ files. The `user` field of a `pty.key_access` entry runs that key as
 another account instead:
 
 ```
-skywire cli config set pty.key_access '[{"pk":"<pk>","user":"alice"}]'
+skywire cli config set 'pty.key_access=[{"pk":"<pk>","user":"alice"}]'
 ```
 
 The key's shell, exec and file mount then run with alice's uid, gid and
@@ -176,7 +176,7 @@ The remote allows it only when its `pty.key_access` entry for the client's
 key lists that user, as `user` or in `users`:
 
 ```
-skywire cli config set pty.key_access '[{"pk":"<pk>","users":["alice","bob"]}]'
+skywire cli config set 'pty.key_access=[{"pk":"<pk>","users":["alice","bob"]}]'
 ```
 
 Without `--remote-user` the key runs as its entry's `user`, or as the

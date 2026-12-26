@@ -108,6 +108,8 @@
 
   const shortPK = pk => !pk?'?':(pk.length<=12?pk:pk.slice(0,6)+'…'+pk.slice(-4));
   const shortTp = id => !id?'-':(id.length<=10?id:id.slice(0,8)+'…');
+  // The name comes from the visor being viewed, so it is not trusted as markup.
+  const tpName = t => String(t||"?").replace(/[^\w.-]/g,"");
   const tpClass = t => ['stcp','stcpr','sudp','dmsg'].includes((t||'').toLowerCase())?(t||'').toLowerCase():'other';
   function human(n){ n=+n||0; const u=['B','K','M','G','T']; let i=0; while(n>=1024&&i<u.length-1){n/=1024;i++;} return (i?n.toFixed(1):n.toFixed(0))+u[i]; }
   function rate(bps){ return bps>0? human(bps)+'/s':'0B/s'; }
@@ -171,7 +173,7 @@
         const share = totR>0? Math.round(rr[i]/totR*100):0;
         html+='<tr>'+
           '<td class="mono">'+l.index+'</td>'+
-          '<td><span class="tp '+tpClass(l.tp_type)+'">'+(l.tp_type||'?')+'</span> <span class="mono" style="color:var(--muted)">'+shortTp(l.transport_id)+'</span></td>'+
+          '<td><span class="tp '+tpClass(l.tp_type)+'">'+tpName(l.tp_type)+'</span> <span class="mono" style="color:var(--muted)">'+shortTp(l.transport_id)+'</span></td>'+
           '<td class="mono">'+shortPK(l.remote_pk)+'</td>'+
           '<td class="num">'+(l.latency_ms>0?Math.round(l.latency_ms)+'ms':'–')+'</td>'+
           '<td class="num">'+(haveRates?rate(rr[i]):'–')+'</td>'+
@@ -186,7 +188,7 @@
       html+='</tbody></table>';
       // per-leg mini route path (SRC → next-hop → DST); full intermediate path is a design gap.
       legs.forEach(l=>{
-        html+='<div class="path"><b>'+shortPK(d.src_pk)+'</b><span class="arrow">──('+(l.tp_type||'?')+')──▶</span><b>'+shortPK(l.remote_pk)+'</b><span class="arrow">┄┄▶</span><b>'+shortPK(d.dst_pk)+'</b> <span>leg '+l.index+'</span></div>';
+        html+='<div class="path"><b>'+shortPK(d.src_pk)+'</b><span class="arrow">──('+tpName(l.tp_type)+')──▶</span><b>'+shortPK(l.remote_pk)+'</b><span class="arrow">┄┄▶</span><b>'+shortPK(d.dst_pk)+'</b> <span>leg '+l.index+'</span></div>';
       });
       if(haveRates) html+='<div class="path">total recv/s '+rate(totR)+' · sent/s '+rate(totS)+' · '+active+'/'+legs.length+' legs active</div>';
       html+='</div>';
